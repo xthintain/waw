@@ -1,0 +1,87 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 项目一句话
+
+WebUI AI Agent 工作区：多用户/团队在浏览器创建、配置、运行 AI agent 并实时查看输出。骨架阶段——只搭骨架与最小闭环，未实现业务功能。
+
+## 技术决策摘要
+
+完整决策与理由见 `docs/project-principles.md`（每项含来源 Q 编号/用户设定/调研证据）。
+
+| 层            | 选型                                                                             |
+| ------------- | -------------------------------------------------------------------------------- |
+| 后端          | Node.js + NestJS + TypeScript（微服务）                                          |
+| agent 运行时  | LangGraph.js                                                                     |
+| 实时          | WebSocket（双向：流式输出 + 中断/工具确认）                                      |
+| 前端          | React + Vite（CSR，功能密集 dashboard）+ Zustand + React Query                   |
+| ORM           | Prisma                                                                           |
+| 配置+服务发现 | Nacos                                                                            |
+| 认证          | OAuth2 + 本地账号兜底，JWT 会话                                                  |
+| 文件存储      | MinIO                                                                            |
+| Feature Flags | Unleash                                                                          |
+| 日志          | pino 结构化 + request id 贯穿（Q72 门槛，骨架即就位）                            |
+| 构建          | Vite + tsc/swc + pnpm（Q71 门槛，最少依赖）                                      |
+| 工程          | pnpm workspace / ESLint+Prettier 严格 / Vitest / Conventional Commits / Git Flow |
+
+**偏离规范默认**：后端架构（微服务，默认模块化单体）、配置管理（Nacos，默认 .env）、仓库组织（Monorepo，默认 Polyrepo）、前端渲染（CSR，默认 SSR）。均为用户明确指定或落在 Q7 适用场景，详见 project-principles.md「偏离默认项汇总」。
+
+## 构建 / 测试 / Lint 命令
+
+```bash
+pnpm install                       # 安装
+pnpm dev                           # 并行启动全部（需先 docker compose 基础设施）
+pnpm build                         # 构建全部 workspace
+pnpm test                          # 全部测试（Vitest）
+pnpm --filter <pkg> test           # 单个 workspace 测试
+pnpm --filter <pkg> test -- <file> # 单个测试文件
+pnpm lint                          # ESLint 全量
+pnpm typecheck                     # TS 类型检查
+pnpm format:check                  # Prettier 检查
+docker compose -f infra/docker-compose.yml up -d   # 基础设施
+```
+
+Workspace 包名：`@waw/gateway` `@waw/agent-service` `@waw/auth-service` `@waw/workspace-service` `@waw/web` `@waw/shared-types`（waw = webui-agent-workspace）。
+
+## Q74 计划先行约定（必须遵守）
+
+所有计划编写与代码更改走：**计划 → 确认 → 执行 → 验证**。
+
+- 实现功能前先呈现计划（目标、改动范围、涉及文件、影响面、回滚）获确认；小改动可豁免计划文档但仍先说明要做什么。
+- **大改动前必须** `codemap blast-radius --ref main .` 评估影响面，写入计划。
+- 偏离计划时停下来同步，不擅自扩大范围。
+- 架构决策变更同步更新 `docs/project-principles.md` 并注明原因。
+
+## codemap 使用约定
+
+- 结构/依赖/影响面查询优先走 codemap（CLI 或 MCP 工具），而非全目录扫描。
+- 结构图：`codemap --exclude node_modules,dist,.git,coverage,.turbo,.codemap .`
+- 依赖流：`codemap --deps --exclude node_modules,dist,.git,coverage,.turbo .`
+- 影响面（某文件被谁依赖）：`codemap --importers <file> --depth 2`
+- 大改前看改动影响（Q74）：`codemap --diff --ref main`
+- 跨会话/跨 agent 交接：用 MCP codemap 的 `get_handoff` 工具（CLI 无 handoff 子命令）
+- 基线结构快照：`.codemap/structure-baseline.txt`（骨架阶段生成，81 文件）
+
+## M1 决策优先级链（任何决策都按此排序）
+
+**安全 > 生产可用性门槛（生态稳定 Q73 > 可调试与日志 Q72 > 构建轻量 Q71）> 性能 = 体验 > 开发便利**。门槛项不满足直接淘汰，不参与权衡。
+
+## 母本规范
+
+决策依据是《通用项目原则规范》（Q1–Q74 + M1–M3）。遇到新决策点：先 Grep 母本定位条目（`Grep "Q55" path=...`，母本在 `~/.claude/plugins/.../project-scaffold/skills/project-scaffold/reference/`），按条目类型处理；母本未覆盖按 M3 泛化原则网络研究后补全。
+
+## 分层职责（Q9）
+
+| 层                                | 做                                | 不做                       |
+| --------------------------------- | --------------------------------- | -------------------------- |
+| api（controller）                 | 入参校验、调用 business、返回响应 | 不写业务逻辑、不直接操作库 |
+| business（service）               | 业务逻辑、事务                    | 不处理 HTTP 格式           |
+| shared（logger/middleware/guard） | 横切关注点                        | 不含业务逻辑               |
+| config                            | 从环境/Nacos 读取配置             | —                          |
+
+## 待决项（Learning contribution，需用户填写）
+
+- `.env` 中的 OAuth2 providers（GitHub/Google…）
+- `.env` 中的 LLM 默认模型与温度
+- 必问项 #10/#11/#12 待时机

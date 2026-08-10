@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+# Q12: 提交前强制 Lint + 格式化（husky + lint-staged）
+pnpm lint-staged

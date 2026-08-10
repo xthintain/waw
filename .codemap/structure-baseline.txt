@@ -1,0 +1,86 @@
+╭───────────────────────── webui-agent-workspace ─────────────────────────╮
+│ Files: 81 | Size: 66.5KB                                                │
+│ Top Extensions: .ts (33), .json (15), .md (6), .example (5), .tsx (5)   │
+╰─────────────────────────────────────────────────────────────────────────╯
+[1mwebui-agent-workspace[0m
+├── [1;34m  .github/workflows/[0m [2m(569.0B)[0m
+│   └── [31mci.yml[0m[2m[0m 
+├── [1;34m  .husky/[0m [2m(99.0B)[0m
+│   └── [37mpre-commit[0m[2m[0m 
+├── [1;34m  docs/[0m [2m(2 files, 11.5KB, all .md)[0m
+│   └── [1m[32m⭐️ architecture[0m[2m[0m       [1m[32m⭐️ project-principles[0m[2m[0m 
+├── [1;34m  infra/[0m [2m(2 files, 3.1KB)[0m
+│   └── [32mREADME.md[0m[2m[0m             [1m[31m⭐️ docker-compose.yml[0m[2m[0m 
+├── [1;34m  packages/shared-types/[0m [2m(3 files, 1.6KB, all .json)[0m
+│   ├── [1;34m  src/[0m [2m(1.2KB)[0m
+│   │   └── [33mindex.ts[0m[2m[0m 
+│   └── [31mpackage[0m[2m[0m  [31mtsconfig[0m[2m[0m 
+├── [1;34m  services/[0m [2m(45 files, 30.7KB)[0m
+│   ├── [1;34m  agent-service/[0m [2m(15 files, 10.1KB)[0m
+│   │   ├── [1;34m  src/[0m [2m(8 files, 6.8KB, all .ts)[0m
+│   │   │   ├── [1;34m  agents/[0m [2m(999.0B)[0m
+│   │   │   │   └── [33magent-graph.ts[0m[2m[0m 
+│   │   │   ├── [1;34m  api/[0m [2m(2 files, 1.8KB, all .ts)[0m
+│   │   │   │   └── [33magent.gateway[0m[2m[0m     [33mhealth.controller[0m[2m[0m 
+│   │   │   ├── [1;34m  config/[0m [2m(591.0B)[0m
+│   │   │   │   └── [33mconfig.ts[0m[2m[0m 
+│   │   │   ├── [1;34m  shared/[0m [2m(2 files, 2.2KB, all .ts)[0m
+│   │   │   │   └── [33mall-exceptions.filter[0m[2m[0m [33mlogger[0m[2m[0m                
+│   │   │   └── [33mapp.module[0m[2m[0m [33mmain[0m[2m[0m       
+│   │   ├── [1;34m  test/[0m [2m(371.0B)[0m
+│   │   │   └── [33magent-graph.test.ts[0m[2m[0m 
+│   │   └── [37m.env.example[0m[2m[0m     [31mnest-cli.json[0m[2m[0m    [31mtsconfig.json[0m[2m[0m    
+│   │       [37mDockerfile[0m[2m[0m       [31mpackage.json[0m[2m[0m     [33mvitest.config.ts[0m[2m[0m 
+│   ├── [1;34m  auth-service/[0m [2m(16 files, 11.6KB)[0m
+│   │   ├── [1;34m  prisma/[0m [2m(614.0B)[0m
+│   │   │   └── [37mschema.prisma[0m[2m[0m 
+│   │   ├── [1;34m  src/[0m [2m(8 files, 7.1KB, all .ts)[0m
+│   │   │   ├── [1;34m  api/[0m [2m(2 files, 1.5KB, all .ts)[0m
+│   │   │   │   └── [33mauth.controller[0m[2m[0m   [33mhealth.controller[0m[2m[0m 
+│   │   │   ├── [1;34m  business/[0m [2m(1.2KB)[0m
+│   │   │   │   └── [33mauth.service.ts[0m[2m[0m 
+│   │   │   ├── [1;34m  config/[0m [2m(910.0B)[0m
+│   │   │   │   └── [33mconfig.ts[0m[2m[0m 
+│   │   │   ├── [1;34m  shared/[0m [2m(2 files, 2.2KB, all .ts)[0m
+│   │   │   │   └── [33mall-exceptions.filter[0m[2m[0m [33mlogger[0m[2m[0m                
+│   │   │   └── [33mapp.module[0m[2m[0m [33mmain[0m[2m[0m       
+│   │   ├── [1;34m  test/[0m [2m(487.0B)[0m
+│   │   │   └── [33mhealth.controller.test.ts[0m[2m[0m 
+│   │   └── [37m.env.example[0m[2m[0m     [31mnest-cli.json[0m[2m[0m    [31mtsconfig.json[0m[2m[0m    
+│   │       [37mDockerfile[0m[2m[0m       [31mpackage.json[0m[2m[0m     [33mvitest.config.ts[0m[2m[0m 
+│   ├── [1;34m  gateway/[0m [2m(13 files, 8.3KB)[0m
+│   │   ├── [1;34m  src/[0m [2m(6 files, 5.0KB, all .ts)[0m
+│   │   │   ├── [1;34m  api/[0m [2m(428.0B)[0m
+│   │   │   │   └── [33mhealth.controller.ts[0m[2m[0m 
+│   │   │   ├── [1;34m  config/[0m [2m(638.0B)[0m
+│   │   │   │   └── [33mconfig.ts[0m[2m[0m 
+│   │   │   ├── [1;34m  shared/[0m [2m(2 files, 2.7KB, all .ts)[0m
+│   │   │   │   └── [33mall-exceptions.filter[0m[2m[0m [33mlogger[0m[2m[0m                
+│   │   │   └── [33mapp.module[0m[2m[0m [33mmain[0m[2m[0m       
+│   │   ├── [1;34m  test/[0m [2m(473.0B)[0m
+│   │   │   └── [33mhealth.controller.test.ts[0m[2m[0m 
+│   │   └── [37m.env.example[0m[2m[0m     [31mnest-cli.json[0m[2m[0m    [31mtsconfig.json[0m[2m[0m    
+│   │       [37mDockerfile[0m[2m[0m       [31mpackage.json[0m[2m[0m     [33mvitest.config.ts[0m[2m[0m 
+│   └── [1;34m  workspace-service/[0m [2m(628.0B)[0m
+│       └── [32mREADME.md[0m[2m[0m 
+├── [1;34m  web/[0m [2m(15 files, 6.2KB)[0m
+│   ├── [1;34m  src/[0m [2m(8 files, 3.2KB, all .tsx)[0m
+│   │   ├── [1;34m  layouts/[0m [2m(820.0B)[0m
+│   │   │   └── [33mAppLayout.tsx[0m[2m[0m 
+│   │   ├── [1;34m  pages/[0m [2m(302.0B)[0m
+│   │   │   └── [33mDashboardPage.tsx[0m[2m[0m 
+│   │   ├── [1;34m  services/[0m [2m(2 files, 1.1KB, all .ts)[0m
+│   │   │   └── [33magent-ws[0m[2m[0m [33mapi[0m[2m[0m      
+│   │   ├── [1;34m  stores/[0m [2m(361.0B)[0m
+│   │   │   └── [33mui.store.ts[0m[2m[0m 
+│   │   ├── [1;34m  styles/[0m [2m(22.0B)[0m
+│   │   │   └── [35mglobal.css[0m[2m[0m 
+│   │   └── [33mApp[0m[2m[0m  [33mmain[0m[2m[0m 
+│   ├── [1;34m  test/[0m [2m(324.0B)[0m
+│   │   └── [33mdashboard.test.tsx[0m[2m[0m 
+│   └── [37m.env.example[0m[2m[0m   [35mindex.html[0m[2m[0m     [31mtsconfig.json[0m[2m[0m  
+│       [37mDockerfile[0m[2m[0m     [31mpackage.json[0m[2m[0m   [33mvite.config.ts[0m[2m[0m 
+└── [37m.editorconfig[0m[2m[0m         [37m.prettierrc[0m[2m[0m           [33meslint.config.mjs[0m[2m[0m     
+    [37m.env.example[0m[2m[0m          [1m[32m⭐️ CLAUDE.md[0m[2m[0m          [31mpackage.json[0m[2m[0m          
+    [2;37m.gitignore[0m[2m[0m            [1m[32m⭐️ README.md[0m[2m[0m          [31mpnpm-workspace.yaml[0m[2m[0m   
+    [37m.npmrc[0m[2m[0m                [33mcommitlint.config.cjs[0m[2m[0m [31mtsconfig.base.json[0m[2m[0m    

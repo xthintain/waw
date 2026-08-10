@@ -1,0 +1,60 @@
+# 基础设施一键启动（开发环境）：postgres / redis / nacos / minio / unleash
+# 服务与前端用 `pnpm dev` 本机跑（热重载）；生产镜像构建见各服务 Dockerfile。
+# 用法：docker compose -f infra/docker-compose.yml up -d
+name: webui-agent-workspace
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-agent_workspace}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: ${POSTGRES_DB:-agent_workspace}
+    ports: ['5432:5432']
+    volumes: ['pg-data:/var/lib/postgresql/data']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-agent_workspace}']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports: ['6379:6379']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  nacos:
+    # 配置中心 + 服务发现（含 AI agent 管理定位）
+    image: nacos/nacos-server:v2.4.3-slim
+    environment:
+      MODE: standalone
+    ports: ['8848:8848', '9848:9848']
+
+  minio:
+    # 文件存储（S3 兼容，自建）
+    image: minio/minio:latest
+    command: server /data --console-address ':9001'
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-change-me}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-change-me}
+    ports: ['9000:9000', '9001:9001']
+    volumes: ['minio-data:/data']
+
+  unleash:
+    # Feature Flags（self-hosted），复用 postgres
+    image: unleashorg/unleash-server:latest
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-agent_workspace}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-agent_workspace}?schema=unleash
+      INIT_ADMIN_API_TOKENS: ${UNLEASH_API_TOKEN:-change-me}
+    ports: ['4242:4242']
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pg-data:
+  minio-data:

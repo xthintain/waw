@@ -1,0 +1,11 @@
+{
+  "_comment": "codemap CLI 团队约定（codemap CLI 不读此文件，仅作团队约定参考）。实际命令需在 CLI 显式传 --only/--exclude。",
+  "exclude": ["node_modules", "dist", ".git", "coverage", ".turbo", ".codemap"],
+  "only": ["ts", "tsx", "json", "yaml", "prisma", "css", "md"],
+  "commands": {
+    "tree": "codemap --exclude node_modules,dist,.git,coverage,.turbo,.codemap .",
+    "deps": "codemap --deps --exclude node_modules,dist,.git,coverage,.turbo .",
+    "impactOf": "codemap --importers <file> --depth 2",
+    "changedVsMain": "codemap --diff --ref main"
+  }
+}

@@ -1,0 +1,116 @@
+# 项目定制规范：WebUI AI Agent 工作区
+
+> 本文件依据《通用项目原则规范》（Q1–Q74 + M1–M3）固化本项目所有技术决策。
+> 每项决策记录：决策内容 + 来源（Q 编号 / 用户设定 / Q73 调研）+ 理由（必须询问项与调研项必填）。
+> 冲突时以 M1 完整优先级链为准：**安全 > 生产可用性门槛（生态稳定 Q73 > 可调试与日志 Q72 > 构建轻量 Q71）> 性能 = 体验 > 开发便利**。
+
+- **生成日期**：2026-08-10
+- **项目主题（Q1）**：WebUI AI Agent 工作区——多用户/团队在浏览器中创建、配置、运行 agent，实时查看 agent 推理与输出，管理会话、工具与记忆。
+- **核心受众（Q2）**：多用户/团队平台（偏离 Q2 默认"自己先玩爽"，由用户设定；数据模型预留 user_id，多用户数据隔离）。
+- **架构首要原则（Q3）**：性能首要，体验兜底。性能红线引用《规范》附录 A：LCP < 1.0s、API P95 < 100ms、P99 < 500ms、错误率 < 0.1%。
+
+---
+
+## 一、技术决策清单
+
+| 层                  | 决策                                                           | 来源                                 | 理由                                                                                                               |
+| ------------------- | -------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| 后端架构            | 微服务                                                         | 用户设定（偏离推荐默认"模块化单体"） | 用户明确选择；运维成本高（服务发现/网关/配置中心/分布式追踪）由 infra 编排兜底                                     |
+| 后端语言/框架       | Node.js + NestJS + TypeScript                                  | Q73 调研 + 用户选择                  | 全栈类型安全；NestJS v11 生态稳定（context7 High rep）                                                             |
+| 仓库组织            | Monorepo（pnpm workspace）                                     | 偏离 Q8 默认 Polyrepo                | 满足 Q8 切换条件：前后端+多服务共享大量 TS 类型、频繁原子提交；pnpm workspace 轻量（Q71），不引入 turbo/nx         |
+| agent 运行时        | LangGraph.js                                                   | Q73 调研                             | context7 High rep；已发稳定版；durable execution + human-in-the-loop + 流式，契合长任务 agent 工作台               |
+| 实时通信            | WebSocket                                                      | 用户设定                             | agent 输出流式 + 双向控制（中断/工具确认）；NestJS 内置 WebSocket gateway                                          |
+| 前端框架            | React + Vite（CSR）                                            | Q73 调研 + Q7 适用场景               | React v19 生态最大（context7 High rep，6052 snippets）；dashboard 登录后使用、无 SEO → 落在 Q7 明确的 CSR 适用场景 |
+| 前端状态            | Zustand（UI）+ React Query（server）                           | 固定默认方向                         | 轻量；server state 与 UI state 分离                                                                                |
+| ORM/迁移            | Prisma                                                         | Q17 大框架成熟                       | 类型安全；Node 生态首选                                                                                            |
+| 配置中心 + 服务发现 | Nacos                                                          | 用户设定 + Q73 调研                  | context7 High rep；Node SDK 可用；官方定位含 AI agent 管理；一套搞定配置+服务发现                                  |
+| 认证                | OAuth2（第三方登录）+ 本地账号兜底                             | 用户设定                             | OAuth2 为主；本地账号满足不支持 OAuth 的用户/管理员                                                                |
+| 密码策略            | 标准 8 位 + 基础复杂度                                         | 用户设定                             | 安全与体验平衡                                                                                                     |
+| 文件存储            | MinIO（S3 兼容，自建）                                         | 用户设定                             | 与 Docker 部署一致，自托管友好                                                                                     |
+| Feature Flags       | Unleash（self-hosted）                                         | 用户设定 + Q73 调研                  | context7 High rep；React/Node/JS SDK 齐全；多用户平台灰度可控                                                      |
+| 日志（Q72 门槛）    | pino（结构化）+ request id 贯穿                                | 固定默认                             | 骨架即就位；禁止业务代码裸 console                                                                                 |
+| 构建（Q71 门槛）    | Vite（前端）+ tsc/swc（后端）+ pnpm                            | 固定默认                             | 最少依赖起步                                                                                                       |
+| 部署                | Docker 容器化                                                  | 用户设定                             | 一致环境                                                                                                           |
+| 开发环境            | docker-compose 一键启动                                        | 用户设定                             | 前后端+依赖一条命令起来                                                                                            |
+| 数据库/缓存         | PostgreSQL / Redis                                             | 固定默认                             | —                                                                                                                  |
+| 代码风格            | ESLint flat + Prettier，严格（no-any/no-console/prefer-const） | Q10/Q11/Q12                          | —                                                                                                                  |
+| Git 提交            | Conventional Commits + commitlint                              | Q13                                  | —                                                                                                                  |
+| Git 分支            | Git Flow（main/develop/feature/release/hotfix）                | Q14                                  | —                                                                                                                  |
+| 测试                | Vitest，测试文件平行源码放置                                   | Q15                                  | —                                                                                                                  |
+
+---
+
+## 二、Q73 调研记录
+
+**调研手段**：本环境 WebSearch / WebFetch(GitHub) / Google AI 被网络策略拦截，改用 context7 库索引（Source Reputation + Code Snippets 数 + 已发布版本号）作生态活跃度代理证据。版本号来自 context7 索引（非训练记忆）；"最近提交/维护活跃度"的实时性证据无法获取，需在有网络环境复核。
+
+### 选定项证据
+
+| 候选                   | context7 证据                                                                             | 结论                     |
+| ---------------------- | ----------------------------------------------------------------------------------------- | ------------------------ |
+| LangGraph（JS/Python） | High rep；已发 1.0.x 稳定版；5019 snippets（Python ref）；durable execution + HITL + 流式 | ✅ 选 JS 版（后端全 TS） |
+| NestJS                 | High rep；v11.1.x；3637 snippets                                                          | ✅ 后端框架              |
+| FastAPI（备选）        | High rep；2349 snippets                                                                   | 用户选 Node 路线，未采用 |
+| React                  | High rep；v19；6052 snippets                                                              | ✅ 前端                  |
+| Nacos                  | High rep；Node/Go/Python SDK；2258 snippets；官方描述含 AI agent 管理                     | ✅ 配置+服务发现         |
+| Unleash                | High rep；React/Node/JS SDK；9551 snippets                                                | ✅ Feature Flags         |
+
+### 淘汰项
+
+| 候选                   | 淘汰理由                                                                |
+| ---------------------- | ----------------------------------------------------------------------- |
+| SolidJS                | 性能最强但生态/组件库小于 React，按 M1"生态稳定"门槛落选                |
+| AutoGen                | High rep 但偏多 agent 研究；生产工作台选 LangGraph 的 durable execution |
+| Consul / etcd / Apollo | 偏通用 KV 或 Java 生态；Nacos 一套搞定配置+服务发现且契合 AI agent      |
+| 模块化单体（架构）     | 用户明确选微服务，遵从（M2 覆盖规则）                                   |
+
+---
+
+## 三、偏离默认项汇总
+
+| 偏离项           | 默认值         | 采用值            | 偏离依据                                                |
+| ---------------- | -------------- | ----------------- | ------------------------------------------------------- |
+| Q6 后端架构      | 模块化单体     | 微服务            | 用户明确指定（M2 覆盖）                                 |
+| Q7 前端渲染      | SSR（Next.js） | CSR（Vite+React） | 落在 Q7 明确的 CSR 适用场景（登录后 dashboard，无 SEO） |
+| Q8 仓库组织      | Polyrepo       | Monorepo          | 满足 Q8 切换条件（共享类型 / 原子提交 / 多服务）        |
+| 必问 #7 配置管理 | .env           | 配置中心（Nacos） | 用户明确指定（M2 覆盖）                                 |
+
+> 注：Q6 与配置中心两项偏离由用户明确指定，遵从；但带来更高运维复杂度，已由 infra 编排（docker-compose 含 Nacos）兜底。
+
+---
+
+## 四、Q71 构建基线目标（骨架后实测填入）
+
+实测环境：Node v26.3.1 / pnpm 11.15.1 / 本机单次串行（`pnpm -r`）。
+
+| 指标                       | 目标    | 实测（2026-08-10）                                   |
+| -------------------------- | ------- | ---------------------------------------------------- |
+| 依赖总数（根 + workspace） | —       | 715 包（含 NestJS×3 + React + Vite + Prisma 全栈）   |
+| Lint（全量 eslint .）      | < 3s    | 1.1s                                                 |
+| Typecheck（pnpm -r）       | < 10s   | 3.1s                                                 |
+| 后端单服务冷构建（nest）   | < 10s   | 全量 build 5.2s（含 3 服务 + shared + web 并行）     |
+| 前端冷构建（Vite）         | < 5s    | 718ms / 80 模块 / 产物 172KB JS(gzip 55KB)+6.6KB CSS |
+| 测试（vitest run）         | —       | 2.7s / 4 文件 4 用例全绿                             |
+| 前端增量（HMR）            | < 500ms | _待 dev 实跑测_                                      |
+
+> 每次新增重量级依赖前对照本基线评估，超出预期需在本文件注明理由。当前全量构建 < 6s，余量充足；LangGraph.js 接入后需复测后端构建与产物体积。
+
+---
+
+## 五、待决项（必问项未到时机）
+
+| 必问项                                   | 时机                | 当前               |
+| ---------------------------------------- | ------------------- | ------------------ |
+| #10 依赖更新策略                         | 维护期              | 暂用 Renovate 默认 |
+| #11 用户反馈方式                         | 面向公众时          | 非公开，暂不触发   |
+| #12 用户行为分析                         | 上线前              | 暂不触发           |
+| Learning contribution：OAuth2 providers  | 骨架后由用户填 .env | 待用户填写         |
+| Learning contribution：LLM 默认模型/温度 | 骨架后由用户填 .env | 待用户填写         |
+
+---
+
+## 六、查阅指引
+
+- 本规范母本：`~/.claude/plugins/.../project-scaffold/skills/project-scaffold/reference/`（Q1–Q74 + M1–M3）。
+- 遇到新决策点：先 Grep 母本定位条目（`Grep "Q55" path=...`），按条目类型（固定默认 / 必须询问 / 用户输入）处理；母本未覆盖按 M3 泛化原则网络研究后补全。
+- 所有架构更改走 Q74 Workflow：计划 → 确认 → 执行 → 验证；大改前用 `codemap blast-radius --ref main .` 评估影响面。

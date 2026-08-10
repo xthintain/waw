@@ -1,0 +1,23 @@
+// auth-service 数据模型。骨架阶段仅定义 User；会话/项目/工具由 workspace-service。
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  // 本地账号有 passwordHash；纯 OAuth2 用户为 null
+  passwordHash String?
+  // OAuth2 关联：github / google / local
+  provider     String?
+  providerId   String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([provider, providerId])
+}

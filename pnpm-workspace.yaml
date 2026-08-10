@@ -1,0 +1,14 @@
+packages:
+  # 后端微服务
+  - 'services/*'
+  # 前端 dashboard
+  - 'web'
+  # 前后端共享类型（agent 消息、会话、工具定义等契约）
+  - 'packages/*'
+# pnpm v11：仅允许以下依赖执行 build script（其余静默忽略，Q71 最少构建面）
+allowBuilds:
+  '@prisma/client': true
+  '@prisma/engines': true
+  bcrypt: true
+  esbuild: true
+  prisma: true

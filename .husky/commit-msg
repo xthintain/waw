@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+# Q13: 提交信息走 Conventional Commits（commitlint）
+pnpm commitlint --edit "$1"
