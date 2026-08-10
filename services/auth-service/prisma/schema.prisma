@@ -16,6 +16,8 @@ model User {
   // OAuth2 关联：github / google / local
   provider     String?
   providerId   String?
+  // 刷新令牌哈希（轮换 + 撤销）；null 表示无活跃 refresh session
+  refreshTokenHash String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

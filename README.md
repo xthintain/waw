@@ -2,12 +2,12 @@
 
 多用户/团队在浏览器中创建、配置、运行 AI agent，实时查看 agent 推理与输出，管理会话、工具与记忆。
 
-> 本仓库是骨架阶段产物——只搭骨架与可运行的最小闭环，未实现业务功能。技术决策详见 [`docs/project-principles.md`](docs/project-principles.md)，架构见 [`docs/architecture.md`](docs/architecture.md)。
+> 本仓库已搭骨架并填充核心闭环：本地账号注册/登录 + JWT 会话、网关鉴权转发、agent-service WebSocket 流式运行/中断、前端登录页 + 聊天 UI。后续多步编排/HITL/会话持久化/工具管理为扩展项，详见 [`docs/project-principles.md`](docs/project-principles.md) 与 [`docs/architecture.md`](docs/architecture.md)。
 
 ## 技术栈
 
 - **后端**：Node.js + NestJS + TypeScript（微服务：gateway / agent-service / auth-service）
-- **agent 运行时**：LangGraph.js（durable execution + human-in-the-loop + 流式）
+- **agent 运行时**：自研可中断 async generator（流式 token + 中断）；LangGraph.js 保留为后续多步编排/HITL 升级路径
 - **实时通信**：WebSocket
 - **前端**：React + Vite（CSR，功能密集 dashboard）+ Zustand + React Query
 - **ORM**：Prisma
@@ -63,7 +63,7 @@ pnpm --filter @waw/auth-service prisma migrate dev
 webui-agent-workspace/
 ├── services/                # 后端微服务
 │   ├── gateway/             # API 网关：路由/鉴权/WS 接入
-│   ├── agent-service/       # agent 运行时（LangGraph + WS）
+│   ├── agent-service/       # agent 运行时（自研可中断 runner + WS 流式）
 │   ├── auth-service/        # OAuth2 + 本地账号 + JWT
 │   └── workspace-service/   # 预留（骨架阶段留空）
 ├── web/                     # 前端 dashboard（React + Vite）

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目一句话
 
-WebUI AI Agent 工作区：多用户/团队在浏览器创建、配置、运行 AI agent 并实时查看输出。骨架阶段——只搭骨架与最小闭环，未实现业务功能。
+WebUI AI Agent 工作区：多用户/团队在浏览器创建、配置、运行 AI agent 并实时查看输出。已填充核心闭环（本地账号 + JWT 会话、网关鉴权转发、agent-service WS 流式运行/中断、前端登录页 + 聊天 UI）；多步编排/HITL/会话持久化为扩展项。
 
 ## 技术决策摘要
 
@@ -13,7 +13,7 @@ WebUI AI Agent 工作区：多用户/团队在浏览器创建、配置、运行 
 | 层            | 选型                                                                             |
 | ------------- | -------------------------------------------------------------------------------- |
 | 后端          | Node.js + NestJS + TypeScript（微服务）                                          |
-| agent 运行时  | LangGraph.js                                                                     |
+| agent 运行时  | 自研可中断 async generator（流式 + 中断）；LangGraph.js 为多步/HITL 升级路径     |
 | 实时          | WebSocket（双向：流式输出 + 中断/工具确认）                                      |
 | 前端          | React + Vite（CSR，功能密集 dashboard）+ Zustand + React Query                   |
 | ORM           | Prisma                                                                           |

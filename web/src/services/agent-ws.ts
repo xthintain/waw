@@ -1,18 +1,27 @@
 import type { AgentControlMessage, AgentStreamEvent } from '@waw/shared-types'
 
-// WebSocket 客户端：连 agent-service，浏览器发控制消息、接收流式事件
+// WebSocket 客户端：连 agent-service，握手带 token 鉴权，浏览器发控制消息、接收流式事件。
+export interface WsHandlers {
+  onEvent: (e: AgentStreamEvent) => void
+  onOpen?: () => void
+  onClose?: () => void
+}
+
 export class AgentWsClient {
   private ws: WebSocket | null = null
 
   constructor(
-    private readonly url: string = import.meta.env.VITE_WS_URL ?? 'ws://localhost:3001/agent',
+    private readonly baseUrl: string = import.meta.env.VITE_WS_URL ?? 'ws://localhost:3001/agent',
   ) {}
 
-  connect(onEvent: (e: AgentStreamEvent) => void): void {
-    this.ws = new WebSocket(this.url)
+  connect(token: string, handlers: WsHandlers): void {
+    const url = `${this.baseUrl}?token=${encodeURIComponent(token)}`
+    this.ws = new WebSocket(url)
+    this.ws.onopen = () => handlers.onOpen?.()
+    this.ws.onclose = () => handlers.onClose?.()
     this.ws.onmessage = (ev) => {
       try {
-        onEvent(JSON.parse(ev.data) as AgentStreamEvent)
+        handlers.onEvent(JSON.parse((ev as MessageEvent).data) as AgentStreamEvent)
       } catch {
         // 忽略畸形消息
       }
@@ -20,7 +29,9 @@ export class AgentWsClient {
   }
 
   send(msg: AgentControlMessage): void {
-    this.ws?.send(JSON.stringify(msg))
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(msg))
+    }
   }
 
   close(): void {
