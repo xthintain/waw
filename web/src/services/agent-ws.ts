@@ -11,7 +11,7 @@ export class AgentWsClient {
   private ws: WebSocket | null = null
 
   constructor(
-    private readonly baseUrl: string = import.meta.env.VITE_WS_URL ?? 'ws://localhost:3001/agent',
+    private readonly baseUrl: string = import.meta.env.VITE_WS_URL ?? 'ws://127.0.0.1:3001/agent',
   ) {}
 
   connect(token: string, handlers: WsHandlers): void {
@@ -30,7 +30,8 @@ export class AgentWsClient {
 
   send(msg: AgentControlMessage): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(msg))
+      // NestJS WsAdapter 按 {event, data} 信封路由 @SubscribeMessage('agent')，需包一层。
+      this.ws.send(JSON.stringify({ event: 'agent', data: msg }))
     }
   }
 

@@ -8,8 +8,9 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:3000',
-      '/agent': { target: 'ws://localhost:3001', ws: true },
+      // 用 127.0.0.1 而非 localhost：后端只绑 IPv4（0.0.0.0），localhost 会先解析 ::1 致代理失败
+      '/api': 'http://127.0.0.1:3000',
+      '/agent': { target: 'ws://127.0.0.1:3001', ws: true },
     },
   },
   test: {

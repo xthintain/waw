@@ -77,7 +77,10 @@ describe('AgentWsClient', () => {
     ws.readyState = 1
     client.send({ type: 'interrupt', requestId: 'r' })
     expect(ws.sent).toHaveLength(1)
-    expect(JSON.parse(ws.sent[0]!)).toEqual({ type: 'interrupt', requestId: 'r' })
+    expect(JSON.parse(ws.sent[0]!)).toEqual({
+      event: 'agent',
+      data: { type: 'interrupt', requestId: 'r' },
+    })
   })
 
   it('close 关闭底层 ws 并触发 onClose', () => {

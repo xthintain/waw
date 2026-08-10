@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
+import { WsAdapter } from '@nestjs/platform-ws'
 import { randomUUID } from 'node:crypto'
 import { AppModule } from './app.module'
 import { AllExceptionsFilter } from './shared/all-exceptions.filter'
@@ -12,6 +13,7 @@ async function bootstrap(): Promise<void> {
   })
   app.useLogger(new PinoLoggerService())
   app.useGlobalFilters(new AllExceptionsFilter())
+  app.useWebSocketAdapter(new WsAdapter(app)) // 注册 WS 适配器：AgentGateway 才能绑定 /agent
   app.enableCors()
   const port = Number(process.env.PORT ?? 3001)
   await app.listen(port, '0.0.0.0')

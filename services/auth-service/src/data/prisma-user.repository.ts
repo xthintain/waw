@@ -1,5 +1,5 @@
 // 数据层：UserRepository 的 Prisma 实现。把 Prisma 模型映射为业务层 UserRecord。
-import { Injectable } from '@nestjs/common'
+import { Injectable, Optional } from '@nestjs/common'
 import { PrismaClient } from '@prisma/client'
 import { type CreateUserInput, type UserRecord, type UserRepository } from './user.repository'
 import { getPrismaClient } from './prisma-client'
@@ -9,7 +9,8 @@ export class PrismaUserRepository implements UserRepository {
   private readonly prisma: PrismaClient
 
   // 生产：从全局单例取；测试：传入 mock/fake PrismaClient。
-  constructor(prisma?: PrismaClient) {
+  // @Optional() 告知 NestJS 无 PrismaClient provider 时跳过注入，回退到 getPrismaClient()。
+  constructor(@Optional() prisma?: PrismaClient) {
     this.prisma = prisma ?? getPrismaClient()
   }
 
