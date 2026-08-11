@@ -30,14 +30,27 @@ export function ChatPage() {
     if (!token) {
       return
     }
+    // active 标志：StrictMode dev 下 effect 会 mount→cleanup→remount，
+    // 旧连接的 onclose 是异步事件，可能在新连接 onopen 之后才触发，
+    // 若不隔离会把 connected 永久按成 false（页面卡在"连接中…"）。
+    let active = true
     const ws = new AgentWsClient()
     wsRef.current = ws
     ws.connect(token, {
-      onOpen: () => setConnected(true),
-      onClose: () => setConnected(false),
-      onEvent: (event) => handleEvent(event),
+      onOpen: () => {
+        if (active) setConnected(true)
+      },
+      onClose: () => {
+        if (active) setConnected(false)
+      },
+      onEvent: (event) => {
+        if (active) handleEvent(event)
+      },
     })
-    return () => ws.close()
+    return () => {
+      active = false
+      ws.close()
+    }
   }, [token])
 
   function handleEvent(event: AgentStreamEvent): void {

@@ -1,6 +1,15 @@
 import type { AgentControlMessage, AgentStreamEvent } from '@waw/shared-types'
 
 // WebSocket 客户端：连 agent-service，握手带 token 鉴权，浏览器发控制消息、接收流式事件。
+
+// 由当前页面地址推导同源 WS URL：http→ws、https→wss，复用 host。
+// dev 下 Vite 代理 /agent → ws://127.0.0.1:3001，避免直连后端在 IPv4/IPv6 解析歧义下失败。
+function sameOriginWsUrl(path: string): string {
+  const proto = globalThis.location?.protocol === 'https:' ? 'wss:' : 'ws:'
+  const host = globalThis.location?.host ?? '127.0.0.1:5173'
+  return `${proto}//${host}${path}`
+}
+
 export interface WsHandlers {
   onEvent: (e: AgentStreamEvent) => void
   onOpen?: () => void
@@ -10,8 +19,10 @@ export interface WsHandlers {
 export class AgentWsClient {
   private ws: WebSocket | null = null
 
+  // 默认走同源 /agent（dev 由 Vite 代理到 agent-service:3001，prod 由网关转发），
+  // 避免硬编码 127.0.0.1:3001 在 localhost↔127.0.0.1 的 IPv4/IPv6 解析歧义下连不上（Q8）。
   constructor(
-    private readonly baseUrl: string = import.meta.env.VITE_WS_URL ?? 'ws://127.0.0.1:3001/agent',
+    private readonly baseUrl: string = import.meta.env.VITE_WS_URL ?? sameOriginWsUrl('/agent'),
   ) {}
 
   connect(token: string, handlers: WsHandlers): void {
