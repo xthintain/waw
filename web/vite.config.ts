@@ -6,6 +6,9 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
+    // host: '127.0.0.1' 显式绑 IPv4：默认 localhost 在本机会解析到 ::1（仅 IPv6），
+    // 导致用 IPv4 127.0.0.1 的浏览器连接被拒、页面无响应。
+    host: '127.0.0.1',
     port: 5173,
     proxy: {
       // 用 127.0.0.1 而非 localhost：后端只绑 IPv4（0.0.0.0），localhost 会先解析 ::1 致代理失败
