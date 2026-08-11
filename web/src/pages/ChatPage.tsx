@@ -4,6 +4,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { AgentStreamEvent } from '@waw/shared-types'
 import { AgentWsClient } from '../services/agent-ws'
 import { useAuthStore } from '../stores/auth.store'
+import { createLogger } from '../shared/logger'
+
+const log = createLogger('ChatPage')
 
 interface ChatMessage {
   id: string
@@ -30,6 +33,7 @@ export function ChatPage() {
     if (!token) {
       return
     }
+    log.info('mount, connecting ws', { hasToken: true, sessionId: sessionIdRef.current })
     // active 标志：StrictMode dev 下 effect 会 mount→cleanup→remount，
     // 旧连接的 onclose 是异步事件，可能在新连接 onopen 之后才触发，
     // 若不隔离会把 connected 永久按成 false（页面卡在"连接中…"）。
@@ -48,9 +52,11 @@ export function ChatPage() {
       },
     })
     return () => {
+      log.info('unmount, closing ws')
       active = false
       ws.close()
     }
+    // handleEvent 是闭包，effect 只在 token 变化时重跑；deps 只列 token 是有意为之
   }, [token])
 
   function handleEvent(event: AgentStreamEvent): void {
@@ -60,6 +66,7 @@ export function ChatPage() {
       if (args.sessionId) {
         sessionIdRef.current = args.sessionId
       }
+      log.info('session bound', { requestId: event.requestId, sessionId: args.sessionId })
       setMessages((prev) =>
         prev.map((m) =>
           m.requestId === null && m.streaming ? { ...m, requestId: event.requestId } : m,
@@ -77,6 +84,7 @@ export function ChatPage() {
       return
     }
     if (event.type === 'done' || event.type === 'error') {
+      log.info('run finished', { type: event.type, requestId: event.requestId })
       if (event.type === 'error') {
         setMessages((prev) =>
           prev.map((m) =>
@@ -100,6 +108,7 @@ export function ChatPage() {
     if (!text || !wsRef.current || busy) {
       return
     }
+    log.info('send', { len: text.length, sessionId: sessionIdRef.current ?? 'new' })
     setMessages((prev) => [
       ...prev,
       { id: crypto.randomUUID(), role: 'user', text, requestId: null, streaming: false },

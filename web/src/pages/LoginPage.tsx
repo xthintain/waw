@@ -2,6 +2,9 @@
 import { useState } from 'react'
 import { authApi } from '../services/api'
 import { useAuthStore } from '../stores/auth.store'
+import { createLogger } from '../shared/logger'
+
+const log = createLogger('LoginPage')
 
 type Mode = 'login' | 'register'
 
@@ -17,14 +20,18 @@ export function LoginPage() {
     e.preventDefault()
     setError(null)
     setLoading(true)
+    log.info('submit', { mode, email })
     try {
       const result =
         mode === 'login'
           ? await authApi.login(email, password)
           : await authApi.register(email, password)
+      log.info('submit ok', { mode, userId: result.userId })
       setSession(result)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '操作失败')
+      const msg = err instanceof Error ? err.message : '操作失败'
+      log.error('submit failed', { mode, email, err: msg })
+      setError(msg)
     } finally {
       setLoading(false)
     }
