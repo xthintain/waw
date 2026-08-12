@@ -54,7 +54,10 @@ export class AgentWsClient {
           if (args.sessionId) setLogContext({ sessionId: args.sessionId })
           if (event.requestId) setLogContext({ requestId: event.requestId })
         }
-        log.debug('← event', { type: event.type, requestId: event.requestId })
+        log.debug('← event', {
+          type: event.type,
+          requestId: 'requestId' in event ? event.requestId : undefined,
+        })
         handlers.onEvent(event)
       } catch {
         log.warn('← malformed message, ignored')

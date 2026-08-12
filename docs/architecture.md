@@ -41,7 +41,7 @@
 
 ### 3.1 agent 流式运行
 
-浏览器 → gateway(WS 接入) → agent-service(WS /agent) → 自研 runner（LLM Provider，无 key 时走 stub）→ 流式 token 经 WS 回浏览器。
+浏览器 → gateway(WS 接入) → agent-service(WS /agent) → 自研 runner（LLM Provider，无 key 时走 stub）→ 流式 `token` / `thinking` 经 WS 回浏览器（gateway **50ms 合并**连续同类帧）。`thinking` 与正文分离：流式时消息气泡顶部横幅滚动预览；结束后折叠进正文时间线（默认可展开）。
 
 - 握手鉴权：连接 URL 携 `?token=<access jwt>`，agent-service 校验 access 类型后绑定 userId。
 - **requestId 由服务端生成**：`run` 消息到达后 agent-service 生成 requestId，先回推一条 `tool_call{tool:'session', args:{sessionId,requestId}}` 让前端绑定，随后 token/done/error 事件均带该 requestId。
@@ -64,8 +64,62 @@
 
 ## 5. 后续细化（待功能填充时）
 
-- 会话持久化：当前 InMemorySessionStore 重启即失，后续落 workspace-service + PostgreSQL。
-- 多步编排/HITL：引入 LangGraph.js（shared-types 已预留 `human_in_the_loop` 事件），替代单步 runner。
+- ~~会话上下文 memory / 断点续联~~：已落地（见 §7）；**Redis L2 热缓存 + 防抖刷 PG** 已接入。
+- ~~聊天 Markdown + 附件上传~~：已落地（见 §8）；agent 侧暂为文本 enrichment，后续可接多模态/读文件工具。
+- ~~侧栏 Agents / 会话 / 工具~~：已落地目录 HTTP（agent-service `/agents` `/sessions` `/tools`，经 gateway `/api/*` 代理）+ 前端导航页；会话仍为进程内 SessionStore，workspace-service + PostgreSQL 为持久化升级路径。
+- 会话列表持久化：当前 SessionStore 仍为内存元数据；workspace-service + PostgreSQL 承载多端会话目录。
+- 多步编排：引入 LangGraph.js（durable checkpoint 与本自研 memory 对齐），替代自研 runner。
+- **工作流图引擎（一期）**：运行入口在工具 Hub；「工作流」页管模板。节点目录对齐 ComfyUI（`INPUT_TYPES`/`RETURN_TYPES`/槽位类型校验 + `GET /api/workflows/object_info`）。内置工具 `workflow_list_nodes` / `workflow_get_node_info` / `workflow_validate` / `workflow_save_template` / `workflow_run` / `workflow_build_link` 供模型直接建图。画布 UI 后续；Chat 输入区上方挂载默认折叠的本会话 Run 进度轨。**Run 隔离**：每 Run 独立目录 + Abort 管道；Linux 优先直接 cgroup，否则 `systemd-run --user` 瞬时 slice（`MemoryMax`/`CPUQuota`/`TasksMax`）。**默认 per-run worker**：父进程只编排，经 `systemd-run --slice=…`（或退化直 spawn）拉起 `workflow/worker/worker-main`，worker 内 Nest ApplicationContext 自举 LLM/工具/DB 后执行整图（含 Agent）；`result.json` 回传。单测可用 `WORKFLOW_INLINE=1`。shell 子进程仍继承同一 slice。
 - 数据库 ER 图（auth-service 用户表已含 `refreshTokenHash`、workspace-service 会话/项目表）。
-- agent 工具调用协议（`tool_call`/`tool_result` 事件已定义，执行端待实现）。
 - 分布式追踪接入（Nacos 服务发现后考虑 OpenTelemetry）。
+
+## 6. 工具/harness 补全计划（P0–P6，按 Q74 分阶段闭环）
+
+> 选型（Q73 证据见 `project-principles.md` §二）：工具定义/执行用 **MCP 标准**（`ToolDefinition` name+description+JSON Schema inputSchema，`CallToolResult` content blocks）；LLM 调用用 **OpenAI tool_use** 协议（messages+tools，delta.tool_calls）。两者 inputSchema 同为 JSON Schema，兼容。harness = `ToolRegistry` + `ToolExecutor`，统一注册内置工具与外部 MCP server 工具。
+
+| 阶段 | 状态        | 内容                                                                                               | 依赖    | 可验证                                              |
+| ---- | ----------- | -------------------------------------------------------------------------------------------------- | ------- | --------------------------------------------------- |
+| P0   | ✅          | 契约 + 选型固化：shared-types 加 `ToolDefinition`/`CallToolResult`；docs 记选型                    | —       | typecheck + 文档                                    |
+| P1   | ✅          | harness 本体：`ToolRegistry`+`ToolExecutor` + 内置 echo/calculator/datetime/http_fetch/human_input | —       | 单测                                                |
+| P2   | ✅          | 外部 MCP 连接：`@modelcontextprotocol/sdk` client，统一注册内置+外部工具                           | MCP SDK | 单测(mock server)                                   |
+| P3   | ✅          | LLM 工具能力：`LlmProvider` 加 `tools` + tool_call；OpenAI 解析 `delta.tool_calls`；Stub 模拟      | P0      | 单测                                                |
+| P4   | ✅          | Runner 工具循环 + HITL 暂停等 `hitl_response` + 中断贯通                                           | P1/P3   | 单测                                                |
+| P5   | ✅          | gateway 转发 + 前端工具展示与 HITL UI                                                              | P4      | WS e2e（stub：session→echo→tool_result→token→done） |
+| P6   | ✅ 配置就绪 | browser-use 等经 `MCP_SERVERS` stdio 接入（见 `.env.example`）；无 API Key 不强制拉起              | P2/P4   | 配置文档 + MCP client 单测                          |
+
+- 分层（Q9）：`agents/agent-runner.ts`（编排）→ `business/tool-registry.ts`/`tool-executor.ts`（harness）→ `business/llm-provider.ts`（模型）→ `business/tools/*`（内置工具）。依赖方向向下，工具执行不反向依赖 runner。
+- 可观测（Q72）：每次 tool_call/tool_result 落日志，带 requestId/callId/tool/args 摘要/耗时。
+- 构建轻量（Q71）：P1 不引新依赖（内置工具用 Node 内置 + fetch）；P2 引 MCP SDK 后对照 §四基线补测构建时间。
+- **插件 Hub（本地化 + 发现槽位）**：元数据 `PLUGIN_HUB_STORE_PATH`；包体 `PLUGIN_INSTALL_ROOT/<id>`。模型发现槽位默认最多 **40**（`PLUGIN_MAX_LOADED`）：**仅**在服务 bootstrap、**WebUI 打开**（`POST /plugin-hub/refresh-slots`）、以及 **每 30 分钟**（`PLUGIN_SLOT_REFRESH_MS`，默认 1800000）按使用频率重算加载集；运行中不因其它事件自动刷。满槽新加载时挤出频率最低者，同频挤队列最后一个。已加载但连接失败的插件 **每 5 分钟**重试（`PLUGIN_LOAD_RETRY_MS`，默认 300000）。内置/`MCP_SERVERS` 不占槽。模型工具：`search_plugins` / `install_plugin` / `list_plugins` / `configure_plugin` / `reload_plugin` / `uninstall_plugin`。
+
+## 7. 上下文 memory 与断点续联
+
+> Q71：不引入 LangGraph，自研轻量 `ConversationMemory` + checkpoint。
+> Q55：热路径 **L1 进程内存 → L2 Redis → 防抖异步刷 PostgreSQL**（300ms 合并；checkpoint / clear / purge 立即 flush）。Redis 不可用时降级 L1+防抖 PG，不阻断对话。
+
+| 能力       | 机制                                                                                                        |
+| ---------- | ----------------------------------------------------------------------------------------------------------- |
+| 多轮上下文 | `run` 时把会话 LLM messages 作为 `history` 回喂；每轮 `onMessagesUpdate` 写 L1/Redis，防抖落 PG             |
+| UI 还原    | 并行存 `SessionMessage[]`；重连 `sync` → hydrate（Redis 优先，否则 PG）→ `memory_sync`                      |
+| 中断/断线  | 产 `interrupted` 事件 + 存 checkpoint（`interrupted` / `awaiting_hitl`），立即刷盘                          |
+| 续联       | 控制消息 `resume`：HITL 重发 prompt，或带「继续完成」提示从中断点续跑                                       |
+| 前端       | `sessionStorage.waw.sessionId`；连上后自动 `sync`；断点条「继续」                                           |
+| 实时通道   | **WebSocket**（双向：`interrupt` / `hitl_response`）；gateway **50ms token 合并**降帧，不做硬限频；不改 SSE |
+
+协议增量：`sync` / `resume` 控制消息；`memory_sync` / `interrupted` 事件（见 `@waw/shared-types`）。
+
+Redis key：`waw:mem:{userId}:{sessionId}`（TTL 7d）；`REDIS_HOST` / `REDIS_PORT` / `REDIS_ENABLED`。
+
+## 8. 聊天 Markdown 与附件上传
+
+> 阈值：≤16MB 直传，>16MB 且 ≤50MB 分块；MIME 白名单（图片 / PDF / 文本 / 常见 Office）；客户端 SHA-256 秒传、图片压缩、分块并行（上限 3）；网关每用户每小时 10 次 init 限流。
+
+| 层                    | 职责                                                                        |
+| --------------------- | --------------------------------------------------------------------------- |
+| `@waw/shared-types`   | `Attachment` / `UPLOAD_POLICY` / `run.attachments`                          |
+| gateway `api/uploads` | init → PUT content/parts → complete；GET meta/content                       |
+| 存储                  | 配置 `MINIO_*` 用 MinIO；否则本地 `UPLOAD_LOCAL_DIR`（默认 `data/uploads`） |
+| web                   | `MarkdownBody`（GFM + sanitize）；`uploadFile`；Chat 附件芯片 / 拖拽粘贴    |
+| agent-service         | `run` 附带 `attachments`，把文件名与 URL 拼进 LLM 输入（暂不读字节/多模态） |
+
+环境变量见 `services/gateway/.env.example`（`MINIO_ENDPOINT` / `MINIO_BUCKET` / `PUBLIC_API_BASE` / `UPLOAD_LOCAL_DIR`）。

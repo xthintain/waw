@@ -34,9 +34,28 @@ const { MockWs } = vi.hoisted(() => {
 
 vi.mock('../src/services/agent-ws', () => ({ AgentWsClient: MockWs }))
 
+vi.mock('../src/services/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/services/api')>()
+  return {
+    ...actual,
+    llmHubApi: {
+      listPresets: vi.fn(async () => []),
+      snapshot: vi.fn(async () => ({ providers: [], models: [], activeModelId: null })),
+      activateModel: vi.fn(async () => ({})),
+    },
+    sessionsApi: {
+      updateMeta: vi.fn(async () => ({})),
+    },
+    pluginHubApi: {
+      list: vi.fn(async () => []),
+    },
+  }
+})
+
 describe('ChatPage', () => {
   beforeEach(() => {
     localStorage.clear()
+    sessionStorage.clear()
     localStorage.setItem(
       'waw.auth',
       JSON.stringify({ token: 'T', refreshToken: 'R', user: { userId: 'u', email: 'user@x.com' } }),
@@ -57,7 +76,7 @@ describe('ChatPage', () => {
     const { ChatPage } = await import('../src/pages/ChatPage')
     render(<ChatPage />)
     await waitFor(() => expect(screen.getByText('已连接')).toBeTruthy())
-    const input = screen.getByPlaceholderText('输入消息，回车发送') as HTMLInputElement
+    const input = screen.getByPlaceholderText(/\/goal/) as HTMLTextAreaElement
     fireEvent.change(input, { target: { value: '你好' } })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
@@ -87,7 +106,7 @@ describe('ChatPage', () => {
     const { ChatPage } = await import('../src/pages/ChatPage')
     render(<ChatPage />)
     await waitFor(() => expect(screen.getByText('已连接')).toBeTruthy())
-    fireEvent.change(screen.getByPlaceholderText('输入消息，回车发送'), { target: { value: 'hi' } })
+    fireEvent.change(screen.getByPlaceholderText(/\/goal/), { target: { value: 'hi' } })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
     await waitFor(() => expect(MockWs.last().sent).toHaveLength(1))
 
@@ -103,5 +122,200 @@ describe('ChatPage', () => {
 
     await waitFor(() => expect(MockWs.last().sent).toHaveLength(2))
     expect(MockWs.last().sent[1]).toEqual({ type: 'interrupt', requestId: 'r1' })
+  })
+
+  it('memory_sync 恢复历史；checkpoint 显示续联按钮', async () => {
+    sessionStorage.setItem('waw.sessionId', 's-restore')
+    const { ChatPage } = await import('../src/pages/ChatPage')
+    render(<ChatPage />)
+    await waitFor(() => expect(screen.getByText('已连接')).toBeTruthy())
+    await waitFor(() =>
+      expect(MockWs.last().sent.some((m) => (m as { type: string }).type === 'sync')).toBe(true),
+    )
+    MockWs.last().emit({
+      type: 'memory_sync',
+      sessionId: 's-restore',
+      messages: [
+        { id: '1', role: 'user', text: '上次的问题', createdAt: '2026-01-01T00:00:00.000Z' },
+        { id: '2', role: 'assistant', text: '上次的回答', createdAt: '2026-01-01T00:00:01.000Z' },
+      ],
+      checkpoint: {
+        requestId: 'r-old',
+        status: 'interrupted',
+        updatedAt: '2026-01-01T00:00:02.000Z',
+      },
+      sessionMeta: {
+        usedTokens: 4200,
+        limitTokens: 128000,
+        thresholdTokens: 100000,
+        compressed: false,
+      },
+    })
+    await waitFor(() => expect(screen.getByText('上次的问题')).toBeTruthy())
+    expect(screen.getByText('上次的回答')).toBeTruthy()
+    expect(screen.getByText('上下文')).toBeTruthy()
+    expect(screen.getByText(/4k \/ 128k/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: '继续' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '继续' }))
+    await waitFor(() =>
+      expect(MockWs.last().sent.some((m) => (m as { type: string }).type === 'resume')).toBe(true),
+    )
+  })
+
+  it('memory_sync 含 blocks 时还原工具卡片', async () => {
+    sessionStorage.setItem('waw.sessionId', 's-blocks')
+    const { ChatPage } = await import('../src/pages/ChatPage')
+    render(<ChatPage />)
+    await waitFor(() => expect(screen.getByText('已连接')).toBeTruthy())
+    await waitFor(() =>
+      expect(MockWs.last().sent.some((m) => (m as { type: string }).type === 'sync')).toBe(true),
+    )
+    MockWs.last().emit({
+      type: 'memory_sync',
+      sessionId: 's-blocks',
+      messages: [
+        {
+          id: '1',
+          role: 'assistant',
+          text: '前文后文',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          blocks: [
+            { kind: 'text', text: '前文' },
+            {
+              kind: 'tool',
+              run: {
+                callId: 'c1',
+                tool: 'shell_exec',
+                args: { description: '查目录', command: 'ls' },
+                status: 'success',
+                startedAt: 1,
+                finishedAt: 2,
+                result: {
+                  content: [
+                    {
+                      type: 'text',
+                      text: JSON.stringify({ exitCode: 0, stdout: 'ok\n', stderr: '' }),
+                    },
+                  ],
+                },
+              },
+            },
+            { kind: 'text', text: '后文' },
+          ],
+        },
+      ],
+      checkpoint: null,
+    })
+    await waitFor(() => expect(screen.getByText('前文')).toBeTruthy())
+    expect(screen.getByText('后文')).toBeTruthy()
+    expect(screen.getByText('查目录')).toBeTruthy()
+    expect(screen.queryByText(/🔧 shell_exec/)).toBeNull()
+  })
+
+  it('memory_sync legacy 🔧 文本解析为工具卡片', async () => {
+    sessionStorage.setItem('waw.sessionId', 's-legacy')
+    const { ChatPage } = await import('../src/pages/ChatPage')
+    render(<ChatPage />)
+    await waitFor(() => expect(screen.getByText('已连接')).toBeTruthy())
+    MockWs.last().emit({
+      type: 'memory_sync',
+      sessionId: 's-legacy',
+      messages: [
+        {
+          id: '1',
+          role: 'assistant',
+          text: '开始\n🔧 shell_exec({"description":"列目录","command":"ls"})\n→ exit 0 · ok',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      checkpoint: null,
+    })
+    await waitFor(() => expect(screen.getByText('开始')).toBeTruthy())
+    expect(screen.getByText('列目录')).toBeTruthy()
+    expect(screen.queryByText(/🔧 shell_exec/)).toBeNull()
+  })
+
+  it('tool_call / tool_result 渲染工具执行卡片而非 markdown 行内文本', async () => {
+    const { ChatPage } = await import('../src/pages/ChatPage')
+    render(<ChatPage />)
+    await waitFor(() => expect(screen.getByText('已连接')).toBeTruthy())
+    fireEvent.change(screen.getByPlaceholderText(/\/goal/), { target: { value: 'run shell' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(MockWs.last().sent).toHaveLength(1))
+
+    MockWs.last().emit({
+      type: 'tool_call',
+      tool: 'session',
+      args: { sessionId: 's1', requestId: 'r1' },
+      callId: 'session',
+      requestId: 'r1',
+    })
+    MockWs.last().emit({ type: 'token', text: '先说', requestId: 'r1' })
+    MockWs.last().emit({
+      type: 'tool_call',
+      tool: 'shell_exec',
+      args: { description: '查输出', command: 'echo hi' },
+      callId: 'c1',
+      requestId: 'r1',
+    })
+    await waitFor(() => expect(screen.getByText('查输出')).toBeTruthy())
+    expect(screen.getByText('先说')).toBeTruthy()
+    expect(screen.queryByText('工具执行 · 1')).toBeNull()
+    expect(screen.queryByText(/Shell 执行/)).toBeNull()
+
+    MockWs.last().emit({
+      type: 'tool_result',
+      callId: 'c1',
+      requestId: 'r1',
+      result: {
+        content: [
+          { type: 'text', text: JSON.stringify({ exitCode: 0, stdout: 'hi\n', stderr: '' }) },
+        ],
+        isError: false,
+      },
+    })
+    await waitFor(() => expect(screen.getByText('完成')).toBeTruthy())
+    expect(screen.getByText('exit 0 · hi')).toBeTruthy()
+    expect(screen.queryByText('stdout')).toBeNull()
+
+    fireEvent.click(screen.getByText('查输出'))
+    fireEvent.click(screen.getByText('结果'))
+    await waitFor(() => expect(screen.getByText('stdout')).toBeTruthy())
+    expect(screen.getByText('hi')).toBeTruthy()
+  })
+
+  it('run_timing 不提前结束 running，done 后才恢复发送按钮', async () => {
+    const { ChatPage } = await import('../src/pages/ChatPage')
+    render(<ChatPage />)
+    await waitFor(() => expect(screen.getByText('已连接')).toBeTruthy())
+    fireEvent.change(screen.getByPlaceholderText(/\/goal/), { target: { value: '测' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(MockWs.last().sent).toHaveLength(1))
+
+    MockWs.last().emit({
+      type: 'tool_call',
+      tool: 'session',
+      args: { sessionId: 's1', requestId: 'r1' },
+      callId: 'session',
+      requestId: 'r1',
+    })
+    MockWs.last().emit({
+      type: 'run_started',
+      requestId: 'r1',
+      startedAt: new Date().toISOString(),
+    })
+    MockWs.last().emit({ type: 'token', text: '流', requestId: 'r1' })
+    // 乱序/过早的 run_timing 不得结束 running
+    MockWs.last().emit({
+      type: 'run_timing',
+      requestId: 'r1',
+      elapsedMs: 1200,
+      endedAt: new Date().toISOString(),
+    })
+    await waitFor(() => expect(screen.getByText('流')).toBeTruthy())
+    expect(screen.getByRole('button', { name: '中断' })).toBeTruthy()
+
+    MockWs.last().emit({ type: 'done', requestId: 'r1' })
+    await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeTruthy())
   })
 })

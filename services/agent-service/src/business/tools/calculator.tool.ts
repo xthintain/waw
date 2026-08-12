@@ -1,0 +1,45 @@
+// calculator 工具：四则运算。显式分支求值，禁止 eval（安全）。
+import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
+import type { ToolHandler } from './tool-registry'
+
+export const calculatorTool: ToolDefinition = {
+  name: 'calculator',
+  description: '两个数的四则运算：a op b，op 取 add/sub/mul/div',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      a: { type: 'number', description: '左操作数' },
+      op: { type: 'string', enum: ['add', 'sub', 'mul', 'div'], description: '运算类型' },
+      b: { type: 'number', description: '右操作数' },
+    },
+    required: ['a', 'op', 'b'],
+  },
+  source: 'builtin',
+}
+
+export const calculatorHandler: ToolHandler = async (args): Promise<CallToolResult> => {
+  const a = Number(args.a)
+  const b = Number(args.b)
+  const op = String(args.op)
+  let r: number
+  switch (op) {
+    case 'add':
+      r = a + b
+      break
+    case 'sub':
+      r = a - b
+      break
+    case 'mul':
+      r = a * b
+      break
+    case 'div':
+      if (b === 0) {
+        return { content: [{ type: 'text', text: 'division by zero' }], isError: true }
+      }
+      r = a / b
+      break
+    default:
+      return { content: [{ type: 'text', text: `unknown op: ${op}` }], isError: true }
+  }
+  return { content: [{ type: 'text', text: String(r) }] }
+}

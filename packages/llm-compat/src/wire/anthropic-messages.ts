@@ -1,0 +1,214 @@
+import { buildAuthHeaders } from '../auth'
+import { buildUpstreamUrl } from '../endpoint'
+import { applyReasoningToBody } from '../reasoning'
+import type {
+  LlmMessage,
+  LlmOpenAiTool,
+  LlmStreamItem,
+  LlmWireAdapter,
+  LlmWireContext,
+} from '../types'
+
+interface ToolAcc {
+  id: string
+  name: string
+  args: string
+}
+
+/** Anthropic Messages API wire（精简 TS 版，借鉴 cc-switch transform.rs 消息映射） */
+export class AnthropicMessagesWire implements LlmWireAdapter {
+  readonly wireFormat = 'anthropic_messages' as const
+
+  async *stream(ctx: LlmWireContext): AsyncIterable<LlmStreamItem> {
+    const { profile, messages, signal, tools } = ctx
+    const apiKey = profile.apiKey?.trim()
+    if (!apiKey) throw new Error('LLM provider apiKey is required')
+
+    const url = buildUpstreamUrl(profile.baseUrl, 'anthropic_messages')
+    const body = buildAnthropicBody(
+      profile.model,
+      profile.temperature,
+      messages,
+      tools,
+      ctx.systemPrompt,
+    )
+    applyReasoningToBody(
+      {
+        wireFormat: 'anthropic_messages',
+        baseUrl: profile.baseUrl,
+        model: profile.model,
+      },
+      body,
+      ctx.reasoningEffort,
+    )
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...buildAuthHeaders(profile.authStrategy, apiKey),
+      },
+      body: JSON.stringify(body),
+      signal,
+    })
+    if (!res.ok || !res.body) {
+      const errText = await res.text().catch(() => '')
+      throw new Error(
+        `Anthropic LLM failed: ${res.status} ${res.statusText}${errText ? ` · ${errText.slice(0, 200)}` : ''}`,
+      )
+    }
+
+    yield* parseAnthropicSse(res.body, signal)
+  }
+}
+
+export function buildAnthropicBody(
+  model: string,
+  temperature: number,
+  messages: LlmMessage[],
+  tools?: LlmOpenAiTool[],
+  systemPrompt?: string,
+): Record<string, unknown> {
+  const anthropicMessages: unknown[] = []
+
+  for (const m of messages) {
+    if (m.role === 'user') {
+      anthropicMessages.push({ role: 'user', content: m.content })
+      continue
+    }
+    if (m.role === 'assistant') {
+      const blocks: unknown[] = []
+      if (m.content) blocks.push({ type: 'text', text: m.content })
+      for (const tc of m.tool_calls ?? []) {
+        blocks.push({
+          type: 'tool_use',
+          id: tc.id,
+          name: tc.function.name,
+          input: safeParseArgs(tc.function.arguments),
+        })
+      }
+      anthropicMessages.push({
+        role: 'assistant',
+        content: blocks.length ? blocks : [{ type: 'text', text: '' }],
+      })
+      continue
+    }
+    if (m.role === 'tool') {
+      anthropicMessages.push({
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: m.tool_call_id,
+            content: m.content,
+          },
+        ],
+      })
+    }
+  }
+
+  const body: Record<string, unknown> = {
+    model,
+    max_tokens: 8192,
+    temperature,
+    stream: true,
+    messages: anthropicMessages,
+  }
+  if (systemPrompt?.trim()) {
+    body.system = systemPrompt.trim()
+  }
+  if (tools?.length) {
+    body.tools = tools.map((t) => ({
+      name: t.function.name,
+      description: t.function.description,
+      input_schema: t.function.parameters,
+    }))
+  }
+  return body
+}
+
+async function* parseAnthropicSse(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+): AsyncIterable<LlmStreamItem> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  const toolAcc = new Map<number, ToolAcc>()
+
+  try {
+    for (;;) {
+      if (signal.aborted) break
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const blocks = buffer.split('\n\n')
+      buffer = blocks.pop() ?? ''
+      for (const block of blocks) {
+        const lines = block.split('\n')
+        let event = ''
+        let data = ''
+        for (const line of lines) {
+          if (line.startsWith('event:')) event = line.slice(6).trim()
+          if (line.startsWith('data:')) data = line.slice(5).trim()
+        }
+        if (!data) continue
+        try {
+          const json = JSON.parse(data) as Record<string, unknown>
+          if (event === 'content_block_delta') {
+            const delta = json.delta as {
+              type?: string
+              text?: string
+              thinking?: string
+              partial_json?: string
+            }
+            if (delta?.type === 'text_delta' && delta.text) {
+              yield { type: 'text', text: delta.text }
+            }
+            if (
+              (delta?.type === 'thinking_delta' || delta?.type === 'reasoning_delta') &&
+              typeof delta.thinking === 'string' &&
+              delta.thinking
+            ) {
+              yield { type: 'thinking', text: delta.thinking }
+            }
+            if (delta?.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
+              const idx = json.index as number
+              const cur = toolAcc.get(idx) ?? { id: '', name: '', args: '' }
+              cur.args += delta.partial_json
+              toolAcc.set(idx, cur)
+            }
+          }
+          if (event === 'content_block_start') {
+            const block = json.content_block as { type?: string; id?: string; name?: string }
+            if (block?.type === 'tool_use') {
+              const idx = json.index as number
+              toolAcc.set(idx, { id: block.id ?? '', name: block.name ?? '', args: '' })
+            }
+          }
+          if (event === 'message_stop') {
+            for (const a of toolAcc.values()) {
+              if (a.id && a.name) {
+                yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
+              }
+            }
+            toolAcc.clear()
+          }
+        } catch {
+          // ignore malformed SSE chunk
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+function safeParseArgs(args: string): unknown {
+  if (!args) return {}
+  try {
+    return JSON.parse(args)
+  } catch {
+    return { _raw: args }
+  }
+}

@@ -1,1 +1,34 @@
 @import 'tailwindcss';
+
+@keyframes tool-desc-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes tool-desc-enter {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tool-desc-enter {
+  animation: tool-desc-enter 0.35s ease-out forwards;
+}
+
+.tool-desc-breathe {
+  animation: tool-desc-breathe 1.8s ease-in-out infinite;
+}
+
+.tool-desc-settled {
+  animation: tool-desc-enter 0.35s ease-out forwards;
+}

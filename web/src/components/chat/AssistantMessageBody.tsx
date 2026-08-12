@@ -1,0 +1,53 @@
+import { MarkdownBody } from '../MarkdownBody'
+import { ToolExecutionCard } from '../ToolExecutionCard'
+import { ThinkingBlock } from './ThinkingBlock'
+import type { AssistantBlock } from '../../lib/assistant-blocks'
+
+function lastTextIndex(blocks: AssistantBlock[]): number {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    if (blocks[i]?.kind === 'text') return i
+  }
+  return -1
+}
+
+export function AssistantMessageBody({
+  blocks,
+  streaming,
+}: {
+  blocks: AssistantBlock[]
+  streaming?: boolean
+}) {
+  if (blocks.length === 0) {
+    if (streaming) {
+      return <span className="animate-pulse text-gray-400">▋</span>
+    }
+    return <span className="text-gray-400">…</span>
+  }
+
+  const streamingTextIdx = streaming ? lastTextIndex(blocks) : -1
+  const hasVisibleBody = blocks.some(
+    (b) => b.kind === 'text' || b.kind === 'tool' || b.kind === 'thinking',
+  )
+
+  return (
+    <div className="min-w-0 space-y-1.5 overflow-x-auto overflow-y-visible">
+      {blocks.map((block, index) => {
+        if (block.kind === 'tool') {
+          return <ToolExecutionCard key={block.run.callId} run={block.run} />
+        }
+        if (block.kind === 'thinking') {
+          return <ThinkingBlock key={block.id} block={block} />
+        }
+        return (
+          <MarkdownBody
+            key={`text-${index}`}
+            text={block.text}
+            streaming={streaming && index === streamingTextIdx}
+          />
+        )
+      })}
+      {streaming && !hasVisibleBody ? <span className="animate-pulse text-gray-400">▋</span> : null}
+      {streaming && hasVisibleBody ? <span className="animate-pulse text-gray-400">▋</span> : null}
+    </div>
+  )
+}

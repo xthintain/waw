@@ -46,14 +46,16 @@
 
 ### 选定项证据
 
-| 候选                   | context7 证据                                                                             | 结论                     |
-| ---------------------- | ----------------------------------------------------------------------------------------- | ------------------------ |
-| LangGraph（JS/Python） | High rep；已发 1.0.x 稳定版；5019 snippets（Python ref）；durable execution + HITL + 流式 | ✅ 选 JS 版（后端全 TS） |
-| NestJS                 | High rep；v11.1.x；3637 snippets                                                          | ✅ 后端框架              |
-| FastAPI（备选）        | High rep；2349 snippets                                                                   | 用户选 Node 路线，未采用 |
-| React                  | High rep；v19；6052 snippets                                                              | ✅ 前端                  |
-| Nacos                  | High rep；Node/Go/Python SDK；2258 snippets；官方描述含 AI agent 管理                     | ✅ 配置+服务发现         |
-| Unleash                | High rep；React/Node/JS SDK；9551 snippets                                                | ✅ Feature Flags         |
+| 候选                          | context7 证据                                                                                                     | 结论                            |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| LangGraph（JS/Python）        | High rep；已发 1.0.x 稳定版；5019 snippets（Python ref）；durable execution + HITL + 流式                         | ✅ 选 JS 版（后端全 TS）        |
+| NestJS                        | High rep；v11.1.x；3637 snippets                                                                                  | ✅ 后端框架                     |
+| FastAPI（备选）               | High rep；2349 snippets                                                                                           | 用户选 Node 路线，未采用        |
+| React                         | High rep；v19；6052 snippets                                                                                      | ✅ 前端                         |
+| Nacos                         | High rep；Node/Go/Python SDK；2258 snippets；官方描述含 AI agent 管理                                             | ✅ 配置+服务发现                |
+| Unleash                       | High rep；React/Node/JS SDK；9551 snippets                                                                        | ✅ Feature Flags                |
+| MCP（Model Context Protocol） | High rep；6434 snippets；Anthropic 开放标准；官方 TS SDK；Tool/CallToolResult 接口                                | ✅ 工具定义/执行标准（harness） |
+| OpenAI tool_use               | 事实标准；所有 OpenAI 兼容 API 支持；messages+tools / delta.tool_calls；inputSchema 与 MCP 同为 JSON Schema，兼容 | ✅ LLM 工具调用协议             |
 
 ### 淘汰项
 
@@ -68,14 +70,16 @@
 
 ## 三、偏离默认项汇总
 
-| 偏离项           | 默认值         | 采用值            | 偏离依据                                                |
-| ---------------- | -------------- | ----------------- | ------------------------------------------------------- |
-| Q6 后端架构      | 模块化单体     | 微服务            | 用户明确指定（M2 覆盖）                                 |
-| Q7 前端渲染      | SSR（Next.js） | CSR（Vite+React） | 落在 Q7 明确的 CSR 适用场景（登录后 dashboard，无 SEO） |
-| Q8 仓库组织      | Polyrepo       | Monorepo          | 满足 Q8 切换条件（共享类型 / 原子提交 / 多服务）        |
-| 必问 #7 配置管理 | .env           | 配置中心（Nacos） | 用户明确指定（M2 覆盖）                                 |
+| 偏离项                       | 默认值         | 采用值                              | 偏离依据                                                                                                                                                                                                                                                                  |
+| ---------------------------- | -------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q6 后端架构                  | 模块化单体     | 微服务                              | 用户明确指定（M2 覆盖）                                                                                                                                                                                                                                                   |
+| Q7 前端渲染                  | SSR（Next.js） | CSR（Vite+React）                   | 落在 Q7 明确的 CSR 适用场景（登录后 dashboard，无 SEO）                                                                                                                                                                                                                   |
+| Q8 仓库组织                  | Polyrepo       | Monorepo                            | 满足 Q8 切换条件（共享类型 / 原子提交 / 多服务）                                                                                                                                                                                                                          |
+| 必问 #7 配置管理             | .env           | 配置中心（Nacos）                   | 用户明确指定（M2 覆盖）                                                                                                                                                                                                                                                   |
+| 工具/harness 标准（M3 泛化） | 规范未覆盖     | MCP 工具标准 + OpenAI tool_use 协议 | Q73 调研：MCP（Anthropic 开放标准，High rep / 6434 snippets / 官方 TS SDK）作工具定义/执行；OpenAI tool_use（事实标准，所有兼容 API 支持）作 LLM 调用协议；inputSchema 同为 JSON Schema 兼容。P2 引入 `@modelcontextprotocol/sdk` 连外部 MCP server（含 browser-use MCP） |
 
 > 注：Q6 与配置中心两项偏离由用户明确指定，遵从；但带来更高运维复杂度，已由 infra 编排（docker-compose 含 Nacos）兜底。
+> 注：工具/harness 补全走 M3 泛化原则（规范未覆盖 agent 工具调用专项）。分阶段 P0–P6 见 `docs/architecture.md` §6（均已落地；P6 为 `MCP_SERVERS` 配置就绪，填入 browser-use-mcp 等即可热接）。P2 引入 MCP SDK 属重量级依赖，已对照 Q71 基线评估（agent-service 新增 1 个生产依赖 + 其传递依赖，构建时间预期增量 <1s，超预期需补测）。
 
 ---
 
@@ -93,7 +97,7 @@
 | 测试（vitest run）         | —       | 全量 ~4s / 14 文件 56 用例全绿（auth13 + gateway11 + agent16 + web16） |
 | 前端增量（HMR）            | < 500ms | _待 dev 实跑测_                                                        |
 
-> 每次新增重量级依赖前对照本基线评估，超出预期需在本文件注明理由。填充血肉（auth + 聊天 UI + WS 流式）后前端产物从 172KB→179KB JS、CSS 从 6.6KB→10.2KB，仍远低于红线；未引入 LangGraph.js，改用自研可中断 async generator（更轻，符合 Q71）。
+> 每次新增重量级依赖前对照本基线评估，超出预期需在本文件注明理由。填充血肉（auth + 聊天 UI + WS 流式）后前端产物从 172KB→179KB JS、CSS 从 6.6KB→10.2KB，仍远低于红线；未引入 LangGraph.js，改用自研可中断 async generator（更轻，符合 Q71）。聊天 Markdown 引入 `react-markdown` + `remark-gfm` + `rehype-sanitize`（sanitize 满足 Q48）；上传用 `minio` SDK，无 MinIO 时回落本地目录（见 `architecture.md` §8）。
 
 ---
 

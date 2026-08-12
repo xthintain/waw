@@ -4,9 +4,9 @@
   "private": true,
   "description": "API 网关：路由、OAuth2 鉴权、WebSocket 接入",
   "scripts": {
-    "dev": "nest start --watch",
+    "dev": "PORT=3000 nest start --watch",
     "build": "nest build",
-    "start": "node dist/main.js",
+    "start": "PORT=3000 node dist/main.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit"
@@ -17,8 +17,10 @@
     "@nestjs/platform-fastify": "^11.0.0",
     "@nestjs/platform-ws": "^11.0.0",
     "@nestjs/websockets": "^11.0.0",
+    "@waw/shared-types": "workspace:*",
     "fastify": "^5.0.0",
     "jsonwebtoken": "^9.0.2",
+    "minio": "^8.0.7",
     "pino": "^9.4.0",
     "pino-http": "^10.3.0",
     "reflect-metadata": "^0.2.2",
@@ -28,8 +30,8 @@
     "@nestjs/cli": "^11.0.0",
     "@nestjs/schematics": "^11.0.0",
     "@types/jsonwebtoken": "^9.0.7",
+    "@types/minio": "^7.1.1",
     "@types/node": "^22.7.0",
-    "@waw/shared-types": "workspace:*",
     "pino-pretty": "^11.2.2",
     "typescript": "^5.6.3",
     "vitest": "^2.1.0"

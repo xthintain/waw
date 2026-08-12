@@ -1,6 +1,7 @@
 // auth-service 数据模型。骨架阶段仅定义 User；会话/项目/工具由 workspace-service。
 generator client {
   provider = "prisma-client-js"
+  output   = "../generated/prisma-auth-client"
 }
 
 datasource db {

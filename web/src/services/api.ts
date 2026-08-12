@@ -23,6 +23,29 @@ export function getAuthToken(): string | null {
   return authToken
 }
 
+function extractErrorDetail(payload: unknown): string | undefined {
+  if (typeof payload === 'string' && payload.trim()) return payload
+  if (!payload || typeof payload !== 'object') return undefined
+  const o = payload as Record<string, unknown>
+  if (typeof o.message === 'string' && o.message.trim()) return o.message
+  if (o.message && typeof o.message === 'object') {
+    const inner = o.message as Record<string, unknown>
+    if (typeof inner.message === 'string' && inner.message.trim()) return inner.message
+    if (typeof inner.error === 'string' && inner.error.trim()) return inner.error
+  }
+  if (typeof o.error === 'string' && o.error.trim()) return o.error
+  return undefined
+}
+
+export function formatApiError(err: unknown): string {
+  if (err instanceof Error && err.message && err.message !== '[object Object]') {
+    return err.message
+  }
+  const fromObj = extractErrorDetail(err)
+  if (fromObj) return fromObj
+  return '请求失败'
+}
+
 async function request<T>(path: string, method: string, body?: unknown): Promise<T> {
   // 每次请求生成 requestId 并注入日志上下文，便于跨边界串链路（Q72）
   const requestId = crypto.randomUUID()
@@ -47,12 +70,21 @@ async function request<T>(path: string, method: string, body?: unknown): Promise
       let detail = `${res.status}`
       try {
         const err = await res.json()
-        detail =
-          (err as { message?: string }).message ?? (err as { error?: string }).error ?? detail
+        detail = extractErrorDetail(err) ?? detail
       } catch {
         // 非 JSON 错误体
       }
       throw new Error(detail)
+    }
+    if (res.status === 204) {
+      return undefined as T
+    }
+    // 兼容测试 mock（只有 json）与真实 Response
+    const maybeText = (res as Response & { text?: () => Promise<string> }).text
+    if (typeof maybeText === 'function') {
+      const text = await maybeText.call(res)
+      if (!text) return undefined as T
+      return JSON.parse(text) as T
     }
     return (await res.json()) as T
   } catch (err) {
@@ -70,9 +102,142 @@ export const authApi = {
     request<AuthResult>('/auth/local/login', 'POST', { email, password }),
   register: (email: string, password: string) =>
     request<AuthResult>('/auth/local/register', 'POST', { email, password }),
+  refresh: (refreshToken: string) => request<AuthResult>('/auth/refresh', 'POST', { refreshToken }),
   me: () => request<{ userId: string; email: string }>('/auth/me', 'GET'),
 }
 
 export async function apiGet<T>(path: string): Promise<T> {
   return request<T>(path, 'GET')
+}
+
+export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>(path, 'POST', body ?? {})
+}
+
+export async function apiDelete<T = void>(path: string): Promise<T> {
+  return request<T>(path, 'DELETE')
+}
+
+export async function apiPut<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>(path, 'PUT', body ?? {})
+}
+
+export async function apiPatch<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>(path, 'PATCH', body ?? {})
+}
+
+export const workspaceApi = {
+  listAgents: () => apiGet<import('@waw/shared-types').Agent[]>('/agents'),
+  listSessions: (includeArchived = false) =>
+    apiGet<import('@waw/shared-types').Session[]>(
+      includeArchived ? '/sessions?includeArchived=1' : '/sessions',
+    ),
+  createSession: (title?: string) =>
+    apiPost<import('@waw/shared-types').Session>('/sessions', title ? { title } : {}),
+  archiveSession: (id: string) =>
+    apiPost<import('@waw/shared-types').Session>(`/sessions/${encodeURIComponent(id)}/archive`),
+  unarchiveSession: (id: string) =>
+    apiPost<import('@waw/shared-types').Session>(`/sessions/${encodeURIComponent(id)}/unarchive`),
+  deleteSession: (id: string) => apiDelete(`/sessions/${encodeURIComponent(id)}`),
+  clearActiveSessions: () => apiDelete<{ deleted: string[] }>('/sessions'),
+  listTools: () => apiGet<import('@waw/shared-types').ToolDefinition[]>('/tools'),
+}
+
+export const sessionsApi = {
+  updateMeta: (id: string, body: import('@waw/shared-types').UpdateSessionRequest) =>
+    apiPatch<import('@waw/shared-types').Session>(`/sessions/${encodeURIComponent(id)}`, body),
+}
+
+export const pluginHubApi = {
+  list: () => apiGet<import('@waw/shared-types').PluginHubEntry[]>('/plugin-hub'),
+  get: (id: string) =>
+    apiGet<import('@waw/shared-types').PluginHubEntry>(`/plugin-hub/${encodeURIComponent(id)}`),
+  install: (body: import('@waw/shared-types').InstallPluginRequest) =>
+    apiPost<import('@waw/shared-types').PluginHubEntry>('/plugin-hub', body),
+  resolveRef: (body: import('@waw/shared-types').InstallPluginRefRequest) =>
+    apiPost<import('@waw/shared-types').ResolvePluginRefResult>('/plugin-hub/resolve-ref', body),
+  searchRef: (body: import('@waw/shared-types').SearchPluginRefRequest) =>
+    apiPost<import('@waw/shared-types').SearchPluginRefResult>('/plugin-hub/search-ref', body),
+  installRef: (body: import('@waw/shared-types').InstallPluginRefRequest) =>
+    apiPost<import('@waw/shared-types').PluginHubEntry>('/plugin-hub/install-ref', body),
+  /** 模型/agent 自主安装预设接口 */
+  agentInstall: (body: import('@waw/shared-types').AgentInstallPluginRequest) =>
+    apiPost<import('@waw/shared-types').PluginHubEntry>('/plugin-hub/agent/install', body),
+  update: (id: string, body: import('@waw/shared-types').UpdatePluginRequest) =>
+    apiPut<import('@waw/shared-types').PluginHubEntry>(
+      `/plugin-hub/${encodeURIComponent(id)}`,
+      body,
+    ),
+  remove: (id: string) => apiDelete(`/plugin-hub/${encodeURIComponent(id)}`),
+  /** 重新加载全部插件（MCP 重连）并返回最新列表 */
+  reload: () => apiPost<import('@waw/shared-types').PluginHubEntry[]>('/plugin-hub/reload'),
+  /** WebUI 打开时按使用频率刷新发现槽位 */
+  refreshSlots: () =>
+    apiPost<import('@waw/shared-types').PluginHubEntry[]>('/plugin-hub/refresh-slots'),
+  reloadOne: (id: string) =>
+    apiPost<import('@waw/shared-types').PluginHubEntry>(
+      `/plugin-hub/${encodeURIComponent(id)}/reload`,
+    ),
+}
+
+export const llmHubApi = {
+  listPresets: () => apiGet<import('@waw/shared-types').LlmProviderPresetDto[]>('/llm-hub/presets'),
+  snapshot: () => apiGet<import('@waw/shared-types').LlmHubSnapshot>('/llm-hub'),
+  installFromPreset: (body: import('@waw/shared-types').InstallLlmFromPresetRequest) =>
+    apiPost<import('@waw/shared-types').InstallLlmFromPresetResult>('/llm-hub/from-preset', body),
+  installProvider: (body: import('@waw/shared-types').InstallLlmProviderRequest) =>
+    apiPost<import('@waw/shared-types').LlmProviderEntry>('/llm-hub/providers', body),
+  updateProvider: (id: string, body: import('@waw/shared-types').UpdateLlmProviderRequest) =>
+    apiPut<import('@waw/shared-types').LlmProviderEntry>(
+      `/llm-hub/providers/${encodeURIComponent(id)}`,
+      body,
+    ),
+  removeProvider: (id: string) => apiDelete(`/llm-hub/providers/${encodeURIComponent(id)}`),
+  addModel: (body: import('@waw/shared-types').AddLlmModelRequest) =>
+    apiPost<import('@waw/shared-types').LlmModelEntry>('/llm-hub/models', body),
+  updateModel: (id: string, body: import('@waw/shared-types').UpdateLlmModelRequest) =>
+    apiPut<import('@waw/shared-types').LlmModelEntry>(
+      `/llm-hub/models/${encodeURIComponent(id)}`,
+      body,
+    ),
+  activateModel: (id: string) =>
+    apiPost<import('@waw/shared-types').LlmModelEntry>(
+      `/llm-hub/models/${encodeURIComponent(id)}/activate`,
+    ),
+  removeModel: (id: string) => apiDelete(`/llm-hub/models/${encodeURIComponent(id)}`),
+}
+
+export const settingsApi = {
+  get: () => apiGet<import('@waw/shared-types').WorkspaceSettings>('/settings'),
+  update: (body: import('@waw/shared-types').UpdateWorkspaceSettingsRequest) =>
+    apiPut<import('@waw/shared-types').WorkspaceSettings>('/settings', body),
+}
+
+export const workflowsApi = {
+  validate: (body: import('@waw/shared-types').ValidateWorkflowRequest) =>
+    apiPost<import('@waw/shared-types').ValidateWorkflowResult>('/workflows/validate', body),
+  objectInfo: () =>
+    apiGet<import('@waw/shared-types').WorkflowObjectInfo>('/workflows/object_info'),
+  objectInfoOne: (classType: string) =>
+    apiGet<Record<string, unknown>>(`/workflows/object_info/${encodeURIComponent(classType)}`),
+  createRun: (body: import('@waw/shared-types').CreateWorkflowRunRequest) =>
+    apiPost<import('@waw/shared-types').WorkflowRunSummary>('/workflows/runs', body),
+  getRun: (id: string) =>
+    apiGet<import('@waw/shared-types').WorkflowRunSummary>(
+      `/workflows/runs/${encodeURIComponent(id)}`,
+    ),
+  cancelRun: (id: string) =>
+    apiPost<import('@waw/shared-types').WorkflowRunSummary>(
+      `/workflows/runs/${encodeURIComponent(id)}/cancel`,
+    ),
+  listTemplates: () =>
+    apiGet<import('@waw/shared-types').WorkflowTemplate[]>('/workflows/templates'),
+  createTemplate: (body: import('@waw/shared-types').CreateWorkflowTemplateRequest) =>
+    apiPost<import('@waw/shared-types').WorkflowTemplate>('/workflows/templates', body),
+  updateTemplate: (id: string, body: import('@waw/shared-types').UpdateWorkflowTemplateRequest) =>
+    apiPatch<import('@waw/shared-types').WorkflowTemplate>(
+      `/workflows/templates/${encodeURIComponent(id)}`,
+      body,
+    ),
+  removeTemplate: (id: string) => apiDelete(`/workflows/templates/${encodeURIComponent(id)}`),
 }

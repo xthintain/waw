@@ -1,0 +1,189 @@
+// 插件生命周期内置工具：list / configure / reload / uninstall（install 见 install-plugin.tool）。
+import type {
+  CallToolResult,
+  McpHubConfig,
+  PluginHubEntry,
+  ToolDefinition,
+} from '@waw/shared-types'
+import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
+import type { ToolHandler, ToolRegistry } from './tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+
+function summarize(entry: PluginHubEntry): Record<string, unknown> {
+  const cfg = entry.config as McpHubConfig
+  return {
+    id: entry.id,
+    name: entry.name,
+    kind: entry.kind,
+    status: entry.status,
+    statusMessage: entry.statusMessage,
+    loaded: entry.loaded ?? false,
+    useCount: entry.useCount ?? 0,
+    toolCount: entry.toolCount,
+    tools: entry.tools.map((t) => t.name),
+    packageRef: cfg.packageRef,
+    version: cfg.version,
+    resolvedVersion: cfg.resolvedVersion,
+    installPath: cfg.installPath,
+    readonly: entry.readonly,
+  }
+}
+
+function textResult(data: unknown, isError = false): CallToolResult {
+  return {
+    content: [
+      { type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data, null, 2) },
+    ],
+    isError,
+  }
+}
+
+export const listPluginsTool: ToolDefinition = {
+  name: 'list_plugins',
+  description:
+    '列出插件 Hub：含 loaded/useCount。模型发现槽位最多 40 个（内置/env 不占槽）；未 loaded 的插件工具对模型不可见，请用 search_plugins 搜索并 load。',
+  inputSchema: { type: 'object', properties: {} },
+  source: 'builtin',
+}
+
+export const configurePluginTool: ToolDefinition = {
+  name: 'configure_plugin',
+  description:
+    '更新已安装插件配置：可改 name、description、env、version（version 变更会触发本地重装）。不可改内置/env 只读项。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      id: { type: 'string', description: '插件 id（list_plugins 返回）' },
+      name: { type: 'string' },
+      description: { type: 'string' },
+      version: { type: 'string', description: 'npm 版本；变更则重装到 data/plugins/<id>' },
+      env: {
+        type: 'object',
+        description: '合并写入 MCP env（字符串键值）',
+        additionalProperties: { type: 'string' },
+      },
+    },
+    required: ['id'],
+  },
+  source: 'builtin',
+}
+
+export const reloadPluginTool: ToolDefinition = {
+  name: 'reload_plugin',
+  description: '重新加载插件：传入 id 则重载单个（npm 包会 ensure 本地安装）；不传 id 则重载全部。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      id: { type: 'string', description: '可选；省略则 reload all' },
+    },
+  },
+  source: 'builtin',
+}
+
+export const uninstallPluginTool: ToolDefinition = {
+  name: 'uninstall_plugin',
+  description: '删除插件：断开 MCP、移除 Hub 元数据，并删除项目本地 data/plugins/<id> 安装目录。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      id: { type: 'string', description: '插件 id' },
+    },
+    required: ['id'],
+  },
+  source: 'builtin',
+}
+
+export function createListPluginsHandler(hub: PluginHubService): ToolHandler {
+  return async (): Promise<CallToolResult> => {
+    return textResult(hub.list().map(summarize))
+  }
+}
+
+export function createConfigurePluginHandler(hub: PluginHubService): ToolHandler {
+  return async (args): Promise<CallToolResult> => {
+    const id = String(args.id ?? '').trim()
+    if (!id) return textResult('id is required', true)
+    const existing = hub.get(id)
+    if (!existing) return textResult(`plugin not found: ${id}`, true)
+    if (existing.readonly) return textResult('plugin is readonly', true)
+
+    const name = args.name !== undefined ? String(args.name) : undefined
+    const description = args.description !== undefined ? String(args.description) : undefined
+    const version = args.version !== undefined ? String(args.version) : undefined
+    const envRaw = args.env
+    let env: Record<string, string> | undefined
+    if (envRaw && typeof envRaw === 'object' && !Array.isArray(envRaw)) {
+      env = {}
+      for (const [k, v] of Object.entries(envRaw as Record<string, unknown>)) {
+        env[k] = String(v)
+      }
+    }
+
+    const prevCfg = existing.config as McpHubConfig
+    const nextCfg: McpHubConfig | undefined =
+      existing.kind === 'mcp' && (version !== undefined || env)
+        ? {
+            ...prevCfg,
+            ...(version !== undefined ? { version } : {}),
+            ...(env ? { env: { ...(prevCfg.env ?? {}), ...env } } : {}),
+          }
+        : undefined
+
+    try {
+      const entry = await hub.update(id, {
+        name,
+        description,
+        config: nextCfg,
+      })
+      return textResult(summarize(entry), entry.status === 'error')
+    } catch (err) {
+      return textResult(err instanceof Error ? err.message : String(err), true)
+    }
+  }
+}
+
+export function createReloadPluginHandler(hub: PluginHubService): ToolHandler {
+  return async (args): Promise<CallToolResult> => {
+    const id = args.id !== undefined ? String(args.id).trim() : ''
+    try {
+      if (id) {
+        const entry = await hub.reloadOne(id)
+        return textResult(summarize(entry), entry.status === 'error')
+      }
+      const list = await hub.reloadAll()
+      return textResult(list.map(summarize))
+    } catch (err) {
+      return textResult(err instanceof Error ? err.message : String(err), true)
+    }
+  }
+}
+
+export function createUninstallPluginHandler(hub: PluginHubService): ToolHandler {
+  return async (args): Promise<CallToolResult> => {
+    const id = String(args.id ?? '').trim()
+    if (!id) return textResult('id is required', true)
+    try {
+      await hub.remove(id)
+      return textResult({ ok: true, removed: id })
+    } catch (err) {
+      return textResult(err instanceof Error ? err.message : String(err), true)
+    }
+  }
+}
+
+export function registerPluginLifecycleTools(registry: ToolRegistry, hub: PluginHubService): void {
+  const wrap = (def: ToolDefinition, handler: ToolHandler) =>
+    registry.register(
+      {
+        ...def,
+        pluginId: BUILTIN_PLUGIN_ID,
+        pluginName: BUILTIN_PLUGIN_NAME,
+        source: def.source ?? 'builtin',
+      },
+      handler,
+    )
+  wrap(listPluginsTool, createListPluginsHandler(hub))
+  wrap(configurePluginTool, createConfigurePluginHandler(hub))
+  wrap(reloadPluginTool, createReloadPluginHandler(hub))
+  wrap(uninstallPluginTool, createUninstallPluginHandler(hub))
+}

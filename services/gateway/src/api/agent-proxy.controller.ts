@@ -1,0 +1,361 @@
+// agent-service 目录代理：/api/agents|/sessions|/tools → agent-service（JWT 由 gateway 守卫校验）。
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+} from '@nestjs/common'
+import type { FastifyRequest } from 'fastify'
+import { ProxyService } from '../business/proxy.service'
+import type { GatewayConfig } from '../config/config'
+
+@Controller('api')
+export class AgentProxyController {
+  constructor(
+    private readonly proxy: ProxyService,
+    @Inject('GatewayConfig') private readonly cfg: GatewayConfig,
+  ) {}
+
+  @Get('agents')
+  listAgents(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/agents', 'GET')
+  }
+
+  @Get('sessions')
+  listSessions(
+    @Req() req: FastifyRequest,
+    @Query('includeArchived') includeArchived?: string,
+  ): Promise<{ status: number; body: unknown }> {
+    const q = includeArchived ? `?includeArchived=${encodeURIComponent(includeArchived)}` : ''
+    return this.forward(req, `/sessions${q}`, 'GET')
+  }
+
+  @Post('sessions')
+  createSession(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/sessions', 'POST', body)
+  }
+
+  @Patch('sessions/:id')
+  patchSession(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/sessions/${encodeURIComponent(id)}`, 'PATCH', body)
+  }
+
+  @Post('sessions/:id/archive')
+  archiveSession(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/sessions/${encodeURIComponent(id)}/archive`, 'POST')
+  }
+
+  @Post('sessions/:id/unarchive')
+  unarchiveSession(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/sessions/${encodeURIComponent(id)}/unarchive`, 'POST')
+  }
+
+  @Delete('sessions/:id')
+  deleteSession(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/sessions/${encodeURIComponent(id)}`, 'DELETE')
+  }
+
+  @Delete('sessions')
+  clearSessions(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/sessions', 'DELETE')
+  }
+
+  @Get('tools')
+  listTools(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/tools', 'GET')
+  }
+
+  @Get('plugin-hub')
+  listPluginHub(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/plugin-hub', 'GET')
+  }
+
+  @Post('plugin-hub/resolve-ref')
+  resolvePluginRef(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/plugin-hub/resolve-ref', 'POST', body)
+  }
+
+  @Post('plugin-hub/search-ref')
+  searchPluginRef(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/plugin-hub/search-ref', 'POST', body)
+  }
+
+  @Post('plugin-hub/install-ref')
+  installPluginRef(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/plugin-hub/install-ref', 'POST', body)
+  }
+
+  @Post('plugin-hub/agent/install')
+  agentInstallPlugin(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/plugin-hub/agent/install', 'POST', body)
+  }
+
+  @Post('plugin-hub/reload')
+  reloadPluginHub(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/plugin-hub/reload', 'POST')
+  }
+
+  @Post('plugin-hub/refresh-slots')
+  refreshPluginSlots(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/plugin-hub/refresh-slots', 'POST')
+  }
+
+  @Post('plugin-hub/:id/reload')
+  reloadPluginHubOne(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/plugin-hub/${encodeURIComponent(id)}/reload`, 'POST')
+  }
+
+  @Get('plugin-hub/:id')
+  getPluginHub(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/plugin-hub/${encodeURIComponent(id)}`, 'GET')
+  }
+
+  @Post('plugin-hub')
+  installPluginHub(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/plugin-hub', 'POST', body)
+  }
+
+  @Put('plugin-hub/:id')
+  updatePluginHub(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/plugin-hub/${encodeURIComponent(id)}`, 'PUT', body)
+  }
+
+  @Delete('plugin-hub/:id')
+  deletePluginHub(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/plugin-hub/${encodeURIComponent(id)}`, 'DELETE')
+  }
+
+  @Get('llm-hub/presets')
+  listLlmPresets(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/llm-hub/presets', 'GET')
+  }
+
+  @Get('llm-hub')
+  listLlmHub(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/llm-hub', 'GET')
+  }
+
+  @Post('llm-hub/from-preset')
+  installLlmFromPreset(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/llm-hub/from-preset', 'POST', body)
+  }
+
+  @Post('llm-hub/providers')
+  installLlmProvider(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/llm-hub/providers', 'POST', body)
+  }
+
+  @Put('llm-hub/providers/:id')
+  updateLlmProvider(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/llm-hub/providers/${encodeURIComponent(id)}`, 'PUT', body)
+  }
+
+  @Delete('llm-hub/providers/:id')
+  deleteLlmProvider(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/llm-hub/providers/${encodeURIComponent(id)}`, 'DELETE')
+  }
+
+  @Post('llm-hub/models')
+  addLlmModel(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/llm-hub/models', 'POST', body)
+  }
+
+  @Put('llm-hub/models/:id')
+  updateLlmModel(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/llm-hub/models/${encodeURIComponent(id)}`, 'PUT', body)
+  }
+
+  @Post('llm-hub/models/:id/activate')
+  activateLlmModel(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/llm-hub/models/${encodeURIComponent(id)}/activate`, 'POST')
+  }
+
+  @Delete('llm-hub/models/:id')
+  deleteLlmModel(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/llm-hub/models/${encodeURIComponent(id)}`, 'DELETE')
+  }
+
+  @Get('settings')
+  getSettings(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/settings', 'GET')
+  }
+
+  @Put('settings')
+  putSettings(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/settings', 'PUT', body)
+  }
+
+  @Post('workflows/validate')
+  validateWorkflow(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/workflows/validate', 'POST', body)
+  }
+
+  @Get('workflows/object_info')
+  workflowObjectInfo(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/workflows/object_info', 'GET')
+  }
+
+  @Get('workflows/object_info/:classType')
+  workflowObjectInfoOne(
+    @Req() req: FastifyRequest,
+    @Param('classType') classType: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/workflows/object_info/${encodeURIComponent(classType)}`, 'GET')
+  }
+
+  @Post('workflows/runs')
+  createWorkflowRun(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/workflows/runs', 'POST', body)
+  }
+
+  @Get('workflows/runs/:id')
+  getWorkflowRun(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/workflows/runs/${encodeURIComponent(id)}`, 'GET')
+  }
+
+  @Post('workflows/runs/:id/cancel')
+  cancelWorkflowRun(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/workflows/runs/${encodeURIComponent(id)}/cancel`, 'POST')
+  }
+
+  @Get('workflows/templates')
+  listWorkflowTemplates(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/workflows/templates', 'GET')
+  }
+
+  @Post('workflows/templates')
+  createWorkflowTemplate(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/workflows/templates', 'POST', body)
+  }
+
+  @Get('workflows/templates/:id')
+  getWorkflowTemplate(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/workflows/templates/${encodeURIComponent(id)}`, 'GET')
+  }
+
+  @Patch('workflows/templates/:id')
+  updateWorkflowTemplate(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/workflows/templates/${encodeURIComponent(id)}`, 'PATCH', body)
+  }
+
+  @Delete('workflows/templates/:id')
+  deleteWorkflowTemplate(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/workflows/templates/${encodeURIComponent(id)}`, 'DELETE')
+  }
+
+  private forward(
+    req: FastifyRequest,
+    path: string,
+    method: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.proxy.forward(this.cfg.agentServiceUrl, path, method, body, {
+      authorization: req.headers.authorization,
+    })
+  }
+}

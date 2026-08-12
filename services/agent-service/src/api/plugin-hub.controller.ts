@@ -1,0 +1,129 @@
+// 插件 Hub HTTP：工具信息 / 配置 / 安装 / 删除（MCP + Skill + Plugin 聚合）。
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpException,
+  Inject,
+  Param,
+  Post,
+  Put,
+} from '@nestjs/common'
+import type {
+  AgentInstallPluginRequest,
+  InstallPluginRefRequest,
+  InstallPluginRequest,
+  PluginHubEntry,
+  ResolvePluginRefResult,
+  SearchPluginRefRequest,
+  SearchPluginRefResult,
+  UpdatePluginRequest,
+} from '@waw/shared-types'
+import { PluginHubService } from '../business/plugin-hub/plugin-hub.service'
+
+@Controller('plugin-hub')
+export class PluginHubController {
+  constructor(@Inject(PluginHubService) private readonly hub: PluginHubService) {}
+
+  @Get()
+  list(): PluginHubEntry[] {
+    return this.hub.list()
+  }
+
+  /** npm ref 解析预览（不安装） */
+  @Post('resolve-ref')
+  resolveRef(@Body() body: InstallPluginRefRequest): ResolvePluginRefResult {
+    return this.wrapSync(() => this.hub.resolveRef(body.ref, body.version))
+  }
+
+  /** npm 模糊搜索相似插件 */
+  @Post('search-ref')
+  searchRef(@Body() body: SearchPluginRefRequest): Promise<SearchPluginRefResult> {
+    return this.wrap(() => this.hub.searchRef(body.q, body.limit))
+  }
+
+  /** UI：npm 包名一键安装 */
+  @Post('install-ref')
+  installRef(@Body() body: InstallPluginRefRequest): Promise<PluginHubEntry> {
+    return this.wrap(() => this.hub.installFromRef(body))
+  }
+
+  /** 模型/agent 自主安装插件的预设接口 */
+  @Post('agent/install')
+  agentInstall(@Body() body: AgentInstallPluginRequest): Promise<PluginHubEntry> {
+    return this.wrap(() => this.hub.agentInstall(body))
+  }
+
+  /** 重新加载全部插件（MCP 重连） */
+  @Post('reload')
+  reloadAll(): Promise<PluginHubEntry[]> {
+    return this.wrap(() => this.hub.reloadAll())
+  }
+
+  /**
+   * 按使用频率刷新发现槽位（WebUI 打开时调用）。
+   * 服务运行中不因其它事件自动刷；另有 30 分钟定时刷新。
+   */
+  @Post('refresh-slots')
+  refreshSlots(): Promise<PluginHubEntry[]> {
+    return this.wrap(() => this.hub.refreshSlotsByUsage('webui'))
+  }
+
+  /** 重新加载单个插件 */
+  @Post(':id/reload')
+  reloadOne(@Param('id') id: string): Promise<PluginHubEntry> {
+    return this.wrap(() => this.hub.reloadOne(id))
+  }
+
+  @Get(':id')
+  get(@Param('id') id: string): PluginHubEntry {
+    const entry = this.hub.get(id)
+    if (!entry) throw new HttpException('plugin not found', 404)
+    return entry
+  }
+
+  @Post()
+  install(@Body() body: InstallPluginRequest): Promise<PluginHubEntry> {
+    return this.wrap(() => this.hub.install(body))
+  }
+
+  @Put(':id')
+  update(@Param('id') id: string, @Body() body: UpdatePluginRequest): Promise<PluginHubEntry> {
+    return this.wrap(() => this.hub.update(id, body))
+  }
+
+  @Delete(':id')
+  remove(@Param('id') id: string): Promise<{ ok: true }> {
+    return this.wrap(async () => {
+      await this.hub.remove(id)
+      return { ok: true as const }
+    })
+  }
+
+  private wrapSync<T>(fn: () => T): T {
+    try {
+      return fn()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      throw new HttpException(msg, 400)
+    }
+  }
+
+  private async wrap<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (msg.includes('not found')) throw new HttpException(msg, 404)
+      if (
+        msg.includes('readonly') ||
+        msg.includes('cannot be removed') ||
+        msg.includes('env-configured')
+      ) {
+        throw new HttpException(msg, 403)
+      }
+      throw new HttpException(msg, 400)
+    }
+  }
+}

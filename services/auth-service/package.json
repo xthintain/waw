@@ -4,9 +4,9 @@
   "private": true,
   "description": "认证服务：OAuth2 + 本地账号 + JWT 会话",
   "scripts": {
-    "dev": "nest start --watch",
-    "build": "nest build",
-    "start": "node dist/main.js",
+    "dev": "PORT=3002 nest start --watch",
+    "build": "prisma generate && nest build",
+    "start": "PORT=3002 node dist/main.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",

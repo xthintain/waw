@@ -1,0 +1,58 @@
+// http_fetch：统一经 runShell 调用 curl（与 shell_exec / browser_use 同执行底层）。
+import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
+import { runShell, shellQuote } from '../../shared/run-shell'
+import type { ToolHandler } from './tool-registry'
+
+export const httpFetchTool: ToolDefinition = {
+  name: 'http_fetch',
+  description: 'GET 请求一个 URL，返回 HTTP 状态码与响应体文本（截断到 2000 字符）',
+  inputSchema: {
+    type: 'object',
+    properties: { url: { type: 'string', description: '要请求的完整 URL' } },
+    required: ['url'],
+  },
+  source: 'builtin',
+}
+
+const BODY_LIMIT = 2000
+const STATUS_MARK = '__HTTP_STATUS__:'
+
+export const httpFetchHandler: ToolHandler = async (args, ctx): Promise<CallToolResult> => {
+  const url = String(args.url ?? '').trim()
+  if (!url) {
+    return { content: [{ type: 'text', text: 'url is required' }], isError: true }
+  }
+  try {
+    // -sS：静默但保留错误；-L：跟随重定向；-w 把状态码打到 stdout 末尾
+    const command = `curl -sS -L --max-time 30 -w '\\n${STATUS_MARK}%{http_code}' ${shellQuote(url)}`
+    const result = await runShell({
+      command,
+      signal: ctx.signal,
+      timeoutMs: 35_000,
+      maxOutputBytes: 65_536,
+      cgroupPath: ctx.cgroupPath,
+      systemdSlice: ctx.systemdSlice,
+    })
+
+    if (result.timedOut) {
+      return { content: [{ type: 'text', text: 'fetch failed: timeout' }], isError: true }
+    }
+    if (result.exitCode !== 0 && result.exitCode !== null) {
+      const detail = (result.stderr || result.stdout || `exit ${result.exitCode}`).trim()
+      return { content: [{ type: 'text', text: `fetch failed: ${detail}` }], isError: true }
+    }
+
+    const raw = result.stdout
+    const markAt = raw.lastIndexOf(STATUS_MARK)
+    let status = '0'
+    let body = raw
+    if (markAt >= 0) {
+      status = raw.slice(markAt + STATUS_MARK.length).trim()
+      body = raw.slice(0, markAt).replace(/\n$/, '')
+    }
+    return { content: [{ type: 'text', text: `${status}\n${body.slice(0, BODY_LIMIT)}` }] }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return { content: [{ type: 'text', text: `fetch failed: ${msg}` }], isError: true }
+  }
+}

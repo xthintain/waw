@@ -4,21 +4,27 @@
   "private": true,
   "description": "agent 运行时：WebSocket 流式 + agent 执行",
   "scripts": {
-    "dev": "nest start --watch",
-    "build": "nest build",
-    "start": "node dist/main.js",
+    "dev": "pnpm --filter @waw/llm-compat build && PORT=3001 nest start --watch",
+    "build": "prisma generate && nest build",
+    "start": "PORT=3001 node dist/main.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prisma:generate": "prisma generate",
+    "prisma:push": "prisma db push"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-fastify": "^11.0.0",
     "@nestjs/platform-ws": "^11.0.0",
     "@nestjs/websockets": "^11.0.0",
+    "@prisma/client": "^5.22.0",
+    "@waw/llm-compat": "workspace:*",
     "@waw/shared-types": "workspace:*",
     "fastify": "^5.0.0",
+    "ioredis": "^6.0.0",
     "jsonwebtoken": "^9.0.2",
     "pino": "^9.4.0",
     "reflect-metadata": "^0.2.2",
@@ -32,7 +38,9 @@
     "@types/node": "^22.7.0",
     "@types/ws": "^8.5.12",
     "pino-pretty": "^11.2.2",
+    "prisma": "^5.22.0",
     "typescript": "^5.6.3",
-    "vitest": "^2.1.0"
+    "vitest": "^2.1.0",
+    "zod": "^4.4.3"
   }
 }

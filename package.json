@@ -15,7 +15,14 @@
     "typecheck": "pnpm -r typecheck",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
-    "dev": "pnpm -r --parallel dev",
+    "dev": "pnpm -r --parallel --filter @waw/gateway --filter @waw/agent-service --filter @waw/auth-service --filter @waw/web dev",
+    "dev:backend": "pnpm -r --parallel --filter @waw/gateway --filter @waw/agent-service --filter @waw/auth-service start",
+    "build:backend": "pnpm --filter @waw/shared-types build && pnpm --filter @waw/auth-service --filter @waw/agent-service --filter @waw/gateway build",
+    "restart:backend": "bash scripts/restart-backend.sh",
+    "smoke:slash": "node scripts/slash-smoke.mjs",
+    "smoke:compress": "node scripts/context-compress-smoke.mjs",
+    "smoke:stream": "node scripts/stream-chat-smoke.mjs",
+    "smoke:format": "node scripts/format-smoke.mjs",
     "prepare": "husky"
   },
   "devDependencies": {

@@ -1,0 +1,61 @@
+import { describe, expect, it, vi } from 'vitest'
+import { ToolRegistry } from '../src/business/tools/tool-registry'
+import { registerBuiltinTools } from '../src/business/tools'
+import {
+  createInstallPluginHandler,
+  installPluginTool,
+  registerInstallPluginTool,
+} from '../src/business/tools/install-plugin.tool'
+import type { PluginHubService } from '../src/business/plugin-hub/plugin-hub.service'
+
+describe('install_plugin tool', () => {
+  it('注册并调用 hub.agentInstall', async () => {
+    const hub = {
+      agentInstall: vi.fn(async () => ({
+        id: 'p1',
+        kind: 'mcp',
+        name: 'mem',
+        config: { packageRef: '@modelcontextprotocol/server-memory' },
+        status: 'connected',
+        toolCount: 2,
+        tools: [{ name: 'read_graph' }, { name: 'search_nodes' }],
+        installedAt: '',
+        updatedAt: '',
+      })),
+    } as unknown as PluginHubService
+
+    const registry = new ToolRegistry()
+    registerBuiltinTools(registry)
+    registerInstallPluginTool(registry, hub)
+
+    const handler = registry.get('install_plugin')!.handler
+    const r = await handler(
+      { ref: '@modelcontextprotocol/server-memory', name: 'mem' },
+      { requestId: 'r1', signal: new AbortController().signal },
+    )
+    expect(hub.agentInstall).toHaveBeenCalledWith(
+      expect.objectContaining({ ref: '@modelcontextprotocol/server-memory', requestedBy: 'agent' }),
+    )
+    expect(r.isError).toBeFalsy()
+    expect((r.content[0] as { text: string }).text).toContain('read_graph')
+  })
+
+  it('createInstallPluginHandler 错误时 isError', async () => {
+    const hub = {
+      agentInstall: vi.fn(async () => {
+        throw new Error('plugin name already exists')
+      }),
+    } as unknown as PluginHubService
+    const handler = createInstallPluginHandler(hub)
+    const r = await handler(
+      { ref: 'pkg' },
+      { requestId: 'r1', signal: new AbortController().signal },
+    )
+    expect(r.isError).toBe(true)
+  })
+
+  it('installPluginTool 定义含 ref 参数', () => {
+    expect(installPluginTool.name).toBe('install_plugin')
+    expect(installPluginTool.inputSchema.required).toContain('ref')
+  })
+})

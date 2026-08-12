@@ -1,0 +1,141 @@
+// executeRun 流事件副作用：按 event.type 分发，避免 gateway 内长 if 链。
+import type { AgentStreamEvent, SessionAssistantBlock } from '@waw/shared-types'
+import {
+  appendUiThinking,
+  appendUiToken,
+  appendUiToolCall,
+  finalizeUiBlocks,
+  finishUiTool,
+  textFromUiBlocks,
+} from '../business/ui-message-blocks'
+import { estimateMessageTokens } from '../business/context/context-compressor'
+import type { LlmMessage } from '../business/llm-provider'
+import type { ConversationMemory, RunCheckpoint } from '../business/conversation-memory'
+import type { SessionRunService } from '../business/session/session-run.service'
+
+export interface RunStreamState {
+  assistantUi: string
+  uiBlocks: SessionAssistantBlock[]
+  completed: boolean
+}
+
+export interface RunStreamDeps {
+  requestId: string
+  sessionId: string
+  userId: string
+  startedAt: number
+  run: {
+    messages: LlmMessage[]
+    reason: 'user_interrupt' | 'disconnect' | 'client_abort'
+  }
+  contextCompressed?: boolean
+  memory: ConversationMemory
+  runs: SessionRunService
+  persistInterruptedCheckpoint: () => void
+  saveFailedCheckpoint: () => void
+}
+
+export type RunStreamOutcome =
+  { action: 'forward'; event: AgentStreamEvent; after?: 'run_timing' } | { action: 'skip_send' }
+
+type EffectMap = {
+  [K in AgentStreamEvent['type']]?: (
+    event: Extract<AgentStreamEvent, { type: K }>,
+    state: RunStreamState,
+    deps: RunStreamDeps,
+  ) => RunStreamOutcome
+}
+
+const effects: EffectMap = {
+  token: (event, state) => {
+    state.assistantUi += event.text
+    state.uiBlocks = appendUiToken(state.uiBlocks, event.text)
+    return { action: 'forward', event }
+  },
+
+  thinking: (event, state) => {
+    state.uiBlocks = appendUiThinking(state.uiBlocks, event.text)
+    return { action: 'forward', event }
+  },
+
+  tool_call: (event, state) => {
+    if (event.tool !== 'session') {
+      state.uiBlocks = appendUiToolCall(state.uiBlocks, event.callId, event.tool, event.args)
+    }
+    return { action: 'forward', event }
+  },
+
+  tool_result: (event, state) => {
+    state.uiBlocks = finishUiTool(state.uiBlocks, event.callId, event.result)
+    return { action: 'forward', event }
+  },
+
+  done: (event, state, deps) => {
+    state.completed = true
+    const finalized = finalizeUiBlocks(state.uiBlocks)
+    const textOnly = textFromUiBlocks(finalized).trim() || state.assistantUi.trim()
+    if (textOnly || finalized.some((b) => b.kind === 'tool' || b.kind === 'thinking')) {
+      deps.memory.appendUiMessage(deps.sessionId, deps.userId, {
+        role: 'assistant',
+        text: textOnly,
+        blocks: finalized.length ? finalized : undefined,
+      })
+    }
+    deps.memory.setLlmMessages(deps.sessionId, deps.userId, deps.run.messages)
+    deps.memory.clearCheckpoint(deps.sessionId, deps.userId)
+    deps.runs.finishRun({
+      requestId: deps.requestId,
+      durationMs: Date.now() - deps.startedAt,
+      contextTokensUsed: estimateMessageTokens(deps.run.messages),
+      compressed: deps.contextCompressed,
+    })
+    return { action: 'forward', event, after: 'run_timing' }
+  },
+
+  interrupted: (event, state, deps) => {
+    const forwarded: AgentStreamEvent = { ...event, reason: deps.run.reason }
+    deps.persistInterruptedCheckpoint()
+    if ((state.assistantUi || state.uiBlocks.length) && deps.run.reason !== 'disconnect') {
+      const finalized = finalizeUiBlocks(state.uiBlocks)
+      const textOnly = textFromUiBlocks(finalized).trim() || state.assistantUi.trim()
+      deps.memory.appendUiMessage(deps.sessionId, deps.userId, {
+        role: 'assistant',
+        text: `${textOnly}\n[已中断]`,
+        blocks: finalized.length ? finalized : undefined,
+      })
+    }
+    return { action: 'forward', event: forwarded }
+  },
+
+  error: (event, _state, deps) => {
+    deps.saveFailedCheckpoint()
+    return { action: 'forward', event }
+  },
+}
+
+export function applyRunStreamEvent(
+  event: AgentStreamEvent,
+  state: RunStreamState,
+  deps: RunStreamDeps,
+): RunStreamOutcome {
+  const effect = effects[event.type] as
+    ((e: AgentStreamEvent, s: RunStreamState, d: RunStreamDeps) => RunStreamOutcome) | undefined
+  if (!effect) return { action: 'forward', event }
+  return effect(event, state, deps)
+}
+
+export function failedCheckpointPayload(
+  requestId: string,
+  sessionId: string,
+  userId: string,
+  messages: LlmMessage[],
+): RunCheckpoint {
+  return {
+    requestId,
+    sessionId,
+    userId,
+    status: 'failed',
+    messages,
+    updatedAt: new Date().toISOString(),
+  }
+}

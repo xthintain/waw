@@ -1,34 +1,120 @@
-// agent-service 模块装配：LlmProvider 工厂 + AgentRunner + 会话存储 + WS gateway。
+// agent-service 模块装配：Prisma 持久化 + AgentRunner + WS gateway。
 import { Module } from '@nestjs/common'
+import { APP_GUARD } from '@nestjs/core'
 import { AgentGateway } from './api/agent.gateway'
+import { AgentsController } from './api/agents.controller'
 import { HealthController } from './api/health.controller'
+import { PluginHubController } from './api/plugin-hub.controller'
+import { LlmHubController } from './api/llm-hub.controller'
+import { SettingsController } from './api/settings.controller'
+import { SessionsController } from './api/sessions.controller'
+import { ToolsController } from './api/tools.controller'
+import { WorkflowsController } from './api/workflows.controller'
 import { AgentRunner } from './agents/agent-runner'
-import { createLlmProvider, type LlmConfig } from './business/llm-provider'
+import { PluginHubService } from './business/plugin-hub/plugin-hub.service'
+import { LlmHubService } from './business/llm-hub/llm-hub.service'
+import { WorkspaceSettingsService } from './business/settings/workspace-settings.service'
+import { ToolBootstrap } from './business/tools-bootstrap'
+import { ToolExecutor } from './business/tools/tool-executor'
+import { ToolRegistry } from './business/tools/tool-registry'
+import { InMemoryConversationMemory } from './business/conversation-memory'
 import { InMemorySessionStore } from './business/session-store'
+import { PrismaConversationMemory } from './business/session/prisma-conversation-memory'
+import { PrismaSessionStore } from './business/session/prisma-session-store'
+import { SessionRunService } from './business/session/session-run.service'
+import { GitInfoService } from './business/git/git-info.service'
+import { WorkflowRunnerService } from './workflow/runner/workflow-runner.service'
+import { WorkflowTemplateService } from './workflow/templates/workflow-template.service'
+import { PrismaService } from './db/prisma.service'
+import { JwtAuthGuard } from './shared/jwt-auth.guard'
+import { createMemoryRedis } from './shared/redis'
+import { rootLogger } from './shared/logger'
 import { loadConfig, type AgentConfig } from './config/config'
 
+const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PATH
+
 @Module({
-  controllers: [HealthController],
+  controllers: [
+    HealthController,
+    AgentsController,
+    SessionsController,
+    ToolsController,
+    PluginHubController,
+    LlmHubController,
+    SettingsController,
+    WorkflowsController,
+  ],
   providers: [
     { provide: 'AgentConfig', useFactory: (): AgentConfig => loadConfig() },
+    ...(useDb ? [PrismaService] : []),
     {
-      provide: 'LlmProvider',
-      useFactory: (cfg: AgentConfig) => createLlmProvider(toLlmConfig(cfg)),
-      inject: ['AgentConfig'],
+      provide: WorkspaceSettingsService,
+      useFactory: (prisma?: PrismaService) => new WorkspaceSettingsService(prisma),
+      inject: useDb ? [PrismaService] : [],
+    },
+    GitInfoService,
+    SessionRunService,
+    {
+      provide: LlmHubService,
+      useFactory: (cfg: AgentConfig, prisma?: PrismaService) => new LlmHubService(cfg, prisma),
+      inject: useDb ? ['AgentConfig', PrismaService] : ['AgentConfig'],
+    },
+    { provide: 'LlmProvider', useExisting: LlmHubService },
+    ToolRegistry,
+    PluginHubService,
+    {
+      provide: ToolExecutor,
+      useFactory: (registry: ToolRegistry, hub: PluginHubService) =>
+        new ToolExecutor(registry, rootLogger.child({ module: 'tool-executor' }), hub),
+      inject: [ToolRegistry, PluginHubService],
     },
     AgentRunner,
-    { provide: 'SessionStore', useClass: InMemorySessionStore },
+    {
+      provide: WorkflowTemplateService,
+      useFactory: (prisma?: PrismaService) => new WorkflowTemplateService(prisma),
+      inject: useDb ? [PrismaService] : [],
+    },
+    {
+      provide: WorkflowRunnerService,
+      useFactory: (
+        agentRunner: AgentRunner,
+        tools: ToolRegistry,
+        toolExecutor: ToolExecutor,
+        memory: import('./business/conversation-memory').ConversationMemory,
+        sessions: import('./business/session-store').SessionStore,
+        prisma?: PrismaService,
+      ) => new WorkflowRunnerService(agentRunner, tools, toolExecutor, memory, sessions, prisma),
+      inject: useDb
+        ? [
+            AgentRunner,
+            ToolRegistry,
+            ToolExecutor,
+            'ConversationMemory',
+            'SessionStore',
+            PrismaService,
+          ]
+        : [AgentRunner, ToolRegistry, ToolExecutor, 'ConversationMemory', 'SessionStore'],
+    },
+    ToolBootstrap,
+    {
+      provide: 'SessionStore',
+      useFactory: (prisma?: PrismaService, git?: GitInfoService) =>
+        useDb && prisma ? new PrismaSessionStore(prisma, git) : new InMemorySessionStore(),
+      inject: useDb ? [PrismaService, GitInfoService] : [],
+    },
+    {
+      provide: 'ConversationMemory',
+      useFactory: (cfg: AgentConfig, prisma?: PrismaService) => {
+        if (useDb && prisma) {
+          return new PrismaConversationMemory(prisma, createMemoryRedis(cfg))
+        }
+        return new InMemoryConversationMemory()
+      },
+      inject: useDb ? ['AgentConfig', PrismaService] : ['AgentConfig'],
+    },
     AgentGateway,
+    JwtAuthGuard,
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
   ],
 })
 export class AppModule {}
-
-function toLlmConfig(cfg: AgentConfig): LlmConfig {
-  return {
-    provider: cfg.llmProvider,
-    apiKey: cfg.llmApiKey,
-    baseUrl: cfg.llmBaseUrl,
-    model: cfg.llmDefaultModel,
-    temperature: cfg.llmTemperature,
-  }
-}

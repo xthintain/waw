@@ -1,44 +1,296 @@
 // Agent 运行器：单节点"图"（LangGraph.js 接入点在此层替换）。
-// 把 LLMProvider 的 token 流转换为 AgentStreamEvent 流，支持中断。
-// 单一职责：编排流式事件，不含 WS / 存储细节。
-import { Inject, Injectable } from '@nestjs/common'
+// 工具循环 + HITL + 中断；支持 history 回喂（上下文 memory）与 resume（断点续联）。
+// 单一职责：编排流式事件与多轮对话，不含 WS / 存储细节。
+import { Inject, Injectable, Optional } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
-import type { AgentStreamEvent } from '@waw/shared-types'
-import type { LlmProvider } from '../business/llm-provider'
+import type { AgentStreamEvent, CallToolResult, PendingHitl } from '@waw/shared-types'
+import { SHELL_HITL_APPROVE, SHELL_HITL_DENY } from '@waw/shared-types'
+import type { LlmMessage, LlmProvider } from '../business/llm-provider'
+import type { OpenAiTool } from '../business/tools/tool-registry'
+import { ToolExecutor } from '../business/tools/tool-executor'
+import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
+import { isShellApprovalRequiredPayload } from '../business/settings/shell-policy'
+
+/** HITL 回调：runner 产 human_in_the_loop 后，gateway 收到 hitl_response 调此回调解锁。 */
+export type HitlCallback = (req: PendingHitl) => Promise<string>
 
 export interface RunParams {
-  input: string
+  /** 本轮用户输入；resume 且已有完整 messages 时可省略 */
+  input?: string
+  /** 会话历史（不含本轮 input）；与 messages 二选一优先 messages */
+  history?: LlmMessage[]
+  /** 直接指定完整初始 messages（resume：含历史 + 可选半截处理前状态） */
+  messages?: LlmMessage[]
   requestId?: string
+  sessionId?: string
   signal: AbortSignal
+  tools?: OpenAiTool[]
+  onHtl?: HitlCallback
+  maxRounds?: number
+  /** 每轮消息变更后回调（gateway 落 memory / checkpoint） */
+  onMessagesUpdate?: (messages: LlmMessage[]) => void
+  /** 中断原因回调前的半截 assistant 文本 */
+  onPartialText?: (text: string) => void
+  /** 中断原因（供 interrupted 事件） */
+  interruptReason?: 'user_interrupt' | 'disconnect' | 'client_abort'
+  /** 单次 run 的 LLM 选项（模型 / 推理强度） */
+  llmOptions?: import('../business/llm-provider').LlmStreamOptions
+  /** 当前用户（工具上下文透传） */
+  userId?: string
+  /** 工作流沙箱：Agent 内工具调用继承 */
+  sandboxRoot?: string
+  cgroupPath?: string
+  systemdSlice?: string
+}
+
+const HITL_TOOL = 'human_input'
+const DEFAULT_MAX_ROUNDS = 10
+
+function parseToolTextJson(result: CallToolResult): unknown {
+  const text = result.content.find((c) => c.type === 'text')?.text
+  if (!text) return null
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return null
+  }
+}
+
+function isShellHitlApproved(response: string): boolean {
+  const t = response.trim().toLowerCase()
+  return (
+    t === SHELL_HITL_APPROVE ||
+    t === 'approved' ||
+    t === 'allow' ||
+    t === 'yes' ||
+    t === 'y' ||
+    t === '同意' ||
+    t === '允许' ||
+    t === '批准' ||
+    t === '确认'
+  )
 }
 
 @Injectable()
 export class AgentRunner {
-  constructor(@Inject('LlmProvider') private readonly llm: LlmProvider) {}
+  constructor(
+    @Inject('LlmProvider') private readonly llm: LlmProvider,
+    @Optional() @Inject(ToolExecutor) private readonly executor?: ToolExecutor,
+  ) {}
 
-  /** 运行 agent，产出 token → done（或 error）事件流。中断时静默结束。 */
   async *run(params: RunParams): AsyncIterable<AgentStreamEvent> {
     const requestId = params.requestId ?? randomUUID()
+    const sessionId = params.sessionId ?? ''
     const { signal } = params
+    const tools = params.tools ?? []
+    const maxRounds = params.maxRounds ?? DEFAULT_MAX_ROUNDS
+    const messages: LlmMessage[] = params.messages
+      ? [...params.messages]
+      : [
+          ...(params.history ?? []),
+          ...(params.input ? [{ role: 'user' as const, content: params.input }] : []),
+        ]
+
+    if (messages.length === 0) {
+      yield { type: 'error', message: 'empty messages: need input or history', requestId }
+      return
+    }
+
+    const notify = (): void => {
+      params.onMessagesUpdate?.([...messages])
+    }
+    notify()
+
     try {
-      for await (const tok of this.llm.stream(params.input, signal)) {
+      for (let round = 0; round < maxRounds; round++) {
         if (signal.aborted) {
+          yield* this.interrupted(params, requestId, sessionId)
           return
         }
-        yield { type: 'token', text: tok, requestId }
+        const toolCalls: Array<{ tool: string; args: unknown; callId: string }> = []
+        const textParts: string[] = []
+        const llmOptions = {
+          ...params.llmOptions,
+          systemPrompt: params.llmOptions?.systemPrompt ?? AGENT_SYSTEM_PROMPT,
+        }
+        for await (const item of this.llm.stream(messages, signal, tools, llmOptions)) {
+          if (signal.aborted) {
+            params.onPartialText?.(textParts.join(''))
+            yield* this.interrupted(params, requestId, sessionId)
+            return
+          }
+          if (item.type === 'text') {
+            textParts.push(item.text)
+            yield { type: 'token', text: item.text, requestId }
+          } else if (item.type === 'thinking') {
+            yield { type: 'thinking', text: item.text, requestId }
+          } else if (item.type === 'tool_call') {
+            toolCalls.push(item)
+            yield {
+              type: 'tool_call',
+              tool: item.tool,
+              args: item.args,
+              callId: item.callId,
+              requestId,
+            }
+          }
+        }
+
+        if (toolCalls.length === 0) {
+          if (textParts.length > 0) {
+            messages.push({ role: 'assistant', content: textParts.join('') })
+            notify()
+          }
+          if (!signal.aborted) {
+            yield { type: 'done', requestId }
+          } else {
+            yield* this.interrupted(params, requestId, sessionId)
+          }
+          return
+        }
+
+        messages.push({
+          role: 'assistant',
+          content: textParts.join('') || undefined,
+          tool_calls: toolCalls.map((tc) => ({
+            id: tc.callId,
+            type: 'function' as const,
+            function: { name: tc.tool, arguments: JSON.stringify(tc.args) },
+          })),
+        })
+        notify()
+
+        for (const tc of toolCalls) {
+          if (signal.aborted) {
+            yield* this.interrupted(params, requestId, sessionId)
+            return
+          }
+          let toolResultText: string
+          if (tc.tool === HITL_TOOL) {
+            const prompt = (tc.args as { prompt?: string }).prompt ?? ''
+            const hitl: PendingHitl = { callId: tc.callId, prompt, kind: 'prompt' }
+            yield {
+              type: 'human_in_the_loop',
+              prompt,
+              callId: tc.callId,
+              requestId,
+              kind: 'prompt',
+            }
+            if (params.onHtl) {
+              const response = await params.onHtl(hitl)
+              if (signal.aborted) {
+                yield* this.interrupted(params, requestId, sessionId)
+                return
+              }
+              toolResultText = response
+            } else {
+              toolResultText = '[no HITL channel]'
+            }
+            yield {
+              type: 'tool_result',
+              callId: tc.callId,
+              result: { content: [{ type: 'text', text: toolResultText }] },
+              requestId,
+            }
+          } else if (this.executor) {
+            let result = await this.executor.call(tc.tool, tc.args, {
+              requestId,
+              signal,
+              userId: params.userId,
+              sessionId,
+              sandboxRoot: params.sandboxRoot,
+              cgroupPath: params.cgroupPath,
+              systemdSlice: params.systemdSlice,
+            })
+            const maybeApproval = parseToolTextJson(result)
+            if (tc.tool === 'shell_exec' && isShellApprovalRequiredPayload(maybeApproval)) {
+              const approval = maybeApproval
+              const prompt = `Shell 命令命中黑名单「${approval.matchedRule}」，是否允许越权执行？\n\n${approval.command}`
+              const hitl: PendingHitl = {
+                callId: tc.callId,
+                prompt,
+                kind: 'shell_approval',
+                shell: { command: approval.command, matchedRule: approval.matchedRule },
+              }
+              yield {
+                type: 'human_in_the_loop',
+                prompt,
+                callId: tc.callId,
+                requestId,
+                kind: 'shell_approval',
+                shell: hitl.shell,
+              }
+              const response = params.onHtl ? await params.onHtl(hitl) : SHELL_HITL_DENY
+              if (signal.aborted) {
+                yield* this.interrupted(params, requestId, sessionId)
+                return
+              }
+              if (isShellHitlApproved(response)) {
+                result = await this.executor.call(tc.tool, tc.args, {
+                  requestId,
+                  signal,
+                  bypassShellBlacklist: true,
+                  userId: params.userId,
+                  sessionId,
+                  sandboxRoot: params.sandboxRoot,
+                  cgroupPath: params.cgroupPath,
+                  systemdSlice: params.systemdSlice,
+                })
+              } else {
+                result = {
+                  content: [
+                    {
+                      type: 'text',
+                      text: `user denied shell command (blacklist: ${approval.matchedRule}): ${approval.command}`,
+                    },
+                  ],
+                  isError: true,
+                }
+              }
+            }
+            yield { type: 'tool_result', callId: tc.callId, result, requestId }
+            toolResultText = JSON.stringify(result.content)
+          } else {
+            toolResultText = '[tool executor unavailable]'
+            yield {
+              type: 'tool_result',
+              callId: tc.callId,
+              result: { content: [{ type: 'text', text: toolResultText }], isError: true },
+              requestId,
+            }
+          }
+          messages.push({ role: 'tool', tool_call_id: tc.callId, content: toolResultText })
+          notify()
+        }
       }
       if (!signal.aborted) {
         yield { type: 'done', requestId }
+      } else {
+        yield* this.interrupted(params, requestId, sessionId)
       }
     } catch (err) {
       if (signal.aborted) {
-        return // 中断引发的 abort 错误视为正常结束
+        yield* this.interrupted(params, requestId, sessionId)
+        return
       }
       yield {
         type: 'error',
         message: err instanceof Error ? err.message : String(err),
         requestId,
       }
+    }
+  }
+
+  private async *interrupted(
+    params: RunParams,
+    requestId: string,
+    sessionId: string,
+  ): AsyncIterable<AgentStreamEvent> {
+    yield {
+      type: 'interrupted',
+      requestId,
+      sessionId,
+      reason: params.interruptReason ?? 'client_abort',
     }
   }
 }

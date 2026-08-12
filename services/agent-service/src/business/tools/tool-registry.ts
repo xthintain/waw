@@ -1,0 +1,96 @@
+// ToolRegistry：harness 的工具注册中心。单一职责：注册与查找工具，不含执行逻辑。
+// 工具定义遵循 MCP 标准（name + description + JSON Schema inputSchema）；
+// LLM 调用侧转 OpenAI tool_use 协议（function.parameters = inputSchema）。
+// 必须用 value export（不可 type-only），NestJS DI 需要运行时 class token。
+import { Injectable } from '@nestjs/common'
+import type { ToolDefinition } from '@waw/shared-types'
+import { withActionDescription } from './tool-action-description'
+
+/** 工具执行上下文：跨边界 requestId + 中断信号，透传到工具实现。 */
+export interface ToolContext {
+  requestId: string
+  signal: AbortSignal
+  /** 用户已通过 HITL 批准本条 shell 命令时跳过黑名单（仅 shell_exec 使用） */
+  bypassShellBlacklist?: boolean
+  /** 工作流 Run 沙箱根目录：覆盖 workspaceRoot */
+  sandboxRoot?: string
+  /** cgroup v2 路径，子进程 PID 写入 cgroup.procs（可写时） */
+  cgroupPath?: string
+  /** systemd --user 瞬时 slice：shell 经 systemd-run 进入 */
+  systemdSlice?: string
+  /** 当前用户（工作流存模板 / 提交 Run 需要） */
+  userId?: string
+  sessionId?: string
+}
+
+/** 工具执行函数：接收已解析的 args 与上下文，返回 MCP 标准 CallToolResult。 */
+export type ToolHandler = (
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+) => Promise<import('@waw/shared-types').CallToolResult>
+
+export interface RegisteredTool {
+  definition: ToolDefinition
+  handler: ToolHandler
+}
+
+/** OpenAI tool_use 协议的 tools 数组项（function.parameters 即 inputSchema）。 */
+export interface OpenAiTool {
+  type: 'function'
+  function: {
+    name: string
+    description?: string
+    parameters: ToolDefinition['inputSchema']
+  }
+}
+
+@Injectable()
+export class ToolRegistry {
+  private readonly tools = new Map<string, RegisteredTool>()
+
+  register(definition: ToolDefinition, handler: ToolHandler): void {
+    if (this.tools.has(definition.name)) {
+      throw new Error(`tool already registered: ${definition.name}`)
+    }
+    this.tools.set(definition.name, { definition, handler })
+  }
+
+  unregister(name: string): boolean {
+    return this.tools.delete(name)
+  }
+
+  unregisterByPluginId(pluginId: string): string[] {
+    const removed: string[] = []
+    for (const [name, tool] of this.tools) {
+      if (tool.definition.pluginId === pluginId) {
+        this.tools.delete(name)
+        removed.push(name)
+      }
+    }
+    return removed
+  }
+
+  listByPluginId(pluginId: string): ToolDefinition[] {
+    return this.list().filter((d) => d.pluginId === pluginId)
+  }
+
+  get(name: string): RegisteredTool | undefined {
+    return this.tools.get(name)
+  }
+
+  list(): ToolDefinition[] {
+    return [...this.tools.values()].map((t) => t.definition)
+  }
+
+  /** 转为 OpenAI tool_use 协议的 tools 数组，供 LlmProvider 传给模型。 */
+  toOpenAiTools(): OpenAiTool[] {
+    return this.list().map((d) => ({
+      type: 'function',
+      function: {
+        name: d.name,
+        description: d.description,
+        parameters: withActionDescription(d.inputSchema),
+      },
+    }))
+  }
+}

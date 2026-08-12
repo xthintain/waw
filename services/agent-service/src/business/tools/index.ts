@@ -1,0 +1,56 @@
+// 工具模块聚合：注册内置工具 + 重导出 harness 核心类型。
+// 注意：BUILTIN_PLUGIN_ID 在 builtin-ids.ts，plugin-hub 只依赖叶子文件，避免与 index 成环。
+import type { ToolRegistry } from './tool-registry'
+import { calculatorHandler, calculatorTool } from './calculator.tool'
+import { browserUseHandler, browserUseTool } from './browser-use.tool'
+import { datetimeHandler, datetimeTool } from './datetime.tool'
+import { echoHandler, echoTool } from './echo.tool'
+import { humanInputHandler, humanInputTool } from './human-input.tool'
+import { httpFetchHandler, httpFetchTool } from './http-fetch.tool'
+import { shellExecHandler, shellExecTool, registerShellExecTool } from './shell-exec.tool'
+import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
+import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
+import { registerInstallPluginTool } from './install-plugin.tool'
+import { registerPluginLifecycleTools } from './plugin-lifecycle.tools'
+import { registerSearchPluginsTool } from './search-plugins.tool'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+
+export { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+
+/** 把内置工具注册到 registry。幂等由调用方保证（每个进程一次）。 */
+export function registerBuiltinTools(
+  registry: ToolRegistry,
+  settings?: WorkspaceSettingsService,
+): void {
+  const wrap = (def: typeof echoTool, handler: typeof echoHandler) =>
+    registry.register(
+      {
+        ...def,
+        pluginId: BUILTIN_PLUGIN_ID,
+        pluginName: BUILTIN_PLUGIN_NAME,
+        source: def.source ?? 'builtin',
+      },
+      handler,
+    )
+  wrap(echoTool, echoHandler)
+  wrap(calculatorTool, calculatorHandler)
+  wrap(datetimeTool, datetimeHandler)
+  wrap(httpFetchTool, httpFetchHandler)
+  if (settings) {
+    registerShellExecTool(registry, settings)
+  } else {
+    wrap(shellExecTool, shellExecHandler)
+  }
+  wrap(browserUseTool, browserUseHandler)
+  wrap(humanInputTool, humanInputHandler)
+}
+
+/** 依赖 PluginHub 的内置 agent 工具（搜索/安装/列表/配置/重载/卸载）。 */
+export function registerAgentTools(registry: ToolRegistry, hub: PluginHubService): void {
+  registerInstallPluginTool(registry, hub)
+  registerPluginLifecycleTools(registry, hub)
+  registerSearchPluginsTool(registry, hub)
+}
+
+export * from './tool-registry'
+export * from './tool-executor'

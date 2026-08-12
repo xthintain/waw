@@ -1,5 +1,5 @@
-// 数据层：PrismaClient 单例。仅 data/ 目录依赖 @prisma/client，业务层不直接引用。
-import { PrismaClient } from '@prisma/client'
+// 数据层：PrismaClient 单例。仅 data/ 目录依赖 generated/prisma-auth-client，与 agent-service 隔离。
+import { PrismaClient } from '../../generated/prisma-auth-client'
 
 let client: PrismaClient | null = null
 

@@ -1,0 +1,159 @@
+// agent-service 工作区数据：LLM Hub、会话、memory、运行指标。
+// 使用独立 PostgreSQL schema `waw`，与 auth-service 的 public.User 隔离。
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["multiSchema"]
+  output          = "../generated/prisma-agent-client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  schemas  = ["waw"]
+}
+
+model WawLlmProvider {
+  id           String        @id @default(uuid())
+  name         String
+  presetId     String?
+  baseUrl      String
+  apiKey       String?
+  wireFormat   String
+  authStrategy String
+  temperature  Float         @default(0.2)
+  websiteUrl   String?
+  category     String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  models       WawLlmModel[]
+
+  @@map("waw_llm_providers")
+  @@schema("waw")
+}
+
+model WawLlmModel {
+  id                        String         @id @default(uuid())
+  providerId                String
+  modelId                   String
+  label                     String?
+  contextTokens             Int            @default(128000)
+  compressThresholdTokens   Int            @default(100000)
+  supportedReasoningEfforts String[]       @default(["off", "low", "medium", "high"])
+  defaultReasoningEffort    String         @default("off")
+  createdAt                 DateTime       @default(now())
+  updatedAt                 DateTime       @updatedAt
+  provider                  WawLlmProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, modelId])
+  @@map("waw_llm_models")
+  @@schema("waw")
+}
+
+model WawLlmHubSettings {
+  id            String   @id @default("global")
+  activeModelId String?
+  updatedAt     DateTime @updatedAt
+
+  @@map("waw_llm_hub_settings")
+  @@schema("waw")
+}
+
+// 全局工作区设置：路径 + Shell 黑白名单策略
+model WawWorkspaceSettings {
+  id            String   @id @default("global")
+  workspaceRoot String
+  shellPolicy   Json
+  updatedAt     DateTime @updatedAt
+
+  @@map("waw_workspace_settings")
+  @@schema("waw")
+}
+
+model WawSession {
+  id              String            @id
+  userId          String
+  title           String
+  archived        Boolean           @default(false)
+  activeModelId   String?
+  reasoningEffort String?
+  gitBranch       String?
+  gitRemote       String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  memory          WawSessionMemory?
+  runs            WawSessionRun[]
+  workflowRuns    WawWorkflowRun[]
+
+  @@index([userId, updatedAt(sort: Desc)])
+  @@map("waw_sessions")
+  @@schema("waw")
+}
+
+model WawSessionMemory {
+  sessionId   String     @id
+  userId      String
+  llmMessages Json       @default("[]")
+  uiMessages  Json       @default("[]")
+  checkpoint  Json?
+  updatedAt   DateTime   @updatedAt
+  session     WawSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@map("waw_session_memory")
+  @@schema("waw")
+}
+
+model WawSessionRun {
+  id                String     @id @default(uuid())
+  sessionId         String
+  userId            String
+  requestId         String     @unique
+  startedAt         DateTime   @default(now())
+  endedAt           DateTime?
+  durationMs        Int?
+  contextTokensUsed Int?
+  contextLimit      Int?
+  compressed        Boolean    @default(false)
+  session           WawSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, startedAt(sort: Desc)])
+  @@map("waw_session_runs")
+  @@schema("waw")
+}
+
+/// 工作流 Run：每次执行独立 pipeline + 沙箱，必绑 session
+model WawWorkflowRun {
+  id          String     @id @default(uuid())
+  sessionId   String
+  userId      String
+  status      String
+  sandboxMode String
+  promptJson  Json
+  resources   Json?
+  resultJson  Json?
+  error       String?
+  startedAt   DateTime   @default(now())
+  endedAt     DateTime?
+  session     WawSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, startedAt(sort: Desc)])
+  @@index([userId, startedAt(sort: Desc)])
+  @@map("waw_workflow_runs")
+  @@schema("waw")
+}
+
+/// 已保存的工作流模板（页面「工作流」只展示这些）
+model WawWorkflowTemplate {
+  id          String   @id @default(uuid())
+  userId      String
+  name        String
+  description String   @default("")
+  promptJson  Json
+  resources   Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId, updatedAt(sort: Desc)])
+  @@map("waw_workflow_templates")
+  @@schema("waw")
+}

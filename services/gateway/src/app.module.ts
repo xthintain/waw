@@ -1,18 +1,29 @@
-// gateway 模块装配：APP 级 JWT 守卫 + auth-service 转发。
+// gateway 模块装配：JWT 守卫 + auth 代理 + 上传 + 客户端日志。
 import { Module } from '@nestjs/common'
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core'
 import { HealthController } from './api/health.controller'
 import { AuthProxyController } from './api/auth-proxy.controller'
+import { AgentProxyController } from './api/agent-proxy.controller'
 import { ClientLogController } from './api/client-log.controller'
+import { UploadController } from './api/upload.controller'
 import { ProxyService } from './business/proxy.service'
 import { JwtVerifier } from './business/jwt-verifier'
+import { createObjectStorage } from './business/object-storage'
+import { UploadService } from './business/upload.service'
 import { JwtAuthGuard } from './shared/jwt-auth.guard'
 import { LoggingInterceptor } from './shared/logging.interceptor'
 import { ProxyResponseInterceptor } from './shared/proxy-response.interceptor'
+import { rootLogger } from './shared/logger'
 import { loadConfig, type GatewayConfig } from './config/config'
 
 @Module({
-  controllers: [HealthController, AuthProxyController, ClientLogController],
+  controllers: [
+    HealthController,
+    AuthProxyController,
+    AgentProxyController,
+    ClientLogController,
+    UploadController,
+  ],
   providers: [
     { provide: 'GatewayConfig', useFactory: (): GatewayConfig => loadConfig() },
     {
@@ -21,9 +32,19 @@ import { loadConfig, type GatewayConfig } from './config/config'
       inject: ['GatewayConfig'],
     },
     ProxyService,
+    {
+      provide: UploadService,
+      useFactory: () => {
+        const storage = createObjectStorage(
+          process.env,
+          rootLogger.child({ module: 'object-storage' }),
+        )
+        const publicApiBase = process.env.PUBLIC_API_BASE ?? '/api'
+        return new UploadService(storage, rootLogger.child({ module: 'upload' }), publicApiBase)
+      },
+    },
     JwtAuthGuard,
     { provide: APP_GUARD, useClass: JwtAuthGuard },
-    // 顺序：先日志（记原始），再解包（设状态+返回 body）
     { provide: APP_INTERCEPTOR, useClass: LoggingInterceptor },
     { provide: APP_INTERCEPTOR, useClass: ProxyResponseInterceptor },
   ],

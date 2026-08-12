@@ -1,11 +1,8 @@
 // WS 握手鉴权：从握手 URL query 取 token 并校验 access token。
 // 单一职责：解析 token + 校验，返回 userId；不含连接管理。
-import jwt from 'jsonwebtoken'
+import { AuthTokenError, verifyAccessToken, type AuthUser } from './access-token'
 
-export interface WsAuthUser {
-  sub: string
-  email: string
-}
+export type WsAuthUser = AuthUser
 
 export class WsAuthError extends Error {
   constructor(message: string) {
@@ -23,17 +20,12 @@ export function verifyWsToken(url: string | undefined, secret: string): WsAuthUs
   if (!token) {
     throw new WsAuthError('missing token in handshake')
   }
-  let decoded: unknown
   try {
-    decoded = jwt.verify(token, secret)
-  } catch {
-    throw new WsAuthError('invalid or expired token')
+    return verifyAccessToken(token, secret)
+  } catch (err) {
+    const msg = err instanceof AuthTokenError ? err.message : 'auth failed'
+    throw new WsAuthError(msg)
   }
-  const p = decoded as Partial<{ sub: string; email: string; type: string }>
-  if (!p || p.type !== 'access' || typeof p.sub !== 'string' || typeof p.email !== 'string') {
-    throw new WsAuthError('not a valid access token')
-  }
-  return { sub: p.sub, email: p.email }
 }
 
 function extractQueryToken(url: string): string | undefined {

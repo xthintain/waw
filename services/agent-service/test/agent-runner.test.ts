@@ -1,19 +1,24 @@
-// AgentRunner 单测：token → done、中断静默结束、异常转 error 事件。
+// AgentRunner 单测：token → done、tool_call 透传、中断静默结束、异常转 error 事件。
 import { describe, expect, it } from 'vitest'
 import { AgentRunner } from '../src/agents/agent-runner'
-import type { LlmProvider } from '../src/business/llm-provider'
+import type { LlmMessage, LlmProvider, LlmStreamItem } from '../src/business/llm-provider'
+import type { OpenAiTool } from '../src/business/tools/tool-registry'
 
 class FakeLlm implements LlmProvider {
   constructor(
-    private readonly tokens: string[],
+    private readonly items: LlmStreamItem[],
     private readonly error?: Error,
   ) {}
-  async *stream(_prompt: string, signal: AbortSignal): AsyncIterable<string> {
-    for (const t of this.tokens) {
+  async *stream(
+    _messages: LlmMessage[],
+    signal: AbortSignal,
+    _tools?: OpenAiTool[],
+  ): AsyncIterable<LlmStreamItem> {
+    for (const it of this.items) {
       if (signal.aborted) {
         return
       }
-      yield t
+      yield it
     }
     if (this.error) {
       throw this.error
@@ -21,21 +26,25 @@ class FakeLlm implements LlmProvider {
   }
 }
 
+function text(t: string): LlmStreamItem {
+  return { type: 'text', text: t }
+}
+
 class AbortingLlm implements LlmProvider {
-  async *stream(_prompt: string, signal: AbortSignal): AsyncIterable<string> {
-    yield 'first'
+  async *stream(_messages: LlmMessage[], signal: AbortSignal): AsyncIterable<LlmStreamItem> {
+    yield text('first')
     // 模拟长任务：等待中断
     await new Promise((resolve) => setTimeout(resolve, 50))
     if (signal.aborted) {
       throw new Error('aborted mid-run')
     }
-    yield 'second'
+    yield text('second')
   }
 }
 
 describe('AgentRunner', () => {
   it('token → done 事件流', async () => {
-    const runner = new AgentRunner(new FakeLlm(['hello', ' ', 'world']))
+    const runner = new AgentRunner(new FakeLlm([text('hello'), text(' '), text('world')]))
     const events = []
     for await (const e of runner.run({ input: 'hi', signal: new AbortController().signal })) {
       events.push(e)
@@ -45,18 +54,56 @@ describe('AgentRunner', () => {
     expect(events[events.length - 1]).toMatchObject({ type: 'done' })
   })
 
-  it('中断后静默结束（无 done 无 error）', async () => {
+  it('中断后产出 interrupted（无 done 无 error）', async () => {
     const runner = new AgentRunner(new AbortingLlm())
     const ac = new AbortController()
     const events = []
-    const iter = runner.run({ input: 'hi', signal: ac.signal })
+    const iter = runner.run({
+      input: 'hi',
+      sessionId: 's1',
+      signal: ac.signal,
+      interruptReason: 'user_interrupt',
+    })
     setTimeout(() => ac.abort(), 10)
     for await (const e of iter) {
       events.push(e)
     }
-    // 中断后不再产出 done/error
     expect(events.some((e) => e.type === 'done')).toBe(false)
     expect(events.some((e) => e.type === 'error')).toBe(false)
+    const interrupted = events.find((e) => e.type === 'interrupted')
+    expect(interrupted).toMatchObject({
+      type: 'interrupted',
+      sessionId: 's1',
+      reason: 'user_interrupt',
+    })
+  })
+
+  it('history 回喂：初始 messages 含历史 + 本轮 input', async () => {
+    const seen: LlmMessage[][] = []
+    class CaptureLlm implements LlmProvider {
+      async *stream(messages: LlmMessage[], _signal: AbortSignal): AsyncIterable<LlmStreamItem> {
+        seen.push([...messages])
+        yield text('ok')
+      }
+    }
+    const runner = new AgentRunner(new CaptureLlm())
+    const events = []
+    for await (const e of runner.run({
+      input: '新问题',
+      history: [
+        { role: 'user', content: '旧问' },
+        { role: 'assistant', content: '旧答' },
+      ],
+      signal: new AbortController().signal,
+    })) {
+      events.push(e)
+    }
+    expect(seen[0]).toEqual([
+      { role: 'user', content: '旧问' },
+      { role: 'assistant', content: '旧答' },
+      { role: 'user', content: '新问题' },
+    ])
+    expect(events.map((e) => e.type)).toEqual(['token', 'done'])
   })
 
   it('LLM 抛错转 error 事件', async () => {
@@ -71,7 +118,7 @@ describe('AgentRunner', () => {
   })
 
   it('requestId 贯穿事件', async () => {
-    const runner = new AgentRunner(new FakeLlm(['x']))
+    const runner = new AgentRunner(new FakeLlm([text('x')]))
     const events = []
     for await (const e of runner.run({
       input: 'hi',

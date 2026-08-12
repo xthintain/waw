@@ -5,6 +5,7 @@ node_modules/
 # 构建产物
 dist/
 build/
+generated/
 .next/
 .turbo/
 *.tsbuildinfo
@@ -26,6 +27,12 @@ coverage/
 # codemap 本地产物（配置提交，临时快照不提交）
 .codemap/structure-baseline.local.json
 
+# agent-service 插件 Hub 本地持久化
+data/
+
+# 第三方参考源码（体积大，本地克隆即可）
+vendor/
+
 # 系统
 .DS_Store
 Thumbs.db
@@ -35,3 +42,11 @@ Thumbs.db
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json
+# Playwright MCP 本地抓取
+**/.playwright-mcp/
+
+# 本地临时演示页
+services/agent-service/sudoku/
+
+# Superpowers SDD 本地 ledger
+.superpowers/sdd/

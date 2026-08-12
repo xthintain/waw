@@ -1,26 +1,47 @@
 // LLM Provider 抽象：agent 运行时与具体模型解耦。
-// 单一职责：定义流式生成接口；工厂按配置选择实现（无 key 用 StubLLM）。
-// 决策：LangGraph.js 接入点在 agent-runner 层；此处仅抽象模型调用边界。
-import { StubLlm } from './stub-llm'
-import { OpenAICompatibleLlm } from './openai-llm'
+import type { OpenAiTool } from './tools/tool-registry'
 
-export interface LlmProvider {
-  /** 流式生成：逐 token 产出文本；遵循 AbortSignal 以支持中断。 */
-  stream(prompt: string, signal: AbortSignal): AsyncIterable<string>
-}
+/** LLM 流式产出项：思考 / 文本 token / 工具调用。 */
+export type LlmStreamItem =
+  | { type: 'text'; text: string }
+  | { type: 'thinking'; text: string }
+  | { type: 'tool_call'; tool: string; args: unknown; callId: string }
+
+/** OpenAI tool_use 消息格式（user / assistant 含 tool_calls / tool 结果回喂）。 */
+export type LlmMessage =
+  | { role: 'user'; content: string }
+  | {
+      role: 'assistant'
+      content?: string
+      tool_calls?: Array<{
+        id: string
+        type?: 'function'
+        function: { name: string; arguments: string }
+      }>
+    }
+  | { role: 'tool'; tool_call_id: string; content: string }
 
 export interface LlmConfig {
-  provider: string | undefined
-  apiKey: string | undefined
-  baseUrl: string | undefined
+  apiKey: string
   model: string
-  temperature: number
+  baseUrl?: string
+  temperature?: number
 }
 
-/** 按配置选择 LLM：有 API key 走 OpenAI 兼容；否则用 Stub（保证无密钥可跑主流程）。 */
-export function createLlmProvider(cfg: LlmConfig): LlmProvider {
-  if (cfg.apiKey) {
-    return new OpenAICompatibleLlm(cfg)
-  }
-  return new StubLlm()
+export interface LlmStreamOptions {
+  /** Hub 模型条目 id；省略则用 active 模型 */
+  hubModelId?: string
+  reasoningEffort?: import('@waw/shared-types').LlmReasoningEffort
+  /** 每轮 LLM 调用注入的系统提示（不写入会话 history） */
+  systemPrompt?: string
+}
+
+export interface LlmProvider {
+  /** 流式生成：逐项产出文本或工具调用决定；遵循 AbortSignal 支持中断。 */
+  stream(
+    messages: LlmMessage[],
+    signal: AbortSignal,
+    tools?: OpenAiTool[],
+    options?: LlmStreamOptions,
+  ): AsyncIterable<LlmStreamItem>
 }
