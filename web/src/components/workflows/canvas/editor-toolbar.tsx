@@ -52,6 +52,7 @@ export function EditorToolbar({
         className="ui-field min-w-[8rem] max-w-[14rem] flex-1 !py-1.5 text-sm"
         value={name}
         onChange={(e) => onChangeName(e.target.value)}
+        disabled={disabled}
         placeholder="模板名称"
         aria-label="模板名称"
       />
@@ -61,6 +62,7 @@ export function EditorToolbar({
         className="ui-field min-w-[10rem] max-w-[18rem] flex-[1.5] !py-1.5 text-sm"
         value={description}
         onChange={(e) => onChangeDescription(e.target.value)}
+        disabled={disabled}
         placeholder="说明（可选）"
         aria-label="模板说明"
       />
@@ -70,6 +72,7 @@ export function EditorToolbar({
           className="ui-select ui-select--compact w-auto min-w-[9rem] max-w-[14rem]"
           value={sessions.some((s) => s.id === sessionId) ? sessionId : ''}
           onChange={(e) => onChangeSessionId(e.target.value)}
+          disabled={disabled}
           aria-label="运行会话"
         >
           <option value="">选择会话…</option>
@@ -84,6 +87,7 @@ export function EditorToolbar({
           className="ui-field min-w-[8rem] flex-1 !py-1.5 font-mono text-xs"
           value={sessionId}
           onChange={(e) => onChangeSessionId(e.target.value)}
+          disabled={disabled}
           placeholder="或粘贴 sessionId"
           aria-label="会话 ID"
         />
