@@ -1,7 +1,8 @@
 import type { NodeKind } from '../kind'
+import { InputBoolean, InputFloat, InputInt, InputJson, InputText } from './inputs'
 
 /** 内置节点唯一清单；顺序见 implementation plan */
-export const ALL_NODE_KINDS: NodeKind[] = []
+export const ALL_NODE_KINDS: NodeKind[] = [InputText, InputJson, InputInt, InputFloat, InputBoolean]
 
 export function listFillableKinds(): NodeKind[] {
   return ALL_NODE_KINDS.filter((k) => k.fillable === true)
