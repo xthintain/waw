@@ -1,0 +1,17 @@
+import type { NodeKind } from '../kind'
+
+/** 内置节点唯一清单；顺序见 implementation plan */
+export const ALL_NODE_KINDS: NodeKind[] = []
+
+export function listFillableKinds(): NodeKind[] {
+  return ALL_NODE_KINDS.filter((k) => k.fillable === true)
+}
+
+export function fillableClassTypes(): Set<string> {
+  return new Set(listFillableKinds().map((k) => k.def.class_type))
+}
+
+export function fillValueTypeFor(classType: string): NodeKind['fillValueType'] | undefined {
+  const kind = ALL_NODE_KINDS.find((k) => k.def.class_type === classType)
+  return kind?.fillable ? kind.fillValueType : undefined
+}
