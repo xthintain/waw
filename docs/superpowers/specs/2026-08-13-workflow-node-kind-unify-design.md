@@ -1,7 +1,7 @@
 # 工作流节点 Kind 统一（注册 = 执行）设计
 
 日期：2026-08-13  
-状态：已批准（2026-08-13）  
+状态：已批准并实现（2026-08-13）  
 范围：仅重构接线；不新增业务节点、不做插件动态注册
 
 ---
@@ -10,10 +10,10 @@
 
 当前内置节点（13 个 `class_type`）的 **UI/校验元数据** 与 **运行时执行器** 分两处维护：
 
-| 职责 | 文件 | 内容 |
-|------|------|------|
+| 职责                       | 文件                                                   | 内容               |
+| -------------------------- | ------------------------------------------------------ | ------------------ |
 | 注册（object_info / 校验） | `services/agent-service/src/workflow/nodes/catalog.ts` | `NODE_DEFINITIONS` |
-| 执行 | `.../nodes/registry.ts` + `*.node.ts` | `EXECUTORS` |
+| 执行                       | `.../nodes/registry.ts` + `*.node.ts`                  | `EXECUTORS`        |
 
 两边无编译期绑定。漏改 `registry` 时，节点仍会出现在画布节点库，Run 时才抛 `no executor for …`。`fill-slots.ts` 另有硬编码的 `INPUT_CLASS_TYPES`，入口节点清单也是第三份真相。
 
@@ -90,8 +90,10 @@ workflow/nodes/
 
 ```ts
 export const InputText = defineNode({
-  def: { class_type: 'InputText', /* 现有 catalog 字段原样迁移 */ },
-  execute: async (inputs) => { /* 现有 executor 原样迁移 */ },
+  def: { class_type: 'InputText' /* 现有 catalog 字段原样迁移 */ },
+  execute: async (inputs) => {
+    /* 现有 executor 原样迁移 */
+  },
   fillable: true,
   fillValueType: 'string',
 })
@@ -103,9 +105,19 @@ export const InputText = defineNode({
 
 ```ts
 export const ALL_NODE_KINDS: NodeKind[] = [
-  InputText, InputJson, InputInt, InputFloat, InputBoolean,
-  Agent, Tool, Output,
-  TextCombine, TextTemplate, JsonGet, Switch, Note,
+  InputText,
+  InputJson,
+  InputInt,
+  InputFloat,
+  InputBoolean,
+  Agent,
+  Tool,
+  Output,
+  TextCombine,
+  TextTemplate,
+  JsonGet,
+  Switch,
+  Note,
 ]
 ```
 
@@ -123,15 +135,15 @@ export const ALL_NODE_KINDS: NodeKind[] = [
 
 ## 5. 对外兼容面（必须保持）
 
-| 消费者 | 期望 | 策略 |
-|--------|------|------|
-| `GET /workflows/object_info` | 字段形状不变 | 仍 `toObjectInfoEntry(def)` |
-| `validateWorkflowPrompt` | 同一套 known types / 槽位规则 | 仍读 catalog |
-| `executeWorkflowGraph` | `getNodeExecutor(class_type)` | registry 薄封装 |
-| `extractFillSlots` / launch 填参 | 五个 Input* 可填 | `fillable` 派生，结果集合不变 |
-| 前端画布 / LiteGraph | 吃 object_info | 无改动 |
-| 模型工具 `workflow_list_nodes` 等 | 同 catalog | 无改动 |
-| worker | 同一套 nodes 模块 | 无改动 |
+| 消费者                            | 期望                          | 策略                          |
+| --------------------------------- | ----------------------------- | ----------------------------- |
+| `GET /workflows/object_info`      | 字段形状不变                  | 仍 `toObjectInfoEntry(def)`   |
+| `validateWorkflowPrompt`          | 同一套 known types / 槽位规则 | 仍读 catalog                  |
+| `executeWorkflowGraph`            | `getNodeExecutor(class_type)` | registry 薄封装               |
+| `extractFillSlots` / launch 填参  | 五个 Input* 可填              | `fillable` 派生，结果集合不变 |
+| 前端画布 / LiteGraph              | 吃 object_info                | 无改动                        |
+| 模型工具 `workflow_list_nodes` 等 | 同 catalog                    | 无改动                        |
+| worker                            | 同一套 nodes 模块             | 无改动                        |
 
 执行语义（返回槽位数、错误信息、Agent/Tool 行为）逐字迁移，禁止「顺手重构」业务逻辑。
 
@@ -164,18 +176,18 @@ export const ALL_NODE_KINDS: NodeKind[] = [
 
 ## 8. 风险与缓解
 
-| 风险 | 缓解 |
-|------|------|
-| 迁移时改到执行逻辑 | 逐文件复制；runner 测试护航 |
-| `object_info` 键顺序变化导致无谓 diff | `ALL_NODE_KINDS` 顺序对齐旧 catalog |
+| 风险                                    | 缓解                                                                   |
+| --------------------------------------- | ---------------------------------------------------------------------- |
+| 迁移时改到执行逻辑                      | 逐文件复制；runner 测试护航                                            |
+| `object_info` 键顺序变化导致无谓 diff   | `ALL_NODE_KINDS` 顺序对齐旧 catalog                                    |
 | 循环依赖（kind → exec-types ↔ catalog） | kind 只依赖 `comfy-schema` + `exec-types`；catalog/registry 依赖 kinds |
-| fill-slots 行为漂移 | 测试断言 fillable 集合与旧 Input* 五类一致 |
+| fill-slots 行为漂移                     | 测试断言 fillable 集合与旧 Input* 五类一致                             |
 
 ---
 
 ## 9. 成功标准
 
-- [ ] 仅存在一份节点清单：`ALL_NODE_KINDS`
-- [ ] 新增节点的文档路径变为：新建 `kinds/foo.ts` + `index` 登记一行
-- [ ] 对外 API / 画布 / Run 行为与迁移前一致
-- [ ] 对齐测试与现有 workflow 测试全部通过
+- [x] 仅存在一份节点清单：`ALL_NODE_KINDS`
+- [x] 新增节点的文档路径变为：新建 `kinds/foo.ts` + `index` 登记一行
+- [x] 对外 API / 画布 / Run 行为与迁移前一致
+- [x] 对齐测试与现有 workflow 测试全部通过
