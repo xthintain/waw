@@ -1,25 +1,21 @@
-// 工作流页：仅展示已保存的工作流模板（运行入口在工具 Hub）。
+// 工作流页：管理已保存的工作流模板（运行入口在工具 Hub）。
 import { useCallback, useEffect, useState } from 'react'
-import type { WorkflowPrompt, WorkflowTemplate } from '@waw/shared-types'
+import type { WorkflowTemplate } from '@waw/shared-types'
+import { WorkflowCanvasEditor } from '../components/workflows/canvas'
 import { formatApiError, workflowsApi } from '../services/api'
 import { useUiStore } from '../stores/ui.store'
 
-const SAMPLE_PROMPT = `{
-  "1": { "class_type": "InputText", "inputs": { "text": "你好" } },
-  "2": { "class_type": "Agent", "inputs": { "prompt": ["1", 0] } },
-  "3": { "class_type": "Output", "inputs": { "value": ["2", 0] } }
-}`
+type EditorState =
+  | { open: false }
+  | { open: true; mode: 'create' }
+  | { open: true; mode: 'edit'; template: WorkflowTemplate }
 
 export function WorkflowsPage() {
   const setView = useUiStore((s) => s.setView)
   const [templates, setTemplates] = useState<WorkflowTemplate[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
-  const [createOpen, setCreateOpen] = useState(false)
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-  const [promptText, setPromptText] = useState(SAMPLE_PROMPT)
-  const [saving, setSaving] = useState(false)
+  const [editor, setEditor] = useState<EditorState>({ open: false })
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -37,38 +33,6 @@ export function WorkflowsPage() {
     void refresh()
   }, [refresh])
 
-  const onSave = async () => {
-    setErr(null)
-    const n = name.trim()
-    if (!n) {
-      setErr('请填写模板名称')
-      return
-    }
-    let prompt: WorkflowPrompt
-    try {
-      prompt = JSON.parse(promptText) as WorkflowPrompt
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : 'JSON 无效')
-      return
-    }
-    setSaving(true)
-    try {
-      await workflowsApi.createTemplate({
-        name: n,
-        description: description.trim(),
-        prompt,
-      })
-      setCreateOpen(false)
-      setName('')
-      setDescription('')
-      await refresh()
-    } catch (e) {
-      setErr(formatApiError(e))
-    } finally {
-      setSaving(false)
-    }
-  }
-
   const onRemove = async (id: string) => {
     if (!window.confirm('删除该模板？')) return
     try {
@@ -77,6 +41,20 @@ export function WorkflowsPage() {
     } catch (e) {
       setErr(formatApiError(e))
     }
+  }
+
+  if (editor.open) {
+    return (
+      <WorkflowCanvasEditor
+        key={editor.mode === 'create' ? 'create' : editor.template.id}
+        mode={editor.mode}
+        template={editor.mode === 'edit' ? editor.template : null}
+        onClose={(didSave) => {
+          setEditor({ open: false })
+          if (didSave) void refresh()
+        }}
+      />
+    )
   }
 
   return (
@@ -99,7 +77,7 @@ export function WorkflowsPage() {
           <button
             type="button"
             className="rounded bg-gray-900 px-3 py-1.5 text-sm text-white"
-            onClick={() => setCreateOpen(true)}
+            onClick={() => setEditor({ open: true, mode: 'create' })}
           >
             新建模板
           </button>
@@ -110,9 +88,13 @@ export function WorkflowsPage() {
       {err && <p className="mb-3 text-sm text-red-600">{err}</p>}
 
       {!loading && templates.length === 0 && (
-        <p className="rounded border border-dashed border-gray-300 p-6 text-sm text-gray-500">
-          暂无已保存模板。点击「新建模板」保存一份 prompt JSON。
-        </p>
+        <button
+          type="button"
+          className="block w-full max-w-2xl rounded border border-dashed border-gray-300 p-6 text-left text-sm text-gray-500 hover:border-gray-400 hover:bg-gray-50"
+          onClick={() => setEditor({ open: true, mode: 'create' })}
+        >
+          暂无已保存模板。点击此处新建一份画布工作流模板。
+        </button>
       )}
 
       <ul className="max-w-2xl space-y-3">
@@ -127,67 +109,33 @@ export function WorkflowsPage() {
                   {new Date(t.updatedAt).toLocaleString()}
                 </div>
               </div>
-              <button
-                type="button"
-                className="shrink-0 rounded border border-red-200 px-2 py-1 text-sm text-red-700 hover:bg-red-50"
-                onClick={() => void onRemove(t.id)}
-              >
-                删除
-              </button>
+              <div className="flex shrink-0 gap-2">
+                <button
+                  type="button"
+                  className="rounded border border-gray-300 px-2 py-1 text-sm hover:bg-gray-50"
+                  onClick={() => setView('plugins')}
+                >
+                  运行
+                </button>
+                <button
+                  type="button"
+                  className="rounded border border-gray-300 px-2 py-1 text-sm hover:bg-gray-50"
+                  onClick={() => setEditor({ open: true, mode: 'edit', template: t })}
+                >
+                  编辑
+                </button>
+                <button
+                  type="button"
+                  className="rounded border border-red-200 px-2 py-1 text-sm text-red-700 hover:bg-red-50"
+                  onClick={() => void onRemove(t.id)}
+                >
+                  删除
+                </button>
+              </div>
             </div>
           </li>
         ))}
       </ul>
-
-      {createOpen && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-auto rounded-lg bg-white p-4 shadow-lg">
-            <h3 className="text-lg font-semibold">新建工作流模板</h3>
-            <label className="mt-3 block text-sm">
-              名称
-              <input
-                className="mt-1 w-full rounded border border-gray-300 px-2 py-1.5"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-            <label className="mt-3 block text-sm">
-              说明
-              <input
-                className="mt-1 w-full rounded border border-gray-300 px-2 py-1.5"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </label>
-            <label className="mt-3 block text-sm">
-              prompt JSON
-              <textarea
-                className="mt-1 h-48 w-full rounded border border-gray-300 p-2 font-mono text-xs"
-                value={promptText}
-                onChange={(e) => setPromptText(e.target.value)}
-                spellCheck={false}
-              />
-            </label>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                className="rounded border border-gray-300 px-3 py-1.5 text-sm"
-                onClick={() => setCreateOpen(false)}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                className="rounded bg-gray-900 px-3 py-1.5 text-sm text-white disabled:opacity-50"
-                onClick={() => void onSave()}
-              >
-                保存
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }
