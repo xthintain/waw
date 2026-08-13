@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { LGraph } from '@comfyorg/litegraph'
 import type { WorkflowObjectInfo, WorkflowPrompt } from '@waw/shared-types'
+import { lgraphToModel, modelToLGraph } from '../src/components/workflows/canvas/graph-sync'
+import { registerWorkflowNodes } from '../src/components/workflows/canvas/node-registry'
 import { parseObjectInfo } from '../src/components/workflows/canvas/object-info'
 import {
   autoLayoutPrompt,
@@ -63,5 +66,19 @@ describe('prompt-graph', () => {
     const laid = autoLayoutPrompt(SAMPLE_PROMPT)
     expect(typeof laid['1']?._meta?.ui?.x).toBe('number')
     expect(typeof laid['2']?._meta?.ui?.y).toBe('number')
+  })
+
+  it('model ↔ LGraph round-trip 保留 prompt link', () => {
+    const defs = parseObjectInfo(SAMPLE_INFO)
+    registerWorkflowNodes(defs)
+    const model = promptToModel(SAMPLE_PROMPT, defs)
+    const graph = new LGraph()
+
+    modelToLGraph(model, graph)
+    const back = lgraphToModel(graph)
+
+    expect(modelToPrompt(back)['1']?.inputs.text).toBe('你好')
+    expect(modelToPrompt(back)['2']?.inputs.prompt).toEqual(['1', 0])
+    expect(modelToPrompt(back)['3']?.inputs.value).toEqual(['2', 0])
   })
 })
