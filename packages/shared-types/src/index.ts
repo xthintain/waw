@@ -568,10 +568,18 @@ export type WorkflowInputValue =
   | WorkflowInputValue[]
   | { [key: string]: WorkflowInputValue }
 
+export interface WorkflowNodeUiMeta {
+  x: number
+  y: number
+}
+
 export interface WorkflowNode {
   class_type: string
   inputs: Record<string, WorkflowInputValue>
-  _meta?: { title?: string }
+  _meta?: {
+    title?: string
+    ui?: WorkflowNodeUiMeta
+  }
 }
 
 /** ComfyUI API prompt：nodeId → 节点 */
