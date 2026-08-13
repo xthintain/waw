@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from 'vitest'
 const templates: WorkflowTemplate[] = [
   {
     id: 'tpl-1',
-    userId: 'u',
     name: '示例模板',
     description: '用于编辑入口测试',
     prompt: {

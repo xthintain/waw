@@ -280,6 +280,12 @@ importers:
       '@comfyorg/litegraph':
         specifier: 0.17.2
         version: 0.17.2
+      '@fontsource/ibm-plex-mono':
+        specifier: ^5.3.0
+        version: 5.3.0
+      '@fontsource/literata':
+        specifier: ^5.3.0
+        version: 5.3.0
       '@tanstack/react-query':
         specifier: ^5.59.0
         version: 5.101.4(react@18.3.1)
@@ -1059,6 +1065,18 @@ packages:
     resolution:
       {
         integrity: sha512-OA3KGBCy6KtIvLf8DINC5880o5iBlDX4SxzLQS8HorJAbqluzLRn80UXU0bxZn7UOFhFgpRJDasfwn9nG4FG4A==,
+      }
+
+  '@fontsource/ibm-plex-mono@5.3.0':
+    resolution:
+      {
+        integrity: sha512-eTgnZjZEGk1QtD3ZstF+Vclo2HLAni8YMy34/DxllwZvyz1lR/1RF/xTiAquOBO7MvqBx8D2Ig2WCPMVfdZu7Q==,
+      }
+
+  '@fontsource/literata@5.3.0':
+    resolution:
+      {
+        integrity: sha512-9JGMT5+YfBK49thoMq9ASaMRJErHT4V4QuMhAEwKHRLreOsIMP2xP6ZRLhPJ0e6YlET+kjWTJuN7LAxt9/gWGQ==,
       }
 
   '@fastify/proxy-addr@5.1.0':
@@ -7842,6 +7860,10 @@ snapshots:
   '@fastify/merge-json-schemas@0.2.1':
     dependencies:
       dequal: 2.0.3
+
+  '@fontsource/ibm-plex-mono@5.3.0': {}
+
+  '@fontsource/literata@5.3.0': {}
 
   '@fastify/proxy-addr@5.1.0':
     dependencies:

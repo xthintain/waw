@@ -14,6 +14,8 @@
   },
   "dependencies": {
     "@comfyorg/litegraph": "0.17.2",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/literata": "^5.3.0",
     "@tanstack/react-query": "^5.59.0",
     "@waw/shared-types": "workspace:*",
     "react": "^18.3.1",
