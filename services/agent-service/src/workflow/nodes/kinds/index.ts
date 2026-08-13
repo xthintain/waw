@@ -1,7 +1,12 @@
 import type { NodeKind } from '../kind'
 import { Agent } from './agent'
 import { InputBoolean, InputFloat, InputInt, InputJson, InputText } from './inputs'
+import { JsonGet } from './json-get'
+import { Note } from './note'
 import { Output } from './output'
+import { Switch } from './switch'
+import { TextCombine } from './text-combine'
+import { TextTemplate } from './text-template'
 import { Tool } from './tool'
 
 /** 内置节点唯一清单；顺序见 implementation plan */
@@ -14,6 +19,11 @@ export const ALL_NODE_KINDS: NodeKind[] = [
   Agent,
   Tool,
   Output,
+  TextCombine,
+  TextTemplate,
+  JsonGet,
+  Switch,
+  Note,
 ]
 
 export function listFillableKinds(): NodeKind[] {
