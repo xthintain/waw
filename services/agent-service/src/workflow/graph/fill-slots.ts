@@ -1,13 +1,6 @@
 import type { WorkflowInputValue, WorkflowPrompt } from '@waw/shared-types'
+import { fillableClassTypes, fillValueTypeFor } from '../nodes/kinds'
 import { isWorkflowLink } from './types'
-
-const INPUT_CLASS_TYPES = new Set([
-  'InputText',
-  'InputJson',
-  'InputInt',
-  'InputFloat',
-  'InputBoolean',
-])
 
 export interface WorkflowFillSlot {
   /** `nodeId.field` */
@@ -20,18 +13,12 @@ export interface WorkflowFillSlot {
   label: string
 }
 
-function valueTypeFor(classType: string): WorkflowFillSlot['valueType'] {
-  if (classType === 'InputBoolean') return 'boolean'
-  if (classType === 'InputInt' || classType === 'InputFloat') return 'number'
-  if (classType === 'InputJson') return 'json'
-  return 'string'
-}
-
 /** 从入口节点抽取可填字面量槽位（跳过连线引用）。 */
 export function extractFillSlots(prompt: WorkflowPrompt): WorkflowFillSlot[] {
   const slots: WorkflowFillSlot[] = []
+  const fillableTypes = fillableClassTypes()
   for (const [nodeId, node] of Object.entries(prompt)) {
-    if (!INPUT_CLASS_TYPES.has(node.class_type)) continue
+    if (!fillableTypes.has(node.class_type)) continue
     const inputs = node.inputs ?? {}
     for (const [field, value] of Object.entries(inputs)) {
       if (isWorkflowLink(value)) continue
@@ -40,7 +27,7 @@ export function extractFillSlots(prompt: WorkflowPrompt): WorkflowFillSlot[] {
         nodeId,
         field,
         classType: node.class_type,
-        valueType: valueTypeFor(node.class_type),
+        valueType: fillValueTypeFor(node.class_type) ?? 'string',
         current: value,
         label: `${node.class_type} #${nodeId}.${field}`,
       })
@@ -52,13 +39,14 @@ export function extractFillSlots(prompt: WorkflowPrompt): WorkflowFillSlot[] {
 /** 按 slot key 写回字面量；未知 key 忽略；不修改边。 */
 export function applyFills(prompt: WorkflowPrompt, fills: Record<string, unknown>): WorkflowPrompt {
   const next: WorkflowPrompt = structuredClone(prompt)
+  const fillableTypes = fillableClassTypes()
   for (const [key, value] of Object.entries(fills)) {
     const dot = key.indexOf('.')
     if (dot <= 0) continue
     const nodeId = key.slice(0, dot)
     const field = key.slice(dot + 1)
     const node = next[nodeId]
-    if (!node || !INPUT_CLASS_TYPES.has(node.class_type)) continue
+    if (!node || !fillableTypes.has(node.class_type)) continue
     if (isWorkflowLink(node.inputs?.[field])) continue
     node.inputs = {
       ...(node.inputs ?? {}),
