@@ -1,6 +1,10 @@
-import type { WorkflowFillSlot, WorkflowTemplate } from '@waw/shared-types'
+import type { WorkflowTemplate } from '@waw/shared-types'
 import { AGENT_SYSTEM_PROMPT } from '../../agents/agent-system-prompt'
-import { extractFillSlots, fillSlotsToJsonSchemaProperties } from '../../workflow/graph/fill-slots'
+import {
+  extractFillSlots,
+  fillSlotsToJsonSchemaProperties,
+  type WorkflowFillSlot,
+} from '../../workflow/graph/fill-slots'
 import type { OpenAiTool } from '../tools/tool-registry'
 
 /** 绑定模板会话下隐藏的建图类工具 */
