@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@comfyorg/litegraph": "0.17.2",
     "@tanstack/react-query": "^5.59.0",
     "@waw/shared-types": "workspace:*",
     "react": "^18.3.1",
