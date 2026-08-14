@@ -474,7 +474,8 @@ export interface LlmHubSnapshot {
 
 export interface InstallLlmFromPresetRequest {
   presetId: string
-  apiKey: string
+  /** 可为空：部分 API 不需要 key */
+  apiKey?: string
   name?: string
   /** 初始模型 ID，默认取预设 defaultModel */
   modelId?: string
@@ -484,7 +485,8 @@ export interface InstallLlmFromPresetRequest {
 export interface InstallLlmProviderRequest {
   name: string
   baseUrl: string
-  apiKey: string
+  /** 可为空：部分 API 不需要 key */
+  apiKey?: string
   wireFormat?: LlmWireFormat
   authStrategy?: LlmAuthStrategy
   temperature?: number

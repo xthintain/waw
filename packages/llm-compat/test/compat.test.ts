@@ -11,6 +11,14 @@ describe('llm-compat auth', () => {
     expect(h['anthropic-version']).toBe('2023-06-01')
   })
 
+  it('空 key 不写鉴权头（仍带 anthropic-version）', () => {
+    const h = buildAuthHeaders('anthropic', '')
+    expect(h['x-api-key']).toBeUndefined()
+    expect(h.authorization).toBeUndefined()
+    expect(h['anthropic-version']).toBe('2023-06-01')
+    expect(buildAuthHeaders('bearer', '  ').authorization).toBeUndefined()
+  })
+
   it('maskApiKey 脱敏', () => {
     expect(maskApiKey('sk-1234567890abcdef')).toBe('sk-1...cdef')
   })

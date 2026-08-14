@@ -22,7 +22,8 @@ export type LlmMessage =
   | { role: 'tool'; tool_call_id: string; content: string }
 
 export interface LlmConfig {
-  apiKey: string
+  /** 可为空：部分上游 API 不需要鉴权 */
+  apiKey?: string
   model: string
   baseUrl?: string
   temperature?: number

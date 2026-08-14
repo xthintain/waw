@@ -18,7 +18,7 @@ export function AddProviderModal({
   presets: LlmProviderPresetDto[]
   busy: boolean
   onClose: () => void
-  onPreset: (presetId: string, apiKey: string, name?: string, modelId?: string) => Promise<boolean>
+  onPreset: (presetId: string, apiKey?: string, name?: string, modelId?: string) => Promise<boolean>
   onCustom: (body: InstallLlmProviderRequest) => Promise<boolean>
 }) {
   const [tab, setTab] = useState<AddTab>('preset')
@@ -52,8 +52,8 @@ export function AddProviderModal({
     setApiKey('')
   }
 
-  const presetReady = Boolean(selectedPreset && apiKey.trim())
-  const customReady = Boolean(customName.trim() && baseUrl.trim() && customKey.trim())
+  const presetReady = Boolean(selectedPreset)
+  const customReady = Boolean(customName.trim() && baseUrl.trim())
 
   return (
     <Modal
@@ -72,7 +72,12 @@ export function AddProviderModal({
             disabled={!presetReady}
             confirmLabel="添加供应商"
             onConfirm={() =>
-              onPreset(selectedPreset.id, apiKey.trim(), name.trim() || undefined, modelId.trim())
+              onPreset(
+                selectedPreset.id,
+                apiKey.trim() || undefined,
+                name.trim() || undefined,
+                modelId.trim(),
+              )
             }
             onCancel={onClose}
           />
@@ -85,7 +90,7 @@ export function AddProviderModal({
               onCustom({
                 name: customName.trim(),
                 baseUrl: baseUrl.trim(),
-                apiKey: customKey.trim(),
+                apiKey: customKey.trim() || undefined,
                 wireFormat,
                 initialModelId: initialModel.trim() || undefined,
               })
@@ -196,11 +201,11 @@ export function AddProviderModal({
                     className={inputClass}
                   />
                 </Field>
-                <Field label="API Key" className="sm:col-span-2">
+                <Field label="API Key" hint="可选；本地或内网 API 可不填" className="sm:col-span-2">
                   <input
                     type="password"
                     autoComplete="off"
-                    placeholder="sk-..."
+                    placeholder="可留空"
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
                     className={inputClass}
@@ -250,11 +255,11 @@ export function AddProviderModal({
               ))}
             </select>
           </Field>
-          <Field label="API Key">
+          <Field label="API Key" hint="可选；不需要鉴权时可留空">
             <input
               type="password"
               autoComplete="off"
-              placeholder="sk-..."
+              placeholder="可留空"
               value={customKey}
               onChange={(e) => setCustomKey(e.target.value)}
               className={inputClass}

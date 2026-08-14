@@ -14,10 +14,7 @@ export class OpenAiChatWire implements LlmWireAdapter {
 
   async *stream(ctx: LlmWireContext): AsyncIterable<LlmStreamItem> {
     const { profile, messages, signal, tools } = ctx
-    const apiKey = profile.apiKey?.trim()
-    if (!apiKey) {
-      throw new Error('LLM provider apiKey is required')
-    }
+    const apiKey = profile.apiKey?.trim() ?? ''
 
     const url = buildUpstreamUrl(profile.baseUrl, 'openai_chat')
     const apiMessages = ctx.systemPrompt?.trim()

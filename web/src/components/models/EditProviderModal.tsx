@@ -57,7 +57,11 @@ export function EditProviderModal({
         </Field>
         <Field
           label="API Key"
-          hint={provider.apiKeyMasked ? `当前 ${provider.apiKeyMasked}，留空则不修改` : undefined}
+          hint={
+            provider.apiKeyMasked
+              ? `当前 ${provider.apiKeyMasked}，留空则不修改`
+              : '可选；不需要鉴权时可留空'
+          }
         >
           <input
             type="password"

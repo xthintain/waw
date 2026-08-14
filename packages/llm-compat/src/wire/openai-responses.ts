@@ -16,8 +16,7 @@ export class OpenAiResponsesWire implements LlmWireAdapter {
 
   async *stream(ctx: LlmWireContext): AsyncIterable<LlmStreamItem> {
     const { profile, messages, signal, tools } = ctx
-    const apiKey = profile.apiKey?.trim()
-    if (!apiKey) throw new Error('LLM provider apiKey is required')
+    const apiKey = profile.apiKey?.trim() ?? ''
 
     const url = buildUpstreamUrl(profile.baseUrl, 'openai_responses')
     const body = buildResponsesBody(profile.model, profile.temperature, messages, tools)

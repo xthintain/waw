@@ -1,30 +1,33 @@
 import type { LlmAuthStrategy, LlmProviderProfile } from './types'
 
-/** 构建上游请求头（移植 cc-switch proxy/providers/auth.rs + claude.rs get_auth_headers） */
+/** 构建上游请求头（移植 cc-switch proxy/providers/auth.rs + claude.rs get_auth_headers）
+ * apiKey 可为空：部分本地/内网 API 不需要鉴权，此时不写入鉴权头。
+ */
 export function buildAuthHeaders(
   strategy: LlmAuthStrategy,
   apiKey: string,
   extra?: Record<string, string>,
 ): Record<string, string> {
   const headers: Record<string, string> = { ...extra }
+  const key = apiKey.trim()
   switch (strategy) {
     case 'anthropic':
-      headers['x-api-key'] = apiKey
       headers['anthropic-version'] = '2023-06-01'
+      if (key) headers['x-api-key'] = key
       break
     case 'bearer':
     case 'claude_auth':
-      headers.authorization = `Bearer ${apiKey}`
+      if (key) headers.authorization = `Bearer ${key}`
       break
     case 'google':
-      headers['x-goog-api-key'] = apiKey
+      if (key) headers['x-goog-api-key'] = key
       break
     case 'google_oauth':
-      headers.authorization = `Bearer ${apiKey}`
+      if (key) headers.authorization = `Bearer ${key}`
       headers['x-goog-api-client'] = 'GeminiCLI/1.0'
       break
     default:
-      headers.authorization = `Bearer ${apiKey}`
+      if (key) headers.authorization = `Bearer ${key}`
   }
   return headers
 }
