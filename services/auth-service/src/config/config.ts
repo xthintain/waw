@@ -1,4 +1,7 @@
 // auth-service 配置加载（单一职责：从环境读取并校验，不含业务）。
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 export interface AuthConfig {
   port: number
   jwtSecret: string
@@ -9,7 +12,21 @@ export interface AuthConfig {
   oauthProviders: string[]
 }
 
+/**
+ * 启动前补齐 env：Prisma schema 使用 env("DATABASE_URL")，若进程未注入且 cwd 找不到 .env
+ * 会直接抛「Environment variable not found: DATABASE_URL」。
+ * 顺序：服务 .env → 仓库根 .env → 已有 process.env → POSTGRES_* 拼接。
+ */
+export function bootstrapEnv(distDir = join(__dirname, '..')): void {
+  // dist/ → auth-service/；再上两级到 monorepo 根
+  loadEnvFile(join(distDir, '.env'))
+  loadEnvFile(join(distDir, '..', '..', '.env'))
+  const url = resolveDatabaseUrl()
+  process.env.DATABASE_URL = url
+}
+
 export function loadConfig(): AuthConfig {
+  bootstrapEnv()
   const jwtSecret = process.env.JWT_SECRET
   if (!jwtSecret) {
     throw new Error('JWT_SECRET is required (see .env.example)')
@@ -28,10 +45,10 @@ export function loadConfig(): AuthConfig {
   }
 }
 
-// DATABASE_URL 优先；否则从 POSTGRES_* 拼接（与 .env.example 对齐）。
-function resolveDatabaseUrl(): string {
-  if (process.env.DATABASE_URL) {
-    return process.env.DATABASE_URL
+/** DATABASE_URL 优先；否则从 POSTGRES_* 拼接（与 .env.example 对齐）。 */
+export function resolveDatabaseUrl(): string {
+  if (process.env.DATABASE_URL?.trim()) {
+    return process.env.DATABASE_URL.trim()
   }
   const user = process.env.POSTGRES_USER ?? 'agent_workspace'
   const pass = process.env.POSTGRES_PASSWORD ?? 'change-me'
@@ -39,4 +56,25 @@ function resolveDatabaseUrl(): string {
   const port = process.env.POSTGRES_PORT ?? '5432'
   const db = process.env.POSTGRES_DB ?? 'agent_workspace'
   return `postgresql://${user}:${pass}@${host}:${port}/${db}?schema=public`
+}
+
+function loadEnvFile(path: string): void {
+  if (!existsSync(path)) return
+  for (const raw of readFileSync(path, 'utf8').split('\n')) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    const eq = line.indexOf('=')
+    if (eq <= 0) continue
+    const key = line.slice(0, eq).trim()
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue
+    if (process.env[key] !== undefined) continue
+    let value = line.slice(eq + 1).trim()
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1)
+    }
+    process.env[key] = value
+  }
 }

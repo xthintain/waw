@@ -2,10 +2,12 @@ import { NestFactory } from '@nestjs/core'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
 import { randomUUID } from 'node:crypto'
 import { AppModule } from './app.module'
+import { bootstrapEnv } from './config/config'
 import { AllExceptionsFilter } from './shared/all-exceptions.filter'
 import { PinoLoggerService, rootLogger } from './shared/logger'
 
 async function bootstrap(): Promise<void> {
+  bootstrapEnv()
   const adapter = new FastifyAdapter({ genReqId: () => randomUUID(), logger: false })
   const app = await NestFactory.create<NestFastifyApplication>(AppModule, adapter, {
     bufferLogs: true,
