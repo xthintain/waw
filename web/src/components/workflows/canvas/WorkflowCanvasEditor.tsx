@@ -13,18 +13,13 @@ import { useWorkflowRunStore } from '../../../stores/workflow-run.store'
 import { mapRunProgressTones } from './apply-run-progress'
 import { EditorToolbar } from './editor-toolbar'
 import { LiteGraphHost, type LiteGraphHostHandle } from './LiteGraphHost'
+import { NodePalette } from './node-palette'
 import { registerWorkflowNodes } from './node-registry'
 import { autoLayoutPrompt, modelToPrompt, parseObjectInfo, promptToModel } from './prompt-graph'
 import { RunDebugPanel } from './run-debug-panel'
 import type { CanvasGraphModel, CanvasNodeDef } from './types'
 
 const POLL_INTERVAL_MS = 750
-
-const SAMPLE_MINIMAL: WorkflowPrompt = {
-  '1': { class_type: 'InputText', inputs: { text: '你好' } },
-  '2': { class_type: 'Agent', inputs: { prompt: ['1', 0] } },
-  '3': { class_type: 'Output', inputs: { value: ['2', 0] } },
-}
 
 const EMPTY_MODEL: CanvasGraphModel = { nodes: [], links: [] }
 const TERMINAL_RUN_STATUS = new Set<WorkflowRunStatus>(['completed', 'failed', 'cancelled'])
@@ -113,9 +108,13 @@ export function WorkflowCanvasEditor(props: {
 
         const parsedDefs = parseObjectInfo(objectInfo)
         registerWorkflowNodes(parsedDefs)
-        const prompt = ensureLayout(template?.prompt ?? SAMPLE_MINIMAL)
+        // 新建默认空画布，靠左侧节点库从零搭建；编辑载入模板
+        const nextModel =
+          template?.prompt != null
+            ? promptToModel(ensureLayout(template.prompt), parsedDefs)
+            : EMPTY_MODEL
         setDefsState(parsedDefs)
-        setGraphModelState(promptToModel(prompt, parsedDefs))
+        setGraphModelState(nextModel)
         setSessions(sessionList)
         if (activeSessionId) setSessionId((current) => current || activeSessionId)
       } catch (e) {
@@ -284,7 +283,7 @@ export function WorkflowCanvasEditor(props: {
     try {
       const prompt = ensureLayout(JSON.parse(jsonText) as WorkflowPrompt)
       const model = promptToModel(prompt, defs)
-      setGraphModelState(model)
+      // 只用 setModel，避免改 initialModel 导致 LiteGraphHost 整树重挂载闪烁
       hostRef.current?.setModel(model)
       setDirty(true)
       setInfo('JSON 已应用')
@@ -294,6 +293,20 @@ export function WorkflowCanvasEditor(props: {
       setInfo(null)
     }
   }, [defs, jsonText])
+
+  const handleAddNode = useCallback(
+    (classType: string) => {
+      if (locked) return
+      const id = hostRef.current?.addNode(classType)
+      if (!id) {
+        setErr(`无法添加节点：${classType}`)
+        return
+      }
+      setDirty(true)
+      setErr(null)
+    },
+    [locked],
+  )
 
   const handleBack = useCallback(() => {
     if (dirty && !window.confirm('当前工作流尚未保存，确定返回？')) return
@@ -314,6 +327,7 @@ export function WorkflowCanvasEditor(props: {
         sessions={sessions}
         busy={busy}
         runActive={runActive}
+        jsonOpen={showJson}
         onChangeName={(v) => {
           setName(v)
           setDirty(true)
@@ -332,7 +346,9 @@ export function WorkflowCanvasEditor(props: {
       />
 
       <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col">
+        <NodePalette defs={defs} disabled={locked} onAddNode={handleAddNode} />
+
+        <div className="relative flex min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1">
             <LiteGraphHost
               ref={hostRef}
@@ -343,28 +359,37 @@ export function WorkflowCanvasEditor(props: {
             />
           </div>
 
-          {showJson ? (
-            <section className="shrink-0 border-t border-[var(--color-line)] bg-[var(--color-panel)]/40 p-3">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-[var(--color-ink)]">高级 JSON</h3>
+          {/* 浮层抽屉：不挤压画布高度，避免 ResizeObserver 闪烁 */}
+          <section
+            aria-hidden={!showJson}
+            className={`absolute inset-x-0 bottom-0 z-20 border-t border-[var(--color-line)] bg-[var(--color-surface)]/95 shadow-[0_-8px_24px_rgb(31_22_18_/0.12)] backdrop-blur-sm transition-transform duration-200 ease-out ${
+              showJson ? 'translate-y-0' : 'pointer-events-none translate-y-full'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--color-line)] px-3 py-2">
+              <h3 className="text-sm font-semibold text-[var(--color-ink)]">高级 JSON</h3>
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   className="ui-btn-primary"
-                  disabled={locked}
+                  disabled={locked || !showJson}
                   onClick={handleApplyJson}
                 >
                   应用
                 </button>
+                <button type="button" className="ui-btn-ghost" onClick={handleToggleJson}>
+                  收起
+                </button>
               </div>
-              <textarea
-                className="h-48 w-full resize-y rounded-lg border border-[var(--color-line)] bg-[var(--color-surface)] p-2 font-mono text-xs leading-relaxed text-[var(--color-ink)]"
-                value={jsonText}
-                disabled={locked}
-                onChange={(e) => setJsonText(e.target.value)}
-                spellCheck={false}
-              />
-            </section>
-          ) : null}
+            </div>
+            <textarea
+              className="h-52 w-full resize-none border-0 bg-transparent p-3 font-mono text-xs leading-relaxed text-[var(--color-ink)] outline-none"
+              value={jsonText}
+              disabled={locked || !showJson}
+              onChange={(e) => setJsonText(e.target.value)}
+              spellCheck={false}
+            />
+          </section>
         </div>
 
         <div className="w-80 shrink-0">

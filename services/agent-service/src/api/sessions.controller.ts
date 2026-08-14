@@ -110,5 +110,6 @@ function toSession(rec: SessionRecord): Session {
     reasoningEffort: rec.reasoningEffort,
     gitBranch: rec.gitBranch,
     gitRemote: rec.gitRemote,
+    boundWorkflowTemplateId: rec.boundWorkflowTemplateId,
   }
 }

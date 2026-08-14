@@ -3,13 +3,17 @@ import { useState, type ReactNode } from 'react'
 import type { CallToolResult } from '@waw/shared-types'
 import {
   extractActionDescription,
+  extractShellCommand,
   formatDurationMs,
   formatJson,
+  isJsonDebrisLine,
   parseToolResultJson,
   resultPreviewText,
   toolCategory,
+  truncateCommandPreview,
   type ToolRun,
 } from '../lib/tool-run'
+import { AccordionChevron } from './ui/chrome'
 
 const CATEGORY_STYLE: Record<
   ReturnType<typeof toolCategory>,
@@ -17,16 +21,24 @@ const CATEGORY_STYLE: Record<
 > = {
   install: {
     icon: '📦',
-    bar: 'border-violet-200 bg-violet-50/80',
-    badge: 'bg-violet-100 text-violet-800',
+    bar: 'border-rose-200 bg-rose-50/80',
+    badge: 'bg-rose-100 text-rose-800',
   },
   shell: {
     icon: '💻',
-    bar: 'border-slate-300 bg-slate-50/90',
-    badge: 'bg-slate-200 text-slate-800',
+    bar: 'border-stone-300 bg-stone-50/90',
+    badge: 'bg-stone-200 text-stone-800',
   },
-  browser: { icon: '🌐', bar: 'border-sky-200 bg-sky-50/80', badge: 'bg-sky-100 text-sky-800' },
-  network: { icon: '🔗', bar: 'border-teal-200 bg-teal-50/80', badge: 'bg-teal-100 text-teal-800' },
+  browser: {
+    icon: '🌐',
+    bar: 'border-orange-200 bg-orange-50/80',
+    badge: 'bg-orange-100 text-orange-800',
+  },
+  network: {
+    icon: '🔗',
+    bar: 'border-amber-200 bg-amber-50/80',
+    badge: 'bg-amber-100 text-amber-800',
+  },
   default: { icon: '🔧', bar: 'border-gray-200 bg-gray-50/90', badge: 'bg-gray-200 text-gray-700' },
 }
 
@@ -36,35 +48,48 @@ export function ToolExecutionCard({ run }: { run: ToolRun }) {
   const expanded = useExpanded(run)
   const duration = formatDurationMs(run.startedAt, run.finishedAt)
   const actionDesc = extractActionDescription(run.args)
-  const preview =
+  const shellCmdFull = run.tool === 'shell_exec' ? extractShellCommand(run.args) : null
+  const shellCmd = shellCmdFull ? truncateCommandPreview(shellCmdFull) : null
+  const resultPreview =
     !expanded.open && run.result && run.status !== 'running'
       ? resultPreviewText(run.tool, run.result)
       : null
+  // 折叠行优先结果摘要；否则展示 shell 命令（过长已省略）
+  const preview = resultPreview ?? (!expanded.open ? shellCmd : null)
+  const previewTitle =
+    resultPreview == null && shellCmdFull && shellCmd !== shellCmdFull ? shellCmdFull : undefined
 
   return (
-    <div className={`overflow-hidden rounded-lg border text-left ${style.bar}`}>
+    <div
+      className={`w-fit max-w-full overflow-hidden rounded-xl border text-left shadow-[var(--shadow-field)] ${style.bar}`}
+    >
       <button
         type="button"
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-black/[0.02]"
+        className="ui-accordion-trigger !items-start flex-wrap px-3 py-2.5 text-sm"
         onClick={() => expanded.toggle()}
         aria-expanded={expanded.open}
       >
-        <span aria-hidden>{style.icon}</span>
+        <span aria-hidden className="shrink-0 leading-5">
+          {style.icon}
+        </span>
         {actionDesc ? (
           <ActionDescription text={actionDesc} running={run.status === 'running'} />
         ) : (
-          <code className="truncate text-xs text-gray-600">{run.tool}</code>
+          <code className="break-all text-xs text-gray-600">{run.tool}</code>
         )}
-        {actionDesc && <code className="truncate text-xs text-gray-400">{run.tool}</code>}
+        {actionDesc && <code className="shrink-0 break-all text-xs text-gray-400">{run.tool}</code>}
         {preview && (
-          <span className="min-w-0 flex-1 truncate font-mono text-xs text-gray-500" title={preview}>
+          <span
+            className="min-w-0 max-w-[min(100%,28rem)] flex-1 basis-[8rem] truncate font-mono text-xs text-gray-500"
+            title={previewTitle ?? preview}
+          >
             {preview}
           </span>
         )}
-        <span className="ml-auto flex items-center gap-2 shrink-0">
+        <span className="ml-auto flex shrink-0 items-center gap-2 self-center">
           <StatusBadge status={run.status} />
           <span className="text-xs text-gray-400">{duration}</span>
-          <span className="text-xs text-gray-400">{expanded.open ? '▾' : '▸'}</span>
+          <AccordionChevron expanded={expanded.open} className="text-gray-400" />
         </span>
       </button>
 
@@ -75,7 +100,7 @@ export function ToolExecutionCard({ run }: { run: ToolRun }) {
             title="参数"
             defaultOpen={run.status === 'running'}
           >
-            <pre className="max-h-40 overflow-auto rounded bg-white/70 p-2 font-mono text-xs text-gray-800">
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-white/70 p-2 font-mono text-xs text-gray-800">
               {formatJson(run.args)}
             </pre>
           </CollapsibleBlock>
@@ -102,10 +127,9 @@ export function ToolExecutionCard({ run }: { run: ToolRun }) {
 function ActionDescription({ text, running }: { text: string; running: boolean }) {
   return (
     <span
-      className={`max-w-[5.5rem] truncate rounded px-1.5 py-0.5 text-xs font-medium text-gray-800 bg-white/60 ${
+      className={`max-w-full whitespace-normal break-words rounded px-1.5 py-0.5 text-xs font-medium leading-5 text-gray-800 bg-white/60 ${
         running ? 'tool-desc-breathe' : 'tool-desc-settled'
       }`}
-      title={text}
     >
       {text}
     </span>
@@ -156,10 +180,10 @@ function CollapsibleBlock({
     <div>
       <button
         type="button"
-        className="mb-1 flex w-full items-center gap-1 text-xs font-medium text-gray-600"
+        className="ui-accordion-trigger mb-1 gap-1 px-0 py-0.5 text-xs font-medium text-gray-600"
         onClick={() => setOpen((v) => !v)}
       >
-        <span>{open ? '▾' : '▸'}</span>
+        <AccordionChevron expanded={open} className="text-gray-400" />
         {title}
       </button>
       {open && children}
@@ -169,7 +193,7 @@ function CollapsibleBlock({
 
 function ToolResultBody({ result, tool }: { result: CallToolResult; tool: string }) {
   const text = extractResultText(result)
-  if (!text.trim() || text.trim() === '{') {
+  if (!text.trim() || isJsonDebrisLine(text.trim())) {
     return (
       <p className="rounded bg-red-50 p-2 text-xs text-red-800">
         工具返回不完整或格式异常，请重试或查看服务端日志。

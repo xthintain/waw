@@ -57,8 +57,7 @@ describe('PluginHubService', () => {
     vi.restoreAllMocks()
   })
 
-  it('槽位挤出：满载时加载新插件挤出同频队列末尾', async () => {
-    process.env.PLUGIN_MAX_LOADED = '2'
+  it('激活无挤出：可同时保留全部已安装插件', async () => {
     const registry = new ToolRegistry()
     registerBuiltinTools(registry)
     const hub = new PluginHubService(registry)
@@ -77,19 +76,17 @@ describe('PluginHubService', () => {
     expect(hub.getLoadedQueue()).toEqual([a.id, b.id])
     hub.recordToolUse(a.id)
     hub.recordToolUse(a.id)
-    // a:2 b:0 → 挤 b；再装 c
     const c = await hub.install({
       kind: 'skill',
       name: 'skill-c',
       config: { path: '/c' },
     })
-    expect(hub.getLoadedQueue()).toEqual([a.id, c.id])
-    expect(hub.isLoaded(b.id)).toBe(false)
-    expect(hub.get(b.id)?.loaded).toBe(false)
+    expect(hub.getLoadedQueue()).toEqual([a.id, b.id, c.id])
+    expect(hub.isLoaded(b.id)).toBe(true)
+    expect(hub.get(b.id)?.loaded).toBe(true)
   })
 
-  it('refreshSlotsByUsage 按频率重选加载集', async () => {
-    process.env.PLUGIN_MAX_LOADED = '1'
+  it('refreshSlotsByUsage 激活全部已安装', async () => {
     const registry = new ToolRegistry()
     registerBuiltinTools(registry)
     const hub = new PluginHubService(registry)
@@ -97,13 +94,12 @@ describe('PluginHubService', () => {
 
     const a = await hub.install({ kind: 'skill', name: 'ra', config: { path: '/ra' } })
     const b = await hub.install({ kind: 'skill', name: 'rb', config: { path: '/rb' } })
-    // max=1，后装的 b 在槽内；给 a 更高频率后 refresh 应换成 a
     hub.recordToolUse(a.id)
     hub.recordToolUse(a.id)
     hub.recordToolUse(a.id)
     await hub.refreshSlotsByUsage('webui')
-    expect(hub.getLoadedQueue()).toEqual([a.id])
-    expect(hub.isLoaded(b.id)).toBe(false)
+    expect(hub.getLoadedQueue().sort()).toEqual([a.id, b.id].sort())
+    expect(hub.isLoaded(b.id)).toBe(true)
   })
 
   it('retryFailedLoads 无 error 时不重试', async () => {

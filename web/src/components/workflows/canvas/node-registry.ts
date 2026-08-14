@@ -1,7 +1,14 @@
 import { LGraphNode, LiteGraph } from '@comfyorg/litegraph'
+import type { LGraphCanvas } from '@comfyorg/litegraph'
+import { categoryVisual } from './category-style'
 import type { CanvasNodeDef } from './types'
 
 const NODE_TYPE_PREFIX = 'waw/'
+const DELETE_BUTTON_NAME = 'waw_delete'
+const DELETE_BTN_SIZE = 18
+
+/** title button 实例（包未导出 LGraphButton 类型） */
+type TitleButton = ReturnType<LGraphNode['addTitleButton']>
 
 type WidgetOptions<TValues> = {
   multiline?: boolean
@@ -62,6 +69,74 @@ function widgetSpecForInput(input: CanvasNodeDef['inputs'][number]): WidgetSpec 
   return null
 }
 
+/** LiteGraph 自带 title button 用 PrimeIcons；这里改成清晰的 × 删除键 */
+function styleDeleteButton(button: TitleButton): void {
+  button.getWidth = () => DELETE_BTN_SIZE
+  button.draw = function drawDeleteButton(ctx: CanvasRenderingContext2D, x: number, y: number) {
+    if (!this.visible) return
+
+    const size = DELETE_BTN_SIZE
+    const drawX = x + this.xOffset
+    const drawY = y + this.yOffset
+    this._last_area[0] = drawX
+    this._last_area[1] = drawY
+    this._last_area[2] = size
+    this._last_area[3] = size
+
+    const { fillStyle, strokeStyle, lineWidth, lineCap } = ctx
+    ctx.beginPath()
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(drawX, drawY, size, size, 4)
+    } else {
+      ctx.rect(drawX, drawY, size, size)
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.28)'
+    ctx.fill()
+
+    const inset = 5
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)'
+    ctx.lineWidth = 1.6
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(drawX + inset, drawY + inset)
+    ctx.lineTo(drawX + size - inset, drawY + size - inset)
+    ctx.moveTo(drawX + size - inset, drawY + inset)
+    ctx.lineTo(drawX + inset, drawY + size - inset)
+    ctx.stroke()
+
+    ctx.fillStyle = fillStyle
+    ctx.strokeStyle = strokeStyle
+    ctx.lineWidth = lineWidth
+    ctx.lineCap = lineCap
+  }
+}
+
+function attachDeleteButton(node: LGraphNode): void {
+  const button = node.addTitleButton({
+    name: DELETE_BUTTON_NAME,
+    text: '×',
+    height: DELETE_BTN_SIZE,
+    fontSize: 14,
+    xOffset: -6,
+  })
+  styleDeleteButton(button)
+
+  const prev = node.onTitleButtonClick?.bind(node)
+  node.onTitleButtonClick = function onTitleButtonClick(
+    clicked: TitleButton,
+    canvas: LGraphCanvas,
+  ) {
+    if (clicked.name === DELETE_BUTTON_NAME) {
+      if (canvas.read_only || this.block_delete || this.ignore_remove || this.removable === false) {
+        return
+      }
+      this.graph?.remove(this)
+      return
+    }
+    prev?.(clicked, canvas)
+  }
+}
+
 function clearWorkflowNodeTypes(): void {
   for (const type of Object.keys(LiteGraph.registered_node_types)) {
     if (type.startsWith(NODE_TYPE_PREFIX)) {
@@ -75,12 +150,18 @@ export function registerWorkflowNodes(defs: CanvasNodeDef[]): void {
 
   for (const def of defs) {
     const type = workflowNodeType(def.classType)
+    const visual = categoryVisual(def.category)
 
     class WorkflowNode extends LGraphNode {
       constructor(title = def.displayName) {
         super(title, type)
         this.title = title
         this.properties = { ...this.properties }
+        this.color = visual.title
+        this.bgcolor = visual.body
+        this.boxcolor = visual.accent
+        this.properties.wawTitleColor = visual.title
+        this.properties.wawBodyColor = visual.body
 
         for (const input of def.inputs) {
           this.addInput(input.name, liteGraphSlotType(input.type))
@@ -102,6 +183,8 @@ export function registerWorkflowNodes(defs: CanvasNodeDef[]): void {
         for (const output of def.outputs) {
           this.addOutput(output.name, liteGraphSlotType(output.type))
         }
+
+        attachDeleteButton(this)
       }
     }
 

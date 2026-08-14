@@ -106,15 +106,15 @@ export function SettingsPage() {
       {tab === 'models' ? (
         <ModelsHub />
       ) : (
-        <div className="space-y-5 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+        <div className="ui-card space-y-5 p-5">
           {loading ? <p className="text-sm text-gray-500">加载中…</p> : null}
           {err ? <p className="text-sm text-red-600">{err}</p> : null}
-          {ok ? <p className="text-sm text-emerald-700">{ok}</p> : null}
+          {ok ? <p className="text-sm text-lime-700">{ok}</p> : null}
 
           <label className="block text-sm">
             <span className="mb-1 block font-medium text-gray-800">工作区根目录</span>
             <input
-              className="w-full rounded-lg border border-gray-200 px-3 py-2 font-mono text-sm outline-none focus:border-gray-400"
+              className="ui-field font-mono"
               value={workspaceRoot}
               onChange={(e) => setWorkspaceRoot(e.target.value)}
               disabled={loading || saving}
@@ -149,7 +149,7 @@ export function SettingsPage() {
             <label className="block text-sm">
               <span className="mb-1 block font-medium text-gray-800">白名单</span>
               <textarea
-                className="h-48 w-full rounded-lg border border-gray-200 px-3 py-2 font-mono text-xs outline-none focus:border-gray-400"
+                className="ui-field h-48 font-mono text-xs"
                 value={whitelistText}
                 onChange={(e) => setWhitelistText(e.target.value)}
                 disabled={loading || saving}
@@ -159,7 +159,7 @@ export function SettingsPage() {
             <label className="block text-sm">
               <span className="mb-1 block font-medium text-gray-800">黑名单</span>
               <textarea
-                className="h-48 w-full rounded-lg border border-gray-200 px-3 py-2 font-mono text-xs outline-none focus:border-gray-400"
+                className="ui-field h-48 font-mono text-xs"
                 value={blacklistText}
                 onChange={(e) => setBlacklistText(e.target.value)}
                 disabled={loading || saving}
@@ -174,7 +174,7 @@ export function SettingsPage() {
             </p>
             <button
               type="button"
-              className="rounded bg-gray-900 px-4 py-2 text-sm text-white disabled:opacity-50"
+              className="ui-btn-primary"
               disabled={loading || saving}
               onClick={() => void save()}
             >

@@ -108,18 +108,19 @@ export function WorkflowRunPanel() {
       <div>
         <h3 className="text-lg font-semibold">工作流运行</h3>
         <p className="mt-1 text-sm text-gray-500">
-          ComfyUI API 格式 JSON · 必绑会话 · 节点目录见下方。模型可用 workflow_* 内置工具直接建图。
+          ComfyUI API 格式 JSON · 必绑会话 · 节点目录见下方。模型可用 workflow_*
+          内置工具建图、改模板（workflow_update_template）与运行。
         </p>
       </div>
 
       {nodeSummary.length > 0 && (
-        <div className="rounded border border-gray-200 bg-gray-50 p-3 text-xs text-gray-600">
+        <div className="ui-card bg-[var(--color-panel)] p-3 text-xs text-gray-600">
           <div className="mb-1 font-medium text-gray-800">可用节点（object_info）</div>
           <div className="flex flex-wrap gap-1">
             {nodeSummary.map((n) => (
               <span
                 key={n}
-                className="rounded bg-white px-1.5 py-0.5 font-mono ring-1 ring-gray-200"
+                className="rounded-md bg-white px-1.5 py-0.5 font-mono ring-1 ring-[var(--color-line)]"
               >
                 {n}
               </span>
@@ -129,10 +130,10 @@ export function WorkflowRunPanel() {
       )}
 
       <label className="block text-sm">
-        <span className="text-gray-600">会话 sessionId</span>
+        <span className="text-[var(--color-ink-muted)]">会话 sessionId</span>
         <div className="mt-1 flex flex-wrap gap-2">
           <select
-            className="rounded border border-gray-300 px-2 py-1.5 text-sm"
+            className="ui-select ui-select--compact w-auto min-w-[12rem]"
             value={sessions.some((s) => s.id === sessionId) ? sessionId : ''}
             onChange={(e) => setSessionId(e.target.value)}
           >
@@ -144,7 +145,7 @@ export function WorkflowRunPanel() {
             ))}
           </select>
           <input
-            className="min-w-[12rem] flex-1 rounded border border-gray-300 px-2 py-1.5 font-mono text-sm"
+            className="ui-field min-w-[12rem] flex-1 font-mono text-sm"
             value={sessionId}
             onChange={(e) => setSessionId(e.target.value)}
             placeholder="或粘贴 sessionId"
@@ -153,9 +154,9 @@ export function WorkflowRunPanel() {
       </label>
 
       <label className="block text-sm">
-        <span className="text-gray-600">prompt JSON</span>
+        <span className="text-[var(--color-ink-muted)]">prompt JSON</span>
         <textarea
-          className="mt-1 h-56 w-full rounded border border-gray-300 p-2 font-mono text-xs leading-relaxed"
+          className="ui-field mt-1 h-56 font-mono text-xs leading-relaxed"
           value={promptText}
           onChange={(e) => setPromptText(e.target.value)}
           spellCheck={false}
@@ -166,7 +167,7 @@ export function WorkflowRunPanel() {
         <button
           type="button"
           disabled={busy}
-          className="rounded border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50"
+          className="ui-btn-ghost"
           onClick={() => void onValidate()}
         >
           校验
@@ -174,7 +175,7 @@ export function WorkflowRunPanel() {
         <button
           type="button"
           disabled={busy}
-          className="rounded bg-gray-900 px-3 py-1.5 text-sm text-white disabled:opacity-50"
+          className="ui-btn-primary"
           onClick={() => void onRun()}
         >
           提交 Run
@@ -182,7 +183,7 @@ export function WorkflowRunPanel() {
         {run && (run.status === 'queued' || run.status === 'running') && (
           <button
             type="button"
-            className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-700"
+            className="ui-btn-danger"
             onClick={() => void workflowsApi.cancelRun(run.id).then(setRun)}
           >
             取消
@@ -190,12 +191,12 @@ export function WorkflowRunPanel() {
         )}
       </div>
 
-      {busy && <p className="text-sm text-sky-700">处理中…</p>}
+      {busy && <p className="text-sm text-amber-700">处理中…</p>}
       {err && <p className="text-sm text-red-600">{err}</p>}
-      {info && <p className="text-sm text-emerald-700">{info}</p>}
+      {info && <p className="text-sm text-lime-700">{info}</p>}
 
       {run && (
-        <div className="rounded border border-gray-200 bg-gray-50 p-3 text-sm">
+        <div className="ui-card bg-[var(--color-panel)] p-3 text-sm">
           <div className="font-medium">
             Run {run.id.slice(0, 8)}… · {run.status} · sandbox={run.sandboxMode}
           </div>

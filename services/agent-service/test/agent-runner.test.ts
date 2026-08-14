@@ -129,4 +129,49 @@ describe('AgentRunner', () => {
     }
     expect(events.every((e) => (e as { requestId: string }).requestId === 'req-123')).toBe(true)
   })
+
+  it('tools 为函数时每轮 LLM 调用前重取', async () => {
+    let n = 0
+    const seenLengths: number[] = []
+    class CaptureToolsLlm implements LlmProvider {
+      async *stream(
+        _messages: LlmMessage[],
+        _signal: AbortSignal,
+        tools?: OpenAiTool[],
+      ): AsyncIterable<LlmStreamItem> {
+        seenLengths.push(tools?.length ?? 0)
+        n += 1
+        if (n === 1) {
+          yield {
+            type: 'tool_call',
+            tool: 'noop',
+            args: {},
+            callId: 'c1',
+          }
+          return
+        }
+        yield text('done')
+      }
+    }
+    const toolsList: OpenAiTool[] = []
+    const runner = new AgentRunner(new CaptureToolsLlm(), {
+      call: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    } as never)
+    for await (const _ of runner.run({
+      input: 'hi',
+      signal: new AbortController().signal,
+      tools: () => {
+        toolsList.push({
+          type: 'function',
+          function: { name: `t${toolsList.length}`, parameters: { type: 'object' } },
+        })
+        return [...toolsList]
+      },
+      maxRounds: 3,
+    })) {
+      /* drain */
+    }
+    expect(seenLengths.length).toBeGreaterThanOrEqual(2)
+    expect(seenLengths[1]).toBeGreaterThan(seenLengths[0]!)
+  })
 })

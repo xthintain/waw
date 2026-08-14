@@ -50,3 +50,6 @@ services/agent-service/sudoku/
 
 # Superpowers SDD 本地 ledger
 .superpowers/sdd/
+
+# Git worktrees
+.worktrees/

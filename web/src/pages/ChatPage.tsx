@@ -1,5 +1,5 @@
 // ChatPage：sessionId 与 ui.store activeSessionId 对齐
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
   AgentStreamEvent,
   Attachment,
@@ -7,6 +7,7 @@ import type {
   CheckpointSummary,
   PendingHitl,
   SessionMessage,
+  WorkflowRunSummary,
 } from '@waw/shared-types'
 import { AssistantMessageBody } from '../components/chat/AssistantMessageBody'
 import { ChatModelControls, useChatLlmControls } from '../components/chat/ChatModelControls'
@@ -23,6 +24,7 @@ import {
   type ChatStreamCtx,
   type ChatUiMessage,
 } from '../lib/chat-stream-dispatch'
+import { workflowResultBlockFromRun } from '../hooks/useSessionWorkflowRun'
 import { uploadFile, type UploadProgress } from '../services/upload'
 import { useAuthStore } from '../stores/auth.store'
 import { createLogger } from '../shared/logger'
@@ -50,7 +52,9 @@ export function ChatPage() {
   const llm = useChatLlmControls(activeSessionId ?? sessionIdRef.current)
   const goalContinueRef = useRef(false)
   const goalContinueCountRef = useRef(0)
-  const [skillPaths, setSkillPaths] = useState<Record<string, string>>({})
+  const [slashResources, setSlashResources] = useState<
+    import('../lib/slash/types').SlashResourceItem[]
+  >([])
 
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [sessionLoading, setSessionLoading] = useState(() => {
@@ -77,7 +81,9 @@ export function ChatPage() {
         .map((b) => {
           if (b.kind === 'text') return `t${b.text.length}`
           if (b.kind === 'thinking') return `k${b.status[0]}${b.text.length}`
-          return `o${b.run.callId}:${b.run.status[0]}${b.run.result ? 1 : 0}`
+          if (b.kind === 'workflow_result') return `w${b.runId}:${b.status}`
+          if (b.kind === 'tool') return `o${b.run.callId}:${b.run.status[0]}${b.run.result ? 1 : 0}`
+          return 'x'
         })
         .join(',')
       return `${m.id}:${m.streaming ? 1 : 0}:${m.text.length}:${blockSig}`
@@ -90,6 +96,22 @@ export function ChatPage() {
     pendingHtl?.callId ?? null,
     checkpoint?.requestId ?? null,
   ])
+
+  const onWorkflowTerminal = useCallback((run: WorkflowRunSummary) => {
+    setMessages((prev) => {
+      const id = `wf-result-${run.id}`
+      if (prev.some((m) => m.id === id)) return prev
+      const msg: ChatMessage = {
+        id,
+        role: 'assistant',
+        text: '',
+        requestId: null,
+        streaming: false,
+        blocks: [workflowResultBlockFromRun(run)],
+      }
+      return [...prev, msg]
+    })
+  }, [])
 
   useEffect(() => {
     if (!runStatus?.running) return
@@ -105,14 +127,21 @@ export function ChatPage() {
     void pluginHubApi
       .list()
       .then((list) => {
-        const map: Record<string, string> = {}
-        for (const e of list) {
-          if (e.kind === 'skill') {
+        setSlashResources(
+          list.map((e) => {
             const cfg = e.config as { path?: string }
-            if (cfg.path) map[e.name] = cfg.path
-          }
-        }
-        setSkillPaths(map)
+            return {
+              id: e.id,
+              name: e.name,
+              kind: e.kind,
+              description: e.description,
+              path: e.kind === 'skill' && typeof cfg.path === 'string' ? cfg.path : undefined,
+              loaded: Boolean(e.loaded) || e.status === 'connected',
+              status: e.status,
+              readonly: Boolean(e.readonly),
+            }
+          }),
+        )
       })
       .catch(() => undefined)
   }, [])
@@ -205,6 +234,21 @@ export function ChatPage() {
       setSessionLoading(false)
     }
   }, [sessionSwitchNonce, connected])
+
+  // 工作流页「运行」：会话就绪后自动发送填参 kickoff
+  useEffect(() => {
+    if (!connected || busy || sessionLoading) return
+    const sid = activeSessionId ?? sessionIdRef.current
+    if (!sid || sid === 'new') return
+    const kick = useUiStore.getState().consumePendingKickoff(sid)
+    if (!kick) return
+    sendRun({
+      prompt: kick.text,
+      displayText: kick.text,
+      slashMeta: { command: 'workflow_launch' },
+    })
+    // sendRun 依赖当轮闭包即可；仅在会话/连接态变化时触发
+  }, [connected, busy, sessionLoading, activeSessionId, sessionSwitchNonce])
 
   function applySessionMessages(list: SessionMessage[]): void {
     setMessages(messagesFromSession(list))
@@ -425,49 +469,63 @@ export function ChatPage() {
 
       <div ref={listRef} onScroll={onScroll} className="flex-1 space-y-3 overflow-auto p-4">
         {!sessionLoading && messages.length === 0 && (
-          <p className="text-gray-400">
+          <p className="text-[var(--color-ink-muted)]">
             支持 Markdown 回复；可拖拽/粘贴上传图片与文件（≤50MB，大文件自动分块）。
           </p>
         )}
-        {messages.map((m) => (
-          <div
-            key={m.id}
-            className={m.role === 'user' ? 'text-right' : m.role === 'system' ? 'text-center' : ''}
-          >
+        {messages.map((m) => {
+          const onlyWorkflowResult =
+            m.role === 'assistant' &&
+            m.blocks?.length === 1 &&
+            m.blocks[0]?.kind === 'workflow_result'
+          const hasToolBlock =
+            m.role === 'assistant' && (m.blocks?.some((b) => b.kind === 'tool') ?? false)
+          return (
             <div
+              key={m.id}
               className={
-                m.role === 'user'
-                  ? 'inline-block max-w-[85%] rounded bg-gray-900 px-3 py-2 text-left text-white'
-                  : m.role === 'system'
-                    ? 'inline-block text-xs text-gray-400'
-                    : 'inline-block max-w-[85%] min-w-0 overflow-x-auto rounded-lg bg-gray-100 px-3.5 py-2.5 text-left break-normal [overflow-wrap:break-word] [word-break:normal]'
+                m.role === 'user' ? 'text-right' : m.role === 'system' ? 'text-center' : ''
               }
             >
-              {m.attachments && m.attachments.length > 0 && (
-                <div className="mb-2 flex flex-wrap gap-2">
-                  {m.attachments.map((a) => (
-                    <AttachmentChip key={a.id} a={a} dark={m.role === 'user'} />
-                  ))}
-                </div>
-              )}
-              {m.role === 'assistant' ? (
-                <AssistantMessageBody
-                  blocks={ensureBlocks(m.blocks, m.text)}
-                  streaming={m.streaming}
-                />
-              ) : (
-                <span className="whitespace-pre-wrap text-sm">{m.text}</span>
-              )}
+              <div
+                className={
+                  onlyWorkflowResult
+                    ? 'block max-w-full'
+                    : m.role === 'user'
+                      ? 'chat-bubble-user'
+                      : m.role === 'system'
+                        ? 'chat-bubble-system'
+                        : hasToolBlock
+                          ? 'chat-bubble-assistant chat-bubble-assistant--tools'
+                          : 'chat-bubble-assistant'
+                }
+              >
+                {m.attachments && m.attachments.length > 0 && (
+                  <div className="mb-2 flex flex-wrap gap-2">
+                    {m.attachments.map((a) => (
+                      <AttachmentChip key={a.id} a={a} dark={m.role === 'user'} />
+                    ))}
+                  </div>
+                )}
+                {m.role === 'assistant' ? (
+                  <AssistantMessageBody
+                    blocks={ensureBlocks(m.blocks, m.text)}
+                    streaming={m.streaming}
+                  />
+                ) : (
+                  <span className="whitespace-pre-wrap text-sm">{m.text}</span>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
         <div aria-hidden className="h-px w-full shrink-0" />
       </div>
 
       {checkpoint && !busy && (
-        <div className="flex items-center justify-between border-t bg-sky-50 px-3 py-2 text-sm">
-          <span className="text-sky-900">存在断点（{checkpoint.status}），可续联</span>
-          <button onClick={resume} className="rounded bg-sky-700 px-3 py-1 text-white">
+        <div className="flex items-center justify-between border-t bg-orange-50 px-3 py-2 text-sm">
+          <span className="text-orange-900">存在断点（{checkpoint.status}），可续联</span>
+          <button onClick={resume} className="rounded bg-orange-700 px-3 py-1 text-white">
             继续
           </button>
         </div>
@@ -491,7 +549,7 @@ export function ChatPage() {
                 }
               }}
               placeholder="输入回复，回车发送"
-              className="flex-1 rounded border px-3 py-2"
+              className="ui-field flex-1"
             />
             <button
               onClick={() => respondHtl()}
@@ -516,10 +574,7 @@ export function ChatPage() {
           )}
           <div className="flex flex-wrap gap-2">
             {pendingFiles.map((a) => (
-              <span
-                key={a.id}
-                className="inline-flex items-center gap-1 rounded border bg-white px-2 py-1"
-              >
+              <span key={a.id} className="ui-btn-ghost inline-flex items-center gap-1">
                 <AttachmentChip a={a} />
                 <button
                   className="text-gray-400 hover:text-red-600"
@@ -533,7 +588,10 @@ export function ChatPage() {
         </div>
       )}
 
-      <WorkflowRunRail sessionId={activeSessionId ?? sessionIdRef.current} />
+      <WorkflowRunRail
+        sessionId={activeSessionId ?? sessionIdRef.current}
+        onRunTerminal={onWorkflowTerminal}
+      />
 
       <ChatInput
         busy={busy}
@@ -544,11 +602,16 @@ export function ChatPage() {
         onSubmit={sendRun}
         onInterrupt={interrupt}
         activeRequestId={activeRequestId}
-        skillPaths={skillPaths}
+        resources={slashResources}
+        sessionId={activeSessionId ?? sessionIdRef.current}
         onSlashPanel={(panel, tab) => {
-          if (panel === 'plugins') setView('plugins')
-          else setView('workflows')
-          void tab
+          if (panel === 'plugins') {
+            const filter = tab === 'skill' || tab === 'mcp' || tab === 'plugin' ? tab : 'all'
+            useUiStore.getState().setPluginHubFilter(filter)
+            setView('plugins')
+          } else {
+            setView('workflows')
+          }
         }}
         onSystemNotice={onSystemNotice}
       />
@@ -565,8 +628,8 @@ function AttachmentChip({ a, dark }: { a: AttachmentRef; dark?: boolean }) {
       rel="noreferrer"
       className={
         dark
-          ? 'inline-flex items-center gap-1 rounded bg-white/10 px-2 py-1 text-xs text-white'
-          : 'inline-flex items-center gap-1 rounded bg-gray-200 px-2 py-1 text-xs text-gray-800'
+          ? 'chat-attach-chip chat-attach-chip--on-user'
+          : 'chat-attach-chip chat-attach-chip--on-assistant'
       }
     >
       {isImg && a.thumbUrl ? (

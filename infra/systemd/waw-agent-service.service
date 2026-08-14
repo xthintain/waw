@@ -1,0 +1,22 @@
+[Unit]
+Description=WAW agent-service (port 3001)
+After=network.target
+PartOf=waw.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/xthintain/projects/webui-agent-workspace/services/agent-service
+EnvironmentFile=-/home/xthintain/projects/webui-agent-workspace/.env
+EnvironmentFile=-/home/xthintain/projects/webui-agent-workspace/services/agent-service/.env
+Environment=PATH=/home/xthintain/.nvm/versions/node/v26.3.1/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/xthintain
+Environment=NVM_DIR=/home/xthintain/.nvm
+Environment=PORT=3001
+ExecStart=/home/xthintain/.nvm/versions/node/v26.3.1/bin/node --enable-source-maps /home/xthintain/projects/webui-agent-workspace/services/agent-service/dist/main.js
+Restart=on-failure
+RestartSec=2
+# MCP / Playwright 子进程不随主进程 cgroup 一并杀掉
+KillMode=process
+
+[Install]
+WantedBy=default.target waw.target

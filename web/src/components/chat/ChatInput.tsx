@@ -5,6 +5,7 @@ import { dispatchSlash, enrichWithAtRefs } from '../../lib/slash/dispatch'
 import { parseInvocation } from '../../lib/slash/parse'
 import { useSlashInput } from '../../lib/slash/useSlashInput'
 import type { SlashDispatchResult } from '../../lib/slash/types'
+import { executeWorkflowSlash, workflowSlashErrorMessage } from '../../lib/slash/workflow-action'
 import { SlashSuggestMenu } from './SlashSuggestMenu'
 
 const log = createLogger('ChatInput')
@@ -28,7 +29,10 @@ export interface ChatInputProps {
   activeRequestId: string | null
   onSlashPanel?: (panel: 'plugins' | 'workflows', tab?: 'skill' | 'mcp' | 'plugin') => void
   onSystemNotice?: (text: string) => void
-  skillPaths?: Record<string, string>
+  /** Hub 资源列表：`$` 按名称匹配 skill/mcp/plugin */
+  resources?: import('../../lib/slash/types').SlashResourceItem[]
+  /** 当前对话 session；/workflow run|status|stop 默认绑定此 ID */
+  sessionId?: string | null
 }
 
 export function ChatInput({
@@ -41,7 +45,8 @@ export function ChatInput({
   activeRequestId,
   onSlashPanel,
   onSystemNotice,
-  skillPaths,
+  resources = [],
+  sessionId = null,
 }: ChatInputProps) {
   const [input, setInput] = useState('')
   const [cursor, setCursor] = useState(0)
@@ -53,6 +58,7 @@ export function ChatInput({
     onChange: setInput,
     cursor,
     onCursorChange: setCursor,
+    resources,
   })
 
   const resolveSubmit = useCallback(
@@ -61,9 +67,9 @@ export function ChatInput({
       if (!inv) {
         return { kind: 'plain', prompt: enrichWithAtRefs(raw) }
       }
-      return dispatchSlash(inv, { skillPaths })
+      return dispatchSlash(inv, { resources })
     },
-    [skillPaths],
+    [resources],
   )
 
   const send = useCallback(() => {
@@ -82,9 +88,17 @@ export function ChatInput({
       setInput('')
       return
     }
-    if (resolved.kind === 'workflow_stub') {
-      onSystemNotice?.(resolved.message)
+    if (resolved.kind === 'workflow') {
       setInput('')
+      void (async () => {
+        try {
+          const result = await executeWorkflowSlash(resolved.action, { sessionId })
+          if (result.openPanel) onSlashPanel?.(result.openPanel)
+          onSystemNotice?.(result.notice)
+        } catch (e) {
+          onSystemNotice?.(workflowSlashErrorMessage(e))
+        }
+      })()
       return
     }
     if (resolved.kind === 'open_panel') {
@@ -121,7 +135,16 @@ export function ChatInput({
 
     onSubmit({ prompt: enrichWithAtRefs(text), displayText: text })
     setInput('')
-  }, [input, pendingFiles.length, resolveSubmit, busy, onSubmit, onSystemNotice, onSlashPanel])
+  }, [
+    input,
+    pendingFiles.length,
+    resolveSubmit,
+    busy,
+    onSubmit,
+    onSystemNotice,
+    onSlashPanel,
+    sessionId,
+  ])
 
   useEffect(() => {
     const ta = textareaRef.current
@@ -161,7 +184,7 @@ export function ChatInput({
         />
         <button
           type="button"
-          className="rounded border px-3 py-2 text-sm"
+          className="ui-btn-ghost px-3 py-2"
           disabled={busy}
           onClick={() => fileInputRef.current?.click()}
           title="上传文件/图片"
@@ -197,9 +220,9 @@ export function ChatInput({
               send()
             }
           }}
-          placeholder="/goal /loop /btw · $skill $mcp · @路径"
+          placeholder="/goal /loop · $资源名 · @路径"
           rows={1}
-          className="min-h-[2.5rem] flex-1 resize-none overflow-y-hidden rounded border px-3 py-2 font-mono text-sm leading-relaxed"
+          className="ui-field min-h-[2.75rem] flex-1 resize-none overflow-y-hidden font-mono text-sm leading-relaxed"
           disabled={busy}
         />
         {busy ? (
@@ -207,18 +230,43 @@ export function ChatInput({
             type="button"
             onClick={onInterrupt}
             disabled={activeRequestId === null}
-            className="rounded bg-red-600 px-4 py-2 text-white disabled:opacity-50"
+            aria-label={activeRequestId ? '中断' : '处理中'}
+            title={activeRequestId ? '中断' : '处理中…'}
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-600 text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {activeRequestId ? '中断' : '处理中…'}
+            {activeRequestId ? (
+              <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden fill="currentColor">
+                <rect x="6" y="6" width="12" height="12" rx="1.5" />
+              </svg>
+            ) : (
+              <span
+                className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white"
+                aria-hidden
+              />
+            )}
           </button>
         ) : (
           <button
             type="button"
             onClick={send}
             disabled={!connected || (!input.trim() && pendingFiles.length === 0)}
-            className="rounded bg-gray-900 px-4 py-2 text-white disabled:opacity-50"
+            aria-label="发送"
+            title="发送"
+            className="ui-btn-primary inline-flex h-10 w-10 shrink-0 items-center justify-center !px-0"
           >
-            发送
+            <svg
+              viewBox="0 0 24 24"
+              className="h-4 w-4"
+              aria-hidden
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M5 12h14" />
+              <path d="M13 6l6 6-6 6" />
+            </svg>
           </button>
         )}
       </div>

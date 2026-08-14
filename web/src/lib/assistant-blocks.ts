@@ -1,7 +1,9 @@
-// 助手消息内容块：思考 / 文本 / 工具按事件顺序交错。
 import type { CallToolResult, SessionAssistantBlock, SessionMessage } from '@waw/shared-types'
 import { createToolRun, finishToolRun, type ToolRun } from './tool-run'
 import { stripToolJsonArtifacts, trimTrailingPartialToolJson } from './tool-output-sanitize'
+import type { AssistantWorkflowResultBlock } from './workflow-result-block'
+
+export type { AssistantWorkflowResultBlock } from './workflow-result-block'
 
 export type AssistantThinkingBlock = {
   kind: 'thinking'
@@ -13,7 +15,10 @@ export type AssistantThinkingBlock = {
 }
 
 export type AssistantBlock =
-  { kind: 'text'; text: string } | { kind: 'tool'; run: ToolRun } | AssistantThinkingBlock
+  | { kind: 'text'; text: string }
+  | { kind: 'tool'; run: ToolRun }
+  | AssistantThinkingBlock
+  | AssistantWorkflowResultBlock
 
 /** SessionMessage.blocks → 前端渲染块（结构一致，直接复用）。 */
 export function sessionBlocksToAssistantBlocks(blocks: SessionAssistantBlock[]): AssistantBlock[] {

@@ -39,8 +39,9 @@ describe('plugin-local-install', () => {
 
   it('installNpmPackage 调 npm --prefix 并解析 bin', async () => {
     mockedRunShell.mockImplementation(async (opts) => {
-      expect(opts.command).toContain('npm install --prefix')
+      expect(opts.command).toContain('install --prefix')
       expect(opts.command).toContain('demo-mcp@1.2.3')
+      expect(opts.env?.PATH).toMatch(/:/)
       const entryId = 'e1'
       const pkgDir = join(root, entryId, 'node_modules', 'demo-mcp')
       mkdirSync(pkgDir, { recursive: true })

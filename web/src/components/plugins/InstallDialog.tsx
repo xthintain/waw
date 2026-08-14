@@ -185,7 +185,7 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
           <label className="mb-2 block text-sm">
             npm 包名 / 搜索
             <input
-              className="mt-1 w-full rounded border px-2 py-1 font-mono text-xs"
+              className="ui-field mt-1 font-mono text-xs"
               placeholder="browser-use / mcp"
               value={ref}
               onChange={(event) => {
@@ -196,15 +196,15 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
             />
           </label>
           {(searching || searchErr || searchHits.length > 0) && (
-            <div className="mb-2 max-h-44 overflow-y-auto rounded border border-gray-200 bg-white text-xs shadow-sm">
-              {searching && <p className="px-2 py-2 text-sky-700">正在搜索相似插件…</p>}
+            <div className="ui-card mb-2 max-h-44 overflow-y-auto text-xs">
+              {searching && <p className="px-2 py-2 text-orange-700">正在搜索相似插件…</p>}
               {searchErr && !searching && <p className="px-2 py-2 text-red-600">{searchErr}</p>}
               {!searching &&
                 searchHits.map((hit) => (
                   <button
                     key={hit.name}
                     type="button"
-                    className="flex w-full flex-col items-start gap-0.5 border-t border-gray-100 px-2 py-2 text-left hover:bg-sky-50"
+                    className="flex w-full flex-col items-start gap-0.5 border-t border-gray-100 px-2 py-2 text-left hover:bg-orange-50"
                     onClick={() => pickHit(hit)}
                   >
                     <span className="font-mono text-[11px] text-gray-900">{hit.name}</span>
@@ -222,14 +222,14 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
             <label className="block flex-1 text-sm">
               版本（可选）
               <input
-                className="mt-1 w-full rounded border px-2 py-1 font-mono text-xs"
+                className="ui-field mt-1 font-mono text-xs"
                 value={version}
                 onChange={(event) => setVersion(event.target.value)}
               />
             </label>
             <button
               type="button"
-              className="mt-5 shrink-0 rounded border px-2 py-1 text-sm"
+              className="ui-btn-ghost mt-5 shrink-0"
               onClick={() => void runPreview()}
             >
               解析预览
@@ -243,7 +243,7 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
           <label className="mb-2 block text-sm">
             名称（可选，默认自动推导）
             <input
-              className="mt-1 w-full rounded border px-2 py-1"
+              className="ui-field mt-1"
               value={name}
               onChange={(event) => setName(event.target.value)}
             />
@@ -251,7 +251,7 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
           <label className="mb-2 block text-sm">
             说明（可选）
             <input
-              className="mt-1 w-full rounded border px-2 py-1"
+              className="ui-field mt-1"
               value={description}
               onChange={(event) => setDescription(event.target.value)}
             />
@@ -259,7 +259,7 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
           <label className="mb-2 block text-sm">
             env（JSON，可选）
             <textarea
-              className="mt-1 w-full rounded border px-2 py-1 font-mono text-xs"
+              className="ui-field mt-1 font-mono text-xs"
               rows={2}
               value={envJson}
               onChange={(event) => setEnvJson(event.target.value)}
@@ -271,7 +271,7 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
           <label className="mb-2 block text-sm">
             类型
             <select
-              className="mt-1 w-full rounded border px-2 py-1"
+              className="ui-select mt-1"
               value={kind}
               onChange={(event) => setKind(event.target.value as PluginKind)}
             >
@@ -283,7 +283,7 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
           <label className="mb-2 block text-sm">
             名称
             <input
-              className="mt-1 w-full rounded border px-2 py-1"
+              className="ui-field mt-1"
               value={name}
               onChange={(event) => setName(event.target.value)}
             />
@@ -291,7 +291,7 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
           <label className="mb-2 block text-sm">
             说明（可选）
             <input
-              className="mt-1 w-full rounded border px-2 py-1"
+              className="ui-field mt-1"
               value={description}
               onChange={(event) => setDescription(event.target.value)}
             />
@@ -304,13 +304,13 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
 
       {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
       <div className="mt-4 flex justify-end gap-2">
-        <button type="button" className="rounded border px-3 py-1 text-sm" onClick={onClose}>
+        <button type="button" className="ui-btn-ghost" onClick={onClose}>
           取消
         </button>
         <button
           type="button"
           disabled={saving || (mode === 'ref' ? !ref.trim() : !name.trim())}
-          className="rounded bg-gray-900 px-3 py-1 text-sm text-white disabled:opacity-50"
+          className="ui-btn-primary"
           onClick={() => void (mode === 'ref' ? submitRef() : submitManual())}
         >
           {saving ? '安装中…' : '安装'}

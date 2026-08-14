@@ -160,7 +160,7 @@ function SectionToggle({
   return (
     <button
       type="button"
-      className="flex w-full items-center justify-between px-1 py-1 text-xs text-gray-500 hover:text-gray-800"
+      className="ui-accordion-trigger rounded-md px-2 py-1.5 text-xs text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
       onClick={onToggle}
       aria-expanded={expanded}
     >

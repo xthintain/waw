@@ -1,4 +1,5 @@
 import type { WorkflowRunStatus, WorkflowRunSummary } from '@waw/shared-types'
+import { AccordionChevron, btnDangerClass, btnGhostClass } from '../../ui/chrome'
 
 type WorkflowRunSummaryBarProps = {
   run: WorkflowRunSummary | null
@@ -18,8 +19,8 @@ const RUN_LABEL: Record<WorkflowRunStatus, string> = {
 
 const STATUS_DOT: Record<WorkflowRunStatus, string> = {
   queued: 'bg-amber-400',
-  running: 'bg-sky-500',
-  completed: 'bg-emerald-500',
+  running: 'bg-amber-500',
+  completed: 'bg-lime-500',
   failed: 'bg-red-500',
   cancelled: 'bg-gray-400',
 }
@@ -37,7 +38,8 @@ export function WorkflowRunSummaryBar({
   const progress = getProgress(run)
   const percent = progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : 0
   const canCancel = run?.status === 'queued' || run?.status === 'running'
-  const canDismiss = run?.status === 'failed' || run?.status === 'cancelled'
+  const canDismiss =
+    run?.status === 'completed' || run?.status === 'failed' || run?.status === 'cancelled'
 
   return (
     <div
@@ -52,31 +54,29 @@ export function WorkflowRunSummaryBar({
           onToggle()
         }
       }}
-      className="relative min-h-8 cursor-pointer border-t bg-white px-3 py-1.5 text-xs text-gray-700 hover:bg-gray-50"
+      className="relative cursor-pointer border-t border-[var(--color-line)] bg-[linear-gradient(180deg,#f7f9fb_0%,#ffffff_100%)] px-3.5 py-2.5 text-xs text-[var(--color-ink-muted)] transition hover:bg-[var(--color-panel)]"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2.5">
         <span
-          className={`h-2 w-2 shrink-0 rounded-full ${run ? STATUS_DOT[run.status] : 'bg-gray-300'}`}
+          className={`h-2 w-2 shrink-0 rounded-full ring-2 ring-white ${run ? STATUS_DOT[run.status] : 'bg-gray-300'}`}
         />
-        <span className="shrink-0 font-medium text-gray-900">
+        <span className="shrink-0 font-semibold tracking-wide text-[var(--color-ink)] uppercase">
           {run ? RUN_LABEL[run.status] : 'syncing'}
         </span>
-        <span className="min-w-0 truncate text-gray-600">
-          {currentNode?.classType ?? '工作流进度'}
-        </span>
-        <span className="shrink-0 text-gray-400">
+        <span className="min-w-0 truncate">{currentNode?.classType ?? '工作流进度'}</span>
+        <span className="shrink-0 tabular-nums text-gray-400">
           {progress.total > 0 ? `${progress.done}/${progress.total}` : '进度未知'}
         </span>
         {run?.sandboxMode ? (
-          <span className="shrink-0 rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[11px] text-gray-500">
+          <span className="shrink-0 rounded-md bg-[var(--color-panel-deep)] px-1.5 py-0.5 font-mono text-[11px] text-gray-500">
             {run.sandboxMode}
           </span>
         ) : null}
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {canCancel ? (
             <button
               type="button"
-              className="rounded border border-red-200 px-2 py-0.5 text-red-700 hover:bg-red-50"
+              className={btnDangerClass + ' !px-2 !py-0.5 text-[11px]'}
               onClick={(event) => {
                 event.stopPropagation()
                 onCancel()
@@ -88,7 +88,7 @@ export function WorkflowRunSummaryBar({
           {canDismiss ? (
             <button
               type="button"
-              className="rounded px-1.5 py-0.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+              className={btnGhostClass + ' !px-1.5 !py-0.5 text-gray-400'}
               aria-label="关闭工作流进度"
               onClick={(event) => {
                 event.stopPropagation()
@@ -98,11 +98,14 @@ export function WorkflowRunSummaryBar({
               ×
             </button>
           ) : null}
-          <span className="w-4 text-center text-gray-400">{expanded ? '▴' : '▾'}</span>
+          <AccordionChevron expanded={expanded} className="text-gray-400" />
         </div>
       </div>
-      <div className="absolute inset-x-0 bottom-0 h-px bg-gray-100">
-        <div className="h-px bg-sky-500 transition-all" style={{ width: `${percent}%` }} />
+      <div className="absolute inset-x-3 bottom-0 h-[2px] overflow-hidden rounded-full bg-[var(--color-panel-deep)]">
+        <div
+          className="h-full rounded-full bg-amber-500 transition-all duration-300"
+          style={{ width: `${percent}%` }}
+        />
       </div>
     </div>
   )

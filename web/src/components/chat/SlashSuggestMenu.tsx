@@ -15,7 +15,7 @@ export function SlashSuggestMenu({
 
   return (
     <div
-      className="absolute bottom-full left-0 z-20 mb-1 max-h-52 w-full min-w-[16rem] overflow-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
+      className="absolute bottom-full left-0 z-20 mb-1 max-h-52 w-full min-w-[16rem] overflow-auto rounded-xl border border-[var(--color-line)] bg-white py-1 shadow-[var(--shadow-raised)]"
       role="listbox"
       aria-label={`${anchorPrefix} 命令补全`}
     >
@@ -35,7 +35,7 @@ export function SlashSuggestMenu({
             onSelect(item)
           }}
         >
-          <span className="shrink-0 font-mono font-medium text-teal-700">{item.label}</span>
+          <span className="shrink-0 font-mono font-medium text-amber-700">{item.label}</span>
           <span className="min-w-0 flex-1 truncate text-gray-500">{item.description}</span>
           {!item.implemented && <span className="shrink-0 text-xs text-amber-600">预装</span>}
         </button>

@@ -60,7 +60,7 @@ export function ConfigDialog({ entry, onClose, onSaved }: ConfigDialogProps) {
       <label className="mb-2 block text-sm">
         名称
         <input
-          className="mt-1 w-full rounded border px-2 py-1"
+          className="ui-field mt-1"
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
@@ -68,7 +68,7 @@ export function ConfigDialog({ entry, onClose, onSaved }: ConfigDialogProps) {
       <label className="mb-2 block text-sm">
         说明
         <input
-          className="mt-1 w-full rounded border px-2 py-1"
+          className="ui-field mt-1"
           value={description}
           onChange={(event) => setDescription(event.target.value)}
         />
@@ -78,13 +78,13 @@ export function ConfigDialog({ entry, onClose, onSaved }: ConfigDialogProps) {
       {entry.kind === 'plugin' && <PluginConfigForm value={plugin} onChange={setPlugin} />}
       {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
       <div className="mt-4 flex justify-end gap-2">
-        <button type="button" className="rounded border px-3 py-1 text-sm" onClick={onClose}>
+        <button type="button" className="ui-btn-ghost" onClick={onClose}>
           取消
         </button>
         <button
           type="button"
           disabled={saving}
-          className="rounded bg-gray-900 px-3 py-1 text-sm text-white disabled:opacity-50"
+          className="ui-btn-primary"
           onClick={() => void submit()}
         >
           {saving ? '保存中…' : '保存配置'}

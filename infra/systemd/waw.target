@@ -1,0 +1,6 @@
+[Unit]
+Description=WAW stack (gateway + agent + auth)
+Wants=waw-gateway.service waw-agent-service.service waw-auth-service.service
+
+[Install]
+WantedBy=default.target

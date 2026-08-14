@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useState } from 'react'
 import { createLogger } from '../../shared/logger'
 import { detectActiveTrigger, parseInvocation, replaceRange } from './parse'
-import { atPathSuggestions, toSuggestItems } from './registry'
-import type { SlashSuggestItem } from './types'
+import { atPathSuggestions, toDollarResourceSuggestItems, toSuggestItems } from './registry'
+import type { SlashResourceItem, SlashSuggestItem } from './types'
 
 const log = createLogger('slash.input')
 
@@ -11,9 +11,17 @@ export interface UseSlashInputOptions {
   onChange: (value: string) => void
   cursor: number
   onCursorChange: (cursor: number) => void
+  /** Hub 资源：供 `$` 按名称补全 */
+  resources?: SlashResourceItem[]
 }
 
-export function useSlashInput({ value, onChange, cursor, onCursorChange }: UseSlashInputOptions) {
+export function useSlashInput({
+  value,
+  onChange,
+  cursor,
+  onCursorChange,
+  resources = [],
+}: UseSlashInputOptions) {
   const [selectedIndex, setSelectedIndex] = useState(0)
 
   const trigger = useMemo(() => detectActiveTrigger(value, cursor), [value, cursor])
@@ -21,8 +29,9 @@ export function useSlashInput({ value, onChange, cursor, onCursorChange }: UseSl
   const suggestions: SlashSuggestItem[] = useMemo(() => {
     if (!trigger) return []
     if (trigger.prefix === '@') return atPathSuggestions(trigger.query)
-    return toSuggestItems(trigger.prefix, trigger.query)
-  }, [trigger])
+    if (trigger.prefix === '$') return toDollarResourceSuggestItems(trigger.query, resources)
+    return toSuggestItems('/', trigger.query)
+  }, [trigger, resources])
 
   const menuOpen = suggestions.length > 0 && trigger !== null
 

@@ -32,15 +32,14 @@ export class ErrorBoundary extends Component<Props, State> {
   override render(): ReactNode {
     if (this.state.error) {
       return (
-        <div className="flex h-screen items-center justify-center bg-gray-50 p-4">
-          <div className="w-96 space-y-3 rounded-lg border bg-white p-6 shadow-sm">
+        <div className="flex h-screen items-center justify-center bg-[var(--color-surface)] p-4">
+          <div className="ui-card w-96 space-y-3 p-6">
             <h1 className="text-lg font-semibold text-red-600">页面出错了</h1>
-            <p className="text-sm text-gray-700">{this.state.error.message}</p>
-            <p className="text-xs text-gray-400">详细信息已记录到日志（module=ErrorBoundary）。</p>
-            <button
-              onClick={() => location.reload()}
-              className="rounded bg-gray-900 px-3 py-1 text-sm text-white"
-            >
+            <p className="text-sm text-[var(--color-ink)]">{this.state.error.message}</p>
+            <p className="text-xs text-[var(--color-ink-muted)]">
+              详细信息已记录到日志（module=ErrorBoundary）。
+            </p>
+            <button onClick={() => location.reload()} className="ui-btn-primary">
               刷新重试
             </button>
           </div>

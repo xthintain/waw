@@ -24,7 +24,10 @@ export interface RunParams {
   requestId?: string
   sessionId?: string
   signal: AbortSignal
-  tools?: OpenAiTool[]
+  /** 固定 tools，或每轮重取（load_tools 后需刷新） */
+  tools?: OpenAiTool[] | (() => OpenAiTool[])
+  /** 本轮工具广告面，透传给 load_tools / search_tools */
+  toolSurface?: import('../business/tools/run-tool-surface').RunToolSurface
   onHtl?: HitlCallback
   maxRounds?: number
   /** 每轮消息变更后回调（gateway 落 memory / checkpoint） */
@@ -82,7 +85,8 @@ export class AgentRunner {
     const requestId = params.requestId ?? randomUUID()
     const sessionId = params.sessionId ?? ''
     const { signal } = params
-    const tools = params.tools ?? []
+    const resolveTools = (): OpenAiTool[] =>
+      typeof params.tools === 'function' ? params.tools() : (params.tools ?? [])
     const maxRounds = params.maxRounds ?? DEFAULT_MAX_ROUNDS
     const messages: LlmMessage[] = params.messages
       ? [...params.messages]
@@ -101,12 +105,24 @@ export class AgentRunner {
     }
     notify()
 
+    const toolCtxBase = {
+      requestId,
+      signal,
+      userId: params.userId,
+      sessionId,
+      sandboxRoot: params.sandboxRoot,
+      cgroupPath: params.cgroupPath,
+      systemdSlice: params.systemdSlice,
+      toolSurface: params.toolSurface,
+    }
+
     try {
       for (let round = 0; round < maxRounds; round++) {
         if (signal.aborted) {
           yield* this.interrupted(params, requestId, sessionId)
           return
         }
+        const tools = resolveTools()
         const toolCalls: Array<{ tool: string; args: unknown; callId: string }> = []
         const textParts: string[] = []
         const llmOptions = {
@@ -193,15 +209,7 @@ export class AgentRunner {
               requestId,
             }
           } else if (this.executor) {
-            let result = await this.executor.call(tc.tool, tc.args, {
-              requestId,
-              signal,
-              userId: params.userId,
-              sessionId,
-              sandboxRoot: params.sandboxRoot,
-              cgroupPath: params.cgroupPath,
-              systemdSlice: params.systemdSlice,
-            })
+            let result = await this.executor.call(tc.tool, tc.args, toolCtxBase)
             const maybeApproval = parseToolTextJson(result)
             if (tc.tool === 'shell_exec' && isShellApprovalRequiredPayload(maybeApproval)) {
               const approval = maybeApproval
@@ -227,14 +235,8 @@ export class AgentRunner {
               }
               if (isShellHitlApproved(response)) {
                 result = await this.executor.call(tc.tool, tc.args, {
-                  requestId,
-                  signal,
+                  ...toolCtxBase,
                   bypassShellBlacklist: true,
-                  userId: params.userId,
-                  sessionId,
-                  sandboxRoot: params.sandboxRoot,
-                  cgroupPath: params.cgroupPath,
-                  systemdSlice: params.systemdSlice,
                 })
               } else {
                 result = {

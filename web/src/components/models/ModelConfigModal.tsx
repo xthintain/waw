@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { LlmModelEntry, LlmReasoningEffort, UpdateLlmModelRequest } from '@waw/shared-types'
-import { ActionRow, Field, inputClass, Modal } from './ModelHubUi'
+import { ActionRow, Field, inputClass, Modal, selectClass } from './ModelHubUi'
 import { REASONING_OPTIONS } from './modelHubConstants'
 
 export function ModelConfigModal({
@@ -116,7 +116,7 @@ export function ModelConfigModal({
           <select
             value={defaultReasoning}
             onChange={(e) => setDefaultReasoning(e.target.value as LlmReasoningEffort)}
-            className={inputClass}
+            className={selectClass}
           >
             {REASONING_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>

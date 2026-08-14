@@ -74,8 +74,8 @@ describe('PluginManager', () => {
     await waitFor(() => expect(screen.getByText('内置工具')).toBeTruthy())
     expect(screen.getByText('demo-skill')).toBeTruthy()
     expect(screen.getByText(/2 个工具/)).toBeTruthy()
-    // 每个条目右侧都有重新加载
-    expect(screen.getAllByRole('button', { name: '重新加载' }).length).toBeGreaterThanOrEqual(2)
+    // 每个条目底部都有重载
+    expect(screen.getAllByRole('button', { name: '重载' }).length).toBeGreaterThanOrEqual(2)
   })
 
   it('点击条目重新加载调用 reloadOne', async () => {
@@ -83,7 +83,7 @@ describe('PluginManager', () => {
     const { PluginManager } = await import('../src/components/PluginManager')
     render(<PluginManager />)
     await waitFor(() => expect(screen.getByText('demo-skill')).toBeTruthy())
-    const buttons = screen.getAllByRole('button', { name: '重新加载' })
+    const buttons = screen.getAllByRole('button', { name: '重载' })
     // demo-skill 为第二条（非 builtin）
     fireEvent.click(buttons[1]!)
     await waitFor(() => expect(hubApi.reloadOne).toHaveBeenCalledWith('skill-1'))

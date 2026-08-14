@@ -1,12 +1,12 @@
-// 工具调用 UI 用操作简述：LLM 在 args.description 填 ≤6 个汉字，执行前从参数剥离。
+// 工具调用 UI 用操作简述：LLM 在 args.description 填说明，执行前从参数剥离。
+// 描述本身不设字数硬上限；过长的是「命令」展示侧由前端省略。
 import type { ToolDefinition } from '@waw/shared-types'
 
 export const TOOL_ACTION_DESCRIPTION = 'description'
 
 export const toolActionDescriptionProperty = {
   type: 'string' as const,
-  description: '执行前必填：用不超过6个汉字简短说明本次操作',
-  maxLength: 6,
+  description: '执行前必填：用简短完整的中文说明本次操作（勿半截；长度不限）',
 }
 
 /** 暴露给 LLM 的 schema：注入 description 必填项（若已存在则保留原字段）。 */

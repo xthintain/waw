@@ -17,17 +17,17 @@ export function AddModelForm({
         placeholder="模型 ID，如 gpt-4o"
         value={modelId}
         onChange={(e) => setModelId(e.target.value)}
-        className="min-w-0 flex-1 rounded border px-2 py-1 text-sm font-mono"
+        className="ui-field min-w-0 flex-1 font-mono text-sm"
       />
       <button
         type="button"
         disabled={busy || !modelId.trim()}
-        className="rounded bg-gray-900 px-2 py-1 text-xs text-white disabled:opacity-50"
+        className="ui-btn-primary !px-2 !py-1 text-xs"
         onClick={() => onSubmit(modelId.trim())}
       >
         添加
       </button>
-      <button type="button" className="rounded border px-2 py-1 text-xs" onClick={onCancel}>
+      <button type="button" className="ui-btn-ghost text-xs" onClick={onCancel}>
         取消
       </button>
     </div>

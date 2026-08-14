@@ -18,6 +18,8 @@ export interface NodeExecContext {
   memory: ConversationMemory
   tools: ToolRegistry
   toolExecutor: ToolExecutor
+  /** 可选：扩展工具目录按插件使用频率排序 */
+  getToolUseCount?: (pluginId: string) => number
 }
 
 export type NodeExecutor = (

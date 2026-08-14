@@ -4,6 +4,7 @@ import type { CheckpointSummary, SessionMessage } from '@waw/shared-types'
 import {
   dispatchChatStreamEvent,
   discoverWorkflowRunFromToolResult,
+  messagesFromSession,
   type ChatStreamCtx,
   type ChatUiMessage,
 } from '../src/lib/chat-stream-dispatch'
@@ -88,5 +89,73 @@ describe('chat-stream-dispatch workflow_run discovery', () => {
     )
 
     expect(useWorkflowRunStore.getState().activeBySession['s-tool']).toBe('run-2')
+  })
+
+  it('workflow_fill_run tool_result 同样挂上进度轨', () => {
+    const messages: ChatUiMessage[] = [
+      { id: 'm1', role: 'assistant', text: '', requestId: 'r2', streaming: true },
+    ]
+    const ctx = createCtx(messages)
+    ctx.sessionIdRef.current = 's-fill'
+
+    dispatchChatStreamEvent(
+      {
+        type: 'tool_call',
+        tool: 'workflow_fill_run',
+        args: { fills: {} },
+        callId: 'c2',
+        requestId: 'r2',
+      },
+      ctx,
+    )
+    dispatchChatStreamEvent(
+      {
+        type: 'tool_result',
+        callId: 'c2',
+        requestId: 'r2',
+        result: {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                id: 'run-fill',
+                sessionId: 's-fill',
+                status: 'running',
+              }),
+            },
+          ],
+        },
+      },
+      ctx,
+    )
+
+    expect(useWorkflowRunStore.getState().activeBySession['s-fill']).toBe('run-fill')
+  })
+})
+
+describe('messagesFromSession', () => {
+  it('过滤历史 [workflow:…] 用户气泡，避免正文被污染', () => {
+    const list: SessionMessage[] = [
+      {
+        id: '1',
+        role: 'user',
+        text: '帮我看黄金',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        id: '2',
+        role: 'assistant',
+        text: '好的',
+        createdAt: '2026-01-01T00:00:01.000Z',
+      },
+      {
+        id: '3',
+        role: 'user',
+        text: '[workflow:abc] 数据采集成功…',
+        createdAt: '2026-01-01T00:00:02.000Z',
+      },
+    ]
+    const ui = messagesFromSession(list)
+    expect(ui.map((m) => m.text)).toEqual(['帮我看黄金', '好的'])
   })
 })

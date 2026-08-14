@@ -6,6 +6,7 @@ export type EditorToolbarProps = {
   sessions: Array<{ id: string; title: string }>
   busy: boolean
   runActive: boolean
+  jsonOpen?: boolean
   onChangeName: (v: string) => void
   onChangeDescription: (v: string) => void
   onChangeSessionId: (v: string) => void
@@ -25,6 +26,7 @@ export function EditorToolbar({
   sessions,
   busy,
   runActive,
+  jsonOpen = false,
   onChangeName,
   onChangeDescription,
   onChangeSessionId,
@@ -108,7 +110,12 @@ export function EditorToolbar({
         <button type="button" className="ui-btn-primary" disabled={disabled} onClick={onSave}>
           保存
         </button>
-        <button type="button" className="ui-btn-ghost" onClick={onToggleJson}>
+        <button
+          type="button"
+          className={jsonOpen ? 'ui-btn-primary' : 'ui-btn-ghost'}
+          aria-pressed={jsonOpen}
+          onClick={onToggleJson}
+        >
           高级 JSON
         </button>
       </div>

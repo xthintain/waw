@@ -10,6 +10,7 @@ import type {
 import { llmHubApi, sessionsApi } from '../../services/api'
 import { useAuthStore } from '../../stores/auth.store'
 import { ProviderIcon } from '../models/ProviderIcon'
+import { SelectMenu } from '../ui/SelectMenu'
 import { reasoningOptionsForModel } from './ChatStatusBar'
 
 const MODEL_STORAGE_KEY = 'waw.chat.modelId'
@@ -201,59 +202,49 @@ export function ChatModelControls({
   onRetry?: () => void
   disabled?: boolean
 }) {
+  const menuOptions = useMemo(
+    () =>
+      options.map((o) => ({
+        value: o.model.id,
+        label: o.model.label || o.model.modelId,
+        description: o.model.label ? o.model.modelId : undefined,
+        group: o.provider.name,
+        icon: (
+          <ProviderIcon
+            name={o.provider.name}
+            icon={o.preset?.icon}
+            iconColor={o.preset?.iconColor}
+            size={20}
+          />
+        ),
+      })),
+    [options],
+  )
+
   return (
-    <div className="flex flex-wrap items-center gap-3 border-b bg-gray-50/80 px-4 py-2.5">
-      <label className="flex min-w-[12rem] flex-1 items-center gap-2 text-sm">
-        <span className="shrink-0 text-gray-500">模型</span>
-        <div className="relative min-w-0 flex-1">
-          {selected && (
-            <div className="pointer-events-none absolute inset-y-0 left-2 flex items-center">
+    <div className="flex flex-wrap items-center gap-3 border-b border-[var(--color-line)] bg-[var(--color-panel)]/80 px-4 py-2.5">
+      <div className="flex min-w-[12rem] flex-1 items-center gap-2 text-sm">
+        <span className="shrink-0 text-[var(--color-ink-muted)]">模型</span>
+        <SelectMenu
+          aria-label="选择模型"
+          className="min-w-0 flex-1"
+          value={selectedModelId}
+          disabled={disabled || loading || options.length === 0}
+          placeholder={loading ? '加载中…' : '未配置模型'}
+          options={menuOptions}
+          onChange={onModelChange}
+          leading={
+            selected ? (
               <ProviderIcon
                 name={selected.provider.name}
                 icon={selected.preset?.icon}
                 iconColor={selected.preset?.iconColor}
                 size={22}
               />
-            </div>
-          )}
-          <select
-            value={selectedModelId}
-            disabled={disabled || loading || options.length === 0}
-            onChange={(e) => onModelChange(e.target.value)}
-            className="w-full appearance-none truncate rounded-lg border border-gray-200 bg-white py-2 pr-8 pl-9 text-sm shadow-sm outline-none focus:border-gray-400 focus:ring-2 focus:ring-gray-200/80 disabled:opacity-50"
-          >
-            {options.length === 0 ? (
-              <option value="">{loading ? '加载中…' : '未配置模型'}</option>
-            ) : (
-              options
-                .reduce<Array<{ providerName: string; items: ChatModelOption[] }>>(
-                  (groups, opt) => {
-                    const last = groups[groups.length - 1]
-                    if (last && last.providerName === opt.provider.name) {
-                      last.items.push(opt)
-                    } else {
-                      groups.push({ providerName: opt.provider.name, items: [opt] })
-                    }
-                    return groups
-                  },
-                  [],
-                )
-                .map((g) => (
-                  <optgroup key={g.providerName} label={g.providerName}>
-                    {g.items.map((o) => (
-                      <option key={o.model.id} value={o.model.id}>
-                        {o.model.label ? `${o.model.label} (${o.model.modelId})` : o.model.modelId}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))
-            )}
-          </select>
-          <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-gray-400">
-            ▾
-          </span>
-        </div>
-      </label>
+            ) : undefined
+          }
+        />
+      </div>
 
       {loadError ? (
         <div className="flex items-center gap-2 text-xs text-red-600">
@@ -261,11 +252,7 @@ export function ChatModelControls({
             模型列表加载失败
           </span>
           {onRetry ? (
-            <button
-              type="button"
-              className="rounded border border-red-200 bg-white px-2 py-1 text-red-700 hover:bg-red-50"
-              onClick={onRetry}
-            >
+            <button type="button" className="ui-btn-danger" onClick={onRetry}>
               重试
             </button>
           ) : null}
@@ -273,19 +260,16 @@ export function ChatModelControls({
       ) : null}
 
       <div className="flex items-center gap-2">
-        <span className="text-sm text-gray-500">推理</span>
-        <div className="inline-flex rounded-lg bg-gray-200/80 p-0.5">
+        <span className="text-sm text-[var(--color-ink-muted)]">推理</span>
+        <div className="ui-segment">
           {reasoningOptions.map((o) => (
             <button
               key={o.value}
               type="button"
               disabled={disabled}
+              data-active={reasoningEffort === o.value}
               onClick={() => onReasoningChange(o.value)}
-              className={
-                reasoningEffort === o.value
-                  ? 'rounded-md bg-white px-2.5 py-1.5 text-xs font-medium text-gray-900 shadow-sm'
-                  : 'rounded-md px-2.5 py-1.5 text-xs text-gray-600 hover:text-gray-900 disabled:opacity-50'
-              }
+              className="ui-segment-item disabled:opacity-50"
             >
               {o.label}
             </button>

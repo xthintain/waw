@@ -1,6 +1,14 @@
 import type { AgentStreamEvent } from '@waw/shared-types'
+import { AGENT_SYSTEM_PROMPT } from '../../../agents/agent-system-prompt'
+import { RunToolSurface } from '../../../business/tools/run-tool-surface'
 import { defineNode } from '../kind'
 
+/**
+ * Agent 节点：复用 AgentRunner，但**隔离于主会话对话**。
+ * - 不向 UI memory 追加 user/assistant（否则 Chat 正文会被 [workflow:…] 污染）
+ * - 不覆盖会话 LLM messages（节点内工具循环仅本地累计）
+ * 进度请看 WorkflowRunRail；节点输出仍经图边传到下游。
+ */
 export const Agent = defineNode({
   def: {
     class_type: 'Agent',
@@ -23,38 +31,46 @@ export const Agent = defineNode({
     const prompt = inputs.prompt == null ? '' : String(inputs.prompt)
     if (!prompt.trim()) throw new Error('Agent node: prompt required')
 
-    const history = ctx.memory.getLlmMessages(ctx.sessionId, ctx.userId)
-    const openAiTools = ctx.tools.toOpenAiTools()
-
-    ctx.memory.appendUiMessage(ctx.sessionId, ctx.userId, {
-      role: 'user',
-      text: `[workflow:${ctx.runId}] ${prompt}`,
-    })
-
     let assistantText = ''
     let lastMessages: import('../../../business/llm-provider').LlmMessage[] = []
 
-    const llmOptions =
+    const hubModelId =
       typeof inputs.model_id === 'string' && inputs.model_id.trim()
-        ? { hubModelId: inputs.model_id.trim() }
+        ? inputs.model_id.trim()
         : undefined
+    const extraSystem =
+      typeof inputs.system === 'string' && inputs.system.trim() ? inputs.system.trim() : ''
+
+    const toolSurface = new RunToolSurface(
+      ctx.tools,
+      ctx.getToolUseCount ? { getUseCount: ctx.getToolUseCount } : undefined,
+    )
+    const baseSystem =
+      AGENT_SYSTEM_PROMPT +
+      toolSurface.formatCatalogForPrompt() +
+      (extraSystem ? `\n\n## 本节点系统说明\n${extraSystem}` : '')
 
     for await (const ev of ctx.agentRunner.run({
       input: prompt,
-      history,
-      requestId: ctx.runId,
+      // 隔离：不带入主会话 history，避免与 Chat 混写
+      history: [],
+      requestId: `${ctx.runId}-agent`,
       sessionId: ctx.sessionId,
       userId: ctx.userId,
       signal: ctx.signal,
-      tools: openAiTools,
+      tools: () => toolSurface.toOpenAiTools(),
+      toolSurface,
       sandboxRoot: ctx.sandboxRoot,
       cgroupPath: ctx.cgroupPath,
       systemdSlice: ctx.systemdSlice,
       onMessagesUpdate: (msgs) => {
         lastMessages = msgs
-        ctx.memory.setLlmMessages(ctx.sessionId, ctx.userId, msgs)
+        // 故意不写 ctx.memory.setLlmMessages —— 保护主会话上下文
       },
-      llmOptions,
+      llmOptions: {
+        hubModelId,
+        systemPrompt: baseSystem,
+      },
     })) {
       if (ev.type === 'token') {
         assistantText += (ev as Extract<AgentStreamEvent, { type: 'token' }>).text
@@ -63,21 +79,12 @@ export const Agent = defineNode({
       }
     }
 
-    if (lastMessages.length) {
-      ctx.memory.setLlmMessages(ctx.sessionId, ctx.userId, lastMessages)
-    }
-
     const finalText =
       assistantText ||
       (() => {
         const last = [...lastMessages].reverse().find((m) => m.role === 'assistant')
         return typeof last?.content === 'string' ? last.content : ''
       })()
-
-    ctx.memory.appendUiMessage(ctx.sessionId, ctx.userId, {
-      role: 'assistant',
-      text: finalText || '(empty)',
-    })
 
     return [finalText, finalText]
   },

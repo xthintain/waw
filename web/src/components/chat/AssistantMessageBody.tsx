@@ -1,6 +1,7 @@
 import { MarkdownBody } from '../MarkdownBody'
 import { ToolExecutionCard } from '../ToolExecutionCard'
 import { ThinkingBlock } from './ThinkingBlock'
+import { WorkflowResultCard } from './WorkflowResultCard'
 import type { AssistantBlock } from '../../lib/assistant-blocks'
 
 function lastTextIndex(blocks: AssistantBlock[]): number {
@@ -26,17 +27,24 @@ export function AssistantMessageBody({
 
   const streamingTextIdx = streaming ? lastTextIndex(blocks) : -1
   const hasVisibleBody = blocks.some(
-    (b) => b.kind === 'text' || b.kind === 'tool' || b.kind === 'thinking',
+    (b) =>
+      b.kind === 'text' ||
+      b.kind === 'tool' ||
+      b.kind === 'thinking' ||
+      b.kind === 'workflow_result',
   )
 
   return (
-    <div className="min-w-0 space-y-1.5 overflow-x-auto overflow-y-visible">
+    <div className="w-fit max-w-full min-w-0 space-y-1.5">
       {blocks.map((block, index) => {
         if (block.kind === 'tool') {
           return <ToolExecutionCard key={block.run.callId} run={block.run} />
         }
         if (block.kind === 'thinking') {
           return <ThinkingBlock key={block.id} block={block} />
+        }
+        if (block.kind === 'workflow_result') {
+          return <WorkflowResultCard key={`wf-${block.runId}`} block={block} />
         }
         return (
           <MarkdownBody

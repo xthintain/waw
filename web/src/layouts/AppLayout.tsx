@@ -14,20 +14,17 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const setView = useUiStore((s) => s.setView)
 
   return (
-    <div className="flex h-screen bg-white text-gray-900">
-      <aside className="flex w-60 flex-col border-r bg-gray-50 p-3">
+    <div className="flex h-screen bg-[var(--color-surface)] text-[var(--color-ink)]">
+      <aside className="flex w-60 flex-col border-r border-[var(--color-line)] bg-[var(--color-panel)] p-3">
         <SidebarHeader />
-        <nav className="mb-2 min-h-0 flex-1 space-y-1 overflow-y-auto text-sm">
+        <nav className="mb-2 min-h-0 flex-1 space-y-1 overflow-y-auto">
           {NAV.map((item) => (
             <button
               key={item.view}
               type="button"
               onClick={() => setView(item.view)}
-              className={
-                view === item.view
-                  ? 'block w-full rounded bg-gray-200 px-2 py-1 text-left font-medium'
-                  : 'block w-full rounded px-2 py-1 text-left text-gray-600 hover:bg-gray-100'
-              }
+              data-active={view === item.view}
+              className="ui-nav-item"
             >
               {item.label}
             </button>
@@ -35,7 +32,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
         </nav>
         <SidebarHistory />
       </aside>
-      <main className="flex-1 overflow-auto p-6">{children}</main>
+      <main className="relative min-h-0 flex-1 overflow-hidden bg-[linear-gradient(180deg,#f7efe6_0%,#fffaf5_32%)]">
+        {children}
+      </main>
     </div>
   )
 }

@@ -62,8 +62,8 @@ export class PluginHubController {
   }
 
   /**
-   * 按使用频率刷新发现槽位（WebUI 打开时调用）。
-   * 服务运行中不因其它事件自动刷；另有 30 分钟定时刷新。
+   * 激活全部已安装插件并补连（WebUI 打开时调用）。
+   * 对模型广告面仍由 brief 目录 + search_tools / load_tools 决定。
    */
   @Post('refresh-slots')
   refreshSlots(): Promise<PluginHubEntry[]> {

@@ -69,7 +69,7 @@ export function buildAnthropicBody(
   tools?: LlmOpenAiTool[],
   systemPrompt?: string,
 ): Record<string, unknown> {
-  const anthropicMessages: unknown[] = []
+  const anthropicMessages: Array<{ role: string; content: unknown }> = []
 
   for (const m of messages) {
     if (m.role === 'user') {
@@ -94,16 +94,21 @@ export function buildAnthropicBody(
       continue
     }
     if (m.role === 'tool') {
-      anthropicMessages.push({
-        role: 'user',
-        content: [
-          {
-            type: 'tool_result',
-            tool_use_id: m.tool_call_id,
-            content: m.content,
-          },
-        ],
-      })
+      if (!m.tool_call_id) {
+        throw new Error('anthropic wire: tool message missing tool_call_id')
+      }
+      const block = {
+        type: 'tool_result' as const,
+        tool_use_id: m.tool_call_id,
+        content: m.content,
+      }
+      // Anthropic：同一轮多个 tool_result 必须落在同一条 user message 的 content 数组里
+      const last = anthropicMessages[anthropicMessages.length - 1]
+      if (last && last.role === 'user' && isToolResultOnlyContent(last.content)) {
+        ;(last.content as unknown[]).push(block)
+      } else {
+        anthropicMessages.push({ role: 'user', content: [block] })
+      }
     }
   }
 
@@ -125,6 +130,13 @@ export function buildAnthropicBody(
     }))
   }
   return body
+}
+
+function isToolResultOnlyContent(content: unknown): content is unknown[] {
+  if (!Array.isArray(content) || content.length === 0) return false
+  return content.every(
+    (c) => typeof c === 'object' && c !== null && (c as { type?: string }).type === 'tool_result',
+  )
 }
 
 async function* parseAnthropicSse(

@@ -15,9 +15,11 @@ export function StatusBadge({ status, message }: StatusBadgeProps) {
         : 'bg-gray-100 text-gray-700'
 
   return (
-    <span className={`rounded px-2 py-0.5 text-xs ${color}`} title={message}>
+    <span
+      className={`max-w-full truncate rounded px-1.5 py-0.5 text-[10px] ${color}`}
+      title={message ? `${STATUS_LABEL[status]} · ${message}` : STATUS_LABEL[status]}
+    >
       {STATUS_LABEL[status]}
-      {message ? ` · ${message}` : ''}
     </span>
   )
 }

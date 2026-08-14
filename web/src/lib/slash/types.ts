@@ -1,7 +1,25 @@
+import type { PluginKind } from '@waw/shared-types'
+import type { WorkflowSlashAction } from './workflow-action'
+
 /** Slash 命令前缀：`/` 内置、`$` 资源、`@` 文件引用 */
 export type SlashPrefix = '/' | '$' | '@'
 
 export type SlashCategory = 'builtin' | 'resource' | 'reference'
+
+/** Hub 中可用于 `$name` 匹配的资源（skill / mcp / plugin） */
+export interface SlashResourceItem {
+  id: string
+  name: string
+  kind: PluginKind
+  description?: string
+  /** skill 路径等 */
+  path?: string
+  /** 进程是否已激活（与「工具 schema 是否进模型」无关） */
+  loaded?: boolean
+  /** Hub 运行时状态：connected / error / installed … */
+  status?: string
+  readonly?: boolean
+}
 
 export interface SlashCommandDef {
   name: string
@@ -26,7 +44,7 @@ export interface SlashInvocation {
 export type SlashDispatchResult =
   | { kind: 'expand'; prompt: string; command: string; meta?: Record<string, unknown> }
   | { kind: 'btw'; question: string; expanded: string }
-  | { kind: 'workflow_stub'; message: string }
+  | { kind: 'workflow'; action: WorkflowSlashAction }
   | { kind: 'open_panel'; panel: 'plugins' | 'workflows'; tab?: 'skill' | 'mcp' | 'plugin' }
   | { kind: 'goal_control'; action: 'status' | 'pause' | 'resume' | 'clear'; message: string }
   | { kind: 'passthrough'; text: string }

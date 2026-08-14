@@ -65,6 +65,7 @@ async function main(): Promise<void> {
       memory: runtime.memory,
       tools: runtime.tools,
       toolExecutor: runtime.toolExecutor,
+      getToolUseCount: runtime.getToolUseCount,
       onProgress: (snap) => writeProgressFile(job.sandbox.runDir, snap),
     })
 

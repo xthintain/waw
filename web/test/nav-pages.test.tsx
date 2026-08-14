@@ -131,6 +131,11 @@ vi.mock('../src/services/api', () => ({
     listTemplates: vi.fn(async () => []),
     createTemplate: vi.fn(),
     removeTemplate: vi.fn(),
+    launchTemplate: vi.fn(),
+    listRuns: vi.fn(async () => []),
+    getRunDetail: vi.fn(),
+    getRun: vi.fn(),
+    cancelRun: vi.fn(),
   },
   formatApiError: (e: unknown) => (e instanceof Error ? e.message : String(e)),
   authApi: {},
@@ -227,13 +232,15 @@ describe('SettingsPage', () => {
 })
 
 describe('WorkflowsPage', () => {
-  it('空模板态展示提示，可去运行', async () => {
+  it('父页展示模板/运行历史子导航', async () => {
     const { useUiStore } = await import('../src/stores/ui.store')
     useUiStore.setState({ view: 'workflows' })
     const { WorkflowsPage } = await import('../src/pages/WorkflowsPage')
     render(<WorkflowsPage />)
+    expect(screen.getByRole('heading', { name: '工作流' })).toBeTruthy()
+    expect(screen.getByText('保存与一键运行')).toBeTruthy()
+    expect(screen.getByText('分节点进度与脚本')).toBeTruthy()
     await waitFor(() => expect(screen.getByText(/暂无已保存模板/)).toBeTruthy())
-    fireEvent.click(screen.getByRole('button', { name: '去运行' }))
-    expect(useUiStore.getState().view).toBe('plugins')
+    expect(screen.getAllByRole('button', { name: '新建模板' }).length).toBeGreaterThan(0)
   })
 })

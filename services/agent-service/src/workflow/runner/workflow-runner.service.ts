@@ -16,6 +16,7 @@ import type { ConversationMemory } from '../../business/conversation-memory'
 import type { SessionStore } from '../../business/session-store'
 import { ToolExecutor } from '../../business/tools/tool-executor'
 import { ToolRegistry } from '../../business/tools/tool-registry'
+import { PluginHubService } from '../../business/plugin-hub/plugin-hub.service'
 import type { PrismaService } from '../../db/prisma.service'
 import { rootLogger } from '../../shared/logger'
 import { mergeResources } from '../graph/types'
@@ -45,6 +46,7 @@ function preferInlineWorker(): boolean {
 export class WorkflowRunnerService {
   private readonly live = new Map<string, LiveRun>()
   private readonly memoryStore = new Map<string, WorkflowRunSummary>()
+  private readonly promptStore = new Map<string, WorkflowPrompt>()
 
   constructor(
     private readonly agentRunner: AgentRunner,
@@ -52,6 +54,7 @@ export class WorkflowRunnerService {
     private readonly toolExecutor: ToolExecutor,
     @Inject('ConversationMemory') private readonly memory: ConversationMemory,
     @Inject('SessionStore') private readonly sessions: SessionStore,
+    @Optional() private readonly pluginHub?: PluginHubService,
     @Optional() private readonly prisma?: PrismaService,
   ) {}
 
@@ -81,6 +84,7 @@ export class WorkflowRunnerService {
       createdAt: new Date().toISOString(),
     }
     this.memoryStore.set(id, summary)
+    this.promptStore.set(id, body.prompt)
     await this.persistCreate(userId, summary, body.prompt, resources)
 
     const abort = new AbortController()
@@ -106,6 +110,52 @@ export class WorkflowRunnerService {
     if (!this.prisma) return null
     const row = await this.prisma.wawWorkflowRun.findFirst({ where: { id: runId, userId } })
     return row ? this.mergeProgressFile(runId, rowToSummary(row)) : null
+  }
+
+  async getRunPrompt(userId: string, runId: string): Promise<WorkflowPrompt | null> {
+    const run = await this.getRun(userId, runId)
+    if (!run) return null
+    const cached = this.promptStore.get(runId)
+    if (cached) return cached
+    if (!this.prisma) return null
+    const row = await this.prisma.wawWorkflowRun.findFirst({
+      where: { id: runId, userId },
+      select: { promptJson: true },
+    })
+    if (!row?.promptJson || typeof row.promptJson !== 'object' || Array.isArray(row.promptJson)) {
+      return null
+    }
+    const prompt = row.promptJson as unknown as WorkflowPrompt
+    this.promptStore.set(runId, prompt)
+    return prompt
+  }
+
+  /** 列出当前用户的工作流 Run（新→旧） */
+  async listRuns(
+    userId: string,
+    opts?: { limit?: number; sessionId?: string },
+  ): Promise<WorkflowRunSummary[]> {
+    const limit = Math.min(Math.max(opts?.limit ?? 50, 1), 200)
+    const sessionId = opts?.sessionId?.trim()
+
+    if (this.prisma) {
+      const rows = await this.prisma.wawWorkflowRun.findMany({
+        where: {
+          userId,
+          ...(sessionId ? { sessionId } : {}),
+        },
+        orderBy: { startedAt: 'desc' },
+        take: limit,
+      })
+      return rows.map((row) => this.mergeProgressFile(row.id, rowToSummary(row)))
+    }
+
+    // 无 DB：内存 store
+    const list = [...this.memoryStore.values()].filter(
+      (r) => !sessionId || r.sessionId === sessionId,
+    )
+    list.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    return list.slice(0, limit).map((r) => this.mergeProgressFile(r.id, r))
   }
 
   async cancelRun(userId: string, runId: string): Promise<WorkflowRunSummary | null> {
@@ -152,6 +202,9 @@ export class WorkflowRunnerService {
           memory: this.memory,
           tools: this.tools,
           toolExecutor: this.toolExecutor,
+          getToolUseCount: this.pluginHub
+            ? (pluginId: string) => this.pluginHub!.getUseCount(pluginId)
+            : undefined,
           onProgress: (snap) => this.patchProgress(runId, snap),
         })
         if (result.status === 'completed') {

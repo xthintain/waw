@@ -82,8 +82,18 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
         toolExecutor: ToolExecutor,
         memory: import('./business/conversation-memory').ConversationMemory,
         sessions: import('./business/session-store').SessionStore,
+        pluginHub: PluginHubService,
         prisma?: PrismaService,
-      ) => new WorkflowRunnerService(agentRunner, tools, toolExecutor, memory, sessions, prisma),
+      ) =>
+        new WorkflowRunnerService(
+          agentRunner,
+          tools,
+          toolExecutor,
+          memory,
+          sessions,
+          pluginHub,
+          prisma,
+        ),
       inject: useDb
         ? [
             AgentRunner,
@@ -91,9 +101,17 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
             ToolExecutor,
             'ConversationMemory',
             'SessionStore',
+            PluginHubService,
             PrismaService,
           ]
-        : [AgentRunner, ToolRegistry, ToolExecutor, 'ConversationMemory', 'SessionStore'],
+        : [
+            AgentRunner,
+            ToolRegistry,
+            ToolExecutor,
+            'ConversationMemory',
+            'SessionStore',
+            PluginHubService,
+          ],
     },
     ToolBootstrap,
     {

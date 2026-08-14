@@ -43,7 +43,7 @@ export function ChatStatusBar({ status }: { status: ChatRunStatus | null }) {
             className={
               overThreshold
                 ? 'h-full rounded-full bg-amber-500 transition-all'
-                : 'h-full rounded-full bg-emerald-500 transition-all'
+                : 'h-full rounded-full bg-lime-500 transition-all'
             }
             style={{ width: `${pct}%` }}
           />

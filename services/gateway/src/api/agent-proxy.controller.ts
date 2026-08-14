@@ -294,12 +294,33 @@ export class AgentProxyController {
     return this.forward(req, '/workflows/runs', 'POST', body)
   }
 
+  @Get('workflows/runs')
+  listWorkflowRuns(
+    @Req() req: FastifyRequest,
+    @Query('limit') limit?: string,
+    @Query('sessionId') sessionId?: string,
+  ): Promise<{ status: number; body: unknown }> {
+    const q = new URLSearchParams()
+    if (limit) q.set('limit', limit)
+    if (sessionId) q.set('sessionId', sessionId)
+    const qs = q.toString()
+    return this.forward(req, `/workflows/runs${qs ? `?${qs}` : ''}`, 'GET')
+  }
+
   @Get('workflows/runs/:id')
   getWorkflowRun(
     @Req() req: FastifyRequest,
     @Param('id') id: string,
   ): Promise<{ status: number; body: unknown }> {
     return this.forward(req, `/workflows/runs/${encodeURIComponent(id)}`, 'GET')
+  }
+
+  @Get('workflows/runs/:id/detail')
+  getWorkflowRunDetail(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/workflows/runs/${encodeURIComponent(id)}/detail`, 'GET')
   }
 
   @Post('workflows/runs/:id/cancel')
@@ -321,6 +342,14 @@ export class AgentProxyController {
     @Body() body: unknown,
   ): Promise<{ status: number; body: unknown }> {
     return this.forward(req, '/workflows/templates', 'POST', body)
+  }
+
+  @Post('workflows/templates/:id/launch')
+  launchWorkflowTemplate(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/workflows/templates/${encodeURIComponent(id)}/launch`, 'POST')
   }
 
   @Get('workflows/templates/:id')

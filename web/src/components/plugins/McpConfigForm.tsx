@@ -11,7 +11,7 @@ export function McpConfigForm({ value, onChange }: McpConfigFormProps) {
       <label className="block">
         command
         <input
-          className="mt-1 w-full rounded border px-2 py-1 font-mono text-xs"
+          className="ui-field mt-1 font-mono text-xs"
           value={value.command}
           onChange={(event) => onChange({ ...value, command: event.target.value })}
         />
@@ -19,7 +19,7 @@ export function McpConfigForm({ value, onChange }: McpConfigFormProps) {
       <label className="block">
         args（JSON 数组）
         <input
-          className="mt-1 w-full rounded border px-2 py-1 font-mono text-xs"
+          className="ui-field mt-1 font-mono text-xs"
           value={JSON.stringify(value.args ?? [])}
           onChange={(event) => {
             try {
@@ -33,7 +33,7 @@ export function McpConfigForm({ value, onChange }: McpConfigFormProps) {
       <label className="block">
         env（JSON 对象）
         <textarea
-          className="mt-1 w-full rounded border px-2 py-1 font-mono text-xs"
+          className="ui-field mt-1 font-mono text-xs"
           rows={3}
           value={JSON.stringify(value.env ?? {}, null, 0)}
           onChange={(event) => {

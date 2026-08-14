@@ -54,7 +54,6 @@ describe('ToolRegistry', () => {
             description: {
               type: 'string',
               description: expect.any(String),
-              maxLength: 6,
             },
           },
           required: ['description', 'text'],

@@ -234,6 +234,8 @@ export interface Session {
   reasoningEffort?: LlmReasoningEffort
   gitBranch?: string
   gitRemote?: string
+  /** 工作流页「运行」绑定的模板 id；有值时暴露 workflow_fill_run */
+  boundWorkflowTemplateId?: string
 }
 
 /** sync / 对话页展示用会话运行时元数据 */
@@ -312,9 +314,9 @@ export interface PluginHubEntry {
   tools: ToolDefinition[]
   /** 内置工具包等不可删除条目 */
   readonly?: boolean
-  /** 是否在模型发现槽位内（最多 40，工具对模型可见） */
+  /** 进程是否已激活/已连接（与本轮 tools[] 广告面解耦；扩展工具需 load_tools） */
   loaded?: boolean
-  /** 累计使用次数（槽位内工具被调用） */
+  /** 累计使用次数（扩展工具 brief 目录排序） */
   useCount?: number
   installedAt: string
   updatedAt: string
@@ -525,6 +527,7 @@ export interface UpdateSessionRequest {
   reasoningEffort?: LlmReasoningEffort
   gitBranch?: string
   gitRemote?: string
+  boundWorkflowTemplateId?: string | null
 }
 
 export interface InstallLlmFromPresetResult {
@@ -641,6 +644,15 @@ export interface WorkflowRunSummary {
   progress?: { done: number; total: number }
 }
 
+/** GET /workflows/runs/:id/detail — 历史详情：Run + 图定义 + 绑定会话对话 */
+export interface WorkflowRunDetail {
+  run: WorkflowRunSummary
+  /** 提交时的 prompt 图，用于分节点展示入参/脚本 */
+  prompt: WorkflowPrompt
+  sessionTitle?: string
+  messages: SessionMessage[]
+}
+
 /** ComfyUI /object_info 对齐的节点目录条目 */
 export type WorkflowObjectInfo = Record<string, Record<string, unknown>>
 
@@ -667,4 +679,22 @@ export interface UpdateWorkflowTemplateRequest {
   description?: string
   prompt?: WorkflowPrompt
   resources?: WorkflowResources
+}
+
+/** 模板可填入参槽位（入口节点字面量） */
+export interface WorkflowFillSlot {
+  key: string
+  nodeId: string
+  field: string
+  classType: string
+  valueType: 'string' | 'number' | 'boolean' | 'json'
+  current: unknown
+  label: string
+}
+
+/** POST /workflows/templates/:id/launch */
+export interface LaunchWorkflowTemplateResult {
+  session: Session
+  template: WorkflowTemplate
+  fillSlots: WorkflowFillSlot[]
 }

@@ -529,6 +529,14 @@
     box-shadow: var(--shadow-field);
   }
 
+  /* 含工具调用：气泡随工具卡内容拉伸，上限为对话列全宽，文字自然换行 */
+  .chat-bubble-assistant--tools {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    overflow-x: visible;
+  }
+
   .chat-bubble-system {
     display: inline-block;
     font-size: 0.75rem;

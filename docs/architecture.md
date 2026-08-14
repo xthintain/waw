@@ -90,7 +90,7 @@
 - 分层（Q9）：`agents/agent-runner.ts`（编排）→ `business/tool-registry.ts`/`tool-executor.ts`（harness）→ `business/llm-provider.ts`（模型）→ `business/tools/*`（内置工具）。依赖方向向下，工具执行不反向依赖 runner。
 - 可观测（Q72）：每次 tool_call/tool_result 落日志，带 requestId/callId/tool/args 摘要/耗时。
 - 构建轻量（Q71）：P1 不引新依赖（内置工具用 Node 内置 + fetch）；P2 引 MCP SDK 后对照 §四基线补测构建时间。
-- **插件 Hub（本地化 + 发现槽位）**：元数据 `PLUGIN_HUB_STORE_PATH`；包体 `PLUGIN_INSTALL_ROOT/<id>`。模型发现槽位默认最多 **40**（`PLUGIN_MAX_LOADED`）：**仅**在服务 bootstrap、**WebUI 打开**（`POST /plugin-hub/refresh-slots`）、以及 **每 30 分钟**（`PLUGIN_SLOT_REFRESH_MS`，默认 1800000）按使用频率重算加载集；运行中不因其它事件自动刷。满槽新加载时挤出频率最低者，同频挤队列最后一个。已加载但连接失败的插件 **每 5 分钟**重试（`PLUGIN_LOAD_RETRY_MS`，默认 300000）。内置/`MCP_SERVERS` 不占槽。模型工具：`search_plugins` / `install_plugin` / `list_plugins` / `configure_plugin` / `reload_plugin` / `uninstall_plugin`。
+- **插件 Hub（本地化 + 工具发现）**：元数据 `PLUGIN_HUB_STORE_PATH`；包体 `PLUGIN_INSTALL_ROOT/<id>`。bootstrap / WebUI 打开（`POST /plugin-hub/refresh-slots`）/ 定时（`PLUGIN_SLOT_REFRESH_MS`）**激活全部已安装** Hub 插件（无数量上限挤出；`PLUGIN_MAX_LOADED` 已废弃）。对模型广告与进程激活解耦：开场 `tools[]` 仅内置完整 schema，system prompt 附约 40 条扩展工具名 brief；`search_tools` 搜简要信息，`load_tools` 加载详情并加入本轮 `tools[]`。连接失败插件每 5 分钟重试（`PLUGIN_LOAD_RETRY_MS`）。内置始终完整可用；env `MCP_SERVERS` 常驻。模型工具另含：`search_plugins` / `install_plugin` / `list_plugins` / `configure_plugin` / `reload_plugin` / `uninstall_plugin`。
 
 ## 7. 上下文 memory 与断点续联
 

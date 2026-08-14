@@ -4,7 +4,7 @@ import type {
   LlmProviderPresetDto,
   LlmWireFormat,
 } from '@waw/shared-types'
-import { ActionRow, Field, inputClass, Modal, SegmentTabs } from './ModelHubUi'
+import { ActionRow, Field, inputClass, Modal, selectClass, SegmentTabs } from './ModelHubUi'
 import { type AddTab, WIRE_BADGE, WIRE_OPTIONS } from './modelHubConstants'
 import { ProviderIcon } from './ProviderIcon'
 
@@ -241,7 +241,7 @@ export function AddProviderModal({
             <select
               value={wireFormat}
               onChange={(e) => setWireFormat(e.target.value as LlmWireFormat)}
-              className={inputClass}
+              className={selectClass}
             >
               {WIRE_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>

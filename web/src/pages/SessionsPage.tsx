@@ -86,7 +86,7 @@ export function SessionsPage() {
             <button
               type="button"
               disabled={busyId === s.id}
-              className="shrink-0 rounded border border-sky-200 bg-sky-50 px-2 py-1 text-xs text-sky-800 hover:bg-sky-100 disabled:opacity-50"
+              className="shrink-0 rounded border border-orange-200 bg-orange-50 px-2 py-1 text-xs text-orange-800 hover:bg-orange-100 disabled:opacity-50"
               onClick={() => void restore(s.id)}
             >
               {busyId === s.id ? '恢复中…' : '恢复'}

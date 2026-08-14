@@ -71,19 +71,21 @@ model WawWorkspaceSettings {
 }
 
 model WawSession {
-  id              String            @id
-  userId          String
-  title           String
-  archived        Boolean           @default(false)
-  activeModelId   String?
-  reasoningEffort String?
-  gitBranch       String?
-  gitRemote       String?
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
-  memory          WawSessionMemory?
-  runs            WawSessionRun[]
-  workflowRuns    WawWorkflowRun[]
+  id                       String            @id
+  userId                   String
+  title                    String
+  archived                 Boolean           @default(false)
+  activeModelId            String?
+  reasoningEffort          String?
+  gitBranch                String?
+  gitRemote                String?
+  /// 从工作流页「运行」绑定时：会话专用填参工具读此模板
+  boundWorkflowTemplateId  String?
+  createdAt                DateTime          @default(now())
+  updatedAt                DateTime          @updatedAt
+  memory                   WawSessionMemory?
+  runs                     WawSessionRun[]
+  workflowRuns             WawWorkflowRun[]
 
   @@index([userId, updatedAt(sort: Desc)])
   @@map("waw_sessions")

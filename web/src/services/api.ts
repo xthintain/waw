@@ -15,12 +15,29 @@ export interface AuthResult {
 // 模块级 token 持有：auth.store 登录后写入，鉴权请求读取（避免 api ↔ store 循环依赖）。
 let authToken: string | null = null
 
+/** 请求前：access 将过期时用 refresh 续期（由 auth.store 注册） */
+let ensureFreshAccess: (() => Promise<string | null>) | null = null
+/** 401 后：强制 refresh 换发（由 auth.store 注册） */
+let forceRefreshAccess: (() => Promise<string>) | null = null
+
 export function setAuthToken(token: string | null): void {
   authToken = token
 }
 
 export function getAuthToken(): string | null {
   return authToken
+}
+
+export function setAuthRefreshHandlers(handlers: {
+  ensureFresh: (() => Promise<string | null>) | null
+  forceRefresh: (() => Promise<string>) | null
+}): void {
+  ensureFreshAccess = handlers.ensureFresh
+  forceRefreshAccess = handlers.forceRefresh
+}
+
+function isAuthBootstrapPath(path: string): boolean {
+  return path === '/auth/refresh' || path === '/auth/local/login' || path === '/auth/local/register'
 }
 
 function extractErrorDetail(payload: unknown): string | undefined {
@@ -46,11 +63,25 @@ export function formatApiError(err: unknown): string {
   return '请求失败'
 }
 
-async function request<T>(path: string, method: string, body?: unknown): Promise<T> {
+async function request<T>(
+  path: string,
+  method: string,
+  body?: unknown,
+  opts?: { retried?: boolean },
+): Promise<T> {
   // 每次请求生成 requestId 并注入日志上下文，便于跨边界串链路（Q72）
   const requestId = crypto.randomUUID()
   setLogContext({ requestId })
   log.info('→ request', { method, path })
+
+  const bootstrap = isAuthBootstrapPath(path)
+  if (!bootstrap && ensureFreshAccess) {
+    try {
+      await ensureFreshAccess()
+    } catch {
+      // 续期失败留给本次请求自然 401 / 后续 forceRefresh
+    }
+  }
 
   const headers: Record<string, string> = {}
   if (body !== undefined) {
@@ -67,6 +98,16 @@ async function request<T>(path: string, method: string, body?: unknown): Promise
     })
     log.info('← response', { method, path, status: res.status, ok: res.ok })
     if (!res.ok) {
+      // access 过期：强制 refresh 后重试一次（登录页 / refresh 本身不走此路径）
+      if (res.status === 401 && !bootstrap && !opts?.retried && forceRefreshAccess) {
+        try {
+          await forceRefreshAccess()
+          log.info('retry after forced refresh', { method, path })
+          return request<T>(path, method, body, { retried: true })
+        } catch {
+          // fall through：抛出原始 401 明细
+        }
+      }
       let detail = `${res.status}`
       try {
         const err = await res.json()
@@ -171,7 +212,7 @@ export const pluginHubApi = {
   remove: (id: string) => apiDelete(`/plugin-hub/${encodeURIComponent(id)}`),
   /** 重新加载全部插件（MCP 重连）并返回最新列表 */
   reload: () => apiPost<import('@waw/shared-types').PluginHubEntry[]>('/plugin-hub/reload'),
-  /** WebUI 打开时按使用频率刷新发现槽位 */
+  /** WebUI 打开时刷新已安装插件激活/连接 */
   refreshSlots: () =>
     apiPost<import('@waw/shared-types').PluginHubEntry[]>('/plugin-hub/refresh-slots'),
   reloadOne: (id: string) =>
@@ -222,9 +263,22 @@ export const workflowsApi = {
     apiGet<Record<string, unknown>>(`/workflows/object_info/${encodeURIComponent(classType)}`),
   createRun: (body: import('@waw/shared-types').CreateWorkflowRunRequest) =>
     apiPost<import('@waw/shared-types').WorkflowRunSummary>('/workflows/runs', body),
+  listRuns: (params?: { limit?: number; sessionId?: string }) => {
+    const q = new URLSearchParams()
+    if (params?.limit != null) q.set('limit', String(params.limit))
+    if (params?.sessionId) q.set('sessionId', params.sessionId)
+    const qs = q.toString()
+    return apiGet<import('@waw/shared-types').WorkflowRunSummary[]>(
+      `/workflows/runs${qs ? `?${qs}` : ''}`,
+    )
+  },
   getRun: (id: string) =>
     apiGet<import('@waw/shared-types').WorkflowRunSummary>(
       `/workflows/runs/${encodeURIComponent(id)}`,
+    ),
+  getRunDetail: (id: string) =>
+    apiGet<import('@waw/shared-types').WorkflowRunDetail>(
+      `/workflows/runs/${encodeURIComponent(id)}/detail`,
     ),
   cancelRun: (id: string) =>
     apiPost<import('@waw/shared-types').WorkflowRunSummary>(
@@ -234,6 +288,10 @@ export const workflowsApi = {
     apiGet<import('@waw/shared-types').WorkflowTemplate[]>('/workflows/templates'),
   createTemplate: (body: import('@waw/shared-types').CreateWorkflowTemplateRequest) =>
     apiPost<import('@waw/shared-types').WorkflowTemplate>('/workflows/templates', body),
+  launchTemplate: (id: string) =>
+    apiPost<import('@waw/shared-types').LaunchWorkflowTemplateResult>(
+      `/workflows/templates/${encodeURIComponent(id)}/launch`,
+    ),
   updateTemplate: (id: string, body: import('@waw/shared-types').UpdateWorkflowTemplateRequest) =>
     apiPatch<import('@waw/shared-types').WorkflowTemplate>(
       `/workflows/templates/${encodeURIComponent(id)}`,

@@ -21,6 +21,8 @@ export interface ToolContext {
   /** 当前用户（工作流存模板 / 提交 Run 需要） */
   userId?: string
   sessionId?: string
+  /** 本轮工具广告面（load_tools 写入；内置工具始终可见） */
+  toolSurface?: import('./run-tool-surface').RunToolSurface
 }
 
 /** 工具执行函数：接收已解析的 args 与上下文，返回 MCP 标准 CallToolResult。 */
@@ -83,8 +85,11 @@ export class ToolRegistry {
   }
 
   /** 转为 OpenAI tool_use 协议的 tools 数组，供 LlmProvider 传给模型。 */
-  toOpenAiTools(): OpenAiTool[] {
-    return this.list().map((d) => ({
+  toOpenAiTools(opts?: { onlyBuiltin?: boolean }): OpenAiTool[] {
+    const list = opts?.onlyBuiltin
+      ? this.list().filter((d) => d.source === 'builtin' || d.pluginId === 'hub:builtin')
+      : this.list()
+    return list.map((d) => ({
       type: 'function',
       function: {
         name: d.name,

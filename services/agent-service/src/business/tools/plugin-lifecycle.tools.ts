@@ -41,7 +41,7 @@ function textResult(data: unknown, isError = false): CallToolResult {
 export const listPluginsTool: ToolDefinition = {
   name: 'list_plugins',
   description:
-    '列出插件 Hub：含 loaded/useCount。模型发现槽位最多 40 个（内置/env 不占槽）；未 loaded 的插件工具对模型不可见，请用 search_plugins 搜索并 load。',
+    '列出插件 Hub：含 loaded（进程已激活）/useCount。扩展工具对模型完整可调用需 load_tools；请用 search_tools 搜工具名。',
   inputSchema: { type: 'object', properties: {} },
   source: 'builtin',
 }

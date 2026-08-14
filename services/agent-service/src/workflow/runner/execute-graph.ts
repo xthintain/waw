@@ -32,6 +32,7 @@ export interface ExecuteGraphInput {
   tools: ToolRegistry
   toolExecutor: ToolExecutor
   onProgress?: (snapshot: ProgressSnapshot) => void
+  getToolUseCount?: (pluginId: string) => number
 }
 
 export interface ExecuteGraphResult {
@@ -89,6 +90,7 @@ export async function executeWorkflowGraph(input: ExecuteGraphInput): Promise<Ex
             memory: input.memory,
             tools: input.tools,
             toolExecutor: input.toolExecutor,
+            getToolUseCount: input.getToolUseCount,
           },
           outputs,
         )

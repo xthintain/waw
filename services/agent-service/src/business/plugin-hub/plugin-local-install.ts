@@ -1,6 +1,7 @@
 // 项目本地 npm 安装：把 MCP 包落到 data/plugins/<id>，可按元数据恢复，避免依赖全局 npx 缓存。
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { homedir } from 'node:os'
 import type { McpHubConfig } from '@waw/shared-types'
 import { runShell, shellQuote } from '../../shared/run-shell'
 import { rootLogger } from '../../shared/logger'
@@ -32,6 +33,64 @@ export function packageDir(installPath: string, packageName: string): string {
 
 export function isLocalPackagePresent(installPath: string, packageName: string): boolean {
   return existsSync(join(packageDir(installPath, packageName), 'package.json'))
+}
+
+/**
+ * 解析可用的 npm 可执行文件。
+ * systemd / 非登录 shell 的 PATH 往往没有 nvm，直接跑 `npm` 会报 command not found。
+ */
+export function resolveNpmBin(): string {
+  const fromEnv = process.env.NPM_BIN?.trim()
+  if (fromEnv && existsSync(fromEnv)) return fromEnv
+
+  const sibling = join(dirname(process.execPath), 'npm')
+  if (existsSync(sibling)) return sibling
+
+  const nvmRoot = process.env.NVM_DIR?.trim() || join(homedir(), '.nvm')
+  const versionsDir = join(nvmRoot, 'versions', 'node')
+  if (existsSync(versionsDir)) {
+    let versions: string[] = []
+    try {
+      versions = readdirSync(versionsDir)
+    } catch {
+      versions = []
+    }
+    versions.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+    for (const v of versions) {
+      const candidate = join(versionsDir, v, 'bin', 'npm')
+      if (existsSync(candidate)) return candidate
+    }
+  }
+
+  for (const p of ['/usr/local/bin/npm', '/usr/bin/npm']) {
+    if (existsSync(p)) return p
+  }
+  return 'npm'
+}
+
+/** 用「与 npm 同目录的 node」跑 npm-cli.js，避免 shebang 再找 PATH 里的 node。 */
+export function resolveNpmInstallCommand(
+  installPath: string,
+  spec: string,
+): {
+  command: string
+  pathPrefix: string
+} {
+  const npmBin = resolveNpmBin()
+  const npmDir = dirname(npmBin)
+  const nodeBeside = join(npmDir, 'node')
+  const nodeBin = existsSync(nodeBeside) ? nodeBeside : process.execPath
+
+  let npmCli = npmBin
+  try {
+    const real = realpathSync(npmBin)
+    if (real.endsWith('npm-cli.js')) npmCli = real
+  } catch {
+    // keep npmBin
+  }
+
+  const command = `${shellQuote(nodeBin)} ${shellQuote(npmCli)} install --prefix ${shellQuote(installPath)} ${shellQuote(spec)}`
+  return { command, pathPrefix: npmDir }
 }
 
 /** 从已安装包解析 node 启动命令 */
@@ -83,12 +142,18 @@ export async function installNpmPackage(opts: {
   const installPath = installPathFor(opts.entryId, root)
   mkdirSync(installPath, { recursive: true })
   const spec = opts.version ? `${opts.packageName}@${opts.version}` : opts.packageName
-  const cmd = `npm install --prefix ${shellQuote(installPath)} ${shellQuote(spec)}`
-  log.info({ entryId: opts.entryId, spec, installPath }, 'npm local install')
+  const { command: cmd, pathPrefix } = resolveNpmInstallCommand(installPath, spec)
+  log.info(
+    { entryId: opts.entryId, spec, installPath, npm: resolveNpmBin(), pathPrefix },
+    'npm local install',
+  )
   const result = await runShell({
     command: cmd,
     timeoutMs: Number(process.env.PLUGIN_NPM_INSTALL_TIMEOUT_MS ?? NPM_INSTALL_TIMEOUT_MS),
     maxOutputBytes: NPM_INSTALL_MAX_OUTPUT,
+    env: {
+      PATH: `${pathPrefix}:${process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`,
+    },
   })
   if (result.timedOut || (result.exitCode !== 0 && result.exitCode !== null)) {
     const detail = (result.stderr || result.stdout || 'npm install failed').slice(0, 2000)

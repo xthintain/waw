@@ -31,7 +31,13 @@ import { LlmHubService } from '../business/llm-hub/llm-hub.service'
 import { PrismaConversationMemory } from '../business/session/prisma-conversation-memory'
 import { SessionRunService } from '../business/session/session-run.service'
 import type { LlmMessage } from '../business/llm-provider'
+import { PluginHubService } from '../business/plugin-hub/plugin-hub.service'
+import { RunToolSurface } from '../business/tools/run-tool-surface'
 import { ToolRegistry } from '../business/tools/tool-registry'
+import {
+  buildSystemPromptForSession,
+  filterToolsForSession,
+} from '../business/tools/workflow-session-tools'
 import { type SessionStore } from '../business/session-store'
 import { type AgentConfig } from '../config/config'
 import { rootLogger } from '../shared/logger'
@@ -42,6 +48,8 @@ import {
   type RunStreamState,
 } from './run-stream-effects'
 import { TOKEN_COALESCE_MS, StreamTextCoalescer } from './token-coalesce'
+import { WorkflowTemplateService } from '../workflow/templates/workflow-template.service'
+import { extractFillSlots } from '../workflow/graph/fill-slots'
 
 const log = rootLogger.child({ module: 'agent-gateway' })
 
@@ -80,10 +88,12 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly runner: AgentRunner,
     @Inject(LlmHubService) private readonly llmHub: LlmHubService,
     @Inject(ToolRegistry) private readonly registry: ToolRegistry,
+    @Inject(PluginHubService) private readonly pluginHub: PluginHubService,
     @Inject('SessionStore') private readonly sessions: SessionStore,
     @Inject('ConversationMemory') private readonly memory: ConversationMemory,
     @Inject('AgentConfig') private readonly cfg: AgentConfig,
     @Inject(SessionRunService) private readonly runs: SessionRunService,
+    @Inject(WorkflowTemplateService) private readonly workflowTemplates: WorkflowTemplateService,
   ) {}
 
   handleConnection(client: AuthedSocket, extra?: IncomingMessage): void {
@@ -473,6 +483,23 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
       if (client.readyState === OPEN) this.send(client, ev)
     })
 
+    const sessionRec = await this.sessions.get(opts.userId, opts.sessionId)
+    const boundId = sessionRec?.boundWorkflowTemplateId?.trim()
+    const boundTemplate = boundId ? await this.workflowTemplates.get(opts.userId, boundId) : null
+    const fillSlots = boundTemplate ? extractFillSlots(boundTemplate.prompt) : []
+    const toolSurface = new RunToolSurface(this.registry, this.pluginHub)
+    const getTools = () =>
+      filterToolsForSession(toolSurface.toOpenAiTools(), {
+        bound: Boolean(boundTemplate),
+        fillSlots,
+        templateName: boundTemplate?.name,
+      })
+    const systemPrompt =
+      buildSystemPromptForSession({
+        boundTemplate,
+        fillSlots,
+      }) + toolSurface.formatCatalogForPrompt()
+
     try {
       for await (const event of this.runner.run({
         input: opts.resumeMessages ? undefined : opts.input,
@@ -482,9 +509,13 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
         sessionId: opts.sessionId,
         userId: opts.userId,
         signal: ac.signal,
-        tools: this.registry.toOpenAiTools(),
+        tools: getTools,
+        toolSurface,
         interruptReason: run.reason,
-        llmOptions: opts.llmOptions,
+        llmOptions: {
+          ...opts.llmOptions,
+          systemPrompt,
+        },
         onMessagesUpdate: (msgs) => {
           run.messages = msgs
           this.memory.setLlmMessages(opts.sessionId, opts.userId, msgs)

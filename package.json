@@ -19,6 +19,7 @@
     "dev:backend": "pnpm -r --parallel --filter @waw/gateway --filter @waw/agent-service --filter @waw/auth-service start",
     "build:backend": "pnpm --filter @waw/shared-types build && pnpm --filter @waw/auth-service --filter @waw/agent-service --filter @waw/gateway build",
     "restart:backend": "bash scripts/restart-backend.sh",
+    "deploy:domain": "bash scripts/deploy-local-domain.sh",
     "smoke:slash": "node scripts/slash-smoke.mjs",
     "smoke:compress": "node scripts/context-compress-smoke.mjs",
     "smoke:stream": "node scripts/stream-chat-smoke.mjs",

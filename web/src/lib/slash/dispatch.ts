@@ -5,18 +5,38 @@ import {
   goalUsageMessage,
   loopScheduleInstruction,
   loopUsageMessage,
+  mcpInvokeInstruction,
+  pluginInvokeInstruction,
   skillInvokeInstruction,
-  workflowStubMessage,
+  workflowUsageMessage,
 } from './instructions'
 import { clearGoal, patchGoal, readGoal, setGoalObjective } from './goal-store'
-import { findCommand, isGoalSubcommand } from './registry'
-import type { SlashDispatchResult, SlashInvocation } from './types'
+import {
+  findCommand,
+  findDollarPanelCommand,
+  findResourceByName,
+  isGoalSubcommand,
+} from './registry'
+import type { SlashDispatchResult, SlashInvocation, SlashResourceItem } from './types'
+import type { WorkflowSlashAction } from './workflow-action'
 
 const log = createLogger('slash.dispatch')
 
 export interface DispatchContext {
-  skillNames?: string[]
+  resources?: SlashResourceItem[]
+  /** @deprecated 优先用 resources */
   skillPaths?: Record<string, string>
+}
+
+function skillPathMap(ctx: DispatchContext): Record<string, string> {
+  if (ctx.resources?.length) {
+    const map: Record<string, string> = {}
+    for (const r of ctx.resources) {
+      if (r.kind === 'skill' && r.path) map[r.name] = r.path
+    }
+    return map
+  }
+  return ctx.skillPaths ?? {}
 }
 
 export function dispatchSlash(
@@ -29,7 +49,7 @@ export function dispatchSlash(
     return dispatchBuiltin(inv)
   }
   if (inv.prefix === '$') {
-    return dispatchResource(inv, ctx)
+    return dispatchDollar(inv, ctx)
   }
   return { kind: 'error', message: `未知前缀: ${inv.prefix}` }
 }
@@ -42,10 +62,6 @@ function dispatchBuiltin(inv: SlashInvocation): SlashDispatchResult {
   }
 
   if (!def.implemented) {
-    if (inv.command === 'workflow') {
-      log.info('workflow stub')
-      return { kind: 'workflow_stub', message: workflowStubMessage() }
-    }
     return { kind: 'error', message: `${def.usage}（尚未实现）` }
   }
 
@@ -56,9 +72,74 @@ function dispatchBuiltin(inv: SlashInvocation): SlashDispatchResult {
       return dispatchLoop(inv.args)
     case 'btw':
       return dispatchBtw(inv.args)
+    case 'workflow':
+      return dispatchWorkflow(inv.args)
     default:
       return { kind: 'passthrough', text: inv.raw }
   }
+}
+
+function dispatchWorkflow(args: string): SlashDispatchResult {
+  const trimmed = args.trim()
+  if (!trimmed) {
+    return { kind: 'workflow', action: { action: 'open' } }
+  }
+
+  const space = trimmed.search(/\s/)
+  const sub = (space < 0 ? trimmed : trimmed.slice(0, space)).toLowerCase()
+  const rest = space < 0 ? '' : trimmed.slice(space).trim()
+
+  if (sub === 'help' || sub === '-h' || sub === '--help') {
+    return { kind: 'error', message: workflowUsageMessage() }
+  }
+  if (sub === 'pause' || sub === 'resume') {
+    return {
+      kind: 'error',
+      message: `工作流 Run 不支持 ${sub}。取消请用 /workflow stop [runId]`,
+    }
+  }
+
+  let action: WorkflowSlashAction
+  switch (sub) {
+    case 'list':
+    case 'ls':
+      action = { action: 'list' }
+      break
+    case 'status':
+    case 'st':
+      action = { action: 'status', runId: rest || undefined }
+      break
+    case 'run':
+      if (!rest) return { kind: 'error', message: workflowUsageMessage() }
+      action = { action: 'run', target: rest }
+      break
+    case 'stop':
+    case 'cancel':
+      action = { action: 'stop', runId: rest || undefined }
+      break
+    case 'save': {
+      if (!rest) return { kind: 'error', message: workflowUsageMessage() }
+      const jsonAt = rest.indexOf('{')
+      if (jsonAt < 0) {
+        action = { action: 'save', name: rest, description: '' }
+      } else {
+        const name = rest.slice(0, jsonAt).trim()
+        if (!name) return { kind: 'error', message: workflowUsageMessage() }
+        action = {
+          action: 'save',
+          name,
+          description: '',
+          promptJson: rest.slice(jsonAt).trim(),
+        }
+      }
+      break
+    }
+    default:
+      return { kind: 'error', message: workflowUsageMessage() }
+  }
+
+  log.info('workflow action', { action: action.action })
+  return { kind: 'workflow', action }
 }
 
 function dispatchGoal(args: string): SlashDispatchResult {
@@ -124,39 +205,87 @@ function dispatchBtw(args: string): SlashDispatchResult {
   return { kind: 'btw', question: q, expanded: btwExpanded(q) }
 }
 
-function dispatchResource(inv: SlashInvocation, ctx: DispatchContext): SlashDispatchResult {
-  const def = findCommand('$', inv.command)
-  if (!def) {
-    log.warn('unknown resource command', { command: inv.command })
-    return { kind: 'error', message: `未知命令: $${inv.command}` }
-  }
+function dispatchDollar(inv: SlashInvocation, ctx: DispatchContext): SlashDispatchResult {
+  const resources = ctx.resources ?? []
+  const name = inv.command
+  const resource = findResourceByName(resources, name)
 
-  switch (inv.command) {
-    case 'skill':
-    case 'skills': {
-      const name = inv.args.trim()
-      if (!name) {
-        log.info('open plugins panel skill tab')
-        return { kind: 'open_panel', panel: 'plugins', tab: 'skill' }
-      }
-      const path = ctx.skillPaths?.[name]
+  if (resource) {
+    const rest = inv.args.trim()
+    if (resource.kind === 'skill') {
+      const path = resource.path ?? skillPathMap(ctx)[resource.name]
+      log.info('dollar skill', { name: resource.name })
       return {
         kind: 'expand',
         command: 'skill',
-        prompt: skillInvokeInstruction(name, path),
-        meta: { skillName: name },
+        prompt: [
+          skillInvokeInstruction(resource.name, path),
+          rest ? `\n## 用户附加说明\n${rest}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        meta: { skillName: resource.name, resourceId: resource.id, kind: resource.kind },
       }
     }
-    case 'mcp':
-    case 'mcps':
-      log.info('open plugins panel mcp tab')
-      return { kind: 'open_panel', panel: 'plugins', tab: 'mcp' }
-    case 'plugin':
-    case 'plugins':
-      log.info('open plugins panel')
-      return { kind: 'open_panel', panel: 'plugins', tab: 'plugin' }
-    default:
-      return { kind: 'error', message: def.usage }
+    if (resource.kind === 'mcp') {
+      log.info('dollar mcp', { name: resource.name, loaded: resource.loaded })
+      return {
+        kind: 'expand',
+        command: 'mcp',
+        prompt: [
+          mcpInvokeInstruction(resource.name, resource.loaded),
+          rest ? `\n## 用户意图\n${rest}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        meta: { mcpName: resource.name, resourceId: resource.id, kind: resource.kind },
+      }
+    }
+    log.info('dollar plugin', { name: resource.name, loaded: resource.loaded })
+    return {
+      kind: 'expand',
+      command: 'plugin',
+      prompt: [
+        pluginInvokeInstruction(resource.name, resource.loaded),
+        rest ? `\n## 用户意图\n${rest}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      meta: { pluginName: resource.name, resourceId: resource.id, kind: resource.kind },
+    }
+  }
+
+  const panel = findDollarPanelCommand(name)
+  if (panel) {
+    const argName = inv.args.trim()
+    if (argName && panel.tab === 'skill') {
+      const byArg =
+        findResourceByName(resources, argName) ??
+        resources.find((r) => r.kind === 'skill' && r.name.toLowerCase() === argName.toLowerCase())
+      if (byArg?.kind === 'skill') {
+        const path = byArg.path ?? skillPathMap(ctx)[byArg.name]
+        return {
+          kind: 'expand',
+          command: 'skill',
+          prompt: skillInvokeInstruction(byArg.name, path),
+          meta: { skillName: byArg.name, resourceId: byArg.id, kind: byArg.kind },
+        }
+      }
+    }
+    log.info('open plugins panel', { tab: panel.tab })
+    return { kind: 'open_panel', panel: 'plugins', tab: panel.tab }
+  }
+
+  const hint =
+    resources.length > 0
+      ? `可用资源示例：${resources
+          .slice(0, 5)
+          .map((r) => `$${r.name}`)
+          .join('、')}`
+      : '当前 Hub 无已安装资源；可先到插件页安装，或输入 $skills / $mcps / $plugins 打开面板'
+  return {
+    kind: 'error',
+    message: `未知资源: $${name}。输入 $ 可补全 skill / MCP / 插件名。\n${hint}`,
   }
 }
 

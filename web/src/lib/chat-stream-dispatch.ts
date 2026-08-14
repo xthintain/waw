@@ -87,7 +87,8 @@ function activateWorkflowRunFromToolResult(
   const key = toolCallKey(event.requestId, event.callId)
   const meta = toolCallMetaByKey.get(key)
   toolCallMetaByKey.delete(key)
-  if (meta?.tool !== 'workflow_run') return
+  // workflow_run：自由建图提交；workflow_fill_run：模板填参提交。二者都要挂进度轨。
+  if (meta?.tool !== 'workflow_run' && meta?.tool !== 'workflow_fill_run') return
   const discovered = discoverWorkflowRunFromToolResult(
     event.result,
     meta.sessionId ?? ctx.sessionIdRef.current,
@@ -386,13 +387,16 @@ export function dispatchChatStreamEvent(event: AgentStreamEvent, ctx: ChatStream
 }
 
 export function messagesFromSession(list: SessionMessage[]): ChatUiMessage[] {
-  return list.map((m) => ({
-    id: m.id,
-    role: m.role,
-    text: m.text,
-    requestId: null,
-    streaming: false,
-    attachments: m.attachments,
-    blocks: assistantBlocksFromSession(m),
-  }))
+  // 历史污染：旧版 workflow Agent 节点曾把 [workflow:runId] … 写入 UI memory
+  return list
+    .filter((m) => !(m.role === 'user' && /^\[workflow:[^\]]+\]/.test(m.text)))
+    .map((m) => ({
+      id: m.id,
+      role: m.role,
+      text: m.text,
+      requestId: null,
+      streaming: false,
+      attachments: m.attachments,
+      blocks: assistantBlocksFromSession(m),
+    }))
 }

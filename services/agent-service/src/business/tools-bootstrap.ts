@@ -8,6 +8,7 @@ import { registerAgentTools, registerBuiltinTools, ToolRegistry } from './tools'
 import { registerWorkflowTools } from './tools/workflow.tools'
 import { WorkflowRunnerService } from '../workflow/runner/workflow-runner.service'
 import { WorkflowTemplateService } from '../workflow/templates/workflow-template.service'
+import type { SessionStore } from './session-store'
 
 const log = rootLogger.child({ module: 'tools-bootstrap' })
 
@@ -20,6 +21,7 @@ export class ToolBootstrap implements OnModuleInit, OnModuleDestroy {
     @Inject(WorkspaceSettingsService) private readonly workspaceSettings: WorkspaceSettingsService,
     @Inject(WorkflowRunnerService) private readonly workflowRunner: WorkflowRunnerService,
     @Inject(WorkflowTemplateService) private readonly workflowTemplates: WorkflowTemplateService,
+    @Inject('SessionStore') private readonly sessions: SessionStore,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -28,6 +30,7 @@ export class ToolBootstrap implements OnModuleInit, OnModuleDestroy {
     registerWorkflowTools(this.registry, {
       runner: this.workflowRunner,
       templates: this.workflowTemplates,
+      sessions: this.sessions,
     })
     log.info({ count: this.registry.list().length }, 'builtin + workflow tools registered')
     await this.pluginHub.bootstrap(this.cfg.mcpServers)

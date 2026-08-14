@@ -23,17 +23,17 @@ const LazyCode = lazy(async () => {
 })
 
 const MD_CLASS =
-  'markdown-body max-w-none text-left text-[15px] leading-7 text-gray-800 break-normal ' +
+  'markdown-body max-w-none text-left font-[family-name:var(--font-body)] text-[16px] font-normal leading-[1.75] text-[var(--color-ink)] break-normal ' +
   '[&_p]:my-0 [&_p+p]:mt-3 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 ' +
   '[&_ul]:my-2 [&_ol]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 ' +
   '[&_li]:my-1.5 [&_li]:indent-0 [&_li]:leading-6 [&_li]:[overflow-wrap:break-word] [&_li]:[word-break:normal] ' +
   '[&_h1]:mt-3 [&_h2]:mt-3 [&_h3]:mt-2 [&_h1]:mb-2 [&_h2]:mb-2 [&_h3]:mb-1.5 [&_h1]:text-base [&_h2]:text-base [&_h3]:text-sm [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold ' +
-  '[&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-gray-900 [&_pre]:p-3 [&_pre]:text-[13px] [&_pre]:leading-6 [&_pre]:text-gray-100 ' +
+  '[&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[var(--color-ink)] [&_pre]:p-3 [&_pre]:text-[13px] [&_pre]:leading-6 [&_pre]:text-[#f7efe6] ' +
   // 行内 code 样式在 components.code 上设置，避免 break-all 拆词
   '[&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-inherit [&_pre_code]:whitespace-pre ' +
-  '[&_table]:my-2 [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_td]:border [&_th]:bg-gray-50 [&_th]:px-2 [&_td]:px-2 ' +
-  '[&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-gray-300 [&_blockquote]:pl-3 [&_blockquote]:text-gray-600 ' +
-  '[&_a]:text-sky-700 [&_a]:underline [&_img]:my-2 [&_img]:max-h-64 [&_img]:rounded'
+  '[&_table]:my-2 [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-[var(--color-line)] [&_td]:border [&_td]:border-[var(--color-line)] [&_th]:bg-[var(--color-panel)] [&_th]:px-2 [&_td]:px-2 ' +
+  '[&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--color-line-strong)] [&_blockquote]:pl-3 [&_blockquote]:text-[var(--color-ink-muted)] ' +
+  '[&_a]:text-[var(--color-accent)] [&_a]:underline [&_img]:my-2 [&_img]:max-h-64 [&_img]:rounded'
 
 export function MarkdownBody({ text, streaming }: { text: string; streaming?: boolean }) {
   const normalized = normalizeAssistantMarkdown(text)
@@ -60,7 +60,7 @@ export function MarkdownBody({ text, streaming }: { text: string; streaming?: bo
               <Suspense
                 fallback={
                   <code
-                    className={`rounded bg-gray-900 px-1 text-[13px] text-gray-100 ${className ?? ''}`}
+                    className={`rounded bg-[var(--color-ink)] px-1 text-[13px] text-[#f7efe6] ${className ?? ''}`}
                   >
                     {children}
                   </code>

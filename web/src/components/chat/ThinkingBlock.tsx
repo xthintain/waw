@@ -1,6 +1,7 @@
 /** 正文内思考块：默认折叠；流式时标题显示「思考中」与实时耗时，内容需手动展开。 */
 import { useEffect, useState } from 'react'
 import type { AssistantThinkingBlock } from '../../lib/assistant-blocks'
+import { AccordionChevron } from '../ui/chrome'
 
 function formatDuration(startedAt: number, finishedAt?: number): string {
   const end = finishedAt ?? Date.now()
@@ -24,24 +25,26 @@ export function ThinkingBlock({ block }: { block: AssistantThinkingBlock }) {
   const preview = block.text.replace(/\s+/g, ' ').trim().slice(0, 72)
 
   return (
-    <div className="overflow-hidden rounded-md border border-amber-200/70 bg-amber-50/40 text-left">
+    <div className="chat-thinking overflow-hidden rounded-xl border border-amber-200/70 bg-amber-50/50 text-left shadow-[var(--shadow-field)]">
       <button
         type="button"
-        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs text-amber-900/90 hover:bg-amber-100/40"
+        className="ui-accordion-trigger px-3 py-2 text-xs text-amber-900/90 hover:bg-amber-100/50"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
       >
-        <span aria-hidden className="text-[13px]">
+        <span aria-hidden className="text-[13px] not-italic">
           ✦
         </span>
-        <span className="font-medium">{streaming ? '思考中' : '思考'}</span>
-        <span className="text-amber-700/60">
+        <span className="font-medium not-italic font-[family-name:var(--font-sans)]">
+          {streaming ? '思考中' : '思考'}
+        </span>
+        <span className="not-italic font-[family-name:var(--font-sans)] text-amber-700/60">
           {duration}
           {streaming ? '…' : ''}
         </span>
         {!open && preview ? (
           <span
-            className="min-w-0 flex-1 truncate font-mono text-[11px] text-amber-800/50"
+            className="chat-thinking-preview min-w-0 flex-1 truncate text-[11px] text-amber-800/55"
             title={preview}
           >
             {preview}
@@ -49,14 +52,14 @@ export function ThinkingBlock({ block }: { block: AssistantThinkingBlock }) {
         ) : (
           <span className="flex-1" />
         )}
-        <span className="shrink-0 text-amber-700/50">{open ? '▾' : '▸'}</span>
+        <AccordionChevron expanded={open} className="text-amber-700/50 not-italic" />
       </button>
       {open && (
-        <div className="border-t border-amber-200/60 px-2.5 py-2">
-          <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-5 text-amber-950/80">
+        <div className="border-t border-amber-200/60 bg-amber-50/30 px-3 py-2">
+          <div className="chat-thinking-body max-h-56 overflow-auto whitespace-pre-wrap break-words">
             {block.text}
             {streaming ? <span className="animate-pulse text-amber-700/50">▍</span> : null}
-          </pre>
+          </div>
         </div>
       )}
     </div>

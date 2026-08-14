@@ -71,6 +71,7 @@ export interface WorkflowWorkerRuntime {
   tools: ToolRegistry
   toolExecutor: ToolExecutor
   memory: import('../../business/conversation-memory').ConversationMemory
+  getToolUseCount?: (pluginId: string) => number
 }
 
 /** 启动 worker 运行时并注册内置/插件工具（不含 workflow_run，避免 worker 内再套 Run） */
@@ -96,5 +97,6 @@ export async function bootstrapWorkflowWorkerRuntime(): Promise<WorkflowWorkerRu
     tools,
     toolExecutor: app.get(ToolExecutor),
     memory: app.get('ConversationMemory'),
+    getToolUseCount: (pluginId: string) => pluginHub.getUseCount(pluginId),
   }
 }

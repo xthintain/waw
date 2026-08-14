@@ -1,12 +1,19 @@
 // 会话鉴权状态（UI 状态分支：用 Zustand；token 同步给 api 模块 + localStorage）。
+// WebUI 打开期间主动用 refreshToken 续期 access，避免 15m TTL 静默过期。
 import { create } from 'zustand'
 import { isSkipLoginEnabled, performAutoLogin } from '../lib/auto-login'
-import { authApi, type AuthResult, setAuthToken } from '../services/api'
+import { authApi, type AuthResult, setAuthRefreshHandlers, setAuthToken } from '../services/api'
 import { clearLogContext, createLogger, setLogContext } from '../shared/logger'
 
 const log = createLogger('auth.store')
 
 const STORAGE_KEY = 'waw.auth'
+/** access 提前续期窗口（默认 2 分钟） */
+const ACCESS_SKEW_MS = 120_000
+/** keepalive 最短等待，避免 tight loop */
+const KEEPALIVE_MIN_DELAY_MS = 5_000
+/** 无法解析 exp 时的兜底巡检间隔 */
+const KEEPALIVE_FALLBACK_MS = 5 * 60_000
 
 interface AuthUser {
   userId: string
@@ -28,19 +35,32 @@ function loadPersisted(): PersistedAuth | null {
   }
 }
 
-/** access 是否已过期或将在 skewMs 内过期；非 JWT 形态视为不过期（测试/桩 token） */
-export function isAccessExpiringSoon(token: string, skewMs = 60_000): boolean {
+/** 解析 JWT exp（秒）；失败返回 null */
+export function readAccessExpSec(token: string): number | null {
   const parts = token.split('.')
-  if (parts.length !== 3) return false
+  if (parts.length !== 3) return null
   try {
     const payload = JSON.parse(atob(parts[1]!.replace(/-/g, '+').replace(/_/g, '/'))) as {
       exp?: number
     }
-    if (typeof payload.exp !== 'number') return false
-    return payload.exp * 1000 < Date.now() + skewMs
+    return typeof payload.exp === 'number' ? payload.exp : null
   } catch {
-    return false
+    return null
   }
+}
+
+/** access 是否已过期或将在 skewMs 内过期；非 JWT 形态视为不过期（测试/桩 token） */
+export function isAccessExpiringSoon(token: string, skewMs = ACCESS_SKEW_MS): boolean {
+  const exp = readAccessExpSec(token)
+  if (exp == null) return false
+  return exp * 1000 < Date.now() + skewMs
+}
+
+/** 距下次应触发续期的毫秒数 */
+export function msUntilAccessRefresh(token: string, skewMs = ACCESS_SKEW_MS): number {
+  const exp = readAccessExpSec(token)
+  if (exp == null) return KEEPALIVE_FALLBACK_MS
+  return Math.max(KEEPALIVE_MIN_DELAY_MS, exp * 1000 - Date.now() - skewMs)
 }
 
 interface AuthState {
@@ -65,6 +85,59 @@ if (initial) {
 }
 
 let refreshInFlight: Promise<string> | null = null
+let keepaliveTimer: ReturnType<typeof setTimeout> | null = null
+let visibilityHooked = false
+
+function clearKeepalive(): void {
+  if (keepaliveTimer != null) {
+    clearTimeout(keepaliveTimer)
+    keepaliveTimer = null
+  }
+}
+
+function scheduleSessionKeepalive(): void {
+  clearKeepalive()
+  const token = useAuthStore.getState().token
+  if (!token || typeof window === 'undefined') return
+  const delay = msUntilAccessRefresh(token)
+  log.info('session keepalive scheduled', { delayMs: delay })
+  keepaliveTimer = setTimeout(() => {
+    void (async () => {
+      try {
+        await useAuthStore.getState().ensureFreshAccessToken()
+      } catch (err) {
+        log.warn('keepalive refresh failed', {
+          err: err instanceof Error ? err.message : String(err),
+        })
+      } finally {
+        if (useAuthStore.getState().token) scheduleSessionKeepalive()
+      }
+    })()
+  }, delay)
+}
+
+function hookVisibilityRefresh(): void {
+  if (visibilityHooked || typeof document === 'undefined') return
+  visibilityHooked = true
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return
+    if (!useAuthStore.getState().token) return
+    void useAuthStore
+      .getState()
+      .ensureFreshAccessToken()
+      .then(() => scheduleSessionKeepalive())
+      .catch(() => {
+        /* ensureFresh / refreshSession 已处理 logout */
+      })
+  })
+  window.addEventListener('focus', () => {
+    if (!useAuthStore.getState().token) return
+    void useAuthStore
+      .getState()
+      .ensureFreshAccessToken()
+      .catch(() => undefined)
+  })
+}
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   token: initial?.token ?? null,
@@ -80,8 +153,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     )
     set({ token: r.accessToken, refreshToken: r.refreshToken, user })
     log.info('session set', { userId: r.userId, email: r.email })
+    scheduleSessionKeepalive()
+    hookVisibilityRefresh()
   },
   logout: () => {
+    clearKeepalive()
     setAuthToken(null)
     clearLogContext()
     localStorage.removeItem(STORAGE_KEY)
@@ -130,3 +206,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     return get().refreshSession()
   },
 }))
+
+// 打破循环依赖：api 在发请求前/401 时回调本 store
+setAuthRefreshHandlers({
+  ensureFresh: () => useAuthStore.getState().ensureFreshAccessToken(),
+  forceRefresh: () => useAuthStore.getState().refreshSession(),
+})
+
+if (initial?.token) {
+  scheduleSessionKeepalive()
+  hookVisibilityRefresh()
+}

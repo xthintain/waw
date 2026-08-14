@@ -55,4 +55,20 @@ describe('useAuthStore', () => {
     expect(useAuthStore.getState().user).toBeNull()
     expect(localStorage.getItem('waw.auth')).toBeNull()
   })
+
+  it('isAccessExpiringSoon / msUntilAccessRefresh 按 JWT exp 判断', async () => {
+    const { isAccessExpiringSoon, msUntilAccessRefresh } = await import('../src/stores/auth.store')
+    const mk = (expSec: number) => {
+      const payload = btoa(JSON.stringify({ exp: expSec }))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+      return `hdr.${payload}.sig`
+    }
+    expect(isAccessExpiringSoon('not-a-jwt')).toBe(false)
+    expect(isAccessExpiringSoon(mk(Math.floor(Date.now() / 1000) + 3600), 60_000)).toBe(false)
+    expect(isAccessExpiringSoon(mk(Math.floor(Date.now() / 1000) + 30), 60_000)).toBe(true)
+    expect(
+      msUntilAccessRefresh(mk(Math.floor(Date.now() / 1000) + 30), 60_000),
+    ).toBeGreaterThanOrEqual(5_000)
+  })
 })

@@ -13,9 +13,13 @@ import type { WorkspaceSettingsService } from '../settings/workspace-settings.se
 import { registerInstallPluginTool } from './install-plugin.tool'
 import { registerPluginLifecycleTools } from './plugin-lifecycle.tools'
 import { registerSearchPluginsTool } from './search-plugins.tool'
+import { registerSearchToolsTool } from './search-tools.tool'
+import { registerLoadToolsTool } from './load-tools.tool'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 
 export { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+export { RunToolSurface, DEFAULT_TOOL_CATALOG_LIMIT, isBuiltinToolDef } from './run-tool-surface'
+export type { ToolBrief, ToolUsageLookup } from './run-tool-surface'
 
 /** 把内置工具注册到 registry。幂等由调用方保证（每个进程一次）。 */
 export function registerBuiltinTools(
@@ -45,11 +49,13 @@ export function registerBuiltinTools(
   wrap(humanInputTool, humanInputHandler)
 }
 
-/** 依赖 PluginHub 的内置 agent 工具（搜索/安装/列表/配置/重载/卸载）。 */
+/** 依赖 PluginHub 的内置 agent 工具（搜索工具/加载工具/搜插件/安装/列表/配置/重载/卸载）。 */
 export function registerAgentTools(registry: ToolRegistry, hub: PluginHubService): void {
   registerInstallPluginTool(registry, hub)
   registerPluginLifecycleTools(registry, hub)
   registerSearchPluginsTool(registry, hub)
+  registerSearchToolsTool(registry)
+  registerLoadToolsTool(registry, hub)
 }
 
 export * from './tool-registry'

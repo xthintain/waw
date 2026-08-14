@@ -10,6 +10,13 @@ export interface SessionRecord {
   reasoningEffort?: import('@waw/shared-types').LlmReasoningEffort
   gitBranch?: string
   gitRemote?: string
+  boundWorkflowTemplateId?: string
+}
+
+export type SessionMetaPatch = Partial<
+  Pick<SessionRecord, 'activeModelId' | 'reasoningEffort' | 'gitBranch' | 'gitRemote'>
+> & {
+  boundWorkflowTemplateId?: string | null
 }
 
 export interface SessionStore {
@@ -25,9 +32,7 @@ export interface SessionStore {
   updateSessionMeta?(
     userId: string,
     sessionId: string,
-    patch: Partial<
-      Pick<SessionRecord, 'activeModelId' | 'reasoningEffort' | 'gitBranch' | 'gitRemote'>
-    >,
+    patch: SessionMetaPatch,
   ): Promise<SessionRecord | undefined>
 }
 
@@ -116,13 +121,17 @@ export class InMemorySessionStore implements SessionStore {
   async updateSessionMeta(
     userId: string,
     sessionId: string,
-    patch: Partial<
-      Pick<SessionRecord, 'activeModelId' | 'reasoningEffort' | 'gitBranch' | 'gitRemote'>
-    >,
+    patch: SessionMetaPatch,
   ): Promise<SessionRecord | undefined> {
     const rec = await this.get(userId, sessionId)
     if (!rec) return undefined
-    Object.assign(rec, patch)
+    if (patch.activeModelId !== undefined) rec.activeModelId = patch.activeModelId
+    if (patch.reasoningEffort !== undefined) rec.reasoningEffort = patch.reasoningEffort
+    if (patch.gitBranch !== undefined) rec.gitBranch = patch.gitBranch
+    if (patch.gitRemote !== undefined) rec.gitRemote = patch.gitRemote
+    if (patch.boundWorkflowTemplateId !== undefined) {
+      rec.boundWorkflowTemplateId = patch.boundWorkflowTemplateId || undefined
+    }
     rec.updatedAt = new Date().toISOString()
     return rec
   }

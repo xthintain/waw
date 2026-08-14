@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { LlmReasoningEffort } from '@waw/shared-types'
 import type { PrismaService } from '../../db/prisma.service'
 import type { GitInfoService } from '../git/git-info.service'
-import type { SessionRecord, SessionStore } from '../session-store'
+import type { SessionMetaPatch, SessionRecord, SessionStore } from '../session-store'
 
 function newSessionId(): string {
   return `s${randomUUID().replace(/-/g, '').slice(0, 10)}`
@@ -17,6 +17,7 @@ function toRecord(row: {
   reasoningEffort: string | null
   gitBranch: string | null
   gitRemote: string | null
+  boundWorkflowTemplateId: string | null
   createdAt: Date
   updatedAt: Date
 }): SessionRecord {
@@ -29,6 +30,7 @@ function toRecord(row: {
     reasoningEffort: (row.reasoningEffort as LlmReasoningEffort | null) ?? undefined,
     gitBranch: row.gitBranch ?? undefined,
     gitRemote: row.gitRemote ?? undefined,
+    boundWorkflowTemplateId: row.boundWorkflowTemplateId ?? undefined,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }
@@ -129,9 +131,7 @@ export class PrismaSessionStore implements SessionStore {
   async updateSessionMeta(
     userId: string,
     sessionId: string,
-    patch: Partial<
-      Pick<SessionRecord, 'activeModelId' | 'reasoningEffort' | 'gitBranch' | 'gitRemote'>
-    >,
+    patch: SessionMetaPatch,
   ): Promise<SessionRecord | undefined> {
     const row = await this.prisma.wawSession.updateMany({
       where: { id: sessionId, userId },
@@ -140,6 +140,9 @@ export class PrismaSessionStore implements SessionStore {
         ...(patch.reasoningEffort !== undefined ? { reasoningEffort: patch.reasoningEffort } : {}),
         ...(patch.gitBranch !== undefined ? { gitBranch: patch.gitBranch } : {}),
         ...(patch.gitRemote !== undefined ? { gitRemote: patch.gitRemote } : {}),
+        ...(patch.boundWorkflowTemplateId !== undefined
+          ? { boundWorkflowTemplateId: patch.boundWorkflowTemplateId || null }
+          : {}),
         updatedAt: new Date(),
       },
     })

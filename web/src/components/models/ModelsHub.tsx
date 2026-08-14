@@ -11,6 +11,7 @@ import { AddProviderModal } from './AddProviderModal'
 import { EditProviderModal } from './EditProviderModal'
 import { ModelConfigModal } from './ModelConfigModal'
 import { formatModelMeta, presetVisual, WIRE_BADGE } from './modelHubConstants'
+import { AccordionChevron } from '../ui/chrome'
 import { ProviderIcon } from './ProviderIcon'
 
 export function ModelsHub() {
@@ -148,7 +149,7 @@ export function ModelsHub() {
         placeholder="搜索模型或供应商"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        className="mb-4 w-full rounded border px-3 py-2 text-sm"
+        className="ui-field mb-4"
       />
 
       {loading && <p className="text-sm text-gray-500">加载中…</p>}
@@ -164,7 +165,7 @@ export function ModelsHub() {
           const collapsedNow = isCollapsed(provider.id)
           const visual = presetVisual(presets, provider.presetId, provider.name)
           return (
-            <section key={provider.id} className="rounded-lg border border-gray-200">
+            <section key={provider.id} className="ui-card overflow-hidden">
               <header className="flex items-start gap-3 px-4 py-3">
                 <ProviderIcon
                   name={provider.name}
@@ -175,29 +176,30 @@ export function ModelsHub() {
                 />
                 <button
                   type="button"
+                  className="ui-accordion-trigger min-w-0 flex-1 !items-start gap-2 py-0.5"
+                  aria-expanded={!collapsedNow}
                   aria-label={collapsedNow ? '展开' : '收起'}
-                  className="mt-2 text-gray-400 hover:text-gray-700"
                   onClick={() => setCollapsed((c) => ({ ...c, [provider.id]: !collapsedNow }))}
                 >
-                  {collapsedNow ? '▸' : '▾'}
-                </button>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium">{provider.name}</span>
-                    <span className="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600">
-                      {WIRE_BADGE[provider.wireFormat] ?? provider.wireFormat}
-                    </span>
-                    {!provider.hasApiKey && (
-                      <span className="text-xs text-amber-600">未配置 Key</span>
-                    )}
+                  <div className="min-w-0 flex-1 text-left">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">{provider.name}</span>
+                      <span className="rounded-md bg-[var(--color-panel-deep)] px-1.5 py-0.5 text-xs text-gray-600">
+                        {WIRE_BADGE[provider.wireFormat] ?? provider.wireFormat}
+                      </span>
+                      {!provider.hasApiKey && (
+                        <span className="text-xs text-amber-600">未配置 Key</span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 truncate text-xs text-gray-400">{provider.baseUrl}</div>
                   </div>
-                  <div className="mt-0.5 truncate text-xs text-gray-400">{provider.baseUrl}</div>
-                </div>
+                  <AccordionChevron expanded={!collapsedNow} className="mt-1 text-gray-400" />
+                </button>
                 <div className="flex shrink-0 gap-1">
                   <button
                     type="button"
                     disabled={busy}
-                    className="rounded px-2 py-1 text-xs text-gray-600 hover:bg-gray-100"
+                    className="ui-btn-ghost !px-2 !py-1 text-xs"
                     onClick={() => setEditProvider(provider)}
                   >
                     编辑
@@ -205,7 +207,7 @@ export function ModelsHub() {
                   <button
                     type="button"
                     disabled={busy}
-                    className="rounded px-2 py-1 text-xs text-red-600 hover:bg-red-50"
+                    className="ui-btn-danger !px-2 !py-1 text-xs"
                     onClick={() => {
                       if (!confirm(`删除供应商「${provider.name}」及其全部模型？`)) return
                       void run(async () => {
@@ -220,11 +222,11 @@ export function ModelsHub() {
               </header>
 
               {!collapsedNow && (
-                <div className="border-t px-4 py-2">
+                <div className="ui-accordion-panel px-4 py-2">
                   {models.length === 0 ? (
                     <p className="py-2 text-xs text-gray-400">暂无模型</p>
                   ) : (
-                    <ul className="divide-y">
+                    <ul className="divide-y divide-[var(--color-line)]">
                       {models.map((model) => (
                         <li key={model.id} className="flex items-center gap-3 py-2">
                           <input
@@ -263,7 +265,7 @@ export function ModelsHub() {
                           <button
                             type="button"
                             disabled={busy}
-                            className="shrink-0 text-xs text-sky-700 hover:underline"
+                            className="shrink-0 text-xs text-orange-700 hover:underline"
                             onClick={() => setEditModel(model)}
                           >
                             配置
@@ -303,7 +305,7 @@ export function ModelsHub() {
                     <button
                       type="button"
                       disabled={busy}
-                      className="mt-2 text-xs text-sky-700 hover:underline"
+                      className="mt-2 text-xs text-orange-700 hover:underline"
                       onClick={() => setAddingModelFor(provider.id)}
                     >
                       + 添加模型

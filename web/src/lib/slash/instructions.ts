@@ -68,24 +68,55 @@ export function btwExpanded(question: string): string {
   ].join('\n')
 }
 
-export function workflowStubMessage(): string {
+export function workflowUsageMessage(): string {
   return [
-    '/workflow — 工作流（预装接口）',
+    '用法: /workflow [子命令]',
+    '  /workflow                 打开工作流页',
+    '  /workflow list            列出已保存模板',
+    '  /workflow status [runId]  查看 Run（默认当前会话活跃 Run）',
+    '  /workflow run <模板名|id|{promptJSON}>',
+    '                            提交 Run，默认绑定当前对话 session',
+    '  /workflow stop [runId]    取消 Run（默认当前会话活跃 Run）',
+    '  /workflow save <名称> [{promptJSON}]',
+    '                            保存模板；无 JSON 时打开工作流页',
     '',
-    '子命令预留：run / pause / resume / stop / save',
-    '当前版本尚未实现执行逻辑，请使用 Workflows 页面查看占位。',
+    '说明：工作流 Run 不支持 pause/resume，取消用 stop。',
   ].join('\n')
 }
 
 export function skillInvokeInstruction(name: string, path?: string): string {
   return [
-    `# $skill — 调用 Skill: ${name}`,
+    `# $ — 调用 Skill: ${name}`,
     '',
     path ? `Skill 路径：${path}` : '',
     '读取并遵循该 Skill 的流程与约束，然后执行用户后续意图。',
+    '',
+    '约束：不要调用 search_plugins 的 loadId/loadRef 仅为响应该 slash。',
+    '若相关扩展工具不可见：先 search_tools，再 load_tools 加载详情后调用；内置工具可直接使用。',
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+export function mcpInvokeInstruction(name: string, loaded?: boolean): string {
+  return [
+    `# $ — 使用 MCP: ${name}`,
+    '',
+    loaded ? '该 MCP 进程已激活；其工具开场可能仅在名称目录中。' : '该 MCP 当前可能尚未激活。',
+    '不要调用 search_plugins 的 loadId/loadRef 仅为响应该 slash。',
+    '若工具不在当前 tools 列表：用 search_tools 查找，再 load_tools 加载详细用法后调用。',
+    '用户意图见后续消息；若本条即为全部输入，询问用户具体要做什么。',
+  ].join('\n')
+}
+
+export function pluginInvokeInstruction(name: string, loaded?: boolean): string {
+  return [
+    `# $ — 使用插件: ${name}`,
+    '',
+    loaded ? '插件进程若已激活，工具可能仅在名称目录中。' : '插件可能尚未激活。',
+    '不要调用 search_plugins 的 loadId/loadRef 仅为响应该 slash。',
+    '若工具不可见：search_tools → load_tools 后再调用。',
+  ].join('\n')
 }
 
 export function atRefInline(path: string, isDir: boolean): string {

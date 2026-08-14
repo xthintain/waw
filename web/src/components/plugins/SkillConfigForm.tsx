@@ -11,7 +11,7 @@ export function SkillConfigForm({ value, onChange }: SkillConfigFormProps) {
       <label className="block">
         path
         <input
-          className="mt-1 w-full rounded border px-2 py-1 font-mono text-xs"
+          className="ui-field mt-1 font-mono text-xs"
           placeholder=".cursor/skills/my-skill/SKILL.md"
           value={value.path}
           onChange={(event) => onChange({ ...value, path: event.target.value })}
@@ -20,7 +20,7 @@ export function SkillConfigForm({ value, onChange }: SkillConfigFormProps) {
       <label className="block">
         host
         <select
-          className="mt-1 w-full rounded border px-2 py-1"
+          className="ui-select mt-1"
           value={value.host ?? 'cursor'}
           onChange={(event) => onChange({ ...value, host: event.target.value })}
         >

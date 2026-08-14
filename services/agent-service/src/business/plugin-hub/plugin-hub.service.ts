@@ -1,4 +1,5 @@
-// PluginHubService：MCP / Skill / Plugin 聚合 Hub —— 安装 + 40 槽位发现加载。
+// PluginHubService：MCP / Skill / Plugin 聚合 Hub —— 安装 + 进程激活（全连已安装）。
+// 对模型广告面由 RunToolSurface + search_tools / load_tools 负责，与「是否已激活」解耦。
 import { randomUUID } from 'node:crypto'
 import { Injectable } from '@nestjs/common'
 import type {
@@ -31,8 +32,6 @@ import {
 import { searchNpmPackages } from './npm-search'
 import {
   bumpUsage,
-  getMaxLoadedPlugins,
-  pickEvictionId,
   PluginSlotStore,
   selectDefaultLoadedIds,
   type PluginSlotState,
@@ -109,24 +108,23 @@ export class PluginHubService {
   }
 
   /**
-   * 按使用频率重算默认加载集（最多 40）。
-   * 触发时机：服务 bootstrap、WebUI 打开、定时 30 分钟——运行中不会因其它事件自动刷。
-   * 已在槽位但运行时未连接的 MCP（进程重启幽灵态）会在此补连。
+   * 激活全部已安装插件（无数量上限）；补连幽灵态 MCP。
+   * 触发时机：服务 bootstrap、WebUI 打开、定时刷新。
+   * 对模型可见性不在此决定——见 search_tools / load_tools。
    */
   async refreshSlotsByUsage(
     reason: 'bootstrap' | 'webui' | 'interval' | string,
   ): Promise<PluginHubEntry[]> {
     return this.withLifecycleLock(async () => {
       const installed = this.store.load()
-      const max = getMaxLoadedPlugins()
       const desired = selectDefaultLoadedIds(
         installed.map((e) => e.id),
         this.slots.usage,
         this.slots.queue,
-        max,
       )
       const desiredSet = new Set(desired)
 
+      // 已卸载但还在 queue 的清理
       for (const id of [...this.slots.queue]) {
         if (!desiredSet.has(id)) {
           await this.deactivatePlugin(id)
@@ -142,8 +140,8 @@ export class PluginHubService {
       this.slots.queue = desired.filter((id) => this.slots.queue.includes(id))
       this.persistSlots()
       log.info(
-        { reason, loaded: this.slots.queue.length, max, installed: installed.length },
-        'plugin slots refreshed by usage',
+        { reason, loaded: this.slots.queue.length, installed: installed.length },
+        'plugin activations refreshed',
       )
       return this.list()
     })
@@ -285,8 +283,8 @@ export class PluginHubService {
   }
 
   /**
-   * 将已安装插件载入模型发现槽位；满 40 时挤出使用频率最低者，
-   * 同频按队列顺序挤出最后一个。
+   * 激活已安装插件（连接 MCP / 登记 skill）；无数量上限、不挤出。
+   * 注意：激活不等于对模型广告完整 schema——需 load_tools。
    */
   async loadPlugin(id: string): Promise<{ entry: PluginHubEntry; evicted?: string }> {
     if (id === BUILTIN_PLUGIN_ID) {
@@ -305,19 +303,9 @@ export class PluginHubService {
       return { entry: this.toHubEntry(this.store.findById(id) ?? stored) }
     }
 
-    let evicted: string | undefined
-    const max = getMaxLoadedPlugins()
-    while (this.slots.queue.length >= max) {
-      const victim = pickEvictionId(this.slots.queue, this.slots.usage)
-      if (!victim || victim === id) break
-      await this.deactivatePlugin(victim)
-      evicted = victim
-      log.info({ evicted: victim, load: id }, 'plugin slot evicted')
-    }
-
     await this.activatePlugin(id)
     this.persistSlots()
-    return { entry: this.toHubEntry(this.store.findById(id) ?? stored), evicted }
+    return { entry: this.toHubEntry(this.store.findById(id) ?? stored) }
   }
 
   async unloadPlugin(id: string): Promise<void> {
@@ -696,7 +684,7 @@ export class PluginHubService {
       kind: 'plugin',
       name: '内置工具',
       description:
-        '系统预置（含 search_plugins / install/list/configure/reload/uninstall）；不占 40 发现槽位',
+        '系统预置（含 search_tools / load_tools / search_plugins / install/list/configure/reload/uninstall）；始终完整可用',
       config: { packageRef: '@waw/builtin-tools' },
       status: 'connected',
       toolCount: tools.length,
@@ -728,8 +716,8 @@ export class PluginHubService {
       status,
       statusMessage: loaded
         ? (rt?.statusMessage ??
-          (stored.kind === 'mcp' && !rt ? '槽位已登记但进程未连接（将自动重连）' : undefined))
-        : '未加载到模型发现槽位（最多 40）',
+          (stored.kind === 'mcp' && !rt ? '已登记但进程未连接（将自动重连）' : undefined))
+        : '未激活（进程未连接）；扩展工具需先激活后经 load_tools 进入本轮 tools',
       toolCount: tools.length,
       tools,
       readonly: false,
@@ -746,7 +734,7 @@ export class PluginHubService {
       id,
       kind: 'mcp',
       name,
-      description: '来自 MCP_SERVERS 环境变量（只读，常驻加载，不占 40 槽）',
+      description: '来自 MCP_SERVERS 环境变量（只读，常驻连接）',
       config: { command: '(env)', args: [] },
       status: rt.status,
       statusMessage: rt.statusMessage,

@@ -1,0 +1,19 @@
+[Unit]
+Description=WAW auth-service (port 3002)
+After=network.target
+PartOf=waw.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/xthintain/projects/webui-agent-workspace/services/auth-service
+EnvironmentFile=-/home/xthintain/projects/webui-agent-workspace/.env
+EnvironmentFile=-/home/xthintain/projects/webui-agent-workspace/services/auth-service/.env
+Environment=PATH=/home/xthintain/.nvm/versions/node/v26.3.1/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/xthintain
+Environment=PORT=3002
+ExecStart=/home/xthintain/.nvm/versions/node/v26.3.1/bin/node --enable-source-maps /home/xthintain/projects/webui-agent-workspace/services/auth-service/dist/main.js
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target waw.target

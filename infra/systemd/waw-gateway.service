@@ -1,0 +1,21 @@
+[Unit]
+Description=WAW gateway (port 3000)
+After=network.target
+PartOf=waw.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/xthintain/projects/webui-agent-workspace/services/gateway
+EnvironmentFile=-/home/xthintain/projects/webui-agent-workspace/.env
+EnvironmentFile=-/home/xthintain/projects/webui-agent-workspace/services/gateway/.env
+Environment=PATH=/home/xthintain/.nvm/versions/node/v26.3.1/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/xthintain
+Environment=PORT=3000
+Environment=AGENT_SERVICE_URL=http://127.0.0.1:3001
+Environment=AUTH_SERVICE_URL=http://127.0.0.1:3002
+ExecStart=/home/xthintain/.nvm/versions/node/v26.3.1/bin/node --enable-source-maps /home/xthintain/projects/webui-agent-workspace/services/gateway/dist/main.js
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target waw.target

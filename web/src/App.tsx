@@ -1,5 +1,6 @@
 // 应用根：未鉴权 → 登录页（或 VITE_SKIP_LOGIN 自动登录）；已鉴权 → 布局。
 import { useEffect, useRef, useState } from 'react'
+import { ViewHost, ViewPane } from './components/ui/ViewPane'
 import { AppLayout } from './layouts/AppLayout'
 import { autoLoginCredentials, isSkipLoginEnabled, performAutoLogin } from './lib/auto-login'
 import { ChatPage } from './pages/ChatPage'
@@ -10,7 +11,7 @@ import { SettingsPage } from './pages/SettingsPage'
 import { WorkflowsPage } from './pages/WorkflowsPage'
 import { formatApiError, pluginHubApi } from './services/api'
 import { isAccessExpiringSoon, useAuthStore } from './stores/auth.store'
-import { useUiStore } from './stores/ui.store'
+import { type AppView, useUiStore } from './stores/ui.store'
 import { createLogger } from './shared/logger'
 
 const log = createLogger('App')
@@ -73,13 +74,26 @@ export function App() {
     }
   }, [skipLogin, autoLoginRetry])
 
-  // 打开 WebUI（鉴权就绪）时刷新插件发现槽位一次；token 续期不再重复触发
+  // 已登录：进入页面先确保 access 新鲜（后台 keepalive 由 auth.store 维护）
+  useEffect(() => {
+    if (!token) return
+    void useAuthStore
+      .getState()
+      .ensureFreshAccessToken()
+      .catch((err) => {
+        log.warn('boot ensureFresh failed', {
+          err: err instanceof Error ? err.message : String(err),
+        })
+      })
+  }, [token])
+
+  // 打开 WebUI（鉴权就绪）时刷新插件激活集一次；token 续期不再重复触发
   const slotsRefreshedRef = useRef(false)
   useEffect(() => {
     if (!token || slotsRefreshedRef.current) return
     slotsRefreshedRef.current = true
     void pluginHubApi.refreshSlots().catch((err) => {
-      log.warn('plugin slots refresh failed', {
+      log.warn('plugin activations refresh failed', {
         err: err instanceof Error ? err.message : String(err),
       })
     })
@@ -88,21 +102,21 @@ export function App() {
   if (!token) {
     if (autoLoginPending) {
       return (
-        <div className="flex h-screen items-center justify-center bg-gray-50 text-sm text-gray-600">
+        <div className="flex h-screen items-center justify-center bg-[var(--color-surface)] text-sm text-[var(--color-ink-muted)]">
           正在自动登录…
         </div>
       )
     }
     if (skipLogin && autoLoginError) {
       return (
-        <div className="flex h-screen flex-col items-center justify-center gap-3 bg-gray-50 px-6 text-center text-sm text-gray-700">
+        <div className="flex h-screen flex-col items-center justify-center gap-3 bg-[var(--color-surface)] px-6 text-center text-sm text-[var(--color-ink)]">
           <p className="text-red-600">自动登录失败：{autoLoginError}</p>
-          <p className="text-gray-500">
+          <p className="text-[var(--color-ink-muted)]">
             请确认 auth-service 已启动，且账号 {autoLoginCredentials().email} 已注册。
           </p>
           <button
             type="button"
-            className="rounded bg-gray-900 px-4 py-2 text-white"
+            className="ui-btn-primary"
             onClick={() => {
               useAuthStore.getState().logout()
               setAutoLoginRetry((n) => n + 1)
@@ -117,13 +131,51 @@ export function App() {
   }
   return (
     <AppLayout>
-      {view === 'settings' && <SettingsPage />}
-      {view === 'plugins' && <PluginsPage />}
-      {view === 'workflows' && <WorkflowsPage />}
-      {view === 'sessions' && <SessionsPage />}
-      <div className={view === 'chat' ? 'h-full' : 'hidden'}>
-        <ChatPage />
-      </div>
+      <AppViews view={view} />
     </AppLayout>
+  )
+}
+
+/** 侧栏切页：首次访问再挂载，之后保活 + 淡入淡出，避免整页重载的先后感 */
+function AppViews({ view }: { view: AppView }) {
+  const [seen, setSeen] = useState<ReadonlySet<AppView>>(() => new Set<AppView>(['chat', view]))
+
+  useEffect(() => {
+    setSeen((prev) => {
+      if (prev.has(view)) return prev
+      const next = new Set(prev)
+      next.add(view)
+      return next
+    })
+  }, [view])
+
+  return (
+    <ViewHost>
+      {seen.has('settings') ? (
+        <ViewPane active={view === 'settings'}>
+          <SettingsPage />
+        </ViewPane>
+      ) : null}
+      {seen.has('plugins') ? (
+        <ViewPane active={view === 'plugins'}>
+          <PluginsPage />
+        </ViewPane>
+      ) : null}
+      {seen.has('workflows') ? (
+        <ViewPane active={view === 'workflows'}>
+          <WorkflowsPage />
+        </ViewPane>
+      ) : null}
+      {seen.has('sessions') ? (
+        <ViewPane active={view === 'sessions'}>
+          <SessionsPage />
+        </ViewPane>
+      ) : null}
+      <ViewPane active={view === 'chat'}>
+        <div className="h-full min-h-0">
+          <ChatPage />
+        </div>
+      </ViewPane>
+    </ViewHost>
   )
 }
