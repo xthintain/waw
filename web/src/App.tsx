@@ -10,6 +10,8 @@ import { SessionsPage } from './pages/SessionsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { WorkflowsPage } from './pages/WorkflowsPage'
 import { formatApiError, pluginHubApi } from './services/api'
+import { getAgentWs } from './services/agent-ws'
+import { GlobalHitlModal } from './components/GlobalHitlModal'
 import { isAccessExpiringSoon, useAuthStore } from './stores/auth.store'
 import { type AppView, useUiStore } from './stores/ui.store'
 import { createLogger } from './shared/logger'
@@ -99,6 +101,34 @@ export function App() {
     })
   }, [token])
 
+  // 全局 WS 订阅：确保连接存在，并把 HITL 事件写入全局 store（任意页弹窗）。
+  // 注意：不接管 run 流式事件（仍由 ChatPage 处理），此处只兜底 HITL + 保持连接。
+  useEffect(() => {
+    if (!token) return
+    const ws = getAgentWs()
+    void useAuthStore
+      .getState()
+      .ensureFreshAccessToken()
+      .then((access) => {
+        if (access) ws.connect(access)
+      })
+      .catch(() => undefined)
+    const unsub = ws.subscribe({
+      onEvent: (e) => {
+        if (e.type === 'human_in_the_loop') {
+          useUiStore.getState().setGlobalHitl({
+            callId: e.callId,
+            prompt: e.prompt,
+            kind: e.kind,
+            shell: e.shell,
+            workspace: e.workspace,
+          })
+        }
+      },
+    })
+    return unsub
+  }, [token])
+
   if (!token) {
     if (autoLoginPending) {
       return (
@@ -132,6 +162,7 @@ export function App() {
   return (
     <AppLayout>
       <AppViews view={view} />
+      <GlobalHitlModal />
     </AppLayout>
   )
 }

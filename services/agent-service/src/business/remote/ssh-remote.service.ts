@@ -1,0 +1,418 @@
+// SSH / 本机管道：安装并拉起 Go remote agent，连接池 + RPC。
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { Injectable, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common'
+import type {
+  CreateRemoteTargetRequest,
+  RemoteConnectionStatus,
+  RemoteTarget,
+  RemoteTargetTestResult,
+  UpdateRemoteTargetRequest,
+} from '@waw/shared-types'
+import { PrismaService } from '../../db/prisma.service'
+import { rootLogger } from '../../shared/logger'
+import { RemoteRpcClient } from './remote-rpc.client'
+import { RemoteTargetsStore } from './remote-targets.store'
+import { RemoteAgentHub } from './remote-agent-hub'
+
+const log = rootLogger.child({ module: 'ssh-remote' })
+
+type LiveConn = {
+  targetId: string
+  child: ChildProcessWithoutNullStreams
+  rpc: RemoteRpcClient
+  token: string
+  status: RemoteConnectionStatus
+  lastError?: string
+  hostname?: string
+}
+
+function defaultBinaryPath(): string {
+  const env = process.env.WAW_REMOTE_AGENT_BIN?.trim()
+  if (env) return resolve(env)
+  const candidates = [
+    resolve(process.cwd(), 'native/waw-remote-agent/dist/waw-remote-agent'),
+    resolve(process.cwd(), '../native/waw-remote-agent/dist/waw-remote-agent'),
+    resolve(__dirname, '../../../../native/waw-remote-agent/dist/waw-remote-agent'),
+  ]
+  for (const c of candidates) {
+    if (existsSync(c)) return c
+  }
+  return candidates[0]!
+}
+
+function remoteInstallPath(): string {
+  return process.env.WAW_REMOTE_AGENT_REMOTE_PATH?.trim() || '~/.waw/bin/waw-remote-agent'
+}
+
+@Injectable()
+export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
+  private readonly store: RemoteTargetsStore
+  private readonly pool = new Map<string, LiveConn>()
+
+  constructor(
+    private readonly hub: RemoteAgentHub,
+    @Optional() prisma?: PrismaService,
+  ) {
+    this.store = new RemoteTargetsStore(prisma)
+  }
+
+  async onModuleInit(): Promise<void> {
+    await this.store.ready()
+  }
+
+  listTargets(): RemoteTarget[] {
+    return this.store.list()
+  }
+
+  getTarget(id: string): RemoteTarget | undefined {
+    return this.store.get(id)
+  }
+
+  createTarget(body: CreateRemoteTargetRequest): RemoteTarget {
+    return this.store.create(body)
+  }
+
+  updateTarget(id: string, body: UpdateRemoteTargetRequest): RemoteTarget | undefined {
+    const next = this.store.update(id, body)
+    if (next) void this.disconnect(id)
+    return next
+  }
+
+  removeTarget(id: string): boolean {
+    void this.disconnect(id)
+    return this.store.remove(id)
+  }
+
+  connectionStatus(targetId: string): {
+    status: RemoteConnectionStatus
+    hostname?: string
+    lastError?: string
+  } {
+    const target = this.store.get(targetId)
+    if (target?.auth.kind === 'agentWs') {
+      const s = this.hub.get(target.auth.agentId)
+      return s
+        ? { status: 'online', hostname: s.hostname }
+        : { status: 'disconnected', lastError: 'agent offline' }
+    }
+    const c = this.pool.get(targetId)
+    if (!c) return { status: 'disconnected' }
+    return { status: c.status, hostname: c.hostname, lastError: c.lastError }
+  }
+
+  async testTarget(id: string): Promise<RemoteTargetTestResult> {
+    const t0 = Date.now()
+    const target = this.store.get(id)
+    if (!target) {
+      return { ok: false, latencyMs: 0, message: 'not found' }
+    }
+    try {
+      if (target.auth.kind === 'agentWs') {
+        const resp = await this.hub.call(target.auth.agentId, 'ping', {}, { timeoutMs: 15_000 })
+        if (!resp.ok) {
+          return { ok: false, latencyMs: Date.now() - t0, message: resp.error ?? 'ping failed' }
+        }
+        const result = resp.result as { hostname?: string }
+        return {
+          ok: true,
+          latencyMs: Date.now() - t0,
+          message: 'ok',
+          remoteHostname: result.hostname,
+        }
+      }
+      const conn = await this.ensureConnected(id)
+      const resp = await conn.rpc.call('ping', {}, { timeoutMs: 15_000 })
+      if (!resp.ok) {
+        return { ok: false, latencyMs: Date.now() - t0, message: resp.error ?? 'ping failed' }
+      }
+      const result = resp.result as { hostname?: string }
+      conn.hostname = result.hostname
+      conn.status = 'online'
+      return {
+        ok: true,
+        latencyMs: Date.now() - t0,
+        message: 'ok',
+        remoteHostname: result.hostname,
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      return { ok: false, latencyMs: Date.now() - t0, message }
+    }
+  }
+
+  async ensureConnected(targetId: string): Promise<LiveConn> {
+    const target = this.store.get(targetId)
+    if (!target) throw new Error(`remote target not found: ${targetId}`)
+    if (target.auth.kind === 'agentWs') {
+      throw new Error('agentWs targets use RemoteAgentHub; call exec via hub path')
+    }
+    const existing = this.pool.get(targetId)
+    if (existing && existing.status === 'online' && !existing.child.killed) {
+      return existing
+    }
+    if (existing) {
+      await this.disconnect(targetId)
+    }
+    const bin = defaultBinaryPath()
+    if (!existsSync(bin)) {
+      throw new Error(
+        `waw-remote-agent binary missing: ${bin} (run native/waw-remote-agent/build.sh)`,
+      )
+    }
+    const token = randomBytes(24).toString('hex')
+    const child =
+      target.host === 'local' || target.auth.kind === 'local'
+        ? this.spawnLocal(bin, target.remoteWorkspaceRoot, token)
+        : await this.spawnSsh(target, bin, token)
+
+    const rpc = new RemoteRpcClient(child.stdin, child.stdout, token)
+    const conn: LiveConn = {
+      targetId,
+      child,
+      rpc,
+      token,
+      status: 'connecting',
+    }
+    this.pool.set(targetId, conn)
+    child.on('exit', (code, signal) => {
+      log.warn({ targetId, code, signal }, 'remote agent exited')
+      conn.status = 'error'
+      conn.lastError = `exited code=${code} signal=${signal}`
+      rpc.close()
+      this.pool.delete(targetId)
+    })
+    child.stderr.on('data', (buf: Buffer) => {
+      const msg = buf.toString('utf8').trim()
+      if (msg) log.warn({ targetId, stderr: msg.slice(0, 500) }, 'remote agent stderr')
+    })
+
+    try {
+      const ping = await rpc.call('ping', {}, { timeoutMs: 20_000 })
+      if (!ping.ok) throw new Error(ping.error ?? 'ping failed')
+      const result = ping.result as { hostname?: string }
+      conn.hostname = result.hostname
+      conn.status = 'online'
+      return conn
+    } catch (err) {
+      conn.status = 'error'
+      conn.lastError = err instanceof Error ? err.message : String(err)
+      await this.disconnect(targetId)
+      throw err
+    }
+  }
+
+  async disconnect(targetId: string): Promise<void> {
+    const conn = this.pool.get(targetId)
+    if (!conn) return
+    this.pool.delete(targetId)
+    try {
+      await conn.rpc.call('shutdown', {}, { timeoutMs: 2_000 })
+    } catch {
+      // ignore
+    }
+    conn.rpc.close()
+    if (!conn.child.killed) {
+      conn.child.kill('SIGTERM')
+    }
+  }
+
+  async exec(
+    targetId: string,
+    command: string,
+    opts?: { cwd?: string; timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+    const target = this.store.get(targetId)
+    if (!target) throw new Error(`remote target not found: ${targetId}`)
+    const timeoutMs = (opts?.timeoutMs ?? 30_000) + 5_000
+    if (target.auth.kind === 'agentWs') {
+      const resp = await this.hub.call(
+        target.auth.agentId,
+        'exec',
+        {
+          command,
+          cwd: opts?.cwd ?? target.remoteWorkspaceRoot,
+          timeoutMs: opts?.timeoutMs ?? 30_000,
+        },
+        { timeoutMs, signal: opts?.signal },
+      )
+      if (!resp.ok) throw new Error(resp.error ?? 'exec failed')
+      return resp.result as { stdout: string; stderr: string; exitCode: number }
+    }
+    const conn = await this.ensureConnected(targetId)
+    const resp = await conn.rpc.call(
+      'exec',
+      {
+        command,
+        cwd: opts?.cwd ?? target.remoteWorkspaceRoot,
+        timeoutMs: opts?.timeoutMs ?? 30_000,
+      },
+      { timeoutMs, signal: opts?.signal },
+    )
+    if (!resp.ok) throw new Error(resp.error ?? 'exec failed')
+    return resp.result as { stdout: string; stderr: string; exitCode: number }
+  }
+
+  async readFile(targetId: string, path: string): Promise<string> {
+    const target = this.store.get(targetId)
+    if (target?.auth.kind === 'agentWs') {
+      const resp = await this.hub.call(
+        target.auth.agentId,
+        'read_file',
+        { path },
+        { timeoutMs: 30_000 },
+      )
+      if (!resp.ok) throw new Error(resp.error ?? 'read_file failed')
+      return (resp.result as { content: string }).content
+    }
+    const conn = await this.ensureConnected(targetId)
+    const resp = await conn.rpc.call('read_file', { path }, { timeoutMs: 30_000 })
+    if (!resp.ok) throw new Error(resp.error ?? 'read_file failed')
+    return (resp.result as { content: string }).content
+  }
+
+  async writeFile(targetId: string, path: string, content: string, mkdir = true): Promise<void> {
+    const target = this.store.get(targetId)
+    if (target?.auth.kind === 'agentWs') {
+      const resp = await this.hub.call(
+        target.auth.agentId,
+        'write_file',
+        { path, content, mkdir },
+        { timeoutMs: 30_000 },
+      )
+      if (!resp.ok) throw new Error(resp.error ?? 'write_file failed')
+      return
+    }
+    const conn = await this.ensureConnected(targetId)
+    const resp = await conn.rpc.call('write_file', { path, content, mkdir }, { timeoutMs: 30_000 })
+    if (!resp.ok) throw new Error(resp.error ?? 'write_file failed')
+  }
+
+  async stat(
+    targetId: string,
+    path: string,
+  ): Promise<{ path: string; size: number; isDir: boolean; mode: string; modTime: string }> {
+    const target = this.store.get(targetId)
+    if (target?.auth.kind === 'agentWs') {
+      const resp = await this.hub.call(target.auth.agentId, 'stat', { path }, { timeoutMs: 30_000 })
+      if (!resp.ok) throw new Error(resp.error ?? 'stat failed')
+      return resp.result as {
+        path: string
+        size: number
+        isDir: boolean
+        mode: string
+        modTime: string
+      }
+    }
+    const conn = await this.ensureConnected(targetId)
+    const resp = await conn.rpc.call('stat', { path }, { timeoutMs: 30_000 })
+    if (!resp.ok) throw new Error(resp.error ?? 'stat failed')
+    return resp.result as {
+      path: string
+      size: number
+      isDir: boolean
+      mode: string
+      modTime: string
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    for (const id of [...this.pool.keys()]) {
+      await this.disconnect(id)
+    }
+  }
+
+  private spawnLocal(
+    bin: string,
+    workspace: string,
+    token: string,
+  ): ChildProcessWithoutNullStreams {
+    return spawn(bin, ['--workspace', workspace, '--token', token], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+  }
+
+  private async spawnSsh(
+    target: RemoteTarget,
+    localBin: string,
+    token: string,
+  ): Promise<ChildProcessWithoutNullStreams> {
+    const remoteBin = remoteInstallPath()
+    await this.scpInstall(target, localBin, remoteBin)
+    const sshArgs = this.sshBaseArgs(target)
+    const remoteCmd = `${remoteBin} --workspace ${shellQuote(target.remoteWorkspaceRoot)} --token ${shellQuote(token)}`
+    sshArgs.push(this.sshDestination(target), remoteCmd)
+    log.info({ targetId: target.id, dest: this.sshDestination(target) }, 'ssh spawn remote agent')
+    return spawn('ssh', sshArgs, { stdio: ['pipe', 'pipe', 'pipe'] })
+  }
+
+  private async scpInstall(
+    target: RemoteTarget,
+    localBin: string,
+    remoteBin: string,
+  ): Promise<void> {
+    const dest = this.sshDestination(target)
+    const remoteDir = remoteBin.includes('/')
+      ? remoteBin.replace(/\/[^/]+$/, '')
+      : join(homedir(), '.waw/bin')
+    await this.runCmd('ssh', [
+      ...this.sshBaseArgs(target),
+      dest,
+      `mkdir -p ${shellQuote(remoteDir)}`,
+    ])
+    const scpArgs = [...this.scpBaseArgs(target), localBin, `${dest}:${remoteBin}`]
+    await this.runCmd('scp', scpArgs)
+    await this.runCmd('ssh', [
+      ...this.sshBaseArgs(target),
+      dest,
+      `chmod +x ${shellQuote(remoteBin)}`,
+    ])
+  }
+
+  private sshDestination(target: RemoteTarget): string {
+    if (target.auth.kind === 'sshConfig') return target.auth.sshConfigHost
+    if (target.auth.kind === 'local') return 'local'
+    const user = target.user ? `${target.user}@` : ''
+    return `${user}${target.host}`
+  }
+
+  private sshBaseArgs(target: RemoteTarget): string[] {
+    const args = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15']
+    if (target.auth.kind === 'privateKey') {
+      args.push('-i', target.auth.privateKeyPath)
+      if (target.port && target.port !== 22) args.push('-p', String(target.port))
+    }
+    return args
+  }
+
+  private scpBaseArgs(target: RemoteTarget): string[] {
+    const args = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15']
+    if (target.auth.kind === 'privateKey') {
+      args.push('-i', target.auth.privateKeyPath)
+      if (target.port && target.port !== 22) args.push('-P', String(target.port))
+    }
+    return args
+  }
+
+  private runCmd(cmd: string, args: string[]): Promise<void> {
+    return new Promise((resolveP, reject) => {
+      const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+      let err = ''
+      child.stderr.on('data', (b: Buffer) => {
+        err += b.toString('utf8')
+      })
+      child.on('error', reject)
+      child.on('close', (code) => {
+        if (code === 0) resolveP()
+        else reject(new Error(`${cmd} failed (${code}): ${err.trim().slice(0, 400)}`))
+      })
+    })
+  }
+}
+
+function shellQuote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`
+}

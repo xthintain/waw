@@ -1,12 +1,57 @@
 import { buildAuthHeaders } from '../auth'
+import {
+  buildDsmlToolsSystemAppendix,
+  DsmlTextExtractor,
+  encodeMessagesForDsmlCompat,
+} from '../dsml'
 import { buildUpstreamUrl } from '../endpoint'
 import { applyReasoningToBody } from '../reasoning'
-import type { LlmOpenAiTool, LlmStreamItem, LlmWireAdapter, LlmWireContext } from '../types'
+import type {
+  LlmOpenAiTool,
+  LlmReasoningEffort,
+  LlmStreamItem,
+  LlmWireAdapter,
+  LlmWireContext,
+} from '../types'
 
 interface ToolCallAcc {
   id: string
   name: string
   args: string
+}
+
+/** 组装 OpenAI Chat Completions 请求体；不下发 sampling（temperature 等），用官方/上游默认 */
+export function buildOpenAiChatRequestBody(opts: {
+  model: string
+  /** 保留入参以兼容调用方；不再写入请求体 */
+  temperature?: number
+  /** OpenAI chat messages（含可选 system 前缀） */
+  messages: unknown[]
+  tools?: LlmOpenAiTool[]
+  presetId?: string
+  baseUrl?: string
+  reasoningEffort?: LlmReasoningEffort
+}): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    model: opts.model,
+    stream: true,
+    messages: opts.messages,
+  }
+  if (opts.tools?.length) {
+    body.tools = opts.tools
+    body.tool_choice = 'auto'
+  }
+  applyReasoningToBody(
+    {
+      wireFormat: 'openai_chat',
+      baseUrl: opts.baseUrl,
+      model: opts.model,
+      presetId: opts.presetId,
+    },
+    body,
+    opts.reasoningEffort,
+  )
+  return body
 }
 
 export class OpenAiChatWire implements LlmWireAdapter {
@@ -15,27 +60,30 @@ export class OpenAiChatWire implements LlmWireAdapter {
   async *stream(ctx: LlmWireContext): AsyncIterable<LlmStreamItem> {
     const { profile, messages, signal, tools } = ctx
     const apiKey = profile.apiKey?.trim() ?? ''
+    const dsmlCompat = Boolean(profile.dsmlCompat)
 
     const url = buildUpstreamUrl(profile.baseUrl, 'openai_chat')
-    const apiMessages = ctx.systemPrompt?.trim()
-      ? [{ role: 'system', content: ctx.systemPrompt.trim() }, ...messages]
-      : messages
-    const body: Record<string, unknown> = {
+    let systemPrompt = ctx.systemPrompt?.trim() ?? ''
+    let apiMessages: unknown[] = messages
+    if (dsmlCompat) {
+      if (tools?.length) {
+        const appendix = buildDsmlToolsSystemAppendix(tools)
+        systemPrompt = systemPrompt ? `${systemPrompt}\n\n${appendix}` : appendix
+      }
+      apiMessages = encodeMessagesForDsmlCompat(messages)
+    }
+    if (systemPrompt) {
+      apiMessages = [{ role: 'system', content: systemPrompt }, ...apiMessages]
+    }
+    const body = buildOpenAiChatRequestBody({
       model: profile.model,
       temperature: profile.temperature,
-      stream: true,
       messages: apiMessages,
-    }
-    if (tools?.length) body.tools = tools
-    applyReasoningToBody(
-      {
-        wireFormat: 'openai_chat',
-        baseUrl: profile.baseUrl,
-        model: profile.model,
-      },
-      body,
-      ctx.reasoningEffort,
-    )
+      tools,
+      presetId: profile.presetId,
+      baseUrl: profile.baseUrl,
+      reasoningEffort: ctx.reasoningEffort,
+    })
 
     const res = await fetch(url, {
       method: 'POST',
@@ -53,7 +101,11 @@ export class OpenAiChatWire implements LlmWireAdapter {
       )
     }
 
-    yield* parseOpenAiSse(res.body, signal)
+    if (dsmlCompat) {
+      yield* parseOpenAiSseWithDsml(res.body, signal)
+    } else {
+      yield* parseOpenAiSse(res.body, signal)
+    }
   }
 }
 
@@ -61,9 +113,26 @@ export async function* parseOpenAiSse(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
 ): AsyncIterable<LlmStreamItem> {
+  yield* parseOpenAiSseInner(body, signal, false)
+}
+
+/** 解析 SSE，并把正文中的 DSML tool_calls 收成结构化 tool_call */
+export async function* parseOpenAiSseWithDsml(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+): AsyncIterable<LlmStreamItem> {
+  yield* parseOpenAiSseInner(body, signal, true)
+}
+
+async function* parseOpenAiSseInner(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  dsmlCompat: boolean,
+): AsyncIterable<LlmStreamItem> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
   const acc = new Map<number, ToolCallAcc>()
+  const dsml = dsmlCompat ? new DsmlTextExtractor() : null
   let buffer = ''
 
   try {
@@ -79,6 +148,9 @@ export async function* parseOpenAiSse(
         if (!trimmed.startsWith('data:')) continue
         const data = trimmed.slice(5).trim()
         if (data === '[DONE]') {
+          if (dsml) {
+            for (const item of dsml.finish()) yield item
+          }
           for (const a of acc.values()) {
             yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
           }
@@ -86,7 +158,13 @@ export async function* parseOpenAiSse(
         }
         const delta = extractOpenAiDelta(data)
         if (delta?.reasoning) yield { type: 'thinking', text: delta.reasoning }
-        if (delta?.content) yield { type: 'text', text: delta.content }
+        if (delta?.content) {
+          if (dsml) {
+            for (const item of dsml.push(delta.content)) yield item
+          } else {
+            yield { type: 'text', text: delta.content }
+          }
+        }
         if (delta?.toolCalls) {
           for (const tc of delta.toolCalls) {
             const idx = tc.index ?? 0
@@ -98,6 +176,9 @@ export async function* parseOpenAiSse(
           }
         }
       }
+    }
+    if (dsml) {
+      for (const item of dsml.finish()) yield item
     }
     for (const a of acc.values()) {
       if (a.id && a.name) {
@@ -124,7 +205,17 @@ function extractOpenAiDelta(data: string):
     const json = JSON.parse(data) as {
       choices?: Array<{
         delta?: {
-          content?: string
+          content?: string | null
+          reasoning_content?: string
+          reasoning?: string
+          tool_calls?: Array<{
+            index?: number
+            id?: string
+            function?: { name?: string; arguments?: string }
+          }>
+        }
+        message?: {
+          content?: string | null
           reasoning_content?: string
           reasoning?: string
           tool_calls?: Array<{
@@ -135,15 +226,23 @@ function extractOpenAiDelta(data: string):
         }
       }>
     }
-    const d = json.choices?.[0]?.delta
+    const choice = json.choices?.[0]
+    const d = choice?.delta
+    const m = choice?.message
     const reasoning =
       (typeof d?.reasoning_content === 'string' && d.reasoning_content) ||
       (typeof d?.reasoning === 'string' && d.reasoning) ||
+      (typeof m?.reasoning_content === 'string' && m.reasoning_content) ||
+      (typeof m?.reasoning === 'string' && m.reasoning) ||
+      undefined
+    const content =
+      (typeof d?.content === 'string' && d.content) ||
+      (typeof m?.content === 'string' && m.content) ||
       undefined
     return {
-      content: d?.content,
+      content: content || undefined,
       reasoning: reasoning || undefined,
-      toolCalls: d?.tool_calls,
+      toolCalls: d?.tool_calls ?? m?.tool_calls,
     }
   } catch {
     return undefined

@@ -3,10 +3,10 @@ import { SidebarHeader, SidebarHistory } from '../components/SidebarSessionChrom
 import { type AppView, useUiStore } from '../stores/ui.store'
 
 const NAV: { view: AppView; label: string }[] = [
-  { view: 'settings', label: '设置' },
-  { view: 'plugins', label: '工具' },
-  { view: 'workflows', label: '工作流' },
   { view: 'chat', label: '聊天' },
+  { view: 'workflows', label: '工作流' },
+  { view: 'plugins', label: '工具' },
+  { view: 'settings', label: '设置' },
 ]
 
 export function AppLayout({ children }: { children: ReactNode }) {
@@ -14,10 +14,12 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const setView = useUiStore((s) => s.setView)
 
   return (
-    <div className="flex h-screen bg-[var(--color-surface)] text-[var(--color-ink)]">
-      <aside className="flex w-60 flex-col border-r border-[var(--color-line)] bg-[var(--color-panel)] p-3">
-        <SidebarHeader />
-        <nav className="mb-2 min-h-0 flex-1 space-y-1 overflow-y-auto">
+    <div className="shell-root">
+      <aside className="shell-sidebar">
+        <div className="shell-sidebar-pad">
+          <SidebarHeader />
+        </div>
+        <nav className="shell-nav" aria-label="主导航">
           {NAV.map((item) => (
             <button
               key={item.view}
@@ -30,11 +32,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </button>
           ))}
         </nav>
-        <SidebarHistory />
+        <div className="min-h-0 flex-1 overflow-hidden px-1.5 pb-2">
+          <SidebarHistory />
+        </div>
       </aside>
-      <main className="relative min-h-0 flex-1 overflow-hidden bg-[linear-gradient(180deg,#f7efe6_0%,#fffaf5_32%)]">
-        {children}
-      </main>
+      <main className="shell-main">{children}</main>
     </div>
   )
 }

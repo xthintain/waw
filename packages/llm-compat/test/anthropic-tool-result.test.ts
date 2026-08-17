@@ -27,6 +27,7 @@ describe('buildAnthropicBody tool_result', () => {
     ]
 
     const body = buildAnthropicBody('deepseek-v4-flash', 0.2, messages)
+    expect(body).not.toHaveProperty('temperature')
     const out = body.messages as Array<{ role: string; content: unknown }>
 
     expect(out.map((m) => m.role)).toEqual(['user', 'assistant', 'user'])

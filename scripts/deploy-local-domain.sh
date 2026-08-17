@@ -31,6 +31,12 @@ sleep 1
 echo "[deploy] build backend + packages..."
 pnpm --filter @waw/shared-types build
 pnpm --filter @waw/llm-compat build
+if command -v go >/dev/null 2>&1 || [[ -x /usr/local/go/bin/go ]]; then
+  echo "[deploy] build waw-remote-agent (Go)..."
+  PATH="/usr/local/go/bin:$PATH" bash "$ROOT/native/waw-remote-agent/build.sh"
+else
+  echo "[deploy] skip Go remote agent (go not found)"
+fi
 pnpm --filter @waw/auth-service prisma:generate
 pnpm --filter @waw/agent-service prisma:generate
 pnpm --filter @waw/auth-service build
@@ -56,16 +62,56 @@ trap - EXIT
 LOCAL_BAK=""
 
 echo "[deploy] install user systemd units..."
+cp -f "$ROOT/infra/systemd/waw-postgres.service" "$UNIT_DIR/"
 cp -f "$ROOT/infra/systemd/waw-gateway.service" "$UNIT_DIR/"
 cp -f "$ROOT/infra/systemd/waw-auth-service.service" "$UNIT_DIR/"
 cp -f "$ROOT/infra/systemd/waw-agent-service.service" "$UNIT_DIR/"
 cp -f "$ROOT/infra/systemd/waw.target" "$UNIT_DIR/"
-# 校正 ExecStart 中的 node 路径（若本机 nvm 版本不同）
-for u in waw-gateway.service waw-auth-service.service waw-agent-service.service; do
+# 校正 ExecStart 中的 node / tsx 路径（若本机 nvm 版本不同）
+NODE_DIR="$(dirname "$NODE_BIN")"
+TSX_CLI="$ROOT/node_modules/tsx/dist/cli.mjs"
+if [[ ! -f "$TSX_CLI" ]]; then
+  TSX_CLI="$ROOT/packages/dev-runtime/node_modules/tsx/dist/cli.mjs"
+fi
+if [[ ! -f "$TSX_CLI" ]]; then
+  echo "[deploy] tsx not found (need pnpm install); cannot start waw-postgres" >&2
+  exit 1
+fi
+for u in waw-postgres.service waw-gateway.service waw-auth-service.service waw-agent-service.service; do
   sed -i "s|/home/xthintain/.nvm/versions/node/[^/]*/bin/node|${NODE_BIN}|g" "$UNIT_DIR/$u"
 done
+# waw-postgres: 固定用本仓库 tsx cli
+sed -i "s|ExecStart=.*db-serve|ExecStart=${NODE_BIN} ${TSX_CLI} ${ROOT}/packages/dev-runtime/src/cli.ts db-serve|" "$UNIT_DIR/waw-postgres.service"
 systemctl --user daemon-reload
-systemctl --user enable waw-gateway.service waw-auth-service.service waw-agent-service.service waw.target
+systemctl --user enable waw-postgres.service waw-gateway.service waw-auth-service.service waw-agent-service.service waw.target
+
+echo "[deploy] ensure database (waw-postgres)..."
+rm -f "$ROOT/.waw/postgres-runtime.json"
+systemctl --user restart waw-postgres.service
+pg_ok=0
+for i in $(seq 1 90); do
+  # 本次启动写出就绪文件后再认成功（避免沿用旧状态）
+  if [[ -f "$ROOT/.waw/postgres-runtime.json" ]] \
+    && systemctl --user is-active --quiet waw-postgres.service; then
+    pg_ok=1
+    break
+  fi
+  if ! systemctl --user is-active --quiet waw-postgres.service \
+    && ! systemctl --user is-activating --quiet waw-postgres.service \
+    && [[ "$i" -gt 5 ]]; then
+    # 已退出且非 activating：提前失败
+    break
+  fi
+  sleep 1
+done
+if [[ "$pg_ok" != 1 ]]; then
+  echo "[deploy] waw-postgres failed" >&2
+  systemctl --user status waw-postgres.service --no-pager || true
+  journalctl --user -u waw-postgres.service -n 40 --no-pager || true
+  exit 1
+fi
+echo "[deploy] postgres OK"
+
 systemctl --user restart waw-auth-service.service
 systemctl --user restart waw-agent-service.service
 systemctl --user restart waw-gateway.service
@@ -93,11 +139,29 @@ sudo mkdir -p "/var/www/${DOMAIN}"
 sudo rsync -a --delete "$ROOT/web/dist/" "/var/www/${DOMAIN}/"
 sudo chown -R www-data:www-data "/var/www/${DOMAIN}"
 
-echo "[deploy] nginx + hosts for ${DOMAIN}..."
+echo "[deploy] nginx + hosts + TLS for ${DOMAIN}..."
 if ! command -v nginx >/dev/null 2>&1; then
   sudo apt-get update -qq
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx
 fi
+if ! command -v mkcert >/dev/null 2>&1; then
+  echo "[deploy] install mkcert (local trusted TLS)..."
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mkcert libnss3-tools
+elif ! command -v certutil >/dev/null 2>&1; then
+  echo "[deploy] install libnss3-tools (Chrome/Chromium trust for mkcert)..."
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libnss3-tools
+fi
+bash "$ROOT/scripts/ensure-local-tls.sh"
+if command -v mkcert >/dev/null 2>&1; then
+  mkcert -install >/dev/null 2>&1 || sudo mkcert -install >/dev/null 2>&1 || true
+fi
+SSL_DST="/etc/nginx/ssl/${DOMAIN}"
+sudo mkdir -p "$SSL_DST"
+sudo cp -f "$ROOT/.waw/tls/${DOMAIN}/fullchain.pem" "$SSL_DST/"
+sudo cp -f "$ROOT/.waw/tls/${DOMAIN}/privkey.pem" "$SSL_DST/"
+sudo chmod 644 "$SSL_DST/fullchain.pem"
+sudo chmod 640 "$SSL_DST/privkey.pem"
+sudo chown root:www-data "$SSL_DST/privkey.pem"
 
 sudo cp -f "$NGINX_SITE_SRC" "$NGINX_SITE_DST"
 sudo ln -sfn "$NGINX_SITE_DST" "/etc/nginx/sites-enabled/${DOMAIN}"
@@ -117,14 +181,15 @@ sudo nginx -t
 sudo systemctl enable --now nginx
 sudo systemctl reload nginx
 
-echo "[deploy] verify http://${DOMAIN}/ ..."
+echo "[deploy] verify https://${DOMAIN}/ ..."
 sleep 1
-curl -fsS -m 5 "http://${DOMAIN}/health"
+curl -fsS -m 5 "https://${DOMAIN}/health" || curl -kfsS -m 5 "https://${DOMAIN}/health"
 echo
-curl -fsS -m 5 -o /dev/null -w "index:%{http_code}\n" "http://${DOMAIN}/"
-curl -fsS -m 5 -o /dev/null -w "api_agents_probe:%{http_code}\n" "http://${DOMAIN}/api/agents" || true
+curl -fsS -m 5 -o /dev/null -w "index:%{http_code}\n" "https://${DOMAIN}/" \
+  || curl -kfsS -m 5 -o /dev/null -w "index:%{http_code}\n" "https://${DOMAIN}/"
+curl -fsS -m 5 -o /dev/null -w "http_redirect:%{http_code}\n" "http://${DOMAIN}/" || true
 getent hosts "${DOMAIN}" || true
 
-echo "[deploy] done → http://${DOMAIN}/"
+echo "[deploy] done → https://${DOMAIN}/"
 echo "  systemctl --user status waw.target"
 echo "  sudo systemctl status nginx"

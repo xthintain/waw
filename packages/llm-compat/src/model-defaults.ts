@@ -34,14 +34,39 @@ export function inferModelConfigDefaults(input: {
     }
   }
 
-  // DeepSeek reasoner
-  if (id.includes('deepseek-reasoner') || id.includes('r1')) {
+  // DeepSeek reasoner / R1
+  if (id.includes('deepseek-reasoner') || (id.includes('deepseek') && id.includes('r1'))) {
     const ctx = 128_000
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
       supportedReasoningEfforts: ['off', 'low', 'medium', 'high'],
       defaultReasoningEffort: 'medium',
+    }
+  }
+
+  // DeepSeek Flash / Chat / V3/V4（非 reasoner）：默认关思考，避免 SGLang/兼容口默认开思考拖慢首包
+  if (
+    id.includes('deepseek') &&
+    (id.includes('flash') || id.includes('chat') || /v[34]/.test(id))
+  ) {
+    const ctx = 128_000
+    return {
+      contextTokens: ctx,
+      compressThresholdTokens: clampThreshold(ctx),
+      supportedReasoningEfforts: ALL_REASONING,
+      defaultReasoningEffort: 'off',
+    }
+  }
+
+  // vLLM / SGLang 自托管：默认关思考
+  if (preset.includes('vllm') || preset.includes('sglang')) {
+    const ctx = 128_000
+    return {
+      contextTokens: ctx,
+      compressThresholdTokens: clampThreshold(ctx),
+      supportedReasoningEfforts: ALL_REASONING,
+      defaultReasoningEffort: 'off',
     }
   }
 

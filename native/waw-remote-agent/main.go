@@ -1,0 +1,72 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func main() {
+	workspace := flag.String("workspace", "", "workspace root (required)")
+	token := flag.String("token", "", "auth token (required)")
+	agentID := flag.String("agent-id", "", "stable agent id (required for --dial-ws)")
+	dialWS := flag.String("dial-ws", "", "dial control plane WebSocket URL (agent reverse-connect)")
+	daemon := flag.Bool("daemon", false, "run as常驻 daemon supervisor（派生 worker，常驻控制面）")
+	daemonWorker := flag.Bool("daemon-worker", false, "internal: run as the worker child spawned by daemon")
+	flag.Parse()
+
+	if strings.TrimSpace(*workspace) == "" || strings.TrimSpace(*token) == "" {
+		fmt.Fprintln(os.Stderr, "usage: waw-remote-agent --workspace <abs> --token <tok> [--dial-ws URL --agent-id ID] [--daemon]")
+		os.Exit(2)
+	}
+	ws, err := filepath.Abs(*workspace)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	ws = filepath.Clean(ws)
+	id := strings.TrimSpace(*agentID)
+	if id == "" {
+		host, _ := os.Hostname()
+		id = host
+	}
+
+	switch {
+	case *daemon:
+		// daemon 模式：常驻 supervisor，派生 worker 子进程，自身以 <agentId>:daemon 连控制面
+		if err := runDaemon(daemonConfig{
+			workspace: ws,
+			token:     *token,
+			agentID:   id,
+			dialWS:    strings.TrimSpace(*dialWS),
+		}); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case *daemonWorker:
+		// worker 子进程（由 daemon 派生）：以 <agentId> 连控制面，走常规工具面
+		if err := serveToolAgent(ws, *token, id, strings.TrimSpace(*dialWS)); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	// 兼容旧调用：无 --daemon / --daemon-worker，直接作为 worker 运行
+	if err := serveToolAgent(ws, *token, id, strings.TrimSpace(*dialWS)); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+// serveToolAgent：worker 主体。有 dial-ws 则逆连控制面；否则走 stdio（SSH 管道场景）。
+func serveToolAgent(ws, token, agentID, dialWS string) error {
+	if dialWS != "" {
+		return dialAndServe(dialWS, token, agentID, ws)
+	}
+	a := newAgent(ws, token, agentID, &stdioWriter{w: os.Stdout})
+	return a.serveStdio(os.Stdin)
+}

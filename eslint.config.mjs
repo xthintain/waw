@@ -37,5 +37,10 @@ export default tseslint.config(
     files: ['**/main.ts', '**/config/**/*.ts'],
     rules: { 'no-console': 'off' },
   },
+  {
+    // CLI / 本地运行时入口：控制台即产品输出
+    files: ['packages/dev-runtime/**/*.ts'],
+    rules: { 'no-console': 'off' },
+  },
   prettier,
 )

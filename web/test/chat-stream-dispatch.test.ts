@@ -22,8 +22,6 @@ function createCtx(messages: ChatUiMessage[]): ChatStreamCtx {
   return {
     sessionIdRef: { current: 's-current' },
     runStartedAt: { current: null },
-    goalContinueRef: { current: false },
-    goalContinueCountRef: { current: 0 },
     llm: { selected: null, applySessionMeta: vi.fn() },
     setActiveSessionId: vi.fn(),
     bumpSessionList: vi.fn(),
@@ -34,7 +32,6 @@ function createCtx(messages: ChatUiMessage[]): ChatStreamCtx {
     setBusy: vi.fn(),
     setActiveRequestId: vi.fn(),
     setPendingHtl: vi.fn(),
-    sendRun: vi.fn(),
     applySessionMessages: vi.fn((_list: SessionMessage[]) => undefined),
   }
 }
@@ -130,6 +127,113 @@ describe('chat-stream-dispatch workflow_run discovery', () => {
     )
 
     expect(useWorkflowRunStore.getState().activeBySession['s-fill']).toBe('run-fill')
+  })
+})
+
+describe('context_stats during run', () => {
+  it('run 进行中仅更新 usedTokens，limit/threshold 保持 run 开始快照', () => {
+    const ctx = createCtx([])
+    const setRunStatus = ctx.setRunStatus as ReturnType<typeof vi.fn>
+    dispatchChatStreamEvent(
+      { type: 'run_started', requestId: 'r1', startedAt: new Date().toISOString() },
+      ctx,
+    )
+    dispatchChatStreamEvent(
+      {
+        type: 'context_stats',
+        requestId: 'r1',
+        usedTokens: 1200,
+        limitTokens: 128000,
+        thresholdTokens: 100000,
+        compressed: false,
+      },
+      ctx,
+    )
+    dispatchChatStreamEvent(
+      {
+        type: 'context_stats',
+        requestId: 'r1',
+        usedTokens: 1500,
+        limitTokens: 1_000_000,
+        thresholdTokens: 900000,
+        compressed: true,
+      },
+      ctx,
+    )
+    const last = setRunStatus.mock.calls.at(-1)?.[0]?.({
+      usedTokens: 1200,
+      limitTokens: 128000,
+      thresholdTokens: 100000,
+      compressed: false,
+      elapsedMs: 100,
+      running: true,
+    })
+    expect(last).toMatchObject({
+      usedTokens: 1500,
+      limitTokens: 128000,
+      thresholdTokens: 100000,
+      compressed: false,
+      running: true,
+    })
+  })
+
+  it('run 结束后 context_stats 采纳最新限制重算结果', () => {
+    const ctx = createCtx([])
+    const setRunStatus = ctx.setRunStatus as ReturnType<typeof vi.fn>
+    dispatchChatStreamEvent(
+      {
+        type: 'context_stats',
+        requestId: 'r1',
+        usedTokens: 4200,
+        limitTokens: 1_000_000,
+        thresholdTokens: 900000,
+        compressed: true,
+      },
+      ctx,
+    )
+    const last = setRunStatus.mock.calls.at(-1)?.[0]?.({
+      usedTokens: 1200,
+      limitTokens: 128000,
+      thresholdTokens: 100000,
+      compressed: false,
+      elapsedMs: 5000,
+      running: false,
+    })
+    expect(last).toMatchObject({
+      usedTokens: 4200,
+      limitTokens: 1_000_000,
+      thresholdTokens: 900000,
+      compressed: true,
+    })
+  })
+})
+
+describe('chat-stream-dispatch plan_updated', () => {
+  it('同步 plan-store', async () => {
+    const { syncPlanFromServer, readPlan } = await import('../src/lib/slash/plan-store')
+    syncPlanFromServer(null)
+    const messages: ChatUiMessage[] = []
+    const ctx = createCtx(messages)
+    dispatchChatStreamEvent(
+      {
+        type: 'plan_updated',
+        sessionId: 's-current',
+        plan: {
+          id: 'p1',
+          sessionId: 's-current',
+          kind: 'project',
+          title: 'T',
+          objective: 'o',
+          status: 'active',
+          todos: [],
+          planDir: '.waw/plans/p1',
+          createdAt: 't',
+          updatedAt: 't',
+        },
+      },
+      ctx,
+    )
+    expect(readPlan()?.id).toBe('p1')
   })
 })
 

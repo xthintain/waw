@@ -3,14 +3,11 @@ import { useState, type ReactNode } from 'react'
 import type { CallToolResult } from '@waw/shared-types'
 import {
   extractActionDescription,
-  extractShellCommand,
   formatDurationMs,
   formatJson,
   isJsonDebrisLine,
   parseToolResultJson,
-  resultPreviewText,
   toolCategory,
-  truncateCommandPreview,
   type ToolRun,
 } from '../lib/tool-run'
 import { AccordionChevron } from './ui/chrome'
@@ -39,25 +36,20 @@ const CATEGORY_STYLE: Record<
     bar: 'border-amber-200 bg-amber-50/80',
     badge: 'bg-amber-100 text-amber-800',
   },
+  workspace: {
+    icon: '📁',
+    bar: 'border-sky-200 bg-sky-50/80',
+    badge: 'bg-sky-100 text-sky-800',
+  },
   default: { icon: '🔧', bar: 'border-gray-200 bg-gray-50/90', badge: 'bg-gray-200 text-gray-700' },
 }
 
 export function ToolExecutionCard({ run }: { run: ToolRun }) {
   const cat = toolCategory(run.tool)
   const style = CATEGORY_STYLE[cat]
-  const expanded = useExpanded(run)
+  const expanded = useExpanded()
   const duration = formatDurationMs(run.startedAt, run.finishedAt)
   const actionDesc = extractActionDescription(run.args)
-  const shellCmdFull = run.tool === 'shell_exec' ? extractShellCommand(run.args) : null
-  const shellCmd = shellCmdFull ? truncateCommandPreview(shellCmdFull) : null
-  const resultPreview =
-    !expanded.open && run.result && run.status !== 'running'
-      ? resultPreviewText(run.tool, run.result)
-      : null
-  // 折叠行优先结果摘要；否则展示 shell 命令（过长已省略）
-  const preview = resultPreview ?? (!expanded.open ? shellCmd : null)
-  const previewTitle =
-    resultPreview == null && shellCmdFull && shellCmd !== shellCmdFull ? shellCmdFull : undefined
 
   return (
     <div
@@ -65,51 +57,42 @@ export function ToolExecutionCard({ run }: { run: ToolRun }) {
     >
       <button
         type="button"
-        className="ui-accordion-trigger !items-start flex-wrap px-3 py-2.5 text-sm"
+        className="ui-accordion-trigger flex-wrap px-3 py-2.5 text-sm"
         onClick={() => expanded.toggle()}
         aria-expanded={expanded.open}
       >
-        <span aria-hidden className="shrink-0 leading-5">
+        <span aria-hidden className="inline-flex h-5 shrink-0 items-center leading-none">
           {style.icon}
         </span>
         {actionDesc ? (
           <ActionDescription text={actionDesc} running={run.status === 'running'} />
         ) : (
-          <code className="break-all text-xs text-gray-600">{run.tool}</code>
+          <ToolNameLabel name={run.tool} muted={false} />
         )}
-        {actionDesc && <code className="shrink-0 break-all text-xs text-gray-400">{run.tool}</code>}
-        {preview && (
-          <span
-            className="min-w-0 max-w-[min(100%,28rem)] flex-1 basis-[8rem] truncate font-mono text-xs text-gray-500"
-            title={previewTitle ?? preview}
-          >
-            {preview}
-          </span>
-        )}
-        <span className="ml-auto flex shrink-0 items-center gap-2 self-center">
+        {actionDesc && <ToolNameLabel name={run.tool} muted />}
+        <span className="ml-auto inline-flex shrink-0 items-center gap-2">
           <StatusBadge status={run.status} />
-          <span className="text-xs text-gray-400">{duration}</span>
+          <span className="inline-flex h-5 items-center text-xs leading-none text-gray-400">
+            {duration}
+          </span>
           <AccordionChevron expanded={expanded.open} className="text-gray-400" />
         </span>
       </button>
 
       {expanded.open && (
         <div className="space-y-2 border-t border-black/5 px-3 py-2">
-          <CollapsibleBlock
-            key={`${run.callId}-args-${run.status}`}
-            title="参数"
-            defaultOpen={run.status === 'running'}
-          >
+          <CollapsibleBlock key={`${run.callId}-args-${run.status}`} title="参数">
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-white/70 p-2 font-mono text-xs text-gray-800">
               {formatJson(run.args)}
             </pre>
           </CollapsibleBlock>
           {run.status !== 'running' && run.result && (
-            <CollapsibleBlock
-              key={`${run.callId}-result-${run.status}`}
-              title="结果"
-              defaultOpen={run.status === 'error'}
-            >
+            <CollapsibleBlock key={`${run.callId}-result-${run.status}`} title="结果">
+              {run.truncated ? (
+                <p className="mb-1 text-xs text-amber-700">
+                  历史同步已截断长输出（完整结果仅存服务端）
+                </p>
+              ) : null}
               <ToolResultBody result={run.result} tool={run.tool} />
             </CollapsibleBlock>
           )}
@@ -127,7 +110,7 @@ export function ToolExecutionCard({ run }: { run: ToolRun }) {
 function ActionDescription({ text, running }: { text: string; running: boolean }) {
   return (
     <span
-      className={`max-w-full whitespace-normal break-words rounded px-1.5 py-0.5 text-xs font-medium leading-5 text-gray-800 bg-white/60 ${
+      className={`inline-flex max-w-full items-center whitespace-normal break-words rounded px-1.5 py-0.5 text-xs font-medium leading-5 text-gray-800 bg-white/60 ${
         running ? 'tool-desc-breathe' : 'tool-desc-settled'
       }`}
     >
@@ -136,11 +119,21 @@ function ActionDescription({ text, running }: { text: string; running: boolean }
   )
 }
 
-function useExpanded(run: ToolRun): { open: boolean; toggle: () => void } {
-  const [manual, setManual] = useState<boolean | null>(null)
-  const derived = run.status === 'running' || run.status === 'error'
-  const open = manual ?? derived
-  return { open, toggle: () => setManual(!open) }
+function ToolNameLabel({ name, muted }: { name: string; muted: boolean }) {
+  return (
+    <code
+      className={`inline-flex h-5 shrink-0 items-center break-all text-xs leading-none ${
+        muted ? 'text-gray-400' : 'text-gray-600'
+      }`}
+    >
+      {name}
+    </code>
+  )
+}
+
+function useExpanded(): { open: boolean; toggle: () => void } {
+  const [open, setOpen] = useState(false)
+  return { open, toggle: () => setOpen((v) => !v) }
 }
 
 function StatusBadge({ status }: { status: ToolRun['status'] }) {
@@ -166,16 +159,8 @@ function Spinner() {
   )
 }
 
-function CollapsibleBlock({
-  title,
-  children,
-  defaultOpen = true,
-}: {
-  title: string
-  children: ReactNode
-  defaultOpen?: boolean
-}) {
-  const [open, setOpen] = useState(defaultOpen)
+function CollapsibleBlock({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
   return (
     <div>
       <button

@@ -10,7 +10,7 @@
 @import '@fontsource/literata/400-italic.css';
 @import '@fontsource/literata/500-italic.css';
 
-/* ─── Design tokens：暖色工作台（砂纸底 + 铜橙强调） ─── */
+/* ─── Design tokens：暖色工作台（砂纸底 + 铜橙强调）· chat shell utilitarian ─── */
 @theme {
   /*
    * UI/正文：系统栈优先（Segoe + 雅黑 / 苹方）
@@ -30,11 +30,11 @@
   --color-ink: #16110e;
   /* 略加深，避免浅字 + 抗锯齿显得发糊 */
   --color-ink-muted: #56483c;
-  --color-panel: #f4ebe2;
-  --color-panel-deep: #ebe0d4;
-  --color-surface: #fffaf5;
-  --color-line: #e2d4c5;
-  --color-line-strong: #cbb8a4;
+  --color-panel: #efe6dc;
+  --color-panel-deep: #e4d8cb;
+  --color-surface: #faf6f1;
+  --color-line: #d9cbbd;
+  --color-line-strong: #c0ae9a;
   --color-accent: #c45c26;
   --color-accent-soft: #fde6d4;
   --color-focus-ring: rgb(196 92 38 / 0.22);
@@ -46,8 +46,11 @@
   --color-danger-soft: #fef3f2;
 
   --shadow-field: 0 1px 2px rgb(31 22 18 / 0.05);
-  --shadow-raised: 0 10px 32px rgb(31 22 18 / 0.1);
-  --radius-control: 0.7rem;
+  --shadow-raised: 0 8px 24px rgb(31 22 18 / 0.08);
+  --radius-control: 0.55rem;
+
+  --shell-sidebar-w: 16.75rem;
+  --chat-chrome-h: 2.5rem;
 }
 
 @layer base {
@@ -445,18 +448,18 @@
     animation: accordion-open 0.18s ease-out;
   }
 
-  /* 侧栏导航项 */
+  /* 侧栏导航项 · 更密 */
   .ui-nav-item {
     display: block;
     width: 100%;
-    border-radius: 0.65rem;
-    padding: 0.5rem 0.75rem;
+    border-radius: 0.45rem;
+    padding: 0.35rem 0.55rem;
     text-align: left;
-    font-size: 0.875rem;
+    font-size: 0.8125rem;
     color: var(--color-ink-muted);
     transition:
-      background-color 0.15s ease,
-      color 0.15s ease;
+      background-color 0.14s ease,
+      color 0.14s ease;
   }
 
   .ui-nav-item:hover {
@@ -468,40 +471,306 @@
     background: var(--color-accent-soft);
     color: #8a3d14;
     font-weight: 600;
-    box-shadow: var(--shadow-field);
+    box-shadow: none;
   }
 
-  /* 分段控件容器 */
-  .ui-segment {
-    display: inline-flex;
-    border-radius: 0.65rem;
-    background: var(--color-panel-deep);
-    padding: 0.2rem;
-  }
-
-  .ui-segment-item {
-    border-radius: 0.5rem;
-    padding: 0.35rem 0.7rem;
-    font-size: 0.75rem;
-    color: var(--color-ink-muted);
-    transition:
-      background-color 0.15s ease,
-      color 0.15s ease,
-      box-shadow 0.15s ease;
-  }
-
-  .ui-segment-item[data-active='true'] {
+  /* ── Chat shell + sidebar (DESIGN.md) ── */
+  .shell-root {
+    display: flex;
+    height: 100vh;
+    color: var(--color-ink);
     background: var(--color-surface);
-    color: #8a3d14;
-    font-weight: 500;
-    box-shadow: var(--shadow-field);
   }
 
-  .ui-segment-item:hover:not([data-active='true']) {
+  .shell-sidebar {
+    display: flex;
+    width: var(--shell-sidebar-w);
+    flex-direction: column;
+    border-right: 1px solid var(--color-line);
+    background:
+      linear-gradient(180deg, rgb(255 250 245 / 0.35) 0%, transparent 28%),
+      var(--color-panel);
+  }
+
+  .shell-sidebar-pad {
+    padding: 0.65rem 0.55rem 0.5rem;
+  }
+
+  .shell-brand {
+    margin: 0;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
     color: var(--color-ink);
   }
 
-  /* 对话气泡 */
+  .shell-nav {
+    display: flex;
+    gap: 0.15rem;
+    padding: 0 0.45rem 0.45rem;
+  }
+
+  .shell-nav .ui-nav-item {
+    flex: 1;
+    padding: 0.3rem 0.2rem;
+    text-align: center;
+    font-size: 0.6875rem;
+    font-weight: 500;
+  }
+
+  .shell-main {
+    position: relative;
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    background:
+      radial-gradient(120% 80% at 50% -10%, rgb(196 92 38 / 0.05), transparent 55%),
+      var(--color-surface);
+  }
+
+  .ws-rail-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.15rem 0.35rem 0.35rem;
+    font-size: 0.625rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-ink-muted);
+  }
+
+  .ws-row {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 0.3rem;
+    border-radius: 0.45rem;
+    border: 1px solid transparent;
+    padding: 0.38rem 0.4rem;
+    text-align: left;
+    transition:
+      background-color 0.14s ease,
+      border-color 0.14s ease,
+      box-shadow 0.14s ease;
+  }
+
+  /* 工作区主按钮（名称+路径）在窄侧栏不挤压：始终收缩 */
+  .ws-row > button.ws-row-main {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+  }
+
+  /* 右侧图标操作区：默认淡化，hover 显现，避免常驻挤压路径 */
+  .ws-row .ws-row-actions {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.15rem;
+    opacity: 0.55;
+    transition: opacity 0.14s ease;
+  }
+  .ws-row:hover .ws-row-actions,
+  .ws-row .ws-row-actions:focus-within {
+    opacity: 1;
+  }
+
+  .ws-row:hover {
+    background: rgb(255 250 245 / 0.55);
+  }
+
+  .ws-row[data-selected='true'] {
+    border-color: rgb(196 92 38 / 0.28);
+    background: var(--color-accent-soft);
+    box-shadow: inset 3px 0 0 var(--color-accent);
+  }
+
+  .ws-row-name {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+
+  .ws-row-path {
+    margin-top: 0.08rem;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 0.6rem;
+    color: var(--color-ink-muted);
+  }
+
+  .ws-row-meta {
+    max-width: 42%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 0.625rem;
+    color: var(--color-ink-muted);
+  }
+
+  .ws-project {
+    border-radius: 0.5rem;
+    padding: 0.15rem 0;
+  }
+
+  .ws-project[data-selected='true'] {
+    background: rgb(255 250 245 / 0.45);
+  }
+
+  .ws-threads {
+    margin: 0.15rem 0 0.35rem;
+    padding-left: 0.55rem;
+    border-left: 2px solid var(--color-line);
+    margin-left: 0.55rem;
+  }
+
+  .thread-row {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 0.15rem;
+    border-radius: 0.4rem;
+    transition: background-color 0.12s ease;
+  }
+
+  .thread-row:hover {
+    background: rgb(255 250 245 / 0.7);
+  }
+
+  .thread-row[data-active='true'] {
+    background: rgb(255 250 245 / 0.95);
+  }
+
+  .thread-row button.thread-title {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0.3rem 0.45rem;
+    text-align: left;
+    font-size: 0.75rem;
+    color: var(--color-ink);
+  }
+
+  .chat-shell {
+    display: flex;
+    height: 100%;
+    flex-direction: column;
+  }
+
+  .chat-chrome {
+    display: flex;
+    min-height: var(--chat-chrome-h);
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    border-bottom: 1px solid var(--color-line);
+    background: rgb(250 246 241 / 0.92);
+    padding: 0.35rem 1rem;
+    backdrop-filter: blur(8px);
+  }
+
+  .chat-chrome-title {
+    margin: 0;
+    font-size: 0.8125rem;
+    font-weight: 650;
+  }
+
+  .chat-chrome-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    font-size: 0.75rem;
+    color: var(--color-ink-muted);
+  }
+
+  .chat-conn-dot {
+    display: inline-block;
+    height: 0.4rem;
+    width: 0.4rem;
+    border-radius: 999px;
+    background: var(--color-line-strong);
+  }
+
+  .chat-conn-dot[data-on='true'] {
+    background: var(--color-ok);
+    box-shadow: 0 0 0 3px rgb(92 122 58 / 0.18);
+  }
+
+  .chat-toolbar {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.75rem;
+    border-bottom: 1px solid var(--color-line);
+    background: rgb(255 250 245 / 0.55);
+    padding: 0.35rem 1rem;
+  }
+
+  .chat-canvas {
+    position: relative;
+    min-height: 0;
+    flex: 1;
+    overflow: auto;
+    overflow-anchor: auto;
+  }
+
+  /* 消息流：主区全宽（与改版前一致），不收窄居中列 */
+  .chat-canvas-inner {
+    display: flex;
+    min-height: 100%;
+    width: 100%;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1rem;
+  }
+
+  .chat-canvas-empty {
+    margin: auto;
+    max-width: 18rem;
+    text-align: center;
+    font-size: 0.8125rem;
+    color: var(--color-ink-muted);
+  }
+
+  .chat-composer {
+    flex-shrink: 0;
+    border-top: 1px solid var(--color-line);
+    background:
+      linear-gradient(180deg, rgb(255 250 245 / 0.2), rgb(239 230 220 / 0.65));
+    padding: 0.65rem 1rem 0.85rem;
+  }
+
+  .chat-composer-inner {
+    width: 100%;
+  }
+
+  .chat-status-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 1rem;
+    border-bottom: 1px solid var(--color-line);
+    background: rgb(255 250 245 / 0.72);
+    padding: 0.3rem 1rem;
+    font-size: 0.6875rem;
+    color: var(--color-ink-muted);
+  }
+
+  /* 对话气泡 · 改版前原样 */
   .chat-bubble-user {
     display: inline-block;
     max-width: 85%;
@@ -535,6 +804,36 @@
     width: fit-content;
     max-width: 100%;
     overflow-x: visible;
+  }
+
+  /* 分段控件容器 */
+  .ui-segment {
+    display: inline-flex;
+    border-radius: 0.55rem;
+    background: var(--color-panel-deep);
+    padding: 0.15rem;
+  }
+
+  .ui-segment-item {
+    border-radius: 0.4rem;
+    padding: 0.3rem 0.6rem;
+    font-size: 0.75rem;
+    color: var(--color-ink-muted);
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+
+  .ui-segment-item[data-active='true'] {
+    background: var(--color-surface);
+    color: #8a3d14;
+    font-weight: 500;
+    box-shadow: var(--shadow-field);
+  }
+
+  .ui-segment-item:hover:not([data-active='true']) {
+    color: var(--color-ink);
   }
 
   .chat-bubble-system {
@@ -655,7 +954,11 @@
   .ui-accordion-panel,
   .tool-desc-enter,
   .tool-desc-breathe,
-  .tool-desc-settled {
+  .tool-desc-settled,
+  .ws-row,
+  .thread-row,
+  .ui-nav-item {
     animation: none !important;
+    transition: none !important;
   }
 }

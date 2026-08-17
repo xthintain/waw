@@ -88,6 +88,7 @@ describe('responses wire', () => {
     const input = body.input as unknown[]
     expect(input.some((i) => (i as { type?: string }).type === 'function_call')).toBe(true)
     expect(input.some((i) => (i as { type?: string }).type === 'function_call_output')).toBe(true)
+    expect(body).not.toHaveProperty('temperature')
   })
 
   it('parseResponsesSse 解析 output_text 与 function_call', async () => {

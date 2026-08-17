@@ -225,5 +225,6 @@ function toSessionDto(rec: SessionRecord): Session {
     gitBranch: rec.gitBranch,
     gitRemote: rec.gitRemote,
     boundWorkflowTemplateId: rec.boundWorkflowTemplateId,
+    remoteTargetId: rec.remoteTargetId,
   }
 }

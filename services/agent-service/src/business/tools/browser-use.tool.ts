@@ -6,7 +6,8 @@ import type { ToolHandler } from './tool-registry'
 export const browserUseTool: ToolDefinition = {
   name: 'browser_use',
   description:
-    '使用 browser-use CLI 自动化浏览器。传入 browser-use Python 脚本；可选 url 会先 new_tab。需本机已安装 browser-use 且 Chrome 开启远程调试。',
+    '使用 browser-use CLI 自动化浏览器。传入 browser-use Python 脚本；可选 url 会先 new_tab。' +
+    '截图请保存到工作区路径后，用 read_image 阅读图中文字。需本机已安装 browser-use 且 Chrome 开启远程调试。',
   inputSchema: {
     type: 'object',
     properties: {

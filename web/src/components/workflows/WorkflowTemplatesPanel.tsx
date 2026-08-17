@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { WorkflowTemplate } from '@waw/shared-types'
 import { formatApiError, workflowsApi } from '../../services/api'
 import { useUiStore } from '../../stores/ui.store'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { WorkflowCanvasEditor } from './canvas'
 
 type EditorState =
@@ -39,6 +40,7 @@ export function WorkflowTemplatesPanel() {
   const [err, setErr] = useState<string | null>(null)
   const [editor, setEditor] = useState<EditorState>({ open: false })
   const [launchingId, setLaunchingId] = useState<string | null>(null)
+  const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null)
   const hasLoadedRef = useRef(false)
 
   const refresh = useCallback(async () => {
@@ -67,7 +69,13 @@ export function WorkflowTemplatesPanel() {
   )
 
   const onRemove = async (id: string) => {
-    if (!window.confirm('删除该模板？')) return
+    setPendingRemoveId(id)
+  }
+
+  const confirmRemove = async () => {
+    const id = pendingRemoveId
+    setPendingRemoveId(null)
+    if (!id) return
     try {
       setTemplates((prev) => prev.filter((t) => t.id !== id))
       await workflowsApi.removeTemplate(id)
@@ -252,6 +260,16 @@ export function WorkflowTemplatesPanel() {
           </li>
         </ul>
       )}
+
+      <ConfirmDialog
+        open={pendingRemoveId != null}
+        title="删除模板"
+        message="删除该模板？"
+        confirmLabel="删除"
+        danger
+        onCancel={() => setPendingRemoveId(null)}
+        onConfirm={() => void confirmRemove()}
+      />
     </div>
   )
 }

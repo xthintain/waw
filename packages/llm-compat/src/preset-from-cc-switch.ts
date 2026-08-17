@@ -21,6 +21,8 @@ export interface CcSwitchClaudePresetLike {
   isOfficial?: boolean
   icon?: string
   iconColor?: string
+  /** 自托管：安装时必须填写真实 Base URL */
+  requiresBaseUrl?: boolean
 }
 
 export function presetIdFromName(name: string): string {
@@ -60,5 +62,6 @@ export function importCcSwitchClaudePreset(raw: CcSwitchClaudePresetLike): LlmPr
     isOfficial: raw.isOfficial,
     icon: raw.icon,
     iconColor: raw.iconColor,
+    requiresBaseUrl: raw.requiresBaseUrl,
   }
 }

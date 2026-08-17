@@ -256,6 +256,150 @@ describe('AgentRunner 工具循环 (P4)', () => {
     expect(tr?.result.content[0].text).toMatch(/user denied/)
   })
 
+  it('switch_workspace：HITL 批准后带 workspaceSwitchApproved 重试', async () => {
+    const wsTool: OpenAiTool = {
+      type: 'function',
+      function: {
+        name: 'switch_workspace',
+        description: 'switch',
+        parameters: {
+          type: 'object',
+          properties: { path: { type: 'string' } },
+          required: ['path'],
+        },
+      },
+    }
+    class WsLlm implements LlmProvider {
+      async *stream(messages: LlmMessage[], signal: AbortSignal): AsyncIterable<LlmStreamItem> {
+        if (signal.aborted) return
+        if (!messages.some((m) => m.role === 'tool')) {
+          yield {
+            type: 'tool_call',
+            tool: 'switch_workspace',
+            args: { path: '/new/root', reason: 'demo' },
+            callId: 'w1',
+          }
+        } else {
+          yield { type: 'text', text: 'switched' }
+        }
+      }
+    }
+    let calls = 0
+    const executor = {
+      call: vi.fn(
+        async (_name: string, _args: unknown, ctx: { workspaceSwitchApproved?: boolean }) => {
+          calls += 1
+          if (!ctx.workspaceSwitchApproved) {
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: JSON.stringify({
+                    __waw_workspace_switch_approval_required__: true,
+                    from: '/old/root',
+                    to: '/new/root',
+                    reason: 'demo',
+                  }),
+                },
+              ],
+            }
+          }
+          return {
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify({
+                  previous: '/old/root',
+                  workspaceRoot: '/new/root',
+                  approved: true,
+                }),
+              },
+            ],
+          }
+        },
+      ),
+    }
+    const onHtl = vi.fn().mockResolvedValue('approve')
+    const runner = new AgentRunner(new WsLlm(), executor as unknown as ToolExecutor)
+    const evs = await events(runner, {
+      input: 'run',
+      signal: new AbortController().signal,
+      tools: [wsTool],
+      onHtl,
+    })
+    expect(evs.map((e) => e.type)).toEqual([
+      'tool_call',
+      'human_in_the_loop',
+      'tool_result',
+      'token',
+      'done',
+    ])
+    expect(evs[1]).toMatchObject({
+      type: 'human_in_the_loop',
+      kind: 'workspace_switch',
+      workspace: { from: '/old/root', to: '/new/root', reason: 'demo' },
+    })
+    expect(calls).toBe(2)
+    expect(executor.call.mock.calls[1][2]).toMatchObject({ workspaceSwitchApproved: true })
+  })
+
+  it('switch_workspace：HITL 拒绝则不二次执行', async () => {
+    const wsTool: OpenAiTool = {
+      type: 'function',
+      function: {
+        name: 'switch_workspace',
+        description: 'switch',
+        parameters: {
+          type: 'object',
+          properties: { path: { type: 'string' } },
+          required: ['path'],
+        },
+      },
+    }
+    class WsLlm implements LlmProvider {
+      async *stream(messages: LlmMessage[], signal: AbortSignal): AsyncIterable<LlmStreamItem> {
+        if (signal.aborted) return
+        if (!messages.some((m) => m.role === 'tool')) {
+          yield {
+            type: 'tool_call',
+            tool: 'switch_workspace',
+            args: { path: '/new/root' },
+            callId: 'w2',
+          }
+        } else {
+          yield { type: 'text', text: 'denied-handled' }
+        }
+      }
+    }
+    const executor = {
+      call: vi.fn(async () => ({
+        content: [
+          {
+            type: 'text' as const,
+            text: JSON.stringify({
+              __waw_workspace_switch_approval_required__: true,
+              from: '/old/root',
+              to: '/new/root',
+            }),
+          },
+        ],
+      })),
+    }
+    const onHtl = vi.fn().mockResolvedValue('deny')
+    const runner = new AgentRunner(new WsLlm(), executor as unknown as ToolExecutor)
+    const evs = await events(runner, {
+      input: 'run',
+      signal: new AbortController().signal,
+      tools: [wsTool],
+      onHtl,
+    })
+    expect(executor.call).toHaveBeenCalledTimes(1)
+    const tr = evs.find((e) => e.type === 'tool_result') as
+      { result: { isError?: boolean; content: Array<{ text: string }> } } | undefined
+    expect(tr?.result.isError).toBe(true)
+    expect(tr?.result.content[0].text).toMatch(/user denied workspace switch/)
+  })
+
   it('无 executor：tool_call 降级为 isError tool_result，仍继续循环到完成', async () => {
     const runner = new AgentRunner(new LoopLlm()) // 无 executor
     const evs = await events(runner, {

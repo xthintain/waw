@@ -14,6 +14,8 @@ import type {
   AgentInstallPluginRequest,
   InstallPluginRefRequest,
   InstallPluginRequest,
+  ImportPluginsRequest,
+  ImportPluginsResult,
   PluginHubEntry,
   ResolvePluginRefResult,
   SearchPluginRefRequest,
@@ -53,6 +55,12 @@ export class PluginHubController {
   @Post('agent/install')
   agentInstall(@Body() body: AgentInstallPluginRequest): Promise<PluginHubEntry> {
     return this.wrap(() => this.hub.agentInstall(body))
+  }
+
+  /** Claude / Codex MCP 配置导入（stdio）；须在 :id 路由之前 */
+  @Post('import')
+  importConfig(@Body() body: ImportPluginsRequest): Promise<ImportPluginsResult> {
+    return this.wrap(() => this.hub.importFromConfig(body))
   }
 
   /** 重新加载全部插件（MCP 重连） */

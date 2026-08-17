@@ -17,4 +17,21 @@ describe('inferModelConfigDefaults', () => {
     expect(d.contextTokens).toBeGreaterThanOrEqual(128000)
     expect(d.supportedReasoningEfforts.length).toBeGreaterThan(1)
   })
+
+  it('DeepSeek Flash 默认 off 且支持多档', () => {
+    const d = inferModelConfigDefaults({
+      modelId: 'deepseek-ai/DeepSeek-V4-Flash-0731',
+    })
+    expect(d.defaultReasoningEffort).toBe('off')
+    expect(d.supportedReasoningEfforts).toContain('high')
+  })
+
+  it('sglang / vllm 预设默认 off', () => {
+    expect(
+      inferModelConfigDefaults({ presetId: 'sglang', modelId: 'any-model' }).defaultReasoningEffort,
+    ).toBe('off')
+    expect(
+      inferModelConfigDefaults({ presetId: 'vllm', modelId: 'any-model' }).defaultReasoningEffort,
+    ).toBe('off')
+  })
 })

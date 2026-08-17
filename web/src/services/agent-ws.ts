@@ -1,5 +1,8 @@
 // WebSocket 客户端：连 agent-service，握手带 token 鉴权，浏览器发控制消息、接收流式事件。
 // Q72 实时通道可观测：连接生命周期与消息收发都落日志，带 requestId/sessionId。
+//
+// 全局单例：SPA 切页不销毁连接，确保 agent run 在服务端持续执行（切页后台续跑），
+// 且 HITL 任意页面可弹。多个订阅者（App 根 + ChatPage）可同时注册，互不影响。
 import type { AgentControlMessage, AgentStreamEvent } from '@waw/shared-types'
 import { createLogger, setLogContext } from '../shared/logger'
 
@@ -19,27 +22,63 @@ export interface WsHandlers {
   onClose?: () => void
 }
 
+type Listener = {
+  onEvent: (e: AgentStreamEvent) => void
+  onOpen?: () => void
+  onClose?: () => void
+}
+
 export class AgentWsClient {
   private ws: WebSocket | null = null
+  private listeners = new Set<Listener>()
+  private connected = false
 
-  // 默认走同源 /agent（dev 由 Vite 代理到 agent-service:3001，prod 由网关转发），
-  // 避免硬编码 127.0.0.1:3001 在 localhost↔127.0.0.1 的 IPv4/IPv6 解析歧义下连不上（Q8）。
   constructor(
     private readonly baseUrl: string = import.meta.env.VITE_WS_URL ?? sameOriginWsUrl('/agent'),
   ) {}
 
-  connect(token: string, handlers: WsHandlers): void {
+  /** 模块级全局单例：SPA 生命周期内常驻，切页不重建。 */
+  static _singleton: AgentWsClient | null = null
+
+  get isConnected(): boolean {
+    return this.connected
+  }
+
+  /** 订阅事件流；返回取消订阅函数。 */
+  subscribe(h: WsHandlers): () => void {
+    const listener: Listener = {
+      onEvent: h.onEvent,
+      onOpen: h.onOpen,
+      onClose: h.onClose,
+    }
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  connect(token: string, bootstrap = false): void {
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
+      // 已连接/连接中则复用
+      if (bootstrap) this.emitOpen()
+      return
+    }
     const url = `${this.baseUrl}?token=${encodeURIComponent(token)}`
     log.info('ws connect', { url })
     this.ws = new WebSocket(url)
     this.ws.onopen = () => {
+      this.connected = true
       log.info('ws open')
-      handlers.onOpen?.()
+      for (const l of this.listeners) l.onOpen?.()
     }
     this.ws.onclose = (ev) => {
       const e = ev as CloseEvent | undefined
+      this.connected = false
       log.warn('ws close', { code: e?.code, reason: e?.reason })
-      handlers.onClose?.()
+      for (const l of this.listeners) l.onClose?.()
     }
     this.ws.onerror = () => {
       // onclose 会随后触发，这里只记错误信号；不重复 onClose 语义
@@ -58,11 +97,15 @@ export class AgentWsClient {
           type: event.type,
           requestId: 'requestId' in event ? event.requestId : undefined,
         })
-        handlers.onEvent(event)
+        for (const l of this.listeners) l.onEvent(event)
       } catch {
         log.warn('← malformed message, ignored')
       }
     }
+  }
+
+  private emitOpen(): void {
+    for (const l of this.listeners) l.onOpen?.()
   }
 
   send(msg: AgentControlMessage): void {
@@ -83,5 +126,14 @@ export class AgentWsClient {
     log.info('ws close() called')
     this.ws?.close()
     this.ws = null
+    this.connected = false
   }
+}
+
+/** 获取全局单例 WS 客户端（SPA 常驻，切页不销毁）。 */
+export function getAgentWs(): AgentWsClient {
+  if (!AgentWsClient._singleton) {
+    AgentWsClient._singleton = new AgentWsClient()
+  }
+  return AgentWsClient._singleton
 }

@@ -127,6 +127,29 @@ vi.mock('../src/services/api', () => ({
     get: api.settingsGet,
     update: api.settingsUpdate,
   },
+  workspacesApi: {
+    list: vi.fn(async () => []),
+    create: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
+    createSession: vi.fn(async () => ({
+      id: 's-ws-1',
+      userId: 'u',
+      title: '新会话',
+      createdAt: '2026-08-11T00:00:00.000Z',
+      updatedAt: '2026-08-11T00:00:00.000Z',
+      workspaceId: 'wp1',
+    })),
+  },
+  sessionsApi: {
+    updateMeta: vi.fn(async () => ({
+      id: 's-new-1',
+      userId: 'u',
+      title: '新会话',
+      createdAt: '2026-08-11T00:00:00.000Z',
+      updatedAt: '2026-08-11T00:00:00.000Z',
+    })),
+  },
   workflowsApi: {
     listTemplates: vi.fn(async () => []),
     createTemplate: vi.fn(),
@@ -160,7 +183,7 @@ describe('AppLayout sidebar', () => {
     })
   })
 
-  it('顶栏图标新建会话；底栏展示历史与归档区', async () => {
+  it('侧栏展示工作区标签与历史/归档区；新建会话经工作区行图标', async () => {
     const { AppLayout } = await import('../src/layouts/AppLayout')
     const { useUiStore } = await import('../src/stores/ui.store')
     render(
@@ -169,11 +192,14 @@ describe('AppLayout sidebar', () => {
       </AppLayout>,
     )
     await waitFor(() => expect(screen.getByText('昨日会话')).toBeTruthy())
+    // 右上角不再有独立「新增会话」图标按钮（新建经工作区行图标）
+    expect(screen.queryByRole('button', { name: '新增会话' })).toBeNull()
+    // 工作区区标签存在
+    expect(screen.getByText('工作区')).toBeTruthy()
     expect(screen.getByRole('button', { name: /归档 \(/ })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '新增会话' }))
-    await waitFor(() => expect(useUiStore.getState().view).toBe('chat'))
-    expect(sessionStorage.getItem('waw.sessionId')).toBe('s-new-1')
-    expect(api.createSession).toHaveBeenCalled()
+    // view 保持 chat
+    expect(useUiStore.getState().view).toBe('chat')
+    expect(api.createSession).not.toHaveBeenCalled()
   })
 
   it('点击插件切换 view', async () => {

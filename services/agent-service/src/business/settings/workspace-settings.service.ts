@@ -127,7 +127,12 @@ export class WorkspaceSettingsService implements OnModuleInit {
   async evaluateShellCommand(
     command: string,
     cwd?: string,
-    opts?: { bypassBlacklist?: boolean; workspaceRootOverride?: string },
+    opts?: {
+      bypassBlacklist?: boolean
+      workspaceRootOverride?: string
+      /** 多工作区：cwd 须落在任一 root；默认 cwd 仍为 workspaceRootOverride/primary */
+      writableRoots?: string[]
+    },
   ): Promise<ShellEvalResult> {
     const settings = await this.get()
     const policy = evaluateShellPolicy(command, settings.shell, {
@@ -142,20 +147,26 @@ export class WorkspaceSettingsService implements OnModuleInit {
       }
     }
 
-    const root = opts?.workspaceRootOverride
+    const primary = opts?.workspaceRootOverride
       ? normalizeRoot(opts.workspaceRootOverride)
       : settings.workspaceRoot
+    const roots =
+      opts?.writableRoots && opts.writableRoots.length > 0
+        ? opts.writableRoots.map(normalizeRoot)
+        : [primary]
+
     if (!settings.shell.allowCustomCwd || !cwd?.trim()) {
-      return { ok: true, cwd: root }
+      return { ok: true, cwd: primary }
     }
 
     const raw = cwd.trim()
-    const resolved = isAbsolute(raw) ? normalize(resolve(raw)) : normalize(resolve(root, raw))
-    if (!isPathInsideRoot(root, resolved)) {
+    const resolved = isAbsolute(raw) ? normalize(resolve(raw)) : normalize(resolve(primary, raw))
+    const inside = roots.some((root) => isPathInsideRoot(root, resolved))
+    if (!inside) {
       return {
         ok: false,
         kind: 'cwd',
-        reason: `cwd outside workspaceRoot: ${resolved} (root=${root})`,
+        reason: `cwd outside writable roots: ${resolved} (roots=${roots.join(',')})`,
       }
     }
     return { ok: true, cwd: resolved }

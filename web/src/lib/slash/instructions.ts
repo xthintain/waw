@@ -1,4 +1,4 @@
-/** 与 grok-build xai-grok-tools-api/slash_commands.rs 对齐的指令展开文案 */
+/** 与 Codex CLI goals 对齐的 /goal 指令展开文案 */
 
 export function loopUsageMessage(): string {
   return [
@@ -37,22 +37,32 @@ export function loopScheduleInstruction(args: string): string {
 }
 
 export function goalUsageMessage(): string {
-  return '用法: /goal <目标>\n设定要持续 pursuit 的目标，直到完成。'
+  return [
+    '用法: /goal <目标>',
+    '  /goal              查看当前目标',
+    '  /goal pause        暂停续跑',
+    '  /goal resume       恢复续跑',
+    '  /goal clear        清除目标',
+    '',
+    '目标最长 4000 字符。达成后请调用 update_goal(status:"complete")。',
+  ].join('\n')
 }
 
+/** 首次设定目标时注入 LLM 的系统提示（续跑由服务端自动注入 continuation 模板） */
 export function goalInstruction(objective: string): string {
   return [
     '# /goal — 追求目标',
     '',
     `已设定目标：${objective}`,
     '',
-    '直接推进该目标，尽量在本会话内完成用户要求，少留手动步骤。',
-    '若对话继续，持续 pursuit 直到完成。',
+    '直接推进该目标，尽量在本会话内完成，少留手动步骤。',
+    '服务端会在每轮结束后自动续跑，直到你调用 update_goal(status:"complete") 或用户 pause/clear。',
     '',
-    'TRACKING：拆成具体步骤并逐项完成（可用 todo）。',
+    'TRACKING：拆成具体步骤并逐项完成。',
     'VERIFY：每项改动在真实路径上验证后再继续。',
     '',
-    '仅在目标完全达成时声明完成；若同一问题连续 3 次以上失败才声明 blocked。',
+    '完成前做 completion audit：对照目标检查交付物/测试/证据，确认无遗漏后再 update_goal。',
+    '若 blocked 向用户说明阻塞点，不要误标 complete。',
     '',
     '现在开始。',
   ].join('\n')

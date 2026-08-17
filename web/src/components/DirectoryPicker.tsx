@@ -1,0 +1,166 @@
+// 目录树选择器：新建/编辑工作区时选绝对路径。
+// 通过后端 GET /workspaces/browse 全盘只读浏览子目录；点「选择此目录」返回当前所在目录的绝对路径。
+import { useEffect, useState } from 'react'
+import { formatApiError, workspacesApi } from '../services/api'
+import { Modal } from './models/ModelHubUi'
+
+interface DirectoryPickerProps {
+  open: boolean
+  initialPath?: string
+  title?: string
+  onConfirm: (path: string) => void
+  onClose: () => void
+}
+
+export function DirectoryPicker({
+  open,
+  initialPath,
+  title = '选择工作区目录',
+  onConfirm,
+  onClose,
+}: DirectoryPickerProps) {
+  const [path, setPath] = useState<string>(initialPath || '/')
+  const [dirs, setDirs] = useState<Array<{ path: string; name: string }>>([])
+  const [parent, setParent] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    setPath(initialPath && initialPath !== '' ? initialPath : '/')
+  }, [open, initialPath])
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    setLoading(true)
+    setError(null)
+    void workspacesApi
+      .browse(path)
+      .then((r) => {
+        if (cancelled) return
+        if (!r.ok) {
+          setError(r.error ?? '无法读取目录')
+          setDirs([])
+          return
+        }
+        setDirs(r.directories)
+        setParent(r.parent ?? null)
+      })
+      .catch((err) => {
+        if (cancelled) return
+        setError(formatApiError(err))
+        setDirs([])
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, path])
+
+  if (!open) return null
+
+  const crumbs = path.split('/').filter(Boolean)
+
+  return (
+    <Modal
+      title={title}
+      onClose={onClose}
+      footer={
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            className="rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
+            onClick={onClose}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700"
+            onClick={() => path && onConfirm(path)}
+          >
+            选择此目录
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        {/* 面包屑 */}
+        <div className="flex flex-wrap items-center gap-1 font-mono text-xs text-gray-600">
+          <button type="button" className="hover:underline" onClick={() => setPath('/')}>
+            /
+          </button>
+          {crumbs.map((c, i) => {
+            const p = '/' + crumbs.slice(0, i + 1).join('/')
+            return i === crumbs.length - 1 ? (
+              <span key={i} className="font-medium text-gray-800">
+                {c}
+              </span>
+            ) : (
+              <button key={i} type="button" className="hover:underline" onClick={() => setPath(p)}>
+                {c}
+              </button>
+            )
+          })}
+        </div>
+
+        {/* 返回上级 */}
+        {parent ? (
+          <button
+            type="button"
+            className="text-xs text-sky-600 hover:underline"
+            onClick={() => setPath(parent)}
+          >
+            ↑ 上级
+          </button>
+        ) : null}
+
+        {error && (
+          <p
+            className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700"
+            role="alert"
+          >
+            {error}
+          </p>
+        )}
+
+        {/* 子目录列表 */}
+        <div className="max-h-60 overflow-y-auto rounded-lg border border-gray-200">
+          {loading ? (
+            <p className="px-3 py-4 text-center text-xs text-gray-400">加载中…</p>
+          ) : dirs.length === 0 ? (
+            <p className="px-3 py-4 text-center text-xs text-gray-400">（无子目录）</p>
+          ) : (
+            <ul>
+              {dirs.map((d) => (
+                <li key={d.path}>
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-gray-700 hover:bg-sky-50"
+                    onClick={() => setPath(d.path)}
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="h-4 w-4 shrink-0 text-amber-500"
+                      fill="currentColor"
+                    >
+                      <path d="M3 5a2 2 0 012-2h5l2 2h7a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
+                    </svg>
+                    <span className="min-w-0 flex-1 truncate">{d.name}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <p className="text-[11px] leading-relaxed text-gray-400">
+          单击子目录进入；点「选择此目录」以当前所在目录作为工作区根。
+        </p>
+      </div>
+    </Modal>
+  )
+}

@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
@@ -35,9 +35,22 @@ const MD_CLASS =
   '[&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--color-line-strong)] [&_blockquote]:pl-3 [&_blockquote]:text-[var(--color-ink-muted)] ' +
   '[&_a]:text-[var(--color-accent)] [&_a]:underline [&_img]:my-2 [&_img]:max-h-64 [&_img]:rounded'
 
-export function MarkdownBody({ text, streaming }: { text: string; streaming?: boolean }) {
+// 超长文本折叠阈值：超过则默认收起，预览前 N 字符，点击展开全量 markdown。
+const LONG_TEXT_THRESHOLD = 2500
+const LONG_PREVIEW_LEN = 1800
+
+export const MarkdownBody = memo(function MarkdownBody({
+  text,
+  streaming,
+}: {
+  text: string
+  streaming?: boolean
+}) {
+  const [expanded, setExpanded] = useState(false)
   const normalized = normalizeAssistantMarkdown(text)
   const display = streaming ? stabilizeStreamingMarkdown(normalized) : normalized
+  const isLong = !streaming && display.length > LONG_TEXT_THRESHOLD
+  const renderText = isLong && !expanded ? display.slice(0, LONG_PREVIEW_LEN) : display
   return (
     <div className={MD_CLASS}>
       <ReactMarkdown
@@ -78,11 +91,22 @@ export function MarkdownBody({ text, streaming }: { text: string; streaming?: bo
           },
         }}
       >
-        {display}
+        {renderText}
       </ReactMarkdown>
+      {isLong && !expanded ? (
+        <div className="mt-2">
+          <button
+            type="button"
+            className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] px-3 py-1 text-xs text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+            onClick={() => setExpanded(true)}
+          >
+            展开全文（{display.length.toLocaleString()} 字符）
+          </button>
+        </div>
+      ) : null}
     </div>
   )
-}
+})
 
 function stabilizeStreamingMarkdown(text: string): string {
   let s = text

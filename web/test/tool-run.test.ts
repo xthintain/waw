@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  extractActionDescription,
-  extractShellCommand,
-  isJsonDebrisLine,
-  resultPreviewText,
-  truncateCommandPreview,
-} from '../src/lib/tool-run'
-import type { CallToolResult } from '@waw/shared-types'
+import { extractActionDescription, isJsonDebrisLine, toolCategory } from '../src/lib/tool-run'
 
 describe('extractActionDescription', () => {
   it('从 args.description 提取且不截断', () => {
@@ -24,55 +17,18 @@ describe('extractActionDescription', () => {
   })
 })
 
-describe('resultPreviewText', () => {
-  it('shell 输出摘要含 exit 与首行 stdout', () => {
-    const result: CallToolResult = {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({ exitCode: 0, stdout: 'hi\n', stderr: '' }),
-        },
-      ],
-    }
-    expect(resultPreviewText('shell_exec', result)).toBe('exit 0 · hi')
-  })
-
-  it('pretty JSON 首行是 { 时不直接展示大括号', () => {
-    const result: CallToolResult = {
-      content: [
-        {
-          type: 'text',
-          text: '{\n  "query": "mem",\n  "hits": [1, 2]\n}',
-        },
-      ],
-    }
-    const preview = resultPreviewText('search_tools', result)
-    expect(preview).toBeTruthy()
-    expect(preview).not.toMatch(/^[{[]/)
-    expect(preview).toContain('mem')
-  })
-
-  it('纯碎片 { / [ 返回 null', () => {
-    expect(
-      resultPreviewText('echo', {
-        content: [{ type: 'text', text: '{' }],
-      }),
-    ).toBeNull()
+describe('isJsonDebrisLine', () => {
+  it('识别纯碎片', () => {
     expect(isJsonDebrisLine('{')).toBe(true)
     expect(isJsonDebrisLine('[')).toBe(true)
+    expect(isJsonDebrisLine('ok')).toBe(false)
   })
 })
 
-describe('extractShellCommand / truncateCommandPreview', () => {
-  it('提取并压缩空白', () => {
-    expect(extractShellCommand({ command: '  ls  -la  ' })).toBe('ls -la')
-  })
-
-  it('过长命令标题省略，完整命令仍可取出', () => {
-    const long = `echo ${'a'.repeat(80)}`
-    expect(extractShellCommand({ command: long })).toBe(long)
-    const preview = truncateCommandPreview(long)
-    expect(preview.endsWith('…')).toBe(true)
-    expect(preview.length).toBe(49)
+describe('toolCategory', () => {
+  it('识别内置工具类别', () => {
+    expect(toolCategory('shell_exec')).toBe('shell')
+    expect(toolCategory('switch_workspace')).toBe('workspace')
+    expect(toolCategory('echo')).toBe('default')
   })
 })

@@ -28,6 +28,12 @@ export function verifyWsToken(url: string | undefined, secret: string): WsAuthUs
   }
 }
 
+/** 导出供连接时缓存，便于服务端代拉上传附件。 */
+export function extractWsAccessToken(url: string | undefined): string | undefined {
+  if (!url) return undefined
+  return extractQueryToken(url)
+}
+
 function extractQueryToken(url: string): string | undefined {
   const qIndex = url.indexOf('?')
   if (qIndex < 0) {

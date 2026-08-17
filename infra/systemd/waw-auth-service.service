@@ -1,6 +1,7 @@
 [Unit]
 Description=WAW auth-service (port 3002)
-After=network.target
+After=network.target waw-postgres.service
+Wants=waw-postgres.service
 PartOf=waw.target
 
 [Service]

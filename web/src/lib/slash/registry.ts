@@ -6,7 +6,17 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
     name: 'goal',
     prefix: '/',
     description: '设定持续 pursuit 的目标（基于 loop 续跑）',
-    usage: '/goal <目标> | /goal status|pause|resume|clear',
+    usage: '/goal <目标> | /goal | /goal pause|resume|clear',
+    category: 'builtin',
+    implemented: true,
+    argsRequired: false,
+    argPlaceholder: '<目标>',
+  },
+  {
+    name: 'plan',
+    prefix: '/',
+    description: 'Plan 模式：用 scaffold 生成有序必须完成清单（UI 展示，不进模型上下文）',
+    usage: '/plan <目标> | /plan | /plan pause|resume|done|clear',
     category: 'builtin',
     implemented: true,
     argsRequired: false,
@@ -56,10 +66,15 @@ export const DOLLAR_PANEL_COMMANDS: Array<{
   { name: 'plugins', aliases: ['plugin'], tab: 'plugin', description: '打开插件面板' },
 ]
 
-const GOAL_SUBCOMMANDS = ['status', 'pause', 'resume', 'clear', 'edit'] as const
+const GOAL_SUBCOMMANDS = ['pause', 'resume', 'clear', 'edit'] as const
+const PLAN_SUBCOMMANDS = ['pause', 'resume', 'done', 'status', 'clear'] as const
 
 export function isGoalSubcommand(token: string): boolean {
   return (GOAL_SUBCOMMANDS as readonly string[]).includes(token.toLowerCase())
+}
+
+export function isPlanSubcommand(token: string): boolean {
+  return (PLAN_SUBCOMMANDS as readonly string[]).includes(token.toLowerCase())
 }
 
 export function listCommandsForPrefix(prefix: '/' | '$'): SlashCommandDef[] {

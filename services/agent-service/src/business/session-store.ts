@@ -11,16 +11,20 @@ export interface SessionRecord {
   gitBranch?: string
   gitRemote?: string
   boundWorkflowTemplateId?: string
+  remoteTargetId?: string
+  workspaceId?: string
 }
 
 export type SessionMetaPatch = Partial<
   Pick<SessionRecord, 'activeModelId' | 'reasoningEffort' | 'gitBranch' | 'gitRemote'>
 > & {
   boundWorkflowTemplateId?: string | null
+  remoteTargetId?: string | null
+  workspaceId?: string | null
 }
 
 export interface SessionStore {
-  create(userId: string, title?: string): Promise<SessionRecord>
+  create(userId: string, title?: string, opts?: { workspaceId?: string }): Promise<SessionRecord>
   list(userId: string, opts?: { includeArchived?: boolean }): Promise<SessionRecord[]>
   get(userId: string, sessionId: string): Promise<SessionRecord | undefined>
   touch(userId: string, sessionId: string): Promise<void>
@@ -39,7 +43,11 @@ export interface SessionStore {
 export class InMemorySessionStore implements SessionStore {
   private sessions = new Map<string, SessionRecord>()
 
-  async create(userId: string, title = '新会话'): Promise<SessionRecord> {
+  async create(
+    userId: string,
+    title = '新会话',
+    opts?: { workspaceId?: string },
+  ): Promise<SessionRecord> {
     const now = new Date().toISOString()
     const id = `s${this.sessions.size + 1}-${Date.now().toString(36)}`
     const rec: SessionRecord = {
@@ -49,6 +57,7 @@ export class InMemorySessionStore implements SessionStore {
       createdAt: now,
       updatedAt: now,
       archived: false,
+      ...(opts?.workspaceId ? { workspaceId: opts.workspaceId } : {}),
     }
     this.sessions.set(id, rec)
     return rec
@@ -131,6 +140,12 @@ export class InMemorySessionStore implements SessionStore {
     if (patch.gitRemote !== undefined) rec.gitRemote = patch.gitRemote
     if (patch.boundWorkflowTemplateId !== undefined) {
       rec.boundWorkflowTemplateId = patch.boundWorkflowTemplateId || undefined
+    }
+    if (patch.remoteTargetId !== undefined) {
+      rec.remoteTargetId = patch.remoteTargetId || undefined
+    }
+    if (patch.workspaceId !== undefined) {
+      rec.workspaceId = patch.workspaceId || undefined
     }
     rec.updatedAt = new Date().toISOString()
     return rec

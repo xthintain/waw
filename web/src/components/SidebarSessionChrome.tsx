@@ -1,8 +1,20 @@
 // 侧栏：顶栏图标（清空/新增）+ 底栏可折叠历史 / 归档区。
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Session } from '@waw/shared-types'
-import { formatApiError, workspaceApi } from '../services/api'
+import {
+  formatApiError,
+  llmHubApi,
+  sessionsApi,
+  settingsApi,
+  workspaceApi,
+  workspacesApi,
+} from '../services/api'
 import { persistSessionId, useUiStore } from '../stores/ui.store'
+import { ConfirmDialog } from './ui/ConfirmDialog'
+import { WorkspaceProjectModal } from './chat/WorkspaceProjectModal'
+import type { WorkspaceProject } from '@waw/shared-types'
+
+const MODEL_STORAGE_KEY = 'waw.chat.modelId'
 
 function IconBtn({
   label,
@@ -31,6 +43,8 @@ function IconBtn({
 
 function useSessionSidebarActions() {
   const activeSessionId = useUiStore((s) => s.activeSessionId)
+  const activeWorkspaceId = useUiStore((s) => s.activeWorkspaceId)
+  const setActiveWorkspaceId = useUiStore((s) => s.setActiveWorkspaceId)
   const openChatSession = useUiStore((s) => s.openChatSession)
   const bumpSessionList = useUiStore((s) => s.bumpSessionList)
   const setActiveSessionId = useUiStore((s) => s.setActiveSessionId)
@@ -45,10 +59,30 @@ function useSessionSidebarActions() {
     }))
   }
 
-  async function onNew(): Promise<void> {
+  async function onNew(workspaceId?: string | null): Promise<void> {
     setBusy(true)
     try {
-      const s = await workspaceApi.createSession()
+      const wid = workspaceId ?? activeWorkspaceId
+      if (wid) setActiveWorkspaceId(wid)
+      const s = wid ? await workspacesApi.createSession(wid) : await workspaceApi.createSession()
+      // 新建会话立即写入 Hub 模型默认推理强度，避免与模型配置脱节
+      try {
+        const snap = await llmHubApi.snapshot()
+        const stored = sessionStorage.getItem(MODEL_STORAGE_KEY)
+        const model =
+          (stored ? snap.models.find((m) => m.id === stored) : undefined) ??
+          snap.models.find((m) => m.id === snap.activeModelId) ??
+          snap.models[0]
+        if (model) {
+          await sessionsApi.updateMeta(s.id, {
+            activeModelId: model.id,
+            reasoningEffort: model.defaultReasoningEffort,
+          })
+          sessionStorage.setItem(MODEL_STORAGE_KEY, model.id)
+        }
+      } catch {
+        // 元数据失败不阻断建会话
+      }
       bumpSessionList()
       openChatSession(s.id)
     } finally {
@@ -56,11 +90,15 @@ function useSessionSidebarActions() {
     }
   }
 
-  async function onClearAll(): Promise<void> {
+  /** 按项目根清空：只删该组内未归档会话 */
+  async function onClearGroup(sessionIds: string[]): Promise<void> {
+    if (sessionIds.length === 0) return
     setBusy(true)
     try {
-      await workspaceApi.clearActiveSessions()
-      resetActiveChat()
+      for (const id of sessionIds) {
+        await workspaceApi.deleteSession(id)
+      }
+      if (activeSessionId && sessionIds.includes(activeSessionId)) resetActiveChat()
       bumpSessionList()
     } finally {
       setBusy(false)
@@ -102,7 +140,7 @@ function useSessionSidebarActions() {
   return {
     busy,
     onNew,
-    onClearAll,
+    onClearGroup,
     onDelete,
     onArchive,
     onUnarchive,
@@ -112,36 +150,9 @@ function useSessionSidebarActions() {
 }
 
 export function SidebarHeader() {
-  const { busy, onNew, onClearAll } = useSessionSidebarActions()
   return (
-    <div className="mb-3 flex items-center justify-between gap-1">
-      <h1 className="truncate text-lg font-bold">Agent 工作区</h1>
-      <div className="flex shrink-0 items-center gap-0.5">
-        <IconBtn label="清空会话" onClick={() => void onClearAll()} disabled={busy}>
-          <svg
-            viewBox="0 0 24 24"
-            className="h-4 w-4"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
-            <path d="M3 6h18" />
-            <path d="M8 6V4h8v2" />
-            <path d="M19 6l-1 14H6L5 6" />
-          </svg>
-        </IconBtn>
-        <IconBtn label="新增会话" onClick={() => void onNew()} disabled={busy}>
-          <svg
-            viewBox="0 0 24 24"
-            className="h-4 w-4"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
-            <path d="M12 5v14M5 12h14" />
-          </svg>
-        </IconBtn>
-      </div>
+    <div className="mb-1 flex items-center justify-between gap-1">
+      <h1 className="shell-brand">Agent 工作区</h1>
     </div>
   )
 }
@@ -182,25 +193,54 @@ function SectionToggle({
 }
 
 export function SidebarHistory() {
-  const historyExpanded = useUiStore((s) => s.historyExpanded)
-  const setHistoryExpanded = useUiStore((s) => s.setHistoryExpanded)
   const archiveExpanded = useUiStore((s) => s.archiveExpanded)
   const setArchiveExpanded = useUiStore((s) => s.setArchiveExpanded)
   const sessionListNonce = useUiStore((s) => s.sessionListNonce)
-  const { busy, onDelete, onArchive, onUnarchive, openChatSession, activeSessionId } =
-    useSessionSidebarActions()
+  const activeWorkspaceId = useUiStore((s) => s.activeWorkspaceId)
+  const setActiveWorkspaceId = useUiStore((s) => s.setActiveWorkspaceId)
+  const {
+    busy,
+    onNew,
+    onClearGroup,
+    onDelete,
+    onArchive,
+    onUnarchive,
+    openChatSession,
+    activeSessionId,
+  } = useSessionSidebarActions()
   const [sessions, setSessions] = useState<Session[]>([])
+  const [projects, setProjects] = useState<WorkspaceProject[]>([])
   const [listError, setListError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null)
+  const [pendingClearGroup, setPendingClearGroup] = useState<{
+    label: string
+    sessionIds: string[]
+  } | null>(null)
+  const [projectModal, setProjectModal] = useState<
+    { mode: 'create' } | { mode: 'edit'; project: WorkspaceProject } | null
+  >(null)
+  const [projectBusy, setProjectBusy] = useState(false)
+  const [projectError, setProjectError] = useState<string | null>(null)
+  const [defaultPrimaryRoot, setDefaultPrimaryRoot] = useState('')
+  /** 折叠的项目根 id；默认不在集合内 = 展开 */
+  const [collapsedRootIds, setCollapsedRootIds] = useState<Set<string>>(() => new Set())
 
   const reload = useCallback(async () => {
     try {
       setListError(null)
-      setSessions(await workspaceApi.listSessions(true))
+      // 先拉工作区（触发服务端 orphan → 默认根挂靠），再拉会话，避免并行竞态
+      const wps = await workspacesApi.list().catch(() => [] as WorkspaceProject[])
+      const sess = await workspaceApi.listSessions(true)
+      setProjects(wps)
+      setSessions(sess)
+      if (!useUiStore.getState().activeWorkspaceId && wps[0]) {
+        setActiveWorkspaceId(wps[0].id)
+      }
     } catch (err) {
       setListError(formatApiError(err))
     }
-  }, [])
+  }, [setActiveWorkspaceId])
 
   useEffect(() => {
     void reload()
@@ -209,14 +249,77 @@ export function SidebarHistory() {
   const activeSessions = useMemo(() => sessions.filter((s) => !s.archived), [sessions])
   const archivedSessions = useMemo(() => sessions.filter((s) => s.archived), [sessions])
 
-  async function handleDelete(id: string, title: string): Promise<void> {
-    if (
-      !window.confirm(
-        `确定删除会话「${title}」？\n\n将从数据库永久删除该会话及消息记录，无法恢复。`,
-      )
-    ) {
-      return
+  const grouped = useMemo(() => {
+    const byId = new Map<string, Session[]>()
+    const orphan: Session[] = []
+    for (const s of activeSessions) {
+      if (s.workspaceId) {
+        const list = byId.get(s.workspaceId) ?? []
+        list.push(s)
+        byId.set(s.workspaceId, list)
+      } else {
+        orphan.push(s)
+      }
     }
+    return { byId, orphan }
+  }, [activeSessions])
+
+  async function openCreateWorkspace(): Promise<void> {
+    setProjectError(null)
+    try {
+      const s = await settingsApi.get()
+      setDefaultPrimaryRoot(s.workspaceRoot || '')
+    } catch {
+      setDefaultPrimaryRoot('')
+    }
+    setProjectModal({ mode: 'create' })
+  }
+
+  function openEditWorkspace(p: WorkspaceProject): void {
+    setProjectError(null)
+    setProjectModal({ mode: 'edit', project: p })
+  }
+
+  async function submitProjectModal(values: {
+    name: string
+    primaryRoot: string
+    extraRoots: string[]
+  }): Promise<void> {
+    if (!projectModal) return
+    setProjectBusy(true)
+    setProjectError(null)
+    try {
+      if (projectModal.mode === 'create') {
+        const p = await workspacesApi.create({
+          name: values.name,
+          primaryRoot: values.primaryRoot,
+          ...(values.extraRoots.length ? { extraRoots: values.extraRoots } : {}),
+        })
+        setActiveWorkspaceId(p.id)
+      } else {
+        await workspacesApi.update(projectModal.project.id, {
+          name: values.name,
+          primaryRoot: values.primaryRoot,
+          extraRoots: values.extraRoots,
+        })
+      }
+      setProjectModal(null)
+      await reload()
+    } catch (err) {
+      setProjectError(formatApiError(err))
+    } finally {
+      setProjectBusy(false)
+    }
+  }
+
+  async function handleDelete(id: string, title: string): Promise<void> {
+    setPendingDelete({ id, title })
+  }
+
+  async function confirmDelete(): Promise<void> {
+    if (!pendingDelete) return
+    const { id } = pendingDelete
+    setPendingDelete(null)
     setActionError(null)
     const prev = sessions
     setSessions((list) => list.filter((s) => s.id !== id))
@@ -225,6 +328,19 @@ export function SidebarHistory() {
       await reload()
     } catch (err) {
       setSessions(prev)
+      setActionError(formatApiError(err))
+    }
+  }
+
+  async function confirmClearGroup(): Promise<void> {
+    if (!pendingClearGroup) return
+    const { sessionIds } = pendingClearGroup
+    setPendingClearGroup(null)
+    setActionError(null)
+    try {
+      await onClearGroup(sessionIds)
+      await reload()
+    } catch (err) {
       setActionError(formatApiError(err))
     }
   }
@@ -245,98 +361,287 @@ export function SidebarHistory() {
     try {
       await onUnarchive(id)
       await reload()
-      setHistoryExpanded(true)
     } catch (err) {
       setActionError(formatApiError(err))
     }
   }
 
+  function toggleRootCollapsed(id: string): void {
+    setCollapsedRootIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  function isRootExpanded(id: string): boolean {
+    return !collapsedRootIds.has(id)
+  }
+
   return (
-    <div className="mt-auto border-t border-gray-200 pt-2">
+    <div className="flex h-full min-h-0 flex-col">
       {(listError || actionError) && (
-        <p className="mb-1 px-2 text-xs text-red-600" role="alert">
+        <p className="mb-1 px-1 text-xs text-red-600" role="alert">
           {listError || actionError}
         </p>
       )}
 
-      <SectionToggle
-        label="历史"
-        expanded={historyExpanded}
-        onToggle={() => setHistoryExpanded(!historyExpanded)}
-        count={activeSessions.length}
-      />
-      {historyExpanded && (
-        <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-sm">
-          {activeSessions.length === 0 && !listError && (
-            <li className="px-2 py-2 text-xs text-gray-400">暂无会话</li>
-          )}
-          {activeSessions.map((s) => {
-            const active = s.id === activeSessionId
-            return (
-              <li key={s.id}>
-                <div
-                  className={
-                    active
-                      ? 'group flex items-center gap-0.5 rounded bg-gray-200'
-                      : 'group flex items-center gap-0.5 rounded hover:bg-gray-100'
-                  }
+      <div className="ws-rail-label">
+        <span>工作区</span>
+        <button
+          type="button"
+          className="text-[11px] font-medium normal-case tracking-normal text-[var(--color-accent)] hover:underline"
+          onClick={() => void openCreateWorkspace()}
+        >
+          + 添加工作区
+        </button>
+      </div>
+
+      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
+        {projects.length === 0 && grouped.orphan.length === 0 && !listError && (
+          <p className="px-2 py-3 text-xs text-[var(--color-ink-muted)]">暂无工作区</p>
+        )}
+        {projects.map((p) => {
+          const selected = p.id === activeWorkspaceId
+          const list = grouped.byId.get(p.id) ?? []
+          const expanded = isRootExpanded(p.id)
+          const folder =
+            p.name?.trim() || p.primaryRoot.split('/').filter(Boolean).pop() || p.primaryRoot
+          return (
+            <div key={p.id} className="ws-project" data-selected={selected}>
+              <div className="ws-row" data-selected={selected}>
+                <button
+                  type="button"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--color-ink-muted)] hover:bg-[var(--color-panel-deep)] hover:text-[var(--color-ink)]"
+                  aria-label={expanded ? '折叠' : '展开'}
+                  aria-expanded={expanded}
+                  onClick={() => toggleRootCollapsed(p.id)}
                 >
+                  <svg
+                    viewBox="0 0 24 24"
+                    className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-90' : ''}`}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                  >
+                    <path d="M9 6l6 6-6 6" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  className="ws-row-main text-left"
+                  onClick={() => {
+                    setActiveWorkspaceId(p.id)
+                    if (!isRootExpanded(p.id)) {
+                      setCollapsedRootIds((prev) => {
+                        const next = new Set(prev)
+                        next.delete(p.id)
+                        return next
+                      })
+                    }
+                  }}
+                  title={p.primaryRoot}
+                >
+                  <span className="ws-row-name block">
+                    {folder}
+                    <span className="ml-1 font-normal text-[var(--color-ink-muted)]">
+                      ({list.length})
+                    </span>
+                  </span>
+                  <span className="ws-row-path block">{p.primaryRoot}</span>
+                </button>
+                {p.extraRoots.length > 0 ? (
+                  <span className="ws-row-meta shrink-0">+{p.extraRoots.length}</span>
+                ) : null}
+                <span className="ws-row-actions">
+                  <IconBtn
+                    label="新对话"
+                    disabled={busy}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void onNew(p.id)
+                    }}
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="h-3.5 w-3.5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <path d="M12 5v14M5 12h14" />
+                    </svg>
+                  </IconBtn>
+                  <IconBtn
+                    label="清空本组"
+                    disabled={busy || list.length === 0}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setPendingClearGroup({
+                        label: folder,
+                        sessionIds: list.map((s) => s.id),
+                      })
+                    }}
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="h-3.5 w-3.5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <path d="M3 6h18" />
+                      <path d="M8 6V4h8v2" />
+                      <path d="M19 6l-1 14H6L5 6" />
+                    </svg>
+                  </IconBtn>
                   <button
                     type="button"
-                    className="min-w-0 flex-1 truncate px-2 py-1.5 text-left"
-                    onClick={() => openChatSession(s.id)}
-                    title={s.title}
+                    className="shrink-0 text-[10px] text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] hover:underline"
+                    onClick={() => openEditWorkspace(p)}
                   >
-                    {s.title}
+                    编辑
                   </button>
-                  <div className="flex shrink-0 opacity-70 group-hover:opacity-100">
-                    <IconBtn
-                      label="归档"
-                      disabled={busy}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void handleArchive(s.id)
-                      }}
+                </span>
+              </div>
+              {expanded ? (
+                <ul className="ws-threads space-y-0.5">
+                  {list.length === 0 ? (
+                    <li className="px-2 py-1 text-[10px] text-[var(--color-ink-muted)]">
+                      暂无对话
+                    </li>
+                  ) : (
+                    list.map((s) => {
+                      const active = s.id === activeSessionId
+                      return (
+                        <li key={s.id}>
+                          <div className="thread-row" data-active={active}>
+                            <button
+                              type="button"
+                              className="thread-title"
+                              onClick={() => {
+                                setActiveWorkspaceId(p.id)
+                                openChatSession(s.id)
+                              }}
+                              title={s.title}
+                            >
+                              {s.title}
+                            </button>
+                            <div className="flex shrink-0 opacity-60 hover:opacity-100">
+                              <IconBtn
+                                label="归档"
+                                disabled={busy}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  void handleArchive(s.id)
+                                }}
+                              >
+                                <svg
+                                  viewBox="0 0 24 24"
+                                  className="h-3.5 w-3.5"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                >
+                                  <rect x="3" y="4" width="18" height="4" rx="1" />
+                                  <path d="M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8" />
+                                  <path d="M10 12h4" />
+                                </svg>
+                              </IconBtn>
+                              <IconBtn
+                                label="删除"
+                                disabled={busy}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  void handleDelete(s.id, s.title)
+                                }}
+                              >
+                                <svg
+                                  viewBox="0 0 24 24"
+                                  className="h-3.5 w-3.5"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                >
+                                  <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
+                                </svg>
+                              </IconBtn>
+                            </div>
+                          </div>
+                        </li>
+                      )
+                    })
+                  )}
+                </ul>
+              ) : null}
+            </div>
+          )
+        })}
+        {grouped.orphan.length > 0 && (
+          <ul className="mt-1 space-y-0.5 px-0.5">
+            {grouped.orphan.map((s) => {
+              const active = s.id === activeSessionId
+              return (
+                <li key={s.id}>
+                  <div className="thread-row" data-active={active}>
+                    <button
+                      type="button"
+                      className="thread-title"
+                      onClick={() => openChatSession(s.id)}
+                      title={s.title}
                     >
-                      <svg
-                        viewBox="0 0 24 24"
-                        className="h-3.5 w-3.5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
+                      {s.title}
+                    </button>
+                    <div className="flex shrink-0 opacity-60 hover:opacity-100">
+                      <IconBtn
+                        label="归档"
+                        disabled={busy}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void handleArchive(s.id)
+                        }}
                       >
-                        <rect x="3" y="4" width="18" height="4" rx="1" />
-                        <path d="M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8" />
-                        <path d="M10 12h4" />
-                      </svg>
-                    </IconBtn>
-                    <IconBtn
-                      label="删除"
-                      disabled={busy}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void handleDelete(s.id, s.title)
-                      }}
-                    >
-                      <svg
-                        viewBox="0 0 24 24"
-                        className="h-3.5 w-3.5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
+                        <svg
+                          viewBox="0 0 24 24"
+                          className="h-3.5 w-3.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        >
+                          <rect x="3" y="4" width="18" height="4" rx="1" />
+                          <path d="M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8" />
+                          <path d="M10 12h4" />
+                        </svg>
+                      </IconBtn>
+                      <IconBtn
+                        label="删除"
+                        disabled={busy}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void handleDelete(s.id, s.title)
+                        }}
                       >
-                        <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
-                      </svg>
-                    </IconBtn>
+                        <svg
+                          viewBox="0 0 24 24"
+                          className="h-3.5 w-3.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        >
+                          <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
+                        </svg>
+                      </IconBtn>
+                    </div>
                   </div>
-                </div>
-              </li>
-            )
-          })}
-        </ul>
-      )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
 
-      <div className="mt-2 border-t border-gray-100 pt-1">
+      <div className="mt-1 border-t border-[var(--color-line)] pt-1">
         <SectionToggle
           label="归档"
           expanded={archiveExpanded}
@@ -344,22 +649,22 @@ export function SidebarHistory() {
           count={archivedSessions.length}
         />
         {archiveExpanded && (
-          <ul className="mt-1 max-h-36 space-y-0.5 overflow-y-auto text-sm">
+          <ul className="mt-1 max-h-28 space-y-0.5 overflow-y-auto text-sm">
             {archivedSessions.length === 0 && !listError && (
-              <li className="px-2 py-2 text-xs text-gray-400">暂无归档</li>
+              <li className="px-2 py-2 text-xs text-[var(--color-ink-muted)]">暂无归档</li>
             )}
             {archivedSessions.map((s) => (
               <li key={s.id}>
-                <div className="group flex items-center gap-0.5 rounded hover:bg-gray-100">
+                <div className="thread-row">
                   <button
                     type="button"
-                    className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-gray-600"
+                    className="thread-title text-[var(--color-ink-muted)]"
                     onClick={() => openChatSession(s.id)}
                     title={`${s.title}（已归档）`}
                   >
                     {s.title}
                   </button>
-                  <div className="flex shrink-0 opacity-70 group-hover:opacity-100">
+                  <div className="flex shrink-0 opacity-60 hover:opacity-100">
                     <IconBtn
                       label="恢复"
                       disabled={busy}
@@ -404,6 +709,51 @@ export function SidebarHistory() {
           </ul>
         )}
       </div>
+
+      <ConfirmDialog
+        open={pendingDelete != null}
+        title="删除会话"
+        message={
+          pendingDelete
+            ? `确定删除会话「${pendingDelete.title}」？\n\n将从数据库永久删除该会话及消息记录，无法恢复。`
+            : ''
+        }
+        confirmLabel="删除"
+        danger
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => void confirmDelete()}
+      />
+
+      <ConfirmDialog
+        open={pendingClearGroup != null}
+        title="清空本组对话"
+        message={
+          pendingClearGroup
+            ? `确定清空「${pendingClearGroup.label}」下的 ${pendingClearGroup.sessionIds.length} 条对话？\n\n仅删除该项目根下的未归档会话，归档区不受影响。`
+            : ''
+        }
+        confirmLabel="清空"
+        danger
+        onCancel={() => setPendingClearGroup(null)}
+        onConfirm={() => void confirmClearGroup()}
+      />
+
+      {projectModal ? (
+        <WorkspaceProjectModal
+          mode={projectModal.mode}
+          initial={projectModal.mode === 'edit' ? projectModal.project : null}
+          defaultPrimaryRoot={defaultPrimaryRoot}
+          busy={projectBusy}
+          error={projectError}
+          onClose={() => {
+            if (!projectBusy) {
+              setProjectModal(null)
+              setProjectError(null)
+            }
+          }}
+          onSubmit={submitProjectModal}
+        />
+      ) : null}
     </div>
   )
 }

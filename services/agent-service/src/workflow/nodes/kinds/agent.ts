@@ -1,5 +1,5 @@
 import type { AgentStreamEvent } from '@waw/shared-types'
-import { AGENT_SYSTEM_PROMPT } from '../../../agents/agent-system-prompt'
+import { buildAgentSystemPrompt } from '../../../agents/build-agent-system-prompt'
 import { RunToolSurface } from '../../../business/tools/run-tool-surface'
 import { defineNode } from '../kind'
 
@@ -45,10 +45,11 @@ export const Agent = defineNode({
       ctx.tools,
       ctx.getToolUseCount ? { getUseCount: ctx.getToolUseCount } : undefined,
     )
-    const baseSystem =
-      AGENT_SYSTEM_PROMPT +
-      toolSurface.formatCatalogForPrompt() +
-      (extraSystem ? `\n\n## 本节点系统说明\n${extraSystem}` : '')
+    const baseSystem = buildAgentSystemPrompt({
+      registry: ctx.tools,
+      toolSurface,
+      extraSystem: extraSystem || undefined,
+    })
 
     for await (const ev of ctx.agentRunner.run({
       input: prompt,

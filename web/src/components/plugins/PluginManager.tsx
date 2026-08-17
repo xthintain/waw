@@ -9,14 +9,16 @@ import { InstallDialog } from './InstallDialog'
 import { PluginDialog } from './PluginDialog'
 import { PluginEntryCard } from './PluginEntryCard'
 import { type FilterKind, KIND_LABEL } from './pluginConstants'
-import { handleRemove } from './pluginUtils'
 import { ToolList } from './ToolList'
 import { WorkflowRunPanel } from './WorkflowRunPanel'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 
 type HubTab = 'plugins' | 'workflow-run'
 
 export function PluginManager() {
   const pluginHubFilter = useUiStore((s) => s.pluginHubFilter)
+  const pluginHubEpoch = useUiStore((s) => s.pluginHubEpoch)
+  const epochRef = useRef(0)
   const [hubTab, setHubTab] = useState<HubTab>('plugins')
   const [entries, setEntries] = useState<PluginHubEntry[]>([])
   const [filter, setFilter] = useState<FilterKind>(pluginHubFilter)
@@ -28,6 +30,7 @@ export function PluginManager() {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [reloadingId, setReloadingId] = useState<string | null>(null)
   const [seenWorkflowRun, setSeenWorkflowRun] = useState(false)
+  const [pendingRemove, setPendingRemove] = useState<PluginHubEntry | null>(null)
   const hasLoadedRef = useRef(false)
 
   useEffect(() => {
@@ -87,6 +90,14 @@ export function PluginManager() {
   useEffect(() => {
     void refreshList()
   }, [refreshList])
+
+  // 后端插件/工具集合变更（install/import/reload/load_tools）后自动刷新
+  useEffect(() => {
+    if (pluginHubEpoch === 0) return
+    if (epochRef.current === pluginHubEpoch) return
+    epochRef.current = pluginHubEpoch
+    void refreshList()
+  }, [pluginHubEpoch, refreshList])
 
   useEffect(() => {
     if (hubTab === 'workflow-run') setSeenWorkflowRun(true)
@@ -179,17 +190,7 @@ export function PluginManager() {
                 }
                 onReload={() => void reloadOneEntry(entry.id)}
                 onConfigure={() => setConfigEntry(entry)}
-                onRemove={() =>
-                  void handleRemove(
-                    entry,
-                    async () => {
-                      setEntries((prev) => prev.filter((e) => e.id !== entry.id))
-                      if (expandedId === entry.id) setExpandedId(null)
-                      await refreshList()
-                    },
-                    setErr,
-                  )
-                }
+                onRemove={() => setPendingRemove(entry)}
               />
             ))}
           </ul>
@@ -226,6 +227,29 @@ export function PluginManager() {
               }}
             />
           )}
+          <ConfirmDialog
+            open={pendingRemove != null}
+            title="删除插件"
+            message={pendingRemove ? `确定删除插件「${pendingRemove.name}」？` : ''}
+            confirmLabel="删除"
+            danger
+            onCancel={() => setPendingRemove(null)}
+            onConfirm={() => {
+              const entry = pendingRemove
+              setPendingRemove(null)
+              if (!entry) return
+              void (async () => {
+                try {
+                  await pluginHubApi.remove(entry.id)
+                  setEntries((prev) => prev.filter((e) => e.id !== entry.id))
+                  if (expandedId === entry.id) setExpandedId(null)
+                  await refreshList()
+                } catch (error) {
+                  setErr(error instanceof Error ? error.message : String(error))
+                }
+              })()
+            }}
+          />
         </TabPane>
 
         {seenWorkflowRun ? (

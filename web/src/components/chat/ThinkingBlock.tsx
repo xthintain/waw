@@ -13,11 +13,17 @@ function formatDuration(startedAt: number, finishedAt?: number): string {
 export function ThinkingBlock({ block }: { block: AssistantThinkingBlock }) {
   const streaming = block.status === 'streaming'
   const [open, setOpen] = useState(false)
+  // 用 setInterval 每 1s 更新；页面不可见时暂停，避免后台持续高频 setState 拖累主线程（弹窗输入因此卡顿）。
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
     if (!streaming) return
-    const id = window.setInterval(() => setNow(Date.now()), 200)
+    const tick = () => {
+      if (document.visibilityState === 'visible') {
+        setNow(Date.now())
+      }
+    }
+    const id = window.setInterval(tick, 1000)
     return () => window.clearInterval(id)
   }, [streaming])
 

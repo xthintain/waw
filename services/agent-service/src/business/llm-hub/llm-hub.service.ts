@@ -9,10 +9,13 @@ import {
   inferModelConfigDefaults,
   inferWireFormatFromBaseUrl,
   maskApiKey,
-  profileHasKey,
+  probeProviderHealth,
+  probeRemoteModels,
   streamWithProfile,
   wireFormatSupported,
   type LlmProviderProfile,
+  type ProbeHealthResult,
+  type ProbeModelsResult,
 } from '@waw/llm-compat'
 import type {
   AddLlmModelRequest,
@@ -41,8 +44,14 @@ import type {
 import type { LlmMessage, LlmProvider } from '../llm-provider'
 import type { OpenAiTool } from '../tools/tool-registry'
 import { StubLlm } from '../stub-llm'
+import { DEFAULT_OCR_BASE_URL, DEFAULT_OCR_MODEL } from '../ocr/ocr-settings'
+import { resolveOcrMaxTokens } from '../ocr/ocr-max-tokens'
 
 const log = rootLogger.child({ module: 'llm-hub' })
+
+/** LLM Hub 中 OCR vision 供应商 category；与聊天模型同仓，供 read_image 使用。 */
+export const OCR_HUB_CATEGORY = 'ocr'
+export const OCR_HUB_PROVIDER_NAME = 'OCR Vision'
 
 function normalizeStoredProvider(stored: StoredLlmProvider): StoredLlmProvider {
   const wireFormat = inferWireFormatFromBaseUrl(stored.baseUrl, stored.wireFormat)
@@ -159,6 +168,41 @@ export class LlmHubService implements LlmProvider {
       log.info({ id: m.id, modelId: m.modelId }, 'backfilled model config defaults')
     }
 
+    // 仅补齐 supportedReasoningEfforts（过窄时聊天页无法切换）；绝不覆盖用户已保存的 defaultReasoningEffort
+    for (const m of data.models) {
+      const provider = providerMap.get(m.providerId)
+      if (!provider) continue
+      const inferred = inferModelConfigDefaults({
+        presetId: provider.presetId,
+        modelId: m.modelId,
+        wireFormat: provider.wireFormat,
+      })
+      const id = m.modelId.toLowerCase()
+      const isSelfHost =
+        provider.presetId === 'sglang' ||
+        provider.presetId === 'vllm' ||
+        (provider.presetId ?? '').toLowerCase().includes('sglang') ||
+        (provider.presetId ?? '').toLowerCase().includes('vllm')
+      const supportedTooNarrow =
+        inferred.supportedReasoningEfforts.length > 1 &&
+        (m.supportedReasoningEfforts?.length ?? 0) <= 1 &&
+        (isSelfHost ||
+          id.includes('deepseek') ||
+          id.includes('flash') ||
+          inferred.supportedReasoningEfforts.includes('high'))
+      if (!supportedTooNarrow) continue
+      const fixed: StoredLlmModel = {
+        ...m,
+        supportedReasoningEfforts: inferred.supportedReasoningEfforts,
+        updatedAt: new Date().toISOString(),
+      }
+      await resolve(this.repo.upsertModel(fixed))
+      log.info(
+        { id: m.id, modelId: m.modelId, supportedTooNarrow: true },
+        'expanded model supportedReasoningEfforts',
+      )
+    }
+
     if (data.providers.length === 0 && this.agentCfg.llmApiKey) {
       const now = new Date().toISOString()
       const providerId = randomUUID()
@@ -191,6 +235,110 @@ export class LlmHubService implements LlmProvider {
       }
       log.info({ providerId, model: model.modelId }, 'seeded env LLM provider')
     }
+
+    await this.ensureOcrBoundFromEnv()
+  }
+
+  /**
+   * 将 OCR_* 绑定进 LLM Hub（category=ocr），与聊天模型同一 Hub。
+   * 不改写 active chat model。返回 OCR 用的 hub model uuid。
+   */
+  async ensureOcrBoundFromEnv(
+    env: NodeJS.ProcessEnv = process.env,
+  ): Promise<{ hubModelId: string; contextTokens: number } | null> {
+    await this.bootstrap()
+    const apiKey = (env.OCR_API_KEY ?? '').trim()
+    if (!apiKey) return null
+
+    const baseUrl = (env.OCR_BASE_URL ?? DEFAULT_OCR_BASE_URL).trim().replace(/\/+$/, '')
+    const modelId = (env.OCR_MODEL ?? DEFAULT_OCR_MODEL).trim() || DEFAULT_OCR_MODEL
+    const explicitHubId = (env.OCR_HUB_MODEL_ID ?? '').trim()
+    const now = new Date().toISOString()
+    const data = await resolve(this.repo.load())
+
+    if (explicitHubId) {
+      const existing = data.models.find((m) => m.id === explicitHubId)
+      if (existing) {
+        const provider = data.providers.find((p) => p.id === existing.providerId)
+        if (provider) {
+          await resolve(
+            this.repo.upsertProvider({
+              ...provider,
+              apiKey,
+              baseUrl,
+              category: provider.category ?? OCR_HUB_CATEGORY,
+              updatedAt: now,
+            }),
+          )
+          return { hubModelId: existing.id, contextTokens: existing.contextTokens }
+        }
+      }
+    }
+
+    let provider =
+      data.providers.find((p) => p.category === OCR_HUB_CATEGORY) ??
+      data.providers.find(
+        (p) => p.name === OCR_HUB_PROVIDER_NAME || p.baseUrl.replace(/\/+$/, '') === baseUrl,
+      )
+
+    if (!provider) {
+      provider = {
+        id: randomUUID(),
+        name: OCR_HUB_PROVIDER_NAME,
+        baseUrl,
+        apiKey,
+        wireFormat: 'openai_chat',
+        authStrategy: 'bearer',
+        temperature: 0,
+        category: OCR_HUB_CATEGORY,
+        createdAt: now,
+        updatedAt: now,
+      }
+      await resolve(this.repo.upsertProvider(provider))
+      log.info({ providerId: provider.id, baseUrl }, 'seeded OCR provider into LLM Hub')
+    } else {
+      provider = {
+        ...provider,
+        apiKey,
+        baseUrl,
+        category: OCR_HUB_CATEGORY,
+        temperature: 0,
+        updatedAt: now,
+      }
+      await resolve(this.repo.upsertProvider(provider))
+    }
+
+    const models = await resolve(this.repo.modelsForProvider(provider.id))
+    let model = models.find((m) => m.modelId === modelId)
+    const contextTokens = resolveOcrMaxTokens(modelId)
+    if (!model) {
+      const cfg = modelDefaults(provider, modelId, {
+        contextTokens,
+        compressThresholdTokens: Math.floor(contextTokens * 0.85),
+      })
+      model = {
+        id: randomUUID(),
+        providerId: provider.id,
+        modelId,
+        label: 'OCR',
+        ...cfg,
+        createdAt: now,
+        updatedAt: now,
+      }
+      await resolve(this.repo.upsertModel(model))
+      log.info({ hubModelId: model.id, modelId }, 'seeded OCR model into LLM Hub')
+    } else if (model.contextTokens !== contextTokens) {
+      model = {
+        ...model,
+        contextTokens,
+        compressThresholdTokens: Math.floor(contextTokens * 0.85),
+        label: model.label ?? 'OCR',
+        updatedAt: now,
+      }
+      await resolve(this.repo.upsertModel(model))
+    }
+
+    return { hubModelId: model.id, contextTokens: model.contextTokens }
   }
 
   listPresets(): LlmProviderPresetDto[] {
@@ -209,6 +357,7 @@ export class LlmHubService implements LlmProvider {
         isOfficial,
         icon,
         iconColor,
+        requiresBaseUrl,
       }) => ({
         id,
         name,
@@ -223,6 +372,7 @@ export class LlmHubService implements LlmProvider {
         isOfficial,
         icon,
         iconColor,
+        requiresBaseUrl,
       }),
     )
   }
@@ -260,19 +410,27 @@ export class LlmHubService implements LlmProvider {
     if (!wireFormatSupported(preset.wireFormat)) {
       throw new Error(`wire format not supported yet: ${preset.wireFormat}`)
     }
+    const baseUrl = body.baseUrl?.trim() || preset.baseUrl
+    if (preset.requiresBaseUrl && !body.baseUrl?.trim()) {
+      throw new Error('该预设为自托管，请填写 Base URL（例如 http://192.168.x.x:30000/v1）')
+    }
+    if (!baseUrl) {
+      throw new Error('baseUrl is required')
+    }
     const now = new Date().toISOString()
     const providerId = randomUUID()
     const storedProvider: StoredLlmProvider = {
       id: providerId,
       name: body.name?.trim() || preset.name,
       presetId: preset.id,
-      baseUrl: preset.baseUrl,
+      baseUrl,
       apiKey: body.apiKey?.trim() || undefined,
       wireFormat: preset.wireFormat,
       authStrategy: preset.authStrategy,
       temperature: body.temperature ?? 0.2,
       websiteUrl: preset.websiteUrl,
       category: preset.category,
+      dsmlCompat: body.dsmlCompat ?? false,
       createdAt: now,
       updatedAt: now,
     }
@@ -314,6 +472,7 @@ export class LlmHubService implements LlmProvider {
       temperature: body.temperature ?? 0.2,
       websiteUrl: body.websiteUrl,
       category: body.category,
+      dsmlCompat: body.dsmlCompat ?? false,
       createdAt: now,
       updatedAt: now,
     }
@@ -351,6 +510,7 @@ export class LlmHubService implements LlmProvider {
       wireFormat: body.wireFormat ?? existing.wireFormat,
       authStrategy: body.authStrategy ?? existing.authStrategy,
       temperature: body.temperature ?? existing.temperature,
+      dsmlCompat: body.dsmlCompat ?? existing.dsmlCompat ?? false,
       updatedAt: new Date().toISOString(),
     }
     await resolve(this.repo.upsertProvider(updated))
@@ -473,8 +633,8 @@ export class LlmHubService implements LlmProvider {
     sessionOverride?: LlmReasoningEffort,
     runOverride?: LlmReasoningEffort,
   ): LlmReasoningEffort {
-    if (runOverride) return runOverride
-    if (sessionOverride) return sessionOverride
+    if (runOverride != null) return runOverride
+    if (sessionOverride != null) return sessionOverride
     const model = this.repo.findModelById(hubModelId)
     if (model instanceof Promise) return 'off'
     return model?.defaultReasoningEffort ?? 'off'
@@ -489,17 +649,15 @@ export class LlmHubService implements LlmProvider {
     const profile =
       (options?.hubModelId ? await this.getProfileForHubModelAsync(options.hubModelId) : null) ??
       (await this.getActiveProfile())
-    if (!profile || !profileHasKey(profile)) {
+    if (!profile) {
       yield* this.stub.stream(messages, signal, tools, options)
       return
     }
     if (!wireFormatSupported(profile.wireFormat)) {
       throw new Error(`active provider wire format not supported: ${profile.wireFormat}`)
     }
-    const reasoningEffort =
-      options?.reasoningEffort && options.reasoningEffort !== 'off'
-        ? options.reasoningEffort
-        : undefined
+    // off 必须原样下发：SGLang 等默认开思考，丢弃 off 会导致首包极慢
+    const reasoningEffort = options?.reasoningEffort
     yield* streamWithProfile({
       profile,
       messages,
@@ -508,6 +666,47 @@ export class LlmHubService implements LlmProvider {
       reasoningEffort,
       systemPrompt: options?.systemPrompt,
     })
+  }
+
+  async probeProviderModels(providerId: string): Promise<ProbeModelsResult> {
+    await this.bootstrap()
+    const provider = await resolve(this.repo.findProviderById(providerId))
+    if (!provider) throw new Error(`provider not found: ${providerId}`)
+    return probeRemoteModels({
+      baseUrl: provider.baseUrl,
+      apiKey: provider.apiKey,
+      authStrategy: provider.authStrategy,
+      wireFormat: provider.wireFormat,
+    })
+  }
+
+  async probeProviderHealthCheck(providerId: string): Promise<ProbeHealthResult> {
+    await this.bootstrap()
+    const provider = await resolve(this.repo.findProviderById(providerId))
+    if (!provider) throw new Error(`provider not found: ${providerId}`)
+    return probeProviderHealth({
+      baseUrl: provider.baseUrl,
+      apiKey: provider.apiKey,
+      authStrategy: provider.authStrategy,
+      wireFormat: provider.wireFormat,
+    })
+  }
+
+  /** 未入库探测（添加供应商前用自定义 baseUrl） */
+  async probeConnection(input: {
+    baseUrl: string
+    apiKey?: string
+    authStrategy?: import('@waw/shared-types').LlmAuthStrategy
+    wireFormat?: import('@waw/shared-types').LlmWireFormat
+  }): Promise<{ models: ProbeModelsResult; health: ProbeHealthResult }> {
+    const base = {
+      baseUrl: input.baseUrl,
+      apiKey: input.apiKey,
+      authStrategy: input.authStrategy ?? 'bearer',
+      wireFormat: input.wireFormat ?? 'openai_chat',
+    }
+    const [models, health] = await Promise.all([probeRemoteModels(base), probeProviderHealth(base)])
+    return { models, health }
   }
 
   private toProfile(stored: StoredLlmProvider, modelId: string): LlmProviderProfile {
@@ -524,6 +723,7 @@ export class LlmHubService implements LlmProvider {
       temperature: normalized.temperature,
       websiteUrl: normalized.websiteUrl,
       category: normalized.category,
+      dsmlCompat: normalized.dsmlCompat ?? false,
       createdAt: normalized.createdAt,
       updatedAt: normalized.updatedAt,
     }
@@ -540,6 +740,7 @@ export class LlmHubService implements LlmProvider {
       temperature: stored.temperature,
       websiteUrl: stored.websiteUrl,
       category: stored.category,
+      dsmlCompat: stored.dsmlCompat ?? false,
       hasApiKey: Boolean(stored.apiKey?.trim()),
       apiKeyMasked: maskApiKey(stored.apiKey),
       createdAt: stored.createdAt,

@@ -6,15 +6,21 @@ import type {
   LlmProviderPresetDto,
 } from '@waw/shared-types'
 import { formatApiError, llmHubApi } from '../../services/api'
+import { useUiStore } from '../../stores/ui.store'
 import { AddModelForm } from './AddModelForm'
 import { AddProviderModal } from './AddProviderModal'
 import { EditProviderModal } from './EditProviderModal'
 import { ModelConfigModal } from './ModelConfigModal'
 import { formatModelMeta, presetVisual, WIRE_BADGE } from './modelHubConstants'
 import { AccordionChevron } from '../ui/chrome'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { ProviderIcon } from './ProviderIcon'
 
+type PendingDelete =
+  { kind: 'provider'; provider: LlmProviderEntry } | { kind: 'model'; model: LlmModelEntry } | null
+
 export function ModelsHub() {
+  const bumpLlmHub = useUiStore((s) => s.bumpLlmHub)
   const [snap, setSnap] = useState<LlmHubSnapshot | null>(null)
   const [presets, setPresets] = useState<LlmProviderPresetDto[]>([])
   const [loading, setLoading] = useState(true)
@@ -26,6 +32,9 @@ export function ModelsHub() {
   const [editModel, setEditModel] = useState<LlmModelEntry | null>(null)
   const [addingModelFor, setAddingModelFor] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+  const [remoteModels, setRemoteModels] = useState<Record<string, string[]>>({})
+  const [healthHint, setHealthHint] = useState<Record<string, string>>({})
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null)
 
   const reload = useCallback(async () => {
     setLoading(true)
@@ -187,6 +196,11 @@ export function ModelsHub() {
                       <span className="rounded-md bg-[var(--color-panel-deep)] px-1.5 py-0.5 text-xs text-gray-600">
                         {WIRE_BADGE[provider.wireFormat] ?? provider.wireFormat}
                       </span>
+                      {provider.dsmlCompat ? (
+                        <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-xs text-sky-700 ring-1 ring-sky-100">
+                          DSML
+                        </span>
+                      ) : null}
                       {!provider.hasApiKey && (
                         <span className="text-xs text-amber-600">未配置 Key</span>
                       )}
@@ -200,6 +214,50 @@ export function ModelsHub() {
                     type="button"
                     disabled={busy}
                     className="ui-btn-ghost !px-2 !py-1 text-xs"
+                    title="检查上游健康"
+                    onClick={() =>
+                      void run(async () => {
+                        const r = await llmHubApi.probeProviderHealth(provider.id)
+                        const tip = r.ok
+                          ? `健康 · ${r.latencyMs}ms${r.endpoint ? ` · ${r.endpoint}` : ''}`
+                          : `${r.status}${r.detail ? ` · ${r.detail}` : ''} · ${r.latencyMs}ms`
+                        setHealthHint((h) => ({ ...h, [provider.id]: tip }))
+                      })
+                    }
+                  >
+                    健康
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="ui-btn-ghost !px-2 !py-1 text-xs"
+                    title="从上游拉取模型列表"
+                    onClick={() =>
+                      void run(async () => {
+                        const r = await llmHubApi.probeProviderModels(provider.id)
+                        if (!r.ok) {
+                          setErr(r.error ?? '拉取模型失败')
+                          return
+                        }
+                        setRemoteModels((m) => ({
+                          ...m,
+                          [provider.id]: r.models.map((x) => x.id),
+                        }))
+                        setAddingModelFor(provider.id)
+                        setCollapsed((c) => ({ ...c, [provider.id]: false }))
+                        setHealthHint((h) => ({
+                          ...h,
+                          [provider.id]: `已拉取 ${r.models.length} 个模型 · ${r.latencyMs}ms`,
+                        }))
+                      })
+                    }
+                  >
+                    拉模型
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="ui-btn-ghost !px-2 !py-1 text-xs"
                     onClick={() => setEditProvider(provider)}
                   >
                     编辑
@@ -208,18 +266,17 @@ export function ModelsHub() {
                     type="button"
                     disabled={busy}
                     className="ui-btn-danger !px-2 !py-1 text-xs"
-                    onClick={() => {
-                      if (!confirm(`删除供应商「${provider.name}」及其全部模型？`)) return
-                      void run(async () => {
-                        await llmHubApi.removeProvider(provider.id)
-                        await reload()
-                      })
-                    }}
+                    onClick={() => setPendingDelete({ kind: 'provider', provider })}
                   >
                     删除
                   </button>
                 </div>
               </header>
+              {healthHint[provider.id] && (
+                <div className="border-t border-[var(--color-line)] px-4 py-1.5 text-xs text-gray-500">
+                  {healthHint[provider.id]}
+                </div>
+              )}
 
               {!collapsedNow && (
                 <div className="ui-accordion-panel px-4 py-2">
@@ -238,6 +295,7 @@ export function ModelsHub() {
                               void run(async () => {
                                 await llmHubApi.activateModel(model.id)
                                 await reload()
+                                bumpLlmHub()
                               })
                             }
                             className="shrink-0"
@@ -274,13 +332,7 @@ export function ModelsHub() {
                             type="button"
                             disabled={busy}
                             className="shrink-0 text-xs text-gray-400 hover:text-red-600"
-                            onClick={() => {
-                              if (!confirm(`删除模型 ${model.modelId}？`)) return
-                              void run(async () => {
-                                await llmHubApi.removeModel(model.id)
-                                await reload()
-                              })
-                            }}
+                            onClick={() => setPendingDelete({ kind: 'model', model })}
                           >
                             删除
                           </button>
@@ -292,6 +344,7 @@ export function ModelsHub() {
                   {addingModelFor === provider.id ? (
                     <AddModelForm
                       busy={busy}
+                      suggestions={remoteModels[provider.id]}
                       onCancel={() => setAddingModelFor(null)}
                       onSubmit={(modelId) =>
                         run(async () => {
@@ -323,9 +376,16 @@ export function ModelsHub() {
           presets={presets}
           busy={busy}
           onClose={() => setAddOpen(false)}
-          onPreset={async (presetId, apiKey, name, modelId) => {
+          onPreset={async (presetId, apiKey, name, modelId, baseUrl, dsmlCompat) => {
             const ok = await run(async () => {
-              await llmHubApi.installFromPreset({ presetId, apiKey, name, modelId })
+              await llmHubApi.installFromPreset({
+                presetId,
+                apiKey,
+                name,
+                modelId,
+                baseUrl,
+                dsmlCompat,
+              })
               setAddOpen(false)
               await reload()
             })
@@ -352,6 +412,7 @@ export function ModelsHub() {
               await llmHubApi.updateModel(editModel.id, body)
               setEditModel(null)
               await reload()
+              bumpLlmHub()
             })
             return ok !== undefined
           }}
@@ -368,11 +429,53 @@ export function ModelsHub() {
               await llmHubApi.updateProvider(editProvider.id, body)
               setEditProvider(null)
               await reload()
+              bumpLlmHub()
             })
             return ok !== undefined
           }}
         />
       )}
+
+      <ConfirmDialog
+        open={pendingDelete?.kind === 'provider'}
+        title="删除供应商"
+        message={
+          pendingDelete?.kind === 'provider'
+            ? `删除供应商「${pendingDelete.provider.name}」及其全部模型？`
+            : ''
+        }
+        confirmLabel="删除"
+        danger
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete?.kind !== 'provider') return
+          const id = pendingDelete.provider.id
+          setPendingDelete(null)
+          void run(async () => {
+            await llmHubApi.removeProvider(id)
+            await reload()
+            bumpLlmHub()
+          })
+        }}
+      />
+      <ConfirmDialog
+        open={pendingDelete?.kind === 'model'}
+        title="删除模型"
+        message={pendingDelete?.kind === 'model' ? `删除模型 ${pendingDelete.model.modelId}？` : ''}
+        confirmLabel="删除"
+        danger
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete?.kind !== 'model') return
+          const id = pendingDelete.model.id
+          setPendingDelete(null)
+          void run(async () => {
+            await llmHubApi.removeModel(id)
+            await reload()
+            bumpLlmHub()
+          })
+        }}
+      />
     </div>
   )
 }

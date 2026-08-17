@@ -12,6 +12,12 @@ export class ToolExecutor {
   ) {}
 
   async call(name: string, args: unknown, ctx: ToolContext): Promise<CallToolResult> {
+    if (ctx.toolSurface?.isDisabled(name)) {
+      return {
+        content: [{ type: 'text', text: `tool disabled for this run: ${name}` }],
+        isError: true,
+      }
+    }
     const tool = this.registry.get(name)
     if (!tool) {
       this.log.warn({ requestId: ctx.requestId, tool: name }, 'tool not found')

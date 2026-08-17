@@ -3,36 +3,82 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // vi.hoisted 让 mock 工厂可引用同一个 MockWs 实例池（mock 工厂在文件顶部提升执行）。
-const { MockWs } = vi.hoisted(() => {
+const { MockWs, mockGetAgentWs } = vi.hoisted(() => {
   class MockWs {
-    static instances: MockWs[] = []
+    static instance: MockWs | null = null
     static last(): MockWs {
-      return MockWs.instances[MockWs.instances.length - 1]!
+      if (!MockWs.instance) MockWs.instance = new MockWs()
+      return MockWs.instance
     }
-    handlers: { onEvent: (e: unknown) => void; onOpen?: () => void; onClose?: () => void } | null =
-      null
+    handlers: Set<{
+      onEvent: (e: unknown) => void
+      onOpen?: () => void
+      onClose?: () => void
+    }> = new Set()
     token = ''
     sent: unknown[] = []
-    constructor() {
-      MockWs.instances.push(this)
-    }
-    connect(token: string, handlers: MockWs['handlers']): void {
+    connect(token: string): void {
       this.token = token
-      this.handlers = handlers
-      handlers?.onOpen?.()
+      this.emitOpen()
+    }
+    emitOpen(): void {
+      for (const h of this.handlers) h.onOpen?.()
+    }
+    subscribe(handlers: {
+      onEvent: (e: unknown) => void
+      onOpen?: () => void
+      onClose?: () => void
+    }): () => void {
+      const wrapper = { ...handlers }
+      this.handlers.add(wrapper)
+      return () => {
+        this.handlers.delete(wrapper)
+      }
     }
     send(msg: unknown): void {
       this.sent.push(msg)
     }
     close(): void {}
     emit(event: unknown): void {
-      this.handlers?.onEvent(event)
+      for (const h of this.handlers) h.onEvent(event)
     }
   }
-  return { MockWs }
+  const mockGetAgentWs = (): MockWs => MockWs.last()
+  return { MockWs, mockGetAgentWs }
 })
 
-vi.mock('../src/services/agent-ws', () => ({ AgentWsClient: MockWs }))
+// jsdom 无布局测量：mock useVirtualizer 渲染全部消息，避免虚拟化在测试环境剔除 DOM。
+vi.mock('@tanstack/react-virtual', async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import('@tanstack/react-virtual')
+  return {
+    ...actual,
+    useVirtualizer: (opts: {
+      count: number
+      getScrollElement: () => HTMLElement | null
+      estimateSize: (i: number) => number
+      measureElement?: (el: Element) => void
+      overscan?: number
+    }) => {
+      const items = Array.from({ length: opts.count }, (_, i) => ({
+        index: i,
+        start: i * 100,
+        size: 100,
+        key: String(i),
+        measureElement: (el: Element | null) => opts.measureElement?.(el as Element),
+      }))
+      return {
+        getVirtualItems: () => items,
+        getTotalSize: () => opts.count * 100,
+        measureElement: (el: Element) => opts.measureElement?.(el) ?? undefined,
+      }
+    },
+  }
+})
+
+vi.mock('../src/services/agent-ws', () => ({
+  AgentWsClient: MockWs,
+  getAgentWs: mockGetAgentWs,
+}))
 
 vi.mock('../src/services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/services/api')>()
@@ -60,7 +106,8 @@ describe('ChatPage', () => {
       'waw.auth',
       JSON.stringify({ token: 'T', refreshToken: 'R', user: { userId: 'u', email: 'user@x.com' } }),
     )
-    MockWs.instances = []
+    MockWs.instance = null
+    MockWs.last().sent = []
     vi.resetModules()
   })
 
@@ -275,12 +322,12 @@ describe('ChatPage', () => {
       },
     })
     await waitFor(() => expect(screen.getByText('完成')).toBeTruthy())
-    expect(screen.getByText('exit 0 · hi')).toBeTruthy()
     expect(screen.queryByText('stdout')).toBeNull()
 
     fireEvent.click(screen.getByText('查输出'))
     fireEvent.click(screen.getByText('结果'))
-    await waitFor(() => expect(screen.getByText('stdout')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('exit 0')).toBeTruthy())
+    expect(screen.getByText('stdout')).toBeTruthy()
     expect(screen.getByText('hi')).toBeTruthy()
   })
 

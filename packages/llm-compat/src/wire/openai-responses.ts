@@ -25,6 +25,7 @@ export class OpenAiResponsesWire implements LlmWireAdapter {
         wireFormat: 'openai_responses',
         baseUrl: profile.baseUrl,
         model: profile.model,
+        presetId: profile.presetId,
       },
       body,
       ctx.reasoningEffort,

@@ -33,6 +33,8 @@ export interface RunStreamDeps {
   runs: SessionRunService
   persistInterruptedCheckpoint: () => void
   saveFailedCheckpoint: () => void
+  /** goal 续跑中间轮：不落 UI / 不 finishRun / 不转发 done */
+  deferDone?: boolean
 }
 
 export type RunStreamOutcome =
@@ -71,6 +73,9 @@ const effects: EffectMap = {
   },
 
   done: (event, state, deps) => {
+    if (deps.deferDone) {
+      return { action: 'skip_send' }
+    }
     state.completed = true
     const finalized = finalizeUiBlocks(state.uiBlocks)
     const textOnly = textFromUiBlocks(finalized).trim() || state.assistantUi.trim()

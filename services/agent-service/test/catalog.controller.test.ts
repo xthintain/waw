@@ -1,11 +1,12 @@
 // 会话目录控制器单测 + SessionStore touch/rename。
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import jwt from 'jsonwebtoken'
 import { AgentsController } from '../src/api/agents.controller'
 import { SessionsController } from '../src/api/sessions.controller'
 import { ToolsController } from '../src/api/tools.controller'
 import { InMemoryConversationMemory } from '../src/business/conversation-memory'
 import { InMemorySessionStore } from '../src/business/session-store'
+import { WorkspaceProjectsStore } from '../src/business/workspaces/workspace-projects.store'
 import { ToolRegistry } from '../src/business/tools/tool-registry'
 import { registerBuiltinTools } from '../src/business/tools'
 import { verifyAccessToken, AuthTokenError } from '../src/shared/access-token'
@@ -43,10 +44,34 @@ describe('access-token', () => {
 })
 
 describe('SessionsController', () => {
-  it('create + list 按用户隔离，updatedAt 有值', async () => {
+  const prevMulti = process.env.WAW_MULTI_WORKSPACE
+
+  function makeCtl() {
     const store = new InMemorySessionStore()
     const memory = new InMemoryConversationMemory()
-    const ctl = new SessionsController(store, memory)
+    const projects = new WorkspaceProjectsStore()
+    const settings = {
+      get: async () => ({
+        workspaceRoot: '/tmp/ws',
+        shell: { whitelist: [], blacklist: [], allowCustomCwd: false },
+        updatedAt: new Date().toISOString(),
+      }),
+    } as import('../src/business/settings/workspace-settings.service').WorkspaceSettingsService
+    const ctl = new SessionsController(store, memory, projects, settings)
+    return { store, memory, projects, ctl }
+  }
+
+  beforeEach(() => {
+    process.env.WAW_MULTI_WORKSPACE = '0'
+  })
+
+  afterEach(() => {
+    if (prevMulti === undefined) delete process.env.WAW_MULTI_WORKSPACE
+    else process.env.WAW_MULTI_WORKSPACE = prevMulti
+  })
+
+  it('create + list 按用户隔离，updatedAt 有值', async () => {
+    const { ctl } = makeCtl()
     const a = await ctl.create(req('u1'), { title: '我的会话' })
     await ctl.create(req('u2'), {})
     expect(a.title).toBe('我的会话')
@@ -55,9 +80,7 @@ describe('SessionsController', () => {
   })
 
   it('归档与删除', async () => {
-    const store = new InMemorySessionStore()
-    const memory = new InMemoryConversationMemory()
-    const ctl = new SessionsController(store, memory)
+    const { ctl, memory } = makeCtl()
     const a = await ctl.create(req('u1'), { title: 'x' })
     memory.appendUiMessage(a.id, 'u1', { role: 'user', text: 'hi' })
     await ctl.archive(req('u1'), a.id)

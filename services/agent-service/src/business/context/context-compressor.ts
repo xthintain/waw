@@ -21,6 +21,16 @@ export interface CompressContextOptions {
   contextLimitTokens: number
   /** 保留最近消息条数（含 tool 轮次） */
   keepRecentMessages?: number
+  /**
+   * Grok 式 project_instructions（AGENTS.md 全文）。
+   * 插在 recent 之前；与 system_reminder 分离。
+   */
+  agentsMdReminder?: string
+  /**
+   * Grok 式 post-compact system_reminder（独立 synthetic user）。
+   * 插在摘要之后（紧贴下一轮生成）。
+   */
+  systemReminder?: string
 }
 
 export interface CompressContextResult {
@@ -28,6 +38,33 @@ export interface CompressContextResult {
   compressed: boolean
   estimatedTokensBefore: number
   estimatedTokensAfter: number
+}
+
+export interface ContextLimitConfig {
+  contextTokens: number
+  compressThresholdTokens: number
+}
+
+export interface ContextDisplayStats {
+  usedTokens: number
+  limitTokens: number
+  thresholdTokens: number
+  /** 按当前阈值估算：历史是否已超过压缩触发线（下一条消息是否会压缩） */
+  wouldCompress: boolean
+}
+
+/** 按最新模型限制与会话 memory 估算上下文占用（run 结束后刷新 UI 用） */
+export function computeContextDisplayStats(
+  messages: LlmMessage[],
+  limits: ContextLimitConfig,
+): ContextDisplayStats {
+  const usedTokens = estimateMessageTokens(messages)
+  return {
+    usedTokens,
+    limitTokens: limits.contextTokens,
+    thresholdTokens: limits.compressThresholdTokens,
+    wouldCompress: usedTokens > limits.compressThresholdTokens,
+  }
 }
 
 function summarizeOlderMessages(older: LlmMessage[]): string {
@@ -76,21 +113,31 @@ export function compressContextIfNeeded(
   const older = messages.slice(0, -keepRecent)
   const recent = messages.slice(-keepRecent)
   const summary = summarizeOlderMessages(older)
+  const agentsMd = opts.agentsMdReminder?.trim()
+  const reminder = opts.systemReminder?.trim()
+  // 对齐 grok-build assemble_compacted_history（简化无 user_info / last_query）：
+  // agents_md? → recent… → summary → system_reminder?
   const compressedMessages: LlmMessage[] = [
+    ...(agentsMd ? [{ role: 'user' as const, content: agentsMd }] : []),
+    ...recent,
     {
       role: 'user',
       content: `[系统 — 上下文自动压缩]\n较早 ${older.length} 条消息已折叠为摘要（估算 ${before} tokens > 阈值 ${opts.thresholdTokens}）。\n\n${summary}`,
     },
-    ...recent,
+    ...(reminder ? [{ role: 'user' as const, content: reminder }] : []),
   ]
 
   let after = estimateMessageTokens(compressedMessages)
-  // 若摘要仍超限，硬截断摘要块
+  // 若仍超限，硬截断摘要块（保留 agents_md / recent / system_reminder）
   if (after > opts.contextLimitTokens * 0.9) {
+    const summaryIdx = (agentsMd ? 1 : 0) + recent.length
     const cap = Math.floor(opts.contextLimitTokens * 0.25 * 4)
-    compressedMessages[0] = {
-      role: 'user',
-      content: (compressedMessages[0]!.content ?? '').slice(0, cap) + '\n…[摘要截断]',
+    const summaryMsg = compressedMessages[summaryIdx]
+    if (summaryMsg?.role === 'user') {
+      compressedMessages[summaryIdx] = {
+        role: 'user',
+        content: (summaryMsg.content ?? '').slice(0, cap) + '\n…[摘要截断]',
+      }
     }
     after = estimateMessageTokens(compressedMessages)
   }

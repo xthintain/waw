@@ -1,0 +1,188 @@
+// Plan 内置工具：create / update（含 edit）/ delete / clear / get。仅 plan_create 需 HITL 确认；todo 的更新/删除/清除直接执行。
+import type {
+  CallToolResult,
+  PlanTodoStatus,
+  SessionPlanKind,
+  ToolDefinition,
+} from '@waw/shared-types'
+import type { ConversationMemory } from '../conversation-memory'
+import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
+import { SessionPlanService } from '../plans/session-plan.service'
+import { planApprovalRequired } from '../plans/plan-approval-policy'
+import type { ToolContext, ToolHandler, ToolRegistry } from './tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+
+function textResult(data: unknown, isError = false): CallToolResult {
+  return {
+    content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+    ...(isError ? { isError: true } : {}),
+  }
+}
+
+export const PLAN_MUTATING_TOOL_NAMES = [
+  'plan_create',
+  'plan_update_todo',
+  'plan_delete_todo',
+  'plan_clear',
+] as const
+
+export const PLAN_TOOL_NAMES = [...PLAN_MUTATING_TOOL_NAMES, 'plan_get'] as const
+
+export const planCreateTool: ToolDefinition = {
+  name: 'plan_create',
+  description:
+    'Enter plan mode: create an ordered must-complete TODO plan (project|feature|problem). Requires HITL (30s auto-approve). Only currentTodo advances one-at-a-time. TODOs live on disk/UI — not in model context.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      objective: { type: 'string', description: 'What to plan for' },
+      kind: { type: 'string', enum: ['project', 'feature', 'problem'] },
+      title: { type: 'string' },
+    },
+    required: ['objective'],
+  },
+  source: 'builtin',
+}
+
+export const planUpdateTodoTool: ToolDefinition = {
+  name: 'plan_update_todo',
+  description: 'Patch a plan TODO: title and/or status. Completing current auto-assigns next.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      todoId: { type: 'string' },
+      title: { type: 'string', description: 'Optional new title' },
+      status: {
+        type: 'string',
+        enum: ['pending', 'in_progress', 'completed', 'skipped'],
+      },
+    },
+    required: ['todoId'],
+  },
+  source: 'builtin',
+}
+
+export const planDeleteTodoTool: ToolDefinition = {
+  name: 'plan_delete_todo',
+  description: 'Delete one plan TODO.',
+  inputSchema: {
+    type: 'object',
+    properties: { todoId: { type: 'string' } },
+    required: ['todoId'],
+  },
+  source: 'builtin',
+}
+
+export const planClearTool: ToolDefinition = {
+  name: 'plan_clear',
+  description: 'Clear the active plan and exit plan mode.',
+  inputSchema: { type: 'object', properties: {} },
+  source: 'builtin',
+}
+
+export const planGetTool: ToolDefinition = {
+  name: 'plan_get',
+  description: 'Short summary: progress + currentTodo only.',
+  inputSchema: { type: 'object', properties: {} },
+  source: 'builtin',
+}
+
+export function registerPlanTools(
+  registry: ToolRegistry,
+  memory: ConversationMemory,
+  workspace: WorkspaceSettingsService,
+): void {
+  const plans = new SessionPlanService(memory, workspace)
+
+  const wrap = (def: ToolDefinition, handler: ToolHandler) =>
+    registry.register(
+      {
+        ...def,
+        pluginId: BUILTIN_PLUGIN_ID,
+        pluginName: BUILTIN_PLUGIN_NAME,
+        source: def.source ?? 'builtin',
+      },
+      handler,
+    )
+
+  const requireSession = (ctx: ToolContext) => {
+    if (!ctx.sessionId || !ctx.userId) {
+      return textResult({ error: 'sessionId/userId required' }, true)
+    }
+    return null
+  }
+
+  wrap(planCreateTool, async (args, ctx) => {
+    const err = requireSession(ctx)
+    if (err) return err
+    if (!ctx.planApproved) {
+      return textResult(
+        planApprovalRequired('create', args as Record<string, unknown>, {
+          title: typeof args.title === 'string' ? args.title : undefined,
+        }),
+      )
+    }
+    try {
+      const plan = plans.create({
+        sessionId: ctx.sessionId!,
+        userId: ctx.userId!,
+        objective: String(args.objective ?? ''),
+        kind: args.kind as SessionPlanKind | undefined,
+        title: typeof args.title === 'string' ? args.title : undefined,
+      })
+      return textResult({ ok: true, ...plans.summaryForModel(plan), created: true })
+    } catch (e) {
+      return textResult({ error: e instanceof Error ? e.message : String(e) }, true)
+    }
+  })
+
+  wrap(planUpdateTodoTool, async (args, ctx) => {
+    const err = requireSession(ctx)
+    if (err) return err
+    // todo 更新无需用户确认（仅创建 plan 需确认）
+    const title = typeof args.title === 'string' ? args.title : undefined
+    const status = args.status as PlanTodoStatus | undefined
+    if (!title && !status) {
+      return textResult({ error: 'provide title and/or status' }, true)
+    }
+    const plan = plans.editTodo(ctx.sessionId!, ctx.userId!, String(args.todoId ?? ''), {
+      title,
+      status,
+    })
+    if (!plan) return textResult({ error: 'no active plan or todo' }, true)
+    return textResult({ ok: true, ...plans.summaryForModel(plan) })
+  })
+
+  wrap(planDeleteTodoTool, async (args, ctx) => {
+    const err = requireSession(ctx)
+    if (err) return err
+    // todo 删除无需用户确认
+    const plan = plans.deleteTodo(ctx.sessionId!, ctx.userId!, String(args.todoId ?? ''))
+    if (!plan) return textResult({ error: 'no active plan or todo' }, true)
+    return textResult({ ok: true, ...plans.summaryForModel(plan) })
+  })
+
+  wrap(planClearTool, async (_args, ctx) => {
+    const err = requireSession(ctx)
+    if (err) return err
+    // 清除 plan 无需用户确认
+    plans.clear(ctx.sessionId!, ctx.userId!)
+    return textResult({ ok: true, plan: null, cleared: true })
+  })
+
+  wrap(planGetTool, async (_args, ctx) => {
+    const err = requireSession(ctx)
+    if (err) return err
+    const plan = plans.get(ctx.sessionId!, ctx.userId!)
+    return textResult(plans.summaryForModel(plan))
+  })
+}
+
+export function createSessionPlanService(
+  memory: ConversationMemory,
+  workspace: WorkspaceSettingsService,
+): SessionPlanService {
+  return new SessionPlanService(memory, workspace)
+}
+
+export type { ToolContext }

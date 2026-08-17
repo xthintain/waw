@@ -16,6 +16,8 @@ export interface ChatSubmitPayload {
   /** 输入框原始文本（UI 展示用） */
   displayText: string
   slashMeta?: Record<string, unknown>
+  /** /goal 设定：与 run 同发，由 agent-service 写入会话 goal */
+  goalObjective?: string
 }
 
 export interface ChatInputProps {
@@ -29,6 +31,26 @@ export interface ChatInputProps {
   activeRequestId: string | null
   onSlashPanel?: (panel: 'plugins' | 'workflows', tab?: 'skill' | 'mcp' | 'plugin') => void
   onSystemNotice?: (text: string) => void
+  onGoalControl?: (payload: {
+    action: 'set' | 'pause' | 'resume' | 'clear' | 'get'
+    objective?: string
+    message: string
+  }) => void
+  onPlanControl?: (payload: {
+    action: 'create' | 'pause' | 'resume' | 'done' | 'get' | 'clear' | 'update_todo' | 'delete_todo'
+    objective?: string
+    kindHint?: 'project' | 'feature' | 'problem'
+    title?: string
+    todoId?: string
+    todoTitle?: string
+    todoStatus?: import('@waw/shared-types').PlanTodoStatus
+    message: string
+  }) => void
+  /**
+   * 有活跃 Plan 时，普通消息发送前拦截确认。
+   * 返回 true 继续发送；false 取消。slash /plan 控制不走此门禁。
+   */
+  onConfirmPlanBeforeSend?: () => Promise<boolean>
   /** Hub 资源列表：`$` 按名称匹配 skill/mcp/plugin */
   resources?: import('../../lib/slash/types').SlashResourceItem[]
   /** 当前对话 session；/workflow run|status|stop 默认绑定此 ID */
@@ -45,6 +67,9 @@ export function ChatInput({
   activeRequestId,
   onSlashPanel,
   onSystemNotice,
+  onGoalControl,
+  onPlanControl,
+  onConfirmPlanBeforeSend,
   resources = [],
   sessionId = null,
 }: ChatInputProps) {
@@ -84,7 +109,25 @@ export function ChatInput({
       return
     }
     if (resolved.kind === 'goal_control') {
-      onSystemNotice?.(resolved.message)
+      onGoalControl?.({
+        action: resolved.action,
+        objective: resolved.objective,
+        message: resolved.message,
+      })
+      setInput('')
+      return
+    }
+    if (resolved.kind === 'plan_control') {
+      onPlanControl?.({
+        action: resolved.action,
+        objective: resolved.objective,
+        kindHint: resolved.kindHint,
+        title: resolved.title,
+        todoId: resolved.todoId,
+        todoTitle: resolved.todoTitle,
+        todoStatus: resolved.todoStatus,
+        message: resolved.message,
+      })
       setInput('')
       return
     }
@@ -106,35 +149,49 @@ export function ChatInput({
       setInput('')
       return
     }
-    if (resolved.kind === 'btw') {
-      if (busy) {
-        log.warn('btw while busy', { question: resolved.question.slice(0, 60) })
+
+    const buildPayload = (): ChatSubmitPayload | null => {
+      if (resolved.kind === 'btw') {
+        if (busy) {
+          log.warn('btw while busy', { question: resolved.question.slice(0, 60) })
+        }
+        return {
+          prompt: enrichWithAtRefs(resolved.expanded),
+          displayText: text,
+          slashMeta: { command: 'btw' },
+        }
       }
-      onSubmit({
-        prompt: enrichWithAtRefs(resolved.expanded),
-        displayText: text,
-        slashMeta: { command: 'btw' },
-      })
-      setInput('')
-      return
-    }
-    if (resolved.kind === 'expand') {
-      onSubmit({
-        prompt: enrichWithAtRefs(resolved.prompt),
-        displayText: text,
-        slashMeta: { command: resolved.command, ...resolved.meta },
-      })
-      setInput('')
-      return
-    }
-    if (resolved.kind === 'passthrough') {
-      onSubmit({ prompt: enrichWithAtRefs(resolved.text), displayText: text })
-      setInput('')
-      return
+      if (resolved.kind === 'expand') {
+        return {
+          prompt: enrichWithAtRefs(resolved.prompt),
+          displayText: text,
+          slashMeta: { command: resolved.command, ...resolved.meta },
+          goalObjective:
+            resolved.command === 'goal' && resolved.meta?.goalAction === 'set'
+              ? String(resolved.meta.goalObjective ?? '')
+              : undefined,
+        }
+      }
+      if (resolved.kind === 'passthrough') {
+        return { prompt: enrichWithAtRefs(resolved.text), displayText: text }
+      }
+      if (resolved.kind === 'plain') {
+        return { prompt: enrichWithAtRefs(resolved.prompt), displayText: text }
+      }
+      return { prompt: enrichWithAtRefs(text), displayText: text }
     }
 
-    onSubmit({ prompt: enrichWithAtRefs(text), displayText: text })
-    setInput('')
+    const payload = buildPayload()
+    if (!payload) return
+
+    void (async () => {
+      if (onConfirmPlanBeforeSend) {
+        const ok = await onConfirmPlanBeforeSend()
+        if (!ok) return
+      }
+      onSubmit(payload)
+      setInput('')
+    })()
   }, [
     input,
     pendingFiles.length,
@@ -143,6 +200,9 @@ export function ChatInput({
     onSubmit,
     onSystemNotice,
     onSlashPanel,
+    onGoalControl,
+    onPlanControl,
+    onConfirmPlanBeforeSend,
     sessionId,
   ])
 
@@ -162,7 +222,7 @@ export function ChatInput({
   }, [input])
 
   return (
-    <div className="relative border-t p-3">
+    <div className="relative">
       <SlashSuggestMenu
         items={slash.suggestions}
         selectedIndex={slash.selectedIndex}

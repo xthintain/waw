@@ -41,7 +41,7 @@ describe('WorkspaceSettingsService cwd + shell_exec deny', () => {
     const outside = join(tmpdir(), 'outside-waw')
     const r = await svc.evaluateShellCommand('echo ok', outside)
     expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.reason).toMatch(/cwd outside workspaceRoot/)
+    if (!r.ok) expect(r.reason).toMatch(/cwd outside (workspaceRoot|writable roots)/)
   })
 
   it('allowCustomCwd=false 时忽略调用方 cwd', async () => {

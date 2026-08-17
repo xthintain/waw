@@ -1,0 +1,232 @@
+// 消息画布：独立订阅 chat-messages store。
+// 策略：窗口内全量 flex 列表（避免 absolute 虚拟滚动叠层）；content-visibility + LazyViewport 降成本；
+// 顶哨兵触发 history_load。消息数极大（≥ VIRTUAL_THRESHOLD）时再用 measureElement 虚拟化。
+import { useCallback, useEffect, useLayoutEffect, useRef, type UIEvent } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import type { AttachmentRef } from '@waw/shared-types'
+import { useChatMessages } from '../../stores/chat-messages.store'
+import { AssistantMessageBody } from './AssistantMessageBody'
+import { LazyViewport } from './LazyViewport'
+import { ensureBlocks } from '../../lib/assistant-blocks'
+import { useStickToBottom } from '../../lib/use-stick-to-bottom'
+
+const DEFAULT_ROW_ESTIMATE = 96
+/** 超过此条数才启用虚拟列表（窗口分页后通常用不到） */
+const VIRTUAL_THRESHOLD = 120
+
+export function ChatCanvas({
+  sessionLoading,
+  onLoadOlder,
+}: {
+  sessionLoading: boolean
+  onLoadOlder?: () => void
+}) {
+  const messages = useChatMessages((s) => s.messages)
+  const hasMoreOlder = useChatMessages((s) => s.hasMoreOlder)
+  const historyLoading = useChatMessages((s) => s.historyLoading)
+  const { listRef, onScroll: onStickScroll } = useStickToBottom([messages])
+  const loadingLock = useRef(false)
+  const useVirtual = messages.length >= VIRTUAL_THRESHOLD
+  const prevScrollAnchor = useRef<{ firstId: string | null; height: number }>({
+    firstId: null,
+    height: 0,
+  })
+
+  // 顶部插入更早消息后保持视口位置，避免跳动到顶
+  useLayoutEffect(() => {
+    const el = listRef.current
+    if (!el) return
+    const firstId = messages[0]?.id ?? null
+    const prev = prevScrollAnchor.current
+    if (prev.firstId && firstId && prev.firstId !== firstId && prev.height > 0) {
+      const delta = el.scrollHeight - prev.height
+      if (delta > 0) el.scrollTop += delta
+    }
+    prevScrollAnchor.current = { firstId, height: el.scrollHeight }
+  }, [messages, listRef])
+
+  const virtualizer = useVirtualizer({
+    count: useVirtual ? messages.length : 0,
+    getScrollElement: () => listRef.current,
+    estimateSize: () => DEFAULT_ROW_ESTIMATE,
+    overscan: 6,
+    getItemKey: (index) => messages[index]?.id ?? index,
+    measureElement:
+      typeof window !== 'undefined' ? (el) => el.getBoundingClientRect().height : undefined,
+  })
+
+  useEffect(() => {
+    if (useVirtual) virtualizer.measure()
+  }, [messages, useVirtual, virtualizer])
+
+  const tryLoadOlder = useCallback(() => {
+    if (!onLoadOlder || !hasMoreOlder || historyLoading || loadingLock.current) return
+    const el = listRef.current
+    if (!el || el.scrollTop > 80) return
+    loadingLock.current = true
+    onLoadOlder()
+    window.setTimeout(() => {
+      loadingLock.current = false
+    }, 800)
+  }, [onLoadOlder, hasMoreOlder, historyLoading, listRef])
+
+  const handleScroll = useCallback(
+    (e: UIEvent<HTMLDivElement>) => {
+      onStickScroll(e)
+      tryLoadOlder()
+    },
+    [onStickScroll, tryLoadOlder],
+  )
+
+  const renderBubble = (m: (typeof messages)[number], opts?: { forceEager?: boolean }) => {
+    const onlyWorkflowResult =
+      m.role === 'assistant' && m.blocks?.length === 1 && m.blocks[0]?.kind === 'workflow_result'
+    const hasToolBlock =
+      m.role === 'assistant' && (m.blocks?.some((b) => b.kind === 'tool') ?? false)
+    const body =
+      m.role === 'assistant' ? (
+        opts?.forceEager || m.streaming ? (
+          <AssistantMessageBody blocks={ensureBlocks(m.blocks, m.text)} streaming={m.streaming} />
+        ) : (
+          <LazyViewport minHeight={56}>
+            <AssistantMessageBody blocks={ensureBlocks(m.blocks, m.text)} streaming={m.streaming} />
+          </LazyViewport>
+        )
+      ) : (
+        <span className="whitespace-pre-wrap text-sm">{m.text}</span>
+      )
+
+    return (
+      <div
+        className={
+          onlyWorkflowResult
+            ? 'block max-w-full'
+            : m.role === 'user'
+              ? 'text-right'
+              : m.role === 'system'
+                ? 'text-center'
+                : ''
+        }
+        style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 72px' }}
+      >
+        <div
+          className={
+            onlyWorkflowResult
+              ? 'block max-w-full'
+              : m.role === 'user'
+                ? 'chat-bubble-user'
+                : m.role === 'system'
+                  ? 'chat-bubble-system'
+                  : hasToolBlock
+                    ? 'chat-bubble-assistant chat-bubble-assistant--tools'
+                    : 'chat-bubble-assistant'
+          }
+        >
+          {m.attachments && m.attachments.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-2">
+              {m.attachments.map((a) => (
+                <AttachmentChip key={a.id} a={a} dark={m.role === 'user'} />
+              ))}
+            </div>
+          )}
+          {body}
+        </div>
+      </div>
+    )
+  }
+
+  if (!useVirtual) {
+    return (
+      <div
+        ref={listRef}
+        onScroll={handleScroll}
+        className="chat-canvas"
+        style={{ overflowAnchor: 'none' }}
+      >
+        <div className="chat-canvas-inner">
+          {hasMoreOlder && (
+            <div className="py-2 text-center text-xs text-[var(--color-ink-muted)]">
+              {historyLoading ? '加载更早消息…' : '上滑加载更早消息'}
+            </div>
+          )}
+          {messages.length === 0 && !sessionLoading && (
+            <p className="chat-canvas-empty">拖入文件或输入消息开始</p>
+          )}
+          {messages.map((m) => (
+            <div key={m.id}>{renderBubble(m)}</div>
+          ))}
+          <div aria-hidden className="h-px w-full shrink-0" />
+        </div>
+      </div>
+    )
+  }
+
+  const items = virtualizer.getVirtualItems()
+  return (
+    <div
+      ref={listRef}
+      onScroll={handleScroll}
+      className="chat-canvas"
+      style={{ overflowAnchor: 'none' }}
+    >
+      {hasMoreOlder && (
+        <div className="sticky top-0 z-10 py-1 text-center text-xs text-[var(--color-ink-muted)]">
+          {historyLoading ? '加载更早消息…' : '上滑加载更早消息'}
+        </div>
+      )}
+      <div
+        style={{
+          height: virtualizer.getTotalSize(),
+          position: 'relative',
+          width: '100%',
+          padding: '1rem',
+        }}
+      >
+        {items.map((vi) => {
+          const m = messages[vi.index]
+          if (!m) return null
+          return (
+            <div
+              key={vi.key}
+              data-index={vi.index}
+              ref={virtualizer.measureElement}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: '100%',
+                transform: `translateY(${vi.start}px)`,
+                paddingBottom: '0.75rem',
+              }}
+            >
+              {renderBubble(m, { forceEager: true })}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+export function AttachmentChip({ a, dark }: { a: AttachmentRef; dark?: boolean }) {
+  const isImg = a.contentType.startsWith('image/')
+  return (
+    <a
+      href={a.url}
+      target="_blank"
+      rel="noreferrer"
+      className={
+        dark
+          ? 'chat-attach-chip chat-attach-chip--on-user'
+          : 'chat-attach-chip chat-attach-chip--on-assistant'
+      }
+    >
+      {isImg && a.thumbUrl ? (
+        <img src={a.thumbUrl} alt={a.filename} className="h-8 w-8 rounded object-cover" />
+      ) : (
+        <span>📄</span>
+      )}
+      <span className="max-w-[120px] truncate">{a.filename}</span>
+    </a>
+  )
+}

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ShellPolicySettings, WorkspaceSettings } from '@waw/shared-types'
 import { ModelsHub } from '../components/models/ModelsHub'
+import { RemoteTargetsPanel } from '../components/remote/RemoteTargetsPanel'
 import { formatApiError, settingsApi } from '../services/api'
 
-type SettingsTab = 'workspace' | 'models'
+type SettingsTab = 'workspace' | 'models' | 'remote'
 
 function linesToList(text: string): string[] {
   return text
@@ -77,7 +78,7 @@ export function SettingsPage() {
       <div className="mb-4">
         <h2 className="text-xl font-semibold">设置</h2>
         <p className="mt-1 text-sm text-gray-500">
-          工作区路径、Shell 权限分层与模型配置（全局一份，作用于本机 agent-service）
+          工作区、Shell 权限、SSH 远程目标与模型 Hub（模型始终本机；远端仅工具面）
         </p>
       </div>
 
@@ -85,6 +86,7 @@ export function SettingsPage() {
         {(
           [
             { id: 'workspace' as const, label: '工作区与权限' },
+            { id: 'remote' as const, label: '远程目标' },
             { id: 'models' as const, label: '模型' },
           ] as const
         ).map((t) => (
@@ -105,6 +107,8 @@ export function SettingsPage() {
 
       {tab === 'models' ? (
         <ModelsHub />
+      ) : tab === 'remote' ? (
+        <RemoteTargetsPanel />
       ) : (
         <div className="ui-card space-y-5 p-5">
           {loading ? <p className="text-sm text-gray-500">加载中…</p> : null}

@@ -18,6 +18,8 @@ function toRecord(row: {
   gitBranch: string | null
   gitRemote: string | null
   boundWorkflowTemplateId: string | null
+  remoteTargetId: string | null
+  workspaceId: string | null
   createdAt: Date
   updatedAt: Date
 }): SessionRecord {
@@ -31,6 +33,8 @@ function toRecord(row: {
     gitBranch: row.gitBranch ?? undefined,
     gitRemote: row.gitRemote ?? undefined,
     boundWorkflowTemplateId: row.boundWorkflowTemplateId ?? undefined,
+    remoteTargetId: row.remoteTargetId ?? undefined,
+    workspaceId: row.workspaceId ?? undefined,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }
@@ -42,7 +46,11 @@ export class PrismaSessionStore implements SessionStore {
     private readonly gitInfo?: GitInfoService,
   ) {}
 
-  async create(userId: string, title = '新会话'): Promise<SessionRecord> {
+  async create(
+    userId: string,
+    title = '新会话',
+    opts?: { workspaceId?: string },
+  ): Promise<SessionRecord> {
     const git = this.gitInfo?.readWorkspaceGit() ?? {}
     const id = newSessionId()
     const row = await this.prisma.wawSession.create({
@@ -52,6 +60,7 @@ export class PrismaSessionStore implements SessionStore {
         title,
         gitBranch: git.branch,
         gitRemote: git.remote,
+        ...(opts?.workspaceId ? { workspaceId: opts.workspaceId } : {}),
       },
     })
     return toRecord(row)
@@ -143,6 +152,10 @@ export class PrismaSessionStore implements SessionStore {
         ...(patch.boundWorkflowTemplateId !== undefined
           ? { boundWorkflowTemplateId: patch.boundWorkflowTemplateId || null }
           : {}),
+        ...(patch.remoteTargetId !== undefined
+          ? { remoteTargetId: patch.remoteTargetId || null }
+          : {}),
+        ...(patch.workspaceId !== undefined ? { workspaceId: patch.workspaceId || null } : {}),
         updatedAt: new Date(),
       },
     })

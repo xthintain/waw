@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import type {
+  ImportPluginsResult,
   InstallPluginRequest,
   McpHubConfig,
+  PluginImportSource,
   PluginKind,
   PluginPackageConfig,
   ResolvePluginRefResult,
@@ -20,8 +22,10 @@ interface InstallDialogProps {
   onSaved: (installedId?: string) => void | Promise<void>
 }
 
+type InstallMode = 'ref' | 'manual' | 'import'
+
 export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
-  const [mode, setMode] = useState<'ref' | 'manual'>('ref')
+  const [mode, setMode] = useState<InstallMode>('ref')
   const [ref, setRef] = useState('')
   const [version, setVersion] = useState('')
   const [envJson, setEnvJson] = useState('{}')
@@ -35,6 +39,9 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
   const [mcp, setMcp] = useState<McpHubConfig>({ ...EMPTY_MCP })
   const [skill, setSkill] = useState<SkillHubConfig>({ ...EMPTY_SKILL })
   const [plugin, setPlugin] = useState<PluginPackageConfig>({ ...EMPTY_PLUGIN })
+  const [importContent, setImportContent] = useState('')
+  const [importSource, setImportSource] = useState<PluginImportSource>('auto')
+  const [importResult, setImportResult] = useState<ImportPluginsResult | null>(null)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
@@ -154,27 +161,72 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
     }
   }
 
+  const onImportFile = async (file: File | undefined) => {
+    if (!file) return
+    setErr(null)
+    try {
+      const text = await file.text()
+      setImportContent(text)
+      setImportResult(null)
+      const lower = file.name.toLowerCase()
+      if (lower.endsWith('.toml') || lower.includes('config.toml')) setImportSource('codex')
+      else if (lower.endsWith('.json') || lower.includes('mcp')) setImportSource('claude')
+      else setImportSource('auto')
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const submitImport = async () => {
+    setSaving(true)
+    setErr(null)
+    setImportResult(null)
+    try {
+      const result = await pluginHubApi.importConfig({
+        content: importContent,
+        source: importSource,
+        onExists: 'skip',
+      })
+      setImportResult(result)
+      if (result.installed.length > 0) {
+        await onSaved(result.installed[0]?.id)
+      } else if (result.errors.length > 0 && result.skipped.length === 0) {
+        setErr(result.errors.map((e) => e.message).join('; '))
+      }
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const modeBtn = (id: InstallMode, label: string) => (
+    <button
+      type="button"
+      className={mode === id ? 'rounded bg-gray-200 px-3 py-1' : 'rounded px-3 py-1 text-gray-600'}
+      onClick={() => {
+        setMode(id)
+        setErr(null)
+        setImportResult(null)
+      }}
+    >
+      {label}
+    </button>
+  )
+
+  const canSubmit =
+    mode === 'ref'
+      ? Boolean(ref.trim())
+      : mode === 'manual'
+        ? Boolean(name.trim())
+        : Boolean(importContent.trim())
+
   return (
     <PluginDialog title="安装插件" onClose={onClose}>
-      <div className="mb-3 flex gap-2 text-sm">
-        <button
-          type="button"
-          className={
-            mode === 'ref' ? 'rounded bg-gray-200 px-3 py-1' : 'rounded px-3 py-1 text-gray-600'
-          }
-          onClick={() => setMode('ref')}
-        >
-          npm 安装
-        </button>
-        <button
-          type="button"
-          className={
-            mode === 'manual' ? 'rounded bg-gray-200 px-3 py-1' : 'rounded px-3 py-1 text-gray-600'
-          }
-          onClick={() => setMode('manual')}
-        >
-          手动配置
-        </button>
+      <div className="mb-3 flex flex-wrap gap-2 text-sm">
+        {modeBtn('ref', 'npm 安装')}
+        {modeBtn('manual', '手动配置')}
+        {modeBtn('import', '导入配置')}
       </div>
 
       {mode === 'ref' ? (
@@ -266,7 +318,7 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
             />
           </label>
         </>
-      ) : (
+      ) : mode === 'manual' ? (
         <>
           <label className="mb-2 block text-sm">
             类型
@@ -300,6 +352,72 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
           {kind === 'skill' && <SkillConfigForm value={skill} onChange={setSkill} />}
           {kind === 'plugin' && <PluginConfigForm value={plugin} onChange={setPlugin} />}
         </>
+      ) : (
+        <>
+          <p className="mb-2 text-xs text-gray-500">
+            粘贴或上传 Claude <code>.mcp.json</code>（mcpServers）或 Codex <code>config.toml</code>
+            （[mcp_servers.*]）。仅导入 stdio MCP；HTTP/SSE 会跳过。
+          </p>
+          <label className="mb-2 block text-sm">
+            格式
+            <select
+              className="ui-select mt-1"
+              value={importSource}
+              onChange={(event) => setImportSource(event.target.value as PluginImportSource)}
+            >
+              <option value="auto">自动识别</option>
+              <option value="claude">Claude JSON</option>
+              <option value="codex">Codex TOML</option>
+            </select>
+          </label>
+          <label className="mb-2 block text-sm">
+            上传文件
+            <input
+              className="mt-1 block w-full text-xs"
+              type="file"
+              accept=".json,.toml,.txt,application/json,text/plain"
+              onChange={(event) => void onImportFile(event.target.files?.[0])}
+            />
+          </label>
+          <label className="mb-2 block text-sm">
+            配置文本
+            <textarea
+              className="ui-field mt-1 font-mono text-xs"
+              rows={10}
+              placeholder={`{\n  "mcpServers": {\n    "example": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-memory"]\n    }\n  }\n}`}
+              value={importContent}
+              onChange={(event) => {
+                setImportContent(event.target.value)
+                setImportResult(null)
+              }}
+            />
+          </label>
+          {importResult && (
+            <div className="mb-2 max-h-40 overflow-y-auto rounded bg-gray-50 p-2 text-xs text-gray-700">
+              <p>
+                识别为 <strong>{importResult.detectedSource}</strong> · 安装{' '}
+                {importResult.installed.length} · 跳过 {importResult.skipped.length} · 错误{' '}
+                {importResult.errors.length}
+              </p>
+              {importResult.installed.map((e) => (
+                <p key={e.id} className="text-green-700">
+                  + {e.name} ({e.status})
+                </p>
+              ))}
+              {importResult.skipped.map((s) => (
+                <p key={`${s.name}-${s.reason}`} className="text-amber-700">
+                  ~ {s.name}: {s.reason}
+                </p>
+              ))}
+              {importResult.errors.map((e, i) => (
+                <p key={`${e.name ?? 'err'}-${i}`} className="text-red-600">
+                  ! {e.name ? `${e.name}: ` : ''}
+                  {e.message}
+                </p>
+              ))}
+            </div>
+          )}
+        </>
       )}
 
       {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
@@ -309,11 +427,17 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
         </button>
         <button
           type="button"
-          disabled={saving || (mode === 'ref' ? !ref.trim() : !name.trim())}
+          disabled={saving || !canSubmit}
           className="ui-btn-primary"
-          onClick={() => void (mode === 'ref' ? submitRef() : submitManual())}
+          onClick={() =>
+            void (mode === 'ref'
+              ? submitRef()
+              : mode === 'manual'
+                ? submitManual()
+                : submitImport())
+          }
         >
-          {saving ? '安装中…' : '安装'}
+          {saving ? '处理中…' : mode === 'import' ? '导入' : '安装'}
         </button>
       </div>
     </PluginDialog>

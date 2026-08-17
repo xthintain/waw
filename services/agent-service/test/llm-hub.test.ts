@@ -43,6 +43,7 @@ describe('LlmHubService', () => {
       apiKey: 'sk-test',
     })
     expect(provider.hasApiKey).toBe(true)
+    expect(provider.dsmlCompat).toBe(false)
     expect(model.modelId).toContain('deepseek')
     expect(model.active).toBe(true)
     expect(model.contextTokens).toBeGreaterThan(0)
@@ -50,6 +51,20 @@ describe('LlmHubService', () => {
     const active = await hub.getActiveProfile()
     expect(active?.apiKey).toBe('sk-test')
     expect(active?.model).toContain('deepseek')
+    expect(active?.dsmlCompat).toBe(false)
+  })
+
+  it('dsmlCompat 可在安装与更新时开关，并进入 active profile', async () => {
+    const { provider } = await hub.installFromPreset({
+      presetId: 'deepseek-chat',
+      apiKey: 'sk-test',
+      dsmlCompat: true,
+    })
+    expect(provider.dsmlCompat).toBe(true)
+    expect((await hub.getActiveProfile())?.dsmlCompat).toBe(true)
+    const updated = await hub.updateProvider(provider.id, { dsmlCompat: false })
+    expect(updated.dsmlCompat).toBe(false)
+    expect((await hub.getActiveProfile())?.dsmlCompat).toBe(false)
   })
 
   it('同一供应商可添加多个模型且互不影响其他供应商', async () => {
@@ -140,5 +155,40 @@ describe('LlmHubService', () => {
     })
     expect(updated.contextTokens).toBe(64000)
     expect(updated.defaultReasoningEffort).toBe('high')
+  })
+
+  it('bootstrap 不覆盖用户已保存的 defaultReasoningEffort（含 flash/自托管）', async () => {
+    const now = new Date().toISOString()
+    const providerId = 'p-sglang'
+    const modelId = 'm-flash'
+    const filePath = process.env.LLM_HUB_STORE_PATH!
+    const repo = new FileLlmHubRepository(filePath)
+    repo.upsertProvider({
+      id: providerId,
+      name: 'SGLang',
+      presetId: 'sglang',
+      baseUrl: 'http://192.168.1.1:30000/v1',
+      wireFormat: 'openai_chat',
+      authStrategy: 'bearer',
+      temperature: 0.2,
+      createdAt: now,
+      updatedAt: now,
+    })
+    repo.upsertModel({
+      id: modelId,
+      providerId,
+      modelId: 'deepseek-ai/DeepSeek-V4-Flash-0731',
+      contextTokens: 1_000_000,
+      compressThresholdTokens: 800_000,
+      supportedReasoningEfforts: ['off', 'low', 'medium', 'high'],
+      defaultReasoningEffort: 'high',
+      createdAt: now,
+      updatedAt: now,
+    })
+    repo.setActiveModel(modelId)
+    hub['bootstrapped'] = false
+    await hub.bootstrap()
+    const m = (await hub.snapshot()).models.find((x) => x.id === modelId)
+    expect(m?.defaultReasoningEffort).toBe('high')
   })
 })

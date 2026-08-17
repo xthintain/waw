@@ -24,6 +24,8 @@ model WawLlmProvider {
   temperature  Float         @default(0.2)
   websiteUrl   String?
   category     String?
+  /// DeepSeek DSML 兼容：编码 Tools/tool_result + 解析正文 DSML
+  dsmlCompat   Boolean       @default(false)
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   models       WawLlmModel[]
@@ -70,24 +72,49 @@ model WawWorkspaceSettings {
   @@schema("waw")
 }
 
+/// Codex 风格工作区 Project：primaryRoot + extraRoots；会话挂靠其下
+model WawWorkspaceProject {
+  id             String       @id
+  userId         String
+  name           String
+  primaryRoot    String
+  /// string[] 额外可读写根
+  extraRoots     Json         @default("[]")
+  remoteTargetId String?
+  archived       Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  sessions       WawSession[]
+
+  @@index([userId, updatedAt(sort: Desc)])
+  @@map("waw_workspace_projects")
+  @@schema("waw")
+}
+
 model WawSession {
-  id                       String            @id
+  id                       String                @id
   userId                   String
   title                    String
-  archived                 Boolean           @default(false)
+  archived                 Boolean               @default(false)
   activeModelId            String?
   reasoningEffort          String?
   gitBranch                String?
   gitRemote                String?
   /// 从工作流页「运行」绑定时：会话专用填参工具读此模板
   boundWorkflowTemplateId  String?
-  createdAt                DateTime          @default(now())
-  updatedAt                DateTime          @updatedAt
+  /// SSH 远程目标 id（agent-service remote-targets）
+  remoteTargetId           String?
+  /// 所属工作区 Project
+  workspaceId              String?
+  workspace                WawWorkspaceProject?  @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  createdAt                DateTime              @default(now())
+  updatedAt                DateTime              @updatedAt
   memory                   WawSessionMemory?
   runs                     WawSessionRun[]
   workflowRuns             WawWorkflowRun[]
 
   @@index([userId, updatedAt(sort: Desc)])
+  @@index([workspaceId, updatedAt(sort: Desc)])
   @@map("waw_sessions")
   @@schema("waw")
 }
@@ -157,5 +184,53 @@ model WawWorkflowTemplate {
 
   @@index([userId, updatedAt(sort: Desc)])
   @@map("waw_workflow_templates")
+  @@schema("waw")
+}
+
+/// SSH / 本机 / agentWs 远程目标（元数据；不含私钥内容）
+model WawRemoteTarget {
+  id                   String   @id
+  name                 String
+  host                 String?
+  port                 Int?
+  user                 String?
+  /// RemoteTargetAuth JSON
+  auth                 Json
+  remoteWorkspaceRoot  String
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([updatedAt(sort: Desc)])
+  @@map("waw_remote_targets")
+  @@schema("waw")
+}
+
+/// 插件 Hub 安装记录（MCP / Skill / Package）；本地 npm 目录仍在 data/plugins（产物）
+model WawPluginHubEntry {
+  id          String   @id
+  kind        String
+  name        String
+  description String?
+  /// PluginHubConfig JSON
+  config      Json
+  installedAt DateTime
+  updatedAt   DateTime @updatedAt
+
+  @@unique([name])
+  @@index([updatedAt(sort: Desc)])
+  @@map("waw_plugin_hub_entries")
+  @@schema("waw")
+}
+
+/// 插件激活队列 + 使用计数（全局单行）
+model WawPluginSlotSettings {
+  id        String   @id @default("global")
+  /// string[] 激活顺序
+  queue     Json     @default("[]")
+  /// Record<string, number>
+  usage     Json     @default("{}")
+  updatedAt DateTime @updatedAt
+
+  @@map("waw_plugin_slot_settings")
   @@schema("waw")
 }

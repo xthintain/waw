@@ -18,7 +18,7 @@ describe('inferReasoningDialect', () => {
     ).toBe('openai_chat')
   })
 
-  it('deepseek host/model → openai_chat_deepseek', () => {
+  it('deepseek 官方 host → openai_chat_deepseek（仅 host，不看模型名）', () => {
     expect(
       inferReasoningDialect({
         wireFormat: 'openai_chat',
@@ -33,6 +33,62 @@ describe('inferReasoningDialect', () => {
         model: 'deepseek-ai/DeepSeek-V3',
       }),
     ).toBe('openai_chat_deepseek')
+  })
+
+  it('LAN + DeepSeek 模型名 ≠ openai_chat_deepseek（走 sglang）', () => {
+    expect(
+      inferReasoningDialect({
+        wireFormat: 'openai_chat',
+        baseUrl: 'http://192.168.90.62:30000/v1',
+        model: 'deepseek-ai/DeepSeek-V4-Flash-0731',
+      }),
+    ).toBe('openai_chat_sglang')
+    expect(
+      inferReasoningDialect({
+        wireFormat: 'openai_chat',
+        baseUrl: 'http://127.0.0.1:30000/v1',
+        model: 'deepseek-ai/DeepSeek-V3',
+      }),
+    ).toBe('openai_chat_sglang')
+  })
+
+  it('presetId=sglang|vllm 即使公网 host 也走自托管方言', () => {
+    expect(
+      inferReasoningDialect({
+        wireFormat: 'openai_chat',
+        baseUrl: 'https://llm.example.com/v1',
+        model: 'deepseek-ai/DeepSeek-V3',
+        presetId: 'sglang',
+      }),
+    ).toBe('openai_chat_sglang')
+    expect(
+      inferReasoningDialect({
+        wireFormat: 'openai_chat',
+        baseUrl: 'https://llm.example.com/v1',
+        model: 'Qwen/Qwen3-8B',
+        presetId: 'vllm',
+      }),
+    ).toBe('openai_chat_sglang')
+  })
+
+  it('baseUrl 含 vllm 标识 → 自托管方言', () => {
+    expect(
+      inferReasoningDialect({
+        wireFormat: 'openai_chat',
+        baseUrl: 'https://gpu.example.com/vllm/v1',
+        model: 'default',
+      }),
+    ).toBe('openai_chat_sglang')
+  })
+
+  it('仅模型名带 deepseek、公网未知 host → openai_chat（非官方 DeepSeek）', () => {
+    expect(
+      inferReasoningDialect({
+        wireFormat: 'openai_chat',
+        baseUrl: 'https://proxy.example.com/v1',
+        model: 'deepseek-ai/DeepSeek-V3',
+      }),
+    ).toBe('openai_chat')
   })
 
   it('anthropic deepseek vs claude', () => {
@@ -91,6 +147,52 @@ describe('applyReasoningToBody dialects', () => {
       'off',
     )
     expect(body.thinking).toEqual({ type: 'disabled' })
+  })
+
+  it('openai_chat_sglang DeepSeek：只写 thinking，不写 enable_thinking', () => {
+    const offBody: Record<string, unknown> = {}
+    applyReasoningToBody(
+      {
+        wireFormat: 'openai_chat',
+        baseUrl: 'http://192.168.90.62:30000/v1',
+        model: 'deepseek-ai/DeepSeek-V4-Flash-0731',
+      },
+      offBody,
+      'off',
+    )
+    expect(offBody.chat_template_kwargs).toEqual({ thinking: false })
+    expect(offBody.thinking).toBeUndefined()
+    expect(offBody.reasoning_effort).toBeUndefined()
+
+    const onBody: Record<string, unknown> = {}
+    applyReasoningToBody(
+      {
+        wireFormat: 'openai_chat',
+        baseUrl: 'http://192.168.90.62:30000/v1',
+        model: 'deepseek-ai/DeepSeek-V4-Flash-0731',
+        presetId: 'sglang',
+      },
+      onBody,
+      'high',
+    )
+    expect(onBody.chat_template_kwargs).toEqual({ thinking: true })
+    expect(onBody.thinking).toBeUndefined()
+  })
+
+  it('openai_chat_sglang Qwen：只写 enable_thinking', () => {
+    const body: Record<string, unknown> = {}
+    applyReasoningToBody(
+      {
+        wireFormat: 'openai_chat',
+        baseUrl: 'https://llm.corp.example/v1',
+        model: 'Qwen/Qwen3-8B',
+        presetId: 'vllm',
+      },
+      body,
+      'medium',
+    )
+    expect(body.chat_template_kwargs).toEqual({ enable_thinking: true })
+    expect(body.reasoning_effort).toBeUndefined()
   })
 
   it('openai_responses：summary=auto', () => {

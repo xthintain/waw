@@ -18,7 +18,14 @@ export function AddProviderModal({
   presets: LlmProviderPresetDto[]
   busy: boolean
   onClose: () => void
-  onPreset: (presetId: string, apiKey?: string, name?: string, modelId?: string) => Promise<boolean>
+  onPreset: (
+    presetId: string,
+    apiKey?: string,
+    name?: string,
+    modelId?: string,
+    baseUrl?: string,
+    dsmlCompat?: boolean,
+  ) => Promise<boolean>
   onCustom: (body: InstallLlmProviderRequest) => Promise<boolean>
 }) {
   const [tab, setTab] = useState<AddTab>('preset')
@@ -27,6 +34,8 @@ export function AddProviderModal({
   const [apiKey, setApiKey] = useState('')
   const [name, setName] = useState('')
   const [modelId, setModelId] = useState('')
+  const [presetBaseUrl, setPresetBaseUrl] = useState('')
+  const [dsmlCompat, setDsmlCompat] = useState(false)
 
   const [customName, setCustomName] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
@@ -48,11 +57,14 @@ export function AddProviderModal({
   function pickPreset(p: LlmProviderPresetDto) {
     setSelectedPreset(p)
     setName(p.name)
-    setModelId(p.defaultModel)
+    setModelId(p.defaultModel === 'default' ? '' : p.defaultModel)
     setApiKey('')
+    // 自托管：不预填 localhost，强制用户写真实地址；示例放 placeholder
+    setPresetBaseUrl(p.requiresBaseUrl ? '' : p.baseUrl)
   }
 
-  const presetReady = Boolean(selectedPreset)
+  const needsBaseUrl = Boolean(selectedPreset?.requiresBaseUrl)
+  const presetReady = Boolean(selectedPreset && (!needsBaseUrl || presetBaseUrl.trim()))
   const customReady = Boolean(customName.trim() && baseUrl.trim())
 
   return (
@@ -76,7 +88,9 @@ export function AddProviderModal({
                 selectedPreset.id,
                 apiKey.trim() || undefined,
                 name.trim() || undefined,
-                modelId.trim(),
+                modelId.trim() || undefined,
+                needsBaseUrl ? presetBaseUrl.trim() : presetBaseUrl.trim() || undefined,
+                dsmlCompat,
               )
             }
             onCancel={onClose}
@@ -93,6 +107,7 @@ export function AddProviderModal({
                 apiKey: customKey.trim() || undefined,
                 wireFormat,
                 initialModelId: initialModel.trim() || undefined,
+                dsmlCompat,
               })
             }
             onCancel={onClose}
@@ -201,6 +216,20 @@ export function AddProviderModal({
                     className={inputClass}
                   />
                 </Field>
+                {needsBaseUrl && (
+                  <Field
+                    label="Base URL"
+                    hint="必填；预设里的 localhost 只是文档示例，请填你的真实地址"
+                    className="sm:col-span-2"
+                  >
+                    <input
+                      value={presetBaseUrl}
+                      onChange={(e) => setPresetBaseUrl(e.target.value)}
+                      placeholder={selectedPreset.baseUrl || 'http://192.168.x.x:30000/v1'}
+                      className={inputClass + ' font-mono text-[13px]'}
+                    />
+                  </Field>
+                )}
                 <Field label="API Key" hint="可选；本地或内网 API 可不填" className="sm:col-span-2">
                   <input
                     type="password"
@@ -215,9 +244,24 @@ export function AddProviderModal({
                   <input
                     value={modelId}
                     onChange={(e) => setModelId(e.target.value)}
+                    placeholder={needsBaseUrl ? '上游模型名' : undefined}
                     className={inputClass + ' font-mono'}
                   />
                 </Field>
+                <label className="flex cursor-pointer items-start gap-2 text-sm text-gray-700 sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={dsmlCompat}
+                    onChange={(e) => setDsmlCompat(e.target.checked)}
+                  />
+                  <span>
+                    <span className="font-medium">DSML 兼容</span>
+                    <span className="mt-0.5 block text-xs text-gray-500">
+                      DeepSeek：编码 Tools/tool_result + 解析正文 DSML tool_calls。默认关。
+                    </span>
+                  </span>
+                </label>
               </div>
             </div>
           )}
@@ -273,6 +317,20 @@ export function AddProviderModal({
               className={inputClass + ' font-mono'}
             />
           </Field>
+          <label className="flex cursor-pointer items-start gap-2 text-sm text-gray-700 sm:col-span-2">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={dsmlCompat}
+              onChange={(e) => setDsmlCompat(e.target.checked)}
+            />
+            <span>
+              <span className="font-medium">DSML 兼容</span>
+              <span className="mt-0.5 block text-xs text-gray-500">
+                DeepSeek：编码 Tools/tool_result + 解析正文 DSML tool_calls。默认关。
+              </span>
+            </span>
+          </label>
         </div>
       )}
     </Modal>

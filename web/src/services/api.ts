@@ -1,5 +1,6 @@
 // API 客户端封装（走 gateway /api 代理）。单一职责：HTTP 调用 + 鉴权头注入 + 日志。
 import { createLogger, setLogContext } from '../shared/logger'
+import { randomUUID } from '../shared/random-id'
 
 const log = createLogger('api')
 
@@ -70,7 +71,7 @@ async function request<T>(
   opts?: { retried?: boolean },
 ): Promise<T> {
   // 每次请求生成 requestId 并注入日志上下文，便于跨边界串链路（Q72）
-  const requestId = crypto.randomUUID()
+  const requestId = randomUUID()
   setLogContext({ requestId })
   log.info('→ request', { method, path })
 
@@ -184,6 +185,31 @@ export const workspaceApi = {
   listTools: () => apiGet<import('@waw/shared-types').ToolDefinition[]>('/tools'),
 }
 
+export const workspacesApi = {
+  list: (includeArchived = false) =>
+    apiGet<import('@waw/shared-types').WorkspaceProject[]>(
+      includeArchived ? '/workspaces?includeArchived=1' : '/workspaces',
+    ),
+  create: (body: import('@waw/shared-types').CreateWorkspaceProjectRequest) =>
+    apiPost<import('@waw/shared-types').WorkspaceProject>('/workspaces', body),
+  update: (id: string, body: import('@waw/shared-types').UpdateWorkspaceProjectRequest) =>
+    apiPatch<import('@waw/shared-types').WorkspaceProject>(
+      `/workspaces/${encodeURIComponent(id)}`,
+      body,
+    ),
+  remove: (id: string) => apiDelete(`/workspaces/${encodeURIComponent(id)}`),
+  createSession: (workspaceId: string, title?: string) =>
+    apiPost<import('@waw/shared-types').Session>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/sessions`,
+      title ? { title } : {},
+    ),
+  /** 目录浏览：列出绝对路径下的子目录（新建/编辑工作区选目录用） */
+  browse: (path?: string) => {
+    const q = path ? `?path=${encodeURIComponent(path)}` : ''
+    return apiGet<import('@waw/shared-types').BrowseDirectoryResult>(`/workspaces/browse${q}`)
+  },
+}
+
 export const sessionsApi = {
   updateMeta: (id: string, body: import('@waw/shared-types').UpdateSessionRequest) =>
     apiPatch<import('@waw/shared-types').Session>(`/sessions/${encodeURIComponent(id)}`, body),
@@ -204,6 +230,9 @@ export const pluginHubApi = {
   /** 模型/agent 自主安装预设接口 */
   agentInstall: (body: import('@waw/shared-types').AgentInstallPluginRequest) =>
     apiPost<import('@waw/shared-types').PluginHubEntry>('/plugin-hub/agent/install', body),
+  /** Claude / Codex MCP 配置导入 */
+  importConfig: (body: import('@waw/shared-types').ImportPluginsRequest) =>
+    apiPost<import('@waw/shared-types').ImportPluginsResult>('/plugin-hub/import', body),
   update: (id: string, body: import('@waw/shared-types').UpdatePluginRequest) =>
     apiPut<import('@waw/shared-types').PluginHubEntry>(
       `/plugin-hub/${encodeURIComponent(id)}`,
@@ -246,12 +275,68 @@ export const llmHubApi = {
       `/llm-hub/models/${encodeURIComponent(id)}/activate`,
     ),
   removeModel: (id: string) => apiDelete(`/llm-hub/models/${encodeURIComponent(id)}`),
+  probeProviderModels: (id: string) =>
+    apiPost<import('@waw/shared-types').LlmProbeModelsResult>(
+      `/llm-hub/providers/${encodeURIComponent(id)}/models/remote`,
+    ),
+  probeProviderHealth: (id: string) =>
+    apiPost<import('@waw/shared-types').LlmProbeHealthResult>(
+      `/llm-hub/providers/${encodeURIComponent(id)}/health`,
+    ),
+  probeConnection: (body: {
+    baseUrl: string
+    apiKey?: string
+    authStrategy?: import('@waw/shared-types').LlmAuthStrategy
+    wireFormat?: import('@waw/shared-types').LlmWireFormat
+  }) =>
+    apiPost<{
+      models: import('@waw/shared-types').LlmProbeModelsResult
+      health: import('@waw/shared-types').LlmProbeHealthResult
+    }>('/llm-hub/probe', body),
 }
 
 export const settingsApi = {
   get: () => apiGet<import('@waw/shared-types').WorkspaceSettings>('/settings'),
   update: (body: import('@waw/shared-types').UpdateWorkspaceSettingsRequest) =>
     apiPut<import('@waw/shared-types').WorkspaceSettings>('/settings', body),
+}
+
+export const remoteTargetsApi = {
+  list: () =>
+    apiGet<
+      Array<
+        import('@waw/shared-types').RemoteTarget & {
+          status: string
+          hostname?: string
+          lastError?: string
+        }
+      >
+    >('/remote-targets'),
+  create: (body: import('@waw/shared-types').CreateRemoteTargetRequest) =>
+    apiPost<import('@waw/shared-types').RemoteTarget>('/remote-targets', body),
+  update: (id: string, body: import('@waw/shared-types').UpdateRemoteTargetRequest) =>
+    apiPatch<import('@waw/shared-types').RemoteTarget>(
+      `/remote-targets/${encodeURIComponent(id)}`,
+      body,
+    ),
+  remove: (id: string) => apiDelete(`/remote-targets/${encodeURIComponent(id)}`),
+  test: (id: string) =>
+    apiPost<import('@waw/shared-types').RemoteTargetTestResult>(
+      `/remote-targets/${encodeURIComponent(id)}/test`,
+    ),
+  disconnect: (id: string) => apiPost(`/remote-targets/${encodeURIComponent(id)}/disconnect`),
+}
+
+export const remoteAgentsApi = {
+  online: () =>
+    apiGet<{ agents: Array<{ agentId: string; workspace: string; hostname?: string }> }>(
+      '/remote-agents/online',
+    ),
+  issueToken: (body: { agentId: string; ttlSec?: number }) =>
+    apiPost<{ agentId: string; token: string; expiresAt: string; dialHint: string }>(
+      '/remote-agents/tokens',
+      body,
+    ),
 }
 
 export const workflowsApi = {

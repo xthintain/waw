@@ -1,11 +1,13 @@
 // PluginHubService：MCP / Skill / Plugin 聚合 Hub —— 安装 + 进程激活（全连已安装）。
 // 对模型广告面由 RunToolSurface + search_tools / load_tools 负责，与「是否已激活」解耦。
 import { randomUUID } from 'node:crypto'
-import { Injectable } from '@nestjs/common'
+import { Injectable, Optional } from '@nestjs/common'
 import type {
   AgentInstallPluginRequest,
   InstallPluginRefRequest,
   InstallPluginRequest,
+  ImportPluginsRequest,
+  ImportPluginsResult,
   McpHubConfig,
   PluginHubConfig,
   PluginHubEntry,
@@ -32,10 +34,15 @@ import {
 import { searchNpmPackages } from './npm-search'
 import {
   bumpUsage,
+  emptySlotState,
   PluginSlotStore,
   selectDefaultLoadedIds,
   type PluginSlotState,
 } from './plugin-load-slots'
+import { parsePluginImportContent } from './import/parse-plugin-import'
+import { emitPluginsUpdated } from './plugin-event-bus'
+import { readSkillFrontmatter } from './skill-meta'
+import { PrismaService } from '../../db/prisma.service'
 import { rootLogger } from '../../shared/logger'
 
 const log = rootLogger.child({ module: 'plugin-hub' })
@@ -73,18 +80,23 @@ export class PluginHubService {
   /** 串行化槽位刷新 / 重连，避免并发 disconnect 留下幽灵态 */
   private lifecycleChain: Promise<void> = Promise.resolve()
 
-  constructor(private readonly registry: ToolRegistry) {
+  constructor(
+    private readonly registry: ToolRegistry,
+    @Optional() prisma?: PrismaService,
+  ) {
     const path = process.env.PLUGIN_HUB_STORE_PATH ?? 'data/plugin-hub.json'
     const slotPath = process.env.PLUGIN_SLOT_STORE_PATH ?? 'data/plugin-slots.json'
-    this.store = new PluginHubStore(path)
-    this.slotStore = new PluginSlotStore(slotPath)
-    this.slots = this.slotStore.load()
+    this.store = new PluginHubStore(path, prisma)
+    this.slotStore = new PluginSlotStore(slotPath, prisma)
+    this.slots = emptySlotState()
   }
 
   /** 启动：env MCP 常驻；按频率选槽；之后仅 WebUI 打开 / 每 30 分钟刷新，运行中不另刷 */
   async bootstrap(envMcpServers: McpServerConfig[]): Promise<void> {
     if (this.bootstrapped) return
     this.bootstrapped = true
+    await this.store.ready()
+    await this.slotStore.ready()
     this.slots = this.slotStore.load()
 
     const installed = this.store.load()
@@ -305,6 +317,7 @@ export class PluginHubService {
 
     await this.activatePlugin(id)
     this.persistSlots()
+    emitPluginsUpdated('load')
     return { entry: this.toHubEntry(this.store.findById(id) ?? stored) }
   }
 
@@ -315,6 +328,7 @@ export class PluginHubService {
     if (!this.slots.queue.includes(id)) return
     await this.deactivatePlugin(id)
     this.persistSlots()
+    emitPluginsUpdated('unload')
   }
 
   /** 搜索已安装 + npm；可 loadId / loadRef 主动加载（npm 未安装则先本地安装） */
@@ -448,6 +462,7 @@ export class PluginHubService {
     }
 
     const { entry } = await this.loadPlugin(id)
+    emitPluginsUpdated('install')
     return entry
   }
 
@@ -488,6 +503,71 @@ export class PluginHubService {
       'plugin hub agent install',
     )
     return this.installFromRef(body)
+  }
+
+  /**
+   * 从 Claude (.mcp.json / mcpServers) 或 Codex ([mcp_servers.*]) 配置导入 stdio MCP。
+   * HTTP/SSE 等写入 skipped；同名策略由 onExists 控制。
+   */
+  async importFromConfig(body: ImportPluginsRequest): Promise<ImportPluginsResult> {
+    const { detectedSource, candidates } = parsePluginImportContent(
+      body.content,
+      body.source ?? 'auto',
+    )
+    const onExists = body.onExists ?? 'skip'
+    const installed: PluginHubEntry[] = []
+    const skipped: ImportPluginsResult['skipped'] = []
+    const errors: ImportPluginsResult['errors'] = []
+
+    for (const c of candidates) {
+      if (!c.ok) {
+        skipped.push({ name: c.name, reason: c.reason })
+        continue
+      }
+      const existing = this.store.findByName(c.request.name)
+      if (existing) {
+        if (onExists === 'skip') {
+          skipped.push({ name: c.request.name, reason: 'already installed' })
+          continue
+        }
+        if (onExists === 'error') {
+          errors.push({ name: c.request.name, message: 'plugin name already exists' })
+          continue
+        }
+        try {
+          await this.remove(existing.id)
+        } catch (err) {
+          errors.push({
+            name: c.request.name,
+            message: err instanceof Error ? err.message : String(err),
+          })
+          continue
+        }
+      }
+      try {
+        const entry = await this.install(c.request)
+        installed.push(entry)
+      } catch (err) {
+        errors.push({
+          name: c.request.name,
+          message: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+
+    log.info(
+      {
+        source: detectedSource,
+        installed: installed.length,
+        skipped: skipped.length,
+        errors: errors.length,
+      },
+      'plugin hub import from config',
+    )
+    if (installed.length > 0 || skipped.length > 0 || errors.length > 0) {
+      emitPluginsUpdated('import')
+    }
+    return { detectedSource, installed, skipped, errors }
   }
 
   async update(id: string, body: UpdatePluginRequest): Promise<PluginHubEntry> {
@@ -544,7 +624,7 @@ export class PluginHubService {
       await this.disconnectMcp(id)
       await this.connectStoredMcp(next)
     }
-
+    emitPluginsUpdated('update')
     return this.toHubEntry(next)
   }
 
@@ -568,31 +648,97 @@ export class PluginHubService {
     this.store.remove(id)
     delete this.slots.usage[id]
     this.persistSlots()
+    emitPluginsUpdated('uninstall')
   }
 
-  /** 仅重载当前已加载槽位内的插件 */
+  /** 重新加载全部已安装插件（MCP 重连重注册、Skill/Plugin 重登记）并补连 env MCP */
   async reloadAll(): Promise<PluginHubEntry[]> {
-    const ids = [...this.slots.queue]
-    for (const id of ids) {
-      await this.deactivatePlugin(id)
-      await this.activatePlugin(id)
-    }
-    this.persistSlots()
-    log.info({ count: this.slots.queue.length }, 'plugin hub reload loaded slots')
+    await this.withLifecycleLock(async () => {
+      const installed = this.store.load()
+      for (const stored of installed) {
+        await this.reloadEntry(stored)
+      }
+      // env MCP 常驻连接，reload 时一并重建
+      for (const [id, cfg] of this.envConfigs) {
+        await this.disconnectMcp(id)
+        await this.connectEnvMcp(id, cfg)
+      }
+      this.persistSlots()
+      log.info(
+        { count: installed.length, loaded: this.slots.queue.length },
+        'plugin hub reload all installed',
+      )
+    })
+    emitPluginsUpdated('reload_all')
     return this.list()
+  }
+
+  /** 按 kind 重新加载单个已安装条目：MCP 重连重注册，Skill/Plugin 重登记（并刷新描述）。 */
+  private async reloadEntry(stored: StoredPluginHubEntry): Promise<void> {
+    if (stored.kind === 'mcp') {
+      await this.deactivatePlugin(stored.id)
+      await this.activatePlugin(stored.id)
+      return
+    }
+    // skill / plugin：非进程型，重新登记（刷新描述）+ 重新入队激活；先清理旧工具注册占位
+    this.registry.unregisterByPluginId(stored.id)
+    const wasLoaded = this.slots.queue.includes(stored.id)
+    if (!wasLoaded) {
+      await this.activatePlugin(stored.id)
+    } else {
+      this.runtime.set(stored.id, { status: 'installed' })
+    }
+    const refreshed = this.refreshNonMcpMeta(stored)
+    if (refreshed) {
+      this.store.upsert(refreshed)
+    }
+  }
+
+  /** skill/plugin 重新读取元数据（SKILL.md frontmatter / package 描述），返回更新后的条目（无变化返回 undefined）。 */
+  private refreshNonMcpMeta(stored: StoredPluginHubEntry): StoredPluginHubEntry | undefined {
+    try {
+      let nextName = stored.name
+      let nextDesc = stored.description
+      if (stored.kind === 'skill') {
+        const c = stored.config as SkillHubConfig
+        const meta = readSkillFrontmatter(c.path)
+        if (meta) {
+          if (meta.name) nextName = meta.name
+          if (meta.description) nextDesc = meta.description
+        }
+      }
+      if (nextName !== stored.name || (nextDesc ?? '') !== (stored.description ?? '')) {
+        return {
+          ...stored,
+          name: nextName,
+          description: nextDesc,
+          updatedAt: new Date().toISOString(),
+        }
+      }
+      return undefined
+    } catch {
+      return undefined
+    }
   }
 
   async reloadOne(id: string): Promise<PluginHubEntry> {
     if (id === BUILTIN_PLUGIN_ID) return this.buildBuiltinEntry()
+    if (id.startsWith('env:')) {
+      const cfg = this.envConfigs.get(id)
+      if (!cfg) throw new Error(`plugin not found: ${id}`)
+      await this.disconnectMcp(id)
+      await this.connectEnvMcp(id, cfg)
+      emitPluginsUpdated(`reload_one:${id}`)
+      const name = id.slice('env:'.length)
+      const rt = this.runtime.get(id)
+      return this.envOnlyEntry(id, name, rt ?? { status: 'error' })
+    }
     const stored = this.store.findById(id)
     if (!stored) throw new Error(`plugin not found: ${id}`)
-    if (!this.isLoaded(id)) {
-      return (await this.loadPlugin(id)).entry
-    }
-    await this.deactivatePlugin(id)
-    await this.activatePlugin(id)
+    await this.reloadEntry(stored)
     this.persistSlots()
     log.info({ pluginId: id, kind: stored.kind }, 'plugin hub reload one')
+    emitPluginsUpdated(`reload_one:${id}`)
     return this.toHubEntry(this.store.findById(id) ?? stored)
   }
 
@@ -684,7 +830,7 @@ export class PluginHubService {
       kind: 'plugin',
       name: '内置工具',
       description:
-        '系统预置（含 search_tools / load_tools / search_plugins / install/list/configure/reload/uninstall）；始终完整可用',
+        '系统预置（含 read_image / search_tools / load_tools / search_plugins / install/list/configure/reload/uninstall）；始终完整可用',
       config: { packageRef: '@waw/builtin-tools' },
       status: 'connected',
       toolCount: tools.length,

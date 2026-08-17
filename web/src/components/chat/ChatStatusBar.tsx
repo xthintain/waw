@@ -9,6 +9,11 @@ export interface ChatRunStatus {
   running: boolean
   gitBranch?: string
   gitRemote?: string
+  remoteLabel?: string
+  remoteStatus?: string
+  workspaceName?: string
+  primaryRoot?: string
+  writableRoots?: string[]
 }
 
 export function formatTokenCount(n: number): string {
@@ -35,20 +40,20 @@ export function ChatStatusBar({ status }: { status: ChatRunStatus | null }) {
   const overThreshold = status.usedTokens >= status.thresholdTokens
 
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b bg-white/90 px-4 py-1.5 text-xs text-gray-600">
+    <div className="chat-status-bar">
       <div className="flex min-w-[10rem] flex-1 items-center gap-2">
-        <span className="shrink-0 text-gray-500">上下文</span>
-        <div className="h-1.5 min-w-[6rem] flex-1 overflow-hidden rounded-full bg-gray-200">
+        <span className="shrink-0">上下文</span>
+        <div className="h-1 min-w-[5rem] flex-1 overflow-hidden rounded-full bg-[var(--color-panel-deep)]">
           <div
             className={
               overThreshold
-                ? 'h-full rounded-full bg-amber-500 transition-all'
-                : 'h-full rounded-full bg-lime-500 transition-all'
+                ? 'h-full rounded-full bg-[var(--color-warn)] transition-all'
+                : 'h-full rounded-full bg-[var(--color-ok)] transition-all'
             }
             style={{ width: `${pct}%` }}
           />
         </div>
-        <span className="tabular-nums">
+        <span className="tabular-nums text-[var(--color-ink)]">
           {formatTokenCount(status.usedTokens)} / {formatTokenCount(status.limitTokens)}
           {status.compressed ? ' · 已压缩' : ''}
         </span>
@@ -56,8 +61,8 @@ export function ChatStatusBar({ status }: { status: ChatRunStatus | null }) {
 
       {(status.running || status.elapsedMs > 0) && (
         <div className="flex items-center gap-1 tabular-nums">
-          <span className="text-gray-500">耗时</span>
-          <span>
+          <span>本轮</span>
+          <span className="text-[var(--color-ink)]">
             {status.running
               ? `${formatDuration(status.elapsedMs)}…`
               : formatDuration(status.elapsedMs)}
@@ -74,9 +79,36 @@ export function ChatStatusBar({ status }: { status: ChatRunStatus | null }) {
           >
             <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 2-.27c.68.01 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z" />
           </svg>
-          <span className="truncate font-medium text-gray-800">{status.gitBranch}</span>
+          <span className="truncate font-medium text-[var(--color-ink)]">{status.gitBranch}</span>
         </div>
       )}
+
+      {status.workspaceName && (
+        <div
+          className="flex max-w-[16rem] items-center gap-1 truncate"
+          title={[status.primaryRoot, ...(status.writableRoots ?? []).slice(1)].join('\n')}
+        >
+          <span>项目根</span>
+          <span className="truncate font-medium text-[var(--color-ink)]">
+            {status.workspaceName}
+            {status.writableRoots && status.writableRoots.length > 1
+              ? ` +${status.writableRoots.length - 1}`
+              : ''}
+          </span>
+        </div>
+      )}
+
+      <div
+        className="flex max-w-[18rem] items-center gap-1 truncate"
+        title={status.remoteLabel ?? 'local'}
+      >
+        <span>执行面</span>
+        <span className="truncate font-medium text-[var(--color-ink)]">
+          {status.remoteLabel
+            ? `${status.remoteLabel}${status.remoteStatus ? ` · ${status.remoteStatus}` : ''}`
+            : 'local'}
+        </span>
+      </div>
     </div>
   )
 }

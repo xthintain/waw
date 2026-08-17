@@ -2,7 +2,6 @@ import { createLogger } from '../../shared/logger'
 import {
   btwExpanded,
   goalInstruction,
-  goalUsageMessage,
   loopScheduleInstruction,
   loopUsageMessage,
   mcpInvokeInstruction,
@@ -10,12 +9,14 @@ import {
   skillInvokeInstruction,
   workflowUsageMessage,
 } from './instructions'
-import { clearGoal, patchGoal, readGoal, setGoalObjective } from './goal-store'
+import { formatGoalStatusMessage, readGoal } from './goal-store'
+import { formatPlanStatusMessage, readPlan } from './plan-store'
 import {
   findCommand,
   findDollarPanelCommand,
   findResourceByName,
   isGoalSubcommand,
+  isPlanSubcommand,
 } from './registry'
 import type { SlashDispatchResult, SlashInvocation, SlashResourceItem } from './types'
 import type { WorkflowSlashAction } from './workflow-action'
@@ -68,6 +69,8 @@ function dispatchBuiltin(inv: SlashInvocation): SlashDispatchResult {
   switch (inv.command) {
     case 'goal':
       return dispatchGoal(inv.args)
+    case 'plan':
+      return dispatchPlan(inv.args)
     case 'loop':
       return dispatchLoop(inv.args)
     case 'btw':
@@ -145,40 +148,70 @@ function dispatchWorkflow(args: string): SlashDispatchResult {
 function dispatchGoal(args: string): SlashDispatchResult {
   const trimmed = args.trim()
   if (!trimmed) {
-    return { kind: 'error', message: goalUsageMessage() }
+    return { kind: 'goal_control', action: 'get', message: formatGoalStatusMessage(readGoal()) }
   }
   const first = trimmed.split(/\s+/)[0]?.toLowerCase() ?? ''
   if (isGoalSubcommand(first) && (first !== 'edit' || trimmed === first)) {
-    const action = first as 'status' | 'pause' | 'resume' | 'clear'
+    const action = first as 'pause' | 'resume' | 'clear'
     if (action === 'clear') {
-      clearGoal()
-      log.info('goal cleared')
       return { kind: 'goal_control', action: 'clear', message: '已清除 /goal 目标' }
     }
-    const g = readGoal()
-    if (action === 'status') {
-      const msg = g
-        ? `目标：${g.objective}\n状态：${g.paused ? '已暂停' : g.active ? '进行中' : '未激活'}`
-        : '当前无活跃目标'
-      return { kind: 'goal_control', action: 'status', message: msg }
-    }
     if (action === 'pause') {
-      patchGoal({ paused: true })
       return { kind: 'goal_control', action: 'pause', message: '已暂停 /goal 续跑' }
     }
     if (action === 'resume') {
-      patchGoal({ paused: false, active: true })
       return { kind: 'goal_control', action: 'resume', message: '已恢复 /goal 续跑' }
     }
   }
 
-  setGoalObjective(trimmed)
   log.info('goal set', { objective: trimmed.slice(0, 80) })
   return {
     kind: 'expand',
     command: 'goal',
     prompt: goalInstruction(trimmed),
-    meta: { goalObjective: trimmed },
+    meta: { goalObjective: trimmed, goalAction: 'set' },
+  }
+}
+
+function dispatchPlan(args: string): SlashDispatchResult {
+  const trimmed = args.trim()
+  if (!trimmed || trimmed.toLowerCase() === 'status') {
+    return { kind: 'plan_control', action: 'get', message: formatPlanStatusMessage(readPlan()) }
+  }
+  const first = trimmed.split(/\s+/)[0]?.toLowerCase() ?? ''
+  if (isPlanSubcommand(first) && trimmed === first) {
+    if (first === 'pause') {
+      return { kind: 'plan_control', action: 'pause', message: '已暂停 Plan' }
+    }
+    if (first === 'resume') {
+      return { kind: 'plan_control', action: 'resume', message: '已恢复 Plan' }
+    }
+    if (first === 'done') {
+      return { kind: 'plan_control', action: 'done', message: '已标记 Plan 完成' }
+    }
+    if (first === 'clear') {
+      return { kind: 'plan_control', action: 'clear', message: '已清除 Plan，退出 Plan 模式' }
+    }
+    if (first === 'status') {
+      return { kind: 'plan_control', action: 'get', message: formatPlanStatusMessage(readPlan()) }
+    }
+  }
+
+  let kindHint: 'project' | 'feature' | 'problem' | undefined
+  let objective = trimmed
+  const kindMatch = /^(project|feature|problem)\s+(.+)$/i.exec(trimmed)
+  if (kindMatch) {
+    kindHint = kindMatch[1]!.toLowerCase() as 'project' | 'feature' | 'problem'
+    objective = kindMatch[2]!.trim()
+  }
+
+  log.info('plan create', { objective: objective.slice(0, 80), kindHint })
+  return {
+    kind: 'plan_control',
+    action: 'create',
+    objective,
+    kindHint,
+    message: '正在创建 Plan…',
   }
 }
 

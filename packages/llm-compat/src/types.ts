@@ -24,6 +24,8 @@ export interface LlmProviderPreset {
   isOfficial?: boolean
   icon?: string
   iconColor?: string
+  /** 自托管：安装时必须由用户填写 Base URL，preset.baseUrl 仅作占位示例 */
+  requiresBaseUrl?: boolean
 }
 
 /** 运行时供应商配置（Hub 持久化） */
@@ -40,6 +42,11 @@ export interface LlmProviderProfile {
   temperature: number
   websiteUrl?: string
   category?: string
+  /**
+   * DeepSeek DSML 兼容：编码侧注入 Tools/DSML 说明并把 tool 回合收成 tool_result；
+   * 解析侧把正文里的 DSML tool_calls 收成结构化 tool_call。默认关闭。
+   */
+  dsmlCompat?: boolean
   createdAt: string
   updatedAt: string
 }

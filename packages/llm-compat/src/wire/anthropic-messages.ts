@@ -36,6 +36,7 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
         wireFormat: 'anthropic_messages',
         baseUrl: profile.baseUrl,
         model: profile.model,
+        presetId: profile.presetId,
       },
       body,
       ctx.reasoningEffort,
@@ -63,7 +64,7 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
 
 export function buildAnthropicBody(
   model: string,
-  temperature: number,
+  _temperature: number,
   messages: LlmMessage[],
   tools?: LlmOpenAiTool[],
   systemPrompt?: string,
@@ -114,7 +115,6 @@ export function buildAnthropicBody(
   const body: Record<string, unknown> = {
     model,
     max_tokens: 8192,
-    temperature,
     stream: true,
     messages: anthropicMessages,
   }

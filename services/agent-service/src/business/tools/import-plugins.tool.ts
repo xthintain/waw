@@ -1,0 +1,93 @@
+// import_plugins：从 Claude / Codex MCP 配置文本批量安装 stdio MCP。
+import type {
+  CallToolResult,
+  ImportPluginsResult,
+  PluginImportSource,
+  ToolDefinition,
+} from '@waw/shared-types'
+import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
+import type { ToolHandler, ToolRegistry } from './tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+
+export const importPluginsTool: ToolDefinition = {
+  name: 'import_plugins',
+  description:
+    '从 Claude Code（.mcp.json / mcpServers JSON）或 Codex（config.toml 的 [mcp_servers.*]）配置文本导入 stdio MCP 并安装到 Hub。HTTP/SSE 会跳过。单包 npm 安装请用 install_plugin。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      content: {
+        type: 'string',
+        description: '完整配置文本（JSON 或 TOML）',
+      },
+      source: {
+        type: 'string',
+        enum: ['auto', 'claude', 'codex'],
+        description: '默认 auto：自动识别格式',
+      },
+      onExists: {
+        type: 'string',
+        enum: ['skip', 'error', 'replace'],
+        description: '同名已安装时：skip（默认）/ error / replace',
+      },
+    },
+    required: ['content'],
+  },
+  source: 'builtin',
+}
+
+export function createImportPluginsHandler(hub: PluginHubService): ToolHandler {
+  return async (args): Promise<CallToolResult> => {
+    const content = String(args.content ?? '')
+    if (!content.trim()) {
+      return { content: [{ type: 'text', text: 'content is required' }], isError: true }
+    }
+    const sourceRaw = args.source != null ? String(args.source) : 'auto'
+    const source = (
+      sourceRaw === 'claude' || sourceRaw === 'codex' || sourceRaw === 'auto' ? sourceRaw : 'auto'
+    ) as PluginImportSource
+    const onExistsRaw = args.onExists != null ? String(args.onExists) : 'skip'
+    const onExists =
+      onExistsRaw === 'error' || onExistsRaw === 'replace' || onExistsRaw === 'skip'
+        ? onExistsRaw
+        : 'skip'
+
+    try {
+      const result = await hub.importFromConfig({ content, source, onExists })
+      return {
+        content: [{ type: 'text', text: JSON.stringify(summarizeImport(result), null, 2) }],
+        isError: result.errors.length > 0 && result.installed.length === 0,
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return { content: [{ type: 'text', text: msg }], isError: true }
+    }
+  }
+}
+
+function summarizeImport(result: ImportPluginsResult): Record<string, unknown> {
+  return {
+    detectedSource: result.detectedSource,
+    installed: result.installed.map((e) => ({
+      id: e.id,
+      name: e.name,
+      status: e.status,
+      statusMessage: e.statusMessage,
+      toolCount: e.toolCount,
+      tools: e.tools.map((t) => t.name),
+    })),
+    skipped: result.skipped,
+    errors: result.errors,
+  }
+}
+
+export function registerImportPluginsTool(registry: ToolRegistry, hub: PluginHubService): void {
+  registry.register(
+    {
+      ...importPluginsTool,
+      pluginId: BUILTIN_PLUGIN_ID,
+      pluginName: BUILTIN_PLUGIN_NAME,
+    },
+    createImportPluginsHandler(hub),
+  )
+}

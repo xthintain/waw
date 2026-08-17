@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   LlmHubSnapshot,
   LlmModelEntry,
@@ -9,6 +9,7 @@ import type {
 } from '@waw/shared-types'
 import { llmHubApi, sessionsApi } from '../../services/api'
 import { useAuthStore } from '../../stores/auth.store'
+import { useUiStore } from '../../stores/ui.store'
 import { ProviderIcon } from '../models/ProviderIcon'
 import { SelectMenu } from '../ui/SelectMenu'
 import { reasoningOptionsForModel } from './ChatStatusBar'
@@ -24,6 +25,7 @@ export interface ChatModelOption {
 export function useChatLlmControls(sessionId?: string | null) {
   const token = useAuthStore((s) => s.token)
   const ensureFreshAccessToken = useAuthStore((s) => s.ensureFreshAccessToken)
+  const llmHubEpoch = useUiStore((s) => s.llmHubEpoch)
   const [snap, setSnap] = useState<LlmHubSnapshot | null>(null)
   const [presets, setPresets] = useState<LlmProviderPresetDto[]>([])
   const [selectedModelId, setSelectedModelId] = useState<string>('')
@@ -31,6 +33,8 @@ export function useChatLlmControls(sessionId?: string | null) {
   const [supportedReasoning, setSupportedReasoning] = useState<LlmReasoningEffort[] | undefined>()
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
+  /** 用户在本会话点选过推理强度，或会话 meta 与模型 default 不同 → 钉住，不随 Hub 默认漂移 */
+  const sessionPinnedReasoning = useRef(false)
 
   const applySessionMeta = useCallback((meta?: SessionRuntimeMeta) => {
     if (!meta) return
@@ -38,11 +42,35 @@ export function useChatLlmControls(sessionId?: string | null) {
       setSelectedModelId(meta.activeModelId)
       sessionStorage.setItem(MODEL_STORAGE_KEY, meta.activeModelId)
     }
+    if (meta.reasoningEffort != null && meta.defaultReasoningEffort != null) {
+      sessionPinnedReasoning.current = meta.reasoningEffort !== meta.defaultReasoningEffort
+    } else if (meta.reasoningEffort != null && meta.defaultReasoningEffort == null) {
+      sessionPinnedReasoning.current = true
+    } else {
+      sessionPinnedReasoning.current = false
+    }
+
     const effort =
       meta.reasoningEffort ?? meta.defaultReasoningEffort ?? ('off' as LlmReasoningEffort)
     setReasoningEffort(effort)
-    setSupportedReasoning(meta.supportedReasoningEfforts)
+    setSupportedReasoning((prev) => {
+      const fromMeta = meta.supportedReasoningEfforts
+      if (fromMeta && fromMeta.length > 1) return fromMeta
+      return prev
+    })
   }, [])
+
+  useEffect(() => {
+    const model = snap?.models.find((m) => m.id === selectedModelId)
+    if (!model) return
+    setSupportedReasoning(model.supportedReasoningEfforts)
+    setReasoningEffort((cur) => {
+      if (sessionPinnedReasoning.current) {
+        return model.supportedReasoningEfforts.includes(cur) ? cur : model.defaultReasoningEffort
+      }
+      return model.defaultReasoningEffort
+    })
+  }, [selectedModelId, snap?.models])
 
   const reload = useCallback(async () => {
     if (!token) {
@@ -53,7 +81,6 @@ export function useChatLlmControls(sessionId?: string | null) {
     setLoadError(null)
     try {
       await ensureFreshAccessToken()
-      // presets 失败不应拖垮模型列表
       const s = await llmHubApi.snapshot()
       const p = await llmHubApi.listPresets().catch(() => [] as LlmProviderPresetDto[])
       setPresets(p)
@@ -66,9 +93,14 @@ export function useChatLlmControls(sessionId?: string | null) {
         ''
       setSelectedModelId(initial)
       const model = s.models.find((m) => m.id === initial)
-      if (model) {
+      if (model && !sessionPinnedReasoning.current) {
         setReasoningEffort(model.defaultReasoningEffort)
         setSupportedReasoning(model.supportedReasoningEfforts)
+      } else if (model) {
+        setSupportedReasoning(model.supportedReasoningEfforts)
+        setReasoningEffort((cur) =>
+          model.supportedReasoningEfforts.includes(cur) ? cur : model.defaultReasoningEffort,
+        )
       }
     } catch (err) {
       setSnap(null)
@@ -80,7 +112,14 @@ export function useChatLlmControls(sessionId?: string | null) {
 
   useEffect(() => {
     void reload()
-  }, [reload])
+  }, [reload, llmHubEpoch])
+
+  useEffect(() => {
+    if (sessionId && sessionId !== 'new') return
+    sessionPinnedReasoning.current = false
+    const model = snap?.models.find((m) => m.id === selectedModelId)
+    if (model) setReasoningEffort(model.defaultReasoningEffort)
+  }, [sessionId, selectedModelId, snap?.models])
 
   const options = useMemo((): ChatModelOption[] => {
     if (!snap) return []
@@ -112,13 +151,17 @@ export function useChatLlmControls(sessionId?: string | null) {
     return out
   }, [snap, presets])
 
-  const selected = options.find((o) => o.model.id === selectedModelId)
+  const selected = useMemo(
+    () => options.find((o) => o.model.id === selectedModelId),
+    [options, selectedModelId],
+  )
 
   const selectModel = useCallback(
     async (hubModelId: string) => {
       setSelectedModelId(hubModelId)
       sessionStorage.setItem(MODEL_STORAGE_KEY, hubModelId)
       const model = snap?.models.find((m) => m.id === hubModelId)
+      sessionPinnedReasoning.current = false
       if (model) {
         setReasoningEffort(model.defaultReasoningEffort)
         setSupportedReasoning(model.supportedReasoningEfforts)
@@ -149,6 +192,7 @@ export function useChatLlmControls(sessionId?: string | null) {
 
   const selectReasoning = useCallback(
     (effort: LlmReasoningEffort) => {
+      sessionPinnedReasoning.current = true
       setReasoningEffort(effort)
       if (sessionId && sessionId !== 'new') {
         void sessionsApi.updateMeta(sessionId, { reasoningEffort: effort })
@@ -157,27 +201,85 @@ export function useChatLlmControls(sessionId?: string | null) {
     [sessionId],
   )
 
-  const reasoningOptions = useMemo(
-    () => reasoningOptionsForModel(supportedReasoning ?? selected?.model.supportedReasoningEfforts),
-    [supportedReasoning, selected?.model.supportedReasoningEfforts],
+  /** 新建会话后写入模型默认推理强度，与 Hub 配置对齐 */
+  const seedSessionFromHub = useCallback(
+    async (newSessionId: string) => {
+      const model =
+        snap?.models.find((m) => m.id === selectedModelId) ??
+        snap?.models.find((m) => m.id === snap.activeModelId)
+      if (!model) {
+        const s = await llmHubApi.snapshot()
+        setSnap(s)
+        const m =
+          s.models.find(
+            (x) => x.id === selectedModelId || x.id === sessionStorage.getItem(MODEL_STORAGE_KEY),
+          ) ??
+          s.models.find((x) => x.id === s.activeModelId) ??
+          s.models[0]
+        if (!m) return
+        sessionPinnedReasoning.current = false
+        setSelectedModelId(m.id)
+        setReasoningEffort(m.defaultReasoningEffort)
+        sessionStorage.setItem(MODEL_STORAGE_KEY, m.id)
+        await sessionsApi.updateMeta(newSessionId, {
+          activeModelId: m.id,
+          reasoningEffort: m.defaultReasoningEffort,
+        })
+        return
+      }
+      sessionPinnedReasoning.current = false
+      setReasoningEffort(model.defaultReasoningEffort)
+      setSelectedModelId(model.id)
+      sessionStorage.setItem(MODEL_STORAGE_KEY, model.id)
+      await sessionsApi.updateMeta(newSessionId, {
+        activeModelId: model.id,
+        reasoningEffort: model.defaultReasoningEffort,
+      })
+    },
+    [snap, selectedModelId],
   )
 
-  return {
-    loading,
-    loadError,
-    options,
-    selected,
-    selectedModelId,
-    reasoningEffort,
-    reasoningOptions,
-    selectModel,
-    selectReasoning,
-    reload,
-    applySessionMeta,
-  }
+  const reasoningOptions = useMemo(
+    () => reasoningOptionsForModel(selected?.model.supportedReasoningEfforts ?? supportedReasoning),
+    [selected?.model.supportedReasoningEfforts, supportedReasoning],
+  )
+
+  return useMemo(
+    () => ({
+      loading,
+      loadError,
+      options,
+      selected,
+      selectedModelId,
+      reasoningEffort,
+      reasoningOptions,
+      selectModel,
+      selectReasoning,
+      reload,
+      applySessionMeta,
+      seedSessionFromHub,
+    }),
+    [
+      loading,
+      loadError,
+      options,
+      selected,
+      selectedModelId,
+      reasoningEffort,
+      reasoningOptions,
+      selectModel,
+      selectReasoning,
+      reload,
+      applySessionMeta,
+      seedSessionFromHub,
+    ],
+  )
 }
 
-export function ChatModelControls({
+export const ChatModelControls = memo(ChatModelControlsImpl)
+
+// memo：props 引用不变时不重渲染（避免 ChatPage 流式高频重渲染连带刷新模型 UI）
+function ChatModelControlsImpl({
   loading,
   loadError,
   options,
@@ -222,8 +324,8 @@ export function ChatModelControls({
   )
 
   return (
-    <div className="flex flex-wrap items-center gap-3 border-b border-[var(--color-line)] bg-[var(--color-panel)]/80 px-4 py-2.5">
-      <div className="flex min-w-[12rem] flex-1 items-center gap-2 text-sm">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+      <div className="flex min-w-[11rem] flex-1 items-center gap-2 text-xs">
         <span className="shrink-0 text-[var(--color-ink-muted)]">模型</span>
         <SelectMenu
           aria-label="选择模型"
@@ -239,7 +341,7 @@ export function ChatModelControls({
                 name={selected.provider.name}
                 icon={selected.preset?.icon}
                 iconColor={selected.preset?.iconColor}
-                size={22}
+                size={18}
               />
             ) : undefined
           }

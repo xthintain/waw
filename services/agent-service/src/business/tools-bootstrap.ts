@@ -1,14 +1,30 @@
 // ToolBootstrap：启动时把内置工具 + 工作流工具 + 插件 Hub MCP 注册到 ToolRegistry。
-import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common'
+import {
+  Inject,
+  Injectable,
+  Optional,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common'
 import type { AgentConfig } from '../config/config'
 import { PluginHubService } from './plugin-hub/plugin-hub.service'
 import { WorkspaceSettingsService } from './settings/workspace-settings.service'
+import { SshRemoteService } from './remote/ssh-remote.service'
+import { RemoteAgentHub } from './remote/remote-agent-hub'
+import { registerRemoteAgentDaemonTool } from './tools/remote-agent-daemon.tool'
 import { rootLogger } from '../shared/logger'
 import { registerAgentTools, registerBuiltinTools, ToolRegistry } from './tools'
+import { registerGoalTools } from './tools/goal.tools'
+import { registerPlanTools } from './tools/plan.tools'
+import { registerSearchConversationContextTools } from './tools/search-conversation-context.tool'
 import { registerWorkflowTools } from './tools/workflow.tools'
+import type { ConversationMemory } from './conversation-memory'
+import { PrismaService } from '../db/prisma.service'
 import { WorkflowRunnerService } from '../workflow/runner/workflow-runner.service'
 import { WorkflowTemplateService } from '../workflow/templates/workflow-template.service'
 import type { SessionStore } from './session-store'
+import { WorkspaceProjectsStore } from './workspaces/workspace-projects.store'
+import { LlmHubService } from './llm-hub/llm-hub.service'
 
 const log = rootLogger.child({ module: 'tools-bootstrap' })
 
@@ -19,14 +35,34 @@ export class ToolBootstrap implements OnModuleInit, OnModuleDestroy {
     @Inject('AgentConfig') private readonly cfg: AgentConfig,
     @Inject(PluginHubService) private readonly pluginHub: PluginHubService,
     @Inject(WorkspaceSettingsService) private readonly workspaceSettings: WorkspaceSettingsService,
+    @Inject(SshRemoteService) private readonly remote: SshRemoteService,
+    @Inject(RemoteAgentHub) private readonly remoteAgents: RemoteAgentHub,
     @Inject(WorkflowRunnerService) private readonly workflowRunner: WorkflowRunnerService,
     @Inject(WorkflowTemplateService) private readonly workflowTemplates: WorkflowTemplateService,
     @Inject('SessionStore') private readonly sessions: SessionStore,
+    @Inject('ConversationMemory') private readonly memory: ConversationMemory,
+    @Inject(WorkspaceProjectsStore) private readonly workspaces: WorkspaceProjectsStore,
+    @Inject(LlmHubService) private readonly llmHub: LlmHubService,
+    @Optional() @Inject(PrismaService) private readonly prisma?: PrismaService,
   ) {}
 
   async onModuleInit(): Promise<void> {
-    registerBuiltinTools(this.registry, this.workspaceSettings)
+    registerBuiltinTools(this.registry, this.workspaceSettings, this.remote, {
+      projects: this.workspaces,
+      sessions: this.sessions,
+      llmHub: this.llmHub,
+    })
+    // OCR 凭证/模型写入 LLM Hub（category=ocr），与聊天模型同仓
+    await this.llmHub.ensureOcrBoundFromEnv()
+    registerGoalTools(this.registry, this.memory)
+    registerPlanTools(this.registry, this.memory, this.workspaceSettings)
+    registerSearchConversationContextTools(this.registry, {
+      sessions: this.sessions,
+      memory: this.memory,
+      prisma: this.prisma,
+    })
     registerAgentTools(this.registry, this.pluginHub)
+    registerRemoteAgentDaemonTool(this.registry, this.remoteAgents)
     registerWorkflowTools(this.registry, {
       runner: this.workflowRunner,
       templates: this.workflowTemplates,

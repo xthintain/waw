@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { dispatchSlash } from '../src/lib/slash/dispatch'
 import { detectActiveTrigger, parseInvocation, scanAtRefs } from '../src/lib/slash/parse'
-import { clearGoal, readGoal, setGoalObjective } from '../src/lib/slash/goal-store'
+import { formatGoalStatusMessage, syncGoalFromServer } from '../src/lib/slash/goal-store'
+import { formatPlanStatusMessage, syncPlanFromServer } from '../src/lib/slash/plan-store'
 
 describe('slash parse', () => {
   it('parseInvocation 解析 / 与 $', () => {
@@ -34,8 +35,8 @@ describe('slash parse', () => {
 })
 
 describe('slash dispatch', () => {
-  it('/goal 设定目标并展开', () => {
-    clearGoal()
+  it('/goal 设定目标并展开（状态由服务端 goal_updated 同步）', () => {
+    syncGoalFromServer(null)
     const r = dispatchSlash({
       prefix: '/',
       command: 'goal',
@@ -45,7 +46,7 @@ describe('slash dispatch', () => {
     expect(r.kind).toBe('expand')
     if (r.kind === 'expand') {
       expect(r.prompt).toContain('ship widget')
-      expect(readGoal()?.objective).toBe('ship widget')
+      expect(r.meta?.goalAction).toBe('set')
     }
   })
 
@@ -111,58 +112,83 @@ describe('slash dispatch', () => {
     }
   })
 
-  it('$ 补全按名称过滤资源', async () => {
-    const { toDollarResourceSuggestItems } = await import('../src/lib/slash/registry')
-    const items = toDollarResourceSuggestItems('play', [
-      { id: 'a', name: 'playwright-mcp', kind: 'mcp', description: 'browser' },
-      { id: 'b', name: 'nova-assistant', kind: 'skill' },
-    ])
-    expect(items.some((i) => i.label === '$playwright-mcp')).toBe(true)
-    expect(items.some((i) => i.label === '$nova-assistant')).toBe(false)
+  it('/goal 无参查看状态', () => {
+    syncGoalFromServer({
+      objective: 'x',
+      status: 'active',
+      startedAt: 't',
+      updatedAt: 't',
+      tokensUsed: 0,
+      timeUsedSeconds: 0,
+      iterationCount: 0,
+    })
+    const r = dispatchSlash({ prefix: '/', command: 'goal', args: '', raw: '/goal' })
+    expect(r.kind).toBe('goal_control')
+    if (r.kind === 'goal_control') {
+      expect(r.action).toBe('get')
+      expect(r.message).toContain('x')
+    }
   })
 
-  it('$ 补全状态用已连接/常驻而非已加载', async () => {
-    const { toDollarResourceSuggestItems, resourceRuntimeLabel } =
-      await import('../src/lib/slash/registry')
-    expect(
-      resourceRuntimeLabel({
-        id: 'm1',
-        name: 'mcp-memory',
-        kind: 'mcp',
-        loaded: true,
-        status: 'connected',
-      }),
-    ).toBe(' · 已连接')
-    expect(
-      resourceRuntimeLabel({
-        id: 'hub:builtin',
-        name: '内置工具',
-        kind: 'plugin',
-        loaded: true,
-        readonly: true,
-      }),
-    ).toBe(' · 常驻')
-    expect(resourceRuntimeLabel({ id: 's1', name: 'nova', kind: 'skill', loaded: true })).toBe('')
-
-    const items = toDollarResourceSuggestItems('mcp-mem', [
-      {
-        id: 'm1',
-        name: 'mcp-memory',
-        kind: 'mcp',
-        description: 'memory',
-        loaded: true,
-        status: 'connected',
-      },
-    ])
-    const desc = items.find((i) => i.label === '$mcp-memory')?.description ?? ''
-    expect(desc).toContain('已连接')
-    expect(desc).not.toContain('已加载')
-  })
-
-  it('/goal clear 清除', () => {
-    setGoalObjective('x')
+  it('/goal clear 走 goal_control', () => {
     const r = dispatchSlash({ prefix: '/', command: 'goal', args: 'clear', raw: '/goal clear' })
     expect(r.kind).toBe('goal_control')
-    expect(readGoal()).toBeNull()
+    if (r.kind === 'goal_control') expect(r.action).toBe('clear')
+  })
+
+  it('/plan 无参查看状态', () => {
+    syncPlanFromServer({
+      id: 'p1',
+      sessionId: 's1',
+      kind: 'feature',
+      title: '面板',
+      objective: 'o',
+      status: 'active',
+      todos: [],
+      planDir: '.waw/plans/p1',
+      createdAt: 't',
+      updatedAt: 't',
+    })
+    const r = dispatchSlash({ prefix: '/', command: 'plan', args: '', raw: '/plan' })
+    expect(r.kind).toBe('plan_control')
+    if (r.kind === 'plan_control') {
+      expect(r.action).toBe('get')
+      expect(r.message).toContain('面板')
+    }
+  })
+
+  it('/plan feature <目标> 创建', () => {
+    const r = dispatchSlash({
+      prefix: '/',
+      command: 'plan',
+      args: 'feature 加暗色模式',
+      raw: '/plan feature 加暗色模式',
+    })
+    expect(r.kind).toBe('plan_control')
+    if (r.kind === 'plan_control') {
+      expect(r.action).toBe('create')
+      expect(r.kindHint).toBe('feature')
+      expect(r.objective).toBe('加暗色模式')
+    }
+  })
+
+  it('/plan pause 走 plan_control', () => {
+    const r = dispatchSlash({ prefix: '/', command: 'plan', args: 'pause', raw: '/plan pause' })
+    expect(r.kind).toBe('plan_control')
+    if (r.kind === 'plan_control') expect(r.action).toBe('pause')
+  })
+
+  it('/plan clear 退出 Plan 模式', () => {
+    const r = dispatchSlash({ prefix: '/', command: 'plan', args: 'clear', raw: '/plan clear' })
+    expect(r.kind).toBe('plan_control')
+    if (r.kind === 'plan_control') expect(r.action).toBe('clear')
+  })
+
+  it('formatGoalStatusMessage 格式化', () => {
+    expect(formatGoalStatusMessage(null)).toContain('无活跃目标')
+  })
+
+  it('formatPlanStatusMessage 格式化', () => {
+    expect(formatPlanStatusMessage(null)).toContain('无活跃 Plan')
   })
 })

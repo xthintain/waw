@@ -1,0 +1,262 @@
+// 本轮工具管理：register_tool（动态 shell 工具）/ disable_tools / enable_tools。
+import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
+import type { ToolHandler, ToolRegistry } from './tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import { isBuiltinToolDef } from './run-tool-surface'
+import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
+import type { SshRemoteService } from '../remote/ssh-remote.service'
+import { runCommandInToolContext } from './run-command-in-context'
+
+const DYNAMIC_PLUGIN_ID = 'runtime:dynamic'
+const DYNAMIC_PLUGIN_NAME = 'Dynamic'
+
+/** 不可被 disable_tools 关掉的元工具 */
+export const PROTECTED_TOOL_NAMES = new Set([
+  'register_tool',
+  'disable_tools',
+  'enable_tools',
+  'list_run_tools',
+  'human_input',
+  'load_tools',
+  'search_tools',
+])
+
+function textResult(data: unknown, isError = false): CallToolResult {
+  return {
+    content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+    ...(isError ? { isError: true } : {}),
+  }
+}
+
+function sanitizeToolName(raw: string): string | null {
+  const n = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+  if (!n || n.length > 64) return null
+  if (!/^[a-z][a-z0-9_]*$/.test(n)) return null
+  return n
+}
+
+/** {{arg}} 替换；缺失键留空 */
+function applyTemplate(template: string, args: Record<string, unknown>): string {
+  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, key: string) => {
+    const v = args[key]
+    if (v == null) return ''
+    return String(v)
+  })
+}
+
+export const registerToolTool: ToolDefinition = {
+  name: 'register_tool',
+  description:
+    '向本进程注册一个临时扩展工具（本轮自动 load）。实现仅为 shell 模板：commandTemplate 中用 {{arg}} 插值。不可覆盖内置工具名。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: '工具名（小写字母开头，[a-z0-9_]）' },
+      description: { type: 'string' },
+      commandTemplate: {
+        type: 'string',
+        description: 'bash 命令模板，如 echo {{message}}',
+      },
+      inputSchema: {
+        type: 'object',
+        description: '可选 JSON Schema（properties）；默认接受任意对象参数',
+      },
+    },
+    required: ['name', 'description', 'commandTemplate'],
+  },
+  source: 'builtin',
+}
+
+export const disableToolsTool: ToolDefinition = {
+  name: 'disable_tools',
+  description:
+    '临时禁用本轮 tools 广告中的工具（仍注册但不出现在 tools[]，调用会失败）。不可禁用 register_tool/disable_tools/enable_tools/human_input 等元工具。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      names: { type: 'array', items: { type: 'string' } },
+      name: { type: 'string' },
+    },
+  },
+  source: 'builtin',
+}
+
+export const enableToolsTool: ToolDefinition = {
+  name: 'enable_tools',
+  description: '重新启用此前 disable_tools 禁用的工具。传 names 或 name；空则启用全部已禁用项。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      names: { type: 'array', items: { type: 'string' } },
+      name: { type: 'string' },
+    },
+  },
+  source: 'builtin',
+}
+
+export const listRunToolsTool: ToolDefinition = {
+  name: 'list_run_tools',
+  description: '列出本轮工具广告状态：enabled / disabled / advertised 扩展工具。',
+  inputSchema: { type: 'object', properties: {} },
+  source: 'builtin',
+}
+
+function collectNames(args: Record<string, unknown>): string[] {
+  const out: string[] = []
+  if (typeof args.name === 'string' && args.name.trim()) out.push(args.name.trim())
+  if (Array.isArray(args.names)) {
+    for (const n of args.names) {
+      if (typeof n === 'string' && n.trim()) out.push(n.trim())
+    }
+  }
+  return [...new Set(out)]
+}
+
+export function registerToolManagementTools(
+  registry: ToolRegistry,
+  settings: WorkspaceSettingsService,
+  remote?: SshRemoteService,
+): void {
+  const wrap = (def: ToolDefinition, handler: ToolHandler) =>
+    registry.register(
+      {
+        ...def,
+        pluginId: BUILTIN_PLUGIN_ID,
+        pluginName: BUILTIN_PLUGIN_NAME,
+        source: 'builtin',
+      },
+      handler,
+    )
+
+  wrap(registerToolTool, async (args, ctx) => {
+    const name = sanitizeToolName(String(args.name ?? ''))
+    if (!name) return textResult({ error: 'invalid tool name' }, true)
+    if (PROTECTED_TOOL_NAMES.has(name) || registry.get(name)) {
+      const existing = registry.get(name)
+      if (existing && isBuiltinToolDef(existing.definition)) {
+        return textResult({ error: 'cannot override builtin tool', name }, true)
+      }
+      if (PROTECTED_TOOL_NAMES.has(name)) {
+        return textResult({ error: 'name reserved', name }, true)
+      }
+      // 允许覆盖同名 dynamic
+      if (existing && existing.definition.pluginId !== DYNAMIC_PLUGIN_ID) {
+        return textResult({ error: 'tool name already registered', name }, true)
+      }
+      if (existing) registry.unregister(name)
+    }
+    const description = String(args.description ?? '').trim() || name
+    const commandTemplate = String(args.commandTemplate ?? '').trim()
+    if (!commandTemplate) return textResult({ error: 'commandTemplate required' }, true)
+
+    const inputSchema: ToolDefinition['inputSchema'] =
+      args.inputSchema && typeof args.inputSchema === 'object'
+        ? (args.inputSchema as ToolDefinition['inputSchema'])
+        : {
+            type: 'object',
+            properties: {},
+          }
+
+    const def: ToolDefinition = {
+      name,
+      description,
+      inputSchema,
+      source: 'plugin',
+      pluginId: DYNAMIC_PLUGIN_ID,
+      pluginName: DYNAMIC_PLUGIN_NAME,
+    }
+
+    const handler: ToolHandler = async (callArgs, callCtx) => {
+      if (callCtx.toolSurface?.isDisabled(name)) {
+        return textResult({ error: 'tool disabled for this run', name }, true)
+      }
+      const command = applyTemplate(commandTemplate, callArgs)
+      const decision = await settings.evaluateShellCommand(command, undefined, {
+        workspaceRootOverride: callCtx.remoteWorkspaceRoot ?? callCtx.sandboxRoot,
+        writableRoots: callCtx.remoteWorkspaceRoot
+          ? [callCtx.remoteWorkspaceRoot]
+          : callCtx.writableRoots,
+        bypassBlacklist: Boolean(callCtx.bypassShellBlacklist),
+      })
+      if (!decision.ok) {
+        return textResult({ error: decision.reason, command }, true)
+      }
+      try {
+        const result = await runCommandInToolContext({
+          command,
+          cwd: decision.cwd,
+          ctx: callCtx,
+          remote,
+        })
+        return textResult(
+          {
+            exitCode: result.exitCode,
+            stdout: result.stdout,
+            stderr: result.stderr,
+            command,
+            ...(result.remoteTargetId ? { remoteTargetId: result.remoteTargetId } : {}),
+          },
+          result.timedOut || (result.exitCode !== 0 && result.exitCode !== null),
+        )
+      } catch (err) {
+        return textResult(
+          {
+            error: err instanceof Error ? err.message : String(err),
+            command,
+          },
+          true,
+        )
+      }
+    }
+
+    registry.register(def, handler)
+    const advertised = ctx.toolSurface?.advertise([name]) ?? []
+    return textResult({
+      registered: name,
+      advertised,
+      hint: '工具已加入本轮 tools[]，可直接 function-call',
+    })
+  })
+
+  wrap(disableToolsTool, async (args, ctx) => {
+    if (!ctx.toolSurface) {
+      return textResult({ error: 'no run tool surface' }, true)
+    }
+    const names = collectNames(args)
+    if (names.length === 0) return textResult({ error: 'name or names required' }, true)
+    const disabled: string[] = []
+    const skipped: Array<{ name: string; reason: string }> = []
+    for (const n of names) {
+      if (PROTECTED_TOOL_NAMES.has(n)) {
+        skipped.push({ name: n, reason: 'protected' })
+        continue
+      }
+      if (!registry.get(n)) {
+        skipped.push({ name: n, reason: 'not found' })
+        continue
+      }
+      ctx.toolSurface.disable(n)
+      disabled.push(n)
+    }
+    return textResult({ disabled, skipped })
+  })
+
+  wrap(enableToolsTool, async (args, ctx) => {
+    if (!ctx.toolSurface) {
+      return textResult({ error: 'no run tool surface' }, true)
+    }
+    const names = collectNames(args)
+    const enabled = names.length === 0 ? ctx.toolSurface.enableAll() : ctx.toolSurface.enable(names)
+    return textResult({ enabled })
+  })
+
+  wrap(listRunToolsTool, async (_args, ctx) => {
+    if (!ctx.toolSurface) {
+      return textResult({ error: 'no run tool surface' }, true)
+    }
+    return textResult(ctx.toolSurface.statusSnapshot())
+  })
+}

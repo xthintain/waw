@@ -8,13 +8,23 @@ import { echoHandler, echoTool } from './echo.tool'
 import { humanInputHandler, humanInputTool } from './human-input.tool'
 import { httpFetchHandler, httpFetchTool } from './http-fetch.tool'
 import { shellExecHandler, shellExecTool, registerShellExecTool } from './shell-exec.tool'
+import { registerSwitchWorkspaceTool } from './switch-workspace.tool'
+import { registerToolManagementTools } from './tool-management.tools'
+import { registerWorkspaceFsTools } from './workspace-fs.tools'
+import { registerReadImageTool } from './read-image.tool'
 import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
+import type { SshRemoteService } from '../remote/ssh-remote.service'
+import type { WorkspaceProjectsStore } from '../workspaces/workspace-projects.store'
+import type { SessionStore } from '../session-store'
+import type { LlmHubService } from '../llm-hub/llm-hub.service'
 import { registerInstallPluginTool } from './install-plugin.tool'
+import { registerImportPluginsTool } from './import-plugins.tool'
 import { registerPluginLifecycleTools } from './plugin-lifecycle.tools'
 import { registerSearchPluginsTool } from './search-plugins.tool'
 import { registerSearchToolsTool } from './search-tools.tool'
 import { registerLoadToolsTool } from './load-tools.tool'
+import { registerSetSessionTitleTool } from './set-session-title.tool'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 
 export { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
@@ -25,6 +35,12 @@ export type { ToolBrief, ToolUsageLookup } from './run-tool-surface'
 export function registerBuiltinTools(
   registry: ToolRegistry,
   settings?: WorkspaceSettingsService,
+  remote?: SshRemoteService,
+  opts?: {
+    projects?: WorkspaceProjectsStore
+    sessions?: SessionStore
+    llmHub?: LlmHubService
+  },
 ): void {
   const wrap = (def: typeof echoTool, handler: typeof echoHandler) =>
     registry.register(
@@ -41,17 +57,29 @@ export function registerBuiltinTools(
   wrap(datetimeTool, datetimeHandler)
   wrap(httpFetchTool, httpFetchHandler)
   if (settings) {
-    registerShellExecTool(registry, settings)
+    registerShellExecTool(registry, settings, remote)
+    registerWorkspaceFsTools(registry, settings, remote)
+    registerReadImageTool(registry, settings, { llmHub: opts?.llmHub })
+    registerSwitchWorkspaceTool(registry, {
+      settings,
+      projects: opts?.projects,
+      sessions: opts?.sessions,
+    })
+    registerToolManagementTools(registry, settings, remote)
   } else {
     wrap(shellExecTool, shellExecHandler)
   }
   wrap(browserUseTool, browserUseHandler)
   wrap(humanInputTool, humanInputHandler)
+  if (opts?.sessions) {
+    registerSetSessionTitleTool(registry, opts.sessions)
+  }
 }
 
 /** 依赖 PluginHub 的内置 agent 工具（搜索工具/加载工具/搜插件/安装/列表/配置/重载/卸载）。 */
 export function registerAgentTools(registry: ToolRegistry, hub: PluginHubService): void {
   registerInstallPluginTool(registry, hub)
+  registerImportPluginsTool(registry, hub)
   registerPluginLifecycleTools(registry, hub)
   registerSearchPluginsTool(registry, hub)
   registerSearchToolsTool(registry)

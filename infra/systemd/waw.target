@@ -1,6 +1,6 @@
 [Unit]
-Description=WAW stack (gateway + agent + auth)
-Wants=waw-gateway.service waw-agent-service.service waw-auth-service.service
+Description=WAW stack (postgres + gateway + agent + auth)
+Wants=waw-postgres.service waw-gateway.service waw-agent-service.service waw-auth-service.service
 
 [Install]
 WantedBy=default.target

@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { MarkdownBody } from '../MarkdownBody'
 import { ToolExecutionCard } from '../ToolExecutionCard'
 import { ThinkingBlock } from './ThinkingBlock'
@@ -11,7 +12,7 @@ function lastTextIndex(blocks: AssistantBlock[]): number {
   return -1
 }
 
-export function AssistantMessageBody({
+export const AssistantMessageBody = memo(function AssistantMessageBody({
   blocks,
   streaming,
 }: {
@@ -58,4 +59,4 @@ export function AssistantMessageBody({
       {streaming && hasVisibleBody ? <span className="animate-pulse text-gray-400">▋</span> : null}
     </div>
   )
-}
+})

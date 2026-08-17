@@ -30,6 +30,9 @@ coverage/
 # agent-service 插件 Hub 本地持久化
 data/
 
+# 跨平台本地运行时（嵌入式 Postgres 数据、runtime 状态、日志）
+.waw/
+
 # 第三方参考源码（体积大，本地克隆即可）
 vendor/
 
@@ -53,3 +56,7 @@ services/agent-service/sudoku/
 
 # Git worktrees
 .worktrees/
+
+# Go remote-agent 本地编译产物
+native/waw-remote-agent/waw-remote-agent
+native/waw-remote-agent/dist/

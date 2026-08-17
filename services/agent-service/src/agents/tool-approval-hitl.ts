@@ -1,0 +1,145 @@
+// 工具「先返回审批标记 → HITL 弹窗 → 带 flag 重试」的检测表。
+// 新增同类审批工具时只在此表追加，勿在 AgentRunner 再堆 if。
+import type { CallToolResult, PendingHitl } from '@waw/shared-types'
+import { PLAN_HITL_TIMEOUT_MS } from '@waw/shared-types'
+import {
+  isShellApprovalRequiredPayload,
+  type ShellApprovalRequiredPayload,
+} from '../business/settings/shell-policy'
+import {
+  isWorkspaceSwitchApprovalRequiredPayload,
+  type WorkspaceSwitchApprovalRequiredPayload,
+} from '../business/settings/workspace-switch-policy'
+import {
+  isPlanApprovalRequiredPayload,
+  type PlanApprovalRequiredPayload,
+} from '../business/plans/plan-approval-policy'
+import type { ToolContext } from '../business/tools/tool-registry'
+
+export interface ToolApprovalRequest {
+  hitl: PendingHitl
+  retryCtx: Partial<ToolContext>
+  denyText: string
+}
+
+type Gate = {
+  tool: string
+  match: (payload: unknown) => boolean
+  build: (callId: string, payload: unknown) => ToolApprovalRequest
+}
+
+function shellGate(callId: string, approval: ShellApprovalRequiredPayload): ToolApprovalRequest {
+  const prompt = `Shell 命令命中黑名单「${approval.matchedRule}」，是否允许越权执行？\n\n${approval.command}`
+  return {
+    hitl: {
+      callId,
+      prompt,
+      kind: 'shell_approval',
+      shell: { command: approval.command, matchedRule: approval.matchedRule },
+    },
+    retryCtx: { bypassShellBlacklist: true },
+    denyText: `user denied shell command (blacklist: ${approval.matchedRule}): ${approval.command}`,
+  }
+}
+
+function workspaceGate(
+  callId: string,
+  approval: WorkspaceSwitchApprovalRequiredPayload,
+): ToolApprovalRequest {
+  const mode = approval.mode ?? 'set_global'
+  const headline =
+    mode === 'move_session'
+      ? '请求将会话移到另一工作区'
+      : mode === 'set_primary'
+        ? '请求更换当前工作区 primary 根目录'
+        : '请求永久切换全局工作区根目录'
+  const prompt = `${headline}：\n${approval.from}\n→\n${approval.to}${
+    approval.reason ? `\n\n原因：${approval.reason}` : ''
+  }`
+  return {
+    hitl: {
+      callId,
+      prompt,
+      kind: 'workspace_switch',
+      workspace: {
+        mode,
+        from: approval.from,
+        to: approval.to,
+        ...(approval.reason ? { reason: approval.reason } : {}),
+        ...(approval.workspaceId ? { workspaceId: approval.workspaceId } : {}),
+        ...(approval.workspaceName ? { workspaceName: approval.workspaceName } : {}),
+        ...(approval.targetWorkspaceId ? { targetWorkspaceId: approval.targetWorkspaceId } : {}),
+        ...(approval.targetWorkspaceName
+          ? { targetWorkspaceName: approval.targetWorkspaceName }
+          : {}),
+      },
+    },
+    retryCtx: { workspaceSwitchApproved: true },
+    denyText: `user denied workspace switch (${mode}): ${approval.from} → ${approval.to}`,
+  }
+}
+
+function planGate(callId: string, approval: PlanApprovalRequiredPayload): ToolApprovalRequest {
+  const title = approval.title ? `「${approval.title}」` : ''
+  const secs = Math.round(approval.timeoutMs / 1000)
+  const actionLabel =
+    approval.action === 'create'
+      ? '创建计划'
+      : approval.action === 'update_todo'
+        ? '更新 TODO'
+        : approval.action === 'delete_todo'
+          ? '删除 TODO'
+          : '清除 Plan'
+  const prompt = `模型请求${actionLabel}${title}。是否允许？（${secs}s 无响应将默认同意）`
+  return {
+    hitl: {
+      callId,
+      prompt,
+      kind: 'plan_approval',
+      plan: {
+        action: approval.action,
+        planId: approval.planId,
+        title: approval.title,
+        timeoutMs: approval.timeoutMs || PLAN_HITL_TIMEOUT_MS,
+      },
+    },
+    retryCtx: { planApproved: true },
+    denyText: `user denied plan ${approval.action}`,
+  }
+}
+
+const GATES: Gate[] = [
+  {
+    tool: 'shell_exec',
+    match: isShellApprovalRequiredPayload,
+    build: (callId, payload) => shellGate(callId, payload as ShellApprovalRequiredPayload),
+  },
+  {
+    tool: 'switch_workspace',
+    match: isWorkspaceSwitchApprovalRequiredPayload,
+    build: (callId, payload) =>
+      workspaceGate(callId, payload as WorkspaceSwitchApprovalRequiredPayload),
+  },
+  {
+    // 仅 plan_create 需要用户确认；todo 的 update/delete/clear 由 plan.tools 直接执行，不走 HITL
+    tool: 'plan_create',
+    match: isPlanApprovalRequiredPayload,
+    build: (callId, payload) => planGate(callId, payload as PlanApprovalRequiredPayload),
+  },
+]
+
+export function detectToolApproval(
+  tool: string,
+  callId: string,
+  payload: unknown,
+): ToolApprovalRequest | null {
+  const gate = GATES.find((g) => g.tool === tool && g.match(payload))
+  return gate ? gate.build(callId, payload) : null
+}
+
+export function deniedApprovalResult(denyText: string): CallToolResult {
+  return {
+    content: [{ type: 'text', text: denyText }],
+    isError: true,
+  }
+}

@@ -7,6 +7,9 @@ import { HealthController } from './api/health.controller'
 import { PluginHubController } from './api/plugin-hub.controller'
 import { LlmHubController } from './api/llm-hub.controller'
 import { SettingsController } from './api/settings.controller'
+import { RemoteTargetsController } from './api/remote-targets.controller'
+import { RemoteAgentsController } from './api/remote-agents.controller'
+import { WorkspacesController } from './api/workspaces.controller'
 import { SessionsController } from './api/sessions.controller'
 import { ToolsController } from './api/tools.controller'
 import { WorkflowsController } from './api/workflows.controller'
@@ -14,6 +17,11 @@ import { AgentRunner } from './agents/agent-runner'
 import { PluginHubService } from './business/plugin-hub/plugin-hub.service'
 import { LlmHubService } from './business/llm-hub/llm-hub.service'
 import { WorkspaceSettingsService } from './business/settings/workspace-settings.service'
+import { SshRemoteService } from './business/remote/ssh-remote.service'
+import { WorkspaceProjectsStore } from './business/workspaces/workspace-projects.store'
+import { RemoteAgentHub } from './business/remote/remote-agent-hub'
+import { RemoteAgentTokenService } from './business/remote/remote-agent-token.service'
+import { RemoteAgentGateway } from './api/remote-agent.gateway'
 import { ToolBootstrap } from './business/tools-bootstrap'
 import { ToolExecutor } from './business/tools/tool-executor'
 import { ToolRegistry } from './business/tools/tool-registry'
@@ -42,6 +50,9 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
     PluginHubController,
     LlmHubController,
     SettingsController,
+    RemoteTargetsController,
+    RemoteAgentsController,
+    WorkspacesController,
     WorkflowsController,
   ],
   providers: [
@@ -52,6 +63,15 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
       useFactory: (prisma?: PrismaService) => new WorkspaceSettingsService(prisma),
       inject: useDb ? [PrismaService] : [],
     },
+    {
+      provide: WorkspaceProjectsStore,
+      useFactory: (prisma?: PrismaService) => new WorkspaceProjectsStore(prisma),
+      inject: useDb ? [PrismaService] : [],
+    },
+    RemoteAgentHub,
+    RemoteAgentTokenService,
+    SshRemoteService,
+    RemoteAgentGateway,
     GitInfoService,
     SessionRunService,
     {
@@ -61,7 +81,12 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
     },
     { provide: 'LlmProvider', useExisting: LlmHubService },
     ToolRegistry,
-    PluginHubService,
+    {
+      provide: PluginHubService,
+      useFactory: (registry: ToolRegistry, prisma?: PrismaService) =>
+        new PluginHubService(registry, prisma),
+      inject: useDb ? [ToolRegistry, PrismaService] : [ToolRegistry],
+    },
     {
       provide: ToolExecutor,
       useFactory: (registry: ToolRegistry, hub: PluginHubService) =>

@@ -37,7 +37,12 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
     },
     { provide: 'LlmProvider', useExisting: LlmHubService },
     ToolRegistry,
-    PluginHubService,
+    {
+      provide: PluginHubService,
+      useFactory: (registry: ToolRegistry, prisma?: PrismaService) =>
+        new PluginHubService(registry, prisma),
+      inject: useDb ? [ToolRegistry, PrismaService] : [ToolRegistry],
+    },
     {
       provide: ToolExecutor,
       useFactory: (registry: ToolRegistry, hub: PluginHubService) =>

@@ -3,7 +3,7 @@ import type { LlmMessage, LlmOpenAiTool } from '../types'
 /** OpenAI Chat 风格 messages → Responses API input（借鉴 cc-switch convert_messages_to_input 精简版） */
 export function buildResponsesBody(
   model: string,
-  temperature: number,
+  _temperature: number,
   messages: LlmMessage[],
   tools?: LlmOpenAiTool[],
 ): Record<string, unknown> {
@@ -48,7 +48,6 @@ export function buildResponsesBody(
   const body: Record<string, unknown> = {
     model,
     input,
-    temperature,
     stream: true,
     max_output_tokens: 8192,
   }

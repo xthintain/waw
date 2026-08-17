@@ -1,14 +1,26 @@
-// 聊天列表 stick-to-bottom：默认跟随最新内容；用户上滚打断；回到底部附近自动恢复跟随。
+// 聊天列表 stick-to-bottom：默认跟随最新内容；用户上滚打断；仅滚到绝对底部才恢复跟随。
 import { useCallback, useLayoutEffect, useRef, type RefObject, type UIEvent } from 'react'
 
+/** 判定「在底部」：恢复自动跟随须更严格，避免快滚时误触 */
+const AT_BOTTOM_PX = 4
+/** 判定「靠近底部」：仅用于从未打断时的初始跟随 */
 const NEAR_BOTTOM_PX = 72
 
 function distanceFromBottom(el: HTMLElement): number {
   return el.scrollHeight - el.scrollTop - el.clientHeight
 }
 
+export function isAtBottom(el: HTMLElement, thresholdPx = AT_BOTTOM_PX): boolean {
+  return distanceFromBottom(el) <= thresholdPx
+}
+
 export function isNearBottom(el: HTMLElement, thresholdPx = NEAR_BOTTOM_PX): boolean {
   return distanceFromBottom(el) <= thresholdPx
+}
+
+/** 用户向上滚动（含触控板快滑） */
+export function isScrollUpward(prevScrollTop: number, nextScrollTop: number): boolean {
+  return nextScrollTop < prevScrollTop - 0.5
 }
 
 export function useStickToBottom(deps: unknown[]): {
@@ -18,28 +30,61 @@ export function useStickToBottom(deps: unknown[]): {
 } {
   const listRef = useRef<HTMLDivElement>(null)
   const followRef = useRef(true)
+  /** 用户曾主动上滚离开底部；恢复跟随须滚到绝对底部 */
+  const userDetachedRef = useRef(false)
+  const lastScrollTopRef = useRef(0)
   /** 程序滚动时忽略 scroll 事件，避免误判为用户打断 */
   const ignoreScrollRef = useRef(false)
   const contentKey = deps[0]
+
+  const releaseIgnoreScroll = useCallback(() => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        ignoreScrollRef.current = false
+      })
+    })
+  }, [])
 
   const scrollToEnd = useCallback(() => {
     const el = listRef.current
     if (!el) return
     ignoreScrollRef.current = true
     el.scrollTop = el.scrollHeight
-    requestAnimationFrame(() => {
-      ignoreScrollRef.current = false
-    })
-  }, [])
+    lastScrollTopRef.current = el.scrollTop
+    releaseIgnoreScroll()
+  }, [releaseIgnoreScroll])
 
   const stickToBottom = useCallback(() => {
     followRef.current = true
+    userDetachedRef.current = false
     scrollToEnd()
   }, [scrollToEnd])
 
   const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
     if (ignoreScrollRef.current) return
-    followRef.current = isNearBottom(e.currentTarget)
+    const el = e.currentTarget
+    const top = el.scrollTop
+    const deltaUp = isScrollUpward(lastScrollTopRef.current, top)
+    lastScrollTopRef.current = top
+
+    if (deltaUp || (!userDetachedRef.current && !isNearBottom(el))) {
+      userDetachedRef.current = true
+      followRef.current = false
+      return
+    }
+
+    if (userDetachedRef.current) {
+      // 快滚向下时不要用「靠近底部」误判为恢复跟随；必须到达绝对底部
+      if (isAtBottom(el)) {
+        userDetachedRef.current = false
+        followRef.current = true
+      } else {
+        followRef.current = false
+      }
+      return
+    }
+
+    followRef.current = isAtBottom(el) || isNearBottom(el)
   }, [])
 
   useLayoutEffect(() => {

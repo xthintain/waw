@@ -11,7 +11,8 @@ export type { LlmReasoningEffort }
 /** 推理参数方言（同 wire 下不同厂商字段不同） */
 export type ReasoningDialect =
   | 'openai_chat' // OpenAI Chat：reasoning_effort
-  | 'openai_chat_deepseek' // DeepSeek Chat：thinking + reasoning_effort
+  | 'openai_chat_deepseek' // 官方 DeepSeek Chat：thinking + reasoning_effort
+  | 'openai_chat_sglang' // SGLang / 内网 OpenAI 兼容：chat_template_kwargs.thinking
   | 'openai_responses' // OpenAI Responses：reasoning.{effort,summary}
   | 'anthropic_claude' // Claude：thinking.budget_tokens
   | 'anthropic_deepseek' // DeepSeek Anthropic：output_config.effort + thinking
@@ -22,6 +23,8 @@ export interface ReasoningApplyContext {
   wireFormat: LlmWireFormat
   baseUrl?: string
   model?: string
+  /** Hub 预设 id（sglang / vllm 等）；优先于 host 启发 */
+  presetId?: string
 }
 
 const BUDGET: Record<Exclude<LlmReasoningEffort, 'off'>, number> = {
@@ -34,14 +37,60 @@ function hostOf(baseUrl?: string): string {
   return (baseUrl ?? '').toLowerCase()
 }
 
-function modelOf(model?: string): string {
-  return (model ?? '').toLowerCase()
+/** 仅官方 DeepSeek / 明确托管口（按 host），模型名带 deepseek 不算官方 */
+function isOfficialDeepSeekHost(baseUrl?: string): boolean {
+  const h = hostOf(baseUrl)
+  return h.includes('deepseek.com') || h.includes('siliconflow.cn') || h.includes('siliconflow.com')
 }
 
-function isDeepSeek(ctx: ReasoningApplyContext): boolean {
-  const h = hostOf(ctx.baseUrl)
-  const m = modelOf(ctx.model)
-  return h.includes('deepseek') || m.includes('deepseek')
+/** 内网 IP / localhost / 显式 sglang|vllm → 自托管 OpenAI 兼容方言 */
+export function isLocalOrPrivateLlmHost(baseUrl?: string): boolean {
+  if (!baseUrl?.trim()) return false
+  const raw = baseUrl.trim().toLowerCase()
+  if (raw.includes('sglang') || raw.includes('vllm')) return true
+  try {
+    const withProto = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`
+    const u = new URL(withProto)
+    const h = u.hostname.toLowerCase()
+    if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '0.0.0.0') return true
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
+    if (!m) return false
+    const a = Number(m[1])
+    const b = Number(m[2])
+    if (a === 10) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    return false
+  } catch {
+    return false
+  }
+}
+
+/** 自托管 OpenAI 兼容栈（SGLang / vLLM 等） */
+export function isSelfHostedChatPreset(presetId?: string): boolean {
+  const p = (presetId ?? '').toLowerCase()
+  return p === 'sglang' || p === 'vllm' || p.includes('sglang') || p.includes('vllm')
+}
+
+/** 由 wire + preset/baseUrl/model 推断推理方言 */
+export function inferReasoningDialect(ctx: ReasoningApplyContext): ReasoningDialect {
+  switch (ctx.wireFormat) {
+    case 'openai_responses':
+      return 'openai_responses'
+    case 'openai_chat':
+      // 预设优先：即使用户填了公网域名的自托管入口，也走 chat_template_kwargs
+      if (isSelfHostedChatPreset(ctx.presetId) || isLocalOrPrivateLlmHost(ctx.baseUrl)) {
+        return 'openai_chat_sglang'
+      }
+      if (isOfficialDeepSeekHost(ctx.baseUrl)) return 'openai_chat_deepseek'
+      return 'openai_chat'
+    case 'anthropic_messages':
+      return isOfficialDeepSeekHost(ctx.baseUrl) ? 'anthropic_deepseek' : 'anthropic_claude'
+    case 'gemini_native':
+      return 'gemini_native'
+    default:
+      return 'noop'
+  }
 }
 
 /** DeepSeek effort：medium→high，high→max；off→null */
@@ -63,25 +112,9 @@ export function mapGeminiThinking(effort: LlmReasoningEffort): {
   return { thinkingLevel: 'high', thinkingBudget: BUDGET.high }
 }
 
-/** 由 wire + baseUrl/model 推断推理方言 */
-export function inferReasoningDialect(ctx: ReasoningApplyContext): ReasoningDialect {
-  switch (ctx.wireFormat) {
-    case 'openai_responses':
-      return 'openai_responses'
-    case 'openai_chat':
-      return isDeepSeek(ctx) ? 'openai_chat_deepseek' : 'openai_chat'
-    case 'anthropic_messages':
-      return isDeepSeek(ctx) ? 'anthropic_deepseek' : 'anthropic_claude'
-    case 'gemini_native':
-      return 'gemini_native'
-    default:
-      return 'noop'
-  }
-}
-
 /**
  * 将统一 effort 写入请求体。
- * @param effort undefined = 不改 body；off = 尽量显式关闭
+ * @param effort undefined = 不改 body；off = 尽量显式关闭（必须原样下发，不可丢弃）
  */
 export function applyReasoningToBody(
   wireFormatOrCtx: LlmWireFormat | ReasoningApplyContext,
@@ -93,11 +126,16 @@ export function applyReasoningToBody(
 
   const ctx: ReasoningApplyContext =
     typeof wireFormatOrCtx === 'string'
-      ? { wireFormat: wireFormatOrCtx, baseUrl: maybeCtx?.baseUrl, model: maybeCtx?.model }
+      ? {
+          wireFormat: wireFormatOrCtx,
+          baseUrl: maybeCtx?.baseUrl,
+          model: maybeCtx?.model,
+          presetId: maybeCtx?.presetId,
+        }
       : wireFormatOrCtx
 
   const dialect = inferReasoningDialect(ctx)
-  applyReasoningDialect(dialect, body, effort)
+  applyReasoningDialect(dialect, body, effort, ctx.model)
 }
 
 /** 按已解析方言写入（便于单测） */
@@ -105,6 +143,7 @@ export function applyReasoningDialect(
   dialect: ReasoningDialect,
   body: Record<string, unknown>,
   effort: LlmReasoningEffort,
+  model?: string,
 ): void {
   switch (dialect) {
     case 'openai_chat':
@@ -112,6 +151,9 @@ export function applyReasoningDialect(
       break
     case 'openai_chat_deepseek':
       applyOpenAiChatDeepSeek(body, effort)
+      break
+    case 'openai_chat_sglang':
+      applyOpenAiChatSglang(body, effort, model ?? String(body.model ?? ''))
       break
     case 'openai_responses':
       applyOpenAiResponses(body, effort)
@@ -133,7 +175,6 @@ export function applyReasoningDialect(
 /** OpenAI Chat Completions（o-series / gpt-5）：仅 reasoning_effort */
 function applyOpenAiChat(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
   if (effort === 'off') {
-    // 官方 Chat 无统一 disable 字段；不传即不强制推理
     delete body.reasoning_effort
     delete body.thinking
     return
@@ -142,7 +183,7 @@ function applyOpenAiChat(body: Record<string, unknown>, effort: LlmReasoningEffo
 }
 
 /**
- * DeepSeek OpenAI 兼容口：
+ * 官方 DeepSeek OpenAI 兼容口：
  * thinking.enabled + reasoning_effort（medium 映射 high）
  */
 function applyOpenAiChatDeepSeek(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
@@ -153,6 +194,33 @@ function applyOpenAiChatDeepSeek(body: Record<string, unknown>, effort: LlmReaso
   }
   body.thinking = { type: 'enabled' }
   body.reasoning_effort = mapDeepSeekEffort(effort) ?? 'high'
+}
+
+/**
+ * SGLang / vLLM / 自托管 OpenAI 兼容：
+ * - DeepSeek：只写 chat_template_kwargs.thinking
+ * - Qwen：只写 chat_template_kwargs.enable_thinking
+ * 禁止同时写两个字段：DeepSeek-V4 + tools 时 TTFT 会飙到数十秒甚至无响应。
+ */
+function applyOpenAiChatSglang(
+  body: Record<string, unknown>,
+  effort: LlmReasoningEffort,
+  model: string,
+): void {
+  const enabled = effort !== 'off'
+  const prev = (body.chat_template_kwargs as Record<string, unknown> | undefined) ?? {}
+  const id = model.toLowerCase()
+  const kwargs: Record<string, unknown> = { ...prev }
+  if (id.includes('qwen')) {
+    kwargs.enable_thinking = enabled
+    delete kwargs.thinking
+  } else {
+    kwargs.thinking = enabled
+    delete kwargs.enable_thinking
+  }
+  body.chat_template_kwargs = kwargs
+  delete body.thinking
+  delete body.reasoning_effort
 }
 
 /** OpenAI Responses：reasoning.effort + summary（否则无流式思考摘要） */
@@ -174,7 +242,6 @@ function applyAnthropicClaude(body: Record<string, unknown>, effort: LlmReasonin
     type: 'enabled',
     budget_tokens: BUDGET[effort],
   }
-  // Claude extended thinking 与自定义 temperature 不兼容
   delete body.temperature
 }
 
@@ -206,7 +273,6 @@ function applyGemini(body: Record<string, unknown>, effort: LlmReasoningEffort):
   const thinkingConfig: Record<string, unknown> = {
     includeThoughts: effort !== 'off',
   }
-  // Gemini 3 优先 thinkingLevel；2.5 用 thinkingBudget。两者都写由上游择一。
   if (mapped.thinkingLevel) thinkingConfig.thinkingLevel = mapped.thinkingLevel
   if (mapped.thinkingBudget !== undefined) thinkingConfig.thinkingBudget = mapped.thinkingBudget
   generationConfig.thinkingConfig = thinkingConfig
@@ -226,7 +292,12 @@ export const REASONING_PARAM_MATRIX: Record<
   openai_chat_deepseek: {
     enable: 'thinking.type=enabled|disabled',
     effortField: 'reasoning_effort (low|high|max)',
-    notes: 'DeepSeek V4 OpenAI 兼容；medium→high，high→max',
+    notes: '仅 deepseek.com / siliconflow host；medium→high，high→max',
+  },
+  openai_chat_sglang: {
+    enable: 'chat_template_kwargs.thinking | enable_thinking（按模型二选一）',
+    effortField: 'chat_template_kwargs (bool)',
+    notes: 'DeepSeek→thinking；Qwen→enable_thinking；勿同时写两字段；勿写 thinking.type',
   },
   openai_responses: {
     enable: 'reasoning.effort=none 关闭',
@@ -241,7 +312,7 @@ export const REASONING_PARAM_MATRIX: Record<
   anthropic_deepseek: {
     enable: 'thinking.type=enabled|disabled',
     effortField: 'output_config.effort (+ budget_tokens)',
-    notes: 'DeepSeek Anthropic 兼容口',
+    notes: 'DeepSeek Anthropic 兼容口（官方 host）',
   },
   gemini_native: {
     enable: 'thinkingConfig.includeThoughts',

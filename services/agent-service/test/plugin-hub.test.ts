@@ -1,5 +1,5 @@
 // 插件 Hub 单测：store 持久化 + install/update/remove（skill/plugin 无 MCP 连接）。
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -292,5 +292,66 @@ describe('PluginHubService', () => {
     expect(all.some((e) => e.id === skill.id)).toBe(true)
 
     await hub.remove(skill.id)
+  })
+})
+
+/**
+ * 回归：reload 覆盖 skill 的「重新登记 + SKILL.md 描述刷新」，
+ * 并在变更后触发 plugins_updated 广播（Bug 1 + Bug 2 后端侧）。
+ */
+import { setPluginsUpdatedBroadcast } from '../src/business/plugin-hub/plugin-event-bus'
+
+describe('PluginHubService reload 回归', () => {
+  let dir: string
+  const prev = process.env.PLUGIN_HUB_STORE_PATH
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'waw-hub-reload-'))
+    process.env.PLUGIN_HUB_STORE_PATH = join(dir, 'hub.json')
+    process.env.PLUGIN_INSTALL_ROOT = join(dir, 'plugins')
+    process.env.PLUGIN_SLOT_STORE_PATH = join(dir, 'slots.json')
+    process.env.PLUGIN_SLOT_REFRESH_MS = '0'
+    process.env.PLUGIN_LOAD_RETRY_MS = '0'
+  })
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+    if (prev === undefined) delete process.env.PLUGIN_HUB_STORE_PATH
+    else process.env.PLUGIN_HUB_STORE_PATH = prev
+    setPluginsUpdatedBroadcast(null)
+    vi.restoreAllMocks()
+  })
+
+  it('reloadAll 覆盖所有已安装（含未入队）+ 刷新 skill 描述 + 触发广播', async () => {
+    // 建一个真实 SKILL.md，frontmatter 带 name/description
+    const skillDir = join(dir, 'skills', 'webflow')
+    mkdirSync(skillDir, { recursive: true })
+    const md = join(skillDir, 'SKILL.md')
+    writeFileSync(md, '---\nname: webflow-skill\ndescription: 新技能描述\n---\n\n# 流程\n')
+
+    const broadcasts: Array<{ ts: number; reason?: string }> = []
+    setPluginsUpdatedBroadcast((p) => broadcasts.push(p))
+
+    const registry = new ToolRegistry()
+    registerBuiltinTools(registry)
+    const hub = new PluginHubService(registry)
+    await hub.bootstrap([])
+
+    // 安装时故意不给 description（期望 reload 后从 SKILL.md frontmatter 补齐）
+    const skill = await hub.install({
+      kind: 'skill',
+      name: 'unrefreshed',
+      config: { path: md, host: 'claude' },
+    })
+    expect(hub.get(skill.id)?.description).toBeUndefined()
+
+    // reloadAll：所有已安装项被重新登记，并刷新描述
+    const before = broadcasts.length
+    await hub.reloadAll()
+    const afterReload = hub.get(skill.id)
+    expect(afterReload?.loaded).toBe(true)
+    expect(afterReload?.description).toBe('新技能描述')
+    expect(afterReload?.name).toBe('webflow-skill')
+    // reload 触发 plugins_updated 广播
+    expect(broadcasts.length).toBeGreaterThan(before)
+    expect(broadcasts[broadcasts.length - 1]?.reason).toBe('reload_all')
   })
 })

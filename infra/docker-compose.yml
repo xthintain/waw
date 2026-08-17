@@ -1,5 +1,5 @@
-# 基础设施一键启动（开发环境）：postgres / redis / nacos / minio / unleash
-# 服务与前端用 `pnpm dev` 本机跑（热重载）；生产镜像构建见各服务 Dockerfile。
+# docker-compose：可选完整基础设施（Redis / Nacos / MinIO / Unleash / Postgres）
+# 核心本地开发请用仓库根目录：pnpm setup && pnpm start:local（无需本文件）
 # 用法：docker compose -f infra/docker-compose.yml up -d
 name: webui-agent-workspace
 

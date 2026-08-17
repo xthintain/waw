@@ -17,31 +17,60 @@ import type { FastifyRequest } from 'fastify'
 import type { Session, UpdateSessionRequest } from '@waw/shared-types'
 import type { ConversationMemory } from '../business/conversation-memory'
 import type { SessionRecord, SessionStore } from '../business/session-store'
+import { WorkspaceProjectsStore } from '../business/workspaces/workspace-projects.store'
+import { bootstrapDefaultWorkspace } from '../business/workspaces/bootstrap-default-workspace'
+import { multiWorkspaceEnabled } from '../business/workspaces/resolve-execution-roots'
+import { WorkspaceSettingsService } from '../business/settings/workspace-settings.service'
 
 @Controller('sessions')
 export class SessionsController {
   constructor(
     @Inject('SessionStore') private readonly sessions: SessionStore,
     @Inject('ConversationMemory') private readonly memory: ConversationMemory,
+    @Inject(WorkspaceProjectsStore) private readonly projects: WorkspaceProjectsStore,
+    @Inject(WorkspaceSettingsService) private readonly settings: WorkspaceSettingsService,
   ) {}
+
+  private async ensureWorkspaceBootstrap(userId: string): Promise<void> {
+    if (!multiWorkspaceEnabled()) return
+    const cur = await this.settings.get()
+    await bootstrapDefaultWorkspace({
+      userId,
+      defaultRoot: cur.workspaceRoot,
+      projects: this.projects,
+      sessions: this.sessions,
+    })
+  }
 
   @Get()
   async list(
     @Req() req: FastifyRequest,
     @Query('includeArchived') includeArchived?: string,
   ): Promise<Session[]> {
+    const userId = req.user!.sub
+    // 与 /workspaces 列表一致：先挂靠孤儿会话，避免与前端并行请求竞态
+    await this.ensureWorkspaceBootstrap(userId)
     const include = includeArchived === '1' || includeArchived === 'true'
-    const rows = await this.sessions.list(req.user!.sub, { includeArchived: include })
+    const rows = await this.sessions.list(userId, { includeArchived: include })
     return rows.map(toSession)
   }
 
   @Post()
   async create(@Req() req: FastifyRequest, @Body() body: { title?: string }): Promise<Session> {
+    const userId = req.user!.sub
     const title =
       typeof body?.title === 'string' && body.title.trim()
         ? body.title.trim().slice(0, 80)
         : '新会话'
-    return toSession(await this.sessions.create(req.user!.sub, title))
+    let workspaceId: string | undefined
+    if (multiWorkspaceEnabled()) {
+      await this.ensureWorkspaceBootstrap(userId)
+      const projects = await this.projects.list(userId)
+      workspaceId = projects.find((p) => !p.archived)?.id
+    }
+    return toSession(
+      await this.sessions.create(userId, title, workspaceId ? { workspaceId } : undefined),
+    )
   }
 
   @Patch(':id')
@@ -111,5 +140,7 @@ function toSession(rec: SessionRecord): Session {
     gitBranch: rec.gitBranch,
     gitRemote: rec.gitRemote,
     boundWorkflowTemplateId: rec.boundWorkflowTemplateId,
+    remoteTargetId: rec.remoteTargetId,
+    workspaceId: rec.workspaceId,
   }
 }

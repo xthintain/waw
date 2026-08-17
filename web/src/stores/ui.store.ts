@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { PendingHitl } from '@waw/shared-types'
 
 export type AppView = 'settings' | 'plugins' | 'workflows' | 'sessions' | 'chat'
 
@@ -21,6 +22,9 @@ interface UiState {
   setSelectedAgentId: (id: string) => void
   activeSessionId: string | null
   setActiveSessionId: (id: string | null) => void
+  /** 侧栏当前选中的工作区（新建对话挂靠） */
+  activeWorkspaceId: string | null
+  setActiveWorkspaceId: (id: string | null) => void
   sessionSwitchNonce: number
   openChatSession: (sessionId: string) => void
   historyExpanded: boolean
@@ -29,6 +33,17 @@ interface UiState {
   setArchiveExpanded: (v: boolean) => void
   sessionListNonce: number
   bumpSessionList: () => void
+  /** 模型 Hub 配置变更后递增，聊天页据此重载默认推理强度等 */
+  llmHubEpoch: number
+  bumpLlmHub: () => void
+  /** 插件/工具集合变更后递增，ChatPage/PluginHub 据此重拉 plugin-hub */
+  pluginHubEpoch: number
+  bumpPluginHub: () => void
+  /** 全局 HITL 待确认（任意页可弹窗）；null 表示无待确认 */
+  globalHitl: PendingHitl | null
+  setGlobalHitl: (h: PendingHitl | null) => void
+  /** 当前是否需要展示全局 HITL 弹窗（有值且非 ChatPage 自行处理时） */
+  clearGlobalHitl: () => void
   /** 工作流「运行」后一次性自动发送的启动消息 */
   pendingKickoff: PendingKickoff | null
   setPendingKickoff: (k: PendingKickoff | null) => void
@@ -68,6 +83,8 @@ export const useUiStore = create<UiState>((set, get) => ({
     persistSessionId(id)
     set({ activeSessionId: id })
   },
+  activeWorkspaceId: null,
+  setActiveWorkspaceId: (id) => set({ activeWorkspaceId: id }),
   sessionSwitchNonce: 0,
   openChatSession: (sessionId) => {
     persistSessionId(sessionId)
@@ -83,6 +100,13 @@ export const useUiStore = create<UiState>((set, get) => ({
   setArchiveExpanded: (v) => set({ archiveExpanded: v }),
   sessionListNonce: 0,
   bumpSessionList: () => set((s) => ({ sessionListNonce: s.sessionListNonce + 1 })),
+  llmHubEpoch: 0,
+  bumpLlmHub: () => set((s) => ({ llmHubEpoch: s.llmHubEpoch + 1 })),
+  pluginHubEpoch: 0,
+  bumpPluginHub: () => set((s) => ({ pluginHubEpoch: s.pluginHubEpoch + 1 })),
+  globalHitl: null,
+  setGlobalHitl: (h) => set({ globalHitl: h }),
+  clearGlobalHitl: () => set({ globalHitl: null }),
   pendingKickoff: null,
   setPendingKickoff: (k) => set({ pendingKickoff: k }),
   consumePendingKickoff: (sessionId) => {

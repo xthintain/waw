@@ -18,9 +18,9 @@ import {
   textFromBlocks,
   type AssistantBlock,
 } from './assistant-blocks'
-import { goalContinuationPrompt, readGoal } from './slash/goal-store'
+import { syncGoalFromServer } from './slash/goal-store'
+import { syncPlanFromServer } from './slash/plan-store'
 import type { ChatRunStatus } from '../components/chat/ChatStatusBar'
-import type { ChatSubmitPayload } from '../components/chat/ChatInput'
 import { createLogger } from '../shared/logger'
 import { useWorkflowRunStore } from '../stores/workflow-run.store'
 
@@ -110,8 +110,6 @@ export interface ChatUiMessage {
 export interface ChatStreamCtx {
   sessionIdRef: { current: string | null }
   runStartedAt: { current: number | null }
-  goalContinueRef: { current: boolean }
-  goalContinueCountRef: { current: number }
   llm: {
     selected?: { model: { contextTokens?: number; compressThresholdTokens?: number } } | null
     applySessionMeta: (meta?: SessionRuntimeMeta) => void
@@ -125,8 +123,14 @@ export interface ChatStreamCtx {
   setBusy: (v: boolean) => void
   setActiveRequestId: (v: string | null) => void
   setPendingHtl: (v: import('@waw/shared-types').PendingHitl | null) => void
-  sendRun: (payload: ChatSubmitPayload) => void
   applySessionMessages: (list: SessionMessage[]) => void
+  onRemoteMeta?: (remoteTargetId: string | null, remoteLabel?: string) => void
+  setHistoryMeta?: (meta: {
+    hasMoreOlder?: boolean
+    historyLoading?: boolean
+    totalCount?: number | null
+  }) => void
+  prependSessionMessages?: (list: SessionMessage[]) => void
 }
 
 type HandlerMap = {
@@ -134,6 +138,21 @@ type HandlerMap = {
     event: Extract<AgentStreamEvent, { type: K }>,
     ctx: ChatStreamCtx,
   ) => void
+}
+
+/** 只更新命中 requestId 的一条，避免整表 map 无命中时仍换引用。 */
+function patchStreamingMessage(
+  prev: ChatUiMessage[],
+  requestId: string,
+  patch: (m: ChatUiMessage) => ChatUiMessage,
+): ChatUiMessage[] {
+  const idx = prev.findIndex((m) => m.requestId === requestId)
+  if (idx < 0) return prev
+  const nextMsg = patch(prev[idx]!)
+  if (nextMsg === prev[idx]) return prev
+  const next = prev.slice()
+  next[idx] = nextMsg
+  return next
 }
 
 const toolCallByName: Record<
@@ -162,8 +181,8 @@ function handleGenericToolCall(
   ctx: ChatStreamCtx,
 ): void {
   ctx.setMessages((prev) =>
-    prev.map((m) => {
-      if (m.requestId !== event.requestId || !m.streaming) return m
+    patchStreamingMessage(prev, event.requestId, (m) => {
+      if (!m.streaming) return m
       const base = ensureBlocks(m.blocks, m.text)
       const blocks = appendAssistantToolCall(base, event.callId, event.tool, event.args)
       return { ...m, blocks, text: textFromBlocks(blocks) }
@@ -179,7 +198,14 @@ const handlers: HandlerMap = {
       return
     }
     ctx.setActiveSessionId(event.sessionId)
+    syncGoalFromServer(event.goal)
+    syncPlanFromServer(event.plan)
     ctx.applySessionMessages(event.messages)
+    ctx.setHistoryMeta?.({
+      hasMoreOlder: event.hasMoreOlder ?? false,
+      historyLoading: false,
+      totalCount: event.totalCount ?? event.messages.length,
+    })
     ctx.setSessionLoading(false)
     ctx.setCheckpoint(event.checkpoint)
     ctx.llm.applySessionMeta(event.sessionMeta)
@@ -194,53 +220,95 @@ const handlers: HandlerMap = {
         usedTokens: meta?.usedTokens ?? s?.usedTokens ?? 0,
         limitTokens,
         thresholdTokens,
-        compressed: meta?.compressed ?? false,
-        elapsedMs: 0,
-        running: false,
+        compressed: meta?.compressed ?? s?.compressed ?? false,
+        elapsedMs: s?.running ? (s.elapsedMs ?? 0) : 0,
+        running: s?.running ?? false,
         gitBranch: meta?.gitBranch ?? s?.gitBranch,
         gitRemote: meta?.gitRemote ?? s?.gitRemote,
+        remoteLabel: meta?.remoteLabel ?? s?.remoteLabel,
+        remoteStatus: meta?.remoteStatus ?? s?.remoteStatus,
+        workspaceName: meta?.workspaceName ?? s?.workspaceName,
+        primaryRoot: meta?.primaryRoot ?? s?.primaryRoot,
+        writableRoots: meta?.writableRoots ?? s?.writableRoots,
       }))
+      ctx.onRemoteMeta?.(meta?.remoteTargetId ?? null, meta?.remoteLabel)
     }
     if (event.checkpoint?.status === 'awaiting_hitl' && event.checkpoint.pendingHitl) {
       ctx.setPendingHtl(event.checkpoint.pendingHitl)
     }
   },
 
+  history_page: (event, ctx) => {
+    const expected = ctx.sessionIdRef.current
+    if (!expected || expected === 'new' || event.sessionId !== expected) {
+      ctx.setHistoryMeta?.({ historyLoading: false })
+      return
+    }
+    ctx.prependSessionMessages?.(event.messages)
+    ctx.setHistoryMeta?.({
+      hasMoreOlder: event.hasMoreOlder,
+      historyLoading: false,
+    })
+  },
+
   run_started: (event, ctx) => {
     ctx.runStartedAt.current = Date.parse(event.startedAt)
     ctx.setRunStatus((s) => ({
       usedTokens: s?.usedTokens ?? 0,
-      limitTokens: ctx.llm.selected?.model.contextTokens ?? 128000,
-      thresholdTokens: ctx.llm.selected?.model.compressThresholdTokens ?? 100000,
-      compressed: false,
+      limitTokens: s?.limitTokens ?? ctx.llm.selected?.model.contextTokens ?? 128000,
+      thresholdTokens:
+        s?.thresholdTokens ??
+        ctx.llm.selected?.model.compressThresholdTokens ??
+        Math.floor((s?.limitTokens ?? ctx.llm.selected?.model.contextTokens ?? 128000) * 0.8),
+      compressed: s?.compressed ?? false,
       elapsedMs: 0,
       running: true,
       gitBranch: s?.gitBranch,
       gitRemote: s?.gitRemote,
+      remoteLabel: s?.remoteLabel,
+      remoteStatus: s?.remoteStatus,
     }))
   },
 
   context_stats: (event, ctx) => {
     ctx.setRunStatus((s) => ({
       usedTokens: event.usedTokens,
-      limitTokens: event.limitTokens,
-      thresholdTokens: event.thresholdTokens,
-      compressed: event.compressed,
+      // run 进行中：limit/threshold/compressed 保持 run 开始时快照；结束后才采纳重算结果
+      limitTokens: s?.running ? (s.limitTokens ?? event.limitTokens) : event.limitTokens,
+      thresholdTokens: s?.running
+        ? (s.thresholdTokens ?? event.thresholdTokens)
+        : event.thresholdTokens,
+      compressed: s?.running ? (s.compressed ?? event.compressed) : event.compressed,
       elapsedMs: s?.elapsedMs ?? 0,
       running: s?.running ?? true,
       gitBranch: s?.gitBranch,
       gitRemote: s?.gitRemote,
+      remoteLabel: s?.remoteLabel,
+      remoteStatus: s?.remoteStatus,
     }))
   },
 
   run_timing: (event, ctx) => {
-    // 只更新权威耗时；不得清 runStartedAt / 不得把 running 置 false。
-    // 过早的 run_timing（若乱序）不得造成「提前 finished」观感；结束只认 done/error/interrupted。
+    // 权威耗时：整轮 run（含多轮 tool）；run 结束后以服务端为准校准
     ctx.setRunStatus((s) => {
       if (!s) return s
       if (s.running) return s
       return { ...s, elapsedMs: event.elapsedMs }
     })
+  },
+
+  goal_updated: (event, ctx) => {
+    if (ctx.sessionIdRef.current && event.sessionId !== ctx.sessionIdRef.current) return
+    syncGoalFromServer(event.goal)
+  },
+
+  plan_updated: (event, ctx) => {
+    if (ctx.sessionIdRef.current && event.sessionId !== ctx.sessionIdRef.current) return
+    syncPlanFromServer(event.plan)
+  },
+
+  goal_iteration: (_event, _ctx) => {
+    // 续跑在服务端同一 requestId 内完成；前端保持 assistant 气泡 streaming，无需额外 UI
   },
 
   tool_call: (event, ctx) => {
@@ -256,8 +324,7 @@ const handlers: HandlerMap = {
   tool_result: (event, ctx) => {
     activateWorkflowRunFromToolResult(event, ctx)
     ctx.setMessages((prev) =>
-      prev.map((m) => {
-        if (m.requestId !== event.requestId) return m
+      patchStreamingMessage(prev, event.requestId, (m) => {
         const base = ensureBlocks(m.blocks, m.text)
         const blocks = finishAssistantTool(base, event.callId, event.result)
         return { ...m, blocks, text: textFromBlocks(blocks) }
@@ -271,13 +338,13 @@ const handlers: HandlerMap = {
       prompt: event.prompt,
       kind: event.kind,
       shell: event.shell,
+      workspace: event.workspace,
     })
   },
 
   token: (event, ctx) => {
     ctx.setMessages((prev) =>
-      prev.map((m) => {
-        if (m.requestId !== event.requestId) return m
+      patchStreamingMessage(prev, event.requestId, (m) => {
         const base = ensureBlocks(m.blocks, m.text)
         const blocks = appendAssistantToken(base, event.text)
         return { ...m, blocks, text: textFromBlocks(blocks) }
@@ -287,8 +354,7 @@ const handlers: HandlerMap = {
 
   thinking: (event, ctx) => {
     ctx.setMessages((prev) =>
-      prev.map((m) => {
-        if (m.requestId !== event.requestId) return m
+      patchStreamingMessage(prev, event.requestId, (m) => {
         const base = ensureBlocks(m.blocks, m.text)
         const blocks = appendAssistantThinking(base, event.text)
         return { ...m, blocks, text: textFromBlocks(blocks) }
@@ -330,7 +396,6 @@ const handlers: HandlerMap = {
         return { ...m, blocks, text: textFromBlocks(blocks), streaming: false }
       }),
     )
-    maybeGoalContinue(ctx)
     ctx.setBusy(false)
     ctx.setActiveRequestId(null)
     ctx.setCheckpoint(null)
@@ -351,33 +416,10 @@ const handlers: HandlerMap = {
     ctx.setActiveRequestId(null)
     ctx.setCheckpoint(null)
   },
-}
 
-function maybeGoalContinue(ctx: ChatStreamCtx): void {
-  const goal = readGoal()
-  const maxGoalContinues = 15
-  if (
-    !goal?.active ||
-    goal.paused ||
-    ctx.goalContinueRef.current ||
-    ctx.goalContinueCountRef.current >= maxGoalContinues
-  ) {
-    return
-  }
-  ctx.goalContinueRef.current = true
-  ctx.goalContinueCountRef.current += 1
-  log.info('goal auto-continue', {
-    objective: goal.objective.slice(0, 60),
-    n: ctx.goalContinueCountRef.current,
-  })
-  window.setTimeout(() => {
-    ctx.goalContinueRef.current = false
-    ctx.sendRun({
-      prompt: goalContinuationPrompt(goal.objective),
-      displayText: `/goal 续跑`,
-      slashMeta: { command: 'goal', autoContinue: true },
-    })
-  }, 400)
+  session_updated: (_event, ctx) => {
+    ctx.bumpSessionList()
+  },
 }
 
 export function dispatchChatStreamEvent(event: AgentStreamEvent, ctx: ChatStreamCtx): void {

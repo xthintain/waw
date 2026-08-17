@@ -1,0 +1,21 @@
+[Unit]
+Description=WAW Postgres bootstrap (embedded .waw/pg or external DATABASE_URL)
+After=network.target
+PartOf=waw.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/xthintain/projects/webui-agent-workspace
+EnvironmentFile=-/home/xthintain/projects/webui-agent-workspace/.env
+Environment=PATH=/home/xthintain/.nvm/versions/node/v26.3.1/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/xthintain
+# 本机固定用嵌入式 .waw/pg（已从 Docker waw-pg 迁入）；勿再自动挂外部/Docker 库
+Environment=WAW_FORCE_EMBEDDED_PG=1
+# tsx 跑 db-serve：起库（如需）+ prisma db push，并保持进程（嵌入式 PG 随本 unit 生命周期）
+ExecStart=/home/xthintain/.nvm/versions/node/v26.3.1/bin/node /home/xthintain/projects/webui-agent-workspace/packages/dev-runtime/node_modules/tsx/dist/cli.mjs /home/xthintain/projects/webui-agent-workspace/packages/dev-runtime/src/cli.ts db-serve
+Restart=on-failure
+RestartSec=3
+TimeoutStartSec=180
+
+[Install]
+WantedBy=default.target waw.target

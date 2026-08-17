@@ -44,6 +44,26 @@ docker compose -f infra/docker-compose.yml up -d   # 基础设施
 
 Workspace 包名：`@waw/gateway` `@waw/agent-service` `@waw/auth-service` `@waw/workspace-service` `@waw/web` `@waw/shared-types`（waw = webui-agent-workspace）。
 
+## 工具调用规范（必须遵守）
+
+Agent 执行任务时，工具调用必须走**真正的 function-call / tool-call**，否则工具无法执行：
+
+- **不要把工具调用输入到正文里**。需要调用工具时，必须发出结构化的 tool-call（function-call）。**禁止**在正文/思考中以 `<invoke>`、`<tool_call>`、XML 标签、伪代码或文字描述等方式"假装"调用——这些不会真正执行，等同未调用。
+- 内置工具已在 `tools[]` 中直接可用，可直接 function-call，无需 search/load。
+- 扩展工具 / MCP 插件：先 `search_tools` 查简要信息，再 `load_tools` 加载详情后才能真正调用。
+- 需要读文件 / 跑命令时，立即 function-call `read_file` / `shell_exec` 等，不要只写"让我去看看…"而不发出调用。
+- 工具结果显示后，用自然语言简要总结；**不要**在正文粘贴原始 JSON / shell 输出。
+- 若上一条 side-effect 工具（如 shell_exec 黑名单命中、部署重启服务等）需要确认或被拒绝，应停下来同步，不擅自扩大范围。
+
+## 部署约定（必须遵守）
+
+- 部署命令 **必须用 `nohup ... &` 挂到后台执行**（输出重定向到日志文件），因为部署完成会重启后端 service、打断当前对话。
+- 部署方式：`bash scripts/deploy-local-domain.sh` —— 构建后端 + web，用 systemd 用户服务托管（waw-auth/waw-agent/waw-gateway/waw-postgres），配 nginx/TLS，产物在 `https://web-agent.x.nova.com/`。
+- 部署日志：`/tmp/waw-deploy/deploy-run.log`；PID：`/tmp/waw-deploy/deploy.pid`。
+- 部署脚本是一次性任务，跑完后 PID 消失属正常；服务由 systemd/nginx 托管，不受脚本进程退出影响。
+- 部署会重启 agent-service 导致 WebSocket 断开（前端暂时看不到对话），属正常现象；完成后刷新页面即可。
+- 部署前先确认是否有新的代码改动需要重新部署（对比上次部署时间）。
+
 ## Q74 计划先行约定（必须遵守）
 
 所有计划编写与代码更改走：**计划 → 确认 → 执行 → 验证**。
@@ -52,6 +72,7 @@ Workspace 包名：`@waw/gateway` `@waw/agent-service` `@waw/auth-service` `@waw
 - **大改动前必须** `codemap blast-radius --ref main .` 评估影响面，写入计划。
 - 偏离计划时停下来同步，不擅自扩大范围。
 - 架构决策变更同步更新 `docs/project-principles.md` 并注明原因。
+- **产品 Plan 模式**（会话 TODO）见 `docs/plans/plan-mode.md`，与工程 `docs/plans/*.md` 计划文档区分。
 
 ## codemap 使用约定
 

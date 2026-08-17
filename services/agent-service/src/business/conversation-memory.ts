@@ -2,7 +2,13 @@
 // Q55：生产 = L1 进程内存 + L2 Redis + 防抖异步刷 PG（见 PrismaConversationMemory）。
 // 单一职责：存 LLM messages（回喂模型）+ UI messages（重连还原）+ checkpoint（中断/HITL）。
 import { randomUUID } from 'node:crypto'
-import type { CheckpointSummary, PendingHitl, SessionMessage } from '@waw/shared-types'
+import type {
+  CheckpointSummary,
+  PendingHitl,
+  SessionGoal,
+  SessionMessage,
+  SessionPlan,
+} from '@waw/shared-types'
 import type { LlmMessage } from './llm-provider'
 
 export type CheckpointStatus = 'running' | 'awaiting_hitl' | 'interrupted' | 'completed' | 'failed'
@@ -36,15 +42,21 @@ export interface ConversationMemory {
   saveCheckpoint(cp: RunCheckpoint): void
   getCheckpoint(sessionId: string, userId: string): RunCheckpoint | undefined
   clearCheckpoint(sessionId: string, userId: string): void
-  /** 删除会话全部 memory（LLM / UI / checkpoint） */
+  /** 删除会话全部 memory（LLM / UI / checkpoint / goal） */
   purgeSession(sessionId: string, userId: string): void
   toSummary(cp: RunCheckpoint): CheckpointSummary | null
+  getGoal(sessionId: string, userId: string): SessionGoal | null
+  setGoal(sessionId: string, userId: string, goal: SessionGoal | null): void
+  getPlan(sessionId: string, userId: string): SessionPlan | null
+  setPlan(sessionId: string, userId: string, plan: SessionPlan | null): void
 }
 
 interface SessionBucket {
   llmMessages: LlmMessage[]
   uiMessages: SessionMessage[]
   checkpoint?: RunCheckpoint
+  goal?: SessionGoal | null
+  plan?: SessionPlan | null
 }
 
 function key(userId: string, sessionId: string): string {
@@ -125,6 +137,24 @@ export class InMemoryConversationMemory implements ConversationMemory {
       pendingHitl: cp.pendingHitl,
       updatedAt: cp.updatedAt,
     }
+  }
+
+  getGoal(sessionId: string, userId: string): SessionGoal | null {
+    const g = this.bucket(sessionId, userId).goal
+    return g ? { ...g } : null
+  }
+
+  setGoal(sessionId: string, userId: string, goal: SessionGoal | null): void {
+    this.bucket(sessionId, userId).goal = goal ? { ...goal } : null
+  }
+
+  getPlan(sessionId: string, userId: string): SessionPlan | null {
+    const p = this.bucket(sessionId, userId).plan
+    return p ? structuredClone(p) : null
+  }
+
+  setPlan(sessionId: string, userId: string, plan: SessionPlan | null): void {
+    this.bucket(sessionId, userId).plan = plan ? structuredClone(plan) : null
   }
 }
 

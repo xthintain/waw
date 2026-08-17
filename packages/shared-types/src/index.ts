@@ -10,6 +10,8 @@ export interface SessionToolRun {
   result?: CallToolResult
   startedAt: number
   finishedAt?: number
+  /** wire 瘦身：结果正文已截断（仅影响 sync/history 下发，不改落盘权威） */
+  truncated?: boolean
 }
 
 /** 助手思考块（与正文/工具按事件顺序交错；流式时直接在正文时间线展示）。 */
@@ -38,12 +40,81 @@ export interface SessionMessage {
   blocks?: SessionAssistantBlock[]
 }
 
-/** HITL 等待态：普通提问，或 Shell 黑名单越权审批。 */
+/** /goal 持久目标状态（对齐 Codex CLI Goals 生命周期） */
+export type SessionGoalStatus = 'active' | 'paused' | 'complete' | 'cleared'
+
+export interface SessionGoal {
+  objective: string
+  status: SessionGoalStatus
+  startedAt: string
+  updatedAt: string
+  /** 追求目标累计 token（估算） */
+  tokensUsed: number
+  /** 追求目标累计墙钟秒数 */
+  timeUsedSeconds: number
+  tokenBudget?: number
+  /** 服务端自动续跑轮次（不含用户首条） */
+  iterationCount: number
+}
+
+/** Plan 模式：建项目 / 做功能 / 解问题 */
+export type SessionPlanKind = 'project' | 'feature' | 'problem'
+export type SessionPlanStatus = 'active' | 'paused' | 'done' | 'cleared'
+export type PlanTodoStatus = 'pending' | 'in_progress' | 'completed' | 'skipped'
+
+/** 有序必须完成项（权威在 .waw/plans，不进模型上下文） */
+export interface PlanTodoItem {
+  id: string
+  order: number
+  title: string
+  mustComplete: boolean
+  status: PlanTodoStatus
+  /** scaffold 步骤键，如 gather-requirements / write-principles */
+  scaffoldStep: string
+  /** plan.md 内锚点（标题 slug） */
+  detailAnchor: string
+}
+
+export interface SessionPlan {
+  id: string
+  sessionId: string
+  kind: SessionPlanKind
+  title: string
+  objective: string
+  status: SessionPlanStatus
+  todos: PlanTodoItem[]
+  /** 相对 workspaceRoot：.waw/plans/<id> */
+  planDir: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type PlanHitlAction = 'create' | 'update_todo' | 'delete_todo' | 'clear'
+
+/** HITL 等待态：普通提问、Shell 黑名单、工作区切换、Plan 工具审批。 */
 export interface PendingHitl {
   callId: string
   prompt: string
-  kind?: 'prompt' | 'shell_approval'
+  kind?: 'prompt' | 'shell_approval' | 'workspace_switch' | 'plan_approval'
   shell?: { command: string; matchedRule: string }
+  workspace?: {
+    /** set_primary | move_session | set_global */
+    mode?: 'set_primary' | 'move_session' | 'set_global'
+    from: string
+    to: string
+    reason?: string
+    workspaceId?: string
+    workspaceName?: string
+    targetWorkspaceId?: string
+    targetWorkspaceName?: string
+  }
+  plan?: {
+    action: PlanHitlAction
+    planId?: string
+    title?: string
+    /** 默认 30000；超时服务端自动同意 */
+    timeoutMs: number
+  }
 }
 
 /** 断点摘要：重连 sync 时下发，前端据此展示续跑/HITL。 */
@@ -57,6 +128,15 @@ export interface CheckpointSummary {
 /** Shell 黑名单审批：前端 hitl_response.response 约定值 */
 export const SHELL_HITL_APPROVE = 'approve'
 export const SHELL_HITL_DENY = 'deny'
+
+/** 工作区根目录切换审批：与 Shell 共用 approve/deny 词表 */
+export const WORKSPACE_HITL_APPROVE = SHELL_HITL_APPROVE
+export const WORKSPACE_HITL_DENY = SHELL_HITL_DENY
+
+/** Plan 工具审批（模型发起；30s 无响应默认同意） */
+export const PLAN_HITL_APPROVE = SHELL_HITL_APPROVE
+export const PLAN_HITL_DENY = SHELL_HITL_DENY
+export const PLAN_HITL_TIMEOUT_MS = 30_000
 
 /** 附件元数据（上传完成后方可用于对话）。 */
 export interface Attachment {
@@ -156,9 +236,25 @@ export type AgentStreamEvent =
       prompt: string
       callId: string
       requestId: string
-      /** 缺省等同 prompt（human_input）；shell_approval 为黑名单越权确认 */
-      kind?: 'prompt' | 'shell_approval'
+      /** 缺省等同 prompt（human_input）；shell_approval / workspace_switch / plan_approval 为确认弹窗 */
+      kind?: 'prompt' | 'shell_approval' | 'workspace_switch' | 'plan_approval'
       shell?: { command: string; matchedRule: string }
+      workspace?: {
+        mode?: 'set_primary' | 'move_session' | 'set_global'
+        from: string
+        to: string
+        reason?: string
+        workspaceId?: string
+        workspaceName?: string
+        targetWorkspaceId?: string
+        targetWorkspaceName?: string
+      }
+      plan?: {
+        action: PlanHitlAction
+        planId?: string
+        title?: string
+        timeoutMs: number
+      }
     }
   | { type: 'done'; requestId: string }
   | { type: 'error'; message: string; requestId: string }
@@ -175,7 +271,27 @@ export type AgentStreamEvent =
       checkpoint: CheckpointSummary | null
       /** 会话元数据（模型默认推理、Git 分支等） */
       sessionMeta?: SessionRuntimeMeta
+      /** 当前会话 /goal 状态（若有） */
+      goal?: SessionGoal | null
+      /** 当前会话 Plan 索引（若有；TODO 权威在工作区文件） */
+      plan?: SessionPlan | null
+      /** 是否还有更早 UI 消息未下发（可 history_load） */
+      hasMoreOlder?: boolean
+      /** 会话 UI 消息总数（未窗口前） */
+      totalCount?: number
     }
+  | {
+      type: 'history_page'
+      sessionId: string
+      /** 比 beforeMessageId 更早的一页（时间序旧→新） */
+      messages: SessionMessage[]
+      hasMoreOlder: boolean
+      /** 客户端请求时的锚点（本页应插在该 id 之前） */
+      beforeMessageId: string
+    }
+  | { type: 'goal_updated'; sessionId: string; goal: SessionGoal | null }
+  | { type: 'plan_updated'; sessionId: string; plan: SessionPlan | null }
+  | { type: 'goal_iteration'; requestId: string; iteration: number }
   | {
       type: 'run_started'
       requestId: string
@@ -194,6 +310,18 @@ export type AgentStreamEvent =
       requestId: string
       elapsedMs: number
       endedAt: string
+    }
+  /** 插件/工具集合已变更（install/import/reload/load_tools 等），前端可据此拉取最新 plugin-hub */
+  | {
+      type: 'plugins_updated'
+      /** 触发时间戳（ms），用于前端节流/去重 */
+      ts: number
+      reason?: string
+    }
+  | {
+      type: 'session_updated'
+      sessionId: string
+      title: string
     }
 
 /** 推理强度（上游不支持时忽略） */
@@ -214,11 +342,55 @@ export type AgentControlMessage =
       attachmentIds?: string[]
       /** 客户端附带的轻量元数据，供 runner 拼进上下文 */
       attachments?: AttachmentRef[]
+      /** /goal 设定：与会话首条 run 同发，服务端在 create session 后写入 goal */
+      goalObjective?: string
     }
   | { type: 'interrupt'; requestId: string }
   | { type: 'hitl_response'; callId: string; response: string }
-  | { type: 'sync'; sessionId: string }
-  | { type: 'resume'; sessionId: string; requestId?: string }
+  | {
+      type: 'sync'
+      sessionId: string
+      /** 首包最近 N 条；省略则服务端默认窗口 */
+      limit?: number
+    }
+  | {
+      type: 'history_load'
+      sessionId: string
+      /** 加载该消息 id 之前（更早）的一页 */
+      beforeMessageId: string
+      limit?: number
+    }
+  | {
+      type: 'resume'
+      sessionId: string
+      requestId?: string
+      /** 续跑时当前 UI 模型/推理强度（中断后切换时须带上） */
+      modelId?: string
+      reasoningEffort?: LlmReasoningEffort
+    }
+  | {
+      type: 'goal_control'
+      sessionId: string
+      action: 'set' | 'pause' | 'resume' | 'clear' | 'get'
+      /** set 时必填；最长 4000 字符 */
+      objective?: string
+    }
+  | {
+      type: 'plan_control'
+      sessionId: string
+      action:
+        'create' | 'pause' | 'resume' | 'done' | 'get' | 'clear' | 'update_todo' | 'delete_todo'
+      /** create 时：目标描述 */
+      objective?: string
+      /** create 时可选：project | feature | problem */
+      kind?: SessionPlanKind
+      title?: string
+      /** update_todo / delete_todo */
+      todoId?: string
+      /** update_todo：可改正文标题与/或状态 */
+      todoTitle?: string
+      todoStatus?: PlanTodoStatus
+    }
 
 export interface Session {
   id: string
@@ -236,7 +408,110 @@ export interface Session {
   gitRemote?: string
   /** 工作流页「运行」绑定的模板 id；有值时暴露 workflow_fill_run */
   boundWorkflowTemplateId?: string
+  /** 绑定的 SSH 远程目标 id；有值时 shell/计划落盘走远端 */
+  remoteTargetId?: string
+  /** 所属工作区 Project id（多工作区） */
+  workspaceId?: string
 }
+
+/** Codex 风格本地工作区 Project：primary + 可选 extraRoots */
+export interface WorkspaceProject {
+  id: string
+  userId: string
+  name: string
+  /** Git / AGENTS.md / Plan / 默认 cwd */
+  primaryRoot: string
+  /** 额外可读写根（不含 primary） */
+  extraRoots: string[]
+  /** Project 默认远程目标；会话可覆盖 */
+  remoteTargetId?: string
+  archived?: boolean
+  createdAt: string
+  updatedAt: string
+  sessionCount?: number
+}
+
+/** 目录浏览：新建/编辑工作区时选择绝对路径的只读目录列表 */
+export interface BrowseDirectoryRequest {
+  /** 绝对路径；空/缺省从根开始 */
+  path?: string
+}
+
+export interface BrowseDirectoryEntry {
+  /** 子目录绝对路径 */
+  path: string
+  /** 子目录名 */
+  name: string
+}
+
+export interface BrowseDirectoryResult {
+  /** 当前目录绝对路径 */
+  path: string
+  /** 父目录绝对路径（根目录为 null） */
+  parent?: string | null
+  /** 子目录列表（仅目录，不含文件） */
+  directories: BrowseDirectoryEntry[]
+  /** 是否存在/可访问 */
+  ok: boolean
+  error?: string
+}
+
+export interface CreateWorkspaceProjectRequest {
+  name: string
+  primaryRoot: string
+  extraRoots?: string[]
+  remoteTargetId?: string | null
+}
+
+export type UpdateWorkspaceProjectRequest = Partial<{
+  name: string
+  primaryRoot: string
+  extraRoots: string[]
+  remoteTargetId: string | null
+  archived: boolean
+}>
+
+/** SSH 远程目标鉴权（不存私钥内容） */
+export type RemoteTargetAuth =
+  | { kind: 'privateKey'; privateKeyPath: string }
+  | { kind: 'sshConfig'; sshConfigHost: string }
+  /** 本机管道拉起 Go agent（开发/单测） */
+  | { kind: 'local' }
+  /** 预装 agent 经 WS 逆向连入（按 agentId 路由） */
+  | { kind: 'agentWs'; agentId: string }
+
+export interface RemoteTarget {
+  id: string
+  name: string
+  /** 直连时使用；sshConfig 模式下可省略 */
+  host?: string
+  port?: number
+  user?: string
+  auth: RemoteTargetAuth
+  remoteWorkspaceRoot: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CreateRemoteTargetRequest {
+  name: string
+  host?: string
+  port?: number
+  user?: string
+  auth: RemoteTargetAuth
+  remoteWorkspaceRoot: string
+}
+
+export type UpdateRemoteTargetRequest = Partial<CreateRemoteTargetRequest>
+
+export interface RemoteTargetTestResult {
+  ok: boolean
+  latencyMs: number
+  message: string
+  remoteHostname?: string
+}
+
+export type RemoteConnectionStatus = 'disconnected' | 'connecting' | 'online' | 'error'
 
 /** sync / 对话页展示用会话运行时元数据 */
 export interface SessionRuntimeMeta {
@@ -246,6 +521,15 @@ export interface SessionRuntimeMeta {
   supportedReasoningEfforts?: LlmReasoningEffort[]
   gitBranch?: string
   gitRemote?: string
+  remoteTargetId?: string
+  remoteLabel?: string
+  remoteWorkspaceRoot?: string
+  remoteStatus?: RemoteConnectionStatus
+  /** 多工作区：当前会话所属 Project */
+  workspaceId?: string
+  workspaceName?: string
+  primaryRoot?: string
+  writableRoots?: string[]
   /** 当前会话上下文用量（sync 时按 memory 估算，run 中由 context_stats 刷新） */
   usedTokens?: number
   limitTokens?: number
@@ -353,6 +637,40 @@ export interface AgentInstallPluginRequest extends InstallPluginRefRequest {
   requestedBy?: 'agent' | 'user' | 'system'
 }
 
+/** Claude (.mcp.json) / Codex (config.toml) MCP 配置导入 */
+export type PluginImportSource = 'claude' | 'codex' | 'auto'
+
+export interface ImportPluginsRequest {
+  /** 原始配置文本（JSON / TOML） */
+  content: string
+  /** 默认 auto：先试 JSON mcpServers，再试 TOML mcp_servers */
+  source?: PluginImportSource
+  /**
+   * 已存在同名插件时的策略：
+   * - skip（默认）：跳过
+   * - error：该条记入 errors，不安装
+   * - replace：先卸载再装（仅非 readonly）
+   */
+  onExists?: 'skip' | 'error' | 'replace'
+}
+
+export interface ImportPluginSkipped {
+  name: string
+  reason: string
+}
+
+export interface ImportPluginError {
+  name?: string
+  message: string
+}
+
+export interface ImportPluginsResult {
+  detectedSource: 'claude' | 'codex'
+  installed: PluginHubEntry[]
+  skipped: ImportPluginSkipped[]
+  errors: ImportPluginError[]
+}
+
 /** resolve-ref 预览结果 */
 export interface ResolvePluginRefResult {
   source: 'npm'
@@ -429,6 +747,8 @@ export interface LlmProviderPresetDto {
   isOfficial?: boolean
   icon?: string
   iconColor?: string
+  /** 自托管：安装时必须填写 Base URL（preset.baseUrl 仅示例） */
+  requiresBaseUrl?: boolean
 }
 
 /** Hub 已配置供应商（不含模型、不含明文 apiKey） */
@@ -442,6 +762,8 @@ export interface LlmProviderEntry {
   temperature: number
   websiteUrl?: string
   category?: string
+  /** DeepSeek DSML 兼容（解析泄漏 + 编码 tool_result）；默认 false */
+  dsmlCompat?: boolean
   hasApiKey: boolean
   apiKeyMasked?: string
   createdAt: string
@@ -477,9 +799,13 @@ export interface InstallLlmFromPresetRequest {
   /** 可为空：部分 API 不需要 key */
   apiKey?: string
   name?: string
+  /** 自托管预设必填；覆盖预设里的示例 baseUrl */
+  baseUrl?: string
   /** 初始模型 ID，默认取预设 defaultModel */
   modelId?: string
   temperature?: number
+  /** DeepSeek DSML 兼容开关 */
+  dsmlCompat?: boolean
 }
 
 export interface InstallLlmProviderRequest {
@@ -492,6 +818,8 @@ export interface InstallLlmProviderRequest {
   temperature?: number
   websiteUrl?: string
   category?: string
+  /** DeepSeek DSML 兼容开关 */
+  dsmlCompat?: boolean
   /** 创建时同时添加首个模型 */
   initialModelId?: string
 }
@@ -522,6 +850,8 @@ export interface UpdateLlmProviderRequest {
   wireFormat?: LlmWireFormat
   authStrategy?: LlmAuthStrategy
   temperature?: number
+  /** DeepSeek DSML 兼容开关 */
+  dsmlCompat?: boolean
 }
 
 export interface UpdateSessionRequest {
@@ -530,11 +860,34 @@ export interface UpdateSessionRequest {
   gitBranch?: string
   gitRemote?: string
   boundWorkflowTemplateId?: string | null
+  /** 绑定远程目标；传 null 解绑 */
+  remoteTargetId?: string | null
+  /** 归属工作区；传 null 解除归属 */
+  workspaceId?: string | null
 }
 
 export interface InstallLlmFromPresetResult {
   provider: LlmProviderEntry
   model: LlmModelEntry
+}
+
+/** 上游模型列表探测（OpenAI 兼容 /models） */
+export interface LlmProbeModelsResult {
+  ok: boolean
+  models: Array<{ id: string; ownedBy?: string }>
+  latencyMs: number
+  endpoint: string
+  error?: string
+}
+
+/** 供应商健康检查 */
+export interface LlmProbeHealthResult {
+  ok: boolean
+  status: 'healthy' | 'degraded' | 'unreachable'
+  latencyMs: number
+  endpoint?: string
+  detail?: string
+  checked: string[]
 }
 
 /** Shell 命令权限策略（方案 C：白名单非空则须命中；黑名单始终拦截） */

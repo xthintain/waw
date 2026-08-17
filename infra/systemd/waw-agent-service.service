@@ -1,6 +1,7 @@
 [Unit]
 Description=WAW agent-service (port 3001)
-After=network.target
+After=network.target waw-postgres.service
+Wants=waw-postgres.service
 PartOf=waw.target
 
 [Service]
@@ -12,6 +13,7 @@ Environment=PATH=/home/xthintain/.nvm/versions/node/v26.3.1/bin:/usr/local/bin:/
 Environment=HOME=/home/xthintain
 Environment=NVM_DIR=/home/xthintain/.nvm
 Environment=PORT=3001
+Environment=NODE_OPTIONS=--max-old-space-size=1024
 ExecStart=/home/xthintain/.nvm/versions/node/v26.3.1/bin/node --enable-source-maps /home/xthintain/projects/webui-agent-workspace/services/agent-service/dist/main.js
 Restart=on-failure
 RestartSec=2

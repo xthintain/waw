@@ -1,0 +1,108 @@
+import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { ToolRegistry } from '../src/business/tools/tool-registry'
+import { RunToolSurface } from '../src/business/tools/run-tool-surface'
+import { registerToolManagementTools } from '../src/business/tools/tool-management.tools'
+import type { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
+import type { SshRemoteService } from '../src/business/remote/ssh-remote.service'
+import { RemoteAgentTokenService } from '../src/business/remote/remote-agent-token.service'
+
+describe('tool management builtins', () => {
+  let registry: ToolRegistry
+  let surface: RunToolSurface
+
+  beforeEach(() => {
+    registry = new ToolRegistry()
+    const settings = {
+      evaluateShellCommand: async () => ({ ok: true as const, cwd: '/tmp' }),
+    } as unknown as WorkspaceSettingsService
+    registerToolManagementTools(registry, settings)
+    surface = new RunToolSurface(registry)
+  })
+
+  it('register_tool 后可 advertise 并出现在 tools[]', async () => {
+    const handler = registry.get('register_tool')!.handler
+    const result = await handler(
+      {
+        name: 'say_hi',
+        description: 'echo hi',
+        commandTemplate: 'echo {{msg}}',
+      },
+      { requestId: 'r', signal: AbortSignal.abort(), toolSurface: surface },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(surface.isAdvertised('say_hi')).toBe(true)
+    const names = surface.toOpenAiTools().map((t) => t.function.name)
+    expect(names).toContain('say_hi')
+    expect(names).toContain('register_tool')
+  })
+
+  it('disable_tools 从广告面移除且不可禁用元工具', async () => {
+    await registry
+      .get('register_tool')!
+      .handler(
+        { name: 'tmp_echo', description: 't', commandTemplate: 'echo 1' },
+        { requestId: 'r', signal: AbortSignal.abort(), toolSurface: surface },
+      )
+    const dis = await registry
+      .get('disable_tools')!
+      .handler(
+        { names: ['tmp_echo', 'disable_tools'] },
+        { requestId: 'r', signal: AbortSignal.abort(), toolSurface: surface },
+      )
+    const parsed = JSON.parse(dis.content[0]!.text!) as {
+      disabled: string[]
+      skipped: Array<{ name: string }>
+    }
+    expect(parsed.disabled).toContain('tmp_echo')
+    expect(parsed.skipped.some((s) => s.name === 'disable_tools')).toBe(true)
+    expect(surface.toOpenAiTools().map((t) => t.function.name)).not.toContain('tmp_echo')
+  })
+
+  it('register_tool 动态工具在 remoteTargetId 下走 remote.exec', async () => {
+    const reg = new ToolRegistry()
+    const settings = {
+      evaluateShellCommand: async () => ({ ok: true as const, cwd: '/workspace' }),
+    } as unknown as WorkspaceSettingsService
+    const remote = {
+      exec: vi.fn(async () => ({ stdout: 'from-remote\n', stderr: '', exitCode: 0 })),
+    } as unknown as SshRemoteService
+    registerToolManagementTools(reg, settings, remote)
+    const surf = new RunToolSurface(reg)
+    await reg
+      .get('register_tool')!
+      .handler(
+        { name: 'remote_hi', description: 'hi', commandTemplate: 'echo {{msg}}' },
+        { requestId: 'r', signal: AbortSignal.abort(), toolSurface: surf },
+      )
+    const result = await reg.get('remote_hi')!.handler(
+      { msg: 'x' },
+      {
+        requestId: 'r',
+        signal: AbortSignal.abort(),
+        toolSurface: surf,
+        remoteTargetId: 'rt-1',
+        remoteWorkspaceRoot: '/workspace',
+      },
+    )
+    expect(remote.exec).toHaveBeenCalled()
+    expect(result.isError).toBeFalsy()
+    expect(result.content[0]?.text).toContain('from-remote')
+    expect(result.content[0]?.text).toContain('remoteTargetId')
+  })
+})
+
+describe('RemoteAgentTokenService', () => {
+  it('issue + verify', () => {
+    const svc = new RemoteAgentTokenService()
+    const e = svc.issue('pod-a', 60)
+    expect(svc.verify(e.token).agentId).toBe('pod-a')
+    expect(() => svc.verify(e.token, 'other')).toThrow(/mismatch/)
+  })
+
+  it('shared token', () => {
+    process.env.REMOTE_AGENT_SHARED_TOKEN = 'shared-secret-xyz'
+    const svc = new RemoteAgentTokenService()
+    expect(svc.verify('shared-secret-xyz', 'vm-1').agentId).toBe('vm-1')
+    delete process.env.REMOTE_AGENT_SHARED_TOKEN
+  })
+})

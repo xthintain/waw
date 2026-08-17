@@ -194,6 +194,40 @@ const RAW: CcSwitchClaudePresetLike[] = [
     icon: 'githubcopilot',
     iconColor: '#000000',
   },
+  {
+    name: 'vLLM',
+    websiteUrl: 'https://docs.vllm.ai',
+    category: 'self_hosted',
+    requiresBaseUrl: true,
+    settingsConfig: {
+      env: {
+        // 仅作占位示例；安装时必须改成你的 OpenAI 兼容入口
+        ANTHROPIC_BASE_URL: 'http://127.0.0.1:8000/v1',
+        ANTHROPIC_MODEL: 'default',
+      },
+      api_format: 'openai_chat',
+    },
+    apiFormat: 'openai_chat',
+    icon: 'vllm',
+    iconColor: '#19C37D',
+  },
+  {
+    name: 'SGLang',
+    websiteUrl: 'https://github.com/sgl-project/sglang',
+    category: 'self_hosted',
+    requiresBaseUrl: true,
+    settingsConfig: {
+      env: {
+        // 仅作占位示例；安装时必须改成你的 OpenAI 兼容入口
+        ANTHROPIC_BASE_URL: 'http://127.0.0.1:30000/v1',
+        ANTHROPIC_MODEL: 'default',
+      },
+      api_format: 'openai_chat',
+    },
+    apiFormat: 'openai_chat',
+    icon: 'sglang',
+    iconColor: '#F97316',
+  },
 ]
 
 export const LLM_PROVIDER_PRESETS: LlmProviderPreset[] = RAW.map(importCcSwitchClaudePreset)

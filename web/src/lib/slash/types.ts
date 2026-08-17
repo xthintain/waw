@@ -46,7 +46,24 @@ export type SlashDispatchResult =
   | { kind: 'btw'; question: string; expanded: string }
   | { kind: 'workflow'; action: WorkflowSlashAction }
   | { kind: 'open_panel'; panel: 'plugins' | 'workflows'; tab?: 'skill' | 'mcp' | 'plugin' }
-  | { kind: 'goal_control'; action: 'status' | 'pause' | 'resume' | 'clear'; message: string }
+  | {
+      kind: 'goal_control'
+      action: 'set' | 'pause' | 'resume' | 'clear' | 'get'
+      objective?: string
+      message: string
+    }
+  | {
+      kind: 'plan_control'
+      action:
+        'create' | 'pause' | 'resume' | 'done' | 'get' | 'clear' | 'update_todo' | 'delete_todo'
+      objective?: string
+      kindHint?: 'project' | 'feature' | 'problem'
+      title?: string
+      todoId?: string
+      todoTitle?: string
+      todoStatus?: import('@waw/shared-types').PlanTodoStatus
+      message: string
+    }
   | { kind: 'passthrough'; text: string }
   | { kind: 'error'; message: string }
 

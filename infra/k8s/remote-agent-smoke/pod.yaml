@@ -1,0 +1,59 @@
+# Remote agent smoke Pod（minikube / kind）
+# 由 scripts/smoke-remote-agent-pod.sh 填充 Secret 并 apply；也可手工：
+#   kubectl -n waw-smoke create secret generic remote-agent-smoke \
+#     --from-literal=token=<token> --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl apply -f infra/k8s/remote-agent-smoke/pod.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: waw-smoke
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: remote-agent-smoke
+  namespace: waw-smoke
+type: Opaque
+stringData:
+  # 冒烟脚本会覆盖；共享密钥模式可填与 agent-service REMOTE_AGENT_SHARED_TOKEN 相同值
+  token: REPLACE_ME
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: waw-remote-agent-smoke
+  namespace: waw-smoke
+  labels:
+    app: waw-remote-agent
+    purpose: smoke
+spec:
+  restartPolicy: Always
+  containers:
+    - name: remote-agent
+      image: waw-remote-agent:smoke
+      imagePullPolicy: IfNotPresent
+      env:
+        - name: WAW_AGENT_ID
+          value: smoke-pod-1
+        - name: WAW_WORKSPACE
+          value: /workspace
+        # minikube → 宿主机 agent-service；kind 可改 host.docker.internal
+        - name: WAW_DIAL_WS
+          value: ws://host.minikube.internal:3001/remote-agent
+        - name: WAW_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: remote-agent-smoke
+              key: token
+      resources:
+        requests:
+          cpu: 20m
+          memory: 32Mi
+        limits:
+          cpu: 200m
+          memory: 128Mi
+      readinessProbe:
+        exec:
+          command: ['test', '-x', '/usr/local/bin/waw-remote-agent']
+        initialDelaySeconds: 1
+        periodSeconds: 10

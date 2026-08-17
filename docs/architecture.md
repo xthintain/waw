@@ -15,8 +15,16 @@
    ┌────────────────────┐  ┌──────────────────┐   ┌─────────────────────┐
    │ agent-service       │  │ auth-service     │   │ workspace-service   │
    │ NestJS + 自研 runner│  │ NestJS + Prisma  │   │ (预留，留空)         │
-   │ WebSocket 流式      │  │ OAuth2 + 本地账号│   │ 会话/项目/工具管理   │
+   │ WebSocket + Hub     │  │ OAuth2 + 本地账号│   │ 会话/项目/工具管理   │
+   │ + SSH Remote Bridge │  │                  │   │                     │
    └─────────┬──────────┘  └────────┬─────────┘   └─────────────────────┘
+             │                      │
+             │ SSH（可选会话绑定）   │
+             ▼                      │
+   ┌─────────────────────┐          │
+   │ waw-remote-agent    │          │
+   │ Go 无 UI 工具面      │          │
+   └─────────────────────┘          │
              │                      │
              │   共享基础设施（infra/docker-compose）
              ▼                      ▼
@@ -26,14 +34,16 @@
    └──────────┘  └─────────┘  └─────────┘  └──────────┘  └──────────┘
 ```
 
+远程 Agent 说明见 [`docs/plans/2026-08-15-ssh-go-remote-agent.md`](plans/2026-08-15-ssh-go-remote-agent.md)。LLM Hub 始终本机；远端仅工具执行。
+
 ## 2. 微服务划分（最小闭环）
 
-| 服务              | 职责                                                       | 对外暴露                     | 不负责         |
-| ----------------- | ---------------------------------------------------------- | ---------------------------- | -------------- |
-| gateway           | 路由、鉴权、WebSocket 接入、聚合                           | HTTP :3000 / WS :3000        | 业务逻辑       |
-| agent-service     | agent 运行时（自研可中断 async generator）、流式输出、中断 | WS :3001/agent（经 gateway） | 用户管理、存储 |
-| auth-service      | OAuth2 登录、本地账号、JWT 签发/刷新                       | 内部 HTTP（经 gateway）      | agent 执行     |
-| workspace-service | 会话/项目/工具/记忆管理（骨架阶段预留）                    | —                            | —              |
+| 服务              | 职责                                                     | 对外暴露                     | 不负责                       |
+| ----------------- | -------------------------------------------------------- | ---------------------------- | ---------------------------- |
+| gateway           | 路由、鉴权、WebSocket 接入、聚合                         | HTTP :3000 / WS :3000        | 业务逻辑                     |
+| agent-service     | agent 运行时、流式输出、中断、LLM Hub、SSH Remote Bridge | WS :3001/agent（经 gateway） | 用户管理；远端不持有 API Key |
+| auth-service      | OAuth2 登录、本地账号、JWT 签发/刷新                     | 内部 HTTP（经 gateway）      | agent 执行                   |
+| workspace-service | 会话/项目/工具/记忆管理（骨架阶段预留）                  | —                            | —                            |
 
 > 预留原则：workspace-service 骨架阶段只留目录 + README，不实现，避免提前堆代码。
 
@@ -106,7 +116,15 @@
 | 前端       | `sessionStorage.waw.sessionId`；连上后自动 `sync`；断点条「继续」                                           |
 | 实时通道   | **WebSocket**（双向：`interrupt` / `hitl_response`）；gateway **50ms token 合并**降帧，不做硬限频；不改 SSE |
 
-协议增量：`sync` / `resume` 控制消息；`memory_sync` / `interrupted` 事件（见 `@waw/shared-types`）。
+协议增量：`sync` / `resume` 控制消息；`memory_sync` / `interrupted` / `plan_updated` / `goal_updated` 事件（见 `@waw/shared-types`）。
+
+### 3.2 Plan 模式与 Goal
+
+产品 Plan / TODO 状态机、存储与 HITL 见 [`docs/plans/plan-mode.md`](../plans/plan-mode.md)。摘要：
+
+- TODO 权威在工作区 `.waw/plans/` + UI；模型只见 `currentTodo`。
+- Run 结束续跑：**Goal 优先**，否则 Plan（仅 `active` 且有未完成 must-do）。
+- 工程向 Q74 计划文档仍写在 `docs/plans/` 或 `docs/superpowers/plans/`，与产品 Plan 目录命名空间分离（产品落盘在 workspace `.waw/plans`）。
 
 Redis key：`waw:mem:{userId}:{sessionId}`（TTL 7d）；`REDIS_HOST` / `REDIS_PORT` / `REDIS_ENABLED`。
 

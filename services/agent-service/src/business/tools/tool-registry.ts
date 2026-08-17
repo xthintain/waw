@@ -12,6 +12,10 @@ export interface ToolContext {
   signal: AbortSignal
   /** 用户已通过 HITL 批准本条 shell 命令时跳过黑名单（仅 shell_exec 使用） */
   bypassShellBlacklist?: boolean
+  /** 用户已通过 HITL 批准切换工作区（set_primary / move_session / set_global） */
+  workspaceSwitchApproved?: boolean
+  /** 用户已通过 HITL 批准 Plan 工具（plan_create / plan_update_todo） */
+  planApproved?: boolean
   /** 工作流 Run 沙箱根目录：覆盖 workspaceRoot */
   sandboxRoot?: string
   /** cgroup v2 路径，子进程 PID 写入 cgroup.procs（可写时） */
@@ -23,6 +27,11 @@ export interface ToolContext {
   sessionId?: string
   /** 本轮工具广告面（load_tools 写入；内置工具始终可见） */
   toolSurface?: import('./run-tool-surface').RunToolSurface
+  /** 会话绑定的 SSH 远程目标 */
+  remoteTargetId?: string
+  remoteWorkspaceRoot?: string
+  /** 多工作区：默认可写根列表；缺省则仅 sandboxRoot / 全局根 */
+  writableRoots?: string[]
 }
 
 /** 工具执行函数：接收已解析的 args 与上下文，返回 MCP 标准 CallToolResult。 */

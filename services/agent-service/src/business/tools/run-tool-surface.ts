@@ -44,6 +44,7 @@ function briefText(description?: string): string {
  */
 export class RunToolSurface {
   private readonly advertised = new Set<string>()
+  private readonly disabled = new Set<string>()
 
   constructor(
     private readonly registry: ToolRegistry,
@@ -72,13 +73,53 @@ export class RunToolSurface {
   isAdvertised(name: string): boolean {
     const tool = this.registry.get(name)
     if (!tool) return false
+    if (this.disabled.has(name)) return false
     if (isBuiltinToolDef(tool.definition)) return true
     return this.advertised.has(name)
+  }
+
+  isDisabled(name: string): boolean {
+    return this.disabled.has(name)
+  }
+
+  disable(name: string): void {
+    this.disabled.add(name)
+  }
+
+  enable(names: string[]): string[] {
+    const out: string[] = []
+    for (const n of names) {
+      if (this.disabled.delete(n)) out.push(n)
+    }
+    return out
+  }
+
+  enableAll(): string[] {
+    const out = [...this.disabled]
+    this.disabled.clear()
+    return out
+  }
+
+  statusSnapshot(): {
+    disabled: string[]
+    advertised: string[]
+    builtins: string[]
+  } {
+    const builtins = this.registry
+      .list()
+      .filter((d) => d.source === 'builtin')
+      .map((d) => d.name)
+    return {
+      disabled: [...this.disabled].sort(),
+      advertised: [...this.advertised].sort(),
+      builtins,
+    }
   }
 
   toOpenAiTools(): OpenAiTool[] {
     const out: OpenAiTool[] = []
     for (const d of this.registry.list()) {
+      if (this.disabled.has(d.name)) continue
       if (isBuiltinToolDef(d) || this.advertised.has(d.name)) {
         out.push(definitionToOpenAiTool(d))
       }

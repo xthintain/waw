@@ -1,5 +1,5 @@
 // 会话 memory：L1 进程内存 → L2 Redis → 防抖异步刷 PG（Q55）。
-import type { CheckpointSummary, SessionMessage } from '@waw/shared-types'
+import type { CheckpointSummary, SessionGoal, SessionMessage, SessionPlan } from '@waw/shared-types'
 import { Prisma } from '../../../generated/prisma-agent-client'
 import type { PrismaService } from '../../db/prisma.service'
 import type { LlmMessage } from '../llm-provider'
@@ -17,10 +17,45 @@ const PG_FLUSH_DEBOUNCE_MS = 300
 /** Redis 热缓存 TTL：7 天 */
 const REDIS_TTL_SEC = 7 * 24 * 60 * 60
 
-interface MemorySnapshot {
+export interface MemorySnapshot {
   llmMessages: LlmMessage[]
   uiMessages: SessionMessage[]
   checkpoint: RunCheckpoint | null
+  goal?: SessionGoal | null
+  plan?: SessionPlan | null
+}
+
+/** PG checkpoint 列兼作 goal/plan 持久化载体（无 schema 迁移） */
+const GOAL_STORE_KEY = '_wawGoalStore'
+const PLAN_STORE_KEY = '_wawPlanStore'
+
+function encodeCheckpointForPg(
+  checkpoint: RunCheckpoint | null,
+  goal: SessionGoal | null | undefined,
+  plan: SessionPlan | null | undefined,
+): RunCheckpoint | Record<string, unknown> | null {
+  if (checkpoint) return checkpoint
+  const side: Record<string, unknown> = {}
+  if (goal) side[GOAL_STORE_KEY] = goal
+  if (plan) side[PLAN_STORE_KEY] = plan
+  return Object.keys(side).length ? side : null
+}
+
+function decodeCheckpointFromPg(raw: RunCheckpoint | null): {
+  checkpoint: RunCheckpoint | null
+  goal: SessionGoal | null
+  plan: SessionPlan | null
+} {
+  if (!raw) return { checkpoint: null, goal: null, plan: null }
+  const rec = raw as unknown as Record<string, unknown>
+  if (GOAL_STORE_KEY in rec || PLAN_STORE_KEY in rec) {
+    return {
+      checkpoint: null,
+      goal: (rec[GOAL_STORE_KEY] as SessionGoal) ?? null,
+      plan: (rec[PLAN_STORE_KEY] as SessionPlan) ?? null,
+    }
+  }
+  return { checkpoint: raw, goal: null, plan: null }
 }
 
 function parseJson<T>(raw: unknown, fallback: T): T {
@@ -125,6 +160,26 @@ export class PrismaConversationMemory implements ConversationMemory {
     return this.mem.toSummary(cp)
   }
 
+  getGoal(sessionId: string, userId: string): SessionGoal | null {
+    return this.mem.getGoal(sessionId, userId)
+  }
+
+  setGoal(sessionId: string, userId: string, goal: SessionGoal | null): void {
+    this.mem.setGoal(sessionId, userId, goal)
+    this.enqueueRedisWrite(sessionId, userId)
+    void this.flushPgNow(sessionId, userId)
+  }
+
+  getPlan(sessionId: string, userId: string): SessionPlan | null {
+    return this.mem.getPlan(sessionId, userId)
+  }
+
+  setPlan(sessionId: string, userId: string, plan: SessionPlan | null): void {
+    this.mem.setPlan(sessionId, userId, plan)
+    this.enqueueRedisWrite(sessionId, userId)
+    void this.flushPgNow(sessionId, userId)
+  }
+
   /**
    * sync / 启动：在 Redis、PG、已有 L1 中取更完整的快照。
    * 禁止用更短的 Redis 缓存覆盖更完整的 L1/PG（此前会导致重进会话 UI 丢失）。
@@ -160,6 +215,8 @@ export class PrismaConversationMemory implements ConversationMemory {
     this.mem.setUiMessages(sessionId, userId, snap.uiMessages)
     if (snap.checkpoint) this.mem.saveCheckpoint(snap.checkpoint)
     else this.mem.clearCheckpoint(sessionId, userId)
+    this.mem.setGoal(sessionId, userId, snap.goal ?? null)
+    this.mem.setPlan(sessionId, userId, snap.plan ?? null)
   }
 
   private snapshot(sessionId: string, userId: string): MemorySnapshot {
@@ -167,6 +224,8 @@ export class PrismaConversationMemory implements ConversationMemory {
       llmMessages: this.mem.getLlmMessages(sessionId, userId),
       uiMessages: this.mem.getUiMessages(sessionId, userId),
       checkpoint: this.mem.getCheckpoint(sessionId, userId) ?? null,
+      goal: this.mem.getGoal(sessionId, userId),
+      plan: this.mem.getPlan(sessionId, userId),
     }
   }
 
@@ -193,27 +252,36 @@ export class PrismaConversationMemory implements ConversationMemory {
   private async flushPgNow(sessionId: string, userId: string): Promise<void> {
     this.cancelPgFlush(sessionId, userId)
     const snap = this.snapshot(sessionId, userId)
+    const encodedCheckpoint = encodeCheckpointForPg(snap.checkpoint, snap.goal, snap.plan)
     try {
+      // memory 行以 sessionId 为主键；userId 必须与该 session 的 owner 对齐，
+      // 否则其它账号/历史错误写入会让 owner 在 readPg({sessionId,userId}) 读不到（会话“成果”丢失）。
+      const owner = await this.prisma.wawSession.findFirst({
+        where: { id: sessionId },
+        select: { userId: true },
+      })
+      if (!owner) return // session 已删除/不存在：无必要写入
+      const memoryUserId = owner.userId
       await this.prisma.wawSessionMemory.upsert({
         where: { sessionId },
         create: {
           sessionId,
-          userId,
+          userId: memoryUserId,
           llmMessages: snap.llmMessages as Prisma.InputJsonValue,
           uiMessages: snap.uiMessages as unknown as Prisma.InputJsonValue,
           checkpoint:
-            snap.checkpoint === null
+            encodedCheckpoint === null
               ? Prisma.JsonNull
-              : (snap.checkpoint as unknown as Prisma.InputJsonValue),
+              : (encodedCheckpoint as unknown as Prisma.InputJsonValue),
         },
         update: {
-          userId,
+          userId: memoryUserId,
           llmMessages: snap.llmMessages as Prisma.InputJsonValue,
           uiMessages: snap.uiMessages as unknown as Prisma.InputJsonValue,
           checkpoint:
-            snap.checkpoint === null
+            encodedCheckpoint === null
               ? Prisma.JsonNull
-              : (snap.checkpoint as unknown as Prisma.InputJsonValue),
+              : (encodedCheckpoint as unknown as Prisma.InputJsonValue),
         },
       })
     } catch (err) {
@@ -257,10 +325,13 @@ export class PrismaConversationMemory implements ConversationMemory {
         where: { sessionId, userId },
       })
       if (!row) return null
+      const decoded = decodeCheckpointFromPg(parseJson<RunCheckpoint | null>(row.checkpoint, null))
       return {
         llmMessages: parseJson<LlmMessage[]>(row.llmMessages, []),
         uiMessages: parseJson<SessionMessage[]>(row.uiMessages, []),
-        checkpoint: parseJson<RunCheckpoint | null>(row.checkpoint, null),
+        checkpoint: decoded.checkpoint,
+        goal: decoded.goal,
+        plan: decoded.plan,
       }
     } catch (err) {
       log.warn(
@@ -277,10 +348,13 @@ export class PrismaConversationMemory implements ConversationMemory {
       const raw = await this.redis.get(memoryRedisKey(userId, sessionId))
       if (!raw) return null
       const parsed = JSON.parse(raw) as MemorySnapshot
+      const decoded = decodeCheckpointFromPg(parsed.checkpoint ?? null)
       return {
         llmMessages: parsed.llmMessages ?? [],
         uiMessages: parsed.uiMessages ?? [],
-        checkpoint: parsed.checkpoint ?? null,
+        checkpoint: decoded.checkpoint,
+        goal: parsed.goal ?? decoded.goal,
+        plan: parsed.plan ?? decoded.plan,
       }
     } catch (err) {
       this.redisOk = false

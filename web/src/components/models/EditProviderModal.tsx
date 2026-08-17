@@ -16,12 +16,13 @@ export function EditProviderModal({
     baseUrl?: string
     apiKey?: string
     temperature?: number
+    dsmlCompat?: boolean
   }) => Promise<boolean>
 }) {
   const [name, setName] = useState(provider.name)
   const [baseUrl, setBaseUrl] = useState(provider.baseUrl)
   const [apiKey, setApiKey] = useState('')
-  const [temperature, setTemperature] = useState(String(provider.temperature))
+  const [dsmlCompat, setDsmlCompat] = useState(Boolean(provider.dsmlCompat))
 
   return (
     <Modal
@@ -37,7 +38,7 @@ export function EditProviderModal({
               name: name.trim(),
               baseUrl: baseUrl.trim(),
               apiKey: apiKey.trim() || undefined,
-              temperature: Number.parseFloat(temperature),
+              dsmlCompat,
             })
           }
           onCancel={onClose}
@@ -72,17 +73,24 @@ export function EditProviderModal({
             className={inputClass}
           />
         </Field>
-        <Field label="Temperature">
+        <label className="flex cursor-pointer items-start gap-2 text-sm text-[var(--color-ink)]">
           <input
-            type="number"
-            step="0.1"
-            min="0"
-            max="2"
-            value={temperature}
-            onChange={(e) => setTemperature(e.target.value)}
-            className={inputClass}
+            type="checkbox"
+            className="mt-1"
+            checked={dsmlCompat}
+            onChange={(e) => setDsmlCompat(e.target.checked)}
           />
-        </Field>
+          <span>
+            <span className="font-medium">DSML 兼容</span>
+            <span className="mt-0.5 block text-xs text-[var(--color-ink-muted)]">
+              DeepSeek 官方/自建：编码侧注入 Tools 说明与 tool_result；解析侧把正文里的 DSML
+              tool_calls 收成真实工具调用。默认关闭。
+            </span>
+          </span>
+        </label>
+        <p className="text-xs text-[var(--color-ink-muted)]">
+          不覆盖采样参数（temperature 等），使用官方 / 提供商默认配置。
+        </p>
       </div>
     </Modal>
   )

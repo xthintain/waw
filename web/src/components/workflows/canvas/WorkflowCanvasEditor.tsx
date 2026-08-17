@@ -9,6 +9,7 @@ import type {
 } from '@waw/shared-types'
 import { formatApiError, workflowsApi, workspaceApi } from '../../../services/api'
 import { useUiStore } from '../../../stores/ui.store'
+import { ConfirmDialog } from '../../ui/ConfirmDialog'
 import { useWorkflowRunStore } from '../../../stores/workflow-run.store'
 import { mapRunProgressTones } from './apply-run-progress'
 import { EditorToolbar } from './editor-toolbar'
@@ -72,6 +73,7 @@ export function WorkflowCanvasEditor(props: {
   const [runActive, setRunActive] = useState(false)
   const [info, setInfo] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [pendingLeave, setPendingLeave] = useState(false)
 
   const defs = useMemo(() => defsState, [defsState])
   const initialModel = useMemo(() => graphModelState, [graphModelState])
@@ -309,7 +311,10 @@ export function WorkflowCanvasEditor(props: {
   )
 
   const handleBack = useCallback(() => {
-    if (dirty && !window.confirm('当前工作流尚未保存，确定返回？')) return
+    if (dirty) {
+      setPendingLeave(true)
+      return
+    }
     onClose(didSave)
   }, [didSave, dirty, onClose])
 
@@ -396,6 +401,19 @@ export function WorkflowCanvasEditor(props: {
           <RunDebugPanel run={run} info={info} err={err} />
         </div>
       </div>
+
+      <ConfirmDialog
+        open={pendingLeave}
+        title="未保存更改"
+        message="当前工作流尚未保存，确定返回？"
+        confirmLabel="离开"
+        danger
+        onCancel={() => setPendingLeave(false)}
+        onConfirm={() => {
+          setPendingLeave(false)
+          onClose(didSave)
+        }}
+      />
     </div>
   )
 }

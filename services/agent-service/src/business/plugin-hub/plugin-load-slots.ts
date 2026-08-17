@@ -1,7 +1,12 @@
-// 插件激活队列：记录已连接/已激活的 Hub 插件；usage 供扩展工具 brief 目录排序。
-// 对模型可见性由 RunToolSurface（brief 目录 + search_tools / load_tools）决定，不再用数量上限裁剪。
+// 插件激活队列：Postgres（有库）；测试可走 PLUGIN_SLOT_STORE_PATH 文件。
+// 有库时：ready() 预热后同步读写内存，异步写穿 DB。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import type { Prisma } from '../../../generated/prisma-agent-client'
+import type { PrismaService } from '../../db/prisma.service'
+import { rootLogger } from '../../shared/logger'
+
+const log = rootLogger.child({ module: 'plugin-slot-store' })
 
 export interface PluginSlotState {
   /** 当前已激活队列（顺序：先激活在前） */
@@ -20,34 +25,127 @@ export function emptySlotState(): PluginSlotState {
   return { queue: [], usage: {}, updatedAt: new Date().toISOString() }
 }
 
+function normalizeState(raw: Partial<PluginSlotState> | null | undefined): PluginSlotState {
+  if (!raw) return emptySlotState()
+  return {
+    queue: Array.isArray(raw.queue) ? raw.queue.filter((x) => typeof x === 'string') : [],
+    usage:
+      raw.usage && typeof raw.usage === 'object' && !Array.isArray(raw.usage)
+        ? Object.fromEntries(Object.entries(raw.usage).map(([k, v]) => [k, Number(v) || 0]))
+        : {},
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+  }
+}
+
 export class PluginSlotStore {
-  constructor(private readonly filePath: string) {}
+  private cache: PluginSlotState | null = null
+  private writeChain: Promise<void> = Promise.resolve()
+  private readonly usePrisma: boolean
+  private readonly settingsId = 'global'
+
+  constructor(
+    private readonly filePath: string,
+    private readonly prisma?: PrismaService,
+  ) {
+    this.usePrisma = Boolean(prisma) && !process.env.PLUGIN_SLOT_STORE_PATH
+  }
+
+  async ready(): Promise<void> {
+    if (!this.usePrisma || !this.prisma) {
+      this.cache = this.loadFile()
+      return
+    }
+    await this.migrateFromFileIfNeeded()
+    const row = await this.prisma.wawPluginSlotSettings.findUnique({
+      where: { id: this.settingsId },
+    })
+    this.cache = row
+      ? normalizeState({
+          queue: row.queue as string[],
+          usage: row.usage as Record<string, number>,
+          updatedAt: row.updatedAt.toISOString(),
+        })
+      : emptySlotState()
+  }
 
   load(): PluginSlotState {
-    if (!existsSync(this.filePath)) return emptySlotState()
-    try {
-      const raw = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<PluginSlotState>
-      return {
-        queue: Array.isArray(raw.queue) ? raw.queue.filter((x) => typeof x === 'string') : [],
-        usage:
-          raw.usage && typeof raw.usage === 'object' && !Array.isArray(raw.usage)
-            ? Object.fromEntries(Object.entries(raw.usage).map(([k, v]) => [k, Number(v) || 0]))
-            : {},
-        updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
-      }
-    } catch {
-      return emptySlotState()
-    }
+    return structuredClone(this.ensureCache())
   }
 
   save(state: PluginSlotState): void {
-    mkdirSync(dirname(this.filePath), { recursive: true })
     const payload: PluginSlotState = {
       queue: state.queue,
       usage: state.usage,
       updatedAt: new Date().toISOString(),
     }
+    this.cache = payload
+    if (this.usePrisma && this.prisma) {
+      const snapshot = structuredClone(payload)
+      this.writeChain = this.writeChain
+        .then(() => this.writePrisma(snapshot))
+        .catch((err) => {
+          log.warn({ err: err instanceof Error ? err.message : String(err) }, 'persist failed')
+        })
+      return
+    }
+    mkdirSync(dirname(this.filePath), { recursive: true })
     writeFileSync(this.filePath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+  }
+
+  private ensureCache(): PluginSlotState {
+    if (!this.cache) {
+      if (this.usePrisma) {
+        log.warn('PluginSlotStore used before ready(); returning empty until hydrate')
+        this.cache = emptySlotState()
+      } else {
+        this.cache = this.loadFile()
+      }
+    }
+    return this.cache
+  }
+
+  private async writePrisma(state: PluginSlotState): Promise<void> {
+    if (!this.prisma) return
+    await this.prisma.wawPluginSlotSettings.upsert({
+      where: { id: this.settingsId },
+      create: {
+        id: this.settingsId,
+        queue: state.queue as unknown as Prisma.InputJsonValue,
+        usage: state.usage as unknown as Prisma.InputJsonValue,
+      },
+      update: {
+        queue: state.queue as unknown as Prisma.InputJsonValue,
+        usage: state.usage as unknown as Prisma.InputJsonValue,
+      },
+    })
+  }
+
+  private async migrateFromFileIfNeeded(): Promise<void> {
+    if (!this.prisma) return
+    const existing = await this.prisma.wawPluginSlotSettings.findUnique({
+      where: { id: this.settingsId },
+    })
+    if (existing) return
+    const legacy = this.loadFile()
+    if (legacy.queue.length === 0 && Object.keys(legacy.usage).length === 0) return
+    await this.prisma.wawPluginSlotSettings.create({
+      data: {
+        id: this.settingsId,
+        queue: legacy.queue as unknown as Prisma.InputJsonValue,
+        usage: legacy.usage as unknown as Prisma.InputJsonValue,
+      },
+    })
+    log.info({ queue: legacy.queue.length }, 'migrated plugin-slots.json → postgres')
+  }
+
+  private loadFile(): PluginSlotState {
+    if (!existsSync(this.filePath)) return emptySlotState()
+    try {
+      const raw = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<PluginSlotState>
+      return normalizeState(raw)
+    } catch {
+      return emptySlotState()
+    }
   }
 }
 

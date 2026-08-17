@@ -8,8 +8,9 @@ import { SHELL_HITL_APPROVE, SHELL_HITL_DENY } from '@waw/shared-types'
 import type { LlmMessage, LlmProvider } from '../business/llm-provider'
 import type { OpenAiTool } from '../business/tools/tool-registry'
 import { ToolExecutor } from '../business/tools/tool-executor'
+import type { ToolContext } from '../business/tools/tool-registry'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
-import { isShellApprovalRequiredPayload } from '../business/settings/shell-policy'
+import { deniedApprovalResult, detectToolApproval } from './tool-approval-hitl'
 
 /** HITL 回调：runner 产 human_in_the_loop 后，gateway 收到 hitl_response 调此回调解锁。 */
 export type HitlCallback = (req: PendingHitl) => Promise<string>
@@ -29,6 +30,7 @@ export interface RunParams {
   /** 本轮工具广告面，透传给 load_tools / search_tools */
   toolSurface?: import('../business/tools/run-tool-surface').RunToolSurface
   onHtl?: HitlCallback
+  /** 可选安全上限（仅测试/运维显式传入）；默认不限制 tool 循环轮次。 */
   maxRounds?: number
   /** 每轮消息变更后回调（gateway 落 memory / checkpoint） */
   onMessagesUpdate?: (messages: LlmMessage[]) => void
@@ -44,10 +46,14 @@ export interface RunParams {
   sandboxRoot?: string
   cgroupPath?: string
   systemdSlice?: string
+  /** SSH 远程目标（工具面） */
+  remoteTargetId?: string
+  remoteWorkspaceRoot?: string
+  /** 多工作区可写根 */
+  writableRoots?: string[]
 }
 
 const HITL_TOOL = 'human_input'
-const DEFAULT_MAX_ROUNDS = 10
 
 function parseToolTextJson(result: CallToolResult): unknown {
   const text = result.content.find((c) => c.type === 'text')?.text
@@ -59,7 +65,11 @@ function parseToolTextJson(result: CallToolResult): unknown {
   }
 }
 
-function isShellHitlApproved(response: string): boolean {
+function retryCtxIsPlan(approval: { retryCtx: Partial<ToolContext> }): boolean {
+  return Boolean(approval.retryCtx && approval.retryCtx.planApproved === true)
+}
+
+function isHitlApproved(response: string): boolean {
   const t = response.trim().toLowerCase()
   return (
     t === SHELL_HITL_APPROVE ||
@@ -87,7 +97,7 @@ export class AgentRunner {
     const { signal } = params
     const resolveTools = (): OpenAiTool[] =>
       typeof params.tools === 'function' ? params.tools() : (params.tools ?? [])
-    const maxRounds = params.maxRounds ?? DEFAULT_MAX_ROUNDS
+    let round = 0
     const messages: LlmMessage[] = params.messages
       ? [...params.messages]
       : [
@@ -105,6 +115,8 @@ export class AgentRunner {
     }
     notify()
 
+    // run 级 Plan 审批状态：plan_create 一次批准后，本次 run 内后续 plan 写操作不再逐个 HITL。
+    const runPlanApproved = { value: false }
     const toolCtxBase = {
       requestId,
       signal,
@@ -114,10 +126,17 @@ export class AgentRunner {
       cgroupPath: params.cgroupPath,
       systemdSlice: params.systemdSlice,
       toolSurface: params.toolSurface,
+      remoteTargetId: params.remoteTargetId,
+      remoteWorkspaceRoot: params.remoteWorkspaceRoot,
+      writableRoots: params.writableRoots,
+      get planApproved() {
+        return runPlanApproved.value
+      },
     }
 
     try {
-      for (let round = 0; round < maxRounds; round++) {
+      for (;;) {
+        if (params.maxRounds != null && round >= params.maxRounds) break
         if (signal.aborted) {
           yield* this.interrupted(params, requestId, sessionId)
           return
@@ -210,44 +229,34 @@ export class AgentRunner {
             }
           } else if (this.executor) {
             let result = await this.executor.call(tc.tool, tc.args, toolCtxBase)
-            const maybeApproval = parseToolTextJson(result)
-            if (tc.tool === 'shell_exec' && isShellApprovalRequiredPayload(maybeApproval)) {
-              const approval = maybeApproval
-              const prompt = `Shell 命令命中黑名单「${approval.matchedRule}」，是否允许越权执行？\n\n${approval.command}`
-              const hitl: PendingHitl = {
-                callId: tc.callId,
-                prompt,
-                kind: 'shell_approval',
-                shell: { command: approval.command, matchedRule: approval.matchedRule },
-              }
+            const approval = detectToolApproval(tc.tool, tc.callId, parseToolTextJson(result))
+            if (approval) {
               yield {
                 type: 'human_in_the_loop',
-                prompt,
+                prompt: approval.hitl.prompt,
                 callId: tc.callId,
                 requestId,
-                kind: 'shell_approval',
-                shell: hitl.shell,
+                kind: approval.hitl.kind,
+                shell: approval.hitl.shell,
+                workspace: approval.hitl.workspace,
+                plan: approval.hitl.plan,
               }
-              const response = params.onHtl ? await params.onHtl(hitl) : SHELL_HITL_DENY
+              const response = params.onHtl ? await params.onHtl(approval.hitl) : SHELL_HITL_DENY
               if (signal.aborted) {
                 yield* this.interrupted(params, requestId, sessionId)
                 return
               }
-              if (isShellHitlApproved(response)) {
+              if (isHitlApproved(response)) {
+                // plan 相关操作批准后，将 planApproved 提升为本次 run 的持续状态（后续 plan 写操作不再逐个 HITL）
+                if (retryCtxIsPlan(approval)) {
+                  runPlanApproved.value = true
+                }
                 result = await this.executor.call(tc.tool, tc.args, {
                   ...toolCtxBase,
-                  bypassShellBlacklist: true,
+                  ...approval.retryCtx,
                 })
               } else {
-                result = {
-                  content: [
-                    {
-                      type: 'text',
-                      text: `user denied shell command (blacklist: ${approval.matchedRule}): ${approval.command}`,
-                    },
-                  ],
-                  isError: true,
-                }
+                result = deniedApprovalResult(approval.denyText)
               }
             }
             yield { type: 'tool_result', callId: tc.callId, result, requestId }
@@ -264,11 +273,14 @@ export class AgentRunner {
           messages.push({ role: 'tool', tool_call_id: tc.callId, content: toolResultText })
           notify()
         }
+        round++
       }
-      if (!signal.aborted) {
-        yield { type: 'done', requestId }
-      } else {
-        yield* this.interrupted(params, requestId, sessionId)
+      if (params.maxRounds != null) {
+        if (!signal.aborted) {
+          yield { type: 'done', requestId }
+        } else {
+          yield* this.interrupted(params, requestId, sessionId)
+        }
       }
     } catch (err) {
       if (signal.aborted) {

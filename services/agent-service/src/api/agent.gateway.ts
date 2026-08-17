@@ -9,39 +9,52 @@ import { Inject } from '@nestjs/common'
 import {
   OnGatewayConnection,
   OnGatewayDisconnect,
+  OnGatewayInit,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets'
-import type {
-  AgentControlMessage,
-  AgentStreamEvent,
-  PendingHitl,
-  SessionAssistantBlock,
-  SessionRuntimeMeta,
+import {
+  PLAN_HITL_TIMEOUT_MS,
+  type AgentControlMessage,
+  type AgentStreamEvent,
+  type PendingHitl,
+  type SessionAssistantBlock,
+  type SessionRuntimeMeta,
 } from '@waw/shared-types'
 import type { IncomingMessage } from 'node:http'
 import { AgentRunner } from '../agents/agent-runner'
 import {
   compressContextIfNeeded,
+  computeContextDisplayStats,
   estimateMessageTokens,
 } from '../business/context/context-compressor'
+import { buildAgentSystemPrompt } from '../agents/build-agent-system-prompt'
+import { buildAgentsMdReminderForWorkspace } from '../agents/agents-md'
+import { buildPostCompactSystemReminder } from '../agents/builtin-tools-prompt'
 import { type ConversationMemory, type RunCheckpoint } from '../business/conversation-memory'
 import { LlmHubService } from '../business/llm-hub/llm-hub.service'
 import { PrismaConversationMemory } from '../business/session/prisma-conversation-memory'
+import {
+  DEFAULT_CHAT_HISTORY_PAGE,
+  prepareUiMessagesForWire,
+  resolveHistoryWindow,
+  sliceUiMessagesBefore,
+  slimUiMessagesForWire,
+} from '../business/session/slim-ui-messages'
 import { SessionRunService } from '../business/session/session-run.service'
 import type { LlmMessage } from '../business/llm-provider'
 import { PluginHubService } from '../business/plugin-hub/plugin-hub.service'
+import { setPluginsUpdatedBroadcast } from '../business/plugin-hub/plugin-event-bus'
+import { setSessionUpdatedBroadcast } from '../business/session/session-event-bus'
+import { WorkspaceSettingsService } from '../business/settings/workspace-settings.service'
 import { RunToolSurface } from '../business/tools/run-tool-surface'
 import { ToolRegistry } from '../business/tools/tool-registry'
-import {
-  buildSystemPromptForSession,
-  filterToolsForSession,
-} from '../business/tools/workflow-session-tools'
+import { filterToolsForSession } from '../business/tools/workflow-session-tools'
 import { type SessionStore } from '../business/session-store'
 import { type AgentConfig } from '../config/config'
 import { rootLogger } from '../shared/logger'
-import { WsAuthError, verifyWsToken } from '../shared/ws-auth'
+import { WsAuthError, extractWsAccessToken, verifyWsToken } from '../shared/ws-auth'
 import {
   applyRunStreamEvent,
   failedCheckpointPayload,
@@ -50,12 +63,36 @@ import {
 import { TOKEN_COALESCE_MS, StreamTextCoalescer } from './token-coalesce'
 import { WorkflowTemplateService } from '../workflow/templates/workflow-template.service'
 import { extractFillSlots } from '../workflow/graph/fill-slots'
+import { SshRemoteService } from '../business/remote/ssh-remote.service'
+import { WorkspaceProjectsStore } from '../business/workspaces/workspace-projects.store'
+import {
+  multiWorkspaceEnabled,
+  resolveExecutionRoots,
+} from '../business/workspaces/resolve-execution-roots'
+import {
+  parseUpdateGoalComplete,
+  SessionGoalService,
+  validateGoalObjective,
+} from '../business/goals/session-goal.service'
+import {
+  SessionPlanService,
+  buildPlanContinuationPrompt,
+} from '../business/plans/session-plan.service'
+import { schedulePlanApprovalTimeout } from '../business/plans/plan-approval-policy'
+import { decidePursuitContinuation } from '../business/pursuit/decide-pursuit-continuation'
+import { applyPlanControl } from './apply-plan-control'
+import { PLAN_TOOL_NAMES } from '../business/tools/plan.tools'
+import { enrichInputForLlm } from '../business/ocr/enrich-input-for-llm'
+import { runReadImageOcr } from '../business/ocr/run-read-image-ocr'
+import { ocrSettingsLoaderForHub } from '../business/ocr/resolve-ocr-settings'
 
 const log = rootLogger.child({ module: 'agent-gateway' })
 
 interface AuthedSocket extends WebSocket {
   userId?: string
   email?: string
+  /** WS 握手 access token，代拉用户上传附件用 */
+  accessToken?: string
 }
 
 interface ActiveRun {
@@ -70,7 +107,7 @@ interface ActiveRun {
 }
 
 @WebSocketGateway({ path: '/agent' })
-export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit {
   @WebSocketServer()
   server!: Server
 
@@ -89,18 +126,66 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @Inject(LlmHubService) private readonly llmHub: LlmHubService,
     @Inject(ToolRegistry) private readonly registry: ToolRegistry,
     @Inject(PluginHubService) private readonly pluginHub: PluginHubService,
+    @Inject(WorkspaceSettingsService) private readonly workspaceSettings: WorkspaceSettingsService,
     @Inject('SessionStore') private readonly sessions: SessionStore,
     @Inject('ConversationMemory') private readonly memory: ConversationMemory,
     @Inject('AgentConfig') private readonly cfg: AgentConfig,
     @Inject(SessionRunService) private readonly runs: SessionRunService,
     @Inject(WorkflowTemplateService) private readonly workflowTemplates: WorkflowTemplateService,
+    @Inject(SshRemoteService) private readonly remote: SshRemoteService,
+    @Inject(WorkspaceProjectsStore) private readonly workspaces: WorkspaceProjectsStore,
   ) {}
+
+  private goals(): SessionGoalService {
+    return new SessionGoalService(this.memory)
+  }
+
+  private plans(): SessionPlanService {
+    return new SessionPlanService(this.memory, this.workspaceSettings)
+  }
+
+  afterInit(): void {
+    // 注册插件变更广播：PluginHubService 变更工具集合后，向所有已连接前端推送，令其刷新 plugin-hub
+    setPluginsUpdatedBroadcast((payload) => {
+      if (!this.server) return
+      for (const client of this.server.clients as Iterable<WebSocket>) {
+        if (client.readyState === OPEN) {
+          try {
+            client.send(
+              JSON.stringify({ type: 'plugins_updated', ts: payload.ts, reason: payload.reason }),
+            )
+          } catch {
+            // 单客户端推送失败不影响其它
+          }
+        }
+      }
+    })
+    setSessionUpdatedBroadcast((payload) => {
+      if (!this.server) return
+      for (const client of this.server.clients as Iterable<WebSocket>) {
+        const sock = client as AuthedSocket
+        if (client.readyState !== OPEN || sock.userId !== payload.userId) continue
+        try {
+          client.send(
+            JSON.stringify({
+              type: 'session_updated',
+              sessionId: payload.sessionId,
+              title: payload.title,
+            }),
+          )
+        } catch {
+          // ignore
+        }
+      }
+    })
+  }
 
   handleConnection(client: AuthedSocket, extra?: IncomingMessage): void {
     try {
       const user = verifyWsToken(extra?.url, this.cfg.jwtSecret)
       client.userId = user.sub
       client.email = user.email
+      client.accessToken = extractWsAccessToken(extra?.url)
       this.socketRuns.set(client, new Set())
       log.info({ userId: user.sub, email: user.email }, 'ws connected')
     } catch (err) {
@@ -169,12 +254,27 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     if (payload.type === 'sync') {
-      await this.handleSync(client, payload.sessionId)
+      await this.handleSync(client, payload.sessionId, payload.limit)
+      return
+    }
+
+    if (payload.type === 'history_load') {
+      await this.handleHistoryLoad(client, payload)
       return
     }
 
     if (payload.type === 'resume') {
-      await this.handleResume(client, payload.sessionId, payload.requestId)
+      await this.handleResume(client, payload)
+      return
+    }
+
+    if (payload.type === 'goal_control') {
+      await this.handleGoalControl(client, payload)
+      return
+    }
+
+    if (payload.type === 'plan_control') {
+      await this.handlePlanControl(client, payload)
       return
     }
 
@@ -186,7 +286,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
     await this.handleRun(client, payload)
   }
 
-  private async handleSync(client: AuthedSocket, sessionId: string): Promise<void> {
+  private async handleSync(client: AuthedSocket, sessionId: string, limit?: number): Promise<void> {
     const userId = client.userId!
     if (this.memory instanceof PrismaConversationMemory) {
       await this.memory.hydrate(sessionId, userId)
@@ -199,22 +299,171 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const cp = this.memory.getCheckpoint(effectiveId, userId)
     const summary = cp ? this.memory.toSummary(cp) : null
     const sessionMeta = await this.buildSessionMeta(session, effectiveId, userId)
+    const all = this.memory.getUiMessages(effectiveId, userId)
+    const prepared = prepareUiMessagesForWire(all, { limit })
     this.send(client, {
       type: 'memory_sync',
       sessionId: effectiveId,
-      messages: this.memory.getUiMessages(effectiveId, userId),
+      messages: prepared.messages,
       checkpoint: summary,
       sessionMeta,
+      goal: this.goals().get(effectiveId, userId),
+      plan: this.plans().get(effectiveId, userId),
+      hasMoreOlder: prepared.hasMoreOlder,
+      totalCount: prepared.totalCount,
     })
     log.info(
       {
         sessionId: effectiveId,
         userId,
-        msgCount: this.memory.getUiMessages(effectiveId, userId).length,
+        msgCount: prepared.messages.length,
+        totalCount: prepared.totalCount,
+        hasMoreOlder: prepared.hasMoreOlder,
         hasCp: !!summary,
       },
       'memory_sync sent',
     )
+  }
+
+  private async handleHistoryLoad(
+    client: AuthedSocket,
+    payload: Extract<AgentControlMessage, { type: 'history_load' }>,
+  ): Promise<void> {
+    const userId = client.userId!
+    const sessionId = payload.sessionId
+    if (!sessionId || sessionId === 'new') {
+      this.send(client, { type: 'error', message: 'history_load requires session', requestId: '' })
+      return
+    }
+    if (this.memory instanceof PrismaConversationMemory) {
+      await this.memory.hydrate(sessionId, userId)
+    }
+    const all = this.memory.getUiMessages(sessionId, userId)
+    const pageSize = resolveHistoryWindow(payload.limit, DEFAULT_CHAT_HISTORY_PAGE)
+    const page = sliceUiMessagesBefore(all, payload.beforeMessageId, pageSize)
+    this.send(client, {
+      type: 'history_page',
+      sessionId,
+      messages: slimUiMessagesForWire(page.messages),
+      hasMoreOlder: page.hasMoreOlder,
+      beforeMessageId: payload.beforeMessageId,
+    })
+    log.info(
+      {
+        sessionId,
+        userId,
+        beforeMessageId: payload.beforeMessageId,
+        sent: page.messages.length,
+        hasMoreOlder: page.hasMoreOlder,
+      },
+      'history_page sent',
+    )
+  }
+
+  private async handleGoalControl(
+    client: AuthedSocket,
+    payload: Extract<AgentControlMessage, { type: 'goal_control' }>,
+  ): Promise<void> {
+    const userId = client.userId!
+    const goals = this.goals()
+    const sessionId = payload.sessionId?.trim()
+    if (!sessionId || sessionId === 'new') {
+      this.send(client, {
+        type: 'error',
+        message: 'goal_control requires an existing session',
+        requestId: '',
+      })
+      return
+    }
+    const sess = await this.sessions.get(userId, sessionId)
+    if (!sess) {
+      this.send(client, { type: 'error', message: 'session not found', requestId: '' })
+      return
+    }
+    if (this.memory instanceof PrismaConversationMemory) {
+      await this.memory.hydrate(sessionId, userId)
+    }
+
+    let goal = goals.get(sessionId, userId)
+
+    try {
+      switch (payload.action) {
+        case 'get':
+          break
+        case 'set': {
+          const objective = validateGoalObjective(payload.objective ?? '')
+          goal = goals.setObjective(sessionId, userId, objective)
+          break
+        }
+        case 'pause':
+          goal = goals.patchStatus(sessionId, userId, 'paused')
+          break
+        case 'resume':
+          goal = goals.patchStatus(sessionId, userId, 'active')
+          break
+        case 'clear':
+          goals.clear(sessionId, userId)
+          goal = null
+          break
+        default:
+          this.send(client, {
+            type: 'error',
+            message: `unknown goal action: ${String(payload.action)}`,
+            requestId: '',
+          })
+          return
+      }
+    } catch (err) {
+      this.send(client, {
+        type: 'error',
+        message: err instanceof Error ? err.message : String(err),
+        requestId: '',
+      })
+      return
+    }
+
+    this.send(client, { type: 'goal_updated', sessionId, goal })
+    log.info({ sessionId, userId, action: payload.action }, 'goal_control')
+  }
+
+  private async handlePlanControl(
+    client: AuthedSocket,
+    payload: Extract<AgentControlMessage, { type: 'plan_control' }>,
+  ): Promise<void> {
+    const userId = client.userId!
+    const plans = this.plans()
+    const sessionId = payload.sessionId?.trim()
+    if (!sessionId || sessionId === 'new') {
+      this.send(client, {
+        type: 'error',
+        message: 'plan_control requires an existing session',
+        requestId: '',
+      })
+      return
+    }
+    const sess = await this.sessions.get(userId, sessionId)
+    if (!sess) {
+      this.send(client, { type: 'error', message: 'session not found', requestId: '' })
+      return
+    }
+    if (this.memory instanceof PrismaConversationMemory) {
+      await this.memory.hydrate(sessionId, userId)
+    }
+
+    let plan: ReturnType<typeof plans.get> = null
+    try {
+      plan = applyPlanControl(plans, sessionId, userId, payload)
+    } catch (err) {
+      this.send(client, {
+        type: 'error',
+        message: err instanceof Error ? err.message : String(err),
+        requestId: '',
+      })
+      return
+    }
+
+    this.send(client, { type: 'plan_updated', sessionId, plan })
+    log.info({ sessionId, userId, action: payload.action }, 'plan_control')
   }
 
   private async handleRun(
@@ -225,6 +474,20 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const userId = client.userId!
     const existed = await this.sessions.get(userId, sessionIdRaw)
     const session = existed ?? (await this.sessions.create(userId))
+    if (payload.goalObjective?.trim()) {
+      try {
+        const objective = validateGoalObjective(payload.goalObjective)
+        const goal = this.goals().setObjective(session.id, userId, objective)
+        this.send(client, { type: 'goal_updated', sessionId: session.id, goal })
+      } catch (err) {
+        this.send(client, {
+          type: 'error',
+          message: err instanceof Error ? err.message : String(err),
+          requestId: '',
+        })
+        return
+      }
+    }
     const hubModelId =
       modelId ?? session.activeModelId ?? (await this.llmHub.snapshot()).activeModelId ?? undefined
     const modelEntry = hubModelId ? await this.llmHub.getModelEntry(hubModelId) : null
@@ -239,16 +502,23 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
         reasoningEffort: resolvedReasoning,
       })
     }
-    if (!existed && input.trim()) {
-      await this.sessions.rename(userId, session.id, input.trim().slice(0, 24))
-    } else {
-      await this.sessions.touch(userId, session.id)
-    }
+    // 标题改由模型 set_session_title；新建会话保持「新会话」占位直至工具设定
+    await this.sessions.touch(userId, session.id)
     if (this.memory instanceof PrismaConversationMemory) {
       await this.memory.hydrate(session.id, userId)
     }
     const history = this.memory.getLlmMessages(session.id, userId)
-    const enriched = enrichInputWithAttachments(input, attachments)
+    const enriched = await enrichInputForLlm({
+      input,
+      attachments,
+      sessionId: session.id,
+      accessToken: client.accessToken,
+      runOcr: (ocrInput) =>
+        runReadImageOcr({
+          ...ocrInput,
+          loadSettings: ocrSettingsLoaderForHub(this.llmHub),
+        }),
+    })
     this.memory.appendUiMessage(session.id, userId, {
       role: 'user',
       text: input || (attachments?.map((a) => a.filename).join(', ') ?? '(附件)'),
@@ -259,9 +529,22 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
     let runMessages: LlmMessage[] = [...history, { role: 'user' as const, content: enriched }]
     let compressed = false
     if (modelEntry) {
+      // Grok 式：agents_md (project_instructions) + recent + summary + system_reminder
+      const compressSurface = new RunToolSurface(this.registry, this.pluginHub)
       const result = compressContextIfNeeded(runMessages, {
         thresholdTokens: modelEntry.compressThresholdTokens,
         contextLimitTokens: modelEntry.contextTokens,
+        agentsMdReminder:
+          buildAgentsMdReminderForWorkspace(
+            multiWorkspaceEnabled() && session?.workspaceId
+              ? ((await this.workspaces.get(userId, session.workspaceId))?.primaryRoot ??
+                  this.workspaceSettings.peekWorkspaceRoot())
+              : this.workspaceSettings.peekWorkspaceRoot(),
+          ) ?? undefined,
+        systemReminder: buildPostCompactSystemReminder({
+          registry: this.registry,
+          toolSurface: compressSurface,
+        }),
       })
       runMessages = result.messages
       compressed = result.compressed
@@ -288,9 +571,9 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   private async handleResume(
     client: AuthedSocket,
-    sessionId: string,
-    requestIdHint?: string,
+    payload: Extract<AgentControlMessage, { type: 'resume' }>,
   ): Promise<void> {
+    const { sessionId, requestId: requestIdHint, modelId, reasoningEffort } = payload
     const userId = client.userId!
     const session = await this.sessions.get(userId, sessionId)
     if (!session) {
@@ -311,6 +594,12 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return
     }
 
+    const llmOpts = await this.resolveLlmOptionsForRun(userId, session.id, {
+      hubModelId: modelId,
+      reasoningEffort,
+      persistMeta: true,
+    })
+
     if (cp.status === 'awaiting_hitl' && cp.pendingHitl) {
       // 仍在等 HITL：重新下发 prompt；用户回复后把 tool 结果拼进 messages 再续跑
       const requestId = cp.requestId
@@ -328,6 +617,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
         requestId,
         kind: cp.pendingHitl.kind,
         shell: cp.pendingHitl.shell,
+        workspace: cp.pendingHitl.workspace,
       })
       this.hitlIndex.set(cp.pendingHitl.callId, {
         userId,
@@ -359,6 +649,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
         input: undefined,
         resumeMessages: messages,
         requestId,
+        llmOptions: llmOpts.llmOptions,
+        contextStats: llmOpts.contextStats,
       })
       return
     }
@@ -384,6 +676,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
         input: undefined,
         resumeMessages: messages,
         requestId: cp.requestId,
+        llmOptions: llmOpts.llmOptions,
+        contextStats: llmOpts.contextStats,
       })
       return
     }
@@ -416,14 +710,48 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const requestId = opts.requestId ?? crypto.randomUUID()
     const startedAt = Date.now()
     const ac = new AbortController()
+    const resolved = await this.resolveLlmOptionsForRun(opts.userId, opts.sessionId, {
+      hubModelId: opts.llmOptions?.hubModelId,
+      reasoningEffort: opts.llmOptions?.reasoningEffort,
+      persistMeta: false,
+    })
+    const mergedLlm = {
+      ...opts.llmOptions,
+      hubModelId: resolved.llmOptions.hubModelId,
+      reasoningEffort: resolved.llmOptions.reasoningEffort,
+    }
+    const initialMessages: LlmMessage[] = opts.resumeMessages ?? [
+      ...(opts.history ?? []),
+      ...(opts.input ? [{ role: 'user' as const, content: opts.input }] : []),
+    ]
+    const modelEntry = mergedLlm.hubModelId
+      ? await this.llmHub.getModelEntry(mergedLlm.hubModelId)
+      : null
+    /** run 期间冻结的上下文限制（对话结束前不随模型配置变更） */
+    const contextSnapshot = modelEntry
+      ? {
+          limitTokens: modelEntry.contextTokens,
+          thresholdTokens: modelEntry.compressThresholdTokens,
+          compressed: opts.contextStats?.compressed ?? false,
+        }
+      : opts.contextStats
+        ? {
+            limitTokens: opts.contextStats.limitTokens,
+            thresholdTokens: opts.contextStats.thresholdTokens,
+            compressed: opts.contextStats.compressed,
+          }
+        : null
+    const contextStats = contextSnapshot
+      ? {
+          usedTokens: estimateMessageTokens(initialMessages),
+          ...contextSnapshot,
+        }
+      : (opts.contextStats ?? resolved.contextStats)
     const run: ActiveRun = {
       ac,
       sessionId: opts.sessionId,
       userId: opts.userId,
-      messages: opts.resumeMessages ?? [
-        ...(opts.history ?? []),
-        ...(opts.input ? [{ role: 'user' as const, content: opts.input }] : []),
-      ],
+      messages: initialMessages,
       partialAssistantText: '',
       reason: 'client_abort',
     }
@@ -438,6 +766,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
         userId: opts.userId,
         historyLen: opts.history?.length ?? 0,
         resume: !!opts.resumeMessages,
+        reasoningEffort: mergedLlm.reasoningEffort,
+        hubModelId: mergedLlm.hubModelId,
       },
       'run started',
     )
@@ -446,7 +776,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
       sessionId: opts.sessionId,
       userId: opts.userId,
       requestId,
-      contextLimit: opts.contextStats?.limitTokens,
+      contextLimit: contextStats?.limitTokens,
     })
 
     this.send(client, {
@@ -454,16 +784,34 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
       requestId,
       startedAt: new Date(startedAt).toISOString(),
     })
-    if (opts.contextStats) {
+    const emitContextStats = (): void => {
+      if (!contextSnapshot) return
       this.send(client, {
         type: 'context_stats',
         requestId,
-        usedTokens: opts.contextStats.usedTokens,
-        limitTokens: opts.contextStats.limitTokens,
-        thresholdTokens: opts.contextStats.thresholdTokens,
-        compressed: opts.contextStats.compressed,
+        usedTokens: estimateMessageTokens(run.messages),
+        limitTokens: contextSnapshot.limitTokens,
+        thresholdTokens: contextSnapshot.thresholdTokens,
+        compressed: contextSnapshot.compressed,
       })
     }
+    const emitRecalculatedContextStats = async (): Promise<void> => {
+      const hubModelId = mergedLlm.hubModelId
+      if (!hubModelId || client.readyState !== OPEN) return
+      const freshModel = await this.llmHub.getModelEntry(hubModelId)
+      if (!freshModel) return
+      const messages = this.memory.getLlmMessages(opts.sessionId, opts.userId)
+      const stats = computeContextDisplayStats(messages, freshModel)
+      this.send(client, {
+        type: 'context_stats',
+        requestId,
+        usedTokens: stats.usedTokens,
+        limitTokens: stats.limitTokens,
+        thresholdTokens: stats.thresholdTokens,
+        compressed: stats.wouldCompress,
+      })
+    }
+    emitContextStats()
 
     this.send(client, {
       type: 'tool_call',
@@ -484,6 +832,28 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
     })
 
     const sessionRec = await this.sessions.get(opts.userId, opts.sessionId)
+    const project =
+      sessionRec?.workspaceId && multiWorkspaceEnabled()
+        ? await this.workspaces.get(opts.userId, sessionRec.workspaceId)
+        : undefined
+    const execRoots = resolveExecutionRoots({
+      enabled: multiWorkspaceEnabled(),
+      globalRoot: this.workspaceSettings.peekWorkspaceRoot(),
+      project: project
+        ? {
+            id: project.id,
+            name: project.name,
+            primaryRoot: project.primaryRoot,
+            extraRoots: project.extraRoots,
+            remoteTargetId: project.remoteTargetId,
+          }
+        : null,
+      sessionRemoteTargetId: sessionRec?.remoteTargetId,
+    })
+    const effectiveRemoteId = execRoots.remoteTargetId
+    const remoteWorkspaceRoot = effectiveRemoteId
+      ? this.remote.getTarget(effectiveRemoteId)?.remoteWorkspaceRoot
+      : undefined
     const boundId = sessionRec?.boundWorkflowTemplateId?.trim()
     const boundTemplate = boundId ? await this.workflowTemplates.get(opts.userId, boundId) : null
     const fillSlots = boundTemplate ? extractFillSlots(boundTemplate.prompt) : []
@@ -494,61 +864,25 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
         fillSlots,
         templateName: boundTemplate?.name,
       })
-    const systemPrompt =
-      buildSystemPromptForSession({
-        boundTemplate,
-        fillSlots,
-      }) + toolSurface.formatCatalogForPrompt()
+    const systemPrompt = buildAgentSystemPrompt({
+      registry: this.registry,
+      toolSurface,
+      boundTemplate,
+      fillSlots,
+      contextCompressed: contextSnapshot?.compressed ?? false,
+      sessionTitle: sessionRec?.title,
+    })
 
     try {
-      for await (const event of this.runner.run({
-        input: opts.resumeMessages ? undefined : opts.input,
-        history: opts.resumeMessages ? undefined : opts.history,
-        messages: opts.resumeMessages,
-        requestId,
-        sessionId: opts.sessionId,
-        userId: opts.userId,
-        signal: ac.signal,
-        tools: getTools,
-        toolSurface,
-        interruptReason: run.reason,
-        llmOptions: {
-          ...opts.llmOptions,
-          systemPrompt,
-        },
-        onMessagesUpdate: (msgs) => {
-          run.messages = msgs
-          this.memory.setLlmMessages(opts.sessionId, opts.userId, msgs)
-        },
-        onPartialText: (text) => {
-          run.partialAssistantText = text
-        },
-        onHtl: (hitl) => {
-          run.pendingHitl = hitl
-          this.hitlIndex.set(hitl.callId, {
-            userId: opts.userId,
-            sessionId: opts.sessionId,
-            requestId,
-          })
-          this.saveCheckpoint({
-            requestId,
-            sessionId: opts.sessionId,
-            userId: opts.userId,
-            status: 'awaiting_hitl',
-            messages: run.messages,
-            pendingHitl: hitl,
-            updatedAt: new Date().toISOString(),
-          })
-          return new Promise<string>((resolve) => {
-            pendingCallIds.add(hitl.callId)
-            this.pendingHtl.set(hitl.callId, (response) => {
-              run.pendingHitl = undefined
-              this.hitlIndex.delete(hitl.callId)
-              resolve(response)
-            })
-          })
-        },
-      })) {
+      const goals = this.goals()
+      let pursuitMessages: LlmMessage[] | undefined = opts.resumeMessages
+      let pursuitInput: string | undefined = opts.resumeMessages ? undefined : opts.input
+      let pursuitHistory: LlmMessage[] | undefined = opts.resumeMessages ? undefined : opts.history
+      let pursuitIteration = 0
+      let goalCompleted = false
+      let tokensAtIterationStart = estimateMessageTokens(run.messages)
+
+      const forwardEvent = (event: AgentStreamEvent, deferDone: boolean): void => {
         const streamState: RunStreamState = { assistantUi, uiBlocks, completed }
         const outcome = applyRunStreamEvent(event, streamState, {
           requestId,
@@ -556,9 +890,10 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
           userId: opts.userId,
           startedAt,
           run,
-          contextCompressed: opts.contextStats?.compressed,
+          contextCompressed: contextSnapshot?.compressed,
           memory: this.memory,
           runs: this.runs,
+          deferDone,
           persistInterruptedCheckpoint: () => this.persistInterruptedCheckpoint(requestId, run),
           saveFailedCheckpoint: () =>
             this.saveCheckpoint(
@@ -569,7 +904,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
         uiBlocks = streamState.uiBlocks
         completed = streamState.completed
 
-        if (outcome.action === 'skip_send') continue
+        if (outcome.action === 'skip_send') return
 
         if (outcome.event.type === 'token') {
           if (client.readyState !== OPEN && !ac.signal.aborted) {
@@ -577,11 +912,11 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
             coalescer.flush()
             run.reason = 'disconnect'
             ac.abort()
-            continue
+            return
           }
           thinkingCoalescer.flush()
           coalescer.push(outcome.event)
-          continue
+          return
         }
 
         if (outcome.event.type === 'thinking') {
@@ -590,11 +925,11 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
             coalescer.flush()
             run.reason = 'disconnect'
             ac.abort()
-            continue
+            return
           }
           coalescer.flush()
           thinkingCoalescer.push(outcome.event)
-          continue
+          return
         }
 
         thinkingCoalescer.flush()
@@ -615,6 +950,178 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
           ac.abort()
         }
       }
+
+      pursuitLoop: while (true) {
+        let roundToolCalls = 0
+        let gotDone = false
+
+        for await (const event of this.runner.run({
+          input: pursuitInput,
+          history: pursuitHistory,
+          messages: pursuitMessages,
+          requestId,
+          sessionId: opts.sessionId,
+          userId: opts.userId,
+          signal: ac.signal,
+          tools: getTools,
+          toolSurface,
+          interruptReason: run.reason,
+          sandboxRoot: remoteWorkspaceRoot ?? execRoots.primaryRoot,
+          writableRoots: remoteWorkspaceRoot ? [remoteWorkspaceRoot] : execRoots.writableRoots,
+          remoteTargetId: effectiveRemoteId,
+          remoteWorkspaceRoot,
+          llmOptions: {
+            ...mergedLlm,
+            systemPrompt,
+          },
+          onMessagesUpdate: (msgs) => {
+            run.messages = msgs
+            this.memory.setLlmMessages(opts.sessionId, opts.userId, msgs)
+            emitContextStats()
+          },
+          onPartialText: (text) => {
+            run.partialAssistantText = text
+          },
+          onHtl: (hitl) => {
+            run.pendingHitl = hitl
+            this.hitlIndex.set(hitl.callId, {
+              userId: opts.userId,
+              sessionId: opts.sessionId,
+              requestId,
+            })
+            this.saveCheckpoint({
+              requestId,
+              sessionId: opts.sessionId,
+              userId: opts.userId,
+              status: 'awaiting_hitl',
+              messages: run.messages,
+              pendingHitl: hitl,
+              updatedAt: new Date().toISOString(),
+            })
+            return new Promise<string>((resolve) => {
+              pendingCallIds.add(hitl.callId)
+              let settled = false
+              let cancelPlanTimer: (() => void) | undefined
+              const finish = (response: string) => {
+                if (settled) return
+                settled = true
+                cancelPlanTimer?.()
+                run.pendingHitl = undefined
+                this.hitlIndex.delete(hitl.callId)
+                this.pendingHtl.delete(hitl.callId)
+                resolve(response)
+              }
+              this.pendingHtl.set(hitl.callId, finish)
+              if (hitl.kind === 'plan_approval') {
+                const ms = hitl.plan?.timeoutMs ?? PLAN_HITL_TIMEOUT_MS
+                cancelPlanTimer = schedulePlanApprovalTimeout({
+                  timeoutMs: ms,
+                  onApprove: (response) => {
+                    log.info({ callId: hitl.callId, ms }, 'plan_approval timeout → auto approve')
+                    finish(response)
+                  },
+                })
+              }
+            })
+          },
+        })) {
+          if (event.type === 'tool_call' && event.tool !== 'session') roundToolCalls++
+          if (event.type === 'tool_result') {
+            goalCompleted = goalCompleted || parseUpdateGoalComplete(event.result)
+            const linked = [...run.messages]
+              .reverse()
+              .find((m) => m.role === 'assistant')
+              ?.tool_calls?.find((t) => t.id === event.callId)
+            if (linked && (PLAN_TOOL_NAMES as readonly string[]).includes(linked.function.name)) {
+              this.send(client, {
+                type: 'plan_updated',
+                sessionId: opts.sessionId,
+                plan: this.plans().get(opts.sessionId, opts.userId),
+              })
+            }
+          }
+
+          if (event.type === 'done') {
+            gotDone = true
+            const tokensNow = estimateMessageTokens(run.messages)
+            goals.recordTurn(
+              opts.sessionId,
+              opts.userId,
+              tokensNow - tokensAtIterationStart,
+              startedAt,
+            )
+            tokensAtIterationStart = tokensNow
+
+            const activeGoal = goals.get(opts.sessionId, opts.userId)
+            const activePlan = this.plans().get(opts.sessionId, opts.userId)
+            const decision = decidePursuitContinuation({
+              goal: activeGoal,
+              plan: activePlan,
+              iteration: pursuitIteration,
+              roundToolCalls,
+              goalCompleted,
+              aborted: ac.signal.aborted,
+              recordGoalIteration: () => goals.recordIteration(opts.sessionId, opts.userId),
+            })
+
+            if (decision.kind === 'goal') {
+              forwardEvent(event, true)
+              if (decision.updatedGoal) {
+                this.send(client, {
+                  type: 'goal_updated',
+                  sessionId: opts.sessionId,
+                  goal: decision.updatedGoal,
+                })
+                this.send(client, {
+                  type: 'goal_iteration',
+                  requestId,
+                  iteration: decision.updatedGoal.iterationCount,
+                })
+              }
+              pursuitIteration++
+              pursuitMessages = [...run.messages, { role: 'user', content: decision.prompt }]
+              pursuitInput = undefined
+              pursuitHistory = undefined
+              continue pursuitLoop
+            }
+
+            if (decision.kind === 'plan') {
+              forwardEvent(event, true)
+              const latestPlan = this.plans().get(opts.sessionId, opts.userId) ?? decision.plan
+              this.send(client, {
+                type: 'plan_updated',
+                sessionId: opts.sessionId,
+                plan: latestPlan,
+              })
+              pursuitIteration++
+              pursuitMessages = [
+                ...run.messages,
+                { role: 'user', content: buildPlanContinuationPrompt(latestPlan) },
+              ]
+              pursuitInput = undefined
+              pursuitHistory = undefined
+              continue pursuitLoop
+            }
+
+            if (goalCompleted && activeGoal) {
+              const completedGoal = goals.get(opts.sessionId, opts.userId)
+              this.send(client, {
+                type: 'goal_updated',
+                sessionId: opts.sessionId,
+                goal: completedGoal,
+              })
+            }
+
+            forwardEvent(event, false)
+            break pursuitLoop
+          }
+
+          forwardEvent(event, false)
+        }
+
+        if (!gotDone) break pursuitLoop
+        break
+      }
       thinkingCoalescer.flush()
       coalescer.flush()
       log.info({ requestId, completed }, 'run finished')
@@ -623,6 +1130,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
       coalescer.flush()
       log.error({ requestId, err: err instanceof Error ? err.message : String(err) }, 'run failed')
     } finally {
+      await emitRecalculatedContextStats()
       this.activeRuns.delete(requestId)
       this.socketRuns.get(client)?.delete(requestId)
       for (const cid of pendingCallIds) {
@@ -692,6 +1200,46 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
     )
   }
 
+  private async resolveLlmOptionsForRun(
+    userId: string,
+    sessionId: string,
+    overrides: {
+      hubModelId?: string
+      reasoningEffort?: import('@waw/shared-types').LlmReasoningEffort
+      persistMeta?: boolean
+    } = {},
+  ): Promise<{
+    llmOptions: import('../business/llm-provider').LlmStreamOptions
+    contextStats?: {
+      usedTokens: number
+      limitTokens: number
+      thresholdTokens: number
+      compressed: boolean
+    }
+  }> {
+    const session = await this.sessions.get(userId, sessionId)
+    const hubModelId =
+      overrides.hubModelId ??
+      session?.activeModelId ??
+      (await this.llmHub.snapshot()).activeModelId ??
+      undefined
+    const reasoningEffort = this.llmHub.resolveReasoningEffort(
+      hubModelId ?? '',
+      session?.reasoningEffort,
+      overrides.reasoningEffort,
+    )
+    if (overrides.persistMeta && this.sessions.updateSessionMeta && hubModelId) {
+      await this.sessions.updateSessionMeta(userId, sessionId, {
+        activeModelId: hubModelId,
+        reasoningEffort,
+      })
+    }
+    return {
+      llmOptions: { hubModelId, reasoningEffort },
+      contextStats: undefined,
+    }
+  }
+
   private async buildSessionMeta(
     session: import('../business/session-store').SessionRecord | undefined,
     sessionId: string,
@@ -704,9 +1252,31 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
       session?.reasoningEffort ??
       (hubModelId ? this.llmHub.resolveReasoningEffort(hubModelId) : undefined)
     const llmMessages = this.memory.getLlmMessages(sessionId, userId)
-    const usedTokens = llmMessages.length ? estimateMessageTokens(llmMessages) : 0
-    const limitTokens = model?.contextTokens ?? 128000
-    const thresholdTokens = model?.compressThresholdTokens ?? Math.floor(limitTokens * 0.8)
+    const display =
+      model && llmMessages.length ? computeContextDisplayStats(llmMessages, model) : null
+    const limitTokens = display?.limitTokens ?? model?.contextTokens ?? 128000
+    const thresholdTokens =
+      display?.thresholdTokens ?? model?.compressThresholdTokens ?? Math.floor(limitTokens * 0.8)
+
+    const project =
+      session?.workspaceId && multiWorkspaceEnabled()
+        ? await this.workspaces.get(userId, session.workspaceId)
+        : undefined
+    const execRoots = resolveExecutionRoots({
+      enabled: multiWorkspaceEnabled(),
+      globalRoot: this.workspaceSettings.peekWorkspaceRoot(),
+      project: project
+        ? {
+            id: project.id,
+            name: project.name,
+            primaryRoot: project.primaryRoot,
+            extraRoots: project.extraRoots,
+            remoteTargetId: project.remoteTargetId,
+          }
+        : null,
+      sessionRemoteTargetId: session?.remoteTargetId,
+    })
+    const effectiveRemoteId = execRoots.remoteTargetId
     return {
       activeModelId: hubModelId,
       reasoningEffort: reasoning,
@@ -714,10 +1284,29 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
       supportedReasoningEfforts: model?.supportedReasoningEfforts,
       gitBranch: session?.gitBranch,
       gitRemote: session?.gitRemote,
-      usedTokens,
+      workspaceId: execRoots.workspaceId,
+      workspaceName: execRoots.workspaceName,
+      primaryRoot: execRoots.primaryRoot,
+      writableRoots: execRoots.writableRoots,
+      remoteTargetId: effectiveRemoteId,
+      remoteLabel: effectiveRemoteId
+        ? (() => {
+            const t = this.remote.getTarget(effectiveRemoteId)
+            if (!t) return effectiveRemoteId
+            const st = this.remote.connectionStatus(t.id)
+            return `${t.name}${st.hostname ? ` @ ${st.hostname}` : ''}`
+          })()
+        : undefined,
+      remoteWorkspaceRoot: effectiveRemoteId
+        ? this.remote.getTarget(effectiveRemoteId)?.remoteWorkspaceRoot
+        : undefined,
+      remoteStatus: effectiveRemoteId
+        ? this.remote.connectionStatus(effectiveRemoteId).status
+        : undefined,
+      usedTokens: display?.usedTokens ?? 0,
       limitTokens,
       thresholdTokens,
-      compressed: false,
+      compressed: display?.wouldCompress ?? false,
     }
   }
 
@@ -729,17 +1318,3 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect {
 }
 
 const OPEN = 1
-
-function enrichInputWithAttachments(
-  input: string,
-  attachments?: import('@waw/shared-types').AttachmentRef[],
-): string {
-  if (!attachments?.length) {
-    return input
-  }
-  const lines = attachments.map(
-    (a) =>
-      `- ${a.filename} (${a.contentType}, ${a.size} bytes)${a.url ? ` url=${a.url}` : ''} id=${a.id}`,
-  )
-  return `${input}\n\n[用户附件]\n${lines.join('\n')}`
-}

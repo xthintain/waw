@@ -252,6 +252,30 @@ export class AgentProxyController {
     return this.forward(req, `/llm-hub/models/${encodeURIComponent(id)}`, 'DELETE')
   }
 
+  @Post('llm-hub/providers/:id/models/remote')
+  probeLlmProviderModels(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/llm-hub/providers/${encodeURIComponent(id)}/models/remote`, 'POST')
+  }
+
+  @Post('llm-hub/providers/:id/health')
+  probeLlmProviderHealth(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/llm-hub/providers/${encodeURIComponent(id)}/health`, 'POST')
+  }
+
+  @Post('llm-hub/probe')
+  probeLlmConnection(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/llm-hub/probe', 'POST', body)
+  }
+
   @Get('settings')
   getSettings(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
     return this.forward(req, '/settings', 'GET')
@@ -263,6 +287,126 @@ export class AgentProxyController {
     @Body() body: unknown,
   ): Promise<{ status: number; body: unknown }> {
     return this.forward(req, '/settings', 'PUT', body)
+  }
+
+  @Get('workspaces')
+  listWorkspaces(
+    @Req() req: FastifyRequest,
+    @Query('includeArchived') includeArchived?: string,
+  ): Promise<{ status: number; body: unknown }> {
+    const q = includeArchived ? `?includeArchived=${encodeURIComponent(includeArchived)}` : ''
+    return this.forward(req, `/workspaces${q}`, 'GET')
+  }
+
+  @Post('workspaces')
+  createWorkspace(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/workspaces', 'POST', body)
+  }
+
+  /** 须在 workspaces/:id 之前，否则 browse 会被当成 id */
+  @Get('workspaces/browse')
+  browseWorkspaces(
+    @Req() req: FastifyRequest,
+    @Query('path') path?: string,
+  ): Promise<{ status: number; body: unknown }> {
+    const q = path != null && path !== '' ? `?path=${encodeURIComponent(path)}` : ''
+    return this.forward(req, `/workspaces/browse${q}`, 'GET')
+  }
+
+  @Get('workspaces/:id')
+  getWorkspace(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/workspaces/${encodeURIComponent(id)}`, 'GET')
+  }
+
+  @Patch('workspaces/:id')
+  updateWorkspace(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/workspaces/${encodeURIComponent(id)}`, 'PATCH', body)
+  }
+
+  @Delete('workspaces/:id')
+  removeWorkspace(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/workspaces/${encodeURIComponent(id)}`, 'DELETE')
+  }
+
+  @Post('workspaces/:id/sessions')
+  createWorkspaceSession(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/workspaces/${encodeURIComponent(id)}/sessions`, 'POST', body)
+  }
+
+  @Get('remote-targets')
+  listRemoteTargets(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/remote-targets', 'GET')
+  }
+
+  @Post('remote-targets')
+  createRemoteTarget(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/remote-targets', 'POST', body)
+  }
+
+  @Patch('remote-targets/:id')
+  updateRemoteTarget(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/remote-targets/${encodeURIComponent(id)}`, 'PATCH', body)
+  }
+
+  @Delete('remote-targets/:id')
+  removeRemoteTarget(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/remote-targets/${encodeURIComponent(id)}`, 'DELETE')
+  }
+
+  @Post('remote-targets/:id/test')
+  testRemoteTarget(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/remote-targets/${encodeURIComponent(id)}/test`, 'POST')
+  }
+
+  @Post('remote-targets/:id/disconnect')
+  disconnectRemoteTarget(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/remote-targets/${encodeURIComponent(id)}/disconnect`, 'POST')
+  }
+
+  @Get('remote-agents/online')
+  listOnlineRemoteAgents(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/remote-agents/online', 'GET')
+  }
+
+  @Post('remote-agents/tokens')
+  issueRemoteAgentToken(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/remote-agents/tokens', 'POST', body)
   }
 
   @Post('workflows/validate')

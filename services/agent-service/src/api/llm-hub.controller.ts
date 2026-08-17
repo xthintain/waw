@@ -91,6 +91,29 @@ export class LlmHubController {
     })
   }
 
+  @Post('providers/:id/models/remote')
+  async probeProviderModels(@Param('id') id: string) {
+    return this.wrap(() => this.hub.probeProviderModels(id))
+  }
+
+  @Post('providers/:id/health')
+  async probeProviderHealth(@Param('id') id: string) {
+    return this.wrap(() => this.hub.probeProviderHealthCheck(id))
+  }
+
+  @Post('probe')
+  async probeConnection(
+    @Body()
+    body: {
+      baseUrl: string
+      apiKey?: string
+      authStrategy?: import('@waw/shared-types').LlmAuthStrategy
+      wireFormat?: import('@waw/shared-types').LlmWireFormat
+    },
+  ) {
+    return this.wrap(() => this.hub.probeConnection(body))
+  }
+
   private async wrap<T>(fn: () => T | Promise<T>): Promise<T> {
     try {
       return await fn()

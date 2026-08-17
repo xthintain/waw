@@ -5,19 +5,31 @@ import type {
   Attachment,
   AttachmentRef,
   CheckpointSummary,
-  PendingHitl,
   SessionMessage,
+  SessionPlan,
   WorkflowRunSummary,
 } from '@waw/shared-types'
-import { AssistantMessageBody } from '../components/chat/AssistantMessageBody'
 import { ChatModelControls, useChatLlmControls } from '../components/chat/ChatModelControls'
 import { ChatInput, type ChatSubmitPayload } from '../components/chat/ChatInput'
 import { ChatStatusBar, type ChatRunStatus } from '../components/chat/ChatStatusBar'
-import { ShellApprovalModal } from '../components/chat/ShellApprovalModal'
+import { SessionRemoteBind } from '../components/chat/SessionRemoteBind'
+import { PlanPanel } from '../components/chat/PlanPanel'
+import { PlanSendConfirmModal } from '../components/chat/PlanSendConfirmModal'
 import { WorkflowRunRail } from '../components/chat/workflow-run-rail'
 import { pluginHubApi } from '../services/api'
-import { AgentWsClient } from '../services/agent-ws'
-import { createAssistantBlocks, ensureBlocks } from '../lib/assistant-blocks'
+import { getAgentWs, type AgentWsClient } from '../services/agent-ws'
+import { randomUUID } from '../shared/random-id'
+import { createAssistantBlocks } from '../lib/assistant-blocks'
+import { formatGoalStatusMessage, syncGoalFromServer } from '../lib/slash/goal-store'
+import {
+  acknowledgePlanSendConfirm,
+  clearPlanSendAck,
+  formatPlanStatusMessage,
+  hasAcknowledgedPlanSendConfirm,
+  isPlanActiveForSendConfirm,
+  readPlan,
+  syncPlanFromServer,
+} from '../lib/slash/plan-store'
 import {
   dispatchChatStreamEvent,
   messagesFromSession,
@@ -28,8 +40,9 @@ import { workflowResultBlockFromRun } from '../hooks/useSessionWorkflowRun'
 import { uploadFile, type UploadProgress } from '../services/upload'
 import { useAuthStore } from '../stores/auth.store'
 import { createLogger } from '../shared/logger'
-import { useStickToBottom } from '../lib/use-stick-to-bottom'
 import { readPersistedSessionId, useUiStore } from '../stores/ui.store'
+import { useChatMessages } from '../stores/chat-messages.store'
+import { ChatCanvas } from '../components/chat/ChatCanvas'
 
 const log = createLogger('ChatPage')
 
@@ -45,29 +58,40 @@ export function ChatPage() {
   const sessionSwitchNonce = useUiStore((s) => s.sessionSwitchNonce)
   const setActiveSessionId = useUiStore((s) => s.setActiveSessionId)
   const bumpSessionList = useUiStore((s) => s.bumpSessionList)
+  const bumpPluginHub = useUiStore((s) => s.bumpPluginHub)
+  const pluginHubEpoch = useUiStore((s) => s.pluginHubEpoch)
   const setView = useUiStore((s) => s.setView)
   const activeSessionId = useUiStore((s) => s.activeSessionId)
 
   const sessionIdRef = useRef<string | null>(readPersistedSessionId())
+  const pendingGoalStatusRef = useRef(false)
+  const pendingPlanStatusRef = useRef(false)
   const llm = useChatLlmControls(activeSessionId ?? sessionIdRef.current)
-  const goalContinueRef = useRef(false)
-  const goalContinueCountRef = useRef(0)
+
   const [slashResources, setSlashResources] = useState<
     import('../lib/slash/types').SlashResourceItem[]
   >([])
 
-  const [messages, setMessages] = useState<ChatMessage[]>([])
+  // messages 移入独立 store：token 流式只重渲染 ChatCanvas，不带动 ChatPage 其它 UI
+  const setMessages = useChatMessages((s) => s.setMessages)
+  const resetMessages = useChatMessages((s) => s.reset)
+  const replaceMessages = useChatMessages((s) => s.replaceMessages)
+  const prependMessages = useChatMessages((s) => s.prependMessages)
+  const setHistoryMeta = useChatMessages((s) => s.setHistoryMeta)
   const [sessionLoading, setSessionLoading] = useState(() => {
     const id = readPersistedSessionId()
     return Boolean(id && id !== 'new')
   })
   const [runStatus, setRunStatus] = useState<ChatRunStatus | null>(null)
+  const [boundRemoteTargetId, setBoundRemoteTargetId] = useState<string | null>(null)
   const [connected, setConnected] = useState(false)
   const [connError, setConnError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null)
-  const [pendingHtl, setPendingHtl] = useState<PendingHitl | null>(null)
-  const [htlInput, setHtlInput] = useState('')
+  // HITL 弹窗提升至全局（App 根 GlobalHitlModal）：切页/任意页可见可响应
+  const [activePlan, setActivePlan] = useState<SessionPlan | null>(() => readPlan())
+  const [planConfirmOpen, setPlanConfirmOpen] = useState(false)
+  const planConfirmResolver = useRef<((ok: boolean) => void) | null>(null)
   const [checkpoint, setCheckpoint] = useState<CheckpointSummary | null>(null)
   const [pendingFiles, setPendingFiles] = useState<Attachment[]>([])
   const [uploadProg, setUploadProg] = useState<UploadProgress | null>(null)
@@ -75,28 +99,6 @@ export function ChatPage() {
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const connectGen = useRef(0)
   const runStartedAt = useRef<number | null>(null)
-  const lastMessageFingerprint = messages
-    .map((m) => {
-      const blockSig = (m.blocks ?? [])
-        .map((b) => {
-          if (b.kind === 'text') return `t${b.text.length}`
-          if (b.kind === 'thinking') return `k${b.status[0]}${b.text.length}`
-          if (b.kind === 'workflow_result') return `w${b.runId}:${b.status}`
-          if (b.kind === 'tool') return `o${b.run.callId}:${b.run.status[0]}${b.run.result ? 1 : 0}`
-          return 'x'
-        })
-        .join(',')
-      return `${m.id}:${m.streaming ? 1 : 0}:${m.text.length}:${blockSig}`
-    })
-    .join('|')
-  const { listRef, onScroll, stickToBottom } = useStickToBottom([
-    lastMessageFingerprint,
-    busy,
-    sessionLoading,
-    pendingHtl?.callId ?? null,
-    checkpoint?.requestId ?? null,
-  ])
-
   const onWorkflowTerminal = useCallback((run: WorkflowRunSummary) => {
     setMessages((prev) => {
       const id = `wf-result-${run.id}`
@@ -116,44 +118,60 @@ export function ChatPage() {
   useEffect(() => {
     if (!runStatus?.running) return
     const id = window.setInterval(() => {
+      // 页面不可见时暂停高频 elapsed 刷新，避免后台持续重渲染拖累主线程
+      if (document.visibilityState !== 'visible') return
       if (runStartedAt.current) {
         setRunStatus((s) => (s ? { ...s, elapsedMs: Date.now() - runStartedAt.current! } : s))
       }
-    }, 200)
+    }, 500)
     return () => window.clearInterval(id)
   }, [runStatus?.running])
 
-  useEffect(() => {
-    void pluginHubApi
-      .list()
-      .then((list) => {
-        setSlashResources(
-          list.map((e) => {
-            const cfg = e.config as { path?: string }
-            return {
-              id: e.id,
-              name: e.name,
-              kind: e.kind,
-              description: e.description,
-              path: e.kind === 'skill' && typeof cfg.path === 'string' ? cfg.path : undefined,
-              loaded: Boolean(e.loaded) || e.status === 'connected',
-              status: e.status,
-              readonly: Boolean(e.readonly),
-            }
-          }),
-        )
-      })
-      .catch(() => undefined)
+  const loadSlashResources = useCallback(async () => {
+    try {
+      const list = await pluginHubApi.list()
+      setSlashResources(
+        list.map((e) => {
+          const cfg = e.config as { path?: string }
+          return {
+            id: e.id,
+            name: e.name,
+            kind: e.kind,
+            description: e.description,
+            path: e.kind === 'skill' && typeof cfg.path === 'string' ? cfg.path : undefined,
+            loaded: Boolean(e.loaded) || e.status === 'connected',
+            status: e.status,
+            readonly: Boolean(e.readonly),
+          }
+        }),
+      )
+    } catch {
+      // 忽略拉取失败
+    }
   }, [])
 
+  useEffect(() => {
+    void loadSlashResources()
+  }, [loadSlashResources])
+
+  // 插件/工具集合变更（install/import/reload/load_tools 等）后自动刷新资源补全
+  useEffect(() => {
+    if (pluginHubEpoch === 0) return
+    void loadSlashResources()
+  }, [pluginHubEpoch, loadSlashResources])
+
+  // WS 使用全局单例：SPA 切页不销毁连接，agent run 在服务端持续执行（切页后台续跑）。
+  // ChatPage 只注册订阅，卸载时取消订阅但不断开连接。
   useEffect(() => {
     if (!token) {
       return
     }
     let active = true
     const gen = ++connectGen.current
+    const ws = getAgentWs()
+    wsRef.current = ws
 
-    async function connectWs(): Promise<void> {
+    async function ensureConnected(): Promise<void> {
       if (!active || gen !== connectGen.current) return
       setConnError(null)
       let access: string
@@ -164,47 +182,39 @@ export function ChatPage() {
         return
       }
       if (!active || gen !== connectGen.current) return
-      log.info('mount, connecting ws', { hasToken: true, sessionId: sessionIdRef.current })
-      wsRef.current?.close()
-      const ws = new AgentWsClient()
-      wsRef.current = ws
-      ws.connect(access, {
-        onOpen: () => {
-          if (!active || gen !== connectGen.current) return
-          setConnected(true)
-          setConnError(null)
-          if (sessionIdRef.current && sessionIdRef.current !== 'new') {
-            ws.send({ type: 'sync', sessionId: sessionIdRef.current })
-          }
-        },
-        onClose: () => {
-          if (!active || gen !== connectGen.current) return
-          setConnected(false)
-          // 断线后尝试 refresh 再连（覆盖 access 过期被拒）
-          if (reconnectTimer.current) clearTimeout(reconnectTimer.current)
-          reconnectTimer.current = setTimeout(() => {
-            void (async () => {
-              if (!active || gen !== connectGen.current) return
-              try {
-                await refreshSession()
-                await connectWs()
-              } catch {
-                setConnError('连接失败（鉴权失效），请重新登录')
-              }
-            })()
-          }, 800)
-        },
-        onEvent: (event) => {
-          if (active) handleEvent(event)
-        },
-      })
+      log.info('mount, using global ws', { hasToken: true, sessionId: sessionIdRef.current })
+      // 连接到全局单例（若未连接）
+      ws.connect(access)
     }
 
-    void connectWs()
+    const handleOpen = (): void => {
+      if (!active || gen !== connectGen.current) return
+      setConnected(true)
+      setConnError(null)
+      if (sessionIdRef.current && sessionIdRef.current !== 'new') {
+        ws.send({ type: 'sync', sessionId: sessionIdRef.current })
+      }
+    }
+    const handleClose = (): void => {
+      if (!active || gen !== connectGen.current) return
+      setConnected(false)
+      // 断线后尝试 refresh 再连（覆盖 access 过期被拒）——但注意勿因切页误触；由 App 根单例负责重连。
+    }
+    const unsubscribe = ws.subscribe({
+      onEvent: (event) => {
+        if (active) handleEvent(event)
+      },
+      onOpen: handleOpen,
+      onClose: handleClose,
+    })
+
+    void ensureConnected()
+
     return () => {
       active = false
       if (reconnectTimer.current) clearTimeout(reconnectTimer.current)
-      wsRef.current?.close()
+      // 仅取消订阅，不断开全局单例连接（保证后台续跑）
+      unsubscribe()
       wsRef.current = null
     }
   }, [token, ensureFreshAccessToken, refreshSession])
@@ -214,11 +224,11 @@ export function ChatPage() {
     if (sessionSwitchNonce === 0) return
     const id = readPersistedSessionId()
     sessionIdRef.current = id
-    setMessages([])
+    resetMessages()
     setCheckpoint(null)
     setBusy(false)
     setActiveRequestId(null)
-    setPendingHtl(null)
+    useUiStore.getState().clearGlobalHitl()
     setRunStatus(null)
     // 有目标会话时进入加载态，避免空对话提示闪一下
     setSessionLoading(Boolean(id && id !== 'new'))
@@ -251,15 +261,58 @@ export function ChatPage() {
   }, [connected, busy, sessionLoading, activeSessionId, sessionSwitchNonce])
 
   function applySessionMessages(list: SessionMessage[]): void {
-    setMessages(messagesFromSession(list))
+    replaceMessages(messagesFromSession(list))
+  }
+
+  function prependSessionMessages(list: SessionMessage[]): void {
+    prependMessages(messagesFromSession(list))
+  }
+
+  function loadOlderHistory(): void {
+    const sid = sessionIdRef.current
+    const oldest = useChatMessages.getState().messages[0]
+    if (!sid || sid === 'new' || !oldest || !wsRef.current) return
+    if (useChatMessages.getState().historyLoading) return
+    if (!useChatMessages.getState().hasMoreOlder) return
+    setHistoryMeta({ historyLoading: true })
+    wsRef.current.send({
+      type: 'history_load',
+      sessionId: sid,
+      beforeMessageId: oldest.id,
+    })
   }
 
   function handleEvent(event: AgentStreamEvent): void {
+    if (event.type === 'goal_updated') {
+      syncGoalFromServer(event.goal)
+      if (pendingGoalStatusRef.current) {
+        pendingGoalStatusRef.current = false
+        onSystemNotice(formatGoalStatusMessage(event.goal))
+      }
+    }
+    if (event.type === 'plan_updated') {
+      if (event.plan && event.plan.status !== 'active') {
+        clearPlanSendAck()
+      }
+      syncPlanFromServer(event.plan)
+      setActivePlan(event.plan)
+      if (pendingPlanStatusRef.current) {
+        pendingPlanStatusRef.current = false
+        onSystemNotice(formatPlanStatusMessage(event.plan))
+      } else if (event.plan && event.plan.status !== 'cleared') {
+        // create / tool 更新：面板靠 state；slash 非 get 已有 notice
+      }
+    }
+    if (event.type === 'memory_sync') {
+      syncPlanFromServer(event.plan)
+      setActivePlan(event.plan ?? null)
+    }
+    if (event.type === 'plugins_updated') {
+      bumpPluginHub()
+    }
     const ctx: ChatStreamCtx = {
       sessionIdRef,
       runStartedAt,
-      goalContinueRef,
-      goalContinueCountRef,
       llm,
       setActiveSessionId,
       bumpSessionList,
@@ -269,11 +322,83 @@ export function ChatPage() {
       setRunStatus,
       setBusy,
       setActiveRequestId,
-      setPendingHtl,
-      sendRun,
+      setPendingHtl: useUiStore.getState().setGlobalHitl,
       applySessionMessages,
+      prependSessionMessages,
+      setHistoryMeta,
+      onRemoteMeta: (id) => setBoundRemoteTargetId(id),
     }
     dispatchChatStreamEvent(event, ctx)
+  }
+
+  function onGoalControl(payload: {
+    action: 'set' | 'pause' | 'resume' | 'clear' | 'get'
+    objective?: string
+    message: string
+  }): void {
+    const sid = activeSessionId ?? sessionIdRef.current
+    if (!wsRef.current || !sid || sid === 'new') {
+      onSystemNotice('请先发送一条消息以创建会话，再使用 /goal')
+      return
+    }
+    wsRef.current.send({
+      type: 'goal_control',
+      sessionId: sid,
+      action: payload.action,
+      objective: payload.objective,
+    })
+    if (payload.action === 'get') {
+      pendingGoalStatusRef.current = true
+    } else if (payload.action !== 'set') {
+      onSystemNotice(payload.message)
+    }
+  }
+
+  function onPlanControl(payload: {
+    action: 'create' | 'pause' | 'resume' | 'done' | 'get' | 'clear' | 'update_todo' | 'delete_todo'
+    objective?: string
+    kindHint?: 'project' | 'feature' | 'problem'
+    title?: string
+    todoId?: string
+    todoTitle?: string
+    todoStatus?: import('@waw/shared-types').PlanTodoStatus
+    message: string
+  }): void {
+    const sid = activeSessionId ?? sessionIdRef.current
+    if (!wsRef.current || !sid || sid === 'new') {
+      onSystemNotice('请先发送一条消息以创建会话，再使用 /plan')
+      return
+    }
+    wsRef.current.send({
+      type: 'plan_control',
+      sessionId: sid,
+      action: payload.action,
+      objective: payload.objective,
+      kind: payload.kindHint,
+      title: payload.title,
+      todoId: payload.todoId,
+      todoTitle: payload.todoTitle,
+      todoStatus: payload.todoStatus,
+    })
+    if (payload.action === 'get') {
+      pendingPlanStatusRef.current = true
+    } else {
+      onSystemNotice(payload.message)
+    }
+  }
+
+  function confirmPlanBeforeSend(): Promise<boolean> {
+    if (!isPlanActiveForSendConfirm(activePlan)) {
+      return Promise.resolve(true)
+    }
+    // 用户已确认过当前 active plan 的发送前确认（且当前项未变）→ 免弹
+    if (hasAcknowledgedPlanSendConfirm(activePlan)) {
+      return Promise.resolve(true)
+    }
+    return new Promise((resolve) => {
+      planConfirmResolver.current = resolve
+      setPlanConfirmOpen(true)
+    })
   }
 
   function sendRun(payload: ChatSubmitPayload): void {
@@ -288,11 +413,10 @@ export function ChatPage() {
     }))
     const display =
       payload.displayText.trim() || refs.map((r) => r.filename).join(', ') || '(slash)'
-    stickToBottom()
     setMessages((prev) => [
       ...prev,
       {
-        id: crypto.randomUUID(),
+        id: randomUUID(),
         role: 'user',
         text: display,
         requestId: null,
@@ -300,7 +424,7 @@ export function ChatPage() {
         attachments: refs,
       },
       {
-        id: crypto.randomUUID(),
+        id: randomUUID(),
         role: 'assistant',
         text: '',
         requestId: null,
@@ -310,9 +434,6 @@ export function ChatPage() {
     ])
     setBusy(true)
     setCheckpoint(null)
-    if (payload.slashMeta?.command === 'goal' && !payload.slashMeta?.autoContinue) {
-      goalContinueCountRef.current = 0
-    }
     wsRef.current.send({
       type: 'run',
       agentId: selectedAgentId,
@@ -322,6 +443,7 @@ export function ChatPage() {
       attachments: refs,
       modelId: llm.selectedModelId || undefined,
       reasoningEffort: llm.reasoningEffort,
+      goalObjective: payload.goalObjective,
     })
     setPendingFiles([])
   }
@@ -331,7 +453,7 @@ export function ChatPage() {
     setMessages((prev) => [
       ...prev,
       {
-        id: crypto.randomUUID(),
+        id: randomUUID(),
         role: 'system',
         text,
         requestId: null,
@@ -371,12 +493,11 @@ export function ChatPage() {
     if (!wsRef.current || !sessionIdRef.current || busy) {
       return
     }
-    stickToBottom()
     setBusy(true)
     setMessages((prev) => [
       ...prev,
       {
-        id: crypto.randomUUID(),
+        id: randomUUID(),
         role: 'assistant',
         text: '',
         requestId: checkpoint?.requestId ?? null,
@@ -388,27 +509,14 @@ export function ChatPage() {
       type: 'resume',
       sessionId: sessionIdRef.current,
       requestId: checkpoint?.requestId,
+      modelId: llm.selectedModelId || undefined,
+      reasoningEffort: llm.reasoningEffort,
     })
   }
 
-  function respondHtl(responseOverride?: string): void {
-    if (!pendingHtl || !wsRef.current) {
-      return
-    }
-    const response = (responseOverride ?? htlInput).trim()
-    if (!response) {
-      return
-    }
-    wsRef.current.send({ type: 'hitl_response', callId: pendingHtl.callId, response })
-    setPendingHtl(null)
-    setHtlInput('')
-  }
-
-  const isShellApproval = pendingHtl?.kind === 'shell_approval'
-
   return (
     <div
-      className="flex h-full flex-col"
+      className="chat-shell"
       onDragOver={(e) => {
         e.preventDefault()
       }}
@@ -419,15 +527,17 @@ export function ChatPage() {
         }
       }}
     >
-      <header className="flex items-center justify-between border-b px-4 py-2">
-        <h2 className="text-lg font-semibold">
-          聊天 <span className="text-sm font-normal text-gray-400">· {selectedAgentId}</span>
+      <header className="chat-chrome">
+        <h2 className="chat-chrome-title">
+          聊天{' '}
+          <span className="font-normal text-[var(--color-ink-muted)]">· {selectedAgentId}</span>
         </h2>
-        <div className="flex items-center gap-3 text-sm text-gray-500">
-          <span className={connected ? 'text-green-600' : 'text-gray-400'}>
+        <div className="chat-chrome-meta">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="chat-conn-dot" data-on={connected} aria-hidden />
             {connected ? '已连接' : connError ? connError : '连接中…'}
           </span>
-          <span>{user?.email}</span>
+          <span className="hidden sm:inline">{user?.email}</span>
           {!connected && connError ? (
             <button
               type="button"
@@ -445,126 +555,101 @@ export function ChatPage() {
               重试
             </button>
           ) : null}
-          <button onClick={logout} className="underline">
+          <button type="button" onClick={logout} className="underline">
             登出
           </button>
         </div>
       </header>
 
-      <ChatModelControls
-        loading={llm.loading}
-        loadError={llm.loadError}
-        options={llm.options}
-        selected={llm.selected}
-        selectedModelId={llm.selectedModelId}
-        reasoningEffort={llm.reasoningEffort}
-        reasoningOptions={llm.reasoningOptions}
-        onModelChange={(id) => void llm.selectModel(id)}
-        onReasoningChange={llm.selectReasoning}
-        onRetry={() => void llm.reload()}
-        disabled={busy}
-      />
+      <div className="chat-toolbar">
+        <ChatModelControls
+          loading={llm.loading}
+          loadError={llm.loadError}
+          options={llm.options}
+          selected={llm.selected}
+          selectedModelId={llm.selectedModelId}
+          reasoningEffort={llm.reasoningEffort}
+          reasoningOptions={llm.reasoningOptions}
+          onModelChange={llm.selectModel}
+          onReasoningChange={llm.selectReasoning}
+          onRetry={llm.reload}
+          disabled={busy}
+        />
+        <SessionRemoteBind
+          sessionId={activeSessionId ?? sessionIdRef.current}
+          remoteTargetId={boundRemoteTargetId}
+          disabled={busy}
+          onBound={(id) => {
+            setBoundRemoteTargetId(id)
+            setRunStatus((s) =>
+              s
+                ? {
+                    ...s,
+                    remoteLabel: id ?? undefined,
+                    remoteStatus: id ? 'connecting' : undefined,
+                  }
+                : {
+                    usedTokens: 0,
+                    limitTokens: 128000,
+                    thresholdTokens: 100000,
+                    compressed: false,
+                    elapsedMs: 0,
+                    running: false,
+                    remoteLabel: id ?? undefined,
+                    remoteStatus: id ? 'connecting' : undefined,
+                  },
+            )
+          }}
+        />
+      </div>
 
       <ChatStatusBar status={runStatus} />
 
-      <div ref={listRef} onScroll={onScroll} className="flex-1 space-y-3 overflow-auto p-4">
-        {!sessionLoading && messages.length === 0 && (
-          <p className="text-[var(--color-ink-muted)]">
-            支持 Markdown 回复；可拖拽/粘贴上传图片与文件（≤50MB，大文件自动分块）。
-          </p>
-        )}
-        {messages.map((m) => {
-          const onlyWorkflowResult =
-            m.role === 'assistant' &&
-            m.blocks?.length === 1 &&
-            m.blocks[0]?.kind === 'workflow_result'
-          const hasToolBlock =
-            m.role === 'assistant' && (m.blocks?.some((b) => b.kind === 'tool') ?? false)
-          return (
-            <div
-              key={m.id}
-              className={
-                m.role === 'user' ? 'text-right' : m.role === 'system' ? 'text-center' : ''
-              }
-            >
-              <div
-                className={
-                  onlyWorkflowResult
-                    ? 'block max-w-full'
-                    : m.role === 'user'
-                      ? 'chat-bubble-user'
-                      : m.role === 'system'
-                        ? 'chat-bubble-system'
-                        : hasToolBlock
-                          ? 'chat-bubble-assistant chat-bubble-assistant--tools'
-                          : 'chat-bubble-assistant'
-                }
-              >
-                {m.attachments && m.attachments.length > 0 && (
-                  <div className="mb-2 flex flex-wrap gap-2">
-                    {m.attachments.map((a) => (
-                      <AttachmentChip key={a.id} a={a} dark={m.role === 'user'} />
-                    ))}
-                  </div>
-                )}
-                {m.role === 'assistant' ? (
-                  <AssistantMessageBody
-                    blocks={ensureBlocks(m.blocks, m.text)}
-                    streaming={m.streaming}
-                  />
-                ) : (
-                  <span className="whitespace-pre-wrap text-sm">{m.text}</span>
-                )}
-              </div>
-            </div>
-          )
-        })}
-        <div aria-hidden className="h-px w-full shrink-0" />
-      </div>
+      <PlanPanel plan={activePlan} onPlanControl={onPlanControl} />
+
+      <ChatCanvas sessionLoading={sessionLoading} onLoadOlder={loadOlderHistory} />
 
       {checkpoint && !busy && (
-        <div className="flex items-center justify-between border-t bg-orange-50 px-3 py-2 text-sm">
-          <span className="text-orange-900">存在断点（{checkpoint.status}），可续联</span>
-          <button onClick={resume} className="rounded bg-orange-700 px-3 py-1 text-white">
+        <div className="flex items-center justify-between border-t border-[var(--color-line)] bg-[var(--color-warn-soft)] px-3 py-2 text-sm">
+          <span className="text-[var(--color-warn)]">断点 · {checkpoint.status}</span>
+          <button
+            type="button"
+            onClick={resume}
+            className="rounded-md bg-[var(--color-warn)] px-3 py-1 text-white"
+          >
             继续
           </button>
         </div>
       )}
 
-      {pendingHtl && isShellApproval ? (
-        <ShellApprovalModal pending={pendingHtl} onRespond={(r) => respondHtl(r)} />
-      ) : null}
-
-      {pendingHtl && !isShellApproval ? (
-        <div className="border-t bg-amber-50 p-3">
-          <div className="text-sm text-amber-900">需要确认：{pendingHtl.prompt}</div>
-          <div className="mt-2 flex gap-2">
-            <input
-              value={htlInput}
-              onChange={(e) => setHtlInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  respondHtl()
-                }
-              }}
-              placeholder="输入回复，回车发送"
-              className="ui-field flex-1"
-            />
-            <button
-              onClick={() => respondHtl()}
-              className="rounded bg-amber-600 px-4 py-2 text-white"
-            >
-              回复
-            </button>
-          </div>
-        </div>
+      {planConfirmOpen && isPlanActiveForSendConfirm(activePlan) && activePlan ? (
+        <PlanSendConfirmModal
+          plan={activePlan}
+          onCancel={() => {
+            setPlanConfirmOpen(false)
+            planConfirmResolver.current?.(false)
+            planConfirmResolver.current = null
+          }}
+          onContinue={() => {
+            acknowledgePlanSendConfirm(activePlan)
+            setPlanConfirmOpen(false)
+            planConfirmResolver.current?.(true)
+            planConfirmResolver.current = null
+          }}
+          onClearAndContinue={() => {
+            clearPlanSendAck()
+            onPlanControl({ action: 'clear', message: '已清除 Plan' })
+            setPlanConfirmOpen(false)
+            planConfirmResolver.current?.(true)
+            planConfirmResolver.current = null
+          }}
+        />
       ) : null}
 
       {(pendingFiles.length > 0 || uploadProg) && (
-        <div className="border-t bg-gray-50 px-3 py-2 text-sm">
+        <div className="border-t border-[var(--color-line)] bg-[var(--color-panel)] px-3 py-2 text-sm">
           {uploadProg && (
-            <div className="mb-1 text-gray-600">
+            <div className="mb-1 text-[var(--color-ink-muted)]">
               上传 {uploadProg.filename} · {uploadProg.phase}
               {uploadProg.total
                 ? ` ${Math.min(100, Math.round((uploadProg.loaded / uploadProg.total) * 100))}%`
@@ -577,7 +662,8 @@ export function ChatPage() {
               <span key={a.id} className="ui-btn-ghost inline-flex items-center gap-1">
                 <AttachmentChip a={a} />
                 <button
-                  className="text-gray-400 hover:text-red-600"
+                  type="button"
+                  className="text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
                   onClick={() => setPendingFiles((p) => p.filter((x) => x.id !== a.id))}
                 >
                   ×
@@ -593,28 +679,35 @@ export function ChatPage() {
         onRunTerminal={onWorkflowTerminal}
       />
 
-      <ChatInput
-        busy={busy}
-        connected={connected}
-        pendingFiles={pendingFiles}
-        uploadProg={uploadProg}
-        onPickFiles={onPickFiles}
-        onSubmit={sendRun}
-        onInterrupt={interrupt}
-        activeRequestId={activeRequestId}
-        resources={slashResources}
-        sessionId={activeSessionId ?? sessionIdRef.current}
-        onSlashPanel={(panel, tab) => {
-          if (panel === 'plugins') {
-            const filter = tab === 'skill' || tab === 'mcp' || tab === 'plugin' ? tab : 'all'
-            useUiStore.getState().setPluginHubFilter(filter)
-            setView('plugins')
-          } else {
-            setView('workflows')
-          }
-        }}
-        onSystemNotice={onSystemNotice}
-      />
+      <div className="chat-composer">
+        <div className="chat-composer-inner">
+          <ChatInput
+            busy={busy}
+            connected={connected}
+            pendingFiles={pendingFiles}
+            uploadProg={uploadProg}
+            onPickFiles={onPickFiles}
+            onSubmit={sendRun}
+            onInterrupt={interrupt}
+            activeRequestId={activeRequestId}
+            resources={slashResources}
+            sessionId={activeSessionId ?? sessionIdRef.current}
+            onSlashPanel={(panel, tab) => {
+              if (panel === 'plugins') {
+                const filter = tab === 'skill' || tab === 'mcp' || tab === 'plugin' ? tab : 'all'
+                useUiStore.getState().setPluginHubFilter(filter)
+                setView('plugins')
+              } else {
+                setView('workflows')
+              }
+            }}
+            onSystemNotice={onSystemNotice}
+            onGoalControl={onGoalControl}
+            onPlanControl={onPlanControl}
+            onConfirmPlanBeforeSend={confirmPlanBeforeSend}
+          />
+        </div>
+      </div>
     </div>
   )
 }
