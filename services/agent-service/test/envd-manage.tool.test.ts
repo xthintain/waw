@@ -1,4 +1,4 @@
-// envd_manage 工具单测：注入 exec mock，覆盖各 action 的命令拼装与结果处理。
+// envd_manage 工具单测：注入 mock dockerode（EnvdDockerLike），覆盖各 action 与注册。
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   createEnvdManageHandler,
   ENVD_ACTIONS,
+  ENVD_CONTAINER,
   registerEnvdManageTool,
+  type EnvdDockerLike,
 } from '../src/business/tools/envd-manage.tool'
 import { ToolRegistry } from '../src/business/tools/tool-registry'
 import { registerBuiltinTools } from '../src/business/tools'
@@ -14,75 +16,134 @@ import { WorkspaceSettingsService } from '../src/business/settings/workspace-set
 
 const ctx = { requestId: 'req', signal: new AbortController().signal }
 
-/** 记录被执行的命令，返回预设结果。 */
-function makeExec() {
+/** 造一个 fake dockerode。state 可调（容器是否存在 / 是否运行）。 */
+function makeDocker(
+  initial: { exists: boolean; running: boolean } = { exists: true, running: true },
+) {
   const calls: string[] = []
-  const exec = async (c: string) => {
-    calls.push(c)
-    return { stdout: `out:${c}`, stderr: '', exitCode: 0 }
+  let exists = initial.exists
+  let running = initial.running
+  const docker: EnvdDockerLike = {
+    listContainers: async () => {
+      calls.push('listContainers')
+      if (!exists) return []
+      return [
+        {
+          Id: 'abc123',
+          Names: [`/${ENVD_CONTAINER}`],
+          State: running ? 'running' : 'exited',
+          Status: running ? 'Up 5 min' : 'Exited (0)',
+          Image: 'envd-debug',
+        },
+      ]
+    },
+    createContainer: async (opts) => {
+      calls.push('createContainer:' + opts.Image)
+      exists = true
+      return {
+        id: 'newid',
+        start: async () => {
+          calls.push('start:new')
+          running = true
+        },
+      }
+    },
+    getContainer: (id) => ({
+      start: async () => {
+        calls.push('start:' + id)
+        running = true
+      },
+      stop: async () => {
+        calls.push('stop:' + id)
+        running = false
+      },
+      restart: async () => {
+        calls.push('restart:' + id)
+        running = true
+      },
+      inspect: async () => ({ State: { Running: running } }),
+      logs: async () => {
+        calls.push('logs:' + id)
+        return Buffer.from('line1\nline2\n')
+      },
+    }),
   }
-  return { calls, exec }
+  return { docker, calls }
 }
 
-describe('envd_manage 命令拼装与执行', () => {
-  it('status 拼装 docker ps', async () => {
-    const { calls, exec } = makeExec()
-    const handler = createEnvdManageHandler({ exec } as never)
+describe('envd_manage 各 action（mock dockerode）', () => {
+  it('status 返回容器状态', async () => {
+    const { docker } = makeDocker()
+    const handler = createEnvdManageHandler({ docker })
     const res = await handler({ action: 'status' }, ctx)
     expect(res.isError).toBeFalsy()
-    expect(calls[0]).toContain('docker ps -a --filter name=envd')
-    expect(String(res.content[0]?.text)).toContain('out:')
+    const t = JSON.parse(String(res.content[0]?.text))
+    expect(t.running).toBe(true)
+    expect(t.id).toBe('abc123')
+    expect(t.image).toBe('envd-debug')
   })
 
-  it('start 先 start 再兜底 run 创建', async () => {
-    const { calls, exec } = makeExec()
-    const handler = createEnvdManageHandler({ exec } as never)
-    await handler({ action: 'start' }, ctx)
-    const cmd = calls[0]
-    expect(cmd).toContain('docker start envd')
-    expect(cmd).toContain(
-      'docker run -d --name envd -p 49983:49983 -i envd-debug /usr/bin/envd -isnotfc -verbose',
-    )
+  it('status 容器不存在时返回 running:false', async () => {
+    const { docker } = makeDocker({ exists: false })
+    const handler = createEnvdManageHandler({ docker })
+    const res = await handler({ action: 'status' }, ctx)
+    expect(JSON.parse(String(res.content[0]?.text)).exists).toBe(false)
   })
 
-  it('stop / restart 拼装对应 docker 命令', async () => {
-    const { calls, exec } = makeExec()
-    const handler = createEnvdManageHandler({ exec } as never)
+  it('start 已存在容器时 start 而非 create', async () => {
+    const { docker, calls } = makeDocker({ exists: true, running: false })
+    const handler = createEnvdManageHandler({ docker })
+    const res = await handler({ action: 'start' }, ctx)
+    expect(res.isError).toBeFalsy()
+    expect(calls.some((c) => c.startsWith('start:'))).toBe(true)
+    expect(calls.some((c) => c.startsWith('createContainer'))).toBe(false)
+  })
+
+  it('start 容器不存在时 create + start', async () => {
+    const { docker, calls } = makeDocker({ exists: false })
+    const handler = createEnvdManageHandler({ docker })
+    const res = await handler({ action: 'start' }, ctx)
+    expect(res.isError).toBeFalsy()
+    expect(calls.some((c) => c.startsWith('createContainer:envd-debug'))).toBe(true)
+    expect(calls.some((c) => c === 'start:new')).toBe(true)
+  })
+
+  it('stop / restart 调用对应方法', async () => {
+    const { docker, calls } = makeDocker()
+    const handler = createEnvdManageHandler({ docker })
     await handler({ action: 'stop' }, ctx)
+    expect(calls.some((c) => c.startsWith('stop:'))).toBe(true)
     await handler({ action: 'restart' }, ctx)
-    expect(calls[0]).toBe('docker stop envd')
-    expect(calls[1]).toBe('docker restart envd')
+    expect(calls.some((c) => c.startsWith('restart:'))).toBe(true)
   })
 
-  it('logs 使用 tail 参数', async () => {
-    const { calls, exec } = makeExec()
-    const handler = createEnvdManageHandler({ exec } as never)
-    await handler({ action: 'logs', tail: 10 }, ctx)
-    expect(calls[0]).toContain('docker logs --tail 10 envd')
+  it('logs 返回容器日志文本', async () => {
+    const { docker, calls } = makeDocker()
+    const handler = createEnvdManageHandler({ docker })
+    const res = await handler({ action: 'logs', tail: 10 }, ctx)
+    expect(res.isError).toBeFalsy()
+    expect(calls.some((c) => c.startsWith('logs:'))).toBe(true)
+    const t = JSON.parse(String(res.content[0]?.text))
+    expect(t.logs).toContain('line1')
   })
 
   it('非法 action 报错', async () => {
-    const { exec } = makeExec()
-    const handler = createEnvdManageHandler({ exec } as never)
+    const { docker } = makeDocker()
+    const handler = createEnvdManageHandler({ docker })
     const res = await handler({ action: 'nope' }, ctx)
     expect(res.isError).toBe(true)
   })
 
-  it('exitCode 非 0 标记 isError', async () => {
-    const exec = async () => ({ stdout: '', stderr: 'boom', exitCode: 1 })
-    const handler = createEnvdManageHandler({ exec } as never)
+  it('docker 抛错返回错误', async () => {
+    const docker = {
+      listContainers: async () => {
+        throw new Error('socket denied')
+      },
+    } as unknown as EnvdDockerLike
+    const handler = createEnvdManageHandler({ docker })
     const res = await handler({ action: 'status' }, ctx)
     expect(res.isError).toBe(true)
-  })
-
-  it('exec 抛错返回错误', async () => {
-    const exec = async () => {
-      throw new Error('docker not available')
-    }
-    const handler = createEnvdManageHandler({ exec } as never)
-    const res = await handler({ action: 'status' }, ctx)
-    expect(res.isError).toBe(true)
-    expect(String(res.content[0]?.text)).toContain('docker not available')
+    expect(String(res.content[0]?.text)).toContain('socket denied')
   })
 })
 
@@ -92,14 +153,13 @@ describe('envd_manage 工具定义与注册', () => {
   })
 
   it('registerEnvdManageTool 注册后 handler 可执行', async () => {
-    const { calls, exec } = makeExec()
+    const { docker } = makeDocker()
     const registry = new ToolRegistry()
-    registerEnvdManageTool(registry, { exec } as never)
+    registerEnvdManageTool(registry, { docker })
     const handler = registry.get('envd_manage')?.handler
     expect(handler).toBeTruthy()
     const res = await handler!({ action: 'status' }, ctx)
     expect(res.isError).toBeFalsy()
-    expect(calls.length).toBeGreaterThan(0)
   })
 })
 
