@@ -12,6 +12,8 @@ export interface E2bSandboxConfig {
   template?: string
   /** debug 模式：直连本地 envd（默认 E2B_DEBUG 或 false）。 */
   debug?: boolean
+  /** 当前 sandbox id（连接后填充，供历史记录）。 */
+  sandboxId?: string
 }
 
 /** 从 env 读默认配置（全部可覆盖/留空）。 */
@@ -109,7 +111,7 @@ export class E2bSandboxConnector {
 
   constructor(
     private readonly factory: SandboxFactory,
-    private readonly config: E2bSandboxConfig = loadE2bSandboxConfig(),
+    private config: E2bSandboxConfig = loadE2bSandboxConfig(),
   ) {}
 
   private connectionOpts(): E2bConnectionOpts {
@@ -157,6 +159,29 @@ export class E2bSandboxConnector {
   async readFile(path: string): Promise<string> {
     const s = await this.ensureSandbox()
     return s.files.read(path)
+  }
+
+  /** 返回当前连接配置（含 sandboxId，供写入历史）。 */
+  currentConfig(): E2bSandboxConfig {
+    return { ...this.config, sandboxId: this.sandboxId }
+  }
+
+  /** 更新连接配置并重置当前连接：下次 ensure 用新地址。 */
+  updateConfig(partial: Partial<E2bSandboxConfig>): void {
+    this.config = { ...this.config, ...partial }
+    // 断开已建立的连接（若有），确保下次用新配置重新连接
+    this.sandbox = undefined
+    this.sandboxId = undefined
+  }
+
+  /** 返回当前连接配置（apiKey 脱敏）。 */
+  getConfig(): E2bSandboxConfig {
+    const cfg = { ...this.config }
+    if (cfg.apiKey) {
+      const k = cfg.apiKey
+      cfg.apiKey = k.length > 4 ? `${'*'.repeat(Math.max(0, k.length - 4))}${k.slice(-4)}` : '****'
+    }
+    return cfg
   }
 
   async info(): Promise<{ sandboxId?: string }> {

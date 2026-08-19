@@ -14,9 +14,20 @@ import {
   type E2bSandboxConfig,
   type SandboxFactory,
 } from './e2b-sandbox.connector'
+import { E2bSandboxHistoryStore } from './e2b-sandbox-history.store'
 
 /** e2b_sandbox 子操作 */
-export const E2B_ACTIONS = ['run_command', 'write_file', 'read_file', 'list', 'kill'] as const
+export const E2B_ACTIONS = [
+  'run_command',
+  'write_file',
+  'read_file',
+  'list',
+  'kill',
+  'connect',
+  'get_config',
+  'list_history',
+  'connect_from_history',
+] as const
 
 /**
  * SDK Sandbox 的轻量抽象：只需工具用到的成员，便于单测注入 mock。
@@ -49,7 +60,7 @@ export interface SandboxLike {
 export const e2bSandboxTool: ToolDefinition = {
   name: 'e2b_sandbox',
   description:
-    '在内部隔离 E2B 沙箱中执行命令/文件操作/生命周期管理，做安全测试而不影响整体系统。action 可选：run_command（执行命令）、write_file / read_file（沙箱文件系统）、list（沙箱信息）、kill（销毁沙箱）。run_command 受 shell 黑名单约束，命中会弹窗请求批准。',
+    '在内部隔离 E2B 沙箱中执行命令/文件操作/生命周期管理，做安全测试而不影响整体系统。action 可选：run_command（执行命令）、write_file / read_file（沙箱文件系统）、list（沙箱信息）、kill（销毁沙箱）、connect（设置连接地址，支持局域网自托管）、get_config（查看当前连接配置）。run_command 受 shell 黑名单约束，命中会弹窗请求批准。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -69,6 +80,20 @@ export const e2bSandboxTool: ToolDefinition = {
         description: 'run_command：附加环境变量（可选）',
         additionalProperties: { type: 'string' },
       },
+      apiUrl: {
+        type: 'string',
+        description: 'connect：E2B API 地址（如 http://192.168.1.10:3000）',
+      },
+      sandboxUrl: {
+        type: 'string',
+        description: 'connect：沙箱地址（如 http://192.168.1.10:49983）',
+      },
+      apiKey: { type: 'string', description: 'connect：API key（可选）' },
+      domain: { type: 'string', description: 'connect：域名（可选）' },
+      template: { type: 'string', description: 'connect：模板名（可选，默认 base）' },
+      debug: { type: 'boolean', description: 'connect：是否 debug 直连本地 envd（可选）' },
+      id: { type: 'string', description: 'connect_from_history：历史记录 id' },
+      sandboxId: { type: 'string', description: 'connect_from_history：按 sandboxId 复用' },
     },
     required: ['action'],
   },
@@ -107,6 +132,7 @@ function approvalRequiredResult(
 export function createE2bSandboxHandler(
   settings: WorkspaceSettingsService,
   connector: E2bSandboxConnector = new E2bSandboxConnector(realE2bSandboxFactory()),
+  history: E2bSandboxHistoryStore = new E2bSandboxHistoryStore(),
 ): ToolHandler {
   return async (args, ctx): Promise<CallToolResult> => {
     const action = String(args.action ?? '').trim()
@@ -170,6 +196,56 @@ export function createE2bSandboxHandler(
         case 'kill':
           await connector.kill()
           return textResult({ sandboxId: connector.currentSandboxId, killed: true })
+        case 'connect': {
+          const patch: Record<string, unknown> = {}
+          if (args.apiUrl !== undefined) patch.apiUrl = String(args.apiUrl)
+          if (args.sandboxUrl !== undefined) patch.sandboxUrl = String(args.sandboxUrl)
+          if (args.apiKey !== undefined) patch.apiKey = String(args.apiKey)
+          if (args.domain !== undefined) patch.domain = String(args.domain)
+          if (args.template !== undefined) patch.template = String(args.template)
+          if (typeof args.debug === 'boolean') patch.debug = args.debug
+          // debug 模式且未显式给 URL 时，清空 URL 回退到本地 envd 默认（避免残留局域网地址）
+          if (patch.debug === true && args.apiUrl === undefined && args.sandboxUrl === undefined) {
+            patch.apiUrl = undefined
+            patch.sandboxUrl = undefined
+          }
+          connector.updateConfig(patch)
+          await history.record(connector.currentConfig())
+          return textResult({ action, connected: true, config: connector.getConfig() })
+        }
+        case 'get_config':
+          return textResult({ action, config: connector.getConfig() })
+        case 'list_history': {
+          const items = await history.list(
+            typeof args.limit === 'number' && args.limit > 0 ? args.limit : 50,
+          )
+          return textResult({ action, count: items.length, items })
+        }
+        case 'connect_from_history': {
+          const id = args.id !== undefined ? String(args.id) : undefined
+          const sid = args.sandboxId !== undefined ? String(args.sandboxId) : undefined
+          const rec = id
+            ? await history.getById(id)
+            : sid
+              ? await history.getBySandboxId(sid)
+              : undefined
+          if (!rec) return textResult({ action, error: 'history record not found' }, true)
+          connector.updateConfig({
+            apiUrl: rec.apiUrl,
+            sandboxUrl: rec.sandboxUrl,
+            apiKey: rec.apiKey,
+            domain: rec.domain,
+            template: rec.template,
+            debug: rec.debug,
+          })
+          await history.record(connector.currentConfig())
+          return textResult({
+            action,
+            connected: true,
+            config: connector.getConfig(),
+            from: rec.id,
+          })
+        }
         default:
           return textResult(`unsupported action: ${action}`, true)
       }
@@ -185,6 +261,7 @@ export function registerE2bSandboxTool(
   settings: WorkspaceSettingsService,
   connector?: E2bSandboxConnector,
   config?: E2bSandboxConfig,
+  history?: E2bSandboxHistoryStore,
 ): void {
   const conn =
     connector ?? new E2bSandboxConnector(realE2bSandboxFactory(), config ?? loadE2bSandboxConfig())
@@ -195,7 +272,7 @@ export function registerE2bSandboxTool(
       pluginName: BUILTIN_PLUGIN_NAME,
       source: 'builtin',
     },
-    createE2bSandboxHandler(settings, conn),
+    createE2bSandboxHandler(settings, conn, history),
   )
 }
 

@@ -337,3 +337,153 @@ describe('e2b_sandbox 注册进 ToolRegistry', () => {
     expect(text.stdout).toBe('out:echo hi')
   })
 })
+
+describe('e2b_sandbox 动态连接地址', () => {
+  let dir: string
+  afterEach(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true })
+    delete process.env.WORKSPACE_SETTINGS_PATH
+  })
+
+  it('connect 更新配置并重置连接', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'e2b-test-'))
+    const settings = makeSettings(dir)
+    const { sandbox } = makeFakeSandbox()
+    const connector = new E2bSandboxConnector(makeFakeFactory(sandbox).factory)
+    const handler = createE2bSandboxHandler(settings, connector)
+
+    // 先建立一次连接
+    await handler({ action: 'list' }, makeCtx())
+
+    // connect 到局域网地址
+    const res = await handler(
+      {
+        action: 'connect',
+        apiUrl: 'http://192.168.1.10:3000',
+        sandboxUrl: 'http://192.168.1.10:49983',
+      },
+      makeCtx(),
+    )
+    expect(res.isError).toBeFalsy()
+    const t = JSON.parse(String(res.content[0]?.text))
+    expect(t.connected).toBe(true)
+    expect(t.config.apiUrl).toBe('http://192.168.1.10:3000')
+    expect(t.config.sandboxUrl).toBe('http://192.168.1.10:49983')
+    // 连接已重置：sandboxId 清空，next ensure 重建
+    expect(connector.currentSandboxId).toBeUndefined()
+    await handler({ action: 'list' }, makeCtx())
+    expect(connector.currentSandboxId).toBeTruthy()
+  })
+
+  it('get_config 脱敏 apiKey', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'e2b-test-'))
+    const settings = makeSettings(dir)
+    const { sandbox } = makeFakeSandbox()
+    const connector = new E2bSandboxConnector(makeFakeFactory(sandbox).factory, {
+      apiKey: 'e2b_secret_key_1234',
+    })
+    const handler = createE2bSandboxHandler(settings, connector)
+
+    const res = await handler({ action: 'get_config' }, makeCtx())
+    const t = JSON.parse(String(res.content[0]?.text))
+    expect(t.config.apiKey).toContain('****')
+    expect(t.config.apiKey).not.toContain('secret')
+  })
+
+  it('connect 无地址时保留原配置', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'e2b-test-'))
+    const settings = makeSettings(dir)
+    const { sandbox } = makeFakeSandbox()
+    const connector = new E2bSandboxConnector(makeFakeFactory(sandbox).factory, {
+      apiUrl: 'http://a:3000',
+    })
+    const handler = createE2bSandboxHandler(settings, connector)
+
+    const res = await handler({ action: 'connect', template: 'py' }, makeCtx())
+    const t = JSON.parse(String(res.content[0]?.text))
+    expect(t.config.apiUrl).toBe('http://a:3000')
+    expect(t.config.template).toBe('py')
+  })
+
+  it('非法 action 报错', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'e2b-test-'))
+    const settings = makeSettings(dir)
+    const { sandbox } = makeFakeSandbox()
+    const connector = new E2bSandboxConnector(makeFakeFactory(sandbox).factory)
+    const handler = createE2bSandboxHandler(settings, connector)
+    const res = await handler({ action: 'nope' }, makeCtx())
+    expect(res.isError).toBe(true)
+  })
+})
+
+describe('e2b_sandbox 历史记忆与复用', () => {
+  let dir: string
+  let histPath: string
+  afterEach(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true })
+    delete process.env.WORKSPACE_SETTINGS_PATH
+    delete process.env.E2B_HISTORY_PATH
+  })
+
+  it('connect 自动写入历史，list_history 可查', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'e2b-test-'))
+    histPath = join(dir, 'history.json')
+    process.env.E2B_HISTORY_PATH = histPath
+    const settings = makeSettings(dir)
+    const { sandbox } = makeFakeSandbox()
+    const connector = new E2bSandboxConnector(makeFakeFactory(sandbox).factory)
+    const handler = createE2bSandboxHandler(settings, connector)
+
+    await handler(
+      {
+        action: 'connect',
+        apiUrl: 'http://192.168.1.50:3000',
+        sandboxUrl: 'http://192.168.1.50:49983',
+      },
+      makeCtx(),
+    )
+    const res = await handler({ action: 'list_history' }, makeCtx())
+    expect(res.isError).toBeFalsy()
+    const t = JSON.parse(String(res.content[0]?.text))
+    expect(t.count).toBe(1)
+    expect(t.items[0].apiUrl).toBe('http://192.168.1.50:3000')
+  })
+
+  it('connect_from_history 用历史配置连回', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'e2b-test-'))
+    histPath = join(dir, 'history.json')
+    process.env.E2B_HISTORY_PATH = histPath
+    const settings = makeSettings(dir)
+    const { sandbox } = makeFakeSandbox()
+    const connector = new E2bSandboxConnector(makeFakeFactory(sandbox).factory)
+    const handler = createE2bSandboxHandler(settings, connector)
+
+    await handler(
+      { action: 'connect', apiUrl: 'http://10.0.0.9:3000', sandboxUrl: 'http://10.0.0.9:49983' },
+      makeCtx(),
+    )
+    const hist = await handler({ action: 'list_history' }, makeCtx())
+    const id = JSON.parse(String(hist.content[0]?.text)).items[0].id
+
+    // 模拟换到别的连接，再复用历史
+    await handler({ action: 'connect', apiUrl: 'http://other:3000' }, makeCtx())
+    const res = await handler({ action: 'connect_from_history', id }, makeCtx())
+    expect(res.isError).toBeFalsy()
+    const t = JSON.parse(String(res.content[0]?.text))
+    expect(t.connected).toBe(true)
+    expect(t.config.apiUrl).toBe('http://10.0.0.9:3000')
+    expect(t.config.sandboxUrl).toBe('http://10.0.0.9:49983')
+  })
+
+  it('connect_from_history 记录不存在时报错', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'e2b-test-'))
+    histPath = join(dir, 'history.json')
+    process.env.E2B_HISTORY_PATH = histPath
+    const settings = makeSettings(dir)
+    const { sandbox } = makeFakeSandbox()
+    const connector = new E2bSandboxConnector(makeFakeFactory(sandbox).factory)
+    const handler = createE2bSandboxHandler(settings, connector)
+    const res = await handler({ action: 'connect_from_history', id: 'nope' }, makeCtx())
+    expect(res.isError).toBe(true)
+  })
+})
