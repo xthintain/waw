@@ -22,3 +22,5 @@ allowBuilds:
   '@embedded-postgres/linux-x64': true
   '@embedded-postgres/windows-x64': true
   embedded-postgres: true
+minimumReleaseAgeExclude:
+  - e2b@2.40.0
