@@ -628,15 +628,15 @@ export class LlmHubService implements LlmProvider {
   }
 
   /** 会话默认推理强度：模型 default，可被 session 覆盖 */
-  resolveReasoningEffort(
+  async resolveReasoningEffort(
     hubModelId: string,
     sessionOverride?: LlmReasoningEffort,
     runOverride?: LlmReasoningEffort,
-  ): LlmReasoningEffort {
+  ): Promise<LlmReasoningEffort> {
     if (runOverride != null) return runOverride
     if (sessionOverride != null) return sessionOverride
-    const model = this.repo.findModelById(hubModelId)
-    if (model instanceof Promise) return 'off'
+    if (!hubModelId) return 'off'
+    const model = await resolve(this.repo.findModelById(hubModelId))
     return model?.defaultReasoningEffort ?? 'off'
   }
 

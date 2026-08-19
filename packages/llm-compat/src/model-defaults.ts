@@ -45,7 +45,7 @@ export function inferModelConfigDefaults(input: {
     }
   }
 
-  // DeepSeek Flash / Chat / V3/V4（非 reasoner）：默认关思考，避免 SGLang/兼容口默认开思考拖慢首包
+  // DeepSeek Flash / Chat / V3/V4（非 reasoner）：默认开 thinking
   if (
     id.includes('deepseek') &&
     (id.includes('flash') || id.includes('chat') || /v[34]/.test(id))
@@ -55,18 +55,18 @@ export function inferModelConfigDefaults(input: {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
       supportedReasoningEfforts: ALL_REASONING,
-      defaultReasoningEffort: 'off',
+      defaultReasoningEffort: 'medium',
     }
   }
 
-  // vLLM / SGLang 自托管：默认关思考
+  // vLLM / SGLang 自托管：默认开 thinking
   if (preset.includes('vllm') || preset.includes('sglang')) {
     const ctx = 128_000
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
       supportedReasoningEfforts: ALL_REASONING,
-      defaultReasoningEffort: 'off',
+      defaultReasoningEffort: 'medium',
     }
   }
 

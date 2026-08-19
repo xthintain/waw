@@ -65,6 +65,9 @@ importers:
 
   packages/llm-compat:
     devDependencies:
+      '@types/node':
+        specifier: ^22.7.0
+        version: 22.20.1
       typescript:
         specifier: ^5.6.3
         version: 5.9.3

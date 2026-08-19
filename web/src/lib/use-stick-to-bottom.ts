@@ -1,10 +1,12 @@
 // 聊天列表 stick-to-bottom：默认跟随最新内容；用户上滚打断；仅滚到绝对底部才恢复跟随。
-import { useCallback, useLayoutEffect, useRef, type RefObject, type UIEvent } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject, type UIEvent } from 'react'
 
 /** 判定「在底部」：恢复自动跟随须更严格，避免快滚时误触 */
 const AT_BOTTOM_PX = 4
 /** 判定「靠近底部」：仅用于从未打断时的初始跟随 */
 const NEAR_BOTTOM_PX = 72
+/** 离开底部超过此距离才显示「回到底部」按钮，避免轻微滚动闪烁 */
+const JUMP_BUTTON_PX = 120
 
 function distanceFromBottom(el: HTMLElement): number {
   return el.scrollHeight - el.scrollTop - el.clientHeight
@@ -27,6 +29,8 @@ export function useStickToBottom(deps: unknown[]): {
   listRef: RefObject<HTMLDivElement>
   onScroll: (e: UIEvent<HTMLDivElement>) => void
   stickToBottom: () => void
+  /** 离开底部时为 true，供「一键到底」按钮显示 */
+  showJumpToBottom: boolean
 } {
   const listRef = useRef<HTMLDivElement>(null)
   const followRef = useRef(true)
@@ -35,6 +39,7 @@ export function useStickToBottom(deps: unknown[]): {
   const lastScrollTopRef = useRef(0)
   /** 程序滚动时忽略 scroll 事件，避免误判为用户打断 */
   const ignoreScrollRef = useRef(false)
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false)
   const contentKey = deps[0]
 
   const releaseIgnoreScroll = useCallback(() => {
@@ -45,12 +50,17 @@ export function useStickToBottom(deps: unknown[]): {
     })
   }, [])
 
+  const syncJumpButton = useCallback((el: HTMLElement) => {
+    setShowJumpToBottom(distanceFromBottom(el) > JUMP_BUTTON_PX)
+  }, [])
+
   const scrollToEnd = useCallback(() => {
     const el = listRef.current
     if (!el) return
     ignoreScrollRef.current = true
     el.scrollTop = el.scrollHeight
     lastScrollTopRef.current = el.scrollTop
+    setShowJumpToBottom(false)
     releaseIgnoreScroll()
   }, [releaseIgnoreScroll])
 
@@ -60,32 +70,36 @@ export function useStickToBottom(deps: unknown[]): {
     scrollToEnd()
   }, [scrollToEnd])
 
-  const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
-    if (ignoreScrollRef.current) return
-    const el = e.currentTarget
-    const top = el.scrollTop
-    const deltaUp = isScrollUpward(lastScrollTopRef.current, top)
-    lastScrollTopRef.current = top
+  const onScroll = useCallback(
+    (e: UIEvent<HTMLDivElement>) => {
+      if (ignoreScrollRef.current) return
+      const el = e.currentTarget
+      const top = el.scrollTop
+      const deltaUp = isScrollUpward(lastScrollTopRef.current, top)
+      lastScrollTopRef.current = top
+      syncJumpButton(el)
 
-    if (deltaUp || (!userDetachedRef.current && !isNearBottom(el))) {
-      userDetachedRef.current = true
-      followRef.current = false
-      return
-    }
-
-    if (userDetachedRef.current) {
-      // 快滚向下时不要用「靠近底部」误判为恢复跟随；必须到达绝对底部
-      if (isAtBottom(el)) {
-        userDetachedRef.current = false
-        followRef.current = true
-      } else {
+      if (deltaUp || (!userDetachedRef.current && !isNearBottom(el))) {
+        userDetachedRef.current = true
         followRef.current = false
+        return
       }
-      return
-    }
 
-    followRef.current = isAtBottom(el) || isNearBottom(el)
-  }, [])
+      if (userDetachedRef.current) {
+        // 快滚向下时不要用「靠近底部」误判为恢复跟随；必须到达绝对底部
+        if (isAtBottom(el)) {
+          userDetachedRef.current = false
+          followRef.current = true
+        } else {
+          followRef.current = false
+        }
+        return
+      }
+
+      followRef.current = isAtBottom(el) || isNearBottom(el)
+    },
+    [syncJumpButton],
+  )
 
   useLayoutEffect(() => {
     if (!followRef.current) return
@@ -96,7 +110,10 @@ export function useStickToBottom(deps: unknown[]): {
     const el = listRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => {
-      if (!followRef.current) return
+      if (!followRef.current) {
+        syncJumpButton(el)
+        return
+      }
       scrollToEnd()
     })
     ro.observe(el)
@@ -104,7 +121,7 @@ export function useStickToBottom(deps: unknown[]): {
       ro.observe(child)
     }
     return () => ro.disconnect()
-  }, [scrollToEnd, contentKey])
+  }, [scrollToEnd, contentKey, syncJumpButton])
 
-  return { listRef, onScroll, stickToBottom }
+  return { listRef, onScroll, stickToBottom, showJumpToBottom }
 }

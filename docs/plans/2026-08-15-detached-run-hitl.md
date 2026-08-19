@@ -80,6 +80,7 @@
 - `web/src/stores/ui.store.ts`：新增全局 `globalHitl` / `setGlobalHitl` / `clearGlobalHitl`。
 - `web/src/App.tsx`：登录后订阅全局 WS 单例，把 `human_in_the_loop` 写入全局 store；`AppLayout` 内挂载 `<GlobalHitlModal/>`（ViewPane 外，任意页可见）。
 - `web/src/components/GlobalHitlModal.tsx`（新增）：读全局 store 渲染 Shell/Workspace/PlanApproval/通用 prompt 弹窗，响应时经全局 WS 单例发送 `hitl_response` + 清 store。
+- `web/src/components/GlobalHitlModal.tsx`（增强）：通用 prompt 弹窗支持粘贴/选择图片附件，上传后本地展示缩略图；随 `hitl_response` 附带 `attachments`，agent-service 走 `enrichInputForLlm`（read-image OCR）注入工具结果回喂模型（一次性、不持久化到会话历史）。
 - `web/src/pages/ChatPage.tsx`：改用 `getAgentWs()` 单例（订阅/取消订阅，不 new/不 close）；HITL 事件经 dispatch 写入全局 store（不再局部渲染弹窗）。
 
 ### 验证

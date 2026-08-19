@@ -21,7 +21,7 @@ export const AGENT_SYSTEM_PROMPT = `你是 WebUI Agent 工作区的 AI 助手，
 
 ## 工具
 - 仅在需要时调用工具；详见 system 中「内置工具」与「扩展工具目录」章节。
-- 调用必须走 API function-call（结构化 tool_calls）；禁止在正文写 \`<invoke>\` / XML 假装调用。
+- 调用必须走 API function-call（结构化 tool_calls）；禁止在正文写 \`<invoke>\` / XML / DSML（\`<｜DSML｜tool_calls>\` 等）假装调用。
 - 旁路提问（/btw）用一两句话直接回答，不展开成长任务。
 
 ## 工作流（ComfyUI 风格图）

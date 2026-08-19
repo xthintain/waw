@@ -1,8 +1,11 @@
 import { buildAuthHeaders } from '../auth'
 import { buildUpstreamUrl } from '../endpoint'
+import { captureSseResponse } from '../debug/sse-capture'
 import { applyReasoningToBody } from '../reasoning'
+import { applySamplingToBody } from '../sampling'
 import type { LlmStreamItem, LlmWireAdapter, LlmWireContext } from '../types'
 import { buildResponsesBody } from './responses-request'
+import { readStreamChunk, releaseReader } from './read-stream'
 
 interface ToolCallAcc {
   callId: string
@@ -19,17 +22,24 @@ export class OpenAiResponsesWire implements LlmWireAdapter {
     const apiKey = profile.apiKey?.trim() ?? ''
 
     const url = buildUpstreamUrl(profile.baseUrl, 'openai_responses')
-    const body = buildResponsesBody(profile.model, profile.temperature, messages, tools)
-    applyReasoningToBody(
-      {
-        wireFormat: 'openai_responses',
-        baseUrl: profile.baseUrl,
-        model: profile.model,
-        presetId: profile.presetId,
-      },
-      body,
-      ctx.reasoningEffort,
+    const body = buildResponsesBody(
+      profile.model,
+      profile.temperature,
+      messages,
+      tools,
+      ctx.toolChoice,
     )
+    const reasoningCtx = {
+      wireFormat: 'openai_responses' as const,
+      baseUrl: profile.baseUrl,
+      model: profile.model,
+      presetId: profile.presetId,
+    }
+    applyReasoningToBody(reasoningCtx, body, ctx.reasoningEffort)
+    applySamplingToBody(reasoningCtx, body, {
+      effort: ctx.reasoningEffort,
+      temperature: profile.temperature,
+    })
 
     const res = await fetch(url, {
       method: 'POST',
@@ -47,7 +57,21 @@ export class OpenAiResponsesWire implements LlmWireAdapter {
       )
     }
 
-    yield* parseResponsesSse(res.body, signal)
+    yield* parseResponsesSse(
+      captureSseResponse(
+        res.body,
+        {
+          url,
+          wireFormat: 'openai_responses',
+          model: profile.model,
+          presetId: profile.presetId,
+          reasoningEffort: ctx.reasoningEffort,
+          status: res.status,
+        },
+        body,
+      ),
+      signal,
+    )
   }
 }
 
@@ -75,8 +99,8 @@ export async function* parseResponsesSse(
   try {
     for (;;) {
       if (signal.aborted) break
-      const { value, done } = await reader.read()
-      if (done) break
+      const { value, done } = await readStreamChunk(reader, signal)
+      if (done || signal.aborted) break
       buffer += decoder.decode(value, { stream: true })
 
       const blocks = buffer.split('\n\n')
@@ -191,6 +215,7 @@ export async function* parseResponsesSse(
     }
 
     // 冲刷尾部未以空行结尾的半截 SSE 块
+    if (signal.aborted) return
     if (buffer.trim()) {
       const { event, data } = parseSseBlock(buffer)
       if (data) {
@@ -222,7 +247,7 @@ export async function* parseResponsesSse(
       yield* emitTool(acc)
     }
   } finally {
-    reader.releaseLock()
+    releaseReader(reader)
   }
 }
 

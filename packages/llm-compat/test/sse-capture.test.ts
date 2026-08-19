@@ -1,0 +1,136 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { redactForDebug, sseDebugEnabled, SseDebugStore } from '../src/debug/sse-capture'
+
+function sseStream(text: string): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(text))
+      controller.close()
+    },
+  })
+}
+
+async function waitUntil<T>(fn: () => Promise<T>, ms = 800): Promise<T> {
+  const start = Date.now()
+  let last: unknown
+  while (Date.now() - start < ms) {
+    try {
+      return await fn()
+    } catch (err) {
+      last = err
+    }
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  if (last instanceof Error) throw last
+  return fn()
+}
+
+async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (value) chunks.push(value)
+  }
+  const total = chunks.reduce((n, c) => n + c.byteLength, 0)
+  const out = new Uint8Array(total)
+  let off = 0
+  for (const c of chunks) {
+    out.set(c, off)
+    off += c.byteLength
+  }
+  return new TextDecoder().decode(out)
+}
+
+describe('sseDebugEnabled', () => {
+  it('测试环境默认关，LLM_SSE_DEBUG=1 才开', () => {
+    expect(sseDebugEnabled({ VITEST: 'true' })).toBe(false)
+    expect(sseDebugEnabled({ NODE_ENV: 'test' })).toBe(false)
+    expect(sseDebugEnabled({ VITEST: 'true', LLM_SSE_DEBUG: '1' })).toBe(true)
+    expect(sseDebugEnabled({ LLM_SSE_DEBUG: '0' })).toBe(false)
+    expect(sseDebugEnabled({})).toBe(true)
+  })
+})
+
+describe('redactForDebug', () => {
+  it('脱敏 apiKey / authorization，保留其余字段', () => {
+    expect(
+      redactForDebug({
+        model: 'm',
+        apiKey: 'sk-secret',
+        headers: { authorization: 'Bearer x', accept: 'text/event-stream' },
+      }),
+    ).toEqual({
+      model: 'm',
+      apiKey: '[redacted]',
+      headers: { authorization: '[redacted]', accept: 'text/event-stream' },
+    })
+  })
+})
+
+describe('SseDebugStore', () => {
+  let dir = ''
+
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true })
+  })
+
+  it('完整留下 SSE 与脱敏后的请求体', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'waw-sse-'))
+    const store = new SseDebugStore(dir, 30 * 60 * 1000)
+    const raw = 'data: {"choices":[{"delta":{"reasoning":"plan"}}]}\n\ndata: [DONE]\n\n'
+    const tapped = store.capture(
+      sseStream(raw),
+      { url: 'http://127.0.0.1:8000/v1/chat/completions', wireFormat: 'openai_chat', model: 'm' },
+      { model: 'm', apiKey: 'secret' },
+    )
+    expect(await readAll(tapped)).toBe(raw)
+    const list = await waitUntil(async () => {
+      const rows = await store.list()
+      if (!rows[0] || rows[0].bytes !== Buffer.byteLength(raw)) throw new Error('not flushed')
+      return rows
+    })
+    expect(list).toHaveLength(1)
+    expect(list[0]?.bytes).toBe(Buffer.byteLength(raw))
+    const sse = await readFile(join(list[0]!.dir, 'response.sse'), 'utf8')
+    expect(sse).toBe(raw)
+    const req = JSON.parse(await readFile(join(list[0]!.dir, 'request.json'), 'utf8')) as {
+      apiKey: string
+    }
+    expect(req.apiKey).toBe('[redacted]')
+  })
+
+  it('超过 TTL 的捕获被 prune 掉', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'waw-sse-'))
+    let now = 1_000_000
+    const store = new SseDebugStore(dir, 30 * 60 * 1000, () => now)
+    const old = store.capture(sseStream('old'), {
+      url: 'http://x/v1',
+      wireFormat: 'openai_chat',
+    })
+    await readAll(old)
+    await waitUntil(async () => {
+      const rows = await store.list(now)
+      if (rows.length !== 1) throw new Error('old capture missing')
+      return rows
+    })
+    now += 31 * 60 * 1000
+    const fresh = store.capture(sseStream('new'), {
+      url: 'http://x/v1',
+      wireFormat: 'openai_chat',
+    })
+    await readAll(fresh)
+    const list = await waitUntil(async () => {
+      const rows = await store.list(now)
+      if (rows.length !== 1) throw new Error(`want 1 got ${rows.length}`)
+      return rows
+    })
+    expect(list).toHaveLength(1)
+    const sse = await readFile(join(list[0]!.dir, 'response.sse'), 'utf8')
+    expect(sse).toBe('new')
+  })
+})

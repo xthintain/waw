@@ -1,7 +1,8 @@
 // WebSocket 双向 gateway：
 // - run：会话 memory 回喂 + 工具循环；落 checkpoint
-// - interrupt / disconnect：固化 interrupted checkpoint（断点续联）
-// - sync：重连后下发 memory_sync（UI messages + checkpoint）
+// - interrupt：用户主动中止，固化 interrupted checkpoint
+// - disconnect：仅卸下推送 socket，run 在后台继续（重连 sync 再挂上）
+// - sync：重连后下发 memory_sync（UI messages + checkpoint + activeRun）
 // - resume：从 checkpoint 续跑（HITL 或中断后的上下文）
 // - hitl_response：解锁 HITL；断线后仍可经 resume 恢复等待态
 import type { Server, WebSocket } from 'ws'
@@ -22,6 +23,7 @@ import {
   type SessionAssistantBlock,
   type SessionRuntimeMeta,
 } from '@waw/shared-types'
+import { trimToLastUserTurn } from '../business/session/trim-last-turn'
 import type { IncomingMessage } from 'node:http'
 import { AgentRunner } from '../agents/agent-runner'
 import {
@@ -87,6 +89,8 @@ import { runReadImageOcr } from '../business/ocr/run-read-image-ocr'
 import { ocrSettingsLoaderForHub } from '../business/ocr/resolve-ocr-settings'
 
 const log = rootLogger.child({ module: 'agent-gateway' })
+/** 流式半截助手落盘防抖：token 很密，不必每帧写 Redis/PG */
+const IN_PROGRESS_PERSIST_MS = 400
 
 interface AuthedSocket extends WebSocket {
   userId?: string
@@ -101,9 +105,20 @@ interface ActiveRun {
   userId: string
   /** 最新 LLM messages（onMessagesUpdate 维护） */
   messages: LlmMessage[]
+  /** 模型侧半截 assistant（中断 resume 拼回） */
   partialAssistantText: string
+  /** 已组装的 UI 正文（重连还原气泡，可含工具卡） */
+  partialUiText: string
+  uiBlocks: SessionAssistantBlock[]
   pendingHitl?: PendingHitl
-  reason: 'user_interrupt' | 'disconnect' | 'client_abort'
+  reason: 'user_interrupt' | 'disconnect' | 'client_abort' | 'regenerate'
+  /** 当前接收流式事件的 WS；null = 前端已断，后台续跑 */
+  delivery: AuthedSocket | null
+  /** 仍应把半截助手 upsert 进 memory；done/中断后关掉，避免 finally 写回草稿 */
+  liveDraft: boolean
+  persistTimer?: ReturnType<typeof setTimeout>
+  tokenCoalescer?: StreamTextCoalescer
+  thinkingCoalescer?: StreamTextCoalescer
 }
 
 @WebSocketGateway({ path: '/agent' })
@@ -201,16 +216,13 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     if (ids) {
       for (const requestId of ids) {
         const run = this.activeRuns.get(requestId)
-        if (run) {
-          run.reason = 'disconnect'
-          this.persistInterruptedCheckpoint(requestId, run)
-          run.ac.abort()
-          // 解锁 HITL Promise，让 runner 感知 aborted 并退出
-          if (run.pendingHitl) {
-            const resolve = this.pendingHtl.get(run.pendingHitl.callId)
-            resolve?.('')
-            this.pendingHtl.delete(run.pendingHitl.callId)
-          }
+        if (run && run.delivery === client) {
+          run.delivery = null
+          this.persistInProgressNow(requestId, run)
+          log.info(
+            { requestId, sessionId: run.sessionId, userId: run.userId },
+            'run detached from ws; continuing in background',
+          )
         }
       }
       this.socketRuns.delete(client)
@@ -226,16 +238,23 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     }
 
     if (payload.type === 'interrupt') {
-      const run = this.activeRuns.get(payload.requestId)
-      if (run) {
+      const mapped = this.activeRuns.get(payload.requestId)
+      const fallbackId = mapped
+        ? payload.requestId
+        : [...(this.socketRuns.get(client) ?? [])].find((id) => this.activeRuns.has(id))
+      const requestId = mapped ? payload.requestId : fallbackId
+      const run = mapped ?? (requestId ? this.activeRuns.get(requestId) : undefined)
+      if (run && requestId) {
         run.reason = 'user_interrupt'
-        log.info({ requestId: payload.requestId }, 'interrupt received')
+        log.info({ requestId, via: mapped ? 'requestId' : 'socket-fallback' }, 'interrupt received')
         run.ac.abort()
         if (run.pendingHitl) {
           const resolve = this.pendingHtl.get(run.pendingHitl.callId)
           resolve?.('')
           this.pendingHtl.delete(run.pendingHitl.callId)
         }
+      } else {
+        log.warn({ requestId: payload.requestId }, 'interrupt: no active run')
       }
       return
     }
@@ -244,9 +263,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       const resolve = this.pendingHtl.get(payload.callId)
       if (resolve) {
         log.info({ callId: payload.callId }, 'hitl_response received')
-        resolve(payload.response)
-        this.pendingHtl.delete(payload.callId)
-        this.hitlIndex.delete(payload.callId)
+        void this.resolveHitlResponse(client, payload)
       } else {
         this.applyHitlToCheckpoint(client.userId, payload.callId, payload.response)
       }
@@ -265,6 +282,11 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
 
     if (payload.type === 'resume') {
       await this.handleResume(client, payload)
+      return
+    }
+
+    if (payload.type === 'regenerate') {
+      await this.handleRegenerate(client, payload)
       return
     }
 
@@ -301,11 +323,22 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     const sessionMeta = await this.buildSessionMeta(session, effectiveId, userId)
     const all = this.memory.getUiMessages(effectiveId, userId)
     const prepared = prepareUiMessagesForWire(all, { limit })
+    const live = this.findActiveRun(userId, effectiveId)
+    if (live) {
+      this.attachRunDelivery(live.requestId, live.run, client)
+    }
     this.send(client, {
       type: 'memory_sync',
       sessionId: effectiveId,
       messages: prepared.messages,
       checkpoint: summary,
+      activeRun: live
+        ? {
+            requestId: live.requestId,
+            text: live.run.partialUiText || live.run.partialAssistantText || undefined,
+            blocks: live.run.uiBlocks.length ? live.run.uiBlocks : undefined,
+          }
+        : null,
       sessionMeta,
       goal: this.goals().get(effectiveId, userId),
       plan: this.plans().get(effectiveId, userId),
@@ -320,6 +353,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         totalCount: prepared.totalCount,
         hasMoreOlder: prepared.hasMoreOlder,
         hasCp: !!summary,
+        activeRun: live?.requestId ?? null,
       },
       'memory_sync sent',
     )
@@ -491,7 +525,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     const hubModelId =
       modelId ?? session.activeModelId ?? (await this.llmHub.snapshot()).activeModelId ?? undefined
     const modelEntry = hubModelId ? await this.llmHub.getModelEntry(hubModelId) : null
-    const resolvedReasoning = this.llmHub.resolveReasoningEffort(
+    const resolvedReasoning = await this.llmHub.resolveReasoningEffort(
       hubModelId ?? '',
       session.reasoningEffort,
       reasoningEffort,
@@ -506,6 +540,29 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     await this.sessions.touch(userId, session.id)
     if (this.memory instanceof PrismaConversationMemory) {
       await this.memory.hydrate(session.id, userId)
+    }
+    const already = this.findActiveRun(userId, session.id)
+    if (already) {
+      this.attachRunDelivery(already.requestId, already.run, client)
+      this.send(client, {
+        type: 'error',
+        message: '该会话仍有后台运行中的任务，请等待结束或点中断后再发送',
+        requestId: already.requestId,
+      })
+      // 仍下发 active 提示，便于前端恢复 busy
+      this.send(client, {
+        type: 'run_started',
+        requestId: already.requestId,
+        startedAt: new Date().toISOString(),
+      })
+      this.send(client, {
+        type: 'tool_call',
+        tool: 'session',
+        args: { sessionId: session.id, requestId: already.requestId, background: true },
+        callId: 'session',
+        requestId: already.requestId,
+      })
+      return
     }
     const history = this.memory.getLlmMessages(session.id, userId)
     const enriched = await enrichInputForLlm({
@@ -689,6 +746,119 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     })
   }
 
+  private async handleRegenerate(
+    client: AuthedSocket,
+    payload: Extract<AgentControlMessage, { type: 'regenerate' }>,
+  ): Promise<void> {
+    const { sessionId, modelId, reasoningEffort } = payload
+    const userId = client.userId!
+    if (!sessionId || sessionId === 'new') {
+      this.send(client, {
+        type: 'error',
+        message: 'regenerate requires an existing session',
+        requestId: '',
+      })
+      return
+    }
+    const session = await this.sessions.get(userId, sessionId)
+    if (!session) {
+      this.send(client, { type: 'error', message: 'session not found', requestId: '' })
+      return
+    }
+    if (this.memory instanceof PrismaConversationMemory) {
+      await this.memory.hydrate(session.id, userId)
+    }
+    await this.abortSessionRun(userId, session.id, 'regenerate')
+
+    const llmTrimmed = trimToLastUserTurn(this.memory.getLlmMessages(session.id, userId))
+    const uiTrimmed = trimToLastUserTurn(this.memory.getUiMessages(session.id, userId))
+    if (!llmTrimmed) {
+      this.send(client, { type: 'error', message: '没有可重新生成的用户消息', requestId: '' })
+      return
+    }
+    this.memory.setLlmMessages(session.id, userId, llmTrimmed)
+    if (uiTrimmed) this.memory.setUiMessages(session.id, userId, uiTrimmed)
+    this.memory.clearCheckpoint(session.id, userId)
+
+    const hubModelId =
+      modelId ?? session.activeModelId ?? (await this.llmHub.snapshot()).activeModelId ?? undefined
+    const modelEntry = hubModelId ? await this.llmHub.getModelEntry(hubModelId) : null
+    const resolvedReasoning = await this.llmHub.resolveReasoningEffort(
+      hubModelId ?? '',
+      session.reasoningEffort,
+      reasoningEffort,
+    )
+    if (this.sessions.updateSessionMeta && hubModelId) {
+      await this.sessions.updateSessionMeta(userId, session.id, {
+        activeModelId: hubModelId,
+        reasoningEffort: resolvedReasoning,
+      })
+    }
+    await this.sessions.touch(userId, session.id)
+
+    let runMessages = llmTrimmed
+    let compressed = false
+    if (modelEntry) {
+      const compressSurface = new RunToolSurface(this.registry, this.pluginHub)
+      const result = compressContextIfNeeded(runMessages, {
+        thresholdTokens: modelEntry.compressThresholdTokens,
+        contextLimitTokens: modelEntry.contextTokens,
+        agentsMdReminder:
+          buildAgentsMdReminderForWorkspace(
+            multiWorkspaceEnabled() && session.workspaceId
+              ? ((await this.workspaces.get(userId, session.workspaceId))?.primaryRoot ??
+                  this.workspaceSettings.peekWorkspaceRoot())
+              : this.workspaceSettings.peekWorkspaceRoot(),
+          ) ?? undefined,
+        systemReminder: buildPostCompactSystemReminder({
+          registry: this.registry,
+          toolSurface: compressSurface,
+        }),
+      })
+      runMessages = result.messages
+      compressed = result.compressed
+    }
+
+    log.info({ sessionId: session.id, userId, llmLen: runMessages.length }, 'regenerate last turn')
+    await this.executeRun(client, {
+      sessionId: session.id,
+      userId,
+      resumeMessages: runMessages,
+      llmOptions: {
+        hubModelId,
+        reasoningEffort: resolvedReasoning,
+      },
+      contextStats: modelEntry
+        ? {
+            usedTokens: estimateMessageTokens(runMessages),
+            limitTokens: modelEntry.contextTokens,
+            thresholdTokens: modelEntry.compressThresholdTokens,
+            compressed,
+          }
+        : undefined,
+    })
+  }
+
+  private async abortSessionRun(
+    userId: string,
+    sessionId: string,
+    reason: ActiveRun['reason'],
+  ): Promise<void> {
+    const live = this.findActiveRun(userId, sessionId)
+    if (!live) return
+    live.run.reason = reason
+    live.run.ac.abort()
+    if (live.run.pendingHitl) {
+      const resolve = this.pendingHtl.get(live.run.pendingHitl.callId)
+      resolve?.('')
+      this.pendingHtl.delete(live.run.pendingHitl.callId)
+    }
+    const start = Date.now()
+    while (this.findActiveRun(userId, sessionId) && Date.now() - start < 8000) {
+      await new Promise((r) => setTimeout(r, 30))
+    }
+  }
+
   private async executeRun(
     client: AuthedSocket,
     opts: {
@@ -753,7 +923,11 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       userId: opts.userId,
       messages: initialMessages,
       partialAssistantText: '',
+      partialUiText: '',
+      uiBlocks: [],
       reason: 'client_abort',
+      delivery: client,
+      liveDraft: true,
     }
     this.activeRuns.set(requestId, run)
     this.socketRuns.get(client)?.add(requestId)
@@ -779,14 +953,14 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       contextLimit: contextStats?.limitTokens,
     })
 
-    this.send(client, {
+    this.sendToDelivery(run, {
       type: 'run_started',
       requestId,
       startedAt: new Date(startedAt).toISOString(),
     })
     const emitContextStats = (): void => {
       if (!contextSnapshot) return
-      this.send(client, {
+      this.sendToDelivery(run, {
         type: 'context_stats',
         requestId,
         usedTokens: estimateMessageTokens(run.messages),
@@ -797,12 +971,12 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     }
     const emitRecalculatedContextStats = async (): Promise<void> => {
       const hubModelId = mergedLlm.hubModelId
-      if (!hubModelId || client.readyState !== OPEN) return
+      if (!hubModelId || !this.liveDelivery(run)) return
       const freshModel = await this.llmHub.getModelEntry(hubModelId)
       if (!freshModel) return
       const messages = this.memory.getLlmMessages(opts.sessionId, opts.userId)
       const stats = computeContextDisplayStats(messages, freshModel)
-      this.send(client, {
+      this.sendToDelivery(run, {
         type: 'context_stats',
         requestId,
         usedTokens: stats.usedTokens,
@@ -813,7 +987,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     }
     emitContextStats()
 
-    this.send(client, {
+    this.sendToDelivery(run, {
       type: 'tool_call',
       tool: 'session',
       args: { sessionId: opts.sessionId, requestId },
@@ -825,11 +999,13 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     let uiBlocks: SessionAssistantBlock[] = []
     let completed = false
     const coalescer = new StreamTextCoalescer('token', TOKEN_COALESCE_MS, (ev) => {
-      if (client.readyState === OPEN) this.send(client, ev)
+      this.sendToDelivery(run, ev)
     })
     const thinkingCoalescer = new StreamTextCoalescer('thinking', TOKEN_COALESCE_MS, (ev) => {
-      if (client.readyState === OPEN) this.send(client, ev)
+      this.sendToDelivery(run, ev)
     })
+    run.tokenCoalescer = coalescer
+    run.thinkingCoalescer = thinkingCoalescer
 
     const sessionRec = await this.sessions.get(opts.userId, opts.sessionId)
     const project =
@@ -903,30 +1079,21 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         assistantUi = streamState.assistantUi
         uiBlocks = streamState.uiBlocks
         completed = streamState.completed
+        run.partialUiText = assistantUi
+        run.uiBlocks = uiBlocks
+        if (run.liveDraft && (assistantUi || uiBlocks.length)) {
+          this.scheduleInProgressPersist(requestId, run)
+        }
 
         if (outcome.action === 'skip_send') return
 
         if (outcome.event.type === 'token') {
-          if (client.readyState !== OPEN && !ac.signal.aborted) {
-            thinkingCoalescer.flush()
-            coalescer.flush()
-            run.reason = 'disconnect'
-            ac.abort()
-            return
-          }
           thinkingCoalescer.flush()
           coalescer.push(outcome.event)
           return
         }
 
         if (outcome.event.type === 'thinking') {
-          if (client.readyState !== OPEN && !ac.signal.aborted) {
-            thinkingCoalescer.flush()
-            coalescer.flush()
-            run.reason = 'disconnect'
-            ac.abort()
-            return
-          }
           coalescer.flush()
           thinkingCoalescer.push(outcome.event)
           return
@@ -934,20 +1101,15 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
 
         thinkingCoalescer.flush()
         coalescer.flush()
-        if (client.readyState === OPEN) {
-          this.send(client, outcome.event)
-          if (outcome.after === 'run_timing') {
-            const elapsedMs = Date.now() - startedAt
-            this.send(client, {
-              type: 'run_timing',
-              requestId,
-              elapsedMs,
-              endedAt: new Date().toISOString(),
-            })
-          }
-        } else if (!ac.signal.aborted) {
-          run.reason = 'disconnect'
-          ac.abort()
+        this.sendToDelivery(run, outcome.event)
+        if (outcome.after === 'run_timing') {
+          const elapsedMs = Date.now() - startedAt
+          this.sendToDelivery(run, {
+            type: 'run_timing',
+            requestId,
+            elapsedMs,
+            endedAt: new Date().toISOString(),
+          })
         }
       }
 
@@ -1033,7 +1195,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
               .find((m) => m.role === 'assistant')
               ?.tool_calls?.find((t) => t.id === event.callId)
             if (linked && (PLAN_TOOL_NAMES as readonly string[]).includes(linked.function.name)) {
-              this.send(client, {
+              this.sendToDelivery(run, {
                 type: 'plan_updated',
                 sessionId: opts.sessionId,
                 plan: this.plans().get(opts.sessionId, opts.userId),
@@ -1067,12 +1229,12 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
             if (decision.kind === 'goal') {
               forwardEvent(event, true)
               if (decision.updatedGoal) {
-                this.send(client, {
+                this.sendToDelivery(run, {
                   type: 'goal_updated',
                   sessionId: opts.sessionId,
                   goal: decision.updatedGoal,
                 })
-                this.send(client, {
+                this.sendToDelivery(run, {
                   type: 'goal_iteration',
                   requestId,
                   iteration: decision.updatedGoal.iterationCount,
@@ -1088,7 +1250,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
             if (decision.kind === 'plan') {
               forwardEvent(event, true)
               const latestPlan = this.plans().get(opts.sessionId, opts.userId) ?? decision.plan
-              this.send(client, {
+              this.sendToDelivery(run, {
                 type: 'plan_updated',
                 sessionId: opts.sessionId,
                 plan: latestPlan,
@@ -1105,7 +1267,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
 
             if (goalCompleted && activeGoal) {
               const completedGoal = goals.get(opts.sessionId, opts.userId)
-              this.send(client, {
+              this.sendToDelivery(run, {
                 type: 'goal_updated',
                 sessionId: opts.sessionId,
                 goal: completedGoal,
@@ -1130,13 +1292,81 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       coalescer.flush()
       log.error({ requestId, err: err instanceof Error ? err.message : String(err) }, 'run failed')
     } finally {
+      this.clearInProgressTimer(run)
+      if (run.liveDraft) this.persistInProgressNow(requestId, run)
       await emitRecalculatedContextStats()
       this.activeRuns.delete(requestId)
+      const sock = run.delivery ?? client
+      this.socketRuns.get(sock)?.delete(requestId)
       this.socketRuns.get(client)?.delete(requestId)
       for (const cid of pendingCallIds) {
         this.pendingHtl.delete(cid)
       }
     }
+  }
+
+  private findActiveRun(
+    userId: string,
+    sessionId: string,
+  ): { requestId: string; run: ActiveRun } | undefined {
+    for (const [requestId, run] of this.activeRuns) {
+      if (run.userId === userId && run.sessionId === sessionId) {
+        return { requestId, run }
+      }
+    }
+    return undefined
+  }
+
+  private attachRunDelivery(requestId: string, run: ActiveRun, client: AuthedSocket): void {
+    if (run.delivery && run.delivery !== client) {
+      this.socketRuns.get(run.delivery)?.delete(requestId)
+    }
+    run.delivery = client
+    run.tokenCoalescer?.discard()
+    run.thinkingCoalescer?.discard()
+    let set = this.socketRuns.get(client)
+    if (!set) {
+      set = new Set()
+      this.socketRuns.set(client, set)
+    }
+    set.add(requestId)
+    log.info({ requestId, sessionId: run.sessionId, userId: run.userId }, 'run delivery reattached')
+  }
+
+  private liveDelivery(run: ActiveRun): AuthedSocket | null {
+    const sock = run.delivery
+    if (sock && sock.readyState === OPEN) return sock
+    return null
+  }
+
+  private sendToDelivery(run: ActiveRun, event: AgentStreamEvent): void {
+    const sock = this.liveDelivery(run)
+    if (sock) this.send(sock, event)
+  }
+
+  private clearInProgressTimer(run: ActiveRun): void {
+    if (!run.persistTimer) return
+    clearTimeout(run.persistTimer)
+    run.persistTimer = undefined
+  }
+
+  private scheduleInProgressPersist(requestId: string, run: ActiveRun): void {
+    this.clearInProgressTimer(run)
+    run.persistTimer = setTimeout(() => {
+      run.persistTimer = undefined
+      this.persistInProgressNow(requestId, run)
+    }, IN_PROGRESS_PERSIST_MS)
+  }
+
+  private persistInProgressNow(requestId: string, run: ActiveRun): void {
+    this.clearInProgressTimer(run)
+    if (!run.liveDraft) return
+    if (!run.partialUiText && !run.partialAssistantText && run.uiBlocks.length === 0) return
+    this.memory.upsertInProgressAssistant(run.sessionId, run.userId, {
+      requestId,
+      text: run.partialUiText || run.partialAssistantText,
+      blocks: run.uiBlocks,
+    })
   }
 
   private persistInterruptedCheckpoint(requestId: string, run: ActiveRun): void {
@@ -1163,6 +1393,44 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
 
   private saveCheckpoint(cp: RunCheckpoint): void {
     this.memory.saveCheckpoint(cp)
+  }
+
+  /** 在线 hitl_response：若附带图片附件，先经 enrichInputForLlm（read-image OCR）注入回复文本，再解锁 onHtl。 */
+  private async resolveHitlResponse(
+    client: AuthedSocket,
+    payload: Extract<AgentControlMessage, { type: 'hitl_response' }>,
+  ): Promise<void> {
+    const resolve = this.pendingHtl.get(payload.callId)
+    if (!resolve) return
+    let response = payload.response
+    if (payload.attachments && payload.attachments.length > 0) {
+      const loc = this.hitlIndex.get(payload.callId)
+      try {
+        response = await enrichInputForLlm({
+          input: payload.response,
+          attachments: payload.attachments,
+          sessionId: loc?.sessionId,
+          accessToken: client.accessToken,
+          runOcr: (ocrInput) =>
+            runReadImageOcr({
+              ...ocrInput,
+              loadSettings: ocrSettingsLoaderForHub(this.llmHub),
+            }),
+        })
+        log.info(
+          { callId: payload.callId, attachments: payload.attachments.length },
+          'hitl attachments OCR injected',
+        )
+      } catch (err) {
+        log.warn(
+          { callId: payload.callId, err: err instanceof Error ? err.message : String(err) },
+          'hitl attachment OCR failed, using plain response',
+        )
+      }
+    }
+    resolve(response)
+    this.pendingHtl.delete(payload.callId)
+    this.hitlIndex.delete(payload.callId)
   }
 
   /** 断线后 hitl_response：把回复写入 checkpoint，状态改为 interrupted（messages 已含 tool），前端再 resume 即可续跑。 */
@@ -1223,7 +1491,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       session?.activeModelId ??
       (await this.llmHub.snapshot()).activeModelId ??
       undefined
-    const reasoningEffort = this.llmHub.resolveReasoningEffort(
+    const reasoningEffort = await this.llmHub.resolveReasoningEffort(
       hubModelId ?? '',
       session?.reasoningEffort,
       overrides.reasoningEffort,
@@ -1250,7 +1518,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     const model = hubModelId ? await this.llmHub.getModelEntry(hubModelId) : null
     const reasoning =
       session?.reasoningEffort ??
-      (hubModelId ? this.llmHub.resolveReasoningEffort(hubModelId) : undefined)
+      (hubModelId ? await this.llmHub.resolveReasoningEffort(hubModelId) : undefined)
     const llmMessages = this.memory.getLlmMessages(sessionId, userId)
     const display =
       model && llmMessages.length ? computeContextDisplayStats(llmMessages, model) : null

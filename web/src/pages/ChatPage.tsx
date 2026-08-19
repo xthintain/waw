@@ -43,6 +43,12 @@ import { createLogger } from '../shared/logger'
 import { readPersistedSessionId, useUiStore } from '../stores/ui.store'
 import { useChatMessages } from '../stores/chat-messages.store'
 import { ChatCanvas } from '../components/chat/ChatCanvas'
+import {
+  bindRequestToSession,
+  peekSessionSnapshot,
+  stashSessionSnapshot,
+  takeSessionSnapshot,
+} from '../lib/live-run-registry'
 
 const log = createLogger('ChatPage')
 
@@ -66,6 +72,8 @@ export function ChatPage() {
   const sessionIdRef = useRef<string | null>(readPersistedSessionId())
   const pendingGoalStatusRef = useRef(false)
   const pendingPlanStatusRef = useRef(false)
+  /** sendRun 时的会话，供 run_started 绑定（防止已切走时绑错） */
+  const pendingRunSessionRef = useRef<string | null>(null)
   const llm = useChatLlmControls(activeSessionId ?? sessionIdRef.current)
 
   const [slashResources, setSlashResources] = useState<
@@ -78,6 +86,8 @@ export function ChatPage() {
   const replaceMessages = useChatMessages((s) => s.replaceMessages)
   const prependMessages = useChatMessages((s) => s.prependMessages)
   const setHistoryMeta = useChatMessages((s) => s.setHistoryMeta)
+  const chatMessages = useChatMessages((s) => s.messages)
+  const canRegenerate = chatMessages.some((m) => m.role === 'user')
   const [sessionLoading, setSessionLoading] = useState(() => {
     const id = readPersistedSessionId()
     return Boolean(id && id !== 'new')
@@ -88,6 +98,10 @@ export function ChatPage() {
   const [connError, setConnError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null)
+  const busyRef = useRef(false)
+  const activeRequestIdRef = useRef<string | null>(null)
+  busyRef.current = busy
+  activeRequestIdRef.current = activeRequestId
   // HITL 弹窗提升至全局（App 根 GlobalHitlModal）：切页/任意页可见可响应
   const [activePlan, setActivePlan] = useState<SessionPlan | null>(() => readPlan())
   const [planConfirmOpen, setPlanConfirmOpen] = useState(false)
@@ -219,20 +233,37 @@ export function ChatPage() {
     }
   }, [token, ensureFreshAccessToken, refreshSession])
 
-  // 侧栏切换会话：在绘制前清空，避免先闪一帧旧会话内容
+  // 侧栏切换会话：缓存进行中的画布，切回可续看流式；不中断后端
   useLayoutEffect(() => {
     if (sessionSwitchNonce === 0) return
+    const prevId = sessionIdRef.current
+    const msgs = useChatMessages.getState().messages
+    if (prevId && prevId !== 'new' && (busyRef.current || msgs.some((m) => m.streaming))) {
+      stashSessionSnapshot(prevId, msgs, {
+        requestId: activeRequestIdRef.current,
+        busy: busyRef.current,
+      })
+    }
     const id = readPersistedSessionId()
     sessionIdRef.current = id
-    resetMessages()
-    setCheckpoint(null)
-    setBusy(false)
-    setActiveRequestId(null)
-    useUiStore.getState().clearGlobalHitl()
-    setRunStatus(null)
-    // 有目标会话时进入加载态，避免空对话提示闪一下
-    setSessionLoading(Boolean(id && id !== 'new'))
-  }, [sessionSwitchNonce])
+    const cached = id ? takeSessionSnapshot(id) : null
+    if (cached && (cached.busy || cached.messages.some((m) => m.streaming))) {
+      replaceMessages(cached.messages)
+      setBusy(cached.busy)
+      setActiveRequestId(cached.requestId)
+      setCheckpoint(null)
+      setRunStatus((s) => (s ? { ...s, running: cached.busy } : s))
+      setSessionLoading(false)
+    } else {
+      resetMessages()
+      setCheckpoint(null)
+      setBusy(false)
+      setActiveRequestId(null)
+      useUiStore.getState().clearGlobalHitl()
+      setRunStatus(null)
+      setSessionLoading(Boolean(id && id !== 'new'))
+    }
+  }, [sessionSwitchNonce, replaceMessages, resetMessages])
 
   // 切换后（或断线重连后）向当前会话发 sync；不断言清空，避免重连时闪空
   useEffect(() => {
@@ -327,6 +358,19 @@ export function ChatPage() {
       prependSessionMessages,
       setHistoryMeta,
       onRemoteMeta: (id) => setBoundRemoteTargetId(id),
+      hasLiveStreaming: (sid) => {
+        const snap = peekSessionSnapshot(sid)
+        if (snap?.busy || snap?.messages.some((m) => m.streaming)) return true
+        return (
+          sessionIdRef.current === sid &&
+          (busy || useChatMessages.getState().messages.some((m) => m.streaming))
+        )
+      },
+      noteRunStarted: (requestId) => {
+        const sid = pendingRunSessionRef.current ?? sessionIdRef.current
+        pendingRunSessionRef.current = null
+        if (sid && sid !== 'new') bindRequestToSession(requestId, sid)
+      },
     }
     dispatchChatStreamEvent(event, ctx)
   }
@@ -434,6 +478,7 @@ export function ChatPage() {
     ])
     setBusy(true)
     setCheckpoint(null)
+    pendingRunSessionRef.current = sessionIdRef.current
     wsRef.current.send({
       type: 'run',
       agentId: selectedAgentId,
@@ -484,9 +529,48 @@ export function ChatPage() {
   }
 
   function interrupt(): void {
-    if (activeRequestId && wsRef.current) {
-      wsRef.current.send({ type: 'interrupt', requestId: activeRequestId })
-    }
+    const fromMsg = useChatMessages
+      .getState()
+      .messages.find((m) => m.streaming && m.requestId)?.requestId
+    const rid = activeRequestIdRef.current ?? fromMsg
+    if (!rid) return
+    getAgentWs().send({ type: 'interrupt', requestId: rid })
+  }
+
+  function regenerate(): void {
+    const sid = sessionIdRef.current
+    if (!wsRef.current || !sid || sid === 'new' || !canRegenerate) return
+    setMessages((prev) => {
+      let lastUser = -1
+      for (let i = prev.length - 1; i >= 0; i--) {
+        if (prev[i]?.role === 'user') {
+          lastUser = i
+          break
+        }
+      }
+      if (lastUser < 0) return prev
+      return [
+        ...prev.slice(0, lastUser + 1),
+        {
+          id: randomUUID(),
+          role: 'assistant',
+          text: '',
+          requestId: null,
+          streaming: true,
+          blocks: createAssistantBlocks(),
+        },
+      ]
+    })
+    setBusy(true)
+    setCheckpoint(null)
+    pendingRunSessionRef.current = sid
+    wsRef.current.send({
+      type: 'regenerate',
+      sessionId: sid,
+      agentId: selectedAgentId,
+      modelId: llm.selectedModelId || undefined,
+      reasoningEffort: llm.reasoningEffort,
+    })
   }
 
   function resume(): void {
@@ -607,7 +691,11 @@ export function ChatPage() {
 
       <PlanPanel plan={activePlan} onPlanControl={onPlanControl} />
 
-      <ChatCanvas sessionLoading={sessionLoading} onLoadOlder={loadOlderHistory} />
+      <ChatCanvas
+        sessionLoading={sessionLoading}
+        onLoadOlder={loadOlderHistory}
+        onRegenerateLast={canRegenerate ? regenerate : undefined}
+      />
 
       {checkpoint && !busy && (
         <div className="flex items-center justify-between border-t border-[var(--color-line)] bg-[var(--color-warn-soft)] px-3 py-2 text-sm">
@@ -659,8 +747,19 @@ export function ChatPage() {
           )}
           <div className="flex flex-wrap gap-2">
             {pendingFiles.map((a) => (
-              <span key={a.id} className="ui-btn-ghost inline-flex items-center gap-1">
-                <AttachmentChip a={a} />
+              <span
+                key={a.id}
+                className="group inline-flex items-center gap-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-panel)] p-1 pr-2"
+              >
+                {a.contentType.startsWith('image/') && a.thumbUrl ? (
+                  <img
+                    src={a.thumbUrl}
+                    alt={a.filename}
+                    className="h-16 w-16 rounded object-cover"
+                  />
+                ) : (
+                  <AttachmentChip a={a} />
+                )}
                 <button
                   type="button"
                   className="text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
@@ -689,6 +788,14 @@ export function ChatPage() {
             onPickFiles={onPickFiles}
             onSubmit={sendRun}
             onInterrupt={interrupt}
+            canRegenerate={
+              canRegenerate &&
+              Boolean(
+                (activeSessionId && activeSessionId !== 'new') ||
+                (sessionIdRef.current && sessionIdRef.current !== 'new'),
+              )
+            }
+            onRegenerate={regenerate}
             activeRequestId={activeRequestId}
             resources={slashResources}
             sessionId={activeSessionId ?? sessionIdRef.current}

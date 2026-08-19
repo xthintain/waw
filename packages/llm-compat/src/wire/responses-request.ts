@@ -1,3 +1,4 @@
+import { inferToolChoice, prepareStrictOpenAiTools, type LlmToolChoice } from '../tool-choice'
 import type { LlmMessage, LlmOpenAiTool } from '../types'
 
 /** OpenAI Chat 风格 messages → Responses API input（借鉴 cc-switch convert_messages_to_input 精简版） */
@@ -6,6 +7,7 @@ export function buildResponsesBody(
   _temperature: number,
   messages: LlmMessage[],
   tools?: LlmOpenAiTool[],
+  toolChoice?: LlmToolChoice,
 ): Record<string, unknown> {
   const input: unknown[] = []
 
@@ -53,12 +55,15 @@ export function buildResponsesBody(
   }
 
   if (tools?.length) {
-    body.tools = tools.map((t) => ({
+    const prepared = prepareStrictOpenAiTools(tools)
+    body.tools = prepared.map((t) => ({
       type: 'function',
       name: t.function.name,
       description: t.function.description,
+      strict: true,
       parameters: t.function.parameters,
     }))
+    body.tool_choice = toolChoice ?? inferToolChoice(messages, prepared)
   }
 
   return body

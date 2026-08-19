@@ -1,13 +1,21 @@
 // 会话 memory：L1 进程内存 → L2 Redis → 防抖异步刷 PG（Q55）。
-import type { CheckpointSummary, SessionGoal, SessionMessage, SessionPlan } from '@waw/shared-types'
+import type {
+  CheckpointSummary,
+  SessionAssistantBlock,
+  SessionGoal,
+  SessionMessage,
+  SessionPlan,
+} from '@waw/shared-types'
 import { Prisma } from '../../../generated/prisma-agent-client'
 import type { PrismaService } from '../../db/prisma.service'
 import type { LlmMessage } from '../llm-provider'
 import {
   InMemoryConversationMemory,
+  scrubDsmlInUiMessages,
   type ConversationMemory,
   type RunCheckpoint,
 } from '../conversation-memory'
+import { scrubDsmlInLlmMessages } from '@waw/llm-compat'
 import { memoryRedisKey, type MemoryRedis } from '../../shared/redis'
 import { rootLogger } from '../../shared/logger'
 
@@ -127,6 +135,22 @@ export class PrismaConversationMemory implements ConversationMemory {
     this.schedulePgFlush(sessionId, userId)
   }
 
+  upsertInProgressAssistant(
+    sessionId: string,
+    userId: string,
+    draft: { requestId: string; text: string; blocks?: SessionAssistantBlock[] },
+  ): void {
+    this.mem.upsertInProgressAssistant(sessionId, userId, draft)
+    this.enqueueRedisWrite(sessionId, userId)
+    this.schedulePgFlush(sessionId, userId)
+  }
+
+  removeInProgressAssistant(sessionId: string, userId: string, requestId: string): void {
+    this.mem.removeInProgressAssistant(sessionId, userId, requestId)
+    this.enqueueRedisWrite(sessionId, userId)
+    this.schedulePgFlush(sessionId, userId)
+  }
+
   saveCheckpoint(cp: RunCheckpoint): void {
     this.mem.saveCheckpoint(cp)
     this.enqueueRedisWrite(cp.sessionId, cp.userId)
@@ -211,12 +235,18 @@ export class PrismaConversationMemory implements ConversationMemory {
   }
 
   private applySnapshot(sessionId: string, userId: string, snap: MemorySnapshot): void {
-    this.mem.setLlmMessages(sessionId, userId, snap.llmMessages)
-    this.mem.setUiMessages(sessionId, userId, snap.uiMessages)
+    const llm = scrubDsmlInLlmMessages(snap.llmMessages)
+    const ui = scrubDsmlInUiMessages(snap.uiMessages)
+    this.mem.setLlmMessages(sessionId, userId, llm.messages)
+    this.mem.setUiMessages(sessionId, userId, ui.messages)
     if (snap.checkpoint) this.mem.saveCheckpoint(snap.checkpoint)
     else this.mem.clearCheckpoint(sessionId, userId)
     this.mem.setGoal(sessionId, userId, snap.goal ?? null)
     this.mem.setPlan(sessionId, userId, snap.plan ?? null)
+    // 历史 DSML 污染清洗后写回 PG，避免下次再灌脏上下文
+    if (llm.changed || ui.changed) {
+      this.schedulePgFlush(sessionId, userId)
+    }
   }
 
   private snapshot(sessionId: string, userId: string): MemorySnapshot {

@@ -9,18 +9,12 @@ function briefDescription(description?: string, max = 72): string {
 }
 
 /**
- * @deprecated 已由 buildPostCompactSystemReminder 整包替代；保留供旧测试/兼容引用。
- * 长上下文压缩后写入摘要 user 消息的单行提醒。
- */
-export const CONTEXT_COMPRESSED_TOOL_REMINDER =
-  '[提醒] 上文为压缩摘要；工具调用规范仍以 system 为准。读代码/跑命令请直接 function-call `shell_exec`；禁止正文 `<invoke>` 假调用；勿只在思考中重复「让我去看…」。'
-
-/**
  * 工具调用硬规则（system + post-compact 共用）。
  * 「Available Skills」仅为能力目录叫法；执行协议只有 API function-call / tools[]。
  */
 export const TOOL_CALLING_HARD_RULES = `## Tool calling（必须遵守）
 - **唯一合法方式**：通过本轮 API 的 function-call / \`tools[]\` 发出结构化 \`tool_calls\`。只有这样工具才会被执行。
+- **禁止使用 DSML**：不要在正文或 thinking 中输出任何 \`<｜DSML｜…>\` / \`<|DSML|…>\` / \`tool_calls\` / \`invoke\` / \`parameter\` 标记块。不要按 DSML 语法调用工具。
 - **禁止**在助手正文或 thinking 里用 XML/伪代码假装调用，例如 \`<invoke …>\`、\`</invoke>\`、\`<tool_call>\`、\`<parameter>\`、\`run tool\` 文本块。这些**不会执行**，等同未调用。
 - 「Available Skills」/ 工具目录只是清单，**不是**另一套 skill 调用协议；不要把目录名当 XML 标签写。
 - 需要读文件/跑命令时：立即 function-call \`read_file\` / \`shell_exec\` 等，勿只写「让我去看…」而不发 \`tool_calls\`。`

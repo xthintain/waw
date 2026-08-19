@@ -1,27 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildDsmlToolsSystemAppendix,
   encodeMessagesForDsmlCompat,
   extractDsmlFromAssistantText,
+  scrubDsmlArtifacts,
+  scrubDsmlInLlmMessages,
   DsmlTextExtractor,
 } from '../src/dsml'
-import type { LlmMessage, LlmOpenAiTool } from '../src/types'
+import type { LlmMessage } from '../src/types'
 
 const SINGLE = '｜DSML｜'
-const tools: LlmOpenAiTool[] = [
-  {
-    type: 'function',
-    function: {
-      name: 'echo',
-      description: 'echo text',
-      parameters: {
-        type: 'object',
-        properties: { text: { type: 'string' }, n: { type: 'number' } },
-        required: ['text'],
-      },
-    },
-  },
-]
 
 describe('extractDsmlFromAssistantText', () => {
   it('解析单杠 DSML tool_calls 并剥离正文', () => {
@@ -58,6 +45,35 @@ describe('extractDsmlFromAssistantText', () => {
     const r = extractDsmlFromAssistantText('普通回复')
     expect(r).toEqual({ cleanText: '普通回复', toolCalls: [] })
   })
+
+  it('剥离孤儿闭标签与夹杂正文', () => {
+    const raw = `验收通过
+</${SINGLE}tool_calls>
+t6 已完成
+<${SINGLE}tool_calls>
+<${SINGLE}invoke name="shell_exec">
+<${SINGLE}parameter name="command" string="true">echo ok</${SINGLE}parameter>
+</${SINGLE}invoke>
+</${SINGLE}tool_calls>`
+    const r = extractDsmlFromAssistantText(raw)
+    expect(r.cleanText).toContain('验收通过')
+    expect(r.cleanText).toContain('t6 已完成')
+    expect(r.cleanText).not.toMatch(/DSML/)
+    expect(r.toolCalls).toHaveLength(1)
+    expect(r.toolCalls[0]).toMatchObject({ name: 'shell_exec' })
+  })
+
+  it('兼容杠两侧空格的 DSML 标记', () => {
+    const raw = `前文
+< | DSML | tool_calls >
+< | DSML | invoke name="echo" >
+< | DSML | parameter name="text" string="true">hi</ | DSML | parameter >
+</ | DSML | invoke >
+</ | DSML | tool_calls >`
+    const r = extractDsmlFromAssistantText(raw)
+    expect(r.cleanText.trim()).toBe('前文')
+    expect(r.toolCalls[0]).toMatchObject({ name: 'echo', args: { text: 'hi' } })
+  })
 })
 
 describe('DsmlTextExtractor 流式', () => {
@@ -86,13 +102,6 @@ describe('DsmlTextExtractor 流式', () => {
 })
 
 describe('encode DSML', () => {
-  it('system appendix 含工具 schema 与 DSML 示例', () => {
-    const appendix = buildDsmlToolsSystemAppendix(tools)
-    expect(appendix).toContain('## Tools')
-    expect(appendix).toContain('echo')
-    expect(appendix).toContain(`<${SINGLE}tool_calls>`)
-  })
-
   it('把 tool 角色收成 user 的 tool_result，assistant tool_calls 写成 DSML', () => {
     const messages: LlmMessage[] = [
       { role: 'user', content: 'run' },
@@ -124,5 +133,30 @@ describe('encode DSML', () => {
         String((m as { content: string }).content).includes('<tool_result>'),
     ) as { content: string }
     expect(toolUser.content).toContain('<tool_result>hi</tool_result>')
+  })
+})
+
+describe('scrubDsmlArtifacts / scrubDsmlInLlmMessages', () => {
+  it('剥离孤儿 closers 且不保留 DSML', () => {
+    const raw = `说明文字。\n</parameter>\n</invoke>\n</${SINGLE}tool_calls>\nsed -n '1,2p' /tmp/x</parameter>`
+    const clean = scrubDsmlArtifacts(raw)
+    expect(clean).toContain('说明文字')
+    expect(clean).not.toMatch(/parameter|invoke|DSML|tool_calls/)
+    expect(clean).toContain("sed -n '1,2p'")
+  })
+
+  it('清洗 llm messages 保留已有 tool_calls', () => {
+    const { messages, changed } = scrubDsmlInLlmMessages([
+      {
+        role: 'assistant',
+        content: `ok</parameter>`,
+        tool_calls: [{ id: '1', function: { name: 'echo', arguments: '{}' } }],
+      },
+    ])
+    expect(changed).toBe(true)
+    expect(messages[0]).toMatchObject({
+      content: 'ok',
+      tool_calls: [{ id: '1', function: { name: 'echo' } }],
+    })
   })
 })

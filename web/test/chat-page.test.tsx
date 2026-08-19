@@ -149,6 +149,47 @@ describe('ChatPage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeTruthy())
   })
 
+  it('重新生成发送 regenerate，并裁掉上一轮助手', async () => {
+    const { ChatPage } = await import('../src/pages/ChatPage')
+    render(<ChatPage />)
+    await waitFor(() => expect(screen.getByText('已连接')).toBeTruthy())
+    fireEvent.change(screen.getByPlaceholderText(/\/goal/), { target: { value: '你好' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(MockWs.last().sent[0]).toMatchObject({ type: 'run' }))
+    MockWs.last().emit({
+      type: 'tool_call',
+      tool: 'session',
+      args: { sessionId: 's1', requestId: 'r1' },
+      callId: 'session',
+      requestId: 'r1',
+    })
+    MockWs.last().emit({ type: 'token', text: '半截', requestId: 'r1' })
+    MockWs.last().emit({ type: 'done', requestId: 'r1' })
+    await waitFor(() => {
+      const btn = screen.getByRole('button', { name: '重新生成' }) as HTMLButtonElement
+      expect(btn.disabled).toBe(false)
+    })
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+    await waitFor(() =>
+      expect(MockWs.last().sent.some((m) => (m as { type?: string }).type === 'regenerate')).toBe(
+        true,
+      ),
+    )
+    expect(MockWs.last().sent.at(-1)).toMatchObject({ type: 'regenerate', sessionId: 's1' })
+  })
+
+  it('上下键翻阅已发送的输入（含 slash）', async () => {
+    const { ChatPage } = await import('../src/pages/ChatPage')
+    render(<ChatPage />)
+    await waitFor(() => expect(screen.getByText('已连接')).toBeTruthy())
+    const input = screen.getByPlaceholderText(/\/goal/) as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: '/goal 修好它' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(input.value).toBe(''))
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    await waitFor(() => expect(input.value).toBe('/goal 修好它'))
+  })
+
   it('激活态下中断按钮发送 interrupt', async () => {
     const { ChatPage } = await import('../src/pages/ChatPage')
     render(<ChatPage />)

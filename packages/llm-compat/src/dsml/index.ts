@@ -1,16 +1,19 @@
 // DeepSeek DSML（V3.2/V4 工具调用标记语言）解析与编码。
 // 参考：deepseek-ai encoding README / vLLM deepseek_v4_encoding。
-import type { LlmMessage, LlmOpenAiTool, LlmStreamItem } from '../types'
+import type { LlmMessage, LlmStreamItem } from '../types'
 
 const DSML_TOKEN = '｜DSML｜'
 
 /** 归一化各类 DSML 标记变体为单杠全角 `｜DSML｜` */
 export function normalizeDsmlMarkup(text: string): string {
-  // 全角｜ (U+FF5C) 或 ASCII |，单/双杠
-  const bar = '[|｜]{1,2}'
-  return text
+  // 全角｜ (U+FF5C) 或 ASCII |，单/双杠；允许杠两侧空白（部分解码/复制会插入空格）
+  const bar = '\\s*[|｜]{1,2}\\s*'
+  let s = text
     .replace(new RegExp(`(</?)${bar}DSML${bar}`, 'gi'), `$1${DSML_TOKEN}`)
     .replace(new RegExp(`(</?)DSML${bar}`, 'gi'), `$1${DSML_TOKEN}`)
+  // `<｜DSML｜foo >` / `</｜DSML｜foo >` → 去掉 `>` 前多余空白
+  s = s.replace(new RegExp(`(</?${escapeRegExp(DSML_TOKEN)}[^>]*?)\\s+>`, 'gi'), '$1>')
+  return s
 }
 
 function openTag(name: string): string {
@@ -40,7 +43,7 @@ export function extractDsmlFromAssistantText(text: string): {
   let clean = normalized
   for (const wrap of wrappers) {
     const re = new RegExp(
-      `${escapeRegExp(openTag(wrap))}>\\s*([\\s\\S]*?)\\s*${escapeRegExp(closeTag(wrap))}`,
+      `${escapeRegExp(openTag(wrap))}\\s*>\\s*([\\s\\S]*?)\\s*${escapeRegExp(closeTag(wrap))}`,
       'gi',
     )
     clean = clean.replace(re, (_full, body: string) => {
@@ -54,7 +57,67 @@ export function extractDsmlFromAssistantText(text: string): {
     })
   }
 
+  // 裸 invoke（无 tool_calls 外壳）也收成调用
+  const bareInvokeRe = new RegExp(
+    `${escapeRegExp(openTag('invoke'))}\\s+name="([^"]+)"\\s*>\\s*([\\s\\S]*?)\\s*${escapeRegExp(closeTag('invoke'))}`,
+    'gi',
+  )
+  clean = clean.replace(bareInvokeRe, (_full, name: string, inner: string) => {
+    if (name) {
+      toolCalls.push({
+        name,
+        args: parseParameters(inner),
+        callId: `dsml_${callIndex++}_${name}`,
+      })
+    }
+    return ''
+  })
+
+  clean = stripResidualDsmlTags(clean)
   return { cleanText: clean.replace(/\n{3,}/g, '\n\n').trimEnd(), toolCalls }
+}
+
+/** 去掉完整块之后仍残留的开/闭标签与半截 DSML */
+export function stripResidualDsmlTags(text: string): string {
+  if (!text) return ''
+  let s = normalizeDsmlMarkup(text)
+  // 任意 <｜DSML｜...> 或 </｜DSML｜...>
+  s = s.replace(new RegExp(`</?${escapeRegExp(DSML_TOKEN)}[^\\n>]*>`, 'gi'), '')
+  // 行末未闭合半截
+  s = s.replace(new RegExp(`</?${escapeRegExp(DSML_TOKEN)}[^\\n>]*$`, 'gi'), '')
+  // 兼容未归一化 / 带空格的 ASCII·全角变体
+  s = s.replace(/<\/?\s*[|｜]{1,2}\s*DSML\s*[|｜]{1,2}[^\n>]*>/gi, '')
+  s = s.replace(/<\/?\s*[|｜]{1,2}\s*DSML\s*[|｜]{1,2}[^\n>]*$/gi, '')
+  // 历史污染常见：解析半截后留下的裸 parameter/invoke（无 DSML 前缀）
+  s = s.replace(/<\/?(?:parameter|invoke)\b[^>\n]*>/gi, '')
+  s = s.replace(/<\/?(?:parameter|invoke)\b[^>\n]*$/gi, '')
+  return s
+}
+
+/**
+ * 仅清洗正文中的 DSML / 孤儿标签，不产出 tool_calls。
+ * 用于历史回喂与 UI 落盘：完整块也只丢弃，避免把旧 invoke 重新当成本轮工具执行。
+ */
+export function scrubDsmlArtifacts(text: string): string {
+  if (!text) return ''
+  const { cleanText } = extractDsmlFromAssistantText(text)
+  return cleanText
+}
+
+/** 清洗 LLM 回喂消息中的 DSML 残渣（保留已有 tool_calls，不从正文再解析出调用） */
+export function scrubDsmlInLlmMessages(messages: LlmMessage[]): {
+  messages: LlmMessage[]
+  changed: boolean
+} {
+  let changed = false
+  const out = messages.map((m) => {
+    if (m.role !== 'assistant' || typeof m.content !== 'string' || !m.content) return m
+    const scrubbed = scrubDsmlArtifacts(m.content)
+    if (scrubbed === m.content) return m
+    changed = true
+    return { ...m, content: scrubbed }
+  })
+  return { messages: out, changed }
 }
 
 function parseInvokes(body: string): Array<{ name: string; args: Record<string, unknown> }> {
@@ -137,11 +200,12 @@ export class DsmlTextExtractor {
       const start = findDsmlBlockStart(this.buf)
       if (start < 0) {
         if (flush) {
-          if (this.buf) items.push({ type: 'text', text: this.buf })
+          const leftover = stripResidualDsmlTags(this.buf)
+          if (leftover) items.push({ type: 'text', text: leftover })
           this.buf = ''
         } else {
           const hold = holdBackPartialTag(this.buf)
-          const emit = this.buf.slice(0, this.buf.length - hold)
+          const emit = stripResidualDsmlTags(this.buf.slice(0, this.buf.length - hold))
           if (emit) items.push({ type: 'text', text: emit })
           this.buf = this.buf.slice(this.buf.length - hold)
         }
@@ -149,15 +213,17 @@ export class DsmlTextExtractor {
       }
 
       if (start > 0) {
-        items.push({ type: 'text', text: this.buf.slice(0, start) })
+        const prefix = stripResidualDsmlTags(this.buf.slice(0, start))
+        if (prefix) items.push({ type: 'text', text: prefix })
         this.buf = this.buf.slice(start)
       }
 
       const end = findDsmlBlockEnd(this.buf)
       if (end < 0) {
         if (flush) {
-          // 残缺块当普通文本
-          if (this.buf) items.push({ type: 'text', text: this.buf })
+          // 残缺块：剥掉 DSML 标签，避免原文泄漏到气泡
+          const leftover = stripResidualDsmlTags(this.buf)
+          if (leftover) items.push({ type: 'text', text: leftover })
           this.buf = ''
         }
         break
@@ -182,15 +248,22 @@ export class DsmlTextExtractor {
 }
 
 function findDsmlBlockStart(s: string): number {
-  const a = s.search(new RegExp(escapeRegExp(openTag('tool_calls')) + '>'))
-  const b = s.search(new RegExp(escapeRegExp(openTag('function_calls')) + '>'))
-  const idxs = [a, b].filter((i) => i >= 0)
+  const a = s.search(new RegExp(escapeRegExp(openTag('tool_calls')) + '\\s*>'))
+  const b = s.search(new RegExp(escapeRegExp(openTag('function_calls')) + '\\s*>'))
+  const c = s.search(new RegExp(escapeRegExp(openTag('invoke')) + '\\s+name="'))
+  const idxs = [a, b, c].filter((i) => i >= 0)
   return idxs.length ? Math.min(...idxs) : -1
 }
 
 function findDsmlBlockEnd(s: string): number {
   const closeA = closeTag('tool_calls')
   const closeB = closeTag('function_calls')
+  const closeInv = closeTag('invoke')
+  // 若以 invoke 开头（无 wrapper），闭合到该 invoke
+  if (s.startsWith(openTag('invoke'))) {
+    const i = s.indexOf(closeInv)
+    return i < 0 ? -1 : i + closeInv.length
+  }
   const iA = s.indexOf(closeA)
   const iB = s.indexOf(closeB)
   if (iA < 0 && iB < 0) return -1
@@ -215,48 +288,6 @@ function holdBackPartialTag(s: string): number {
     return s.length - lt
   }
   return 0
-}
-
-export function buildDsmlToolsSystemAppendix(tools: LlmOpenAiTool[]): string {
-  const schemas = tools
-    .map((t) =>
-      JSON.stringify(
-        {
-          name: t.function.name,
-          description: t.function.description,
-          parameters: t.function.parameters,
-        },
-        null,
-        0,
-      ),
-    )
-    .join('\n')
-
-  return `## Tools
-
-You have access to a set of tools to help answer the user's question. You can invoke tools by writing a "<${DSML_TOKEN}tool_calls>" block like the following:
-
-<${DSML_TOKEN}tool_calls>
-<${DSML_TOKEN}invoke name="$TOOL_NAME">
-<${DSML_TOKEN}parameter name="$PARAMETER_NAME" string="true|false">$PARAMETER_VALUE</${DSML_TOKEN}parameter>
-...
-</${DSML_TOKEN}invoke>
-<${DSML_TOKEN}invoke name="$TOOL_NAME2">
-...
-</${DSML_TOKEN}invoke>
-</${DSML_TOKEN}tool_calls>
-
-String parameters should be specified as is and set \`string="true"\`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set \`string="false"\`.
-
-If thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.
-
-Otherwise, output directly after </think> with tool calls or final response.
-
-### Available Tool Schemas
-
-${schemas}
-
-You MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.`
 }
 
 type OpenAiChatMsg = {

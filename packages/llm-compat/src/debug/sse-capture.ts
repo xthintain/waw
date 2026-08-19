@@ -1,0 +1,257 @@
+/** 上游 SSE 调试库：原样落盘请求体 + 完整 SSE，只保留最近 TTL（默认 30 分钟）。 */
+import { createWriteStream } from 'node:fs'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { LlmReasoningEffort, LlmWireFormat } from '../types'
+
+export const SSE_DEBUG_TTL_MS = 30 * 60 * 1000
+export const DEFAULT_SSE_DEBUG_DIR = '/tmp/waw-sse-debug'
+
+const SECRET_KEY = /^(api[_-]?key|authorization|token|secret|password|cookie)$/i
+
+export interface SseCaptureMeta {
+  url: string
+  wireFormat: LlmWireFormat
+  model?: string
+  presetId?: string
+  reasoningEffort?: LlmReasoningEffort
+  status?: number
+}
+
+export interface SseCaptureRecord {
+  id: string
+  startedAt: string
+  endedAt?: string
+  bytes: number
+  dir: string
+  meta: SseCaptureMeta
+}
+
+type ProcessEnv = Record<string, string | undefined>
+
+export function sseDebugEnabled(env: ProcessEnv = process.env): boolean {
+  const v = (env.LLM_SSE_DEBUG ?? '').trim().toLowerCase()
+  if (v === '0' || v === 'false' || v === 'off') return false
+  if (v === '1' || v === 'true' || v === 'on') return true
+  return env.VITEST !== 'true' && env.NODE_ENV !== 'test'
+}
+
+export function sseDebugDir(env: ProcessEnv = process.env): string {
+  const d = env.LLM_SSE_DEBUG_DIR?.trim()
+  return d || DEFAULT_SSE_DEBUG_DIR
+}
+
+export function sseDebugTtlMs(env: ProcessEnv = process.env): number {
+  const n = Number(env.LLM_SSE_DEBUG_TTL_MS)
+  return Number.isFinite(n) && n > 0 ? n : SSE_DEBUG_TTL_MS
+}
+
+export function redactForDebug(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redactForDebug)
+  if (!value || typeof value !== 'object') return value
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] = SECRET_KEY.test(k) ? '[redacted]' : redactForDebug(v)
+  }
+  return out
+}
+
+export class SseDebugStore {
+  constructor(
+    private readonly dir: string,
+    private readonly ttlMs: number,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** 边读边写完整 SSE；解析失败不影响落盘。 */
+  capture(
+    body: ReadableStream<Uint8Array>,
+    meta: SseCaptureMeta,
+    requestBody?: unknown,
+  ): ReadableStream<Uint8Array> {
+    const startedAt = this.now()
+    const id = `${new Date(startedAt).toISOString().replace(/[:.]/g, '-')}_${Math.random().toString(36).slice(2, 8)}`
+    const capDir = join(this.dir, id)
+    let bytes = 0
+    let ended = false
+    const file = join(capDir, 'response.sse')
+    const pending: Uint8Array[] = []
+    let writer: ReturnType<typeof createWriteStream> | undefined
+
+    const drain = (): void => {
+      if (!writer) return
+      for (const c of pending) writer.write(c)
+      pending.length = 0
+    }
+
+    const writeChunk = (chunk: Uint8Array): void => {
+      pending.push(chunk)
+      drain()
+    }
+
+    const boot = this.bootCapture(capDir, id, startedAt, meta, requestBody)
+      .then(() => {
+        writer = createWriteStream(file)
+        drain()
+      })
+      .catch(() => undefined)
+
+    const finish = (): void => {
+      if (ended) return
+      ended = true
+      void boot.then(async () => {
+        drain()
+        await new Promise<void>((resolve) => {
+          if (!writer) {
+            resolve()
+            return
+          }
+          writer.end(() => resolve())
+        })
+        const rec: SseCaptureRecord = {
+          id,
+          startedAt: new Date(startedAt).toISOString(),
+          endedAt: new Date(this.now()).toISOString(),
+          bytes,
+          dir: capDir,
+          meta,
+        }
+        await writeFile(join(capDir, 'meta.json'), JSON.stringify(rec, null, 2)).catch(
+          () => undefined,
+        )
+      })
+    }
+
+    const reader = body.getReader()
+    return new ReadableStream<Uint8Array>({
+      pull: async (controller) => {
+        const { done, value } = await reader.read()
+        if (done) {
+          finish()
+          controller.close()
+          return
+        }
+        if (value && value.byteLength) {
+          bytes += value.byteLength
+          writeChunk(value)
+        }
+        controller.enqueue(value)
+      },
+      cancel: async (reason) => {
+        finish()
+        await reader.cancel(reason).catch(() => undefined)
+      },
+    })
+  }
+
+  async list(now = this.now()): Promise<SseCaptureRecord[]> {
+    await this.prune(now)
+    let names: string[] = []
+    try {
+      names = await readdir(this.dir)
+    } catch {
+      return []
+    }
+    const out: SseCaptureRecord[] = []
+    for (const name of names) {
+      const rec = await this.readMeta(join(this.dir, name))
+      if (rec) out.push(rec)
+    }
+    out.sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+    return out
+  }
+
+  async prune(now = this.now()): Promise<number> {
+    let names: string[] = []
+    try {
+      names = await readdir(this.dir)
+    } catch {
+      return 0
+    }
+    const cutoff = now - this.ttlMs
+    let removed = 0
+    for (const name of names) {
+      const capDir = join(this.dir, name)
+      const rec = await this.readMeta(capDir)
+      const started = rec ? Date.parse(rec.startedAt) : NaN
+      let t = started
+      if (!Number.isFinite(t)) {
+        try {
+          t = (await stat(capDir)).mtimeMs
+        } catch {
+          continue
+        }
+      }
+      if (t < cutoff) {
+        await rm(capDir, { recursive: true, force: true }).catch(() => undefined)
+        removed++
+      }
+    }
+    return removed
+  }
+
+  private async bootCapture(
+    capDir: string,
+    id: string,
+    startedAt: number,
+    meta: SseCaptureMeta,
+    requestBody?: unknown,
+  ): Promise<void> {
+    await this.prune(startedAt)
+    await mkdir(capDir, { recursive: true })
+    const rec: SseCaptureRecord = {
+      id,
+      startedAt: new Date(startedAt).toISOString(),
+      bytes: 0,
+      dir: capDir,
+      meta,
+    }
+    await writeFile(join(capDir, 'meta.json'), JSON.stringify(rec, null, 2))
+    if (requestBody !== undefined) {
+      await writeFile(
+        join(capDir, 'request.json'),
+        JSON.stringify(redactForDebug(requestBody), null, 2),
+      )
+    }
+  }
+
+  private async readMeta(capDir: string): Promise<SseCaptureRecord | undefined> {
+    try {
+      const raw = await readFile(join(capDir, 'meta.json'), 'utf8')
+      return JSON.parse(raw) as SseCaptureRecord
+    } catch {
+      return undefined
+    }
+  }
+}
+
+let defaultStore: SseDebugStore | undefined
+
+export function getSseDebugStore(): SseDebugStore {
+  if (!defaultStore) {
+    defaultStore = new SseDebugStore(sseDebugDir(), sseDebugTtlMs())
+  }
+  return defaultStore
+}
+
+/** 测试用：重置单例 */
+export function resetSseDebugStore(): void {
+  defaultStore = undefined
+}
+
+/**
+ * 未启用时原样返回；启用时边解析边把完整 SSE 写入 TTL 窗口目录。
+ * 落盘失败不影响上游解析。
+ */
+export function captureSseResponse(
+  body: ReadableStream<Uint8Array>,
+  meta: SseCaptureMeta,
+  requestBody?: unknown,
+): ReadableStream<Uint8Array> {
+  if (!sseDebugEnabled()) return body
+  try {
+    return getSseDebugStore().capture(body, meta, requestBody)
+  } catch {
+    return body
+  }
+}

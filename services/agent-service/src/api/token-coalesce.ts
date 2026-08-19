@@ -37,6 +37,15 @@ export class StreamTextCoalescer {
     this.emit({ type: this.kind, text, requestId } as CoalesceEvent)
   }
 
+  /** 丢弃未下发缓冲（重连已用快照还原，避免把已计入正文的 token 再推一次） */
+  discard(): void {
+    if (this.timer != null) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+    this.buffer = ''
+  }
+
   get pending(): boolean {
     return this.buffer.length > 0
   }

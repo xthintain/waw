@@ -83,13 +83,14 @@ export function EditProviderModal({
           <span>
             <span className="font-medium">DSML 兼容</span>
             <span className="mt-0.5 block text-xs text-[var(--color-ink-muted)]">
-              DeepSeek 官方/自建：编码侧注入 Tools 说明与 tool_result；解析侧把正文里的 DSML
-              tool_calls 收成真实工具调用。默认关闭。
+              仅勾选后启用：编码侧改写 tool_result；解析侧把正文 DSML
+              收成真实工具调用。未勾选不转写、不自动开启。
             </span>
           </span>
         </label>
         <p className="text-xs text-[var(--color-ink-muted)]">
-          不覆盖采样参数（temperature 等），使用官方 / 提供商默认配置。
+          thinking 开启：temperature=1、top_p=0.95（Claude extended thinking 除外）。thinking
+          关闭：temperature 0–0.2，避免上游落到 1.0。
         </p>
       </div>
     </Modal>

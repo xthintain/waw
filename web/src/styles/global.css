@@ -728,6 +728,54 @@
     overflow-anchor: auto;
   }
 
+  .chat-canvas-shell {
+    position: relative;
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+  }
+
+  .chat-canvas-shell > .chat-canvas {
+    flex: 1;
+  }
+
+  /* 一键到底：悬于输入区上方中央，类似常见 AI 对话页 */
+  .chat-jump-bottom {
+    position: absolute;
+    bottom: 0.85rem;
+    left: 50%;
+    z-index: 20;
+    display: inline-flex;
+    height: 2.25rem;
+    width: 2.25rem;
+    transform: translateX(-50%);
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--color-line);
+    border-radius: 9999px;
+    background: var(--color-surface);
+    color: var(--color-ink-muted);
+    box-shadow:
+      var(--shadow-field),
+      0 6px 18px rgb(31 22 18 / 0.12);
+    transition:
+      color 0.15s ease,
+      background-color 0.15s ease,
+      transform 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+
+  .chat-jump-bottom:hover {
+    color: var(--color-ink);
+    background: var(--color-panel);
+    transform: translateX(-50%) translateY(-1px);
+  }
+
+  .chat-jump-bottom:active {
+    transform: translateX(-50%) translateY(0);
+  }
+
   /* 消息流：主区全宽（与改版前一致），不收窄居中列 */
   .chat-canvas-inner {
     display: flex;
@@ -756,6 +804,20 @@
 
   .chat-composer-inner {
     width: 100%;
+  }
+
+  .chat-regen-btn {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    font-size: 0.75rem;
+    color: var(--color-ink-muted);
+    cursor: pointer;
+  }
+
+  .chat-regen-btn:hover {
+    color: var(--color-ink);
+    text-decoration: underline;
   }
 
   .chat-status-bar {

@@ -258,7 +258,7 @@ export function AddProviderModal({
                   <span>
                     <span className="font-medium">DSML 兼容</span>
                     <span className="mt-0.5 block text-xs text-gray-500">
-                      DeepSeek：编码 Tools/tool_result + 解析正文 DSML tool_calls。默认关。
+                      DeepSeek：仅勾选后启用编码/解析转写；未勾选不自动开启。
                     </span>
                   </span>
                 </label>
@@ -327,7 +327,7 @@ export function AddProviderModal({
             <span>
               <span className="font-medium">DSML 兼容</span>
               <span className="mt-0.5 block text-xs text-gray-500">
-                DeepSeek：编码 Tools/tool_result + 解析正文 DSML tool_calls。默认关。
+                仅勾选后启用编码/解析转写；未勾选不自动开启。
               </span>
             </span>
           </label>

@@ -18,20 +18,20 @@ describe('inferModelConfigDefaults', () => {
     expect(d.supportedReasoningEfforts.length).toBeGreaterThan(1)
   })
 
-  it('DeepSeek Flash 默认 off 且支持多档', () => {
+  it('DeepSeek Flash 默认 medium 且支持多档', () => {
     const d = inferModelConfigDefaults({
       modelId: 'deepseek-ai/DeepSeek-V4-Flash-0731',
     })
-    expect(d.defaultReasoningEffort).toBe('off')
+    expect(d.defaultReasoningEffort).toBe('medium')
     expect(d.supportedReasoningEfforts).toContain('high')
   })
 
-  it('sglang / vllm 预设默认 off', () => {
+  it('sglang / vllm 预设默认 medium', () => {
     expect(
       inferModelConfigDefaults({ presetId: 'sglang', modelId: 'any-model' }).defaultReasoningEffort,
-    ).toBe('off')
+    ).toBe('medium')
     expect(
       inferModelConfigDefaults({ presetId: 'vllm', modelId: 'any-model' }).defaultReasoningEffort,
-    ).toBe('off')
+    ).toBe('medium')
   })
 })

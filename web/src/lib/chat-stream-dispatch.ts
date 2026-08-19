@@ -4,6 +4,7 @@ import type {
   AgentStreamEvent,
   CallToolResult,
   CheckpointSummary,
+  SessionAssistantBlock,
   SessionMessage,
   SessionRuntimeMeta,
 } from '@waw/shared-types'
@@ -23,6 +24,12 @@ import { syncPlanFromServer } from './slash/plan-store'
 import type { ChatRunStatus } from '../components/chat/ChatStatusBar'
 import { createLogger } from '../shared/logger'
 import { useWorkflowRunStore } from '../stores/workflow-run.store'
+import {
+  bindRequestToSession,
+  clearLiveRequest,
+  routeStreamTarget,
+  updateCachedMessages,
+} from './live-run-registry'
 
 const log = createLogger('chat-stream')
 
@@ -131,6 +138,10 @@ export interface ChatStreamCtx {
     totalCount?: number | null
   }) => void
   prependSessionMessages?: (list: SessionMessage[]) => void
+  /** 当前会话是否仍有本地流式续跑（切回时避免 memory_sync 覆盖） */
+  hasLiveStreaming?: (sessionId: string) => boolean
+  /** run_started 时绑定 request→发起时的会话（切走后 sessionIdRef 已变） */
+  noteRunStarted?: (requestId: string) => void
 }
 
 type HandlerMap = {
@@ -155,6 +166,25 @@ function patchStreamingMessage(
   return next
 }
 
+/** 按 request 所属会话更新可见画布或后台缓存 */
+function applyMessagesForRequest(
+  ctx: ChatStreamCtx,
+  requestId: string,
+  updater: (prev: ChatUiMessage[]) => ChatUiMessage[],
+): 'visible' | 'cache' {
+  const route = routeStreamTarget(requestId, ctx.sessionIdRef.current)
+  if (route.mode === 'cache') {
+    updateCachedMessages(route.sessionId, updater)
+    return 'cache'
+  }
+  ctx.setMessages(updater)
+  return 'visible'
+}
+
+function isVisibleRequest(ctx: ChatStreamCtx, requestId: string): boolean {
+  return routeStreamTarget(requestId, ctx.sessionIdRef.current).mode === 'visible'
+}
+
 const toolCallByName: Record<
   string,
   (event: Extract<AgentStreamEvent, { type: 'tool_call' }>, ctx: ChatStreamCtx) => void
@@ -162,9 +192,28 @@ const toolCallByName: Record<
   session: (event, ctx) => {
     const args = event.args as { sessionId?: string }
     if (args.sessionId) {
-      ctx.sessionIdRef.current = args.sessionId
-      ctx.setActiveSessionId(args.sessionId)
-      ctx.bumpSessionList()
+      bindRequestToSession(event.requestId, args.sessionId)
+      const visible = ctx.sessionIdRef.current
+      // 仅当仍停在 new / 本会话时推进可见会话；用户已切走则不抢焦点
+      if (!visible || visible === 'new' || visible === args.sessionId) {
+        ctx.sessionIdRef.current = args.sessionId
+        ctx.setActiveSessionId(args.sessionId)
+        ctx.bumpSessionList()
+        ctx.setMessages((prev) =>
+          prev.map((m) =>
+            m.requestId === null && m.streaming ? { ...m, requestId: event.requestId } : m,
+          ),
+        )
+        ctx.setActiveRequestId(event.requestId)
+        ctx.setCheckpoint(null)
+      } else {
+        updateCachedMessages(args.sessionId, (prev) =>
+          prev.map((m) =>
+            m.requestId === null && m.streaming ? { ...m, requestId: event.requestId } : m,
+          ),
+        )
+      }
+      return
     }
     ctx.setMessages((prev) =>
       prev.map((m) =>
@@ -180,7 +229,7 @@ function handleGenericToolCall(
   event: Extract<AgentStreamEvent, { type: 'tool_call' }>,
   ctx: ChatStreamCtx,
 ): void {
-  ctx.setMessages((prev) =>
+  applyMessagesForRequest(ctx, event.requestId, (prev) =>
     patchStreamingMessage(prev, event.requestId, (m) => {
       if (!m.streaming) return m
       const base = ensureBlocks(m.blocks, m.text)
@@ -200,14 +249,20 @@ const handlers: HandlerMap = {
     ctx.setActiveSessionId(event.sessionId)
     syncGoalFromServer(event.goal)
     syncPlanFromServer(event.plan)
-    ctx.applySessionMessages(event.messages)
+    // 本会话仍有本地进行中的流：保留画布，避免 sync 用未落盘正文盖掉流式内容
+    const liveBusy = ctx.hasLiveStreaming?.(event.sessionId) ?? false
+    if (!liveBusy) {
+      ctx.applySessionMessages(event.messages)
+    }
     ctx.setHistoryMeta?.({
       hasMoreOlder: event.hasMoreOlder ?? false,
       historyLoading: false,
       totalCount: event.totalCount ?? event.messages.length,
     })
     ctx.setSessionLoading(false)
-    ctx.setCheckpoint(event.checkpoint)
+    if (!liveBusy) {
+      ctx.setCheckpoint(event.checkpoint)
+    }
     ctx.llm.applySessionMeta(event.sessionMeta)
     {
       const meta = event.sessionMeta
@@ -236,6 +291,34 @@ const handlers: HandlerMap = {
     if (event.checkpoint?.status === 'awaiting_hitl' && event.checkpoint.pendingHitl) {
       ctx.setPendingHtl(event.checkpoint.pendingHitl)
     }
+    // 服务端后台续跑：重连后必须恢复 busy + requestId，否则中断按钮会因无 requestId 被禁用
+    if (event.activeRun?.requestId) {
+      const rid = event.activeRun.requestId
+      ctx.noteRunStarted?.(rid)
+      ctx.setActiveRequestId(rid)
+      ctx.setBusy(true)
+      ctx.setRunStatus((s) => ({
+        usedTokens: s?.usedTokens ?? 0,
+        limitTokens: s?.limitTokens ?? ctx.llm.selected?.model.contextTokens ?? 128000,
+        thresholdTokens:
+          s?.thresholdTokens ??
+          ctx.llm.selected?.model.compressThresholdTokens ??
+          Math.floor((s?.limitTokens ?? ctx.llm.selected?.model.contextTokens ?? 128000) * 0.8),
+        compressed: s?.compressed ?? false,
+        elapsedMs: s?.elapsedMs ?? 0,
+        running: true,
+        gitBranch: s?.gitBranch,
+        gitRemote: s?.gitRemote,
+        remoteLabel: s?.remoteLabel,
+        remoteStatus: s?.remoteStatus,
+        workspaceName: s?.workspaceName,
+        primaryRoot: s?.primaryRoot,
+        writableRoots: s?.writableRoots,
+      }))
+      if (!liveBusy) {
+        ctx.setMessages((prev) => applyActiveRunSnapshot(prev, event.activeRun!))
+      }
+    }
   },
 
   history_page: (event, ctx) => {
@@ -252,6 +335,8 @@ const handlers: HandlerMap = {
   },
 
   run_started: (event, ctx) => {
+    ctx.noteRunStarted?.(event.requestId)
+    if (!isVisibleRequest(ctx, event.requestId)) return
     ctx.runStartedAt.current = Date.parse(event.startedAt)
     ctx.setRunStatus((s) => ({
       usedTokens: s?.usedTokens ?? 0,
@@ -268,9 +353,11 @@ const handlers: HandlerMap = {
       remoteLabel: s?.remoteLabel,
       remoteStatus: s?.remoteStatus,
     }))
+    ctx.setActiveRequestId(event.requestId)
   },
 
   context_stats: (event, ctx) => {
+    if (!isVisibleRequest(ctx, event.requestId)) return
     ctx.setRunStatus((s) => ({
       usedTokens: event.usedTokens,
       // run 进行中：limit/threshold/compressed 保持 run 开始时快照；结束后才采纳重算结果
@@ -289,6 +376,7 @@ const handlers: HandlerMap = {
   },
 
   run_timing: (event, ctx) => {
+    if (!isVisibleRequest(ctx, event.requestId)) return
     // 权威耗时：整轮 run（含多轮 tool）；run 结束后以服务端为准校准
     ctx.setRunStatus((s) => {
       if (!s) return s
@@ -323,7 +411,7 @@ const handlers: HandlerMap = {
 
   tool_result: (event, ctx) => {
     activateWorkflowRunFromToolResult(event, ctx)
-    ctx.setMessages((prev) =>
+    applyMessagesForRequest(ctx, event.requestId, (prev) =>
       patchStreamingMessage(prev, event.requestId, (m) => {
         const base = ensureBlocks(m.blocks, m.text)
         const blocks = finishAssistantTool(base, event.callId, event.result)
@@ -343,7 +431,7 @@ const handlers: HandlerMap = {
   },
 
   token: (event, ctx) => {
-    ctx.setMessages((prev) =>
+    applyMessagesForRequest(ctx, event.requestId, (prev) =>
       patchStreamingMessage(prev, event.requestId, (m) => {
         const base = ensureBlocks(m.blocks, m.text)
         const blocks = appendAssistantToken(base, event.text)
@@ -353,7 +441,7 @@ const handlers: HandlerMap = {
   },
 
   thinking: (event, ctx) => {
-    ctx.setMessages((prev) =>
+    applyMessagesForRequest(ctx, event.requestId, (prev) =>
       patchStreamingMessage(prev, event.requestId, (m) => {
         const base = ensureBlocks(m.blocks, m.text)
         const blocks = appendAssistantThinking(base, event.text)
@@ -363,9 +451,8 @@ const handlers: HandlerMap = {
   },
 
   interrupted: (event, ctx) => {
-    ctx.runStartedAt.current = null
-    ctx.setRunStatus((s) => (s ? { ...s, running: false } : s))
-    ctx.setMessages((prev) =>
+    const visible = isVisibleRequest(ctx, event.requestId)
+    applyMessagesForRequest(ctx, event.requestId, (prev) =>
       prev.map((m) => {
         if (m.requestId !== event.requestId) return m
         const blocks = finishOpenThinking(ensureBlocks(m.blocks, m.text))
@@ -377,6 +464,10 @@ const handlers: HandlerMap = {
         }
       }),
     )
+    clearLiveRequest(event.requestId)
+    if (!visible) return
+    ctx.runStartedAt.current = null
+    ctx.setRunStatus((s) => (s ? { ...s, running: false } : s))
     ctx.setBusy(false)
     ctx.setActiveRequestId(null)
     ctx.setCheckpoint({
@@ -387,15 +478,21 @@ const handlers: HandlerMap = {
   },
 
   done: (event, ctx) => {
-    ctx.runStartedAt.current = null
-    ctx.setRunStatus((s) => (s ? { ...s, running: false } : s))
-    ctx.setMessages((prev) =>
+    const visible = isVisibleRequest(ctx, event.requestId)
+    applyMessagesForRequest(ctx, event.requestId, (prev) =>
       prev.map((m) => {
         if (m.requestId !== event.requestId) return m
         const blocks = finishOpenThinking(ensureBlocks(m.blocks, m.text))
         return { ...m, blocks, text: textFromBlocks(blocks), streaming: false }
       }),
     )
+    clearLiveRequest(event.requestId)
+    if (!visible) {
+      ctx.bumpSessionList()
+      return
+    }
+    ctx.runStartedAt.current = null
+    ctx.setRunStatus((s) => (s ? { ...s, running: false } : s))
     ctx.setBusy(false)
     ctx.setActiveRequestId(null)
     ctx.setCheckpoint(null)
@@ -403,15 +500,18 @@ const handlers: HandlerMap = {
   },
 
   error: (event, ctx) => {
-    ctx.runStartedAt.current = null
-    ctx.setRunStatus((s) => (s ? { ...s, running: false } : s))
-    ctx.setMessages((prev) =>
+    const visible = isVisibleRequest(ctx, event.requestId)
+    applyMessagesForRequest(ctx, event.requestId, (prev) =>
       prev.map((m) =>
         m.requestId === event.requestId
           ? { ...m, text: m.text + `\n\n**[错误]** ${event.message}`, streaming: false }
           : m,
       ),
     )
+    clearLiveRequest(event.requestId)
+    if (!visible) return
+    ctx.runStartedAt.current = null
+    ctx.setRunStatus((s) => (s ? { ...s, running: false } : s))
     ctx.setBusy(false)
     ctx.setActiveRequestId(null)
     ctx.setCheckpoint(null)
@@ -426,6 +526,59 @@ export function dispatchChatStreamEvent(event: AgentStreamEvent, ctx: ChatStream
   const handler = handlers[event.type] as
     ((e: AgentStreamEvent, c: ChatStreamCtx) => void) | undefined
   handler?.(event, ctx)
+}
+
+/** 与 agent-service `inProgressUiMessageId` 对齐：重连后识别半截助手草稿 */
+export function inProgressUiMessageId(requestId: string): string {
+  return `in-progress:${requestId}`
+}
+
+export function applyActiveRunSnapshot(
+  prev: ChatUiMessage[],
+  active: { requestId: string; text?: string; blocks?: SessionAssistantBlock[] },
+): ChatUiMessage[] {
+  const rid = active.requestId
+  const draftId = inProgressUiMessageId(rid)
+  const snapshot = activeRunPartialToUi(active)
+  const idx = prev.findIndex(
+    (m) => m.id === draftId || m.requestId === rid || (m.role === 'assistant' && m.streaming),
+  )
+  if (idx >= 0) {
+    const m = prev[idx]!
+    const next = prev.slice()
+    next[idx] = {
+      ...m,
+      requestId: rid,
+      streaming: true,
+      text: snapshot.text || m.text,
+      blocks: snapshot.blocks.length ? snapshot.blocks : m.blocks,
+    }
+    return next
+  }
+  return [
+    ...prev,
+    {
+      id: draftId,
+      role: 'assistant',
+      text: snapshot.text,
+      requestId: rid,
+      streaming: true,
+      blocks: snapshot.blocks,
+    },
+  ]
+}
+
+function activeRunPartialToUi(active: { text?: string; blocks?: SessionAssistantBlock[] }): {
+  text: string
+  blocks: AssistantBlock[]
+} {
+  const blocks =
+    assistantBlocksFromSession({
+      role: 'assistant',
+      text: active.text ?? '',
+      blocks: active.blocks,
+    }) ?? []
+  return { text: active.text || textFromBlocks(blocks), blocks }
 }
 
 export function messagesFromSession(list: SessionMessage[]): ChatUiMessage[] {

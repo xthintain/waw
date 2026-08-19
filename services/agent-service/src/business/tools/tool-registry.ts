@@ -51,6 +51,8 @@ export interface OpenAiTool {
   function: {
     name: string
     description?: string
+    /** 由 llm-compat wire 层统一补 true；此处可选预声明 */
+    strict?: boolean
     parameters: ToolDefinition['inputSchema']
   }
 }

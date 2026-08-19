@@ -112,8 +112,10 @@ export function ensureBlocks(
   blocks: AssistantBlock[] | undefined,
   fallbackText = '',
 ): AssistantBlock[] {
-  if (blocks?.length) return blocks
-  if (fallbackText) return [{ kind: 'text', text: fallbackText }]
+  if (blocks?.length) return sanitizeAssistantBlocks(blocks)
+  if (fallbackText) {
+    return sanitizeAssistantBlocks([{ kind: 'text', text: fallbackText }])
+  }
   return []
 }
 

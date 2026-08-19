@@ -263,3 +263,132 @@ describe('messagesFromSession', () => {
     expect(ui.map((m) => m.text)).toEqual(['帮我看黄金', '好的'])
   })
 })
+
+describe('memory_sync activeRun 重连还原半截回复', () => {
+  function ctxWithSessionApply(messages: ChatUiMessage[]): ChatStreamCtx {
+    const ctx = createCtx(messages)
+    ctx.applySessionMessages = (list) => {
+      messages.splice(0, messages.length, ...messagesFromSession(list))
+    }
+    return ctx
+  }
+
+  it('用 activeRun.text/blocks 填流式气泡，而不是空气泡', () => {
+    const messages: ChatUiMessage[] = []
+    const ctx = ctxWithSessionApply(messages)
+    dispatchChatStreamEvent(
+      {
+        type: 'memory_sync',
+        sessionId: 's-current',
+        messages: [
+          {
+            id: 'u1',
+            role: 'user',
+            text: '继续',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        checkpoint: null,
+        activeRun: {
+          requestId: 'r-live',
+          text: '正确应是 Tab2 diamond',
+          blocks: [{ kind: 'text', text: '正确应是 Tab2 diamond' }],
+        },
+      },
+      ctx,
+    )
+    expect(messages).toHaveLength(2)
+    expect(messages[1]).toMatchObject({
+      id: 'in-progress:r-live',
+      requestId: 'r-live',
+      streaming: true,
+      text: '正确应是 Tab2 diamond',
+    })
+    expect(ctx.setBusy).toHaveBeenCalledWith(true)
+  })
+
+  it('已有 in-progress 草稿时不重复插入，并采纳更新的快照', () => {
+    const messages: ChatUiMessage[] = []
+    const ctx = ctxWithSessionApply(messages)
+    dispatchChatStreamEvent(
+      {
+        type: 'memory_sync',
+        sessionId: 's-current',
+        messages: [
+          {
+            id: 'u1',
+            role: 'user',
+            text: '继续',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'in-progress:r-live',
+            role: 'assistant',
+            text: '正确应是',
+            createdAt: '2026-01-01T00:00:01.000Z',
+            blocks: [{ kind: 'text', text: '正确应是' }],
+          },
+        ],
+        checkpoint: null,
+        activeRun: {
+          requestId: 'r-live',
+          text: '正确应是 Tab2 diamond',
+          blocks: [{ kind: 'text', text: '正确应是 Tab2 diamond' }],
+        },
+      },
+      ctx,
+    )
+    expect(messages.filter((m) => m.role === 'assistant')).toHaveLength(1)
+    expect(messages.at(-1)).toMatchObject({
+      id: 'in-progress:r-live',
+      requestId: 'r-live',
+      streaming: true,
+      text: '正确应是 Tab2 diamond',
+    })
+  })
+
+  it('重连还原后后续 token 追加在同一气泡', () => {
+    const messages: ChatUiMessage[] = []
+    const ctx = ctxWithSessionApply(messages)
+    dispatchChatStreamEvent(
+      {
+        type: 'memory_sync',
+        sessionId: 's-current',
+        messages: [],
+        checkpoint: null,
+        activeRun: {
+          requestId: 'r-live',
+          text: 'Hello',
+          blocks: [{ kind: 'text', text: 'Hello' }],
+        },
+      },
+      ctx,
+    )
+    dispatchChatStreamEvent({ type: 'token', text: ' world', requestId: 'r-live' }, ctx)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.text).toBe('Hello world')
+    expect(messages[0]?.streaming).toBe(true)
+  })
+
+  it('本地已有流式气泡时仍恢复 activeRequestId / busy，否则无法点中断', () => {
+    const messages: ChatUiMessage[] = [
+      { id: 'a', role: 'assistant', text: '半截', requestId: 'r-live', streaming: true },
+    ]
+    const ctx = ctxWithSessionApply(messages)
+    ctx.hasLiveStreaming = () => true
+    dispatchChatStreamEvent(
+      {
+        type: 'memory_sync',
+        sessionId: 's-current',
+        messages: [],
+        checkpoint: null,
+        activeRun: { requestId: 'r-live', text: '半截' },
+      },
+      ctx,
+    )
+    expect(ctx.setActiveRequestId).toHaveBeenCalledWith('r-live')
+    expect(ctx.setBusy).toHaveBeenCalledWith(true)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.text).toBe('半截')
+  })
+})

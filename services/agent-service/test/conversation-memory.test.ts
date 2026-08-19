@@ -84,6 +84,26 @@ describe('InMemoryConversationMemory', () => {
     const ui = mem.getUiMessages('s1', 'u1')
     expect(ui[0]?.blocks).toHaveLength(2)
   })
+
+  it('upsertInProgressAssistant 按 requestId 覆盖半截助手，remove 后消失', () => {
+    const mem = new InMemoryConversationMemory()
+    mem.appendUiMessage('s1', 'u1', { role: 'user', text: '问' })
+    mem.upsertInProgressAssistant('s1', 'u1', {
+      requestId: 'r1',
+      text: '半',
+      blocks: [{ kind: 'text', text: '半' }],
+    })
+    mem.upsertInProgressAssistant('s1', 'u1', {
+      requestId: 'r1',
+      text: '半截',
+      blocks: [{ kind: 'text', text: '半截' }],
+    })
+    const ui = mem.getUiMessages('s1', 'u1')
+    expect(ui).toHaveLength(2)
+    expect(ui[1]).toMatchObject({ id: 'in-progress:r1', text: '半截' })
+    mem.removeInProgressAssistant('s1', 'u1', 'r1')
+    expect(mem.getUiMessages('s1', 'u1').map((m) => m.id)).toEqual([ui[0]!.id])
+  })
 })
 
 describe('llmMessagesToUi', () => {

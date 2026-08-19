@@ -43,7 +43,7 @@ export interface LlmProviderProfile {
   websiteUrl?: string
   category?: string
   /**
-   * DeepSeek DSML 兼容：编码侧注入 Tools/DSML 说明并把 tool 回合收成 tool_result；
+   * DeepSeek DSML 兼容：编码侧把 tool 回合收成 tool_result（不向 system 注入 DSML 说明书）；
    * 解析侧把正文里的 DSML tool_calls 收成结构化 tool_call。默认关闭。
    */
   dsmlCompat?: boolean
@@ -88,6 +88,8 @@ export interface LlmOpenAiTool {
   function: {
     name: string
     description?: string
+    /** vLLM / OpenAI strict tool calling；wire 层会默认补 true */
+    strict?: boolean
     parameters: Record<string, unknown>
   }
 }
@@ -97,6 +99,11 @@ export interface LlmWireContext {
   messages: LlmMessage[]
   signal: AbortSignal
   tools?: LlmOpenAiTool[]
+  /**
+   * 显式 tool_choice；不传则按 messages 推断（执行类 → required，闲聊/tool 回喂 → auto）。
+   * @see inferToolChoice
+   */
+  toolChoice?: 'auto' | 'required' | 'none'
   reasoningEffort?: LlmReasoningEffort
   systemPrompt?: string
 }

@@ -102,17 +102,24 @@ export function App() {
   }, [token])
 
   // 全局 WS 订阅：确保连接存在，并把 HITL 事件写入全局 store（任意页弹窗）。
-  // 注意：不接管 run 流式事件（仍由 ChatPage 处理），此处只兜底 HITL + 保持连接。
+  // 注意：不接管 run 流式事件（仍由 ChatPage 处理），此处只兜底 HITL + 保持连接/断线重连。
   useEffect(() => {
     if (!token) return
     const ws = getAgentWs()
-    void useAuthStore
-      .getState()
-      .ensureFreshAccessToken()
-      .then((access) => {
-        if (access) ws.connect(access)
-      })
-      .catch(() => undefined)
+    let cancelled = false
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+
+    const connect = (): void => {
+      void useAuthStore
+        .getState()
+        .ensureFreshAccessToken()
+        .then((access) => {
+          if (!cancelled && access) ws.connect(access)
+        })
+        .catch(() => undefined)
+    }
+
+    connect()
     const unsub = ws.subscribe({
       onEvent: (e) => {
         if (e.type === 'human_in_the_loop') {
@@ -125,8 +132,18 @@ export function App() {
           })
         }
       },
+      onClose: () => {
+        if (cancelled) return
+        // 短暂断线后自动重连；服务端 run 后台续跑，sync 时经 activeRun 再挂上
+        if (reconnectTimer) clearTimeout(reconnectTimer)
+        reconnectTimer = setTimeout(connect, 800)
+      },
     })
-    return unsub
+    return () => {
+      cancelled = true
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      unsub()
+    }
   }, [token])
 
   if (!token) {

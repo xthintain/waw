@@ -37,7 +37,7 @@ export interface RunParams {
   /** 中断原因回调前的半截 assistant 文本 */
   onPartialText?: (text: string) => void
   /** 中断原因（供 interrupted 事件） */
-  interruptReason?: 'user_interrupt' | 'disconnect' | 'client_abort'
+  interruptReason?: 'user_interrupt' | 'disconnect' | 'client_abort' | 'regenerate'
   /** 单次 run 的 LLM 选项（模型 / 推理强度） */
   llmOptions?: import('../business/llm-provider').LlmStreamOptions
   /** 当前用户（工具上下文透传） */

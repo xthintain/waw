@@ -1,6 +1,14 @@
 import { buildAuthHeaders } from '../auth'
 import { buildUpstreamUrl } from '../endpoint'
+import { captureSseResponse } from '../debug/sse-capture'
 import { applyReasoningToBody } from '../reasoning'
+import { applySamplingToBody } from '../sampling'
+import {
+  inferToolChoice,
+  prepareStrictOpenAiTools,
+  toAnthropicToolChoice,
+  type LlmToolChoice,
+} from '../tool-choice'
 import type {
   LlmMessage,
   LlmOpenAiTool,
@@ -8,6 +16,7 @@ import type {
   LlmWireAdapter,
   LlmWireContext,
 } from '../types'
+import { readStreamChunk, releaseReader } from './read-stream'
 
 interface ToolAcc {
   id: string
@@ -30,17 +39,19 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
       messages,
       tools,
       ctx.systemPrompt,
+      ctx.toolChoice,
     )
-    applyReasoningToBody(
-      {
-        wireFormat: 'anthropic_messages',
-        baseUrl: profile.baseUrl,
-        model: profile.model,
-        presetId: profile.presetId,
-      },
-      body,
-      ctx.reasoningEffort,
-    )
+    const reasoningCtx = {
+      wireFormat: 'anthropic_messages' as const,
+      baseUrl: profile.baseUrl,
+      model: profile.model,
+      presetId: profile.presetId,
+    }
+    applyReasoningToBody(reasoningCtx, body, ctx.reasoningEffort)
+    applySamplingToBody(reasoningCtx, body, {
+      effort: ctx.reasoningEffort,
+      temperature: profile.temperature,
+    })
 
     const res = await fetch(url, {
       method: 'POST',
@@ -58,7 +69,21 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
       )
     }
 
-    yield* parseAnthropicSse(res.body, signal)
+    yield* parseAnthropicSse(
+      captureSseResponse(
+        res.body,
+        {
+          url,
+          wireFormat: 'anthropic_messages',
+          model: profile.model,
+          presetId: profile.presetId,
+          reasoningEffort: ctx.reasoningEffort,
+          status: res.status,
+        },
+        body,
+      ),
+      signal,
+    )
   }
 }
 
@@ -68,6 +93,7 @@ export function buildAnthropicBody(
   messages: LlmMessage[],
   tools?: LlmOpenAiTool[],
   systemPrompt?: string,
+  toolChoice?: LlmToolChoice,
 ): Record<string, unknown> {
   const anthropicMessages: Array<{ role: string; content: unknown }> = []
 
@@ -122,11 +148,14 @@ export function buildAnthropicBody(
     body.system = systemPrompt.trim()
   }
   if (tools?.length) {
-    body.tools = tools.map((t) => ({
+    const prepared = prepareStrictOpenAiTools(tools)
+    body.tools = prepared.map((t) => ({
       name: t.function.name,
       description: t.function.description,
       input_schema: t.function.parameters,
+      strict: true,
     }))
+    body.tool_choice = toAnthropicToolChoice(toolChoice ?? inferToolChoice(messages, prepared))
   }
   return body
 }
@@ -150,8 +179,8 @@ async function* parseAnthropicSse(
   try {
     for (;;) {
       if (signal.aborted) break
-      const { value, done } = await reader.read()
-      if (done) break
+      const { value, done } = await readStreamChunk(reader, signal)
+      if (done || signal.aborted) break
       buffer += decoder.decode(value, { stream: true })
       const blocks = buffer.split('\n\n')
       buffer = blocks.pop() ?? ''
@@ -211,7 +240,7 @@ async function* parseAnthropicSse(
       }
     }
   } finally {
-    reader.releaseLock()
+    releaseReader(reader)
   }
 }
 

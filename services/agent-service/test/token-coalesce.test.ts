@@ -36,4 +36,13 @@ describe('TokenCoalescer / StreamTextCoalescer', () => {
     vi.advanceTimersByTime(TOKEN_COALESCE_MS)
     expect(emitted).toEqual([{ type: 'thinking', text: '想法', requestId: 'r1' }])
   })
+
+  it('discard 丢弃缓冲且不 emit', () => {
+    const emitted: unknown[] = []
+    const c = new TokenCoalescer(TOKEN_COALESCE_MS, (e) => emitted.push(e))
+    c.push({ type: 'token', text: 'a', requestId: 'r1' })
+    c.discard()
+    vi.advanceTimersByTime(TOKEN_COALESCE_MS)
+    expect(emitted).toEqual([])
+  })
 })

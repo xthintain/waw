@@ -7,6 +7,13 @@ import { useSlashInput } from '../../lib/slash/useSlashInput'
 import type { SlashDispatchResult } from '../../lib/slash/types'
 import { executeWorkflowSlash, workflowSlashErrorMessage } from '../../lib/slash/workflow-action'
 import { SlashSuggestMenu } from './SlashSuggestMenu'
+import {
+  isCursorOnFirstLine,
+  isCursorOnLastLine,
+  loadInputHistory,
+  pushInputHistory,
+  saveInputHistory,
+} from '../../lib/input-history'
 
 const log = createLogger('ChatInput')
 
@@ -55,6 +62,9 @@ export interface ChatInputProps {
   resources?: import('../../lib/slash/types').SlashResourceItem[]
   /** 当前对话 session；/workflow run|status|stop 默认绑定此 ID */
   sessionId?: string | null
+  /** 有上一轮用户消息时可重新生成助手回复 */
+  canRegenerate?: boolean
+  onRegenerate?: () => void
 }
 
 export function ChatInput({
@@ -64,7 +74,6 @@ export function ChatInput({
   onPickFiles,
   onSubmit,
   onInterrupt,
-  activeRequestId,
   onSlashPanel,
   onSystemNotice,
   onGoalControl,
@@ -72,11 +81,22 @@ export function ChatInput({
   onConfirmPlanBeforeSend,
   resources = [],
   sessionId = null,
+  canRegenerate = false,
+  onRegenerate,
 }: ChatInputProps) {
   const [input, setInput] = useState('')
   const [cursor, setCursor] = useState(0)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const historyRef = useRef<string[]>([])
+  const historyIndexRef = useRef(-1)
+  const draftRef = useRef('')
+
+  useEffect(() => {
+    historyRef.current = loadInputHistory(sessionId)
+    historyIndexRef.current = -1
+    draftRef.current = ''
+  }, [sessionId])
 
   const slash = useSlashInput({
     value: input,
@@ -97,9 +117,18 @@ export function ChatInput({
     [resources],
   )
 
+  const rememberInput = (raw: string): void => {
+    const next = pushInputHistory(historyRef.current, raw)
+    historyRef.current = next
+    saveInputHistory(sessionId, next)
+    historyIndexRef.current = -1
+    draftRef.current = ''
+  }
+
   const send = useCallback(() => {
     const text = input.trim()
     if (!text && pendingFiles.length === 0) return
+    if (text) rememberInput(text)
 
     const resolved = resolveSubmit(text)
     log.info('submit', { kind: resolved.kind, busy })
@@ -150,6 +179,12 @@ export function ChatInput({
       return
     }
 
+    // 运行中禁止再发普通消息（/btw 除外）；勿清空输入
+    if (busy && resolved.kind !== 'btw') {
+      onSystemNotice?.('当前仍在回复，请先中断或等结束后再发送')
+      return
+    }
+
     const buildPayload = (): ChatSubmitPayload | null => {
       if (resolved.kind === 'btw') {
         if (busy) {
@@ -191,6 +226,8 @@ export function ChatInput({
       }
       onSubmit(payload)
       setInput('')
+      // 发送后保持焦点，便于连续输入
+      queueMicrotask(() => textareaRef.current?.focus())
     })()
   }, [
     input,
@@ -220,6 +257,19 @@ export function ChatInput({
       ta.style.overflowY = 'hidden'
     }
   }, [input])
+
+  // 回复结束后若焦点落在页面空白处，收回输入框（避免 busy 期间曾 disabled 导致的失焦残留）
+  const prevBusyRef = useRef(busy)
+  useEffect(() => {
+    const wasBusy = prevBusyRef.current
+    prevBusyRef.current = busy
+    if (wasBusy && !busy) {
+      const ae = document.activeElement
+      if (!ae || ae === document.body || ae === document.documentElement) {
+        textareaRef.current?.focus()
+      }
+    }
+  }, [busy])
 
   return (
     <div className="relative">
@@ -251,6 +301,28 @@ export function ChatInput({
         >
           📎
         </button>
+        <button
+          type="button"
+          className="ui-btn-ghost px-3 py-2"
+          disabled={!canRegenerate || !connected}
+          onClick={() => onRegenerate?.()}
+          title="重新生成上一轮回复"
+          aria-label="重新生成"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            className="h-4 w-4"
+            aria-hidden
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M3 12a9 9 0 1 0 3-6.7" />
+            <path d="M3 4v5h5" />
+          </svg>
+        </button>
         <textarea
           ref={textareaRef}
           value={input}
@@ -275,6 +347,58 @@ export function ChatInput({
           }}
           onKeyDown={(e) => {
             if (slash.handleKeyDown(e)) return
+            if (e.key === 'ArrowUp' && !e.altKey && !e.metaKey && !e.ctrlKey) {
+              const ta = e.currentTarget
+              if (!isCursorOnFirstLine(input, ta.selectionStart ?? 0)) return
+              const hist = historyRef.current
+              if (!hist.length) return
+              e.preventDefault()
+              if (historyIndexRef.current < 0) draftRef.current = input
+              const nextIdx =
+                historyIndexRef.current < 0
+                  ? hist.length - 1
+                  : Math.max(0, historyIndexRef.current - 1)
+              historyIndexRef.current = nextIdx
+              const v = hist[nextIdx] ?? ''
+              setInput(v)
+              queueMicrotask(() => {
+                const el = textareaRef.current
+                if (!el) return
+                el.selectionStart = el.selectionEnd = v.length
+                setCursor(v.length)
+              })
+              return
+            }
+            if (e.key === 'ArrowDown' && !e.altKey && !e.metaKey && !e.ctrlKey) {
+              const ta = e.currentTarget
+              if (!isCursorOnLastLine(input, ta.selectionStart ?? 0)) return
+              if (historyIndexRef.current < 0) return
+              e.preventDefault()
+              const hist = historyRef.current
+              const nextIdx = historyIndexRef.current + 1
+              if (nextIdx >= hist.length) {
+                historyIndexRef.current = -1
+                const draft = draftRef.current
+                setInput(draft)
+                queueMicrotask(() => {
+                  const el = textareaRef.current
+                  if (!el) return
+                  el.selectionStart = el.selectionEnd = draft.length
+                  setCursor(draft.length)
+                })
+                return
+              }
+              historyIndexRef.current = nextIdx
+              const v = hist[nextIdx] ?? ''
+              setInput(v)
+              queueMicrotask(() => {
+                const el = textareaRef.current
+                if (!el) return
+                el.selectionStart = el.selectionEnd = v.length
+                setCursor(v.length)
+              })
+              return
+            }
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
               send()
@@ -283,27 +407,18 @@ export function ChatInput({
           placeholder="/goal /loop · $资源名 · @路径"
           rows={1}
           className="ui-field min-h-[2.75rem] flex-1 resize-none overflow-y-hidden font-mono text-sm leading-relaxed"
-          disabled={busy}
         />
         {busy ? (
           <button
             type="button"
             onClick={onInterrupt}
-            disabled={activeRequestId === null}
-            aria-label={activeRequestId ? '中断' : '处理中'}
-            title={activeRequestId ? '中断' : '处理中…'}
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-600 text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label="中断"
+            title="中断"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-600 text-white transition hover:bg-red-700"
           >
-            {activeRequestId ? (
-              <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden fill="currentColor">
-                <rect x="6" y="6" width="12" height="12" rx="1.5" />
-              </svg>
-            ) : (
-              <span
-                className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white"
-                aria-hidden
-              />
-            )}
+            <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden fill="currentColor">
+              <rect x="6" y="6" width="12" height="12" rx="1.5" />
+            </svg>
           </button>
         ) : (
           <button

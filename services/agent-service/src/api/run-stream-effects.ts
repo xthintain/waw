@@ -26,7 +26,9 @@ export interface RunStreamDeps {
   startedAt: number
   run: {
     messages: LlmMessage[]
-    reason: 'user_interrupt' | 'disconnect' | 'client_abort'
+    reason: 'user_interrupt' | 'disconnect' | 'client_abort' | 'regenerate'
+    /** false 后不再把半截助手写回 memory（done / 中断已定稿） */
+    liveDraft: boolean
   }
   contextCompressed?: boolean
   memory: ConversationMemory
@@ -77,6 +79,8 @@ const effects: EffectMap = {
       return { action: 'skip_send' }
     }
     state.completed = true
+    deps.run.liveDraft = false
+    deps.memory.removeInProgressAssistant(deps.sessionId, deps.userId, deps.requestId)
     const finalized = finalizeUiBlocks(state.uiBlocks)
     const textOnly = textFromUiBlocks(finalized).trim() || state.assistantUi.trim()
     if (textOnly || finalized.some((b) => b.kind === 'tool' || b.kind === 'thinking')) {
@@ -98,8 +102,14 @@ const effects: EffectMap = {
   },
 
   interrupted: (event, state, deps) => {
+    deps.run.liveDraft = false
+    if (deps.run.reason === 'regenerate') {
+      deps.memory.removeInProgressAssistant(deps.sessionId, deps.userId, deps.requestId)
+      return { action: 'skip_send' }
+    }
     const forwarded: AgentStreamEvent = { ...event, reason: deps.run.reason }
     deps.persistInterruptedCheckpoint()
+    deps.memory.removeInProgressAssistant(deps.sessionId, deps.userId, deps.requestId)
     if ((state.assistantUi || state.uiBlocks.length) && deps.run.reason !== 'disconnect') {
       const finalized = finalizeUiBlocks(state.uiBlocks)
       const textOnly = textFromUiBlocks(finalized).trim() || state.assistantUi.trim()

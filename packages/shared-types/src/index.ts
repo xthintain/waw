@@ -262,7 +262,7 @@ export type AgentStreamEvent =
       type: 'interrupted'
       requestId: string
       sessionId: string
-      reason: 'user_interrupt' | 'disconnect' | 'client_abort'
+      reason: 'user_interrupt' | 'disconnect' | 'client_abort' | 'regenerate'
     }
   | {
       type: 'memory_sync'
@@ -279,6 +279,14 @@ export type AgentStreamEvent =
       hasMoreOlder?: boolean
       /** 会话 UI 消息总数（未窗口前） */
       totalCount?: number
+      /** 重连时后台仍在运行的任务快照（前端据此恢复 busy + 中断按钮） */
+      activeRun?: {
+        requestId: string
+        /** 半截正文（若有） */
+        text?: string
+        /** 半截结构化块（若有） */
+        blocks?: SessionAssistantBlock[]
+      } | null
     }
   | {
       type: 'history_page'
@@ -346,7 +354,15 @@ export type AgentControlMessage =
       goalObjective?: string
     }
   | { type: 'interrupt'; requestId: string }
-  | { type: 'hitl_response'; callId: string; response: string }
+  | {
+      type: 'hitl_response'
+      callId: string
+      response: string
+      /** 用户随 HITL 回复附带的一次性附件（图片走 OCR 注入，不持久化到会话历史） */
+      attachmentIds?: string[]
+      /** 客户端附带的附件元数据，供 HITL 图片 OCR 注入（与 run 消息一致） */
+      attachments?: AttachmentRef[]
+    }
   | {
       type: 'sync'
       sessionId: string
@@ -390,6 +406,14 @@ export type AgentControlMessage =
       /** update_todo：可改正文标题与/或状态 */
       todoTitle?: string
       todoStatus?: PlanTodoStatus
+    }
+  | {
+      type: 'regenerate'
+      agentId: string
+      sessionId: string
+      /** 续跑时当前 UI 模型/推理强度（中断后切换时须带上） */
+      modelId?: string
+      reasoningEffort?: LlmReasoningEffort
     }
 
 export interface Session {

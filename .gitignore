@@ -60,3 +60,6 @@ services/agent-service/sudoku/
 # Go remote-agent 本地编译产物
 native/waw-remote-agent/waw-remote-agent
 native/waw-remote-agent/dist/
+
+# agent-service 调试临时截图
+services/agent-service/*.png

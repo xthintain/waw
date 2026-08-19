@@ -17,14 +17,21 @@ const VIRTUAL_THRESHOLD = 120
 export function ChatCanvas({
   sessionLoading,
   onLoadOlder,
+  onRegenerateLast,
 }: {
   sessionLoading: boolean
   onLoadOlder?: () => void
+  onRegenerateLast?: () => void
 }) {
   const messages = useChatMessages((s) => s.messages)
   const hasMoreOlder = useChatMessages((s) => s.hasMoreOlder)
   const historyLoading = useChatMessages((s) => s.historyLoading)
-  const { listRef, onScroll: onStickScroll } = useStickToBottom([messages])
+  const {
+    listRef,
+    onScroll: onStickScroll,
+    stickToBottom,
+    showJumpToBottom,
+  } = useStickToBottom([messages])
   const loadingLock = useRef(false)
   const useVirtual = messages.length >= VIRTUAL_THRESHOLD
   const prevScrollAnchor = useRef<{ firstId: string | null; height: number }>({
@@ -96,6 +103,14 @@ export function ChatCanvas({
         <span className="whitespace-pre-wrap text-sm">{m.text}</span>
       )
 
+    const lastAssistantIdx = (() => {
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i]?.role === 'assistant') return i
+      }
+      return -1
+    })()
+    const isLastAssistant = m.role === 'assistant' && messages.indexOf(m) === lastAssistantIdx
+
     return (
       <div
         className={
@@ -131,80 +146,121 @@ export function ChatCanvas({
           )}
           {body}
         </div>
+        {isLastAssistant && onRegenerateLast && !onlyWorkflowResult ? (
+          <div className="mt-1">
+            <button
+              type="button"
+              className="chat-regen-btn"
+              onClick={onRegenerateLast}
+              title="重新生成这一轮"
+              aria-label="重新生成这一轮"
+            >
+              重新生成
+            </button>
+          </div>
+        ) : null}
       </div>
     )
   }
 
   if (!useVirtual) {
     return (
-      <div
-        ref={listRef}
-        onScroll={handleScroll}
-        className="chat-canvas"
-        style={{ overflowAnchor: 'none' }}
-      >
-        <div className="chat-canvas-inner">
-          {hasMoreOlder && (
-            <div className="py-2 text-center text-xs text-[var(--color-ink-muted)]">
-              {historyLoading ? '加载更早消息…' : '上滑加载更早消息'}
-            </div>
-          )}
-          {messages.length === 0 && !sessionLoading && (
-            <p className="chat-canvas-empty">拖入文件或输入消息开始</p>
-          )}
-          {messages.map((m) => (
-            <div key={m.id}>{renderBubble(m)}</div>
-          ))}
-          <div aria-hidden className="h-px w-full shrink-0" />
+      <div className="chat-canvas-shell">
+        <div
+          ref={listRef}
+          onScroll={handleScroll}
+          className="chat-canvas"
+          style={{ overflowAnchor: 'none' }}
+        >
+          <div className="chat-canvas-inner">
+            {hasMoreOlder && (
+              <div className="py-2 text-center text-xs text-[var(--color-ink-muted)]">
+                {historyLoading ? '加载更早消息…' : '上滑加载更早消息'}
+              </div>
+            )}
+            {messages.length === 0 && !sessionLoading && (
+              <p className="chat-canvas-empty">拖入文件或输入消息开始</p>
+            )}
+            {messages.map((m) => (
+              <div key={m.id}>{renderBubble(m)}</div>
+            ))}
+            <div aria-hidden className="h-px w-full shrink-0" />
+          </div>
         </div>
+        {showJumpToBottom ? <JumpToBottomButton onClick={stickToBottom} /> : null}
       </div>
     )
   }
 
   const items = virtualizer.getVirtualItems()
   return (
-    <div
-      ref={listRef}
-      onScroll={handleScroll}
-      className="chat-canvas"
-      style={{ overflowAnchor: 'none' }}
-    >
-      {hasMoreOlder && (
-        <div className="sticky top-0 z-10 py-1 text-center text-xs text-[var(--color-ink-muted)]">
-          {historyLoading ? '加载更早消息…' : '上滑加载更早消息'}
-        </div>
-      )}
+    <div className="chat-canvas-shell">
       <div
-        style={{
-          height: virtualizer.getTotalSize(),
-          position: 'relative',
-          width: '100%',
-          padding: '1rem',
-        }}
+        ref={listRef}
+        onScroll={handleScroll}
+        className="chat-canvas"
+        style={{ overflowAnchor: 'none' }}
       >
-        {items.map((vi) => {
-          const m = messages[vi.index]
-          if (!m) return null
-          return (
-            <div
-              key={vi.key}
-              data-index={vi.index}
-              ref={virtualizer.measureElement}
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                width: '100%',
-                transform: `translateY(${vi.start}px)`,
-                paddingBottom: '0.75rem',
-              }}
-            >
-              {renderBubble(m, { forceEager: true })}
-            </div>
-          )
-        })}
+        {hasMoreOlder && (
+          <div className="sticky top-0 z-10 py-1 text-center text-xs text-[var(--color-ink-muted)]">
+            {historyLoading ? '加载更早消息…' : '上滑加载更早消息'}
+          </div>
+        )}
+        <div
+          style={{
+            height: virtualizer.getTotalSize(),
+            position: 'relative',
+            width: '100%',
+            padding: '1rem',
+          }}
+        >
+          {items.map((vi) => {
+            const m = messages[vi.index]
+            if (!m) return null
+            return (
+              <div
+                key={vi.key}
+                data-index={vi.index}
+                ref={virtualizer.measureElement}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  transform: `translateY(${vi.start}px)`,
+                  paddingBottom: '0.75rem',
+                }}
+              >
+                {renderBubble(m, { forceEager: true })}
+              </div>
+            )
+          })}
+        </div>
       </div>
+      {showJumpToBottom ? <JumpToBottomButton onClick={stickToBottom} /> : null}
     </div>
+  )
+}
+
+function JumpToBottomButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="chat-jump-bottom"
+      onClick={onClick}
+      aria-label="回到底部"
+      title="回到底部"
+    >
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
+        <path
+          d="M6 9l6 6 6-6"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </button>
   )
 }
 
