@@ -51,6 +51,7 @@ import { setPluginsUpdatedBroadcast } from '../business/plugin-hub/plugin-event-
 import { setSessionUpdatedBroadcast } from '../business/session/session-event-bus'
 import { WorkspaceSettingsService } from '../business/settings/workspace-settings.service'
 import { RunToolSurface } from '../business/tools/run-tool-surface'
+import { annotateShellExecTools } from '../business/tools/annotate-shell-exec-tools'
 import { ToolRegistry } from '../business/tools/tool-registry'
 import { filterToolsForSession } from '../business/tools/workflow-session-tools'
 import { type SessionStore } from '../business/session-store'
@@ -319,13 +320,24 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     }
     const effectiveId = session?.id ?? sessionId
     const cp = this.memory.getCheckpoint(effectiveId, userId)
-    const summary = cp ? this.memory.toSummary(cp) : null
+    let summary = cp ? this.memory.toSummary(cp) : null
     const sessionMeta = await this.buildSessionMeta(session, effectiveId, userId)
     const all = this.memory.getUiMessages(effectiveId, userId)
     const prepared = prepareUiMessagesForWire(all, { limit })
     const live = this.findActiveRun(userId, effectiveId)
     if (live) {
       this.attachRunDelivery(live.requestId, live.run, client)
+      // 在线 run 已过 HITL 但 checkpoint 尚未刷掉时，勿再下发 awaiting_hitl
+      if (!live.run.pendingHitl && summary?.status === 'awaiting_hitl') {
+        summary = null
+      } else if (live.run.pendingHitl) {
+        summary = {
+          requestId: live.requestId,
+          status: 'awaiting_hitl',
+          pendingHitl: live.run.pendingHitl,
+          updatedAt: new Date().toISOString(),
+        }
+      }
     }
     this.send(client, {
       type: 'memory_sync',
@@ -672,9 +684,11 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         prompt: cp.pendingHitl.prompt,
         callId: cp.pendingHitl.callId,
         requestId,
+        sessionId: session.id,
         kind: cp.pendingHitl.kind,
         shell: cp.pendingHitl.shell,
         workspace: cp.pendingHitl.workspace,
+        plan: cp.pendingHitl.plan,
       })
       this.hitlIndex.set(cp.pendingHitl.callId, {
         userId,
@@ -690,6 +704,12 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         // 再次断线/中断：保持 awaiting_hitl checkpoint
         return
       }
+      this.broadcastToUser(userId, {
+        type: 'hitl_resolved',
+        callId,
+        sessionId: session.id,
+        requestId,
+      })
       const messages: LlmMessage[] = [
         ...cp.messages,
         { role: 'tool', tool_call_id: callId, content: response },
@@ -1034,12 +1054,18 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     const boundTemplate = boundId ? await this.workflowTemplates.get(opts.userId, boundId) : null
     const fillSlots = boundTemplate ? extractFillSlots(boundTemplate.prompt) : []
     const toolSurface = new RunToolSurface(this.registry, this.pluginHub)
+    const execCwd = remoteWorkspaceRoot ?? execRoots.primaryRoot
+    const wsSettings = await this.workspaceSettings.get()
+    const allowCustomCwd = Boolean(wsSettings.shell.allowCustomCwd)
     const getTools = () =>
-      filterToolsForSession(toolSurface.toOpenAiTools(), {
-        bound: Boolean(boundTemplate),
-        fillSlots,
-        templateName: boundTemplate?.name,
-      })
+      annotateShellExecTools(
+        filterToolsForSession(toolSurface.toOpenAiTools(), {
+          bound: Boolean(boundTemplate),
+          fillSlots,
+          templateName: boundTemplate?.name,
+        }),
+        { defaultCwd: execCwd, allowCustomCwd },
+      )
     const systemPrompt = buildAgentSystemPrompt({
       registry: this.registry,
       toolSurface,
@@ -1047,6 +1073,10 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       fillSlots,
       contextCompressed: contextSnapshot?.compressed ?? false,
       sessionTitle: sessionRec?.title,
+      primaryRoot: execCwd,
+      writableRoots: remoteWorkspaceRoot ? [remoteWorkspaceRoot] : execRoots.writableRoots,
+      remoteLabel: effectiveRemoteId ? `remote:${effectiveRemoteId}` : undefined,
+      allowCustomCwd,
     })
 
     try {
@@ -1101,7 +1131,11 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
 
         thinkingCoalescer.flush()
         coalescer.flush()
-        this.sendToDelivery(run, outcome.event)
+        const toSend =
+          outcome.event.type === 'human_in_the_loop'
+            ? { ...outcome.event, sessionId: opts.sessionId }
+            : outcome.event
+        this.sendToDelivery(run, toSend)
         if (outcome.after === 'run_timing') {
           const elapsedMs = Date.now() - startedAt
           this.sendToDelivery(run, {
@@ -1145,7 +1179,11 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
             run.partialAssistantText = text
           },
           onHtl: (hitl) => {
-            run.pendingHitl = hitl
+            const hitlWithSession: PendingHitl = {
+              ...hitl,
+              sessionId: opts.sessionId,
+            }
+            run.pendingHitl = hitlWithSession
             this.hitlIndex.set(hitl.callId, {
               userId: opts.userId,
               sessionId: opts.sessionId,
@@ -1157,7 +1195,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
               userId: opts.userId,
               status: 'awaiting_hitl',
               messages: run.messages,
-              pendingHitl: hitl,
+              pendingHitl: hitlWithSession,
               updatedAt: new Date().toISOString(),
             })
             return new Promise<string>((resolve) => {
@@ -1171,6 +1209,13 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
                 run.pendingHitl = undefined
                 this.hitlIndex.delete(hitl.callId)
                 this.pendingHtl.delete(hitl.callId)
+                this.notifyHitlResolved({
+                  userId: opts.userId,
+                  sessionId: opts.sessionId,
+                  requestId,
+                  callId: hitl.callId,
+                  messages: run.messages,
+                })
                 resolve(response)
               }
               this.pendingHtl.set(hitl.callId, finish)
@@ -1344,6 +1389,45 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     if (sock) this.send(sock, event)
   }
 
+  /** 向同一用户所有在线 socket 推送（多标签 HITL 同步等） */
+  private broadcastToUser(userId: string, event: AgentStreamEvent): void {
+    if (!this.server) return
+    for (const client of this.server.clients as Iterable<WebSocket>) {
+      const sock = client as AuthedSocket
+      if (client.readyState !== OPEN || sock.userId !== userId) continue
+      try {
+        this.send(sock, event)
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  /** HITL 结束：清 awaiting checkpoint + 广播收起弹窗 */
+  private notifyHitlResolved(opts: {
+    userId: string
+    sessionId: string
+    requestId: string
+    callId: string
+    messages: LlmMessage[]
+  }): void {
+    this.saveCheckpoint({
+      requestId: opts.requestId,
+      sessionId: opts.sessionId,
+      userId: opts.userId,
+      status: 'running',
+      messages: opts.messages,
+      pendingHitl: undefined,
+      updatedAt: new Date().toISOString(),
+    })
+    this.broadcastToUser(opts.userId, {
+      type: 'hitl_resolved',
+      callId: opts.callId,
+      sessionId: opts.sessionId,
+      requestId: opts.requestId,
+    })
+  }
+
   private clearInProgressTimer(run: ActiveRun): void {
     if (!run.persistTimer) return
     clearTimeout(run.persistTimer)
@@ -1462,6 +1546,12 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       updatedAt: new Date().toISOString(),
     })
     this.hitlIndex.delete(callId)
+    this.broadcastToUser(userId, {
+      type: 'hitl_resolved',
+      callId,
+      sessionId: loc.sessionId,
+      requestId: cp.requestId,
+    })
     log.info(
       { userId, callId, sessionId: loc.sessionId },
       'hitl applied offline → checkpoint interrupted',

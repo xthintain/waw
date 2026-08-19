@@ -46,7 +46,6 @@ export class PrismaLlmHubRepository implements LlmHubRepository {
         temperature: p.temperature,
         websiteUrl: p.websiteUrl ?? undefined,
         category: p.category ?? undefined,
-        dsmlCompat: p.dsmlCompat ?? false,
         createdAt: toIso(p.createdAt),
         updatedAt: toIso(p.updatedAt),
       })),
@@ -79,7 +78,6 @@ export class PrismaLlmHubRepository implements LlmHubRepository {
         temperature: provider.temperature,
         websiteUrl: provider.websiteUrl,
         category: provider.category,
-        dsmlCompat: provider.dsmlCompat ?? false,
         createdAt: new Date(provider.createdAt),
         updatedAt: new Date(provider.updatedAt),
       },
@@ -93,7 +91,6 @@ export class PrismaLlmHubRepository implements LlmHubRepository {
         temperature: provider.temperature,
         websiteUrl: provider.websiteUrl,
         category: provider.category,
-        dsmlCompat: provider.dsmlCompat ?? false,
         updatedAt: new Date(provider.updatedAt),
       },
     })

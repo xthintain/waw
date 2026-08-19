@@ -196,11 +196,6 @@ export function ModelsHub() {
                       <span className="rounded-md bg-[var(--color-panel-deep)] px-1.5 py-0.5 text-xs text-gray-600">
                         {WIRE_BADGE[provider.wireFormat] ?? provider.wireFormat}
                       </span>
-                      {provider.dsmlCompat ? (
-                        <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-xs text-sky-700 ring-1 ring-sky-100">
-                          DSML
-                        </span>
-                      ) : null}
                       {!provider.hasApiKey && (
                         <span className="text-xs text-amber-600">未配置 Key</span>
                       )}
@@ -376,7 +371,7 @@ export function ModelsHub() {
           presets={presets}
           busy={busy}
           onClose={() => setAddOpen(false)}
-          onPreset={async (presetId, apiKey, name, modelId, baseUrl, dsmlCompat) => {
+          onPreset={async (presetId, apiKey, name, modelId, baseUrl) => {
             const ok = await run(async () => {
               await llmHubApi.installFromPreset({
                 presetId,
@@ -384,7 +379,6 @@ export function ModelsHub() {
                 name,
                 modelId,
                 baseUrl,
-                dsmlCompat,
               })
               setAddOpen(false)
               await reload()

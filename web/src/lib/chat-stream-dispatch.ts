@@ -27,6 +27,7 @@ import { useWorkflowRunStore } from '../stores/workflow-run.store'
 import {
   bindRequestToSession,
   clearLiveRequest,
+  dropSessionSnapshot,
   routeStreamTarget,
   updateCachedMessages,
 } from './live-run-registry'
@@ -130,6 +131,10 @@ export interface ChatStreamCtx {
   setBusy: (v: boolean) => void
   setActiveRequestId: (v: string | null) => void
   setPendingHtl: (v: import('@waw/shared-types').PendingHitl | null) => void
+  /** sync 时本会话已无 awaiting_hitl：清掉同会话残留弹窗 */
+  clearPendingHitlForSession?: (sessionId: string) => void
+  /** hitl_resolved：按 callId 收起 */
+  clearPendingHitlByCallId?: (callId: string) => void
   applySessionMessages: (list: SessionMessage[]) => void
   onRemoteMeta?: (remoteTargetId: string | null, remoteLabel?: string) => void
   setHistoryMeta?: (meta: {
@@ -249,10 +254,19 @@ const handlers: HandlerMap = {
     ctx.setActiveSessionId(event.sessionId)
     syncGoalFromServer(event.goal)
     syncPlanFromServer(event.plan)
-    // 本会话仍有本地进行中的流：保留画布，避免 sync 用未落盘正文盖掉流式内容
-    const liveBusy = ctx.hasLiveStreaming?.(event.sessionId) ?? false
-    if (!liveBusy) {
+    // 仅当本地仍在流式且服务端确认 activeRun 时保留画布；否则以服务端为准
+    // （长时间离开后本地 busy/streaming 易陈旧，若仍跳过 apply 会空画布/不加载）
+    const localLive = ctx.hasLiveStreaming?.(event.sessionId) ?? false
+    const serverLive = Boolean(event.activeRun?.requestId)
+    const keepLocalStream = localLive && serverLive
+    if (!keepLocalStream) {
       ctx.applySessionMessages(event.messages)
+      dropSessionSnapshot(event.sessionId)
+      if (localLive && !serverLive) {
+        ctx.setBusy(false)
+        ctx.setActiveRequestId(null)
+        ctx.setRunStatus((s) => (s ? { ...s, running: false } : s))
+      }
     }
     ctx.setHistoryMeta?.({
       hasMoreOlder: event.hasMoreOlder ?? false,
@@ -260,7 +274,7 @@ const handlers: HandlerMap = {
       totalCount: event.totalCount ?? event.messages.length,
     })
     ctx.setSessionLoading(false)
-    if (!liveBusy) {
+    if (!keepLocalStream) {
       ctx.setCheckpoint(event.checkpoint)
     }
     ctx.llm.applySessionMeta(event.sessionMeta)
@@ -289,7 +303,12 @@ const handlers: HandlerMap = {
       ctx.onRemoteMeta?.(meta?.remoteTargetId ?? null, meta?.remoteLabel)
     }
     if (event.checkpoint?.status === 'awaiting_hitl' && event.checkpoint.pendingHitl) {
-      ctx.setPendingHtl(event.checkpoint.pendingHitl)
+      ctx.setPendingHtl({
+        ...event.checkpoint.pendingHitl,
+        sessionId: event.checkpoint.pendingHitl.sessionId ?? event.sessionId,
+      })
+    } else {
+      ctx.clearPendingHitlForSession?.(event.sessionId)
     }
     // 服务端后台续跑：重连后必须恢复 busy + requestId，否则中断按钮会因无 requestId 被禁用
     if (event.activeRun?.requestId) {
@@ -315,7 +334,7 @@ const handlers: HandlerMap = {
         primaryRoot: s?.primaryRoot,
         writableRoots: s?.writableRoots,
       }))
-      if (!liveBusy) {
+      if (!keepLocalStream) {
         ctx.setMessages((prev) => applyActiveRunSnapshot(prev, event.activeRun!))
       }
     }
@@ -424,10 +443,16 @@ const handlers: HandlerMap = {
     ctx.setPendingHtl({
       callId: event.callId,
       prompt: event.prompt,
+      sessionId: event.sessionId ?? ctx.sessionIdRef.current ?? undefined,
       kind: event.kind,
       shell: event.shell,
       workspace: event.workspace,
+      plan: event.plan,
     })
+  },
+
+  hitl_resolved: (event, ctx) => {
+    ctx.clearPendingHitlByCallId?.(event.callId)
   },
 
   token: (event, ctx) => {

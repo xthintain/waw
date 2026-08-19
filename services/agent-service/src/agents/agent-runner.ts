@@ -9,6 +9,7 @@ import type { LlmMessage, LlmProvider } from '../business/llm-provider'
 import type { OpenAiTool } from '../business/tools/tool-registry'
 import { ToolExecutor } from '../business/tools/tool-executor'
 import type { ToolContext } from '../business/tools/tool-registry'
+import { sanitizeToolCallArgs } from '../business/tools/repair-shell-json-escape'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
 import { deniedApprovalResult, detectToolApproval } from './tool-approval-hitl'
 
@@ -160,12 +161,14 @@ export class AgentRunner {
           } else if (item.type === 'thinking') {
             yield { type: 'thinking', text: item.text, requestId }
           } else if (item.type === 'tool_call') {
-            toolCalls.push(item)
+            const args = sanitizeToolCallArgs(item.tool, item.args)
+            const call = { ...item, args }
+            toolCalls.push(call)
             yield {
               type: 'tool_call',
-              tool: item.tool,
-              args: item.args,
-              callId: item.callId,
+              tool: call.tool,
+              args: call.args,
+              callId: call.callId,
               requestId,
             }
           }

@@ -725,7 +725,8 @@
     min-height: 0;
     flex: 1;
     overflow: auto;
-    overflow-anchor: auto;
+    /* 禁用浏览器 overflow-anchor，改由 ChatCanvas 元素锚定，避免上翻时跳到气泡交界 */
+    overflow-anchor: none;
   }
 
   .chat-canvas-shell {

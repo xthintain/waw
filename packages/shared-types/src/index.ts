@@ -95,6 +95,8 @@ export type PlanHitlAction = 'create' | 'update_todo' | 'delete_todo' | 'clear'
 export interface PendingHitl {
   callId: string
   prompt: string
+  /** 所属会话：多标签 sync / hitl_resolved 时按会话清弹窗 */
+  sessionId?: string
   kind?: 'prompt' | 'shell_approval' | 'workspace_switch' | 'plan_approval'
   shell?: { command: string; matchedRule: string }
   workspace?: {
@@ -236,6 +238,7 @@ export type AgentStreamEvent =
       prompt: string
       callId: string
       requestId: string
+      sessionId?: string
       /** 缺省等同 prompt（human_input）；shell_approval / workspace_switch / plan_approval 为确认弹窗 */
       kind?: 'prompt' | 'shell_approval' | 'workspace_switch' | 'plan_approval'
       shell?: { command: string; matchedRule: string }
@@ -255,6 +258,13 @@ export type AgentStreamEvent =
         title?: string
         timeoutMs: number
       }
+    }
+  /** HITL 已解除（用户同意/拒绝、超时默认同意、中断）：所有在线客户端应收起同 callId 弹窗 */
+  | {
+      type: 'hitl_resolved'
+      callId: string
+      sessionId: string
+      requestId?: string
     }
   | { type: 'done'; requestId: string }
   | { type: 'error'; message: string; requestId: string }
@@ -786,8 +796,6 @@ export interface LlmProviderEntry {
   temperature: number
   websiteUrl?: string
   category?: string
-  /** DeepSeek DSML 兼容（解析泄漏 + 编码 tool_result）；默认 false */
-  dsmlCompat?: boolean
   hasApiKey: boolean
   apiKeyMasked?: string
   createdAt: string
@@ -828,8 +836,6 @@ export interface InstallLlmFromPresetRequest {
   /** 初始模型 ID，默认取预设 defaultModel */
   modelId?: string
   temperature?: number
-  /** DeepSeek DSML 兼容开关 */
-  dsmlCompat?: boolean
 }
 
 export interface InstallLlmProviderRequest {
@@ -842,8 +848,6 @@ export interface InstallLlmProviderRequest {
   temperature?: number
   websiteUrl?: string
   category?: string
-  /** DeepSeek DSML 兼容开关 */
-  dsmlCompat?: boolean
   /** 创建时同时添加首个模型 */
   initialModelId?: string
 }
@@ -874,8 +878,6 @@ export interface UpdateLlmProviderRequest {
   wireFormat?: LlmWireFormat
   authStrategy?: LlmAuthStrategy
   temperature?: number
-  /** DeepSeek DSML 兼容开关 */
-  dsmlCompat?: boolean
 }
 
 export interface UpdateSessionRequest {

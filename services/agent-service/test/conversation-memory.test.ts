@@ -62,6 +62,19 @@ describe('InMemoryConversationMemory', () => {
     expect(mem.toSummary(cp)).toBeNull()
   })
 
+  it('running checkpoint（HITL 已解除）不进 summary', () => {
+    const mem = new InMemoryConversationMemory()
+    const cp = {
+      requestId: 'r1',
+      sessionId: 's1',
+      userId: 'u1',
+      status: 'running' as const,
+      messages: [],
+      updatedAt: new Date().toISOString(),
+    }
+    expect(mem.toSummary(cp)).toBeNull()
+  })
+
   it('appendUiMessage 保留 blocks 字段', () => {
     const mem = new InMemoryConversationMemory()
     mem.appendUiMessage('s1', 'u1', {

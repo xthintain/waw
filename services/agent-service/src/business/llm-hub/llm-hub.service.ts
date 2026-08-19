@@ -430,7 +430,6 @@ export class LlmHubService implements LlmProvider {
       temperature: body.temperature ?? 0.2,
       websiteUrl: preset.websiteUrl,
       category: preset.category,
-      dsmlCompat: body.dsmlCompat ?? false,
       createdAt: now,
       updatedAt: now,
     }
@@ -472,7 +471,6 @@ export class LlmHubService implements LlmProvider {
       temperature: body.temperature ?? 0.2,
       websiteUrl: body.websiteUrl,
       category: body.category,
-      dsmlCompat: body.dsmlCompat ?? false,
       createdAt: now,
       updatedAt: now,
     }
@@ -510,7 +508,6 @@ export class LlmHubService implements LlmProvider {
       wireFormat: body.wireFormat ?? existing.wireFormat,
       authStrategy: body.authStrategy ?? existing.authStrategy,
       temperature: body.temperature ?? existing.temperature,
-      dsmlCompat: body.dsmlCompat ?? existing.dsmlCompat ?? false,
       updatedAt: new Date().toISOString(),
     }
     await resolve(this.repo.upsertProvider(updated))
@@ -723,7 +720,6 @@ export class LlmHubService implements LlmProvider {
       temperature: normalized.temperature,
       websiteUrl: normalized.websiteUrl,
       category: normalized.category,
-      dsmlCompat: normalized.dsmlCompat ?? false,
       createdAt: normalized.createdAt,
       updatedAt: normalized.updatedAt,
     }
@@ -740,7 +736,6 @@ export class LlmHubService implements LlmProvider {
       temperature: stored.temperature,
       websiteUrl: stored.websiteUrl,
       category: stored.category,
-      dsmlCompat: stored.dsmlCompat ?? false,
       hasApiKey: Boolean(stored.apiKey?.trim()),
       apiKeyMasked: maskApiKey(stored.apiKey),
       createdAt: stored.createdAt,

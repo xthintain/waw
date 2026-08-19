@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { extractActionDescription, isJsonDebrisLine, toolCategory } from '../src/lib/tool-run'
+import {
+  extractActionDescription,
+  formatToolArgsDisplay,
+  isJsonDebrisLine,
+  toolCategory,
+} from '../src/lib/tool-run'
 
 describe('extractActionDescription', () => {
   it('从 args.description 提取且不截断', () => {
@@ -14,6 +19,23 @@ describe('extractActionDescription', () => {
     expect(extractActionDescription(null)).toBeNull()
     expect(extractActionDescription({ description: 1 })).toBeNull()
     expect(extractActionDescription({ description: '   ' })).toBeNull()
+  })
+})
+
+describe('formatToolArgsDisplay', () => {
+  it('shell_exec 用原文 command，不把引号显示成转义斜杠', () => {
+    const text = formatToolArgsDisplay('shell_exec', {
+      command: 'echo "index导出:" && node -e "console.log(1)"',
+      description: '查看导出',
+    })
+    expect(text).toContain('echo "index导出:"')
+    expect(text).not.toContain('\\"')
+    expect(text).toContain('description:')
+    expect(text).toContain('查看导出')
+  })
+
+  it('非 shell 工具仍 JSON 展示', () => {
+    expect(formatToolArgsDisplay('echo', { text: 'hi' })).toContain('"text"')
   })
 })
 

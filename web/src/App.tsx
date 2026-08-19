@@ -126,10 +126,15 @@ export function App() {
           useUiStore.getState().setGlobalHitl({
             callId: e.callId,
             prompt: e.prompt,
+            sessionId: e.sessionId,
             kind: e.kind,
             shell: e.shell,
             workspace: e.workspace,
+            plan: e.plan,
           })
+        }
+        if (e.type === 'hitl_resolved') {
+          useUiStore.getState().clearGlobalHitlByCallId(e.callId)
         }
       },
       onClose: () => {

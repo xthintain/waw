@@ -14,7 +14,6 @@ function briefDescription(description?: string, max = 72): string {
  */
 export const TOOL_CALLING_HARD_RULES = `## Tool calling（必须遵守）
 - **唯一合法方式**：通过本轮 API 的 function-call / \`tools[]\` 发出结构化 \`tool_calls\`。只有这样工具才会被执行。
-- **禁止使用 DSML**：不要在正文或 thinking 中输出任何 \`<｜DSML｜…>\` / \`<|DSML|…>\` / \`tool_calls\` / \`invoke\` / \`parameter\` 标记块。不要按 DSML 语法调用工具。
 - **禁止**在助手正文或 thinking 里用 XML/伪代码假装调用，例如 \`<invoke …>\`、\`</invoke>\`、\`<tool_call>\`、\`<parameter>\`、\`run tool\` 文本块。这些**不会执行**，等同未调用。
 - 「Available Skills」/ 工具目录只是清单，**不是**另一套 skill 调用协议；不要把目录名当 XML 标签写。
 - 需要读文件/跑命令时：立即 function-call \`read_file\` / \`shell_exec\` 等，勿只写「让我去看…」而不发 \`tool_calls\`。`
@@ -23,7 +22,7 @@ export const TOOL_CALLING_HARD_RULES = `## Tool calling（必须遵守）
 export const BUILTIN_TOOLS_USAGE_SECTION = `## 内置工具（每轮 system 注入）
 ${TOOL_CALLING_HARD_RULES}
 
-- **读文件/查代码/跑命令**：优先 function-call \`read_file\` / \`write_file\` / \`stat_path\` / \`shell_exec\`；禁止只在 reasoning/thinking 里反复写「让我去看…」而不调用工具。绑定远程目标时执行面在远端，语义与本机一致。
+- **读文件/查代码/跑命令**：优先 function-call \`read_file\` / \`write_file\` / \`stat_path\` / \`shell_exec\`；禁止只在 reasoning/thinking 里反复写「让我去看…」而不调用工具。绑定远程目标时执行面在远端，语义与本机一致。\`shell_exec\` 默认 cwd 见本轮 tools 描述与「执行工作区」节；**禁止**再 \`cd\` 到该路径；\`command\` 写原样 shell，勿把 JSON 的 \`\\"\` 写进命令。
 - **读图片**：\`read_image\`（工作区图片 / \`browser_use\` 截图保存后的路径）。用户聊天上传的图片会自动 OCR 并以 \`<waw:image_ocr>\` 块注入（与用户正文分离）；浏览器截图请自行调用 \`read_image\`。每次新对话、固定关 thinking。
 - **动态工具**：\`register_tool\`（shell 模板）创建后本轮可直接调用；执行面同样走本机或远端。\`disable_tools\` / \`enable_tools\` / \`list_run_tools\` 管理广告面。
 - **扩展/插件**：\`search_tools\` → \`load_tools\`；插件 \`search_plugins\` / \`install_plugin\`（npm）/ \`import_plugins\`（Claude/Codex MCP 配置文本）/ \`list_plugins\` / \`configure_plugin\` / \`reload_plugin\` / \`uninstall_plugin\`（控制面本机，与是否绑定远程无关）。

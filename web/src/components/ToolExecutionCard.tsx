@@ -4,7 +4,7 @@ import type { CallToolResult } from '@waw/shared-types'
 import {
   extractActionDescription,
   formatDurationMs,
-  formatJson,
+  formatToolArgsDisplay,
   isJsonDebrisLine,
   parseToolResultJson,
   toolCategory,
@@ -83,7 +83,7 @@ export function ToolExecutionCard({ run }: { run: ToolRun }) {
         <div className="space-y-2 border-t border-black/5 px-3 py-2">
           <CollapsibleBlock key={`${run.callId}-args-${run.status}`} title="参数">
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-white/70 p-2 font-mono text-xs text-gray-800">
-              {formatJson(run.args)}
+              {formatToolArgsDisplay(run.tool, run.args)}
             </pre>
           </CollapsibleBlock>
           {run.status !== 'running' && run.result && (

@@ -2,7 +2,6 @@
 // Q55：生产 = L1 进程内存 + L2 Redis + 防抖异步刷 PG（见 PrismaConversationMemory）。
 // 单一职责：存 LLM messages（回喂模型）+ UI messages（重连还原）+ checkpoint（中断/HITL）。
 import { randomUUID } from 'node:crypto'
-import { scrubDsmlArtifacts, scrubDsmlInLlmMessages } from '@waw/llm-compat'
 import type {
   CheckpointSummary,
   PendingHitl,
@@ -12,44 +11,6 @@ import type {
   SessionPlan,
 } from '@waw/shared-types'
 import type { LlmMessage } from './llm-provider'
-
-export function scrubDsmlInUiMessages(messages: SessionMessage[]): {
-  messages: SessionMessage[]
-  changed: boolean
-} {
-  let changed = false
-  const out = messages.map((m) => {
-    let next = m
-    if (typeof m.text === 'string' && m.text) {
-      const text = scrubDsmlArtifacts(m.text)
-      if (text !== m.text) {
-        changed = true
-        next = { ...next, text }
-      }
-    }
-    if (m.blocks?.length) {
-      const blocks = scrubUiBlocks(m.blocks)
-      if (blocks !== m.blocks) {
-        changed = true
-        next = { ...next, blocks }
-      }
-    }
-    return next
-  })
-  return { messages: out, changed }
-}
-
-function scrubUiBlocks(blocks: SessionAssistantBlock[]): SessionAssistantBlock[] {
-  let changed = false
-  const out = blocks.map((b) => {
-    if (b.kind !== 'text') return b
-    const text = scrubDsmlArtifacts(b.text)
-    if (text === b.text) return b
-    changed = true
-    return { ...b, text }
-  })
-  return changed ? out : blocks
-}
 
 export type CheckpointStatus = 'running' | 'awaiting_hitl' | 'interrupted' | 'completed' | 'failed'
 
@@ -129,7 +90,7 @@ export class InMemoryConversationMemory implements ConversationMemory {
   }
 
   setLlmMessages(sessionId: string, userId: string, messages: LlmMessage[]): void {
-    this.bucket(sessionId, userId).llmMessages = scrubDsmlInLlmMessages(messages).messages
+    this.bucket(sessionId, userId).llmMessages = messages
   }
 
   getLlmMessages(sessionId: string, userId: string): LlmMessage[] {
@@ -141,15 +102,13 @@ export class InMemoryConversationMemory implements ConversationMemory {
     userId: string,
     msg: Omit<SessionMessage, 'id' | 'createdAt'> & { id?: string; createdAt?: string },
   ): SessionMessage {
-    const scrubbedText = typeof msg.text === 'string' ? scrubDsmlArtifacts(msg.text) : msg.text
-    const scrubbedBlocks = msg.blocks?.length ? scrubUiBlocks(msg.blocks) : msg.blocks
     const full: SessionMessage = {
       id: msg.id ?? randomUUID(),
       role: msg.role,
-      text: scrubbedText,
+      text: msg.text,
       createdAt: msg.createdAt ?? new Date().toISOString(),
       attachments: msg.attachments,
-      blocks: scrubbedBlocks,
+      blocks: msg.blocks,
     }
     this.bucket(sessionId, userId).uiMessages.push(full)
     return full
@@ -160,7 +119,7 @@ export class InMemoryConversationMemory implements ConversationMemory {
   }
 
   setUiMessages(sessionId: string, userId: string, messages: SessionMessage[]): void {
-    this.bucket(sessionId, userId).uiMessages = scrubDsmlInUiMessages(messages).messages
+    this.bucket(sessionId, userId).uiMessages = messages
   }
 
   upsertInProgressAssistant(
@@ -170,20 +129,22 @@ export class InMemoryConversationMemory implements ConversationMemory {
   ): void {
     const id = inProgressUiMessageId(draft.requestId)
     const b = this.bucket(sessionId, userId)
-    const text = scrubDsmlArtifacts(draft.text)
-    const blocks = draft.blocks?.length ? scrubUiBlocks(draft.blocks) : draft.blocks
     const idx = b.uiMessages.findIndex((m) => m.id === id)
     if (idx >= 0) {
       const prev = b.uiMessages[idx]!
-      b.uiMessages[idx] = { ...prev, text, blocks: blocks ? [...blocks] : blocks }
+      b.uiMessages[idx] = {
+        ...prev,
+        text: draft.text,
+        blocks: draft.blocks ? [...draft.blocks] : draft.blocks,
+      }
       return
     }
     b.uiMessages.push({
       id,
       role: 'assistant',
-      text,
+      text: draft.text,
       createdAt: new Date().toISOString(),
-      blocks: blocks ? [...blocks] : blocks,
+      blocks: draft.blocks ? [...draft.blocks] : draft.blocks,
     })
   }
 

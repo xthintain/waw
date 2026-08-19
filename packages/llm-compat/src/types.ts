@@ -42,11 +42,6 @@ export interface LlmProviderProfile {
   temperature: number
   websiteUrl?: string
   category?: string
-  /**
-   * DeepSeek DSML 兼容：编码侧把 tool 回合收成 tool_result（不向 system 注入 DSML 说明书）；
-   * 解析侧把正文里的 DSML tool_calls 收成结构化 tool_call。默认关闭。
-   */
-  dsmlCompat?: boolean
   createdAt: string
   updatedAt: string
 }

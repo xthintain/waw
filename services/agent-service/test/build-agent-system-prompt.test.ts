@@ -40,4 +40,21 @@ describe('buildAgentSystemPrompt', () => {
     expect(compressed.length).toBeGreaterThan(plain.length)
     expect(compressed.split(BUILTIN_TOOLS_USAGE_SECTION).length).toBe(2)
   })
+
+  it('注入 primaryRoot 时含执行工作区与勿 cd 提示', () => {
+    const registry = new ToolRegistry()
+    registerBuiltinTools(registry)
+    const surface = new RunToolSurface(registry)
+    const prompt = buildAgentSystemPrompt({
+      registry,
+      toolSurface: surface,
+      primaryRoot: '/home/u/proj',
+      allowCustomCwd: false,
+    })
+    expect(prompt).toContain('## 执行工作区')
+    expect(prompt).toContain('`/home/u/proj`')
+    expect(prompt).toContain('禁止')
+    expect(prompt).toContain('原样 shell')
+    expect(prompt).toContain('cwd` 参数当前无效')
+  })
 })

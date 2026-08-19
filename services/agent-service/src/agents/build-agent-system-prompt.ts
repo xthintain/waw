@@ -17,7 +17,41 @@ export interface BuildAgentSystemPromptOpts {
   contextCompressed?: boolean
   /** 当前会话标题；仍为默认占位时追加 set_session_title 提醒 */
   sessionTitle?: string
+  /** 当前执行根（shell_exec 默认 cwd） */
+  primaryRoot?: string
+  writableRoots?: string[]
+  remoteLabel?: string
+  /** 与 workspace shell 策略一致；影响「能否用 cwd 参数」的提示 */
+  allowCustomCwd?: boolean
   extraSystem?: string
+}
+
+/** 注入当前工作区，减少无谓 cd / 错误转义。 */
+export function formatWorkspaceExecSection(opts: {
+  primaryRoot: string
+  writableRoots?: string[]
+  remoteLabel?: string
+  allowCustomCwd?: boolean
+}): string {
+  const roots =
+    opts.writableRoots && opts.writableRoots.length > 0 ? opts.writableRoots : [opts.primaryRoot]
+  const allowCustom = Boolean(opts.allowCustomCwd)
+  const lines = [
+    '## 执行工作区',
+    `- 默认 cwd（\`shell_exec\` / 文件工具）：\`${opts.primaryRoot}\``,
+    `- 可写根：${roots.map((r) => `\`${r}\``).join('、')}`,
+  ]
+  if (opts.remoteLabel) {
+    lines.push(`- 远程目标：${opts.remoteLabel}（命令在远端执行，cwd 仍为上列根）`)
+  }
+  lines.push(
+    `- **禁止**再写 \`cd ${opts.primaryRoot}\` / \`cd ${opts.primaryRoot} && …\`：进程已在该目录启动。`,
+    allowCustom
+      ? '- 进子目录：相对路径，或 `shell_exec.cwd`（须在可写根内）。'
+      : '- 进子目录：只用相对路径（如 `ls services/foo`）；`cwd` 参数当前无效。',
+    '- `shell_exec.command` 写**原样 shell**（如 `grep -rn "foo" src`）。协议 JSON 会自动处理引号转义；**不要**把 `\\"` 写进命令文本本身。',
+  )
+  return lines.join('\n')
 }
 
 /**
@@ -39,6 +73,17 @@ export function buildAgentSystemPrompt(opts: BuildAgentSystemPromptOpts): string
     formatBuiltinToolsCatalog(opts.registry),
     opts.toolSurface.formatCatalogForPrompt().trim(),
   ]
+
+  if (opts.primaryRoot) {
+    parts.push(
+      formatWorkspaceExecSection({
+        primaryRoot: opts.primaryRoot,
+        writableRoots: opts.writableRoots,
+        remoteLabel: opts.remoteLabel,
+        allowCustomCwd: opts.allowCustomCwd,
+      }),
+    )
+  }
 
   if (opts.contextCompressed) {
     parts.push(

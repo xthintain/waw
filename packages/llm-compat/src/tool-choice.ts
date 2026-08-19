@@ -72,7 +72,7 @@ export function withStrictParameters(parameters: Record<string, unknown>): Recor
  * - function.strict: true
  * - parameters.additionalProperties: false
  * 至少一个工具 strict:true 且服务端 VLLM_ENFORCE_STRICT_TOOL_CALLING=true 时，
- * tool_choice=auto 才会套 DSML 结构约束，减少漏到正文。
+ * tool_choice=auto 才会套结构约束，减少漏到正文。
  */
 export function prepareStrictOpenAiTools(tools: LlmOpenAiTool[]): LlmOpenAiTool[] {
   return tools.map((t) => ({

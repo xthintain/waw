@@ -16,10 +16,11 @@ reuse_existing() {
     echo "[tls] existing cert expires within 24h, regenerating"
     return 1
   fi
-  local cn
-  cn="$(openssl x509 -in "$TLS_DIR/fullchain.pem" -noout -subject 2>/dev/null || true)"
-  if [[ "$cn" != *"$DOMAIN"* ]]; then
-    echo "[tls] existing cert CN mismatch ($cn), regenerating"
+  # mkcert 的 Subject 往往是 O=mkcert…，域名只在 SAN；用整证文本匹配，勿只查 subject
+  local text
+  text="$(openssl x509 -in "$TLS_DIR/fullchain.pem" -noout -text 2>/dev/null || true)"
+  if [[ "$text" != *"$DOMAIN"* ]]; then
+    echo "[tls] existing cert missing ${DOMAIN} (CN/SAN), regenerating"
     return 1
   fi
   echo "[tls] reuse $TLS_DIR"

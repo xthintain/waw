@@ -42,8 +42,11 @@ interface UiState {
   /** 全局 HITL 待确认（任意页可弹窗）；null 表示无待确认 */
   globalHitl: PendingHitl | null
   setGlobalHitl: (h: PendingHitl | null) => void
-  /** 当前是否需要展示全局 HITL 弹窗（有值且非 ChatPage 自行处理时） */
   clearGlobalHitl: () => void
+  /** 按 callId 收起（hitl_resolved / 多标签同意） */
+  clearGlobalHitlByCallId: (callId: string) => void
+  /** 按会话收起（sync 时本会话已无 awaiting_hitl） */
+  clearGlobalHitlForSession: (sessionId: string) => void
   /** 工作流「运行」后一次性自动发送的启动消息 */
   pendingKickoff: PendingKickoff | null
   setPendingKickoff: (k: PendingKickoff | null) => void
@@ -107,6 +110,10 @@ export const useUiStore = create<UiState>((set, get) => ({
   globalHitl: null,
   setGlobalHitl: (h) => set({ globalHitl: h }),
   clearGlobalHitl: () => set({ globalHitl: null }),
+  clearGlobalHitlByCallId: (callId) =>
+    set((s) => (s.globalHitl?.callId === callId ? { globalHitl: null } : s)),
+  clearGlobalHitlForSession: (sessionId) =>
+    set((s) => (s.globalHitl?.sessionId === sessionId ? { globalHitl: null } : s)),
   pendingKickoff: null,
   setPendingKickoff: (k) => set({ pendingKickoff: k }),
   consumePendingKickoff: (sessionId) => {

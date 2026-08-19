@@ -1,5 +1,7 @@
 // 聊天列表 stick-to-bottom：默认跟随最新内容；用户上滚打断；仅滚到绝对底部才恢复跟随。
+// 脱离底部时：视口上方内容增高（图片/Markdown）补偿 scrollTop，避免视口内容被顶走。
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject, type UIEvent } from 'react'
+import { scrollDeltaForGrowthAboveViewport } from './scroll-anchor'
 
 /** 判定「在底部」：恢复自动跟随须更严格，避免快滚时误触 */
 const AT_BOTTOM_PX = 4
@@ -39,6 +41,7 @@ export function useStickToBottom(deps: unknown[]): {
   const lastScrollTopRef = useRef(0)
   /** 程序滚动时忽略 scroll 事件，避免误判为用户打断 */
   const ignoreScrollRef = useRef(false)
+  const childHeightRef = useRef(new WeakMap<Element, number>())
   const [showJumpToBottom, setShowJumpToBottom] = useState(false)
   const contentKey = deps[0]
 
@@ -109,19 +112,55 @@ export function useStickToBottom(deps: unknown[]): {
   useLayoutEffect(() => {
     const el = listRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(() => {
-      if (!followRef.current) {
-        syncJumpButton(el)
+    const heights = childHeightRef.current
+
+    const ro = new ResizeObserver((entries) => {
+      if (followRef.current) {
+        scrollToEnd()
         return
       }
-      scrollToEnd()
+
+      const parentRect = el.getBoundingClientRect()
+      let delta = 0
+      for (const entry of entries) {
+        const target = entry.target
+        if (!(target instanceof HTMLElement) || target === el) continue
+        const newH = target.getBoundingClientRect().height
+        const oldH = heights.get(target)
+        heights.set(target, newH)
+        if (oldH === undefined) continue
+        const growth = newH - oldH
+        if (growth === 0) continue
+        const relTop = target.getBoundingClientRect().top - parentRect.top
+        delta += scrollDeltaForGrowthAboveViewport({
+          growth,
+          elementTopRelativeToViewport: relTop,
+        })
+      }
+      if (delta !== 0) {
+        ignoreScrollRef.current = true
+        el.scrollTop += delta
+        lastScrollTopRef.current = el.scrollTop
+        releaseIgnoreScroll()
+      }
+      syncJumpButton(el)
     })
+
     ro.observe(el)
     for (const child of Array.from(el.children)) {
-      ro.observe(child)
+      if (child instanceof HTMLElement) {
+        heights.set(child, child.getBoundingClientRect().height)
+        ro.observe(child)
+        for (const grand of Array.from(child.children)) {
+          if (grand instanceof HTMLElement) {
+            heights.set(grand, grand.getBoundingClientRect().height)
+            ro.observe(grand)
+          }
+        }
+      }
     }
     return () => ro.disconnect()
-  }, [scrollToEnd, contentKey, syncJumpButton])
+  }, [scrollToEnd, contentKey, syncJumpButton, releaseIgnoreScroll])
 
   return { listRef, onScroll, stickToBottom, showJumpToBottom }
 }

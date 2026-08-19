@@ -45,6 +45,7 @@ import { useChatMessages } from '../stores/chat-messages.store'
 import { ChatCanvas } from '../components/chat/ChatCanvas'
 import {
   bindRequestToSession,
+  dropSessionSnapshot,
   peekSessionSnapshot,
   stashSessionSnapshot,
   takeSessionSnapshot,
@@ -247,7 +248,9 @@ export function ChatPage() {
     const id = readPersistedSessionId()
     sessionIdRef.current = id
     const cached = id ? takeSessionSnapshot(id) : null
-    if (cached && (cached.busy || cached.messages.some((m) => m.streaming))) {
+    const liveCached =
+      Boolean(cached) && Boolean(cached!.busy || cached!.messages.some((m) => m.streaming))
+    if (liveCached && cached) {
       replaceMessages(cached.messages)
       setBusy(cached.busy)
       setActiveRequestId(cached.requestId)
@@ -255,6 +258,8 @@ export function ChatPage() {
       setRunStatus((s) => (s ? { ...s, running: cached.busy } : s))
       setSessionLoading(false)
     } else {
+      // 非活跃缓存勿保留：否则 hasLiveStreaming 仍 peek 到陈旧 streaming，memory_sync 被跳过
+      if (id) dropSessionSnapshot(id)
       resetMessages()
       setCheckpoint(null)
       setBusy(false)
@@ -269,8 +274,10 @@ export function ChatPage() {
   useEffect(() => {
     if (sessionSwitchNonce === 0) return
     const id = sessionIdRef.current
-    if (id && id !== 'new' && wsRef.current && connected) {
-      wsRef.current.send({ type: 'sync', sessionId: id })
+    const ws = wsRef.current ?? getAgentWs()
+    if (id && id !== 'new' && (connected || ws.isConnected)) {
+      if (!connected && ws.isConnected) setConnected(true)
+      ws.send({ type: 'sync', sessionId: id })
     } else if (!id || id === 'new') {
       setSessionLoading(false)
     }
@@ -354,13 +361,17 @@ export function ChatPage() {
       setBusy,
       setActiveRequestId,
       setPendingHtl: useUiStore.getState().setGlobalHitl,
+      clearPendingHitlForSession: useUiStore.getState().clearGlobalHitlForSession,
+      clearPendingHitlByCallId: useUiStore.getState().clearGlobalHitlByCallId,
       applySessionMessages,
       prependSessionMessages,
       setHistoryMeta,
       onRemoteMeta: (id) => setBoundRemoteTargetId(id),
       hasLiveStreaming: (sid) => {
         const snap = peekSessionSnapshot(sid)
-        if (snap?.busy || snap?.messages.some((m) => m.streaming)) return true
+        // 仅 busy / 仍有绑定 request 的 streaming 视为真正在跑；裸 streaming 旗标不够权威
+        if (snap?.busy) return true
+        if (snap?.requestId && snap.messages.some((m) => m.streaming)) return true
         return (
           sessionIdRef.current === sid &&
           (busy || useChatMessages.getState().messages.some((m) => m.streaming))

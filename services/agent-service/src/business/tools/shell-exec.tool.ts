@@ -10,16 +10,24 @@ import {
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 import { runCommandInToolContext } from './run-command-in-context'
+import { sanitizeShellToolArgs } from './repair-shell-json-escape'
 
 export const shellExecTool: ToolDefinition = {
   name: 'shell_exec',
   description:
-    '在工作区 shell 执行命令并返回 stdout/stderr/exitCode。会话绑定 SSH/WS 远程目标时在远端执行，否则本机。适合 git、文件操作、调用 CLI。受 Shell 黑白名单约束；命中黑名单时会弹窗请求批准。',
+    '在工作区默认 cwd 下执行 shell（会话绑定远程则在远端）。具体默认路径由本轮 tools[] 描述注入；禁止再 cd 到该路径。command 写原样 shell；不要把 JSON 的 \\" 写进命令。受 Shell 黑白名单约束；命中黑名单会弹窗审批。',
   inputSchema: {
     type: 'object',
     properties: {
-      command: { type: 'string', description: '要执行的 shell 命令' },
-      cwd: { type: 'string', description: '工作目录（可选；须在 workspaceRoot / 远端根内）' },
+      command: {
+        type: 'string',
+        description:
+          '原样 shell 命令（非 JSON 转义串）。示例：ls、grep -rn "foo" src。勿写 cd <默认cwd> && …；勿在命令里写 \\"。',
+      },
+      cwd: {
+        type: 'string',
+        description: '可选工作目录。仅当工作区策略 allowCustomCwd=true 时生效；否则请用相对路径。',
+      },
       timeoutMs: { type: 'number', description: '超时毫秒，默认 30000' },
     },
     required: ['command'],
@@ -49,16 +57,18 @@ export function createShellExecHandler(
   remote?: SshRemoteService,
 ): ToolHandler {
   return async (args, ctx): Promise<CallToolResult> => {
-    const command = String(args.command ?? '').trim()
+    const cleaned = sanitizeShellToolArgs(args) as Record<string, unknown>
+    const command = String(cleaned.command ?? '').trim()
     if (!command) {
       return { content: [{ type: 'text', text: 'command is required' }], isError: true }
     }
 
     const rootOverride = ctx.remoteWorkspaceRoot ?? ctx.sandboxRoot
     const writableRoots = ctx.remoteWorkspaceRoot ? [ctx.remoteWorkspaceRoot] : ctx.writableRoots
+
     const decision = await settings.evaluateShellCommand(
       command,
-      args.cwd ? String(args.cwd) : undefined,
+      cleaned.cwd ? String(cleaned.cwd) : undefined,
       {
         bypassBlacklist: Boolean(ctx.bypassShellBlacklist),
         workspaceRootOverride: rootOverride,

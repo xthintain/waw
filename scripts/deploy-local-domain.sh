@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # 生产构建 + systemd user 服务 + nginx 域名 web-agent.x.nova.com
 # Nest/Prisma 不适合打成单文件二进制：产物为 dist + node，由 systemd 托管。
+#
+# 后台部署请用：bash scripts/deploy-local-domain-bg.sh
+# （写 /tmp/waw-deploy/deploy-run.log + deploy.pid，避免对话进程退出带走构建）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -14,20 +17,16 @@ LOGDIR=/tmp/waw-logs
 cd "$ROOT"
 mkdir -p "$LOGDIR" "$UNIT_DIR"
 
+# 保证 pnpm/node 在 PATH（systemd-run / 无登录 shell 时尤其需要）
+NODE_DIR="$(dirname "$NODE_BIN")"
+export PATH="${NODE_DIR}:${ROOT}/node_modules/.bin:${PATH:-/usr/bin:/bin}"
+
 if [[ ! -x "$NODE_BIN" ]]; then
   echo "node not found: $NODE_BIN" >&2
   exit 1
 fi
 
-echo "[deploy] stop loose listeners on 3000/3001/3002 (keep systemd-managed if already)..."
-# 先停掉非 systemd 的旧 setsid 进程；稍后由 systemctl 接管
-fuser -k 3000/tcp 3002/tcp 2>/dev/null || true
-systemctl --user stop waw-agent-service.service 2>/dev/null || true
-fuser -k 3001/tcp 2>/dev/null || true
-# 开发 Vite 仅本机，与域名入口无关；可选停掉避免混淆
-fuser -k 5173/tcp 2>/dev/null || true
-sleep 1
-
+# —— 1) 先构建（旧服务继续对外，缩短不可用窗口）——
 echo "[deploy] build backend + packages..."
 pnpm --filter @waw/shared-types build
 pnpm --filter @waw/llm-compat build
@@ -68,7 +67,6 @@ cp -f "$ROOT/infra/systemd/waw-auth-service.service" "$UNIT_DIR/"
 cp -f "$ROOT/infra/systemd/waw-agent-service.service" "$UNIT_DIR/"
 cp -f "$ROOT/infra/systemd/waw.target" "$UNIT_DIR/"
 # 校正 ExecStart 中的 node / tsx 路径（若本机 nvm 版本不同）
-NODE_DIR="$(dirname "$NODE_BIN")"
 TSX_CLI="$ROOT/node_modules/tsx/dist/cli.mjs"
 if [[ ! -f "$TSX_CLI" ]]; then
   TSX_CLI="$ROOT/packages/dev-runtime/node_modules/tsx/dist/cli.mjs"
@@ -84,6 +82,15 @@ done
 sed -i "s|ExecStart=.*db-serve|ExecStart=${NODE_BIN} ${TSX_CLI} ${ROOT}/packages/dev-runtime/src/cli.ts db-serve|" "$UNIT_DIR/waw-postgres.service"
 systemctl --user daemon-reload
 systemctl --user enable waw-postgres.service waw-gateway.service waw-auth-service.service waw-agent-service.service waw.target
+
+# —— 2) 构建完成后再切流：停散落进程 + 重启 systemd 单元 ——
+echo "[deploy] cutover: free ports + restart services..."
+fuser -k 3000/tcp 3002/tcp 2>/dev/null || true
+systemctl --user stop waw-agent-service.service 2>/dev/null || true
+fuser -k 3001/tcp 2>/dev/null || true
+# 开发 Vite 仅本机，与域名入口无关；可选停掉避免混淆
+fuser -k 5173/tcp 2>/dev/null || true
+sleep 1
 
 echo "[deploy] ensure database (waw-postgres)..."
 rm -f "$ROOT/.waw/postgres-runtime.json"
@@ -118,7 +125,7 @@ systemctl --user restart waw-gateway.service
 
 echo "[deploy] wait health..."
 ok=0
-for i in 1 2 3 4 5 6 7 8 9 10; do
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   if curl -fsS -m 2 http://127.0.0.1:3000/health >/dev/null \
     && curl -fsS -m 2 http://127.0.0.1:3001/health >/dev/null \
     && curl -fsS -m 2 http://127.0.0.1:3002/health >/dev/null; then

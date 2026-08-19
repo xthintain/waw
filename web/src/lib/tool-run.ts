@@ -89,6 +89,43 @@ export function formatJson(value: unknown): string {
   }
 }
 
+/**
+ * 工具参数展示：shell 类用原文 command（避免 JSON.stringify 把 " 显示成 \" 造成「转义未修」错觉）。
+ */
+export function formatToolArgsDisplay(tool: string, args: unknown): string {
+  if (
+    (tool === 'shell_exec' || tool === 'bash' || tool === 'run_command') &&
+    args &&
+    typeof args === 'object' &&
+    !Array.isArray(args)
+  ) {
+    const record = args as Record<string, unknown>
+    const lines: string[] = []
+    if (typeof record.command === 'string') {
+      lines.push('command:', record.command)
+    }
+    if (typeof record.description === 'string' && record.description.trim()) {
+      if (lines.length) lines.push('')
+      lines.push('description:', record.description.trim())
+    }
+    if (typeof record.cwd === 'string' && record.cwd.trim()) {
+      if (lines.length) lines.push('')
+      lines.push('cwd:', record.cwd.trim())
+    }
+    const known = new Set(['command', 'description', 'cwd'])
+    const rest: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(record)) {
+      if (!known.has(k)) rest[k] = v
+    }
+    if (Object.keys(rest).length > 0) {
+      if (lines.length) lines.push('')
+      lines.push(formatJson(rest))
+    }
+    if (lines.length > 0) return lines.join('\n')
+  }
+  return formatJson(args)
+}
+
 /** `{` / `[` / `}` 等 JSON 碎片，不能当作可读摘要。 */
 export function isJsonDebrisLine(s: string): boolean {
   const t = s.trim()

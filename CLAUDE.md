@@ -57,8 +57,11 @@ Agent 执行任务时，工具调用必须走**真正的 function-call / tool-ca
 
 ## 部署约定（必须遵守）
 
-- 部署命令 **必须用 `nohup ... &` 挂到后台执行**（输出重定向到日志文件），因为部署完成会重启后端 service、打断当前对话。
-- 部署方式：`bash scripts/deploy-local-domain.sh` —— 构建后端 + web，用 systemd 用户服务托管（waw-auth/waw-agent/waw-gateway/waw-postgres），配 nginx/TLS，产物在 `https://web-agent.x.nova.com/`。
+- **禁止自动部署**：除非用户在本轮明确说「部署 / 发布 / deploy」，否则不得启动 `deploy-local-domain` / `deploy-local-domain-bg` 或等价流程。
+- 用户明确要求部署时：用后台包装启动（输出重定向到日志文件），因为部署会重启后端 service、打断当前对话。
+- 推荐：`bash scripts/deploy-local-domain-bg.sh` —— 写约定 log/pid，优先 `systemd-run --user`（对话结束也不杀构建）。
+- 直接前台：`bash scripts/deploy-local-domain.sh`（构建完再切流重启，缩短不可用窗口）。
+- 部署方式：构建后端 + web，用 systemd 用户服务托管（waw-auth/waw-agent/waw-gateway/waw-postgres），配 nginx/TLS，产物在 `https://web-agent.x.nova.com/`。
 - 部署日志：`/tmp/waw-deploy/deploy-run.log`；PID：`/tmp/waw-deploy/deploy.pid`。
 - 部署脚本是一次性任务，跑完后 PID 消失属正常；服务由 systemd/nginx 托管，不受脚本进程退出影响。
 - 部署会重启 agent-service 导致 WebSocket 断开（前端暂时看不到对话），属正常现象；完成后刷新页面即可。

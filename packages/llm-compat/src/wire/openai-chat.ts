@@ -1,5 +1,4 @@
 import { buildAuthHeaders } from '../auth'
-import { DsmlTextExtractor, encodeMessagesForDsmlCompat } from '../dsml'
 import { buildUpstreamUrl } from '../endpoint'
 import { captureSseResponse } from '../debug/sse-capture'
 import { applyReasoningToBody } from '../reasoning'
@@ -68,15 +67,10 @@ export class OpenAiChatWire implements LlmWireAdapter {
   async *stream(ctx: LlmWireContext): AsyncIterable<LlmStreamItem> {
     const { profile, messages, signal, tools } = ctx
     const apiKey = profile.apiKey?.trim() ?? ''
-    const dsmlCompat = Boolean(profile.dsmlCompat)
 
     const url = buildUpstreamUrl(profile.baseUrl, 'openai_chat')
     const systemPrompt = ctx.systemPrompt?.trim() ?? ''
     let apiMessages: unknown[] = messages
-    // dsmlCompat 仅改写多轮 tool 消息形态；不再向 system 注入 DSML 调用说明书（避免模型跟写正文 DSML）
-    if (dsmlCompat) {
-      apiMessages = encodeMessagesForDsmlCompat(messages)
-    }
     if (systemPrompt) {
       apiMessages = [{ role: 'system', content: systemPrompt }, ...apiMessages]
     }
@@ -108,7 +102,6 @@ export class OpenAiChatWire implements LlmWireAdapter {
       )
     }
 
-    // 仅当提供商显式开启 dsmlCompat：正文 DSML → 结构化 tool_call；编码侧同旗标
     yield* parseOpenAiSse(
       captureSseResponse(
         res.body,
@@ -123,22 +116,18 @@ export class OpenAiChatWire implements LlmWireAdapter {
         body,
       ),
       signal,
-      { dsmlCompat },
     )
   }
 }
 
-/** 解析 SSE；dsmlCompat 时才把正文 DSML 收成结构化 tool_call */
+/** 解析 OpenAI Chat Completions SSE 流 */
 export async function* parseOpenAiSse(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
-  opts?: { dsmlCompat?: boolean },
 ): AsyncIterable<LlmStreamItem> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
   const acc = new Map<number, ToolCallAcc>()
-  const dsmlCompat = Boolean(opts?.dsmlCompat)
-  const dsml = dsmlCompat ? new DsmlTextExtractor() : null
   const mixer = new ReasoningStreamMixer()
   let buffer = ''
   let sawToolCalls = false
@@ -150,16 +139,6 @@ export async function* parseOpenAiSse(
     for (const p of parts) {
       if (p.type === 'thinking') {
         if (p.text) yield { type: 'thinking', text: p.text }
-        continue
-      }
-      if (dsml) {
-        for (const item of dsml.push(p.text)) {
-          if (item.type === 'text' && contentAs === 'thinking') {
-            if (item.text) yield { type: 'thinking', text: item.text }
-          } else {
-            yield item
-          }
-        }
         continue
       }
       if (p.text) yield { type: contentAs, text: p.text }
@@ -184,7 +163,6 @@ export async function* parseOpenAiSse(
         const data = trimmed.slice(5).trim()
         if (data === '[DONE]') {
           yield* flushPending(sawToolCalls ? 'thinking' : 'text')
-          if (dsml) for (const item of dsml.finish()) yield item
           for (const a of acc.values()) {
             yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
           }
@@ -212,7 +190,6 @@ export async function* parseOpenAiSse(
     }
     yield* flushPending(sawToolCalls ? 'thinking' : 'text')
     if (signal.aborted) return
-    if (dsml) for (const item of dsml.finish()) yield item
     for (const a of acc.values()) {
       if (a.id && a.name) {
         yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }

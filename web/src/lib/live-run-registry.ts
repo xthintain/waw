@@ -25,8 +25,18 @@ export function clearLiveRequest(requestId: string): void {
   if (!sid) return
   const snap = sessionCache.get(sid)
   if (snap && snap.requestId === requestId) {
-    sessionCache.set(sid, { ...snap, requestId: null, busy: false })
+    sessionCache.set(sid, {
+      messages: snap.messages.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+      requestId: null,
+      busy: false,
+    })
   }
+}
+
+/** 丢弃会话画布缓存（sync 已权威落地，或切回时决定从服务端重载） */
+export function dropSessionSnapshot(sessionId: string | null | undefined): void {
+  if (!sessionId || sessionId === 'new') return
+  sessionCache.delete(sessionId)
 }
 
 /** 切走前：把当前画布消息存进该会话缓存 */
@@ -65,11 +75,28 @@ export function updateCachedMessages(
   updater: (prev: ChatUiMessage[]) => ChatUiMessage[],
 ): void {
   const prev = sessionCache.get(sessionId)
-  const messages = updater(prev?.messages ?? [])
+  if (!prev) {
+    // 无 stash 时仅在仍有 request 绑定时补建，避免凭空 busy 快照污染切回判断
+    let requestId: string | null = null
+    for (const [rid, sid] of requestToSession) {
+      if (sid === sessionId) {
+        requestId = rid
+        break
+      }
+    }
+    if (!requestId) return
+    sessionCache.set(sessionId, {
+      messages: updater([]),
+      requestId,
+      busy: true,
+    })
+    return
+  }
+  const messages = updater(prev.messages)
   sessionCache.set(sessionId, {
     messages,
-    requestId: prev?.requestId ?? null,
-    busy: prev?.busy ?? true,
+    requestId: prev.requestId,
+    busy: prev.busy,
   })
 }
 
