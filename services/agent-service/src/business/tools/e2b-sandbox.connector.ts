@@ -10,6 +10,8 @@ export interface E2bSandboxConfig {
   apiUrl?: string
   sandboxUrl?: string
   template?: string
+  /** debug 模式：直连本地 envd（默认 E2B_DEBUG 或 false）。 */
+  debug?: boolean
 }
 
 /** 从 env 读默认配置（全部可覆盖/留空）。 */
@@ -20,6 +22,7 @@ export function loadE2bSandboxConfig(env: NodeJS.ProcessEnv = process.env): E2bS
     apiUrl: env.E2B_API_URL?.trim() || undefined,
     sandboxUrl: env.E2B_SANDBOX_URL?.trim() || undefined,
     template: env.E2B_TEMPLATE?.trim() || undefined,
+    debug: (env.E2B_DEBUG || 'false').toLowerCase() === 'true',
   }
 }
 
@@ -29,6 +32,8 @@ export interface E2bConnectionOpts {
   domain?: string
   apiUrl?: string
   sandboxUrl?: string
+  /** debug 模式直连本地 envd。 */
+  debug?: boolean
 }
 
 /**
@@ -67,6 +72,7 @@ function toConnectionOpts(opts: E2bConnectionOpts & { template?: string }): E2bC
     ...(opts.domain ? { domain: opts.domain } : {}),
     ...(opts.apiUrl ? { apiUrl: opts.apiUrl } : {}),
     ...(opts.sandboxUrl ? { sandboxUrl: opts.sandboxUrl } : {}),
+    ...(opts.debug ? { debug: true } : {}),
   }
 }
 
@@ -112,6 +118,7 @@ export class E2bSandboxConnector {
       domain: this.config.domain,
       apiUrl: this.config.apiUrl,
       sandboxUrl: this.config.sandboxUrl,
+      debug: this.config.debug,
     }
   }
 
