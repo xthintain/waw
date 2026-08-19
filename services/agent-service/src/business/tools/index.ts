@@ -13,6 +13,7 @@ import { registerToolManagementTools } from './tool-management.tools'
 import { registerWorkspaceFsTools } from './workspace-fs.tools'
 import { registerReadImageTool } from './read-image.tool'
 import { registerE2bSandboxTool } from './e2b-sandbox.tool'
+import { registerEnvdManageTool } from './envd-manage.tool'
 import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
 import type { SshRemoteService } from '../remote/ssh-remote.service'
@@ -68,6 +69,7 @@ export function registerBuiltinTools(
     })
     registerToolManagementTools(registry, settings, remote)
     registerE2bSandboxTool(registry, settings)
+    registerEnvdManageTool(registry)
   } else {
     wrap(shellExecTool, shellExecHandler)
   }
