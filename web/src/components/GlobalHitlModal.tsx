@@ -22,6 +22,7 @@ import { ShellApprovalModal } from './chat/ShellApprovalModal'
 import { WorkspaceSwitchModal } from './chat/WorkspaceSwitchModal'
 import { PluginDialog } from './plugins/PluginDialog'
 import { MarkdownBody } from './MarkdownBody'
+import { AuthImage } from './AuthImage'
 
 const log = createLogger('GlobalHitlModal')
 
@@ -124,7 +125,11 @@ function PromptModal({
                 className="group relative inline-flex items-center gap-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-panel)] p-1 pr-2"
               >
                 {src ? (
-                  <img src={src} alt={a.filename} className="h-14 w-14 rounded object-cover" />
+                  <AuthImage
+                    src={src}
+                    alt={a.filename}
+                    className="h-14 w-14 rounded object-cover"
+                  />
                 ) : (
                   <span className="flex h-14 w-14 items-center justify-center text-xl">📄</span>
                 )}

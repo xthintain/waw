@@ -1025,3 +1025,17 @@
     transition: none !important;
   }
 }
+
+/* ChatStatusBar 运行态 spinner（loading 图标） */
+.chat-run-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--color-ink-muted);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: chat-run-spin 0.8s linear infinite;
+}
+@keyframes chat-run-spin {
+  to { transform: rotate(360deg); }
+}

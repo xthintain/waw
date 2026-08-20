@@ -77,9 +77,21 @@ function dispatchBuiltin(inv: SlashInvocation): SlashDispatchResult {
       return dispatchBtw(inv.args)
     case 'workflow':
       return dispatchWorkflow(inv.args)
+    case 'subagent':
+      return dispatchSubagent(inv.args)
     default:
       return { kind: 'passthrough', text: inv.raw }
   }
+}
+
+function dispatchSubagent(args: string): SlashDispatchResult {
+  const trimmed = args.trim()
+  if (!trimmed) {
+    return { kind: 'error', message: '/subagent <任务描述> — 请提供子任务' }
+  }
+  // 生成一条让主 agent 用 subagent 工具执行的指令
+  const prompt = `请使用 subagent 工具派发一个隔离子 agent 执行以下任务，并把子 agent 的结果汇报给我。\n任务：${trimmed}`
+  return { kind: 'expand', prompt, command: 'subagent' }
 }
 
 function dispatchWorkflow(args: string): SlashDispatchResult {

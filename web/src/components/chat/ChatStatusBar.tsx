@@ -60,7 +60,12 @@ export function ChatStatusBar({ status }: { status: ChatRunStatus | null }) {
       </div>
 
       {(status.running || status.elapsedMs > 0) && (
-        <div className="flex items-center gap-1 tabular-nums">
+        <div className="flex items-center gap-1.5 tabular-nums">
+          {status.running && (
+            <span className="inline-flex h-3 w-3 shrink-0 items-center justify-center">
+              <span className="chat-run-spinner" aria-hidden />
+            </span>
+          )}
           <span>本轮</span>
           <span className="text-[var(--color-ink)]">
             {status.running

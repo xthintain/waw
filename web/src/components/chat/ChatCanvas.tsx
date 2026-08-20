@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type UIEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { AttachmentRef } from '@waw/shared-types'
+import { AuthImage } from '../AuthImage'
 import { useChatMessages } from '../../stores/chat-messages.store'
 import { AssistantMessageBody } from './AssistantMessageBody'
 import { ensureBlocks } from '../../lib/assistant-blocks'
@@ -309,7 +310,7 @@ export function AttachmentChip({ a, dark }: { a: AttachmentRef; dark?: boolean }
       }
     >
       {isImg && a.thumbUrl ? (
-        <img src={a.thumbUrl} alt={a.filename} className="h-8 w-8 rounded object-cover" />
+        <AuthImage src={a.thumbUrl} alt={a.filename} className="h-8 w-8 rounded object-cover" />
       ) : (
         <span>📄</span>
       )}

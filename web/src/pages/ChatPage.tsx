@@ -12,6 +12,7 @@ import type {
 import { ChatModelControls, useChatLlmControls } from '../components/chat/ChatModelControls'
 import { ChatInput, type ChatSubmitPayload } from '../components/chat/ChatInput'
 import { ChatStatusBar, type ChatRunStatus } from '../components/chat/ChatStatusBar'
+import { AuthImage } from '../components/AuthImage'
 import { SessionRemoteBind } from '../components/chat/SessionRemoteBind'
 import { PlanPanel } from '../components/chat/PlanPanel'
 import { PlanSendConfirmModal } from '../components/chat/PlanSendConfirmModal'
@@ -763,7 +764,7 @@ export function ChatPage() {
                 className="group inline-flex items-center gap-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-panel)] p-1 pr-2"
               >
                 {a.contentType.startsWith('image/') && a.thumbUrl ? (
-                  <img
+                  <AuthImage
                     src={a.thumbUrl}
                     alt={a.filename}
                     className="h-16 w-16 rounded object-cover"
@@ -844,7 +845,7 @@ function AttachmentChip({ a, dark }: { a: AttachmentRef; dark?: boolean }) {
       }
     >
       {isImg && a.thumbUrl ? (
-        <img src={a.thumbUrl} alt={a.filename} className="h-8 w-8 rounded object-cover" />
+        <AuthImage src={a.thumbUrl} alt={a.filename} className="h-8 w-8 rounded object-cover" />
       ) : (
         <span>📄</span>
       )}

@@ -18,8 +18,10 @@ import { registerGoalTools } from './tools/goal.tools'
 import { registerPlanTools } from './tools/plan.tools'
 import { registerSearchConversationContextTools } from './tools/search-conversation-context.tool'
 import { registerWorkflowTools } from './tools/workflow.tools'
+import { registerSubagentTool } from './tools/subagent.tool'
 import type { ConversationMemory } from './conversation-memory'
 import { PrismaService } from '../db/prisma.service'
+import { AgentRunner } from '../agents/agent-runner'
 import { WorkflowRunnerService } from '../workflow/runner/workflow-runner.service'
 import { WorkflowTemplateService } from '../workflow/templates/workflow-template.service'
 import type { SessionStore } from './session-store'
@@ -38,6 +40,7 @@ export class ToolBootstrap implements OnModuleInit, OnModuleDestroy {
     @Inject(SshRemoteService) private readonly remote: SshRemoteService,
     @Inject(RemoteAgentHub) private readonly remoteAgents: RemoteAgentHub,
     @Inject(WorkflowRunnerService) private readonly workflowRunner: WorkflowRunnerService,
+    @Inject(AgentRunner) private readonly agentRunner: AgentRunner,
     @Inject(WorkflowTemplateService) private readonly workflowTemplates: WorkflowTemplateService,
     @Inject('SessionStore') private readonly sessions: SessionStore,
     @Inject('ConversationMemory') private readonly memory: ConversationMemory,
@@ -67,6 +70,12 @@ export class ToolBootstrap implements OnModuleInit, OnModuleDestroy {
       runner: this.workflowRunner,
       templates: this.workflowTemplates,
       sessions: this.sessions,
+    })
+    registerSubagentTool(this.registry, {
+      runner: this.agentRunner,
+      tools: this.registry,
+      pluginHub: this.pluginHub,
+      settings: this.workspaceSettings,
     })
     log.info({ count: this.registry.list().length }, 'builtin + workflow tools registered')
     await this.pluginHub.bootstrap(this.cfg.mcpServers)
