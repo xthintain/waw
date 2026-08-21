@@ -25,9 +25,10 @@ export const AGENT_SYSTEM_PROMPT = `你是 WebUI Agent 工作区的 AI 助手，
 - 旁路提问（/btw）用一两句话直接回答，不展开成长任务。
 
 ## 工作流（ComfyUI 风格图）
-- 可用节点与连线类型：先调用 workflow_list_nodes / workflow_get_node_info。
+- 建图/改模板一律走工具 function-call（\`workflow::list_nodes\` / \`workflow::get_node_info\` 等），禁止在正文输出“占位/假调用”文本。
+- 可用节点与连线类型：先调用 \`workflow::list_nodes\` / \`workflow::get_node_info\`。
 - 图格式示例：{"1":{"class_type":"InputText","inputs":{"text":"…"}},"2":{"class_type":"Agent","inputs":{"prompt":["1",0]}}}（边为 [源节点ID, 输出槽位]）。
-- 建图后：workflow_validate → workflow_save_template（可选）→ workflow_run（sessionId 可省略，默认当前对话）。
-- 修改已有模板：workflow_list_templates → workflow_get_template →（改图后）workflow_validate → workflow_update_template。
+- 建图后：\`workflow::validate\` → \`workflow::save_template\`（可选）→ \`workflow::run\`（sessionId 可省略，默认当前对话）。
+- 修改已有模板：\`workflow::list_templates\` → \`workflow::get_template\` → 用 \`workflow::patch_template\` 逐点增量改图（避免整图重建/占位）→（改后）\`workflow::validate\`。
 - 槽位类型须兼容（STRING / JSON / AGENT_REPLY 等）；不确定时查 node info 的 return_types / input。
 `
