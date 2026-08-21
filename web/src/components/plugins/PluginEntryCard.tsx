@@ -1,5 +1,5 @@
-import type { McpHubConfig, PluginHubEntry } from '@waw/shared-types'
-import { KIND_LABEL } from './pluginConstants'
+import type { McpHubConfig, PluginHubEntry, SkillHubConfig } from '@waw/shared-types'
+import { KIND_LABEL, KIND_META, kindIcon } from './pluginConstants'
 import { StatusBadge } from './StatusBadge'
 import { formatTime } from './pluginUtils'
 
@@ -23,11 +23,17 @@ export function PluginEntryCard({
   onRemove,
 }: PluginEntryCardProps) {
   const mcpConfig = entry.kind === 'mcp' ? (entry.config as McpHubConfig) : null
+  const skillConfig = entry.kind === 'skill' ? (entry.config as SkillHubConfig) : null
+  const anySkills = (entry.config as SkillHubConfig | undefined)?.skills
+  // 宿主目录书：config 含 root + skills（skill 或 plugin 均可能为书）
+  const isBook = Boolean(anySkills && anySkills.length > 0)
+  const meta = KIND_META[entry.kind]
+  const icon = kindIcon(entry.kind, isBook)
 
   return (
     <li
       className={[
-        'ui-card relative flex aspect-square flex-col overflow-hidden p-0 transition-[opacity,box-shadow,transform] duration-200',
+        `ui-card relative flex aspect-square flex-col overflow-hidden p-0 transition-[opacity,box-shadow,transform] duration-200 ${meta.bar}`,
         selected ? 'ring-2 ring-[var(--color-accent)]' : '',
         reloading ? 'border-amber-300 bg-amber-50/50 ring-1 ring-amber-200' : '',
       ]
@@ -41,8 +47,11 @@ export function PluginEntryCard({
         aria-pressed={selected}
       >
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rounded-md bg-[var(--color-panel-deep)] px-1.5 py-0.5 text-[10px] text-[var(--color-ink-muted)]">
-            {KIND_LABEL[entry.kind]}
+          <span
+            className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium ${meta.badge}`}
+          >
+            <span aria-hidden>{icon}</span>
+            {isBook ? 'Skill 书' : KIND_LABEL[entry.kind]}
           </span>
           {reloading ? (
             <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800">
@@ -62,16 +71,29 @@ export function PluginEntryCard({
           >
             {entry.name}
           </div>
-          <p className="mt-1 line-clamp-3 text-[11px] leading-relaxed text-[var(--color-ink-muted)]">
-            {entry.description ||
-              (mcpConfig?.packageRef
-                ? `${mcpConfig.installSource ?? 'npm'} · ${mcpConfig.packageRef}`
-                : '无描述')}
+          <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--color-ink-muted)]">
+            {entry.description || meta.trait}
           </p>
+          <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+            <span className={`rounded px-1 py-0.5 ${meta.badge}`}>{meta.trait}</span>
+            {mcpConfig?.command && (
+              <span className="truncate rounded bg-[var(--color-panel-deep)] px-1 py-0.5 text-[var(--color-ink-muted)]">
+                {mcpConfig.command}
+              </span>
+            )}
+            {isBook && (
+              <span className="rounded bg-[var(--color-panel-deep)] px-1 py-0.5 text-[var(--color-ink-muted)]">
+                📚 {skillConfig?.root}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="mt-auto pt-1 text-[10px] text-[var(--color-ink-muted)]">
-          <div className="font-medium text-[var(--color-ink)]">{entry.toolCount} 个工具</div>
+          <div className="font-medium text-[var(--color-ink)]">
+            {isBook ? `${anySkills?.length ?? 0} 个子 skill` : `${entry.toolCount} 个工具`}
+          </div>
+          <div className="text-[10px] text-[var(--color-ink-muted)]">{meta.loadHint}</div>
           <div className="truncate" title={formatTime(entry.updatedAt)}>
             {formatTime(entry.updatedAt)}
           </div>

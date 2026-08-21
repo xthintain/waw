@@ -1,3 +1,4 @@
+import { toolCapability } from './tool-catalog'
 // Chat 流事件分发：按 event.type 路由，避免 ChatPage 内长 if 链。
 import type { Dispatch, SetStateAction } from 'react'
 import type {
@@ -96,7 +97,7 @@ function activateWorkflowRunFromToolResult(
   const meta = toolCallMetaByKey.get(key)
   toolCallMetaByKey.delete(key)
   // workflow_run：自由建图提交；workflow_fill_run：模板填参提交。二者都要挂进度轨。
-  if (meta?.tool !== 'workflow_run' && meta?.tool !== 'workflow_fill_run') return
+  if (!meta?.tool || !toolCapability(meta.tool).isWorkflowRun) return
   const discovered = discoverWorkflowRunFromToolResult(
     event.result,
     meta.sessionId ?? ctx.sessionIdRef.current,
@@ -385,6 +386,7 @@ const handlers: HandlerMap = {
         ? (s.thresholdTokens ?? event.thresholdTokens)
         : event.thresholdTokens,
       compressed: s?.running ? (s.compressed ?? event.compressed) : event.compressed,
+      compressing: event.compressing ?? s?.compressing ?? false,
       elapsedMs: s?.elapsedMs ?? 0,
       running: s?.running ?? true,
       gitBranch: s?.gitBranch,

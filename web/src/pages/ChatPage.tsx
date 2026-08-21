@@ -256,7 +256,21 @@ export function ChatPage() {
       setBusy(cached.busy)
       setActiveRequestId(cached.requestId)
       setCheckpoint(null)
-      setRunStatus((s) => (s ? { ...s, running: cached.busy } : s))
+      // 切换会话：清空上下文统计，避免残留上一会话的 usedTokens/limitTokens（等新会话 sync/context_stats 再填充）
+      setRunStatus((s) =>
+        s
+          ? {
+              ...s,
+              running: cached.busy,
+              usedTokens: 0,
+              limitTokens: 0,
+              thresholdTokens: 0,
+              compressed: false,
+              compressing: false,
+              compressionPending: false,
+            }
+          : s,
+      )
       setSessionLoading(false)
     } else {
       // 非活跃缓存勿保留：否则 hasLiveStreaming 仍 peek 到陈旧 streaming，memory_sync 被跳过
@@ -521,12 +535,15 @@ export function ChatPage() {
 
   async function onPickFiles(files: FileList | File[]): Promise<void> {
     const list = [...files]
+    let hadError = false
     for (const f of list) {
       try {
         const att = await uploadFile(f, setUploadProg)
         setPendingFiles((prev) => [...prev, att])
       } catch (err) {
+        hadError = true
         log.error('upload failed', { err: err instanceof Error ? err.message : String(err) })
+        // 出错时保留错误提示（勿用 setUploadProg(null) 覆盖清除）
         setUploadProg({
           attachmentId: '',
           filename: f.name,
@@ -537,7 +554,8 @@ export function ChatPage() {
         })
       }
     }
-    setUploadProg(null)
+    // 仅全部成功才清除进度；有失败保留错误条便于用户看到
+    if (!hadError) setUploadProg(null)
   }
 
   function interrupt(): void {
@@ -547,6 +565,10 @@ export function ChatPage() {
     const rid = activeRequestIdRef.current ?? fromMsg
     if (!rid) return
     getAgentWs().send({ type: 'interrupt', requestId: rid })
+    // 强制本地立即进入“已停止”态，避免工具阻塞/后台续跑期间 UI 卡在运行态
+    setBusy(false)
+    setActiveRequestId(null)
+    setRunStatus((s) => (s ? { ...s, running: false } : s))
   }
 
   function regenerate(): void {
@@ -699,7 +721,7 @@ export function ChatPage() {
         />
       </div>
 
-      <ChatStatusBar status={runStatus} />
+      <ChatStatusBar status={runStatus} onInterrupt={interrupt} />
 
       <PlanPanel plan={activePlan} onPlanControl={onPlanControl} />
 
@@ -746,45 +768,6 @@ export function ChatPage() {
         />
       ) : null}
 
-      {(pendingFiles.length > 0 || uploadProg) && (
-        <div className="border-t border-[var(--color-line)] bg-[var(--color-panel)] px-3 py-2 text-sm">
-          {uploadProg && (
-            <div className="mb-1 text-[var(--color-ink-muted)]">
-              上传 {uploadProg.filename} · {uploadProg.phase}
-              {uploadProg.total
-                ? ` ${Math.min(100, Math.round((uploadProg.loaded / uploadProg.total) * 100))}%`
-                : ''}
-              {uploadProg.error ? ` · ${uploadProg.error}` : ''}
-            </div>
-          )}
-          <div className="flex flex-wrap gap-2">
-            {pendingFiles.map((a) => (
-              <span
-                key={a.id}
-                className="group inline-flex items-center gap-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-panel)] p-1 pr-2"
-              >
-                {a.contentType.startsWith('image/') && a.thumbUrl ? (
-                  <AuthImage
-                    src={a.thumbUrl}
-                    alt={a.filename}
-                    className="h-16 w-16 rounded object-cover"
-                  />
-                ) : (
-                  <AttachmentChip a={a} />
-                )}
-                <button
-                  type="button"
-                  className="text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
-                  onClick={() => setPendingFiles((p) => p.filter((x) => x.id !== a.id))}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
       <WorkflowRunRail
         sessionId={activeSessionId ?? sessionIdRef.current}
         onRunTerminal={onWorkflowTerminal}
@@ -792,6 +775,54 @@ export function ChatPage() {
 
       <div className="chat-composer">
         <div className="chat-composer-inner">
+          {(pendingFiles.length > 0 || uploadProg) && (
+            <div className="mb-2 rounded-lg border border-[var(--color-line)] bg-[var(--color-panel)] px-2.5 py-2 text-sm">
+              {uploadProg && (
+                <div
+                  className={
+                    uploadProg.phase === 'error'
+                      ? 'mb-1.5 text-[var(--color-danger)]'
+                      : 'mb-1.5 text-[var(--color-ink-muted)]'
+                  }
+                >
+                  {uploadProg.phase === 'error' ? '⚠ ' : ''}上传 {uploadProg.filename}
+                  {uploadProg.phase === 'error'
+                    ? ` 失败：${uploadProg.error ?? '未知错误'}`
+                    : ` · ${uploadProg.phase}${
+                        uploadProg.total
+                          ? ` ${Math.min(100, Math.round((uploadProg.loaded / uploadProg.total) * 100))}%`
+                          : ''
+                      }`}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {pendingFiles.map((a) => (
+                  <span
+                    key={a.id}
+                    className="group inline-flex items-center gap-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-panel)] p-1 pr-2"
+                  >
+                    {a.contentType.startsWith('image/') && a.thumbUrl ? (
+                      <AuthImage
+                        src={a.thumbUrl}
+                        alt={a.filename}
+                        className="h-16 w-16 rounded object-cover"
+                      />
+                    ) : (
+                      <AttachmentChip a={a} />
+                    )}
+                    <button
+                      type="button"
+                      className="text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
+                      title="移除"
+                      onClick={() => setPendingFiles((p) => p.filter((x) => x.id !== a.id))}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
           <ChatInput
             busy={busy}
             connected={connected}

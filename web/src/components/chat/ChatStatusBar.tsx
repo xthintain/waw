@@ -5,6 +5,10 @@ export interface ChatRunStatus {
   limitTokens: number
   thresholdTokens: number
   compressed: boolean
+  /** 异步上下文压缩进行中 */
+  compressing?: boolean
+  /** 下次对话需等待压缩完成 */
+  compressionPending?: boolean
   elapsedMs: number
   running: boolean
   gitBranch?: string
@@ -31,7 +35,13 @@ export function formatDuration(ms: number): string {
   return `${m}:${String(rest).padStart(2, '0')}`
 }
 
-export function ChatStatusBar({ status }: { status: ChatRunStatus | null }) {
+export function ChatStatusBar({
+  status,
+  onInterrupt,
+}: {
+  status: ChatRunStatus | null
+  onInterrupt?: () => void
+}) {
   if (!status) return null
   const pct =
     status.limitTokens > 0
@@ -56,6 +66,8 @@ export function ChatStatusBar({ status }: { status: ChatRunStatus | null }) {
         <span className="tabular-nums text-[var(--color-ink)]">
           {formatTokenCount(status.usedTokens)} / {formatTokenCount(status.limitTokens)}
           {status.compressed ? ' · 已压缩' : ''}
+          {status.compressing ? ' · 压缩中…' : ''}
+          {status.compressionPending ? ' · 等待压缩…' : ''}
         </span>
       </div>
 
@@ -73,6 +85,21 @@ export function ChatStatusBar({ status }: { status: ChatRunStatus | null }) {
               : formatDuration(status.elapsedMs)}
           </span>
         </div>
+      )}
+
+      {status.running && onInterrupt && (
+        <button
+          type="button"
+          onClick={onInterrupt}
+          aria-label="停止"
+          title="停止运行与对话（Esc）"
+          className="inline-flex shrink-0 items-center gap-1 rounded-md bg-red-600 px-2.5 py-1 text-[0.6875rem] font-semibold text-white shadow transition hover:bg-red-700"
+        >
+          <svg viewBox="0 0 24 24" className="h-3 w-3" aria-hidden fill="currentColor">
+            <rect x="6" y="6" width="12" height="12" rx="1.5" />
+          </svg>
+          停止
+        </button>
       )}
 
       {status.gitBranch && (

@@ -67,7 +67,7 @@ describe('chat-stream-dispatch workflow_run discovery', () => {
     dispatchChatStreamEvent(
       {
         type: 'tool_call',
-        tool: 'workflow_run',
+        tool: 'workflow::run',
         args: { sessionId: 's-tool' },
         callId: 'c1',
         requestId: 'r1',
@@ -99,7 +99,7 @@ describe('chat-stream-dispatch workflow_run discovery', () => {
     dispatchChatStreamEvent(
       {
         type: 'tool_call',
-        tool: 'workflow_fill_run',
+        tool: 'workflow::fill_run',
         args: { fills: {} },
         callId: 'c2',
         requestId: 'r2',

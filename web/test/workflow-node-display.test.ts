@@ -8,7 +8,7 @@ describe('buildNodeDisplayList', () => {
       '1': {
         class_type: 'Tool',
         inputs: {
-          name: 'shell_exec',
+          name: 'shell::exec',
           args: { command: 'echo hello && date' },
         },
       },

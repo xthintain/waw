@@ -1,3 +1,4 @@
+import { toolCapability } from '../../lib/tool-catalog'
 import type {
   WorkflowInputValue,
   WorkflowNode,
@@ -45,7 +46,7 @@ function inputsPreview(node: WorkflowNode | undefined): Record<string, unknown> 
 }
 
 function resolveKind(classType: string, toolName?: string): NodeDisplayKind {
-  if (classType === 'Tool' && (toolName === 'shell_exec' || toolName === 'bash')) return 'script'
+  if (classType === 'Tool' && toolCapability(toolName ?? '').isShell) return 'script'
   if (classType === 'Tool') return 'tool'
   if (classType === 'Agent') return 'agent'
   if (classType.startsWith('Input')) return 'input'
@@ -66,11 +67,11 @@ function extractPrimary(
       inputs.args && typeof inputs.args === 'object' && !Array.isArray(inputs.args)
         ? (inputs.args as Record<string, unknown>)
         : {}
-    if (toolName === 'shell_exec' || toolName === 'bash') {
+    if (toolCapability(toolName ?? '').isShell) {
       const command = typeof args.command === 'string' ? args.command : null
       return { label: '脚本 / 命令', text: command, toolName }
     }
-    if (toolName === 'http_fetch') {
+    if (toolName && toolName.startsWith('web::')) {
       const url = typeof args.url === 'string' ? args.url : JSON.stringify(args, null, 2)
       return { label: '请求', text: url, toolName }
     }

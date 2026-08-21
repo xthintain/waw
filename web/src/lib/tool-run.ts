@@ -1,5 +1,6 @@
 // 工具执行 UI 状态（与 WS tool_call / tool_result 对齐）。
 import type { CallToolResult } from '@waw/shared-types'
+import { toolCapability } from './tool-catalog'
 
 export type ToolRunStatus = 'running' | 'success' | 'error'
 
@@ -63,17 +64,6 @@ export function extractActionDescription(args: unknown): string | null {
   return trimmed
 }
 
-export function toolCategory(
-  tool: string,
-): 'install' | 'shell' | 'browser' | 'network' | 'workspace' | 'default' {
-  if (tool === 'install_plugin') return 'install'
-  if (tool === 'shell_exec') return 'shell'
-  if (tool === 'browser_use') return 'browser'
-  if (tool === 'http_fetch') return 'network'
-  if (tool === 'switch_workspace') return 'workspace'
-  return 'default'
-}
-
 export function formatDurationMs(startedAt: number, finishedAt?: number): string {
   if (!finishedAt) return '…'
   const ms = finishedAt - startedAt
@@ -93,12 +83,8 @@ export function formatJson(value: unknown): string {
  * 工具参数展示：shell 类用原文 command（避免 JSON.stringify 把 " 显示成 \" 造成「转义未修」错觉）。
  */
 export function formatToolArgsDisplay(tool: string, args: unknown): string {
-  if (
-    (tool === 'shell_exec' || tool === 'bash' || tool === 'run_command') &&
-    args &&
-    typeof args === 'object' &&
-    !Array.isArray(args)
-  ) {
+  const cap = toolCapability(tool)
+  if (cap.isShell && args && typeof args === 'object' && !Array.isArray(args)) {
     const record = args as Record<string, unknown>
     const lines: string[] = []
     if (typeof record.command === 'string') {

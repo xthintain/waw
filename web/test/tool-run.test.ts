@@ -3,8 +3,8 @@ import {
   extractActionDescription,
   formatToolArgsDisplay,
   isJsonDebrisLine,
-  toolCategory,
 } from '../src/lib/tool-run'
+import { toolCapability } from '../src/lib/tool-catalog'
 
 describe('extractActionDescription', () => {
   it('从 args.description 提取且不截断', () => {
@@ -24,7 +24,7 @@ describe('extractActionDescription', () => {
 
 describe('formatToolArgsDisplay', () => {
   it('shell_exec 用原文 command，不把引号显示成转义斜杠', () => {
-    const text = formatToolArgsDisplay('shell_exec', {
+    const text = formatToolArgsDisplay('shell::exec', {
       command: 'echo "index导出:" && node -e "console.log(1)"',
       description: '查看导出',
     })
@@ -47,10 +47,10 @@ describe('isJsonDebrisLine', () => {
   })
 })
 
-describe('toolCategory', () => {
-  it('识别内置工具类别', () => {
-    expect(toolCategory('shell_exec')).toBe('shell')
-    expect(toolCategory('switch_workspace')).toBe('workspace')
-    expect(toolCategory('echo')).toBe('default')
+describe('toolCapability', () => {
+  it('识别 shell 类能力', () => {
+    expect(toolCapability('shell::exec').isShell).toBe(true)
+    expect(toolCapability('bash').isShell).toBe(true)
+    expect(toolCapability('echo').isShell).toBe(false)
   })
 })

@@ -7,46 +7,13 @@ import {
   formatToolArgsDisplay,
   isJsonDebrisLine,
   parseToolResultJson,
-  toolCategory,
   type ToolRun,
 } from '../lib/tool-run'
+import { categoryMeta, toolCapability, toolDisplayName } from '../lib/tool-catalog'
 import { AccordionChevron } from './ui/chrome'
 
-const CATEGORY_STYLE: Record<
-  ReturnType<typeof toolCategory>,
-  { icon: string; bar: string; badge: string }
-> = {
-  install: {
-    icon: '📦',
-    bar: 'border-rose-200 bg-rose-50/80',
-    badge: 'bg-rose-100 text-rose-800',
-  },
-  shell: {
-    icon: '💻',
-    bar: 'border-stone-300 bg-stone-50/90',
-    badge: 'bg-stone-200 text-stone-800',
-  },
-  browser: {
-    icon: '🌐',
-    bar: 'border-orange-200 bg-orange-50/80',
-    badge: 'bg-orange-100 text-orange-800',
-  },
-  network: {
-    icon: '🔗',
-    bar: 'border-amber-200 bg-amber-50/80',
-    badge: 'bg-amber-100 text-amber-800',
-  },
-  workspace: {
-    icon: '📁',
-    bar: 'border-sky-200 bg-sky-50/80',
-    badge: 'bg-sky-100 text-sky-800',
-  },
-  default: { icon: '🔧', bar: 'border-gray-200 bg-gray-50/90', badge: 'bg-gray-200 text-gray-700' },
-}
-
 export function ToolExecutionCard({ run }: { run: ToolRun }) {
-  const cat = toolCategory(run.tool)
-  const style = CATEGORY_STYLE[cat]
+  const style = categoryMeta(run.tool.split('::')[0])
   const expanded = useExpanded()
   const duration = formatDurationMs(run.startedAt, run.finishedAt)
   const actionDesc = extractActionDescription(run.args)
@@ -67,9 +34,9 @@ export function ToolExecutionCard({ run }: { run: ToolRun }) {
         {actionDesc ? (
           <ActionDescription text={actionDesc} running={run.status === 'running'} />
         ) : (
-          <ToolNameLabel name={run.tool} muted={false} />
+          <ToolNameLabel name={toolDisplayName(run.tool)} muted={false} />
         )}
-        {actionDesc && <ToolNameLabel name={run.tool} muted />}
+        {actionDesc && <ToolNameLabel name={toolDisplayName(run.tool)} muted />}
         <span className="ml-auto inline-flex shrink-0 items-center gap-2">
           <StatusBadge status={run.status} />
           <span className="inline-flex h-5 items-center text-xs leading-none text-gray-400">
@@ -185,8 +152,8 @@ function ToolResultBody({ result, tool }: { result: CallToolResult; tool: string
       </p>
     )
   }
-  const parsed =
-    (tool === 'shell_exec' || tool === 'browser_use') && text ? parseToolResultJson(text) : null
+  const cap = toolCapability(tool)
+  const parsed = cap.isShell && text ? parseToolResultJson(text) : null
 
   if (parsed) {
     return (
@@ -218,7 +185,7 @@ function ToolResultBody({ result, tool }: { result: CallToolResult; tool: string
     )
   }
 
-  if (tool === 'install_plugin' && text) {
+  if (cap.isInstall && text) {
     try {
       const summary = JSON.parse(text) as {
         name?: string

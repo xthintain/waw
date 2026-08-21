@@ -109,7 +109,7 @@ export function WorkflowRunPanel() {
         <h3 className="text-lg font-semibold">工作流运行</h3>
         <p className="mt-1 text-sm text-gray-500">
           ComfyUI API 格式 JSON · 必绑会话 · 节点目录见下方。模型可用 workflow_*
-          内置工具建图、改模板（workflow_update_template）与运行。
+          内置工具建图、改模板（workflow::update_template）与运行。
         </p>
       </div>
 
