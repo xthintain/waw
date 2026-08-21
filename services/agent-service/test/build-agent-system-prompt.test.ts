@@ -17,12 +17,27 @@ describe('buildAgentSystemPrompt', () => {
     expect(prompt).toContain('## 内置工具名目录')
     expect(prompt).toContain('## Tool calling（必须遵守）')
     expect(prompt).toContain('<invoke')
-    expect(prompt).toContain('`shell_exec`')
-    expect(prompt).toContain('`search_conversation_context`')
-    expect(prompt).toContain('`plan_create`')
+    expect(prompt).toContain('`shell::exec`')
+    expect(prompt).toContain('`session::search_context`')
+    expect(prompt).toContain('`cmd::plan::create`')
     expect(prompt).toContain('Plan 模式')
     expect(prompt).toContain('## 扩展工具目录')
     expect(prompt.split('## 内置工具（每轮 system 注入）').length).toBe(2)
+  })
+
+  it('agentsMdReminder 非空时注入全局规则段', () => {
+    const registry = new ToolRegistry()
+    registerBuiltinTools(registry)
+    const surface = new RunToolSurface(registry)
+    const plain = buildAgentSystemPrompt({ registry, toolSurface: surface })
+    const withRule = buildAgentSystemPrompt({
+      registry,
+      toolSurface: surface,
+      agentsMdReminder: '<system-reminder>MY GLOBAL RULE</system-reminder>',
+    })
+    expect(plain).not.toContain('MY GLOBAL RULE')
+    expect(withRule).toContain('## 全局规则（工作区 AGENTS.md / CLAUDE.md）')
+    expect(withRule).toContain('MY GLOBAL RULE')
   })
 
   it('contextCompressed 仅追加一行提醒，不重复完整内置章节', () => {

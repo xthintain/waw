@@ -1,27 +1,32 @@
 // 组装送给模型的 user content：正文与图片 OCR 块分离；UI 仍用原始 input。
+// 同时把附件本地路径暴露给模型，使其能自行 read_file / shell 读取。
 import type { AttachmentRef } from '@waw/shared-types'
 import { materializeAttachmentImage } from './materialize-attachment-image'
+import { findLocalUploadByAttachmentId } from './materialize-attachment-image'
 import { runReadImageOcr } from './run-read-image-ocr'
 
 export function formatImageOcrBlock(opts: {
   filename: string
   attachmentId: string
   body: string
+  localPath?: string
 }): string {
   const text = opts.body.trimEnd()
+  const pathAttr = opts.localPath ? ` path=${JSON.stringify(opts.localPath)}` : ''
   return (
-    `<waw:image_ocr filename=${JSON.stringify(opts.filename)} attachment_id=${JSON.stringify(opts.attachmentId)}>\n` +
+    `<waw:image_ocr filename=${JSON.stringify(opts.filename)} attachment_id=${JSON.stringify(opts.attachmentId)}${pathAttr}>\n` +
     `${text}\n` +
     `</waw:image_ocr>`
   )
 }
 
 export function formatNonImageAttachmentLines(attachments: AttachmentRef[]): string {
-  const lines = attachments.map(
-    (a) =>
-      `- ${a.filename} (${a.contentType}, ${a.size} bytes)${a.url ? ` url=${a.url}` : ''} id=${a.id}`,
-  )
-  return `[用户附件]\n${lines.join('\n')}`
+  const lines = attachments.map((a) => {
+    const base = `- ${a.filename} (${a.contentType}, ${a.size} bytes)${a.url ? ` url=${a.url}` : ''} id=${a.id}`
+    const local = findLocalUploadByAttachmentId(a.id)
+    return local ? `${base} local_path=${local}` : base
+  })
+  return `[用户附件]\n${lines.join('\n')}\n\n提示：可对附件本地路径使用 fs::read_file / shell::exec 直接读取。`
 }
 
 export type EnrichInputForLlmOpts = {
@@ -38,7 +43,7 @@ export type EnrichInputForLlmOpts = {
 
 /**
  * 用户正文保持独立；图片 OCR 以 `<waw:image_ocr>` 块追加（不与正文掺杂）。
- * 非图片附件仅列元数据。
+ * 非图片附件仅列元数据；图片与非图片均尽量带上本地路径，供模型自行读取。
  */
 export async function enrichInputForLlm(opts: EnrichInputForLlmOpts): Promise<string> {
   const attachments = opts.attachments ?? []
@@ -69,6 +74,7 @@ export async function enrichInputForLlm(opts: EnrichInputForLlmOpts): Promise<st
           filename: img.filename,
           attachmentId: img.id,
           body: `[read_image failed] ${got.error}`,
+          localPath: findLocalUploadByAttachmentId(img.id) ?? undefined,
         }),
       )
       continue
@@ -87,6 +93,7 @@ export async function enrichInputForLlm(opts: EnrichInputForLlmOpts): Promise<st
             filename: img.filename,
             attachmentId: img.id,
             body: ocr.text || '(empty OCR)',
+            localPath: got.path,
           }),
         )
       } else {
@@ -95,6 +102,7 @@ export async function enrichInputForLlm(opts: EnrichInputForLlmOpts): Promise<st
             filename: img.filename,
             attachmentId: img.id,
             body: `[read_image failed] ${ocr.error}`,
+            localPath: got.path,
           }),
         )
       }

@@ -31,6 +31,7 @@ import {
   computeContextDisplayStats,
   estimateMessageTokens,
 } from '../business/context/context-compressor'
+import { modelCompressContext } from '../business/context/model-context-compressor'
 import { buildAgentSystemPrompt } from '../agents/build-agent-system-prompt'
 import { buildAgentsMdReminderForWorkspace } from '../agents/agents-md'
 import { buildPostCompactSystemReminder } from '../agents/builtin-tools-prompt'
@@ -136,6 +137,11 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
   >()
   /** socket → 其活跃 requestId，断线时定位 */
   private readonly socketRuns = new Map<AuthedSocket, Set<string>>()
+  /** sessionId → 异步上下文压缩任务（模型压缩未完成时下次 run 等待） */
+  private readonly compressionTasks = new Map<
+    string,
+    { promise: Promise<{ summary: string; compressed: boolean } | null>; startedAt: number }
+  >()
 
   constructor(
     private readonly runner: AgentRunner,
@@ -598,25 +604,73 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     let runMessages: LlmMessage[] = [...history, { role: 'user' as const, content: enriched }]
     let compressed = false
     if (modelEntry) {
-      // Grok 式：agents_md (project_instructions) + recent + summary + system_reminder
-      const compressSurface = new RunToolSurface(this.registry, this.pluginHub)
-      const result = compressContextIfNeeded(runMessages, {
-        thresholdTokens: modelEntry.compressThresholdTokens,
-        contextLimitTokens: modelEntry.contextTokens,
-        agentsMdReminder:
-          buildAgentsMdReminderForWorkspace(
-            multiWorkspaceEnabled() && session?.workspaceId
-              ? ((await this.workspaces.get(userId, session.workspaceId))?.primaryRoot ??
-                  this.workspaceSettings.peekWorkspaceRoot())
-              : this.workspaceSettings.peekWorkspaceRoot(),
-          ) ?? undefined,
-        systemReminder: buildPostCompactSystemReminder({
-          registry: this.registry,
-          toolSurface: compressSurface,
-        }),
-      })
-      runMessages = result.messages
-      compressed = result.compressed
+      // 若该 session 已有异步模型压缩任务（上次 run 触发、本次尚未完成）：等待其完成并合并
+      const pendingTask = this.compressionTasks.get(session.id)
+      if (pendingTask) {
+        this.send(client, {
+          type: 'context_stats',
+          requestId: '',
+          usedTokens: estimateMessageTokens(runMessages),
+          limitTokens: modelEntry.contextTokens,
+          thresholdTokens: modelEntry.compressThresholdTokens,
+          compressed: false,
+          compressing: true,
+        })
+        const merged = await pendingTask.promise
+        this.compressionTasks.delete(session.id)
+        if (merged && merged.compressed && merged.summary) {
+          // 压缩后上下文 = 压缩摘要 + system prompt + 最新用户输入（超出阈值完整上下文）
+          const reminder = buildPostCompactSystemReminder({
+            registry: this.registry,
+            toolSurface: new RunToolSurface(this.registry, this.pluginHub),
+          })
+          runMessages = [
+            { role: 'user', content: `[上下文压缩]\n${merged.summary}` },
+            { role: 'user', content: reminder },
+            ...runMessages.slice(-1), // 保留最新一条（当前用户输入/超出阈值完整上下文）
+          ]
+          compressed = true
+        }
+        // 合并后 context 未压缩成功时，用原完整上下文继续
+      } else {
+        // 达阈值：启动异步模型压缩（取完整阈值 older 段），当前对话不阻塞，用未压缩上下文继续
+        const totalTokens = estimateMessageTokens(runMessages)
+        if (
+          totalTokens > modelEntry.compressThresholdTokens &&
+          !this.compressionTasks.has(session.id)
+        ) {
+          // 按 token 切分 recent（保留下限）与 older（交给压缩），避免仅条数多/单条巨大时 -8 失效
+          const recentTokens = Math.max(1, Math.floor(modelEntry.compressThresholdTokens * 0.2))
+          let acc = 0
+          let recentStart = runMessages.length
+          for (let i = runMessages.length - 1; i >= 0; i--) {
+            acc += estimateMessageTokens([runMessages[i]!])
+            if (acc >= recentTokens) {
+              recentStart = i
+              break
+            }
+          }
+          const older = runMessages.slice(0, recentStart)
+          if (older.length > 0) {
+            this.send(client, {
+              type: 'context_stats',
+              requestId: '',
+              usedTokens: totalTokens,
+              limitTokens: modelEntry.contextTokens,
+              thresholdTokens: modelEntry.compressThresholdTokens,
+              compressed: false,
+              compressing: true,
+            })
+            const promise = modelCompressContext(this.llmHub, older, {
+              hubModelId: modelEntry.id,
+            }).then(
+              (r) => (r.compressed ? { summary: r.summary, compressed: true } : null),
+              () => null,
+            )
+            this.compressionTasks.set(session.id, { promise, startedAt: Date.now() })
+          }
+        }
+      }
     }
 
     await this.executeRun(client, {
@@ -1066,6 +1120,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         }),
         { defaultCwd: execCwd, allowCustomCwd },
       )
+    const agentsMdReminder = buildAgentsMdReminderForWorkspace(execCwd)
     const systemPrompt = buildAgentSystemPrompt({
       registry: this.registry,
       toolSurface,
@@ -1077,6 +1132,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       writableRoots: remoteWorkspaceRoot ? [remoteWorkspaceRoot] : execRoots.writableRoots,
       remoteLabel: effectiveRemoteId ? `remote:${effectiveRemoteId}` : undefined,
       allowCustomCwd,
+      agentsMdReminder: agentsMdReminder ?? undefined,
     })
 
     try {
@@ -1166,6 +1222,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           writableRoots: remoteWorkspaceRoot ? [remoteWorkspaceRoot] : execRoots.writableRoots,
           remoteTargetId: effectiveRemoteId,
           remoteWorkspaceRoot,
+          shellProxy: wsSettings.shellProxy,
           llmOptions: {
             ...mergedLlm,
             systemPrompt,
