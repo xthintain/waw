@@ -6,6 +6,7 @@ import { listNodeDefinitions, getNodeDefinition } from '../../workflow/nodes/cat
 import { toObjectInfoEntry } from '../../workflow/nodes/comfy-schema'
 import { validateWorkflowPrompt } from '../../workflow/graph/validate'
 import { applyFills, extractFillSlots } from '../../workflow/graph/fill-slots'
+import { applyWorkflowPatch, type PatchOp } from '../../workflow/graph/patch'
 import type { WorkflowRunnerService } from '../../workflow/runner/workflow-runner.service'
 import type { WorkflowTemplateService } from '../../workflow/templates/workflow-template.service'
 import type { SessionStore } from '../session-store'
@@ -43,7 +44,9 @@ function wrap(def: ToolDefinition, handler: ToolHandler, registry: ToolRegistry)
 export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowToolDeps): void {
   wrap(
     {
-      name: 'workflow_list_nodes',
+      name: 'workflow::list_nodes',
+      usage:
+        '列出工作流可用节点类型（ComfyUI 风格 class_type/输入输出类型/分类）。创建图之前先调用。',
       description:
         '列出工作流可用节点类型（ComfyUI 风格 class_type / 输入输出类型 / 分类）。创建图之前先调用以了解可连线类型。',
       inputSchema: {
@@ -87,7 +90,8 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
 
   wrap(
     {
-      name: 'workflow_get_node_info',
+      name: 'workflow::get_node_info',
+      usage: '获取单个节点的完整 INPUT_TYPES/RETURN_TYPES。',
       description: '获取单个节点的完整 INPUT_TYPES / RETURN_TYPES（对齐 ComfyUI object_info）。',
       inputSchema: {
         type: 'object',
@@ -108,7 +112,8 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
 
   wrap(
     {
-      name: 'workflow_validate',
+      name: 'workflow::validate',
+      usage: '校验 ComfyUI API format 的 prompt 图（拓扑/必填/槽位类型）。提交 run 前应调用。',
       description:
         '校验 ComfyUI API format 的 prompt 图（拓扑、必填输入、槽位类型兼容）。提交 run / 存模板前应调用。',
       inputSchema: {
@@ -125,7 +130,8 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
 
   wrap(
     {
-      name: 'workflow_save_template',
+      name: 'workflow::save_template',
+      usage: '将合法 prompt 图保存为用户工作流模板。',
       description: '将合法 prompt 图保存为用户工作流模板（出现在「工作流」页）。',
       inputSchema: {
         type: 'object',
@@ -156,7 +162,8 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
 
   wrap(
     {
-      name: 'workflow_list_templates',
+      name: 'workflow::list_templates',
+      usage: '列出当前用户已保存的工作流模板。',
       description:
         '列出当前用户已保存的工作流模板（id / 名称 / 说明 / 更新时间）。修改模板前先调用以确认 templateId。',
       inputSchema: {
@@ -194,7 +201,8 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
 
   wrap(
     {
-      name: 'workflow_get_template',
+      name: 'workflow::get_template',
+      usage: '读取单个工作流模板的完整内容，用于在原文上修改。',
       description: '读取单个工作流模板的完整内容（含 prompt 图），用于在原模板上修改。',
       inputSchema: {
         type: 'object',
@@ -218,9 +226,10 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
 
   wrap(
     {
-      name: 'workflow_update_template',
+      name: 'workflow::update_template',
+      usage: '直接修改已有工作流模板（名称/说明/prompt 图）。',
       description:
-        '直接修改已有工作流模板（名称 / 说明 / prompt 图）。改图前建议先 workflow_get_template，再 workflow_validate，最后调用本工具写回。属于内置工具。',
+        '直接修改已有工作流模板（名称 / 说明 / prompt 图）。改图前建议先 workflow_get_template，再 workflow::validate，最后调用本工具写回。属于内置工具。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -257,7 +266,106 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
 
   wrap(
     {
-      name: 'workflow_run',
+      name: 'workflow::patch_template',
+      usage:
+        '【批量/增量编辑】对已有工作流模板逐点打补丁（addNode/removeNode/renameNode/setInput/setLink/removeInput/updateNode），无需重建整张图。',
+      description:
+        '增量批量修改工作流模板的 prompt 图：以 ops 数组表达一系列逐点操作（addNode 增节点、removeNode 删节点、renameNode 改节点 id、setInput 设字面量、setLink 连边、removeInput 删输入、updateNode 批量改节点），一次调用可提交多个操作，模型无需每次传整张 prompt 图，避免空格占位与一次性全量改写。返回 applied/skipped/errors 与校验结果。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          templateId: { type: 'string', description: '要修改的模板 id' },
+          ops: {
+            type: 'array',
+            description:
+              '一组顺序执行的补丁操作。op 字段取值：addNode / removeNode / renameNode / setInput / setLink / removeInput / updateNode。',
+            items: {
+              type: 'object',
+              properties: {
+                op: {
+                  type: 'string',
+                  description:
+                    '操作类型：addNode / removeNode / renameNode / setInput / setLink / removeInput / updateNode',
+                },
+                nodeId: { type: 'string', description: '目标节点 id（如 "1"）' },
+                class_type: {
+                  type: 'string',
+                  description:
+                    'addNode 用：节点 class_type，如 InputText / Agent / TextCombine / Output',
+                },
+                inputs: {
+                  type: 'object',
+                  description: 'addNode/updateNode 用：节点 inputs（字面量或边引用）',
+                },
+                title: { type: 'string', description: 'addNode/updateNode 用：可选节点标题' },
+                onExists: {
+                  type: 'string',
+                  description: 'addNode 用：nodeId 已存在时 error(默认)/overwrite',
+                },
+                strict: {
+                  type: 'boolean',
+                  description: 'removeNode 用：true 则下游仍引用时报错；默认自动清除引用',
+                },
+                newId: { type: 'string', description: 'renameNode 用：新节点 id' },
+                updateLinks: {
+                  type: 'boolean',
+                  description: 'renameNode 用：同时更新指向旧 id 的边引用（默认 true）',
+                },
+                field: {
+                  type: 'string',
+                  description: 'setInput/setLink/removeInput 用：字段名，如 text/value/prompt',
+                },
+                value: { description: 'setInput 用：字面量值' },
+                src: { type: 'string', description: 'setLink 用：源节点 id' },
+                slot: { type: 'number', description: 'setLink 用：源输出槽位，默认 0' },
+                replaceAll: {
+                  type: 'boolean',
+                  description: 'updateNode 用：true 则先清空全部 inputs 再写入',
+                },
+              },
+              required: ['op', 'nodeId'],
+            },
+          },
+          validateAfter: {
+            type: 'boolean',
+            description: '可选：补丁后是否立即校验整图（默认 true）',
+          },
+        },
+        required: ['templateId', 'ops'],
+      },
+    },
+    async (args, ctx) => {
+      const userId = ctx.userId
+      if (!userId) return fail('workflow_patch_template requires userId in tool context')
+      const id = String(args.templateId ?? '').trim()
+      if (!id) return fail('templateId is required')
+      const ops = args.ops
+      if (!Array.isArray(ops) || ops.length === 0) return fail('ops 必须是非空数组')
+      const template = await deps.templates.get(userId, id)
+      if (!template) return fail(`template not found: ${id}`)
+      try {
+        const result = applyWorkflowPatch({ prompt: template.prompt, ops: ops as PatchOp[] })
+        if (result.validation && !result.validation.ok) {
+          return ok({
+            ...result,
+            note: '补丁已应用但校验未通过（见 validation），建议修正后重新 patch。',
+          })
+        }
+        if (result.prompt) {
+          await deps.templates.update(userId, id, { prompt: result.prompt })
+        }
+        return ok(result)
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e))
+      }
+    },
+    registry,
+  )
+
+  wrap(
+    {
+      name: 'workflow::run',
+      usage: '提交工作流 Run：图为 ComfyUI API prompt。返回 run 摘要。',
       description:
         '提交工作流 Run：图为 ComfyUI API prompt；Agent 节点对话写入绑定会话。sessionId 可省略，默认绑定当前对话会话。返回 run 摘要。',
       inputSchema: {
@@ -276,10 +384,10 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
     },
     async (args, ctx) => {
       const userId = ctx.userId
-      if (!userId) return fail('workflow_run requires userId in tool context')
+      if (!userId) return fail('workflow::run requires userId in tool context')
       const sessionId = String(args.sessionId ?? '').trim() || String(ctx.sessionId ?? '').trim()
       if (!sessionId) {
-        return fail('workflow_run: no sessionId in args and no current session in tool context')
+        return fail('workflow::run: no sessionId in args and no current session in tool context')
       }
       try {
         const summary = await deps.runner.createRun(userId, {
@@ -300,9 +408,10 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
 
   wrap(
     {
-      name: 'workflow_fill_run',
+      name: 'workflow::fill_run',
+      usage: '【模板填参专用】只填可编辑入参 fills（key 为 nodeId.field），系统用模板图提交 Run。',
       description:
-        '【模板填参专用】当前会话已从工作流页绑定模板时使用：只填写可编辑入参 fills（key 为 nodeId.field），系统用模板图提交 Run。不要传完整 prompt，不要调用 workflow_run / workflow_validate。',
+        '【模板填参专用】当前会话已从工作流页绑定模板时使用：只填写可编辑入参 fills（key 为 nodeId.field），系统用模板图提交 Run。不要传完整 prompt，不要调用 workflow::run / workflow::validate。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -319,22 +428,22 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
     async (args, ctx) => {
       const userId = ctx.userId
       const sessionId = String(ctx.sessionId ?? '').trim()
-      if (!userId) return fail('workflow_fill_run requires userId in tool context')
-      if (!sessionId) return fail('workflow_fill_run requires sessionId in tool context')
+      if (!userId) return fail('workflow::fill_run requires userId in tool context')
+      if (!sessionId) return fail('workflow::fill_run requires sessionId in tool context')
 
       const session = await deps.sessions.get(userId, sessionId)
       const templateId = session?.boundWorkflowTemplateId?.trim()
       if (!templateId) {
         return fail(
-          'workflow_fill_run: 当前会话未绑定工作流模板。请到「工作流」页对模板点击「运行」。',
+          'workflow::fill_run: 当前会话未绑定工作流模板。请到「工作流」页对模板点击「运行」。',
         )
       }
       const template = await deps.templates.get(userId, templateId)
-      if (!template) return fail(`workflow_fill_run: 绑定的模板不存在: ${templateId}`)
+      if (!template) return fail(`workflow::fill_run: 绑定的模板不存在: ${templateId}`)
 
       const fillsRaw = args.fills
       if (!fillsRaw || typeof fillsRaw !== 'object' || Array.isArray(fillsRaw)) {
-        return fail('workflow_fill_run: fills 必须是对象')
+        return fail('workflow::fill_run: fills 必须是对象')
       }
       const fills = fillsRaw as Record<string, unknown>
       const prompt = applyFills(template.prompt, fills)
@@ -361,7 +470,8 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
 
   wrap(
     {
-      name: 'workflow_build_link',
+      name: 'workflow::build_link',
+      usage: '构造 ComfyUI 风格边引用 [srcNodeId, outputSlot]，用于组装 prompt.inputs。',
       description:
         '构造一条 ComfyUI 风格边引用 [srcNodeId, outputSlot]。用于组装 prompt.inputs 字段。',
       inputSchema: {
