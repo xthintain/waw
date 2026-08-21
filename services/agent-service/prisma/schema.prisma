@@ -66,6 +66,7 @@ model WawWorkspaceSettings {
   id            String   @id @default("global")
   workspaceRoot String
   shellPolicy   Json
+  shellProxy    Json?
   updatedAt     DateTime @updatedAt
 
   @@map("waw_workspace_settings")

@@ -10,12 +10,13 @@ import {
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 import { runCommandInToolContext } from './run-command-in-context'
+import { buildProxyEnv } from './run-command-in-context'
 import { sanitizeShellToolArgs } from './repair-shell-json-escape'
 
 export const shellExecTool: ToolDefinition = {
-  name: 'shell_exec',
+  name: 'shell::exec',
   description:
-    '在工作区默认 cwd 下执行 shell（会话绑定远程则在远端）。具体默认路径由本轮 tools[] 描述注入；禁止再 cd 到该路径。command 写原样 shell；不要把 JSON 的 \\" 写进命令。受 Shell 黑白名单约束；命中黑名单会弹窗审批。',
+    '在工作区默认 cwd 下执行 shell（会话绑定远程则在远端）。具体默认路径由本轮 tools[] 描述注入；禁止再 cd 到该路径。command 写原样 shell；不要把 JSON 的 \\" 写进命令。受 Shell 黑白名单约束；命中黑名单会弹窗审批。已设置 shell 代理时自动注入 HTTP(S)_PROXY 环境变量。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -32,7 +33,10 @@ export const shellExecTool: ToolDefinition = {
     },
     required: ['command'],
   },
+  usage:
+    '执行 shell 命令。command 写原样 shell（勿把 JSON 的 " 写进命令、勿自写 \\n 转义）；默认 cwd 已在该目录，禁止再 cd 到根目录；可进子目录（相对路径或 cwd 参数）。绑定远程目标时在远端执行。已设置 shell 代理（shell::set_proxy）时自动走代理。',
   source: 'builtin',
+  category: 'shell',
 }
 
 function approvalRequiredResult(
@@ -86,6 +90,7 @@ export function createShellExecHandler(
     }
 
     const timeoutMs = typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined
+    const proxyEnv = buildProxyEnv(ctx.shellProxy)
 
     try {
       const result = await runCommandInToolContext({
@@ -94,6 +99,7 @@ export function createShellExecHandler(
         timeoutMs,
         ctx,
         remote,
+        env: proxyEnv,
       })
       const payload = {
         exitCode: result.exitCode,
@@ -131,6 +137,7 @@ export const shellExecHandler: ToolHandler = async (args, ctx): Promise<CallTool
     cwd: args.cwd ? String(args.cwd) : undefined,
     timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined,
     signal: ctx.signal,
+    env: buildProxyEnv(ctx.shellProxy),
   })
 
   const payload = {
