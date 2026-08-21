@@ -7,6 +7,7 @@ import { datetimeHandler, datetimeTool } from './datetime.tool'
 import { echoHandler, echoTool } from './echo.tool'
 import { humanInputHandler, humanInputTool } from './human-input.tool'
 import { httpFetchHandler, httpFetchTool } from './http-fetch.tool'
+import { webSearchHandler, webSearchTool } from './web-search.tool'
 import { shellExecHandler, shellExecTool, registerShellExecTool } from './shell-exec.tool'
 import { registerSwitchWorkspaceTool } from './switch-workspace.tool'
 import { registerToolManagementTools } from './tool-management.tools'
@@ -27,6 +28,7 @@ import { registerSearchPluginsTool } from './search-plugins.tool'
 import { registerSearchToolsTool } from './search-tools.tool'
 import { registerLoadToolsTool } from './load-tools.tool'
 import { registerSetSessionTitleTool } from './set-session-title.tool'
+import { registerSetShellProxyTool } from './shell-proxy.tool'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 
 export { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
@@ -58,8 +60,10 @@ export function registerBuiltinTools(
   wrap(calculatorTool, calculatorHandler)
   wrap(datetimeTool, datetimeHandler)
   wrap(httpFetchTool, httpFetchHandler)
+  wrap(webSearchTool, webSearchHandler)
   if (settings) {
     registerShellExecTool(registry, settings, remote)
+    registerSetShellProxyTool(registry, settings)
     registerWorkspaceFsTools(registry, settings, remote)
     registerReadImageTool(registry, settings, { llmHub: opts?.llmHub })
     registerSwitchWorkspaceTool(registry, {
