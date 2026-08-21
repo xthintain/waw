@@ -193,6 +193,7 @@ export class WorkflowRunnerService {
           sessionId,
           prompt,
           order,
+          maxConcurrent: resources.maxConcurrent,
           network: resources.network,
           sandboxRoot: sandbox.runDir,
           cgroupPath: sandbox.cgroupPath,
@@ -221,6 +222,7 @@ export class WorkflowRunnerService {
         sessionId,
         prompt,
         order,
+        maxConcurrent: resources.maxConcurrent,
         network: resources.network,
         timeoutSec: resources.timeoutSec,
         sandbox: {

@@ -6,6 +6,7 @@ export const DEFAULT_WORKFLOW_RESOURCES: Required<WorkflowResources> = {
   diskMb: 1024,
   timeoutSec: 600,
   network: 'allow',
+  maxConcurrent: 0,
 }
 
 export function mergeResources(partial?: WorkflowResources): Required<WorkflowResources> {
@@ -15,6 +16,7 @@ export function mergeResources(partial?: WorkflowResources): Required<WorkflowRe
     diskMb: partial?.diskMb ?? DEFAULT_WORKFLOW_RESOURCES.diskMb,
     timeoutSec: partial?.timeoutSec ?? DEFAULT_WORKFLOW_RESOURCES.timeoutSec,
     network: partial?.network ?? DEFAULT_WORKFLOW_RESOURCES.network,
+    maxConcurrent: partial?.maxConcurrent ?? DEFAULT_WORKFLOW_RESOURCES.maxConcurrent,
   }
 }
 

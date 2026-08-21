@@ -1018,6 +1018,8 @@ export interface WorkflowResources {
   diskMb?: number
   timeoutSec?: number
   network?: 'allow' | 'deny'
+  /** 动态引擎：全局并发上限。就绪节点在并发额度内逐个放行（排队）。缺省=同一层全并发（原静态语义）。 */
+  maxConcurrent?: number
 }
 
 export type WorkflowRunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
