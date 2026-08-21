@@ -14,6 +14,10 @@ function mockPrisma() {
       deleteMany: vi.fn(async () => ({ count: 0 })),
       updateMany: vi.fn(async () => ({ count: 0 })),
     },
+    // flushPgNow 会先查 session owner 确认写入归属；owner 存在才继续 upsert
+    wawSession: {
+      findFirst: vi.fn(async () => ({ userId: 'u1' })),
+    },
   }
 }
 

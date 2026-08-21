@@ -23,11 +23,14 @@ describe('LlmHubService', () => {
     dir = mkdtempSync(join(tmpdir(), 'llm-hub-'))
     process.env.LLM_HUB_STORE_PATH = join(dir, 'llm-hub.json')
     delete process.env.DATABASE_URL
+    // 隔离测试：清掉可能触发 bootstrap 自动种入 OCR provider 的 env
+    delete process.env.OCR_API_KEY
     hub = new LlmHubService(cfg)
   })
 
   afterEach(() => {
     delete process.env.LLM_HUB_STORE_PATH
+    delete process.env.OCR_API_KEY
     rmSync(dir, { recursive: true, force: true })
   })
 
