@@ -1,4 +1,5 @@
 // 内置工具使用规范：每轮经 system 注入上游；压缩后再以 Grok 式 system_reminder 重注入。
+// 内置工具名目录与使用帮助均由 registry + ToolDefinition.usage 自动生成，避免手写遗漏/漂移。
 import type { ToolRegistry } from '../business/tools/tool-registry'
 import { isBuiltinToolDef, type RunToolSurface } from '../business/tools/run-tool-surface'
 
@@ -16,27 +17,7 @@ export const TOOL_CALLING_HARD_RULES = `## Tool calling（必须遵守）
 - **唯一合法方式**：通过本轮 API 的 function-call / \`tools[]\` 发出结构化 \`tool_calls\`。只有这样工具才会被执行。
 - **禁止**在助手正文或 thinking 里用 XML/伪代码假装调用，例如 \`<invoke …>\`、\`</invoke>\`、\`<tool_call>\`、\`<parameter>\`、\`run tool\` 文本块。这些**不会执行**，等同未调用。
 - 「Available Skills」/ 工具目录只是清单，**不是**另一套 skill 调用协议；不要把目录名当 XML 标签写。
-- 需要读文件/跑命令时：立即 function-call \`read_file\` / \`shell_exec\` 等，勿只写「让我去看…」而不发 \`tool_calls\`。`
-
-/** 内置工具强制规范（与 AGENT_SYSTEM_PROMPT 互补，由 buildAgentSystemPrompt 拼接一次）。 */
-export const BUILTIN_TOOLS_USAGE_SECTION = `## 内置工具（每轮 system 注入）
-${TOOL_CALLING_HARD_RULES}
-
-- **读文件/查代码/跑命令**：优先 function-call \`read_file\` / \`write_file\` / \`stat_path\` / \`shell_exec\`；禁止只在 reasoning/thinking 里反复写「让我去看…」而不调用工具。绑定远程目标时执行面在远端，语义与本机一致。\`shell_exec\` 默认 cwd 见本轮 tools 描述与「执行工作区」节；**禁止**再 \`cd\` 到该路径；\`command\` 写原样 shell，勿把 JSON 的 \`\\"\` 写进命令。
-- **读图片**：\`read_image\`（工作区图片 / \`browser_use\` 截图保存后的路径）。用户聊天上传的图片会自动 OCR 并以 \`<waw:image_ocr>\` 块注入（与用户正文分离）；浏览器截图请自行调用 \`read_image\`。每次新对话、固定关 thinking。
-- **动态工具**：\`register_tool\`（shell 模板）创建后本轮可直接调用；执行面同样走本机或远端。\`disable_tools\` / \`enable_tools\` / \`list_run_tools\` 管理广告面。
-- **扩展/插件**：\`search_tools\` → \`load_tools\`；插件 \`search_plugins\` / \`install_plugin\`（npm）/ \`import_plugins\`（Claude/Codex MCP 配置文本）/ \`list_plugins\` / \`configure_plugin\` / \`reload_plugin\` / \`uninstall_plugin\`（控制面本机，与是否绑定远程无关）。
-- **搜历史对话**：\`search_conversation_context\`。
-- 工具结果由界面卡片展示；正文用自然语言总结，勿粘贴 shell JSON。
-- 切换工作区：\`switch_workspace\`（须 HITL）：\`path\` 改当前 Project primary；\`workspaceId\` 迁移会话到另一 Project（多工作区关闭时 \`path\` 改全局根）。
-- **Plan 模式**：\`plan_create\` / \`plan_update_todo\`（标题或状态）/ \`plan_delete_todo\` / \`plan_clear\` / \`plan_get\`（scaffold；写操作须 HITL，30s 默认同意）。一次只推进 **currentTodo**；与 \`/goal\` 同时活跃时 Goal 优先续跑。完整 TODO 只在 UI / \`.waw/plans\`。
-- **会话标题**：侧栏标题仍为默认「新会话」时，本轮尽早 function-call \`set_session_title\`（短中文摘要，≤40 字）；只需一次。`
-
-/** MCP / 扩展工具硬规则（compact 后单独重申，对齐 Grok system_reminder）。 */
-export const MCP_TOOL_USAGE_RULES = `## MCP / 扩展工具规则
-- 调用扩展（非内置）工具前：必须先 \`search_tools\`，再 \`load_tools\` 加载 schema，然后才能 function-call。
-- **禁止**猜测扩展工具参数名；**禁止**对内置工具使用 search/load。
-- 内置工具已在本轮 tools[] 中，直接 function-call。`
+- 需要读文件/跑命令时：立即 function-call \`fs::read_file\` / \`shell::exec\` 等，勿只写「让我去看…」而不发 \`tool_calls\`。`
 
 /** 从 registry 生成内置工具名目录（随注册表更新，避免手写遗漏）。 */
 export function formatBuiltinToolsCatalog(registry: ToolRegistry): string {
@@ -55,12 +36,43 @@ export function formatBuiltinToolsCatalog(registry: ToolRegistry): string {
   return lines.join('\n')
 }
 
+/** 从 registry + 各工具 usage 自动生成「使用帮助」段（有 usage 才生成，避免空条目）。 */
+export function formatBuiltinToolsUsage(registry: ToolRegistry): string {
+  const tools = registry
+    .list()
+    .filter(isBuiltinToolDef)
+    .filter((d) => d.usage && d.usage.trim().length > 0)
+    .sort((a, b) => a.name.localeCompare(b.name))
+  if (tools.length === 0) return ''
+  const lines = ['## 内置工具使用帮助', '- 以下为关键内置工具的调用要点（由工具定义自动注入）。']
+  for (const d of tools) {
+    const usage = (d.usage ?? '').trim()
+    const oneLine = usage.replace(/\s+/g, ' ').trim()
+    lines.push(`- **\`${d.name}\`**：${oneLine}`)
+  }
+  return lines.join('\n')
+}
+
+/** 内置工具强制规范（与 AGENT_SYSTEM_PROMPT 互补，由 buildAgentSystemPrompt 拼接一次）。 */
+export const BUILTIN_TOOLS_USAGE_SECTION = `## 内置工具（每轮 system 注入）
+${TOOL_CALLING_HARD_RULES}
+
+- 工具结果由界面卡片展示；正文用自然语言总结，勿粘贴 shell JSON。
+- 切换工作区：\`workspace::switch\`（须 HITL）：\`path\` 改当前 Project primary；\`workspaceId\` 迁移会话到另一 Project（多工作区关闭时 \`path\` 改全局根）。
+- **Plan 模式**：\`cmd::plan::create\` / \`cmd::plan::update_todo\`（标题或状态）/ \`cmd::plan::delete_todo\` / \`cmd::plan::clear\` / \`cmd::plan::get\`（scaffold；写操作须 HITL，30s 默认同意）。一次只推进 **currentTodo**；与 \`/goal\` 同时活跃时 Goal 优先续跑。完整 TODO 只在 UI / \`.waw/plans\`。
+- **会话标题**：侧栏标题仍为默认「新会话」时，本轮尽早 function-call \`session::set_title\`（短中文摘要，≤40 字）；只需一次。
+- **扩展/插件**：\`tool::search\` → \`tool::load\`；插件 \`plugin::search\` / \`plugin::install\`（npm）/ \`plugin::import\`（Claude/Codex MCP 配置文本）/ \`plugin::list\` / \`plugin::configure\` / \`plugin::reload\` / \`plugin::uninstall\`（控制面本机，与是否绑定远程无关）。
+- **搜历史对话**：\`session::search_context\`。`
+
+/** MCP / 扩展工具硬规则（compact 后单独重申，对齐 Grok system_reminder）。 */
+export const MCP_TOOL_USAGE_RULES = `## MCP / 扩展工具规则
+- 调用扩展（非内置）工具前：必须先 \`tool::search\`，再 \`tool::load\` 加载 schema，然后才能 function-call。
+- **禁止**猜测扩展工具参数名；**禁止**对内置工具使用 search/load。
+- 内置工具已在本轮 tools[] 中，直接 function-call。`
+
 /**
  * Grok 式 post-compact `system_reminder`（对齐 xai-grok-shell `to_system_reminder_inner`）：
  * 独立 synthetic user，重钉「目录/扩展规则」；完整人格与内置 tool_calling 仍靠每轮 system（Grok 的 system 也不进 compact）。
- *
- * 内容侧重 Grok harness 段：Available Skills（≈内置+扩展目录）+ MCP search→call 硬规则。
- * 不含 Grok 的 TODO/subagent/edited-files（本产品暂无对等状态）。
  */
 export function buildPostCompactSystemReminder(opts: {
   registry: ToolRegistry
@@ -69,7 +81,7 @@ export function buildPostCompactSystemReminder(opts: {
   const skillsSection = [
     '## Available Skills',
     '- 下列为当前可用能力**目录**（压缩后重注入）。这不是 XML/skill 协议；真正调用只能走 function-call。',
-    '- 完整 schema：内置已在 tools[]；扩展须 search_tools → load_tools，勿臆造参数。',
+    '- 完整 schema：内置已在 tools[]；扩展须 tool::search → tool::load，勿臆造参数。',
     formatBuiltinToolsCatalog(opts.registry)
       .trim()
       .replace(/^## 内置工具名目录/, '### Built-in tools'),

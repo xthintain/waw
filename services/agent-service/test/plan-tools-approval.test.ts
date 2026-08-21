@@ -69,14 +69,14 @@ describe('plan.tools 确认语义', () => {
 
   it('plan_create 在未批准时返回 approval（需确认）', async () => {
     const registry = reg()
-    const r = await registry.get('plan_create')!.handler({ objective: 'x' }, baseCtx())
+    const r = await registry.get('cmd::plan::create')!.handler({ objective: 'x' }, baseCtx())
     expect(JSON.parse(lastText(r)).type).toBe(PLAN_APPROVAL_REQUIRED)
   })
 
   it('plan_update_todo 在未批准时也直接执行，不返回 approval', async () => {
     const registry = reg()
     const r = await registry
-      .get('plan_update_todo')!
+      .get('cmd::plan::update_todo')!
       .handler({ todoId: 't1', status: 'completed' }, baseCtx())
     const parsed = JSON.parse(lastText(r))
     expect(parsed.type).not.toBe(PLAN_APPROVAL_REQUIRED)
@@ -86,10 +86,10 @@ describe('plan.tools 确认语义', () => {
 
   it('plan_delete_todo / plan_clear 在未批准时也不返回 approval', async () => {
     const registry = reg()
-    const del = await registry.get('plan_delete_todo')!.handler({ todoId: 't1' }, baseCtx())
+    const del = await registry.get('cmd::plan::delete_todo')!.handler({ todoId: 't1' }, baseCtx())
     expect(JSON.parse(lastText(del)).type).not.toBe(PLAN_APPROVAL_REQUIRED)
 
-    const clear = await registry.get('plan_clear')!.handler({}, baseCtx())
+    const clear = await registry.get('cmd::plan::clear')!.handler({}, baseCtx())
     const cleared = JSON.parse(lastText(clear))
     expect(cleared.type).not.toBe(PLAN_APPROVAL_REQUIRED)
     expect(cleared.cleared).toBe(true)
@@ -97,8 +97,8 @@ describe('plan.tools 确认语义', () => {
 
   it('plan_create 内置工具仍标记为需要 HITL（描述含 Requires）', async () => {
     const registry = reg()
-    const def = registry.get('plan_create')!.definition
+    const def = registry.get('cmd::plan::create')!.definition
     expect(def.pluginId).toBe(BUILTIN_PLUGIN_ID)
-    expect(def.name).toBe('plan_create')
+    expect(def.name).toBe('cmd::plan::create')
   })
 })

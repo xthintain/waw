@@ -3,7 +3,7 @@ import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler } from './tool-registry'
 
 export const calculatorTool: ToolDefinition = {
-  name: 'calculator',
+  name: 'misc::calc',
   description: '两个数的四则运算：a op b，op 取 add/sub/mul/div',
   inputSchema: {
     type: 'object',
@@ -14,6 +14,7 @@ export const calculatorTool: ToolDefinition = {
     },
     required: ['a', 'op', 'b'],
   },
+  usage: '两个数四则运算（add/sub/mul/div）。用于精确计算，不要在正文手算。',
   source: 'builtin',
 }
 

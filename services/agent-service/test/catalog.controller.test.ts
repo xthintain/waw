@@ -107,7 +107,7 @@ describe('AgentsController / ToolsController', () => {
     expect(agents[0]!.id).toBe('default')
     expect(agents[0]!.tools.length).toBeGreaterThan(0)
     const tools = new ToolsController(registry).list()
-    expect(tools.some((t) => t.name === 'echo')).toBe(true)
+    expect(tools.some((t) => t.name === 'misc::echo')).toBe(true)
   })
 })
 

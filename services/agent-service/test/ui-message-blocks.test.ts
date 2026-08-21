@@ -10,7 +10,7 @@ import {
 describe('ui-message-blocks', () => {
   it('token 与 tool 交错，text 仅含纯文本', () => {
     let blocks = appendUiToken([], '前文')
-    blocks = appendUiToolCall(blocks, 'c1', 'shell_exec', { command: 'echo' })
+    blocks = appendUiToolCall(blocks, 'c1', 'shell::exec', { command: 'misc::echo' })
     blocks = appendUiToken(blocks, '后文')
     blocks = finishUiTool(blocks, 'c1', {
       content: [{ type: 'text', text: 'ok' }],

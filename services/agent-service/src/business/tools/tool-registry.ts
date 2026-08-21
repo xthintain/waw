@@ -32,6 +32,8 @@ export interface ToolContext {
   remoteWorkspaceRoot?: string
   /** 多工作区：默认可写根列表；缺省则仅 sandboxRoot / 全局根 */
   writableRoots?: string[]
+  /** 当前 shell 代理设置（shell::set_proxy 写入）；shell::exec 等据此注入 HTTP(S)_PROXY */
+  shellProxy?: { url?: string; noProxy?: string }
 }
 
 /** 工具执行函数：接收已解析的 args 与上下文，返回 MCP 标准 CallToolResult。 */

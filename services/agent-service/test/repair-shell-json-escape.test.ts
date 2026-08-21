@@ -20,11 +20,11 @@ describe('repairShellJsonOverEscape', () => {
 describe('sanitizeToolCallArgs', () => {
   it('只处理 shell 类工具的 command 过转义', () => {
     const bad = { command: 'echo \\"x\\"', description: '测' }
-    expect(sanitizeToolCallArgs('shell_exec', bad)).toEqual({
+    expect(sanitizeToolCallArgs('shell::exec', bad)).toEqual({
       command: 'echo "x"',
       description: '测',
     })
-    expect(sanitizeToolCallArgs('echo', bad)).toEqual(bad)
+    expect(sanitizeToolCallArgs('misc::echo', bad)).toEqual(bad)
   })
 
   it('sanitizeShellToolArgs 无 command 时原样', () => {
@@ -36,7 +36,7 @@ describe('annotateShellExecTools', () => {
   const base: OpenAiTool = {
     type: 'function',
     function: {
-      name: 'shell_exec',
+      name: 'shell::exec',
       description: 'generic',
       parameters: {
         type: 'object',

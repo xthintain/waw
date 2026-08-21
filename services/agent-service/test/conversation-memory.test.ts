@@ -86,7 +86,7 @@ describe('InMemoryConversationMemory', () => {
           kind: 'tool',
           run: {
             callId: 'c1',
-            tool: 'echo',
+            tool: 'misc::echo',
             args: {},
             status: 'success',
             startedAt: 1,
@@ -127,12 +127,12 @@ describe('llmMessagesToUi', () => {
         role: 'assistant',
         content: '答',
         tool_calls: [
-          { id: '1', type: 'function', function: { name: 'echo', arguments: '{"t":1}' } },
+          { id: '1', type: 'function', function: { name: 'misc::echo', arguments: '{"t":1}' } },
         ],
       },
       { role: 'tool', tool_call_id: '1', content: '1' },
     ])
     expect(ui.map((m) => m.role)).toEqual(['user', 'assistant'])
-    expect(ui[1]?.text).toContain('🔧 echo')
+    expect(ui[1]?.text).toContain('🔧 misc::echo')
   })
 })

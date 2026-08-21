@@ -52,9 +52,11 @@ export interface RunParams {
   remoteWorkspaceRoot?: string
   /** 多工作区可写根 */
   writableRoots?: string[]
+  /** 当前 shell 代理设置（透传给工具上下文，shell::exec 据此注入代理 env） */
+  shellProxy?: { url?: string; noProxy?: string }
 }
 
-const HITL_TOOL = 'human_input'
+const HITL_TOOL = 'misc::ask_human'
 
 function parseToolTextJson(result: CallToolResult): unknown {
   const text = result.content.find((c) => c.type === 'text')?.text
@@ -130,6 +132,7 @@ export class AgentRunner {
       remoteTargetId: params.remoteTargetId,
       remoteWorkspaceRoot: params.remoteWorkspaceRoot,
       writableRoots: params.writableRoots,
+      shellProxy: params.shellProxy,
       get planApproved() {
         return runPlanApproved.value
       },

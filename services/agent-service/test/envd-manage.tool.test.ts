@@ -156,7 +156,7 @@ describe('envd_manage 工具定义与注册', () => {
     const { docker } = makeDocker()
     const registry = new ToolRegistry()
     registerEnvdManageTool(registry, { docker })
-    const handler = registry.get('envd_manage')?.handler
+    const handler = registry.get('sandbox::envd')?.handler
     expect(handler).toBeTruthy()
     const res = await handler!({ action: 'status' }, ctx)
     expect(res.isError).toBeFalsy()
@@ -180,6 +180,6 @@ describe('envd_manage 经 registerBuiltinTools 注册', () => {
     const settings = new WorkspaceSettingsService()
     const registry = new ToolRegistry()
     registerBuiltinTools(registry, settings)
-    expect(registry.get('envd_manage')?.definition.source).toBe('builtin')
+    expect(registry.get('sandbox::envd')?.definition.source).toBe('builtin')
   })
 })

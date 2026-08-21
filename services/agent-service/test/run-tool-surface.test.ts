@@ -9,7 +9,7 @@ describe('RunToolSurface', () => {
     const registry = new ToolRegistry()
     registry.register(
       {
-        name: 'echo',
+        name: 'misc::echo',
         description: '内置回显',
         inputSchema: { type: 'object', properties: {} },
         source: 'builtin',
@@ -48,7 +48,7 @@ describe('RunToolSurface', () => {
   it('isBuiltinToolDef 识别内置', () => {
     expect(
       isBuiltinToolDef({
-        name: 'echo',
+        name: 'misc::echo',
         inputSchema: { type: 'object' },
         source: 'builtin',
       }),
@@ -58,28 +58,28 @@ describe('RunToolSurface', () => {
   it('开场 toOpenAiTools 仅内置', () => {
     const { surface } = setup()
     const names = surface.toOpenAiTools().map((t) => t.function.name)
-    expect(names).toEqual(['echo'])
+    expect(names).toEqual(['misc::echo'])
   })
 
   it('briefCatalog 不含 builtin 且按 usage', () => {
     const { surface } = setup()
     const cat = surface.briefCatalog(40)
     expect(cat.map((c) => c.name)).toEqual(['ext_read', 'ext_write'])
-    expect(cat.every((c) => c.name !== 'echo')).toBe(true)
+    expect(cat.every((c) => c.name !== 'misc::echo')).toBe(true)
   })
 
   it('advertise 后扩展工具进入 tools[]', () => {
     const { surface } = setup()
     surface.advertise(['ext_read'])
     const names = surface.toOpenAiTools().map((t) => t.function.name)
-    expect(names).toContain('echo')
+    expect(names).toContain('misc::echo')
     expect(names).toContain('ext_read')
     expect(names).not.toContain('ext_write')
   })
 
   it('advertise 忽略 builtin 与未知名', () => {
     const { surface } = setup()
-    expect(surface.advertise(['echo', 'nope'])).toEqual([])
+    expect(surface.advertise(['misc::echo', 'nope'])).toEqual([])
   })
 
   it('searchBriefs 可按关键词过滤', () => {
@@ -91,7 +91,7 @@ describe('RunToolSurface', () => {
   it('formatCatalogForPrompt 含目录说明且不含内置名', () => {
     const { surface } = setup()
     const text = surface.formatCatalogForPrompt()
-    expect(text).toContain('search_tools')
+    expect(text).toContain('tool::search')
     expect(text).toContain('ext_read')
     expect(text).not.toMatch(/`- `echo`/)
   })

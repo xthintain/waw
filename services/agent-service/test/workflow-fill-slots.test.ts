@@ -34,7 +34,7 @@ describe('workflow-session-tools', () => {
   const tools: OpenAiTool[] = [
     {
       type: 'function',
-      function: { name: 'workflow_run', parameters: { type: 'object' } },
+      function: { name: 'workflow::run', parameters: { type: 'object' } },
     },
     {
       type: 'function',
@@ -45,13 +45,13 @@ describe('workflow-session-tools', () => {
     },
     {
       type: 'function',
-      function: { name: 'shell_exec', parameters: { type: 'object' } },
+      function: { name: 'shell::exec', parameters: { type: 'object' } },
     },
   ]
 
   it('未绑定：隐藏 fill_run，保留建图工具', () => {
     const out = filterToolsForSession(tools, { bound: false })
-    expect(out.map((t) => t.function.name)).toEqual(['workflow_run', 'shell_exec'])
+    expect(out.map((t) => t.function.name)).toEqual(['workflow::run', 'shell::exec'])
   })
 
   it('已绑定：隐藏建图工具，保留 fill_run + 其它', () => {
@@ -61,7 +61,7 @@ describe('workflow-session-tools', () => {
       fillSlots: slots,
       templateName: 'demo',
     })
-    expect(out.map((t) => t.function.name)).toEqual([WORKFLOW_FILL_TOOL_NAME, 'shell_exec'])
+    expect(out.map((t) => t.function.name)).toEqual([WORKFLOW_FILL_TOOL_NAME, 'shell::exec'])
     const fill = out.find((t) => t.function.name === WORKFLOW_FILL_TOOL_NAME)!
     expect(fill.function.description).toContain('demo')
   })
@@ -77,7 +77,7 @@ describe('workflow-session-tools', () => {
         updatedAt: '',
       },
     })
-    expect(prompt).toContain('workflow_fill_run')
+    expect(prompt).toContain('workflow::fill_run')
     expect(prompt).toContain('黄金')
   })
 })

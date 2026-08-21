@@ -17,17 +17,17 @@ function setup(): { registry: ToolRegistry; executor: ToolExecutor } {
 describe('ToolRegistry', () => {
   it('注册后可按名查找并列出', () => {
     const { registry } = setup()
-    expect(registry.get('echo')?.definition.name).toBe('echo')
+    expect(registry.get('misc::echo')?.definition.name).toBe('misc::echo')
     const names = registry.list().map((t) => t.name)
     expect(names).toEqual(
       expect.arrayContaining([
-        'echo',
-        'calculator',
-        'current_time',
-        'http_fetch',
-        'shell_exec',
+        'misc::echo',
+        'misc::calc',
+        'misc::now',
+        'web::fetch',
+        'shell::exec',
         'browser_use',
-        'human_input',
+        'misc::ask_human',
       ]),
     )
   })
@@ -41,11 +41,11 @@ describe('ToolRegistry', () => {
   it('toOpenAiTools 产出 OpenAI tool_use 协议结构', () => {
     const { registry } = setup()
     const tools = registry.toOpenAiTools()
-    const echo = tools.find((t) => t.function.name === 'echo')
+    const echo = tools.find((t) => t.function.name === 'misc::echo')
     expect(echo).toEqual({
       type: 'function',
       function: {
-        name: 'echo',
+        name: 'misc::echo',
         description: expect.any(String),
         parameters: {
           type: 'object',
@@ -64,7 +64,7 @@ describe('ToolRegistry', () => {
 
   it('toOpenAiTools 注入的 description 执行前会被剥离', async () => {
     const { executor } = setup()
-    const r = await executor.call('echo', { description: '测链路', text: 'hi' }, ctx)
+    const r = await executor.call('misc::echo', { description: '测链路', text: 'hi' }, ctx)
     expect(r).toEqual({ content: [{ type: 'text', text: 'hi' }] })
   })
 })
@@ -72,26 +72,26 @@ describe('ToolRegistry', () => {
 describe('ToolExecutor', () => {
   it('echo 工具原样返回', async () => {
     const { executor } = setup()
-    const r = await executor.call('echo', { text: 'hi' }, ctx)
+    const r = await executor.call('misc::echo', { text: 'hi' }, ctx)
     expect(r).toEqual({ content: [{ type: 'text', text: 'hi' }] })
     expect(r.isError).toBeFalsy()
   })
 
   it('calculator add 正确求值', async () => {
     const { executor } = setup()
-    const r = await executor.call('calculator', { a: 2, op: 'add', b: 3 }, ctx)
+    const r = await executor.call('misc::calc', { a: 2, op: 'add', b: 3 }, ctx)
     expect(r.content[0]).toEqual({ type: 'text', text: '5' })
   })
 
   it('calculator 除零返回 isError', async () => {
     const { executor } = setup()
-    const r = await executor.call('calculator', { a: 1, op: 'div', b: 0 }, ctx)
+    const r = await executor.call('misc::calc', { a: 1, op: 'div', b: 0 }, ctx)
     expect(r.isError).toBe(true)
   })
 
   it('shell_exec 执行 echo', async () => {
     const { executor } = setup()
-    const r = await executor.call('shell_exec', { command: 'echo hi-shell' }, ctx)
+    const r = await executor.call('shell::exec', { command: 'echo hi-shell' }, ctx)
     expect(r.isError).toBeFalsy()
     const parsed = JSON.parse((r.content[0] as { text: string }).text) as { stdout: string }
     expect(parsed.stdout.trim()).toBe('hi-shell')

@@ -212,12 +212,20 @@ describe('PluginHubService', () => {
 
   it('installFromRef 本地安装并持久化 MCP 配置', async () => {
     vi.spyOn(localInstall, 'installNpmPackage').mockImplementation(
-      async ({ entryId, packageName }) => ({
-        installPath: join(dir, 'plugins', entryId),
-        resolvedVersion: '1.0.0',
-        command: process.execPath,
-        args: [join(dir, 'plugins', entryId, 'node_modules', packageName, 'index.js')],
-      }),
+      async ({ entryId, packageName }) => {
+        const installPath = join(dir, 'plugins', entryId)
+        mkdirSync(join(installPath, 'node_modules', packageName), { recursive: true })
+        writeFileSync(
+          join(installPath, 'package.json'),
+          JSON.stringify({ dependencies: { '@modelcontextprotocol/sdk': '^1' } }),
+        )
+        return {
+          installPath,
+          resolvedVersion: '1.0.0',
+          command: process.execPath,
+          args: [join(installPath, 'node_modules', packageName, 'index.js')],
+        }
+      },
     )
     vi.spyOn(localInstall, 'ensureLocalInstallConfig').mockImplementation(async (_id, cfg) => cfg)
     vi.spyOn(localInstall, 'removeLocalInstall').mockResolvedValue(undefined)
@@ -244,12 +252,20 @@ describe('PluginHubService', () => {
 
   it('agentInstall 预设接口', async () => {
     vi.spyOn(localInstall, 'installNpmPackage').mockImplementation(
-      async ({ entryId, packageName }) => ({
-        installPath: join(dir, 'plugins', entryId),
-        resolvedVersion: '0.1.0',
-        command: process.execPath,
-        args: [join(dir, 'plugins', entryId, 'node_modules', packageName, 'index.js')],
-      }),
+      async ({ entryId, packageName }) => {
+        const installPath = join(dir, 'plugins', entryId)
+        mkdirSync(join(installPath, 'node_modules', packageName), { recursive: true })
+        writeFileSync(
+          join(installPath, 'package.json'),
+          JSON.stringify({ mcpServers: { x: { command: 'node' } } }),
+        )
+        return {
+          installPath,
+          resolvedVersion: '0.1.0',
+          command: process.execPath,
+          args: [join(installPath, 'node_modules', packageName, 'index.js')],
+        }
+      },
     )
     vi.spyOn(localInstall, 'ensureLocalInstallConfig').mockImplementation(async (_id, cfg) => cfg)
     vi.spyOn(localInstall, 'removeLocalInstall').mockResolvedValue(undefined)

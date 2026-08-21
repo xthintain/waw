@@ -16,7 +16,7 @@ function textResult(data: unknown, isError = false): CallToolResult {
 const ACTIONS = ['status', 'stop', 'start', 'restart'] as const
 
 export const remoteAgentDaemonTool: ToolDefinition = {
-  name: 'remote_agent_daemon',
+  name: 'misc::remote_agent_daemon',
   description:
     '控制远程 Go agent 的守护进程：可 stop 其 worker（保留 daemon 常驻）、start/restart 重启 worker、status 查询，按 agentId 指定目标。',
   inputSchema: {
@@ -32,6 +32,7 @@ export const remoteAgentDaemonTool: ToolDefinition = {
     },
     required: ['agentId', 'action'],
   },
+  usage: '控制远程 Go agent 的守护进程：status/stop/start/restart，按 agentId 指定目标。',
   source: 'builtin',
 }
 

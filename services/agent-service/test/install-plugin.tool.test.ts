@@ -28,7 +28,7 @@ describe('install_plugin tool', () => {
     registerBuiltinTools(registry)
     registerInstallPluginTool(registry, hub)
 
-    const handler = registry.get('install_plugin')!.handler
+    const handler = registry.get('plugin::install')!.handler
     const r = await handler(
       { ref: '@modelcontextprotocol/server-memory', name: 'mem' },
       { requestId: 'r1', signal: new AbortController().signal },
@@ -55,7 +55,7 @@ describe('install_plugin tool', () => {
   })
 
   it('installPluginTool 定义含 ref 参数', () => {
-    expect(installPluginTool.name).toBe('install_plugin')
+    expect(installPluginTool.name).toBe('plugin::install')
     expect(installPluginTool.inputSchema.required).toContain('ref')
   })
 })

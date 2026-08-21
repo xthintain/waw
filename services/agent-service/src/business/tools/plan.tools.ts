@@ -20,16 +20,16 @@ function textResult(data: unknown, isError = false): CallToolResult {
 }
 
 export const PLAN_MUTATING_TOOL_NAMES = [
-  'plan_create',
-  'plan_update_todo',
-  'plan_delete_todo',
-  'plan_clear',
+  'cmd::plan::create',
+  'cmd::plan::update_todo',
+  'cmd::plan::delete_todo',
+  'cmd::plan::clear',
 ] as const
 
-export const PLAN_TOOL_NAMES = [...PLAN_MUTATING_TOOL_NAMES, 'plan_get'] as const
+export const PLAN_TOOL_NAMES = [...PLAN_MUTATING_TOOL_NAMES, 'cmd::plan::get'] as const
 
 export const planCreateTool: ToolDefinition = {
-  name: 'plan_create',
+  name: 'cmd::plan::create',
   description:
     'Enter plan mode: create an ordered must-complete TODO plan (project|feature|problem). Requires HITL (30s auto-approve). Only currentTodo advances one-at-a-time. TODOs live on disk/UI — not in model context.',
   inputSchema: {
@@ -41,11 +41,13 @@ export const planCreateTool: ToolDefinition = {
     },
     required: ['objective'],
   },
+  usage:
+    '进入 plan 模式：创建有序必须完成 TODO 计划（project|feature|problem）。需 HITL（30s 自动同意）。一次只推进 currentTodo。',
   source: 'builtin',
 }
 
 export const planUpdateTodoTool: ToolDefinition = {
-  name: 'plan_update_todo',
+  name: 'cmd::plan::update_todo',
   description: 'Patch a plan TODO: title and/or status. Completing current auto-assigns next.',
   inputSchema: {
     type: 'object',
@@ -59,31 +61,35 @@ export const planUpdateTodoTool: ToolDefinition = {
     },
     required: ['todoId'],
   },
+  usage: '更新计划 TODO：标题与/或状态。完成 current 会自动分配下一个。',
   source: 'builtin',
 }
 
 export const planDeleteTodoTool: ToolDefinition = {
-  name: 'plan_delete_todo',
+  name: 'cmd::plan::delete_todo',
   description: 'Delete one plan TODO.',
   inputSchema: {
     type: 'object',
     properties: { todoId: { type: 'string' } },
     required: ['todoId'],
   },
+  usage: '删除一个计划 TODO。',
   source: 'builtin',
 }
 
 export const planClearTool: ToolDefinition = {
-  name: 'plan_clear',
+  name: 'cmd::plan::clear',
   description: 'Clear the active plan and exit plan mode.',
   inputSchema: { type: 'object', properties: {} },
+  usage: '清空活跃计划并退出 plan 模式。',
   source: 'builtin',
 }
 
 export const planGetTool: ToolDefinition = {
-  name: 'plan_get',
+  name: 'cmd::plan::get',
   description: 'Short summary: progress + currentTodo only.',
   inputSchema: { type: 'object', properties: {} },
+  usage: '返回计划简要：进度 + currentTodo。',
   source: 'builtin',
 }
 

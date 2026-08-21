@@ -117,6 +117,14 @@ export class AgentProxyController {
     return this.forward(req, '/plugin-hub/install-ref', 'POST', body)
   }
 
+  @Post('plugin-hub/install-host-dir')
+  installHostDir(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/plugin-hub/install-host-dir', 'POST', body)
+  }
+
   @Post('plugin-hub/agent/install')
   agentInstallPlugin(
     @Req() req: FastifyRequest,

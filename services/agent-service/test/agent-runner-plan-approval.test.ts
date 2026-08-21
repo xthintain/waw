@@ -18,7 +18,7 @@ class PlanLlm implements LlmProvider {
       // 第一轮：plan_create（待批准）
       yield {
         type: 'tool_call',
-        tool: 'plan_create',
+        tool: 'cmd::plan::create',
         args: { objective: 'ship' },
         callId: 'c-create',
       }
@@ -28,7 +28,7 @@ class PlanLlm implements LlmProvider {
       // 第二轮：批准后，模型继续更新 todo（应直接执行，不再弹窗）
       yield {
         type: 'tool_call',
-        tool: 'plan_update_todo',
+        tool: 'cmd::plan::update_todo',
         args: { todoId: 't1', status: 'completed' },
         callId: 'c-update',
       }
@@ -43,7 +43,7 @@ describe('AgentRunner plan 审批 run 级持续', () => {
   it('plan_create 批准后，同 run 内 plan_update_todo 不再触发 HITL', async () => {
     const executor = {
       call: vi.fn(async (tool: string) => {
-        if (tool === 'plan_create') {
+        if (tool === 'cmd::plan::create') {
           // 首次：产生审批标记（模拟 plan.tools 在未批准时返回 approval payload）
           return {
             content: [

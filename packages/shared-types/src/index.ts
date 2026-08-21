@@ -322,6 +322,8 @@ export type AgentStreamEvent =
       limitTokens: number
       thresholdTokens: number
       compressed: boolean
+      /** 异步上下文压缩进行中（模型压缩尚未完成） */
+      compressing?: boolean
     }
   | {
       type: 'run_timing'
@@ -569,6 +571,8 @@ export interface SessionRuntimeMeta {
   limitTokens?: number
   thresholdTokens?: number
   compressed?: boolean
+  /** 异步上下文压缩进行中 */
+  compressing?: boolean
 }
 
 export interface Agent {
@@ -606,6 +610,18 @@ export interface SkillHubConfig {
   /** skill 目录或标识符（如 .cursor/skills/xxx/SKILL.md） */
   path: string
   host?: 'cursor' | 'claude' | 'codex' | 'kimi' | string
+  /** 绑定为一个 skill 的 md 文件（相对 path，SKILL.md 在前）；空则只读主 SKILL.md */
+  files?: string[]
+  /** 源宿主根目录（聚合为"书"的根，如 my_idea/web-reverse） */
+  root?: string
+  /** 复制到项目本地的路径（如 data/plugins/web-reverse） */
+  installPath?: string
+  /** 书内子 skill 元数据（整体复制宿主目录时收集） */
+  skills?: Array<{
+    name: string
+    path: string
+    description?: string
+  }>
 }
 
 export type PluginPackageSource = 'npm' | 'local'
@@ -753,6 +769,22 @@ export interface ToolDefinition {
   /** 所属 Hub 条目 id */
   pluginId?: string
   pluginName?: string
+  /** 内置工具族系（workflow/fs/shell/sandbox/plugin/tool/web/session/workspace/cmd/misc）；非内置工具缺省 */
+  category?: string
+  /** 内置工具使用规范（自动注入 system prompt 帮助段）；未填则不生成独立帮助条目 */
+  usage?: string
+}
+
+/** 工具目录条目（GET /tools/catalog）：前端按此建字典，避免硬编码工具名/分类。 */
+export interface ToolCatalogEntry {
+  name: string
+  /** 展示名：`cmd::` 前缀已裁剪（最后一节向前） */
+  displayName: string
+  /** 族系（workflow/fs/shell/sandbox/plugin/tool/web/session/workspace/cmd/misc） */
+  category?: string
+  description?: string
+  /** 是否内置 */
+  source?: 'builtin' | 'mcp' | 'skill' | 'plugin'
 }
 
 export interface CallToolResult {
@@ -926,16 +958,27 @@ export interface ShellPolicySettings {
   allowCustomCwd: boolean
 }
 
+/** Shell 代理设置：url 非空时，shell::exec 等命令自动注入 HTTP(S)_PROXY 等环境变量走代理。 */
+export interface ShellProxySettings {
+  /** 代理地址，如 http://127.0.0.1:7890；传空字符串/缺省表示不使用代理 */
+  url?: string
+  /** 不走代理的主机，逗号分隔，如 localhost,127.0.0.1 */
+  noProxy?: string
+}
+
 /** 全局工作区设置（agent-service 单例） */
 export interface WorkspaceSettings {
   workspaceRoot: string
   shell: ShellPolicySettings
+  /** shell 代理（可选；url 为空即关闭） */
+  shellProxy?: ShellProxySettings
   updatedAt: string
 }
 
 export interface UpdateWorkspaceSettingsRequest {
   workspaceRoot?: string
   shell?: Partial<ShellPolicySettings>
+  shellProxy?: Partial<ShellProxySettings>
 }
 
 // —— 工作流（ComfyUI API format 对齐）——

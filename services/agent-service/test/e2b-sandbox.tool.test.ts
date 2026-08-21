@@ -316,10 +316,10 @@ describe('e2b_sandbox 注册进 ToolRegistry', () => {
     const settings = new WorkspaceSettingsService()
     const registry = new ToolRegistry()
     registerBuiltinTools(registry, settings)
-    const def = registry.get('e2b_sandbox')?.definition
+    const def = registry.get('sandbox::e2b')?.definition
     expect(def?.pluginId).toBe('hub:builtin')
     expect(def?.source).toBe('builtin')
-    expect(registry.list().map((t) => t.name)).toContain('e2b_sandbox')
+    expect(registry.list().map((t) => t.name)).toContain('sandbox::e2b')
   })
 
   it('registerE2bSandboxTool 可注入 fake connector 并执行', async () => {
@@ -329,7 +329,7 @@ describe('e2b_sandbox 注册进 ToolRegistry', () => {
     const connector = new E2bSandboxConnector(makeFakeFactory(sandbox).factory)
     const registry = new ToolRegistry()
     registerE2bSandboxTool(registry, settings, connector)
-    const handler = registry.get('e2b_sandbox')?.handler
+    const handler = registry.get('sandbox::e2b')?.handler
     expect(handler).toBeTruthy()
     const res = await handler!({ action: 'run_command', command: 'echo hi' }, makeCtx())
     expect(res.isError).toBeFalsy()

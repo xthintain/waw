@@ -61,7 +61,7 @@ describe('plugin lifecycle tools', () => {
     const registry = new ToolRegistry()
     registerPluginLifecycleTools(registry, hub)
 
-    const listR = await registry.get('list_plugins')!.handler(
+    const listR = await registry.get('plugin::list')!.handler(
       {},
       {
         requestId: 'r',
@@ -71,7 +71,7 @@ describe('plugin lifecycle tools', () => {
     expect((listR.content[0] as { text: string }).text).toContain('demo')
 
     await registry
-      .get('configure_plugin')!
+      .get('plugin::configure')!
       .handler(
         { id: 'p1', name: 'demo2', version: '2.0.0', env: { K: 'v' } },
         { requestId: 'r', signal: new AbortController().signal },
@@ -79,12 +79,12 @@ describe('plugin lifecycle tools', () => {
     expect(hub.update).toHaveBeenCalled()
 
     await registry
-      .get('reload_plugin')!
+      .get('plugin::reload')!
       .handler({ id: 'p1' }, { requestId: 'r', signal: new AbortController().signal })
     expect(hub.reloadOne).toHaveBeenCalledWith('p1')
 
     await registry
-      .get('uninstall_plugin')!
+      .get('plugin::uninstall')!
       .handler({ id: 'p1' }, { requestId: 'r', signal: new AbortController().signal })
     expect(hub.remove).toHaveBeenCalledWith('p1')
   })

@@ -55,6 +55,15 @@ Agent 执行任务时，工具调用必须走**真正的 function-call / tool-ca
 - 工具结果显示后，用自然语言简要总结；**不要**在正文粘贴原始 JSON / shell 输出。
 - 若上一条 side-effect 工具（如 shell_exec 黑名单命中、部署重启服务等）需要确认或被拒绝，应停下来同步，不擅自扩大范围。
 
+## 工具执行纪律（必须遵守）
+
+以下为 Agent 执行 `shell_exec` / 文件读写时的行为约束，违反会导致冗余操作或内容损坏：
+
+- **shell_exec 默认 cwd 已是仓库根目录**（`/home/xthintain/projects/webui-agent-workspace`），进程已在该目录启动。**禁止**再写 `cd /home/xthintain/projects/webui-agent-workspace` 或 `cd /home/xthintain/projects/webui-agent-workspace && …`。
+- 进子目录：用**相对路径**（如 `services/agent-service`），或用 `shell_exec.cwd` 参数（须在可写根内），不要用绝对 `cd`。
+- **写文件 / 命令内容一律给原始文本**：真实换行、真实引号，直接写原样内容。**不要**自写转义序列（如 `\n`、`"`、`\\`）协议 JSON 会自动处理引号转义，不需要模型手工转义。
+- `write_file` 内容里要换行就用真实换行；引号就用真实引号。若发现内容出现字面量 `\n` 或 `"`，说明写错了，应改为原始字符。
+
 ## 部署约定（必须遵守）
 
 - **禁止自动部署**：除非用户在本轮明确说「部署 / 发布 / deploy」，否则不得启动 `deploy-local-domain` / `deploy-local-domain-bg` 或等价流程。

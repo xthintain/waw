@@ -27,7 +27,7 @@ describe('search_plugins tool', () => {
     const registry = new ToolRegistry()
     registerSearchPluginsTool(registry, hub)
     const r = await registry
-      .get('search_plugins')!
+      .get('plugin::search')!
       .handler(
         { q: 'mem', loadRef: 'server-memory' },
         { requestId: 'r', signal: new AbortController().signal },

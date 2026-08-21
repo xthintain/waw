@@ -104,6 +104,36 @@
 
 ---
 
+## 四之二、内置工具族系命名约定（本任务新增）
+
+内置工具不再平铺下划线命名，改用**命名空间族系**命名，canonical 名即唯一调用 key：
+
+- **独立族两层** `<族>::<动作>`：`workflow::run`、`fs::read_file`、`shell::exec`、`sandbox::e2b`、`plugin::install`、`web::fetch`、`session::set_title`、`workspace::switch`、`misc::calc`。
+- **slash 对应工具归 `cmd` 族三层** `cmd::<族>::<动作>`：`cmd::goal::get`、`cmd::plan::create`、`cmd::subagent`。
+- **UI 展示**对 `cmd::` 开头的名字去 `cmd::` 前缀（最后一节向前）；canonical 名不变、映射唯一不交叉。
+- `ToolDefinition.name` 存 canonical 名；注册/查找/调用/前端分组均以它为唯一 key。
+- `browser_use` 不作为内置工具（归扩展工具面）；未实现命令（loop/btw）不预写。
+- `subagent` 增加 `background` 后台运行参数：派发后立即返回 runId，服务端后台任务 store + 轮询取结果。
+
+## 四之三、上下文压缩策略（本任务新增）
+
+上下文压缩改为**模型压缩**而非规则抽取，并异步化：
+
+- **模型压缩**：达阈值时由 LLM（复用会话 active model，走 `LlmHubService.stream` 同一路由，temperature/wireFormat/reasoningEffort 等配置一致，不直连）生成压缩摘要。压缩后全长 ≤10k tokens，不设下限。
+- **优先级权重指标**（注入压缩 prompt）：先后顺序越靠后越重；出现次数越多越重；用户确定性表达（必须/一定/可能）越肯定越重；其余由模型自主判断。
+- **异步化**：达阈值取完整阈值上下文后台压缩，当前对话并发不阻塞；本次对话结束或上下文达真正满窗时注入「压缩后上下文 + system prompt + 超出阈值完整上下文」并清空旧上下文；下次 run 前若未完成则等待。
+- **降级**：保留原抽取式摘要作为降级路径（模型压缩失败/无 LLM 时回落）。
+- **UI**：前端 `ChatStatusBar` 显示「压缩中/等待压缩」提示，状态经 WS `context_stats`（带 compressing 标记）或新事件下发。
+
+## 四之四、skill 宿主目录书籍化（本任务新增）
+
+skill 不再外链 `~/.claude/skills/<name>`，改为**整体复制到项目本地**并聚合为书籍条目：
+
+- **整体复制**：以宿主目录为单位 `cp -r <源宿主目录> → data/plugins/<目录名>`，目录名即 skill/plugin 名称。
+- **一个条目一本书**：登记为一个 `PluginHubEntry`（kind=skill，name=目录名，config 含 root 源宿主根 + installPath + 子 skill 元数据数组），UI 展示为书籍📚可展开子 skill。
+- **plugin.json 归类**：目录含 `plugin.json`/`plugins.json` manifest → 归类为 plugin（聚合一个插件内多个组件）。
+- **存量迁移**：旧外链 skill 条目删除，按宿主目录重装为书。
+
 ## 五、待决项（必问项未到时机）
 
 | 必问项                                   | 时机                | 当前               |

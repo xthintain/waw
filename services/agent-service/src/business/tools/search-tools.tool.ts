@@ -5,7 +5,7 @@ import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 import { isBuiltinToolDef } from './run-tool-surface'
 
 export const searchToolsTool: ToolDefinition = {
-  name: 'search_tools',
+  name: 'tool::search',
   description:
     '搜索已连接/已注册的扩展工具（MCP 等），返回名称与简要用法。不含内置工具。需要调用时先 load_tools 加载详情。',
   inputSchema: {
@@ -16,6 +16,8 @@ export const searchToolsTool: ToolDefinition = {
     },
     required: ['q'],
   },
+  usage:
+    '搜索已连接/已注册的扩展工具（MCP 等），返回名称与简要用法。需要调用时先 search_tools 再 load_tools。',
   source: 'builtin',
 }
 

@@ -145,12 +145,12 @@ describe('hub binding', () => {
     try {
       const settings = new WorkspaceSettingsService()
       registerBuiltinTools(registry, settings)
-      const def = registry.get('read_image')?.definition
+      const def = registry.get('workspace::read_image')?.definition
       expect(def?.pluginId).toBe(BUILTIN_PLUGIN_ID)
       expect(def?.source).toBe('builtin')
-      expect(registry.listByPluginId(BUILTIN_PLUGIN_ID).some((t) => t.name === 'read_image')).toBe(
-        true,
-      )
+      expect(
+        registry.listByPluginId(BUILTIN_PLUGIN_ID).some((t) => t.name === 'workspace::read_image'),
+      ).toBe(true)
     } finally {
       if (prevPath === undefined) delete process.env.WORKSPACE_SETTINGS_PATH
       else process.env.WORKSPACE_SETTINGS_PATH = prevPath

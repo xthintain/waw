@@ -4,6 +4,36 @@ import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
 import { stripActionDescription } from './tool-action-description'
 import type { ToolContext, ToolRegistry } from './tool-registry'
 
+/**
+ * 与 AbortSignal 竞速：signal 触发时立即以中断错误返回，
+ * 从而让「停止」对尚未感知 signal 的任意工具 handler 也能立刻生效，
+ * 不再傻等工具自然结束（工具底层若仍阻塞则留在后台自行超时，但不阻塞对话收尾）。
+ */
+export function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal || signal.aborted) {
+    if (signal?.aborted) {
+      return Promise.reject(new Error('interrupted by user'))
+    }
+    return promise
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(new Error('interrupted by user'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(v)
+      },
+      (e) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(e)
+      },
+    )
+  })
+}
+
 export class ToolExecutor {
   constructor(
     private readonly registry: ToolRegistry,
@@ -26,9 +56,10 @@ export class ToolExecutor {
     const t0 = Date.now()
     this.log.info({ requestId: ctx.requestId, tool: name, args }, 'tool_call start')
     try {
-      const result = await tool.handler(
-        stripActionDescription(args as Record<string, unknown>),
-        ctx,
+      // 与 signal 竞速：停止时立即中断，而非等 handler 自然返回
+      const result = await raceWithAbort(
+        tool.handler(stripActionDescription(args as Record<string, unknown>), ctx),
+        ctx.signal,
       )
       if (!result.isError) {
         this.pluginHub?.recordToolUse(tool.definition.pluginId)
@@ -44,6 +75,10 @@ export class ToolExecutor {
       )
       return result
     } catch (err) {
+      // 停止触发的中断：如实上抛，由 agent-runner 统一转入 interrupted 收尾
+      if (ctx.signal?.aborted) {
+        throw err
+      }
       const msg = err instanceof Error ? err.message : String(err)
       this.log.error(
         { requestId: ctx.requestId, tool: name, err: msg, ms: Date.now() - t0 },

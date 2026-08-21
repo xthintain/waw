@@ -29,7 +29,7 @@ function localRoots(
 }
 
 export const readImageTool: ToolDefinition = {
-  name: 'read_image',
+  name: 'workspace::read_image',
   description:
     '读取图片中的文字（vision OCR）。用于工作区图片，或 browser_use 截图保存后的路径。' +
     '每次识别为全新对话；固定关闭 thinking；结果写入本地 SQLite（默认 30 分钟）。需 OCR_API_KEY。' +
@@ -54,6 +54,8 @@ export const readImageTool: ToolDefinition = {
     },
     required: ['path'],
   },
+  usage:
+    '读取图片文字（vision OCR）；用于工作区图片或 browser_use 截图。每次识别为全新对话、固定关 thinking。',
   source: 'builtin',
 }
 

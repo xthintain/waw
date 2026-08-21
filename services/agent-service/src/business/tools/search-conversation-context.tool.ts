@@ -13,7 +13,7 @@ import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 
 export const searchConversationContextTool: ToolDefinition = {
-  name: 'search_conversation_context',
+  name: 'session::search_context',
   description:
     'Search conversation history across sessions from database/memory. Use query terms for keyword match; use filterNotes to record subjective filter intent; use exclude to omit unwanted topics. Returns excerpts with session title, role, and score.',
   inputSchema: {
@@ -71,6 +71,7 @@ export const searchConversationContextTool: ToolDefinition = {
     },
     required: ['query'],
   },
+  usage: '跨会话搜索对话历史（数据库/内存）。用关键词匹配，支持过滤/排除，返回带评分摘要。',
   source: 'builtin',
 }
 

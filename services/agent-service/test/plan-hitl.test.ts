@@ -19,7 +19,7 @@ describe('plan HITL', () => {
 
   it('detectToolApproval 产出 plan_approval + planApproved 重试', () => {
     const payload = planApprovalRequired('create', { objective: 'ship' }, { title: 'Ship' })
-    const req = detectToolApproval('plan_create', 'call-1', payload)
+    const req = detectToolApproval('cmd::plan::create', 'call-1', payload)
     expect(req?.hitl.kind).toBe('plan_approval')
     expect(req?.hitl.plan?.timeoutMs).toBe(PLAN_HITL_TIMEOUT_MS)
     expect(req?.retryCtx.planApproved).toBe(true)

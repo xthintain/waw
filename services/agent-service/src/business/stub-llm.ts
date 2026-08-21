@@ -17,11 +17,11 @@ export class StubLlm implements LlmProvider {
     // 仅第一轮（messages 无 tool 结果回喂）且工具含 echo 时模拟一次工具调用决定；
     // 第一轮仅产 tool_call（return），等 runner 执行工具回喂后，第二轮再产文本，避免无限循环。
     const hasToolResult = messages.some((m) => m.role === 'tool')
-    if (!hasToolResult && tools && tools.some((t) => t.function.name === 'echo')) {
+    if (!hasToolResult && tools && tools.some((t) => t.function.name === 'misc::echo')) {
       if (signal.aborted) {
         return
       }
-      yield { type: 'tool_call', tool: 'echo', args: { text: prompt }, callId: randomUUID() }
+      yield { type: 'tool_call', tool: 'misc::echo', args: { text: prompt }, callId: randomUUID() }
       return
     }
     const reply = buildReply(prompt)

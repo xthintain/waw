@@ -1,5 +1,7 @@
-// subagent：内置工具。主 agent 派发隔离子 agent（复用 AgentRunner），支持多任务并发、工具面、资源隔离。
+// subagent：内置工具（族系 cmd::subagent）。主 agent 派发隔离子 agent（复用 AgentRunner），支持多任务并发、工具面、资源隔离、后台运行。
 // 子 agent 隔离运行：不入主会话 memory/history，进度由返回结果回传主 agent。
+// 后台模式（background:true）：派发后立即返回 runId，异步跑任务，结果写内存 store；用 action=status/wait + runId 查询。
+import { randomUUID } from 'node:crypto'
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
@@ -39,6 +41,42 @@ export interface SubagentResult {
   ok: boolean
   text?: string
   error?: string
+}
+
+/** 后台任务记录 */
+interface BackgroundRun {
+  runId: string
+  status: 'running' | 'done' | 'error'
+  results?: SubagentResult[]
+  error?: string
+  submittedAt: number
+  finishedAt?: number
+}
+
+/** 后台任务 store（进程内内存；TTL 清理）。 */
+class BackgroundStore {
+  private readonly runs = new Map<string, BackgroundRun>()
+  constructor(private readonly ttlMs = 10 * 60 * 1000) {}
+
+  put(runId: string, run: BackgroundRun): void {
+    this.runs.set(runId, run)
+  }
+  get(runId: string): BackgroundRun | undefined {
+    const r = this.runs.get(runId)
+    if (!r) return undefined
+    if (r.finishedAt && Date.now() - r.finishedAt > this.ttlMs) {
+      this.runs.delete(runId)
+      return undefined
+    }
+    return r
+  }
+  /** 清理过期记录（定时/惰性）。 */
+  sweep(): void {
+    const now = Date.now()
+    for (const [k, r] of this.runs) {
+      if (r.finishedAt && now - r.finishedAt > this.ttlMs) this.runs.delete(k)
+    }
+  }
 }
 
 function ok(data: unknown): CallToolResult {
@@ -116,12 +154,18 @@ async function runWithConcurrency(
 }
 
 export const subagentTool: ToolDefinition = {
-  name: 'subagent',
+  name: 'cmd::subagent',
+  category: 'cmd',
   description:
-    '派发一个或多个隔离子 agent 执行子任务（复用 AgentRunner，子 agent 可用工具）。支持并发：传 tasks 数组并行执行；单个用 task。子 agent 隔离运行，不入主会话。返回各子任务结果。',
+    '派发一个或多个隔离子 agent 执行子任务（复用 AgentRunner，子 agent 可用工具）。支持并发：传 tasks 数组并行执行；单个用 task。子 agent 隔离运行，不入主会话。background:true 后台派发（立即返回 runId，稍后用 action=status/wait 查询）；action=status|wait + runId 读后台结果。',
   inputSchema: {
     type: 'object',
     properties: {
+      action: {
+        type: 'string',
+        enum: ['run', 'status', 'wait'],
+        description: 'run（默认）派发；status 查询后台结果（非阻塞）；wait 等待后台完成并返回。',
+      },
       task: {
         type: 'object',
         properties: {
@@ -149,14 +193,21 @@ export const subagentTool: ToolDefinition = {
       concurrency: { type: 'number', description: '并发数（默认并行全部）' },
       memoryMb: { type: 'number', description: '资源：内存上限 MB（可选）' },
       timeoutSec: { type: 'number', description: '资源：超时秒（可选）' },
+      background: { type: 'boolean', description: 'true 则后台派发，立即返回 runId' },
+      runId: { type: 'string', description: 'status/wait 查询用：后台任务 id' },
     },
     required: [],
   },
+  usage:
+    '派发一个或多个隔离子 agent 执行子任务（可用工具、隔离运行不入主会话）。支持并发 tasks；background:true 后台派发（立即返回 runId，后用 action=status|wait + runId 查询）。',
   source: 'builtin',
 }
 
-export function createSubagentHandler(deps: SubagentToolDeps): ToolHandler {
-  return async (args, ctx): Promise<CallToolResult> => {
+export function createSubagentHandler(
+  deps: SubagentToolDeps,
+  store: BackgroundStore = new BackgroundStore(),
+): ToolHandler {
+  const parseTasks = (args: Record<string, unknown>): SubagentTask[] => {
     const tasks: SubagentTask[] = []
     if (Array.isArray(args.tasks)) {
       for (const t of args.tasks as Array<Record<string, unknown>>) {
@@ -185,12 +236,15 @@ export function createSubagentHandler(deps: SubagentToolDeps): ToolHandler {
         })
       }
     }
-    if (tasks.length === 0) return fail('subagent: 至少需要一个 task.prompt 或 tasks[]')
+    return tasks
+  }
 
-    const concurrency =
-      typeof args.concurrency === 'number' && args.concurrency > 0 ? args.concurrency : tasks.length
-
-    const subDeps: SubagentToolDeps = {
+  const buildDeps = (
+    args: Record<string, unknown>,
+    ctx: Parameters<ToolHandler>[1],
+  ): SubagentToolDeps => {
+    store.sweep()
+    return {
       ...deps,
       userId: deps.userId ?? ctx.userId,
       sessionId: deps.sessionId ?? ctx.sessionId,
@@ -200,13 +254,67 @@ export function createSubagentHandler(deps: SubagentToolDeps): ToolHandler {
         systemdSlice: ctx.systemdSlice,
       },
     }
+  }
 
-    try {
-      const results = await runWithConcurrency(subDeps, tasks, concurrency, ctx.signal)
-      return ok({ count: results.length, results })
-    } catch (err) {
-      return fail(`subagent 失败: ${err instanceof Error ? err.message : String(err)}`)
+  return async (args, ctx): Promise<CallToolResult> => {
+    const action = String(args.action ?? 'run').trim() || 'run'
+
+    // status/wait：读后台 store
+    if (action === 'status' || action === 'wait') {
+      const runId = String(args.runId ?? '').trim()
+      if (!runId) return fail('subagent status/wait: runId required')
+      const run = store.get(runId)
+      if (!run) return ok({ action, runId, status: 'not_found' })
+      if (action === 'wait' && run.status === 'running') {
+        // 轮询等待（最多 ~50s）
+        const deadline = Date.now() + 50_000
+        while (Date.now() < deadline && run.status === 'running') {
+          await new Promise((r) => setTimeout(r, 300))
+        }
+        store.sweep()
+      }
+      return ok({ action, runId, status: run.status, results: run.results, error: run.error })
     }
+
+    // action=run（默认）：解析任务并派发
+    const tasks = parseTasks(args)
+    if (tasks.length === 0) return fail('subagent: 至少需要一个 task.prompt 或 tasks[]')
+    const concurrency =
+      typeof args.concurrency === 'number' && args.concurrency > 0 ? args.concurrency : tasks.length
+
+    const subDeps = buildDeps(args, ctx)
+    const background = args.background === true
+
+    if (!background) {
+      try {
+        const results = await runWithConcurrency(subDeps, tasks, concurrency, ctx.signal)
+        return ok({ count: results.length, results })
+      } catch (err) {
+        return fail(`subagent 失败: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+
+    // 后台派发：独立 AbortController，不随主 request 取消
+    const runId = randomUUID()
+    const abort = new AbortController()
+    const run: BackgroundRun = {
+      runId,
+      status: 'running',
+      submittedAt: Date.now(),
+    }
+    store.put(runId, run)
+    void runWithConcurrency(subDeps, tasks, concurrency, abort.signal)
+      .then((results) => {
+        run.status = 'done'
+        run.results = results
+        run.finishedAt = Date.now()
+      })
+      .catch((err) => {
+        run.status = 'error'
+        run.error = err instanceof Error ? err.message : String(err)
+        run.finishedAt = Date.now()
+      })
+    return ok({ action: 'run', background: true, runId, submitted: true, count: tasks.length })
   }
 }
 

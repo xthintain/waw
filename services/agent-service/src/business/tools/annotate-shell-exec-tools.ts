@@ -13,7 +13,7 @@ export function annotateShellExecTools(
     : '进子目录：只用相对路径（如 `ls dist` / `grep -rn foo src`）；当前策略忽略 cwd 参数。'
 
   return tools.map((t) => {
-    if (t.function.name !== 'shell_exec') return t
+    if (t.function.name !== 'shell::exec') return t
     const props = { ...(t.function.parameters.properties ?? {}) }
     const commandProp = props.command
     props.command = {

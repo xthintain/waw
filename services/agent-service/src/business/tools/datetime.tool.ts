@@ -3,9 +3,10 @@ import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler } from './tool-registry'
 
 export const datetimeTool: ToolDefinition = {
-  name: 'current_time',
+  name: 'misc::now',
   description: '返回当前 UTC 时间，ISO 8601 格式',
   inputSchema: { type: 'object', properties: {} },
+  usage: '返回当前 UTC 时间（ISO 8601）。',
   source: 'builtin',
 }
 

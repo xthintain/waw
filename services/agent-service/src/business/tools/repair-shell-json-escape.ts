@@ -19,7 +19,7 @@ export function sanitizeShellToolArgs(args: unknown): unknown {
 }
 
 export function sanitizeToolCallArgs(tool: string, args: unknown): unknown {
-  if (tool === 'shell_exec' || tool === 'bash' || tool === 'run_command') {
+  if (tool === 'shell::exec' || tool === 'bash' || tool === 'run_command') {
     return sanitizeShellToolArgs(args)
   }
   return args

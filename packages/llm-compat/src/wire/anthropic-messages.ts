@@ -87,6 +87,18 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
   }
 }
 
+/**
+ * Anthropic 上游工具名仅接受 `^[a-zA-Z0-9_-]+$`。本项目内置工具 canonical 名含 `::`（族系命名）。
+ * 此处只在 anthropic wire 层把 `::` 映射为 `-`，收到 tool_use 时反解回 canonical。
+ * 其它 wire（openai 等）不改。
+ */
+export function encodeAnthropicToolName(name: string): string {
+  return name.replace(/::/g, '-')
+}
+export function decodeAnthropicToolName(name: string): string {
+  return name.replace(/-/g, '::')
+}
+
 export function buildAnthropicBody(
   model: string,
   _temperature: number,
@@ -109,7 +121,7 @@ export function buildAnthropicBody(
         blocks.push({
           type: 'tool_use',
           id: tc.id,
-          name: tc.function.name,
+          name: encodeAnthropicToolName(tc.function.name),
           input: safeParseArgs(tc.function.arguments),
         })
       }
@@ -150,7 +162,7 @@ export function buildAnthropicBody(
   if (tools?.length) {
     const prepared = prepareStrictOpenAiTools(tools)
     body.tools = prepared.map((t) => ({
-      name: t.function.name,
+      name: encodeAnthropicToolName(t.function.name),
       description: t.function.description,
       input_schema: t.function.parameters,
       strict: true,
@@ -229,7 +241,12 @@ async function* parseAnthropicSse(
           if (event === 'message_stop') {
             for (const a of toolAcc.values()) {
               if (a.id && a.name) {
-                yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
+                yield {
+                  type: 'tool_call',
+                  tool: decodeAnthropicToolName(a.name),
+                  args: safeParseArgs(a.args),
+                  callId: a.id,
+                }
               }
             }
             toolAcc.clear()

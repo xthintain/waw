@@ -165,12 +165,12 @@ async function main() {
   const tools = await req('/tools', { token })
   const names = (tools ?? []).map((t) => t.name)
   for (const n of [
-    'workflow_list_nodes',
-    'workflow_get_node_info',
-    'workflow_validate',
-    'workflow_save_template',
-    'workflow_run',
-    'workflow_build_link',
+    'workflow::list_nodes',
+    'workflow::get_node_info',
+    'workflow::validate',
+    'workflow::save_template',
+    'workflow::run',
+    'workflow::build_link',
   ]) {
     if (!names.includes(n)) issues.push(`missing tool ${n}`)
   }

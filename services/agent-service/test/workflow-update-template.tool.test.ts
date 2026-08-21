@@ -22,12 +22,12 @@ describe('workflow template edit tools', () => {
       sessions: {} as SessionStore,
     })
 
-    const list = await registry.get('workflow_list_templates')!.handler({}, { userId: 'u1' })
+    const list = await registry.get('workflow::list_templates')!.handler({}, { userId: 'u1' })
     expect(list.isError).toBeFalsy()
     expect(list.content[0]?.text).toContain(created.id)
 
     const got = await registry
-      .get('workflow_get_template')!
+      .get('workflow::get_template')!
       .handler({ templateId: created.id }, { userId: 'u1' })
     expect(got.isError).toBeFalsy()
     expect(got.content[0]?.text).toContain('"name": "gold"')
@@ -37,7 +37,7 @@ describe('workflow template edit tools', () => {
       '2': { class_type: 'Output', inputs: { value: ['1', 0] } },
     }
     const updated = await registry
-      .get('workflow_update_template')!
+      .get('workflow::update_template')!
       .handler({ templateId: created.id, name: 'gold-v2', prompt: nextPrompt }, { userId: 'u1' })
     expect(updated.isError).toBeFalsy()
     const row = await templates.get('u1', created.id)

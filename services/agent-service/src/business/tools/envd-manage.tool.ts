@@ -58,7 +58,7 @@ export interface EnvdDockerLike {
 }
 
 export const envdManageTool: ToolDefinition = {
-  name: 'envd_manage',
+  name: 'sandbox::envd',
   description:
     '管理本地自托管 E2B 的 envd Docker 容器：start（拉起/创建）、stop（停止）、restart（重启）、status（状态）、logs（日志）。envd 是 E2B 沙箱内的运行时守护进程，SDK debug 模式直连其端口。经 Docker Engine API（dockerode）操作，不经 shell。',
   inputSchema: {
@@ -73,6 +73,7 @@ export const envdManageTool: ToolDefinition = {
     },
     required: ['action'],
   },
+  usage: '管理本地自托管 E2B 的 envd Docker 容器：status/start/stop/restart/logs。',
   source: 'builtin',
 }
 

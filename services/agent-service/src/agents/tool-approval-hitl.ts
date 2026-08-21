@@ -110,19 +110,19 @@ function planGate(callId: string, approval: PlanApprovalRequiredPayload): ToolAp
 
 const GATES: Gate[] = [
   {
-    tool: 'shell_exec',
+    tool: 'shell::exec',
     match: isShellApprovalRequiredPayload,
     build: (callId, payload) => shellGate(callId, payload as ShellApprovalRequiredPayload),
   },
   {
-    tool: 'switch_workspace',
+    tool: 'workspace::switch',
     match: isWorkspaceSwitchApprovalRequiredPayload,
     build: (callId, payload) =>
       workspaceGate(callId, payload as WorkspaceSwitchApprovalRequiredPayload),
   },
   {
     // 仅 plan_create 需要用户确认；todo 的 update/delete/clear 由 plan.tools 直接执行，不走 HITL
-    tool: 'plan_create',
+    tool: 'cmd::plan::create',
     match: isPlanApprovalRequiredPayload,
     build: (callId, payload) => planGate(callId, payload as PlanApprovalRequiredPayload),
   },

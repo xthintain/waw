@@ -58,7 +58,7 @@ export interface SandboxLike {
 }
 
 export const e2bSandboxTool: ToolDefinition = {
-  name: 'e2b_sandbox',
+  name: 'sandbox::e2b',
   description:
     '在内部隔离 E2B 沙箱中执行命令/文件操作/生命周期管理，做安全测试而不影响整体系统。action 可选：run_command（执行命令）、write_file / read_file（沙箱文件系统）、list（沙箱信息）、kill（销毁沙箱）、connect（设置连接地址，支持局域网自托管）、get_config（查看当前连接配置）。run_command 受 shell 黑名单约束，命中会弹窗请求批准。',
   inputSchema: {
@@ -97,6 +97,8 @@ export const e2bSandboxTool: ToolDefinition = {
     },
     required: ['action'],
   },
+  usage:
+    '在内部隔离 E2B 沙箱中执行命令/文件操作/生命周期管理，做安全测试。action：run_command/write_file/read_file/list/kill/connect/get_config 等。',
   source: 'builtin',
 }
 
