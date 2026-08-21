@@ -109,3 +109,31 @@ describe('workflow::patch_template tool', () => {
     expect((row?.prompt['1']?.inputs as { text?: string })?.text).toBe('批量修改')
   })
 })
+
+describe('workflow::validate 空输入防护', () => {
+  const registry = new ToolRegistry()
+  registerWorkflowTools(registry, {
+    templates: new WorkflowTemplateService(),
+    runner: {} as WorkflowRunnerService,
+    sessions: {} as SessionStore,
+  })
+
+  it('空串 prompt 返回带指引的错误而非空结果', async () => {
+    const res = await registry
+      .get('workflow::validate')!
+      .handler({ prompt: '  ' }, { userId: 'u1' })
+    expect(res.isError).toBe(true)
+    const text = res.content[0]?.text ?? ''
+    expect(text).toContain('workflow::validate 需要传入要校验的整张 prompt 图')
+    expect(text).toContain('workflow::get_template')
+  })
+
+  it('合法对象图返回 ok', async () => {
+    const res = await registry
+      .get('workflow::validate')!
+      .handler({ prompt: base }, { userId: 'u1' })
+    expect(res.isError).toBeFalsy()
+    const parsed = JSON.parse(res.content[0]?.text ?? '{}') as { ok?: boolean }
+    expect(parsed.ok).toBe(true)
+  })
+})
