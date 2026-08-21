@@ -17,7 +17,9 @@ export const TOOL_CALLING_HARD_RULES = `## Tool calling（必须遵守）
 - **唯一合法方式**：通过本轮 API 的 function-call / \`tools[]\` 发出结构化 \`tool_calls\`。只有这样工具才会被执行。
 - **禁止**在助手正文或 thinking 里用 XML/伪代码假装调用，例如 \`<invoke …>\`、\`</invoke>\`、\`<tool_call>\`、\`<parameter>\`、\`run tool\` 文本块。这些**不会执行**，等同未调用。
 - 「Available Skills」/ 工具目录只是清单，**不是**另一套 skill 调用协议；不要把目录名当 XML 标签写。
-- 需要读文件/跑命令时：立即 function-call \`fs::read_file\` / \`shell::exec\` 等，勿只写「让我去看…」而不发 \`tool_calls\`。`
+- 需要读文件/跑命令时：立即 function-call \`fs::read_file\` / \`shell::exec\` 等，勿只写「让我去看…」而不发 \`tool_calls\`。
+- **缺必要入参时禁止空调用/死循环**：当工具要求一个你手上没有的值（如某张「prompt」图、「templateId」）时，先调读工具取得它（workflow::get_template / workflow::list_templates / workflow::list_nodes 等），取不到就**停下并向用户说明缺什么、需要用户提供什么**；不要传空串/空对象反复调用同一工具，也不要重复发起多次相同失败调用。
+- **禁止输出“占位”式假调用文本**：不要输出「占位 workflow::xxx 完成…」、「<invoke>」之类的伪调用描述来假装工具已执行。要执行就真正 function-call；不执行就在正文用自然语言说明进展。`
 
 /** 从 registry 生成内置工具名目录（随注册表更新，避免手写遗漏）。 */
 export function formatBuiltinToolsCatalog(registry: ToolRegistry): string {

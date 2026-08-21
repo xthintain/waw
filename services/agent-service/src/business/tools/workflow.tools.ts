@@ -113,18 +113,62 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
   wrap(
     {
       name: 'workflow::validate',
-      usage: '校验 ComfyUI API format 的 prompt 图（拓扑/必填/槽位类型）。提交 run 前应调用。',
+      usage:
+        '校验 ComfyUI API format 的 prompt 图（拓扑/必填/槽位类型）。提交 run / 存模板前应调用。',
       description:
-        '校验 ComfyUI API format 的 prompt 图（拓扑、必填输入、槽位类型兼容）。提交 run / 存模板前应调用。',
+        '校验 ComfyUI API format 的 prompt 图（拓扑、必填输入、槽位类型兼容）。提交 run / 存模板前应调用。缺少可用的图时请先 workflow::list_templates + workflow::get_template 取现有图，或用 workflow::list_nodes 建图后再校验；禁止传空串/空对象，二次校验失败后不要重复空调用。',
       inputSchema: {
         type: 'object',
         properties: {
-          prompt: { type: 'object', description: 'nodeId → { class_type, inputs }' },
+          prompt: {
+            type: 'object',
+            description:
+              '要校验的整张 prompt 图：nodeId → { class_type, inputs } 的对象。必须是对象，不可传空串/空对象。',
+          },
         },
         required: ['prompt'],
       },
     },
-    async (args) => ok(validateWorkflowPrompt(args.prompt)),
+    async (args) => {
+      const raw = args.prompt
+      const empty =
+        raw == null ||
+        typeof raw === 'boolean' ||
+        typeof raw === 'number' ||
+        (typeof raw === 'string' && !raw.trim()) ||
+        (typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw).length === 0) ||
+        (Array.isArray(raw) && raw.length === 0)
+      if (empty) {
+        return fail(
+          'workflow::validate 需要传入要校验的整张 prompt 图（nodeId → {class_type, inputs} 的对象），不能为空/空白。' +
+            '若你是在修改某个现有工作流，请先调用 workflow::list_templates + workflow::get_template 拿到该模板的图，' +
+            '再用 workflow::patch_template 增量修改，最后把改后的完整图传给 workflow::validate 校验；' +
+            '不要用空字符串或空对象反复调用本工具。',
+        )
+      }
+      if (typeof raw === 'string') {
+        let parsed
+        try {
+          parsed = JSON.parse(raw)
+        } catch (e) {
+          return fail(
+            'workflow::validate 的 prompt 必须是对象图（nodeId → {class_type, inputs}），你传的是字符串且非 JSON：' +
+              (e instanceof Error ? e.message : String(e)),
+          )
+        }
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return ok(validateWorkflowPrompt(parsed))
+        }
+        return ok({
+          ok: false,
+          errors: ['prompt 解析后不是对象图，请传 nodeId → { class_type, inputs } 的对象'],
+        })
+      }
+      if (typeof raw === 'object' && !Array.isArray(raw)) {
+        return ok(validateWorkflowPrompt(raw))
+      }
+      return ok({ ok: false, errors: ['prompt 类型不受支持，请传对象图'] })
+    },
     registry,
   )
 
