@@ -22,3 +22,15 @@ allowBuilds:
   '@embedded-postgres/linux-x64': true
   '@embedded-postgres/windows-x64': true
   embedded-postgres: true
+  cpu-features: true
+  protobufjs: true
+  ssh2: true
+minimumReleaseAgeExclude:
+  - e2b@2.40.0
+
+# 依赖覆盖：修复生产依赖链漏洞（pnpm audit）
+overrides:
+  # node-pre-gyp -> tar@^6 有多个 CVE（审计 critical/high）；提升到 >=7.5.21（最新 7.5.22 已修）
+  'tar@>=6.0.0 <7.5.21': '^7.5.22'
+  # find-my-way DDoS (HTTP2)
+  'find-my-way@<9.6.1': '^9.6.1'

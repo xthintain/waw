@@ -32,7 +32,7 @@ function localRoots(
 }
 
 export const readFileTool: ToolDefinition = {
-  name: 'read_file',
+  name: 'fs::read_file',
   description:
     '读取工作区内文件全文。会话绑定远程目标时走远端 RPC，否则本机（可多 root）。相对路径相对 primary 根。',
   inputSchema: {
@@ -42,11 +42,12 @@ export const readFileTool: ToolDefinition = {
     },
     required: ['path'],
   },
+  usage: '读取文件全文；相对路径相对 primary 根。',
   source: 'builtin',
 }
 
 export const writeFileTool: ToolDefinition = {
-  name: 'write_file',
+  name: 'fs::write_file',
   description:
     '写入工作区内文件（默认创建父目录）。会话绑定远程目标时走远端 RPC，否则本机（可多 root）。',
   inputSchema: {
@@ -58,11 +59,12 @@ export const writeFileTool: ToolDefinition = {
     },
     required: ['path', 'content'],
   },
+  usage: '写入文件（默认创建父目录）。内容给原始文本（真实换行/引号），勿自写转义序列。',
   source: 'builtin',
 }
 
 export const statPathTool: ToolDefinition = {
-  name: 'stat_path',
+  name: 'fs::stat_path',
   description:
     '对工作区内路径做 stat（size/isDir/mode/modTime）。远程会话走远端 RPC，否则本机（可多 root）。',
   inputSchema: {
@@ -72,6 +74,7 @@ export const statPathTool: ToolDefinition = {
     },
     required: ['path'],
   },
+  usage: '对路径做 stat（size/isDir/mode/modTime）。',
   source: 'builtin',
 }
 

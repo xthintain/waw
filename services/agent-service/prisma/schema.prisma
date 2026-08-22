@@ -66,6 +66,7 @@ model WawWorkspaceSettings {
   id            String   @id @default("global")
   workspaceRoot String
   shellPolicy   Json
+  shellProxy    Json?
   updatedAt     DateTime @updatedAt
 
   @@map("waw_workspace_settings")
@@ -232,5 +233,26 @@ model WawPluginSlotSettings {
   updatedAt DateTime @updatedAt
 
   @@map("waw_plugin_slot_settings")
+  @@schema("waw")
+}
+
+/// e2b sandbox 连接历史（连接过的 sandbox，供复用）
+model WawE2bSandboxHistory {
+  id         String   @id @default(uuid())
+  name       String?
+  apiUrl     String?
+  sandboxUrl String?
+  /// 敏感：脱敏展示
+  apiKey     String?
+  domain     String?
+  template   String?
+  debug      Boolean  @default(false)
+  sandboxId  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([sandboxId])
+  @@index([updatedAt(sort: Desc)])
+  @@map("waw_e2b_sandbox_history")
   @@schema("waw")
 }

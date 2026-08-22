@@ -63,60 +63,6 @@ describe('parseOpenAiSse', () => {
     expect(items).toEqual([{ type: 'tool_call', tool: 'echo', args: {}, callId: 'call_2' }])
   })
 
-  it('正文中的 DSML：未开 dsmlCompat 时原样进 text，不转 tool_call', async () => {
-    const tok = '｜DSML｜'
-    const chunk =
-      `先说一句。<${tok}tool_calls>\n<${tok}invoke name="echo">\n` +
-      `<${tok}parameter name="text" string="true">hi</${tok}parameter>\n` +
-      `</${tok}invoke>\n</${tok}tool_calls>`
-    const sse = [
-      `data: ${JSON.stringify({ choices: [{ delta: { content: chunk } }] })}`,
-      '',
-      'data: [DONE]',
-      '',
-    ]
-    const items = []
-    for await (const item of parseOpenAiSse(sseStream(sse), new AbortController().signal)) {
-      items.push(item)
-    }
-    expect(items.find((i) => i.type === 'tool_call')).toBeUndefined()
-    const text = items
-      .filter((i) => i.type === 'text')
-      .map((i) => (i as { text: string }).text)
-      .join('')
-    expect(text).toContain('tool_calls')
-  })
-
-  it('正文中的 DSML：dsmlCompat 开启时剥离并转为结构化 tool_call', async () => {
-    const tok = '｜DSML｜'
-    const chunk =
-      `先说一句。<${tok}tool_calls>\n<${tok}invoke name="echo">\n` +
-      `<${tok}parameter name="text" string="true">hi</${tok}parameter>\n` +
-      `</${tok}invoke>\n</${tok}tool_calls>`
-    const sse = [
-      `data: ${JSON.stringify({ choices: [{ delta: { content: chunk } }] })}`,
-      '',
-      'data: [DONE]',
-      '',
-    ]
-    const items = []
-    for await (const item of parseOpenAiSse(sseStream(sse), new AbortController().signal, {
-      dsmlCompat: true,
-    })) {
-      items.push(item)
-    }
-    const text = items
-      .filter((i) => i.type === 'text')
-      .map((i) => (i as { text: string }).text)
-      .join('')
-    expect(text).toContain('先说一句')
-    expect(text).not.toMatch(/DSML|tool_calls/)
-    expect(items.find((i) => i.type === 'tool_call')).toMatchObject({
-      tool: 'echo',
-      args: { text: 'hi' },
-    })
-  })
-
   it('abort 时 cancel reader，不卡在 read()', async () => {
     let cancelled = false
     const stream = new ReadableStream<Uint8Array>({

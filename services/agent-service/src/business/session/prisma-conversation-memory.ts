@@ -11,11 +11,9 @@ import type { PrismaService } from '../../db/prisma.service'
 import type { LlmMessage } from '../llm-provider'
 import {
   InMemoryConversationMemory,
-  scrubDsmlInUiMessages,
   type ConversationMemory,
   type RunCheckpoint,
 } from '../conversation-memory'
-import { scrubDsmlInLlmMessages } from '@waw/llm-compat'
 import { memoryRedisKey, type MemoryRedis } from '../../shared/redis'
 import { rootLogger } from '../../shared/logger'
 
@@ -235,18 +233,12 @@ export class PrismaConversationMemory implements ConversationMemory {
   }
 
   private applySnapshot(sessionId: string, userId: string, snap: MemorySnapshot): void {
-    const llm = scrubDsmlInLlmMessages(snap.llmMessages)
-    const ui = scrubDsmlInUiMessages(snap.uiMessages)
-    this.mem.setLlmMessages(sessionId, userId, llm.messages)
-    this.mem.setUiMessages(sessionId, userId, ui.messages)
+    this.mem.setLlmMessages(sessionId, userId, snap.llmMessages)
+    this.mem.setUiMessages(sessionId, userId, snap.uiMessages)
     if (snap.checkpoint) this.mem.saveCheckpoint(snap.checkpoint)
     else this.mem.clearCheckpoint(sessionId, userId)
     this.mem.setGoal(sessionId, userId, snap.goal ?? null)
     this.mem.setPlan(sessionId, userId, snap.plan ?? null)
-    // 历史 DSML 污染清洗后写回 PG，避免下次再灌脏上下文
-    if (llm.changed || ui.changed) {
-      this.schedulePgFlush(sessionId, userId)
-    }
   }
 
   private snapshot(sessionId: string, userId: string): MemorySnapshot {

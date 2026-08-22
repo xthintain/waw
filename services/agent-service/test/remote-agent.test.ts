@@ -114,12 +114,12 @@ describe('workspace fs tools remote 分流', () => {
       remoteTargetId: 'rt-1',
       remoteWorkspaceRoot: '/workspace',
     }
-    await registry.get('write_file')!.handler({ path: 'a.txt', content: 'hello' }, ctx)
+    await registry.get('fs::write_file')!.handler({ path: 'a.txt', content: 'hello' }, ctx)
     expect(remote.writeFile).toHaveBeenCalled()
-    const read = await registry.get('read_file')!.handler({ path: 'a.txt' }, ctx)
+    const read = await registry.get('fs::read_file')!.handler({ path: 'a.txt' }, ctx)
     expect(remote.readFile).toHaveBeenCalled()
     expect(read.content[0]?.text).toContain('hello')
-    const st = await registry.get('stat_path')!.handler({ path: 'a.txt' }, ctx)
+    const st = await registry.get('fs::stat_path')!.handler({ path: 'a.txt' }, ctx)
     expect(remote.stat).toHaveBeenCalled()
     expect(st.content[0]?.text).toContain('isDir')
   })

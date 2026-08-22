@@ -1,6 +1,8 @@
 // PluginHubService：MCP / Skill / Plugin 聚合 Hub —— 安装 + 进程激活（全连已安装）。
 // 对模型广告面由 RunToolSurface + search_tools / load_tools 负责，与「是否已激活」解耦。
 import { randomUUID } from 'node:crypto'
+import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { Injectable, Optional } from '@nestjs/common'
 import type {
   AgentInstallPluginRequest,
@@ -28,6 +30,7 @@ import { PluginHubStore, type StoredPluginHubEntry } from './plugin-hub-store'
 import { LOCAL_INSTALL_PENDING_COMMAND, mergeMcpEnv, resolvePluginRef } from './plugin-ref-resolver'
 import {
   ensureLocalInstallConfig,
+  getPluginInstallRoot,
   installNpmPackage,
   removeLocalInstall,
 } from './plugin-local-install'
@@ -42,10 +45,36 @@ import {
 import { parsePluginImportContent } from './import/parse-plugin-import'
 import { emitPluginsUpdated } from './plugin-event-bus'
 import { readSkillFrontmatter } from './skill-meta'
+import { classifyPackage } from './classify-package'
 import { PrismaService } from '../../db/prisma.service'
 import { rootLogger } from '../../shared/logger'
 
 const log = rootLogger.child({ module: 'plugin-hub' })
+
+/**
+ * 读取宿主目录 plugin manifest（.claude-plugin/plugin.json / plugin.json / plugins.json）。
+ * 命中则视为 plugin（聚合多个子 skill 为一本书）。
+ */
+function readPluginManifest(dir: string): { name?: string; description?: string } | null {
+  const candidates = [
+    join(dir, '.claude-plugin', 'plugin.json'),
+    join(dir, 'plugin.json'),
+    join(dir, 'plugins.json'),
+  ]
+  for (const p of candidates) {
+    if (!existsSync(p)) continue
+    try {
+      const d = JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>
+      return {
+        name: typeof d.name === 'string' ? d.name : undefined,
+        description: typeof d.description === 'string' ? d.description : undefined,
+      }
+    } catch {
+      return null
+    }
+  }
+  return null
+}
 
 export interface PluginHubRuntimeState {
   status: PluginHubStatus
@@ -466,6 +495,82 @@ export class PluginHubService {
     return entry
   }
 
+  /**
+   * 以宿主目录为单位整体复制为"书"条目：cp -r <sourcePath> → data/plugins/<name>，
+   * 扫描 skills/ 子目录收集子 skill 元数据，登记为一个 kind=skill 的书籍条目。
+   */
+  async installHostDir(body: {
+    name: string
+    sourcePath: string
+    description?: string
+  }): Promise<PluginHubEntry> {
+    const name = body.name.trim()
+    if (!name) throw new Error('name is required')
+    if (!body.sourcePath.trim()) throw new Error('sourcePath is required')
+    if (this.store.findByName(name)) {
+      throw new Error(`plugin name already exists: ${name}`)
+    }
+    if (name === '内置工具') throw new Error('reserved plugin name')
+
+    const source = body.sourcePath.trim()
+    if (!existsSync(source)) throw new Error(`source path not found: ${source}`)
+    if (!statSync(source).isDirectory()) throw new Error(`source is not a directory: ${source}`)
+
+    const root = getPluginInstallRoot()
+    const installPath = join(root, name)
+    // 删除已存在目标（幂等），再整体复制
+    if (existsSync(installPath)) rmSync(installPath, { recursive: true, force: true })
+    cpSync(source, installPath, { recursive: true })
+
+    // 收集 skills/ 子目录元数据
+    const skillsDir = join(installPath, 'skills')
+    const skills: NonNullable<SkillHubConfig['skills']> = []
+    if (existsSync(skillsDir)) {
+      for (const e of readdirSync(skillsDir)) {
+        if (e.startsWith('_') || e.startsWith('.')) continue // 忽略 _archived 等
+        const p = join(skillsDir, e)
+        if (!statSync(p).isDirectory()) continue
+        const meta = readSkillFrontmatter(join(p, 'SKILL.md'))
+        skills.push({ name: e, path: join('skills', e), description: meta?.description })
+      }
+    }
+
+    // 检测 plugin manifest（.claude-plugin/plugin.json 或 plugin.json / plugins.json）→ 归类 plugin
+    const manifest = readPluginManifest(installPath)
+    const kind: PluginKind = manifest ? 'plugin' : 'skill'
+    const displayName = manifest?.name?.trim() || name
+    const displayDesc =
+      manifest?.description?.trim() || body.description || `skill 宿主目录（${source}）`
+
+    const now = new Date().toISOString()
+    const id = randomUUID()
+    const config: SkillHubConfig = {
+      path: installPath,
+      host: 'claude',
+      root: source,
+      installPath,
+      skills,
+    }
+    const stored: StoredPluginHubEntry = {
+      id,
+      kind,
+      name: displayName,
+      description: displayDesc,
+      config,
+      installedAt: now,
+      updatedAt: now,
+    }
+    this.store.upsert(stored)
+    this.runtime.set(stored.id, { status: 'installed' })
+    const { entry } = await this.loadPlugin(id)
+    emitPluginsUpdated('install')
+    log.info(
+      { id, name: displayName, kind, source, installPath, skillCount: skills.length },
+      'skill host dir installed',
+    )
+    return entry
+  }
+
   resolveRef(ref: string, version?: string): ResolvePluginRefResult {
     return resolvePluginRef(ref, version)
   }
@@ -484,11 +589,59 @@ export class PluginHubService {
     if (this.store.findByName(name)) {
       throw new Error(`plugin name already exists: ${name}`)
     }
-    const mcpConfig = mergeMcpEnv(resolved.mcpConfig, body.env)
+    // 预生成 id，先本地安装 npm 包，再按目录结构自动分类（skill / mcp / plugin）
+    const id = randomUUID()
     const description =
       body.description ??
       `从 npm 本地安装：${resolved.packageName}${resolved.version ? `@${resolved.version}` : ''}`
-
+    const mcpConfig = mergeMcpEnv(resolved.mcpConfig, body.env)
+    // mcp 走原安装；非 mcp 的 skill/plugin 先装包看结构
+    if (mcpConfig.installSource === 'npm' && mcpConfig.packageRef) {
+      const installed = await installNpmPackage({
+        entryId: id,
+        packageName: mcpConfig.packageRef,
+        version: mcpConfig.version,
+      })
+      const classified = classifyPackage(installed.installPath)
+      if (classified.kind === 'skill') {
+        // 装成 skill：登记目录 + 绑定多 md
+        return this.install({
+          kind: 'skill',
+          name,
+          description,
+          config: {
+            path: installed.installPath,
+            files: classified.skillFiles,
+          } as SkillHubConfig,
+        })
+      }
+      if (classified.kind === 'plugin') {
+        return this.install({
+          kind: 'plugin',
+          name,
+          description,
+          config: {
+            packageRef: mcpConfig.packageRef,
+            version: mcpConfig.version,
+            source: 'npm',
+          } as PluginPackageConfig,
+        })
+      }
+      // mcp：沿用原安装
+      return this.install({
+        kind: 'mcp',
+        name,
+        description,
+        config: {
+          ...mcpConfig,
+          installPath: installed.installPath,
+          resolvedVersion: installed.resolvedVersion,
+          command: installed.command,
+          args: installed.args,
+        },
+      })
+    }
+    // 非 npm 来源（如手动）维持 mcp
     return this.install({
       kind: 'mcp',
       name,

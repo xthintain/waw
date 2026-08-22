@@ -52,6 +52,16 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
     argsRequired: false,
     argPlaceholder: 'run <模板名>',
   },
+  {
+    name: 'subagent',
+    prefix: '/',
+    description: '派发子 agent 执行任务（可多任务并发）',
+    usage: '/subagent <任务描述> | /subagent --n 3 <多个任务>',
+    category: 'builtin',
+    implemented: true,
+    argsRequired: true,
+    argPlaceholder: '<任务描述>',
+  },
 ]
 
 /** `$` 面板快捷：仅当查询匹配这些名字、且 Hub 无同名资源时使用 */

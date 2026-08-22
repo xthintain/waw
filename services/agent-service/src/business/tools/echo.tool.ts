@@ -3,13 +3,14 @@ import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler } from './tool-registry'
 
 export const echoTool: ToolDefinition = {
-  name: 'echo',
+  name: 'misc::echo',
   description: '原样返回输入文本，用于验证工具链路是否通畅',
   inputSchema: {
     type: 'object',
     properties: { text: { type: 'string', description: '要原样返回的文本' } },
     required: ['text'],
   },
+  usage: '原样返回输入文本，用于验证工具链路是否通畅。',
   source: 'builtin',
 }
 

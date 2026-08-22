@@ -16,7 +16,7 @@ function call(registry: ToolRegistry, name: string, args: unknown) {
   return tool.handler(args, ctx())
 }
 
-describe('remote_agent_daemon', () => {
+describe('misc::remote_agent_daemon', () => {
   it('status 转发到 <agentId>:daemon 并解析 result', async () => {
     const hub = {
       call: vi.fn(async () => ({
@@ -33,7 +33,10 @@ describe('remote_agent_daemon', () => {
     const registry = new ToolRegistry()
     registerRemoteAgentDaemonTool(registry, hub)
 
-    const r = await call(registry, 'remote_agent_daemon', { agentId: 'pod-a', action: 'status' })
+    const r = await call(registry, 'misc::remote_agent_daemon', {
+      agentId: 'pod-a',
+      action: 'status',
+    })
     expect(hub.call).toHaveBeenCalledWith('pod-a:daemon', 'daemon_status', {}, expect.anything())
     expect(r.isError).toBeFalsy()
     const text = (r.content[0] as { text: string }).text
@@ -47,7 +50,7 @@ describe('remote_agent_daemon', () => {
     } as unknown as RemoteAgentHub
     const registry = new ToolRegistry()
     registerRemoteAgentDaemonTool(registry, hub)
-    await call(registry, 'remote_agent_daemon', { agentId: 'node-7', action: 'stop' })
+    await call(registry, 'misc::remote_agent_daemon', { agentId: 'node-7', action: 'stop' })
     expect(hub.call).toHaveBeenCalledWith('node-7:daemon', 'daemon_stop', {}, expect.anything())
   })
 
@@ -57,7 +60,7 @@ describe('remote_agent_daemon', () => {
     } as unknown as RemoteAgentHub
     const registry = new ToolRegistry()
     registerRemoteAgentDaemonTool(registry, hub)
-    await call(registry, 'remote_agent_daemon', { agentId: 'pod-a', action: 'restart' })
+    await call(registry, 'misc::remote_agent_daemon', { agentId: 'pod-a', action: 'restart' })
     expect(hub.call).toHaveBeenCalledWith('pod-a:daemon', 'daemon_restart', {}, expect.anything())
   })
 
@@ -70,7 +73,10 @@ describe('remote_agent_daemon', () => {
     const registry = new ToolRegistry()
     registerRemoteAgentDaemonTool(registry, hub)
 
-    const r = await call(registry, 'remote_agent_daemon', { agentId: 'pod-a', action: 'status' })
+    const r = await call(registry, 'misc::remote_agent_daemon', {
+      agentId: 'pod-a',
+      action: 'status',
+    })
     expect(r.isError).toBe(true)
     expect((r.content[0] as { text: string }).text).toContain('offline')
   })
@@ -79,7 +85,7 @@ describe('remote_agent_daemon', () => {
     const hub = { call: vi.fn() } as unknown as RemoteAgentHub
     const registry = new ToolRegistry()
     registerRemoteAgentDaemonTool(registry, hub)
-    const r = await call(registry, 'remote_agent_daemon', { agentId: 'a', action: 'bad' })
+    const r = await call(registry, 'misc::remote_agent_daemon', { agentId: 'a', action: 'bad' })
     expect(r.isError).toBe(true)
     expect(hub.call).not.toHaveBeenCalled()
   })

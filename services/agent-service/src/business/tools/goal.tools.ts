@@ -19,14 +19,15 @@ function goalJson(goal: SessionGoal | null, extra?: Record<string, unknown>): Ca
 }
 
 export const getGoalTool: ToolDefinition = {
-  name: 'get_goal',
+  name: 'cmd::goal::get',
   description: 'Return the active thread goal for this session, if any.',
   inputSchema: { type: 'object', properties: {} },
+  usage: '返回当前会话活跃的 thread goal（若有）。',
   source: 'builtin',
 }
 
 export const updateGoalTool: ToolDefinition = {
-  name: 'update_goal',
+  name: 'cmd::goal::update',
   description:
     'Mark the existing active thread goal complete after a completion audit. Cannot pause or clear goals.',
   inputSchema: {
@@ -40,6 +41,7 @@ export const updateGoalTool: ToolDefinition = {
     },
     required: ['status'],
   },
+  usage: '完成度审计通过后标记活跃 thread goal 为 complete。不可 pause/clear。',
   source: 'builtin',
 }
 

@@ -5,7 +5,7 @@ import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 
 export const searchPluginsTool: ToolDefinition = {
-  name: 'search_plugins',
+  name: 'plugin::search',
   description:
     '搜索 skill/mcp/plugin（已安装 Hub + npm）。可用 loadId 激活已安装插件进程，或 loadRef 安装并激活 npm 包。扩展工具要对本轮模型可调用，请再用 load_tools。',
   inputSchema: {
@@ -19,6 +19,7 @@ export const searchPluginsTool: ToolDefinition = {
     },
     required: ['q'],
   },
+  usage: '搜索 skill/mcp/plugin（已安装 Hub + npm）。可用 loadId 激活、loadRef 安装并激活。',
   source: 'builtin',
 }
 

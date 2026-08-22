@@ -1,5 +1,6 @@
 // 工具执行 UI 状态（与 WS tool_call / tool_result 对齐）。
 import type { CallToolResult } from '@waw/shared-types'
+import { toolCapability } from './tool-catalog'
 
 export type ToolRunStatus = 'running' | 'success' | 'error'
 
@@ -63,17 +64,6 @@ export function extractActionDescription(args: unknown): string | null {
   return trimmed
 }
 
-export function toolCategory(
-  tool: string,
-): 'install' | 'shell' | 'browser' | 'network' | 'workspace' | 'default' {
-  if (tool === 'install_plugin') return 'install'
-  if (tool === 'shell_exec') return 'shell'
-  if (tool === 'browser_use') return 'browser'
-  if (tool === 'http_fetch') return 'network'
-  if (tool === 'switch_workspace') return 'workspace'
-  return 'default'
-}
-
 export function formatDurationMs(startedAt: number, finishedAt?: number): string {
   if (!finishedAt) return '…'
   const ms = finishedAt - startedAt
@@ -87,6 +77,39 @@ export function formatJson(value: unknown): string {
   } catch {
     return String(value)
   }
+}
+
+/**
+ * 工具参数展示：shell 类用原文 command（避免 JSON.stringify 把 " 显示成 \" 造成「转义未修」错觉）。
+ */
+export function formatToolArgsDisplay(tool: string, args: unknown): string {
+  const cap = toolCapability(tool)
+  if (cap.isShell && args && typeof args === 'object' && !Array.isArray(args)) {
+    const record = args as Record<string, unknown>
+    const lines: string[] = []
+    if (typeof record.command === 'string') {
+      lines.push('command:', record.command)
+    }
+    if (typeof record.description === 'string' && record.description.trim()) {
+      if (lines.length) lines.push('')
+      lines.push('description:', record.description.trim())
+    }
+    if (typeof record.cwd === 'string' && record.cwd.trim()) {
+      if (lines.length) lines.push('')
+      lines.push('cwd:', record.cwd.trim())
+    }
+    const known = new Set(['command', 'description', 'cwd'])
+    const rest: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(record)) {
+      if (!known.has(k)) rest[k] = v
+    }
+    if (Object.keys(rest).length > 0) {
+      if (lines.length) lines.push('')
+      lines.push(formatJson(rest))
+    }
+    if (lines.length > 0) return lines.join('\n')
+  }
+  return formatJson(args)
 }
 
 /** `{` / `[` / `}` 等 JSON 碎片，不能当作可读摘要。 */

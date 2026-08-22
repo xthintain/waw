@@ -5,7 +5,7 @@ import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID } from './builtin-ids'
 
 export const installPluginTool: ToolDefinition = {
-  name: 'install_plugin',
+  name: 'plugin::install',
   description:
     '从 npm 安装 MCP 插件到项目本地（data/plugins/<id>）并写入 Hub 元数据；安装成功后工具自动注册。参数 ref 为 npm 包名（如 browser-use-mcp、@scope/pkg）。可用 list_plugins / configure_plugin / reload_plugin / uninstall_plugin 管理。',
   inputSchema: {
@@ -18,6 +18,8 @@ export const installPluginTool: ToolDefinition = {
     },
     required: ['ref'],
   },
+  usage:
+    '从 npm 安装 MCP 插件到项目本地（data/plugins/<id>）并写入 Hub 元数据；安装成功后工具自动注册。',
   source: 'builtin',
 }
 

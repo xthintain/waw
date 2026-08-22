@@ -23,11 +23,14 @@ describe('LlmHubService', () => {
     dir = mkdtempSync(join(tmpdir(), 'llm-hub-'))
     process.env.LLM_HUB_STORE_PATH = join(dir, 'llm-hub.json')
     delete process.env.DATABASE_URL
+    // 隔离测试：清掉可能触发 bootstrap 自动种入 OCR provider 的 env
+    delete process.env.OCR_API_KEY
     hub = new LlmHubService(cfg)
   })
 
   afterEach(() => {
     delete process.env.LLM_HUB_STORE_PATH
+    delete process.env.OCR_API_KEY
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -43,7 +46,6 @@ describe('LlmHubService', () => {
       apiKey: 'sk-test',
     })
     expect(provider.hasApiKey).toBe(true)
-    expect(provider.dsmlCompat).toBe(false)
     expect(model.modelId).toContain('deepseek')
     expect(model.active).toBe(true)
     expect(model.contextTokens).toBeGreaterThan(0)
@@ -51,20 +53,6 @@ describe('LlmHubService', () => {
     const active = await hub.getActiveProfile()
     expect(active?.apiKey).toBe('sk-test')
     expect(active?.model).toContain('deepseek')
-    expect(active?.dsmlCompat).toBe(false)
-  })
-
-  it('dsmlCompat 可在安装与更新时开关，并进入 active profile', async () => {
-    const { provider } = await hub.installFromPreset({
-      presetId: 'deepseek-chat',
-      apiKey: 'sk-test',
-      dsmlCompat: true,
-    })
-    expect(provider.dsmlCompat).toBe(true)
-    expect((await hub.getActiveProfile())?.dsmlCompat).toBe(true)
-    const updated = await hub.updateProvider(provider.id, { dsmlCompat: false })
-    expect(updated.dsmlCompat).toBe(false)
-    expect((await hub.getActiveProfile())?.dsmlCompat).toBe(false)
   })
 
   it('同一供应商可添加多个模型且互不影响其他供应商', async () => {

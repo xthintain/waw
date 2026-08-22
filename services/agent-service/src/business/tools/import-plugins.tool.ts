@@ -10,7 +10,7 @@ import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 
 export const importPluginsTool: ToolDefinition = {
-  name: 'import_plugins',
+  name: 'plugin::import',
   description:
     '从 Claude Code（.mcp.json / mcpServers JSON）或 Codex（config.toml 的 [mcp_servers.*]）配置文本导入 stdio MCP 并安装到 Hub。HTTP/SSE 会跳过。单包 npm 安装请用 install_plugin。',
   inputSchema: {
@@ -33,6 +33,8 @@ export const importPluginsTool: ToolDefinition = {
     },
     required: ['content'],
   },
+  usage:
+    '从 Claude Code(.mcp.json) 或 Codex(config.toml) 配置文本导入 stdio MCP 并安装到 Hub。HTTP/SSE 跳过。',
   source: 'builtin',
 }
 

@@ -4,13 +4,14 @@ import { runShell, shellQuote } from '../../shared/run-shell'
 import type { ToolHandler } from './tool-registry'
 
 export const httpFetchTool: ToolDefinition = {
-  name: 'http_fetch',
+  name: 'web::fetch',
   description: 'GET 请求一个 URL，返回 HTTP 状态码与响应体文本（截断到 2000 字符）',
   inputSchema: {
     type: 'object',
     properties: { url: { type: 'string', description: '要请求的完整 URL' } },
     required: ['url'],
   },
+  usage: 'GET 请求一个 URL，返回 HTTP 状态码与响应体文本（截断到 2000 字符）。',
   source: 'builtin',
 }
 

@@ -170,6 +170,9 @@ export async function apiPatch<T>(path: string, body?: unknown): Promise<T> {
 
 export const workspaceApi = {
   listAgents: () => apiGet<import('@waw/shared-types').Agent[]>('/agents'),
+  /** 当前用户所有活跃 run 的 sessionId（意外中断时前端对齐运行态用） */
+  listRunningSessions: () =>
+    apiGet<{ sessionIds: string[] }>('/sessions/running').then((r) => r.sessionIds),
   listSessions: (includeArchived = false) =>
     apiGet<import('@waw/shared-types').Session[]>(
       includeArchived ? '/sessions?includeArchived=1' : '/sessions',

@@ -56,6 +56,7 @@ async function main(): Promise<void> {
       sessionId: job.sessionId,
       prompt: job.prompt,
       order: job.order,
+      maxConcurrent: job.maxConcurrent,
       network: job.network,
       sandboxRoot: job.sandbox.runDir,
       cgroupPath: job.sandbox.cgroupPath,

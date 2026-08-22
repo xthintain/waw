@@ -14,53 +14,6 @@ const TOOL_JSON_FIELD_LINE =
 /** 文本末尾未闭合的工具 JSON 前缀 */
 const TRAILING_PARTIAL_JSON = /\{\s*"(?:exitCode|timedOut|truncated|stdout|stderr|hint)"[\s\S]*$/
 
-const DSML_TOKEN = '｜DSML｜'
-/** 全角｜或 ASCII |，单/双杠，允许两侧空白 */
-const DSML_BAR = '\\s*[|｜]{1,2}\\s*'
-
-/** 归一化 DSML 标记变体 */
-function normalizeDsmlMarkup(text: string): string {
-  let s = text
-    .replace(new RegExp(`(</?)${DSML_BAR}DSML${DSML_BAR}`, 'gi'), `$1${DSML_TOKEN}`)
-    .replace(new RegExp(`(</?)DSML${DSML_BAR}`, 'gi'), `$1${DSML_TOKEN}`)
-  s = s.replace(
-    new RegExp(`(</?${DSML_TOKEN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[^>]*?)\\s+>`, 'gi'),
-    '$1>',
-  )
-  return s
-}
-
-/**
- * 剥离 DeepSeek DSML 工具调用标记（完整块 + 游离开闭标签）。
- * 防御：后端漏解析或历史消息落盘时仍不在气泡里露出原始 DSML。
- */
-export function stripDsmlArtifacts(text: string): string {
-  if (!text) return ''
-  let s = normalizeDsmlMarkup(text)
-  // 完整 tool_calls / function_calls 块
-  s = s.replace(
-    new RegExp(
-      `<${DSML_TOKEN}(?:tool_calls|function_calls)\\s*>[\\s\\S]*?</${DSML_TOKEN}(?:tool_calls|function_calls)>`,
-      'gi',
-    ),
-    '',
-  )
-  // 裸 invoke 块
-  s = s.replace(
-    new RegExp(`<${DSML_TOKEN}invoke\\s+name="[^"]*"\\s*>[\\s\\S]*?</${DSML_TOKEN}invoke>`, 'gi'),
-    '',
-  )
-  // 残留标签与半截
-  s = s.replace(new RegExp(`</?${DSML_TOKEN}[^\\n>]*>`, 'gi'), '')
-  s = s.replace(new RegExp(`</?${DSML_TOKEN}[^\\n>]*$`, 'gi'), '')
-  s = s.replace(/<\/?\s*[|｜]{1,2}\s*DSML\s*[|｜]{1,2}[^\n>]*>/gi, '')
-  s = s.replace(/<\/?\s*[|｜]{1,2}\s*DSML\s*[|｜]{1,2}[^\n>]*$/gi, '')
-  // 历史半截解析残留
-  s = s.replace(/<\/?(?:parameter|invoke)\b[^>\n]*>/gi, '')
-  s = s.replace(/<\/?(?:parameter|invoke)\b[^>\n]*$/gi, '')
-  return s
-}
-
 export function trimTrailingPartialToolJson(text: string): string {
   let s = text
   for (let i = 0; i < 3; i++) {
@@ -79,7 +32,7 @@ export function trimTrailingPartialToolJson(text: string): string {
 }
 
 export function stripToolJsonArtifacts(text: string): string {
-  let s = stripDsmlArtifacts(text)
+  let s = text
     .replace(FULL_TOOL_PAYLOAD, '')
     .replace(LEGACY_TOOL_LINE, '')
     .replace(LEGACY_RESULT_LINE, '')

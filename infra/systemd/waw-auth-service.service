@@ -16,5 +16,9 @@ ExecStart=/home/xthintain/.nvm/versions/node/v26.3.1/bin/node --enable-source-ma
 Restart=on-failure
 RestartSec=2
 
+# 运行日志落盘（可关：删此行或改 StandardOutput=journal）
+StandardOutput=append:/tmp/waw-logs/auth.log
+StandardError=append:/tmp/waw-logs/auth.log
+
 [Install]
 WantedBy=default.target waw.target

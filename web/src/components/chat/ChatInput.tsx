@@ -34,6 +34,8 @@ export interface ChatInputProps {
   uploadProg: unknown
   onPickFiles: (files: FileList | File[]) => void
   onSubmit: (payload: ChatSubmitPayload) => void
+  /** 运行中用户插队消息：把消息写入运行动作队列（而非中断后新开 run） */
+  onQueue?: (payload: ChatSubmitPayload) => void
   onInterrupt: () => void
   activeRequestId: string | null
   onSlashPanel?: (panel: 'plugins' | 'workflows', tab?: 'skill' | 'mcp' | 'plugin') => void
@@ -73,6 +75,7 @@ export function ChatInput({
   pendingFiles,
   onPickFiles,
   onSubmit,
+  onQueue,
   onInterrupt,
   onSlashPanel,
   onSystemNotice,
@@ -179,8 +182,18 @@ export function ChatInput({
       return
     }
 
-    // 运行中禁止再发普通消息（/btw 除外）；勿清空输入
+    // 运行中普通消息 → 进入排队（插队信号）；勿清空输入，等确认后清
     if (busy && resolved.kind !== 'btw') {
+      if (onQueue) {
+        const qPrompt = (resolved as { prompt?: string }).prompt ?? text
+        const qPayload: ChatSubmitPayload = {
+          prompt: enrichWithAtRefs(qPrompt),
+          displayText: text,
+        }
+        onQueue(qPayload)
+        setInput('')
+        return
+      }
       onSystemNotice?.('当前仍在回复，请先中断或等结束后再发送')
       return
     }

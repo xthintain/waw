@@ -17,12 +17,27 @@ describe('buildAgentSystemPrompt', () => {
     expect(prompt).toContain('## 内置工具名目录')
     expect(prompt).toContain('## Tool calling（必须遵守）')
     expect(prompt).toContain('<invoke')
-    expect(prompt).toContain('`shell_exec`')
-    expect(prompt).toContain('`search_conversation_context`')
-    expect(prompt).toContain('`plan_create`')
+    expect(prompt).toContain('`shell::exec`')
+    expect(prompt).toContain('`session::search_context`')
+    expect(prompt).toContain('`cmd::plan::create`')
     expect(prompt).toContain('Plan 模式')
     expect(prompt).toContain('## 扩展工具目录')
     expect(prompt.split('## 内置工具（每轮 system 注入）').length).toBe(2)
+  })
+
+  it('agentsMdReminder 非空时注入全局规则段', () => {
+    const registry = new ToolRegistry()
+    registerBuiltinTools(registry)
+    const surface = new RunToolSurface(registry)
+    const plain = buildAgentSystemPrompt({ registry, toolSurface: surface })
+    const withRule = buildAgentSystemPrompt({
+      registry,
+      toolSurface: surface,
+      agentsMdReminder: '<system-reminder>MY GLOBAL RULE</system-reminder>',
+    })
+    expect(plain).not.toContain('MY GLOBAL RULE')
+    expect(withRule).toContain('## 全局规则（工作区 AGENTS.md / CLAUDE.md）')
+    expect(withRule).toContain('MY GLOBAL RULE')
   })
 
   it('contextCompressed 仅追加一行提醒，不重复完整内置章节', () => {
@@ -39,5 +54,22 @@ describe('buildAgentSystemPrompt', () => {
     expect(compressed).toContain('## 上下文已压缩')
     expect(compressed.length).toBeGreaterThan(plain.length)
     expect(compressed.split(BUILTIN_TOOLS_USAGE_SECTION).length).toBe(2)
+  })
+
+  it('注入 primaryRoot 时含执行工作区与勿 cd 提示', () => {
+    const registry = new ToolRegistry()
+    registerBuiltinTools(registry)
+    const surface = new RunToolSurface(registry)
+    const prompt = buildAgentSystemPrompt({
+      registry,
+      toolSurface: surface,
+      primaryRoot: '/home/u/proj',
+      allowCustomCwd: false,
+    })
+    expect(prompt).toContain('## 执行工作区')
+    expect(prompt).toContain('`/home/u/proj`')
+    expect(prompt).toContain('禁止')
+    expect(prompt).toContain('原样 shell')
+    expect(prompt).toContain('cwd` 参数当前无效')
   })
 })

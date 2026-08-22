@@ -1,4 +1,4 @@
-// 会话标题：默认占位 + 模型通过 set_session_title 设定。
+// 会话标题：默认占位 + 模型通过 session::set_title 设定。
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { SessionStore } from '../session-store'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
@@ -22,7 +22,7 @@ export function normalizeSessionTitle(raw: unknown): string | { error: string } 
 }
 
 export const setSessionTitleTool: ToolDefinition = {
-  name: 'set_session_title',
+  name: 'session::set_title',
   description:
     'Set the sidebar title for this chat thread. Call once early in a new conversation when the title is still the default placeholder. Prefer a short Chinese summary of the user intent (≤40 chars).',
   inputSchema: {
@@ -35,6 +35,7 @@ export const setSessionTitleTool: ToolDefinition = {
     },
     required: ['title'],
   },
+  usage: '侧栏标题仍为默认占位时，本轮尽早调用，用 ≤40 字中文标题概括用户意图；只需一次。',
   source: 'builtin',
 }
 
@@ -75,6 +76,6 @@ export function buildSessionTitleNudge(sessionTitle: string | undefined): string
   if (!isDefaultSessionTitle(sessionTitle)) return null
   return `## 会话标题
 - 当前侧栏标题仍是默认「${DEFAULT_SESSION_TITLE}」。
-- 请在本轮尽早 function-call \`set_session_title\`，用简短中文标题概括用户意图（≤${SESSION_TITLE_MAX_LEN} 字，勿用默认占位名）。
+- 请在本轮尽早 function-call \`session::set_title\`，用简短中文标题概括用户意图（≤${SESSION_TITLE_MAX_LEN} 字，勿用默认占位名）。
 - 只需设定一次；之后无需重复调用。`
 }

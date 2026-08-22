@@ -7,6 +7,8 @@ import {
 } from '../src/lib/chat-stream-dispatch'
 import {
   bindRequestToSession,
+  dropSessionSnapshot,
+  peekSessionSnapshot,
   resetLiveRunRegistry,
   stashSessionSnapshot,
   takeSessionSnapshot,
@@ -75,6 +77,19 @@ describe('live-run-registry + 后台流', () => {
     dispatchChatStreamEvent({ type: 'done', requestId: 'r-bg' }, ctx)
     expect(ctx.setBusy).not.toHaveBeenCalled()
     expect(ctx.bumpSessionList).toHaveBeenCalled()
+    const cached = takeSessionSnapshot('s-bg')
+    expect(cached?.busy).toBe(false)
+    expect(cached?.messages.every((m) => !m.streaming)).toBe(true)
+  })
+
+  it('dropSessionSnapshot 后 hasLive 不应再被陈旧缓存挡住', () => {
+    stashSessionSnapshot(
+      's1',
+      [{ id: 'a1', role: 'assistant', text: 'x', requestId: 'r1', streaming: true }],
+      { requestId: 'r1', busy: false },
+    )
+    dropSessionSnapshot('s1')
+    expect(peekSessionSnapshot('s1')).toBeNull()
   })
 
   it('session 工具在用户已切走时不抢焦点', () => {

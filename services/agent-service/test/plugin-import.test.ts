@@ -76,7 +76,9 @@ url = "https://example.com/mcp"
   })
 
   it('auto 识别 Claude JSON', () => {
-    const r = parsePluginImportContent(`{"mcpServers":{"a":{"command":"echo","args":["hi"]}}}`)
+    const r = parsePluginImportContent(
+      `{"mcpServers":{"a":{"command":"misc::echo","args":["hi"]}}}`,
+    )
     expect(r.detectedSource).toBe('claude')
     expect(r.candidates[0]?.ok).toBe(true)
   })

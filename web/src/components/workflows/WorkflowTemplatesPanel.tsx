@@ -1,4 +1,4 @@
-// 工作流 · 模板库：卡片运行 → 新建会话 + workflow_fill_run；新建/编辑走画布
+// 工作流 · 模板库：卡片运行 → 新建会话 + workflow::fill_run；新建/编辑走画布
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { WorkflowTemplate } from '@waw/shared-types'
 import { formatApiError, workflowsApi } from '../../services/api'
@@ -94,11 +94,11 @@ export function WorkflowTemplatesPanel() {
       const slotHint =
         result.fillSlots.length > 0
           ? result.fillSlots.map((s) => `${s.label} (${s.key})`).join('、')
-          : '（无槽位，可直接 workflow_fill_run）'
+          : '（无槽位，可直接 workflow::fill_run）'
       const kickoff = [
         `已基于工作流模板「${result.template.name}」新建会话。`,
         `可填槽位：${slotHint}`,
-        '根据我的需求填写可编辑入参，并调用工具 workflow_fill_run 提交运行。',
+        '根据我的需求填写可编辑入参，并调用工具 workflow::fill_run 提交运行。',
       ].join('\n')
       setPendingKickoff({ sessionId: result.session.id, text: kickoff })
       bumpSessionList()
@@ -141,7 +141,7 @@ export function WorkflowTemplatesPanel() {
               {initialLoading && templates.length === 0 ? '—' : totalNodes}
             </strong>
           </span>
-          <span className="text-xs">运行：新建会话 · workflow_fill_run</span>
+          <span className="text-xs">运行：新建会话 · workflow::fill_run</span>
         </div>
         <button
           type="button"

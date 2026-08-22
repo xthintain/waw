@@ -12,6 +12,7 @@ import type {
 import { ChatModelControls, useChatLlmControls } from '../components/chat/ChatModelControls'
 import { ChatInput, type ChatSubmitPayload } from '../components/chat/ChatInput'
 import { ChatStatusBar, type ChatRunStatus } from '../components/chat/ChatStatusBar'
+import { AuthImage } from '../components/AuthImage'
 import { SessionRemoteBind } from '../components/chat/SessionRemoteBind'
 import { PlanPanel } from '../components/chat/PlanPanel'
 import { PlanSendConfirmModal } from '../components/chat/PlanSendConfirmModal'
@@ -41,10 +42,12 @@ import { uploadFile, type UploadProgress } from '../services/upload'
 import { useAuthStore } from '../stores/auth.store'
 import { createLogger } from '../shared/logger'
 import { readPersistedSessionId, useUiStore } from '../stores/ui.store'
+import { useLiveRunsStore } from '../stores/live-runs.store'
 import { useChatMessages } from '../stores/chat-messages.store'
 import { ChatCanvas } from '../components/chat/ChatCanvas'
 import {
   bindRequestToSession,
+  dropSessionSnapshot,
   peekSessionSnapshot,
   stashSessionSnapshot,
   takeSessionSnapshot,
@@ -246,21 +249,40 @@ export function ChatPage() {
     }
     const id = readPersistedSessionId()
     sessionIdRef.current = id
+    // 会话隔离：切换会话时清空待上传附件，避免图片跨会话串扰
+    setPendingFiles([])
     const cached = id ? takeSessionSnapshot(id) : null
-    if (cached && (cached.busy || cached.messages.some((m) => m.streaming))) {
+    const liveCached =
+      Boolean(cached) && Boolean(cached!.busy || cached!.messages.some((m) => m.streaming))
+    // 会话隔离：切换会话时从全局 store 按 sessionId 恢复该会话的上下文状态栏（而非重置为 0）
+    const ctxStatus = id ? useLiveRunsStore.getState().getContext(id) : null
+    if (liveCached && cached) {
       replaceMessages(cached.messages)
       setBusy(cached.busy)
       setActiveRequestId(cached.requestId)
       setCheckpoint(null)
-      setRunStatus((s) => (s ? { ...s, running: cached.busy } : s))
+      setRunStatus(
+        ctxStatus
+          ? { ...ctxStatus, running: cached.busy }
+          : {
+              usedTokens: 0,
+              limitTokens: 0,
+              thresholdTokens: 0,
+              compressed: false,
+              elapsedMs: 0,
+              running: cached.busy,
+            },
+      )
       setSessionLoading(false)
     } else {
+      // 非活跃缓存勿保留：否则 hasLiveStreaming 仍 peek 到陈旧 streaming，memory_sync 被跳过
+      if (id) dropSessionSnapshot(id)
       resetMessages()
       setCheckpoint(null)
       setBusy(false)
       setActiveRequestId(null)
       useUiStore.getState().clearGlobalHitl()
-      setRunStatus(null)
+      setRunStatus(ctxStatus ?? null)
       setSessionLoading(Boolean(id && id !== 'new'))
     }
   }, [sessionSwitchNonce, replaceMessages, resetMessages])
@@ -269,8 +291,10 @@ export function ChatPage() {
   useEffect(() => {
     if (sessionSwitchNonce === 0) return
     const id = sessionIdRef.current
-    if (id && id !== 'new' && wsRef.current && connected) {
-      wsRef.current.send({ type: 'sync', sessionId: id })
+    const ws = wsRef.current ?? getAgentWs()
+    if (id && id !== 'new' && (connected || ws.isConnected)) {
+      if (!connected && ws.isConnected) setConnected(true)
+      ws.send({ type: 'sync', sessionId: id })
     } else if (!id || id === 'new') {
       setSessionLoading(false)
     }
@@ -354,13 +378,17 @@ export function ChatPage() {
       setBusy,
       setActiveRequestId,
       setPendingHtl: useUiStore.getState().setGlobalHitl,
+      clearPendingHitlForSession: useUiStore.getState().clearGlobalHitlForSession,
+      clearPendingHitlByCallId: useUiStore.getState().clearGlobalHitlByCallId,
       applySessionMessages,
       prependSessionMessages,
       setHistoryMeta,
       onRemoteMeta: (id) => setBoundRemoteTargetId(id),
       hasLiveStreaming: (sid) => {
         const snap = peekSessionSnapshot(sid)
-        if (snap?.busy || snap?.messages.some((m) => m.streaming)) return true
+        // 仅 busy / 仍有绑定 request 的 streaming 视为真正在跑；裸 streaming 旗标不够权威
+        if (snap?.busy) return true
+        if (snap?.requestId && snap.messages.some((m) => m.streaming)) return true
         return (
           sessionIdRef.current === sid &&
           (busy || useChatMessages.getState().messages.some((m) => m.streaming))
@@ -493,6 +521,51 @@ export function ChatPage() {
     setPendingFiles([])
   }
 
+  /** 运行中用户插队消息：写入服务端运行动作队列 */
+  function sendQueue(payload: ChatSubmitPayload): void {
+    if (!wsRef.current) return
+    const sid = sessionIdRef.current ?? activeSessionId
+    if (!sid || sid === 'new') {
+      onSystemNotice?.('请先建立会话再发送')
+      return
+    }
+    const refs: AttachmentRef[] = pendingFiles.map((a) => ({
+      id: a.id,
+      filename: a.filename,
+      contentType: a.contentType,
+      size: a.size,
+      url: a.url,
+      thumbUrl: a.thumbUrl,
+    }))
+    const display =
+      payload.displayText.trim() || refs.map((r) => r.filename).join(', ') || '(排队消息)'
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: randomUUID(),
+        role: 'user',
+        text: display,
+        requestId: null,
+        streaming: false,
+        attachments: refs,
+      },
+      {
+        id: randomUUID(),
+        role: 'system',
+        text: '（已加入运行队列，模型将按优先级一并处理）',
+        requestId: null,
+        streaming: false,
+      },
+    ])
+    wsRef.current.send({
+      type: 'queue',
+      sessionId: sid,
+      input: payload.prompt,
+      attachments: refs,
+    })
+    setPendingFiles([])
+  }
+
   function onSystemNotice(text: string): void {
     log.info('slash notice', { text: text.slice(0, 80) })
     setMessages((prev) => [
@@ -509,12 +582,15 @@ export function ChatPage() {
 
   async function onPickFiles(files: FileList | File[]): Promise<void> {
     const list = [...files]
+    let hadError = false
     for (const f of list) {
       try {
         const att = await uploadFile(f, setUploadProg)
         setPendingFiles((prev) => [...prev, att])
       } catch (err) {
+        hadError = true
         log.error('upload failed', { err: err instanceof Error ? err.message : String(err) })
+        // 出错时保留错误提示（勿用 setUploadProg(null) 覆盖清除）
         setUploadProg({
           attachmentId: '',
           filename: f.name,
@@ -525,7 +601,8 @@ export function ChatPage() {
         })
       }
     }
-    setUploadProg(null)
+    // 仅全部成功才清除进度；有失败保留错误条便于用户看到
+    if (!hadError) setUploadProg(null)
   }
 
   function interrupt(): void {
@@ -535,6 +612,10 @@ export function ChatPage() {
     const rid = activeRequestIdRef.current ?? fromMsg
     if (!rid) return
     getAgentWs().send({ type: 'interrupt', requestId: rid })
+    // 强制本地立即进入“已停止”态，避免工具阻塞/后台续跑期间 UI 卡在运行态
+    setBusy(false)
+    setActiveRequestId(null)
+    setRunStatus((s) => (s ? { ...s, running: false } : s))
   }
 
   function regenerate(): void {
@@ -734,45 +815,6 @@ export function ChatPage() {
         />
       ) : null}
 
-      {(pendingFiles.length > 0 || uploadProg) && (
-        <div className="border-t border-[var(--color-line)] bg-[var(--color-panel)] px-3 py-2 text-sm">
-          {uploadProg && (
-            <div className="mb-1 text-[var(--color-ink-muted)]">
-              上传 {uploadProg.filename} · {uploadProg.phase}
-              {uploadProg.total
-                ? ` ${Math.min(100, Math.round((uploadProg.loaded / uploadProg.total) * 100))}%`
-                : ''}
-              {uploadProg.error ? ` · ${uploadProg.error}` : ''}
-            </div>
-          )}
-          <div className="flex flex-wrap gap-2">
-            {pendingFiles.map((a) => (
-              <span
-                key={a.id}
-                className="group inline-flex items-center gap-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-panel)] p-1 pr-2"
-              >
-                {a.contentType.startsWith('image/') && a.thumbUrl ? (
-                  <img
-                    src={a.thumbUrl}
-                    alt={a.filename}
-                    className="h-16 w-16 rounded object-cover"
-                  />
-                ) : (
-                  <AttachmentChip a={a} />
-                )}
-                <button
-                  type="button"
-                  className="text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
-                  onClick={() => setPendingFiles((p) => p.filter((x) => x.id !== a.id))}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
       <WorkflowRunRail
         sessionId={activeSessionId ?? sessionIdRef.current}
         onRunTerminal={onWorkflowTerminal}
@@ -780,13 +822,63 @@ export function ChatPage() {
 
       <div className="chat-composer">
         <div className="chat-composer-inner">
+          {(pendingFiles.length > 0 || uploadProg) && (
+            <div className="mb-2 rounded-lg border border-[var(--color-line)] bg-[var(--color-panel)] px-2.5 py-2 text-sm">
+              {uploadProg && (
+                <div
+                  className={
+                    uploadProg.phase === 'error'
+                      ? 'mb-1.5 text-[var(--color-danger)]'
+                      : 'mb-1.5 text-[var(--color-ink-muted)]'
+                  }
+                >
+                  {uploadProg.phase === 'error' ? '⚠ ' : ''}上传 {uploadProg.filename}
+                  {uploadProg.phase === 'error'
+                    ? ` 失败：${uploadProg.error ?? '未知错误'}`
+                    : ` · ${uploadProg.phase}${
+                        uploadProg.total
+                          ? ` ${Math.min(100, Math.round((uploadProg.loaded / uploadProg.total) * 100))}%`
+                          : ''
+                      }`}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {pendingFiles.map((a) => (
+                  <span
+                    key={a.id}
+                    className="group inline-flex items-center gap-1 rounded-lg border border-[var(--color-line)] bg-[var(--color-panel)] p-1 pr-2"
+                  >
+                    {a.contentType.startsWith('image/') && a.thumbUrl ? (
+                      <AuthImage
+                        src={a.thumbUrl}
+                        alt={a.filename}
+                        className="h-16 w-16 rounded object-cover"
+                      />
+                    ) : (
+                      <AttachmentChip a={a} />
+                    )}
+                    <button
+                      type="button"
+                      className="text-[var(--color-ink-muted)] hover:text-[var(--color-danger)]"
+                      title="移除"
+                      onClick={() => setPendingFiles((p) => p.filter((x) => x.id !== a.id))}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
           <ChatInput
+            key={activeSessionId ?? sessionIdRef.current ?? 'new'}
             busy={busy}
             connected={connected}
             pendingFiles={pendingFiles}
             uploadProg={uploadProg}
             onPickFiles={onPickFiles}
             onSubmit={sendRun}
+            onQueue={sendQueue}
             onInterrupt={interrupt}
             canRegenerate={
               canRegenerate &&
@@ -833,7 +925,7 @@ function AttachmentChip({ a, dark }: { a: AttachmentRef; dark?: boolean }) {
       }
     >
       {isImg && a.thumbUrl ? (
-        <img src={a.thumbUrl} alt={a.filename} className="h-8 w-8 rounded object-cover" />
+        <AuthImage src={a.thumbUrl} alt={a.filename} className="h-8 w-8 rounded object-cover" />
       ) : (
         <span>📄</span>
       )}

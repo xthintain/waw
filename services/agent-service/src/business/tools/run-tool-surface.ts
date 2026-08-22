@@ -183,8 +183,8 @@ export class RunToolSurface {
       '',
       '## 扩展工具目录（名称摘要）',
       '- 下列工具**不是**内置工具；内置工具已在 tools 列表中可直接调用。',
-      '- 需要调用扩展工具时：先用 `search_tools` 搜索简要信息，再用 `load_tools` 加载详细用法到本轮上下文，然后才能 function-call。',
-      '- 本目录最多列出约 40 个常用名称；更多请 `search_tools`。',
+      '- 需要调用扩展工具时：先用 `tool::search` 搜索简要信息，再用 `tool::load` 加载详细用法到本轮上下文，然后才能 function-call。',
+      '- 本目录最多列出约 40 个常用名称；更多请 `tool::search`。',
     ]
     if (items.length === 0) {
       lines.push('- （当前无已连接的扩展工具）')

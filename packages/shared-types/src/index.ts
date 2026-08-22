@@ -95,6 +95,8 @@ export type PlanHitlAction = 'create' | 'update_todo' | 'delete_todo' | 'clear'
 export interface PendingHitl {
   callId: string
   prompt: string
+  /** 所属会话：多标签 sync / hitl_resolved 时按会话清弹窗 */
+  sessionId?: string
   kind?: 'prompt' | 'shell_approval' | 'workspace_switch' | 'plan_approval'
   shell?: { command: string; matchedRule: string }
   workspace?: {
@@ -236,6 +238,7 @@ export type AgentStreamEvent =
       prompt: string
       callId: string
       requestId: string
+      sessionId?: string
       /** 缺省等同 prompt（human_input）；shell_approval / workspace_switch / plan_approval 为确认弹窗 */
       kind?: 'prompt' | 'shell_approval' | 'workspace_switch' | 'plan_approval'
       shell?: { command: string; matchedRule: string }
@@ -255,6 +258,13 @@ export type AgentStreamEvent =
         title?: string
         timeoutMs: number
       }
+    }
+  /** HITL 已解除（用户同意/拒绝、超时默认同意、中断）：所有在线客户端应收起同 callId 弹窗 */
+  | {
+      type: 'hitl_resolved'
+      callId: string
+      sessionId: string
+      requestId?: string
     }
   | { type: 'done'; requestId: string }
   | { type: 'error'; message: string; requestId: string }
@@ -304,20 +314,38 @@ export type AgentStreamEvent =
       type: 'run_started'
       requestId: string
       startedAt: string
+      sessionId: string
     }
   | {
       type: 'context_stats'
       requestId: string
+      sessionId: string
       usedTokens: number
       limitTokens: number
       thresholdTokens: number
       compressed: boolean
+      /** 异步上下文压缩进行中（模型压缩尚未完成） */
+      compressing?: boolean
     }
   | {
       type: 'run_timing'
       requestId: string
       elapsedMs: number
       endedAt: string
+    }
+  /** 服务端 run 收尾主动广播（对话主动触发）：带 sessionId，前端据此无条件转换该会话运行态并收尾相关调用 */
+  | {
+      type: 'run_ended'
+      sessionId: string
+      requestId: string
+      outcome: 'done' | 'interrupted'
+    }
+  /** 用户排队消息已写入运行动作队列（插队成功） */
+  | {
+      type: 'queued'
+      sessionId: string
+      seq: number
+      text: string
     }
   /** 插件/工具集合已变更（install/import/reload/load_tools 等），前端可据此拉取最新 plugin-hub */
   | {
@@ -352,6 +380,15 @@ export type AgentControlMessage =
       attachments?: AttachmentRef[]
       /** /goal 设定：与会话首条 run 同发，服务端在 create session 后写入 goal */
       goalObjective?: string
+    }
+  | {
+      type: 'queue'
+      sessionId: string
+      /** 用户对话进行中插入的消息（插队信号） */
+      input: string
+      /** 排队消息附带附件 */
+      attachmentIds?: string[]
+      attachments?: AttachmentRef[]
     }
   | { type: 'interrupt'; requestId: string }
   | {
@@ -559,6 +596,8 @@ export interface SessionRuntimeMeta {
   limitTokens?: number
   thresholdTokens?: number
   compressed?: boolean
+  /** 异步上下文压缩进行中 */
+  compressing?: boolean
 }
 
 export interface Agent {
@@ -596,6 +635,18 @@ export interface SkillHubConfig {
   /** skill 目录或标识符（如 .cursor/skills/xxx/SKILL.md） */
   path: string
   host?: 'cursor' | 'claude' | 'codex' | 'kimi' | string
+  /** 绑定为一个 skill 的 md 文件（相对 path，SKILL.md 在前）；空则只读主 SKILL.md */
+  files?: string[]
+  /** 源宿主根目录（聚合为"书"的根，如 my_idea/web-reverse） */
+  root?: string
+  /** 复制到项目本地的路径（如 data/plugins/web-reverse） */
+  installPath?: string
+  /** 书内子 skill 元数据（整体复制宿主目录时收集） */
+  skills?: Array<{
+    name: string
+    path: string
+    description?: string
+  }>
 }
 
 export type PluginPackageSource = 'npm' | 'local'
@@ -743,6 +794,22 @@ export interface ToolDefinition {
   /** 所属 Hub 条目 id */
   pluginId?: string
   pluginName?: string
+  /** 内置工具族系（workflow/fs/shell/sandbox/plugin/tool/web/session/workspace/cmd/misc）；非内置工具缺省 */
+  category?: string
+  /** 内置工具使用规范（自动注入 system prompt 帮助段）；未填则不生成独立帮助条目 */
+  usage?: string
+}
+
+/** 工具目录条目（GET /tools/catalog）：前端按此建字典，避免硬编码工具名/分类。 */
+export interface ToolCatalogEntry {
+  name: string
+  /** 展示名：`cmd::` 前缀已裁剪（最后一节向前） */
+  displayName: string
+  /** 族系（workflow/fs/shell/sandbox/plugin/tool/web/session/workspace/cmd/misc） */
+  category?: string
+  description?: string
+  /** 是否内置 */
+  source?: 'builtin' | 'mcp' | 'skill' | 'plugin'
 }
 
 export interface CallToolResult {
@@ -786,8 +853,6 @@ export interface LlmProviderEntry {
   temperature: number
   websiteUrl?: string
   category?: string
-  /** DeepSeek DSML 兼容（解析泄漏 + 编码 tool_result）；默认 false */
-  dsmlCompat?: boolean
   hasApiKey: boolean
   apiKeyMasked?: string
   createdAt: string
@@ -828,8 +893,6 @@ export interface InstallLlmFromPresetRequest {
   /** 初始模型 ID，默认取预设 defaultModel */
   modelId?: string
   temperature?: number
-  /** DeepSeek DSML 兼容开关 */
-  dsmlCompat?: boolean
 }
 
 export interface InstallLlmProviderRequest {
@@ -842,8 +905,6 @@ export interface InstallLlmProviderRequest {
   temperature?: number
   websiteUrl?: string
   category?: string
-  /** DeepSeek DSML 兼容开关 */
-  dsmlCompat?: boolean
   /** 创建时同时添加首个模型 */
   initialModelId?: string
 }
@@ -874,8 +935,6 @@ export interface UpdateLlmProviderRequest {
   wireFormat?: LlmWireFormat
   authStrategy?: LlmAuthStrategy
   temperature?: number
-  /** DeepSeek DSML 兼容开关 */
-  dsmlCompat?: boolean
 }
 
 export interface UpdateSessionRequest {
@@ -924,16 +983,27 @@ export interface ShellPolicySettings {
   allowCustomCwd: boolean
 }
 
+/** Shell 代理设置：url 非空时，shell::exec 等命令自动注入 HTTP(S)_PROXY 等环境变量走代理。 */
+export interface ShellProxySettings {
+  /** 代理地址，如 http://127.0.0.1:7890；传空字符串/缺省表示不使用代理 */
+  url?: string
+  /** 不走代理的主机，逗号分隔，如 localhost,127.0.0.1 */
+  noProxy?: string
+}
+
 /** 全局工作区设置（agent-service 单例） */
 export interface WorkspaceSettings {
   workspaceRoot: string
   shell: ShellPolicySettings
+  /** shell 代理（可选；url 为空即关闭） */
+  shellProxy?: ShellProxySettings
   updatedAt: string
 }
 
 export interface UpdateWorkspaceSettingsRequest {
   workspaceRoot?: string
   shell?: Partial<ShellPolicySettings>
+  shellProxy?: Partial<ShellProxySettings>
 }
 
 // —— 工作流（ComfyUI API format 对齐）——
@@ -973,6 +1043,8 @@ export interface WorkflowResources {
   diskMb?: number
   timeoutSec?: number
   network?: 'allow' | 'deny'
+  /** 动态引擎：全局并发上限。就绪节点在并发额度内逐个放行（排队）。缺省=同一层全并发（原静态语义）。 */
+  maxConcurrent?: number
 }
 
 export type WorkflowRunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'

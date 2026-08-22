@@ -26,6 +26,20 @@ export interface RunShellResult {
   truncated: boolean
 }
 
+/** 长驻/跟随命令的较短超时（避免 tail -f / dev server 等阻塞 UI 到 30s） */
+const DEFAULT_WATCH_TIMEOUT_MS = 5_000
+
+/**
+ * 检测可能阻塞的长驻/跟随命令（tail -f、dev server、watch、sleep 等）。
+ * 命中则用较短超时，快速返回已收集输出。
+ */
+const WATCH_COMMAND_RE: RegExp =
+  /(?:^|\s)(tail\s+(-f|--follow|\d)|npm\s+run\s+(dev|start|serve)|pnpm\s+(dev|start|serve)|yarn\s+(dev|start|serve)|sleep\s+(\d+|\S)|watch\s|nodemon|ts-node-dev|nest\s+start|vite)(?:\s|$)/
+
+export function isWatchCommand(command: string): boolean {
+  return WATCH_COMMAND_RE.test(command)
+}
+
 const DEFAULT_TIMEOUT_MS = 30_000
 const DEFAULT_MAX_OUTPUT = 32_768
 
@@ -35,8 +49,12 @@ export function shellQuote(value: string): string {
 }
 
 export function runShell(options: RunShellOptions): Promise<RunShellResult> {
+  const watch = options.timeoutMs == null && isWatchCommand(options.command)
   const timeoutMs =
-    options.timeoutMs ?? Number(process.env.SHELL_EXEC_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS)
+    options.timeoutMs ??
+    (watch
+      ? Number(process.env.SHELL_EXEC_WATCH_TIMEOUT_MS ?? DEFAULT_WATCH_TIMEOUT_MS)
+      : Number(process.env.SHELL_EXEC_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS))
   const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT
 
   return new Promise((resolve) => {
@@ -61,6 +79,8 @@ export function runShell(options: RunShellOptions): Promise<RunShellResult> {
           shell: true,
           cwd: options.cwd,
           env,
+          // 独立进程组：超时/中断时可整组 kill，避免 sh 的孤儿子进程（如 tail -f）持有管道导致 close 永不触发
+          detached: true,
         })
 
     if (!options.systemdSlice && typeof child.pid === 'number') {
@@ -72,6 +92,19 @@ export function runShell(options: RunShellOptions): Promise<RunShellResult> {
     let truncated = false
     let timedOut = false
     let settled = false
+
+    // 终止整个进程组（detached 后 child.pid 为组长）；systemd-run 路径由其自身管理
+    const killTree = (sig: NodeJS.Signals): void => {
+      if (options.systemdSlice || typeof child.pid !== 'number') {
+        child.kill(sig)
+        return
+      }
+      try {
+        process.kill(-child.pid, sig)
+      } catch {
+        child.kill(sig)
+      }
+    }
 
     const append = (chunk: Buffer, target: 'out' | 'err'): void => {
       if (truncated) return
@@ -100,8 +133,8 @@ export function runShell(options: RunShellOptions): Promise<RunShellResult> {
 
     const onAbort = (): void => {
       timedOut = true
-      child.kill('SIGTERM')
-      setTimeout(() => child.kill('SIGKILL'), 500).unref()
+      killTree('SIGTERM')
+      setTimeout(() => killTree('SIGKILL'), 500).unref()
     }
 
     if (options.signal?.aborted) {
@@ -112,8 +145,8 @@ export function runShell(options: RunShellOptions): Promise<RunShellResult> {
 
     const timer = setTimeout(() => {
       timedOut = true
-      child.kill('SIGTERM')
-      setTimeout(() => child.kill('SIGKILL'), 500).unref()
+      killTree('SIGTERM')
+      setTimeout(() => killTree('SIGKILL'), 500).unref()
     }, timeoutMs)
 
     child.stdout?.on('data', (c: Buffer) => append(c, 'out'))

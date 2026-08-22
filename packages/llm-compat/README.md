@@ -20,15 +20,6 @@ LLM 多供应商兼容层，设计借鉴 [cc-switch](https://github.com/farion12
 - **openai_responses**：`/v1/responses`（OpenAI Responses API、Copilot 等）
 - **gemini_native**：预留，后续按 cc-switch `transform_gemini.rs` 补齐
 
-## DSML 兼容（提供商开关 `dsmlCompat`）
-
-DeepSeek V3.2/V4 可能在正文泄漏 DSML（`<｜DSML｜tool_calls>`）。提供商开启 `dsmlCompat` 后：
-
-- **编码**：`role:tool` 收成 user 侧 `<tool_result>`；历史 assistant `tool_calls` 写入 DSML 正文。不向 system 注入 DSML 调用说明书。
-- **解析**：无论开关，SSE 正文里的 DSML 都会收成结构化 `tool_call`，不进入聊天正文。
-
-默认关闭；官方 Chat 多数已走标准 OpenAI `tool_calls`。
-
 ## 采样参数
 
 由 `applySamplingToBody` 按是否开启 thinking 写入（effort 未指定则不改 body）：

@@ -33,6 +33,7 @@ function createCtx(messages: ChatUiMessage[]): ChatStreamCtx {
     setActiveRequestId: vi.fn(),
     setPendingHtl: vi.fn(),
     applySessionMessages: vi.fn((_list: SessionMessage[]) => undefined),
+    setHistoryMeta: vi.fn(),
   }
 }
 
@@ -66,7 +67,7 @@ describe('chat-stream-dispatch workflow_run discovery', () => {
     dispatchChatStreamEvent(
       {
         type: 'tool_call',
-        tool: 'workflow_run',
+        tool: 'workflow::run',
         args: { sessionId: 's-tool' },
         callId: 'c1',
         requestId: 'r1',
@@ -98,7 +99,7 @@ describe('chat-stream-dispatch workflow_run discovery', () => {
     dispatchChatStreamEvent(
       {
         type: 'tool_call',
-        tool: 'workflow_fill_run',
+        tool: 'workflow::fill_run',
         args: { fills: {} },
         callId: 'c2',
         requestId: 'r2',
@@ -135,13 +136,19 @@ describe('context_stats during run', () => {
     const ctx = createCtx([])
     const setRunStatus = ctx.setRunStatus as ReturnType<typeof vi.fn>
     dispatchChatStreamEvent(
-      { type: 'run_started', requestId: 'r1', startedAt: new Date().toISOString() },
+      {
+        type: 'run_started',
+        requestId: 'r1',
+        startedAt: new Date().toISOString(),
+        sessionId: 's-current',
+      },
       ctx,
     )
     dispatchChatStreamEvent(
       {
         type: 'context_stats',
         requestId: 'r1',
+        sessionId: 's-current',
         usedTokens: 1200,
         limitTokens: 128000,
         thresholdTokens: 100000,
@@ -153,6 +160,7 @@ describe('context_stats during run', () => {
       {
         type: 'context_stats',
         requestId: 'r1',
+        sessionId: 's-current',
         usedTokens: 1500,
         limitTokens: 1_000_000,
         thresholdTokens: 900000,
@@ -184,6 +192,7 @@ describe('context_stats during run', () => {
       {
         type: 'context_stats',
         requestId: 'r1',
+        sessionId: 's-current',
         usedTokens: 4200,
         limitTokens: 1_000_000,
         thresholdTokens: 900000,
@@ -390,5 +399,131 @@ describe('memory_sync activeRun 重连还原半截回复', () => {
     expect(ctx.setBusy).toHaveBeenCalledWith(true)
     expect(messages).toHaveLength(1)
     expect(messages[0]?.text).toBe('半截')
+  })
+
+  it('本地误判仍在流式但服务端已无 activeRun：必须应用 memory_sync，否则切回空画布', () => {
+    const messages: ChatUiMessage[] = [
+      { id: 'stale', role: 'assistant', text: '半截', requestId: 'r-old', streaming: true },
+    ]
+    const ctx = ctxWithSessionApply(messages)
+    ctx.hasLiveStreaming = () => true
+    const serverMsgs = [
+      {
+        id: 'u1',
+        role: 'user' as const,
+        text: '你好',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'a1',
+        role: 'assistant' as const,
+        text: '完整回复',
+        createdAt: '2026-01-01T00:00:01.000Z',
+      },
+    ]
+    dispatchChatStreamEvent(
+      {
+        type: 'memory_sync',
+        sessionId: 's-current',
+        messages: serverMsgs,
+        checkpoint: null,
+        activeRun: null,
+        hasMoreOlder: true,
+        totalCount: 10,
+      },
+      ctx,
+    )
+    expect(messages.map((m) => m.text)).toEqual(['你好', '完整回复'])
+    expect(messages.every((m) => !m.streaming)).toBe(true)
+    expect(ctx.setBusy).toHaveBeenCalledWith(false)
+    expect(ctx.setActiveRequestId).toHaveBeenCalledWith(null)
+    expect(ctx.setSessionLoading).toHaveBeenCalledWith(false)
+    expect(ctx.setHistoryMeta).toHaveBeenCalledWith(
+      expect.objectContaining({ hasMoreOlder: true, totalCount: 10 }),
+    )
+  })
+})
+
+describe('HITL sync / resolved', () => {
+  it('memory_sync awaiting_hitl 写入 pending（含 sessionId / plan）', () => {
+    const ctx = createCtx([])
+    dispatchChatStreamEvent(
+      {
+        type: 'memory_sync',
+        sessionId: 's-current',
+        messages: [],
+        checkpoint: {
+          requestId: 'r1',
+          status: 'awaiting_hitl',
+          pendingHitl: {
+            callId: 'c1',
+            prompt: '创建 Plan？',
+            kind: 'plan_approval',
+            plan: { action: 'create', title: 'T', timeoutMs: 30_000 },
+          },
+          updatedAt: new Date().toISOString(),
+        },
+      },
+      ctx,
+    )
+    expect(ctx.setPendingHtl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        callId: 'c1',
+        sessionId: 's-current',
+        kind: 'plan_approval',
+        plan: expect.objectContaining({ action: 'create' }),
+      }),
+    )
+  })
+
+  it('memory_sync 无 awaiting_hitl 时清本会话残留弹窗', () => {
+    const ctx = createCtx([])
+    const clearForSession = vi.fn()
+    ctx.clearPendingHitlForSession = clearForSession
+    dispatchChatStreamEvent(
+      {
+        type: 'memory_sync',
+        sessionId: 's-current',
+        messages: [],
+        checkpoint: null,
+      },
+      ctx,
+    )
+    expect(clearForSession).toHaveBeenCalledWith('s-current')
+    expect(ctx.setPendingHtl).not.toHaveBeenCalled()
+  })
+
+  it('human_in_the_loop 透传 plan / sessionId', () => {
+    const ctx = createCtx([])
+    dispatchChatStreamEvent(
+      {
+        type: 'human_in_the_loop',
+        callId: 'c2',
+        prompt: '更新 TODO？',
+        requestId: 'r2',
+        sessionId: 's-current',
+        kind: 'plan_approval',
+        plan: { action: 'update_todo', timeoutMs: 30_000 },
+      },
+      ctx,
+    )
+    expect(ctx.setPendingHtl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        callId: 'c2',
+        sessionId: 's-current',
+        plan: expect.objectContaining({ action: 'update_todo' }),
+      }),
+    )
+  })
+
+  it('hitl_resolved 按 callId 收起', () => {
+    const ctx = createCtx([])
+    const clearByCallId = vi.fn()
+    ctx.clearPendingHitlByCallId = clearByCallId
+    dispatchChatStreamEvent(
+      { type: 'hitl_resolved', callId: 'c9', sessionId: 's-current', requestId: 'r9' },
+      ctx,
+    )
+    expect(clearByCallId).toHaveBeenCalledWith('c9')
   })
 })

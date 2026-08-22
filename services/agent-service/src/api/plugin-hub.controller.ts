@@ -58,6 +58,15 @@ export class PluginHubController {
   }
 
   /** Claude / Codex MCP 配置导入（stdio）；须在 :id 路由之前 */
+
+  /** 以宿主目录为单位整体复制为"书"（skill 书籍化） */
+  @Post('install-host-dir')
+  installHostDir(
+    @Body() body: { name: string; sourcePath: string; description?: string },
+  ): Promise<PluginHubEntry> {
+    return this.wrap(() => this.hub.installHostDir(body))
+  }
+
   @Post('import')
   importConfig(@Body() body: ImportPluginsRequest): Promise<ImportPluginsResult> {
     return this.wrap(() => this.hub.importFromConfig(body))

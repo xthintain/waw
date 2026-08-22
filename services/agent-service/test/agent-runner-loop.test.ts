@@ -13,8 +13,8 @@ const silent = pino({ level: 'silent' })
 const echoTool: OpenAiTool = {
   type: 'function',
   function: {
-    name: 'echo',
-    description: 'echo',
+    name: 'misc::echo',
+    description: 'misc::echo',
     parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
   },
 }
@@ -29,7 +29,7 @@ class LoopLlm implements LlmProvider {
     const hasToolResult = messages.some((m) => m.role === 'tool')
     if (signal.aborted) return
     if (!hasToolResult) {
-      yield { type: 'tool_call', tool: 'echo', args: { text: 'hello' }, callId: 'c1' }
+      yield { type: 'tool_call', tool: 'misc::echo', args: { text: 'hello' }, callId: 'c1' }
     } else {
       yield { type: 'text', text: '完成' }
     }
@@ -39,7 +39,8 @@ class LoopLlm implements LlmProvider {
 /** 总是产 tool_call 的 LLM，用于测 maxRounds 防失控。 */
 class AlwaysToolLlm implements LlmProvider {
   async *stream(_m: LlmMessage[], signal: AbortSignal): AsyncIterable<LlmStreamItem> {
-    if (!signal.aborted) yield { type: 'tool_call', tool: 'echo', args: { text: 'x' }, callId: 'c' }
+    if (!signal.aborted)
+      yield { type: 'tool_call', tool: 'misc::echo', args: { text: 'x' }, callId: 'c' }
   }
 }
 
@@ -67,7 +68,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
     })
     const types = evs.map((e) => e.type)
     expect(types).toEqual(['tool_call', 'tool_result', 'token', 'done'])
-    expect(evs[0]).toMatchObject({ type: 'tool_call', tool: 'echo', callId: 'c1' })
+    expect(evs[0]).toMatchObject({ type: 'tool_call', tool: 'misc::echo', callId: 'c1' })
     expect(evs[1]).toMatchObject({ type: 'tool_result', callId: 'c1' })
     expect(evs[2]).toMatchObject({ type: 'token', text: '完成' })
   })
@@ -76,7 +77,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
     const htlTool: OpenAiTool = {
       type: 'function',
       function: {
-        name: 'human_input',
+        name: 'misc::ask_human',
         description: 'ask human',
         parameters: {
           type: 'object',
@@ -90,7 +91,12 @@ describe('AgentRunner 工具循环 (P4)', () => {
         if (signal.aborted) return
         const hasToolResult = messages.some((m) => m.role === 'tool')
         if (!hasToolResult) {
-          yield { type: 'tool_call', tool: 'human_input', args: { prompt: '确认?' }, callId: 'h1' }
+          yield {
+            type: 'tool_call',
+            tool: 'misc::ask_human',
+            args: { prompt: '确认?' },
+            callId: 'h1',
+          }
         } else {
           yield { type: 'text', text: 'ok' }
         }
@@ -118,7 +124,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
     const shellTool: OpenAiTool = {
       type: 'function',
       function: {
-        name: 'shell_exec',
+        name: 'shell::exec',
         description: 'shell',
         parameters: {
           type: 'object',
@@ -134,7 +140,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
         if (!hasToolResult) {
           yield {
             type: 'tool_call',
-            tool: 'shell_exec',
+            tool: 'shell::exec',
             args: { command: 'sudo apt update' },
             callId: 's1',
           }
@@ -202,7 +208,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
     const shellTool: OpenAiTool = {
       type: 'function',
       function: {
-        name: 'shell_exec',
+        name: 'shell::exec',
         description: 'shell',
         parameters: {
           type: 'object',
@@ -217,7 +223,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
         if (!messages.some((m) => m.role === 'tool')) {
           yield {
             type: 'tool_call',
-            tool: 'shell_exec',
+            tool: 'shell::exec',
             args: { command: 'rm -rf /' },
             callId: 's2',
           }
@@ -260,7 +266,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
     const wsTool: OpenAiTool = {
       type: 'function',
       function: {
-        name: 'switch_workspace',
+        name: 'workspace::switch',
         description: 'switch',
         parameters: {
           type: 'object',
@@ -275,7 +281,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
         if (!messages.some((m) => m.role === 'tool')) {
           yield {
             type: 'tool_call',
-            tool: 'switch_workspace',
+            tool: 'workspace::switch',
             args: { path: '/new/root', reason: 'demo' },
             callId: 'w1',
           }
@@ -347,7 +353,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
     const wsTool: OpenAiTool = {
       type: 'function',
       function: {
-        name: 'switch_workspace',
+        name: 'workspace::switch',
         description: 'switch',
         parameters: {
           type: 'object',
@@ -362,7 +368,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
         if (!messages.some((m) => m.role === 'tool')) {
           yield {
             type: 'tool_call',
-            tool: 'switch_workspace',
+            tool: 'workspace::switch',
             args: { path: '/new/root' },
             callId: 'w2',
           }

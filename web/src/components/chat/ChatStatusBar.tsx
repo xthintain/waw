@@ -5,6 +5,10 @@ export interface ChatRunStatus {
   limitTokens: number
   thresholdTokens: number
   compressed: boolean
+  /** 异步上下文压缩进行中 */
+  compressing?: boolean
+  /** 下次对话需等待压缩完成 */
+  compressionPending?: boolean
   elapsedMs: number
   running: boolean
   gitBranch?: string
@@ -56,11 +60,21 @@ export function ChatStatusBar({ status }: { status: ChatRunStatus | null }) {
         <span className="tabular-nums text-[var(--color-ink)]">
           {formatTokenCount(status.usedTokens)} / {formatTokenCount(status.limitTokens)}
           {status.compressed ? ' · 已压缩' : ''}
+          {status.compressing ? ' · 压缩中…' : ''}
+          {status.compressionPending ? ' · 等待压缩…' : ''}
+          {status.usedTokens > status.limitTokens && (
+            <span className="ml-1 text-red-500">已超出窗口</span>
+          )}
         </span>
       </div>
 
       {(status.running || status.elapsedMs > 0) && (
-        <div className="flex items-center gap-1 tabular-nums">
+        <div className="flex items-center gap-1.5 tabular-nums">
+          {status.running && (
+            <span className="inline-flex h-3 w-3 shrink-0 items-center justify-center">
+              <span className="chat-run-spinner" aria-hidden />
+            </span>
+          )}
           <span>本轮</span>
           <span className="text-[var(--color-ink)]">
             {status.running

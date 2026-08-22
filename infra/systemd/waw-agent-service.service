@@ -17,6 +17,10 @@ Environment=NODE_OPTIONS=--max-old-space-size=1024
 ExecStart=/home/xthintain/.nvm/versions/node/v26.3.1/bin/node --enable-source-maps /home/xthintain/projects/webui-agent-workspace/services/agent-service/dist/main.js
 Restart=on-failure
 RestartSec=2
+
+# 运行日志落盘（可关：删此行或改 StandardOutput=journal）
+StandardOutput=append:/tmp/waw-logs/agent.log
+StandardError=append:/tmp/waw-logs/agent.log
 # MCP / Playwright 子进程不随主进程 cgroup 一并杀掉
 KillMode=process
 

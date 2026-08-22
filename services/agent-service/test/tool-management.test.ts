@@ -20,7 +20,7 @@ describe('tool management builtins', () => {
   })
 
   it('register_tool 后可 advertise 并出现在 tools[]', async () => {
-    const handler = registry.get('register_tool')!.handler
+    const handler = registry.get('shell::register')!.handler
     const result = await handler(
       {
         name: 'say_hi',
@@ -33,20 +33,20 @@ describe('tool management builtins', () => {
     expect(surface.isAdvertised('say_hi')).toBe(true)
     const names = surface.toOpenAiTools().map((t) => t.function.name)
     expect(names).toContain('say_hi')
-    expect(names).toContain('register_tool')
+    expect(names).toContain('shell::register')
   })
 
   it('disable_tools 从广告面移除且不可禁用元工具', async () => {
     await registry
-      .get('register_tool')!
+      .get('shell::register')!
       .handler(
         { name: 'tmp_echo', description: 't', commandTemplate: 'echo 1' },
         { requestId: 'r', signal: AbortSignal.abort(), toolSurface: surface },
       )
     const dis = await registry
-      .get('disable_tools')!
+      .get('shell::disable')!
       .handler(
-        { names: ['tmp_echo', 'disable_tools'] },
+        { names: ['tmp_echo', 'shell::disable'] },
         { requestId: 'r', signal: AbortSignal.abort(), toolSurface: surface },
       )
     const parsed = JSON.parse(dis.content[0]!.text!) as {
@@ -54,7 +54,7 @@ describe('tool management builtins', () => {
       skipped: Array<{ name: string }>
     }
     expect(parsed.disabled).toContain('tmp_echo')
-    expect(parsed.skipped.some((s) => s.name === 'disable_tools')).toBe(true)
+    expect(parsed.skipped.some((s) => s.name === 'shell::disable')).toBe(true)
     expect(surface.toOpenAiTools().map((t) => t.function.name)).not.toContain('tmp_echo')
   })
 
@@ -69,7 +69,7 @@ describe('tool management builtins', () => {
     registerToolManagementTools(reg, settings, remote)
     const surf = new RunToolSurface(reg)
     await reg
-      .get('register_tool')!
+      .get('shell::register')!
       .handler(
         { name: 'remote_hi', description: 'hi', commandTemplate: 'echo {{msg}}' },
         { requestId: 'r', signal: AbortSignal.abort(), toolSurface: surf },

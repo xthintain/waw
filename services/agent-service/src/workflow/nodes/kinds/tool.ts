@@ -21,7 +21,7 @@ export const Tool = defineNode({
   execute: async (inputs, ctx) => {
     const name = String(inputs.name ?? '').trim()
     if (!name) throw new Error('Tool node: name required')
-    if (ctx.network === 'deny' && (name === 'http_fetch' || name === 'browser_use')) {
+    if (ctx.network === 'deny' && (name === 'web::fetch' || name === 'browser_use')) {
       throw new Error(`Tool node: network denied for ${name}`)
     }
     const args =

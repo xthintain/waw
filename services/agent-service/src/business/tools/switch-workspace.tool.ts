@@ -15,7 +15,7 @@ import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 
 export const switchWorkspaceTool: ToolDefinition = {
-  name: 'switch_workspace',
+  name: 'workspace::switch',
   description:
     '切换执行工作区（须 HITL）。多工作区开启时：传 path 更换当前会话所属 Project 的 primaryRoot；传 workspaceId 把当前会话移到另一 Project。禁止只改全局 settings。多工作区关闭时：path 永久改全局 workspaceRoot。目标 path 须为已存在目录。',
   inputSchema: {
@@ -37,6 +37,8 @@ export const switchWorkspaceTool: ToolDefinition = {
     },
     required: [],
   },
+  usage:
+    '切换执行工作区（须 HITL）。path 改当前 Project primaryRoot；workspaceId 迁移会话到另一 Project。目标路径须为已存在目录。',
   source: 'builtin',
 }
 

@@ -1,8 +1,12 @@
-// 统一构建每轮 LLM system 提示：基础规范 + 内置工具规范 + 扩展目录（各一段，不重复拼接）。
+// 统一构建每轮 LLM system 提示：基础规范 + 内置工具规范 + 扩展目录 + 全局规则（各一段，不重复拼接）。
 import type { WorkflowTemplate } from '@waw/shared-types'
 import type { ToolRegistry } from '../business/tools/tool-registry'
 import type { RunToolSurface } from '../business/tools/run-tool-surface'
-import { BUILTIN_TOOLS_USAGE_SECTION, formatBuiltinToolsCatalog } from './builtin-tools-prompt'
+import {
+  BUILTIN_TOOLS_USAGE_SECTION,
+  formatBuiltinToolsCatalog,
+  formatBuiltinToolsUsage,
+} from './builtin-tools-prompt'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
 import { buildSystemPromptForSession } from '../business/tools/workflow-session-tools'
 import { buildSessionTitleNudge } from '../business/tools/set-session-title.tool'
@@ -17,7 +21,44 @@ export interface BuildAgentSystemPromptOpts {
   contextCompressed?: boolean
   /** 当前会话标题；仍为默认占位时追加 set_session_title 提醒 */
   sessionTitle?: string
+  /** 当前执行根（shell::exec 默认 cwd） */
+  primaryRoot?: string
+  writableRoots?: string[]
+  remoteLabel?: string
+  /** 与 workspace shell 策略一致；影响「能否用 cwd 参数」的提示 */
+  allowCustomCwd?: boolean
+  /** 额外说明（作为「## 附加说明」段注入） */
   extraSystem?: string
+  /** 全局规则（AGENTS.md/CLAUDE.md）Grok 式 <system-reminder> 文本；每轮注入，非空才加 */
+  agentsMdReminder?: string
+}
+
+/** 注入当前工作区，减少无谓 cd / 错误转义。 */
+export function formatWorkspaceExecSection(opts: {
+  primaryRoot: string
+  writableRoots?: string[]
+  remoteLabel?: string
+  allowCustomCwd?: boolean
+}): string {
+  const roots =
+    opts.writableRoots && opts.writableRoots.length > 0 ? opts.writableRoots : [opts.primaryRoot]
+  const allowCustom = Boolean(opts.allowCustomCwd)
+  const lines = [
+    '## 执行工作区',
+    `- 默认 cwd（\`shell::exec\` / 文件工具）：\`${opts.primaryRoot}\``,
+    `- 可写根：${roots.map((r) => `\`${r}\``).join('、')}`,
+  ]
+  if (opts.remoteLabel) {
+    lines.push(`- 远程目标：${opts.remoteLabel}（命令在远端执行，cwd 仍为上列根）`)
+  }
+  lines.push(
+    `- **禁止**再写 \`cd ${opts.primaryRoot}\` / \`cd ${opts.primaryRoot} && …\`：进程已在该目录启动。`,
+    allowCustom
+      ? '- 进子目录：相对路径，或 `shell::exec.cwd`（须在可写根内）。'
+      : '- 进子目录：只用相对路径（如 `ls services/foo`）；`cwd` 参数当前无效。',
+    '- `shell::exec.command` 写**原样 shell**（如 `grep -rn "foo" src`）。协议 JSON 会自动处理引号转义；**不要**把 `\\"` 写进命令文本本身。',
+  )
+  return lines.join('\n')
 }
 
 /**
@@ -36,14 +77,31 @@ export function buildAgentSystemPrompt(opts: BuildAgentSystemPromptOpts): string
   const parts = [
     base.trim(),
     BUILTIN_TOOLS_USAGE_SECTION,
+    formatBuiltinToolsUsage(opts.registry),
     formatBuiltinToolsCatalog(opts.registry),
     opts.toolSurface.formatCatalogForPrompt().trim(),
   ]
 
+  if (opts.primaryRoot) {
+    parts.push(
+      formatWorkspaceExecSection({
+        primaryRoot: opts.primaryRoot,
+        writableRoots: opts.writableRoots,
+        remoteLabel: opts.remoteLabel,
+        allowCustomCwd: opts.allowCustomCwd,
+      }),
+    )
+  }
+
+  // 每轮注入全局规则（AGENTS.md/CLAUDE.md），保证规则新鲜且始终可见
+  if (opts.agentsMdReminder?.trim()) {
+    parts.push('## 全局规则（工作区 AGENTS.md / CLAUDE.md）', opts.agentsMdReminder.trim())
+  }
+
   if (opts.contextCompressed) {
     parts.push(
       '## 上下文已压缩',
-      '- 较早对话已折叠为摘要；内置工具规范仍以上文为准，读代码/执行命令请直接调用 shell_exec。',
+      '- 较早对话已折叠为摘要；内置工具规范仍以上文为准，读代码/执行命令请直接调用 shell::exec。',
     )
   }
 

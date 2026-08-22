@@ -85,10 +85,12 @@ export function useChatLlmControls(sessionId?: string | null) {
       const p = await llmHubApi.listPresets().catch(() => [] as LlmProviderPresetDto[])
       setPresets(p)
       setSnap(s)
+      // 优先服务端 activeModelId（用户设置的当前模型），sessionStorage 仅作旧值回退，
+      // 避免被历史会话缓存的模型 id 覆盖（导致 contextTokens/limitTokens 用错模型显示）。
       const stored = sessionStorage.getItem(MODEL_STORAGE_KEY)
       const initial =
-        (stored && s.models.some((m) => m.id === stored) ? stored : null) ??
         s.activeModelId ??
+        (stored && s.models.some((m) => m.id === stored) ? stored : null) ??
         s.models[0]?.id ??
         ''
       setSelectedModelId(initial)

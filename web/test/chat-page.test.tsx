@@ -273,7 +273,7 @@ describe('ChatPage', () => {
               kind: 'tool',
               run: {
                 callId: 'c1',
-                tool: 'shell_exec',
+                tool: 'shell::exec',
                 args: { description: '查目录', command: 'ls' },
                 status: 'success',
                 startedAt: 1,
@@ -341,7 +341,7 @@ describe('ChatPage', () => {
     MockWs.last().emit({ type: 'token', text: '先说', requestId: 'r1' })
     MockWs.last().emit({
       type: 'tool_call',
-      tool: 'shell_exec',
+      tool: 'shell::exec',
       args: { description: '查输出', command: 'echo hi' },
       callId: 'c1',
       requestId: 'r1',

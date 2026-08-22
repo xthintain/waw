@@ -4,49 +4,26 @@ import type { CallToolResult } from '@waw/shared-types'
 import {
   extractActionDescription,
   formatDurationMs,
-  formatJson,
+  formatToolArgsDisplay,
   isJsonDebrisLine,
   parseToolResultJson,
-  toolCategory,
   type ToolRun,
 } from '../lib/tool-run'
+import { categoryMeta, toolCapability, toolDisplayName } from '../lib/tool-catalog'
 import { AccordionChevron } from './ui/chrome'
 
-const CATEGORY_STYLE: Record<
-  ReturnType<typeof toolCategory>,
-  { icon: string; bar: string; badge: string }
-> = {
-  install: {
-    icon: '📦',
-    bar: 'border-rose-200 bg-rose-50/80',
-    badge: 'bg-rose-100 text-rose-800',
-  },
-  shell: {
-    icon: '💻',
-    bar: 'border-stone-300 bg-stone-50/90',
-    badge: 'bg-stone-200 text-stone-800',
-  },
-  browser: {
-    icon: '🌐',
-    bar: 'border-orange-200 bg-orange-50/80',
-    badge: 'bg-orange-100 text-orange-800',
-  },
-  network: {
-    icon: '🔗',
-    bar: 'border-amber-200 bg-amber-50/80',
-    badge: 'bg-amber-100 text-amber-800',
-  },
-  workspace: {
-    icon: '📁',
-    bar: 'border-sky-200 bg-sky-50/80',
-    badge: 'bg-sky-100 text-sky-800',
-  },
-  default: { icon: '🔧', bar: 'border-gray-200 bg-gray-50/90', badge: 'bg-gray-200 text-gray-700' },
-}
-
-export function ToolExecutionCard({ run }: { run: ToolRun }) {
-  const cat = toolCategory(run.tool)
-  const style = CATEGORY_STYLE[cat]
+export function ToolExecutionCard({
+  run,
+  streaming = true,
+}: {
+  run: ToolRun
+  /** 消息整体是否仍在活跃流式；false = 该轮已收尾，工具卡绝不显示「运行中」 */
+  streaming?: boolean
+}) {
+  const style = categoryMeta(run.tool.split('::')[0])
+  // 运行中 = 工具块标记 running 且 消息仍在流式（对话未结束）。一旦对话结束（streaming=false），
+  // 即使 run.status 残留 running 也视为已结束，绝不显示「运行中」。
+  const isRunning = run.status === 'running' && streaming
   const expanded = useExpanded()
   const duration = formatDurationMs(run.startedAt, run.finishedAt)
   const actionDesc = extractActionDescription(run.args)
@@ -65,13 +42,13 @@ export function ToolExecutionCard({ run }: { run: ToolRun }) {
           {style.icon}
         </span>
         {actionDesc ? (
-          <ActionDescription text={actionDesc} running={run.status === 'running'} />
+          <ActionDescription text={actionDesc} running={isRunning} />
         ) : (
-          <ToolNameLabel name={run.tool} muted={false} />
+          <ToolNameLabel name={toolDisplayName(run.tool)} muted={false} />
         )}
-        {actionDesc && <ToolNameLabel name={run.tool} muted />}
+        {actionDesc && <ToolNameLabel name={toolDisplayName(run.tool)} muted />}
         <span className="ml-auto inline-flex shrink-0 items-center gap-2">
-          <StatusBadge status={run.status} />
+          <StatusBadge status={isRunning ? 'running' : run.status} />
           <span className="inline-flex h-5 items-center text-xs leading-none text-gray-400">
             {duration}
           </span>
@@ -83,7 +60,7 @@ export function ToolExecutionCard({ run }: { run: ToolRun }) {
         <div className="space-y-2 border-t border-black/5 px-3 py-2">
           <CollapsibleBlock key={`${run.callId}-args-${run.status}`} title="参数">
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-white/70 p-2 font-mono text-xs text-gray-800">
-              {formatJson(run.args)}
+              {formatToolArgsDisplay(run.tool, run.args)}
             </pre>
           </CollapsibleBlock>
           {run.status !== 'running' && run.result && (
@@ -96,7 +73,7 @@ export function ToolExecutionCard({ run }: { run: ToolRun }) {
               <ToolResultBody result={run.result} tool={run.tool} />
             </CollapsibleBlock>
           )}
-          {run.status === 'running' && (
+          {isRunning && (
             <p className="flex items-center gap-2 text-xs text-gray-500">
               <Spinner /> 执行中…
             </p>
@@ -185,8 +162,8 @@ function ToolResultBody({ result, tool }: { result: CallToolResult; tool: string
       </p>
     )
   }
-  const parsed =
-    (tool === 'shell_exec' || tool === 'browser_use') && text ? parseToolResultJson(text) : null
+  const cap = toolCapability(tool)
+  const parsed = cap.isShell && text ? parseToolResultJson(text) : null
 
   if (parsed) {
     return (
@@ -218,7 +195,7 @@ function ToolResultBody({ result, tool }: { result: CallToolResult; tool: string
     )
   }
 
-  if (tool === 'install_plugin' && text) {
+  if (cap.isInstall && text) {
     try {
       const summary = JSON.parse(text) as {
         name?: string

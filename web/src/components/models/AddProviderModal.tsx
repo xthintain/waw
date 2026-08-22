@@ -24,7 +24,6 @@ export function AddProviderModal({
     name?: string,
     modelId?: string,
     baseUrl?: string,
-    dsmlCompat?: boolean,
   ) => Promise<boolean>
   onCustom: (body: InstallLlmProviderRequest) => Promise<boolean>
 }) {
@@ -35,7 +34,6 @@ export function AddProviderModal({
   const [name, setName] = useState('')
   const [modelId, setModelId] = useState('')
   const [presetBaseUrl, setPresetBaseUrl] = useState('')
-  const [dsmlCompat, setDsmlCompat] = useState(false)
 
   const [customName, setCustomName] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
@@ -90,7 +88,6 @@ export function AddProviderModal({
                 name.trim() || undefined,
                 modelId.trim() || undefined,
                 needsBaseUrl ? presetBaseUrl.trim() : presetBaseUrl.trim() || undefined,
-                dsmlCompat,
               )
             }
             onCancel={onClose}
@@ -107,7 +104,6 @@ export function AddProviderModal({
                 apiKey: customKey.trim() || undefined,
                 wireFormat,
                 initialModelId: initialModel.trim() || undefined,
-                dsmlCompat,
               })
             }
             onCancel={onClose}
@@ -248,20 +244,6 @@ export function AddProviderModal({
                     className={inputClass + ' font-mono'}
                   />
                 </Field>
-                <label className="flex cursor-pointer items-start gap-2 text-sm text-gray-700 sm:col-span-2">
-                  <input
-                    type="checkbox"
-                    className="mt-1"
-                    checked={dsmlCompat}
-                    onChange={(e) => setDsmlCompat(e.target.checked)}
-                  />
-                  <span>
-                    <span className="font-medium">DSML 兼容</span>
-                    <span className="mt-0.5 block text-xs text-gray-500">
-                      DeepSeek：仅勾选后启用编码/解析转写；未勾选不自动开启。
-                    </span>
-                  </span>
-                </label>
               </div>
             </div>
           )}
@@ -317,20 +299,6 @@ export function AddProviderModal({
               className={inputClass + ' font-mono'}
             />
           </Field>
-          <label className="flex cursor-pointer items-start gap-2 text-sm text-gray-700 sm:col-span-2">
-            <input
-              type="checkbox"
-              className="mt-1"
-              checked={dsmlCompat}
-              onChange={(e) => setDsmlCompat(e.target.checked)}
-            />
-            <span>
-              <span className="font-medium">DSML 兼容</span>
-              <span className="mt-0.5 block text-xs text-gray-500">
-                仅勾选后启用编码/解析转写；未勾选不自动开启。
-              </span>
-            </span>
-          </label>
         </div>
       )}
     </Modal>

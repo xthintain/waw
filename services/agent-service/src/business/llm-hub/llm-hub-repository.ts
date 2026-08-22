@@ -11,8 +11,6 @@ export interface StoredLlmProvider {
   temperature: number
   websiteUrl?: string
   category?: string
-  /** DeepSeek DSML 兼容；缺省视为 false */
-  dsmlCompat?: boolean
   createdAt: string
   updatedAt: string
 }

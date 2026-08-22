@@ -6,7 +6,7 @@ import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 import { isBuiltinToolDef } from './run-tool-surface'
 
 export const loadToolsTool: ToolDefinition = {
-  name: 'load_tools',
+  name: 'tool::load',
   description:
     '将扩展工具的详细用法加载到本轮上下文，并加入可调用的 tools 列表。不含内置工具（内置已始终可用）。可传 names 数组。',
   inputSchema: {
@@ -20,6 +20,7 @@ export const loadToolsTool: ToolDefinition = {
       name: { type: 'string', description: '单个工具名（与 names 二选一或合并）' },
     },
   },
+  usage: '将扩展工具的详细用法加载到本轮上下文，并加入可调用的 tools 列表。',
   source: 'builtin',
 }
 

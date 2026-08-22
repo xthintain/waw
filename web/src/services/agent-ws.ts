@@ -44,7 +44,7 @@ export class AgentWsClient {
     return this.connected
   }
 
-  /** 订阅事件流；返回取消订阅函数。 */
+  /** 订阅事件流；返回取消订阅函数。已连接时立即补发 onOpen，避免晚订阅错过 open 导致不 sync。 */
   subscribe(h: WsHandlers): () => void {
     const listener: Listener = {
       onEvent: h.onEvent,
@@ -52,6 +52,11 @@ export class AgentWsClient {
       onClose: h.onClose,
     }
     this.listeners.add(listener)
+    if (this.connected && this.ws?.readyState === WebSocket.OPEN) {
+      queueMicrotask(() => {
+        if (this.listeners.has(listener)) listener.onOpen?.()
+      })
+    }
     return () => {
       this.listeners.delete(listener)
     }

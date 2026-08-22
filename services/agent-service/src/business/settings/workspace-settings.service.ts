@@ -4,6 +4,7 @@ import { dirname, isAbsolute, normalize, resolve, sep } from 'node:path'
 import { Injectable, Optional, type OnModuleInit } from '@nestjs/common'
 import type {
   ShellPolicySettings,
+  ShellProxySettings,
   UpdateWorkspaceSettingsRequest,
   WorkspaceSettings,
 } from '@waw/shared-types'
@@ -30,6 +31,10 @@ function defaultShell(): ShellPolicySettings {
     blacklist: [...DEFAULT_SHELL_BLACKLIST],
     allowCustomCwd: false,
   }
+}
+
+function defaultShellProxy(): ShellProxySettings {
+  return { url: undefined, noProxy: undefined }
 }
 
 function defaultRoot(): string {
@@ -93,9 +98,21 @@ export class WorkspaceSettingsService implements OnModuleInit {
     }
     const workspaceRoot = normalizeRoot(String(rootRaw))
 
+    const nextProxy: ShellProxySettings = {
+      url:
+        body.shellProxy?.url !== undefined
+          ? (body.shellProxy.url ?? '').trim()
+          : cur.shellProxy?.url,
+      noProxy:
+        body.shellProxy?.noProxy !== undefined
+          ? (body.shellProxy.noProxy ?? '').trim()
+          : cur.shellProxy?.noProxy,
+    }
+
     const next: WorkspaceSettings = {
       workspaceRoot,
       shell: nextShell,
+      shellProxy: nextProxy,
       updatedAt: new Date().toISOString(),
     }
     await this.persist(next)
@@ -176,6 +193,7 @@ export class WorkspaceSettingsService implements OnModuleInit {
     return {
       workspaceRoot: normalizeRoot(defaultRoot()),
       shell: defaultShell(),
+      shellProxy: defaultShellProxy(),
       updatedAt: new Date().toISOString(),
     }
   }
@@ -188,10 +206,12 @@ export class WorkspaceSettingsService implements OnModuleInit {
           id: GLOBAL_ID,
           workspaceRoot: settings.workspaceRoot,
           shellPolicy: settings.shell as unknown as Prisma.InputJsonValue,
+          shellProxy: settings.shellProxy as unknown as Prisma.InputJsonValue,
         },
         update: {
           workspaceRoot: settings.workspaceRoot,
           shellPolicy: settings.shell as unknown as Prisma.InputJsonValue,
+          shellProxy: settings.shellProxy as unknown as Prisma.InputJsonValue,
         },
       })
       return
@@ -205,7 +225,12 @@ export class WorkspaceSettingsService implements OnModuleInit {
     try {
       const row = await this.prisma.wawWorkspaceSettings.findUnique({ where: { id: GLOBAL_ID } })
       if (!row) return null
-      return this.fromStored(row.workspaceRoot, row.shellPolicy, row.updatedAt.toISOString())
+      return this.fromStored(
+        row.workspaceRoot,
+        row.shellPolicy,
+        row.updatedAt.toISOString(),
+        row.shellProxy,
+      )
     } catch (err) {
       log.warn({ err: err instanceof Error ? err.message : String(err) }, 'prisma load failed')
       return null
@@ -217,7 +242,7 @@ export class WorkspaceSettingsService implements OnModuleInit {
     try {
       const raw = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<WorkspaceSettings>
       if (!raw.workspaceRoot) return null
-      return this.fromStored(raw.workspaceRoot, raw.shell, raw.updatedAt)
+      return this.fromStored(raw.workspaceRoot, raw.shell, raw.updatedAt, raw.shellProxy)
     } catch {
       return null
     }
@@ -227,6 +252,7 @@ export class WorkspaceSettingsService implements OnModuleInit {
     workspaceRoot: string,
     shellRaw: unknown,
     updatedAt?: string,
+    shellProxyRaw?: unknown,
   ): WorkspaceSettings {
     const shellIn = (shellRaw ?? {}) as Partial<ShellPolicySettings>
     const shell: ShellPolicySettings = {
@@ -241,9 +267,15 @@ export class WorkspaceSettingsService implements OnModuleInit {
           ? shellIn.allowCustomCwd
           : defaultShell().allowCustomCwd,
     }
+    const proxyIn = (shellProxyRaw ?? {}) as Partial<ShellProxySettings>
+    const proxy: ShellProxySettings = {
+      url: typeof proxyIn.url === 'string' ? proxyIn.url.trim() : undefined,
+      noProxy: typeof proxyIn.noProxy === 'string' ? proxyIn.noProxy.trim() : undefined,
+    }
     return {
       workspaceRoot: normalizeRoot(workspaceRoot),
       shell,
+      shellProxy: proxy,
       updatedAt: updatedAt ?? new Date().toISOString(),
     }
   }

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { extractActionDescription, isJsonDebrisLine, toolCategory } from '../src/lib/tool-run'
+import {
+  extractActionDescription,
+  formatToolArgsDisplay,
+  isJsonDebrisLine,
+} from '../src/lib/tool-run'
+import { toolCapability } from '../src/lib/tool-catalog'
 
 describe('extractActionDescription', () => {
   it('从 args.description 提取且不截断', () => {
@@ -17,6 +22,23 @@ describe('extractActionDescription', () => {
   })
 })
 
+describe('formatToolArgsDisplay', () => {
+  it('shell_exec 用原文 command，不把引号显示成转义斜杠', () => {
+    const text = formatToolArgsDisplay('shell::exec', {
+      command: 'echo "index导出:" && node -e "console.log(1)"',
+      description: '查看导出',
+    })
+    expect(text).toContain('echo "index导出:"')
+    expect(text).not.toContain('\\"')
+    expect(text).toContain('description:')
+    expect(text).toContain('查看导出')
+  })
+
+  it('非 shell 工具仍 JSON 展示', () => {
+    expect(formatToolArgsDisplay('echo', { text: 'hi' })).toContain('"text"')
+  })
+})
+
 describe('isJsonDebrisLine', () => {
   it('识别纯碎片', () => {
     expect(isJsonDebrisLine('{')).toBe(true)
@@ -25,10 +47,10 @@ describe('isJsonDebrisLine', () => {
   })
 })
 
-describe('toolCategory', () => {
-  it('识别内置工具类别', () => {
-    expect(toolCategory('shell_exec')).toBe('shell')
-    expect(toolCategory('switch_workspace')).toBe('workspace')
-    expect(toolCategory('echo')).toBe('default')
+describe('toolCapability', () => {
+  it('识别 shell 类能力', () => {
+    expect(toolCapability('shell::exec').isShell).toBe(true)
+    expect(toolCapability('bash').isShell).toBe(true)
+    expect(toolCapability('echo').isShell).toBe(false)
   })
 })

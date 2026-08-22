@@ -10,7 +10,7 @@ import {
 } from '../src/business/tools/set-session-title.tool'
 import { setSessionUpdatedBroadcast } from '../src/business/session/session-event-bus'
 
-describe('set_session_title', () => {
+describe('session::set_title', () => {
   it('normalize 截断并拒绝默认占位', () => {
     expect(normalizeSessionTitle('  修气泡布局  ')).toBe('修气泡布局')
     expect(normalizeSessionTitle(DEFAULT_SESSION_TITLE)).toEqual({
@@ -27,7 +27,7 @@ describe('set_session_title', () => {
     registerSetSessionTitleTool(registry, sessions)
     const events: Array<{ sessionId: string; title: string }> = []
     setSessionUpdatedBroadcast((p) => events.push(p))
-    const handler = registry.get('set_session_title')?.handler
+    const handler = registry.get('session::set_title')?.handler
     expect(handler).toBeTruthy()
     const result = await handler!(
       { title: '排查虚拟滚动叠层' },
@@ -45,7 +45,7 @@ describe('set_session_title', () => {
   })
 
   it('默认标题时有 system nudge', () => {
-    expect(buildSessionTitleNudge(DEFAULT_SESSION_TITLE)).toContain('set_session_title')
+    expect(buildSessionTitleNudge(DEFAULT_SESSION_TITLE)).toContain('session::set_title')
     expect(buildSessionTitleNudge('已有标题')).toBeNull()
   })
 })

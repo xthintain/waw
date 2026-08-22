@@ -39,15 +39,16 @@ function textResult(data: unknown, isError = false): CallToolResult {
 }
 
 export const listPluginsTool: ToolDefinition = {
-  name: 'list_plugins',
+  name: 'plugin::list',
   description:
     '列出插件 Hub：含 loaded（进程已激活）/useCount。扩展工具对模型完整可调用需 load_tools；请用 search_tools 搜工具名。',
   inputSchema: { type: 'object', properties: {} },
+  usage: '列出插件 Hub：含 loaded/useCount。扩展工具对模型完整可调用需 load_tools。',
   source: 'builtin',
 }
 
 export const configurePluginTool: ToolDefinition = {
-  name: 'configure_plugin',
+  name: 'plugin::configure',
   description:
     '更新已安装插件配置：可改 name、description、env、version（version 变更会触发本地重装）。不可改内置/env 只读项。',
   inputSchema: {
@@ -65,11 +66,12 @@ export const configurePluginTool: ToolDefinition = {
     },
     required: ['id'],
   },
+  usage: '更新已安装插件配置：可改 name/description/env/version。',
   source: 'builtin',
 }
 
 export const reloadPluginTool: ToolDefinition = {
-  name: 'reload_plugin',
+  name: 'plugin::reload',
   description: '重新加载插件：传入 id 则重载单个（npm 包会 ensure 本地安装）；不传 id 则重载全部。',
   inputSchema: {
     type: 'object',
@@ -77,11 +79,12 @@ export const reloadPluginTool: ToolDefinition = {
       id: { type: 'string', description: '可选；省略则 reload all' },
     },
   },
+  usage: '重新加载插件：传 id 重载单个，不传重载全部。',
   source: 'builtin',
 }
 
 export const uninstallPluginTool: ToolDefinition = {
-  name: 'uninstall_plugin',
+  name: 'plugin::uninstall',
   description: '删除插件：断开 MCP、移除 Hub 元数据，并删除项目本地 data/plugins/<id> 安装目录。',
   inputSchema: {
     type: 'object',
@@ -90,6 +93,7 @@ export const uninstallPluginTool: ToolDefinition = {
     },
     required: ['id'],
   },
+  usage: '删除插件：断开 MCP、移除 Hub 元数据并删除本地安装目录。',
   source: 'builtin',
 }
 

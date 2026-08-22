@@ -67,8 +67,8 @@ export function buildGoalContinuationPrompt(goal: SessionGoal): string {
     '- Do not accept proxy signals as completion by themselves.',
     '- Treat uncertainty as not achieved; do more verification or continue the work.',
     '',
-    'Only mark the goal achieved when the audit shows the objective is actually complete. If achieved, call update_goal with status "complete".',
-    'If blocked, explain the blocker and wait for user input — do not call update_goal unless complete.',
+    'Only mark the goal achieved when the audit shows the objective is actually complete. If achieved, call cmd::goal::update with status "complete".',
+    'If blocked, explain the blocker and wait for user input — do not call cmd::goal::update unless complete.',
   ].join('\n')
 }
 

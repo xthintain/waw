@@ -5,20 +5,20 @@ import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 import { isBuiltinToolDef } from './run-tool-surface'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
 import type { SshRemoteService } from '../remote/ssh-remote.service'
-import { runCommandInToolContext } from './run-command-in-context'
+import { buildProxyEnv, runCommandInToolContext } from './run-command-in-context'
 
 const DYNAMIC_PLUGIN_ID = 'runtime:dynamic'
 const DYNAMIC_PLUGIN_NAME = 'Dynamic'
 
 /** 不可被 disable_tools 关掉的元工具 */
 export const PROTECTED_TOOL_NAMES = new Set([
-  'register_tool',
-  'disable_tools',
-  'enable_tools',
-  'list_run_tools',
-  'human_input',
-  'load_tools',
-  'search_tools',
+  'shell::register',
+  'shell::disable',
+  'shell::enable',
+  'shell::list',
+  'misc::ask_human',
+  'tool::load',
+  'tool::search',
 ])
 
 function textResult(data: unknown, isError = false): CallToolResult {
@@ -48,7 +48,7 @@ function applyTemplate(template: string, args: Record<string, unknown>): string 
 }
 
 export const registerToolTool: ToolDefinition = {
-  name: 'register_tool',
+  name: 'shell::register',
   description:
     '向本进程注册一个临时扩展工具（本轮自动 load）。实现仅为 shell 模板：commandTemplate 中用 {{arg}} 插值。不可覆盖内置工具名。',
   inputSchema: {
@@ -67,11 +67,13 @@ export const registerToolTool: ToolDefinition = {
     },
     required: ['name', 'description', 'commandTemplate'],
   },
+  usage:
+    '向本进程注册临时扩展工具（shell 模板，commandTemplate 中用 {{arg}} 插值）。不可覆盖内置名。',
   source: 'builtin',
 }
 
 export const disableToolsTool: ToolDefinition = {
-  name: 'disable_tools',
+  name: 'shell::disable',
   description:
     '临时禁用本轮 tools 广告中的工具（仍注册但不出现在 tools[]，调用会失败）。不可禁用 register_tool/disable_tools/enable_tools/human_input 等元工具。',
   inputSchema: {
@@ -81,11 +83,12 @@ export const disableToolsTool: ToolDefinition = {
       name: { type: 'string' },
     },
   },
+  usage: '临时禁用本轮 tools 广告中的工具（仍注册但调用失败）。不可禁用元工具。',
   source: 'builtin',
 }
 
 export const enableToolsTool: ToolDefinition = {
-  name: 'enable_tools',
+  name: 'shell::enable',
   description: '重新启用此前 disable_tools 禁用的工具。传 names 或 name；空则启用全部已禁用项。',
   inputSchema: {
     type: 'object',
@@ -94,13 +97,15 @@ export const enableToolsTool: ToolDefinition = {
       name: { type: 'string' },
     },
   },
+  usage: '重新启用此前禁用的工具；传 names/name，空则启用全部。',
   source: 'builtin',
 }
 
 export const listRunToolsTool: ToolDefinition = {
-  name: 'list_run_tools',
+  name: 'shell::list',
   description: '列出本轮工具广告状态：enabled / disabled / advertised 扩展工具。',
   inputSchema: { type: 'object', properties: {} },
+  usage: '列出本轮工具广告状态：enabled/disabled/advertised 扩展工具。',
   source: 'builtin',
 }
 
@@ -190,6 +195,7 @@ export function registerToolManagementTools(
           cwd: decision.cwd,
           ctx: callCtx,
           remote,
+          env: buildProxyEnv(callCtx.shellProxy),
         })
         return textResult(
           {

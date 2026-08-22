@@ -21,7 +21,7 @@ describe('session-goal', () => {
       iterationCount: 1,
     })
     expect(prompt).toContain('ship feature')
-    expect(prompt).toContain('update_goal')
+    expect(prompt).toContain('cmd::goal::update')
     expect(prompt).toContain('completion audit')
   })
 

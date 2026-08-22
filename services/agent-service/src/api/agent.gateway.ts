@@ -31,6 +31,7 @@ import {
   computeContextDisplayStats,
   estimateMessageTokens,
 } from '../business/context/context-compressor'
+import { modelCompressContext } from '../business/context/model-context-compressor'
 import { buildAgentSystemPrompt } from '../agents/build-agent-system-prompt'
 import { buildAgentsMdReminderForWorkspace } from '../agents/agents-md'
 import { buildPostCompactSystemReminder } from '../agents/builtin-tools-prompt'
@@ -51,11 +52,13 @@ import { setPluginsUpdatedBroadcast } from '../business/plugin-hub/plugin-event-
 import { setSessionUpdatedBroadcast } from '../business/session/session-event-bus'
 import { WorkspaceSettingsService } from '../business/settings/workspace-settings.service'
 import { RunToolSurface } from '../business/tools/run-tool-surface'
+import { annotateShellExecTools } from '../business/tools/annotate-shell-exec-tools'
 import { ToolRegistry } from '../business/tools/tool-registry'
 import { filterToolsForSession } from '../business/tools/workflow-session-tools'
 import { type SessionStore } from '../business/session-store'
 import { type AgentConfig } from '../config/config'
 import { rootLogger } from '../shared/logger'
+import { ActionQueue } from '../shared/action-queue'
 import { WsAuthError, extractWsAccessToken, verifyWsToken } from '../shared/ws-auth'
 import {
   applyRunStreamEvent,
@@ -111,6 +114,8 @@ interface ActiveRun {
   partialUiText: string
   uiBlocks: SessionAssistantBlock[]
   pendingHitl?: PendingHitl
+  /** 运行动作队列（模型工具调用 + 用户插队消息共用）；对话结束清空 */
+  actionQueue?: ActionQueue
   reason: 'user_interrupt' | 'disconnect' | 'client_abort' | 'regenerate'
   /** 当前接收流式事件的 WS；null = 前端已断，后台续跑 */
   delivery: AuthedSocket | null
@@ -135,6 +140,11 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
   >()
   /** socket → 其活跃 requestId，断线时定位 */
   private readonly socketRuns = new Map<AuthedSocket, Set<string>>()
+  /** sessionId → 异步上下文压缩任务（模型压缩未完成时下次 run 等待） */
+  private readonly compressionTasks = new Map<
+    string,
+    { promise: Promise<{ summary: string; compressed: boolean } | null>; startedAt: number }
+  >()
 
   constructor(
     private readonly runner: AgentRunner,
@@ -150,6 +160,15 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     @Inject(SshRemoteService) private readonly remote: SshRemoteService,
     @Inject(WorkspaceProjectsStore) private readonly workspaces: WorkspaceProjectsStore,
   ) {}
+
+  /** 供 controller 查询：返回该用户当前所有活跃 run 的 sessionId（对话结束即消失，供前端对齐运行态） */
+  listActiveRunSessions(userId: string): string[] {
+    const out = new Set<string>()
+    for (const run of this.activeRuns.values()) {
+      if (run.userId === userId && run.sessionId) out.add(run.sessionId)
+    }
+    return [...out]
+  }
 
   private goals(): SessionGoalService {
     return new SessionGoalService(this.memory)
@@ -237,6 +256,33 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       return
     }
 
+    if (payload.type === 'queue') {
+      const { sessionId, input, attachments } = payload
+      const live = this.findActiveRun(client.userId, sessionId)
+      if (!live) {
+        // 无活跃 run：排队消息作为普通对话下一轮发送
+        this.send(client, {
+          type: 'error',
+          message: '当前无运行中的对话，请直接发送',
+          requestId: '',
+        })
+        return
+      }
+      if (!live.run.actionQueue) {
+        this.send(client, { type: 'error', message: '运行队列不可用', requestId: '' })
+        return
+      }
+      const seq = live.run.actionQueue.pushUser(input, attachments)
+      log.info({ sessionId, userId: client.userId, seq }, 'queued user input')
+      this.send(client, {
+        type: 'queued',
+        sessionId,
+        seq,
+        text: input,
+      })
+      return
+    }
+
     if (payload.type === 'interrupt') {
       const mapped = this.activeRuns.get(payload.requestId)
       const fallbackId = mapped
@@ -319,13 +365,24 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     }
     const effectiveId = session?.id ?? sessionId
     const cp = this.memory.getCheckpoint(effectiveId, userId)
-    const summary = cp ? this.memory.toSummary(cp) : null
+    let summary = cp ? this.memory.toSummary(cp) : null
     const sessionMeta = await this.buildSessionMeta(session, effectiveId, userId)
     const all = this.memory.getUiMessages(effectiveId, userId)
     const prepared = prepareUiMessagesForWire(all, { limit })
     const live = this.findActiveRun(userId, effectiveId)
     if (live) {
       this.attachRunDelivery(live.requestId, live.run, client)
+      // 在线 run 已过 HITL 但 checkpoint 尚未刷掉时，勿再下发 awaiting_hitl
+      if (!live.run.pendingHitl && summary?.status === 'awaiting_hitl') {
+        summary = null
+      } else if (live.run.pendingHitl) {
+        summary = {
+          requestId: live.requestId,
+          status: 'awaiting_hitl',
+          pendingHitl: live.run.pendingHitl,
+          updatedAt: new Date().toISOString(),
+        }
+      }
     }
     this.send(client, {
       type: 'memory_sync',
@@ -554,6 +611,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         type: 'run_started',
         requestId: already.requestId,
         startedAt: new Date().toISOString(),
+        sessionId: session.id,
       })
       this.send(client, {
         type: 'tool_call',
@@ -586,25 +644,75 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     let runMessages: LlmMessage[] = [...history, { role: 'user' as const, content: enriched }]
     let compressed = false
     if (modelEntry) {
-      // Grok 式：agents_md (project_instructions) + recent + summary + system_reminder
-      const compressSurface = new RunToolSurface(this.registry, this.pluginHub)
-      const result = compressContextIfNeeded(runMessages, {
-        thresholdTokens: modelEntry.compressThresholdTokens,
-        contextLimitTokens: modelEntry.contextTokens,
-        agentsMdReminder:
-          buildAgentsMdReminderForWorkspace(
-            multiWorkspaceEnabled() && session?.workspaceId
-              ? ((await this.workspaces.get(userId, session.workspaceId))?.primaryRoot ??
-                  this.workspaceSettings.peekWorkspaceRoot())
-              : this.workspaceSettings.peekWorkspaceRoot(),
-          ) ?? undefined,
-        systemReminder: buildPostCompactSystemReminder({
-          registry: this.registry,
-          toolSurface: compressSurface,
-        }),
-      })
-      runMessages = result.messages
-      compressed = result.compressed
+      // 若该 session 已有异步模型压缩任务（上次 run 触发、本次尚未完成）：等待其完成并合并
+      const pendingTask = this.compressionTasks.get(session.id)
+      if (pendingTask) {
+        this.send(client, {
+          type: 'context_stats',
+          requestId: '',
+          sessionId: session.id,
+          usedTokens: estimateMessageTokens(runMessages),
+          limitTokens: modelEntry.contextTokens,
+          thresholdTokens: modelEntry.compressThresholdTokens,
+          compressed: false,
+          compressing: true,
+        })
+        const merged = await pendingTask.promise
+        this.compressionTasks.delete(session.id)
+        if (merged && merged.compressed && merged.summary) {
+          // 压缩后上下文 = 压缩摘要 + system prompt + 最新用户输入（超出阈值完整上下文）
+          const reminder = buildPostCompactSystemReminder({
+            registry: this.registry,
+            toolSurface: new RunToolSurface(this.registry, this.pluginHub),
+          })
+          runMessages = [
+            { role: 'user', content: `[上下文压缩]\n${merged.summary}` },
+            { role: 'user', content: reminder },
+            ...runMessages.slice(-1), // 保留最新一条（当前用户输入/超出阈值完整上下文）
+          ]
+          compressed = true
+        }
+        // 合并后 context 未压缩成功时，用原完整上下文继续
+      } else {
+        // 达阈值：启动异步模型压缩（取完整阈值 older 段），当前对话不阻塞，用未压缩上下文继续
+        const totalTokens = estimateMessageTokens(runMessages)
+        if (
+          totalTokens > modelEntry.compressThresholdTokens &&
+          !this.compressionTasks.has(session.id)
+        ) {
+          // 按 token 切分 recent（保留下限）与 older（交给压缩），避免仅条数多/单条巨大时 -8 失效
+          const recentTokens = Math.max(1, Math.floor(modelEntry.compressThresholdTokens * 0.2))
+          let acc = 0
+          let recentStart = runMessages.length
+          for (let i = runMessages.length - 1; i >= 0; i--) {
+            acc += estimateMessageTokens([runMessages[i]!])
+            if (acc >= recentTokens) {
+              recentStart = i
+              break
+            }
+          }
+          const older = runMessages.slice(0, recentStart)
+          if (older.length > 0) {
+            this.send(client, {
+              type: 'context_stats',
+              requestId: '',
+              sessionId: session.id,
+              usedTokens: totalTokens,
+              limitTokens: modelEntry.contextTokens,
+              thresholdTokens: modelEntry.compressThresholdTokens,
+              compressed: false,
+              compressing: true,
+            })
+            const promise = modelCompressContext(this.llmHub, older, {
+              hubModelId: modelEntry.id,
+            }).then(
+              (r) => (r.compressed ? { summary: r.summary, compressed: true } : null),
+              () => null,
+            )
+            this.compressionTasks.set(session.id, { promise, startedAt: Date.now() })
+          }
+        }
+      }
     }
 
     await this.executeRun(client, {
@@ -672,9 +780,11 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         prompt: cp.pendingHitl.prompt,
         callId: cp.pendingHitl.callId,
         requestId,
+        sessionId: session.id,
         kind: cp.pendingHitl.kind,
         shell: cp.pendingHitl.shell,
         workspace: cp.pendingHitl.workspace,
+        plan: cp.pendingHitl.plan,
       })
       this.hitlIndex.set(cp.pendingHitl.callId, {
         userId,
@@ -690,6 +800,12 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         // 再次断线/中断：保持 awaiting_hitl checkpoint
         return
       }
+      this.broadcastToUser(userId, {
+        type: 'hitl_resolved',
+        callId,
+        sessionId: session.id,
+        requestId,
+      })
       const messages: LlmMessage[] = [
         ...cp.messages,
         { role: 'tool', tool_call_id: callId, content: response },
@@ -925,6 +1041,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       partialAssistantText: '',
       partialUiText: '',
       uiBlocks: [],
+      actionQueue: new ActionQueue(),
       reason: 'client_abort',
       delivery: client,
       liveDraft: true,
@@ -957,12 +1074,14 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       type: 'run_started',
       requestId,
       startedAt: new Date(startedAt).toISOString(),
+      sessionId: opts.sessionId,
     })
     const emitContextStats = (): void => {
       if (!contextSnapshot) return
       this.sendToDelivery(run, {
         type: 'context_stats',
         requestId,
+        sessionId: opts.sessionId,
         usedTokens: estimateMessageTokens(run.messages),
         limitTokens: contextSnapshot.limitTokens,
         thresholdTokens: contextSnapshot.thresholdTokens,
@@ -979,6 +1098,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       this.sendToDelivery(run, {
         type: 'context_stats',
         requestId,
+        sessionId: opts.sessionId,
         usedTokens: stats.usedTokens,
         limitTokens: stats.limitTokens,
         thresholdTokens: stats.thresholdTokens,
@@ -1034,12 +1154,19 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     const boundTemplate = boundId ? await this.workflowTemplates.get(opts.userId, boundId) : null
     const fillSlots = boundTemplate ? extractFillSlots(boundTemplate.prompt) : []
     const toolSurface = new RunToolSurface(this.registry, this.pluginHub)
+    const execCwd = remoteWorkspaceRoot ?? execRoots.primaryRoot
+    const wsSettings = await this.workspaceSettings.get()
+    const allowCustomCwd = Boolean(wsSettings.shell.allowCustomCwd)
     const getTools = () =>
-      filterToolsForSession(toolSurface.toOpenAiTools(), {
-        bound: Boolean(boundTemplate),
-        fillSlots,
-        templateName: boundTemplate?.name,
-      })
+      annotateShellExecTools(
+        filterToolsForSession(toolSurface.toOpenAiTools(), {
+          bound: Boolean(boundTemplate),
+          fillSlots,
+          templateName: boundTemplate?.name,
+        }),
+        { defaultCwd: execCwd, allowCustomCwd },
+      )
+    const agentsMdReminder = buildAgentsMdReminderForWorkspace(execCwd)
     const systemPrompt = buildAgentSystemPrompt({
       registry: this.registry,
       toolSurface,
@@ -1047,6 +1174,11 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       fillSlots,
       contextCompressed: contextSnapshot?.compressed ?? false,
       sessionTitle: sessionRec?.title,
+      primaryRoot: execCwd,
+      writableRoots: remoteWorkspaceRoot ? [remoteWorkspaceRoot] : execRoots.writableRoots,
+      remoteLabel: effectiveRemoteId ? `remote:${effectiveRemoteId}` : undefined,
+      allowCustomCwd,
+      agentsMdReminder: agentsMdReminder ?? undefined,
     })
 
     try {
@@ -1101,7 +1233,11 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
 
         thinkingCoalescer.flush()
         coalescer.flush()
-        this.sendToDelivery(run, outcome.event)
+        const toSend =
+          outcome.event.type === 'human_in_the_loop'
+            ? { ...outcome.event, sessionId: opts.sessionId }
+            : outcome.event
+        this.sendToDelivery(run, toSend)
         if (outcome.after === 'run_timing') {
           const elapsedMs = Date.now() - startedAt
           this.sendToDelivery(run, {
@@ -1127,11 +1263,13 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           signal: ac.signal,
           tools: getTools,
           toolSurface,
+          actionQueue: run.actionQueue,
           interruptReason: run.reason,
           sandboxRoot: remoteWorkspaceRoot ?? execRoots.primaryRoot,
           writableRoots: remoteWorkspaceRoot ? [remoteWorkspaceRoot] : execRoots.writableRoots,
           remoteTargetId: effectiveRemoteId,
           remoteWorkspaceRoot,
+          shellProxy: wsSettings.shellProxy,
           llmOptions: {
             ...mergedLlm,
             systemPrompt,
@@ -1145,7 +1283,11 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
             run.partialAssistantText = text
           },
           onHtl: (hitl) => {
-            run.pendingHitl = hitl
+            const hitlWithSession: PendingHitl = {
+              ...hitl,
+              sessionId: opts.sessionId,
+            }
+            run.pendingHitl = hitlWithSession
             this.hitlIndex.set(hitl.callId, {
               userId: opts.userId,
               sessionId: opts.sessionId,
@@ -1157,7 +1299,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
               userId: opts.userId,
               status: 'awaiting_hitl',
               messages: run.messages,
-              pendingHitl: hitl,
+              pendingHitl: hitlWithSession,
               updatedAt: new Date().toISOString(),
             })
             return new Promise<string>((resolve) => {
@@ -1171,6 +1313,13 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
                 run.pendingHitl = undefined
                 this.hitlIndex.delete(hitl.callId)
                 this.pendingHtl.delete(hitl.callId)
+                this.notifyHitlResolved({
+                  userId: opts.userId,
+                  sessionId: opts.sessionId,
+                  requestId,
+                  callId: hitl.callId,
+                  messages: run.messages,
+                })
                 resolve(response)
               }
               this.pendingHtl.set(hitl.callId, finish)
@@ -1295,6 +1444,16 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       this.clearInProgressTimer(run)
       if (run.liveDraft) this.persistInProgressNow(requestId, run)
       await emitRecalculatedContextStats()
+      // 对话主动触发：run 收尾（无论 done/interrupted/error 均在此）广播 run_ended，
+      // 带 sessionId，让该会话所有相关调用收尾 + 前端运行态无条件转换（不依赖请求绑定/切换）
+      this.broadcastToUser(run.userId, {
+        type: 'run_ended',
+        sessionId: run.sessionId,
+        requestId,
+        outcome: ac.signal.aborted || run.reason ? 'interrupted' : 'done',
+      })
+      // 对话结束：清空运行动作队列
+      run.actionQueue?.clear()
       this.activeRuns.delete(requestId)
       const sock = run.delivery ?? client
       this.socketRuns.get(sock)?.delete(requestId)
@@ -1342,6 +1501,45 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
   private sendToDelivery(run: ActiveRun, event: AgentStreamEvent): void {
     const sock = this.liveDelivery(run)
     if (sock) this.send(sock, event)
+  }
+
+  /** 向同一用户所有在线 socket 推送（多标签 HITL 同步等） */
+  private broadcastToUser(userId: string, event: AgentStreamEvent): void {
+    if (!this.server) return
+    for (const client of this.server.clients as Iterable<WebSocket>) {
+      const sock = client as AuthedSocket
+      if (client.readyState !== OPEN || sock.userId !== userId) continue
+      try {
+        this.send(sock, event)
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  /** HITL 结束：清 awaiting checkpoint + 广播收起弹窗 */
+  private notifyHitlResolved(opts: {
+    userId: string
+    sessionId: string
+    requestId: string
+    callId: string
+    messages: LlmMessage[]
+  }): void {
+    this.saveCheckpoint({
+      requestId: opts.requestId,
+      sessionId: opts.sessionId,
+      userId: opts.userId,
+      status: 'running',
+      messages: opts.messages,
+      pendingHitl: undefined,
+      updatedAt: new Date().toISOString(),
+    })
+    this.broadcastToUser(opts.userId, {
+      type: 'hitl_resolved',
+      callId: opts.callId,
+      sessionId: opts.sessionId,
+      requestId: opts.requestId,
+    })
   }
 
   private clearInProgressTimer(run: ActiveRun): void {
@@ -1462,6 +1660,12 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       updatedAt: new Date().toISOString(),
     })
     this.hitlIndex.delete(callId)
+    this.broadcastToUser(userId, {
+      type: 'hitl_resolved',
+      callId,
+      sessionId: loc.sessionId,
+      requestId: cp.requestId,
+    })
     log.info(
       { userId, callId, sessionId: loc.sessionId },
       'hitl applied offline → checkpoint interrupted',

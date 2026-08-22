@@ -27,21 +27,4 @@ describe('tool-output-sanitize', () => {
     const text = '说明\n"stdout": "HTTP状态: 200",\n"exitCode": 0,\n后文'
     expect(stripToolJsonArtifacts(text)).toBe('说明\n后文')
   })
-
-  it('stripToolJsonArtifacts 剥离 DSML 工具调用块与孤儿标签', () => {
-    const tok = '｜DSML｜'
-    const text = `验收通过
-</${tok}tool_calls>
-说明文字
-<${tok}tool_calls>
-<${tok}invoke name="shell_exec">
-<${tok}parameter name="command" string="true">echo hi</${tok}parameter>
-</${tok}invoke>
-</${tok}tool_calls>`
-    const out = stripToolJsonArtifacts(text)
-    expect(out).toContain('验收通过')
-    expect(out).toContain('说明文字')
-    expect(out).not.toMatch(/DSML/)
-    expect(out).not.toContain('shell_exec')
-  })
 })

@@ -9,18 +9,19 @@ import type { OpenAiTool } from '../tools/tool-registry'
 
 /** 绑定模板会话下隐藏的建图类工具 */
 export const WORKFLOW_GRAPH_TOOL_NAMES = new Set([
-  'workflow_list_nodes',
-  'workflow_get_node_info',
-  'workflow_validate',
-  'workflow_save_template',
-  'workflow_list_templates',
-  'workflow_get_template',
-  'workflow_update_template',
-  'workflow_run',
-  'workflow_build_link',
+  'workflow::list_nodes',
+  'workflow::get_node_info',
+  'workflow::validate',
+  'workflow::save_template',
+  'workflow::list_templates',
+  'workflow::get_template',
+  'workflow::update_template',
+  'workflow::patch_template',
+  'workflow::run',
+  'workflow::build_link',
 ])
 
-export const WORKFLOW_FILL_TOOL_NAME = 'workflow_fill_run'
+export const WORKFLOW_FILL_TOOL_NAME = 'workflow::fill_run'
 
 export function workflowFillSystemOverlay(
   template: WorkflowTemplate,
@@ -28,7 +29,7 @@ export function workflowFillSystemOverlay(
 ): string {
   const slotLines =
     slots.length === 0
-      ? '- （无入口字面量槽位；直接调用 workflow_fill_run，fills 可为 {}）'
+      ? '- （无入口字面量槽位；直接调用 workflow::fill_run，fills 可为 {}）'
       : slots
           .map((s) => `- \`${s.key}\` (${s.classType}) 当前=${JSON.stringify(s.current)}`)
           .join('\n')
@@ -38,8 +39,8 @@ export function workflowFillSystemOverlay(
     '## 已绑定工作流模板（填参模式）',
     `模板：「${template.name}」（id=${template.id}）`,
     template.description ? `说明：${template.description}` : '',
-    '- 只允许使用工具 `workflow_fill_run` 提交运行；禁止重建图，禁止调用 workflow_run / workflow_validate / workflow_list_nodes 等建图工具。',
-    '- 根据用户意图填写 fills（键为 nodeId.field），然后调用 `workflow_fill_run`。',
+    '- 只允许使用工具 `workflow::fill_run` 提交运行；禁止重建图，禁止调用 workflow::run / workflow::validate / workflow::list_nodes 等建图工具。',
+    '- 根据用户意图填写 fills（键为 nodeId.field），然后调用 `workflow::fill_run`。',
     '- 可编辑槽位：',
     slotLines,
   ]

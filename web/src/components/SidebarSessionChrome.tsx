@@ -10,6 +10,7 @@ import {
   workspacesApi,
 } from '../services/api'
 import { persistSessionId, useUiStore } from '../stores/ui.store'
+import { useLiveRunsStore } from '../stores/live-runs.store'
 import { ConfirmDialog } from './ui/ConfirmDialog'
 import { WorkspaceProjectModal } from './chat/WorkspaceProjectModal'
 import type { WorkspaceProject } from '@waw/shared-types'
@@ -39,6 +40,31 @@ function IconBtn({
       {children}
     </button>
   )
+}
+
+/** 运行态指示点：running=绿闪 / done=灰 / interrupted=红。 */
+function RunDot({ state }: { state: string | null }) {
+  if (!state) return null
+  const cls =
+    state === 'running'
+      ? 'bg-[var(--color-ok)] animate-pulse'
+      : state === 'interrupted'
+        ? 'bg-[var(--color-danger)]'
+        : 'bg-[var(--color-ink-muted)]'
+  const title = state === 'running' ? '正在运行' : state === 'interrupted' ? '已中断' : '已结束'
+  return (
+    <span
+      className={`ml-1 inline-block h-2 w-2 shrink-0 rounded-full ${cls}`}
+      title={title}
+      aria-label={title}
+    />
+  )
+}
+
+/** 会话运行态：只订阅 nonce（number 稳定引用），内部经 getState() 读最新 map，避免深比较重渲染。 */
+function useRunningSessions() {
+  useLiveRunsStore((s) => s.nonce)
+  return useLiveRunsStore.getState
 }
 
 function useSessionSidebarActions() {
@@ -196,6 +222,7 @@ export function SidebarHistory() {
   const archiveExpanded = useUiStore((s) => s.archiveExpanded)
   const setArchiveExpanded = useUiStore((s) => s.setArchiveExpanded)
   const sessionListNonce = useUiStore((s) => s.sessionListNonce)
+  const getRunning = useRunningSessions()
   const activeWorkspaceId = useUiStore((s) => s.activeWorkspaceId)
   const setActiveWorkspaceId = useUiStore((s) => s.setActiveWorkspaceId)
   const {
@@ -234,6 +261,13 @@ export function SidebarHistory() {
       const sess = await workspaceApi.listSessions(true)
       setProjects(wps)
       setSessions(sess)
+      // 意外中断兜底：以服务端权威活跃 run 列表对齐本地运行态（对话已结束则不再显示运行中）
+      try {
+        const runningIds = await workspaceApi.listRunningSessions()
+        useLiveRunsStore.getState().alignWithServer(runningIds)
+      } catch {
+        // 对齐失败不阻断列表刷新
+      }
       if (!useUiStore.getState().activeWorkspaceId && wps[0]) {
         setActiveWorkspaceId(wps[0].id)
       }
@@ -448,6 +482,13 @@ export function SidebarHistory() {
                     <span className="ml-1 font-normal text-[var(--color-ink-muted)]">
                       ({list.length})
                     </span>
+                    <RunDot
+                      state={
+                        list.some((s) => getRunning().stateFor(s.id) === 'running')
+                          ? 'running'
+                          : null
+                      }
+                    />
                   </span>
                   <span className="ws-row-path block">{p.primaryRoot}</span>
                 </button>
@@ -527,6 +568,7 @@ export function SidebarHistory() {
                               title={s.title}
                             >
                               {s.title}
+                              <RunDot state={getRunning().stateFor(s.id)} />
                             </button>
                             <div className="flex shrink-0 opacity-60 hover:opacity-100">
                               <IconBtn
@@ -592,6 +634,7 @@ export function SidebarHistory() {
                       title={s.title}
                     >
                       {s.title}
+                      <RunDot state={getRunning().stateFor(s.id)} />
                     </button>
                     <div className="flex shrink-0 opacity-60 hover:opacity-100">
                       <IconBtn

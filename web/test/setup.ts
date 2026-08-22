@@ -36,3 +36,13 @@ if (!globalThis.localStorage) {
     writable: true,
   })
 }
+
+// jsdom 未实现 CSS.escape（ChatCanvas 锚点还原用到），补 polyfill 避免测试崩溃。
+if (typeof globalThis.CSS === 'undefined') {
+  ;(globalThis as Record<string, unknown>).CSS = {}
+}
+if (typeof (globalThis.CSS as { escape?: unknown }).escape !== 'function') {
+  ;(globalThis.CSS as { escape: (s: string) => string }).escape = (s: string): string => {
+    return s.replace(/[^a-zA-Z0-9_-]/g, (c) => `\\${c}`)
+  }
+}

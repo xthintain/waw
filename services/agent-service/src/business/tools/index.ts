@@ -7,11 +7,14 @@ import { datetimeHandler, datetimeTool } from './datetime.tool'
 import { echoHandler, echoTool } from './echo.tool'
 import { humanInputHandler, humanInputTool } from './human-input.tool'
 import { httpFetchHandler, httpFetchTool } from './http-fetch.tool'
+import { webSearchHandler, webSearchTool } from './web-search.tool'
 import { shellExecHandler, shellExecTool, registerShellExecTool } from './shell-exec.tool'
 import { registerSwitchWorkspaceTool } from './switch-workspace.tool'
 import { registerToolManagementTools } from './tool-management.tools'
 import { registerWorkspaceFsTools } from './workspace-fs.tools'
 import { registerReadImageTool } from './read-image.tool'
+import { registerE2bSandboxTool } from './e2b-sandbox.tool'
+import { registerEnvdManageTool } from './envd-manage.tool'
 import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
 import type { SshRemoteService } from '../remote/ssh-remote.service'
@@ -25,6 +28,7 @@ import { registerSearchPluginsTool } from './search-plugins.tool'
 import { registerSearchToolsTool } from './search-tools.tool'
 import { registerLoadToolsTool } from './load-tools.tool'
 import { registerSetSessionTitleTool } from './set-session-title.tool'
+import { registerSetShellProxyTool } from './shell-proxy.tool'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 
 export { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
@@ -56,8 +60,10 @@ export function registerBuiltinTools(
   wrap(calculatorTool, calculatorHandler)
   wrap(datetimeTool, datetimeHandler)
   wrap(httpFetchTool, httpFetchHandler)
+  wrap(webSearchTool, webSearchHandler)
   if (settings) {
     registerShellExecTool(registry, settings, remote)
+    registerSetShellProxyTool(registry, settings)
     registerWorkspaceFsTools(registry, settings, remote)
     registerReadImageTool(registry, settings, { llmHub: opts?.llmHub })
     registerSwitchWorkspaceTool(registry, {
@@ -66,6 +72,8 @@ export function registerBuiltinTools(
       sessions: opts?.sessions,
     })
     registerToolManagementTools(registry, settings, remote)
+    registerE2bSandboxTool(registry, settings)
+    registerEnvdManageTool(registry)
   } else {
     wrap(shellExecTool, shellExecHandler)
   }

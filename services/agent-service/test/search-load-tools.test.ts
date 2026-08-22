@@ -11,7 +11,7 @@ describe('search_tools / load_tools', () => {
     const registry = new ToolRegistry()
     registry.register(
       {
-        name: 'echo',
+        name: 'misc::echo',
         description: 'builtin echo',
         inputSchema: { type: 'object', properties: {} },
         source: 'builtin',
@@ -39,9 +39,9 @@ describe('search_tools / load_tools', () => {
 
   it('search_tools 不含 builtin', async () => {
     const { registry, surface } = setup()
-    const h = registry.get('search_tools')!
+    const h = registry.get('tool::search')!
     const result = await h.handler(
-      { q: 'echo' },
+      { q: 'misc::echo' },
       {
         requestId: 'r1',
         signal: AbortSignal.timeout(5000),
@@ -50,12 +50,12 @@ describe('search_tools / load_tools', () => {
     )
     const text = result.content.find((c) => c.type === 'text')!.text
     const body = JSON.parse(text) as { hits: Array<{ name: string }> }
-    expect(body.hits.every((h) => h.name !== 'echo')).toBe(true)
+    expect(body.hits.every((h) => h.name !== 'misc::echo')).toBe(true)
   })
 
   it('search_tools 能搜到扩展工具', async () => {
     const { registry, surface } = setup()
-    const h = registry.get('search_tools')!
+    const h = registry.get('tool::search')!
     const result = await h.handler(
       { q: 'foo' },
       {
@@ -71,9 +71,9 @@ describe('search_tools / load_tools', () => {
 
   it('load_tools 拒绝 builtin，加载扩展后 surface 可见', async () => {
     const { registry, surface } = setup()
-    const h = registry.get('load_tools')!
+    const h = registry.get('tool::load')!
     const deny = await h.handler(
-      { name: 'echo' },
+      { name: 'misc::echo' },
       {
         requestId: 'r1',
         signal: AbortSignal.timeout(5000),

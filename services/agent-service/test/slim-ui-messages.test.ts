@@ -34,7 +34,7 @@ describe('slim-ui-messages', () => {
             kind: 'tool',
             run: {
               callId: 'c1',
-              tool: 'shell_exec',
+              tool: 'shell::exec',
               args: {},
               status: 'success',
               startedAt: 1,

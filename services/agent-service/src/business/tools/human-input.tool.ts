@@ -5,7 +5,7 @@ import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolContext, ToolHandler } from './tool-registry'
 
 export const humanInputTool: ToolDefinition = {
-  name: 'human_input',
+  name: 'misc::ask_human',
   description:
     'Ask the human operator a question and wait for their reply (human-in-the-loop). Use when confirmation or missing information is required.',
   inputSchema: {
@@ -15,6 +15,7 @@ export const humanInputTool: ToolDefinition = {
     },
     required: ['prompt'],
   },
+  usage: '向人工操作者提问并等待回复（human-in-the-loop）。需要确认或缺失信息时使用。',
   source: 'builtin',
 }
 

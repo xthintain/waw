@@ -1,13 +1,15 @@
 // 消息画布：独立订阅 chat-messages store。
-// 策略：窗口内全量 flex 列表（避免 absolute 虚拟滚动叠层）；content-visibility + LazyViewport 降成本；
-// 顶哨兵触发 history_load。消息数极大（≥ VIRTUAL_THRESHOLD）时再用 measureElement 虚拟化。
+// 策略：窗口内全量 flex 列表；顶哨兵触发 history_load。
+// 消息数极大（≥ VIRTUAL_THRESHOLD）时再用 measureElement 虚拟化。
+// 上翻稳定性：元素锚定还原 scroll + 禁止 content-visibility / LazyViewport 高度突变。
 import { useCallback, useEffect, useLayoutEffect, useRef, type UIEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { AttachmentRef } from '@waw/shared-types'
+import { AuthImage } from '../AuthImage'
 import { useChatMessages } from '../../stores/chat-messages.store'
 import { AssistantMessageBody } from './AssistantMessageBody'
-import { LazyViewport } from './LazyViewport'
 import { ensureBlocks } from '../../lib/assistant-blocks'
+import { captureAnchorTopInView, scrollDeltaToRestoreAnchor } from '../../lib/scroll-anchor'
 import { useStickToBottom } from '../../lib/use-stick-to-bottom'
 
 const DEFAULT_ROW_ESTIMATE = 96
@@ -34,22 +36,58 @@ export function ChatCanvas({
   } = useStickToBottom([messages])
   const loadingLock = useRef(false)
   const useVirtual = messages.length >= VIRTUAL_THRESHOLD
-  const prevScrollAnchor = useRef<{ firstId: string | null; height: number }>({
+  const prevScrollAnchor = useRef<{
+    firstId: string | null
+    height: number
+    /** 上一帧首条消息顶部相对视口顶部 */
+    anchorTopInView: number
+  }>({
     firstId: null,
     height: 0,
+    anchorTopInView: 0,
   })
 
-  // 顶部插入更早消息后保持视口位置，避免跳动到顶
+  // 顶部插入更早消息后按锚点消息还原视口，避免跳到用户气泡/回复交界处
   useLayoutEffect(() => {
     const el = listRef.current
     if (!el) return
     const firstId = messages[0]?.id ?? null
     const prev = prevScrollAnchor.current
-    if (prev.firstId && firstId && prev.firstId !== firstId && prev.height > 0) {
-      const delta = el.scrollHeight - prev.height
-      if (delta > 0) el.scrollTop += delta
+    const containerTop = el.getBoundingClientRect().top
+
+    if (prev.firstId && firstId && prev.firstId !== firstId) {
+      const anchor = el.querySelector(
+        `[data-msg-id="${CSS.escape(prev.firstId)}"]`,
+      ) as HTMLElement | null
+      if (anchor) {
+        const currentTopInView = captureAnchorTopInView({
+          containerTop,
+          anchorTop: anchor.getBoundingClientRect().top,
+        })
+        const delta = scrollDeltaToRestoreAnchor({
+          previousTopInView: prev.anchorTopInView,
+          currentTopInView,
+        })
+        if (delta !== 0) el.scrollTop += delta
+      } else if (prev.height > 0) {
+        const delta = el.scrollHeight - prev.height
+        if (delta > 0) el.scrollTop += delta
+      }
     }
-    prevScrollAnchor.current = { firstId, height: el.scrollHeight }
+
+    const firstEl = firstId
+      ? (el.querySelector(`[data-msg-id="${CSS.escape(firstId)}"]`) as HTMLElement | null)
+      : null
+    prevScrollAnchor.current = {
+      firstId,
+      height: el.scrollHeight,
+      anchorTopInView: firstEl
+        ? captureAnchorTopInView({
+            containerTop: el.getBoundingClientRect().top,
+            anchorTop: firstEl.getBoundingClientRect().top,
+          })
+        : 0,
+    }
   }, [messages, listRef])
 
   const virtualizer = useVirtualizer({
@@ -85,20 +123,14 @@ export function ChatCanvas({
     [onStickScroll, tryLoadOlder],
   )
 
-  const renderBubble = (m: (typeof messages)[number], opts?: { forceEager?: boolean }) => {
+  const renderBubble = (m: (typeof messages)[number]) => {
     const onlyWorkflowResult =
       m.role === 'assistant' && m.blocks?.length === 1 && m.blocks[0]?.kind === 'workflow_result'
     const hasToolBlock =
       m.role === 'assistant' && (m.blocks?.some((b) => b.kind === 'tool') ?? false)
     const body =
       m.role === 'assistant' ? (
-        opts?.forceEager || m.streaming ? (
-          <AssistantMessageBody blocks={ensureBlocks(m.blocks, m.text)} streaming={m.streaming} />
-        ) : (
-          <LazyViewport minHeight={56}>
-            <AssistantMessageBody blocks={ensureBlocks(m.blocks, m.text)} streaming={m.streaming} />
-          </LazyViewport>
-        )
+        <AssistantMessageBody blocks={ensureBlocks(m.blocks, m.text)} streaming={m.streaming} />
       ) : (
         <span className="whitespace-pre-wrap text-sm">{m.text}</span>
       )
@@ -113,6 +145,7 @@ export function ChatCanvas({
 
     return (
       <div
+        data-msg-id={m.id}
         className={
           onlyWorkflowResult
             ? 'block max-w-full'
@@ -122,7 +155,6 @@ export function ChatCanvas({
                 ? 'text-center'
                 : ''
         }
-        style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 72px' }}
       >
         <div
           className={
@@ -231,7 +263,7 @@ export function ChatCanvas({
                   paddingBottom: '0.75rem',
                 }}
               >
-                {renderBubble(m, { forceEager: true })}
+                {renderBubble(m)}
               </div>
             )
           })}
@@ -278,7 +310,7 @@ export function AttachmentChip({ a, dark }: { a: AttachmentRef; dark?: boolean }
       }
     >
       {isImg && a.thumbUrl ? (
-        <img src={a.thumbUrl} alt={a.filename} className="h-8 w-8 rounded object-cover" />
+        <AuthImage src={a.thumbUrl} alt={a.filename} className="h-8 w-8 rounded object-cover" />
       ) : (
         <span>📄</span>
       )}

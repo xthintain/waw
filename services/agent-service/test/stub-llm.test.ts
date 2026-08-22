@@ -8,8 +8,8 @@ import type { OpenAiTool } from '../src/business/tools/tool-registry'
 const echoTool: OpenAiTool = {
   type: 'function',
   function: {
-    name: 'echo',
-    description: 'echo',
+    name: 'misc::echo',
+    description: 'misc::echo',
     parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
   },
 }
@@ -52,7 +52,7 @@ describe('StubLlm', () => {
       args: { text: string }
       callId: string
     }
-    expect(tc.tool).toBe('echo')
+    expect(tc.tool).toBe('misc::echo')
     expect(tc.args.text).toBe('hello')
   })
 
