@@ -58,6 +58,7 @@ import { filterToolsForSession } from '../business/tools/workflow-session-tools'
 import { type SessionStore } from '../business/session-store'
 import { type AgentConfig } from '../config/config'
 import { rootLogger } from '../shared/logger'
+import { ActionQueue } from '../shared/action-queue'
 import { WsAuthError, extractWsAccessToken, verifyWsToken } from '../shared/ws-auth'
 import {
   applyRunStreamEvent,
@@ -113,6 +114,8 @@ interface ActiveRun {
   partialUiText: string
   uiBlocks: SessionAssistantBlock[]
   pendingHitl?: PendingHitl
+  /** 运行动作队列（模型工具调用 + 用户插队消息共用）；对话结束清空 */
+  actionQueue?: ActionQueue
   reason: 'user_interrupt' | 'disconnect' | 'client_abort' | 'regenerate'
   /** 当前接收流式事件的 WS；null = 前端已断，后台续跑 */
   delivery: AuthedSocket | null
@@ -157,6 +160,15 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     @Inject(SshRemoteService) private readonly remote: SshRemoteService,
     @Inject(WorkspaceProjectsStore) private readonly workspaces: WorkspaceProjectsStore,
   ) {}
+
+  /** 供 controller 查询：返回该用户当前所有活跃 run 的 sessionId（对话结束即消失，供前端对齐运行态） */
+  listActiveRunSessions(userId: string): string[] {
+    const out = new Set<string>()
+    for (const run of this.activeRuns.values()) {
+      if (run.userId === userId && run.sessionId) out.add(run.sessionId)
+    }
+    return [...out]
+  }
 
   private goals(): SessionGoalService {
     return new SessionGoalService(this.memory)
@@ -241,6 +253,33 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     if (!client.userId) {
       log.warn('message from unauthorized socket, ignored')
       this.send(client, { type: 'error', message: 'unauthorized', requestId: '' })
+      return
+    }
+
+    if (payload.type === 'queue') {
+      const { sessionId, input, attachments } = payload
+      const live = this.findActiveRun(client.userId, sessionId)
+      if (!live) {
+        // 无活跃 run：排队消息作为普通对话下一轮发送
+        this.send(client, {
+          type: 'error',
+          message: '当前无运行中的对话，请直接发送',
+          requestId: '',
+        })
+        return
+      }
+      if (!live.run.actionQueue) {
+        this.send(client, { type: 'error', message: '运行队列不可用', requestId: '' })
+        return
+      }
+      const seq = live.run.actionQueue.pushUser(input, attachments)
+      log.info({ sessionId, userId: client.userId, seq }, 'queued user input')
+      this.send(client, {
+        type: 'queued',
+        sessionId,
+        seq,
+        text: input,
+      })
       return
     }
 
@@ -572,6 +611,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         type: 'run_started',
         requestId: already.requestId,
         startedAt: new Date().toISOString(),
+        sessionId: session.id,
       })
       this.send(client, {
         type: 'tool_call',
@@ -610,6 +650,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         this.send(client, {
           type: 'context_stats',
           requestId: '',
+          sessionId: session.id,
           usedTokens: estimateMessageTokens(runMessages),
           limitTokens: modelEntry.contextTokens,
           thresholdTokens: modelEntry.compressThresholdTokens,
@@ -655,6 +696,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
             this.send(client, {
               type: 'context_stats',
               requestId: '',
+              sessionId: session.id,
               usedTokens: totalTokens,
               limitTokens: modelEntry.contextTokens,
               thresholdTokens: modelEntry.compressThresholdTokens,
@@ -999,6 +1041,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       partialAssistantText: '',
       partialUiText: '',
       uiBlocks: [],
+      actionQueue: new ActionQueue(),
       reason: 'client_abort',
       delivery: client,
       liveDraft: true,
@@ -1031,12 +1074,14 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       type: 'run_started',
       requestId,
       startedAt: new Date(startedAt).toISOString(),
+      sessionId: opts.sessionId,
     })
     const emitContextStats = (): void => {
       if (!contextSnapshot) return
       this.sendToDelivery(run, {
         type: 'context_stats',
         requestId,
+        sessionId: opts.sessionId,
         usedTokens: estimateMessageTokens(run.messages),
         limitTokens: contextSnapshot.limitTokens,
         thresholdTokens: contextSnapshot.thresholdTokens,
@@ -1053,6 +1098,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       this.sendToDelivery(run, {
         type: 'context_stats',
         requestId,
+        sessionId: opts.sessionId,
         usedTokens: stats.usedTokens,
         limitTokens: stats.limitTokens,
         thresholdTokens: stats.thresholdTokens,
@@ -1217,6 +1263,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           signal: ac.signal,
           tools: getTools,
           toolSurface,
+          actionQueue: run.actionQueue,
           interruptReason: run.reason,
           sandboxRoot: remoteWorkspaceRoot ?? execRoots.primaryRoot,
           writableRoots: remoteWorkspaceRoot ? [remoteWorkspaceRoot] : execRoots.writableRoots,
@@ -1397,6 +1444,16 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       this.clearInProgressTimer(run)
       if (run.liveDraft) this.persistInProgressNow(requestId, run)
       await emitRecalculatedContextStats()
+      // 对话主动触发：run 收尾（无论 done/interrupted/error 均在此）广播 run_ended，
+      // 带 sessionId，让该会话所有相关调用收尾 + 前端运行态无条件转换（不依赖请求绑定/切换）
+      this.broadcastToUser(run.userId, {
+        type: 'run_ended',
+        sessionId: run.sessionId,
+        requestId,
+        outcome: ac.signal.aborted || run.reason ? 'interrupted' : 'done',
+      })
+      // 对话结束：清空运行动作队列
+      run.actionQueue?.clear()
       this.activeRuns.delete(requestId)
       const sock = run.delivery ?? client
       this.socketRuns.get(sock)?.delete(requestId)

@@ -21,6 +21,7 @@ import { WorkspaceProjectsStore } from '../business/workspaces/workspace-project
 import { bootstrapDefaultWorkspace } from '../business/workspaces/bootstrap-default-workspace'
 import { multiWorkspaceEnabled } from '../business/workspaces/resolve-execution-roots'
 import { WorkspaceSettingsService } from '../business/settings/workspace-settings.service'
+import { AgentGateway } from './agent.gateway'
 
 @Controller('sessions')
 export class SessionsController {
@@ -29,6 +30,7 @@ export class SessionsController {
     @Inject('ConversationMemory') private readonly memory: ConversationMemory,
     @Inject(WorkspaceProjectsStore) private readonly projects: WorkspaceProjectsStore,
     @Inject(WorkspaceSettingsService) private readonly settings: WorkspaceSettingsService,
+    @Inject(AgentGateway) private readonly agentGateway: AgentGateway,
   ) {}
 
   private async ensureWorkspaceBootstrap(userId: string): Promise<void> {
@@ -53,6 +55,13 @@ export class SessionsController {
     const include = includeArchived === '1' || includeArchived === 'true'
     const rows = await this.sessions.list(userId, { includeArchived: include })
     return rows.map(toSession)
+  }
+
+  /** 当前用户所有活跃 run 的 sessionId（意外中断时前端据此对齐运行态，不轮询对话） */
+  @Get('running')
+  async running(@Req() req: FastifyRequest): Promise<{ sessionIds: string[] }> {
+    const userId = req.user!.sub
+    return { sessionIds: this.agentGateway.listActiveRunSessions(userId) }
   }
 
   @Post()

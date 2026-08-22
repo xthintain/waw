@@ -42,6 +42,7 @@ import { uploadFile, type UploadProgress } from '../services/upload'
 import { useAuthStore } from '../stores/auth.store'
 import { createLogger } from '../shared/logger'
 import { readPersistedSessionId, useUiStore } from '../stores/ui.store'
+import { useLiveRunsStore } from '../stores/live-runs.store'
 import { useChatMessages } from '../stores/chat-messages.store'
 import { ChatCanvas } from '../components/chat/ChatCanvas'
 import {
@@ -248,28 +249,29 @@ export function ChatPage() {
     }
     const id = readPersistedSessionId()
     sessionIdRef.current = id
+    // 会话隔离：切换会话时清空待上传附件，避免图片跨会话串扰
+    setPendingFiles([])
     const cached = id ? takeSessionSnapshot(id) : null
     const liveCached =
       Boolean(cached) && Boolean(cached!.busy || cached!.messages.some((m) => m.streaming))
+    // 会话隔离：切换会话时从全局 store 按 sessionId 恢复该会话的上下文状态栏（而非重置为 0）
+    const ctxStatus = id ? useLiveRunsStore.getState().getContext(id) : null
     if (liveCached && cached) {
       replaceMessages(cached.messages)
       setBusy(cached.busy)
       setActiveRequestId(cached.requestId)
       setCheckpoint(null)
-      // 切换会话：清空上下文统计，避免残留上一会话的 usedTokens/limitTokens（等新会话 sync/context_stats 再填充）
-      setRunStatus((s) =>
-        s
-          ? {
-              ...s,
-              running: cached.busy,
+      setRunStatus(
+        ctxStatus
+          ? { ...ctxStatus, running: cached.busy }
+          : {
               usedTokens: 0,
               limitTokens: 0,
               thresholdTokens: 0,
               compressed: false,
-              compressing: false,
-              compressionPending: false,
-            }
-          : s,
+              elapsedMs: 0,
+              running: cached.busy,
+            },
       )
       setSessionLoading(false)
     } else {
@@ -280,7 +282,7 @@ export function ChatPage() {
       setBusy(false)
       setActiveRequestId(null)
       useUiStore.getState().clearGlobalHitl()
-      setRunStatus(null)
+      setRunStatus(ctxStatus ?? null)
       setSessionLoading(Boolean(id && id !== 'new'))
     }
   }, [sessionSwitchNonce, replaceMessages, resetMessages])
@@ -519,6 +521,51 @@ export function ChatPage() {
     setPendingFiles([])
   }
 
+  /** 运行中用户插队消息：写入服务端运行动作队列 */
+  function sendQueue(payload: ChatSubmitPayload): void {
+    if (!wsRef.current) return
+    const sid = sessionIdRef.current ?? activeSessionId
+    if (!sid || sid === 'new') {
+      onSystemNotice?.('请先建立会话再发送')
+      return
+    }
+    const refs: AttachmentRef[] = pendingFiles.map((a) => ({
+      id: a.id,
+      filename: a.filename,
+      contentType: a.contentType,
+      size: a.size,
+      url: a.url,
+      thumbUrl: a.thumbUrl,
+    }))
+    const display =
+      payload.displayText.trim() || refs.map((r) => r.filename).join(', ') || '(排队消息)'
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: randomUUID(),
+        role: 'user',
+        text: display,
+        requestId: null,
+        streaming: false,
+        attachments: refs,
+      },
+      {
+        id: randomUUID(),
+        role: 'system',
+        text: '（已加入运行队列，模型将按优先级一并处理）',
+        requestId: null,
+        streaming: false,
+      },
+    ])
+    wsRef.current.send({
+      type: 'queue',
+      sessionId: sid,
+      input: payload.prompt,
+      attachments: refs,
+    })
+    setPendingFiles([])
+  }
+
   function onSystemNotice(text: string): void {
     log.info('slash notice', { text: text.slice(0, 80) })
     setMessages((prev) => [
@@ -721,7 +768,7 @@ export function ChatPage() {
         />
       </div>
 
-      <ChatStatusBar status={runStatus} onInterrupt={interrupt} />
+      <ChatStatusBar status={runStatus} />
 
       <PlanPanel plan={activePlan} onPlanControl={onPlanControl} />
 
@@ -824,12 +871,14 @@ export function ChatPage() {
             </div>
           )}
           <ChatInput
+            key={activeSessionId ?? sessionIdRef.current ?? 'new'}
             busy={busy}
             connected={connected}
             pendingFiles={pendingFiles}
             uploadProg={uploadProg}
             onPickFiles={onPickFiles}
             onSubmit={sendRun}
+            onQueue={sendQueue}
             onInterrupt={interrupt}
             canRegenerate={
               canRegenerate &&

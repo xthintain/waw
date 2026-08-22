@@ -14,6 +14,7 @@ import { getAgentWs } from './services/agent-ws'
 import { GlobalHitlModal } from './components/GlobalHitlModal'
 import { isAccessExpiringSoon, useAuthStore } from './stores/auth.store'
 import { type AppView, useUiStore } from './stores/ui.store'
+import { useLiveRunsStore } from './stores/live-runs.store'
 import { createLogger } from './shared/logger'
 
 const log = createLogger('App')
@@ -135,6 +136,12 @@ export function App() {
         }
         if (e.type === 'hitl_resolved') {
           useUiStore.getState().clearGlobalHitlByCallId(e.callId)
+        }
+        // 全局运行态：run 结束（无论在哪一页/哪个会话）无条件更新，避免「对话已结束仍显示运行中」
+        if (e.type === 'run_ended') {
+          const store = useLiveRunsStore.getState()
+          store.markFinished(e.sessionId, { interrupted: e.outcome === 'interrupted' })
+          store.clearContext(e.sessionId)
         }
       },
       onClose: () => {

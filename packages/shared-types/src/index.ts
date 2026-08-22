@@ -314,10 +314,12 @@ export type AgentStreamEvent =
       type: 'run_started'
       requestId: string
       startedAt: string
+      sessionId: string
     }
   | {
       type: 'context_stats'
       requestId: string
+      sessionId: string
       usedTokens: number
       limitTokens: number
       thresholdTokens: number
@@ -330,6 +332,20 @@ export type AgentStreamEvent =
       requestId: string
       elapsedMs: number
       endedAt: string
+    }
+  /** 服务端 run 收尾主动广播（对话主动触发）：带 sessionId，前端据此无条件转换该会话运行态并收尾相关调用 */
+  | {
+      type: 'run_ended'
+      sessionId: string
+      requestId: string
+      outcome: 'done' | 'interrupted'
+    }
+  /** 用户排队消息已写入运行动作队列（插队成功） */
+  | {
+      type: 'queued'
+      sessionId: string
+      seq: number
+      text: string
     }
   /** 插件/工具集合已变更（install/import/reload/load_tools 等），前端可据此拉取最新 plugin-hub */
   | {
@@ -364,6 +380,15 @@ export type AgentControlMessage =
       attachments?: AttachmentRef[]
       /** /goal 设定：与会话首条 run 同发，服务端在 create session 后写入 goal */
       goalObjective?: string
+    }
+  | {
+      type: 'queue'
+      sessionId: string
+      /** 用户对话进行中插入的消息（插队信号） */
+      input: string
+      /** 排队消息附带附件 */
+      attachmentIds?: string[]
+      attachments?: AttachmentRef[]
     }
   | { type: 'interrupt'; requestId: string }
   | {

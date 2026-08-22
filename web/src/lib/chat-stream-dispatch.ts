@@ -17,6 +17,7 @@ import {
   ensureBlocks,
   finishAssistantTool,
   finishOpenThinking,
+  finishRunningTools,
   textFromBlocks,
   type AssistantBlock,
 } from './assistant-blocks'
@@ -29,9 +30,12 @@ import {
   bindRequestToSession,
   clearLiveRequest,
   dropSessionSnapshot,
+  peekSessionSnapshot,
   routeStreamTarget,
+  sessionIdForRequest,
   updateCachedMessages,
 } from './live-run-registry'
+import { useLiveRunsStore } from '../stores/live-runs.store'
 
 const log = createLogger('chat-stream')
 
@@ -255,6 +259,15 @@ const handlers: HandlerMap = {
     ctx.setActiveSessionId(event.sessionId)
     syncGoalFromServer(event.goal)
     syncPlanFromServer(event.plan)
+    // 全局运行态：以服务端 activeRun 为准重建（重连/切回时恢复运行指示）
+    if (event.activeRun?.requestId) {
+      useLiveRunsStore.getState().markRunning(event.sessionId, event.activeRun.requestId)
+    } else if (useLiveRunsStore.getState().stateFor(event.sessionId) === 'running') {
+      // 本地仍标记 running 但服务端已无 activeRun → 意外中断（红），非正常结束（灰）
+      useLiveRunsStore.getState().markFinished(event.sessionId, { interrupted: true })
+    } else {
+      useLiveRunsStore.getState().markFinished(event.sessionId)
+    }
     // 仅当本地仍在流式且服务端确认 activeRun 时保留画布；否则以服务端为准
     // （长时间离开后本地 busy/streaming 易陈旧，若仍跳过 apply 会空画布/不加载）
     const localLive = ctx.hasLiveStreaming?.(event.sessionId) ?? false
@@ -356,54 +369,91 @@ const handlers: HandlerMap = {
 
   run_started: (event, ctx) => {
     ctx.noteRunStarted?.(event.requestId)
+    // 全局运行态 + 上下文状态：按事件自带的 sessionId 隔离存储（不依赖请求绑定反查）
+    const runSid = event.sessionId || ctx.sessionIdRef.current
+    if (runSid && runSid !== 'new') {
+      useLiveRunsStore.getState().markRunning(runSid, event.requestId, event.startedAt)
+      const prevCtx = useLiveRunsStore.getState().getContext(runSid)
+      const status = {
+        usedTokens: prevCtx?.usedTokens ?? 0,
+        limitTokens: prevCtx?.limitTokens ?? ctx.llm.selected?.model.contextTokens ?? 128000,
+        thresholdTokens:
+          prevCtx?.thresholdTokens ??
+          ctx.llm.selected?.model.compressThresholdTokens ??
+          Math.floor(
+            (prevCtx?.limitTokens ?? ctx.llm.selected?.model.contextTokens ?? 128000) * 0.8,
+          ),
+        compressed: prevCtx?.compressed ?? false,
+        elapsedMs: 0,
+        running: true,
+        gitBranch: prevCtx?.gitBranch,
+        gitRemote: prevCtx?.gitRemote,
+        remoteLabel: prevCtx?.remoteLabel,
+        remoteStatus: prevCtx?.remoteStatus,
+        workspaceName: prevCtx?.workspaceName,
+        primaryRoot: prevCtx?.primaryRoot,
+        writableRoots: prevCtx?.writableRoots,
+      }
+      useLiveRunsStore.getState().setContext(runSid, status)
+    }
     if (!isVisibleRequest(ctx, event.requestId)) return
     ctx.runStartedAt.current = Date.parse(event.startedAt)
-    ctx.setRunStatus((s) => ({
-      usedTokens: s?.usedTokens ?? 0,
-      limitTokens: s?.limitTokens ?? ctx.llm.selected?.model.contextTokens ?? 128000,
-      thresholdTokens:
-        s?.thresholdTokens ??
-        ctx.llm.selected?.model.compressThresholdTokens ??
-        Math.floor((s?.limitTokens ?? ctx.llm.selected?.model.contextTokens ?? 128000) * 0.8),
-      compressed: s?.compressed ?? false,
-      elapsedMs: 0,
-      running: true,
-      gitBranch: s?.gitBranch,
-      gitRemote: s?.gitRemote,
-      remoteLabel: s?.remoteLabel,
-      remoteStatus: s?.remoteStatus,
-    }))
+    ctx.setRunStatus(runSid ? (useLiveRunsStore.getState().getContext(runSid) ?? null) : null)
     ctx.setActiveRequestId(event.requestId)
   },
 
   context_stats: (event, ctx) => {
-    if (!isVisibleRequest(ctx, event.requestId)) return
-    ctx.setRunStatus((s) => ({
-      usedTokens: event.usedTokens,
-      // run 进行中：limit/threshold/compressed 保持 run 开始时快照；结束后才采纳重算结果
-      limitTokens: s?.running ? (s.limitTokens ?? event.limitTokens) : event.limitTokens,
-      thresholdTokens: s?.running
-        ? (s.thresholdTokens ?? event.thresholdTokens)
-        : event.thresholdTokens,
-      compressed: s?.running ? (s.compressed ?? event.compressed) : event.compressed,
-      compressing: event.compressing ?? s?.compressing ?? false,
-      elapsedMs: s?.elapsedMs ?? 0,
-      running: s?.running ?? true,
-      gitBranch: s?.gitBranch,
-      gitRemote: s?.gitRemote,
-      remoteLabel: s?.remoteLabel,
-      remoteStatus: s?.remoteStatus,
-    }))
+    // 按 sessionId 隔离：更新对应会话的上下文状态栏（含后台会话）
+    const statSid = event.sessionId || ctx.sessionIdRef.current
+    const store = useLiveRunsStore.getState()
+    // 始终以函数式更新，保证「run 进行中 limit/threshold 保持 run 开始快照」语义
+    const compute = (s: ChatRunStatus | null): ChatRunStatus | null => {
+      if (!s) return s
+      return {
+        ...s,
+        usedTokens: event.usedTokens,
+        limitTokens: s.running ? (s.limitTokens ?? event.limitTokens) : event.limitTokens,
+        thresholdTokens: s.running
+          ? (s.thresholdTokens ?? event.thresholdTokens)
+          : event.thresholdTokens,
+        compressed: s.running ? (s.compressed ?? event.compressed) : event.compressed,
+        compressing: event.compressing ?? s.compressing ?? false,
+        running: s.running ?? true,
+      }
+    }
+    const visible = isVisibleRequest(ctx, event.requestId)
+    ctx.setRunStatus(compute)
+    if (statSid && statSid !== 'new' && visible) {
+      // 写回该会话上下文状态（可见时同步到全局 store，供切走恢复）
+      const next = compute(store.getContext(statSid))
+      if (next) store.setContext(statSid, next)
+    }
   },
 
   run_timing: (event, ctx) => {
     if (!isVisibleRequest(ctx, event.requestId)) return
     // 权威耗时：整轮 run（含多轮 tool）；run 结束后以服务端为准校准
+    const statSid = ctx.sessionIdRef.current
     ctx.setRunStatus((s) => {
       if (!s) return s
       if (s.running) return s
-      return { ...s, elapsedMs: event.elapsedMs }
+      const next = { ...s, elapsedMs: event.elapsedMs }
+      if (statSid) useLiveRunsStore.getState().patchContext(statSid, { elapsedMs: event.elapsedMs })
+      return next
     })
+  },
+
+  queued: (_event) => {
+    // 排队已确认（本地已回显「已加入运行队列」）；无需额外 UI
+  },
+
+  run_ended: (event) => {
+    // 服务端主动广播（对话主动触发）：带 sessionId，无条件转换该会话运行态并收尾
+    const store = useLiveRunsStore.getState()
+    store.markFinished(event.sessionId, { interrupted: event.outcome === 'interrupted' })
+    store.clearContext(event.sessionId)
+    // 收尾该会话缓存里的 running 工具块（切回时不再显示「运行中」）
+    clearLiveRequestWithToolFinalize(event.requestId)
   },
 
   goal_updated: (event, ctx) => {
@@ -482,7 +532,7 @@ const handlers: HandlerMap = {
     applyMessagesForRequest(ctx, event.requestId, (prev) =>
       prev.map((m) => {
         if (m.requestId !== event.requestId) return m
-        const blocks = finishOpenThinking(ensureBlocks(m.blocks, m.text))
+        const blocks = finishRunningTools(finishOpenThinking(ensureBlocks(m.blocks, m.text)))
         return {
           ...m,
           blocks,
@@ -492,6 +542,8 @@ const handlers: HandlerMap = {
       }),
     )
     clearLiveRequest(event.requestId)
+    const doneSid = sessionIdForRequest(event.requestId)
+    if (doneSid) useLiveRunsStore.getState().markFinished(doneSid, { interrupted: true })
     if (!visible) return
     ctx.runStartedAt.current = null
     ctx.setRunStatus((s) => (s ? { ...s, running: false } : s))
@@ -509,11 +561,13 @@ const handlers: HandlerMap = {
     applyMessagesForRequest(ctx, event.requestId, (prev) =>
       prev.map((m) => {
         if (m.requestId !== event.requestId) return m
-        const blocks = finishOpenThinking(ensureBlocks(m.blocks, m.text))
+        const blocks = finishRunningTools(finishOpenThinking(ensureBlocks(m.blocks, m.text)))
         return { ...m, blocks, text: textFromBlocks(blocks), streaming: false }
       }),
     )
     clearLiveRequest(event.requestId)
+    const doneSid = sessionIdForRequest(event.requestId)
+    if (doneSid) useLiveRunsStore.getState().markFinished(doneSid)
     if (!visible) {
       ctx.bumpSessionList()
       return
@@ -536,6 +590,8 @@ const handlers: HandlerMap = {
       ),
     )
     clearLiveRequest(event.requestId)
+    const errSid = sessionIdForRequest(event.requestId)
+    if (errSid) useLiveRunsStore.getState().markFinished(errSid, { interrupted: true })
     if (!visible) return
     ctx.runStartedAt.current = null
     ctx.setRunStatus((s) => (s ? { ...s, running: false } : s))
@@ -547,6 +603,21 @@ const handlers: HandlerMap = {
   session_updated: (_event, ctx) => {
     ctx.bumpSessionList()
   },
+}
+
+/** 清请求并收尾该会话缓存中的 running 工具块 */
+function clearLiveRequestWithToolFinalize(requestId: string): void {
+  const sid = sessionIdForRequest(requestId)
+  clearLiveRequest(requestId)
+  if (!sid) return
+  const snap = peekSessionSnapshot(sid)
+  if (!snap) return
+  updateCachedMessages(sid, (prev) =>
+    prev.map((m) => {
+      if (!m.blocks) return m
+      return { ...m, blocks: finishRunningTools(m.blocks) }
+    }),
+  )
 }
 
 export function dispatchChatStreamEvent(event: AgentStreamEvent, ctx: ChatStreamCtx): void {
