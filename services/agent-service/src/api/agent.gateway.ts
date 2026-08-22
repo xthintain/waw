@@ -1450,7 +1450,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         type: 'run_ended',
         sessionId: run.sessionId,
         requestId,
-        outcome: ac.signal.aborted || run.reason ? 'interrupted' : 'done',
+        outcome: ac.signal.aborted ? 'interrupted' : 'done',
       })
       // 对话结束：清空运行动作队列
       run.actionQueue?.clear()
