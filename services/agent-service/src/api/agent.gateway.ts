@@ -1075,6 +1075,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       requestId,
       startedAt: new Date(startedAt).toISOString(),
       sessionId: opts.sessionId,
+      limitTokens: contextSnapshot?.limitTokens,
+      thresholdTokens: contextSnapshot?.thresholdTokens,
     })
     const emitContextStats = (): void => {
       if (!contextSnapshot) return
@@ -1089,20 +1091,18 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       })
     }
     const emitRecalculatedContextStats = async (): Promise<void> => {
-      const hubModelId = mergedLlm.hubModelId
-      if (!hubModelId || !this.liveDelivery(run)) return
-      const freshModel = await this.llmHub.getModelEntry(hubModelId)
-      if (!freshModel) return
+      // 策略：limit/threshold 在 run 开始时已冻结（contextSnapshot），对话内不再随模型配置变更；
+      // 改模型配置需新开对话才生效。故此处仅刷新 usedTokens/compressed，limit/threshold 保持冻结值。
+      if (!this.liveDelivery(run)) return
       const messages = this.memory.getLlmMessages(opts.sessionId, opts.userId)
-      const stats = computeContextDisplayStats(messages, freshModel)
       this.sendToDelivery(run, {
         type: 'context_stats',
         requestId,
         sessionId: opts.sessionId,
-        usedTokens: stats.usedTokens,
-        limitTokens: stats.limitTokens,
-        thresholdTokens: stats.thresholdTokens,
-        compressed: stats.wouldCompress,
+        usedTokens: estimateMessageTokens(messages),
+        limitTokens: contextSnapshot?.limitTokens ?? 0,
+        thresholdTokens: contextSnapshot?.thresholdTokens ?? 0,
+        compressed: contextSnapshot?.compressed ?? false,
       })
     }
     emitContextStats()

@@ -294,6 +294,7 @@ const handlers: HandlerMap = {
     ctx.llm.applySessionMeta(event.sessionMeta)
     {
       const meta = event.sessionMeta
+      // 策略：limit/threshold 以服务端权威 meta 为准，首次设置后整个对话内冻结（不改配置需新开对话）
       const limitTokens = meta?.limitTokens ?? ctx.llm.selected?.model.contextTokens ?? 128000
       const thresholdTokens =
         meta?.thresholdTokens ??
@@ -301,8 +302,8 @@ const handlers: HandlerMap = {
         Math.floor(limitTokens * 0.8)
       ctx.setRunStatus((s) => ({
         usedTokens: meta?.usedTokens ?? s?.usedTokens ?? 0,
-        limitTokens,
-        thresholdTokens,
+        limitTokens: s?.limitTokens ?? limitTokens,
+        thresholdTokens: s?.thresholdTokens ?? thresholdTokens,
         compressed: meta?.compressed ?? s?.compressed ?? false,
         elapsedMs: s?.running ? (s.elapsedMs ?? 0) : 0,
         running: s?.running ?? false,
@@ -374,15 +375,15 @@ const handlers: HandlerMap = {
     if (runSid && runSid !== 'new') {
       useLiveRunsStore.getState().markRunning(runSid, event.requestId, event.startedAt)
       const prevCtx = useLiveRunsStore.getState().getContext(runSid)
+      // 策略：新对话/新 run 开始时，从服务端权威值冻结 limit/threshold（run_started 已附带），
+      // 之后整个对话内不再更新；改模型配置需新开对话才生效。
       const status = {
         usedTokens: prevCtx?.usedTokens ?? 0,
-        limitTokens: prevCtx?.limitTokens ?? ctx.llm.selected?.model.contextTokens ?? 128000,
+        limitTokens: prevCtx?.limitTokens ?? event.limitTokens ?? 128000,
         thresholdTokens:
           prevCtx?.thresholdTokens ??
-          ctx.llm.selected?.model.compressThresholdTokens ??
-          Math.floor(
-            (prevCtx?.limitTokens ?? ctx.llm.selected?.model.contextTokens ?? 128000) * 0.8,
-          ),
+          event.thresholdTokens ??
+          Math.floor((prevCtx?.limitTokens ?? event.limitTokens ?? 128000) * 0.8),
         compressed: prevCtx?.compressed ?? false,
         elapsedMs: 0,
         running: true,
@@ -412,11 +413,10 @@ const handlers: HandlerMap = {
       return {
         ...s,
         usedTokens: event.usedTokens,
-        limitTokens: s.running ? (s.limitTokens ?? event.limitTokens) : event.limitTokens,
-        thresholdTokens: s.running
-          ? (s.thresholdTokens ?? event.thresholdTokens)
-          : event.thresholdTokens,
-        compressed: s.running ? (s.compressed ?? event.compressed) : event.compressed,
+        // 策略：limit/threshold 已在 run 开始冻结，整个对话内不再随 context_stats 变更
+        limitTokens: s.limitTokens ?? event.limitTokens,
+        thresholdTokens: s.thresholdTokens ?? event.thresholdTokens,
+        compressed: s.compressed ?? event.compressed,
         compressing: event.compressing ?? s.compressing ?? false,
         running: s.running ?? true,
       }

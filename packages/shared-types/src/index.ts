@@ -315,6 +315,9 @@ export type AgentStreamEvent =
       requestId: string
       startedAt: string
       sessionId: string
+      /** 新对话/新 run 开始即冻结的上下文上限与压缩阈值（服务端权威，对话内不变） */
+      limitTokens?: number
+      thresholdTokens?: number
     }
   | {
       type: 'context_stats'
