@@ -140,6 +140,25 @@ export function finishOpenThinking(blocks: AssistantBlock[]): AssistantBlock[] {
   )
 }
 
+/**
+ * 对话结束/中断时收尾所有仍未返回结果的工具块：
+ * 后台 shell 可能已结束，但 tool_result 未送达导致工具卡停留在 running。
+ * 统一标记为「已中断」，避免工具卡永久显示「运行中」。
+ */
+export function finishRunningTools(blocks: AssistantBlock[]): AssistantBlock[] {
+  return blocks.map((b) =>
+    b.kind === 'tool' && b.run.status === 'running'
+      ? {
+          kind: 'tool' as const,
+          run: finishToolRun(b.run, {
+            content: [{ type: 'text', text: '[工具调用已随对话结束/中断而终止，未返回结果]' }],
+            isError: true,
+          }),
+        }
+      : b,
+  )
+}
+
 export function appendAssistantThinking(blocks: AssistantBlock[], chunk: string): AssistantBlock[] {
   if (!chunk) return blocks
   const next = [...blocks]

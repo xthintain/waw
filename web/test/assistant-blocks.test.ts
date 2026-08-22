@@ -6,6 +6,7 @@ import {
   appendAssistantToolCall,
   assistantBlocksFromSession,
   finishAssistantTool,
+  finishRunningTools,
   parseLegacyAssistantText,
   textFromBlocks,
 } from '../src/lib/assistant-blocks'
@@ -74,5 +75,35 @@ describe('assistant-blocks', () => {
       ],
     })
     expect(blocks?.map((b) => b.kind)).toEqual(['text', 'tool'])
+  })
+})
+
+describe('finishRunningTools 收尾运行中工具卡', () => {
+  it('把仍 running 的工具块标记为已中断（error）', () => {
+    const blocks = appendAssistantToolCall([], 'c1', 'shell_exec', { command: 'sleep 9' })
+    expect(blocks[0]?.kind).toBe('tool')
+    if (blocks[0]?.kind === 'tool') {
+      expect(blocks[0].run.status).toBe('running')
+    }
+    const closed = finishRunningTools(blocks)
+    expect(closed[0]?.kind).toBe('tool')
+    if (closed[0]?.kind === 'tool') {
+      expect(closed[0].run.status).toBe('error')
+      expect(closed[0].run.finishedAt).toBeTypeOf('number')
+    }
+  })
+
+  it('不影响已完成/思考块', () => {
+    let blocks = appendAssistantToken([], '前文')
+    blocks = appendAssistantToolCall(blocks, 'c1', 'shell_exec', {})
+    blocks = finishAssistantTool(blocks, 'c1', {
+      content: [{ type: 'text', text: 'ok' }],
+      isError: false,
+    })
+    const out = finishRunningTools(blocks)
+    expect(out[0]?.kind).toBe('text')
+    if (out[1]?.kind === 'tool') {
+      expect(out[1].run.status).toBe('success')
+    }
   })
 })

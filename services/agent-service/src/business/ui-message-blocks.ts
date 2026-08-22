@@ -20,9 +20,29 @@ export function finishOpenThinking(blocks: SessionAssistantBlock[]): SessionAssi
   )
 }
 
+/** 收尾仍处于 running 的工具块：run 结束/中断时 tool_result 可能未送达，统一标为中断（error）。 */
+function finishRunningTools(blocks: SessionAssistantBlock[]): SessionAssistantBlock[] {
+  return blocks.map((b) =>
+    b.kind === 'tool' && b.run.status === 'running'
+      ? {
+          kind: 'tool' as const,
+          run: {
+            ...b.run,
+            status: 'error' as const,
+            result: {
+              content: [{ type: 'text', text: '[工具调用已随对话结束/中断而终止，未返回结果]' }],
+              isError: true,
+            },
+            finishedAt: Date.now(),
+          },
+        }
+      : b,
+  )
+}
+
 export function finalizeUiBlocks(blocks: SessionAssistantBlock[]): SessionAssistantBlock[] {
   return sanitizeUiBlocks(
-    finishOpenThinking(blocks).map((b) =>
+    finishRunningTools(finishOpenThinking(blocks)).map((b) =>
       b.kind === 'text' ? { kind: 'text' as const, text: normalizeAssistantMarkdown(b.text) } : b,
     ),
   )

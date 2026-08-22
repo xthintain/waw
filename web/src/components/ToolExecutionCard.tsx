@@ -12,8 +12,18 @@ import {
 import { categoryMeta, toolCapability, toolDisplayName } from '../lib/tool-catalog'
 import { AccordionChevron } from './ui/chrome'
 
-export function ToolExecutionCard({ run }: { run: ToolRun }) {
+export function ToolExecutionCard({
+  run,
+  streaming = true,
+}: {
+  run: ToolRun
+  /** 消息整体是否仍在活跃流式；false = 该轮已收尾，工具卡绝不显示「运行中」 */
+  streaming?: boolean
+}) {
   const style = categoryMeta(run.tool.split('::')[0])
+  // 运行中 = 工具块标记 running 且 消息仍在流式（对话未结束）。一旦对话结束（streaming=false），
+  // 即使 run.status 残留 running 也视为已结束，绝不显示「运行中」。
+  const isRunning = run.status === 'running' && streaming
   const expanded = useExpanded()
   const duration = formatDurationMs(run.startedAt, run.finishedAt)
   const actionDesc = extractActionDescription(run.args)
@@ -32,13 +42,13 @@ export function ToolExecutionCard({ run }: { run: ToolRun }) {
           {style.icon}
         </span>
         {actionDesc ? (
-          <ActionDescription text={actionDesc} running={run.status === 'running'} />
+          <ActionDescription text={actionDesc} running={isRunning} />
         ) : (
           <ToolNameLabel name={toolDisplayName(run.tool)} muted={false} />
         )}
         {actionDesc && <ToolNameLabel name={toolDisplayName(run.tool)} muted />}
         <span className="ml-auto inline-flex shrink-0 items-center gap-2">
-          <StatusBadge status={run.status} />
+          <StatusBadge status={isRunning ? 'running' : run.status} />
           <span className="inline-flex h-5 items-center text-xs leading-none text-gray-400">
             {duration}
           </span>
@@ -63,7 +73,7 @@ export function ToolExecutionCard({ run }: { run: ToolRun }) {
               <ToolResultBody result={run.result} tool={run.tool} />
             </CollapsibleBlock>
           )}
-          {run.status === 'running' && (
+          {isRunning && (
             <p className="flex items-center gap-2 text-xs text-gray-500">
               <Spinner /> 执行中…
             </p>

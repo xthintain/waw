@@ -39,7 +39,7 @@ export const AssistantMessageBody = memo(function AssistantMessageBody({
     <div className="w-fit max-w-full min-w-0 space-y-1.5">
       {blocks.map((block, index) => {
         if (block.kind === 'tool') {
-          return <ToolExecutionCard key={block.run.callId} run={block.run} />
+          return <ToolExecutionCard key={block.run.callId} run={block.run} streaming={streaming} />
         }
         if (block.kind === 'thinking') {
           return <ThinkingBlock key={block.id} block={block} />
