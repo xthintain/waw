@@ -136,13 +136,19 @@ describe('context_stats during run', () => {
     const ctx = createCtx([])
     const setRunStatus = ctx.setRunStatus as ReturnType<typeof vi.fn>
     dispatchChatStreamEvent(
-      { type: 'run_started', requestId: 'r1', startedAt: new Date().toISOString() },
+      {
+        type: 'run_started',
+        requestId: 'r1',
+        startedAt: new Date().toISOString(),
+        sessionId: 's-current',
+      },
       ctx,
     )
     dispatchChatStreamEvent(
       {
         type: 'context_stats',
         requestId: 'r1',
+        sessionId: 's-current',
         usedTokens: 1200,
         limitTokens: 128000,
         thresholdTokens: 100000,
@@ -154,6 +160,7 @@ describe('context_stats during run', () => {
       {
         type: 'context_stats',
         requestId: 'r1',
+        sessionId: 's-current',
         usedTokens: 1500,
         limitTokens: 1_000_000,
         thresholdTokens: 900000,
@@ -185,6 +192,7 @@ describe('context_stats during run', () => {
       {
         type: 'context_stats',
         requestId: 'r1',
+        sessionId: 's-current',
         usedTokens: 4200,
         limitTokens: 1_000_000,
         thresholdTokens: 900000,

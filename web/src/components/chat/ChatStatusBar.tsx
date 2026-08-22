@@ -35,13 +35,7 @@ export function formatDuration(ms: number): string {
   return `${m}:${String(rest).padStart(2, '0')}`
 }
 
-export function ChatStatusBar({
-  status,
-  onInterrupt,
-}: {
-  status: ChatRunStatus | null
-  onInterrupt?: () => void
-}) {
+export function ChatStatusBar({ status }: { status: ChatRunStatus | null }) {
   if (!status) return null
   const pct =
     status.limitTokens > 0
@@ -68,6 +62,9 @@ export function ChatStatusBar({
           {status.compressed ? ' · 已压缩' : ''}
           {status.compressing ? ' · 压缩中…' : ''}
           {status.compressionPending ? ' · 等待压缩…' : ''}
+          {status.usedTokens > status.limitTokens && (
+            <span className="ml-1 text-red-500">已超出窗口</span>
+          )}
         </span>
       </div>
 
@@ -85,21 +82,6 @@ export function ChatStatusBar({
               : formatDuration(status.elapsedMs)}
           </span>
         </div>
-      )}
-
-      {status.running && onInterrupt && (
-        <button
-          type="button"
-          onClick={onInterrupt}
-          aria-label="停止"
-          title="停止运行与对话（Esc）"
-          className="inline-flex shrink-0 items-center gap-1 rounded-md bg-red-600 px-2.5 py-1 text-[0.6875rem] font-semibold text-white shadow transition hover:bg-red-700"
-        >
-          <svg viewBox="0 0 24 24" className="h-3 w-3" aria-hidden fill="currentColor">
-            <rect x="6" y="6" width="12" height="12" rx="1.5" />
-          </svg>
-          停止
-        </button>
       )}
 
       {status.gitBranch && (
