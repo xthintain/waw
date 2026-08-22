@@ -11,6 +11,7 @@ import { ToolExecutor } from '../business/tools/tool-executor'
 import type { ToolContext } from '../business/tools/tool-registry'
 import { sanitizeToolCallArgs } from '../business/tools/repair-shell-json-escape'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
+import { ActionQueue, type QueuedAction } from '../shared/action-queue'
 import { deniedApprovalResult, detectToolApproval } from './tool-approval-hitl'
 
 /** HITL 回调：runner 产 human_in_the_loop 后，gateway 收到 hitl_response 调此回调解锁。 */
@@ -43,6 +44,8 @@ export interface RunParams {
   llmOptions?: import('../business/llm-provider').LlmStreamOptions
   /** 当前用户（工具上下文透传） */
   userId?: string
+  /** 运行动作队列（模型工具调用 + 用户插队消息共用）。传入时，每轮循环开头消费队列里的用户消息并合并重发。 */
+  actionQueue?: ActionQueue
   /** 工作流沙箱：Agent 内工具调用继承 */
   sandboxRoot?: string
   cgroupPath?: string
@@ -86,6 +89,23 @@ function isHitlApproved(response: string): boolean {
     t === '确认'
   )
 }
+
+/** 运行中排队用户消息合并构建：按序编号，优先级由模型识别。 */
+function buildMergedUserPrompt(users: Extract<QueuedAction, { kind: 'user' }>[]): string {
+  const parts = users.map((u, i) => {
+    const att = u.attachments?.length
+      ? `\n[附件: ${u.attachments.map((a) => a.filename).join(', ')}]`
+      : ''
+    return `[排队请求 ${i + 1}] ${u.text}${att}`
+  })
+  return `用户在对话进行中追加了以下排队请求，请一并处理（数量：${users.length}）：\n${parts.join('\n')}`
+}
+
+/** 优先级指引：让模型识别并遵守 P1/P2/P3（用户未标注时由模型自主判断）。 */
+const QUEUED_INPUT_PRIORITY_REMINDER = `（系统提示）以下是用户在运行期间追加的排队请求。请：
+1. 识别每条请求的优先级：用户若明确标注 P1/P2/P3，按标注执行（数字越小优先级越高）；未标注时由你自主判断。
+2. 这些请求不分先后顺序，请按优先级从高到低一并处理，不要遗漏任何一条。
+3. 处理时以当前对话上下文为准，把它们作为追加到当前任务中的新指令看待。`
 
 @Injectable()
 export class AgentRunner {
@@ -145,6 +165,18 @@ export class AgentRunner {
           yield* this.interrupted(params, requestId, sessionId)
           return
         }
+        // —— 运行动作队列：消费排队中的用户消息，合并重发（真正插队，不检查工具调用）——
+        if (params.actionQueue) {
+          const d = params.actionQueue.dequeue()
+          if (d && d.kind === 'user' && d.actions.length > 0) {
+            const merged = buildMergedUserPrompt(d.actions)
+            messages.push({ role: 'user', content: merged })
+            messages.push({ role: 'user', content: QUEUED_INPUT_PRIORITY_REMINDER })
+            notify()
+            // 注入后继续本轮 LLM（下一行 llm.stream 会读到新 user 消息）
+          }
+        }
+
         const tools = resolveTools()
         const toolCalls: Array<{ tool: string; args: unknown; callId: string }> = []
         const textParts: string[] = []

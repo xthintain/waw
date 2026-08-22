@@ -23,6 +23,7 @@ import { RemoteAgentHub } from './business/remote/remote-agent-hub'
 import { RemoteAgentTokenService } from './business/remote/remote-agent-token.service'
 import { RemoteAgentGateway } from './api/remote-agent.gateway'
 import { ToolBootstrap } from './business/tools-bootstrap'
+import { PerformanceProbeService } from './shared/performance-probe.service'
 import { ToolExecutor } from './business/tools/tool-executor'
 import { ToolRegistry } from './business/tools/tool-registry'
 import { InMemoryConversationMemory } from './business/conversation-memory'
@@ -139,6 +140,7 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
           ],
     },
     ToolBootstrap,
+    PerformanceProbeService,
     {
       provide: 'SessionStore',
       useFactory: (prisma?: PrismaService, git?: GitInfoService) =>
