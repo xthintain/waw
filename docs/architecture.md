@@ -107,14 +107,15 @@
 > Q71：不引入 LangGraph，自研轻量 `ConversationMemory` + checkpoint。
 > Q55：热路径 **L1 进程内存 → L2 Redis → 防抖异步刷 PostgreSQL**（300ms 合并；checkpoint / clear / purge 立即 flush）。Redis 不可用时降级 L1+防抖 PG，不阻断对话。
 
-| 能力       | 机制                                                                                                        |
-| ---------- | ----------------------------------------------------------------------------------------------------------- |
-| 多轮上下文 | `run` 时把会话 LLM messages 作为 `history` 回喂；每轮 `onMessagesUpdate` 写 L1/Redis，防抖落 PG             |
-| UI 还原    | 并行存 `SessionMessage[]`；重连 `sync` → hydrate（Redis 优先，否则 PG）→ `memory_sync`                      |
-| 中断/断线  | 产 `interrupted` 事件 + 存 checkpoint（`interrupted` / `awaiting_hitl`），立即刷盘                          |
-| 续联       | 控制消息 `resume`：HITL 重发 prompt，或带「继续完成」提示从中断点续跑                                       |
-| 前端       | `sessionStorage.waw.sessionId`；连上后自动 `sync`；断点条「继续」                                           |
-| 实时通道   | **WebSocket**（双向：`interrupt` / `hitl_response`）；gateway **50ms token 合并**降帧，不做硬限频；不改 SSE |
+| 能力       | 机制                                                                                                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 多轮上下文 | `run` 时把会话 LLM messages 作为 `history` 回喂；每轮 `onMessagesUpdate` 写 L1/Redis，防抖落 PG                                                                           |
+| UI 还原    | 并行存 `SessionMessage[]`；重连 `sync` → hydrate（Redis 优先，否则 PG）→ `memory_sync`                                                                                    |
+| 中断/断线  | 产 `interrupted` 事件 + 存 checkpoint（`interrupted` / `awaiting_hitl`），立即刷盘                                                                                        |
+| 续联       | 控制消息 `resume`：HITL 重发 prompt，或带「继续完成」提示从中断点续跑                                                                                                     |
+| 上下文压缩 | 跨对话：达阈值异步模型压缩，下轮 run 合并；**run 内硬上限**：单轮累积超窗口 90% 即中断本轮 → 抽取式压缩全量 memory → 复用同一 requestId/delivery 自动续跑（前端气泡无缝） |
+| 前端       | `sessionStorage.waw.sessionId`；连上后自动 `sync`；断点条「继续」                                                                                                         |
+| 实时通道   | **WebSocket**（双向：`interrupt` / `hitl_response`）；gateway **50ms token 合并**降帧，不做硬限频；不改 SSE                                                               |
 
 协议增量：`sync` / `resume` 控制消息；`memory_sync` / `interrupted` / `plan_updated` / `goal_updated` 事件（见 `@waw/shared-types`）。
 

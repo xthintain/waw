@@ -94,6 +94,8 @@ import { ocrSettingsLoaderForHub } from '../business/ocr/resolve-ocr-settings'
 const log = rootLogger.child({ module: 'agent-gateway' })
 /** 流式半截助手落盘防抖：token 很密，不必每帧写 Redis/PG */
 const IN_PROGRESS_PERSIST_MS = 400
+/** run 内硬上限：累积消息超模型窗口该比例时，终止本轮并压缩上下文续跑（保护单 run 不超模型上下文） */
+const CONTEXT_HARD_LIMIT_RATIO = 0.9
 
 interface AuthedSocket extends WebSocket {
   userId?: string
@@ -1052,6 +1054,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     const pendingCallIds = new Set<string>()
     /** done 事件是否已到达（到达时 run-stream-effects 已落 outcome=done，finally 不再补落） */
     let hadDone = false
+    /** run 内硬上限（上下文超窗口 90%）触发标记：finally 据此走压缩续跑 */
+    let contextHardLimited = false
     log.info(
       {
         requestId,
@@ -1251,6 +1255,13 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         }
       }
 
+      /** run 内硬上限触发：终止本轮循环（runner 不再投 done/error），在 finally 走正常中断收尾 → 压缩 → 同会话自动续跑 */
+      const triggerContextHardLimit = (): void => {
+        contextHardLimited = true
+        run.reason = 'client_abort'
+        ac.abort()
+      }
+
       pursuitLoop: while (true) {
         let roundToolCalls = 0
         let gotDone = false
@@ -1283,6 +1294,18 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           },
           onPartialText: (text) => {
             run.partialAssistantText = text
+          },
+          onContextLimit: () => {
+            // 超过模型窗口 90%：强行终止后端发送，走中断收尾（不抛错、不投 error/done）。
+            // 压缩后（contextSnapshot.compressed=true）不再触发，避免压缩无效时无限递归。
+            if (
+              contextSnapshot &&
+              !contextSnapshot.compressed &&
+              estimateMessageTokens(run.messages) >
+                contextSnapshot.limitTokens * CONTEXT_HARD_LIMIT_RATIO
+            ) {
+              triggerContextHardLimit()
+            }
           },
           onHtl: (hitl) => {
             const hitlWithSession: PendingHitl = {
@@ -1338,6 +1361,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
             })
           },
         })) {
+          // 硬上限续跑：忽略 interrupted 事件（不 forward），保持前端原 streaming 气泡继续
+          if (contextHardLimited && event.type === 'interrupted') continue
           if (event.type === 'tool_call' && event.tool !== 'session') roundToolCalls++
           if (event.type === 'tool_result') {
             goalCompleted = goalCompleted || parseUpdateGoalComplete(event.result)
@@ -1439,7 +1464,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       }
       thinkingCoalescer.flush()
       coalescer.flush()
-      log.info({ requestId, completed }, 'run finished')
+      log.info({ requestId, completed, contextHardLimited }, 'run finished')
     } catch (err) {
       thinkingCoalescer.flush()
       coalescer.flush()
@@ -1464,12 +1489,14 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           outcome: runOutcome,
         })
       }
-      this.broadcastToUser(run.userId, {
-        type: 'run_ended',
-        sessionId: run.sessionId,
-        requestId,
-        outcome: runOutcome,
-      })
+      if (!contextHardLimited) {
+        this.broadcastToUser(run.userId, {
+          type: 'run_ended',
+          sessionId: run.sessionId,
+          requestId,
+          outcome: runOutcome,
+        })
+      }
       // 对话结束：清空运行动作队列
       run.actionQueue?.clear()
       this.activeRuns.delete(requestId)
@@ -1479,7 +1506,123 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       for (const cid of pendingCallIds) {
         this.pendingHtl.delete(cid)
       }
+      // 硬上限触发：同一会话自动续跑 —— 压缩全量 memory → 落 checkpoint → 复用原 requestId/delivery
+      // 继续执行。压缩上下文与「断开的上下文」一起作为下一段输入的 LLM 上下文，前端对话无缝继续。
+      if (contextHardLimited) {
+        await this.rolloverAfterContextLimit(client, opts, requestId, run)
+      }
     }
+  }
+
+  /**
+   * 硬上限续跑：上下文超窗口 90% 后调用。
+   * 1) 以全量 memory 做抽取式压缩（不调 LLM、不阻塞；keepRecent 按窗口比例动态放大，
+   *    保证摘要 + recent 落在 ~45% 窗口内，为后续输出留空间）；
+   * 2) 压缩上下文（摘要 + 断点续跑提示）写回 memory + checkpoint（status=interrupted，
+   *    前端可见断点条；压缩后 LLM 上下文已在 memory，resume 不丢失）；
+   * 3) 复用原 requestId / 同一 delivery，以压缩后的消息续跑 executeRun —— 前端请求绑定、
+   *    busy、assistant 气泡全部延续，不产生新请求绑定错乱。
+   */
+  private async rolloverAfterContextLimit(
+    client: AuthedSocket,
+    opts: Parameters<AgentGateway['executeRun']>[1],
+    requestId: string,
+    run: ActiveRun,
+  ): Promise<void> {
+    const userId = opts.userId
+    const sessionId = opts.sessionId
+    const modelEntry = opts.llmOptions?.hubModelId
+      ? await this.llmHub.getModelEntry(opts.llmOptions.hubModelId)
+      : null
+    const limitTokens = modelEntry?.contextTokens ?? contextSnapshotLimitTokens(opts)
+    const thresholdTokens = modelEntry?.compressThresholdTokens ?? Math.floor(limitTokens * 0.8)
+    log.info(
+      {
+        sessionId,
+        userId,
+        requestId,
+        limitTokens,
+        contextTokensUsed: estimateMessageTokens(run.messages),
+        event: 'context.hardlimit.rollover.start',
+      },
+      'context hard limit reached; compressing and continuing',
+    )
+    this.sendToDelivery(run, {
+      type: 'context_stats',
+      requestId,
+      sessionId,
+      usedTokens: estimateMessageTokens(run.messages),
+      limitTokens,
+      thresholdTokens,
+      compressed: false,
+      compressing: true,
+    })
+
+    const fullMessages = this.memory.getLlmMessages(sessionId, userId)
+    // 压缩 recent 保留下限：随窗口线性放大，避免窗口大时只留 8 条导致上下文过短
+    const keepRecent = Math.max(8, Math.min(64, Math.floor(limitTokens * 0.01)))
+    const sessRec = await this.sessions.get(userId, sessionId)
+    const compressRoot =
+      multiWorkspaceEnabled() && sessRec?.workspaceId
+        ? ((await this.workspaces.get(userId, sessRec.workspaceId))?.primaryRoot ??
+          this.workspaceSettings.peekWorkspaceRoot())
+        : this.workspaceSettings.peekWorkspaceRoot()
+    const result = compressContextIfNeeded(fullMessages, {
+      thresholdTokens,
+      contextLimitTokens: limitTokens,
+      keepRecentMessages: keepRecent,
+      agentsMdReminder: buildAgentsMdReminderForWorkspace(compressRoot) ?? undefined,
+      systemReminder: buildPostCompactSystemReminder({
+        registry: this.registry,
+        toolSurface: new RunToolSurface(this.registry, this.pluginHub),
+      }),
+    })
+
+    // 压缩后上下文：摘要（含断点提示）→ 工具规范 reminder
+    const rolloverMessages: LlmMessage[] = result.messages
+    // 清掉 finally 可能写入的半截草稿（interrupted 未 forward 时草稿未被 run-stream-effects 移除）
+    this.memory.removeInProgressAssistant(sessionId, userId, requestId)
+    this.memory.setLlmMessages(sessionId, userId, rolloverMessages)
+    this.memory.appendUiMessage(sessionId, userId, {
+      role: 'assistant',
+      text: '*上下文已自动压缩，对话继续。*\n（此前工具输出已被折叠为摘要，任务未中断）',
+    })
+    this.saveCheckpoint({
+      requestId,
+      sessionId,
+      userId,
+      status: 'interrupted',
+      messages: rolloverMessages,
+      updatedAt: new Date().toISOString(),
+    })
+
+    log.info(
+      {
+        sessionId,
+        userId,
+        requestId,
+        before: estimateMessageTokens(fullMessages),
+        after: estimateMessageTokens(rolloverMessages),
+        compressed: result.compressed,
+        event: 'context.hardlimit.rollover.done',
+      },
+      'context hard limit rollover prepared',
+    )
+
+    // 复用原 run 的 requestId / delivery 续跑：前端请求绑定、busy、气泡全部延续。
+    // 续跑段 done 事件到达时 run-stream-effects 会按 requestId 补落 outcome=done，无需此处再落。
+    const delivery = run.delivery ?? client
+    await this.executeRun(delivery, {
+      ...opts,
+      resumeMessages: rolloverMessages,
+      requestId,
+      contextStats: {
+        usedTokens: estimateMessageTokens(rolloverMessages),
+        limitTokens,
+        thresholdTokens,
+        compressed: true,
+      },
+    })
   }
 
   private findActiveRun(
@@ -1808,3 +1951,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
 }
 
 const OPEN = 1
+
+/** 从 executeRun 入参回退出 limitTokens（contextStats 携带时优先）。 */
+function contextSnapshotLimitTokens(opts: Parameters<AgentGateway['executeRun']>[1]): number {
+  return opts.contextStats?.limitTokens ?? 128000
+}
