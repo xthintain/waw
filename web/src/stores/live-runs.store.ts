@@ -34,6 +34,19 @@ interface LiveRunsState {
   clearContext: (sessionId: string) => void
   /** 服务端权威对齐：把「服务端已不在活跃 run 列表」的本地 running 会话标记为结束（意外中断兜底）。 */
   alignWithServer: (runningSessionIds: string[]) => void
+  /**
+   * 全量对账（统一绑定层）：以「当前可见全会话 id + 服务端活跃 run 列表」整体重建 running，
+   * 缺失会话补 done(灰)，服务端活跃的强制 running，服务端已不在活跃的本地 running 转 interrupted(红)。
+   * 由侧栏 reload / 统一绑定入口调用，组件不自建分支。
+   */
+  reconcileAll: (
+    allSessionIds: string[],
+    opts?: {
+      runningSessionIds?: string[]
+      /** 每会话最近一次已结束 run 的持久化结局：有值且本地无 running 时按此补真灰/真红（服务端权威） */
+      outcomes?: Record<string, 'done' | 'interrupted'>
+    },
+  ) => void
   resetRunning: (running: Record<string, LiveRunInfo>) => void
 }
 
@@ -106,6 +119,66 @@ export const useLiveRunsStore = create<LiveRunsState>((set, get) => ({
             startedAt: new Date().toISOString(),
           }
           changed = true
+        }
+      }
+      if (!changed) return s
+      return { running, nonce: s.nonce + 1 }
+    })
+  },
+  reconcileAll: (allSessionIds, opts) => {
+    const serverRunning = new Set(opts?.runningSessionIds ?? [])
+    const serverOutcomes = opts?.outcomes ?? {}
+    set((s) => {
+      const now = new Date().toISOString()
+      const nowMs = Date.now()
+      let changed = false
+      const running = { ...s.running }
+      const seen = new Set<string>()
+      for (const sid of allSessionIds) {
+        if (!sid || sid === 'new') continue
+        seen.add(sid)
+        const prev = running[sid]
+        let next: LiveRunInfo
+        if (serverRunning.has(sid)) {
+          // 服务端权威：仍在跑（以本地保留的 requestId 优先，缺失则占位）
+          next = {
+            state: 'running',
+            requestId: prev?.requestId ?? '',
+            startedAt: prev?.startedAt ?? now,
+          }
+        } else if (prev) {
+          // 有本地记录：running 且服务端不在活跃 → 意外中断（红）；否则保留原态
+          next =
+            prev.state === 'running'
+              ? { state: 'interrupted', requestId: prev.requestId, startedAt: prev.startedAt }
+              : prev
+        } else {
+          // 无本地记录且不在活跃：仅当服务端返回持久化结局才补状态点。
+          // 服务端 recentOutcomes 只返回 30 分钟窗口内的会话 → 长时间未使用的会话不建记录、无状态点。
+          const persisted = serverOutcomes[sid]
+          if (!persisted) continue
+          next = {
+            state: persisted === 'interrupted' ? 'interrupted' : 'done',
+            requestId: '',
+            startedAt: now,
+          }
+        }
+        if (next.state !== prev?.state || next.requestId !== prev?.requestId) {
+          running[sid] = next
+          changed = true
+        }
+      }
+      // 状态点策略：只展示最近 30 分钟内对话过的会话。
+      // 清理「不在可见列表 或 超出窗口（最后对话已超过 30 分钟）」的本地运行态记录，
+      // 让长时间未使用的会话不再显示任何状态点（含灰点）。
+      for (const sid of Object.keys(running)) {
+        const info = running[sid]!
+        const inWindow = info.startedAt && nowMs - Date.parse(info.startedAt) < 30 * 60 * 1000
+        if (!seen.has(sid) || !inWindow) {
+          if (!serverRunning.has(sid)) {
+            delete running[sid]
+            changed = true
+          }
         }
       }
       if (!changed) return s

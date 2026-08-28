@@ -170,9 +170,8 @@ export async function apiPatch<T>(path: string, body?: unknown): Promise<T> {
 
 export const workspaceApi = {
   listAgents: () => apiGet<import('@waw/shared-types').Agent[]>('/agents'),
-  /** 当前用户所有活跃 run 的 sessionId（意外中断时前端对齐运行态用） */
-  listRunningSessions: () =>
-    apiGet<{ sessionIds: string[] }>('/sessions/running').then((r) => r.sessionIds),
+  /** 当前用户所有活跃 run 的 sessionId + 每会话最近一次已结束 run 的持久化结局（前端对账运行态用） */
+  listRunningSessions: () => apiGet<SessionRunningStates>('/sessions/running'),
   listSessions: (includeArchived = false) =>
     apiGet<import('@waw/shared-types').Session[]>(
       includeArchived ? '/sessions?includeArchived=1' : '/sessions',
@@ -186,6 +185,11 @@ export const workspaceApi = {
   deleteSession: (id: string) => apiDelete(`/sessions/${encodeURIComponent(id)}`),
   clearActiveSessions: () => apiDelete<{ deleted: string[] }>('/sessions'),
   listTools: () => apiGet<import('@waw/shared-types').ToolDefinition[]>('/tools'),
+}
+
+export interface SessionRunningStates {
+  sessionIds: string[]
+  outcomes: Record<string, 'done' | 'interrupted'>
 }
 
 export const workspacesApi = {
@@ -213,9 +217,19 @@ export const workspacesApi = {
   },
 }
 
+export interface SessionContextStats {
+  usedTokens: number
+  limitTokens: number
+  thresholdTokens: number
+  compressed: boolean
+  wouldCompress: boolean
+}
+
 export const sessionsApi = {
   updateMeta: (id: string, body: import('@waw/shared-types').UpdateSessionRequest) =>
     apiPatch<import('@waw/shared-types').Session>(`/sessions/${encodeURIComponent(id)}`, body),
+  getContext: (id: string) =>
+    apiGet<SessionContextStats>(`/sessions/${encodeURIComponent(id)}/context`),
 }
 
 export const pluginHubApi = {

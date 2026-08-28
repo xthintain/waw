@@ -1,7 +1,10 @@
 // Shell 族共用执行：本机 runShell 与远端 remote.exec 同一出口，供 shell_exec / register_tool 复用。
 import { runShell, type RunShellResult } from '../../shared/run-shell'
+import { layerLogger } from '../../shared/logger'
 import type { SshRemoteService } from '../remote/ssh-remote.service'
 import type { ToolContext } from './tool-registry'
+
+const log = layerLogger('run-command-in-context', 'tool', 'basic')
 
 export type CommandExecResult = RunShellResult & {
   cwd?: string
@@ -35,31 +38,43 @@ export async function runCommandInToolContext(opts: {
   env?: Record<string, string>
 }): Promise<CommandExecResult> {
   const { command, cwd, timeoutMs, ctx, remote } = opts
+  const start = Date.now()
+  log.debug(
+    { cwd, remoteTargetId: ctx.remoteTargetId, event: 'shell.run.start' },
+    'run command in context start',
+  )
 
+  let result: CommandExecResult
   if (ctx.remoteTargetId && remote) {
-    const result = await remote.exec(ctx.remoteTargetId, command, {
+    const res = await remote.exec(ctx.remoteTargetId, command, {
       cwd,
       timeoutMs,
       signal: ctx.signal,
     })
-    return {
-      stdout: result.stdout,
-      stderr: result.stderr,
-      exitCode: result.exitCode,
+    result = {
+      stdout: res.stdout,
+      stderr: res.stderr,
+      exitCode: res.exitCode,
       timedOut: false,
       truncated: false,
       cwd,
       remoteTargetId: ctx.remoteTargetId,
     }
+  } else {
+    const res = await runShell({
+      command,
+      cwd,
+      timeoutMs,
+      signal: ctx.signal,
+      cgroupPath: ctx.cgroupPath,
+      systemdSlice: ctx.systemdSlice,
+      env: opts.env,
+    })
+    result = { ...res, cwd }
   }
-  const result = await runShell({
-    command,
-    cwd,
-    timeoutMs,
-    signal: ctx.signal,
-    cgroupPath: ctx.cgroupPath,
-    systemdSlice: ctx.systemdSlice,
-    env: opts.env,
-  })
-  return { ...result, cwd }
+  log.debug(
+    { cwd, exitCode: result.exitCode, ms: Date.now() - start, event: 'shell.run.done' },
+    'run command in context done',
+  )
+  return result
 }

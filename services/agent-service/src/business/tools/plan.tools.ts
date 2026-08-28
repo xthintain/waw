@@ -11,6 +11,9 @@ import { SessionPlanService } from '../plans/session-plan.service'
 import { planApprovalRequired } from '../plans/plan-approval-policy'
 import type { ToolContext, ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('plan-tools', 'tool', 'basic')
 
 function textResult(data: unknown, isError = false): CallToolResult {
   return {
@@ -119,9 +122,19 @@ export function registerPlanTools(
   }
 
   wrap(planCreateTool, async (args, ctx) => {
+    const requestId = ctx.requestId
+    log.info(
+      { requestId, event: 'plan.create.start', kind: args.kind ?? undefined },
+      'cmd::plan::create start',
+    )
+    const t0 = Date.now()
     const err = requireSession(ctx)
     if (err) return err
     if (!ctx.planApproved) {
+      log.warn(
+        { requestId, event: 'plan.create.pending_approval', ms: Date.now() - t0 },
+        'cmd::plan::create pending approval',
+      )
       return textResult(
         planApprovalRequired('create', args as Record<string, unknown>, {
           title: typeof args.title === 'string' ? args.title : undefined,
@@ -136,13 +149,32 @@ export function registerPlanTools(
         kind: args.kind as SessionPlanKind | undefined,
         title: typeof args.title === 'string' ? args.title : undefined,
       })
+      log.info(
+        { requestId, event: 'plan.create.done', ms: Date.now() - t0, planId: plan.id },
+        'cmd::plan::create done',
+      )
       return textResult({ ok: true, ...plans.summaryForModel(plan), created: true })
     } catch (e) {
+      log.error(
+        {
+          requestId,
+          event: 'plan.create.failed',
+          ms: Date.now() - t0,
+          err: e instanceof Error ? e.message : String(e),
+        },
+        'cmd::plan::create failed',
+      )
       return textResult({ error: e instanceof Error ? e.message : String(e) }, true)
     }
   })
 
   wrap(planUpdateTodoTool, async (args, ctx) => {
+    const requestId = ctx.requestId
+    log.info(
+      { requestId, event: 'plan.update_todo.start', todoId: args.todoId ?? undefined },
+      'cmd::plan::update_todo start',
+    )
+    const t0 = Date.now()
     const err = requireSession(ctx)
     if (err) return err
     // todo 更新无需用户确认（仅创建 plan 需确认）
@@ -155,31 +187,85 @@ export function registerPlanTools(
       title,
       status,
     })
-    if (!plan) return textResult({ error: 'no active plan or todo' }, true)
+    if (!plan) {
+      log.warn(
+        {
+          requestId,
+          event: 'plan.update_todo.failed',
+          ms: Date.now() - t0,
+          reason: 'no active plan or todo',
+        },
+        'cmd::plan::update_todo no active plan or todo',
+      )
+      return textResult({ error: 'no active plan or todo' }, true)
+    }
+    log.info(
+      {
+        requestId,
+        event: 'plan.update_todo.done',
+        ms: Date.now() - t0,
+        todoId: args.todoId ?? undefined,
+      },
+      'cmd::plan::update_todo done',
+    )
     return textResult({ ok: true, ...plans.summaryForModel(plan) })
   })
 
   wrap(planDeleteTodoTool, async (args, ctx) => {
+    const requestId = ctx.requestId
+    log.info(
+      { requestId, event: 'plan.delete_todo.start', todoId: args.todoId ?? undefined },
+      'cmd::plan::delete_todo start',
+    )
+    const t0 = Date.now()
     const err = requireSession(ctx)
     if (err) return err
     // todo 删除无需用户确认
     const plan = plans.deleteTodo(ctx.sessionId!, ctx.userId!, String(args.todoId ?? ''))
-    if (!plan) return textResult({ error: 'no active plan or todo' }, true)
+    if (!plan) {
+      log.warn(
+        {
+          requestId,
+          event: 'plan.delete_todo.failed',
+          ms: Date.now() - t0,
+          reason: 'no active plan or todo',
+        },
+        'cmd::plan::delete_todo no active plan or todo',
+      )
+      return textResult({ error: 'no active plan or todo' }, true)
+    }
+    log.info(
+      {
+        requestId,
+        event: 'plan.delete_todo.done',
+        ms: Date.now() - t0,
+        todoId: args.todoId ?? undefined,
+      },
+      'cmd::plan::delete_todo done',
+    )
     return textResult({ ok: true, ...plans.summaryForModel(plan) })
   })
 
   wrap(planClearTool, async (_args, ctx) => {
+    const requestId = ctx.requestId
+    log.info({ requestId, event: 'plan.clear.start' }, 'cmd::plan::clear start')
+    const t0 = Date.now()
     const err = requireSession(ctx)
     if (err) return err
     // 清除 plan 无需用户确认
     plans.clear(ctx.sessionId!, ctx.userId!)
+    log.info({ requestId, event: 'plan.clear.done', ms: Date.now() - t0 }, 'cmd::plan::clear done')
     return textResult({ ok: true, plan: null, cleared: true })
   })
 
   wrap(planGetTool, async (_args, ctx) => {
+    const requestId = ctx.requestId
+    log.info({ requestId, event: 'plan.get.start' }, 'cmd::plan::get start')
+    const t0 = Date.now()
     const err = requireSession(ctx)
     if (err) return err
     const plan = plans.get(ctx.sessionId!, ctx.userId!)
+    log.info({ requestId, event: 'plan.get.done', ms: Date.now() - t0 }, 'cmd::plan::get done')
     return textResult(plans.summaryForModel(plan))
   })
 }

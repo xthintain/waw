@@ -1,6 +1,9 @@
 // 将 Claude / Codex 原始 MCP 条目规范化为可安装候选（stdio）或跳过原因。
 import type { InstallPluginRequest, McpHubConfig } from '@waw/shared-types'
 import { expandEnvRecord, expandEnvTemplates } from './expand-env'
+import { layerLogger } from '../../../shared/logger'
+
+const log = layerLogger('normalize-mcp-entry', 'plugin', 'basic')
 
 export type ParsedMcpCandidate =
   | {
@@ -42,6 +45,7 @@ export function normalizeMcpServerEntry(
   if (!id) return { ok: false, name: String(name), reason: 'empty server name' }
 
   if (raw.enabled === false) {
+    log.debug({ name: id, event: 'mcp_entry.disabled' }, 'mcp entry disabled')
     return { ok: false, name: id, reason: 'disabled (enabled=false)' }
   }
 
@@ -82,6 +86,7 @@ export function normalizeMcpServerEntry(
   }
 
   const prefix = opts?.descriptionPrefix ?? 'imported MCP'
+  log.debug({ name: id, event: 'mcp_entry.normalized' }, 'mcp entry normalized to stdio')
   return {
     ok: true,
     name: id,

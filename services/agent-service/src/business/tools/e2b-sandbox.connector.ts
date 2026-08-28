@@ -2,7 +2,34 @@
 // - 按需连接：不常驻长连接；每次执行前确保已连接（无 sandboxId → create；有 → connect 自动 resume 休眠）。
 // - 读 env 配置：E2B_API_KEY / E2B_DOMAIN / E2B_API_URL / E2B_SANDBOX_URL / E2B_TEMPLATE。
 // - SandboxFactory 可注入，便于单测 mock 掉真实 e2b import。
-import type { SandboxLike } from './e2b-sandbox.tool'
+// SandboxLike 由 e2b-sandbox.tool 定义；为避免 tool→connector→tool 循环依赖，
+// connector 改为本地定义最小抽象（与 tool 中结构兼容），不再反向 import tool。
+export interface SandboxLike {
+  sandboxId: string
+  commands: {
+    run(
+      cmd: string,
+      opts?: {
+        cwd?: string
+        timeoutMs?: number
+        user?: string
+        envs?: Record<string, string>
+      },
+    ): Promise<{
+      stdout: string
+      stderr: string
+      exitCode?: number
+    }>
+  }
+  files: {
+    write(path: string, data: string): Promise<unknown>
+    read(path: string): Promise<string>
+  }
+  kill(): Promise<unknown>
+}
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('e2b-sandbox-connector', 'tool', 'basic')
 
 export interface E2bSandboxConfig {
   apiKey?: string
@@ -136,10 +163,12 @@ export class E2bSandboxConnector {
       })
       this.sandbox = s
       this.sandboxId = s.sandboxId
+      log.info({ event: 'e2b.connector.created', sandboxId: s.sandboxId })
       return s
     }
     // 有 sandboxId 但连接已失效/休眠：重新 connect（自动 resume）
     this.sandbox = await this.factory.connect(this.sandboxId, this.connectionOpts())
+    log.info({ event: 'e2b.connector.reconnected', sandboxId: this.sandboxId })
     return this.sandbox
   }
 
@@ -148,17 +177,44 @@ export class E2bSandboxConnector {
     opts?: { cwd?: string; timeoutMs?: number; user?: string; envs?: Record<string, string> },
   ): Promise<{ stdout: string; stderr: string; exitCode?: number }> {
     const s = await this.ensureSandbox()
-    return s.commands.run(command, opts)
+    const t0 = Date.now()
+    try {
+      const r = await s.commands.run(command, opts)
+      log.info(
+        {
+          event: 'e2b.connector.run.done',
+          sandboxId: s.sandboxId,
+          ms: Date.now() - t0,
+          exitCode: r.exitCode,
+        },
+        'e2b sandbox run done',
+      )
+      return r
+    } catch (err) {
+      log.error(
+        {
+          event: 'e2b.connector.run.failed',
+          sandboxId: s.sandboxId,
+          ms: Date.now() - t0,
+          err: err instanceof Error ? err.message : String(err),
+        },
+        'e2b sandbox run failed',
+      )
+      throw err
+    }
   }
 
   async writeFile(path: string, data: string): Promise<void> {
     const s = await this.ensureSandbox()
     await s.files.write(path, data)
+    log.debug({ event: 'e2b.connector.write_file', sandboxId: s.sandboxId, path })
   }
 
   async readFile(path: string): Promise<string> {
     const s = await this.ensureSandbox()
-    return s.files.read(path)
+    const data = await s.files.read(path)
+    log.debug({ event: 'e2b.connector.read_file', sandboxId: s.sandboxId, path })
+    return data
   }
 
   /** 返回当前连接配置（含 sandboxId，供写入历史）。 */
@@ -169,6 +225,7 @@ export class E2bSandboxConnector {
   /** 更新连接配置并重置当前连接：下次 ensure 用新地址。 */
   updateConfig(partial: Partial<E2bSandboxConfig>): void {
     this.config = { ...this.config, ...partial }
+    log.info({ event: 'e2b.connector.update_config' })
     // 断开已建立的连接（若有），确保下次用新配置重新连接
     this.sandbox = undefined
     this.sandboxId = undefined
@@ -193,6 +250,7 @@ export class E2bSandboxConnector {
   async kill(): Promise<void> {
     const s = await this.ensureSandbox()
     await s.kill()
+    log.info({ event: 'e2b.connector.killed', sandboxId: s.sandboxId })
     this.sandbox = undefined
     this.sandboxId = undefined
   }

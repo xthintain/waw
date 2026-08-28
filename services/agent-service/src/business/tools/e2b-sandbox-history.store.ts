@@ -4,6 +4,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { E2bSandboxConfig } from './e2b-sandbox.connector'
 import type { PrismaService } from '../../db/prisma.service'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('e2b-history-store', 'db', 'basic')
 
 export interface E2bSandboxHistoryRecord {
   id: string
@@ -42,35 +45,60 @@ export class E2bSandboxHistoryStore {
 
   /** 记录（按 sandboxId 或 apiUrl+sandboxUrl 匹配，已存在则更新）。有 prisma 写 DB，否则写文件。 */
   async record(cfg: E2bSandboxConfig): Promise<void> {
+    log.debug({ event: 'e2b_history.record.start', sandboxId: cfg.sandboxId, db: this.usePrisma })
+    const t0 = Date.now()
     if (this.usePrisma && this.prisma) {
       const p = this.prisma
-      const existing = await p.wawE2bSandboxHistory.findFirst({
-        where: {
-          OR: [
-            ...(cfg.sandboxId ? [{ sandboxId: cfg.sandboxId }] : []),
-            ...(cfg.apiUrl || cfg.sandboxUrl
-              ? [{ apiUrl: cfg.apiUrl ?? null, sandboxUrl: cfg.sandboxUrl ?? null }]
-              : []),
-          ],
-        },
-      })
-      const data = {
-        apiUrl: cfg.apiUrl,
-        sandboxUrl: cfg.sandboxUrl,
-        apiKey: cfg.apiKey,
-        domain: cfg.domain,
-        template: cfg.template,
-        debug: cfg.debug ?? false,
-        sandboxId: cfg.sandboxId,
+      try {
+        const existing = await p.wawE2bSandboxHistory.findFirst({
+          where: {
+            OR: [
+              ...(cfg.sandboxId ? [{ sandboxId: cfg.sandboxId }] : []),
+              ...(cfg.apiUrl || cfg.sandboxUrl
+                ? [{ apiUrl: cfg.apiUrl ?? null, sandboxUrl: cfg.sandboxUrl ?? null }]
+                : []),
+            ],
+          },
+        })
+        const data = {
+          apiUrl: cfg.apiUrl,
+          sandboxUrl: cfg.sandboxUrl,
+          apiKey: cfg.apiKey,
+          domain: cfg.domain,
+          template: cfg.template,
+          debug: cfg.debug ?? false,
+          sandboxId: cfg.sandboxId,
+        }
+        if (existing) {
+          await p.wawE2bSandboxHistory.update({ where: { id: existing.id }, data })
+        } else {
+          await p.wawE2bSandboxHistory.create({ data })
+        }
+        log.info({
+          event: 'e2b_history.record.done',
+          ms: Date.now() - t0,
+          db: true,
+          sandboxId: cfg.sandboxId,
+          updated: Boolean(existing),
+        })
+        return
+      } catch (err) {
+        log.warn({
+          event: 'e2b_history.record.failed',
+          ms: Date.now() - t0,
+          db: true,
+          err: err instanceof Error ? err.message : String(err),
+        })
+        throw err
       }
-      if (existing) {
-        await p.wawE2bSandboxHistory.update({ where: { id: existing.id }, data })
-      } else {
-        await p.wawE2bSandboxHistory.create({ data })
-      }
-      return
     }
     this.recordFile(cfg)
+    log.info({
+      event: 'e2b_history.record.done',
+      ms: Date.now() - t0,
+      db: false,
+      sandboxId: cfg.sandboxId,
+    })
   }
 
   private recordFile(cfg: E2bSandboxConfig): void {
@@ -111,11 +139,13 @@ export class E2bSandboxHistoryStore {
 
   /** 最近 N 条（脱敏 apiKey）。 */
   async list(limit = 50): Promise<E2bSandboxHistoryRecord[]> {
+    log.debug({ event: 'e2b_history.list.start', limit, db: this.usePrisma })
     if (this.usePrisma && this.prisma) {
       const rows = await this.prisma.wawE2bSandboxHistory.findMany({
         orderBy: { updatedAt: 'desc' },
         take: limit,
       })
+      log.info({ event: 'e2b_history.list.done', db: true, count: rows.length })
       return rows.map((r) => ({
         id: r.id,
         name: r.name ?? undefined,
@@ -130,13 +160,16 @@ export class E2bSandboxHistoryStore {
         updatedAt: r.updatedAt.toISOString(),
       }))
     }
-    return this.loadFile()
+    const out = this.loadFile()
       .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
       .slice(0, limit)
       .map((r) => ({ ...r, apiKey: maskApiKey(r.apiKey) }))
+    log.info({ event: 'e2b_history.list.done', db: false, count: out.length })
+    return out
   }
 
   async getById(id: string): Promise<E2bSandboxHistoryRecord | undefined> {
+    log.debug({ event: 'e2b_history.get_by_id.start', id, db: this.usePrisma })
     if (this.usePrisma && this.prisma) {
       const r = await this.prisma.wawE2bSandboxHistory.findUnique({ where: { id } })
       if (!r) return undefined
@@ -158,6 +191,7 @@ export class E2bSandboxHistoryStore {
   }
 
   async getBySandboxId(sandboxId: string): Promise<E2bSandboxHistoryRecord | undefined> {
+    log.debug({ event: 'e2b_history.get_by_sandbox.start', sandboxId, db: this.usePrisma })
     if (this.usePrisma && this.prisma) {
       const r = await this.prisma.wawE2bSandboxHistory.findUnique({ where: { sandboxId } })
       if (!r) return undefined

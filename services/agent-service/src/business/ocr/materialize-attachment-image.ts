@@ -13,6 +13,9 @@ import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
 import { randomUUID } from 'node:crypto'
 import type { AttachmentRef } from '@waw/shared-types'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('materialize-attachment-image', 'llm', 'basic')
 
 export function defaultUploadLocalRoots(env: NodeJS.ProcessEnv = process.env): string[] {
   const roots: string[] = []
@@ -83,8 +86,10 @@ export async function materializeAttachmentImage(opts: {
   fetchImpl?: typeof fetch
 }): Promise<{ path: string; cleanup: () => void } | { error: string }> {
   const env = opts.env ?? process.env
+  log.debug({ attachmentId: opts.attachment.id }, 'materialize attachment start')
   const local = findLocalUploadByAttachmentId(opts.attachment.id, defaultUploadLocalRoots(env))
   if (local) {
+    log.debug({ attachmentId: opts.attachment.id, local }, 'materialize attachment from local')
     return { path: local, cleanup: () => undefined }
   }
 
@@ -104,7 +109,12 @@ export async function materializeAttachmentImage(opts: {
       signal: opts.signal,
     })
     if (!res.ok) {
-      return { error: `fetch attachment failed: HTTP ${res.status}` }
+      const err = `fetch attachment failed: HTTP ${res.status}`
+      log.warn(
+        { attachmentId: opts.attachment.id, status: res.status, err },
+        'materialize attachment failed',
+      )
+      return { error: err }
     }
     const buf = Buffer.from(await res.arrayBuffer())
     const dir = join(tmpdir(), 'waw-read-image')
@@ -112,6 +122,10 @@ export async function materializeAttachmentImage(opts: {
     const ext = guessExt(opts.attachment.filename, opts.attachment.contentType)
     const path = join(dir, `${opts.attachment.id}-${randomUUID()}${ext}`)
     await pipeline(Readable.from(buf), createWriteStream(path))
+    log.debug(
+      { attachmentId: opts.attachment.id, path, bytes: buf.length },
+      'materialize attachment fetched',
+    )
     return {
       path,
       cleanup: () => {
@@ -123,7 +137,9 @@ export async function materializeAttachmentImage(opts: {
       },
     }
   } catch (err) {
-    return { error: err instanceof Error ? err.message : String(err) }
+    const msg = err instanceof Error ? err.message : String(err)
+    log.warn({ attachmentId: opts.attachment.id, err: msg }, 'materialize attachment failed')
+    return { error: msg }
   }
 }
 

@@ -2,8 +2,12 @@ import type { ValidateWorkflowResult, WorkflowPrompt } from '@waw/shared-types'
 import { collectUpstreamIds, isWorkflowLink, walkInputs } from './types'
 import { getNodeDefinition, knownClassTypes } from '../nodes/catalog'
 import { listInputEntries, typesCompatible } from '../nodes/comfy-schema'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('workflow-validate', 'workflow', 'basic')
 
 export function validateWorkflowPrompt(prompt: unknown): ValidateWorkflowResult {
+  const startedAt = Date.now()
   if (!prompt || typeof prompt !== 'object' || Array.isArray(prompt)) {
     return { ok: false, errors: ['prompt must be an object map of nodeId → node'] }
   }
@@ -87,6 +91,10 @@ export function validateWorkflowPrompt(prompt: unknown): ValidateWorkflowResult 
     errors.push('graph contains a cycle')
   }
 
+  log.debug(
+    { nodeCount: ids.length, errorCount: errors.length, ms: Date.now() - startedAt },
+    'workflow validate done',
+  )
   if (errors.length) return { ok: false, errors: [...new Set(errors)] }
   return { ok: true, order: order! }
 }

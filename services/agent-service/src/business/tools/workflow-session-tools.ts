@@ -6,6 +6,9 @@ import {
   type WorkflowFillSlot,
 } from '../../workflow/graph/fill-slots'
 import type { OpenAiTool } from '../tools/tool-registry'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('workflow-session-tools', 'tool', 'basic')
 
 /** 绑定模板会话下隐藏的建图类工具 */
 export const WORKFLOW_GRAPH_TOOL_NAMES = new Set([
@@ -48,12 +51,17 @@ export function workflowFillSystemOverlay(
     .join('\n')
 }
 
-export function buildSystemPromptForSession(opts: {
+export async function buildSystemPromptForSession(opts: {
   boundTemplate?: WorkflowTemplate | null
   fillSlots?: WorkflowFillSlot[]
-}): string {
+}): Promise<string> {
   if (!opts.boundTemplate) return AGENT_SYSTEM_PROMPT
-  const slots = opts.fillSlots ?? extractFillSlots(opts.boundTemplate.prompt)
+  const slots = opts.fillSlots ?? (await extractFillSlots(opts.boundTemplate.prompt))
+  log.debug({
+    event: 'workflow_session.build_overlay',
+    templateId: opts.boundTemplate.id,
+    slotCount: slots.length,
+  })
   return AGENT_SYSTEM_PROMPT + workflowFillSystemOverlay(opts.boundTemplate, slots)
 }
 

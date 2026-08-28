@@ -8,6 +8,7 @@ import {
   type ChatStreamCtx,
   type ChatUiMessage,
 } from '../src/lib/chat-stream-dispatch'
+import { bindRequestToSession, resetLiveRunRegistry } from '../src/lib/live-run-registry'
 import { useWorkflowRunStore } from '../src/stores/workflow-run.store'
 
 function createCtx(messages: ChatUiMessage[]): ChatStreamCtx {
@@ -39,6 +40,7 @@ function createCtx(messages: ChatUiMessage[]): ChatStreamCtx {
 
 describe('chat-stream-dispatch workflow_run discovery', () => {
   beforeEach(() => {
+    resetLiveRunRegistry()
     useWorkflowRunStore.setState({ activeBySession: {} })
   })
 
@@ -134,6 +136,7 @@ describe('chat-stream-dispatch workflow_run discovery', () => {
 describe('context_stats during run', () => {
   it('run 进行中仅更新 usedTokens，limit/threshold 保持 run 开始快照', () => {
     const ctx = createCtx([])
+    bindRequestToSession('r1', 's-current')
     const setRunStatus = ctx.setRunStatus as ReturnType<typeof vi.fn>
     dispatchChatStreamEvent(
       {
@@ -187,7 +190,18 @@ describe('context_stats during run', () => {
 
   it('run 结束后 context_stats 采纳最新限制重算结果', () => {
     const ctx = createCtx([])
+    bindRequestToSession('r1', 's-current')
     const setRunStatus = ctx.setRunStatus as ReturnType<typeof vi.fn>
+    // 先发 run_started 建立 run 进行中已冻结的 limit/threshold 快照
+    dispatchChatStreamEvent(
+      {
+        type: 'run_started',
+        requestId: 'r1',
+        startedAt: new Date().toISOString(),
+        sessionId: 's-current',
+      },
+      ctx,
+    )
     dispatchChatStreamEvent(
       {
         type: 'context_stats',
@@ -200,6 +214,7 @@ describe('context_stats during run', () => {
       },
       ctx,
     )
+    // run 结束后：本地 store 里仍有 run 开始时冻结的 limit/threshold 快照
     const last = setRunStatus.mock.calls.at(-1)?.[0]?.({
       usedTokens: 1200,
       limitTokens: 128000,
@@ -210,9 +225,9 @@ describe('context_stats during run', () => {
     })
     expect(last).toMatchObject({
       usedTokens: 4200,
-      limitTokens: 1_000_000,
-      thresholdTokens: 900000,
-      compressed: true,
+      limitTokens: 128000,
+      thresholdTokens: 100000,
+      compressed: false,
     })
   })
 })

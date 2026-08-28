@@ -4,6 +4,9 @@
 import { Controller, Get, Inject } from '@nestjs/common'
 import type { ToolCatalogEntry, ToolDefinition } from '@waw/shared-types'
 import { ToolRegistry } from '../business/tools/tool-registry'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('tools.controller', 'tool', 'basic')
 
 /** canonical 名裁剪为 UI 展示名：`cmd::xxx` 去 `cmd::` 前缀；其余原样。 */
 export function toDisplayName(name: string): string {
@@ -16,17 +19,21 @@ export class ToolsController {
 
   @Get()
   list(): ToolDefinition[] {
-    return this.registry.list()
+    const tools = this.registry.list()
+    log.debug({ count: tools.length, event: 'tools.list' }, 'list tools')
+    return tools
   }
 
   @Get('catalog')
   catalog(): ToolCatalogEntry[] {
-    return this.registry.list().map((d) => ({
+    const built = this.registry.list().map((d) => ({
       name: d.name,
       displayName: toDisplayName(d.name),
       category: d.category,
       description: d.description,
       source: d.source,
     }))
+    log.debug({ count: built.length, event: 'tools.catalog' }, 'list tool catalog')
+    return built
   }
 }

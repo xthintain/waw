@@ -69,10 +69,21 @@ export class RemoteAgentGateway implements OnGatewayConnection {
         )
       }
       client.on('message', onFirst)
-      log.info({ agentId: verified.agentId }, 'remote-agent ws connected, awaiting hello')
+      log.info(
+        {
+          agentId: verified.agentId,
+          layer: 'remote',
+          detail: 'basic',
+          event: 'remote.ws.connecting',
+        },
+        'remote-agent ws connected, awaiting hello',
+      )
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'auth failed'
-      log.warn({ msg }, 'remote-agent ws rejected')
+      log.warn(
+        { msg, layer: 'remote', detail: 'basic', event: 'remote.ws.rejected' },
+        'remote-agent ws rejected',
+      )
       client.close(4001, msg)
     }
   }

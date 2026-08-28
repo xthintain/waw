@@ -4,6 +4,9 @@ import type { ConversationMemory } from '../conversation-memory'
 import { SessionGoalService } from '../goals/session-goal.service'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('goal-tools', 'tool', 'basic')
 
 function goalJson(goal: SessionGoal | null, extra?: Record<string, unknown>): CallToolResult {
   const remaining =
@@ -60,18 +63,33 @@ export function registerGoalTools(registry: ToolRegistry, memory: ConversationMe
     )
 
   wrap(getGoalTool, async (_args, ctx) => {
+    const requestId = ctx.requestId
+    log.info({ requestId, event: 'goal.get.start' }, 'cmd::goal::get start')
+    const t0 = Date.now()
     if (!ctx.sessionId || !ctx.userId) {
       return { content: [{ type: 'text', text: 'session context required' }], isError: true }
     }
-    return goalJson(goals.get(ctx.sessionId, ctx.userId))
+    const r = goalJson(goals.get(ctx.sessionId, ctx.userId))
+    log.info({ requestId, event: 'goal.get.done', ms: Date.now() - t0 }, 'cmd::goal::get done')
+    return r
   })
 
   wrap(updateGoalTool, async (args, ctx) => {
+    const requestId = ctx.requestId
+    log.info(
+      { requestId, event: 'goal.update.start', status: args.status ?? undefined },
+      'cmd::goal::update start',
+    )
+    const t0 = Date.now()
     if (!ctx.sessionId || !ctx.userId) {
       return { content: [{ type: 'text', text: 'session context required' }], isError: true }
     }
     const status = String(args.status ?? '')
     if (status !== 'complete') {
+      log.warn(
+        { requestId, event: 'goal.update.failed', ms: Date.now() - t0, reason: 'invalid status' },
+        'cmd::goal::update invalid status',
+      )
       return {
         content: [
           {
@@ -84,6 +102,10 @@ export function registerGoalTools(registry: ToolRegistry, memory: ConversationMe
     }
     const cur = goals.get(ctx.sessionId, ctx.userId)
     if (!cur || cur.status !== 'active') {
+      log.warn(
+        { requestId, event: 'goal.update.failed', ms: Date.now() - t0, reason: 'no active goal' },
+        'cmd::goal::update no active goal',
+      )
       return {
         content: [{ type: 'text', text: 'no active goal to complete' }],
         isError: true,
@@ -96,6 +118,10 @@ export function registerGoalTools(registry: ToolRegistry, memory: ConversationMe
         : completed && completed.timeUsedSeconds > 0
           ? `Goal achieved. Report final time: ${completed.timeUsedSeconds}s.`
           : undefined
+    log.info(
+      { requestId, event: 'goal.update.done', ms: Date.now() - t0 },
+      'cmd::goal::update done',
+    )
     return goalJson(completed, report ? { completionBudgetReport: report } : undefined)
   })
 }

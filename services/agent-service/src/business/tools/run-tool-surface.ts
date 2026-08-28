@@ -3,6 +3,9 @@ import type { ToolDefinition } from '@waw/shared-types'
 import { BUILTIN_PLUGIN_ID } from './builtin-ids'
 import { withActionDescription } from './tool-action-description'
 import type { OpenAiTool, ToolRegistry } from './tool-registry'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('run-tool-surface', 'tool', 'basic')
 
 export const DEFAULT_TOOL_CATALOG_LIMIT = 40
 
@@ -65,6 +68,7 @@ export class RunToolSurface {
         continue
       }
       this.advertised.add(name)
+      log.debug({ event: 'tool_surface.advertise', name })
       added.push(name)
     }
     return added

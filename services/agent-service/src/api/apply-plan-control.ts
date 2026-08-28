@@ -1,8 +1,35 @@
 // plan_control 纯业务应用（gateway 薄封装）；用户 slash/UI 免 HITL。
 import type { AgentControlMessage, SessionPlan } from '@waw/shared-types'
 import type { SessionPlanService } from '../business/plans/session-plan.service'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('apply-plan-control', 'run', 'basic')
 
 export function applyPlanControl(
+  plans: SessionPlanService,
+  sessionId: string,
+  userId: string,
+  payload: Extract<AgentControlMessage, { type: 'plan_control' }>,
+): SessionPlan | null {
+  log.debug(
+    { sessionId, userId, action: payload.action, event: 'plan_control.start' },
+    'apply plan control start',
+  )
+  try {
+    const result = applyPlanControlInner(plans, sessionId, userId, payload)
+    log.debug(
+      { sessionId, action: payload.action, event: 'plan_control.done' },
+      'plan control applied',
+    )
+    return result
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    log.warn({ sessionId, action: payload.action, err: msg, event: 'plan_control.failed' }, msg)
+    throw err
+  }
+}
+
+function applyPlanControlInner(
   plans: SessionPlanService,
   sessionId: string,
   userId: string,

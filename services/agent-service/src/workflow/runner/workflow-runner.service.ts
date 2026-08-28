@@ -18,6 +18,7 @@ import { ToolExecutor } from '../../business/tools/tool-executor'
 import { ToolRegistry } from '../../business/tools/tool-registry'
 import { PluginHubService } from '../../business/plugin-hub/plugin-hub.service'
 import type { PrismaService } from '../../db/prisma.service'
+import { buildAgentSystemPrompt } from '../../agents/build-agent-system-prompt'
 import { rootLogger } from '../../shared/logger'
 import { mergeResources } from '../graph/types'
 import { validateWorkflowPrompt } from '../graph/validate'
@@ -206,6 +207,7 @@ export class WorkflowRunnerService {
           getToolUseCount: this.pluginHub
             ? (pluginId: string) => this.pluginHub!.getUseCount(pluginId)
             : undefined,
+          buildSystemPrompt: (o) => buildAgentSystemPrompt(o),
           onProgress: (snap) => this.patchProgress(runId, snap),
         })
         if (result.status === 'completed') {

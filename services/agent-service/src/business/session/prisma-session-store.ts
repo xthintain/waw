@@ -3,6 +3,9 @@ import type { LlmReasoningEffort } from '@waw/shared-types'
 import type { PrismaService } from '../../db/prisma.service'
 import type { GitInfoService } from '../git/git-info.service'
 import type { SessionMetaPatch, SessionRecord, SessionStore } from '../session-store'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('prisma-session-store', 'db', 'basic')
 
 function newSessionId(): string {
   return `s${randomUUID().replace(/-/g, '').slice(0, 10)}`
@@ -53,6 +56,7 @@ export class PrismaSessionStore implements SessionStore {
   ): Promise<SessionRecord> {
     const git = this.gitInfo?.readWorkspaceGit() ?? {}
     const id = newSessionId()
+    log.info({ userId, sessionId: id, title }, 'session.create.start')
     const row = await this.prisma.wawSession.create({
       data: {
         id,
@@ -63,10 +67,12 @@ export class PrismaSessionStore implements SessionStore {
         ...(opts?.workspaceId ? { workspaceId: opts.workspaceId } : {}),
       },
     })
+    log.info({ userId, sessionId: id, title }, 'session.create.done')
     return toRecord(row)
   }
 
   async list(userId: string, opts?: { includeArchived?: boolean }): Promise<SessionRecord[]> {
+    log.info({ userId, includeArchived: opts?.includeArchived }, 'session.list.start')
     const rows = await this.prisma.wawSession.findMany({
       where: {
         userId,
@@ -81,21 +87,34 @@ export class PrismaSessionStore implements SessionStore {
     const row = await this.prisma.wawSession.findFirst({
       where: { id: sessionId, userId },
     })
-    return row ? toRecord(row) : undefined
+    if (!row) {
+      log.warn({ userId, sessionId }, 'session.get.notfound')
+      return undefined
+    }
+    return toRecord(row)
   }
 
   async touch(userId: string, sessionId: string): Promise<void> {
-    await this.prisma.wawSession.updateMany({
+    const row = await this.prisma.wawSession.updateMany({
       where: { id: sessionId, userId },
       data: { updatedAt: new Date() },
     })
+    if (row.count === 0) {
+      log.warn({ userId, sessionId }, 'session.touch.notfound')
+    }
   }
 
   async rename(userId: string, sessionId: string, title: string): Promise<void> {
-    await this.prisma.wawSession.updateMany({
+    log.info({ userId, sessionId, title }, 'session.rename.start')
+    const row = await this.prisma.wawSession.updateMany({
       where: { id: sessionId, userId },
       data: { title, updatedAt: new Date() },
     })
+    if (row.count === 0) {
+      log.warn({ userId, sessionId }, 'session.rename.notfound')
+      return
+    }
+    log.info({ userId, sessionId, title }, 'session.rename.done')
   }
 
   async archive(userId: string, sessionId: string): Promise<SessionRecord | undefined> {
@@ -103,7 +122,11 @@ export class PrismaSessionStore implements SessionStore {
       where: { id: sessionId, userId },
       data: { archived: true, updatedAt: new Date() },
     })
-    if (row.count === 0) return undefined
+    if (row.count === 0) {
+      log.warn({ userId, sessionId }, 'session.archive.notfound')
+      return undefined
+    }
+    log.info({ userId, sessionId }, 'session.archive.done')
     return this.get(userId, sessionId)
   }
 
@@ -112,14 +135,20 @@ export class PrismaSessionStore implements SessionStore {
       where: { id: sessionId, userId },
       data: { archived: false, updatedAt: new Date() },
     })
-    if (row.count === 0) return undefined
+    if (row.count === 0) {
+      log.warn({ userId, sessionId }, 'session.unarchive.notfound')
+      return undefined
+    }
+    log.info({ userId, sessionId }, 'session.unarchive.done')
     return this.get(userId, sessionId)
   }
 
   async delete(userId: string, sessionId: string): Promise<boolean> {
+    log.info({ userId, sessionId }, 'session.delete.start')
     const row = await this.prisma.wawSession.deleteMany({
       where: { id: sessionId, userId },
     })
+    log.info({ userId, sessionId, deleted: row.count > 0 }, 'session.delete.done')
     return row.count > 0
   }
 
@@ -134,6 +163,7 @@ export class PrismaSessionStore implements SessionStore {
         where: { id: { in: ids }, userId },
       })
     }
+    log.info({ userId, count: ids.length }, 'session.clearActive.done')
     return ids
   }
 
@@ -159,7 +189,11 @@ export class PrismaSessionStore implements SessionStore {
         updatedAt: new Date(),
       },
     })
-    if (row.count === 0) return undefined
+    if (row.count === 0) {
+      log.warn({ userId, sessionId }, 'session.updateMeta.notfound')
+      return undefined
+    }
+    log.info({ userId, sessionId }, 'session.updateMeta.done')
     return this.get(userId, sessionId)
   }
 }

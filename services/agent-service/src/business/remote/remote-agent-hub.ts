@@ -74,9 +74,21 @@ export class RemoteAgentHub {
     ws.on('close', () => {
       const cur = this.byId.get(agentId)
       if (cur?.ws === ws) this.byId.delete(agentId)
-      log.info({ agentId }, 'remote agent disconnected')
+      log.info(
+        { agentId, layer: 'remote', detail: 'basic', event: 'remote.offline' },
+        'remote agent disconnected',
+      )
     })
-    log.info({ agentId, workspace: meta.workspace }, 'remote agent online')
+    log.info(
+      {
+        agentId,
+        workspace: meta.workspace,
+        layer: 'remote',
+        detail: 'basic',
+        event: 'remote.online',
+      },
+      'remote agent online',
+    )
   }
 
   async call(

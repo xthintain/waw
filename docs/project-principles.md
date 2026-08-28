@@ -134,6 +134,24 @@ skill 不再外链 `~/.claude/skills/<name>`，改为**整体复制到项目本�
 - **plugin.json 归类**：目录含 `plugin.json`/`plugins.json` manifest → 归类为 plugin（聚合一个插件内多个组件）。
 - **存量迁移**：旧外链 skill 条目删除，按宿主目录重装为书。
 
+## 四之五、统一日志系统（本任务新增）
+
+统一三后端服务 + workflow worker + 前端的日志体系，目标是「找到问题 → 解决问题」最短路径：一条 requestId 贯穿全链路，按「层」过滤、按「细节」升降、可开关但默认全开。
+
+- **统一实现**：新建 `@waw/logger` workspace 包（`packages/logger`），gateway / agent-service / auth-service 与 workflow worker 共用同一份 pino 实现；前端保持自研 logger，但对齐同一套 `layer/detail` 字段契约与开关语义。
+- **字段契约**：每条日志固定带 `service`（gateway/agent/auth/web）、`module`、`event`（语义事件名，如 `run.started`）、`requestId`（跨服务透传）、`layer`（分层）、`detail`（细节）。
+- **分层（layer，11 类）**：`http` | `ws` | `llm` | `run` | `tool` | `remote` | `plugin` | `workflow` | `db` | `auth` | `sys`。`LOG_LAYERS` 白名单过滤，空 = 全部。
+- **细节（detail 5 级）**：`none` | `basic` | `summary` | `debug` | `trace`。`LOG_DETAIL` 设上限，`LOG_<LAYER>_DETAIL` 可逐层覆盖。
+- **两级开关（env，默认全开）**：`LOG_ENABLED=true|false`（总开关，false 时业务日志静默，框架/致命错误保留）；`LOG_LEVEL=trace|debug|info|warn|error|silent`（级别）。
+- **requestId 全链路透传**：gateway 拦截器取 `req.id` 生成，转发时带 `x-request-id` 头；agent/auth 拦截器优先读该头；WS 升级握手同样透传；前端经 `agent-ws`/`api` 注入并随 error/warn 回传。
+- **脱敏（安全门槛）**：pino `redact` 对 `token/password/authorization/cookie/secret` 等字段脱敏；API Key 不落日志。
+- **落盘轮转（可选）**：`LOG_FILE=/var/log/waw/<service>.log` + pino-roll（size/daily）；不配置则保持 stdout/journald。
+- **HTTP 入口日志全覆盖**：三服务均注册统一拦截器，记录 method/url/status/ms/requestId（消除「agent/auth 无入口日志」黑洞）。
+- **前端**：按 `layer/detail` 过滤；`VITE_LOG_LEVEL` 设级别；`VITE_LOG_UPLOAD` 控制 prod 上报级别（默认 error/warn，可提到 info），上报字段与后端 `stripKnown` 对齐。
+- **兼容**：保留 `rootLogger` / `requestLogger` / `PinoLoggerService` 导出名，存量 import 不改。
+
+> 决策来源：用户设定（统一/可开关/分层/分细节，2026-08-28 确认）+ Q72（可调试与日志门槛）。`@waw/logger` 为 workspace 新成员（Q71 评估：轻量、无新增重量依赖；pino 三服务已同版本）。落盘轮转 pino-roll v4（pino ^9 兼容）。
+
 ## 五、待决项（必问项未到时机）
 
 | 必问项                                   | 时机                | 当前               |

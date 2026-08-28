@@ -3,6 +3,9 @@
 // 注册到 ToolRegistry 仅是为了进入 LLM 的 tools 列表（OpenAI tool_use）。
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolContext, ToolHandler } from './tool-registry'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('human-input', 'tool', 'basic')
 
 export const humanInputTool: ToolDefinition = {
   name: 'misc::ask_human',
@@ -22,13 +25,19 @@ export const humanInputTool: ToolDefinition = {
 /** 兜底 handler：正常路径不会被调用（runner 先拦截）；防误调给出明确错误。 */
 export const humanInputHandler: ToolHandler = async (
   _args: Record<string, unknown>,
-  _ctx: ToolContext,
-): Promise<CallToolResult> => ({
-  content: [
-    {
-      type: 'text',
-      text: 'human_input must be handled via HITL channel (AgentRunner + hitl_response)',
-    },
-  ],
-  isError: true,
-})
+  ctx: ToolContext,
+): Promise<CallToolResult> => {
+  log.warn(
+    { requestId: ctx.requestId, event: 'human_input.fallback_called' },
+    'human_input fallback handler invoked (should be intercepted by runner)',
+  )
+  return {
+    content: [
+      {
+        type: 'text',
+        text: 'human_input must be handled via HITL channel (AgentRunner + hitl_response)',
+      },
+    ],
+    isError: true,
+  }
+}

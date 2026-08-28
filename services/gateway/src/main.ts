@@ -4,6 +4,11 @@ import { randomUUID } from 'node:crypto'
 import { AppModule } from './app.module'
 import { AllExceptionsFilter } from './shared/all-exceptions.filter'
 import { PinoLoggerService, rootLogger } from './shared/logger'
+import { attachAgentWsProxy } from './shared/proxy-agent-ws'
+import { resolveWebDist } from './shared/resolve-web-dist'
+import { attachSpaStatic } from './shared/serve-web'
+
+process.env.LOG_SERVICE ??= 'gateway'
 
 async function bootstrap(): Promise<void> {
   const adapter = new FastifyAdapter({
@@ -41,9 +46,16 @@ async function bootstrap(): Promise<void> {
   app.useLogger(new PinoLoggerService())
   app.useGlobalFilters(new AllExceptionsFilter())
   app.enableCors()
+  const webDist = resolveWebDist()
+  if (webDist) {
+    attachSpaStatic(fastify, webDist)
+    rootLogger.info({ webDist }, 'gateway serving SPA')
+  }
   const port = Number(process.env.PORT ?? 3000)
   await app.listen(port, '0.0.0.0')
-  rootLogger.info({ port }, 'gateway started')
+  const agentUrl = process.env.AGENT_SERVICE_URL ?? 'http://127.0.0.1:3001'
+  attachAgentWsProxy(fastify.server, agentUrl)
+  rootLogger.info({ port, agentUrl }, 'gateway started')
 }
 
 bootstrap().catch((err: unknown) => {

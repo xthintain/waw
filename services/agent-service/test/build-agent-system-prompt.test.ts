@@ -6,11 +6,11 @@ import { buildAgentSystemPrompt } from '../src/agents/build-agent-system-prompt'
 import { AGENT_SYSTEM_PROMPT } from '../src/agents/agent-system-prompt'
 
 describe('buildAgentSystemPrompt', () => {
-  it('包含基础规范、内置工具规范与扩展目录各一段', () => {
+  it('包含基础规范、内置工具规范与扩展目录各一段', async () => {
     const registry = new ToolRegistry()
     registerBuiltinTools(registry)
     const surface = new RunToolSurface(registry)
-    const prompt = buildAgentSystemPrompt({ registry, toolSurface: surface })
+    const prompt = await buildAgentSystemPrompt({ registry, toolSurface: surface })
 
     expect(prompt.startsWith(AGENT_SYSTEM_PROMPT.trim())).toBe(true)
     expect(prompt).toContain(BUILTIN_TOOLS_USAGE_SECTION)
@@ -25,12 +25,12 @@ describe('buildAgentSystemPrompt', () => {
     expect(prompt.split('## 内置工具（每轮 system 注入）').length).toBe(2)
   })
 
-  it('agentsMdReminder 非空时注入全局规则段', () => {
+  it('agentsMdReminder 非空时注入全局规则段', async () => {
     const registry = new ToolRegistry()
     registerBuiltinTools(registry)
     const surface = new RunToolSurface(registry)
-    const plain = buildAgentSystemPrompt({ registry, toolSurface: surface })
-    const withRule = buildAgentSystemPrompt({
+    const plain = await buildAgentSystemPrompt({ registry, toolSurface: surface })
+    const withRule = await buildAgentSystemPrompt({
       registry,
       toolSurface: surface,
       agentsMdReminder: '<system-reminder>MY GLOBAL RULE</system-reminder>',
@@ -40,12 +40,12 @@ describe('buildAgentSystemPrompt', () => {
     expect(withRule).toContain('MY GLOBAL RULE')
   })
 
-  it('contextCompressed 仅追加一行提醒，不重复完整内置章节', () => {
+  it('contextCompressed 仅追加一行提醒，不重复完整内置章节', async () => {
     const registry = new ToolRegistry()
     registerBuiltinTools(registry)
     const surface = new RunToolSurface(registry)
-    const plain = buildAgentSystemPrompt({ registry, toolSurface: surface })
-    const compressed = buildAgentSystemPrompt({
+    const plain = await buildAgentSystemPrompt({ registry, toolSurface: surface })
+    const compressed = await buildAgentSystemPrompt({
       registry,
       toolSurface: surface,
       contextCompressed: true,
@@ -56,11 +56,11 @@ describe('buildAgentSystemPrompt', () => {
     expect(compressed.split(BUILTIN_TOOLS_USAGE_SECTION).length).toBe(2)
   })
 
-  it('注入 primaryRoot 时含执行工作区与勿 cd 提示', () => {
+  it('注入 primaryRoot 时含执行工作区与勿 cd 提示', async () => {
     const registry = new ToolRegistry()
     registerBuiltinTools(registry)
     const surface = new RunToolSurface(registry)
-    const prompt = buildAgentSystemPrompt({
+    const prompt = await buildAgentSystemPrompt({
       registry,
       toolSurface: surface,
       primaryRoot: '/home/u/proj',

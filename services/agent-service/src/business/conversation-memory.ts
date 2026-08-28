@@ -11,6 +11,9 @@ import type {
   SessionPlan,
 } from '@waw/shared-types'
 import type { LlmMessage } from './llm-provider'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('conversation-memory', 'db', 'basic')
 
 export type CheckpointStatus = 'running' | 'awaiting_hitl' | 'interrupted' | 'completed' | 'failed'
 
@@ -90,11 +93,14 @@ export class InMemoryConversationMemory implements ConversationMemory {
   }
 
   setLlmMessages(sessionId: string, userId: string, messages: LlmMessage[]): void {
+    log.info({ userId, sessionId, count: messages.length }, 'memory.setLlmMessages')
     this.bucket(sessionId, userId).llmMessages = messages
   }
 
   getLlmMessages(sessionId: string, userId: string): LlmMessage[] {
-    return [...this.bucket(sessionId, userId).llmMessages]
+    const m = [...this.bucket(sessionId, userId).llmMessages]
+    log.debug({ userId, sessionId, count: m.length }, 'memory.getLlmMessages')
+    return m
   }
 
   appendUiMessage(
@@ -111,14 +117,18 @@ export class InMemoryConversationMemory implements ConversationMemory {
       blocks: msg.blocks,
     }
     this.bucket(sessionId, userId).uiMessages.push(full)
+    log.debug({ userId, sessionId, msgId: full.id, role: full.role }, 'memory.appendUiMessage')
     return full
   }
 
   getUiMessages(sessionId: string, userId: string): SessionMessage[] {
-    return [...this.bucket(sessionId, userId).uiMessages]
+    const m = [...this.bucket(sessionId, userId).uiMessages]
+    log.debug({ userId, sessionId, count: m.length }, 'memory.getUiMessages')
+    return m
   }
 
   setUiMessages(sessionId: string, userId: string, messages: SessionMessage[]): void {
+    log.info({ userId, sessionId, count: messages.length }, 'memory.setUiMessages')
     this.bucket(sessionId, userId).uiMessages = messages
   }
 
@@ -137,6 +147,7 @@ export class InMemoryConversationMemory implements ConversationMemory {
         text: draft.text,
         blocks: draft.blocks ? [...draft.blocks] : draft.blocks,
       }
+      log.debug({ userId, sessionId, requestId: draft.requestId }, 'memory.upsertInProgress.update')
       return
     }
     b.uiMessages.push({
@@ -146,17 +157,23 @@ export class InMemoryConversationMemory implements ConversationMemory {
       createdAt: new Date().toISOString(),
       blocks: draft.blocks ? [...draft.blocks] : draft.blocks,
     })
+    log.debug({ userId, sessionId, requestId: draft.requestId }, 'memory.upsertInProgress.create')
   }
 
   removeInProgressAssistant(sessionId: string, userId: string, requestId: string): void {
     const id = inProgressUiMessageId(requestId)
     const b = this.bucket(sessionId, userId)
     b.uiMessages = b.uiMessages.filter((m) => m.id !== id)
+    log.debug({ userId, sessionId, requestId }, 'memory.removeInProgressAssistant')
   }
 
   saveCheckpoint(cp: RunCheckpoint): void {
     const b = this.bucket(cp.sessionId, cp.userId)
     b.checkpoint = { ...cp, messages: [...cp.messages], updatedAt: new Date().toISOString() }
+    log.info(
+      { userId: cp.userId, sessionId: cp.sessionId, requestId: cp.requestId, status: cp.status },
+      'memory.saveCheckpoint',
+    )
   }
 
   getCheckpoint(sessionId: string, userId: string): RunCheckpoint | undefined {
@@ -166,10 +183,12 @@ export class InMemoryConversationMemory implements ConversationMemory {
 
   clearCheckpoint(sessionId: string, userId: string): void {
     delete this.bucket(sessionId, userId).checkpoint
+    log.debug({ userId, sessionId }, 'memory.clearCheckpoint')
   }
 
   purgeSession(sessionId: string, userId: string): void {
     this.buckets.delete(key(userId, sessionId))
+    log.info({ userId, sessionId }, 'memory.purgeSession')
   }
 
   toSummary(cp: RunCheckpoint): CheckpointSummary | null {
@@ -191,6 +210,7 @@ export class InMemoryConversationMemory implements ConversationMemory {
 
   setGoal(sessionId: string, userId: string, goal: SessionGoal | null): void {
     this.bucket(sessionId, userId).goal = goal ? { ...goal } : null
+    log.debug({ userId, sessionId, hasGoal: !!goal }, 'memory.setGoal')
   }
 
   getPlan(sessionId: string, userId: string): SessionPlan | null {
@@ -200,6 +220,7 @@ export class InMemoryConversationMemory implements ConversationMemory {
 
   setPlan(sessionId: string, userId: string, plan: SessionPlan | null): void {
     this.bucket(sessionId, userId).plan = plan ? structuredClone(plan) : null
+    log.debug({ userId, sessionId, hasPlan: !!plan }, 'memory.setPlan')
   }
 }
 

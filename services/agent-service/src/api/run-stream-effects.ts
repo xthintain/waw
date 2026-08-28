@@ -97,6 +97,8 @@ const effects: EffectMap = {
       durationMs: Date.now() - deps.startedAt,
       contextTokensUsed: estimateMessageTokens(deps.run.messages),
       compressed: deps.contextCompressed,
+      // done 事件到达 = 正常收尾（灰）
+      outcome: 'done',
     })
     return { action: 'forward', event, after: 'run_timing' }
   },

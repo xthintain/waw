@@ -11,6 +11,9 @@ import {
   loadOcrSettings,
   type OcrSettings,
 } from './ocr-settings'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('resolve-ocr-settings', 'sys', 'basic')
 
 export type OcrSettingsLoader = () =>
   OcrSettings | { error: string } | Promise<OcrSettings | { error: string }>
@@ -56,8 +59,12 @@ export async function resolveOcrSettings(
   hub?: LlmHubService,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<OcrSettings | { error: string }> {
+  log.debug({ hasHub: Boolean(hub) }, 'resolve ocr settings start')
   const meta = loadOcrMeta(env)
-  if ('error' in meta) return meta
+  if ('error' in meta) {
+    log.warn({ err: meta.error }, 'resolve ocr settings failed')
+    return meta
+  }
 
   if (hub) {
     try {
@@ -65,7 +72,7 @@ export async function resolveOcrSettings(
       if (bound) {
         const profile = await hub.getProfileForHubModelAsync(bound.hubModelId)
         if (profile?.apiKey?.trim()) {
-          return {
+          const settings: OcrSettings = {
             apiKey: profile.apiKey.trim(),
             baseUrl: profile.baseUrl.replace(/\/+$/, '') || DEFAULT_OCR_BASE_URL,
             model: profile.model.trim() || DEFAULT_OCR_MODEL,
@@ -75,6 +82,8 @@ export async function resolveOcrSettings(
             maxTokensFallback: bound.contextTokens || meta.maxTokensFallback,
             defaultPrompt: meta.defaultPrompt,
           }
+          log.debug({ model: settings.model }, 'resolve ocr settings from hub')
+          return settings
         }
       }
     } catch {
@@ -82,7 +91,13 @@ export async function resolveOcrSettings(
     }
   }
 
-  return loadOcrSettings(env)
+  const settings = loadOcrSettings(env)
+  if ('error' in settings) {
+    log.warn({ err: settings.error }, 'resolve ocr settings from env failed')
+  } else {
+    log.debug({ model: settings.model }, 'resolve ocr settings from env')
+  }
+  return settings
 }
 
 export function ocrSettingsLoaderForHub(hub: LlmHubService): OcrSettingsLoader {

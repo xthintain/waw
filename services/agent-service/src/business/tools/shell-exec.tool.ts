@@ -12,6 +12,9 @@ import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 import { runCommandInToolContext } from './run-command-in-context'
 import { buildProxyEnv } from './run-command-in-context'
 import { sanitizeShellToolArgs } from './repair-shell-json-escape'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('shell-exec', 'tool', 'basic')
 
 export const shellExecTool: ToolDefinition = {
   name: 'shell::exec',
@@ -61,11 +64,21 @@ export function createShellExecHandler(
   remote?: SshRemoteService,
 ): ToolHandler {
   return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
     const cleaned = sanitizeShellToolArgs(args) as Record<string, unknown>
     const command = String(cleaned.command ?? '').trim()
     if (!command) {
+      log.warn(
+        { requestId, event: 'shell.exec.failed', reason: 'command required' },
+        'shell::exec command required',
+      )
       return { content: [{ type: 'text', text: 'command is required' }], isError: true }
     }
+    log.info(
+      { requestId, event: 'shell.exec.start', remote: Boolean(ctx.remoteTargetId) },
+      'shell::exec start',
+    )
+    const t0 = Date.now()
 
     const rootOverride = ctx.remoteWorkspaceRoot ?? ctx.sandboxRoot
     const writableRoots = ctx.remoteWorkspaceRoot ? [ctx.remoteWorkspaceRoot] : ctx.writableRoots
@@ -81,8 +94,16 @@ export function createShellExecHandler(
     )
     if (!decision.ok) {
       if (decision.kind === 'blacklist' && decision.matchedRule && !ctx.bypassShellBlacklist) {
+        log.warn(
+          { requestId, event: 'shell.exec.pending_approval', ms: Date.now() - t0 },
+          'shell::exec approval required',
+        )
         return approvalRequiredResult(command, decision.matchedRule, decision.reason)
       }
+      log.warn(
+        { requestId, event: 'shell.exec.failed', ms: Date.now() - t0, reason: decision.reason },
+        'shell::exec rejected',
+      )
       return {
         content: [{ type: 'text', text: decision.reason }],
         isError: true,
@@ -112,12 +133,27 @@ export function createShellExecHandler(
         ...(ctx.bypassShellBlacklist ? { shellApproved: true as const } : {}),
       }
       const isError = result.timedOut || (result.exitCode !== 0 && result.exitCode !== null)
+      log.info(
+        {
+          requestId,
+          event: 'shell.exec.done',
+          ms: Date.now() - t0,
+          exitCode: result.exitCode,
+          timedOut: result.timedOut,
+          isError,
+        },
+        'shell::exec done',
+      )
       return {
         content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
         isError,
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
+      log.error(
+        { requestId, event: 'shell.exec.failed', ms: Date.now() - t0, err: msg },
+        'shell::exec failed',
+      )
       return {
         content: [{ type: 'text', text: `command exec failed: ${msg}` }],
         isError: true,

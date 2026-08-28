@@ -9,6 +9,9 @@ import {
   snapshotRichness,
   type MemorySnapshot,
 } from './prisma-conversation-memory'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('conversation-context-search', 'db', 'basic')
 
 const DEFAULT_LIMIT = 30
 const MAX_LIMIT = 100
@@ -168,103 +171,121 @@ export class ConversationContextSearchService {
   ) {}
 
   async search(opts: ConversationSearchOptions): Promise<ConversationSearchResult> {
-    const query = opts.query.trim()
-    if (!query) {
-      throw new Error('query is required')
-    }
-    const terms = parseTerms(query)
-    const excludeTerms = opts.exclude ? parseTerms(opts.exclude) : []
-    const phrase = query.toLowerCase()
-    const matchMode = opts.matchMode ?? 'any'
-    const source = opts.source ?? 'both'
-    const limit = Math.min(
-      Math.max(1, Math.floor(opts.limit ?? DEFAULT_LIMIT) || DEFAULT_LIMIT),
-      MAX_LIMIT,
+    const startedAt = Date.now()
+    log.info(
+      { userId: opts.userId, queryLen: opts.query?.length ?? 0, scope: opts.scope ?? 'all' },
+      'conversation search start',
     )
-    const maxSessions = Math.min(
-      Math.max(1, Math.floor(opts.maxSessions ?? DEFAULT_MAX_SESSIONS) || DEFAULT_MAX_SESSIONS),
-      MAX_SESSIONS,
-    )
-    const roleFilter = normalizeRoles(opts.roles)
+    try {
+      const query = opts.query.trim()
+      if (!query) {
+        throw new Error('query is required')
+      }
+      const terms = parseTerms(query)
+      const excludeTerms = opts.exclude ? parseTerms(opts.exclude) : []
+      const phrase = query.toLowerCase()
+      const matchMode = opts.matchMode ?? 'any'
+      const source = opts.source ?? 'both'
+      const limit = Math.min(
+        Math.max(1, Math.floor(opts.limit ?? DEFAULT_LIMIT) || DEFAULT_LIMIT),
+        MAX_LIMIT,
+      )
+      const maxSessions = Math.min(
+        Math.max(1, Math.floor(opts.maxSessions ?? DEFAULT_MAX_SESSIONS) || DEFAULT_MAX_SESSIONS),
+        MAX_SESSIONS,
+      )
+      const roleFilter = normalizeRoles(opts.roles)
 
-    const sessionList = await this.resolveSessions(opts, maxSessions)
-    const dataSource = this.prisma ? 'database' : 'memory'
-    const messages: SearchableMessage[] = []
-    let messagesScanned = 0
+      const sessionList = await this.resolveSessions(opts, maxSessions)
+      const dataSource = this.prisma ? 'database' : 'memory'
+      const messages: SearchableMessage[] = []
+      let messagesScanned = 0
 
-    for (const session of sessionList) {
-      const snap = await this.loadSnapshot(session.id, opts.userId)
-      if (source === 'ui' || source === 'both') {
-        for (const msg of snap.uiMessages) {
-          if (isWorkflowNoise(msg.text, msg.role)) continue
-          if (roleFilter && !roleFilter.has(msg.role)) continue
-          if (!withinRange(msg.createdAt, opts.since, opts.until)) continue
-          messagesScanned++
-          messages.push({
-            sessionId: session.id,
-            sessionTitle: session.title,
-            archived: session.archived,
-            role: msg.role,
-            text: textFromUiMessage(msg),
-            createdAt: msg.createdAt,
-            messageId: msg.id,
-            source: 'ui',
-          })
+      for (const session of sessionList) {
+        const snap = await this.loadSnapshot(session.id, opts.userId)
+        if (source === 'ui' || source === 'both') {
+          for (const msg of snap.uiMessages) {
+            if (isWorkflowNoise(msg.text, msg.role)) continue
+            if (roleFilter && !roleFilter.has(msg.role)) continue
+            if (!withinRange(msg.createdAt, opts.since, opts.until)) continue
+            messagesScanned++
+            messages.push({
+              sessionId: session.id,
+              sessionTitle: session.title,
+              archived: session.archived,
+              role: msg.role,
+              text: textFromUiMessage(msg),
+              createdAt: msg.createdAt,
+              messageId: msg.id,
+              source: 'ui',
+            })
+          }
+        }
+        if (source === 'llm' || source === 'both') {
+          for (let index = 0; index < snap.llmMessages.length; index++) {
+            const msg = snap.llmMessages[index]!
+            const { role, text } = textFromLlmMessage(msg, index)
+            if (roleFilter && !roleFilter.has(role)) continue
+            messagesScanned++
+            messages.push({
+              sessionId: session.id,
+              sessionTitle: session.title,
+              archived: session.archived,
+              role,
+              text,
+              source: 'llm',
+            })
+          }
         }
       }
-      if (source === 'llm' || source === 'both') {
-        for (let index = 0; index < snap.llmMessages.length; index++) {
-          const msg = snap.llmMessages[index]!
-          const { role, text } = textFromLlmMessage(msg, index)
-          if (roleFilter && !roleFilter.has(role)) continue
-          messagesScanned++
-          messages.push({
-            sessionId: session.id,
-            sessionTitle: session.title,
-            archived: session.archived,
-            role,
-            text,
-            source: 'llm',
-          })
-        }
+
+      const hits: ConversationSearchHit[] = []
+      for (const msg of messages) {
+        const { score, matched } = scoreText(msg.text, terms, phrase, matchMode)
+        if (score <= 0) continue
+        if (excludeTerms.some((t) => msg.text.toLowerCase().includes(t))) continue
+        let finalScore = score
+        if (msg.sessionTitle.toLowerCase().includes(phrase)) finalScore += 5
+        hits.push({
+          sessionId: msg.sessionId,
+          sessionTitle: msg.sessionTitle,
+          archived: msg.archived,
+          messageId: msg.messageId,
+          role: msg.role,
+          excerpt: excerpt(msg.text),
+          fullTextLength: msg.text.length,
+          createdAt: msg.createdAt,
+          source: msg.source,
+          score: finalScore,
+          matchedTerms: matched,
+        })
       }
-    }
 
-    const hits: ConversationSearchHit[] = []
-    for (const msg of messages) {
-      const { score, matched } = scoreText(msg.text, terms, phrase, matchMode)
-      if (score <= 0) continue
-      if (excludeTerms.some((t) => msg.text.toLowerCase().includes(t))) continue
-      let finalScore = score
-      if (msg.sessionTitle.toLowerCase().includes(phrase)) finalScore += 5
-      hits.push({
-        sessionId: msg.sessionId,
-        sessionTitle: msg.sessionTitle,
-        archived: msg.archived,
-        messageId: msg.messageId,
-        role: msg.role,
-        excerpt: excerpt(msg.text),
-        fullTextLength: msg.text.length,
-        createdAt: msg.createdAt,
-        source: msg.source,
-        score: finalScore,
-        matchedTerms: matched,
-      })
-    }
+      hits.sort((a, b) => b.score - a.score || (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
 
-    hits.sort((a, b) => b.score - a.score || (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
-
-    return {
-      query,
-      filterNotes: opts.filterNotes,
-      exclude: opts.exclude,
-      matchMode,
-      source,
-      dataSource,
-      sessionsScanned: sessionList.length,
-      messagesScanned,
-      count: Math.min(hits.length, limit),
-      hits: hits.slice(0, limit),
+      const result: ConversationSearchResult = {
+        query,
+        filterNotes: opts.filterNotes,
+        exclude: opts.exclude,
+        matchMode,
+        source,
+        dataSource,
+        sessionsScanned: sessionList.length,
+        messagesScanned,
+        count: Math.min(hits.length, limit),
+        hits: hits.slice(0, limit),
+      }
+      log.info(
+        { userId: opts.userId, count: result.count, ms: Date.now() - startedAt },
+        'conversation search done',
+      )
+      return result
+    } catch (err) {
+      log.error(
+        { userId: opts.userId, err: err instanceof Error ? err.message : String(err) },
+        'conversation search failed',
+      )
+      throw err
     }
   }
 

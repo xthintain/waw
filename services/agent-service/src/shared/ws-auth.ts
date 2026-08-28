@@ -1,6 +1,9 @@
 // WS 握手鉴权：从握手 URL query 取 token 并校验 access token。
 // 单一职责：解析 token + 校验，返回 userId；不含连接管理。
 import { AuthTokenError, verifyAccessToken, type AuthUser } from './access-token'
+import { layerLogger } from './logger'
+
+const log = layerLogger('ws-auth', 'ws', 'basic')
 
 export type WsAuthUser = AuthUser
 
@@ -14,16 +17,21 @@ export class WsAuthError extends Error {
 /** 从 `?token=...` 或 `?access_token=...` 提取并校验。 */
 export function verifyWsToken(url: string | undefined, secret: string): WsAuthUser {
   if (!url) {
+    log.warn({ err: 'missing handshake url' }, 'ws auth failed')
     throw new WsAuthError('missing handshake url')
   }
   const token = extractQueryToken(url)
   if (!token) {
+    log.warn({ err: 'missing token in handshake' }, 'ws auth failed')
     throw new WsAuthError('missing token in handshake')
   }
   try {
-    return verifyAccessToken(token, secret)
+    const user = verifyAccessToken(token, secret)
+    log.debug({ userId: user.sub }, 'ws auth ok')
+    return user
   } catch (err) {
     const msg = err instanceof AuthTokenError ? err.message : 'auth failed'
+    log.warn({ err: msg }, 'ws auth failed')
     throw new WsAuthError(msg)
   }
 }

@@ -5,6 +5,9 @@ import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
 import * as Minio from 'minio'
 import type { Logger } from 'pino'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('object-storage', 'db')
 
 export interface ObjectStorage {
   kind: 'minio' | 'local'
@@ -31,6 +34,7 @@ export function createObjectStorage(env: NodeJS.ProcessEnv, log: Logger): Object
   const accessKey = env.MINIO_ACCESS_KEY
   const secretKey = env.MINIO_SECRET_KEY
   if (endPoint && accessKey && secretKey) {
+    log.info({ event: 'objectStorage.init', kind: 'minio' }, 'using minio object storage')
     return new MinioObjectStorage(
       {
         endPoint,
@@ -44,7 +48,10 @@ export function createObjectStorage(env: NodeJS.ProcessEnv, log: Logger): Object
     )
   }
   const root = env.UPLOAD_LOCAL_DIR ?? join(process.cwd(), 'data', 'uploads')
-  log.warn({ root }, 'MINIO_* not set; using local filesystem object storage')
+  log.warn(
+    { root, event: 'objectStorage.init' },
+    'MINIO_* not set; using local filesystem object storage',
+  )
   return new LocalObjectStorage(root)
 }
 
@@ -54,14 +61,36 @@ async function defaultCompose(
   sourceKeys: string[],
   contentType: string,
 ): Promise<void> {
-  const chunks: Buffer[] = []
-  for (const k of sourceKeys) {
-    chunks.push(await streamToBuffer(await storage.getObject(k)))
-  }
-  const body = Buffer.concat(chunks)
-  await storage.putObject(targetKey, body, body.length, contentType)
-  for (const k of sourceKeys) {
-    await storage.removeObject(k)
+  const started = Date.now()
+  log.info(
+    { targetKey, count: sourceKeys.length, event: 'objectStorage.compose.start' },
+    'compose objects start',
+  )
+  try {
+    const chunks: Buffer[] = []
+    for (const k of sourceKeys) {
+      chunks.push(await streamToBuffer(await storage.getObject(k)))
+    }
+    const body = Buffer.concat(chunks)
+    await storage.putObject(targetKey, body, body.length, contentType)
+    for (const k of sourceKeys) {
+      await storage.removeObject(k)
+    }
+    log.info(
+      { targetKey, ms: Date.now() - started, event: 'objectStorage.compose.done' },
+      'compose objects done',
+    )
+  } catch (err) {
+    log.error(
+      {
+        targetKey,
+        err: err instanceof Error ? err.message : String(err),
+        ms: Date.now() - started,
+        event: 'objectStorage.compose.failed',
+      },
+      'compose objects failed',
+    )
+    throw err
   }
 }
 
@@ -80,12 +109,15 @@ class LocalObjectStorage implements ObjectStorage {
     mkdirSync(dirname(p), { recursive: true })
     if (Buffer.isBuffer(body)) {
       await fs.writeFile(p, body)
+      log.debug({ key, event: 'objectStorage.put.done' }, 'local put done')
       return
     }
     await pipeline(body, createWriteStream(p))
+    log.debug({ key, event: 'objectStorage.put.done' }, 'local put done')
   }
 
   async getObject(key: string): Promise<Readable> {
+    log.debug({ key, event: 'objectStorage.get.start' }, 'local get start')
     return createReadStream(this.path(key))
   }
 
@@ -148,12 +180,15 @@ class MinioObjectStorage implements ObjectStorage {
     size: number,
     contentType: string,
   ): Promise<void> {
+    log.debug({ key, event: 'objectStorage.put.start' }, 'minio put start')
     await this.ready
     const stream = Buffer.isBuffer(body) ? Readable.from(body) : body
     await this.client.putObject(this.cfg.bucket, key, stream, size, { 'Content-Type': contentType })
+    log.debug({ key, event: 'objectStorage.put.done' }, 'minio put done')
   }
 
   async getObject(key: string): Promise<Readable> {
+    log.debug({ key, event: 'objectStorage.get.start' }, 'minio get start')
     await this.ready
     return this.client.getObject(this.cfg.bucket, key)
   }

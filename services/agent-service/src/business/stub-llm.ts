@@ -5,6 +5,9 @@
 import { randomUUID } from 'node:crypto'
 import type { LlmMessage, LlmProvider, LlmStreamItem } from './llm-provider'
 import type { OpenAiTool } from './tools/tool-registry'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('stub-llm', 'llm', 'basic')
 
 export class StubLlm implements LlmProvider {
   async *stream(
@@ -17,6 +20,15 @@ export class StubLlm implements LlmProvider {
     // 仅第一轮（messages 无 tool 结果回喂）且工具含 echo 时模拟一次工具调用决定；
     // 第一轮仅产 tool_call（return），等 runner 执行工具回喂后，第二轮再产文本，避免无限循环。
     const hasToolResult = messages.some((m) => m.role === 'tool')
+    log.info(
+      {
+        event: 'llm.stub.used',
+        hasToolResult,
+        toolCount: tools?.length ?? 0,
+        promptLen: prompt.length,
+      },
+      'stub LLM used (no LLM_API_KEY or forced stub)',
+    )
     if (!hasToolResult && tools && tools.some((t) => t.function.name === 'misc::echo')) {
       if (signal.aborted) {
         return

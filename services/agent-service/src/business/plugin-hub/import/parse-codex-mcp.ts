@@ -1,6 +1,9 @@
 // Codex CLI MCP：config.toml 中 [mcp_servers.*]（忽略 plugins.*.mcp_servers 策略表）。
 import { parse as parseToml } from 'smol-toml'
 import { normalizeMcpServerEntry, type ParsedMcpCandidate } from './normalize-mcp-entry'
+import { layerLogger } from '../../../shared/logger'
+
+const log = layerLogger('parse-codex-mcp', 'plugin', 'basic')
 
 function asRecord(raw: unknown): Record<string, unknown> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
@@ -25,6 +28,10 @@ export function parseCodexMcpConfig(
   const servers = asRecord(root.mcp_servers)
   if (!servers || Object.keys(servers).length === 0) return null
 
+  log.debug(
+    { count: Object.keys(servers).length, event: 'mcp_parse.codex' },
+    'codex mcp_servers parsed',
+  )
   return Object.entries(servers).map(([name, value]) => {
     const entry = asRecord(value)
     if (!entry) {

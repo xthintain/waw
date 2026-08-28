@@ -3,6 +3,9 @@ import type { PluginImportSource } from '@waw/shared-types'
 import { parseClaudeMcpConfig } from './parse-claude-mcp'
 import { parseCodexMcpConfig } from './parse-codex-mcp'
 import type { ParsedMcpCandidate } from './normalize-mcp-entry'
+import { layerLogger } from '../../../shared/logger'
+
+const log = layerLogger('parse-plugin-import', 'plugin', 'basic')
 
 export interface ParseImportResult {
   detectedSource: 'claude' | 'codex'
@@ -14,6 +17,10 @@ export function parsePluginImportContent(
   source: PluginImportSource = 'auto',
   env?: NodeJS.ProcessEnv,
 ): ParseImportResult {
+  log.debug(
+    { source, len: content.length, event: 'plugin_import.parse.start' },
+    'parse plugin import content',
+  )
   const text = content.trim()
   if (!text) throw new Error('content is required')
 

@@ -11,7 +11,9 @@ EnvironmentFile=-/home/xthintain/projects/webui-agent-workspace/.env
 EnvironmentFile=-/home/xthintain/projects/webui-agent-workspace/services/auth-service/.env
 Environment=PATH=/home/xthintain/.nvm/versions/node/v26.3.1/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/xthintain
+Environment=NODE_ENV=production
 Environment=PORT=3002
+ExecStartPre=/bin/mkdir -p /tmp/waw-logs
 ExecStart=/home/xthintain/.nvm/versions/node/v26.3.1/bin/node --enable-source-maps /home/xthintain/projects/webui-agent-workspace/services/auth-service/dist/main.js
 Restart=on-failure
 RestartSec=2

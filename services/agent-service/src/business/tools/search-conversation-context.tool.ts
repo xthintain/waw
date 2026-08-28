@@ -11,6 +11,9 @@ import type { PrismaService } from '../../db/prisma.service'
 import type { SessionStore } from '../session-store'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('search-context', 'tool', 'basic')
 
 export const searchConversationContextTool: ToolDefinition = {
   name: 'session::search_context',
@@ -84,11 +87,26 @@ export function createSearchConversationContextHandler(
   search: ConversationContextSearchService,
 ): ToolHandler {
   return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
+    const query = String(args.query ?? '').trim()
+    log.info(
+      {
+        requestId,
+        event: 'search_context.start',
+        query: query || undefined,
+        scope: args.scope ?? undefined,
+      },
+      'session::search_context start',
+    )
+    const t0 = Date.now()
     if (!ctx.userId) {
       return { content: [{ type: 'text', text: 'user context required' }], isError: true }
     }
-    const query = String(args.query ?? '').trim()
     if (!query) {
+      log.warn(
+        { requestId, event: 'search_context.failed', ms: Date.now() - t0, reason: 'empty query' },
+        'session::search_context empty query',
+      )
       return { content: [{ type: 'text', text: 'query is required' }], isError: true }
     }
     try {
@@ -109,10 +127,28 @@ export function createSearchConversationContextHandler(
         since: args.since ? String(args.since) : undefined,
         until: args.until ? String(args.until) : undefined,
       })
+      log.info(
+        {
+          requestId,
+          event: 'search_context.done',
+          ms: Date.now() - t0,
+          count: result.hits?.length ?? 0,
+        },
+        'session::search_context done',
+      )
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       }
     } catch (err) {
+      log.error(
+        {
+          requestId,
+          event: 'search_context.failed',
+          ms: Date.now() - t0,
+          err: err instanceof Error ? err.message : String(err),
+        },
+        'session::search_context failed',
+      )
       return {
         content: [
           {

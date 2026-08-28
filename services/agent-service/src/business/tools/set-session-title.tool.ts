@@ -4,6 +4,9 @@ import type { SessionStore } from '../session-store'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 import { emitSessionUpdated } from '../session/session-event-bus'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('set-session-title', 'tool', 'basic')
 
 export const DEFAULT_SESSION_TITLE = '新会话'
 export const SESSION_TITLE_MAX_LEN = 40
@@ -41,15 +44,43 @@ export const setSessionTitleTool: ToolDefinition = {
 
 export function registerSetSessionTitleTool(registry: ToolRegistry, sessions: SessionStore): void {
   const handler: ToolHandler = async (args, ctx) => {
+    const requestId = ctx.requestId
+    log.info(
+      {
+        requestId,
+        event: 'set_session_title.start',
+        title: args.title !== undefined ? String(args.title) : undefined,
+      },
+      'session::set_title start',
+    )
+    const t0 = Date.now()
     if (!ctx.sessionId || !ctx.userId) {
       return { content: [{ type: 'text', text: 'session context required' }], isError: true }
     }
     const normalized = normalizeSessionTitle(args.title)
     if (typeof normalized !== 'string') {
+      log.warn(
+        {
+          requestId,
+          event: 'set_session_title.failed',
+          ms: Date.now() - t0,
+          reason: normalized.error,
+        },
+        'session::set_title invalid title',
+      )
       return { content: [{ type: 'text', text: normalized.error }], isError: true }
     }
     const rec = await sessions.get(ctx.userId, ctx.sessionId)
     if (!rec) {
+      log.warn(
+        {
+          requestId,
+          event: 'set_session_title.failed',
+          ms: Date.now() - t0,
+          reason: 'session not found',
+        },
+        'session::set_title session not found',
+      )
       return { content: [{ type: 'text', text: 'session not found' }], isError: true }
     }
     await sessions.rename(ctx.userId, ctx.sessionId, normalized)
@@ -57,6 +88,10 @@ export function registerSetSessionTitleTool(registry: ToolRegistry, sessions: Se
     const result: CallToolResult = {
       content: [{ type: 'text', text: JSON.stringify({ ok: true, title: normalized }) }],
     }
+    log.info(
+      { requestId, event: 'set_session_title.done', ms: Date.now() - t0, title: normalized },
+      'session::set_title done',
+    )
     return result
   }
 
@@ -74,8 +109,5 @@ export function registerSetSessionTitleTool(registry: ToolRegistry, sessions: Se
 /** 注入 system：仅当标题仍为默认占位。 */
 export function buildSessionTitleNudge(sessionTitle: string | undefined): string | null {
   if (!isDefaultSessionTitle(sessionTitle)) return null
-  return `## 会话标题
-- 当前侧栏标题仍是默认「${DEFAULT_SESSION_TITLE}」。
-- 请在本轮尽早 function-call \`session::set_title\`，用简短中文标题概括用户意图（≤${SESSION_TITLE_MAX_LEN} 字，勿用默认占位名）。
-- 只需设定一次；之后无需重复调用。`
+  return `## 会话标题\n- 当前侧栏标题仍是默认「${DEFAULT_SESSION_TITLE}」。\n- 请在本轮尽早 function-call \`session::set_title\`，用简短中文标题概括用户意图（≤${SESSION_TITLE_MAX_LEN} 字，勿用默认占位名）。\n- 只需设定一次；之后无需重复调用。`
 }

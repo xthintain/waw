@@ -5,6 +5,9 @@ import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 import type { RemoteAgentHub } from '../remote/remote-agent-hub'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('remote-agent-daemon', 'tool', 'basic')
 
 function textResult(data: unknown, isError = false): CallToolResult {
   return {
@@ -37,11 +40,33 @@ export const remoteAgentDaemonTool: ToolDefinition = {
 }
 
 export function createRemoteAgentDaemonHandler(hub: RemoteAgentHub): ToolHandler {
-  return async (args): Promise<CallToolResult> => {
+  return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
     const agentId = String(args.agentId ?? '').trim()
     const action = String(args.action ?? '').trim() as (typeof ACTIONS)[number]
+    log.info(
+      {
+        requestId,
+        event: 'remote_agent_daemon.start',
+        agentId: agentId || undefined,
+        action: action || undefined,
+      },
+      'misc::remote_agent_daemon start',
+    )
+    const t0 = Date.now()
     if (!agentId) return textResult({ error: 'agentId required' }, true)
     if (!ACTIONS.includes(action)) {
+      log.warn(
+        {
+          requestId,
+          event: 'remote_agent_daemon.failed',
+          ms: Date.now() - t0,
+          agentId,
+          action: action || undefined,
+          reason: 'invalid action',
+        },
+        'misc::remote_agent_daemon invalid action',
+      )
       return textResult({ error: `action must be one of ${ACTIONS.join(', ')}` }, true)
     }
     // daemon 连接的 agentId 约定为 `<agentId>:daemon`
@@ -50,8 +75,23 @@ export function createRemoteAgentDaemonHandler(hub: RemoteAgentHub): ToolHandler
     try {
       const resp = await hub.call(daemonId, method, {}, { timeoutMs: 30_000 })
       if (!resp.ok) {
+        log.warn(
+          {
+            requestId,
+            event: 'remote_agent_daemon.failed',
+            ms: Date.now() - t0,
+            agentId,
+            method,
+            reason: resp.error ?? 'unknown',
+          },
+          'misc::remote_agent_daemon rpc failed',
+        )
         return textResult({ error: `daemon rpc failed: ${resp.error ?? 'unknown error'}` }, true)
       }
+      log.info(
+        { requestId, event: 'remote_agent_daemon.done', ms: Date.now() - t0, agentId, method },
+        'misc::remote_agent_daemon done',
+      )
       return textResult({
         agentId,
         daemon: daemonId,
@@ -59,6 +99,17 @@ export function createRemoteAgentDaemonHandler(hub: RemoteAgentHub): ToolHandler
         result: resp.result ?? null,
       })
     } catch (err) {
+      log.error(
+        {
+          requestId,
+          event: 'remote_agent_daemon.failed',
+          ms: Date.now() - t0,
+          agentId,
+          method,
+          err: err instanceof Error ? err.message : String(err),
+        },
+        'misc::remote_agent_daemon failed',
+      )
       return textResult(
         {
           error: err instanceof Error ? err.message : String(err),

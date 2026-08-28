@@ -1,5 +1,8 @@
 /** 把本轮真实默认 cwd 写进 shell_exec 的 tools[] 描述，避免模型看不见具体路径仍乱 cd。 */
+import { layerLogger } from '../../shared/logger'
 import type { OpenAiTool } from './tool-registry'
+
+const log = layerLogger('annotate-shell-exec-tools', 'tool', 'basic')
 
 export function annotateShellExecTools(
   tools: OpenAiTool[],
@@ -12,7 +15,7 @@ export function annotateShellExecTools(
     ? '进子目录：用相对路径，或传 cwd 参数（须在可写根内）。'
     : '进子目录：只用相对路径（如 `ls dist` / `grep -rn foo src`）；当前策略忽略 cwd 参数。'
 
-  return tools.map((t) => {
+  const out = tools.map((t) => {
     if (t.function.name !== 'shell::exec') return t
     const props = { ...(t.function.parameters.properties ?? {}) }
     const commandProp = props.command
@@ -40,4 +43,9 @@ export function annotateShellExecTools(
       },
     }
   })
+  log.debug(
+    { cwd, allowCustomCwd: opts.allowCustomCwd, event: 'shell_tools.annotated' },
+    'annotated shell exec tools',
+  )
+  return out
 }

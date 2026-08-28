@@ -1,5 +1,6 @@
 // Run 结束后续跑决策：Goal 优先，否则 Plan（仅 active + 未完成 must-do）。
 import type { SessionGoal, SessionPlan } from '@waw/shared-types'
+import { layerLogger } from '../../shared/logger'
 import {
   buildGoalContinuationPrompt,
   shouldContinueGoalPursuit,
@@ -8,6 +9,8 @@ import {
   buildPlanContinuationPrompt,
   shouldContinuePlanPursuit,
 } from '../plans/session-plan.service'
+
+const log = layerLogger('decide-pursuit-continuation', 'run', 'basic')
 
 export type PursuitContinue =
   | { kind: 'goal'; prompt: string; updatedGoal: SessionGoal | null }
@@ -23,6 +26,15 @@ export function decidePursuitContinuation(opts: {
   aborted: boolean
   recordGoalIteration: () => SessionGoal | null
 }): PursuitContinue {
+  log.debug(
+    {
+      iteration: opts.iteration,
+      goalCompleted: opts.goalCompleted,
+      aborted: opts.aborted,
+      event: 'pursuit.decide.start',
+    },
+    'decide pursuit continuation',
+  )
   const goalDecision = shouldContinueGoalPursuit({
     goal: opts.goal,
     iteration: opts.iteration,
@@ -34,6 +46,7 @@ export function decidePursuitContinuation(opts: {
   if (goalDecision.continue && opts.goal) {
     const updatedGoal = opts.recordGoalIteration()
     const g = updatedGoal ?? opts.goal
+    log.debug({ kind: 'goal', event: 'pursuit.decide.done' }, 'pursuit continue via goal')
     return {
       kind: 'goal',
       prompt: buildGoalContinuationPrompt(g),
@@ -49,6 +62,7 @@ export function decidePursuitContinuation(opts: {
   })
 
   if (planDecision.continue && opts.plan) {
+    log.debug({ kind: 'plan', event: 'pursuit.decide.done' }, 'pursuit continue via plan')
     return {
       kind: 'plan',
       prompt: buildPlanContinuationPrompt(opts.plan),
@@ -56,5 +70,6 @@ export function decidePursuitContinuation(opts: {
     }
   }
 
+  log.debug({ kind: 'stop', event: 'pursuit.decide.done' }, 'pursuit stops')
   return { kind: 'stop' }
 }

@@ -1,4 +1,7 @@
 import type { LlmMessage } from '../llm-provider'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('context-compressor', 'run', 'basic')
 
 /** 字符启发式估算 tokens（~4 chars/token，对齐 Codex CLI 轻量估算） */
 export function estimateMessageTokens(messages: LlmMessage[]): number {
@@ -102,6 +105,15 @@ export function compressContextIfNeeded(
   const keepRecent = opts.keepRecentMessages ?? 8
 
   if (before <= opts.thresholdTokens || messages.length <= keepRecent + 1) {
+    log.debug(
+      {
+        estimatedTokensBefore: before,
+        thresholdTokens: opts.thresholdTokens,
+        compressed: false,
+        event: 'context.compress.skipped',
+      },
+      'context compress skipped (under threshold)',
+    )
     return {
       messages,
       compressed: false,
@@ -109,6 +121,17 @@ export function compressContextIfNeeded(
       estimatedTokensAfter: before,
     }
   }
+
+  log.info(
+    {
+      estimatedTokensBefore: before,
+      thresholdTokens: opts.thresholdTokens,
+      contextLimitTokens: opts.contextLimitTokens,
+      keepRecent,
+      event: 'context.compress.start',
+    },
+    'context compress start',
+  )
 
   const older = messages.slice(0, -keepRecent)
   const recent = messages.slice(-keepRecent)
@@ -130,6 +153,14 @@ export function compressContextIfNeeded(
   let after = estimateMessageTokens(compressedMessages)
   // 若仍超限，硬截断摘要块（保留 agents_md / recent / system_reminder）
   if (after > opts.contextLimitTokens * 0.9) {
+    log.warn(
+      {
+        estimatedTokensAfter: after,
+        contextLimitTokens: opts.contextLimitTokens,
+        event: 'context.compress.degraded',
+      },
+      'context compress degraded: truncating summary',
+    )
     const summaryIdx = (agentsMd ? 1 : 0) + recent.length
     const cap = Math.floor(opts.contextLimitTokens * 0.25 * 4)
     const summaryMsg = compressedMessages[summaryIdx]
@@ -141,6 +172,17 @@ export function compressContextIfNeeded(
     }
     after = estimateMessageTokens(compressedMessages)
   }
+
+  log.info(
+    {
+      estimatedTokensBefore: before,
+      estimatedTokensAfter: after,
+      olderCount: older.length,
+      compressed: true,
+      event: 'context.compress.done',
+    },
+    'context compress done',
+  )
 
   return {
     messages: compressedMessages,

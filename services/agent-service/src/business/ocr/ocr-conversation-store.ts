@@ -2,6 +2,9 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('ocr-conversation-store', 'db', 'basic')
 
 // Vitest/Vite 会把 `import 'node:sqlite'` 误解析成 `sqlite`；走 Node 内置加载。
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite')
@@ -60,11 +63,14 @@ export class OcrConversationStore {
       CREATE INDEX IF NOT EXISTS idx_ocr_conversations_expires_at
         ON ocr_conversations(expires_at);
     `)
+    log.debug({ sqlitePath }, 'ocr conversation store initialized')
   }
 
   purgeExpired(nowMs = Date.now()): number {
     const result = this.db.prepare('DELETE FROM ocr_conversations WHERE expires_at <= ?').run(nowMs)
-    return Number(result.changes ?? 0)
+    const n = Number(result.changes ?? 0)
+    if (n > 0) log.debug({ purged: n }, 'ocr conversations purged')
+    return n
   }
 
   insert(input: InsertOcrConversationInput): OcrConversationRecord {
@@ -107,6 +113,7 @@ export class OcrConversationStore {
         row.createdAt,
         row.expiresAt,
       )
+    log.debug({ id, model: row.model, ttlSeconds: input.ttlSeconds }, 'ocr conversation inserted')
     return row
   }
 
@@ -134,6 +141,8 @@ export class OcrConversationStore {
           expires_at: number
         }
       | undefined
+    const found = Boolean(raw)
+    log.debug({ id, found }, 'ocr conversation get')
     if (!raw) return null
     return {
       id: raw.id,

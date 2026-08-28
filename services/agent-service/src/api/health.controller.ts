@@ -1,12 +1,17 @@
 import { Controller, Get, Req } from '@nestjs/common'
 import { type FastifyRequest } from 'fastify'
 import { Public } from '../shared/public.decorator'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('health.controller', 'sys', 'basic')
 
 @Controller('health')
 export class HealthController {
   @Public()
   @Get()
   health(@Req() req: FastifyRequest): { status: string; requestId: string; service: string } {
-    return { status: 'ok', requestId: String(req.id ?? 'unknown'), service: 'agent-service' }
+    const requestId = String(req.id ?? 'unknown')
+    log.debug({ requestId, event: 'health.check' }, 'health check')
+    return { status: 'ok', requestId, service: 'agent-service' }
   }
 }

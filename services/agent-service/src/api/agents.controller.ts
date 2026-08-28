@@ -4,6 +4,9 @@ import type { Agent } from '@waw/shared-types'
 import type { AgentConfig } from '../config/config'
 import { LlmHubService } from '../business/llm-hub/llm-hub.service'
 import { ToolRegistry } from '../business/tools/tool-registry'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('agents-controller', 'sys', 'basic')
 
 @Controller('agents')
 export class AgentsController {
@@ -21,7 +24,7 @@ export class AgentsController {
       : this.cfg.llmApiKey
         ? this.cfg.llmDefaultModel
         : `stub(${this.cfg.llmDefaultModel})`
-    return [
+    const agents: Agent[] = [
       {
         id: 'default',
         userId: 'system',
@@ -31,5 +34,7 @@ export class AgentsController {
         createdAt: '2026-01-01T00:00:00.000Z',
       },
     ]
+    log.debug({ count: agents.length, model }, 'agents list')
+    return agents
   }
 }

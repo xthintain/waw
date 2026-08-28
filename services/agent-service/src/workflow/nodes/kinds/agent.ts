@@ -1,5 +1,4 @@
 import type { AgentStreamEvent } from '@waw/shared-types'
-import { buildAgentSystemPrompt } from '../../../agents/build-agent-system-prompt'
 import { RunToolSurface } from '../../../business/tools/run-tool-surface'
 import { defineNode } from '../kind'
 
@@ -45,7 +44,9 @@ export const Agent = defineNode({
       ctx.tools,
       ctx.getToolUseCount ? { getUseCount: ctx.getToolUseCount } : undefined,
     )
-    const baseSystem = buildAgentSystemPrompt({
+    const buildPrompt = ctx.buildSystemPrompt
+    if (!buildPrompt) throw new Error('Agent node: buildSystemPrompt not injected')
+    const baseSystem = await buildPrompt({
       registry: ctx.tools,
       toolSurface,
       extraSystem: extraSystem || undefined,

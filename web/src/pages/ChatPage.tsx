@@ -17,7 +17,7 @@ import { SessionRemoteBind } from '../components/chat/SessionRemoteBind'
 import { PlanPanel } from '../components/chat/PlanPanel'
 import { PlanSendConfirmModal } from '../components/chat/PlanSendConfirmModal'
 import { WorkflowRunRail } from '../components/chat/workflow-run-rail'
-import { pluginHubApi } from '../services/api'
+import { pluginHubApi, sessionsApi } from '../services/api'
 import { getAgentWs, type AgentWsClient } from '../services/agent-ws'
 import { randomUUID } from '../shared/random-id'
 import { createAssistantBlocks } from '../lib/assistant-blocks'
@@ -284,6 +284,28 @@ export function ChatPage() {
       useUiStore.getState().clearGlobalHitl()
       setRunStatus(ctxStatus ?? null)
       setSessionLoading(Boolean(id && id !== 'new'))
+      // 软绑定修复：缓存缺失时主动查询服务端权威上下文统计，
+      // 避免切换会话后展示上一会话的上下文（应先对话才有正确 tok）
+      if (id && id !== 'new' && !ctxStatus) {
+        void (async () => {
+          try {
+            const c = await sessionsApi.getContext(id)
+            if (sessionIdRef.current !== id) return // 已再次切走，忽略过期结果
+            const st = {
+              usedTokens: c.usedTokens,
+              limitTokens: c.limitTokens,
+              thresholdTokens: c.thresholdTokens,
+              compressed: c.compressed,
+              elapsedMs: 0,
+              running: false,
+            }
+            setRunStatus(st)
+            useLiveRunsStore.getState().setContext(id, st)
+          } catch {
+            // 查询失败不阻断切换；保持占位（后续 run/context_stats 事件会刷新）
+          }
+        })()
+      }
     }
   }, [sessionSwitchNonce, replaceMessages, resetMessages])
 

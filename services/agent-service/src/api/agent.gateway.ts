@@ -1050,6 +1050,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     this.socketRuns.get(client)?.add(requestId)
 
     const pendingCallIds = new Set<string>()
+    /** done 事件是否已到达（到达时 run-stream-effects 已落 outcome=done，finally 不再补落） */
+    let hadDone = false
     log.info(
       {
         requestId,
@@ -1152,7 +1154,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       : undefined
     const boundId = sessionRec?.boundWorkflowTemplateId?.trim()
     const boundTemplate = boundId ? await this.workflowTemplates.get(opts.userId, boundId) : null
-    const fillSlots = boundTemplate ? extractFillSlots(boundTemplate.prompt) : []
+    const fillSlots = boundTemplate ? await extractFillSlots(boundTemplate.prompt) : []
     const toolSurface = new RunToolSurface(this.registry, this.pluginHub)
     const execCwd = remoteWorkspaceRoot ?? execRoots.primaryRoot
     const wsSettings = await this.workspaceSettings.get()
@@ -1167,7 +1169,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         { defaultCwd: execCwd, allowCustomCwd },
       )
     const agentsMdReminder = buildAgentsMdReminderForWorkspace(execCwd)
-    const systemPrompt = buildAgentSystemPrompt({
+    const systemPrompt = await buildAgentSystemPrompt({
       registry: this.registry,
       toolSurface,
       boundTemplate,
@@ -1423,6 +1425,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
               })
             }
 
+            // 最终 done 已经 run-stream-effects 落 outcome=done；标记后 finally 不再补落
+            hadDone = true
             forwardEvent(event, false)
             break pursuitLoop
           }
@@ -1446,11 +1450,25 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       await emitRecalculatedContextStats()
       // 对话主动触发：run 收尾（无论 done/interrupted/error 均在此）广播 run_ended，
       // 带 sessionId，让该会话所有相关调用收尾 + 前端运行态无条件转换（不依赖请求绑定/切换）
+      // 意外中断判定：仅当 run 被中止 且 非用户 UI 按键中断（user_interrupt）才算意外（红）；
+      // 用户主动按键中断视为正常收尾（灰）；正常完成亦为 done。此处与广播一致，持久化该结局。
+      const runOutcome: 'done' | 'interrupted' =
+        ac.signal.aborted && run.reason !== 'user_interrupt' ? 'interrupted' : 'done'
+      if (!hadDone) {
+        // 未走 done 事件收尾（中断/异常/断线）：补落一次结局，保证「正常结束 vs 意外中断」可持久查询
+        this.runs.finishRun({
+          requestId,
+          durationMs: Date.now() - startedAt,
+          contextTokensUsed: estimateMessageTokens(run.messages),
+          compressed: contextSnapshot?.compressed ?? false,
+          outcome: runOutcome,
+        })
+      }
       this.broadcastToUser(run.userId, {
         type: 'run_ended',
         sessionId: run.sessionId,
         requestId,
-        outcome: ac.signal.aborted ? 'interrupted' : 'done',
+        outcome: runOutcome,
       })
       // 对话结束：清空运行动作队列
       run.actionQueue?.clear()

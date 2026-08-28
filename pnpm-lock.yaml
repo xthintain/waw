@@ -79,6 +79,28 @@ importers:
         specifier: ^2.1.0
         version: 2.1.9(@types/node@22.20.1)(jsdom@25.0.1(supports-color@8.1.1))(lightningcss@1.32.0)(supports-color@8.1.1)(terser@5.49.2)
 
+  packages/logger:
+    dependencies:
+      '@nestjs/common':
+        specifier: ^11.0.0
+        version: 11.1.28(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1)
+      fastify:
+        specifier: ^5.0.0
+        version: 5.11.3
+      pino:
+        specifier: ^9.4.0
+        version: 9.14.0
+      pino-roll:
+        specifier: ^4.0.0
+        version: 4.0.0
+      rxjs:
+        specifier: ^7.8.1
+        version: 7.8.2
+    devDependencies:
+      typescript:
+        specifier: ^5.6.3
+        version: 5.9.3
+
   packages/shared-types:
     devDependencies:
       typescript:
@@ -111,6 +133,9 @@ importers:
       '@waw/llm-compat':
         specifier: workspace:*
         version: link:../../packages/llm-compat
+      '@waw/logger':
+        specifier: workspace:*
+        version: link:../../packages/logger
       '@waw/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
@@ -196,6 +221,9 @@ importers:
       '@prisma/client':
         specifier: ^5.22.0
         version: 5.22.0(prisma@5.22.0)
+      '@waw/logger':
+        specifier: workspace:*
+        version: link:../../packages/logger
       bcrypt:
         specifier: ^5.1.1
         version: 5.1.1(supports-color@8.1.1)
@@ -269,6 +297,9 @@ importers:
       '@nestjs/websockets':
         specifier: ^11.0.0
         version: 11.1.28(@nestjs/common@11.1.28(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1))(@nestjs/core@11.1.28)(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      '@waw/logger':
+        specifier: workspace:*
+        version: link:../../packages/logger
       '@waw/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
@@ -3823,6 +3854,12 @@ packages:
       }
     engines: { node: '>=18' }
 
+  date-fns@4.4.0:
+    resolution:
+      {
+        integrity: sha512-+1UMbeh68lH1SegH83CGWwpb6OHHbpSgr3+s5Eww5M4CAgswBpoWS0AjTOfEJ33HiYKz1hdj/KTFprzXHmq/6w==,
+      }
+
   dateformat@4.6.3:
     resolution:
       {
@@ -4197,6 +4234,7 @@ packages:
         integrity: sha512-DgZS62aPLXKlnxILS/AYCoRvHaZeXceIzlXPkkGGzJWSow1aEk0lbTlxUSlyjC8jcaKxAdOnTDz+o1JFSBsyjw==,
       }
     engines: { node: ^18.18.0 || ^20.9.0 || >=21.1.0 }
+    deprecated: This version is no longer supported. Please see https://eslint.org/version-support for other options.
     hasBin: true
     peerDependencies:
       jiti: '*'
@@ -6528,6 +6566,12 @@ packages:
         integrity: sha512-oXwn7ICywaZPHmu3epHGU2oJX4nPmKvHvB/bwrJHlGcbEWaVcotkpyVHMKLKmiVryWYByNp0jpgAcXpFJDXJzA==,
       }
     hasBin: true
+
+  pino-roll@4.0.0:
+    resolution:
+      {
+        integrity: sha512-axI1aQaIxXdw1F4OFFli1EDxIrdYNGLowkw/ZoZogX8oCSLHUghzwVVXUS8U+xD/Savwa5IXpiXmsSGKFX/7Sg==,
+      }
 
   pino-std-serializers@7.1.0:
     resolution:
@@ -10242,6 +10286,8 @@ snapshots:
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
 
+  date-fns@4.4.0: {}
+
   dateformat@4.6.3: {}
 
   debug@4.4.3(supports-color@8.1.1):
@@ -12067,6 +12113,11 @@ snapshots:
       secure-json-parse: 2.7.0
       sonic-boom: 4.2.1
       strip-json-comments: 3.1.1
+
+  pino-roll@4.0.0:
+    dependencies:
+      date-fns: 4.4.0
+      sonic-boom: 4.2.1
 
   pino-std-serializers@7.1.0: {}
 

@@ -1,5 +1,8 @@
 // plugin-ref-resolver：npm 包名 → 待本地安装的 MCP 元数据（不再默认 npx -y）。
 import type { McpHubConfig, ResolvePluginRefResult } from '@waw/shared-types'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('plugin-ref-resolver', 'plugin', 'basic')
 
 /** 本地安装前的占位 command；assertConfig / UI 可识别 */
 export const LOCAL_INSTALL_PENDING_COMMAND = '(local-install)'
@@ -14,7 +17,9 @@ export function resolvePluginRef(ref: string, version?: string): ResolvePluginRe
   if (GITHUB_LIKE_RE.test(trimmed)) {
     throw new Error('GitHub 安装已不支持，请使用 npm 包名（如 browser-use-mcp、@scope/pkg）')
   }
-  return resolveNpmRef(trimmed, version)
+  const result = resolveNpmRef(trimmed, version)
+  log.debug({ ref: result.packageName, event: 'plugin_ref.resolved' }, 'plugin ref resolved')
+  return result
 }
 
 function resolveNpmRef(ref: string, version?: string): ResolvePluginRefResult {

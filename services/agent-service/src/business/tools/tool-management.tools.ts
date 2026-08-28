@@ -6,6 +6,9 @@ import { isBuiltinToolDef } from './run-tool-surface'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
 import type { SshRemoteService } from '../remote/ssh-remote.service'
 import { buildProxyEnv, runCommandInToolContext } from './run-command-in-context'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('tool-management', 'tool', 'basic')
 
 const DYNAMIC_PLUGIN_ID = 'runtime:dynamic'
 const DYNAMIC_PLUGIN_NAME = 'Dynamic'
@@ -137,25 +140,79 @@ export function registerToolManagementTools(
     )
 
   wrap(registerToolTool, async (args, ctx) => {
+    const requestId = ctx.requestId
+    log.info(
+      { requestId, event: 'register_tool.start', name: args.name ?? undefined },
+      'shell::register start',
+    )
+    const t0 = Date.now()
     const name = sanitizeToolName(String(args.name ?? ''))
-    if (!name) return textResult({ error: 'invalid tool name' }, true)
+    if (!name) {
+      log.warn(
+        { requestId, event: 'register_tool.failed', ms: Date.now() - t0, reason: 'invalid name' },
+        'shell::register invalid name',
+      )
+      return textResult({ error: 'invalid tool name' }, true)
+    }
     if (PROTECTED_TOOL_NAMES.has(name) || registry.get(name)) {
       const existing = registry.get(name)
       if (existing && isBuiltinToolDef(existing.definition)) {
+        log.warn(
+          {
+            requestId,
+            event: 'register_tool.failed',
+            ms: Date.now() - t0,
+            name,
+            reason: 'builtin',
+          },
+          'shell::register cannot override builtin',
+        )
         return textResult({ error: 'cannot override builtin tool', name }, true)
       }
       if (PROTECTED_TOOL_NAMES.has(name)) {
+        log.warn(
+          {
+            requestId,
+            event: 'register_tool.failed',
+            ms: Date.now() - t0,
+            name,
+            reason: 'protected',
+          },
+          'shell::register name reserved',
+        )
         return textResult({ error: 'name reserved', name }, true)
       }
       // 允许覆盖同名 dynamic
       if (existing && existing.definition.pluginId !== DYNAMIC_PLUGIN_ID) {
+        log.warn(
+          {
+            requestId,
+            event: 'register_tool.failed',
+            ms: Date.now() - t0,
+            name,
+            reason: 'already registered',
+          },
+          'shell::register name already registered',
+        )
         return textResult({ error: 'tool name already registered', name }, true)
       }
       if (existing) registry.unregister(name)
     }
     const description = String(args.description ?? '').trim() || name
     const commandTemplate = String(args.commandTemplate ?? '').trim()
-    if (!commandTemplate) return textResult({ error: 'commandTemplate required' }, true)
+    if (!commandTemplate) {
+      log.warn(
+        {
+          requestId,
+          event: 'register_tool.failed',
+          ms: Date.now() - t0,
+          name,
+          reason: 'no commandTemplate',
+        },
+        'shell::register commandTemplate required',
+      )
+      return textResult({ error: 'commandTemplate required' }, true)
+    }
 
     const inputSchema: ToolDefinition['inputSchema'] =
       args.inputSchema && typeof args.inputSchema === 'object'
@@ -220,6 +277,16 @@ export function registerToolManagementTools(
 
     registry.register(def, handler)
     const advertised = ctx.toolSurface?.advertise([name]) ?? []
+    log.info(
+      {
+        requestId,
+        event: 'register_tool.done',
+        ms: Date.now() - t0,
+        name,
+        advertised: advertised.length,
+      },
+      'shell::register done',
+    )
     return textResult({
       registered: name,
       advertised,
@@ -228,6 +295,12 @@ export function registerToolManagementTools(
   })
 
   wrap(disableToolsTool, async (args, ctx) => {
+    const requestId = ctx.requestId
+    log.info(
+      { requestId, event: 'disable_tools.start', names: collectNames(args) },
+      'shell::disable start',
+    )
+    const t0 = Date.now()
     if (!ctx.toolSurface) {
       return textResult({ error: 'no run tool surface' }, true)
     }
@@ -247,22 +320,47 @@ export function registerToolManagementTools(
       ctx.toolSurface.disable(n)
       disabled.push(n)
     }
+    log.info(
+      {
+        requestId,
+        event: 'disable_tools.done',
+        ms: Date.now() - t0,
+        disabled: disabled.length,
+        skipped: skipped.length,
+      },
+      'shell::disable done',
+    )
     return textResult({ disabled, skipped })
   })
 
   wrap(enableToolsTool, async (args, ctx) => {
+    const requestId = ctx.requestId
+    log.info(
+      { requestId, event: 'enable_tools.start', names: collectNames(args) },
+      'shell::enable start',
+    )
+    const t0 = Date.now()
     if (!ctx.toolSurface) {
       return textResult({ error: 'no run tool surface' }, true)
     }
     const names = collectNames(args)
     const enabled = names.length === 0 ? ctx.toolSurface.enableAll() : ctx.toolSurface.enable(names)
+    log.info(
+      { requestId, event: 'enable_tools.done', ms: Date.now() - t0, enabled: enabled.length },
+      'shell::enable done',
+    )
     return textResult({ enabled })
   })
 
   wrap(listRunToolsTool, async (_args, ctx) => {
+    const requestId = ctx.requestId
+    log.info({ requestId, event: 'list_tools.start' }, 'shell::list start')
+    const t0 = Date.now()
     if (!ctx.toolSurface) {
       return textResult({ error: 'no run tool surface' }, true)
     }
-    return textResult(ctx.toolSurface.statusSnapshot())
+    const r = textResult(ctx.toolSurface.statusSnapshot())
+    log.info({ requestId, event: 'list_tools.done', ms: Date.now() - t0 }, 'shell::list done')
+    return r
   })
 }

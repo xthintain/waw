@@ -16,14 +16,14 @@ const sample: WorkflowPrompt = {
 }
 
 describe('fill-slots', () => {
-  it('抽取入口节点字面量，跳过连线', () => {
-    const slots = extractFillSlots(sample)
+  it('抽取入口节点字面量，跳过连线', async () => {
+    const slots = await extractFillSlots(sample)
     expect(slots.map((s) => s.key).sort()).toEqual(['1.text', '3.value'])
     expect(slots.find((s) => s.key === '1.text')?.current).toBe('默认标题')
   })
 
-  it('applyFills 写回字面量且保留边', () => {
-    const next = applyFills(sample, { '1.text': '黄金', '3.value': 7 })
+  it('applyFills 写回字面量且保留边', async () => {
+    const next = await applyFills(sample, { '1.text': '黄金', '3.value': 7 })
     expect(next['1']?.inputs.text).toBe('黄金')
     expect(next['3']?.inputs.value).toBe(7)
     expect(next['2']?.inputs.prompt).toEqual(['1', 0])
@@ -54,8 +54,8 @@ describe('workflow-session-tools', () => {
     expect(out.map((t) => t.function.name)).toEqual(['workflow::run', 'shell::exec'])
   })
 
-  it('已绑定：隐藏建图工具，保留 fill_run + 其它', () => {
-    const slots = extractFillSlots(sample)
+  it('已绑定：隐藏建图工具，保留 fill_run + 其它', async () => {
+    const slots = await extractFillSlots(sample)
     const out = filterToolsForSession(tools, {
       bound: true,
       fillSlots: slots,
@@ -66,8 +66,8 @@ describe('workflow-session-tools', () => {
     expect(fill.function.description).toContain('demo')
   })
 
-  it('绑定态 system prompt 含填参说明', () => {
-    const prompt = buildSystemPromptForSession({
+  it('绑定态 system prompt 含填参说明', async () => {
+    const prompt = await buildSystemPromptForSession({
       boundTemplate: {
         id: 't1',
         name: '黄金',

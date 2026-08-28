@@ -8,6 +8,9 @@ import { runReadImageOcr, type RunReadImageOcrInput } from '../ocr/run-read-imag
 import type { OcrSettingsLoader } from '../ocr/resolve-ocr-settings'
 import type { LlmHubService } from '../llm-hub/llm-hub.service'
 import { ocrSettingsLoaderForHub } from '../ocr/resolve-ocr-settings'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('read-image', 'tool', 'basic')
 
 function textResult(data: unknown, isError = false): CallToolResult {
   return {
@@ -70,7 +73,23 @@ export function createReadImageHandler(deps: ReadImageDeps): ToolHandler {
   const loadSettings =
     deps.loadSettings ?? (deps.llmHub ? ocrSettingsLoaderForHub(deps.llmHub) : undefined)
   return async (args, ctx) => {
+    const requestId = ctx.requestId
+    const pathRaw = String(args.path ?? '').trim()
+    log.info(
+      { requestId, event: 'read_image.start', path: pathRaw || undefined },
+      'workspace::read_image start',
+    )
+    const t0 = Date.now()
     if (ctx.remoteTargetId) {
+      log.warn(
+        {
+          requestId,
+          event: 'read_image.failed',
+          ms: Date.now() - t0,
+          reason: 'remote unsupported',
+        },
+        'workspace::read_image remote unsupported',
+      )
       return textResult(
         {
           error:
@@ -81,12 +100,23 @@ export function createReadImageHandler(deps: ReadImageDeps): ToolHandler {
       )
     }
 
-    const pathRaw = String(args.path ?? '').trim()
     if (!pathRaw) return textResult({ error: 'path required' }, true)
 
     const { primary, roots } = localRoots(ctx, deps.settings)
     const resolved = resolvePathAgainstRoots(roots, primary, pathRaw)
-    if (!resolved.ok) return textResult({ error: resolved.error }, true)
+    if (!resolved.ok) {
+      log.warn(
+        {
+          requestId,
+          event: 'read_image.failed',
+          ms: Date.now() - t0,
+          path: pathRaw,
+          reason: resolved.error,
+        },
+        'workspace::read_image path not in roots',
+      )
+      return textResult({ error: resolved.error }, true)
+    }
 
     const run = deps.runOcr ?? runReadImageOcr
     const result = await run({
@@ -100,9 +130,29 @@ export function createReadImageHandler(deps: ReadImageDeps): ToolHandler {
     })
 
     if (!result.ok) {
+      log.warn(
+        {
+          requestId,
+          event: 'read_image.failed',
+          ms: Date.now() - t0,
+          path: result.path,
+          reason: result.error,
+        },
+        'workspace::read_image ocr failed',
+      )
       return textResult({ error: result.error, path: result.path }, true)
     }
 
+    log.info(
+      {
+        requestId,
+        event: 'read_image.done',
+        ms: Date.now() - t0,
+        path: result.path,
+        model: result.model,
+      },
+      'workspace::read_image done',
+    )
     return textResult({
       text: result.text,
       conversationId: result.conversationId,

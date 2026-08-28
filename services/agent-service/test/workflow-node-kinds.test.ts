@@ -23,11 +23,11 @@ describe('NodeKind unify', () => {
     }
   })
 
-  it('fillable 节点都有 fillValueType；与 extractFillSlots 覆盖集一致', () => {
+  it('fillable 节点都有 fillValueType；与 extractFillSlots 覆盖集一致', async () => {
     for (const k of ALL_NODE_KINDS.filter((x) => x.fillable)) {
       expect(k.fillValueType, k.def.class_type).toBeTruthy()
     }
-    const fillable = [...fillableClassTypes()].sort()
+    const fillable = [...(await fillableClassTypes())].sort()
     expect(fillable).toEqual(
       ['InputBoolean', 'InputFloat', 'InputInt', 'InputJson', 'InputText'].sort(),
     )
@@ -39,13 +39,13 @@ describe('NodeKind unify', () => {
       '5': { class_type: 'InputBoolean', inputs: { value: true } },
       '6': { class_type: 'Note', inputs: { value: 'x' } },
     }
-    const slotTypes = [...new Set(extractFillSlots(prompt).map((s) => s.classType))].sort()
+    const slotTypes = [...new Set((await extractFillSlots(prompt)).map((s) => s.classType))].sort()
     expect(slotTypes).toEqual(fillable)
-    expect(fillValueTypeFor('InputText')).toBe('string')
-    expect(fillValueTypeFor('InputJson')).toBe('json')
-    expect(fillValueTypeFor('InputInt')).toBe('number')
-    expect(fillValueTypeFor('InputFloat')).toBe('number')
-    expect(fillValueTypeFor('InputBoolean')).toBe('boolean')
-    expect(fillValueTypeFor('Note')).toBeUndefined()
+    expect(await fillValueTypeFor('InputText')).toBe('string')
+    expect(await fillValueTypeFor('InputJson')).toBe('json')
+    expect(await fillValueTypeFor('InputInt')).toBe('number')
+    expect(await fillValueTypeFor('InputFloat')).toBe('number')
+    expect(await fillValueTypeFor('InputBoolean')).toBe('boolean')
+    expect(await fillValueTypeFor('Note')).toBeUndefined()
   })
 })

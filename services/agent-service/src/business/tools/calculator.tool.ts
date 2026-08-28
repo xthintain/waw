@@ -1,6 +1,9 @@
 // calculator 工具：四则运算。显式分支求值，禁止 eval（安全）。
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler } from './tool-registry'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('calculator', 'tool', 'basic')
 
 export const calculatorTool: ToolDefinition = {
   name: 'misc::calc',
@@ -18,7 +21,11 @@ export const calculatorTool: ToolDefinition = {
   source: 'builtin',
 }
 
-export const calculatorHandler: ToolHandler = async (args): Promise<CallToolResult> => {
+export const calculatorHandler: ToolHandler = async (args, ctx): Promise<CallToolResult> => {
+  log.info(
+    { requestId: ctx.requestId, event: 'calculator.start', op: args.op, a: args.a, b: args.b },
+    'misc::calc start',
+  )
   const a = Number(args.a)
   const b = Number(args.b)
   const op = String(args.op)

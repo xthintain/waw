@@ -1,6 +1,9 @@
 // runShell：子进程执行，支持超时、AbortSignal、输出截断。
 import { spawn } from 'node:child_process'
 import { attachPidToCgroup } from './cgroup'
+import { layerLogger } from './logger'
+
+const log = layerLogger('run-shell', 'tool', 'basic')
 
 export interface RunShellOptions {
   command: string
@@ -49,6 +52,8 @@ export function shellQuote(value: string): string {
 }
 
 export function runShell(options: RunShellOptions): Promise<RunShellResult> {
+  const startedAt = Date.now()
+  log.info({ cmdLen: options.command.length, cwd: options.cwd }, 'run shell start')
   const watch = options.timeoutMs == null && isWatchCommand(options.command)
   const timeoutMs =
     options.timeoutMs ??
@@ -128,6 +133,16 @@ export function runShell(options: RunShellOptions): Promise<RunShellResult> {
       settled = true
       clearTimeout(timer)
       options.signal?.removeEventListener('abort', onAbort)
+      log.debug(
+        {
+          cmdLen: options.command.length,
+          exitCode,
+          timedOut,
+          truncated,
+          ms: Date.now() - startedAt,
+        },
+        'run shell done',
+      )
       resolve({ stdout, stderr, exitCode, timedOut, truncated })
     }
 
@@ -153,6 +168,7 @@ export function runShell(options: RunShellOptions): Promise<RunShellResult> {
     child.stderr?.on('data', (c: Buffer) => append(c, 'err'))
     child.on('error', (err) => {
       stderr = `${stderr}\n${err.message}`.trim()
+      log.error({ cmdLen: options.command.length, err: err.message }, 'run shell spawn error')
       finish(1)
     })
     child.on('close', (code) => finish(code))

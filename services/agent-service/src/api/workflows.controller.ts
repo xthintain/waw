@@ -36,6 +36,9 @@ import { WorkflowTemplateService } from '../workflow/templates/workflow-template
 import { getNodeDefinition, listNodeDefinitions } from '../workflow/nodes/catalog'
 import { toObjectInfoEntry } from '../workflow/nodes/comfy-schema'
 import { extractFillSlots } from '../workflow/graph/fill-slots'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('workflows-controller', 'workflow', 'basic')
 
 @Controller('workflows')
 export class WorkflowsController {
@@ -49,7 +52,12 @@ export class WorkflowsController {
   @Post('validate')
   @HttpCode(200)
   validate(@Body() body: ValidateWorkflowRequest): ValidateWorkflowResult {
-    return this.runner.validate(body ?? { prompt: {} })
+    const result = this.runner.validate(body ?? { prompt: {} })
+    log.debug(
+      { ok: result.ok, nodeCount: Object.keys(body?.prompt ?? {}).length },
+      'workflow validate',
+    )
+    return result
   }
 
   @Get('object_info')
@@ -58,6 +66,7 @@ export class WorkflowsController {
     for (const def of listNodeDefinitions()) {
       out[def.class_type] = toObjectInfoEntry(def)
     }
+    log.debug({ count: Object.keys(out).length }, 'workflow object_info')
     return out
   }
 
@@ -73,9 +82,17 @@ export class WorkflowsController {
     @Req() req: FastifyRequest,
     @Body() body: CreateWorkflowRunRequest,
   ): Promise<WorkflowRunSummary> {
+    const userId = req.user!.sub
+    log.info({ userId, sessionId: body.sessionId }, 'workflow run create start')
     try {
-      return await this.runner.createRun(req.user!.sub, body)
+      const run = await this.runner.createRun(userId, body)
+      log.info({ userId, runId: run.id }, 'workflow run created')
+      return run
     } catch (err) {
+      log.error(
+        { userId, err: err instanceof Error ? err.message : String(err) },
+        'workflow run create failed',
+      )
       if (err instanceof BadRequest) throw new BadRequestException(err.message)
       throw err
     }
@@ -88,10 +105,12 @@ export class WorkflowsController {
     @Query('sessionId') sessionId?: string,
   ): Promise<WorkflowRunSummary[]> {
     const limit = limitRaw ? Number(limitRaw) : undefined
-    return this.runner.listRuns(req.user!.sub, {
+    const runs = await this.runner.listRuns(req.user!.sub, {
       limit: Number.isFinite(limit) ? limit : undefined,
       sessionId: typeof sessionId === 'string' ? sessionId : undefined,
     })
+    log.debug({ userId: req.user!.sub, count: runs.length }, 'workflow runs list')
+    return runs
   }
 
   @Get('runs/:id')
@@ -131,6 +150,7 @@ export class WorkflowsController {
   ): Promise<WorkflowRunSummary> {
     const run = await this.runner.cancelRun(req.user!.sub, id)
     if (!run) throw new NotFoundException('workflow run not found')
+    log.debug({ userId: req.user!.sub, runId: id }, 'workflow run cancelled')
     return run
   }
 
@@ -170,11 +190,11 @@ export class WorkflowsController {
       boundWorkflowTemplateId: template.id,
     })
     if (updated) session = updated
-
+    log.info({ userId, templateId: id, sessionId: session.id }, 'workflow template launched')
     return {
       session: toSessionDto(session),
       template,
-      fillSlots: extractFillSlots(template.prompt),
+      fillSlots: await extractFillSlots(template.prompt),
     }
   }
 
@@ -209,6 +229,7 @@ export class WorkflowsController {
   async deleteTemplate(@Req() req: FastifyRequest, @Param('id') id: string): Promise<void> {
     const ok = await this.templates.remove(req.user!.sub, id)
     if (!ok) throw new NotFoundException('workflow template not found')
+    log.debug({ userId: req.user!.sub, id }, 'workflow template deleted')
   }
 }
 

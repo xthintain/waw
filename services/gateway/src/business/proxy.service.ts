@@ -1,4 +1,5 @@
 // 转发服务：用 native fetch（Node 20+ 全局）转发到下游，不引入 axios（Q71 最少依赖）。
+// requestId 透传：入站请求若有 x-request-id，转发时带给下游，保证全链路同一 id。
 import { Injectable } from '@nestjs/common'
 import type { Logger } from 'pino'
 import { rootLogger } from '../shared/logger'

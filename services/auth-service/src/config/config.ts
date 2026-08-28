@@ -1,6 +1,9 @@
 // auth-service 配置加载（单一职责：从环境读取并校验，不含业务）。
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('Config', 'sys', 'basic')
 
 export interface AuthConfig {
   port: number
@@ -23,19 +26,27 @@ export function bootstrapEnv(distDir = join(__dirname, '..')): void {
   loadEnvFile(join(distDir, '..', '..', '.env'))
   const url = resolveDatabaseUrl()
   process.env.DATABASE_URL = url
+  log.debug(
+    { event: 'config.bootstrap.done', port: process.env.PORT ?? '3002' },
+    'env bootstrap done',
+  )
 }
 
 export function loadConfig(): AuthConfig {
+  const startedAt = Date.now()
+  log.info({ event: 'config.load.start' }, 'config load start')
   bootstrapEnv()
   const jwtSecret = process.env.JWT_SECRET
   if (!jwtSecret) {
-    throw new Error('JWT_SECRET is required (see .env.example)')
+    const err = 'JWT_SECRET is required (see .env.example)'
+    log.error({ event: 'config.load.failed', err }, 'config load failed')
+    throw new Error(err)
   }
   const oauthProviders = [
     process.env.OAUTH_GITHUB_CLIENT_ID ? 'github' : null,
     process.env.OAUTH_GOOGLE_CLIENT_ID ? 'google' : null,
   ].filter((p): p is string => p !== null)
-  return {
+  const cfg: AuthConfig = {
     port: Number(process.env.PORT ?? 3002),
     jwtSecret,
     jwtAccessTtl: process.env.JWT_ACCESS_TTL ?? '15m',
@@ -43,6 +54,16 @@ export function loadConfig(): AuthConfig {
     databaseUrl: resolveDatabaseUrl(),
     oauthProviders,
   }
+  log.info(
+    {
+      event: 'config.load.done',
+      port: cfg.port,
+      oauthProviders: cfg.oauthProviders,
+      ms: Date.now() - startedAt,
+    },
+    'config load done',
+  )
+  return cfg
 }
 
 /** DATABASE_URL 优先；否则从 POSTGRES_* 拼接（与 .env.example 对齐）。 */

@@ -655,14 +655,57 @@ export class LlmHubService implements LlmProvider {
     }
     // off 必须原样下发：SGLang 等默认开思考，丢弃 off 会导致首包极慢
     const reasoningEffort = options?.reasoningEffort
-    yield* streamWithProfile({
-      profile,
-      messages,
-      signal,
-      tools,
-      reasoningEffort,
-      systemPrompt: options?.systemPrompt,
-    })
+    const startedAt = Date.now()
+    log.info(
+      {
+        layer: 'llm',
+        detail: 'basic',
+        event: 'llm.request',
+        model: profile.model,
+        provider: profile.name,
+        hubModelId: options?.hubModelId,
+        msgs: messages.length,
+        reasoningEffort,
+      },
+      'llm stream start',
+    )
+    let chunks = 0
+    try {
+      for await (const item of streamWithProfile({
+        profile,
+        messages,
+        signal,
+        tools,
+        reasoningEffort,
+        systemPrompt: options?.systemPrompt,
+      })) {
+        chunks++
+        yield item
+      }
+      log.info(
+        {
+          layer: 'llm',
+          detail: 'basic',
+          event: 'llm.finished',
+          ms: Date.now() - startedAt,
+          chunks,
+        },
+        'llm stream finished',
+      )
+    } catch (err) {
+      log.warn(
+        {
+          layer: 'llm',
+          detail: 'basic',
+          event: 'llm.failed',
+          ms: Date.now() - startedAt,
+          chunks,
+          err: err instanceof Error ? err.message : String(err),
+        },
+        'llm stream failed',
+      )
+      throw err
+    }
   }
 
   async probeProviderModels(providerId: string): Promise<ProbeModelsResult> {

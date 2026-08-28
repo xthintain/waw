@@ -29,6 +29,9 @@ import { bootstrapDefaultWorkspace } from '../business/workspaces/bootstrap-defa
 import { multiWorkspaceEnabled } from '../business/workspaces/resolve-execution-roots'
 import { WorkspaceSettingsService } from '../business/settings/workspace-settings.service'
 import type { SessionRecord, SessionStore } from '../business/session-store'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('workspaces-controller', 'sys', 'basic')
 
 @Controller('workspaces')
 export class WorkspacesController {
@@ -53,9 +56,11 @@ export class WorkspacesController {
         sessions: this.sessions,
       })
     }
-    return this.projects.list(userId, {
+    const projects = await this.projects.list(userId, {
       includeArchived: includeArchived === '1' || includeArchived === 'true',
     })
+    log.debug({ userId, count: projects.length }, 'workspaces list')
+    return projects
   }
 
   /** 目录浏览：只读列出指定路径下的子目录（新建/编辑工作区选绝对路径用）。全盘可浏览。 */
@@ -64,6 +69,7 @@ export class WorkspacesController {
     let p = typeof path === 'string' && path.trim() ? path.trim() : '/'
     if (!isAbsolute(p)) p = '/' + p.replace(/^[\\/]+/, '')
     p = normalize(resolve(p))
+    log.debug({ path: p }, 'workspace browse start')
     try {
       const st = await fsp.stat(p)
       if (!st.isDirectory()) {
@@ -86,12 +92,14 @@ export class WorkspacesController {
         .sort((a, b) => a.name.localeCompare(b.name))
       return { path: p, parent: dirnameOrNull(p), directories, ok: true }
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      log.debug({ path: p, err: msg }, 'workspace browse failed')
       return {
         path: p,
         parent: dirnameOrNull(p),
         directories: [],
         ok: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: msg,
       }
     }
   }
@@ -137,6 +145,7 @@ export class WorkspacesController {
     if (!(await this.projects.remove(req.user!.sub, id))) {
       throw new NotFoundException('workspace not found')
     }
+    log.debug({ userId: req.user!.sub, id }, 'workspace removed')
   }
 
   @Post(':id/sessions')
@@ -157,8 +166,10 @@ export class WorkspacesController {
       const updated = await this.sessions.updateSessionMeta(userId, rec.id, {
         remoteTargetId: p.remoteTargetId,
       })
+      log.debug({ userId, sessionId: rec.id, workspaceId: id }, 'workspace session created')
       return toSession(updated ?? rec)
     }
+    log.debug({ userId, sessionId: rec.id, workspaceId: id }, 'workspace session created')
     return toSession(rec)
   }
 }

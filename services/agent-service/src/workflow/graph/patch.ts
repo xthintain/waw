@@ -5,6 +5,9 @@ import { isWorkflowLink } from './types'
 import { getNodeDefinition } from '../nodes/catalog'
 import { listInputEntries } from '../nodes/comfy-schema'
 import { validateWorkflowPrompt } from './validate'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('workflow-patch', 'workflow', 'basic')
 
 export type PatchOpType =
   'addNode' | 'removeNode' | 'renameNode' | 'setInput' | 'setLink' | 'removeInput' | 'updateNode'
@@ -86,6 +89,8 @@ export interface PatchTemplateResult {
 }
 
 export function applyWorkflowPatch(req: PatchTemplateRequest): PatchTemplateResult {
+  const startedAt = Date.now()
+  log.debug({ opCount: Array.isArray(req.ops) ? req.ops.length : 0 }, 'workflow patch start')
   const next: WorkflowPrompt = structuredClone(req.prompt)
   const skipped: string[] = []
   const errors: string[] = []
@@ -103,6 +108,15 @@ export function applyWorkflowPatch(req: PatchTemplateRequest): PatchTemplateResu
   }
 
   const validation = validateWorkflowPrompt(next)
+  log.debug(
+    {
+      applied,
+      skippedCount: skipped.length,
+      errorCount: errors.length,
+      ms: Date.now() - startedAt,
+    },
+    'workflow patch done',
+  )
   return {
     ok: errors.length === 0,
     prompt: next,

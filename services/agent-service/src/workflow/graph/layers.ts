@@ -1,5 +1,8 @@
 import type { WorkflowPrompt } from '@waw/shared-types'
 import { collectUpstreamIds } from './types'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('workflow-layers', 'workflow', 'basic')
 
 /**
  * 把拓扑序节点分层：同一层内节点之间无相互依赖（可并行），
@@ -29,5 +32,6 @@ export function layerByDependency(prompt: WorkflowPrompt, order: string[]): stri
     }
     layers.push(layer)
   }
+  log.debug({ layerCount: layers.length, nodeCount: order.length }, 'workflow layers computed')
   return layers
 }

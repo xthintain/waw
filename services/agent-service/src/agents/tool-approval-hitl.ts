@@ -15,6 +15,9 @@ import {
   type PlanApprovalRequiredPayload,
 } from '../business/plans/plan-approval-policy'
 import type { ToolContext } from '../business/tools/tool-registry'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('tool-approval-hitl', 'run', 'basic')
 
 export interface ToolApprovalRequest {
   hitl: PendingHitl
@@ -134,6 +137,9 @@ export function detectToolApproval(
   payload: unknown,
 ): ToolApprovalRequest | null {
   const gate = GATES.find((g) => g.tool === tool && g.match(payload))
+  if (gate) {
+    log.info({ tool, callId, event: 'approval.detected' }, 'tool approval gate matched')
+  }
   return gate ? gate.build(callId, payload) : null
 }
 

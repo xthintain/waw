@@ -1,3 +1,7 @@
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('agent-system-prompt', 'run', 'basic')
+
 /** 注入上游 LLM 的系统提示：格式约定 + 工具使用边界（不写入会话 memory） */
 export const AGENT_SYSTEM_PROMPT = `你是 WebUI Agent 工作区的 AI 助手，可以使用工具完成用户任务。
 
@@ -32,3 +36,8 @@ export const AGENT_SYSTEM_PROMPT = `你是 WebUI Agent 工作区的 AI 助手，
 - 修改已有模板：\`workflow::list_templates\` → \`workflow::get_template\` → 用 \`workflow::patch_template\` 逐点增量改图（避免整图重建/占位）→（改后）\`workflow::validate\`。
 - 槽位类型须兼容（STRING / JSON / AGENT_REPLY 等）；不确定时查 node info 的 return_types / input。
 `
+
+log.debug(
+  { event: 'agent.system.prompt.init', length: AGENT_SYSTEM_PROMPT.length },
+  'agent system prompt initialized',
+)

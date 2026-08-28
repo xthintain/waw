@@ -8,6 +8,9 @@ import type {
 } from '@waw/shared-types'
 import { PrismaService } from '../../db/prisma.service'
 import { normalizeRootPath } from './resolve-execution-roots'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('workspace-projects-store', 'db', 'basic')
 
 function newId(): string {
   return `wp${randomUUID().replace(/-/g, '').slice(0, 12)}`
@@ -75,17 +78,21 @@ export class WorkspaceProjectsStore {
         orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
         include: { _count: { select: { sessions: true } } },
       })
-      return rows.map((r) =>
+      const dto = rows.map((r) =>
         toDto({
           ...r,
           sessionCount: r._count.sessions,
         }),
       )
+      log.debug({ userId, count: dto.length }, 'workspace projects list')
+      return dto
     }
-    return [...this.mem.values()]
+    const dto = [...this.mem.values()]
       .filter((p) => p.userId === userId)
       .filter((p) => (opts?.includeArchived ? true : !p.archived))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    log.debug({ userId, count: dto.length }, 'workspace projects list')
+    return dto
   }
 
   async get(userId: string, id: string): Promise<WorkspaceProject | undefined> {
@@ -94,13 +101,18 @@ export class WorkspaceProjectsStore {
         where: { id, userId },
         include: { _count: { select: { sessions: true } } },
       })
-      return row ? toDto({ ...row, sessionCount: row._count.sessions }) : undefined
+      const p = row ? toDto({ ...row, sessionCount: row._count.sessions }) : undefined
+      log.debug({ userId, id, found: Boolean(p) }, 'workspace project get')
+      return p
     }
     const p = this.mem.get(id)
-    return p && p.userId === userId ? p : undefined
+    const found = p && p.userId === userId ? p : undefined
+    log.debug({ userId, id, found: Boolean(found) }, 'workspace project get')
+    return found
   }
 
   async create(userId: string, body: CreateWorkspaceProjectRequest): Promise<WorkspaceProject> {
+    log.info({ userId, name: String(body.name ?? '').trim() }, 'workspace project create start')
     const name = String(body.name ?? '').trim() || '未命名工作区'
     const primaryRoot = normalizeRootPath(String(body.primaryRoot ?? ''))
     if (!primaryRoot) throw new Error('primaryRoot required')
@@ -122,6 +134,7 @@ export class WorkspaceProjectsStore {
           remoteTargetId: remoteTargetId ?? null,
         },
       })
+      log.info({ userId, id, primaryRoot }, 'workspace project created')
       return toDto({ ...row, sessionCount: 0 })
     }
     const rec: WorkspaceProject = {
@@ -136,6 +149,7 @@ export class WorkspaceProjectsStore {
       sessionCount: 0,
     }
     this.mem.set(id, rec)
+    log.info({ userId, id, primaryRoot }, 'workspace project created')
     return rec
   }
 
@@ -146,6 +160,7 @@ export class WorkspaceProjectsStore {
   ): Promise<WorkspaceProject | undefined> {
     const cur = await this.get(userId, id)
     if (!cur) return undefined
+    log.info({ userId, id, name: body.name ?? cur.name }, 'workspace project update start')
     const name = body.name !== undefined ? String(body.name).trim() || cur.name : cur.name
     const primaryRoot =
       body.primaryRoot !== undefined ? normalizeRootPath(body.primaryRoot) : cur.primaryRoot
@@ -172,7 +187,9 @@ export class WorkspaceProjectsStore {
           archived,
         },
       })
-      return this.get(userId, id)
+      const updated = await this.get(userId, id)
+      log.debug({ userId, id }, 'workspace project updated')
+      return updated
     }
     const next: WorkspaceProject = {
       ...cur,
@@ -184,17 +201,20 @@ export class WorkspaceProjectsStore {
       updatedAt: new Date().toISOString(),
     }
     this.mem.set(id, next)
+    log.debug({ userId, id }, 'workspace project updated')
     return next
   }
 
   async remove(userId: string, id: string): Promise<boolean> {
     if (this.usePrisma() && this.prisma) {
       const r = await this.prisma.wawWorkspaceProject.deleteMany({ where: { id, userId } })
+      log.debug({ userId, id, deleted: r.count > 0 }, 'workspace project removed')
       return r.count > 0
     }
     const cur = this.mem.get(id)
     if (!cur || cur.userId !== userId) return false
     this.mem.delete(id)
+    log.debug({ userId, id }, 'workspace project removed')
     return true
   }
 }

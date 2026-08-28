@@ -4,6 +4,9 @@ import type { AttachmentRef } from '@waw/shared-types'
 import { materializeAttachmentImage } from './materialize-attachment-image'
 import { findLocalUploadByAttachmentId } from './materialize-attachment-image'
 import { runReadImageOcr } from './run-read-image-ocr'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('enrich-input-for-llm', 'run', 'basic')
 
 export function formatImageOcrBlock(opts: {
   filename: string
@@ -46,7 +49,12 @@ export type EnrichInputForLlmOpts = {
  * 非图片附件仅列元数据；图片与非图片均尽量带上本地路径，供模型自行读取。
  */
 export async function enrichInputForLlm(opts: EnrichInputForLlmOpts): Promise<string> {
+  const startedAt = Date.now()
   const attachments = opts.attachments ?? []
+  log.info(
+    { sessionId: opts.sessionId, attachmentCount: attachments.length },
+    'enrich input for llm start',
+  )
   const parts: string[] = []
   const trimmed = opts.input.trimEnd()
   if (trimmed) parts.push(trimmed)
@@ -111,5 +119,9 @@ export async function enrichInputForLlm(opts: EnrichInputForLlmOpts): Promise<st
     }
   }
 
+  log.debug(
+    { sessionId: opts.sessionId, imageCount: images.length, ms: Date.now() - startedAt },
+    'enrich input for llm done',
+  )
   return parts.join('\n\n')
 }

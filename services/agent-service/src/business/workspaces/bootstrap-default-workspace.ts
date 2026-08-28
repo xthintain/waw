@@ -3,6 +3,9 @@ import type { WorkspaceProject } from '@waw/shared-types'
 import type { SessionStore } from '../session-store'
 import type { WorkspaceProjectsStore } from './workspace-projects.store'
 import { multiWorkspaceEnabled, normalizeRootPath } from './resolve-execution-roots'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('bootstrap-default-workspace', 'db', 'basic')
 
 export const DEFAULT_WORKSPACE_NAME = '默认工作区'
 
@@ -19,12 +22,21 @@ export async function bootstrapDefaultWorkspace(opts: {
   projects: WorkspaceProjectsStore
   sessions: SessionStore
 }): Promise<BootstrapDefaultWorkspaceResult> {
+  log.info(
+    { userId: opts.userId, defaultRoot: opts.defaultRoot },
+    'bootstrap default workspace start',
+  )
   if (!multiWorkspaceEnabled()) {
+    log.debug(
+      { userId: opts.userId },
+      'bootstrap default workspace skipped (multi-workspace disabled)',
+    )
     return { project: null, created: false, attached: 0, skipped: true }
   }
 
   const primaryRoot = normalizeRootPath(opts.defaultRoot)
   if (!primaryRoot) {
+    log.debug({ userId: opts.userId }, 'bootstrap default workspace skipped (no root)')
     return { project: null, created: false, attached: 0, skipped: true }
   }
 
@@ -42,6 +54,10 @@ export async function bootstrapDefaultWorkspace(opts: {
   }
 
   if (!opts.sessions.updateSessionMeta) {
+    log.info(
+      { userId: opts.userId, projectId: project.id, created, attached: 0 },
+      'bootstrap default workspace done',
+    )
     return { project, created, attached: 0, skipped: false }
   }
 
@@ -61,5 +77,9 @@ export async function bootstrapDefaultWorkspace(opts: {
     if (updated?.workspaceId === project.id) attached += 1
   }
 
+  log.info(
+    { userId: opts.userId, projectId: project.id, created, attached },
+    'bootstrap default workspace done',
+  )
   return { project, created, attached, skipped: false }
 }

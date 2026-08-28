@@ -13,6 +13,9 @@ import type { WorkspaceProjectsStore } from '../workspaces/workspace-projects.st
 import { multiWorkspaceEnabled } from '../workspaces/resolve-execution-roots'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('workspace-switch', 'tool', 'basic')
 
 export const switchWorkspaceTool: ToolDefinition = {
   name: 'workspace::switch',
@@ -98,6 +101,17 @@ function errText(text: string): CallToolResult {
 
 export function createSwitchWorkspaceHandler(deps: SwitchWorkspaceDeps): ToolHandler {
   return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
+    log.info(
+      {
+        requestId,
+        event: 'workspace.switch.start',
+        path: args.path ?? undefined,
+        workspaceId: args.workspaceId ?? undefined,
+      },
+      'workspace::switch start',
+    )
+    const t0 = Date.now()
     const pathRaw = String(args.path ?? '').trim()
     const targetWorkspaceId =
       typeof args.workspaceId === 'string' && args.workspaceId.trim() ? args.workspaceId.trim() : ''
@@ -105,9 +119,17 @@ export function createSwitchWorkspaceHandler(deps: SwitchWorkspaceDeps): ToolHan
       typeof args.reason === 'string' && args.reason.trim() ? args.reason.trim() : undefined
 
     if (!pathRaw && !targetWorkspaceId) {
+      log.warn(
+        { requestId, event: 'workspace.switch.failed', ms: Date.now() - t0, reason: 'no args' },
+        'workspace::switch missing args',
+      )
       return errText('path or workspaceId is required')
     }
     if (pathRaw && targetWorkspaceId) {
+      log.warn(
+        { requestId, event: 'workspace.switch.failed', ms: Date.now() - t0, reason: 'both args' },
+        'workspace::switch both path and workspaceId',
+      )
       return errText('provide either path or workspaceId, not both')
     }
 
@@ -121,15 +143,33 @@ export function createSwitchWorkspaceHandler(deps: SwitchWorkspaceDeps): ToolHan
       const userId = ctx.userId
       const sessionId = ctx.sessionId
       if (!sessionId) {
+        log.warn(
+          {
+            requestId,
+            event: 'workspace.switch.failed',
+            ms: Date.now() - t0,
+            reason: 'no sessionId',
+          },
+          'workspace::switch sessionId missing',
+        )
         return errText('sessionId missing in tool context')
       }
       const session = await deps.sessions.get(userId, sessionId)
       if (!session) {
+        log.warn(
+          {
+            requestId,
+            event: 'workspace.switch.failed',
+            ms: Date.now() - t0,
+            reason: 'session not found',
+          },
+          'workspace::switch session not found',
+        )
         return errText('session not found')
       }
 
       if (targetWorkspaceId) {
-        return handleMoveSession({
+        const r = await handleMoveSession({
           deps,
           userId,
           sessionId,
@@ -138,9 +178,19 @@ export function createSwitchWorkspaceHandler(deps: SwitchWorkspaceDeps): ToolHan
           reason,
           approved: Boolean(ctx.workspaceSwitchApproved),
         })
+        log.info(
+          {
+            requestId,
+            event: 'workspace.switch.done',
+            ms: Date.now() - t0,
+            isError: Boolean(r.isError),
+          },
+          'workspace::switch done',
+        )
+        return r
       }
 
-      return handleSetPrimary({
+      const r = await handleSetPrimary({
         deps,
         userId,
         sessionWorkspaceId: session.workspaceId,
@@ -148,18 +198,47 @@ export function createSwitchWorkspaceHandler(deps: SwitchWorkspaceDeps): ToolHan
         reason,
         approved: Boolean(ctx.workspaceSwitchApproved),
       })
+      log.info(
+        {
+          requestId,
+          event: 'workspace.switch.done',
+          ms: Date.now() - t0,
+          isError: Boolean(r.isError),
+        },
+        'workspace::switch done',
+      )
+      return r
     }
 
     // Flag 关闭或依赖不全：回退全局 settings
     if (targetWorkspaceId) {
+      log.warn(
+        {
+          requestId,
+          event: 'workspace.switch.failed',
+          ms: Date.now() - t0,
+          reason: 'workspaceId without multi',
+        },
+        'workspace::switch workspaceId requires multi mode',
+      )
       return errText('workspaceId requires multi-workspace mode (WAW_MULTI_WORKSPACE)')
     }
-    return handleSetGlobal({
+    const r = await handleSetGlobal({
       settings: deps.settings,
       pathRaw,
       reason,
       approved: Boolean(ctx.workspaceSwitchApproved),
     })
+    log.info(
+      {
+        requestId,
+        event: 'workspace.switch.done',
+        ms: Date.now() - t0,
+        isError: Boolean(r.isError),
+      },
+      'workspace::switch done',
+    )
+    return r
   }
 }
 

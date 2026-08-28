@@ -3,6 +3,10 @@
 // - 用户对话进行中发送的消息作为插队信号入队（user）。
 // - 消费者按序取出：取到 user 时把队列里后续 user 一起取走，触发「合并重发」。
 // - 每次对话结束（run 收尾）由持有方清空。
+import { layerLogger } from './logger'
+
+const log = layerLogger('action-queue', 'sys', 'basic')
+
 export type QueuedAction =
   | {
       kind: 'tool'
@@ -28,12 +32,14 @@ export class ActionQueue {
   /** 模型把本轮要执行的工具调用写入队列（模型指令先入队） */
   pushTool(action: Omit<Extract<QueuedAction, { kind: 'tool' }>, 'kind'>): void {
     this.items.push({ kind: 'tool', ...action })
+    log.debug({ tool: action.tool, callId: action.callId }, 'action queued (tool)')
   }
 
   /** 用户运行中插队消息写入队列；返回入队序号（ack 用） */
   pushUser(text: string, attachments?: import('@waw/shared-types').AttachmentRef[]): number {
     this.seq += 1
     this.items.push({ kind: 'user', text, attachments })
+    log.debug({ seq: this.seq, textLen: text.length }, 'action queued (user)')
     return this.seq
   }
 
@@ -52,6 +58,7 @@ export class ActionQueue {
     const first = this.items[0]!
     if (first.kind === 'tool') {
       this.items.shift()
+      log.debug({ tool: first.tool }, 'action dequeued (tool)')
       return { kind: 'tool', action: first }
     }
     // 连续 user 批量取走
@@ -59,6 +66,7 @@ export class ActionQueue {
     while (this.items.length > 0 && this.items[0]!.kind === 'user') {
       users.push(this.items.shift() as Extract<QueuedAction, { kind: 'user' }>)
     }
+    log.debug({ count: users.length }, 'action dequeued (user batch)')
     return { kind: 'user', actions: users }
   }
 
@@ -71,5 +79,6 @@ export class ActionQueue {
   clear(): void {
     this.items.length = 0
     this.seq = 0
+    log.debug({}, 'action queue cleared')
   }
 }

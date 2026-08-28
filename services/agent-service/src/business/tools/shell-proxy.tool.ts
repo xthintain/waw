@@ -3,6 +3,9 @@ import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('shell-proxy', 'tool', 'basic')
 
 export const setShellProxyTool: ToolDefinition = {
   name: 'shell::set_proxy',
@@ -32,10 +35,16 @@ export function registerSetShellProxyTool(
   registry: ToolRegistry,
   settings: WorkspaceSettingsService,
 ): void {
-  const handler: ToolHandler = async (args): Promise<CallToolResult> => {
+  const handler: ToolHandler = async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
     // 注意：空字符串表示「清除」，须原样传 ''（而非 undefined），让 update 覆盖旧值
     const url = typeof args.url === 'string' ? args.url.trim() : undefined
     const noProxy = typeof args.noProxy === 'string' ? args.noProxy.trim() : undefined
+    log.info(
+      { requestId, event: 'set_shell_proxy.start', hasUrl: url !== undefined },
+      'shell::set_proxy start',
+    )
+    const t0 = Date.now()
 
     const next = await settings.update({
       shellProxy: { url, noProxy },
@@ -46,6 +55,10 @@ export function registerSetShellProxyTool(
       proxy: next.shellProxy,
       message: url ? `shell proxy set to ${url}` : 'shell proxy cleared',
     }
+    log.info(
+      { requestId, event: 'set_shell_proxy.done', ms: Date.now() - t0, hasUrl: url !== undefined },
+      'shell::set_proxy done',
+    )
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] }
   }
 

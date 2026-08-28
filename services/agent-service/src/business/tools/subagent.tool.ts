@@ -10,6 +10,9 @@ import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
 import { RunToolSurface } from './run-tool-surface'
 import { buildAgentSystemPrompt } from '../../agents/build-agent-system-prompt'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('subagent-tool', 'tool', 'basic')
 
 export interface SubagentTask {
   id?: string
@@ -98,8 +101,10 @@ async function runOne(
   signal: AbortSignal,
 ): Promise<SubagentResult> {
   const id = task.id ?? 'sub'
+  log.info({ event: 'subagent.run_one.start', taskId: id })
+  const t0 = Date.now()
   const surface = new RunToolSurface(deps.tools)
-  const baseSystem = buildAgentSystemPrompt({
+  const baseSystem = await buildAgentSystemPrompt({
     registry: deps.tools,
     toolSurface: surface,
     extraSystem: task.system?.trim() || undefined,
@@ -127,8 +132,18 @@ async function runOne(
       if (ev.type === 'token') text += (ev as { text: string }).text
       else if (ev.type === 'error') throw new Error((ev as { message: string }).message)
     }
+    log.info({ event: 'subagent.run_one.done', taskId: id, ms: Date.now() - t0, ok: true })
     return { id, ok: true, text: text.trim() || '(空回复)' }
   } catch (err) {
+    log.warn(
+      {
+        event: 'subagent.run_one.failed',
+        taskId: id,
+        ms: Date.now() - t0,
+        err: err instanceof Error ? err.message : String(err),
+      },
+      'subagent run_one failed',
+    )
     return { id, ok: false, error: err instanceof Error ? err.message : String(err) }
   }
 }
@@ -257,14 +272,39 @@ export function createSubagentHandler(
   }
 
   return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
     const action = String(args.action ?? 'run').trim() || 'run'
+    log.info(
+      {
+        requestId,
+        event: 'subagent.start',
+        action,
+        background: args.background === true,
+        count: Array.isArray(args.tasks) ? args.tasks.length : args.task ? 1 : 0,
+      },
+      'cmd::subagent start',
+    )
+    const t0 = Date.now()
 
     // status/wait：读后台 store
     if (action === 'status' || action === 'wait') {
       const runId = String(args.runId ?? '').trim()
       if (!runId) return fail('subagent status/wait: runId required')
       const run = store.get(runId)
-      if (!run) return ok({ action, runId, status: 'not_found' })
+      if (!run) {
+        log.info(
+          {
+            requestId,
+            event: 'subagent.done',
+            ms: Date.now() - t0,
+            action,
+            runId,
+            status: 'not_found',
+          },
+          'cmd::subagent done',
+        )
+        return ok({ action, runId, status: 'not_found' })
+      }
       if (action === 'wait' && run.status === 'running') {
         // 轮询等待（最多 ~50s）
         const deadline = Date.now() + 50_000
@@ -273,6 +313,17 @@ export function createSubagentHandler(
         }
         store.sweep()
       }
+      log.info(
+        {
+          requestId,
+          event: 'subagent.done',
+          ms: Date.now() - t0,
+          action,
+          runId,
+          status: run.status,
+        },
+        'cmd::subagent done',
+      )
       return ok({ action, runId, status: run.status, results: run.results, error: run.error })
     }
 
@@ -288,8 +339,22 @@ export function createSubagentHandler(
     if (!background) {
       try {
         const results = await runWithConcurrency(subDeps, tasks, concurrency, ctx.signal)
+        log.info(
+          { requestId, event: 'subagent.done', ms: Date.now() - t0, action, count: results.length },
+          'cmd::subagent done',
+        )
         return ok({ count: results.length, results })
       } catch (err) {
+        log.error(
+          {
+            requestId,
+            event: 'subagent.failed',
+            ms: Date.now() - t0,
+            action,
+            err: err instanceof Error ? err.message : String(err),
+          },
+          'cmd::subagent failed',
+        )
         return fail(`subagent 失败: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
@@ -314,6 +379,18 @@ export function createSubagentHandler(
         run.error = err instanceof Error ? err.message : String(err)
         run.finishedAt = Date.now()
       })
+    log.info(
+      {
+        requestId,
+        event: 'subagent.done',
+        ms: Date.now() - t0,
+        action,
+        background: true,
+        runId,
+        count: tasks.length,
+      },
+      'cmd::subagent background submitted',
+    )
     return ok({ action: 'run', background: true, runId, submitted: true, count: tasks.length })
   }
 }

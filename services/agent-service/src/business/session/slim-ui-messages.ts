@@ -6,6 +6,9 @@ import type {
   SessionMessage,
   SessionToolRun,
 } from '@waw/shared-types'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('slim-ui-messages', 'run', 'basic')
 
 export const DEFAULT_CHAT_HISTORY_WINDOW = 60
 export const DEFAULT_CHAT_TOOL_RESULT_MAX_CHARS = 2000
@@ -142,8 +145,13 @@ export function prepareUiMessagesForWire(
 } {
   const windowSize = resolveHistoryWindow(opts?.limit)
   const sliced = sliceUiMessagesWindow(all, windowSize)
+  const messages = slimUiMessagesForWire(sliced.messages, opts?.maxToolChars)
+  log.debug(
+    { totalCount: sliced.totalCount, windowSize, hasMoreOlder: sliced.hasMoreOlder },
+    'slim.prepareUiMessagesForWire',
+  )
   return {
-    messages: slimUiMessagesForWire(sliced.messages, opts?.maxToolChars),
+    messages,
     hasMoreOlder: sliced.hasMoreOlder,
     totalCount: sliced.totalCount,
   }

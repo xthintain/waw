@@ -1,5 +1,8 @@
 // Claude Code MCP：.mcp.json / mcpServers 命名 map（以及裸 map）。
 import { normalizeMcpServerEntry, type ParsedMcpCandidate } from './normalize-mcp-entry'
+import { layerLogger } from '../../../shared/logger'
+
+const log = layerLogger('parse-claude-mcp', 'plugin', 'basic')
 
 function extractMcpServersMap(parsed: unknown): Record<string, unknown> | null {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
@@ -56,12 +59,17 @@ export function parseClaudeMcpConfig(
         }),
       )
     }
+    log.debug({ count: out.length, event: 'mcp_parse.array' }, 'claude-style array parsed')
     return out.length > 0 ? out : null
   }
 
   const map = extractMcpServersMap(parsed)
   if (!map) return null
 
+  log.debug(
+    { count: Object.keys(map).length, event: 'mcp_parse.map' },
+    'claude mcpServers map parsed',
+  )
   return Object.entries(map).map(([name, value]) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       return { ok: false as const, name, reason: 'server entry must be object' }

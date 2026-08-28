@@ -15,6 +15,9 @@ import {
   type SandboxFactory,
 } from './e2b-sandbox.connector'
 import { E2bSandboxHistoryStore } from './e2b-sandbox-history.store'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('e2b-sandbox', 'tool', 'basic')
 
 /** e2b_sandbox 子操作 */
 export const E2B_ACTIONS = [
@@ -137,8 +140,24 @@ export function createE2bSandboxHandler(
   history: E2bSandboxHistoryStore = new E2bSandboxHistoryStore(),
 ): ToolHandler {
   return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
     const action = String(args.action ?? '').trim()
+    log.info(
+      { requestId, event: 'e2b_sandbox.start', action: action || undefined },
+      'sandbox::e2b start',
+    )
+    const t0 = Date.now()
     if (!action || !(E2B_ACTIONS as readonly string[]).includes(action)) {
+      log.warn(
+        {
+          requestId,
+          event: 'e2b_sandbox.failed',
+          ms: Date.now() - t0,
+          action: action || undefined,
+          reason: 'invalid action',
+        },
+        'sandbox::e2b invalid action',
+      )
       return textResult(`action 必须为 ${E2B_ACTIONS.join(' | ')}`, true)
     }
 
@@ -153,17 +172,38 @@ export function createE2bSandboxHandler(
       })
       if (!decision.ok) {
         if (decision.kind === 'blacklist' && decision.matchedRule && !ctx.bypassShellBlacklist) {
+          log.warn(
+            {
+              requestId,
+              event: 'e2b_sandbox.failed',
+              ms: Date.now() - t0,
+              action,
+              reason: 'approval required',
+            },
+            'sandbox::e2b run_command approval required',
+          )
           return approvalRequiredResult(command, decision.matchedRule, decision.reason)
         }
+        log.warn(
+          {
+            requestId,
+            event: 'e2b_sandbox.failed',
+            ms: Date.now() - t0,
+            action,
+            reason: decision.reason,
+          },
+          'sandbox::e2b run_command rejected',
+        )
         return textResult(decision.reason, true)
       }
     }
 
     try {
+      let result: CallToolResult
       switch (action) {
         case 'run_command': {
           const command = String(args.command ?? '').trim()
-          const result = await connector.run(command, {
+          const r = await connector.run(command, {
             ...(args.cwd ? { cwd: String(args.cwd) } : {}),
             ...(typeof args.timeoutMs === 'number' ? { timeoutMs: args.timeoutMs } : {}),
             ...(args.user ? { user: String(args.user) } : {}),
@@ -173,31 +213,36 @@ export function createE2bSandboxHandler(
           })
           const payload = {
             sandboxId: connector.currentSandboxId,
-            exitCode: result.exitCode,
-            stdout: result.stdout,
-            stderr: result.stderr,
+            exitCode: r.exitCode,
+            stdout: r.stdout,
+            stderr: r.stderr,
             ...(ctx.bypassShellBlacklist ? { shellApproved: true as const } : {}),
           }
-          const isError = result.exitCode !== 0 && result.exitCode !== null
-          return textResult(payload, isError)
+          const isError = r.exitCode !== 0 && r.exitCode !== null
+          result = textResult(payload, isError)
+          break
         }
         case 'write_file': {
           const path = String(args.path ?? '').trim()
           if (!path) return textResult('path is required', true)
           await connector.writeFile(path, String(args.data ?? ''))
-          return textResult({ sandboxId: connector.currentSandboxId, path, wrote: true })
+          result = textResult({ sandboxId: connector.currentSandboxId, path, wrote: true })
+          break
         }
         case 'read_file': {
           const path = String(args.path ?? '').trim()
           if (!path) return textResult('path is required', true)
           const data = await connector.readFile(path)
-          return textResult({ sandboxId: connector.currentSandboxId, path, data })
+          result = textResult({ sandboxId: connector.currentSandboxId, path, data })
+          break
         }
         case 'list':
-          return textResult(await connector.info())
+          result = textResult(await connector.info())
+          break
         case 'kill':
           await connector.kill()
-          return textResult({ sandboxId: connector.currentSandboxId, killed: true })
+          result = textResult({ sandboxId: connector.currentSandboxId, killed: true })
+          break
         case 'connect': {
           const patch: Record<string, unknown> = {}
           if (args.apiUrl !== undefined) patch.apiUrl = String(args.apiUrl)
@@ -213,15 +258,18 @@ export function createE2bSandboxHandler(
           }
           connector.updateConfig(patch)
           await history.record(connector.currentConfig())
-          return textResult({ action, connected: true, config: connector.getConfig() })
+          result = textResult({ action, connected: true, config: connector.getConfig() })
+          break
         }
         case 'get_config':
-          return textResult({ action, config: connector.getConfig() })
+          result = textResult({ action, config: connector.getConfig() })
+          break
         case 'list_history': {
           const items = await history.list(
             typeof args.limit === 'number' && args.limit > 0 ? args.limit : 50,
           )
-          return textResult({ action, count: items.length, items })
+          result = textResult({ action, count: items.length, items })
+          break
         }
         case 'connect_from_history': {
           const id = args.id !== undefined ? String(args.id) : undefined
@@ -231,7 +279,10 @@ export function createE2bSandboxHandler(
             : sid
               ? await history.getBySandboxId(sid)
               : undefined
-          if (!rec) return textResult({ action, error: 'history record not found' }, true)
+          if (!rec) {
+            result = textResult({ action, error: 'history record not found' }, true)
+            break
+          }
           connector.updateConfig({
             apiUrl: rec.apiUrl,
             sandboxUrl: rec.sandboxUrl,
@@ -241,18 +292,34 @@ export function createE2bSandboxHandler(
             debug: rec.debug,
           })
           await history.record(connector.currentConfig())
-          return textResult({
+          result = textResult({
             action,
             connected: true,
             config: connector.getConfig(),
             from: rec.id,
           })
+          break
         }
         default:
-          return textResult(`unsupported action: ${action}`, true)
+          result = textResult(`unsupported action: ${action}`, true)
       }
+      log.info(
+        {
+          requestId,
+          event: 'e2b_sandbox.done',
+          ms: Date.now() - t0,
+          action,
+          isError: Boolean(result.isError),
+        },
+        'sandbox::e2b done',
+      )
+      return result
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
+      log.error(
+        { requestId, event: 'e2b_sandbox.failed', ms: Date.now() - t0, action, err: msg },
+        'sandbox::e2b failed',
+      )
       return textResult(`e2b_sandbox ${action} 失败: ${msg}`, true)
     }
   }

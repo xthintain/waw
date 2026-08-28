@@ -1,6 +1,9 @@
 // echo 工具：原样返回输入文本。最小验证工具，确认 harness 注册→执行→结果链路通畅。
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler } from './tool-registry'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('echo', 'tool', 'basic')
 
 export const echoTool: ToolDefinition = {
   name: 'misc::echo',
@@ -14,7 +17,8 @@ export const echoTool: ToolDefinition = {
   source: 'builtin',
 }
 
-export const echoHandler: ToolHandler = async (args): Promise<CallToolResult> => {
+export const echoHandler: ToolHandler = async (args, ctx): Promise<CallToolResult> => {
   const text = String(args.text ?? '')
+  log.info({ requestId: ctx.requestId, event: 'echo.start', len: text.length }, 'misc::echo start')
   return { content: [{ type: 'text', text }] }
 }

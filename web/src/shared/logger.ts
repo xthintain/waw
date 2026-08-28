@@ -1,8 +1,14 @@
-// Q72 前端可观测：结构化 logger。dev 下 pretty 输出到控制台；prod 下 error/warn 上报后端 /api/client-logs。
+// Q72 前端可观测：结构化 logger（对齐后端 @waw/logger 的 layer/detail 契约）。
+// dev 下 pretty 输出到控制台；prod 下按 VITE_LOG_UPLOAD 级别上报后端 /api/client-logs。
 // 业务代码禁用裸 console（ESLint no-console），统一走本模块导出的 logger。
-// 上下文（requestId/sessionId/userId）由 api / agent-ws / auth.store 注入，自动随每条日志带出，便于跨边界串链路。
+// 上下文（requestId/sessionId/userId）由 api / agent-ws / auth.store 注入，自动随每条日志带出。
 
-type Level = 'debug' | 'info' | 'warn' | 'error'
+export type Level = 'debug' | 'info' | 'warn' | 'error'
+
+export type LogLayer =
+  'http' | 'ws' | 'llm' | 'run' | 'tool' | 'remote' | 'plugin' | 'workflow' | 'db' | 'auth' | 'sys'
+
+export type LogDetail = 'none' | 'basic' | 'summary' | 'debug' | 'trace'
 
 export interface LogFields {
   [k: string]: unknown
@@ -10,9 +16,35 @@ export interface LogFields {
 
 const LEVEL_ORDER: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 }
 
+const DETAIL_ORDER: Record<LogDetail, number> = {
+  none: 0,
+  basic: 1,
+  summary: 2,
+  debug: 3,
+  trace: 4,
+}
+
 // 最低输出级别：dev 默认 debug（全量），prod 默认 info；可用 VITE_LOG_LEVEL 覆盖
 const MIN_LEVEL: Level =
   (import.meta.env.VITE_LOG_LEVEL as Level | undefined) ?? (import.meta.env.DEV ? 'debug' : 'info')
+
+// 层白名单：VITE_LOG_LAYERS=http,llm,run（空=全部）
+const LAYER_FILTER: Set<LogLayer> | null = (() => {
+  const v = (import.meta.env.VITE_LOG_LAYERS as string | undefined)?.trim()
+  if (!v) return null
+  const set = new Set<LogLayer>()
+  for (const p of v.split(',')) {
+    const s = p.trim().toLowerCase() as LogLayer
+    if (s) set.add(s)
+  }
+  return set
+})()
+
+// 细节上限：VITE_LOG_DETAIL（默认 basic）；可逐层覆盖 VITE_LOG_<LAYER>_DETAIL
+const MIN_DETAIL: LogDetail = (import.meta.env.VITE_LOG_DETAIL as LogDetail | undefined) ?? 'basic'
+
+// 上报级别：prod 下默认 error/warn；VITE_LOG_UPLOAD=info 可提到 info（debug 仍不上报）
+const UPLOAD_LEVEL: Level = (import.meta.env.VITE_LOG_UPLOAD as Level | undefined) ?? 'warn'
 
 // 模块级上下文：当前请求/会话/用户。setLogContext 合并更新，不覆盖未传字段。
 interface LogContext {
@@ -38,8 +70,36 @@ export function getLogContext(): LogContext {
   return { ...currentContext }
 }
 
+function layerEnabled(layer?: LogLayer): boolean {
+  if (!layer) return true
+  return LAYER_FILTER === null || LAYER_FILTER.has(layer)
+}
+
+function detailFor(layer?: LogLayer): LogDetail {
+  if (layer) {
+    const over = (
+      import.meta.env[`VITE_LOG_${layer.toUpperCase()}_DETAIL`] as string | undefined
+    )?.toLowerCase() as LogDetail | undefined
+    if (over && over in DETAIL_ORDER) return over
+  }
+  return MIN_DETAIL
+}
+
+function shouldEmit(
+  level: Level,
+  layer: LogLayer | undefined,
+  detail: LogDetail | undefined,
+): boolean {
+  if (LEVEL_ORDER[level] < LEVEL_ORDER[MIN_LEVEL]) return false
+  if (!layerEnabled(layer)) return false
+  if (detail && DETAIL_ORDER[detail] > DETAIL_ORDER[detailFor(layer)]) return false
+  return true
+}
+
 function emit(level: Level, msg: string, fields: LogFields, module: string): void {
-  if (LEVEL_ORDER[level] < LEVEL_ORDER[MIN_LEVEL]) {
+  const layer = fields.layer as LogLayer | undefined
+  const detail = fields.detail as LogDetail | undefined
+  if (!shouldEmit(level, layer, detail)) {
     return
   }
   const record = {
@@ -74,8 +134,8 @@ function emit(level: Level, msg: string, fields: LogFields, module: string): voi
             ? 'color:#fff;background:#2563eb;padding:1px 4px;border-radius:3px'
             : 'color:#fff;background:#6b7280;padding:1px 4px;border-radius:3px'
     fn(tag, head, 'color:#6b7280', module, msg, fields)
-  } else if (level === 'error' || level === 'warn') {
-    // prod：error/warn 上报后端聚合（Q72 生产前端错误不留在浏览器控制台）
+  } else if (LEVEL_ORDER[level] >= LEVEL_ORDER[UPLOAD_LEVEL]) {
+    // prod：达到上报级别才上报后端聚合（Q72 生产前端错误不留在浏览器控制台）
     void reportToBackend(record)
   }
 }
@@ -100,7 +160,7 @@ export interface Logger {
   error(msg: string, fields?: LogFields): void
 }
 
-/** 创建模块级 logger，自动带 module 字段。 */
+/** 创建模块级 logger，自动带 module 字段。调用方按需在 fields 里带 layer/detail。 */
 export function createLogger(module: string): Logger {
   return {
     debug: (msg, fields = {}) => emit('debug', msg, fields, module),

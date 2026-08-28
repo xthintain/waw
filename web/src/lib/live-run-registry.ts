@@ -1,5 +1,5 @@
 // 跨会话后台续跑：切走会话时缓存消息，流事件按 requestId 路由到对应会话缓存。
-import type { ChatUiMessage } from './chat-stream-dispatch'
+import type { ChatUiMessage } from './chat-ui-message'
 
 export interface SessionLiveSnapshot {
   messages: ChatUiMessage[]

@@ -3,6 +3,9 @@
 // 原抽取式 compressContextIfNeeded 保留为降级路径（模型压缩失败/无 LLM 时回落）。
 import type { LlmMessage, LlmProvider } from '../llm-provider'
 import { estimateMessageTokens } from './context-compressor'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('model-context-compressor', 'llm', 'basic')
 
 /** 压缩产物全长上限（tokens），不设下限 */
 export const MAX_COMPRESS_TOKENS = 10_000
@@ -73,24 +76,65 @@ export async function modelCompressContext(
   const prompt = buildCompressionPrompt(older)
   let text = ''
   const signal = opts.signal ?? new AbortController().signal
-  for await (const item of provider.stream([{ role: 'user', content: prompt }], signal, undefined, {
-    hubModelId: opts.hubModelId,
-    systemPrompt,
-  })) {
-    if (item.type === 'text') text += item.text
-  }
-  const trimmed = text.trim()
-  if (!trimmed) {
-    return { summary: '', compressed: false, chars: 0 }
-  }
-  // 截断到 ≤10k tokens（字符估算）
-  let summary = trimmed
-  if (summary.length > MAX_COMPRESS_CHARS) {
-    summary = summary.slice(0, MAX_COMPRESS_CHARS) + '\n…[摘要截断]'
-  }
-  return {
-    summary,
-    compressed: true,
-    chars: estimateMessageTokens([{ role: 'user', content: summary }]),
+  log.info(
+    {
+      hubModelId: opts.hubModelId,
+      olderCount: older.length,
+      event: 'model.compress.start',
+    },
+    'model compress start',
+  )
+  try {
+    for await (const item of provider.stream(
+      [{ role: 'user', content: prompt }],
+      signal,
+      undefined,
+      {
+        hubModelId: opts.hubModelId,
+        systemPrompt,
+      },
+    )) {
+      if (item.type === 'text') text += item.text
+    }
+    const trimmed = text.trim()
+    if (!trimmed) {
+      log.warn(
+        { hubModelId: opts.hubModelId, event: 'model.compress.failed', reason: 'empty output' },
+        'model compress failed: empty output',
+      )
+      return { summary: '', compressed: false, chars: 0 }
+    }
+    // 截断到 ≤10k tokens（字符估算）
+    let summary = trimmed
+    let truncated = false
+    if (summary.length > MAX_COMPRESS_CHARS) {
+      summary = summary.slice(0, MAX_COMPRESS_CHARS) + '\n…[摘要截断]'
+      truncated = true
+    }
+    const chars = estimateMessageTokens([{ role: 'user', content: summary }])
+    log.info(
+      {
+        hubModelId: opts.hubModelId,
+        chars,
+        truncated,
+        event: 'model.compress.done',
+      },
+      'model compress done',
+    )
+    return {
+      summary,
+      compressed: true,
+      chars,
+    }
+  } catch (err) {
+    log.error(
+      {
+        hubModelId: opts.hubModelId,
+        err: err instanceof Error ? err.message : String(err),
+        event: 'model.compress.failed',
+      },
+      'model compress failed',
+    )
+    throw err
   }
 }

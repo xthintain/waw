@@ -2,6 +2,9 @@
 // 内置工具名目录与使用帮助均由 registry + ToolDefinition.usage 自动生成，避免手写遗漏/漂移。
 import type { ToolRegistry } from '../business/tools/tool-registry'
 import { isBuiltinToolDef, type RunToolSurface } from '../business/tools/run-tool-surface'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('builtin-tools-prompt', 'run', 'basic')
 
 function briefDescription(description?: string, max = 72): string {
   const t = (description ?? '').replace(/\s+/g, ' ').trim()
@@ -82,6 +85,7 @@ export function buildPostCompactSystemReminder(opts: {
   registry: ToolRegistry
   toolSurface: RunToolSurface
 }): string {
+  log.debug({ event: 'prompt.build_reminder' }, 'build post-compact system reminder')
   const skillsSection = [
     '## Available Skills',
     '- 下列为当前可用能力**目录**（压缩后重注入）。这不是 XML/skill 协议；真正调用只能走 function-call。',

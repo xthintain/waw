@@ -15,6 +15,9 @@ import {
 import type { FastifyRequest } from 'fastify'
 import { ProxyService } from '../business/proxy.service'
 import type { GatewayConfig } from '../config/config'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('agent-proxy', 'http')
 
 @Controller('api')
 export class AgentProxyController {
@@ -26,6 +29,19 @@ export class AgentProxyController {
   @Get('agents')
   listAgents(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
     return this.forward(req, '/agents', 'GET')
+  }
+
+  @Get('sessions/running')
+  sessionsRunning(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/sessions/running', 'GET')
+  }
+
+  @Get('sessions/:id/context')
+  sessionContext(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/sessions/${encodeURIComponent(id)}/context`, 'GET')
   }
 
   @Get('sessions')
@@ -529,14 +545,45 @@ export class AgentProxyController {
     return this.forward(req, `/workflows/templates/${encodeURIComponent(id)}`, 'DELETE')
   }
 
-  private forward(
+  private async forward(
     req: FastifyRequest,
     path: string,
     method: string,
     body?: unknown,
   ): Promise<{ status: number; body: unknown }> {
-    return this.proxy.forward(this.cfg.agentServiceUrl, path, method, body, {
-      authorization: req.headers.authorization,
-    })
+    const requestId = (req.headers['x-request-id'] as string | undefined) ?? req.id
+    const started = Date.now()
+    log.info({ requestId, method, path, event: 'agent.proxy.start' }, 'forward to agent-service')
+    try {
+      const result = await this.proxy.forward(this.cfg.agentServiceUrl, path, method, body, {
+        authorization: req.headers.authorization,
+        'x-request-id': requestId,
+      })
+      log.info(
+        {
+          requestId,
+          method,
+          path,
+          status: result.status,
+          ms: Date.now() - started,
+          event: 'agent.proxy.done',
+        },
+        'forward to agent-service done',
+      )
+      return result
+    } catch (err) {
+      log.error(
+        {
+          requestId,
+          method,
+          path,
+          err: err instanceof Error ? err.message : String(err),
+          ms: Date.now() - started,
+          event: 'agent.proxy.failed',
+        },
+        'forward to agent-service failed',
+      )
+      throw err
+    }
   }
 }

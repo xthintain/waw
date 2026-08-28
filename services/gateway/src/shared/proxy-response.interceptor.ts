@@ -7,8 +7,11 @@ import {
   Injectable,
   type NestInterceptor,
 } from '@nestjs/common'
-import { type FastifyReply } from 'fastify'
+import { type FastifyReply, type FastifyRequest } from 'fastify'
 import { map, type Observable } from 'rxjs'
+import { layerLogger } from './logger'
+
+const log = layerLogger('proxy-response', 'http')
 
 interface ProxyResultShape {
   status: number
@@ -30,10 +33,26 @@ function isProxyResult(v: unknown): v is ProxyResultShape {
 export class ProxyResponseInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const res = context.switchToHttp().getResponse<FastifyReply>()
+    const req = context.switchToHttp().getRequest<FastifyRequest>()
+    const requestId = (req.headers['x-request-id'] as string | undefined) ?? req.id ?? 'unknown'
+    const started = Date.now()
+    log.debug(
+      { requestId, event: 'proxyResponse.intercept.start' },
+      'proxy response intercept start',
+    )
     return next.handle().pipe(
       map((data) => {
         if (isProxyResult(data)) {
           res.statusCode = data.status
+          log.debug(
+            {
+              requestId,
+              status: data.status,
+              ms: Date.now() - started,
+              event: 'proxyResponse.intercept.done',
+            },
+            'proxy result unwrapped',
+          )
           return data.body
         }
         return data

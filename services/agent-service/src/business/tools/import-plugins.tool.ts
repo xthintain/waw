@@ -8,6 +8,9 @@ import type {
 import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('import-plugins', 'tool', 'basic')
 
 export const importPluginsTool: ToolDefinition = {
   name: 'plugin::import',
@@ -39,8 +42,19 @@ export const importPluginsTool: ToolDefinition = {
 }
 
 export function createImportPluginsHandler(hub: PluginHubService): ToolHandler {
-  return async (args): Promise<CallToolResult> => {
+  return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
     const content = String(args.content ?? '')
+    log.info(
+      {
+        requestId,
+        event: 'plugin.import.start',
+        len: content.length,
+        source: args.source ?? undefined,
+      },
+      'plugin::import start',
+    )
+    const t0 = Date.now()
     if (!content.trim()) {
       return { content: [{ type: 'text', text: 'content is required' }], isError: true }
     }
@@ -56,12 +70,27 @@ export function createImportPluginsHandler(hub: PluginHubService): ToolHandler {
 
     try {
       const result = await hub.importFromConfig({ content, source, onExists })
+      log.info(
+        {
+          requestId,
+          event: 'plugin.import.done',
+          ms: Date.now() - t0,
+          installed: result.installed.length,
+          skipped: result.skipped.length,
+          errors: result.errors.length,
+        },
+        'plugin::import done',
+      )
       return {
         content: [{ type: 'text', text: JSON.stringify(summarizeImport(result), null, 2) }],
         isError: result.errors.length > 0 && result.installed.length === 0,
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
+      log.error(
+        { requestId, event: 'plugin.import.failed', ms: Date.now() - t0, err: msg },
+        'plugin::import failed',
+      )
       return { content: [{ type: 'text', text: msg }], isError: true }
     }
   }

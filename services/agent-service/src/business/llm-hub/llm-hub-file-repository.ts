@@ -9,6 +9,9 @@ import type {
   StoredLlmModel,
   StoredLlmProvider,
 } from './llm-hub-repository'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('llm-hub-file-repository', 'db', 'basic')
 
 interface StoreFile {
   activeModelId: string | null
@@ -111,12 +114,17 @@ export class FileLlmHubRepository implements LlmHubRepository {
     }
     try {
       const raw = JSON.parse(readFileSync(this.filePath, 'utf8')) as LegacyStoreFile
-      return migrateLegacy({
+      const data = migrateLegacy({
         activeId: raw.activeId ?? null,
         activeModelId: raw.activeModelId ?? null,
         providers: Array.isArray(raw.providers) ? raw.providers : [],
         models: raw.models,
       })
+      log.debug(
+        { providersCount: data.providers.length, modelsCount: data.models.length },
+        'llm-hub file load',
+      )
+      return data
     } catch {
       return { activeModelId: null, providers: [], models: [] }
     }
@@ -133,6 +141,7 @@ export class FileLlmHubRepository implements LlmHubRepository {
     if (idx >= 0) data.providers[idx] = provider
     else data.providers.push(provider)
     this.save(data)
+    log.debug({ id: provider.id }, 'llm-hub file upsert provider')
     return provider
   }
 
@@ -142,6 +151,7 @@ export class FileLlmHubRepository implements LlmHubRepository {
     if (idx >= 0) data.models[idx] = model
     else data.models.push(model)
     this.save(data)
+    log.debug({ id: model.id }, 'llm-hub file upsert model')
     return model
   }
 
@@ -155,6 +165,7 @@ export class FileLlmHubRepository implements LlmHubRepository {
       activeModelId = nextModels[0]?.id ?? null
     }
     this.save({ activeModelId, providers: nextProviders, models: nextModels })
+    log.debug({ id }, 'llm-hub file remove provider')
     return true
   }
 
@@ -165,12 +176,14 @@ export class FileLlmHubRepository implements LlmHubRepository {
     let activeModelId = data.activeModelId
     if (activeModelId === id) activeModelId = next[0]?.id ?? null
     this.save({ ...data, activeModelId, models: next })
+    log.debug({ id }, 'llm-hub file remove model')
     return true
   }
 
   setActiveModel(id: string | null): void {
     const data = this.load()
     this.save({ ...data, activeModelId: id })
+    log.debug({ activeModelId: id }, 'llm-hub file set active model')
   }
 
   getActiveModelId(): string | null {

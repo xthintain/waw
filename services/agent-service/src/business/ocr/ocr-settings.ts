@@ -1,4 +1,7 @@
 // OCR 环境配置：OpenAI-compatible vision 网关 + 本地 SQLite 临时对话。
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('ocr-settings', 'sys', 'basic')
 
 export const DEFAULT_OCR_BASE_URL = 'https://llm.g.northlab.cn/v1'
 export const DEFAULT_OCR_MODEL = 'qwen35-a3b-64k'
@@ -26,6 +29,11 @@ export function loadOcrSettings(
 ): OcrSettings | { error: string } {
   const apiKey = (env.OCR_API_KEY ?? '').trim()
   if (!apiKey) return { error: 'OCR_API_KEY is required' }
+
+  log.debug(
+    { model: env.OCR_MODEL ?? DEFAULT_OCR_MODEL, event: 'ocr.settings.loaded' },
+    'ocr settings loaded',
+  )
 
   const baseUrl = (env.OCR_BASE_URL ?? DEFAULT_OCR_BASE_URL).trim().replace(/\/+$/, '')
   const model = (env.OCR_MODEL ?? DEFAULT_OCR_MODEL).trim() || DEFAULT_OCR_MODEL

@@ -23,6 +23,9 @@ import type {
   UpdatePluginRequest,
 } from '@waw/shared-types'
 import { PluginHubService } from '../business/plugin-hub/plugin-hub.service'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('plugin-hub-controller', 'plugin', 'basic')
 
 @Controller('plugin-hub')
 export class PluginHubController {
@@ -30,7 +33,9 @@ export class PluginHubController {
 
   @Get()
   list(): PluginHubEntry[] {
-    return this.hub.list()
+    const entries = this.hub.list()
+    log.debug({ count: entries.length }, 'plugin hub list')
+    return entries
   }
 
   /** npm ref 解析预览（不安装） */
@@ -48,12 +53,14 @@ export class PluginHubController {
   /** UI：npm 包名一键安装 */
   @Post('install-ref')
   installRef(@Body() body: InstallPluginRefRequest): Promise<PluginHubEntry> {
+    log.info({ ref: body.ref }, 'plugin hub install-ref')
     return this.wrap(() => this.hub.installFromRef(body))
   }
 
   /** 模型/agent 自主安装插件的预设接口 */
   @Post('agent/install')
   agentInstall(@Body() body: AgentInstallPluginRequest): Promise<PluginHubEntry> {
+    log.info({ ref: body.ref }, 'plugin hub agent install')
     return this.wrap(() => this.hub.agentInstall(body))
   }
 
@@ -102,6 +109,7 @@ export class PluginHubController {
 
   @Post()
   install(@Body() body: InstallPluginRequest): Promise<PluginHubEntry> {
+    log.info({ name: body.name, kind: body.kind }, 'plugin hub install')
     return this.wrap(() => this.hub.install(body))
   }
 
@@ -112,6 +120,7 @@ export class PluginHubController {
 
   @Delete(':id')
   remove(@Param('id') id: string): Promise<{ ok: true }> {
+    log.info({ id }, 'plugin hub remove')
     return this.wrap(async () => {
       await this.hub.remove(id)
       return { ok: true as const }
@@ -123,6 +132,7 @@ export class PluginHubController {
       return fn()
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
+      log.error({ err: msg }, 'plugin hub request failed')
       throw new HttpException(msg, 400)
     }
   }
@@ -140,6 +150,7 @@ export class PluginHubController {
       ) {
         throw new HttpException(msg, 403)
       }
+      log.error({ err: msg }, 'plugin hub request failed')
       throw new HttpException(msg, 400)
     }
   }

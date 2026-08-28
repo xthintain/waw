@@ -3,6 +3,9 @@ import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('search-plugins', 'tool', 'basic')
 
 export const searchPluginsTool: ToolDefinition = {
   name: 'plugin::search',
@@ -24,8 +27,20 @@ export const searchPluginsTool: ToolDefinition = {
 }
 
 export function createSearchPluginsHandler(hub: PluginHubService): ToolHandler {
-  return async (args): Promise<CallToolResult> => {
+  return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
     const q = String(args.q ?? '').trim()
+    log.info(
+      {
+        requestId,
+        event: 'plugin.search.start',
+        q: q || undefined,
+        loadId: args.loadId ?? undefined,
+        loadRef: args.loadRef ?? undefined,
+      },
+      'plugin::search start',
+    )
+    const t0 = Date.now()
     if (!q) {
       return { content: [{ type: 'text', text: 'q is required' }], isError: true }
     }
@@ -37,6 +52,16 @@ export function createSearchPluginsHandler(hub: PluginHubService): ToolHandler {
         loadRef: args.loadRef ? String(args.loadRef) : undefined,
         version: args.version ? String(args.version) : undefined,
       })
+      log.info(
+        {
+          requestId,
+          event: 'plugin.search.done',
+          ms: Date.now() - t0,
+          q,
+          hits: result.hits?.length ?? 0,
+        },
+        'plugin::search done',
+      )
       return {
         content: [
           {
@@ -67,6 +92,16 @@ export function createSearchPluginsHandler(hub: PluginHubService): ToolHandler {
         isError: result.loaded?.status === 'error',
       }
     } catch (err) {
+      log.error(
+        {
+          requestId,
+          event: 'plugin.search.failed',
+          ms: Date.now() - t0,
+          q,
+          err: err instanceof Error ? err.message : String(err),
+        },
+        'plugin::search failed',
+      )
       return {
         content: [{ type: 'text', text: err instanceof Error ? err.message : String(err) }],
         isError: true,

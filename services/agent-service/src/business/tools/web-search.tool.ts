@@ -2,6 +2,9 @@
 // searxng 元搜索聚合多家引擎；本项目以 Docker 运行（127.0.0.1:8888）。
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler } from './tool-registry'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('web-search', 'tool', 'basic')
 
 export function searxngBaseUrl(): string {
   return process.env.SEARXNG_URL?.trim() || 'http://127.0.0.1:8888'
@@ -73,20 +76,45 @@ export async function searchSearxng(
   return { query: j.query ?? query, count: results.length, results }
 }
 
-export const webSearchHandler: ToolHandler = async (args): Promise<CallToolResult> => {
+export const webSearchHandler: ToolHandler = async (args, ctx): Promise<CallToolResult> => {
+  const requestId = ctx.requestId
   const query = String(args.query ?? '').trim()
-  if (!query) return textResult({ error: 'query is required' }, true)
+  log.info(
+    {
+      requestId,
+      event: 'web_search.start',
+      query: query || undefined,
+      limit: args.limit ?? undefined,
+    },
+    'web::search start',
+  )
+  const t0 = Date.now()
+  if (!query) {
+    log.warn(
+      { requestId, event: 'web_search.failed', ms: Date.now() - t0, reason: 'empty query' },
+      'web::search empty query',
+    )
+    return textResult({ error: 'query is required' }, true)
+  }
   try {
     const resp = await searchSearxng(query, {
       limit: typeof args.limit === 'number' ? args.limit : undefined,
       language: typeof args.language === 'string' ? args.language : undefined,
     })
+    log.info(
+      { requestId, event: 'web_search.done', ms: Date.now() - t0, query, count: resp.count },
+      'web::search done',
+    )
     if (resp.count === 0) {
       return textResult({ query, count: 0, notice: '无结果，可尝试换关键词或英文' })
     }
     return textResult(resp)
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
+    log.error(
+      { requestId, event: 'web_search.failed', ms: Date.now() - t0, query, err: msg },
+      'web::search failed',
+    )
     return textResult(
       { error: `web_search 失败: ${msg}`, hint: '确认 searxng 已运行（SEARXNG_URL）' },
       true,

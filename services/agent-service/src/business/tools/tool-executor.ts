@@ -50,11 +50,17 @@ export class ToolExecutor {
     }
     const tool = this.registry.get(name)
     if (!tool) {
-      this.log.warn({ requestId: ctx.requestId, tool: name }, 'tool not found')
+      this.log.warn(
+        { requestId: ctx.requestId, tool: name, layer: 'tool', event: 'tool.lookup.miss' },
+        'tool not found',
+      )
       return { content: [{ type: 'text', text: `tool not found: ${name}` }], isError: true }
     }
     const t0 = Date.now()
-    this.log.info({ requestId: ctx.requestId, tool: name, args }, 'tool_call start')
+    this.log.info(
+      { requestId: ctx.requestId, tool: name, args, layer: 'tool', event: 'tool.exec.start' },
+      'tool_call start',
+    )
     try {
       // 与 signal 竞速：停止时立即中断，而非等 handler 自然返回
       const result = await raceWithAbort(
@@ -70,6 +76,9 @@ export class ToolExecutor {
           tool: name,
           ms: Date.now() - t0,
           isError: result.isError ?? false,
+          success: !(result.isError ?? false),
+          layer: 'tool',
+          event: 'tool.exec.done',
         },
         'tool_call done',
       )
@@ -81,7 +90,15 @@ export class ToolExecutor {
       }
       const msg = err instanceof Error ? err.message : String(err)
       this.log.error(
-        { requestId: ctx.requestId, tool: name, err: msg, ms: Date.now() - t0 },
+        {
+          requestId: ctx.requestId,
+          tool: name,
+          err: msg,
+          ms: Date.now() - t0,
+          success: false,
+          layer: 'tool',
+          event: 'tool.exec.failed',
+        },
         'tool_call failed',
       )
       return { content: [{ type: 'text', text: `tool error: ${msg}` }], isError: true }

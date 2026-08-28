@@ -6,6 +6,8 @@ import { bootstrapEnv } from './config/config'
 import { AllExceptionsFilter } from './shared/all-exceptions.filter'
 import { PinoLoggerService, rootLogger } from './shared/logger'
 
+process.env.LOG_SERVICE ??= 'auth'
+
 async function bootstrap(): Promise<void> {
   bootstrapEnv()
   const adapter = new FastifyAdapter({ genReqId: () => randomUUID(), logger: false })

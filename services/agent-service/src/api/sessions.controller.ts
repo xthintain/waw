@@ -1,4 +1,4 @@
-// 会话目录 HTTP：列表 / 新建 / 归档 / 删除 / 元数据更新。
+// 会话目录 HTTP：列表 / 新建 / 归档 / 删除 / 元数据更新 / 上下文统计。
 import {
   Body,
   Controller,
@@ -17,11 +17,18 @@ import type { FastifyRequest } from 'fastify'
 import type { Session, UpdateSessionRequest } from '@waw/shared-types'
 import type { ConversationMemory } from '../business/conversation-memory'
 import type { SessionRecord, SessionStore } from '../business/session-store'
+import { computeContextDisplayStats } from '../business/context/context-compressor'
+import { LlmHubService } from '../business/llm-hub/llm-hub.service'
+import { PrismaConversationMemory } from '../business/session/prisma-conversation-memory'
 import { WorkspaceProjectsStore } from '../business/workspaces/workspace-projects.store'
 import { bootstrapDefaultWorkspace } from '../business/workspaces/bootstrap-default-workspace'
 import { multiWorkspaceEnabled } from '../business/workspaces/resolve-execution-roots'
 import { WorkspaceSettingsService } from '../business/settings/workspace-settings.service'
 import { AgentGateway } from './agent.gateway'
+import { SessionRunService } from '../business/session/session-run.service'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('sessions-controller', 'run', 'basic')
 
 @Controller('sessions')
 export class SessionsController {
@@ -31,6 +38,8 @@ export class SessionsController {
     @Inject(WorkspaceProjectsStore) private readonly projects: WorkspaceProjectsStore,
     @Inject(WorkspaceSettingsService) private readonly settings: WorkspaceSettingsService,
     @Inject(AgentGateway) private readonly agentGateway: AgentGateway,
+    @Inject(LlmHubService) private readonly llmHub: LlmHubService,
+    @Inject(SessionRunService) private readonly runs: SessionRunService,
   ) {}
 
   private async ensureWorkspaceBootstrap(userId: string): Promise<void> {
@@ -54,14 +63,89 @@ export class SessionsController {
     await this.ensureWorkspaceBootstrap(userId)
     const include = includeArchived === '1' || includeArchived === 'true'
     const rows = await this.sessions.list(userId, { includeArchived: include })
+    log.debug({ userId, count: rows.length, includeArchived: include }, 'sessions list')
     return rows.map(toSession)
   }
 
   /** 当前用户所有活跃 run 的 sessionId（意外中断时前端据此对齐运行态，不轮询对话） */
   @Get('running')
-  async running(@Req() req: FastifyRequest): Promise<{ sessionIds: string[] }> {
+  async running(@Req() req: FastifyRequest): Promise<{
+    sessionIds: string[]
+    outcomes: Record<string, 'done' | 'interrupted'>
+  }> {
     const userId = req.user!.sub
-    return { sessionIds: this.agentGateway.listActiveRunSessions(userId) }
+    const sessionIds = this.agentGateway.listActiveRunSessions(userId)
+    // 每会话最近一次已结束 run 的真实结局（DB 持久化权威，服务端重启后仍可查）
+    // 供前端对账：无本地缓存/广播丢失时据此补真灰/真红，而非一律灰。
+    const outcomes: Record<string, 'done' | 'interrupted'> = {}
+    if (sessionIds.length === 0) {
+      // 无活跃 run 时才查历史结局：避免每次侧栏刷新都触发全表查询
+      // 状态点策略：只返回最近 30 分钟内对话过的会话结局（长时间未使用不展示状态点）
+      try {
+        const since = new Date(Date.now() - 30 * 60 * 1000)
+        const lastRuns = await this.runs.recentOutcomes(userId, since)
+        for (const [sid, outcome] of lastRuns) outcomes[sid] = outcome
+      } catch {
+        // 查询失败退化为无结局（前端按本地记录降级），不阻断
+      }
+    }
+    log.debug(
+      { userId, count: sessionIds.length, outcomeCount: Object.keys(outcomes).length },
+      'sessions running list',
+    )
+    return { sessionIds, outcomes }
+  }
+
+  /**
+   * 会话上下文统计（切换会话时主动查询，避免展示上一会话残留）。
+   * 不触发模型压缩：usedTokens 为按 memory 估算，压缩触发判定沿用现有 wouldCompress 语义；
+   * 切换后若达阈值，下次对话 run 时会启动异步模型压缩（compressing 由 context_stats 事件推进）。
+   */
+  @Get(':id/context')
+  async context(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{
+    usedTokens: number
+    limitTokens: number
+    thresholdTokens: number
+    compressed: boolean
+    wouldCompress: boolean
+  }> {
+    const userId = req.user!.sub
+    const session = await this.sessions.get(userId, id)
+    if (!session) throw new NotFoundException('session not found')
+    if (this.memory instanceof PrismaConversationMemory) {
+      await this.memory.hydrate(id, userId)
+    }
+    const messages = this.memory.getLlmMessages(id, userId)
+    const hubModelId =
+      session.activeModelId ?? (await this.llmHub.snapshot()).activeModelId ?? undefined
+    const model = hubModelId ? await this.llmHub.getModelEntry(hubModelId) : null
+    const limitTokens = model?.contextTokens ?? 128000
+    const thresholdTokens = model?.compressThresholdTokens ?? Math.floor(limitTokens * 0.8)
+    const display = computeContextDisplayStats(messages, {
+      contextTokens: limitTokens,
+      compressThresholdTokens: thresholdTokens,
+    })
+    log.debug(
+      {
+        userId,
+        sessionId: id,
+        usedTokens: display.usedTokens,
+        limitTokens: display.limitTokens,
+        thresholdTokens: display.thresholdTokens,
+        wouldCompress: display.wouldCompress,
+      },
+      'sessions context stats',
+    )
+    return {
+      usedTokens: display.usedTokens,
+      limitTokens: display.limitTokens,
+      thresholdTokens: display.thresholdTokens,
+      compressed: false,
+      wouldCompress: display.wouldCompress,
+    }
   }
 
   @Post()
@@ -77,9 +161,9 @@ export class SessionsController {
       const projects = await this.projects.list(userId)
       workspaceId = projects.find((p) => !p.archived)?.id
     }
-    return toSession(
-      await this.sessions.create(userId, title, workspaceId ? { workspaceId } : undefined),
-    )
+    const rec = await this.sessions.create(userId, title, workspaceId ? { workspaceId } : undefined)
+    log.debug({ userId, sessionId: rec.id, workspaceId }, 'session created')
+    return toSession(rec)
   }
 
   @Patch(':id')
@@ -94,6 +178,7 @@ export class SessionsController {
     }
     const rec = await this.sessions.updateSessionMeta(userId, id, body)
     if (!rec) throw new NotFoundException('session not found')
+    log.debug({ userId, sessionId: id }, 'session meta updated')
     return toSession(rec)
   }
 
@@ -103,6 +188,7 @@ export class SessionsController {
     if (!rec) {
       throw new NotFoundException('session not found')
     }
+    log.debug({ userId: req.user!.sub, sessionId: id }, 'session archived')
     return toSession(rec)
   }
 
@@ -112,6 +198,7 @@ export class SessionsController {
     if (!rec) {
       throw new NotFoundException('session not found')
     }
+    log.debug({ userId: req.user!.sub, sessionId: id }, 'session unarchived')
     return toSession(rec)
   }
 
@@ -123,6 +210,7 @@ export class SessionsController {
       throw new NotFoundException('session not found')
     }
     this.memory.purgeSession(id, userId)
+    log.debug({ userId, sessionId: id }, 'session removed')
   }
 
   @Delete()
@@ -132,6 +220,7 @@ export class SessionsController {
     for (const id of ids) {
       this.memory.purgeSession(id, userId)
     }
+    log.debug({ userId, count: ids.length }, 'active sessions cleared')
     return { deleted: ids }
   }
 }

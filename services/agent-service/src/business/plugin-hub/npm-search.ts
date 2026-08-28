@@ -1,5 +1,8 @@
 // npm registry 模糊搜索：查找相似插件包。
 import type { SearchPluginRefHit } from '@waw/shared-types'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('npm-search', 'plugin', 'basic')
 
 interface NpmSearchResponse {
   objects?: Array<{
@@ -40,9 +43,11 @@ export async function searchNpmPackages(
     if (!prev || hit.score > prev.score) byName.set(hit.name, hit)
   }
 
-  return [...byName.values()]
+  const out = [...byName.values()]
     .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
     .slice(0, size)
+  log.debug({ query, count: out.length, event: 'npm_search.done' }, 'npm search done')
+  return out
 }
 
 async function fetchNpmSearch(text: string, size: number): Promise<SearchPluginRefHit[]> {

@@ -1,6 +1,10 @@
 // Claude / Codex MCP 配置：环境变量展开（${VAR} / ${VAR:-default}）。
+import { layerLogger } from '../../../shared/logger'
+
+const log = layerLogger('expand-env', 'plugin', 'basic')
+
 export function expandEnvTemplates(value: string, env: NodeJS.ProcessEnv = process.env): string {
-  return value.replace(
+  const out = value.replace(
     /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g,
     (_m, name: string, fallback?: string) => {
       const v = env[name]
@@ -9,6 +13,10 @@ export function expandEnvTemplates(value: string, env: NodeJS.ProcessEnv = proce
       return `\${${name}}`
     },
   )
+  if (out !== value) {
+    log.debug({ event: 'env.expanded' }, 'env templates expanded')
+  }
+  return out
 }
 
 export function expandEnvRecord(

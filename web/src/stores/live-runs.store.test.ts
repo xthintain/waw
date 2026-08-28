@@ -74,3 +74,86 @@ describe('alignWithServer 意外中断兜底对齐', () => {
     expect(useLiveRunsStore.getState().stateFor('s2')).toBe('running')
   })
 })
+
+describe('reconcileAll 全量对账（统一绑定层）', () => {
+  beforeEach(() => resetLiveRunsStore())
+
+  it('无服务端结局的会话不建状态点（长时间未使用不展示）', () => {
+    useLiveRunsStore.getState().markRunning('s1', 'r1')
+    useLiveRunsStore.getState().reconcileAll(['s1', 's2', 's3'])
+    // s1 本地 running 但服务端不在活跃 → 若在窗口内 interrupted（红）
+    expect(useLiveRunsStore.getState().stateFor('s1')).toBe('interrupted')
+    // s2/s3 无本地记录且无服务端结局 → 不建状态点（null）
+    expect(useLiveRunsStore.getState().stateFor('s2')).toBeNull()
+    expect(useLiveRunsStore.getState().stateFor('s3')).toBeNull()
+  })
+
+  it('服务端活跃会话强制 running；无结局会话不补灰', () => {
+    useLiveRunsStore.getState().reconcileAll(['s1', 's2'], {
+      runningSessionIds: ['s1'],
+    })
+    expect(useLiveRunsStore.getState().stateFor('s1')).toBe('running')
+    expect(useLiveRunsStore.getState().stateFor('s2')).toBeNull()
+    // 再次对账，服务端 s1 已不在活跃 → running 转 interrupted
+    useLiveRunsStore.getState().reconcileAll(['s1', 's2'])
+    expect(useLiveRunsStore.getState().stateFor('s1')).toBe('interrupted')
+    expect(useLiveRunsStore.getState().stateFor('s2')).toBeNull()
+  })
+
+  it('清理不在可见列表内的孤儿运行态记录', () => {
+    useLiveRunsStore.getState().markRunning('s9', 'r9')
+    useLiveRunsStore.getState().reconcileAll(['s1', 's2'])
+    expect(useLiveRunsStore.getState().stateFor('s9')).toBeNull()
+  })
+
+  it('窗口内且有服务端结局的会话补真灰/真红；无结局不建点', () => {
+    // 服务端 recentOutcomes 只返回 30 分钟窗口内会话 → outcomes 决定是否展示状态点
+    useLiveRunsStore.getState().reconcileAll(['s1', 's2', 's3'], {
+      outcomes: { s1: 'interrupted', s2: 'done' },
+    })
+    expect(useLiveRunsStore.getState().stateFor('s1')).toBe('interrupted')
+    expect(useLiveRunsStore.getState().stateFor('s2')).toBe('done')
+    expect(useLiveRunsStore.getState().stateFor('s3')).toBeNull() // 无结局 → 无状态点
+  })
+
+  it('幂等：状态无变化时不 bump nonce（避免驱动侧栏无谓重渲染）', () => {
+    useLiveRunsStore.getState().reconcileAll(['s1', 's2'])
+    const nonce1 = useLiveRunsStore.getState().nonce
+    // 相同输入再对账：三态无变化 → 不 bump
+    useLiveRunsStore.getState().reconcileAll(['s1', 's2'])
+    expect(useLiveRunsStore.getState().nonce).toBe(nonce1)
+  })
+
+  it('已 done 会话保留 done，不被重新转红', () => {
+    useLiveRunsStore.getState().markFinished('s1') // done（灰）
+    useLiveRunsStore.getState().reconcileAll(['s1'])
+    expect(useLiveRunsStore.getState().stateFor('s1')).toBe('done')
+  })
+
+  it('outcomes 持久化结局优先：interrupted 补真红，done 补真灰', () => {
+    useLiveRunsStore.getState().reconcileAll(['s1', 's2'], {
+      outcomes: { s1: 'interrupted', s2: 'done' },
+    })
+    expect(useLiveRunsStore.getState().stateFor('s1')).toBe('interrupted')
+    expect(useLiveRunsStore.getState().stateFor('s2')).toBe('done')
+  })
+
+  it('outcomes 不覆盖本地 running 状态（活跃 run 仍绿）', () => {
+    useLiveRunsStore.getState().markRunning('s1', 'r1')
+    useLiveRunsStore.getState().reconcileAll(['s1', 's2'], {
+      runningSessionIds: ['s1'],
+      outcomes: { s1: 'done', s2: 'interrupted' },
+    })
+    expect(useLiveRunsStore.getState().stateFor('s1')).toBe('running')
+    expect(useLiveRunsStore.getState().stateFor('s2')).toBe('interrupted')
+  })
+
+  it('reconcileAll 忽略 new/空 sessionId，不为其建状态点', () => {
+    useLiveRunsStore.getState().reconcileAll(['new', '', 's1'], {
+      outcomes: { s1: 'done' },
+    })
+    expect(useLiveRunsStore.getState().stateFor('new')).toBeNull()
+    expect(useLiveRunsStore.getState().stateFor('')).toBeNull()
+    expect(useLiveRunsStore.getState().stateFor('s1')).toBe('done')
+  })
+})

@@ -144,6 +144,8 @@ model WawSessionRun {
   contextTokensUsed Int?
   contextLimit      Int?
   compressed        Boolean    @default(false)
+  /// done = 正常完成/用户主动中断（灰）；interrupted = 意外中断（红）
+  outcome           String?
   session           WawSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([sessionId, startedAt(sort: Desc)])

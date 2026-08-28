@@ -1,6 +1,9 @@
 // 会话 /goal 状态与续跑策略（对齐 Codex CLI goals.rs + continuation.md）。
 import type { CallToolResult, SessionGoal, SessionGoalStatus } from '@waw/shared-types'
 import type { ConversationMemory } from '../conversation-memory'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('session-goal', 'run', 'basic')
 
 export const GOAL_OBJECTIVE_MAX_LEN = 4000
 export const MAX_GOAL_ITERATIONS = 30
@@ -121,6 +124,7 @@ export class SessionGoalService {
   }
 
   setObjective(sessionId: string, userId: string, objective: string): SessionGoal {
+    log.info({ sessionId, userId, objLen: objective?.length ?? 0 }, 'goal set objective start')
     const now = new Date().toISOString()
     const goal: SessionGoal = {
       objective: validateGoalObjective(objective),
@@ -132,6 +136,7 @@ export class SessionGoalService {
       iterationCount: 0,
     }
     this.memory.setGoal(sessionId, userId, goal)
+    log.info({ sessionId, userId }, 'goal set objective done')
     return goal
   }
 
@@ -144,11 +149,13 @@ export class SessionGoalService {
       updatedAt: new Date().toISOString(),
     }
     this.memory.setGoal(sessionId, userId, next)
+    log.debug({ sessionId, userId, status }, 'goal status patched')
     return next
   }
 
   clear(sessionId: string, userId: string): void {
     this.memory.setGoal(sessionId, userId, null)
+    log.debug({ sessionId, userId }, 'goal cleared')
   }
 
   markComplete(sessionId: string, userId: string): SessionGoal | null {
@@ -165,6 +172,7 @@ export class SessionGoalService {
       timeUsedSeconds: cur.timeUsedSeconds + elapsedSec,
       updatedAt: new Date().toISOString(),
     })
+    log.debug({ sessionId, userId, tokensDelta, elapsedSec }, 'goal turn recorded')
   }
 
   recordIteration(sessionId: string, userId: string): SessionGoal | null {
@@ -176,6 +184,7 @@ export class SessionGoalService {
       updatedAt: new Date().toISOString(),
     }
     this.memory.setGoal(sessionId, userId, next)
+    log.debug({ sessionId, userId, iteration: next.iterationCount }, 'goal iteration recorded')
     return next
   }
 }

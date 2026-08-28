@@ -4,6 +4,9 @@ import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 import { isBuiltinToolDef } from './run-tool-surface'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('load-tools', 'tool', 'basic')
 
 export const loadToolsTool: ToolDefinition = {
   name: 'tool::load',
@@ -40,14 +43,25 @@ export function createLoadToolsHandler(
   hub?: PluginHubService,
 ): ToolHandler {
   return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
     const names = collectNames(args)
+    log.info({ requestId, event: 'load_tools.start', names }, 'tool::load start')
+    const t0 = Date.now()
     if (names.length === 0) {
+      log.warn(
+        { requestId, event: 'load_tools.failed', ms: Date.now() - t0, reason: 'no names' },
+        'tool::load no names',
+      )
       return {
         content: [{ type: 'text', text: 'name or names is required' }],
         isError: true,
       }
     }
     if (!ctx.toolSurface) {
+      log.warn(
+        { requestId, event: 'load_tools.failed', ms: Date.now() - t0, reason: 'no tool surface' },
+        'tool::load no tool surface',
+      )
       return {
         content: [
           {
@@ -100,6 +114,16 @@ export function createLoadToolsHandler(
       if (detail) loaded.push(detail)
     }
 
+    log.info(
+      {
+        requestId,
+        event: 'load_tools.done',
+        ms: Date.now() - t0,
+        loaded: loaded.length,
+        skipped: skipped.length,
+      },
+      'tool::load done',
+    )
     return {
       content: [
         {

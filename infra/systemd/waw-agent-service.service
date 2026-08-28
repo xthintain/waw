@@ -12,8 +12,10 @@ EnvironmentFile=-/home/xthintain/projects/webui-agent-workspace/services/agent-s
 Environment=PATH=/home/xthintain/.nvm/versions/node/v26.3.1/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/xthintain
 Environment=NVM_DIR=/home/xthintain/.nvm
+Environment=NODE_ENV=production
 Environment=PORT=3001
 Environment=NODE_OPTIONS=--max-old-space-size=1024
+ExecStartPre=/bin/mkdir -p /tmp/waw-logs
 ExecStart=/home/xthintain/.nvm/versions/node/v26.3.1/bin/node --enable-source-maps /home/xthintain/projects/webui-agent-workspace/services/agent-service/dist/main.js
 Restart=on-failure
 RestartSec=2

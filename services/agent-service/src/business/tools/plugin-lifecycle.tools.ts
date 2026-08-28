@@ -8,6 +8,9 @@ import type {
 import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('plugin-lifecycle', 'tool', 'basic')
 
 function summarize(entry: PluginHubEntry): Record<string, unknown> {
   const cfg = entry.config as McpHubConfig
@@ -98,17 +101,40 @@ export const uninstallPluginTool: ToolDefinition = {
 }
 
 export function createListPluginsHandler(hub: PluginHubService): ToolHandler {
-  return async (): Promise<CallToolResult> => {
-    return textResult(hub.list().map(summarize))
+  return async (_args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
+    log.info({ requestId, event: 'plugin.list.start' }, 'plugin::list start')
+    const t0 = Date.now()
+    const r = textResult(hub.list().map(summarize))
+    log.info({ requestId, event: 'plugin.list.done', ms: Date.now() - t0 }, 'plugin::list done')
+    return r
   }
 }
 
 export function createConfigurePluginHandler(hub: PluginHubService): ToolHandler {
-  return async (args): Promise<CallToolResult> => {
+  return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
     const id = String(args.id ?? '').trim()
+    log.info(
+      { requestId, event: 'plugin.configure.start', id: id || undefined },
+      'plugin::configure start',
+    )
+    const t0 = Date.now()
     if (!id) return textResult('id is required', true)
     const existing = hub.get(id)
-    if (!existing) return textResult(`plugin not found: ${id}`, true)
+    if (!existing) {
+      log.warn(
+        {
+          requestId,
+          event: 'plugin.configure.failed',
+          ms: Date.now() - t0,
+          id,
+          reason: 'not found',
+        },
+        'plugin::configure not found',
+      )
+      return textResult(`plugin not found: ${id}`, true)
+    }
     if (existing.readonly) return textResult('plugin is readonly', true)
 
     const name = args.name !== undefined ? String(args.name) : undefined
@@ -139,37 +165,100 @@ export function createConfigurePluginHandler(hub: PluginHubService): ToolHandler
         description,
         config: nextCfg,
       })
+      log.info(
+        {
+          requestId,
+          event: 'plugin.configure.done',
+          ms: Date.now() - t0,
+          id,
+          status: entry.status,
+        },
+        'plugin::configure done',
+      )
       return textResult(summarize(entry), entry.status === 'error')
     } catch (err) {
+      log.error(
+        {
+          requestId,
+          event: 'plugin.configure.failed',
+          ms: Date.now() - t0,
+          id,
+          err: err instanceof Error ? err.message : String(err),
+        },
+        'plugin::configure failed',
+      )
       return textResult(err instanceof Error ? err.message : String(err), true)
     }
   }
 }
 
 export function createReloadPluginHandler(hub: PluginHubService): ToolHandler {
-  return async (args): Promise<CallToolResult> => {
+  return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
     const id = args.id !== undefined ? String(args.id).trim() : ''
+    log.info(
+      { requestId, event: 'plugin.reload.start', id: id || undefined },
+      'plugin::reload start',
+    )
+    const t0 = Date.now()
     try {
+      let r: CallToolResult
       if (id) {
         const entry = await hub.reloadOne(id)
-        return textResult(summarize(entry), entry.status === 'error')
+        r = textResult(summarize(entry), entry.status === 'error')
+      } else {
+        const list = await hub.reloadAll()
+        r = textResult(list.map(summarize))
       }
-      const list = await hub.reloadAll()
-      return textResult(list.map(summarize))
+      log.info(
+        { requestId, event: 'plugin.reload.done', ms: Date.now() - t0, id: id || undefined },
+        'plugin::reload done',
+      )
+      return r
     } catch (err) {
+      log.error(
+        {
+          requestId,
+          event: 'plugin.reload.failed',
+          ms: Date.now() - t0,
+          id: id || undefined,
+          err: err instanceof Error ? err.message : String(err),
+        },
+        'plugin::reload failed',
+      )
       return textResult(err instanceof Error ? err.message : String(err), true)
     }
   }
 }
 
 export function createUninstallPluginHandler(hub: PluginHubService): ToolHandler {
-  return async (args): Promise<CallToolResult> => {
+  return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
     const id = String(args.id ?? '').trim()
+    log.info(
+      { requestId, event: 'plugin.uninstall.start', id: id || undefined },
+      'plugin::uninstall start',
+    )
+    const t0 = Date.now()
     if (!id) return textResult('id is required', true)
     try {
       await hub.remove(id)
+      log.info(
+        { requestId, event: 'plugin.uninstall.done', ms: Date.now() - t0, id },
+        'plugin::uninstall done',
+      )
       return textResult({ ok: true, removed: id })
     } catch (err) {
+      log.error(
+        {
+          requestId,
+          event: 'plugin.uninstall.failed',
+          ms: Date.now() - t0,
+          id,
+          err: err instanceof Error ? err.message : String(err),
+        },
+        'plugin::uninstall failed',
+      )
       return textResult(err instanceof Error ? err.message : String(err), true)
     }
   }

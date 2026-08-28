@@ -35,6 +35,7 @@ export interface ExecuteGraphInput {
   toolExecutor: ToolExecutor
   onProgress?: (snapshot: ProgressSnapshot) => void
   getToolUseCount?: (pluginId: string) => number
+  buildSystemPrompt?: import('../nodes/exec-types').NodeExecContext['buildSystemPrompt']
 }
 
 export interface ExecuteGraphResult {
@@ -101,6 +102,7 @@ export async function executeWorkflowGraph(input: ExecuteGraphInput): Promise<Ex
           tools: input.tools,
           toolExecutor: input.toolExecutor,
           getToolUseCount: input.getToolUseCount,
+          buildSystemPrompt: input.buildSystemPrompt,
         },
         outputs,
       )

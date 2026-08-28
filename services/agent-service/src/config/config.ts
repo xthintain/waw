@@ -1,5 +1,8 @@
 // agent-service 配置加载：从环境变量；生产从 Nacos 拉取。
 import type { McpServerConfig } from '../business/mcp/mcp-client'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('config', 'sys', 'basic')
 
 export interface AgentConfig {
   port: number
@@ -23,7 +26,7 @@ export function loadConfig(): AgentConfig {
   if (!jwtSecret) {
     throw new Error('JWT_SECRET is required (see .env.example)')
   }
-  return {
+  const config = {
     port: Number(process.env.PORT ?? 3001),
     jwtSecret,
     llmProvider: process.env.LLM_PROVIDER,
@@ -36,6 +39,16 @@ export function loadConfig(): AgentConfig {
     redisHost: process.env.REDIS_HOST ?? 'localhost',
     redisPort: Number(process.env.REDIS_PORT ?? 6379),
   }
+  log.debug(
+    {
+      port: config.port,
+      mcpServers: config.mcpServers.length,
+      redisEnabled: config.redisEnabled,
+      event: 'config.loaded',
+    },
+    'agent config loaded',
+  )
+  return config
 }
 
 function parseMcpServers(raw: string | undefined): McpServerConfig[] {

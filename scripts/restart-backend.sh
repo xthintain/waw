@@ -34,6 +34,7 @@ start_one() {
     export PORT=\"$port\"
     export AGENT_SERVICE_URL=http://127.0.0.1:3001
     export AUTH_SERVICE_URL=http://127.0.0.1:3002
+    export WEB_DIST=\"$ROOT/web/dist\"
     exec node --enable-source-maps dist/main.js
   " >"$logfile" 2>&1 &
   local pid=$!

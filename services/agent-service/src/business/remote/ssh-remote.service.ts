@@ -108,15 +108,18 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
     const t0 = Date.now()
     const target = this.store.get(id)
     if (!target) {
+      log.warn({ targetId: id }, 'ssh.test.notfound')
       return { ok: false, latencyMs: 0, message: 'not found' }
     }
     try {
       if (target.auth.kind === 'agentWs') {
         const resp = await this.hub.call(target.auth.agentId, 'ping', {}, { timeoutMs: 15_000 })
         if (!resp.ok) {
+          log.warn({ targetId: id, error: resp.error }, 'ssh.test.failed')
           return { ok: false, latencyMs: Date.now() - t0, message: resp.error ?? 'ping failed' }
         }
         const result = resp.result as { hostname?: string }
+        log.info({ targetId: id, ok: true, latencyMs: Date.now() - t0 }, 'ssh.test.done')
         return {
           ok: true,
           latencyMs: Date.now() - t0,
@@ -127,11 +130,13 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
       const conn = await this.ensureConnected(id)
       const resp = await conn.rpc.call('ping', {}, { timeoutMs: 15_000 })
       if (!resp.ok) {
+        log.warn({ targetId: id, error: resp.error }, 'ssh.test.failed')
         return { ok: false, latencyMs: Date.now() - t0, message: resp.error ?? 'ping failed' }
       }
       const result = resp.result as { hostname?: string }
       conn.hostname = result.hostname
       conn.status = 'online'
+      log.info({ targetId: id, ok: true, latencyMs: Date.now() - t0 }, 'ssh.test.done')
       return {
         ok: true,
         latencyMs: Date.now() - t0,
@@ -140,14 +145,19 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
+      log.warn({ targetId: id, err: message }, 'ssh.test.failed')
       return { ok: false, latencyMs: Date.now() - t0, message }
     }
   }
 
   async ensureConnected(targetId: string): Promise<LiveConn> {
     const target = this.store.get(targetId)
-    if (!target) throw new Error(`remote target not found: ${targetId}`)
+    if (!target) {
+      log.warn({ targetId }, 'ssh.ensureConnected.notfound')
+      throw new Error(`remote target not found: ${targetId}`)
+    }
     if (target.auth.kind === 'agentWs') {
+      log.warn({ targetId }, 'ssh.ensureConnected.agentWs-path')
       throw new Error('agentWs targets use RemoteAgentHub; call exec via hub path')
     }
     const existing = this.pool.get(targetId)
@@ -159,6 +169,7 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
     }
     const bin = defaultBinaryPath()
     if (!existsSync(bin)) {
+      log.error({ targetId, bin }, 'ssh.ensureConnected.binary-missing')
       throw new Error(
         `waw-remote-agent binary missing: ${bin} (run native/waw-remote-agent/build.sh)`,
       )
@@ -196,10 +207,15 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
       const result = ping.result as { hostname?: string }
       conn.hostname = result.hostname
       conn.status = 'online'
+      log.info({ targetId }, 'ssh.ensureConnected.done')
       return conn
     } catch (err) {
       conn.status = 'error'
       conn.lastError = err instanceof Error ? err.message : String(err)
+      log.error(
+        { targetId, err: err instanceof Error ? err.message : String(err) },
+        'ssh.ensureConnected.failed',
+      )
       await this.disconnect(targetId)
       throw err
     }
@@ -218,6 +234,7 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
     if (!conn.child.killed) {
       conn.child.kill('SIGTERM')
     }
+    log.info({ targetId }, 'ssh.disconnect.done')
   }
 
   async exec(
@@ -226,7 +243,10 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
     opts?: { cwd?: string; timeoutMs?: number; signal?: AbortSignal },
   ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
     const target = this.store.get(targetId)
-    if (!target) throw new Error(`remote target not found: ${targetId}`)
+    if (!target) {
+      log.warn({ targetId }, 'ssh.exec.notfound')
+      throw new Error(`remote target not found: ${targetId}`)
+    }
     const timeoutMs = (opts?.timeoutMs ?? 30_000) + 5_000
     if (target.auth.kind === 'agentWs') {
       const resp = await this.hub.call(
@@ -239,7 +259,10 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
         },
         { timeoutMs, signal: opts?.signal },
       )
-      if (!resp.ok) throw new Error(resp.error ?? 'exec failed')
+      if (!resp.ok) {
+        log.error({ targetId, err: resp.error ?? 'exec failed' }, 'ssh.exec.failed')
+        throw new Error(resp.error ?? 'exec failed')
+      }
       return resp.result as { stdout: string; stderr: string; exitCode: number }
     }
     const conn = await this.ensureConnected(targetId)
@@ -252,8 +275,13 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
       },
       { timeoutMs, signal: opts?.signal },
     )
-    if (!resp.ok) throw new Error(resp.error ?? 'exec failed')
-    return resp.result as { stdout: string; stderr: string; exitCode: number }
+    if (!resp.ok) {
+      log.error({ targetId, err: resp.error ?? 'exec failed' }, 'ssh.exec.failed')
+      throw new Error(resp.error ?? 'exec failed')
+    }
+    const result = resp.result as { stdout: string; stderr: string; exitCode: number }
+    log.info({ targetId, exitCode: result.exitCode }, 'ssh.exec.done')
+    return result
   }
 
   async readFile(targetId: string, path: string): Promise<string> {
@@ -265,12 +293,18 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
         { path },
         { timeoutMs: 30_000 },
       )
-      if (!resp.ok) throw new Error(resp.error ?? 'read_file failed')
+      if (!resp.ok) {
+        log.error({ targetId, err: resp.error ?? 'read_file failed' }, 'ssh.readFile.failed')
+        throw new Error(resp.error ?? 'read_file failed')
+      }
       return (resp.result as { content: string }).content
     }
     const conn = await this.ensureConnected(targetId)
     const resp = await conn.rpc.call('read_file', { path }, { timeoutMs: 30_000 })
-    if (!resp.ok) throw new Error(resp.error ?? 'read_file failed')
+    if (!resp.ok) {
+      log.error({ targetId, err: resp.error ?? 'read_file failed' }, 'ssh.readFile.failed')
+      throw new Error(resp.error ?? 'read_file failed')
+    }
     return (resp.result as { content: string }).content
   }
 
@@ -283,12 +317,18 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
         { path, content, mkdir },
         { timeoutMs: 30_000 },
       )
-      if (!resp.ok) throw new Error(resp.error ?? 'write_file failed')
+      if (!resp.ok) {
+        log.error({ targetId, err: resp.error ?? 'write_file failed' }, 'ssh.writeFile.failed')
+        throw new Error(resp.error ?? 'write_file failed')
+      }
       return
     }
     const conn = await this.ensureConnected(targetId)
     const resp = await conn.rpc.call('write_file', { path, content, mkdir }, { timeoutMs: 30_000 })
-    if (!resp.ok) throw new Error(resp.error ?? 'write_file failed')
+    if (!resp.ok) {
+      log.error({ targetId, err: resp.error ?? 'write_file failed' }, 'ssh.writeFile.failed')
+      throw new Error(resp.error ?? 'write_file failed')
+    }
   }
 
   async stat(
@@ -298,7 +338,10 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
     const target = this.store.get(targetId)
     if (target?.auth.kind === 'agentWs') {
       const resp = await this.hub.call(target.auth.agentId, 'stat', { path }, { timeoutMs: 30_000 })
-      if (!resp.ok) throw new Error(resp.error ?? 'stat failed')
+      if (!resp.ok) {
+        log.error({ targetId, err: resp.error ?? 'stat failed' }, 'ssh.stat.failed')
+        throw new Error(resp.error ?? 'stat failed')
+      }
       return resp.result as {
         path: string
         size: number
@@ -309,7 +352,10 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
     }
     const conn = await this.ensureConnected(targetId)
     const resp = await conn.rpc.call('stat', { path }, { timeoutMs: 30_000 })
-    if (!resp.ok) throw new Error(resp.error ?? 'stat failed')
+    if (!resp.ok) {
+      log.error({ targetId, err: resp.error ?? 'stat failed' }, 'ssh.stat.failed')
+      throw new Error(resp.error ?? 'stat failed')
+    }
     return resp.result as {
       path: string
       size: number
@@ -407,7 +453,10 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
       child.on('error', reject)
       child.on('close', (code) => {
         if (code === 0) resolveP()
-        else reject(new Error(`${cmd} failed (${code}): ${err.trim().slice(0, 400)}`))
+        else {
+          log.warn({ cmd, code, err: err.trim().slice(0, 400) }, 'ssh.runCmd.failed')
+          reject(new Error(`${cmd} failed (${code}): ${err.trim().slice(0, 400)}`))
+        }
       })
     })
   }

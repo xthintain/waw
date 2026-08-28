@@ -1,6 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { WorkflowNodeProgress, WorkflowPrompt } from '@waw/shared-types'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('run-progress', 'workflow', 'basic')
 
 export interface ProgressSnapshot {
   nodes: WorkflowNodeProgress[]
@@ -23,6 +26,7 @@ export function createInitialProgress(
   order: string[],
   prompt: WorkflowPrompt,
 ): WorkflowNodeProgress[] {
+  log.debug({ nodeCount: order.length }, 'initial progress created')
   return order.map((id) => ({
     id,
     classType: prompt[id]?.class_type ?? '',
@@ -51,6 +55,7 @@ export function markNodeRunning(nodes: WorkflowNodeProgress[], nodeId: string): 
       startedAt: new Date().toISOString(),
     }
   }
+  log.debug({ nodeId }, 'node marked running')
   return snapshotFromNodes(next, nodeId)
 }
 
@@ -64,6 +69,7 @@ export function markNodeCompleted(nodes: WorkflowNodeProgress[], nodeId: string)
       endedAt: new Date().toISOString(),
     }
   }
+  log.debug({ nodeId }, 'node marked completed')
   return snapshotFromNodes(next)
 }
 
@@ -85,6 +91,7 @@ export function markNodeFailed(
       next[i] = { ...next[i]!, status: 'skipped' }
     }
   }
+  log.debug({ nodeId, err: error }, 'node marked failed')
   return snapshotFromNodes(next)
 }
 

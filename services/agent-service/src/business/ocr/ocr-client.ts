@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs'
 import { extname } from 'node:path'
 import { resolveOcrMaxTokens } from './ocr-max-tokens'
 import type { OcrSettings } from './ocr-settings'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('ocr-client', 'llm', 'basic')
 
 export type OcrChatMessage = {
   role: 'user'
@@ -162,6 +165,8 @@ export async function callOcrChatCompletion(opts: {
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }): Promise<OcrCompletionResult> {
+  const startedAt = Date.now()
+  log.info({ model: opts.body.model, maxTokens: opts.body.max_tokens }, 'ocr chat completion start')
   const fetchFn = opts.fetchImpl ?? fetch
   const ctrl = new AbortController()
   const onAbort = () => ctrl.abort()
@@ -182,12 +187,21 @@ export async function callOcrChatCompletion(opts: {
     try {
       json = JSON.parse(rawText) as unknown
     } catch {
-      throw new Error(`OCR API returned non-JSON (HTTP ${res.status}): ${rawText.slice(0, 300)}`)
+      const err = `OCR API returned non-JSON (HTTP ${res.status}): ${rawText.slice(0, 300)}`
+      log.error({ model: opts.body.model, err }, 'ocr chat completion failed')
+      throw new Error(err)
     }
     if (!res.ok) {
-      throw new Error(`OCR API HTTP ${res.status}: ${rawText.slice(0, 500)}`)
+      const err = `OCR API HTTP ${res.status}: ${rawText.slice(0, 500)}`
+      log.error({ model: opts.body.model, status: res.status, err }, 'ocr chat completion failed')
+      throw new Error(err)
     }
-    return parseOcrCompletionPayload(json, opts.body.model, opts.body.max_tokens)
+    const result = parseOcrCompletionPayload(json, opts.body.model, opts.body.max_tokens)
+    log.info(
+      { model: opts.body.model, ms: Date.now() - startedAt, totalTokens: result.usage.totalTokens },
+      'ocr chat completion done',
+    )
+    return result
   } finally {
     clearTimeout(timer)
     opts.signal?.removeEventListener('abort', onAbort)

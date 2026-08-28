@@ -9,6 +9,9 @@ import {
 import { getOcrConversationStore, type OcrConversationStore } from './ocr-conversation-store'
 import { loadOcrSettings, type OcrSettings } from './ocr-settings'
 import type { OcrSettingsLoader } from './resolve-ocr-settings'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('run-read-image-ocr', 'llm', 'basic')
 
 export type RunReadImageOcrInput = {
   imagePath: string
@@ -49,8 +52,11 @@ export type RunReadImageOcrErr = {
 export async function runReadImageOcr(
   input: RunReadImageOcrInput,
 ): Promise<RunReadImageOcrOk | RunReadImageOcrErr> {
+  const startedAt = Date.now()
+  log.info({ path: input.imagePath, sessionId: input.sessionId }, 'read image ocr start')
   const loaded = await Promise.resolve((input.loadSettings ?? loadOcrSettings)())
   if ('error' in loaded) {
+    log.warn({ path: input.imagePath, err: loaded.error }, 'read image ocr settings failed')
     return { ok: false, error: loaded.error, path: input.imagePath }
   }
 
@@ -82,6 +88,10 @@ export async function runReadImageOcr(
       completionTokens: result.usage.completionTokens,
       ttlSeconds: loaded.conversationTtlSeconds,
     })
+    log.info(
+      { path: input.imagePath, model: result.model, ms: Date.now() - startedAt },
+      'read image ocr done',
+    )
     return {
       ok: true,
       text: result.text,
@@ -98,9 +108,11 @@ export async function runReadImageOcr(
           : undefined,
     }
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    log.error({ path: input.imagePath, err: msg }, 'read image ocr failed')
     return {
       ok: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: msg,
       path: input.imagePath,
     }
   }

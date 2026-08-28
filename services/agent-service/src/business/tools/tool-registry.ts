@@ -5,6 +5,24 @@
 import { Injectable } from '@nestjs/common'
 import type { ToolDefinition } from '@waw/shared-types'
 import { withActionDescription } from './tool-action-description'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('tool-registry', 'tool', 'basic')
+
+/** RunToolSurface 最小接口（避免与 run-tool-surface 循环依赖；结构兼容） */
+export interface RunToolSurfaceLike {
+  advertise(names: string[]): string[]
+  isAdvertised(name: string): boolean
+  isDisabled(name: string): boolean
+  disable(name: string): void
+  enable(names: string[]): string[]
+  enableAll(): string[]
+  statusSnapshot(): { disabled: string[]; advertised: string[]; builtins: string[] }
+  detailFor(name: string): import('@waw/shared-types').ToolDefinition | null
+  toOpenAiTools(): OpenAiTool[]
+  searchBriefs(q: string, limit?: number): Array<{ name: string; description?: string }>
+  toolsForAgent?(): import('@waw/shared-types').ToolDefinition[]
+}
 
 /** 工具执行上下文：跨边界 requestId + 中断信号，透传到工具实现。 */
 export interface ToolContext {
@@ -25,8 +43,10 @@ export interface ToolContext {
   /** 当前用户（工作流存模板 / 提交 Run 需要） */
   userId?: string
   sessionId?: string
-  /** 本轮工具广告面（load_tools 写入；内置工具始终可见） */
-  toolSurface?: import('./run-tool-surface').RunToolSurface
+  /** 本轮工具广告面（load_tools 写入；内置工具始终可见）。
+   *  仅声明接口，避免 tool-registry → run-tool-surface → tool-registry 静态循环；
+   *  实际由 RunToolSurface 实例结构兼容赋值。 */
+  toolSurface?: RunToolSurfaceLike
   /** 会话绑定的 SSH 远程目标 */
   remoteTargetId?: string
   remoteWorkspaceRoot?: string
@@ -65,13 +85,23 @@ export class ToolRegistry {
 
   register(definition: ToolDefinition, handler: ToolHandler): void {
     if (this.tools.has(definition.name)) {
+      log.warn(
+        { tool: definition.name, event: 'tool.register.duplicate' },
+        'tool already registered',
+      )
       throw new Error(`tool already registered: ${definition.name}`)
     }
     this.tools.set(definition.name, { definition, handler })
+    log.info(
+      { tool: definition.name, source: definition.source, event: 'tool.register' },
+      'tool registered',
+    )
   }
 
   unregister(name: string): boolean {
-    return this.tools.delete(name)
+    const removed = this.tools.delete(name)
+    log.debug({ tool: name, removed, event: 'tool.unregister' }, 'tool unregistered')
+    return removed
   }
 
   unregisterByPluginId(pluginId: string): string[] {
@@ -81,6 +111,12 @@ export class ToolRegistry {
         this.tools.delete(name)
         removed.push(name)
       }
+    }
+    if (removed.length) {
+      log.debug(
+        { pluginId, removed, event: 'tool.unregisterByPlugin' },
+        'tools unregistered by plugin',
+      )
     }
     return removed
   }

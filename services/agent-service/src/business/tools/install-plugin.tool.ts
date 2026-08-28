@@ -3,6 +3,9 @@ import type { CallToolResult, ToolDefinition, PluginHubEntry } from '@waw/shared
 import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID } from './builtin-ids'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('install-plugin', 'tool', 'basic')
 
 export const installPluginTool: ToolDefinition = {
   name: 'plugin::install',
@@ -24,8 +27,14 @@ export const installPluginTool: ToolDefinition = {
 }
 
 export function createInstallPluginHandler(hub: PluginHubService): ToolHandler {
-  return async (args): Promise<CallToolResult> => {
+  return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
     const ref = String(args.ref ?? '').trim()
+    log.info(
+      { requestId, event: 'plugin.install.start', ref: ref || undefined },
+      'plugin::install start',
+    )
+    const t0 = Date.now()
     if (!ref) {
       return { content: [{ type: 'text', text: 'ref is required' }], isError: true }
     }
@@ -37,12 +46,20 @@ export function createInstallPluginHandler(hub: PluginHubService): ToolHandler {
         description: args.pluginDescription ? String(args.pluginDescription) : undefined,
         requestedBy: 'agent',
       })
+      log.info(
+        { requestId, event: 'plugin.install.done', ms: Date.now() - t0, ref, status: entry.status },
+        'plugin::install done',
+      )
       return {
         content: [{ type: 'text', text: JSON.stringify(summarizeInstall(entry), null, 2) }],
         isError: entry.status === 'error',
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
+      log.error(
+        { requestId, event: 'plugin.install.failed', ms: Date.now() - t0, ref, err: msg },
+        'plugin::install failed',
+      )
       return { content: [{ type: 'text', text: msg }], isError: true }
     }
   }

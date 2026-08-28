@@ -67,6 +67,7 @@ async function main(): Promise<void> {
       tools: runtime.tools,
       toolExecutor: runtime.toolExecutor,
       getToolUseCount: runtime.getToolUseCount,
+      buildSystemPrompt: runtime.buildSystemPrompt,
       onProgress: (snap) => writeProgressFile(job.sandbox.runDir, snap),
     })
 

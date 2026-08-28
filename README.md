@@ -64,9 +64,9 @@ docker compose -f infra/docker-compose.yml up -d
 - 与 `/goal` 同时活跃时 **Goal 优先续跑**
 - 详见 [`docs/plans/plan-mode.md`](docs/plans/plan-mode.md)
 
-## Linux 本机域名部署
+## Linux 本机部署
 
-`pnpm deploy:domain`（systemd + nginx）仍可用于本机域名入口，见 [`infra/README.md`](infra/README.md)。部署会先启动 `waw-postgres`（`db-serve`：嵌入式或外部库 + `prisma db push`），再拉起 auth/agent/gateway。
+`pnpm deploy:domain` 构建后端 + 前端，用 systemd 用户服务托管。浏览器入口 **http://127.0.0.1:3000/**（gateway 提供静态页、`/api`、同源 `/agent`）。详见 [`docs/deploy-local.md`](docs/deploy-local.md) 与 [`infra/README.md`](infra/README.md)。
 
 ## 环境变量
 
@@ -84,6 +84,31 @@ docker compose -f infra/docker-compose.yml up -d
 | `pnpm format`                     | Prettier 格式化         |
 | `pnpm typecheck`                  | TS 类型检查             |
 | `codemap --diff --ref main`       | 大改前看改动影响（Q74） |
+
+## 统一日志系统
+
+三后端服务（gateway / agent-service / auth-service）+ workflow worker 共用 `@waw/logger` 包，前端 `web/src/shared/logger.ts` 对齐同一套 `layer/detail` 契约。目标：一条 `requestId` 贯穿全链路，按「层」过滤、按「细节」升降、可开关但默认全开，让「找到问题 → 解决问题」最短。
+
+- **分层（layer）**：`http` | `ws` | `llm` | `run` | `tool` | `remote` | `plugin` | `workflow` | `db` | `auth` | `sys`。
+- **细节（detail）**：`none` | `basic` | `summary` | `debug` | `trace`，`LOG_<LAYER>_DETAIL` 可逐层覆盖。
+- **requestId 全链路**：gateway 生成 → `x-request-id` 头透传到 agent/auth 与 WS 网关；前端经 `agent-ws`/`api` 注入并随 error/warn 回传 `/api/client-logs`。
+
+日志开关（env，默认全开）：
+
+| 变量                 | 说明                                                | 默认       |
+| -------------------- | --------------------------------------------------- | ---------- |
+| `LOG_ENABLED`        | 总开关；`false` 时业务日志静默（框架/致命错误保留） | `true`     |
+| `LOG_LEVEL`          | `trace/debug/info/warn/error/silent`                | `info`     |
+| `LOG_LAYERS`         | 层白名单，逗号分隔（`http,llm,run`）；空=全部       | 全部       |
+| `LOG_DETAIL`         | 细节上限                                            | `basic`    |
+| `LOG_<LAYER>_DETAIL` | 逐层细节覆盖，如 `LOG_RUN_DETAIL=trace`             | —          |
+| `LOG_SERVICE`        | 每条日志的 service 字段（gateway/agent/auth）       | 各服务默认 |
+| `LOG_FILE`           | 落盘路径（pino-roll 轮转：10M/天）；不配则 stdout   | —          |
+| `LOG_ROTATE`         | `size`(10M) / `daily`                               | `size`     |
+
+前端编译期：`VITE_LOG_LEVEL`（级别）、`VITE_LOG_LAYERS`（层白名单）、`VITE_LOG_DETAIL`（细节）、`VITE_LOG_UPLOAD`（prod 上报级别，默认 `warn`，可 `info`）。
+
+排查示例：`LOG_LAYERS=run LOG_RUN_DETAIL=trace` 只看 run 层细节；`grep '<requestId>' <LOG_FILE 或 journalctl>` 对齐一次操作全链路。
 
 ## 项目结构
 

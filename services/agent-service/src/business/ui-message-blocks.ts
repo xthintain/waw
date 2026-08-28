@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto'
 import type { CallToolResult, SessionAssistantBlock, SessionToolRun } from '@waw/shared-types'
 import { sanitizeUiBlocks, trimTrailingPartialToolJson } from './tool-output-sanitize'
 import { normalizeAssistantMarkdown } from './normalize-assistant-markdown'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('ui-message-blocks', 'run', 'basic')
 
 export function textFromUiBlocks(blocks: SessionAssistantBlock[]): string {
   return blocks
@@ -41,11 +44,14 @@ function finishRunningTools(blocks: SessionAssistantBlock[]): SessionAssistantBl
 }
 
 export function finalizeUiBlocks(blocks: SessionAssistantBlock[]): SessionAssistantBlock[] {
-  return sanitizeUiBlocks(
+  log.debug({ blocksIn: blocks.length, event: 'ui_blocks.finalize' }, 'finalize ui blocks')
+  const out = sanitizeUiBlocks(
     finishRunningTools(finishOpenThinking(blocks)).map((b) =>
       b.kind === 'text' ? { kind: 'text' as const, text: normalizeAssistantMarkdown(b.text) } : b,
     ),
   )
+  log.debug({ blocksOut: out.length, event: 'ui_blocks.finalized' }, 'ui blocks finalized')
+  return out
 }
 
 export function appendUiThinking(

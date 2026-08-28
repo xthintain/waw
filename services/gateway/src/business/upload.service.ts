@@ -12,6 +12,9 @@ import {
 import type { Logger } from 'pino'
 import type { ObjectStorage } from './object-storage'
 import { UploadPolicyError, assertUploadAllowed, chooseMode, partCountFor } from './upload-policy'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('upload-service', 'db')
 
 interface UploadSession {
   attachment: Attachment
@@ -30,6 +33,7 @@ class HourlyLimiter {
     const windowStart = now - 60 * 60 * 1000
     const arr = (this.hits.get(userId) ?? []).filter((t) => t >= windowStart)
     if (arr.length >= this.limit) {
+      log.warn({ userId, event: 'upload.rateLimit' }, 'upload rate limit exceeded')
       throw new UploadPolicyError('upload rate limit exceeded', 'RATE_LIMIT')
     }
     arr.push(now)
@@ -58,6 +62,7 @@ export class UploadService {
       const hit = this.byHash.get(`${userId}:${req.contentHash}`)
       if (hit && hit.status === 'ready') {
         this.log.info({ userId, attachmentId: hit.id }, 'upload deduped')
+        log.info({ userId, attachmentId: hit.id, event: 'upload.init.dedup' }, 'upload deduped')
         return {
           attachmentId: hit.id,
           mode: 'direct',
@@ -92,6 +97,10 @@ export class UploadService {
     this.objectKeys.set(id, objectKey)
     this.byId.set(id, attachment)
     this.log.info({ userId, attachmentId: id, mode, size: req.size }, 'upload init')
+    log.info(
+      { userId, attachmentId: id, mode, size: req.size, event: 'upload.init.done' },
+      'upload init done',
+    )
 
     if (mode === 'direct') {
       return { attachmentId: id, mode, uploadUrl: this.proxyPutUrl(id) }
@@ -107,9 +116,14 @@ export class UploadService {
   partUrl(userId: string, attachmentId: string, partNumber: number): UploadPartUrlResponse {
     const s = this.requireSession(userId, attachmentId)
     if (s.mode !== 'multipart') {
+      log.warn({ userId, attachmentId, event: 'upload.partUrl.failed' }, 'not multipart')
       throw new UploadPolicyError('not multipart', 'BAD_NAME')
     }
     if (partNumber < 1 || partNumber > s.partCount) {
+      log.warn(
+        { userId, attachmentId, partNumber, event: 'upload.partUrl.failed' },
+        'bad part number',
+      )
       throw new UploadPolicyError('bad part number', 'BAD_NAME')
     }
     return { partNumber, uploadUrl: this.proxyPartPutUrl(attachmentId, partNumber) }
@@ -123,6 +137,7 @@ export class UploadService {
   ): Promise<void> {
     const s = this.requireSession(userId, attachmentId)
     if (s.mode !== 'direct') {
+      log.warn({ userId, attachmentId, event: 'upload.putDirect.failed' }, 'use multipart parts')
       throw new UploadPolicyError('use multipart parts', 'BAD_NAME')
     }
     await this.storage.putObject(
@@ -133,6 +148,10 @@ export class UploadService {
     )
     s.attachment.status = 'uploading'
     this.log.info({ attachmentId, bytes: body.length }, 'direct put ok')
+    log.info(
+      { userId, attachmentId, bytes: body.length, event: 'upload.putDirect.done' },
+      'direct put done',
+    )
   }
 
   async putPart(
@@ -143,9 +162,14 @@ export class UploadService {
   ): Promise<void> {
     const s = this.requireSession(userId, attachmentId)
     if (s.mode !== 'multipart') {
+      log.warn({ userId, attachmentId, event: 'upload.putPart.failed' }, 'not multipart')
       throw new UploadPolicyError('not multipart', 'BAD_NAME')
     }
     if (partNumber < 1 || partNumber > s.partCount) {
+      log.warn(
+        { userId, attachmentId, partNumber, event: 'upload.putPart.failed' },
+        'bad part number',
+      )
       throw new UploadPolicyError('bad part number', 'BAD_NAME')
     }
     const partKey = `${s.objectKey}.part${partNumber}`
@@ -154,6 +178,10 @@ export class UploadService {
     s.receivedParts.add(partNumber)
     s.attachment.status = 'uploading'
     this.log.info({ attachmentId, partNumber, bytes: body.length }, 'part put ok')
+    log.info(
+      { userId, attachmentId, partNumber, bytes: body.length, event: 'upload.putPart.done' },
+      'part put done',
+    )
   }
 
   async complete(
@@ -164,6 +192,16 @@ export class UploadService {
     const s = this.requireSession(userId, attachmentId)
     if (s.mode === 'multipart') {
       if (s.receivedParts.size !== s.partCount) {
+        log.warn(
+          {
+            userId,
+            attachmentId,
+            got: s.receivedParts.size,
+            want: s.partCount,
+            event: 'upload.complete.failed',
+          },
+          'missing parts',
+        )
         throw new UploadPolicyError(
           `missing parts: got ${s.receivedParts.size}/${s.partCount}`,
           'BAD_NAME',
@@ -187,12 +225,14 @@ export class UploadService {
     }
     this.sessions.delete(attachmentId)
     this.log.info({ attachmentId, userId }, 'upload complete')
+    log.info({ userId, attachmentId, event: 'upload.complete.done' }, 'upload complete done')
     return ready
   }
 
   get(userId: string, attachmentId: string): Attachment {
     const a = this.byId.get(attachmentId)
     if (!a || a.userId !== userId) {
+      log.warn({ userId, attachmentId, event: 'upload.get.failed' }, 'attachment not found')
       throw new UploadPolicyError('attachment not found', 'BAD_NAME')
     }
     return this.withUrls(a)
@@ -208,10 +248,12 @@ export class UploadService {
   ): Promise<{ stream: Readable; attachment: Attachment }> {
     const a = this.get(userId, attachmentId)
     if (a.status !== 'ready') {
+      log.warn({ userId, attachmentId, event: 'upload.openStream.failed' }, 'attachment not ready')
       throw new UploadPolicyError('attachment not ready', 'BAD_NAME')
     }
     const key = this.objectKeys.get(attachmentId)
     if (!key) {
+      log.warn({ userId, attachmentId, event: 'upload.openStream.failed' }, 'object key missing')
       throw new UploadPolicyError('object key missing', 'BAD_NAME')
     }
     return { stream: await this.storage.getObject(key), attachment: a }
@@ -224,6 +266,7 @@ export class UploadService {
   private requireSession(userId: string, id: string): UploadSession {
     const s = this.sessions.get(id)
     if (!s || s.attachment.userId !== userId) {
+      log.warn({ userId, id, event: 'upload.session.missing' }, 'upload session not found')
       throw new UploadPolicyError('upload session not found', 'BAD_NAME')
     }
     return s

@@ -40,27 +40,29 @@ docker compose -f infra/docker-compose.yml down       # 停止
 docker compose -f infra/docker-compose.yml down -v    # 停止并删数据卷
 ```
 
-## 本机域名部署（Linux：web-agent.x.nova.com）
+## 本机部署（Linux：gateway :3000）
 
-Nest/Prisma/MCP 不适合打成单文件二进制。生产路径：`pnpm build` → `dist` + **systemd user 服务** + **nginx** 反代。
+Nest/Prisma/MCP 不适合打成单文件二进制。生产路径：`pnpm build` → `dist` + **systemd user 服务**。浏览器入口由 **gateway :3000** 直接提供（SPA + `/api` + `/agent`）。
+
+完整说明：[`docs/deploy-local.md`](../docs/deploy-local.md)
 
 ```bash
 pnpm deploy:domain
 # 或：bash scripts/deploy-local-domain.sh
 ```
 
-| 项       | 说明                                                                                                                             |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| 域名     | `/etc/hosts` → `127.0.0.1 web-agent.x.nova.com`（优先于 Clash fake-ip）                                                          |
-| 入口     | `https://web-agent.x.nova.com/`（nginx :443；:80 自动跳转）                                                                      |
-| TLS      | 部署时 `mkcert` 生成本机信任证书 → `/etc/nginx/ssl/web-agent.x.nova.com/`                                                        |
-| 静态     | 发布到 `/var/www/web-agent.x.nova.com`（避免家目录权限导致 nginx 403/500）                                                       |
-| `/api`   | → gateway `:3000`                                                                                                                |
-| `/agent` | → agent-service WS `:3001`                                                                                                       |
-| 服务     | `systemctl --user status waw.target`                                                                                             |
-| 数据库   | `waw-postgres.service`（`pnpm db:serve`：嵌入式 `.waw/pg` 或外部 `DATABASE_URL` + schema push）；auth/agent `After=`/`Wants=` 它 |
+| 项       | 说明                                                                       |
+| -------- | -------------------------------------------------------------------------- |
+| 入口     | `http://127.0.0.1:3000/`                                                   |
+| 静态     | gateway 读 `WEB_DIST`（默认仓库 `web/dist`）                               |
+| `/api`   | gateway `:3000`                                                            |
+| `/agent` | gateway 同源反代到 agent-service WS `:3001`                                |
+| auth     | `:3002`（经 gateway `/api`）                                               |
+| 服务     | `systemctl --user status waw.target`                                       |
+| 运行日志 | `/tmp/waw-logs/{gateway,agent,auth}.log`                                   |
+| 数据库   | `waw-postgres.service`（`pnpm db:serve`）；auth/agent `After=`/`Wants=` 它 |
 
-单元文件在 `infra/systemd/`，nginx 配置在 `infra/nginx/web-agent.x.nova.com.conf`。
+单元文件在 `infra/systemd/`。
 
 仅初始化库（不部署业务）：`pnpm db:init`（一次性）或 `systemctl --user start waw-postgres`。
 

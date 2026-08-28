@@ -2,6 +2,9 @@
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import { runShell, shellQuote } from '../../shared/run-shell'
 import type { ToolHandler } from './tool-registry'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('http-fetch', 'tool', 'basic')
 
 export const httpFetchTool: ToolDefinition = {
   name: 'web::fetch',
@@ -20,12 +23,26 @@ const STATUS_MARK = '__HTTP_STATUS__:'
 
 export const httpFetchHandler: ToolHandler = async (args, ctx): Promise<CallToolResult> => {
   const url = String(args.url ?? '').trim()
+  log.info(
+    { requestId: ctx.requestId, event: 'http_fetch.start', url: url || undefined },
+    'web::fetch start',
+  )
+  const t0 = Date.now()
   if (!url) {
+    log.warn(
+      {
+        requestId: ctx.requestId,
+        event: 'http_fetch.failed',
+        ms: Date.now() - t0,
+        reason: 'empty url',
+      },
+      'web::fetch empty url',
+    )
     return { content: [{ type: 'text', text: 'url is required' }], isError: true }
   }
   try {
     // -sS：静默但保留错误；-L：跟随重定向；-w 把状态码打到 stdout 末尾
-    const command = `curl -sS -L --max-time 30 -w '\\n${STATUS_MARK}%{http_code}' ${shellQuote(url)}`
+    const command = `curl -sS -L --max-time 30 -w '\n${STATUS_MARK}%{http_code}' ${shellQuote(url)}`
     const result = await runShell({
       command,
       signal: ctx.signal,
@@ -36,10 +53,28 @@ export const httpFetchHandler: ToolHandler = async (args, ctx): Promise<CallTool
     })
 
     if (result.timedOut) {
+      log.warn(
+        {
+          requestId: ctx.requestId,
+          event: 'http_fetch.failed',
+          ms: Date.now() - t0,
+          reason: 'timeout',
+        },
+        'web::fetch timeout',
+      )
       return { content: [{ type: 'text', text: 'fetch failed: timeout' }], isError: true }
     }
     if (result.exitCode !== 0 && result.exitCode !== null) {
       const detail = (result.stderr || result.stdout || `exit ${result.exitCode}`).trim()
+      log.warn(
+        {
+          requestId: ctx.requestId,
+          event: 'http_fetch.failed',
+          ms: Date.now() - t0,
+          reason: detail,
+        },
+        'web::fetch curl failed',
+      )
       return { content: [{ type: 'text', text: `fetch failed: ${detail}` }], isError: true }
     }
 
@@ -51,9 +86,22 @@ export const httpFetchHandler: ToolHandler = async (args, ctx): Promise<CallTool
       status = raw.slice(markAt + STATUS_MARK.length).trim()
       body = raw.slice(0, markAt).replace(/\n$/, '')
     }
+    log.info(
+      {
+        requestId: ctx.requestId,
+        event: 'http_fetch.done',
+        ms: Date.now() - t0,
+        status: Number(status) || undefined,
+      },
+      'web::fetch done',
+    )
     return { content: [{ type: 'text', text: `${status}\n${body.slice(0, BODY_LIMIT)}` }] }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
+    log.error(
+      { requestId: ctx.requestId, event: 'http_fetch.failed', ms: Date.now() - t0, err: msg },
+      'web::fetch failed',
+    )
     return { content: [{ type: 'text', text: `fetch failed: ${msg}` }], isError: true }
   }
 }

@@ -1,5 +1,5 @@
 import type { WorkflowInputValue, WorkflowPrompt } from '@waw/shared-types'
-import { fillableClassTypes, fillValueTypeFor } from '../nodes/kinds'
+import { fillableClassTypes, fillValueTypeFor } from '../nodes/kinds/registry'
 import { isWorkflowLink } from './types'
 
 export interface WorkflowFillSlot {
@@ -14,9 +14,9 @@ export interface WorkflowFillSlot {
 }
 
 /** 从入口节点抽取可填字面量槽位（跳过连线引用）。 */
-export function extractFillSlots(prompt: WorkflowPrompt): WorkflowFillSlot[] {
+export async function extractFillSlots(prompt: WorkflowPrompt): Promise<WorkflowFillSlot[]> {
   const slots: WorkflowFillSlot[] = []
-  const fillableTypes = fillableClassTypes()
+  const fillableTypes = await fillableClassTypes()
   for (const [nodeId, node] of Object.entries(prompt)) {
     if (!fillableTypes.has(node.class_type)) continue
     const inputs = node.inputs ?? {}
@@ -27,7 +27,7 @@ export function extractFillSlots(prompt: WorkflowPrompt): WorkflowFillSlot[] {
         nodeId,
         field,
         classType: node.class_type,
-        valueType: fillValueTypeFor(node.class_type) ?? 'string',
+        valueType: (await fillValueTypeFor(node.class_type)) ?? 'string',
         current: value,
         label: `${node.class_type} #${nodeId}.${field}`,
       })
@@ -37,9 +37,12 @@ export function extractFillSlots(prompt: WorkflowPrompt): WorkflowFillSlot[] {
 }
 
 /** 按 slot key 写回字面量；未知 key 忽略；不修改边。 */
-export function applyFills(prompt: WorkflowPrompt, fills: Record<string, unknown>): WorkflowPrompt {
+export async function applyFills(
+  prompt: WorkflowPrompt,
+  fills: Record<string, unknown>,
+): Promise<WorkflowPrompt> {
   const next: WorkflowPrompt = structuredClone(prompt)
-  const fillableTypes = fillableClassTypes()
+  const fillableTypes = await fillableClassTypes()
   for (const [key, value] of Object.entries(fills)) {
     const dot = key.indexOf('.')
     if (dot <= 0) continue

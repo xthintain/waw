@@ -1,6 +1,9 @@
 // 工作区 AGENTS.md / CLAUDE.md 发现与 Grok 式 post-compact 重注入格式。
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('agents-md', 'run', 'basic')
 
 export interface AgentConfigFile {
   fileName: string
@@ -51,6 +54,7 @@ function collectNamedFilesInDir(dir: string): AgentConfigFile[] {
  *（更深路径排在后面，冲突时更深优先 —— 对齐 Grok 文案）。
  */
 export function loadAgentsMdFiles(workspaceRoot: string): AgentConfigFile[] {
+  log.debug({ workspaceRoot }, 'load agents md start')
   const root = resolve(workspaceRoot)
   if (!existsSync(root)) return []
 
@@ -89,6 +93,7 @@ export function loadAgentsMdFiles(workspaceRoot: string): AgentConfigFile[] {
       files.push(f)
     }
   }
+  log.debug({ workspaceRoot, count: files.length, totalChars: total }, 'load agents md done')
   return files
 }
 

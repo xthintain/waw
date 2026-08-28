@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
-# 生产构建 + systemd user 服务 + nginx 域名 web-agent.x.nova.com
-# Nest/Prisma 不适合打成单文件二进制：产物为 dist + node，由 systemd 托管。
+# 生产构建 + systemd user 服务。入口：http://127.0.0.1:3000/（gateway 静态 + /api + /agent）
+# 详见 docs/deploy-local.md
 #
 # 后台部署请用：bash scripts/deploy-local-domain-bg.sh
 # （写 /tmp/waw-deploy/deploy-run.log + deploy.pid，避免对话进程退出带走构建）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DOMAIN="${WAW_DOMAIN:-web-agent.x.nova.com}"
 NODE_BIN="${NODE_BIN:-/home/xthintain/.nvm/versions/node/v26.3.1/bin/node}"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-NGINX_SITE_SRC="$ROOT/infra/nginx/${DOMAIN}.conf"
-NGINX_SITE_DST="/etc/nginx/sites-available/${DOMAIN}"
 LOGDIR=/tmp/waw-logs
 
 cd "$ROOT"
@@ -30,6 +27,7 @@ fi
 echo "[deploy] build backend + packages..."
 pnpm --filter @waw/shared-types build
 pnpm --filter @waw/llm-compat build
+pnpm --filter @waw/logger build
 if command -v go >/dev/null 2>&1 || [[ -x /usr/local/go/bin/go ]]; then
   echo "[deploy] build waw-remote-agent (Go)..."
   PATH="/usr/local/go/bin:$PATH" bash "$ROOT/native/waw-remote-agent/build.sh"
@@ -141,62 +139,12 @@ if [[ "$ok" != 1 ]]; then
 fi
 echo "[deploy] backend OK"
 
-echo "[deploy] publish static site to /var/www/${DOMAIN}..."
-sudo mkdir -p "/var/www/${DOMAIN}"
-sudo rsync -a --delete "$ROOT/web/dist/" "/var/www/${DOMAIN}/"
-sudo chown -R www-data:www-data "/var/www/${DOMAIN}"
-
-echo "[deploy] nginx + hosts + TLS for ${DOMAIN}..."
-if ! command -v nginx >/dev/null 2>&1; then
-  sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx
-fi
-if ! command -v mkcert >/dev/null 2>&1; then
-  echo "[deploy] install mkcert (local trusted TLS)..."
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mkcert libnss3-tools
-elif ! command -v certutil >/dev/null 2>&1; then
-  echo "[deploy] install libnss3-tools (Chrome/Chromium trust for mkcert)..."
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libnss3-tools
-fi
-bash "$ROOT/scripts/ensure-local-tls.sh"
-if command -v mkcert >/dev/null 2>&1; then
-  mkcert -install >/dev/null 2>&1 || sudo mkcert -install >/dev/null 2>&1 || true
-fi
-SSL_DST="/etc/nginx/ssl/${DOMAIN}"
-sudo mkdir -p "$SSL_DST"
-sudo cp -f "$ROOT/.waw/tls/${DOMAIN}/fullchain.pem" "$SSL_DST/"
-sudo cp -f "$ROOT/.waw/tls/${DOMAIN}/privkey.pem" "$SSL_DST/"
-sudo chmod 644 "$SSL_DST/fullchain.pem"
-sudo chmod 640 "$SSL_DST/privkey.pem"
-sudo chown root:www-data "$SSL_DST/privkey.pem"
-
-sudo cp -f "$NGINX_SITE_SRC" "$NGINX_SITE_DST"
-sudo ln -sfn "$NGINX_SITE_DST" "/etc/nginx/sites-enabled/${DOMAIN}"
-# 避免 default 站抢 80 上的默认 server（保留也可，靠 server_name 匹配）
-if [[ -e /etc/nginx/sites-enabled/default ]]; then
-  sudo rm -f /etc/nginx/sites-enabled/default
-fi
-
-# 本机 DNS：/etc/hosts 优先于 Clash fake-ip
-if grep -qE "[[:space:]]${DOMAIN}([[:space:]]|$)" /etc/hosts; then
-  sudo sed -i -E "s/^.*[[:space:]]${DOMAIN}([[:space:]].*)?$/127.0.0.1 ${DOMAIN}/" /etc/hosts
-else
-  echo "127.0.0.1 ${DOMAIN}" | sudo tee -a /etc/hosts >/dev/null
-fi
-
-sudo nginx -t
-sudo systemctl enable --now nginx
-sudo systemctl reload nginx
-
-echo "[deploy] verify https://${DOMAIN}/ ..."
+FRONTEND_URL="http://127.0.0.1:3000"
+echo "[deploy] verify ${FRONTEND_URL}/ ..."
 sleep 1
-curl -fsS -m 5 "https://${DOMAIN}/health" || curl -kfsS -m 5 "https://${DOMAIN}/health"
+curl -fsS -m 5 "${FRONTEND_URL}/health"
 echo
-curl -fsS -m 5 -o /dev/null -w "index:%{http_code}\n" "https://${DOMAIN}/" \
-  || curl -kfsS -m 5 -o /dev/null -w "index:%{http_code}\n" "https://${DOMAIN}/"
-curl -fsS -m 5 -o /dev/null -w "http_redirect:%{http_code}\n" "http://${DOMAIN}/" || true
-getent hosts "${DOMAIN}" || true
+curl -fsS -m 5 -o /dev/null -w "index:%{http_code}\n" "${FRONTEND_URL}/"
 
-echo "[deploy] done → https://${DOMAIN}/"
+echo "[deploy] done → ${FRONTEND_URL}/"
 echo "  systemctl --user status waw.target"
-echo "  sudo systemctl status nginx"

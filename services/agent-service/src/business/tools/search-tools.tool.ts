@@ -3,6 +3,9 @@ import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 import { isBuiltinToolDef } from './run-tool-surface'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('search-tools', 'tool', 'basic')
 
 export const searchToolsTool: ToolDefinition = {
   name: 'tool::search',
@@ -23,8 +26,15 @@ export const searchToolsTool: ToolDefinition = {
 
 export function createSearchToolsHandler(registry: ToolRegistry): ToolHandler {
   return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
     const q = String(args.q ?? '').trim()
+    log.info({ requestId, event: 'search_tools.start', q: q || undefined }, 'tool::search start')
+    const t0 = Date.now()
     if (!q) {
+      log.warn(
+        { requestId, event: 'search_tools.failed', ms: Date.now() - t0, reason: 'empty q' },
+        'tool::search empty q',
+      )
       return { content: [{ type: 'text', text: 'q is required' }], isError: true }
     }
     const limit = args.limit !== undefined ? Number(args.limit) : 20
@@ -49,6 +59,10 @@ export function createSearchToolsHandler(registry: ToolRegistry): ToolHandler {
             pluginName: d.pluginName,
           }))
 
+    log.info(
+      { requestId, event: 'search_tools.done', ms: Date.now() - t0, q, count: hits.length },
+      'tool::search done',
+    )
     return {
       content: [
         {

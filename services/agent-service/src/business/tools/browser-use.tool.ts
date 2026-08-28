@@ -2,6 +2,9 @@
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import { runShell } from '../../shared/run-shell'
 import type { ToolHandler } from './tool-registry'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('browser-use', 'tool', 'basic')
 
 export const browserUseTool: ToolDefinition = {
   name: 'browser_use',
@@ -36,7 +39,21 @@ function buildScriptBody(args: Record<string, unknown>): string {
 
 export const browserUseHandler: ToolHandler = async (args, ctx): Promise<CallToolResult> => {
   const script = String(args.script ?? '').trim()
+  log.info(
+    { requestId: ctx.requestId, event: 'browser_use.start', hasUrl: Boolean(args.url) },
+    'browser_use start',
+  )
+  const t0 = Date.now()
   if (!script && !args.url) {
+    log.warn(
+      {
+        requestId: ctx.requestId,
+        event: 'browser_use.failed',
+        ms: Date.now() - t0,
+        reason: 'no script/url',
+      },
+      'browser_use no script or url',
+    )
     return { content: [{ type: 'text', text: 'script or url is required' }], isError: true }
   }
 
@@ -67,6 +84,15 @@ export const browserUseHandler: ToolHandler = async (args, ctx): Promise<CallToo
   }
 
   if (result.stderr.includes('command not found') || result.stderr.includes('not found')) {
+    log.warn(
+      {
+        requestId: ctx.requestId,
+        event: 'browser_use.failed',
+        ms: Date.now() - t0,
+        reason: 'command not found',
+      },
+      'browser_use command not found',
+    )
     return {
       content: [
         {
@@ -86,6 +112,17 @@ export const browserUseHandler: ToolHandler = async (args, ctx): Promise<CallToo
   }
 
   const isError = result.timedOut || (result.exitCode !== 0 && result.exitCode !== null)
+  log.info(
+    {
+      requestId: ctx.requestId,
+      event: 'browser_use.done',
+      ms: Date.now() - t0,
+      exitCode: result.exitCode,
+      timedOut: result.timedOut,
+      isError,
+    },
+    'browser_use done',
+  )
   return {
     content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
     isError,

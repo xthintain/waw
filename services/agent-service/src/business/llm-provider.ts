@@ -1,5 +1,11 @@
 // LLM Provider 抽象：agent 运行时与具体模型解耦。
 import type { OpenAiTool } from './tools/tool-registry'
+import { createLogger } from '../shared/logger'
+
+// 模块层 logger（layer=llm）：本文件为纯类型/接口定义，仅保留一条 debug 接入点，
+// 实际直连/降级打点落在具体实现（llm-hub.service.ts / stub-llm.ts）。
+const log = createLogger('llm-provider')
+log.debug({ layer: 'llm', event: 'llm.provider.module.init' }, 'llm provider module loaded')
 
 /** LLM 流式产出项：思考 / 文本 token / 工具调用。 */
 export type LlmStreamItem =

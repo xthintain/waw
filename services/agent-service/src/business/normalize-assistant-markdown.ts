@@ -1,4 +1,7 @@
 /** 与 web/src/lib/normalize-markdown.ts 保持同步：落盘 UI 文本前归一化 */
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('normalize-assistant-markdown', 'run', 'basic')
 
 const CODE_DASH_LINE = /^(`[^`]+`(?:\s*\/\s*`[^`]+`)*)\s*[—–\-－]\s*(.+)$/
 const CODE_META_DASH_LINE = /^(`[^`]+`)\s*[（(][^）)\n]+[）)]\s*[—–\-－]\s*(.+)$/
@@ -112,6 +115,7 @@ export function fixInlineMarkdownLayout(text: string): string {
 }
 
 export function normalizeAssistantMarkdown(text: string): string {
+  log.debug({ len: text.length, event: 'markdown.normalize' }, 'normalize assistant markdown')
   let s = text
     .replace(/\\n/g, '\n')
     .replace(/\\t/g, '\t')

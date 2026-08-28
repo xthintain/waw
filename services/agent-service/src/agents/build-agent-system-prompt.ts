@@ -11,6 +11,9 @@ import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
 import { buildSystemPromptForSession } from '../business/tools/workflow-session-tools'
 import { buildSessionTitleNudge } from '../business/tools/set-session-title.tool'
 import type { WorkflowFillSlot } from '../workflow/graph/fill-slots'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('build-agent-system-prompt', 'run', 'basic')
 
 export interface BuildAgentSystemPromptOpts {
   registry: ToolRegistry
@@ -65,10 +68,15 @@ export function formatWorkspaceExecSection(opts: {
  * 构建单次 run 使用的 systemPrompt。
  * 由 gateway/workflow 在 run 开始时调用一次；agent-runner 每轮 LLM 请求复用同一字符串（不写入 memory）。
  */
-export function buildAgentSystemPrompt(opts: BuildAgentSystemPromptOpts): string {
+export async function buildAgentSystemPrompt(opts: BuildAgentSystemPromptOpts): Promise<string> {
+  const startedAt = Date.now()
+  log.debug(
+    { boundTemplate: Boolean(opts.boundTemplate), compressed: Boolean(opts.contextCompressed) },
+    'build agent system prompt start',
+  )
   const base =
     opts.boundTemplate != null
-      ? buildSystemPromptForSession({
+      ? await buildSystemPromptForSession({
           boundTemplate: opts.boundTemplate,
           fillSlots: opts.fillSlots,
         })
@@ -112,5 +120,7 @@ export function buildAgentSystemPrompt(opts: BuildAgentSystemPromptOpts): string
     parts.push('## 附加说明', opts.extraSystem.trim())
   }
 
-  return parts.filter(Boolean).join('\n')
+  const result = parts.filter(Boolean).join('\n')
+  log.debug({ len: result.length, ms: Date.now() - startedAt }, 'build agent system prompt done')
+  return result
 }

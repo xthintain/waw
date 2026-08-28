@@ -1,5 +1,8 @@
 // Plan 工具审批 payload（模型调用 plan_create / plan_update_todo 须 HITL）。
 import { PLAN_HITL_APPROVE, PLAN_HITL_TIMEOUT_MS } from '@waw/shared-types'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('plan-approval-policy', 'run', 'basic')
 
 export const PLAN_APPROVAL_REQUIRED = 'plan_approval_required' as const
 
@@ -25,6 +28,7 @@ export function planApprovalRequired(
   args: Record<string, unknown>,
   extra?: { planId?: string; title?: string },
 ): PlanApprovalRequiredPayload {
+  log.debug({ action, planId: extra?.planId }, 'plan approval required')
   return {
     type: PLAN_APPROVAL_REQUIRED,
     action,
@@ -51,6 +55,7 @@ export function schedulePlanApprovalTimeout(
 ): () => void {
   const ms = opts.timeoutMs ?? PLAN_HITL_TIMEOUT_MS
   const id = timers.setTimeout(() => {
+    log.info({ timeoutMs: ms }, 'plan approval auto-approved (timeout)')
     opts.onApprove(PLAN_HITL_APPROVE)
   }, ms)
   return () => timers.clearTimeout(id)

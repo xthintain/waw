@@ -1,5 +1,6 @@
 // 工具模块聚合：注册内置工具 + 重导出 harness 核心类型。
 // 注意：BUILTIN_PLUGIN_ID 在 builtin-ids.ts，plugin-hub 只依赖叶子文件，避免与 index 成环。
+import { layerLogger } from '../../shared/logger'
 import type { ToolRegistry } from './tool-registry'
 import { calculatorHandler, calculatorTool } from './calculator.tool'
 import { browserUseHandler, browserUseTool } from './browser-use.tool'
@@ -29,7 +30,11 @@ import { registerSearchToolsTool } from './search-tools.tool'
 import { registerLoadToolsTool } from './load-tools.tool'
 import { registerSetSessionTitleTool } from './set-session-title.tool'
 import { registerSetShellProxyTool } from './shell-proxy.tool'
+import { registerMemoryTools } from './memory.tools'
+import { KnowledgeGraphStore } from '../knowledge-graph.store'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+
+const log = layerLogger('tools', 'tool', 'basic')
 
 export { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 export { RunToolSurface, DEFAULT_TOOL_CATALOG_LIMIT, isBuiltinToolDef } from './run-tool-surface'
@@ -61,6 +66,8 @@ export function registerBuiltinTools(
   wrap(datetimeTool, datetimeHandler)
   wrap(httpFetchTool, httpFetchHandler)
   wrap(webSearchTool, webSearchHandler)
+  // 知识图谱记忆内置工具（本地读写 memory.jsonl，无子进程/无插件依赖）
+  registerMemoryTools(registry, new KnowledgeGraphStore())
   if (settings) {
     registerShellExecTool(registry, settings, remote)
     registerSetShellProxyTool(registry, settings)
@@ -82,6 +89,7 @@ export function registerBuiltinTools(
   if (opts?.sessions) {
     registerSetSessionTitleTool(registry, opts.sessions)
   }
+  log.debug({ event: 'builtin_tools.registered' }, 'builtin tools registered')
 }
 
 /** 依赖 PluginHub 的内置 agent 工具（搜索工具/加载工具/搜插件/安装/列表/配置/重载/卸载）。 */
@@ -92,6 +100,7 @@ export function registerAgentTools(registry: ToolRegistry, hub: PluginHubService
   registerSearchPluginsTool(registry, hub)
   registerSearchToolsTool(registry)
   registerLoadToolsTool(registry, hub)
+  log.debug({ event: 'agent_tools.registered' }, 'agent plugin tools registered')
 }
 
 export * from './tool-registry'

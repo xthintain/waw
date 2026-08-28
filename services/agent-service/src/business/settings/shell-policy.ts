@@ -1,4 +1,7 @@
 /** Shell 命令黑白名单匹配（纯函数，便于单测）。 */
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('shell-policy', 'sys', 'basic')
 
 export interface ShellPolicyInput {
   whitelist: string[]
@@ -58,6 +61,10 @@ export function evaluateShellPolicy(
   if (!opts?.bypassBlacklist) {
     for (const rule of policy.blacklist) {
       if (matchShellGlob(rule, cmd)) {
+        log.warn(
+          { matchedRule: rule, event: 'shell_policy.blocked' },
+          'shell command blocked by blacklist',
+        )
         return {
           ok: false,
           kind: 'blacklist',
@@ -72,6 +79,7 @@ export function evaluateShellPolicy(
   if (whitelist.length > 0) {
     const hit = whitelist.some((rule) => matchShellGlob(rule, cmd))
     if (!hit) {
+      log.warn({ event: 'shell_policy.not_whitelisted' }, 'shell command not allowed by whitelist')
       return { ok: false, kind: 'whitelist', reason: 'command not allowed by whitelist' }
     }
   }

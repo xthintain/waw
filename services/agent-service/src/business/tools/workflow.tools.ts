@@ -10,6 +10,9 @@ import { applyWorkflowPatch, type PatchOp } from '../../workflow/graph/patch'
 import type { WorkflowRunnerService } from '../../workflow/runner/workflow-runner.service'
 import type { WorkflowTemplateService } from '../../workflow/templates/workflow-template.service'
 import type { SessionStore } from '../session-store'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('workflow-tools', 'tool', 'basic')
 
 export interface WorkflowToolDeps {
   runner: WorkflowRunnerService
@@ -57,7 +60,17 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
         },
       },
     },
-    async (args) => {
+    async (args, ctx) => {
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.list_nodes.start',
+          category: args.category ?? undefined,
+          q: args.q ?? undefined,
+        },
+        'workflow::list_nodes start',
+      )
+      const t0 = Date.now()
       let list = listNodeDefinitions()
       const cat = typeof args.category === 'string' ? args.category.trim() : ''
       const q = typeof args.q === 'string' ? args.q.trim().toLowerCase() : ''
@@ -71,6 +84,15 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
             (d.search_aliases ?? []).some((a) => a.toLowerCase().includes(q)),
         )
       }
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.list_nodes.done',
+          ms: Date.now() - t0,
+          count: list.length,
+        },
+        'workflow::list_nodes done',
+      )
       return ok(
         list.map((d) => ({
           class_type: d.class_type,
@@ -101,10 +123,39 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
         required: ['class_type'],
       },
     },
-    async (args) => {
+    async (args, ctx) => {
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.get_node_info.start',
+          class_type: args.class_type ?? undefined,
+        },
+        'workflow::get_node_info start',
+      )
+      const t0 = Date.now()
       const ct = String(args.class_type ?? '').trim()
       const def = getNodeDefinition(ct)
-      if (!def) return fail(`unknown class_type: ${ct}`)
+      if (!def) {
+        log.warn(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.get_node_info.failed',
+            class_type: ct,
+            ms: Date.now() - t0,
+          },
+          'workflow::get_node_info unknown class_type',
+        )
+        return fail(`unknown class_type: ${ct}`)
+      }
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.get_node_info.done',
+          class_type: ct,
+          ms: Date.now() - t0,
+        },
+        'workflow::get_node_info done',
+      )
       return ok(toObjectInfoEntry(def))
     },
     registry,
@@ -134,6 +185,15 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
       },
     },
     async (args, ctx) => {
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.validate.start',
+          templateId: args.templateId ?? undefined,
+        },
+        'workflow::validate start',
+      )
+      const t0 = Date.now()
       const userId = ctx.userId
       if (!userId) return fail('workflow_validate requires userId in tool context')
       const templateId = String(args.templateId ?? '').trim()
@@ -143,6 +203,15 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
       if (templateId) {
         const t = await deps.templates.get(userId, templateId)
         if (!t) return fail(`template not found: ${templateId}`)
+        log.info(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.validate.done',
+            ms: Date.now() - t0,
+            templateId,
+          },
+          'workflow::validate done',
+        )
         return ok(validateWorkflowPrompt(t.prompt))
       }
 
@@ -154,6 +223,15 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
         (typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw).length === 0) ||
         (Array.isArray(raw) && raw.length === 0)
       if (empty) {
+        log.warn(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.validate.failed',
+            ms: Date.now() - t0,
+            reason: 'empty',
+          },
+          'workflow::validate empty prompt',
+        )
         return fail(
           'workflow::validate 需要传入要校验的整张 prompt 图（nodeId → {class_type, inputs} 的对象），或传 templateId 自动读取模板图；不能为空/空白。' +
             '若你是在修改某个现有工作流，请先调用 workflow::list_templates + workflow::get_template 拿到该模板的图，' +
@@ -166,22 +244,47 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
         try {
           parsed = JSON.parse(raw)
         } catch (e) {
+          log.warn(
+            {
+              requestId: ctx.requestId,
+              event: 'workflow.validate.failed',
+              ms: Date.now() - t0,
+              reason: 'parse',
+            },
+            'workflow::validate non-json string',
+          )
           return fail(
             'workflow::validate 的 prompt 必须是对象图（nodeId → {class_type, inputs}），你传的是字符串且非 JSON：' +
               (e instanceof Error ? e.message : String(e)),
           )
         }
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          log.info(
+            { requestId: ctx.requestId, event: 'workflow.validate.done', ms: Date.now() - t0 },
+            'workflow::validate done',
+          )
           return ok(validateWorkflowPrompt(parsed))
         }
+        log.info(
+          { requestId: ctx.requestId, event: 'workflow.validate.done', ms: Date.now() - t0 },
+          'workflow::validate done',
+        )
         return ok({
           ok: false,
           errors: ['prompt 解析后不是对象图，请传 nodeId → { class_type, inputs } 的对象'],
         })
       }
       if (typeof raw === 'object' && !Array.isArray(raw)) {
+        log.info(
+          { requestId: ctx.requestId, event: 'workflow.validate.done', ms: Date.now() - t0 },
+          'workflow::validate done',
+        )
         return ok(validateWorkflowPrompt(raw))
       }
+      log.info(
+        { requestId: ctx.requestId, event: 'workflow.validate.done', ms: Date.now() - t0 },
+        'workflow::validate done',
+      )
       return ok({ ok: false, errors: ['prompt 类型不受支持，请传对象图'] })
     },
     registry,
@@ -203,6 +306,15 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
       },
     },
     async (args, ctx) => {
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.save_template.start',
+          name: args.name ?? undefined,
+        },
+        'workflow::save_template start',
+      )
+      const t0 = Date.now()
       const userId = ctx.userId
       if (!userId) return fail('workflow_save_template requires userId in tool context')
       try {
@@ -211,8 +323,26 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
           description: typeof args.description === 'string' ? args.description : '',
           prompt: args.prompt as WorkflowPrompt,
         })
+        log.info(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.save_template.done',
+            ms: Date.now() - t0,
+            templateId: t.id,
+          },
+          'workflow::save_template done',
+        )
         return ok(t)
       } catch (e) {
+        log.error(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.save_template.failed',
+            ms: Date.now() - t0,
+            err: e instanceof Error ? e.message : String(e),
+          },
+          'workflow::save_template failed',
+        )
         return fail(e instanceof Error ? e.message : String(e))
       }
     },
@@ -233,6 +363,15 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
       },
     },
     async (args, ctx) => {
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.list_templates.start',
+          q: args.q ?? undefined,
+        },
+        'workflow::list_templates start',
+      )
+      const t0 = Date.now()
       const userId = ctx.userId
       if (!userId) return fail('workflow_list_templates requires userId in tool context')
       const q = typeof args.q === 'string' ? args.q.trim().toLowerCase() : ''
@@ -245,6 +384,15 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
             t.id.toLowerCase().includes(q),
         )
       }
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.list_templates.done',
+          ms: Date.now() - t0,
+          count: list.length,
+        },
+        'workflow::list_templates done',
+      )
       return ok(
         list.map((t) => ({
           id: t.id,
@@ -272,12 +420,41 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
       },
     },
     async (args, ctx) => {
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.get_template.start',
+          templateId: args.templateId ?? undefined,
+        },
+        'workflow::get_template start',
+      )
+      const t0 = Date.now()
       const userId = ctx.userId
       if (!userId) return fail('workflow_get_template requires userId in tool context')
       const id = String(args.templateId ?? '').trim()
       if (!id) return fail('templateId is required')
       const t = await deps.templates.get(userId, id)
-      if (!t) return fail(`template not found: ${id}`)
+      if (!t) {
+        log.warn(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.get_template.failed',
+            templateId: id,
+            ms: Date.now() - t0,
+          },
+          'workflow::get_template not found',
+        )
+        return fail(`template not found: ${id}`)
+      }
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.get_template.done',
+          templateId: id,
+          ms: Date.now() - t0,
+        },
+        'workflow::get_template done',
+      )
       return ok(t)
     },
     registry,
@@ -301,6 +478,15 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
       },
     },
     async (args, ctx) => {
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.update_template.start',
+          templateId: args.templateId ?? undefined,
+        },
+        'workflow::update_template start',
+      )
+      const t0 = Date.now()
       const userId = ctx.userId
       if (!userId) return fail('workflow_update_template requires userId in tool context')
       const id = String(args.templateId ?? '').trim()
@@ -314,9 +500,40 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
           description: typeof args.description === 'string' ? args.description : undefined,
           prompt: args.prompt !== undefined ? (args.prompt as WorkflowPrompt) : undefined,
         })
-        if (!updated) return fail(`template not found: ${id}`)
+        if (!updated) {
+          log.warn(
+            {
+              requestId: ctx.requestId,
+              event: 'workflow.update_template.failed',
+              templateId: id,
+              ms: Date.now() - t0,
+              reason: 'not found',
+            },
+            'workflow::update_template not found',
+          )
+          return fail(`template not found: ${id}`)
+        }
+        log.info(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.update_template.done',
+            templateId: id,
+            ms: Date.now() - t0,
+          },
+          'workflow::update_template done',
+        )
         return ok(updated)
       } catch (e) {
+        log.error(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.update_template.failed',
+            templateId: id,
+            ms: Date.now() - t0,
+            err: e instanceof Error ? e.message : String(e),
+          },
+          'workflow::update_template failed',
+        )
         return fail(e instanceof Error ? e.message : String(e))
       }
     },
@@ -394,6 +611,16 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
       },
     },
     async (args, ctx) => {
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.patch_template.start',
+          templateId: args.templateId ?? undefined,
+          opCount: Array.isArray(args.ops) ? args.ops.length : 0,
+        },
+        'workflow::patch_template start',
+      )
+      const t0 = Date.now()
       const userId = ctx.userId
       if (!userId) return fail('workflow_patch_template requires userId in tool context')
       const id = String(args.templateId ?? '').trim()
@@ -401,10 +628,33 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
       const ops = args.ops
       if (!Array.isArray(ops) || ops.length === 0) return fail('ops 必须是非空数组')
       const template = await deps.templates.get(userId, id)
-      if (!template) return fail(`template not found: ${id}`)
+      if (!template) {
+        log.warn(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.patch_template.failed',
+            templateId: id,
+            ms: Date.now() - t0,
+            reason: 'not found',
+          },
+          'workflow::patch_template not found',
+        )
+        return fail(`template not found: ${id}`)
+      }
       try {
         const result = applyWorkflowPatch({ prompt: template.prompt, ops: ops as PatchOp[] })
         if (result.validation && !result.validation.ok) {
+          log.info(
+            {
+              requestId: ctx.requestId,
+              event: 'workflow.patch_template.done',
+              templateId: id,
+              ms: Date.now() - t0,
+              applied: result.applied ?? 0,
+              validationOk: false,
+            },
+            'workflow::patch_template done',
+          )
           return ok({
             ...result,
             note: '补丁已应用但校验未通过（见 validation），建议修正后重新 patch。',
@@ -413,8 +663,28 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
         if (result.prompt) {
           await deps.templates.update(userId, id, { prompt: result.prompt })
         }
+        log.info(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.patch_template.done',
+            templateId: id,
+            ms: Date.now() - t0,
+            applied: result.applied ?? 0,
+          },
+          'workflow::patch_template done',
+        )
         return ok(result)
       } catch (e) {
+        log.error(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.patch_template.failed',
+            templateId: id,
+            ms: Date.now() - t0,
+            err: e instanceof Error ? e.message : String(e),
+          },
+          'workflow::patch_template failed',
+        )
         return fail(e instanceof Error ? e.message : String(e))
       }
     },
@@ -454,6 +724,16 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
       },
     },
     async (args, ctx) => {
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.run.start',
+          templateId: args.templateId ?? undefined,
+          sessionId: args.sessionId ?? undefined,
+        },
+        'workflow::run start',
+      )
+      const t0 = Date.now()
       const userId = ctx.userId
       if (!userId) return fail('workflow::run requires userId in tool context')
       const sessionId = String(args.sessionId ?? '').trim() || String(ctx.sessionId ?? '').trim()
@@ -466,10 +746,31 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
       // 二选一：传了 templateId 则自动读取模板图（免回填整图）
       if (templateId) {
         const template = await deps.templates.get(userId, templateId)
-        if (!template) return fail(`template not found: ${templateId}`)
+        if (!template) {
+          log.warn(
+            {
+              requestId: ctx.requestId,
+              event: 'workflow.run.failed',
+              templateId,
+              ms: Date.now() - t0,
+              reason: 'not found',
+            },
+            'workflow::run template not found',
+          )
+          return fail(`template not found: ${templateId}`)
+        }
         prompt = template.prompt
       }
       if (prompt == null) {
+        log.warn(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.run.failed',
+            ms: Date.now() - t0,
+            reason: 'no prompt',
+          },
+          'workflow::run no prompt provided',
+        )
         return fail(
           'workflow::run 需要提供图：传 prompt（整张 prompt 图对象），或传 templateId（自动读取模板图，免回填整图）。' +
             '二选一，不能都没有。',
@@ -485,8 +786,27 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
             maxConcurrent: typeof args.maxConcurrent === 'number' ? args.maxConcurrent : undefined,
           },
         })
+        log.info(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.run.done',
+            ms: Date.now() - t0,
+            sessionId,
+            runId: summary.id,
+          },
+          'workflow::run done',
+        )
         return ok(summary)
       } catch (e) {
+        log.error(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.run.failed',
+            ms: Date.now() - t0,
+            err: e instanceof Error ? e.message : String(e),
+          },
+          'workflow::run failed',
+        )
         return fail(e instanceof Error ? e.message : String(e))
       }
     },
@@ -513,6 +833,11 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
       },
     },
     async (args, ctx) => {
+      log.info(
+        { requestId: ctx.requestId, event: 'workflow.fill_run.start' },
+        'workflow::fill_run start',
+      )
+      const t0 = Date.now()
       const userId = ctx.userId
       const sessionId = String(ctx.sessionId ?? '').trim()
       if (!userId) return fail('workflow::fill_run requires userId in tool context')
@@ -533,14 +858,25 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
         return fail('workflow::fill_run: fills 必须是对象')
       }
       const fills = fillsRaw as Record<string, unknown>
-      const prompt = applyFills(template.prompt, fills)
-      const slots = extractFillSlots(template.prompt)
+      const prompt = await applyFills(template.prompt, fills)
+      const slots = await extractFillSlots(template.prompt)
       try {
         const summary = await deps.runner.createRun(userId, {
           sessionId,
           prompt,
           resources: template.resources,
         })
+        log.info(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.fill_run.done',
+            ms: Date.now() - t0,
+            templateId,
+            fillCount: Object.keys(fills).length,
+            runId: summary.id,
+          },
+          'workflow::fill_run done',
+        )
         return ok({
           ...summary,
           templateId: template.id,
@@ -549,6 +885,16 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
           availableSlots: slots.map((s) => s.key),
         })
       } catch (e) {
+        log.error(
+          {
+            requestId: ctx.requestId,
+            event: 'workflow.fill_run.failed',
+            ms: Date.now() - t0,
+            templateId,
+            err: e instanceof Error ? e.message : String(e),
+          },
+          'workflow::fill_run failed',
+        )
         return fail(e instanceof Error ? e.message : String(e))
       }
     },
@@ -570,10 +916,36 @@ export function registerWorkflowTools(registry: ToolRegistry, deps: WorkflowTool
         required: ['src_node_id', 'slot'],
       },
     },
-    async (args) => {
+    async (args, ctx) => {
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.build_link.start',
+          src_node_id: args.src_node_id ?? undefined,
+          slot: args.slot ?? undefined,
+        },
+        'workflow::build_link start',
+      )
+      const t0 = Date.now()
       const src = String(args.src_node_id ?? '').trim()
       const slot = Number(args.slot)
-      if (!src || !Number.isInteger(slot) || slot < 0) return fail('invalid src_node_id or slot')
+      if (!src || !Number.isInteger(slot) || slot < 0) {
+        log.warn(
+          { requestId: ctx.requestId, event: 'workflow.build_link.failed', ms: Date.now() - t0 },
+          'workflow::build_link invalid args',
+        )
+        return fail('invalid src_node_id or slot')
+      }
+      log.info(
+        {
+          requestId: ctx.requestId,
+          event: 'workflow.build_link.done',
+          ms: Date.now() - t0,
+          src,
+          slot,
+        },
+        'workflow::build_link done',
+      )
       return ok({ link: [src, slot], hint: '将 link 写入目标节点 inputs 某字段' })
     },
     registry,

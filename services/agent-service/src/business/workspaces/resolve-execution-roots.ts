@@ -1,5 +1,8 @@
 // 解析会话执行围栏：primary（默认 cwd/配置发现）+ writableRoots（shell/fs）。
 import { isAbsolute, normalize, resolve } from 'node:path'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('resolve-execution-roots', 'sys', 'basic')
 
 export type WorkspaceProjectRoots = {
   id: string
@@ -50,9 +53,11 @@ export function resolvePathAgainstRoots(
     : normalizeRootPath(resolve(base, trimmed))
   const normalizedRoots = roots.map(normalizeRootPath)
   if (!isPathInsideAnyRoot(normalizedRoots, resolved)) {
+    const error = `path outside writable roots: ${resolved} (roots=${normalizedRoots.join(',')})`
+    log.debug({ err: error }, 'resolve path outside roots')
     return {
       ok: false,
-      error: `path outside writable roots: ${resolved} (roots=${normalizedRoots.join(',')})`,
+      error,
     }
   }
   return { ok: true, path: resolved }
@@ -66,11 +71,13 @@ export function resolveExecutionRoots(input: {
 }): ExecutionRoots {
   const globalRoot = normalizeRootPath(input.globalRoot)
   if (!input.enabled || !input.project) {
-    return {
+    const roots: ExecutionRoots = {
       primaryRoot: globalRoot,
       writableRoots: [globalRoot],
       remoteTargetId: input.sessionRemoteTargetId?.trim() || undefined,
     }
+    log.debug({ primaryRoot: roots.primaryRoot }, 'execution roots resolved (global)')
+    return roots
   }
   const primary = normalizeRootPath(input.project.primaryRoot)
   const extras = (input.project.extraRoots ?? [])
@@ -79,11 +86,16 @@ export function resolveExecutionRoots(input: {
   const writableRoots = [...new Set([primary, ...extras])]
   const remoteTargetId =
     input.sessionRemoteTargetId?.trim() || input.project.remoteTargetId?.trim() || undefined
-  return {
+  const roots: ExecutionRoots = {
     primaryRoot: primary,
     writableRoots,
     workspaceId: input.project.id,
     workspaceName: input.project.name,
     remoteTargetId,
   }
+  log.debug(
+    { primaryRoot: roots.primaryRoot, writableRoots: roots.writableRoots },
+    'execution roots resolved (project)',
+  )
+  return roots
 }

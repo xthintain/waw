@@ -57,7 +57,25 @@ describe('SessionsController', () => {
         updatedAt: new Date().toISOString(),
       }),
     } as import('../src/business/settings/workspace-settings.service').WorkspaceSettingsService
-    const ctl = new SessionsController(store, memory, projects, settings)
+    const runs = {
+      latestOutcomes: async () => new Map<string, 'done' | 'interrupted'>(),
+    } as import('../src/business/session/session-run.service').SessionRunService
+    const llmHub = {
+      snapshot: async () => ({ activeModelId: 'm1' }),
+      getModelEntry: async () => ({ contextTokens: 128000, compressThresholdTokens: 102400 }),
+    } as import('../src/business/llm-hub/llm-hub.service').LlmHubService
+    const agentGateway = {
+      listActiveRunSessions: () => [],
+    } as import('../src/api/agent.gateway').AgentGateway
+    const ctl = new SessionsController(
+      store,
+      memory,
+      projects,
+      settings,
+      agentGateway,
+      llmHub,
+      runs,
+    )
     return { store, memory, projects, ctl }
   }
 

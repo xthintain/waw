@@ -1,6 +1,6 @@
 // agent-service 模块装配：Prisma 持久化 + AgentRunner + WS gateway。
 import { Module } from '@nestjs/common'
-import { APP_GUARD } from '@nestjs/core'
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core'
 import { AgentGateway } from './api/agent.gateway'
 import { AgentsController } from './api/agents.controller'
 import { HealthController } from './api/health.controller'
@@ -38,6 +38,7 @@ import { PrismaService } from './db/prisma.service'
 import { JwtAuthGuard } from './shared/jwt-auth.guard'
 import { createMemoryRedis } from './shared/redis'
 import { rootLogger } from './shared/logger'
+import { LoggingInterceptor } from './shared/logging.interceptor'
 import { loadConfig, type AgentConfig } from './config/config'
 
 const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PATH
@@ -160,6 +161,7 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
     AgentGateway,
     JwtAuthGuard,
     { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_INTERCEPTOR, useClass: LoggingInterceptor },
   ],
 })
 export class AppModule {}

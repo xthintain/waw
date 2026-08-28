@@ -1,6 +1,9 @@
 // 远端 agent 长度前缀 JSON 帧编解码 + 请求/响应匹配。
 import { randomUUID } from 'node:crypto'
 import type { Readable, Writable } from 'node:stream'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('remote-rpc-client', 'remote', 'basic')
 
 export type RemoteRpcRequest = {
   id: string
@@ -53,20 +56,24 @@ export class RemoteRpcClient {
     const id = opts?.id ?? randomUUID()
     const timeoutMs = opts?.timeoutMs ?? 60_000
     const req: RemoteRpcRequest = { id, method, token: this.token, params }
+    log.info({ id, method }, 'remote.rpc.start')
     return new Promise<RemoteRpcResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
+        log.warn({ id, method, timeoutMs }, 'remote.rpc.timeout')
         reject(new Error(`remote rpc timeout: ${method}`))
       }, timeoutMs)
       const onAbort = (): void => {
         this.pending.delete(id)
         clearTimeout(timer)
         void this.call('cancel', { id }, { timeoutMs: 5_000 }).catch(() => undefined)
+        log.warn({ id, method }, 'remote.rpc.aborted')
         reject(new Error('aborted'))
       }
       if (opts?.signal) {
         if (opts.signal.aborted) {
           clearTimeout(timer)
+          log.warn({ id, method }, 'remote.rpc.aborted')
           reject(new Error('aborted'))
           return
         }
@@ -90,9 +97,29 @@ export class RemoteRpcClient {
       } catch (err) {
         this.pending.delete(id)
         clearTimeout(timer)
+        log.error(
+          { id, method, err: err instanceof Error ? err.message : String(err) },
+          'remote.rpc.failed',
+        )
         reject(err instanceof Error ? err : new Error(String(err)))
       }
-    })
+    }).then(
+      (resp) => {
+        if (!resp.ok) {
+          log.warn({ id, method, error: resp.error }, 'remote.rpc.failed')
+        } else {
+          log.info({ id, method }, 'remote.rpc.done')
+        }
+        return resp
+      },
+      (err: Error) => {
+        // 超时/中止/写失败已在上面各自记录；这里不重复记录非 timeout 的失败
+        if (err.message !== `remote rpc timeout: ${method}` && !err.message.includes('aborted')) {
+          log.warn({ id, method, err: err.message }, 'remote.rpc.failed')
+        }
+        throw err
+      },
+    )
   }
 
   close(): void {
@@ -132,5 +159,6 @@ export class RemoteRpcClient {
       p.reject(err)
     }
     this.pending.clear()
+    log.warn({ err: err.message }, 'remote.rpc.failAll')
   }
 }

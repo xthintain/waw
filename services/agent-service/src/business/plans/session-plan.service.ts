@@ -11,6 +11,9 @@ import type {
 } from '@waw/shared-types'
 import type { ConversationMemory } from '../conversation-memory'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('session-plan', 'run', 'basic')
 
 const PLAN_OBJECTIVE_MAX = 4000
 
@@ -91,7 +94,7 @@ function buildPlanMarkdown(opts: {
     '',
     `- kind: \`${opts.kind}\``,
     `- objective: ${opts.objective}`,
-    `- skill: scaffold (builtin)`,
+    '- skill: scaffold (builtin)',
     '',
     '## 总则',
     '',
@@ -124,7 +127,9 @@ export class SessionPlanService {
       if (refreshed !== cached) this.memory.setPlan(sessionId, userId, refreshed)
       return refreshed
     }
-    return this.loadActiveFromSessionPointer(sessionId, userId)
+    const plan = this.loadActiveFromSessionPointer(sessionId, userId)
+    log.debug({ sessionId, userId, planId: plan?.id ?? null }, 'plan get')
+    return plan
   }
 
   create(opts: {
@@ -135,6 +140,10 @@ export class SessionPlanService {
     title?: string
     /** 用户 slash / 已批准：跳过「未审批」语义（工具层处理 HITL） */
   }): SessionPlan {
+    log.info(
+      { sessionId: opts.sessionId, userId: opts.userId, objLen: opts.objective?.length ?? 0 },
+      'plan create start',
+    )
     const objective = validatePlanObjective(opts.objective)
     const kind = opts.kind ?? inferKind(objective)
     const title = (opts.title?.trim() || objective.slice(0, 80)).trim()
@@ -200,6 +209,7 @@ export class SessionPlanService {
     )
     this.writeSessionPointer(root, opts.sessionId, id)
     this.memory.setPlan(opts.sessionId, opts.userId, plan)
+    log.info({ sessionId: opts.sessionId, userId: opts.userId, planId: id, kind }, 'plan created')
     return plan
   }
 
@@ -216,6 +226,7 @@ export class SessionPlanService {
     if (status === 'cleared') {
       this.writeSessionPointer(this.workspace.peekWorkspaceRoot(), sessionId, null)
     }
+    log.debug({ sessionId, userId, planId: plan.id, status }, 'plan status patched')
     return status === 'cleared' ? null : next
   }
 
@@ -248,6 +259,7 @@ export class SessionPlanService {
     if (mustCompleteAllDone(next.todos) && next.status === 'active') {
       return this.patchStatus(sessionId, userId, 'done') ?? next
     }
+    log.debug({ sessionId, userId, planId: plan.id, todoId }, 'plan todo deleted')
     return next
   }
 

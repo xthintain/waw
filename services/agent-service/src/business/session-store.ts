@@ -1,4 +1,8 @@
 // 会话存储：PostgreSQL（生产）/ 内存（单测）。
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('session-store', 'db', 'basic')
+
 export interface SessionRecord {
   id: string
   userId: string
@@ -60,28 +64,34 @@ export class InMemorySessionStore implements SessionStore {
       ...(opts?.workspaceId ? { workspaceId: opts.workspaceId } : {}),
     }
     this.sessions.set(id, rec)
+    log.debug({ userId, sessionId: id, workspaceId: opts?.workspaceId }, 'session created')
     return rec
   }
 
   async list(userId: string, opts?: { includeArchived?: boolean }): Promise<SessionRecord[]> {
-    return [...this.sessions.values()]
+    const recs = [...this.sessions.values()]
       .filter((s) => s.userId === userId)
       .filter((s) => (opts?.includeArchived ? true : !s.archived))
       .sort((a, b) => {
         const byTime = b.createdAt.localeCompare(a.createdAt)
         return byTime !== 0 ? byTime : b.id.localeCompare(a.id)
       })
+    log.debug({ userId, count: recs.length }, 'session list')
+    return recs
   }
 
   async get(userId: string, sessionId: string): Promise<SessionRecord | undefined> {
     const rec = this.sessions.get(sessionId)
-    return rec && rec.userId === userId ? rec : undefined
+    const found = rec && rec.userId === userId ? rec : undefined
+    log.debug({ userId, sessionId, found: Boolean(found) }, 'session get')
+    return found
   }
 
   async touch(userId: string, sessionId: string): Promise<void> {
     const rec = await this.get(userId, sessionId)
     if (rec) {
       rec.updatedAt = new Date().toISOString()
+      log.debug({ userId, sessionId }, 'session touched')
     }
   }
 
@@ -90,6 +100,7 @@ export class InMemorySessionStore implements SessionStore {
     if (rec) {
       rec.title = title
       rec.updatedAt = new Date().toISOString()
+      log.debug({ userId, sessionId, titleLen: title.length }, 'session renamed')
     }
   }
 
@@ -98,6 +109,7 @@ export class InMemorySessionStore implements SessionStore {
     if (!rec) return undefined
     rec.archived = true
     rec.updatedAt = new Date().toISOString()
+    log.debug({ userId, sessionId }, 'session archived')
     return rec
   }
 
@@ -106,6 +118,7 @@ export class InMemorySessionStore implements SessionStore {
     if (!rec) return undefined
     rec.archived = false
     rec.updatedAt = new Date().toISOString()
+    log.debug({ userId, sessionId }, 'session unarchived')
     return rec
   }
 
@@ -113,6 +126,7 @@ export class InMemorySessionStore implements SessionStore {
     const rec = await this.get(userId, sessionId)
     if (!rec) return false
     this.sessions.delete(sessionId)
+    log.debug({ userId, sessionId }, 'session deleted')
     return true
   }
 
@@ -124,6 +138,7 @@ export class InMemorySessionStore implements SessionStore {
         ids.push(id)
       }
     }
+    log.debug({ userId, count: ids.length }, 'active sessions cleared')
     return ids
   }
 
@@ -148,6 +163,7 @@ export class InMemorySessionStore implements SessionStore {
       rec.workspaceId = patch.workspaceId || undefined
     }
     rec.updatedAt = new Date().toISOString()
+    log.debug({ userId, sessionId }, 'session meta updated')
     return rec
   }
 }

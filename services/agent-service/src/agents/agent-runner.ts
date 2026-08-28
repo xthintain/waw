@@ -13,6 +13,9 @@ import { sanitizeToolCallArgs } from '../business/tools/repair-shell-json-escape
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
 import { ActionQueue, type QueuedAction } from '../shared/action-queue'
 import { deniedApprovalResult, detectToolApproval } from './tool-approval-hitl'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('agent-runner', 'run', 'basic')
 
 /** HITL 回调：runner 产 human_in_the_loop 后，gateway 收到 hitl_response 调此回调解锁。 */
 export type HitlCallback = (req: PendingHitl) => Promise<string>
@@ -118,6 +121,7 @@ export class AgentRunner {
     const requestId = params.requestId ?? randomUUID()
     const sessionId = params.sessionId ?? ''
     const { signal } = params
+    const startedAt = Date.now()
     const resolveTools = (): OpenAiTool[] =>
       typeof params.tools === 'function' ? params.tools() : (params.tools ?? [])
     let round = 0
@@ -128,7 +132,22 @@ export class AgentRunner {
           ...(params.input ? [{ role: 'user' as const, content: params.input }] : []),
         ]
 
+    log.info(
+      {
+        requestId,
+        sessionId,
+        type: 'agent.run.start',
+        inputLen: params.input?.length ?? 0,
+        messageCount: messages.length,
+      },
+      'agent run start',
+    )
+
     if (messages.length === 0) {
+      log.warn(
+        { requestId, sessionId, type: 'agent.run.failed', reason: 'empty messages' },
+        'agent run failed: empty messages',
+      )
       yield { type: 'error', message: 'empty messages: need input or history', requestId }
       return
     }
@@ -215,6 +234,16 @@ export class AgentRunner {
             notify()
           }
           if (!signal.aborted) {
+            log.info(
+              {
+                requestId,
+                sessionId,
+                type: 'agent.run.done',
+                ms: Date.now() - startedAt,
+                rounds: round,
+              },
+              'agent run done',
+            )
             yield { type: 'done', requestId }
           } else {
             yield* this.interrupted(params, requestId, sessionId)
@@ -269,6 +298,16 @@ export class AgentRunner {
             let result = await this.executor.call(tc.tool, tc.args, toolCtxBase)
             const approval = detectToolApproval(tc.tool, tc.callId, parseToolTextJson(result))
             if (approval) {
+              log.info(
+                {
+                  requestId,
+                  sessionId,
+                  type: 'approval.start',
+                  tool: tc.tool,
+                  kind: approval.hitl.kind,
+                },
+                'tool approval start',
+              )
               yield {
                 type: 'human_in_the_loop',
                 prompt: approval.hitl.prompt,
@@ -285,6 +324,16 @@ export class AgentRunner {
                 return
               }
               if (isHitlApproved(response)) {
+                log.info(
+                  {
+                    requestId,
+                    sessionId,
+                    type: 'approval.approved',
+                    tool: tc.tool,
+                    kind: approval.hitl.kind,
+                  },
+                  'tool approval approved',
+                )
                 // plan 相关操作批准后，将 planApproved 提升为本次 run 的持续状态（后续 plan 写操作不再逐个 HITL）
                 if (retryCtxIsPlan(approval)) {
                   runPlanApproved.value = true
@@ -294,6 +343,16 @@ export class AgentRunner {
                   ...approval.retryCtx,
                 })
               } else {
+                log.warn(
+                  {
+                    requestId,
+                    sessionId,
+                    type: 'approval.rejected',
+                    tool: tc.tool,
+                    kind: approval.hitl.kind,
+                  },
+                  'tool approval rejected',
+                )
                 result = deniedApprovalResult(approval.denyText)
               }
             }
@@ -315,6 +374,16 @@ export class AgentRunner {
       }
       if (params.maxRounds != null) {
         if (!signal.aborted) {
+          log.info(
+            {
+              requestId,
+              sessionId,
+              type: 'agent.run.done',
+              ms: Date.now() - startedAt,
+              rounds: round,
+            },
+            'agent run done (maxRounds reached)',
+          )
           yield { type: 'done', requestId }
         } else {
           yield* this.interrupted(params, requestId, sessionId)
@@ -325,6 +394,16 @@ export class AgentRunner {
         yield* this.interrupted(params, requestId, sessionId)
         return
       }
+      log.error(
+        {
+          requestId,
+          sessionId,
+          type: 'agent.run.failed',
+          err: err instanceof Error ? err.message : String(err),
+          ms: Date.now() - startedAt,
+        },
+        'agent run failed',
+      )
       yield {
         type: 'error',
         message: err instanceof Error ? err.message : String(err),
@@ -338,6 +417,15 @@ export class AgentRunner {
     requestId: string,
     sessionId: string,
   ): AsyncIterable<AgentStreamEvent> {
+    log.warn(
+      {
+        requestId,
+        sessionId,
+        type: 'agent.run.interrupted',
+        reason: params.interruptReason ?? 'client_abort',
+      },
+      'agent run interrupted',
+    )
     yield {
       type: 'interrupted',
       requestId,

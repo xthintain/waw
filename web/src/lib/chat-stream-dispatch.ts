@@ -24,6 +24,9 @@ import {
 import { syncGoalFromServer } from './slash/goal-store'
 import { syncPlanFromServer } from './slash/plan-store'
 import type { ChatRunStatus } from '../components/chat/ChatStatusBar'
+import type { ChatUiMessage } from './chat-ui-message'
+export type { ChatUiMessage } from './chat-ui-message'
+
 import { createLogger } from '../shared/logger'
 import { useWorkflowRunStore } from '../stores/workflow-run.store'
 import {
@@ -108,16 +111,6 @@ function activateWorkflowRunFromToolResult(
   )
   if (!discovered) return
   useWorkflowRunStore.getState().setActiveRunId(discovered.sessionId, discovered.runId)
-}
-
-export interface ChatUiMessage {
-  id: string
-  role: 'user' | 'assistant' | 'system'
-  text: string
-  requestId: string | null
-  streaming: boolean
-  attachments?: import('@waw/shared-types').AttachmentRef[]
-  blocks?: AssistantBlock[]
 }
 
 export interface ChatStreamCtx {
@@ -422,9 +415,12 @@ const handlers: HandlerMap = {
       }
     }
     const visible = isVisibleRequest(ctx, event.requestId)
-    ctx.setRunStatus(compute)
-    if (statSid && statSid !== 'new' && visible) {
-      // 写回该会话上下文状态（可见时同步到全局 store，供切走恢复）
+    // 可见性守卫：后台会话的 context_stats 只写其全局 store 缓存，不覆盖当前可见条
+    if (visible) {
+      ctx.setRunStatus(compute)
+    }
+    if (statSid && statSid !== 'new') {
+      // 写回该会话上下文状态（后台也同步到全局 store，供切回恢复）
       const next = compute(store.getContext(statSid))
       if (next) store.setContext(statSid, next)
     }

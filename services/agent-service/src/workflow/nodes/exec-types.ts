@@ -20,6 +20,16 @@ export interface NodeExecContext {
   toolExecutor: ToolExecutor
   /** 可选：扩展工具目录按插件使用频率排序 */
   getToolUseCount?: (pluginId: string) => number
+  /**
+   * 构建单次 run 的 systemPrompt（workflow 运行器注入）。
+   * 避免 agent 节点直接 import agents/build-agent-system-prompt 造成
+   * kinds → agents → business/tools → workflow/graph → kinds 循环依赖。
+   */
+  buildSystemPrompt?: (opts: {
+    registry: ToolRegistry
+    toolSurface: import('../../business/tools/run-tool-surface').RunToolSurface
+    extraSystem?: string
+  }) => Promise<string>
 }
 
 export type NodeExecutor = (

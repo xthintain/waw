@@ -261,12 +261,20 @@ export function SidebarHistory() {
       const sess = await workspaceApi.listSessions(true)
       setProjects(wps)
       setSessions(sess)
-      // 意外中断兜底：以服务端权威活跃 run 列表对齐本地运行态（对话已结束则不再显示运行中）
+      // 会话运行态统一对账（绑定层）：以「fetched 全会话 + 服务端活跃 run」整体重建 running，
+      // 缺失会话补 done(灰)，保证侧栏每个会话都有状态点；组件不自建分支。
+      // 注意这里必须用刚 fetch 到的 sess（而非渲染闭包 activeSessions）：
+      // useCallback 不依赖 activeSessions，若引用它会在首次挂载时快照成空数组，导致对账永远空跑。
+      const activeIds = sess.filter((s) => !s.archived).map((s) => s.id)
       try {
-        const runningIds = await workspaceApi.listRunningSessions()
-        useLiveRunsStore.getState().alignWithServer(runningIds)
+        const running = await workspaceApi.listRunningSessions()
+        useLiveRunsStore.getState().reconcileAll(activeIds, {
+          runningSessionIds: running.sessionIds,
+          outcomes: running.outcomes,
+        })
       } catch {
-        // 对齐失败不阻断列表刷新
+        // 对账失败不阻断列表刷新；仅以可见全会话补灰点
+        useLiveRunsStore.getState().reconcileAll(activeIds)
       }
       if (!useUiStore.getState().activeWorkspaceId && wps[0]) {
         setActiveWorkspaceId(wps[0].id)
@@ -706,6 +714,7 @@ export function SidebarHistory() {
                     title={`${s.title}（已归档）`}
                   >
                     {s.title}
+                    <RunDot state={getRunning().stateFor(s.id)} />
                   </button>
                   <div className="flex shrink-0 opacity-60 hover:opacity-100">
                     <IconBtn

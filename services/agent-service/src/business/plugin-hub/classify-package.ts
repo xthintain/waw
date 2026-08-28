@@ -6,6 +6,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PluginKind } from '@waw/shared-types'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('classify-package', 'plugin', 'basic')
 
 export interface ClassifyResult {
   kind: PluginKind
@@ -87,17 +90,27 @@ export function classifyPackage(dir: string): ClassifyResult {
   const main = findSkillMain(dir)
   if (main) {
     const files = [main, ...collectSkillMd(dir, main)]
+    log.debug(
+      { kind: 'skill', files: files.length, event: 'package.classified' },
+      'package classified as skill',
+    )
     return { kind: 'skill', skillFiles: files, hasBinary: false }
   }
   // plugin.json / plugins.json manifest → plugin（聚合一个插件内多个组件）
   for (const f of ['plugin.json', 'plugins.json', '.claude-plugin/plugin.json']) {
     if (existsSync(join(dir, f))) {
+      log.debug({ kind: 'plugin', event: 'package.classified' }, 'package classified as plugin')
       return { kind: 'plugin', skillFiles: [], hasBinary: false }
     }
   }
   const pkg = readJson(join(dir, 'package.json'))
   if (hasMcpMarker(pkg, dir)) {
+    log.debug({ kind: 'mcp', event: 'package.classified' }, 'package classified as mcp')
     return { kind: 'mcp', skillFiles: [], hasBinary: true }
   }
+  log.debug(
+    { kind: 'plugin', event: 'package.classified' },
+    'package classified as plugin (default)',
+  )
   return { kind: 'plugin', skillFiles: [], hasBinary: false }
 }

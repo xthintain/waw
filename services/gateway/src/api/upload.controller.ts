@@ -25,6 +25,9 @@ import type {
 } from '@waw/shared-types'
 import { UploadService } from '../business/upload.service'
 import { UploadPolicyError } from '../business/upload-policy'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('upload', 'http')
 
 @Controller('api/uploads')
 export class UploadController {
@@ -33,9 +36,15 @@ export class UploadController {
   @Post('init')
   @HttpCode(200)
   init(@Req() req: FastifyRequest, @Body() body: UploadInitRequest): UploadInitResponse {
+    const requestId = reqId(req)
+    log.info({ requestId, event: 'upload.init.start' }, 'upload init start')
     try {
       return this.uploads.init(req.user!.sub, body)
     } catch (err) {
+      log.warn(
+        { requestId, err: errMessage(err), event: 'upload.init.failed' },
+        'upload init failed',
+      )
       throw mapError(err)
     }
   }
@@ -46,9 +55,15 @@ export class UploadController {
     @Param('id') id: string,
     @Param('n', ParseIntPipe) n: number,
   ): UploadPartUrlResponse {
+    const requestId = reqId(req)
+    log.info({ requestId, id, n, event: 'upload.partUrl.start' }, 'upload partUrl start')
     try {
       return this.uploads.partUrl(req.user!.sub, id, n)
     } catch (err) {
+      log.warn(
+        { requestId, id, n, err: errMessage(err), event: 'upload.partUrl.failed' },
+        'upload partUrl failed',
+      )
       throw mapError(err)
     }
   }
@@ -56,10 +71,16 @@ export class UploadController {
   @Put(':id/content')
   @HttpCode(204)
   async putContent(@Req() req: FastifyRequest, @Param('id') id: string): Promise<void> {
+    const requestId = reqId(req)
+    log.info({ requestId, id, event: 'upload.putContent.start' }, 'upload putContent start')
     try {
       const buf = await readBody(req)
       await this.uploads.putDirect(req.user!.sub, id, buf, req.headers['content-type'])
     } catch (err) {
+      log.warn(
+        { requestId, id, err: errMessage(err), event: 'upload.putContent.failed' },
+        'upload putContent failed',
+      )
       throw mapError(err)
     }
   }
@@ -71,10 +92,16 @@ export class UploadController {
     @Param('id') id: string,
     @Param('n', ParseIntPipe) n: number,
   ): Promise<void> {
+    const requestId = reqId(req)
+    log.info({ requestId, id, n, event: 'upload.putPart.start' }, 'upload putPart start')
     try {
       const buf = await readBody(req)
       await this.uploads.putPart(req.user!.sub, id, n, buf)
     } catch (err) {
+      log.warn(
+        { requestId, id, n, err: errMessage(err), event: 'upload.putPart.failed' },
+        'upload putPart failed',
+      )
       throw mapError(err)
     }
   }
@@ -86,18 +113,30 @@ export class UploadController {
     @Param('id') id: string,
     @Body() body: UploadCompleteRequest,
   ): Promise<Attachment> {
+    const requestId = reqId(req)
+    log.info({ requestId, id, event: 'upload.complete.start' }, 'upload complete start')
     try {
       return await this.uploads.complete(req.user!.sub, id, body ?? {})
     } catch (err) {
+      log.warn(
+        { requestId, id, err: errMessage(err), event: 'upload.complete.failed' },
+        'upload complete failed',
+      )
       throw mapError(err)
     }
   }
 
   @Get(':id')
   get(@Req() req: FastifyRequest, @Param('id') id: string): Attachment {
+    const requestId = reqId(req)
+    log.info({ requestId, id, event: 'upload.get.start' }, 'upload get start')
     try {
       return this.uploads.get(req.user!.sub, id)
     } catch (err) {
+      log.warn(
+        { requestId, id, err: errMessage(err), event: 'upload.get.failed' },
+        'upload get failed',
+      )
       throw mapError(err)
     }
   }
@@ -108,6 +147,8 @@ export class UploadController {
     @Param('id') id: string,
     @Res({ passthrough: false }) reply: FastifyReply,
   ): Promise<void> {
+    const requestId = reqId(req)
+    log.info({ requestId, id, event: 'upload.content.start' }, 'upload content start')
     try {
       const { stream, attachment } = await this.uploads.openStream(req.user!.sub, id)
       reply.header('content-type', attachment.contentType)
@@ -117,9 +158,21 @@ export class UploadController {
       )
       return reply.send(stream)
     } catch (err) {
+      log.warn(
+        { requestId, id, err: errMessage(err), event: 'upload.content.failed' },
+        'upload content failed',
+      )
       throw mapError(err)
     }
   }
+}
+
+function reqId(req: FastifyRequest): string {
+  return (req.headers['x-request-id'] as string | undefined) ?? req.id ?? 'unknown'
+}
+
+function errMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
 }
 
 function mapError(err: unknown): Error {

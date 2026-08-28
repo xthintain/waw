@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
 import type { INestApplicationContext } from '@nestjs/common'
 import { AgentRunner } from '../../agents/agent-runner'
+import { buildAgentSystemPrompt } from '../../agents/build-agent-system-prompt'
 import { PluginHubService } from '../../business/plugin-hub/plugin-hub.service'
 import { LlmHubService } from '../../business/llm-hub/llm-hub.service'
 import { WorkspaceSettingsService } from '../../business/settings/workspace-settings.service'
@@ -77,6 +78,11 @@ export interface WorkflowWorkerRuntime {
   toolExecutor: ToolExecutor
   memory: import('../../business/conversation-memory').ConversationMemory
   getToolUseCount?: (pluginId: string) => number
+  buildSystemPrompt: (opts: {
+    registry: ToolRegistry
+    toolSurface: import('../../business/tools/run-tool-surface').RunToolSurface
+    extraSystem?: string
+  }) => Promise<string>
 }
 
 /** 启动 worker 运行时并注册内置/插件工具（不含 workflow_run，避免 worker 内再套 Run） */
@@ -103,5 +109,6 @@ export async function bootstrapWorkflowWorkerRuntime(): Promise<WorkflowWorkerRu
     toolExecutor: app.get(ToolExecutor),
     memory: app.get('ConversationMemory'),
     getToolUseCount: (pluginId: string) => pluginHub.getUseCount(pluginId),
+    buildSystemPrompt: (o) => buildAgentSystemPrompt(o),
   }
 }

@@ -2,6 +2,9 @@
 // skill 定位为「文档/知识」：模型通过 $skill 读取 path 下文档，不注册工具。
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('skill-meta', 'plugin', 'basic')
 
 export interface SkillMeta {
   name?: string
@@ -28,6 +31,7 @@ export function readSkillFrontmatter(pathOrDir: string): SkillMeta | undefined {
     if (typeof front.description === 'string' && front.description.trim()) {
       meta.description = front.description.trim()
     }
+    log.debug({ path: mdPath, name: meta.name, event: 'skill_meta.read' }, 'skill frontmatter read')
     return meta
   } catch {
     return undefined

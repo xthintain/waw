@@ -3,6 +3,9 @@
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('envd-manage', 'tool', 'basic')
 
 /** envd 容器名（与 docker run --name envd 对齐） */
 export const ENVD_CONTAINER = 'envd'
@@ -104,13 +107,35 @@ export function createEnvdManageHandler(opts: EnvdManageOpts = {}): ToolHandler 
   const socketPath = opts.socketPath ?? DEFAULT_DOCKER_SOCKET
   const dockerP = opts.docker ? Promise.resolve(opts.docker) : defaultDocker(socketPath)
 
-  return async (args): Promise<CallToolResult> => {
+  return async (args, ctx): Promise<CallToolResult> => {
+    const requestId = ctx.requestId
     const action = String(args.action ?? '').trim()
+    log.info(
+      {
+        requestId,
+        event: 'envd_manage.start',
+        action: action || undefined,
+        container: containerName,
+      },
+      'sandbox::envd start',
+    )
+    const t0 = Date.now()
     if (!action || !(ENVD_ACTIONS as readonly string[]).includes(action)) {
+      log.warn(
+        {
+          requestId,
+          event: 'envd_manage.failed',
+          ms: Date.now() - t0,
+          action: action || undefined,
+          reason: 'invalid action',
+        },
+        'sandbox::envd invalid action',
+      )
       return textResult(`action 必须为 ${ENVD_ACTIONS.join(' | ')}`, true)
     }
     try {
       const docker = await dockerP
+      let result: CallToolResult
       switch (action) {
         case 'status': {
           const containers = await docker.listContainers({ all: true })
@@ -118,9 +143,10 @@ export function createEnvdManageHandler(opts: EnvdManageOpts = {}): ToolHandler 
             x.Names?.some((n) => n === `/${containerName}` || n === containerName),
           )
           if (!c) {
-            return textResult({ action, container: containerName, running: false, exists: false })
+            result = textResult({ action, container: containerName, running: false, exists: false })
+            break
           }
-          return textResult({
+          result = textResult({
             action,
             container: containerName,
             id: c.Id,
@@ -129,6 +155,7 @@ export function createEnvdManageHandler(opts: EnvdManageOpts = {}): ToolHandler 
             image: c.Image,
             running: c.State === 'running',
           })
+          break
         }
         case 'start': {
           const containers = await docker.listContainers({ all: true })
@@ -137,7 +164,8 @@ export function createEnvdManageHandler(opts: EnvdManageOpts = {}): ToolHandler 
           )
           if (exists) {
             await docker.getContainer(exists.Id).start()
-            return textResult({ action, container: containerName, created: false, started: true })
+            result = textResult({ action, container: containerName, created: false, started: true })
+            break
           }
           const created = await docker.createContainer({
             name: containerName,
@@ -152,47 +180,81 @@ export function createEnvdManageHandler(opts: EnvdManageOpts = {}): ToolHandler 
             Tty: true,
           })
           await created.start()
-          return textResult({ action, container: containerName, created: true, started: true })
+          result = textResult({ action, container: containerName, created: true, started: true })
+          break
         }
         case 'stop': {
           const containers = await docker.listContainers({ all: true })
           const c = containers.find((x) =>
             x.Names?.some((n) => n === `/${containerName}` || n === containerName),
           )
-          if (!c)
-            return textResult({ action, container: containerName, running: false, exists: false })
+          if (!c) {
+            result = textResult({ action, container: containerName, running: false, exists: false })
+            break
+          }
           await docker.getContainer(c.Id).stop()
-          return textResult({ action, container: containerName, stopped: true })
+          result = textResult({ action, container: containerName, stopped: true })
+          break
         }
         case 'restart': {
           const containers = await docker.listContainers({ all: true })
           const c = containers.find((x) =>
             x.Names?.some((n) => n === `/${containerName}` || n === containerName),
           )
-          if (!c)
-            return textResult({ action, container: containerName, running: false, exists: false })
+          if (!c) {
+            result = textResult({ action, container: containerName, running: false, exists: false })
+            break
+          }
           await docker.getContainer(c.Id).restart()
-          return textResult({ action, container: containerName, restarted: true })
+          result = textResult({ action, container: containerName, restarted: true })
+          break
         }
         case 'logs': {
           const containers = await docker.listContainers({ all: true })
           const c = containers.find((x) =>
             x.Names?.some((n) => n === `/${containerName}` || n === containerName),
           )
-          if (!c) return textResult({ action, container: containerName, exists: false }, true)
+          if (!c) {
+            result = textResult({ action, container: containerName, exists: false }, true)
+            break
+          }
           const raw = await docker.getContainer(c.Id).logs({
             stdout: true,
             stderr: true,
             tail: typeof args.tail === 'number' && args.tail > 0 ? args.tail : 50,
           })
           const text = collectLogs(raw)
-          return textResult({ action, container: containerName, logs: text })
+          result = textResult({ action, container: containerName, logs: text })
+          break
         }
         default:
-          return textResult(`unsupported action: ${action}`, true)
+          result = textResult(`unsupported action: ${action}`, true)
       }
+      log.info(
+        {
+          requestId,
+          event: 'envd_manage.done',
+          ms: Date.now() - t0,
+          action,
+          container: containerName,
+          isError: Boolean(result.isError),
+        },
+        'sandbox::envd done',
+      )
+      return result
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
+      log.error(
+        {
+          requestId,
+          event: 'envd_manage.failed',
+          ms: Date.now() - t0,
+          action,
+          container: containerName,
+          err: msg,
+        },
+        'sandbox::envd failed',
+      )
       return textResult({ action, container: containerName, error: msg }, true)
     }
   }

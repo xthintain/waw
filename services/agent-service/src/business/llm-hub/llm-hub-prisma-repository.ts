@@ -6,6 +6,9 @@ import type {
   StoredLlmModel,
   StoredLlmProvider,
 } from './llm-hub-repository'
+import { layerLogger } from '../../shared/logger'
+
+const log = layerLogger('llm-hub-prisma-repository', 'db', 'basic')
 
 function toIso(d: Date): string {
   return d.toISOString()
@@ -33,6 +36,10 @@ export class PrismaLlmHubRepository implements LlmHubRepository {
       this.prisma.wawLlmProvider.findMany({ orderBy: { createdAt: 'asc' } }),
       this.prisma.wawLlmModel.findMany({ orderBy: { createdAt: 'asc' } }),
     ])
+    log.debug(
+      { providersCount: providers.length, modelsCount: models.length },
+      'llm-hub prisma load',
+    )
     return {
       activeModelId: settings.activeModelId,
       providers: providers.map((p) => ({
@@ -65,6 +72,7 @@ export class PrismaLlmHubRepository implements LlmHubRepository {
   }
 
   async upsertProvider(provider: StoredLlmProvider): Promise<StoredLlmProvider> {
+    log.debug({ id: provider.id, name: provider.name }, 'llm-hub prisma upsert provider')
     await this.prisma.wawLlmProvider.upsert({
       where: { id: provider.id },
       create: {
@@ -98,6 +106,10 @@ export class PrismaLlmHubRepository implements LlmHubRepository {
   }
 
   async upsertModel(model: StoredLlmModel): Promise<StoredLlmModel> {
+    log.debug(
+      { id: model.id, providerId: model.providerId, modelId: model.modelId },
+      'llm-hub prisma upsert model',
+    )
     await this.prisma.wawLlmModel.upsert({
       where: { id: model.id },
       create: {
@@ -128,6 +140,7 @@ export class PrismaLlmHubRepository implements LlmHubRepository {
   async removeProvider(id: string): Promise<boolean> {
     const existing = await this.prisma.wawLlmProvider.findUnique({ where: { id } })
     if (!existing) return false
+    log.debug({ id }, 'llm-hub prisma remove provider')
     const settings = await this.settings()
     const models = await this.prisma.wawLlmModel.findMany({ where: { providerId: id } })
     const modelIds = new Set(models.map((m) => m.id))
@@ -142,6 +155,7 @@ export class PrismaLlmHubRepository implements LlmHubRepository {
   async removeModel(id: string): Promise<boolean> {
     const existing = await this.prisma.wawLlmModel.findUnique({ where: { id } })
     if (!existing) return false
+    log.debug({ id }, 'llm-hub prisma remove model')
     await this.prisma.wawLlmModel.delete({ where: { id } })
     const settings = await this.settings()
     if (settings.activeModelId === id) {
@@ -157,6 +171,7 @@ export class PrismaLlmHubRepository implements LlmHubRepository {
       create: { id: 'global', activeModelId: id },
       update: { activeModelId: id },
     })
+    log.debug({ activeModelId: id }, 'llm-hub prisma set active model')
   }
 
   async getActiveModelId(): Promise<string | null> {
@@ -180,6 +195,10 @@ export class PrismaLlmHubRepository implements LlmHubRepository {
   }
 
   async importFromLegacy(data: LlmHubData): Promise<void> {
+    log.debug(
+      { providersCount: data.providers.length, modelsCount: data.models.length },
+      'llm-hub prisma import from legacy',
+    )
     for (const p of data.providers) {
       await this.upsertProvider(p)
     }

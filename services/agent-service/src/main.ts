@@ -6,6 +6,8 @@ import { AppModule } from './app.module'
 import { AllExceptionsFilter } from './shared/all-exceptions.filter'
 import { PinoLoggerService, rootLogger } from './shared/logger'
 
+process.env.LOG_SERVICE ??= 'agent'
+
 async function bootstrap(): Promise<void> {
   const adapter = new FastifyAdapter({ genReqId: () => randomUUID(), logger: false })
   const app = await NestFactory.create<NestFastifyApplication>(AppModule, adapter, {

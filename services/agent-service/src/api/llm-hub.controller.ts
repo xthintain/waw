@@ -22,6 +22,9 @@ import type {
   UpdateLlmProviderRequest,
 } from '@waw/shared-types'
 import { LlmHubService } from '../business/llm-hub/llm-hub.service'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('llm-hub-controller', 'llm', 'basic')
 
 @Controller('llm-hub')
 export class LlmHubController {
@@ -29,7 +32,9 @@ export class LlmHubController {
 
   @Get('presets')
   listPresets(): LlmProviderPresetDto[] {
-    return this.hub.listPresets()
+    const presets = this.hub.listPresets()
+    log.debug({ count: presets.length }, 'llm-hub presets list')
+    return presets
   }
 
   @Get()
@@ -41,11 +46,13 @@ export class LlmHubController {
   async installFromPreset(
     @Body() body: InstallLlmFromPresetRequest,
   ): Promise<InstallLlmFromPresetResult> {
+    log.info({ presetId: body.presetId }, 'llm-hub install from preset')
     return this.wrap(() => this.hub.installFromPreset(body))
   }
 
   @Post('providers')
   async installProvider(@Body() body: InstallLlmProviderRequest): Promise<LlmProviderEntry> {
+    log.info({ name: body.name }, 'llm-hub install provider')
     return this.wrap(() => this.hub.installCustom(body))
   }
 
@@ -54,11 +61,13 @@ export class LlmHubController {
     @Param('id') id: string,
     @Body() body: UpdateLlmProviderRequest,
   ): Promise<LlmProviderEntry> {
+    log.info({ id }, 'llm-hub update provider')
     return this.wrap(() => this.hub.updateProvider(id, body))
   }
 
   @Delete('providers/:id')
   async removeProvider(@Param('id') id: string): Promise<{ ok: true }> {
+    log.info({ id }, 'llm-hub remove provider')
     return this.wrap(async () => {
       await this.hub.removeProvider(id)
       return { ok: true as const }
@@ -67,6 +76,7 @@ export class LlmHubController {
 
   @Post('models')
   async addModel(@Body() body: AddLlmModelRequest): Promise<LlmModelEntry> {
+    log.info({ providerId: body.providerId, modelId: body.modelId }, 'llm-hub add model')
     return this.wrap(() => this.hub.addModel(body))
   }
 
@@ -75,16 +85,19 @@ export class LlmHubController {
     @Param('id') id: string,
     @Body() body: UpdateLlmModelRequest,
   ): Promise<LlmModelEntry> {
+    log.info({ id }, 'llm-hub update model')
     return this.wrap(() => this.hub.updateModel(id, body))
   }
 
   @Post('models/:id/activate')
   async activateModel(@Param('id') id: string): Promise<LlmModelEntry> {
+    log.info({ id }, 'llm-hub activate model')
     return this.wrap(() => this.hub.activateModel(id))
   }
 
   @Delete('models/:id')
   async removeModel(@Param('id') id: string): Promise<{ ok: true }> {
+    log.info({ id }, 'llm-hub remove model')
     return this.wrap(async () => {
       await this.hub.removeModel(id)
       return { ok: true as const }
@@ -119,6 +132,7 @@ export class LlmHubController {
       return await fn()
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
+      log.error({ err: msg }, 'llm-hub request failed')
       throw new HttpException(msg, 400)
     }
   }

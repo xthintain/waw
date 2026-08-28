@@ -1,5 +1,8 @@
 /** 从助手纯文本中剥离 shell_exec / browser_use 等工具 JSON 及流式碎片。 */
 import type { SessionAssistantBlock } from '@waw/shared-types'
+import { layerLogger } from '../shared/logger'
+
+const log = layerLogger('tool-output-sanitize', 'tool', 'basic')
 
 const LEGACY_TOOL_LINE = /^🔧\s+\w+\(.*\)\s*$/gm
 const LEGACY_RESULT_LINE = /^→\s+.+$/gm
@@ -36,6 +39,11 @@ export function stripToolJsonArtifacts(text: string): string {
     .replace(LEGACY_RESULT_LINE, '')
     .replace(TOOL_JSON_FIELD_LINE, '')
   s = trimTrailingPartialToolJson(s)
+
+  if (s !== text) {
+    log.debug({ event: 'tool_output.strip' }, 'tool json artifacts stripped from text')
+  }
+
   // 仅压缩过多空行；保留段落用的 \n\n
   s = s.replace(/\n{3,}/g, '\n\n').trim()
   return s
