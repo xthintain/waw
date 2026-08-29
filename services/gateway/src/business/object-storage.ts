@@ -9,6 +9,11 @@ import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('object-storage', 'db')
 
+export interface LocalFileRef {
+  filename: string
+  size: number
+}
+
 export interface ObjectStorage {
   kind: 'minio' | 'local'
   putObject(key: string, body: Buffer | Readable, size: number, contentType: string): Promise<void>
@@ -19,6 +24,8 @@ export interface ObjectStorage {
   presignPut(key: string, expirySec: number): Promise<string | null>
   /** 分块合并：按序读 source → 写 target → 删 source */
   composeObjects(targetKey: string, sourceKeys: string[], contentType: string): Promise<void>
+  /** 本地盘兜底：在 data/uploads/u/{userId}/{id}/ 下找第一个非 part 文件（方案 A 附件自愈） */
+  findLocalByAttachmentId(userId: string, attachmentId: string): Promise<LocalFileRef | null>
 }
 
 export async function streamToBuffer(stream: Readable): Promise<Buffer> {
@@ -136,6 +143,35 @@ class LocalObjectStorage implements ObjectStorage {
   composeObjects(targetKey: string, sourceKeys: string[], contentType: string): Promise<void> {
     return defaultCompose(this, targetKey, sourceKeys, contentType)
   }
+
+  async findLocalByAttachmentId(
+    userId: string,
+    attachmentId: string,
+  ): Promise<LocalFileRef | null> {
+    const dir = this.path(join('u', userId, attachmentId))
+    if (!existsSync(dir)) {
+      return null
+    }
+    let entries: string[] = []
+    try {
+      entries = await fs.readdir(dir)
+    } catch {
+      return null
+    }
+    for (const f of entries) {
+      if (f.includes('.part')) continue
+      const full = join(dir, f)
+      try {
+        const st = await fs.stat(full)
+        if (st.isFile()) {
+          return { filename: f, size: st.size }
+        }
+      } catch {
+        /* skip */
+      }
+    }
+    return null
+  }
 }
 
 interface MinioCfg {
@@ -215,5 +251,9 @@ class MinioObjectStorage implements ObjectStorage {
 
   composeObjects(targetKey: string, sourceKeys: string[], contentType: string): Promise<void> {
     return defaultCompose(this, targetKey, sourceKeys, contentType)
+  }
+
+  async findLocalByAttachmentId(): Promise<LocalFileRef | null> {
+    return null
   }
 }

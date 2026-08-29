@@ -1,4 +1,9 @@
 // UploadService：附件 init / 直传·分块 / complete / 秒传 / 限流（Q50/Q48）。
+// 持久化策略（方案 A，临时缓存）：
+//   权威在内存 Map（byId/byHash/objectKeys/sessions）；
+//   每次状态变更同步写 AttachmentCache（JSON 快照），进程重启后懒加载恢复；
+//   本地盘模式再加「磁盘兜底」：缓存也丢了就扫 data/uploads/u/{userId}/{id}/ 按 id 重建。
+//   「附件丢了」→ 磁盘也找不到 → 抛 attachment not found（400），前端 AuthImage 刷新状态显示占位。
 import { createHash, randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import {
@@ -12,6 +17,7 @@ import {
 import type { Logger } from 'pino'
 import type { ObjectStorage } from './object-storage'
 import { UploadPolicyError, assertUploadAllowed, chooseMode, partCountFor } from './upload-policy'
+import type { AttachmentCache, AttachmentCacheRecord } from './upload-cache'
 import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('upload-service', 'db')
@@ -47,11 +53,13 @@ export class UploadService {
   private readonly byId = new Map<string, Attachment>()
   private readonly objectKeys = new Map<string, string>()
   private readonly limiter = new HourlyLimiter(UPLOAD_POLICY.rateLimitPerHour)
+  private hydrated = false
 
   constructor(
     private readonly storage: ObjectStorage,
     private readonly log: Logger,
     private readonly publicApiBase: string,
+    private readonly cache: AttachmentCache,
   ) {}
 
   init(userId: string, req: UploadInitRequest): UploadInitResponse {
@@ -96,6 +104,7 @@ export class UploadService {
     })
     this.objectKeys.set(id, objectKey)
     this.byId.set(id, attachment)
+    this.persist(id)
     this.log.info({ userId, attachmentId: id, mode, size: req.size }, 'upload init')
     log.info(
       { userId, attachmentId: id, mode, size: req.size, event: 'upload.init.done' },
@@ -147,6 +156,7 @@ export class UploadService {
       contentType ?? s.attachment.contentType,
     )
     s.attachment.status = 'uploading'
+    this.persist(attachmentId)
     this.log.info({ attachmentId, bytes: body.length }, 'direct put ok')
     log.info(
       { userId, attachmentId, bytes: body.length, event: 'upload.putDirect.done' },
@@ -177,6 +187,7 @@ export class UploadService {
     s.partKeys[partNumber - 1] = partKey
     s.receivedParts.add(partNumber)
     s.attachment.status = 'uploading'
+    this.persist(attachmentId)
     this.log.info({ attachmentId, partNumber, bytes: body.length }, 'part put ok')
     log.info(
       { userId, attachmentId, partNumber, bytes: body.length, event: 'upload.putPart.done' },
@@ -224,29 +235,37 @@ export class UploadService {
       this.byHash.set(`${userId}:${ready.contentHash}`, ready)
     }
     this.sessions.delete(attachmentId)
+    this.persist(attachmentId)
     this.log.info({ attachmentId, userId }, 'upload complete')
     log.info({ userId, attachmentId, event: 'upload.complete.done' }, 'upload complete done')
     return ready
   }
 
-  get(userId: string, attachmentId: string): Attachment {
-    const a = this.byId.get(attachmentId)
+  async get(userId: string, attachmentId: string): Promise<Attachment> {
+    let a: Attachment | null = this.byId.get(attachmentId) ?? null
     if (!a || a.userId !== userId) {
+      this.ensureHydrated()
+      a = this.byId.get(attachmentId) ?? null
+    }
+    if (!a || a.userId !== userId) {
+      a = await this.diskFallback(userId, attachmentId)
+    }
+    if (!a) {
       log.warn({ userId, attachmentId, event: 'upload.get.failed' }, 'attachment not found')
       throw new UploadPolicyError('attachment not found', 'BAD_NAME')
     }
     return this.withUrls(a)
   }
 
-  getMany(userId: string, ids: string[]): Attachment[] {
-    return ids.map((id) => this.get(userId, id))
+  async getMany(userId: string, ids: string[]): Promise<Attachment[]> {
+    return Promise.all(ids.map((id) => this.get(userId, id)))
   }
 
   async openStream(
     userId: string,
     attachmentId: string,
   ): Promise<{ stream: Readable; attachment: Attachment }> {
-    const a = this.get(userId, attachmentId)
+    const a = await this.get(userId, attachmentId)
     if (a.status !== 'ready') {
       log.warn({ userId, attachmentId, event: 'upload.openStream.failed' }, 'attachment not ready')
       throw new UploadPolicyError('attachment not ready', 'BAD_NAME')
@@ -261,6 +280,85 @@ export class UploadService {
 
   hashBuffer(buf: Buffer): string {
     return createHash('sha256').update(buf).digest('hex')
+  }
+
+  // ---- 持久化恢复 ----
+
+  /** 懒加载：内存缺失时从 JSON 缓存快照恢复元数据索引。 */
+  private ensureHydrated(): void {
+    if (this.hydrated) return
+    this.hydrated = true
+    const records = this.cache.load()
+    let restored = 0
+    for (const [id, rec] of Object.entries(records)) {
+      if (!rec || this.byId.has(id)) continue
+      const attachment = recordToAttachment(rec)
+      this.byId.set(id, attachment)
+      this.objectKeys.set(id, rec.objectKey)
+      if (rec.contentHash) {
+        this.byHash.set(`${rec.userId}:${rec.contentHash}`, attachment)
+      }
+      restored++
+    }
+    if (restored > 0) {
+      log.info({ restored, event: 'upload.hydrate.done' }, 'upload metadata hydrated from cache')
+    }
+  }
+
+  /** 把当前该附件状态同步进 JSON 缓存快照（按 id 单条写，天然幂等）。 */
+  private persist(id: string): void {
+    const a = this.byId.get(id)
+    if (!a) return
+    const key = this.objectKeys.get(id)
+    if (!key) return
+    const rec: AttachmentCacheRecord = {
+      id: a.id,
+      userId: a.userId,
+      filename: a.filename,
+      contentType: a.contentType,
+      size: a.size,
+      contentHash: a.contentHash,
+      status: a.status,
+      url: a.url,
+      thumbUrl: a.thumbUrl,
+      createdAt: a.createdAt,
+      objectKey: key,
+    }
+    this.cache.save({ [id]: rec })
+  }
+
+  /** 本地盘兜底：缓存也丢失时按 data/uploads/u/{userId}/{id}/ 扫描重建元数据。 */
+  private async diskFallback(userId: string, attachmentId: string): Promise<Attachment | null> {
+    if (this.storage.kind !== 'local') {
+      return null
+    }
+    const found = await this.storage.findLocalByAttachmentId(userId, attachmentId)
+    if (!found) {
+      log.warn(
+        { userId, attachmentId, event: 'upload.diskFallback.miss' },
+        'disk fallback miss, attachment lost',
+      )
+      return null
+    }
+    const contentType = contentTypeFromName(found.filename)
+    const attachment: Attachment = {
+      id: attachmentId,
+      userId,
+      filename: found.filename,
+      contentType,
+      size: found.size,
+      status: 'ready',
+      createdAt: new Date().toISOString(),
+    }
+    const objectKey = `u/${userId}/${attachmentId}/${safeName(found.filename)}`
+    this.byId.set(attachmentId, attachment)
+    this.objectKeys.set(attachmentId, objectKey)
+    this.persist(attachmentId)
+    log.info(
+      { userId, attachmentId, filename: found.filename, event: 'upload.diskFallback.done' },
+      'attachment metadata rebuilt from disk',
+    )
+    return attachment
   }
 
   private requireSession(userId: string, id: string): UploadSession {
@@ -287,6 +385,46 @@ export class UploadService {
 
   private proxyPartPutUrl(id: string, part: number): string {
     return `${this.publicApiBase}/uploads/${id}/parts/${part}`
+  }
+}
+
+function recordToAttachment(rec: AttachmentCacheRecord): Attachment {
+  return {
+    id: rec.id,
+    userId: rec.userId,
+    filename: rec.filename,
+    contentType: rec.contentType,
+    size: rec.size,
+    contentHash: rec.contentHash,
+    status: rec.status,
+    url: rec.url,
+    thumbUrl: rec.thumbUrl,
+    createdAt: rec.createdAt,
+  }
+}
+
+function contentTypeFromName(name: string): string {
+  const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : ''
+  switch (ext) {
+    case 'webp':
+      return 'image/webp'
+    case 'png':
+      return 'image/png'
+    case 'jpg':
+    case 'jpeg':
+      return 'image/jpeg'
+    case 'gif':
+      return 'image/gif'
+    case 'svg':
+      return 'image/svg+xml'
+    case 'pdf':
+      return 'application/pdf'
+    case 'md':
+      return 'text/markdown'
+    case 'csv':
+      return 'text/csv'
+    default:
+      return 'application/octet-stream'
   }
 }
 

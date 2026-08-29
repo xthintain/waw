@@ -104,8 +104,8 @@ export function spawnWeb(webPort: number, gatewayPort: number, agentPort: number
     {
       ...process.env,
       // 同源入口：前端相对路径 /api /agent
-      VITE_API_URL: '',
-      VITE_WS_URL: '',
+      VITE_API_URL: '/api',
+      VITE_WS_URL: '/agent',
       // vite.config 里写死了 3000/3001；通过环境无法覆盖 proxy，
       // 但入口反代不依赖 Vite proxy。直接访问 webPort 时仍指向内部 gateway/agent。
       WAW_GATEWAY_PORT: String(gatewayPort),
