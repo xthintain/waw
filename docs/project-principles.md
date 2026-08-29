@@ -114,6 +114,8 @@
 - `ToolDefinition.name` 存 canonical 名；注册/查找/调用/前端分组均以它为唯一 key。
 - `browser_use` 不作为内置工具（归扩展工具面）；未实现命令（loop/btw）不预写。
 - `subagent` 增加 `background` 后台运行参数：派发后立即返回 runId，服务端后台任务 store + 轮询取结果。
+- `subagent` 后台任务完成回调（onWake）：结果写入 store 后经 `subagent-wake-bus` 广播给 gateway，自动唤醒主对话——会话有活跃 run 则入队 `ActionQueue` 排队插队（绝不覆盖），无活跃 run 则经服务端接口直接起新 run 续跑（不用用户气泡）。
+- `scheduler`（`cmd::scheduler`）：内置定时器工具。`schedule`（默认）/ `cancel` / `list`。设置定时器与目标任务，到点经 gateway 接口直接唤醒对话执行目标任务（不用用户气泡）；到点若该会话有 run 在跑则入队排队、绝不覆盖。定时器为进程内内存（随 agent-service 重启消失）。
 
 ## 四之三、上下文压缩策略（本任务新增）
 

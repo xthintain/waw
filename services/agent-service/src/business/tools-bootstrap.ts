@@ -19,6 +19,8 @@ import { registerPlanTools } from './tools/plan.tools'
 import { registerSearchConversationContextTools } from './tools/search-conversation-context.tool'
 import { registerWorkflowTools } from './tools/workflow.tools'
 import { registerSubagentTool } from './tools/subagent.tool'
+import { registerSchedulerTool } from './tools/scheduler.tool'
+import { emitSubagentWake } from './subagent-wake-bus'
 import type { ConversationMemory } from './conversation-memory'
 import { PrismaService } from '../db/prisma.service'
 import { AgentRunner } from '../agents/agent-runner'
@@ -27,6 +29,7 @@ import { WorkflowTemplateService } from '../workflow/templates/workflow-template
 import type { SessionStore } from './session-store'
 import { WorkspaceProjectsStore } from './workspaces/workspace-projects.store'
 import { LlmHubService } from './llm-hub/llm-hub.service'
+import { SchedulerService } from './scheduler/scheduler.service'
 
 const log = rootLogger.child({ module: 'tools-bootstrap' })
 
@@ -46,6 +49,7 @@ export class ToolBootstrap implements OnModuleInit, OnModuleDestroy {
     @Inject('ConversationMemory') private readonly memory: ConversationMemory,
     @Inject(WorkspaceProjectsStore) private readonly workspaces: WorkspaceProjectsStore,
     @Inject(LlmHubService) private readonly llmHub: LlmHubService,
+    @Inject(SchedulerService) private readonly scheduler: SchedulerService,
     @Optional() @Inject(PrismaService) private readonly prisma?: PrismaService,
   ) {}
 
@@ -76,7 +80,10 @@ export class ToolBootstrap implements OnModuleInit, OnModuleDestroy {
       tools: this.registry,
       pluginHub: this.pluginHub,
       settings: this.workspaceSettings,
+      // 后台 subagent 完成 → 事件总线广播 → gateway 自动唤醒主对话续跑
+      onWake: (payload) => emitSubagentWake(payload),
     })
+    registerSchedulerTool(this.registry, { scheduler: this.scheduler })
     log.info({ count: this.registry.list().length }, 'builtin + workflow tools registered')
     await this.pluginHub.bootstrap(this.cfg.mcpServers)
     log.info({ count: this.registry.list().length }, 'plugin hub bootstrap complete')

@@ -1,6 +1,8 @@
 // subagent：内置工具（族系 cmd::subagent）。主 agent 派发隔离子 agent（复用 AgentRunner），支持多任务并发、工具面、资源隔离、后台运行。
 // 子 agent 隔离运行：不入主会话 memory/history，进度由返回结果回传主 agent。
 // 后台模式（background:true）：派发后立即返回 runId，异步跑任务，结果写内存 store；用 action=status/wait + runId 查询。
+// 后台完成回调（onWake）：后台任务跑完后，除写 store 外，经 subagent-wake-bus 广播给 gateway，
+// gateway 决定：该会话有活跃 run → 入队插队合并；无活跃 run → 直接起新 run 续跑（自动唤醒主对话）。
 import { randomUUID } from 'node:crypto'
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
@@ -11,6 +13,7 @@ import type { WorkspaceSettingsService } from '../settings/workspace-settings.se
 import { RunToolSurface } from './run-tool-surface'
 import { buildAgentSystemPrompt } from '../../agents/build-agent-system-prompt'
 import { layerLogger } from '../../shared/logger'
+import type { SubagentWakePayload } from '../subagent-wake-bus'
 
 const log = layerLogger('subagent-tool', 'tool', 'basic')
 
@@ -29,6 +32,8 @@ export interface SubagentToolDeps {
   settings: WorkspaceSettingsService
   userId?: string
   sessionId?: string
+  /** 后台完成回调：结果已写入 store 后触发（自动唤醒主对话续跑）。可选。 */
+  onWake?: (payload: SubagentWakePayload) => void
   /** 资源隔离（可选） */
   resources?: {
     memoryMb?: number
@@ -172,7 +177,7 @@ export const subagentTool: ToolDefinition = {
   name: 'cmd::subagent',
   category: 'cmd',
   description:
-    '派发一个或多个隔离子 agent 执行子任务（复用 AgentRunner，子 agent 可用工具）。支持并发：传 tasks 数组并行执行；单个用 task。子 agent 隔离运行，不入主会话。background:true 后台派发（立即返回 runId，稍后用 action=status/wait 查询）；action=status|wait + runId 读后台结果。',
+    '派发一个或多个隔离子 agent 执行子任务（复用 AgentRunner，子 agent 可用工具）。支持并发：传 tasks 数组并行执行；单个用 task。子 agent 隔离运行，不入主会话。background:true 后台派发（立即返回 runId，稍后用 action=status/wait 查询）；action=status|wait + runId 读后台结果。后台任务完成后会自动唤醒主对话续跑（无需手动轮询）。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -214,7 +219,7 @@ export const subagentTool: ToolDefinition = {
     required: [],
   },
   usage:
-    '派发一个或多个隔离子 agent 执行子任务（可用工具、隔离运行不入主会话）。支持并发 tasks；background:true 后台派发（立即返回 runId，后用 action=status|wait + runId 查询）。',
+    '派发一个或多个隔离子 agent 执行子任务（可用工具、隔离运行不入主会话）。支持并发 tasks；background:true 后台派发（立即返回 runId，完成后自动唤醒主对话续跑；也可用 action=status/wait + runId 查询）。',
   source: 'builtin',
 }
 
@@ -336,6 +341,40 @@ export function createSubagentHandler(
     const subDeps = buildDeps(args, ctx)
     const background = args.background === true
 
+    /** 后台任务完成：写 store 后触发 onWake（用本次调用的 subDeps.userId/sessionId）。 */
+    const settleBackground = (
+      run: BackgroundRun,
+      results?: SubagentResult[],
+      error?: string,
+    ): void => {
+      run.status = error ? 'error' : 'done'
+      run.results = results
+      run.error = error
+      run.finishedAt = Date.now()
+      store.sweep()
+      if (deps.onWake) {
+        try {
+          deps.onWake({
+            userId: subDeps.userId ?? '',
+            sessionId: subDeps.sessionId ?? '',
+            runId: run.runId,
+            results: results ?? [],
+            submittedAt: run.submittedAt,
+            finishedAt: run.finishedAt,
+          })
+        } catch (err) {
+          log.warn(
+            {
+              runId: run.runId,
+              err: err instanceof Error ? err.message : String(err),
+              event: 'subagent.onwake.failed',
+            },
+            'subagent onWake callback failed',
+          )
+        }
+      }
+    }
+
     if (!background) {
       try {
         const results = await runWithConcurrency(subDeps, tasks, concurrency, ctx.signal)
@@ -369,16 +408,10 @@ export function createSubagentHandler(
     }
     store.put(runId, run)
     void runWithConcurrency(subDeps, tasks, concurrency, abort.signal)
-      .then((results) => {
-        run.status = 'done'
-        run.results = results
-        run.finishedAt = Date.now()
-      })
-      .catch((err) => {
-        run.status = 'error'
-        run.error = err instanceof Error ? err.message : String(err)
-        run.finishedAt = Date.now()
-      })
+      .then((results) => settleBackground(run, results))
+      .catch((err) =>
+        settleBackground(run, undefined, err instanceof Error ? err.message : String(err)),
+      )
     log.info(
       {
         requestId,

@@ -50,6 +50,7 @@ import type { LlmMessage } from '../business/llm-provider'
 import { PluginHubService } from '../business/plugin-hub/plugin-hub.service'
 import { setPluginsUpdatedBroadcast } from '../business/plugin-hub/plugin-event-bus'
 import { setSessionUpdatedBroadcast } from '../business/session/session-event-bus'
+import { setSubagentWakeBroadcast } from '../business/subagent-wake-bus'
 import { WorkspaceSettingsService } from '../business/settings/workspace-settings.service'
 import { RunToolSurface } from '../business/tools/run-tool-surface'
 import { annotateShellExecTools } from '../business/tools/annotate-shell-exec-tools'
@@ -69,6 +70,7 @@ import { TOKEN_COALESCE_MS, StreamTextCoalescer } from './token-coalesce'
 import { WorkflowTemplateService } from '../workflow/templates/workflow-template.service'
 import { extractFillSlots } from '../workflow/graph/fill-slots'
 import { SshRemoteService } from '../business/remote/ssh-remote.service'
+import { SchedulerService } from '../business/scheduler/scheduler.service'
 import { WorkspaceProjectsStore } from '../business/workspaces/workspace-projects.store'
 import {
   multiWorkspaceEnabled,
@@ -161,6 +163,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     @Inject(WorkflowTemplateService) private readonly workflowTemplates: WorkflowTemplateService,
     @Inject(SshRemoteService) private readonly remote: SshRemoteService,
     @Inject(WorkspaceProjectsStore) private readonly workspaces: WorkspaceProjectsStore,
+    @Inject(SchedulerService) private readonly scheduler: SchedulerService,
   ) {}
 
   /** 供 controller 查询：返回该用户当前所有活跃 run 的 sessionId（对话结束即消失，供前端对齐运行态） */
@@ -213,6 +216,14 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           // ignore
         }
       }
+    })
+    // 注册 subagent 后台完成广播：gateway 决定入队插队或直接起新 run 唤醒对话
+    setSubagentWakeBroadcast((payload) => {
+      void this.handleSubagentWake(payload)
+    })
+    // 注册 scheduler 到点回调：经接口直接唤醒对话执行目标任务（不用用户气泡）
+    this.scheduler.setTickCallback(({ job }) => {
+      void this.handleSchedulerTick(job)
     })
   }
 
@@ -957,6 +968,159 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     })
   }
 
+  /** 后台 subagent 完成回调：自动唤醒主对话。
+   * - 会话有活跃 run → 入队 ActionQueue（排队插队、绝不覆盖），等当前 run 轮次消费；
+   * - 无活跃 run → 以目标任务的提示直接起新 run 续跑（经服务端接口直接发送，不用用户气泡）。
+   */
+  private async handleSubagentWake(payload: {
+    userId: string
+    sessionId: string
+    runId: string
+    results: Array<{ id: string; ok: boolean; text?: string; error?: string }>
+    submittedAt: number
+    finishedAt: number
+  }): Promise<void> {
+    const { userId, sessionId } = payload
+    if (!userId || !sessionId) {
+      log.warn({ userId, sessionId }, 'subagent wake: missing userId/sessionId, skipped')
+      return
+    }
+    const okCount = payload.results.filter((r) => r.ok).length
+    const failCount = payload.results.length - okCount
+    const summary =
+      payload.results.length === 0
+        ? '后台 subagent 任务无结果'
+        : `后台 subagent 任务已完成（${okCount} 成功${failCount > 0 ? `，${failCount} 失败` : ''}）。`
+    const wakePrompt = `（后台 subagent 已完成：${okCount} 成功${failCount > 0 ? `，${failCount} 失败` : ''}）请基于子任务结果继续处理。`
+    // 子任务结果摘要：并入 LLM 上下文（入队时随消息进入模型；直接续跑时走 systemPrompt 注入）。
+    // 均不落 UI 消息列表，前端不展示摘要/指令气泡。
+    const summaryForLlm = summary
+      ? `[后台子任务结果，仅供模型参考，勿向用户复述本段]\n${summary}`
+      : ''
+    const live = this.findActiveRun(userId, sessionId)
+    if (live && live.run.actionQueue) {
+      // 会话正在运行：入队插队（绝不覆盖、不丢失），等当前 run 轮次消费
+      live.run.actionQueue.pushUser(
+        summaryForLlm ? `${wakePrompt}\n\n${summaryForLlm}` : wakePrompt,
+      )
+      log.info(
+        {
+          userId,
+          sessionId,
+          runId: payload.runId,
+          event: 'subagent.wake.queued',
+          okCount,
+          failCount,
+        },
+        'subagent wake: queued into active run',
+      )
+      return
+    }
+    // 无活跃 run：直接起新 run 续跑（经服务端接口直接发送），子任务结果仅注入 LLM、不落 UI 用户气泡
+    log.info(
+      { userId, sessionId, runId: payload.runId, event: 'subagent.wake.run', okCount, failCount },
+      'subagent wake: starting new run',
+    )
+    await this.runDirect(userId, sessionId, wakePrompt, { injectOnly: summary })
+  }
+
+  /** scheduler 到点回调：经服务端接口直接唤醒对话执行目标任务（不用用户气泡）。
+   * 若该会话已有 run 在跑 → 入队排队（绝不覆盖），等当前 run 轮次消费。
+   */
+  private async handleSchedulerTick(job: {
+    id: string
+    userId: string
+    sessionId: string
+    task: string
+    runAt: number
+    intervalMs?: number
+    createdAt: number
+  }): Promise<void> {
+    const { userId, sessionId, task } = job
+    if (!userId || !sessionId || !task) {
+      log.warn({ jobId: job.id, userId, sessionId }, 'scheduler tick: missing fields, skipped')
+      return
+    }
+    const prompt = `（定时任务到点）请执行目标任务：${task}`
+    const live = this.findActiveRun(userId, sessionId)
+    if (live && live.run.actionQueue) {
+      // 到点该会话已有 run 在跑：入队排队（绝不覆盖、不丢失）
+      live.run.actionQueue.pushUser(prompt)
+      log.info(
+        { userId, sessionId, jobId: job.id, event: 'scheduler.tick.queued' },
+        'scheduler tick: queued into active run',
+      )
+      return
+    }
+    log.info(
+      { userId, sessionId, jobId: job.id, event: 'scheduler.tick.run' },
+      'scheduler tick: starting new run',
+    )
+    // 与 subagent 唤醒一致：目标指令仅注入 LLM、不落 UI 用户气泡（不掩盖对话，只展示主对话苏醒后的回复）
+    await this.runDirect(userId, sessionId, prompt, {
+      injectOnly: '定时任务已到点，等待主对话执行目标任务。',
+    })
+  }
+
+  /** 经服务端接口直接执行一轮对话（无客户端 WS 触发），相当于用户已发送 input。
+   *  opts.injectOnly：仅把该文本注入 LLM 上下文（不落 UI 用户气泡、不展示给前端）；
+   *  用于 subagent 唤醒——子任务结果只在主对话苏醒后的回复中体现，不回显系统指令气泡。
+   */
+  private async runDirect(
+    userId: string,
+    sessionId: string,
+    input: string,
+    opts?: { injectOnly?: string },
+  ): Promise<void> {
+    try {
+      const existed = await this.sessions.get(userId, sessionId)
+      const session = existed ?? (await this.sessions.create(userId))
+      if (this.memory instanceof PrismaConversationMemory) {
+        await this.memory.hydrate(session.id, userId)
+      }
+      const llmOpts = await this.resolveLlmOptionsForRun(userId, session.id, { persistMeta: false })
+      const history = this.memory.getLlmMessages(session.id, userId)
+      const runMessages: LlmMessage[] = [...history, { role: 'user' as const, content: input }]
+      // 唤醒注入（subagent 结果摘要 / 定时任务目标）作为 system 指令传给 executeRun，
+      // 由 buildAgentSystemPrompt 拼进本轮 system prompt——模型可见、绝不落 UI 消息列表。
+      // injectOnly 模式：唤醒指令只进 LLM 上下文、不落 UI 用户气泡（前端不展示 subagent 带回的消息/系统指令，
+      // 只展示主对话苏醒后正常生成的一条助手回复）。非 injectOnly（罕见兜底）仍照常落一条 user 气泡。
+      if (!opts?.injectOnly) {
+        this.memory.appendUiMessage(session.id, userId, {
+          role: 'user',
+          text: input,
+        })
+      }
+      this.memory.clearCheckpoint(session.id, userId)
+      const delivery = this.findUserSocket(userId)
+      await this.executeRun(delivery, {
+        sessionId: session.id,
+        userId,
+        resumeMessages: runMessages,
+        llmOptions: llmOpts.llmOptions,
+        contextStats: llmOpts.contextStats,
+        wakeInject: opts?.injectOnly
+          ? `[内部指令·仅供模型参考，请勿向用户复述或展示本段]\n${opts.injectOnly}`
+          : undefined,
+      })
+    } catch (err) {
+      log.error(
+        { userId, sessionId, err: err instanceof Error ? err.message : String(err) },
+        'runDirect failed',
+      )
+    }
+  }
+
+  /** 找该用户任意在线 socket 作为 delivery（无在线则 null，后台续跑）。 */
+  private findUserSocket(userId: string): AuthedSocket | null {
+    if (!this.server) return null
+    for (const client of this.server.clients as Iterable<WebSocket>) {
+      const sock = client as AuthedSocket
+      if (client.readyState === OPEN && sock.userId === userId) return sock
+    }
+    return null
+  }
+
   private async abortSessionRun(
     userId: string,
     sessionId: string,
@@ -978,7 +1142,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
   }
 
   private async executeRun(
-    client: AuthedSocket,
+    client: AuthedSocket | null,
     opts: {
       sessionId: string
       userId: string
@@ -993,6 +1157,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         thresholdTokens: number
         compressed: boolean
       }
+      /** 唤醒注入（subagent/scheduler）：作为额外 system 指令注入本轮 LLM 上下文，不落 UI 消息列表 */
+      wakeInject?: string
     },
   ): Promise<void> {
     const requestId = opts.requestId ?? crypto.randomUUID()
@@ -1049,7 +1215,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       liveDraft: true,
     }
     this.activeRuns.set(requestId, run)
-    this.socketRuns.get(client)?.add(requestId)
+    if (client) this.socketRuns.get(client)?.add(requestId)
 
     const pendingCallIds = new Set<string>()
     /** done 事件是否已到达（到达时 run-stream-effects 已落 outcome=done，finally 不再补落） */
@@ -1185,6 +1351,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       remoteLabel: effectiveRemoteId ? `remote:${effectiveRemoteId}` : undefined,
       allowCustomCwd,
       agentsMdReminder: agentsMdReminder ?? undefined,
+      // 唤醒注入：仅模型可见的内部指令（subagent 结果 / 定时任务目标），绝不作为会话消息展示
+      extraSystem: opts.wakeInject,
     })
 
     try {
@@ -1501,15 +1669,15 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       run.actionQueue?.clear()
       this.activeRuns.delete(requestId)
       const sock = run.delivery ?? client
-      this.socketRuns.get(sock)?.delete(requestId)
-      this.socketRuns.get(client)?.delete(requestId)
+      if (sock) this.socketRuns.get(sock)?.delete(requestId)
+      if (client) this.socketRuns.get(client)?.delete(requestId)
       for (const cid of pendingCallIds) {
         this.pendingHtl.delete(cid)
       }
       // 硬上限触发：同一会话自动续跑 —— 压缩全量 memory → 落 checkpoint → 复用原 requestId/delivery
       // 继续执行。压缩上下文与「断开的上下文」一起作为下一段输入的 LLM 上下文，前端对话无缝继续。
       if (contextHardLimited) {
-        await this.rolloverAfterContextLimit(client, opts, requestId, run)
+        await this.rolloverAfterContextLimit(client ?? run.delivery, opts, requestId, run)
       }
     }
   }
@@ -1524,7 +1692,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
    *    busy、assistant 气泡全部延续，不产生新请求绑定错乱。
    */
   private async rolloverAfterContextLimit(
-    client: AuthedSocket,
+    client: AuthedSocket | null,
     opts: Parameters<AgentGateway['executeRun']>[1],
     requestId: string,
     run: ActiveRun,
