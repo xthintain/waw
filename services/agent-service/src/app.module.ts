@@ -154,7 +154,13 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
       provide: 'ConversationMemory',
       useFactory: (cfg: AgentConfig, prisma?: PrismaService) => {
         if (useDb && prisma) {
-          return new PrismaConversationMemory(prisma, createMemoryRedis(cfg))
+          return new PrismaConversationMemory(
+            prisma,
+            createMemoryRedis(cfg),
+            undefined,
+            undefined,
+            undefined,
+          )
         }
         return new InMemoryConversationMemory()
       },

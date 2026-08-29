@@ -1,4 +1,6 @@
 // 会话 memory：L1 进程内存 → L2 Redis → 防抖异步刷 PG（Q55）。
+// 内存策略（Q74 修正）：L1 按 idle 卸载——超过 MEMORY_IDLE_TTL_MS（默认 30 分钟）未使用的会话
+// 经 sweepIdle 从 L1 移除（Redis/PG 副本保留），再次使用时 hydrate 重新加载。
 import type {
   CheckpointSummary,
   SessionAssistantBlock,
@@ -11,6 +13,7 @@ import type { PrismaService } from '../../db/prisma.service'
 import type { LlmMessage } from '../llm-provider'
 import {
   InMemoryConversationMemory,
+  MEMORY_IDLE_TTL_MS,
   type ConversationMemory,
   type RunCheckpoint,
 } from '../conversation-memory'
@@ -22,6 +25,10 @@ const log = rootLogger.child({ module: 'prisma-conversation-memory' })
 const PG_FLUSH_DEBOUNCE_MS = 300
 /** Redis 热缓存 TTL：7 天 */
 const REDIS_TTL_SEC = 7 * 24 * 60 * 60
+/** L1 idle 卸载扫描周期 */
+const SWEEP_INTERVAL_MS = 60 * 1000
+/** L1 idle 卸载阈值：默认 30 分钟未使用即卸载 */
+const SWEEP_IDLE_TTL_MS = Number(process.env.MEMORY_IDLE_TTL_MS ?? MEMORY_IDLE_TTL_MS)
 
 export interface MemorySnapshot {
   llmMessages: LlmMessage[]
@@ -95,12 +102,30 @@ export class PrismaConversationMemory implements ConversationMemory {
   /** 同 session 的 Redis 写串行化，避免乱序 set 把新快照盖成旧快照 */
   private readonly redisWriteChain = new Map<string, Promise<void>>()
   private redisOk = true
+  private readonly sweepTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: MemoryRedis | null = null,
     private readonly debounceMs: number = PG_FLUSH_DEBOUNCE_MS,
-  ) {}
+    /** 测试可关闭/自定义 idle 扫描 */
+    sweepIntervalMs: number = SWEEP_INTERVAL_MS,
+    idleTtlMs: number = SWEEP_IDLE_TTL_MS,
+  ) {
+    if (sweepIntervalMs > 0 && idleTtlMs > 0) {
+      this.sweepTimer = setInterval(() => {
+        try {
+          this.mem.sweepIdle(idleTtlMs)
+        } catch (err) {
+          log.warn(
+            { err: err instanceof Error ? err.message : String(err) },
+            'memory idle sweep failed',
+          )
+        }
+      }, sweepIntervalMs)
+      this.sweepTimer.unref?.()
+    }
+  }
 
   setLlmMessages(sessionId: string, userId: string, messages: LlmMessage[]): void {
     this.mem.setLlmMessages(sessionId, userId, messages)
@@ -202,6 +227,31 @@ export class PrismaConversationMemory implements ConversationMemory {
     void this.flushPgNow(sessionId, userId)
   }
 
+  touch(sessionId: string, userId: string): void {
+    this.mem.touch(sessionId, userId)
+  }
+
+  sweepIdle(ttlMs: number, activeKeys?: ReadonlySet<string>): string[] {
+    return this.mem.sweepIdle(ttlMs, activeKeys)
+  }
+
+  size(): number {
+    return this.mem.size()
+  }
+
+  has(sessionId: string, userId: string): boolean {
+    return this.mem.has(sessionId, userId)
+  }
+
+  stopSweep(): void {
+    if (this.sweepTimer) clearInterval(this.sweepTimer)
+  }
+
+  /** 该会话是否驻留在 L1（未卸载） */
+  isLoaded(sessionId: string, userId: string): boolean {
+    return this.mem.has(sessionId, userId)
+  }
+
   /**
    * sync / 启动：在 Redis、PG、已有 L1 中取更完整的快照。
    * 禁止用更短的 Redis 缓存覆盖更完整的 L1/PG（此前会导致重进会话 UI 丢失）。
@@ -219,10 +269,15 @@ export class PrismaConversationMemory implements ConversationMemory {
       if (snapshotRichness(l1) > snapshotRichness(fromPg)) {
         this.schedulePgFlush(sessionId, userId)
       }
+      this.touch(sessionId, userId)
       return
     }
 
-    if (!bestExternal) return
+    if (!bestExternal) {
+      // 无外部快照：确认会话被使用，避免空 bucket 因 idle 被提前卸载
+      this.touch(sessionId, userId)
+      return
+    }
     this.applySnapshot(sessionId, userId, bestExternal)
     this.enqueueRedisWrite(sessionId, userId)
   }

@@ -1,6 +1,10 @@
 // ConversationMemory：会话上下文 memory + run checkpoint（断点续联）。
 // Q55：生产 = L1 进程内存 + L2 Redis + 防抖异步刷 PG（见 PrismaConversationMemory）。
 // 单一职责：存 LLM messages（回喂模型）+ UI messages（重连还原）+ checkpoint（中断/HITL）。
+//
+// 内存策略（Q74 修正）：L1 不再永久驻留。每个会话 bucket 记录 lastAccess，
+// 空闲超过 MEMORY_IDLE_TTL_MS（默认 30 分钟）由 sweepIdle 卸载（保留 Redis/PG 持久化副本）。
+// 再次使用（进入/唤醒会话）时经 hydrate 从 Redis/PG 重新加载，实现「用哪个会话才加载哪个」。
 import { randomUUID } from 'node:crypto'
 import type {
   CheckpointSummary,
@@ -14,6 +18,9 @@ import type { LlmMessage } from './llm-provider'
 import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('conversation-memory', 'db', 'basic')
+
+/** 会话内存驻留阈值：超过该时长未被使用的会话从 L1 卸载（默认 30 分钟）。 */
+export const MEMORY_IDLE_TTL_MS = 30 * 60 * 1000
 
 export type CheckpointStatus = 'running' | 'awaiting_hitl' | 'interrupted' | 'completed' | 'failed'
 
@@ -61,6 +68,14 @@ export interface ConversationMemory {
   setGoal(sessionId: string, userId: string, goal: SessionGoal | null): void
   getPlan(sessionId: string, userId: string): SessionPlan | null
   setPlan(sessionId: string, userId: string, plan: SessionPlan | null): void
+  /** 标记该会话被使用（加载/写入时调用），供 idle 淘汰判定 */
+  touch(sessionId: string, userId: string): void
+  /** 卸载空闲会话：超过 ttl 且不在 activeKeys 中的 bucket 从 L1 清除（持久化副本保留） */
+  sweepIdle(ttlMs: number, activeKeys?: ReadonlySet<string>): string[]
+  /** 当前 L1 驻留会话数 */
+  size(): number
+  /** 该会话是否驻留在 L1 */
+  has(sessionId: string, userId: string): boolean
 }
 
 interface SessionBucket {
@@ -69,6 +84,8 @@ interface SessionBucket {
   checkpoint?: RunCheckpoint
   goal?: SessionGoal | null
   plan?: SessionPlan | null
+  /** 最后一次被使用的时间戳（写/读都刷新），用于 idle 卸载判定 */
+  lastAccess: number
 }
 
 function key(userId: string, sessionId: string): string {
@@ -86,9 +103,10 @@ export class InMemoryConversationMemory implements ConversationMemory {
     const k = key(userId, sessionId)
     let b = this.buckets.get(k)
     if (!b) {
-      b = { llmMessages: [], uiMessages: [] }
+      b = { llmMessages: [], uiMessages: [], lastAccess: Date.now() }
       this.buckets.set(k, b)
     }
+    b.lastAccess = Date.now()
     return b
   }
 
@@ -98,7 +116,8 @@ export class InMemoryConversationMemory implements ConversationMemory {
   }
 
   getLlmMessages(sessionId: string, userId: string): LlmMessage[] {
-    const m = [...this.bucket(sessionId, userId).llmMessages]
+    const b = this.bucket(sessionId, userId)
+    const m = [...b.llmMessages]
     log.debug({ userId, sessionId, count: m.length }, 'memory.getLlmMessages')
     return m
   }
@@ -122,7 +141,8 @@ export class InMemoryConversationMemory implements ConversationMemory {
   }
 
   getUiMessages(sessionId: string, userId: string): SessionMessage[] {
-    const m = [...this.bucket(sessionId, userId).uiMessages]
+    const b = this.bucket(sessionId, userId)
+    const m = [...b.uiMessages]
     log.debug({ userId, sessionId, count: m.length }, 'memory.getUiMessages')
     return m
   }
@@ -177,7 +197,8 @@ export class InMemoryConversationMemory implements ConversationMemory {
   }
 
   getCheckpoint(sessionId: string, userId: string): RunCheckpoint | undefined {
-    const cp = this.bucket(sessionId, userId).checkpoint
+    const b = this.bucket(sessionId, userId)
+    const cp = b.checkpoint
     return cp ? { ...cp, messages: [...cp.messages] } : undefined
   }
 
@@ -189,6 +210,36 @@ export class InMemoryConversationMemory implements ConversationMemory {
   purgeSession(sessionId: string, userId: string): void {
     this.buckets.delete(key(userId, sessionId))
     log.info({ userId, sessionId }, 'memory.purgeSession')
+  }
+
+  touch(sessionId: string, userId: string): void {
+    const b = this.buckets.get(key(userId, sessionId))
+    if (b) b.lastAccess = Date.now()
+  }
+
+  sweepIdle(ttlMs: number, activeKeys?: ReadonlySet<string>): string[] {
+    if (ttlMs <= 0) return []
+    const now = Date.now()
+    const evicted: string[] = []
+    for (const [k, b] of this.buckets) {
+      if (activeKeys?.has(k)) continue
+      if (now - b.lastAccess >= ttlMs) {
+        this.buckets.delete(k)
+        evicted.push(k)
+      }
+    }
+    if (evicted.length > 0) {
+      log.info({ count: evicted.length, ttlMs }, 'memory.sweepIdle.evicted')
+    }
+    return evicted
+  }
+
+  size(): number {
+    return this.buckets.size
+  }
+
+  has(sessionId: string, userId: string): boolean {
+    return this.buckets.has(key(userId, sessionId))
   }
 
   toSummary(cp: RunCheckpoint): CheckpointSummary | null {

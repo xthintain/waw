@@ -54,7 +54,7 @@ function RunDot({ state }: { state: string | null }) {
   const title = state === 'running' ? '正在运行' : state === 'interrupted' ? '已中断' : '已结束'
   return (
     <span
-      className={`mr-1 inline-block h-2 w-2 shrink-0 rounded-full ${cls}`}
+      className={`mr-2 ml-1 inline-block h-2 w-2 shrink-0 rounded-full ${cls}`}
       title={title}
       aria-label={title}
     />
