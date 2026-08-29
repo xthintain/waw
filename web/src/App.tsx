@@ -122,6 +122,15 @@ export function App() {
 
     connect()
     const unsub = ws.subscribe({
+      onOpen: () => {
+        // 断线重连后主动对账：触发侧栏 reload（服务端权威 running 列表），
+        // 并给当前可见会话发 sync 刷新运行态/上下文。修复「部署重启后会话永久显示运行中」。
+        useUiStore.getState().bumpSessionList()
+        const sid = useUiStore.getState().activeSessionId
+        if (sid && sid !== 'new') {
+          ws.send({ type: 'sync', sessionId: sid })
+        }
+      },
       onEvent: (e) => {
         if (e.type === 'human_in_the_loop') {
           useUiStore.getState().setGlobalHitl({

@@ -36,7 +36,7 @@ describe('slash parse', () => {
 
 describe('slash dispatch', () => {
   it('/goal 设定目标并展开（状态由服务端 goal_updated 同步）', () => {
-    syncGoalFromServer(null)
+    syncGoalFromServer('s1', null)
     const r = dispatchSlash({
       prefix: '/',
       command: 'goal',
@@ -113,7 +113,7 @@ describe('slash dispatch', () => {
   })
 
   it('/goal 无参查看状态', () => {
-    syncGoalFromServer({
+    syncGoalFromServer('s1', {
       objective: 'x',
       status: 'active',
       startedAt: 't',
@@ -137,7 +137,7 @@ describe('slash dispatch', () => {
   })
 
   it('/plan 无参查看状态', () => {
-    syncPlanFromServer({
+    syncPlanFromServer('s1', {
       id: 'p1',
       sessionId: 's1',
       kind: 'feature',

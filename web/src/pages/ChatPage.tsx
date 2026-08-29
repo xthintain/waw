@@ -106,7 +106,9 @@ export function ChatPage() {
   busyRef.current = busy
   activeRequestIdRef.current = activeRequestId
   // HITL 弹窗提升至全局（App 根 GlobalHitlModal）：切页/任意页可见可响应
-  const [activePlan, setActivePlan] = useState<SessionPlan | null>(() => readPlan())
+  const [activePlan, setActivePlan] = useState<SessionPlan | null>(() =>
+    readPlan(sessionIdRef.current),
+  )
   const [planConfirmOpen, setPlanConfirmOpen] = useState(false)
   const planConfirmResolver = useRef<((ok: boolean) => void) | null>(null)
   const [checkpoint, setCheckpoint] = useState<CheckpointSummary | null>(null)
@@ -313,6 +315,8 @@ export function ChatPage() {
   useEffect(() => {
     if (sessionSwitchNonce === 0) return
     const id = sessionIdRef.current
+    // 会话切换：Plan 面板按该会话的缓存读取（多会话 plan 不串）
+    setActivePlan(id && id !== 'new' ? readPlan(id) : null)
     const ws = wsRef.current ?? getAgentWs()
     if (id && id !== 'new' && (connected || ws.isConnected)) {
       if (!connected && ws.isConnected) setConnected(true)
@@ -361,17 +365,21 @@ export function ChatPage() {
 
   function handleEvent(event: AgentStreamEvent): void {
     if (event.type === 'goal_updated') {
-      syncGoalFromServer(event.goal)
+      syncGoalFromServer(event.sessionId, event.goal)
       if (pendingGoalStatusRef.current) {
         pendingGoalStatusRef.current = false
         onSystemNotice(formatGoalStatusMessage(event.goal))
       }
     }
     if (event.type === 'plan_updated') {
+      // 仅处理当前可见会话的 plan 事件；其它会话的 plan 只入 store，不覆盖当前面板
+      const isCurrent =
+        event.sessionId === activeSessionId || event.sessionId === sessionIdRef.current
+      syncPlanFromServer(event.sessionId, event.plan)
+      if (!isCurrent) return
       if (event.plan && event.plan.status !== 'active') {
         clearPlanSendAck()
       }
-      syncPlanFromServer(event.plan)
       setActivePlan(event.plan)
       if (pendingPlanStatusRef.current) {
         pendingPlanStatusRef.current = false
@@ -381,7 +389,10 @@ export function ChatPage() {
       }
     }
     if (event.type === 'memory_sync') {
-      syncPlanFromServer(event.plan)
+      const isCurrent =
+        event.sessionId === activeSessionId || event.sessionId === sessionIdRef.current
+      syncPlanFromServer(event.sessionId, event.plan)
+      if (!isCurrent) return
       setActivePlan(event.plan ?? null)
     }
     if (event.type === 'plugins_updated') {
@@ -486,7 +497,7 @@ export function ChatPage() {
       return Promise.resolve(true)
     }
     // 用户已确认过当前 active plan 的发送前确认（且当前项未变）→ 免弹
-    if (hasAcknowledgedPlanSendConfirm(activePlan)) {
+    if (activePlan && hasAcknowledgedPlanSendConfirm(activePlan)) {
       return Promise.resolve(true)
     }
     return new Promise((resolve) => {
@@ -792,7 +803,11 @@ export function ChatPage() {
 
       <ChatStatusBar status={runStatus} />
 
-      <PlanPanel plan={activePlan} onPlanControl={onPlanControl} />
+      <PlanPanel
+        plan={activePlan}
+        sessionId={activeSessionId ?? sessionIdRef.current}
+        onPlanControl={onPlanControl}
+      />
 
       <ChatCanvas
         sessionLoading={sessionLoading}

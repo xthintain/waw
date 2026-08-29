@@ -28,12 +28,15 @@ type PendingConfirm = { kind: 'clear' } | { kind: 'delete_todo'; todo: PlanTodoI
 
 export function PlanPanel({
   plan: planProp,
+  sessionId,
   onPlanControl,
 }: {
   plan?: SessionPlan | null
+  /** 当前会话 id：兜底从按会话缓存读取时使用 */
+  sessionId?: string | null
   onPlanControl?: (payload: PlanPanelControl) => void
 }) {
-  const [plan, setPlan] = useState<SessionPlan | null>(() => planProp ?? readPlan())
+  const [plan, setPlan] = useState<SessionPlan | null>(() => planProp ?? readPlan(sessionId))
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
   const [pending, setPending] = useState<PendingConfirm>(null)
@@ -46,11 +49,11 @@ export function PlanPanel({
       setPlan(planProp)
       return
     }
-    const tick = () => setPlan(readPlan())
+    const tick = () => setPlan(readPlan(sessionId))
     tick()
     const id = window.setInterval(tick, 800)
     return () => clearInterval(id)
-  }, [planProp])
+  }, [planProp, sessionId])
 
   const planActive = Boolean(plan && plan.status !== 'cleared')
   const must = planActive

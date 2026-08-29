@@ -250,8 +250,8 @@ const handlers: HandlerMap = {
       return
     }
     ctx.setActiveSessionId(event.sessionId)
-    syncGoalFromServer(event.goal)
-    syncPlanFromServer(event.plan)
+    syncGoalFromServer(event.sessionId, event.goal)
+    syncPlanFromServer(event.sessionId, event.plan)
     // 全局运行态：以服务端 activeRun 为准重建（重连/切回时恢复运行指示）
     if (event.activeRun?.requestId) {
       useLiveRunsStore.getState().markRunning(event.sessionId, event.activeRun.requestId)
@@ -443,23 +443,54 @@ const handlers: HandlerMap = {
     // 排队已确认（本地已回显「已加入运行队列」）；无需额外 UI
   },
 
-  run_ended: (event) => {
+  run_ended: (event, ctx) => {
     // 服务端主动广播（对话主动触发）：带 sessionId，无条件转换该会话运行态并收尾
     const store = useLiveRunsStore.getState()
     store.markFinished(event.sessionId, { interrupted: event.outcome === 'interrupted' })
     store.clearContext(event.sessionId)
-    // 收尾该会话缓存里的 running 工具块（切回时不再显示「运行中」）
-    clearLiveRequestWithToolFinalize(event.requestId)
+    // 收尾 running 工具块：既作用于可见画布（当前会话所有消息，不依赖 requestId 匹配——
+    // 断开期间 requestId 可能未绑定），也作用于该会话缓存。否则 WS 断开期间 done 事件丢失时，
+    // 只剩 run_ended，可见画布的工具卡会永久显示「运行中」。
+    const runSid = event.sessionId || ctx.sessionIdRef.current
+    if (runSid && (ctx.sessionIdRef.current === runSid || !ctx.sessionIdRef.current)) {
+      ctx.setMessages((prev) =>
+        prev.map((m) =>
+          m.role !== 'assistant' || !m.blocks
+            ? m
+            : {
+                ...m,
+                blocks: finishRunningTools(finishOpenThinking(ensureBlocks(m.blocks, m.text))),
+              },
+        ),
+      )
+    }
+    // 缓存侧：同样按会话收尾该会话全部消息的工具卡
+    if (runSid) {
+      const snap = peekSessionSnapshot(runSid)
+      if (snap) {
+        updateCachedMessages(runSid, (prev) =>
+          prev.map((m) =>
+            !m.blocks
+              ? m
+              : {
+                  ...m,
+                  blocks: finishRunningTools(finishOpenThinking(ensureBlocks(m.blocks, m.text))),
+                },
+          ),
+        )
+      }
+    }
+    clearLiveRequest(event.requestId)
   },
 
   goal_updated: (event, ctx) => {
     if (ctx.sessionIdRef.current && event.sessionId !== ctx.sessionIdRef.current) return
-    syncGoalFromServer(event.goal)
+    syncGoalFromServer(event.sessionId, event.goal)
   },
 
   plan_updated: (event, ctx) => {
     if (ctx.sessionIdRef.current && event.sessionId !== ctx.sessionIdRef.current) return
-    syncPlanFromServer(event.plan)
+    syncPlanFromServer(event.sessionId, event.plan)
   },
 
   goal_iteration: (_event, _ctx) => {
@@ -599,21 +630,6 @@ const handlers: HandlerMap = {
   session_updated: (_event, ctx) => {
     ctx.bumpSessionList()
   },
-}
-
-/** 清请求并收尾该会话缓存中的 running 工具块 */
-function clearLiveRequestWithToolFinalize(requestId: string): void {
-  const sid = sessionIdForRequest(requestId)
-  clearLiveRequest(requestId)
-  if (!sid) return
-  const snap = peekSessionSnapshot(sid)
-  if (!snap) return
-  updateCachedMessages(sid, (prev) =>
-    prev.map((m) => {
-      if (!m.blocks) return m
-      return { ...m, blocks: finishRunningTools(m.blocks) }
-    }),
-  )
 }
 
 export function dispatchChatStreamEvent(event: AgentStreamEvent, ctx: ChatStreamCtx): void {

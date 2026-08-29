@@ -115,9 +115,9 @@ export function ChatInput({
       if (!inv) {
         return { kind: 'plain', prompt: enrichWithAtRefs(raw) }
       }
-      return dispatchSlash(inv, { resources })
+      return dispatchSlash(inv, { resources, sessionId })
     },
-    [resources],
+    [resources, sessionId],
   )
 
   const rememberInput = (raw: string): void => {

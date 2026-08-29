@@ -24,6 +24,13 @@ export function ToolExecutionCard({
   // 运行中 = 工具块标记 running 且 消息仍在流式（对话未结束）。一旦对话结束（streaming=false），
   // 即使 run.status 残留 running 也视为已结束，绝不显示「运行中」。
   const isRunning = run.status === 'running' && streaming
+  // 消息整体已收尾（streaming=false，历史/结束后）时，残留的 running 工具块绝不再显示「运行中」，
+  // 降级为中性「已结束」（工具若真被中断，服务端 done/interrupted 会落定稿或已中断，此处仅防陈旧残留）。
+  const badgeStatus: ToolRun['status'] | 'ended' = isRunning
+    ? 'running'
+    : run.status === 'running'
+      ? 'ended'
+      : run.status
   const expanded = useExpanded()
   const duration = formatDurationMs(run.startedAt, run.finishedAt)
   const actionDesc = extractActionDescription(run.args)
@@ -48,7 +55,7 @@ export function ToolExecutionCard({
         )}
         {actionDesc && <ToolNameLabel name={toolDisplayName(run.tool)} muted />}
         <span className="ml-auto inline-flex shrink-0 items-center gap-2">
-          <StatusBadge status={isRunning ? 'running' : run.status} />
+          <StatusBadge status={badgeStatus} />
           <span className="inline-flex h-5 items-center text-xs leading-none text-gray-400">
             {duration}
           </span>
@@ -113,7 +120,7 @@ function useExpanded(): { open: boolean; toggle: () => void } {
   return { open, toggle: () => setOpen((v) => !v) }
 }
 
-function StatusBadge({ status }: { status: ToolRun['status'] }) {
+function StatusBadge({ status }: { status: ToolRun['status'] | 'ended' }) {
   if (status === 'running') {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">
@@ -123,6 +130,11 @@ function StatusBadge({ status }: { status: ToolRun['status'] }) {
   }
   if (status === 'error') {
     return <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-700">失败</span>
+  }
+  if (status === 'ended') {
+    return (
+      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">已结束</span>
+    )
   }
   return <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-800">完成</span>
 }

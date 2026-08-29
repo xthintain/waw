@@ -54,7 +54,7 @@ function RunDot({ state }: { state: string | null }) {
   const title = state === 'running' ? '正在运行' : state === 'interrupted' ? '已中断' : '已结束'
   return (
     <span
-      className={`ml-1 inline-block h-2 w-2 shrink-0 rounded-full ${cls}`}
+      className={`mr-1 inline-block h-2 w-2 shrink-0 rounded-full ${cls}`}
       title={title}
       aria-label={title}
     />
@@ -575,8 +575,9 @@ export function SidebarHistory() {
                               }}
                               title={s.title}
                             >
-                              {s.title}
                               <RunDot state={getRunning().stateFor(s.id)} />
+
+                              {s.title}
                             </button>
                             <div className="flex shrink-0 opacity-60 hover:opacity-100">
                               <IconBtn
@@ -641,8 +642,9 @@ export function SidebarHistory() {
                       onClick={() => openChatSession(s.id)}
                       title={s.title}
                     >
-                      {s.title}
                       <RunDot state={getRunning().stateFor(s.id)} />
+
+                      {s.title}
                     </button>
                     <div className="flex shrink-0 opacity-60 hover:opacity-100">
                       <IconBtn
@@ -713,8 +715,9 @@ export function SidebarHistory() {
                     onClick={() => openChatSession(s.id)}
                     title={`${s.title}（已归档）`}
                   >
-                    {s.title}
                     <RunDot state={getRunning().stateFor(s.id)} />
+
+                    {s.title}
                   </button>
                   <div className="flex shrink-0 opacity-60 hover:opacity-100">
                     <IconBtn

@@ -235,7 +235,7 @@ describe('context_stats during run', () => {
 describe('chat-stream-dispatch plan_updated', () => {
   it('同步 plan-store', async () => {
     const { syncPlanFromServer, readPlan } = await import('../src/lib/slash/plan-store')
-    syncPlanFromServer(null)
+    syncPlanFromServer('s1', null)
     const messages: ChatUiMessage[] = []
     const ctx = createCtx(messages)
     dispatchChatStreamEvent(
