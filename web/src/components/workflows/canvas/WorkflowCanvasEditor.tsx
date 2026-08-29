@@ -20,8 +20,6 @@ import { autoLayoutPrompt, modelToPrompt, parseObjectInfo, promptToModel } from 
 import { RunDebugPanel } from './run-debug-panel'
 import type { CanvasGraphModel, CanvasNodeDef } from './types'
 
-const POLL_INTERVAL_MS = 750
-
 const EMPTY_MODEL: CanvasGraphModel = { nodes: [], links: [] }
 const TERMINAL_RUN_STATUS = new Set<WorkflowRunStatus>(['completed', 'failed', 'cancelled'])
 
@@ -54,7 +52,6 @@ export function WorkflowCanvasEditor(props: {
   const activeSessionId = useUiStore((s) => s.activeSessionId)
   const setActiveRunId = useWorkflowRunStore((s) => s.setActiveRunId)
   const hostRef = useRef<LiteGraphHostHandle | null>(null)
-  const pollRef = useRef<number | null>(null)
   const fitRequestedRef = useRef(false)
 
   const [defsState, setDefsState] = useState<CanvasNodeDef[]>([])
@@ -78,13 +75,6 @@ export function WorkflowCanvasEditor(props: {
   const defs = useMemo(() => defsState, [defsState])
   const initialModel = useMemo(() => graphModelState, [graphModelState])
   const locked = busy || runActive
-
-  const clearPoll = useCallback(() => {
-    if (pollRef.current !== null) {
-      window.clearInterval(pollRef.current)
-      pollRef.current = null
-    }
-  }, [])
 
   const promptFromHost = useCallback((): WorkflowPrompt => {
     const model = hostRef.current?.getModel() ?? initialModel
@@ -138,8 +128,6 @@ export function WorkflowCanvasEditor(props: {
     const id = window.requestAnimationFrame(() => hostRef.current?.fitView())
     return () => window.cancelAnimationFrame(id)
   }, [initialModel, loading])
-
-  useEffect(() => clearPoll, [clearPoll])
 
   const validateCurrent = useCallback(async (): Promise<WorkflowPrompt | null> => {
     const prompt = promptFromHost()
@@ -213,7 +201,6 @@ export function WorkflowCanvasEditor(props: {
       return
     }
 
-    clearPoll()
     setBusy(true)
     try {
       const prompt = await validateCurrent()
@@ -227,26 +214,18 @@ export function WorkflowCanvasEditor(props: {
       setInfo(`Run 已提交：${created.id}`)
       setErr(null)
 
-      if (!isTerminalRun(created)) {
-        pollRef.current = window.setInterval(() => {
-          void workflowsApi
-            .getRun(created.id)
-            .then((nextRun) => {
-              setRun(nextRun)
-              applyRunTones(nextRun, prompt)
-              if (isTerminalRun(nextRun)) {
-                clearPoll()
-                setRunActive(false)
-                setInfo(`Run ${nextRun.status}`)
-              }
-            })
-            .catch((e) => {
-              clearPoll()
-              setRunActive(false)
-              setErr(formatApiError(e))
-            })
-        }, POLL_INTERVAL_MS)
-      }
+      // 提交后拉一次快照并套用节点色调；后续状态由 WS workflow_run_updated 推送驱动（不轮询）
+      void workflowsApi
+        .getRun(created.id)
+        .then((nextRun) => {
+          setRun(nextRun)
+          applyRunTones(nextRun, prompt)
+          if (isTerminalRun(nextRun)) {
+            setRunActive(false)
+            setInfo(`Run ${nextRun.status}`)
+          }
+        })
+        .catch(() => undefined)
     } catch (e) {
       setErr(formatApiError(e))
       setInfo(null)
@@ -254,7 +233,7 @@ export function WorkflowCanvasEditor(props: {
     } finally {
       setBusy(false)
     }
-  }, [applyRunTones, clearPoll, sessionId, setActiveRunId, validateCurrent])
+  }, [applyRunTones, sessionId, setActiveRunId, validateCurrent])
 
   const handleCancelRun = useCallback(async () => {
     if (!run?.id) return
@@ -263,7 +242,6 @@ export function WorkflowCanvasEditor(props: {
       const cancelled = await workflowsApi.cancelRun(run.id)
       setRun(cancelled)
       applyRunTones(cancelled, promptFromHost())
-      clearPoll()
       setRunActive(false)
       setInfo('已请求取消 Run')
       setErr(null)
@@ -272,7 +250,24 @@ export function WorkflowCanvasEditor(props: {
     } finally {
       setBusy(false)
     }
-  }, [applyRunTones, clearPoll, promptFromHost, run?.id])
+  }, [applyRunTones, promptFromHost, run?.id])
+
+  // WS 推送终态驱动：收到 run 终态后一次性拉取补全节点色调并收尾（替代 750ms 轮询）
+  const lastTerminalRunId = useWorkflowRunStore((s) => s.lastTerminalRunId)
+  useEffect(() => {
+    if (!run || !lastTerminalRunId || lastTerminalRunId !== run.id) return
+    if (runActive) {
+      void workflowsApi
+        .getRun(run.id)
+        .then((nextRun) => {
+          setRun(nextRun)
+          applyRunTones(nextRun, promptFromHost())
+          setRunActive(false)
+          setInfo(`Run ${nextRun.status}`)
+        })
+        .catch(() => undefined)
+    }
+  }, [applyRunTones, promptFromHost, run?.id, runActive, lastTerminalRunId])
 
   const handleToggleJson = useCallback(() => {
     setShowJson((open) => {

@@ -50,6 +50,8 @@ import type { LlmMessage } from '../business/llm-provider'
 import { PluginHubService } from '../business/plugin-hub/plugin-hub.service'
 import { setPluginsUpdatedBroadcast } from '../business/plugin-hub/plugin-event-bus'
 import { setSessionUpdatedBroadcast } from '../business/session/session-event-bus'
+import { setWorkflowRunBroadcast } from '../business/workflow-run-bus'
+import { setPlanUpdatedBroadcast } from '../business/plan-event-bus'
 import { setSubagentWakeBroadcast } from '../business/subagent-wake-bus'
 import { WorkspaceSettingsService } from '../business/settings/workspace-settings.service'
 import { RunToolSurface } from '../business/tools/run-tool-surface'
@@ -210,6 +212,45 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
               type: 'session_updated',
               sessionId: payload.sessionId,
               title: payload.title,
+            }),
+          )
+        } catch {
+          // ignore
+        }
+      }
+    })
+    // workflow run 状态/进度变更广播：推给 run 所属会话的在线 WS（替代前端轮询 getRun）
+    setWorkflowRunBroadcast((payload) => {
+      if (!this.server) return
+      for (const client of this.server.clients as Iterable<WebSocket>) {
+        const sock = client as AuthedSocket
+        if (client.readyState !== OPEN || sock.userId !== payload.userId) continue
+        try {
+          client.send(
+            JSON.stringify({
+              type: 'workflow_run_updated',
+              sessionId: payload.sessionId,
+              runId: payload.runId,
+              status: payload.status,
+            }),
+          )
+        } catch {
+          // ignore
+        }
+      }
+    })
+    // plan 变更广播：模型经 cmd::plan::* 修改后推给所属会话 WS（前端面板据此刷新，替代 800ms 轮询）
+    setPlanUpdatedBroadcast((payload) => {
+      if (!this.server) return
+      for (const client of this.server.clients as Iterable<WebSocket>) {
+        const sock = client as AuthedSocket
+        if (client.readyState !== OPEN || sock.userId !== payload.userId) continue
+        try {
+          client.send(
+            JSON.stringify({
+              type: 'plan_updated',
+              sessionId: payload.sessionId,
+              plan: this.plans().get(payload.sessionId, payload.userId),
             }),
           )
         } catch {

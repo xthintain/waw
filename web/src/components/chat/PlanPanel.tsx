@@ -45,14 +45,12 @@ export function PlanPanel({
   const [hidden, setHidden] = useState(false)
 
   useEffect(() => {
+    // 由 plan_updated WS 推送（模型改 plan 后服务端主动广播）驱动，不再本地轮询
     if (planProp !== undefined) {
       setPlan(planProp)
       return
     }
-    const tick = () => setPlan(readPlan(sessionId))
-    tick()
-    const id = window.setInterval(tick, 800)
-    return () => clearInterval(id)
+    setPlan(readPlan(sessionId))
   }, [planProp, sessionId])
 
   const planActive = Boolean(plan && plan.status !== 'cleared')

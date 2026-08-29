@@ -30,6 +30,7 @@ import {
   type WorkflowWorkerResultFile,
 } from './execute-graph'
 import { readProgressFile, type ProgressSnapshot } from './run-progress'
+import { emitWorkflowRun } from '../../business/workflow-run-bus'
 
 const log = rootLogger.child({ module: 'workflow-runner' })
 const RUNS_ROOT = process.env.WORKFLOW_RUNS_ROOT ?? join(process.cwd(), 'data', 'runs')
@@ -48,6 +49,8 @@ export class WorkflowRunnerService {
   private readonly live = new Map<string, LiveRun>()
   private readonly memoryStore = new Map<string, WorkflowRunSummary>()
   private readonly promptStore = new Map<string, WorkflowPrompt>()
+  /** runId -> userId（patchStatus 终态广播需要；WorkflowRunSummary 不含 userId） */
+  private readonly ownerStore = new Map<string, string>()
 
   constructor(
     private readonly agentRunner: AgentRunner,
@@ -85,11 +88,13 @@ export class WorkflowRunnerService {
       createdAt: new Date().toISOString(),
     }
     this.memoryStore.set(id, summary)
+    this.ownerStore.set(id, userId)
     this.promptStore.set(id, body.prompt)
     await this.persistCreate(userId, summary, body.prompt, resources)
 
     const abort = new AbortController()
     this.live.set(id, { abort, status: 'queued' })
+    emitWorkflowRun({ userId, sessionId, runId: id, status: 'queued' })
 
     void this.execute(
       id,
@@ -183,6 +188,7 @@ export class WorkflowRunnerService {
     const live = this.live.get(runId)
     if (live) live.status = 'running'
     await this.patchStatus(runId, 'running')
+    emitWorkflowRun({ userId, sessionId, runId, status: 'running' })
 
     const timer = setTimeout(() => abort.abort(), resources.timeoutSec * 1000)
 
@@ -296,6 +302,7 @@ export class WorkflowRunnerService {
     } finally {
       clearTimeout(timer)
       this.live.delete(runId)
+      this.ownerStore.delete(runId)
       await sandbox.dispose()
     }
   }
@@ -383,6 +390,14 @@ export class WorkflowRunnerService {
       outputs: extra?.outputs ?? prev?.outputs,
     }
     this.memoryStore.set(runId, next)
+    if (status === 'completed' || status === 'failed' || status === 'cancelled') {
+      emitWorkflowRun({
+        userId: this.ownerStore.get(runId) ?? '',
+        sessionId: next.sessionId,
+        runId,
+        status,
+      })
+    }
 
     if (this.prisma) {
       await this.prisma.wawWorkflowRun

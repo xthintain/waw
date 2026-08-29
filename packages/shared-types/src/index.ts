@@ -362,6 +362,13 @@ export type AgentStreamEvent =
       sessionId: string
       title: string
     }
+  /** workflow run 状态变更主动推送（替代前端高频轮询 getRun） */
+  | {
+      type: 'workflow_run_updated'
+      sessionId: string
+      runId: string
+      status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+    }
 
 /** 推理强度（上游不支持时忽略） */
 export type LlmReasoningEffort = 'off' | 'low' | 'medium' | 'high'

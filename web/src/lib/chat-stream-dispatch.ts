@@ -630,6 +630,16 @@ const handlers: HandlerMap = {
   session_updated: (_event, ctx) => {
     ctx.bumpSessionList()
   },
+
+  /** workflow run 状态变更主动推送：驱动 run rail 终态收尾（替代 800ms 轮询） */
+  workflow_run_updated: (event, _ctx) => {
+    const e = event as {
+      sessionId: string
+      runId: string
+      status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+    }
+    useWorkflowRunStore.getState().applyRunUpdate(e.runId, e.status)
+  },
 }
 
 export function dispatchChatStreamEvent(event: AgentStreamEvent, ctx: ChatStreamCtx): void {
