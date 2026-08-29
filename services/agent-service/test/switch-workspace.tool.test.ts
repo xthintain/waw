@@ -122,7 +122,7 @@ describe('switch_workspace tool', () => {
   })
 
   describe('多工作区开启', () => {
-    it('path：HITL 后更新 Project primaryRoot，不改全局 settings', async () => {
+    it('path 未命中：HITL 未批准时返回审批标记（含新工作区名），不创建不迁移', async () => {
       const svc = new WorkspaceSettingsService()
       await svc.update({ workspaceRoot: dir })
       const projects = new WorkspaceProjectsStore()
@@ -132,30 +132,121 @@ describe('switch_workspace tool', () => {
       const handler = createSwitchWorkspaceHandler({ settings: svc, projects, sessions })
 
       const pending = await handler(
-        { path: other },
+        { path: other, workspaceName: '我的新工作区' },
         { ...baseCtx, userId: 'u1', sessionId: session.id },
       )
-      const pendingText =
-        pending.content[0] && 'text' in pending.content[0] ? pending.content[0].text : ''
-      expect(pendingText).toContain('"mode":"set_primary"')
-      expect((await projects.get('u1', project.id))!.primaryRoot).toBe(dir)
-      expect((await svc.get()).workspaceRoot).toBe(dir)
+      expect(pending.isError).toBeFalsy()
+      const text = pending.content[0] && 'text' in pending.content[0] ? pending.content[0].text : ''
+      expect(text).toContain('"mode":"move_workspace"')
+      expect(text).toContain(other)
+      expect(text).toContain('"targetWorkspaceName":"我的新工作区"')
+      // 未批准：不新建、不迁移
+      expect((await projects.list('u1')).length).toBe(1)
+      expect((await sessions.get('u1', session.id))!.workspaceId).toBe(project.id)
+    })
+
+    it('path 未命中：批准后新建工作区并迁移会话（用 workspaceName）', async () => {
+      const svc = new WorkspaceSettingsService()
+      await svc.update({ workspaceRoot: dir })
+      const projects = new WorkspaceProjectsStore()
+      const sessions = new InMemorySessionStore()
+      const project = await projects.create('u1', { name: 'alpha', primaryRoot: dir })
+      const session = await sessions.create('u1', 'chat', { workspaceId: project.id })
+      const handler = createSwitchWorkspaceHandler({ settings: svc, projects, sessions })
+
+      const done = await handler(
+        { path: other, workspaceName: '我的新工作区' },
+        { ...baseCtx, userId: 'u1', sessionId: session.id, workspaceSwitchApproved: true },
+      )
+      expect(done.isError).toBeFalsy()
+      const text = done.content[0] && 'text' in done.content[0] ? done.content[0].text : ''
+      expect(text).toContain('"mode": "move_workspace"')
+      expect(text).toContain('"created": true')
+      const list = await projects.list('u1')
+      expect(list.length).toBe(2)
+      const created = list.find((p) => p.name === '我的新工作区')!
+      expect(created.primaryRoot).toBe(other)
+      expect((await sessions.get('u1', session.id))!.workspaceId).toBe(created.id)
+    })
+
+    it('path 未命中且不传 workspaceName：新建名取路径 basename', async () => {
+      const svc = new WorkspaceSettingsService()
+      await svc.update({ workspaceRoot: dir })
+      const projects = new WorkspaceProjectsStore()
+      const sessions = new InMemorySessionStore()
+      const project = await projects.create('u1', { name: 'alpha', primaryRoot: dir })
+      const session = await sessions.create('u1', 'chat', { workspaceId: project.id })
+      const handler = createSwitchWorkspaceHandler({ settings: svc, projects, sessions })
 
       const done = await handler(
         { path: other },
-        {
-          ...baseCtx,
-          userId: 'u1',
-          sessionId: session.id,
-          workspaceSwitchApproved: true,
-        },
+        { ...baseCtx, userId: 'u1', sessionId: session.id, workspaceSwitchApproved: true },
       )
       expect(done.isError).toBeFalsy()
-      expect((await projects.get('u1', project.id))!.primaryRoot).toBe(other)
-      expect((await svc.get()).workspaceRoot).toBe(dir)
+      const created = (await projects.list('u1')).find((p) => p.primaryRoot === other)!
+      expect(created.name).toBe(other.split('/').pop())
+      expect((await sessions.get('u1', session.id))!.workspaceId).toBe(created.id)
     })
 
-    it('workspaceId：HITL 后迁移会话', async () => {
+    it('path 命中既有工作区（同 primaryRoot）：复用不新建并迁移', async () => {
+      const svc = new WorkspaceSettingsService()
+      await svc.update({ workspaceRoot: dir })
+      const projects = new WorkspaceProjectsStore()
+      const sessions = new InMemorySessionStore()
+      const a = await projects.create('u1', { name: 'alpha', primaryRoot: dir })
+      const b = await projects.create('u1', { name: 'beta', primaryRoot: other })
+      const session = await sessions.create('u1', 'chat', { workspaceId: a.id })
+      const handler = createSwitchWorkspaceHandler({ settings: svc, projects, sessions })
+
+      const done = await handler(
+        { path: other, workspaceName: '不生效的名字' },
+        { ...baseCtx, userId: 'u1', sessionId: session.id, workspaceSwitchApproved: true },
+      )
+      expect(done.isError).toBeFalsy()
+      const text = done.content[0] && 'text' in done.content[0] ? done.content[0].text : ''
+      expect(text).toContain('"reused": true')
+      expect(text).toContain('"workspaceName": "beta"')
+      // 未新建：仍只有 2 个工作区
+      expect((await projects.list('u1')).length).toBe(2)
+      expect((await sessions.get('u1', session.id))!.workspaceId).toBe(b.id)
+    })
+
+    it('path 已在目标工作区：unchanged，不要求审批', async () => {
+      const svc = new WorkspaceSettingsService()
+      await svc.update({ workspaceRoot: dir })
+      const projects = new WorkspaceProjectsStore()
+      const sessions = new InMemorySessionStore()
+      const a = await projects.create('u1', { name: 'alpha', primaryRoot: dir })
+      const session = await sessions.create('u1', 'chat', { workspaceId: a.id })
+      const handler = createSwitchWorkspaceHandler({ settings: svc, projects, sessions })
+
+      const result = await handler(
+        { path: dir },
+        { ...baseCtx, userId: 'u1', sessionId: session.id },
+      )
+      expect(result.isError).toBeFalsy()
+      const text = result.content[0] && 'text' in result.content[0] ? result.content[0].text : ''
+      expect(text).toContain('"unchanged": true')
+    })
+
+    it('未归属会话：path 自动新建工作区并迁移（不再报未归属）', async () => {
+      const svc = new WorkspaceSettingsService()
+      await svc.update({ workspaceRoot: dir })
+      const projects = new WorkspaceProjectsStore()
+      const sessions = new InMemorySessionStore()
+      const session = await sessions.create('u1', 'orphan')
+      const handler = createSwitchWorkspaceHandler({ settings: svc, projects, sessions })
+
+      const done = await handler(
+        { path: other, workspaceName: '落地工作区' },
+        { ...baseCtx, userId: 'u1', sessionId: session.id, workspaceSwitchApproved: true },
+      )
+      expect(done.isError).toBeFalsy()
+      const created = (await projects.list('u1')).find((p) => p.name === '落地工作区')!
+      expect((await sessions.get('u1', session.id))!.workspaceId).toBe(created.id)
+    })
+
+    it('workspaceId：HITL 后迁移会话（回迁）', async () => {
       const svc = new WorkspaceSettingsService()
       await svc.update({ workspaceRoot: dir })
       const projects = new WorkspaceProjectsStore()
@@ -185,22 +276,6 @@ describe('switch_workspace tool', () => {
       )
       expect(done.isError).toBeFalsy()
       expect((await sessions.get('u1', session.id))!.workspaceId).toBe(b.id)
-    })
-
-    it('未归属会话改 primary 时报错', async () => {
-      const svc = new WorkspaceSettingsService()
-      await svc.update({ workspaceRoot: dir })
-      const projects = new WorkspaceProjectsStore()
-      const sessions = new InMemorySessionStore()
-      const session = await sessions.create('u1', 'orphan')
-      const handler = createSwitchWorkspaceHandler({ settings: svc, projects, sessions })
-      const result = await handler(
-        { path: other },
-        { ...baseCtx, userId: 'u1', sessionId: session.id },
-      )
-      expect(result.isError).toBe(true)
-      const text = result.content[0] && 'text' in result.content[0] ? result.content[0].text : ''
-      expect(text).toMatch(/未归属/)
     })
   })
 })

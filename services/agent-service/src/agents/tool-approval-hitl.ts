@@ -51,10 +51,10 @@ function workspaceGate(
 ): ToolApprovalRequest {
   const mode = approval.mode ?? 'set_global'
   const headline =
-    mode === 'move_session'
-      ? '请求将会话移到另一工作区'
-      : mode === 'set_primary'
-        ? '请求更换当前工作区 primary 根目录'
+    mode === 'move_workspace'
+      ? '请求切换到指定根目录所在的工作区（不存在则新建并迁入会话）'
+      : mode === 'move_session'
+        ? '请求将会话移到另一工作区'
         : '请求永久切换全局工作区根目录'
   const prompt = `${headline}：\n${approval.from}\n→\n${approval.to}${
     approval.reason ? `\n\n原因：${approval.reason}` : ''

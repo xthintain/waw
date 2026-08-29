@@ -1,6 +1,7 @@
-// switch_workspace：多工作区下改 Project primary 或迁移会话；flag 关闭时回退全局 settings。均须 HITL。
+// switch_workspace：多工作区下按 path 查/建工作区并迁入会话（工作区名由模型填写），或按 workspaceId 回迁；
+// flag 关闭时回退全局 settings。均须 HITL。
 import { existsSync, statSync } from 'node:fs'
-import { normalize, resolve } from 'node:path'
+import { basename, normalize, resolve } from 'node:path'
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
 import {
@@ -20,18 +21,24 @@ const log = layerLogger('workspace-switch', 'tool', 'basic')
 export const switchWorkspaceTool: ToolDefinition = {
   name: 'workspace::switch',
   description:
-    '切换执行工作区（须 HITL）。多工作区开启时：传 path 更换当前会话所属 Project 的 primaryRoot；传 workspaceId 把当前会话移到另一 Project。禁止只改全局 settings。多工作区关闭时：path 永久改全局 workspaceRoot。目标 path 须为已存在目录。',
+    '切换执行工作区（须 HITL）。传 path：在当前用户工作区中按规范化绝对路径查找，已存在同 primaryRoot 的工作区则把本会话迁入，否则用 workspaceName（缺省取路径 basename）新建工作区并迁入，同时该工作区成为新执行根；传 workspaceId：把本会话迁回指定工作区（同一份对话历史，不复制记录）。禁止只改全局 settings。多工作区关闭时：path 永久改全局 workspaceRoot。目标 path 须为已存在目录。',
   inputSchema: {
     type: 'object',
     properties: {
       path: {
         type: 'string',
         description:
-          '新的 primary / 全局根目录（绝对路径，或相对当前 primary/全局根）。与 workspaceId 二选一（改 primary 时用）。',
+          '目标根目录（绝对路径，或相对当前 primary/全局根）。命中既有工作区 primaryRoot 则复用；否则新建工作区并迁入（与 workspaceId 二选一）。',
+      },
+      workspaceName: {
+        type: 'string',
+        description:
+          '可选。新建工作区的显示名；缺省取 path 的 basename。仅在新建时生效（命中既有工作区时忽略）。',
       },
       workspaceId: {
         type: 'string',
-        description: '目标工作区 Project id：把当前会话迁入该 Project（与 path 二选一）。',
+        description:
+          '目标工作区 Project id：把当前会话迁入该 Project（回迁到之前的工作区；与 path 二选一）。',
       },
       reason: {
         type: 'string',
@@ -41,7 +48,7 @@ export const switchWorkspaceTool: ToolDefinition = {
     required: [],
   },
   usage:
-    '切换执行工作区（须 HITL）。path 改当前 Project primaryRoot；workspaceId 迁移会话到另一 Project。目标路径须为已存在目录。',
+    '切换执行工作区（须 HITL）。path 按查/建/迁切换（可带 workspaceName 命名新工作区）；workspaceId 回迁到已有工作区。目标路径须为已存在目录。',
   source: 'builtin',
 }
 
@@ -59,6 +66,11 @@ function normalizeTarget(raw: string, currentRoot: string): string {
       : resolve(currentRoot, trimmed),
   )
   return normalize(abs)
+}
+
+function inferNameFromPath(target: string, fallback: string): string {
+  const name = basename(normalize(target)).trim()
+  return name && name !== '/' ? name : fallback
 }
 
 function validateDirectory(target: string): string | null {
@@ -113,6 +125,10 @@ export function createSwitchWorkspaceHandler(deps: SwitchWorkspaceDeps): ToolHan
     )
     const t0 = Date.now()
     const pathRaw = String(args.path ?? '').trim()
+    const workspaceNameRaw =
+      typeof args.workspaceName === 'string' && args.workspaceName.trim()
+        ? args.workspaceName.trim()
+        : ''
     const targetWorkspaceId =
       typeof args.workspaceId === 'string' && args.workspaceId.trim() ? args.workspaceId.trim() : ''
     const reason =
@@ -190,11 +206,13 @@ export function createSwitchWorkspaceHandler(deps: SwitchWorkspaceDeps): ToolHan
         return r
       }
 
-      const r = await handleSetPrimary({
+      const r = await handlePathMove({
         deps,
         userId,
+        sessionId,
         sessionWorkspaceId: session.workspaceId,
         pathRaw,
+        workspaceName: workspaceNameRaw,
         reason,
         approved: Boolean(ctx.workspaceSwitchApproved),
       })
@@ -242,6 +260,112 @@ export function createSwitchWorkspaceHandler(deps: SwitchWorkspaceDeps): ToolHan
   }
 }
 
+/** path 分支：按规范化绝对路径查既有工作区 → 复用；否则用 workspaceName（缺省 basename）新建 → 迁入会话。 */
+async function handlePathMove(opts: {
+  deps: SwitchWorkspaceDeps
+  userId: string
+  sessionId: string
+  sessionWorkspaceId?: string
+  pathRaw: string
+  workspaceName?: string
+  reason?: string
+  approved: boolean
+}): Promise<CallToolResult> {
+  const { deps, userId, sessionId, pathRaw, reason, approved } = opts
+
+  // 相对当前 primary 解析；无归属时相对全局根
+  const currentRoot = opts.sessionWorkspaceId
+    ? (await deps.projects!.get(userId, opts.sessionWorkspaceId))?.primaryRoot
+    : (await deps.settings.get()).workspaceRoot
+  if (!currentRoot) {
+    return errText('无法确定当前执行根（会话未归属且无全局根）')
+  }
+
+  const to = normalizeTarget(pathRaw, currentRoot)
+  const invalid = validateDirectory(to)
+  if (invalid) return errText(invalid)
+
+  // 1) 命中既有工作区（同 primaryRoot）→ 复用，不新建
+  const all = await deps.projects!.list(userId, { includeArchived: true })
+  const existing = all.find((p) => normalizeTarget(p.primaryRoot, p.primaryRoot) === to)
+  const fromProject = opts.sessionWorkspaceId
+    ? await deps.projects!.get(userId, opts.sessionWorkspaceId)
+    : undefined
+  const fromLabel =
+    fromProject?.name ?? (opts.sessionWorkspaceId ? opts.sessionWorkspaceId : '（未归属）')
+
+  if (existing) {
+    if (existing.id === opts.sessionWorkspaceId) {
+      return okJson({
+        unchanged: true,
+        mode: 'move_workspace' satisfies WorkspaceSwitchMode,
+        workspaceId: existing.id,
+        workspaceName: existing.name,
+        primaryRoot: existing.primaryRoot,
+      })
+    }
+    if (!approved) {
+      return approvalRequiredResult({
+        mode: 'move_workspace',
+        from: fromLabel,
+        to,
+        ...(reason ? { reason } : {}),
+        ...(fromProject ? { workspaceId: fromProject.id, workspaceName: fromProject.name } : {}),
+        targetWorkspaceId: existing.id,
+        targetWorkspaceName: existing.name,
+      })
+    }
+    if (!deps.sessions!.updateSessionMeta) return errText('session meta update not supported')
+    const updated = await deps.sessions!.updateSessionMeta(userId, sessionId, {
+      workspaceId: existing.id,
+    })
+    if (!updated) return errText('failed to move session')
+    return okJson({
+      mode: 'move_workspace',
+      previousWorkspaceId: opts.sessionWorkspaceId ?? null,
+      workspaceId: existing.id,
+      workspaceName: existing.name,
+      primaryRoot: existing.primaryRoot,
+      reused: true,
+      approved: true,
+      ...(reason ? { reason } : {}),
+    })
+  }
+
+  // 2) 未命中 → 新建工作区（名称：workspaceName ?? basename）
+  const name = opts.workspaceName?.trim() || inferNameFromPath(to, '未命名工作区')
+  if (!approved) {
+    return approvalRequiredResult({
+      mode: 'move_workspace',
+      from: fromLabel,
+      to,
+      ...(reason ? { reason } : {}),
+      ...(fromProject ? { workspaceId: fromProject.id, workspaceName: fromProject.name } : {}),
+      targetWorkspaceName: name,
+    })
+  }
+  if (!deps.sessions!.updateSessionMeta) return errText('session meta update not supported')
+  const created = await deps.projects!.create(userId, {
+    name,
+    primaryRoot: to,
+  })
+  const updated = await deps.sessions!.updateSessionMeta(userId, sessionId, {
+    workspaceId: created.id,
+  })
+  if (!updated) return errText('failed to move session')
+  return okJson({
+    mode: 'move_workspace',
+    previousWorkspaceId: opts.sessionWorkspaceId ?? null,
+    workspaceId: created.id,
+    workspaceName: created.name,
+    primaryRoot: created.primaryRoot,
+    created: true,
+    approved: true,
+    ...(reason ? { reason } : {}),
+  })
+}
+
+/** workspaceId 分支：把会话迁到指定工作区（回迁）。 */
 async function handleMoveSession(opts: {
   deps: SwitchWorkspaceDeps
   userId: string
@@ -299,69 +423,6 @@ async function handleMoveSession(opts: {
     workspaceId: target.id,
     workspaceName: target.name,
     primaryRoot: target.primaryRoot,
-    approved: true,
-    ...(reason ? { reason } : {}),
-  })
-}
-
-async function handleSetPrimary(opts: {
-  deps: SwitchWorkspaceDeps
-  userId: string
-  sessionWorkspaceId?: string
-  pathRaw: string
-  reason?: string
-  approved: boolean
-}): Promise<CallToolResult> {
-  const { deps, userId, pathRaw, reason, approved } = opts
-  if (!opts.sessionWorkspaceId) {
-    return errText(
-      '会话未归属工作区；请先在侧栏创建/选择工作区，或用 workspaceId 将本会话移入某 Project',
-    )
-  }
-  const project = await deps.projects!.get(userId, opts.sessionWorkspaceId)
-  if (!project || project.archived) {
-    return errText('workspace project not found for session')
-  }
-
-  const from = project.primaryRoot
-  const to = normalizeTarget(pathRaw, from)
-  if (to === normalize(resolve(from))) {
-    return okJson({
-      unchanged: true,
-      mode: 'set_primary' satisfies WorkspaceSwitchMode,
-      workspaceId: project.id,
-      primaryRoot: from,
-    })
-  }
-
-  const invalid = validateDirectory(to)
-  if (invalid) {
-    return errText(invalid)
-  }
-
-  if (!approved) {
-    return approvalRequiredResult({
-      mode: 'set_primary',
-      from,
-      to,
-      ...(reason ? { reason } : {}),
-      workspaceId: project.id,
-      workspaceName: project.name,
-    })
-  }
-
-  const next = await deps.projects!.update(userId, project.id, { primaryRoot: to })
-  if (!next) {
-    return errText('failed to update workspace primaryRoot')
-  }
-
-  return okJson({
-    mode: 'set_primary',
-    workspaceId: next.id,
-    workspaceName: next.name,
-    previous: from,
-    primaryRoot: next.primaryRoot,
-    writableRoots: [next.primaryRoot, ...next.extraRoots],
     approved: true,
     ...(reason ? { reason } : {}),
   })

@@ -100,8 +100,8 @@ export interface PendingHitl {
   kind?: 'prompt' | 'shell_approval' | 'workspace_switch' | 'plan_approval'
   shell?: { command: string; matchedRule: string }
   workspace?: {
-    /** set_primary | move_session | set_global */
-    mode?: 'set_primary' | 'move_session' | 'set_global'
+    /** move_workspace | move_session | set_global */
+    mode?: 'move_workspace' | 'move_session' | 'set_global'
     from: string
     to: string
     reason?: string
@@ -243,7 +243,7 @@ export type AgentStreamEvent =
       kind?: 'prompt' | 'shell_approval' | 'workspace_switch' | 'plan_approval'
       shell?: { command: string; matchedRule: string }
       workspace?: {
-        mode?: 'set_primary' | 'move_session' | 'set_global'
+        mode?: 'move_workspace' | 'move_session' | 'set_global'
         from: string
         to: string
         reason?: string

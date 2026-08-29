@@ -65,7 +65,7 @@ export const BUILTIN_TOOLS_USAGE_SECTION = `## 内置工具（每轮 system 注�
 ${TOOL_CALLING_HARD_RULES}
 
 - 工具结果由界面卡片展示；正文用自然语言总结，勿粘贴 shell JSON。
-- 切换工作区：\`workspace::switch\`（须 HITL）：\`path\` 改当前 Project primary；\`workspaceId\` 迁移会话到另一 Project（多工作区关闭时 \`path\` 改全局根）。
+- 切换工作区：\`workspace::switch\`（须 HITL）：\`path\` 按目标根目录查/建工作区并迁入本会话（可用 \`workspaceName\` 命名新工作区；缺省取路径名；命中既有工作区则复用）；\`workspaceId\` 把会话迁回已有工作区（同一份历史，不复制记录）。多工作区关闭时 \`path\` 改全局根。
 - **Plan 模式**：\`cmd::plan::create\` / \`cmd::plan::update_todo\`（标题或状态）/ \`cmd::plan::delete_todo\` / \`cmd::plan::clear\` / \`cmd::plan::get\`（scaffold；写操作须 HITL，30s 默认同意）。一次只推进 **currentTodo**；与 \`/goal\` 同时活跃时 Goal 优先续跑。完整 TODO 只在 UI / \`.waw/plans\`。
 - **会话标题**：侧栏标题仍为默认「新会话」时，本轮尽早 function-call \`session::set_title\`（短中文摘要，≤40 字）；只需一次。
 - **扩展/插件**：\`tool::search\` → \`tool::load\`；插件 \`plugin::search\` / \`plugin::install\`（npm）/ \`plugin::import\`（Claude/Codex MCP 配置文本）/ \`plugin::list\` / \`plugin::configure\` / \`plugin::reload\` / \`plugin::uninstall\`（控制面本机，与是否绑定远程无关）。

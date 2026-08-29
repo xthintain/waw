@@ -30,7 +30,7 @@ export interface ToolContext {
   signal: AbortSignal
   /** 用户已通过 HITL 批准本条 shell 命令时跳过黑名单（仅 shell_exec 使用） */
   bypassShellBlacklist?: boolean
-  /** 用户已通过 HITL 批准切换工作区（set_primary / move_session / set_global） */
+  /** 用户已通过 HITL 批准切换工作区（move_workspace / move_session / set_global） */
   workspaceSwitchApproved?: boolean
   /** 用户已通过 HITL 批准 Plan 工具（plan_create / plan_update_todo） */
   planApproved?: boolean

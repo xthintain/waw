@@ -6,8 +6,8 @@ const log = layerLogger('workspace-switch-policy', 'sys', 'basic')
 export const WORKSPACE_SWITCH_APPROVAL_REQUIRED =
   '__waw_workspace_switch_approval_required__' as const
 
-/** set_primary=改当前 Project primary；move_session=会话换 Project；set_global=旧全局根（flag 关闭时） */
-export type WorkspaceSwitchMode = 'set_primary' | 'move_session' | 'set_global'
+/** move_workspace=按 path 查/建工作区并迁入（新建名可来自 workspaceName）；move_session=迁到指定工作区（回迁）；set_global=旧全局根（flag 关闭时） */
+export type WorkspaceSwitchMode = 'move_workspace' | 'move_session' | 'set_global'
 
 export interface WorkspaceSwitchApprovalRequiredPayload {
   [WORKSPACE_SWITCH_APPROVAL_REQUIRED]: true
@@ -28,7 +28,10 @@ export function isWorkspaceSwitchApprovalRequiredPayload(
   const o = value as Record<string, unknown>
   const mode = o.mode
   const modeOk =
-    mode === undefined || mode === 'set_primary' || mode === 'move_session' || mode === 'set_global'
+    mode === undefined ||
+    mode === 'move_workspace' ||
+    mode === 'move_session' ||
+    mode === 'set_global'
   const result =
     o[WORKSPACE_SWITCH_APPROVAL_REQUIRED] === true &&
     modeOk &&
