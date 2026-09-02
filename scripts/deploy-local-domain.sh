@@ -31,8 +31,10 @@ pnpm --filter @waw/logger build
 if command -v go >/dev/null 2>&1 || [[ -x /usr/local/go/bin/go ]]; then
   echo "[deploy] build waw-remote-agent (Go)..."
   PATH="/usr/local/go/bin:$PATH" bash "$ROOT/native/waw-remote-agent/build.sh"
+  echo "[deploy] build bdy-core (Go)..."
+  PATH="/usr/local/go/bin:$PATH" bash "$ROOT/native/bdy-core/build.sh"
 else
-  echo "[deploy] skip Go remote agent (go not found)"
+  echo "[deploy] skip Go remote agent + bdy-core (go not found)"
 fi
 pnpm --filter @waw/auth-service prisma:generate
 pnpm --filter @waw/agent-service prisma:generate

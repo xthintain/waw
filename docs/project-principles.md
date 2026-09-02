@@ -171,3 +171,46 @@ skill 不再外链 `~/.claude/skills/<name>`，改为**整体复制到项目本�
 - 本规范母本：`~/.claude/plugins/.../project-scaffold/skills/project-scaffold/reference/`（Q1–Q74 + M1–M3）。
 - 遇到新决策点：先 Grep 母本定位条目（`Grep "Q55" path=...`），按条目类型（固定默认 / 必须询问 / 用户输入）处理；母本未覆盖按 M3 泛化原则网络研究后补全。
 - 所有架构更改走 Q74 Workflow：计划 → 确认 → 执行 → 验证；大改前用 `codemap blast-radius --ref main .` 评估影响面。
+
+---
+
+## 四之六、bdy-core 集成（百度网盘版本存储 → 工程树，2026-09-02 新增）
+
+> 将外部 Go 仓库 `baiduyunStorage`（百度网盘客户端 + bdynd 分层时间线版本库）作为
+> **monorepo 内自管理的 Go 模块**接入，为前端「工程树」页面提供项目快照能力
+> （git worktree 快照 + bdynd 归档）。本轮不含对话记录快照（下一轮单独设计
+> encode/decode 与注入聊天）。
+
+- **Go 模块落位**：整体复制进 `native/bdy-core/`（`internal/baidu`、`internal/bdynd`、
+  `internal/bdynd/timeline`、`internal/config`、`internal/lfs`、`pkg/baidund` 保留；
+  `internal/cli`、`cmd/*` CLI 入口舍弃），新增 `cmd/bdy-core` 纯库入口 main。
+  - 理由：仿 `native/waw-remote-agent` 先例（monorepo 自管理 Go 模块，构建/版本随仓库走，
+    部署脚本有 go 检测分支）；不做 submodule（避免双仓库同步负担与不可移植绝对路径）。
+- **集成通道**：agent-service **spawn 子进程 + stdin/stdout 4 字节大端长度前缀 JSON 帧 RPC**
+  （原样复用 `RemoteRpcClient` 帧编解码 + `spawn` 生命周期 + token 注入）。
+  - 理由：与 `waw-remote-agent` 完全同构；不加新端口/新 systemd unit/新鉴权层；
+    规避纯 TS 重写网盘客户端与版本库的风险。
+- **token 来源**：先读 `~/.config/bdy/config.json`（复用现有百度网盘授权），缺失则报错提示配置；
+  后续支持 `BDY_ACCESS_TOKEN` 环境变量兜底（用户已确认：A 优先、B 兜底）。
+- **后端新增模块**：`services/agent-service/src/api/bdy.controller.ts`（`@Controller('tree')`，
+  gateway 经 `AgentProxyController` 暴露 `/api/tree`）；业务层
+  `services/agent-service/src/business/bdy/`：
+  - `bdy-core.service.ts`：spawn bdy-core 子进程 + `RemoteRpcClient` 帧通信 + 生命周期
+    （`onModuleDestroy` 关闭，仿 `ssh-remote.service.ts`）
+  - `tree-snapshot.service.ts`：项目快照（git worktree + commit → bdynd 节点）
+  - `bdy-timeline.store.ts`：节点/快照元数据（Prisma `waw` schema 或内存，仿 workspace-projects.store）
+  - 模块装配：扁平 `AppModule` 直接加 `controllers`/`providers`，不新建 feature module。
+- **前端**：`ui.store` 加 `view: 'trees'` + 侧栏导航「工程树」+ `EngineeringTreePage`
+  （三栏：侧栏/树形画布/右详情抽屉）+ `treeApi` + `engineering-tree.store`。
+  树形画布用 Sugiyama 分层布局渲染 commit DAG，节点区分「当前 worktree / git 快照 /
+  bdynd 归档」三态；`WorktreeSwitcher` 显示当前 checkout 并支持一键切换。
+- **构建/部署影响**：Go toolchain 仅构建 bdy-core 时必需；`deploy-local-domain.sh` 已有
+  go 检测分支（`native/waw-remote-agent` 同款），追加 `native/bdy-core/build.sh` 步骤即可；
+  不新增 systemd unit（bdy-core 为 agent-service 子进程）；`start:local` 由
+  `BdyCoreService.onModuleInit` 惰性拉起，dev-runtime 零改动。
+- **数据围栏**：`.bdynd`/`.bdy` 目录必须落在 `resolve-execution-roots` 的 writable 根内；
+  timeline 版本库在 primaryRoot 内初始化，避免越权。
+- **路由声明顺序**：静态子路由（如 `tree/status`、`tree/timeline`）须在 `tree/:workspaceId/...`
+  之前声明（吸取 `workspaces/browse` 教训）。
+- **风险**：帧协议严格对齐 `maxFrameBytes`（16MB）；bdy-core 长任务（上传/checkpoint）需
+  `AbortSignal`/超时/进程组清理防孤儿；token 只经帧内 `token` 字段注入，不落日志。

@@ -31,7 +31,8 @@
     "smoke:compress": "node scripts/context-compress-smoke.mjs",
     "smoke:stream": "node scripts/stream-chat-smoke.mjs",
     "smoke:format": "node scripts/format-smoke.mjs",
-    "prepare": "husky"
+    "prepare": "husky",
+    "build:bdy-core": "bash native/bdy-core/build.sh"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.5.0",

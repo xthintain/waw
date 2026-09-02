@@ -63,3 +63,6 @@ native/waw-remote-agent/dist/
 
 # agent-service 调试临时截图
 services/agent-service/*.png
+# bdy-core 构建产物（stdio JSON-RPC Go 二进制）
+native/bdy-core/dist/
+native/bdy-core/bdy-core
