@@ -1,0 +1,164 @@
+# 正式环境：Postgres + Redis + auth + agent + gateway + nginx 入口
+# 用法（仓库根）：
+#   Copy-Item infra/docker.env.example infra/docker.env
+#   docker compose --env-file infra/docker.env -f infra/docker-compose.prod.yml up -d --build
+name: waw-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-agent_workspace}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: ${POSTGRES_DB:-agent_workspace}
+    volumes:
+      - waw-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U ${POSTGRES_USER:-agent_workspace} -d ${POSTGRES_DB:-agent_workspace}',
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  auth:
+    image: waw/auth-service:local
+    build:
+      context: ..
+      dockerfile: services/auth-service/Dockerfile
+    env_file:
+      - docker.env
+    environment:
+      NODE_ENV: production
+      PORT: '3002'
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-7d}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-agent_workspace}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-agent_workspace}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3002/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+    restart: unless-stopped
+
+  agent:
+    image: waw/agent-service:local
+    build:
+      context: ..
+      dockerfile: services/agent-service/Dockerfile
+    env_file:
+      - docker.env
+    environment:
+      NODE_ENV: production
+      PORT: '3001'
+      JWT_SECRET: ${JWT_SECRET}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-agent_workspace}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-agent_workspace}?schema=waw
+      REDIS_ENABLED: ${REDIS_ENABLED:-1}
+      REDIS_HOST: redis
+      REDIS_PORT: '6379'
+    volumes:
+      - waw-agent-data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 60s
+    restart: unless-stopped
+
+  gateway:
+    image: waw/gateway:local
+    build:
+      context: ..
+      dockerfile: services/gateway/Dockerfile
+    env_file:
+      - docker.env
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      JWT_SECRET: ${JWT_SECRET}
+      AUTH_SERVICE_URL: http://auth:3002
+      AGENT_SERVICE_URL: http://agent:3001
+      PUBLIC_API_BASE: /api
+      UPLOAD_LOCAL_DIR: /data/uploads
+    volumes:
+      - waw-uploads:/data/uploads
+    depends_on:
+      auth:
+        condition: service_healthy
+      agent:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    restart: unless-stopped
+
+  web:
+    image: waw/web:local
+    build:
+      context: ..
+      dockerfile: web/Dockerfile
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ../.waw/tls/web-agent.x.nova.com:/etc/nginx/ssl/web-agent.x.nova.com:ro
+    depends_on:
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', '--no-check-certificate', 'https://127.0.0.1/health']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  waw-pg-data:
+  waw-agent-data:
+  waw-uploads:
