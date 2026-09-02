@@ -313,6 +313,55 @@ export class AgentProxyController {
     return this.forward(req, '/settings', 'PUT', body)
   }
 
+  // —— 工程树（bdy-core）代理：/api/tree/* → agent-service /tree/*
+  @Post('tree/init')
+  treeInit(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/tree/init', 'POST', body)
+  }
+
+  @Post('tree/status')
+  treeStatus(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/tree/status', 'POST', body)
+  }
+
+  @Post('tree/add')
+  treeAdd(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/tree/add', 'POST', body)
+  }
+
+  @Post('tree/snapshot')
+  treeSnapshot(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/tree/snapshot', 'POST', body)
+  }
+
+  @Post('tree/list')
+  treeList(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/tree/list', 'POST', body)
+  }
+
+  @Post('tree/timeline-status')
+  treeTimelineStatus(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/tree/timeline-status', 'POST', body)
+  }
+
   @Get('workspaces')
   listWorkspaces(
     @Req() req: FastifyRequest,

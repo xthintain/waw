@@ -1,9 +1,9 @@
 import { create } from 'zustand'
 import type { PendingHitl } from '@waw/shared-types'
 
-export type AppView = 'settings' | 'plugins' | 'workflows' | 'sessions' | 'chat'
+export type AppView = 'settings' | 'plugins' | 'workflows' | 'sessions' | 'trees' | 'chat'
 
-export type PluginHubFilter = 'all' | 'mcp' | 'skill' | 'plugin'
+export type PluginHubFilter = 'all' | 'mcp' | 'skill' | 'plugin' | 'hook'
 
 export interface PendingKickoff {
   sessionId: string

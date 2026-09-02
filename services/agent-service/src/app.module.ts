@@ -13,6 +13,8 @@ import { WorkspacesController } from './api/workspaces.controller'
 import { SessionsController } from './api/sessions.controller'
 import { ToolsController } from './api/tools.controller'
 import { WorkflowsController } from './api/workflows.controller'
+import { BdyController } from './api/bdy.controller'
+import { BdyCoreService } from './business/bdy/bdy-core.service'
 import { AgentRunner } from './agents/agent-runner'
 import { PluginHubService } from './business/plugin-hub/plugin-hub.service'
 import { LlmHubService } from './business/llm-hub/llm-hub.service'
@@ -57,6 +59,7 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
     RemoteAgentsController,
     WorkspacesController,
     WorkflowsController,
+    BdyController,
   ],
   providers: [
     { provide: 'AgentConfig', useFactory: (): AgentConfig => loadConfig() },
@@ -73,6 +76,7 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
     },
     RemoteAgentHub,
     RemoteAgentTokenService,
+    BdyCoreService,
     SshRemoteService,
     RemoteAgentGateway,
     GitInfoService,

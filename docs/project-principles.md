@@ -214,3 +214,31 @@ skill 不再外链 `~/.claude/skills/<name>`，改为**整体复制到项目本�
   之前声明（吸取 `workspaces/browse` 教训）。
 - **风险**：帧协议严格对齐 `maxFrameBytes`（16MB）；bdy-core 长任务（上传/checkpoint）需
   `AbortSignal`/超时/进程组清理防孤儿；token 只经帧内 `token` 字段注入，不落日志。
+
+---
+
+## 四之七、工程树前端 P0（2026-09-02 新增）
+
+> 在 bdy-core 集成之上，落地前端「工程树」专注模式的第一期（P0）：
+> 侧栏新增导航项，主区渲染 commit 快照树 + 节点详情 + 新建快照并归档。
+
+- **导航接入**：`ui.store` 的 `AppView` 增加 `'trees'`；`AppLayout` 导航加「工程树」
+  （排在「聊天」之后）；`App.tsx` 的 `AppViews` 按现有保活+淡入淡出机制挂载
+  `EngineeringTreePage`（首次访问再挂载）。
+- **前端新增**：
+  - `web/src/stores/engineering-tree.store.ts`（工程根/节点/选中/当前 checkout/归档状态）
+  - `web/src/stores/tree-types.ts`（`TreeSnapshotNode`/`TreeNodeRaw`/`TimelineEntry` 等共享类型）
+  - `web/src/services/tree-api.ts`（调 `/api/tree/*`，`init/status/add/snapshot/list/timeline-status`）
+  - `web/src/components/engineering-tree/EngineeringTreePage.tsx`（三栏：header + commit 树 + 右详情/新建快照）
+  - `web/test/engineering-tree.test.tsx`（`decorateNodes` 装饰与 mock 冒烟）
+- **后端新增**：
+  - `services/agent-service/src/business/bdy/bdy-core.service.ts`：spawn `native/bdy-core/dist/bdy-core`
+    子进程 + `RemoteRpcClient` stdio 帧通信 + `onModuleDestroy` 关闭（惰性拉起，dev 零改动）
+  - `services/agent-service/src/api/bdy.controller.ts`：`@Controller('tree')` 提供
+    `init/status/add/snapshot/list/timeline-status`
+  - `app.module.ts` 装配 `BdyController` + `BdyCoreService`（扁平 providers）
+  - gateway `agent-proxy.controller.ts` 增加 `/api/tree/*` 转发（静态子路由全声明，无 `:id` 冲突）
+- **数据源说明**：P0 节点来自 `tree.list`（bdynd Git 风格版本库 commit），后端尚未实现真正的
+  git worktree 切换/restore（P1 补 `tree.switch/restore`）；「当前 HEAD」为前端乐观状态。
+- **验证**：web typecheck + 32 测试文件 182 用例全绿；agent-service 84 文件 461 用例全绿；
+  gateway 6 文件 22 用例全绿；bdy-core stdio `tree.list` 真实工作区冒烟通过。

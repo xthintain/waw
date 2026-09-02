@@ -8,6 +8,7 @@ import { LoginPage } from './pages/LoginPage'
 import { PluginsPage } from './pages/PluginsPage'
 import { SessionsPage } from './pages/SessionsPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { EngineeringTreePage } from './components/engineering-tree/EngineeringTreePage'
 import { WorkflowsPage } from './pages/WorkflowsPage'
 import { formatApiError, pluginHubApi } from './services/api'
 import { getAgentWs } from './services/agent-ws'
@@ -238,6 +239,11 @@ function AppViews({ view }: { view: AppView }) {
       {seen.has('sessions') ? (
         <ViewPane active={view === 'sessions'}>
           <SessionsPage />
+        </ViewPane>
+      ) : null}
+      {seen.has('trees') ? (
+        <ViewPane active={view === 'trees'}>
+          <EngineeringTreePage />
         </ViewPane>
       ) : null}
       <ViewPane active={view === 'chat'}>
