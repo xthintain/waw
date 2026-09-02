@@ -198,6 +198,15 @@ export function App() {
     }
     return <LoginPage />
   }
+  if (view === 'trees') {
+    // 工程树 = 独立全屏专注前端（不带聊天侧栏）；点「返回」回到主界面。
+    return (
+      <div className="h-screen w-full overflow-hidden bg-[var(--color-surface)]">
+        <EngineeringTreePage />
+        <GlobalHitlModal />
+      </div>
+    )
+  }
   return (
     <AppLayout>
       <AppViews view={view} />
@@ -239,11 +248,6 @@ function AppViews({ view }: { view: AppView }) {
       {seen.has('sessions') ? (
         <ViewPane active={view === 'sessions'}>
           <SessionsPage />
-        </ViewPane>
-      ) : null}
-      {seen.has('trees') ? (
-        <ViewPane active={view === 'trees'}>
-          <EngineeringTreePage />
         </ViewPane>
       ) : null}
       <ViewPane active={view === 'chat'}>
