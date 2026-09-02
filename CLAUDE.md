@@ -4,96 +4,111 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目一句话
 
-WebUI AI Agent 工作区：多用户/团队在浏览器创建、配置、运行 AI agent 并实时查看输出。已填充核心闭环（本地账号 + JWT 会话、网关鉴权转发、agent-service WS 流式运行/中断、前端登录页 + 聊天 UI）；多步编排/HITL/会话持久化为扩展项。
+WebUI AI Agent 工作区：多用户/团队在浏览器创建、配置、运行 AI agent 并实时查看输出。已实现：本地账号 + JWT、网关鉴权转发、agent-service WS 流式运行/中断、内置工具族 + MCP/插件 Hub + LLM Hub、会话 memory（L1/Redis/PG 三级）、工作流 Canvas 编辑器与图运行器、远端 agent（Go）、Plan/Goal HITL。workspace-service 仍为预留骨架。
 
 ## 技术决策摘要
 
-完整决策与理由见 `docs/project-principles.md`（每项含来源 Q 编号/用户设定/调研证据）。
+完整决策与理由见 `docs/project-principles.md`（每项含来源 Q 编号/用户设定/调研证据）；运行时/协议/数据流与扩展状态见 `docs/architecture.md`。
 
-| 层            | 选型                                                                             |
-| ------------- | -------------------------------------------------------------------------------- |
-| 后端          | Node.js + NestJS + TypeScript（微服务）                                          |
-| agent 运行时  | 自研可中断 async generator（流式 + 中断）；LangGraph.js 为多步/HITL 升级路径     |
-| 实时          | WebSocket（双向：流式输出 + 中断/工具确认）                                      |
-| 前端          | React + Vite（CSR，功能密集 dashboard）+ Zustand + React Query                   |
-| ORM           | Prisma                                                                           |
-| 配置+服务发现 | Nacos                                                                            |
-| 认证          | OAuth2 + 本地账号兜底，JWT 会话                                                  |
-| 文件存储      | MinIO                                                                            |
-| Feature Flags | Unleash                                                                          |
-| 日志          | pino 结构化 + request id 贯穿（Q72 门槛，骨架即就位）                            |
-| 构建          | Vite + tsc/swc + pnpm（Q71 门槛，最少依赖）                                      |
-| 工程          | pnpm workspace / ESLint+Prettier 严格 / Vitest / Conventional Commits / Git Flow |
+| 层            | 选型                                                                                                                                                           |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 后端          | Node.js + NestJS（Fastify，非 Express）+ TypeScript 微服务                                                                                                     |
+| agent 运行时  | 自研可中断 async generator（流式 + 中断）；**工作流为自研图引擎**（`workflow/`，node kinds + per-run worker），LangGraph.js/LangGraph 已是过去参考，非升级路径 |
+| 实时          | WebSocket（双向：流式输出 + interrupt / hitl_response / tool 获批）                                                                                            |
+| 前端          | React 18 + Vite（CSR，功能密集 dashboard）+ TanStack React Query + Zustand + Tailwind                                                                          |
+| 工作流画布    | `@comfyorg/litegraph`（ComfyUI 系节点语义：`INPUT_TYPES`/`RETURN_TYPES`/`object_info`）                                                                        |
+| ORM           | Prisma（agent-service / auth-service 各一 schema）                                                                                                             |
+| 配置+服务发现 | Nacos（**可选容器**；核心本地路径走 .env，不经 Nacos）                                                                                                         |
+| 认证          | OAuth2 + 本地账号兜底，JWT 会话（refresh 轮换 + SHA-256 tokenHash）                                                                                            |
+| 文件存储      | 默认本地 `UPLOAD_LOCAL_DIR`（`data/uploads`）；可选 MinIO（S3，gateway 直连）                                                                                  |
+| 日志          | **统一 `@waw/logger` 包**（pino 结构化 + request id 贯穿 + 循环落盘日志），前端 `web/src/shared/logger.ts` 对齐同契约                                          |
+| LLM 接入      | **`@waw/llm-compat` 包**：多供应商兼容层（openai_chat / openai_responses / anthropic_messages / 预留 gemini_native）+ 推理强度（reasoning）与采样参数方言      |
+| Feature Flags | Unleash（可选容器）                                                                                                                                            |
+| 构建          | Vite + tsc + pnpm（Q71 门槛，最少依赖；pnpm-workspace `allowBuilds` 白名单）                                                                                   |
+| 工程          | pnpm workspace / ESLint+Prettier 严格 / Vitest / Conventional Commits + commitlint / CI（`.github/workflows/ci.yml`）                                          |
 
 **偏离规范默认**：后端架构（微服务，默认模块化单体）、配置管理（Nacos，默认 .env）、仓库组织（Monorepo，默认 Polyrepo）、前端渲染（CSR，默认 SSR）。均为用户明确指定或落在 Q7 适用场景，详见 project-principles.md「偏离默认项汇总」。
 
-## 构建 / 测试 / Lint 命令
+## Monorepo 布局
+
+pnpm workspace（`pnpm-workspace.yaml`：`services/*` `web` `packages/*`）：
+
+| 目录                         | 角色                                                                                                                                                                                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `services/gateway`           | 唯一浏览器入口：静态 SPA（`WEB_DIST`）+ `/api` 反代 + 同源 `/agent` WS 反代（50ms token 合并）+ 上传（`api/uploads`）+ JWT 校验                                                                                                             |
+| `services/agent-service`     | agent 运行时核心（体积最大，见下）                                                                                                                                                                                                          |
+| `services/auth-service`      | 本地账号 + OAuth2（stub）+ JWT 签发/刷新/轮换；仅经 gateway 访问                                                                                                                                                                            |
+| `services/workspace-service` | **预留空壳**（仅 README），会话/项目/工具/记忆管理未来迁入                                                                                                                                                                                  |
+| `web`                        | React dashboard：`pages`（chat/sessions/models/plugins/workflows/settings/login）+ `stores`（auth/chat-messages/live-runs/workflow-run/ui）+ `components`（chat/models/plugins/workflows/remote/ui）+ `lib/slash`（/plan /goal 等斜杠命令） |
+| `packages/shared-types`      | **前后端契约唯一权威**：`AgentStreamEvent`/`AgentControlMessage`/`SessionMessage`/`ToolDefinition`/`WorkflowNode`/`Attachment`/LLM Hub DTO 等（改协议先改这里）                                                                             |
+| `packages/llm-compat`        | 各供应商 wire 格式 / auth / endpoint / presets（cc-switch 思路精简版），仅被 agent-service 依赖                                                                                                                                             |
+| `packages/dev-runtime`       | **跨平台本地编排**（非 Docker）：嵌入式 Postgres 二进制 + 多服务子进程 + 单入口 :8787 反代（`runtime-state` `proxy` `processes`）                                                                                                           |
+| `packages/logger`            | `@waw/logger`：pino + Nest logging interceptor + 循环落盘（http.interceptor）                                                                                                                                                               |
+| `native/waw-remote-agent`    | Go 远端无 UI 工具面：worker（stdio / WS 逆连 `--dial-ws`）与 daemon 双进程 supervisor；不调 LLM、不持 API Key                                                                                                                               |
+| `scripts/`                   | 部署（`deploy-local-domain*.sh` `restart-backend.sh`）、smoke（`*-smoke.mjs`）、win（见下）                                                                                                                                                 |
+| `infra/`                     | `docker-compose.yml`（可选完整栈：PG/Redis/Nacos/MinIO/Unleash）、`docker-compose.prod.yml`（正式+nginx）、`systemd/`、`nginx/`、`k8s/`                                                                                                     |
+
+agent-service（`services/agent-service/src`）按 `api / business / shared / config` 分层（120+ 文件，**业务集中在 `business/`**）：
+
+- `agents/`：runner（可中断 async generator 主循环）、system prompt 构建、`tool-approval-hitl`
+- `business/tools/`：**内置工具族**（`shell-exec` `web-search` `http-fetch` `plan` `goal` `memory` `e2b-sandbox` `envd-manage` `browser-use` `read-image` `subagent` `workflow.*` `remote-agent-daemon` 等 40+）+ `tool-registry`/`tool-executor`（MCP 标准 `ToolDefinition`）
+- `business/plugin-hub/`：外部插件（MCP stdio / skill）市场注册与激活（`search_tools` / `load_tools` 广告解耦）
+- `business/llm-hub/`：模型供应商/模型管理（file 或 Prisma 存储）
+- `business/workflow/` → 独立 `workflow/` 域：`graph/`（validate/layers/patch/fill-slots）、`nodes/kinds`（node 唯一源 def+execute）、`runner/`（execute-graph）、`worker/`（per-run worker 子进程，父进程只编排；单测可 `WORKFLOW_INLINE=1`）
+- `business/session/`：conversation-memory（L1 内存 → L2 Redis 防抖 → 落 PG）、计划/目标（session-plan/session-goal）
+- `business/remote/`：远端 agent RPC、SSH、token 管理
+- `shared/`：`jwt-auth.guard` `ws-auth` `action-queue`（运行中插队重发）`run-shell`（shell 执行 + HITL 审批）`redis` `logger` 等横切件
+
+## 数据与协议要点
+
+- **契约**：一切跨服务/跨端类型出自 `@waw/shared-types`。`AgentStreamEvent`（token/thinking/tool_call/tool_result/plan_updated/…）+ `AgentControlMessage`（run/interrupt/hitl_response/sync/resume）走同一条 WS。**改协议先改 shared-types，再动两端。**
+- **WS 鉴权**：连接 URL 携 `?token=<access jwt>`；run 到达后服务端生成 requestId，先回推 `tool_call{tool:'session'}` 让前端绑定，中断按 requestId 取消对应 AbortController。
+- **Run 隔离**：工作流 Run 独立目录 + Abort 管道 + cgroup/systemd-run 瞬时 slice 限 CPU/内存。
+- **Redis key**：`waw:mem:{userId}:{sessionId}`（TTL 7d）；`REDIS_ENABLED` 默认 0，本地可不用。
+- 完整数据流（登录/刷新、流式运行、memory 三级、附件上传、上下文压缩）见 `docs/architecture.md`。
+
+## 构建 / 测试 / Lint / 运行命令
 
 ```bash
-pnpm install                       # 安装
-pnpm dev                           # 并行启动全部（需先 docker compose 基础设施）
-pnpm build                         # 构建全部 workspace
+pnpm install                       # 安装（若提示 embedded-postgres build 被忽略：pnpm approve-builds 再装）
+pnpm setup                         # 生成 .env（若不存在）+ 准备嵌入式 PG + prisma db push
+pnpm start:local                   # 拉起 PG + 三后端 + web + 单入口反代 → http://127.0.0.1:8787/（无需 Docker）
+pnpm stop:local  /  pnpm status:local
+pnpm db:init / pnpm db:serve       # 仅数据库：一次性初始化 / 常驻（systemd 用）
+pnpm dev                           # 高级热重载：gateway:3000 agent:3001 auth:3002 web:5173（需外部 PG）
+pnpm dev:backend / pnpm restart:backend
+pnpm build                         # 构建全部 workspace（agent/auth build 内含 prisma generate）
 pnpm test                          # 全部测试（Vitest）
 pnpm --filter <pkg> test           # 单个 workspace 测试
-pnpm --filter <pkg> test -- <file> # 单个测试文件
-pnpm lint                          # ESLint 全量
-pnpm typecheck                     # TS 类型检查
-pnpm format:check                  # Prettier 检查
-docker compose -f infra/docker-compose.yml up -d   # 基础设施
+pnpm --filter <pkg> test -- <file> # 单个测试文件（如 pnpm --filter @waw/agent-service test -- workflow-runner.test.ts）
+pnpm lint / pnpm typecheck / pnpm format:check
+pnpm deploy:domain                 # 本机生产部署（systemd user，见下；非用户明确要求不得执行）
+pnpm build:remote-agent            # 原生 Go 远端 agent（native/waw-remote-agent/build.sh）
+pnpm smoke:slash | smoke:stream | smoke:compress | smoke:format   # 端到端 smoke 脚本
 ```
 
-Workspace 包名：`@waw/gateway` `@waw/agent-service` `@waw/auth-service` `@waw/workspace-service` `@waw/web` `@waw/shared-types`（waw = webui-agent-workspace）。
+Workspace 包名：`@waw/gateway` `@waw/agent-service` `@waw/auth-service` `@waw/workspace-service` `@waw/web` `@waw/shared-types` `@waw/llm-compat` `@waw/dev-runtime` `@waw/logger`（waw = webui-agent-workspace）。
 
-## 工具调用规范（必须遵守）
+测试放各包 `test/`（vitest，node 环境为主；web 用 jsdom + Testing Library）。agent-service 测试可直接 `import` 业务模块；跑工作流 runner 单测用 `WORKFLOW_INLINE=1`。
 
-Agent 执行任务时，工具调用必须走**真正的 function-call / tool-call**，否则工具无法执行：
+## 端口与部署约定（必须遵守）
 
-- **不要把工具调用输入到正文里**。需要调用工具时，必须发出结构化的 tool-call（function-call）。**禁止**在正文/思考中以 `<invoke>`、`<tool_call>`、XML 标签、伪代码或文字描述等方式"假装"调用——这些不会真正执行，等同未调用。
-- 内置工具已在 `tools[]` 中直接可用，可直接 function-call，无需 search/load。
-- 扩展工具 / MCP 插件：先 `search_tools` 查简要信息，再 `load_tools` 加载详情后才能真正调用。
-- 需要读文件 / 跑命令时，立即 function-call `read_file` / `shell_exec` 等，不要只写"让我去看看…"而不发出调用。
-- 工具结果显示后，用自然语言简要总结；**不要**在正文粘贴原始 JSON / shell 输出。
-- 若上一条 side-effect 工具（如 shell_exec 黑名单命中、部署重启服务等）需要确认或被拒绝，应停下来同步，不擅自扩大范围。
+完整说明见 [`docs/deploy-local.md`](docs/deploy-local.md) 与 `AGENTS.md`。
 
-## 工具执行纪律（必须遵守）
+| 模式             | 浏览器入口                 | 启动                                                                                                                                   |
+| ---------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **本机生产**     | **http://127.0.0.1:3000/** | `pnpm deploy:domain`（systemd user）                                                                                                   |
+| 跨平台开发       | http://127.0.0.1:8787/     | `pnpm start:local`（dev-runtime）                                                                                                      |
+| 高级热重载       | http://127.0.0.1:5173/     | `pnpm dev`                                                                                                                             |
+| **Windows 单机** | http://127.0.0.1:8080/     | `scripts/win/waw-service.ps1`（计划任务 `WAW-Agent-Stack` 登录自启，无窗口 `run-hidden.vbs`；dist 进程崩溃自动重启，日志 `logs/win/`） |
 
-以下为 Agent 执行 `shell_exec` / 文件读写时的行为约束，违反会导致冗余操作或内容损坏：
-
-- **shell_exec 默认 cwd 已是仓库根目录**（`/home/xthintain/projects/webui-agent-workspace`），进程已在该目录启动。**禁止**再写 `cd /home/xthintain/projects/webui-agent-workspace` 或 `cd /home/xthintain/projects/webui-agent-workspace && …`。
-- 进子目录：用**相对路径**（如 `services/agent-service`），或用 `shell_exec.cwd` 参数（须在可写根内），不要用绝对 `cd`。
-- **写文件 / 命令内容一律给原始文本**：真实换行、真实引号，直接写原样内容。**不要**自写转义序列（如 `\n`、`"`、`\\`）协议 JSON 会自动处理引号转义，不需要模型手工转义。
-- `write_file` 内容里要换行就用真实换行；引号就用真实引号。若发现内容出现字面量 `\n` 或 `"`，说明写错了，应改为原始字符。
-
-## 部署约定（必须遵守）
-
-完整说明见 [`docs/deploy-local.md`](docs/deploy-local.md)。
-
-### 入口与端口
-
-| 模式                    | 浏览器入口                 | 启动                 |
-| ----------------------- | -------------------------- | -------------------- |
-| **本机生产（systemd）** | **http://127.0.0.1:3000/** | `pnpm deploy:domain` |
-| 跨平台开发              | http://127.0.0.1:8787/     | `pnpm start:local`   |
-| 高级热重载              | http://127.0.0.1:5173/     | `pnpm dev`           |
-
-本机生产由 **gateway :3000** 直接提供：静态 SPA（`WEB_DIST=web/dist`）+ `/api` + 同源 `/agent` WebSocket 反代到 agent-service :3001。auth-service 在 :3002，仅经 gateway 访问。
-
-### 命令与日志
-
-- **禁止自动部署**：除非用户在本轮明确说「部署 / 发布 / deploy」，否则不得启动 `deploy-local-domain` / `deploy-local-domain-bg` 或等价流程。
-- 用户明确要求部署时：用后台包装启动（输出重定向到日志文件），因为部署会重启后端 service、打断当前对话。
-- 推荐：`bash scripts/deploy-local-domain-bg.sh` —— 写约定 log/pid，优先 `systemd-run --user`（对话结束也不杀构建）。
-- 直接前台：`bash scripts/deploy-local-domain.sh`（构建完再切流重启，缩短不可用窗口）。
+- **禁止自动部署**：除非用户本轮明确说「部署 / 发布 / deploy」，不得启动 `deploy-local-domain*` 或等价流程；明确要求时用后台包装 `bash scripts/deploy-local-domain-bg.sh`（部署会重启后端 service、打断当前对话）。
+- **生产入口是 gateway :3000 单端口**（SPA + `/api` + 同源 `/agent` WS），不经过 nginx/TLS/域名反代。前端生产 env：`VITE_API_URL=/api`、WS 由页面 host 推导（相对路径），不要写 `https://` 或独立端口。
+- systemd user 单元：`waw-postgres`（`WAW_FORCE_EMBEDDED_PG=1`）、`waw-auth-service`、`waw-agent-service`、`waw-gateway`（`WEB_DIST=<repo>/web/dist`）。状态：`systemctl --user status waw.target`；服务日志：`/tmp/waw-logs/{gateway,agent,auth}.log`（被 /tmp 清理导致 209/STDOUT 时先 `mkdir -p /tmp/waw-logs` 再 restart）。
 - 部署日志：`/tmp/waw-deploy/deploy-run.log`；PID：`/tmp/waw-deploy/deploy.pid`。
-- 服务运行日志：`/tmp/waw-logs/{gateway,agent,auth}.log`（unit 含 `ExecStartPre=/bin/mkdir -p /tmp/waw-logs`）。
-- systemd：`systemctl --user status waw.target`；单元在 `infra/systemd/`。
-
-### 部署行为
-
-- 构建后端 + `web` 生产包 → 安装/更新 user systemd units → 重启 `waw-postgres`、`waw-auth-service`、`waw-agent-service`、`waw-gateway`。
-- 健康检查：`3000/3001/3002` 的 `/health` + `3000/` 返回 HTML。
-- 部署会重启 agent-service 导致 WebSocket 断开（前端暂时看不到对话），属正常现象；完成后刷新页面即可。
-- 部署前先确认是否有新的代码改动需要重新部署（对比上次部署时间）。
+- 健康检查：`curl http://127.0.0.1:300{0,1,2}/health` + `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/`。
+- 部署会重启 agent-service 致 WebSocket 断开，完成后刷新页面即可。部署前先确认是否有新改动需要重新部署（对比上次部署时间）。
+- 容器正式环境（可选）：`docker compose --env-file infra/docker.env -f infra/docker-compose.prod.yml up -d --build`（nginx 入口，见 `infra/nginx/docker-web.conf`）；与 systemd 本机路径二选一。
 
 ## Q74 计划先行约定（必须遵守）
 
@@ -103,17 +118,42 @@ Agent 执行任务时，工具调用必须走**真正的 function-call / tool-ca
 - **大改动前必须** `codemap blast-radius --ref main .` 评估影响面，写入计划。
 - 偏离计划时停下来同步，不擅自扩大范围。
 - 架构决策变更同步更新 `docs/project-principles.md` 并注明原因。
-- **产品 Plan 模式**（会话 TODO）见 `docs/plans/plan-mode.md`，与工程 `docs/plans/*.md` 计划文档区分。
+- **产品 Plan 模式**（会话 TODO）见 `docs/plans/plan-mode.md`，与工程 `docs/plans/*.md` 计划文档区分；产品 Plan 落盘在 workspace `.waw/plans/`（模型只见 `currentTodo`），工程计划在 `docs/plans/` / `docs/superpowers/plans/`。
+
+## 工具调用规范（必须遵守）
+
+Agent 执行任务时，工具调用必须走**真正的 function-call / tool-call**，否则工具无法执行：
+
+- **不要把工具调用输入到正文里**。需要调用工具时，必须发出结构化的 tool-call（function-call）。**禁止**在正文/思考中以 `<invoke>`、`<tool_call>`、XML 标签、伪代码或文字描述等方式"假装"调用——这些不会真正执行，等同未调用。
+- 内置工具已在 `tools[]` 中直接可用，可直接 function-call，无需 search/load。
+- 扩展工具 / MCP 插件：先 `search_tools` 查简要信息，再 `load_tools` 加载详情后才能真正调用。
+- 需要读文件 / 跑命令时，立即 function-call（`read_file`/`shell_exec`），不要只写"让我去看看…"而不发出调用。
+- 工具结果显示后，用自然语言简要总结；**不要**在正文粘贴原始 JSON / shell 输出。
+- 若上一条 side-effect 工具（如 shell_exec 黑名单命中、部署重启服务等）需要确认或被拒绝，应停下来同步，不擅自扩大范围。
+
+## 工具执行纪律（必须遵守）
+
+以下为 Agent 执行 `shell_exec` / 文件读写时的行为约束，违反会导致冗余操作或内容损坏：
+
+- `shell_exec` 默认 cwd 已是仓库根目录。**禁止**再写 `cd /home/xthintain/projects/webui-agent-workspace` 或 `cd … && …`（本机上这条路径是另一环境的旧引用，不适用）。
+- 进子目录：用**相对路径**（如 `services/agent-service`），或 `shell_exec.cwd` 参数（须在可写根内），不要用绝对 `cd`。
+- **写文件 / 命令内容一律给原始文本**：真实换行、真实引号，直接写原样内容。**不要**自写转义序列（如 `\n`、`"`、`\\`）——工具协议 JSON 会自动处理引号转义。若发现内容出现字面量 `\n` 或 `"`，说明写错了，应改为原始字符。
+
+## 编码规则与本机约定
+
+- 本仓库硬性工程规则（分层职责、文件 ≤800/1000 行、测试要求、统一配置/日志/错误处理等）见用户全局 `~/.claude/CLAUDE.md`；运行时/端口/排查规则见 `AGENTS.md`（冲突时以更严格者为准）。
+- **环境是 Windows 11 + pwsh**：终端命令用 PowerShell 语法（项目内 bash 脚本除外）。Windows 部署用 `scripts/win/`（无第三方依赖，MJS + PS1）；勿把 Windows 机当 Linux 用 systemd。
+- 排查 Bug 走 `AGENTS.md`「问题排查铁律」：先定性再定位、codemap 追依赖、沿链路逐层核实、证据支撑结论、修复后复现验证；上下文/运行态问题必须同时查服务端与前端两侧。
 
 ## codemap 使用约定
 
-- 结构/依赖/影响面查询优先走 codemap（CLI 或 MCP 工具），而非全目录扫描。
+- 结构/依赖/影响面查询优先走 codemap（项目根执行 `codemap .`），而非全目录扫描。
 - 结构图：`codemap --exclude node_modules,dist,.git,coverage,.turbo,.codemap .`
 - 依赖流：`codemap --deps --exclude node_modules,dist,.git,coverage,.turbo .`
 - 影响面（某文件被谁依赖）：`codemap --importers <file> --depth 2`
 - 大改前看改动影响（Q74）：`codemap --diff --ref main`
 - 跨会话/跨 agent 交接：用 MCP codemap 的 `get_handoff` 工具（CLI 无 handoff 子命令）
-- 基线结构快照：`.codemap/structure-baseline.txt`（骨架阶段生成，81 文件）
+- 基线结构快照：`.codemap/structure-baseline.txt`（骨架阶段生成）
 
 ## M1 决策优先级链（任何决策都按此排序）
 
@@ -135,5 +175,5 @@ Agent 执行任务时，工具调用必须走**真正的 function-call / tool-ca
 ## 待决项（Learning contribution，需用户填写）
 
 - `.env` 中的 OAuth2 providers（GitHub/Google…）
-- `.env` 中的 LLM 默认模型与温度
+- `.env` 中的 LLM 默认模型与温度（agent-service 现以 LLM Hub 管理，`.env` 默认值已非唯一来源）
 - 必问项 #10/#11/#12 待时机
