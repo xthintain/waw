@@ -1,69 +1,25 @@
-// 工程树页面测试：decorateNodes 装饰 + 页面挂载。
-import { describe, expect, it, vi } from 'vitest'
-
-const api = vi.hoisted(() => ({
-  list: vi.fn(async () => [
-    {
-      id: 'w1',
-      userId: 'u',
-      name: 'demo',
-      primaryRoot: '/tmp/demo',
-      extraRoots: [],
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-    },
-  ]),
-  status: vi.fn(async () => ({
-    root: '/tmp/demo',
-    dir: '/tmp/demo/.bdynd',
-    branch: 'main',
-    remoteRoot: '/apps/baiduyunStorage/nd/repos/demo',
-    added: [],
-    modified: [],
-    deleted: [],
-  })),
-  listNodes: vi.fn(async () => ({ nodes: [] })),
-  snapshot: vi.fn(async () => ({
-    commitId: 'sha256:abc',
-    parentId: undefined,
-    seq: 1,
-    branch: 'main',
-    message: 's',
-  })),
-}))
-
-vi.mock('../src/services/api', () => ({
-  workspacesApi: { list: api.list },
-  formatApiError: (e: unknown) => (e instanceof Error ? e.message : String(e)),
-}))
-
-vi.mock('../src/services/tree-api', () => ({
-  treeApi: {
-    status: api.status,
-    list: api.listNodes,
-    snapshot: api.snapshot,
-  },
-}))
+// 工程树纯前端 mock 版测试：decorateNodes 装饰 + mock tree-api 本地闭环（快照新增节点）。
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import { decorateNodes } from '../src/components/engineering-tree/EngineeringTreePage'
 
-describe('EngineeringTreePage', () => {
+// 清理 localStorage，保证 seed 每次稳定
+beforeEach(() => {
+  localStorage.clear()
+})
+
+describe('EngineeringTreePage（纯前端 mock）', () => {
   it('decorateNodes 归一化 parentId 与时间标签', () => {
+    const now = Date.now()
     const out = decorateNodes([
-      {
-        commitId: 'sha256:aaaa',
-        branch: 'main',
-        seq: 1,
-        message: 'first',
-        timeMs: Date.now(),
-      },
+      { commitId: 'sha256:aaaa', branch: 'main', seq: 1, message: 'first', timeMs: now },
       {
         commitId: 'sha256:bbbb',
         parentId: 'sha256:aaaa',
         branch: 'main',
         seq: 2,
         message: 'second',
-        timeMs: Date.now() - 120_000,
+        timeMs: now - 120_000,
       },
     ])
     expect(out).toHaveLength(2)
@@ -73,8 +29,30 @@ describe('EngineeringTreePage', () => {
     expect(out[1]?.timeLabel).toBe('2 分钟前')
   })
 
-  it('mock 的 workspacesApi.list 可被调用', async () => {
-    const wps = await api.list()
-    expect(wps[0]?.primaryRoot).toBe('/tmp/demo')
+  it('mock treeApi 首次 list 返回种子节点', async () => {
+    const { treeApi } = await import('../src/services/tree-api')
+    const res = await treeApi.list('/workspaces/demo-project')
+    expect(res.nodes.length).toBeGreaterThanOrEqual(3)
+    expect(res.nodes[0]?.branch).toBe('main')
+  })
+
+  it('mock treeApi.snapshot 新增节点并成为当前 checkout', async () => {
+    const { treeApi } = await import('../src/services/tree-api')
+    const before = (await treeApi.list('/workspaces/demo-project')).nodes.length
+    const created = await treeApi.snapshot('/workspaces/demo-project', '测试快照', true)
+    const after = (await treeApi.list('/workspaces/demo-project')).nodes
+    expect(after.length).toBe(before + 1)
+    expect(after[after.length - 1]?.commitId).toBe(created.commitId)
+    expect(created.seq).toBe(after.length)
+    const checkout = await treeApi.currentCheckout()
+    expect(checkout).toBe(created.commitId)
+  })
+
+  it('mock treeApi.switchTo 更新 checkout 并持久化', async () => {
+    const { treeApi } = await import('../src/services/tree-api')
+    const res = await treeApi.list('/workspaces/demo-project')
+    const target = res.nodes[0]!
+    await treeApi.switchTo(target.commitId)
+    expect(await treeApi.currentCheckout()).toBe(target.commitId)
   })
 })

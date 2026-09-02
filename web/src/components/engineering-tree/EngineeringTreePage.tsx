@@ -1,8 +1,8 @@
 // 工程树页：三栏布局（侧栏由 AppLayout 提供；本页为主区）。
 // P0：工程选择 + commit 树渲染 + 节点详情 + 新建快照。
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { workspacesApi, formatApiError } from '../../services/api'
-import { treeApi } from '../../services/tree-api'
+import { formatApiError } from '../../services/api'
+import { treeApi, MOCK_TREE_ROOT } from '../../services/tree-api'
 import { useEngineeringTreeStore } from '../../stores/engineering-tree.store'
 import type { TreeSnapshotNode } from '../../stores/tree-types'
 
@@ -64,14 +64,10 @@ export function EngineeringTreePage() {
   )
 
   const reloadProjects = useCallback(async () => {
-    try {
-      const wps = await workspacesApi.list()
-      const mapped = wps.map((p) => ({ id: p.id, name: p.name, primaryRoot: p.primaryRoot }))
-      setProjects(mapped)
-      if (!workspaceId && mapped[0]) setWorkspace(mapped[0].id, mapped[0].primaryRoot)
-    } catch (e) {
-      setError(formatApiError(e))
-    }
+    // mock：固定一个本地工程，不请求后端
+    const mapped = [{ id: 'mock-demo', name: 'demo-project', primaryRoot: MOCK_TREE_ROOT }]
+    setProjects(mapped)
+    if (!workspaceId && mapped[0]) setWorkspace(mapped[0].id, mapped[0].primaryRoot)
   }, [workspaceId, setWorkspace, setError])
 
   const reload = useCallback(async () => {
@@ -84,9 +80,9 @@ export function EngineeringTreePage() {
       setStatus({ branch: st.branch, remoteRoot: st.remoteRoot ?? '', dir: st.dir })
       const list = await treeApi.list(root)
       setNodes(decorateNodes(list.nodes))
-      if (list.nodes.length && !currentCheckoutId) {
-        const last = list.nodes[list.nodes.length - 1]
-        if (last) setCurrentCheckoutId(last.commitId)
+      if (list.nodes.length) {
+        const saved = await treeApi.currentCheckout()
+        setCurrentCheckoutId(saved ?? list.nodes[list.nodes.length - 1]?.commitId ?? null)
       }
     } catch (e) {
       setError(formatApiError(e))
@@ -280,7 +276,10 @@ export function EngineeringTreePage() {
                       <button
                         type="button"
                         className="ui-btn-ghost mt-2 w-full text-sm"
-                        onClick={() => setCurrentCheckoutId(selected.id)}
+                        onClick={async () => {
+                          await treeApi.switchTo(selected.id)
+                          setCurrentCheckoutId(selected.id)
+                        }}
                       >
                         切换到此节点
                       </button>

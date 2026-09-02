@@ -242,3 +242,26 @@ skill 不再外链 `~/.claude/skills/<name>`，改为**整体复制到项目本�
   git worktree 切换/restore（P1 补 `tree.switch/restore`）；「当前 HEAD」为前端乐观状态。
 - **验证**：web typecheck + 32 测试文件 182 用例全绿；agent-service 84 文件 461 用例全绿；
   gateway 6 文件 22 用例全绿；bdy-core stdio `tree.list` 真实工作区冒烟通过。
+
+---
+
+## 四之八、工程树纯前端 mock 上线（2026-09-02 新增）
+
+> 用户决策：**先限制只做前端，先把前端上线，接口都不接**。工程树页面改为纯前端
+> mock 版，不依赖后端 `/api/tree` 与 bdy-core，本地内存 + localStorage 持久化即可
+> 完整交互，前端先可见可上线。
+
+- **tree-api 改纯前端 mock**：`web/src/services/tree-api.ts` 不再 `apiPost` 请求后端；
+  改为本地 `localStorage` 持久化（`waw.tree.mock.*`），提供
+  `init/status/add/snapshot/list/currentCheckout/switchTo/archivedMap/timelineStatus`。
+  - seed 3 个示例 commit 节点；`snapshot` 本地新增节点并成为当前 checkout；
+    `switchTo` 更新 checkout 并持久化。
+  - 接口形状保留真实后端签名（后续接 bdy-core 时仅替换实现，不动调用方）。
+- **页面去后端依赖**：`EngineeringTreePage` 移除 `workspacesApi.list` 调用，改用固定
+  mock 工程（`MOCK_TREE_ROOT = /workspaces/demo-project`）；「切换到此节点」调用
+  `treeApi.switchTo` 真实持久化。
+- **不影响后端**：agent-service `BdyController`/`BdyCoreService`、gateway `/api/tree/*`
+  代理、`native/bdy-core` 保留（供后续 P1 接入，前端 mock 版不调用）。
+- **验证**：web typecheck 通过；eslint 通过；32 测试文件 184 用例全绿（含 4 个 mock
+  本地闭环用例：seed 列表 / snapshot 新增 + checkout / switchTo 持久化 / decorateNodes）；
+  `pnpm --filter @waw/web build` 成功（产物可上线）。
