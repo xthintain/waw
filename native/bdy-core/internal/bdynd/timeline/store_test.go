@@ -152,3 +152,31 @@ func TestStoreUpdateRef(t *testing.T) {
 		t.Fatal("remote ref not uploaded")
 	}
 }
+
+func TestWriteAndLoadConversation(t *testing.T) {
+	store, _ := newTestStore(t)
+	n := NodeMeta{CommitID: "sha256:c1", Branch: "main", Seq: 1, Message: "first", TimestampMs: 1000}
+	if err := store.AppendNode(context.Background(), n); err != nil {
+		t.Fatal(err)
+	}
+	blockID := "node-" + n.CommitID
+	payload := []byte(`{"v":1,"uiMessages":[{"id":"m1","role":"user","text":"hi"}]}`)
+	ref, err := store.WriteConversationBlob(payload, blockID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.FlushNode(context.Background(), n, []DeltaOp{ConversationOp(ref.ObjectID)}, []ObjectRef{ref}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.LoadConversationJSON(n.CommitID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(payload) {
+		t.Fatalf("got %s", got)
+	}
+	all, err := store.ListAllNodes()
+	if err != nil || len(all) != 1 {
+		t.Fatalf("all=%+v err=%v", all, err)
+	}
+}

@@ -30,6 +30,8 @@ interface LiveRunsState {
   patchContext: (sessionId: string, patch: Partial<ChatRunStatus>) => void
   /** 按会话取上下文状态（切回时恢复） */
   getContext: (sessionId: string) => ChatRunStatus | null
+  /** 仍在跑的本轮 startedAt（ISO）；切会话/刷新后用来续状态栏计时 */
+  startedAtFor: (sessionId: string) => string | undefined
   /** 清除某会话的上下文状态 */
   clearContext: (sessionId: string) => void
   /** 服务端权威对齐：把「服务端已不在活跃 run 列表」的本地 running 会话标记为结束（意外中断兜底）。 */
@@ -96,6 +98,10 @@ export const useLiveRunsStore = create<LiveRunsState>((set, get) => ({
     })
   },
   getContext: (sessionId) => get().context[sessionId] ?? null,
+  startedAtFor: (sessionId) => {
+    const info = get().running[sessionId]
+    return info?.state === 'running' ? info.startedAt : undefined
+  },
   clearContext: (sessionId) => {
     if (!sessionId || sessionId === 'new') return
     set((s) => {

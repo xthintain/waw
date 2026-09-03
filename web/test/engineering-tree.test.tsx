@@ -1,15 +1,18 @@
-// 工程树纯前端 mock 版测试：decorateNodes 装饰 + mock tree-api 本地闭环（快照新增节点）。
-import { beforeEach, describe, expect, it } from 'vitest'
-
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { decorateNodes } from '../src/components/engineering-tree/EngineeringTreePage'
 
-// 清理 localStorage，保证 seed 每次稳定
+const apiPost = vi.fn()
+vi.mock('../src/services/api', () => ({
+  apiPost: (...args: unknown[]) => apiPost(...args),
+  formatApiError: (e: unknown) => (e instanceof Error ? e.message : String(e)),
+}))
+
 beforeEach(() => {
-  localStorage.clear()
+  apiPost.mockReset()
 })
 
-describe('EngineeringTreePage（纯前端 mock）', () => {
-  it('decorateNodes 归一化 parentId 与时间标签', () => {
+describe('EngineeringTreePage decorateNodes', () => {
+  it('归一化 parentId 与时间标签', () => {
     const now = Date.now()
     const out = decorateNodes([
       { commitId: 'sha256:aaaa', branch: 'main', seq: 1, message: 'first', timeMs: now },
@@ -28,31 +31,52 @@ describe('EngineeringTreePage（纯前端 mock）', () => {
     expect(out[0]?.timeLabel).toBe('刚刚')
     expect(out[1]?.timeLabel).toBe('2 分钟前')
   })
+})
 
-  it('mock treeApi 首次 list 返回种子节点', async () => {
+describe('treeApi HTTP', () => {
+  it('list / snapshot / checkout / switch 走 /tree/*', async () => {
     const { treeApi } = await import('../src/services/tree-api')
-    const res = await treeApi.list('/workspaces/demo-project')
-    expect(res.nodes.length).toBeGreaterThanOrEqual(3)
-    expect(res.nodes[0]?.branch).toBe('main')
-  })
+    apiPost.mockResolvedValueOnce({
+      nodes: [{ commitId: 'c1', branch: 'main', seq: 1, message: 'm', timeMs: 1 }],
+    })
+    const listed = await treeApi.list('/proj')
+    expect(apiPost).toHaveBeenCalledWith('/tree/list', { root: '/proj' })
+    expect(listed.nodes).toHaveLength(1)
 
-  it('mock treeApi.snapshot 新增节点并成为当前 checkout', async () => {
-    const { treeApi } = await import('../src/services/tree-api')
-    const before = (await treeApi.list('/workspaces/demo-project')).nodes.length
-    const created = await treeApi.snapshot('/workspaces/demo-project', '测试快照', true)
-    const after = (await treeApi.list('/workspaces/demo-project')).nodes
-    expect(after.length).toBe(before + 1)
-    expect(after[after.length - 1]?.commitId).toBe(created.commitId)
-    expect(created.seq).toBe(after.length)
-    const checkout = await treeApi.currentCheckout()
-    expect(checkout).toBe(created.commitId)
-  })
+    apiPost.mockResolvedValueOnce({
+      commitId: 'c2',
+      seq: 2,
+      branch: 'main',
+      message: 'n',
+      forked: false,
+    })
+    await treeApi.snapshot('/proj', 'n', { sessionId: 's1', parentId: 'c1' })
+    expect(apiPost).toHaveBeenCalledWith('/tree/snapshot', {
+      root: '/proj',
+      message: 'n',
+      archive: undefined,
+      sessionId: 's1',
+      parentId: 'c1',
+    })
 
-  it('mock treeApi.switchTo 更新 checkout 并持久化', async () => {
-    const { treeApi } = await import('../src/services/tree-api')
-    const res = await treeApi.list('/workspaces/demo-project')
-    const target = res.nodes[0]!
-    await treeApi.switchTo(target.commitId)
-    expect(await treeApi.currentCheckout()).toBe(target.commitId)
+    apiPost.mockResolvedValueOnce({ commitId: 'c2' })
+    expect(await treeApi.currentCheckout('/proj')).toBe('c2')
+    expect(apiPost).toHaveBeenCalledWith('/tree/checkout', { root: '/proj' })
+
+    apiPost.mockResolvedValueOnce({ commitId: 'c1' })
+    await treeApi.switchTo('/proj', 'c1', 's1')
+    expect(apiPost).toHaveBeenCalledWith('/tree/switch', {
+      root: '/proj',
+      commitId: 'c1',
+      sessionId: 's1',
+    })
+
+    apiPost.mockResolvedValueOnce({
+      tokenValid: false,
+      pending: 1,
+      appRoot: '/apps/baiduyunStorage',
+    })
+    await treeApi.netdiskStatus('/proj')
+    expect(apiPost).toHaveBeenCalledWith('/tree/netdisk/status', { root: '/proj' })
   })
 })

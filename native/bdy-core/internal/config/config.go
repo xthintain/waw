@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
+
+const TokenTTL = 30 * 24 * time.Hour
 
 type Config struct {
 	AppKey             string    `json:"app_key,omitempty"`
@@ -58,7 +61,7 @@ func Load() (Config, error) {
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Config{}, nil
+		return applyEnvApp(Config{}), nil
 	}
 	if err != nil {
 		return Config{}, err
@@ -67,7 +70,7 @@ func Load() (Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
-	return cfg, nil
+	return applyEnvApp(cfg), nil
 }
 
 func Save(cfg Config) error {
@@ -114,7 +117,7 @@ func LoadActive() (Config, error) {
 	if env, ok, err := LoadEnvToken(); err != nil {
 		return Config{}, err
 	} else if ok {
-		return env, nil
+		return applyEnvApp(env), nil
 	}
 	temp, err := LoadTemporary()
 	if err != nil {
@@ -143,7 +146,17 @@ func LoadEnvToken() (Config, bool, error) {
 	if os.Getenv("BDY_READ_ONLY") == "1" || os.Getenv("BDY_READ_ONLY") == "true" {
 		cfg.ReadOnly = true
 	}
-	return cfg, true, nil
+	return applyEnvApp(cfg), true, nil
+}
+
+func applyEnvApp(cfg Config) Config {
+	if v := strings.TrimSpace(os.Getenv("BDY_APP_KEY")); v != "" {
+		cfg.AppKey = v
+	}
+	if v := strings.TrimSpace(os.Getenv("BDY_SECRET_KEY")); v != "" {
+		cfg.SecretKey = v
+	}
+	return cfg
 }
 
 func envTokenExpiry() (time.Time, error) {
@@ -161,7 +174,7 @@ func envTokenExpiry() (time.Time, error) {
 		}
 		return time.Now().Add(time.Duration(seconds) * time.Second), nil
 	}
-	return time.Now().Add(24 * time.Hour), nil
+	return time.Now().Add(TokenTTL), nil
 }
 
 func savePath(path string, cfg Config) error {
@@ -182,12 +195,33 @@ func savePath(path string, cfg Config) error {
 	return os.Rename(tmp, path)
 }
 
+func ClampTokenTTL(expiresInSeconds int) time.Duration {
+	if expiresInSeconds <= 0 {
+		return TokenTTL
+	}
+	d := time.Duration(expiresInSeconds) * time.Second
+	if d > TokenTTL {
+		return TokenTTL
+	}
+	return d
+}
+
 func (c Config) HasApp() bool {
 	return c.AppKey != "" && c.SecretKey != ""
 }
 
 func (c Config) HasToken() bool {
-	return c.AccessToken != "" && time.Now().Before(c.ExpiresAt.Add(-5*time.Minute))
+	return c.AccessToken != "" && !c.TokenExpired()
+}
+
+func (c Config) TokenExpired() bool {
+	if c.AccessToken == "" && c.RefreshToken == "" {
+		return false
+	}
+	if c.ExpiresAt.IsZero() {
+		return true
+	}
+	return !time.Now().Before(c.ExpiresAt.Add(-5 * time.Minute))
 }
 
 func (c Config) IsTemporaryReadOnly() bool {

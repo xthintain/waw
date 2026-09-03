@@ -8,6 +8,14 @@ describe('live-runs.store 全局会话运行态（三态 + 按 session 隔离）
     useLiveRunsStore.getState().markRunning('s1', 'req-1', '2026-01-01T00:00:00Z')
     expect(useLiveRunsStore.getState().stateFor('s1')).toBe('running')
     expect(useLiveRunsStore.getState().stateFor('s2')).toBeNull()
+    expect(useLiveRunsStore.getState().startedAtFor('s1')).toBe('2026-01-01T00:00:00Z')
+    expect(useLiveRunsStore.getState().startedAtFor('s2')).toBeUndefined()
+  })
+
+  it('startedAtFor 仅在 running 时返回，结束后不再续表', () => {
+    useLiveRunsStore.getState().markRunning('s1', 'req-1', '2026-01-01T00:00:00Z')
+    useLiveRunsStore.getState().markFinished('s1')
+    expect(useLiveRunsStore.getState().startedAtFor('s1')).toBeUndefined()
   })
 
   it('markFinished 正常结束 → done（灰）；interrupted → 红', () => {

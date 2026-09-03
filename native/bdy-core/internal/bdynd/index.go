@@ -116,6 +116,12 @@ func addPath(r Repo, idx Index, p string, ignore IgnoreMatcher) error {
 			if err != nil {
 				return err
 			}
+			if d.Type()&os.ModeSymlink != 0 {
+				target, err := os.Stat(path)
+				if err != nil || target.IsDir() {
+					return nil
+				}
+			}
 			if d.IsDir() {
 				if ignore.Ignored(rel, true) {
 					return filepath.SkipDir
@@ -136,6 +142,19 @@ func addFile(r Repo, idx Index, abs string, ignore IgnoreMatcher) error {
 	rel = cleanWorktreePath(rel)
 	if rel == "" || ignore.Ignored(rel, false) {
 		return nil
+	}
+	st, err := os.Lstat(abs)
+	if err != nil {
+		return err
+	}
+	if st.IsDir() || st.Mode()&os.ModeSocket != 0 || st.Mode()&os.ModeNamedPipe != 0 {
+		return nil
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Stat(abs)
+		if err != nil || target.IsDir() {
+			return nil
+		}
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {

@@ -146,7 +146,8 @@ skill 不再外链 `~/.claude/skills/<name>`，改为**整体复制到项目本�
 - **细节（detail 5 级）**：`none` | `basic` | `summary` | `debug` | `trace`。`LOG_DETAIL` 设上限，`LOG_<LAYER>_DETAIL` 可逐层覆盖。
 - **两级开关（env，默认全开）**：`LOG_ENABLED=true|false`（总开关，false 时业务日志静默，框架/致命错误保留）；`LOG_LEVEL=trace|debug|info|warn|error|silent`（级别）。
 - **requestId 全链路透传**：gateway 拦截器取 `req.id` 生成，转发时带 `x-request-id` 头；agent/auth 拦截器优先读该头；WS 升级握手同样透传；前端经 `agent-ws`/`api` 注入并随 error/warn 回传。
-- **脱敏（安全门槛）**：pino `redact` 对 `token/password/authorization/cookie/secret` 等字段脱敏；API Key 不落日志。
+- **脱敏（安全门槛）**：pino `redact` 对 `token/password/authorization/cookie/secret` 以及网盘 `accessToken/access_token/refreshToken/app_key/secret_key` 等字段脱敏；API Key 与凭据不落日志。
+- **工程树 / bdy-core**：HTTP `layer=http`；agent 业务与子进程 `layer=remote`；bdy-core 只在 **stderr** 打 pino 形 JSON（`service=bdy-core`，`event=bdy-core.*`），stdout 专用于 RPC 帧。`requestId` 由前端 `x-request-id` → gateway → agent → RPC 帧透传到 Go。
 - **落盘轮转（可选）**：`LOG_FILE=/var/log/waw/<service>.log` + pino-roll（size/daily）；不配置则保持 stdout/journald。
 - **HTTP 入口日志全覆盖**：三服务均注册统一拦截器，记录 method/url/status/ms/requestId（消除「agent/auth 无入口日志」黑洞）。
 - **前端**：按 `layer/detail` 过滤；`VITE_LOG_LEVEL` 设级别；`VITE_LOG_UPLOAD` 控制 prod 上报级别（默认 error/warn，可提到 info），上报字段与后端 `stripKnown` 对齐。
@@ -174,94 +175,82 @@ skill 不再外链 `~/.claude/skills/<name>`，改为**整体复制到项目本�
 
 ---
 
-## 四之六、bdy-core 集成（百度网盘版本存储 → 工程树，2026-09-02 新增）
+## 四之六、bdy-core 集成（百度网盘版本存储 → 工程树，2026-09-02 新增，2026-09-03 修订）
 
-> 将外部 Go 仓库 `baiduyunStorage`（百度网盘客户端 + bdynd 分层时间线版本库）作为
-> **monorepo 内自管理的 Go 模块**接入，为前端「工程树」页面提供项目快照能力
-> （git worktree 快照 + bdynd 归档）。本轮不含对话记录快照（下一轮单独设计
-> encode/decode 与注入聊天）。
+> 将 `baiduyunStorage` 作为 **monorepo 内自管理的 Go 模块** 接入 `native/bdy-core/`，
+> 为工程树提供 **工作区目录原地快照**（bdynd 工作副本 = `primaryRoot`，不是 git worktree）。
 
-- **Go 模块落位**：整体复制进 `native/bdy-core/`（`internal/baidu`、`internal/bdynd`、
-  `internal/bdynd/timeline`、`internal/config`、`internal/lfs`、`pkg/baidund` 保留；
-  `internal/cli`、`cmd/*` CLI 入口舍弃），新增 `cmd/bdy-core` 纯库入口 main。
-  - 理由：仿 `native/waw-remote-agent` 先例（monorepo 自管理 Go 模块，构建/版本随仓库走，
-    部署脚本有 go 检测分支）；不做 submodule（避免双仓库同步负担与不可移植绝对路径）。
-- **集成通道**：agent-service **spawn 子进程 + stdin/stdout 4 字节大端长度前缀 JSON 帧 RPC**
-  （原样复用 `RemoteRpcClient` 帧编解码 + `spawn` 生命周期 + token 注入）。
-  - 理由：与 `waw-remote-agent` 完全同构；不加新端口/新 systemd unit/新鉴权层；
-    规避纯 TS 重写网盘客户端与版本库的风险。
-- **token 来源**：先读 `~/.config/bdy/config.json`（复用现有百度网盘授权），缺失则报错提示配置；
-  后续支持 `BDY_ACCESS_TOKEN` 环境变量兜底（用户已确认：A 优先、B 兜底）。
-- **后端新增模块**：`services/agent-service/src/api/bdy.controller.ts`（`@Controller('tree')`，
-  gateway 经 `AgentProxyController` 暴露 `/api/tree`）；业务层
-  `services/agent-service/src/business/bdy/`：
-  - `bdy-core.service.ts`：spawn bdy-core 子进程 + `RemoteRpcClient` 帧通信 + 生命周期
-    （`onModuleDestroy` 关闭，仿 `ssh-remote.service.ts`）
-  - `tree-snapshot.service.ts`：项目快照（git worktree + commit → bdynd 节点）
-  - `bdy-timeline.store.ts`：节点/快照元数据（Prisma `waw` schema 或内存，仿 workspace-projects.store）
-  - 模块装配：扁平 `AppModule` 直接加 `controllers`/`providers`，不新建 feature module。
-- **前端**：`ui.store` 加 `view: 'trees'` + 侧栏导航「工程树」+ `EngineeringTreePage`
-  （三栏：侧栏/树形画布/右详情抽屉）+ `treeApi` + `engineering-tree.store`。
-  树形画布用 Sugiyama 分层布局渲染 commit DAG，节点区分「当前 worktree / git 快照 /
-  bdynd 归档」三态；`WorktreeSwitcher` 显示当前 checkout 并支持一键切换。
-- **构建/部署影响**：Go toolchain 仅构建 bdy-core 时必需；`deploy-local-domain.sh` 已有
-  go 检测分支（`native/waw-remote-agent` 同款），追加 `native/bdy-core/build.sh` 步骤即可；
-  不新增 systemd unit（bdy-core 为 agent-service 子进程）；`start:local` 由
-  `BdyCoreService.onModuleInit` 惰性拉起，dev-runtime 零改动。
-- **数据围栏**：`.bdynd`/`.bdy` 目录必须落在 `resolve-execution-roots` 的 writable 根内；
-  timeline 版本库在 primaryRoot 内初始化，避免越权。
-- **路由声明顺序**：静态子路由（如 `tree/status`、`tree/timeline`）须在 `tree/:workspaceId/...`
-  之前声明（吸取 `workspaces/browse` 教训）。
-- **风险**：帧协议严格对齐 `maxFrameBytes`（16MB）；bdy-core 长任务（上传/checkpoint）需
-  `AbortSignal`/超时/进程组清理防孤儿；token 只经帧内 `token` 字段注入，不落日志。
+- **落位**：`internal/baidu`、`internal/bdynd`、`internal/bdynd/timeline`、`internal/auth`、
+  `internal/config`、`cmd/bdy-core`。已删除未接入产品的 CLI 面：`pkg/baidund`、`internal/repo`、
+  `internal/lfs`、以及 stash/rebase/merge/grep/pack/clone 等。
+- **通道**：agent-service spawn `dist/bdy-core` + `RemoteRpcClient` 长度前缀 JSON-RPC；
+  无独立端口/systemd unit。配置 `.waw/bdy/config.json`（`BDY_CONFIG_HOME`），
+  可用 `BDY_APP_KEY` / `BDY_SECRET_KEY` 覆盖。
+- **业务模块**：`bdy.controller.ts` + `bdy-core.service.ts` + `bdy-config.ts` + `bdy-core-logs.ts`。
+  不存在 `tree-snapshot.service.ts` / `bdy-timeline.store.ts` / `WorktreeSwitcher`。
+- **前端**：`/trees` 独立路由（刷新可直开）；`treeApi` 走真实 `/api/tree/*`；
+  画布为 commit DAG + 当前 checkout。
+- **本产品仓库当工作区**：`LooksLikeWawMonorepo` 时 `tree.switch` 只改 HEAD/对话，不回写文件
+  （避免冲掉 nest --watch）。独立项目根则原地 Checkout。
+- **数据**：`.bdynd/` 在 `primaryRoot` 内；对话对象见四之九；网盘路径见四之十。
 
 ---
 
-## 四之七、工程树前端 P0（2026-09-02 新增）
+## 四之七、工程树前端接入（2026-09-02；路由修订 2026-09-03）
 
-> 在 bdy-core 集成之上，落地前端「工程树」专注模式的第一期（P0）：
-> 侧栏新增导航项，主区渲染 commit 快照树 + 节点详情 + 新建快照并归档。
+> 侧栏「工程树」进入全屏页；地址为 `/trees`，不依赖先打开聊天工作区。
 
-- **导航接入**：`ui.store` 的 `AppView` 增加 `'trees'`；`AppLayout` 导航加「工程树」
-  （排在「聊天」之后）；`App.tsx` 的 `AppViews` 按现有保活+淡入淡出机制挂载
-  `EngineeringTreePage`（首次访问再挂载）。
-- **前端新增**：
-  - `web/src/stores/engineering-tree.store.ts`（工程根/节点/选中/当前 checkout/归档状态）
-  - `web/src/stores/tree-types.ts`（`TreeSnapshotNode`/`TreeNodeRaw`/`TimelineEntry` 等共享类型）
-  - `web/src/services/tree-api.ts`（调 `/api/tree/*`，`init/status/add/snapshot/list/timeline-status`）
-  - `web/src/components/engineering-tree/EngineeringTreePage.tsx`（三栏：header + commit 树 + 右详情/新建快照）
-  - `web/test/engineering-tree.test.tsx`（`decorateNodes` 装饰与 mock 冒烟）
-- **后端新增**：
-  - `services/agent-service/src/business/bdy/bdy-core.service.ts`：spawn `native/bdy-core/dist/bdy-core`
-    子进程 + `RemoteRpcClient` stdio 帧通信 + `onModuleDestroy` 关闭（惰性拉起，dev 零改动）
-  - `services/agent-service/src/api/bdy.controller.ts`：`@Controller('tree')` 提供
-    `init/status/add/snapshot/list/timeline-status`
-  - `app.module.ts` 装配 `BdyController` + `BdyCoreService`（扁平 providers）
-  - gateway `agent-proxy.controller.ts` 增加 `/api/tree/*` 转发（静态子路由全声明，无 `:id` 冲突）
-- **数据源说明**：P0 节点来自 `tree.list`（bdynd Git 风格版本库 commit），后端尚未实现真正的
-  git worktree 切换/restore（P1 补 `tree.switch/restore`）；「当前 HEAD」为前端乐观状态。
-- **验证**：web typecheck + 32 测试文件 182 用例全绿；agent-service 84 文件 461 用例全绿；
-  gateway 6 文件 22 用例全绿；bdy-core stdio `tree.list` 真实工作区冒烟通过。
+- 导航：`AppView` 含 `'trees'`，侧栏为 `<a href="/trees">`。
+- 页面：`EngineeringTreePage` + `CommitGraph` + `TreeSearchBar`。
+- 后端：`tree.init/status/add/snapshot/list/switch/checkout` + `netdisk.*`。
 
 ---
 
-## 四之八、工程树纯前端 mock 上线（2026-09-02 新增）
+## 四之八、工程树纯前端 mock（已废止）
 
-> 用户决策：**先限制只做前端，先把前端上线，接口都不接**。工程树页面改为纯前端
-> mock 版，不依赖后端 `/api/tree` 与 bdy-core，本地内存 + localStorage 持久化即可
-> 完整交互，前端先可见可上线。
+> 2026-09-02 曾用 localStorage mock 让页面先可见。现已接真实 `/api/tree` 与 bdy-core，
+> `MOCK_TREE_ROOT` 已删除，不再维护 mock 实现。
 
-- **tree-api 改纯前端 mock**：`web/src/services/tree-api.ts` 不再 `apiPost` 请求后端；
-  改为本地 `localStorage` 持久化（`waw.tree.mock.*`），提供
-  `init/status/add/snapshot/list/currentCheckout/switchTo/archivedMap/timelineStatus`。
-  - seed 3 个示例 commit 节点；`snapshot` 本地新增节点并成为当前 checkout；
-    `switchTo` 更新 checkout 并持久化。
-  - 接口形状保留真实后端签名（后续接 bdy-core 时仅替换实现，不动调用方）。
-- **页面去后端依赖**：`EngineeringTreePage` 移除 `workspacesApi.list` 调用，改用固定
-  mock 工程（`MOCK_TREE_ROOT = /workspaces/demo-project`）；「切换到此节点」调用
-  `treeApi.switchTo` 真实持久化。
-- **不影响后端**：agent-service `BdyController`/`BdyCoreService`、gateway `/api/tree/*`
-  代理、`native/bdy-core` 保留（供后续 P1 接入，前端 mock 版不调用）。
-- **验证**：web typecheck 通过；eslint 通过；32 测试文件 184 用例全绿（含 4 个 mock
-  本地闭环用例：seed 列表 / snapshot 新增 + checkout / switchTo 持久化 / decorateNodes）；
-  `pnpm --filter @waw/web build` 成功（产物可上线）。
+---
+
+## 四之九、工程树节点绑定对话 + 回溯必分叉（2026-09-02 新增）
+
+> baidustorage timeline 四表（`nodes` / `blocks` / `refs` / `objects`）与 NodeBlock
+> delta/object 格式不改。补的是**约定**：对话是节点上的普通内容对象；从非最新节点
+> 再 commit **一律分叉**（用时间戳判定是否回溯，不再比较描述/功能特征）。
+
+- **节点身份**：`nodes.node_id` = bdynd commit OID；`parent_id` / `branch` / `seq` /
+  `timestamp_ms` / `message` 仍只描述项目快照元数据。对话不进这些列。
+- **对话绑定（不改表）**：
+  1. 把当时会话的 `MemorySnapshot`（`uiMessages` + `llmMessages` + checkpoint/goal/plan）
+     序列化为 JSON，内容寻址 `sha256:…`，写入 `timeline/objects/<oid>`，并
+     `objects` 表 `RecordObject`（`block_id` = 该 node block）。
+  2. NodeBlock 增加一条普通 upsert：`path = .waw/conversation.json`，`object_id = oid`。
+     与 `a.txt` 同机制；`ConversationPath` 只是保留路径，不是新 schema。
+  3. 一个节点至多一个对话对象（严格对应）。新 commit 拍当下整段对话，不做对话 diff。
+- **回溯 / 重塑**：`tree.switch` 按 commit 恢复工作区文件，并读出该节点的 conversation
+  blob，交给 agent-service `applySnapshot` 覆盖当前会话 UI+LLM memory。用户等于回到
+  该时间点的项目 + 对话，之后的历史仍留在树上。
+- **分叉规则（时间戳，无描述比对）**：
+  - 全图最新节点 = `max(timestamp_ms)`（并列再比 `seq`）。
+  - 当前 checkout / 选中节点 **就是** 最新 → 下一次 commit 沿当前 `branch` 线性追加。
+  - 选中节点 **不是** 最新（用户从途中某点重新开发）→ **一定分叉**：
+    `parent_id = 选中节点`，新 `branch` 由说明生成，`seq` 从该分支 1 起。
+    理由：若下一 commit 与旧线相同，用户不会去选旧节点再 commit。
+- **本轮不做**：对话列新表、改 NodeBlock header 字段。网盘路径与凭据等待见四之十。
+
+---
+
+## 四之十、网盘约定路径与凭据异常等待（2026-09-03 新增）
+
+> 依据百度网盘开放平台《权限与配额》：第三方应用只能使用 `/apps/{appname}`
+> （用户侧展示 `/我的应用数据/{appname}`）。本应用 `appname` = `baiduyunStorage`。
+
+- **固定根**：`/apps/baiduyunStorage`。工程树项目目录：
+  `/apps/baiduyunStorage/nd/repos/<repo>/`（其下 `archives/` `refs/` `objects/`）。
+- **凭据**：用户登录或粘贴 `access_token` 确认。产品有效期 **1 个月**（2592000s，
+  与开放平台 access_token 默认 TTL 对齐；更长的值截到 30 天）。
+- **过期 = 异常等待**：snapshot 仍然只写本地；未上传节点记在
+  `.bdynd/timeline/sync-wait.json`（不是新 SQLite 表）。用户更新凭据后
+  `netdisk.sync.flush` 推送暂存队列。
+- **本轮不做**：CLI、改四表。

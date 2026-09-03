@@ -12,22 +12,20 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
-	"baiduyunStorage/internal/baidu"
 	"baiduyunStorage/internal/bdynd"
 	"baiduyunStorage/internal/bdynd/timeline"
-	"baiduyunStorage/internal/config"
 )
 
 const maxFrameBytes = 16 << 20
 
 type request struct {
-	ID     string          `json:"id"`
-	Method string          `json:"method"`
-	Token  string          `json:"token"`
-	Params json.RawMessage `json:"params"`
+	ID        string          `json:"id"`
+	Method    string          `json:"method"`
+	Token     string          `json:"token"`
+	RequestID string          `json:"requestId,omitempty"`
+	Params    json.RawMessage `json:"params"`
 }
 
 type response struct {
@@ -57,19 +55,33 @@ type addParams struct {
 }
 
 type snapshotParams struct {
-	Root    string `json:"root"`
-	Message string `json:"message"`
-	// 归档到 bdynd timeline（真网盘）默认关闭；P0 先落本地
-	Archive bool `json:"archive,omitempty"`
+	Root         string          `json:"root"`
+	Message      string          `json:"message"`
+	ParentID     string          `json:"parentId,omitempty"`
+	Conversation json.RawMessage `json:"conversation,omitempty"`
+	Archive      bool            `json:"archive,omitempty"`
 }
 
 type snapshotResult struct {
-	CommitID string   `json:"commitId"`
-	ParentID string   `json:"parentId,omitempty"`
-	Seq      uint64   `json:"seq"`
-	Branch   string   `json:"branch"`
-	Message  string   `json:"message"`
-	Files    []string `json:"files,omitempty"`
+	CommitID string     `json:"commitId"`
+	ParentID string     `json:"parentId,omitempty"`
+	Seq      uint64     `json:"seq"`
+	Branch   string     `json:"branch"`
+	Message  string     `json:"message"`
+	Files    []string   `json:"files,omitempty"`
+	Forked   bool       `json:"forked,omitempty"`
+	Sync     syncReport `json:"sync"`
+}
+
+type syncReport struct {
+	State        string `json:"state"`
+	Reason       string `json:"reason,omitempty"`
+	Exception    bool   `json:"exception,omitempty"`
+	Pending      int    `json:"pending"`
+	Message      string `json:"message,omitempty"`
+	RemoteRoot   string `json:"remoteRoot,omitempty"`
+	AppRoot      string `json:"appRoot,omitempty"`
+	UserVisible  string `json:"userVisibleRoot,omitempty"`
 }
 
 type listResult struct {
@@ -93,9 +105,9 @@ type timelineStatusParams struct {
 
 // core 持有按 root 缓存的 bdynd.Repo，避免每次调用重复 Open。
 type core struct {
-	creds    config.Config
-	mu        chan struct{} // 1 个并发槽，串行化写操作
-	repos     map[string]*bdynd.Repo
+	mu          chan struct{}
+	repos       map[string]*bdynd.Repo
+	transferFor func() timeline.RemoteTransfer
 }
 
 func newCore() *core {
@@ -104,18 +116,6 @@ func newCore() *core {
 		repos: make(map[string]*bdynd.Repo),
 	}
 	return c
-}
-
-func (c *core) loadConfig() (config.Config, error) {
-	if c.creds.AccessToken != "" {
-		return c.creds, nil
-	}
-	cfg, err := config.LoadActive()
-	if err != nil {
-		return config.Config{}, err
-	}
-	c.creds = cfg
-	return cfg, nil
 }
 
 func (c *core) repo(root string) (*bdynd.Repo, error) {
@@ -136,6 +136,10 @@ func (c *core) lock() func() {
 }
 
 func (c *core) handle(ctx context.Context, req request) response {
+	if req.RequestID != "" {
+		ctx = timeline.WithRequestID(ctx, req.RequestID)
+	}
+	timeline.DefaultJSONLogger("rpc").Log(ctx, timeline.LogEvent{Op: "rpc", Message: req.Method})
 	resp := response{ID: req.ID}
 	switch req.Method {
 	case "ping":
@@ -146,7 +150,7 @@ func (c *core) handle(ctx context.Context, req request) response {
 	case "tree.init":
 		var p treeInitParams
 		if err := decodeParams(req.Params, &p); err != nil {
-			return fail(resp, err)
+			return fail(ctx, resp, err)
 		}
 		root := filepath.Clean(p.Root)
 		remoteRoot := p.RemoteRoot
@@ -157,9 +161,12 @@ func (c *core) handle(ctx context.Context, req request) response {
 		defer unlock()
 		r, err := bdynd.Init(root, bdynd.InitOptions{RemoteName: bdynd.DefaultRemote, RemoteRoot: remoteRoot})
 		if err != nil {
-			return fail(resp, err)
+			return fail(ctx, resp, err)
 		}
 		c.repos[root] = &r
+		if store, err := c.localStore(r); err == nil {
+			store.Close()
+		}
 		resp.OK = true
 		resp.Result = treeInitResult{Dir: r.Dir}
 		return resp
@@ -167,13 +174,13 @@ func (c *core) handle(ctx context.Context, req request) response {
 	case "tree.status":
 		var p statusParams
 		if err := decodeParams(req.Params, &p); err != nil {
-			return fail(resp, err)
+			return fail(ctx, resp, err)
 		}
 		unlock := c.lock()
 		defer unlock()
 		st, err := c.repoStatus(p.Root)
 		if err != nil {
-			return fail(resp, err)
+			return fail(ctx, resp, err)
 		}
 		resp.OK = true
 		resp.Result = st
@@ -181,20 +188,20 @@ func (c *core) handle(ctx context.Context, req request) response {
 	case "tree.add":
 		var a addParams
 		if err := decodeParams(req.Params, &a); err != nil {
-			return fail(resp, err)
+			return fail(ctx, resp, err)
 		}
 		unlock := c.lock()
 		defer unlock()
 		r, err := c.repo(filepath.Clean(a.Root))
 		if err != nil {
-			return fail(resp, err)
+			return fail(ctx, resp, err)
 		}
 		paths := a.Paths
 		if len(paths) == 0 {
 			paths = []string{"."}
 		}
 		if err := bdynd.Add(*r, paths); err != nil {
-			return fail(resp, err)
+			return fail(ctx, resp, err)
 		}
 		resp.OK = true
 		resp.Result = map[string]interface{}{"added": paths}
@@ -203,29 +210,13 @@ func (c *core) handle(ctx context.Context, req request) response {
 	case "tree.snapshot":
 		var p snapshotParams
 		if err := decodeParams(req.Params, &p); err != nil {
-			return fail(resp, err)
+			return fail(ctx, resp, err)
 		}
 		unlock := c.lock()
 		defer unlock()
-		r, err := c.repo(p.Root)
+		out, err := c.snapshotTree(ctx, p)
 		if err != nil {
-			return fail(resp, err)
-		}
-		commit, err := bdynd.Commit(*r, bdynd.CommitOptions{Message: p.Message})
-		if err != nil {
-			return fail(resp, err)
-		}
-		out := snapshotResult{
-			CommitID: commit.OID,
-			ParentID: commit.Parent,
-			Branch:   bdyndBranch(*r),
-			Message:  commit.Message,
-		}
-		if p.Archive {
-			out.Seq, out.Files, err = c.archiveNode(ctx, *r, commit)
-			if err != nil {
-				return fail(resp, err)
-			}
+			return fail(ctx, resp, err)
 		}
 		resp.OK = true
 		resp.Result = out
@@ -234,115 +225,139 @@ func (c *core) handle(ctx context.Context, req request) response {
 	case "tree.list":
 		var p statusParams
 		if err := decodeParams(req.Params, &p); err != nil {
-			return fail(resp, err)
+			return fail(ctx, resp, err)
 		}
 		unlock := c.lock()
 		defer unlock()
-		r, err := c.repo(p.Root)
+		out, err := c.listNodes(p.Root)
 		if err != nil {
-			return fail(resp, err)
-		}
-		logs, err := bdynd.Log(*r, bdynd.LogOptions{Limit: 500})
-		if err != nil {
-			return fail(resp, err)
-		}
-		nodes := make([]nodeInfo, 0, len(logs))
-		// Log 新->旧；反转为旧->新，seq 递增
-		for i := len(logs) - 1; i >= 0; i-- {
-			it := logs[i]
-			nodes = append(nodes, nodeInfo{
-				CommitID: it.OID,
-				ParentID: it.Parent,
-				Branch:   bdyndBranch(*r),
-				Seq:      uint64(len(nodes) + 1),
-				Message:  it.Message,
-				TimeMs:   uint64(it.Time.UnixMilli()),
-			})
+			return fail(ctx, resp, err)
 		}
 		resp.OK = true
-		resp.Result = listResult{Nodes: nodes}
+		resp.Result = out
+		return resp
+
+	case "tree.switch":
+		var p switchParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.switchNode(ctx, p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "tree.checkout":
+		var p checkoutParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.currentCheckout(p.Root)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
 		return resp
 
 	case "timeline.status":
 		var p timelineStatusParams
 		if err := decodeParams(req.Params, &p); err != nil {
-			return fail(resp, err)
+			return fail(ctx, resp, err)
 		}
-		cfg, err := c.loadConfig()
+		unlock := c.lock()
+		defer unlock()
+		st, err := timelineStatusLocal(p.Root)
 		if err != nil {
-			return fail(resp, err)
-		}
-		st, err := timelineStatus(p.Root, cfg)
-		if err != nil {
-			return fail(resp, err)
+			return fail(ctx, resp, err)
 		}
 		resp.OK = true
 		resp.Result = st
 		return resp
 
-	default:
-		return fail(resp, fmt.Errorf("unknown method %q", req.Method))
-	}
-}
-
-// archiveNode：把刚生成的 commit 作为 NodeMeta + delta 落 timeline Store。
-func (c *core) archiveNode(ctx context.Context, r bdynd.Repo, commit bdynd.CommitObject) (uint64, []string, error) {
-	cfg, err := c.loadConfig()
-	if err != nil {
-		return 0, nil, err
-	}
-	root := r.Root
-	remoteRoot := r.Config.Remotes[bdynd.DefaultRemote]
-	if remoteRoot == "" {
-		remoteRoot = baidundDefaultRemoteRoot(filepath.Base(root))
-	}
-	layout := timeline.NewLayout(filepath.Join(r.Dir, "timeline"))
-	remote := timeline.NewRemoteLayout(remoteRoot)
-	transfer := timeline.BaiduTransfer{Client: baidu.NewClient(cfg)}
-	store, err := timeline.NewStore(
-		filepath.Join(r.Dir, "timeline", "index.sqlite"),
-		layout, remote, transfer, timeline.DefaultConfig(),
-	)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer store.Close()
-
-	// 生成 delta：P0 简化为全量 upsert 一次（对象级复用由 bdynd 完成）
-	ops, refs, err := buildFullDelta(r)
-	if err != nil {
-		return 0, nil, err
-	}
-	lastSeq, err := store.LastNodeSeq(bdyndBranch(r))
-	if err != nil {
-		return 0, nil, err
-	}
-	seq := lastSeq + 1
-	node := timeline.NodeMeta{
-		CommitID:    commit.OID,
-		ParentID:    commit.Parent,
-		Branch:      bdyndBranch(r),
-		Seq:         seq,
-		Author:      authorOf(r),
-		TimestampMs: uint64(commit.Time.UnixMilli()),
-		Message:     commit.Message,
-	}
-	if _, err := store.FlushNode(ctx, node, ops, refs); err != nil {
-		return 0, nil, err
-	}
-	// 达到段阈值时构建 segment 并上传（远端写入采用「先块后索引后 ref」安全序）
-	if seq%uint64(timeline.DefaultSegmentSize) == 0 {
-		if err := maybeBuildAndUploadSegment(ctx, store, bdyndBranch(r)); err != nil {
-			return 0, nil, err
+	case "netdisk.status":
+		var p statusParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
 		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.netdiskStatus(p.Root)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "netdisk.auth.begin":
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.netdiskBeginAuth(ctx)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "netdisk.auth.poll":
+		var p netdiskAuthPollParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.netdiskPollAuth(ctx, p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "netdisk.auth.import":
+		var p netdiskAuthImportParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.netdiskImportToken(ctx, p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "netdisk.sync.flush":
+		var p statusParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.flushNetdisk(ctx, p.Root)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	default:
+		return fail(ctx, resp, fmt.Errorf("unknown method %q", req.Method))
 	}
-	_ = store.UpdateRef(ctx, bdyndBranch(r), commit.OID)
-	files := make([]string, 0, len(ops))
-	for _, op := range ops {
-		files = append(files, op.Path)
-	}
-	return seq, files, nil
 }
+
 
 // ---- 帧编解码 ----
 
@@ -353,7 +368,12 @@ func decodeParams(raw json.RawMessage, out interface{}) error {
 	return json.Unmarshal(raw, out)
 }
 
-func fail(resp response, err error) response {
+func fail(ctx context.Context, resp response, err error) response {
+	timeline.DefaultJSONLogger("rpc").Log(ctx, timeline.LogEvent{
+		Level:   timeline.LevelError,
+		Op:      "rpc",
+		Message: err.Error(),
+	})
 	resp.OK = false
 	resp.Error = err.Error()
 	return resp
@@ -420,7 +440,7 @@ func mustJSON(v interface{}) []byte {
 func main() {
 	ctx := context.Background()
 	if err := serve(ctx, os.Stdin, os.Stdout); err != nil {
-		fmt.Fprintln(os.Stderr, "bdy-core:", err)
+		timeline.DefaultJSONLogger("rpc").Log(ctx, timeline.LogEvent{Level: timeline.LevelError, Op: "exit", Message: err.Error()})
 		os.Exit(1)
 	}
 }
@@ -428,8 +448,7 @@ func main() {
 // ---- 小工具（自包含，不引 CLI）----
 
 func baidundDefaultRemoteRoot(repoName string) string {
-	repoName = strings.Trim(strings.TrimSpace(repoName), "/")
-	return "/apps/baiduyunStorage/nd/repos/" + repoName
+	return timeline.AppRepoRoot(repoName)
 }
 
 func bdyndBranch(r bdynd.Repo) string {
@@ -440,13 +459,12 @@ func bdyndBranch(r bdynd.Repo) string {
 }
 
 func authorOf(r bdynd.Repo) string {
-	// P0：不依赖 git 环境，统一作者
 	_ = r
 	return "bdy-core"
 }
 
 func (c *core) repoStatus(root string) (map[string]interface{}, error) {
-	r, err := c.repo(root)
+	r, err := c.ensureRepo(root)
 	if err != nil {
 		return nil, err
 	}
@@ -463,49 +481,4 @@ func (c *core) repoStatus(root string) (map[string]interface{}, error) {
 		"modified":   st.Modified,
 		"deleted":    st.Deleted,
 	}, nil
-}
-
-// buildFullDelta：P0 简化为把工作区所有跟踪文件作为 upsert delta 输出。
-func buildFullDelta(r bdynd.Repo) ([]timeline.DeltaOp, []timeline.ObjectRef, error) {
-	_ = r
-	// 占位：bdynd 已按 SHA-256 内容寻址对象复用；此处先返回空 delta，
-	// 待 P1 接 bdynd 文件遍历与 tree 展开时补全。
-	return nil, nil, nil
-}
-
-func maybeBuildAndUploadSegment(ctx context.Context, store *timeline.Store, branch string) error {
-	pending, err := store.DB.BlocksByState(timeline.StatePending)
-	if err != nil {
-		return err
-	}
-	if len(pending) == 0 {
-		return nil
-	}
-	// P0：先只确认 pending 存在；真正的 segment 组装在 P1 接 timeline Flush 语义。
-	_ = ctx
-	_ = branch
-	return nil
-}
-
-func timelineStatus(root string, cfg config.Config) (map[string]interface{}, error) {
-	r, err := bdynd.Open(root)
-	if err != nil {
-		return nil, err
-	}
-	remoteRoot := r.Config.Remotes[bdynd.DefaultRemote]
-	if remoteRoot == "" {
-		remoteRoot = baidundDefaultRemoteRoot(filepath.Base(r.Root))
-	}
-	layout := timeline.NewLayout(filepath.Join(r.Dir, "timeline"))
-	remote := timeline.NewRemoteLayout(remoteRoot)
-	transfer := timeline.BaiduTransfer{Client: baidu.NewClient(cfg)}
-	store, err := timeline.NewStore(
-		filepath.Join(r.Dir, "timeline", "index.sqlite"),
-		layout, remote, transfer, timeline.DefaultConfig(),
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer store.Close()
-	return store.Status(context.Background())
 }

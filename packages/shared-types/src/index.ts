@@ -289,9 +289,11 @@ export type AgentStreamEvent =
       hasMoreOlder?: boolean
       /** 会话 UI 消息总数（未窗口前） */
       totalCount?: number
-      /** 重连时后台仍在运行的任务快照（前端据此恢复 busy + 中断按钮） */
+      /** 重连时后台仍在运行的任务快照（前端据此恢复 busy + 中断按钮 + 本轮计时） */
       activeRun?: {
         requestId: string
+        /** 本轮 run 开始时间（ISO）；刷新/重连后前端用它续计时，而不是从 0 再计 */
+        startedAt?: string
         /** 半截正文（若有） */
         text?: string
         /** 半截结构化块（若有） */
@@ -619,8 +621,8 @@ export interface Agent {
   createdAt: string
 }
 
-/** 插件 Hub 聚合类型：MCP server / Skill / 通用 Plugin 包 */
-export type PluginKind = 'mcp' | 'skill' | 'plugin'
+/** 插件 Hub 聚合类型：MCP server / Skill / 通用 Plugin 包 / 内置 hook（无工具、仅执行后钩子） */
+export type PluginKind = 'mcp' | 'skill' | 'plugin' | 'hook'
 
 /** Hub 条目运行态（仅 MCP 有 connected/error；其余为 installed/disabled） */
 export type PluginHubStatus = 'installed' | 'connected' | 'error' | 'disabled'
@@ -804,7 +806,7 @@ export interface ToolDefinition {
   /** 所属 Hub 条目 id */
   pluginId?: string
   pluginName?: string
-  /** 内置工具族系（workflow/fs/shell/sandbox/plugin/tool/web/session/workspace/cmd/misc）；非内置工具缺省 */
+  /** 内置工具族系（workflow/fs/shell/sandbox/plugin/tool/web/session/workspace/cmd/misc/code）；非内置工具缺省 */
   category?: string
   /** 内置工具使用规范（自动注入 system prompt 帮助段）；未填则不生成独立帮助条目 */
   usage?: string

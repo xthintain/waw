@@ -321,6 +321,59 @@ func (s *Store) LastNodeSeq(branch string) (uint64, error) {
 	return s.DB.LastNodeSeq(branch)
 }
 
+// ListAllNodes returns every timeline node (all branches).
+func (s *Store) ListAllNodes() ([]NodeMeta, error) {
+	return s.DB.NodesAll()
+}
+
+// WriteConversationBlob stores the opaque conversation JSON as a normal
+// content-addressed object and indexes it on the node block.
+func (s *Store) WriteConversationBlob(payload []byte, blockID string) (ObjectRef, error) {
+	oid := ConversationObjectID(payload)
+	if err := os.MkdirAll(s.Layout.ObjectsDir(), 0o755); err != nil {
+		return ObjectRef{}, err
+	}
+	path := s.Layout.ObjectPath(oid)
+	if err := os.WriteFile(path, payload, 0o644); err != nil {
+		return ObjectRef{}, err
+	}
+	ref := ObjectRef{
+		ObjectID: oid,
+		Size:     uint64(len(payload)),
+		SHA256:   HashBytes(payload),
+	}
+	if err := s.DB.RecordObject(ref, blockID); err != nil {
+		return ObjectRef{}, err
+	}
+	return ref, nil
+}
+
+// LoadConversationJSON reads the conversation object bound to a node, if any.
+func (s *Store) LoadConversationJSON(nodeID string) ([]byte, error) {
+	blockID, err := s.DB.NodeBlockID(nodeID)
+	if err != nil || blockID == "" {
+		return nil, err
+	}
+	blockPath := filepath.Join(s.Layout.PendingDir(), blockID+".block")
+	data, err := os.ReadFile(blockPath)
+	if err != nil {
+		return nil, nil
+	}
+	_, ops, _, err := decodeNodeBlock(data)
+	if err != nil {
+		return nil, err
+	}
+	oid := ConversationOIDFromOps(ops)
+	if oid == "" {
+		return nil, nil
+	}
+	payload, err := os.ReadFile(s.Layout.ObjectPath(oid))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	return payload, err
+}
+
 func (s *Store) log(ctx context.Context, level LogLevel, op, blockID, msg string) {
 	if s.Log != nil {
 		s.Log.Log(ctx, LogEvent{Level: level, Op: op, BlockID: blockID, Message: msg})

@@ -152,7 +152,7 @@ export function PluginManager() {
       <div className="relative min-h-[12rem]">
         <TabPane active={hubTab === 'plugins'}>
           <div className="mb-4 flex flex-wrap gap-2 text-sm">
-            {(['all', 'mcp', 'skill', 'plugin'] as const).map((kind) => (
+            {(['all', 'mcp', 'skill', 'plugin', 'hook'] as const).map((kind) => (
               <button
                 key={kind}
                 type="button"

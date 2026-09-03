@@ -2,138 +2,122 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## 项目一句话
+## 项目概览
 
-WebUI AI Agent 工作区：多用户/团队在浏览器创建、配置、运行 AI agent 并实时查看输出。已填充核心闭环（本地账号 + JWT 会话、网关鉴权转发、agent-service WS 流式运行/中断、前端登录页 + 聊天 UI）；多步编排/HITL/会话持久化为扩展项。
+WebUI AI Agent 工作区：多用户/团队通过浏览器创建、配置和运行 AI agent，并实时查看输出。当前代码已覆盖本地账号/JWT、WebSocket 流式会话与中断、工具调用与 HITL、MCP/插件 Hub、会话与 memory 持久化、工作流图执行、附件和 SSH 远程工具执行；`workspace-service` 仍是预留目录，不是实际持久化服务。
 
-## 技术决策摘要
+关键技术：Node.js 20+、NestJS、TypeScript、React + Vite（CSR）、Zustand、React Query、Prisma/PostgreSQL、pnpm workspace、Vitest、pino。文件默认落本地文件系统，可选 MinIO；Redis/Nacos/MinIO/Unleash 等 Docker 组件不是核心登录/聊天路径的启动前提。
 
-完整决策与理由见 `docs/project-principles.md`（每项含来源 Q 编号/用户设定/调研证据）。
+架构决策与理由见 `docs/project-principles.md`，运行时细节见 `docs/architecture.md`。
 
-| 层            | 选型                                                                             |
-| ------------- | -------------------------------------------------------------------------------- |
-| 后端          | Node.js + NestJS + TypeScript（微服务）                                          |
-| agent 运行时  | 自研可中断 async generator（流式 + 中断）；LangGraph.js 为多步/HITL 升级路径     |
-| 实时          | WebSocket（双向：流式输出 + 中断/工具确认）                                      |
-| 前端          | React + Vite（CSR，功能密集 dashboard）+ Zustand + React Query                   |
-| ORM           | Prisma                                                                           |
-| 配置+服务发现 | Nacos                                                                            |
-| 认证          | OAuth2 + 本地账号兜底，JWT 会话                                                  |
-| 文件存储      | MinIO                                                                            |
-| Feature Flags | Unleash                                                                          |
-| 日志          | pino 结构化 + request id 贯穿（Q72 门槛，骨架即就位）                            |
-| 构建          | Vite + tsc/swc + pnpm（Q71 门槛，最少依赖）                                      |
-| 工程          | pnpm workspace / ESLint+Prettier 严格 / Vitest / Conventional Commits / Git Flow |
-
-**偏离规范默认**：后端架构（微服务，默认模块化单体）、配置管理（Nacos，默认 .env）、仓库组织（Monorepo，默认 Polyrepo）、前端渲染（CSR，默认 SSR）。均为用户明确指定或落在 Q7 适用场景，详见 project-principles.md「偏离默认项汇总」。
-
-## 构建 / 测试 / Lint 命令
+## 常用命令
 
 ```bash
-pnpm install                       # 安装
-pnpm dev                           # 并行启动全部（需先 docker compose 基础设施）
-pnpm build                         # 构建全部 workspace
-pnpm test                          # 全部测试（Vitest）
-pnpm --filter <pkg> test           # 单个 workspace 测试
-pnpm --filter <pkg> test -- <file> # 单个测试文件
-pnpm lint                          # ESLint 全量
-pnpm typecheck                     # TS 类型检查
-pnpm format:check                  # Prettier 检查
-docker compose -f infra/docker-compose.yml up -d   # 基础设施
+pnpm install                         # 安装全部 workspace 依赖
+pnpm setup                           # 首次初始化 .env、嵌入式 PostgreSQL 和 Prisma schema
+pnpm start:local                     # 推荐：跨平台本地运行，统一入口 http://127.0.0.1:8787
+pnpm stop:local                      # 停止本地 orchestrator 和子进程
+pnpm status:local                    # 查看本地运行状态
+
+pnpm dev                             # 高级热重载；需自行提供 PostgreSQL/固定端口环境
+pnpm dev:backend                     # 只启动三个后端服务
+pnpm build                           # 构建全部 workspace
+pnpm build:backend                   # 构建 shared-types 和三个后端
+pnpm test                            # 运行有 test 脚本的 workspace 测试
+pnpm lint                            # ESLint 全量检查
+pnpm typecheck                       # TypeScript 全量类型检查
+pnpm format:check                    # Prettier 检查
 ```
 
-Workspace 包名：`@waw/gateway` `@waw/agent-service` `@waw/auth-service` `@waw/workspace-service` `@waw/web` `@waw/shared-types`（waw = webui-agent-workspace）。
+定向测试：
 
-## 工具调用规范（必须遵守）
+```bash
+pnpm --filter @waw/agent-service test
+pnpm --filter @waw/agent-service test -- test/plan-hitl.test.ts
+pnpm --filter @waw/llm-compat test -- test/strict-schema.test.ts
+```
 
-Agent 执行任务时，工具调用必须走**真正的 function-call / tool-call**，否则工具无法执行：
+并非每个 workspace 都定义了 `test` 脚本；`logger`、`shared-types`、`dev-runtime` 当前没有独立测试命令。
 
-- **不要把工具调用输入到正文里**。需要调用工具时，必须发出结构化的 tool-call（function-call）。**禁止**在正文/思考中以 `<invoke>`、`<tool_call>`、XML 标签、伪代码或文字描述等方式"假装"调用——这些不会真正执行，等同未调用。
-- 内置工具已在 `tools[]` 中直接可用，可直接 function-call，无需 search/load。
-- 扩展工具 / MCP 插件：先 `search_tools` 查简要信息，再 `load_tools` 加载详情后才能真正调用。
-- 需要读文件 / 跑命令时，立即 function-call `read_file` / `shell_exec` 等，不要只写"让我去看看…"而不发出调用。
-- 工具结果显示后，用自然语言简要总结；**不要**在正文粘贴原始 JSON / shell 输出。
-- 若上一条 side-effect 工具（如 shell_exec 黑名单命中、部署重启服务等）需要确认或被拒绝，应停下来同步，不擅自扩大范围。
+其他已提供流程：
 
-## 工具执行纪律（必须遵守）
+```bash
+pnpm db:init                          # 确保 PostgreSQL 和 schema 可用（一次性）
+pnpm db:serve                         # 确保数据库可用并保持嵌入式 PG 常驻
+pnpm restart:backend                  # 重启本机后端
+pnpm build:remote-agent               # 构建 Go SSH remote agent
+pnpm smoke:slash                      # slash 命令 smoke
+pnpm smoke:compress                   # 上下文压缩 smoke
+pnpm smoke:stream                     # 流式聊天 smoke
+pnpm smoke:format                     # 格式化链路 smoke
+```
 
-以下为 Agent 执行 `shell_exec` / 文件读写时的行为约束，违反会导致冗余操作或内容损坏：
+仅当需要可选基础设施时运行：
 
-- **shell_exec 默认 cwd 已是仓库根目录**（`/home/xthintain/projects/webui-agent-workspace`），进程已在该目录启动。**禁止**再写 `cd /home/xthintain/projects/webui-agent-workspace` 或 `cd /home/xthintain/projects/webui-agent-workspace && …`。
-- 进子目录：用**相对路径**（如 `services/agent-service`），或用 `shell_exec.cwd` 参数（须在可写根内），不要用绝对 `cd`。
-- **写文件 / 命令内容一律给原始文本**：真实换行、真实引号，直接写原样内容。**不要**自写转义序列（如 `\n`、`"`、`\\`）协议 JSON 会自动处理引号转义，不需要模型手工转义。
-- `write_file` 内容里要换行就用真实换行；引号就用真实引号。若发现内容出现字面量 `\n` 或 `"`，说明写错了，应改为原始字符。
+```bash
+docker compose -f infra/docker-compose.yml up -d
+```
 
-## 部署约定（必须遵守）
+## 运行拓扑
 
-完整说明见 [`docs/deploy-local.md`](docs/deploy-local.md)。
+| 模式              | 浏览器入口               | 启动方式             | 用途                                                        |
+| ----------------- | ------------------------ | -------------------- | ----------------------------------------------------------- |
+| 本地 orchestrator | `http://127.0.0.1:8787/` | `pnpm start:local`   | 推荐开发路径；`@waw/dev-runtime` 管理数据库、进程和统一反代 |
+| 固定端口热重载    | `http://127.0.0.1:5173/` | `pnpm dev`           | 自行管理 PostgreSQL；Vite 与后端分端口运行                  |
+| systemd 本机生产  | `http://127.0.0.1:3000/` | `pnpm deploy:domain` | gateway 提供 SPA、`/api` 和同源 `/agent` WS                 |
 
-### 入口与端口
+生产拓扑中 gateway `:3000` 是唯一浏览器入口；agent-service `:3001` 和 auth-service `:3002` 是内部服务。完整部署说明见 `docs/deploy-local.md`。
 
-| 模式                    | 浏览器入口                 | 启动                 |
-| ----------------------- | -------------------------- | -------------------- |
-| **本机生产（systemd）** | **http://127.0.0.1:3000/** | `pnpm deploy:domain` |
-| 跨平台开发              | http://127.0.0.1:8787/     | `pnpm start:local`   |
-| 高级热重载              | http://127.0.0.1:5173/     | `pnpm dev`           |
+**禁止自动部署：**除非用户在当前请求中明确要求部署/发布/deploy，否则不得运行 `pnpm deploy:domain`、`deploy-local-domain*` 或等价流程。明确要求部署时使用 `scripts/deploy-local-domain-bg.sh`，因为重启 agent-service 会断开当前 WebSocket。
 
-本机生产由 **gateway :3000** 直接提供：静态 SPA（`WEB_DIST=web/dist`）+ `/api` + 同源 `/agent` WebSocket 反代到 agent-service :3001。auth-service 在 :3002，仅经 gateway 访问。
+## 架构与依赖边界
 
-### 命令与日志
+### 请求与实时数据流
 
-- **禁止自动部署**：除非用户在本轮明确说「部署 / 发布 / deploy」，否则不得启动 `deploy-local-domain` / `deploy-local-domain-bg` 或等价流程。
-- 用户明确要求部署时：用后台包装启动（输出重定向到日志文件），因为部署会重启后端 service、打断当前对话。
-- 推荐：`bash scripts/deploy-local-domain-bg.sh` —— 写约定 log/pid，优先 `systemd-run --user`（对话结束也不杀构建）。
-- 直接前台：`bash scripts/deploy-local-domain.sh`（构建完再切流重启，缩短不可用窗口）。
-- 部署日志：`/tmp/waw-deploy/deploy-run.log`；PID：`/tmp/waw-deploy/deploy.pid`。
-- 服务运行日志：`/tmp/waw-logs/{gateway,agent,auth}.log`（unit 含 `ExecStartPre=/bin/mkdir -p /tmp/waw-logs`）。
-- systemd：`systemctl --user status waw.target`；单元在 `infra/systemd/`。
+- HTTP：浏览器 → gateway `/api` → auth-service 或 agent-service。gateway 负责入口鉴权、代理和聚合，不承载业务规则。
+- 实时运行：浏览器 → gateway 同源 `/agent` → agent-service WebSocket → agent runner/LLM/tool loop；中断和 HITL 响应沿同一连接反向传递。
+- `requestId` 在 gateway、后端、WS 事件和日志之间透传；排障时优先用它关联全链路。
+- gateway 会合并连续流式帧；协议契约以 `@waw/shared-types` 为准，不要在前后端分别复制事件类型。
 
-### 部署行为
+### 后端职责
 
-- 构建后端 + `web` 生产包 → 安装/更新 user systemd units → 重启 `waw-postgres`、`waw-auth-service`、`waw-agent-service`、`waw-gateway`。
-- 健康检查：`3000/3001/3002` 的 `/health` + `3000/` 返回 HTML。
-- 部署会重启 agent-service 导致 WebSocket 断开（前端暂时看不到对话），属正常现象；完成后刷新页面即可。
-- 部署前先确认是否有新的代码改动需要重新部署（对比上次部署时间）。
+- `services/gateway`：浏览器入口、JWT guard、HTTP/WS 代理、静态 SPA、上传/object storage API。
+- `services/auth-service`：本地账号、JWT access/refresh、Prisma 用户数据；OAuth provider 仍需环境配置。
+- `services/agent-service`：核心业务边界，包含 agent runner、LLM Hub、工具/HITL、MCP 与插件 Hub、session/memory、Plan/Goal、workflow worker、workspace 绑定和 SSH remote bridge。
+- `services/workspace-service`：仅预留说明；不要把新持久化逻辑默认放到这里。
 
-## Q74 计划先行约定（必须遵守）
+agent-service 在配置 `DATABASE_URL` 且未指定文件型 `LLM_HUB_STORE_PATH` 时使用 Prisma session/conversation 存储，否则相关实现可回退到内存或文件配置。Redis 是 conversation memory 的可选 L2；不可用时不应阻断核心对话。
 
-所有计划编写与代码更改走：**计划 → 确认 → 执行 → 验证**。
+### 共享包
 
-- 实现功能前先呈现计划（目标、改动范围、涉及文件、影响面、回滚）获确认；小改动可豁免计划文档但仍先说明要做什么。
-- **大改动前必须** `codemap blast-radius --ref main .` 评估影响面，写入计划。
-- 偏离计划时停下来同步，不擅自扩大范围。
-- 架构决策变更同步更新 `docs/project-principles.md` 并注明原因。
-- **产品 Plan 模式**（会话 TODO）见 `docs/plans/plan-mode.md`，与工程 `docs/plans/*.md` 计划文档区分。
+- `@waw/shared-types`：浏览器与服务之间的协议和 DTO 权威来源。
+- `@waw/logger`：三个后端及 workflow worker 的结构化日志契约。
+- `@waw/llm-compat`：LLM provider wire-format、工具 schema 与兼容层；agent-service 依赖它。
+- `@waw/dev-runtime`：本地 setup、嵌入式 PostgreSQL、进程生命周期和 `:8787` 反代。
 
-## codemap 使用约定
+### 分层规则
 
-- 结构/依赖/影响面查询优先走 codemap（CLI 或 MCP 工具），而非全目录扫描。
-- 结构图：`codemap --exclude node_modules,dist,.git,coverage,.turbo,.codemap .`
-- 依赖流：`codemap --deps --exclude node_modules,dist,.git,coverage,.turbo .`
-- 影响面（某文件被谁依赖）：`codemap --importers <file> --depth 2`
-- 大改前看改动影响（Q74）：`codemap --diff --ref main`
-- 跨会话/跨 agent 交接：用 MCP codemap 的 `get_handoff` 工具（CLI 无 handoff 子命令）
-- 基线结构快照：`.codemap/structure-baseline.txt`（骨架阶段生成，81 文件）
+NestJS 服务遵循 `api/controller → business/service → data/infrastructure` 的依赖方向：controller 只做协议适配和校验，业务决策放 business，数据实现不反向依赖 HTTP 层。跨服务稳定契约进入 `shared-types`；具体业务代码不要下沉到共享包。
 
-## M1 决策优先级链（任何决策都按此排序）
+## 工作流、工具与持久化要点
 
-**安全 > 生产可用性门槛（生态稳定 Q73 > 可调试与日志 Q72 > 构建轻量 Q71）> 性能 = 体验 > 开发便利**。门槛项不满足直接淘汰，不参与权衡。
+- 工具入口由 `ToolRegistry`/`ToolExecutor` 统一；内置工具与外部 MCP 工具共享 JSON Schema 契约。
+- 扩展工具采用两阶段发现：模型先通过 `search_tools` 获得简要信息，再用 `load_tools` 将完整 schema 加入当前轮次。不要默认把所有插件 schema 注入上下文。
+- workflow 的节点定义与执行实现集中在 agent-service workflow 子系统；默认每次 run 使用独立 worker/运行目录，测试可用 `WORKFLOW_INLINE=1`。
+- 产品 Plan/Goal 状态与工程实施计划不是同一概念：产品状态见 `docs/plans/plan-mode.md`；工程计划写在 `docs/plans/` 或 `docs/superpowers/plans/`。
+- 上传默认使用本地目录；只有配置 `MINIO_*` 时才使用 MinIO。上传策略和附件协议以 gateway 与 `shared-types` 为准。
 
-## 母本规范
+## 修改流程与影响面
 
-决策依据是《通用项目原则规范》（Q1–Q74 + M1–M3）。遇到新决策点：先 Grep 母本定位条目（`Grep "Q55" path=...`，母本在 `~/.claude/plugins/.../project-scaffold/skills/project-scaffold/reference/`），按条目类型处理；母本未覆盖按 M3 泛化原则网络研究后补全。
+代码更改遵循 **计划 → 确认 → 执行 → 验证**。小改动可不单独写计划文档，但开始前仍应说明范围；大改动先运行 `codemap --diff --ref main`，并把影响面和回滚方式写入计划。偏离已确认范围时先同步，架构决策变化同时更新 `docs/project-principles.md`。
 
-## 分层职责（Q9）
+结构和依赖查询优先使用 codemap：
 
-| 层                                | 做                                | 不做                       |
-| --------------------------------- | --------------------------------- | -------------------------- |
-| api（controller）                 | 入参校验、调用 business、返回响应 | 不写业务逻辑、不直接操作库 |
-| business（service）               | 业务逻辑、事务                    | 不处理 HTTP 格式           |
-| shared（logger/middleware/guard） | 横切关注点                        | 不含业务逻辑               |
-| config                            | 从环境/Nacos 读取配置             | —                          |
+```bash
+codemap --exclude node_modules,dist,.git,coverage,.turbo,.codemap .
+codemap --deps --exclude node_modules,dist,.git,coverage,.turbo .
+codemap --importers <file> --depth 2
+codemap --diff --ref main
+```
 
-## 待决项（Learning contribution，需用户填写）
-
-- `.env` 中的 OAuth2 providers（GitHub/Google…）
-- `.env` 中的 LLM 默认模型与温度
-- 必问项 #10/#11/#12 待时机
+决策优先级：**安全 > 生产可用性（生态稳定 > 可调试与日志 > 构建轻量）> 性能 = 体验 > 开发便利**。

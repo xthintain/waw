@@ -3,6 +3,7 @@ import type { Logger } from 'pino'
 import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
 import { stripActionDescription } from './tool-action-description'
 import type { ToolContext, ToolRegistry } from './tool-registry'
+import { appendHookResult, CODE_GUARD_HOOKS, runCodeGuardHooks } from '../hooks/code-guard-hooks'
 
 /**
  * 与 AbortSignal 竞速：signal 触发时立即以中断错误返回，
@@ -63,12 +64,20 @@ export class ToolExecutor {
     )
     try {
       // 与 signal 竞速：停止时立即中断，而非等 handler 自然返回
-      const result = await raceWithAbort(
+      let result = await raceWithAbort(
         tool.handler(stripActionDescription(args as Record<string, unknown>), ctx),
         ctx.signal,
       )
       if (!result.isError) {
         this.pluginHub?.recordToolUse(tool.definition.pluginId)
+        // 内置代码守卫 hook：编辑/创建代码文件后追加固定格式校验结果
+        const appendText = await runCodeGuardHooks(
+          name,
+          stripActionDescription(args as Record<string, unknown>),
+          ctx,
+          CODE_GUARD_HOOKS,
+        )
+        result = appendHookResult(result, appendText)
       }
       this.log.info(
         {

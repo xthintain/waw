@@ -39,6 +39,12 @@ import {
   updateCachedMessages,
 } from './live-run-registry'
 import { useLiveRunsStore } from '../stores/live-runs.store'
+import {
+  elapsedMsFromStartedAt,
+  firstPositive,
+  parseStartedAtMs,
+  resolveContextLimit,
+} from './chat-run-clock'
 
 const log = createLogger('chat-stream')
 
@@ -254,7 +260,9 @@ const handlers: HandlerMap = {
     syncPlanFromServer(event.sessionId, event.plan)
     // 全局运行态：以服务端 activeRun 为准重建（重连/切回时恢复运行指示）
     if (event.activeRun?.requestId) {
-      useLiveRunsStore.getState().markRunning(event.sessionId, event.activeRun.requestId)
+      useLiveRunsStore
+        .getState()
+        .markRunning(event.sessionId, event.activeRun.requestId, event.activeRun.startedAt)
     } else if (useLiveRunsStore.getState().stateFor(event.sessionId) === 'running') {
       // 本地仍标记 running 但服务端已无 activeRun → 意外中断（红），非正常结束（灰）
       useLiveRunsStore.getState().markFinished(event.sessionId, { interrupted: true })
@@ -287,27 +295,46 @@ const handlers: HandlerMap = {
     ctx.llm.applySessionMeta(event.sessionMeta)
     {
       const meta = event.sessionMeta
-      // 策略：limit/threshold 以服务端权威 meta 为准，首次设置后整个对话内冻结（不改配置需新开对话）
-      const limitTokens = meta?.limitTokens ?? ctx.llm.selected?.model.contextTokens ?? 128000
-      const thresholdTokens =
-        meta?.thresholdTokens ??
-        ctx.llm.selected?.model.compressThresholdTokens ??
-        Math.floor(limitTokens * 0.8)
-      ctx.setRunStatus((s) => ({
-        usedTokens: meta?.usedTokens ?? s?.usedTokens ?? 0,
-        limitTokens: s?.limitTokens ?? limitTokens,
-        thresholdTokens: s?.thresholdTokens ?? thresholdTokens,
-        compressed: meta?.compressed ?? s?.compressed ?? false,
-        elapsedMs: s?.running ? (s.elapsedMs ?? 0) : 0,
-        running: s?.running ?? false,
-        gitBranch: meta?.gitBranch ?? s?.gitBranch,
-        gitRemote: meta?.gitRemote ?? s?.gitRemote,
-        remoteLabel: meta?.remoteLabel ?? s?.remoteLabel,
-        remoteStatus: meta?.remoteStatus ?? s?.remoteStatus,
-        workspaceName: meta?.workspaceName ?? s?.workspaceName,
-        primaryRoot: meta?.primaryRoot ?? s?.primaryRoot,
-        writableRoots: meta?.writableRoots ?? s?.writableRoots,
-      }))
+      const live = event.activeRun
+      const modelLimit = ctx.llm.selected?.model.contextTokens
+      const modelThreshold = ctx.llm.selected?.model.compressThresholdTokens
+      // 刷新/重连：服务端 sessionMeta 与 GET /context 同源。不得用本地 128k 占位压过 Hub 窗口。
+      const limitTokens = resolveContextLimit(meta?.limitTokens, modelLimit)
+      const thresholdTokens = resolveContextLimit(
+        meta?.thresholdTokens,
+        modelThreshold,
+        Math.floor(limitTokens * 0.8),
+      )
+      const startedMs = parseStartedAtMs(live?.startedAt)
+      if (live?.requestId && startedMs != null) {
+        ctx.runStartedAt.current = startedMs
+      } else if (!live?.requestId) {
+        ctx.runStartedAt.current = null
+      }
+      ctx.setRunStatus((s) => {
+        const next: ChatRunStatus = {
+          usedTokens: meta?.usedTokens ?? s?.usedTokens ?? 0,
+          limitTokens,
+          thresholdTokens,
+          compressed: meta?.compressed ?? s?.compressed ?? false,
+          compressing: meta?.compressing ?? s?.compressing ?? false,
+          elapsedMs: live?.requestId
+            ? startedMs != null
+              ? Math.max(0, Date.now() - startedMs)
+              : (s?.elapsedMs ?? 0)
+            : 0,
+          running: Boolean(live?.requestId),
+          gitBranch: meta?.gitBranch ?? s?.gitBranch,
+          gitRemote: meta?.gitRemote ?? s?.gitRemote,
+          remoteLabel: meta?.remoteLabel ?? s?.remoteLabel,
+          remoteStatus: meta?.remoteStatus ?? s?.remoteStatus,
+          workspaceName: meta?.workspaceName ?? s?.workspaceName,
+          primaryRoot: meta?.primaryRoot ?? s?.primaryRoot,
+          writableRoots: meta?.writableRoots ?? s?.writableRoots,
+        }
+        useLiveRunsStore.getState().setContext(event.sessionId, next)
+        return next
+      })
       ctx.onRemoteMeta?.(meta?.remoteTargetId ?? null, meta?.remoteLabel)
     }
     if (event.checkpoint?.status === 'awaiting_hitl' && event.checkpoint.pendingHitl) {
@@ -324,24 +351,6 @@ const handlers: HandlerMap = {
       ctx.noteRunStarted?.(rid)
       ctx.setActiveRequestId(rid)
       ctx.setBusy(true)
-      ctx.setRunStatus((s) => ({
-        usedTokens: s?.usedTokens ?? 0,
-        limitTokens: s?.limitTokens ?? ctx.llm.selected?.model.contextTokens ?? 128000,
-        thresholdTokens:
-          s?.thresholdTokens ??
-          ctx.llm.selected?.model.compressThresholdTokens ??
-          Math.floor((s?.limitTokens ?? ctx.llm.selected?.model.contextTokens ?? 128000) * 0.8),
-        compressed: s?.compressed ?? false,
-        elapsedMs: s?.elapsedMs ?? 0,
-        running: true,
-        gitBranch: s?.gitBranch,
-        gitRemote: s?.gitRemote,
-        remoteLabel: s?.remoteLabel,
-        remoteStatus: s?.remoteStatus,
-        workspaceName: s?.workspaceName,
-        primaryRoot: s?.primaryRoot,
-        writableRoots: s?.writableRoots,
-      }))
       if (!keepLocalStream) {
         ctx.setMessages((prev) => applyActiveRunSnapshot(prev, event.activeRun!))
       }
@@ -368,17 +377,25 @@ const handlers: HandlerMap = {
     if (runSid && runSid !== 'new') {
       useLiveRunsStore.getState().markRunning(runSid, event.requestId, event.startedAt)
       const prevCtx = useLiveRunsStore.getState().getContext(runSid)
-      // 策略：新对话/新 run 开始时，从服务端权威值冻结 limit/threshold（run_started 已附带），
-      // 之后整个对话内不再更新；改模型配置需新开对话才生效。
-      const status = {
+      // 冻结本轮窗口：服务端 run_started 优先于本地 prevCtx（prevCtx 常是 128k 占位）。
+      // 之后 context_stats 只刷新 usedTokens；改 Hub 窗口需新开对话才生效。
+      const limitTokens = resolveContextLimit(
+        event.limitTokens,
+        ctx.llm.selected?.model.contextTokens,
+        prevCtx?.limitTokens,
+      )
+      const thresholdTokens = resolveContextLimit(
+        event.thresholdTokens,
+        ctx.llm.selected?.model.compressThresholdTokens,
+        prevCtx?.thresholdTokens,
+        Math.floor(limitTokens * 0.8),
+      )
+      const status: ChatRunStatus = {
         usedTokens: prevCtx?.usedTokens ?? 0,
-        limitTokens: prevCtx?.limitTokens ?? event.limitTokens ?? 128000,
-        thresholdTokens:
-          prevCtx?.thresholdTokens ??
-          event.thresholdTokens ??
-          Math.floor((prevCtx?.limitTokens ?? event.limitTokens ?? 128000) * 0.8),
+        limitTokens,
+        thresholdTokens,
         compressed: prevCtx?.compressed ?? false,
-        elapsedMs: 0,
+        elapsedMs: elapsedMsFromStartedAt(event.startedAt),
         running: true,
         gitBranch: prevCtx?.gitBranch,
         gitRemote: prevCtx?.gitRemote,
@@ -391,7 +408,8 @@ const handlers: HandlerMap = {
       useLiveRunsStore.getState().setContext(runSid, status)
     }
     if (!isVisibleRequest(ctx, event.requestId)) return
-    ctx.runStartedAt.current = Date.parse(event.startedAt)
+    const startedMs = parseStartedAtMs(event.startedAt)
+    ctx.runStartedAt.current = startedMs
     ctx.setRunStatus(runSid ? (useLiveRunsStore.getState().getContext(runSid) ?? null) : null)
     ctx.setActiveRequestId(event.requestId)
   },
@@ -402,13 +420,25 @@ const handlers: HandlerMap = {
     const store = useLiveRunsStore.getState()
     // 始终以函数式更新，保证「run 进行中 limit/threshold 保持 run 开始快照」语义
     const compute = (s: ChatRunStatus | null): ChatRunStatus | null => {
-      if (!s) return s
+      // 尚无本地快照时用本条 context_stats 初始化，避免第一帧被丢掉后一直停在 128k 占位
+      if (!s) {
+        return {
+          usedTokens: event.usedTokens,
+          limitTokens: event.limitTokens,
+          thresholdTokens: event.thresholdTokens,
+          compressed: event.compressed,
+          compressing: event.compressing ?? false,
+          elapsedMs: 0,
+          running: true,
+        }
+      }
       return {
         ...s,
         usedTokens: event.usedTokens,
-        // 策略：limit/threshold 已在 run 开始冻结，整个对话内不再随 context_stats 变更
-        limitTokens: s.limitTokens ?? event.limitTokens,
-        thresholdTokens: s.thresholdTokens ?? event.thresholdTokens,
+        // 已有本轮冻结值则保持；0/缺省才补服务端值（不把 128k 占位永远压过 Hub 1M——
+        // 占位覆盖已在 run_started 改为 event.limitTokens 优先）
+        limitTokens: firstPositive(s.limitTokens) ?? event.limitTokens,
+        thresholdTokens: firstPositive(s.thresholdTokens) ?? event.thresholdTokens,
         compressed: s.compressed ?? event.compressed,
         compressing: event.compressing ?? s.compressing ?? false,
         running: s.running ?? true,

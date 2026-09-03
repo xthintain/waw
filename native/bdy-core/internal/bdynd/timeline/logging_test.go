@@ -41,6 +41,32 @@ func TestTextLoggerIncludesRequestAndBlockFields(t *testing.T) {
 	}
 }
 
+func TestJSONLoggerMatchesLoggerContract(t *testing.T) {
+	var out bytes.Buffer
+	logger := JSONLogger{
+		Out:     &out,
+		Service: "bdy-core",
+		Module:  "timeline",
+		Now:     func() time.Time { return time.Date(2026, 9, 3, 1, 2, 3, 0, time.UTC) },
+	}
+	ctx := WithRequestID(context.Background(), "req-9")
+	logger.Log(ctx, LogEvent{Level: LevelInfo, Op: "upload", BlockID: "node-1", Message: "uploaded"})
+	line := out.String()
+	for _, want := range []string{
+		`"service":"bdy-core"`,
+		`"module":"timeline"`,
+		`"layer":"remote"`,
+		`"detail":"basic"`,
+		`"event":"bdy-core.upload"`,
+		`"requestId":"req-9"`,
+		`"msg":"uploaded"`,
+	} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("json log %q missing %q", line, want)
+		}
+	}
+}
+
 func TestNopLoggerDoesNothing(t *testing.T) {
 	NopLogger{}.Log(context.Background(), LogEvent{Message: "ignored"})
 }

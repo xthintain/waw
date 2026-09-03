@@ -112,6 +112,11 @@ interface ActiveRun {
   ac: AbortController
   sessionId: string
   userId: string
+  /** executeRun 墙钟起点；sync/重连必须回传，前端才能续本轮计时 */
+  startedAt: number
+  /** run 开始冻结的窗口；重连 run_started 回传，避免前端再落到 128k 占位 */
+  limitTokens?: number
+  thresholdTokens?: number
   /** 最新 LLM messages（onMessagesUpdate 维护） */
   messages: LlmMessage[]
   /** 模型侧半截 assistant（中断 resume 拼回） */
@@ -175,6 +180,26 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       if (run.userId === userId && run.sessionId) out.add(run.sessionId)
     }
     return [...out]
+  }
+
+  /** GET /sessions/:id/context：刷新后 REST 也能续本轮计时、带上 run 冻结窗口 */
+  peekActiveRunClock(
+    userId: string,
+    sessionId: string,
+  ): {
+    requestId: string
+    startedAt: string
+    limitTokens?: number
+    thresholdTokens?: number
+  } | null {
+    const live = this.findActiveRun(userId, sessionId)
+    if (!live) return null
+    return {
+      requestId: live.requestId,
+      startedAt: new Date(live.run.startedAt).toISOString(),
+      limitTokens: live.run.limitTokens,
+      thresholdTokens: live.run.thresholdTokens,
+    }
   }
 
   private goals(): SessionGoalService {
@@ -446,6 +471,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       activeRun: live
         ? {
             requestId: live.requestId,
+            startedAt: new Date(live.run.startedAt).toISOString(),
             text: live.run.partialUiText || live.run.partialAssistantText || undefined,
             blocks: live.run.uiBlocks.length ? live.run.uiBlocks : undefined,
           }
@@ -664,8 +690,10 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       this.send(client, {
         type: 'run_started',
         requestId: already.requestId,
-        startedAt: new Date().toISOString(),
+        startedAt: new Date(already.run.startedAt).toISOString(),
         sessionId: session.id,
+        limitTokens: already.run.limitTokens,
+        thresholdTokens: already.run.thresholdTokens,
       })
       this.send(client, {
         type: 'tool_call',
@@ -1246,6 +1274,9 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       ac,
       sessionId: opts.sessionId,
       userId: opts.userId,
+      startedAt,
+      limitTokens: contextSnapshot?.limitTokens,
+      thresholdTokens: contextSnapshot?.thresholdTokens,
       messages: initialMessages,
       partialAssistantText: '',
       partialUiText: '',

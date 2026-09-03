@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { pathForView } from '../lib/app-route'
 import { SidebarHeader, SidebarHistory } from '../components/SidebarSessionChrome'
 import { type AppView, useUiStore } from '../stores/ui.store'
 
@@ -43,15 +44,19 @@ export function AppLayout({ children }: { children: ReactNode }) {
           </div>
           <nav className="shell-nav" aria-label="主导航">
             {NAV.map((item) => (
-              <button
+              <a
                 key={item.view}
-                type="button"
-                onClick={() => setView(item.view)}
+                href={pathForView(item.view)}
                 data-active={view === item.view}
                 className="ui-nav-item"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+                  e.preventDefault()
+                  setView(item.view)
+                }}
               >
                 {item.label}
-              </button>
+              </a>
             ))}
           </nav>
           <div className="min-h-0 flex-1 overflow-hidden px-1.5 pb-2">

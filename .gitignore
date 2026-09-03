@@ -33,6 +33,16 @@ data/
 # 跨平台本地运行时（嵌入式 Postgres 数据、runtime 状态、日志）
 .waw/
 
+# 工程树本地 timeline（bdy-core，不入 git）
+.bdynd/
+
+# 本地临时/演示脏目录
+_tmp_ocr/
+bin/
+login-page-reconstruction/
+.waw-hook-demo/
+**/.codemap/
+
 # 第三方参考源码（体积大，本地克隆即可）
 vendor/
 

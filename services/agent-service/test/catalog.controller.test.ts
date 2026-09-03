@@ -46,7 +46,14 @@ describe('access-token', () => {
 describe('SessionsController', () => {
   const prevMulti = process.env.WAW_MULTI_WORKSPACE
 
-  function makeCtl() {
+  function makeCtl(opts?: {
+    peekActiveRunClock?: () => {
+      requestId: string
+      startedAt: string
+      limitTokens?: number
+      thresholdTokens?: number
+    } | null
+  }) {
     const store = new InMemorySessionStore()
     const memory = new InMemoryConversationMemory()
     const projects = new WorkspaceProjectsStore()
@@ -66,7 +73,8 @@ describe('SessionsController', () => {
     } as import('../src/business/llm-hub/llm-hub.service').LlmHubService
     const agentGateway = {
       listActiveRunSessions: () => [],
-    } as import('../src/api/agent.gateway').AgentGateway
+      peekActiveRunClock: opts?.peekActiveRunClock ?? (() => null),
+    } as unknown as import('../src/api/agent.gateway').AgentGateway
     const ctl = new SessionsController(
       store,
       memory,
@@ -110,6 +118,33 @@ describe('SessionsController', () => {
     const b = await ctl.create(req('u1'), {})
     await ctl.remove(req('u1'), b.id)
     expect(memory.getUiMessages(b.id, 'u1')).toEqual([])
+  })
+
+  it('context 无活跃 run 时用 Hub 窗口，不带 startedAt', async () => {
+    const { ctl } = makeCtl()
+    const a = await ctl.create(req('u1'), { title: 'x' })
+    const stats = await ctl.context(req('u1'), a.id)
+    expect(stats.limitTokens).toBe(128000)
+    expect(stats.running).toBe(false)
+    expect(stats.startedAt).toBeUndefined()
+  })
+
+  it('context 有后台 run 时带回 startedAt，窗口用 run 冻结值而不是 Hub 占位', async () => {
+    const startedAt = '2026-01-01T00:00:00.000Z'
+    const { ctl } = makeCtl({
+      peekActiveRunClock: () => ({
+        requestId: 'r-live',
+        startedAt,
+        limitTokens: 1_000_000,
+        thresholdTokens: 800000,
+      }),
+    })
+    const a = await ctl.create(req('u1'), { title: 'x' })
+    const stats = await ctl.context(req('u1'), a.id)
+    expect(stats.limitTokens).toBe(1_000_000)
+    expect(stats.thresholdTokens).toBe(800000)
+    expect(stats.running).toBe(true)
+    expect(stats.startedAt).toBe(startedAt)
   })
 })
 

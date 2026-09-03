@@ -1,15 +1,26 @@
-// 工程树 API —— 纯前端 mock 版（不请求后端 /api/tree）。
-// 目标：先把工程树页面上线可见可交互；所有数据为本地内存 + localStorage 持久化，
-// 接口（bdy-core / bdynd）后续接入时再替换为真实 HTTP 调用。
+// 工程树 API：经 gateway POST /api/tree/* → agent-service → bdy-core 本地节点库。
+import { apiPost } from './api'
 import type { TreeNodeRaw, TreeSnapshotResult, TreeStatusResult } from '../stores/tree-types'
+import { createLogger } from '../shared/logger'
 
-/** mock 工程根（无真实后端，固定取默认路径展示） */
-export const MOCK_TREE_ROOT = '/workspaces/demo-project'
+const log = createLogger('tree-api')
+const remote = { layer: 'remote' as const, detail: 'basic' as const }
 
-// —— 本地持久化 key ——
-const LS_NODES = 'waw.tree.mock.nodes'
-const LS_CHECKOUT = 'waw.tree.mock.checkout'
-const LS_ARCHIVED = 'waw.tree.mock.archived'
+async function logged<T>(event: string, run: () => Promise<T>): Promise<T> {
+  log.info(`${event}.start`, { ...remote, event: `${event}.start` })
+  try {
+    const res = await run()
+    log.info(`${event}.done`, { ...remote, event: `${event}.done` })
+    return res
+  } catch (err) {
+    log.error(`${event}.fail`, {
+      ...remote,
+      event: `${event}.fail`,
+      err: err instanceof Error ? err.message : String(err),
+    })
+    throw err
+  }
+}
 
 export interface TreeInitParams {
   root: string
@@ -18,18 +29,8 @@ export interface TreeInitParams {
 export interface TreeInitResult {
   dir: string
 }
-export interface TreeAddParams {
-  root: string
-  paths?: string[]
-}
-export interface TreeListParams {
-  root: string
-}
 export interface TreeListResult {
   nodes: TreeNodeRaw[]
-}
-export interface TreeTimelineStatusParams {
-  root: string
 }
 export interface TimelineStatusResult {
   nodes: number
@@ -38,208 +39,85 @@ export interface TimelineStatusResult {
   branches: string[] | null
 }
 
-/** 生成伪 commit id（sha256 前缀风格） */
-function mockCommitId(seed: string): string {
-  // 确定性伪哈希：把 seed 转成 64 位十六进制（mock 用）
-  let h = 0x811c9dc5
-  for (let i = 0; i < seed.length; i++) {
-    h ^= seed.charCodeAt(i)
-    h = Math.imul(h, 0x01000193)
-  }
-  const hex = (h >>> 0).toString(16).padStart(8, '0')
-  return `sha256:${hex}${hex}${hex}${hex}`
-}
-
-/** 首次访问时的种子节点（模拟已有一批历史 commit）。 */
-function seedNodes(): TreeNodeRaw[] {
-  const now = Date.now()
-  const n1: TreeNodeRaw = {
-    commitId: mockCommitId('seed-1'),
-    branch: 'main',
-    seq: 1,
-    message: 'chore: 初始化工程树示例',
-    timeMs: now - 86_400_000 * 3,
-  }
-  const n2: TreeNodeRaw = {
-    commitId: mockCommitId('seed-2'),
-    parentId: n1.commitId,
-    branch: 'main',
-    seq: 2,
-    message: 'feat: 添加项目快照树原型',
-    timeMs: now - 86_400_000,
-  }
-  const n3: TreeNodeRaw = {
-    commitId: mockCommitId('seed-3'),
-    parentId: n2.commitId,
-    branch: 'main',
-    seq: 3,
-    message: 'feat: 接入对话快照设计草案',
-    timeMs: now - 3600_000 * 5,
-  }
-  return [n1, n2, n3]
-}
-
-function loadNodes(): TreeNodeRaw[] {
-  try {
-    const raw = localStorage.getItem(LS_NODES)
-    if (raw) {
-      const parsed = JSON.parse(raw) as TreeNodeRaw[]
-      if (Array.isArray(parsed) && parsed.length) return parsed
-    }
-  } catch {
-    // ignore
-  }
-  const seeds = seedNodes()
-  try {
-    localStorage.setItem(LS_NODES, JSON.stringify(seeds))
-  } catch {
-    // ignore
-  }
-  return seeds
-}
-
-function saveNodes(nodes: TreeNodeRaw[]): void {
-  try {
-    localStorage.setItem(LS_NODES, JSON.stringify(nodes))
-  } catch {
-    // ignore
-  }
-}
-
-function loadCheckout(): string | null {
-  try {
-    return localStorage.getItem(LS_CHECKOUT)
-  } catch {
-    return null
-  }
-}
-
-function saveCheckout(id: string): void {
-  try {
-    localStorage.setItem(LS_CHECKOUT, id)
-  } catch {
-    // ignore
-  }
-}
-
-export function loadArchivedMap(): Record<string, boolean> {
-  try {
-    const raw = localStorage.getItem(LS_ARCHIVED)
-    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {}
-  } catch {
-    return {}
-  }
-}
-
-function saveArchivedMap(map: Record<string, boolean>): void {
-  try {
-    localStorage.setItem(LS_ARCHIVED, JSON.stringify(map))
-  } catch {
-    // ignore
-  }
-}
-
-/** 模拟异步（让 UI 有 loading 手感）。 */
-function delay(ms = 200): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms))
-}
-
 export const treeApi = {
-  /** 初始化工程库（mock 直接返回成功） */
-  init: async (_body: TreeInitParams): Promise<TreeInitResult> => {
-    await delay()
-    return { dir: `${_body.root}/.bdynd` }
-  },
+  init: (params: TreeInitParams): Promise<TreeInitResult> =>
+    logged('tree.init', () => apiPost('/tree/init', params)),
 
-  /** 查看工作区状态（mock 固定返回 main + remote 占位） */
-  status: async (_root: string): Promise<TreeStatusResult> => {
-    await delay()
-    return {
-      root: _root || MOCK_TREE_ROOT,
-      dir: `${_root || MOCK_TREE_ROOT}/.bdynd`,
-      branch: 'main',
-      remoteRoot: '/apps/baiduyunStorage/nd/repos/demo-project',
-      added: [],
-      modified: [],
-      deleted: [],
-    }
-  },
+  status: (root: string): Promise<TreeStatusResult> =>
+    logged('tree.status', () => apiPost('/tree/status', { root })),
 
-  /** 暂存路径（mock 无副作用） */
-  add: async (_body: TreeAddParams): Promise<{ added: string[] }> => {
-    await delay()
-    return { added: _body.paths ?? ['.'] }
-  },
-
-  /** 创建快照（本地新增节点 + 持久化） */
-  snapshot: async (
-    _root: string,
+  snapshot: (
+    root: string,
     message: string,
-    archive?: boolean,
-  ): Promise<TreeSnapshotResult> => {
-    await delay(300)
-    const nodes = loadNodes()
-    const last = nodes.length ? nodes[nodes.length - 1] : null
-    const seq = (last?.seq ?? 0) + 1
-    const node: TreeNodeRaw = {
-      commitId: mockCommitId(`snapshot-${seq}-${Date.now()}`),
-      parentId: last?.commitId ?? undefined,
-      branch: 'main',
-      seq,
-      message: message.trim(),
-      timeMs: Date.now(),
-    }
-    nodes.push(node)
-    saveNodes(nodes)
-    saveCheckout(node.commitId)
-    if (archive) {
-      const map = loadArchivedMap()
-      map[node.commitId] = true
-      saveArchivedMap(map)
-    }
-    return {
-      commitId: node.commitId,
-      parentId: node.parentId,
-      seq,
-      branch: node.branch,
-      message: node.message,
-    }
+    opts?: { archive?: boolean; sessionId?: string; parentId?: string },
+  ): Promise<TreeSnapshotResult & { forked?: boolean }> =>
+    logged('tree.snapshot', () =>
+      apiPost('/tree/snapshot', {
+        root,
+        message,
+        archive: opts?.archive,
+        sessionId: opts?.sessionId,
+        parentId: opts?.parentId,
+      }),
+    ),
+
+  list: (root: string): Promise<TreeListResult> =>
+    logged('tree.list', () => apiPost('/tree/list', { root })),
+
+  currentCheckout: async (root: string): Promise<string | null> => {
+    const res = await logged('tree.checkout', () =>
+      apiPost<{ commitId?: string }>('/tree/checkout', { root }),
+    )
+    return res.commitId || null
   },
 
-  /** 节点列表（commit DAG） */
-  list: async (_root: string): Promise<TreeListResult> => {
-    await delay()
-    return { nodes: loadNodes() }
-  },
+  switchTo: (root: string, commitId: string, sessionId?: string): Promise<{ commitId: string }> =>
+    logged('tree.switch', () => apiPost('/tree/switch', { root, commitId, sessionId })),
 
-  /** 当前 checkout（mock 本地持久化） */
-  currentCheckout: async (): Promise<string | null> => {
-    await delay(50)
-    return loadCheckout()
-  },
+  timelineStatus: (root: string): Promise<TimelineStatusResult> =>
+    logged('tree.timeline', () => apiPost('/tree/timeline-status', { root })),
 
-  /** 切换节点（mock 本地持久化） */
-  switchTo: async (commitId: string): Promise<{ commitId: string }> => {
-    await delay(300)
-    saveCheckout(commitId)
-    return { commitId }
-  },
+  netdiskStatus: (root: string): Promise<NetdiskStatus> =>
+    logged('tree.netdisk.status', () => apiPost('/tree/netdisk/status', { root })),
 
-  /** 归档状态（mock 本地持久化） */
-  archivedMap: async (): Promise<Record<string, boolean>> => {
-    await delay(50)
-    return loadArchivedMap()
-  },
+  netdiskImport: (
+    root: string,
+    accessToken: string,
+    opts?: { refreshToken?: string; expiresIn?: number },
+  ): Promise<unknown> =>
+    logged('tree.netdisk.import', () =>
+      apiPost('/tree/netdisk/auth/import', {
+        root,
+        accessToken,
+        refreshToken: opts?.refreshToken,
+        expiresIn: opts?.expiresIn,
+      }),
+    ),
 
-  /** bdynd 时间线状态（mock 统计） */
-  timelineStatus: async (_root: string): Promise<TimelineStatusResult> => {
-    await delay()
-    const nodes = loadNodes()
-    return {
-      nodes: nodes.length,
-      objects: nodes.length * 2,
-      blocks_by_state: { active: nodes.length, pending: 0, garbage: 0, deleted: 0 },
-      branches: ['main'],
-    }
-  },
+  netdiskBegin: (): Promise<{
+    deviceCode: string
+    userCode: string
+    verificationUrl: string
+    qrcodeUrl?: string
+    interval: number
+  }> => logged('tree.netdisk.begin', () => apiPost('/tree/netdisk/auth/begin', {})),
+
+  netdiskPoll: (deviceCode: string, root: string): Promise<unknown> =>
+    logged('tree.netdisk.poll', () => apiPost('/tree/netdisk/auth/poll', { deviceCode, root })),
+
+  netdiskSync: (root: string): Promise<{ synced: number; pending: number; state: string }> =>
+    logged('tree.netdisk.sync', () => apiPost('/tree/netdisk/sync', { root })),
+}
+
+export interface NetdiskStatus {
+  appRoot: string
+  userVisibleRoot: string
+  remoteRoot: string
+  tokenValid: boolean
+  expiresAt?: string
+  hasApp: boolean
+  exception: boolean
+  reason?: string
+  pending: number
+  waitMessage?: string
 }

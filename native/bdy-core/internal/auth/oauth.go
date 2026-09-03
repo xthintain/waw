@@ -85,7 +85,7 @@ func (o OAuth) Refresh(ctx context.Context, cfg config.Config) (config.Config, e
 	}
 	cfg.AccessToken = tok.AccessToken
 	cfg.RefreshToken = tok.RefreshToken
-	cfg.ExpiresAt = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second)
+	cfg.ExpiresAt = time.Now().Add(config.ClampTokenTTL(tok.ExpiresIn))
 	if cfg.IsTemporaryReadOnly() {
 		if cfg.ExpiresAt.After(cfg.TemporaryExpiresAt) {
 			cfg.ExpiresAt = cfg.TemporaryExpiresAt

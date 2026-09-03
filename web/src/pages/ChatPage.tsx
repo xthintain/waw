@@ -32,6 +32,11 @@ import {
   syncPlanFromServer,
 } from '../lib/slash/plan-store'
 import {
+  bindRunClock,
+  elapsedMsFromStartedAt,
+  mergeContextGetIntoStatus,
+} from '../lib/chat-run-clock'
+import {
   dispatchChatStreamEvent,
   messagesFromSession,
   type ChatStreamCtx,
@@ -257,7 +262,11 @@ export function ChatPage() {
     const liveCached =
       Boolean(cached) && Boolean(cached!.busy || cached!.messages.some((m) => m.streaming))
     // 会话隔离：切换会话时从全局 store 按 sessionId 恢复该会话的上下文状态栏（而非重置为 0）
-    const ctxStatus = id ? useLiveRunsStore.getState().getContext(id) : null
+    const liveRuns = useLiveRunsStore.getState()
+    const ctxStatus = id ? liveRuns.getContext(id) : null
+    const startedAt = id ? liveRuns.startedAtFor(id) : undefined
+    bindRunClock(runStartedAt, startedAt)
+    const elapsedMs = startedAt ? elapsedMsFromStartedAt(startedAt) : (ctxStatus?.elapsedMs ?? 0)
     if (liveCached && cached) {
       replaceMessages(cached.messages)
       setBusy(cached.busy)
@@ -265,13 +274,17 @@ export function ChatPage() {
       setCheckpoint(null)
       setRunStatus(
         ctxStatus
-          ? { ...ctxStatus, running: cached.busy }
+          ? {
+              ...ctxStatus,
+              running: cached.busy,
+              elapsedMs: cached.busy ? elapsedMs : ctxStatus.elapsedMs,
+            }
           : {
               usedTokens: 0,
               limitTokens: 0,
               thresholdTokens: 0,
               compressed: false,
-              elapsedMs: 0,
+              elapsedMs: cached.busy ? elapsedMs : 0,
               running: cached.busy,
             },
       )
@@ -293,16 +306,11 @@ export function ChatPage() {
           try {
             const c = await sessionsApi.getContext(id)
             if (sessionIdRef.current !== id) return // 已再次切走，忽略过期结果
-            const st = {
-              usedTokens: c.usedTokens,
-              limitTokens: c.limitTokens,
-              thresholdTokens: c.thresholdTokens,
-              compressed: c.compressed,
-              elapsedMs: 0,
-              running: false,
-            }
-            setRunStatus(st)
-            useLiveRunsStore.getState().setContext(id, st)
+            setRunStatus((s) => {
+              const st = mergeContextGetIntoStatus(s, c, runStartedAt)
+              useLiveRunsStore.getState().setContext(id, st)
+              return st
+            })
           } catch {
             // 查询失败不阻断切换；保持占位（后续 run/context_stats 事件会刷新）
           }
@@ -788,8 +796,8 @@ export function ChatPage() {
                   }
                 : {
                     usedTokens: 0,
-                    limitTokens: 128000,
-                    thresholdTokens: 100000,
+                    limitTokens: llm.selected?.model.contextTokens ?? 0,
+                    thresholdTokens: llm.selected?.model.compressThresholdTokens ?? 0,
                     compressed: false,
                     elapsedMs: 0,
                     running: false,

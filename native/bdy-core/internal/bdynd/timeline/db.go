@@ -226,6 +226,27 @@ func (db *DB) LastNodeSeq(branch string) (uint64, error) {
 	return seq, nil
 }
 
+// NodesAll returns every node ordered by time then seq. Schema unchanged.
+func (db *DB) NodesAll() ([]NodeMeta, error) {
+	rows, err := db.sql.Query(
+		`SELECT node_id, parent_id, branch, seq, message, author, timestamp_ms
+		 FROM nodes ORDER BY timestamp_ms ASC, seq ASC, node_id ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []NodeMeta
+	for rows.Next() {
+		var n NodeMeta
+		if err := rows.Scan(&n.CommitID, &n.ParentID, &n.Branch, &n.Seq, &n.Message, &n.Author, &n.TimestampMs); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
 // Ping reports database health.
 func (db *DB) Ping() error {
 	return db.sql.Ping()

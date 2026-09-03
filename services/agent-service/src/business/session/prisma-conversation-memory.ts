@@ -15,8 +15,11 @@ import {
   InMemoryConversationMemory,
   MEMORY_IDLE_TTL_MS,
   type ConversationMemory,
+  type MemorySnapshot,
   type RunCheckpoint,
 } from '../conversation-memory'
+
+export type { MemorySnapshot }
 import { memoryRedisKey, type MemoryRedis } from '../../shared/redis'
 import { rootLogger } from '../../shared/logger'
 
@@ -29,14 +32,6 @@ const REDIS_TTL_SEC = 7 * 24 * 60 * 60
 const SWEEP_INTERVAL_MS = 60 * 1000
 /** L1 idle 卸载阈值：默认 30 分钟未使用即卸载 */
 const SWEEP_IDLE_TTL_MS = Number(process.env.MEMORY_IDLE_TTL_MS ?? MEMORY_IDLE_TTL_MS)
-
-export interface MemorySnapshot {
-  llmMessages: LlmMessage[]
-  uiMessages: SessionMessage[]
-  checkpoint: RunCheckpoint | null
-  goal?: SessionGoal | null
-  plan?: SessionPlan | null
-}
 
 /** PG checkpoint 列兼作 goal/plan 持久化载体（无 schema 迁移） */
 const GOAL_STORE_KEY = '_wawGoalStore'
@@ -285,6 +280,16 @@ export class PrismaConversationMemory implements ConversationMemory {
   /** 测试 / 显式：立刻把 L1 刷到 PG */
   async flushNow(sessionId: string, userId: string): Promise<void> {
     await this.flushPgNow(sessionId, userId)
+  }
+
+  exportMemorySnapshot(sessionId: string, userId: string): MemorySnapshot {
+    return this.mem.exportMemorySnapshot(sessionId, userId)
+  }
+
+  importMemorySnapshot(sessionId: string, userId: string, snap: MemorySnapshot): void {
+    this.mem.importMemorySnapshot(sessionId, userId, snap)
+    this.enqueueRedisWrite(sessionId, userId)
+    this.schedulePgFlush(sessionId, userId)
   }
 
   private applySnapshot(sessionId: string, userId: string, snap: MemorySnapshot): void {

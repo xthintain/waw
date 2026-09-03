@@ -26,6 +26,7 @@ import { McpConnection } from '../mcp/mcp-client'
 import { connectMcpServer } from '../mcp/register-mcp'
 import { ToolRegistry } from '../tools/tool-registry'
 import { BUILTIN_PLUGIN_ID } from '../tools/builtin-ids'
+import { HOOK_LINE_COUNT_GUARD_ID, HOOK_SYNTAX_GUARD_ID } from '../hooks/code-guard-hooks'
 import { PluginHubStore, type StoredPluginHubEntry } from './plugin-hub-store'
 import { LOCAL_INSTALL_PENDING_COMMAND, mergeMcpEnv, resolvePluginRef } from './plugin-ref-resolver'
 import {
@@ -278,7 +279,7 @@ export class PluginHubService {
   }
 
   list(): PluginHubEntry[] {
-    const entries: PluginHubEntry[] = [this.buildBuiltinEntry()]
+    const entries: PluginHubEntry[] = [this.buildBuiltinEntry(), ...this.buildHookEntries()]
     for (const stored of this.store.load()) {
       entries.push(this.toHubEntry(stored))
     }
@@ -293,6 +294,8 @@ export class PluginHubService {
 
   get(id: string): PluginHubEntry | undefined {
     if (id === BUILTIN_PLUGIN_ID) return this.buildBuiltinEntry()
+    const hook = this.buildHookEntries().find((e) => e.id === id)
+    if (hook) return hook
     const stored = this.store.findById(id)
     if (stored) return this.toHubEntry(stored)
     const rt = this.runtime.get(id)
@@ -449,7 +452,11 @@ export class PluginHubService {
     if (this.store.findByName(body.name)) {
       throw new Error(`plugin name already exists: ${body.name}`)
     }
-    if (body.name === '内置工具') {
+    if (
+      body.name === '内置工具' ||
+      body.name === 'SyntaxGuard（语法自动检查）' ||
+      body.name === 'LineCountGuard（行数守卫）'
+    ) {
       throw new Error('reserved plugin name')
     }
 
@@ -994,6 +1001,40 @@ export class PluginHubService {
       installedAt: '1970-01-01T00:00:00.000Z',
       updatedAt: new Date().toISOString(),
     }
+  }
+
+  /** 内置 hook 插件（SyntaxGuard / LineCountGuard）：无工具、仅执行后钩子，只读展示。 */
+  private buildHookEntries(): PluginHubEntry[] {
+    const now = new Date().toISOString()
+    const base = {
+      config: { packageRef: '@waw/builtin-hooks' } as PluginHubConfig,
+      status: 'connected' as const,
+      toolCount: 0,
+      tools: [],
+      readonly: true,
+      loaded: true,
+      useCount: 0,
+      installedAt: '1970-01-01T00:00:00.000Z',
+      updatedAt: now,
+    }
+    return [
+      {
+        ...base,
+        id: HOOK_SYNTAX_GUARD_ID,
+        kind: 'hook',
+        name: 'SyntaxGuard（语法自动检查）',
+        description:
+          '内置 hook：每当 agent 通过 cmd::apply_patch / fs::write_file / shell::exec 编辑或创建代码文件后，自动对该文件执行语法检查，发现错误时在工具返回后追加提示。',
+      },
+      {
+        ...base,
+        id: HOOK_LINE_COUNT_GUARD_ID,
+        kind: 'hook',
+        name: 'LineCountGuard（行数守卫）',
+        description:
+          '内置 hook：每当 agent 创建或修改代码文件后，自动统计行数；超过 1000 行时在工具返回后追加“请拆分”提示。',
+      },
+    ]
   }
 
   private toHubEntry(stored: StoredPluginHubEntry): PluginHubEntry {

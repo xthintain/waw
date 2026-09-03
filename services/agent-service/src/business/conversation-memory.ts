@@ -37,6 +37,14 @@ export interface RunCheckpoint {
   updatedAt: string
 }
 
+export interface MemorySnapshot {
+  llmMessages: LlmMessage[]
+  uiMessages: SessionMessage[]
+  checkpoint: RunCheckpoint | null
+  goal?: SessionGoal | null
+  plan?: SessionPlan | null
+}
+
 export interface ConversationMemory {
   /** 用完整 LLM 消息列表覆盖会话（每次 run 结束/轮次更新时调用） */
   setLlmMessages(sessionId: string, userId: string, messages: LlmMessage[]): void
@@ -76,6 +84,10 @@ export interface ConversationMemory {
   size(): number
   /** 该会话是否驻留在 L1 */
   has(sessionId: string, userId: string): boolean
+  /** 工程树节点：导出当前会话整包（绑到 timeline object） */
+  exportMemorySnapshot(sessionId: string, userId: string): MemorySnapshot
+  /** 工程树回溯：用节点上的对话覆盖当前会话 */
+  importMemorySnapshot(sessionId: string, userId: string, snap: MemorySnapshot): void
 }
 
 interface SessionBucket {
@@ -272,6 +284,25 @@ export class InMemoryConversationMemory implements ConversationMemory {
   setPlan(sessionId: string, userId: string, plan: SessionPlan | null): void {
     this.bucket(sessionId, userId).plan = plan ? structuredClone(plan) : null
     log.debug({ userId, sessionId, hasPlan: !!plan }, 'memory.setPlan')
+  }
+
+  exportMemorySnapshot(sessionId: string, userId: string): MemorySnapshot {
+    return {
+      llmMessages: this.getLlmMessages(sessionId, userId),
+      uiMessages: this.getUiMessages(sessionId, userId),
+      checkpoint: this.getCheckpoint(sessionId, userId) ?? null,
+      goal: this.getGoal(sessionId, userId),
+      plan: this.getPlan(sessionId, userId),
+    }
+  }
+
+  importMemorySnapshot(sessionId: string, userId: string, snap: MemorySnapshot): void {
+    this.setLlmMessages(sessionId, userId, snap.llmMessages ?? [])
+    this.setUiMessages(sessionId, userId, snap.uiMessages ?? [])
+    if (snap.checkpoint) this.saveCheckpoint(snap.checkpoint)
+    else this.clearCheckpoint(sessionId, userId)
+    this.setGoal(sessionId, userId, snap.goal ?? null)
+    this.setPlan(sessionId, userId, snap.plan ?? null)
   }
 }
 

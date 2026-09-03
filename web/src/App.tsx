@@ -15,6 +15,7 @@ import { getAgentWs } from './services/agent-ws'
 import { GlobalHitlModal } from './components/GlobalHitlModal'
 import { isAccessExpiringSoon, useAuthStore } from './stores/auth.store'
 import { type AppView, useUiStore } from './stores/ui.store'
+import { viewFromPath } from './lib/app-route'
 import { useLiveRunsStore } from './stores/live-runs.store'
 import { createLogger } from './shared/logger'
 
@@ -167,6 +168,18 @@ export function App() {
       unsub()
     }
   }, [token])
+
+  useEffect(() => {
+    const apply = (): void => {
+      const next = viewFromPath(window.location.pathname)
+      if (useUiStore.getState().view !== next) {
+        useUiStore.getState().setView(next, { history: 'none' })
+      }
+    }
+    apply()
+    window.addEventListener('popstate', apply)
+    return () => window.removeEventListener('popstate', apply)
+  }, [])
 
   if (!token) {
     if (autoLoginPending) {

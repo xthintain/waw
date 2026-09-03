@@ -42,6 +42,7 @@ export const TOOL_CATEGORY_META: Record<string, CategoryMeta> = {
   },
   session: { icon: '💬', bar: 'border-blue-200 bg-blue-50/80', badge: 'bg-blue-100 text-blue-800' },
   workspace: { icon: '📁', bar: 'border-sky-200 bg-sky-50/80', badge: 'bg-sky-100 text-sky-800' },
+  code: { icon: '🗺️', bar: 'border-lime-200 bg-lime-50/80', badge: 'bg-lime-100 text-lime-800' },
   misc: { icon: '🔧', bar: 'border-gray-200 bg-gray-50/90', badge: 'bg-gray-200 text-gray-700' },
 }
 

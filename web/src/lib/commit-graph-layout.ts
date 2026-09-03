@@ -90,3 +90,76 @@ export function graphWidth(rows: GraphRow[]): number {
   const maxLane = rows.reduce((m, r) => Math.max(m, r.lane), 0)
   return laneX(maxLane) + LANE_W
 }
+
+/** 树形布局：把 commit 树（每个节点至多一个 parent）画成真正的树状——
+ *  根节点在顶部中央，向下逐层生长，子节点沿水平方向在父节点两侧展开，
+ *  父子之间用正交折线连接。整体像一棵倒挂的树（主干 + 侧枝），而非并排竖线。
+ * 输入 nodes 需为 旧→新（根在前）或任意可解析父子关系的顺序。
+ */
+export interface TreeLayoutNode {
+  id: string
+  parentId: string | null
+  x: number // px
+  y: number // px
+}
+
+export interface TreeLayoutResult {
+  nodes: TreeLayoutNode[]
+  width: number
+  height: number
+}
+
+export function layoutCommitTree(
+  nodes: GraphNode[],
+  opts: { rowH?: number; laneW?: number; topPad?: number; leftPad?: number } = {},
+): TreeLayoutResult {
+  const { rowH = 40, laneW = 36, topPad = 28, leftPad = 48 } = opts
+
+  // 建树（id -> 子节点列表）
+  const childrenOf = new Map<string, GraphNode[]>()
+  for (const n of nodes) childrenOf.set(n.id, [])
+  let root: GraphNode | null = null
+  for (const n of nodes) {
+    if (n.parentId && childrenOf.has(n.parentId)) childrenOf.get(n.parentId)!.push(n)
+    else if (!n.parentId) root = n
+  }
+  if (!root) root = nodes.find((n) => !n.parentId) ?? nodes[0] ?? null
+  if (!root) {
+    // 空输入兜底
+    return { nodes: [], width: leftPad * 2, height: topPad * 2 }
+  }
+
+  // 后序遍历：叶子从左到右占一格，父节点 x = 首末子节点 x 的中点（子树居中）
+  let leaf = 0
+  const xOf = new Map<string, number>()
+  const depthOf = new Map<string, number>()
+  let maxDepth = 0
+  const walk = (n: GraphNode, depth: number): void => {
+    depthOf.set(n.id, depth)
+    maxDepth = Math.max(maxDepth, depth)
+    const kids = childrenOf.get(n.id) ?? []
+    if (kids.length === 0) {
+      xOf.set(n.id, leaf++)
+      return
+    }
+    kids.forEach((k) => walk(k, depth + 1))
+    const xs = kids.map((k) => xOf.get(k.id)!)
+    xOf.set(n.id, (Math.min(...xs) + Math.max(...xs)) / 2)
+  }
+  walk(root, 0)
+  const totalLeaves = Math.max(leaf, 1)
+
+  // 转像素：叶子块整体水平居中于画布
+  const centerLeaf = (totalLeaves - 1) / 2
+  const out: TreeLayoutNode[] = nodes.map((n) => ({
+    id: n.id,
+    parentId: n.parentId ?? null,
+    x: leftPad + (xOf.get(n.id)! - centerLeaf) * laneW,
+    y: topPad + depthOf.get(n.id)! * rowH,
+  }))
+  return {
+    nodes: out,
+    width: leftPad * 2 + totalLeaves * laneW,
+    height: topPad * 2 + (maxDepth + 1) * rowH,
+  }
+}

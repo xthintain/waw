@@ -1,3 +1,4 @@
+import { ensureStrictJsonSchema } from './strict-schema'
 import type { LlmMessage, LlmOpenAiTool } from './types'
 
 /** OpenAI / vLLM Chat Completions 的 tool_choice */
@@ -59,20 +60,15 @@ export function inferToolChoice(
   return 'auto'
 }
 
-/** 深拷贝 parameters，并保证 additionalProperties: false（strict tool calling 约束） */
+/** 深拷贝 parameters，补齐 Responses/OpenAI strict：required 含全部键、additionalProperties:false、可选改 null */
 export function withStrictParameters(parameters: Record<string, unknown>): Record<string, unknown> {
-  const cloned = structuredClone(parameters) as Record<string, unknown>
-  if (cloned.type == null) cloned.type = 'object'
-  cloned.additionalProperties = false
-  return cloned
+  return ensureStrictJsonSchema(parameters)
 }
 
 /**
- * 为上游（尤其 vLLM + DeepSeek）准备 tools：
+ * 为上游准备 tools：
  * - function.strict: true
- * - parameters.additionalProperties: false
- * 至少一个工具 strict:true 且服务端 VLLM_ENFORCE_STRICT_TOOL_CALLING=true 时，
- * tool_choice=auto 才会套结构约束，减少漏到正文。
+ * - parameters 满足 OpenAI structured outputs（required 全键 + additionalProperties:false）
  */
 export function prepareStrictOpenAiTools(tools: LlmOpenAiTool[]): LlmOpenAiTool[] {
   return tools.map((t) => ({

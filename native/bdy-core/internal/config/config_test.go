@@ -78,6 +78,32 @@ func TestLoadActivePrefersEnvToken(t *testing.T) {
 	}
 }
 
+func TestClampTokenTTLCapsAtOneMonth(t *testing.T) {
+	if got := ClampTokenTTL(0); got != TokenTTL {
+		t.Fatalf("zero=%s", got)
+	}
+	if got := ClampTokenTTL(60); got != time.Minute {
+		t.Fatalf("60s=%s", got)
+	}
+	if got := ClampTokenTTL(40 * 24 * 3600); got != TokenTTL {
+		t.Fatalf("over cap=%s", got)
+	}
+}
+
+func TestEnvAppKeyOverlaysFile(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BDY_CONFIG_HOME", dir)
+	t.Setenv("BDY_APP_KEY", "env-ak")
+	t.Setenv("BDY_SECRET_KEY", "env-sk")
+	loaded, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.HasApp() || loaded.AppKey != "env-ak" {
+		t.Fatalf("%+v", loaded)
+	}
+}
+
 func TestHasAppReportsAppCredentials(t *testing.T) {
 	empty := Config{}
 	if empty.HasApp() {

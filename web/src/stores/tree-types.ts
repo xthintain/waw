@@ -18,6 +18,8 @@ export interface TreeSnapshotNode {
   /** 变更统计：+新增 −删除（可选） */
   added?: number
   deleted?: number
+  /** 提交时间 ms（排序/是否最新） */
+  timeMs?: number
   /** 是否已归档到 bdynd */
   archived?: boolean
   /** 是否为当前 worktree 的 HEAD */
@@ -60,6 +62,7 @@ export interface TreeSnapshotResult {
   branch: string
   message: string
   files?: string[]
+  forked?: boolean
 }
 
 export interface TimelineStatusResult {

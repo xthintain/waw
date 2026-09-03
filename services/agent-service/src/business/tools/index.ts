@@ -32,11 +32,15 @@ import { registerSetSessionTitleTool } from './set-session-title.tool'
 import { registerSetShellProxyTool } from './shell-proxy.tool'
 import { registerMemoryTools } from './memory.tools'
 import { KnowledgeGraphStore } from '../knowledge-graph.store'
+import { registerApplyPatchTool } from './apply-patch.tool'
+import { registerCodemapTool } from './codemap.tool'
+import { registerSyntaxCheckTool } from './syntax-check.tool'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 
 const log = layerLogger('tools', 'tool', 'basic')
 
 export { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+export { HOOK_LINE_COUNT_GUARD_ID, HOOK_SYNTAX_GUARD_ID } from '../hooks/code-guard-hooks'
 export { RunToolSurface, DEFAULT_TOOL_CATALOG_LIMIT, isBuiltinToolDef } from './run-tool-surface'
 export type { ToolBrief, ToolUsageLookup } from './run-tool-surface'
 
@@ -66,12 +70,15 @@ export function registerBuiltinTools(
   wrap(datetimeTool, datetimeHandler)
   wrap(httpFetchTool, httpFetchHandler)
   wrap(webSearchTool, webSearchHandler)
+  registerCodemapTool(registry, settings)
+  registerSyntaxCheckTool(registry, settings)
   // 知识图谱记忆内置工具（本地读写 memory.jsonl，无子进程/无插件依赖）
   registerMemoryTools(registry, new KnowledgeGraphStore())
   if (settings) {
     registerShellExecTool(registry, settings, remote)
     registerSetShellProxyTool(registry, settings)
     registerWorkspaceFsTools(registry, settings, remote)
+    registerApplyPatchTool(registry, settings)
     registerReadImageTool(registry, settings, { llmHub: opts?.llmHub })
     registerSwitchWorkspaceTool(registry, {
       settings,

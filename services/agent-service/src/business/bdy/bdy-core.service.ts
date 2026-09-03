@@ -5,10 +5,14 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { randomUUID } from 'node:crypto'
 import { RemoteRpcClient } from '../remote/remote-rpc.client'
 import { layerLogger } from '../../shared/logger'
+import { ensureBdyConfigHome } from './bdy-config'
+import { ingestBdyCoreLogLine } from './bdy-core-logs'
 
-const log = layerLogger('bdy-core', 'tool', 'basic')
+const log = layerLogger('bdy-core', 'remote', 'basic')
 
 export interface BdyRpcResult {
   ok: boolean
@@ -40,19 +44,27 @@ export class BdyCoreService implements OnModuleInit, OnModuleDestroy {
         'bdy-core binary not found; run `pnpm build:bdy-core` (native/bdy-core/build.sh) first',
       )
     }
-    log.info({ bin }, 'bdy-core spawn')
+    log.info({ bin, event: 'bdy-core.spawn' }, 'bdy-core spawn')
+    const configHome = ensureBdyConfigHome()
     this.child = spawn(bin, ['--token', this.token], {
       stdio: ['pipe', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        BDY_CONFIG_HOME: configHome,
+      },
+    })
+    createInterface({ input: this.child.stderr }).on('line', (line) => {
+      ingestBdyCoreLogLine(line, log)
     })
     this.child.on('exit', (code, signal) => {
-      log.warn({ code, signal }, 'bdy-core exited')
+      log.warn({ code, signal, event: 'bdy-core.exit' }, 'bdy-core exited')
       this.rpc?.close()
       this.rpc = null
       this.started = false
       this.child = null
     })
     this.child.on('error', (err) => {
-      log.error({ err: err.message }, 'bdy-core spawn error')
+      log.error({ err: err.message, event: 'bdy-core.spawn.error' }, 'bdy-core spawn error')
       this.started = false
     })
     this.rpc = new RemoteRpcClient(this.child.stdin, this.child.stdout, this.token)
@@ -74,8 +86,9 @@ export class BdyCoreService implements OnModuleInit, OnModuleDestroy {
     const fromEnv = process.env.BDY_CORE_BIN
     if (fromEnv && existsSync(fromEnv)) return fromEnv
     const candidates = [
-      // dev：native/bdy-core/dist/bdy-core（pnpm build:bdy-core）
       join(process.cwd(), 'native', 'bdy-core', 'dist', 'bdy-core'),
+      join(process.cwd(), '..', '..', 'native', 'bdy-core', 'dist', 'bdy-core'),
+      join(__dirname, '..', '..', '..', '..', '..', 'native', 'bdy-core', 'dist', 'bdy-core'),
       join(process.cwd(), 'native', 'bdy-core', 'bdy-core'),
     ]
     for (const c of candidates) {
@@ -88,11 +101,15 @@ export class BdyCoreService implements OnModuleInit, OnModuleDestroy {
   async call(
     method: string,
     params?: unknown,
-    opts?: { timeoutMs?: number },
+    opts?: { timeoutMs?: number; requestId?: string },
   ): Promise<BdyRpcResult> {
     this.ensureStarted()
     if (!this.rpc) throw new Error('bdy-core not started')
-    const resp = await this.rpc.call(method, params, { timeoutMs: opts?.timeoutMs })
+    const requestId = opts?.requestId?.trim() || randomUUID()
+    const resp = await this.rpc.call(method, params, {
+      timeoutMs: opts?.timeoutMs,
+      requestId,
+    })
     return { ok: resp.ok, result: resp.result, error: resp.error }
   }
 }

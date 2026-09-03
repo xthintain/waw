@@ -75,8 +75,9 @@ export function spawnBackendServices(input: {
     {
       ...common,
       PORT: String(input.agentPort),
-      // 避免与 systemd/旧数据目录冲突时仍可用
       LLM_HUB_STORE_PATH: '',
+      BDY_CORE_BIN: join(repoRoot(), 'native', 'bdy-core', 'dist', 'bdy-core'),
+      BDY_CONFIG_HOME: join(repoRoot(), '.waw', 'bdy'),
     },
   )
 

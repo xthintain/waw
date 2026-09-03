@@ -28,6 +28,8 @@ describe('ToolRegistry', () => {
         'shell::exec',
         'browser_use',
         'misc::ask_human',
+        'code::map',
+        'code::syntax',
       ]),
     )
   })

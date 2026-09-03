@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import type { PendingHitl } from '@waw/shared-types'
+import { type AppView, syncViewToHistory, viewFromPath } from '../lib/app-route'
 
-export type AppView = 'settings' | 'plugins' | 'workflows' | 'sessions' | 'trees' | 'chat'
+export type { AppView }
 
 export type PluginHubFilter = 'all' | 'mcp' | 'skill' | 'plugin' | 'hook'
 
@@ -14,7 +15,7 @@ interface UiState {
   sidebarCollapsed: boolean
   toggleSidebar: () => void
   view: AppView
-  setView: (view: AppView) => void
+  setView: (view: AppView, opts?: { history?: 'push' | 'replace' | 'none' }) => void
   /** 打开插件 Hub 时的 kind 筛选（slash $mcp/$skills 等） */
   pluginHubFilter: PluginHubFilter
   setPluginHubFilter: (filter: PluginHubFilter) => void
@@ -54,6 +55,7 @@ interface UiState {
 }
 
 const SESSION_KEY = 'waw.sessionId'
+const WORKSPACE_KEY = 'waw.workspaceId'
 
 export function persistSessionId(id: string | null): void {
   try {
@@ -72,11 +74,37 @@ export function readPersistedSessionId(): string | null {
   }
 }
 
+export function persistWorkspaceId(id: string | null): void {
+  try {
+    if (id) localStorage.setItem(WORKSPACE_KEY, id)
+    else localStorage.removeItem(WORKSPACE_KEY)
+  } catch {
+    // ignore
+  }
+}
+
+export function readPersistedWorkspaceId(): string | null {
+  try {
+    return localStorage.getItem(WORKSPACE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function initialView(): AppView {
+  if (typeof window === 'undefined') return 'chat'
+  return viewFromPath(window.location.pathname)
+}
+
 export const useUiStore = create<UiState>((set, get) => ({
   sidebarCollapsed: false,
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
-  view: 'chat',
-  setView: (view) => set({ view }),
+  view: initialView(),
+  setView: (view, opts) => {
+    const history = opts?.history ?? 'push'
+    if (history !== 'none') syncViewToHistory(view, history)
+    set({ view })
+  },
   pluginHubFilter: 'all',
   setPluginHubFilter: (filter) => set({ pluginHubFilter: filter }),
   selectedAgentId: 'default',
@@ -86,11 +114,15 @@ export const useUiStore = create<UiState>((set, get) => ({
     persistSessionId(id)
     set({ activeSessionId: id })
   },
-  activeWorkspaceId: null,
-  setActiveWorkspaceId: (id) => set({ activeWorkspaceId: id }),
+  activeWorkspaceId: readPersistedWorkspaceId(),
+  setActiveWorkspaceId: (id) => {
+    persistWorkspaceId(id)
+    set({ activeWorkspaceId: id })
+  },
   sessionSwitchNonce: 0,
   openChatSession: (sessionId) => {
     persistSessionId(sessionId)
+    syncViewToHistory('chat')
     set((s) => ({
       view: 'chat',
       activeSessionId: sessionId,

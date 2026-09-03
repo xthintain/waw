@@ -69,6 +69,28 @@ export interface RunParams {
 }
 
 const HITL_TOOL = 'misc::ask_human'
+const INTERRUPTED_TOOL_CONTENT = '{"interrupted":true}'
+
+/** 打断时 assistant.tool_calls 可能已落盘但还没有 tool 结果；Responses 要求每个 call 都有 output。 */
+function sealOrphanToolCalls(messages: LlmMessage[]): boolean {
+  const have = new Set(
+    messages
+      .filter((m): m is Extract<LlmMessage, { role: 'tool' }> => m.role === 'tool')
+      .map((m) => m.tool_call_id),
+  )
+  let added = false
+  const snapshot = [...messages]
+  for (const m of snapshot) {
+    if (m.role !== 'assistant') continue
+    for (const tc of m.tool_calls ?? []) {
+      if (!tc.id || have.has(tc.id)) continue
+      messages.push({ role: 'tool', tool_call_id: tc.id, content: INTERRUPTED_TOOL_CONTENT })
+      have.add(tc.id)
+      added = true
+    }
+  }
+  return added
+}
 
 function parseToolTextJson(result: CallToolResult): unknown {
   const text = result.content.find((c) => c.type === 'text')?.text
@@ -187,7 +209,7 @@ export class AgentRunner {
       for (;;) {
         if (params.maxRounds != null && round >= params.maxRounds) break
         if (signal.aborted) {
-          yield* this.interrupted(params, requestId, sessionId)
+          yield* this.interrupted(params, requestId, sessionId, messages, notify)
           return
         }
         // —— 运行动作队列：消费排队中的用户消息，合并重发（真正插队，不检查工具调用）——
@@ -212,7 +234,7 @@ export class AgentRunner {
         for await (const item of this.llm.stream(messages, signal, tools, llmOptions)) {
           if (signal.aborted) {
             params.onPartialText?.(textParts.join(''))
-            yield* this.interrupted(params, requestId, sessionId)
+            yield* this.interrupted(params, requestId, sessionId, messages, notify)
             return
           }
           if (item.type === 'text') {
@@ -252,7 +274,7 @@ export class AgentRunner {
             )
             yield { type: 'done', requestId }
           } else {
-            yield* this.interrupted(params, requestId, sessionId)
+            yield* this.interrupted(params, requestId, sessionId, messages, notify)
           }
           return
         }
@@ -270,7 +292,7 @@ export class AgentRunner {
 
         for (const tc of toolCalls) {
           if (signal.aborted) {
-            yield* this.interrupted(params, requestId, sessionId)
+            yield* this.interrupted(params, requestId, sessionId, messages, notify)
             return
           }
           let toolResultText: string
@@ -287,7 +309,7 @@ export class AgentRunner {
             if (params.onHtl) {
               const response = await params.onHtl(hitl)
               if (signal.aborted) {
-                yield* this.interrupted(params, requestId, sessionId)
+                yield* this.interrupted(params, requestId, sessionId, messages, notify)
                 return
               }
               toolResultText = response
@@ -326,7 +348,7 @@ export class AgentRunner {
               }
               const response = params.onHtl ? await params.onHtl(approval.hitl) : SHELL_HITL_DENY
               if (signal.aborted) {
-                yield* this.interrupted(params, requestId, sessionId)
+                yield* this.interrupted(params, requestId, sessionId, messages, notify)
                 return
               }
               if (isHitlApproved(response)) {
@@ -394,12 +416,12 @@ export class AgentRunner {
           )
           yield { type: 'done', requestId }
         } else {
-          yield* this.interrupted(params, requestId, sessionId)
+          yield* this.interrupted(params, requestId, sessionId, messages, notify)
         }
       }
     } catch (err) {
       if (signal.aborted) {
-        yield* this.interrupted(params, requestId, sessionId)
+        yield* this.interrupted(params, requestId, sessionId, messages, notify)
         return
       }
       log.error(
@@ -424,7 +446,10 @@ export class AgentRunner {
     params: RunParams,
     requestId: string,
     sessionId: string,
+    messages: LlmMessage[],
+    notify: () => void,
   ): AsyncIterable<AgentStreamEvent> {
+    if (sealOrphanToolCalls(messages)) notify()
     log.warn(
       {
         requestId,

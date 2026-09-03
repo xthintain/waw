@@ -9,6 +9,7 @@ import {
   inferModelConfigDefaults,
   inferWireFormatFromBaseUrl,
   maskApiKey,
+  prepareMessagesForWire,
   probeProviderHealth,
   probeRemoteModels,
   streamWithProfile,
@@ -656,6 +657,7 @@ export class LlmHubService implements LlmProvider {
     // off 必须原样下发：SGLang 等默认开思考，丢弃 off 会导致首包极慢
     const reasoningEffort = options?.reasoningEffort
     const startedAt = Date.now()
+    const outbound = prepareMessagesForWire(messages)
     log.info(
       {
         layer: 'llm',
@@ -664,7 +666,8 @@ export class LlmHubService implements LlmProvider {
         model: profile.model,
         provider: profile.name,
         hubModelId: options?.hubModelId,
-        msgs: messages.length,
+        msgs: outbound.length,
+        msgsRaw: messages.length,
         reasoningEffort,
       },
       'llm stream start',
@@ -673,7 +676,7 @@ export class LlmHubService implements LlmProvider {
     try {
       for await (const item of streamWithProfile({
         profile,
-        messages,
+        messages: outbound,
         signal,
         tools,
         reasoningEffort,

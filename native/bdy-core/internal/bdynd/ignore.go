@@ -59,6 +59,13 @@ func (m IgnoreMatcher) Ignored(rel string, isDir bool) bool {
 	if rel == IgnoreFileName || strings.HasPrefix(rel, DirName+"/") || rel == DirName {
 		return true
 	}
+	for _, part := range strings.Split(rel, "/") {
+		switch part {
+		case "node_modules", ".git", "dist", "coverage", ".turbo", ".next", "vendor",
+			".venv", "venv", "__pycache__", ".pnpm-store", ".waw":
+			return true
+		}
+	}
 	for _, p := range m.patterns {
 		if p.matches(rel, isDir) {
 			return true

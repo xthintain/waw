@@ -244,6 +244,9 @@ export function SidebarHistory() {
     label: string
     sessionIds: string[]
   } | null>(null)
+  const [pendingDeleteWorkspace, setPendingDeleteWorkspace] = useState<WorkspaceProject | null>(
+    null,
+  )
   const [projectModal, setProjectModal] = useState<
     { mode: 'create' } | { mode: 'edit'; project: WorkspaceProject } | null
   >(null)
@@ -387,6 +390,23 @@ export function SidebarHistory() {
     }
   }
 
+  async function confirmDeleteWorkspace(): Promise<void> {
+    if (!pendingDeleteWorkspace) return
+    const target = pendingDeleteWorkspace
+    setPendingDeleteWorkspace(null)
+    setActionError(null)
+    try {
+      await workspacesApi.remove(target.id)
+      const next = projects.find((p) => p.id !== target.id)
+      if (useUiStore.getState().activeWorkspaceId === target.id) {
+        setActiveWorkspaceId(next?.id ?? null)
+      }
+      await reload()
+    } catch (err) {
+      setActionError(formatApiError(err))
+    }
+  }
+
   async function handleArchive(id: string): Promise<void> {
     setActionError(null)
     try {
@@ -421,6 +441,16 @@ export function SidebarHistory() {
     return !collapsedRootIds.has(id)
   }
 
+  const allRootsCollapsed = projects.length > 0 && projects.every((p) => collapsedRootIds.has(p.id))
+
+  function toggleAllRoots(): void {
+    setCollapsedRootIds((prev) => {
+      if (projects.length === 0) return prev
+      if (projects.every((p) => prev.has(p.id))) return new Set()
+      return new Set(projects.map((p) => p.id))
+    })
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {(listError || actionError) && (
@@ -431,13 +461,23 @@ export function SidebarHistory() {
 
       <div className="ws-rail-label">
         <span>工作区</span>
-        <button
-          type="button"
-          className="text-[11px] font-medium normal-case tracking-normal text-[var(--color-accent)] hover:underline"
-          onClick={() => void openCreateWorkspace()}
-        >
-          + 添加工作区
-        </button>
+        <span className="flex items-center gap-2">
+          <button
+            type="button"
+            className="text-[11px] font-medium normal-case tracking-normal text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] hover:underline"
+            onClick={toggleAllRoots}
+            disabled={projects.length === 0}
+          >
+            {allRootsCollapsed ? '展开全部' : '折叠全部'}
+          </button>
+          <button
+            type="button"
+            className="text-[11px] font-medium normal-case tracking-normal text-[var(--color-accent)] hover:underline"
+            onClick={() => void openCreateWorkspace()}
+          >
+            + 添加工作区
+          </button>
+        </span>
       </div>
 
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
@@ -551,6 +591,17 @@ export function SidebarHistory() {
                     onClick={() => openEditWorkspace(p)}
                   >
                     编辑
+                  </button>
+                  <button
+                    type="button"
+                    className="shrink-0 text-[10px] text-[var(--color-danger)] hover:underline disabled:opacity-40"
+                    disabled={busy}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setPendingDeleteWorkspace(p)
+                    }}
+                  >
+                    删除
                   </button>
                 </span>
               </div>
@@ -791,6 +842,20 @@ export function SidebarHistory() {
         danger
         onCancel={() => setPendingClearGroup(null)}
         onConfirm={() => void confirmClearGroup()}
+      />
+
+      <ConfirmDialog
+        open={pendingDeleteWorkspace != null}
+        title="删除工作区"
+        message={
+          pendingDeleteWorkspace
+            ? `确定删除工作区「${pendingDeleteWorkspace.name}」？\n\n工作区记录会被永久删除，但该工作区下的会话和消息会保留，并移至未归属工作区。`
+            : ''
+        }
+        confirmLabel="删除工作区"
+        danger
+        onCancel={() => setPendingDeleteWorkspace(null)}
+        onConfirm={() => void confirmDeleteWorkspace()}
       />
 
       {projectModal ? (
