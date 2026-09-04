@@ -275,7 +275,7 @@ export class AgentSideEffects extends Disposable {
 		// Whenever the agents observable changes, publish to root state.
 		this._register(autorun(reader => {
 			const agents = this._options.agents.read(reader);
-			this._publishAgentInfos(agents, reader);
+			void this._publishAgentInfos(agents, reader);
 			this._publishPendingCustomizationEnablementRefreshes();
 		}));
 
@@ -416,14 +416,19 @@ export class AgentSideEffects extends Disposable {
 	}
 
 	/**
-	 * Publishes agent descriptors using the last known model lists.
+	 * Publishes agent descriptors using the last known model lists, plus any
+	 * provider-owned builtin tool catalog (via {@link IAgent.getToolCatalog}) so the
+	 * client's Plugins panel can surface it.
 	 */
-	private _publishAgentInfos(agents: readonly IAgent[], reader?: IReader): void {
-		const infos: AgentInfo[] = agents.map(a => {
+	private async _publishAgentInfos(agents: readonly IAgent[], reader?: IReader): Promise<void> {
+		// Pull tool catalogs in parallel; a provider without `getToolCatalog` yields nothing.
+		const toolCatalogs = await Promise.all(agents.map(a => a.getToolCatalog?.() ?? Promise.resolve(undefined)));
+		const infos: AgentInfo[] = agents.map((a, i) => {
 			const d = a.getDescriptor();
 			const protectedResources = a.getProtectedResources();
 			const models = reader ? a.models.read(reader) : a.models.get();
 			const customizations = a.getCustomizations?.();
+			const tools = toolCatalogs[i];
 			return {
 				provider: d.provider, displayName: d.displayName, description: d.description, models: models.map(m => ({
 					id: m.id,
@@ -440,6 +445,7 @@ export class AgentSideEffects extends Disposable {
 				customizations: customizations?.length ? [...customizations] : undefined,
 				protectedResources: protectedResources.length > 0 ? protectedResources : undefined,
 				capabilities: d.capabilities ? { ...d.capabilities } : undefined,
+				tools: tools && tools.length > 0 ? [...tools] : undefined,
 			};
 		});
 		if (equals(this._lastAgentInfos, infos)) {
@@ -551,7 +557,7 @@ export class AgentSideEffects extends Disposable {
 		}));
 		if (agent.onDidCustomizationsChange) {
 			disposables.add(agent.onDidCustomizationsChange(() => {
-				this._publishAgentInfos(this._options.agents.get());
+				void this._publishAgentInfos(this._options.agents.get());
 				this._publishSessionCustomizationsForAgent(agent);
 			}));
 		}
@@ -1566,7 +1572,7 @@ export class AgentSideEffects extends Disposable {
 				// PluginController via IAgentConfigurationService.onDidRootConfigChange.
 				// Republish agent infos for non-customization schema changes
 				// (e.g. permissions) and session customizations as a catchall.
-				this._publishAgentInfos(this._options.agents.get());
+				void this._publishAgentInfos(this._options.agents.get());
 				this._publishAllSessionCustomizations();
 				break;
 			}

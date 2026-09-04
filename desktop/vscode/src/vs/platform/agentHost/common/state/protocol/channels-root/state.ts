@@ -58,6 +58,8 @@ export interface AgentInfo {
 	description: string;
 	/** Available models for this agent */
 	models: SessionModelInfo[];
+	/** Optional provider-owned builtin tool catalog (name/description/category) for the Plugins panel. */
+	tools?: { name: string; description?: string; category?: string }[];
 	/**
 	 * Protected resources this agent requires authentication for.
 	 *

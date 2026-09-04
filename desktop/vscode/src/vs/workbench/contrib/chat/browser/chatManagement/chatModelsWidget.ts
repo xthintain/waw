@@ -1690,7 +1690,16 @@ export class ChatModelsWidget extends Disposable {
 
 	public layout(height: number, width: number): void {
 		width = width - 24;
-		this.searchWidget.layout(new DOM.Dimension(width - this.searchActionsContainer.clientWidth - this.addButtonContainer.clientWidth - 8, 22));
+		// Narrow window stacks the search above the action buttons (see the
+		// `.narrow-layout` CSS variant) so "Add Models" is never clipped by the
+		// editor's overflow boundary. In that layout the button container is on
+		// its own row, so the search box must not reserve its width here.
+		const narrow = width < 560;
+		this.element.classList.toggle('narrow-layout', narrow);
+		const searchWidth = narrow
+			? width - this.searchActionsContainer.clientWidth - 8
+			: width - this.searchActionsContainer.clientWidth - this.addButtonContainer.clientWidth - 8;
+		this.searchWidget.layout(new DOM.Dimension(Math.max(searchWidth, 0), 22));
 		const tableHeight = height - 40;
 		this.tableContainer.style.height = `${tableHeight}px`;
 		const tableWidth = Math.max(width, this.tableMinWidth);

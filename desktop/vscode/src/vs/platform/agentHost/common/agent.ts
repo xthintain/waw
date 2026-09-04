@@ -1184,6 +1184,13 @@ export interface IAgent {
 	/** Optional provider-wide catalog; providers with only per-chat discovery omit it. */
 	getCustomizations?(): readonly Customization[];
 
+	/**
+	 * Optional provider-owned builtin tool catalog (name/description/category),
+	 * surfaced to the client via {@link AgentInfo.tools} for the Plugins panel.
+	 * Providers without a reportable tool catalog omit it.
+	 */
+	getToolCatalog?(): Promise<readonly { name: string; description?: string; category?: string }[]>;
+
 	/** Return the effective customization projection for an exact chat. */
 	getChatCustomizations(chat: URI, context: URI | IAgentChatContext, hostCustomizations?: readonly Customization[]): Promise<readonly Customization[]>;
 

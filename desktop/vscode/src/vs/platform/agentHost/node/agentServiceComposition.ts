@@ -35,6 +35,8 @@ import { AgentSessionRegistry } from './agentSessionRegistry.js';
 import { AgentSideEffects } from './agentSideEffects.js';
 import { AgentServerToolHost } from './shared/agentServerToolHost.js';
 import { buildServerToolGroups } from './shared/serverToolGroups.js';
+import { createWebAgentNodeToolRegistry } from '../../webAgent/node/webAgentNodeDeps.js';
+import { createWebAgentServerToolGroup } from './webAgentServerTools.js';
 import { type IAgentServiceFoundation } from './agentServiceFoundation.js';
 import { IAgentHostProviderService } from './agentHostProviderService.js';
 
@@ -140,7 +142,11 @@ export function createAgentServiceComposition(
 		);
 		const serverToolHost = new AgentServerToolHost(
 			stateManager,
-			buildServerToolGroups(callbackAdapter.sessionServerToolAccessor, agentMergeTools, callbackAdapter.artifactServerToolAccessor),
+			[
+				...buildServerToolGroups(callbackAdapter.sessionServerToolAccessor, agentMergeTools, callbackAdapter.artifactServerToolAccessor),
+				// webAgent 迁入工具桥：把本地内置工具目录暴露成 session server tools。
+				createWebAgentServerToolGroup(createWebAgentNodeToolRegistry().registry),
+			],
 		);
 
 		const automationService = owned.add(instantiationService.createInstance(AgentHostAutomationService, callbackAdapter.automationExecution));
