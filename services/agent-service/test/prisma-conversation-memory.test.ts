@@ -104,6 +104,40 @@ describe('PrismaConversationMemory debounce + redis', () => {
     expect(prisma.wawSessionMemory.upsert).toHaveBeenCalledTimes(1)
   })
 
+  it('工程树导入等待 PG 落盘并向调用方传播失败', async () => {
+    const prisma = mockPrisma()
+    let release!: () => void
+    prisma.wawSessionMemory.upsert.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({})
+        }),
+    )
+    const mem = new PrismaConversationMemory(prisma as never, null, 300)
+    let settled = false
+    const imported = mem
+      .importMemorySnapshot('s1', 'u1', {
+        llmMessages: [{ role: 'user', content: 'restored' }],
+        uiMessages: ui(1),
+        checkpoint: null,
+      })
+      .then(() => {
+        settled = true
+      })
+    await vi.waitFor(() => {
+      expect(prisma.wawSessionMemory.upsert).toHaveBeenCalledTimes(1)
+    })
+    expect(settled).toBe(false)
+    release()
+    await imported
+    expect(settled).toBe(true)
+
+    prisma.wawSessionMemory.upsert.mockRejectedValueOnce(new Error('pg unavailable'))
+    await expect(
+      mem.importMemorySnapshot('s1', 'u1', { llmMessages: [], uiMessages: [], checkpoint: null }),
+    ).rejects.toThrow('pg unavailable')
+  })
+
   it('写 Redis；Redis 失败后降级仍可刷 PG', async () => {
     const prisma = mockPrisma()
     const redis = mockRedis()
@@ -188,7 +222,6 @@ describe('PrismaConversationMemory debounce + redis', () => {
       text: 'b',
       blocks: [{ kind: 'text', text: 'b' }],
     })
-    // 放行被堵住的第一次写：此时 L1 已有 2 条，串行链会写入最新快照
     releaseFirst()
     await vi.waitFor(() => {
       const raw = redis.store.get('waw:mem:u1:s1')

@@ -109,6 +109,18 @@ export function formatToolArgsDisplay(tool: string, args: unknown): string {
     }
     if (lines.length > 0) return lines.join('\n')
   }
+  if (cap.isPatch && args && typeof args === 'object' && !Array.isArray(args)) {
+    const record = args as Record<string, unknown>
+    const patch = typeof record.patch === 'string' ? record.patch : ''
+    if (patch) {
+      const rest: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(record)) {
+        if (k !== 'patch') rest[k] = v
+      }
+      const extra = Object.keys(rest).length > 0 ? `\n${formatJson(rest)}` : ''
+      return `patch:\n${patch}${extra}`
+    }
+  }
   return formatJson(args)
 }
 

@@ -1,7 +1,5 @@
-// Q72 前端可观测：结构化 logger（对齐后端 @waw/logger 的 layer/detail 契约）。
-// dev 下 pretty 输出到控制台；prod 下按 VITE_LOG_UPLOAD 级别上报后端 /api/client-logs。
-// 业务代码禁用裸 console（ESLint no-console），统一走本模块导出的 logger。
-// 上下文（requestId/sessionId/userId）由 api / agent-ws / auth.store 注入，自动随每条日志带出。
+// 前端结构化日志：业务日志、全局浏览器异常与可选的测试环境上报共用这一出口。
+// 用户/会话是长期上下文；requestId 必须由每条请求日志显式携带，避免并发覆盖。
 
 export type Level = 'debug' | 'info' | 'warn' | 'error'
 
@@ -15,7 +13,6 @@ export interface LogFields {
 }
 
 const LEVEL_ORDER: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 }
-
 const DETAIL_ORDER: Record<LogDetail, number> = {
   none: 0,
   basic: 1,
@@ -24,84 +21,72 @@ const DETAIL_ORDER: Record<LogDetail, number> = {
   trace: 4,
 }
 
-// 最低输出级别：dev 默认 debug（全量），prod 默认 info；可用 VITE_LOG_LEVEL 覆盖
 const MIN_LEVEL: Level =
   (import.meta.env.VITE_LOG_LEVEL as Level | undefined) ?? (import.meta.env.DEV ? 'debug' : 'info')
-
-// 层白名单：VITE_LOG_LAYERS=http,llm,run（空=全部）
 const LAYER_FILTER: Set<LogLayer> | null = (() => {
   const v = (import.meta.env.VITE_LOG_LAYERS as string | undefined)?.trim()
   if (!v) return null
-  const set = new Set<LogLayer>()
-  for (const p of v.split(',')) {
-    const s = p.trim().toLowerCase() as LogLayer
-    if (s) set.add(s)
-  }
-  return set
+  return new Set(
+    v
+      .split(',')
+      .map((p) => p.trim().toLowerCase() as LogLayer)
+      .filter(Boolean),
+  )
 })()
-
-// 细节上限：VITE_LOG_DETAIL（默认 basic）；可逐层覆盖 VITE_LOG_<LAYER>_DETAIL
 const MIN_DETAIL: LogDetail = (import.meta.env.VITE_LOG_DETAIL as LogDetail | undefined) ?? 'basic'
-
-// 上报级别：prod 下默认 error/warn；VITE_LOG_UPLOAD=info 可提到 info（debug 仍不上报）
 const UPLOAD_LEVEL: Level = (import.meta.env.VITE_LOG_UPLOAD as Level | undefined) ?? 'warn'
+// 8787 编排器显式开启；普通 Vite 开发不会意外把全部控制台日志上传。
+const REPORT_IN_DEV = import.meta.env.VITE_LOG_REPORT_IN_DEV === '1'
 
-// 模块级上下文：当前请求/会话/用户。setLogContext 合并更新，不覆盖未传字段。
 interface LogContext {
-  requestId?: string
   sessionId?: string
   userId?: string
 }
 
 let currentContext: LogContext = {}
 
-/** 增量更新日志上下文（合并，不覆盖未传字段）。 */
 export function setLogContext(ctx: Partial<LogContext>): void {
   currentContext = { ...currentContext, ...ctx }
 }
 
-/** 清空上下文（登出时调用）。 */
 export function clearLogContext(): void {
   currentContext = {}
 }
 
-/** 读当前上下文（ErrorBoundary 上报时用）。 */
 export function getLogContext(): LogContext {
   return { ...currentContext }
 }
 
 function layerEnabled(layer?: LogLayer): boolean {
-  if (!layer) return true
-  return LAYER_FILTER === null || LAYER_FILTER.has(layer)
+  return !layer || LAYER_FILTER === null || LAYER_FILTER.has(layer)
 }
 
 function detailFor(layer?: LogLayer): LogDetail {
   if (layer) {
-    const over = (
-      import.meta.env[`VITE_LOG_${layer.toUpperCase()}_DETAIL`] as string | undefined
-    )?.toLowerCase() as LogDetail | undefined
-    if (over && over in DETAIL_ORDER) return over
+    const override = import.meta.env[`VITE_LOG_${layer.toUpperCase()}_DETAIL`] as string | undefined
+    const detail = override?.toLowerCase() as LogDetail | undefined
+    if (detail && detail in DETAIL_ORDER) return detail
   }
   return MIN_DETAIL
 }
 
-function shouldEmit(
-  level: Level,
-  layer: LogLayer | undefined,
-  detail: LogDetail | undefined,
-): boolean {
-  if (LEVEL_ORDER[level] < LEVEL_ORDER[MIN_LEVEL]) return false
-  if (!layerEnabled(layer)) return false
-  if (detail && DETAIL_ORDER[detail] > DETAIL_ORDER[detailFor(layer)]) return false
-  return true
+function shouldEmit(level: Level, layer?: LogLayer, detail?: LogDetail): boolean {
+  return (
+    LEVEL_ORDER[level] >= LEVEL_ORDER[MIN_LEVEL] &&
+    layerEnabled(layer) &&
+    (!detail || DETAIL_ORDER[detail] <= DETAIL_ORDER[detailFor(layer)])
+  )
+}
+
+function shouldUpload(level: Level): boolean {
+  return LEVEL_ORDER[level] >= LEVEL_ORDER[UPLOAD_LEVEL] && (!import.meta.env.DEV || REPORT_IN_DEV)
 }
 
 function emit(level: Level, msg: string, fields: LogFields, module: string): void {
   const layer = fields.layer as LogLayer | undefined
   const detail = fields.detail as LogDetail | undefined
-  if (!shouldEmit(level, layer, detail)) {
-    return
-  }
+  if (!shouldEmit(level, layer, detail)) return
+
   const record = {
     ts: new Date().toISOString(),
     level,
@@ -112,32 +97,12 @@ function emit(level: Level, msg: string, fields: LogFields, module: string): voi
   }
 
   if (import.meta.env.DEV) {
-    // dev：pretty 控制台输出，按级别上色，便于快速定位
-    // no-console 规则对 logger 模块本身豁免：这是唯一的 console 出口
     /* eslint-disable no-console */
     const fn = level === 'error' ? console.error : level === 'warn' ? console.warn : console.log
     /* eslint-enable no-console */
-    const tag =
-      level === 'error'
-        ? '%c[ERROR]%c'
-        : level === 'warn'
-          ? '%c[WARN]%c'
-          : level === 'info'
-            ? '%c[INFO]%c'
-            : '%c[DBG]%c'
-    const head =
-      level === 'error'
-        ? 'color:#fff;background:#b91c1c;padding:1px 4px;border-radius:3px'
-        : level === 'warn'
-          ? 'color:#fff;background:#b85c00;padding:1px 4px;border-radius:3px'
-          : level === 'info'
-            ? 'color:#fff;background:#2563eb;padding:1px 4px;border-radius:3px'
-            : 'color:#fff;background:#6b7280;padding:1px 4px;border-radius:3px'
-    fn(tag, head, 'color:#6b7280', module, msg, fields)
-  } else if (LEVEL_ORDER[level] >= LEVEL_ORDER[UPLOAD_LEVEL]) {
-    // prod：达到上报级别才上报后端聚合（Q72 生产前端错误不留在浏览器控制台）
-    void reportToBackend(record)
+    fn(`[${level.toUpperCase()}]`, module, msg, fields)
   }
+  if (shouldUpload(level)) void reportToBackend(record)
 }
 
 async function reportToBackend(record: Record<string, unknown>): Promise<void> {
@@ -146,10 +111,10 @@ async function reportToBackend(record: Record<string, unknown>): Promise<void> {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(record),
-      keepalive: true, // 页面卸载时也能发出
+      keepalive: true,
     })
   } catch {
-    // 上报失败不影响业务，静默
+    // 上报失败不可递归写日志或影响业务。
   }
 }
 
@@ -160,12 +125,72 @@ export interface Logger {
   error(msg: string, fields?: LogFields): void
 }
 
-/** 创建模块级 logger，自动带 module 字段。调用方按需在 fields 里带 layer/detail。 */
 export function createLogger(module: string): Logger {
   return {
     debug: (msg, fields = {}) => emit('debug', msg, fields, module),
     info: (msg, fields = {}) => emit('info', msg, fields, module),
     warn: (msg, fields = {}) => emit('warn', msg, fields, module),
     error: (msg, fields = {}) => emit('error', msg, fields, module),
+  }
+}
+
+function errorFields(reason: unknown): LogFields {
+  if (reason instanceof Error) return { err: reason.message, stack: reason.stack?.slice(0, 8_000) }
+  return { err: String(reason).slice(0, 4_000) }
+}
+
+// 安装一次全局桥接器。React ErrorBoundary 无法覆盖这里的三类浏览器错误。
+export function installGlobalErrorReporting(): void {
+  if (typeof window === 'undefined' || window.__wawGlobalErrorReportingInstalled) return
+  window.__wawGlobalErrorReportingInstalled = true
+  const log = createLogger('browser')
+  window.addEventListener(
+    'error',
+    (event) => {
+      const target = event.target
+      if (target instanceof Window) {
+        log.error('browser.error', {
+          layer: 'sys',
+          detail: 'basic',
+          event: 'browser.error',
+          ...errorFields(event.error ?? event.message),
+          source: event.filename,
+          line: event.lineno,
+          column: event.colno,
+          route: location.pathname,
+        })
+        return
+      }
+      const resource =
+        target instanceof HTMLLinkElement
+          ? target.href
+          : target instanceof HTMLScriptElement || target instanceof HTMLImageElement
+            ? target.src
+            : undefined
+      log.error('browser.resource_error', {
+        layer: 'sys',
+        detail: 'basic',
+        event: 'browser.resource_error',
+        resource: resource ? resource.split('?')[0] : undefined,
+        tag: target instanceof Element ? target.tagName : undefined,
+        route: location.pathname,
+      })
+    },
+    true,
+  )
+  window.addEventListener('unhandledrejection', (event) => {
+    log.error('browser.unhandled_rejection', {
+      layer: 'sys',
+      detail: 'basic',
+      event: 'browser.unhandled_rejection',
+      ...errorFields(event.reason),
+      route: location.pathname,
+    })
+  })
+}
+
+declare global {
+  interface Window {
+    __wawGlobalErrorReportingInstalled?: boolean
   }
 }

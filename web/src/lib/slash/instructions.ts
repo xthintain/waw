@@ -36,35 +36,18 @@ export function loopScheduleInstruction(args: string): string {
   ].join('\n')
 }
 
-export function goalUsageMessage(): string {
-  return [
-    '用法: /goal <目标>',
-    '  /goal              查看当前目标',
-    '  /goal pause        暂停续跑',
-    '  /goal resume       恢复续跑',
-    '  /goal clear        清除目标',
-    '',
-    '目标最长 4000 字符。达成后请调用 update_goal(status:"complete")。',
-  ].join('\n')
-}
-
-/** 首次设定目标时注入 LLM 的系统提示（续跑由服务端自动注入 continuation 模板） */
+/** 首次设定目标时注入 LLM（澄清阶段；追求轮询由服务端注入） */
 export function goalInstruction(objective: string): string {
   return [
-    '# /goal — 追求目标',
+    '# /goal — 澄清目标（必须先完成）',
     '',
-    `已设定目标：${objective}`,
+    `用户原始目标：${objective}`,
     '',
-    '直接推进该目标，尽量在本会话内完成，少留手动步骤。',
-    '服务端会在每轮结束后自动续跑，直到你调用 update_goal(status:"complete") 或用户 pause/clear。',
-    '',
-    'TRACKING：拆成具体步骤并逐项完成。',
-    'VERIFY：每项改动在真实路径上验证后再继续。',
-    '',
-    '完成前做 completion audit：对照目标检查交付物/测试/证据，确认无遗漏后再 update_goal。',
-    '若 blocked 向用户说明阻塞点，不要误标 complete。',
-    '',
-    '现在开始。',
+    '当前处于澄清阶段。在用户同意澄清稿之前：禁止开始实现、禁止 cmd::goal::update complete。',
+    '1. 必须先调用 cmd::subagent，让子 agent 把目标澄清为可验收口径（范围、成功标准、歧义）。',
+    '2. 子 agent 可用 misc::ask_human 询问用户。',
+    '3. 拿到澄清稿后调用 cmd::goal::update，status 为 awaiting_confirm，并传入 clarifiedObjective。',
+    '4. 然后结束本轮（写出结束契约），等待用户在界面点「同意并开始」或输入 /goal resume。',
   ].join('\n')
 }
 
@@ -127,9 +110,4 @@ export function pluginInvokeInstruction(name: string, loaded?: boolean): string 
     '不要调用 search_plugins 的 loadId/loadRef 仅为响应该 slash。',
     '若工具不可见：search_tools → load_tools 后再调用。',
   ].join('\n')
-}
-
-export function atRefInline(path: string, isDir: boolean): string {
-  const kind = isDir ? '文件夹' : '文件'
-  return `[${kind}引用: ${path}]`
 }

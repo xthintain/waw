@@ -1,4 +1,4 @@
-import type { LlmAuthStrategy, LlmProviderProfile } from './types'
+import type { LlmAuthStrategy } from './types'
 
 /** 构建上游请求头（移植 cc-switch proxy/providers/auth.rs + claude.rs get_auth_headers）
  * apiKey 可为空：部分本地/内网 API 不需要鉴权，此时不写入鉴权头。
@@ -58,8 +58,4 @@ export function maskApiKey(key?: string): string | undefined {
   if (!key) return undefined
   if (key.length <= 8) return '***'
   return `${key.slice(0, 4)}...${key.slice(-4)}`
-}
-
-export function profileHasKey(profile: LlmProviderProfile): boolean {
-  return Boolean(profile.apiKey?.trim())
 }

@@ -270,11 +270,4 @@ export function registerPlanTools(
   })
 }
 
-export function createSessionPlanService(
-  memory: ConversationMemory,
-  workspace: WorkspaceSettingsService,
-): SessionPlanService {
-  return new SessionPlanService(memory, workspace)
-}
-
 export type { ToolContext }

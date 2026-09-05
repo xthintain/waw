@@ -1,14 +1,33 @@
 import type { SessionPlan } from '@waw/shared-types'
 
-/** 前端 plan 缓存：权威在 agent-service，经 plan_updated / memory_sync 同步 */
-let cachedPlan: SessionPlan | null = null
+/**
+ * 前端 plan 缓存：权威在 agent-service，经 plan_updated / memory_sync 同步。
+ * 按 sessionId 分键存储，避免多会话间 plan 互相覆盖（切会话不串 plan）。
+ */
+const cachedPlans = new Map<string, SessionPlan>()
 
-export function readPlan(): SessionPlan | null {
-  return cachedPlan ? structuredClone(cachedPlan) : null
+export function readPlan(sessionId?: string | null): SessionPlan | null {
+  // 无指定会话（slash get 等历史调用）：返回最近一次同步的任一会话 plan（面板不受影响，以 plan_updated 权威纠正）
+  if (!sessionId || sessionId === 'new') {
+    const last = [...cachedPlans.values()].pop()
+    return last ? structuredClone(last) : null
+  }
+  const plan = cachedPlans.get(sessionId)
+  return plan ? structuredClone(plan) : null
 }
 
-export function syncPlanFromServer(plan: SessionPlan | null | undefined): void {
-  cachedPlan = plan ? structuredClone(plan) : null
+export function syncPlanFromServer(
+  sessionId: string | undefined | null,
+  plan: SessionPlan | null | undefined,
+): void {
+  if (!sessionId || sessionId === 'new') {
+    return
+  }
+  if (plan) {
+    cachedPlans.set(sessionId, structuredClone(plan))
+  } else {
+    cachedPlans.delete(sessionId)
+  }
 }
 
 /** 发送前确认：仅 active Plan（paused/done/cleared 不弹） */
@@ -78,20 +97,20 @@ function writeAck(ack: PlanSendAck | null): void {
 }
 
 /**
- * 当前 active plan 发送前是否已获用户「继续」确认。
- * 判定：planId 相同 + 当前进行中 todoId 相同 + plan 仍为 active。
+ * 判断当前 plan 是否已确认过发送前确认（planId + 当前进行中 todoId 均相同）。
+ * 仅 active 状态参与确认；paused/done/cleared 不视为已确认（需重新确认）。
  */
-export function hasAcknowledgedPlanSendConfirm(plan: SessionPlan | null | undefined): boolean {
-  if (!plan || plan.status !== 'active') return false
+export function hasAcknowledgedPlanSendConfirm(plan: SessionPlan): boolean {
+  if (plan.status !== 'active') return false
   const ack = readAck()
   if (!ack) return false
-  if (ack.planId !== plan.id) return false
-  return ack.currentTodoId === currentInProgressId(plan)
+  return ack.planId === plan.id && ack.currentTodoId === currentInProgressId(plan)
 }
 
-/** 记录用户对当前 active plan 的「继续发送」确认。 */
-export function acknowledgePlanSendConfirm(plan: SessionPlan | null | undefined): void {
-  if (!plan || plan.status !== 'active') return
+/**
+ * 用户点了「继续」：记录 planId + 当前进行中 todoId。
+ */
+export function acknowledgePlanSendConfirm(plan: SessionPlan): void {
   writeAck({
     planId: plan.id,
     currentTodoId: currentInProgressId(plan),
@@ -99,7 +118,9 @@ export function acknowledgePlanSendConfirm(plan: SessionPlan | null | undefined)
   })
 }
 
-/** 清除发送前确认标记（plan 清除 / 完成 / 暂停时调用，避免旧标记误免弹）。 */
+/**
+ * plan 被清除 / 结束 / 或当前项推进时清掉 ack，下次发送前需重新确认。
+ */
 export function clearPlanSendAck(): void {
   writeAck(null)
 }

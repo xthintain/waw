@@ -41,7 +41,7 @@ export interface ChatInputProps {
   onSlashPanel?: (panel: 'plugins' | 'workflows', tab?: 'skill' | 'mcp' | 'plugin') => void
   onSystemNotice?: (text: string) => void
   onGoalControl?: (payload: {
-    action: 'set' | 'pause' | 'resume' | 'clear' | 'get'
+    action: 'set' | 'pause' | 'resume' | 'clear' | 'get' | 'confirm'
     objective?: string
     message: string
   }) => void
@@ -115,9 +115,9 @@ export function ChatInput({
       if (!inv) {
         return { kind: 'plain', prompt: enrichWithAtRefs(raw) }
       }
-      return dispatchSlash(inv, { resources })
+      return dispatchSlash(inv, { resources, sessionId })
     },
-    [resources],
+    [resources, sessionId],
   )
 
   const rememberInput = (raw: string): void => {

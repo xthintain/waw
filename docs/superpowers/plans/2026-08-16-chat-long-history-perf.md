@@ -28,7 +28,6 @@
 | `web/src/lib/chat-stream-dispatch.ts`                             | memory_sync / history_page                                                |
 | `web/src/pages/ChatPage.tsx`                                      | 发 sync/history_load                                                      |
 | `web/src/components/chat/ChatCanvas.tsx`                          | 稳定列表 + 顶加载 + 懒渲染 + 条件虚拟化                                   |
-| `web/src/components/chat/LazyViewport.tsx`                        | IntersectionObserver 占位                                                 |
 | tests                                                             | slim-ui-messages + dispatch + canvas 行为                                 |
 
 ---
@@ -55,7 +54,7 @@
 ### Task 4: ChatCanvas 稳定 + 懒渲染
 
 - [ ] 去掉当前会叠层的绝对定位虚拟列表（先全量窗口）
-- [ ] `LazyViewport` 包 Markdown/展开前的重块
+- [ ] 为 Markdown/展开前的重块评估并实现不破坏滚动锚定的懒渲染方案（当前未接入组件）。
 - [ ] 顶哨兵加载更早历史
 
 ### Task 5: 流式收紧

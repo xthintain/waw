@@ -75,8 +75,9 @@ export function spawnBackendServices(input: {
     {
       ...common,
       PORT: String(input.agentPort),
-      // 避免与 systemd/旧数据目录冲突时仍可用
       LLM_HUB_STORE_PATH: '',
+      BDY_CORE_BIN: join(repoRoot(), 'native', 'bdy-core', 'dist', 'bdy-core'),
+      BDY_CONFIG_HOME: join(repoRoot(), '.waw', 'bdy'),
     },
   )
 
@@ -104,8 +105,10 @@ export function spawnWeb(webPort: number, gatewayPort: number, agentPort: number
     {
       ...process.env,
       // 同源入口：前端相对路径 /api /agent
-      VITE_API_URL: '',
-      VITE_WS_URL: '',
+      VITE_API_URL: '/api',
+      VITE_WS_URL: '/agent',
+      // 8787 是持续集成/人工验收环境：error 必须进入 gateway 查询链路。
+      VITE_LOG_REPORT_IN_DEV: '1',
       // vite.config 里写死了 3000/3001；通过环境无法覆盖 proxy，
       // 但入口反代不依赖 Vite proxy。直接访问 webPort 时仍指向内部 gateway/agent。
       WAW_GATEWAY_PORT: String(gatewayPort),

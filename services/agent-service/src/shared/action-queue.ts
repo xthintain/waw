@@ -18,6 +18,7 @@ export type QueuedAction =
       kind: 'user'
       text: string
       attachments?: import('@waw/shared-types').AttachmentRef[]
+      imageParts?: import('../business/llm-provider').LlmUserContentPart[]
     }
 
 export class ActionQueue {
@@ -36,9 +37,13 @@ export class ActionQueue {
   }
 
   /** 用户运行中插队消息写入队列；返回入队序号（ack 用） */
-  pushUser(text: string, attachments?: import('@waw/shared-types').AttachmentRef[]): number {
+  pushUser(
+    text: string,
+    attachments?: import('@waw/shared-types').AttachmentRef[],
+    imageParts?: import('../business/llm-provider').LlmUserContentPart[],
+  ): number {
     this.seq += 1
-    this.items.push({ kind: 'user', text, attachments })
+    this.items.push({ kind: 'user', text, attachments, imageParts })
     log.debug({ seq: this.seq, textLen: text.length }, 'action queued (user)')
     return this.seq
   }

@@ -37,6 +37,14 @@ describe('formatToolArgsDisplay', () => {
   it('非 shell 工具仍 JSON 展示', () => {
     expect(formatToolArgsDisplay('echo', { text: 'hi' })).toContain('"text"')
   })
+
+  it('apply_patch 用原文 patch，真换行不会显示成两个字符 \\n', () => {
+    const text = formatToolArgsDisplay('cmd::apply_patch', {
+      patch: '--- a/x\n+++ b/x\n',
+    })
+    expect(text).toContain('--- a/x\n+++ b/x')
+    expect(text).not.toContain('\\n')
+  })
 })
 
 describe('isJsonDebrisLine', () => {

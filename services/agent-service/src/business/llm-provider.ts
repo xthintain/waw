@@ -13,9 +13,24 @@ export type LlmStreamItem =
   | { type: 'thinking'; text: string }
   | { type: 'tool_call'; tool: string; args: unknown; callId: string }
 
+/** OpenAI / vLLM user content：字符串或 text + image_url 块。 */
+export type LlmUserContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string; detail?: string } }
+
+export type LlmUserContent = string | LlmUserContentPart[]
+
+export function llmUserText(content: LlmUserContent): string {
+  if (typeof content === 'string') return content
+  return content
+    .filter((p): p is Extract<LlmUserContentPart, { type: 'text' }> => p.type === 'text')
+    .map((p) => p.text)
+    .join('\n')
+}
+
 /** OpenAI tool_use 消息格式（user / assistant 含 tool_calls / tool 结果回喂）。 */
 export type LlmMessage =
-  | { role: 'user'; content: string }
+  | { role: 'user'; content: LlmUserContent }
   | {
       role: 'assistant'
       content?: string

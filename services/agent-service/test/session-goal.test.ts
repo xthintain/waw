@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildGoalContinuationPrompt,
+  buildGoalAuditPrompt,
+  buildGoalContinuePrompt,
+  GOAL_CONTINUE_NUDGE,
   shouldContinueGoalPursuit,
   validateGoalObjective,
 } from '../src/business/goals/session-goal.service'
@@ -10,8 +12,8 @@ describe('session-goal', () => {
     expect(() => validateGoalObjective('  ')).toThrow(/empty/)
   })
 
-  it('continuation prompt 含 objective 与 audit 指引', () => {
-    const prompt = buildGoalContinuationPrompt({
+  it('审查 prompt 含 objective 且要求简短', () => {
+    const prompt = buildGoalAuditPrompt({
       objective: 'ship feature',
       status: 'active',
       startedAt: 't',
@@ -22,10 +24,14 @@ describe('session-goal', () => {
     })
     expect(prompt).toContain('ship feature')
     expect(prompt).toContain('cmd::goal::update')
-    expect(prompt).toContain('completion audit')
+    expect(prompt).toContain('简短')
   })
 
-  it('shouldContinueGoalPursuit 无 tool call 时不续跑', () => {
+  it('继续文案为固定中文 nudge', () => {
+    expect(buildGoalContinuePrompt()).toBe(GOAL_CONTINUE_NUDGE)
+  })
+
+  it('shouldContinueGoalPursuit 无 tool 仍续跑（active）', () => {
     const goal = {
       objective: 'x',
       status: 'active' as const,
@@ -39,7 +45,26 @@ describe('session-goal', () => {
       shouldContinueGoalPursuit({
         goal,
         iteration: 1,
-        roundToolCalls: 0,
+        goalCompleted: false,
+        aborted: false,
+      }).continue,
+    ).toBe(true)
+  })
+
+  it('clarifying 不走追求轮询', () => {
+    const goal = {
+      objective: 'x',
+      status: 'clarifying' as const,
+      startedAt: 't',
+      updatedAt: 't',
+      tokensUsed: 0,
+      timeUsedSeconds: 0,
+      iterationCount: 0,
+    }
+    expect(
+      shouldContinueGoalPursuit({
+        goal,
+        iteration: 0,
         goalCompleted: false,
         aborted: false,
       }).continue,
@@ -60,7 +85,6 @@ describe('session-goal', () => {
       shouldContinueGoalPursuit({
         goal,
         iteration: 0,
-        roundToolCalls: 2,
         goalCompleted: true,
         aborted: false,
       }).continue,

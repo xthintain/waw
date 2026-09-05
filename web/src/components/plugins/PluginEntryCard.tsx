@@ -59,7 +59,7 @@ export function PluginEntryCard({
               加载中
             </span>
           ) : (
-            <StatusBadge status={entry.status} message={entry.statusMessage} />
+            <StatusBadge status={entry.status} message={entry.statusMessage} kind={entry.kind} />
           )}
           {entry.readonly && <span className="text-[10px] text-gray-400">只读</span>}
         </div>
@@ -91,7 +91,11 @@ export function PluginEntryCard({
 
         <div className="mt-auto pt-1 text-[10px] text-[var(--color-ink-muted)]">
           <div className="font-medium text-[var(--color-ink)]">
-            {isBook ? `${anySkills?.length ?? 0} 个子 skill` : `${entry.toolCount} 个工具`}
+            {entry.kind === 'hook'
+              ? '始终启用'
+              : isBook
+                ? `${anySkills?.length ?? 0} 个子 skill`
+                : `${entry.toolCount} 个工具`}
           </div>
           <div className="text-[10px] text-[var(--color-ink-muted)]">{meta.loadHint}</div>
           <div className="truncate" title={formatTime(entry.updatedAt)}>

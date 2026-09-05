@@ -30,7 +30,7 @@ export interface ToolContext {
   signal: AbortSignal
   /** 用户已通过 HITL 批准本条 shell 命令时跳过黑名单（仅 shell_exec 使用） */
   bypassShellBlacklist?: boolean
-  /** 用户已通过 HITL 批准切换工作区（set_primary / move_session / set_global） */
+  /** 用户已通过 HITL 批准切换工作区（move_workspace / move_session / set_global） */
   workspaceSwitchApproved?: boolean
   /** 用户已通过 HITL 批准 Plan 工具（plan_create / plan_update_todo） */
   planApproved?: boolean
@@ -54,6 +54,8 @@ export interface ToolContext {
   writableRoots?: string[]
   /** 当前 shell 代理设置（shell::set_proxy 写入）；shell::exec 等据此注入 HTTP(S)_PROXY */
   shellProxy?: { url?: string; noProxy?: string }
+  /** 本轮主对话选用的 Hub 模型条目 id（子 agent 未指定 modelId 时继承） */
+  hubModelId?: string
 }
 
 /** 工具执行函数：接收已解析的 args 与上下文，返回 MCP 标准 CallToolResult。 */

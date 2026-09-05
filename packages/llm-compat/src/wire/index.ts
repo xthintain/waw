@@ -1,3 +1,4 @@
+import { prepareMessagesForWire } from '../flatten-tool-history'
 import type { LlmStreamItem, LlmWireAdapter, LlmWireContext, LlmWireFormat } from '../types'
 import { AnthropicMessagesWire } from './anthropic-messages'
 import { OpenAiChatWire } from './openai-chat'
@@ -20,9 +21,15 @@ export async function* streamWithProfile(ctx: LlmWireContext): AsyncIterable<Llm
     throw new Error(`unsupported wire format: ${ctx.profile.wireFormat}`)
   }
   const adapter = getWireAdapter(ctx.profile.wireFormat)
-  yield* adapter.stream(ctx)
+  yield* adapter.stream({ ...ctx, messages: prepareMessagesForWire(ctx.messages) })
 }
 
 export { OpenAiChatWire, AnthropicMessagesWire, OpenAiResponsesWire }
 export { buildResponsesBody } from './responses-request'
 export { parseResponsesSse } from './openai-responses'
+export {
+  WIRE_TOOL_NAME_PATTERN,
+  collectCanonicalToolNames,
+  createWireToolNameMap,
+  wireToolNameMapFromContext,
+} from './tool-name'

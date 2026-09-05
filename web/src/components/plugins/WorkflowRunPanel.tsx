@@ -92,16 +92,22 @@ export function WorkflowRunPanel() {
     }
   }
 
+  // 初始快照 + WS 推送终态一次性补全（替代 800ms 轮询）
+  const lastTerminalRunId = useWorkflowRunStore((s) => s.lastTerminalRunId)
   useEffect(() => {
-    if (!run || (run.status !== 'queued' && run.status !== 'running')) return
-    const t = setInterval(() => {
-      void workflowsApi
-        .getRun(run.id)
-        .then(setRun)
-        .catch(() => undefined)
-    }, 800)
-    return () => clearInterval(t)
-  }, [run])
+    if (!run) return
+    void workflowsApi
+      .getRun(run.id)
+      .then(setRun)
+      .catch(() => undefined)
+  }, [run?.id])
+  useEffect(() => {
+    if (!run || !lastTerminalRunId || lastTerminalRunId !== run.id) return
+    void workflowsApi
+      .getRun(run.id)
+      .then(setRun)
+      .catch(() => undefined)
+  }, [run, lastTerminalRunId])
 
   return (
     <div className="max-w-3xl space-y-4">

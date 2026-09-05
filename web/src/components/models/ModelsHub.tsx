@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import type {
   LlmHubSnapshot,
   LlmModelEntry,
@@ -19,7 +20,17 @@ import { ProviderIcon } from './ProviderIcon'
 type PendingDelete =
   { kind: 'provider'; provider: LlmProviderEntry } | { kind: 'model'; model: LlmModelEntry } | null
 
-export function ModelsHub() {
+function HubOverlay({ children }: { children: ReactNode }) {
+  if (typeof document === 'undefined') return children
+  return createPortal(
+    <div className="gemini-theme" style={{ position: 'relative', zIndex: 90 }}>
+      {children}
+    </div>,
+    document.body,
+  )
+}
+
+export function ModelsHub({ compact = false }: { compact?: boolean }) {
   const bumpLlmHub = useUiStore((s) => s.bumpLlmHub)
   const [snap, setSnap] = useState<LlmHubSnapshot | null>(null)
   const [presets, setPresets] = useState<LlmProviderPresetDto[]>([])
@@ -121,14 +132,24 @@ export function ModelsHub() {
     }
   }
 
+  const Overlay = compact ? HubOverlay : ({ children }: { children: ReactNode }) => children
+
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className={compact ? 'g-hub' : 'mx-auto max-w-3xl'}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-xl font-semibold">模型</h2>
+        {compact ? (
+          <p className="g-hub__lead">与工作区 Hub 同源，可在此改 Key、拉模型、配上下文。</p>
+        ) : (
+          <h2 className="text-xl font-semibold">模型</h2>
+        )}
         <button
           type="button"
           disabled={busy}
-          className="rounded bg-gray-900 px-3 py-1.5 text-sm text-white disabled:opacity-50"
+          className={
+            compact
+              ? 'g-sheet__btn'
+              : 'rounded bg-gray-900 px-3 py-1.5 text-sm text-white disabled:opacity-50'
+          }
           onClick={() => setAddOpen(true)}
         >
           添加供应商
@@ -367,109 +388,121 @@ export function ModelsHub() {
       </div>
 
       {addOpen && (
-        <AddProviderModal
-          presets={presets}
-          busy={busy}
-          onClose={() => setAddOpen(false)}
-          onPreset={async (presetId, apiKey, name, modelId, baseUrl) => {
-            const ok = await run(async () => {
-              await llmHubApi.installFromPreset({
-                presetId,
-                apiKey,
-                name,
-                modelId,
-                baseUrl,
+        <Overlay>
+          <AddProviderModal
+            presets={presets}
+            busy={busy}
+            onClose={() => setAddOpen(false)}
+            onPreset={async (presetId, apiKey, name, modelId, baseUrl) => {
+              const ok = await run(async () => {
+                await llmHubApi.installFromPreset({
+                  presetId,
+                  apiKey,
+                  name,
+                  modelId,
+                  baseUrl,
+                })
+                setAddOpen(false)
+                await reload()
               })
-              setAddOpen(false)
-              await reload()
-            })
-            return ok !== undefined
-          }}
-          onCustom={async (body) => {
-            const ok = await run(async () => {
-              await llmHubApi.installProvider(body)
-              setAddOpen(false)
-              await reload()
-            })
-            return ok !== undefined
-          }}
-        />
+              return ok !== undefined
+            }}
+            onCustom={async (body) => {
+              const ok = await run(async () => {
+                await llmHubApi.installProvider(body)
+                setAddOpen(false)
+                await reload()
+              })
+              return ok !== undefined
+            }}
+          />
+        </Overlay>
       )}
 
       {editModel && (
-        <ModelConfigModal
-          model={editModel}
-          busy={busy}
-          onClose={() => setEditModel(null)}
-          onSave={async (body) => {
-            const ok = await run(async () => {
-              await llmHubApi.updateModel(editModel.id, body)
-              setEditModel(null)
-              await reload()
-              bumpLlmHub()
-            })
-            return ok !== undefined
-          }}
-        />
+        <Overlay>
+          <ModelConfigModal
+            model={editModel}
+            busy={busy}
+            onClose={() => setEditModel(null)}
+            onSave={async (body) => {
+              const ok = await run(async () => {
+                await llmHubApi.updateModel(editModel.id, body)
+                setEditModel(null)
+                await reload()
+                bumpLlmHub()
+              })
+              return ok !== undefined
+            }}
+          />
+        </Overlay>
       )}
 
       {editProvider && (
-        <EditProviderModal
-          provider={editProvider}
-          busy={busy}
-          onClose={() => setEditProvider(null)}
-          onSave={async (body) => {
-            const ok = await run(async () => {
-              await llmHubApi.updateProvider(editProvider.id, body)
-              setEditProvider(null)
-              await reload()
-              bumpLlmHub()
-            })
-            return ok !== undefined
-          }}
-        />
+        <Overlay>
+          <EditProviderModal
+            provider={editProvider}
+            busy={busy}
+            onClose={() => setEditProvider(null)}
+            onSave={async (body) => {
+              const ok = await run(async () => {
+                await llmHubApi.updateProvider(editProvider.id, body)
+                setEditProvider(null)
+                await reload()
+                bumpLlmHub()
+              })
+              return ok !== undefined
+            }}
+          />
+        </Overlay>
       )}
 
-      <ConfirmDialog
-        open={pendingDelete?.kind === 'provider'}
-        title="删除供应商"
-        message={
-          pendingDelete?.kind === 'provider'
-            ? `删除供应商「${pendingDelete.provider.name}」及其全部模型？`
-            : ''
-        }
-        confirmLabel="删除"
-        danger
-        onCancel={() => setPendingDelete(null)}
-        onConfirm={() => {
-          if (pendingDelete?.kind !== 'provider') return
-          const id = pendingDelete.provider.id
-          setPendingDelete(null)
-          void run(async () => {
-            await llmHubApi.removeProvider(id)
-            await reload()
-            bumpLlmHub()
-          })
-        }}
-      />
-      <ConfirmDialog
-        open={pendingDelete?.kind === 'model'}
-        title="删除模型"
-        message={pendingDelete?.kind === 'model' ? `删除模型 ${pendingDelete.model.modelId}？` : ''}
-        confirmLabel="删除"
-        danger
-        onCancel={() => setPendingDelete(null)}
-        onConfirm={() => {
-          if (pendingDelete?.kind !== 'model') return
-          const id = pendingDelete.model.id
-          setPendingDelete(null)
-          void run(async () => {
-            await llmHubApi.removeModel(id)
-            await reload()
-            bumpLlmHub()
-          })
-        }}
-      />
+      {pendingDelete ? (
+        <Overlay>
+          <ConfirmDialog
+            open={pendingDelete.kind === 'provider'}
+            title="删除供应商"
+            message={
+              pendingDelete.kind === 'provider'
+                ? `删除供应商「${pendingDelete.provider.name}」及其全部模型？`
+                : ''
+            }
+            confirmLabel="删除"
+            danger
+            onCancel={() => setPendingDelete(null)}
+            onConfirm={() => {
+              if (pendingDelete.kind !== 'provider') return
+              const id = pendingDelete.provider.id
+              setPendingDelete(null)
+              void run(async () => {
+                await llmHubApi.removeProvider(id)
+                await reload()
+                bumpLlmHub()
+              })
+            }}
+          />
+          <ConfirmDialog
+            open={pendingDelete.kind === 'model'}
+            title="删除模型"
+            message={
+              pendingDelete.kind === 'model' ? `删除模型 ${pendingDelete.model.modelId}？` : ''
+            }
+            confirmLabel="删除"
+            danger
+            onCancel={() => setPendingDelete(null)}
+            onConfirm={() => {
+              if (pendingDelete.kind !== 'model') return
+              const id = pendingDelete.model.id
+              setPendingDelete(null)
+              void run(async () => {
+                await llmHubApi.removeModel(id)
+                await reload()
+                bumpLlmHub()
+              })
+            }}
+          />
+        </Overlay>
+      ) : null}
     </div>
   )
 }

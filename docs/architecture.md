@@ -100,21 +100,25 @@
 - 分层（Q9）：`agents/agent-runner.ts`（编排）→ `business/tool-registry.ts`/`tool-executor.ts`（harness）→ `business/llm-provider.ts`（模型）→ `business/tools/*`（内置工具）。依赖方向向下，工具执行不反向依赖 runner。
 - 可观测（Q72）：每次 tool_call/tool_result 落日志，带 requestId/callId/tool/args 摘要/耗时。
 - 构建轻量（Q71）：P1 不引新依赖（内置工具用 Node 内置 + fetch）；P2 引 MCP SDK 后对照 §四基线补测构建时间。
-- **插件 Hub（本地化 + 工具发现）**：元数据 `PLUGIN_HUB_STORE_PATH`；包体 `PLUGIN_INSTALL_ROOT/<id>`。bootstrap / WebUI 打开（`POST /plugin-hub/refresh-slots`）/ 定时（`PLUGIN_SLOT_REFRESH_MS`）**激活全部已安装** Hub 插件（无数量上限挤出；`PLUGIN_MAX_LOADED` 已废弃）。对模型广告与进程激活解耦：开场 `tools[]` 仅内置完整 schema，system prompt 附约 40 条扩展工具名 brief；`search_tools` 搜简要信息，`load_tools` 加载详情并加入本轮 `tools[]`。连接失败插件每 5 分钟重试（`PLUGIN_LOAD_RETRY_MS`）。内置始终完整可用；env `MCP_SERVERS` 常驻。模型工具另含：`search_plugins` / `install_plugin` / `list_plugins` / `configure_plugin` / `reload_plugin` / `uninstall_plugin`。
+- **插件 Hub（本地化 + 工具发现）**：元数据 `PLUGIN_HUB_STORE_PATH`；包体 `PLUGIN_INSTALL_ROOT/<id>`。**进程生命周期（单一路径）**：agent-service 启动 / `POST /plugin-hub/refresh-slots` **只检查**已安装与 `MCP_SERVERS` 配置（命令/安装目录/路径），**不拉起** stdio。模型经 `tool::search`（可用上次连接缓存的工具名）→ `tool::load` **才启用**对应 MCP 进程并注册 schema；工具执行同样会确保进程在线。闲置 **15 分钟**（无在途调用）关闭进程，再次 load/调用再拉起。`reload_plugin` 单条会重拉；`reloadAll` 只重连当前已在线的进程。失败重试仅针对「曾经 load 失败」的条目。内置工具始终完整可用。模型工具另含：`search_plugins` / `install_plugin` / `list_plugins` / `configure_plugin` / `reload_plugin` / `uninstall_plugin`。
 
 ## 7. 上下文 memory 与断点续联
 
 > Q71：不引入 LangGraph，自研轻量 `ConversationMemory` + checkpoint。
 > Q55：热路径 **L1 进程内存 → L2 Redis → 防抖异步刷 PostgreSQL**（300ms 合并；checkpoint / clear / purge 立即 flush）。Redis 不可用时降级 L1+防抖 PG，不阻断对话。
 
-| 能力       | 机制                                                                                                        |
-| ---------- | ----------------------------------------------------------------------------------------------------------- |
-| 多轮上下文 | `run` 时把会话 LLM messages 作为 `history` 回喂；每轮 `onMessagesUpdate` 写 L1/Redis，防抖落 PG             |
-| UI 还原    | 并行存 `SessionMessage[]`；重连 `sync` → hydrate（Redis 优先，否则 PG）→ `memory_sync`                      |
-| 中断/断线  | 产 `interrupted` 事件 + 存 checkpoint（`interrupted` / `awaiting_hitl`），立即刷盘                          |
-| 续联       | 控制消息 `resume`：HITL 重发 prompt，或带「继续完成」提示从中断点续跑                                       |
-| 前端       | `sessionStorage.waw.sessionId`；连上后自动 `sync`；断点条「继续」                                           |
-| 实时通道   | **WebSocket**（双向：`interrupt` / `hitl_response`）；gateway **50ms token 合并**降帧，不做硬限频；不改 SSE |
+| 能力       | 机制                                                                                                                                                                                                                                                                                      |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 多轮上下文 | `run` 时把会话 LLM messages 作为 `history` 回喂；每轮 `onMessagesUpdate` 写 L1/Redis，防抖落 PG                                                                                                                                                                                           |
+| UI 还原    | 并行存 `SessionMessage[]`；重连 `sync` → hydrate（Redis 优先，否则 PG）→ `memory_sync`                                                                                                                                                                                                    |
+| 中断/断线  | 产 `interrupted` 事件 + 存 checkpoint（`interrupted` / `awaiting_hitl`），立即刷盘                                                                                                                                                                                                        |
+| 续联       | 控制消息 `resume`：HITL 重发 prompt，或带「继续完成」提示从中断点续跑                                                                                                                                                                                                                     |
+| 上下文压缩 | 跨对话：达阈值异步模型压缩，下轮 run 合并；**run 内硬上限**：单轮累积超窗口 90% 即中断本轮 → 抽取式压缩全量 memory → 复用同一 requestId/delivery 自动续跑（前端气泡无缝）                                                                                                                 |
+| 前端       | `sessionStorage.waw.sessionId`；连上后自动 `sync`；断点条「继续」                                                                                                                                                                                                                         |
+| 实时通道   | **WebSocket**（双向：`interrupt` / `hitl_response`）；gateway **50ms token 合并**降帧，不做硬限频；不改 SSE                                                                                                                                                                               |
+| 向用户展示 | `ui::present` → **聊天主栏**隔离 iframe（默认九宫格，非全局弹窗）；可选 `css`/`html`；`hitl_response` 为 `{action,selected,comment}`；文件预览 `GET /api/present/:callId/:itemId`；`provenance` + 审计 `present.indexed/shown/previewed/resolved/dropped`（shown 的 surface=`chat_main`） |
+
+**`ui::present` 归属与审计（只走日志，不落库、无独立后台页）**：checkpoint/HITL 载荷里每项带 `provenance`（不含绝对路径与文件字节）。工作区文件预览缓存只索引 `absPath`；`dataUrl` 只暂存字节并记 sha256。生命周期：`indexed` → `shown`（`surface=hitl_sandbox`）→ `previewed`（`surface=present_preview_http`）→ `resolved` → `dropped`。缓存周期：等待 HITL **hold 30min**；选择/中断后 **grace 60s** 再清索引；15s sweep 兜底。`dropped.reason`=`hold_ttl|resolved_grace|sweep|explicit`。不落 dataUrl/body。查询：`journalctl --user -u waw-agent-service | grep '"module":"present-audit"'`。本地 `pnpm start:local` 同字段在 agent-service stdout。
 
 协议增量：`sync` / `resume` 控制消息；`memory_sync` / `interrupted` / `plan_updated` / `goal_updated` 事件（见 `@waw/shared-types`）。
 

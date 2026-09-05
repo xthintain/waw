@@ -5,14 +5,6 @@
 // 随 hitl_response 发送，后端走 read-image(OCR) 注入工具结果回喂模型（不持久化到会话历史）。
 import { useEffect, useRef, useState } from 'react'
 import type { Attachment, AttachmentRef } from '@waw/shared-types'
-import {
-  PLAN_HITL_APPROVE,
-  PLAN_HITL_DENY,
-  SHELL_HITL_APPROVE,
-  SHELL_HITL_DENY,
-  WORKSPACE_HITL_APPROVE,
-  WORKSPACE_HITL_DENY,
-} from '@waw/shared-types'
 import { getAgentWs } from '../services/agent-ws'
 import { useUiStore } from '../stores/ui.store'
 import { uploadFile } from '../services/upload'
@@ -253,17 +245,9 @@ export function GlobalHitlModal() {
           // 唯一 h:=true 使 types 对齐；实际 onRespond 由其内部 decide
         />
       )
+    case 'present':
+      return null
     default:
       return <PromptModal prompt={hitl.prompt} onRespond={(p) => respond(p)} />
   }
-}
-
-// 导出后置量以保留 SHELL/PLAN/WORKSPACE 语义符号引用（供未来复用/审计）
-export const __HITL_CONSTS = {
-  SHELL_HITL_APPROVE,
-  SHELL_HITL_DENY,
-  WORKSPACE_HITL_APPROVE,
-  WORKSPACE_HITL_DENY,
-  PLAN_HITL_APPROVE,
-  PLAN_HITL_DENY,
 }

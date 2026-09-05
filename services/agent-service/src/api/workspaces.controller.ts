@@ -1,5 +1,6 @@
 // 工作区 Project HTTP API。
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -12,19 +13,22 @@ import {
   Post,
   Query,
   Req,
-  BadRequestException,
 } from '@nestjs/common'
 import type {
+  BrowseDirectoryResult,
+  CreateWorkspaceDirectoryRequest,
+  CreateWorkspaceDirectoryResult,
   CreateWorkspaceProjectRequest,
   Session,
   UpdateWorkspaceProjectRequest,
   WorkspaceProject,
 } from '@waw/shared-types'
 import type { FastifyRequest } from 'fastify'
+import { createHash } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
-import { isAbsolute, resolve, sep, normalize } from 'node:path'
-import type { BrowseDirectoryResult } from '@waw/shared-types'
+import { isAbsolute, normalize, resolve, sep } from 'node:path'
 import { WorkspaceProjectsStore } from '../business/workspaces/workspace-projects.store'
+import { initializeWorkspaceGit } from '../business/workspaces/workspace-git-init'
 import { bootstrapDefaultWorkspace } from '../business/workspaces/bootstrap-default-workspace'
 import { multiWorkspaceEnabled } from '../business/workspaces/resolve-execution-roots'
 import { WorkspaceSettingsService } from '../business/settings/workspace-settings.service'
@@ -85,10 +89,7 @@ export class WorkspacesController {
       const directories = dirents
         .filter((d) => d.isDirectory())
         .filter((d) => d.name !== '.' && d.name !== '..')
-        .map((d) => {
-          const child = resolve(p, d.name)
-          return { path: child, name: d.name }
-        })
+        .map((d) => ({ path: resolve(p, d.name), name: d.name }))
         .sort((a, b) => a.name.localeCompare(b.name))
       return { path: p, parent: dirnameOrNull(p), directories, ok: true }
     } catch (err) {
@@ -101,6 +102,54 @@ export class WorkspacesController {
         ok: false,
         error: msg,
       }
+    }
+  }
+
+  /** 在已有父目录中创建单层工作区根；禁止路径穿越、递归创建和覆盖。 */
+  @Post('directories')
+  async createDirectory(
+    @Body() body: CreateWorkspaceDirectoryRequest,
+  ): Promise<CreateWorkspaceDirectoryResult> {
+    const parentPath = typeof body?.parentPath === 'string' ? body.parentPath.trim() : ''
+    const name = typeof body?.name === 'string' ? body.name.trim() : ''
+    if (!parentPath || !isAbsolute(parentPath)) {
+      throw new BadRequestException('parentPath must be an absolute directory')
+    }
+    if (!isSingleDirectoryName(name)) {
+      throw new BadRequestException('name must be a single directory name')
+    }
+
+    const parent = normalize(resolve(parentPath))
+    try {
+      const stat = await fsp.stat(parent)
+      if (!stat.isDirectory()) {
+        throw new BadRequestException('parentPath is not a directory')
+      }
+      const path = resolve(parent, name)
+      if (!isDirectChildPath(parent, path)) {
+        throw new BadRequestException('invalid directory path')
+      }
+      await fsp.mkdir(path)
+      try {
+        await initializeWorkspaceGit(path)
+      } catch (err) {
+        await fsp.rm(path, { recursive: true, force: true }).catch(() => undefined)
+        throw new BadRequestException(
+          `failed to initialize Git repository: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+      log.info(
+        {
+          parentId: rootLogId(parent),
+          rootId: rootLogId(path),
+          event: 'workspace.directory.created',
+        },
+        'workspace directory created with Git initialized',
+      )
+      return { path }
+    } catch (err) {
+      if (err instanceof BadRequestException) throw err
+      throw new BadRequestException(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -190,6 +239,19 @@ function toSession(rec: SessionRecord): Session {
     remoteTargetId: rec.remoteTargetId,
     workspaceId: rec.workspaceId,
   }
+}
+
+function rootLogId(root: string): string {
+  return createHash('sha256').update(root).digest('hex').slice(0, 12)
+}
+
+function isSingleDirectoryName(name: string): boolean {
+  return Boolean(name) && name !== '.' && name !== '..' && !/[\\/]/.test(name)
+}
+
+function isDirectChildPath(parent: string, child: string): boolean {
+  if (parent === sep) return child !== parent && child.startsWith(sep)
+  return child.startsWith(parent + sep)
 }
 
 function dirnameOrNull(p: string): string | null {

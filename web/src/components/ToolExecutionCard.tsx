@@ -1,6 +1,6 @@
 // 单次工具执行卡片：状态、参数、结果可折叠。
 import { useState, type ReactNode } from 'react'
-import type { CallToolResult } from '@waw/shared-types'
+import type { CallToolResult, ToolHookReport } from '@waw/shared-types'
 import {
   extractActionDescription,
   formatDurationMs,
@@ -11,6 +11,8 @@ import {
 } from '../lib/tool-run'
 import { categoryMeta, toolCapability, toolDisplayName } from '../lib/tool-catalog'
 import { AccordionChevron } from './ui/chrome'
+import { PresentImageGrid } from './chat/PresentImageGrid'
+import type { PresentItem } from '@waw/shared-types'
 
 export function ToolExecutionCard({
   run,
@@ -24,13 +26,22 @@ export function ToolExecutionCard({
   // 运行中 = 工具块标记 running 且 消息仍在流式（对话未结束）。一旦对话结束（streaming=false），
   // 即使 run.status 残留 running 也视为已结束，绝不显示「运行中」。
   const isRunning = run.status === 'running' && streaming
+  // 消息整体已收尾（streaming=false，历史/结束后）时，残留的 running 工具块绝不再显示「运行中」，
+  // 降级为中性「已结束」（工具若真被中断，服务端 done/interrupted 会落定稿或已中断，此处仅防陈旧残留）。
+  const badgeStatus: ToolRun['status'] | 'ended' = isRunning
+    ? 'running'
+    : run.status === 'running'
+      ? 'ended'
+      : run.status
   const expanded = useExpanded()
   const duration = formatDurationMs(run.startedAt, run.finishedAt)
   const actionDesc = extractActionDescription(run.args)
 
   return (
     <div
-      className={`w-fit max-w-full overflow-hidden rounded-xl border text-left shadow-[var(--shadow-field)] ${style.bar}`}
+      className={`max-w-full overflow-hidden rounded-xl border text-left shadow-[var(--shadow-field)] ${
+        run.tool === 'ui::present' ? 'w-full' : 'w-fit'
+      } ${style.bar}`}
     >
       <button
         type="button"
@@ -48,13 +59,27 @@ export function ToolExecutionCard({
         )}
         {actionDesc && <ToolNameLabel name={toolDisplayName(run.tool)} muted />}
         <span className="ml-auto inline-flex shrink-0 items-center gap-2">
-          <StatusBadge status={isRunning ? 'running' : run.status} />
+          <StatusBadge status={badgeStatus} />
           <span className="inline-flex h-5 items-center text-xs leading-none text-gray-400">
             {duration}
           </span>
           <AccordionChevron expanded={expanded.open} className="text-gray-400" />
         </span>
       </button>
+
+      {run.tool === 'ui::present' ? (
+        <div className="border-t border-black/5 px-3 py-2">
+          <PresentImageGrid callId={run.callId} items={presentItemsFromRun(run)} />
+        </div>
+      ) : null}
+
+      {run.result?.hooks && run.result.hooks.length > 0 ? (
+        <div className="flex flex-wrap gap-1 border-t border-black/5 px-3 py-1.5">
+          {run.result.hooks.map((hook) => (
+            <HookStatusChip key={hook.pluginId} report={hook} />
+          ))}
+        </div>
+      ) : null}
 
       {expanded.open && (
         <div className="space-y-2 border-t border-black/5 px-3 py-2">
@@ -63,6 +88,18 @@ export function ToolExecutionCard({
               {formatToolArgsDisplay(run.tool, run.args)}
             </pre>
           </CollapsibleBlock>
+          {run.status !== 'running' &&
+            run.result?.hooks &&
+            run.result.hooks.some((h) => h.detail) && (
+              <CollapsibleBlock key={`${run.callId}-hooks-${run.status}`} title="Hook 详情">
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-white/70 p-2 font-mono text-xs text-gray-800">
+                  {run.result.hooks
+                    .map((h) => h.detail)
+                    .filter(Boolean)
+                    .join('\n\n')}
+                </pre>
+              </CollapsibleBlock>
+            )}
           {run.status !== 'running' && run.result && (
             <CollapsibleBlock key={`${run.callId}-result-${run.status}`} title="结果">
               {run.truncated ? (
@@ -113,7 +150,28 @@ function useExpanded(): { open: boolean; toggle: () => void } {
   return { open, toggle: () => setOpen((v) => !v) }
 }
 
-function StatusBadge({ status }: { status: ToolRun['status'] }) {
+function HookStatusChip({ report }: { report: ToolHookReport }) {
+  const tone =
+    report.status === 'fail'
+      ? 'bg-red-100 text-red-800'
+      : report.status === 'skip'
+        ? 'bg-slate-100 text-slate-600'
+        : 'bg-emerald-100 text-emerald-800'
+  const statusLabel = report.status === 'fail' ? '问题' : report.status === 'skip' ? '跳过' : '通过'
+  return (
+    <span
+      className={`inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${tone}`}
+      title={report.detail ?? report.summary}
+    >
+      <span className="font-medium">{report.name}</span>
+      <span>{statusLabel}</span>
+      <span className="truncate">{report.summary}</span>
+      {report.inject ? <span className="shrink-0 text-[10px] opacity-70">已注入</span> : null}
+    </span>
+  )
+}
+
+function StatusBadge({ status }: { status: ToolRun['status'] | 'ended' }) {
   if (status === 'running') {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">
@@ -123,6 +181,11 @@ function StatusBadge({ status }: { status: ToolRun['status'] }) {
   }
   if (status === 'error') {
     return <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-700">失败</span>
+  }
+  if (status === 'ended') {
+    return (
+      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">已结束</span>
+    )
   }
   return <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-800">完成</span>
 }
@@ -264,16 +327,20 @@ function extractResultText(result: CallToolResult): string {
     .join('\n')
 }
 
-export function ToolExecutionList({ runs, compact }: { runs: ToolRun[]; compact?: boolean }) {
-  if (runs.length === 0) return null
-  return (
-    <div className={`mb-2 ${compact ? 'space-y-1.5' : 'space-y-2'}`}>
-      {!compact && runs.length > 0 && (
-        <div className="text-xs font-medium text-gray-500">工具执行 · {runs.length}</div>
-      )}
-      {runs.map((run) => (
-        <ToolExecutionCard key={run.callId} run={run} />
-      ))}
-    </div>
-  )
+function presentItemsFromRun(run: ToolRun): PresentItem[] {
+  for (const part of run.result?.content ?? []) {
+    if (part.type !== 'text' || typeof part.text !== 'string') continue
+    try {
+      const parsed = JSON.parse(part.text) as { items?: PresentItem[] }
+      if (Array.isArray(parsed.items) && parsed.items.length > 0) return parsed.items
+    } catch {
+      /* 非 JSON 结果 */
+    }
+  }
+  const args = run.args as { items?: PresentItem[] } | undefined
+  if (!Array.isArray(args?.items)) return []
+  return args.items.map((item, index) => ({
+    ...item,
+    id: item.id || `i${index + 1}`,
+  }))
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { SessionGoal, SessionPlan } from '@waw/shared-types'
 import { decidePursuitContinuation } from '../src/business/pursuit/decide-pursuit-continuation'
+import { GOAL_CONTINUE_NUDGE } from '../src/business/goals/session-goal.service'
 
 const goal: SessionGoal = {
   objective: 'g',
@@ -36,19 +37,43 @@ const plan: SessionPlan = {
 }
 
 describe('decidePursuitContinuation', () => {
-  it('Goal 优先于 Plan', () => {
+  it('Goal 优先于 Plan，首轮注入审查', () => {
     const record = vi.fn(() => ({ ...goal, iterationCount: 1 }))
+    const setPhase = vi.fn((phase: 'audit' | 'continue') => ({
+      ...goal,
+      iterationCount: 1,
+      pursuitPhase: phase,
+    }))
     const d = decidePursuitContinuation({
       goal,
       plan,
       iteration: 0,
-      roundToolCalls: 1,
+      roundToolCalls: 0,
       goalCompleted: false,
       aborted: false,
       recordGoalIteration: record,
+      setGoalPursuitPhase: setPhase,
     })
     expect(d.kind).toBe('goal')
     expect(record).toHaveBeenCalled()
+    expect(setPhase).toHaveBeenCalledWith('audit')
+    if (d.kind === 'goal') expect(d.prompt).toContain('简短自我审查')
+  })
+
+  it('审查轮之后注入继续文案', () => {
+    const active: SessionGoal = { ...goal, pursuitPhase: 'audit', iterationCount: 1 }
+    const d = decidePursuitContinuation({
+      goal: active,
+      plan: null,
+      iteration: 1,
+      roundToolCalls: 0,
+      goalCompleted: false,
+      aborted: false,
+      recordGoalIteration: () => ({ ...active, iterationCount: 2 }),
+      setGoalPursuitPhase: (phase) => ({ ...active, pursuitPhase: phase, iterationCount: 2 }),
+    })
+    expect(d.kind).toBe('goal')
+    if (d.kind === 'goal') expect(d.prompt).toBe(GOAL_CONTINUE_NUDGE)
   })
 
   it('无 Goal 时续跑 Plan', () => {
@@ -60,6 +85,7 @@ describe('decidePursuitContinuation', () => {
       goalCompleted: false,
       aborted: false,
       recordGoalIteration: () => null,
+      setGoalPursuitPhase: () => null,
     })
     expect(d.kind).toBe('plan')
     if (d.kind === 'plan') expect(d.prompt).toContain('一步')
@@ -74,6 +100,7 @@ describe('decidePursuitContinuation', () => {
       goalCompleted: false,
       aborted: false,
       recordGoalIteration: () => null,
+      setGoalPursuitPhase: () => null,
     })
     expect(d.kind).toBe('stop')
   })

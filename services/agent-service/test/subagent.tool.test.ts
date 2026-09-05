@@ -5,6 +5,7 @@ import type { AgentRunner } from '../src/agents/agent-runner'
 import type { ToolRegistry } from '../src/business/tools/tool-registry'
 import type { PluginHubService } from '../src/business/plugin-hub/plugin-hub.service'
 import type { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
+import type { LlmHubService } from '../src/business/llm-hub/llm-hub.service'
 import { ToolRegistry as RealToolRegistry } from '../src/business/tools/tool-registry'
 
 const ctx = { requestId: 'req', signal: new AbortController().signal }
@@ -18,14 +19,24 @@ function fakeRunOutput(text: string) {
 }
 
 function makeDeps(
-  opts: { run?: (input: string) => AsyncIterable<unknown> } = {},
+  opts: {
+    run?: (input: string) => AsyncIterable<unknown>
+    capture?: { params?: Record<string, unknown> }
+    llmHub?: LlmHubService
+  } = {},
 ): SubagentToolDeps {
   const registry = new RealToolRegistry()
   const runner = {
-    run: vi.fn((params: { input: string }) => {
+    run: vi.fn((params: Record<string, unknown>) => {
+      if (opts.capture) opts.capture.params = params
+      const onMessagesUpdate = params.onMessagesUpdate as ((msgs: unknown[]) => void) | undefined
+      onMessagesUpdate?.([
+        { role: 'user', content: String(params.input ?? '') },
+        { role: 'assistant', content: 'from-messages' },
+      ])
       const out = opts.run
-        ? opts.run(params.input)
-        : fakeRunOutput(`sub result for: ${params.input.slice(0, 20)}`)
+        ? opts.run(String(params.input ?? ''))
+        : fakeRunOutput(`sub result for: ${String(params.input ?? '').slice(0, 20)}`)
       return out
     }),
   } as unknown as AgentRunner
@@ -34,6 +45,7 @@ function makeDeps(
     tools: registry as ToolRegistry,
     pluginHub: {} as PluginHubService,
     settings: {} as WorkspaceSettingsService,
+    llmHub: opts.llmHub,
   }
 }
 
@@ -88,5 +100,45 @@ describe('subagent 工具', () => {
     const handler = createSubagentHandler(deps)
     const res = await handler({}, ctx)
     expect(res.isError).toBe(true)
+  })
+
+  it('未知 modelId 直接失败并提示 list_models', async () => {
+    const llmHub = {
+      resolveHubModelRef: vi.fn(async () => null),
+    } as unknown as LlmHubService
+    const deps = makeDeps({ llmHub })
+    const handler = createSubagentHandler(deps)
+    const res = await handler({ task: { prompt: 'x', modelId: 'not-a-model' } }, ctx)
+    const t = JSON.parse(String(res.content[0]?.text))
+    expect(t.results[0].ok).toBe(false)
+    expect(t.results[0].error).toContain('llm::list_models')
+  })
+
+  it('上游模型名解析为 Hub id，并使用隔离 sessionId', async () => {
+    const capture: { params?: Record<string, unknown> } = {}
+    const llmHub = {
+      resolveHubModelRef: vi.fn(async (ref?: string) =>
+        ref === 'gpt-5.5' ? 'hub-uuid' : 'hub-uuid',
+      ),
+    } as unknown as LlmHubService
+    const deps = makeDeps({ capture, llmHub })
+    const handler = createSubagentHandler(deps)
+    await handler({ task: { prompt: 'x', modelId: 'gpt-5.5' } }, ctx)
+    expect(capture.params?.sessionId).toMatch(/^subagent:/)
+    expect((capture.params?.llmOptions as { hubModelId?: string }).hubModelId).toBe('hub-uuid')
+  })
+
+  it('无 token 时回退 assistant.content', async () => {
+    const deps = makeDeps({
+      run: () =>
+        (async function* () {
+          yield { type: 'done' as const, requestId: 'x' }
+        })(),
+    })
+    const handler = createSubagentHandler(deps)
+    const res = await handler({ task: { prompt: 'silent' } }, ctx)
+    const t = JSON.parse(String(res.content[0]?.text))
+    expect(t.results[0].ok).toBe(true)
+    expect(t.results[0].text).toBe('from-messages')
   })
 })

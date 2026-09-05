@@ -1,6 +1,6 @@
 // 会话 Plan：权威落盘 .waw/plans/<id>/，memory 仅缓存索引供 WS/UI。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type {
   PlanTodoItem,
@@ -11,6 +11,7 @@ import type {
 } from '@waw/shared-types'
 import type { ConversationMemory } from '../conversation-memory'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
+import { emitPlanUpdated } from '../plan-event-bus'
 import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('session-plan', 'run', 'basic')
@@ -61,26 +62,6 @@ const TEMPLATES: Record<SessionPlanKind, TemplateRow[]> = {
     { scaffoldStep: 'regression', title: '回归验证' },
     { scaffoldStep: 'postmortem', title: '简要复盘' },
   ],
-}
-
-function scaffoldSkillPath(): string {
-  // Nest 编译为 CJS：用 __dirname；不要用 import.meta（tsc module 不支持）
-  // dist/business/plans → ../../../src/agents/skills/...（源码旁 SKILL.md）
-  const candidates = [
-    resolve(__dirname, '../../../src/agents/skills/scaffold/SKILL.md'),
-    resolve(__dirname, '../../agents/skills/scaffold/SKILL.md'),
-    resolve(process.cwd(), 'src/agents/skills/scaffold/SKILL.md'),
-    resolve(process.cwd(), 'services/agent-service/src/agents/skills/scaffold/SKILL.md'),
-  ]
-  for (const p of candidates) {
-    if (existsSync(p)) return p
-  }
-  return candidates[0]!
-}
-
-export function readScaffoldSkillMarkdown(): string {
-  const p = scaffoldSkillPath()
-  return readFileSync(p, 'utf8')
 }
 
 function buildPlanMarkdown(opts: {
@@ -209,6 +190,7 @@ export class SessionPlanService {
     )
     this.writeSessionPointer(root, opts.sessionId, id)
     this.memory.setPlan(opts.sessionId, opts.userId, plan)
+    emitPlanUpdated({ sessionId: opts.sessionId, userId: opts.userId })
     log.info({ sessionId: opts.sessionId, userId: opts.userId, planId: id, kind }, 'plan created')
     return plan
   }
@@ -226,6 +208,7 @@ export class SessionPlanService {
     if (status === 'cleared') {
       this.writeSessionPointer(this.workspace.peekWorkspaceRoot(), sessionId, null)
     }
+    emitPlanUpdated({ sessionId, userId })
     log.debug({ sessionId, userId, planId: plan.id, status }, 'plan status patched')
     return status === 'cleared' ? null : next
   }
@@ -322,6 +305,7 @@ export class SessionPlanService {
     writeFileSync(join(abs, 'todos.json'), `${JSON.stringify(todos, null, 2)}\n`, 'utf8')
     this.persistMeta(next)
     this.memory.setPlan(sessionId, userId, next)
+    emitPlanUpdated({ sessionId, userId })
     return next
   }
 

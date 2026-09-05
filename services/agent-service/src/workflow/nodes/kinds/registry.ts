@@ -29,8 +29,3 @@ export async function fillValueTypeFor(
   const kind = (await allNodeKinds()).find((k) => k.def.class_type === classType)
   return kind?.fillable ? kind.fillValueType : undefined
 }
-
-/** 测试用：清空缓存 */
-export function resetKindsCache(): void {
-  kindsCache = null
-}

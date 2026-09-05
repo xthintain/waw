@@ -7,7 +7,7 @@ import { WORKSPACE_HITL_APPROVE, WORKSPACE_HITL_DENY } from '@waw/shared-types'
 afterEach(() => cleanup())
 
 describe('WorkspaceSwitchModal', () => {
-  it('set_primary：确认回传 approve', () => {
+  it('move_workspace：确认回传 approve', () => {
     const onRespond = vi.fn()
     render(
       <WorkspaceSwitchModal
@@ -16,7 +16,7 @@ describe('WorkspaceSwitchModal', () => {
           prompt: 'ask',
           kind: 'workspace_switch',
           workspace: {
-            mode: 'set_primary',
+            mode: 'move_workspace',
             from: '/old/root',
             to: '/new/root',
             reason: '切到目标项目',
@@ -25,7 +25,7 @@ describe('WorkspaceSwitchModal', () => {
         onRespond={onRespond}
       />,
     )
-    expect(screen.getByText('更换工作区 primary 根目录')).toBeTruthy()
+    expect(screen.getByText('切换根目录并迁移会话')).toBeTruthy()
     expect(screen.getByText('/old/root')).toBeTruthy()
     expect(screen.getByText('/new/root')).toBeTruthy()
     expect(screen.getByText('切到目标项目')).toBeTruthy()

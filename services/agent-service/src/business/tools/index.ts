@@ -7,6 +7,7 @@ import { browserUseHandler, browserUseTool } from './browser-use.tool'
 import { datetimeHandler, datetimeTool } from './datetime.tool'
 import { echoHandler, echoTool } from './echo.tool'
 import { humanInputHandler, humanInputTool } from './human-input.tool'
+import { presentHandler, presentTool } from './present.tool'
 import { httpFetchHandler, httpFetchTool } from './http-fetch.tool'
 import { webSearchHandler, webSearchTool } from './web-search.tool'
 import { shellExecHandler, shellExecTool, registerShellExecTool } from './shell-exec.tool'
@@ -14,6 +15,8 @@ import { registerSwitchWorkspaceTool } from './switch-workspace.tool'
 import { registerToolManagementTools } from './tool-management.tools'
 import { registerWorkspaceFsTools } from './workspace-fs.tools'
 import { registerReadImageTool } from './read-image.tool'
+import { registerListModelsTool } from './list-models.tool'
+import { registerBdyNetdiskTools } from './bdy-netdisk.tools'
 import { registerE2bSandboxTool } from './e2b-sandbox.tool'
 import { registerEnvdManageTool } from './envd-manage.tool'
 import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
@@ -22,6 +25,8 @@ import type { SshRemoteService } from '../remote/ssh-remote.service'
 import type { WorkspaceProjectsStore } from '../workspaces/workspace-projects.store'
 import type { SessionStore } from '../session-store'
 import type { LlmHubService } from '../llm-hub/llm-hub.service'
+import type { SessionToolDisableStore } from './session-tool-disables'
+import type { BdyCoreService } from '../bdy/bdy-core.service'
 import { registerInstallPluginTool } from './install-plugin.tool'
 import { registerImportPluginsTool } from './import-plugins.tool'
 import { registerPluginLifecycleTools } from './plugin-lifecycle.tools'
@@ -32,11 +37,15 @@ import { registerSetSessionTitleTool } from './set-session-title.tool'
 import { registerSetShellProxyTool } from './shell-proxy.tool'
 import { registerMemoryTools } from './memory.tools'
 import { KnowledgeGraphStore } from '../knowledge-graph.store'
+import { registerApplyPatchTool } from './apply-patch.tool'
+import { registerCodemapTool } from './codemap.tool'
+import { registerSyntaxCheckTool } from './syntax-check.tool'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 
 const log = layerLogger('tools', 'tool', 'basic')
 
 export { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+export { HOOK_LINE_COUNT_GUARD_ID, HOOK_SYNTAX_GUARD_ID } from '../hooks/code-guard-hooks'
 export { RunToolSurface, DEFAULT_TOOL_CATALOG_LIMIT, isBuiltinToolDef } from './run-tool-surface'
 export type { ToolBrief, ToolUsageLookup } from './run-tool-surface'
 
@@ -49,6 +58,8 @@ export function registerBuiltinTools(
     projects?: WorkspaceProjectsStore
     sessions?: SessionStore
     llmHub?: LlmHubService
+    disableStore?: SessionToolDisableStore
+    bdy?: BdyCoreService
   },
 ): void {
   const wrap = (def: typeof echoTool, handler: typeof echoHandler) =>
@@ -66,19 +77,22 @@ export function registerBuiltinTools(
   wrap(datetimeTool, datetimeHandler)
   wrap(httpFetchTool, httpFetchHandler)
   wrap(webSearchTool, webSearchHandler)
+  registerCodemapTool(registry, settings)
+  registerSyntaxCheckTool(registry, settings)
   // 知识图谱记忆内置工具（本地读写 memory.jsonl，无子进程/无插件依赖）
   registerMemoryTools(registry, new KnowledgeGraphStore())
   if (settings) {
     registerShellExecTool(registry, settings, remote)
     registerSetShellProxyTool(registry, settings)
     registerWorkspaceFsTools(registry, settings, remote)
+    registerApplyPatchTool(registry, settings)
     registerReadImageTool(registry, settings, { llmHub: opts?.llmHub })
     registerSwitchWorkspaceTool(registry, {
       settings,
       projects: opts?.projects,
       sessions: opts?.sessions,
     })
-    registerToolManagementTools(registry, settings, remote)
+    registerToolManagementTools(registry, settings, remote, opts?.disableStore)
     registerE2bSandboxTool(registry, settings)
     registerEnvdManageTool(registry)
   } else {
@@ -86,6 +100,11 @@ export function registerBuiltinTools(
   }
   wrap(browserUseTool, browserUseHandler)
   wrap(humanInputTool, humanInputHandler)
+  wrap(presentTool, presentHandler)
+  registerBdyNetdiskTools(registry, opts?.bdy)
+  if (opts?.llmHub) {
+    registerListModelsTool(registry, opts.llmHub)
+  }
   if (opts?.sessions) {
     registerSetSessionTitleTool(registry, opts.sessions)
   }

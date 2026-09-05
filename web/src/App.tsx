@@ -8,14 +8,19 @@ import { LoginPage } from './pages/LoginPage'
 import { PluginsPage } from './pages/PluginsPage'
 import { SessionsPage } from './pages/SessionsPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { EngineeringTreePage } from './components/engineering-tree/EngineeringTreePage'
+import { TreeConversationPage } from './components/engineering-tree/TreeConversationPage'
 import { WorkflowsPage } from './pages/WorkflowsPage'
 import { formatApiError, pluginHubApi } from './services/api'
 import { getAgentWs } from './services/agent-ws'
 import { GlobalHitlModal } from './components/GlobalHitlModal'
 import { isAccessExpiringSoon, useAuthStore } from './stores/auth.store'
 import { type AppView, useUiStore } from './stores/ui.store'
+import { viewFromPath } from './lib/app-route'
 import { useLiveRunsStore } from './stores/live-runs.store'
 import { createLogger } from './shared/logger'
+import './styles/gemini-tree.css'
+import './styles/gemini-tree-widgets.css'
 
 const log = createLogger('App')
 
@@ -122,9 +127,18 @@ export function App() {
 
     connect()
     const unsub = ws.subscribe({
+      onOpen: () => {
+        // 断线重连后主动对账：触发侧栏 reload（服务端权威 running 列表），
+        // 并给当前可见会话发 sync 刷新运行态/上下文。修复「部署重启后会话永久显示运行中」。
+        useUiStore.getState().bumpSessionList()
+        const sid = useUiStore.getState().activeSessionId
+        if (sid && sid !== 'new') {
+          ws.send({ type: 'sync', sessionId: sid })
+        }
+      },
       onEvent: (e) => {
         if (e.type === 'human_in_the_loop') {
-          useUiStore.getState().setGlobalHitl({
+          const hitl = {
             callId: e.callId,
             prompt: e.prompt,
             sessionId: e.sessionId,
@@ -132,7 +146,12 @@ export function App() {
             shell: e.shell,
             workspace: e.workspace,
             plan: e.plan,
-          })
+            present: e.present,
+          }
+          useUiStore.getState().setGlobalHitl(hitl)
+          if (e.kind === 'present' && e.sessionId) {
+            useUiStore.getState().openChatSession(e.sessionId)
+          }
         }
         if (e.type === 'hitl_resolved') {
           useUiStore.getState().clearGlobalHitlByCallId(e.callId)
@@ -157,6 +176,18 @@ export function App() {
       unsub()
     }
   }, [token])
+
+  useEffect(() => {
+    const apply = (): void => {
+      const next = viewFromPath(window.location.pathname)
+      if (useUiStore.getState().view !== next) {
+        useUiStore.getState().setView(next, { history: 'none' })
+      }
+    }
+    apply()
+    window.addEventListener('popstate', apply)
+    return () => window.removeEventListener('popstate', apply)
+  }, [])
 
   if (!token) {
     if (autoLoginPending) {
@@ -187,6 +218,23 @@ export function App() {
       )
     }
     return <LoginPage />
+  }
+  if (view === 'trees') {
+    // 工程树 = 独立全屏树状图（不带工作区侧栏）。
+    return (
+      <div className="h-screen w-full overflow-hidden bg-[var(--color-surface)]">
+        <EngineeringTreePage />
+        <GlobalHitlModal />
+      </div>
+    )
+  }
+  if (view === 'treeChat') {
+    return (
+      <div className="gemini-theme h-screen w-full overflow-hidden bg-[#f8fafd] transition-opacity duration-300 ease-out">
+        <TreeConversationPage />
+        <GlobalHitlModal />
+      </div>
+    )
   }
   return (
     <AppLayout>

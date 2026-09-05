@@ -9,6 +9,7 @@ import {
   inferModelConfigDefaults,
   inferWireFormatFromBaseUrl,
   maskApiKey,
+  prepareMessagesForWire,
   probeProviderHealth,
   probeRemoteModels,
   streamWithProfile,
@@ -624,6 +625,21 @@ export class LlmHubService implements LlmProvider {
     return this.toModelEntry(model, active === hubModelId, provider)
   }
 
+  /**
+   * 把用户/模型传入的 modelId 收成 Hub 条目 id。
+   * 接受：条目 UUID、上游 model 名、label；重名时优先 active。
+   */
+  async resolveHubModelRef(ref?: string | null): Promise<string | null> {
+    const snap = await this.snapshot()
+    const t = (ref ?? '').trim()
+    if (!t) return snap.activeModelId
+    const byId = snap.models.find((m) => m.id === t)
+    if (byId) return byId.id
+    const byName = snap.models.filter((m) => m.modelId === t || (m.label && m.label === t))
+    if (byName.length === 0) return null
+    return byName.find((m) => m.active)?.id ?? byName[0]!.id
+  }
+
   /** 会话默认推理强度：模型 default，可被 session 覆盖 */
   async resolveReasoningEffort(
     hubModelId: string,
@@ -656,6 +672,7 @@ export class LlmHubService implements LlmProvider {
     // off 必须原样下发：SGLang 等默认开思考，丢弃 off 会导致首包极慢
     const reasoningEffort = options?.reasoningEffort
     const startedAt = Date.now()
+    const outbound = prepareMessagesForWire(messages)
     log.info(
       {
         layer: 'llm',
@@ -664,7 +681,8 @@ export class LlmHubService implements LlmProvider {
         model: profile.model,
         provider: profile.name,
         hubModelId: options?.hubModelId,
-        msgs: messages.length,
+        msgs: outbound.length,
+        msgsRaw: messages.length,
         reasoningEffort,
       },
       'llm stream start',
@@ -673,7 +691,7 @@ export class LlmHubService implements LlmProvider {
     try {
       for await (const item of streamWithProfile({
         profile,
-        messages,
+        messages: outbound,
         signal,
         tools,
         reasoningEffort,

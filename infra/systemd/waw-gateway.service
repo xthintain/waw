@@ -16,14 +16,13 @@ Environment=PORT=3000
 Environment=AGENT_SERVICE_URL=http://127.0.0.1:3001
 Environment=AUTH_SERVICE_URL=http://127.0.0.1:3002
 Environment=WEB_DIST=/home/xthintain/projects/webui-agent-workspace/web/dist
-ExecStartPre=/bin/mkdir -p /tmp/waw-logs
 ExecStart=/home/xthintain/.nvm/versions/node/v26.3.1/bin/node --enable-source-maps /home/xthintain/projects/webui-agent-workspace/services/gateway/dist/main.js
 Restart=on-failure
 RestartSec=2
 
-# 运行日志落盘（可关：删此行或改 StandardOutput=journal）
-StandardOutput=append:/tmp/waw-logs/gateway.log
-StandardError=append:/tmp/waw-logs/gateway.log
+# journal 不依赖 /tmp/waw-logs 目录（append 会在 ExecStartPre 之前打开文件）
+StandardOutput=journal
+StandardError=journal
 
 [Install]
 WantedBy=default.target waw.target

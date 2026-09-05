@@ -10,6 +10,7 @@ export const KIND_LABEL: Record<PluginKind, string> = {
   mcp: 'MCP',
   skill: 'Skill',
   plugin: 'Plugin',
+  hook: 'Hook',
 }
 
 /** 三类工具差异化特性元数据：图标 / 主题色 / 一句话特性 / 加载策略 */
@@ -47,6 +48,14 @@ export const KIND_META: Record<PluginKind, KindMeta> = {
     badge: 'bg-violet-100 text-violet-800',
     trait: 'Plugin · 工具集成包',
     loadHint: 'search_tools → load_tools 加载',
+  },
+  hook: {
+    icon: '⚡',
+    accent: 'amber',
+    bar: 'border-amber-200 bg-amber-50/60',
+    badge: 'bg-amber-100 text-amber-800',
+    trait: 'Hook · 工具执行后回调',
+    loadHint: '编辑/创建代码文件后自动触发',
   },
 }
 

@@ -6,7 +6,7 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
     name: 'goal',
     prefix: '/',
     description: '设定持续 pursuit 的目标（基于 loop 续跑）',
-    usage: '/goal <目标> | /goal | /goal pause|resume|clear',
+    usage: '/goal <目标> | /goal | /goal pause | /goal resume | /goal clear',
     category: 'builtin',
     implemented: true,
     argsRequired: false,
@@ -124,6 +124,7 @@ export function findResourceByName(
 function kindLabel(kind: PluginKind): string {
   if (kind === 'skill') return 'Skill'
   if (kind === 'mcp') return 'MCP'
+  if (kind === 'hook') return 'Hook'
   return '插件'
 }
 
@@ -132,6 +133,7 @@ function kindLabel(kind: PluginKind): string {
  * 内置常驻；MCP 用已连接/未连接/连接失败；skill/plugin 不展示误导性「已加载」。
  */
 export function resourceRuntimeLabel(r: SlashResourceItem): string {
+  if (r.kind === 'hook') return ' · 始终启用'
   if (r.readonly || r.id === 'hub:builtin') return ' · 常驻'
   if (r.kind === 'mcp') {
     if (r.status === 'error') return ' · 连接失败'

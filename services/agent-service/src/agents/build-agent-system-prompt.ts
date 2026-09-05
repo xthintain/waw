@@ -7,6 +7,7 @@ import {
   formatBuiltinToolsCatalog,
   formatBuiltinToolsUsage,
 } from './builtin-tools-prompt'
+import { TURN_END_PROTOCOL_SECTION } from './turn-end-protocol'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
 import { buildSystemPromptForSession } from '../business/tools/workflow-session-tools'
 import { buildSessionTitleNudge } from '../business/tools/set-session-title.tool'
@@ -84,9 +85,10 @@ export async function buildAgentSystemPrompt(opts: BuildAgentSystemPromptOpts): 
 
   const parts = [
     base.trim(),
+    TURN_END_PROTOCOL_SECTION,
     BUILTIN_TOOLS_USAGE_SECTION,
     formatBuiltinToolsUsage(opts.registry),
-    formatBuiltinToolsCatalog(opts.registry),
+    formatBuiltinToolsCatalog(opts.registry, opts.toolSurface),
     opts.toolSurface.formatCatalogForPrompt().trim(),
   ]
 

@@ -36,6 +36,7 @@ import { buildAgentSystemPrompt } from '../agents/build-agent-system-prompt'
 import { buildAgentsMdReminderForWorkspace } from '../agents/agents-md'
 import { buildPostCompactSystemReminder } from '../agents/builtin-tools-prompt'
 import { type ConversationMemory, type RunCheckpoint } from '../business/conversation-memory'
+import { presentArtifactStore } from '../business/tools/present-artifact.store'
 import { LlmHubService } from '../business/llm-hub/llm-hub.service'
 import { PrismaConversationMemory } from '../business/session/prisma-conversation-memory'
 import {
@@ -50,6 +51,9 @@ import type { LlmMessage } from '../business/llm-provider'
 import { PluginHubService } from '../business/plugin-hub/plugin-hub.service'
 import { setPluginsUpdatedBroadcast } from '../business/plugin-hub/plugin-event-bus'
 import { setSessionUpdatedBroadcast } from '../business/session/session-event-bus'
+import { setWorkflowRunBroadcast } from '../business/workflow-run-bus'
+import { setPlanUpdatedBroadcast } from '../business/plan-event-bus'
+import { setSubagentWakeBroadcast } from '../business/subagent-wake-bus'
 import { WorkspaceSettingsService } from '../business/settings/workspace-settings.service'
 import { RunToolSurface } from '../business/tools/run-tool-surface'
 import { annotateShellExecTools } from '../business/tools/annotate-shell-exec-tools'
@@ -69,12 +73,16 @@ import { TOKEN_COALESCE_MS, StreamTextCoalescer } from './token-coalesce'
 import { WorkflowTemplateService } from '../workflow/templates/workflow-template.service'
 import { extractFillSlots } from '../workflow/graph/fill-slots'
 import { SshRemoteService } from '../business/remote/ssh-remote.service'
+import { SchedulerService } from '../business/scheduler/scheduler.service'
 import { WorkspaceProjectsStore } from '../business/workspaces/workspace-projects.store'
 import {
   multiWorkspaceEnabled,
   resolveExecutionRoots,
 } from '../business/workspaces/resolve-execution-roots'
 import {
+  buildGoalAuditPrompt,
+  buildGoalClarifyPrompt,
+  buildGoalPursueAfterConfirmPrompt,
   parseUpdateGoalComplete,
   SessionGoalService,
   validateGoalObjective,
@@ -87,13 +95,16 @@ import { schedulePlanApprovalTimeout } from '../business/plans/plan-approval-pol
 import { decidePursuitContinuation } from '../business/pursuit/decide-pursuit-continuation'
 import { applyPlanControl } from './apply-plan-control'
 import { PLAN_TOOL_NAMES } from '../business/tools/plan.tools'
-import { enrichInputForLlm } from '../business/ocr/enrich-input-for-llm'
+import { enrichInputForLlm, toUserLlmMessage } from '../business/ocr/enrich-input-for-llm'
 import { runReadImageOcr } from '../business/ocr/run-read-image-ocr'
 import { ocrSettingsLoaderForHub } from '../business/ocr/resolve-ocr-settings'
+import { SessionToolDisableStore } from '../business/tools/session-tool-disables'
 
 const log = rootLogger.child({ module: 'agent-gateway' })
 /** 流式半截助手落盘防抖：token 很密，不必每帧写 Redis/PG */
 const IN_PROGRESS_PERSIST_MS = 400
+/** run 内硬上限：累积消息超模型窗口该比例时，终止本轮并压缩上下文续跑（保护单 run 不超模型上下文） */
+const CONTEXT_HARD_LIMIT_RATIO = 0.9
 
 interface AuthedSocket extends WebSocket {
   userId?: string
@@ -106,6 +117,11 @@ interface ActiveRun {
   ac: AbortController
   sessionId: string
   userId: string
+  /** executeRun 墙钟起点；sync/重连必须回传，前端才能续本轮计时 */
+  startedAt: number
+  /** run 开始冻结的窗口；重连 run_started 回传，避免前端再落到 128k 占位 */
+  limitTokens?: number
+  thresholdTokens?: number
   /** 最新 LLM messages（onMessagesUpdate 维护） */
   messages: LlmMessage[]
   /** 模型侧半截 assistant（中断 resume 拼回） */
@@ -159,6 +175,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     @Inject(WorkflowTemplateService) private readonly workflowTemplates: WorkflowTemplateService,
     @Inject(SshRemoteService) private readonly remote: SshRemoteService,
     @Inject(WorkspaceProjectsStore) private readonly workspaces: WorkspaceProjectsStore,
+    @Inject(SchedulerService) private readonly scheduler: SchedulerService,
+    @Inject(SessionToolDisableStore) private readonly toolDisables: SessionToolDisableStore,
   ) {}
 
   /** 供 controller 查询：返回该用户当前所有活跃 run 的 sessionId（对话结束即消失，供前端对齐运行态） */
@@ -168,6 +186,26 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       if (run.userId === userId && run.sessionId) out.add(run.sessionId)
     }
     return [...out]
+  }
+
+  /** GET /sessions/:id/context：刷新后 REST 也能续本轮计时、带上 run 冻结窗口 */
+  peekActiveRunClock(
+    userId: string,
+    sessionId: string,
+  ): {
+    requestId: string
+    startedAt: string
+    limitTokens?: number
+    thresholdTokens?: number
+  } | null {
+    const live = this.findActiveRun(userId, sessionId)
+    if (!live) return null
+    return {
+      requestId: live.requestId,
+      startedAt: new Date(live.run.startedAt).toISOString(),
+      limitTokens: live.run.limitTokens,
+      thresholdTokens: live.run.thresholdTokens,
+    }
   }
 
   private goals(): SessionGoalService {
@@ -211,6 +249,53 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           // ignore
         }
       }
+    })
+    // workflow run 状态/进度变更广播：推给 run 所属会话的在线 WS（替代前端轮询 getRun）
+    setWorkflowRunBroadcast((payload) => {
+      if (!this.server) return
+      for (const client of this.server.clients as Iterable<WebSocket>) {
+        const sock = client as AuthedSocket
+        if (client.readyState !== OPEN || sock.userId !== payload.userId) continue
+        try {
+          client.send(
+            JSON.stringify({
+              type: 'workflow_run_updated',
+              sessionId: payload.sessionId,
+              runId: payload.runId,
+              status: payload.status,
+            }),
+          )
+        } catch {
+          // ignore
+        }
+      }
+    })
+    // plan 变更广播：模型经 cmd::plan::* 修改后推给所属会话 WS（前端面板据此刷新，替代 800ms 轮询）
+    setPlanUpdatedBroadcast((payload) => {
+      if (!this.server) return
+      for (const client of this.server.clients as Iterable<WebSocket>) {
+        const sock = client as AuthedSocket
+        if (client.readyState !== OPEN || sock.userId !== payload.userId) continue
+        try {
+          client.send(
+            JSON.stringify({
+              type: 'plan_updated',
+              sessionId: payload.sessionId,
+              plan: this.plans().get(payload.sessionId, payload.userId),
+            }),
+          )
+        } catch {
+          // ignore
+        }
+      }
+    })
+    // 注册 subagent 后台完成广播：gateway 决定入队插队或直接起新 run 唤醒对话
+    setSubagentWakeBroadcast((payload) => {
+      void this.handleSubagentWake(payload)
+    })
+    // 注册 scheduler 到点回调：经接口直接唤醒对话执行目标任务（不用用户气泡）
+    this.scheduler.setTickCallback(({ job }) => {
+      void this.handleSchedulerTick(job)
     })
   }
 
@@ -272,7 +357,13 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         this.send(client, { type: 'error', message: '运行队列不可用', requestId: '' })
         return
       }
-      const seq = live.run.actionQueue.pushUser(input, attachments)
+      const enriched = await this.enrichForSession(
+        sessionId,
+        input,
+        attachments,
+        client.accessToken,
+      )
+      const seq = live.run.actionQueue.pushUser(enriched.text, attachments, enriched.imageParts)
       log.info({ sessionId, userId: client.userId, seq }, 'queued user input')
       this.send(client, {
         type: 'queued',
@@ -392,6 +483,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       activeRun: live
         ? {
             requestId: live.requestId,
+            startedAt: new Date(live.run.startedAt).toISOString(),
             text: live.run.partialUiText || live.run.partialAssistantText || undefined,
             blocks: live.run.uiBlocks.length ? live.run.uiBlocks : undefined,
           }
@@ -476,6 +568,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     }
 
     let goal = goals.get(sessionId, userId)
+    let startRunPrompt: string | null = null
 
     try {
       switch (payload.action) {
@@ -486,12 +579,66 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           goal = goals.setObjective(sessionId, userId, objective)
           break
         }
-        case 'pause':
-          goal = goals.patchStatus(sessionId, userId, 'paused')
+        case 'pause': {
+          const live = this.findActiveRun(userId, sessionId)
+          if (live) {
+            live.run.reason = 'user_interrupt'
+            live.run.ac.abort()
+          }
+          goal = goals.pause(sessionId, userId, 'user')
           break
+        }
         case 'resume':
-          goal = goals.patchStatus(sessionId, userId, 'active')
+        case 'confirm': {
+          const cur = goals.get(sessionId, userId)
+          if (!cur || cur.status === 'complete' || cur.status === 'cleared') {
+            this.send(client, {
+              type: 'error',
+              message: 'no resumable goal',
+              requestId: '',
+            })
+            return
+          }
+          if (payload.action === 'confirm' && cur.status !== 'awaiting_confirm') {
+            this.send(client, {
+              type: 'error',
+              message: 'goal is not awaiting confirm',
+              requestId: '',
+            })
+            return
+          }
+          if (
+            payload.action === 'resume' &&
+            cur.status !== 'paused' &&
+            cur.status !== 'interrupted' &&
+            cur.status !== 'awaiting_confirm' &&
+            cur.status !== 'clarifying'
+          ) {
+            this.send(client, {
+              type: 'error',
+              message: `goal status ${cur.status} cannot resume`,
+              requestId: '',
+            })
+            return
+          }
+          if (
+            cur.status === 'clarifying' ||
+            (cur.status === 'interrupted' && cur.pursuitPhase === 'clarify')
+          ) {
+            goal = goals.patch(sessionId, userId, {
+              status: 'clarifying',
+              pauseReason: undefined,
+            })
+            startRunPrompt = buildGoalClarifyPrompt(goal?.objective ?? cur.objective)
+          } else if (cur.status === 'awaiting_confirm') {
+            goal = goals.activateForResume(sessionId, userId)
+            startRunPrompt = goal ? buildGoalPursueAfterConfirmPrompt(goal) : null
+          } else {
+            goal = goals.activateForResume(sessionId, userId)
+            startRunPrompt = goal ? buildGoalAuditPrompt(goal) : null
+          }
           break
+        }
         case 'clear':
           goals.clear(sessionId, userId)
           goal = null
@@ -515,6 +662,16 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
 
     this.send(client, { type: 'goal_updated', sessionId, goal })
     log.info({ sessionId, userId, action: payload.action }, 'goal_control')
+
+    if (startRunPrompt && !this.findActiveRun(userId, sessionId)) {
+      const history = this.memory.getLlmMessages(sessionId, userId)
+      await this.executeRun(client, {
+        sessionId,
+        userId,
+        history: [],
+        resumeMessages: [...history, { role: 'user', content: startRunPrompt }],
+      })
+    }
   }
 
   private async handlePlanControl(
@@ -610,8 +767,10 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       this.send(client, {
         type: 'run_started',
         requestId: already.requestId,
-        startedAt: new Date().toISOString(),
+        startedAt: new Date(already.run.startedAt).toISOString(),
         sessionId: session.id,
+        limitTokens: already.run.limitTokens,
+        thresholdTokens: already.run.thresholdTokens,
       })
       this.send(client, {
         type: 'tool_call',
@@ -623,17 +782,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       return
     }
     const history = this.memory.getLlmMessages(session.id, userId)
-    const enriched = await enrichInputForLlm({
-      input,
-      attachments,
-      sessionId: session.id,
-      accessToken: client.accessToken,
-      runOcr: (ocrInput) =>
-        runReadImageOcr({
-          ...ocrInput,
-          loadSettings: ocrSettingsLoaderForHub(this.llmHub),
-        }),
-    })
+    const enriched = await this.enrichForSession(session.id, input, attachments, client.accessToken)
     this.memory.appendUiMessage(session.id, userId, {
       role: 'user',
       text: input || (attachments?.map((a) => a.filename).join(', ') ?? '(附件)'),
@@ -641,7 +790,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     })
     this.memory.clearCheckpoint(session.id, userId)
 
-    let runMessages: LlmMessage[] = [...history, { role: 'user' as const, content: enriched }]
+    let runMessages: LlmMessage[] = [...history, toUserLlmMessage(enriched)]
     let compressed = false
     if (modelEntry) {
       // 若该 session 已有异步模型压缩任务（上次 run 触发、本次尚未完成）：等待其完成并合并
@@ -663,7 +812,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           // 压缩后上下文 = 压缩摘要 + system prompt + 最新用户输入（超出阈值完整上下文）
           const reminder = buildPostCompactSystemReminder({
             registry: this.registry,
-            toolSurface: new RunToolSurface(this.registry, this.pluginHub),
+            toolSurface: this.toolSurfaceForSession(session.id),
           })
           runMessages = [
             { role: 'user', content: `[上下文压缩]\n${merged.summary}` },
@@ -785,6 +934,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         shell: cp.pendingHitl.shell,
         workspace: cp.pendingHitl.workspace,
         plan: cp.pendingHitl.plan,
+        present: cp.pendingHitl.present,
       })
       this.hitlIndex.set(cp.pendingHitl.callId, {
         userId,
@@ -806,6 +956,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         sessionId: session.id,
         requestId,
       })
+      presentArtifactStore.scheduleDrop(callId)
       const messages: LlmMessage[] = [
         ...cp.messages,
         { role: 'tool', tool_call_id: callId, content: response },
@@ -915,7 +1066,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     let runMessages = llmTrimmed
     let compressed = false
     if (modelEntry) {
-      const compressSurface = new RunToolSurface(this.registry, this.pluginHub)
+      const compressSurface = this.toolSurfaceForSession(session.id)
       const result = compressContextIfNeeded(runMessages, {
         thresholdTokens: modelEntry.compressThresholdTokens,
         contextLimitTokens: modelEntry.contextTokens,
@@ -955,6 +1106,159 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     })
   }
 
+  /** 后台 subagent 完成回调：自动唤醒主对话。
+   * - 会话有活跃 run → 入队 ActionQueue（排队插队、绝不覆盖），等当前 run 轮次消费；
+   * - 无活跃 run → 以目标任务的提示直接起新 run 续跑（经服务端接口直接发送，不用用户气泡）。
+   */
+  private async handleSubagentWake(payload: {
+    userId: string
+    sessionId: string
+    runId: string
+    results: Array<{ id: string; ok: boolean; text?: string; error?: string }>
+    submittedAt: number
+    finishedAt: number
+  }): Promise<void> {
+    const { userId, sessionId } = payload
+    if (!userId || !sessionId) {
+      log.warn({ userId, sessionId }, 'subagent wake: missing userId/sessionId, skipped')
+      return
+    }
+    const okCount = payload.results.filter((r) => r.ok).length
+    const failCount = payload.results.length - okCount
+    const summary =
+      payload.results.length === 0
+        ? '后台 subagent 任务无结果'
+        : `后台 subagent 任务已完成（${okCount} 成功${failCount > 0 ? `，${failCount} 失败` : ''}）。`
+    const wakePrompt = `（后台 subagent 已完成：${okCount} 成功${failCount > 0 ? `，${failCount} 失败` : ''}）请基于子任务结果继续处理。`
+    // 子任务结果摘要：并入 LLM 上下文（入队时随消息进入模型；直接续跑时走 systemPrompt 注入）。
+    // 均不落 UI 消息列表，前端不展示摘要/指令气泡。
+    const summaryForLlm = summary
+      ? `[后台子任务结果，仅供模型参考，勿向用户复述本段]\n${summary}`
+      : ''
+    const live = this.findActiveRun(userId, sessionId)
+    if (live && live.run.actionQueue) {
+      // 会话正在运行：入队插队（绝不覆盖、不丢失），等当前 run 轮次消费
+      live.run.actionQueue.pushUser(
+        summaryForLlm ? `${wakePrompt}\n\n${summaryForLlm}` : wakePrompt,
+      )
+      log.info(
+        {
+          userId,
+          sessionId,
+          runId: payload.runId,
+          event: 'subagent.wake.queued',
+          okCount,
+          failCount,
+        },
+        'subagent wake: queued into active run',
+      )
+      return
+    }
+    // 无活跃 run：直接起新 run 续跑（经服务端接口直接发送），子任务结果仅注入 LLM、不落 UI 用户气泡
+    log.info(
+      { userId, sessionId, runId: payload.runId, event: 'subagent.wake.run', okCount, failCount },
+      'subagent wake: starting new run',
+    )
+    await this.runDirect(userId, sessionId, wakePrompt, { injectOnly: summary })
+  }
+
+  /** scheduler 到点回调：经服务端接口直接唤醒对话执行目标任务（不用用户气泡）。
+   * 若该会话已有 run 在跑 → 入队排队（绝不覆盖），等当前 run 轮次消费。
+   */
+  private async handleSchedulerTick(job: {
+    id: string
+    userId: string
+    sessionId: string
+    task: string
+    runAt: number
+    intervalMs?: number
+    createdAt: number
+  }): Promise<void> {
+    const { userId, sessionId, task } = job
+    if (!userId || !sessionId || !task) {
+      log.warn({ jobId: job.id, userId, sessionId }, 'scheduler tick: missing fields, skipped')
+      return
+    }
+    const prompt = `（定时任务到点）请执行目标任务：${task}`
+    const live = this.findActiveRun(userId, sessionId)
+    if (live && live.run.actionQueue) {
+      // 到点该会话已有 run 在跑：入队排队（绝不覆盖、不丢失）
+      live.run.actionQueue.pushUser(prompt)
+      log.info(
+        { userId, sessionId, jobId: job.id, event: 'scheduler.tick.queued' },
+        'scheduler tick: queued into active run',
+      )
+      return
+    }
+    log.info(
+      { userId, sessionId, jobId: job.id, event: 'scheduler.tick.run' },
+      'scheduler tick: starting new run',
+    )
+    // 与 subagent 唤醒一致：目标指令仅注入 LLM、不落 UI 用户气泡（不掩盖对话，只展示主对话苏醒后的回复）
+    await this.runDirect(userId, sessionId, prompt, {
+      injectOnly: '定时任务已到点，等待主对话执行目标任务。',
+    })
+  }
+
+  /** 经服务端接口直接执行一轮对话（无客户端 WS 触发），相当于用户已发送 input。
+   *  opts.injectOnly：仅把该文本注入 LLM 上下文（不落 UI 用户气泡、不展示给前端）；
+   *  用于 subagent 唤醒——子任务结果只在主对话苏醒后的回复中体现，不回显系统指令气泡。
+   */
+  private async runDirect(
+    userId: string,
+    sessionId: string,
+    input: string,
+    opts?: { injectOnly?: string },
+  ): Promise<void> {
+    try {
+      const existed = await this.sessions.get(userId, sessionId)
+      const session = existed ?? (await this.sessions.create(userId))
+      if (this.memory instanceof PrismaConversationMemory) {
+        await this.memory.hydrate(session.id, userId)
+      }
+      const llmOpts = await this.resolveLlmOptionsForRun(userId, session.id, { persistMeta: false })
+      const history = this.memory.getLlmMessages(session.id, userId)
+      const runMessages: LlmMessage[] = [...history, { role: 'user' as const, content: input }]
+      // 唤醒注入（subagent 结果摘要 / 定时任务目标）作为 system 指令传给 executeRun，
+      // 由 buildAgentSystemPrompt 拼进本轮 system prompt——模型可见、绝不落 UI 消息列表。
+      // injectOnly 模式：唤醒指令只进 LLM 上下文、不落 UI 用户气泡（前端不展示 subagent 带回的消息/系统指令，
+      // 只展示主对话苏醒后正常生成的一条助手回复）。非 injectOnly（罕见兜底）仍照常落一条 user 气泡。
+      if (!opts?.injectOnly) {
+        this.memory.appendUiMessage(session.id, userId, {
+          role: 'user',
+          text: input,
+        })
+      }
+      this.memory.clearCheckpoint(session.id, userId)
+      const delivery = this.findUserSocket(userId)
+      await this.executeRun(delivery, {
+        sessionId: session.id,
+        userId,
+        resumeMessages: runMessages,
+        llmOptions: llmOpts.llmOptions,
+        contextStats: llmOpts.contextStats,
+        wakeInject: opts?.injectOnly
+          ? `[内部指令·仅供模型参考，请勿向用户复述或展示本段]\n${opts.injectOnly}`
+          : undefined,
+      })
+    } catch (err) {
+      log.error(
+        { userId, sessionId, err: err instanceof Error ? err.message : String(err) },
+        'runDirect failed',
+      )
+    }
+  }
+
+  /** 找该用户任意在线 socket 作为 delivery（无在线则 null，后台续跑）。 */
+  private findUserSocket(userId: string): AuthedSocket | null {
+    if (!this.server) return null
+    for (const client of this.server.clients as Iterable<WebSocket>) {
+      const sock = client as AuthedSocket
+      if (client.readyState === OPEN && sock.userId === userId) return sock
+    }
+    return null
+  }
+
   private async abortSessionRun(
     userId: string,
     sessionId: string,
@@ -976,7 +1280,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
   }
 
   private async executeRun(
-    client: AuthedSocket,
+    client: AuthedSocket | null,
     opts: {
       sessionId: string
       userId: string
@@ -991,6 +1295,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         thresholdTokens: number
         compressed: boolean
       }
+      /** 唤醒注入（subagent/scheduler）：作为额外 system 指令注入本轮 LLM 上下文，不落 UI 消息列表 */
+      wakeInject?: string
     },
   ): Promise<void> {
     const requestId = opts.requestId ?? crypto.randomUUID()
@@ -1037,6 +1343,9 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       ac,
       sessionId: opts.sessionId,
       userId: opts.userId,
+      startedAt,
+      limitTokens: contextSnapshot?.limitTokens,
+      thresholdTokens: contextSnapshot?.thresholdTokens,
       messages: initialMessages,
       partialAssistantText: '',
       partialUiText: '',
@@ -1047,11 +1356,13 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       liveDraft: true,
     }
     this.activeRuns.set(requestId, run)
-    this.socketRuns.get(client)?.add(requestId)
+    if (client) this.socketRuns.get(client)?.add(requestId)
 
     const pendingCallIds = new Set<string>()
     /** done 事件是否已到达（到达时 run-stream-effects 已落 outcome=done，finally 不再补落） */
     let hadDone = false
+    /** run 内硬上限（上下文超窗口 90%）触发标记：finally 据此走压缩续跑 */
+    let contextHardLimited = false
     log.info(
       {
         requestId,
@@ -1155,7 +1466,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     const boundId = sessionRec?.boundWorkflowTemplateId?.trim()
     const boundTemplate = boundId ? await this.workflowTemplates.get(opts.userId, boundId) : null
     const fillSlots = boundTemplate ? await extractFillSlots(boundTemplate.prompt) : []
-    const toolSurface = new RunToolSurface(this.registry, this.pluginHub)
+    const toolSurface = this.toolSurfaceForSession(opts.sessionId)
     const execCwd = remoteWorkspaceRoot ?? execRoots.primaryRoot
     const wsSettings = await this.workspaceSettings.get()
     const allowCustomCwd = Boolean(wsSettings.shell.allowCustomCwd)
@@ -1181,6 +1492,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       remoteLabel: effectiveRemoteId ? `remote:${effectiveRemoteId}` : undefined,
       allowCustomCwd,
       agentsMdReminder: agentsMdReminder ?? undefined,
+      // 唤醒注入：仅模型可见的内部指令（subagent 结果 / 定时任务目标），绝不作为会话消息展示
+      extraSystem: opts.wakeInject,
     })
 
     try {
@@ -1251,6 +1564,13 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         }
       }
 
+      /** run 内硬上限触发：终止本轮循环（runner 不再投 done/error），在 finally 走正常中断收尾 → 压缩 → 同会话自动续跑 */
+      const triggerContextHardLimit = (): void => {
+        contextHardLimited = true
+        run.reason = 'client_abort'
+        ac.abort()
+      }
+
       pursuitLoop: while (true) {
         let roundToolCalls = 0
         let gotDone = false
@@ -1283,6 +1603,18 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           },
           onPartialText: (text) => {
             run.partialAssistantText = text
+          },
+          onContextLimit: () => {
+            // 超过模型窗口 90%：强行终止后端发送，走中断收尾（不抛错、不投 error/done）。
+            // 压缩后（contextSnapshot.compressed=true）不再触发，避免压缩无效时无限递归。
+            if (
+              contextSnapshot &&
+              !contextSnapshot.compressed &&
+              estimateMessageTokens(run.messages) >
+                contextSnapshot.limitTokens * CONTEXT_HARD_LIMIT_RATIO
+            ) {
+              triggerContextHardLimit()
+            }
           },
           onHtl: (hitl) => {
             const hitlWithSession: PendingHitl = {
@@ -1338,6 +1670,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
             })
           },
         })) {
+          // 硬上限续跑：忽略 interrupted 事件（不 forward），保持前端原 streaming 气泡继续
+          if (contextHardLimited && event.type === 'interrupted') continue
           if (event.type === 'tool_call' && event.tool !== 'session') roundToolCalls++
           if (event.type === 'tool_result') {
             goalCompleted = goalCompleted || parseUpdateGoalComplete(event.result)
@@ -1350,6 +1684,13 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
                 type: 'plan_updated',
                 sessionId: opts.sessionId,
                 plan: this.plans().get(opts.sessionId, opts.userId),
+              })
+            }
+            if (linked && linked.function.name.startsWith('cmd::goal::')) {
+              this.sendToDelivery(run, {
+                type: 'goal_updated',
+                sessionId: opts.sessionId,
+                goal: goals.get(opts.sessionId, opts.userId),
               })
             }
           }
@@ -1375,6 +1716,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
               goalCompleted,
               aborted: ac.signal.aborted,
               recordGoalIteration: () => goals.recordIteration(opts.sessionId, opts.userId),
+              setGoalPursuitPhase: (phase) =>
+                goals.setPursuitPhase(opts.sessionId, opts.userId, phase),
             })
 
             if (decision.kind === 'goal') {
@@ -1425,6 +1768,19 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
               })
             }
 
+            if (decision.kind === 'stop' && decision.interruptGoal) {
+              const stalled = goals.markInterrupted(
+                opts.sessionId,
+                opts.userId,
+                decision.interruptGoal,
+              )
+              this.sendToDelivery(run, {
+                type: 'goal_updated',
+                sessionId: opts.sessionId,
+                goal: stalled,
+              })
+            }
+
             // 最终 done 已经 run-stream-effects 落 outcome=done；标记后 finally 不再补落
             hadDone = true
             forwardEvent(event, false)
@@ -1439,7 +1795,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       }
       thinkingCoalescer.flush()
       coalescer.flush()
-      log.info({ requestId, completed }, 'run finished')
+      log.info({ requestId, completed, contextHardLimited }, 'run finished')
     } catch (err) {
       thinkingCoalescer.flush()
       coalescer.flush()
@@ -1464,22 +1820,157 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           outcome: runOutcome,
         })
       }
-      this.broadcastToUser(run.userId, {
-        type: 'run_ended',
-        sessionId: run.sessionId,
-        requestId,
-        outcome: runOutcome,
-      })
+      if (!contextHardLimited) {
+        this.broadcastToUser(run.userId, {
+          type: 'run_ended',
+          sessionId: run.sessionId,
+          requestId,
+          outcome: runOutcome,
+        })
+      }
+      if (ac.signal.aborted && !contextHardLimited) {
+        const stalled = this.goals().markInterrupted(
+          run.sessionId,
+          run.userId,
+          run.reason === 'disconnect' ? 'disconnect' : 'interrupt',
+        )
+        if (stalled && stalled.status === 'interrupted') {
+          this.sendToDelivery(run, {
+            type: 'goal_updated',
+            sessionId: run.sessionId,
+            goal: stalled,
+          })
+          if (client && client !== run.delivery) {
+            this.send(client, { type: 'goal_updated', sessionId: run.sessionId, goal: stalled })
+          }
+        }
+      }
       // 对话结束：清空运行动作队列
       run.actionQueue?.clear()
       this.activeRuns.delete(requestId)
       const sock = run.delivery ?? client
-      this.socketRuns.get(sock)?.delete(requestId)
-      this.socketRuns.get(client)?.delete(requestId)
+      if (sock) this.socketRuns.get(sock)?.delete(requestId)
+      if (client) this.socketRuns.get(client)?.delete(requestId)
       for (const cid of pendingCallIds) {
         this.pendingHtl.delete(cid)
       }
+      // 硬上限触发：同一会话自动续跑 —— 压缩全量 memory → 落 checkpoint → 复用原 requestId/delivery
+      // 继续执行。压缩上下文与「断开的上下文」一起作为下一段输入的 LLM 上下文，前端对话无缝继续。
+      if (contextHardLimited) {
+        await this.rolloverAfterContextLimit(client ?? run.delivery, opts, requestId, run)
+      }
     }
+  }
+
+  /**
+   * 硬上限续跑：上下文超窗口 90% 后调用。
+   * 1) 以全量 memory 做抽取式压缩（不调 LLM、不阻塞；keepRecent 按窗口比例动态放大，
+   *    保证摘要 + recent 落在 ~45% 窗口内，为后续输出留空间）；
+   * 2) 压缩上下文（摘要 + 断点续跑提示）写回 memory + checkpoint（status=interrupted，
+   *    前端可见断点条；压缩后 LLM 上下文已在 memory，resume 不丢失）；
+   * 3) 复用原 requestId / 同一 delivery，以压缩后的消息续跑 executeRun —— 前端请求绑定、
+   *    busy、assistant 气泡全部延续，不产生新请求绑定错乱。
+   */
+  private async rolloverAfterContextLimit(
+    client: AuthedSocket | null,
+    opts: Parameters<AgentGateway['executeRun']>[1],
+    requestId: string,
+    run: ActiveRun,
+  ): Promise<void> {
+    const userId = opts.userId
+    const sessionId = opts.sessionId
+    const modelEntry = opts.llmOptions?.hubModelId
+      ? await this.llmHub.getModelEntry(opts.llmOptions.hubModelId)
+      : null
+    const limitTokens = modelEntry?.contextTokens ?? contextSnapshotLimitTokens(opts)
+    const thresholdTokens = modelEntry?.compressThresholdTokens ?? Math.floor(limitTokens * 0.8)
+    log.info(
+      {
+        sessionId,
+        userId,
+        requestId,
+        limitTokens,
+        contextTokensUsed: estimateMessageTokens(run.messages),
+        event: 'context.hardlimit.rollover.start',
+      },
+      'context hard limit reached; compressing and continuing',
+    )
+    this.sendToDelivery(run, {
+      type: 'context_stats',
+      requestId,
+      sessionId,
+      usedTokens: estimateMessageTokens(run.messages),
+      limitTokens,
+      thresholdTokens,
+      compressed: false,
+      compressing: true,
+    })
+
+    const fullMessages = this.memory.getLlmMessages(sessionId, userId)
+    // 压缩 recent 保留下限：随窗口线性放大，避免窗口大时只留 8 条导致上下文过短
+    const keepRecent = Math.max(8, Math.min(64, Math.floor(limitTokens * 0.01)))
+    const sessRec = await this.sessions.get(userId, sessionId)
+    const compressRoot =
+      multiWorkspaceEnabled() && sessRec?.workspaceId
+        ? ((await this.workspaces.get(userId, sessRec.workspaceId))?.primaryRoot ??
+          this.workspaceSettings.peekWorkspaceRoot())
+        : this.workspaceSettings.peekWorkspaceRoot()
+    const result = compressContextIfNeeded(fullMessages, {
+      thresholdTokens,
+      contextLimitTokens: limitTokens,
+      keepRecentMessages: keepRecent,
+      agentsMdReminder: buildAgentsMdReminderForWorkspace(compressRoot) ?? undefined,
+      systemReminder: buildPostCompactSystemReminder({
+        registry: this.registry,
+        toolSurface: this.toolSurfaceForSession(sessionId),
+      }),
+    })
+
+    // 压缩后上下文：摘要（含断点提示）→ 工具规范 reminder
+    const rolloverMessages: LlmMessage[] = result.messages
+    // 清掉 finally 可能写入的半截草稿（interrupted 未 forward 时草稿未被 run-stream-effects 移除）
+    this.memory.removeInProgressAssistant(sessionId, userId, requestId)
+    this.memory.setLlmMessages(sessionId, userId, rolloverMessages)
+    this.memory.appendUiMessage(sessionId, userId, {
+      role: 'assistant',
+      text: '*上下文已自动压缩，对话继续。*\n（此前工具输出已被折叠为摘要，任务未中断）',
+    })
+    this.saveCheckpoint({
+      requestId,
+      sessionId,
+      userId,
+      status: 'interrupted',
+      messages: rolloverMessages,
+      updatedAt: new Date().toISOString(),
+    })
+
+    log.info(
+      {
+        sessionId,
+        userId,
+        requestId,
+        before: estimateMessageTokens(fullMessages),
+        after: estimateMessageTokens(rolloverMessages),
+        compressed: result.compressed,
+        event: 'context.hardlimit.rollover.done',
+      },
+      'context hard limit rollover prepared',
+    )
+
+    // 复用原 run 的 requestId / delivery 续跑：前端请求绑定、busy、气泡全部延续。
+    // 续跑段 done 事件到达时 run-stream-effects 会按 requestId 补落 outcome=done，无需此处再落。
+    const delivery = run.delivery ?? client
+    await this.executeRun(delivery, {
+      ...opts,
+      resumeMessages: rolloverMessages,
+      requestId,
+      contextStats: {
+        usedTokens: estimateMessageTokens(rolloverMessages),
+        limitTokens,
+        thresholdTokens,
+        compressed: true,
+      },
+    })
   }
 
   private findActiveRun(
@@ -1558,6 +2049,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       sessionId: opts.sessionId,
       requestId: opts.requestId,
     })
+    presentArtifactStore.scheduleDrop(opts.callId)
   }
 
   private clearInProgressTimer(run: ActiveRun): void {
@@ -1607,6 +2099,36 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     )
   }
 
+  private toolSurfaceForSession(sessionId: string): RunToolSurface {
+    const surface = new RunToolSurface(this.registry, this.pluginHub)
+    this.applySessionToolDisables(sessionId, surface)
+    return surface
+  }
+
+  private applySessionToolDisables(sessionId: string, surface: RunToolSurface): void {
+    for (const name of this.toolDisables.list(sessionId)) surface.disable(name)
+  }
+
+  private async enrichForSession(
+    sessionId: string,
+    input: string,
+    attachments: import('@waw/shared-types').AttachmentRef[] | undefined,
+    accessToken: string | undefined,
+  ) {
+    return enrichInputForLlm({
+      input,
+      attachments,
+      sessionId,
+      accessToken,
+      ocrEnabled: !this.toolDisables.isReadImageDisabled(sessionId),
+      runOcr: (ocrInput) =>
+        runReadImageOcr({
+          ...ocrInput,
+          loadSettings: ocrSettingsLoaderForHub(this.llmHub),
+        }),
+    })
+  }
+
   private saveCheckpoint(cp: RunCheckpoint): void {
     this.memory.saveCheckpoint(cp)
   }
@@ -1622,17 +2144,14 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     if (payload.attachments && payload.attachments.length > 0) {
       const loc = this.hitlIndex.get(payload.callId)
       try {
-        response = await enrichInputForLlm({
-          input: payload.response,
-          attachments: payload.attachments,
-          sessionId: loc?.sessionId,
-          accessToken: client.accessToken,
-          runOcr: (ocrInput) =>
-            runReadImageOcr({
-              ...ocrInput,
-              loadSettings: ocrSettingsLoaderForHub(this.llmHub),
-            }),
-        })
+        response = (
+          await this.enrichForSession(
+            loc?.sessionId ?? '',
+            payload.response,
+            payload.attachments,
+            client.accessToken,
+          )
+        ).text
         log.info(
           { callId: payload.callId, attachments: payload.attachments.length },
           'hitl attachments OCR injected',
@@ -1684,6 +2203,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       sessionId: loc.sessionId,
       requestId: cp.requestId,
     })
+    presentArtifactStore.scheduleDrop(callId)
     log.info(
       { userId, callId, sessionId: loc.sessionId },
       'hitl applied offline → checkpoint interrupted',
@@ -1808,3 +2328,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
 }
 
 const OPEN = 1
+
+/** 从 executeRun 入参回退出 limitTokens（contextStats 携带时优先）。 */
+function contextSnapshotLimitTokens(opts: Parameters<AgentGateway['executeRun']>[1]): number {
+  return opts.contextStats?.limitTokens ?? 128000
+}

@@ -13,6 +13,9 @@ import { WorkspacesController } from './api/workspaces.controller'
 import { SessionsController } from './api/sessions.controller'
 import { ToolsController } from './api/tools.controller'
 import { WorkflowsController } from './api/workflows.controller'
+import { BdyController } from './api/bdy.controller'
+import { PresentController } from './api/present.controller'
+import { BdyCoreService } from './business/bdy/bdy-core.service'
 import { AgentRunner } from './agents/agent-runner'
 import { PluginHubService } from './business/plugin-hub/plugin-hub.service'
 import { LlmHubService } from './business/llm-hub/llm-hub.service'
@@ -23,9 +26,11 @@ import { RemoteAgentHub } from './business/remote/remote-agent-hub'
 import { RemoteAgentTokenService } from './business/remote/remote-agent-token.service'
 import { RemoteAgentGateway } from './api/remote-agent.gateway'
 import { ToolBootstrap } from './business/tools-bootstrap'
+import { SchedulerService } from './business/scheduler/scheduler.service'
 import { PerformanceProbeService } from './shared/performance-probe.service'
 import { ToolExecutor } from './business/tools/tool-executor'
 import { ToolRegistry } from './business/tools/tool-registry'
+import { SessionToolDisableStore } from './business/tools/session-tool-disables'
 import { InMemoryConversationMemory } from './business/conversation-memory'
 import { InMemorySessionStore } from './business/session-store'
 import { PrismaConversationMemory } from './business/session/prisma-conversation-memory'
@@ -56,6 +61,8 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
     RemoteAgentsController,
     WorkspacesController,
     WorkflowsController,
+    BdyController,
+    PresentController,
   ],
   providers: [
     { provide: 'AgentConfig', useFactory: (): AgentConfig => loadConfig() },
@@ -72,10 +79,12 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
     },
     RemoteAgentHub,
     RemoteAgentTokenService,
+    BdyCoreService,
     SshRemoteService,
     RemoteAgentGateway,
     GitInfoService,
     SessionRunService,
+    SchedulerService,
     {
       provide: LlmHubService,
       useFactory: (cfg: AgentConfig, prisma?: PrismaService) => new LlmHubService(cfg, prisma),
@@ -83,6 +92,7 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
     },
     { provide: 'LlmProvider', useExisting: LlmHubService },
     ToolRegistry,
+    SessionToolDisableStore,
     {
       provide: PluginHubService,
       useFactory: (registry: ToolRegistry, prisma?: PrismaService) =>
@@ -152,7 +162,13 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
       provide: 'ConversationMemory',
       useFactory: (cfg: AgentConfig, prisma?: PrismaService) => {
         if (useDb && prisma) {
-          return new PrismaConversationMemory(prisma, createMemoryRedis(cfg))
+          return new PrismaConversationMemory(
+            prisma,
+            createMemoryRedis(cfg),
+            undefined,
+            undefined,
+            undefined,
+          )
         }
         return new InMemoryConversationMemory()
       },

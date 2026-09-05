@@ -27,6 +27,8 @@ export interface DispatchContext {
   resources?: SlashResourceItem[]
   /** @deprecated 优先用 resources */
   skillPaths?: Record<string, string>
+  /** 当前对话 session：/goal、/plan 状态查询按会话读缓存（多会话不串） */
+  sessionId?: string | null
 }
 
 function skillPathMap(ctx: DispatchContext): Record<string, string> {
@@ -47,7 +49,7 @@ export function dispatchSlash(
   log.info('dispatch', { prefix: inv.prefix, command: inv.command, argsLen: inv.args.length })
 
   if (inv.prefix === '/') {
-    return dispatchBuiltin(inv)
+    return dispatchBuiltin(inv, ctx)
   }
   if (inv.prefix === '$') {
     return dispatchDollar(inv, ctx)
@@ -55,7 +57,7 @@ export function dispatchSlash(
   return { kind: 'error', message: `未知前缀: ${inv.prefix}` }
 }
 
-function dispatchBuiltin(inv: SlashInvocation): SlashDispatchResult {
+function dispatchBuiltin(inv: SlashInvocation, ctx: DispatchContext): SlashDispatchResult {
   const def = findCommand('/', inv.command)
   if (!def) {
     log.warn('unknown builtin', { command: inv.command })
@@ -68,9 +70,9 @@ function dispatchBuiltin(inv: SlashInvocation): SlashDispatchResult {
 
   switch (inv.command) {
     case 'goal':
-      return dispatchGoal(inv.args)
+      return dispatchGoal(inv.args, ctx)
     case 'plan':
-      return dispatchPlan(inv.args)
+      return dispatchPlan(inv.args, ctx)
     case 'loop':
       return dispatchLoop(inv.args)
     case 'btw':
@@ -157,10 +159,14 @@ function dispatchWorkflow(args: string): SlashDispatchResult {
   return { kind: 'workflow', action }
 }
 
-function dispatchGoal(args: string): SlashDispatchResult {
+function dispatchGoal(args: string, ctx: DispatchContext): SlashDispatchResult {
   const trimmed = args.trim()
   if (!trimmed) {
-    return { kind: 'goal_control', action: 'get', message: formatGoalStatusMessage(readGoal()) }
+    return {
+      kind: 'goal_control',
+      action: 'get',
+      message: formatGoalStatusMessage(readGoal(ctx.sessionId)),
+    }
   }
   const first = trimmed.split(/\s+/)[0]?.toLowerCase() ?? ''
   if (isGoalSubcommand(first) && (first !== 'edit' || trimmed === first)) {
@@ -185,10 +191,14 @@ function dispatchGoal(args: string): SlashDispatchResult {
   }
 }
 
-function dispatchPlan(args: string): SlashDispatchResult {
+function dispatchPlan(args: string, ctx: DispatchContext): SlashDispatchResult {
   const trimmed = args.trim()
   if (!trimmed || trimmed.toLowerCase() === 'status') {
-    return { kind: 'plan_control', action: 'get', message: formatPlanStatusMessage(readPlan()) }
+    return {
+      kind: 'plan_control',
+      action: 'get',
+      message: formatPlanStatusMessage(readPlan(ctx.sessionId)),
+    }
   }
   const first = trimmed.split(/\s+/)[0]?.toLowerCase() ?? ''
   if (isPlanSubcommand(first) && trimmed === first) {
@@ -205,7 +215,11 @@ function dispatchPlan(args: string): SlashDispatchResult {
       return { kind: 'plan_control', action: 'clear', message: '已清除 Plan，退出 Plan 模式' }
     }
     if (first === 'status') {
-      return { kind: 'plan_control', action: 'get', message: formatPlanStatusMessage(readPlan()) }
+      return {
+        kind: 'plan_control',
+        action: 'get',
+        message: formatPlanStatusMessage(readPlan(ctx.sessionId)),
+      }
     }
   }
 

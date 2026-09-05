@@ -3,6 +3,7 @@
  * 不剥 cd、不改路径——多余 cd 靠默认 cwd 配置 + tool/system 提醒约束模型。
  */
 import { layerLogger } from '../../shared/logger'
+import { sanitizeApplyPatchArgs } from './apply-patch-text'
 
 const log = layerLogger('repair-shell-json-escape', 'tool', 'basic')
 
@@ -29,6 +30,9 @@ export function sanitizeShellToolArgs(args: unknown): unknown {
 export function sanitizeToolCallArgs(tool: string, args: unknown): unknown {
   if (tool === 'shell::exec' || tool === 'bash' || tool === 'run_command') {
     return sanitizeShellToolArgs(args)
+  }
+  if (tool === 'cmd::apply_patch' || tool === 'fs::apply_patch') {
+    return sanitizeApplyPatchArgs(args)
   }
   return args
 }

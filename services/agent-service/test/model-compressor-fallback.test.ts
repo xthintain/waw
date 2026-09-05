@@ -6,18 +6,19 @@ const msgs: LlmMessage[] = [{ role: 'user', content: 'hi' }]
 
 describe('model-context-compressor fallback', () => {
   it('provider 抛错时降级返回 compressed=false 不崩溃', async () => {
+    // 真实 LlmProvider.stream 是 async generator：迭代到一半 throw 会 reject 到调用方。
     const errProvider: LlmProvider = {
-      async stream() {
+      async *stream() {
         throw new Error('upstream down')
+        yield 0
       },
     }
-    // modelCompressContext 自身不捕获，由调用方 .then(...,()=>null) 处理。
-    // 这里验证调用方兜底语义：promise reject → 转 null
-    const p = modelCompressContext(errProvider, msgs).then(
+    // 调用方兜底语义：promise reject → 转 'rejected'（生产处为 .then(...,()=>null)）
+    const r = await modelCompressContext(errProvider, msgs).then(
       () => 'resolved',
       () => 'rejected',
     )
-    expect(await p).toBe('rejected')
+    expect(r).toBe('rejected')
   })
 
   it('空/无文本产出时不标记压缩', async () => {

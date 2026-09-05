@@ -33,6 +33,16 @@ data/
 # 跨平台本地运行时（嵌入式 Postgres 数据、runtime 状态、日志）
 .waw/
 
+# 工程树本地 timeline（bdy-core，不入 git）
+.bdynd/
+
+# 本地临时/演示脏目录
+_tmp_ocr/
+bin/
+login-page-reconstruction/
+.waw-hook-demo/
+**/.codemap/
+
 # 第三方参考源码（体积大，本地克隆即可）
 vendor/
 
@@ -63,3 +73,6 @@ native/waw-remote-agent/dist/
 
 # agent-service 调试临时截图
 services/agent-service/*.png
+# bdy-core 构建产物（stdio JSON-RPC Go 二进制）
+native/bdy-core/dist/
+native/bdy-core/bdy-core

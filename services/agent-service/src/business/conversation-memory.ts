@@ -1,6 +1,10 @@
 // ConversationMemory：会话上下文 memory + run checkpoint（断点续联）。
 // Q55：生产 = L1 进程内存 + L2 Redis + 防抖异步刷 PG（见 PrismaConversationMemory）。
 // 单一职责：存 LLM messages（回喂模型）+ UI messages（重连还原）+ checkpoint（中断/HITL）。
+//
+// 内存策略（Q74 修正）：L1 不再永久驻留。每个会话 bucket 记录 lastAccess，
+// 空闲超过 MEMORY_IDLE_TTL_MS（默认 30 分钟）由 sweepIdle 卸载（保留 Redis/PG 持久化副本）。
+// 再次使用（进入/唤醒会话）时经 hydrate 从 Redis/PG 重新加载，实现「用哪个会话才加载哪个」。
 import { randomUUID } from 'node:crypto'
 import type {
   CheckpointSummary,
@@ -11,9 +15,13 @@ import type {
   SessionPlan,
 } from '@waw/shared-types'
 import type { LlmMessage } from './llm-provider'
+import { llmUserText } from './llm-provider'
 import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('conversation-memory', 'db', 'basic')
+
+/** 会话内存驻留阈值：超过该时长未被使用的会话从 L1 卸载（默认 30 分钟）。 */
+export const MEMORY_IDLE_TTL_MS = 30 * 60 * 1000
 
 export type CheckpointStatus = 'running' | 'awaiting_hitl' | 'interrupted' | 'completed' | 'failed'
 
@@ -28,6 +36,14 @@ export interface RunCheckpoint {
   partialAssistantText?: string
   pendingHitl?: PendingHitl
   updatedAt: string
+}
+
+export interface MemorySnapshot {
+  llmMessages: LlmMessage[]
+  uiMessages: SessionMessage[]
+  checkpoint: RunCheckpoint | null
+  goal?: SessionGoal | null
+  plan?: SessionPlan | null
 }
 
 export interface ConversationMemory {
@@ -61,6 +77,18 @@ export interface ConversationMemory {
   setGoal(sessionId: string, userId: string, goal: SessionGoal | null): void
   getPlan(sessionId: string, userId: string): SessionPlan | null
   setPlan(sessionId: string, userId: string, plan: SessionPlan | null): void
+  /** 标记该会话被使用（加载/写入时调用），供 idle 淘汰判定 */
+  touch(sessionId: string, userId: string): void
+  /** 卸载空闲会话：超过 ttl 且不在 activeKeys 中的 bucket 从 L1 清除（持久化副本保留） */
+  sweepIdle(ttlMs: number, activeKeys?: ReadonlySet<string>): string[]
+  /** 当前 L1 驻留会话数 */
+  size(): number
+  /** 该会话是否驻留在 L1 */
+  has(sessionId: string, userId: string): boolean
+  /** 工程树节点：导出当前会话整包（绑到 timeline object） */
+  exportMemorySnapshot(sessionId: string, userId: string): MemorySnapshot
+  /** 工程树回溯：用节点上的对话覆盖当前会话 */
+  importMemorySnapshot(sessionId: string, userId: string, snap: MemorySnapshot): Promise<void>
 }
 
 interface SessionBucket {
@@ -69,6 +97,8 @@ interface SessionBucket {
   checkpoint?: RunCheckpoint
   goal?: SessionGoal | null
   plan?: SessionPlan | null
+  /** 最后一次被使用的时间戳（写/读都刷新），用于 idle 卸载判定 */
+  lastAccess: number
 }
 
 function key(userId: string, sessionId: string): string {
@@ -86,9 +116,10 @@ export class InMemoryConversationMemory implements ConversationMemory {
     const k = key(userId, sessionId)
     let b = this.buckets.get(k)
     if (!b) {
-      b = { llmMessages: [], uiMessages: [] }
+      b = { llmMessages: [], uiMessages: [], lastAccess: Date.now() }
       this.buckets.set(k, b)
     }
+    b.lastAccess = Date.now()
     return b
   }
 
@@ -98,7 +129,8 @@ export class InMemoryConversationMemory implements ConversationMemory {
   }
 
   getLlmMessages(sessionId: string, userId: string): LlmMessage[] {
-    const m = [...this.bucket(sessionId, userId).llmMessages]
+    const b = this.bucket(sessionId, userId)
+    const m = [...b.llmMessages]
     log.debug({ userId, sessionId, count: m.length }, 'memory.getLlmMessages')
     return m
   }
@@ -122,7 +154,8 @@ export class InMemoryConversationMemory implements ConversationMemory {
   }
 
   getUiMessages(sessionId: string, userId: string): SessionMessage[] {
-    const m = [...this.bucket(sessionId, userId).uiMessages]
+    const b = this.bucket(sessionId, userId)
+    const m = [...b.uiMessages]
     log.debug({ userId, sessionId, count: m.length }, 'memory.getUiMessages')
     return m
   }
@@ -177,7 +210,8 @@ export class InMemoryConversationMemory implements ConversationMemory {
   }
 
   getCheckpoint(sessionId: string, userId: string): RunCheckpoint | undefined {
-    const cp = this.bucket(sessionId, userId).checkpoint
+    const b = this.bucket(sessionId, userId)
+    const cp = b.checkpoint
     return cp ? { ...cp, messages: [...cp.messages] } : undefined
   }
 
@@ -189,6 +223,36 @@ export class InMemoryConversationMemory implements ConversationMemory {
   purgeSession(sessionId: string, userId: string): void {
     this.buckets.delete(key(userId, sessionId))
     log.info({ userId, sessionId }, 'memory.purgeSession')
+  }
+
+  touch(sessionId: string, userId: string): void {
+    const b = this.buckets.get(key(userId, sessionId))
+    if (b) b.lastAccess = Date.now()
+  }
+
+  sweepIdle(ttlMs: number, activeKeys?: ReadonlySet<string>): string[] {
+    if (ttlMs <= 0) return []
+    const now = Date.now()
+    const evicted: string[] = []
+    for (const [k, b] of this.buckets) {
+      if (activeKeys?.has(k)) continue
+      if (now - b.lastAccess >= ttlMs) {
+        this.buckets.delete(k)
+        evicted.push(k)
+      }
+    }
+    if (evicted.length > 0) {
+      log.info({ count: evicted.length, ttlMs }, 'memory.sweepIdle.evicted')
+    }
+    return evicted
+  }
+
+  size(): number {
+    return this.buckets.size
+  }
+
+  has(sessionId: string, userId: string): boolean {
+    return this.buckets.has(key(userId, sessionId))
   }
 
   toSummary(cp: RunCheckpoint): CheckpointSummary | null {
@@ -222,6 +286,29 @@ export class InMemoryConversationMemory implements ConversationMemory {
     this.bucket(sessionId, userId).plan = plan ? structuredClone(plan) : null
     log.debug({ userId, sessionId, hasPlan: !!plan }, 'memory.setPlan')
   }
+
+  exportMemorySnapshot(sessionId: string, userId: string): MemorySnapshot {
+    return {
+      llmMessages: this.getLlmMessages(sessionId, userId),
+      uiMessages: this.getUiMessages(sessionId, userId),
+      checkpoint: this.getCheckpoint(sessionId, userId) ?? null,
+      goal: this.getGoal(sessionId, userId),
+      plan: this.getPlan(sessionId, userId),
+    }
+  }
+
+  async importMemorySnapshot(
+    sessionId: string,
+    userId: string,
+    snap: MemorySnapshot,
+  ): Promise<void> {
+    this.setLlmMessages(sessionId, userId, snap.llmMessages ?? [])
+    this.setUiMessages(sessionId, userId, snap.uiMessages ?? [])
+    if (snap.checkpoint) this.saveCheckpoint(snap.checkpoint)
+    else this.clearCheckpoint(sessionId, userId)
+    this.setGoal(sessionId, userId, snap.goal ?? null)
+    this.setPlan(sessionId, userId, snap.plan ?? null)
+  }
 }
 
 /**
@@ -233,7 +320,7 @@ export function llmMessagesToUi(messages: LlmMessage[]): SessionMessage[] {
   const now = new Date().toISOString()
   for (const m of messages) {
     if (m.role === 'user') {
-      out.push({ id: randomUUID(), role: 'user', text: m.content, createdAt: now })
+      out.push({ id: randomUUID(), role: 'user', text: llmUserText(m.content), createdAt: now })
     } else if (m.role === 'assistant') {
       const parts: string[] = []
       if (m.content) {

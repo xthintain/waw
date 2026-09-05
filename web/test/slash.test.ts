@@ -36,7 +36,7 @@ describe('slash parse', () => {
 
 describe('slash dispatch', () => {
   it('/goal 设定目标并展开（状态由服务端 goal_updated 同步）', () => {
-    syncGoalFromServer(null)
+    syncGoalFromServer('s1', null)
     const r = dispatchSlash({
       prefix: '/',
       command: 'goal',
@@ -46,6 +46,7 @@ describe('slash dispatch', () => {
     expect(r.kind).toBe('expand')
     if (r.kind === 'expand') {
       expect(r.prompt).toContain('ship widget')
+      expect(r.prompt).toContain('cmd::subagent')
       expect(r.meta?.goalAction).toBe('set')
     }
   })
@@ -113,7 +114,7 @@ describe('slash dispatch', () => {
   })
 
   it('/goal 无参查看状态', () => {
-    syncGoalFromServer({
+    syncGoalFromServer('s1', {
       objective: 'x',
       status: 'active',
       startedAt: 't',
@@ -130,6 +131,12 @@ describe('slash dispatch', () => {
     }
   })
 
+  it('/goal resume 走 goal_control', () => {
+    const r = dispatchSlash({ prefix: '/', command: 'goal', args: 'resume', raw: '/goal resume' })
+    expect(r.kind).toBe('goal_control')
+    if (r.kind === 'goal_control') expect(r.action).toBe('resume')
+  })
+
   it('/goal clear 走 goal_control', () => {
     const r = dispatchSlash({ prefix: '/', command: 'goal', args: 'clear', raw: '/goal clear' })
     expect(r.kind).toBe('goal_control')
@@ -137,7 +144,7 @@ describe('slash dispatch', () => {
   })
 
   it('/plan 无参查看状态', () => {
-    syncPlanFromServer({
+    syncPlanFromServer('s1', {
       id: 'p1',
       sessionId: 's1',
       kind: 'feature',

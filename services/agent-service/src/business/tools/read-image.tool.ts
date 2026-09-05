@@ -36,7 +36,7 @@ export const readImageTool: ToolDefinition = {
   description:
     '读取图片中的文字（vision OCR）。用于工作区图片，或 browser_use 截图保存后的路径。' +
     '每次识别为全新对话；固定关闭 thinking；结果写入本地 SQLite（默认 30 分钟）。需 OCR_API_KEY。' +
-    '用户聊天上传的图片会由系统自动 OCR 并注入；截图请主动调用本工具。',
+    '用户聊天上传的图片会在本工具启用时由系统自动 OCR 并注入；禁用本工具后发图不再 OCR，改为把 image_url 直送聊天模型。截图请主动调用本工具。',
   inputSchema: {
     type: 'object',
     properties: {

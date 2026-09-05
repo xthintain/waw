@@ -1,4 +1,5 @@
 import { buildAuthHeaders } from '../auth'
+import { prepareMessagesForWire } from '../flatten-tool-history'
 import { buildUpstreamUrl } from '../endpoint'
 import { captureSseResponse } from '../debug/sse-capture'
 import { applyReasoningToBody } from '../reasoning'
@@ -13,10 +14,12 @@ import type {
   LlmMessage,
   LlmOpenAiTool,
   LlmStreamItem,
+  LlmUserContent,
   LlmWireAdapter,
   LlmWireContext,
 } from '../types'
 import { readStreamChunk, releaseReader } from './read-stream'
+import { wireToolNameMapFromContext, type WireToolNameMap } from './tool-name'
 
 interface ToolAcc {
   id: string
@@ -33,6 +36,7 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
     const apiKey = profile.apiKey?.trim() ?? ''
 
     const url = buildUpstreamUrl(profile.baseUrl, 'anthropic_messages')
+    const names = wireToolNameMapFromContext(tools, messages)
     const body = buildAnthropicBody(
       profile.model,
       profile.temperature,
@@ -40,6 +44,7 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
       tools,
       ctx.systemPrompt,
       ctx.toolChoice,
+      names,
     )
     const reasoningCtx = {
       wireFormat: 'anthropic_messages' as const,
@@ -83,20 +88,9 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
         body,
       ),
       signal,
+      names.decode,
     )
   }
-}
-
-/**
- * Anthropic 上游工具名仅接受 `^[a-zA-Z0-9_-]+$`。本项目内置工具 canonical 名含 `::`（族系命名）。
- * 此处只在 anthropic wire 层把 `::` 映射为 `-`，收到 tool_use 时反解回 canonical。
- * 其它 wire（openai 等）不改。
- */
-export function encodeAnthropicToolName(name: string): string {
-  return name.replace(/::/g, '-')
-}
-export function decodeAnthropicToolName(name: string): string {
-  return name.replace(/-/g, '::')
 }
 
 export function buildAnthropicBody(
@@ -106,12 +100,15 @@ export function buildAnthropicBody(
   tools?: LlmOpenAiTool[],
   systemPrompt?: string,
   toolChoice?: LlmToolChoice,
+  names?: WireToolNameMap,
 ): Record<string, unknown> {
+  const outbound = prepareMessagesForWire(messages)
+  const map = names ?? wireToolNameMapFromContext(tools, outbound)
   const anthropicMessages: Array<{ role: string; content: unknown }> = []
 
-  for (const m of messages) {
+  for (const m of outbound) {
     if (m.role === 'user') {
-      anthropicMessages.push({ role: 'user', content: m.content })
+      anthropicMessages.push({ role: 'user', content: toAnthropicUserContent(m.content) })
       continue
     }
     if (m.role === 'assistant') {
@@ -121,7 +118,7 @@ export function buildAnthropicBody(
         blocks.push({
           type: 'tool_use',
           id: tc.id,
-          name: encodeAnthropicToolName(tc.function.name),
+          name: map.encode(tc.function.name),
           input: safeParseArgs(tc.function.arguments),
         })
       }
@@ -162,14 +159,30 @@ export function buildAnthropicBody(
   if (tools?.length) {
     const prepared = prepareStrictOpenAiTools(tools)
     body.tools = prepared.map((t) => ({
-      name: encodeAnthropicToolName(t.function.name),
+      name: map.encode(t.function.name),
       description: t.function.description,
       input_schema: t.function.parameters,
       strict: true,
     }))
-    body.tool_choice = toAnthropicToolChoice(toolChoice ?? inferToolChoice(messages, prepared))
+    body.tool_choice = toAnthropicToolChoice(toolChoice ?? inferToolChoice(outbound, prepared))
   }
   return body
+}
+
+function toAnthropicUserContent(content: LlmUserContent): unknown {
+  if (typeof content === 'string') return content
+  return content.map((part) => {
+    if (part.type === 'text') return { type: 'text', text: part.text }
+    const url = part.image_url.url
+    const data = url.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s)
+    if (data) {
+      return {
+        type: 'image',
+        source: { type: 'base64', media_type: data[1], data: data[2] },
+      }
+    }
+    return { type: 'image', source: { type: 'url', url } }
+  })
 }
 
 function isToolResultOnlyContent(content: unknown): content is unknown[] {
@@ -182,6 +195,7 @@ function isToolResultOnlyContent(content: unknown): content is unknown[] {
 async function* parseAnthropicSse(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
+  decodeName: (wire: string) => string = (n) => n,
 ): AsyncIterable<LlmStreamItem> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
@@ -243,7 +257,7 @@ async function* parseAnthropicSse(
               if (a.id && a.name) {
                 yield {
                   type: 'tool_call',
-                  tool: decodeAnthropicToolName(a.name),
+                  tool: decodeName(a.name),
                   args: safeParseArgs(a.args),
                   callId: a.id,
                 }

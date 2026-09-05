@@ -77,6 +77,17 @@ export function createLoadToolsHandler(
     const skipped: Array<{ name: string; reason: string }> = []
 
     for (const name of names) {
+      if (hub) {
+        try {
+          await hub.ensureToolAvailable(name)
+        } catch (err) {
+          skipped.push({
+            name,
+            reason: `failed to start plugin: ${err instanceof Error ? err.message : String(err)}`,
+          })
+          continue
+        }
+      }
       const tool = registry.get(name)
       if (!tool) {
         skipped.push({ name, reason: 'tool not found in registry（插件可能未连接）' })
@@ -87,25 +98,6 @@ export function createLoadToolsHandler(
           name,
           reason: 'builtin tools are always available; not loadable via load_tools',
         })
-        continue
-      }
-
-      const pluginId = tool.definition.pluginId
-      if (pluginId && hub && !hub.isLoaded(pluginId) && !pluginId.startsWith('env:')) {
-        try {
-          await hub.loadPlugin(pluginId)
-        } catch (err) {
-          skipped.push({
-            name,
-            reason: `failed to activate plugin: ${err instanceof Error ? err.message : String(err)}`,
-          })
-          continue
-        }
-      }
-
-      // 激活后工具名可能已在 registry；再取一次
-      if (!registry.get(name)) {
-        skipped.push({ name, reason: 'tool missing after plugin activate' })
         continue
       }
 

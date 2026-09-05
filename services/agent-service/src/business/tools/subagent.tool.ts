@@ -1,6 +1,8 @@
 // subagent：内置工具（族系 cmd::subagent）。主 agent 派发隔离子 agent（复用 AgentRunner），支持多任务并发、工具面、资源隔离、后台运行。
 // 子 agent 隔离运行：不入主会话 memory/history，进度由返回结果回传主 agent。
 // 后台模式（background:true）：派发后立即返回 runId，异步跑任务，结果写内存 store；用 action=status/wait + runId 查询。
+// 后台完成回调（onWake）：后台任务跑完后，除写 store 外，经 subagent-wake-bus 广播给 gateway，
+// gateway 决定：该会话有活跃 run → 入队插队合并；无活跃 run → 直接起新 run 续跑（自动唤醒主对话）。
 import { randomUUID } from 'node:crypto'
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
@@ -11,6 +13,9 @@ import type { WorkspaceSettingsService } from '../settings/workspace-settings.se
 import { RunToolSurface } from './run-tool-surface'
 import { buildAgentSystemPrompt } from '../../agents/build-agent-system-prompt'
 import { layerLogger } from '../../shared/logger'
+import type { SubagentWakePayload } from '../subagent-wake-bus'
+import type { LlmHubService } from '../llm-hub/llm-hub.service'
+import type { LlmMessage } from '../llm-provider'
 
 const log = layerLogger('subagent-tool', 'tool', 'basic')
 
@@ -29,6 +34,9 @@ export interface SubagentToolDeps {
   settings: WorkspaceSettingsService
   userId?: string
   sessionId?: string
+  llmHub?: LlmHubService
+  /** 后台完成回调：结果已写入 store 后触发（自动唤醒主对话续跑）。可选。 */
+  onWake?: (payload: SubagentWakePayload) => void
   /** 资源隔离（可选） */
   resources?: {
     memoryMb?: number
@@ -99,23 +107,39 @@ async function runOne(
   deps: SubagentToolDeps,
   task: SubagentTask,
   signal: AbortSignal,
+  inheritedHubModelId?: string,
 ): Promise<SubagentResult> {
   const id = task.id ?? 'sub'
   log.info({ event: 'subagent.run_one.start', taskId: id })
   const t0 = Date.now()
   const surface = new RunToolSurface(deps.tools)
+  surface.disable('session::set_title')
   const baseSystem = await buildAgentSystemPrompt({
     registry: deps.tools,
     toolSurface: surface,
     extraSystem: task.system?.trim() || undefined,
   })
+  const isolatedSessionId = `subagent:${id}:${randomUUID()}`
+  let hubModelId: string | undefined
+  if (deps.llmHub) {
+    const resolved = await deps.llmHub.resolveHubModelRef(task.modelId || inheritedHubModelId)
+    if (task.modelId?.trim() && !resolved) {
+      const msg = `未知 modelId「${task.modelId}」。先调用 llm::list_models，用返回的 id 填 task.modelId。`
+      log.warn({ event: 'subagent.run_one.failed', taskId: id, err: msg }, 'subagent unknown model')
+      return { id, ok: false, error: msg }
+    }
+    hubModelId = resolved ?? undefined
+  } else {
+    hubModelId = task.modelId?.trim() || inheritedHubModelId
+  }
   let text = ''
+  let lastMessages: LlmMessage[] = []
   try {
     for await (const ev of deps.runner.run({
       input: task.prompt,
       history: [],
       requestId: `subagent-${id}-${Date.now()}`,
-      sessionId: deps.sessionId ?? '',
+      sessionId: isolatedSessionId,
       userId: deps.userId,
       signal,
       tools: () => surface.toOpenAiTools(),
@@ -124,16 +148,28 @@ async function runOne(
       cgroupPath: deps.resources?.cgroupPath,
       systemdSlice: deps.resources?.systemdSlice,
       maxRounds: task.maxRounds,
+      onMessagesUpdate: (msgs) => {
+        lastMessages = msgs
+      },
       llmOptions: {
-        hubModelId: task.modelId,
+        hubModelId,
         systemPrompt: baseSystem,
       },
     })) {
       if (ev.type === 'token') text += (ev as { text: string }).text
       else if (ev.type === 'error') throw new Error((ev as { message: string }).message)
     }
-    log.info({ event: 'subagent.run_one.done', taskId: id, ms: Date.now() - t0, ok: true })
-    return { id, ok: true, text: text.trim() || '(空回复)' }
+    const fallback = lastAssistantText(lastMessages)
+    const out = text.trim() || fallback || '(空回复)'
+    log.info({
+      event: 'subagent.run_one.done',
+      taskId: id,
+      ms: Date.now() - t0,
+      ok: true,
+      hubModelId,
+      textLen: out.length,
+    })
+    return { id, ok: true, text: out }
   } catch (err) {
     log.warn(
       {
@@ -148,19 +184,28 @@ async function runOne(
   }
 }
 
+function lastAssistantText(messages: LlmMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!
+    if (m.role === 'assistant' && m.content?.trim()) return m.content.trim()
+  }
+  return ''
+}
+
 /** 并发限流执行。 */
 async function runWithConcurrency(
   deps: SubagentToolDeps,
   tasks: SubagentTask[],
   concurrency: number,
   signal: AbortSignal,
+  inheritedHubModelId?: string,
 ): Promise<SubagentResult[]> {
   const results: SubagentResult[] = new Array(tasks.length)
   let idx = 0
   const worker = async (): Promise<void> => {
     while (idx < tasks.length) {
       const i = idx++
-      results[i] = await runOne(deps, tasks[i]!, signal)
+      results[i] = await runOne(deps, tasks[i]!, signal, inheritedHubModelId)
     }
   }
   const n = Math.max(1, Math.min(concurrency, tasks.length))
@@ -172,7 +217,7 @@ export const subagentTool: ToolDefinition = {
   name: 'cmd::subagent',
   category: 'cmd',
   description:
-    '派发一个或多个隔离子 agent 执行子任务（复用 AgentRunner，子 agent 可用工具）。支持并发：传 tasks 数组并行执行；单个用 task。子 agent 隔离运行，不入主会话。background:true 后台派发（立即返回 runId，稍后用 action=status/wait 查询）；action=status|wait + runId 读后台结果。',
+    '派发一个或多个隔离子 agent 执行子任务（复用 AgentRunner，子 agent 可用工具）。task.modelId 填 llm::list_models 返回的 Hub id（或上游模型名）。支持并发：传 tasks 数组并行执行；单个用 task。子 agent 隔离运行，不入主会话。background:true 后台派发（立即返回 runId，稍后用 action=status/wait 查询）；action=status|wait + runId 读后台结果。后台任务完成后会自动唤醒主对话续跑（无需手动轮询）。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -186,7 +231,11 @@ export const subagentTool: ToolDefinition = {
         properties: {
           prompt: { type: 'string' },
           system: { type: 'string' },
-          modelId: { type: 'string' },
+          modelId: {
+            type: 'string',
+            description:
+              'LLM Hub 模型条目 id（llm::list_models 的 id）。也可用上游 model 名。省略则继承主对话模型。',
+          },
           maxRounds: { type: 'number' },
         },
         required: ['prompt'],
@@ -199,7 +248,11 @@ export const subagentTool: ToolDefinition = {
             id: { type: 'string' },
             prompt: { type: 'string' },
             system: { type: 'string' },
-            modelId: { type: 'string' },
+            modelId: {
+              type: 'string',
+              description:
+                'LLM Hub 模型条目 id（llm::list_models 的 id）。也可用上游 model 名。省略则继承主对话模型。',
+            },
             maxRounds: { type: 'number' },
           },
           required: ['prompt'],
@@ -214,7 +267,7 @@ export const subagentTool: ToolDefinition = {
     required: [],
   },
   usage:
-    '派发一个或多个隔离子 agent 执行子任务（可用工具、隔离运行不入主会话）。支持并发 tasks；background:true 后台派发（立即返回 runId，后用 action=status|wait + runId 查询）。',
+    '派发隔离子 agent。派发前用 llm::list_models 取模型 Hub id，写入 task.modelId。未指定则继承本轮主对话模型。background:true 后台派发（立即返回 runId，完成后自动唤醒主对话）。',
   source: 'builtin',
 }
 
@@ -336,9 +389,49 @@ export function createSubagentHandler(
     const subDeps = buildDeps(args, ctx)
     const background = args.background === true
 
+    /** 后台任务完成：写 store 后触发 onWake（用本次调用的 subDeps.userId/sessionId）。 */
+    const settleBackground = (
+      run: BackgroundRun,
+      results?: SubagentResult[],
+      error?: string,
+    ): void => {
+      run.status = error ? 'error' : 'done'
+      run.results = results
+      run.error = error
+      run.finishedAt = Date.now()
+      store.sweep()
+      if (deps.onWake) {
+        try {
+          deps.onWake({
+            userId: subDeps.userId ?? '',
+            sessionId: subDeps.sessionId ?? '',
+            runId: run.runId,
+            results: results ?? [],
+            submittedAt: run.submittedAt,
+            finishedAt: run.finishedAt,
+          })
+        } catch (err) {
+          log.warn(
+            {
+              runId: run.runId,
+              err: err instanceof Error ? err.message : String(err),
+              event: 'subagent.onwake.failed',
+            },
+            'subagent onWake callback failed',
+          )
+        }
+      }
+    }
+
     if (!background) {
       try {
-        const results = await runWithConcurrency(subDeps, tasks, concurrency, ctx.signal)
+        const results = await runWithConcurrency(
+          subDeps,
+          tasks,
+          concurrency,
+          ctx.signal,
+          ctx.hubModelId,
+        )
         log.info(
           { requestId, event: 'subagent.done', ms: Date.now() - t0, action, count: results.length },
           'cmd::subagent done',
@@ -368,17 +461,11 @@ export function createSubagentHandler(
       submittedAt: Date.now(),
     }
     store.put(runId, run)
-    void runWithConcurrency(subDeps, tasks, concurrency, abort.signal)
-      .then((results) => {
-        run.status = 'done'
-        run.results = results
-        run.finishedAt = Date.now()
-      })
-      .catch((err) => {
-        run.status = 'error'
-        run.error = err instanceof Error ? err.message : String(err)
-        run.finishedAt = Date.now()
-      })
+    void runWithConcurrency(subDeps, tasks, concurrency, abort.signal, ctx.hubModelId)
+      .then((results) => settleBackground(run, results))
+      .catch((err) =>
+        settleBackground(run, undefined, err instanceof Error ? err.message : String(err)),
+      )
     log.info(
       {
         requestId,

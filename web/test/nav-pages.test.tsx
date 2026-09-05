@@ -168,6 +168,7 @@ vi.mock('../src/services/api', () => ({
 
 describe('AppLayout sidebar', () => {
   beforeEach(async () => {
+    window.history.replaceState(null, '', '/')
     sessionStorage.clear()
     api.listSessions.mockClear()
     api.createSession.mockClear()
@@ -180,6 +181,7 @@ describe('AppLayout sidebar', () => {
       archiveExpanded: false,
       sessionListNonce: 0,
       activeSessionId: null,
+      sidebarCollapsed: false,
     })
   })
 
@@ -202,6 +204,25 @@ describe('AppLayout sidebar', () => {
     expect(api.createSession).not.toHaveBeenCalled()
   })
 
+  it('折叠侧栏后保留展开按钮，并可恢复', async () => {
+    const { AppLayout } = await import('../src/layouts/AppLayout')
+    const { useUiStore } = await import('../src/stores/ui.store')
+    const { container } = render(
+      <AppLayout>
+        <div>child</div>
+      </AppLayout>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '折叠侧栏' }))
+    expect(useUiStore.getState().sidebarCollapsed).toBe(true)
+    expect(container.querySelector('.shell-root')?.getAttribute('data-sidebar-collapsed')).toBe(
+      'true',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '展开侧栏' }))
+    expect(useUiStore.getState().sidebarCollapsed).toBe(false)
+  })
+
   it('点击插件切换 view', async () => {
     const { AppLayout } = await import('../src/layouts/AppLayout')
     const { useUiStore } = await import('../src/stores/ui.store')
@@ -210,7 +231,7 @@ describe('AppLayout sidebar', () => {
         <div>child</div>
       </AppLayout>,
     )
-    fireEvent.click(screen.getByRole('button', { name: '工具' }))
+    fireEvent.click(screen.getByRole('link', { name: '工具' }))
     expect(useUiStore.getState().view).toBe('plugins')
   })
 
@@ -225,9 +246,10 @@ describe('AppLayout sidebar', () => {
     expect(screen.queryByRole('button', { name: 'Agents' })).toBeNull()
     expect(screen.queryByRole('button', { name: '插件' })).toBeNull()
     expect(screen.queryByRole('button', { name: '模型' })).toBeNull()
-    expect(screen.getByRole('button', { name: '设置' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '工具' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '工作流' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: '设置' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: '工具' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: '工作流' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: '工程树' })).toBeTruthy()
   })
 
   it('点击设置切换 view', async () => {
@@ -238,8 +260,22 @@ describe('AppLayout sidebar', () => {
         <div>child</div>
       </AppLayout>,
     )
-    fireEvent.click(screen.getByRole('button', { name: '设置' }))
+    fireEvent.click(screen.getByRole('link', { name: '设置' }))
     expect(useUiStore.getState().view).toBe('settings')
+  })
+
+  it('点击工程树进入独立 URL，不必经过聊天工作区', async () => {
+    const { AppLayout } = await import('../src/layouts/AppLayout')
+    const { useUiStore } = await import('../src/stores/ui.store')
+    render(
+      <AppLayout>
+        <div>child</div>
+      </AppLayout>,
+    )
+    fireEvent.click(screen.getByRole('link', { name: '工程树' }))
+    expect(useUiStore.getState().view).toBe('trees')
+    expect(window.location.pathname).toBe('/trees')
+    expect(screen.getByRole('link', { name: '工程树' }).getAttribute('href')).toBe('/trees')
   })
 })
 

@@ -127,11 +127,11 @@ export class UploadController {
   }
 
   @Get(':id')
-  get(@Req() req: FastifyRequest, @Param('id') id: string): Attachment {
+  async get(@Req() req: FastifyRequest, @Param('id') id: string): Promise<Attachment> {
     const requestId = reqId(req)
     log.info({ requestId, id, event: 'upload.get.start' }, 'upload get start')
     try {
-      return this.uploads.get(req.user!.sub, id)
+      return await this.uploads.get(req.user!.sub, id)
     } catch (err) {
       log.warn(
         { requestId, id, err: errMessage(err), event: 'upload.get.failed' },

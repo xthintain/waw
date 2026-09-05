@@ -32,19 +32,24 @@ export const getGoalTool: ToolDefinition = {
 export const updateGoalTool: ToolDefinition = {
   name: 'cmd::goal::update',
   description:
-    'Mark the existing active thread goal complete after a completion audit. Cannot pause or clear goals.',
+    'Update the thread goal: awaiting_confirm with a clarified objective, or complete after an audit. Cannot pause or clear.',
   inputSchema: {
     type: 'object',
     properties: {
       status: {
         type: 'string',
-        enum: ['complete'],
-        description: 'Only "complete" is supported.',
+        enum: ['awaiting_confirm', 'complete'],
+        description: 'awaiting_confirm after clarify; complete after a real completion audit.',
+      },
+      clarifiedObjective: {
+        type: 'string',
+        description: 'Required when status is awaiting_confirm.',
       },
     },
     required: ['status'],
   },
-  usage: '完成度审计通过后标记活跃 thread goal 为 complete。不可 pause/clear。',
+  usage:
+    '澄清后标 awaiting_confirm（含 clarifiedObjective）；审计通过后标 complete。不可 pause/clear。',
   source: 'builtin',
 }
 
@@ -85,6 +90,28 @@ export function registerGoalTools(registry: ToolRegistry, memory: ConversationMe
       return { content: [{ type: 'text', text: 'session context required' }], isError: true }
     }
     const status = String(args.status ?? '')
+    if (status === 'awaiting_confirm') {
+      const clarified = String(args.clarifiedObjective ?? args.objective ?? '').trim()
+      if (!clarified) {
+        return {
+          content: [{ type: 'text', text: 'awaiting_confirm requires clarifiedObjective' }],
+          isError: true,
+        }
+      }
+      const cur = goals.get(ctx.sessionId, ctx.userId)
+      if (!cur || (cur.status !== 'clarifying' && cur.status !== 'active')) {
+        return {
+          content: [{ type: 'text', text: 'no clarifying goal to confirm' }],
+          isError: true,
+        }
+      }
+      const next = goals.markAwaitingConfirm(ctx.sessionId, ctx.userId, clarified)
+      log.info(
+        { requestId, event: 'goal.update.done', ms: Date.now() - t0, status },
+        'cmd::goal::update done',
+      )
+      return goalJson(next)
+    }
     if (status !== 'complete') {
       log.warn(
         { requestId, event: 'goal.update.failed', ms: Date.now() - t0, reason: 'invalid status' },
@@ -94,7 +121,7 @@ export function registerGoalTools(registry: ToolRegistry, memory: ConversationMe
         content: [
           {
             type: 'text',
-            text: 'update_goal can only mark the existing goal complete; pause/resume/clear are user-controlled.',
+            text: 'update_goal supports awaiting_confirm or complete; pause/resume/clear are user-controlled.',
           },
         ],
         isError: true,

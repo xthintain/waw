@@ -234,11 +234,6 @@ export function getSseDebugStore(): SseDebugStore {
   return defaultStore
 }
 
-/** 测试用：重置单例 */
-export function resetSseDebugStore(): void {
-  defaultStore = undefined
-}
-
 /**
  * 未启用时原样返回；启用时边解析边把完整 SSE 写入 TTL 窗口目录。
  * 落盘失败不影响上游解析。

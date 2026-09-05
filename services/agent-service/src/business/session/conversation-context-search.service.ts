@@ -3,6 +3,7 @@ import type { SessionMessage } from '@waw/shared-types'
 import type { PrismaService } from '../../db/prisma.service'
 import type { ConversationMemory } from '../conversation-memory'
 import type { LlmMessage } from '../llm-provider'
+import { llmUserText } from '../llm-provider'
 import type { SessionRecord, SessionStore } from '../session-store'
 import {
   pickRicherSnapshot,
@@ -121,7 +122,7 @@ function textFromUiMessage(msg: SessionMessage): string {
 }
 
 function textFromLlmMessage(msg: LlmMessage, index: number): { role: string; text: string } {
-  if (msg.role === 'user') return { role: 'user', text: msg.content }
+  if (msg.role === 'user') return { role: 'user', text: llmUserText(msg.content) }
   if (msg.role === 'tool') return { role: 'tool', text: msg.content }
   const parts: string[] = []
   if (msg.content) parts.push(msg.content)

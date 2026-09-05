@@ -9,6 +9,7 @@ import type {
 import { formatApiError, workflowsApi } from '../../services/api'
 import { useUiStore } from '../../stores/ui.store'
 import { messagesFromSession } from '../../lib/chat-stream-dispatch'
+import { useWorkflowRunStore } from '../../stores/workflow-run.store'
 import { buildNodeDisplayList, type NodeDisplayModel } from './node-display'
 
 const STATUS_LABEL: Record<WorkflowRunStatus | WorkflowNodeRunStatus | 'unknown', string> = {
@@ -115,13 +116,14 @@ export function WorkflowRunsHistoryPanel({ active = true }: { active?: boolean }
     }
   }, [selectedId])
 
+  // 列表刷新由 WS workflow_run_updated 推送驱动（替代 2s 轮询）：只有列表里还有进行中 run 时才刷新一次
+  const lastTerminalRunId = useWorkflowRunStore((s) => s.lastTerminalRunId)
   useEffect(() => {
-    if (!active) return
+    if (!active || !lastTerminalRunId) return
     const busy = runs.some((r) => r.status === 'queued' || r.status === 'running')
     if (!busy) return
-    const t = window.setInterval(() => void refresh(), 2000)
-    return () => window.clearInterval(t)
-  }, [runs, refresh, active])
+    void refresh()
+  }, [active, lastTerminalRunId, refresh, runs])
 
   const nodes = useMemo(
     () => (detail ? buildNodeDisplayList(detail.prompt ?? {}, detail.run.nodes) : []),

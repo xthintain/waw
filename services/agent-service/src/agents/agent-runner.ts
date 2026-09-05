@@ -5,17 +5,34 @@ import { Inject, Injectable, Optional } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import type { AgentStreamEvent, CallToolResult, PendingHitl } from '@waw/shared-types'
 import { SHELL_HITL_APPROVE, SHELL_HITL_DENY } from '@waw/shared-types'
-import type { LlmMessage, LlmProvider } from '../business/llm-provider'
+import type { LlmMessage, LlmProvider, LlmUserContentPart } from '../business/llm-provider'
 import type { OpenAiTool } from '../business/tools/tool-registry'
 import { ToolExecutor } from '../business/tools/tool-executor'
 import type { ToolContext } from '../business/tools/tool-registry'
 import { sanitizeToolCallArgs } from '../business/tools/repair-shell-json-escape'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
+import { DEFAULT_MAX_TURN_NUDGES, TURN_END_NUDGE, TurnEndTokenGate } from './turn-end-protocol'
 import { ActionQueue, type QueuedAction } from '../shared/action-queue'
+import { PRESENT_TOOL } from '../business/tools/present.tool'
+import { buildPresentHitl } from '../business/tools/present-hitl'
+import { logPresentAudit, parsePresentSelection } from '../business/tools/present-audit'
 import { deniedApprovalResult, detectToolApproval } from './tool-approval-hitl'
 import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('agent-runner', 'run', 'basic')
+
+function dropTurnEndNudges(messages: LlmMessage[]): void {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!
+    if (
+      m.role === 'user' &&
+      typeof m.content === 'string' &&
+      m.content.startsWith('<waw:protocol>')
+    ) {
+      messages.splice(i, 1)
+    }
+  }
+}
 
 /** HITL 回调：runner 产 human_in_the_loop 后，gateway 收到 hitl_response 调此回调解锁。 */
 export type HitlCallback = (req: PendingHitl) => Promise<string>
@@ -37,10 +54,18 @@ export interface RunParams {
   onHtl?: HitlCallback
   /** 可选安全上限（仅测试/运维显式传入）；默认不限制 tool 循环轮次。 */
   maxRounds?: number
+  /** 未输出结束契约时的催促次数上限；默认 DEFAULT_MAX_TURN_NUDGES。 */
+  maxTurnNudges?: number
   /** 每轮消息变更后回调（gateway 落 memory / checkpoint） */
   onMessagesUpdate?: (messages: LlmMessage[]) => void
   /** 中断原因回调前的半截 assistant 文本 */
   onPartialText?: (text: string) => void
+  /**
+   * 上下文硬上限回调（run 内保护）：本轮（含已完成的 tool 轮次）累积消息
+   * 超过 contextTokens 的 90% 时触发。gateway 据此：终止当前 run 循环 → 落
+   * interrupted checkpoint（保留全量 memory）→ 压缩上下文 → 以同一会话自动续跑。
+   */
+  onContextLimit?: () => void
   /** 中断原因（供 interrupted 事件） */
   interruptReason?: 'user_interrupt' | 'disconnect' | 'client_abort' | 'regenerate'
   /** 单次 run 的 LLM 选项（模型 / 推理强度） */
@@ -63,6 +88,28 @@ export interface RunParams {
 }
 
 const HITL_TOOL = 'misc::ask_human'
+const INTERRUPTED_TOOL_CONTENT = '{"interrupted":true}'
+
+/** 打断时 assistant.tool_calls 可能已落盘但还没有 tool 结果；Responses 要求每个 call 都有 output。 */
+function sealOrphanToolCalls(messages: LlmMessage[]): boolean {
+  const have = new Set(
+    messages
+      .filter((m): m is Extract<LlmMessage, { role: 'tool' }> => m.role === 'tool')
+      .map((m) => m.tool_call_id),
+  )
+  let added = false
+  const snapshot = [...messages]
+  for (const m of snapshot) {
+    if (m.role !== 'assistant') continue
+    for (const tc of m.tool_calls ?? []) {
+      if (!tc.id || have.has(tc.id)) continue
+      messages.push({ role: 'tool', tool_call_id: tc.id, content: INTERRUPTED_TOOL_CONTENT })
+      have.add(tc.id)
+      added = true
+    }
+  }
+  return added
+}
 
 function parseToolTextJson(result: CallToolResult): unknown {
   const text = result.content.find((c) => c.type === 'text')?.text
@@ -102,6 +149,13 @@ function buildMergedUserPrompt(users: Extract<QueuedAction, { kind: 'user' }>[])
     return `[排队请求 ${i + 1}] ${u.text}${att}`
   })
   return `用户在对话进行中追加了以下排队请求，请一并处理（数量：${users.length}）：\n${parts.join('\n')}`
+}
+
+function buildMergedUserMessage(users: Extract<QueuedAction, { kind: 'user' }>[]): LlmMessage {
+  const text = buildMergedUserPrompt(users)
+  const imageParts: LlmUserContentPart[] = users.flatMap((u) => u.imageParts ?? [])
+  if (imageParts.length === 0) return { role: 'user', content: text }
+  return { role: 'user', content: [{ type: 'text', text }, ...imageParts] }
 }
 
 /** 优先级指引：让模型识别并遵守 P1/P2/P3（用户未标注时由模型自主判断）。 */
@@ -159,6 +213,8 @@ export class AgentRunner {
 
     // run 级 Plan 审批状态：plan_create 一次批准后，本次 run 内后续 plan 写操作不再逐个 HITL。
     const runPlanApproved = { value: false }
+    const maxTurnNudges = params.maxTurnNudges ?? DEFAULT_MAX_TURN_NUDGES
+    let turnNudges = 0
     const toolCtxBase = {
       requestId,
       signal,
@@ -172,6 +228,7 @@ export class AgentRunner {
       remoteWorkspaceRoot: params.remoteWorkspaceRoot,
       writableRoots: params.writableRoots,
       shellProxy: params.shellProxy,
+      hubModelId: params.llmOptions?.hubModelId,
       get planApproved() {
         return runPlanApproved.value
       },
@@ -181,15 +238,15 @@ export class AgentRunner {
       for (;;) {
         if (params.maxRounds != null && round >= params.maxRounds) break
         if (signal.aborted) {
-          yield* this.interrupted(params, requestId, sessionId)
+          yield* this.interrupted(params, requestId, sessionId, messages, notify)
           return
         }
         // —— 运行动作队列：消费排队中的用户消息，合并重发（真正插队，不检查工具调用）——
         if (params.actionQueue) {
           const d = params.actionQueue.dequeue()
           if (d && d.kind === 'user' && d.actions.length > 0) {
-            const merged = buildMergedUserPrompt(d.actions)
-            messages.push({ role: 'user', content: merged })
+            const merged = buildMergedUserMessage(d.actions)
+            messages.push(merged)
             messages.push({ role: 'user', content: QUEUED_INPUT_PRIORITY_REMINDER })
             notify()
             // 注入后继续本轮 LLM（下一行 llm.stream 会读到新 user 消息）
@@ -199,6 +256,9 @@ export class AgentRunner {
         const tools = resolveTools()
         const toolCalls: Array<{ tool: string; args: unknown; callId: string }> = []
         const textParts: string[] = []
+        const turnGate = new TurnEndTokenGate()
+        const thinkingTurnGate = new TurnEndTokenGate()
+        let responseEnded = false
         const llmOptions = {
           ...params.llmOptions,
           systemPrompt: params.llmOptions?.systemPrompt ?? AGENT_SYSTEM_PROMPT,
@@ -206,49 +266,115 @@ export class AgentRunner {
         for await (const item of this.llm.stream(messages, signal, tools, llmOptions)) {
           if (signal.aborted) {
             params.onPartialText?.(textParts.join(''))
-            yield* this.interrupted(params, requestId, sessionId)
+            yield* this.interrupted(params, requestId, sessionId, messages, notify)
             return
           }
           if (item.type === 'text') {
-            textParts.push(item.text)
-            yield { type: 'token', text: item.text, requestId }
+            const { emit, ended } = turnGate.push(item.text)
+            if (emit) {
+              textParts.push(emit)
+              yield { type: 'token', text: emit, requestId }
+            }
+            if (ended) {
+              params.onPartialText?.(textParts.join(''))
+              responseEnded = true
+              break
+            }
           } else if (item.type === 'thinking') {
-            yield { type: 'thinking', text: item.text, requestId }
+            const { emit, ended } = thinkingTurnGate.push(item.text)
+            if (emit) yield { type: 'thinking', text: emit, requestId }
+            if (ended) {
+              responseEnded = true
+              break
+            }
           } else if (item.type === 'tool_call') {
             const args = sanitizeToolCallArgs(item.tool, item.args)
             const call = { ...item, args }
             toolCalls.push(call)
-            yield {
-              type: 'tool_call',
-              tool: call.tool,
-              args: call.args,
-              callId: call.callId,
+          }
+        }
+        const flushedText = turnGate.flush()
+        if (flushedText.emit) {
+          textParts.push(flushedText.emit)
+          yield { type: 'token', text: flushedText.emit, requestId }
+        }
+        const flushedThinking = thinkingTurnGate.flush()
+        if (flushedThinking.emit) {
+          yield { type: 'thinking', text: flushedThinking.emit, requestId }
+        }
+        responseEnded = responseEnded || flushedText.ended || flushedThinking.ended
+        const visibleText = textParts.join('')
+
+        // 结束契约终止整个 agent run，优先于同一响应中的任何工具调用。
+        // tool_call 在确认本次响应不含契约前不会转发，因此也不会留下虚假的运行中工具卡。
+        if (responseEnded) {
+          if (visibleText) {
+            messages.push({ role: 'assistant', content: visibleText })
+            notify()
+          }
+          dropTurnEndNudges(messages)
+          notify()
+          log.info(
+            {
               requestId,
-            }
+              sessionId,
+              type: 'agent.run.done',
+              ms: Date.now() - startedAt,
+              rounds: round,
+              via: 'turn_end',
+              discardedToolCalls: toolCalls.length,
+            },
+            'agent run done',
+          )
+          yield { type: 'done', requestId }
+          return
+        }
+
+        for (const call of toolCalls) {
+          yield {
+            type: 'tool_call',
+            tool: call.tool,
+            args: call.args,
+            callId: call.callId,
+            requestId,
           }
         }
 
         if (toolCalls.length === 0) {
-          if (textParts.length > 0) {
-            messages.push({ role: 'assistant', content: textParts.join('') })
+          if (visibleText) {
+            messages.push({ role: 'assistant', content: visibleText })
             notify()
           }
-          if (!signal.aborted) {
-            log.info(
+          if (signal.aborted) {
+            yield* this.interrupted(params, requestId, sessionId, messages, notify)
+            return
+          }
+          turnNudges += 1
+          if (turnNudges > maxTurnNudges) {
+            dropTurnEndNudges(messages)
+            notify()
+            log.warn(
               {
                 requestId,
                 sessionId,
                 type: 'agent.run.done',
                 ms: Date.now() - startedAt,
                 rounds: round,
+                via: 'turn_end_nudge_cap',
+                turnNudges,
               },
-              'agent run done',
+              'agent run done (turn-end nudge cap)',
             )
             yield { type: 'done', requestId }
-          } else {
-            yield* this.interrupted(params, requestId, sessionId)
+            return
           }
-          return
+          log.info(
+            { requestId, sessionId, turnNudges, empty: visibleText.length === 0 },
+            'turn-end contract missing, nudge continue',
+          )
+          messages.push({ role: 'user', content: TURN_END_NUDGE })
+          notify()
+          continue
         }
 
         messages.push({
@@ -264,27 +390,109 @@ export class AgentRunner {
 
         for (const tc of toolCalls) {
           if (signal.aborted) {
-            yield* this.interrupted(params, requestId, sessionId)
+            yield* this.interrupted(params, requestId, sessionId, messages, notify)
             return
           }
           let toolResultText: string
-          if (tc.tool === HITL_TOOL) {
-            const prompt = (tc.args as { prompt?: string }).prompt ?? ''
-            const hitl: PendingHitl = { callId: tc.callId, prompt, kind: 'prompt' }
+          if (tc.tool === HITL_TOOL || tc.tool === PRESENT_TOOL) {
+            let hitl: PendingHitl
+            if (tc.tool === PRESENT_TOOL) {
+              const built = buildPresentHitl(tc.args as Record<string, unknown>, {
+                callId: tc.callId,
+                userId: params.userId,
+                sessionId,
+                requestId,
+                sandboxRoot: params.sandboxRoot ?? params.remoteWorkspaceRoot,
+                writableRoots: params.writableRoots,
+                remoteTargetId: params.remoteTargetId,
+              })
+              if (!built.ok) {
+                toolResultText = JSON.stringify({ error: built.error })
+                yield {
+                  type: 'tool_result',
+                  callId: tc.callId,
+                  result: { content: [{ type: 'text', text: toolResultText }], isError: true },
+                  requestId,
+                }
+                messages.push({
+                  role: 'tool',
+                  tool_call_id: tc.callId,
+                  content: toolResultText,
+                })
+                notify()
+                continue
+              }
+              hitl = built.hitl
+            } else {
+              const prompt = (tc.args as { prompt?: string }).prompt ?? ''
+              hitl = { callId: tc.callId, prompt, kind: 'prompt' }
+            }
             yield {
               type: 'human_in_the_loop',
-              prompt,
+              prompt: hitl.prompt,
               callId: tc.callId,
               requestId,
-              kind: 'prompt',
+              kind: hitl.kind,
+              present: hitl.present,
+            }
+            if (hitl.kind === 'present' && hitl.present) {
+              logPresentAudit('present.shown', {
+                requestId,
+                sessionId,
+                userId: params.userId,
+                callId: tc.callId,
+                layout: hitl.present.layout,
+                mode: hitl.present.mode,
+                surface: 'chat_main',
+                items: hitl.present.items.map((i) => ({
+                  itemId: i.id,
+                  itemKind: i.kind,
+                  origin: i.provenance?.origin,
+                  relPath: i.provenance?.relPath,
+                  url: i.provenance?.url,
+                  contentSha256: i.provenance?.contentSha256,
+                  mime: i.mime,
+                  filename: i.filename,
+                  size: i.size ?? i.provenance?.size,
+                  title: i.title,
+                })),
+              })
             }
             if (params.onHtl) {
               const response = await params.onHtl(hitl)
               if (signal.aborted) {
-                yield* this.interrupted(params, requestId, sessionId)
+                yield* this.interrupted(params, requestId, sessionId, messages, notify)
                 return
               }
               toolResultText = response
+              if (hitl.kind === 'present') {
+                const sel = parsePresentSelection(toolResultText)
+                logPresentAudit('present.resolved', {
+                  requestId,
+                  sessionId,
+                  userId: params.userId,
+                  callId: tc.callId,
+                  layout: hitl.present?.layout,
+                  mode: hitl.present?.mode,
+                  surface: 'chat_main',
+                  action: sel.action,
+                  selected: sel.selected,
+                })
+                if (hitl.present) {
+                  toolResultText = JSON.stringify({
+                    action: sel.action,
+                    selected: sel.selected,
+                    items: hitl.present.items.map((i) => ({
+                      id: i.id,
+                      kind: i.kind,
+                      title: i.title,
+                      previewUrl: i.previewUrl,
+                      mime: i.mime,
+                      filename: i.filename,
+                    })),
+                  })
+                }
+              }
             } else {
               toolResultText = '[no HITL channel]'
             }
@@ -320,7 +528,7 @@ export class AgentRunner {
               }
               const response = params.onHtl ? await params.onHtl(approval.hitl) : SHELL_HITL_DENY
               if (signal.aborted) {
-                yield* this.interrupted(params, requestId, sessionId)
+                yield* this.interrupted(params, requestId, sessionId, messages, notify)
                 return
               }
               if (isHitlApproved(response)) {
@@ -369,8 +577,11 @@ export class AgentRunner {
           }
           messages.push({ role: 'tool', tool_call_id: tc.callId, content: toolResultText })
           notify()
+          // run 内硬上限：已累积上下文超模型窗口 90%，立即终止本轮循环（不投 done/error）。
+          if (params.onContextLimit) params.onContextLimit()
         }
         round++
+        turnNudges = 0
       }
       if (params.maxRounds != null) {
         if (!signal.aborted) {
@@ -386,12 +597,12 @@ export class AgentRunner {
           )
           yield { type: 'done', requestId }
         } else {
-          yield* this.interrupted(params, requestId, sessionId)
+          yield* this.interrupted(params, requestId, sessionId, messages, notify)
         }
       }
     } catch (err) {
       if (signal.aborted) {
-        yield* this.interrupted(params, requestId, sessionId)
+        yield* this.interrupted(params, requestId, sessionId, messages, notify)
         return
       }
       log.error(
@@ -416,7 +627,10 @@ export class AgentRunner {
     params: RunParams,
     requestId: string,
     sessionId: string,
+    messages: LlmMessage[],
+    notify: () => void,
   ): AsyncIterable<AgentStreamEvent> {
+    if (sealOrphanToolCalls(messages)) notify()
     log.warn(
       {
         requestId,

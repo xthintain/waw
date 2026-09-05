@@ -2,30 +2,30 @@ import { Modal } from '../models/ModelHubUi'
 import { WORKSPACE_HITL_APPROVE, WORKSPACE_HITL_DENY, type PendingHitl } from '@waw/shared-types'
 
 function titleForMode(mode: string | undefined): string {
+  if (mode === 'move_workspace') return '切换根目录并迁移会话'
   if (mode === 'move_session') return '迁移会话到另一工作区'
-  if (mode === 'set_primary') return '更换工作区 primary 根目录'
   return '切换工作区根目录'
 }
 
 function subtitleForMode(mode: string | undefined): string {
+  if (mode === 'move_workspace') {
+    return '确认后：若目标根目录已有工作区则把当前会话迁入，否则用指定名称（缺省取路径名）新建工作区并迁入；后续 shell / 文件工具使用该工作区的 primary 与 roots。对话记录不复制，仅改归属。拒绝则本次调用失败并回传给模型。'
+  }
   if (mode === 'move_session') {
     return '确认后当前会话将归属目标工作区；后续 shell / 文件工具使用该工作区的 primary 与 roots。拒绝则本次调用失败并回传给模型。'
-  }
-  if (mode === 'set_primary') {
-    return '确认后将更新当前会话所属 Project 的 primaryRoot（影响默认 cwd / Git / AGENTS.md / Plan）。不会改全局默认根。拒绝则本次调用失败并回传给模型。'
   }
   return '此操作会永久修改全局工作区根目录，影响后续 shell_exec、Git 等信息。拒绝则本次调用失败并回传给模型。'
 }
 
 function fromLabel(mode: string | undefined): string {
+  if (mode === 'move_workspace') return '当前工作区'
   if (mode === 'move_session') return '当前工作区'
-  if (mode === 'set_primary') return '当前 primary'
   return '当前根目录'
 }
 
 function toLabel(mode: string | undefined): string {
+  if (mode === 'move_workspace') return '目标根目录'
   if (mode === 'move_session') return '目标工作区'
-  if (mode === 'set_primary') return '新 primary'
   return '切换为'
 }
 
@@ -40,6 +40,7 @@ export function WorkspaceSwitchModal({
   const from = pending.workspace?.from ?? '（未知）'
   const to = pending.workspace?.to ?? pending.prompt
   const reason = pending.workspace?.reason
+  const targetWorkspaceName = pending.workspace?.targetWorkspaceName
 
   return (
     <Modal
@@ -70,6 +71,12 @@ export function WorkspaceSwitchModal({
           <p className="text-gray-600">
             原因：
             <span className="ml-1 text-gray-900">{reason}</span>
+          </p>
+        ) : null}
+        {mode === 'move_workspace' && targetWorkspaceName ? (
+          <p className="text-gray-600">
+            新工作区名称：
+            <span className="ml-1 font-medium text-gray-900">{targetWorkspaceName}</span>
           </p>
         ) : null}
         <div>

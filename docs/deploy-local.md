@@ -44,13 +44,10 @@ pnpm deploy:domain
 ```bash
 systemctl --user status waw.target
 systemctl --user restart waw-gateway waw-agent-service waw-auth-service
+journalctl --user -u waw-gateway -u waw-agent-service -u waw-auth-service -n 50 --no-pager
 ```
 
-运行日志（各服务 append 落盘，启动前自动 `mkdir -p`）：
-
-- `/tmp/waw-logs/gateway.log`
-- `/tmp/waw-logs/agent.log`
-- `/tmp/waw-logs/auth.log`
+运行日志走 **systemd journal**（不依赖 `/tmp/waw-logs`，避免 /tmp 清理后 209 启动失败）。
 
 ## 健康检查
 
@@ -65,9 +62,9 @@ curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/
 
 **服务 crash loop（status 209 / STDOUT）**
 
-- 原因：`/tmp/waw-logs` 被清理后 systemd 无法 append 日志。
-- 处理：`mkdir -p /tmp/waw-logs && systemctl --user restart waw-gateway waw-auth-service waw-agent-service`
-- 预防：unit 已含 `ExecStartPre=/bin/mkdir -p /tmp/waw-logs`；重新 `pnpm deploy:domain` 同步 unit。
+- 旧版 unit 写 `/tmp/waw-logs/*.log`，/tmp 清理后目录不存在会 209；已改为 `StandardOutput=journal`。
+- 处理：`cp infra/systemd/*.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user restart waw.target`
+- 查日志：`journalctl --user -u waw-gateway -n 50 --no-pager`
 
 **页面 200 但 API/health 超时**
 

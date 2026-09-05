@@ -166,6 +166,25 @@ describe('normalizeAssistantMarkdown', () => {
     expect(out).not.toMatch(/http:\/\/\n/)
   })
 
+  it('分号后的 CLI 片段不当列表：；- git diff --check', () => {
+    const raw =
+      '百度上传诊断不再把完整远端路径和上游错误正文放入 msg。已通过：bdy-core 全部 Go 包测试；agent-service TypeScript 检查；- git diff --check。真实百度目录创建、真实上传成功和完整日志字段回归按计划留在 t5。我现在只做 t5 回归：构建加载修复后的 bdy-core/agent-service 到 8787，用真实百度凭据创建一次新项目快照，验证远端目录初始化是否消除 errno -7，并审计结构化日志字段与脱敏。'
+    const out = normalizeAssistantMarkdown(raw)
+    expect(out).toContain('检查；- git diff --check。真实百度目录创建')
+    expect(out).not.toMatch(/检查；\s*\n-\s*git diff/)
+    expect(out).not.toMatch(/^-\s+git diff/m)
+    expect(out).toContain('我现在只做 t5 回归：构建加载修复后的')
+  })
+
+  it('已有换行时也不把 ；- git 提成列表项', () => {
+    const raw = `百度上传诊断不再把完整远端路径和上游错误正文放入 msg。已通过：
+bdy-core 全部 Go 包测试；
+agent-service TypeScript 检查；- git diff --check。真实百度目录创建、真实上传成功和完整日志字段回归按计划留在 t5。`
+    const out = normalizeAssistantMarkdown(raw)
+    expect(out).toContain('检查；- git diff --check。真实百度目录创建')
+    expect(out).not.toMatch(/检查；\s*\n-\s*git diff/)
+  })
+
   it('粘连的加粗小节拆成新段，标题后 -正文 变列表且不留多余空行', () => {
     const raw =
       '计时器均正常**如何运行：**-我已在本地启动了服务器，现在浏览器打开 `http://localhost:8765/index.html` 即可玩。**体验细节：**行列高亮。**验证结果**棋盘渲染正常（无需服务器）需要我增加功能吗？'
@@ -194,6 +213,10 @@ describe('normalizeAssistantMarkdown', () => {
     expect(out).not.toMatch(/\*\*如何运行/)
     expect(out).not.toMatch(/\*\*验证结果/)
     expect(out).not.toMatch(/如何运行：\n\n-/)
-    expect(out).not.toMatch(/python3 -m\n/)
+  })
+
+  it('剥除本轮结束契约行', () => {
+    const raw = `分析完毕。\n{"$waw":"turn_end","v":1,"sig":"e7b0c4a19d2f"}`
+    expect(normalizeAssistantMarkdown(raw)).toBe('分析完毕。')
   })
 })

@@ -1,5 +1,5 @@
 // API 客户端封装（走 gateway /api 代理）。单一职责：HTTP 调用 + 鉴权头注入 + 日志。
-import { createLogger, setLogContext } from '../shared/logger'
+import { createLogger } from '../shared/logger'
 import { randomUUID } from '../shared/random-id'
 
 const log = createLogger('api')
@@ -68,12 +68,18 @@ async function request<T>(
   path: string,
   method: string,
   body?: unknown,
-  opts?: { retried?: boolean },
+  opts?: { retried?: boolean; requestId?: string },
 ): Promise<T> {
-  // 每次请求生成 requestId 并注入日志上下文，便于跨边界串链路（Q72）
-  const requestId = randomUUID()
-  setLogContext({ requestId })
-  log.info('→ request', { method, path })
+  // 默认每次请求生成 requestId；上层长操作可传入同一 ID 贯穿日志与重试。
+  const requestId = opts?.requestId ?? randomUUID()
+  log.info('→ request', {
+    method,
+    path,
+    layer: 'http',
+    detail: 'basic',
+    event: 'http.request',
+    requestId,
+  })
 
   const bootstrap = isAuthBootstrapPath(path)
   if (!bootstrap && ensureFreshAccess) {
@@ -84,7 +90,9 @@ async function request<T>(
     }
   }
 
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string> = {
+    'x-request-id': requestId,
+  }
   if (body !== undefined) {
     headers['content-type'] = 'application/json'
   }
@@ -97,14 +105,23 @@ async function request<T>(
       headers,
       body: body ? JSON.stringify(body) : undefined,
     })
-    log.info('← response', { method, path, status: res.status, ok: res.ok })
+    log.info('← response', {
+      method,
+      path,
+      status: res.status,
+      ok: res.ok,
+      layer: 'http',
+      detail: 'basic',
+      event: 'http.response',
+      requestId,
+    })
     if (!res.ok) {
       // access 过期：强制 refresh 后重试一次（登录页 / refresh 本身不走此路径）
       if (res.status === 401 && !bootstrap && !opts?.retried && forceRefreshAccess) {
         try {
           await forceRefreshAccess()
           log.info('retry after forced refresh', { method, path })
-          return request<T>(path, method, body, { retried: true })
+          return request<T>(path, method, body, { retried: true, requestId })
         } catch {
           // fall through：抛出原始 401 明细
         }
@@ -133,6 +150,10 @@ async function request<T>(
     log.error('request failed', {
       method,
       path,
+      layer: 'http',
+      detail: 'basic',
+      event: 'http.error',
+      requestId,
       err: err instanceof Error ? err.message : String(err),
     })
     throw err
@@ -152,8 +173,12 @@ export async function apiGet<T>(path: string): Promise<T> {
   return request<T>(path, 'GET')
 }
 
-export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
-  return request<T>(path, 'POST', body ?? {})
+export async function apiPost<T>(
+  path: string,
+  body?: unknown,
+  opts?: { requestId?: string },
+): Promise<T> {
+  return request<T>(path, 'POST', body ?? {}, opts)
 }
 
 export async function apiDelete<T = void>(path: string): Promise<T> {
@@ -215,6 +240,11 @@ export const workspacesApi = {
     const q = path ? `?path=${encodeURIComponent(path)}` : ''
     return apiGet<import('@waw/shared-types').BrowseDirectoryResult>(`/workspaces/browse${q}`)
   },
+  createDirectory: (body: import('@waw/shared-types').CreateWorkspaceDirectoryRequest) =>
+    apiPost<import('@waw/shared-types').CreateWorkspaceDirectoryResult>(
+      '/workspaces/directories',
+      body,
+    ),
 }
 
 export interface SessionContextStats {
@@ -223,6 +253,8 @@ export interface SessionContextStats {
   thresholdTokens: number
   compressed: boolean
   wouldCompress: boolean
+  running?: boolean
+  startedAt?: string
 }
 
 export const sessionsApi = {

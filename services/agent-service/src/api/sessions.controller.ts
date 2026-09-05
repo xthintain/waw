@@ -111,6 +111,8 @@ export class SessionsController {
     thresholdTokens: number
     compressed: boolean
     wouldCompress: boolean
+    running?: boolean
+    startedAt?: string
   }> {
     const userId = req.user!.sub
     const session = await this.sessions.get(userId, id)
@@ -122,8 +124,10 @@ export class SessionsController {
     const hubModelId =
       session.activeModelId ?? (await this.llmHub.snapshot()).activeModelId ?? undefined
     const model = hubModelId ? await this.llmHub.getModelEntry(hubModelId) : null
-    const limitTokens = model?.contextTokens ?? 128000
-    const thresholdTokens = model?.compressThresholdTokens ?? Math.floor(limitTokens * 0.8)
+    const live = this.agentGateway.peekActiveRunClock(userId, id)
+    const limitTokens = live?.limitTokens ?? model?.contextTokens ?? 128000
+    const thresholdTokens =
+      live?.thresholdTokens ?? model?.compressThresholdTokens ?? Math.floor(limitTokens * 0.8)
     const display = computeContextDisplayStats(messages, {
       contextTokens: limitTokens,
       compressThresholdTokens: thresholdTokens,
@@ -136,6 +140,7 @@ export class SessionsController {
         limitTokens: display.limitTokens,
         thresholdTokens: display.thresholdTokens,
         wouldCompress: display.wouldCompress,
+        running: Boolean(live),
       },
       'sessions context stats',
     )
@@ -145,6 +150,8 @@ export class SessionsController {
       thresholdTokens: display.thresholdTokens,
       compressed: false,
       wouldCompress: display.wouldCompress,
+      running: Boolean(live),
+      startedAt: live?.startedAt,
     }
   }
 

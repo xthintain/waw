@@ -28,12 +28,15 @@ type PendingConfirm = { kind: 'clear' } | { kind: 'delete_todo'; todo: PlanTodoI
 
 export function PlanPanel({
   plan: planProp,
+  sessionId,
   onPlanControl,
 }: {
   plan?: SessionPlan | null
+  /** 当前会话 id：兜底从按会话缓存读取时使用 */
+  sessionId?: string | null
   onPlanControl?: (payload: PlanPanelControl) => void
 }) {
-  const [plan, setPlan] = useState<SessionPlan | null>(() => planProp ?? readPlan())
+  const [plan, setPlan] = useState<SessionPlan | null>(() => planProp ?? readPlan(sessionId))
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
   const [pending, setPending] = useState<PendingConfirm>(null)
@@ -42,15 +45,13 @@ export function PlanPanel({
   const [hidden, setHidden] = useState(false)
 
   useEffect(() => {
+    // 由 plan_updated WS 推送（模型改 plan 后服务端主动广播）驱动，不再本地轮询
     if (planProp !== undefined) {
       setPlan(planProp)
       return
     }
-    const tick = () => setPlan(readPlan())
-    tick()
-    const id = window.setInterval(tick, 800)
-    return () => clearInterval(id)
-  }, [planProp])
+    setPlan(readPlan(sessionId))
+  }, [planProp, sessionId])
 
   const planActive = Boolean(plan && plan.status !== 'cleared')
   const must = planActive

@@ -6,7 +6,11 @@ import { resolveOcrMaxTokens } from '../src/business/ocr/ocr-max-tokens'
 import { buildOcrChatCompletionBody, summarizeOcrRequest } from '../src/business/ocr/ocr-client'
 import { loadOcrSettings } from '../src/business/ocr/ocr-settings'
 import { OcrConversationStore } from '../src/business/ocr/ocr-conversation-store'
-import { enrichInputForLlm, formatImageOcrBlock } from '../src/business/ocr/enrich-input-for-llm'
+import {
+  enrichInputForLlm,
+  formatImageOcrBlock,
+  toUserLlmMessage,
+} from '../src/business/ocr/enrich-input-for-llm'
 import { findLocalUploadByAttachmentId } from '../src/business/ocr/materialize-attachment-image'
 import { createReadImageHandler } from '../src/business/tools/read-image.tool'
 import { registerBuiltinTools, ToolRegistry, BUILTIN_PLUGIN_ID } from '../src/business/tools'
@@ -82,12 +86,13 @@ describe('formatImageOcrBlock / enrichInputForLlm', () => {
       materialize: async () => ({ path: '/tmp/x.png', cleanup: () => undefined }),
       ocrFile: async () => ({ ok: true, text: 'HELLO OCR' }),
     })
-    expect(out.startsWith('请看这张图')).toBe(true)
-    expect(out).toContain('<waw:image_ocr')
-    expect(out).toContain('HELLO OCR')
-    expect(out).toContain('</waw:image_ocr>')
+    expect(out.text.startsWith('请看这张图')).toBe(true)
+    expect(out.text).toContain('<waw:image_ocr')
+    expect(out.text).toContain('HELLO OCR')
+    expect(out.text).toContain('</waw:image_ocr>')
     // 正文行不与 OCR 同行
-    expect(out.split('\n\n')[0]).toBe('请看这张图')
+    expect(out.text.split('\n\n')[0]).toBe('请看这张图')
+    expect(out.imageParts).toBeUndefined()
   })
 
   it('非图片只列元数据，不 OCR', async () => {
@@ -102,9 +107,37 @@ describe('formatImageOcrBlock / enrichInputForLlm', () => {
         },
       ],
     })
-    expect(out).toContain('[用户附件]')
-    expect(out).toContain('a.pdf')
-    expect(out).not.toContain('<waw:image_ocr')
+    expect(out.text).toContain('[用户附件]')
+    expect(out.text).toContain('a.pdf')
+    expect(out.text).not.toContain('<waw:image_ocr')
+  })
+
+  it('ocrEnabled=false 不跑 OCR，产出 vLLM image_url', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'waw-img-'))
+    const file = join(dir, 'a.png')
+    writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    let ocrCalled = false
+    const out = await enrichInputForLlm({
+      input: '看图',
+      ocrEnabled: false,
+      attachments: [{ id: 'att-1', filename: 'a.png', contentType: 'image/png', size: 4 }],
+      materialize: async () => ({ path: file, cleanup: () => undefined }),
+      ocrFile: async () => {
+        ocrCalled = true
+        return { ok: true, text: 'SHOULD NOT' }
+      },
+    })
+    expect(ocrCalled).toBe(false)
+    expect(out.text).toContain('用户图片直送模型')
+    expect(out.text).not.toContain('SHOULD NOT')
+    expect(out.imageParts?.[0]?.type).toBe('image_url')
+    expect(out.imageParts?.[0]?.image_url.url.startsWith('data:image/png;base64,')).toBe(true)
+    const msg = toUserLlmMessage(out)
+    expect(Array.isArray(msg.content)).toBe(true)
+    if (Array.isArray(msg.content)) {
+      expect(msg.content.some((p) => p.type === 'image_url')).toBe(true)
+    }
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it('formatImageOcrBlock 属性用 JSON 转义', () => {

@@ -9,6 +9,7 @@ import {
   type ChatUiMessage,
 } from '../src/lib/chat-stream-dispatch'
 import { bindRequestToSession, resetLiveRunRegistry } from '../src/lib/live-run-registry'
+import { resetLiveRunsStore, useLiveRunsStore } from '../src/stores/live-runs.store'
 import { useWorkflowRunStore } from '../src/stores/workflow-run.store'
 
 function createCtx(messages: ChatUiMessage[]): ChatStreamCtx {
@@ -134,6 +135,49 @@ describe('chat-stream-dispatch workflow_run discovery', () => {
 })
 
 describe('context_stats during run', () => {
+  beforeEach(() => {
+    resetLiveRunRegistry()
+    resetLiveRunsStore()
+  })
+
+  function lastStatus(
+    setRunStatus: ReturnType<typeof vi.fn>,
+    prev: Record<string, unknown> | null = null,
+  ) {
+    const arg = setRunStatus.mock.calls.at(-1)?.[0]
+    return typeof arg === 'function' ? arg(prev) : arg
+  }
+
+  it('run_started 以服务端 limitTokens 冻结，不被本地 128k 占位覆盖', () => {
+    const ctx = createCtx([])
+    bindRequestToSession('r1', 's-current')
+    useLiveRunsStore.getState().setContext('s-current', {
+      usedTokens: 10,
+      limitTokens: 128000,
+      thresholdTokens: 100000,
+      compressed: false,
+      elapsedMs: 0,
+      running: false,
+    })
+    dispatchChatStreamEvent(
+      {
+        type: 'run_started',
+        requestId: 'r1',
+        startedAt: new Date().toISOString(),
+        sessionId: 's-current',
+        limitTokens: 1_000_000,
+        thresholdTokens: 800000,
+      },
+      ctx,
+    )
+    expect(useLiveRunsStore.getState().getContext('s-current')).toMatchObject({
+      limitTokens: 1_000_000,
+      thresholdTokens: 800000,
+      running: true,
+    })
+    expect(ctx.runStartedAt.current).not.toBeNull()
+  })
+
   it('run 进行中仅更新 usedTokens，limit/threshold 保持 run 开始快照', () => {
     const ctx = createCtx([])
     bindRequestToSession('r1', 's-current')
@@ -144,6 +188,8 @@ describe('context_stats during run', () => {
         requestId: 'r1',
         startedAt: new Date().toISOString(),
         sessionId: 's-current',
+        limitTokens: 128000,
+        thresholdTokens: 100000,
       },
       ctx,
     )
@@ -171,7 +217,7 @@ describe('context_stats during run', () => {
       },
       ctx,
     )
-    const last = setRunStatus.mock.calls.at(-1)?.[0]?.({
+    const last = lastStatus(setRunStatus, {
       usedTokens: 1200,
       limitTokens: 128000,
       thresholdTokens: 100000,
@@ -188,17 +234,42 @@ describe('context_stats during run', () => {
     })
   })
 
-  it('run 结束后 context_stats 采纳最新限制重算结果', () => {
+  it('尚无本地快照时 context_stats 用服务端窗口初始化，而不是丢弃', () => {
     const ctx = createCtx([])
     bindRequestToSession('r1', 's-current')
     const setRunStatus = ctx.setRunStatus as ReturnType<typeof vi.fn>
-    // 先发 run_started 建立 run 进行中已冻结的 limit/threshold 快照
+    dispatchChatStreamEvent(
+      {
+        type: 'context_stats',
+        requestId: 'r1',
+        sessionId: 's-current',
+        usedTokens: 173000,
+        limitTokens: 1_000_000,
+        thresholdTokens: 800000,
+        compressed: false,
+      },
+      ctx,
+    )
+    expect(lastStatus(setRunStatus, null)).toMatchObject({
+      usedTokens: 173000,
+      limitTokens: 1_000_000,
+      thresholdTokens: 800000,
+      running: true,
+    })
+  })
+
+  it('run 结束后 context_stats 仍保持本轮已冻结窗口', () => {
+    const ctx = createCtx([])
+    bindRequestToSession('r1', 's-current')
+    const setRunStatus = ctx.setRunStatus as ReturnType<typeof vi.fn>
     dispatchChatStreamEvent(
       {
         type: 'run_started',
         requestId: 'r1',
         startedAt: new Date().toISOString(),
         sessionId: 's-current',
+        limitTokens: 128000,
+        thresholdTokens: 100000,
       },
       ctx,
     )
@@ -214,8 +285,7 @@ describe('context_stats during run', () => {
       },
       ctx,
     )
-    // run 结束后：本地 store 里仍有 run 开始时冻结的 limit/threshold 快照
-    const last = setRunStatus.mock.calls.at(-1)?.[0]?.({
+    const last = lastStatus(setRunStatus, {
       usedTokens: 1200,
       limitTokens: 128000,
       thresholdTokens: 100000,
@@ -235,7 +305,7 @@ describe('context_stats during run', () => {
 describe('chat-stream-dispatch plan_updated', () => {
   it('同步 plan-store', async () => {
     const { syncPlanFromServer, readPlan } = await import('../src/lib/slash/plan-store')
-    syncPlanFromServer(null)
+    syncPlanFromServer('s1', null)
     const messages: ChatUiMessage[] = []
     const ctx = createCtx(messages)
     dispatchChatStreamEvent(
@@ -289,12 +359,25 @@ describe('messagesFromSession', () => {
 })
 
 describe('memory_sync activeRun 重连还原半截回复', () => {
+  beforeEach(() => {
+    resetLiveRunRegistry()
+    resetLiveRunsStore()
+  })
+
   function ctxWithSessionApply(messages: ChatUiMessage[]): ChatStreamCtx {
     const ctx = createCtx(messages)
     ctx.applySessionMessages = (list) => {
       messages.splice(0, messages.length, ...messagesFromSession(list))
     }
     return ctx
+  }
+
+  function lastStatus(
+    setRunStatus: ReturnType<typeof vi.fn>,
+    prev: Record<string, unknown> | null = null,
+  ) {
+    const arg = setRunStatus.mock.calls.at(-1)?.[0]
+    return typeof arg === 'function' ? arg(prev) : arg
   }
 
   it('用 activeRun.text/blocks 填流式气泡，而不是空气泡', () => {
@@ -457,6 +540,69 @@ describe('memory_sync activeRun 重连还原半截回复', () => {
       expect.objectContaining({ hasMoreOlder: true, totalCount: 10 }),
     )
   })
+
+  it('刷新重连：activeRun.startedAt 续本轮计时，不从 0 再计', () => {
+    const messages: ChatUiMessage[] = []
+    const ctx = ctxWithSessionApply(messages)
+    const startedAt = new Date(Date.now() - 65_000).toISOString()
+    const setRunStatus = ctx.setRunStatus as ReturnType<typeof vi.fn>
+    dispatchChatStreamEvent(
+      {
+        type: 'memory_sync',
+        sessionId: 's-current',
+        messages: [],
+        checkpoint: null,
+        activeRun: { requestId: 'r-live', startedAt, text: '半截' },
+        sessionMeta: {
+          usedTokens: 173000,
+          limitTokens: 1_000_000,
+          thresholdTokens: 800000,
+          compressed: false,
+        },
+      },
+      ctx,
+    )
+    expect(ctx.runStartedAt.current).toBe(Date.parse(startedAt))
+    const status = lastStatus(setRunStatus, {
+      usedTokens: 0,
+      limitTokens: 128000,
+      thresholdTokens: 100000,
+      compressed: false,
+      elapsedMs: 0,
+      running: false,
+    })
+    expect(status.running).toBe(true)
+    expect(status.elapsedMs).toBeGreaterThanOrEqual(65_000)
+    expect(status.limitTokens).toBe(1_000_000)
+    expect(status.usedTokens).toBe(173000)
+    expect(useLiveRunsStore.getState().getContext('s-current')).toMatchObject({
+      limitTokens: 1_000_000,
+      running: true,
+    })
+  })
+
+  it('memory_sync 无 activeRun 时清 runStartedAt，避免刷新后空转计时', () => {
+    const ctx = ctxWithSessionApply([])
+    ctx.runStartedAt.current = Date.now() - 1000
+    dispatchChatStreamEvent(
+      {
+        type: 'memory_sync',
+        sessionId: 's-current',
+        messages: [],
+        checkpoint: null,
+        activeRun: null,
+        sessionMeta: { usedTokens: 100, limitTokens: 1_000_000, thresholdTokens: 800000 },
+      },
+      ctx,
+    )
+    expect(ctx.runStartedAt.current).toBeNull()
+    const setRunStatus = ctx.setRunStatus as ReturnType<typeof vi.fn>
+    expect(lastStatus(setRunStatus, null)).toMatchObject({
+      running: false,
+      elapsedMs: 0,
+      limitTokens: 1_000_000,
+    })
+  })
 })
 
 describe('HITL sync / resolved', () => {
@@ -527,6 +673,33 @@ describe('HITL sync / resolved', () => {
         callId: 'c2',
         sessionId: 's-current',
         plan: expect.objectContaining({ action: 'update_todo' }),
+      }),
+    )
+  })
+
+  it('human_in_the_loop 透传 present', () => {
+    const ctx = createCtx([])
+    dispatchChatStreamEvent(
+      {
+        type: 'human_in_the_loop',
+        callId: 'c3',
+        prompt: '选图',
+        requestId: 'r3',
+        sessionId: 's-current',
+        kind: 'present',
+        present: {
+          mode: 'pick_one',
+          allowSkip: false,
+          layout: 'nine',
+          items: [{ id: 'i1', kind: 'text', text: 'hi' }],
+        },
+      },
+      ctx,
+    )
+    expect(ctx.setPendingHtl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'present',
+        present: expect.objectContaining({ mode: 'pick_one' }),
       }),
     )
   })

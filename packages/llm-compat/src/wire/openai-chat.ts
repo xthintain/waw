@@ -1,4 +1,5 @@
 import { buildAuthHeaders } from '../auth'
+import { prepareMessagesForWire } from '../flatten-tool-history'
 import { buildUpstreamUrl } from '../endpoint'
 import { captureSseResponse } from '../debug/sse-capture'
 import { applyReasoningToBody } from '../reasoning'
@@ -65,7 +66,8 @@ export class OpenAiChatWire implements LlmWireAdapter {
   readonly wireFormat = 'openai_chat' as const
 
   async *stream(ctx: LlmWireContext): AsyncIterable<LlmStreamItem> {
-    const { profile, messages, signal, tools } = ctx
+    const { profile, signal, tools } = ctx
+    const messages = prepareMessagesForWire(ctx.messages)
     const apiKey = profile.apiKey?.trim() ?? ''
 
     const url = buildUpstreamUrl(profile.baseUrl, 'openai_chat')

@@ -1,9 +1,10 @@
 import { create } from 'zustand'
 import type { PendingHitl } from '@waw/shared-types'
+import { type AppView, syncViewToHistory, viewFromPath } from '../lib/app-route'
 
-export type AppView = 'settings' | 'plugins' | 'workflows' | 'sessions' | 'chat'
+export type { AppView }
 
-export type PluginHubFilter = 'all' | 'mcp' | 'skill' | 'plugin'
+export type PluginHubFilter = 'all' | 'mcp' | 'skill' | 'plugin' | 'hook'
 
 export interface PendingKickoff {
   sessionId: string
@@ -14,7 +15,7 @@ interface UiState {
   sidebarCollapsed: boolean
   toggleSidebar: () => void
   view: AppView
-  setView: (view: AppView) => void
+  setView: (view: AppView, opts?: { history?: 'push' | 'replace' | 'none' }) => void
   /** 打开插件 Hub 时的 kind 筛选（slash $mcp/$skills 等） */
   pluginHubFilter: PluginHubFilter
   setPluginHubFilter: (filter: PluginHubFilter) => void
@@ -22,6 +23,8 @@ interface UiState {
   setSelectedAgentId: (id: string) => void
   activeSessionId: string | null
   setActiveSessionId: (id: string | null) => void
+  /** 切换当前画布会话并触发 sync（工程树节点对话用独立 session） */
+  bindActiveSession: (id: string | null) => void
   /** 侧栏当前选中的工作区（新建对话挂靠） */
   activeWorkspaceId: string | null
   setActiveWorkspaceId: (id: string | null) => void
@@ -54,6 +57,8 @@ interface UiState {
 }
 
 const SESSION_KEY = 'waw.sessionId'
+const PARK_KEY = 'waw.parkedWorkspaceSessionId'
+const WORKSPACE_KEY = 'waw.workspaceId'
 
 export function persistSessionId(id: string | null): void {
   try {
@@ -72,11 +77,57 @@ export function readPersistedSessionId(): string | null {
   }
 }
 
+export function persistWorkspaceId(id: string | null): void {
+  try {
+    if (id) localStorage.setItem(WORKSPACE_KEY, id)
+    else localStorage.removeItem(WORKSPACE_KEY)
+  } catch {
+    // ignore
+  }
+}
+
+export function readPersistedWorkspaceId(): string | null {
+  try {
+    return localStorage.getItem(WORKSPACE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function initialView(): AppView {
+  if (typeof window === 'undefined') return 'chat'
+  return viewFromPath(window.location.pathname)
+}
+
 export const useUiStore = create<UiState>((set, get) => ({
   sidebarCollapsed: false,
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
-  view: 'chat',
-  setView: (view) => set({ view }),
+  view: initialView(),
+  setView: (view, opts) => {
+    const history = opts?.history ?? 'push'
+    if (history !== 'none') syncViewToHistory(view, history)
+    const prev = get().view
+    if (prev === 'treeChat' && view !== 'treeChat') {
+      let parked: string | null = get().activeSessionId
+      try {
+        const raw = sessionStorage.getItem(PARK_KEY)
+        if (raw != null) {
+          sessionStorage.removeItem(PARK_KEY)
+          parked = raw || null
+        }
+      } catch {
+        // ignore
+      }
+      persistSessionId(parked)
+      set((s) => ({
+        view,
+        activeSessionId: parked,
+        sessionSwitchNonce: s.sessionSwitchNonce + 1,
+      }))
+      return
+    }
+    set({ view })
+  },
   pluginHubFilter: 'all',
   setPluginHubFilter: (filter) => set({ pluginHubFilter: filter }),
   selectedAgentId: 'default',
@@ -86,11 +137,27 @@ export const useUiStore = create<UiState>((set, get) => ({
     persistSessionId(id)
     set({ activeSessionId: id })
   },
-  activeWorkspaceId: null,
-  setActiveWorkspaceId: (id) => set({ activeWorkspaceId: id }),
+  bindActiveSession: (id) => {
+    persistSessionId(id)
+    set((s) => ({
+      activeSessionId: id,
+      sessionSwitchNonce: s.sessionSwitchNonce + 1,
+    }))
+  },
+  activeWorkspaceId: readPersistedWorkspaceId(),
+  setActiveWorkspaceId: (id) => {
+    persistWorkspaceId(id)
+    set({ activeWorkspaceId: id })
+  },
   sessionSwitchNonce: 0,
   openChatSession: (sessionId) => {
+    try {
+      sessionStorage.removeItem(PARK_KEY)
+    } catch {
+      // ignore
+    }
     persistSessionId(sessionId)
+    syncViewToHistory('chat')
     set((s) => ({
       view: 'chat',
       activeSessionId: sessionId,

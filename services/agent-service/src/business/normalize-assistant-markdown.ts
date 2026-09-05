@@ -1,4 +1,5 @@
 /** 与 web/src/lib/normalize-markdown.ts 保持同步：落盘 UI 文本前归一化 */
+import { inspectTurnEnd } from '@waw/shared-types'
 import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('normalize-assistant-markdown', 'run', 'basic')
@@ -96,8 +97,8 @@ export function fixInlineMarkdownLayout(text: string): string {
   let s = text
   s = s.replace(/([\u{1F300}-\u{1FAFF}\u2600-\u27BF])([\u4e00-\u9fffA-Za-z])/gu, '$1\n\n$2')
   s = s.replace(/([。！？])(我(?:具备|可以|能够|会|能))/g, '$1\n\n$2')
-  s = s.replace(/([：:])\s*-(?=\s)/g, '$1\n\n-')
-  s = s.replace(/(?<=[^\n\s\d：:])(?:\s*)-\s+(?=[\u4e00-\u9fffA-Za-z])/g, '\n- ')
+  s = s.replace(/([：:])\s*-(?=\s+(?:[\u4e00-\u9fff]|`|\*\*))/g, '$1\n\n-')
+  s = s.replace(/(?<=[\u4e00-\u9fff。！？；;])(?:\s*)-\s+(?=[\u4e00-\u9fff*`])/g, '\n- ')
   s = s.replace(
     /([\u4e00-\u9fffA-Za-z0-9）)])(有什么(?:我|您|可以)|请问|您(?:需要|想)|无论)/g,
     '$1\n\n$2',
@@ -123,5 +124,5 @@ export function normalizeAssistantMarkdown(text: string): string {
     .replace(/\r\n/g, '\n')
   s = fixInlineMarkdownLayout(s)
   s = s.replace(/\n{3,}/g, '\n\n')
-  return s.trimEnd()
+  return inspectTurnEnd(s).visible.trimEnd()
 }
