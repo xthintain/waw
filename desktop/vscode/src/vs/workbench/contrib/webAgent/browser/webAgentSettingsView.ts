@@ -128,9 +128,8 @@ export class WebAgentSettingsView extends Disposable {
 		if (descriptor.options && descriptor.options.length > 0) {
 			return descriptor.options;
 		}
-		// Fall back to the current model catalog for the "default model" picker.
-		const defaultModel = this.dataStore.settings.defaultModel;
-		return [defaultModel].map(value => ({ label: value, value }));
+		// No options provided (e.g. a select whose choices are dynamic) → empty list.
+		return [];
 	}
 
 	private async save(key: string, value: unknown): Promise<void> {

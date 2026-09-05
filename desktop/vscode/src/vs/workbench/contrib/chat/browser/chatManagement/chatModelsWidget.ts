@@ -51,6 +51,7 @@ import { IJSONSchema } from '../../../../../base/common/jsonSchema.js';
 import { formatTokenCount } from '../../../../../base/common/numbers.js';
 import { IDefaultAccountService } from '../../../../../platform/defaultAccount/common/defaultAccount.js';
 import { CHAT_SETUP_ACTION_ID } from '../actions/chatActions.js';
+import { ICustomizationHarnessService } from '../../common/customizationHarnessService.js';
 
 const $ = DOM.$;
 
@@ -1168,6 +1169,7 @@ export class ChatModelsWidget extends Disposable {
 		@IExtensionsWorkbenchService private readonly extensionsWorkbenchService: IExtensionsWorkbenchService,
 		@IWorkbenchEnvironmentService private readonly environmentService: IWorkbenchEnvironmentService,
 		@IDefaultAccountService private readonly defaultAccountService: IDefaultAccountService,
+		@ICustomizationHarnessService private readonly harnessService: ICustomizationHarnessService,
 	) {
 		super();
 
@@ -1303,9 +1305,14 @@ export class ChatModelsWidget extends Disposable {
 				...buttonOptions,
 				secondary: true,
 			}));
-			browseMarketplaceButton.label = localize('models.installProviderExtensions', "Install Model Providers");
+			// web-agent 的 LLM provider 走原生配置流（chatLanguageModels.json），模型面板
+			// 即其管理入口；此时次按钮跳转原生 Add-Models 配置（Add Models 下拉同源），
+			// 而非浏览器扩展市场。非 web-agent 场景维持原扩展市场跳转。
+			browseMarketplaceButton.label = this.isWebAgentHarness()
+				? localize('webAgent.models.manageProviders', "Manage Model Providers")
+				: localize('models.installProviderExtensions', "Install Model Providers");
 			browseMarketplaceButton.element.classList.add('models-browse-marketplace-button');
-			this._register(browseMarketplaceButton.onDidClick(() => this.openLanguageModelProviderExtensionsSearch()));
+			this._register(browseMarketplaceButton.onDidClick(() => this.browseModelProviders()));
 		}
 
 		// Table container
@@ -1675,6 +1682,32 @@ export class ChatModelsWidget extends Disposable {
 		}
 
 		await this.extensionsWorkbenchService.openSearch(`tag:"${LANGUAGE_MODEL_CHAT_PROVIDER_EXTENSION_TAG}"`, false);
+	}
+
+	/**
+	 * Whether the active harness is web-agent (`agent-host-webagent`, per the
+	 * agent host session-type convention `agent-host-<provider>`). Web-agent's
+	 * LLM providers are configured through the native `chatLanguageModels.json`
+	 * flow, so "Install/Manage Model Providers" should open the native Add-Models
+	 * configuration rather than the extension marketplace.
+	 */
+	private isWebAgentHarness(): boolean {
+		return this.harnessService.getActiveDescriptor().id === 'agent-host-webagent';
+	}
+
+	/**
+	 * "Install/Manage Model Providers" button dispatch. For web-agent, opens the
+	 * native Add-Models configuration (the same flow as the **Add Models** button
+	 * dropdown); otherwise opens the extension marketplace search.
+	 */
+	private async browseModelProviders(): Promise<void> {
+		if (this.isWebAgentHarness()) {
+			// Native Add-Models configuration for the web-agent vendor group.
+			await this.languageModelsService.configureLanguageModelsProviderGroup('agent-host-webagent');
+			await this.viewModel.refresh();
+			return;
+		}
+		await this.openLanguageModelProviderExtensionsSearch();
 	}
 
 	private filterModels(): void {

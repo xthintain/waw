@@ -75,11 +75,6 @@ function uiModelsFromConfig(config: WebAgentConfigFile): WebAgentModelProvider[]
 	return providers;
 }
 
-/** 取配置中指定行的内部模型 id（model.model → model.id），用于 defaultModelId 保存。 */
-function configModelIdByUiId(config: WebAgentConfigFile, uiId: string): string | undefined {
-	return config.models.find(m => m.model === uiId)?.id;
-}
-
 export class WebAgentFileDataStore extends Disposable implements IWebAgentDataStore {
 	private readonly _onDidChange = this._register(new Emitter<void>());
 	readonly onDidChange: Event<void> = this._onDidChange.event;
@@ -101,12 +96,9 @@ export class WebAgentFileDataStore extends Disposable implements IWebAgentDataSt
 	}
 
 	private configToSettings(config: WebAgentConfigFile): WebAgentSettings {
-		const defaultModelId = config.defaultModelId;
-		const defaultModel = config.models.find(m => m.id === defaultModelId)?.model ?? config.models[0]?.model ?? '';
 		return {
 			workdir: config.settings.workspaceRoot ?? '',
 			shellPolicy: configShellPolicyToUi(config.settings.shellPolicy),
-			defaultModel,
 			autoApproveTools: config.autoApproveTools,
 		};
 	}
@@ -148,29 +140,20 @@ export class WebAgentFileDataStore extends Disposable implements IWebAgentDataSt
 		this._onDidChange.fire();
 	}
 
-	/** 把 UI settings 写回 config 结构（含 shellPolicy 映射与 defaultModelId 解析）。 */
+	/** 把 UI settings 写回 config 结构（含 shellPolicy 映射）。 */
 	private applySettingsToConfig(): void {
 		this._config.settings.workspaceRoot = this._settings.workdir;
 		this._config.settings.shellPolicy = uiShellPolicyToConfig(this._settings.shellPolicy);
 		this._config.autoApproveTools = this._settings.autoApproveTools;
-		const uiModelId = configModelIdByUiId(this._config, this._settings.defaultModel);
-		if (uiModelId) {
-			this._config.defaultModelId = uiModelId;
-		}
 	}
 
 	get models(): readonly WebAgentModelProvider[] {
 		return uiModelsFromConfig(this._config);
 	}
 
-	async setModelEnabled(id: string, enabled: boolean): Promise<void> {
-		// id = config.model.model（UI 侧 id 即 model 名）
-		const model = this._config.models.find(m => m.model === id);
-		if (model) {
-			model.isEnabled = enabled;
-			this.scheduleSave();
-			this._onDidChange.fire();
-		}
+	async setModelEnabled(_id: string, _enabled: boolean): Promise<void> {
+		// 模型/启停已由原生 chatLanguageModels.json 配置流托管（Add Models 面板），
+		// config.json 不再承担 LLM 模型段的写入，故此处 no-op（保留接口形态）。
 	}
 
 	private scheduleSave(): void {

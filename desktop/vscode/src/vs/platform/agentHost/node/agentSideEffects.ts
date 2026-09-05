@@ -421,13 +421,21 @@ export class AgentSideEffects extends Disposable {
 	 * client's Plugins panel can surface it.
 	 */
 	private async _publishAgentInfos(agents: readonly IAgent[], reader?: IReader): Promise<void> {
+		// All synchronous reads — in particular `a.models.read(reader)` when an
+		// autorun passes a reader — must complete before the first `await` below,
+		// because a reader is only valid within the autorun's synchronous compute
+		// scope. Reading afterwards (e.g. after awaiting the tool catalogs) throws
+		// `BugIndicatingError: The reader object cannot be used outside its compute function!`.
+		const snapshots = agents.map(a => ({
+			descriptor: a.getDescriptor(),
+			protectedResources: a.getProtectedResources(),
+			models: reader ? a.models.read(reader) : a.models.get(),
+			customizations: a.getCustomizations?.(),
+		}));
 		// Pull tool catalogs in parallel; a provider without `getToolCatalog` yields nothing.
 		const toolCatalogs = await Promise.all(agents.map(a => a.getToolCatalog?.() ?? Promise.resolve(undefined)));
 		const infos: AgentInfo[] = agents.map((a, i) => {
-			const d = a.getDescriptor();
-			const protectedResources = a.getProtectedResources();
-			const models = reader ? a.models.read(reader) : a.models.get();
-			const customizations = a.getCustomizations?.();
+			const { descriptor: d, protectedResources, models, customizations } = snapshots[i];
 			const tools = toolCatalogs[i];
 			return {
 				provider: d.provider, displayName: d.displayName, description: d.description, models: models.map(m => ({

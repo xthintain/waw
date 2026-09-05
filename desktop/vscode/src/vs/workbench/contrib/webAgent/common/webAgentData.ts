@@ -40,7 +40,6 @@ export interface IWebAgentSettingDescriptor {
 export interface WebAgentSettings {
 	readonly workdir: string;
 	readonly shellPolicy: 'ask' | 'allow' | 'deny';
-	readonly defaultModel: string;
 	readonly autoApproveTools: boolean;
 }
 
@@ -80,12 +79,6 @@ export const WEB_AGENT_SETTING_DESCRIPTORS: readonly IWebAgentSettingDescriptor[
 		],
 	},
 	{
-		key: 'defaultModel',
-		title: 'Default Model',
-		description: 'Model used for new conversations when none is selected explicitly.',
-		type: 'select',
-	},
-	{
 		key: 'autoApproveTools',
 		title: 'Auto-approve read-only tools',
 		description: 'Automatically approve trusted, non-destructive tool calls without prompting.',
@@ -96,7 +89,6 @@ export const WEB_AGENT_SETTING_DESCRIPTORS: readonly IWebAgentSettingDescriptor[
 const DEFAULT_MOCK_SETTINGS: WebAgentSettings = {
 	workdir: '/workspace/web-agent',
 	shellPolicy: 'ask',
-	defaultModel: 'deepseek-chat',
 	autoApproveTools: true,
 };
 

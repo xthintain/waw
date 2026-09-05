@@ -6,6 +6,7 @@
 import { Codicon } from '../../../../../../base/common/codicons.js';
 import { CancellationError, isCancellationError } from '../../../../../../base/common/errors.js';
 import { Event } from '../../../../../../base/common/event.js';
+import { IJSONSchema } from '../../../../../../base/common/jsonSchema.js';
 import { Disposable, DisposableMap, DisposableStore, MutableDisposable, toDisposable } from '../../../../../../base/common/lifecycle.js';
 import { autorun } from '../../../../../../base/common/observable.js';
 import { mark } from '../../../../../../base/common/performance.js';
@@ -30,7 +31,7 @@ import { IWorkbenchEnvironmentService } from '../../../../../services/environmen
 import { ChatSessionsExtensions, IAsyncChatSessionActivationRegistry, IChatSessionsService, isLocalAgentHostTarget } from '../../../common/chatSessionsService.js';
 import { ChatAgentLocation } from '../../../common/constants.js';
 import { ICustomizationHarnessService } from '../../../common/customizationHarnessService.js';
-import { ILanguageModelsService } from '../../../common/languageModels.js';
+import { ILanguageModelsService, type IUserFriendlyLanguageModel } from '../../../common/languageModels.js';
 import { languageModelSourcePresentationRegistry } from '../../../common/languageModelSourcePresentation.js';
 import { Target } from '../../../common/promptSyntax/promptTypes.js';
 import { AgentCustomizationItemProvider } from './agentCustomizationItemProvider.js';
@@ -45,6 +46,82 @@ import { IAgentHostProtectedResourcesService } from './agentHostProtectedResourc
 import { AICustomizationManagementSection } from '../../../common/aiCustomizationWorkspaceService.js';
 
 const LOCAL_AGENT_HOST_SESSION_TYPE_PREFIX = 'agent-host-';
+
+/** Matches {@link WEBAGENT_PROVIDER_ID} in the node web-agent (kept inline to avoid a browser→node layering dependency). */
+const WEBAGENT_PROVIDER_ID = 'webagent';
+
+/**
+ * The JSON schema contributed for web-agent's language model provider group.
+ * Web-agent's LLM providers/models live in the native `chatLanguageModels.json`,
+ * so registering a `configuration` schema here (like the built-in
+ * `customendpoint`/`customoai` vendors) surfaces web-agent in the native
+ * "Manage Models" / "Add Models" flow instead of the extension marketplace.
+ *
+ * The stored group mirrors {@link WebAgentProviderConfig}/{@link WebAgentModelConfig}:
+ * `baseUrl`/`wireFormat`/`apiKey` (secret) at the group level, `models` as an
+ * array of `{ id, label, contextTokens }`. `apiKey` is sealed in secret storage
+ * with a `${input:...}` placeholder in `chatLanguageModels.json`.
+ */
+const WEBAGENT_LM_CONFIGURATION_SCHEMA: IJSONSchema = {
+	type: 'object',
+	properties: {
+		baseUrl: {
+			type: 'string',
+			pattern: '^https?://.+',
+			patternErrorMessage: 'URL must start with http:// or https://',
+			description: 'The base URL of the provider endpoint.',
+			title: 'Base URL',
+		},
+		wireFormat: {
+			type: 'string',
+			enum: ['openai_chat', 'openai_responses', 'anthropic_messages', 'gemini_native'],
+			default: 'openai_chat',
+			title: 'Wire Format',
+			description: 'Request/response format used to talk to this endpoint.',
+		},
+		apiKey: {
+			type: 'string',
+			secret: true,
+			minLength: 1,
+			description: 'API key for the models.',
+			title: 'API Key',
+		},
+		models: {
+			type: 'array',
+			defaultSnippets: [
+				{
+					label: 'New Model',
+					description: 'Add a new web-agent model configuration.',
+					body: [
+						{
+							id: '$1',
+							label: '$2',
+							contextTokens: '^${3:65536}',
+						}
+					],
+				},
+			],
+			items: {
+				type: 'object',
+				properties: {
+					id: {
+						type: 'string',
+						description: 'Unique identifier for the model.',
+					},
+					label: {
+						type: 'string',
+						description: 'Display name of the model.',
+					},
+					contextTokens: {
+						type: 'integer',
+						description: 'Maximum context window tokens.',
+					},
+				},
+			},
+		},
+	},
+	required: ['baseUrl', 'wireFormat', 'apiKey', 'models'],
+};
 
 languageModelSourcePresentationRegistry.register({
 	ownerVendor: 'agent-host-codex',
@@ -363,7 +440,16 @@ export class AgentHostContribution extends Disposable implements IWorkbenchContr
 		// model groups (per-session provider selection) resolve their display names
 		// from the Copilot extension's pre-existing vendors, so registering them
 		// here would add nothing and risk clobbering those shared vendors on dispose.
-		const vendorDescriptor = { vendor, displayName: agent.displayName, configuration: undefined, managementCommand: undefined, when: undefined };
+		// Web-agent is a native configurable vendor: contribute a `configuration`
+		// schema so its LLM provider group is managed through the native
+		// `chatLanguageModels.json` flow (Add Models / Manage Models), not the
+		// extension marketplace. Other harnesses remain non-configurable.
+		// The `IUserFriendlyLanguageModel.configuration` field is inferred as
+		// `undefined` (an `anyOf` schema-resolution limitation — vscode's own
+		// configurable vendors are contributed via extension JSON), so cast the
+		// descriptor to carry the real schema. The runtime accepts `IJSONSchema`.
+		const webAgentConfiguration = agent.provider === WEBAGENT_PROVIDER_ID ? WEBAGENT_LM_CONFIGURATION_SCHEMA : undefined;
+		const vendorDescriptor = { vendor, displayName: agent.displayName, configuration: webAgentConfiguration, managementCommand: undefined, when: undefined } as IUserFriendlyLanguageModel;
 		this._languageModelsService.deltaLanguageModelChatProviderDescriptors([vendorDescriptor], []);
 		store.add(toDisposable(() => this._languageModelsService.deltaLanguageModelChatProviderDescriptors([], [vendorDescriptor])));
 		const modelProvider = store.add(new AgentHostLanguageModelProvider(sessionType, vendor, this._languageModelsService));
