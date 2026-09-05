@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { HealthController } from './api/health.controller'
 import { AuthProxyController } from './api/auth-proxy.controller'
 import { AgentProxyController } from './api/agent-proxy.controller'
+import { PresentProxyController } from './api/present-proxy.controller'
 import { ClientLogController } from './api/client-log.controller'
 import { UploadController } from './api/upload.controller'
 import { ProxyService } from './business/proxy.service'
@@ -26,6 +27,7 @@ const UPLOAD_CACHE_FILE =
     HealthController,
     AuthProxyController,
     AgentProxyController,
+    PresentProxyController,
     ClientLogController,
     UploadController,
   ],

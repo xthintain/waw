@@ -48,10 +48,6 @@ export function buildUpstreamUrl(baseUrl: string, wireFormat: LlmWireFormat): st
   }
 }
 
-export function wireFormatNeedsTransform(wireFormat: LlmWireFormat): boolean {
-  return wireFormat !== 'openai_chat'
-}
-
 export function wireFormatSupported(wireFormat: LlmWireFormat): boolean {
   return (
     wireFormat === 'openai_chat' ||

@@ -2,6 +2,7 @@
 // 生成压缩摘要。注入优先级权重指标；产物全长 ≤ MAX_COMPRESS_TOKENS，不设下限。
 // 原抽取式 compressContextIfNeeded 保留为降级路径（模型压缩失败/无 LLM 时回落）。
 import type { LlmMessage, LlmProvider } from '../llm-provider'
+import { llmUserText } from '../llm-provider'
 import { estimateMessageTokens } from './context-compressor'
 import { layerLogger } from '../../shared/logger'
 
@@ -35,7 +36,7 @@ export function buildCompressionPrompt(older: LlmMessage[]): string {
   const lines: string[] = []
   for (const m of older) {
     if (m.role === 'user') {
-      const text = m.content.replace(/\s+/g, ' ').trim()
+      const text = llmUserText(m.content).replace(/\s+/g, ' ').trim()
       if (text) lines.push(`用户: ${text}`)
     } else if (m.role === 'assistant') {
       const text = (m.content ?? '').replace(/\s+/g, ' ').trim()

@@ -37,6 +37,26 @@ const (
 	LevelError LogLevel = "error"
 )
 
+// SafeLogFields is a strict allowlist for bdy-core diagnostics. It excludes
+// paths, request bodies, credentials, conversation payloads and file contents.
+type SafeLogFields struct {
+	RootID      string
+	RemoteID    string
+	Phase       string
+	Outcome     string
+	ErrorCode   string
+	ErrorKind   string
+	RequestID   string
+	HTTPStatus  int
+	Attempt     int
+	NextRetryMs int64
+	Size        int64
+	Part        int
+	Parts       int
+	HasUploadID *bool
+	MS          int64
+}
+
 type LogEvent struct {
 	Time      time.Time
 	Level     LogLevel
@@ -44,6 +64,7 @@ type LogEvent struct {
 	Op        string
 	BlockID   string
 	Message   string
+	Fields    SafeLogFields
 }
 
 type Logger interface {
@@ -138,14 +159,14 @@ func (l JSONLogger) Log(ctx context.Context, event LogEvent) {
 		eventName = "bdy-core." + event.Op
 	}
 	rec := map[string]any{
-		"level":     pinoLevel(event.Level),
-		"time":      event.Time.UnixMilli(),
-		"service":   service,
-		"module":    module,
-		"layer":     "remote",
-		"detail":    "basic",
-		"event":     eventName,
-		"msg":       event.Message,
+		"level":   pinoLevel(event.Level),
+		"time":    event.Time.UnixMilli(),
+		"service": service,
+		"module":  module,
+		"layer":   "remote",
+		"detail":  "basic",
+		"event":   eventName,
+		"msg":     event.Message,
 	}
 	if event.RequestID != "" {
 		rec["requestId"] = event.RequestID
@@ -155,6 +176,51 @@ func (l JSONLogger) Log(ctx context.Context, event LogEvent) {
 	}
 	if event.BlockID != "" {
 		rec["blockId"] = event.BlockID
+	}
+	if event.Fields.RootID != "" {
+		rec["rootId"] = event.Fields.RootID
+	}
+	if event.Fields.RemoteID != "" {
+		rec["remoteId"] = event.Fields.RemoteID
+	}
+	if event.Fields.Phase != "" {
+		rec["phase"] = event.Fields.Phase
+	}
+	if event.Fields.Outcome != "" {
+		rec["outcome"] = event.Fields.Outcome
+	}
+	if event.Fields.ErrorCode != "" {
+		rec["errorCode"] = event.Fields.ErrorCode
+	}
+	if event.Fields.ErrorKind != "" {
+		rec["errorKind"] = event.Fields.ErrorKind
+	}
+	if event.Fields.RequestID != "" {
+		rec["providerRequestId"] = event.Fields.RequestID
+	}
+	if event.Fields.HTTPStatus > 0 {
+		rec["httpStatus"] = event.Fields.HTTPStatus
+	}
+	if event.Fields.Attempt > 0 {
+		rec["attempt"] = event.Fields.Attempt
+	}
+	if event.Fields.NextRetryMs > 0 {
+		rec["nextRetryMs"] = event.Fields.NextRetryMs
+	}
+	if event.Fields.Size > 0 {
+		rec["size"] = event.Fields.Size
+	}
+	if event.Fields.Part > 0 {
+		rec["part"] = event.Fields.Part
+	}
+	if event.Fields.Parts > 0 {
+		rec["parts"] = event.Fields.Parts
+	}
+	if event.Fields.HasUploadID != nil {
+		rec["hasUploadId"] = *event.Fields.HasUploadID
+	}
+	if event.Fields.MS > 0 {
+		rec["ms"] = event.Fields.MS
 	}
 	enc := json.NewEncoder(l.Out)
 	_ = enc.Encode(rec)

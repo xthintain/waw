@@ -180,3 +180,20 @@ func TestWriteAndLoadConversation(t *testing.T) {
 		t.Fatalf("all=%+v err=%v", all, err)
 	}
 }
+
+func TestRemoteNodeBlockPathEscapesColon(t *testing.T) {
+	store, err := NewStore(
+		filepath.Join(t.TempDir(), "timeline.sqlite"),
+		NewLayout(t.TempDir()),
+		NewRemoteLayout("/apps/baiduyunStorage/nd/repos/demo"),
+		nil,
+		DefaultConfig(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if got := store.remotePathFor("node-sha256:abc", StateActive); got != "/apps/baiduyunStorage/nd/repos/demo/archives/node-sha256_abc.block" {
+		t.Fatalf("remote node path=%q", got)
+	}
+}

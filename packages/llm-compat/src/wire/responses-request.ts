@@ -1,6 +1,6 @@
 import { prepareMessagesForWire } from '../flatten-tool-history'
 import { inferToolChoice, prepareStrictOpenAiTools, type LlmToolChoice } from '../tool-choice'
-import type { LlmMessage, LlmOpenAiTool } from '../types'
+import type { LlmMessage, LlmOpenAiTool, LlmUserContent } from '../types'
 import { wireToolNameMapFromContext, type WireToolNameMap } from './tool-name'
 
 /** OpenAI Chat 风格 messages → Responses API input（借鉴 cc-switch convert_messages_to_input 精简版） */
@@ -21,7 +21,7 @@ export function buildResponsesBody(
     if (m.role === 'user') {
       input.push({
         role: 'user',
-        content: [{ type: 'input_text', text: m.content }],
+        content: userContentToResponses(m.content),
       })
       continue
     }
@@ -80,6 +80,22 @@ export function buildResponsesBody(
   }
 
   return body
+}
+
+/** Responses：文本 input_text；图片 input_image.image_url 为字符串（与 Chat Completions 的 image_url 对象不同）。 */
+function userContentToResponses(content: LlmUserContent): unknown[] {
+  if (typeof content === 'string') {
+    return [{ type: 'input_text', text: content }]
+  }
+  const out: unknown[] = []
+  for (const part of content) {
+    if (part.type === 'text') {
+      out.push({ type: 'input_text', text: part.text })
+      continue
+    }
+    out.push({ type: 'input_image', image_url: part.image_url.url })
+  }
+  return out.length ? out : [{ type: 'input_text', text: '' }]
 }
 
 /** Responses：每个 function_call 必须有同 call_id 的 output；打断时 runner 可能只落了 call。 */

@@ -35,6 +35,10 @@ func NewStore(dbPath string, layout Layout, remote RemoteLayout, transfer Remote
 	if err != nil {
 		return nil, err
 	}
+	if err := db.ImportLegacySyncFiles(layout); err != nil {
+		db.Close()
+		return nil, err
+	}
 	cfg = cfg.WithDefaults()
 	return &Store{
 		DB:       db,
@@ -44,6 +48,19 @@ func NewStore(dbPath string, layout Layout, remote RemoteLayout, transfer Remote
 		Cfg:      cfg,
 		Log:      NopLogger{},
 	}, nil
+}
+
+func (s *Store) LoadSyncWait() (SyncWait, error) { return s.DB.LoadSyncWait() }
+func (s *Store) EnqueuePending(item PendingSync, reason, message, remoteRoot string) error {
+	return s.DB.EnqueuePending(item, reason, message, remoteRoot)
+}
+func (s *Store) RemovePending(commitID string) error { return s.DB.RemovePending(commitID) }
+func (s *Store) UpdatePendingUpload(commitID, remotePath string, state UploadResume) error {
+	return s.DB.UpdatePendingUpload(commitID, remotePath, state)
+}
+func (s *Store) AppendSyncAudit(event SyncAuditEvent) error { return s.DB.AppendSyncAudit(event) }
+func (s *Store) ReadSyncAudit(commitID string) ([]SyncAuditEvent, error) {
+	return s.DB.ReadSyncAudit(commitID)
 }
 
 func (s *Store) Close() error {
@@ -83,6 +100,9 @@ func (s *Store) FlushNode(ctx context.Context, n NodeMeta, ops []DeltaOp, refs [
 		TimestampMs:  n.TimestampMs,
 		Seq:          n.Seq,
 	}
+	if anchor, ok := gitAnchorOp(n); ok {
+		ops = append([]DeltaOp{anchor}, ops...)
+	}
 	encoded, err := encodeNodeBlockForTest(h, ops, refs)
 	if err != nil {
 		return "", err
@@ -99,7 +119,7 @@ func (s *Store) FlushNode(ctx context.Context, n NodeMeta, ops []DeltaOp, refs [
 	meta.State = StateActive
 	meta.Size = int64(len(encoded))
 	meta.SHA256 = HashBytes(encoded)
-	meta.RemotePath = s.Remote.ArchivesDir() + "/" + blockID + ".block"
+	meta.RemotePath = s.Remote.ArchivesDir() + "/" + remoteFileName(blockID) + ".block"
 	meta.CreatedAt = time.UnixMilli(int64(n.TimestampMs))
 	if err := s.DB.RecordBlock(meta); err != nil {
 		return "", err
@@ -198,8 +218,14 @@ func (s *Store) UploadBlock(ctx context.Context, id string) error {
 	if s.Transfer == nil {
 		return fmt.Errorf("UploadBlock: no remote transfer configured")
 	}
-	if err := s.Transfer.UploadFile(ctx, localPath, remotePath); err != nil {
-		return err
+	exists, err := s.Transfer.Exists(ctx, remotePath)
+	if err != nil {
+		return fmt.Errorf("UploadBlock: check remote object %s: %w", id, err)
+	}
+	if !exists {
+		if err := s.Transfer.UploadFile(ctx, localPath, remotePath); err != nil {
+			return err
+		}
 	}
 	if err := s.DB.SetBlockState(id, StateActive); err != nil {
 		return err
@@ -273,6 +299,13 @@ func (s *Store) blockSHA(id string) (string, error) {
 	return sha, nil
 }
 
+// remoteFileName keeps local IDs immutable while encoding path separators and
+// provider-hostile punctuation out of remote object names. In particular,
+// bdynd node IDs contain sha256:<hash>, while Baidu precreate rejects colons.
+func remoteFileName(id string) string {
+	return strings.NewReplacer(":", "_", "/", "_").Replace(id)
+}
+
 func (s *Store) remotePathFor(id string, state BlockState) string {
 	switch {
 	case strings.HasPrefix(id, "archive-"):
@@ -282,7 +315,7 @@ func (s *Store) remotePathFor(id string, state BlockState) string {
 	case strings.HasPrefix(id, "checkpoint-"):
 		return s.Remote.CheckpointPackPath(id)
 	case strings.HasPrefix(id, "node-"):
-		return s.Remote.ArchivesDir() + "/" + id + ".block"
+		return s.Remote.ArchivesDir() + "/" + remoteFileName(id) + ".block"
 	}
 	return ""
 }

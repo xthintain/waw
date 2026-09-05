@@ -94,9 +94,8 @@ export class AgentWsClient {
         const event = JSON.parse((ev as MessageEvent).data) as AgentStreamEvent
         // 服务端 session 事件下发 requestId/sessionId，注入日志上下文，后续 token/done 都自带
         if (event.type === 'tool_call' && event.tool === 'session') {
-          const args = event.args as { sessionId?: string; requestId?: string }
+          const args = event.args as { sessionId?: string }
           if (args.sessionId) setLogContext({ sessionId: args.sessionId })
-          if (event.requestId) setLogContext({ requestId: event.requestId })
         }
         log.debug('← event', {
           type: event.type,

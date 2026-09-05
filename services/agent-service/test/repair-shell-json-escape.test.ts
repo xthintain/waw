@@ -27,6 +27,16 @@ describe('sanitizeToolCallArgs', () => {
     expect(sanitizeToolCallArgs('misc::echo', bad)).toEqual(bad)
   })
 
+  it('normalize apply_patch 字面量 \\n 并丢掉 --allow-empty', () => {
+    const out = sanitizeToolCallArgs('cmd::apply_patch', {
+      patch: '--- a/x\\n+++ b/x\\n',
+      'allow-empty': true,
+    }) as { patch: string }
+    expect(out.patch).toContain('\n')
+    expect(out.patch).not.toContain('\\n')
+    expect(out).not.toHaveProperty('allow-empty')
+  })
+
   it('sanitizeShellToolArgs 无 command 时原样', () => {
     expect(sanitizeShellToolArgs({ description: 'x' })).toEqual({ description: 'x' })
   })

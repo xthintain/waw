@@ -11,6 +11,7 @@ export const DEFAULT_TOOL_CATALOG_LIMIT = 40
 
 export interface ToolUsageLookup {
   getUseCount(pluginId: string): number
+  listCachedBriefs?(): ToolBrief[]
 }
 
 export interface ToolBrief {
@@ -134,7 +135,7 @@ export class RunToolSurface {
   /** 非内置工具 brief 目录（按插件 useCount 降序）。 */
   briefCatalog(limit = DEFAULT_TOOL_CATALOG_LIMIT): ToolBrief[] {
     const max = Math.max(0, Math.floor(limit))
-    const items = this.registry
+    const fromReg = this.registry
       .list()
       .filter((d) => !isBuiltinToolDef(d))
       .map((d) => ({
@@ -144,6 +145,14 @@ export class RunToolSurface {
         pluginName: d.pluginName,
         useCount: d.pluginId ? (this.usage?.getUseCount(d.pluginId) ?? 0) : 0,
       }))
+    const seen = new Set(fromReg.map((x) => x.name))
+    const fromCache = (this.usage?.listCachedBriefs?.() ?? [])
+      .filter((b) => !seen.has(b.name))
+      .map((b) => ({
+        ...b,
+        useCount: b.pluginId ? (this.usage?.getUseCount(b.pluginId) ?? 0) : 0,
+      }))
+    const items = [...fromReg, ...fromCache]
       .sort((a, b) => {
         if (b.useCount !== a.useCount) return b.useCount - a.useCount
         return a.name.localeCompare(b.name)
@@ -162,23 +171,27 @@ export class RunToolSurface {
     const needle = q.trim().toLowerCase()
     if (!needle) return []
     const max = Math.min(Math.max(1, Math.floor(limit)), 50)
-    return this.registry
-      .list()
-      .filter((d) => !isBuiltinToolDef(d))
+    const merged = new Map<string, ToolBrief>()
+    for (const d of this.registry.list().filter((x) => !isBuiltinToolDef(x))) {
+      merged.set(d.name, {
+        name: d.name,
+        brief: briefText(d.description),
+        pluginId: d.pluginId,
+        pluginName: d.pluginName,
+      })
+    }
+    for (const b of this.usage?.listCachedBriefs?.() ?? []) {
+      if (!merged.has(b.name)) merged.set(b.name, b)
+    }
+    return [...merged.values()]
       .filter((d) => {
-        const hay = [d.name, d.description, d.pluginName, d.pluginId]
+        const hay = [d.name, d.brief, d.pluginName, d.pluginId]
           .filter(Boolean)
           .join(' ')
           .toLowerCase()
         return hay.includes(needle)
       })
       .slice(0, max)
-      .map((d) => ({
-        name: d.name,
-        brief: briefText(d.description),
-        pluginId: d.pluginId,
-        pluginName: d.pluginName,
-      }))
   }
 
   formatCatalogForPrompt(limit = DEFAULT_TOOL_CATALOG_LIMIT): string {
@@ -188,10 +201,11 @@ export class RunToolSurface {
       '## 扩展工具目录（名称摘要）',
       '- 下列工具**不是**内置工具；内置工具已在 tools 列表中可直接调用。',
       '- 需要调用扩展工具时：先用 `tool::search` 搜索简要信息，再用 `tool::load` 加载详细用法到本轮上下文，然后才能 function-call。',
+      '- `tool::load` 才会启动对应外部进程；闲置约 15 分钟后进程会退出，再次 load/调用会重新拉起。',
       '- 本目录最多列出约 40 个常用名称；更多请 `tool::search`。',
     ]
     if (items.length === 0) {
-      lines.push('- （当前无已连接的扩展工具）')
+      lines.push('- （当前无已发现的扩展工具；安装后需 tool::load 才会拉起进程）')
       return lines.join('\n')
     }
     lines.push('')

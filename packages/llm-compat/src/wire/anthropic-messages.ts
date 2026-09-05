@@ -14,15 +14,12 @@ import type {
   LlmMessage,
   LlmOpenAiTool,
   LlmStreamItem,
+  LlmUserContent,
   LlmWireAdapter,
   LlmWireContext,
 } from '../types'
 import { readStreamChunk, releaseReader } from './read-stream'
-import {
-  createWireToolNameMap,
-  wireToolNameMapFromContext,
-  type WireToolNameMap,
-} from './tool-name'
+import { wireToolNameMapFromContext, type WireToolNameMap } from './tool-name'
 
 interface ToolAcc {
   id: string
@@ -96,10 +93,6 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
   }
 }
 
-export function encodeAnthropicToolName(name: string): string {
-  return createWireToolNameMap([name]).encode(name)
-}
-
 export function buildAnthropicBody(
   model: string,
   _temperature: number,
@@ -115,7 +108,7 @@ export function buildAnthropicBody(
 
   for (const m of outbound) {
     if (m.role === 'user') {
-      anthropicMessages.push({ role: 'user', content: m.content })
+      anthropicMessages.push({ role: 'user', content: toAnthropicUserContent(m.content) })
       continue
     }
     if (m.role === 'assistant') {
@@ -174,6 +167,22 @@ export function buildAnthropicBody(
     body.tool_choice = toAnthropicToolChoice(toolChoice ?? inferToolChoice(outbound, prepared))
   }
   return body
+}
+
+function toAnthropicUserContent(content: LlmUserContent): unknown {
+  if (typeof content === 'string') return content
+  return content.map((part) => {
+    if (part.type === 'text') return { type: 'text', text: part.text }
+    const url = part.image_url.url
+    const data = url.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s)
+    if (data) {
+      return {
+        type: 'image',
+        source: { type: 'base64', media_type: data[1], data: data[2] },
+      }
+    }
+    return { type: 'image', source: { type: 'url', url } }
+  })
 }
 
 function isToolResultOnlyContent(content: unknown): content is unknown[] {

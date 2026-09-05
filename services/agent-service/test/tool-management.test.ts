@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { ToolRegistry } from '../src/business/tools/tool-registry'
 import { RunToolSurface } from '../src/business/tools/run-tool-surface'
 import { registerToolManagementTools } from '../src/business/tools/tool-management.tools'
+import { SessionToolDisableStore } from '../src/business/tools/session-tool-disables'
 import type { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
 import type { SshRemoteService } from '../src/business/remote/ssh-remote.service'
 import { RemoteAgentTokenService } from '../src/business/remote/remote-agent-token.service'
@@ -34,6 +35,38 @@ describe('tool management builtins', () => {
     const names = surface.toOpenAiTools().map((t) => t.function.name)
     expect(names).toContain('say_hi')
     expect(names).toContain('shell::register')
+  })
+
+  it('disable read_image 别名写入会话 store 且从广告面移除', async () => {
+    const store = new SessionToolDisableStore()
+    const reg = new ToolRegistry()
+    const settings = {
+      evaluateShellCommand: async () => ({ ok: true as const, cwd: '/tmp' }),
+    } as unknown as WorkspaceSettingsService
+    registerToolManagementTools(reg, settings, undefined, store)
+    reg.register(
+      {
+        name: 'workspace::read_image',
+        description: 'ocr',
+        inputSchema: { type: 'object', properties: {} },
+        source: 'builtin',
+      },
+      async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    )
+    const surf = new RunToolSurface(reg)
+    const dis = await reg.get('shell::disable')!.handler(
+      { name: 'read_image' },
+      {
+        requestId: 'r',
+        signal: AbortSignal.abort(),
+        toolSurface: surf,
+        sessionId: 'sess-1',
+      },
+    )
+    const parsed = JSON.parse(dis.content[0]!.text!) as { disabled: string[] }
+    expect(parsed.disabled).toContain('workspace::read_image')
+    expect(store.isReadImageDisabled('sess-1')).toBe(true)
+    expect(surf.toOpenAiTools().map((t) => t.function.name)).not.toContain('workspace::read_image')
   })
 
   it('disable_tools 从广告面移除且不可禁用元工具', async () => {

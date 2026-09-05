@@ -12,7 +12,7 @@ const echoCall = (
 })
 
 describe('prepareMessagesForWire', () => {
-  it('新用户回合：历史 tool_calls 全部收成普通 assistant', () => {
+  it('新用户回合：历史 tool_calls 不进协议槽，结果挂 user', () => {
     const out = prepareMessagesForWire([
       { role: 'user', content: '先读文件' },
       { role: 'assistant', tool_calls: [echoCall('c1', '{"text":"a"}')] },
@@ -22,14 +22,15 @@ describe('prepareMessagesForWire', () => {
     ])
     expect(out.every((m) => m.role !== 'tool')).toBe(true)
     expect(out.some((m) => m.role === 'assistant' && m.tool_calls?.length)).toBe(false)
-    expect(out.map((m) => m.role)).toEqual(['user', 'assistant', 'assistant', 'user'])
-    const folded = out[1]
-    expect(folded).toMatchObject({ role: 'assistant' })
-    if (folded.role === 'assistant') {
-      expect(folded.content).toContain('已完成工具 misc::echo')
-      expect(folded.content).toContain('a-ok')
-      expect(folded.tool_calls).toBeUndefined()
+    expect(out.map((m) => m.role)).toEqual(['user', 'user', 'assistant', 'user'])
+    const archived = out[1]
+    expect(archived).toMatchObject({ role: 'user' })
+    if (archived.role === 'user') {
+      expect(archived.content).toContain('name: misc::echo')
+      expect(archived.content).toContain('a-ok')
+      expect(archived.content).toContain('非当前调用')
     }
+    expect(out.some((m) => m.role === 'assistant' && m.content?.includes('已完成工具'))).toBe(false)
   })
 
   it('最后一条是 tool：只保留这最后一次执行为协议 tool_call', () => {
@@ -46,28 +47,25 @@ describe('prepareMessagesForWire', () => {
     expect(protocol).toHaveLength(2)
     expect(protocol[0]).toMatchObject({
       role: 'assistant',
+      content: '再点一下',
       tool_calls: [{ id: 'cur' }],
     })
     expect(protocol[1]).toMatchObject({ role: 'tool', tool_call_id: 'cur', content: 'cur-result' })
-    const folded = out.find(
-      (m) => m.role === 'assistant' && !m.tool_calls?.length && m.content?.includes('old-result'),
-    )
-    expect(folded).toBeTruthy()
+    const archived = out.find((m) => m.role === 'user' && m.content.includes('old-result'))
+    expect(archived).toBeTruthy()
+    expect(out.filter((m) => m.role === 'assistant' && m.tool_calls?.length)).toHaveLength(1)
   })
 
-  it('最后不是 tool 结果：未回结果的 tool_calls 也全部收成普通消息', () => {
+  it('最后不是 tool 结果：未回结果的 tool_calls 不进协议槽', () => {
     const out = prepareMessagesForWire([
       { role: 'user', content: 'run' },
       { role: 'assistant', tool_calls: [echoCall('pending')] },
     ])
     expect(out.every((m) => m.role !== 'tool')).toBe(true)
     expect(out.some((m) => m.role === 'assistant' && m.tool_calls?.length)).toBe(false)
-    const folded = out[1]
-    expect(folded?.role).toBe('assistant')
-    if (folded?.role === 'assistant') {
-      expect(folded.content).toContain('已完成工具 misc::echo')
-      expect(folded.content).toContain('(无返回)')
-    }
+    const archived = out.find((m) => m.role === 'user' && m.content.includes('无返回'))
+    expect(archived).toBeTruthy()
+    expect(out.some((m) => m.role === 'assistant' && m.content?.includes('已完成工具'))).toBe(false)
   })
 
   it('无 tool 历史时原样返回', () => {
@@ -93,12 +91,12 @@ describe('prepareMessagesForWire', () => {
     expect(out.filter((m) => m.role === 'assistant' && m.tool_calls?.length)).toHaveLength(1)
     expect(out[out.length - 2]).toMatchObject({
       role: 'assistant',
+      content: '先做两个',
       tool_calls: [{ id: 'b' }],
     })
     expect(out[out.length - 1]).toMatchObject({ role: 'tool', tool_call_id: 'b', content: '2' })
-    const folded = out.find((m) => m.role === 'assistant' && !m.tool_calls?.length)
-    expect(folded?.role === 'assistant' && folded.content).toContain('已完成工具 misc::echo')
-    expect(folded?.role === 'assistant' && folded.content).toContain('"n":1')
+    const archived = out.find((m) => m.role === 'user' && m.content.includes('"n":1'))
+    expect(archived).toBeTruthy()
     expect(
       out.some((m) => m.role === 'assistant' && m.tool_calls?.some((tc) => tc.id === 'a')),
     ).toBe(false)

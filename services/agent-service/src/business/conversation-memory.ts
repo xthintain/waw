@@ -15,6 +15,7 @@ import type {
   SessionPlan,
 } from '@waw/shared-types'
 import type { LlmMessage } from './llm-provider'
+import { llmUserText } from './llm-provider'
 import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('conversation-memory', 'db', 'basic')
@@ -87,7 +88,7 @@ export interface ConversationMemory {
   /** 工程树节点：导出当前会话整包（绑到 timeline object） */
   exportMemorySnapshot(sessionId: string, userId: string): MemorySnapshot
   /** 工程树回溯：用节点上的对话覆盖当前会话 */
-  importMemorySnapshot(sessionId: string, userId: string, snap: MemorySnapshot): void
+  importMemorySnapshot(sessionId: string, userId: string, snap: MemorySnapshot): Promise<void>
 }
 
 interface SessionBucket {
@@ -296,7 +297,11 @@ export class InMemoryConversationMemory implements ConversationMemory {
     }
   }
 
-  importMemorySnapshot(sessionId: string, userId: string, snap: MemorySnapshot): void {
+  async importMemorySnapshot(
+    sessionId: string,
+    userId: string,
+    snap: MemorySnapshot,
+  ): Promise<void> {
     this.setLlmMessages(sessionId, userId, snap.llmMessages ?? [])
     this.setUiMessages(sessionId, userId, snap.uiMessages ?? [])
     if (snap.checkpoint) this.saveCheckpoint(snap.checkpoint)
@@ -315,7 +320,7 @@ export function llmMessagesToUi(messages: LlmMessage[]): SessionMessage[] {
   const now = new Date().toISOString()
   for (const m of messages) {
     if (m.role === 'user') {
-      out.push({ id: randomUUID(), role: 'user', text: m.content, createdAt: now })
+      out.push({ id: randomUUID(), role: 'user', text: llmUserText(m.content), createdAt: now })
     } else if (m.role === 'assistant') {
       const parts: string[] = []
       if (m.content) {

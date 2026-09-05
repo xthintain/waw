@@ -65,8 +65,15 @@ export interface LlmStreamToolCall {
 
 export type LlmStreamItem = LlmStreamText | LlmStreamThinking | LlmStreamToolCall
 
+/** OpenAI / vLLM Chat Completions 的 user content 块。Vision 走 image_url.url（data URL 或 http）。 */
+export type LlmUserContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string; detail?: string } }
+
+export type LlmUserContent = string | LlmUserContentPart[]
+
 export type LlmMessage =
-  | { role: 'user'; content: string }
+  | { role: 'user'; content: LlmUserContent }
   | {
       role: 'assistant'
       content?: string

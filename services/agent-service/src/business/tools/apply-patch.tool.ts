@@ -1,14 +1,12 @@
-// cmd::apply_patch：将 unified diff 安全应用到当前工作区。
-// 归属 cmd 族：它是结构化代码变更命令，不是任意 shell，也不是单文件 fs 写入。
+// cmd::apply_patch：unified diff 走 git apply；Codex *** Begin Patch 走本地应用。
+// 归属 cmd 族：结构化代码变更，不是任意 shell。不依赖 gitignore 的 bin/apply_patch。
 import { spawn } from 'node:child_process'
-import { access } from 'node:fs/promises'
-import { constants } from 'node:fs'
-import { join } from 'node:path'
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolContext, ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
 import { layerLogger } from '../../shared/logger'
+import { applyCodexPatch, looksLikeCodexPatch, sanitizeApplyPatchArgs } from './apply-patch-text'
 
 const log = layerLogger('apply-patch', 'tool', 'basic')
 const MAX_PATCH_BYTES = 2 * 1024 * 1024
@@ -16,18 +14,20 @@ const MAX_PATCH_BYTES = 2 * 1024 * 1024
 export const applyPatchTool: ToolDefinition = {
   name: 'cmd::apply_patch',
   description:
-    '将 unified diff 应用到当前工作区。patch 通过 stdin 传入，不执行任意 shell；路径仍受当前工作区可写根约束。',
+    '将补丁应用到当前工作区。唯一参数是 patch（unified diff 或 *** Begin Patch）。没有 git 开关、没有 --allow-empty。',
   inputSchema: {
     type: 'object',
     properties: {
       patch: {
         type: 'string',
-        description: '标准 unified diff 文本。不要包裹 markdown 代码围栏。',
+        description:
+          '补丁正文。JSON 字符串里用真正的换行，不要写成两个字符反斜杠+n。不要 markdown 围栏，不要附加 --allow-empty。',
       },
     },
     required: ['patch'],
   },
-  usage: '应用代码补丁。patch 必须是标准 unified diff；先读取目标文件并确认上下文，再调用本工具。',
+  usage:
+    '唯一参数 patch。写标准 unified diff（---/+++ /@@）或 Codex（*** Begin Patch / *** Update File:）。JSON 协议会编码换行，不要在补丁里手打 \\n 两个字符。没有 --allow-empty 或其他 git 参数；空补丁会失败。先读目标文件再打补丁。',
   source: 'builtin',
   category: 'cmd',
 }
@@ -46,15 +46,18 @@ function workspaceRoot(ctx: ToolContext, settings: WorkspaceSettingsService): st
   return settings.peekWorkspaceRoot()
 }
 
-async function runApplyPatch(
+async function runGitApply(
   root: string,
   patch: string,
   signal: AbortSignal,
+  extra: string[] = [],
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  const script = join(root, 'bin', 'apply_patch')
-  await access(script, constants.X_OK)
   return await new Promise((resolve, reject) => {
-    const child = spawn(script, [], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'], signal })
+    const child = spawn('git', ['apply', '--whitespace=nowarn', ...extra, '-'], {
+      cwd: root,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      signal,
+    })
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
     child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
@@ -71,9 +74,20 @@ async function runApplyPatch(
   })
 }
 
+function hintOnInvalidPatch(gitOutput: string): string {
+  return [
+    gitOutput,
+    'cmd::apply_patch 只有 patch 一个参数：标准 unified diff，或 Codex *** Begin Patch。',
+    'JSON 参数里换行必须是真正的换行，不要写成两个字符 \\n。没有 --allow-empty。',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
 export function createApplyPatchHandler(settings: WorkspaceSettingsService): ToolHandler {
-  return async (args, ctx): Promise<CallToolResult> => {
-    const patch = String(args.patch ?? '')
+  return async (rawArgs, ctx): Promise<CallToolResult> => {
+    const args = sanitizeApplyPatchArgs(rawArgs) as Record<string, unknown>
+    let patch = String(args.patch ?? '')
     if (!patch.trim()) return result('patch is required', true)
     if (Buffer.byteLength(patch, 'utf8') > MAX_PATCH_BYTES) {
       return result(`patch exceeds ${MAX_PATCH_BYTES} bytes`, true)
@@ -84,6 +98,7 @@ export function createApplyPatchHandler(settings: WorkspaceSettingsService): Too
         true,
       )
     }
+    if (!patch.endsWith('\n')) patch += '\n'
 
     const root = workspaceRoot(ctx, settings)
     log.info(
@@ -96,14 +111,35 @@ export function createApplyPatchHandler(settings: WorkspaceSettingsService): Too
       'apply_patch start',
     )
     try {
-      const applied = await runApplyPatch(root, patch, ctx.signal)
+      if (looksLikeCodexPatch(patch)) {
+        const done = applyCodexPatch(root, patch)
+        log.info({ requestId: ctx.requestId, root, event: 'apply_patch.done' }, 'apply_patch done')
+        return result(done.join('\n') || 'patch applied successfully')
+      }
+
+      let applied = await runGitApply(root, patch, ctx.signal)
+      if (applied.code !== 0) {
+        applied = await runGitApply(root, patch, ctx.signal, ['-p0'])
+      }
       const output = [applied.stdout.trim(), applied.stderr.trim()].filter(Boolean).join('\n')
       if (applied.code !== 0) {
+        const noValid = /no valid patches in input/i.test(output)
+        if (noValid && /^\*\*\*/m.test(patch)) {
+          const done = applyCodexPatch(root, patch)
+          log.info(
+            { requestId: ctx.requestId, root, event: 'apply_patch.done' },
+            'apply_patch done',
+          )
+          return result(done.join('\n') || 'patch applied successfully')
+        }
         log.warn(
           { requestId: ctx.requestId, root, code: applied.code, event: 'apply_patch.failed' },
           'apply_patch rejected',
         )
-        return result(output || `apply_patch failed with exit code ${applied.code}`, true)
+        return result(
+          hintOnInvalidPatch(output || `apply_patch failed with exit code ${applied.code}`),
+          true,
+        )
       }
       log.info({ requestId: ctx.requestId, root, event: 'apply_patch.done' }, 'apply_patch done')
       return result(output || 'patch applied successfully')

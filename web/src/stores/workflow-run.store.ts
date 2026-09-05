@@ -38,7 +38,3 @@ export const useWorkflowRunStore = create<WorkflowRunState>((set) => ({
       lastTerminalRunId: TERMINAL.has(status) ? runId : s.lastTerminalRunId,
     })),
 }))
-
-export function isTerminalWorkflowRunStatus(status: WorkflowRunStatus): boolean {
-  return TERMINAL.has(status)
-}

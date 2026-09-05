@@ -160,3 +160,69 @@ func TestAdaptiveUploadChunkSizeKeepsEnoughParts(t *testing.T) {
 		})
 	}
 }
+
+func TestUploadFileEmptyBlockListSkipsSuperfileParts(t *testing.T) {
+	parts := 0
+	creates := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rest/2.0/xpan/file":
+			switch r.URL.Query().Get("method") {
+			case "precreate":
+				_ = json.NewEncoder(w).Encode(precreateResponse{UploadID: "up", BlockList: []int{}})
+			case "create":
+				creates++
+				_ = json.NewEncoder(w).Encode(map[string]int{"errno": 0})
+			}
+		case "/rest/2.0/pcs/superfile2":
+			parts++
+			_ = json.NewEncoder(w).Encode(uploadPartResponse{Errno: 0})
+		}
+	}))
+	defer server.Close()
+
+	file := filepath.Join(t.TempDir(), "empty-block-list.bin")
+	if err := os.WriteFile(file, []byte("local snapshot"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	client := Client{Config: config.Config{AccessToken: "tok"}, HTTP: server.Client(), PanURL: server.URL, PCSURL: server.URL}
+	if err := client.UploadFile(context.Background(), file, "/apps/baiduyunStorage/empty-block-list.bin"); err != nil {
+		t.Fatal(err)
+	}
+	if parts != 0 || creates != 1 {
+		t.Fatalf("parts=%d creates=%d, want 0/1", parts, creates)
+	}
+}
+
+func TestUploadFileRapidUploadSkipsPartsAndCreate(t *testing.T) {
+	parts := 0
+	creates := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rest/2.0/xpan/file":
+			switch r.URL.Query().Get("method") {
+			case "precreate":
+				_ = json.NewEncoder(w).Encode(precreateResponse{ReturnType: 2})
+			case "create":
+				creates++
+				_ = json.NewEncoder(w).Encode(map[string]int{"errno": 0})
+			}
+		case "/rest/2.0/pcs/superfile2":
+			parts++
+			_ = json.NewEncoder(w).Encode(uploadPartResponse{Errno: 0})
+		}
+	}))
+	defer server.Close()
+
+	file := filepath.Join(t.TempDir(), "rapid.bin")
+	if err := os.WriteFile(file, []byte("existing snapshot"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	client := Client{Config: config.Config{AccessToken: "tok"}, HTTP: server.Client(), PanURL: server.URL, PCSURL: server.URL}
+	if err := client.UploadFile(context.Background(), file, "/apps/baiduyunStorage/rapid.bin"); err != nil {
+		t.Fatal(err)
+	}
+	if parts != 0 || creates != 0 {
+		t.Fatalf("parts=%d creates=%d, want 0/0", parts, creates)
+	}
+}

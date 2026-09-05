@@ -286,10 +286,15 @@ export class PrismaConversationMemory implements ConversationMemory {
     return this.mem.exportMemorySnapshot(sessionId, userId)
   }
 
-  importMemorySnapshot(sessionId: string, userId: string, snap: MemorySnapshot): void {
-    this.mem.importMemorySnapshot(sessionId, userId, snap)
+  async importMemorySnapshot(
+    sessionId: string,
+    userId: string,
+    snap: MemorySnapshot,
+  ): Promise<void> {
+    await this.mem.importMemorySnapshot(sessionId, userId, snap)
     this.enqueueRedisWrite(sessionId, userId)
-    this.schedulePgFlush(sessionId, userId)
+    // 工程树恢复不能只报告 L1 写入成功：必须等待 PG 可恢复副本落盘。
+    await this.flushPgNow(sessionId, userId, true)
   }
 
   private applySnapshot(sessionId: string, userId: string, snap: MemorySnapshot): void {
@@ -331,7 +336,7 @@ export class PrismaConversationMemory implements ConversationMemory {
     this.flushTimers.delete(k)
   }
 
-  private async flushPgNow(sessionId: string, userId: string): Promise<void> {
+  private async flushPgNow(sessionId: string, userId: string, strict = false): Promise<void> {
     this.cancelPgFlush(sessionId, userId)
     const snap = this.snapshot(sessionId, userId)
     const encodedCheckpoint = encodeCheckpointForPg(snap.checkpoint, snap.goal, snap.plan)
@@ -342,7 +347,10 @@ export class PrismaConversationMemory implements ConversationMemory {
         where: { id: sessionId },
         select: { userId: true },
       })
-      if (!owner) return // session 已删除/不存在：无必要写入
+      if (!owner) {
+        if (strict) throw new Error(`session ${sessionId} not found during strict memory restore`)
+        return // session 已删除/不存在：无必要写入
+      }
       const memoryUserId = owner.userId
       await this.prisma.wawSessionMemory.upsert({
         where: { sessionId },
@@ -371,6 +379,7 @@ export class PrismaConversationMemory implements ConversationMemory {
         { sessionId, userId, err: err instanceof Error ? err.message : String(err) },
         'pg flush failed',
       )
+      if (strict) throw err
     }
   }
 

@@ -1,5 +1,6 @@
 export * from './model-defaults'
 export * from './types'
+export * from './user-content'
 export * from './auth'
 export * from './debug'
 export * from './endpoint'

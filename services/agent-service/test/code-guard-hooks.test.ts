@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   appendHookResult,
+  applyHookReports,
   CODE_GUARD_HOOKS,
   countCodeLines,
   extractShellWriteTarget,
@@ -65,6 +66,11 @@ describe('extractShellWriteTarget / extractWrittenPath 路径解析', () => {
     expect(extractWrittenPath('cmd::apply_patch', { patch }, '/root')).toBe('src/a.ts')
   })
 
+  it('cmd::apply_patch 从 *** Update File 行提取', () => {
+    const patch = '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-old\n+new\n*** End Patch'
+    expect(extractWrittenPath('cmd::apply_patch', { patch }, '/root')).toBe('src/a.ts')
+  })
+
   it('shell::exec cat/echo 提取文件', () => {
     expect(
       extractWrittenPath('shell::exec', { command: 'cat > src/a.ts <<EOF\nx\nEOF' }, '/root'),
@@ -98,51 +104,74 @@ describe('countCodeLines 行数统计', () => {
   })
 })
 
-describe('runCodeGuardHooks 固定格式追加', () => {
-  it('编辑代码文件后同时触发两个 hook，块格式正确', async () => {
+describe('runCodeGuardHooks 仅问题注入上下文，报告始终产出', () => {
+  it('通过时两个 hook 都有 UI 报告，但不写入 hookBlock', async () => {
     const dir = tmpDir()
     const file = join(dir, 'ok.ts')
     writeFileSync(file, 'const x: number = 1;\n')
     const ctx = makeCtx(dir)
-    const text = await runCodeGuardHooks('fs::write_file', { path: file }, ctx)
-    expect(text).toContain(`=== hook:${HOOK_SYNTAX_GUARD_ID} ===`)
-    expect(text).toContain(`=== end hook:${HOOK_SYNTAX_GUARD_ID} ===`)
-    expect(text).toContain(`=== hook:${HOOK_LINE_COUNT_GUARD_ID} ===`)
-    expect(text).toContain(`=== end hook:${HOOK_LINE_COUNT_GUARD_ID} ===`)
-    expect(text).toMatch(/syntax-guard: 通过/)
-    expect(text).toMatch(/line-count-guard: 通过/)
+    const reports = await runCodeGuardHooks('fs::write_file', { path: file }, ctx)
+    expect(reports).toHaveLength(2)
+    expect(reports.map((r) => r.pluginId)).toEqual([HOOK_SYNTAX_GUARD_ID, HOOK_LINE_COUNT_GUARD_ID])
+    expect(reports.every((r) => r.inject === false)).toBe(true)
+    expect(reports[0]?.status).toBe('pass')
+    expect(reports[1]?.status).toBe('pass')
+    expect(reports[1]?.summary).toMatch(/行/)
+    const applied = applyHookReports({ content: [{ type: 'text', text: 'done' }] }, reports)
+    expect(applied.hooks).toEqual(reports)
+    const text = applied.content[0]?.type === 'text' ? applied.content[0].text : ''
+    expect(text).toBe('done')
+    expect(text).not.toContain('=== hook:')
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('语法错误时 syntax-guard 报告错误，line-count 仍正常', async () => {
+  it('语法错误时仅 syntax-guard 注入，line-count 仍展示且不注入', async () => {
     const dir = tmpDir()
     const file = join(dir, 'bad.ts')
     writeFileSync(file, 'const x: number = ;\n')
     const ctx = makeCtx(dir)
-    const text = await runCodeGuardHooks('fs::write_file', { path: file }, ctx)
-    expect(text).toMatch(/syntax-guard: 发现语法错误/)
-    expect(text).toMatch(/请修复语法错误后继续/)
-    expect(text).toMatch(/line-count-guard: 通过/)
+    const reports = await runCodeGuardHooks('fs::write_file', { path: file }, ctx)
+    const syntax = reports.find((r) => r.pluginId === HOOK_SYNTAX_GUARD_ID)
+    const lines = reports.find((r) => r.pluginId === HOOK_LINE_COUNT_GUARD_ID)
+    expect(syntax?.inject).toBe(true)
+    expect(syntax?.status).toBe('fail')
+    expect(syntax?.detail).toMatch(/syntax-guard: 发现语法错误/)
+    expect(syntax?.detail).toMatch(/请修复语法错误后继续/)
+    expect(lines?.inject).toBe(false)
+    expect(lines?.status).toBe('pass')
+    const applied = applyHookReports({ content: [{ type: 'text', text: 'done' }] }, reports)
+    const text = applied.content[0]?.type === 'text' ? applied.content[0].text : ''
+    expect(text).toContain(`=== hook:${HOOK_SYNTAX_GUARD_ID} ===`)
+    expect(text).not.toContain(`=== hook:${HOOK_LINE_COUNT_GUARD_ID} ===`)
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('超过 1000 行时 line-count-guard 提示拆分', async () => {
+  it('超过 1000 行时仅 line-count-guard 注入', async () => {
     const dir = tmpDir()
     const file = join(dir, 'big.ts')
-    const lines = Array.from({ length: 1001 }, (_, i) => `const v${i} = ${i};`).join('\n')
-    writeFileSync(file, lines)
+    const src = Array.from({ length: 1001 }, (_, i) => `const v${i} = ${i};`).join('\n')
+    writeFileSync(file, src)
     const ctx = makeCtx(dir)
-    const text = await runCodeGuardHooks('fs::write_file', { path: file }, ctx)
-    expect(text).toMatch(/line-count-guard: 超限/)
-    expect(text).toMatch(/请拆分该文件/)
+    const reports = await runCodeGuardHooks('fs::write_file', { path: file }, ctx)
+    const syntax = reports.find((r) => r.pluginId === HOOK_SYNTAX_GUARD_ID)
+    const lines = reports.find((r) => r.pluginId === HOOK_LINE_COUNT_GUARD_ID)
+    expect(syntax?.inject).toBe(false)
+    expect(lines?.inject).toBe(true)
+    expect(lines?.status).toBe('fail')
+    expect(lines?.detail).toMatch(/line-count-guard: 超限/)
+    expect(lines?.detail).toMatch(/请拆分该文件/)
+    const applied = applyHookReports({ content: [{ type: 'text', text: 'done' }] }, reports)
+    const text = applied.content[0]?.type === 'text' ? applied.content[0].text : ''
+    expect(text).toContain(`=== hook:${HOOK_LINE_COUNT_GUARD_ID} ===`)
+    expect(text).not.toContain(`=== hook:${HOOK_SYNTAX_GUARD_ID} ===`)
     rmSync(dir, { recursive: true, force: true })
   })
 
   it('非代码工具不触发', async () => {
     const dir = tmpDir()
     const ctx = makeCtx(dir)
-    const text = await runCodeGuardHooks('misc::calc', { a: 1, op: 'add', b: 2 }, ctx)
-    expect(text).toBe('')
+    const reports = await runCodeGuardHooks('misc::calc', { a: 1, op: 'add', b: 2 }, ctx)
+    expect(reports).toEqual([])
     rmSync(dir, { recursive: true, force: true })
   })
 })
@@ -202,6 +231,7 @@ describe('内置 hook 插件条目（PluginHubService.list）', () => {
         expect(h.tools).toEqual([])
         expect(h.readonly).toBe(true)
         expect(h.loaded).toBe(true)
+        expect(h.statusMessage).toMatch(/始终启用/)
       }
     } finally {
       const { rmSync } = await import('node:fs')

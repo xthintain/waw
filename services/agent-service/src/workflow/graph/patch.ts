@@ -3,7 +3,6 @@
 import type { WorkflowInputValue, WorkflowPrompt } from '@waw/shared-types'
 import { isWorkflowLink } from './types'
 import { getNodeDefinition } from '../nodes/catalog'
-import { listInputEntries } from '../nodes/comfy-schema'
 import { validateWorkflowPrompt } from './validate'
 import { layerLogger } from '../../shared/logger'
 
@@ -259,11 +258,4 @@ function collectRefs(node: { inputs?: Record<string, WorkflowInputValue> }): Set
   }
   for (const v of Object.values(node.inputs ?? {})) walk(v)
   return set
-}
-
-/** 供前端 / 工具在展示可编辑字段时参考：列出某节点的必填+可选输入名。 */
-export function listEditableFields(classType: string): string[] {
-  const def = getNodeDefinition(classType)
-  if (!def) return []
-  return listInputEntries(def).map((e) => e.name)
 }

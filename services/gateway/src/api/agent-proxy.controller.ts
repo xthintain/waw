@@ -1,4 +1,5 @@
 // agent-service 目录代理：/api/agents|/sessions|/tools → agent-service（JWT 由 gateway 守卫校验）。
+import { createHash } from 'node:crypto'
 import {
   Body,
   Controller,
@@ -18,6 +19,13 @@ import type { GatewayConfig } from '../config/config'
 import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('agent-proxy', 'http')
+
+function treeRootId(body: unknown): string | undefined {
+  if (!body || typeof body !== 'object') return undefined
+  const root = (body as { root?: unknown }).root
+  if (typeof root !== 'string' || !root.trim()) return undefined
+  return createHash('sha256').update(root.trim()).digest('hex').slice(0, 12)
+}
 
 @Controller('api')
 export class AgentProxyController {
@@ -386,6 +394,14 @@ export class AgentProxyController {
     return this.forward(req, '/tree/netdisk/status', 'POST', body)
   }
 
+  @Post('tree/netdisk/audit')
+  treeNetdiskAudit(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/tree/netdisk/audit', 'POST', body)
+  }
+
   @Post('tree/netdisk/auth/begin')
   treeNetdiskAuthBegin(
     @Req() req: FastifyRequest,
@@ -443,6 +459,14 @@ export class AgentProxyController {
   ): Promise<{ status: number; body: unknown }> {
     const q = path != null && path !== '' ? `?path=${encodeURIComponent(path)}` : ''
     return this.forward(req, `/workspaces/browse${q}`, 'GET')
+  }
+
+  @Post('workspaces/directories')
+  createWorkspaceDirectory(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/workspaces/directories', 'POST', body)
   }
 
   @Get('workspaces/:id')
@@ -658,36 +682,81 @@ export class AgentProxyController {
   ): Promise<{ status: number; body: unknown }> {
     const requestId = (req.headers['x-request-id'] as string | undefined) ?? req.id
     const started = Date.now()
+    const isTree = path.startsWith('/tree/')
+    const rootId = isTree ? treeRootId(body) : undefined
     log.info({ requestId, method, path, event: 'agent.proxy.start' }, 'forward to agent-service')
+    if (isTree) {
+      log.info(
+        {
+          requestId,
+          method,
+          treeMethod: path.slice('/tree/'.length),
+          rootId,
+          event: 'tree.proxy.start',
+        },
+        'tree proxy start',
+      )
+    }
     try {
       const result = await this.proxy.forward(this.cfg.agentServiceUrl, path, method, body, {
         authorization: req.headers.authorization,
         'x-request-id': requestId,
       })
+      const ms = Date.now() - started
       log.info(
         {
           requestId,
           method,
           path,
           status: result.status,
-          ms: Date.now() - started,
+          ms,
           event: 'agent.proxy.done',
         },
         'forward to agent-service done',
       )
+      if (isTree) {
+        log.info(
+          {
+            requestId,
+            method,
+            treeMethod: path.slice('/tree/'.length),
+            rootId,
+            status: result.status,
+            ms,
+            event: 'tree.proxy.done',
+          },
+          'tree proxy done',
+        )
+      }
       return result
     } catch (err) {
+      const error = err instanceof Error ? err.message : String(err)
+      const ms = Date.now() - started
       log.error(
         {
           requestId,
           method,
           path,
-          err: err instanceof Error ? err.message : String(err),
-          ms: Date.now() - started,
+          err: error,
+          ms,
           event: 'agent.proxy.failed',
         },
         'forward to agent-service failed',
       )
+      if (isTree) {
+        log.error(
+          {
+            requestId,
+            method,
+            treeMethod: path.slice('/tree/'.length),
+            rootId,
+            error,
+            ms,
+            event: 'tree.proxy.failed',
+          },
+          'tree proxy failed',
+        )
+      }
       throw err
     }
   }

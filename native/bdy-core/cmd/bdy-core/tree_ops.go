@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 
 	"baiduyunStorage/internal/bdynd"
@@ -35,15 +36,63 @@ func (c *core) ensureRepo(root string) (*bdynd.Repo, error) {
 	return &created, nil
 }
 
+// consumeGitEvents imports real external Git commits before a tree operation
+// reads or writes the local timeline. It is local-only and idempotent.
+func (c *core) consumeGitEvents(ctx context.Context, r bdynd.Repo, store *timeline.Store) error {
+	existing, err := store.ListAllNodes()
+	if err != nil {
+		return err
+	}
+	known := map[string]struct{}{}
+	for _, node := range existing {
+		if node.GitSHA != "" {
+			known[node.GitSHA] = struct{}{}
+		}
+	}
+	consumed, err := bdynd.ConsumeGitCommitEvents(ctx, r, store)
+	if err != nil || consumed == 0 {
+		return err
+	}
+	events, err := bdynd.ReadGitCommitEvents(r)
+	if err != nil {
+		return err
+	}
+	for _, event := range events {
+		if _, exists := known[event.SHA]; exists {
+			continue
+		}
+		node, err := store.DB.NodeByGitSHA(event.SHA)
+		if err != nil || node.GitSHA == "" {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		objects, err := store.DB.ObjectsForBlock("node-" + node.CommitID)
+		if err != nil {
+			return err
+		}
+		oids := make([]string, 0, len(objects))
+		for _, object := range objects {
+			oids = append(oids, object.ObjectID)
+		}
+		_ = c.afterLocalSnapshot(ctx, store, r, timeline.PendingSync{CommitID: node.CommitID, BlockID: "node-" + node.CommitID, Branch: "git/" + node.Branch, ObjectIDs: oids, RequestID: timeline.RequestID(ctx)})
+	}
+	return nil
+}
+
 func metaToInfo(n timeline.NodeMeta) nodeInfo {
-	parent := n.ParentID
 	return nodeInfo{
-		CommitID: n.CommitID,
-		ParentID: parent,
-		Branch:   n.Branch,
-		Seq:      n.Seq,
-		Message:  n.Message,
-		TimeMs:   n.TimestampMs,
+		CommitID:      n.CommitID,
+		ParentID:      n.ParentID,
+		Branch:        n.Branch,
+		Seq:           n.Seq,
+		Message:       n.Message,
+		TimeMs:        n.TimestampMs,
+		GitSHA:        n.GitSHA,
+		GitParentSHA:  n.GitParentSHA,
+		ManifestOID:   n.ManifestOID,
+		FormatVersion: n.FormatVersion,
 	}
 }
 
@@ -56,7 +105,9 @@ func (c *core) listNodes(root string) (listResult, error) {
 	if err != nil {
 		return listResult{}, err
 	}
-	defer store.Close()
+	if err := c.consumeGitEvents(context.Background(), *r, store); err != nil {
+		return listResult{}, err
+	}
 	nodes, err := store.ListAllNodes()
 	if err != nil {
 		return listResult{}, err
@@ -84,7 +135,14 @@ func (c *core) snapshotTree(ctx context.Context, p snapshotParams) (snapshotResu
 	if err != nil {
 		return snapshotResult{}, err
 	}
-	defer store.Close()
+	if err := c.consumeGitEvents(ctx, *r, store); err != nil {
+		return snapshotResult{}, err
+	}
+
+	manifestRef, manifestRefs, err := bdynd.CaptureWorkingTreeManifest(*r, store)
+	if err != nil {
+		return snapshotResult{}, err
+	}
 
 	existing, err := store.ListAllNodes()
 	if err != nil {
@@ -114,23 +172,34 @@ func (c *core) snapshotTree(ctx context.Context, p snapshotParams) (snapshotResu
 	if err != nil {
 		return snapshotResult{}, err
 	}
-	seq++
-
 	node := timeline.NodeMeta{
-		CommitID:    commit.OID,
-		ParentID:    parentID,
-		Branch:      branch,
-		Seq:         seq,
-		Author:      authorOf(*r),
-		TimestampMs: uint64(commit.Time.UnixMilli()),
-		Message:     commit.Message,
+		CommitID:      commit.OID,
+		ParentID:      parentID,
+		Branch:        branch,
+		Seq:           seq + 1,
+		Author:        authorOf(*r),
+		TimestampMs:   uint64(commit.Time.UnixMilli()),
+		Message:       commit.Message,
+		ManifestOID:   manifestRef.ObjectID,
+		FormatVersion: 1,
+	}
+	// A clean Git worktree gives this legacy snapshot a stable, real-Git anchor.
+	// Dirty/non-Git projects remain fully supported as legacy timeline nodes.
+	if info, err := bdynd.ReadGitCommitInfo(r.Root); err == nil {
+		node.GitSHA = info.SHA
+		node.GitParentSHA = info.ParentSHA
 	}
 	if err := store.AppendNode(ctx, node); err != nil {
 		return snapshotResult{}, err
 	}
 	blockID := "node-" + node.CommitID
+	for _, ref := range manifestRefs {
+		if err := store.DB.RecordObject(ref, blockID); err != nil {
+			return snapshotResult{}, err
+		}
+	}
 	var ops []timeline.DeltaOp
-	var refs []timeline.ObjectRef
+	refs := append([]timeline.ObjectRef(nil), manifestRefs...)
 	if len(p.Conversation) > 0 && string(p.Conversation) != "null" {
 		ref, err := store.WriteConversationBlob(p.Conversation, blockID)
 		if err != nil {
@@ -156,11 +225,13 @@ func (c *core) snapshotTree(ctx context.Context, p snapshotParams) (snapshotResu
 	for _, ref := range refs {
 		oids = append(oids, ref.ObjectID)
 	}
+	store.Log.Log(ctx, timeline.LogEvent{Op: "snapshot.local.done", BlockID: blockID, Message: "node and conversation persisted locally"})
 	sync := c.afterLocalSnapshot(ctx, store, *r, timeline.PendingSync{
 		CommitID:  node.CommitID,
 		BlockID:   blockID,
 		Branch:    node.Branch,
 		ObjectIDs: oids,
+		RequestID: timeline.RequestID(ctx),
 	})
 	return snapshotResult{
 		CommitID: node.CommitID,
@@ -179,29 +250,65 @@ func (c *core) switchNode(ctx context.Context, p switchParams) (map[string]inter
 	if err != nil {
 		return nil, err
 	}
-	if !bdynd.LooksLikeWawMonorepo(r.Root) {
-		if err := bdynd.Checkout(*r, p.CommitID); err != nil {
-			return nil, err
-		}
-	}
-	if err := bdynd.UpdateHead(*r, p.CommitID); err != nil {
-		return nil, err
-	}
 	store, err := c.localStore(*r)
 	if err != nil {
 		return nil, err
 	}
-	defer store.Close()
-	if err := store.UpdateRef(ctx, "HEAD", p.CommitID); err != nil {
+	if err := c.consumeGitEvents(ctx, *r, store); err != nil {
 		return nil, err
 	}
-	conv, err := store.LoadConversationJSON(p.CommitID)
+	nodes, err := store.ListAllNodes()
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]interface{}{
-		"commitId": p.CommitID,
+	var node *timeline.NodeMeta
+	for i := range nodes {
+		if nodes[i].CommitID == p.CommitID {
+			node = &nodes[i]
+			break
+		}
 	}
+	if node == nil {
+		return nil, fmt.Errorf("timeline node %q not found", p.CommitID)
+	}
+
+	store.Transfer = c.liveTransfer()
+	var conv []byte
+	if node.ManifestOID != "" {
+		if bdynd.LooksLikeWawMonorepo(r.Root) {
+			return nil, fmt.Errorf("refusing to restore the running WAW monorepo in place; use an isolated worktree")
+		}
+		if err := bdynd.RestoreWorkingTreeManifest(ctx, *r, store, node.ManifestOID); err != nil {
+			return nil, err
+		}
+		conv, err = store.LoadConversationJSONEnsured(ctx, p.CommitID)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if !bdynd.LooksLikeWawMonorepo(r.Root) {
+			if err := bdynd.Checkout(*r, p.CommitID); err != nil {
+				return nil, err
+			}
+		}
+		conv, err = store.LoadConversationJSONEnsured(ctx, p.CommitID)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// Advance checkout state only after the file and conversation payloads have
+	// been restored and verified successfully. Git nodes have a git:<sha> ID,
+	// not a legacy bdynd commit object, so never place them in bdynd's HEAD.
+	if node.GitSHA == "" {
+		if err := bdynd.UpdateHead(*r, p.CommitID); err != nil {
+			return nil, err
+		}
+	}
+	if err := store.UpdateRef(ctx, "HEAD", p.CommitID); err != nil {
+		return nil, err
+	}
+	out := map[string]interface{}{"commitId": p.CommitID}
 	if len(conv) > 0 {
 		var raw json.RawMessage = conv
 		out["conversation"] = raw
@@ -218,7 +325,9 @@ func (c *core) currentCheckout(root string) (map[string]interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer store.Close()
+	if err := c.consumeGitEvents(context.Background(), *r, store); err != nil {
+		return nil, err
+	}
 	id, err := store.DB.Ref("HEAD")
 	if err != nil {
 		id = ""
@@ -246,4 +355,3 @@ func timelineStatusLocal(root string) (map[string]interface{}, error) {
 	defer store.Close()
 	return store.Status(context.Background())
 }
-

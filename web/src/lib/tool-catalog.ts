@@ -2,8 +2,6 @@
 // 工具名不硬编码在业务组件里；统一从此字典 + 后端 GET /tools/catalog 解析。
 // 设计：canonical 名 → 能力特征标记（用于渲染分支）；category → 展示元数据（icon/bar/badge）。
 
-import type { ToolCatalogEntry, ToolDefinition } from '@waw/shared-types'
-
 /** 分类展示元数据（icon / 卡片配色）。 */
 export interface CategoryMeta {
   icon: string
@@ -44,6 +42,12 @@ export const TOOL_CATEGORY_META: Record<string, CategoryMeta> = {
   workspace: { icon: '📁', bar: 'border-sky-200 bg-sky-50/80', badge: 'bg-sky-100 text-sky-800' },
   code: { icon: '🗺️', bar: 'border-lime-200 bg-lime-50/80', badge: 'bg-lime-100 text-lime-800' },
   misc: { icon: '🔧', bar: 'border-gray-200 bg-gray-50/90', badge: 'bg-gray-200 text-gray-700' },
+  ui: {
+    icon: '🖼️',
+    bar: 'border-fuchsia-200 bg-fuchsia-50/80',
+    badge: 'bg-fuchsia-100 text-fuchsia-800',
+  },
+  bdy: { icon: '☁️', bar: 'border-sky-200 bg-sky-50/80', badge: 'bg-sky-100 text-sky-800' },
 }
 
 export const TOOL_CATEGORY_DEFAULT: CategoryMeta = {
@@ -63,13 +67,20 @@ export function categoryMeta(category?: string): CategoryMeta {
 export interface ToolCapability {
   /** 属 shell 类：参数用原文 command 展示、结果解析为 {stdout,stderr} */
   isShell: boolean
+  /** apply_patch：patch 用原文展示，避免 JSON.stringify 把真换行显示成 \\n */
+  isPatch: boolean
   /** workflow run/fill_run：tool_result 需挂进度轨 */
   isWorkflowRun: boolean
   /** plugin install：结果 JSON 需结构化展示 */
   isInstall: boolean
 }
 
-const EMPTY_CAP: ToolCapability = { isShell: false, isWorkflowRun: false, isInstall: false }
+const EMPTY_CAP: ToolCapability = {
+  isShell: false,
+  isPatch: false,
+  isWorkflowRun: false,
+  isInstall: false,
+}
 
 /**
  * 从工具名 + 分类推断能力特征。
@@ -80,25 +91,18 @@ export function toolCapability(name: string, category?: string): ToolCapability 
   const cat = category || n.split('::')[0] || ''
   // shell 族（shell::exec / bash / run_command 兼容历史）
   if (cat === 'shell' || n === 'bash' || n === 'run_command') {
-    return { isShell: true, isWorkflowRun: false, isInstall: false }
+    return { isShell: true, isPatch: false, isWorkflowRun: false, isInstall: false }
   }
-  // workflow 族且为 run / fill_run
+  if (n === 'cmd::apply_patch' || n === 'fs::apply_patch' || n.endsWith('::apply_patch')) {
+    return { isShell: false, isPatch: true, isWorkflowRun: false, isInstall: false }
+  }
   if (cat === 'workflow' && (n.endsWith('::run') || n.endsWith('::fill_run'))) {
-    return { isShell: false, isWorkflowRun: true, isInstall: false }
+    return { isShell: false, isPatch: false, isWorkflowRun: true, isInstall: false }
   }
-  // plugin 族且为 install
   if (cat === 'plugin' && n.endsWith('::install')) {
-    return { isShell: false, isWorkflowRun: false, isInstall: true }
+    return { isShell: false, isPatch: false, isWorkflowRun: false, isInstall: true }
   }
   return EMPTY_CAP
-}
-
-/** 从 ToolDefinition 或 catalog 条目构造能力特征。 */
-export function capFromDef(d: Pick<ToolDefinition, 'name' | 'category'>): ToolCapability {
-  return toolCapability(d.name, d.category)
-}
-export function capFromEntry(e: Pick<ToolCatalogEntry, 'name' | 'category'>): ToolCapability {
-  return toolCapability(e.name, e.category)
 }
 
 /** canonical 名裁剪为展示名（与后端 toDisplayName 一致）：`cmd::` 去前缀。 */

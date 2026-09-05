@@ -30,9 +30,11 @@ describe('buildAnthropicBody tool_result', () => {
     expect(body).not.toHaveProperty('temperature')
     const out = body.messages as Array<{ role: string; content: unknown }>
 
-    expect(out.map((m) => m.role)).toEqual(['user', 'assistant', 'assistant', 'user'])
-    expect(JSON.stringify(out[1]!.content)).toContain('已完成工具')
-    const asstBlocks = out[2]!.content as Array<{ type: string; id?: string }>
+    expect(out.map((m) => m.role)).toEqual(['user', 'user', 'assistant', 'user'])
+    expect(JSON.stringify(out[1]!.content)).toContain('非当前调用')
+    expect(JSON.stringify(out[1]!.content)).toContain('class_type')
+    const asstBlocks = out[2]!.content as Array<{ type: string; id?: string; text?: string }>
+    expect(asstBlocks.some((b) => b.type === 'text' && b.text === '先查节点')).toBe(true)
     expect(asstBlocks.filter((b) => b.type === 'tool_use').map((b) => b.id)).toEqual(['call_2'])
     const blocks = out[3]!.content as Array<{ type: string; tool_use_id: string }>
     expect(blocks).toHaveLength(1)

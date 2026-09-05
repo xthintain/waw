@@ -7,6 +7,7 @@ import { browserUseHandler, browserUseTool } from './browser-use.tool'
 import { datetimeHandler, datetimeTool } from './datetime.tool'
 import { echoHandler, echoTool } from './echo.tool'
 import { humanInputHandler, humanInputTool } from './human-input.tool'
+import { presentHandler, presentTool } from './present.tool'
 import { httpFetchHandler, httpFetchTool } from './http-fetch.tool'
 import { webSearchHandler, webSearchTool } from './web-search.tool'
 import { shellExecHandler, shellExecTool, registerShellExecTool } from './shell-exec.tool'
@@ -14,6 +15,8 @@ import { registerSwitchWorkspaceTool } from './switch-workspace.tool'
 import { registerToolManagementTools } from './tool-management.tools'
 import { registerWorkspaceFsTools } from './workspace-fs.tools'
 import { registerReadImageTool } from './read-image.tool'
+import { registerListModelsTool } from './list-models.tool'
+import { registerBdyNetdiskTools } from './bdy-netdisk.tools'
 import { registerE2bSandboxTool } from './e2b-sandbox.tool'
 import { registerEnvdManageTool } from './envd-manage.tool'
 import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
@@ -22,6 +25,8 @@ import type { SshRemoteService } from '../remote/ssh-remote.service'
 import type { WorkspaceProjectsStore } from '../workspaces/workspace-projects.store'
 import type { SessionStore } from '../session-store'
 import type { LlmHubService } from '../llm-hub/llm-hub.service'
+import type { SessionToolDisableStore } from './session-tool-disables'
+import type { BdyCoreService } from '../bdy/bdy-core.service'
 import { registerInstallPluginTool } from './install-plugin.tool'
 import { registerImportPluginsTool } from './import-plugins.tool'
 import { registerPluginLifecycleTools } from './plugin-lifecycle.tools'
@@ -53,6 +58,8 @@ export function registerBuiltinTools(
     projects?: WorkspaceProjectsStore
     sessions?: SessionStore
     llmHub?: LlmHubService
+    disableStore?: SessionToolDisableStore
+    bdy?: BdyCoreService
   },
 ): void {
   const wrap = (def: typeof echoTool, handler: typeof echoHandler) =>
@@ -85,7 +92,7 @@ export function registerBuiltinTools(
       projects: opts?.projects,
       sessions: opts?.sessions,
     })
-    registerToolManagementTools(registry, settings, remote)
+    registerToolManagementTools(registry, settings, remote, opts?.disableStore)
     registerE2bSandboxTool(registry, settings)
     registerEnvdManageTool(registry)
   } else {
@@ -93,6 +100,11 @@ export function registerBuiltinTools(
   }
   wrap(browserUseTool, browserUseHandler)
   wrap(humanInputTool, humanInputHandler)
+  wrap(presentTool, presentHandler)
+  registerBdyNetdiskTools(registry, opts?.bdy)
+  if (opts?.llmHub) {
+    registerListModelsTool(registry, opts.llmHub)
+  }
   if (opts?.sessions) {
     registerSetSessionTitleTool(registry, opts.sessions)
   }

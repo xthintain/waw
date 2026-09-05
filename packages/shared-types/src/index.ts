@@ -41,7 +41,13 @@ export interface SessionMessage {
 }
 
 /** /goal 持久目标状态（对齐 Codex CLI Goals 生命周期） */
-export type SessionGoalStatus = 'active' | 'paused' | 'complete' | 'cleared'
+export type SessionGoalStatus =
+  'clarifying' | 'awaiting_confirm' | 'active' | 'paused' | 'interrupted' | 'complete' | 'cleared'
+
+export type SessionGoalPauseReason = 'user' | 'interrupt' | 'disconnect' | 'max_iterations'
+
+/** 服务端 pursuit 轮询相位（不进 UI 长文） */
+export type SessionGoalPursuitPhase = 'clarify' | 'audit' | 'continue'
 
 export interface SessionGoal {
   objective: string
@@ -55,6 +61,10 @@ export interface SessionGoal {
   tokenBudget?: number
   /** 服务端自动续跑轮次（不含用户首条） */
   iterationCount: number
+  /** subagent 澄清后的验收口径 */
+  clarifiedObjective?: string
+  pauseReason?: SessionGoalPauseReason
+  pursuitPhase?: SessionGoalPursuitPhase
 }
 
 /** Plan 模式：建项目 / 做功能 / 解问题 */
@@ -91,13 +101,68 @@ export interface SessionPlan {
 
 export type PlanHitlAction = 'create' | 'update_todo' | 'delete_todo' | 'clear'
 
-/** HITL 等待态：普通提问、Shell 黑名单、工作区切换、Plan 工具审批。 */
+/** HITL 种类：提问、审批、向用户展示并选择。 */
+export type HitlKind =
+  'prompt' | 'shell_approval' | 'workspace_switch' | 'plan_approval' | 'present'
+
+/** 展示给用户的一项：图/文件走 previewUrl；图示/文走内联源；html 为卡片内隔离片段。 */
+export type PresentItemKind = 'image' | 'file' | 'mermaid' | 'markdown' | 'text' | 'html'
+
+export type PresentSelectMode = 'pick_one' | 'pick_many' | 'confirm'
+
+/** 隔离画廊排版：nine=三列方形九宫格；grid=自适应；list/row；custom=模型 html 为主。 */
+export type PresentLayout = 'nine' | 'grid' | 'list' | 'row' | 'custom'
+
+/** 展示项归属：审计/checkpoint 用；不含绝对路径与文件字节。 */
+export type PresentOriginKind = 'workspace' | 'https' | 'data_url' | 'inline'
+
+export interface PresentProvenance {
+  origin: PresentOriginKind
+  /** 相对 primary 根；workspace 来源 */
+  relPath?: string
+  /** https 来源的完整 URL */
+  url?: string
+  /** data_url 内容 sha256 hex，便于对账、不落原字节 */
+  contentSha256?: string
+  size?: number
+}
+
+export interface PresentItem {
+  id: string
+  kind: PresentItemKind
+  title?: string
+  caption?: string
+  /** 工作区文件预览：相对 /api 的路径（JWT 拉取）或 https URL */
+  previewUrl?: string
+  mime?: string
+  filename?: string
+  size?: number
+  mermaid?: string
+  markdown?: string
+  text?: string
+  /** kind=html：卡片内 HTML 片段（服务端/前端会消毒） */
+  html?: string
+  provenance?: PresentProvenance
+}
+
+export interface PresentHitl {
+  mode: PresentSelectMode
+  allowSkip: boolean
+  items: PresentItem[]
+  layout?: PresentLayout
+  /** 追加到默认皮肤之后的 CSS（消毒：禁 url/@import） */
+  css?: string
+  /** 替换画廊 DOM；可用 {{cards}} 嵌入默认卡片。点选须 data-present-id */
+  html?: string
+}
+
+/** HITL 等待态：普通提问、Shell 黑名单、工作区切换、Plan 工具审批、展示选择。 */
 export interface PendingHitl {
   callId: string
   prompt: string
   /** 所属会话：多标签 sync / hitl_resolved 时按会话清弹窗 */
   sessionId?: string
-  kind?: 'prompt' | 'shell_approval' | 'workspace_switch' | 'plan_approval'
+  kind?: HitlKind
   shell?: { command: string; matchedRule: string }
   workspace?: {
     /** move_workspace | move_session | set_global */
@@ -117,6 +182,8 @@ export interface PendingHitl {
     /** 默认 30000；超时服务端自动同意 */
     timeoutMs: number
   }
+  /** ui::present：卡片画廊，用户选择后 hitl_response JSON */
+  present?: PresentHitl
 }
 
 /** 断点摘要：重连 sync 时下发，前端据此展示续跑/HITL。 */
@@ -239,8 +306,9 @@ export type AgentStreamEvent =
       callId: string
       requestId: string
       sessionId?: string
-      /** 缺省等同 prompt（human_input）；shell_approval / workspace_switch / plan_approval 为确认弹窗 */
-      kind?: 'prompt' | 'shell_approval' | 'workspace_switch' | 'plan_approval'
+      /** 缺省等同 prompt（human_input）；审批弹窗或 ui::present 画廊 */
+      kind?: HitlKind
+      present?: PresentHitl
       shell?: { command: string; matchedRule: string }
       workspace?: {
         mode?: 'move_workspace' | 'move_session' | 'set_global'
@@ -436,7 +504,7 @@ export type AgentControlMessage =
   | {
       type: 'goal_control'
       sessionId: string
-      action: 'set' | 'pause' | 'resume' | 'clear' | 'get'
+      action: 'set' | 'pause' | 'resume' | 'clear' | 'get' | 'confirm'
       /** set 时必填；最长 4000 字符 */
       objective?: string
     }
@@ -527,6 +595,19 @@ export interface BrowseDirectoryResult {
   /** 是否存在/可访问 */
   ok: boolean
   error?: string
+}
+
+/** 在已存在父目录下创建一个单层工作区目录。 */
+export interface CreateWorkspaceDirectoryRequest {
+  /** 已存在的绝对父目录 */
+  parentPath: string
+  /** 单层文件夹名，不可包含路径分隔符 */
+  name: string
+}
+
+export interface CreateWorkspaceDirectoryResult {
+  /** 新建目录的绝对路径 */
+  path: string
 }
 
 export interface CreateWorkspaceProjectRequest {
@@ -641,6 +722,8 @@ export interface McpHubConfig {
   resolvedVersion?: string
   /** 项目本地安装目录（相对或绝对），如 data/plugins/<id> */
   installPath?: string
+  /** 最近一次成功连接时列出的工具名（进程未启动时供 search/load 解析） */
+  discoveredTools?: Array<{ name: string; description?: string }>
 }
 
 export interface SkillHubConfig {
@@ -806,7 +889,7 @@ export interface ToolDefinition {
   /** 所属 Hub 条目 id */
   pluginId?: string
   pluginName?: string
-  /** 内置工具族系（workflow/fs/shell/sandbox/plugin/tool/web/session/workspace/cmd/misc/code）；非内置工具缺省 */
+  /** 内置工具族系（workflow/fs/shell/sandbox/plugin/tool/web/session/workspace/cmd/misc/code/ui）；非内置工具缺省 */
   category?: string
   /** 内置工具使用规范（自动注入 system prompt 帮助段）；未填则不生成独立帮助条目 */
   usage?: string
@@ -827,6 +910,20 @@ export interface ToolCatalogEntry {
 export interface CallToolResult {
   content: Array<{ type: 'text'; text: string } | { type: 'json'; json: unknown }>
   isError?: boolean
+  /** 工具执行后 hook 报告：始终给 UI；inject=true 的才会追加进 content 给模型 */
+  hooks?: ToolHookReport[]
+}
+
+/** 内置 post-tool hook 在聊天工具卡上的展示项。 */
+export interface ToolHookReport {
+  pluginId: string
+  name: string
+  status: 'pass' | 'fail' | 'skip'
+  /** 是否已按 hookBlock 注入模型上下文 */
+  inject: boolean
+  summary: string
+  /** 完整检查正文，仅供 UI；不自动写入模型上下文 */
+  detail?: string
 }
 
 /** LLM wire 协议（对齐 @waw/llm-compat / cc-switch apiFormat） */
@@ -1161,3 +1258,5 @@ export interface LaunchWorkflowTemplateResult {
   template: WorkflowTemplate
   fillSlots: WorkflowFillSlot[]
 }
+
+export * from './turn-end.js'

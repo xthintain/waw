@@ -61,8 +61,24 @@ docker compose -f infra/docker-compose.yml up -d
 
 - `/plan <目标>` 创建有序 must-do（落盘 `{workspace}/.waw/plans/`，UI 面板展示）
 - 一次只推进当前项；`/plan clear` 或面板「清除」退出 TODO 态
-- 与 `/goal` 同时活跃时 **Goal 优先续跑**
+- 与 `/goal` 同时活跃时 **Goal 优先续跑**（澄清同意后审查/继续；输入框下状态条；`/goal resume` 恢复中断）
 - 详见 [`docs/plans/plan-mode.md`](docs/plans/plan-mode.md)
+
+## 工程树
+
+工程树用于给工作区目录做原地快照，并可在快照节点之间切换 checkout。启动本地环境后打开 `http://127.0.0.1:8787/trees`，或从侧栏进入「工程树」。
+
+- 顶栏项目下拉来自 `/api/workspaces`，每个项目使用自己的 `primaryRoot` 作为工程树根。
+- 「创建树」时可浏览并选择已有目录，或在当前目录新建一个单层文件夹；确认后该目录就是新项目的 `primaryRoot`，并在其中初始化 `.bdynd/` 后加载快照树。
+- 通过「新建文件夹」创建的项目根会自动初始化本地 Git：默认分支 `main`，且仅写该仓库局部身份 `WebUI Agent <agent@localhost>`；不会修改用户全局 Git 配置。已有目录不会被重新初始化或覆盖。
+- 新建文件夹只允许在已存在的绝对父目录下创建单层名称；不支持递归路径、`.` / `..`、路径分隔符或覆盖已有目录。
+- 快照、切换、当前 checkout 与网盘状态都走真实 `/api/tree/*`，不再维护纯前端 mock。快照在项目文件、节点和对话对象完成本地持久化并写入 SQLite 待同步队列后立即返回；网盘上传在后台进行，失败时保留 `index.sqlite` 中的任务、重试信息和分片续传状态。
+- 节点 block 仍先核对远端存在性；内容对象直接走百度 `precreate/upload`，由 `return_type=2` 秒传或正常上传完成，避免不稳定的对象父目录预查询。非秒传但缺少 `uploadId` 时任务保持 pending 并显示诊断，不会丢弃本地节点。
+- **同步审计**：每个提交的安全阶段历史保存在 `.bdynd/timeline/index.sqlite` 的 `sync_audit` 表，即使同步队列清空或进程重启也可查询。工程树选中节点后自动加载该提交的审计；记录只含提交/对象摘要、阶段、结果、尝试次数及安全的 HTTP/错误码/request ID，不含 token、密钥、完整路径或文件内容。
+- 切换节点是同步回溯：项目文件和对话记录都恢复成功后才更新 checkout。页面会显示回溯阶段，并在恢复期间锁定快照、节点切换、项目切换、刷新和网盘写操作。
+- **排查日志**：每次工程树 API 操作使用同一个 `requestId` 串联浏览器、gateway、agent-service、bdy-core 与后台网盘任务；可按该 ID 检查 `tree.proxy.*`、`tree.snapshot.*`、`tree.restore.*`、`bdy-core.sync.*`、`bdy-core.upload.*`。日志只记录 root/远端路径短摘要、节点/对象短标识、阶段、耗时和错误分类，不记录 token、会话/文件正文、文件名或完整本机路径。
+
+更多约定见 [`docs/project-principles.md`](docs/project-principles.md) 的 bdy-core 与工程树章节。
 
 ## Linux 本机部署
 

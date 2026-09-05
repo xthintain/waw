@@ -1,7 +1,7 @@
 // 消息画布：独立订阅 chat-messages store。
 // 策略：窗口内全量 flex 列表；顶哨兵触发 history_load。
 // 消息数极大（≥ VIRTUAL_THRESHOLD）时再用 measureElement 虚拟化。
-// 上翻稳定性：元素锚定还原 scroll + 禁止 content-visibility / LazyViewport 高度突变。
+// 上翻稳定性：元素锚定还原 scroll，并避免影响消息行高度的内容延迟策略。
 import { useCallback, useEffect, useLayoutEffect, useRef, type UIEvent } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { AttachmentRef } from '@waw/shared-types'
@@ -20,10 +20,17 @@ export function ChatCanvas({
   sessionLoading,
   onLoadOlder,
   onRegenerateLast,
+  regenerateLabel = '重新生成',
+  regenerateWhenIdle = false,
+  regenerateClassName = 'chat-regen-btn',
 }: {
   sessionLoading: boolean
   onLoadOlder?: () => void
   onRegenerateLast?: () => void
+  regenerateLabel?: string
+  /** 仅在最新助手回复结束后显示（流式中不出现） */
+  regenerateWhenIdle?: boolean
+  regenerateClassName?: string
 }) {
   const messages = useChatMessages((s) => s.messages)
   const hasMoreOlder = useChatMessages((s) => s.hasMoreOlder)
@@ -178,16 +185,35 @@ export function ChatCanvas({
           )}
           {body}
         </div>
-        {isLastAssistant && onRegenerateLast && !onlyWorkflowResult ? (
+        {isLastAssistant &&
+        onRegenerateLast &&
+        !onlyWorkflowResult &&
+        (!regenerateWhenIdle || !m.streaming) ? (
           <div className="mt-1">
             <button
               type="button"
-              className="chat-regen-btn"
+              className={regenerateClassName}
               onClick={onRegenerateLast}
-              title="重新生成这一轮"
-              aria-label="重新生成这一轮"
+              title={regenerateLabel === '刷新' ? '刷新本轮回复' : '重新生成这一轮'}
+              aria-label={regenerateLabel === '刷新' ? '刷新' : '重新生成这一轮'}
             >
-              重新生成
+              {regenerateLabel === '刷新' ? (
+                <svg
+                  viewBox="0 0 24 24"
+                  width="14"
+                  height="14"
+                  aria-hidden
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M3 12a9 9 0 1 0 3-6.7" />
+                  <path d="M3 4v5h5" />
+                </svg>
+              ) : null}
+              {regenerateLabel}
             </button>
           </div>
         ) : null}

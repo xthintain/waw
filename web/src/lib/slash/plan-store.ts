@@ -30,11 +30,6 @@ export function syncPlanFromServer(
   }
 }
 
-/** 仅清理指定会话的缓存（会话删除/归档时用）。 */
-export function clearPlanCache(sessionId: string | null | undefined): void {
-  if (sessionId && sessionId !== 'new') cachedPlans.delete(sessionId)
-}
-
 /** 发送前确认：仅 active Plan（paused/done/cleared 不弹） */
 export function isPlanActiveForSendConfirm(plan: SessionPlan | null | undefined): boolean {
   return Boolean(plan && plan.status === 'active')

@@ -86,7 +86,7 @@ export class PluginHubController {
   }
 
   /**
-   * 激活全部已安装插件并补连（WebUI 打开时调用）。
+   * 检查已安装插件配置，不拉起进程（WebUI 打开时调用）。
    * 对模型广告面仍由 brief 目录 + search_tools / load_tools 决定。
    */
   @Post('refresh-slots')

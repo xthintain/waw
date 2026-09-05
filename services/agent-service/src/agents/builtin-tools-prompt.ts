@@ -27,10 +27,14 @@ export const TOOL_CALLING_HARD_RULES = `## Tool calling（必须遵守）
 - **工具调用绝不写入正文**：真正要执行工具，就通过本轮 tools[] 发出结构化 tool_call（含其参数）；不要在正文打印「调用 workflow::xxx(…)」「参数：{…}」「结果：…」「占位 … 完成 …」这类文字来假装调用或假装有结果。`
 
 /** 从 registry 生成内置工具名目录（随注册表更新，避免手写遗漏）。 */
-export function formatBuiltinToolsCatalog(registry: ToolRegistry): string {
+export function formatBuiltinToolsCatalog(
+  registry: ToolRegistry,
+  toolSurface?: RunToolSurface,
+): string {
   const tools = registry
     .list()
     .filter(isBuiltinToolDef)
+    .filter((d) => !toolSurface?.isDisabled(d.name))
     .sort((a, b) => a.name.localeCompare(b.name))
   const lines = ['', '## 内置工具名目录', '- 下列工具已在 tools[] 提供完整 schema，可直接调用。']
   if (tools.length === 0) {
@@ -66,8 +70,11 @@ ${TOOL_CALLING_HARD_RULES}
 
 - 工具结果由界面卡片展示；正文用自然语言总结，勿粘贴 shell JSON。
 - 切换工作区：\`workspace::switch\`（须 HITL）：\`path\` 按目标根目录查/建工作区并迁入本会话（可用 \`workspaceName\` 命名新工作区；缺省取路径名；命中既有工作区则复用）；\`workspaceId\` 把会话迁回已有工作区（同一份历史，不复制记录）。多工作区关闭时 \`path\` 改全局根。
-- **Plan 模式**：\`cmd::plan::create\` / \`cmd::plan::update_todo\`（标题或状态）/ \`cmd::plan::delete_todo\` / \`cmd::plan::clear\` / \`cmd::plan::get\`（scaffold；写操作须 HITL，30s 默认同意）。一次只推进 **currentTodo**；与 \`/goal\` 同时活跃时 Goal 优先续跑。完整 TODO 只在 UI / \`.waw/plans\`。
+- **Plan 模式**：\`cmd::plan::create\` / \`cmd::plan::update_todo\`（标题或状态）/ \`cmd::plan::delete_todo\` / \`cmd::plan::clear\` / \`cmd::plan::get\`（scaffold；写操作须 HITL，30s 默认同意）。一次只推进 **currentTodo**；与 \`/goal\` 同时活跃时 Goal 优先续跑（先澄清再追求）。完整 TODO 只在 UI / \`.waw/plans\`。
 - **会话标题**：侧栏标题仍为默认「新会话」时，本轮尽早 function-call \`session::set_title\`（短中文摘要，≤40 字）；只需一次。
+- **向用户展示**：\`ui::present\` 在**聊天主页面**隔离画廊（默认九宫格，不是弹窗）。layout=nine|grid|list|row|custom；可用 css/html 改皮肤（\`{{cards}}\`、\`data-present-id\`）。kind 含 image/file/mermaid/markdown/text/html。
+- **百度网盘**：\`bdy::ls\` / \`bdy::search\` 查询；\`bdy::mkdir\` 创建目录；\`bdy::rm\` 删除；\`bdy::cp\` 复制；\`bdy::mv\` 移动。默认 cmd 空间 \`/apps/baiduyunStorage\`（对齐 bdy cmd）；整盘用 \`space=home\`。写操作走已登录网盘凭据，只读临时 token 会失败。
+- **指派子 agent 模型**：先 \`llm::list_models\` 取 Hub \`id\`，再 \`cmd::subagent\` 的 \`task.modelId\` 填该 id（也可用上游 model 名）。未指定则继承本轮主对话模型。
 - **扩展/插件**：\`tool::search\` → \`tool::load\`；插件 \`plugin::search\` / \`plugin::install\`（npm）/ \`plugin::import\`（Claude/Codex MCP 配置文本）/ \`plugin::list\` / \`plugin::configure\` / \`plugin::reload\` / \`plugin::uninstall\`（控制面本机，与是否绑定远程无关）。
 - **搜历史对话**：\`session::search_context\`。`
 
@@ -90,7 +97,7 @@ export function buildPostCompactSystemReminder(opts: {
     '## Available Skills',
     '- 下列为当前可用能力**目录**（压缩后重注入）。这不是 XML/skill 协议；真正调用只能走 function-call。',
     '- 完整 schema：内置已在 tools[]；扩展须 tool::search → tool::load，勿臆造参数。',
-    formatBuiltinToolsCatalog(opts.registry)
+    formatBuiltinToolsCatalog(opts.registry, opts.toolSurface)
       .trim()
       .replace(/^## 内置工具名目录/, '### Built-in tools'),
     opts.toolSurface

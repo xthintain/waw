@@ -513,8 +513,7 @@ const handlers: HandlerMap = {
     clearLiveRequest(event.requestId)
   },
 
-  goal_updated: (event, ctx) => {
-    if (ctx.sessionIdRef.current && event.sessionId !== ctx.sessionIdRef.current) return
+  goal_updated: (event) => {
     syncGoalFromServer(event.sessionId, event.goal)
   },
 
@@ -557,6 +556,7 @@ const handlers: HandlerMap = {
       shell: event.shell,
       workspace: event.workspace,
       plan: event.plan,
+      present: event.present,
     })
   },
 

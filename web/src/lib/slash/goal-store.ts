@@ -5,9 +5,26 @@ import type { SessionGoal } from '@waw/shared-types'
  * 按 sessionId 分键存储，避免多会话间 goal 互相覆盖（切会话不串 goal）。
  */
 const cachedGoals = new Map<string, SessionGoal>()
+let version = 0
+const listeners = new Set<() => void>()
+
+function emit(): void {
+  version += 1
+  for (const l of listeners) l()
+}
+
+export function subscribeGoals(onStoreChange: () => void): () => void {
+  listeners.add(onStoreChange)
+  return () => {
+    listeners.delete(onStoreChange)
+  }
+}
+
+export function getGoalStoreVersion(): number {
+  return version
+}
 
 export function readGoal(sessionId?: string | null): SessionGoal | null {
-  // 无指定会话（slash get 等历史调用）：返回最近一次同步的任一会话 goal（以 goal_updated 权威纠正）
   if (!sessionId || sessionId === 'new') {
     const last = [...cachedGoals.values()].pop()
     return last ? { ...last } : null
@@ -28,30 +45,44 @@ export function syncGoalFromServer(
   } else {
     cachedGoals.delete(sessionId)
   }
+  emit()
 }
 
-/** 仅清理指定会话的缓存（会话删除/归档时用）。 */
-export function clearGoalCache(sessionId: string | null | undefined): void {
-  if (sessionId && sessionId !== 'new') cachedGoals.delete(sessionId)
+export function goalWorkingObjective(goal: SessionGoal): string {
+  const clarified = goal.clarifiedObjective?.trim()
+  return clarified || goal.objective
+}
+
+export function formatGoalStatusLabel(goal: SessionGoal): string {
+  if (goal.status === 'complete') return '已达成'
+  if (goal.status === 'paused') return '已暂停'
+  if (goal.status === 'interrupted') return '异常暂停'
+  if (goal.status === 'cleared') return '已清除'
+  if (goal.status === 'clarifying') return '澄清中'
+  if (goal.status === 'awaiting_confirm') return '待确认'
+  return '进行中'
 }
 
 export function formatGoalStatusMessage(goal: SessionGoal | null): string {
   if (!goal || goal.status === 'cleared') return '当前无活跃目标'
-  const status =
-    goal.status === 'complete'
-      ? '已达成'
-      : goal.status === 'paused'
-        ? '已暂停'
-        : goal.status === 'active'
-          ? '进行中'
-          : '未激活'
   const budget =
     goal.tokenBudget != null
       ? `\nToken：${goal.tokensUsed} / ${goal.tokenBudget}`
       : `\nToken：${goal.tokensUsed}`
   return [
-    `目标：${goal.objective}`,
-    `状态：${status}`,
+    `目标：${goalWorkingObjective(goal)}`,
+    `状态：${formatGoalStatusLabel(goal)}`,
     `耗时：${goal.timeUsedSeconds}s · 续跑 ${goal.iterationCount} 轮${budget}`,
   ].join('\n')
+}
+
+export function shouldShowGoalStatusBar(goal: SessionGoal | null): boolean {
+  if (!goal) return false
+  return (
+    goal.status === 'clarifying' ||
+    goal.status === 'awaiting_confirm' ||
+    goal.status === 'active' ||
+    goal.status === 'paused' ||
+    goal.status === 'interrupted'
+  )
 }

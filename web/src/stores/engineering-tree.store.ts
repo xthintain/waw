@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { TreeSnapshotNode } from './tree-types'
 
 export type TreeViewMode = 'snapshots' | 'timeline'
+export type TreeOperationPhase = 'idle' | 'loading' | 'snapshotting' | 'syncing' | 'restoring'
 
 export interface EngineeringTreeState {
   /** 当前工程根（primaryRoot） */
@@ -30,9 +31,13 @@ export interface EngineeringTreeState {
   mode: TreeViewMode
   setMode: (mode: TreeViewMode) => void
 
-  /** 加载/保存中 */
+  /** 加载/保存中（兼容现有调用）；新代码优先读取 operationPhase。 */
   busy: boolean
   setBusy: (busy: boolean) => void
+
+  /** 当前树操作阶段；restoring 是强互斥锁，避免文件和对话恢复途中继续写入。 */
+  operationPhase: TreeOperationPhase
+  setOperationPhase: (phase: TreeOperationPhase) => void
 
   /** 错误 */
   error: string | null
@@ -62,6 +67,9 @@ export const useEngineeringTreeStore = create<EngineeringTreeState>((set) => ({
 
   busy: false,
   setBusy: (busy) => set({ busy }),
+
+  operationPhase: 'idle',
+  setOperationPhase: (operationPhase) => set({ operationPhase }),
 
   error: null,
   setError: (error) => set({ error }),

@@ -36,6 +36,7 @@ import { buildAgentSystemPrompt } from '../agents/build-agent-system-prompt'
 import { buildAgentsMdReminderForWorkspace } from '../agents/agents-md'
 import { buildPostCompactSystemReminder } from '../agents/builtin-tools-prompt'
 import { type ConversationMemory, type RunCheckpoint } from '../business/conversation-memory'
+import { presentArtifactStore } from '../business/tools/present-artifact.store'
 import { LlmHubService } from '../business/llm-hub/llm-hub.service'
 import { PrismaConversationMemory } from '../business/session/prisma-conversation-memory'
 import {
@@ -79,6 +80,9 @@ import {
   resolveExecutionRoots,
 } from '../business/workspaces/resolve-execution-roots'
 import {
+  buildGoalAuditPrompt,
+  buildGoalClarifyPrompt,
+  buildGoalPursueAfterConfirmPrompt,
   parseUpdateGoalComplete,
   SessionGoalService,
   validateGoalObjective,
@@ -91,9 +95,10 @@ import { schedulePlanApprovalTimeout } from '../business/plans/plan-approval-pol
 import { decidePursuitContinuation } from '../business/pursuit/decide-pursuit-continuation'
 import { applyPlanControl } from './apply-plan-control'
 import { PLAN_TOOL_NAMES } from '../business/tools/plan.tools'
-import { enrichInputForLlm } from '../business/ocr/enrich-input-for-llm'
+import { enrichInputForLlm, toUserLlmMessage } from '../business/ocr/enrich-input-for-llm'
 import { runReadImageOcr } from '../business/ocr/run-read-image-ocr'
 import { ocrSettingsLoaderForHub } from '../business/ocr/resolve-ocr-settings'
+import { SessionToolDisableStore } from '../business/tools/session-tool-disables'
 
 const log = rootLogger.child({ module: 'agent-gateway' })
 /** 流式半截助手落盘防抖：token 很密，不必每帧写 Redis/PG */
@@ -171,6 +176,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     @Inject(SshRemoteService) private readonly remote: SshRemoteService,
     @Inject(WorkspaceProjectsStore) private readonly workspaces: WorkspaceProjectsStore,
     @Inject(SchedulerService) private readonly scheduler: SchedulerService,
+    @Inject(SessionToolDisableStore) private readonly toolDisables: SessionToolDisableStore,
   ) {}
 
   /** 供 controller 查询：返回该用户当前所有活跃 run 的 sessionId（对话结束即消失，供前端对齐运行态） */
@@ -351,7 +357,13 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         this.send(client, { type: 'error', message: '运行队列不可用', requestId: '' })
         return
       }
-      const seq = live.run.actionQueue.pushUser(input, attachments)
+      const enriched = await this.enrichForSession(
+        sessionId,
+        input,
+        attachments,
+        client.accessToken,
+      )
+      const seq = live.run.actionQueue.pushUser(enriched.text, attachments, enriched.imageParts)
       log.info({ sessionId, userId: client.userId, seq }, 'queued user input')
       this.send(client, {
         type: 'queued',
@@ -556,6 +568,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     }
 
     let goal = goals.get(sessionId, userId)
+    let startRunPrompt: string | null = null
 
     try {
       switch (payload.action) {
@@ -566,12 +579,66 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           goal = goals.setObjective(sessionId, userId, objective)
           break
         }
-        case 'pause':
-          goal = goals.patchStatus(sessionId, userId, 'paused')
+        case 'pause': {
+          const live = this.findActiveRun(userId, sessionId)
+          if (live) {
+            live.run.reason = 'user_interrupt'
+            live.run.ac.abort()
+          }
+          goal = goals.pause(sessionId, userId, 'user')
           break
+        }
         case 'resume':
-          goal = goals.patchStatus(sessionId, userId, 'active')
+        case 'confirm': {
+          const cur = goals.get(sessionId, userId)
+          if (!cur || cur.status === 'complete' || cur.status === 'cleared') {
+            this.send(client, {
+              type: 'error',
+              message: 'no resumable goal',
+              requestId: '',
+            })
+            return
+          }
+          if (payload.action === 'confirm' && cur.status !== 'awaiting_confirm') {
+            this.send(client, {
+              type: 'error',
+              message: 'goal is not awaiting confirm',
+              requestId: '',
+            })
+            return
+          }
+          if (
+            payload.action === 'resume' &&
+            cur.status !== 'paused' &&
+            cur.status !== 'interrupted' &&
+            cur.status !== 'awaiting_confirm' &&
+            cur.status !== 'clarifying'
+          ) {
+            this.send(client, {
+              type: 'error',
+              message: `goal status ${cur.status} cannot resume`,
+              requestId: '',
+            })
+            return
+          }
+          if (
+            cur.status === 'clarifying' ||
+            (cur.status === 'interrupted' && cur.pursuitPhase === 'clarify')
+          ) {
+            goal = goals.patch(sessionId, userId, {
+              status: 'clarifying',
+              pauseReason: undefined,
+            })
+            startRunPrompt = buildGoalClarifyPrompt(goal?.objective ?? cur.objective)
+          } else if (cur.status === 'awaiting_confirm') {
+            goal = goals.activateForResume(sessionId, userId)
+            startRunPrompt = goal ? buildGoalPursueAfterConfirmPrompt(goal) : null
+          } else {
+            goal = goals.activateForResume(sessionId, userId)
+            startRunPrompt = goal ? buildGoalAuditPrompt(goal) : null
+          }
           break
+        }
         case 'clear':
           goals.clear(sessionId, userId)
           goal = null
@@ -595,6 +662,16 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
 
     this.send(client, { type: 'goal_updated', sessionId, goal })
     log.info({ sessionId, userId, action: payload.action }, 'goal_control')
+
+    if (startRunPrompt && !this.findActiveRun(userId, sessionId)) {
+      const history = this.memory.getLlmMessages(sessionId, userId)
+      await this.executeRun(client, {
+        sessionId,
+        userId,
+        history: [],
+        resumeMessages: [...history, { role: 'user', content: startRunPrompt }],
+      })
+    }
   }
 
   private async handlePlanControl(
@@ -705,17 +782,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       return
     }
     const history = this.memory.getLlmMessages(session.id, userId)
-    const enriched = await enrichInputForLlm({
-      input,
-      attachments,
-      sessionId: session.id,
-      accessToken: client.accessToken,
-      runOcr: (ocrInput) =>
-        runReadImageOcr({
-          ...ocrInput,
-          loadSettings: ocrSettingsLoaderForHub(this.llmHub),
-        }),
-    })
+    const enriched = await this.enrichForSession(session.id, input, attachments, client.accessToken)
     this.memory.appendUiMessage(session.id, userId, {
       role: 'user',
       text: input || (attachments?.map((a) => a.filename).join(', ') ?? '(附件)'),
@@ -723,7 +790,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     })
     this.memory.clearCheckpoint(session.id, userId)
 
-    let runMessages: LlmMessage[] = [...history, { role: 'user' as const, content: enriched }]
+    let runMessages: LlmMessage[] = [...history, toUserLlmMessage(enriched)]
     let compressed = false
     if (modelEntry) {
       // 若该 session 已有异步模型压缩任务（上次 run 触发、本次尚未完成）：等待其完成并合并
@@ -745,7 +812,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           // 压缩后上下文 = 压缩摘要 + system prompt + 最新用户输入（超出阈值完整上下文）
           const reminder = buildPostCompactSystemReminder({
             registry: this.registry,
-            toolSurface: new RunToolSurface(this.registry, this.pluginHub),
+            toolSurface: this.toolSurfaceForSession(session.id),
           })
           runMessages = [
             { role: 'user', content: `[上下文压缩]\n${merged.summary}` },
@@ -867,6 +934,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         shell: cp.pendingHitl.shell,
         workspace: cp.pendingHitl.workspace,
         plan: cp.pendingHitl.plan,
+        present: cp.pendingHitl.present,
       })
       this.hitlIndex.set(cp.pendingHitl.callId, {
         userId,
@@ -888,6 +956,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         sessionId: session.id,
         requestId,
       })
+      presentArtifactStore.scheduleDrop(callId)
       const messages: LlmMessage[] = [
         ...cp.messages,
         { role: 'tool', tool_call_id: callId, content: response },
@@ -997,7 +1066,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     let runMessages = llmTrimmed
     let compressed = false
     if (modelEntry) {
-      const compressSurface = new RunToolSurface(this.registry, this.pluginHub)
+      const compressSurface = this.toolSurfaceForSession(session.id)
       const result = compressContextIfNeeded(runMessages, {
         thresholdTokens: modelEntry.compressThresholdTokens,
         contextLimitTokens: modelEntry.contextTokens,
@@ -1397,7 +1466,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     const boundId = sessionRec?.boundWorkflowTemplateId?.trim()
     const boundTemplate = boundId ? await this.workflowTemplates.get(opts.userId, boundId) : null
     const fillSlots = boundTemplate ? await extractFillSlots(boundTemplate.prompt) : []
-    const toolSurface = new RunToolSurface(this.registry, this.pluginHub)
+    const toolSurface = this.toolSurfaceForSession(opts.sessionId)
     const execCwd = remoteWorkspaceRoot ?? execRoots.primaryRoot
     const wsSettings = await this.workspaceSettings.get()
     const allowCustomCwd = Boolean(wsSettings.shell.allowCustomCwd)
@@ -1617,6 +1686,13 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
                 plan: this.plans().get(opts.sessionId, opts.userId),
               })
             }
+            if (linked && linked.function.name.startsWith('cmd::goal::')) {
+              this.sendToDelivery(run, {
+                type: 'goal_updated',
+                sessionId: opts.sessionId,
+                goal: goals.get(opts.sessionId, opts.userId),
+              })
+            }
           }
 
           if (event.type === 'done') {
@@ -1640,6 +1716,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
               goalCompleted,
               aborted: ac.signal.aborted,
               recordGoalIteration: () => goals.recordIteration(opts.sessionId, opts.userId),
+              setGoalPursuitPhase: (phase) =>
+                goals.setPursuitPhase(opts.sessionId, opts.userId, phase),
             })
 
             if (decision.kind === 'goal') {
@@ -1690,6 +1768,19 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
               })
             }
 
+            if (decision.kind === 'stop' && decision.interruptGoal) {
+              const stalled = goals.markInterrupted(
+                opts.sessionId,
+                opts.userId,
+                decision.interruptGoal,
+              )
+              this.sendToDelivery(run, {
+                type: 'goal_updated',
+                sessionId: opts.sessionId,
+                goal: stalled,
+              })
+            }
+
             // 最终 done 已经 run-stream-effects 落 outcome=done；标记后 finally 不再补落
             hadDone = true
             forwardEvent(event, false)
@@ -1736,6 +1827,23 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           requestId,
           outcome: runOutcome,
         })
+      }
+      if (ac.signal.aborted && !contextHardLimited) {
+        const stalled = this.goals().markInterrupted(
+          run.sessionId,
+          run.userId,
+          run.reason === 'disconnect' ? 'disconnect' : 'interrupt',
+        )
+        if (stalled && stalled.status === 'interrupted') {
+          this.sendToDelivery(run, {
+            type: 'goal_updated',
+            sessionId: run.sessionId,
+            goal: stalled,
+          })
+          if (client && client !== run.delivery) {
+            this.send(client, { type: 'goal_updated', sessionId: run.sessionId, goal: stalled })
+          }
+        }
       }
       // 对话结束：清空运行动作队列
       run.actionQueue?.clear()
@@ -1814,7 +1922,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       agentsMdReminder: buildAgentsMdReminderForWorkspace(compressRoot) ?? undefined,
       systemReminder: buildPostCompactSystemReminder({
         registry: this.registry,
-        toolSurface: new RunToolSurface(this.registry, this.pluginHub),
+        toolSurface: this.toolSurfaceForSession(sessionId),
       }),
     })
 
@@ -1941,6 +2049,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       sessionId: opts.sessionId,
       requestId: opts.requestId,
     })
+    presentArtifactStore.scheduleDrop(opts.callId)
   }
 
   private clearInProgressTimer(run: ActiveRun): void {
@@ -1990,6 +2099,36 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     )
   }
 
+  private toolSurfaceForSession(sessionId: string): RunToolSurface {
+    const surface = new RunToolSurface(this.registry, this.pluginHub)
+    this.applySessionToolDisables(sessionId, surface)
+    return surface
+  }
+
+  private applySessionToolDisables(sessionId: string, surface: RunToolSurface): void {
+    for (const name of this.toolDisables.list(sessionId)) surface.disable(name)
+  }
+
+  private async enrichForSession(
+    sessionId: string,
+    input: string,
+    attachments: import('@waw/shared-types').AttachmentRef[] | undefined,
+    accessToken: string | undefined,
+  ) {
+    return enrichInputForLlm({
+      input,
+      attachments,
+      sessionId,
+      accessToken,
+      ocrEnabled: !this.toolDisables.isReadImageDisabled(sessionId),
+      runOcr: (ocrInput) =>
+        runReadImageOcr({
+          ...ocrInput,
+          loadSettings: ocrSettingsLoaderForHub(this.llmHub),
+        }),
+    })
+  }
+
   private saveCheckpoint(cp: RunCheckpoint): void {
     this.memory.saveCheckpoint(cp)
   }
@@ -2005,17 +2144,14 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     if (payload.attachments && payload.attachments.length > 0) {
       const loc = this.hitlIndex.get(payload.callId)
       try {
-        response = await enrichInputForLlm({
-          input: payload.response,
-          attachments: payload.attachments,
-          sessionId: loc?.sessionId,
-          accessToken: client.accessToken,
-          runOcr: (ocrInput) =>
-            runReadImageOcr({
-              ...ocrInput,
-              loadSettings: ocrSettingsLoaderForHub(this.llmHub),
-            }),
-        })
+        response = (
+          await this.enrichForSession(
+            loc?.sessionId ?? '',
+            payload.response,
+            payload.attachments,
+            client.accessToken,
+          )
+        ).text
         log.info(
           { callId: payload.callId, attachments: payload.attachments.length },
           'hitl attachments OCR injected',
@@ -2067,6 +2203,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       sessionId: loc.sessionId,
       requestId: cp.requestId,
     })
+    presentArtifactStore.scheduleDrop(callId)
     log.info(
       { userId, callId, sessionId: loc.sessionId },
       'hitl applied offline → checkpoint interrupted',

@@ -677,6 +677,33 @@ describe('HITL sync / resolved', () => {
     )
   })
 
+  it('human_in_the_loop 透传 present', () => {
+    const ctx = createCtx([])
+    dispatchChatStreamEvent(
+      {
+        type: 'human_in_the_loop',
+        callId: 'c3',
+        prompt: '选图',
+        requestId: 'r3',
+        sessionId: 's-current',
+        kind: 'present',
+        present: {
+          mode: 'pick_one',
+          allowSkip: false,
+          layout: 'nine',
+          items: [{ id: 'i1', kind: 'text', text: 'hi' }],
+        },
+      },
+      ctx,
+    )
+    expect(ctx.setPendingHtl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'present',
+        present: expect.objectContaining({ mode: 'pick_one' }),
+      }),
+    )
+  })
+
   it('hitl_resolved 按 callId 收起', () => {
     const ctx = createCtx([])
     const clearByCallId = vi.fn()

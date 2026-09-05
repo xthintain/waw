@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"baiduyunStorage/internal/baidu"
 	"baiduyunStorage/internal/bdynd"
 	"baiduyunStorage/internal/bdynd/timeline"
 )
@@ -74,14 +75,14 @@ type snapshotResult struct {
 }
 
 type syncReport struct {
-	State        string `json:"state"`
-	Reason       string `json:"reason,omitempty"`
-	Exception    bool   `json:"exception,omitempty"`
-	Pending      int    `json:"pending"`
-	Message      string `json:"message,omitempty"`
-	RemoteRoot   string `json:"remoteRoot,omitempty"`
-	AppRoot      string `json:"appRoot,omitempty"`
-	UserVisible  string `json:"userVisibleRoot,omitempty"`
+	State       string `json:"state"`
+	Reason      string `json:"reason,omitempty"`
+	Exception   bool   `json:"exception,omitempty"`
+	Pending     int    `json:"pending"`
+	Message     string `json:"message,omitempty"`
+	RemoteRoot  string `json:"remoteRoot,omitempty"`
+	AppRoot     string `json:"appRoot,omitempty"`
+	UserVisible string `json:"userVisibleRoot,omitempty"`
 }
 
 type listResult struct {
@@ -89,12 +90,16 @@ type listResult struct {
 }
 
 type nodeInfo struct {
-	CommitID string `json:"commitId"`
-	ParentID string `json:"parentId,omitempty"`
-	Branch   string `json:"branch"`
-	Seq      uint64 `json:"seq"`
-	Message  string `json:"message"`
-	TimeMs   uint64 `json:"timeMs"`
+	CommitID      string `json:"commitId"`
+	ParentID      string `json:"parentId,omitempty"`
+	Branch        string `json:"branch"`
+	Seq           uint64 `json:"seq"`
+	Message       string `json:"message"`
+	TimeMs        uint64 `json:"timeMs"`
+	GitSHA        string `json:"gitSha,omitempty"`
+	GitParentSHA  string `json:"gitParentSha,omitempty"`
+	ManifestOID   string `json:"manifestOid,omitempty"`
+	FormatVersion uint64 `json:"formatVersion,omitempty"`
 }
 
 type timelineStatusParams struct {
@@ -105,15 +110,24 @@ type timelineStatusParams struct {
 
 // core 持有按 root 缓存的 bdynd.Repo，避免每次调用重复 Open。
 type core struct {
-	mu          chan struct{}
-	repos       map[string]*bdynd.Repo
-	transferFor func() timeline.RemoteTransfer
+	mu           chan struct{}
+	storeMu      chan struct{}
+	transferMu   chan struct{}
+	repos        map[string]*bdynd.Repo
+	stores       map[string]*timeline.Store
+	transferFor  func() timeline.RemoteTransfer
+	panClientFor func() (baidu.Client, error)
+	restoreTx    map[string]*restorePrepared
 }
 
 func newCore() *core {
 	c := &core{
-		mu:    make(chan struct{}, 1),
-		repos: make(map[string]*bdynd.Repo),
+		mu:         make(chan struct{}, 1),
+		storeMu:    make(chan struct{}, 1),
+		transferMu: make(chan struct{}, 1),
+		repos:      make(map[string]*bdynd.Repo),
+		stores:     make(map[string]*timeline.Store),
+		restoreTx:  make(map[string]*restorePrepared),
 	}
 	return c
 }
@@ -133,6 +147,16 @@ func (c *core) repo(root string) (*bdynd.Repo, error) {
 func (c *core) lock() func() {
 	c.mu <- struct{}{}
 	return func() { <-c.mu }
+}
+
+func (c *core) lockStore() func() {
+	c.storeMu <- struct{}{}
+	return func() { <-c.storeMu }
+}
+
+func (c *core) lockTransfer() func() {
+	c.transferMu <- struct{}{}
+	return func() { <-c.transferMu }
 }
 
 func (c *core) handle(ctx context.Context, req request) response {
@@ -164,8 +188,8 @@ func (c *core) handle(ctx context.Context, req request) response {
 			return fail(ctx, resp, err)
 		}
 		c.repos[root] = &r
-		if store, err := c.localStore(r); err == nil {
-			store.Close()
+		if _, err := c.localStore(r); err != nil {
+			return fail(ctx, resp, err)
 		}
 		resp.OK = true
 		resp.Result = treeInitResult{Dir: r.Dir}
@@ -252,6 +276,65 @@ func (c *core) handle(ctx context.Context, req request) response {
 		resp.Result = out
 		return resp
 
+	case "tree.restore.prepare":
+		var p restorePrepareParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.prepareRestore(ctx, p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "tree.restore.commit":
+		var p restoreFinalizeParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.commitRestore(ctx, p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "tree.restore.recover":
+		var p statusParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.recoverRestoreJournal(p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "tree.restore.abort":
+		var p restoreFinalizeParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		if err := c.abortRestore(p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = map[string]bool{"aborted": true}
+		return resp
+
 	case "tree.checkout":
 		var p checkoutParams
 		if err := decodeParams(req.Params, &p); err != nil {
@@ -280,6 +363,21 @@ func (c *core) handle(ctx context.Context, req request) response {
 		}
 		resp.OK = true
 		resp.Result = st
+		return resp
+
+	case "netdisk.audit":
+		var p netdiskAuditParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.netdiskAudit(p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
 		return resp
 
 	case "netdisk.status":
@@ -353,11 +451,19 @@ func (c *core) handle(ctx context.Context, req request) response {
 		resp.Result = out
 		return resp
 
+	case "netdisk.ls", "netdisk.search", "netdisk.mkdir", "netdisk.rm", "netdisk.cp", "netdisk.mv":
+		out, err := c.netdiskCmd(ctx, req.Method, req.Params)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
 	default:
 		return fail(ctx, resp, fmt.Errorf("unknown method %q", req.Method))
 	}
 }
-
 
 // ---- 帧编解码 ----
 

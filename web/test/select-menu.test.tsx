@@ -23,4 +23,21 @@ describe('SelectMenu', () => {
     fireEvent.click(screen.getByRole('option', { name: /beta/i }))
     expect(onChange).toHaveBeenCalledWith('b')
   })
+
+  it('portal 菜单带 Gemini token 类', () => {
+    render(
+      <SelectMenu
+        aria-label="选择模型"
+        portal
+        placement="top"
+        value="a"
+        onChange={() => undefined}
+        options={[{ value: 'a', label: 'alpha' }]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '选择模型' }))
+    const menu = screen.getByRole('listbox')
+    expect(menu.className).toContain('gemini-theme')
+    expect(menu.className).toContain('ui-select-menu')
+  })
 })

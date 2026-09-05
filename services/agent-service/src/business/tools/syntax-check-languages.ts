@@ -259,14 +259,6 @@ export function resolveChecker(
   return { ok: false, error: formatMissingCompilerError(lang, env) }
 }
 
-export function resolveCheckerBin(
-  lang: SyntaxLang,
-  opts?: { env?: NodeJS.ProcessEnv; which?: (name: string) => string | null },
-): string | null {
-  const r = resolveChecker(lang, opts)
-  return r.ok ? r.bin : null
-}
-
 /** node_modules/.bin/tsc 是 shell 包装；真正入口是 typescript/bin/tsc（node 脚本）。 */
 export function materializeCheckerCommand(
   lang: SyntaxLang,

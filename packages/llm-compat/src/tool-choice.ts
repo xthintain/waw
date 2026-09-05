@@ -1,5 +1,6 @@
 import { ensureStrictJsonSchema } from './strict-schema'
 import type { LlmMessage, LlmOpenAiTool } from './types'
+import { llmUserText } from './user-content'
 
 /** OpenAI / vLLM Chat Completions 的 tool_choice */
 export type LlmToolChoice = 'auto' | 'required' | 'none'
@@ -56,7 +57,7 @@ export function inferToolChoice(
   const last = messages[messages.length - 1]
   if (!last) return 'auto'
   if (last.role === 'tool') return 'auto'
-  if (last.role === 'user' && looksLikeExecutionTurn(last.content)) return 'required'
+  if (last.role === 'user' && looksLikeExecutionTurn(llmUserText(last.content))) return 'required'
   return 'auto'
 }
 

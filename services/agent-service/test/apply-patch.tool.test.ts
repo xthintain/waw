@@ -1,8 +1,9 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  applyPatchTool,
   createApplyPatchHandler,
   registerApplyPatchTool,
 } from '../src/business/tools/apply-patch.tool'
@@ -25,12 +26,8 @@ describe('cmd::apply_patch', () => {
     expect(def?.source).toBe('builtin')
   })
 
-  it('通过工作区 bin/apply_patch 应用 unified diff', async () => {
+  it('通过 git apply 应用 unified diff', async () => {
     const root = mkdtempSync(join(tmpdir(), 'waw-apply-patch-'))
-    mkdirSync(join(root, 'bin'))
-    const script = join(root, 'bin', 'apply_patch')
-    writeFileSync(script, '#!/usr/bin/env bash\nset -euo pipefail\ngit apply -\n')
-    chmodSync(script, 0o755)
     writeFileSync(join(root, 'note.txt'), 'before\n')
 
     const patch = ['--- a/note.txt', '+++ b/note.txt', '@@ -1 +1 @@', '-before', '+after', ''].join(
@@ -53,5 +50,40 @@ describe('cmd::apply_patch', () => {
     expect((await handler({ patch: 'x'.repeat(2 * 1024 * 1024 + 1) }, baseCtx())).isError).toBe(
       true,
     )
+  })
+
+  it('把字面量 \\n 还原成换行后再 git apply', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'waw-apply-patch-esc-'))
+    writeFileSync(join(root, 'note.txt'), 'before\n')
+    const patch = '--- a/note.txt\\n+++ b/note.txt\\n@@ -1 +1 @@\\n-before\\n+after\\n'
+    const handler = createApplyPatchHandler(settings(root))
+    const result = await handler({ patch, 'allow-empty': true }, baseCtx())
+    expect(result.isError).toBeUndefined()
+    expect(readFileSync(join(root, 'note.txt'), 'utf8')).toBe('after\n')
+  })
+
+  it('应用 Codex *** Update File 补丁', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'waw-apply-patch-codex-'))
+    writeFileSync(join(root, 'note.txt'), 'before\n')
+    const patch = [
+      '*** Begin Patch',
+      '*** Update File: note.txt',
+      '@@ -1 +1 @@',
+      '-before',
+      '+after',
+      '*** End Patch',
+      '',
+    ].join('\n')
+    const handler = createApplyPatchHandler(settings(root))
+    const result = await handler({ patch }, baseCtx())
+    expect(result.isError).toBeUndefined()
+    expect(readFileSync(join(root, 'note.txt'), 'utf8')).toBe('after\n')
+  })
+
+  it('schema 只有 patch，usage 禁止 --allow-empty', () => {
+    const keys = Object.keys(applyPatchTool.inputSchema.properties ?? {})
+    expect(keys).toEqual(['patch'])
+    expect(applyPatchTool.usage).toMatch(/没有 --allow-empty/)
+    expect(applyPatchTool.description).toMatch(/没有 --allow-empty/)
   })
 })

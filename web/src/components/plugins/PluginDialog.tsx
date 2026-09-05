@@ -5,12 +5,13 @@ interface PluginDialogProps {
   onClose: () => void
   children: ReactNode
   /** 默认 lg；工具列表等宽表用 xl */
-  size?: 'lg' | 'xl'
+  size?: 'lg' | 'xl' | 'wide'
 }
 
 const SIZE_CLASS = {
   lg: 'max-w-lg',
   xl: 'max-w-3xl',
+  wide: 'max-w-5xl',
 } as const
 
 export function PluginDialog({ title, onClose, children, size = 'lg' }: PluginDialogProps) {

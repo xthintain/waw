@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"baiduyunStorage/internal/config"
@@ -28,18 +29,110 @@ type Client struct {
 	HTTP   *http.Client
 	PanURL string
 	PCSURL string
+	// Log receives only safe upload metadata; callers must never attach tokens or bodies.
+	Log func(ctx context.Context, phase string, fields map[string]any)
 }
 
 type ResponseError struct {
-	Errno   int    `json:"errno"`
-	ErrMsg  string `json:"errmsg"`
-	Request string `json:"request_id"`
+	Errno     int    `json:"errno"`
+	ErrMsg    string `json:"errmsg"`
+	ErrorCode int    `json:"error_code"`
+	ErrorMsg  string `json:"error_msg"`
+	// Baidu returns request_id as either a number or a string. It is diagnostic-only,
+	// so RawMessage prevents its representation from hiding error_code/error_msg.
+	Request json.RawMessage `json:"request_id"`
 }
 
 var ErrReadOnly = errors.New("baidu client is read-only")
 
+// APIError preserves the small, non-secret diagnostic fields Baidu returns.
+// It intentionally excludes URLs and response bodies because they can contain
+// access tokens or arbitrary upstream data.
+type APIError struct {
+	Code       int
+	Kind       string
+	Message    string
+	RequestID  string
+	HTTPStatus int
+}
+
+func (e *APIError) Error() string {
+	parts := []string{"baidu " + e.Kind + " " + fmt.Sprint(e.Code)}
+	if e.Message != "" {
+		parts = append(parts, e.Message)
+	}
+	if e.HTTPStatus > 0 {
+		parts = append(parts, fmt.Sprintf("http_status=%d", e.HTTPStatus))
+	}
+	if e.RequestID != "" {
+		parts = append(parts, "request_id="+e.RequestID)
+	}
+	return strings.Join(parts, ": ")
+}
+
+var (
+	sensitiveDiagnosticPattern = regexp.MustCompile(`(?i)\b(access[_-]?token|refresh[_-]?token|authorization|password|secret|app[_-]?key|secret[_-]?key)\s*[:=]\s*[^\s,;]+`)
+	urlDiagnosticPattern       = regexp.MustCompile(`https?://[^\s]+`)
+	pathDiagnosticPattern      = regexp.MustCompile(`(?:^|[\s"'=])/(?:[^\s"'?]+/?)*`)
+)
+
+func safeDiagnostic(value string) string {
+	value = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(value))
+	value = sensitiveDiagnosticPattern.ReplaceAllString(value, "$1=[REDACTED]")
+	value = urlDiagnosticPattern.ReplaceAllString(value, "[URL_REDACTED]")
+	value = pathDiagnosticPattern.ReplaceAllStringFunc(value, func(match string) string {
+		prefix := ""
+		if len(match) > 0 && match[0] != '/' {
+			prefix = match[:1]
+		}
+		return prefix + "[PATH_REDACTED]"
+	})
+	const maxRunes = 160
+	out := []rune(value)
+	if len(out) > maxRunes {
+		return string(out[:maxRunes]) + "…"
+	}
+	return string(out)
+}
+
+func apiRequestID(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return safeDiagnostic(text)
+	}
+	var number json.Number
+	if json.Unmarshal(raw, &number) == nil {
+		return safeDiagnostic(number.String())
+	}
+	return ""
+}
+
 func NewClient(cfg config.Config) Client {
 	return Client{Config: cfg, HTTP: http.DefaultClient, PanURL: PanBaseURL, PCSURL: PCSBaseURL}
+}
+
+func (c Client) logUpload(ctx context.Context, phase string, fields map[string]any) {
+	if c.Log == nil {
+		return
+	}
+	// Callers may pass a typed error so the logger can retain the safe provider
+	// diagnostics without ever seeing a URL, response body, or credential.
+	if err, ok := fields["error"].(error); ok {
+		fields["error"] = err.Error()
+		var apiErr *APIError
+		if errors.As(err, &apiErr) {
+			fields["errorKind"] = apiErr.Kind
+			fields["errorCode"] = fmt.Sprintf("%d", apiErr.Code)
+			fields["providerRequestId"] = apiErr.RequestID
+			fields["httpStatus"] = apiErr.HTTPStatus
+		}
+	}
+	c.Log(ctx, phase, fields)
 }
 
 func (c Client) ensureWritable() error {
@@ -119,18 +212,24 @@ func (c Client) doJSON(req *http.Request, out any) error {
 	if err != nil {
 		return err
 	}
+	var apiErr ResponseError
+	_ = json.Unmarshal(data, &apiErr)
+	if apiErr.Errno != 0 {
+		return &APIError{Code: apiErr.Errno, Kind: "errno", Message: safeDiagnostic(apiErr.ErrMsg), RequestID: apiRequestID(apiErr.Request), HTTPStatus: resp.StatusCode}
+	}
+	if apiErr.ErrorCode != 0 {
+		return &APIError{Code: apiErr.ErrorCode, Kind: "error_code", Message: safeDiagnostic(apiErr.ErrorMsg), RequestID: apiRequestID(apiErr.Request), HTTPStatus: resp.StatusCode}
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("baidu http status %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		// Do not append arbitrary upstream response bodies to error strings: they
+		// are later emitted by retry logs and can bypass field-level redaction.
+		return &APIError{Code: resp.StatusCode, Kind: "http_status", Message: "upstream HTTP request failed", RequestID: apiRequestID(apiErr.Request), HTTPStatus: resp.StatusCode}
 	}
 	if out == nil {
 		return nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return err
-	}
-	var apiErr ResponseError
-	if err := json.Unmarshal(data, &apiErr); err == nil && apiErr.Errno != 0 {
-		return fmt.Errorf("baidu errno %d: %s", apiErr.Errno, apiErr.ErrMsg)
 	}
 	return nil
 }

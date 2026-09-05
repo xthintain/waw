@@ -8,6 +8,11 @@ import { ToolExecutor } from '../src/business/tools/tool-executor'
 import { ToolRegistry } from '../src/business/tools/tool-registry'
 import { registerBuiltinTools } from '../src/business/tools'
 import pino from 'pino'
+import { WAW_TURN_END_JSON, type AgentStreamEvent } from '@waw/shared-types'
+
+function endedText(s: string): LlmStreamItem {
+  return { type: 'text', text: `${s}\n${WAW_TURN_END_JSON}` }
+}
 
 const silent = pino({ level: 'silent' })
 const echoTool: OpenAiTool = {
@@ -31,7 +36,7 @@ class LoopLlm implements LlmProvider {
     if (!hasToolResult) {
       yield { type: 'tool_call', tool: 'misc::echo', args: { text: 'hello' }, callId: 'c1' }
     } else {
-      yield { type: 'text', text: '完成' }
+      yield endedText('完成')
     }
   }
 }
@@ -51,7 +56,7 @@ function realExecutor(): ToolExecutor {
 }
 
 async function events(runner: AgentRunner, params: Parameters<AgentRunner['run']>[0]) {
-  const out: import('@waw/shared-types').AgentStreamEvent[] = []
+  const out: AgentStreamEvent[] = []
   for await (const e of runner.run(params)) {
     out.push(e)
   }
@@ -71,6 +76,70 @@ describe('AgentRunner 工具循环 (P4)', () => {
     expect(evs[0]).toMatchObject({ type: 'tool_call', tool: 'misc::echo', callId: 'c1' })
     expect(evs[1]).toMatchObject({ type: 'tool_result', callId: 'c1' })
     expect(evs[2]).toMatchObject({ type: 'token', text: '完成' })
+  })
+
+  it('正文结束契约优先终止整个 run，不执行同一响应中的 tool_call', async () => {
+    class ContractThenToolLlm implements LlmProvider {
+      async *stream(): AsyncIterable<LlmStreamItem> {
+        yield endedText('已经完成')
+        yield { type: 'tool_call', tool: 'misc::echo', args: { text: '不应执行' }, callId: 'late' }
+      }
+    }
+    const executor = { call: vi.fn() }
+    const runner = new AgentRunner(new ContractThenToolLlm(), executor as unknown as ToolExecutor)
+    const evs = await events(runner, {
+      input: 'hi',
+      signal: new AbortController().signal,
+      tools: [echoTool],
+    })
+
+    expect(evs.map((e) => e.type)).toEqual(['token', 'done'])
+    expect(executor.call).not.toHaveBeenCalled()
+  })
+
+  it('thinking 中的结束契约也终止整个 run，并丢弃此前缓存的 tool_call', async () => {
+    class ToolThenThinkingContractLlm implements LlmProvider {
+      async *stream(): AsyncIterable<LlmStreamItem> {
+        yield { type: 'tool_call', tool: 'misc::echo', args: { text: '不应执行' }, callId: 'early' }
+        yield { type: 'thinking', text: `思考完成\n${WAW_TURN_END_JSON}` }
+      }
+    }
+    const executor = { call: vi.fn() }
+    const runner = new AgentRunner(
+      new ToolThenThinkingContractLlm(),
+      executor as unknown as ToolExecutor,
+    )
+    const evs = await events(runner, {
+      input: 'hi',
+      signal: new AbortController().signal,
+      tools: [echoTool],
+    })
+
+    expect(evs.map((e) => e.type)).toEqual(['thinking', 'done'])
+    expect(evs[0]).toMatchObject({ type: 'thinking', text: '思考完成' })
+    expect(executor.call).not.toHaveBeenCalled()
+  })
+
+  it('命中结束契约后关闭当前上游生成器', async () => {
+    const closed = vi.fn()
+    class CloseAwareLlm implements LlmProvider {
+      async *stream(): AsyncIterable<LlmStreamItem> {
+        try {
+          yield { type: 'thinking', text: WAW_TURN_END_JSON }
+          yield { type: 'thinking', text: '不应继续消费' }
+        } finally {
+          closed()
+        }
+      }
+    }
+    const runner = new AgentRunner(new CloseAwareLlm())
+    const evs = await events(runner, {
+      input: 'hi',
+      signal: new AbortController().signal,
+    })
+
+    expect(evs.map((e) => e.type)).toEqual(['done'])
+    expect(closed).toHaveBeenCalledTimes(1)
   })
 
   it('HITL：human_input 产 human_in_the_loop，onHtl 返回后回喂继续', async () => {
@@ -98,7 +167,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
             callId: 'h1',
           }
         } else {
-          yield { type: 'text', text: 'ok' }
+          yield endedText('ok')
         }
       }
     }
@@ -118,6 +187,86 @@ describe('AgentRunner 工具循环 (P4)', () => {
     expect(
       (evs[2] as { result: { content: Array<{ text: string }> } }).result.content[0].text,
     ).toBe('yes')
+  })
+
+  it('HITL：ui::present 产 kind=present，选择 JSON 回喂', async () => {
+    const presentTool: OpenAiTool = {
+      type: 'function',
+      function: {
+        name: 'ui::present',
+        description: 'present',
+        parameters: {
+          type: 'object',
+          properties: { items: { type: 'array' } },
+          required: ['items'],
+        },
+      },
+    }
+    class PresentLlm implements LlmProvider {
+      async *stream(messages: LlmMessage[], signal: AbortSignal): AsyncIterable<LlmStreamItem> {
+        if (signal.aborted) return
+        const hasToolResult = messages.some((m) => m.role === 'tool')
+        if (!hasToolResult) {
+          yield {
+            type: 'tool_call',
+            tool: 'ui::present',
+            args: {
+              prompt: '选图',
+              items: [{ kind: 'mermaid', title: '流', mermaid: 'graph TD; A-->B' }],
+            },
+            callId: 'p1',
+          }
+        } else {
+          yield endedText('ok')
+        }
+      }
+    }
+    const choice = JSON.stringify({ action: 'select', selected: ['i1'] })
+    const onHtl = vi.fn().mockResolvedValue(choice)
+    const runner = new AgentRunner(new PresentLlm(), realExecutor())
+    const evs = await events(runner, {
+      input: 'go',
+      signal: new AbortController().signal,
+      tools: [presentTool],
+      onHtl,
+      userId: 'u1',
+    })
+    expect(evs.map((e) => e.type)).toEqual([
+      'tool_call',
+      'human_in_the_loop',
+      'tool_result',
+      'token',
+      'done',
+    ])
+    expect(evs[1]).toMatchObject({
+      type: 'human_in_the_loop',
+      callId: 'p1',
+      kind: 'present',
+      prompt: '选图',
+    })
+    expect(onHtl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'present',
+        present: expect.objectContaining({
+          items: [
+            expect.objectContaining({
+              kind: 'mermaid',
+              id: 'i1',
+              provenance: expect.objectContaining({ origin: 'inline' }),
+            }),
+          ],
+        }),
+      }),
+    )
+    const raw = (evs[2] as { result: { content: Array<{ text: string }> } }).result.content[0].text
+    const parsed = JSON.parse(raw) as {
+      action: string
+      selected: string[]
+      items: Array<{ id: string }>
+    }
+    expect(parsed.action).toBe('select')
+    expect(parsed.selected).toEqual(['i1'])
+    expect(parsed.items[0]?.id).toBe('i1')
   })
 
   it('shell_exec 黑名单：HITL 批准后带 bypass 重试执行', async () => {
@@ -145,7 +294,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
             callId: 's1',
           }
         } else {
-          yield { type: 'text', text: 'done' }
+          yield endedText('done')
         }
       }
     }
@@ -228,7 +377,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
             callId: 's2',
           }
         } else {
-          yield { type: 'text', text: 'denied-handled' }
+          yield endedText('denied-handled')
         }
       }
     }
@@ -286,7 +435,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
             callId: 'w1',
           }
         } else {
-          yield { type: 'text', text: 'switched' }
+          yield endedText('switched')
         }
       }
     }
@@ -373,7 +522,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
             callId: 'w2',
           }
         } else {
-          yield { type: 'text', text: 'denied-handled' }
+          yield endedText('denied-handled')
         }
       }
     }
@@ -437,7 +586,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
   it('中断在工具循环中生效', async () => {
     const runner = new AgentRunner(new AlwaysToolLlm(), realExecutor())
     const ac = new AbortController()
-    const out: import('@waw/shared-types').AgentStreamEvent[] = []
+    const out: AgentStreamEvent[] = []
     const iter = runner.run({ input: 'hi', signal: ac.signal, tools: [echoTool], maxRounds: 100 })
     let i = 0
     for await (const e of iter) {

@@ -41,7 +41,7 @@ export interface ChatInputProps {
   onSlashPanel?: (panel: 'plugins' | 'workflows', tab?: 'skill' | 'mcp' | 'plugin') => void
   onSystemNotice?: (text: string) => void
   onGoalControl?: (payload: {
-    action: 'set' | 'pause' | 'resume' | 'clear' | 'get'
+    action: 'set' | 'pause' | 'resume' | 'clear' | 'get' | 'confirm'
     objective?: string
     message: string
   }) => void

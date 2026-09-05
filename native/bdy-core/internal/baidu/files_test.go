@@ -127,6 +127,24 @@ func TestProgressReaderThrottlesKnownSizeOutput(t *testing.T) {
 	}
 }
 
+func TestCopyUsesFileManagerOpera(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("method") != "filemanager" || r.URL.Query().Get("opera") != "copy" {
+			t.Fatalf("query=%s", r.URL.RawQuery)
+		}
+		_ = r.ParseForm()
+		if !strings.Contains(r.Form.Get("filelist"), `"newname":"b.txt"`) {
+			t.Fatalf("filelist=%s", r.Form.Get("filelist"))
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"errno": 0})
+	}))
+	defer server.Close()
+	client := Client{Config: config.Config{AccessToken: "tok"}, HTTP: server.Client(), PanURL: server.URL}
+	if err := client.Copy(context.Background(), "/apps/baiduyunStorage/a.txt", "/apps/baiduyunStorage", "b.txt"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReadOnlyClientRejectsFileManager(t *testing.T) {
 	client := Client{Config: config.Config{ReadOnly: true}}
 	err := client.FileManager(context.Background(), "delete", []map[string]string{{"path": "/apps/baiduyunStorage/a.txt"}})

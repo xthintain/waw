@@ -54,6 +54,8 @@ export interface ToolContext {
   writableRoots?: string[]
   /** 当前 shell 代理设置（shell::set_proxy 写入）；shell::exec 等据此注入 HTTP(S)_PROXY */
   shellProxy?: { url?: string; noProxy?: string }
+  /** 本轮主对话选用的 Hub 模型条目 id（子 agent 未指定 modelId 时继承） */
+  hubModelId?: string
 }
 
 /** 工具执行函数：接收已解析的 args 与上下文，返回 MCP 标准 CallToolResult。 */

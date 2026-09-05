@@ -1,9 +1,11 @@
 package timeline
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"strings"
 	"unicode"
 )
@@ -35,6 +37,36 @@ func ConversationOIDFromOps(ops []DeltaOp) string {
 func ConversationObjectID(payload []byte) string {
 	sum := sha256.Sum256(payload)
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// LoadConversationJSONEnsured loads a node conversation, fetching a missing
+// node block or conversation object from the configured remote before checking
+// the content-addressed payload. A node without a conversation returns nil.
+func (s *Store) LoadConversationJSONEnsured(ctx context.Context, nodeID string) ([]byte, error) {
+	blockID, err := s.DB.NodeBlockID(nodeID)
+	if err != nil || blockID == "" {
+		return nil, err
+	}
+	blockPath := s.findLocalBlock(blockID)
+	if blockPath == "" {
+		blockPath, err = s.DownloadBlock(ctx, blockID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	data, err := os.ReadFile(blockPath)
+	if err != nil {
+		return nil, err
+	}
+	_, ops, _, err := decodeNodeBlock(data)
+	if err != nil {
+		return nil, err
+	}
+	oid := ConversationOIDFromOps(ops)
+	if oid == "" {
+		return nil, nil
+	}
+	return s.EnsureContentObject(ctx, oid)
 }
 
 // LatestNode returns the node with the greatest TimestampMs (ties: higher Seq,

@@ -1,4 +1,5 @@
 /** 助手 Markdown 展示前归一化：修复模型输出的字面量转义、行内列表与段落粘连 */
+import { stripTurnEndContract } from '@waw/shared-types'
 import { stripToolJsonArtifacts } from './tool-output-sanitize'
 
 const LABEL_LINE = /^([\u4e00-\u9fffA-Za-z][\u4e00-\u9fffA-Za-z0-9]{0,15})[：:](.+)$/
@@ -229,11 +230,6 @@ export function splitGluedSectionHeadings(text: string): string {
   return s
 }
 
-/** @deprecated 使用 splitGluedSectionHeadings */
-export function splitGluedBoldHeadings(text: string): string {
-  return splitGluedSectionHeadings(text)
-}
-
 /**
  * 把「标题：-A-B-C」或列表行内粘连的 -下一项 拆成真列表。
  * 只切开无空格的 `-`（避免误伤 `python3 -m`）；引号/反引号内不切。
@@ -333,8 +329,9 @@ export function fixInlineMarkdownLayout(text: string): string {
   s = splitGluedSectionHeadings(s)
 
   // 冒号 / 加粗标题后紧贴「-正文」→ 列表（标题与列表间不留空行）
-  s = s.replace(/([：:])\s*-(?=\s)/g, '$1\n-')
-  s = s.replace(/(\*\*[^*\n]+?\*\*)\s*-(?=[\u4e00-\u9fffA-Za-z`])/g, '$1\n- ')
+  // 仅当 - 后是中文/加粗/反引号，避免「已通过：- git diff --check」被拆成列表
+  s = s.replace(/([：:])\s*-(?=\s+(?:[\u4e00-\u9fff]|`|\*\*))/g, '$1\n-')
+  s = s.replace(/(\*\*[^*\n]+?\*\*)\s*-(?=[\u4e00-\u9fff*`])/g, '$1\n- ')
 
   // 「标题：-A-B-C」与行内粘连列表项
   s = expandGluedDashLists(s)
@@ -342,8 +339,9 @@ export function fixInlineMarkdownLayout(text: string): string {
   // 列表项粘连下一个加粗标题：…工具-**发起网络请求** → …工具\n- **发起网络请求**
   s = s.replace(/([\u4e00-\u9fffA-Za-z0-9）)])\s*-\s*(\*\*[^*\n]+?\*\*)/g, '$1\n- $2')
 
-  // 行内连续列表项（要求 - 后有空白，避免误伤无空格粘连；后者由 expandGluedDashLists 处理）
-  s = s.replace(/(?<=[\u4e00-\u9fff。！？；;])(?:\s*)-\s+(?=[\u4e00-\u9fffA-Za-z])/g, '\n- ')
+  // 行内连续列表项：- 后必须是中文/加粗/反引号。
+  // 不能用 A-Za-z，否则「检查；- git diff --check」会被拆行，后文整段变成列表项。
+  s = s.replace(/(?<=[\u4e00-\u9fff。！？；;])(?:\s*)-\s+(?=[\u4e00-\u9fff*`])/g, '\n- ')
 
   // 行内粘连的第二个「短中文标签：」；避开 URL / 反引号片段
   s = s.replace(
@@ -399,6 +397,7 @@ export function normalizeAssistantMarkdown(text: string): string {
   s = s.replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\r/g, '').replace(/\r\n/g, '\n')
   s = fixInlineMarkdownLayout(s)
   s = repairOverMatchedInlineCode(s)
+  s = stripTurnEndContract(s)
   s = s.replace(/\n{3,}/g, '\n\n')
   return s.trimEnd()
 }

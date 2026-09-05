@@ -4,6 +4,8 @@
 // 遵循 AbortSignal 支持中断。
 import { randomUUID } from 'node:crypto'
 import type { LlmMessage, LlmProvider, LlmStreamItem } from './llm-provider'
+import { llmUserText } from './llm-provider'
+import { WAW_TURN_END_JSON } from '@waw/shared-types'
 import type { OpenAiTool } from './tools/tool-registry'
 import { layerLogger } from '../shared/logger'
 
@@ -36,7 +38,7 @@ export class StubLlm implements LlmProvider {
       yield { type: 'tool_call', tool: 'misc::echo', args: { text: prompt }, callId: randomUUID() }
       return
     }
-    const reply = buildReply(prompt)
+    const reply = `${buildReply(prompt)}\n${WAW_TURN_END_JSON}`
     const slow = prompt.includes('__SLOW__')
     for (const tok of reply.split(' ')) {
       if (signal.aborted) {
@@ -50,7 +52,7 @@ export class StubLlm implements LlmProvider {
 
 function extractUserText(messages: LlmMessage[]): string {
   const lastUser = [...messages].reverse().find((m) => m.role === 'user')
-  return lastUser?.content ?? ''
+  return lastUser ? llmUserText(lastUser.content) : ''
 }
 
 function buildReply(prompt: string): string {

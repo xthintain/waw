@@ -224,6 +224,18 @@ func formatBytes(n int64) string {
 	return fmt.Sprintf("%.1f PB", value/unit)
 }
 
+func fileManagerItem(src, destDir, newName string) map[string]string {
+	return map[string]string{"path": src, "dest": destDir, "newname": newName}
+}
+
+func (c Client) Copy(ctx context.Context, src, destDir, newName string) error {
+	return c.FileManager(ctx, "copy", []map[string]string{fileManagerItem(src, destDir, newName)})
+}
+
+func (c Client) Move(ctx context.Context, src, destDir, newName string) error {
+	return c.FileManager(ctx, "move", []map[string]string{fileManagerItem(src, destDir, newName)})
+}
+
 func (c Client) FileManager(ctx context.Context, opera string, filelist any) error {
 	if err := c.ensureWritable(); err != nil {
 		return err

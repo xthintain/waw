@@ -87,6 +87,44 @@ func (t *BoundedTransfer) UploadFile(ctx context.Context, localPath, remotePath 
 		func() error { return t.base.UploadFile(ctx, localPath, remotePath) })
 }
 
+// UploadResumable delegates to a provider that can persist multipart progress.
+// It intentionally does not retry the entire session: each successful part is
+// checkpointed by the caller, and a later worker resumes only remaining parts.
+func (t *BoundedTransfer) UploadResumable(
+	ctx context.Context,
+	localPath, remotePath string,
+	state UploadResume,
+	checkpoint func(UploadResume) error,
+) error {
+	if t.base == nil {
+		return errors.New("BoundedTransfer: no underlying transfer configured")
+	}
+	r, ok := t.base.(ResumableTransfer)
+	if !ok {
+		return t.UploadFile(ctx, localPath, remotePath)
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case t.upload <- struct{}{}:
+	}
+	defer func() { <-t.upload }()
+	return r.UploadResumable(ctx, localPath, remotePath, state, checkpoint)
+}
+
+// Mkdir delegates the optional remote directory capability without changing
+// the base RemoteTransfer contract used by existing providers and tests.
+func (t *BoundedTransfer) Mkdir(ctx context.Context, remotePath string) error {
+	if t.base == nil {
+		return errors.New("BoundedTransfer: no underlying transfer configured")
+	}
+	dirs, ok := t.base.(DirectoryTransfer)
+	if !ok {
+		return errors.New("BoundedTransfer: underlying transfer cannot create directories")
+	}
+	return dirs.Mkdir(ctx, remotePath)
+}
+
 // DownloadFile acquires the download slot then downloads, with retry+backoff.
 func (t *BoundedTransfer) DownloadFile(ctx context.Context, remotePath, localPath string) error {
 	if t.base == nil {

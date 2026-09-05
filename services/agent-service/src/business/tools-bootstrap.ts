@@ -30,6 +30,8 @@ import type { SessionStore } from './session-store'
 import { WorkspaceProjectsStore } from './workspaces/workspace-projects.store'
 import { LlmHubService } from './llm-hub/llm-hub.service'
 import { SchedulerService } from './scheduler/scheduler.service'
+import { SessionToolDisableStore } from './tools/session-tool-disables'
+import { BdyCoreService } from './bdy/bdy-core.service'
 
 const log = rootLogger.child({ module: 'tools-bootstrap' })
 
@@ -50,6 +52,8 @@ export class ToolBootstrap implements OnModuleInit, OnModuleDestroy {
     @Inject(WorkspaceProjectsStore) private readonly workspaces: WorkspaceProjectsStore,
     @Inject(LlmHubService) private readonly llmHub: LlmHubService,
     @Inject(SchedulerService) private readonly scheduler: SchedulerService,
+    @Inject(SessionToolDisableStore) private readonly toolDisables: SessionToolDisableStore,
+    @Inject(BdyCoreService) private readonly bdyCore: BdyCoreService,
     @Optional() @Inject(PrismaService) private readonly prisma?: PrismaService,
   ) {}
 
@@ -58,6 +62,8 @@ export class ToolBootstrap implements OnModuleInit, OnModuleDestroy {
       projects: this.workspaces,
       sessions: this.sessions,
       llmHub: this.llmHub,
+      disableStore: this.toolDisables,
+      bdy: this.bdyCore,
     })
     // OCR 凭证/模型写入 LLM Hub（category=ocr），与聊天模型同仓
     await this.llmHub.ensureOcrBoundFromEnv()
@@ -80,6 +86,7 @@ export class ToolBootstrap implements OnModuleInit, OnModuleDestroy {
       tools: this.registry,
       pluginHub: this.pluginHub,
       settings: this.workspaceSettings,
+      llmHub: this.llmHub,
       // 后台 subagent 完成 → 事件总线广播 → gateway 自动唤醒主对话续跑
       onWake: (payload) => emitSubagentWake(payload),
     })

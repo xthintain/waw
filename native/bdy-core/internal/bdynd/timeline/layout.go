@@ -35,6 +35,8 @@ func (l Layout) PendingDir() string     { return filepath.Join(l.Root, DirPendin
 func (l Layout) ObjectsDir() string     { return filepath.Join(l.Root, DirObjects) }
 func (l Layout) CacheDir() string       { return filepath.Join(l.Root, DirCache) }
 
+func (l Layout) AuditDir() string { return filepath.Join(l.Root, legacyAuditDirName) }
+
 func (l Layout) Dirs() []string {
 	return []string{
 		l.RefsDir(),

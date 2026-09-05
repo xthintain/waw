@@ -41,6 +41,8 @@
 
 同时活跃时：**Goal 优先续跑**；Plan 面板仍展示，但不自动续跑直到 Goal 结束/暂停。
 
+Goal 绑在会话 ID 上：设定后先 `clarifying`（subagent 澄清，可问用户）→ 用户同意 → `active` 追求。模型 `turn_end` 且未 complete 时，服务端先注入短自我审查，未完成再注入「继续…停止轮询用户」。中断/达上限变为 `interrupted`，输入框下状态条可 `/goal resume`。`paused` 为用户暂停。
+
 ## HITL
 
 | 入口                                                                   | HITL             |

@@ -9,6 +9,7 @@ import { PluginsPage } from './pages/PluginsPage'
 import { SessionsPage } from './pages/SessionsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { EngineeringTreePage } from './components/engineering-tree/EngineeringTreePage'
+import { TreeConversationPage } from './components/engineering-tree/TreeConversationPage'
 import { WorkflowsPage } from './pages/WorkflowsPage'
 import { formatApiError, pluginHubApi } from './services/api'
 import { getAgentWs } from './services/agent-ws'
@@ -18,6 +19,8 @@ import { type AppView, useUiStore } from './stores/ui.store'
 import { viewFromPath } from './lib/app-route'
 import { useLiveRunsStore } from './stores/live-runs.store'
 import { createLogger } from './shared/logger'
+import './styles/gemini-tree.css'
+import './styles/gemini-tree-widgets.css'
 
 const log = createLogger('App')
 
@@ -135,7 +138,7 @@ export function App() {
       },
       onEvent: (e) => {
         if (e.type === 'human_in_the_loop') {
-          useUiStore.getState().setGlobalHitl({
+          const hitl = {
             callId: e.callId,
             prompt: e.prompt,
             sessionId: e.sessionId,
@@ -143,7 +146,12 @@ export function App() {
             shell: e.shell,
             workspace: e.workspace,
             plan: e.plan,
-          })
+            present: e.present,
+          }
+          useUiStore.getState().setGlobalHitl(hitl)
+          if (e.kind === 'present' && e.sessionId) {
+            useUiStore.getState().openChatSession(e.sessionId)
+          }
         }
         if (e.type === 'hitl_resolved') {
           useUiStore.getState().clearGlobalHitlByCallId(e.callId)
@@ -212,10 +220,18 @@ export function App() {
     return <LoginPage />
   }
   if (view === 'trees') {
-    // 工程树 = 独立全屏专注前端（不带聊天侧栏）；点「返回」回到主界面。
+    // 工程树 = 独立全屏树状图（不带工作区侧栏）。
     return (
       <div className="h-screen w-full overflow-hidden bg-[var(--color-surface)]">
         <EngineeringTreePage />
+        <GlobalHitlModal />
+      </div>
+    )
+  }
+  if (view === 'treeChat') {
+    return (
+      <div className="gemini-theme h-screen w-full overflow-hidden bg-[#f8fafd] transition-opacity duration-300 ease-out">
+        <TreeConversationPage />
         <GlobalHitlModal />
       </div>
     )

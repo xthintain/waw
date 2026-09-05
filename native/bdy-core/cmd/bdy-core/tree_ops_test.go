@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
+	"baiduyunStorage/internal/baidu"
 	"baiduyunStorage/internal/bdynd/timeline"
 )
 
@@ -27,8 +31,8 @@ func TestSnapshotListAndFork(t *testing.T) {
 	if first.Forked {
 		t.Fatal("first commit must not fork")
 	}
-	if first.Sync.State != "waiting" || first.Sync.Pending < 1 {
-		t.Fatalf("expected local wait without creds: %+v", first.Sync)
+	if first.Sync.State != "queued" || first.Sync.Pending < 1 {
+		t.Fatalf("expected queued local snapshot without creds: %+v", first.Sync)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "readme.txt"), []byte("v2"), 0o644); err != nil {
 		t.Fatal(err)
@@ -85,6 +89,200 @@ func TestSnapshotListAndFork(t *testing.T) {
 	}
 }
 
+func TestBackgroundSyncDoesNotBlockTreeList(t *testing.T) {
+	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
+	t.Setenv("BDY_ACCESS_TOKEN", "")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("local"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := newCore()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	xfer := &blockingXfer{memXfer: memXfer{files: map[string][]byte{}}, started: started, release: release}
+	c.transferFor = func() timeline.RemoteTransfer { return xfer }
+
+	params, err := json.Marshal(snapshotParams{Root: dir, Message: "local snapshot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := c.handle(context.Background(), request{ID: "snapshot", Method: "tree.snapshot", Params: params})
+	if !resp.OK {
+		t.Fatalf("snapshot: %s", resp.Error)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("background upload did not start")
+	}
+
+	listParams, err := json.Marshal(statusParams{Root: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listDone := make(chan response, 1)
+	go func() {
+		listDone <- c.handle(context.Background(), request{ID: "list", Method: "tree.list", Params: listParams})
+	}()
+	select {
+	case list := <-listDone:
+		if !list.OK {
+			t.Fatalf("tree.list: %s", list.Error)
+		}
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("tree.list blocked behind slow background upload")
+	}
+	close(release)
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		r, err := c.ensureRepo(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := c.localStore(*r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, loadErr := store.LoadSyncWait()
+		if loadErr != nil {
+			t.Fatal(loadErr)
+		}
+		if len(w.Pending) == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("background upload did not finish")
+}
+
+type blockingXfer struct {
+	memXfer
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (m *blockingXfer) UploadFile(ctx context.Context, localPath, remotePath string) error {
+	m.once.Do(func() { close(m.started) })
+	select {
+	case <-m.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return m.memXfer.UploadFile(ctx, localPath, remotePath)
+}
+
+func TestSyncFailurePersistsStructuredBaiduDiagnostic(t *testing.T) {
+	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
+	t.Setenv("BDY_ACCESS_TOKEN", "")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("local"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := newCore()
+	if _, err := c.snapshotTree(context.Background(), snapshotParams{Root: dir, Message: "queued"}); err != nil {
+		t.Fatal(err)
+	}
+	c.transferFor = func() timeline.RemoteTransfer {
+		return &diagnosticXfer{files: map[string][]byte{}}
+	}
+	if _, err := c.flushNetdisk(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	status, err := c.netdiskStatus(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diagnostic, ok := status["syncDiagnostic"].(*timeline.SyncDiagnostic)
+	if !ok || diagnostic == nil {
+		t.Fatalf("missing diagnostic: %#v", status)
+	}
+	if diagnostic.Stage != "content_object_upload" || diagnostic.Provider != "baidu" || diagnostic.ErrorKind != "errno" || diagnostic.ErrorCode != "-9" || diagnostic.RequestID != "req-safe" || diagnostic.HTTPStatus != 200 {
+		t.Fatalf("unexpected diagnostic: %#v", diagnostic)
+	}
+	if diagnostic.Message != "permission denied" {
+		t.Fatalf("diagnostic message=%q", diagnostic.Message)
+	}
+	if status["syncAttempt"] != 1 {
+		t.Fatalf("attempt=%v", status["syncAttempt"])
+	}
+}
+
+type diagnosticXfer struct {
+	files       map[string][]byte
+	uploadCalls int
+}
+
+func (m *diagnosticXfer) UploadFile(_ context.Context, localPath, remotePath string) error {
+	m.uploadCalls++
+	if m.uploadCalls == 2 {
+		return &baidu.APIError{Code: -9, Kind: "errno", Message: "permission denied", RequestID: "req-safe", HTTPStatus: 200}
+	}
+	data, err := os.ReadFile(localPath)
+	if err != nil {
+		return err
+	}
+	m.files[remotePath] = data
+	return nil
+}
+func (m *diagnosticXfer) DownloadFile(_ context.Context, remotePath, localPath string) error {
+	data, ok := m.files[remotePath]
+	if !ok {
+		return os.ErrNotExist
+	}
+	return os.WriteFile(localPath, data, 0o644)
+}
+func (m *diagnosticXfer) Exists(_ context.Context, _ string) (bool, error) {
+	return false, nil
+}
+func (m *diagnosticXfer) ListFiles(_ context.Context, _ string) ([]string, error) { return nil, nil }
+func (m *diagnosticXfer) DeleteFiles(_ context.Context, _ []string) error         { return nil }
+
+func TestTreeListConsumesExternalGitCommits(t *testing.T) {
+	t.Setenv("BDY_CONFIG_HOME", t.TempDir())
+	t.Setenv("BDY_ACCESS_TOKEN", "")
+	dir := t.TempDir()
+	runTreeGit(t, dir, "init", "--initial-branch=main")
+	runTreeGit(t, dir, "config", "user.name", "Tree Test")
+	runTreeGit(t, dir, "config", "user.email", "tree@example.com")
+
+	c := newCore()
+	params, err := json.Marshal(statusParams{Root: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp := c.handle(context.Background(), request{ID: "init", Method: "tree.list", Params: params}); !resp.OK {
+		t.Fatalf("initialize tree.list: %s", resp.Error)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "external.txt"), []byte("external"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTreeGit(t, dir, "add", "external.txt")
+	runTreeGit(t, dir, "commit", "-m", "external commit")
+
+	resp := c.handle(context.Background(), request{ID: "list", Method: "tree.list", Params: params})
+	if !resp.OK {
+		t.Fatalf("tree.list: %s", resp.Error)
+	}
+	list, ok := resp.Result.(listResult)
+	if !ok || len(list.Nodes) != 1 {
+		t.Fatalf("unexpected tree.list result: %#v", resp.Result)
+	}
+	node := list.Nodes[0]
+	if node.GitSHA == "" || node.CommitID != "git:"+node.GitSHA || node.Message != "external commit" {
+		t.Fatalf("unexpected Git timeline node: %+v", node)
+	}
+}
+
+func runTreeGit(t *testing.T, root string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = root
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, output)
+	}
+}
+
 type memXfer struct {
 	files map[string][]byte
 }
@@ -127,7 +325,7 @@ func TestFlushPendingWhenCredentialsArrive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Sync.State != "waiting" {
+	if first.Sync.State != "queued" {
 		t.Fatalf("%+v", first.Sync)
 	}
 	xfer := &memXfer{files: map[string][]byte{}}

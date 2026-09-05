@@ -1,0 +1,391 @@
+/* 节点对话里嵌套的工作区控件：气泡、工具卡、展示、HITL/Modal、思考块 */
+
+.gemini-theme,
+.gemini-tree,
+.gemini-theme *,
+.gemini-tree * {
+  scrollbar-width: none;
+}
+
+.gemini-theme::-webkit-scrollbar,
+.gemini-tree::-webkit-scrollbar,
+.gemini-theme *::-webkit-scrollbar,
+.gemini-tree *::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+.gemini-theme .ui-btn-primary,
+.gemini-tree .ui-btn-primary {
+  background: var(--gm-spectrum);
+  color: #fff;
+  border: 0;
+  border-radius: 999px;
+  box-shadow: 0 6px 16px rgb(161 66 244 / 0.22);
+}
+
+.gemini-theme .ui-btn-primary:hover:not(:disabled),
+.gemini-tree .ui-btn-primary:hover:not(:disabled) {
+  background: var(--gm-spectrum);
+  filter: brightness(1.05);
+}
+
+.gemini-theme .ui-btn-ghost,
+.gemini-tree .ui-btn-ghost {
+  background: #fff;
+  color: var(--gm-muted);
+  border-color: var(--gm-line);
+  border-radius: 999px;
+}
+
+.gemini-theme .ui-btn-ghost:hover:not(:disabled),
+.gemini-tree .ui-btn-ghost:hover:not(:disabled) {
+  background: rgb(66 133 244 / 0.08);
+  color: var(--gm-text);
+}
+
+.gemini-theme .ui-field,
+.gemini-theme .ui-select,
+.gemini-theme .ui-select-trigger,
+.gemini-tree .ui-field,
+.gemini-tree .ui-select,
+.gemini-tree .ui-select-trigger {
+  background: var(--gm-elevated);
+  border-color: var(--gm-line);
+  color: var(--gm-text);
+  border-radius: 0.9rem;
+}
+
+.gemini-theme .ui-field::placeholder,
+.gemini-tree .ui-field::placeholder {
+  color: var(--gm-faint);
+}
+
+.gemini-theme .ui-select-trigger__chevron,
+.gemini-tree .ui-select-trigger__chevron {
+  color: var(--gm-faint);
+}
+
+.gemini-tree .chat-bubble-assistant {
+  background: #fff;
+  border: 1px solid rgb(68 71 70 / 0.1);
+  color: var(--gm-text);
+  box-shadow: 0 1px 2px rgb(60 64 67 / 0.06);
+  border-radius: 1.15rem 1.15rem 1.15rem 0.4rem;
+}
+
+.gemini-tree .chat-bubble-system {
+  color: var(--gm-faint);
+}
+
+.gemini-tree .chat-attach-chip--on-assistant {
+  background: rgb(66 133 244 / 0.08);
+  color: var(--gm-text);
+}
+
+.gemini-tree .chat-jump-bottom {
+  background: #fff;
+  color: #1a73e8;
+  border-color: rgb(66 133 244 / 0.2);
+  box-shadow: 0 6px 18px rgb(66 133 244 / 0.16);
+}
+
+.gemini-tree .chat-canvas-empty {
+  color: var(--gm-faint);
+}
+
+.gemini-tree .markdown-body {
+  color: var(--gm-text);
+}
+
+.gemini-tree .markdown-body a {
+  color: #1a73e8;
+}
+
+.gemini-tree .markdown-body pre,
+.gemini-tree .markdown-body code {
+  background: #f1f3f4;
+  color: var(--gm-text);
+}
+
+.gemini-tree .chat-thinking {
+  border-color: rgb(161 66 244 / 0.22);
+  background: rgb(161 66 244 / 0.06);
+  box-shadow: none;
+}
+
+.gemini-tree .chat-thinking .ui-accordion-trigger {
+  color: #7b1fa2;
+}
+
+.gemini-tree .chat-thinking .ui-accordion-trigger:hover {
+  background: rgb(161 66 244 / 0.08);
+}
+
+.gemini-tree .chat-thinking-preview,
+.gemini-tree .chat-thinking-body {
+  color: #5e35b1;
+}
+
+.gemini-tree .chat-present {
+  background:
+    radial-gradient(900px 180px at 12% -20%, rgb(66 133 244 / 0.16), transparent 60%),
+    radial-gradient(700px 160px at 88% 0%, rgb(246 145 234 / 0.14), transparent 55%),
+    linear-gradient(180deg, #f3f6ff 0%, #faf7ff 42%, #ffffff 100%);
+  border-color: var(--gm-line);
+}
+
+.gemini-tree .present-kicker,
+.gemini-tree .present-head__hint {
+  color: var(--gm-faint);
+}
+
+.gemini-tree .present-kicker {
+  color: #1a73e8;
+}
+
+.gemini-tree .present-mode {
+  border-color: rgb(66 133 244 / 0.25);
+  background: rgb(66 133 244 / 0.1);
+  color: #174ea6;
+}
+
+.gemini-tree .present-head__title {
+  color: var(--gm-text);
+}
+
+.gemini-tree .present-card {
+  background: #fff;
+  border-color: var(--gm-line);
+  box-shadow: 0 8px 20px rgb(66 133 244 / 0.08);
+}
+
+.gemini-tree .present-card:hover:not(:disabled) {
+  border-color: rgb(66 133 244 / 0.35);
+  box-shadow: 0 12px 24px rgb(66 133 244 / 0.12);
+}
+
+.gemini-tree .present-card[data-selected='true'] {
+  border-color: #1a73e8;
+  box-shadow: 0 0 0 2px #1a73e8, 0 12px 24px rgb(66 133 244 / 0.16);
+}
+
+.gemini-tree .present-card__kind {
+  border-color: rgb(66 133 244 / 0.25);
+  background: rgb(66 133 244 / 0.1);
+  color: #174ea6;
+}
+
+.gemini-tree .present-card__check {
+  background: var(--gm-spectrum);
+}
+
+.gemini-tree .ui-accordion-trigger {
+  color: var(--gm-text);
+}
+
+.gemini-tree .ui-accordion-trigger:hover {
+  background: rgb(66 133 244 / 0.06);
+}
+
+.gemini-tree .text-gray-400 {
+  color: var(--gm-faint);
+}
+
+.gemini-tree .text-gray-500,
+.gemini-tree .text-gray-700,
+.gemini-tree .text-gray-800 {
+  color: var(--gm-muted);
+}
+
+.gemini-tree .border-gray-200,
+.gemini-tree .border-black\/5 {
+  border-color: var(--gm-line);
+}
+
+.gemini-tree .bg-white\/70,
+.gemini-tree .bg-gray-50,
+.gemini-tree .bg-gray-50\/90,
+.gemini-tree .bg-stone-50\/90 {
+  background: #f8fafd;
+}
+
+.gemini-tree .bg-sky-50 {
+  background: rgb(66 133 244 / 0.08);
+}
+
+.gemini-tree .text-sky-900,
+.gemini-tree .text-sky-800 {
+  color: #174ea6;
+}
+
+.gemini-tree .bg-sky-600 {
+  background: var(--gm-spectrum);
+  color: #fff;
+}
+
+.gemini-tree .hover\:bg-sky-700:hover {
+  filter: brightness(1.04);
+}
+
+.gemini-tree .bg-violet-50\/80,
+.gemini-tree .bg-indigo-50\/80,
+.gemini-tree .bg-emerald-50\/80,
+.gemini-tree .bg-cyan-50\/80,
+.gemini-tree .bg-rose-50\/80,
+.gemini-tree .bg-teal-50\/80,
+.gemini-tree .bg-orange-50\/80,
+.gemini-tree .bg-blue-50\/80,
+.gemini-tree .bg-lime-50\/80,
+.gemini-tree .bg-fuchsia-50\/80,
+.gemini-tree .bg-sky-50\/80 {
+  background: rgb(255 255 255 / 0.92);
+}
+
+.gemini-tree .border-violet-200 { border-color: rgb(161 66 244 / 0.28); }
+.gemini-tree .border-indigo-200 { border-color: rgb(66 133 244 / 0.32); }
+.gemini-tree .border-emerald-200 { border-color: rgb(52 168 83 / 0.32); }
+.gemini-tree .border-cyan-200 { border-color: rgb(66 133 244 / 0.28); }
+.gemini-tree .border-rose-200 { border-color: rgb(238 103 92 / 0.32); }
+.gemini-tree .border-teal-200 { border-color: rgb(52 168 83 / 0.28); }
+.gemini-tree .border-orange-200 { border-color: rgb(251 188 4 / 0.45); }
+.gemini-tree .border-blue-200 { border-color: rgb(66 133 244 / 0.32); }
+.gemini-tree .border-lime-200 { border-color: rgb(52 168 83 / 0.28); }
+.gemini-tree .border-fuchsia-200 { border-color: rgb(246 145 234 / 0.4); }
+.gemini-tree .border-sky-200 { border-color: rgb(66 133 244 / 0.32); }
+.gemini-tree .border-stone-300 { border-color: var(--gm-line); }
+
+.gemini-theme .ui-select-trigger,
+.gemini-tree .ui-select-trigger {
+  background: #fff;
+  border-color: var(--gm-line);
+  color: var(--gm-text);
+  border-radius: 999px;
+}
+
+.gemini-theme .ui-select-trigger--open,
+.gemini-tree .ui-select-trigger--open {
+  border-color: #1a73e8;
+  box-shadow: 0 0 0 3px rgb(66 133 244 / 0.18);
+}
+
+.gemini-theme.ui-select-menu,
+.gemini-theme .ui-select-menu,
+.gemini-tree .ui-select-menu {
+  background: #fff;
+  border: 1px solid rgb(68 71 70 / 0.12);
+  border-radius: 1rem;
+  box-shadow: 0 12px 32px rgb(66 133 244 / 0.16);
+}
+
+.gemini-theme .ui-select-menu__group-label,
+.gemini-tree .ui-select-menu__group-label {
+  color: #1a73e8;
+}
+
+.gemini-theme .ui-select-menu__option,
+.gemini-tree .ui-select-menu__option {
+  color: var(--gm-text);
+  border-radius: 0.75rem;
+}
+
+.gemini-theme .ui-select-menu__option:hover,
+.gemini-theme .ui-select-menu__option.is-highlight,
+.gemini-tree .ui-select-menu__option:hover,
+.gemini-tree .ui-select-menu__option.is-highlight {
+  background: rgb(66 133 244 / 0.08);
+  color: var(--gm-text);
+}
+
+.gemini-theme .ui-select-menu__option.is-selected,
+.gemini-tree .ui-select-menu__option.is-selected {
+  background: rgb(66 133 244 / 0.12);
+  color: #174ea6;
+}
+
+.gemini-theme .ui-select-menu__option.is-selected.is-highlight,
+.gemini-tree .ui-select-menu__option.is-selected.is-highlight {
+  background: rgb(66 133 244 / 0.18);
+}
+
+.gemini-theme .ui-select-menu__check,
+.gemini-tree .ui-select-menu__check {
+  color: #1a73e8;
+}
+
+.gemini-theme .ui-accordion-trigger:hover,
+.gemini-tree .ui-accordion-trigger:hover {
+  background: rgb(66 133 244 / 0.08);
+}
+
+.gemini-theme .ui-accordion-panel,
+.gemini-tree .ui-accordion-panel {
+  background: #f8fafd;
+  border-top-color: var(--gm-line);
+}
+
+.gemini-theme .ui-card,
+.gemini-tree .ui-card {
+  border-color: var(--gm-line);
+  background: #fff;
+  box-shadow: 0 4px 14px rgb(66 133 244 / 0.08);
+}
+
+.gemini-theme .ui-segment-item[data-active='true'],
+.gemini-tree .ui-segment-item[data-active='true'] {
+  color: #1a73e8;
+  background: #fff;
+}
+
+.g-sheet__select-wrap {
+  margin-top: 0.4rem;
+}
+
+.g-sheet__select-wrap .ui-select-trigger {
+  border-radius: 999px;
+  background: rgb(66 133 244 / 0.08);
+  border: 0;
+  box-shadow: none;
+}
+
+.g-hub__lead {
+  margin: 0;
+  flex: 1;
+  font-size: 0.78rem;
+  color: var(--gm-muted);
+  line-height: 1.4;
+}
+
+.g-hub .ui-card header {
+  gap: 0.5rem;
+}
+
+.gemini-theme .text-orange-700,
+.gemini-tree .text-orange-700 {
+  color: #1a73e8;
+}
+
+.gemini-theme input[type='radio'],
+.gemini-tree input[type='radio'] {
+  accent-color: #1a73e8;
+}
+
+.gemini-theme .backdrop-blur-\[3px\],
+.gemini-tree .backdrop-blur-\[3px\] {
+  background: rgb(31 31 31 / 0.12);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.gemini-theme [class*='bg-[var(--color-ink)]/45'],
+.gemini-tree [class*='bg-[var(--color-ink)]/45'] {
+  background: rgb(31 31 31 / 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .g-sheet__panel,
+  .g-sheet.is-open .g-sheet__panel {
+    transition: none;
+  }
+}

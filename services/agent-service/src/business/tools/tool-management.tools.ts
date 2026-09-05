@@ -6,6 +6,8 @@ import { isBuiltinToolDef } from './run-tool-surface'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
 import type { SshRemoteService } from '../remote/ssh-remote.service'
 import { buildProxyEnv, runCommandInToolContext } from './run-command-in-context'
+import type { SessionToolDisableStore } from './session-tool-disables'
+import { isReadImageToolName, READ_IMAGE_TOOL_NAME } from './session-tool-disables'
 import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('tool-management', 'tool', 'basic')
@@ -20,6 +22,7 @@ export const PROTECTED_TOOL_NAMES = new Set([
   'shell::enable',
   'shell::list',
   'misc::ask_human',
+  'ui::present',
   'tool::load',
   'tool::search',
 ])
@@ -78,7 +81,7 @@ export const registerToolTool: ToolDefinition = {
 export const disableToolsTool: ToolDefinition = {
   name: 'shell::disable',
   description:
-    '临时禁用本轮 tools 广告中的工具（仍注册但不出现在 tools[]，调用会失败）。不可禁用 register_tool/disable_tools/enable_tools/human_input 等元工具。',
+    '临时禁用本会话 tools 广告中的工具（仍注册但不出现在 tools[]，调用会失败）。禁用 workspace::read_image 时用户发图不再 OCR，改为直送聊天模型。不可禁用 register_tool/disable_tools/enable_tools/human_input 等元工具。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -86,13 +89,14 @@ export const disableToolsTool: ToolDefinition = {
       name: { type: 'string' },
     },
   },
-  usage: '临时禁用本轮 tools 广告中的工具（仍注册但调用失败）。不可禁用元工具。',
+  usage: '禁用本会话工具广告。关掉 workspace::read_image 时 OCR 一并关闭。不可禁用元工具。',
   source: 'builtin',
 }
 
 export const enableToolsTool: ToolDefinition = {
   name: 'shell::enable',
-  description: '重新启用此前 disable_tools 禁用的工具。传 names 或 name；空则启用全部已禁用项。',
+  description:
+    '重新启用此前 disable_tools 禁用的工具。传 names 或 name；空则启用全部已禁用项。启用 read_image 后用户发图恢复自动 OCR。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -123,10 +127,19 @@ function collectNames(args: Record<string, unknown>): string[] {
   return [...new Set(out)]
 }
 
+function resolveDisableName(registry: ToolRegistry, raw: string): string | null {
+  const name = raw.trim()
+  if (!name) return null
+  if (registry.get(name)) return name
+  if (isReadImageToolName(name) && registry.get(READ_IMAGE_TOOL_NAME)) return READ_IMAGE_TOOL_NAME
+  return null
+}
+
 export function registerToolManagementTools(
   registry: ToolRegistry,
   settings: WorkspaceSettingsService,
   remote?: SshRemoteService,
+  disableStore?: SessionToolDisableStore,
 ): void {
   const wrap = (def: ToolDefinition, handler: ToolHandler) =>
     registry.register(
@@ -313,13 +326,15 @@ export function registerToolManagementTools(
         skipped.push({ name: n, reason: 'protected' })
         continue
       }
-      if (!registry.get(n)) {
+      const resolved = resolveDisableName(registry, n)
+      if (!resolved) {
         skipped.push({ name: n, reason: 'not found' })
         continue
       }
-      ctx.toolSurface.disable(n)
-      disabled.push(n)
+      ctx.toolSurface.disable(resolved)
+      disabled.push(resolved)
     }
+    if (ctx.sessionId && disabled.length) disableStore?.disable(ctx.sessionId, disabled)
     log.info(
       {
         requestId,
@@ -344,7 +359,14 @@ export function registerToolManagementTools(
       return textResult({ error: 'no run tool surface' }, true)
     }
     const names = collectNames(args)
-    const enabled = names.length === 0 ? ctx.toolSurface.enableAll() : ctx.toolSurface.enable(names)
+    const enabled =
+      names.length === 0
+        ? ctx.toolSurface.enableAll()
+        : ctx.toolSurface.enable(names.map((n) => resolveDisableName(registry, n) ?? n))
+    if (ctx.sessionId) {
+      if (names.length === 0) disableStore?.enableAll(ctx.sessionId)
+      else disableStore?.enable(ctx.sessionId, enabled)
+    }
     log.info(
       { requestId, event: 'enable_tools.done', ms: Date.now() - t0, enabled: enabled.length },
       'shell::enable done',

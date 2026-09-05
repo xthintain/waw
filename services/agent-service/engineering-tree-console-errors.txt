@@ -1,0 +1,13 @@
+Total messages: 25 (Errors: 3, Warnings: 0)
+Returning 10 messages for level "error"
+
+[ERROR] Failed to load resource: the server responded with a status of 401 (Unauthorized) @ http://127.0.0.1:8787/api/auth/refresh:0
+[ERROR] %c[ERROR]%c color:#fff;background:#b91c1c;padding:1px 4px;border-radius:3px color:#6b7280 api request failed {method: POST, path: /auth/refresh, layer: http, detail: basic, event: http.error} @ http://127.0.0.1:8787/src/shared/logger.ts:66
+[ERROR] %c[ERROR]%c color:#fff;background:#b91c1c;padding:1px 4px;border-radius:3px color:#6b7280 auth.store refresh failed {err: refresh token mismatch} @ http://127.0.0.1:8787/src/shared/logger.ts:66
+[ERROR] Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:8787/favicon.ico:0
+[ERROR] Failed to load resource: the server responded with a status of 400 (Bad Request) @ http://127.0.0.1:8787/api/tree/list:0
+[ERROR] %c[ERROR]%c color:#fff;background:#b91c1c;padding:1px 4px;border-radius:3px color:#6b7280 api request failed {method: POST, path: /tree/list, layer: http, detail: basic, event: http.error} @ http://127.0.0.1:8787/src/shared/logger.ts:66
+[ERROR] %c[ERROR]%c color:#fff;background:#b91c1c;padding:1px 4px;border-radius:3px color:#6b7280 tree-api tree.list.fail {layer: remote, detail: basic, event: tree.list.fail, requestId: 9ce77413-cedf-4589-878b-73d40b7dab3f, err: migrate: SQL logic error: no such column: git_sha (1)} @ http://127.0.0.1:8787/src/shared/logger.ts:66
+[ERROR] Failed to load resource: the server responded with a status of 400 (Bad Request) @ http://127.0.0.1:8787/api/tree/list:0
+[ERROR] %c[ERROR]%c color:#fff;background:#b91c1c;padding:1px 4px;border-radius:3px color:#6b7280 api request failed {method: POST, path: /tree/list, layer: http, detail: basic, event: http.error} @ http://127.0.0.1:8787/src/shared/logger.ts:66
+[ERROR] %c[ERROR]%c color:#fff;background:#b91c1c;padding:1px 4px;border-radius:3px color:#6b7280 tree-api tree.list.fail {layer: remote, detail: basic, event: tree.list.fail, requestId: 7cb0bced-fc20-4d41-86cc-9c1d95b8aa6d, err: migrate: SQL logic error: no such column: git_sha (1)} @ http://127.0.0.1:8787/src/shared/logger.ts:66

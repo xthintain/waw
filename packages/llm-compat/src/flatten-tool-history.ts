@@ -4,24 +4,31 @@ type AssistantMsg = Extract<LlmMessage, { role: 'assistant' }>
 type ToolMsg = Extract<LlmMessage, { role: 'tool' }>
 
 /**
- * 发给模型前折叠 tool 历史。每个 tool 调用是一次完整对话。
- * - 最后一条是 tool 结果：只保留这一次的 assistant.tool_calls（单条）+ 该 tool；更早的全收成普通消息
- * - 否则：全部收成普通消息，不带协议 tool_call
+ * 发给模型前只保留「正在执行」的那一轮原生 tool_call。
+ *
+ * 上游 chat 模板会把对话里每一条 assistant.tool_calls 编进并行 function 槽；
+ * 历史调用若原样回放，服务端会同时索引全部 tool_call（多槽/多线程一直扫旧调用）。
+ * 以前把旧调用改写成 assistant 正文是为了摘掉槽位，但模型会把那段正文当成自己说过的话再发给用户。
+ *
+ * 规则：
+ * - 最后一条是 tool 结果：只把这一次以 assistant.tool_calls + role:tool 下发
+ * - 更早的调用：去掉 tool_calls，结果改挂 user（事实记录，不占 function 槽，也不是助手发言）
+ * - 没有打开的 tool 回合：对话里不出现任何协议 tool_call
  */
 export function prepareMessagesForWire(messages: LlmMessage[]): LlmMessage[] {
   if (messages.length === 0) return messages
   const lastIdx = messages.length - 1
   const last = messages[lastIdx]!
   if (last.role !== 'tool' || !last.tool_call_id) {
-    return flattenCompletedToolRounds(messages)
+    return archiveCompletedToolRounds(messages)
   }
 
   const assistantIdx = findAssistantForCall(messages, last.tool_call_id, lastIdx)
-  if (assistantIdx < 0) return flattenCompletedToolRounds(messages)
+  if (assistantIdx < 0) return archiveCompletedToolRounds(messages)
 
   const assistant = messages[assistantIdx] as AssistantMsg
   const keptCall = assistant.tool_calls?.find((tc) => tc.id === last.tool_call_id)
-  if (!keptCall) return flattenCompletedToolRounds(messages)
+  if (!keptCall) return archiveCompletedToolRounds(messages)
 
   const otherCalls = (assistant.tool_calls ?? []).filter((tc) => tc.id !== last.tool_call_id)
   const before = messages.slice(0, assistantIdx)
@@ -34,31 +41,18 @@ export function prepareMessagesForWire(messages: LlmMessage[]): LlmMessage[] {
     else extras.push(m)
   }
 
-  const head = flattenCompletedToolRounds(before)
-  if (assistant.content?.trim() || otherCalls.length) {
-    head.push(
-      formatCompletedRound(
-        {
-          role: 'assistant',
-          content: assistant.content,
-          tool_calls: otherCalls.length ? otherCalls : undefined,
-        },
-        otherTools,
-      ),
-    )
-  }
-  head.push(...flattenCompletedToolRounds(extras))
+  const head = archiveCompletedToolRounds(before)
+  const sibling = formatArchivedRound(
+    { role: 'assistant', tool_calls: otherCalls.length ? otherCalls : undefined },
+    otherTools,
+  )
+  if (sibling) head.push({ role: 'user', content: sibling })
+  head.push(...archiveCompletedToolRounds(extras))
 
-  return [...head, { role: 'assistant', tool_calls: [keptCall] }, last]
-}
-
-/** 最后一次 tool 对应的 assistant 下标；没有可保留的协议回合则返回 messages.length。 */
-export function openToolRoundStartIndex(messages: LlmMessage[]): number {
-  if (messages.length === 0) return 0
-  const last = messages[messages.length - 1]!
-  if (last.role !== 'tool' || !last.tool_call_id) return messages.length
-  const idx = findAssistantForCall(messages, last.tool_call_id, messages.length - 1)
-  return idx >= 0 ? idx : messages.length
+  const protocol: AssistantMsg = { role: 'assistant', tool_calls: [keptCall] }
+  const text = assistant.content?.trim()
+  if (text) protocol.content = text
+  return [...head, protocol, last]
 }
 
 function findAssistantForCall(messages: LlmMessage[], callId: string, beforeIdx: number): number {
@@ -69,7 +63,7 @@ function findAssistantForCall(messages: LlmMessage[], callId: string, beforeIdx:
   return -1
 }
 
-function flattenCompletedToolRounds(messages: LlmMessage[]): LlmMessage[] {
+function archiveCompletedToolRounds(messages: LlmMessage[]): LlmMessage[] {
   const out: LlmMessage[] = []
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i]!
@@ -78,7 +72,8 @@ function flattenCompletedToolRounds(messages: LlmMessage[]): LlmMessage[] {
       continue
     }
     if (m.role === 'tool') {
-      out.push({ role: 'assistant', content: formatStrayTool(m) })
+      const archived = formatArchivedRound({ role: 'assistant' }, [m])
+      if (archived) out.push({ role: 'user', content: archived })
       continue
     }
     if (!m.tool_calls?.length) {
@@ -91,32 +86,41 @@ function flattenCompletedToolRounds(messages: LlmMessage[]): LlmMessage[] {
       tools.push(messages[j] as ToolMsg)
       j += 1
     }
-    out.push(formatCompletedRound(m, tools))
+    const text = m.content?.trim()
+    if (text) out.push({ role: 'assistant', content: text })
+    const archived = formatArchivedRound(m, tools)
+    if (archived) out.push({ role: 'user', content: archived })
     i = j - 1
   }
   return out
 }
 
-function formatCompletedRound(assistant: AssistantMsg, tools: ToolMsg[]): LlmMessage {
+function formatArchivedRound(assistant: AssistantMsg, tools: ToolMsg[]): string {
   const byId = new Map(tools.map((t) => [t.tool_call_id, t]))
-  const parts: string[] = []
-  const text = assistant.content?.trim()
-  if (text) parts.push(text)
+  const chunks: string[] = []
   const seen = new Set<string>()
   for (const tc of assistant.tool_calls ?? []) {
     seen.add(tc.id)
-    parts.push(`已完成工具 ${tc.function.name}`)
-    const args = tc.function.arguments?.trim()
-    if (args && args !== '{}') parts.push(`参数: ${args}`)
-    const result = byId.get(tc.id)
-    parts.push(`结果:\n${result?.content || '(无返回)'}`)
+    chunks.push(
+      formatArchivedCall(tc.function.name, tc.function.arguments, byId.get(tc.id)?.content),
+    )
   }
   for (const t of tools) {
-    if (!seen.has(t.tool_call_id)) parts.push(formatStrayTool(t))
+    if (seen.has(t.tool_call_id)) continue
+    chunks.push(formatArchivedCall(undefined, undefined, t.content))
   }
-  return { role: 'assistant', content: parts.join('\n') || '(已完成工具调用)' }
+  return chunks.join('\n\n')
 }
 
-function formatStrayTool(t: ToolMsg): string {
-  return t.tool_call_id ? `工具结果 (${t.tool_call_id}):\n${t.content}` : `工具结果:\n${t.content}`
+function formatArchivedCall(
+  name: string | undefined,
+  args: string | undefined,
+  output?: string,
+): string {
+  const lines = ['[历史工具结果 · 非当前调用，勿当作助手正文复述]']
+  if (name) lines.push(`name: ${name}`)
+  const trimmed = args?.trim()
+  if (trimmed && trimmed !== '{}') lines.push(`arguments: ${trimmed}`)
+  lines.push(`output:\n${output || '(无返回)'}`)
+  return lines.join('\n')
 }

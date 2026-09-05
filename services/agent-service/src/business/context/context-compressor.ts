@@ -1,4 +1,5 @@
 import type { LlmMessage } from '../llm-provider'
+import { llmUserText } from '../llm-provider'
 import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('context-compressor', 'run', 'basic')
@@ -7,7 +8,14 @@ const log = layerLogger('context-compressor', 'run', 'basic')
 export function estimateMessageTokens(messages: LlmMessage[]): number {
   let chars = 0
   for (const m of messages) {
-    if (m.role === 'user' || m.role === 'tool') {
+    if (m.role === 'user') {
+      chars += llmUserText(m.content).length
+      if (Array.isArray(m.content)) {
+        for (const p of m.content) {
+          if (p.type === 'image_url') chars += Math.min(p.image_url.url.length, 24_000)
+        }
+      }
+    } else if (m.role === 'tool') {
       chars += m.content.length
     } else if (m.role === 'assistant') {
       chars += m.content?.length ?? 0
@@ -74,7 +82,7 @@ function summarizeOlderMessages(older: LlmMessage[]): string {
   const lines: string[] = []
   for (const m of older) {
     if (m.role === 'user') {
-      const text = m.content.replace(/\s+/g, ' ').trim()
+      const text = llmUserText(m.content).replace(/\s+/g, ' ').trim()
       if (text) lines.push(`用户: ${text.slice(0, 160)}${text.length > 160 ? '…' : ''}`)
     } else if (m.role === 'assistant') {
       const text = (m.content ?? '').replace(/\s+/g, ' ').trim()

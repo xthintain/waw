@@ -1,10 +1,10 @@
 // 内置 hook 插件：SyntaxGuard（语法自动检查）+ LineCountGuard（行数守卫）。
-// hook 是「工具执行后的回调」：当 agent 通过编辑/创建代码文件的工具写盘后触发，
-// 结果以固定格式追加到该工具返回文本之后，便于模型/日志清晰验证 hook 是否正确执行。
+// 编辑/创建代码文件后始终产出 UI 报告（result.hooks）；仅语法错误或行数超限时
+// 才按 === hook:<pluginId> === 块追加进工具返回文本，注入模型上下文。
 // 本模块不注册任何工具——仅作为 kind=hook 的内置插件条目展示于插件 Hub。
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, isAbsolute } from 'node:path'
-import type { CallToolResult } from '@waw/shared-types'
+import type { CallToolResult, ToolHookReport } from '@waw/shared-types'
 import type { ToolContext } from '../tools/tool-registry'
 import { resolvePathAgainstRoots } from '../workspaces/resolve-execution-roots'
 import { detectSyntaxLang, type SyntaxLang } from '../tools/syntax-check-languages'
@@ -17,6 +17,18 @@ const log = layerLogger('code-guard-hooks', 'tool', 'basic')
 /** 内置 hook 插件固定 id（叶子常量，供 plugin-hub 引用避免环依赖） */
 export const HOOK_SYNTAX_GUARD_ID = 'hook:syntax-guard'
 export const HOOK_LINE_COUNT_GUARD_ID = 'hook:line-count-guard'
+
+export const HOOK_DISPLAY_NAMES: Record<string, string> = {
+  [HOOK_SYNTAX_GUARD_ID]: 'SyntaxGuard',
+  [HOOK_LINE_COUNT_GUARD_ID]: 'LineCountGuard',
+}
+
+export interface HookRunOutcome {
+  status: ToolHookReport['status']
+  inject: boolean
+  summary: string
+  body: string
+}
 
 /** hook 追加块的分隔格式：=== hook:<pluginId> === ... === end hook:<pluginId> === */
 export function hookBlock(pluginId: string, body: string): string {
@@ -109,6 +121,8 @@ export function extractWrittenPath(
     }
     const m2 = patch.match(/^diff\s+--git\s+a\/[^\s]+\s+b\/([^\s]+)/m)
     if (m2 && m2[1]) return stripShellQuotes(m2[1])
+    const m3 = patch.match(/^\*\*\*\s+(?:Add|Update|Delete) File:\s+(.+)$/m)
+    if (m3 && m3[1]) return stripShellQuotes(m3[1].trim())
     return null
   }
   // 3) shell::exec：命令文本中重定向写入的目标文件
@@ -172,23 +186,33 @@ function resolveTargetFile(
   return resolved.ok ? resolved.path : null
 }
 
-async function runSyntaxGuard(file: string): Promise<string> {
+function skipOutcome(prefix: string, summary: string): HookRunOutcome {
+  return { status: 'skip', inject: false, summary, body: `${prefix}: ${summary}` }
+}
+
+async function runSyntaxGuard(file: string): Promise<HookRunOutcome> {
   const ext = extname(file).toLowerCase()
   const langRaw = detectSyntaxLang(file)
-  if (!langRaw) return `syntax-guard: 跳过（不支持的代码类型：${ext || 'unknown'}）`
+  if (!langRaw) {
+    return skipOutcome('syntax-guard', `跳过（不支持的代码类型：${ext || 'unknown'}）`)
+  }
   const lang: SyntaxLang = langRaw as SyntaxLang
   let text: string
   try {
     text = readFileSync(file, 'utf8')
   } catch (err) {
-    return `syntax-guard: 无法读取 ${file}（${err instanceof Error ? err.message : String(err)}）`
+    return skipOutcome(
+      'syntax-guard',
+      `无法读取 ${file}（${err instanceof Error ? err.message : String(err)}）`,
+    )
   }
   const diags = await parseSourceInProcess({ lang, file, text })
   if (diags === null) {
-    return `syntax-guard: 进程内解析器不可用，跳过（${file}）`
+    return skipOutcome('syntax-guard', `进程内解析器不可用，跳过（${file}）`)
   }
   if (diags.length === 0) {
-    return `syntax-guard: 通过 ✓（${file} 无语法错误）`
+    const body = `syntax-guard: 通过 ✓（${file} 无语法错误）`
+    return { status: 'pass', inject: false, summary: `通过 · 无语法错误`, body }
   }
   const hasError = hasErrorDiagnostic(diags)
   const preview = diags
@@ -196,20 +220,29 @@ async function runSyntaxGuard(file: string): Promise<string> {
     .map((d) => `  - ${d.file}:${d.line}:${d.column} [${d.severity}] ${d.message}`)
     .join('\n')
   const tail = diags.length > 5 ? `\n  - …（共 ${diags.length} 条）` : ''
-  return (
+  const body =
     `syntax-guard: ${hasError ? '发现语法错误' : '发现警告'}（${file}）\n${preview}${tail}\n` +
     (hasError ? `请修复语法错误后继续。` : `请留意上述警告。`)
-  )
+  if (hasError) {
+    return { status: 'fail', inject: true, summary: `语法错误 · ${diags.length} 条`, body }
+  }
+  return { status: 'pass', inject: false, summary: `警告 · ${diags.length} 条（未注入）`, body }
 }
 
-async function runLineCountGuard(file: string): Promise<string> {
-  if (!isCodeFilePath(file)) return `line-count-guard: 跳过（非代码文件：${file}）`
-  const lines = countCodeLines(file)
-  if (lines === null) return `line-count-guard: 无法统计行数（${file}）`
-  if (lines <= 1000) {
-    return `line-count-guard: 通过 ✓（${file} 共 ${lines} 行，≤1000）`
+async function runLineCountGuard(file: string): Promise<HookRunOutcome> {
+  if (!isCodeFilePath(file)) {
+    return skipOutcome('line-count-guard', `跳过（非代码文件：${file}）`)
   }
-  return `line-count-guard: 超限（${file} 共 ${lines} 行，>1000）\n请拆分该文件，保持单文件 ≤1000 行。`
+  const lines = countCodeLines(file)
+  if (lines === null) {
+    return skipOutcome('line-count-guard', `无法统计行数（${file}）`)
+  }
+  if (lines <= 1000) {
+    const body = `line-count-guard: 通过 ✓（${file} 共 ${lines} 行，≤1000）`
+    return { status: 'pass', inject: false, summary: `通过 · ${lines} 行`, body }
+  }
+  const body = `line-count-guard: 超限（${file} 共 ${lines} 行，>1000）\n请拆分该文件，保持单文件 ≤1000 行。`
+  return { status: 'fail', inject: true, summary: `超限 · ${lines} 行`, body }
 }
 
 export interface PostToolHook {
@@ -228,7 +261,7 @@ export interface PostToolHook {
     ctx: ToolContext
     root: string
     roots: string[]
-  }) => Promise<string>
+  }) => Promise<HookRunOutcome>
 }
 
 /** 内置两个代码守卫 hook（导出便于测试与注册）。 */
@@ -238,7 +271,7 @@ export const CODE_GUARD_HOOKS: PostToolHook[] = [
     shouldRun: ({ toolName, args }) => isCodeEditCall(toolName, args),
     run: async ({ toolName, args, ctx, root, roots }) => {
       const file = resolveTargetFile(toolName, args, ctx, root, roots)
-      if (!file) return 'syntax-guard: 无法定位被编辑的文件，跳过'
+      if (!file) return skipOutcome('syntax-guard', '无法定位被编辑的文件，跳过')
       return runSyntaxGuard(file)
     },
   },
@@ -247,29 +280,40 @@ export const CODE_GUARD_HOOKS: PostToolHook[] = [
     shouldRun: ({ toolName, args }) => isCodeEditCall(toolName, args),
     run: async ({ toolName, args, ctx, root, roots }) => {
       const file = resolveTargetFile(toolName, args, ctx, root, roots)
-      if (!file) return 'line-count-guard: 无法定位被编辑的文件，跳过'
+      if (!file) return skipOutcome('line-count-guard', '无法定位被编辑的文件，跳过')
       return runLineCountGuard(file)
     },
   },
 ]
 
-/** 工具执行成功后，按顺序运行所有已注册的代码守卫 hook，返回追加块文本（无触发则空串）。 */
+function toReport(pluginId: string, outcome: HookRunOutcome): ToolHookReport {
+  return {
+    pluginId,
+    name: HOOK_DISPLAY_NAMES[pluginId] ?? pluginId,
+    status: outcome.status,
+    inject: outcome.inject,
+    summary: outcome.summary,
+    detail: outcome.body,
+  }
+}
+
+/** 工具执行成功后运行代码守卫。始终产出 UI 报告；仅 inject=true 才写入模型上下文。 */
 export async function runCodeGuardHooks(
   toolName: string,
   args: Record<string, unknown>,
   ctx: ToolContext,
   hooks: PostToolHook[] = CODE_GUARD_HOOKS,
-): Promise<string> {
+): Promise<ToolHookReport[]> {
   const root = ctx.sandboxRoot ?? ctx.writableRoots?.[0] ?? ctx.remoteWorkspaceRoot ?? ''
   const roots =
     ctx.writableRoots && ctx.writableRoots.length > 0 ? ctx.writableRoots : root ? [root] : []
-  if (!root) return ''
-  const parts: string[] = []
+  if (!root) return []
+  const reports: ToolHookReport[] = []
   for (const hook of hooks) {
     try {
       if (!hook.shouldRun({ toolName, args, ctx, root, roots })) continue
-      const body = await hook.run({ toolName, args, ctx, root, roots })
-      if (body) parts.push(hookBlock(hook.pluginId, body))
+      const outcome = await hook.run({ toolName, args, ctx, root, roots })
+      reports.push(toReport(hook.pluginId, outcome))
     } catch (err) {
       log.warn(
         {
@@ -280,9 +324,24 @@ export async function runCodeGuardHooks(
         },
         'post-run hook failed',
       )
+      reports.push(toReport(hook.pluginId, skipOutcome(hook.pluginId, '执行失败，已跳过')))
     }
   }
-  return parts.join('\n')
+  return reports
+}
+
+/** 把需注入的 hook 块写入 content，并把全部报告挂到 result.hooks 供前端展示。 */
+export function applyHookReports(
+  result: CallToolResult,
+  reports: ToolHookReport[],
+): CallToolResult {
+  if (reports.length === 0) return result
+  const injectText = reports
+    .filter((r) => r.inject && r.detail)
+    .map((r) => hookBlock(r.pluginId, r.detail ?? ''))
+    .join('\n')
+  const withText = injectText ? appendHookResult(result, injectText) : result
+  return { ...withText, hooks: reports }
 }
 
 /** 把追加块合并进工具返回结果：优先追加到文本块，保留 isError 语义不变。 */

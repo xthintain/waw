@@ -63,16 +63,21 @@ type ObjectRef struct {
 	RemoteLength uint64
 }
 
-// NodeMeta is the commit-node metadata handed to the timeline layer by the
-// bdynd main package (see TimelineSink in the integration contract).
+// NodeMeta is local timeline metadata. CommitID remains the legacy bdynd node
+// identifier for backward-compatible NodeBlock decoding. GitSHA anchors new
+// nodes to a real Git commit; empty means a legacy non-Git node.
 type NodeMeta struct {
-	CommitID    string
-	ParentID    string
-	Branch      string
-	Seq         uint64
-	Author      string
-	TimestampMs uint64
-	Message     string
+	CommitID      string
+	ParentID      string
+	Branch        string
+	Seq           uint64
+	Author        string
+	TimestampMs   uint64
+	Message       string
+	GitSHA        string
+	GitParentSHA  string
+	ManifestOID   string
+	FormatVersion uint64
 }
 
 // DeltaOp is one change operation in a node delta.

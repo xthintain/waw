@@ -37,7 +37,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <h1 className="text-lg font-semibold text-red-600">页面出错了</h1>
             <p className="text-sm text-[var(--color-ink)]">{this.state.error.message}</p>
             <p className="text-xs text-[var(--color-ink-muted)]">
-              详细信息已记录到日志（module=ErrorBoundary）。
+              详细信息已记录到本地日志；已启用错误上报时会同步到服务端（module=ErrorBoundary）。
             </p>
             <button onClick={() => location.reload()} className="ui-btn-primary">
               刷新重试

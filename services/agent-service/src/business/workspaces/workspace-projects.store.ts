@@ -1,5 +1,5 @@
 // 工作区 Project CRUD：Prisma（有库）或内存（单测/无库）。
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { Injectable, Optional } from '@nestjs/common'
 import type {
   CreateWorkspaceProjectRequest,
@@ -11,6 +11,10 @@ import { normalizeRootPath } from './resolve-execution-roots'
 import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('workspace-projects-store', 'db', 'basic')
+
+function rootLogId(root: string): string {
+  return createHash('sha256').update(root).digest('hex').slice(0, 12)
+}
 
 function newId(): string {
   return `wp${randomUUID().replace(/-/g, '').slice(0, 12)}`
@@ -134,7 +138,7 @@ export class WorkspaceProjectsStore {
           remoteTargetId: remoteTargetId ?? null,
         },
       })
-      log.info({ userId, id, primaryRoot }, 'workspace project created')
+      log.info({ userId, id, rootId: rootLogId(primaryRoot) }, 'workspace project created')
       return toDto({ ...row, sessionCount: 0 })
     }
     const rec: WorkspaceProject = {
@@ -149,7 +153,7 @@ export class WorkspaceProjectsStore {
       sessionCount: 0,
     }
     this.mem.set(id, rec)
-    log.info({ userId, id, primaryRoot }, 'workspace project created')
+    log.info({ userId, id, rootId: rootLogId(primaryRoot) }, 'workspace project created')
     return rec
   }
 

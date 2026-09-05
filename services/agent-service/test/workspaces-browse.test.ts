@@ -1,17 +1,22 @@
-// WorkspacesController.browse 单测：目录浏览的路径处理与结果形态。
+// WorkspacesController.browse / createDirectory 单测：目录选择与受约束目录创建。
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WorkspacesController } from '../src/api/workspaces.controller'
 
-// 需要最小注入（browse 不读 req.user / store），用 any 简化
+// 需要最小注入（browse / createDirectory 不读 req.user / store），用 never 简化
 function makeController() {
   return new WorkspacesController(
     {} as never, // WorkspaceProjectsStore
     {} as never, // SessionStore
     {} as never, // WorkspaceSettingsService
   )
+}
+
+function git(root: string, args: string[]): string {
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
 }
 
 describe('WorkspacesController.browse', () => {
@@ -37,7 +42,6 @@ describe('WorkspacesController.browse', () => {
     expect(names).toContain('alpha')
     expect(names).toContain('beta')
     expect(names).not.toContain('file.txt')
-    // 排序（alpha < beta）
     expect(names[0]).toBe('alpha')
   })
 
@@ -50,7 +54,6 @@ describe('WorkspacesController.browse', () => {
 
   it('相对路径被规范化为绝对路径（自根开始）', async () => {
     const c = makeController()
-    // 相对路径 → 从根解析
     const r = await c.browse('etc')
     expect(r.ok).toBe(true)
     expect(r.path.startsWith('/')).toBe(true)
@@ -62,5 +65,45 @@ describe('WorkspacesController.browse', () => {
     const r = await c.browse(join(dir, 'nested'))
     expect(r.ok).toBe(true)
     expect(r.directories.map((d) => d.name)).toEqual(['deep'])
+  })
+})
+
+describe('WorkspacesController.createDirectory', () => {
+  let dir: string
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'waw-directory-'))
+  })
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('在已有父目录下创建单层 Git 项目根并返回绝对路径', async () => {
+    const r = await makeController().createDirectory({ parentPath: dir, name: 'project-root' })
+    expect(r.path).toBe(join(dir, 'project-root'))
+    expect((await makeController().browse(r.path)).ok).toBe(true)
+    expect(git(r.path, ['rev-parse', '--is-inside-work-tree'])).toBe('true')
+    expect(git(r.path, ['symbolic-ref', '--short', 'HEAD'])).toBe('main')
+    expect(git(r.path, ['config', '--local', 'user.name'])).toBe('WebUI Agent')
+    expect(git(r.path, ['config', '--local', 'user.email'])).toBe('agent@localhost')
+  })
+
+  it('拒绝路径分隔符、点目录和空目录名', async () => {
+    const c = makeController()
+    for (const name of ['', '.', '..', 'nested/child', 'nested\\child']) {
+      await expect(c.createDirectory({ parentPath: dir, name })).rejects.toThrow(
+        'name must be a single directory name',
+      )
+    }
+  })
+
+  it('拒绝不存在的父目录和已有目标目录', async () => {
+    const c = makeController()
+    await expect(
+      c.createDirectory({ parentPath: join(dir, 'missing'), name: 'child' }),
+    ).rejects.toThrow()
+    await c.createDirectory({ parentPath: dir, name: 'exists' })
+    await expect(c.createDirectory({ parentPath: dir, name: 'exists' })).rejects.toThrow()
   })
 })

@@ -57,102 +57,111 @@ describe('PluginHubService', () => {
     vi.restoreAllMocks()
   })
 
-  it('激活无挤出：可同时保留全部已安装插件', async () => {
+  it('安装不拉起进程；loadPlugin 才入队', async () => {
     const registry = new ToolRegistry()
     registerBuiltinTools(registry)
     const hub = new PluginHubService(registry)
     await hub.bootstrap([])
 
+    const skillPath = join(dir, 'skill-a')
+    const skillPathB = join(dir, 'skill-b')
+    mkdirSync(skillPath)
+    mkdirSync(skillPathB)
     const a = await hub.install({
       kind: 'skill',
       name: 'skill-a',
-      config: { path: '/a' },
+      config: { path: skillPath },
     })
     const b = await hub.install({
       kind: 'skill',
       name: 'skill-b',
-      config: { path: '/b' },
+      config: { path: skillPathB },
     })
-    expect(hub.getLoadedQueue()).toEqual([a.id, b.id])
-    hub.recordToolUse(a.id)
-    hub.recordToolUse(a.id)
-    const c = await hub.install({
-      kind: 'skill',
-      name: 'skill-c',
-      config: { path: '/c' },
-    })
-    expect(hub.getLoadedQueue()).toEqual([a.id, b.id, c.id])
-    expect(hub.isLoaded(b.id)).toBe(true)
-    expect(hub.get(b.id)?.loaded).toBe(true)
+    expect(hub.getLoadedQueue()).toEqual([])
+    expect(hub.isLoaded(a.id)).toBe(false)
+    expect(hub.isLoaded(b.id)).toBe(false)
+    await hub.loadPlugin(a.id)
+    expect(hub.isLoaded(a.id)).toBe(false)
+    expect(a.status === 'installed' || a.status === 'error').toBe(true)
   })
 
-  it('refreshSlotsByUsage 激活全部已安装', async () => {
+  it('refreshSlotsByUsage 只检查不激活进程', async () => {
     const registry = new ToolRegistry()
     registerBuiltinTools(registry)
     const hub = new PluginHubService(registry)
     await hub.bootstrap([])
 
-    const a = await hub.install({ kind: 'skill', name: 'ra', config: { path: '/ra' } })
-    const b = await hub.install({ kind: 'skill', name: 'rb', config: { path: '/rb' } })
-    hub.recordToolUse(a.id)
-    hub.recordToolUse(a.id)
+    mkdirSync(join(dir, 'ra'))
+    mkdirSync(join(dir, 'rb'))
+    const a = await hub.install({ kind: 'skill', name: 'ra', config: { path: join(dir, 'ra') } })
+    const b = await hub.install({ kind: 'skill', name: 'rb', config: { path: join(dir, 'rb') } })
     hub.recordToolUse(a.id)
     await hub.refreshSlotsByUsage('webui')
-    expect(hub.getLoadedQueue().sort()).toEqual([a.id, b.id].sort())
-    expect(hub.isLoaded(b.id)).toBe(true)
+    expect(hub.getLoadedQueue()).toEqual([])
+    expect(hub.isLoaded(a.id)).toBe(false)
+    expect(hub.isLoaded(b.id)).toBe(false)
+    expect(hub.get(a.id)?.status).toBe('installed')
   })
 
-  it('retryFailedLoads 无 error 时不重试', async () => {
+  it('retryFailedLoads 无已拉起进程时不重试', async () => {
     const registry = new ToolRegistry()
     registerBuiltinTools(registry)
     const hub = new PluginHubService(registry)
     await hub.bootstrap([])
-    await hub.install({ kind: 'skill', name: 'ok', config: { path: '/ok' } })
+    mkdirSync(join(dir, 'ok'))
+    await hub.install({ kind: 'skill', name: 'ok', config: { path: join(dir, 'ok') } })
     const r = await hub.retryFailedLoads()
     expect(r.retried).toEqual([])
     expect(r.recovered).toEqual([])
   })
 
-  it('refreshSlotsByUsage 修复槽位幽灵态（queue 有、runtime 无）', async () => {
+  it('refreshSlotsByUsage 不把已安装 MCP 拉起来', async () => {
     const registry = new ToolRegistry()
     registerBuiltinTools(registry)
     const hub = new PluginHubService(registry)
     await hub.bootstrap([])
-    const skill = await hub.install({ kind: 'skill', name: 'ghost', config: { path: '/ghost' } })
-    expect(hub.isLoaded(skill.id)).toBe(true)
-
-    const runtime = (hub as unknown as { runtime: Map<string, { status: string }> }).runtime
-    runtime.delete(skill.id)
-    expect(runtime.has(skill.id)).toBe(false)
-
+    mkdirSync(join(dir, 'ghost'))
+    const skill = await hub.install({
+      kind: 'skill',
+      name: 'ghost',
+      config: { path: join(dir, 'ghost') },
+    })
     await hub.refreshSlotsByUsage('webui')
-    expect(runtime.has(skill.id)).toBe(true)
+    expect(hub.isLoaded(skill.id)).toBe(false)
     expect(hub.get(skill.id)?.status).toBe('installed')
-    expect(hub.get(skill.id)?.loaded).toBe(true)
   })
 
-  it('幽灵 MCP（queue 有、runtime 无）list 提示可重连，retry 会纳入', async () => {
+  it('闲置超时关闭已连接 MCP 进程', async () => {
     const registry = new ToolRegistry()
     registerBuiltinTools(registry)
     const hub = new PluginHubService(registry)
     await hub.bootstrap([])
-    const skill = await hub.install({ kind: 'skill', name: 'holder', config: { path: '/h' } })
-
-    // 把 skill 槽位改造成「MCP 幽灵」：改 store kind + 清 runtime
+    mkdirSync(join(dir, 'idle'))
+    const skill = await hub.install({
+      kind: 'skill',
+      name: 'idle-holder',
+      config: { path: join(dir, 'idle') },
+    })
     const store = hub as unknown as {
-      store: {
-        findById: (id: string) => {
-          id: string
-          kind: string
-          name: string
-          config: unknown
-          installedAt: string
-          updatedAt: string
+      store: { findById: (id: string) => Stored; upsert: (e: unknown) => void }
+      runtime: Map<
+        string,
+        {
+          status: string
+          lastUsedAt?: number
+          inFlight?: number
+          connection?: { close: () => Promise<void> }
         }
-        upsert: (e: unknown) => void
-      }
-      runtime: Map<string, unknown>
+      >
       slots: { queue: string[] }
+    }
+    type Stored = {
+      id: string
+      kind: string
+      name: string
+      config: unknown
+      installedAt: string
+      updatedAt: string
     }
     const prev = store.store.findById(skill.id)!
     store.store.upsert({
@@ -160,19 +169,22 @@ describe('PluginHubService', () => {
       kind: 'mcp',
       config: { command: 'false', args: [], installSource: 'local' },
     })
-    store.runtime.delete(skill.id)
-
-    const entry = hub.get(skill.id)!
-    expect(entry.loaded).toBe(true)
-    expect(entry.status).toBe('error')
-    expect(entry.statusMessage).toMatch(/未连接/)
-
-    const r = await hub.retryFailedLoads()
-    expect(r.retried).toContain(skill.id)
-    // command=false 会连接失败，但不应再是无 runtime 的幽灵态
-    expect(store.runtime.has(skill.id)).toBe(true)
-    expect(hub.get(skill.id)?.status).toBe('error')
-    expect(hub.get(skill.id)?.statusMessage).toBeTruthy()
+    store.slots.queue.push(skill.id)
+    let closed = 0
+    store.runtime.set(skill.id, {
+      status: 'connected',
+      lastUsedAt: Date.now() - 20 * 60 * 1000,
+      inFlight: 0,
+      connection: {
+        close: async () => {
+          closed += 1
+        },
+      },
+    })
+    const closedIds = await hub.reapIdle()
+    expect(closedIds).toContain(skill.id)
+    expect(closed).toBe(1)
+    expect(hub.isLoaded(skill.id)).toBe(false)
   })
 
   it('list 含内置；install skill；update；remove', async () => {
@@ -184,11 +196,12 @@ describe('PluginHubService', () => {
     const list0 = hub.list()
     expect(list0.some((e) => e.id === BUILTIN_PLUGIN_ID)).toBe(true)
 
+    writeFileSync(join(dir, 'demo-skill.md'), '# demo\n')
     const skill = await hub.install({
       kind: 'skill',
       name: 'demo-skill',
       description: '测试 skill',
-      config: { path: '.cursor/skills/demo/SKILL.md', host: 'cursor' },
+      config: { path: join(dir, 'demo-skill.md'), host: 'cursor' },
     })
     expect(skill.status).toBe('installed')
     expect(skill.toolCount).toBe(0)
@@ -244,7 +257,8 @@ describe('PluginHubService', () => {
     expect(cfg.installPath).toContain(entry.id)
     expect(cfg.resolvedVersion).toBe('1.0.0')
     expect(cfg.command).toBe(process.execPath)
-    expect(['connected', 'error']).toContain(entry.status)
+    expect(entry.status).toBe('installed')
+    expect(entry.loaded).toBe(false)
 
     await hub.remove(entry.id)
     expect(localInstall.removeLocalInstall).toHaveBeenCalled()
@@ -295,10 +309,11 @@ describe('PluginHubService', () => {
     const hub = new PluginHubService(registry)
     await hub.bootstrap([])
 
+    writeFileSync(join(dir, 'reload-skill.md'), '# r\n')
     const skill = await hub.install({
       kind: 'skill',
       name: 'reload-skill',
-      config: { path: '.cursor/skills/r/SKILL.md', host: 'cursor' },
+      config: { path: join(dir, 'reload-skill.md'), host: 'cursor' },
     })
     const one = await hub.reloadOne(skill.id)
     expect(one.id).toBe(skill.id)
@@ -363,7 +378,7 @@ describe('PluginHubService reload 回归', () => {
     const before = broadcasts.length
     await hub.reloadAll()
     const afterReload = hub.get(skill.id)
-    expect(afterReload?.loaded).toBe(true)
+    expect(afterReload?.loaded).toBe(false)
     expect(afterReload?.description).toBe('新技能描述')
     expect(afterReload?.name).toBe('webflow-skill')
     // reload 触发 plugins_updated 广播

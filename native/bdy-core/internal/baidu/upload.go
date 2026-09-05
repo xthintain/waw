@@ -60,10 +60,11 @@ func fileBlockMD5s(path string, chunkSize int64) ([]string, string, error) {
 }
 
 type precreateResponse struct {
-	Errno     int    `json:"errno"`
-	Path      string `json:"path"`
-	UploadID  string `json:"uploadid"`
-	BlockList []int  `json:"block_list"`
+	Errno      int    `json:"errno"`
+	Path       string `json:"path"`
+	UploadID   string `json:"uploadid"`
+	BlockList  []int  `json:"block_list"`
+	ReturnType int    `json:"return_type"`
 }
 
 type uploadPartResponse struct {
@@ -87,22 +88,42 @@ func (c Client) UploadFile(ctx context.Context, localPath, remotePath string) er
 	if err != nil {
 		return err
 	}
+	c.logUpload(ctx, "upload.precreate.start", map[string]any{"remotePath": remotePath, "size": info.Size(), "parts": len(blocks)})
 	pre, err := c.precreate(ctx, remotePath, info.Size(), blocks, wholeMD5)
 	if err != nil {
+		c.logUpload(ctx, "upload.precreate.fail", map[string]any{"remotePath": remotePath, "size": info.Size(), "error": err})
 		return err
+	}
+	c.logUpload(ctx, "upload.precreate.done", map[string]any{"remotePath": remotePath, "requestedParts": len(pre.BlockList), "hasUploadID": pre.UploadID != "", "returnType": pre.ReturnType})
+	// return_type=2 is Baidu rapid-upload: the remote file is already complete.
+	if pre.ReturnType == 2 {
+		c.logUpload(ctx, "upload.rapid.done", map[string]any{"remotePath": remotePath})
+		return nil
+	}
+	// An empty block_list means Baidu does not request any multipart chunks.
+	// Never substitute every local part here: doing so can call superfile2 with
+	// an empty uploadid and produces error 31023 (param error).
+	if len(pre.BlockList) == 0 {
+		if pre.UploadID == "" {
+			return fmt.Errorf("baidu precreate returned no uploadid for non-rapid upload")
+		}
+		return c.create(ctx, remotePath, info.Size(), blocks, pre.UploadID)
+	}
+	if pre.UploadID == "" {
+		return fmt.Errorf("baidu precreate requested parts without uploadid")
 	}
 	server := strings.TrimRight(c.pcs(), "/")
-	parts := pre.BlockList
-	if len(parts) == 0 {
-		parts = make([]int, len(blocks))
-		for i := range blocks {
-			parts[i] = i
-		}
-	}
-	if err := c.uploadParts(ctx, server, localPath, remotePath, pre.UploadID, parts, chunkSize); err != nil {
+	if err := c.uploadParts(ctx, server, localPath, remotePath, pre.UploadID, pre.BlockList, chunkSize); err != nil {
 		return err
 	}
-	return c.create(ctx, remotePath, info.Size(), blocks, pre.UploadID)
+	c.logUpload(ctx, "upload.create.start", map[string]any{"remotePath": remotePath, "hasUploadID": pre.UploadID != ""})
+	err = c.create(ctx, remotePath, info.Size(), blocks, pre.UploadID)
+	if err != nil {
+		c.logUpload(ctx, "upload.create.fail", map[string]any{"remotePath": remotePath, "error": err})
+		return err
+	}
+	c.logUpload(ctx, "upload.create.done", map[string]any{"remotePath": remotePath})
+	return nil
 }
 
 func (c Client) uploadParts(ctx context.Context, server, localPath, remotePath, uploadID string, parts []int, chunkSize int64) error {

@@ -1,9 +1,11 @@
 // CSR 视图路径：工程树等全屏页必须落在 URL 上，刷新/直开不必经过工作区侧栏。
-export type AppView = 'settings' | 'plugins' | 'workflows' | 'sessions' | 'trees' | 'chat'
+export type AppView =
+  'settings' | 'plugins' | 'workflows' | 'sessions' | 'trees' | 'treeChat' | 'chat'
 
 const VIEW_PATH: Record<AppView, string> = {
   chat: '/',
   trees: '/trees',
+  treeChat: '/trees/chat',
   workflows: '/workflows',
   plugins: '/plugins',
   settings: '/settings',
@@ -13,6 +15,7 @@ const VIEW_PATH: Record<AppView, string> = {
 const PATH_VIEW: Record<string, AppView> = {
   '/': 'chat',
   '/trees': 'trees',
+  '/trees/chat': 'treeChat',
   '/workflows': 'workflows',
   '/plugins': 'plugins',
   '/settings': 'settings',

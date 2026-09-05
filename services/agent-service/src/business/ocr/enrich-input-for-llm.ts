@@ -1,8 +1,10 @@
 // 组装送给模型的 user content：正文与图片 OCR 块分离；UI 仍用原始 input。
-// 同时把附件本地路径暴露给模型，使其能自行 read_file / shell 读取。
+// read_image 启用时自动 OCR；禁用时把图片编成 OpenAI/vLLM image_url 直送聊天模型。
 import type { AttachmentRef } from '@waw/shared-types'
+import type { LlmMessage, LlmUserContentPart } from '../llm-provider'
 import { materializeAttachmentImage } from './materialize-attachment-image'
 import { findLocalUploadByAttachmentId } from './materialize-attachment-image'
+import { encodeImageAsDataUrl } from './ocr-client'
 import { runReadImageOcr } from './run-read-image-ocr'
 import { layerLogger } from '../../shared/logger'
 
@@ -38,29 +40,49 @@ export type EnrichInputForLlmOpts = {
   sessionId?: string
   accessToken?: string
   signal?: AbortSignal
+  /** false：跳过 OCR，图片走 image_url 直送模型。默认 true。 */
+  ocrEnabled?: boolean
   /** 测试注入 */
   ocrFile?: (path: string) => Promise<{ ok: true; text: string } | { ok: false; error: string }>
   materialize?: typeof materializeAttachmentImage
   runOcr?: typeof runReadImageOcr
 }
 
+export type EnrichedLlmInput = {
+  text: string
+  imageParts?: Extract<LlmUserContentPart, { type: 'image_url' }>[]
+}
+
+export function toUserLlmMessage(enriched: EnrichedLlmInput): LlmMessage {
+  if (!enriched.imageParts?.length) {
+    return { role: 'user', content: enriched.text }
+  }
+  const parts: LlmUserContentPart[] = []
+  if (enriched.text.trim()) parts.push({ type: 'text', text: enriched.text })
+  parts.push(...enriched.imageParts)
+  return { role: 'user', content: parts.length ? parts : [{ type: 'text', text: '' }] }
+}
+
 /**
- * 用户正文保持独立；图片 OCR 以 `<waw:image_ocr>` 块追加（不与正文掺杂）。
- * 非图片附件仅列元数据；图片与非图片均尽量带上本地路径，供模型自行读取。
+ * 用户正文保持独立。
+ * OCR 开启：图片以 `<waw:image_ocr>` 块追加。
+ * OCR 关闭：图片编成 vLLM/OpenAI `image_url` 块，不跑 vision OCR。
  */
-export async function enrichInputForLlm(opts: EnrichInputForLlmOpts): Promise<string> {
+export async function enrichInputForLlm(opts: EnrichInputForLlmOpts): Promise<EnrichedLlmInput> {
   const startedAt = Date.now()
   const attachments = opts.attachments ?? []
+  const ocrEnabled = opts.ocrEnabled !== false
   log.info(
-    { sessionId: opts.sessionId, attachmentCount: attachments.length },
+    { sessionId: opts.sessionId, attachmentCount: attachments.length, ocrEnabled },
     'enrich input for llm start',
   )
   const parts: string[] = []
+  const imageParts: Extract<LlmUserContentPart, { type: 'image_url' }>[] = []
   const trimmed = opts.input.trimEnd()
   if (trimmed) parts.push(trimmed)
 
   if (attachments.length === 0) {
-    return parts.join('\n\n') || opts.input
+    return { text: parts.join('\n\n') || opts.input }
   }
 
   const images = attachments.filter((a) => a.contentType.startsWith('image/'))
@@ -88,6 +110,25 @@ export async function enrichInputForLlm(opts: EnrichInputForLlmOpts): Promise<st
       continue
     }
     try {
+      if (!ocrEnabled) {
+        try {
+          const url = encodeImageAsDataUrl(got.path)
+          imageParts.push({ type: 'image_url', image_url: { url, detail: 'auto' } })
+          parts.push(
+            `[用户图片直送模型 filename=${JSON.stringify(img.filename)} attachment_id=${JSON.stringify(img.id)} path=${JSON.stringify(got.path)}]`,
+          )
+        } catch (err) {
+          parts.push(
+            formatImageOcrBlock({
+              filename: img.filename,
+              attachmentId: img.id,
+              body: `[image encode failed] ${err instanceof Error ? err.message : String(err)}`,
+              localPath: got.path,
+            }),
+          )
+        }
+        continue
+      }
       const ocr = opts.ocrFile
         ? await opts.ocrFile(got.path)
         : await (opts.runOcr ?? runReadImageOcr)({
@@ -120,8 +161,17 @@ export async function enrichInputForLlm(opts: EnrichInputForLlmOpts): Promise<st
   }
 
   log.debug(
-    { sessionId: opts.sessionId, imageCount: images.length, ms: Date.now() - startedAt },
+    {
+      sessionId: opts.sessionId,
+      imageCount: images.length,
+      ocrEnabled,
+      visionParts: imageParts.length,
+      ms: Date.now() - startedAt,
+    },
     'enrich input for llm done',
   )
-  return parts.join('\n\n')
+  return {
+    text: parts.join('\n\n'),
+    ...(imageParts.length ? { imageParts } : {}),
+  }
 }

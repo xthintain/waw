@@ -5,6 +5,11 @@ import { AgentRunner } from '../src/agents/agent-runner'
 import type { LlmMessage, LlmProvider, LlmStreamItem } from '../src/business/llm-provider'
 import type { OpenAiTool } from '../src/business/tools/tool-registry'
 import { planApprovalRequired } from '../src/business/plans/plan-approval-policy'
+import { WAW_TURN_END_JSON } from '@waw/shared-types'
+
+function endedText(s: string): LlmStreamItem {
+  return { type: 'text', text: `${s}\n${WAW_TURN_END_JSON}` }
+}
 
 class PlanLlm implements LlmProvider {
   private n = 0
@@ -35,7 +40,7 @@ class PlanLlm implements LlmProvider {
       return
     }
     // 第三轮：正常收尾
-    yield { type: 'text', text: 'done' }
+    yield endedText('done')
   }
 }
 

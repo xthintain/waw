@@ -45,6 +45,9 @@ func Init(root string, opts InitOptions) (Repo, error) {
 	if err := writeFileIfMissing(filepath.Join(r.Dir, "refs", "heads", "main"), nil); err != nil {
 		return Repo{}, err
 	}
+	if err := InstallGitPostCommitHook(abs, r); err != nil {
+		return Repo{}, err
+	}
 	return r, nil
 }
 

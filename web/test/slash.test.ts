@@ -46,6 +46,7 @@ describe('slash dispatch', () => {
     expect(r.kind).toBe('expand')
     if (r.kind === 'expand') {
       expect(r.prompt).toContain('ship widget')
+      expect(r.prompt).toContain('cmd::subagent')
       expect(r.meta?.goalAction).toBe('set')
     }
   })
@@ -128,6 +129,12 @@ describe('slash dispatch', () => {
       expect(r.action).toBe('get')
       expect(r.message).toContain('x')
     }
+  })
+
+  it('/goal resume 走 goal_control', () => {
+    const r = dispatchSlash({ prefix: '/', command: 'goal', args: 'resume', raw: '/goal resume' })
+    expect(r.kind).toBe('goal_control')
+    if (r.kind === 'goal_control') expect(r.action).toBe('resume')
   })
 
   it('/goal clear 走 goal_control', () => {

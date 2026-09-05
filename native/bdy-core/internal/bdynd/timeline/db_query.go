@@ -96,6 +96,20 @@ func (db *DB) NodeBlockID(nodeID string) (string, error) {
 	return blockID, nil
 }
 
+// NodeByGitSHA returns the timeline node anchored to a real Git commit SHA.
+// Legacy bdynd-only nodes have an empty git_sha and are never returned.
+func (db *DB) NodeByGitSHA(sha string) (NodeMeta, error) {
+	var n NodeMeta
+	err := db.sql.QueryRow(`SELECT node_id, parent_id, branch, seq, message, author, timestamp_ms, git_sha, git_parent_sha, manifest_oid, format_version FROM nodes WHERE git_sha=? LIMIT 1`, sha).Scan(
+		&n.CommitID, &n.ParentID, &n.Branch, &n.Seq, &n.Message, &n.Author,
+		&n.TimestampMs, &n.GitSHA, &n.GitParentSHA, &n.ManifestOID, &n.FormatVersion,
+	)
+	if err == sql.ErrNoRows {
+		return NodeMeta{}, nil
+	}
+	return n, err
+}
+
 // Ref returns the node id a named ref points at.
 func (db *DB) Ref(name string) (string, error) {
 	var nodeID string

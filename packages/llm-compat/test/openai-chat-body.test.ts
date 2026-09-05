@@ -152,4 +152,25 @@ describe('buildOpenAiChatRequestBody', () => {
     })
     expect(body.tool_choice).toBe('auto')
   })
+
+  it('user content 的 image_url 原样进 vLLM Chat Completions messages', () => {
+    const dataUrl = 'data:image/png;base64,AAA'
+    const body = buildOpenAiChatRequestBody({
+      model: 'Qwen/Qwen2.5-VL',
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: '看图' },
+            { type: 'image_url', image_url: { url: dataUrl, detail: 'auto' } },
+          ],
+        },
+      ],
+    })
+    const messages = body.messages as Array<{ role: string; content: unknown }>
+    expect(messages[0]?.content).toEqual([
+      { type: 'text', text: '看图' },
+      { type: 'image_url', image_url: { url: dataUrl, detail: 'auto' } },
+    ])
+  })
 })

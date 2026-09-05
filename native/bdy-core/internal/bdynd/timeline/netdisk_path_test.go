@@ -1,7 +1,6 @@
 package timeline
 
 import (
-	"os"
 	"testing"
 )
 
@@ -26,36 +25,5 @@ func TestRemoteObjectPathAvoidsColon(t *testing.T) {
 	want := "/apps/baiduyunStorage/nd/repos/demo/objects/sha256/ab/abcd"
 	if got != want {
 		t.Fatalf("got %s want %s", got, want)
-	}
-}
-
-func TestSyncWaitEnqueueAndClear(t *testing.T) {
-	l := NewLayout(t.TempDir())
-	item := PendingSync{CommitID: "c1", BlockID: "node-c1", Branch: "main"}
-	if err := EnqueuePending(l, item, WaitExpired, "token expired", AppRepoRoot("p")); err != nil {
-		t.Fatal(err)
-	}
-	w, err := LoadSyncWait(l)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if w.Reason != WaitExpired || len(w.Pending) != 1 || w.Pending[0].CommitID != "c1" {
-		t.Fatalf("%+v", w)
-	}
-	if err := EnqueuePending(l, PendingSync{CommitID: "c2", BlockID: "node-c2", Branch: "main"}, WaitExpired, "token expired", AppRepoRoot("p")); err != nil {
-		t.Fatal(err)
-	}
-	if err := RemovePending(l, "c1"); err != nil {
-		t.Fatal(err)
-	}
-	w, _ = LoadSyncWait(l)
-	if len(w.Pending) != 1 || w.Pending[0].CommitID != "c2" {
-		t.Fatalf("%+v", w)
-	}
-	if err := RemovePending(l, "c2"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(l.SyncWaitPath()); !os.IsNotExist(err) {
-		t.Fatalf("wait file should be removed when empty: %v", err)
 	}
 }

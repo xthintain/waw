@@ -237,7 +237,7 @@ describe('responses wire tool names', () => {
     expect(input.filter((i) => i.type === 'function_call_output')).toHaveLength(0)
   })
 
-  it('已完成的历史 tool 回合折叠为普通文本，不回放 function_call', () => {
+  it('已完成的历史 tool 回合不回放 function_call，结果挂 user', () => {
     const body = buildResponsesBody('gpt-5', 0.2, [
       { role: 'user', content: 'first' },
       {
@@ -252,10 +252,12 @@ describe('responses wire tool names', () => {
     const input = body.input as Array<{ type?: string; role?: string; content?: unknown }>
     expect(input.filter((i) => i.type === 'function_call')).toHaveLength(0)
     expect(input.filter((i) => i.type === 'function_call_output')).toHaveLength(0)
-    const asst = input.find((i) => i.role === 'assistant')
-    const text = JSON.stringify(asst?.content ?? '')
-    expect(text).toContain('已完成工具')
-    expect(text).toContain('old-ok')
+    expect(input.some((i) => i.role === 'assistant')).toBe(false)
+    const archived = input.find(
+      (i) => i.role === 'user' && JSON.stringify(i.content ?? '').includes('old-ok'),
+    )
+    expect(archived).toBeTruthy()
+    expect(JSON.stringify(archived?.content ?? '')).toContain('非当前调用')
   })
 
   it('已有 tool 结果时不重复补 output', () => {
@@ -273,6 +275,24 @@ describe('responses wire tool names', () => {
       (i) => i.type === 'function_call_output',
     )
     expect(outs).toHaveLength(1)
+  })
+
+  it('user image_url 编成 Responses input_image（image_url 为字符串）', () => {
+    const dataUrl = 'data:image/png;base64,AAA'
+    const body = buildResponsesBody('gpt-5', 0.2, [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '看图' },
+          { type: 'image_url', image_url: { url: dataUrl, detail: 'auto' } },
+        ],
+      },
+    ])
+    const input = body.input as Array<{ role?: string; content?: unknown }>
+    expect(input[0]?.content).toEqual([
+      { type: 'input_text', text: '看图' },
+      { type: 'input_image', image_url: dataUrl },
+    ])
   })
 
   it('systemPrompt 写入 instructions', () => {

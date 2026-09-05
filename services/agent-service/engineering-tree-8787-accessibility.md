@@ -1,0 +1,34 @@
+- generic [ref=e3] [box=0,0,780,493]:
+  - complementary "工作区侧栏" [ref=e4] [box=0,0,251,493]:
+    - button "折叠侧栏" [ref=e5] [box=238,11,26,26]
+    - generic [ref=e8] [box=0,0,251,493]:
+      - heading "Agent 工作区" [level=1] [ref=e11] [box=8,10,76,18]
+      - navigation "主导航" [ref=e12] [box=0,39,251,31]:
+        - link "聊天" [ref=e13] [cursor=pointer] [box=7,39,46,24]:
+          - /url: /
+        - link "工程树" [ref=e14] [cursor=pointer] [box=55,39,46,24]:
+          - /url: /trees
+        - link "工作流" [ref=e15] [cursor=pointer] [box=103,39,46,24]:
+          - /url: /workflows
+        - link "工具" [ref=e16] [cursor=pointer] [box=151,39,46,24]:
+          - /url: /plugins
+        - link "设置" [ref=e17] [cursor=pointer] [box=199,39,46,24]:
+          - /url: /settings
+      - generic [ref=e19] [box=6,71,240,415]:
+        - generic [ref=e20] [box=6,71,240,24]
+        - generic [ref=e25] [box=6,95,240,356]
+        - button "归档(1)" [ref=e308] [cursor=pointer] [box=6,459,240,26]
+  - main [ref=e33] [box=251,0,529,493]:
+    - generic [ref=e37] [box=274,23,484,448]:
+      - generic [ref=e38] [box=274,23,484,38]:
+        - heading "聊天 · default" [level=2] [ref=e39] [box=289,32,71,18]
+        - generic [ref=e41] [box=550,32,193,17]
+      - generic [ref=e47] [box=289,65,454,34]:
+        - generic [ref=e48] [box=289,65,291,34]
+        - generic [ref=e55] [box=587,67,155,30]
+      - paragraph [ref=e65] [box=449,240,134,18]: 拖入文件或输入消息开始
+      - generic [ref=e70] [box=289,417,454,41]:
+        - button "📎" [ref=e71] [box=289,417,40,41]
+        - button "重新生成" [disabled] [ref=e72] [box=336,417,40,41]
+        - textbox "/goal /loop · $资源名 · @路径" [ref=e76] [box=383,417,315,41]
+        - button "发送" [disabled] [ref=e77] [box=705,417,38,38]

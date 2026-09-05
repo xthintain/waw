@@ -8,6 +8,8 @@ describe('app-route', () => {
     expect(viewFromPath('/trees')).toBe('trees')
     expect(viewFromPath('/trees/')).toBe('trees')
     expect(viewFromPath('/')).toBe('chat')
+    expect(pathForView('treeChat')).toBe('/trees/chat')
+    expect(viewFromPath('/trees/chat')).toBe('treeChat')
     expect(viewFromPath('/unknown')).toBe('chat')
   })
 

@@ -48,7 +48,7 @@ export type SlashDispatchResult =
   | { kind: 'open_panel'; panel: 'plugins' | 'workflows'; tab?: 'skill' | 'mcp' | 'plugin' }
   | {
       kind: 'goal_control'
-      action: 'set' | 'pause' | 'resume' | 'clear' | 'get'
+      action: 'set' | 'pause' | 'resume' | 'clear' | 'get' | 'confirm'
       objective?: string
       message: string
     }
