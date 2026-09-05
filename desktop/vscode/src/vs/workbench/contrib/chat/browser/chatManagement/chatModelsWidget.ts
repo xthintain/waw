@@ -50,6 +50,8 @@ import Severity from '../../../../../base/common/severity.js';
 import { IJSONSchema } from '../../../../../base/common/jsonSchema.js';
 import { formatTokenCount } from '../../../../../base/common/numbers.js';
 import { IDefaultAccountService } from '../../../../../platform/defaultAccount/common/defaultAccount.js';
+import { AICustomizationManagementSection } from '../../common/aiCustomizationWorkspaceService.js';
+import { SessionType } from '../../common/chatSessionsService.js';
 import { CHAT_SETUP_ACTION_ID } from '../actions/chatActions.js';
 import { ICustomizationHarnessService } from '../../common/customizationHarnessService.js';
 
@@ -1685,14 +1687,20 @@ export class ChatModelsWidget extends Disposable {
 	}
 
 	/**
-	 * Whether the active harness is web-agent (`agent-host-webagent`, per the
-	 * agent host session-type convention `agent-host-<provider>`). Web-agent's
-	 * LLM providers are configured through the native `chatLanguageModels.json`
-	 * flow, so "Install/Manage Model Providers" should open the native Add-Models
-	 * configuration rather than the extension marketplace.
+	 * Whether the active harness is web-agent. Web-agent's embedded build replaces
+	 * the built-in agent by registering a shadow harness with the same id as the
+	 * vanilla `Local` harness (`SessionType.Local`), but hiding the `Agents`
+	 * management section (web-agent has no agent-hosting customization surface).
+	 * Since no other `local` harness hides `Agents`, that section is the robust
+	 * discriminator. Web-agent's LLM providers are configured through the native
+	 * `chatLanguageModels.json` flow, so "Install/Manage Model Providers" should
+	 * open the native Add-Models configuration rather than the extension
+	 * marketplace.
 	 */
 	private isWebAgentHarness(): boolean {
-		return this.harnessService.getActiveDescriptor().id === 'agent-host-webagent';
+		const descriptor = this.harnessService.getActiveDescriptor();
+		return descriptor.id === SessionType.Local
+			&& descriptor.hiddenSections?.includes(AICustomizationManagementSection.Agents) === true;
 	}
 
 	/**
