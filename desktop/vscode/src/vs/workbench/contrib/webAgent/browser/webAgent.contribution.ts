@@ -75,9 +75,8 @@ class WebAgentBuiltinToolItemProvider extends Disposable implements ICustomizati
  * section, alongside the built-in prompts/plugins/mcp sections.
  *
  * The section is opened via the standard `workbench.action.openCustomizationList`
- * / "Open Customizations" flow. A single shared mock {@link WebAgentMockDataStore}
- * backs both views until the integration line wires the real web-agent backend;
- * swap `dataStore` below with the live service.
+ * / "Open Customizations" flow. A single shared {@link WebAgentFileDataStore}
+ * (read/write `config.json`) backs both the Settings and Models views.
  */
 export class WebAgentContribution extends Disposable implements IWorkbenchContribution {
 	readonly dataStore: WebAgentFileDataStore;

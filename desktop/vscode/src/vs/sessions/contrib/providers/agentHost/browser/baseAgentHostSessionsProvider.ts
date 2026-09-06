@@ -3960,9 +3960,12 @@ export abstract class BaseAgentHostSessionsProvider extends Disposable implement
 	// -- Model selection ------------------------------------------------------
 
 	getModelsSnapshot(sessionId: string, desiredModelId?: string): ISessionModelsSnapshot {
-		// Agent-host models are registered against the session's resource
-		// scheme (the per-host/per-agent `targetChatSessionType`). Resolve the
-		// scheme from the session and return the matching language models.
+		// Surface every registered model, across all agent-host providers
+		// (Copilot CLI, Web Agent, Claude, …), so any provider's/agent's model
+		// is selectable in the chat model picker rather than being scoped to the
+		// session's own `targetChatSessionType`. Selection is picked up by the
+		// session handler, which resolves the model id from the global language
+		// models service.
 		const resourceScheme = this._resolveSessionResourceScheme(sessionId);
 		if (!resourceScheme) {
 			return {
@@ -3973,9 +3976,6 @@ export abstract class BaseAgentHostSessionsProvider extends Disposable implement
 		}
 		const allModels = getRegisteredLanguageModels(this._languageModelsService);
 		const models = allModels.filter(model => {
-			if (model.metadata.targetChatSessionType !== resourceScheme) {
-				return false;
-			}
 			if (this._languageModelsService.isModelHidden(model.identifier)) {
 				return false;
 			}

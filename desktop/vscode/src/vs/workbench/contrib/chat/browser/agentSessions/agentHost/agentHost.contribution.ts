@@ -15,14 +15,12 @@
  */
 
 import { IAgentHostByokLmHandler } from '../../../../../../platform/agentHost/common/agentHostByokLm.js';
-import { IAgentHostWebAgentLmHandler } from '../../../../../../platform/agentHost/common/agentHostWebAgentLm.js';
 import { InstantiationType, registerSingleton } from '../../../../../../platform/instantiation/common/extensions.js';
 import { Disposable } from '../../../../../../base/common/lifecycle.js';
 import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
 import { registerWorkbenchContribution2, IWorkbenchContribution, WorkbenchPhase } from '../../../../../common/contributions.js';
 import { AgentHostAllowSignedOutWhenUsableContribution } from './agentHostAllowSignedOutWhenUsableContribution.js';
 import { AgentHostByokLmHandler } from './agentHostByokLmHandler.js';
-import { AgentHostWebAgentLmHandler } from './agentHostWebAgentLmHandler.js';
 import { AgentHostContribution } from './agentHostChatContribution.js';
 import { AgentHostCopilotCliSettingsContribution } from './agentHostCopilotCliSettingsContribution.js';
 import { AgentHostOpenSessionLinkOpenerContribution } from './openSessionLinkOpener.contribution.js';
@@ -59,4 +57,3 @@ registerWorkbenchContribution2(AgentHostSignedOutModelsNotificationContribution.
 registerWorkbenchContribution2(AgentHostSdkSetupNotificationContribution.ID, AgentHostSdkSetupNotificationContribution, WorkbenchPhase.AfterRestored);
 
 registerSingleton(IAgentHostByokLmHandler, AgentHostByokLmHandler, InstantiationType.Delayed);
-registerSingleton(IAgentHostWebAgentLmHandler, AgentHostWebAgentLmHandler, InstantiationType.Delayed);

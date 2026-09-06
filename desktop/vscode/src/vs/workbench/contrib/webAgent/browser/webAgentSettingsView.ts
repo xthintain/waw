@@ -25,8 +25,7 @@ import {
  * Renders web-agent runtime configuration as an AI Customizations-style form:
  * a centered card with label/description rows and native VS Code controls
  * (SelectBox / Checkbox / InputBox). Data is read from and written to an
- * {@link IWebAgentDataStore} — currently {@link WebAgentMockDataStore} until
- * the integration line replaces it with the real web-agent backend.
+ * {@link IWebAgentDataStore} ({@link WebAgentFileDataStore}, config.json).
  */
 export class WebAgentSettingsView extends Disposable {
 	private readonly container: HTMLElement;

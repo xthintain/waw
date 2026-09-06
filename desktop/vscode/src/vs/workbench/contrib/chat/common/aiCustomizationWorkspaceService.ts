@@ -44,7 +44,6 @@ export const AICustomizationManagementSection = {
 	Automations: 'automations',
 	McpServers: 'mcpServers',
 	Plugins: 'plugins',
-	Models: 'models',
 	Tools: 'tools',
 	HarnessSettings: 'harnessSettings',
 } as const;

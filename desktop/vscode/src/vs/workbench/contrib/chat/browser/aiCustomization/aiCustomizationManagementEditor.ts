@@ -62,7 +62,6 @@ import {
 	CONTENT_MIN_WIDTH,
 } from './aiCustomizationManagement.js';
 import { agentIcon, instructionsIcon, promptIcon, skillIcon, hookIcon, pluginIcon, toolsIcon } from './aiCustomizationIcons.js';
-import { ChatModelsWidget } from '../chatManagement/chatModelsWidget.js';
 import { PromptsType, Target } from '../../common/promptSyntax/promptTypes.js';
 import { CustomizationMigrationType, getCustomizationMigrationTargetType, ICustomizationMigrationService, MigratableConfiguration } from '../../common/promptSyntax/service/customizationMigrationService.js';
 import { IPromptsService, PromptsStorage } from '../../common/promptSyntax/service/promptsService.js';
@@ -296,16 +295,13 @@ export class AICustomizationManagementEditor extends EditorPane {
 	private listWidget!: AICustomizationListWidget;
 	private mcpListWidget: McpListWidget | undefined;
 	private pluginListWidget: PluginListWidget | undefined;
-	private modelsWidget: ChatModelsWidget | undefined;
 	private toolsListWidget: ToolsListWidget | undefined;
 	private promptsContentContainer!: HTMLElement;
 	private mcpContentContainer: HTMLElement | undefined;
 	private pluginContentContainer: HTMLElement | undefined;
-	private modelsContentContainer: HTMLElement | undefined;
 	private toolsContentContainer: HTMLElement | undefined;
 	private readonly contributedSectionContainers = new Map<AICustomizationManagementSection, HTMLElement>();
 	private readonly contributedSectionWidgets = new Map<AICustomizationManagementSection, IAICustomizationManagementSectionWidget>();
-	private modelsFooterElement: HTMLElement | undefined;
 
 	// Embedded editor state
 	private editorContentContainer: HTMLElement | undefined;
@@ -461,7 +457,6 @@ export class AICustomizationManagementEditor extends EditorPane {
 			[AICustomizationManagementSection.Hooks]: { label: localize('hooks', "Hooks"), icon: hookIcon, description: localize('hooksDesc', "Configure automated actions triggered by events like saving files or running tasks.") },
 			[AICustomizationManagementSection.McpServers]: { label: localize('mcpServers', "MCP Servers"), icon: Codicon.server, description: localize('mcpServersDesc', "Connect external tool servers that extend AI capabilities with custom tools and data sources.") },
 			[AICustomizationManagementSection.Plugins]: { label: localize('plugins', "Plugins"), icon: pluginIcon, description: localize('pluginsDesc', "Install and manage agent plugins that add additional tools, skills, and integrations.") },
-			[AICustomizationManagementSection.Models]: { label: localize('models', "Models"), icon: Codicon.vm, description: localize('modelsDesc', "Configure and manage language models available for use.") },
 			[AICustomizationManagementSection.Tools]: { label: localize('tools', "Tools"), icon: toolsIcon, description: localize('toolsDesc', "Enable or disable groups of language model tools available to chat.") },
 		};
 		const activeHarnessId = this.harnessService.activeHarness.get();
@@ -536,8 +531,6 @@ export class AICustomizationManagementEditor extends EditorPane {
 					this.mcpListWidget?.layout(height - 16, width - 24);
 					this.pluginListWidget?.layout(height - 16, width - 24);
 					this.toolsListWidget?.layout(height - 16, width - 24);
-					const modelsFooterHeight = this.modelsFooterElement?.offsetHeight || 80;
-					this.modelsWidget?.layout(height - 16 - modelsFooterHeight, width);
 					if (this.viewMode === 'editor' && this.embeddedEditor && this.embeddedEditorContainer) {
 						// Use the actual rendered size of the embedded editor container so
 						// the Monaco editor (and its scrollbars) stay within the rounded
@@ -851,24 +844,6 @@ export class AICustomizationManagementEditor extends EditorPane {
 		this.welcomePage.setMigrationCategories(this.getMigrationCategorySummaries());
 	}
 
-	private createBackArrowButton(onClick?: () => void): HTMLButtonElement {
-		const button = $('button.section-back-arrow-button') as HTMLButtonElement;
-		button.type = 'button';
-		button.setAttribute('aria-label', localize('backToOverview', "Back to overview"));
-		this.editorDisposables.add(this.hoverService.setupManagedHover(getDefaultHoverDelegate('element'), button, localize('backToOverviewTooltip', "Back to overview")));
-		const icon = DOM.append(button, $('span.section-back-arrow-icon'));
-		icon.classList.add(...ThemeIcon.asClassNameArray(Codicon.arrowLeft));
-		icon.setAttribute('aria-hidden', 'true');
-		this.editorDisposables.add(DOM.addDisposableListener(button, 'click', () => {
-			if (onClick) {
-				onClick();
-			} else {
-				this.showWelcomePage();
-			}
-		}));
-		return button;
-	}
-
 	private createCustomizationMigrationContent(contentInner: HTMLElement): void {
 		this.migrationContentContainer = DOM.append(contentInner, $('.prompt-migration-content-container.ai-customization-list-widget'));
 
@@ -968,26 +943,7 @@ export class AICustomizationManagementEditor extends EditorPane {
 			this.createNewItemManual(type, target, rootFileName);
 		}));
 
-		// Container for Models content (only in sessions)
 		const hasSections = new Set(this.workspaceService.managementSections);
-		if (hasSections.has(AICustomizationManagementSection.Models)) {
-			this.modelsContentContainer = DOM.append(contentInner, $('.models-content-container'));
-			const modelsBackBar = DOM.append(this.modelsContentContainer, $('.section-back-bar'));
-			modelsBackBar.appendChild(this.createBackArrowButton());
-			this.modelsWidget = this.editorDisposables.add(this.instantiationService.createInstance(ChatModelsWidget));
-			this.modelsContentContainer.appendChild(this.modelsWidget.element);
-
-			this.modelsFooterElement = DOM.append(this.modelsContentContainer, $('.section-footer'));
-			const modelsDescription = DOM.append(this.modelsFooterElement, $('p.section-footer-description'));
-			modelsDescription.textContent = localize('modelsDescription', "Browse and manage language models from different providers. Select models for use in chat, code completion, and other AI features.");
-			const modelsLink = DOM.append(this.modelsFooterElement, $('a.section-footer-link')) as HTMLAnchorElement;
-			modelsLink.textContent = localize('learnMoreModels', "Learn more about language models");
-			modelsLink.href = 'https://code.visualstudio.com/docs/agent-customization/language-models?referrer=in-product';
-			this.editorDisposables.add(DOM.addDisposableListener(modelsLink, 'click', (e) => {
-				e.preventDefault();
-				this.openerService.open(URI.parse(modelsLink.href));
-			}));
-		}
 
 		// Container for MCP content
 		if (hasSections.has(AICustomizationManagementSection.McpServers)) {
@@ -1073,12 +1029,6 @@ export class AICustomizationManagementEditor extends EditorPane {
 				this.updateSectionCount(AICustomizationManagementSection.Plugins, count);
 			}));
 			this.pluginListWidget.fireItemCount();
-		}
-		if (this.modelsWidget) {
-			this.editorDisposables.add(this.modelsWidget.onDidChangeItemCount(count => {
-				this.updateSectionCount(AICustomizationManagementSection.Models, count);
-			}));
-			this.modelsWidget.fireItemCount();
 		}
 		if (this.toolsListWidget) {
 			this.editorDisposables.add(this.toolsListWidget.onDidChangeItemCount(count => {
@@ -1978,8 +1928,6 @@ export class AICustomizationManagementEditor extends EditorPane {
 			this.mcpListWidget?.focusSearch();
 		} else if (section === AICustomizationManagementSection.Plugins) {
 			this.pluginListWidget?.focusSearch();
-		} else if (section === AICustomizationManagementSection.Models) {
-			this.modelsWidget?.focusSearch();
 		} else if (section === AICustomizationManagementSection.Tools) {
 			this.toolsListWidget?.focusSearch();
 		} else {
@@ -2025,7 +1973,6 @@ export class AICustomizationManagementEditor extends EditorPane {
 		const isDetailMode = isMcpDetailMode || isPluginDetailMode || isToolsDetailMode;
 		const isWelcome = this.selectedSection === undefined;
 		const isPromptsSection = this.selectedSection !== undefined && this.isPromptsSection(this.selectedSection);
-		const isModelsSection = this.selectedSection === AICustomizationManagementSection.Models;
 		const isMcpSection = this.selectedSection === AICustomizationManagementSection.McpServers;
 		const isPluginsSection = this.selectedSection === AICustomizationManagementSection.Plugins;
 		const isToolsSection = this.selectedSection === AICustomizationManagementSection.Tools;
@@ -2038,9 +1985,6 @@ export class AICustomizationManagementEditor extends EditorPane {
 		}
 		if (this.migrationContentContainer) {
 			this.migrationContentContainer.style.display = isMigrationMode ? '' : 'none';
-		}
-		if (this.modelsContentContainer) {
-			this.modelsContentContainer.style.display = !isEditorMode && !isMigrationMode && !isDetailMode && isModelsSection ? '' : 'none';
 		}
 		if (this.mcpContentContainer) {
 			this.mcpContentContainer.style.display = !isEditorMode && !isMigrationMode && !isDetailMode && isMcpSection ? '' : 'none';
@@ -2071,14 +2015,6 @@ export class AICustomizationManagementEditor extends EditorPane {
 		}
 		if (this.editorContentContainer) {
 			this.editorContentContainer.style.display = isEditorMode ? '' : 'none';
-		}
-
-		// Render and layout models widget when switching to it
-		if (isModelsSection && this.modelsWidget) {
-			this.modelsWidget.render();
-			if (this.dimension) {
-				this.layout(this.dimension);
-			}
 		}
 	}
 
@@ -2319,8 +2255,6 @@ export class AICustomizationManagementEditor extends EditorPane {
 			this.mcpListWidget?.focusSearch();
 		} else if (this.selectedSection === AICustomizationManagementSection.Plugins) {
 			this.pluginListWidget?.focusSearch();
-		} else if (this.selectedSection === AICustomizationManagementSection.Models) {
-			this.modelsWidget?.focusSearch();
 		} else if (this.selectedSection === AICustomizationManagementSection.Tools) {
 			this.toolsListWidget?.focusSearch();
 		} else if (this.selectedSection && this.contributedSectionContainers.has(this.selectedSection)) {

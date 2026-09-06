@@ -16,7 +16,6 @@ import { NullLogService } from '../../../log/common/log.js';
 import product from '../../../product/common/product.js';
 import { createAgentHostRuntime } from '../../node/agentHostBootstrap.js';
 import { NullByokLmBridgeRegistry } from '../../node/byokLmBridgeRegistry.js';
-import { NullWebAgentLmBridgeRegistry } from '../../node/webAgentLmBridgeRegistry.js';
 import { AgentHostLaunchKind } from '../../common/agentHostTelemetry.js';
 import { IAgentSdkDownloader } from '../../node/agentSdkDownloader.js';
 import { StrictServiceCollection } from '../../../instantiation/common/strictServiceCollection.js';
@@ -46,7 +45,6 @@ suite('agentHostBootstrap', () => {
 			hostLaunchKind: AgentHostLaunchKind.Unknown,
 			providerConfigurations: [],
 			byok: { kind: 'renderer', bridgeRegistry: new NullByokLmBridgeRegistry() },
-			webAgentLm: { kind: 'renderer', bridgeRegistry: new NullWebAgentLmBridgeRegistry() },
 		});
 		testDisposables.add(runtime);
 

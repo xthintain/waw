@@ -30,7 +30,6 @@ import { createCodexProviderConfiguration } from './codex/codexProviderConfigura
 import { WebAgent } from './webAgent.js';
 import { createWebAgentProviderConfiguration } from './webAgentProviderConfiguration.js';
 import { ByokLmBridgeRegistry } from './byokLmBridgeRegistry.js';
-import { WebAgentLmBridgeRegistry } from './webAgentLmBridgeRegistry.js';
 import { IAgentHostProxyResolver } from './agentHostProxyResolver.js';
 import { IAgentSdkDownloader, type IAgentSdkDownloadProgress } from './agentSdkDownloader.js';
 import { IAgentHostProviderService } from './agentHostProviderService.js';
@@ -57,7 +56,6 @@ import { BANG_COMMAND_PREFIX } from './agentHostBangCommand.js';
 import { AgentHostClientFileSystemProvider } from '../common/agentHostClientFileSystemProvider.js';
 import { AGENT_CLIENT_SCHEME } from '../common/agentClientUri.js';
 import { AGENT_HOST_CLIENT_BYOK_LM_CHANNEL, createAgentHostClientByokLmConnection } from '../common/agentHostClientByokLmChannel.js';
-import { AGENT_HOST_CLIENT_WEB_AGENT_LM_CHANNEL, createAgentHostClientWebAgentLmConnection } from '../common/agentHostClientWebAgentLmChannel.js';
 import { AGENT_HOST_CLIENT_PROXY_CHANNEL, createAgentHostClientProxyConnection } from '../common/agentHostClientProxyChannel.js';
 import { join } from '../../../base/common/path.js';
 import ErrorTelemetry from '../../telemetry/node/errorTelemetry.js';
@@ -119,12 +117,10 @@ async function startAgentHost(): Promise<void> {
 	// after the block) can forward agent-SDK download progress to clients.
 	let sdkDownloadProgress: Event<IAgentSdkDownloadProgress> | undefined;
 	let byokLmBridgeRegistry: ByokLmBridgeRegistry;
-	let webAgentLmBridgeRegistry: WebAgentLmBridgeRegistry;
 	let proxyResolver!: IAgentHostProxyResolver;
 	const hostLaunchKind = readAgentHostLaunchKind(process.env[AgentHostLaunchKindEnvVar]);
 	try {
 		byokLmBridgeRegistry = new ByokLmBridgeRegistry();
-		webAgentLmBridgeRegistry = new WebAgentLmBridgeRegistry();
 		runtime = await createAgentHostRuntime({
 			environmentService,
 			productService,
@@ -134,7 +130,6 @@ async function startAgentHost(): Promise<void> {
 			hostLaunchKind,
 			providerConfigurations: [createCodexProviderConfiguration(environmentService.userHome), createWebAgentProviderConfiguration(environmentService.userHome)],
 			byok: { kind: 'renderer', bridgeRegistry: byokLmBridgeRegistry },
-			webAgentLm: { kind: 'renderer', bridgeRegistry: webAgentLmBridgeRegistry },
 		});
 		disposables.add(runtime);
 		agentService = runtime.agentService;
@@ -284,10 +279,6 @@ async function startAgentHost(): Promise<void> {
 				if (byokLmBridgeRegistry) {
 					const byokLmConnection = createAgentHostClientByokLmConnection(getChannel(AGENT_HOST_CLIENT_BYOK_LM_CHANNEL));
 					connectionStore.add(byokLmBridgeRegistry.register(clientId, byokLmConnection));
-				}
-				if (webAgentLmBridgeRegistry) {
-					const webAgentLmConnection = createAgentHostClientWebAgentLmConnection(getChannel(AGENT_HOST_CLIENT_WEB_AGENT_LM_CHANNEL));
-					connectionStore.add(webAgentLmBridgeRegistry.register(clientId, webAgentLmConnection));
 				}
 				authorityRegistrations.set(connection, connectionStore);
 			};

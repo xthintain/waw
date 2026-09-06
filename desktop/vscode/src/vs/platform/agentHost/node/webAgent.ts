@@ -17,6 +17,7 @@
 import { Emitter, Event } from '../../../base/common/event.js';
 import type { IDisposable } from '../../../base/common/lifecycle.js';
 import { observableValue } from '../../../base/common/observable.js';
+import { join } from '../../../base/common/path.js';
 import { URI } from '../../../base/common/uri.js';
 import {
 	type AgentChatMigrationResult,
@@ -71,13 +72,11 @@ import { IAgentHostGitHubEndpointService } from './agentHostGitHubEndpointServic
 import { ICopilotApiService } from './shared/copilotApiService.js';
 import { WebAgentProcess, type WebAgentChildEvent, type WebAgentToolInfo } from '../../webAgent/node/webAgentProcess.js';
 import {
-	buildWebAgentChildEnvFromConfigs,
+	buildWebAgentChildEnv,
 	loadWebAgentConfig,
 	setWebAgentDefaultModel,
 	webAgentConfigPath,
 } from '../../webAgent/node/webAgentConfig.js';
-import { IWebAgentLmBridgeRegistry } from './webAgentLmBridgeRegistry.js';
-import type { IWebAgentLmProviderConfig } from '../common/agentHostWebAgentLm.js';
 import {
 	appendWebAgentHistory,
 	clearWebAgentHistory,
@@ -168,9 +167,6 @@ export class WebAgent implements IAgent {
 	/** 子进程 stderr → vscode 日志的订阅，随 WebAgent 生命周期释放。 */
 	private _stderrSub: IDisposable | undefined;
 
-	/** renderer 桥 configs 变化的订阅，随 WebAgent 生命周期释放。 */
-	private _bridgeSub: IDisposable | undefined;
-
 	/** 惰性拉取并缓存的内置工具目录 promise（见 {@link getToolCatalog}）。undefined 表示未拉取。 */
 	private _toolCatalog: Promise<readonly WebAgentToolInfo[]> | undefined;
 
@@ -180,61 +176,34 @@ export class WebAgent implements IAgent {
 		@IAgentHostAuthenticationService private readonly authService: IAgentHostAuthenticationService,
 		@IAgentHostGitHubEndpointService private readonly gitHubEndpointService: IAgentHostGitHubEndpointService,
 		@ICopilotApiService private readonly copilotApiService: ICopilotApiService,
-		@IWebAgentLmBridgeRegistry private readonly lmBridgeRegistry: IWebAgentLmBridgeRegistry,
 	) {
+		// 脚本路径必须绝对：process.execPath 是 electron（dev/桌面）时，相对路径会被
+		// electron 按自身可执行目录解析成 `.build\electron\services\...`，导致「找不到 app」。
+		const stdinServerJs = join(WEBAGENT_SERVICE_ROOT, WEBAGENT_STDIN_SERVER_JS);
 		this._process = new WebAgentProcess({
 			command: process.execPath,
-			args: [WEBAGENT_STDIN_SERVER_JS],
+			args: [stdinServerJs],
 			cwd: WEBAGENT_SERVICE_ROOT,
-			// LLM env 优先取 renderer 桥推来的原生 vendor 配置（chatLanguageModels.json，
-			// apiKey 已解码）；未注册任何原生分组（桥为空）时回退 config.json 旧流。
-			env: buildWebAgentChildEnvFromConfigs(this.lmBridgeRegistry.getConfigs(), environmentService),
+			// LLM env 从 `{userDataPath}/webagent/config.json` 折算（唯一来源）；
+			// ELECTRON_RUN_AS_NODE=1 让 electron 以 Node 运行时跑 stdin-server CLI，
+			// 否则 electron 会把它当 Electron app 启动。node 进程忽略该变量，恒设无害。
+			env: buildWebAgentChildEnv(environmentService, { ELECTRON_RUN_AS_NODE: '1' }),
 		});
 		this._models.set(this._loadModelInfos(), undefined);
 
 		// 统一日志：web-agent 子进程 stderr（pino JSON）逐行汇入 vscode ILogService，
 		// 与 agent host 其余日志同源（日志文件 + 输出面板），带 [webAgent] 前缀。
 		this._stderrSub = this._process.onDidStderrLine((line) => this._routeChildLog(line));
-
-		// renderer 桥推送新的 provider configs（用户在 Models 面板增删改）时重读模型目录，
-		// 让面板模型下拉即时反映。env 在首次 spawn 时已冻结，故 LLM 生效仍需新开对话/重启。
-		this._bridgeSub = this.lmBridgeRegistry.onDidChangeConfigs(() => {
-			this._models.set(this._loadModelInfos(), undefined);
-		});
 	}
 
 	/**
-	 * 读当前生效的 web-agent LLM provider 配置：优先 renderer 桥推来的原生 vendor 配置
-	 * （chatLanguageModels.json，apiKey 已解码）；未注册任何原生分组（桥为空）时回退
-	 * `{userDataPath}/webagent/config.json` 旧流（兼容）。
-	 */
-	private _currentProviderConfigs(): readonly IWebAgentLmProviderConfig[] {
-		return this.lmBridgeRegistry.getConfigs();
-	}
-
-	/**
-	 * 从生效的 provider 配置读 models → IAgentModelInfo[]。
+	 * 从 `{userDataPath}/webagent/config.json` 读 enabled models → IAgentModelInfo[]。
 	 * 面板模型下拉据此渲染（经 AgentSideEffects → RootAgentsChanged → AgentHostLanguageModelProvider）。
-	 * 原生 vendor 分组未配置任何模型，且 config.json 旧流也无启用模型时，回退单个占位 stub，
-	 * 避免下拉空 + 保持与旧面板兼容。
+	 * 没启用任何模型时回退单个占位 stub，避免下拉空 + 保持与旧面板兼容。
 	 */
 	private _loadModelInfos(): IAgentModelInfo[] {
-		const configs = this._currentProviderConfigs();
-		if (configs.length > 0) {
-			const models = configs.flatMap((p) => p.models.map((m): IAgentModelInfo => ({
-				provider: this.id,
-				id: m.id,
-				name: m.label ?? m.id,
-				maxContextWindow: m.contextTokens ?? 128_000,
-				supportsVision: false,
-			})));
-			if (models.length > 0) {
-				return models;
-			}
-		}
-		// 回退 config.json 旧流（无原生分组或原生分组无模型）。
 		const config = loadWebAgentConfig(webAgentConfigPath(this.environmentService));
-		const legacyModels = config.models
+		const models = config.models
 			.filter((m) => m.isEnabled !== false)
 			.map((m): IAgentModelInfo => ({
 				provider: this.id,
@@ -243,17 +212,13 @@ export class WebAgent implements IAgent {
 				maxContextWindow: m.contextTokens ?? 128_000,
 				supportsVision: false,
 			}));
-		return legacyModels.length > 0 ? legacyModels : [WEBAGENT_FALLBACK_MODEL];
+		return models.length > 0
+			? models
+			: [WEBAGENT_FALLBACK_MODEL];
 	}
 
-	/** 生效 provider 配置的默认模型对应 ModelSelection（新会话/无显式选择时的兜底）。 */
+	/** config 的 defaultModel 对应 ModelSelection（新会话/无显式选择时的兜底）。 */
 	private _defaultModelSelection(): ModelSelection | undefined {
-		const configs = this._currentProviderConfigs();
-		for (const provider of configs) {
-			if (provider.models.length > 0) {
-				return { id: provider.models[0].id };
-			}
-		}
 		const config = loadWebAgentConfig(webAgentConfigPath(this.environmentService));
 		const model = config.models.find((m) => m.id === config.defaultModelId) ?? config.models[0];
 		return model ? { id: model.id } : undefined;
@@ -702,7 +667,6 @@ export class WebAgent implements IAgent {
 
 	async shutdown(): Promise<void> {
 		this._stderrSub?.dispose();
-		this._bridgeSub?.dispose();
 		this._process.dispose();
 		this._discoveredChatsEmitter.dispose();
 		this._onDidChatProgress.dispose();
@@ -710,7 +674,6 @@ export class WebAgent implements IAgent {
 
 	dispose(): void {
 		this._stderrSub?.dispose();
-		this._bridgeSub?.dispose();
 		this._process.dispose();
 		this._discoveredChatsEmitter.dispose();
 		this._onDidChatProgress.dispose();

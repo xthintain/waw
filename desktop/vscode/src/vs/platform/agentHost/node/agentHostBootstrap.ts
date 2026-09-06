@@ -31,7 +31,6 @@ import { registerAgentHostCoreServices, registerAgentHostHostServices } from './
 import { StrictServiceCollection } from '../../instantiation/common/strictServiceCollection.js';
 import { IAgentSdkDownloader, type IAgentSdkDownloadProgress } from './agentSdkDownloader.js';
 import { IByokLmBridgeRegistry, NullByokLmBridgeRegistry } from './byokLmBridgeRegistry.js';
-import { IWebAgentLmBridgeRegistry, NullWebAgentLmBridgeRegistry } from './webAgentLmBridgeRegistry.js';
 import { registerPendingEditContentProvider } from './copilot/pendingEditContentStore.js';
 import { SessionDataService } from './sessionDataService.js';
 import { IAgentCustomizationSettingsRegistration } from '../common/agentCustomizationSettings.js';
@@ -57,13 +56,6 @@ export interface ICreateAgentHostRuntimeOptions {
 	 * unavailable variant but still register the same complete service graph.
 	 */
 	readonly byok: { readonly kind: 'renderer'; readonly bridgeRegistry: IByokLmBridgeRegistry } | { readonly kind: 'unavailable' };
-	/**
-	 * Renderer bridge that pushes web-agent's resolved LLM provider configs
-	 * (from `chatLanguageModels.json`, apiKey decoded) to the node agent host.
-	 * Standalone hosts pass {@link NullWebAgentLmBridgeRegistry} so consumers
-	 * fall back to the legacy `config.json` flow.
-	 */
-	readonly webAgentLm: { readonly kind: 'renderer'; readonly bridgeRegistry: IWebAgentLmBridgeRegistry } | { readonly kind: 'unavailable' };
 }
 
 export interface IAgentHostRuntime extends IDisposable {
@@ -159,8 +151,6 @@ export async function createAgentHostRuntime(options: ICreateAgentHostRuntimeOpt
 		services.set(ITelemetryService, telemetryService);
 		const byokBridgeRegistry = options.byok.kind === 'renderer' ? options.byok.bridgeRegistry : new NullByokLmBridgeRegistry();
 		services.set(IByokLmBridgeRegistry, byokBridgeRegistry);
-		const webAgentLmBridgeRegistry = options.webAgentLm.kind === 'renderer' ? options.webAgentLm.bridgeRegistry : new NullWebAgentLmBridgeRegistry();
-		services.set(IWebAgentLmBridgeRegistry, webAgentLmBridgeRegistry);
 		registerAgentHostCoreServices(services, {
 			storageResource: agentServiceOptions.storageResource,
 			fetchFn,

@@ -201,7 +201,6 @@ async function main(): Promise<void> {
 		hostLaunchKind: AgentHostLaunchKind.VSCodeCLI,
 		providerConfigurations: [createCodexProviderConfiguration(environmentService.userHome)],
 		byok: { kind: 'unavailable' },
-		webAgentLm: { kind: 'unavailable' },
 	});
 	disposables.add(runtime);
 	const { agentService, instantiationService } = runtime;

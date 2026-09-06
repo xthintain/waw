@@ -46,7 +46,6 @@ import { IChatDashboardService } from '../../../browser/chatDashboardService.js'
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { createCodexAccountMenuActions, hasSignedInCodexChatGPTAccount, ICodexAccountService, shouldShowCodexAccount, type ICodexAccountViewInfo } from '../../../../workbench/services/agentHost/browser/codexAccountService.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
-import { MANAGE_CHAT_COMMAND_ID } from '../../../../workbench/contrib/chat/common/constants.js';
 import { AICustomizationManagementCommands } from '../../../../workbench/contrib/chat/browser/aiCustomization/aiCustomizationManagement.js';
 import { AICustomizationManagementSection } from '../../../../workbench/contrib/chat/common/aiCustomizationWorkspaceService.js';
 import { SessionType } from '../../../../workbench/contrib/chat/common/chatSessionsService.js';
@@ -601,13 +600,6 @@ class TitleBarAccountWidget extends BaseActionViewItem {
 				this.clickPanelDisposable.clear();
 			}));
 			copilotActionBar.push(panelStore.add(new Action(
-				'copilot.manageModels',
-				localize('manageCopilotModels', "Manage Copilot Models"),
-				ThemeIcon.asClassName(Codicon.copilot),
-				true,
-				() => this.commandService.executeCommand(MANAGE_CHAT_COMMAND_ID, '@provider:"Copilot"'),
-			)), { icon: true, label: false });
-			copilotActionBar.push(panelStore.add(new Action(
 				'copilot.openAgentCustomizations',
 				localize('openCopilotAgentCustomizations', "Agent Customizations for Copilot"),
 				ThemeIcon.asClassName(Codicon.settingsGear),
@@ -669,13 +661,6 @@ class TitleBarAccountWidget extends BaseActionViewItem {
 				this.hoverService.hideHover(true);
 				this.clickPanelDisposable.clear();
 			}));
-			accountActionBar.push(panelStore.add(new Action(
-				'codex.manageChatGPTModels',
-				localize('manageChatGPTModels', "Manage ChatGPT Models"),
-				ThemeIcon.asClassName(Codicon.openai),
-				true,
-				() => this.commandService.executeCommand(MANAGE_CHAT_COMMAND_ID, '@provider:"ChatGPT"'),
-			)), { icon: true, label: false });
 			accountActionBar.push(panelStore.add(new Action(
 				'codex.openAgentCustomizations',
 				localize('openCodexAgentCustomizations', "Agent Customizations for Codex"),

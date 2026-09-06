@@ -25,7 +25,6 @@ import { AgentHostIpcChannelTransport } from '../browser/agentHostIpcChannelTran
 import { AgentHostClientState, AgentHostProtocolClient } from '../browser/agentHostProtocolClient.js';
 import { AhpJsonlLogger } from '../common/ahpJsonlLogger.js';
 import { AGENT_HOST_CLIENT_BYOK_LM_CHANNEL, AgentHostClientByokLmChannel, NullAgentHostClientByokLmChannel } from '../common/agentHostClientByokLmChannel.js';
-import { AGENT_HOST_CLIENT_WEB_AGENT_LM_CHANNEL, AgentHostClientWebAgentLmChannel, NullAgentHostClientWebAgentLmChannel } from '../common/agentHostClientWebAgentLmChannel.js';
 import { getAgentHostClientType } from '../common/agentHostClientInfo.js';
 import { AGENT_HOST_CLIENT_PROXY_CHANNEL, AgentHostClientProxyChannel } from '../common/agentHostClientProxyChannel.js';
 import { LOCAL_AGENT_HOST_RESOURCE_IDENTITY } from '../common/agentHostResourceService.js';
@@ -609,10 +608,4 @@ export function registerAgentHostClientChannels(
 		client.registerChannel(AGENT_HOST_CLIENT_BYOK_LM_CHANNEL, new NullAgentHostClientByokLmChannel());
 	}
 
-	try {
-		client.registerChannel(AGENT_HOST_CLIENT_WEB_AGENT_LM_CHANNEL, instantiationService.createInstance(AgentHostClientWebAgentLmChannel));
-	} catch (error) {
-		logService.warn(`${LOG_PREFIX} web-agent language-model bridge not registered for this window. ${error instanceof Error ? error.message : String(error)}`);
-		client.registerChannel(AGENT_HOST_CLIENT_WEB_AGENT_LM_CHANNEL, new NullAgentHostClientWebAgentLmChannel());
-	}
 }

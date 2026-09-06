@@ -44,8 +44,12 @@ for %%A in (%*) do (
 	)
 )
 
-:: Launch Code
-%CODE% . %DISABLE_TEST_EXTENSION% %*
+:: Launch Code (runtime logs to file, not console)
+set "RUN_LOG_DIR=%~dp0..\.build\run-logs"
+if not exist "%RUN_LOG_DIR%" mkdir "%RUN_LOG_DIR%"
+for /f "delims=" %%i in ('pwsh -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmmss"') do set "RUN_STAMP=%%i"
+%CODE% . %DISABLE_TEST_EXTENSION% %* > "%RUN_LOG_DIR%\code-oss-%RUN_STAMP%.out.log" 2> "%RUN_LOG_DIR%\code-oss-%RUN_STAMP%.err.log"
+echo Runtime logs: %RUN_LOG_DIR%\code-oss-%RUN_STAMP%.out.log / .err.log
 goto end
 
 :builtin

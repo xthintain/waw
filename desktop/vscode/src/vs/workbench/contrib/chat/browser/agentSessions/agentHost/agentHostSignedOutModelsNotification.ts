@@ -18,7 +18,6 @@ import { hasVisibleByokModelsTargetingSessionType } from '../sessionTypeAvailabi
 import { ChatSetupDialogVisibleContext } from '../../chatSetup/chatSetup.js';
 import { ChatInputNotificationActionKind, ChatInputNotificationSeverity, IChatInputNotification, IChatInputNotificationService } from '../../widget/input/chatInputNotificationService.js';
 import { SessionType } from '../../../common/chatSessionsService.js';
-import { MANAGE_CHAT_COMMAND_ID } from '../../../common/constants.js';
 import { COPILOT_VENDOR_ID, ILanguageModelsService } from '../../../common/languageModels.js';
 import { ILanguageModelsConfigurationService } from '../../../common/languageModelsConfiguration.js';
 
@@ -222,12 +221,6 @@ export class AgentHostSignedOutModelsNotificationContribution extends Disposable
 			message: localize('agentHost.signedOutModels.message', "Choose how you want to use Copilot."),
 			description: localize('agentHost.signedOutModels.description', "Sign in to use GitHub Copilot models, or add a model with your own API key."),
 			actions: [
-				{
-					kind: ChatInputNotificationActionKind.Command,
-					label: localize('agentHost.signedOutModels.addModels', "Add Models"),
-					commandId: MANAGE_CHAT_COMMAND_ID,
-					keepOpen: true,
-				},
 				{
 					kind: ChatInputNotificationActionKind.Command,
 					label: localize('agentHost.signedOutModels.signIn', "Sign In"),

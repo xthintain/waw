@@ -144,7 +144,6 @@ export function createRemoteAgentHarnessDescriptor(
 		label: displayName,
 		icon: ThemeIcon.fromId(Codicon.remote.id),
 		hiddenSections: [
-			AICustomizationManagementSection.Models,
 			AICustomizationManagementSection.McpServers,
 		],
 		hideGenerateButton: true,

@@ -3,12 +3,13 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// WebAgentFileDataStore：UI 设置/模型视图的真实配置 store —— 读写 `~/.webagent/config.json`。
-// 替代 WebAgentMockDataStore 后，视图（webAgentSettingsView/webAgentModelsView）所见即所存：
+// WebAgentFileDataStore：UI 设置/模型视图的真实配置 store —— 读写 `{userDataPath}/webagent/config.json`。
+// 视图（webAgentSettingsView/webAgentModelsView）所见即所存：
 //   - 读：启动时异步 load 一次进内存（文件为权威），后续不再重读；
-//   - 写：setSetting/setModelEnabled 改内存 + 防抖（~200ms）落盘；
+//   - 写：setSetting / provider·model CRUD 改内存 + 防抖（~200ms）落盘；
 //   - shellPolicy 在 UI 'ask'|'allow'|'deny' 与文件 'ask'|'allowCustomCwd'|'whitelist' 间映射；
-//   - models 按 providerId 聚合成 WebAgentModelProvider[]（provider 层 enabled = 任一模型启用）。
+//   - models 按 providerId 聚合成 WebAgentModelProvider[]（provider 层 enabled = 任一模型启用）；
+//   - defaultModelId 由 Models 面板「单选激活」写回，node 侧据此注入 WAW_LLM_* env。
 // 文件读写经 IFileService（browser/desktop 通用），不直接依赖 node fs。
 import { VSBuffer } from '../../../../base/common/buffer.js';
 import { Emitter, type Event } from '../../../../base/common/event.js';
@@ -21,6 +22,8 @@ import {
 	defaultWebAgentConfig,
 	uiShellPolicyToConfig,
 	type WebAgentConfigFile,
+	type WebAgentModelConfig,
+	type WebAgentProviderConfig,
 } from '../../../../platform/webAgent/common/webAgentConfigTypes.js';
 import type { IWebAgentDataStore, WebAgentModel, WebAgentModelProvider, WebAgentSettings } from './webAgentData.js';
 
@@ -42,34 +45,31 @@ function resolveConfigResource(profilesService: IUserDataProfilesService): URI |
 	}
 }
 
-/** UI 视图期望的模型枚举：配置 model.model 作为 UI id，label 作为名字。 */
+/** UI 视图期望的模型枚举：内部 id 作 UI id（与 defaultModelId 同语义），label 作名字。 */
 function uiModelsFromConfig(config: WebAgentConfigFile): WebAgentModelProvider[] {
-	const enabledByModel = new Map<string, boolean>();
-	for (const m of config.models) {
-		enabledByModel.set(m.model, m.isEnabled !== false);
-	}
-	const groups = new Map<string, WebAgentModel[]>();
-	for (const m of config.models) {
-		const provider = config.providers.find(p => p.id === m.providerId);
-		const id = m.model;
-		const existing = groups.get(m.providerId) ?? [];
-		existing.push({
-			id,
-			name: m.label,
-			description: provider?.name,
-			contextWindow: m.contextTokens,
-			enabled: enabledByModel.get(id) ?? false,
-		});
-		groups.set(m.providerId, existing);
-	}
 	const providers: WebAgentModelProvider[] = [];
 	for (const p of config.providers) {
+		const models: WebAgentModel[] = config.models
+			.filter(m => m.providerId === p.id)
+			.map(m => ({
+				id: m.id,
+				modelId: m.model,
+				name: m.label,
+				description: p.name,
+				contextWindow: m.contextTokens,
+				enabled: m.isEnabled !== false,
+				isDefault: m.id === config.defaultModelId,
+			}));
 		providers.push({
 			id: p.id,
 			name: p.name,
 			description: `Provider: ${p.name}`,
-			enabled: (groups.get(p.id) ?? []).some(m => m.enabled),
-			models: groups.get(p.id) ?? [],
+			enabled: models.some(m => m.enabled),
+			baseUrl: p.baseUrl,
+			wireFormat: p.wireFormat,
+			hasApiKey: p.apiKey.trim().length > 0,
+			...(typeof p.temperature === 'number' ? { temperature: p.temperature } : {}),
+			models,
 		});
 	}
 	return providers;
@@ -151,9 +151,105 @@ export class WebAgentFileDataStore extends Disposable implements IWebAgentDataSt
 		return uiModelsFromConfig(this._config);
 	}
 
-	async setModelEnabled(_id: string, _enabled: boolean): Promise<void> {
-		// 模型/启停已由原生 chatLanguageModels.json 配置流托管（Add Models 面板），
-		// config.json 不再承担 LLM 模型段的写入，故此处 no-op（保留接口形态）。
+	get defaultModelId(): string | undefined {
+		return this._config.defaultModelId;
+	}
+
+	/** 启停某模型：写 config.models[].isEnabled。 */
+	async setModelEnabled(id: string, enabled: boolean): Promise<void> {
+		const model = this._config.models.find(m => m.id === id);
+		if (!model) {
+			return;
+		}
+		model.isEnabled = enabled;
+		this.scheduleSave();
+		this._onDidChange.fire();
+	}
+
+	/** 新增 provider。id 缺失时生成唯一 id。 */
+	async addProvider(config: WebAgentProviderConfig): Promise<void> {
+		this._config.providers.push({ ...config, id: config.id?.trim() || this.uniqueId('p') });
+		this.scheduleSave();
+		this._onDidChange.fire();
+	}
+
+	async updateProvider(id: string, patch: Partial<WebAgentProviderConfig>): Promise<void> {
+		const provider = this._config.providers.find(p => p.id === id);
+		if (!provider) {
+			return;
+		}
+		Object.assign(provider, patch, { id });
+		this.scheduleSave();
+		this._onDidChange.fire();
+	}
+
+	/** 删除 provider 及其下所有模型；defaultModelId 失效时修复。 */
+	async removeProvider(id: string): Promise<void> {
+		this._config.providers = this._config.providers.filter(p => p.id !== id);
+		this._config.models = this._config.models.filter(m => m.providerId !== id);
+		this.repairDefaultModel();
+		this.scheduleSave();
+		this._onDidChange.fire();
+	}
+
+	/** 新增模型。id 缺失时生成唯一 id；providerId 必须指向已存在 provider。 */
+	async addModel(config: WebAgentModelConfig): Promise<void> {
+		if (!this._config.providers.some(p => p.id === config.providerId)) {
+			return;
+		}
+		this._config.models.push({ ...config, id: config.id?.trim() || this.uniqueId('m') });
+		this.scheduleSave();
+		this._onDidChange.fire();
+	}
+
+	async updateModel(id: string, patch: Partial<WebAgentModelConfig>): Promise<void> {
+		const model = this._config.models.find(m => m.id === id);
+		if (!model) {
+			return;
+		}
+		Object.assign(model, patch, { id });
+		this.scheduleSave();
+		this._onDidChange.fire();
+	}
+
+	/** 删除模型；若为默认模型则修复 defaultModelId。 */
+	async removeModel(id: string): Promise<void> {
+		this._config.models = this._config.models.filter(m => m.id !== id);
+		this.repairDefaultModel();
+		this.scheduleSave();
+		this._onDidChange.fire();
+	}
+
+	/** 单选激活默认模型：写 defaultModelId（必须是某已存在模型的 id）。 */
+	async setDefaultModel(id: string): Promise<void> {
+		if (!this._config.models.some(m => m.id === id)) {
+			return;
+		}
+		this._config.defaultModelId = id;
+		this.scheduleSave();
+		this._onDidChange.fire();
+	}
+
+	/** 确保 defaultModelId 指向存在的模型；否则回退剩余首个（可有）模型 id。 */
+	private repairDefaultModel(): void {
+		const first = this._config.models[0];
+		if (!this._config.models.some(m => m.id === this._config.defaultModelId)) {
+			this._config.defaultModelId = first?.id ?? this._config.defaultModelId;
+		}
+	}
+
+	/** 生成唯一 id（provider 'pN' / model 'mN'，避开已有）。 */
+	private uniqueId(prefix: string): string {
+		let n = this._config.providers.length + this._config.models.length + 1;
+		let candidate = `${prefix}${n}`;
+		const taken = new Set<string>([
+			...this._config.providers.map(p => p.id),
+			...this._config.models.map(m => m.id),
+		]);
+		while (taken.has(candidate)) {
+			candidate = `${prefix}${++n}`;
+		}
+		return candidate;
 	}
 
 	private scheduleSave(): void {

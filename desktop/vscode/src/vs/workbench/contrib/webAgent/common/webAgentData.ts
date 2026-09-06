@@ -3,18 +3,19 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { Emitter, type Event } from '../../../../base/common/event.js';
-import { Disposable } from '../../../../base/common/lifecycle.js';
+import { type Event } from '../../../../base/common/event.js';
+import {
+	type WebAgentModelConfig,
+	type WebAgentProviderConfig,
+} from '../../../../platform/webAgent/common/webAgentConfigTypes.js';
 
 /**
  * Shared constants and types for the web-agent Settings and Models views.
  *
  * This module is deliberately free of any backend wiring. It models the data
  * shapes web-agent exposes (workdir, shell policy, provider/model catalogs) and
- * provides an {@link IWebAgentDataStore} contract plus a default offline
- * implementation backed by in-memory mock data. The integration line replaces
- * `localStorage`/mock reads and `setValue` with real `@waw/*` HTTP/WebSocket
- * calls without touching these view components.
+ * provides an {@link IWebAgentDataStore} contract implemented by
+ * {@link WebAgentFileDataStore} (reads/writes `{userDataPath}/webagent/config.json`).
  */
 
 /** Generic hook interface injected into views so data can be swapped later. */
@@ -24,7 +25,16 @@ export interface IWebAgentDataStore {
 	getSetting<T>(key: string): T | undefined;
 	setSetting(key: string, value: unknown): Promise<void>;
 	readonly models: readonly WebAgentModelProvider[];
+	/** The active model id (config `defaultModelId`); undefined when unset/empty. */
+	readonly defaultModelId: string | undefined;
 	setModelEnabled(id: string, enabled: boolean): Promise<void>;
+	addProvider(config: WebAgentProviderConfig): Promise<void>;
+	updateProvider(id: string, patch: Partial<WebAgentProviderConfig>): Promise<void>;
+	removeProvider(id: string): Promise<void>;
+	addModel(config: WebAgentModelConfig): Promise<void>;
+	updateModel(id: string, patch: Partial<WebAgentModelConfig>): Promise<void>;
+	removeModel(id: string): Promise<void>;
+	setDefaultModel(id: string): Promise<void>;
 }
 
 /** One row in the Settings form (AI Customizations card/row layout). */
@@ -44,11 +54,16 @@ export interface WebAgentSettings {
 }
 
 export interface WebAgentModel {
+	/** Stable internal model id (config `models[].id`; the active-model/default id). */
 	readonly id: string;
+	/** Endpoint model string (config `models[].model`) sent to the provider. */
+	readonly modelId: string;
+	/** Display name (config `models[].label`). */
 	readonly name: string;
 	readonly description?: string;
 	readonly contextWindow?: number;
 	readonly enabled: boolean;
+	readonly isDefault: boolean;
 }
 
 export interface WebAgentModelProvider {
@@ -56,6 +71,10 @@ export interface WebAgentModelProvider {
 	readonly name: string;
 	readonly description?: string;
 	readonly enabled: boolean;
+	readonly baseUrl: string;
+	readonly wireFormat: string;
+	readonly hasApiKey: boolean;
+	readonly temperature?: number;
 	readonly models: readonly WebAgentModel[];
 }
 
@@ -85,78 +104,3 @@ export const WEB_AGENT_SETTING_DESCRIPTORS: readonly IWebAgentSettingDescriptor[
 		type: 'boolean',
 	},
 ];
-
-const DEFAULT_MOCK_SETTINGS: WebAgentSettings = {
-	workdir: '/workspace/web-agent',
-	shellPolicy: 'ask',
-	autoApproveTools: true,
-};
-
-/** Static offline data store used until the integration line wires a real backend. */
-export class WebAgentMockDataStore extends Disposable implements IWebAgentDataStore {
-	private readonly _onDidChange = this._register(new Emitter<void>());
-	readonly onDidChange: Event<void> = this._onDidChange.event;
-
-	private readonly _settings: WebAgentSettings = { ...DEFAULT_MOCK_SETTINGS };
-	private readonly _enabledModelIds: Set<string> = new Set(['deepseek-chat', 'deepseek-reasoner']);
-	private readonly _models: WebAgentModelProvider[] = [
-		{
-			id: 'deepseek',
-			name: 'DeepSeek',
-			description: 'DeepSeek hosted models.',
-			enabled: true,
-			models: [
-				{ id: 'deepseek-chat', name: 'DeepSeek Chat', description: 'General conversation.', contextWindow: 64000, enabled: true },
-				{ id: 'deepseek-reasoner', name: 'DeepSeek Reasoner', description: 'Reasoning focused.', contextWindow: 64000, enabled: true },
-			],
-		},
-		{
-			id: 'openai-compatible',
-			name: 'OpenAI Compatible',
-			description: 'Self-hosted or BYO OpenAI-compatible endpoint.',
-			enabled: false,
-			models: [
-				{ id: 'gpt-4o', name: 'GPT-4o', contextWindow: 128000, enabled: false },
-			],
-		},
-		{
-			id: 'local',
-			name: 'Local (Ollama)',
-			description: 'Local models served over Ollama.',
-			enabled: false,
-			models: [
-				{ id: 'llama3', name: 'Llama 3', contextWindow: 8192, enabled: false },
-			],
-		},
-	];
-
-	get settings(): WebAgentSettings {
-		return this._settings;
-	}
-
-	getSetting<T>(key: string): T | undefined {
-		return (this._settings as unknown as Record<string, unknown>)[key] as T | undefined;
-	}
-
-	async setSetting(key: string, value: unknown): Promise<void> {
-		(this._settings as unknown as Record<string, unknown>)[key] = value;
-		this._onDidChange.fire();
-	}
-
-	get models(): readonly WebAgentModelProvider[] {
-		return this._models.map(provider => ({
-			...provider,
-			enabled: provider.models.some(m => this._enabledModelIds.has(m.id)),
-			models: provider.models.map(m => ({ ...m, enabled: this._enabledModelIds.has(m.id) })),
-		}));
-	}
-
-	async setModelEnabled(id: string, enabled: boolean): Promise<void> {
-		if (enabled) {
-			this._enabledModelIds.add(id);
-		} else {
-			this._enabledModelIds.delete(id);
-		}
-		this._onDidChange.fire();
-	}
-}

@@ -23,7 +23,6 @@ import {
 	type WebAgentConfigFile,
 	type WebAgentLlmEnv,
 } from '../common/webAgentConfigTypes.js';
-import type { IWebAgentLmProviderConfig } from '../../agentHost/common/agentHostWebAgentLm.js';
 
 export { defaultWebAgentConfig, WEBAGENT_CONFIG_FILENAME };
 
@@ -130,32 +129,6 @@ export function toWebAgentLlmEnv(
 	};
 }
 
-/**
- * 从 renderer 桥推来的已解析 LLM provider configs 折成 active provider 的 WAW_LLM_* env。
- * 当无任何 provider config（未在原生 Add Models 配置）时返回 undefined，调用方回退
- * {@link toWebAgentLlmEnv}（读 config.json 兼容旧流）。
- */
-export function toWebAgentLlmEnvFromConfigs(
-	configs: readonly IWebAgentLmProviderConfig[],
-	modelId?: string,
-): WebAgentLlmEnv | undefined {
-	// 选择目标模型所属的 provider。modelId 命中某 config 的 model 时用该 provider，
-	// 否则回退第一个含模型的 provider（首个模型作为默认）。
-	const target = configs.find(c => c.models.some(m => m.id === modelId));
-	const provider = target ?? configs.find(c => c.models.length > 0);
-	if (!provider || provider.models.length === 0) {
-		return undefined;
-	}
-	const model = provider.models.find(m => m.id === modelId) ?? provider.models[0];
-	return {
-		apiKey: provider.apiKey?.trim() ?? '',
-		baseUrl: provider.baseUrl.trim(),
-		model: model.id,
-		wireFormat: provider.wireFormat,
-		temperature: String(0.7),
-	};
-}
-
 /** env 对象的 WAW_LLM_* / WAW_SHELL_* 注入（不改宿主 env，只给子进程 spawn 用）。 */
 export function buildWebAgentChildEnv(
 	environmentService?: INativeEnvironmentService,
@@ -186,46 +159,3 @@ export function buildWebAgentChildEnv(
 	return childEnv;
 }
 
-/**
- * 用 renderer 桥送来的已解析 LLM configs 构建子进程 env。无 configs 时回退
- * {@link buildWebAgentChildEnv}（读 config.json 的兼容旧流）。shell/工作区设置仍读 config.json。
- */
-export function buildWebAgentChildEnvFromConfigs(
-	configs: readonly IWebAgentLmProviderConfig[],
-	environmentService?: INativeEnvironmentService,
-	extra?: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-	const childEnv = { ...process.env };
-	const config = loadWebAgentConfig(webAgentConfigPath(environmentService));
-	const llm = toWebAgentLlmEnvFromConfigs(configs);
-	if (llm) {
-		Object.assign(childEnv, {
-			WAW_LLM_API_KEY: llm.apiKey,
-			WAW_LLM_BASE_URL: llm.baseUrl,
-			WAW_LLM_MODEL: llm.model,
-			WAW_LLM_WIRE_FORMAT: llm.wireFormat,
-			WAW_LLM_TEMPERATURE: llm.temperature,
-		});
-	} else {
-		// 无原生 LLM configs → 回退 config.json 旧流。
-		const legacy = toWebAgentLlmEnv(config);
-		if (legacy) {
-			Object.assign(childEnv, {
-				WAW_LLM_API_KEY: legacy.apiKey,
-				WAW_LLM_BASE_URL: legacy.baseUrl,
-				WAW_LLM_MODEL: legacy.model,
-				WAW_LLM_WIRE_FORMAT: legacy.wireFormat,
-				WAW_LLM_TEMPERATURE: legacy.temperature,
-			});
-		}
-	}
-	childEnv.WAW_SHELL_POLICY = config.settings.shellPolicy ?? 'ask';
-	const workspaceRoot = config.settings.workspaceRoot?.trim();
-	if (workspaceRoot) {
-		childEnv.WAW_WS_ROOT = workspaceRoot;
-	}
-	if (extra) {
-		Object.assign(childEnv, extra);
-	}
-	return childEnv;
-}
