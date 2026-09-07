@@ -16,17 +16,21 @@ import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('shell-exec', 'tool', 'basic')
 
+const isWin = process.platform === 'win32'
+const SHELL_EXAMPLES = isWin
+  ? 'dir、Get-Content README.md、Select-String -Pattern "foo" src/*'
+  : 'ls、grep -rn "foo" src'
+const SHELL_KIND_HINT = isWin ? 'Windows 走 pwsh 7+（无窗口）' : 'Linux 走 bash'
+
 export const shellExecTool: ToolDefinition = {
   name: 'shell::exec',
-  description:
-    '在工作区默认 cwd 下执行 shell（会话绑定远程则在远端）。具体默认路径由本轮 tools[] 描述注入；禁止再 cd 到该路径。command 写原样 shell；不要把 JSON 的 \\" 写进命令。受 Shell 黑白名单约束；命中黑名单会弹窗审批。已设置 shell 代理时自动注入 HTTP(S)_PROXY 环境变量。',
+  description: `在工作区默认 cwd 下执行 shell（会话绑定远程则在远端；${SHELL_KIND_HINT}）。具体默认路径由本轮 tools[] 描述注入；禁止再 cd 到该路径。command 写原样 shell（按平台解释语法）；不要把 JSON 的 \\" 写进命令。受 Shell 黑白名单约束；命中黑名单会弹窗审批。已设置 shell 代理时自动注入 HTTP(S)_PROXY 环境变量。`,
   inputSchema: {
     type: 'object',
     properties: {
       command: {
         type: 'string',
-        description:
-          '原样 shell 命令（非 JSON 转义串）。示例：ls、grep -rn "foo" src。勿写 cd <默认cwd> && …；勿在命令里写 \\"。',
+        description: `原样 shell 命令（非 JSON 转义串）。示例：${SHELL_EXAMPLES}。进程已在默认 cwd 启动，勿再 cd 到该路径；勿在命令里写 \\"。`,
       },
       cwd: {
         type: 'string',
@@ -36,8 +40,7 @@ export const shellExecTool: ToolDefinition = {
     },
     required: ['command'],
   },
-  usage:
-    '执行 shell 命令。command 写原样 shell（勿把 JSON 的 " 写进命令、勿自写 \\n 转义）；默认 cwd 已在该目录，禁止再 cd 到根目录；可进子目录（相对路径或 cwd 参数）。绑定远程目标时在远端执行。已设置 shell 代理（shell::set_proxy）时自动走代理。',
+  usage: `执行 shell 命令（${SHELL_KIND_HINT}）。command 写原样 shell（勿把 JSON 的 " 写进命令、勿自写 \\n 转义）；默认 cwd 已在该目录，禁止再 cd 到根目录；可进子目录（相对路径或 cwd 参数）。绑定远程目标时在远端执行。已设置 shell 代理（shell::set_proxy）时自动走代理。`,
   source: 'builtin',
   category: 'shell',
 }

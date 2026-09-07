@@ -87,15 +87,39 @@ export function evaluateShellPolicy(
   return { ok: true }
 }
 
+const isWin = process.platform === 'win32'
+
+/**
+ * Windows（cmd/pwsh）破坏性命令：盘符格式化、磁盘分区、递归删除、注册表删除。
+ * 仅 win32 追加——`del`/`rd`/`format` 在 POSIX 可能只是普通命令名，避免 Linux 误伤。
+ */
+const WIN32_SHELL_BLACKLIST: string[] = [
+  'format *',
+  'diskpart*',
+  'del /s /q *',
+  'del /q /s *',
+  'rd /s /q *',
+  'rd /q /s *',
+  'rmdir /s /q *',
+  'rmdir /q /s *',
+  'Remove-Item -Recurse *',
+  'reg delete *',
+]
+
 export const DEFAULT_SHELL_BLACKLIST: string[] = [
+  // POSIX 破坏性/提权（win32 下 `sudo`/`mkfs`/`dd` 语义不存在，保留无害）
   'sudo *',
   'sudo',
   'rm -rf *',
   'rm -fr *',
+  'rm -r *',
+  'rm -R *',
   'mkfs*',
   'dd if=*',
   'shutdown*',
   'reboot*',
   'poweroff*',
   ':(){ :|:& };:*',
+  // Windows 破坏性（仅本平台追加）
+  ...(isWin ? WIN32_SHELL_BLACKLIST : []),
 ]

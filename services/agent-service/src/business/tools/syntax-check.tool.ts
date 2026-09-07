@@ -138,7 +138,7 @@ export function runCheckerProcess(
   const timeoutMs = Number(process.env.SYNTAX_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS)
   const maxOutputBytes = Number(process.env.SYNTAX_MAX_OUTPUT ?? DEFAULT_MAX_OUTPUT)
   return new Promise((resolve) => {
-    const child = spawn(bin, argv, { cwd, env, signal })
+    const child = spawn(bin, argv, { cwd, env, signal, windowsHide: true })
     const chunks: Buffer[] = []
     const errChunks: Buffer[] = []
     let timedOut = false

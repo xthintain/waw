@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ToolRegistry } from '../src/business/tools/tool-registry'
 import { registerBuiltinTools } from '../src/business/tools'
@@ -42,18 +42,25 @@ const noEngine = { parseInProcess: async () => null } as const
 
 describe('compiler SDK from env (no hardcoded install paths)', () => {
   it('pathDirs 只拆传入的 PATH，不追加写死目录', () => {
-    expect(pathDirs('/opt/custom/bin:/tmp/sdk/bin')).toEqual(['/opt/custom/bin', '/tmp/sdk/bin'])
+    // PATH 分隔符平台化（win32 ; / POSIX :）——语义是「只拆传入值、不追加目录」
+    const dirs = ['/opt/custom/bin', '/tmp/sdk/bin']
+    expect(pathDirs(dirs.join(delimiter))).toEqual(dirs)
     expect(pathDirs('/opt/only')).toEqual(['/opt/only'])
   })
 
   it('RUSTC / JAVA_HOME / GOROOT 来自环境变量', () => {
     const rust = compilerCandidates('rust', { RUSTC: '/opt/rust/bin/rustc' })
     expect(rust[0]).toBe('/opt/rust/bin/rustc')
-    expect(compilerCandidates('java', { JAVA_HOME: '/opt/jdk' })[0]).toMatch(
-      /\/opt\/jdk\/bin\/javac/,
+    // win32：路径 join 产生反斜杠且追加 .exe；期望值同样用 join 构造，双平台断言
+    const javac = process.platform === 'win32' ? 'javac.exe' : 'javac'
+    expect(compilerCandidates('java', { JAVA_HOME: '/opt/jdk' })[0]).toBe(
+      join('/opt/jdk', 'bin', javac),
     )
+    const gofmt = process.platform === 'win32' ? 'gofmt.exe' : 'gofmt'
     expect(
-      compilerCandidates('go', { GOROOT: '/opt/go' }).some((c) => c.includes('/opt/go/bin/gofmt')),
+      compilerCandidates('go', { GOROOT: '/opt/go' }).some(
+        (c) => c === join('/opt/go', 'bin', gofmt),
+      ),
     ).toBe(true)
   })
 

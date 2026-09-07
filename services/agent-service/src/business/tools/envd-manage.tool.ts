@@ -15,8 +15,13 @@ export const ENVD_IMAGE = 'envd-debug'
 export const ENVD_PORT = '49983'
 /** envd 容器内启动命令 */
 export const ENVD_CMD = ['/usr/bin/envd', '-isnotfc', '-verbose']
-/** docker unix socket 路径 */
+/** docker unix socket 路径（POSIX） */
 export const DEFAULT_DOCKER_SOCKET = '/var/run/docker.sock'
+
+/** 平台默认 docker socket：POSIX unix socket；Windows named pipe（dockerode 直连 Docker Desktop/引擎） */
+export function defaultDockerSocket(): string {
+  return process.platform === 'win32' ? '//./pipe/docker_engine' : DEFAULT_DOCKER_SOCKET
+}
 
 export const ENVD_ACTIONS = ['status', 'start', 'stop', 'restart', 'logs'] as const
 
@@ -104,7 +109,7 @@ export function createEnvdManageHandler(opts: EnvdManageOpts = {}): ToolHandler 
   const containerName = opts.container ?? ENVD_CONTAINER
   const image = opts.image ?? ENVD_IMAGE
   const port = opts.port ?? ENVD_PORT
-  const socketPath = opts.socketPath ?? DEFAULT_DOCKER_SOCKET
+  const socketPath = opts.socketPath ?? defaultDockerSocket()
   const dockerP = opts.docker ? Promise.resolve(opts.docker) : defaultDocker(socketPath)
 
   return async (args, ctx): Promise<CallToolResult> => {

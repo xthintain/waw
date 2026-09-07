@@ -47,7 +47,9 @@ function isPathInsideRoot(root: string, candidate: string): boolean {
 }
 
 /** 从 spawn env 折出策略；缺省回退 'ask' + 进程 cwd（与 vscode config 默认一致）。 */
-export function readShellPolicyFromEnv(env: NodeJS.ProcessEnv = process.env): ChildShellPolicyConfig {
+export function readShellPolicyFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): ChildShellPolicyConfig {
   const raw = env.WAW_SHELL_POLICY as ChildShellPolicy | undefined
   const policy: ChildShellPolicy =
     raw === 'ask' || raw === 'allowCustomCwd' || raw === 'whitelist' ? raw : 'ask'
@@ -105,7 +107,14 @@ export function createPolicyShellExecHandler(config: ChildShellPolicyConfig): To
     if (!command) {
       return { content: [{ type: 'text', text: 'command is required' }], isError: true }
     }
-    const decision = evaluateChildShellCommand(command, cleaned.cwd ? String(cleaned.cwd) : undefined, config)
+    // 线程级覆盖：本轮 RunParams.sandboxRoot（会话 worktree）优先于 spawn 时冻结的全局根。
+    // 子进程单实例下 shell 策略门按「当前 run 的工作区根」判定，fs::*/shell::exec 随之落根。
+    const effectiveConfig = ctx.sandboxRoot ? { ...config, workspaceRoot: ctx.sandboxRoot } : config
+    const decision = evaluateChildShellCommand(
+      command,
+      cleaned.cwd ? String(cleaned.cwd) : undefined,
+      effectiveConfig,
+    )
     if (!decision.ok) {
       // whitelist（deny）或 cwd 越根 → 硬拒绝；ask/allowCustomCwd 的黑名单命中 → 返回
       // ShellApprovalRequiredPayload（JSON 文本），让 AgentRunner 的 detectToolApproval 拦下，
@@ -123,9 +132,10 @@ export function createPolicyShellExecHandler(config: ChildShellPolicyConfig): To
         content: [
           {
             type: 'text',
-            text: decision.kind === 'blacklist' && decision.matchedRule
-              ? `shell command blocked by blacklist: ${decision.matchedRule}`
-              : decision.reason,
+            text:
+              decision.kind === 'blacklist' && decision.matchedRule
+                ? `shell command blocked by blacklist: ${decision.matchedRule}`
+                : decision.reason,
           },
         ],
         isError: true,

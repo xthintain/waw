@@ -110,10 +110,17 @@ export function whichBin(
     opts?.which ??
     ((n: string) => {
       if (!n) return null
-      if (n.includes('/') || n.startsWith('.')) return existsSync(n) ? n : null
+      // 显式路径（含 win32 反斜杠）或相对路径：按原样 existsSync
+      if (n.includes('/') || n.includes('\\') || n.startsWith('.')) return existsSync(n) ? n : null
+      // win32：优先 .exe（原生可执行，spawn 直接可跑：node.exe/rustc.exe/g++.exe…）；
+      // 无扩展名裸文件保留（npm .bin 的 tsc 走 materializeCheckerCommand 重写为 node 脚本）；
+      // .cmd/.bat 需 shell 才能执行，不作候选。
+      const names = process.platform === 'win32' ? [`${n}.exe`, n] : [n]
       for (const dir of pathDirs(env.PATH)) {
-        const p = join(dir, n)
-        if (existsSync(p)) return p
+        for (const cand of names) {
+          const p = join(dir, cand)
+          if (existsSync(p)) return p
+        }
       }
       return null
     })
@@ -128,6 +135,14 @@ function binUnderHome(home: string | undefined, ...names: string[]): string[] {
   const root = home?.trim()
   if (!root) return []
   return names.map((n) => join(root, 'bin', exe(n)))
+}
+
+/** Python 虚拟环境：POSIX 在 <venv>/bin，win32 在 <venv>/Scripts。 */
+function venvBins(home: string | undefined, ...names: string[]): string[] {
+  const root = home?.trim()
+  if (!root) return []
+  const subdir = process.platform === 'win32' ? 'Scripts' : 'bin'
+  return names.map((n) => join(root, subdir, exe(n)))
 }
 
 /** 从当前进程环境收集候选：显式路径变量 → SDK 根/bin → PATH 上的命令名。 */
@@ -158,7 +173,7 @@ export function compilerCandidates(
       add(out, env.SYNTAX_PYTHON)
       add(out, env.PYTHON)
       add(out, env.PYTHON3)
-      out.push(...binUnderHome(env.VIRTUAL_ENV, 'python3', 'python'))
+      out.push(...venvBins(env.VIRTUAL_ENV, 'python3', 'python'))
       out.push('python3', 'python')
       break
     case 'ts':

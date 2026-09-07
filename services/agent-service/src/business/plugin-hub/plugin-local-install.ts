@@ -8,6 +8,8 @@ import { rootLogger } from '../../shared/logger'
 
 const log = rootLogger.child({ module: 'plugin-local-install' })
 
+const isWin = process.platform === 'win32'
+
 const DEFAULT_INSTALL_ROOT = 'data/plugins'
 const NPM_INSTALL_TIMEOUT_MS = 120_000
 const NPM_INSTALL_MAX_OUTPUT = 256_000
@@ -42,6 +44,14 @@ export function isLocalPackagePresent(installPath: string, packageName: string):
 export function resolveNpmBin(): string {
   const fromEnv = process.env.NPM_BIN?.trim()
   if (fromEnv && existsSync(fromEnv)) return fromEnv
+
+  if (isWin) {
+    // Windows（nvm4w/标准 Node）：npm 是 bash shim（npm）/ cmd / ps1 三件套，
+    // 统一由 node 直跑 npm-cli.js（与 node.exe 同根的 node_modules/npm/bin/），避开 cmd/bash 依赖
+    const cli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
+    if (existsSync(cli)) return cli
+    return 'npm.cmd'
+  }
 
   const sibling = join(dirname(process.execPath), 'npm')
   if (existsSync(sibling)) return sibling
@@ -87,6 +97,11 @@ export function resolveNpmInstallCommand(
     if (real.endsWith('npm-cli.js')) npmCli = real
   } catch {
     // keep npmBin
+  }
+  // win32：NPM_BIN 指向 npm/npm.cmd/npm.ps1 时，回落到同根 npm-cli.js（node 直跑，不依赖 cmd/bash）
+  if (isWin && npmCli === npmBin && !npmCli.toLowerCase().endsWith('.js')) {
+    const cli = join(dirname(npmBin), 'node_modules', 'npm', 'bin', 'npm-cli.js')
+    if (existsSync(cli)) npmCli = cli
   }
 
   const command = `${shellQuote(nodeBin)} ${shellQuote(npmCli)} install --prefix ${shellQuote(installPath)} ${shellQuote(spec)}`
@@ -152,7 +167,12 @@ export async function installNpmPackage(opts: {
     timeoutMs: Number(process.env.PLUGIN_NPM_INSTALL_TIMEOUT_MS ?? NPM_INSTALL_TIMEOUT_MS),
     maxOutputBytes: NPM_INSTALL_MAX_OUTPUT,
     env: {
-      PATH: `${pathPrefix}:${process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`,
+      // PATH 分隔符平台化（Windows 为 ;）；win32 不做 POSIX 目录兜底
+      PATH: isWin
+        ? pathPrefix
+          ? `${pathPrefix};${process.env.PATH ?? ''}`
+          : (process.env.PATH ?? '')
+        : `${pathPrefix}:${process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`,
     },
   })
   if (result.timedOut || (result.exitCode !== 0 && result.exitCode !== null)) {

@@ -57,6 +57,7 @@ async function runGitApply(
       cwd: root,
       stdio: ['pipe', 'pipe', 'pipe'],
       signal,
+      windowsHide: true,
     })
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
