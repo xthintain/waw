@@ -1,0 +1,31 @@
+{
+  "name": "@waw/tui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "终端 CLI agent：Ink 7 + React 19（进程内 agent 运行时：流式聊天 / pwsh 工具 / 中断 / HITL / 会话恢复）",
+  "engines": {
+    "node": ">=22.4.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/cli.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@waw/llm-compat": "workspace:*",
+    "@waw/logger": "workspace:*",
+    "@waw/shared-types": "workspace:*",
+    "ink": "^7.1.1",
+    "react": "^19.2.0",
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.0",
+    "@types/react": "^19.0.0",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.0"
+  }
+}
