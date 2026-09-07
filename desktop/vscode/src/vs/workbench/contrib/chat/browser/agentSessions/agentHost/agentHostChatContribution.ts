@@ -124,6 +124,7 @@ export class AgentHostContribution extends Disposable implements IWorkbenchContr
 	private readonly _enableSmokeTestDriver: boolean;
 	private _initialized = false;
 	private readonly _enablementStore = this._register(new MutableDisposable<DisposableStore>());
+	private readonly _rootStateListeners = this._register(new DisposableStore());
 	private _authenticationGeneration = 0;
 	private _didStartInitialAuthentication = false;
 	private _promptCacheNotification: AgentHostPromptCacheNotification | undefined;
@@ -178,16 +179,26 @@ export class AgentHostContribution extends Disposable implements IWorkbenchContr
 		this._promptCacheNotification = this._register(this._instantiationService.createInstance(AgentHostPromptCacheNotification));
 		this._register(this._agentHostFileSystemService.registerAuthority(LOCAL_AGENT_HOST_AUTHORITY, this._agentHostService));
 
-		// React to root state changes (agent discovery / removal)
-		this._register(this._agentHostService.rootState.onDidChange(rootState => {
-			this._handleRootStateChange(rootState);
-		}));
-
-		// Process initial root state if already available
-		const initialRootState = this._agentHostService.rootState.value;
-		if (initialRootState && !(initialRootState instanceof Error)) {
-			this._handleRootStateChange(initialRootState);
-		}
+		// React to root state changes (agent discovery / removal). The agent host
+		// service's `rootState` is only backed by a live subscription once a
+		// protocol client exists (lazy start), so (re)bind on every host start —
+		// mirroring `LocalAgentHostSessionsProvider` — otherwise the first bind
+		// lands on a noop subscription and agents/models are never registered
+		// after a cold start or an idle-shutdown restart.
+		const bindRootState = () => {
+			this._rootStateListeners.clear();
+			const rootState = this._agentHostService.rootState;
+			this._rootStateListeners.add(rootState.onDidChange(rootState => {
+				this._handleRootStateChange(rootState);
+			}));
+			// Process initial root state if already available
+			const initialRootState = rootState.value;
+			if (initialRootState && !(initialRootState instanceof Error)) {
+				this._handleRootStateChange(initialRootState);
+			}
+		};
+		bindRootState();
+		this._register(this._agentHostService.onAgentHostStart(bindRootState));
 
 		this._register(this._configurationService.onDidChangeConfiguration(e => {
 			if (!affectsAgentHostProviderPreference(e, this._isSessionsWindow)) {

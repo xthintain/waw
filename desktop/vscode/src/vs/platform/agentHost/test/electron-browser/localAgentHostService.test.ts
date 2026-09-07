@@ -123,6 +123,9 @@ suite('registerAgentHostClientChannels', () => {
 			connect: () => Promise.resolve(),
 			onDidChangeConnectionState: onDidChangeConnectionState.event,
 			onDidFatalClose: onDidFatalClose.event,
+			onDidAction: Event.None,
+			onDidNotification: Event.None,
+			onMcpNotification: Event.None,
 			initializeResult: constObservable(undefined),
 			rootState: {
 				value: undefined,
@@ -156,6 +159,73 @@ suite('registerAgentHostClientChannels', () => {
 		assert.deepStrictEqual(notifications.errors, [
 			'The Agent Host failed to start. Restart the application to try again. See the logs for details.',
 		]);
+	});
+
+	/**
+	 * Lazy lifecycle: constructing the service must not acquire a client (cold start
+	 * zero footprint); `stopAgentHost` disposes it, and the next start reconnects.
+	 */
+	test('acquires a client lazily and reset after an intentional stop', async () => {
+		let connectCount = 0;
+		let disposeCount = 0;
+		const onDidChangeConnectionState = disposables.add(new Emitter<AgentHostClientState>());
+		const onDidFatalClose = disposables.add(new Emitter<ProtocolError>());
+		const protocolClient = {
+			clientId: 'test-client',
+			connect: () => { connectCount++; return Promise.resolve(); },
+			onDidChangeConnectionState: onDidChangeConnectionState.event,
+			onDidFatalClose: onDidFatalClose.event,
+			onDidAction: Event.None,
+			onDidNotification: Event.None,
+			onMcpNotification: Event.None,
+			initializeResult: constObservable(undefined),
+			rootState: {
+				value: undefined,
+				verifiedValue: undefined,
+				onDidChange: Event.None,
+				onWillApplyAction: Event.None,
+				onDidApplyAction: Event.None,
+			},
+			dispose: () => { disposeCount++; },
+		};
+		const startupTelemetry = {
+			protocolConnected: () => { },
+			connectionFailed: () => { },
+			dispose: () => { },
+		};
+		const instantiationService = disposables.add(new TestInstantiationService());
+		instantiationService.stub(ILogService, new NullLogService());
+		instantiationService.stub(IConfigurationService, new TestConfigurationService());
+		instantiationService.stub(IEnvironmentService, { logsHome: URI.file('/logs') } as Partial<IEnvironmentService>);
+		instantiationService.stub(INotificationService, new TestNotificationService());
+		instantiationService.stubInstance(AgentHostProtocolClient, protocolClient);
+		instantiationService.stubInstance(AgentHostStartupTelemetry, startupTelemetry);
+		instantiationService.set(IInstantiationService, instantiationService);
+		const service = disposables.add(instantiationService.createInstance(LocalAgentHostServiceClient, editorWindowAgentHostClientInfo));
+
+		// 构造不触发连接（冷启动零占）。
+		assert.deepStrictEqual({ connectCount, subscriptions: service.getActiveSubscriptions() }, { connectCount: 0, subscriptions: [] });
+
+		service.startAgentHost();
+		await Promise.resolve();
+		assert.deepStrictEqual(connectCount, 1);
+
+		service.stopAgentHost();
+		await Promise.resolve();
+		assert.deepStrictEqual({
+			connectCount,
+			disposeCount,
+			subscriptionsAfterStop: service.getActiveSubscriptions(),
+		}, {
+			connectCount: 1,
+			disposeCount: 1,
+			subscriptionsAfterStop: [],
+		});
+
+		// 下次使用重新启动（惰性确保）——复位后 connect 再次执行。
+		service.startAgentHost();
+		await Promise.resolve();
+		assert.deepStrictEqual({ connectCount, disposeCount }, { connectCount: 2, disposeCount: 1 });
 	});
 
 	suite('LocalAgentHostManagementConnection', () => {

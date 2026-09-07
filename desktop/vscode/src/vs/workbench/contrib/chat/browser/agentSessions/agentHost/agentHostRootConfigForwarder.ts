@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { structuralEquals } from '../../../../../../base/common/equals.js';
-import { Disposable, DisposableStore, MutableDisposable } from '../../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, MutableDisposable, type IDisposable } from '../../../../../../base/common/lifecycle.js';
 import { IAgentHostService } from '../../../../../../platform/agentHost/common/agentService.js';
 import { AgentHostConfigKey } from '../../../../../../platform/agentHost/common/agentHostCustomizationConfig.js';
 import { CopilotCliConfigKey } from '../../../../../../platform/agentHost/common/copilotCliConfig.js';
@@ -84,11 +84,23 @@ export class AgentHostRootConfigForwarder extends Disposable {
 			return;
 		}
 		const store = new DisposableStore();
-		store.add(this._agentHostService.onAgentHostStart(() => this.reconcile()));
+		// The service's `rootState` is only live once a protocol client exists
+		// (lazy start), so (re)bind on every host start — otherwise the first
+		// bind lands on a noop subscription and incremental schema hydration is
+		// missed after an idle-shutdown restart.
+		const rootStateListeners = new MutableDisposable<IDisposable>();
+		const bindRootState = () => {
+			rootStateListeners.value = this._agentHostService.rootState.onDidChange(() => this._onRootStateChanged());
+		};
+		bindRootState();
+		store.add(rootStateListeners);
+		store.add(this._agentHostService.onAgentHostStart(() => {
+			bindRootState();
+			this.reconcile();
+		}));
 		for (const entry of this._keys) {
 			entry.registerTriggers(store, () => this._push(entry));
 		}
-		store.add(this._agentHostService.rootState.onDidChange(() => this._onRootStateChanged()));
 		// Seed schema-seen so the immediate reconcile() counts as the initial push
 		// for already-advertised keys (rather than being re-fired by _onRootStateChanged).
 		this._schemaSeen.clear();

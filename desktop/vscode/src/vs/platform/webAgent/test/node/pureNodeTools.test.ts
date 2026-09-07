@@ -8,9 +8,9 @@
 //   - fsWorkspaceTools：read/write/stat 的路径围栏 + 内容
 //   - httpClient：fetch-based HttpFetcher 状态码/超时/外部 signal
 import assert from 'assert';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { mkdtempSync, readFileSync, rmSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
 import { KnowledgeGraphStore } from '../../node/knowledgeGraphStore.js';
 import {
 	createReadFileHandler,
@@ -105,7 +105,8 @@ suite('webAgent.node.fsWorkspace', () => {
 			const write = createWriteFileHandler();
 			const w = await write({ path: 'sub/a.txt', content: 'hello' }, ctx);
 			assert.strictEqual(w.isError, undefined);
-			assert.ok((w.content[0] as { text: string }).text.includes('"bytes":5'));
+			// textResult 走 JSON.stringify(data, null, 2) 美化输出，数字键后有空格。
+			assert.ok((w.content[0] as { text: string }).text.includes('"bytes": 5'));
 
 			const read = createReadFileHandler();
 			const r = await read({ path: 'sub/a.txt' }, ctx);

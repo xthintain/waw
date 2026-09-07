@@ -9,9 +9,9 @@
 //
 // 注：这是 web-agent 版 store 的纯逻辑重写——改为「一次读入 → 内存变更 → 整表写回」的
 // 原子式 saveGraph，行为与原版一致（原版也是 loadGraph→变更→saveGraph 全量写回）。
-// 去掉了 @Injectable / layerLogger，缺省只写内存、由调用方选择是否持久化到路径。
-import { promises as fs } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+// 去掉了 @Injectable / layerLogger；新增 persist 选项：false 时保持纯内存表（不落盘）。
+import { promises as fs } from 'fs';
+import { dirname, isAbsolute, join } from 'path';
 import type {
 	AddObservationsResult,
 	KnowledgeEntity,
@@ -32,7 +32,7 @@ export function defaultMemoryPath(env: NodeJS.ProcessEnv = process.env): string 
 
 export interface KnowledgeGraphStoreOptions {
 	memoryFilePath?: string;
-	/** 显式关闭持久化（用于纯内存单测）。默认 false（开启持久化，与 web-agent 一致）。 */
+	/** 关闭持久化（纯内存表，不落盘）。缺省开启，与 web-agent 原版一致。 */
 	persist?: boolean;
 }
 
@@ -44,6 +44,8 @@ export interface KnowledgeGraphStoreOptions {
 export class KnowledgeGraphStore implements KnowledgeGraphStoreLike {
 	private readonly memoryFilePath: string;
 	private readonly persistEnabled: boolean;
+	/** persist:false 时的内存表（唯一真源；saveGraph 与 loadGraph 都只服它）。 */
+	private memoryTable: KnowledgeGraph | undefined;
 
 	constructor(options: KnowledgeGraphStoreOptions = {}) {
 		this.memoryFilePath = options.memoryFilePath ?? defaultMemoryPath();
@@ -55,6 +57,10 @@ export class KnowledgeGraphStore implements KnowledgeGraphStoreLike {
 	}
 
 	private async loadGraph(): Promise<KnowledgeGraph> {
+		if (!this.persistEnabled) {
+			// 纯内存模式：表只存在内存里，首次访问建空表。
+			return (this.memoryTable ??= { entities: [], relations: [] });
+		}
 		let data: string;
 		try {
 			data = await fs.readFile(this.memoryFilePath, 'utf-8');
@@ -108,6 +114,8 @@ export class KnowledgeGraphStore implements KnowledgeGraphStoreLike {
 
 	private async saveGraph(graph: KnowledgeGraph): Promise<void> {
 		if (!this.persistEnabled) {
+			// 纯内存模式：只替换内存表，不写文件（loadGraph 返回的是同一引用变量）。
+			this.memoryTable = graph;
 			return;
 		}
 		const lines = [

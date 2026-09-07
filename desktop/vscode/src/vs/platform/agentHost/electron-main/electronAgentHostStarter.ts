@@ -23,7 +23,7 @@ import { UtilityProcess } from '../../utilityProcess/electron-main/utilityProces
 import { AgentHostStartError, IAgentHostConnection, IAgentHostShutdownRequest, IAgentHostStarter, IAgentHostStartRequest, isFatalAgentHostStartError, toFatalAgentHostStartError } from '../common/agent.js';
 import { buildAgentHostTelemetryIdEnv, IAgentHostForwardedTelemetryIds } from '../common/agentHostTelemetryEnv.js';
 import { AgentHostLaunchKind, AgentHostLaunchKindEnvVar, telemetryLevelToAgentHostValue } from '../common/agentHostTelemetry.js';
-import { AgentHostClaudeAgentEnabledSettingId, AgentHostCodexAgentBinaryArgsSettingId, AgentHostCodexAgentEnabledSettingId, AgentHostCodexAgentSdkRootSettingId, AgentHostCodexAgentCodexHomeSettingId, AgentHostIpcChannels, AgentHostOTelCaptureContentSettingId, AgentHostOTelDbSpanExporterEnabledSettingId, AgentHostOTelEnabledSettingId, AgentHostOTelExporterTypeSettingId, AgentHostOTelOtlpEndpointSettingId, AgentHostOTelOtlpProtocolSettingId, AgentHostOTelOutfileSettingId, AgentHostOTelResourceAttributesSettingId, AgentHostOTelServiceNameSettingId, AgentHostOTelPolicyIpcChannel, AgentHostRestartIpcChannel, AgentHostWillRestartIpcChannel, buildAgentHostOTelEnv, buildAgentSdkEnv, IAgentHostManagementService, IAgentHostOTelSettings, sanitizeAgentHostOTelPolicySettings } from '../common/agentService.js';
+import { AgentHostClaudeAgentEnabledSettingId, AgentHostCodexAgentBinaryArgsSettingId, AgentHostCodexAgentEnabledSettingId, AgentHostCodexAgentSdkRootSettingId, AgentHostCodexAgentCodexHomeSettingId, AgentHostIdleShutdownEnvVar, AgentHostIdleShutdownSettingId, AgentHostIpcChannels, AgentHostOTelCaptureContentSettingId, AgentHostOTelDbSpanExporterEnabledSettingId, AgentHostOTelEnabledSettingId, AgentHostOTelExporterTypeSettingId, AgentHostOTelOtlpEndpointSettingId, AgentHostOTelOtlpProtocolSettingId, AgentHostOTelOutfileSettingId, AgentHostOTelResourceAttributesSettingId, AgentHostOTelServiceNameSettingId, AgentHostOTelPolicyIpcChannel, AgentHostRestartIpcChannel, AgentHostStopIpcChannel, AgentHostStoppedIpcChannel, AgentHostWillRestartIpcChannel, buildAgentHostOTelEnv, buildAgentSdkEnv, IAgentHostManagementService, IAgentHostOTelSettings, sanitizeAgentHostOTelPolicySettings } from '../common/agentService.js';
 import { deepClone } from '../../../base/common/objects.js';
 import '../common/agentHostStarter.config.contribution.js';
 
@@ -37,6 +37,8 @@ export class ElectronAgentHostStarter extends Disposable implements IAgentHostSt
 	readonly onRequestConnection = this._onRequestConnection.event;
 	private readonly _onRequestRestart = this._register(new Emitter<void>());
 	readonly onRequestRestart = this._onRequestRestart.event;
+	private readonly _onRequestStop = this._register(new Emitter<void>());
+	readonly onRequestStop = this._onRequestStop.event;
 	private readonly _onWillShutdown = this._register(new Emitter<IAgentHostShutdownRequest>());
 	readonly onWillShutdown = this._onWillShutdown.event;
 
@@ -92,6 +94,18 @@ export class ElectronAgentHostStarter extends Disposable implements IAgentHostSt
 		validatedIpcMain.on(AgentHostRestartIpcChannel, onRestart);
 		this._register(toDisposable(() => {
 			validatedIpcMain.removeListener(AgentHostRestartIpcChannel, onRestart);
+		}));
+
+		// 空闲关停：先通知所有窗口「stopped」（丢弃 protocol client，避免传输关闭触发
+		// auto-reconnect 秒拉回），再让管理进程优雅关闭。crash/restart 的 WillRestart 广播
+		// 不受影响（store 里的 onExit 监听在 _clearConnection 时已随连接 store 一并移除）。
+		const onStop = () => {
+			this._notifyWindowsStopped();
+			this._onRequestStop.fire();
+		};
+		validatedIpcMain.on(AgentHostStopIpcChannel, onStop);
+		this._register(toDisposable(() => {
+			validatedIpcMain.removeListener(AgentHostStopIpcChannel, onStop);
 		}));
 	}
 
@@ -187,6 +201,9 @@ export class ElectronAgentHostStarter extends Disposable implements IAgentHostSt
 					VSCODE_PIPE_LOGGING: 'true',
 					VSCODE_VERBOSE_LOGGING: 'true',
 					[AgentHostLaunchKindEnvVar]: AgentHostLaunchKind.VSCodeMainProcess,
+					// 空闲回收时长（分钟）转发给 host：web-agent 子进程 idle timeout 与
+					// renderer 空闲监控用同一设置（0 = 不自动回收）。
+					[AgentHostIdleShutdownEnvVar]: String(this._configurationService.getValue<number>(AgentHostIdleShutdownSettingId) ?? 5),
 					...sdkEnv,
 					...otelEnv,
 					...telemetryIdEnv,
@@ -291,6 +308,14 @@ export class ElectronAgentHostStarter extends Disposable implements IAgentHostSt
 		for (const sender of this._windowSenders.values()) {
 			if (!sender.isDestroyed()) {
 				sender.send(AgentHostWillRestartIpcChannel);
+			}
+		}
+	}
+
+	private _notifyWindowsStopped(): void {
+		for (const sender of this._windowSenders.values()) {
+			if (!sender.isDestroyed()) {
+				sender.send(AgentHostStoppedIpcChannel);
 			}
 		}
 	}

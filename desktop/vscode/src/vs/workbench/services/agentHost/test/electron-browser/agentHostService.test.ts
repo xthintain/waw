@@ -111,9 +111,11 @@ suite('AgentHostPrewarmContribution', () => {
 		return { contribution, agentHostEnablementService, agentHostService, assignmentService };
 	}
 
-	test('starts immediately when enabled', () => {
+	// 惰性生命周期（不用就关）：预热贡献不再主动 startAgentHost——host 只由首次使用触发
+	// （见 localAgentHostService._requireClient），这里只保留 assignment context 转发。
+	test('does not start the agent host when enabled', () => {
 		const { agentHostService } = createContribution(true);
-		assert.strictEqual(agentHostService.startCount, 1);
+		assert.strictEqual(agentHostService.startCount, 0);
 	});
 
 	test('does not start while disabled', () => {
@@ -126,10 +128,10 @@ suite('AgentHostPrewarmContribution', () => {
 		assert.strictEqual(agentHostService.startCount, 0);
 	});
 
-	test('starts when enablement changes to true', () => {
+	test('does not start when enablement changes to true', () => {
 		const { agentHostEnablementService, agentHostService } = createContribution(false);
 		agentHostEnablementService.setEnabled(true);
-		assert.strictEqual(agentHostService.startCount, 1);
+		assert.strictEqual(agentHostService.startCount, 0);
 	});
 
 	test('does not start after disposal', () => {
@@ -139,12 +141,12 @@ suite('AgentHostPrewarmContribution', () => {
 		assert.strictEqual(agentHostService.startCount, 0);
 	});
 
-	test('starts once after repeated enablement changes', () => {
+	test('does not start on repeated enablement changes', () => {
 		const { agentHostEnablementService, agentHostService } = createContribution(false);
 		agentHostEnablementService.setEnabled(true);
 		agentHostEnablementService.setEnabled(false);
 		agentHostEnablementService.setEnabled(true);
-		assert.strictEqual(agentHostService.startCount, 1);
+		assert.strictEqual(agentHostService.startCount, 0);
 	});
 
 	test('forwards assignment context and clears it when unavailable', async () => {

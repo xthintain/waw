@@ -19,7 +19,12 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $codeRoot = Split-Path -Parent $PSScriptRoot        # desktop\vscode
-$repoRoot = Split-Path -Parent $codeRoot            # web-agent 仓库根
+# web-agent 仓库根：布局为 <repo>/desktop/vscode，需上提两级；用 .git 目录兜底校验
+$repoRoot = Split-Path -Parent (Split-Path -Parent $codeRoot)
+if (-not (Test-Path (Join-Path $repoRoot '.git'))) {
+	Write-Error "未找到仓库根(无 .git): $repoRoot"
+	exit 1
+}
 $exe = Join-Path $codeRoot '.build\electron\Code - OSS.exe'
 
 if (-not (Test-Path $exe)) {

@@ -63,6 +63,8 @@ export interface IAgentHostShutdownRequest {
 export interface IAgentHostStarter extends IDisposable {
 	readonly onRequestConnection?: Event<IAgentHostStartRequest>;
 	readonly onRequestRestart?: Event<void>;
+	/** Fired when a renderer asks to stop the shared local Agent Host after an idle period. */
+	readonly onRequestStop?: Event<void>;
 	readonly onWillShutdown?: Event<IAgentHostShutdownRequest>;
 
 	start(): Promise<IAgentHostConnection>;

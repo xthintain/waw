@@ -35,8 +35,11 @@ import {
 	AgentHostAhpJsonlLoggingSettingId,
 	type AgentHostDebugLogsArtifactKind,
 	AgentHostIpcChannels,
+	AgentHostIdleShutdownSettingId,
 	AgentHostOTelPolicyIpcChannel,
 	AgentHostRestartIpcChannel,
+	AgentHostStopIpcChannel,
+	AgentHostStoppedIpcChannel,
 	AgentHostWillRestartIpcChannel,
 	AgentSession,
 	IAgentCreateChatRequestOptions,
@@ -67,7 +70,7 @@ import type { InvokeChangesetOperationParams, InvokeChangesetOperationResult } f
 import type { FetchAutomationRunsParams, FetchAutomationRunsResult, ListAutomationTriggerDefinitionsParams, ListAutomationTriggerDefinitionsResult, RunAutomationParams, RunAutomationResult } from '../common/state/protocol/channels-automation/commands.js';
 import type { CreateResourceWatchParams, CreateResourceWatchResult, ResourceCopyParams, ResourceCopyResult, ResourceDeleteParams, ResourceDeleteResult, ResourceListResult, ResourceMkdirParams, ResourceMkdirResult, ResourceMoveParams, ResourceMoveResult, ResourceReadResult, ResourceResolveParams, ResourceResolveResult, ResourceWriteParams, ResourceWriteResult } from '../common/state/sessionProtocol.js';
 import type { ActionEnvelope, ChatAction, ClientAnnotationsAction, ClientAutomationAction, ClientAutomationRunAction, ClientChangesetAction, INotification, IRootConfigChangedAction, SessionAction, TerminalAction } from '../common/state/sessionActions.js';
-import type { ComponentToState, RootState, StateComponents } from '../common/state/sessionState.js';
+import { StateComponents, type ComponentToState, type RootState } from '../common/state/sessionState.js';
 
 const LOG_PREFIX = '[AgentHost:renderer]';
 
@@ -158,6 +161,13 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 	private _didCompleteInitialSessionList = false;
 	private _startupTelemetry: AgentHostStartupTelemetry | undefined;
 
+	/** 当前 protocol client 的监听集合——连接重建（stop→restart）时整体丢弃，避免旧 client 事件泄漏。 */
+	private readonly _protocolListeners = this._register(new MutableDisposable<DisposableStore>());
+	/** 计时器 store：disposableTimeout 经 store 挂载，重新武装时整体清除，避免 GC 泄漏告警。 */
+	private readonly _idleTimerStore = this._register(new DisposableStore());
+	/** 最近一次用户活动时间（host RPC / 流入 action/notification）。 */
+	private _lastActivityAt = Date.now();
+
 	private readonly _onAgentHostExit = this._register(new Emitter<number>());
 	readonly onAgentHostExit = this._onAgentHostExit.event;
 	private readonly _onAgentHostStart = this._register(new Emitter<void>());
@@ -201,6 +211,15 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 		};
 		ipcRenderer.on(AgentHostWillRestartIpcChannel, onWillRestart);
 		this._register(toDisposable(() => ipcRenderer.removeListener(AgentHostWillRestartIpcChannel, onWillRestart)));
+
+		// 主进程因空闲主动关停 host（不同于崩溃/手动 restart）：所有窗口丢弃 protocol client，
+		// 避免自动重连把 host 秒拉回来；下次 RPC 经惰性 _requireClient 重新启动。
+		const onStopped = () => this._resetAfterIntentionalStop();
+		ipcRenderer.on(AgentHostStoppedIpcChannel, onStopped);
+		this._register(toDisposable(() => ipcRenderer.removeListener(AgentHostStoppedIpcChannel, onStopped)));
+
+		// host 启动/重启后重新武装空闲计时（startAgentHost 内也会 markActivity，这里兜底重建连接场景）。
+		this._register(this.onAgentHostStart(() => this._markActivity()));
 	}
 
 	startAgentHost(): void {
@@ -213,18 +232,35 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 				() => StopWatch.create(true),
 				(callback, timeoutMs) => disposableTimeout(callback, timeoutMs),
 			));
-			this._protocolClient = this._register(this._instantiationService.createInstance(
+			const protocolClient = this._instantiationService.createInstance(
 				AgentHostProtocolClient,
 				LOCAL_AGENT_HOST_RESOURCE_IDENTITY,
 				() => this._createTransport(),
 				{ clientId: this.clientId, clientInfo: this._clientInfo },
-			));
-			this._register(this._protocolClient.onDidChangeConnectionState(state => this._handleConnectionState(state)));
-			this._register(this._protocolClient.onDidFatalClose(() => {
+			);
+			this._protocolClient = this._register(protocolClient);
+
+			// 每连接一组监听；连接重建（空闲 stop → 再启动）时随 _protocolListeners 丢弃。
+			const listeners = new DisposableStore();
+			listeners.add(protocolClient.onDidChangeConnectionState(state => this._handleConnectionState(state)));
+			listeners.add(protocolClient.onDidFatalClose(() => {
 				if (!this._didConnectInitially) {
 					notifyOnFatalAgentHostStartError(this._notificationService);
 				}
 			}));
+			// 流入活动 = 用户在用（含运行中 turn 的 root/progress 通知）→ 重置空闲计时。
+			// 变更集（changeset/*）通道是 host 自刷心跳（文件监听→git 刷新→diff 推送），
+			// 不属于用户活动，计入会让空闲计时永不复位。
+			listeners.add(protocolClient.onDidAction(action => {
+				if (this._isChangesetChannel(action.channel)) {
+					return;
+				}
+				this._markActivity();
+			}));
+			listeners.add(protocolClient.onDidNotification(() => this._markActivity()));
+			listeners.add(protocolClient.onMcpNotification(() => this._markActivity()));
+			this._protocolListeners.value = listeners;
+			this._markActivity();
 		}
 
 		void this._connect().catch(error => {
@@ -323,11 +359,15 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 		}
 	}
 
+	/**
+	 * 惰性确保 protocol client（用才启）：host 未运行时首次 RPC 即拉起。
+	 * 首个 RPC 会排队进 outbox，握手完成后 flush（见 AgentHostProtocolClient._dispatchRequest）。
+	 */
 	private _requireClient(): AgentHostProtocolClient {
 		if (!this._protocolClient) {
-			throw new Error('Local agent host is not connected.');
+			this.startAgentHost();
 		}
-		return this._protocolClient;
+		return this._protocolClient!;
 	}
 
 	setAuthenticationPending(pending: boolean): void {
@@ -378,7 +418,9 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 	}
 
 	dispatch(channel: string, action: SessionAction | ChatAction | TerminalAction | ClientChangesetAction | ClientAnnotationsAction | ClientAutomationAction | ClientAutomationRunAction | IRootConfigChangedAction): void {
-		this._requireClient().dispatch(channel, action);
+		// 不主动起 host：dispatch 是 fire-and-forget 事件（如 assignment context 转发），
+		// host 未运行时静默丢弃——host 启动后 onAgentHostStart 会重新转发。
+		this._protocolClient?.dispatch(channel, action);
 	}
 
 	authenticate(params: AuthenticateParams): Promise<AuthenticateResult> {
@@ -566,6 +608,102 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 	async restartAgentHost(): Promise<void> {
 		this._forwardOTelPolicy();
 		ipcRenderer.send(AgentHostRestartIpcChannel);
+	}
+
+	/**
+	 * 空闲回收：请求主进程优雅关停本地 agent host，并丢弃本窗口的 protocol client
+	 * （解除自动重连）。下次任何 RPC 经惰性 {@link _requireClient} 重新启动 host。
+	 */
+	stopAgentHost(): void {
+		this._idleTimerStore.clear();
+		if (!this._protocolClient) {
+			return;
+		}
+		ipcRenderer.send(AgentHostStopIpcChannel);
+		this._resetAfterIntentionalStop();
+	}
+
+	/**
+	 * Intentional-stop 复位：丢弃 protocol client 及其监听，重置连接/telemetry 标志，
+	 * 并让 management connection 换代（下次 connect 拿到全新一代，旧代已结算）。
+	 * 与崩溃/手动 restart 的重连路径（onWillRestart → reconnectFromClosed）互斥：
+	 * 空闲关停后不自动重连，避免 host 被秒拉回。
+	 */
+	private _resetAfterIntentionalStop(): void {
+		if (!this._protocolClient) {
+			return;
+		}
+		this._protocolListeners.clear();
+		this._protocolClient.dispose();
+		this._protocolClient = undefined;
+		this._clientStore.clear();
+		this._managementConnection.reconnecting();
+		this._connectStarted = false;
+		this._didAcquireInitialMessagePort = false;
+		this._didConnectInitially = false;
+		this._didStartInitialSessionList = false;
+		this._didCompleteInitialSessionList = false;
+		this._onAgentHostExit.fire(0);
+	}
+
+	/** 用户活动（host RPC/流入事件）：刷新时间戳并重新武装空闲计时。 */
+	private _markActivity(): void {
+		this._lastActivityAt = Date.now();
+		this._armIdleTimer();
+	}
+
+	/**
+	 * 按 `chat.agentHost.idleShutdownMinutes`（0=关）武装空闲回收计时。
+	 * 到点仍无活动（且无会话视图订阅）→ {@link stopAgentHost}。
+	 */
+	private _armIdleTimer(): void {
+		this._idleTimerStore.clear();
+		if (!this._protocolClient) {
+			return;
+		}
+		const minutes = this._configurationService.getValue<number>(AgentHostIdleShutdownSettingId);
+		if (!minutes || minutes <= 0) {
+			return;
+		}
+		const remainingMs = minutes * 60_000 - (Date.now() - this._lastActivityAt);
+		if (remainingMs <= 0) {
+			this._shutdownWhenIdle();
+			return;
+		}
+		disposableTimeout(() => {
+			this._shutdownWhenIdle();
+		}, remainingMs, this._idleTimerStore);
+	}
+
+	/**
+	 * 后台订阅（Session/Changeset 两类）不构成「会话视图打开」：会话列表行的摘要订阅与
+	 * 默认变更集订阅在列表可见期间常驻，若把它们当作用，host 永远不会空闲回收。
+	 * Chat/Terminal/Automation* 等才是真正的内容视图（打开即订阅、关闭即释放）。
+	 */
+	private _hasActiveViewSubscriptions(): boolean {
+		return this.getActiveSubscriptions().some(sub =>
+			sub.refCount > 0
+			&& sub.kind !== StateComponents.Session
+			&& sub.kind !== StateComponents.Changeset
+		);
+	}
+
+	/** 变更集通道名（如 `webagent:/<session>/changeset/uncommitted`）——host 自刷心跳，非用户活动。 */
+	private _isChangesetChannel(channel: string): boolean {
+		return channel.includes('/changeset/');
+	}
+
+	private _shutdownWhenIdle(): void {
+		if (!this._protocolClient) {
+			return;
+		}
+		if (this._hasActiveViewSubscriptions()) {
+			// 有打开的会话视图：视为在用，重新武装（视图关闭后下一个空闲窗口再判定）。
+			this._lastActivityAt = Date.now();
+			this._armIdleTimer();
+			return;
+		}
+		this.stopAgentHost();
 	}
 
 	startWebSocketServer(): Promise<IAgentHostSocketInfo> {

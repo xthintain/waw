@@ -12,24 +12,33 @@
 //     web-agent 的 SshRemoteService 补上（tools 层签名已保留 remoteTargetId 判断点）。
 //   - 移除 WorkspaceSettingsService 注入：workspace primary root 改为从 ToolContext
 //     （sandboxRoot ?? writableRoots[0]）解析，DRY 且便于测试。
+//   - 路径围栏改为分隔符无关比较（Windows 反斜杠 vs 原版 Linux 正斜杠）。
 //   - remove layerLogger，改为可选 logger（见 common/miscTools.ts 的 MinimalLogger）。
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { dirname } from 'path';
 import type { CallToolResult, ToolContext, ToolDefinition, ToolHandler } from '../common/toolContract.js';
 import { textResult } from '../common/toolContract.js';
 
 // ===========================================================================
 // 路径围栏解析（迁自 resolve-execution-roots.ts，纯逻辑、无 io）
 // ===========================================================================
-import { isAbsolute, normalize, resolve } from 'node:path';
+import { isAbsolute, normalize, resolve } from 'path';
 
 function normalizeRootPath(raw: string): string {
 	return normalize(resolve(raw.trim()));
 }
 
 function isPathInsideRoot(root: string, candidate: string): boolean {
-	const r = root.endsWith('/') ? root : `${root}/`;
-	return candidate === root || candidate.startsWith(r);
+	// Windows 下 path.normalize/resolve 返回反斜杠路径，不能假定分隔符为 '/'（原版在
+	// Linux 上恰好成立，Windows 会误拒所有内部路径）。统一转 '/' 再做前缀比较。
+	const r = normalizeSeps(root);
+	const c = normalizeSeps(candidate);
+	const prefix = r.endsWith('/') ? r : `${r}/`;
+	return c === r || c.startsWith(prefix);
+}
+
+function normalizeSeps(p: string): string {
+	return p.replace(/\\/g, '/');
 }
 
 function isPathInsideAnyRoot(roots: string[], candidate: string): boolean {

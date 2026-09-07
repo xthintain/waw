@@ -60,9 +60,10 @@ class AgentHostPrewarmer extends Disposable {
 		@ILogService private readonly logService: ILogService,
 	) {
 		super();
+		// 不主动启动 host（冷启动零占）：onAgentHostStart 在 host 因首次使用（惰性）启动后
+		// 照常转发 assignment context（dispatch 在 host 未启动时静默丢弃，见 localAgentHostService）。
 		this._register(this.agentHostService.onAgentHostStart(() => this.updateAssignmentContext()));
 		this._register(this.assignmentService.onDidRefetchAssignments(() => this.updateAssignmentContext()));
-		this.agentHostService.startAgentHost();
 		this.updateAssignmentContext();
 	}
 

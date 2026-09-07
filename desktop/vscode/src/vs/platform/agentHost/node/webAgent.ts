@@ -36,6 +36,7 @@ import {
 	type IAgentCreateChatResult,
 	type IAgentDescriptor,
 	type IAgentDiscoveredChat,
+	type IAgentMaterializeChatEvent,
 	type IAgentModelInfo,
 	type IAgentResolveChatConfigParams,
 	type IAgentToolPendingConfirmationSignal,
@@ -69,6 +70,7 @@ import { INativeEnvironmentService } from '../../environment/common/environment.
 import { ILogService } from '../../log/common/log.js';
 import { IAgentHostAuthenticationService } from './agentHostAuthenticationService.js';
 import { IAgentHostGitHubEndpointService } from './agentHostGitHubEndpointService.js';
+import { AgentHostIdleShutdownEnvVar } from '../common/agentService.js';
 import { ICopilotApiService } from './shared/copilotApiService.js';
 import { WebAgentProcess, type WebAgentChildEvent, type WebAgentToolInfo } from '../../webAgent/node/webAgentProcess.js';
 import {
@@ -83,6 +85,12 @@ import {
 	loadWebAgentHistory,
 	webAgentHistoryFile,
 } from '../../webAgent/node/webAgentHistory.js';
+import {
+	clearWebAgentWorktree,
+	loadWebAgentWorktree,
+	webAgentWorktreeFile,
+	writeWebAgentWorktree,
+} from '../../webAgent/node/webAgentWorktreeStore.js';
 
 export const WEBAGENT_PROVIDER_ID: AgentProvider = 'webagent';
 export const WEBAGENT_MODEL_ID = 'webagent-default';
@@ -107,6 +115,16 @@ const WEBAGENT_SERVICE_ROOT = process.env.WAW_REPO_ROOT ?? process.cwd();
 const WEBAGENT_STDIN_SERVER_JS = 'services/agent-service/dist/cli/stdin-server.js';
 
 /**
+ * web-agent 子进程空闲回收时长（毫秒）。宿主进程（electron-main）把 renderer 的
+ * `chat.agentHost.idleShutdownMinutes` 经 {@link AgentHostIdleShutdownEnvVar} 注入
+ * 该进程环境；0 或负数禁用自动回收，缺省按默认 5 分钟。
+ */
+function webAgentIdleTimeoutMs(): number {
+	const minutes = Number(process.env[AgentHostIdleShutdownEnvVar] ?? 5);
+	return Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : 0;
+}
+
+/**
  * CallToolResult → vscode ToolCallResult。子进程工具输出的 text 内容块原样映射；
  * isError 决定 success。json 内容块当前不展示（面板渲染 text 为主）。
  */
@@ -128,7 +146,8 @@ export class WebAgent implements IAgent {
 	readonly onDidDiscoverChats = this._discoveredChatsEmitter.event;
 	private readonly _onDidChatProgress = new Emitter<AgentSignal>();
 	readonly onDidChatProgress = this._onDidChatProgress.event;
-	readonly onDidMaterializeChat = Event.None;
+	private readonly _onDidMaterializeChatEmitter = new Emitter<IAgentMaterializeChatEvent>();
+	readonly onDidMaterializeChat = this._onDidMaterializeChatEmitter.event;
 	readonly onDidChangeChatData = Event.None;
 	readonly onDidSpawnChat = Event.None;
 	private readonly _models = observableValue<readonly IAgentModelInfo[]>(this, []);
@@ -145,6 +164,20 @@ export class WebAgent implements IAgent {
 
 	/** 最近的 chat（getModel 无参数时的回退），供 telemetry 取当前模型。 */
 	private _lastChatKey: string | undefined;
+
+	/**
+	 * 已 fire 过 onDidMaterializeChat 的 chat（首次发送时一次）：host 据此把 provisional
+	 * 会话落库（markSessionPersisted）+ 按 worktree 刷新 git 状态。重复 fire 会让 host
+	 * 重复持久化，故只发一次；后续发送仅透传工作区根。
+	 */
+	private readonly _materializedChats = new Set<string>();
+
+	/** 每 chat 的会话工作区根（worktree URI，host 首轮发送时解析传入）。getChatMetadata 据此报 workingDirectories。 */
+	private readonly _chatWorktrees = new Map<string, URI>();
+
+	/** 每 chat 的稳定创建/修改时间（getChatMetadata 用；避免每次调用 Date.now() 造成时间戳漂移）。 */
+	private readonly _chatCreatedAt = new Map<string, number>();
+	private readonly _chatModifiedAt = new Map<string, number>();
 
 	/**
 	 * 每会话的 LLM 消息历史（LlmMessage[] 形状的子集：user/assistant 文本）。
@@ -188,6 +221,9 @@ export class WebAgent implements IAgent {
 			// ELECTRON_RUN_AS_NODE=1 让 electron 以 Node 运行时跑 stdin-server CLI，
 			// 否则 electron 会把它当 Electron app 启动。node 进程忽略该变量，恒设无害。
 			env: buildWebAgentChildEnv(environmentService, { ELECTRON_RUN_AS_NODE: '1' }),
+			// 与 renderer 侧 host 空闲回收同设置（`chat.agentHost.idleShutdownMinutes`），
+			// 由 electron-main 经 env 注入；子进程不再随 host 常驻时可单独回收。
+			idleTimeoutMs: webAgentIdleTimeoutMs(),
 		});
 		this._models.set(this._loadModelInfos(), undefined);
 
@@ -313,6 +349,20 @@ export class WebAgent implements IAgent {
 		}
 	}
 
+	/** 清空单 chat 的全部内存态（chats/disposeChat/releaseChat 共用，避免逐字段遗漏）。 */
+	private _destroyChatState(chatKey: string): void {
+		this._chats.delete(chatKey);
+		this._chatModels.delete(chatKey);
+		this._sessionHistory.delete(chatKey);
+		this._materializedChats.delete(chatKey);
+		this._chatWorktrees.delete(chatKey);
+		this._chatCreatedAt.delete(chatKey);
+		this._chatModifiedAt.delete(chatKey);
+		if (this._lastChatKey === chatKey) {
+			this._lastChatKey = undefined;
+		}
+	}
+
 	getDescriptor(): IAgentDescriptor {
 		return {
 			provider: this.id,
@@ -328,39 +378,73 @@ export class WebAgent implements IAgent {
 			_context: AgentChatOperationContext,
 			_options?: IAgentCreateChatOptions,
 		): Promise<IAgentCreateChatResult | void> => {
-			this._chats.set(chat.toString(), chat);
+			const chatKey = chat.toString();
+			this._chats.set(chatKey, chat);
+			if (!this._chatCreatedAt.has(chatKey)) {
+				this._chatCreatedAt.set(chatKey, Date.now());
+				this._chatModifiedAt.set(chatKey, Date.now());
+			}
 			// 新会话模型：createChat 携带的 model（面板选中的）优先，其次 config 的 defaultModel。
 			const selected = _options?.model ?? this._defaultModelSelection();
 			if (selected) {
-				this._chatModels.set(chat.toString(), selected);
+				this._chatModels.set(chatKey, selected);
 			}
-			return {};
+			// provisional：webagent 在此只分配内存占位（worktree/落盘都在 host 侧首轮发送时
+			// resolveWorkingDirectoryBeforeSend 完成）。host 据此推迟 sessionAdded 通知，
+			// 并保留 pending 标记——首次 sendMessage 时我们再 fire onDidMaterializeChat。
+			return { provisional: true };
 		},
 		disposeChat: async (chat: URI): Promise<void> => {
-			this._chats.delete(chat.toString());
-			this._chatModels.delete(chat.toString());
-			this._sessionHistory.delete(chat.toString());
-			// 会话销毁时清空磁盘历史，避免旧上下文残留污染新会话。
+			this._destroyChatState(chat.toString());
+			// 会话销毁时清空磁盘历史/worktree 索引，避免旧上下文残留污染新会话。
 			clearWebAgentHistory(webAgentHistoryFile(this.environmentService, chat.toString()));
+			clearWebAgentWorktree(webAgentWorktreeFile(this.environmentService, chat.toString()));
 		},
 		releaseChat: async (chat: URI): Promise<void> => {
-			this._chats.delete(chat.toString());
-			this._chatModels.delete(chat.toString());
-			this._sessionHistory.delete(chat.toString());
+			this._destroyChatState(chat.toString());
 			clearWebAgentHistory(webAgentHistoryFile(this.environmentService, chat.toString()));
+			clearWebAgentWorktree(webAgentWorktreeFile(this.environmentService, chat.toString()));
 		},
 		sendMessage: async (
 			chat: URI,
 			_prompt: string,
-			_workingDirectoriesOrDirectory: unknown,
+			workingDirectoriesOrDirectory: readonly URI[] | URI | undefined,
 			_attachments?: readonly MessageAttachment[],
 			_turnId?: string,
 			_senderClientId?: string,
 			_clientTypeOrContext?: unknown,
 			_context?: URI | IAgentChatContext,
 		): Promise<void> => {
-			if (!this._chats.has(chat.toString())) {
-				this._chats.set(chat.toString(), chat);
+			const chatKey = chat.toString();
+			if (!this._chats.has(chatKey)) {
+				this._chats.set(chatKey, chat);
+			}
+			// host 首轮发送前已 resolveWorkingDirectoryBeforeSend：worktree-isolation 会话
+			// 此刻建好 worktree 并传进来。归一化成数组，取 index 0 作会话根。
+			const workingDirectories = !workingDirectoriesOrDirectory
+				? undefined
+				: Array.isArray(workingDirectoriesOrDirectory)
+					? workingDirectoriesOrDirectory
+					: [workingDirectoriesOrDirectory];
+			const workspaceRootUri = workingDirectories?.[0];
+			if (workspaceRootUri) {
+				this._chatWorktrees.set(chatKey, workspaceRootUri);
+				// 落盘：host 的 restore（agentService._restoreSessionState）用 getChatMetadata
+				// 的 workingDirectories 重建会话 state，跨重启只认磁盘——这里写盘，getChatMetadata
+				// 内存 miss 时读回，避免重启后 worktree 丢失导致子进程 fallback 主仓库根。
+				writeWebAgentWorktree(webAgentWorktreeFile(this.environmentService, chatKey), workspaceRootUri.fsPath);
+			}
+			// 首次发送 = provisional 会话的 materialization 收据：fire 一次 onDidMaterializeChat，
+			// host 据此按 worktree 刷新 git 状态（Changes tab 只呈现会话内 diff），并落库持久化。
+			// 若不上报，host 回退到整个仓库 diff（数千文件）——即此前 Changes 面板爆炸的根因。
+			if (!this._materializedChats.has(chatKey)) {
+				this._materializedChats.add(chatKey);
+				this._chatModifiedAt.set(chatKey, Date.now());
+				this._onDidMaterializeChatEmitter.fire({
+					chat,
+					workingDirectories,
+					project: undefined,
+				});
 			}
 			// 接口线第一炮：驱动 web-agent 子进程跑真实 AgentRunner（StubLlm），
 			// 把流式事件逐帧转为 vscode Chat 面板可消费的协议 actions：
@@ -402,7 +486,6 @@ export class WebAgent implements IAgent {
 			// 会话历史：优先内存 Map；跨重启恢复 —— 首次触达某 chat 且内存缺失时，从
 			// `{userDataPath}/webagent/history/<hash>.jsonl` 惰性读回（disk 缺失→空）。
 			// 保证多轮 sendMessage 的 LLM 上下文在进程重启后仍可续聊（P0#3）。
-			const chatKey = chat.toString();
 			const historyFile = webAgentHistoryFile(this.environmentService, chatKey);
 			let history = this._sessionHistory.get(chatKey);
 			if (!history) {
@@ -486,6 +569,9 @@ export class WebAgent implements IAgent {
 					// 用户隔离：GitHub 账号 login 作 userId（不同账号隔离其会话）。
 					userId: await this._resolveUserId(),
 					...(history.length > 0 ? { history } : {}),
+					// 会话根（worktree）随本轮下发：子进程把它作为 RunParams.sandboxRoot /
+					// writableRoots，使 fs::*/shell::exec 落在会话 worktree 内。
+					...(workspaceRootUri ? { workspaceRoot: workspaceRootUri.fsPath } : {}),
 				});
 			} catch (err) {
 				markFinal('error', {
@@ -549,7 +635,13 @@ export class WebAgent implements IAgent {
 			if (!key) {
 				return [];
 			}
-			const entries = this._sessionHistory.get(key) ?? [];
+			// 磁盘兜底：跨进程重启后内存为空时从 jsonl 读回（materializeChat/sendMessage 会先回填，
+			// 这里覆盖 describe/hydrate 先于它们的时序）。
+			let entries = this._sessionHistory.get(key);
+			if (!entries) {
+				entries = loadWebAgentHistory(webAgentHistoryFile(this.environmentService, key));
+				this._sessionHistory.set(key, entries);
+			}
 			const turns: Turn[] = [];
 			for (let i = 0; i < entries.length; i++) {
 				const entry = entries[i];
@@ -579,7 +671,33 @@ export class WebAgent implements IAgent {
 		},
 	};
 
-	async materializeChat(): Promise<IAgentCreateChatResult | void> {
+	async materializeChat(
+		chat: URI,
+		_context: URI | IAgentChatContext,
+		_providerData: string | undefined,
+	): Promise<IAgentCreateChatResult | void> {
+		const chatKey = chat.toString();
+		this._chats.set(chatKey, chat);
+		if (!this._chatCreatedAt.has(chatKey)) {
+			this._chatCreatedAt.set(chatKey, Date.now());
+			this._chatModifiedAt.set(chatKey, Date.now());
+		}
+		// restore 语义：跨重启恢复——chat 注册 + 模型兜底 + 磁盘历史读回内存，
+		// 使 getMessages 与后续 sendMessage 能续聊（disk 缺失→空历史）。
+		if (!this._chatModels.has(chatKey)) {
+			const defaultSelection = this._defaultModelSelection();
+			if (defaultSelection) {
+				this._chatModels.set(chatKey, defaultSelection);
+			}
+		}
+		if (!this._sessionHistory.has(chatKey)) {
+			this._sessionHistory.set(
+				chatKey,
+				loadWebAgentHistory(webAgentHistoryFile(this.environmentService, chatKey)),
+			);
+		}
+		// webagent 无自有 provider backing（providerData 恒 undefined），返回空 result；
+		// host 见未回填 backing 会保留「无 backing」记录（见 agentService materialize 调用点）。
 		return {};
 	}
 
@@ -613,14 +731,33 @@ export class WebAgent implements IAgent {
 		_providerData?: string,
 		_options?: IAgentChatMetadataOptions,
 	): Promise<IAgentChatMetadata | undefined> {
-		return this._chats.has(chat.toString())
-			? {
-					chat,
-					startTime: Date.now(),
-					modifiedTime: Date.now(),
-					project: { uri: chat, displayName: 'Web Agent' },
-				}
-			: undefined;
+		const chatKey = chat.toString();
+		// 不设 _chats 守卫：host 的 session registry 有记录而 provider 尚未被要求
+		// materialize 时（跨重启 restore 时序，describe 先于 materializeChat），恒返回
+		// 元数据可让 host 继续走恢复流程，否则报「could not describe ... yet」。
+		// 时间戳取稳定记录；缺失时回退 now（restore 时序无更早来源）；磁盘历史由
+		// 后续 materializeChat / getMessages 读回（disk 缺失 → 空白会话，不报错）。
+		let worktree = this._chatWorktrees.get(chatKey);
+		if (!worktree) {
+			// 磁盘兜底：跨进程重启后内存为空时从 worktree 索引读回（首轮发送时写入），
+			// 使 restore 的 summary.workingDirectories 保持 worktree 而非空/主仓库根。
+			const diskWorktree = loadWebAgentWorktree(webAgentWorktreeFile(this.environmentService, chatKey));
+			if (diskWorktree) {
+				worktree = URI.file(diskWorktree);
+				this._chatWorktrees.set(chatKey, worktree);
+			}
+		}
+		// 时间戳取稳定记录（createChat/sendMessage 时写入），避免每次读取都 Date.now()；
+		// workingDirectories 报真实会话根（worktree），host 据此定位会话 diff。
+		// 不报 project：webagent 无自有 project 概念——此前把 chat 自身伪装成 project
+		// 会让 host 的会话工作区 mislabel 成仓库根（Changes tab 爆炸的诱因之一）；
+		// worktree-isolation 会话的 project 由 host 侧 sessionWorktreeProject 兜底。
+		return {
+			chat,
+			startTime: this._chatCreatedAt.get(chatKey) ?? Date.now(),
+			modifiedTime: this._chatModifiedAt.get(chatKey) ?? Date.now(),
+			...(worktree ? { workingDirectories: [worktree] } : {}),
+		};
 	}
 
 	getProtectedResources(): ProtectedResourceMetadata[] {
@@ -633,8 +770,20 @@ export class WebAgent implements IAgent {
 
 	// ----- 未实现方法：占位/no-op，供接口先在编译期不漏实现 -----
 
-	getOrCreateActiveClient(): IActiveClient {
-		throw new Error('not implemented');
+	getOrCreateActiveClient(
+		_chat: URI,
+		_context: URI | IAgentChatContext,
+		client: { readonly clientId: string; readonly displayName?: string },
+		_hostCustomizations?: readonly Customization[],
+	): IActiveClient {
+		// 最小实现：webagent 的工具面由子进程 ToolRegistry 驱动（list_tools / RunToolSurface），
+		// 不消费 IActiveClient 的 tools/customizations 贡献，返回空句柄即可（赋值被忽略）。
+		return {
+			clientId: client.clientId,
+			displayName: client.displayName,
+			tools: [],
+			customizations: [],
+		};
 	}
 
 	removeActiveClient(): void {
@@ -670,6 +819,7 @@ export class WebAgent implements IAgent {
 		this._process.dispose();
 		this._discoveredChatsEmitter.dispose();
 		this._onDidChatProgress.dispose();
+		this._onDidMaterializeChatEmitter.dispose();
 	}
 
 	dispose(): void {
@@ -677,5 +827,6 @@ export class WebAgent implements IAgent {
 		this._process.dispose();
 		this._discoveredChatsEmitter.dispose();
 		this._onDidChatProgress.dispose();
+		this._onDidMaterializeChatEmitter.dispose();
 	}
 }

@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { Disposable } from '../../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore } from '../../../../../../base/common/lifecycle.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { InstantiationType, registerSingleton } from '../../../../../../platform/instantiation/common/extensions.js';
 import { createDecorator } from '../../../../../../platform/instantiation/common/instantiation.js';
@@ -56,16 +56,27 @@ export class AgentHostProtectedResourcesService extends Disposable implements IA
 	 * between native and proxy) rather than on every root state update.
 	 */
 	private readonly _lastSignature = new Map<AgentProvider, string>();
+	private readonly _rootStateListeners = this._register(new DisposableStore());
 
 	constructor(
 		@IAgentHostService private readonly _agentHostService: IAgentHostService,
 	) {
 		super();
-		this._register(this._agentHostService.rootState.onDidChange(rootState => this._sync(rootState)));
-		const initial = this._agentHostService.rootState.value;
-		if (initial && !(initial instanceof Error)) {
-			this._sync(initial);
-		}
+		// The service's `rootState` is only live once a protocol client exists
+		// (lazy start), so (re)bind on every host start — otherwise the first
+		// bind lands on a noop subscription and protected resources never sync
+		// after a cold start or an idle-shutdown restart.
+		const bindRootState = () => {
+			this._rootStateListeners.clear();
+			const rootState = this._agentHostService.rootState;
+			this._rootStateListeners.add(rootState.onDidChange(rootState => this._sync(rootState)));
+			const initial = rootState.value;
+			if (initial && !(initial instanceof Error)) {
+				this._sync(initial);
+			}
+		};
+		bindRootState();
+		this._register(this._agentHostService.onAgentHostStart(bindRootState));
 	}
 
 	getProtectedResources(providerId: AgentProvider): readonly ProtectedResourceMetadata[] | undefined {

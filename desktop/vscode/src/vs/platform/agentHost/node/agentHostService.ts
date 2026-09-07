@@ -40,6 +40,7 @@ export class AgentHostProcessManager extends Disposable {
 	private _restartLimitReached = false;
 	private _connection: IAgentHostConnection | undefined;
 	private _startPromise: Promise<void> | undefined;
+	private _stopPromise: Promise<void> | undefined;
 	private readonly _connectionStore = this._register(new MutableDisposable<DisposableStore>());
 
 	constructor(
@@ -61,6 +62,11 @@ export class AgentHostProcessManager extends Disposable {
 				this.restart().catch(error => this._logService.error('AgentHostProcessManager: failed to restart agent host', error));
 			}));
 		}
+		if (this._starter.onRequestStop) {
+			this._register(this._starter.onRequestStop(() => {
+				this.stop().catch(error => this._logService.error('AgentHostProcessManager: failed to stop agent host', error));
+			}));
+		}
 
 		if (this._starter.onWillShutdown) {
 			this._register(this._starter.onWillShutdown(request => {
@@ -70,20 +76,28 @@ export class AgentHostProcessManager extends Disposable {
 		}
 	}
 
-	private _ensureStarted(): Promise<void> {
+	private async _ensureStarted(): Promise<void> {
 		if (this._wasQuitRequested || this._store.isDisposed) {
-			return Promise.reject(new Error('Agent Host process manager is shutting down.'));
+			throw new Error('Agent Host process manager is shutting down.');
 		}
 		if (this._restartLimitReached) {
-			return Promise.reject(new AgentHostStartError(`Agent Host process stopped after ${Constants.MaxRestarts} restarts.`, true));
+			throw new AgentHostStartError(`Agent Host process stopped after ${Constants.MaxRestarts} restarts.`, true);
+		}
+		// A stop (idle shutdown) is in flight: wait for it to finish before starting
+		// again, otherwise a connection request racing the stop could get a port to a
+		// dying host. After the stop resolves, recurse to run the normal checks.
+		if (this._stopPromise) {
+			await this._stopPromise;
+			return this._ensureStarted();
 		}
 		if (this._connection) {
-			return Promise.resolve();
+			return;
 		}
 		if (!this._startPromise) {
-			return this._setStartPromise(this._start());
+			await this._setStartPromise(this._start());
+		} else {
+			await this._startPromise;
 		}
-		return this._startPromise;
 	}
 
 	/**
@@ -98,7 +112,16 @@ export class AgentHostProcessManager extends Disposable {
 		this._restartCount = 0;
 		this._restartLimitReached = false;
 		const pendingStart = this._startPromise;
+		const pendingStop = this._stopPromise;
 		const restartPromise = (async () => {
+			if (pendingStop) {
+				// A stop (idle shutdown) may be in flight; do not race the dying host.
+				try {
+					await pendingStop;
+				} catch {
+					// The stop failure is logged by the caller; restarting is still valid.
+				}
+			}
 			if (pendingStart) {
 				try {
 					await pendingStart;
@@ -127,6 +150,33 @@ export class AgentHostProcessManager extends Disposable {
 		})();
 		this._setStartPromise(restartPromise);
 		return restartPromise;
+	}
+
+	/**
+	 * Gracefully stops the agent host process (idle shutdown), discarding the current
+	 * connection and resetting crash recovery bookkeeping. Unlike {@link restart}, the
+	 * process is not started again — the next connection request lazily restarts it.
+	 * Idempotent: concurrent calls share one shutdown, and stopping an already stopped
+	 * host is a no-op.
+	 */
+	stop(): Promise<void> {
+		if (this._wasQuitRequested || this._store.isDisposed) {
+			return Promise.reject(new Error('Agent Host process manager is shutting down.'));
+		}
+		if (this._stopPromise) {
+			return this._stopPromise;
+		}
+		this._stopPromise = this._doStop().finally(() => {
+			this._stopPromise = undefined;
+		});
+		return this._stopPromise;
+	}
+
+	private async _doStop(): Promise<void> {
+		// Reset crash-recovery bookkeeping so the next start gets a fresh budget.
+		this._restartCount = 0;
+		this._restartLimitReached = false;
+		await this._shutdown();
 	}
 
 	private _setStartPromise(startPromise: Promise<void>): Promise<void> {

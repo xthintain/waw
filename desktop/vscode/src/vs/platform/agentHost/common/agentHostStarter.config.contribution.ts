@@ -13,6 +13,7 @@ import { Registry } from '../../registry/common/platform.js';
 import {
 	AgentHostByokModelsEnabledSettingId,
 	AgentHostGitHubMcpServerEnabledSettingId,
+	AgentHostIdleShutdownSettingId,
 	AgentHostActiveAgentTitleGenerationSettingId,
 	AgentHostClaudeAgentEnabledSettingId,
 	AgentHostClaudeMultiRootEnabledSettingId,
@@ -536,6 +537,14 @@ configurationRegistry.registerConfiguration({
 					}
 				},
 			},
+		},
+		[AgentHostIdleShutdownSettingId]: {
+			type: 'number',
+			markdownDescription: nls.localize('chat.agentHost.idleShutdownMinutes', "Minutes of inactivity after which the local Agent Host process shuts down to free resources. The agent host (and any web-agent subprocess it spawned) restarts on next use. Set to 0 to keep it running until the window closes."),
+			default: 5,
+			minimum: 0,
+			scope: ConfigurationScope.APPLICATION,
+			tags: ['experimental', 'advanced'],
 		},
 		// Extension-only policy delivery slot for managed OTLP exporter headers (e.g. auth tokens).
 		// Deliberately NOT delivered to the agent host: headers would have to travel via env vars,

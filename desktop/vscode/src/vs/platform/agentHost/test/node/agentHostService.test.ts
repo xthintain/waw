@@ -30,6 +30,8 @@ class TestAgentHostStarter implements IAgentHostStarter {
 	readonly onRequestConnection = this._onRequestConnection.event;
 	private readonly _onRequestRestart = new Emitter<void>();
 	readonly onRequestRestart = this._onRequestRestart.event;
+	private readonly _onRequestStop = new Emitter<void>();
+	readonly onRequestStop = this._onRequestStop.event;
 	private readonly _onWillShutdown = new Emitter<IAgentHostShutdownRequest>();
 	readonly onWillShutdown = this._onWillShutdown.event;
 	private readonly _onDidStart = new Emitter<number>();
@@ -93,6 +95,10 @@ class TestAgentHostStarter implements IAgentHostStarter {
 		this._onRequestRestart.fire();
 	}
 
+	requestStop(): void {
+		this._onRequestStop.fire();
+	}
+
 	async waitForStartCount(startCount: number): Promise<void> {
 		if (this.startCount >= startCount) {
 			return;
@@ -133,6 +139,7 @@ class TestAgentHostStarter implements IAgentHostStarter {
 		this.isDisposed = true;
 		this._onRequestConnection.dispose();
 		this._onRequestRestart.dispose();
+		this._onRequestStop.dispose();
 		this._onDidStart.dispose();
 		this._onWillShutdown.dispose();
 		for (const store of this.connectionStores) {
@@ -403,6 +410,77 @@ suite('AgentHostProcessManager', () => {
 			startCountWhileDraining: 1,
 			connectionResolvedWhileDraining: false,
 			finalStartCount: 2,
+		});
+	});
+
+	test('stops on request and does not restart until the next connection request', async () => {
+		const { manager, starter, telemetryService } = await createManager();
+
+		starter.requestStop();
+		await manager.stop();
+
+		assert.deepStrictEqual({
+			startCount: starter.startCount,
+			shutdownCount: starter.shutdownCount,
+			connectionDisposed: starter.connectionStores[0].isDisposed,
+			errorEvents: telemetryService.errorEvents,
+		}, {
+			startCount: 1,
+			shutdownCount: 1,
+			connectionDisposed: true,
+			errorEvents: [],
+		});
+
+		// 下次连接请求（惰性重启）拉起全新 host，崩溃预算已重置。
+		await starter.requestConnection();
+		assert.deepStrictEqual({
+			startCount: starter.startCount,
+			shutdownCount: starter.shutdownCount,
+			stores: starter.connectionStores.map(store => store.isDisposed),
+		}, {
+			startCount: 2,
+			shutdownCount: 1,
+			stores: [true, false],
+		});
+	});
+
+	test('connection requests wait while a stop drains the old process', async () => {
+		const { manager, starter } = await createManager();
+		const shutdownBarrier = starter.blockShutdown();
+
+		starter.requestStop();
+		const connectionRequest = starter.requestConnection();
+		let connectionResolved = false;
+		void connectionRequest.then(() => connectionResolved = true);
+		await Promise.resolve();
+		const startCountWhileDraining = starter.startCount;
+		const connectionResolvedWhileDraining = connectionResolved;
+		shutdownBarrier.complete();
+		await Promise.all([manager.stop(), connectionRequest]);
+
+		assert.deepStrictEqual({
+			startCountWhileDraining,
+			connectionResolvedWhileDraining,
+			finalStartCount: starter.startCount,
+		}, {
+			startCountWhileDraining: 1,
+			connectionResolvedWhileDraining: false,
+			finalStartCount: 2,
+		});
+	});
+
+	test('stop is idempotent and safe when nothing is running', async () => {
+		const { manager, starter } = await createManager();
+
+		await manager.stop();
+		await manager.stop();
+
+		assert.deepStrictEqual({
+			startCount: starter.startCount,
+			shutdownCount: starter.shutdownCount,
+		}, {
+			startCount: 1,
+			shutdownCount: 1,
 		});
 	});
 

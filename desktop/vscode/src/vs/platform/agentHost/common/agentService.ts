@@ -463,6 +463,18 @@ export const AgentHostRestartIpcChannel = 'vscode:restartAgentHost';
 /** Main-to-renderer notification sent before replacement so each local client reconnects immediately. */
 export const AgentHostWillRestartIpcChannel = 'vscode:agentHostWillRestart';
 
+/** Renderer-to-main request to stop the shared local Agent Host process after an idle period. */
+export const AgentHostStopIpcChannel = 'vscode:stopAgentHost';
+
+/** Main-to-renderer notification sent after an intentional stop so each local client resets its reconnection state. */
+export const AgentHostStoppedIpcChannel = 'vscode:agentHostStopped';
+
+/** Minutes of inactivity before the local Agent Host shuts down to free resources (0 = keep running). */
+export const AgentHostIdleShutdownSettingId = 'chat.agentHost.idleShutdownMinutes';
+
+/** Env var forwarding `chat.agentHost.idleShutdownMinutes` to the agent host (web-agent child idle timeout). */
+export const AgentHostIdleShutdownEnvVar = 'VSCODE_AGENT_HOST_IDLE_SHUTDOWN_MINUTES';
+
 /**
  * Resolve the enterprise-policy values for the `chat.agentHost.otel.*` settings from a
  * configuration service whose policy layer includes managed settings (i.e. the renderer's).
