@@ -364,6 +364,9 @@ importers:
 
   tui:
     dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.30.0
+        version: 1.30.0(supports-color@8.1.1)(zod@4.4.3)
       '@waw/llm-compat':
         specifier: workspace:*
         version: link:../packages/llm-compat
@@ -379,6 +382,9 @@ importers:
       react:
         specifier: ^19.2.0
         version: 19.2.8
+      smol-toml:
+        specifier: ^1.8.0
+        version: 1.8.0
       string-width:
         specifier: ^8.2.2
         version: 8.2.2
@@ -398,6 +404,9 @@ importers:
       vitest:
         specifier: ^2.1.0
         version: 2.1.9(@types/node@22.20.1)(jsdom@25.0.1(supports-color@8.1.1))(lightningcss@1.32.0)(supports-color@8.1.1)(terser@5.49.2)
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
 
   web:
     dependencies:
