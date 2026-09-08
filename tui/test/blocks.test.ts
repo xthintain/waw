@@ -44,14 +44,14 @@ describe('truncateLines', () => {
     expect(result.text).toContain('line-0')
     expect(result.text).toContain('line-99')
     expect(result.text).not.toContain('line-50')
-    expect(result.text).toContain('⋯ ＋60 行')
+    expect(result.text).toContain('⋯ +60 lines (collapsed)')
   })
 })
 
 describe('toolDisplayOutput', () => {
   it('released 块显示释放提示', () => {
     const block = toolBlock({ output: 'x', outputReleased: true })
-    expect(toolDisplayOutput(block, true)).toContain('已释放')
+    expect(toolDisplayOutput(block, true)).toContain('released')
   })
 
   it('折叠视图只保留尾部预览行', () => {
@@ -103,7 +103,7 @@ describe('toolResultText', () => {
 
     const huge = 'x'.repeat(MAX_OUTPUT_CHARS + 5000)
     const text = toolResultText({ content: [{ type: 'text', text: huge }], isError: false })
-    expect(text).toContain('已折叠')
+    expect(text).toContain('chars (collapsed)')
     expect(text.length).toBeLessThan(huge.length)
   })
 })

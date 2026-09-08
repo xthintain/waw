@@ -1,5 +1,6 @@
 // 会话滚动状态：AgentStreamEvent → 滚动块（grok-build 块模型）。
-// finalized 数组 append-only（Ink <Static> 契约：只追加不改写），内存靠输出截断 + 老块释放。
+// 全屏 alt-screen 形态：finalized 由视口行管线（viewport-lines）按列宽折行渲染；
+// 滚动 = scrollOffset（视口底之上的行数，0 = 自动跟随最新）。
 // 独立 CLI 形态：运行态由 run-controller 直驱（runStarted/runFinished），无 WS 连接态。
 import { create } from 'zustand'
 import type { AgentStreamEvent, ToolDefinition } from '@waw/shared-types'
@@ -25,11 +26,25 @@ export interface LlmMeta {
   stub: boolean
 }
 
+/** 顶栏上下文计量：used=估计用量，window=模型窗口（无则只显示 used） */
+export interface ContextStats {
+  used: number
+  window: number | null
+}
+
 interface ChatState {
   /** 是否已 resume 快照 hydrate（每会话一次，此后靠实时事件） */
   hydrated: boolean
-  /** /clear /  /new /resume 切会话 → <Static key> 重挂载（append-only 数组重置必须伴随重挂载） */
+  /** /clear /  /new /resume 切会话 → 视口整体重置 */
   generation: number
+  /** 视口滚动：距底部行数（0 = 跟随最新；>0 = 回看历史），resize 后由 slice 钳制兜底 */
+  scrollOffset: number
+  /** 置顶问题块 id（发送且空闲时置钉；run 结束解除——「完成后折叠」回常规流并回底） */
+  pinnedUserId: string | null
+  /** 交换视图：headId → -1 实况全量 / 0 折叠存根 / >0 展开自尾部物化 N 行（分块懒加载） */
+  exchangeView: Record<string, number>
+  /** 交换总结（顺带任务：run 结束后模型一段话总结；存根摘要行展示） */
+  exchangeSummaries: Record<string, string>
   sessionTitle: string | null
   tools: Record<string, ToolDefinition>
   llmMeta: LlmMeta | null
@@ -43,9 +58,16 @@ interface ChatState {
   finalized: Block[]
   /** 老块输出释放游标（配合 releaseOldOutputs） */
   releasedUpTo: number
+  /** 顶栏 git：repo 级，不随会话切换重置（刷新时机由 run-controller 定） */
+  gitBranch: string | null
+  gitAhead: number
+  /** 顶栏 ctx：会话级，切会话清 used 保 window */
+  contextStats: ContextStats | null
 
   setTools: (tools: ToolDefinition[]) => void
   setLlmMeta: (meta: LlmMeta) => void
+  setGitStatus: (status: { branch: string; ahead: number } | null) => void
+  setContextStats: (stats: ContextStats | null) => void
   setSessionMeta: (info: { title: string }) => void
   /** 首条消息后由 persist 刷新标题（不重挂载，仅变化时 set） */
   setSessionTitle: (title: string) => void
@@ -60,8 +82,18 @@ interface ChatState {
   flushStreaming: () => void
   dispatchEvent: (event: AgentStreamEvent) => void
   respondHitlLocally: (answer: string) => void
-  /** Ctrl+O：把最近工具块的完整输出追加进滚动流（Static append-only，已打印内容不可改写） */
+  /** Ctrl+O：把最近工具块的完整输出追加进视口（历史在视口内，追加即回看） */
   expandLastToolOutput: () => void
+  /** 视口滚动：delta 行（正=向上回看）；maxOffset 由视图按当前折行计算传入 */
+  scrollViewport: (delta: number, maxOffset: number) => void
+  /** 回到底部并恢复跟随（发消息/PgDn 到底） */
+  scrollToBottom: () => void
+  /** 折叠/展开交换：折叠存根 ↔ 展开首屏一页（pageLines 由视图按视口高传入） */
+  toggleExchange: (headId: string, pageLines: number) => void
+  /** 展开态增载 chunkLines 行（上滚到 ⋯ 标记触发；底锚偏移下加载不跳屏） */
+  loadMoreExchange: (headId: string, chunkLines: number) => void
+  /** 交换总结落库（run-controller 顺带任务回填；存根摘要行展示） */
+  setExchangeSummary: (headId: string, summary: string) => void
   clearView: () => void
 }
 
@@ -86,6 +118,10 @@ export const useChatStore = create<ChatState>((set, get) => {
   return {
     hydrated: false,
     generation: 0,
+    scrollOffset: 0,
+    pinnedUserId: null,
+    exchangeView: {},
+    exchangeSummaries: {},
     sessionTitle: null,
     tools: {},
     llmMeta: null,
@@ -97,10 +133,18 @@ export const useChatStore = create<ChatState>((set, get) => {
     activeHitl: null,
     finalized: [],
     releasedUpTo: 0,
+    gitBranch: null,
+    gitAhead: 0,
+    contextStats: null,
 
     setTools: (tools) => set({ tools: Object.fromEntries(tools.map((t) => [t.name, t])) }),
 
     setLlmMeta: (llmMeta) => set({ llmMeta }),
+
+    setGitStatus: (status) =>
+      set({ gitBranch: status?.branch ?? null, gitAhead: status?.ahead ?? 0 }),
+
+    setContextStats: (contextStats) => set({ contextStats }),
 
     setSessionTitle: (title) => {
       if (get().sessionTitle !== title) set({ sessionTitle: title })
@@ -111,6 +155,10 @@ export const useChatStore = create<ChatState>((set, get) => {
         sessionTitle: title,
         hydrated: false,
         generation: get().generation + 1,
+        scrollOffset: 0,
+        pinnedUserId: null,
+        exchangeView: {},
+        exchangeSummaries: {},
         finalized: [],
         releasedUpTo: 0,
         agentText: '',
@@ -119,6 +167,8 @@ export const useChatStore = create<ChatState>((set, get) => {
         activeHitl: null,
         busy: false,
         requestId: null,
+        // 切会话：ctx 用量清零但保留模型窗口（repo 级 git 状态不动）
+        contextStats: get().contextStats ? { used: 0, window: get().contextStats!.window } : null,
       }),
 
     hydrateBlocks: (blocks) =>
@@ -130,9 +180,32 @@ export const useChatStore = create<ChatState>((set, get) => {
 
     runStarted: (requestId) => set({ busy: true, requestId }),
 
-    runFinished: () => set({ busy: false, requestId: null }),
+    /** run 结束：解除置顶、折叠本交换（存根化）并回底——「完成后折叠」（用户设定） */
+    runFinished: () => {
+      const { pinnedUserId, exchangeView } = get()
+      const nextView = { ...exchangeView }
+      if (pinnedUserId) nextView[pinnedUserId] = 0
+      set({
+        busy: false,
+        requestId: null,
+        pinnedUserId: null,
+        scrollOffset: 0,
+        exchangeView: nextView,
+      })
+    },
 
-    addUserText: (text) => append({ id: nextBlockId(), kind: 'user', ts: Date.now(), text }),
+    addUserText: (text) => {
+      const block = { id: nextBlockId(), kind: 'user', ts: Date.now(), text } as const
+      append(block)
+      // 发消息 = 回底跟随 + 本交换实况全量；空闲时置顶本条
+      //（运行中插队的消息开新交换、同样实况，但不抢钉——保持当前问题钉顶）
+      const view = { ...get().exchangeView, [block.id]: -1 }
+      set({
+        scrollOffset: 0,
+        pinnedUserId: get().busy ? get().pinnedUserId : block.id,
+        exchangeView: view,
+      })
+    },
 
     pushSystem: (text, level = 'info') =>
       append({ id: nextBlockId(), kind: 'system', ts: Date.now(), text, level }),
@@ -170,7 +243,7 @@ export const useChatStore = create<ChatState>((set, get) => {
           if (state.activeTool) {
             const abandoned = state.activeTool
             abandoned.status = 'error'
-            abandoned.output = '（未等到结果即被打断）'
+            abandoned.output = '(interrupted before result)'
             append(abandoned)
             set({ activeTool: null })
           }
@@ -246,14 +319,14 @@ export const useChatStore = create<ChatState>((set, get) => {
           const active = get().activeTool
           if (active) {
             active.status = 'error'
-            active.output = '（运行中被打断）'
+            active.output = '(interrupted while running)'
             append(active)
           }
           append({
             id: nextBlockId(),
             kind: 'system',
             ts: Date.now(),
-            text: '已中断',
+            text: 'interrupted',
             level: 'info',
           })
           set({ busy: false, activeTool: null })
@@ -291,7 +364,7 @@ export const useChatStore = create<ChatState>((set, get) => {
             id: nextBlockId(),
             kind: 'system',
             ts: Date.now(),
-            text: '该工具输出已展开过',
+            text: 'Tool output already expanded',
             level: 'info',
           })
           return
@@ -301,7 +374,7 @@ export const useChatStore = create<ChatState>((set, get) => {
             id: nextBlockId(),
             kind: 'system',
             ts: Date.now(),
-            text: `输出正文已释放（超出 ${OUTPUT_RELEASE_AFTER} 块窗口），请在终端缓冲区回看`,
+            text: `Output released (outside ${OUTPUT_RELEASE_AFTER}-block window) — full text in the session JSONL`,
             level: 'info',
           })
           return
@@ -314,7 +387,7 @@ export const useChatStore = create<ChatState>((set, get) => {
           id: nextBlockId(),
           kind: 'system',
           ts: Date.now(),
-          text: `${b.tool} 完整输出（头 ${OUTPUT_HEAD_LINES} 行 + 尾 ${OUTPUT_TAIL_LINES} 行）：\n${truncateLines(b.output, OUTPUT_HEAD_LINES, OUTPUT_TAIL_LINES).text}`,
+          text: `${b.tool} full output (head ${OUTPUT_HEAD_LINES} + tail ${OUTPUT_TAIL_LINES} lines):\n${truncateLines(b.output, OUTPUT_HEAD_LINES, OUTPUT_TAIL_LINES).text}`,
           level: 'info',
         })
         return
@@ -323,16 +396,43 @@ export const useChatStore = create<ChatState>((set, get) => {
         id: nextBlockId(),
         kind: 'system',
         ts: Date.now(),
-        text: '没有可展开的工具输出',
+        text: 'No expandable tool output',
         level: 'info',
       })
     },
+
+    scrollViewport: (delta, maxOffset) => {
+      const next = Math.max(0, Math.min(get().scrollOffset + delta, Math.max(0, maxOffset)))
+      set({ scrollOffset: next })
+    },
+
+    scrollToBottom: () => set({ scrollOffset: 0 }),
+
+    toggleExchange: (headId, pageLines) => {
+      const current = get().exchangeView[headId] ?? 0
+      // 实况（-1）与展开（>0）一律折叠为 0；折叠（0）展开为首屏一页
+      const view = { ...get().exchangeView, [headId]: current !== 0 ? 0 : pageLines }
+      set({ exchangeView: view })
+    },
+
+    loadMoreExchange: (headId, chunkLines) => {
+      const current = get().exchangeView[headId] ?? 0
+      if (current <= 0) return // 折叠/实况不参与懒加载
+      set({ exchangeView: { ...get().exchangeView, [headId]: current + chunkLines } })
+    },
+
+    setExchangeSummary: (headId, summary) =>
+      set({ exchangeSummaries: { ...get().exchangeSummaries, [headId]: summary } }),
 
     clearView: () => {
       const state = get()
       process.stdout.write('\x1b[2J\x1b[3J\x1b[H')
       set({
         generation: state.generation + 1,
+        scrollOffset: 0,
+        pinnedUserId: null,
+        exchangeView: {},
+        exchangeSummaries: {},
         finalized: [],
         releasedUpTo: 0,
         agentText: '',
@@ -348,6 +448,10 @@ export function resetChatStoreForTest(): void {
   useChatStore.setState({
     hydrated: false,
     generation: 0,
+    scrollOffset: 0,
+    pinnedUserId: null,
+    exchangeView: {},
+    exchangeSummaries: {},
     sessionTitle: null,
     tools: {},
     llmMeta: null,
@@ -359,5 +463,8 @@ export function resetChatStoreForTest(): void {
     activeHitl: null,
     finalized: [],
     releasedUpTo: 0,
+    gitBranch: null,
+    gitAhead: 0,
+    contextStats: null,
   })
 }

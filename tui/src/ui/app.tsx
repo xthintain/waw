@@ -9,8 +9,8 @@ export function App() {
   if (!isRawModeSupported) {
     return (
       <Text color={COLOR.err}>
-        当前终端不支持 raw mode，无法交互。请使用 Windows Terminal + pwsh 7+
-        或其他现代终端直接运行。
+        This terminal does not support raw mode. Use Windows Terminal + pwsh 7+ or another modern
+        terminal.
       </Text>
     )
   }

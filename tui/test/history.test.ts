@@ -81,15 +81,17 @@ describe('titleFromMessages', () => {
     expect(titleFromMessages([{ role: 'user', content: 'a'.repeat(50) }])).toBe(
       `${'a'.repeat(40)}…`,
     )
-    expect(titleFromMessages([{ role: 'assistant', content: 'x' }])).toBe('(空会话)')
+    expect(titleFromMessages([{ role: 'assistant', content: 'x' }])).toBe('(empty session)')
   })
 })
 
 describe('listSessions', () => {
-  it('按 updatedAt 降序；损坏文件跳过', () => {
+  it('按 updatedAt 降序；损坏文件跳过', async () => {
     const a = newSessionMeta('D:/ws')
-    const b = newSessionMeta('D:/ws')
     saveSession(sessionsDir, a.id, [{ role: 'user', content: '早' }])
+    // 两次保存跨毫秒，保证 updatedAt 严格递增（同毫秒时排序不稳定）
+    await new Promise((resolve) => setTimeout(resolve, 3))
+    const b = newSessionMeta('D:/ws')
     saveSession(sessionsDir, b.id, [{ role: 'user', content: '晚' }])
     const metas = listSessions(sessionsDir)
     expect(metas.map((m) => m.id)).toContain(a.id)
@@ -97,7 +99,6 @@ describe('listSessions', () => {
     expect(metas.findIndex((m) => m.id === b.id)).toBeLessThan(
       metas.findIndex((m) => m.id === a.id),
     )
-    // 早会话 updatedAt 更小（saveSession 时间序：a 先 b 后，同毫秒时保持稳定不炸即可）
     const badId = 'broken'
     writeFileSync(sessionFile(sessionsDir, badId), 'not-json\n', 'utf8')
     expect(listSessions(sessionsDir).map((m) => m.id)).not.toContain(badId)
@@ -177,7 +178,11 @@ describe('blocksFromLlmMessages（resume 快照）', () => {
       },
     ]
     const blocks = blocksFromLlmMessages(messages)
-    expect(blocks[0]).toMatchObject({ kind: 'tool', status: 'error', output: '（运行中被打断）' })
+    expect(blocks[0]).toMatchObject({
+      kind: 'tool',
+      status: 'error',
+      output: '(interrupted while running)',
+    })
   })
 
   it('系统注入（nudge/排队提示）不回显', () => {

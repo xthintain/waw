@@ -111,7 +111,7 @@ describe('bootstrap', () => {
     const state = useChatStore.getState()
     expect(state.llmMeta).toMatchObject({ model: 'stub-llm', stub: true })
     expect(state.tools['misc::echo']).toBeTruthy()
-    expect(lastSystemText()).toContain('stub 演示模式')
+    expect(lastSystemText()).toContain('stub demo mode')
   })
 
   it('有历史会话：恢复最近一条并 hydrate 快照', async () => {
@@ -132,7 +132,7 @@ describe('bootstrap', () => {
     expect(state.finalized.map((b) => b.kind).slice(0, 2)).toEqual(['user', 'agent'])
     expect(state.finalized.filter((b) => b.kind === 'system')).toHaveLength(2)
     expect(
-      state.finalized.some((b) => b.kind === 'system' && b.text.includes('已恢复最近会话')),
+      state.finalized.some((b) => b.kind === 'system' && b.text.includes('Resumed latest session')),
     ).toBe(true)
   })
 })
@@ -162,7 +162,7 @@ describe('send：命令分流（不触发 run）', () => {
       makeConfig(freshDir()),
     )
     await controller.send('/foo')
-    expect(lastSystemText()).toContain('未知命令')
+    expect(lastSystemText()).toContain('Unknown command')
   })
 })
 
@@ -181,9 +181,9 @@ describe('send：普通消息开 run', () => {
     await controller.send('你好')
     const state = useChatStore.getState()
     expect(state.busy).toBe(false)
-    // 未 bootstrap 的防御分支先建会话（system 提示）再落用户块
+    // 未 bootstrap 的防御分支先建会话（静默，无播报）再落用户块
     const kinds = state.finalized.map((b) => b.kind)
-    expect(kinds).toEqual(['system', 'user', 'agent'])
+    expect(kinds).toEqual(['user', 'agent'])
     // persist 钩子存在且会话文件已落盘
     expect(persisted).toBe(1)
     const runParams = (composition.runner as unknown as FakeRunner).runs[0]!
@@ -209,7 +209,7 @@ describe('send：普通消息开 run', () => {
     }
     expect(useChatStore.getState().busy).toBe(true)
     await controller.send('插队消息')
-    expect(lastSystemText()).toContain('已加入运行队列')
+    expect(lastSystemText()).toContain('Queued')
     expect((composition.runner as unknown as FakeRunner).runs).toHaveLength(1)
     controller.interrupt()
     await first

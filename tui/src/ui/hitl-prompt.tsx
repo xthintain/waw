@@ -1,19 +1,42 @@
-// HITL 提示框：审批类带边框高亮（Y/n 键），提问/展示类走输入行回复。
-import { Box, Text } from 'ink'
+// HITL 提示框（钉固区，行数由 frameLayout 记账）：审批类带边框高亮（Y/n 键），
+// 提问/展示类走输入行回复。prompt 由 ChatView 预折行后传入——计数与渲染同源，帧不塌。
+import { Box, useWindowSize } from 'ink'
 import type { ActiveHitl } from '../state/blocks.js'
 import { COLOR } from '../theme.js'
+import { clipLine, type Line } from './viewport-lines.js'
+import { LineView } from './line-view.js'
 
 const KIND_LABEL: Record<ActiveHitl['kind'], string> = {
-  prompt: 'Agent 提问',
-  shell_approval: 'Shell 命令审批',
-  workspace_switch: '工作区切换审批',
-  plan_approval: 'Plan 操作审批',
-  present: 'Agent 展示',
+  prompt: 'Agent question',
+  shell_approval: 'Shell command approval',
+  workspace_switch: 'Workspace switch approval',
+  plan_approval: 'Plan approval',
+  present: 'Agent presentation',
 }
 
 /** approval=true 为 Y/n 键审批（shell/workspace/plan）；prompt/present 复用输入行 */
-export function HitlPrompt({ hitl, approval }: { hitl: ActiveHitl; approval: boolean }) {
+export function HitlPrompt({
+  hitl,
+  approval,
+  promptLines,
+}: {
+  hitl: ActiveHitl
+  approval: boolean
+  /** 预折行 prompt（宽度 = 弹层内容宽 columns-4，ChatView 计数同源） */
+  promptLines: Line[]
+}) {
+  const { columns } = useWindowSize()
   const tone = approval ? COLOR.warn : COLOR.accent
+  const innerW = Math.max(2, columns - 4) // 边框 2 + padding 2
+  const title: Line = [{ text: `⚑ ${KIND_LABEL[hitl.kind]}`, color: tone, bold: true }]
+  const hint: Line = [
+    {
+      text: approval
+        ? '[Y] approve    [n] deny    Esc interrupt'
+        : 'Type your reply in the input line and press Enter; Esc interrupts',
+      dim: true,
+    },
+  ]
   return (
     <Box
       flexDirection="column"
@@ -22,18 +45,19 @@ export function HitlPrompt({ hitl, approval }: { hitl: ActiveHitl; approval: boo
       paddingLeft={1}
       paddingRight={1}
     >
-      <Text bold color={tone}>
-        ⚑ {KIND_LABEL[hitl.kind]}
-      </Text>
+      <LineView line={clipLine(title, innerW)} />
       {hitl.command ? (
-        <Text>
-          命令：<Text inverse>{hitl.command}</Text>
-        </Text>
+        <LineView
+          line={clipLine(
+            [{ text: 'command: ' }, { text: hitl.command, color: tone, inverse: true }],
+            innerW,
+          )}
+        />
       ) : null}
-      <Text>{hitl.prompt}</Text>
-      <Text dimColor>
-        {approval ? '[Y] 批准    [n] 拒绝    Esc 中断' : '在输入行回复后按 Enter 发送；Esc 中断'}
-      </Text>
+      {promptLines.map((l, i) => (
+        <LineView key={i} line={l} />
+      ))}
+      <LineView line={clipLine(hint, innerW)} />
     </Box>
   )
 }

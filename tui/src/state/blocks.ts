@@ -1,4 +1,4 @@
-// 滚动块模型（纯逻辑，可测）：Ink <Static> 渲染的已完成块 + 截断/内存释放工具。
+// 滚动块模型（纯逻辑，可测）：视口行管线（viewport-lines）消费的已完成块 + 截断/内存释放工具。
 // grok-build 风格三要素：块模型（agent/tool/thinking/user/system）、折叠、截断上限。
 import { randomUUID } from 'node:crypto'
 import type {
@@ -97,7 +97,7 @@ export function truncateLines(
   }
   const kept = [
     ...lines.slice(0, head),
-    `⋯ ＋${totalLines - head - tail} 行（已折叠）`,
+    `⋯ +${totalLines - head - tail} lines (collapsed)`,
     ...lines.slice(-tail),
   ].join('\n')
   return { text: kept, totalLines, truncated: true }
@@ -107,7 +107,7 @@ export function truncateLines(
 export function toolDisplayOutput(block: ToolBlock, expanded: boolean): string {
   const raw = block.output ?? ''
   if (block.outputReleased) {
-    return '⋯ 输出正文已释放（终端缓冲区可回看）'
+    return '⋯ output released (full text in the session JSONL)'
   }
   if (!raw) return ''
   if (expanded) {
@@ -159,7 +159,7 @@ export function toolResultText(result: CallToolResult): string {
   if (text.length > MAX_OUTPUT_CHARS) {
     const head = text.slice(0, MAX_OUTPUT_CHARS / 2)
     const tail = text.slice(-MAX_OUTPUT_CHARS / 2)
-    text = `${head}\n⋯ ＋${text.length - MAX_OUTPUT_CHARS} 字符（已折叠）\n${tail}`
+    text = `${head}\n⋯ +${text.length - MAX_OUTPUT_CHARS} chars (collapsed)\n${tail}`
   }
   return text
 }

@@ -9,6 +9,13 @@ export const COLOR = {
   thinking: '#bb9af7',
   /** 工具 bullet / 名称 */
   tool: '#7dcfff',
+  /** 虚影三档灰阶：顶栏词标/数据值（ghost 词标，ghostFaint 副标与规则线） */
+  ghost: '#7d85a3',
+  ghostFaint: '#565f89',
+  /** 词标 interpunct（除 user ❯ 外的唯一暖强调） */
+  ember: '#ff9e64',
+  /** 用户消息隔离区底色（Tokyo Night bg_highlight） */
+  userBg: '#292e42',
 } as const
 
 export const SYMBOL = {
@@ -31,4 +38,23 @@ export function formatMs(ms: number | undefined): string {
 export function formatTokens(n: number): string {
   if (n < 1000) return String(n)
   return `${(n / 1000).toFixed(1)}k`
+}
+
+/**
+ * 上下文水位分级：0=ok 1=warn 2=err。
+ * 阈值是建议值（warn ≥60%、err ≥85%），调整只改这两个数。
+ */
+export function ctxLevel(used: number, window: number | null): 0 | 1 | 2 {
+  if (!window || window <= 0 || used < 0) return 0
+  const ratio = used / window
+  if (ratio >= 0.85) return 2
+  if (ratio >= 0.6) return 1
+  return 0
+}
+
+/** 上下文计量显示：'12.4k/200k'；无窗口分母时只显示 used */
+export function formatCtx(used: number, window: number | null): string {
+  return window != null && window > 0
+    ? `${formatTokens(used)}/${formatTokens(window)}`
+    : formatTokens(used)
 }

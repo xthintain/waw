@@ -41,7 +41,7 @@ export function titleFromMessages(messages: LlmMessage[]): string {
     const text = llmUserText(m.content).replace(/\s+/g, ' ').trim()
     if (text) return text.length > 40 ? `${text.slice(0, 40)}…` : text
   }
-  return '(空会话)'
+  return '(empty session)'
 }
 
 /** 新会话 meta（不落盘；首次 save 时建文件） */
@@ -193,7 +193,7 @@ export function blocksFromLlmMessages(
   for (const b of blocks) {
     if (b.kind === 'tool' && b.status === 'running') {
       b.status = 'error'
-      b.output = '（运行中被打断）'
+      b.output = '(interrupted while running)'
     }
   }
   return blocks

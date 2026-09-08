@@ -8,13 +8,13 @@ export type ChatCommand =
   | { type: 'unknown'; name: string }
 
 export const HELP_TEXT = [
-  '/new [标题]   新建会话并切换',
-  '/resume       列出可恢复会话；/resume <序号|id> 恢复',
-  '/clear        清屏（重置滚动缓冲）',
-  '/help         显示本帮助',
-  '/tools        列出当前可用工具',
-  'Esc            中断当前运行',
-  'Ctrl+O         展开/折叠最近工具输出',
+  '/new [title]   start a new session and switch to it',
+  '/resume        list resumable sessions; /resume <index|id> resumes one',
+  '/clear         clear the view (resets scroll buffer)',
+  '/help          show this help',
+  '/tools         list available tools',
+  'Esc            interrupt the current run',
+  'Ctrl+O         expand/collapse the most recent tool output',
 ].join('\n')
 
 /** 输入以 / 开头即命令；普通消息返回 null */

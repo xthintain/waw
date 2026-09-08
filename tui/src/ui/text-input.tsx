@@ -1,23 +1,13 @@
-// 轻量单行文本输入（Ink useInput 封装）：只支持尾部追加 + Backspace 删尾。
-// 修饰键/方向键/Tab/Enter 留给外层 useInput 处理；v1 无中途编辑（见 tui.md 已知边界）。
-import { Text, useInput } from 'ink'
-import { useEffect, useState } from 'react'
+// 单行输入状态钩子（Ink useInput 封装）：只支持尾部追加 + Backspace 删尾。
+// 全屏形态：显示与光标定位由 ChatView 统一负责（useCursor 真实终端光标 = IME 锚点），
+// 本钩子只管按键 → value 变化；修饰键/方向键/PgUp/PgDn 留给外层 useInput。
+import { useInput } from 'ink'
 
-interface TextInputProps {
-  value: string
-  onChange: (value: string) => void
-  /** false 时忽略全部按键（审批 HITL 占用输入行时禁用编辑） */
-  enabled?: boolean
-  /** 掩码字符（密码登录页） */
-  mask?: string
-}
-
-export function TextInput({ value, onChange, enabled = true, mask }: TextInputProps) {
-  const [shown, setShown] = useState('')
-  useEffect(() => {
-    setShown(mask ? mask.repeat(value.length) : value)
-  }, [value, mask])
-
+export function useLineInput(
+  value: string,
+  onChange: (value: string) => void,
+  enabled = true,
+): void {
   useInput(
     (input, key) => {
       if (key.return || key.escape || key.tab) return
@@ -40,12 +30,5 @@ export function TextInput({ value, onChange, enabled = true, mask }: TextInputPr
       if (flat) onChange(value + flat)
     },
     { isActive: enabled },
-  )
-
-  return (
-    <Text>
-      {shown}
-      <Text inverse> </Text>
-    </Text>
   )
 }

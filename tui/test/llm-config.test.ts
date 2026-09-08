@@ -1,6 +1,6 @@
 // LLM 配置解析测试：resolveLlm 覆盖链（config.json → WAW_LLM_* env 逐项覆盖）与降级。
 import { describe, expect, it } from 'vitest'
-import { resolveLlm, type TuiLlmConfig } from '../src/agent/llm.js'
+import { estimateContextTokens, resolveLlm, type TuiLlmConfig } from '../src/agent/llm.js'
 
 describe('resolveLlm', () => {
   it('无 config 无 env → null（StubLlm 降级）', () => {
@@ -51,5 +51,34 @@ describe('resolveLlm', () => {
     expect(
       resolveLlm({ apiKey: 'sk', reasoningEffort: 'extreme' }, {})!.reasoningEffort,
     ).toBeUndefined()
+  })
+
+  it('contextTokens：config 与 env 均可；非法/缺失 → undefined（只显示 used）', () => {
+    expect(resolveLlm({ apiKey: 'sk', contextTokens: 200_000 }, {})!.contextTokens).toBe(200_000)
+    expect(resolveLlm({ apiKey: 'sk' }, { WAW_LLM_CONTEXT_TOKENS: '128000' })!.contextTokens).toBe(
+      128_000,
+    )
+    expect(resolveLlm({ apiKey: 'sk', contextTokens: -1 }, {})!.contextTokens).toBeUndefined()
+    expect(resolveLlm({ apiKey: 'sk' }, {})!.contextTokens).toBeUndefined()
+  })
+})
+
+describe('estimateContextTokens（字符/4 兜底估计）', () => {
+  it('user/assistant/tool 文本 + tool_calls 参数都计入，向上取整', () => {
+    expect(
+      estimateContextTokens([
+        { role: 'user', content: 'abcd' },
+        {
+          role: 'assistant',
+          content: 'efgh',
+          tool_calls: [{ id: 'c1', function: { name: 't', arguments: '{"a":"ijkl"}' } }],
+        },
+        { role: 'tool', tool_call_id: 'c1', content: 'mnop' },
+      ]),
+    ).toBe(6) // 4 + 4+12 + 4 = 24 chars → ceil(24/4) = 6
+  })
+
+  it('空消息 → 0', () => {
+    expect(estimateContextTokens([])).toBe(0)
   })
 })

@@ -78,6 +78,8 @@ export interface TuiLlmConfig {
   temperature?: number
   /** 默认推理强度；off/low/medium/high */
   reasoningEffort?: LlmReasoningEffort
+  /** 上下文窗口 token 数（顶栏 ctx 计量分母；缺省只显示 used） */
+  contextTokens?: number
 }
 
 export const WAW_LLM_ENV = {
@@ -87,6 +89,7 @@ export const WAW_LLM_ENV = {
   wireFormat: 'WAW_LLM_WIRE_FORMAT',
   temperature: 'WAW_LLM_TEMPERATURE',
   reasoningEffort: 'WAW_LLM_REASONING_EFFORT',
+  contextTokens: 'WAW_LLM_CONTEXT_TOKENS',
 } as const
 
 const SUPPORTED_WIRE_FORMATS: ReadonlySet<string> = new Set([
@@ -111,6 +114,11 @@ function pickEffort(raw: string | undefined): LlmReasoningEffort | undefined {
   return t && SUPPORTED_EFFORTS.has(t) ? (t as LlmReasoningEffort) : undefined
 }
 
+function pickPositiveInt(raw: string | number | undefined): number | undefined {
+  const n = typeof raw === 'number' ? raw : Number(raw?.trim())
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined
+}
+
 /** 解析后的 LLM：provider + 展示/默认项。 */
 export interface ResolvedLlm {
   provider: LlmProvider
@@ -118,6 +126,8 @@ export interface ResolvedLlm {
   reasoningEffort?: LlmReasoningEffort
   /** 模型名（status bar 展示） */
   model: string
+  /** 上下文窗口 token 数（顶栏 ctx 计量分母；无则只显示 used） */
+  contextTokens?: number
 }
 
 /**
@@ -136,6 +146,7 @@ export function resolveLlm(
   const baseUrl = env[WAW_LLM_ENV.baseUrl]?.trim() || config?.baseUrl?.trim() || ''
   const reasoningEffort =
     pickEffort(env[WAW_LLM_ENV.reasoningEffort]) ?? pickEffort(config?.reasoningEffort)
+  const contextTokens = pickPositiveInt(env[WAW_LLM_ENV.contextTokens] ?? config?.contextTokens)
   const profile: LlmProviderProfile = {
     id: randomUUID(),
     name: 'tui-config',
@@ -151,7 +162,23 @@ export function resolveLlm(
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   }
-  return { provider: new LlmFromProfile(profile), reasoningEffort, model }
+  return { provider: new LlmFromProfile(profile), reasoningEffort, model, contextTokens }
+}
+
+/** 上下文用量估计：供应商不回传 usage 时的兜底（字符 /4，仅顶栏计量展示，非精确值）。 */
+export function estimateContextTokens(messages: LlmMessage[]): number {
+  let chars = 0
+  for (const m of messages) {
+    if (m.role === 'user') {
+      chars += llmUserText(m.content).length
+    } else if (m.role === 'assistant') {
+      chars += (m.content ?? '').length
+      for (const tc of m.tool_calls ?? []) chars += tc.function.arguments.length
+    } else {
+      chars += m.content.length
+    }
+  }
+  return Math.ceil(chars / 4)
 }
 
 /** 最小 LlmProvider：把 LlmProvider.stream 契约透传给 llm-compat wire 层。 */

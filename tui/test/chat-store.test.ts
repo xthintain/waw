@@ -220,7 +220,100 @@ describe('resume hydrate（本地会话快照）', () => {
   })
 })
 
-describe('expandLastToolOutput（Ctrl+O，Static append-only 契约）', () => {
+describe('置顶与折叠生命周期（发送后置顶实况、完成后折叠存根、展开懒加载）', () => {
+  it('空闲发送置顶本条且交换实况；运行中插队消息开新实况交换、不抢钉', () => {
+    useChatStore.getState().addUserText('first')
+    const s = useChatStore.getState()
+    const first = s.pinnedUserId
+    expect(first).toBeTruthy()
+    expect(first && s.exchangeView[first]).toBe(-1)
+    useChatStore.getState().runStarted('r1')
+    useChatStore.getState().addUserText('queued')
+    const after = useChatStore.getState()
+    expect(after.pinnedUserId).toBe(first)
+    expect(Object.values(after.exchangeView)).toEqual([-1, -1])
+  })
+
+  it('runFinished 解钉回底并折叠本交换（存根化）', () => {
+    useChatStore.getState().addUserText('q')
+    const head = useChatStore.getState().pinnedUserId!
+    useChatStore.getState().scrollViewport(9, 100)
+    useChatStore.getState().runFinished()
+    const s = useChatStore.getState()
+    expect(s.pinnedUserId).toBeNull()
+    expect(s.scrollOffset).toBe(0)
+    expect(s.exchangeView[head]).toBe(0)
+  })
+
+  it('toggleExchange 折叠↔展开首屏一页；loadMoreExchange 增载；折叠/实况不增载', () => {
+    useChatStore.getState().addUserText('q')
+    const head = useChatStore.getState().pinnedUserId!
+    useChatStore.getState().toggleExchange(head, 20) // 实况 → 折叠
+    expect(useChatStore.getState().exchangeView[head]).toBe(0)
+    useChatStore.getState().toggleExchange(head, 20) // 折叠 → 展开一页
+    expect(useChatStore.getState().exchangeView[head]).toBe(20)
+    useChatStore.getState().loadMoreExchange(head, 240)
+    expect(useChatStore.getState().exchangeView[head]).toBe(260)
+    useChatStore.getState().toggleExchange(head, 20) // 展开 → 折叠
+    useChatStore.getState().loadMoreExchange(head, 240) // 折叠态不增载
+    expect(useChatStore.getState().exchangeView[head]).toBe(0)
+  })
+
+  it('setExchangeSummary 回填存根摘要；切会话清空', () => {
+    useChatStore.getState().addUserText('q')
+    const head = useChatStore.getState().pinnedUserId!
+    useChatStore.getState().setExchangeSummary(head, 'did things')
+    expect(useChatStore.getState().exchangeSummaries[head]).toBe('did things')
+    useChatStore.getState().setSessionMeta({ title: 'x' })
+    expect(useChatStore.getState().exchangeSummaries).toEqual({})
+  })
+
+  it('切会话与 /clear 解除置顶并清空交换视图', () => {
+    useChatStore.getState().addUserText('q')
+    expect(useChatStore.getState().pinnedUserId).not.toBeNull()
+    useChatStore.getState().setSessionMeta({ title: 'x' })
+    expect(useChatStore.getState().pinnedUserId).toBeNull()
+    expect(useChatStore.getState().exchangeView).toEqual({})
+    useChatStore.getState().addUserText('q2')
+    useChatStore.getState().clearView()
+    expect(useChatStore.getState().pinnedUserId).toBeNull()
+    expect(useChatStore.getState().exchangeView).toEqual({})
+  })
+})
+
+describe('视口滚动（全屏 alt-screen：offset 0 = 跟随最新）', () => {
+  it('scrollViewport 向上回看、向下回退，钳制 [0, maxOffset]', () => {
+    const s = useChatStore.getState()
+    s.scrollViewport(3, 100)
+    expect(useChatStore.getState().scrollOffset).toBe(3)
+    s.scrollViewport(2, 100)
+    expect(useChatStore.getState().scrollOffset).toBe(5)
+    s.scrollViewport(-10, 100)
+    expect(useChatStore.getState().scrollOffset).toBe(0)
+    s.scrollViewport(999, 10)
+    expect(useChatStore.getState().scrollOffset).toBe(10)
+  })
+
+  it('addUserText 发消息即回底；scrollToBottom 恢复跟随', () => {
+    useChatStore.getState().scrollViewport(20, 100)
+    useChatStore.getState().addUserText('back to bottom')
+    expect(useChatStore.getState().scrollOffset).toBe(0)
+    useChatStore.getState().scrollViewport(7, 100)
+    useChatStore.getState().scrollToBottom()
+    expect(useChatStore.getState().scrollOffset).toBe(0)
+  })
+
+  it('切会话与 /clear 重置滚动', () => {
+    useChatStore.getState().scrollViewport(9, 100)
+    useChatStore.getState().setSessionMeta({ title: 'next' })
+    expect(useChatStore.getState().scrollOffset).toBe(0)
+    useChatStore.getState().scrollViewport(9, 100)
+    useChatStore.getState().clearView()
+    expect(useChatStore.getState().scrollOffset).toBe(0)
+  })
+})
+
+describe('expandLastToolOutput（Ctrl+O，视口内追加完整输出）', () => {
   it('把最近工具完整输出追加为 system 块并标记 expanded', () => {
     useChatStore.getState().runStarted('r1')
     dispatch([
@@ -236,7 +329,7 @@ describe('expandLastToolOutput（Ctrl+O，Static append-only 契约）', () => {
     const tools = state.finalized.filter((b) => b.kind === 'tool')
     expect((tools[0] as { expanded: boolean }).expanded).toBe(true)
     expect(lastBlock()).toMatchObject({ kind: 'system' })
-    expect(lastBlock()?.kind === 'system' && lastBlock()?.text.includes('完整输出')).toBe(true)
+    expect(lastBlock()?.kind === 'system' && lastBlock()?.text.includes('full output')).toBe(true)
   })
 
   it('重复展开提示已展开过', () => {
@@ -250,7 +343,7 @@ describe('expandLastToolOutput（Ctrl+O，Static append-only 契约）', () => {
     ])
     useChatStore.getState().expandLastToolOutput()
     useChatStore.getState().expandLastToolOutput()
-    expect(lastBlock()).toMatchObject({ kind: 'system', text: '该工具输出已展开过' })
+    expect(lastBlock()).toMatchObject({ kind: 'system', text: 'Tool output already expanded' })
   })
 
   it('输出已释放的块给出提示而不是空块', () => {
@@ -269,11 +362,11 @@ describe('expandLastToolOutput（Ctrl+O，Static append-only 契约）', () => {
       ],
     })
     useChatStore.getState().expandLastToolOutput()
-    expect(lastBlock()?.kind === 'system' && lastBlock()?.text.includes('已释放')).toBe(true)
+    expect(lastBlock()?.kind === 'system' && lastBlock()?.text.includes('released')).toBe(true)
   })
 
   it('没有工具块时提示无可展开项', () => {
     useChatStore.getState().expandLastToolOutput()
-    expect(lastBlock()).toMatchObject({ kind: 'system', text: '没有可展开的工具输出' })
+    expect(lastBlock()).toMatchObject({ kind: 'system', text: 'No expandable tool output' })
   })
 })

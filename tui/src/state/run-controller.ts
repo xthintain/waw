@@ -5,7 +5,12 @@ import { randomUUID } from 'node:crypto'
 import { SHELL_HITL_DENY } from '@waw/shared-types'
 import type { TuiConfig } from '../config/env.js'
 import type { AgentComposition } from '../agent/composition.js'
-import type { LlmMessage } from '../agent/llm.js'
+import {
+  estimateContextTokens,
+  llmUserText,
+  type LlmMessage,
+  type LlmStreamItem,
+} from '../agent/llm.js'
 import { ActionQueue } from '../agent/action-queue.js'
 import type { PendingHitl } from '@waw/shared-types'
 import {
@@ -16,6 +21,7 @@ import {
   saveSession,
   type SessionMeta,
 } from '../local/history.js'
+import { readGitStatus } from './git-status.js'
 import { useChatStore } from './chat-store.js'
 import { HELP_TEXT, parseCommand, type ChatCommand } from './commands.js'
 import { layerLogger } from '../logging/index.js'
@@ -29,6 +35,15 @@ function formatTime(ms: number): string {
   const d = new Date(ms)
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** 流式收文本（总结顺带任务用：只取 text 项） */
+async function collectStreamText(stream: AsyncIterable<LlmStreamItem>): Promise<string> {
+  let out = ''
+  for await (const item of stream) {
+    if (item.type === 'text') out += item.text
+  }
+  return out
 }
 
 export class RunController {
@@ -59,17 +74,19 @@ export class RunController {
     const sessions = listSessions(this.config.sessionsDir)
     const latest = sessions[0]
     if (latest) {
-      this.switchToSession(latest, { notice: `已恢复最近会话：${latest.title}（/resume 可切换）` })
+      this.switchToSession(latest, {
+        notice: `Resumed latest session: ${latest.title} (/resume to switch)`,
+      })
     } else {
       this.startNewSession()
-      chat.pushSystem('新会话已创建。未找到历史会话。')
     }
     if (!this.composition.llm) {
       chat.pushSystem(
-        '⚠ 未配置 LLM apiKey，运行在 stub 演示模式（配置 ~/.waw/tui/config.json 的 llm.apiKey 或环境变量 WAW_LLM_API_KEY）',
+        '⚠ No LLM apiKey configured — running stub demo mode (set llm.apiKey in ~/.waw/tui/config.json or WAW_LLM_API_KEY)',
         'error',
       )
     }
+    this.refreshGit()
     log.info(
       {
         event: 'controller.bootstrap',
@@ -97,7 +114,7 @@ export class RunController {
     chat.addUserText(input)
     if (chat.busy) {
       this.actionQueue.pushUser(input)
-      chat.pushSystem('已加入运行队列（当前 run 结束后自动续跑）')
+      chat.pushSystem('Queued — will run when the current run finishes')
       return
     }
     await this.startRun(input)
@@ -160,11 +177,70 @@ export class RunController {
         useChatStore.getState().dispatchEvent(event)
       }
     } finally {
+      // 置钉头要在 runFinished（折叠/解钉）之前读走
+      const headId = useChatStore.getState().pinnedUserId
       this.abort = null
       this.pendingHitl = null
       this.actionQueue.clear()
       useChatStore.getState().runFinished()
+      // run 结束刷新 git（模型可能通过 shell 检出/提交）——每 run 一次，非逐帧
+      this.refreshGit()
+      // 顺带任务：本交换一段话总结（fire-and-forget，不阻塞下一 run；失败静默）
+      void this.summarizeExchange(headId)
     }
+  }
+
+  /**
+   * 顺带任务（用户设定）：run 结束后让模型一段话总结本交换，回填存根摘要行。
+   * 无 LLM（stub 模式）跳过——存根回退行数统计。
+   */
+  private async summarizeExchange(headId: string | null): Promise<void> {
+    const llm = this.composition.llm
+    if (!headId || !llm) return
+    try {
+      const exchange = this.exchangeSlice(this.messages)
+      if (!exchange) return
+      const summary = await collectStreamText(
+        llm.provider.stream(
+          [
+            {
+              role: 'user',
+              content: `Summarize the following exchange in one short line (max 12 words, same language as the assistant answer). Reply with only the summary line.\n\n${exchange}`,
+            },
+          ],
+          new AbortController().signal,
+        ),
+      )
+      const text = summary.replace(/\s+/g, ' ').trim().slice(0, 120)
+      if (text) useChatStore.getState().setExchangeSummary(headId, text)
+    } catch (err) {
+      log.info(
+        { err: String(err), headId, event: 'controller.summarize.failed' },
+        'exchange summary skipped',
+      )
+    }
+  }
+
+  /** 本交换消息切片（最后一条 user 起）：压平为 Q/A 文本供总结 */
+  private exchangeSlice(messages: LlmMessage[]): string {
+    let lastUser = -1
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i]?.role === 'user') {
+        lastUser = i
+        break
+      }
+    }
+    if (lastUser < 0) return ''
+    const parts: string[] = []
+    for (const m of messages.slice(lastUser)) {
+      if (m.role === 'user') {
+        const q = llmUserText(m.content).trim()
+        if (q) parts.push(`Q: ${q}`)
+      } else if (m.role === 'assistant' && m.content?.trim()) {
+        parts.push(`A: ${m.content.trim()}`)
+      }
+    }
+    return parts.join('\n').slice(0, 8000)
   }
 
   /** HITL Promise 桥：挂起等 respondHitl；同一时刻只会有一个 HITL（runner 串行） */
@@ -178,9 +254,10 @@ export class RunController {
     })
   }
 
-  /** 镜像消息 + JSONL 落盘（runner 每轮 notify 调；全量重写，幂等） */
+  /** 镜像消息 + JSONL 落盘（runner 每轮 notify 调；全量重写，幂等）+ 顶栏 ctx 计量更新 */
   private persist(messages: LlmMessage[]): void {
     this.messages = messages
+    this.updateContextStats(messages)
     if (!this.sessionId) return
     try {
       const meta = saveSession(this.config.sessionsDir, this.sessionId, messages)
@@ -193,6 +270,18 @@ export class RunController {
     }
   }
 
+  /** 顶栏 ctx：字符/4 估计（供应商不回传 usage 的兜底）；无 LLM 且无消息 → 不显示 */
+  private updateContextStats(messages: LlmMessage[]): void {
+    const window = this.composition.llm?.contextTokens ?? null
+    if (window == null && messages.length === 0) return
+    useChatStore.getState().setContextStats({ used: estimateContextTokens(messages), window })
+  }
+
+  /** 顶栏 git：零 spawn 读分支 + best-effort ahead（非 git 仓库 → 清空） */
+  private refreshGit(): void {
+    useChatStore.getState().setGitStatus(readGitStatus(this.config.workspaceRoot))
+  }
+
   // —— 命令 ------------------------------------------------------------------
 
   private handleCommand(command: ChatCommand): void {
@@ -200,7 +289,6 @@ export class RunController {
     switch (command.type) {
       case 'new':
         this.startNewSession(command.title)
-        chat.pushSystem(command.title ? `新会话：${command.title}` : '新会话已创建')
         return
       case 'resume':
         this.handleResume(command.pick)
@@ -215,24 +303,24 @@ export class RunController {
         const tools = this.composition.registry.list()
         const lines = tools.map((t) => `  ${t.name} — ${t.description ?? t.usage ?? ''}`)
         chat.pushSystem(
-          `当前可用工具（${tools.length}，插件接口经 ToolRegistry 扩展）：\n${lines.join('\n')}`,
+          `Available tools (${tools.length}, extend via ToolRegistry):\n${lines.join('\n')}`,
         )
         return
       }
       default:
-        chat.pushSystem(`未知命令：/${command.name}（/help 查看可用命令）`)
+        chat.pushSystem(`Unknown command: /${command.name} (/help for available commands)`)
     }
   }
 
   private handleResume(pick?: string): void {
     const chat = useChatStore.getState()
     if (chat.busy) {
-      chat.pushSystem('运行中不能切换会话（先 Esc 中断）', 'error')
+      chat.pushSystem('Cannot switch sessions while running (press Esc to interrupt)', 'error')
       return
     }
     const sessions = listSessions(this.config.sessionsDir)
     if (sessions.length === 0) {
-      chat.pushSystem('没有可恢复的会话')
+      chat.pushSystem('No sessions to resume')
       return
     }
     if (!pick) {
@@ -240,10 +328,10 @@ export class RunController {
         .slice(0, RESUME_LIST_LIMIT)
         .map(
           (s, i) =>
-            `  ${i + 1}. ${s.title}  [${formatTime(s.updatedAt)} · ${s.messageCount} 条 · ${s.id.slice(0, 8)}]`,
+            `  ${i + 1}. ${s.title}  [${formatTime(s.updatedAt)} · ${s.messageCount} msgs · ${s.id.slice(0, 8)}]`,
         )
       chat.pushSystem(
-        `可恢复会话（/resume <序号|id>）：\n${lines.join('\n')}${sessions.length > RESUME_LIST_LIMIT ? `\n  ⋯ 共 ${sessions.length} 条` : ''}`,
+        `Resumable sessions (/resume <index|id>):\n${lines.join('\n')}${sessions.length > RESUME_LIST_LIMIT ? `\n  ⋯ ${sessions.length} total` : ''}`,
       )
       return
     }
@@ -251,17 +339,17 @@ export class RunController {
       sessions.find((s) => s.id === pick || s.id.startsWith(pick!)) ??
       (/^\d+$/.test(pick) ? sessions[Number(pick) - 1] : undefined)
     if (!target) {
-      chat.pushSystem(`找不到会话：${pick}`, 'error')
+      chat.pushSystem(`Session not found: ${pick}`, 'error')
       return
     }
-    this.switchToSession(target, { notice: `已恢复会话：${target.title}` })
+    this.switchToSession(target, { notice: `Resumed session: ${target.title}` })
   }
 
   /** 切会话（/resume 或 bootstrap）：load → 镜像 → store 重挂载 + 快照 */
   private switchToSession(meta: SessionMeta, opts: { notice?: string } = {}): void {
     const loaded = loadSession(this.config.sessionsDir, meta.id)
     if (!loaded) {
-      useChatStore.getState().pushSystem(`会话文件损坏或缺失：${meta.id}`, 'error')
+      useChatStore.getState().pushSystem(`Session file corrupted or missing: ${meta.id}`, 'error')
       return
     }
     this.sessionId = loaded.meta.id
@@ -269,6 +357,7 @@ export class RunController {
     const chat = useChatStore.getState()
     chat.setSessionMeta({ title: loaded.meta.title })
     chat.hydrateBlocks(blocksFromLlmMessages(loaded.messages, chat.tools))
+    this.updateContextStats(loaded.messages)
     if (opts.notice) chat.pushSystem(opts.notice)
     log.info(
       { sessionId: loaded.meta.id, messages: loaded.messages.length, event: 'controller.resume' },
@@ -282,7 +371,7 @@ export class RunController {
     this.messages = []
     this.actionQueue.clear()
     const chat = useChatStore.getState()
-    chat.setSessionMeta({ title: title || '新会话' })
-    if (!title) chat.pushSystem('新会话已创建')
+    chat.setSessionMeta({ title: title || 'New session' })
+    this.updateContextStats([])
   }
 }

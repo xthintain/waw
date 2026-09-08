@@ -1,44 +1,200 @@
-// 聊天主视图：Static 滚动流（已完成块 → 终端原生缓冲区）+ 动态区（流式尾巴/运行工具/HITL/输入行）。
-// 键位（用户确认）：Esc 中断；Ctrl+C 运行中=中断、空闲双击退出；Ctrl+D 退出；Ctrl+O 展开最近工具输出。
-import { Box, Static, Text, useApp, useInput } from 'ink'
-import { useEffect, useRef, useState } from 'react'
+// 聊天主视图（全屏 alt-screen）：顶栏 + 视口（历史折行窗口）+ 钉固区（流式尾巴/运行工具/HITL/输入/状态栏）。
+// 帧高恒等式见 layout.frameLayout：总高恒 == rows（Ink 满屏帧路径，Windows 兼容）。
+// 键位（用户确认）：Esc 中断；Ctrl+C 运行中=中断、空闲双击退出；Ctrl+D 退出；
+// Ctrl+O 展开最近工具输出；↑/↓（滚轮经 alternate scroll 转方向键）与 PgUp/PgDn 回看历史
+//（scrollOffset 0 = 跟随最新）。滚轮 1007 模式不占用鼠标——终端原生拖选复制直接可用。
+// 输入行 useCursor 把真实终端光标钉到插入点（IME 候选框锚定）。
+import { Box, Text, useApp, useCursor, useInput, useWindowSize } from 'ink'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { SHELL_HITL_APPROVE, SHELL_HITL_DENY } from '@waw/shared-types'
-import { truncateLines } from '../state/blocks.js'
 import { useChatStore } from '../state/chat-store.js'
 import { controller } from '../runtime.js'
 import { COLOR, SYMBOL } from '../theme.js'
-import { BlockView } from './render-block.js'
+import { buildRuler, frameLayout, hitlFrameLines, RULER_WIDTH, TOPBAR_LINES } from './layout.js'
+import {
+  blockLineCount,
+  buildViewportLines,
+  clipLineTail,
+  lineWidth,
+  sliceViewport,
+  sliceWindowTop,
+  wrapLines,
+  wrapPlainText,
+  type ExchangeRange,
+  type Line,
+} from './viewport-lines.js'
+import { LineView } from './line-view.js'
 import { HitlPrompt } from './hitl-prompt.js'
 import { RunningToolRow } from './tool-call-block.js'
+import { TopBar } from './top-bar.js'
 import { StatusBar } from './status-bar.js'
-import { TextInput } from './text-input.js'
+import { useLineInput } from './text-input.js'
 
-/** 动态区流式文本只渲染尾部行数（固化进 Static 后全量可回看） */
-const STREAM_TAIL_LINES = 50
 /** Ctrl+C 双击退出窗口 */
 const DOUBLE_CTRL_C_MS = 800
+/** ↑/↓（滚轮一格）滚动行数 */
+const ARROW_SCROLL_LINES = 3
+/** 交换展开懒加载：一次增载页数（用户设定「十几页」，定 12） */
+const EXCHANGE_CHUNK_PAGES = 12
 
-function streamTail(text: string): string {
-  return truncateLines(text, 0, STREAM_TAIL_LINES).text
+/** 视口顶行最近的交换：覆盖者为 0 距离，否则取区间端点最小距离 */
+function nearestExchangeHead(ranges: Map<string, ExchangeRange>, top: number): string | null {
+  let best: string | null = null
+  let bestDist = Infinity
+  for (const [head, r] of ranges) {
+    const dist = top >= r.start && top < r.end ? 0 : top < r.start ? r.start - top : top - r.end
+    if (dist < bestDist) {
+      best = head
+      bestDist = dist
+    }
+  }
+  return best
 }
 
 export function ChatView() {
-  const chat = useChatStore()
   const { exit } = useApp()
+  const size = useWindowSize()
+  // 非 TTY（测试/尺寸事件未到）时兜底，保证帧数学不产生 NaN
+  const rows = size.rows ?? 24
+  const columns = size.columns ?? 80
   const [input, setInput] = useState('')
   const [exitHint, setExitHint] = useState(false)
   const lastCtrlC = useRef(0)
+
+  const finalized = useChatStore((s) => s.finalized)
+  const thinkingText = useChatStore((s) => s.thinkingText)
+  const agentText = useChatStore((s) => s.agentText)
+  const activeTool = useChatStore((s) => s.activeTool)
+  const activeHitl = useChatStore((s) => s.activeHitl)
+  const scrollOffset = useChatStore((s) => s.scrollOffset)
+  const pinnedUserId = useChatStore((s) => s.pinnedUserId)
+  const exchangeView = useChatStore((s) => s.exchangeView)
+  const exchangeSummaries = useChatStore((s) => s.exchangeSummaries)
 
   useEffect(() => {
     void controller.bootstrap()
   }, [])
 
-  const hitl = chat.activeHitl
+  const hitl = activeHitl
   const approval = hitl != null && hitl.kind !== 'prompt' && hitl.kind !== 'present'
+
+  // — 帧预算（layout.frameLayout 是唯一事实源；尾巴不足额时空行补齐，帧高恒定） ———
+  const hitlContentW = Math.max(2, columns - 4) // 弹层内容宽：边框 2 + padding 2
+  const hitlPromptLines = useMemo(
+    () => (hitl ? wrapPlainText(hitl.prompt, hitlContentW) : []),
+    [hitl, hitlContentW],
+  )
+  const hitlLines = hitl ? hitlFrameLines(hitlPromptLines.length, hitl.command != null) : 0
+  const streaming = Boolean(thinkingText || agentText)
+
+  // — 视口：块列表 → 交换三态物化（viewport-lines 缓存）→ 置顶/滚动窗口切片 ——————
+  // 内容宽度让出右侧标尺列（RULER_WIDTH），标尺随视口行渲染
+  const contentW = Math.max(2, columns - RULER_WIDTH)
+  const build = useMemo(
+    () => buildViewportLines(finalized, contentW, exchangeView, exchangeSummaries),
+    [finalized, contentW, exchangeView, exchangeSummaries],
+  )
+  const allLines = build.lines
+  // 置顶锚定：run 进行中问题块钉视口顶（实况全量渲染；runFinished 折叠存根并解钉）
+  const pinnedBlock =
+    pinnedUserId != null ? finalized.find((b) => b.id === pinnedUserId) : undefined
+  const pinnedLines = pinnedBlock ? blockLineCount(pinnedBlock, contentW) : 0
+  const pinnedStart = pinnedBlock ? build.ranges.get(pinnedBlock.id)?.start : undefined
+
+  const budget = frameLayout(rows, {
+    hintLines: exitHint ? 1 : 0,
+    toolActive: activeTool != null,
+    hitlLines,
+    streaming,
+    pinnedLines,
+  })
+
+  // 置顶期 offset 语义 = 锚点之上回看行数（钳到锚点）；常规期 = 距底部行数
+  const maxOffset =
+    pinnedStart != null ? pinnedStart : Math.max(0, allLines.length - budget.viewportH)
+  // 视口顶绝对行号（置顶窗/底锚窗共用；标尺与 Ctrl+E 复用）
+  const viewTop =
+    pinnedStart != null
+      ? Math.max(0, pinnedStart - Math.min(scrollOffset, pinnedStart))
+      : Math.max(0, allLines.length - scrollOffset - budget.viewportH)
+  const visible = useMemo(() => {
+    if (pinnedStart != null) {
+      return sliceWindowTop(allLines, viewTop, budget.viewportH)
+    }
+    return sliceViewport(allLines, scrollOffset, budget.viewportH)
+  }, [allLines, pinnedStart, viewTop, scrollOffset, budget.viewportH])
+
+  // 右侧标尺（minimap）：每段交换一行标记，翻页出屏仍可见；可滚动时示出窗位
+  const ruler = useMemo(
+    () =>
+      buildRuler({
+        height: Math.max(1, budget.viewportH),
+        total: allLines.length,
+        top: viewTop,
+        exchanges: Array.from(build.ranges, ([head, r]) => ({
+          line: r.start,
+          live: head === pinnedUserId,
+        })),
+      }),
+    [budget.viewportH, allLines.length, viewTop, build, pinnedUserId],
+  )
+  const blankRuler = ' '.repeat(RULER_WIDTH)
+
+  // 懒加载：视口顶触达展开交换的 ⋯ 标记行（range 且 hidden>0）→ 增载 12 页；
+  // 标记上移出视口即停。底锚偏移下增载内容插在视口之上，加载时画面不跳。
+  useEffect(() => {
+    if (pinnedStart != null) return // 实况置顶不参与懒加载
+    const bottom = allLines.length - scrollOffset
+    const top = Math.max(0, bottom - budget.viewportH)
+    for (const [head, range] of build.ranges) {
+      const loaded = exchangeView[head] ?? 0
+      if (loaded > 0 && range.hidden > 0 && range.start >= top && range.start <= bottom) {
+        useChatStore
+          .getState()
+          .loadMoreExchange(head, EXCHANGE_CHUNK_PAGES * Math.max(1, budget.viewportH))
+        return // 一帧一档，余量由下一帧级联
+      }
+    }
+  }, [allLines, scrollOffset, budget.viewportH, build, exchangeView, pinnedStart])
+
+  const thinkingTail = thinkingText
+    ? agentText
+      ? Math.floor(budget.tailMax / 2)
+      : budget.tailMax
+    : 0
+  const agentTail = agentText ? (thinkingText ? Math.ceil(budget.tailMax / 2) : budget.tailMax) : 0
+  const thinkingTailLines = useMemo(() => {
+    if (!thinkingText || thinkingTail === 0) return []
+    return wrapLines(
+      [[{ text: `✻ ${thinkingText}`, color: COLOR.thinking, dim: true }]],
+      columns,
+    ).slice(-thinkingTail)
+  }, [thinkingText, thinkingTail, columns])
+  const agentTailLines = useMemo(() => {
+    if (!agentText || agentTail === 0) return []
+    return wrapLines([[{ text: agentText }]], columns).slice(-agentTail)
+  }, [agentText, agentTail, columns])
+  // 尾巴区实际内容不足预算 → 空行补齐（否则帧高塌缩退回底锚）
+  const tailPad = Math.max(0, budget.tailMax - thinkingTailLines.length - agentTailLines.length)
+
+  // 滚动上限随折行/resize 变化，经 ref 喂事件闭包
+  const viewportRef = useRef({ maxOffset })
+  viewportRef.current = { maxOffset }
 
   useInput((ch, key) => {
     if (key.escape) {
-      if (chat.busy) controller.interrupt()
+      if (useChatStore.getState().busy) controller.interrupt()
+      return
+    }
+    if (key.upArrow || key.downArrow) {
+      const delta = (key.upArrow ? 1 : -1) * ARROW_SCROLL_LINES
+      useChatStore.getState().scrollViewport(delta, viewportRef.current.maxOffset)
+      return
+    }
+    if (key.pageUp || key.pageDown) {
+      const page = Math.max(1, budget.viewportH)
+      const delta = (key.pageUp ? 1 : -1) * page
+      useChatStore.getState().scrollViewport(delta, viewportRef.current.maxOffset)
       return
     }
     if (key.return) {
@@ -61,7 +217,7 @@ export function ChatView() {
     }
     if (key.ctrl) {
       if (ch === 'c') {
-        if (chat.busy) {
+        if (useChatStore.getState().busy) {
           controller.interrupt()
           return
         }
@@ -80,7 +236,15 @@ export function ChatView() {
         return
       }
       if (ch === 'o') {
-        chat.expandLastToolOutput()
+        useChatStore.getState().expandLastToolOutput()
+        return
+      }
+      if (ch === 'e') {
+        // 折叠/展开目标交换：视口顶最近的交换；展开首屏 = 一页（自尾部物化）
+        const target = nearestExchangeHead(build.ranges, viewTop)
+        if (target) {
+          useChatStore.getState().toggleExchange(target, Math.max(1, budget.viewportH))
+        }
         return
       }
       return
@@ -93,29 +257,64 @@ export function ChatView() {
     }
   })
 
+  useLineInput(input, setInput, !approval)
+
+  // — 输入行显示 + 真实终端光标定位（useCursor 语义：x/y 0-based 自输出顶部） ——————
+  const { setCursorPosition } = useCursor()
+  const inputTextBudget = Math.max(1, columns - 2) // '❯ ' 前缀 2 列
+  const clippedInput = clipLineTail([{ text: input }], inputTextBudget)
+  const inputLine: Line = [{ text: `${SYMBOL.user} `, color: COLOR.accent }, ...clippedInput]
+  const approvalLine: Line = [
+    { text: `${SYMBOL.user} `, color: COLOR.accent },
+    { text: '(awaiting approval: Y approve / n deny)', dim: true },
+  ]
+  const inputRowY =
+    TOPBAR_LINES +
+    budget.viewportH +
+    tailPad +
+    thinkingTailLines.length +
+    agentTailLines.length +
+    (activeTool ? 1 : 0) +
+    hitlLines
+  // render 期写入（useCursor 的 insertion effect 在 commit 时读取传播到 log-update）。
+  // y 补偿 +1：Ink 7.1.1 满屏帧输出不带尾换行（ink.js:755 outputToRender），log-update 的
+  // buildCursorSuffix 假设写帧后光标在「第 N 行行首」——实际停在最后一行行尾（第 N-1 行），
+  // 上移量多算一格，光标会落在 y-1（探针实证：6 行帧 y=4 → ESC[2A 落第 3 行）。
+  // 非满屏降级帧（罕见）走 output+'\n' 路径时不需补偿，会偏高一行——已知取舍。
+  setCursorPosition(approval ? undefined : { x: 2 + lineWidth(clippedInput), y: inputRowY + 1 })
+
   return (
     <Box flexDirection="column">
-      <Static key={chat.generation} items={chat.finalized}>
-        {(block) => <BlockView key={block.id} block={block} />}
-      </Static>
-      {chat.thinkingText ? (
-        <Text dimColor color={COLOR.thinking}>
-          ✻ {streamTail(chat.thinkingText)}
-        </Text>
-      ) : null}
-      {chat.agentText ? <Text>{streamTail(chat.agentText)}</Text> : null}
-      {chat.activeTool ? <RunningToolRow block={chat.activeTool} /> : null}
-      {hitl ? <HitlPrompt hitl={hitl} approval={approval} /> : null}
-      <Box>
-        <Text color={COLOR.accent}>{SYMBOL.user} </Text>
-        {approval ? (
-          <Text dimColor>（等待批准：Y 批准 / n 拒绝）</Text>
-        ) : (
-          <TextInput value={input} onChange={setInput} enabled={!approval} />
-        )}
-      </Box>
+      <TopBar />
+      {visible.map((line, i) => (
+        <LineView
+          key={`v${i}`}
+          line={[
+            ...line,
+            {
+              text: ruler[i] ?? blankRuler,
+              color: COLOR.ghostFaint,
+              dim: true,
+            },
+          ]}
+        />
+      ))}
+      {Array.from({ length: tailPad }, (_, i) => (
+        <Text key={`p${i}`}> </Text>
+      ))}
+      {thinkingTailLines.map((line, i) => (
+        <LineView key={`t${i}`} line={line} />
+      ))}
+      {agentTailLines.map((line, i) => (
+        <LineView key={`a${i}`} line={line} />
+      ))}
+      {activeTool ? <RunningToolRow block={activeTool} /> : null}
+      {hitl ? <HitlPrompt hitl={hitl} approval={approval} promptLines={hitlPromptLines} /> : null}
+      <LineView line={approval ? approvalLine : inputLine} />
       <StatusBar />
-      {exitHint ? <Text dimColor>再按一次 Ctrl+C 退出（运行中退出将中断当前 run）</Text> : null}
+      {exitHint ? (
+        <Text dimColor>Press Ctrl+C again to exit (interrupts the run while running)</Text>
+      ) : null}
     </Box>
   )
 }

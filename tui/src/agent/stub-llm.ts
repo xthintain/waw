@@ -57,5 +57,6 @@ function extractUserText(messages: LlmMessage[]): string {
 }
 
 function buildReply(prompt: string): string {
-  return `[stub-llm] 已收到输入（${prompt.length} 字符）：${prompt.slice(0, 40)}${prompt.length > 40 ? '…' : ''}。配置 apiKey（~/.waw/tui/config.json 或 WAW_LLM_API_KEY）后将切换为真实模型。`
+  const clipped = prompt.slice(0, 40)
+  return `[stub-llm] received input (${prompt.length} chars): ${clipped}${prompt.length > 40 ? '…' : ''}. Configure apiKey (~/.waw/tui/config.json or WAW_LLM_API_KEY) to switch to a real model.`
 }

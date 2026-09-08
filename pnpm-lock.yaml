@@ -379,6 +379,9 @@ importers:
       react:
         specifier: ^19.2.0
         version: 19.2.8
+      string-width:
+        specifier: ^8.2.2
+        version: 8.2.2
       zustand:
         specifier: ^5.0.2
         version: 5.0.14(@types/react@19.2.18)(react@19.2.8)
