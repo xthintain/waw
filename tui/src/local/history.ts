@@ -9,6 +9,7 @@ import type { LlmMessage } from '../agent/llm.js'
 import { llmUserText } from '../agent/llm.js'
 import {
   resolveToolDescription,
+  resolveToolSource,
   toolResultText,
   toolSummary,
   type Block,
@@ -163,12 +164,15 @@ export function blocksFromLlmMessages(
         } catch {
           args = undefined
         }
+        const source = catalog ? resolveToolSource(catalog, tc.function.name) : undefined
         const block: ToolBlock = {
           id: `m-${blocks.length}`,
           kind: 'tool',
           ts,
           tool: tc.function.name,
           description: catalog ? resolveToolDescription(catalog, tc.function.name) : undefined,
+          pluginId: source?.pluginId,
+          pluginName: source?.pluginName,
           summary: toolSummary(tc.function.name, args),
           status: 'running',
           startedAt: ts,

@@ -25,6 +25,8 @@ export const SYMBOL = {
   elide: '⋯',
   hline: '─',
   pending: '◌',
+  /** 插件激活槽位（状态栏 ⧉ l/m） */
+  slots: '⧉',
 } as const
 
 /** 毫秒 → 人类可读（工具耗时） */

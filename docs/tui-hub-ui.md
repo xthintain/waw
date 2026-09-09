@@ -73,8 +73,10 @@ agent 文本流…                                   │
 │ rule: blacklist · rm -rf *                   │
 │ [Y] approve  [n] deny  [E] deny+explain  Esc │
 ❯                                              │
-● gpt-4o (stub demo, no apiKey)  运行中 ◌ 2/3 · plugins ●2 ○1 · /hub /help
+● gpt-4o (stub demo, no apiKey)  ⠋ running · plugins ●2 ○1 ✗0 · ⧉ 2/∞ · tools 17 · /help
 ```
+
+（状态行为实际渲染段序：busy 用 Braille spinner 帧、插件三态计数、槽位 `⧉ l/m`（无上限恒 `∞`）、工具总数恒显。）
 
 （左列内容宽 = columns - RULER_WIDTH；右 ruler 如现状）
 

@@ -1,10 +1,12 @@
 // 块模型测试：截断 / 折叠预览 / 参数摘要 / 结果文本上限 / 输出释放窗口 / memory_sync hydrate。
 import { describe, expect, it } from 'vitest'
+import type { ToolDefinition } from '@waw/shared-types'
 import {
   blocksFromSessionMessages,
   MAX_OUTPUT_CHARS,
   OUTPUT_RELEASE_AFTER,
   releaseOldOutputs,
+  resolveToolSource,
   toolDisplayOutput,
   toolResultText,
   toolSummary,
@@ -137,6 +139,80 @@ describe('releaseOldOutputs', () => {
     const cursor = releaseOldOutputs(blocks, 0)
     expect(cursor).toBe(0)
     expect((blocks[0] as ToolBlock).output).toBe('keep')
+  })
+})
+
+describe('ToolBlock 工具源插件（pluginId/pluginName）', () => {
+  it('toolBlockFromRun 从 catalog 填充插件源；无源字段不填充', () => {
+    const catalog = {
+      'fs::read_file': {
+        name: 'fs::read_file',
+        inputSchema: { type: 'object', properties: {} },
+        pluginId: 'filesystem',
+        pluginName: 'fs2',
+      },
+      'shell::exec': { name: 'shell::exec', inputSchema: { type: 'object', properties: {} } },
+    } as Record<string, ToolDefinition>
+    const messages = [
+      {
+        id: 'm1',
+        role: 'assistant',
+        text: '',
+        createdAt: '2026-09-07T00:00:00Z',
+        blocks: [
+          {
+            kind: 'tool',
+            run: {
+              callId: 'c1',
+              tool: 'fs::read_file',
+              args: { path: 'a' },
+              status: 'ok',
+              startedAt: 1,
+              finishedAt: 2,
+              result: { content: [{ type: 'text', text: 'ok' }], isError: false },
+            },
+          },
+          {
+            kind: 'tool',
+            run: {
+              callId: 'c2',
+              tool: 'shell::exec',
+              args: {},
+              status: 'ok',
+              startedAt: 3,
+              finishedAt: 4,
+              result: { content: [{ type: 'text', text: 'ok' }], isError: false },
+            },
+          },
+        ],
+      },
+    ] as never
+    const blocks = blocksFromSessionMessages(messages, catalog)
+    const tools = blocks.filter((b) => b.kind === 'tool')
+    expect(tools[0]).toMatchObject({
+      tool: 'fs::read_file',
+      pluginId: 'filesystem',
+      pluginName: 'fs2',
+    })
+    expect((tools[1] as ToolBlock).pluginId).toBeUndefined()
+    expect((tools[1] as ToolBlock).pluginName).toBeUndefined()
+  })
+
+  it('resolveToolSource：有插件字段取两字段；无/未知目录返回 undefined', () => {
+    const catalog = {
+      'fs::read_file': {
+        name: 'fs::read_file',
+        inputSchema: { type: 'object', properties: {} },
+        pluginId: 'filesystem',
+        pluginName: 'fs2',
+      },
+    } as Record<string, ToolDefinition>
+    expect(resolveToolSource(catalog, 'fs::read_file')).toEqual({
+      pluginId: 'filesystem',
+      pluginName: 'fs2',
+    })
+    expect(resolveToolSource(catalog, 'nope')).toBeUndefined()
+    expect(resolveToolSource({}, 'fs::read_file')).toBeUndefined()
   })
 })
 

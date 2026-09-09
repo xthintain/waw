@@ -11,6 +11,7 @@ import {
   OUTPUT_TAIL_LINES,
   releaseOldOutputs,
   resolveToolDescription,
+  resolveToolSource,
   toolResultText,
   toolSummary,
   truncateLines,
@@ -33,6 +34,21 @@ export interface LlmMeta {
 export interface ContextStats {
   used: number
   window: number | null
+}
+
+/** 状态栏插件/工具统计（run-controller 刷新；null = 不显示 plugins/⧉ 段） */
+export interface PluginSummary {
+  /** hub.list() 非 builtin 中 loaded=true 计数（含 env） */
+  connected: number
+  /** 未 loaded 且非 error 计数 */
+  idle: number
+  /** status==='error' 计数 */
+  error: number
+  /** 激活槽位占用（hub.slots.queue.length）/ 上限（getMaxLoadedPlugins；TUI 恒 ∞） */
+  loaded: number
+  maxLoaded: number
+  /** registry 工具总数 */
+  toolCount: number
 }
 
 interface ChatState {
@@ -73,6 +89,8 @@ interface ChatState {
   hubExpandedDs: Record<string, boolean>
   hubMode: HubMode
   hubDraft: string
+  /** 状态栏插件/工具统计（run-controller 刷新；全局，不随切会话重置） */
+  pluginSummary: PluginSummary | null
 
   openHub: () => void
   closeHub: () => void
@@ -84,6 +102,7 @@ interface ChatState {
 
   setTools: (tools: ToolDefinition[]) => void
   setLlmMeta: (meta: LlmMeta) => void
+  setPluginSummary: (summary: PluginSummary | null) => void
   setGitStatus: (status: { branch: string; ahead: number } | null) => void
   setContextStats: (stats: ContextStats | null) => void
   setSessionMeta: (info: { title: string }) => void
@@ -160,6 +179,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     hubExpandedDs: {},
     hubMode: 'browse',
     hubDraft: '',
+    pluginSummary: null,
 
     openHub: () => set({ hubOpen: true, hubMode: 'browse', hubDraft: '', hubSelection: 0 }),
     closeHub: () => set({ hubOpen: false, hubMode: 'browse', hubDraft: '' }),
@@ -184,6 +204,8 @@ export const useChatStore = create<ChatState>((set, get) => {
     setTools: (tools) => set({ tools: Object.fromEntries(tools.map((t) => [t.name, t])) }),
 
     setLlmMeta: (llmMeta) => set({ llmMeta }),
+
+    setPluginSummary: (pluginSummary) => set({ pluginSummary }),
 
     setGitStatus: (status) =>
       set({ gitBranch: status?.branch ?? null, gitAhead: status?.ahead ?? 0 }),
@@ -302,6 +324,7 @@ export const useChatStore = create<ChatState>((set, get) => {
             append(abandoned)
             set({ activeTool: null })
           }
+          const source = resolveToolSource(get().tools, event.tool)
           const block: ToolBlock = {
             id: event.callId,
             kind: 'tool',
@@ -309,6 +332,8 @@ export const useChatStore = create<ChatState>((set, get) => {
             tool: event.tool,
             description: resolveToolDescription(get().tools, event.tool),
             summary: toolSummary(event.tool, event.args),
+            pluginId: source?.pluginId,
+            pluginName: source?.pluginName,
             status: 'running',
             startedAt: Date.now(),
             expanded: false,
@@ -530,5 +555,6 @@ export function resetChatStoreForTest(): void {
     hubExpandedDs: {},
     hubMode: 'browse',
     hubDraft: '',
+    pluginSummary: null,
   })
 }

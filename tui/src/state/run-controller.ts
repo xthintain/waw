@@ -15,6 +15,7 @@ import {
 import { ActionQueue } from '../agent/action-queue.js'
 import { RunToolSurface } from '../agent/tools/tool-surface.js'
 import { PROTECTED_TOOL_NAMES } from '../agent/tools/tool-management.tools.js'
+import { BUILTIN_PLUGIN_ID } from '../agent/tools/builtin-ids.js'
 import {
   blocksFromLlmMessages,
   listSessions,
@@ -96,6 +97,7 @@ export class RunController {
       )
     }
     this.refreshGit()
+    this.refreshPluginSummary()
     log.info(
       {
         event: 'controller.bootstrap',
@@ -236,6 +238,7 @@ export class RunController {
       useChatStore.getState().runFinished()
       // run 结束刷新 git（模型可能通过 shell 检出/提交）——每 run 一次，非逐帧
       this.refreshGit()
+      this.refreshPluginSummary()
       // 顺带任务：本交换一段话总结（fire-and-forget，不阻塞下一 run；失败静默）
       void this.summarizeExchange(headId)
     }
@@ -333,6 +336,25 @@ export class RunController {
     useChatStore.getState().setGitStatus(readGitStatus(this.config.workspaceRoot))
   }
 
+  /** 状态栏插件电平/工具计数：hub.list 非 builtin 三态 + loadSummary + registry 总数 */
+  private refreshPluginSummary(): void {
+    try {
+      const entries = this.composition.pluginHub.list().filter((e) => e.id !== BUILTIN_PLUGIN_ID)
+      const slots = this.composition.pluginHub.loadSummary()
+      useChatStore.getState().setPluginSummary({
+        connected: entries.filter((e) => e.loaded).length,
+        idle: entries.filter((e) => !e.loaded && e.status !== 'error').length,
+        error: entries.filter((e) => e.status === 'error').length,
+        loaded: slots.loaded,
+        maxLoaded: slots.max,
+        toolCount: this.composition.registry.list().length,
+      })
+    } catch (err) {
+      // 状态栏是装饰：hub/registry 读取失败不顶替主流程异常，降级为日志
+      log.warn({ err: String(err) }, 'refreshPluginSummary failed')
+    }
+  }
+
   // —— 命令 ------------------------------------------------------------------
 
   private handleCommand(command: ChatCommand): void {
@@ -424,6 +446,7 @@ export class RunController {
     }
     if (receipt) chat.pushSystem(receipt)
     chat.hubSetData(this.currentHubEntries())
+    this.refreshPluginSummary()
   }
 
   /** Enter 提交（configure/import 表单）：解析 hubDraft → hub.update / importFromConfig */
@@ -476,6 +499,7 @@ export class RunController {
     chat.pushSystem(`configured ${sel.name}`)
     chat.hubSetMode('browse')
     chat.hubSetData(this.currentHubEntries())
+    this.refreshPluginSummary()
   }
 
   private async submitImport(chat: ReturnType<typeof useChatStore.getState>): Promise<void> {
@@ -502,6 +526,7 @@ export class RunController {
     }
     chat.hubSetMode('browse')
     chat.hubSetData(this.currentHubEntries())
+    this.refreshPluginSummary()
   }
 
   private handleResume(pick?: string): void {

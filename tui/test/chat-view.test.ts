@@ -135,6 +135,42 @@ describe('ChatView 满屏帧（renderToString smoke）', () => {
     expect(lines[22]).toContain('❯')
   })
 
+  it('运行中工具行：elapsed + 插件源段（恒 1 行）；无源插件不显示插件段', () => {
+    useChatStore.setState({ llmMeta: { model: 'm', stub: false } })
+    useChatStore.getState().setTools([
+      {
+        name: 'fs::read_file',
+        inputSchema: { type: 'object', properties: {} },
+        pluginId: 'filesystem',
+        pluginName: 'fs2',
+      },
+      { name: 'shell::exec', inputSchema: { type: 'object', properties: {} } },
+    ] as never)
+    useChatStore.getState().runStarted('r1')
+    useChatStore.getState().dispatchEvent({
+      type: 'tool_call',
+      callId: 'c1',
+      tool: 'fs::read_file',
+      args: { path: 'package.json' },
+    } as never)
+    let lines = strippedLines()
+    expect(lines).toHaveLength(24)
+    let row = lines.find((l) => l.includes('fs::read_file'))
+    expect(row).toBeTruthy()
+    expect(row).toContain('package.json')
+    expect(row).toMatch(/· \d+ms/)
+    expect(row).toContain('· fs2')
+    // 无源插件：elapsed 段仍显示，插件段不显示
+    useChatStore
+      .getState()
+      .dispatchEvent({ type: 'tool_call', callId: 'c2', tool: 'shell::exec', args: {} } as never)
+    lines = strippedLines()
+    row = lines.find((l) => l.includes('shell::exec'))
+    expect(row).toBeTruthy()
+    expect(row).toMatch(/· \d+ms/)
+    expect(row).not.toContain('fs2')
+  })
+
   it('完成后折叠：整段交换存根化为两行（问题底色行 + 摘要行），帧高不变', () => {
     useChatStore.setState({ llmMeta: { model: 'm', stub: false } })
     useChatStore.getState().addUserText('hello')

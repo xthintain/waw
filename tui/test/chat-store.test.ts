@@ -92,6 +92,31 @@ describe('工具事件', () => {
     expect((toolBlocks[0] as { elapsedMs?: number }).elapsedMs).toBeGreaterThanOrEqual(0)
   })
 
+  it('tool_call 从 tools 目录填充工具源插件（pluginId/pluginName）；无源字段不填充', () => {
+    useChatStore.getState().setTools([
+      {
+        name: 'greet',
+        inputSchema: { type: 'object', properties: {} },
+        source: 'mcp',
+        pluginId: 'p1',
+        pluginName: 'demo',
+      },
+      { name: 'echo', inputSchema: { type: 'object', properties: {} } },
+    ] as ToolDefinition[])
+    useChatStore.getState().runStarted('r1')
+    dispatch([
+      { type: 'tool_call', callId: 'c1', tool: 'greet', args: {} },
+      { type: 'tool_call', callId: 'c2', tool: 'echo', args: {} },
+    ])
+    const state = useChatStore.getState()
+    expect(state.activeTool?.id).toBe('c2')
+    expect(state.activeTool?.pluginId).toBeUndefined()
+    expect(state.activeTool?.pluginName).toBeUndefined()
+    // 前一个被中断收尾进 finalized，仍带源字段
+    const tools = state.finalized.filter((b) => b.kind === 'tool')
+    expect(tools[0]).toMatchObject({ tool: 'greet', pluginId: 'p1', pluginName: 'demo' })
+  })
+
   it('连续工具块之间自动加分割线标记（用户设定）', () => {
     useChatStore.getState().runStarted('r1')
     dispatch([

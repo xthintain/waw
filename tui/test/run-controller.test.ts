@@ -136,6 +136,22 @@ describe('bootstrap', () => {
     expect(lastSystemText()).toContain('stub demo mode')
   })
 
+  it('bootstrap 末尾刷新 pluginSummary（空 hub：plugins 0 计数 + ⧉ 0/∞ + tools=1）', async () => {
+    const controller = new RunController(
+      makeComposition(() => Promise.resolve()),
+      makeConfig(freshDir()),
+    )
+    await controller.bootstrap()
+    expect(useChatStore.getState().pluginSummary).toEqual({
+      connected: 0,
+      idle: 0,
+      error: 0,
+      loaded: 0,
+      maxLoaded: Number.POSITIVE_INFINITY,
+      toolCount: 1,
+    })
+  })
+
   it('有历史会话：恢复最近一条并 hydrate 快照', async () => {
     const config = makeConfig(freshDir())
     const meta = newSessionMeta('D:/ws', '旧会话')
@@ -230,6 +246,19 @@ describe('send：普通消息开 run', () => {
     expect(runParams.tools).toBeInstanceOf(Function)
     const files = readdirSync(config.sessionsDir).filter((f) => f.endsWith('.jsonl'))
     expect(files.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('run 结束后 pluginSummary 仍填充（刷新点：startRun finally）', async () => {
+    const composition = makeComposition(async (params, emit) => {
+      emit({ type: 'token', text: 'x', requestId: 'r' })
+      emit({ type: 'done', requestId: 'r' })
+    })
+    const controller = new RunController(composition, makeConfig(freshDir()))
+    await controller.bootstrap()
+    expect(useChatStore.getState().pluginSummary).not.toBeNull()
+    await controller.send('hi')
+    expect(useChatStore.getState().pluginSummary).not.toBeNull()
+    expect(useChatStore.getState().pluginSummary?.toolCount).toBe(1)
   })
 
   it('busy 时第二条消息入队（不直接开 run）', async () => {
@@ -373,6 +402,31 @@ describe('hub 面板动作（composition 真实 hub + 临时目录）', () => {
     expect(lastSystemText()).toBe('loaded demo')
     expect(hub.isLoaded(pluginId)).toBe(true)
     expect(useChatStore.getState().hubEntries.find((e) => e.kind === 'plugin')?.loaded).toBe(true)
+  })
+
+  it('hub 动作后 pluginSummary 刷新：load → connected/loaded +1；remove → 归零', async () => {
+    const { controller, pluginIdx } = await openPanelWithPlugin()
+    expect(useChatStore.getState().pluginSummary).toMatchObject({
+      connected: 0,
+      loaded: 0,
+      toolCount: 1,
+    })
+    useChatStore.setState({ hubSelection: pluginIdx })
+    await controller.hubAction({ type: 'load' })
+    expect(useChatStore.getState().pluginSummary).toMatchObject({
+      connected: 1,
+      idle: 0,
+      error: 0,
+      loaded: 1,
+    })
+    useChatStore.setState({ hubSelection: pluginIdx })
+    await controller.hubAction({ type: 'remove' })
+    expect(useChatStore.getState().pluginSummary).toMatchObject({
+      connected: 0,
+      idle: 0,
+      error: 0,
+      loaded: 0,
+    })
   })
 
   it('已 loaded 再 load：回执 already loaded（幂等）', async () => {

@@ -212,4 +212,45 @@ describe('blocksFromLlmMessages（resume 快照）', () => {
     expect(blocks).toHaveLength(2)
     expect((blocks[1] as { separatorBefore?: boolean }).separatorBefore).toBe(true)
   })
+
+  it('有 catalog：工具块填充 pluginId/pluginName（与 toolBlockFromRun 同源）', () => {
+    const messages: LlmMessage[] = [
+      {
+        role: 'assistant',
+        tool_calls: [
+          {
+            id: 'c1',
+            type: 'function',
+            function: { name: 'fs::read_file', arguments: '{"path":"x"}' },
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'c1',
+        content: JSON.stringify({ content: [{ type: 'text', text: 'ok' }] }),
+      },
+    ]
+    const catalog = {
+      'fs::read_file': {
+        name: 'fs::read_file',
+        description: 'Read',
+        inputSchema: { type: 'object' as const, properties: {} },
+        source: 'mcp' as const,
+        pluginId: 'p1',
+        pluginName: 'filesystem',
+      },
+    }
+    const blocks = blocksFromLlmMessages(messages, catalog)
+    expect(blocks[0]).toMatchObject({
+      kind: 'tool',
+      pluginId: 'p1',
+      pluginName: 'filesystem',
+    })
+    // 无 catalog：源字段 undefined
+    const bare = blocksFromLlmMessages(messages)
+    const t = bare[0] as { pluginId?: string; pluginName?: string }
+    expect(t.pluginId).toBeUndefined()
+    expect(t.pluginName).toBeUndefined()
+  })
 })

@@ -49,6 +49,7 @@ import {
 import {
   bumpUsage,
   emptySlotState,
+  getMaxLoadedPlugins,
   PluginSlotStore,
   type PluginSlotState,
 } from './plugin-load-slots.js'
@@ -909,5 +910,10 @@ export class PluginHubService {
     }
     this.registry.unregisterByPluginId(id)
     this.runtime.delete(id)
+  }
+
+  /** 状态栏插件电平：loaded 槽位占用（queue）与上限 */
+  loadSummary(): { loaded: number; max: number } {
+    return { loaded: this.slots.queue.length, max: getMaxLoadedPlugins() }
   }
 }

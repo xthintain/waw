@@ -46,6 +46,10 @@ export interface ToolBlock extends BaseBlock {
   description?: string
   /** 参数摘要（command/query 等首个有效字段，截断 80 字符） */
   summary?: string
+  /** 工具源插件（ToolDefinition.pluginId；内置工具无） */
+  pluginId?: string
+  /** 工具源插件名（ToolDefinition.pluginName；内置工具无） */
+  pluginName?: string
   status: 'running' | 'ok' | 'error'
   startedAt: number
   elapsedMs?: number
@@ -152,6 +156,16 @@ export function resolveToolDescription(
   return catalog[name]?.description
 }
 
+/** 工具目录 → 源插件（ToolDefinition.pluginId/pluginName；内置工具/未知源 → undefined） */
+export function resolveToolSource(
+  catalog: Record<string, ToolDefinition>,
+  name: string,
+): { pluginId?: string; pluginName?: string } | undefined {
+  const def = catalog[name]
+  if (!def?.pluginId && !def?.pluginName) return undefined
+  return { pluginId: def.pluginId, pluginName: def.pluginName }
+}
+
 /** CallToolResult → 纯文本（content 拼接 + 字符上限） */
 export function toolResultText(result: CallToolResult): string {
   const parts = result.content.map((c) => (c.type === 'text' ? c.text : JSON.stringify(c.json)))
@@ -183,6 +197,7 @@ function toolBlockFromRun(
   run: SessionToolRun,
   catalog: Record<string, ToolDefinition> | undefined,
 ): ToolBlock {
+  const source = catalog ? resolveToolSource(catalog, run.tool) : undefined
   return {
     id: `m-${run.callId}`,
     kind: 'tool',
@@ -190,6 +205,8 @@ function toolBlockFromRun(
     tool: run.tool,
     description: catalog ? resolveToolDescription(catalog, run.tool) : undefined,
     summary: toolSummary(run.tool, run.args),
+    pluginId: source?.pluginId,
+    pluginName: source?.pluginName,
     status: run.status === 'error' ? 'error' : 'ok',
     startedAt: run.startedAt,
     elapsedMs: run.finishedAt ? run.finishedAt - run.startedAt : undefined,

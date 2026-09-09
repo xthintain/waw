@@ -144,6 +144,17 @@ describe('PluginHubService 生命周期方法（Task 10）', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  it('loadSummary：空 hub → {0,∞}；安装未加载仍 {0,∞}；loadPlugin 后 {1,∞}', async () => {
+    const { dir, hub } = setUp()
+    expect(hub.loadSummary()).toEqual({ loaded: 0, max: Number.POSITIVE_INFINITY })
+    const entry = await hub.installLocalDir(dir, { name: 'demo' })
+    expect(hub.loadSummary()).toEqual({ loaded: 0, max: Number.POSITIVE_INFINITY })
+    await hub.loadPlugin(entry.id)
+    expect(hub.loadSummary()).toEqual({ loaded: 1, max: Number.POSITIVE_INFINITY })
+    await hub.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   it('remove 不删 installDir 根；installLocalDir 拒绝越界 name（. / .. / 分隔符）', async () => {
     const { dir, store, hub } = setUp()
     const installRoot = join(dir, 'p')
