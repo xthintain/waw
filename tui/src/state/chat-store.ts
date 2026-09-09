@@ -20,9 +20,8 @@ import {
   type Block,
   type ToolBlock,
 } from './blocks.js'
-import type { HubPanelEntry } from './hub-panel.js'
+import type { HubPanelEntry, HubMode } from './hub-panel.js'
 import { wrapSelection } from './hub-panel.js'
-import type { HubMode } from './hub-panel.js'
 
 /** LLM 元信息（status-bar 显示；stub=true 显示演示警示） */
 export interface LlmMeta {
@@ -373,6 +372,7 @@ export const useChatStore = create<ChatState>((set, get) => {
               prompt: event.prompt,
               kind: event.kind ?? 'prompt',
               command: event.shell?.command,
+              matchedRule: event.shell?.matchedRule,
             },
           })
           return

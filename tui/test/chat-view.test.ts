@@ -1,22 +1,25 @@
 // ChatView 帧高 smoke：renderToString 数行数 == rows 兜底（24），验证满屏帧管线
 //（视口切片/尾巴补位/顶栏在首/状态栏在末）。runtime 以 stub controller mock，避免 bootstrap 真实 I/O。
+// 键位路由测试（P3 E=deny+explain）：Ink render + 假 TTY stdin 模拟按键，断言 respondHitl 调用与帧文本。
 /* eslint-disable no-control-regex -- 断言前剥离 ANSI 色码 */
+import { PassThrough } from 'node:stream'
 import { createElement } from 'react'
-import { renderToString } from 'ink'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, renderToString } from 'ink'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../src/runtime.js', () => ({
   controller: {
     bootstrap: async () => {},
     send: async () => {},
     interrupt: () => {},
-    respondHitl: () => {},
+    respondHitl: vi.fn(),
     shutdown: () => {},
   },
 }))
 
 import { ChatView } from '../src/ui/chat-view.js'
 import { resetChatStoreForTest, useChatStore } from '../src/state/chat-store.js'
+import { controller } from '../src/runtime.js'
 
 /** 去 ANSI 码后的行文本 */
 function strippedLines(): string[] {
@@ -24,8 +27,48 @@ function strippedLines(): string[] {
   return out.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').split('\n')
 }
 
+/** 最近一次假 TTY 渲染实例（afterEach 卸载，防 Ink 实例泄漏） */
+let mountedApp: ReturnType<typeof render> | null = null
+
+/** 假 TTY 渲染：Ink 从 mock stdin 读按键，输出进 PassThrough（读取即增量消费）。 */
+function keyRender() {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const stderr = new PassThrough()
+  ;(stdin as unknown as Record<string, unknown>).isTTY = true
+  ;(stdin as unknown as Record<string, unknown>).setRawMode = () => {}
+  ;(stdin as unknown as Record<string, unknown>).ref = () => {}
+  ;(stdin as unknown as Record<string, unknown>).unref = () => {}
+  ;(stdout as unknown as Record<string, unknown>).isTTY = true
+  mountedApp = render(createElement(ChatView), {
+    stdin,
+    stdout,
+    stderr,
+    patchConsole: false,
+    exitOnCtrlC: false,
+    maxFps: 60,
+  })
+  // 取增量输出中的最后一帧（Ink 全帧重绘：每帧以 2J 起手）
+  const readFrame = (): string => {
+    const raw = String(stdout.read() ?? '')
+    const frames = raw.split('\x1b[2J')
+    return frames.length > 0
+      ? frames[frames.length - 1]!.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')
+      : ''
+  }
+  return { stdin, readFrame }
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
 beforeEach(() => {
   resetChatStoreForTest()
+  vi.mocked(controller.respondHitl).mockClear()
+})
+
+afterEach(() => {
+  mountedApp?.unmount()
+  mountedApp = null
 })
 
 describe('ChatView 满屏帧（renderToString smoke）', () => {
@@ -186,5 +229,130 @@ describe('ChatView 满屏帧（renderToString smoke）', () => {
     expect(lines[4]).toBe('')
     // 回答已折叠，不再出现在视口
     expect(lines.some((l) => l.includes('the answer'))).toBe(false)
+  })
+})
+
+/** 灌入 shell 黑名单审批（P3 E=deny+explain 用例的公共前置） */
+function seedShellApproval(): void {
+  useChatStore.setState({ llmMeta: { model: 'm', stub: false } })
+  useChatStore.getState().runStarted('r1')
+  useChatStore.getState().dispatchEvent({
+    type: 'human_in_the_loop',
+    prompt: '黑名单命中：禁止 rm -rf *。',
+    callId: 'c1',
+    requestId: 'r1',
+    kind: 'shell_approval',
+    shell: { command: 'rm -rf *', matchedRule: 'rm -rf *' },
+  } as never)
+}
+
+describe('ChatView E=deny+explain 键位路由（假 TTY 按键）', () => {
+  it('按 e → 输入行前缀 deny: ；输入 + Enter → respondHitl 收到 deny: <input>，回审批面', async () => {
+    seedShellApproval()
+    const { stdin, readFrame } = keyRender()
+    await sleep(80)
+
+    stdin.write('e')
+    await sleep(120)
+    const explainFrame = readFrame()
+    // 空输入时 Ink 行尾裁剪空格 → 行恰为 "deny:"
+    expect(explainFrame.split('\n').map((l) => l.trimEnd())).toContain('deny:')
+    // 审批卡仍在、等待提示让位于 deny: 输入行
+    expect(explainFrame).not.toContain('(awaiting approval')
+
+    stdin.write('because')
+    await sleep(120)
+    expect(readFrame()).toContain('deny: because')
+
+    stdin.write('\r')
+    await sleep(120)
+    const afterFrame = readFrame()
+    expect(afterFrame).toContain('(awaiting approval: Y approve / n deny / E deny+explain)')
+    expect(afterFrame).not.toContain('deny:')
+    expect(vi.mocked(controller.respondHitl).mock.calls).toEqual([['deny: because']])
+  })
+
+  it('Esc 取消 explain 子态：回审批面（审批卡保留），不触发 respondHitl', async () => {
+    seedShellApproval()
+    const { stdin, readFrame } = keyRender()
+    await sleep(80)
+
+    stdin.write('e')
+    await sleep(120)
+    expect(
+      readFrame()
+        .split('\n')
+        .map((l) => l.trimEnd()),
+    ).toContain('deny:')
+
+    stdin.write('\x1b')
+    await sleep(150)
+    const afterFrame = readFrame()
+    expect(afterFrame).not.toContain('deny:')
+    expect(afterFrame).toContain('(awaiting approval: Y approve / n deny / E deny+explain)')
+    expect(vi.mocked(controller.respondHitl).mock.calls).toEqual([])
+  })
+
+  it('E 态组合帧高恒 24 行（审批卡 + deny: 输入行 + 状态栏）', async () => {
+    seedShellApproval()
+    const { stdin, readFrame } = keyRender()
+    await sleep(80)
+
+    stdin.write('e')
+    await sleep(120)
+    const frame = readFrame()
+    expect(frame.split('\n')).toHaveLength(24)
+    expect(frame.split('\n').map((l) => l.trimEnd())).toContain('deny:')
+
+    stdin.write('reason text')
+    await sleep(120)
+    expect(readFrame().split('\n')).toHaveLength(24)
+  })
+
+  it('e 后直接 Enter（空原因）：respondHitl 收到标准 deny 回退', async () => {
+    seedShellApproval()
+    const { stdin, readFrame } = keyRender()
+    await sleep(80)
+
+    stdin.write('e')
+    await sleep(120)
+    stdin.write('\r')
+    await sleep(120)
+    const afterFrame = readFrame()
+    expect(afterFrame).toContain('(awaiting approval: Y approve / n deny / E deny+explain)')
+    expect(vi.mocked(controller.respondHitl).mock.calls).toEqual([['deny']])
+  })
+
+  it('plan_approval 按 e 不进入 explain（仅 shell_approval 支持 E）', async () => {
+    useChatStore.setState({ llmMeta: { model: 'm', stub: false } })
+    useChatStore.getState().runStarted('r1')
+    useChatStore.getState().dispatchEvent({
+      type: 'human_in_the_loop',
+      prompt: '是否创建计划？',
+      callId: 'c2',
+      requestId: 'r1',
+      kind: 'plan_approval',
+    } as never)
+    const { stdin, readFrame } = keyRender()
+    await sleep(80)
+
+    stdin.write('e')
+    await sleep(120)
+    expect(readFrame()).not.toContain('deny: ')
+    expect(vi.mocked(controller.respondHitl).mock.calls).toEqual([])
+  })
+})
+
+describe('输入行字符（Ink shift 属性；S5：大写不再被丢弃）', () => {
+  it('大写字母/符号正常进入输入行并渲染', async () => {
+    useChatStore.setState({ llmMeta: { model: 'm', stub: false } })
+    useChatStore.getState().runStarted('r1')
+    const { stdin, readFrame } = keyRender()
+    await sleep(80)
+
+    stdin.write('ABC @#')
+    await sleep(120)
+    // 未按 Enter：文本停留在输入行（大写字符不再被 key.shift 拦截丢弃）
+    expect(readFrame()).toContain('ABC @#')
   })
 })

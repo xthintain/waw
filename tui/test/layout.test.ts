@@ -276,15 +276,23 @@ describe('buildRuler（右侧标尺 minimap：翻页出屏的交换仍标记可�
   })
 })
 
-describe('hitlFrameLines（边框 2 + 标题 1 + 命令 0/1 + prompt + 提示 1）', () => {
-  it('单行 prompt 无命令：5 行（2 边框 + 3 内容）', () => {
-    expect(hitlFrameLines(1, false)).toBe(5)
+describe('hitlFrameLines（边框 2 + 标题 1 + 来源/命令/规则 0/1 + prompt + 提示 1）', () => {
+  it('单行 prompt 无卡片行：5 行（2 边框 + 3 内容）', () => {
+    expect(hitlFrameLines(1, { source: false, command: false, rule: false })).toBe(5)
   })
 
   it('有命令或折行 prompt 按实际行数加', () => {
-    expect(hitlFrameLines(1, true)).toBe(6)
-    expect(hitlFrameLines(3, true)).toBe(8)
+    expect(hitlFrameLines(1, { source: false, command: true, rule: false })).toBe(6)
+    expect(hitlFrameLines(3, { source: false, command: true, rule: false })).toBe(8)
     // 空折行按 1 行兜底
-    expect(hitlFrameLines(0, false)).toBe(5)
+    expect(hitlFrameLines(0, { source: false, command: false, rule: false })).toBe(5)
+  })
+
+  it('P3 新增：shell 审批含来源行 + command + 命中规则行（帧恒等式随行数同步）', () => {
+    // 完整 shell 卡：2 + 1 + 1(来源) + 1(命令) + 1(规则) + prompt + 1
+    expect(hitlFrameLines(1, { source: true, command: true, rule: true })).toBe(8)
+    // command 未通过 shell 字段（无 shell 但来源/规则也不会有——公式自洽）
+    expect(hitlFrameLines(1, { source: true, command: false, rule: false })).toBe(6)
+    expect(hitlFrameLines(2, { source: true, command: true, rule: false })).toBe(8)
   })
 })

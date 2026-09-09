@@ -8,6 +8,7 @@ import { Box, Text, useApp, useCursor, useInput, useWindowSize } from 'ink'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { SHELL_HITL_APPROVE, SHELL_HITL_DENY } from '@waw/shared-types'
 import { useChatStore } from '../state/chat-store.js'
+import { sourceLabel, type ActiveHitl } from '../state/blocks.js'
 import { routeHubKey } from '../state/hub-panel.js'
 import { controller } from '../runtime.js'
 import { COLOR, SYMBOL } from '../theme.js'
@@ -61,6 +62,7 @@ export function ChatView() {
   const columns = size.columns ?? 80
   const [input, setInput] = useState('')
   const [exitHint, setExitHint] = useState(false)
+  const [hitlExplain, setHitlExplain] = useState(false)
   const lastCtrlC = useRef(0)
 
   const finalized = useChatStore((s) => s.finalized)
@@ -84,6 +86,17 @@ export function ChatView() {
 
   const hitl = activeHitl
   const approval = hitl != null && hitl.kind !== 'prompt' && hitl.kind !== 'present'
+  // E=deny+explain 子态：仅 shell_approval 支持（plan/workspace 维持现有键）；换 HITL 即复位
+  const inExplain = hitl != null && hitl.kind === 'shell_approval' && hitlExplain
+
+  useEffect(() => setHitlExplain(false), [hitl?.callId])
+
+  // HITL 消失（审批完成/中断）时清 explain 态残留输入，避免后续输入行预置旧文本
+  const prevHitl = useRef<ActiveHitl | null>(hitl)
+  useEffect(() => {
+    if (prevHitl.current != null && hitl == null) setInput('')
+    prevHitl.current = hitl
+  }, [hitl])
 
   // — 帧预算（layout.frameLayout 是唯一事实源；尾巴不足额时空行补齐，帧高恒定） ———
   const hitlContentW = Math.max(2, columns - 4) // 弹层内容宽：边框 2 + padding 2
@@ -91,7 +104,14 @@ export function ChatView() {
     () => (hitl ? wrapPlainText(hitl.prompt, hitlContentW) : []),
     [hitl, hitlContentW],
   )
-  const hitlLines = hitl ? hitlFrameLines(hitlPromptLines.length, hitl.command != null) : 0
+  const hitlLines = hitl
+    ? hitlFrameLines(hitlPromptLines.length, {
+        source: sourceLabel(hitl.kind) != null,
+        // 与 hitl-prompt 渲染判据同源（truthiness）：空串不算有行
+        command: Boolean(hitl.command),
+        rule: Boolean(hitl.matchedRule),
+      })
+    : 0
   const streaming = Boolean(thinkingText || agentText)
 
   // — 视口：块列表 → 交换三态物化（viewport-lines 缓存）→ 置顶/滚动窗口切片 ——————
@@ -242,6 +262,12 @@ export function ChatView() {
       return
     }
     if (key.escape) {
+      // E=deny+explain 子态：Esc 取消回审批面（保留审批卡），不中断运行
+      if (inExplain) {
+        setHitlExplain(false)
+        setInput('')
+        return
+      }
       if (useChatStore.getState().busy) controller.interrupt()
       return
     }
@@ -271,11 +297,25 @@ export function ChatView() {
         }
         return
       }
-      // 审批类只认 y/n，Enter 不作为
+      if (inExplain) {
+        // deny+explain 提交：文本作为拒绝原因回喂模型；空输入回退标准 deny
+        const reason = input.trim()
+        controller.respondHitl(reason ? `deny: ${reason}` : SHELL_HITL_DENY)
+        setInput('')
+        setHitlExplain(false)
+        return
+      }
+      // 审批类只认 y/n（shell 另有 E），Enter 不作为
       return
     }
-    if (approval && !key.meta) {
+    if (approval && !key.meta && !inExplain) {
       const lower = ch.toLowerCase()
+      if (hitl?.kind === 'shell_approval' && lower === 'e') {
+        // E=deny+explain：输入行预填 deny: 前缀，输入原因后 Enter 提交
+        setInput('')
+        setHitlExplain(true)
+        return
+      }
       if (lower === 'y' || lower === 'n') {
         controller.respondHitl(lower === 'y' ? SHELL_HITL_APPROVE : SHELL_HITL_DENY)
       }
@@ -290,7 +330,7 @@ export function ChatView() {
       if (hubForm) useChatStore.getState().hubSetDraft(text)
       else setInput(text)
     },
-    !approval && !(hubOpen && hitl == null && hubMode === 'browse'),
+    (inExplain || !approval) && !(hubOpen && hitl == null && hubMode === 'browse'),
   )
 
   // — 输入行显示 + 真实终端光标定位（useCursor 语义：x/y 0-based 自输出顶部） ——————
@@ -301,16 +341,29 @@ export function ChatView() {
       ? `configure ${hubSelected?.kind === 'plugin' ? hubSelected.name : 'plugin'}> `
       : 'import (paste .mcp.json)> '
     : null
-  const promptWidth = hubPrompt ? lineWidth([{ text: hubPrompt }]) : 2
+  const denyPrompt = 'deny: '
+  const promptWidth = hubPrompt
+    ? lineWidth([{ text: hubPrompt }])
+    : inExplain
+      ? lineWidth([{ text: denyPrompt }])
+      : 2
   const inputText = hubPrompt ? hubDraft : input
   const inputTextBudget = Math.max(1, columns - promptWidth)
   const clippedInput = clipLineTail([{ text: inputText }], inputTextBudget)
   const inputLine: Line = hubPrompt
     ? [{ text: hubPrompt, color: COLOR.accent }, ...clippedInput]
-    : [{ text: `${SYMBOL.user} `, color: COLOR.accent }, ...clippedInput]
+    : inExplain
+      ? [{ text: denyPrompt, color: COLOR.ghostFaint }, ...clippedInput]
+      : [{ text: `${SYMBOL.user} `, color: COLOR.accent }, ...clippedInput]
   const approvalLine: Line = [
     { text: `${SYMBOL.user} `, color: COLOR.accent },
-    { text: '(awaiting approval: Y approve / n deny)', dim: true },
+    {
+      text:
+        hitl?.kind === 'shell_approval'
+          ? '(awaiting approval: Y approve / n deny / E deny+explain)'
+          : '(awaiting approval: Y approve / n deny)',
+      dim: true,
+    },
   ]
   const inputRowY =
     TOPBAR_LINES +
@@ -326,7 +379,9 @@ export function ChatView() {
   // 上移量多算一格，光标会落在 y-1（探针实证：6 行帧 y=4 → ESC[2A 落第 3 行）。
   // 非满屏降级帧（罕见）走 output+'\n' 路径时不需补偿，会偏高一行——已知取舍。
   setCursorPosition(
-    approval ? undefined : { x: promptWidth + lineWidth(clippedInput), y: inputRowY + 1 },
+    approval && !inExplain
+      ? undefined
+      : { x: promptWidth + lineWidth(clippedInput), y: inputRowY + 1 },
   )
 
   return (
@@ -360,7 +415,7 @@ export function ChatView() {
       ))}
       {activeTool ? <RunningToolRow block={activeTool} /> : null}
       {hitl ? <HitlPrompt hitl={hitl} approval={approval} promptLines={hitlPromptLines} /> : null}
-      <LineView line={approval ? approvalLine : inputLine} />
+      <LineView line={approval && !inExplain ? approvalLine : inputLine} />
       <StatusBar />
       {exitHint ? (
         <Text dimColor>Press Ctrl+C again to exit (interrupts the run while running)</Text>

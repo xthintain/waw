@@ -60,9 +60,23 @@ export function frameLayout(
   return { tailMax, viewportH: Math.max(0, available - tailMax) }
 }
 
-/** HITL 弹层行数：边框 2 + 标题 1 + (命令 1) + 预折行 prompt + 键位提示 1 */
-export function hitlFrameLines(promptLines: number, hasCommand: boolean): number {
-  return 2 + 1 + (hasCommand ? 1 : 0) + Math.max(1, promptLines) + 1
+/**
+ * HITL 弹层行数：边框 2 + 标题 1 + 来源行(shell_approval 1) + (命令 1) +
+ * (命中规则行 1) + 预折行 prompt + 键位提示 1——与 hitlCardLines 层次严格同源（帧恒等式）。
+ */
+export function hitlFrameLines(
+  promptLines: number,
+  card: { source: boolean; command: boolean; rule: boolean },
+): number {
+  return (
+    2 +
+    1 +
+    (card.source ? 1 : 0) +
+    (card.command ? 1 : 0) +
+    (card.rule ? 1 : 0) +
+    Math.max(1, promptLines) +
+    1
+  )
 }
 
 // — 右侧标尺（minimap） ——————————————————————————————————————————————

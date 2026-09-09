@@ -11,7 +11,14 @@ export function useLineInput(
   useInput(
     (input, key) => {
       if (key.return || key.escape || key.tab) return
-      if (key.ctrl || key.meta || key.shift) return
+      if (key.ctrl || key.meta) return
+      // Ink 对 shift+可打印字符（如大写字母 A-Z、@#$%）也置 key.shift=true——
+      // 放行单一可打印 ASCII 字符；shift+功能键（name 有值、input 为空）留给外层 useInput
+      if (
+        key.shift &&
+        !(input.length === 1 && input.charCodeAt(0) >= 0x20 && input.charCodeAt(0) <= 0x7e)
+      )
+        return
       if (
         key.upArrow ||
         key.downArrow ||

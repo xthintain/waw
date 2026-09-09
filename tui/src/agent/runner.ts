@@ -441,7 +441,10 @@ export class AgentRunner {
                   },
                   'tool approval rejected',
                 )
-                result = deniedApprovalResult(approval.denyText)
+                // 标准 deny 用预置 denyText；E=deny+explain 自定义文本原样作拒绝原因回喂模型
+                result = deniedApprovalResult(
+                  response === SHELL_HITL_DENY ? approval.denyText : response,
+                )
               }
             }
             yield { type: 'tool_result', callId: tc.callId, result, requestId }

@@ -122,16 +122,16 @@ W · A · W  web-agent cli                       desktop-vscode
 
 ```
 ⚑ Shell command approval                    (圆角框，warn 边——现状保留)
-   shell::exec · tmp-plugin                 ← 工具 + 插件源（ghost，新）
+   shell::exec                              ← 来源行（ghostFaint，新；事件无 tool/plugin 字段，固定文本）
    command: rm -rf *                        ← inverse（现状保留）
    rule: blacklist · rm -rf *               ← ember 唯一暖强调（新）
    黑名单命中：禁止 rm -rf *。拒绝或改用白名单命令。  ← prompt（warn 内容区）
    [Y] approve  [n] deny  [E] deny+explain  Esc interrupt   ← 键位行（dim）
 ```
 
-- 层级（从上到下）：标题 → **来源行**（工具 · 插件）→ 命令（inverse）→ **命中规则**（ember）→ 原因 → 键位
-- 无 command 的品类（plan_approval/workspace_switch/prompt）：来源行 + prompt + 键位；prompt 类沿用输入行回复
-- 新增键 `E`（大写）＝ deny + explain：关闭卡片、输入行预填 `deny: `，Enter 回复（新 flow，见 §5 实施面）
+- 层级（从上到下）：标题 → **来源行**（shell_approval 显示 shell::exec，其余品类无）→ 命令（inverse）→ **命中规则**（ember）→ 原因 → 键位
+- 无 command 的品类（plan_approval/workspace_switch/prompt）：prompt + 键位；prompt 类沿用输入行回复
+- 新增键 `E`（大写，仅 shell_approval）＝ deny + explain：输入行预填 `deny: ` 前缀（**审批卡保留**），输入原因 Enter 提交（空输入回退标准 deny）；Esc 退回审批面（新 flow，见 §5 实施面）
 - 危险度：shell_approval/workspace_switch = warn；plan_approval = accent；prompt/present = 无框（现状）
 
 ## 4. 状态机

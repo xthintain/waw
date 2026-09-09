@@ -82,6 +82,13 @@ export interface ActiveHitl {
   prompt: string
   kind: HitlKind
   command?: string
+  /** shell 黑名单命中规则名（shell_approval 且命中时存在） */
+  matchedRule?: string
+}
+
+/** 审批来源行标签：kind → 固定来源名（事件无 tool/plugin 字段，不显示插件名——计划约定） */
+export function sourceLabel(kind: HitlKind): string | undefined {
+  return kind === 'shell_approval' ? 'shell::exec' : undefined
 }
 
 export function nextBlockId(): string {
