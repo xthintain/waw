@@ -10,6 +10,12 @@
 
 **Spec:** `docs/superpowers/specs/2026-09-08-tui-tool-plugin-hub-design.md`（计划从 spec 论证；执行者需同时读 spec 与本计划）
 
+**执行状态（2026-09-09）：**
+
+- ✅ Task 1–12 全部完成（各任务 TDD + Implement/Review 双轮；Task 7/10 各一次 Review 修正；Task 10 补 hub `update`/`remove`/`reloadOne`/`reloadAll` 及安全加固：remove 排除 installDir 根、`installLocalDir` name 拒绝 `.`/`..`/分隔符、retireEntry 清重试队列；Task 12 补 executor 注入 PluginHubLike）
+- ❌ Task 11 取消（用户 2026-09-09 决定：21 → **17 工具**）
+- 工程部分完成；**人工验收待做**：`pnpm --filter @waw/tui start` 按「验收」节跑一遍（/tools 17 工具、plugin::import → tool::search → tool::load → 调用 → shell::disable/enable → plugin::uninstall 闭环、stub 模式可用）
+
 ## Global Constraints
 
 - fork 源路径：`services/agent-service/src/business/mcp/{mcp-client,register-mcp}.ts`、`services/agent-service/src/business/plugin-hub/{plugin-hub.service,plugin-hub-store,plugin-load-slots,plugin-ref-resolver,plugin-runtime-lifecycle}.ts`、`services/agent-service/src/business/plugin-hub/import/*.ts`、`services/agent-service/src/business/tools/{run-tool-surface,session-tool-disables,search-tools.tool,load-tools.tool,tool-management.tools,plugin-lifecycle.tools,import-plugins.tool}.ts`
@@ -493,6 +499,8 @@ git commit -m "feat(tui): executor 恢复执行门 + ToolContext.toolSurface + r
 
 ### Task 5: plugin-hub-store fork（文件模式）
 
+> ✅ 已完成（commit `0b8c8a87`）
+
 **Files:**
 
 - Create: `tui/src/agent/plugin-hub/plugin-hub-store.ts`
@@ -587,6 +595,8 @@ git commit -m "feat(tui): PluginHubStore fork 文件模式（剪 Prisma 双后�
 ---
 
 ### Task 6: import 层 fork（claude/codex/plugin 配置解析）
+
+> ✅ 已完成（commit `63027dc9`）
 
 **Files:**
 
@@ -691,6 +701,8 @@ git commit -m "feat(tui): MCP 配置导入层 fork（claude json/codex toml/plug
 **TUI 定稿（Task 6 审查确认，2026-09-09）**：候选形状为扁平 `{ ok, name, description, command, args?, env? }`（非 web 的 `request: InstallPluginRequest` 包装）；`expandEnvTemplates` 缺失变量展开为空串。Task 7 消费按扁平字段（`c.name`/`c.command`/`c.args`/`c.env`），补 `installSource: 'manual'`，`command.trim()` 非空校验；`ImportPluginsResult.installed` 需 stored→entry 自映射。
 
 ### Task 7: PluginHub service fork（剪裁版）
+
+> ✅ 已完成（commit `0db9e430` + 86cbee5f 测试）
 
 **Files:**
 
@@ -863,6 +875,8 @@ git commit -m "feat(tui): PluginHubService 剪裁版 fork（生命周期/安装/
 
 ### Task 8: tool::search + tool::load
 
+> ✅ 已完成（commit `b2fbd4db`）
+
 **Files:**
 
 - Create: `tui/src/agent/tools/tool-search.tool.ts`
@@ -965,6 +979,8 @@ git commit -m "feat(tui): tool::search/tool::load 工具（广告面绑定入口
 ---
 
 ### Task 9: shell::register/disable/enable/list
+
+> ✅ 已完成（commit `492ab054`）
 
 **Files:**
 
@@ -1092,6 +1108,8 @@ git commit -m "feat(tui): shell::register/disable/enable/list（元工具保护 
 
 ### Task 10: plugin::* 生命周期工具
 
+> ✅ 已完成（commit `2032a6d6`）
+
 **Files:**
 
 - Create: `tui/src/agent/tools/plugin-lifecycle.tools.ts`
@@ -1168,6 +1186,8 @@ git commit -m "feat(tui): plugin::list/configure/reload/uninstall/import 工具"
 > 工具总数由 21 收敛为 17：6 内置 + 6 元工具（tool::search/load、shell::register/disable/enable/list） + 5 插件生命周期（plugin::list/configure/reload/uninstall/import）。
 
 ### Task 12: composition 装配 + 17 工具冒烟 + docs 同步
+
+> ✅ 已完成（commit `ea49a9f5`）
 
 **Files:**
 
