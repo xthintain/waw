@@ -12,17 +12,19 @@
 
 ## Global Constraints
 
-- fork 源路径：`services/agent-service/src/business/mcp/{mcp-client,register-mcp}.ts`、`services/agent-service/src/business/plugin-hub/{plugin-hub.service,plugin-hub-store,plugin-load-slots,plugin-ref-resolver,plugin-runtime-lifecycle}.ts`、`services/agent-service/src/business/plugin-hub/import/*.ts`、`services/agent-service/src/business/tools/{run-tool-surface,session-tool-disables,search-tools.tool,load-tools.tool,tool-management.tools,plugin-lifecycle.tools,import-plugins.tool,web-search.tool,http-fetch.tool,calculator.tool,datetime.tool}.ts`
+- fork 源路径：`services/agent-service/src/business/mcp/{mcp-client,register-mcp}.ts`、`services/agent-service/src/business/plugin-hub/{plugin-hub.service,plugin-hub-store,plugin-load-slots,plugin-ref-resolver,plugin-runtime-lifecycle}.ts`、`services/agent-service/src/business/plugin-hub/import/*.ts`、`services/agent-service/src/business/tools/{run-tool-surface,session-tool-disables,search-tools.tool,load-tools.tool,tool-management.tools,plugin-lifecycle.tools,import-plugins.tool}.ts`
 - 剪裁铁律：**不搬** NestJS 装饰器/DI、Prisma、npm-search、npm 安装、skill-meta、code-guard-hooks、plugin-event-bus、`ui::present`、远程/工作流/plan/goal 分支
 - 日志：一律 `import { layerLogger } from '../logging/index.js'`，**禁止 pino 直依赖**（`type Logger = ReturnType<typeof layerLogger>`，与 `tui/src/agent/tools/executor.ts:9` 同法）
-- 工具名（MCP 标准）：`shell::exec` `fs::read_file` `fs::write_file` `misc::echo` `misc::ask_human` `cmd::apply_patch` `web::search` `web::fetch` `misc::calc` `misc::now` `tool::search` `tool::load` `shell::register` `shell::disable` `shell::enable` `shell::list` `plugin::list` `plugin::configure` `plugin::reload` `plugin::uninstall` `plugin::import`（共 21）
+- 工具名（MCP 标准）：`shell::exec` `fs::read_file` `fs::write_file` `misc::echo` `misc::ask_human` `cmd::apply_patch` `tool::search` `tool::load` `shell::register` `shell::disable` `shell::enable` `shell::list` `plugin::list` `plugin::configure` `plugin::reload` `plugin::uninstall` `plugin::import`（共 17）
 - 契约：所有 `ToolDefinition`/`CallToolResult`/`PluginHubEntry` 等一律来自 `@waw/shared-types`；协议改动先改 shared-types（本计划不得改 shared-types）
-- Windows：`StdioClientTransport({ command, args, env })` 原生支持 win32；`web::fetch` 经 TUI `runShell` 调 curl（WIN11 自带）；不做 Linux/macOS 特判之外的平台分支
+- Windows：`StdioClientTransport({ command, args, env })` 原生支持 win32；不做 Linux/macOS 特判之外的平台分支
 - 每任务 TDD：先写失败测试 → 跑确认失败 → 最小实现 → 跑通过 → commit（Conventional Commits）
 
 ---
 
 ### Task 1: 依赖注入 + MCP 客户端层 fork
+
+> ✅ 已完成（commit `3e5e3cf8`）
 
 **Files:**
 
@@ -141,6 +143,8 @@ git commit -m "feat(tui): fork MCP 客户端层（McpConnection/registerMcpServe
 ---
 
 ### Task 2: RunToolSurface 广告面 fork
+
+> ✅ 已完成（commit `cda101dd`）
 
 **Files:**
 
@@ -268,6 +272,8 @@ git commit -m "feat(tui): RunToolSurface 广告面 fork（advertise/disable/目�
 
 ### Task 3: SessionToolDisableStore fork
 
+> ✅ 已完成（commit `1d20ed18`）
+
 **Files:**
 
 - Create: `tui/src/agent/tools/session-tool-disables.ts`
@@ -339,6 +345,8 @@ git commit -m "feat(tui): SessionToolDisableStore fork（会话级禁用，read_
 ---
 
 ### Task 4: ToolContext.toolSurface + executor 执行门 + run 接线
+
+> ✅ 已完成（commit `916cab71`）
 
 **Files:**
 
@@ -1149,125 +1157,13 @@ git commit -m "feat(tui): plugin::list/configure/reload/uninstall/import 工具"
 
 ---
 
-### Task 11: 增量内置工具（web-search / http-fetch / calc / now）
+### Task 11: ~~增量内置工具（web-search / http-fetch / calc / now）~~ → 已取消
 
-**Files:**
+> ❌ 用户 2026-09-09 决策：基础工具面收敛为 6 个内置（`shell::exec` `fs::read_file` `fs::write_file` `misc::echo` `misc::ask_human` `cmd::apply_patch`）；`web::search`/`web::fetch`/`misc::calc`/`misc::now` 不纳入本期，后续需要时作为插件（plugin::*）引入。本节的 fork 源不复制。
 
-- Create: `tui/src/agent/tools/web-search.tool.ts`
-- Create: `tui/src/agent/tools/http-fetch.tool.ts`
-- Create: `tui/src/agent/tools/calculator.tool.ts`
-- Create: `tui/src/agent/tools/datetime.tool.ts`
-- Test: `tui/test/builtin-extra.test.ts`
+> 工具总数由 21 收敛为 17：6 内置 + 6 元工具（tool::search/load、shell::register/disable/enable/list） + 5 插件生命周期（plugin::list/configure/reload/uninstall/import）。
 
-**Interfaces:**
-
-- Produces（与 web 源同签名；工具名 `web::search`/`web::fetch`/`misc::calc`/`misc::now`，均 `source: 'builtin'`）:
-  - `web-search.tool.ts`: `export function searxngBaseUrl(): string`、`export const webSearchTool: ToolDefinition`、`export const webSearchHandler: ToolHandler`（内部调 `searchSearxng`）、`export async function searchSearxng(query: string, opts: { limit?: number; language?: string; fetchImpl?: typeof fetch; baseUrl?: string } = {}): Promise<WebSearchResponse>`（**fetch 注入点在 searchSearxng**，非 handler 第三参）
-  - `http-fetch.tool.ts`: `export const httpFetchTool: ToolDefinition`、`export const httpFetchHandler: ToolHandler`（内部 import TUI `runShell`/`shellQuote` from `../run-shell.js`；无注入参数——测试用 `vi.mock`）
-  - `calculator.tool.ts`: `export const calculatorTool: ToolDefinition`（inputSchema `{ a: number; op: 'add'|'sub'|'mul'|'div'; b: number }` 全 required）、`export const calculatorHandler: ToolHandler`
-  - `datetime.tool.ts`: `export const datetimeTool: ToolDefinition`、`export const datetimeHandler: ToolHandler`
-
-- [ ] **Step 1: Write the failing test** `tui/test/builtin-extra.test.ts`
-
-```ts
-import { describe, expect, it, vi } from 'vitest'
-import { searchSearxng, webSearchHandler } from '../src/agent/tools/web-search.tool.js'
-import { httpFetchHandler } from '../src/agent/tools/http-fetch.tool.js'
-import { calculatorHandler } from '../src/agent/tools/calculator.tool.js'
-import { datetimeHandler } from '../src/agent/tools/datetime.tool.js'
-
-vi.mock('../src/agent/run-shell.js', () => ({
-  runShell: vi.fn(
-    async (opts: {
-      command: string
-      timeoutMs?: number
-      signal?: AbortSignal
-      maxOutputBytes?: number
-    }) => ({
-      stdout: `\n__HTTP_STATUS__:200\nhello`,
-      stderr: '',
-      exitCode: 0,
-      timedOut: false,
-      truncated: false,
-      calledWith: opts,
-    }),
-  ),
-  shellQuote: (s: string) => `'${s.replace(/'/g, `'\\''`)}'`,
-}))
-
-describe('增量内置工具', () => {
-  it('web::search：searchSearxng 注入 fetchImpl；handler 空 query 报错', async () => {
-    const fetchImpl = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ results: [{ title: 'T', url: 'https://e', content: 'c' }] }),
-    }))
-    const r = await searchSearxng('x', { fetchImpl, baseUrl: 'http://s' })
-    expect(r.count).toBe(1)
-    expect(r.results[0].title).toBe('T')
-    const h = await webSearchHandler({ query: '' }, {
-      requestId: 'r',
-      signal: new AbortController().signal,
-    } as never)
-    expect(h.isError).toBe(true)
-  })
-
-  it('web::fetch：经 runShell 调 curl，解析 __HTTP_STATUS__ 标记', async () => {
-    const { runShell } = await import('../src/agent/run-shell.js')
-    const r = await httpFetchHandler({ url: 'https://example.com' }, {
-      requestId: 'r',
-      signal: new AbortController().signal,
-    } as never)
-    expect(r.isError).toBeUndefined()
-    const text = JSON.stringify(r.content)
-    expect(text).toContain('hello')
-    expect(text).toContain('200')
-    expect(runShell).toHaveBeenCalledTimes(1)
-  })
-
-  it('misc::calc / misc::now 返回结果', async () => {
-    const calc = await calculatorHandler({ a: 1, op: 'add', b: 2 }, {
-      requestId: 'r',
-      signal: new AbortController().signal,
-    } as never)
-    expect(JSON.stringify(calc.content)).toContain('3')
-    const now = await datetimeHandler({}, {
-      requestId: 'r',
-      signal: new AbortController().signal,
-    } as never)
-    expect(JSON.stringify(now.content)).toContain(new Date().getFullYear().toString())
-  })
-})
-```
-
-- [ ] **Step 2: Run test to verify it fails**
-
-```bash
-pnpm --filter @waw/tui test -- builtin-extra.test.ts
-```
-
-- [ ] **Step 3: Fork implementations**
-
-1. `web-search.tool.ts`：复制 `web-search.tool.ts`，import 路径 TUI 化（`layerLogger`）、`fetch` 可注入保留（handlers 接受 `opts?: { fetchImpl?: typeof fetch; baseUrl?: string }`——web 是 `webSearchHandler(args, ctx, opts?)` 形态，以源为准）；`SEARXNG_URL` env 读取不变。
-2. `http-fetch.tool.ts`：复制 `http-fetch.tool.ts`；**移除** `cgroupPath`/`systemdSlice` 两参（`runShell` 调用只传 TUI `RunShellOptions` 已有的 `{ command, signal, timeoutMs, maxOutputBytes }`——见 `run-shell.ts:11`）；`runShell`/`shellQuote` 改从 `'../run-shell.js'` import；`STATUS_MARK` 解析逻辑保留；导出保持 `httpFetchTool`/`httpFetchHandler`（测试经 `vi.mock` 注入 runShell，无 factory）。
-3. `calculator.tool.ts`/`datetime.tool.ts`：复制原样，import 路径 TUI 化（零依赖，仅 logger）。
-
-- [ ] **Step 4: Run test to verify it passes**
-
-```bash
-pnpm --filter @waw/tui test -- builtin-extra.test.ts
-pnpm --filter @waw/tui typecheck
-```
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add tui/src/agent/tools/web-search.tool.ts tui/src/agent/tools/http-fetch.tool.ts tui/src/agent/tools/calculator.tool.ts tui/src/agent/tools/datetime.tool.ts tui/test/builtin-extra.test.ts
-git commit -m "feat(tui): 增量内置工具（web::search/web::fetch/misc::calc/misc::now）"
-```
-
----
-
-### Task 12: composition 装配 + 21 工具冒烟 + docs 同步
+### Task 12: composition 装配 + 17 工具冒烟 + docs 同步
 
 **Files:**
 
@@ -1314,11 +1210,7 @@ describe('composition 装配冒烟', () => {
     expect(names).toContain('plugin::reload')
     expect(names).toContain('plugin::uninstall')
     expect(names).toContain('plugin::import')
-    expect(names).toContain('web::search')
-    expect(names).toContain('web::fetch')
-    expect(names).toContain('misc::calc')
-    expect(names).toContain('misc::now')
-    // 21 工具清单：5 基础 + 5 增量 + 6 元 + 5 插件生命周期
+    // 17 工具清单：6 内置 + 6 元 + 5 插件生命周期
     expect(comp.registry.list().length).toBe(21)
     expect(comp.pluginHub).not.toBeNull()
     expect(comp.toolSurface).toBeDefined()
@@ -1339,11 +1231,11 @@ pnpm --filter @waw/tui test -- composition.test.ts
    - 读 config 的 `plugins` 段（经 opts/config 传入）
    - `const toolDisables = new SessionToolDisableStore()`；`const store = new PluginHubStore(plugins.storePath)`；`const hub = new PluginHubService(registry, store, { installDir: plugins.installDir, log })`（可 `null` 当无 plugins 配置？——**默认创建**：storePath 默认 `~/.waw/tui/plugins.json`、installDir 默认 `~/.waw/tui/plugins`）
    - `const surface = new RunToolSurface(registry, hub)`（hub 实现 `ToolUsageLookup`）
-   - 注册顺序：builtin（shell/fs/echo/ask_human + apply-patch 接线 `registerApplyPatchTool(registry, workspaceRoot)` + 新增 `registry.register(webSearchTool, webSearchHandler)` / `registry.register(httpFetchTool, httpFetchHandler)` / `registry.register(calculatorTool, calculatorHandler)` / `registry.register(datetimeTool, datetimeHandler)`——Task 11 产物无 register 包装，与 web 源一致）→ 元工具（`registerLoadToolsTool(registry, hub)`/`registerToolManagementTools(registry, surface, workspaceRoot, toolDisables)`/`registerPluginLifecycleTools(registry, hub)`/`registerImportPluginsTool(registry, hub)`；tool::search 用 `registry.register(searchToolsTool, createSearchToolsHandler(registry))`）→ `hub.bootstrap(config.plugins.envMcpServers)`（fire-and-forget 或 await——bootstrap 只检查不拉起）
+   - 注册顺序：builtin（shell/fs/echo/ask_human + apply-patch 接线 `registerApplyPatchTool(registry, workspaceRoot)`）→ 元工具（`registerLoadToolsTool(registry, hub)`/`registerToolManagementTools(registry, surface, workspaceRoot, toolDisables)`/`registerPluginLifecycleTools(registry, hub)`/`registerImportPluginsTool(registry, hub)`；tool::search 用 `registry.register(searchToolsTool, createSearchToolsHandler(registry))`）→ `hub.bootstrap(config.plugins.envMcpServers)`（fire-and-forget 或 await——bootstrap 只检查不拉起）
    - 返回对象补 `pluginHub`/`toolSurface`/`toolDisables`
 2. `config/env.ts`（或 config 类型文件）：`TuiConfig` 加 `plugins?: { storePath?: string; installDir?: string; autoLoad?: string[]; envMcpServers?: unknown[] }`，读取 `~/.waw/tui/config.json` 的 `plugins` 段（默认值语义：storePath 缺省 `~/.waw/tui/plugins.json`、installDir 缺省 `~/.waw/tui/plugins`——用 `homedir()` 展开 `~`）
 3. `apply-patch.tool.ts`：确认 `registerApplyPatchTool(registry, globalRoot)` 与 TUI registry 兼容（`ToolDefinition.source: 'builtin'`、`pluginId: BUILTIN_PLUGIN_ID`）；不兼容则最小适配（`inputSchema` 已有；`patch` 参数带 `maxOutputBytes` 防护已含）
-4. `docs/tui.md`：更新「内置工具面（v1）」表（21 工具）、「插件接口 = ToolRegistry」段改为「RunToolSurface 广告面 + PluginHubService」，更新「已知边界」第 1 条（工具面已含 21 个；market/npm 安装、skill 仍不支持）
+4. `docs/tui.md`：更新「内置工具面（v1）」表（17 工具）、「插件接口 = ToolRegistry」段改为「RunToolSurface 广告面 + PluginHubService」，更新「已知边界」第 1 条（工具面已含 21 个；market/npm 安装、skill 仍不支持）
 5. `run-controller.ts`：`surface` 创建改用 composition 暴露的工厂（Task 4 已接线——复核 `new RunToolSurface(composition.registry, composition.pluginHub)` 位置与 `composition.toolDisables`）
 6. **退出收尾**：`run-controller.shutdown()`（`run-controller.ts:136`）末尾补 `await this.composition.pluginHub?.dispose()`（关全部 stdio 子进程，spec ③ 数据流第 5 点）——`shutdown()` 若为同步签名则在其内部 fire-and-forget `void ...dispose()` 或改为 async（以 TUI 现有调用方为准：`cli.ts` 退出路径调 `controller.shutdown()` 后 `process.exit(0)`，用 `void hub.dispose().catch(...)` 即可，不阻塞退出）。
 
@@ -1358,7 +1250,7 @@ npx prettier --check "tui/src/**/*.ts" "tui/src/**/*.tsx" "tui/test/**/*.ts"
 
 ```bash
 git add tui/src/agent/composition.ts tui/src/agent/tools tui/src/config tui/test/composition.test.ts docs/tui.md
-git commit -m "feat(tui): composition 装配工具/插件 hub（21 工具 + surface + docs 同步）"
+git commit -m "feat(tui): composition 装配工具/插件 hub（17 工具 + surface + docs 同步）"
 ```
 
 ---
@@ -1369,7 +1261,7 @@ git commit -m "feat(tui): composition 装配工具/插件 hub（21 工具 + surf
 pnpm --filter @waw/tui start
 ```
 
-1. `/tools` 列出 21 工具；
+1. `/tools` 列出 17 工具；
 2. `tool::search` 有空结果（无插件时提示当前无已发现扩展工具）；
 3. `plugin::import` 导入含 `mcpServers` 的 `.mcp.json`（先 `plugin::install` 本地目录或直接导入）→ `tool::search` 命中 → `tool::load` → 调用工具成功 → `shell::disable` 后调用被拒 → `shell::enable` 恢复 → `plugin::uninstall` 后 `tool::search` 不再命中；
 4. 会话文件 `/resume` 后 `shell::list` 显示禁用延续（同 sessionId）；
