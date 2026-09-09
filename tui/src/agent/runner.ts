@@ -1,8 +1,8 @@
 // 复制自 agent-service@8cce5c34 agents/agent-runner.ts（fork）。
 // 剪除：@nestjs/common 装饰器（普通类）；present 卡片分支（PRESENT_TOOL/present-hitl/
 // present-audit）；plan 审批持续态（runPlanApproved/retryCtxIsPlan）；RunParams 的
-// toolSurface/cgroupPath/systemdSlice/remoteTargetId/remoteWorkspaceRoot/onContextLimit
-//（TUI v1 无广告面/沙箱隔离/远端/上下文压缩）。
+// cgroupPath/systemdSlice/remoteTargetId/remoteWorkspaceRoot/onContextLimit
+//（TUI v1 无沙箱隔离/远端/上下文压缩）；toolSurface 已恢复（run-controller 每 run 创建）。
 // Agent 运行器：工具循环 + HITL + 中断；支持 history 回喂与 resume。
 // 单一职责：编排流式事件与多轮对话，不含存储/UI 细节。
 import { randomUUID } from 'node:crypto'
@@ -49,6 +49,8 @@ export interface RunParams {
   signal: AbortSignal
   /** 固定 tools，或每轮重取（插件注册后需刷新） */
   tools?: OpenAiTool[] | (() => OpenAiTool[])
+  /** 本轮工具广告面，透传给 ToolContext（执行门 isDisabled 检查） */
+  toolSurface?: import('./tools/tool-surface.js').RunToolSurface
   onHtl?: HitlCallback
   /** 可选安全上限（仅测试/运维显式传入）；默认不限制 tool 循环轮次。 */
   maxRounds?: number
@@ -192,6 +194,7 @@ export class AgentRunner {
     const toolCtxBase = {
       requestId,
       signal,
+      toolSurface: params.toolSurface,
       userId: params.userId,
       sessionId,
       sandboxRoot: params.sandboxRoot,

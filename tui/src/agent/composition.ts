@@ -10,6 +10,7 @@
 // ToolRegistry 即 CLI 插件接口：外部代码拿到 composition 后可继续 register() 扩展工具。
 import { ToolRegistry } from './tools/registry.js'
 import { ToolExecutor } from './tools/executor.js'
+import { SessionToolDisableStore } from './tools/session-tool-disables.js'
 import { registerShellExecTool, readShellPolicyFromEnv } from './tools/shell.tool.js'
 import type { ChildShellPolicyConfig } from './tools/shell.tool.js'
 import { registerFsTools } from './tools/fs.tools.js'
@@ -36,6 +37,8 @@ export interface AgentComposition {
   workspaceRoot: string
   /** 构建单次 run 的 systemPrompt（AGENTS.md 每次现读） */
   buildSystemPrompt: () => string
+  /** 会话级禁用名单：disable_tools/enable_tools 落此（每 run 重放到 RunToolSurface） */
+  toolDisables: SessionToolDisableStore
 }
 
 export interface CreateCompositionOpts {
@@ -66,6 +69,7 @@ export function createComposition(opts: CreateCompositionOpts = {}): AgentCompos
   const provider: LlmProvider = llm?.provider ?? new StubLlm()
   const executor = new ToolExecutor(registry, layerLogger('tool-exec', 'tool', 'basic'))
   const runner = new AgentRunner(provider, executor)
+  const toolDisables = new SessionToolDisableStore()
 
   log.info(
     {
@@ -92,5 +96,6 @@ export function createComposition(opts: CreateCompositionOpts = {}): AgentCompos
         allowCustomCwd: shellConfig.policy === 'allowCustomCwd',
         agentsMdReminder: buildAgentsMdReminderForWorkspace(workspaceRoot) ?? undefined,
       }),
+    toolDisables,
   }
 }

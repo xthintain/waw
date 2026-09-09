@@ -1,7 +1,7 @@
 // 复制自 agent-service@8cce5c34 business/tools/tool-registry.ts（fork）。
 // 剪除：@nestjs/common 装饰器（普通类）；ToolContext 去 workspaceSwitchApproved /
 // planApproved / cgroupPath / systemdSlice / remoteTargetId / remoteWorkspaceRoot /
-// hubModelId / toolSurface（TUI v1 无多工作区/plan/远端/插件广告面）。
+// hubModelId（TUI v1 无多工作区/plan/远端）；toolSurface 已恢复（RunToolSurfaceLike）。
 // ToolRegistry 即 CLI 插件接口：register(ToolDefinition, handler) 注册自定义工具。
 import type { ToolDefinition } from '@waw/shared-types'
 import { BUILTIN_PLUGIN_ID } from './builtin-ids.js'
@@ -10,10 +10,31 @@ import { layerLogger } from '../../logging/index.js'
 
 const log = layerLogger('tool-registry', 'tool', 'basic')
 
+/** RunToolSurface 最小接口（避免与 run-tool-surface 循环依赖；结构兼容） */
+export interface RunToolSurfaceLike {
+  isDisabled(name: string): boolean
+  isAdvertised(name: string): boolean
+  disable(name: string): void
+  enable(names: string[]): string[]
+  enableAll(): string[]
+  statusSnapshot(): { disabled: string[]; advertised: string[]; builtins: string[] }
+  toOpenAiTools(): OpenAiTool[]
+  searchBriefs(
+    q: string,
+    limit?: number,
+  ): Array<{ name: string; brief: string; pluginId?: string; pluginName?: string }>
+  detailFor(name: string): unknown
+  advertise(names: string[]): string[]
+}
+
 /** 工具执行上下文：跨边界 requestId + 中断信号，透传到工具实现。 */
 export interface ToolContext {
   requestId: string
   signal: AbortSignal
+  /** 本轮工具广告面（执行门 isDisabled 检查；内置工具始终可见）。
+   *  仅声明接口，避免 registry → tool-surface → registry 静态循环；
+   *  实际由 RunToolSurface 实例结构兼容赋值。 */
+  toolSurface?: RunToolSurfaceLike
   /** 用户已通过 HITL 批准本条 shell 命令时跳过黑名单（仅 shell::exec 使用） */
   bypassShellBlacklist?: boolean
   /** 本轮工作区根（覆盖 composition 冻结的全局根） */

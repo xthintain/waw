@@ -1,13 +1,21 @@
 // 复制自 agent-service@8cce5c34 business/tools/tool-executor.ts（fork）。
-// 剪除：PluginHubService（ensureToolAvailable/打点）、code-guard-hooks、toolSurface
-// disable 检查（TUI v1 无插件市场/广告面）。
+// 剪除：code-guard-hooks 整段（runCodeGuardHooks/applyHookReports，TUI v1 无代码守卫）；
+// PluginHubService 以最小接口 PluginHubLike 注入（Task 7 的 PluginHubService 满足结构）。
 import type { CallToolResult } from '@waw/shared-types'
 import { layerLogger } from '../../logging/index.js'
 import { stripActionDescription } from './action-description.js'
-import type { ToolContext, ToolRegistry } from './registry.js'
+import type { RegisteredTool, ToolContext, ToolRegistry } from './registry.js'
 
 /** pino Logger（TUI 不直接依赖 pino，从 layerLogger 推导） */
 type Logger = ReturnType<typeof layerLogger>
+
+/** 插件 Hub 最小接口：ensureToolAvailable 执行前拉起 + 外部调用打点（Task 7 实现）。 */
+export interface PluginHubLike {
+  ensureToolAvailable(name: string): Promise<void>
+  noteExternalCallStart(pluginId?: string): void
+  noteExternalCallEnd(pluginId?: string): void
+  recordToolUse(pluginId?: string): void
+}
 
 /**
  * 与 AbortSignal 竞速：signal 触发时立即以中断错误返回，
@@ -43,10 +51,17 @@ export class ToolExecutor {
   constructor(
     private readonly registry: ToolRegistry,
     private readonly log: Logger,
+    private readonly pluginHub?: PluginHubLike,
   ) {}
 
   async call(name: string, args: unknown, ctx: ToolContext): Promise<CallToolResult> {
-    const tool = this.registry.get(name)
+    if (ctx.toolSurface?.isDisabled(name)) {
+      return {
+        content: [{ type: 'text', text: `tool disabled for this run: ${name}` }],
+        isError: true,
+      }
+    }
+    const tool = this.registry.get(name) ?? (await this.lookupAfterEnsure(name))
     if (!tool) {
       this.log.warn(
         { requestId: ctx.requestId, tool: name, layer: 'tool', event: 'tool.lookup.miss' },
@@ -54,16 +69,21 @@ export class ToolExecutor {
       )
       return { content: [{ type: 'text', text: `tool not found: ${name}` }], isError: true }
     }
+    const pluginId = tool.definition.pluginId
     const t0 = Date.now()
     this.log.info(
       { requestId: ctx.requestId, tool: name, args, layer: 'tool', event: 'tool.exec.start' },
       'tool_call start',
     )
+    this.pluginHub?.noteExternalCallStart(pluginId)
     try {
       const result = await raceWithAbort(
         tool.handler(stripActionDescription(args as Record<string, unknown>), ctx),
         ctx.signal,
       )
+      if (!result.isError) {
+        this.pluginHub?.recordToolUse(tool.definition.pluginId)
+      }
       this.log.info(
         {
           requestId: ctx.requestId,
@@ -96,6 +116,18 @@ export class ToolExecutor {
         'tool_call failed',
       )
       return { content: [{ type: 'text', text: `tool error: ${msg}` }], isError: true }
+    } finally {
+      this.pluginHub?.noteExternalCallEnd(pluginId)
     }
+  }
+
+  private async lookupAfterEnsure(name: string): Promise<RegisteredTool | undefined> {
+    if (!this.pluginHub) return undefined
+    try {
+      await this.pluginHub.ensureToolAvailable(name)
+    } catch {
+      return undefined
+    }
+    return this.registry.get(name)
   }
 }

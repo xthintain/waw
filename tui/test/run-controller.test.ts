@@ -8,6 +8,7 @@ import type { AgentStreamEvent, PendingHitl } from '@waw/shared-types'
 import type { AgentComposition } from '../src/agent/composition.js'
 import type { RunParams } from '../src/agent/runner.js'
 import { ToolRegistry } from '../src/agent/tools/registry.js'
+import { SessionToolDisableStore } from '../src/agent/tools/session-tool-disables.js'
 import { registerEchoTool } from '../src/agent/tools/echo.tool.js'
 import { saveSession, newSessionMeta } from '../src/local/history.js'
 import type { TuiConfig } from '../src/config/env.js'
@@ -68,6 +69,7 @@ function makeComposition(script: FakeRunner['script']): AgentComposition {
     shellConfig: { policy: 'ask' },
     workspaceRoot: 'D:/ws',
     buildSystemPrompt: () => 'SYS',
+    toolDisables: new SessionToolDisableStore(),
   }
 }
 

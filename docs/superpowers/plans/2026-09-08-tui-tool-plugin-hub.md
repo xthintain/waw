@@ -345,7 +345,8 @@ git commit -m "feat(tui): SessionToolDisableStore fork（会话级禁用，read_
 - Modify: `tui/src/agent/tools/registry.ts`（`RunToolSurfaceLike` 接口 + `ToolContext.toolSurface` 字段）
 - Modify: `tui/src/agent/tools/executor.ts`（isDisabled 门 + `lookupAfterEnsure` + `recordToolUse`/`noteExternalCallStart`/`noteExternalCallEnd`；构造第 3 参 `pluginHub?`）
 - Modify: `tui/src/agent/runner.ts`（ToolContext 组装处传 `toolSurface`）
-- Modify: `tui/src/state/run-controller.ts`（每 run 创建 `RunToolSurface`、`tools: () => surface.toOpenAiTools()`、store 禁用重放、`buildSystemPrompt` 传 surface）
+- Modify: `tui/src/agent/composition.ts`（新增 `toolDisables: SessionToolDisableStore` 字段——Task 3 类已就绪；pluginHub 字段留给 Task 12）
+- Modify: `tui/src/state/run-controller.ts`（每 run 创建 `RunToolSurface(registry)` 无 usage、`tools: () => surface.toOpenAiTools()`、从 `composition.toolDisables` 重放、`buildSystemPrompt` 传 surface；`pluginHub` 升级与 `hub.dispose()` 留给 Task 12）
 - Test: `tui/test/executor.test.ts`
 
 **Interfaces:**
@@ -462,7 +463,7 @@ Expected: FAIL（`ToolContext` 无 `toolSurface` 类型；executor 无 ensure �
    - **不搬** code-guard-hooks（`runCodeGuardHooks`/`applyHookReports` 整段删除）
 3. `runner.ts`：`runner.run` 的参数对象加 `toolSurface?: import('./tools/tool-surface.js').RunToolSurface`，生成 ToolContext 处（约 193-198 行 `{ requestId, signal, sandboxRoot, writableRoots }`）加 `toolSurface: params.toolSurface`；`resolveTools()` 保持现状（参数由 run-controller 传函数）。
 4. `run-controller.ts`（`run()` 方法 161-171 一带）：
-   - 每 run 开头（`sessionId` 确定后）：`const surface = new RunToolSurface(this.composition.registry, this.composition.pluginHub)`；从 store 重放：`for (const n of this.toolDisables.list(sessionId)) surface.disable(n)`
+   - 每 run 开头（`sessionId` 确定后）：`const surface = new RunToolSurface(this.composition.registry)`（usage 缺省=null，Task 12 升级为传 `composition.pluginHub`）；从 store 重放：`for (const n of this.composition.toolDisables.list(sessionId)) surface.disable(n)`
    - `tools: () => surface.toOpenAiTools()`（替换原 `() => this.composition.registry.toOpenAiTools()`）
    - 把 `toolSurface: surface` 传入 `runner.run({...})`
 
@@ -614,7 +615,7 @@ describe('import 层', () => {
     expect(expandEnvTemplates('a${NOPE}b', {})).toBe('ab')
   })
 
-  it('parseClaudeMcpConfig：.mcp.json 形态 → candidates（含 command/args/env）', () => {
+  it('parseClaudeMcpConfig：.mcp.json 形态 → candidates（含 command/args/env，env 展开）', () => {
     const json = JSON.stringify({
       mcpServers: {
         fs: {
@@ -624,9 +625,9 @@ describe('import 层', () => {
         },
       },
     })
-    const ret = parseClaudeMcpConfig(json, { env: { PWD: '/ws', KEY: 'k1' } })
-    expect(ret).toHaveLength(1)
-    expect(ret[0]).toMatchObject({
+    const ret = parseClaudeMcpConfig(json, { PWD: '/ws', KEY: 'k1' } as NodeJS.ProcessEnv)
+    expect(ret).not.toBeNull()
+    expect(ret![0]).toMatchObject({
       name: 'fs',
       command: 'npx',
       args: ['@modelcontextprotocol/server-filesystem', '/ws'],
@@ -634,23 +635,22 @@ describe('import 层', () => {
     })
   })
 
-  it('parseCodexMcpConfig：TOML 形态；坏条目跳过不抛', () => {
+  it('parseCodexMcpConfig：TOML 形态；非法 TOML 返回 null', () => {
     const toml = `[mcp_servers.tools]\ncommand = "python"\nargs = ["-m", "mcp_server"]\n`
-    const ret = parseCodexMcpConfig(toml, { env: {} })
-    expect(ret[0].name).toBe('tools')
-    expect(() => parseCodexMcpConfig('not = toml [', { env: {} })).not.toThrow()
+    const ret = parseCodexMcpConfig(toml, {})
+    expect(ret![0]).toMatchObject({ name: 'tools', command: 'python', args: ['-m', 'mcp_server'] })
+    expect(parseCodexMcpConfig('not = toml [', {})).toBeNull()
   })
 
-  it('parsePluginImportContent：source 分派；失败条目跳过并记录', () => {
+  it('parsePluginImportContent：source 分派返回 candidates；非法内容 throw', () => {
     const claude = parsePluginImportContent(
       JSON.stringify({ mcpServers: { a: { command: 'x' } } }),
       'claude',
-      { env: {} },
+      {},
     )
-    expect(claude.parsed.length).toBeGreaterThanOrEqual(0)
-    const bad = parsePluginImportContent('{ broken', 'claude', { env: {} })
-    expect(bad.parsed).toEqual([])
-    expect(bad.failed).toHaveLength(1)
+    expect(claude.detectedSource).toBe('claude')
+    expect(claude.candidates).toHaveLength(1)
+    expect(() => parsePluginImportContent('{ broken', 'claude', {})).toThrow()
   })
 })
 ```
@@ -1339,7 +1339,7 @@ pnpm --filter @waw/tui test -- composition.test.ts
    - 读 config 的 `plugins` 段（经 opts/config 传入）
    - `const toolDisables = new SessionToolDisableStore()`；`const store = new PluginHubStore(plugins.storePath)`；`const hub = new PluginHubService(registry, store, { installDir: plugins.installDir, log })`（可 `null` 当无 plugins 配置？——**默认创建**：storePath 默认 `~/.waw/tui/plugins.json`、installDir 默认 `~/.waw/tui/plugins`）
    - `const surface = new RunToolSurface(registry, hub)`（hub 实现 `ToolUsageLookup`）
-   - 注册顺序：builtin（shell/fs/echo/ask_human + apply-patch 接线 `registerApplyPatchTool(registry, workspaceRoot)` + 新增 `registerWebSearchTool`/`registerHttpFetchTool`/`registerCalculatorTool`/`registerDatetimeTool`）→ 元工具（`registerToolSearchTools`/`registerLoadToolsTool(registry, hub)`/`registerToolManagementTools(registry, surface, workspaceRoot, toolDisables)`/`registerPluginLifecycleTools(registry, hub)`/`registerImportPluginsTool(registry, hub)`）→ `hub.bootstrap(config.plugins.envMcpServers)`（fire-and-forget 或 await——bootstrap 只检查不拉起）
+   - 注册顺序：builtin（shell/fs/echo/ask_human + apply-patch 接线 `registerApplyPatchTool(registry, workspaceRoot)` + 新增 `registry.register(webSearchTool, webSearchHandler)` / `registry.register(httpFetchTool, httpFetchHandler)` / `registry.register(calculatorTool, calculatorHandler)` / `registry.register(datetimeTool, datetimeHandler)`——Task 11 产物无 register 包装，与 web 源一致）→ 元工具（`registerLoadToolsTool(registry, hub)`/`registerToolManagementTools(registry, surface, workspaceRoot, toolDisables)`/`registerPluginLifecycleTools(registry, hub)`/`registerImportPluginsTool(registry, hub)`；tool::search 用 `registry.register(searchToolsTool, createSearchToolsHandler(registry))`）→ `hub.bootstrap(config.plugins.envMcpServers)`（fire-and-forget 或 await——bootstrap 只检查不拉起）
    - 返回对象补 `pluginHub`/`toolSurface`/`toolDisables`
 2. `config/env.ts`（或 config 类型文件）：`TuiConfig` 加 `plugins?: { storePath?: string; installDir?: string; autoLoad?: string[]; envMcpServers?: unknown[] }`，读取 `~/.waw/tui/config.json` 的 `plugins` 段（默认值语义：storePath 缺省 `~/.waw/tui/plugins.json`、installDir 缺省 `~/.waw/tui/plugins`——用 `homedir()` 展开 `~`）
 3. `apply-patch.tool.ts`：确认 `registerApplyPatchTool(registry, globalRoot)` 与 TUI registry 兼容（`ToolDefinition.source: 'builtin'`、`pluginId: BUILTIN_PLUGIN_ID`）；不兼容则最小适配（`inputSchema` 已有；`patch` 参数带 `maxOutputBytes` 防护已含）

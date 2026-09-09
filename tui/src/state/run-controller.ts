@@ -12,6 +12,7 @@ import {
   type LlmStreamItem,
 } from '../agent/llm.js'
 import { ActionQueue } from '../agent/action-queue.js'
+import { RunToolSurface } from '../agent/tools/tool-surface.js'
 import type { PendingHitl } from '@waw/shared-types'
 import {
   blocksFromLlmMessages,
@@ -148,6 +149,10 @@ export class RunController {
     this.abort = new AbortController()
     const { signal } = this.abort
     const sessionId = this.sessionId!
+    // 每 run 一个工具广告面（usage 缺省=null，Task 12 升级为传 composition.pluginHub）；
+    // 从 composition.toolDisables 重放本会话禁用名单。
+    const surface = new RunToolSurface(this.composition.registry)
+    for (const n of this.composition.toolDisables.list(sessionId)) surface.disable(n)
     const onAbortHitl = (): void => {
       // 中断时解除 HITL 等待：resolve DENY 让 runner 走 interrupted 收尾
       this.pendingHitl?.(SHELL_HITL_DENY)
@@ -165,7 +170,8 @@ export class RunController {
         sessionId,
         signal,
         interruptReason: 'user_interrupt',
-        tools: () => this.composition.registry.toOpenAiTools(),
+        toolSurface: surface,
+        tools: () => surface.toOpenAiTools(),
         actionQueue: this.actionQueue,
         llmOptions: {
           systemPrompt: this.composition.buildSystemPrompt(),
