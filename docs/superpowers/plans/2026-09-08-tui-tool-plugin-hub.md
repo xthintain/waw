@@ -688,6 +688,8 @@ git commit -m "feat(tui): MCP 配置导入层 fork（claude json/codex toml/plug
 
 ---
 
+**TUI 定稿（Task 6 审查确认，2026-09-09）**：候选形状为扁平 `{ ok, name, description, command, args?, env? }`（非 web 的 `request: InstallPluginRequest` 包装）；`expandEnvTemplates` 缺失变量展开为空串。Task 7 消费按扁平字段（`c.name`/`c.command`/`c.args`/`c.env`），补 `installSource: 'manual'`，`command.trim()` 非空校验；`ImportPluginsResult.installed` 需 stored→entry 自映射。
+
 ### Task 7: PluginHub service fork（剪裁版）
 
 **Files:**
