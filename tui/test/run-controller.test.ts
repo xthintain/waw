@@ -10,8 +10,12 @@ import type { RunParams } from '../src/agent/runner.js'
 import { ToolRegistry } from '../src/agent/tools/registry.js'
 import { SessionToolDisableStore } from '../src/agent/tools/session-tool-disables.js'
 import { registerEchoTool } from '../src/agent/tools/echo.tool.js'
+import { RunToolSurface } from '../src/agent/tools/tool-surface.js'
+import { PluginHubService } from '../src/agent/plugin-hub/plugin-hub.js'
+import { PluginHubStore } from '../src/agent/plugin-hub/plugin-hub-store.js'
 import { saveSession, newSessionMeta } from '../src/local/history.js'
 import type { TuiConfig } from '../src/config/env.js'
+import { layerLogger } from '../src/logging/index.js'
 import { resetChatStoreForTest, useChatStore } from '../src/state/chat-store.js'
 import { RunController } from '../src/state/run-controller.js'
 
@@ -62,6 +66,11 @@ class FakeRunner {
 function makeComposition(script: FakeRunner['script']): AgentComposition {
   const registry = new ToolRegistry()
   registerEchoTool(registry)
+  const hub = new PluginHubService(
+    registry,
+    new PluginHubStore(path.join(tmpRoot, 'plugins.json')),
+    { installDir: path.join(tmpRoot, 'plugins'), log: layerLogger('test', 'test', 'basic') },
+  )
   return {
     registry,
     runner: new FakeRunner(script) as never,
@@ -70,6 +79,8 @@ function makeComposition(script: FakeRunner['script']): AgentComposition {
     workspaceRoot: 'D:/ws',
     buildSystemPrompt: () => 'SYS',
     toolDisables: new SessionToolDisableStore(),
+    pluginHub: hub,
+    toolSurface: new RunToolSurface(registry, hub),
   }
 }
 
@@ -80,6 +91,11 @@ function makeConfig(dir: string): TuiConfig {
     workspaceRoot: 'D:/ws',
     logFile: '',
     llm: undefined,
+    plugins: {
+      storePath: path.join(dir, 'plugins.json'),
+      installDir: path.join(dir, 'plugins'),
+      envMcpServers: [],
+    },
   }
 }
 

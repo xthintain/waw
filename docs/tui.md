@@ -147,7 +147,8 @@ tui/src/
     system-prompt.ts CLI 身份 + 工具铁律 + AGENTS.md reminder
     agents-md.ts    AGENTS.md/CLAUDE.md 向上收集（到 .git 停）
     run-shell.ts    pwsh 原生执行（EncodedCommand/UTF-16LE/树杀/截断）
-    tools/          ToolRegistry（即 CLI 插件接口）+ shell/fs/echo/ask_human
+    tools/          ToolRegistry（即 CLI 插件接口）+ 17 工具面（shell/fs/echo/apply_patch/tool::*/plugin::*）
+    plugin-hub/     PluginHubService：MCP stdio 生命周期（bootstrap 检查/惰性拉起/闲置回收/dispose）+ PluginHubStore
   local/        history.ts：会话 JSONL 存取 + resume 块快照（纯逻辑）
   state/        zustand stores（chat 块 + 滚动 offset / run-controller 驱动）+ git-status.ts（零 spawn 分支）
   ui/           全屏渲染层：
@@ -160,17 +161,29 @@ tui/src/
 tui/test/       逻辑单测（帧预算/视口管线/帧高 smoke/store/runner 全链/pwsh 双套/history/配置）
 ```
 
-### 内置工具面（v1）
+### 内置工具面（v1，共 17 个）
 
-| 工具              | 说明                                                     |
-| ----------------- | -------------------------------------------------------- |
-| `shell::exec`     | pwsh 原生执行（黑名单→HITL 审批；cwd 强制落工作区根）    |
-| `fs::read_file`   | 读工作区内文件（路径围栏 resolvePathAgainstRoots）       |
-| `fs::write_file`  | 写文件（默认创建父目录；围栏同上）                       |
-| `misc::echo`      | stub 演示用（真实模型下无意义，保留演示工具循环 UI）     |
-| `misc::ask_human` | 向用户提问（HITL，runner 拦截为 human_in_the_loop 事件） |
+| 工具                | 说明                                                                    |
+| ------------------- | ----------------------------------------------------------------------- |
+| `shell::exec`       | pwsh 原生执行（黑名单→HITL 审批；cwd 强制落工作区根）                   |
+| `fs::read_file`     | 读工作区内文件（路径围栏 resolvePathAgainstRoots）                      |
+| `fs::write_file`    | 写文件（默认创建父目录；围栏同上）                                      |
+| `misc::echo`        | stub 演示用（真实模型下无意义，保留演示工具循环 UI）                    |
+| `misc::ask_human`   | 向用户提问（HITL，runner 拦截为 human_in_the_loop 事件）                |
+| `cmd::apply_patch`  | 应用补丁（unified diff 走 git apply；Codex `*** Begin Patch` 本地应用） |
+| `tool::search`      | 搜索已发现的扩展工具简要（不含内置）                                    |
+| `tool::load`        | 加载扩展工具详细用法到本轮上下文并加入 tools[]（拉起外部进程）          |
+| `shell::register`   | 注册临时 shell 模板工具（`{{arg}}` 插值，本轮自动 load）                |
+| `shell::disable`    | 临时禁用本会话工具广告（不可禁用元工具）                                |
+| `shell::enable`     | 重新启用此前禁用的工具（空则启用全部）                                  |
+| `shell::list`       | 列出本轮工具广告状态（enabled / disabled / advertised）                 |
+| `plugin::list`      | 列出插件 Hub（loaded / useCount / toolCount）                           |
+| `plugin::configure` | 更新已安装插件配置（name/description/env；version 仅记录元数据）        |
+| `plugin::reload`    | 重载插件（传 id 重载单个；不传重载全部已拉起进程）                      |
+| `plugin::uninstall` | 断开 MCP + 移除 Hub 元数据 + 删除安装目录（仅限插件安装根内）           |
+| `plugin::import`    | 从 Claude（.mcp.json）/ Codex（config.toml）配置文本导入 stdio MCP      |
 
-**插件接口 = ToolRegistry**：外部代码拿到 `composition.registry` 后 `register(def, handler)` 即扩展工具；system prompt 的工具目录与 `toOpenAiTools()` 每轮从 registry 现取，注册即生效。
+**插件接口 = RunToolSurface 广告面 + PluginHubService**：外部代码拿到 `composition.registry` 后 `register(def, handler)` 即扩展工具；对模型可见的广告面由 `RunToolSurface` 控制（内置工具始终完整 schema；扩展工具需 `tool::load` 广告后才进 `tools[]`），扩展工具进程生命周期（stdio 子进程启动/闲置回收/退出清理）由 `PluginHubService` 管理——启动只检查不拉起，`tool::load`/实际调用才启用，退出时 `RunController.shutdown()` 触发 `hub.dispose()` 关全部子进程。插件元数据落 `~/.waw/tui/plugins.json`，本地目录安装落 `~/.waw/tui/plugins/`（`config.json` 的 `plugins` 段可覆盖两路径；`MCP_SERVERS` 环境变量提供只读 env MCP 配置）。
 
 ## Windows pwsh 适配
 
@@ -186,7 +199,7 @@ tui/test/       逻辑单测（帧预算/视口管线/帧高 smoke/store/runner 
 
 ## 已知边界（v1）
 
-- 工具面仅 shell/fs/ask_human；其余工具族（web-search、e2b、browser-use、workflow…）后续经插件接口接入。
+- 工具面 17 个（内置 6，含 cmd::apply_patch + 元工具 11：tool::* 2 / shell::* 管理 4 / plugin::* 5），其余工具族（web-search、e2b、browser-use、workflow…）后续经插件接口接入；npm 市场安装、skill（frontmatter）类型仍不支持，只能本地目录安装 / 配置文本导入 stdio MCP。
 - 无附件上传、无上下文压缩（超限靠 LLM 供应商自身报错）；ctx 计量为 char/4 估计，非供应商精确 usage。
 - **复制/选区**：滚轮经 alternate scroll（1007）转方向键，鼠标完全不被占用——**直接拖选/复制**（终端原生）；退出后主屏无会话内容（alt 缓冲语义），全量历史在 `~/.waw/tui/sessions/*.jsonl`（`/resume` 可回看）。
 - **内存回收**：200 块窗口外的旧工具块释放输出正文（视口上滚可见 released 标记，全量在会话 JSONL）。

@@ -133,9 +133,13 @@ export class RunController {
     this.pendingHitl = null
   }
 
-  /** 退出收尾：运行中先中断（落盘已由 onMessagesUpdate 每轮保证） */
+  /** 退出收尾：运行中先中断（落盘已由 onMessagesUpdate 每轮保证）；
+   *  插件 hub dispose 关全部 stdio 子进程——fire-and-forget 不阻塞退出（cli.ts 随后 process.exit）。 */
   shutdown(): void {
     if (useChatStore.getState().busy) this.interrupt()
+    void this.composition.pluginHub
+      ?.dispose()
+      .catch((err) => log.warn({ err: String(err) }, 'plugin hub dispose failed'))
     log.info({ event: 'controller.shutdown' }, 'run controller shutdown')
   }
 
@@ -149,9 +153,9 @@ export class RunController {
     this.abort = new AbortController()
     const { signal } = this.abort
     const sessionId = this.sessionId!
-    // 每 run 一个工具广告面（usage 缺省=null，Task 12 升级为传 composition.pluginHub）；
+    // 每 run 一个工具广告面（usage=composition.pluginHub：按插件 useCount 排序 briefs）；
     // 从 composition.toolDisables 重放本会话禁用名单。
-    const surface = new RunToolSurface(this.composition.registry)
+    const surface = new RunToolSurface(this.composition.registry, this.composition.pluginHub)
     for (const n of this.composition.toolDisables.list(sessionId)) surface.disable(n)
     const onAbortHitl = (): void => {
       // 中断时解除 HITL 等待：resolve DENY 让 runner 走 interrupted 收尾

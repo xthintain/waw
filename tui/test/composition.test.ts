@@ -1,11 +1,19 @@
 // composition 冒烟测试：stub 演示模式下注册工具面 + runner 全链工具循环
 //（stub 模拟 echo 工具调用 → executor 真执行 → 回喂 → 结束契约 → done）。
-import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
 import type { AgentStreamEvent } from '@waw/shared-types'
 import { createComposition } from '../src/agent/composition.js'
 
+// 隔离真实 ~/.waw/tui：hub bootstrap 会写 plugin-slots.json，测试一律走临时 configDir
+const testDataDir = mkdtempSync(join(tmpdir(), 'wah-comp-'))
+const testEnv = { TUI_CONFIG_DIR: testDataDir } as NodeJS.ProcessEnv
+afterAll(() => rmSync(testDataDir, { recursive: true, force: true }))
+
 describe('createComposition（stub 演示模式）', () => {
-  const composition = createComposition({ workspaceRoot: process.cwd(), env: {} })
+  const composition = createComposition({ workspaceRoot: process.cwd(), env: testEnv })
 
   it('无 apiKey → llm=null（调用方降级 StubLlm）', () => {
     expect(composition.llm).toBeNull()
@@ -39,9 +47,47 @@ describe('createComposition（stub 演示模式）', () => {
   })
 })
 
+describe('composition 装配冒烟（17 工具）', () => {
+  it('createComposition 后 registry.list() 恰为 17 个内置/元工具；hub/store/surface 挂好', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wah-comp-'))
+    const comp = createComposition({
+      workspaceRoot: dir,
+      env: { TUI_CONFIG_DIR: dir } as NodeJS.ProcessEnv,
+    })
+    const names = comp.registry.list().map((d) => d.name)
+    for (const n of [
+      'shell::exec',
+      'fs::read_file',
+      'fs::write_file',
+      'misc::echo',
+      'misc::ask_human',
+      'cmd::apply_patch',
+      'tool::search',
+      'tool::load',
+      'shell::register',
+      'shell::disable',
+      'shell::enable',
+      'shell::list',
+      'plugin::list',
+      'plugin::configure',
+      'plugin::reload',
+      'plugin::uninstall',
+      'plugin::import',
+    ]) {
+      expect(names).toContain(n)
+    }
+    expect(comp.registry.list().length).toBe(17)
+    expect(comp.pluginHub).not.toBeNull()
+    expect(comp.toolSurface).toBeDefined()
+    // 等 fire-and-forget bootstrap 落盘完成后清理（避免 rmSync 与并发写冲突）
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    rmSync(dir, { recursive: true, force: true })
+  })
+})
+
 describe('runner 全链（stub echo 工具循环）', () => {
   it('事件序列：tool_call(echo) → tool_result → token… → done；messages 经 onMessagesUpdate 落盘', async () => {
-    const composition = createComposition({ workspaceRoot: process.cwd(), env: {} })
+    const composition = createComposition({ workspaceRoot: process.cwd(), env: testEnv })
     const events: AgentStreamEvent[] = []
     const updates: number[] = []
     const abort = new AbortController()
@@ -69,7 +115,7 @@ describe('runner 全链（stub echo 工具循环）', () => {
   })
 
   it('中断：signal 已 abort 时产 interrupted 收尾', async () => {
-    const composition = createComposition({ workspaceRoot: process.cwd(), env: {} })
+    const composition = createComposition({ workspaceRoot: process.cwd(), env: testEnv })
     const abort = new AbortController()
     abort.abort()
     const types: string[] = []
