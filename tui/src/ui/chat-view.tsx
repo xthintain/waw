@@ -8,9 +8,11 @@ import { Box, Text, useApp, useCursor, useInput, useWindowSize } from 'ink'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { SHELL_HITL_APPROVE, SHELL_HITL_DENY } from '@waw/shared-types'
 import { useChatStore } from '../state/chat-store.js'
+import { routeHubKey } from '../state/hub-panel.js'
 import { controller } from '../runtime.js'
 import { COLOR, SYMBOL } from '../theme.js'
 import { buildRuler, frameLayout, hitlFrameLines, RULER_WIDTH, TOPBAR_LINES } from './layout.js'
+import { HubPanel } from './hub-panel.js'
 import {
   blockLineCount,
   buildViewportLines,
@@ -70,6 +72,11 @@ export function ChatView() {
   const pinnedUserId = useChatStore((s) => s.pinnedUserId)
   const exchangeView = useChatStore((s) => s.exchangeView)
   const exchangeSummaries = useChatStore((s) => s.exchangeSummaries)
+  const hubOpen = useChatStore((s) => s.hubOpen)
+  const hubMode = useChatStore((s) => s.hubMode)
+  const hubDraft = useChatStore((s) => s.hubDraft)
+  const hubEntries = useChatStore((s) => s.hubEntries)
+  const hubSelection = useChatStore((s) => s.hubSelection)
 
   useEffect(() => {
     void controller.bootstrap()
@@ -107,7 +114,11 @@ export function ChatView() {
     hitlLines,
     streaming,
     pinnedLines,
+    hubOpen,
   })
+
+  // 面板 = 切换式覆盖层：hubOpen 且无任何 HITL（审批/提问/展示）时面板替换视口行
+  const showPanel = hubOpen && hitl == null
 
   // 置顶期 offset 语义 = 锚点之上回看行数（钳到锚点）；常规期 = 距底部行数
   const maxOffset =
@@ -118,11 +129,12 @@ export function ChatView() {
       ? Math.max(0, pinnedStart - Math.min(scrollOffset, pinnedStart))
       : Math.max(0, allLines.length - scrollOffset - budget.viewportH)
   const visible = useMemo(() => {
+    if (showPanel) return []
     if (pinnedStart != null) {
       return sliceWindowTop(allLines, viewTop, budget.viewportH)
     }
     return sliceViewport(allLines, scrollOffset, budget.viewportH)
-  }, [allLines, pinnedStart, viewTop, scrollOffset, budget.viewportH])
+  }, [allLines, pinnedStart, viewTop, scrollOffset, budget.viewportH, showPanel])
 
   // 右侧标尺（minimap）：每段交换一行标记，翻页出屏仍可见；可滚动时示出窗位
   const ruler = useMemo(
@@ -182,39 +194,7 @@ export function ChatView() {
   viewportRef.current = { maxOffset }
 
   useInput((ch, key) => {
-    if (key.escape) {
-      if (useChatStore.getState().busy) controller.interrupt()
-      return
-    }
-    if (key.upArrow || key.downArrow) {
-      const delta = (key.upArrow ? 1 : -1) * ARROW_SCROLL_LINES
-      useChatStore.getState().scrollViewport(delta, viewportRef.current.maxOffset)
-      return
-    }
-    if (key.pageUp || key.pageDown) {
-      const page = Math.max(1, budget.viewportH)
-      const delta = (key.pageUp ? 1 : -1) * page
-      useChatStore.getState().scrollViewport(delta, viewportRef.current.maxOffset)
-      return
-    }
-    if (key.return) {
-      if (hitl == null) {
-        if (input.trim()) {
-          void controller.send(input)
-          setInput('')
-        }
-        return
-      }
-      if (!approval) {
-        if (input.trim()) {
-          controller.respondHitl(input)
-          setInput('')
-        }
-        return
-      }
-      // 审批类只认 y/n，Enter 不作为
-      return
-    }
+    // Ctrl 组合（中断/退出/展开工具输出/交换切换）任何态可用，面板期也不吞
     if (key.ctrl) {
       if (ch === 'c') {
         if (useChatStore.getState().busy) {
@@ -249,6 +229,51 @@ export function ChatView() {
       }
       return
     }
+    // 库存面板键位路由（hubOpen 且无 HITL；任何 HITL 激活时面板键失效——
+    // y/n/e 审批键优先，prompt 类 HITL 交还输入行回答）
+    const hubState = useChatStore.getState()
+    if (hubState.hubOpen && hitl == null) {
+      const action = routeHubKey(key, ch, {
+        mode: hubState.hubMode,
+        selection: hubState.hubSelection,
+        entries: hubState.hubEntries,
+      })
+      if (action) void controller.hubAction(action)
+      return
+    }
+    if (key.escape) {
+      if (useChatStore.getState().busy) controller.interrupt()
+      return
+    }
+    if (key.upArrow || key.downArrow) {
+      const delta = (key.upArrow ? 1 : -1) * ARROW_SCROLL_LINES
+      useChatStore.getState().scrollViewport(delta, viewportRef.current.maxOffset)
+      return
+    }
+    if (key.pageUp || key.pageDown) {
+      const page = Math.max(1, budget.viewportH)
+      const delta = (key.pageUp ? 1 : -1) * page
+      useChatStore.getState().scrollViewport(delta, viewportRef.current.maxOffset)
+      return
+    }
+    if (key.return) {
+      if (hitl == null) {
+        if (input.trim()) {
+          void controller.send(input)
+          setInput('')
+        }
+        return
+      }
+      if (!approval) {
+        if (input.trim()) {
+          controller.respondHitl(input)
+          setInput('')
+        }
+        return
+      }
+      // 审批类只认 y/n，Enter 不作为
+      return
+    }
     if (approval && !key.meta) {
       const lower = ch.toLowerCase()
       if (lower === 'y' || lower === 'n') {
@@ -257,13 +282,32 @@ export function ChatView() {
     }
   })
 
-  useLineInput(input, setInput, !approval)
+  // 表单模式（c/i）：输入行复用 useLineInput，值写 hubDraft；Enter 由 hub 路由提交
+  const hubForm = hubOpen && hitl == null && hubMode !== 'browse'
+  useLineInput(
+    hubForm ? hubDraft : input,
+    (text) => {
+      if (hubForm) useChatStore.getState().hubSetDraft(text)
+      else setInput(text)
+    },
+    !approval && !(hubOpen && hitl == null && hubMode === 'browse'),
+  )
 
   // — 输入行显示 + 真实终端光标定位（useCursor 语义：x/y 0-based 自输出顶部） ——————
   const { setCursorPosition } = useCursor()
-  const inputTextBudget = Math.max(1, columns - 2) // '❯ ' 前缀 2 列
-  const clippedInput = clipLineTail([{ text: input }], inputTextBudget)
-  const inputLine: Line = [{ text: `${SYMBOL.user} `, color: COLOR.accent }, ...clippedInput]
+  const hubSelected = hubEntries[hubSelection]
+  const hubPrompt = hubForm
+    ? hubMode === 'configure'
+      ? `configure ${hubSelected?.kind === 'plugin' ? hubSelected.name : 'plugin'}> `
+      : 'import (paste .mcp.json)> '
+    : null
+  const promptWidth = hubPrompt ? lineWidth([{ text: hubPrompt }]) : 2
+  const inputText = hubPrompt ? hubDraft : input
+  const inputTextBudget = Math.max(1, columns - promptWidth)
+  const clippedInput = clipLineTail([{ text: inputText }], inputTextBudget)
+  const inputLine: Line = hubPrompt
+    ? [{ text: hubPrompt, color: COLOR.accent }, ...clippedInput]
+    : [{ text: `${SYMBOL.user} `, color: COLOR.accent }, ...clippedInput]
   const approvalLine: Line = [
     { text: `${SYMBOL.user} `, color: COLOR.accent },
     { text: '(awaiting approval: Y approve / n deny)', dim: true },
@@ -281,24 +325,30 @@ export function ChatView() {
   // buildCursorSuffix 假设写帧后光标在「第 N 行行首」——实际停在最后一行行尾（第 N-1 行），
   // 上移量多算一格，光标会落在 y-1（探针实证：6 行帧 y=4 → ESC[2A 落第 3 行）。
   // 非满屏降级帧（罕见）走 output+'\n' 路径时不需补偿，会偏高一行——已知取舍。
-  setCursorPosition(approval ? undefined : { x: 2 + lineWidth(clippedInput), y: inputRowY + 1 })
+  setCursorPosition(
+    approval ? undefined : { x: promptWidth + lineWidth(clippedInput), y: inputRowY + 1 },
+  )
 
   return (
     <Box flexDirection="column">
       <TopBar />
-      {visible.map((line, i) => (
-        <LineView
-          key={`v${i}`}
-          line={[
-            ...line,
-            {
-              text: ruler[i] ?? blankRuler,
-              color: COLOR.ghostFaint,
-              dim: true,
-            },
-          ]}
-        />
-      ))}
+      {showPanel ? (
+        <HubPanel height={budget.viewportH} />
+      ) : (
+        visible.map((line, i) => (
+          <LineView
+            key={`v${i}`}
+            line={[
+              ...line,
+              {
+                text: ruler[i] ?? blankRuler,
+                color: COLOR.ghostFaint,
+                dim: true,
+              },
+            ]}
+          />
+        ))
+      )}
       {Array.from({ length: tailPad }, (_, i) => (
         <Text key={`p${i}`}> </Text>
       ))}

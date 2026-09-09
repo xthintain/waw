@@ -30,12 +30,16 @@ describe('parseCommand', () => {
     expect(parseCommand('/tools')).toEqual({ type: 'tools' })
   })
 
+  it('/hub 是 /tools 别名（同一命令）', () => {
+    expect(parseCommand('/hub')).toEqual({ type: 'tools' })
+  })
+
   it('未知命令返回 unknown 并保留名字', () => {
     expect(parseCommand('/foo bar')).toEqual({ type: 'unknown', name: 'foo' })
   })
 
   it('HELP_TEXT 覆盖全部命令名', () => {
-    for (const name of ['new', 'resume', 'clear', 'help', 'tools']) {
+    for (const name of ['new', 'resume', 'clear', 'help', 'tools', 'hub']) {
       expect(HELP_TEXT.includes(`/${name}`)).toBe(true)
     }
   })

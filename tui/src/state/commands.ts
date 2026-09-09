@@ -12,7 +12,7 @@ export const HELP_TEXT = [
   '/resume        list resumable sessions; /resume <index|id> resumes one',
   '/clear         clear the view (resets scroll buffer)',
   '/help          show this help',
-  '/tools         list available tools',
+  '/tools         open tool/plugin hub panel (/hub)',
   'Esc            interrupt the current run',
   'Ctrl+O         expand/collapse the most recent tool output',
 ].join('\n')
@@ -33,6 +33,7 @@ export function parseCommand(input: string): ChatCommand | null {
     case 'help':
       return { type: 'help' }
     case 'tools':
+    case 'hub':
       return { type: 'tools' }
     default:
       return { type: 'unknown', name }

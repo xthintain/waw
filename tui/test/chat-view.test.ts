@@ -84,6 +84,57 @@ describe('ChatView 满屏帧（renderToString smoke）', () => {
     expect(lines[5]).toBe('')
   })
 
+  it('hubOpen：面板替换视口（眉标行 + 条目），流式尾巴让位，帧高不变', () => {
+    useChatStore.setState({ llmMeta: { model: 'm', stub: false } })
+    useChatStore.getState().openHub()
+    useChatStore.getState().hubSetData([
+      {
+        kind: 'plugin',
+        id: 'p1',
+        name: 'filesystem',
+        pluginKind: 'mcp',
+        status: 'connected',
+        loaded: true,
+        toolCount: 2,
+        useCount: 4,
+        readonly: false,
+      },
+      { kind: 'tool', name: 'misc::echo', source: 'builtin', state: 'enabled' },
+    ])
+    useChatStore.getState().runStarted('r1')
+    useChatStore.getState().dispatchEvent({ type: 'token', text: 'streaming now' } as never)
+    const lines = strippedLines()
+    expect(lines).toHaveLength(24)
+    expect(lines[2]).toContain('tools · 1 plugins · 1 tools')
+    expect(lines[3]).toContain('filesystem')
+    // 流式尾巴让位：面板打开时 streaming 文本不渲染
+    expect(lines.some((l) => l.includes('streaming now'))).toBe(false)
+    // 输入行/状态栏仍钉底
+    expect(lines[22]).toContain('❯')
+    expect(lines[23]).toContain('m')
+  })
+
+  it('prompt 类 HITL（ask_human）：面板让位（同审批类），HITL 提示与输入行恢复', () => {
+    useChatStore.setState({ llmMeta: { model: 'm', stub: false } })
+    useChatStore.getState().openHub()
+    useChatStore
+      .getState()
+      .hubSetData([{ kind: 'tool', name: 'misc::echo', source: 'builtin', state: 'enabled' }])
+    useChatStore.getState().dispatchEvent({
+      type: 'human_in_the_loop',
+      prompt: '继续吗？',
+      callId: 'c1',
+      requestId: 'r1',
+      kind: 'prompt',
+    } as never)
+    const lines = strippedLines()
+    expect(lines).toHaveLength(24)
+    // 面板不渲染（hub header 缺席），HITL 卡可见，输入行可作答
+    expect(lines.some((l) => l.includes('tools ·'))).toBe(false)
+    expect(lines.some((l) => l.includes('Agent question'))).toBe(true)
+    expect(lines[22]).toContain('❯')
+  })
+
   it('完成后折叠：整段交换存根化为两行（问题底色行 + 摘要行），帧高不变', () => {
     useChatStore.setState({ llmMeta: { model: 'm', stub: false } })
     useChatStore.getState().addUserText('hello')

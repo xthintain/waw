@@ -1,10 +1,13 @@
 // RunController 测试：FakeRunner 驱动 —— 命令分流 / run 启动 / busy 入队 /
 // 中断 / HITL 桥 / persist 落盘 / bootstrap 恢复最近会话。
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
-import type { AgentStreamEvent, PendingHitl } from '@waw/shared-types'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { z } from 'zod'
+import type { AgentStreamEvent, McpHubConfig, PendingHitl } from '@waw/shared-types'
 import type { AgentComposition } from '../src/agent/composition.js'
 import type { RunParams } from '../src/agent/runner.js'
 import { ToolRegistry } from '../src/agent/tools/registry.js'
@@ -13,6 +16,7 @@ import { registerEchoTool } from '../src/agent/tools/echo.tool.js'
 import { RunToolSurface } from '../src/agent/tools/tool-surface.js'
 import { PluginHubService } from '../src/agent/plugin-hub/plugin-hub.js'
 import { PluginHubStore } from '../src/agent/plugin-hub/plugin-hub-store.js'
+import { McpConnection, type McpServerConfig } from '../src/agent/mcp/mcp-client.js'
 import { saveSession, newSessionMeta } from '../src/local/history.js'
 import type { TuiConfig } from '../src/config/env.js'
 import { layerLogger } from '../src/logging/index.js'
@@ -165,13 +169,30 @@ describe('send：命令分流（不触发 run）', () => {
     expect((composition.runner as unknown as FakeRunner).runs).toHaveLength(0)
   })
 
-  it('/tools 列出注册工具', async () => {
+  it('/tools 打开面板（不再平铺文本）并装配工具段', async () => {
     const controller = new RunController(
       makeComposition(() => Promise.resolve()),
       makeConfig(freshDir()),
     )
     await controller.send('/tools')
-    expect(lastSystemText()).toContain('misc::echo')
+    const state = useChatStore.getState()
+    expect(state.hubOpen).toBe(true)
+    expect(state.hubEntries.some((e) => e.kind === 'tool' && e.name === 'misc::echo')).toBe(true)
+    // 旧平铺文本不再是 /tools 行为：无 Available tools 回执
+    expect(
+      state.finalized.every((b) => !(b.kind === 'system' && b.text.includes('Available tools'))),
+    ).toBe(true)
+  })
+
+  it('/hub 别名同样打开面板', async () => {
+    const controller = new RunController(
+      makeComposition(() => Promise.resolve()),
+      makeConfig(freshDir()),
+    )
+    await controller.send('/hub')
+    const state = useChatStore.getState()
+    expect(state.hubOpen).toBe(true)
+    expect(state.hubEntries.some((e) => e.kind === 'tool' && e.name === 'misc::echo')).toBe(true)
   })
 
   it('未知命令提示', async () => {
@@ -272,6 +293,207 @@ describe('HITL 桥', () => {
     const hitlBlocks = state.finalized.filter((b) => b.kind === 'hitl')
     expect(hitlBlocks).toHaveLength(1)
     expect((hitlBlocks[0] as { answer?: string }).answer).toBe('approved')
+  })
+})
+
+const log = layerLogger('test', 'test', 'basic')
+
+/** 假 MCP 连接：InMemoryTransport 直连注册 greet 工具（不拉真进程） */
+async function fakeConn(
+  reg: ToolRegistry,
+  cfg: McpServerConfig,
+  pluginId: string,
+): Promise<McpConnection> {
+  const [clientT, serverT] = InMemoryTransport.createLinkedPair()
+  const server = new McpServer({ name: cfg.name, version: '1.0.0' })
+  server.registerTool(
+    'greet',
+    { description: 'greet', inputSchema: { name: z.string() } },
+    async ({ name }) => ({ content: [{ type: 'text' as const, text: `hi ${name}` }] }),
+  )
+  await server.connect(serverT)
+  const conn = new McpConnection(cfg, log)
+  await conn.connect(clientT)
+  await conn.registerTo(reg, pluginId, cfg.name)
+  return conn
+}
+
+function makeHubComposition(): {
+  composition: AgentComposition
+  hub: PluginHubService
+  dir: string
+} {
+  const dir = freshDir()
+  mkdirSync(dir, { recursive: true })
+  const registry = new ToolRegistry()
+  registerEchoTool(registry)
+  const hub = new PluginHubService(registry, new PluginHubStore(path.join(dir, 'plugins.json')), {
+    installDir: path.join(dir, 'plugins'),
+    log: layerLogger('test', 'test', 'basic'),
+    connectFn: fakeConn,
+  })
+  return {
+    composition: {
+      registry,
+      runner: new FakeRunner(() => Promise.resolve()) as never,
+      llm: null,
+      shellConfig: { policy: 'ask' },
+      workspaceRoot: 'D:/ws',
+      buildSystemPrompt: () => 'SYS',
+      toolDisables: new SessionToolDisableStore(),
+      pluginHub: hub,
+      toolSurface: new RunToolSurface(registry, hub),
+    },
+    hub,
+    dir,
+  }
+}
+
+async function openPanelWithPlugin(): Promise<{
+  composition: AgentComposition
+  hub: PluginHubService
+  controller: RunController
+  pluginId: string
+  pluginIdx: number
+}> {
+  const { composition, hub, dir } = makeHubComposition()
+  const installed = await hub.installLocalDir(dir, { name: 'demo' })
+  const controller = new RunController(composition, makeConfig(dir))
+  await controller.bootstrap()
+  await controller.send('/tools')
+  const pluginIdx = useChatStore.getState().hubEntries.findIndex((e) => e.kind === 'plugin')
+  return { composition, hub, controller, pluginId: installed.id, pluginIdx }
+}
+
+describe('hub 面板动作（composition 真实 hub + 临时目录）', () => {
+  it('load：hub 拉起 + 回执 + 面板刷新 loaded 态', async () => {
+    const { hub, controller, pluginId, pluginIdx } = await openPanelWithPlugin()
+    useChatStore.setState({ hubSelection: pluginIdx })
+    await controller.hubAction({ type: 'load' })
+    expect(lastSystemText()).toBe('loaded demo')
+    expect(hub.isLoaded(pluginId)).toBe(true)
+    expect(useChatStore.getState().hubEntries.find((e) => e.kind === 'plugin')?.loaded).toBe(true)
+  })
+
+  it('已 loaded 再 load：回执 already loaded（幂等）', async () => {
+    const { hub, controller, pluginId, pluginIdx } = await openPanelWithPlugin()
+    useChatStore.setState({ hubSelection: pluginIdx })
+    await controller.hubAction({ type: 'load' })
+    await controller.hubAction({ type: 'load' })
+    expect(lastSystemText()).toBe('already loaded demo')
+    expect(hub.isLoaded(pluginId)).toBe(true)
+  })
+
+  it('reload：重连 + 回执', async () => {
+    const { hub, controller, pluginId, pluginIdx } = await openPanelWithPlugin()
+    useChatStore.setState({ hubSelection: pluginIdx })
+    await controller.hubAction({ type: 'load' })
+    await controller.hubAction({ type: 'reload' })
+    expect(lastSystemText()).toBe('reloaded demo')
+    expect(hub.isLoaded(pluginId)).toBe(true)
+  })
+
+  it('remove：卸载 + 回执 + 面板插件段清空', async () => {
+    const { hub, controller, pluginId, pluginIdx } = await openPanelWithPlugin()
+    useChatStore.setState({ hubSelection: pluginIdx })
+    await controller.hubAction({ type: 'remove' })
+    expect(lastSystemText()).toBe('uninstalled demo')
+    expect(hub.get(pluginId)).toBeUndefined()
+    expect(useChatStore.getState().hubEntries.some((e) => e.kind === 'plugin')).toBe(false)
+  })
+
+  it('disable/enable：会话禁用名单 + 回执 + 面板状态刷新', async () => {
+    const { composition, controller } = await openPanelWithPlugin()
+    const entries = useChatStore.getState().hubEntries
+    const echoIdx = entries.findIndex((e) => e.kind === 'tool' && e.name === 'misc::echo')
+    useChatStore.setState({ hubSelection: echoIdx })
+    await controller.hubAction({ type: 'disable' })
+    expect(lastSystemText()).toBe('disabled misc::echo')
+    const sid = (controller as unknown as { sessionId: string | null }).sessionId
+    expect(composition.toolDisables.list(sid ?? '')).toContain('misc::echo')
+    const afterDisable = useChatStore
+      .getState()
+      .hubEntries.find((e) => e.kind === 'tool' && e.name === 'misc::echo')
+    expect(afterDisable).toMatchObject({ state: 'disabled' })
+    await controller.hubAction({ type: 'enable' })
+    expect(lastSystemText()).toBe('enabled misc::echo')
+    expect(composition.toolDisables.list(sid ?? '')).not.toContain('misc::echo')
+  })
+
+  it('protected 工具：d/e 只回执不执行', async () => {
+    const { composition, controller } = await openPanelWithPlugin()
+    composition.registry.register(
+      {
+        name: 'tool::load',
+        inputSchema: { type: 'object' as const, properties: {} },
+        source: 'builtin' as const,
+      },
+      async () => ({ content: [] }),
+    )
+    // 关闭再开以重新装配（注册在 open 之后）
+    useChatStore.getState().closeHub()
+    await controller.send('/tools')
+    const idx = useChatStore
+      .getState()
+      .hubEntries.findIndex((e) => e.kind === 'tool' && e.name === 'tool::load')
+    useChatStore.setState({ hubSelection: idx })
+    await controller.hubAction({ type: 'disable' })
+    expect(lastSystemText()).toBe('protected: tool::load')
+    await controller.hubAction({ type: 'enable' })
+    expect(lastSystemText()).toBe('protected: tool::load')
+    const sid = (controller as unknown as { sessionId: string | null }).sessionId
+    expect(composition.toolDisables.list(sid ?? '')).not.toContain('tool::load')
+  })
+
+  it('configure 提交：description=… 与 env.KEY=v（| 分割）→ hub.update + 回执', async () => {
+    const { hub, controller, pluginId, pluginIdx } = await openPanelWithPlugin()
+    useChatStore.setState({ hubSelection: pluginIdx })
+    await controller.hubAction({ type: 'configure' })
+    expect(useChatStore.getState().hubMode).toBe('configure')
+    expect(useChatStore.getState().hubDraft).toBe('')
+    useChatStore.getState().hubSetDraft('description=hello world | env.K=V')
+    await controller.hubAction({ type: 'submit' })
+    expect(lastSystemText()).toBe('configured demo')
+    const entry = hub.get(pluginId)
+    expect(entry?.description).toBe('hello world')
+    expect((entry?.config as McpHubConfig).env?.['K']).toBe('V')
+    expect(useChatStore.getState().hubMode).toBe('browse')
+  })
+
+  it('configure 非法草稿：错误回执且不退出表单', async () => {
+    const { hub, controller, pluginIdx } = await openPanelWithPlugin()
+    useChatStore.setState({ hubSelection: pluginIdx })
+    await controller.hubAction({ type: 'configure' })
+    useChatStore.getState().hubSetDraft('command=rm -rf /')
+    await controller.hubAction({ type: 'submit' })
+    expect(lastSystemText()).toContain('configure failed')
+    expect(useChatStore.getState().hubMode).toBe('configure')
+    expect(hub.list().some((e) => e.name === 'demo')).toBe(true)
+  })
+
+  it('import 提交：.mcp.json 粘贴导入 + 回执计数', async () => {
+    const { hub, controller } = await openPanelWithPlugin()
+    await controller.hubAction({ type: 'import' })
+    expect(useChatStore.getState().hubMode).toBe('import')
+    useChatStore
+      .getState()
+      .hubSetDraft(
+        JSON.stringify({ mcpServers: { imported: { command: 'npx', args: ['-y', 'demo-mcp'] } } }),
+      )
+    await controller.hubAction({ type: 'submit' })
+    expect(lastSystemText()).toContain('imported 1 plugin')
+    expect(hub.list().some((e) => e.name === 'imported')).toBe(true)
+    expect(useChatStore.getState().hubMode).toBe('browse')
+  })
+
+  it('close/expand/cancel 不触碰 hub（无回执）', async () => {
+    const { controller } = await openPanelWithPlugin()
+    const before = useChatStore.getState().hubEntries.length
+    await controller.hubAction({ type: 'close' })
+    expect(useChatStore.getState().hubOpen).toBe(false)
+    await controller.hubAction({ type: 'expand' })
+    await controller.hubAction({ type: 'cancel' })
+    expect(useChatStore.getState().hubEntries.length).toBe(before)
   })
 })
 

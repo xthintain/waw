@@ -38,6 +38,7 @@ describe('frameLayout（满屏帧预算：顶栏+视口+钉固区 == rows）', (
         hitlLines: 0,
         streaming: false,
         pinnedLines: 0,
+        hubOpen: false,
       }),
     ).toEqual({ tailMax: 0, viewportH: 26 })
   })
@@ -49,6 +50,7 @@ describe('frameLayout（满屏帧预算：顶栏+视口+钉固区 == rows）', (
       hitlLines: 0,
       streaming: true,
       pinnedLines: 0,
+      hubOpen: false,
     })
     // available = 30 - 4 - 1 = 25；尾巴上限 50 → 25 全给尾巴，视口 0
     expect(b).toEqual({ tailMax: 25, viewportH: 0 })
@@ -62,6 +64,7 @@ describe('frameLayout（满屏帧预算：顶栏+视口+钉固区 == rows）', (
       hitlLines: 0,
       streaming: true,
       pinnedLines: 5,
+      hubOpen: false,
     })
     expect(b).toEqual({ tailMax: 21, viewportH: 5 })
     // 大终端：尾巴封顶后余量仍归视口（置顶块下方能看更多历史）
@@ -71,6 +74,7 @@ describe('frameLayout（满屏帧预算：顶栏+视口+钉固区 == rows）', (
       hitlLines: 0,
       streaming: true,
       pinnedLines: 3,
+      hubOpen: false,
     })
     expect(big.tailMax).toBe(STREAM_TAIL_MAX)
     expect(big.viewportH).toBe(120 - 4 - STREAM_TAIL_MAX)
@@ -84,6 +88,7 @@ describe('frameLayout（满屏帧预算：顶栏+视口+钉固区 == rows）', (
       hitlLines: 0,
       streaming: true,
       pinnedLines: 10,
+      hubOpen: false,
     })
     expect(b).toEqual({ tailMax: 0, viewportH: 8 })
   })
@@ -95,6 +100,7 @@ describe('frameLayout（满屏帧预算：顶栏+视口+钉固区 == rows）', (
       hitlLines: 0,
       streaming: true,
       pinnedLines: 0,
+      hubOpen: false,
     })
     expect(b.tailMax).toBe(STREAM_TAIL_MAX)
     expect(b.viewportH).toBe(120 - 4 - STREAM_TAIL_MAX)
@@ -108,14 +114,40 @@ describe('frameLayout（满屏帧预算：顶栏+视口+钉固区 == rows）', (
       hitlLines: 7,
       streaming: true,
       pinnedLines: 0,
+      hubOpen: false,
     })
     expect(b).toEqual({ tailMax: 0, viewportH: 0 })
   })
 
   it('总高恒等式：各态相加 == max(rows, 固定+覆盖)（极端小屏钉固区可整体溢出，Ink 兜底）', () => {
     const cases: Array<Parameters<typeof frameLayout>[1] & { rows: number }> = [
-      { rows: 30, hintLines: 0, toolActive: false, hitlLines: 0, streaming: false, pinnedLines: 0 },
-      { rows: 30, hintLines: 0, toolActive: true, hitlLines: 0, streaming: true, pinnedLines: 0 },
+      {
+        rows: 30,
+        hintLines: 0,
+        toolActive: false,
+        hitlLines: 0,
+        streaming: false,
+        pinnedLines: 0,
+        hubOpen: false,
+      },
+      {
+        rows: 30,
+        hintLines: 0,
+        toolActive: true,
+        hitlLines: 0,
+        streaming: true,
+        pinnedLines: 0,
+        hubOpen: false,
+      },
+      {
+        rows: 30,
+        hintLines: 0,
+        toolActive: true,
+        hitlLines: 0,
+        streaming: true,
+        pinnedLines: 0,
+        hubOpen: true,
+      },
       {
         rows: 50,
         hintLines: 1,
@@ -123,8 +155,89 @@ describe('frameLayout（满屏帧预算：顶栏+视口+钉固区 == rows）', (
         hitlLines: 7,
         streaming: true,
         pinnedLines: 4,
+        hubOpen: false,
       },
-      { rows: 12, hintLines: 1, toolActive: true, hitlLines: 7, streaming: true, pinnedLines: 6 },
+      {
+        rows: 50,
+        hintLines: 0,
+        toolActive: true,
+        hitlLines: 0,
+        streaming: true,
+        pinnedLines: 0,
+        hubOpen: true,
+      },
+      {
+        rows: 12,
+        hintLines: 1,
+        toolActive: true,
+        hitlLines: 7,
+        streaming: true,
+        pinnedLines: 6,
+        hubOpen: false,
+      },
+    ]
+    for (const c of cases) {
+      const { rows, ...opts } = c
+      const b = frameLayout(rows, opts)
+      const fixedOverlay = (opts.toolActive ? 1 : 0) + opts.hitlLines
+      const total = TOPBAR_LINES + b.viewportH + b.tailMax + fixedOverlay + 1 + 1 + opts.hintLines
+      expect(total).toBe(Math.max(rows, TOPBAR_LINES + 1 + 1 + opts.hintLines + fixedOverlay))
+    }
+  })
+})
+
+describe('frameLayout hubOpen（面板期：尾巴强制让位，视口吃满）', () => {
+  it('hubOpen 且流式：tailMax 恒 0、viewportH 不变（streaming 参数忽略等价）', () => {
+    // 与 hubOpen:false + streaming:false 完全等价
+    const hub = frameLayout(30, {
+      hintLines: 0,
+      toolActive: true,
+      hitlLines: 0,
+      streaming: true,
+      pinnedLines: 0,
+      hubOpen: true,
+    })
+    const ref = frameLayout(30, {
+      hintLines: 0,
+      toolActive: true,
+      hitlLines: 0,
+      streaming: false,
+      pinnedLines: 0,
+      hubOpen: false,
+    })
+    expect(hub).toEqual({ tailMax: 0, viewportH: 25 })
+    expect(hub).toEqual(ref)
+  })
+
+  it('hubOpen 不改变「总高恒等式」：仍然各态相加 == rows', () => {
+    const cases: Array<Parameters<typeof frameLayout>[1] & { rows: number }> = [
+      {
+        rows: 30,
+        hintLines: 0,
+        toolActive: false,
+        hitlLines: 0,
+        streaming: true,
+        pinnedLines: 0,
+        hubOpen: true,
+      },
+      {
+        rows: 50,
+        hintLines: 1,
+        toolActive: true,
+        hitlLines: 7,
+        streaming: true,
+        pinnedLines: 4,
+        hubOpen: true,
+      },
+      {
+        rows: 12,
+        hintLines: 1,
+        toolActive: true,
+        hitlLines: 7,
+        streaming: true,
+        pinnedLines: 6,
+        hubOpen: true,
+      },
     ]
     for (const c of cases) {
       const { rows, ...opts } = c

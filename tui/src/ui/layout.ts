@@ -43,6 +43,8 @@ export function frameLayout(
     streaming: boolean
     /** 置顶块折行行数（0 = 无置顶） */
     pinnedLines: number
+    /** 库存面板打开：流式尾巴强制让位（streaming 参数忽略等价），视口吃满 */
+    hubOpen: boolean
   },
 ): FrameBudget {
   const fixed = TOPBAR_LINES + 1 + 1 + opts.hintLines
@@ -50,7 +52,11 @@ export function frameLayout(
   const available = Math.max(0, rows - fixed - overlay)
   // 置顶块至少完整可见（极小屏按 available 截断）
   const reserved = opts.pinnedLines > 0 ? Math.min(opts.pinnedLines, available) : 0
-  const tailMax = opts.streaming ? Math.max(0, Math.min(STREAM_TAIL_MAX, available - reserved)) : 0
+  const tailMax = opts.hubOpen
+    ? 0
+    : opts.streaming
+      ? Math.max(0, Math.min(STREAM_TAIL_MAX, available - reserved))
+      : 0
   return { tailMax, viewportH: Math.max(0, available - tailMax) }
 }
 

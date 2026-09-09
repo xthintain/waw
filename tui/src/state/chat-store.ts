@@ -19,6 +19,9 @@ import {
   type Block,
   type ToolBlock,
 } from './blocks.js'
+import type { HubPanelEntry } from './hub-panel.js'
+import { wrapSelection } from './hub-panel.js'
+import type { HubMode } from './hub-panel.js'
 
 /** LLM 元信息（status-bar 显示；stub=true 显示演示警示） */
 export interface LlmMeta {
@@ -63,6 +66,21 @@ interface ChatState {
   gitAhead: number
   /** 顶栏 ctx：会话级，切会话清 used 保 window */
   contextStats: ContextStats | null
+  /** /tools（/hub）库存面板：打开态 + 条目 + 选择 + 展开 + 表单 */
+  hubOpen: boolean
+  hubEntries: HubPanelEntry[]
+  hubSelection: number
+  hubExpandedDs: Record<string, boolean>
+  hubMode: HubMode
+  hubDraft: string
+
+  openHub: () => void
+  closeHub: () => void
+  hubSetData: (entries: HubPanelEntry[]) => void
+  hubMove: (delta: number) => void
+  hubToggleExpand: (pluginId: string) => void
+  hubSetMode: (mode: HubMode) => void
+  hubSetDraft: (text: string) => void
 
   setTools: (tools: ToolDefinition[]) => void
   setLlmMeta: (meta: LlmMeta) => void
@@ -136,6 +154,32 @@ export const useChatStore = create<ChatState>((set, get) => {
     gitBranch: null,
     gitAhead: 0,
     contextStats: null,
+    hubOpen: false,
+    hubEntries: [],
+    hubSelection: 0,
+    hubExpandedDs: {},
+    hubMode: 'browse',
+    hubDraft: '',
+
+    openHub: () => set({ hubOpen: true, hubMode: 'browse', hubDraft: '', hubSelection: 0 }),
+    closeHub: () => set({ hubOpen: false, hubMode: 'browse', hubDraft: '' }),
+    hubSetData: (hubEntries) =>
+      set({
+        hubEntries,
+        hubSelection: Math.min(get().hubSelection, Math.max(0, hubEntries.length - 1)),
+      }),
+    hubMove: (delta) =>
+      set({
+        hubSelection: wrapSelection(get().hubSelection, get().hubEntries.length, delta),
+      }),
+    hubToggleExpand: (pluginId) => {
+      const next = { ...get().hubExpandedDs }
+      if (next[pluginId]) delete next[pluginId]
+      else next[pluginId] = true
+      set({ hubExpandedDs: next })
+    },
+    hubSetMode: (hubMode) => set({ hubMode, hubDraft: '' }),
+    hubSetDraft: (hubDraft) => set({ hubDraft }),
 
     setTools: (tools) => set({ tools: Object.fromEntries(tools.map((t) => [t.name, t])) }),
 
@@ -169,6 +213,13 @@ export const useChatStore = create<ChatState>((set, get) => {
         requestId: null,
         // 切会话：ctx 用量清零但保留模型窗口（repo 级 git 状态不动）
         contextStats: get().contextStats ? { used: 0, window: get().contextStats!.window } : null,
+        // 面板不跨会话
+        hubOpen: false,
+        hubEntries: [],
+        hubSelection: 0,
+        hubExpandedDs: {},
+        hubMode: 'browse',
+        hubDraft: '',
       }),
 
     hydrateBlocks: (blocks) =>
@@ -191,6 +242,10 @@ export const useChatStore = create<ChatState>((set, get) => {
         pinnedUserId: null,
         scrollOffset: 0,
         exchangeView: nextView,
+        // 面板不跨 run（用户设定：run 结束回常规视口）
+        hubOpen: false,
+        hubMode: 'browse',
+        hubDraft: '',
       })
     },
 
@@ -438,6 +493,9 @@ export const useChatStore = create<ChatState>((set, get) => {
         agentText: '',
         thinkingText: '',
         activeHitl: null,
+        hubOpen: false,
+        hubMode: 'browse',
+        hubDraft: '',
       })
     },
   }
@@ -466,5 +524,11 @@ export function resetChatStoreForTest(): void {
     gitBranch: null,
     gitAhead: 0,
     contextStats: null,
+    hubOpen: false,
+    hubEntries: [],
+    hubSelection: 0,
+    hubExpandedDs: {},
+    hubMode: 'browse',
+    hubDraft: '',
   })
 }

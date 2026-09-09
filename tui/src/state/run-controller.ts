@@ -3,6 +3,7 @@
 // 形态对齐原 session-controller（send/interrupt/respondHitl/shutdown），UI 层零改动。
 import { randomUUID } from 'node:crypto'
 import { SHELL_HITL_DENY } from '@waw/shared-types'
+import type { McpHubConfig, PendingHitl } from '@waw/shared-types'
 import type { TuiConfig } from '../config/env.js'
 import type { AgentComposition } from '../agent/composition.js'
 import {
@@ -13,7 +14,7 @@ import {
 } from '../agent/llm.js'
 import { ActionQueue } from '../agent/action-queue.js'
 import { RunToolSurface } from '../agent/tools/tool-surface.js'
-import type { PendingHitl } from '@waw/shared-types'
+import { PROTECTED_TOOL_NAMES } from '../agent/tools/tool-management.tools.js'
 import {
   blocksFromLlmMessages,
   listSessions,
@@ -24,6 +25,13 @@ import {
 } from '../local/history.js'
 import { readGitStatus } from './git-status.js'
 import { useChatStore } from './chat-store.js'
+import {
+  actionReceipt,
+  assembleEntries,
+  parseConfigureDraft,
+  type HubAction,
+  type HubPanelEntry,
+} from './hub-panel.js'
 import { HELP_TEXT, parseCommand, type ChatCommand } from './commands.js'
 import { layerLogger } from '../logging/index.js'
 
@@ -141,6 +149,39 @@ export class RunController {
       ?.dispose()
       .catch((err) => log.warn({ err: String(err) }, 'plugin hub dispose failed'))
     log.info({ event: 'controller.shutdown' }, 'run controller shutdown')
+  }
+
+  /** 库存面板键位动作入口（chat-view useInput 路由 → 本方法）：
+   *  移动/展开/关闭/表单模式为纯 store 动作；hub 变更类动作委托 hub/toolDisables 后
+   *  刷新面板数据 + pushSystem 单行回执（幂等 + 护栏：protected/readonly 不执行）。 */
+  async hubAction(action: HubAction): Promise<void> {
+    const chat = useChatStore.getState()
+    const sel = chat.hubEntries[chat.hubSelection]
+    switch (action.type) {
+      case 'move':
+        chat.hubMove(action.delta)
+        return
+      case 'expand':
+        if (sel?.kind === 'plugin') chat.hubToggleExpand(sel.id)
+        return
+      case 'close':
+        chat.closeHub()
+        return
+      case 'configure':
+        if (sel?.kind === 'plugin' && !sel.readonly) chat.hubSetMode('configure')
+        return
+      case 'import':
+        chat.hubSetMode('import')
+        return
+      case 'cancel':
+        chat.hubSetMode('browse')
+        return
+      case 'submit':
+        await this.submitHubForm()
+        return
+      default:
+        await this.runHubCommand(action)
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -309,17 +350,158 @@ export class RunController {
       case 'help':
         chat.pushSystem(HELP_TEXT)
         return
-      case 'tools': {
-        const tools = this.composition.registry.list()
-        const lines = tools.map((t) => `  ${t.name} — ${t.description ?? t.usage ?? ''}`)
-        chat.pushSystem(
-          `Available tools (${tools.length}, extend via ToolRegistry):\n${lines.join('\n')}`,
-        )
+      case 'tools':
+        this.openHubPanel()
         return
-      }
       default:
         chat.pushSystem(`Unknown command: /${command.name} (/help for available commands)`)
     }
+  }
+
+  /** /tools（/hub）：打开面板并装配（同步；hub/registry/toolDisables 均为内存读） */
+  private openHubPanel(): void {
+    const chat = useChatStore.getState()
+    chat.openHub()
+    chat.hubSetData(this.currentHubEntries())
+  }
+
+  /** 面板数据装配：hub.list（含 builtin，assemble 过滤）→ 插件段 + registry → 工具段 */
+  private currentHubEntries(): HubPanelEntry[] {
+    const chat = useChatStore.getState()
+    return assembleEntries({
+      hubEntries: this.composition.pluginHub.list(),
+      tools: this.composition.registry.list(),
+      disabled: this.sessionId ? this.composition.toolDisables.list(this.sessionId) : [],
+      activeTool: chat.activeTool?.tool ?? null,
+      protectedNames: Array.from(PROTECTED_TOOL_NAMES),
+      sessionId: this.sessionId ?? '',
+    })
+  }
+
+  /** 面板 hub 变更类动作：委托 hub/toolDisables + 回执 + 刷新。异常不达标时 error 回执。 */
+  private async runHubCommand(action: HubAction): Promise<void> {
+    const chat = useChatStore.getState()
+    const sel = chat.hubEntries[chat.hubSelection]
+    if (!sel) return
+    const receipt = actionReceipt(action, chat.hubEntries, chat.hubSelection)
+    try {
+      switch (action.type) {
+        case 'load': {
+          if (sel.kind === 'plugin' && !sel.loaded) {
+            await this.composition.pluginHub.loadPlugin(sel.id)
+          }
+          break
+        }
+        case 'remove': {
+          if (sel.kind === 'plugin') await this.composition.pluginHub.remove(sel.id)
+          break
+        }
+        case 'reload': {
+          if (sel.kind === 'plugin') await this.composition.pluginHub.reloadOne(sel.id)
+          break
+        }
+        case 'enable': {
+          if (sel.kind === 'tool' && this.sessionId && sel.state === 'disabled') {
+            this.composition.toolDisables.enable(this.sessionId, [sel.name])
+          }
+          break
+        }
+        case 'disable': {
+          if (sel.kind === 'tool' && this.sessionId && sel.state === 'enabled') {
+            this.composition.toolDisables.disable(this.sessionId, [sel.name])
+          }
+          break
+        }
+        default:
+          return
+      }
+    } catch (err) {
+      chat.pushSystem(
+        `${action.type} failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      )
+      return
+    }
+    if (receipt) chat.pushSystem(receipt)
+    chat.hubSetData(this.currentHubEntries())
+  }
+
+  /** Enter 提交（configure/import 表单）：解析 hubDraft → hub.update / importFromConfig */
+  private async submitHubForm(): Promise<void> {
+    const chat = useChatStore.getState()
+    if (chat.hubMode === 'configure') {
+      await this.submitConfigure(chat)
+      return
+    }
+    await this.submitImport(chat)
+  }
+
+  private async submitConfigure(chat: ReturnType<typeof useChatStore.getState>): Promise<void> {
+    const sel = chat.hubEntries[chat.hubSelection]
+    if (sel?.kind !== 'plugin') {
+      chat.hubSetMode('browse')
+      return
+    }
+    const parsed = parseConfigureDraft(chat.hubDraft)
+    if (!parsed.ok) {
+      chat.pushSystem(`configure failed: ${parsed.error}`, 'error')
+      return
+    }
+    // env 仅 MCP 插件；config 其余字段原样保留（只合并 env），不动 command/args
+    let config: McpHubConfig | undefined
+    if (Object.keys(parsed.env).length > 0) {
+      if (sel.pluginKind !== 'mcp') {
+        chat.pushSystem('configure failed: env only supported for mcp plugins', 'error')
+        return
+      }
+      const current = this.composition.pluginHub.get(sel.id)
+      const curCfg = current?.config as McpHubConfig | undefined
+      config = {
+        ...(curCfg ?? { command: '' }),
+        env: { ...(curCfg?.env ?? {}), ...parsed.env },
+      }
+    }
+    try {
+      await this.composition.pluginHub.update(sel.id, {
+        description: parsed.description,
+        config,
+      })
+    } catch (err) {
+      chat.pushSystem(
+        `configure failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      )
+      return
+    }
+    chat.pushSystem(`configured ${sel.name}`)
+    chat.hubSetMode('browse')
+    chat.hubSetData(this.currentHubEntries())
+  }
+
+  private async submitImport(chat: ReturnType<typeof useChatStore.getState>): Promise<void> {
+    try {
+      const result = await this.composition.pluginHub.importFromConfig({
+        content: chat.hubDraft,
+        source: 'auto',
+        onExists: 'skip',
+      })
+      const installed = result.installed.length
+      const suffix =
+        result.errors.length > 0
+          ? ` (errors: ${result.errors
+              .slice(0, 2)
+              .map((e) => e.message)
+              .join('; ')})`
+          : ''
+      chat.pushSystem(
+        `imported ${installed} plugin${installed === 1 ? '' : 's'}; skipped ${result.skipped.length}; errors ${result.errors.length}${suffix}`,
+      )
+    } catch (err) {
+      chat.pushSystem(`import failed: ${err instanceof Error ? err.message : String(err)}`, 'error')
+      return
+    }
+    chat.hubSetMode('browse')
+    chat.hubSetData(this.currentHubEntries())
   }
 
   private handleResume(pick?: string): void {
