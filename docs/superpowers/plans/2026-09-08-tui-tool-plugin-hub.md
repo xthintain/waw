@@ -1088,6 +1088,8 @@ git commit -m "feat(tui): shell::register/disable/enable/list（元工具保护 
 
 ---
 
+**Task 10 适配点（Task 7 审查登记，2026-09-09）**：Task 7 按计划接口**未提供** `update` / `reloadOne` / `reloadAll` / `remove`（web 原版 `plugin-lifecycle.tools.ts` 均消费这些方法）。Task 10 必须二选一：① 给 PluginHubService 补 `remove(id)`（优先——可抽用 importFromConfig replace 分支内联的 deactivate + unregisterByPluginId + store.remove + runtime.delete + usage 清理逻辑复用）、 `reloadOne/reloadAll`（disconnect + connectStoredMcp / retryFailedLoads 语义）、 `update(id, patch)`（改 store 元数据 + loaded 则重连）； ② 或 handler 改写为 unload+load 组合（不新增 hub 方法）。否则按 web 原样 fork 会 typecheck 失败。
+
 ### Task 10: plugin::* 生命周期工具
 
 **Files:**
