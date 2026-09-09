@@ -4,9 +4,11 @@
 // 复制自 agent-service@8cce5c34 business/plugin-hub/plugin-hub.service.ts（fork）。
 // 剪除面（剪裁铁律）：
 //   1) NestJS：@Injectable/@Optional/PrismaService import 与 DI 构造（改注入 store + opts）。
-//   2) 安装面：install(npm)/installFromRef/agentInstall/update/searchRef/discoverPlugins/remove/
-//      reloadAll/reloadOne 全部删除——TUI v1 只保留 installLocalDir（cpSync 本地目录）与
-//      importFromConfig（claude/codex 配置导入）；installPath 不整体回收。
+//   2) 安装面：install(npm)/installFromRef/agentInstall/searchRef/discoverPlugins 删除——TUI v1 只保留
+//      installLocalDir（cpSync 本地目录）与 importFromConfig（claude/codex 配置导入）。
+//      Task 10 按计划补回 update/remove/reloadOne/reloadAll（TUI 剪裁：无 npm 版本重装分支、
+//      无 skill frontmatter 刷新；remove 仅删 installDir 内的本地安装目录，importFromConfig
+//      replace 分支改走 remove 复用同一套卸载级联）。
 //   3) code-guard-hooks：HOOK_* 常量、buildHookEntries（SyntaxGuard/LineCountGuard）删除。
 //   4) plugin-event-bus：emitPluginsUpdated(load/unload/install/import) → log.info 打点。
 //   5) npm：plugin-local-install / npm-search / classify-package / skill-meta（readSkillFrontmatter）
@@ -21,7 +23,7 @@
 import { randomUUID } from 'node:crypto'
 import { cpSync, existsSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import type {
   ImportPluginsRequest,
   ImportPluginsResult,
@@ -30,6 +32,7 @@ import type {
   PluginHubEntry,
   PluginHubStatus,
   PluginKind,
+  UpdatePluginRequest,
 } from '@waw/shared-types'
 import type { McpConnection, McpServerConfig } from '../mcp/mcp-client.js'
 import { connectMcpServer } from '../mcp/register-mcp.js'
@@ -361,7 +364,10 @@ export class PluginHubService {
     if (!statSync(source).isDirectory()) throw new Error(`source is not a directory: ${source}`)
 
     const name = (opts?.name?.trim() || basename(source)).trim()
-    if (!name) throw new Error('name is required')
+    // name 用作 dest 目录名：拒绝 . / .. / 分隔符，防 dest 越出 installDir
+    if (!name || name === '.' || name === '..' || basename(name) !== name) {
+      throw new Error('invalid plugin name')
+    }
     if (this.store.findByName(name)) {
       throw new Error(`plugin name already exists: ${name}`)
     }
@@ -469,18 +475,9 @@ export class PluginHubService {
           errors.push({ name: c.name, message: 'plugin name already exists' })
           continue
         }
-        // replace：先卸载（关进程 + 移除工具）再重装
+        // replace：先卸载（remove 级联：关进程/摘工具/清元数据/删安装目录）再重装
         try {
-          if (this.isLoaded(existing.id)) {
-            await this.deactivatePlugin(existing.id)
-          } else if (existing.kind === 'mcp') {
-            await this.disconnectMcp(existing.id)
-          }
-          this.registry.unregisterByPluginId(existing.id)
-          this.runtime.delete(existing.id)
-          this.store.remove(existing.id)
-          delete this.slots.usage[existing.id]
-          this.persistSlots()
+          await this.remove(existing.id)
         } catch (err) {
           errors.push({
             name: c.name,
@@ -533,6 +530,147 @@ export class PluginHubService {
       'plugin hub import from config',
     )
     return { detectedSource, installed, skipped, errors }
+  }
+
+  /**
+   * 更新已安装插件元数据/配置（Task 10，web update 的 TUI 剪裁）。
+   * 剪裁：无 npm version 变更重装分支（TUI v1 不装 npm）、无 assertConfig（无 installFromRef 面）；
+   * 已加载的 mcp 插件改配置后断开重连（connectStoredMcp 会用新 config 拉起）。
+   */
+  async update(id: string, body: UpdatePluginRequest): Promise<PluginHubEntry> {
+    if (id === BUILTIN_PLUGIN_ID) throw new Error('builtin plugin is readonly')
+    const stored = this.store.findById(id)
+    if (!stored) throw new Error(`plugin not found: ${id}`)
+    if (body.name && body.name !== stored.name && this.store.findByName(body.name)) {
+      throw new Error(`plugin name already exists: ${body.name}`)
+    }
+    const next: StoredPluginHubEntry = {
+      ...stored,
+      name: body.name ?? stored.name,
+      description: body.description ?? stored.description,
+      config: body.config ?? stored.config,
+      updatedAt: new Date().toISOString(),
+    }
+    this.store.upsert(next)
+    if (this.isLoaded(id) && next.kind === 'mcp') {
+      await this.disconnectMcp(id)
+      await this.connectStoredMcp(next)
+    }
+    this.log.info({ pluginId: id, event: 'plugin.update' }, 'plugin updated')
+    return this.toHubEntry(this.store.findById(id) ?? next)
+  }
+
+  /**
+   * 卸载插件（Task 10）：断连/关进程 → 摘工具 → 清 store/runtime/usage → 删本地安装目录。
+   * 内置/env 只读拒绝；importFromConfig replace 分支复用同一级联（web 同）。
+   */
+  async remove(id: string): Promise<void> {
+    if (id === BUILTIN_PLUGIN_ID) throw new Error('builtin plugin cannot be removed')
+    if (id.startsWith('env:')) {
+      throw new Error('env-configured MCP must be removed from MCP_SERVERS')
+    }
+    const stored = this.store.findById(id)
+    if (!stored) throw new Error(`plugin not found: ${id}`)
+    await this.retireEntry(id)
+    // 本地目录安装（installLocalDir）产物一并删除；仅限 installDir 内且 ≠ 根，防误删任意路径
+    // （isPathInside 对 rel==='' 放行——installPath 恰为 installDir 时不得删整个安装根）。
+    const installPath = (stored.config as McpHubConfig)?.installPath?.trim()
+    if (
+      installPath &&
+      resolve(installPath) !== resolve(this.installDir) &&
+      isPathInside(this.installDir, installPath) &&
+      existsSync(installPath)
+    ) {
+      rmSync(installPath, { recursive: true, force: true })
+    }
+    this.log.info({ pluginId: id, name: stored.name, event: 'plugin.remove' }, 'plugin removed')
+  }
+
+  /** 卸载级联：关进程/断连 → 摘工具 → 清 runtime/store/usage（remove 与 import replace 共用）。 */
+  private async retireEntry(id: string): Promise<void> {
+    if (this.isLoaded(id)) {
+      await this.deactivatePlugin(id)
+    } else {
+      const stored = this.store.findById(id)
+      if (stored?.kind === 'mcp') {
+        await this.disconnectMcp(id)
+      }
+    }
+    this.registry.unregisterByPluginId(id)
+    this.runtime.delete(id)
+    // error 态条目可能仍在重试队列；卸载即出队（防御性，web 未清但无实际危害）
+    this.slots.queue = this.slots.queue.filter((q) => q !== id)
+    this.store.remove(id)
+    delete this.slots.usage[id]
+    this.persistSlots()
+  }
+
+  /** 重新检查全部已安装项；仅对当前已拉起的 MCP 进程重连（Task 10）。 */
+  async reloadAll(): Promise<PluginHubEntry[]> {
+    await this.withLifecycleLock(async () => {
+      const installed = this.store.load()
+      for (const stored of installed) {
+        await this.reloadEntry(stored, this.isProcessLive(stored.id))
+      }
+      for (const [id, cfg] of this.envConfigs) {
+        if (this.isProcessLive(id)) {
+          await this.disconnectMcp(id)
+          await this.connectEnvMcp(id, cfg)
+        }
+      }
+      this.persistSlots()
+      this.log.info(
+        { count: installed.length, loaded: this.slots.queue.length },
+        'plugin hub reload inspected',
+      )
+    })
+    return this.list()
+  }
+
+  /**
+   * 重载单个插件（Task 10）：已加载/传入即是拉起（start=true 语义，web 同）；
+   * env MCP 断连重连；builtin 直接返回内置条目。
+   */
+  async reloadOne(id: string): Promise<PluginHubEntry> {
+    if (id === BUILTIN_PLUGIN_ID) return this.buildBuiltinEntry()
+    if (id.startsWith('env:')) {
+      const cfg = this.envConfigs.get(id)
+      if (!cfg) throw new Error(`plugin not found: ${id}`)
+      await this.disconnectMcp(id)
+      await this.connectEnvMcp(id, cfg)
+      const name = id.slice('env:'.length)
+      const rt = this.runtime.get(id)
+      return this.envOnlyEntry(id, name, rt ?? { status: 'error' })
+    }
+    const stored = this.store.findById(id)
+    if (!stored) throw new Error(`plugin not found: ${id}`)
+    await this.reloadEntry(stored, true)
+    this.persistSlots()
+    this.log.info({ pluginId: id, kind: stored.kind }, 'plugin hub reload one')
+    return this.toHubEntry(this.store.findById(id) ?? stored)
+  }
+
+  /** start=true 时拉起 MCP；否则只刷新检查（TUI 无 skill frontmatter 刷新分支）。 */
+  private async reloadEntry(stored: StoredPluginHubEntry, start: boolean): Promise<void> {
+    if (stored.kind === 'mcp') {
+      if (start || this.isProcessLive(stored.id)) {
+        await this.deactivatePlugin(stored.id)
+        await this.activatePlugin(stored.id)
+        return
+      }
+      const inspected = inspectStoredPlugin(stored)
+      this.runtime.set(stored.id, {
+        status: inspected.ok ? 'installed' : 'error',
+        statusMessage: inspected.message,
+      })
+      return
+    }
+    this.registry.unregisterByPluginId(stored.id)
+    const inspected = inspectStoredPlugin(stored)
+    this.runtime.set(stored.id, {
+      status: inspected.ok ? 'installed' : 'error',
+      statusMessage: inspected.message,
+    })
   }
 
   /**

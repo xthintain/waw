@@ -1,6 +1,6 @@
 // Task 7 单测：PluginHubService 剪裁版 fork —— installLocalDir / load / unload / useCount /
 // ensureToolAvailable / reapIdle（MCP 连接用注入 connectFn 的 InMemoryTransport，避免真拉进程）。
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -8,7 +8,10 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { PluginHubService } from '../src/agent/plugin-hub/plugin-hub.js'
-import { PluginHubStore } from '../src/agent/plugin-hub/plugin-hub-store.js'
+import {
+  PluginHubStore,
+  type StoredPluginHubEntry,
+} from '../src/agent/plugin-hub/plugin-hub-store.js'
 import { ToolRegistry } from '../src/agent/tools/registry.js'
 import { McpConnection, type McpServerConfig } from '../src/agent/mcp/mcp-client.js'
 import { layerLogger } from '../src/logging/index.js'
@@ -73,6 +76,93 @@ describe('PluginHubService', () => {
     })
     await expect(hub.ensureToolAvailable('nope::nope')).rejects.toThrow()
     expect(await hub.reapIdle()).toEqual([])
+    await hub.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+})
+
+describe('PluginHubService 生命周期方法（Task 10）', () => {
+  function setUp() {
+    const dir = mkdtempSync(join(tmpdir(), 'wah-hub-'))
+    const store = new PluginHubStore(join(dir, 'plugins.json'))
+    const registry = new ToolRegistry()
+    const hub = new PluginHubService(registry, store, {
+      installDir: join(dir, 'p'),
+      log,
+      connectFn: fakeConn,
+    })
+    return { dir, store, registry, hub }
+  }
+
+  it('update：元数据入 store；loaded 时重连仍注册工具', async () => {
+    const { dir, store, registry, hub } = setUp()
+    const entry = await hub.installLocalDir(dir, { name: 'demo' })
+    await hub.loadPlugin(entry.id)
+    expect(registry.get('greet')).toBeDefined()
+    const updated = await hub.update(entry.id, { description: '新描述' })
+    expect(updated.description).toBe('新描述')
+    expect(store.findById(entry.id)?.description).toBe('新描述')
+    expect(hub.isLoaded(entry.id)).toBe(true)
+    expect(registry.get('greet')).toBeDefined()
+    await expect(hub.update('hub:builtin', {})).rejects.toThrow()
+    await expect(hub.update('nope', {})).rejects.toThrow()
+    await hub.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('remove：摘工具/清 store/runtime/usage；builtin/env/不存在拒绝', async () => {
+    const { dir, store, registry, hub } = setUp()
+    const entry = await hub.installLocalDir(dir, { name: 'demo' })
+    await hub.loadPlugin(entry.id)
+    expect(registry.get('greet')).toBeDefined()
+    hub.recordToolUse(entry.id)
+    expect(hub.getUseCount(entry.id)).toBe(1)
+    await hub.remove(entry.id)
+    expect(store.findById(entry.id)).toBeUndefined()
+    expect(registry.get('greet')).toBeUndefined()
+    expect(hub.getUseCount(entry.id)).toBe(0)
+    expect(hub.isLoaded(entry.id)).toBe(false)
+    await expect(hub.remove('hub:builtin')).rejects.toThrow()
+    await expect(hub.remove('env:x')).rejects.toThrow()
+    await expect(hub.remove('nope')).rejects.toThrow()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('reloadOne：已加载插件重连（工具仍在）；reloadAll 返回全量列表', async () => {
+    const { dir, registry, hub } = setUp()
+    const entry = await hub.installLocalDir(dir, { name: 'demo' })
+    await hub.loadPlugin(entry.id)
+    const r1 = await hub.reloadOne(entry.id)
+    expect(r1.status).toBe('connected')
+    expect(r1.loaded).toBe(true)
+    expect(registry.get('greet')).toBeDefined()
+    expect(hub.isLoaded(entry.id)).toBe(true)
+    const all = await hub.reloadAll()
+    expect(all.some((e) => e.id === entry.id)).toBe(true)
+    await expect(hub.reloadOne('nope')).rejects.toThrow()
+    await hub.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('remove 不删 installDir 根；installLocalDir 拒绝越界 name（. / .. / 分隔符）', async () => {
+    const { dir, store, hub } = setUp()
+    const installRoot = join(dir, 'p')
+    const entry = await hub.installLocalDir(dir, { name: 'demo' })
+    const stored = store.findById(entry.id)!
+    const next: StoredPluginHubEntry = {
+      ...stored,
+      config: {
+        ...(stored.config as Record<string, unknown>),
+        installPath: installRoot,
+      } as unknown as StoredPluginHubEntry['config'],
+    }
+    store.upsert(next)
+    await hub.remove(entry.id)
+    expect(store.findById(entry.id)).toBeUndefined()
+    expect(existsSync(installRoot)).toBe(true)
+    await expect(hub.installLocalDir(dir, { name: '.' })).rejects.toThrow()
+    await expect(hub.installLocalDir(dir, { name: '..' })).rejects.toThrow()
+    await expect(hub.installLocalDir(dir, { name: 'a/b' })).rejects.toThrow()
     await hub.dispose()
     rmSync(dir, { recursive: true, force: true })
   })
