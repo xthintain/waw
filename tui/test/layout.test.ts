@@ -5,6 +5,7 @@ import {
   chromeBreakpoint,
   frameLayout,
   hitlFrameLines,
+  slashHintFrameLines,
   STREAM_TAIL_MAX,
   TOPBAR_LINES,
 } from '../src/ui/layout.js'
@@ -246,6 +247,53 @@ describe('frameLayout hubOpen（面板期：尾巴强制让位，视口吃满）
       const total = TOPBAR_LINES + b.viewportH + b.tailMax + fixedOverlay + 1 + 1 + opts.hintLines
       expect(total).toBe(Math.max(rows, TOPBAR_LINES + 1 + 1 + opts.hintLines + fixedOverlay))
     }
+  })
+})
+
+describe('frameLayout slashHint（候选层钉固 1 行，与 toolActive 同列）', () => {
+  it('slashHint 占 1 行 → viewportH -1，总高不变', () => {
+    const base = frameLayout(30, {
+      hintLines: 0,
+      toolActive: false,
+      hitlLines: 0,
+      streaming: false,
+      pinnedLines: 0,
+      hubOpen: false,
+    })
+    const withHint = frameLayout(30, {
+      hintLines: 0,
+      toolActive: false,
+      hitlLines: 0,
+      streaming: false,
+      pinnedLines: 0,
+      hubOpen: false,
+      slashHint: true,
+    })
+    expect(base).toEqual({ tailMax: 0, viewportH: 26 })
+    expect(withHint).toEqual({ tailMax: 0, viewportH: 25 })
+  })
+
+  it('slashHintFrameLines 恒等式', () => {
+    expect(slashHintFrameLines(true)).toBe(1)
+    expect(slashHintFrameLines(false)).toBe(0)
+  })
+
+  it('总高恒等式含 slashHint（与 toolActive/审批/hint 全开组合）', () => {
+    const opts = {
+      hintLines: 1,
+      toolActive: true,
+      hitlLines: 7,
+      streaming: true,
+      pinnedLines: 0,
+      hubOpen: false,
+      slashHint: true,
+    }
+    const b = frameLayout(50, opts)
+    const fixedOverlay = (opts.toolActive ? 1 : 0) + (opts.slashHint ? 1 : 0) + opts.hitlLines
+    const total = TOPBAR_LINES + b.viewportH + b.tailMax + fixedOverlay + 1 + 1 + opts.hintLines
+    expect(total).toBe(50)
+    // 流式赢家：尾巴吃满 available（36），视口归零
+    expect(b).toEqual({ tailMax: 36, viewportH: 0 })
   })
 })
 

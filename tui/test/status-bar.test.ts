@@ -103,3 +103,24 @@ describe('StatusBar 段组装（恒 1 行）', () => {
     expect(out).toContain('…')
   })
 })
+
+describe('StatusBar 两栏（P-C 界面密度：左信息 + 右提示 /help 贴右端）', () => {
+  it('右段 /help 与左段分离并贴行尾，恒 1 行', () => {
+    useChatStore.setState({
+      llmMeta: { model: 'gpt-4o', stub: true },
+      sessionTitle: 'demo',
+      busy: true,
+    })
+    const out = render()
+    expect(out.split('\n')).toHaveLength(1)
+    expect(out).toContain('/help')
+    expect(out.trimEnd().endsWith('/help')).toBe(true)
+  })
+
+  it('左段超宽时右段丢弃（不折行不溢出），恒 1 行', () => {
+    useChatStore.setState({ llmMeta: { model: 'm', stub: false }, sessionTitle: 'x'.repeat(80) })
+    const out = render()
+    expect(out.split('\n')).toHaveLength(1)
+    expect(out).not.toContain('/help')
+  })
+})

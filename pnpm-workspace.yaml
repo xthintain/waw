@@ -36,3 +36,6 @@ overrides:
   'tar@>=6.0.0 <7.5.21': '^7.5.22'
   # find-my-way DDoS (HTTP2)
   'find-my-way@<9.6.1': '^9.6.1'
+
+patchedDependencies:
+  ink@7.1.1: patches/ink@7.1.1.patch

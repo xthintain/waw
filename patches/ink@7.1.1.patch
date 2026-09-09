@@ -1,0 +1,22 @@
+diff --git a/build/ink.js b/build/ink.js
+index 0082666b281ec2db77b875d6b8460bcc19a59ce7..e5686f6375b3823e773893c6182eaab2dfb99350 100644
+--- a/build/ink.js
++++ b/build/ink.js
+@@ -761,6 +761,17 @@ export default class Ink {
+             isUnmounting: this.isUnmounting,
+         });
+         if (shouldClearTerminal) {
++            // 与下方增量路径对齐：内容、静态块均未变且光标未被重新标记时跳过重写。
++            // 否则节流 trailing 帧（无新提交）会无条件重写整帧并消费 cursorDirty，
++            // 使 log.sync 走「隐藏光标」分支写出 ?25l——全屏应用的终端光标被隐藏。
++            // （win32 全屏恒走 clear path，故该回归仅 Windows 可见。）
++            const staticChanged = staticOutput !== '';
++            if (!this.isUnmounting &&
++                output === this.lastOutput &&
++                !staticChanged &&
++                !this.log.isCursorDirty()) {
++                return;
++            }
+             const sync = this.shouldSync();
+             if (sync) {
+                 this.options.stdout.write(bsu);

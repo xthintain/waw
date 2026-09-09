@@ -45,10 +45,12 @@ export function frameLayout(
     pinnedLines: number
     /** 库存面板打开：流式尾巴强制让位（streaming 参数忽略等价），视口吃满 */
     hubOpen: boolean
+    /** 斜杠候选层（/ 输入中）：钉固 1 行，与 toolActive 同列（默认 false） */
+    slashHint?: boolean
   },
 ): FrameBudget {
   const fixed = TOPBAR_LINES + 1 + 1 + opts.hintLines
-  const overlay = (opts.toolActive ? 1 : 0) + opts.hitlLines
+  const overlay = (opts.toolActive ? 1 : 0) + (opts.slashHint ? 1 : 0) + opts.hitlLines
   const available = Math.max(0, rows - fixed - overlay)
   // 置顶块至少完整可见（极小屏按 available 截断）
   const reserved = opts.pinnedLines > 0 ? Math.min(opts.pinnedLines, available) : 0
@@ -58,6 +60,11 @@ export function frameLayout(
       ? Math.max(0, Math.min(STREAM_TAIL_MAX, available - reserved))
       : 0
   return { tailMax, viewportH: Math.max(0, available - tailMax) }
+}
+
+/** slash 候选层行数恒等式（钉固 1 行；frameLayout 与渲染同源） */
+export function slashHintFrameLines(hasHint: boolean): number {
+  return hasHint ? 1 : 0
 }
 
 /**

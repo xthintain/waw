@@ -10,13 +10,22 @@ import { SHELL_HITL_APPROVE, SHELL_HITL_DENY } from '@waw/shared-types'
 import { useChatStore } from '../state/chat-store.js'
 import { sourceLabel, type ActiveHitl } from '../state/blocks.js'
 import { routeHubKey } from '../state/hub-panel.js'
+import { matchSlashCommands, slashCycle, slashHintLine } from '../state/commands.js'
 import { controller } from '../runtime.js'
 import { COLOR, SYMBOL } from '../theme.js'
-import { buildRuler, frameLayout, hitlFrameLines, RULER_WIDTH, TOPBAR_LINES } from './layout.js'
+import {
+  buildRuler,
+  frameLayout,
+  hitlFrameLines,
+  RULER_WIDTH,
+  slashHintFrameLines,
+  TOPBAR_LINES,
+} from './layout.js'
 import { HubPanel } from './hub-panel.js'
 import {
   blockLineCount,
   buildViewportLines,
+  clipLine,
   clipLineTail,
   lineWidth,
   sliceViewport,
@@ -70,6 +79,7 @@ export function ChatView() {
   const agentText = useChatStore((s) => s.agentText)
   const activeTool = useChatStore((s) => s.activeTool)
   const activeHitl = useChatStore((s) => s.activeHitl)
+  const busy = useChatStore((s) => s.busy)
   const scrollOffset = useChatStore((s) => s.scrollOffset)
   const pinnedUserId = useChatStore((s) => s.pinnedUserId)
   const exchangeView = useChatStore((s) => s.exchangeView)
@@ -90,6 +100,15 @@ export function ChatView() {
   const inExplain = hitl != null && hitl.kind === 'shell_approval' && hitlExplain
 
   useEffect(() => setHitlExplain(false), [hitl?.callId])
+
+  // — slash 候选层（输入 / 浮现 1 行；Tab 循环；Enter=执行现状不变） ————————————
+  const [slashSel, setSlashSel] = useState(0)
+  const slashCandidates = useMemo(() => matchSlashCommands(input), [input])
+  // 触发态：普通输入且 input 以 / 开头；hub（面板/表单）与任何 HITL（审批卡/提问是焦点）让位
+  const slashHint = input.startsWith('/') && !hubOpen && hitl == null && !inExplain
+  const slashActive = slashCandidates.length > 0 && slashHint
+  // 输入变化（候选集随之变化）→ 选中回首位；Tab 只改 sel 不改 input
+  useEffect(() => setSlashSel(0), [input])
 
   // HITL 消失（审批完成/中断）时清 explain 态残留输入，避免后续输入行预置旧文本
   const prevHitl = useRef<ActiveHitl | null>(hitl)
@@ -135,10 +154,24 @@ export function ChatView() {
     streaming,
     pinnedLines,
     hubOpen,
+    slashHint,
   })
 
   // 面板 = 切换式覆盖层：hubOpen 且无任何 HITL（审批/提问/展示）时面板替换视口行
   const showPanel = hubOpen && hitl == null
+  // 空态引导（P-C 界面密度）：全新会话（无历史、无运行、无 HITL、无面板）视口首行
+  // 单行提示——从视口预算内出（替换首行），不占额外行，帧高恒等式不变。
+  const emptyGuide = allLines.length === 0 && !streaming && !busy && hitl == null && !showPanel
+  const guideLine: Line = clipLine(
+    [
+      {
+        text: 'type a message to start — /tools /resume /help',
+        color: COLOR.ghostFaint,
+        dim: true,
+      },
+    ],
+    contentW,
+  )
 
   // 置顶期 offset 语义 = 锚点之上回看行数（钳到锚点）；常规期 = 距底部行数
   const maxOffset =
@@ -282,6 +315,11 @@ export function ChatView() {
       useChatStore.getState().scrollViewport(delta, viewportRef.current.maxOffset)
       return
     }
+    // Tab 循环 slash 候选（只读高亮层；Enter=执行现状不变——Tab 是唯一补全交互）
+    if (key.tab && slashActive) {
+      setSlashSel((s) => (s + slashCycle(1, slashCandidates.length)) % slashCandidates.length)
+      return
+    }
     if (key.return) {
       if (hitl == null) {
         if (input.trim()) {
@@ -372,23 +410,32 @@ export function ChatView() {
     thinkingTailLines.length +
     agentTailLines.length +
     (activeTool ? 1 : 0) +
+    slashHintFrameLines(slashHint) +
     hitlLines
-  // render 期写入（useCursor 的 insertion effect 在 commit 时读取传播到 log-update）。
-  // y 补偿 +1：Ink 7.1.1 满屏帧输出不带尾换行（ink.js:755 outputToRender），log-update 的
-  // buildCursorSuffix 假设写帧后光标在「第 N 行行首」——实际停在最后一行行尾（第 N-1 行），
-  // 上移量多算一格，光标会落在 y-1（探针实证：6 行帧 y=4 → ESC[2A 落第 3 行）。
-  // 非满屏降级帧（罕见）走 output+'\n' 路径时不需补偿，会偏高一行——已知取舍。
-  setCursorPosition(
+  // 光标目标：由 Ink useCursor 写入——序列与帧同写（节流帧原子，无「帧后再写」竞争）。
+  // 坐标 1-based（自输出顶部）：y = 输入行行号（帧末行减上移量由 Ink 换算），x = 插入点列。
+  // 依赖 patches/ink@7.1.1.patch：win32 满屏 clear path 已补变化门控——否则节流
+  // trailing 帧（无新提交）重写整帧并消费 cursorDirty，log.sync 走隐藏分支写出 ?25l，
+  // 光标被末帧清掉（chat-view.cursor.test.ts 回归）。
+  // 审批态隐藏光标（沿用现状：审批时输入行换等待提示）。
+  const cursorTarget =
     approval && !inExplain
       ? undefined
-      : { x: promptWidth + lineWidth(clippedInput), y: inputRowY + 1 },
-  )
+      : { x: promptWidth + lineWidth(clippedInput), y: inputRowY + 1 }
+  setCursorPosition(cursorTarget)
 
   return (
     <Box flexDirection="column">
       <TopBar />
       {showPanel ? (
         <HubPanel height={budget.viewportH} />
+      ) : emptyGuide ? (
+        <>
+          <LineView line={guideLine} />
+          {Array.from({ length: Math.max(0, budget.viewportH - 1) }, (_, i) => (
+            <Text key={`g${i}`}> </Text>
+          ))}
+        </>
       ) : (
         visible.map((line, i) => (
           <LineView
@@ -415,6 +462,16 @@ export function ChatView() {
       ))}
       {activeTool ? <RunningToolRow block={activeTool} /> : null}
       {hitl ? <HitlPrompt hitl={hitl} approval={approval} promptLines={hitlPromptLines} /> : null}
+      {slashHint ? (
+        <LineView
+          line={slashHintLine(
+            slashCandidates,
+            Math.min(slashSel, Math.max(0, slashCandidates.length - 1)),
+            input,
+            columns,
+          )}
+        />
+      ) : null}
       <LineView line={approval && !inExplain ? approvalLine : inputLine} />
       <StatusBar />
       {exitHint ? (
