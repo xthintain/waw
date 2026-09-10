@@ -19,3 +19,29 @@ function Parse-PdbCommand([string]$line) {
     default    { return [pscustomobject]@{ type = 'unknown'; message = "unknown command: $cmd" } }
   }
 }
+
+function New-PdbState {
+  return [pscustomobject]@{
+    mode = 'pdb'
+    program = $null
+    screen = ''
+    snapshots = @{}
+    paused = $false
+  }
+}
+
+function Add-PdbOutput($state, [string]$data) {
+  $state.screen += $data
+}
+
+function Save-PdbSnapshot($state, [string]$name) {
+  if ([string]::IsNullOrEmpty($name)) { $name = 'last' }
+  $state.snapshots[$name] = $state.screen
+}
+
+function Get-PdbReplay($state, [string]$name) {
+  if ([string]::IsNullOrEmpty($name)) { $name = 'last' }
+  if ($name -eq 'last') { return $state.screen }
+  if ($state.snapshots.ContainsKey($name)) { return $state.snapshots[$name] }
+  return $null
+}

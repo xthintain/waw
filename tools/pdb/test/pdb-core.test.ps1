@@ -25,5 +25,15 @@ Assert-Equal (Parse-PdbCommand 'run').type 'error' 'run-noargs.error'
 Assert-Equal (Parse-PdbCommand 'bogus').type 'unknown' 'unknown'
 Assert-Equal (Parse-PdbCommand '   ').type $null 'blank.null'
 
+$st = New-PdbState
+Add-PdbOutput $st 'abc'
+Add-PdbOutput $st 'def'
+Assert-Equal $st.screen 'abcdef' 'screen.append'
+Save-PdbSnapshot $st 's1'
+$st2 = New-PdbState
+Add-PdbOutput $st2 'xyz'
+Assert-Equal (Get-PdbReplay $st 's1') 'abcdef' 'replay.snapshot'
+Assert-Equal (Get-PdbReplay $st 'last') 'abcdef' 'replay.last-uses-current'
+
 if ($fail -gt 0) { exit 1 }
 Write-Host "ALL OK"
