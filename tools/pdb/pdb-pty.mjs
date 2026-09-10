@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // pdb-pty.mjs — node-pty 服务器：单行 JSON-Lines 协议。
-// 入站: spawn / input / resize / kill；出站: spawned / output / exit / error。
+// 入站: spawn / input / resize / kill；出站: spawned / output / exit / error / killed。
 import { spawn as ptySpawn } from 'node-pty'
 
 let pty = null
@@ -23,24 +23,24 @@ function handle(msg) {
   switch (msg.type) {
     case 'spawn': {
       killPty()
-      pty = ptySpawn(msg.program, msg.args ?? [], {
+      const thisPty = (pty = ptySpawn(msg.program, msg.args ?? [], {
         cols: msg.cols ?? 80,
         rows: msg.rows ?? 24,
         cwd: msg.cwd,
         env: msg.env ? { ...process.env, ...msg.env } : process.env,
-      })
-      pty.onData((d) => write({ type: 'output', data: d }))
-      pty.onExit(({ exitCode }) => {
+      }))
+      thisPty.onData((d) => write({ type: 'output', data: d }))
+      thisPty.onExit(({ exitCode }) => {
         write({ type: 'exit', code: exitCode })
-        pty = null
+        if (pty === thisPty) pty = null
       })
       write({ type: 'spawned' })
       break
     }
     case 'input':
       // ConPTY（Windows 控制台主机）的读行输入以 \r 作为回车，而裸 \n 不会提交
-      // 读行（如 pwsh Read-Host）。把客户端传来的 \n 归一化为 \r 以匹配控制台行输入。
-      pty?.write(String(msg.data).replace(/\n/g, '\r'))
+      // 读行（如 pwsh Read-Host）。把客户端传来的 CRLF 或裸 \n 归一化为单个 \r 以匹配控制台行输入。
+      pty?.write(String(msg.data).replace(/\r?\n/g, '\r'))
       break
     case 'resize':
       pty?.resize(msg.cols, msg.rows)

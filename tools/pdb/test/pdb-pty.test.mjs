@@ -64,3 +64,18 @@ test('input writes to the pty (echo via Read-Host)', async () => {
   assert.ok(out.data.includes('got:abc'))
   s.child.kill()
 })
+
+test('re-spawn keeps new pty alive despite late exit of old pty', async () => {
+  const s = startServer()
+  // A：短命进程，会被 B 的 spawn kill 而触发迟到的 onExit；B：echo 程序。
+  s.send({ type: 'spawn', program: 'pwsh.exe', args: ['-NoProfile', '-Command', "Start-Sleep -Milliseconds 300; 'done'"] })
+  s.send({ type: 'spawn', program: 'pwsh.exe', args: ['-NoProfile', '-Command', '$x=Read-Host; "got:$x"'] })
+  await s.waitFor((m) => m.type === 'spawned')
+  // 先等旧 pty（A）的迟到 exit 事件，确保其 onExit 已执行：bug 存在时此刻 pty 已
+  // 被置 null（B 被丢弃），随后对 B 的 input 变成 no-op，got:abc 将永远不出现。
+  await s.waitFor((m) => m.type === 'exit')
+  s.send({ type: 'input', data: 'abc\n' })
+  const out = await s.waitFor((m) => m.type === 'output' && m.data.includes('got:abc'))
+  assert.ok(out.data.includes('got:abc'))
+  s.child.kill()
+})
