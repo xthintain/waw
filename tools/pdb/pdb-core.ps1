@@ -27,6 +27,8 @@ function New-PdbState {
     screen = ''
     snapshots = @{}
     paused = $false
+    args = @()
+    lastExit = $null
   }
 }
 
@@ -44,4 +46,20 @@ function Get-PdbReplay($state, [string]$name) {
   if ($name -eq 'last') { return $state.screen }
   if ($state.snapshots.ContainsKey($name)) { return $state.snapshots[$name] }
   return $null
+}
+
+function Start-PdbRun($state, [string]$program, [string[]]$args) {
+  $state.mode = 'run'
+  $state.program = $program
+  $state.args = @($args)
+  $state.screen = ''
+}
+
+function Pdb-Detach($state) {
+  $state.mode = 'pdb'
+}
+
+function Pdb-AfterExit($state, $code) {
+  $state.mode = 'pdb'
+  $state.lastExit = $code
 }

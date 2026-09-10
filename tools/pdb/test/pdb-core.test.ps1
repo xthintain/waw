@@ -35,5 +35,18 @@ Add-PdbOutput $st2 'xyz'
 Assert-Equal (Get-PdbReplay $st 's1') 'abcdef' 'replay.snapshot'
 Assert-Equal (Get-PdbReplay $st 'last') 'abcdef' 'replay.last-uses-current'
 
+$st = New-PdbState
+Start-PdbRun $st 'claude' @('--version')
+Assert-Equal $st.mode 'run' 'start.mode'
+Assert-Equal $st.program 'claude' 'start.program'
+Add-PdbOutput $st 'abc'
+Pdb-Detach $st
+Assert-Equal $st.mode 'pdb' 'detach.mode'
+Assert-Equal $st.screen 'abc' 'detach.retains-screen'
+Start-PdbRun $st 'pwsh' @()
+Pdb-AfterExit $st 3
+Assert-Equal $st.mode 'pdb' 'exit.mode'
+Assert-Equal $st.lastExit 3 'exit.code'
+
 if ($fail -gt 0) { exit 1 }
 Write-Host "ALL OK"
