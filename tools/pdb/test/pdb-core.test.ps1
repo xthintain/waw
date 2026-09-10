@@ -1,6 +1,6 @@
 # pdb-core 纯函数自含断言（不依赖 Pester）
 $ErrorActionPreference = 'Stop'
-. ..\pdb-core.ps1
+. (Join-Path $PSScriptRoot '..\pdb-core.ps1')
 $fail = 0
 function Assert-Equal($got, $want, $label) {
   if ("$got" -ne "$want") { Write-Host "FAIL $label : got=$got want=$want"; $script:fail++ }
