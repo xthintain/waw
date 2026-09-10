@@ -1,0 +1,35 @@
+/** UI data model — the shape the frontend renders. Service feed is deferred; a stub fills this. */
+
+export type ToolStatus = 'run' | 'done' | 'err'
+
+/** One line / block in the living stream. */
+export type StreamBlock =
+  | { kind: 'user'; text: string }
+  | { kind: 'open'; label: string } // ╭─◈─ agent ────
+  | { kind: 'thinking'; text: string }
+  | { kind: 'text'; text: string }
+  | {
+      kind: 'tool'
+      name: string
+      status: ToolStatus
+      duration?: string
+      note?: string
+      output?: string
+    }
+  | { kind: 'close' } // ────◈─╮
+  | { kind: 'meta'; text: string }
+
+export type Reasoning = 'off' | 'low' | 'medium' | 'high'
+
+export interface TopMetrics {
+  model: string
+  reasoning: Reasoning
+  ctxUsed: number
+  ctxCap: number
+  compactAt: number // auto-compact threshold, %
+  mm: boolean
+  branch: string
+  dirty: boolean
+}
+
+export type AgentState = 'idle' | 'run' | 'done' | 'err'

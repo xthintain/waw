@@ -3,7 +3,8 @@ packages:
   - 'services/*'
   # 前端 dashboard
   - 'web'
-  #（tui 已推倒重建，结构重组后再回归 workspace）
+  # 终端 CLI agent 前端（Ink TUI；后端 service 延后）
+  - 'tui'
   # 前后端共享类型（agent 消息、会话、工具定义等契约）
   - 'packages/*'
 # pnpm v11：仅允许以下依赖执行 build script（其余静默忽略，Q71 最少构建面）
@@ -28,6 +29,7 @@ allowBuilds:
   ssh2: true
 minimumReleaseAgeExclude:
   - e2b@2.40.0
+  - react@19.3.0
 
 # 依赖覆盖：修复生产依赖链漏洞（pnpm audit）
 overrides:
