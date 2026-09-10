@@ -3,8 +3,7 @@ packages:
   - 'services/*'
   # 前端 dashboard
   - 'web'
-  # 终端 CLI 客户端（Ink TUI）
-  - 'tui'
+  #（tui 已推倒重建，结构重组后再回归 workspace）
   # 前后端共享类型（agent 消息、会话、工具定义等契约）
   - 'packages/*'
 # pnpm v11：仅允许以下依赖执行 build script（其余静默忽略，Q71 最少构建面）
@@ -36,6 +35,3 @@ overrides:
   'tar@>=6.0.0 <7.5.21': '^7.5.22'
   # find-my-way DDoS (HTTP2)
   'find-my-way@<9.6.1': '^9.6.1'
-
-patchedDependencies:
-  ink@7.1.1: patches/ink@7.1.1.patch
