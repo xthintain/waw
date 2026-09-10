@@ -191,11 +191,29 @@ function Invoke-PdbReplay($st, [string]$name) {
   Invoke-PdbRestoreScreen
 }
 
+# 杀掉目标后等它确实退出（或超时），避免残留 pty / 迟到的 exit 事件污染下一次 run。
+# 先等 `exited`（killed 已回执），再等被 kill 的 pty 的异步 onExit（{exit} 事件）落地、
+# exitCode 就绪——否则其迟到的 exit 可能在下次 run 的 spawned 之后才置位 exited，
+# 用旧目标的退出码误杀新目标。
+function Wait-PdbDead($sync) {
+  $t0 = (Get-Date)
+  while (-not $sync.exited -and -not $sync.crashed -and ((Get-Date) - $t0).TotalSeconds -lt 2) {
+    Start-Sleep -Milliseconds 20
+  }
+  $t1 = (Get-Date)
+  while ($null -eq $sync.exitCode -and -not $sync.crashed -and ((Get-Date) - $t1).TotalSeconds -lt 1) {
+    Start-Sleep -Milliseconds 20
+  }
+}
+
 # Ctrl-X 前缀后的命令态：d=detach、q=quit，其它一律回到透传态。
+# 需循环跳过 key-up 事件（Ctrl-X 松开时 Character 仍为 0x18），直到读到 key-down 的 d/q。
 function Invoke-PdbCtrlXCommand {
   Write-Host ''
   Write-Host 'pdb: [d]etach  [q]uit target  (other=resume)'
-  $k = $Host.UI.RawUI.ReadKey([System.Management.Automation.Host.ReadKeyOptions]::NoEcho)
+  $opt = [System.Management.Automation.Host.ReadKeyOptions]::NoEcho
+  $k = $Host.UI.RawUI.ReadKey($opt)
+  while (-not $k.KeyDown) { $k = $Host.UI.RawUI.ReadKey($opt) }
   if ([int]$k.Character -eq [int][char]'d') { return 'detach' }
   if ([int]$k.Character -eq [int][char]'q') { return 'quit' }
   return 'resume'
@@ -227,16 +245,14 @@ function Invoke-PdbPassThrough($child, $sync, $st) {
       try {
         if ($Host.UI.RawUI.KeyAvailable) {
           $k = $Host.UI.RawUI.ReadKey($opt)
+          if (-not $k.KeyDown) { continue }
           if ([int]$k.Character -eq 0x18) {
             $cmd = Invoke-PdbCtrlXCommand
-            if ($cmd -eq 'detach') { return 'detach' }
-            if ($cmd -eq 'quit') { Send-PdbKill $child; return 'quit' }
-          } elseif (-not $k.KeyDown) {
-            # 忽略 key-up 事件
-          } else {
-            $bytes = ConvertTo-PdbKeyBytes $k
-            if ($bytes) { Send-PdbInput $child $bytes }
+            if ($cmd -eq 'detach') { Send-PdbKill $child; Wait-PdbDead $sync; return 'detach' }
+            if ($cmd -eq 'quit') { Send-PdbKill $child; Wait-PdbDead $sync; return 'quit' }
           }
+          $bytes = ConvertTo-PdbKeyBytes $k
+          if ($bytes) { Send-PdbInput $child $bytes }
         } else {
           Start-Sleep -Milliseconds 5
         }
