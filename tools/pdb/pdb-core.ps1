@@ -58,10 +58,10 @@ function Get-PdbReplay($state, [string]$name) {
   return $null
 }
 
-function Start-PdbRun($state, [string]$program, [string[]]$args) {
+function Start-PdbRun($state, [string]$program, [string[]]$cmdArgs) {
   $state.mode = 'run'
   $state.program = $program
-  $state.args = @($args)
+  $state.args = @($cmdArgs)
   $state.screen = ''
 }
 

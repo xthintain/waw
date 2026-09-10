@@ -3,9 +3,5 @@
 import { spawn as ptySpawn } from 'node-pty'
 const [program, ...args] = process.argv.slice(2)
 const pty = ptySpawn(program, args, { cols: 80, rows: 24 })
-let out = ''
-pty.onData((d) => {
-  out += d
-  process.stdout.write(d)
-})
+pty.onData((d) => { process.stdout.write(d) })
 pty.onExit(({ exitCode }) => process.exit(exitCode ?? 0))
