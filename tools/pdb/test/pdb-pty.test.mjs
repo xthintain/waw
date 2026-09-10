@@ -79,3 +79,32 @@ test('re-spawn keeps new pty alive despite late exit of old pty', async () => {
   assert.ok(out.data.includes('got:abc'))
   s.child.kill()
 })
+
+test('resize emits resized and does not error', async () => {
+  const s = startServer()
+  s.send({ type: 'spawn', program: 'pwsh.exe', args: ['-NoProfile', '-Command', "'x'"] })
+  await s.waitFor((m) => m.type === 'spawned')
+  s.send({ type: 'resize', cols: 120, rows: 40 })
+  const r = await s.waitFor((m) => m.type === 'resized')
+  assert.equal(r.cols, 120)
+  assert.equal(r.rows, 40)
+  s.child.kill()
+})
+
+test('kill emits killed', async () => {
+  const s = startServer()
+  s.send({ type: 'spawn', program: 'pwsh.exe', args: ['-NoProfile', '-Command', 'Start-Sleep 30'] })
+  await s.waitFor((m) => m.type === 'spawned')
+  s.send({ type: 'kill' })
+  const k = await s.waitFor((m) => m.type === 'killed')
+  assert.equal(k.type, 'killed')
+  s.child.kill()
+})
+
+test('unknown message type emits error', async () => {
+  const s = startServer()
+  s.send({ type: 'bogus' })
+  const e = await s.waitFor((m) => m.type === 'error')
+  assert.ok(e.message.length > 0)
+  s.child.kill()
+})

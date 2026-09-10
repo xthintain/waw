@@ -44,10 +44,16 @@ function handle(msg) {
       break
     case 'resize':
       pty?.resize(msg.cols, msg.rows)
+      // 确定性回执：ConPTY 下 pwsh 的 [Console]::WindowWidth/Height 报告不可靠
+      // （Windows/ConPTY 下经常不反映实际 pty 尺寸），因此以本事件作为 resize 的权威确认。
+      write({ type: 'resized', cols: msg.cols, rows: msg.rows })
       break
     case 'kill':
       killPty()
       write({ type: 'killed' })
+      break
+    default:
+      write({ type: 'error', message: `unknown message type: ${String(msg.type)}` })
       break
   }
 }
