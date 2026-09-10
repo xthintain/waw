@@ -8,6 +8,7 @@ import { render } from 'ink'
 import { App } from './ui/app.js'
 import { controller } from './runtime.js'
 import { layerLogger } from './logging/index.js'
+import { useChatStore } from './state/chat-store.js'
 
 const log = layerLogger('cli', 'sys', 'basic')
 
@@ -20,16 +21,25 @@ function restoreTerminal(): void {
   process.stdout.write(`\x1b[?25h\x1b[?1049l${DISABLE_ALT_SCROLL}`)
 }
 
-process.on('uncaughtException', (err: Error) => {
-  log.error({ event: 'cli.uncaught', err: err.message, stack: err.stack }, 'uncaught exception')
+/** 兜底崩溃：结构化日志 + 终端/界面呈现错误 + 恢复终端后退出（不裸退丢信息）。 */
+function fatal(event: string, detail: string): void {
+  log.error({ event, err: detail }, 'cli fatal')
+  try {
+    useChatStore.getState().pushSystem(`fatal: ${detail}`, 'error')
+  } catch {
+    // store 可能未初始化/不健康——忽略，改用 stderr 兜底呈现
+  }
+  process.stderr.write(`\nweb-agent TUI: ${event} — ${detail}\n`)
   restoreTerminal()
   process.exit(1)
+}
+
+process.on('uncaughtException', (err: Error) => {
+  fatal('uncaught exception', err instanceof Error ? (err.stack ?? err.message) : String(err))
 })
 
 process.on('unhandledRejection', (reason: unknown) => {
-  log.error({ event: 'cli.unhandledRejection', err: String(reason) }, 'unhandled rejection')
-  restoreTerminal()
-  process.exit(1)
+  fatal('unhandled rejection', String(reason))
 })
 
 function main(): void {

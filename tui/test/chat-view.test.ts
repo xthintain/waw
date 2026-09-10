@@ -31,8 +31,18 @@ function strippedLines(): string[] {
 /** 最近一次假 TTY 渲染实例（afterEach 卸载，防 Ink 实例泄漏） */
 let mountedApp: ReturnType<typeof render> | null = null
 
+/** 强制 legacy conhost 路径：本文件按 \x1b[2J 分帧断言，需确定性走 clear path。
+ * 若测试进程继承 WT_SESSION（Windows Terminal 内启动），否则会误入增量路径导致分帧失效。 */
+function forceLegacyConsole(): void {
+  delete process.env.WT_SESSION
+  delete process.env.VSCODE_INJECTION
+  delete process.env.ConEmuPID
+  delete process.env.TERM_PROGRAM
+}
+
 /** 假 TTY 渲染：Ink 从 mock stdin 读按键，输出进 PassThrough（读取即增量消费）。 */
 function keyRender() {
+  forceLegacyConsole()
   const stdin = new PassThrough()
   const stdout = new PassThrough()
   const stderr = new PassThrough()

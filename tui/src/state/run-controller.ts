@@ -229,6 +229,21 @@ export class RunController {
       })) {
         useChatStore.getState().dispatchEvent(event)
       }
+    } catch (err) {
+      // 运行期 LLM/流异常：不静默——按标准「TUI 报错 + 结构化日志」处理，
+      // 清理交由下方 finally（runFinished/abort/刷新），不 rethrow 避免 unhandledRejection 裸退。
+      const message = err instanceof Error ? err.message : String(err)
+      log.error(
+        {
+          event: 'agent.run.error',
+          err: message,
+          requestId,
+          sessionId,
+          messageCount: this.messages.length,
+        },
+        'agent run failed',
+      )
+      chat.pushSystem(`run failed: ${message}`, 'error')
     } finally {
       // 置钉头要在 runFinished（折叠/解钉）之前读走
       const headId = useChatStore.getState().pinnedUserId

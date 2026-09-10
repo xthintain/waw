@@ -9,7 +9,7 @@ overrides:
   find-my-way@<9.6.1: ^9.6.1
 
 patchedDependencies:
-  ink@7.1.1: 91dc0fdba2694cba2b38ad26e0d33648f668f0fadc5411bea18f2a97fd65add7
+  ink@7.1.1: ab8b5f7409b5ccc340e1cd0a71fb4a139cf9b5a884e0b517a4acb928d7b54921
 
 importers:
   .:
@@ -381,7 +381,7 @@ importers:
         version: link:../packages/shared-types
       ink:
         specifier: ^7.1.1
-        version: 7.1.1(patch_hash=91dc0fdba2694cba2b38ad26e0d33648f668f0fadc5411bea18f2a97fd65add7)(@types/react@19.2.18)(react@19.2.8)
+        version: 7.1.1(patch_hash=ab8b5f7409b5ccc340e1cd0a71fb4a139cf9b5a884e0b517a4acb928d7b54921)(@types/react@19.2.18)(react@19.2.8)
       react:
         specifier: ^19.2.0
         version: 19.2.8
@@ -12454,7 +12454,7 @@ snapshots:
 
   ini@4.1.1: {}
 
-  ink@7.1.1(patch_hash=91dc0fdba2694cba2b38ad26e0d33648f668f0fadc5411bea18f2a97fd65add7)(@types/react@19.2.18)(react@19.2.8):
+  ink@7.1.1(patch_hash=ab8b5f7409b5ccc340e1cd0a71fb4a139cf9b5a884e0b517a4acb928d7b54921)(@types/react@19.2.18)(react@19.2.8):
     dependencies:
       '@alcalzone/ansi-tokenize': 0.3.0
       ansi-escapes: 7.3.0

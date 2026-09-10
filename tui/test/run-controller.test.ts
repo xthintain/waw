@@ -51,11 +51,21 @@ class FakeRunner {
   async *run(params: RunParams): AsyncIterable<AgentStreamEvent> {
     this.runs.push(params)
     let done = false
-    const scriptPromise = this.script(params, this.emit).then(() => {
-      done = true
-      this.wake?.()
-      this.wake = null
-    })
+    let scriptError: unknown = null
+    const scriptPromise = this.script(params, this.emit).then(
+      () => {
+        done = true
+        this.wake?.()
+        this.wake = null
+      },
+      (err: unknown) => {
+        // script 抛错：唤醒迭代并携带错误，使 run 生成器向调用方抛出
+        scriptError = err
+        done = true
+        this.wake?.()
+        this.wake = null
+      },
+    )
     for (;;) {
       while (this.queue.length > 0) yield this.queue.shift()!
       if (done) break
@@ -63,6 +73,7 @@ class FakeRunner {
         this.wake = resolve
       })
     }
+    if (scriptError) throw scriptError
     await scriptPromise
   }
 }
@@ -246,6 +257,24 @@ describe('send：普通消息开 run', () => {
     expect(runParams.tools).toBeInstanceOf(Function)
     const files = readdirSync(config.sessionsDir).filter((f) => f.endsWith('.jsonl'))
     expect(files.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('runner 抛错 → TUI 报错（pushSystem error）+ busy=false + 不 rethrow', async () => {
+    const composition = makeComposition(async () => {
+      throw new Error('LLM 流中断：connection reset')
+    })
+    const controller = new RunController(composition, makeConfig(freshDir()))
+    await controller.bootstrap()
+    await controller.send('你好')
+    const state = useChatStore.getState()
+    // catch 消化异常 → 不产生 unhandledRejection；清理已由 finally 完成
+    expect(state.busy).toBe(false)
+    // 注意：bootstrap 的 stub 警示也是 level 'error'，故按文本前缀匹配 run-failed 块
+    const errBlock = state.finalized.find(
+      (b) => b.kind === 'system' && typeof b.text === 'string' && b.text.startsWith('run failed'),
+    )
+    expect(errBlock).toBeDefined()
+    expect((errBlock as { text: string }).text).toContain('run failed: LLM 流中断')
   })
 
   it('run 结束后 pluginSummary 仍填充（刷新点：startRun finally）', async () => {
