@@ -2,7 +2,17 @@
 function Parse-PdbCommand([string]$line) {
   $line = $line.Trim()
   if ([string]::IsNullOrEmpty($line)) { return $null }
-  $parts = $line -split '\s+'
+  $parts = [System.Collections.Generic.List[string]]::new()
+  $cur = ''
+  $inQ = $false
+  foreach ($ch in $line.ToCharArray()) {
+    if ($ch -eq '"') { $inQ = -not $inQ; $cur += $ch }
+    elseif ($ch -eq ' ' -and -not $inQ) {
+      if ($cur) { $parts.Add($cur); $cur = '' }
+    }
+    else { $cur += $ch }
+  }
+  if ($cur) { $parts.Add($cur) }
   $cmd = $parts[0].ToLower()
   switch ($cmd) {
     'run' {
