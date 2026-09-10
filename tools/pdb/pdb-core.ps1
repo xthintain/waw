@@ -6,7 +6,7 @@ function Parse-PdbCommand([string]$line) {
   $cur = ''
   $inQ = $false
   foreach ($ch in $line.ToCharArray()) {
-    if ($ch -eq '"') { $inQ = -not $inQ; $cur += $ch }
+    if ($ch -eq '"') { $inQ = -not $inQ }
     elseif ($ch -eq ' ' -and -not $inQ) {
       if ($cur) { $parts.Add($cur); $cur = '' }
     }
@@ -39,6 +39,8 @@ function New-PdbState {
     paused = $false
     args = @()
     lastExit = $null
+    cols = 80
+    rows = 24
   }
 }
 

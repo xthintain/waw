@@ -117,14 +117,9 @@ function Send-PdbMsg($child, [hashtable]$msg) {
   } catch { }
 }
 
-function Send-PdbSpawn($child, [string]$program, [string[]]$cmdArgs) {
+function Send-PdbSpawn($child, [string]$program, [string[]]$cmdArgs, [int]$cols, [int]$rows) {
   $spawn = Get-PdbSpawnCommand $program $cmdArgs
-  $w = 80; $r = 24
-  try {
-    $ws = $Host.UI.RawUI.WindowSize
-    if ($null -ne $ws -and $ws.Width -gt 0 -and $ws.Height -gt 0) { $w = $ws.Width; $r = $ws.Height }
-  } catch { }
-  Send-PdbMsg $child @{ type = 'spawn'; program = $spawn.Program; args = @($spawn.Args); cols = $w; rows = $r }
+  Send-PdbMsg $child @{ type = 'spawn'; program = $spawn.Program; args = @($spawn.Args); cols = $cols; rows = $rows }
 }
 
 function Send-PdbInput($child, [string]$data) {
@@ -208,15 +203,17 @@ function Wait-PdbDead($sync) {
 
 # Ctrl-X 前缀后的命令态：d=detach、q=quit，其它一律回到透传态。
 # 需循环跳过 key-up 事件（Ctrl-X 松开时 Character 仍为 0x18），直到读到 key-down 的 d/q。
+# 返回 `@{ action; key }`：action 为 detach/quit/resume，key 为用户在 Ctrl-X 之后实际按下的键，
+# 以便 resume 时转发真实按键而非 0x18 字节。
 function Invoke-PdbCtrlXCommand {
   Write-Host ''
   Write-Host 'pdb: [d]etach  [q]uit target  (other=resume)'
   $opt = [System.Management.Automation.Host.ReadKeyOptions]::NoEcho
   $k = $Host.UI.RawUI.ReadKey($opt)
   while (-not $k.KeyDown) { $k = $Host.UI.RawUI.ReadKey($opt) }
-  if ([int]$k.Character -eq [int][char]'d') { return 'detach' }
-  if ([int]$k.Character -eq [int][char]'q') { return 'quit' }
-  return 'resume'
+  if ([int]$k.Character -eq [int][char]'d') { return @{ action = 'detach'; key = $k } }
+  if ([int]$k.Character -eq [int][char]'q') { return @{ action = 'quit'; key = $k } }
+  return @{ action = 'resume'; key = $k }
 }
 
 # 透传态：读子进程 output 原样写回 + 转发按键；Ctrl-X 进入命令态；目标退出/spawn 失败即返回。
@@ -229,7 +226,7 @@ function Invoke-PdbPassThrough($child, $sync, $st) {
   $sync.pumpError = $null
   $d = $null
   while ($sync.queue.TryDequeue([ref]$d)) { }
-  Send-PdbSpawn $child $st.program $st.args
+  Send-PdbSpawn $child $st.program $st.args $st.cols $st.rows
   try { [Console]::TreatControlCAsInput = $true } catch { }
   try {
     $opt = [System.Management.Automation.Host.ReadKeyOptions]::NoEcho
@@ -247,9 +244,11 @@ function Invoke-PdbPassThrough($child, $sync, $st) {
           $k = $Host.UI.RawUI.ReadKey($opt)
           if (-not $k.KeyDown) { continue }
           if ([int]$k.Character -eq 0x18) {
-            $cmd = Invoke-PdbCtrlXCommand
-            if ($cmd -eq 'detach') { Send-PdbKill $child; Wait-PdbDead $sync; return 'detach' }
-            if ($cmd -eq 'quit') { Send-PdbKill $child; Wait-PdbDead $sync; return 'quit' }
+            $r = Invoke-PdbCtrlXCommand
+            if ($r.action -eq 'detach') { Send-PdbKill $child; Wait-PdbDead $sync; return 'detach' }
+            if ($r.action -eq 'quit') { Send-PdbKill $child; Wait-PdbDead $sync; return 'quit' }
+            # resume：转发用户实际按下的键，绝不转发 0x18（Ctrl-X）字节
+            $k = $r.key
           }
           $bytes = ConvertTo-PdbKeyBytes $k
           if ($bytes) { Send-PdbInput $child $bytes }
@@ -267,6 +266,11 @@ function Invoke-PdbPassThrough($child, $sync, $st) {
 
 function Invoke-PdbInteractive {
   $st = New-PdbState
+  # 初始 pty 尺寸取当前终端；`resize` 命令会覆盖为下一次 spawn 的尺寸。
+  try {
+    $ws = $Host.UI.RawUI.WindowSize
+    if ($null -ne $ws -and $ws.Width -gt 0 -and $ws.Height -gt 0) { $st.cols = $ws.Width; $st.rows = $ws.Height }
+  } catch { }
   $hist = [System.Collections.Generic.List[string]]::new()
   $child = $null
   $pump = $null
@@ -344,8 +348,11 @@ function Invoke-PdbInteractive {
           'resize' {
             $m = [regex]::Match($c.spec, '^(\d+)\s*x\s*(\d+)$')
             if ($m.Success) {
-              Send-PdbResize $child ([int]$m.Groups[1].Value) ([int]$m.Groups[2].Value)
-              Write-Host "pdb: resize $($m.Groups[1].Value)x$($m.Groups[2].Value)"
+              $st.cols = [int]$m.Groups[1].Value
+              $st.rows = [int]$m.Groups[2].Value
+              # 仅在确有运行中目标时立即推尺寸（detach/quit 已杀目标，pdb> 下通常无 live pty）
+              if ($st.mode -eq 'run') { Send-PdbResize $child $st.cols $st.rows }
+              Write-Host "pdb: resize $($st.cols)x$($st.rows) (applied to next spawn)"
             } else {
               Write-Host "pdb: invalid resize spec: $($c.spec) (use <cols>x<rows>)"
             }

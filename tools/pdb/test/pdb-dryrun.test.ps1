@@ -9,7 +9,9 @@ function Assert-Equal($got, $want, $label) {
 }
 
 # 用真实 node-pty 子进程跑 dry-run 数据流（Windows 本地有 node/pwsh）
-$lines = @('run pwsh -NoProfile -Command "hello dry"', 'replay last')
+# 引号已在 Parse-PdbCommand 剥离：-Command 参数去掉外层双引号后为 `Write-Output 'hello dry'`，
+# pwsh -Command "Write-Output 'hello dry'" 可执行并打印 hello dry。
+$lines = @('run pwsh -NoProfile -Command "Write-Output ''hello dry''"', 'replay last')
 $st = Invoke-PdbDryRun $lines
 Assert-Equal $st.mode 'pdb' 'dryrun.ends-pdb'
 Assert-Equal $st.lastExit 0 'dryrun.exit0'
