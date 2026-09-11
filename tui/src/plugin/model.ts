@@ -45,6 +45,9 @@ export interface MountedUI {
   pids: number[]
 }
 
+/** Reserved uiId for the built-in `/plugins` registry overlay (its render is registered by the app). */
+export const PLUGIN_REGISTRY_UI = '__plugins__'
+
 /** What a plugin passes to `host.mount()` to claim a UI surface. */
 export interface MountRequest {
   uiId: string

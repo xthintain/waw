@@ -14,6 +14,8 @@ import type { Command } from '../input/commands.js'
 import { filterFiles } from '../input/fileIndex.js'
 import type { FileEntry } from '../input/fileIndex.js'
 import { menus } from '../shell/menu.js'
+import { PLUGIN_REGISTRY_UI } from '../plugin/model.js'
+import type { MountedUI, PluginLifecycle } from '../plugin/model.js'
 
 export interface AppState {
   metrics: TopMetrics
@@ -34,6 +36,14 @@ export interface AppState {
   /** Metric chip ids in their current display order (layout-reversible). */
   chipOrder: string[]
   scroll: number
+  /** Mounted plugin UIs keyed by uiId (serializable slot descriptors only). */
+  plugins: Record<string, MountedUI>
+  /** The open fullscreen overlay's uiId, or null. */
+  overlay: string | null
+  /** Whether each topbar plugin widget is shown. */
+  topbarOn: Record<string, boolean>
+  /** Cursor into the /plugins registry list. */
+  registryCursor: number
 }
 
 export type AppAction =
@@ -64,6 +74,14 @@ export type AppAction =
   | { type: 'moveChip'; id: string; dir: -1 | 1 }
   | { type: 'scroll'; dir: -1 | 1 }
   | { type: 'hydrateLayout'; chipOrder?: string[]; panes?: PaneMeta[] }
+  | { type: 'pluginMount'; ui: MountedUI }
+  | { type: 'pluginStatus'; uiId: string; lifecycle: PluginLifecycle; pids?: number[] }
+  | { type: 'pluginUnmount'; uiId: string }
+  | { type: 'pluginOpen'; uiId: string }
+  | { type: 'pluginClose'; uiId: string }
+  | { type: 'pluginToggle'; uiId: string }
+  | { type: 'registryMove'; dir: -1 | 1 }
+  | { type: 'registryEnter' }
 
 export const initialMetrics: TopMetrics = {
   model: 'deepseek-ai/DeepSeek-V4-Flash-0731',
@@ -94,6 +112,10 @@ export function initialState(now = Date.now()): AppState {
     menu: NO_MENU,
     chipOrder: defaultChipOrder,
     scroll: 0,
+    plugins: {},
+    overlay: null,
+    topbarOn: {},
+    registryCursor: 0,
   }
 }
 
@@ -115,6 +137,74 @@ function moveChip(order: string[], id: string, dir: -1 | 1): string[] {
   next[i] = next[j]!
   next[j] = order[i]!
   return next
+}
+
+/** Add or update a docked pane (plugin panel UIs mount as panes). */
+function upsertPane(panes: PaneMeta[], meta: PaneMeta): PaneMeta[] {
+  const exists = panes.some((p) => p.id === meta.id)
+  return exists ? panes.map((p) => (p.id === meta.id ? meta : p)) : [...panes, meta]
+}
+
+/** Drop a pane from the dock. */
+function removePane(panes: PaneMeta[], id: string): PaneMeta[] {
+  return panes.filter((p) => p.id !== id)
+}
+
+/** Open a mounted UI in its slot: overlay → fullscreen, panel → dock, topbar → show. */
+function openUI(state: AppState, uiId: string): AppState {
+  const m = state.plugins[uiId]
+  if (!m) return state
+  switch (m.slot) {
+    case 'overlay':
+      return { ...state, overlay: uiId }
+    case 'panel':
+      return {
+        ...state,
+        layout: {
+          ...state.layout,
+          panes: upsertPane(state.layout.panes, {
+            id: m.uiId,
+            title: m.title,
+            edge: m.edge ?? 'right',
+          }),
+        },
+      }
+    case 'topbar':
+      return { ...state, topbarOn: { ...state.topbarOn, [uiId]: true } }
+  }
+}
+
+/** Close a UI per its slot. */
+function closeUI(state: AppState, uiId: string): AppState {
+  if (state.overlay === uiId) return { ...state, overlay: null }
+  const m = state.plugins[uiId]
+  if (!m) return state
+  if (m.slot === 'panel')
+    return { ...state, layout: { ...state.layout, panes: removePane(state.layout.panes, uiId) } }
+  if (m.slot === 'topbar') return { ...state, topbarOn: { ...state.topbarOn, [uiId]: false } }
+  return state
+}
+
+/** Toggle a UI: close if open, else open in its slot. */
+function toggleUI(state: AppState, uiId: string): AppState {
+  if (state.overlay === uiId) return { ...state, overlay: null }
+  const m = state.plugins[uiId]
+  if (!m) return state
+  if (m.slot === 'topbar')
+    return { ...state, topbarOn: { ...state.topbarOn, [uiId]: !state.topbarOn[uiId] } }
+  if (m.slot === 'panel') {
+    const exists = state.layout.panes.some((p) => p.id === uiId)
+    return {
+      ...state,
+      layout: {
+        ...state.layout,
+        panes: exists
+          ? removePane(state.layout.panes, uiId)
+          : upsertPane(state.layout.panes, { id: uiId, title: m.title, edge: m.edge ?? 'right' }),
+      },
+    }
+  }
+  return { ...state, overlay: uiId }
 }
 
 function paletteList(state: AppState): (Command | FileEntry)[] {
@@ -178,6 +268,15 @@ function runCommand(state: AppState, name: string): AppState {
           { kind: 'meta', text: 'recent sessions' },
           { kind: 'text', text: '(sessions — wired to service, backend pending)' },
         ],
+      }
+    case 'plugins':
+      return {
+        ...state,
+        overlay: PLUGIN_REGISTRY_UI,
+        palette: null,
+        input: '',
+        cursor: 0,
+        registryCursor: 0,
       }
     default:
       return state
@@ -287,5 +386,69 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         chipOrder: action.chipOrder ?? state.chipOrder,
         layout: { ...state.layout, panes: action.panes ?? state.layout.panes },
       }
+    case 'pluginMount': {
+      const ui = action.ui
+      const next: AppState = { ...state, plugins: { ...state.plugins, [ui.uiId]: ui } }
+      if (ui.slot === 'panel')
+        next.layout = {
+          ...next.layout,
+          panes: upsertPane(next.layout.panes, {
+            id: ui.uiId,
+            title: ui.title,
+            edge: ui.edge ?? 'right',
+          }),
+        }
+      if (ui.slot === 'topbar') next.topbarOn = { ...next.topbarOn, [ui.uiId]: true }
+      return next
+    }
+    case 'pluginStatus': {
+      const m = state.plugins[action.uiId]
+      if (!m) return state
+      return {
+        ...state,
+        plugins: {
+          ...state.plugins,
+          [action.uiId]: { ...m, lifecycle: action.lifecycle, pids: action.pids ?? m.pids },
+        },
+      }
+    }
+    case 'pluginUnmount': {
+      const plugins = { ...state.plugins }
+      delete plugins[action.uiId]
+      const topbarOn = { ...state.topbarOn }
+      delete topbarOn[action.uiId]
+      return {
+        ...state,
+        plugins,
+        topbarOn,
+        overlay: state.overlay === action.uiId ? null : state.overlay,
+        layout: { ...state.layout, panes: removePane(state.layout.panes, action.uiId) },
+      }
+    }
+    case 'pluginOpen':
+      return openUI(state, action.uiId)
+    case 'pluginClose':
+      return closeUI(state, action.uiId)
+    case 'pluginToggle':
+      return toggleUI(state, action.uiId)
+    case 'registryMove': {
+      const n = Object.keys(state.plugins).length
+      const registryCursor = Math.min(
+        Math.max(state.registryCursor + action.dir, 0),
+        Math.max(n - 1, 0),
+      )
+      return { ...state, registryCursor }
+    }
+    case 'registryEnter': {
+      const ids = Object.keys(state.plugins)
+      const uiId = ids[Math.min(state.registryCursor, Math.max(ids.length - 1, 0))]
+      if (!uiId) return { ...state, overlay: null, registryCursor: 0 }
+      const opened = openUI(state, uiId)
+      // A picked overlay UI takes over the overlay slot; a panel/topbar UI leaves
+      // the registry overlay open, so clear it.
+      return opened.overlay === PLUGIN_REGISTRY_UI
+        ? { ...opened, overlay: null, registryCursor: 0 }
+        : { ...opened, registryCursor: 0 }
+    }
   }
 }

@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { appReducer, initialState } from '../src/ui-state/reducer.js'
+import { PLUGIN_REGISTRY_UI } from '../src/plugin/model.js'
+import type { MountedUI } from '../src/plugin/model.js'
+
+const ui = (over: Partial<MountedUI> = {}): MountedUI => ({
+  uiId: 'defect.scan',
+  plugin: 'defect',
+  title: 'scan · defect',
+  slot: 'overlay',
+  lifecycle: 'active',
+  pids: [4213, 4214],
+  ...over,
+})
 
 describe('appReducer', () => {
   it('append pushes a block', () => {
@@ -151,5 +163,104 @@ describe('appReducer — menu', () => {
     expect(s.menu.active).toBeNull()
     expect(s.menu.open).toBe(false)
     expect(s.blocks).toHaveLength(0)
+  })
+})
+
+describe('appReducer — plugin mount/status/unmount', () => {
+  it('pluginMount of a panel docks a pane', () => {
+    const s = appReducer(initialState(), {
+      type: 'pluginMount',
+      ui: ui({ uiId: 'defect.inbox', slot: 'panel', edge: 'right', title: 'defect · inbox' }),
+    })
+    expect(s.plugins['defect.inbox']?.slot).toBe('panel')
+    expect(s.layout.panes).toContainEqual({
+      id: 'defect.inbox',
+      title: 'defect · inbox',
+      edge: 'right',
+    })
+  })
+
+  it('pluginMount of a topbar shows the widget by default (overlay stays closed)', () => {
+    const s = appReducer(initialState(), {
+      type: 'pluginMount',
+      ui: ui({ uiId: 'defect.watch', slot: 'topbar' }),
+    })
+    expect(s.topbarOn['defect.watch']).toBe(true)
+    expect(s.overlay).toBeNull()
+  })
+
+  it('pluginStatus updates lifecycle and pids', () => {
+    let s = appReducer(initialState(), { type: 'pluginMount', ui: ui() })
+    s = appReducer(s, { type: 'pluginStatus', uiId: 'defect.scan', lifecycle: 'done', pids: [] })
+    expect(s.plugins['defect.scan']?.lifecycle).toBe('done')
+    expect(s.plugins['defect.scan']?.pids).toEqual([])
+  })
+
+  it('pluginUnmount removes the plugin, its pane, and closes an open overlay', () => {
+    let s = appReducer(initialState(), {
+      type: 'pluginMount',
+      ui: ui({ uiId: 'defect.inbox', slot: 'panel', edge: 'right' }),
+    })
+    s = appReducer(s, { type: 'pluginOpen', uiId: 'defect.inbox' }) // dock selects
+    s = appReducer(s, { type: 'pluginUnmount', uiId: 'defect.inbox' })
+    expect(s.plugins['defect.inbox']).toBeUndefined()
+    expect(s.layout.panes.some((p) => p.id === 'defect.inbox')).toBe(false)
+    expect(s.overlay).toBeNull()
+  })
+})
+
+describe('appReducer — plugin open/close/toggle', () => {
+  it('pluginOpen on an overlay sets overlay; pluginClose clears it', () => {
+    let s = appReducer(initialState(), { type: 'pluginMount', ui: ui() })
+    s = appReducer(s, { type: 'pluginOpen', uiId: 'defect.scan' })
+    expect(s.overlay).toBe('defect.scan')
+    s = appReducer(s, { type: 'pluginClose', uiId: 'defect.scan' })
+    expect(s.overlay).toBeNull()
+  })
+
+  it('pluginToggle opens then closes an overlay', () => {
+    let s = appReducer(initialState(), { type: 'pluginMount', ui: ui() })
+    s = appReducer(s, { type: 'pluginToggle', uiId: 'defect.scan' })
+    expect(s.overlay).toBe('defect.scan')
+    s = appReducer(s, { type: 'pluginToggle', uiId: 'defect.scan' })
+    expect(s.overlay).toBeNull()
+  })
+
+  it('pluginToggle on a topbar flips the visibility', () => {
+    let s = appReducer(initialState(), {
+      type: 'pluginMount',
+      ui: ui({ uiId: 'defect.watch', slot: 'topbar' }),
+    })
+    expect(s.topbarOn['defect.watch']).toBe(true)
+    s = appReducer(s, { type: 'pluginToggle', uiId: 'defect.watch' })
+    expect(s.topbarOn['defect.watch']).toBe(false)
+  })
+
+  it('pluginToggle with no plugin is a no-op', () => {
+    const s = appReducer(initialState(), { type: 'pluginToggle', uiId: 'nope' })
+    expect(s.overlay).toBeNull()
+    expect(s.plugins['nope']).toBeUndefined()
+  })
+})
+
+describe('appReducer — /plugins registry', () => {
+  it('/plugins opens the registry overlay', () => {
+    const s = appReducer(initialState(), { type: 'runCommand', name: 'plugins' })
+    expect(s.overlay).toBe(PLUGIN_REGISTRY_UI)
+  })
+
+  it('registryEnter opens the focused UI and closes the registry', () => {
+    let s = appReducer(initialState(), { type: 'pluginMount', ui: ui() })
+    s = appReducer(s, { type: 'runCommand', name: 'plugins' })
+    s = appReducer(s, { type: 'registryEnter' })
+    expect(s.overlay).toBe('defect.scan')
+    expect(s.overlay).not.toBe(PLUGIN_REGISTRY_UI)
+  })
+
+  it('registryMove navigates and clamps', () => {
+    let s = appReducer(initialState(), { type: 'pluginMount', ui: ui() })
+    s = appReducer(s, { type: 'runCommand', name: 'plugins' })
+    s = appReducer(s, { type: 'registryMove', dir: 1 })
+    expect(s.registryCursor).toBe(0) // only one plugin, clamped
   })
 })
