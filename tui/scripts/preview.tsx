@@ -12,7 +12,18 @@ const csi = new RegExp(ESC + '\\[[0-9;]*m', 'g')
 const osc = new RegExp(ESC + '\\][^\\x07]*\\x07', 'g')
 const strip = (s: string) => s.replace(csi, '').replace(osc, '')
 
-const { lastFrame, unmount } = render(<App demo />)
-console.log(strip(lastFrame() ?? ''))
-unmount()
+const frame = (demo: boolean) => {
+  const { lastFrame, unmount } = render(<App demo={demo} />)
+  const out = strip(lastFrame() ?? '')
+  unmount()
+  return out
+}
+
+const demo = frame(true)
+const empty = frame(false)
+console.log('===== DEMO (live stream) =====')
+console.log(demo)
+console.log()
+console.log('===== EMPTY (first run, T0) =====')
+console.log(empty)
 process.exit(0)
