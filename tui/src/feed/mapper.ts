@@ -22,9 +22,11 @@ export function mapAgentEvent(
     case 'metrics':
       dispatch({ type: 'setMetrics', metrics: e.metrics })
       break
-    case 'hitl':
-      dispatch({ type: 'setHitl', hitl: { id: e.id, prompt: e.prompt, suggest: e.suggest } })
+    case 'hitl': {
+      const { type: _type, ...hitl } = e
+      dispatch({ type: 'setHitl', hitl })
       break
+    }
     case 'hitlDone':
       dispatch({ type: 'clearHitl', id: e.id })
       break

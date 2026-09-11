@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi, afterEach } from 'vitest'
 import { localFeed } from '../src/feed/feed.js'
 import type { AgentEvent } from '../src/feed/events.js'
 
 describe('localFeed stub kernel', () => {
+  afterEach(() => vi.useRealTimers())
   it('run emits the stream as AgentEvent blocks', () => {
     const events: AgentEvent[] = []
     const feed = localFeed({ immediate: true })
@@ -52,12 +53,19 @@ describe('localFeed stub kernel', () => {
   })
 
   it('cancel clears subscribers and any pending timers', () => {
+    vi.useFakeTimers()
     const events: AgentEvent[] = []
-    const feed = localFeed({ immediate: true })
+    const feed = localFeed() // non-immediate: run() schedules the block seq on timers
     feed.subscribe((e) => events.push(e))
-    events.length = 0
-    feed.cancel()
+    events.length = 0 // drop the boot plugin-mount + metrics events
+    feed.run('deploy') // schedules timers for the block sequence
+    feed.cancel() // clearTimeout every pending timer and clear the subscriber set
+    vi.advanceTimersByTime(10_000)
+    // No timer-scheduled event leaked through after cancel.
+    expect(events).toEqual([])
+    // Subscriber is detached: a fresh run emits nothing back to it.
     feed.run('deploy')
+    vi.advanceTimersByTime(10_000)
     expect(events).toEqual([])
   })
 })

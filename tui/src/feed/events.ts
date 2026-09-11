@@ -1,4 +1,4 @@
-import type { StreamBlock, AgentState, TopMetrics } from '../ui-state/model.js'
+import type { StreamBlock, AgentState, TopMetrics, HitlData } from '../ui-state/model.js'
 import type { PluginLifecycle, MountRequest } from '../plugin/model.js'
 
 /**
@@ -11,7 +11,7 @@ export type AgentEvent =
   | { type: 'block'; block: StreamBlock }
   | { type: 'state'; state: AgentState }
   | { type: 'metrics'; metrics: Partial<TopMetrics> }
-  | { type: 'hitl'; id: string; prompt: string; suggest?: string }
+  | ({ type: 'hitl' } & HitlData)
   | { type: 'hitlDone'; id: string }
   | { type: 'pluginMount'; request: MountRequest }
   | { type: 'pluginStatus'; uiId: string; lifecycle: PluginLifecycle; pids?: number[] }

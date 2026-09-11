@@ -89,6 +89,7 @@ describe('App renders (plugin ecosystem)', () => {
 describe('App renders (HITL)', () => {
   it('shows a pending hitl prompt above the input and routes the submit answer to feed.respond', async () => {
     const responded: { id: string; answer: string }[] = []
+    const ran: string[] = []
     let emit: (e: AgentEvent) => void = () => {}
     const testFeed: Feed = {
       subscribe(cb) {
@@ -100,7 +101,9 @@ describe('App renders (HITL)', () => {
         responded.push({ id, answer })
         emit({ type: 'hitlDone', id })
       },
-      run() {},
+      run(prompt) {
+        ran.push(prompt)
+      },
       cancel() {},
     }
     const { lastFrame, stdin, unmount } = render(<App demo feed={testFeed} />)
@@ -108,7 +111,7 @@ describe('App renders (HITL)', () => {
     expect(shown).toBe(true)
     expect(lastFrame()).toContain('yes')
 
-    stdin.write('ok')
+    stdin.write('deploy-allow-123')
     // Let ink commit the typed chars into the input buffer before Enter,
     // else the return coalesces into the buffer and never becomes a submit.
     await new Promise((r) => setTimeout(r, 60))
@@ -117,10 +120,13 @@ describe('App renders (HITL)', () => {
     const frame = lastFrame()
     unmount()
 
-    expect(responded).toEqual([{ id: 'a', answer: 'ok' }])
+    expect(responded).toEqual([{ id: 'a', answer: 'deploy-allow-123' }])
+    // The pending hitl routes to respond, so the normal submit path (feed.run)
+    // must never fire.
+    expect(ran).toEqual([])
     // The emitted hitlDone cleared the prompt, and the answer was not appended
     // as a user block nor left in the input buffer.
     expect(frame).not.toContain('允许执行')
-    expect(frame).not.toContain('ok')
+    expect(frame).not.toContain('deploy-allow-123')
   })
 })
