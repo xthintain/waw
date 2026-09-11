@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { render } from 'ink-testing-library'
 import { App } from '../src/app.js'
+import type { Feed } from '../src/feed/feed.js'
+import type { AgentEvent } from '../src/feed/events.js'
 
 describe('App renders (design board chrome + stream)', () => {
   it('demo session shows the top framework and a tool marker', () => {
@@ -81,5 +83,44 @@ describe('App renders (plugin ecosystem)', () => {
     // defect.inbox mounts to the right edge as a pane.
     expect(ok).toBe(true)
     expect(frame).toContain('▐')
+  })
+})
+
+describe('App renders (HITL)', () => {
+  it('shows a pending hitl prompt above the input and routes the submit answer to feed.respond', async () => {
+    const responded: { id: string; answer: string }[] = []
+    let emit: (e: AgentEvent) => void = () => {}
+    const testFeed: Feed = {
+      subscribe(cb) {
+        emit = cb
+        cb({ type: 'hitl', id: 'a', prompt: '允许执行?', suggest: 'yes' })
+        return () => {}
+      },
+      respond(id, answer) {
+        responded.push({ id, answer })
+        emit({ type: 'hitlDone', id })
+      },
+      run() {},
+      cancel() {},
+    }
+    const { lastFrame, stdin, unmount } = render(<App demo feed={testFeed} />)
+    const shown = await waitFrame(lastFrame, '允许执行')
+    expect(shown).toBe(true)
+    expect(lastFrame()).toContain('yes')
+
+    stdin.write('ok')
+    // Let ink commit the typed chars into the input buffer before Enter,
+    // else the return coalesces into the buffer and never becomes a submit.
+    await new Promise((r) => setTimeout(r, 60))
+    stdin.write('\r')
+    await new Promise((r) => setImmediate(r))
+    const frame = lastFrame()
+    unmount()
+
+    expect(responded).toEqual([{ id: 'a', answer: 'ok' }])
+    // The emitted hitlDone cleared the prompt, and the answer was not appended
+    // as a user block nor left in the input buffer.
+    expect(frame).not.toContain('允许执行')
+    expect(frame).not.toContain('ok')
   })
 })

@@ -4,6 +4,7 @@ import type { Key } from 'ink'
 import { appReducer, initialState } from './ui-state/reducer.js'
 import type { AppAction } from './ui-state/reducer.js'
 import { demoState, localFeed } from './feed/feed.js'
+import type { Feed } from './feed/feed.js'
 import { keyToActions } from './input/keys.js'
 import type { KeyEvent } from './input/keys.js'
 import { starters } from './stream/starters.js'
@@ -15,6 +16,7 @@ import { Stream } from './stream/Stream.js'
 import { EmptyState } from './stream/EmptyState.js'
 import { TextInput } from './input/TextInput.js'
 import { Palette } from './input/palette.js'
+import { HitlPrompt } from './feed/HitlPrompt.js'
 import { Panes } from './panes/panes.js'
 import { createPluginHost } from './plugin/host.js'
 import { mapAgentEvent } from './feed/mapper.js'
@@ -53,7 +55,7 @@ function toKeyEvent(input: string, key: Key): KeyEvent {
  * here is frontend interactivity. The plugin host is created against the same
  * dispatch, so a plugin's mount/status/open become regular reducer actions.
  */
-export function App({ demo = false }: { demo?: boolean }) {
+export function App({ demo = false, feed: feedProp }: { demo?: boolean; feed?: Feed }) {
   const [state, dispatch] = useReducer(appReducer, undefined, () =>
     demo ? demoState() : initialState(),
   )
@@ -61,8 +63,9 @@ export function App({ demo = false }: { demo?: boolean }) {
   stateRef.current = state
 
   // Feed: the stream's event source. Submit drives it; boot subscribe emits the
-  // plugin-mount + metrics baseline that surfaces the demo ecosystem.
-  const feed = useMemo(() => localFeed(), [])
+  // plugin-mount + metrics baseline that surfaces the demo ecosystem. `feedProp`
+  // is a test seam — a feed whose subscribe emits a hitl event up front.
+  const feed = useMemo(() => feedProp ?? localFeed(), [feedProp])
 
   // Layout persistence: hydrate once, then save on reorder/dock changes. The
   // hydrate effect MUST run before the feed subscription effect — it sets the
@@ -113,9 +116,16 @@ export function App({ demo = false }: { demo?: boolean }) {
     const actions: AppAction[] = keyToActions(ev, s)
     for (const a of actions) {
       if (a.type === 'submit') {
-        const prompt = s.input.trim()
-        dispatch(a)
-        if (prompt) feed.run(prompt)
+        const hitl = stateRef.current.hitl
+        const answer = stateRef.current.input.trim()
+        if (hitl) {
+          feed.respond(hitl.id, answer)
+          dispatch({ type: 'setInput', value: '' })
+        } else {
+          const prompt = s.input.trim()
+          dispatch(a)
+          if (prompt) feed.run(prompt)
+        }
       } else {
         dispatch(a)
       }
@@ -183,6 +193,7 @@ export function App({ demo = false }: { demo?: boolean }) {
       {palette ? (
         <Palette kind={palette.kind} query={state.input.slice(1)} cursor={palette.cursor} />
       ) : null}
+      {state.hitl ? <HitlPrompt hitl={state.hitl} /> : null}
       <TextInput
         value={state.input}
         cursor={state.cursor}
