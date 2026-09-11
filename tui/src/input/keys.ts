@@ -27,6 +27,11 @@ export interface KeyEvent {
  * menu bar focus. `ctrl+c` is left to the process handler (not dispatched).
  */
 export function keyToActions(k: KeyEvent, s: AppState): AppAction[] {
+  // Layout mode toggle: accept both Ctrl+L and Ctrl+Shift+L. We deliberately
+  // do NOT gate on k.shift: Ink's raw key event can't reliably distinguish the
+  // modifier on control combos (Ctrl+Shift+L collapses to Ctrl+L's control
+  // code on many terminals) and may report the letter as 'l' or 'L' either
+  // way. Matching ctrl + the letter regardless of shift covers both bindings.
   if (k.ctrl && (k.text === 'l' || k.text === 'L')) {
     return [{ type: 'layoutMode', on: !s.layoutMode }]
   }

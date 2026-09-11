@@ -38,6 +38,17 @@ describe('keyToActions — routing', () => {
     ])
   })
 
+  it('ctrl+shift+l also toggles layout mode (shift not gated)', () => {
+    // Ink may report the letter as 'L' (real shift) or 'l' (collapsed control
+    // code); both must toggle, regardless of the shift flag.
+    expect(keyToActions(ev({ ctrl: true, shift: true, text: 'L' }), initialState())).toEqual([
+      { type: 'layoutMode', on: true },
+    ])
+    expect(keyToActions(ev({ ctrl: true, shift: true, text: 'l' }), initialState())).toEqual([
+      { type: 'layoutMode', on: true },
+    ])
+  })
+
   it('ctrl+m focuses the menu bar; ctrl+m again closes it', () => {
     let s = initialState()
     expect(keyToActions(ev({ ctrl: true, text: 'm' }), s)).toEqual([{ type: 'menuNav', dir: 1 }])
