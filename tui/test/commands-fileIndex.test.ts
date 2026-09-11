@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { commands, filterCommands } from '../src/input/commands.js'
 import { fileIndex, filterFiles } from '../src/input/fileIndex.js'
+import { filterTools, toolIndex } from '../src/input/toolIndex.js'
 
 describe('commands', () => {
   it('exposes the five slash commands', () => {
@@ -30,5 +31,24 @@ describe('fileIndex', () => {
 
   it('empty query returns the whole index', () => {
     expect(filterFiles('')).toHaveLength(fileIndex.length)
+  })
+})
+
+describe('toolIndex', () => {
+  it('exposes the full inventory with kinds', () => {
+    expect(toolIndex.length).toBeGreaterThan(0)
+    const kinds = new Set(toolIndex.map((t) => t.kind))
+    expect(kinds.has('tool')).toBe(true)
+    expect(kinds.has('mcp')).toBe(true)
+    expect(kinds.has('skill')).toBe(true)
+  })
+
+  it('filterTools matches by name or description', () => {
+    expect(filterTools('shell::exec').map((t) => t.name)).toContain('shell::exec')
+    expect(filterTools('browser').map((t) => t.name)).toContain('mcp-browser')
+  })
+
+  it('empty query returns the whole index', () => {
+    expect(filterTools('')).toEqual(toolIndex)
   })
 })
