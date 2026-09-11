@@ -243,6 +243,37 @@ describe('appReducer — plugin open/close/toggle', () => {
   })
 })
 
+describe('appReducer — hitl', () => {
+  it('initialState has no pending hitl', () => {
+    const s = initialState()
+    expect(s.hitl).toBeNull()
+  })
+
+  it('setHitl records the question', () => {
+    const s = appReducer(initialState(), {
+      type: 'setHitl',
+      hitl: { id: 'q1', prompt: 'approve?', suggest: 'yes' },
+    })
+    expect(s.hitl).toEqual({ id: 'q1', prompt: 'approve?', suggest: 'yes' })
+  })
+
+  it('clearHitl clears only the matching pending question', () => {
+    let s = appReducer(initialState(), {
+      type: 'setHitl',
+      hitl: { id: 'q1', prompt: 'approve?' },
+    })
+    s = appReducer(s, { type: 'clearHitl', id: 'other' })
+    expect(s.hitl).toEqual({ id: 'q1', prompt: 'approve?', suggest: undefined })
+    s = appReducer(s, { type: 'clearHitl', id: 'q1' })
+    expect(s.hitl).toBeNull()
+  })
+
+  it('clearHitl with no pending question is a no-op', () => {
+    const s = appReducer(initialState(), { type: 'clearHitl', id: 'q1' })
+    expect(s.hitl).toBeNull()
+  })
+})
+
 describe('appReducer — /plugins registry', () => {
   it('/plugins opens the registry overlay', () => {
     const s = appReducer(initialState(), { type: 'runCommand', name: 'plugins' })

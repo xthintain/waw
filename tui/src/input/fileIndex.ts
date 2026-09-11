@@ -10,7 +10,7 @@ export const fileIndex: FileEntry[] = [
   { path: 'src/agent/llm.ts', desc: 'LLM wiring' },
   { path: 'src/agent/tools/shell.ts', desc: 'pwsh shell tool' },
   { path: 'src/ui-state/reducer.ts', desc: 'app state machine' },
-  { path: 'src/ui-state/feed.ts', desc: 'stream feed' },
+  { path: 'src/feed/feed.ts', desc: 'stream feed' },
   { path: 'src/isolated/layout-model.ts', desc: 'layout engine' },
   { path: 'src/shell/TopBar.tsx', desc: 'top framework' },
   { path: 'src/stream/Stream.tsx', desc: 'living stream' },

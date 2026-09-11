@@ -3,7 +3,7 @@ import { Box, useInput } from 'ink'
 import type { Key } from 'ink'
 import { appReducer, initialState } from './ui-state/reducer.js'
 import type { AppAction } from './ui-state/reducer.js'
-import { demoState, localFeed } from './ui-state/feed.js'
+import { demoState, localFeed } from './feed/feed.js'
 import { keyToActions } from './input/keys.js'
 import type { KeyEvent } from './input/keys.js'
 import { starters } from './stream/starters.js'
@@ -62,7 +62,13 @@ export function App({ demo = false }: { demo?: boolean }) {
 
   // Feed: the stream's event source. Subscribe once; submit drives it.
   const feed = useMemo(() => localFeed(), [])
-  useEffect(() => feed.subscribe((block) => dispatch({ type: 'append', block })), [feed])
+  useEffect(
+    () =>
+      feed.subscribe((e) => {
+        if (e.type === 'block') dispatch({ type: 'append', block: e.block })
+      }),
+    [feed],
+  )
 
   // Layout persistence: hydrate once, then save on reorder/dock changes. The
   // hydrate effect MUST run before plugins mount — it sets the stored dock first

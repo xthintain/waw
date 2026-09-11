@@ -34,6 +34,13 @@ export interface TopMetrics {
 
 export type AgentState = 'idle' | 'run' | 'done' | 'err'
 
+/** A pending human-in-the-loop question the kernel is waiting on an answer for. */
+export interface HitlData {
+  id: string
+  prompt: string
+  suggest?: string
+}
+
 /** Which palette floats over the input: `/` commands or `@` file index. */
 export type PaletteKind = '/' | '@'
 

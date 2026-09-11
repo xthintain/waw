@@ -1,27 +1,30 @@
-import type { StreamBlock } from './model.js'
-import { initialState } from './reducer.js'
-import type { AppState } from './reducer.js'
+import type { AgentEvent } from './events.js'
+import { initialState } from '../ui-state/reducer.js'
+import type { AppState } from '../ui-state/reducer.js'
 
 /**
- * The stream feed — the frontend consumes agent blocks from here. The agent's
- * generated token/tool content is the BACKEND SERVICE's job; this interface is
- * the seam where that stream plugs in. The default `localFeed()` is a
- * frontend-owned placeholder so the app is demonstrably alive without faking
- * an LLM — it labels every block as backend-pending.
+ * The agent event feed — the frontend consumes `AgentEvent`s from here. The
+ * agent's generated token/tool content is the BACKEND SERVICE's job (or, later,
+ * the plugin/kernel ecosystem); this interface is the seam where that stream
+ * plugs in. The default `localFeed()` is a frontend-owned placeholder so the app
+ * is demonstrably alive without faking an LLM — it labels every block as
+ * backend-pending.
  */
 export interface Feed {
-  /** Subscribe to streamed blocks. Returns an unsubscribe function. */
-  subscribe(cb: (block: StreamBlock) => void): () => void
+  /** Subscribe to streamed events. Returns an unsubscribe function. */
+  subscribe(cb: (e: AgentEvent) => void): () => void
   /** Begin streaming the agent response for a prompt. */
   run(prompt: string): void
+  /** Reply to a pending HITL question. */
+  respond(id: string, answer: string): void
   /** Stop streaming and detach subscribers. */
   cancel(): void
 }
 
 export interface LocalFeedOptions {
-  /** When true, emit every block synchronously (deterministic for tests). */
+  /** When true, emit every event synchronously (deterministic for tests). */
   immediate?: boolean
-  /** Base delay between blocks in ms (default 45). */
+  /** Base delay between events in ms (default 45). */
   step?: number
 }
 
@@ -33,10 +36,10 @@ const truncate = (s: string, n = 28) => (s.length > n ? `${s.slice(0, n)}…` : 
  * the stream proves the wiring; the real service feed replaces this one file.
  */
 export function localFeed(opts: LocalFeedOptions = {}): Feed {
-  const subs = new Set<(b: StreamBlock) => void>()
+  const subs = new Set<(e: AgentEvent) => void>()
   let timers: ReturnType<typeof setTimeout>[] = []
 
-  const emit = (b: StreamBlock) => subs.forEach((cb) => cb(b))
+  const emit = (e: AgentEvent) => subs.forEach((cb) => cb(e))
 
   return {
     subscribe(cb) {
@@ -44,22 +47,26 @@ export function localFeed(opts: LocalFeedOptions = {}): Feed {
       return () => subs.delete(cb)
     },
     run(prompt) {
-      const seq: StreamBlock[] = [
-        { kind: 'open', label: 'agent' },
+      const seq: AgentEvent[] = [
+        { type: 'block', block: { kind: 'open', label: 'agent' } },
         {
-          kind: 'text',
-          text: `(agent — wired to service, backend pending) · "${truncate(prompt)}"`,
+          type: 'block',
+          block: {
+            kind: 'text',
+            text: `(agent — wired to service, backend pending) · "${truncate(prompt)}"`,
+          },
         },
-        { kind: 'meta', text: '⋯ agent stream · service TBD' },
-        { kind: 'close' },
+        { type: 'block', block: { kind: 'meta', text: '⋯ agent stream · service TBD' } },
+        { type: 'block', block: { kind: 'close' } },
       ]
       if (opts.immediate) {
         seq.forEach(emit)
         return
       }
       const step = opts.step ?? 45
-      timers = seq.map((b, i) => setTimeout(() => emit(b), step * i))
+      timers = seq.map((e, i) => setTimeout(() => emit(e), step * i))
     },
+    respond() {},
     cancel() {
       timers.forEach(clearTimeout)
       timers = []

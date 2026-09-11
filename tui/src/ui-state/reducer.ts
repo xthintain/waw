@@ -5,6 +5,7 @@ import type {
   PaletteKind,
   PaletteState,
   MenuState,
+  HitlData,
 } from './model.js'
 import { NO_MENU } from './model.js'
 import type { LayoutAction, LayoutState, PaneMeta } from '../isolated/layout-model.js'
@@ -44,6 +45,8 @@ export interface AppState {
   topbarOn: Record<string, boolean>
   /** Cursor into the /plugins registry list. */
   registryCursor: number
+  /** A pending human-in-the-loop question, or null when none is outstanding. */
+  hitl: HitlData | null
 }
 
 export type AppAction =
@@ -82,6 +85,8 @@ export type AppAction =
   | { type: 'pluginToggle'; uiId: string }
   | { type: 'registryMove'; dir: -1 | 1 }
   | { type: 'registryEnter' }
+  | { type: 'setHitl'; hitl: HitlData }
+  | { type: 'clearHitl'; id: string }
 
 export const initialMetrics: TopMetrics = {
   model: 'deepseek-ai/DeepSeek-V4-Flash-0731',
@@ -116,6 +121,7 @@ export function initialState(now = Date.now()): AppState {
     overlay: null,
     topbarOn: {},
     registryCursor: 0,
+    hitl: null,
   }
 }
 
@@ -450,5 +456,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ? { ...opened, overlay: null, registryCursor: 0 }
         : { ...opened, registryCursor: 0 }
     }
+    case 'setHitl':
+      return { ...state, hitl: action.hitl }
+    case 'clearHitl':
+      return state.hitl?.id === action.id ? { ...state, hitl: null } : state
   }
 }
