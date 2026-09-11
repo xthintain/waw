@@ -1,14 +1,47 @@
 import { Box, Text } from 'ink'
 import type { AppState } from '../ui-state/reducer.js'
+import type { TopMetrics } from '../ui-state/model.js'
 import { fmtClock, fmtRuntime, shortModel } from '../lib/format.js'
 import { useClock } from '../lib/useClock.js'
 import { AgentState } from './AgentState.js'
 import { BranchChip, Chip, Gauge } from './Chips.js'
+import { SelectionOverlay } from '../layout/SelectionOverlay.js'
+
+interface ChipSpec {
+  icon: string
+  label: string
+  value: string
+  active: boolean
+  gauge?: boolean
+}
+
+function chipSpec(id: string, m: TopMetrics): ChipSpec | null {
+  switch (id) {
+    case 'model':
+      return { icon: '◇', label: 'model', value: shortModel(m.model), active: false }
+    case 'reasoning':
+      return { icon: '⚡', label: 'reasoning', value: m.reasoning, active: false }
+    case 'ctx':
+      return {
+        icon: '▤',
+        label: 'ctx',
+        value: `${(m.ctxCap / 1000).toFixed(0)}k`,
+        active: false,
+        gauge: true,
+      }
+    case 'compact':
+      return { icon: '⇲', label: 'compact', value: `@${m.compactAt}%`, active: false }
+    case 'mm':
+      return { icon: '◉', label: 'mm', value: m.mm ? 'yes' : 'no', active: m.mm }
+    default:
+      return null
+  }
+}
 
 /**
- * The top UI framework (design board 01). Two rows:
- *  row1 — clock + branch (workspace identity, left) · agent-state (right)
- *  row2 — metric chips spread on the measured grid (model · reasoning · ctx · compact · mm)
+ * The top UI framework (design board 01). Row1 = clock · runtime · branch ·
+ * agent pill. Row2 = the metric chips, laid out in `chipOrder` (layout-
+ * reversible) so layout mode can reorder them.
  */
 export function TopBar({ state, width }: { state: AppState; width?: number }) {
   const { now, runtime } = useClock(state.startedAt)
@@ -34,17 +67,31 @@ export function TopBar({ state, width }: { state: AppState; width?: number }) {
         </Box>
         <AgentState state={state.agentState} />
       </Box>
-      {/* row2 — metric chips, spread */}
-      <Box justifyContent="space-between" paddingX={1} paddingY={1}>
-        <Chip icon="◇" label="model" value={shortModel(m.model)} />
-        <Chip icon="⚡" label="reasoning" value={m.reasoning} />
-        <Box>
-          <Chip icon="▤" label="ctx" value={String(m.ctxCap / 1000) + 'k'} />
-          <Text> </Text>
-          <Gauge used={m.ctxUsed} cap={m.ctxCap} />
-        </Box>
-        <Chip icon="⇲" label="compact" value={`@${m.compactAt}%`} />
-        <Chip icon="◉" label="mm" value={m.mm ? 'yes' : 'no'} active={m.mm} />
+      {/* row2 — metric chips in layout-reversible order */}
+      <Box gap={0} paddingX={1} paddingY={1}>
+        {state.chipOrder.map((id, i) => {
+          const spec = chipSpec(id, m)
+          if (!spec) return null
+          const focused = state.layoutMode && i === state.layoutFocus
+          const chip = (
+            <Box>
+              <Chip icon={spec.icon} label={spec.label} value={spec.value} active={spec.active} />
+              {spec.gauge ? (
+                <>
+                  <Text> </Text>
+                  <Gauge used={m.ctxUsed} cap={m.ctxCap} />
+                </>
+              ) : null}
+            </Box>
+          )
+          return (
+            <Box key={id} paddingRight={2}>
+              <SelectionOverlay on={focused} grabbed={state.layoutGrabbing}>
+                {chip}
+              </SelectionOverlay>
+            </Box>
+          )
+        })}
       </Box>
       <Text color="#1B2536">{'─'.repeat(width ?? 60)}</Text>
     </Box>

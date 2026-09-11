@@ -2,12 +2,16 @@
 import { render } from 'ink'
 import { App } from './app.js'
 
-// No service yet (interface deferred) — render the design-board demo session.
-const app = render(<App />)
+// `exitOnCtrlC: false` so the app controls quit explicitly (ctrl+c is routed in
+// the App's key handler). The process-level handlers are a final safety net.
+const app = render(<App />, { exitOnCtrlC: false })
 
 let exiting = false
-process.on('SIGINT', () => {
-  if (exiting) process.exit(0)
+function cleanup() {
+  if (exiting) return
   exiting = true
   app.unmount()
-})
+  process.exit(0)
+}
+process.on('SIGINT', cleanup)
+process.on('SIGTERM', cleanup)

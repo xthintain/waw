@@ -1,10 +1,5 @@
 import { Box, Text } from 'ink'
-
-const suggestions = [
-  { chev: '❯', t: '部署当前服务', d: 'deploy' },
-  { chev: '❯', t: '查一下依赖版本', d: 'inspect' },
-  { chev: '❯', t: '讲讲这个仓库', d: 'explain' },
-]
+import { starters } from './starters.js'
 
 const changelog = [
   ['v0.1.99', '09-10', '视口管线 · 帧预算 · 滚动 · IME'],
@@ -15,11 +10,15 @@ const changelog = [
 const tips = [
   ['/ · @', 'commands · files'],
   ['ctrl+e', 'expand a turn'],
-  ['y / n / e', 'approve · deny'],
+  ['ctrl+shift+l', 'layout mode'],
 ]
 
-/** First-run empty panel (design board T0) — WAW info · starter prompts · changelog · tips. */
-export function EmptyState() {
+/**
+ * First-run empty panel (design board T0) — WAW info · starter prompts ·
+ * changelog · tips. The suggestions are tips in the empty view; up/down in the
+ * app fills them into the prompt (see app key handling).
+ */
+export function EmptyState({ focused }: { focused: number }) {
   return (
     <Box flexDirection="column" alignItems="center" paddingY={1}>
       <Text color="#45E0C0" bold>
@@ -29,17 +28,17 @@ export function EmptyState() {
         your agent in the terminal <Text color="#5B6B80">v0.1.99</Text>
       </Text>
       <Text color="#5B6B80">Ask anything — it plans, runs tools, and streams the answer.</Text>
-      {/* starter prompts */}
       <Box gap={2} paddingY={1}>
-        {suggestions.map((s) => (
-          <Box key={s.t}>
-            <Text color="#45E0C0">{s.chev} </Text>
-            <Text>{s.t}</Text>
-            <Text color="#5B6B80"> · {s.d}</Text>
+        {starters.map((s, i) => (
+          <Box key={s.text}>
+            <Text color={i === focused ? '#45E0C0' : '#5B6B80'}>{i === focused ? '› ' : '❯ '}</Text>
+            <Text color={i === focused ? '#45E0C0' : '#D8E0EE'} bold={i === focused}>
+              {s.text}
+            </Text>
+            <Text color="#5B6B80"> · {s.desc}</Text>
           </Box>
         ))}
       </Box>
-      {/* two columns */}
       <Box gap={2}>
         <Box flexDirection="column" paddingX={1}>
           <Text color="#5B6B80" bold>

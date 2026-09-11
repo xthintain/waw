@@ -33,3 +33,21 @@ export interface TopMetrics {
 }
 
 export type AgentState = 'idle' | 'run' | 'done' | 'err'
+
+/** Which palette floats over the input: `/` commands or `@` file index. */
+export type PaletteKind = '/' | '@'
+
+/** The floating palette's navigation state (its filter is derived from the input buffer). */
+export interface PaletteState {
+  kind: PaletteKind
+  cursor: number
+}
+
+/** The active top-level menu (index into the menu bar) + submenu open state + cursor. */
+export interface MenuState {
+  active: number | null
+  open: boolean
+  cursor: number
+}
+
+export const NO_MENU: MenuState = { active: null, open: false, cursor: 0 }

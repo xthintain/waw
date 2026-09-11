@@ -25,4 +25,14 @@ describe('App renders (design board chrome + stream)', () => {
     expect(frame).toContain('LATEST')
     expect(frame).toContain('TIPS')
   })
+
+  it('typing + enter drives the app — the user prompt appears in the stream', async () => {
+    const { lastFrame, stdin, unmount } = render(<App />)
+    stdin.write('deploy the gateway')
+    stdin.write('\r')
+    await new Promise((r) => setImmediate(r))
+    const frame = lastFrame()
+    unmount()
+    expect(frame).toContain('deploy the gateway')
+  })
 })

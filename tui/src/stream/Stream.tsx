@@ -35,7 +35,7 @@ function Line({ b }: { b: StreamBlock }) {
       return (
         <Box>
           <Text color="#45E0C0">❯ </Text>
-          <Text color="#D8E0EE" bold>
+          <Text color="#D8E0EE" bold backgroundColor="#123028">
             {b.text}
           </Text>
         </Box>
@@ -63,11 +63,12 @@ function Line({ b }: { b: StreamBlock }) {
   }
 }
 
-/** The living stream — one rendered line per block. */
-export function Stream({ blocks }: { blocks: StreamBlock[] }) {
+/** The living stream — one rendered line per block, offset by scroll. */
+export function Stream({ blocks, scroll }: { blocks: StreamBlock[]; scroll?: number }) {
+  const visible = scroll ? blocks.slice(scroll) : blocks
   return (
     <Box flexDirection="column">
-      {blocks.map((b, i) => (
+      {visible.map((b, i) => (
         <Box key={i} paddingX={1}>
           <Line b={b} />
         </Box>
