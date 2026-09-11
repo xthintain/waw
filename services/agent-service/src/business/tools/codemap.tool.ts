@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolContext, ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
@@ -19,9 +19,20 @@ const DEFAULT_EXCLUDE = 'node_modules,dist,.git,coverage,.turbo,.codemap'
 const DEFAULT_TIMEOUT_MS = 30_000
 const DEFAULT_MAX_OUTPUT = 64 * 1024
 
+const isWin = process.platform === 'win32'
+
+/** win32：可执行多为 .exe（Go install / 原生构建）；无扩展名裸文件在 Windows 不可 spawn，不作候选。 */
+function nativeCandidates(p: string): string[] {
+  if (!isWin) return [p]
+  if (p.toLowerCase().endsWith('.exe')) return [p]
+  return [p, `${p}.exe`]
+}
+
 export const CODEMAP_BIN_CANDIDATES = [
-  process.env.CODEMAP_BIN?.trim(),
-  join(homedir(), '.local/bin/codemap'),
+  ...(process.env.CODEMAP_BIN?.trim() ? nativeCandidates(process.env.CODEMAP_BIN.trim()) : []),
+  ...nativeCandidates(join(homedir(), '.local/bin/codemap')),
+  ...(process.env.GOBIN?.trim() ? nativeCandidates(join(process.env.GOBIN.trim(), 'codemap')) : []),
+  ...nativeCandidates(join(homedir(), 'go', 'bin', 'codemap')),
   '/usr/local/bin/codemap',
   '/usr/bin/codemap',
 ].filter((p): p is string => Boolean(p))
@@ -161,12 +172,16 @@ export function runCodemapProcess(
 ): Promise<CodemapRunResult> {
   const timeoutMs = Number(process.env.CODEMAP_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS)
   const maxOutputBytes = Number(process.env.CODEMAP_MAX_OUTPUT ?? DEFAULT_MAX_OUTPUT)
-  const pathPrefix = `${join(homedir(), '.local/bin')}:`
+  // PATH 前缀：本机 bin 位（~/.local/bin + Go bin，Go install 产 codemap.exe）；
+  // 分隔符用 node:path delimiter 平台化（win32 ; / POSIX :）
+  const goBin = process.env.GOBIN?.trim() || join(homedir(), 'go', 'bin')
+  const pathPrefix = `${join(homedir(), '.local', 'bin')}${delimiter}${goBin}${delimiter}`
   return new Promise((resolve) => {
     const child = spawn(bin, argv, {
       cwd,
       env: { ...process.env, PATH: `${pathPrefix}${process.env.PATH ?? ''}` },
       signal,
+      windowsHide: true,
     })
     const chunks: Buffer[] = []
     const errChunks: Buffer[] = []

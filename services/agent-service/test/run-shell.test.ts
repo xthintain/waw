@@ -14,8 +14,13 @@ describe('runShell', () => {
     expect(r.exitCode).toBe(3)
   })
 
-  it('shellQuote 转义单引号', () => {
-    expect(shellQuote(`a'b`)).toBe(`'a'\\''b'`)
+  it('shellQuote 转义单引号（按平台语义）', () => {
+    // pwsh 单引号内 `'` → `''`；POSIX 保持 `'` → `'\''`
+    if (process.platform === 'win32') {
+      expect(shellQuote(`a'b`)).toBe(`'a''b'`)
+    } else {
+      expect(shellQuote(`a'b`)).toBe(`'a'\\''b'`)
+    }
     expect(shellQuote('https://example.com?q=1')).toBe(`'https://example.com?q=1'`)
   })
 })

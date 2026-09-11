@@ -41,7 +41,9 @@ export class BdyCoreService implements OnModuleInit, OnModuleDestroy {
     const bin = this.resolveBinary()
     if (!bin) {
       throw new Error(
-        'bdy-core binary not found; run `pnpm build:bdy-core` (native/bdy-core/build.sh) first',
+        process.platform === 'win32'
+          ? 'bdy-core binary not found; run `pnpm build:bdy-core:win` (native/bdy-core/build.ps1) first'
+          : 'bdy-core binary not found; run `pnpm build:bdy-core` (native/bdy-core/build.sh) first',
       )
     }
     log.info({ bin, event: 'bdy-core.spawn' }, 'bdy-core spawn')
@@ -52,6 +54,8 @@ export class BdyCoreService implements OnModuleInit, OnModuleDestroy {
         ...process.env,
         BDY_CONFIG_HOME: configHome,
       },
+      // 无控制台宿主（服务/守护）下静默启动，避免弹窗
+      windowsHide: true,
     })
     createInterface({ input: this.child.stderr }).on('line', (line) => {
       ingestBdyCoreLogLine(line, log)
@@ -81,15 +85,16 @@ export class BdyCoreService implements OnModuleInit, OnModuleDestroy {
     this.child = null
   }
 
-  /** 解析 bdy-core 二进制路径（dev / dist）。 */
+  /** 解析 bdy-core 二进制路径（dev / dist；win32 追加 .exe 候选）。 */
   private resolveBinary(): string {
     const fromEnv = process.env.BDY_CORE_BIN
     if (fromEnv && existsSync(fromEnv)) return fromEnv
+    const exe = process.platform === 'win32' ? '.exe' : ''
     const candidates = [
-      join(process.cwd(), 'native', 'bdy-core', 'dist', 'bdy-core'),
-      join(process.cwd(), '..', '..', 'native', 'bdy-core', 'dist', 'bdy-core'),
-      join(__dirname, '..', '..', '..', '..', '..', 'native', 'bdy-core', 'dist', 'bdy-core'),
-      join(process.cwd(), 'native', 'bdy-core', 'bdy-core'),
+      join(process.cwd(), 'native', 'bdy-core', 'dist', `bdy-core${exe}`),
+      join(process.cwd(), '..', '..', 'native', 'bdy-core', 'dist', `bdy-core${exe}`),
+      join(__dirname, '..', '..', '..', '..', '..', 'native', 'bdy-core', 'dist', `bdy-core${exe}`),
+      join(process.cwd(), 'native', 'bdy-core', `bdy-core${exe}`),
     ]
     for (const c of candidates) {
       if (existsSync(c)) return c

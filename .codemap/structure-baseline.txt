@@ -1,86 +1,678 @@
-╭───────────────────────── webui-agent-workspace ─────────────────────────╮
-│ Files: 81 | Size: 66.5KB                                                │
-│ Top Extensions: .ts (33), .json (15), .md (6), .example (5), .tsx (5)   │
+╭─────────────────────────────── web-agent ───────────────────────────────╮
+│ Files: 713 | Size: 3.7MB                                                │
+│ Top Extensions: .ts (519), .tsx (104), .md (54), .json (28), .css (3)   │
 ╰─────────────────────────────────────────────────────────────────────────╯
-[1mwebui-agent-workspace[0m
-├── [1;34m  .github/workflows/[0m [2m(569.0B)[0m
-│   └── [31mci.yml[0m[2m[0m 
-├── [1;34m  .husky/[0m [2m(99.0B)[0m
-│   └── [37mpre-commit[0m[2m[0m 
-├── [1;34m  docs/[0m [2m(2 files, 11.5KB, all .md)[0m
-│   └── [1m[32m⭐️ architecture[0m[2m[0m       [1m[32m⭐️ project-principles[0m[2m[0m 
-├── [1;34m  infra/[0m [2m(2 files, 3.1KB)[0m
-│   └── [32mREADME.md[0m[2m[0m             [1m[31m⭐️ docker-compose.yml[0m[2m[0m 
-├── [1;34m  packages/shared-types/[0m [2m(3 files, 1.6KB, all .json)[0m
-│   ├── [1;34m  src/[0m [2m(1.2KB)[0m
-│   │   └── [33mindex.ts[0m[2m[0m 
-│   └── [31mpackage[0m[2m[0m  [31mtsconfig[0m[2m[0m 
-├── [1;34m  services/[0m [2m(45 files, 30.7KB)[0m
-│   ├── [1;34m  agent-service/[0m [2m(15 files, 10.1KB)[0m
-│   │   ├── [1;34m  src/[0m [2m(8 files, 6.8KB, all .ts)[0m
-│   │   │   ├── [1;34m  agents/[0m [2m(999.0B)[0m
-│   │   │   │   └── [33magent-graph.ts[0m[2m[0m 
-│   │   │   ├── [1;34m  api/[0m [2m(2 files, 1.8KB, all .ts)[0m
-│   │   │   │   └── [33magent.gateway[0m[2m[0m     [33mhealth.controller[0m[2m[0m 
-│   │   │   ├── [1;34m  config/[0m [2m(591.0B)[0m
-│   │   │   │   └── [33mconfig.ts[0m[2m[0m 
-│   │   │   ├── [1;34m  shared/[0m [2m(2 files, 2.2KB, all .ts)[0m
-│   │   │   │   └── [33mall-exceptions.filter[0m[2m[0m [33mlogger[0m[2m[0m                
-│   │   │   └── [33mapp.module[0m[2m[0m [33mmain[0m[2m[0m       
-│   │   ├── [1;34m  test/[0m [2m(371.0B)[0m
-│   │   │   └── [33magent-graph.test.ts[0m[2m[0m 
-│   │   └── [37m.env.example[0m[2m[0m     [31mnest-cli.json[0m[2m[0m    [31mtsconfig.json[0m[2m[0m    
-│   │       [37mDockerfile[0m[2m[0m       [31mpackage.json[0m[2m[0m     [33mvitest.config.ts[0m[2m[0m 
-│   ├── [1;34m  auth-service/[0m [2m(16 files, 11.6KB)[0m
-│   │   ├── [1;34m  prisma/[0m [2m(614.0B)[0m
-│   │   │   └── [37mschema.prisma[0m[2m[0m 
-│   │   ├── [1;34m  src/[0m [2m(8 files, 7.1KB, all .ts)[0m
-│   │   │   ├── [1;34m  api/[0m [2m(2 files, 1.5KB, all .ts)[0m
-│   │   │   │   └── [33mauth.controller[0m[2m[0m   [33mhealth.controller[0m[2m[0m 
-│   │   │   ├── [1;34m  business/[0m [2m(1.2KB)[0m
-│   │   │   │   └── [33mauth.service.ts[0m[2m[0m 
-│   │   │   ├── [1;34m  config/[0m [2m(910.0B)[0m
-│   │   │   │   └── [33mconfig.ts[0m[2m[0m 
-│   │   │   ├── [1;34m  shared/[0m [2m(2 files, 2.2KB, all .ts)[0m
-│   │   │   │   └── [33mall-exceptions.filter[0m[2m[0m [33mlogger[0m[2m[0m                
-│   │   │   └── [33mapp.module[0m[2m[0m [33mmain[0m[2m[0m       
-│   │   ├── [1;34m  test/[0m [2m(487.0B)[0m
-│   │   │   └── [33mhealth.controller.test.ts[0m[2m[0m 
-│   │   └── [37m.env.example[0m[2m[0m     [31mnest-cli.json[0m[2m[0m    [31mtsconfig.json[0m[2m[0m    
-│   │       [37mDockerfile[0m[2m[0m       [31mpackage.json[0m[2m[0m     [33mvitest.config.ts[0m[2m[0m 
-│   ├── [1;34m  gateway/[0m [2m(13 files, 8.3KB)[0m
-│   │   ├── [1;34m  src/[0m [2m(6 files, 5.0KB, all .ts)[0m
-│   │   │   ├── [1;34m  api/[0m [2m(428.0B)[0m
-│   │   │   │   └── [33mhealth.controller.ts[0m[2m[0m 
-│   │   │   ├── [1;34m  config/[0m [2m(638.0B)[0m
-│   │   │   │   └── [33mconfig.ts[0m[2m[0m 
-│   │   │   ├── [1;34m  shared/[0m [2m(2 files, 2.7KB, all .ts)[0m
-│   │   │   │   └── [33mall-exceptions.filter[0m[2m[0m [33mlogger[0m[2m[0m                
-│   │   │   └── [33mapp.module[0m[2m[0m [33mmain[0m[2m[0m       
-│   │   ├── [1;34m  test/[0m [2m(473.0B)[0m
-│   │   │   └── [33mhealth.controller.test.ts[0m[2m[0m 
-│   │   └── [37m.env.example[0m[2m[0m     [31mnest-cli.json[0m[2m[0m    [31mtsconfig.json[0m[2m[0m    
-│   │       [37mDockerfile[0m[2m[0m       [31mpackage.json[0m[2m[0m     [33mvitest.config.ts[0m[2m[0m 
-│   └── [1;34m  workspace-service/[0m [2m(628.0B)[0m
+[1mweb-agent[0m
+├── [1;34m  docs/[0m [2m(39 files, 307.9KB, all .md)[0m
+│   ├── [1;34m  plans/[0m [2m(25 files, 130.3KB, all .md)[0m
+│   │   ├── [1;34m  bugfix-reload-3kinds-frontend-sync/[0m [2m(5 files, 14.1KB, all .md)[0m
+│   │   │   └── [32mevidence[0m[2m[0m   [32mhypotheses[0m[2m[0m [32mreproduce[0m[2m[0m  
+│   │   │       [32mfix[0m[2m[0m        [32mpostmortem[0m[2m[0m 
+│   │   ├── [1;34m  consistency-review-embeddings/[0m [2m(14.1KB)[0m
+│   │   │   └── [32mreview.md[0m[2m[0m 
+│   │   ├── [1;34m  full-migration/[0m [2m(14.4KB)[0m
+│   │   │   └── [32m07-architecture-notes.md[0m[2m[0m 
+│   │   └── [32m2026-08-15-detached-run-hitl[0m[2m[0m                  
+│   │       [32m2026-08-15-plan-todo-redesign[0m[2m[0m                 
+│   │       [32m2026-08-15-sidebar-workspace-ui[0m[2m[0m               
+│   │       [32m2026-08-15-ssh-go-remote-agent[0m[2m[0m                
+│   │       [32m2026-08-28-builtin-memory-tools[0m[2m[0m               
+│   │       [32mclient-log-and-tree-restore-observability[0m[2m[0m     
+│   │       [32me2b-sandbox-connector[0m[2m[0m                         
+│   │       [32me2b-sandbox-dynamic-config[0m[2m[0m                    
+│   │       [32me2b-sandbox-history[0m[2m[0m                           
+│   │       [32me2b-sandbox-tool[0m[2m[0m                              
+│   │       [32mgit-anchored-engineering-tree-remote-recovery[0m[2m[0m 
+│   │       [32mglobal-rules-inject-and-attachment-path[0m[2m[0m       
+│   │       [32mgo-remote-agent-daemon[0m[2m[0m                        
+│   │       [32mplan-mode[0m[2m[0m                                     
+│   │       [32msecurity-audit-fix[0m[2m[0m                            
+│   │       [32msubagent-tool[0m[2m[0m                                 
+│   │       [32mweb-search-and-plugin-classify[0m[2m[0m                
+│   │       [32mworkflow-patch-template[0m[2m[0m                       
+│   ├── [1;34m  superpowers/[0m [2m(9 files, 94.6KB)[0m
+│   │   ├── [1;34m  plans/[0m [2m(5 files, 62.7KB, all .md)[0m
+│   │   │   └── [32m2026-08-12-workflow-run-rail[0m[2m[0m        
+│   │   │       [32m2026-08-13-workflow-canvas-editor[0m[2m[0m   
+│   │   │       [32m2026-08-13-workflow-node-kind-unify[0m[2m[0m 
+│   │   │       [32m2026-08-15-multi-workspace-projects[0m[2m[0m 
+│   │   │       [32m2026-08-16-chat-long-history-perf[0m[2m[0m   
+│   │   └── [1;34m  specs/[0m [2m(4 files, 31.9KB, all .md)[0m
+│   │       └── [32m2026-08-12-workflow-run-rail-design[0m[2m[0m        
+│   │           [32m2026-08-13-workflow-canvas-editor-design[0m[2m[0m   
+│   │           [32m2026-08-13-workflow-node-kind-unify-design[0m[2m[0m 
+│   │           [32m2026-08-15-multi-workspace-projects-design[0m[2m[0m 
+│   └── [32marchitecture[0m[2m[0m          [1m[32m⭐️ project-principles[0m[2m[0m 
+│       [32mdb-schema-plan[0m[2m[0m        [32mtui[0m[2m[0m                   
+│       [32mdeploy-local[0m[2m[0m          
+├── [1;34m  infra/[0m [2m(2 files, 5.4KB)[0m
+│   ├── [1;34m  k8s/remote-agent-smoke/[0m [2m(1.7KB)[0m
+│   │   └── [31mpod.yaml[0m[2m[0m 
+│   └── [32mREADME.md[0m[2m[0m 
+├── [1;34m  native/[0m [2m(2 files, 2.5KB)[0m
+│   ├── [1;34m  bdy-core/[0m [2m(578.0B)[0m
+│   │   └── [32mREADME.md[0m[2m[0m 
+│   └── [1;34m  waw-remote-agent/[0m [2m(2.0KB)[0m
 │       └── [32mREADME.md[0m[2m[0m 
-├── [1;34m  web/[0m [2m(15 files, 6.2KB)[0m
-│   ├── [1;34m  src/[0m [2m(8 files, 3.2KB, all .tsx)[0m
-│   │   ├── [1;34m  layouts/[0m [2m(820.0B)[0m
+├── [1;34m  packages/[0m [2m(67 files, 260.0KB)[0m
+│   ├── [1;34m  dev-runtime/[0m [2m(18 files, 37.2KB)[0m
+│   │   ├── [1;34m  src/[0m [2m(15 files, 36.1KB, all .ts)[0m
+│   │   │   └── [33mcli[0m[2m[0m             [33mpaths[0m[2m[0m           [33mproxy[0m[2m[0m           
+│   │   │       [33mdb-init[0m[2m[0m         [33mports[0m[2m[0m           [33mruntime-state[0m[2m[0m   
+│   │   │       [33mdb-serve[0m[2m[0m        [33mpostgres[0m[2m[0m        [33msetup[0m[2m[0m           
+│   │   │       [33mensure-database[0m[2m[0m [33mprisma[0m[2m[0m          [33mstart[0m[2m[0m           
+│   │   │       [33menv[0m[2m[0m             [33mprocesses[0m[2m[0m       [33mstop[0m[2m[0m            
+│   │   └── [32mREADME.md[0m[2m[0m     [31mpackage.json[0m[2m[0m  [31mtsconfig.json[0m[2m[0m 
+│   ├── [1;34m  llm-compat/[0m [2m(40 files, 168.6KB)[0m
+│   │   ├── [1;34m  src/[0m [2m(24 files, 98.7KB, all .ts)[0m
+│   │   │   ├── [1;34m  debug/[0m [2m(2 files, 7.2KB, all .ts)[0m
+│   │   │   │   └── [33mindex[0m[2m[0m       [33msse-capture[0m[2m[0m 
+│   │   │   ├── [1;34m  wire/[0m [2m(8 files, 40.3KB, all .ts)[0m
+│   │   │   │   └── [33manthropic-messages[0m[2m[0m [33mread-stream[0m[2m[0m        
+│   │   │   │       [33mindex[0m[2m[0m              [33mresponses-request[0m[2m[0m  
+│   │   │   │       [33mopenai-chat[0m[2m[0m        [33mthink-stream[0m[2m[0m       
+│   │   │   │       [33mopenai-responses[0m[2m[0m   [33mtool-name[0m[2m[0m          
+│   │   │   └── [33mauth[0m[2m[0m                  [33mprobe[0m[2m[0m                 
+│   │   │       [33mendpoint[0m[2m[0m              [33mreasoning[0m[2m[0m             
+│   │   │       [33mflatten-tool-history[0m[2m[0m  [33msampling[0m[2m[0m              
+│   │   │       [33mindex[0m[2m[0m                 [33mstrict-schema[0m[2m[0m         
+│   │   │       [33mmodel-defaults[0m[2m[0m        [33mtool-choice[0m[2m[0m           
+│   │   │       [33mpreset-from-cc-switch[0m[2m[0m [33mtypes[0m[2m[0m                 
+│   │   │       [33mpresets[0m[2m[0m               [33muser-content[0m[2m[0m          
+│   │   ├── [1;34m  test/[0m [2m(13 files, 64.8KB, all .ts)[0m
+│   │   │   └── [33manthropic-tool-result.test[0m[2m[0m  
+│   │   │       [33mcompat.test[0m[2m[0m                 
+│   │   │       [33mflatten-tool-history.test[0m[2m[0m   
+│   │   │       [33mmodel-defaults.test[0m[2m[0m         
+│   │   │       [33mopenai-chat-body.test[0m[2m[0m       
+│   │   │       [33mopenai-chat-sse.test[0m[2m[0m        
+│   │   │       [33mopenai-responses-tools.test[0m[2m[0m 
+│   │   │       [33mreasoning.test[0m[2m[0m              
+│   │   │       [33msampling.test[0m[2m[0m               
+│   │   │       [33msse-capture.test[0m[2m[0m            
+│   │   │       [33mstrict-schema.test[0m[2m[0m          
+│   │   │       [33mthink-stream.test[0m[2m[0m           
+│   │   │       [33mwire-tool-name.test[0m[2m[0m         
+│   │   └── [32mREADME.md[0m[2m[0m     [31mpackage.json[0m[2m[0m  [31mtsconfig.json[0m[2m[0m 
+│   ├── [1;34m  logger/[0m [2m(5 files, 14.1KB, all .json)[0m
+│   │   ├── [1;34m  src/[0m [2m(3 files, 13.3KB, all .ts)[0m
+│   │   │   └── [33mhttp.interceptor[0m[2m[0m [33mindex[0m[2m[0m            [33mpino-roll.d[0m[2m[0m      
+│   │   └── [31mpackage[0m[2m[0m  [31mtsconfig[0m[2m[0m 
+│   └── [1;34m  shared-types/[0m [2m(4 files, 40.1KB, all .json)[0m
+│       ├── [1;34m  src/[0m [2m(2 files, 39.5KB, all .ts)[0m
+│       │   └── [1m[33m⭐️ index[0m[2m[0m [33mturn-end[0m[2m[0m 
+│       └── [31mpackage[0m[2m[0m  [31mtsconfig[0m[2m[0m 
+├── [1;34m  services/[0m [2m(373 files, 1.7MB)[0m
+│   ├── [1;34m  agent-service/[0m [2m(317 files, 1.6MB)[0m
+│   │   ├── [1;34m  prisma/[0m [2m(7.9KB)[0m
+│   │   │   └── [37mschema.prisma[0m[2m[0m 
+│   │   ├── [1;34m  src/[0m [2m(205 files, 1.2MB, all .ts)[0m
+│   │   │   ├── [1;34m  agents/[0m [2m(8 files, 57.2KB, all .ts)[0m
+│   │   │   │   ├── [1;34m  skills/scaffold/[0m [2m(3.2KB)[0m
+│   │   │   │   │   └── [32mSKILL.md[0m[2m[0m 
+│   │   │   │   └── [33magent-runner[0m[2m[0m              
+│   │   │   │       [33magent-system-prompt[0m[2m[0m       
+│   │   │   │       [33magents-md[0m[2m[0m                 
+│   │   │   │       [33mbuild-agent-system-prompt[0m[2m[0m 
+│   │   │   │       [33mbuiltin-tools-prompt[0m[2m[0m      
+│   │   │   │       [33mtool-approval-hitl[0m[2m[0m        
+│   │   │   │       [33mturn-end-protocol[0m[2m[0m         
+│   │   │   ├── [1;34m  api/[0m [2m(18 files, 165.9KB, all .ts)[0m
+│   │   │   │   └── [1m[33m⭐️ agent.gateway[0m[2m[0m          
+│   │   │   │       [33magents.controller[0m[2m[0m         
+│   │   │   │       [33mapply-plan-control[0m[2m[0m        
+│   │   │   │       [33mbdy.controller[0m[2m[0m            
+│   │   │   │       [33mhealth.controller[0m[2m[0m         
+│   │   │   │       [33mllm-hub.controller[0m[2m[0m        
+│   │   │   │       [33mplugin-hub.controller[0m[2m[0m     
+│   │   │   │       [33mpresent.controller[0m[2m[0m        
+│   │   │   │       [33mremote-agent.gateway[0m[2m[0m      
+│   │   │   │       [33mremote-agents.controller[0m[2m[0m  
+│   │   │   │       [33mremote-targets.controller[0m[2m[0m 
+│   │   │   │       [33mrun-stream-effects[0m[2m[0m        
+│   │   │   │       [33msessions.controller[0m[2m[0m       
+│   │   │   │       [33msettings.controller[0m[2m[0m       
+│   │   │   │       [33mtoken-coalesce[0m[2m[0m            
+│   │   │   │       [33mtools.controller[0m[2m[0m          
+│   │   │   │       [33mworkflows.controller[0m[2m[0m      
+│   │   │   │       [33mworkspaces.controller[0m[2m[0m     
+│   │   │   ├── [1;34m  business/[0m [2m(130 files, 803.1KB, all .ts)[0m
+│   │   │   │   ├── [1;34m  bdy/[0m [2m(3 files, 8.6KB, all .ts)[0m
+│   │   │   │   │   └── [33mbdy-config[0m[2m[0m       [33mbdy-core.service[0m[2m[0m 
+│   │   │   │   │       [33mbdy-core-logs[0m[2m[0m    
+│   │   │   │   ├── [1;34m  context/[0m [2m(2 files, 12.2KB, all .ts)[0m
+│   │   │   │   │   └── [33mcontext-compressor[0m[2m[0m       
+│   │   │   │   │       [33mmodel-context-compressor[0m[2m[0m 
+│   │   │   │   ├── [1;34m  git/[0m [2m(1.6KB)[0m
+│   │   │   │   │   └── [33mgit-info.service.ts[0m[2m[0m 
+│   │   │   │   ├── [1;34m  goals/[0m [2m(9.4KB)[0m
+│   │   │   │   │   └── [33msession-goal.service.ts[0m[2m[0m 
+│   │   │   │   ├── [1;34m  hooks/[0m [2m(13.5KB)[0m
+│   │   │   │   │   └── [33mcode-guard-hooks.ts[0m[2m[0m 
+│   │   │   │   ├── [1;34m  llm-hub/[0m [2m(4 files, 45.6KB, all .ts)[0m
+│   │   │   │   │   └── [33mllm-hub-file-repository[0m[2m[0m   
+│   │   │   │   │       [33mllm-hub-prisma-repository[0m[2m[0m 
+│   │   │   │   │       [33mllm-hub-repository[0m[2m[0m        
+│   │   │   │   │       [33mllm-hub.service[0m[2m[0m           
+│   │   │   │   ├── [1;34m  mcp/[0m [2m(2 files, 5.3KB, all .ts)[0m
+│   │   │   │   │   └── [33mmcp-client[0m[2m[0m   [33mregister-mcp[0m[2m[0m 
+│   │   │   │   ├── [1;34m  ocr/[0m [2m(8 files, 34.6KB, all .ts)[0m
+│   │   │   │   │   └── [33menrich-input-for-llm[0m[2m[0m         
+│   │   │   │   │       [33mmaterialize-attachment-image[0m[2m[0m 
+│   │   │   │   │       [33mocr-client[0m[2m[0m                   
+│   │   │   │   │       [33mocr-conversation-store[0m[2m[0m       
+│   │   │   │   │       [33mocr-max-tokens[0m[2m[0m               
+│   │   │   │   │       [33mocr-settings[0m[2m[0m                 
+│   │   │   │   │       [33mresolve-ocr-settings[0m[2m[0m         
+│   │   │   │   │       [33mrun-read-image-ocr[0m[2m[0m           
+│   │   │   │   ├── [1;34m  plans/[0m [2m(2 files, 20.2KB, all .ts)[0m
+│   │   │   │   │   └── [33mplan-approval-policy[0m[2m[0m 
+│   │   │   │   │       [33msession-plan.service[0m[2m[0m 
+│   │   │   │   ├── [1;34m  plugin-hub/[0m [2m(15 files, 93.3KB, all .ts)[0m
+│   │   │   │   │   ├── [1;34m  import/[0m [2m(5 files, 10.2KB, all .ts)[0m
+│   │   │   │   │   │   └── [33mexpand-env[0m[2m[0m          [33mparse-codex-mcp[0m[2m[0m     
+│   │   │   │   │   │       [33mnormalize-mcp-entry[0m[2m[0m [33mparse-plugin-import[0m[2m[0m 
+│   │   │   │   │   │       [33mparse-claude-mcp[0m[2m[0m    
+│   │   │   │   │   └── [33mclassify-package[0m[2m[0m         
+│   │   │   │   │       [33mnpm-search[0m[2m[0m               
+│   │   │   │   │       [33mplugin-event-bus[0m[2m[0m         
+│   │   │   │   │       [33mplugin-hub-store[0m[2m[0m         
+│   │   │   │   │       [1m[33m⭐️ plugin-hub.service[0m[2m[0m    
+│   │   │   │   │       [33mplugin-load-slots[0m[2m[0m        
+│   │   │   │   │       [33mplugin-local-install[0m[2m[0m     
+│   │   │   │   │       [33mplugin-ref-resolver[0m[2m[0m      
+│   │   │   │   │       [33mplugin-runtime-lifecycle[0m[2m[0m 
+│   │   │   │   │       [33mskill-meta[0m[2m[0m               
+│   │   │   │   ├── [1;34m  pursuit/[0m [2m(3.0KB)[0m
+│   │   │   │   │   └── [33mdecide-pursuit-continuation.ts[0m[2m[0m 
+│   │   │   │   ├── [1;34m  remote/[0m [2m(5 files, 38.7KB, all .ts)[0m
+│   │   │   │   │   └── [33mremote-agent-hub[0m[2m[0m           
+│   │   │   │   │       [33mremote-agent-token.service[0m[2m[0m 
+│   │   │   │   │       [33mremote-rpc.client[0m[2m[0m          
+│   │   │   │   │       [33mremote-targets.store[0m[2m[0m       
+│   │   │   │   │       [33mssh-remote.service[0m[2m[0m         
+│   │   │   │   ├── [1;34m  scheduler/[0m [2m(4.2KB)[0m
+│   │   │   │   │   └── [33mscheduler.service.ts[0m[2m[0m 
+│   │   │   │   ├── [1;34m  session/[0m [2m(7 files, 43.9KB, all .ts)[0m
+│   │   │   │   │   └── [33mconversation-context-search.service[0m[2m[0m 
+│   │   │   │   │       [33mprisma-conversation-memory[0m[2m[0m          
+│   │   │   │   │       [33mprisma-session-store[0m[2m[0m                
+│   │   │   │   │       [33msession-event-bus[0m[2m[0m                   
+│   │   │   │   │       [33msession-run.service[0m[2m[0m                 
+│   │   │   │   │       [33mslim-ui-messages[0m[2m[0m                    
+│   │   │   │   │       [33mtrim-last-turn[0m[2m[0m                      
+│   │   │   │   ├── [1;34m  settings/[0m [2m(3 files, 14.9KB, all .ts)[0m
+│   │   │   │   │   └── [33mshell-policy[0m[2m[0m               
+│   │   │   │   │       [33mworkspace-settings.service[0m[2m[0m 
+│   │   │   │   │       [33mworkspace-switch-policy[0m[2m[0m    
+│   │   │   │   ├── [1;34m  tools/[0m [2m(57 files, 382.1KB, all .ts)[0m
+│   │   │   │   │   └── [33mannotate-shell-exec-tools[0m[2m[0m        
+│   │   │   │   │       [33mapply-patch-text[0m[2m[0m                 
+│   │   │   │   │       [33mapply-patch.tool[0m[2m[0m                 
+│   │   │   │   │       [33mbdy-netdisk.tools[0m[2m[0m                
+│   │   │   │   │       [33mbrowser-use.tool[0m[2m[0m                 
+│   │   │   │   │       [33mbuiltin-ids[0m[2m[0m                      
+│   │   │   │   │       [33mcalculator.tool[0m[2m[0m                  
+│   │   │   │   │       [33mcodemap.tool[0m[2m[0m                     
+│   │   │   │   │       [33mdatetime.tool[0m[2m[0m                    
+│   │   │   │   │       [33me2b-sandbox-history.store[0m[2m[0m        
+│   │   │   │   │       [33me2b-sandbox.connector[0m[2m[0m            
+│   │   │   │   │       [33me2b-sandbox.tool[0m[2m[0m                 
+│   │   │   │   │       [33mecho.tool[0m[2m[0m                        
+│   │   │   │   │       [33menvd-manage.tool[0m[2m[0m                 
+│   │   │   │   │       [33mgoal.tools[0m[2m[0m                       
+│   │   │   │   │       [33mhttp-fetch.tool[0m[2m[0m                  
+│   │   │   │   │       [33mhuman-input.tool[0m[2m[0m                 
+│   │   │   │   │       [33mimport-plugins.tool[0m[2m[0m              
+│   │   │   │   │       [33mindex[0m[2m[0m                            
+│   │   │   │   │       [33minstall-plugin.tool[0m[2m[0m              
+│   │   │   │   │       [33mlist-models.tool[0m[2m[0m                 
+│   │   │   │   │       [33mload-tools.tool[0m[2m[0m                  
+│   │   │   │   │       [33mmemory.tools[0m[2m[0m                     
+│   │   │   │   │       [33mplan.tools[0m[2m[0m                       
+│   │   │   │   │       [33mplugin-lifecycle.tools[0m[2m[0m           
+│   │   │   │   │       [33mpresent-artifact.store[0m[2m[0m           
+│   │   │   │   │       [33mpresent-audit[0m[2m[0m                    
+│   │   │   │   │       [33mpresent-hitl[0m[2m[0m                     
+│   │   │   │   │       [33mpresent.tool[0m[2m[0m                     
+│   │   │   │   │       [33mread-image.tool[0m[2m[0m                  
+│   │   │   │   │       [33mremote-agent-daemon.tool[0m[2m[0m         
+│   │   │   │   │       [33mrepair-shell-json-escape[0m[2m[0m         
+│   │   │   │   │       [33mrun-command-in-context[0m[2m[0m           
+│   │   │   │   │       [33mrun-tool-surface[0m[2m[0m                 
+│   │   │   │   │       [33mscheduler.tool[0m[2m[0m                   
+│   │   │   │   │       [33msearch-conversation-context.tool[0m[2m[0m 
+│   │   │   │   │       [33msearch-plugins.tool[0m[2m[0m              
+│   │   │   │   │       [33msearch-tools.tool[0m[2m[0m                
+│   │   │   │   │       [33msession-tool-disables[0m[2m[0m            
+│   │   │   │   │       [33mset-session-title.tool[0m[2m[0m           
+│   │   │   │   │       [33mshell-exec.tool[0m[2m[0m                  
+│   │   │   │   │       [33mshell-proxy.tool[0m[2m[0m                 
+│   │   │   │   │       [33msubagent.tool[0m[2m[0m                    
+│   │   │   │   │       [33mswitch-workspace.tool[0m[2m[0m            
+│   │   │   │   │       [33msyntax-check-engine[0m[2m[0m              
+│   │   │   │   │       [33msyntax-check-languages[0m[2m[0m           
+│   │   │   │   │       [33msyntax-check-lsp[0m[2m[0m                 
+│   │   │   │   │       [33msyntax-check-parse[0m[2m[0m               
+│   │   │   │   │       [33msyntax-check.tool[0m[2m[0m                
+│   │   │   │   │       [33mtool-action-description[0m[2m[0m          
+│   │   │   │   │       [33mtool-executor[0m[2m[0m                    
+│   │   │   │   │       [33mtool-management.tools[0m[2m[0m            
+│   │   │   │   │       [33mtool-registry[0m[2m[0m                    
+│   │   │   │   │       [33mweb-search.tool[0m[2m[0m                  
+│   │   │   │   │       [33mworkflow-session-tools[0m[2m[0m           
+│   │   │   │   │       [33mworkflow.tools[0m[2m[0m                   
+│   │   │   │   │       [33mworkspace-fs.tools[0m[2m[0m               
+│   │   │   │   ├── [1;34m  workspaces/[0m [2m(5 files, 17.2KB, all .ts)[0m
+│   │   │   │   │   └── [33mbootstrap-default-workspace[0m[2m[0m  
+│   │   │   │   │       [33mresolve-execution-roots.test[0m[2m[0m 
+│   │   │   │   │       [33mresolve-execution-roots[0m[2m[0m      
+│   │   │   │   │       [33mworkspace-git-init[0m[2m[0m           
+│   │   │   │   │       [33mworkspace-projects.store[0m[2m[0m     
+│   │   │   │   └── [33mconversation-memory[0m[2m[0m          
+│   │   │   │       [33mknowledge-graph.store[0m[2m[0m        
+│   │   │   │       [33mllm-provider[0m[2m[0m                 
+│   │   │   │       [33mnormalize-assistant-markdown[0m[2m[0m 
+│   │   │   │       [33mplan-event-bus[0m[2m[0m               
+│   │   │   │       [33msession-store[0m[2m[0m                
+│   │   │   │       [33mstub-llm[0m[2m[0m                     
+│   │   │   │       [33msubagent-wake-bus[0m[2m[0m            
+│   │   │   │       [33mtool-output-sanitize[0m[2m[0m         
+│   │   │   │       [33mtools-bootstrap[0m[2m[0m              
+│   │   │   │       [33mui-message-blocks[0m[2m[0m            
+│   │   │   │       [33mworkflow-run-bus[0m[2m[0m             
+│   │   │   ├── [1;34m  cli/[0m [2m(4 files, 27.6KB, all .ts)[0m
+│   │   │   │   └── [33mllm-from-env[0m[2m[0m      [33mshell-policy[0m[2m[0m      
+│   │   │   │       [33mshell-policy.test[0m[2m[0m [33mstdin-server[0m[2m[0m      
+│   │   │   ├── [1;34m  config/[0m [2m(2.3KB)[0m
+│   │   │   │   └── [33mconfig.ts[0m[2m[0m 
+│   │   │   ├── [1;34m  db/[0m [2m(651.0B)[0m
+│   │   │   │   └── [33mprisma.service.ts[0m[2m[0m 
+│   │   │   ├── [1;34m  shared/[0m [2m(12 files, 25.7KB, all .ts)[0m
+│   │   │   │   └── [33maccess-token[0m[2m[0m              
+│   │   │   │       [33maction-queue[0m[2m[0m              
+│   │   │   │       [33mall-exceptions.filter[0m[2m[0m     
+│   │   │   │       [33mcgroup[0m[2m[0m                    
+│   │   │   │       [33mjwt-auth.guard[0m[2m[0m            
+│   │   │   │       [33mlogger[0m[2m[0m                    
+│   │   │   │       [33mlogging.interceptor[0m[2m[0m       
+│   │   │   │       [33mperformance-probe.service[0m[2m[0m 
+│   │   │   │       [33mpublic.decorator[0m[2m[0m          
+│   │   │   │       [33mredis[0m[2m[0m                     
+│   │   │   │       [33mrun-shell[0m[2m[0m                 
+│   │   │   │       [33mws-auth[0m[2m[0m                   
+│   │   │   ├── [1;34m  workflow/[0m [2m(29 files, 92.6KB)[0m
+│   │   │   │   ├── [1;34m  graph/[0m [2m(5 files, 19.4KB, all .ts)[0m
+│   │   │   │   │   └── [33mfill-slots[0m[2m[0m [33mpatch[0m[2m[0m      [33mvalidate[0m[2m[0m   
+│   │   │   │   │       [33mlayers[0m[2m[0m     [33mtypes[0m[2m[0m      
+│   │   │   │   ├── [1;34m  nodes/[0m [2m(16 files, 20.7KB, all .ts)[0m
+│   │   │   │   │   ├── [1;34m  kinds/[0m [2m(11 files, 14.5KB, all .ts)[0m
+│   │   │   │   │   │   └── [33magent[0m[2m[0m         [33mregistry[0m[2m[0m      
+│   │   │   │   │   │       [33mindex[0m[2m[0m         [33mswitch[0m[2m[0m        
+│   │   │   │   │   │       [33minputs[0m[2m[0m        [33mtext-combine[0m[2m[0m  
+│   │   │   │   │   │       [33mjson-get[0m[2m[0m      [33mtext-template[0m[2m[0m 
+│   │   │   │   │   │       [33mnote[0m[2m[0m          [33mtool[0m[2m[0m          
+│   │   │   │   │   │       [33moutput[0m[2m[0m        
+│   │   │   │   │   └── [33mcatalog[0m[2m[0m      [33mexec-types[0m[2m[0m   [33mregistry[0m[2m[0m     
+│   │   │   │   │       [33mcomfy-schema[0m[2m[0m [33mkind[0m[2m[0m         
+│   │   │   │   ├── [1;34m  runner/[0m [2m(3 files, 25.3KB, all .ts)[0m
+│   │   │   │   │   └── [33mexecute-graph[0m[2m[0m           
+│   │   │   │   │       [33mrun-progress[0m[2m[0m            
+│   │   │   │   │       [33mworkflow-runner.service[0m[2m[0m 
+│   │   │   │   ├── [1;34m  sandbox/[0m [2m(6.8KB)[0m
+│   │   │   │   │   └── [33mrun-sandbox.ts[0m[2m[0m 
+│   │   │   │   ├── [1;34m  templates/[0m [2m(7.7KB)[0m
+│   │   │   │   │   └── [33mworkflow-template.service.ts[0m[2m[0m 
+│   │   │   │   └── [1;34m  worker/[0m [2m(3 files, 12.7KB, all .ts)[0m
+│   │   │   │       └── [33mspawn-workflow-worker[0m[2m[0m  
+│   │   │   │           [33mworker-main[0m[2m[0m            
+│   │   │   │           [33mworkflow-worker.module[0m[2m[0m 
+│   │   │   └── [33mapp.module[0m[2m[0m [33mmain[0m[2m[0m       
+│   │   ├── [1;34m  test/[0m [2m(99 files, 385.7KB, all .ts)[0m
+│   │   │   └── [33maction-queue.test[0m[2m[0m                    
+│   │   │       [33magent-runner-loop.test[0m[2m[0m               
+│   │   │       [33magent-runner-plan-approval.test[0m[2m[0m      
+│   │   │       [33magent-runner.test[0m[2m[0m                    
+│   │   │       [33magents-md.test[0m[2m[0m                       
+│   │   │       [33mapply-patch.tool.test[0m[2m[0m                
+│   │   │       [33mbdy-config.test[0m[2m[0m                      
+│   │   │       [33mbdy-core-logs.test[0m[2m[0m                   
+│   │   │       [33mbdy-netdisk.tools.test[0m[2m[0m               
+│   │   │       [33mbdy-restore-transaction.test[0m[2m[0m         
+│   │   │       [33mbootstrap-default-workspace.test[0m[2m[0m     
+│   │   │       [33mbuild-agent-system-prompt.test[0m[2m[0m       
+│   │   │       [33mcatalog.controller.test[0m[2m[0m              
+│   │   │       [33mclassify-package.test[0m[2m[0m                
+│   │   │       [33mcode-guard-hooks.test[0m[2m[0m                
+│   │   │       [33mcodemap.tool.test[0m[2m[0m                    
+│   │   │       [33mcontext-compressor.test[0m[2m[0m              
+│   │   │       [33mconversation-context-search.test[0m[2m[0m     
+│   │   │       [33mconversation-memory.test[0m[2m[0m             
+│   │   │       [33mdecide-pursuit.test[0m[2m[0m                  
+│   │   │       [33me2b-sandbox.tool.test[0m[2m[0m                
+│   │   │       [33menvd-manage.tool.test[0m[2m[0m                
+│   │   │       [33mhook-plugin-runtime.smoke.test[0m[2m[0m       
+│   │   │       [33minstall-plugin.tool.test[0m[2m[0m             
+│   │   │       [33mlist-models.tool.test[0m[2m[0m                
+│   │   │       [33mllm-hub.test[0m[2m[0m                         
+│   │   │       [33mmcp-client.test[0m[2m[0m                      
+│   │   │       [33mmemory.tools.test[0m[2m[0m                    
+│   │   │       [33mmodel-compressor-fallback.test[0m[2m[0m       
+│   │   │       [33mmodel-context-compressor.test[0m[2m[0m        
+│   │   │       [33mnpm-search.test[0m[2m[0m                      
+│   │   │       [33mplan-hitl.test[0m[2m[0m                       
+│   │   │       [33mplan-serial.test[0m[2m[0m                     
+│   │   │       [33mplan-tools-approval.test[0m[2m[0m             
+│   │   │       [33mplugin-hub.test[0m[2m[0m                      
+│   │   │       [33mplugin-import.test[0m[2m[0m                   
+│   │   │       [33mplugin-lifecycle.tools.test[0m[2m[0m          
+│   │   │       [33mplugin-load-slots.test[0m[2m[0m               
+│   │   │       [33mplugin-local-install.test[0m[2m[0m            
+│   │   │       [33mplugin-ref-resolver.test[0m[2m[0m             
+│   │   │       [33mplugin-runtime-lifecycle.test[0m[2m[0m        
+│   │   │       [33mpost-compact-system-reminder.test[0m[2m[0m    
+│   │   │       [33mpresent-artifact.store.test[0m[2m[0m          
+│   │   │       [33mpresent-audit.test[0m[2m[0m                   
+│   │   │       [33mpresent-controller.test[0m[2m[0m              
+│   │   │       [33mpresent-hitl.test[0m[2m[0m                    
+│   │   │       [33mprisma-conversation-memory.idle.test[0m[2m[0m 
+│   │   │       [33mprisma-conversation-memory.test[0m[2m[0m      
+│   │   │       [33mread-image.test[0m[2m[0m                      
+│   │   │       [33mremote-agent-daemon.tool.test[0m[2m[0m        
+│   │   │       [33mremote-agent.test[0m[2m[0m                    
+│   │   │       [33mrepair-shell-json-escape.test[0m[2m[0m        
+│   │   │       [33mresolve-execution-roots.test[0m[2m[0m         
+│   │   │       [33mrun-shell-watch.test[0m[2m[0m                 
+│   │   │       [33mrun-shell-win32.test[0m[2m[0m                 
+│   │   │       [33mrun-shell.test[0m[2m[0m                       
+│   │   │       [33mrun-stream-effects.test[0m[2m[0m              
+│   │   │       [33mrun-tool-surface.test[0m[2m[0m                
+│   │   │       [33mscheduler.tool.test[0m[2m[0m                  
+│   │   │       [33msearch-load-tools.test[0m[2m[0m               
+│   │   │       [33msearch-plugins.tool.test[0m[2m[0m             
+│   │   │       [33msession-goal.test[0m[2m[0m                    
+│   │   │       [33msession-plan.test[0m[2m[0m                    
+│   │   │       [33msession-run.service.test[0m[2m[0m             
+│   │   │       [33msession-store.test[0m[2m[0m                   
+│   │   │       [33msession-tool-disables.test[0m[2m[0m           
+│   │   │       [33mset-session-title.test[0m[2m[0m               
+│   │   │       [33mshell-policy-win32.test[0m[2m[0m              
+│   │   │       [33mshell-policy.test[0m[2m[0m                    
+│   │   │       [33mshell-proxy.test[0m[2m[0m                     
+│   │   │       [33mslim-ui-messages.test[0m[2m[0m                
+│   │   │       [33mstub-llm.test[0m[2m[0m                        
+│   │   │       [33msubagent.tool.test[0m[2m[0m                   
+│   │   │       [33mswitch-workspace.tool.test[0m[2m[0m           
+│   │   │       [33msyntax-check.tool.test[0m[2m[0m               
+│   │   │       [33mtoken-coalesce.test[0m[2m[0m                  
+│   │   │       [33mtool-executor-abort.test[0m[2m[0m             
+│   │   │       [33mtool-management.test[0m[2m[0m                 
+│   │   │       [33mtool-output-sanitize.test[0m[2m[0m            
+│   │   │       [33mtool-registry.test[0m[2m[0m                   
+│   │   │       [33mtrim-last-turn.test[0m[2m[0m                  
+│   │   │       [33mturn-end-protocol.test[0m[2m[0m               
+│   │   │       [33mui-message-blocks.test[0m[2m[0m               
+│   │   │       [33mweb-search.tool.test[0m[2m[0m                 
+│   │   │       [33mworkflow-catalog.test[0m[2m[0m                
+│   │   │       [33mworkflow-fill-slots.test[0m[2m[0m             
+│   │   │       [33mworkflow-graph.test[0m[2m[0m                  
+│   │   │       [33mworkflow-layers.test[0m[2m[0m                 
+│   │   │       [33mworkflow-node-kinds.test[0m[2m[0m             
+│   │   │       [33mworkflow-patch.tool.test[0m[2m[0m             
+│   │   │       [33mworkflow-progress.test[0m[2m[0m               
+│   │   │       [33mworkflow-runner.test[0m[2m[0m                 
+│   │   │       [33mworkflow-sandbox.test[0m[2m[0m                
+│   │   │       [33mworkflow-template.test[0m[2m[0m               
+│   │   │       [33mworkflow-update-template.tool.test[0m[2m[0m   
+│   │   │       [33mworkflow-worker.test[0m[2m[0m                 
+│   │   │       [33mworkspace-settings.test[0m[2m[0m              
+│   │   │       [33mworkspaces-browse.test[0m[2m[0m               
+│   │   │       [33mws-auth.test[0m[2m[0m                         
+│   │   └── [32mengineering-tree-8787-accessibility.md[0m[2m[0m            
+│   │       [31mnest-cli.json[0m[2m[0m                                     
+│   │       [31mpackage.json[0m[2m[0m                                      
+│   │       [32mplaywright-engineering-tree-current.md[0m[2m[0m            
+│   │       [31mplaywright-engineering-tree-geometry-summary.json[0m[2m[0m 
+│   │       [31mplaywright-engineering-tree-geometry.json[0m[2m[0m         
+│   │       [32mplaywright-engineering-tree-loaded.md[0m[2m[0m             
+│   │       [31mplaywright-live-dom.json[0m[2m[0m                          
+│   │       [31mplaywright-page-diagnostics.json[0m[2m[0m                  
+│   │       [31mplaywright-tree-login.json[0m[2m[0m                        
+│   │       [31mtsconfig.json[0m[2m[0m                                     
+│   │       [33mvitest.config.ts[0m[2m[0m                                  
+│   ├── [1;34m  auth-service/[0m [2m(20 files, 36.6KB)[0m
+│   │   ├── [1;34m  prisma/[0m [2m(797.0B)[0m
+│   │   │   └── [37mschema.prisma[0m[2m[0m 
+│   │   ├── [1;34m  src/[0m [2m(12 files, 25.4KB, all .ts)[0m
+│   │   │   ├── [1;34m  api/[0m [2m(2 files, 6.0KB, all .ts)[0m
+│   │   │   │   └── [33mauth.controller[0m[2m[0m   [33mhealth.controller[0m[2m[0m 
+│   │   │   ├── [1;34m  business/[0m [2m(4 files, 12.0KB, all .ts)[0m
+│   │   │   │   └── [33mauth.service[0m[2m[0m [33mpassword[0m[2m[0m     
+│   │   │   │       [33mjwt[0m[2m[0m          [33mtoken-hash[0m[2m[0m   
+│   │   │   ├── [1;34m  config/[0m [2m(3.5KB)[0m
+│   │   │   │   └── [33mconfig.ts[0m[2m[0m 
+│   │   │   ├── [1;34m  shared/[0m [2m(3 files, 1.7KB, all .ts)[0m
+│   │   │   │   └── [33mall-exceptions.filter[0m[2m[0m [33mlogging.interceptor[0m[2m[0m   
+│   │   │   │       [33mlogger[0m[2m[0m                
+│   │   │   └── [33mapp.module[0m[2m[0m [33mmain[0m[2m[0m       
+│   │   ├── [1;34m  test/[0m [2m(3 files, 8.3KB, all .ts)[0m
+│   │   │   └── [33mauth.service.test[0m[2m[0m      [33mhealth.controller.test[0m[2m[0m 
+│   │   │       [33mconfig.test[0m[2m[0m            
+│   │   └── [31mnest-cli.json[0m[2m[0m    [31mtsconfig.json[0m[2m[0m    
+│   │       [31mpackage.json[0m[2m[0m     [33mvitest.config.ts[0m[2m[0m 
+│   ├── [1;34m  gateway/[0m [2m(35 files, 107.8KB)[0m
+│   │   ├── [1;34m  src/[0m [2m(24 files, 90.6KB, all .ts)[0m
+│   │   │   ├── [1;34m  api/[0m [2m(6 files, 41.9KB, all .ts)[0m
+│   │   │   │   └── [33magent-proxy.controller[0m[2m[0m   
+│   │   │   │       [33mauth-proxy.controller[0m[2m[0m    
+│   │   │   │       [33mclient-log.controller[0m[2m[0m    
+│   │   │   │       [33mhealth.controller[0m[2m[0m        
+│   │   │   │       [33mpresent-proxy.controller[0m[2m[0m 
+│   │   │   │       [33mupload.controller[0m[2m[0m        
+│   │   │   ├── [1;34m  business/[0m [2m(6 files, 30.2KB, all .ts)[0m
+│   │   │   │   └── [33mjwt-verifier[0m[2m[0m   [33mproxy.service[0m[2m[0m  [33mupload-policy[0m[2m[0m  
+│   │   │   │       [33mobject-storage[0m[2m[0m [33mupload-cache[0m[2m[0m   [33mupload.service[0m[2m[0m 
+│   │   │   ├── [1;34m  config/[0m [2m(1011.0B)[0m
+│   │   │   │   └── [33mconfig.ts[0m[2m[0m 
+│   │   │   ├── [1;34m  shared/[0m [2m(9 files, 12.7KB, all .ts)[0m
+│   │   │   │   └── [33mall-exceptions.filter[0m[2m[0m      
+│   │   │   │       [33mjwt-auth.guard[0m[2m[0m             
+│   │   │   │       [33mlogger[0m[2m[0m                     
+│   │   │   │       [33mlogging.interceptor[0m[2m[0m        
+│   │   │   │       [33mproxy-agent-ws[0m[2m[0m             
+│   │   │   │       [33mproxy-response.interceptor[0m[2m[0m 
+│   │   │   │       [33mpublic.decorator[0m[2m[0m           
+│   │   │   │       [33mresolve-web-dist[0m[2m[0m           
+│   │   │   │       [33mserve-web[0m[2m[0m                  
+│   │   │   └── [33mapp.module[0m[2m[0m [33mmain[0m[2m[0m       
+│   │   ├── [1;34m  test/[0m [2m(7 files, 15.2KB, all .ts)[0m
+│   │   │   └── [33mclient-log.controller.test[0m[2m[0m 
+│   │   │       [33mhealth.controller.test[0m[2m[0m     
+│   │   │       [33mjwt-auth.guard.test[0m[2m[0m        
+│   │   │       [33mjwt-verifier.test[0m[2m[0m          
+│   │   │       [33mresolve-web-dist.test[0m[2m[0m      
+│   │   │       [33mserve-web.test[0m[2m[0m             
+│   │   │       [33mupload.service.test[0m[2m[0m        
+│   │   └── [31mnest-cli.json[0m[2m[0m    [31mtsconfig.json[0m[2m[0m    
+│   │       [31mpackage.json[0m[2m[0m     [33mvitest.config.ts[0m[2m[0m 
+│   └── [1;34m  workspace-service/[0m [2m(649.0B)[0m
+│       └── [32mREADME.md[0m[2m[0m 
+├── [1;34m  tui/[0m [2m(33 files, 85.9KB)[0m
+│   ├── [1;34m  src/[0m [2m(23 files, 57.4KB, all .ts)[0m
+│   │   ├── [1;34m  api/[0m [2m(4.0KB)[0m
+│   │   │   └── [33mclient.ts[0m[2m[0m 
+│   │   ├── [1;34m  config/[0m [2m(1.9KB)[0m
+│   │   │   └── [33menv.ts[0m[2m[0m 
+│   │   ├── [1;34m  logging/[0m [2m(2 files, 993.0B, all .ts)[0m
+│   │   │   └── [33mindex[0m[2m[0m [33msetup[0m[2m[0m 
+│   │   ├── [1;34m  state/[0m [2m(5 files, 28.9KB, all .ts)[0m
+│   │   │   └── [33mauth-store[0m[2m[0m         [33mcommands[0m[2m[0m           
+│   │   │       [33mblocks[0m[2m[0m             [33msession-controller[0m[2m[0m 
+│   │   │       [33mchat-store[0m[2m[0m         
+│   │   ├── [1;34m  ui/[0m [2m(10 files, 15.0KB, all .tsx)[0m
+│   │   │   └── [33mapp[0m[2m[0m             [33mrender-block[0m[2m[0m    [33mtext-input[0m[2m[0m      
+│   │   │       [33mchat-view[0m[2m[0m       [33mseparator[0m[2m[0m       [33mtool-call-block[0m[2m[0m 
+│   │   │       [33mhitl-prompt[0m[2m[0m     [33mspinner[0m[2m[0m         
+│   │   │       [33mlogin-view[0m[2m[0m      [33mstatus-bar[0m[2m[0m      
+│   │   ├── [1;34m  ws/[0m [2m(3.8KB)[0m
+│   │   │   └── [33magent-ws.ts[0m[2m[0m 
+│   │   └── [33mcli[0m[2m[0m     [33mruntime[0m[2m[0m [33mtheme[0m[2m[0m   
+│   ├── [1;34m  test/[0m [2m(6 files, 26.5KB, all .ts)[0m
+│   │   └── [33mapi-client.test[0m[2m[0m  [33mchat-store.test[0m[2m[0m  [33mconfig.test[0m[2m[0m      
+│   │       [33mblocks.test[0m[2m[0m      [33mcommands.test[0m[2m[0m    [33mws-envelope.test[0m[2m[0m 
+│   └── [32mREADME.md[0m[2m[0m        [31mtsconfig.json[0m[2m[0m    
+│       [31mpackage.json[0m[2m[0m     [33mvitest.config.ts[0m[2m[0m 
+├── [1;34m  web/[0m [2m(190 files, 1022.3KB)[0m
+│   ├── [1;34m  src/[0m [2m(141 files, 849.4KB, all .tsx)[0m
+│   │   ├── [1;34m  components/[0m [2m(81 files, 487.0KB, all .tsx)[0m
+│   │   │   ├── [1;34m  chat/[0m [2m(23 files, 112.9KB, all .tsx)[0m
+│   │   │   │   ├── [1;34m  workflow-run-rail/[0m [2m(4 files, 8.7KB)[0m
+│   │   │   │   │   └── [33mWorkflowNodeStepper.tsx[0m[2m[0m   
+│   │   │   │   │       [33mWorkflowRunRail.tsx[0m[2m[0m       
+│   │   │   │   │       [33mWorkflowRunSummaryBar.tsx[0m[2m[0m 
+│   │   │   │   │       [33mindex.ts[0m[2m[0m                  
+│   │   │   │   └── [33mAssistantMessageBody[0m[2m[0m  [33mPresentPanel[0m[2m[0m          
+│   │   │   │       [33mChatCanvas[0m[2m[0m            [33mPresentSandbox[0m[2m[0m        
+│   │   │   │       [33mChatInput[0m[2m[0m             [33mSessionRemoteBind[0m[2m[0m     
+│   │   │   │       [33mChatModelControls[0m[2m[0m     [33mShellApprovalModal[0m[2m[0m    
+│   │   │   │       [33mChatStatusBar[0m[2m[0m         [33mSlashSuggestMenu[0m[2m[0m      
+│   │   │   │       [33mGoalStatusBar[0m[2m[0m         [33mThinkingBlock[0m[2m[0m         
+│   │   │   │       [33mPlanApprovalModal[0m[2m[0m     [33mWorkflowResultCard[0m[2m[0m    
+│   │   │   │       [33mPlanPanel[0m[2m[0m             [33mWorkspaceProjectModal[0m[2m[0m 
+│   │   │   │       [33mPlanSendConfirmModal[0m[2m[0m  [33mWorkspaceSwitchModal[0m[2m[0m  
+│   │   │   │       [33mPresentImageGrid[0m[2m[0m      
+│   │   │   ├── [1;34m  engineering-tree/[0m [2m(8 files, 95.3KB, all .tsx)[0m
+│   │   │   │   └── [33mCommitGraph[0m[2m[0m          [33mTreeComposer[0m[2m[0m         
+│   │   │   │       [33mEngineeringTreePage[0m[2m[0m  [33mTreeConversationChat[0m[2m[0m 
+│   │   │   │       [33mRecentCommitRail[0m[2m[0m     [33mTreeConversationPage[0m[2m[0m 
+│   │   │   │       [33mTreeChatMoreSheet[0m[2m[0m    [33mTreeSearchBar[0m[2m[0m        
+│   │   │   ├── [1;34m  models/[0m [2m(8 files, 47.5KB)[0m
+│   │   │   │   └── [33mAddModelForm.tsx[0m[2m[0m      [33mModelHubUi.tsx[0m[2m[0m        
+│   │   │   │       [33mAddProviderModal.tsx[0m[2m[0m  [33mModelsHub.tsx[0m[2m[0m         
+│   │   │   │       [33mEditProviderModal.tsx[0m[2m[0m [33mProviderIcon.tsx[0m[2m[0m      
+│   │   │   │       [33mModelConfigModal.tsx[0m[2m[0m  [33mmodelHubConstants.ts[0m[2m[0m  
+│   │   │   ├── [1;34m  plugins/[0m [2m(13 files, 51.7KB)[0m
+│   │   │   │   └── [33mConfigDialog.tsx[0m[2m[0m     [33mSkillConfigForm.tsx[0m[2m[0m  
+│   │   │   │       [33mInstallDialog.tsx[0m[2m[0m    [33mStatusBadge.tsx[0m[2m[0m      
+│   │   │   │       [33mMcpConfigForm.tsx[0m[2m[0m    [33mToolList.tsx[0m[2m[0m         
+│   │   │   │       [33mPluginConfigForm.tsx[0m[2m[0m [33mWorkflowRunPanel.tsx[0m[2m[0m 
+│   │   │   │       [33mPluginDialog.tsx[0m[2m[0m     [33mpluginConstants.ts[0m[2m[0m   
+│   │   │   │       [33mPluginEntryCard.tsx[0m[2m[0m  [33mpluginUtils.ts[0m[2m[0m       
+│   │   │   │       [33mPluginManager.tsx[0m[2m[0m    
+│   │   │   ├── [1;34m  remote/[0m [2m(9.0KB)[0m
+│   │   │   │   └── [33mRemoteTargetsPanel.tsx[0m[2m[0m 
+│   │   │   ├── [1;34m  ui/[0m [2m(4 files, 11.8KB, all .tsx)[0m
+│   │   │   │   └── [33mConfirmDialog[0m[2m[0m [33mViewPane[0m[2m[0m      
+│   │   │   │       [33mSelectMenu[0m[2m[0m    [33mchrome[0m[2m[0m        
+│   │   │   ├── [1;34m  workflows/[0m [2m(17 files, 92.0KB)[0m
+│   │   │   │   ├── [1;34m  canvas/[0m [2m(13 files, 58.3KB)[0m
+│   │   │   │   │   └── [33mLiteGraphHost.tsx[0m[2m[0m        
+│   │   │   │   │       [33mWorkflowCanvasEditor.tsx[0m[2m[0m 
+│   │   │   │   │       [33mapply-run-progress.ts[0m[2m[0m    
+│   │   │   │   │       [33mcategory-style.ts[0m[2m[0m        
+│   │   │   │   │       [33meditor-toolbar.tsx[0m[2m[0m       
+│   │   │   │   │       [33mgraph-sync.ts[0m[2m[0m            
+│   │   │   │   │       [33mindex.ts[0m[2m[0m                 
+│   │   │   │   │       [33mnode-palette.tsx[0m[2m[0m         
+│   │   │   │   │       [33mnode-registry.ts[0m[2m[0m         
+│   │   │   │   │       [33mobject-info.ts[0m[2m[0m           
+│   │   │   │   │       [33mprompt-graph.ts[0m[2m[0m          
+│   │   │   │   │       [33mrun-debug-panel.tsx[0m[2m[0m      
+│   │   │   │   │       [33mtypes.ts[0m[2m[0m                 
+│   │   │   │   └── [33mWorkflowRunsHistoryPanel.tsx[0m[2m[0m 
+│   │   │   │       [33mWorkflowTemplatesPanel.tsx[0m[2m[0m   
+│   │   │   │       [33mis-workflow-link.ts[0m[2m[0m          
+│   │   │   │       [33mnode-display.ts[0m[2m[0m              
+│   │   │   └── [33mAuthImage[0m[2m[0m            [33mPluginManager[0m[2m[0m        
+│   │   │       [33mDirectoryPicker[0m[2m[0m      [33mSidebarSessionChrome[0m[2m[0m 
+│   │   │       [33mGlobalHitlModal[0m[2m[0m      [33mToolExecutionCard[0m[2m[0m    
+│   │   │       [33mMarkdownBody[0m[2m[0m         
+│   │   ├── [1;34m  hooks/[0m [2m(2 files, 30.0KB, all .ts)[0m
+│   │   │   └── [33muse-agent-chat-session[0m[2m[0m [33museSessionWorkflowRun[0m[2m[0m  
+│   │   ├── [1;34m  layouts/[0m [2m(2.5KB)[0m
 │   │   │   └── [33mAppLayout.tsx[0m[2m[0m 
-│   │   ├── [1;34m  pages/[0m [2m(302.0B)[0m
-│   │   │   └── [33mDashboardPage.tsx[0m[2m[0m 
-│   │   ├── [1;34m  services/[0m [2m(2 files, 1.1KB, all .ts)[0m
-│   │   │   └── [33magent-ws[0m[2m[0m [33mapi[0m[2m[0m      
-│   │   ├── [1;34m  stores/[0m [2m(361.0B)[0m
-│   │   │   └── [33mui.store.ts[0m[2m[0m 
-│   │   ├── [1;34m  styles/[0m [2m(22.0B)[0m
-│   │   │   └── [35mglobal.css[0m[2m[0m 
+│   │   ├── [1;34m  lib/[0m [2m(31 files, 146.6KB, all .ts)[0m
+│   │   │   ├── [1;34m  slash/[0m [2m(9 files, 43.6KB, all .ts)[0m
+│   │   │   │   └── [33mdispatch[0m[2m[0m        [33mregistry[0m[2m[0m        
+│   │   │   │       [33mgoal-store[0m[2m[0m      [33mtypes[0m[2m[0m           
+│   │   │   │       [33minstructions[0m[2m[0m    [33museSlashInput[0m[2m[0m   
+│   │   │   │       [33mparse[0m[2m[0m           [33mworkflow-action[0m[2m[0m 
+│   │   │   │       [33mplan-store[0m[2m[0m      
+│   │   │   └── [33mapp-route[0m[2m[0m             [33mprovider-icons[0m[2m[0m        
+│   │   │       [33massistant-blocks[0m[2m[0m      [33mpublic-base[0m[2m[0m           
+│   │   │       [33mauto-login[0m[2m[0m            [33mrecent-commits[0m[2m[0m        
+│   │   │       [33mchat-run-clock[0m[2m[0m        [33mscroll-anchor[0m[2m[0m         
+│   │   │       [33mchat-stream-dispatch[0m[2m[0m  [33mtool-catalog[0m[2m[0m          
+│   │   │       [33mchat-ui-message[0m[2m[0m       [33mtool-output-sanitize[0m[2m[0m  
+│   │   │       [33mcommit-graph-layout[0m[2m[0m   [33mtool-run[0m[2m[0m              
+│   │   │       [33minput-history[0m[2m[0m         [33mtree-chat-session[0m[2m[0m     
+│   │   │       [33mlive-run-registry[0m[2m[0m     [33mtree-search[0m[2m[0m           
+│   │   │       [33mnormalize-markdown[0m[2m[0m    [33muse-stick-to-bottom[0m[2m[0m   
+│   │   │       [33mpresent-sandbox[0m[2m[0m       [33mworkflow-result-block[0m[2m[0m 
+│   │   ├── [1;34m  pages/[0m [2m(6 files, 28.7KB, all .tsx)[0m
+│   │   │   └── [33mChatPage[0m[2m[0m      [33mPluginsPage[0m[2m[0m   [33mSettingsPage[0m[2m[0m  
+│   │   │       [33mLoginPage[0m[2m[0m     [33mSessionsPage[0m[2m[0m  [33mWorkflowsPage[0m[2m[0m 
+│   │   ├── [1;34m  services/[0m [2m(4 files, 34.4KB, all .ts)[0m
+│   │   │   └── [33magent-ws[0m[2m[0m [33mapi[0m[2m[0m      [33mtree-api[0m[2m[0m [33mupload[0m[2m[0m   
+│   │   ├── [1;34m  shared/[0m [2m(3 files, 8.6KB)[0m
+│   │   │   └── [33mErrorBoundary.tsx[0m[2m[0m [33mrandom-id.ts[0m[2m[0m      
+│   │   │       [33mlogger.ts[0m[2m[0m         
+│   │   ├── [1;34m  stores/[0m [2m(8 files, 37.1KB, all .ts)[0m
+│   │   │   └── [33mauth.store[0m[2m[0m             [33mlive-runs.store[0m[2m[0m        
+│   │   │       [33mchat-messages.store[0m[2m[0m    [33mtree-types[0m[2m[0m             
+│   │   │       [33mengineering-tree.store[0m[2m[0m [33mui.store[0m[2m[0m               
+│   │   │       [33mlive-runs.store.test[0m[2m[0m   [33mworkflow-run.store[0m[2m[0m     
+│   │   ├── [1;34m  styles/[0m [2m(3 files, 64.0KB, all .css)[0m
+│   │   │   └── [35mgemini-tree-widgets[0m[2m[0m [35mglobal[0m[2m[0m              
+│   │   │       [35mgemini-tree[0m[2m[0m         
 │   │   └── [33mApp[0m[2m[0m  [33mmain[0m[2m[0m 
-│   ├── [1;34m  test/[0m [2m(324.0B)[0m
-│   │   └── [33mdashboard.test.tsx[0m[2m[0m 
-│   └── [37m.env.example[0m[2m[0m   [35mindex.html[0m[2m[0m     [31mtsconfig.json[0m[2m[0m  
-│       [37mDockerfile[0m[2m[0m     [31mpackage.json[0m[2m[0m   [33mvite.config.ts[0m[2m[0m 
-└── [37m.editorconfig[0m[2m[0m         [37m.prettierrc[0m[2m[0m           [33meslint.config.mjs[0m[2m[0m     
-    [37m.env.example[0m[2m[0m          [1m[32m⭐️ CLAUDE.md[0m[2m[0m          [31mpackage.json[0m[2m[0m          
-    [2;37m.gitignore[0m[2m[0m            [1m[32m⭐️ README.md[0m[2m[0m          [31mpnpm-workspace.yaml[0m[2m[0m   
-    [37m.npmrc[0m[2m[0m                [33mcommitlint.config.cjs[0m[2m[0m [31mtsconfig.base.json[0m[2m[0m    
+│   ├── [1;34m  test/[0m [2m(45 files, 167.2KB)[0m
+│   │   └── [33magent-ws.test.ts[0m[2m[0m                    
+│   │       [33mapi-auth-refresh.test.ts[0m[2m[0m            
+│   │       [33mapp-route.test.ts[0m[2m[0m                   
+│   │       [33massistant-blocks.test.ts[0m[2m[0m            
+│   │       [33mauth.store.test.ts[0m[2m[0m                  
+│   │       [33mchat-canvas-refresh.test.tsx[0m[2m[0m        
+│   │       [33mchat-page.test.tsx[0m[2m[0m                  
+│   │       [33mchat-run-clock.test.ts[0m[2m[0m              
+│   │       [33mchat-stream-dispatch.test.ts[0m[2m[0m        
+│   │       [33mcommit-graph-layout.test.ts[0m[2m[0m         
+│   │       [33mengineering-tree.test.tsx[0m[2m[0m           
+│   │       [33mgoal-status-bar.test.tsx[0m[2m[0m            
+│   │       [33minput-history.test.ts[0m[2m[0m               
+│   │       [33mlive-run-registry.test.ts[0m[2m[0m           
+│   │       [33mlogger.test.ts[0m[2m[0m                      
+│   │       [33mlogin-page.test.tsx[0m[2m[0m                 
+│   │       [33mmarkdown-body.test.tsx[0m[2m[0m              
+│   │       [33mnav-pages.test.tsx[0m[2m[0m                  
+│   │       [33mnormalize-markdown.test.ts[0m[2m[0m          
+│   │       [33mplan-send-ack.test.ts[0m[2m[0m               
+│   │       [33mplan-ui.test.tsx[0m[2m[0m                    
+│   │       [33mplugins-page.test.tsx[0m[2m[0m               
+│   │       [33mpresent-modal.test.tsx[0m[2m[0m              
+│   │       [33mpresent-sandbox.test.ts[0m[2m[0m             
+│   │       [33mprovider-icons.test.ts[0m[2m[0m              
+│   │       [33mpublic-base.test.ts[0m[2m[0m                 
+│   │       [33mrandom-id.test.ts[0m[2m[0m                   
+│   │       [33mrecent-commits.test.ts[0m[2m[0m              
+│   │       [33mscroll-anchor.test.ts[0m[2m[0m               
+│   │       [33mselect-menu.test.tsx[0m[2m[0m                
+│   │       [33msetup.ts[0m[2m[0m                            
+│   │       [33mshell-approval-modal.test.tsx[0m[2m[0m       
+│   │       [33mslash.test.ts[0m[2m[0m                       
+│   │       [33mtool-execution-card.test.tsx[0m[2m[0m        
+│   │       [33mtool-output-sanitize.test.ts[0m[2m[0m        
+│   │       [33mtool-run.test.ts[0m[2m[0m                    
+│   │       [33mtree-chat-more-sheet.test.tsx[0m[2m[0m       
+│   │       [33mtree-composer.test.tsx[0m[2m[0m              
+│   │       [33mtree-search.test.ts[0m[2m[0m                 
+│   │       [33muse-stick-to-bottom.test.ts[0m[2m[0m         
+│   │       [33mworkflow-apply-run-progress.test.ts[0m[2m[0m 
+│   │       [33mworkflow-canvas-entry.test.tsx[0m[2m[0m      
+│   │       [33mworkflow-node-display.test.ts[0m[2m[0m       
+│   │       [33mworkflow-prompt-graph.test.ts[0m[2m[0m       
+│   │       [33mworkspace-switch-modal.test.tsx[0m[2m[0m     
+│   └── [32mDESIGN.md[0m[2m[0m      [31mpackage.json[0m[2m[0m   [31mtsconfig.json[0m[2m[0m  [33mvite.config.ts[0m[2m[0m 
+└── [32mAGENTS.md[0m[2m[0m           [31mpackage.json[0m[2m[0m        [31mtsconfig.base.json[0m[2m[0m  
+    [32mCLAUDE.md[0m[2m[0m           [1m[31m⭐️ pnpm-lock.yaml[0m[2m[0m   
+    [32mREADME.md[0m[2m[0m           [31mpnpm-workspace.yaml[0m[2m[0m 

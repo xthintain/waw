@@ -1,0 +1,11 @@
+{
+  "name": "@waw/pdb-pty",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "node-pty": "^1.1.0"
+  }
+}

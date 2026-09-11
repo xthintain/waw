@@ -68,6 +68,26 @@ export class InMemorySessionStore implements SessionStore {
     return rec
   }
 
+  /**
+   * 以调用方指定的 id 幂等注册/取回会话。区别于 create():create() 自生成 id 且忽略入参
+   * sessionId,而嵌入 vscode 场景需要把宿主(vscode)传入的稳定 `chat.toString()` sessionId
+   * 落库,否则 workflow::run/fill_run/session::set_title 的 `get(userId, sessionId)` 永远查不到。
+   * 作为 InMemorySessionStore 扩展方法使用(不改 SessionStore 接口,避免波及 Prisma 实现)。
+   */
+  async getOrCreate(
+    userId: string,
+    id: string,
+    title = '新会话',
+  ): Promise<SessionRecord> {
+    const existed = this.sessions.get(id)
+    if (existed && existed.userId === userId) return existed
+    const now = new Date().toISOString()
+    const rec: SessionRecord = { id, userId, title, createdAt: now, updatedAt: now, archived: false }
+    this.sessions.set(id, rec)
+    log.debug({ userId, sessionId: id }, 'session getOrCreate')
+    return rec
+  }
+
   async list(userId: string, opts?: { includeArchived?: boolean }): Promise<SessionRecord[]> {
     const recs = [...this.sessions.values()]
       .filter((s) => s.userId === userId)

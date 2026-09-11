@@ -27,12 +27,14 @@
     "restart:backend": "bash scripts/restart-backend.sh",
     "deploy:domain": "bash scripts/deploy-local-domain.sh",
     "build:remote-agent": "bash native/waw-remote-agent/build.sh",
+    "build:remote-agent:win": "pwsh -NoProfile -ExecutionPolicy Bypass -File native/waw-remote-agent/build.ps1",
     "smoke:slash": "node scripts/slash-smoke.mjs",
     "smoke:compress": "node scripts/context-compress-smoke.mjs",
     "smoke:stream": "node scripts/stream-chat-smoke.mjs",
     "smoke:format": "node scripts/format-smoke.mjs",
     "prepare": "husky",
-    "build:bdy-core": "bash native/bdy-core/build.sh"
+    "build:bdy-core": "bash native/bdy-core/build.sh",
+    "build:bdy-core:win": "pwsh -NoProfile -ExecutionPolicy Bypass -File native/bdy-core/build.ps1"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.5.0",

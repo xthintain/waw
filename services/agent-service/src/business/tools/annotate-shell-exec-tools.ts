@@ -4,6 +4,11 @@ import type { OpenAiTool } from './tool-registry'
 
 const log = layerLogger('annotate-shell-exec-tools', 'tool', 'basic')
 
+const isWin = process.platform === 'win32'
+const SUBDIR_EXAMPLES = isWin
+  ? '`dir dist` / `Select-String -Pattern foo src/*`'
+  : '`ls dist` / `grep -rn foo src`'
+
 export function annotateShellExecTools(
   tools: OpenAiTool[],
   opts: { defaultCwd: string; allowCustomCwd: boolean },
@@ -13,7 +18,7 @@ export function annotateShellExecTools(
 
   const subdirHint = opts.allowCustomCwd
     ? '进子目录：用相对路径，或传 cwd 参数（须在可写根内）。'
-    : '进子目录：只用相对路径（如 `ls dist` / `grep -rn foo src`）；当前策略忽略 cwd 参数。'
+    : `进子目录：只用相对路径（如 ${SUBDIR_EXAMPLES}）；当前策略忽略 cwd 参数。`
 
   const out = tools.map((t) => {
     if (t.function.name !== 'shell::exec') return t

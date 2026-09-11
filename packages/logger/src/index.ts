@@ -163,54 +163,64 @@ function buildDest(): TransportOpts | undefined {
 
 const dest = buildDest()
 
+/**
+ * 日志去向：默认 stdout；子进程/stdio 桥接场景（如 vscode 桌面 agent 的 stdin 驱动）
+ * 需把 stdout 让位给业务帧时设 LOG_DEST=stderr，日志改走 process.stderr。
+ */
+const logDest = str(process.env.LOG_DEST)
+const useStderr = logDest !== undefined && logDest.toLowerCase() === 'stderr'
+
 const devPretty = !dest && process.env.NODE_ENV === 'development'
 const prettyTarget = devPretty ? resolvePrettyTarget() : null
 
-export const rootLogger: Logger = pino({
-  level,
-  redact: {
-    paths: [
-      'token',
-      '*.token',
-      'accessToken',
-      '*.accessToken',
-      'access_token',
-      '*.access_token',
-      'refreshToken',
-      '*.refreshToken',
-      'refresh_token',
-      '*.refresh_token',
-      'password',
-      '*.password',
-      'authorization',
-      '*.authorization',
-      'cookie',
-      '*.cookie',
-      'secret',
-      '*.secret',
-      'secret_key',
-      '*.secret_key',
-      'app_key',
-      '*.app_key',
-      'apiKey',
-      '*.apiKey',
-      'privateKeyPath',
-      '*.privateKeyPath',
-    ],
-    censor: '[REDACTED]',
+export const rootLogger: Logger = pino(
+  {
+    level,
+    redact: {
+      paths: [
+        'token',
+        '*.token',
+        'accessToken',
+        '*.accessToken',
+        'access_token',
+        '*.access_token',
+        'refreshToken',
+        '*.refreshToken',
+        'refresh_token',
+        '*.refresh_token',
+        'password',
+        '*.password',
+        'authorization',
+        '*.authorization',
+        'cookie',
+        '*.cookie',
+        'secret',
+        '*.secret',
+        'secret_key',
+        '*.secret_key',
+        'app_key',
+        '*.app_key',
+        'apiKey',
+        '*.apiKey',
+        'privateKeyPath',
+        '*.privateKeyPath',
+      ],
+      censor: '[REDACTED]',
+    },
+    ...(service ? { base: { service } } : {}),
+    ...(!useStderr && dest
+      ? { transport: dest }
+      : !useStderr && prettyTarget
+        ? {
+            transport: {
+              target: prettyTarget,
+              options: { colorize: true, translateTime: 'SYS:HH:MM:ss' },
+            },
+          }
+        : {}),
   },
-  ...(service ? { base: { service } } : {}),
-  ...(dest
-    ? { transport: dest }
-    : prettyTarget
-      ? {
-          transport: {
-            target: prettyTarget,
-            options: { colorize: true, translateTime: 'SYS:HH:MM:ss' },
-          },
-        }
-      : {}),
-})
+  useStderr ? process.stderr : undefined,
+)
 
 /** 请求级 logger：绑定 requestId（可选 layer/detail），全链路追踪 */
 export function requestLogger(
@@ -305,6 +315,7 @@ export class PinoLoggerService implements LoggerService {
   }
 }
 
+export const LOG_DEST = 'LOG_DEST'
 export const LOG_ENABLED = 'LOG_ENABLED'
 export const LOG_LEVEL = 'LOG_LEVEL'
 export const LOG_LAYERS = 'LOG_LAYERS'

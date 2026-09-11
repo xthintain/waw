@@ -33,6 +33,7 @@ export class GitInfoService {
         cwd: root,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true,
       }).trim()
       let remote: string | undefined
       try {
@@ -40,6 +41,7 @@ export class GitInfoService {
           cwd: root,
           encoding: 'utf8',
           stdio: ['ignore', 'pipe', 'ignore'],
+          windowsHide: true,
         }).trim()
       } catch {
         remote = undefined

@@ -33,11 +33,15 @@ type LiveConn = {
 function defaultBinaryPath(): string {
   const env = process.env.WAW_REMOTE_AGENT_BIN?.trim()
   if (env) return resolve(env)
-  const candidates = [
+  const bases = [
     resolve(process.cwd(), 'native/waw-remote-agent/dist/waw-remote-agent'),
     resolve(process.cwd(), '../native/waw-remote-agent/dist/waw-remote-agent'),
     resolve(__dirname, '../../../../native/waw-remote-agent/dist/waw-remote-agent'),
   ]
+  // win32 本地运行需 .exe（build.ps1 默认产出）优先；无后缀保留兜底——ssh 远端是 Linux，scp 用的
+  // 交叉构建产物（$env:GOOS=linux 时 build.ps1 产出 dist/waw-remote-agent 无后缀）同样走此处。
+  const candidates =
+    process.platform === 'win32' ? [...bases.map((b) => `${b}.exe`), ...bases] : bases
   for (const c of candidates) {
     if (existsSync(c)) return c
   }
@@ -171,7 +175,9 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
     if (!existsSync(bin)) {
       log.error({ targetId, bin }, 'ssh.ensureConnected.binary-missing')
       throw new Error(
-        `waw-remote-agent binary missing: ${bin} (run native/waw-remote-agent/build.sh)`,
+        process.platform === 'win32'
+          ? `waw-remote-agent binary missing: ${bin} (run native/waw-remote-agent/build.ps1, or pnpm build:remote-agent:win)`
+          : `waw-remote-agent binary missing: ${bin} (run native/waw-remote-agent/build.sh)`,
       )
     }
     const token = randomBytes(24).toString('hex')
@@ -378,6 +384,7 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
   ): ChildProcessWithoutNullStreams {
     return spawn(bin, ['--workspace', workspace, '--token', token], {
       stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
     })
   }
 
@@ -392,7 +399,7 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
     const remoteCmd = `${remoteBin} --workspace ${shellQuote(target.remoteWorkspaceRoot)} --token ${shellQuote(token)}`
     sshArgs.push(this.sshDestination(target), remoteCmd)
     log.info({ targetId: target.id, dest: this.sshDestination(target) }, 'ssh spawn remote agent')
-    return spawn('ssh', sshArgs, { stdio: ['pipe', 'pipe', 'pipe'] })
+    return spawn('ssh', sshArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   }
 
   private async scpInstall(
@@ -445,7 +452,7 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
 
   private runCmd(cmd: string, args: string[]): Promise<void> {
     return new Promise((resolveP, reject) => {
-      const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+      const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
       let err = ''
       child.stderr.on('data', (b: Buffer) => {
         err += b.toString('utf8')

@@ -32,7 +32,8 @@ type Gate = {
 }
 
 function shellGate(callId: string, approval: ShellApprovalRequiredPayload): ToolApprovalRequest {
-  const prompt = `Shell 命令命中黑名单「${approval.matchedRule}」，是否允许越权执行？\n\n${approval.command}`
+  const shellEnv = process.platform === 'win32' ? 'Windows pwsh 7+' : 'Linux bash'
+  const prompt = `Shell 命令命中黑名单「${approval.matchedRule}」（执行环境：${shellEnv}），是否允许越权执行？\n\n${approval.command}`
   return {
     hitl: {
       callId,

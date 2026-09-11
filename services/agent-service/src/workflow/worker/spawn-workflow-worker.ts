@@ -71,6 +71,7 @@ export function spawnWorkflowWorker(
         cwd: process.cwd(),
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
       })
       if (typeof child.pid === 'number') {
         attachPidToCgroup(options.cgroupPath, child.pid)
