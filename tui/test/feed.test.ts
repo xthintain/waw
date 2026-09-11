@@ -8,7 +8,7 @@ describe('localFeed stub kernel', () => {
     const feed = localFeed({ immediate: true })
     feed.subscribe((e) => events.push(e))
     feed.run('deploy')
-    expect(events).toEqual([
+    expect(events.filter((e) => e.type === 'block')).toEqual([
       { type: 'block', block: { kind: 'open', label: 'agent' } },
       {
         type: 'block',
@@ -22,10 +22,30 @@ describe('localFeed stub kernel', () => {
     ])
   })
 
+  it('run emits the run→done state transitions in order', () => {
+    const events: AgentEvent[] = []
+    const feed = localFeed({ immediate: true })
+    feed.subscribe((e) => events.push(e))
+    feed.run('')
+    expect(events.filter((e) => e.type === 'state')).toEqual([
+      { type: 'state', state: 'run' },
+      { type: 'state', state: 'done' },
+    ])
+  })
+
+  it('subscribe emits a pluginMount for each defect mount plus a baseline metrics', () => {
+    const events: AgentEvent[] = []
+    const feed = localFeed({ immediate: true })
+    feed.subscribe((e) => events.push(e))
+    expect(events.filter((e) => e.type === 'pluginMount')).toHaveLength(3)
+    expect(events).toContainEqual({ type: 'metrics', metrics: { ctxUsed: 6000 } })
+  })
+
   it('subscribe returns an unsubscribe that detaches the callback', () => {
     const events: AgentEvent[] = []
     const feed = localFeed({ immediate: true })
     const unsub = feed.subscribe((e) => events.push(e))
+    events.length = 0 // boot events already captured; focus on the run
     unsub()
     feed.run('deploy')
     expect(events).toEqual([])
@@ -35,6 +55,7 @@ describe('localFeed stub kernel', () => {
     const events: AgentEvent[] = []
     const feed = localFeed({ immediate: true })
     feed.subscribe((e) => events.push(e))
+    events.length = 0
     feed.cancel()
     feed.run('deploy')
     expect(events).toEqual([])

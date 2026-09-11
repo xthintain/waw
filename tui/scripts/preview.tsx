@@ -14,8 +14,9 @@ const strip = (s: string) => s.replace(csi, '').replace(osc, '')
 
 const frame = async (demo: boolean) => {
   const { lastFrame, unmount } = render(<App demo={demo} />)
-  // Wait a tick so the effect-driven `registerDefect` mount flushes — the demo
-  // plugin's topbar widget / docked pane only appear in the frame after that.
+  // Wait a tick so the feed-driven `pluginMount` mount flushes — the demo
+  // plugin's topbar widget / docked pane only appear in the frame after the
+  // boot `subscribe` emits them.
   await new Promise((r) => setTimeout(r, 60))
   const out = strip(lastFrame() ?? '')
   unmount()

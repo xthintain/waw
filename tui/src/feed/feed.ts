@@ -1,6 +1,7 @@
 import type { AgentEvent } from './events.js'
 import { initialState } from '../ui-state/reducer.js'
 import type { AppState } from '../ui-state/reducer.js'
+import { defectMounts } from '../plugin/demo/defect.js'
 
 /**
  * The agent event feed — the frontend consumes `AgentEvent`s from here. The
@@ -44,10 +45,15 @@ export function localFeed(opts: LocalFeedOptions = {}): Feed {
   return {
     subscribe(cb) {
       subs.add(cb)
+      // The demo plugin ecosystem surfaces at boot: every defect mount claims its
+      // slot, then a baseline metrics snapshot keeps the topbar widget populated.
+      defectMounts.forEach((request) => emit({ type: 'pluginMount', request }))
+      emit({ type: 'metrics', metrics: { ctxUsed: 6000 } })
       return () => subs.delete(cb)
     },
     run(prompt) {
       const seq: AgentEvent[] = [
+        { type: 'state', state: 'run' },
         { type: 'block', block: { kind: 'open', label: 'agent' } },
         {
           type: 'block',
@@ -58,6 +64,7 @@ export function localFeed(opts: LocalFeedOptions = {}): Feed {
         },
         { type: 'block', block: { kind: 'meta', text: '⋯ agent stream · service TBD' } },
         { type: 'block', block: { kind: 'close' } },
+        { type: 'state', state: 'done' },
       ]
       if (opts.immediate) {
         seq.forEach(emit)

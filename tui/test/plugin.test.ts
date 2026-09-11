@@ -1,8 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { clearRegistry, getUI, registerUI, removeUI } from '../src/plugin/registry.js'
 import { createPluginHost } from '../src/plugin/host.js'
-import type { PluginHost } from '../src/plugin/host.js'
-import { registerDefect } from '../src/plugin/demo/defect.js'
+import { defectMounts } from '../src/plugin/demo/defect.js'
 import type { PluginUICtx, MountRequest } from '../src/plugin/model.js'
 import type { AppAction } from '../src/ui-state/reducer.js'
 
@@ -130,18 +129,8 @@ describe('plugin host', () => {
 })
 
 describe('demo defect plugin', () => {
-  it('mounts three UIs across every slot', () => {
-    const mounts: MountRequest[] = []
-    const host: PluginHost = {
-      mount: (r) => mounts.push(r),
-      status: () => {},
-      unmount: () => {},
-      open: () => {},
-      close: () => {},
-      closeOf: () => () => {},
-    }
-    registerDefect(host)
-    expect(mounts.map((m) => m.uiId)).toEqual(['defect.scan', 'defect.inbox', 'defect.watch'])
-    expect(mounts.map((m) => m.slot)).toEqual(['overlay', 'panel', 'topbar'])
+  it('defines three UIs across every slot', () => {
+    expect(defectMounts.map((m) => m.uiId)).toEqual(['defect.scan', 'defect.inbox', 'defect.watch'])
+    expect(defectMounts.map((m) => m.slot)).toEqual(['overlay', 'panel', 'topbar'])
   })
 })

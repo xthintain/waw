@@ -1,6 +1,5 @@
 import { Box, Text } from 'ink'
-import type { PluginHost } from '../host.js'
-import type { PluginUIRender } from '../model.js'
+import type { MountRequest, PluginUIRender } from '../model.js'
 
 /**
  * A frontend-owned sample plugin that proves the ecosystem wiring — the analog
@@ -52,9 +51,13 @@ const WatchUI: PluginUIRender = ({ lifecycle, pids }) => (
   </Text>
 )
 
-/** Mount the sample `defect` plugin into all three slots. */
-export function registerDefect(host: PluginHost): void {
-  host.mount({
+/**
+ * The sample `defect` plugin's mount requests, claimed across all three slots.
+ * The stub kernel pushes these as `pluginMount` events at boot, so the app mounts
+ * the ecosystem via the feed — not a hardcoded frontend call.
+ */
+export const defectMounts: MountRequest[] = [
+  {
     uiId: 'defect.scan',
     plugin: 'defect',
     title: 'scan · defect',
@@ -63,8 +66,8 @@ export function registerDefect(host: PluginHost): void {
     lifecycle: 'active',
     pids: [4213, 4214],
     render: ScanUI,
-  })
-  host.mount({
+  },
+  {
     uiId: 'defect.inbox',
     plugin: 'defect',
     title: 'defect · inbox',
@@ -74,8 +77,8 @@ export function registerDefect(host: PluginHost): void {
     lifecycle: 'active',
     pids: [4213],
     render: InboxUI,
-  })
-  host.mount({
+  },
+  {
     uiId: 'defect.watch',
     plugin: 'defect',
     title: 'defect',
@@ -84,5 +87,5 @@ export function registerDefect(host: PluginHost): void {
     lifecycle: 'active',
     pids: [4213],
     render: WatchUI,
-  })
-}
+  },
+]

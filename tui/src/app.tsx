@@ -17,7 +17,7 @@ import { TextInput } from './input/TextInput.js'
 import { Palette } from './input/palette.js'
 import { Panes } from './panes/panes.js'
 import { createPluginHost } from './plugin/host.js'
-import { registerDefect } from './plugin/demo/defect.js'
+import { mapAgentEvent } from './feed/mapper.js'
 import { getUI } from './plugin/registry.js'
 import { Overlay } from './plugin/Overlay.js'
 import { PluginRegistry } from './plugin/PluginRegistry.js'
@@ -60,20 +60,14 @@ export function App({ demo = false }: { demo?: boolean }) {
   const stateRef = useRef(state)
   stateRef.current = state
 
-  // Feed: the stream's event source. Subscribe once; submit drives it.
+  // Feed: the stream's event source. Submit drives it; boot subscribe emits the
+  // plugin-mount + metrics baseline that surfaces the demo ecosystem.
   const feed = useMemo(() => localFeed(), [])
-  useEffect(
-    () =>
-      feed.subscribe((e) => {
-        if (e.type === 'block') dispatch({ type: 'append', block: e.block })
-      }),
-    [feed],
-  )
 
   // Layout persistence: hydrate once, then save on reorder/dock changes. The
-  // hydrate effect MUST run before plugins mount — it sets the stored dock first
-  // so a plugin panel UI (mounted below) appends on top rather than being
-  // clobbered by the stored pane list.
+  // hydrate effect MUST run before the feed subscription effect — it sets the
+  // stored dock first so a plugin panel UI (mounted by boot `pluginMount`) appends
+  // on top rather than being clobbered by the stored pane list.
   useEffect(() => {
     const loaded = loadLayout()
     if (loaded)
@@ -83,13 +77,11 @@ export function App({ demo = false }: { demo?: boolean }) {
     saveLayout({ chipOrder: state.chipOrder, panes: state.layout.panes })
   }, [state.chipOrder, state.layout.panes])
 
-  // Plugin host: a stable seam against the reducer. The demo `defect` plugin is
-  // the frontend placeholder (the analog of localFeed()) — it mounts at boot so
-  // the ecosystem is demonstrable without a backend plugin service.
+  // Plugin host: a stable seam against the reducer. Mounting is driven by the
+  // kernel — `subscribe` emits `pluginMount` events, which `mapAgentEvent` routes
+  // to `host.mount`.
   const host = useMemo(() => createPluginHost(dispatch), [dispatch])
-  useEffect(() => {
-    registerDefect(host)
-  }, [host])
+  useEffect(() => feed.subscribe((e) => mapAgentEvent(e, dispatch, host)), [feed, host])
 
   // Starter-prompt picker: up/down on an empty first-run view fills a suggestion.
   const starterIdx = useRef(0)
