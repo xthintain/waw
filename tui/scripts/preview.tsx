@@ -12,15 +12,18 @@ const csi = new RegExp(ESC + '\\[[0-9;]*m', 'g')
 const osc = new RegExp(ESC + '\\][^\\x07]*\\x07', 'g')
 const strip = (s: string) => s.replace(csi, '').replace(osc, '')
 
-const frame = (demo: boolean) => {
+const frame = async (demo: boolean) => {
   const { lastFrame, unmount } = render(<App demo={demo} />)
+  // Wait a tick so the effect-driven `registerDefect` mount flushes — the demo
+  // plugin's topbar widget / docked pane only appear in the frame after that.
+  await new Promise((r) => setTimeout(r, 60))
   const out = strip(lastFrame() ?? '')
   unmount()
   return out
 }
 
-const demo = frame(true)
-const empty = frame(false)
+const demo = await frame(true)
+const empty = await frame(false)
 console.log('===== DEMO (live stream) =====')
 console.log(demo)
 console.log()
