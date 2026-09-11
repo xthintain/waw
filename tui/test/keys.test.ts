@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { keyToActions } from '../src/input/keys.js'
 import type { KeyEvent } from '../src/input/keys.js'
 import { initialState } from '../src/ui-state/reducer.js'
+import { PLUGIN_REGISTRY_UI } from '../src/plugin/model.js'
 
 const ev = (p: Partial<KeyEvent>): KeyEvent => ({
   input: '',
@@ -98,5 +99,38 @@ describe('keyToActions — layout mode', () => {
   })
   it('esc exits layout mode (when not grabbing)', () => {
     expect(keyToActions(ev({ escape: true }), lay)).toEqual([{ type: 'layoutMode', on: false }])
+  })
+})
+
+describe('keyToActions — overlay mode', () => {
+  const pluginOv = { ...initialState(), overlay: 'defect.scan' }
+  const regOv = { ...initialState(), overlay: PLUGIN_REGISTRY_UI }
+
+  it('esc closes a plugin overlay', () => {
+    expect(keyToActions(ev({ escape: true }), pluginOv)).toEqual([
+      { type: 'pluginClose', uiId: 'defect.scan' },
+    ])
+  })
+
+  it('a plugin overlay routes no other keys (it owns the frame)', () => {
+    expect(keyToActions(ev({ upArrow: true }), pluginOv)).toEqual([])
+    expect(keyToActions(ev({ input: 'a' }), pluginOv)).toEqual([])
+  })
+
+  it('the registry overlay navigates with up/down and opens with enter', () => {
+    expect(keyToActions(ev({ upArrow: true }), regOv)).toEqual([{ type: 'registryMove', dir: -1 }])
+    expect(keyToActions(ev({ downArrow: true }), regOv)).toEqual([{ type: 'registryMove', dir: 1 }])
+    expect(keyToActions(ev({ return: true }), regOv)).toEqual([{ type: 'registryEnter' }])
+  })
+
+  it('esc also closes the registry overlay', () => {
+    expect(keyToActions(ev({ escape: true }), regOv)).toEqual([
+      { type: 'pluginClose', uiId: PLUGIN_REGISTRY_UI },
+    ])
+  })
+
+  it('overlay mode takes precedence over plain input routing', () => {
+    expect(keyToActions(ev({ return: true }), pluginOv)).toEqual([])
+    expect(keyToActions(ev({ ctrl: true, text: 'l' }), pluginOv)).toEqual([])
   })
 })

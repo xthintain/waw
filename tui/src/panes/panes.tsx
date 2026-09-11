@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react'
 import { Box, Text } from 'ink'
 import type { LayoutState, PaneMeta } from '../isolated/layout-model.js'
+import { getUI } from '../plugin/registry.js'
+import type { MountedUI } from '../plugin/model.js'
+import { ToolsShelf } from './ToolsShelf.js'
 
 /** The slim icon rail on the far left (design board L3 activity bar). */
 function ActivityBar() {
@@ -16,20 +19,50 @@ function ActivityBar() {
   )
 }
 
-/** Placeholder body for a docked pane (sessions / plan / workflow / tools). */
-function paneBody(p: PaneMeta): string {
-  if (p.id === 'tools') return 'tool inventory\n(service TBD)'
-  if (p.id === 'workflow') return 'workflow graph\n(placeholder)'
-  return `${p.title}\n— placeholder —`
+/** Body for a built-in docked pane (tools / workflow / generic placeholder). */
+function paneBody(p: PaneMeta): ReactNode {
+  if (p.id === 'tools') return <ToolsShelf />
+  if (p.id === 'workflow') return <Text color="#5B6B80">workflow graph\n(placeholder)</Text>
+  return <Text color="#5B6B80">{p.title}\n— placeholder —</Text>
 }
 
-function Pane({ p }: { p: PaneMeta }) {
+/** Body of a docked pane: a plugin panel UI, or the built-in fallback. */
+function PaneBody({
+  p,
+  plugins,
+  closePlugin,
+}: {
+  p: PaneMeta
+  plugins: Record<string, MountedUI>
+  closePlugin?: (uiId: string) => void
+}) {
+  const render = getUI(p.id)
+  const meta = plugins[p.id]
+  if (render && meta) {
+    return (
+      <>
+        {render({ lifecycle: meta.lifecycle, pids: meta.pids, close: () => closePlugin?.(p.id) })}
+      </>
+    )
+  }
+  return paneBody(p)
+}
+
+function Pane({
+  p,
+  plugins,
+  closePlugin,
+}: {
+  p: PaneMeta
+  plugins: Record<string, MountedUI>
+  closePlugin?: (uiId: string) => void
+}) {
   return (
     <Box flexDirection="column" flexGrow={0}>
       <Text color="#5B6B80" bold>
         ▐ {p.title}
       </Text>
-      <Text color="#5B6B80">{paneBody(p)}</Text>
+      <PaneBody p={p} plugins={plugins} closePlugin={closePlugin} />
     </Box>
   )
 }
@@ -38,9 +71,21 @@ function Pane({ p }: { p: PaneMeta }) {
  * The VS Code-style dockable layout. `center` is the living stream; docked
  * panes (left / right / bottom edges) render as side panels around it, with a
  * slim activity bar when any pane is docked. Purely presentations — the
- * layout state (which panes, where) comes from `layout-model`.
+ * layout state (which panes, where) comes from `layout-model`. Plugin panel
+ * UIs mount as panes and render through their registry entry; `plugins`
+ * supplies the reported lifecycle/PIDs for the plugin context.
  */
-export function Panes({ layout, center }: { layout: LayoutState; center: ReactNode }) {
+export function Panes({
+  layout,
+  center,
+  plugins = {},
+  closePlugin,
+}: {
+  layout: LayoutState
+  center: ReactNode
+  plugins?: Record<string, MountedUI>
+  closePlugin?: (uiId: string) => void
+}) {
   const left = layout.panes.filter((p) => p.edge === 'left')
   const right = layout.panes.filter((p) => p.edge === 'right')
   const bottom = layout.panes.filter((p) => p.edge === 'bottom')
@@ -56,19 +101,19 @@ export function Panes({ layout, center }: { layout: LayoutState; center: ReactNo
         ) : null}
         {left.map((p) => (
           <Box key={p.id} paddingRight={1}>
-            <Pane p={p} />
+            <Pane p={p} plugins={plugins} closePlugin={closePlugin} />
           </Box>
         ))}
         <Box flexGrow={1}>{center}</Box>
         {right.map((p) => (
           <Box key={p.id} paddingLeft={1}>
-            <Pane p={p} />
+            <Pane p={p} plugins={plugins} closePlugin={closePlugin} />
           </Box>
         ))}
       </Box>
       {bottom.map((p) => (
         <Box key={p.id}>
-          <Pane p={p} />
+          <Pane p={p} plugins={plugins} closePlugin={closePlugin} />
         </Box>
       ))}
     </Box>

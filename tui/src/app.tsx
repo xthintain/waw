@@ -16,6 +16,13 @@ import { EmptyState } from './stream/EmptyState.js'
 import { TextInput } from './input/TextInput.js'
 import { Palette } from './input/palette.js'
 import { Panes } from './panes/panes.js'
+import { createPluginHost } from './plugin/host.js'
+import { registerDefect } from './plugin/demo/defect.js'
+import { getUI } from './plugin/registry.js'
+import { Overlay } from './plugin/Overlay.js'
+import { PluginRegistry } from './plugin/PluginRegistry.js'
+import { PLUGIN_REGISTRY_UI } from './plugin/model.js'
+import type { PluginUICtx } from './plugin/model.js'
 
 /** Convert Ink's Key + typed input into our normalized KeyEvent. */
 function toKeyEvent(input: string, key: Key): KeyEvent {
@@ -43,7 +50,8 @@ function toKeyEvent(input: string, key: Key): KeyEvent {
  * The TUI root — the wiring hub. Owns the reducer (dispatch!), the feed
  * subscription, the global keyboard router, and the render composition. The
  * agent's token/tool content comes from the feed (backend's job); everything
- * here is frontend interactivity.
+ * here is frontend interactivity. The plugin host is created against the same
+ * dispatch, so a plugin's mount/status/open become regular reducer actions.
  */
 export function App({ demo = false }: { demo?: boolean }) {
   const [state, dispatch] = useReducer(appReducer, undefined, () =>
@@ -56,7 +64,10 @@ export function App({ demo = false }: { demo?: boolean }) {
   const feed = useMemo(() => localFeed(), [])
   useEffect(() => feed.subscribe((block) => dispatch({ type: 'append', block })), [feed])
 
-  // Layout persistence: hydrate once, then save on reorder/dock changes.
+  // Layout persistence: hydrate once, then save on reorder/dock changes. The
+  // hydrate effect MUST run before plugins mount — it sets the stored dock first
+  // so a plugin panel UI (mounted below) appends on top rather than being
+  // clobbered by the stored pane list.
   useEffect(() => {
     const loaded = loadLayout()
     if (loaded)
@@ -66,8 +77,18 @@ export function App({ demo = false }: { demo?: boolean }) {
     saveLayout({ chipOrder: state.chipOrder, panes: state.layout.panes })
   }, [state.chipOrder, state.layout.panes])
 
+  // Plugin host: a stable seam against the reducer. The demo `defect` plugin is
+  // the frontend placeholder (the analog of localFeed()) — it mounts at boot so
+  // the ecosystem is demonstrable without a backend plugin service.
+  const host = useMemo(() => createPluginHost(dispatch), [dispatch])
+  useEffect(() => {
+    registerDefect(host)
+  }, [host])
+
   // Starter-prompt picker: up/down on an empty first-run view fills a suggestion.
   const starterIdx = useRef(0)
+
+  const closePlugin = (uiId: string) => dispatch({ type: 'pluginClose', uiId })
 
   useInput((input, key) => {
     const ev = toKeyEvent(input, key)
@@ -80,6 +101,7 @@ export function App({ demo = false }: { demo?: boolean }) {
       s.blocks.length === 0 &&
       s.input === '' &&
       !s.palette &&
+      !s.overlay &&
       !s.layoutMode &&
       s.menu.active === null
     ) {
@@ -102,6 +124,44 @@ export function App({ demo = false }: { demo?: boolean }) {
     }
   })
 
+  // Plugin render context: the reported lifecycle/PIDs live in reducer state,
+  // and `close` asks the host to drop the UI back out of its slot.
+  const ctxFor = (uiId: string): PluginUICtx => {
+    const meta = state.plugins[uiId]
+    return {
+      lifecycle: meta?.lifecycle ?? 'active',
+      pids: meta?.pids ?? [],
+      close: () => closePlugin(uiId),
+    }
+  }
+
+  // Overlay: a fullscreen surface replaces the whole frame (Ink can't layer).
+  let overlayNode = null
+  if (state.overlay) {
+    if (state.overlay === PLUGIN_REGISTRY_UI) {
+      overlayNode = (
+        <Overlay title="plugins" plugin="builtin" lifecycle="active" pids={[]}>
+          <PluginRegistry plugins={state.plugins} cursor={state.registryCursor} />
+        </Overlay>
+      )
+    } else {
+      const meta = state.plugins[state.overlay]
+      const render = getUI(state.overlay)
+      if (meta && render) {
+        overlayNode = (
+          <Overlay
+            title={meta.title}
+            plugin={meta.plugin}
+            lifecycle={meta.lifecycle}
+            pids={meta.pids}
+          >
+            {render(ctxFor(state.overlay))}
+          </Overlay>
+        )
+      }
+    }
+  }
+
   const palette = state.palette
   const center =
     state.blocks.length > 0 ? (
@@ -110,11 +170,18 @@ export function App({ demo = false }: { demo?: boolean }) {
       <EmptyState focused={starterIdx.current} />
     )
 
+  if (overlayNode) return overlayNode
+
   return (
     <Box flexDirection="column">
       <MenuBar active={state.menu.active} open={state.menu.open} cursor={state.menu.cursor} />
-      <TopBar state={state} />
-      <Panes layout={state.layout} center={center} />
+      <TopBar state={state} closePlugin={closePlugin} />
+      <Panes
+        layout={state.layout}
+        center={center}
+        plugins={state.plugins}
+        closePlugin={closePlugin}
+      />
       {palette ? (
         <Palette kind={palette.kind} query={state.input.slice(1)} cursor={palette.cursor} />
       ) : null}

@@ -11,6 +11,7 @@ export const commands: Command[] = [
   { name: 'resume', desc: 'resume a past session', kb: 'Ctrl+R' },
   { name: 'clear', desc: 'clear the viewport', kb: '' },
   { name: 'tools', desc: 'open the tool inventory', kb: '' },
+  { name: 'plugins', desc: 'open the plugin registry', kb: '' },
   { name: 'help', desc: 'show help', kb: '' },
 ]
 

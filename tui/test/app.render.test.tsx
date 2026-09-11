@@ -36,3 +36,50 @@ describe('App renders (design board chrome + stream)', () => {
     expect(frame).toContain('deploy the gateway')
   })
 })
+
+/** Poll the rendered frame until `needle` appears (plugin mount/overlay are effect-driven). */
+async function waitFrame(frame: () => string, needle: string, ms = 2000): Promise<boolean> {
+  const t0 = Date.now()
+  while (Date.now() - t0 < ms) {
+    if (frame().includes(needle)) return true
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  return false
+}
+
+describe('App renders (plugin ecosystem)', () => {
+  it('demo mounts the defect plugin — the topbar widget shows its lifecycle + pid', async () => {
+    const { lastFrame, unmount } = render(<App demo />)
+    const ok = await waitFrame(lastFrame, 'defect')
+    const frame = lastFrame()
+    unmount()
+    expect(ok).toBe(true)
+    expect(frame).toContain('4213')
+    expect(frame).toContain('[active]')
+  })
+
+  it('/plugins opens the registry overlay listing the mounted plugin', async () => {
+    const { lastFrame, stdin, unmount } = render(<App />)
+    stdin.write('/plugins')
+    // Let ink settle the palette before Enter, else the return coalesces into
+    // the typed buffer and never picks the command.
+    await new Promise((r) => setTimeout(r, 60))
+    stdin.write('\r')
+    // Only the registry overlay renders this header line.
+    const ok = await waitFrame(lastFrame, 'the host renders what each plugin reports')
+    const frame = lastFrame()
+    unmount()
+    expect(ok).toBe(true)
+    expect(frame).toContain('defect')
+  })
+
+  it('registering a panel plugin docks a pane in the layout', async () => {
+    const { lastFrame, unmount } = render(<App demo />)
+    const ok = await waitFrame(lastFrame, 'defect · inbox')
+    const frame = lastFrame()
+    unmount()
+    // defect.inbox mounts to the right edge as a pane.
+    expect(ok).toBe(true)
+    expect(frame).toContain('▐')
+  })
+})

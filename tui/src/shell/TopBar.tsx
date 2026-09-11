@@ -6,6 +6,7 @@ import { useClock } from '../lib/useClock.js'
 import { AgentState } from './AgentState.js'
 import { BranchChip, Chip, Gauge } from './Chips.js'
 import { SelectionOverlay } from '../layout/SelectionOverlay.js'
+import { getUI } from '../plugin/registry.js'
 
 interface ChipSpec {
   icon: string
@@ -43,9 +44,36 @@ function chipSpec(id: string, m: TopMetrics): ChipSpec | null {
  * agent pill. Row2 = the metric chips, laid out in `chipOrder` (layout-
  * reversible) so layout mode can reorder them.
  */
-export function TopBar({ state, width }: { state: AppState; width?: number }) {
+export function TopBar({
+  state,
+  width,
+  closePlugin,
+}: {
+  state: AppState
+  width?: number
+  closePlugin?: (uiId: string) => void
+}) {
   const { now, runtime } = useClock(state.startedAt)
   const m = state.metrics
+  // Topbar plugin widgets: the plugin UI mounts into row2 (after the metric
+  // chips). Rendered straight from its registry entry + its reported state.
+  const topWidgets = Object.keys(state.topbarOn)
+    .filter((id) => state.topbarOn[id])
+    .map((id) => {
+      const meta = state.plugins[id]
+      const render = getUI(id)
+      if (!meta || !render) return null
+      return (
+        <Box key={id} paddingRight={2}>
+          {render({
+            lifecycle: meta.lifecycle,
+            pids: meta.pids,
+            close: () => closePlugin?.(id),
+          })}
+        </Box>
+      )
+    })
+    .filter((n) => n !== null)
   return (
     <Box flexDirection="column">
       {/* row1 */}
@@ -92,6 +120,7 @@ export function TopBar({ state, width }: { state: AppState; width?: number }) {
             </Box>
           )
         })}
+        {topWidgets}
       </Box>
       <Text color="#1B2536">{'─'.repeat(width ?? 60)}</Text>
     </Box>

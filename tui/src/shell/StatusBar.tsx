@@ -1,5 +1,6 @@
 import { Box, Text } from 'ink'
 import type { AgentState } from '../ui-state/model.js'
+import { commands } from '../input/commands.js'
 
 /**
  * Bottom shortcut bar (design board 01). Reflects the real mode: plain input,
@@ -42,7 +43,7 @@ export function StatusBar({
         <Text>
           <Text color="#45E0C0">enter</Text> send
         </Text>
-        <Text color="#5B6B80">/new /resume /clear /help /tools</Text>
+        <Text color="#5B6B80">{commands.map((c) => `/${c.name}`).join(' ')}</Text>
       </Box>
     )
     right = (

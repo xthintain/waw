@@ -1,4 +1,5 @@
 import type { AppAction, AppState } from '../ui-state/reducer.js'
+import { PLUGIN_REGISTRY_UI } from '../plugin/model.js'
 
 /** A normalized key event (decoupled from Ink's InputKey so it is trivially testable). */
 export interface KeyEvent {
@@ -22,11 +23,16 @@ export interface KeyEvent {
 
 /**
  * Map a normalized key event to a list of reducer actions, given the current
- * state. Routing priority: menu(submenu) → menu(focus) → layout mode → palette
- * → plain input. Global: ctrl+shift+l toggles layout mode; ctrl+m toggles the
- * menu bar focus. `ctrl+c` is left to the process handler (not dispatched).
+ * state. Routing priority: overlay → menu(submenu) → menu(focus) → layout mode
+ * → palette → plain input. Global: ctrl+shift+l toggles layout mode; ctrl+m
+ * toggles the menu bar focus. `ctrl+c` is left to the process handler (not
+ * dispatched).
  */
 export function keyToActions(k: KeyEvent, s: AppState): AppAction[] {
+  // Overlay mode: a fullscreen surface owns the whole frame, so its keys win
+  // over menu / layout / palette / input. `esc` closes the overlay (a plugin
+  // UI or the registry); the registry also navigates with arrows + enter.
+  if (s.overlay) return overlayKeys(k, s)
   // Layout mode toggle: accept both Ctrl+L and Ctrl+Shift+L. We deliberately
   // do NOT gate on k.shift: Ink's raw key event can't reliably distinguish the
   // modifier on control combos (Ctrl+Shift+L collapses to Ctrl+L's control
@@ -43,6 +49,17 @@ export function keyToActions(k: KeyEvent, s: AppState): AppAction[] {
   if (s.layoutMode) return layoutKeys(k, s)
   if (s.palette) return paletteKeys(k)
   return inputKeys(k)
+}
+
+function overlayKeys(k: KeyEvent, s: AppState): AppAction[] {
+  if (k.escape) return [{ type: 'pluginClose', uiId: s.overlay! }]
+  if (s.overlay === PLUGIN_REGISTRY_UI) {
+    if (k.upArrow) return [{ type: 'registryMove', dir: -1 }]
+    if (k.downArrow) return [{ type: 'registryMove', dir: 1 }]
+    if (k.return) return [{ type: 'registryEnter' }]
+  }
+  // A plugin overlay is its own surface; only `esc` is routed from here.
+  return []
 }
 
 function menuKeys(k: KeyEvent): AppAction[] {

@@ -30,6 +30,7 @@ export const menus: Menu[] = [
     label: 'Tools',
     items: [
       { label: 'Tool inventory', command: 'tools' },
+      { label: 'Plugins', command: 'plugins' },
       { label: 'Help', command: 'help' },
     ],
   },

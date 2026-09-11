@@ -4,8 +4,15 @@ import { fileIndex, filterFiles } from '../src/input/fileIndex.js'
 import { filterTools, toolIndex } from '../src/input/toolIndex.js'
 
 describe('commands', () => {
-  it('exposes the five slash commands', () => {
-    expect(commands.map((c) => c.name)).toEqual(['new', 'resume', 'clear', 'tools', 'help'])
+  it('exposes the six slash commands', () => {
+    expect(commands.map((c) => c.name)).toEqual([
+      'new',
+      'resume',
+      'clear',
+      'tools',
+      'plugins',
+      'help',
+    ])
   })
 
   it('filterCommands matches by prefix or description', () => {
