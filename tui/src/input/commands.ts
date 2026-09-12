@@ -8,7 +8,7 @@ export interface Command {
 
 export const commands: Command[] = [
   { name: 'new', desc: 'start a fresh session', kb: 'Ctrl+N' },
-  { name: 'resume', desc: 'resume a past session', kb: 'Ctrl+R' },
+  { name: 'resume', desc: 'resume a past session by id', kb: 'Ctrl+R' },
   { name: 'clear', desc: 'clear the viewport', kb: '' },
   { name: 'tools', desc: 'open the tool inventory', kb: '' },
   { name: 'plugins', desc: 'open the plugin registry', kb: '' },

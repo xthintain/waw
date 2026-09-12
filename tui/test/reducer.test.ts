@@ -116,6 +116,23 @@ describe('appReducer — commands', () => {
     expect(s.metrics.model).toBe('deepseek-ai/DeepSeek-V4-Flash-0731')
   })
 
+  it('/clear empties the viewport and returns the agent to idle', () => {
+    let s = appReducer(initialState(), { type: 'append', block: { kind: 'text', text: 'x' } })
+    s = appReducer(s, { type: 'runCommand', name: 'clear' })
+    expect(s.blocks).toHaveLength(0)
+    expect(s.agentState).toBe('idle')
+  })
+
+  it('/resume emits a recent-sessions meta block and a text hint', () => {
+    const s = appReducer(initialState(), { type: 'runCommand', name: 'resume' })
+    expect(s.agentState).toBe('done')
+    expect(s.blocks[0]).toMatchObject({ kind: 'meta', text: 'recent sessions' })
+    expect(s.blocks[1]).toMatchObject({
+      kind: 'text',
+      text: '/resume <id> to restore a session (see ~/.waw/tui/sessions)',
+    })
+  })
+
   it('/tools docks a right pane', () => {
     const s = appReducer(initialState(), { type: 'runCommand', name: 'tools' })
     expect(s.layout.panes).toContainEqual({ id: 'tools', title: 'tools', edge: 'right' })

@@ -272,7 +272,7 @@ function runCommand(state: AppState, name: string): AppState {
         blocks: [
           ...state.blocks,
           { kind: 'meta', text: 'recent sessions' },
-          { kind: 'text', text: '(sessions — wired to service, backend pending)' },
+          { kind: 'text', text: '/resume <id> to restore a session (see ~/.waw/tui/sessions)' },
         ],
       }
     case 'plugins':
