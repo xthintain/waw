@@ -1,15 +1,19 @@
 import type { AgentEvent } from './events.js'
 import { initialState } from '../ui-state/reducer.js'
 import type { AppState } from '../ui-state/reducer.js'
+import { loadConfig } from '../config/index.js'
+import type { AppConfig } from '../config/index.js'
+import { createComposition } from '../agent/composition.js'
 import { defectMounts } from '../plugin/demo/defect.js'
+import { saveSession, newSessionId, titleFrom } from '../local/history.js'
+import type { RunParams, TurnSnapshot } from '../agent/types.js'
 
 /**
  * The agent event feed — the frontend consumes `AgentEvent`s from here. The
  * agent's generated token/tool content is the BACKEND SERVICE's job (or, later,
  * the plugin/kernel ecosystem); this interface is the seam where that stream
- * plugs in. The default `localFeed()` is a frontend-owned placeholder so the app
- * is demonstrably alive without faking an LLM — it labels every block as
- * backend-pending.
+ * plugs in. The default `kernelFeed()` builds a real kernel via
+ * `createComposition(config)` so the app is driven by the agent runner.
  */
 export interface Feed {
   /** Subscribe to streamed events. Returns an unsubscribe function. */
@@ -22,62 +26,81 @@ export interface Feed {
   cancel(): void
 }
 
-export interface LocalFeedOptions {
-  /** When true, emit every event synchronously (deterministic for tests). */
-  immediate?: boolean
-  /** Base delay between events in ms (default 45). */
-  step?: number
+/** Boot the demo plugin ecosystem + baseline metrics (stub demo surfacing; Spec B replaces). */
+function bootEvents(): AgentEvent[] {
+  return [
+    ...defectMounts.map((request) => ({ type: 'pluginMount', request }) as AgentEvent),
+    { type: 'metrics', metrics: { ctxUsed: 6_000 } },
+  ]
 }
 
-const truncate = (s: string, n = 28) => (s.length > n ? `${s.slice(0, n)}…` : s)
-
-/**
- * A frontend-owned placeholder feed. On `run(prompt)` it streams a clearly-
- * labeled placeholder agent turn (open → placeholder text → meta → close) so
- * the stream proves the wiring; the real service feed replaces this one file.
- */
-export function localFeed(opts: LocalFeedOptions = {}): Feed {
+/** Build the live feed from a real agent kernel. `config` defaults to `loadConfig()`. */
+export function kernelFeed(config?: AppConfig): Feed {
+  const cfg = config ?? loadConfig()
+  const kernel = createComposition(cfg)
   const subs = new Set<(e: AgentEvent) => void>()
-  let timers: ReturnType<typeof setTimeout>[] = []
+  const pending = new Map<string, { resolve: (answer: string) => void }>()
+  let controller: AbortController | null = null
+  let sessionId: string | null = null
+  let startedAt = 0
 
   const emit = (e: AgentEvent) => subs.forEach((cb) => cb(e))
 
   return {
     subscribe(cb) {
       subs.add(cb)
-      // The demo plugin ecosystem surfaces at boot: every defect mount claims its
-      // slot, then a baseline metrics snapshot keeps the topbar widget populated.
-      defectMounts.forEach((request) => emit({ type: 'pluginMount', request }))
-      emit({ type: 'metrics', metrics: { ctxUsed: 6000 } })
+      bootEvents().forEach(emit)
       return () => subs.delete(cb)
     },
     run(prompt) {
-      const seq: AgentEvent[] = [
-        { type: 'state', state: 'run' },
-        { type: 'block', block: { kind: 'open', label: 'agent' } },
-        {
-          type: 'block',
-          block: {
-            kind: 'text',
-            text: `(agent — wired to service, backend pending) · "${truncate(prompt)}"`,
-          },
-        },
-        { type: 'block', block: { kind: 'meta', text: '⋯ agent stream · service TBD' } },
-        { type: 'block', block: { kind: 'close' } },
-        { type: 'state', state: 'done' },
-      ]
-      if (opts.immediate) {
-        seq.forEach(emit)
-        return
+      if (controller) return // a run is already active
+      controller = new AbortController()
+      if (!sessionId) {
+        sessionId = newSessionId()
+        startedAt = Date.now()
       }
-      const step = opts.step ?? 45
-      timers = seq.map((e, i) => setTimeout(() => emit(e), step * i))
+      const messages: RunParams['messages'] = []
+      const params = {
+        prompt,
+        signal: controller.signal,
+        messages,
+        onHtl: (id: string) =>
+          new Promise<string>((resolve) => {
+            pending.set(id, { resolve })
+          }),
+        onTurnEnd: (snap: TurnSnapshot) => {
+          void saveSession(cfg.configDir, {
+            meta: {
+              id: sessionId!,
+              title: titleFrom(snap.title),
+              createdAt: startedAt,
+              updatedAt: Date.now(),
+              workspaceRoot: cfg.workspaceRoot,
+            },
+            messages: snap.messages,
+            blocks: snap.blocks,
+          })
+        },
+      }
+      void (async () => {
+        for await (const e of kernel.run(params)) emit(e)
+      })()
+        .catch((err) => {
+          emit({ type: 'state', state: 'err' })
+          void err
+        })
+        .finally(() => {
+          controller = null
+        })
     },
-    respond() {},
+    respond(id, answer) {
+      const p = pending.get(id)
+      if (!p) return
+      p.resolve(answer)
+      pending.delete(id)
+    },
     cancel() {
-      timers.forEach(clearTimeout)
-      timers = []
-      subs.clear()
+      controller?.abort() // do NOT clear subs — a later run() reuses them
     },
   }
 }

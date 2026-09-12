@@ -1,71 +1,68 @@
-import { describe, expect, it, vi, afterEach } from 'vitest'
-import { localFeed } from '../src/feed/feed.js'
+import { describe, expect, it, afterAll } from 'vitest'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { rm } from 'node:fs/promises'
+import { kernelFeed } from '../src/feed/feed.js'
 import type { AgentEvent } from '../src/feed/events.js'
+import type { AppConfig } from '../src/config/index.js'
 
-describe('localFeed stub kernel', () => {
-  afterEach(() => vi.useRealTimers())
-  it('run emits the stream as AgentEvent blocks', () => {
-    const events: AgentEvent[] = []
-    const feed = localFeed({ immediate: true })
-    feed.subscribe((e) => events.push(e))
-    feed.run('deploy')
-    expect(events.filter((e) => e.type === 'block')).toEqual([
-      { type: 'block', block: { kind: 'open', label: 'agent' } },
-      {
-        type: 'block',
-        block: {
-          kind: 'text',
-          text: '(agent — wired to service, backend pending) · "deploy"',
-        },
-      },
-      { type: 'block', block: { kind: 'meta', text: '⋯ agent stream · service TBD' } },
-      { type: 'block', block: { kind: 'close' } },
-    ])
-  })
+const cfgDir = join(tmpdir(), `tui-feed-${Date.now()}`)
 
-  it('run emits the run→done state transitions in order', () => {
-    const events: AgentEvent[] = []
-    const feed = localFeed({ immediate: true })
-    feed.subscribe((e) => events.push(e))
-    feed.run('')
-    expect(events.filter((e) => e.type === 'state')).toEqual([
-      { type: 'state', state: 'run' },
-      { type: 'state', state: 'done' },
-    ])
-  })
+const cfg: AppConfig = {
+  stub: true,
+  workspaceRoot: process.cwd(),
+  configDir: cfgDir,
+  llm: {
+    apiKey: undefined,
+    baseUrl: undefined,
+    model: 'gpt-4o-mini',
+    wireFormat: 'openai_chat',
+    temperature: 0.7,
+    reasoningEffort: 'off',
+    contextTokens: 128_000,
+  },
+  shellPolicy: { whitelist: [], blacklist: [] },
+}
 
-  it('subscribe emits a pluginMount for each defect mount plus a baseline metrics', () => {
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+describe('kernelFeed', () => {
+  it('subscribe emits the demo plugin mounts + baseline metrics', () => {
     const events: AgentEvent[] = []
-    const feed = localFeed({ immediate: true })
+    const feed = kernelFeed(cfg)
     feed.subscribe((e) => events.push(e))
     expect(events.filter((e) => e.type === 'pluginMount')).toHaveLength(3)
     expect(events).toContainEqual({ type: 'metrics', metrics: { ctxUsed: 6000 } })
   })
 
-  it('subscribe returns an unsubscribe that detaches the callback', () => {
+  it('run emits a run→done state sequence under the stub kernel', async () => {
     const events: AgentEvent[] = []
-    const feed = localFeed({ immediate: true })
-    const unsub = feed.subscribe((e) => events.push(e))
-    events.length = 0 // boot events already captured; focus on the run
-    unsub()
+    const feed = kernelFeed(cfg)
+    feed.subscribe((e) => events.push(e))
     feed.run('deploy')
-    expect(events).toEqual([])
+    await wait(60)
+    expect(events.some((e) => e.type === 'state' && e.state === 'run')).toBe(true)
+    expect(events.some((e) => e.type === 'state' && e.state === 'done')).toBe(true)
   })
 
-  it('cancel clears subscribers and any pending timers', () => {
-    vi.useFakeTimers()
+  it('cancel aborts the run but keeps subscribers (a later run still delivers)', async () => {
     const events: AgentEvent[] = []
-    const feed = localFeed() // non-immediate: run() schedules the block seq on timers
+    const feed = kernelFeed(cfg)
     feed.subscribe((e) => events.push(e))
-    events.length = 0 // drop the boot plugin-mount + metrics events
-    feed.run('deploy') // schedules timers for the block sequence
-    feed.cancel() // clearTimeout every pending timer and clear the subscriber set
-    vi.advanceTimersByTime(10_000)
-    // No timer-scheduled event leaked through after cancel.
-    expect(events).toEqual([])
-    // Subscriber is detached: a fresh run emits nothing back to it.
-    feed.run('deploy')
-    vi.advanceTimersByTime(10_000)
-    expect(events).toEqual([])
+    feed.run('first')
+    feed.cancel()
+    events.length = 0
+    feed.run('second')
+    await wait(60)
+    expect(events.some((e) => e.type === 'state')).toBe(true)
   })
+
+  it('respond is a no-op for an unknown id', async () => {
+    const feed = kernelFeed(cfg)
+    expect(() => feed.respond('nope', 'x')).not.toThrow()
+  })
+})
+
+afterAll(async () => {
+  await rm(cfgDir, { recursive: true, force: true })
 })

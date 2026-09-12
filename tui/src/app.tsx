@@ -3,7 +3,7 @@ import { Box, useInput } from 'ink'
 import type { Key } from 'ink'
 import { appReducer, initialState } from './ui-state/reducer.js'
 import type { AppAction } from './ui-state/reducer.js'
-import { demoState, localFeed } from './feed/feed.js'
+import { demoState, kernelFeed } from './feed/feed.js'
 import type { Feed } from './feed/feed.js'
 import { keyToActions } from './input/keys.js'
 import type { KeyEvent } from './input/keys.js'
@@ -65,7 +65,7 @@ export function App({ demo = false, feed: feedProp }: { demo?: boolean; feed?: F
   // Feed: the stream's event source. Submit drives it; boot subscribe emits the
   // plugin-mount + metrics baseline that surfaces the demo ecosystem. `feedProp`
   // is a test seam — a feed whose subscribe emits a hitl event up front.
-  const feed = useMemo(() => feedProp ?? localFeed(), [feedProp])
+  const feed = useMemo(() => feedProp ?? kernelFeed(), [feedProp])
 
   // Layout persistence: hydrate once, then save on reorder/dock changes. The
   // hydrate effect MUST run before the feed subscription effect — it sets the
