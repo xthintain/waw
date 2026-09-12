@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { LlmReasoningEffort, LlmWireFormat } from '@waw/llm-compat'
+import { DEFAULT_BLACKLIST } from '../agent/shell-policy.js'
 
 export interface AppConfig {
   stub: boolean
@@ -34,11 +35,21 @@ interface LlmFileShape {
   contextTokens?: number
 }
 
+interface ShellPolicyFileShape {
+  whitelist?: string[]
+  blacklist?: string[]
+}
+
+interface FileShape {
+  llm?: LlmFileShape
+  shellPolicy?: ShellPolicyFileShape
+}
+
 /** Read config.json if present; never throws on missing/parse error. */
-function readFileConfig(configDir: string): { llm?: LlmFileShape } {
+function readFileConfig(configDir: string): FileShape {
   try {
     const text = readFileSync(join(configDir, 'config.json'), 'utf8')
-    return JSON.parse(text) as { llm?: LlmFileShape }
+    return JSON.parse(text) as FileShape
   } catch {
     return {}
   }
@@ -77,6 +88,11 @@ export function loadConfig(
       reasoningEffort,
       contextTokens: num(env.WAW_LLM_CONTEXT_TOKENS) ?? file.llm?.contextTokens ?? 128_000,
     },
-    shellPolicy: { whitelist: [], blacklist: [] },
+    shellPolicy: {
+      whitelist: file.shellPolicy?.whitelist ?? [],
+      blacklist: file.shellPolicy?.blacklist
+        ? [...file.shellPolicy.blacklist]
+        : [...DEFAULT_BLACKLIST],
+    },
   }
 }

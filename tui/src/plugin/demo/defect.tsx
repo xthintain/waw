@@ -3,7 +3,7 @@ import type { MountRequest, PluginUIRender } from '../model.js'
 
 /**
  * A frontend-owned sample plugin that proves the ecosystem wiring — the analog
- * of `localFeed()`. It claims all three slots and self-reports its lifecycle
+ * of `kernelFeed()`. It claims all three slots and self-reports its lifecycle
  * + child PIDs. The real backend plugin service mounts a plugin the same way.
  */
 

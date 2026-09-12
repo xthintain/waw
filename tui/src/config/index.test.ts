@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { loadConfig, resolveConfigDir } from './index.js'
+import { DEFAULT_BLACKLIST } from '../agent/shell-policy.js'
 import { tmpdir } from 'node:os'
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,6 +14,25 @@ describe('loadConfig', () => {
     expect(cfg.llm.temperature).toBe(0.7)
     expect(cfg.llm.reasoningEffort).toBe('off')
     expect(cfg.llm.contextTokens).toBe(128_000)
+    // shell blacklist must default to the destructive-command gate (not empty).
+    expect(cfg.shellPolicy.whitelist).toEqual([])
+    expect(cfg.shellPolicy.blacklist).toEqual(DEFAULT_BLACKLIST)
+    expect(cfg.shellPolicy.blacklist).not.toBe(DEFAULT_BLACKLIST)
+  })
+
+  it('lets config.json override shellPolicy over the defaults', () => {
+    const dir = join(tmpdir(), `tui-config-${Date.now()}`)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'config.json'),
+      JSON.stringify({
+        llm: { apiKey: 'file-key' },
+        shellPolicy: { whitelist: ['ls *'], blacklist: ['rm -rf *'] },
+      }),
+    )
+    const cfg = loadConfig({}, dir)
+    expect(cfg.shellPolicy.whitelist).toEqual(['ls *'])
+    expect(cfg.shellPolicy.blacklist).toEqual(['rm -rf *'])
   })
 
   it('reads config.json when present', () => {

@@ -39,7 +39,10 @@ export function kernelFeed(config?: AppConfig): Feed {
   const cfg = config ?? loadConfig()
   const kernel = createComposition(cfg)
   const subs = new Set<(e: AgentEvent) => void>()
-  const pending = new Map<string, { resolve: (answer: string) => void }>()
+  const pending = new Map<
+    string,
+    { resolve: (answer: string) => void; reject: (err: Error) => void }
+  >()
   let controller: AbortController | null = null
   let sessionId: string | null = null
   let startedAt = 0
@@ -65,8 +68,8 @@ export function kernelFeed(config?: AppConfig): Feed {
         signal: controller.signal,
         messages,
         onHtl: (id: string) =>
-          new Promise<string>((resolve) => {
-            pending.set(id, { resolve })
+          new Promise<string>((resolve, reject) => {
+            pending.set(id, { resolve, reject })
           }),
         onTurnEnd: (snap: TurnSnapshot) => {
           void saveSession(cfg.configDir, {
@@ -100,6 +103,9 @@ export function kernelFeed(config?: AppConfig): Feed {
       pending.delete(id)
     },
     cancel() {
+      // Reject any pending HITL so the kernel's awaits unwedge instead of hanging.
+      for (const { reject } of pending.values()) reject(new Error('aborted'))
+      pending.clear()
       controller?.abort() // do NOT clear subs — a later run() reuses them
     },
   }

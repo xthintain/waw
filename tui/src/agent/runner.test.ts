@@ -6,7 +6,10 @@ import { RunToolSurface } from './tool-surface.js'
 import { ToolExecutor } from './tool-executor.js'
 import { registerEchoTool } from './tools/echo.js'
 import { registerAskHumanTool } from './tools/ask-human.js'
+import type { LlmMessage } from '@waw/llm-compat'
 import type { AgentEvent } from '../feed/events.js'
+
+type AssistantMsg = Extract<LlmMessage, { role: 'assistant' }>
 
 function buildDeps() {
   const registry = new ToolRegistry()
@@ -55,11 +58,12 @@ describe('runAgent', () => {
 
   it('executes an echo tool call and feeds the result back', async () => {
     const deps = buildDeps()
+    const messages: Parameters<typeof runAgent>[0]['messages'] = []
     const events = await collect(
       {
         prompt: 'say hi',
         signal: new AbortController().signal,
-        messages: [],
+        messages,
         tools: () => [],
         workspaceRoot: deps.workspaceRoot,
         onHtl: async () => 'no',
@@ -68,5 +72,69 @@ describe('runAgent', () => {
     )
     const toolBlocks = events.filter((e) => e.type === 'block' && e.block.kind === 'tool')
     expect(toolBlocks.length).toBeGreaterThanOrEqual(1)
+
+    // The producing assistant message must be persisted so prepareMessagesForWire
+    // can match the tool result to its call (regression: it was missing).
+    const assistantMsg = messages.find((m): m is AssistantMsg => {
+      if (m.role !== 'assistant') return false
+      return m.tool_calls?.some((tc) => tc.id === 'stub-1') ?? false
+    })
+    expect(assistantMsg).toBeDefined()
+    expect(assistantMsg?.tool_calls?.[0]?.function.name).toBe('misc::echo')
+    expect(assistantMsg?.tool_calls?.[0]?.function.arguments).toContain('say hi')
+    // The tool result must follow its assistant producer in the array.
+    let toolIdx = -1
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i]?.role === 'tool') {
+        toolIdx = i
+        break
+      }
+    }
+    const asstIdx = messages.findIndex((m) => m === assistantMsg)
+    expect(asstIdx).toBeGreaterThanOrEqual(0)
+    expect(toolIdx).toBeGreaterThan(asstIdx)
   })
+
+  it('cancel during a pending HITL unwedges the generator instead of hanging', async () => {
+    const deps = buildDeps()
+    deps.llm = {
+      async *stream() {
+        yield { type: 'text', text: 'please confirm' }
+        yield {
+          type: 'tool_call',
+          tool: 'misc::ask_human',
+          args: { question: 'proceed?' },
+          callId: 'h1',
+        }
+      },
+    }
+    const ac = new AbortController()
+    // onHtl never resolves on its own — only the abort unblocks the await.
+    const it = runAgent(
+      {
+        prompt: 'go',
+        signal: ac.signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: () => new Promise<string>(() => {}),
+      },
+      deps,
+    )[Symbol.asyncIterator]()
+
+    // Drive to the HITL yield, then abort.
+    const events: AgentEvent[] = []
+    let r = await it.next()
+    while (!r.done && r.value.type !== 'hitl') {
+      events.push(r.value)
+      r = await it.next()
+    }
+    expect(r.value).toMatchObject({ type: 'hitl' })
+    ac.abort()
+
+    // The generator must complete with an err state, not hang on the HITL await.
+    const rest: AgentEvent[] = []
+    for (let rr = await it.next(); !rr.done; rr = await it.next()) rest.push(rr.value)
+    expect(rest.some((e) => e.type === 'state' && e.state === 'err')).toBe(true)
+  }, 10_000)
 })

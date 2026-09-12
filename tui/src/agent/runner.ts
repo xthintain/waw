@@ -18,7 +18,7 @@ export interface RunnerDeps {
 
 interface PendingToolCall {
   tool: string
-  args: Record<string, unknown>
+  args: unknown
   callId: string
 }
 
@@ -28,7 +28,20 @@ function itemBlock(item: LlmStreamItem): StreamBlock | null {
   return null
 }
 
-/** One LLM turn: stream items into blocks (recorded for the snapshot) + collect tool calls. */
+/** Reconstruct the `arguments` string for an assistant tool_call without double-encoding. */
+function toolArgsString(args: unknown): string {
+  if (typeof args === 'string') return args
+  if (args && typeof args === 'object' && '_raw' in args && typeof args._raw === 'string') {
+    return args._raw
+  }
+  return JSON.stringify(args ?? {})
+}
+
+/**
+ * One LLM turn: stream items into blocks (recorded for the snapshot) + collect
+ * tool calls, then push an `assistant` message capturing the turn so
+ * `prepareMessagesForWire` can match each tool result to its producing call.
+ */
 async function* llmTurn(
   deps: RunnerDeps,
   messages: LlmMessage[],
@@ -43,6 +56,7 @@ async function* llmTurn(
   }
 
   const calls: PendingToolCall[] = []
+  let textAcc = ''
   for await (const item of deps.llm.stream(messages, params.signal, params.tools(), {
     systemPrompt: deps.systemPrompt,
   })) {
@@ -52,14 +66,48 @@ async function* llmTurn(
       yield { type: 'block', block: b }
     }
     if (item.type === 'tool_call') {
-      calls.push({
-        tool: item.tool,
-        args: item.args as Record<string, unknown>,
-        callId: item.callId,
-      })
+      calls.push({ tool: item.tool, args: item.args, callId: item.callId })
+    } else if (item.type === 'text') {
+      textAcc += item.text
     }
   }
+
+  if (calls.length > 0 || textAcc.trim()) {
+    const content = textAcc.trim()
+    const assistant: LlmMessage = { role: 'assistant' }
+    if (content) assistant.content = content
+    if (calls.length > 0) {
+      assistant.tool_calls = calls.map((c) => ({
+        id: c.callId,
+        type: 'function' as const,
+        function: { name: c.tool, arguments: toolArgsString(c.args) },
+      }))
+    }
+    messages.push(assistant)
+  }
   return calls
+}
+
+/** Resolve a HITL answer or reject quickly when the run signal aborts. */
+function raceWithSignal<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Error('aborted'))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      signal.removeEventListener('abort', onAbort)
+      reject(new Error('aborted'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    p.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(v)
+      },
+      (e) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(e)
+      },
+    )
+  })
 }
 
 /** Extract the JSON payload for approval detection (or pass through the raw result). */
@@ -98,19 +146,24 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
         let result: CallToolResult
 
         if (tc.tool === ASK_HUMAN_TOOL) {
-          const q = String(tc.args.question ?? '')
+          const q = String((tc.args as Record<string, unknown>).question ?? '')
           const id = `hitl-${tc.callId}`
           const answerPromise = params.onHtl(id, q)
           yield { type: 'hitl', id, prompt: q }
-          result = { content: [{ type: 'text', text: await answerPromise }] }
+          result = {
+            content: [{ type: 'text', text: await raceWithSignal(answerPromise, params.signal) }],
+          }
         } else {
-          const raw = await deps.executor.call(tc.tool, tc.args, ctx)
+          const raw = await deps.executor.call(tc.tool, tc.args as Record<string, unknown>, ctx)
           const approval = detectToolApproval(tc.callId, parseToolPayload(raw))
           if (approval) {
             const answerPromise = params.onHtl(approval.hitl.id, approval.hitl.prompt)
             yield { type: 'hitl', id: approval.hitl.id, prompt: approval.hitl.prompt }
-            if (parseHtlAnswer(await answerPromise)) {
-              result = await deps.executor.call(tc.tool, tc.args, { ...ctx, ...approval.retryCtx })
+            if (parseHtlAnswer(await raceWithSignal(answerPromise, params.signal))) {
+              result = await deps.executor.call(tc.tool, tc.args as Record<string, unknown>, {
+                ...ctx,
+                ...approval.retryCtx,
+              })
             } else {
               result = deniedApprovalResult(approval.denyText)
             }
