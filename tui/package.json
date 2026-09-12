@@ -19,6 +19,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@waw/llm-compat": "workspace:*",
     "ink": "^7.1.1",
     "react": "^19.3.0"
   },

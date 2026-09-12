@@ -364,6 +364,9 @@ importers:
 
   tui:
     dependencies:
+      '@waw/llm-compat':
+        specifier: workspace:*
+        version: link:../packages/llm-compat
       ink:
         specifier: ^7.1.1
         version: 7.1.1(@types/react@19.2.18)(react@19.3.0)
