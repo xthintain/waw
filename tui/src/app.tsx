@@ -3,7 +3,7 @@ import { Box, useInput } from 'ink'
 import type { Key } from 'ink'
 import { appReducer, initialState } from './ui-state/reducer.js'
 import type { AppAction } from './ui-state/reducer.js'
-import { demoState, kernelFeed } from './feed/feed.js'
+import { kernelFeed } from './feed/feed.js'
 import type { Feed } from './feed/feed.js'
 import { keyToActions } from './input/keys.js'
 import type { KeyEvent } from './input/keys.js'
@@ -55,16 +55,14 @@ function toKeyEvent(input: string, key: Key): KeyEvent {
  * here is frontend interactivity. The plugin host is created against the same
  * dispatch, so a plugin's mount/status/open become regular reducer actions.
  */
-export function App({ demo = false, feed: feedProp }: { demo?: boolean; feed?: Feed }) {
-  const [state, dispatch] = useReducer(appReducer, undefined, () =>
-    demo ? demoState() : initialState(),
-  )
+export function App({ feed: feedProp }: { feed?: Feed }) {
+  const [state, dispatch] = useReducer(appReducer, undefined, () => initialState())
   const stateRef = useRef(state)
   stateRef.current = state
 
-  // Feed: the stream's event source. Submit drives it; boot subscribe emits the
-  // plugin-mount + metrics baseline that surfaces the demo ecosystem. `feedProp`
-  // is a test seam — a feed whose subscribe emits a hitl event up front.
+  // Feed: the stream's event source. Submit drives it; a real kernel may emit
+  // plugin-mount / metrics events as it runs. `feedProp` is a test seam — a feed
+  // whose subscribe emits a hitl event up front.
   const feed = useMemo(() => feedProp ?? kernelFeed(), [feedProp])
 
   // Layout persistence: hydrate once, then save on reorder/dock changes. The

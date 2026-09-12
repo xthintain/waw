@@ -137,4 +137,65 @@ describe('runAgent', () => {
     for (let rr = await it.next(); !rr.done; rr = await it.next()) rest.push(rr.value)
     expect(rest.some((e) => e.type === 'state' && e.state === 'err')).toBe(true)
   }, 10_000)
+
+  it('emits hitl then hitlDone once the human answer resolves', async () => {
+    const deps = buildDeps()
+    let calls = 0
+    deps.llm = {
+      async *stream() {
+        calls++
+        if (calls === 1) {
+          yield { type: 'text', text: 'confirm?' }
+          yield {
+            type: 'tool_call',
+            tool: 'misc::ask_human',
+            args: { question: 'proceed?' },
+            callId: 'h2',
+          }
+        } else {
+          yield { type: 'text', text: 'done' }
+        }
+      },
+    }
+    const events = await collect(
+      {
+        prompt: 'ask',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'yes',
+      },
+      deps,
+    )
+    const hitls = events.filter((e) => e.type === 'hitl')
+    const dones = events.filter((e) => e.type === 'hitlDone')
+    expect(hitls).toHaveLength(1)
+    const hitl = hitls[0] as Extract<AgentEvent, { type: 'hitl' }>
+    expect(hitl.prompt).toBe('proceed?')
+    expect(dones).toEqual([{ type: 'hitlDone', id: hitl.id }])
+    // hitlDone must arrive after the prompt was shown, not before.
+    expect(events.findIndex((e) => e.type === 'hitl')).toBeLessThan(
+      events.findIndex((e) => e.type === 'hitlDone'),
+    )
+  })
+
+  it('emits a metrics event carrying the context used each turn', async () => {
+    const deps = buildDeps()
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const metrics = events.filter((e) => e.type === 'metrics')
+    expect(metrics.length).toBeGreaterThanOrEqual(1)
+    const m = metrics[0] as Extract<AgentEvent, { type: 'metrics' }>
+    expect(typeof m.metrics.ctxUsed).toBe('number')
+  })
 })

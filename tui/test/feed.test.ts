@@ -27,12 +27,13 @@ const cfg: AppConfig = {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 describe('kernelFeed', () => {
-  it('subscribe emits the demo plugin mounts + baseline metrics', () => {
+  it('subscribe registers the listener without injecting demo plugin mounts', () => {
     const events: AgentEvent[] = []
     const feed = kernelFeed(cfg)
     feed.subscribe((e) => events.push(e))
-    expect(events.filter((e) => e.type === 'pluginMount')).toHaveLength(3)
-    expect(events).toContainEqual({ type: 'metrics', metrics: { ctxUsed: 6000 } })
+    // The real kernel feed injects no demo plugin/mount or fake metrics on boot.
+    expect(events.filter((e) => e.type === 'pluginMount')).toHaveLength(0)
+    expect(events.filter((e) => e.type === 'metrics')).toHaveLength(0)
   })
 
   it('run emits a run→done state sequence under the stub kernel', async () => {

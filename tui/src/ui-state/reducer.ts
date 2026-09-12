@@ -91,7 +91,7 @@ export type AppAction =
 export const initialMetrics: TopMetrics = {
   model: 'deepseek-ai/DeepSeek-V4-Flash-0731',
   reasoning: 'medium',
-  ctxUsed: 6_000,
+  ctxUsed: 0,
   ctxCap: 128_000,
   compactAt: 80,
   mm: true,

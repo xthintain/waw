@@ -54,6 +54,9 @@ async function* llmTurn(
     messages.length = 0
     messages.push(...comp)
   }
+  // Report the context actually being sent this turn so the metrics chip tracks
+  // real usage (the demo baseline is no longer the only source).
+  yield { type: 'metrics', metrics: { ctxUsed: tokenCount(messages) } }
 
   const calls: PendingToolCall[] = []
   let textAcc = ''
@@ -150,16 +153,19 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
           const id = `hitl-${tc.callId}`
           const answerPromise = params.onHtl(id, q)
           yield { type: 'hitl', id, prompt: q }
-          result = {
-            content: [{ type: 'text', text: await raceWithSignal(answerPromise, params.signal) }],
-          }
+          const answer = await raceWithSignal(answerPromise, params.signal)
+          yield { type: 'hitlDone', id }
+          result = { content: [{ type: 'text', text: answer }] }
         } else {
           const raw = await deps.executor.call(tc.tool, tc.args as Record<string, unknown>, ctx)
           const approval = detectToolApproval(tc.callId, parseToolPayload(raw))
           if (approval) {
-            const answerPromise = params.onHtl(approval.hitl.id, approval.hitl.prompt)
-            yield { type: 'hitl', id: approval.hitl.id, prompt: approval.hitl.prompt }
-            if (parseHtlAnswer(await raceWithSignal(answerPromise, params.signal))) {
+            const id = approval.hitl.id
+            const answerPromise = params.onHtl(id, approval.hitl.prompt)
+            yield { type: 'hitl', id, prompt: approval.hitl.prompt }
+            const answer = await raceWithSignal(answerPromise, params.signal)
+            yield { type: 'hitlDone', id }
+            if (parseHtlAnswer(answer)) {
               result = await deps.executor.call(tc.tool, tc.args as Record<string, unknown>, {
                 ...ctx,
                 ...approval.retryCtx,

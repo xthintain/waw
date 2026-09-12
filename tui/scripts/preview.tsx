@@ -12,22 +12,15 @@ const csi = new RegExp(ESC + '\\[[0-9;]*m', 'g')
 const osc = new RegExp(ESC + '\\][^\\x07]*\\x07', 'g')
 const strip = (s: string) => s.replace(csi, '').replace(osc, '')
 
-const frame = async (demo: boolean) => {
-  const { lastFrame, unmount } = render(<App demo={demo} />)
-  // Wait a tick so the feed-driven `pluginMount` mount flushes — the demo
-  // plugin's topbar widget / docked pane only appear in the frame after the
-  // boot `subscribe` emits them.
+const frame = async () => {
+  const { lastFrame, unmount } = render(<App />)
+  // Let the feed subscription + layout-hydrate effect flush before reading.
   await new Promise((r) => setTimeout(r, 60))
   const out = strip(lastFrame() ?? '')
   unmount()
   return out
 }
 
-const demo = await frame(true)
-const empty = await frame(false)
-console.log('===== DEMO (live stream) =====')
-console.log(demo)
-console.log()
-console.log('===== EMPTY (first run, T0) =====')
-console.log(empty)
+console.log('===== FIRST RUN (T0) =====')
+console.log(await frame())
 process.exit(0)

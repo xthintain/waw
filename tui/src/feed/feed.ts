@@ -1,10 +1,7 @@
 import type { AgentEvent } from './events.js'
-import { initialState } from '../ui-state/reducer.js'
-import type { AppState } from '../ui-state/reducer.js'
 import { loadConfig } from '../config/index.js'
 import type { AppConfig } from '../config/index.js'
 import { createComposition } from '../agent/composition.js'
-import { defectMounts } from '../plugin/demo/defect.js'
 import { saveSession, newSessionId, titleFrom } from '../local/history.js'
 import type { RunParams, TurnSnapshot } from '../agent/types.js'
 
@@ -26,14 +23,6 @@ export interface Feed {
   cancel(): void
 }
 
-/** Boot the demo plugin ecosystem + baseline metrics (stub demo surfacing; Spec B replaces). */
-function bootEvents(): AgentEvent[] {
-  return [
-    ...defectMounts.map((request) => ({ type: 'pluginMount', request }) as AgentEvent),
-    { type: 'metrics', metrics: { ctxUsed: 6_000 } },
-  ]
-}
-
 /** Build the live feed from a real agent kernel. `config` defaults to `loadConfig()`. */
 export function kernelFeed(config?: AppConfig): Feed {
   const cfg = config ?? loadConfig()
@@ -52,7 +41,6 @@ export function kernelFeed(config?: AppConfig): Feed {
   return {
     subscribe(cb) {
       subs.add(cb)
-      bootEvents().forEach(emit)
       return () => subs.delete(cb)
     },
     run(prompt) {
@@ -108,29 +96,5 @@ export function kernelFeed(config?: AppConfig): Feed {
       pending.clear()
       controller?.abort() // do NOT clear subs — a later run() reuses them
     },
-  }
-}
-
-/** A seeded session for the dev preview / tests only — NOT the runtime path. */
-export function demoState(): AppState {
-  return {
-    ...initialState(),
-    agentState: 'run',
-    blocks: [
-      { kind: 'user', text: '部署当前服务' },
-      { kind: 'open', label: 'agent' },
-      { kind: 'thinking', text: '先确认进程数与健康端点，再灰度重启三台网关。' },
-      {
-        kind: 'tool',
-        name: 'shell::ls',
-        status: 'done',
-        duration: '420ms',
-        note: '列出工作区根目录',
-        output: 'docs/ services/ web/ tui/ packages/ infra/',
-      },
-      { kind: 'text', text: '配置三台网关，逐台滚动，等待健康检查通过后切流。' },
-      { kind: 'close' },
-      { kind: 'meta', text: '⋯ 9 lines · 2 tools · ctrl+e expand' },
-    ],
   }
 }

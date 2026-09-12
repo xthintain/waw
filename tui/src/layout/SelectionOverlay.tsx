@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Box } from 'ink'
+import { Box, Text } from 'ink'
 
 /**
  * The layout-mode selection frame. Ink has no absolute positioning, so the
@@ -22,7 +22,9 @@ export function SelectionOverlay({
     <Box borderStyle="round" borderColor="#45E0C0" paddingX={1}>
       <Box>
         {children}
-        <Box>{grabbed ? '⣿' : '⸙'}</Box>
+        <Box>
+          <Text>{grabbed ? '⣿' : '⸙'}</Text>
+        </Box>
       </Box>
     </Box>
   )
