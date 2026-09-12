@@ -6,7 +6,7 @@
 
 ## Agent 内核 → UI 事件契约（AgentEvent）
 
-前端渲染层由**类型化事件流**驱动，而非硬编码路径。`tui/src/feed/events.ts` 定义判别联合 `AgentEvent`：`block` / `state` / `metrics` / `hitl` / `hitlDone` / `pluginMount` / `pluginStatus` / `pluginUnmount`。`Feed` 接口（`tui/src/feed/feed.ts`）只暴露 `subscribe` / `run(prompt)` / `respond(id, answer)` / `cancel`；默认 `localFeed()` 是 **stub 内核**——首次 `subscribe` 即发射 `pluginMount`（挂载 `defect` 三槽位）+ `metrics` 基线，`run` 时发射 `state('run') → block(open/text/meta/close) → state('done')`。
+前端渲染层由**类型化事件流**驱动，而非硬编码路径。`tui/src/feed/events.ts` 定义判别联合 `AgentEvent`：`block` / `state` / `metrics` / `hitl` / `hitlDone` / `pluginMount` / `pluginStatus` / `pluginUnmount`。`Feed` 接口（`tui/src/feed/feed.ts`）只暴露 `subscribe` / `run(prompt)` / `respond(id, answer)` / `cancel`；`kernelFeed(config?)` 是 **真实内核工厂**——内部 `createComposition(config)` 装配 registry + 5 内置工具 + LLM + runner，`run` 经 `kernel.run(params)` 驱动 `AgentEvent` 流，`onTurnEnd` 把快照落盘会话 JSONL（默认 `config` 取 `loadConfig()`）。`subscribe` 仍先回推 `pluginMount`（挂载 `defect` 三槽位）+ `metrics` 基线，`run` 由真实 runner 发射 `state/block/hitl/…`。`localFeed()` 已删除（原 stub 内核不再存在）。
 
 `App`（`tui/src/app.tsx`）只订阅一次 `feed.subscribe(e => mapAgentEvent(e, dispatch, host))`；纯映射器 `mapAgentEvent`（`tui/src/feed/mapper.ts`）把每个事件转为 reducer 动作或 `PluginHost` 调用，因此**插件生态由内核事件驱动**（`defect` 经 `pluginMount` 挂载为顶栏小部件 / 右 dock 面板 / overlay，无硬编码 `registerDefect` 路径）。HITL 亦经事件接线：`hitl` → reducer `setHitl` → 渲染 `HitlPrompt`；提交栏拦截 pending HITL，经 `feed.respond(id, answer)` 回传，`hitlDone` 清空。
 
@@ -143,18 +143,21 @@ tui/src/
   config/       env + config.json → 配置对象（单职责：解析+默认值）
   logging/      @waw/logger 接入 + 落盘默认值（TUI 唯一日志出口）
   agent/        agent 内核（fork 自 agent-service@8cce5c34，独立演进）：
-    composition.ts  createComposition：registry + 工具注册 + LLM 解析 + runner 装配
-    runner.ts       主循环：LLM 流 → 工具调用 → HITL → 回喂 → 结束契约（async generator）
+    composition.ts  createComposition：registry + 5 内置工具注册 + LLM 解析 + runner 装配
+    runner.ts       runAgent 主循环：LLM 流 → 工具调用 → HITL → 回喂 → 结束契约（async generator）
     llm.ts          resolveLlm（config.json + WAW_LLM_* env）→ @waw/llm-compat 透传
-    stub-llm.ts     无 apiKey 降级：echo 工具循环演示
-    approval.ts     shell 审批 gate（SHELL_APPROVAL_REQUIRED payload → HITL）
-    action-queue.ts 运行中插队队列（用户消息合并重发）
-    turn-end.ts     WAW_TURN_END_JSON 流式过滤 + nudge
+    stub-llm.ts     无 apiKey 降级：echo 工具循环演示（可完整体验工具循环）
+    approval.ts     HITL 审批 gate（shell 黑名单 SHELL_APPROVAL_REQUIRED → hitl 事件）
+    shell-policy.ts shell 黑名单/围栏策略（策略与执行分离，可单测）
+    context.ts      上下文管理（截断/压缩，contextTokens 预算）
     system-prompt.ts CLI 身份 + 工具铁律 + AGENTS.md reminder
     agents-md.ts    AGENTS.md/CLAUDE.md 向上收集（到 .git 停）
     run-shell.ts    pwsh 原生执行（EncodedCommand/UTF-16LE/树杀/截断）
-    tools/          ToolRegistry（即 CLI 插件接口）+ 17 工具面（shell/fs/echo/apply_patch/tool::*/plugin::*）
-    plugin-hub/     PluginHubService：MCP stdio 生命周期（bootstrap 检查/惰性拉起/闲置回收/dispose）+ PluginHubStore
+    tool-registry.ts ToolRegistry：register(def, handler)，即 CLI 插件/工具扩展点
+    tool-executor.ts ToolExecutor：执行已注册工具并回喂结果
+    tool-surface.ts  RunToolSurface：对模型的广告面（内置始终完整 schema）
+    types.ts        RunParams / ToolDefinition / CallToolResult / PendingHitl / TurnSnapshot
+    tools/          5 内置工具：shell::exec / fs::read_file / fs::write_file / misc::echo / misc::ask_human
   local/        history.ts：会话 JSONL 存取 + resume 块快照（纯逻辑）
   state/        zustand stores（chat 块 + 滚动 offset / run-controller 驱动）+ git-status.ts（零 spawn 分支）
   ui/           全屏渲染层：
@@ -167,29 +170,17 @@ tui/src/
 tui/test/       逻辑单测（帧预算/视口管线/帧高 smoke/store/runner 全链/pwsh 双套/history/配置）
 ```
 
-### 内置工具面（v1，共 17 个）
+### 内置工具面（v1，共 5 个）
 
-| 工具                | 说明                                                                    |
-| ------------------- | ----------------------------------------------------------------------- |
-| `shell::exec`       | pwsh 原生执行（黑名单→HITL 审批；cwd 强制落工作区根）                   |
-| `fs::read_file`     | 读工作区内文件（路径围栏 resolvePathAgainstRoots）                      |
-| `fs::write_file`    | 写文件（默认创建父目录；围栏同上）                                      |
-| `misc::echo`        | stub 演示用（真实模型下无意义，保留演示工具循环 UI）                    |
-| `misc::ask_human`   | 向用户提问（HITL，runner 拦截为 human_in_the_loop 事件）                |
-| `cmd::apply_patch`  | 应用补丁（unified diff 走 git apply；Codex `*** Begin Patch` 本地应用） |
-| `tool::search`      | 搜索已发现的扩展工具简要（不含内置）                                    |
-| `tool::load`        | 加载扩展工具详细用法到本轮上下文并加入 tools[]（拉起外部进程）          |
-| `shell::register`   | 注册临时 shell 模板工具（`{{arg}}` 插值，本轮自动 load）                |
-| `shell::disable`    | 临时禁用本会话工具广告（不可禁用元工具）                                |
-| `shell::enable`     | 重新启用此前禁用的工具（空则启用全部）                                  |
-| `shell::list`       | 列出本轮工具广告状态（enabled / disabled / advertised）                 |
-| `plugin::list`      | 列出插件 Hub（loaded / useCount / toolCount）                           |
-| `plugin::configure` | 更新已安装插件配置（name/description/env；version 仅记录元数据）        |
-| `plugin::reload`    | 重载插件（传 id 重载单个；不传重载全部已拉起进程）                      |
-| `plugin::uninstall` | 断开 MCP + 移除 Hub 元数据 + 删除安装目录（仅限插件安装根内）           |
-| `plugin::import`    | 从 Claude（.mcp.json）/ Codex（config.toml）配置文本导入 stdio MCP      |
+| 工具              | 说明                                                  |
+| ----------------- | ----------------------------------------------------- |
+| `shell::exec`     | pwsh 原生执行（黑名单→HITL 审批；cwd 强制落工作区根） |
+| `fs::read_file`   | 读工作区内文件（路径围栏 resolvePathAgainstRoots）    |
+| `fs::write_file`  | 写文件（默认创建父目录；围栏同上）                    |
+| `misc::echo`      | stub 演示用（真实模型下无意义，保留演示工具循环 UI）  |
+| `misc::ask_human` | 向用户提问（HITL，runner 拦截为 hitl 事件）           |
 
-**插件接口 = RunToolSurface 广告面 + PluginHubService**：外部代码拿到 `composition.registry` 后 `register(def, handler)` 即扩展工具；对模型可见的广告面由 `RunToolSurface` 控制（内置工具始终完整 schema；扩展工具需 `tool::load` 广告后才进 `tools[]`），扩展工具进程生命周期（stdio 子进程启动/闲置回收/退出清理）由 `PluginHubService` 管理——启动只检查不拉起，`tool::load`/实际调用才启用，退出时 `RunController.shutdown()` 触发 `hub.dispose()` 关全部子进程。插件元数据落 `~/.waw/tui/plugins.json`，本地目录安装落 `~/.waw/tui/plugins/`（`config.json` 的 `plugins` 段可覆盖两路径；`MCP_SERVERS` 环境变量提供只读 env MCP 配置）。
+**插件/扩展接口**：外部代码拿 `composition.registry.register(def, handler)` 即扩展工具（`ToolRegistry` 即 CLI 插件接口）；对模型可见的广告面由 `RunToolSurface` 控制（内置工具始终完整 schema）。UI 插件宿主在 `tui/src/plugin/`（Spec B 演示）：插件经 `pluginMount` 挂载 `panel`/`topbar`/`overlay` 槽位并自报生命周期，宿主只按报告渲染。MCP stdio 工具生命周期与 `tool::*`/`plugin::*` 系列为后续内容，不在 v1 内核内。
 
 ## Windows pwsh 适配
 
@@ -205,7 +196,7 @@ tui/test/       逻辑单测（帧预算/视口管线/帧高 smoke/store/runner 
 
 ## 已知边界（v1）
 
-- 工具面 17 个（内置 6，含 cmd::apply_patch + 元工具 11：tool::* 2 / shell::* 管理 4 / plugin::* 5），其余工具族（web-search、e2b、browser-use、workflow…）后续经插件接口接入；npm 市场安装、skill（frontmatter）类型仍不支持，只能本地目录安装 / 配置文本导入 stdio MCP。
+- 内置工具面 5 个（shell::exec / fs::read_file / fs::write_file / misc::echo / misc::ask_human）；其余工具族（web-search、e2b、browser-use、workflow…）与 `tool::*`/`plugin::*` 元工具面、npm 市场安装、skill（frontmatter）类型仍不支持，后续经插件接口接入。
 - 无附件上传、无上下文压缩（超限靠 LLM 供应商自身报错）；ctx 计量为 char/4 估计，非供应商精确 usage。
 - **复制/选区**：滚轮经 alternate scroll（1007）转方向键，鼠标完全不被占用——**直接拖选/复制**（终端原生）；退出后主屏无会话内容（alt 缓冲语义），全量历史在 `~/.waw/tui/sessions/*.jsonl`（`/resume` 可回看）。
 - **内存回收**：200 块窗口外的旧工具块释放输出正文（视口上滚可见 released 标记，全量在会话 JSONL）。
