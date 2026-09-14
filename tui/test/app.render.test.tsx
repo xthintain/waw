@@ -13,7 +13,7 @@ describe('App renders (design board chrome + stream)', () => {
     expect(frame).toContain('desktop-vscode')
     // A fresh session opens with the real new-conversation template (program
     // info + changelog), not the demo splash.
-    expect(frame).toContain('CHANGELOG')
+    expect(frame).toContain('Changelog')
     expect(frame).toContain('v0.1.99')
     // The demo splash — branding, tagline, tips, starters — is gone.
     expect(frame).not.toContain('WAW')
