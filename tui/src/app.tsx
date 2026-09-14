@@ -183,20 +183,23 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
           closePlugin={closePlugin}
         />
       </Box>
-      {palette ? (
-        <Palette kind={palette.kind} query={state.input.slice(1)} cursor={palette.cursor} />
-      ) : null}
-      {state.hitl ? <HitlPrompt hitl={state.hitl} /> : null}
-      <TextInput
-        value={state.input}
-        cursor={state.cursor}
-        palette={palette ? (palette.kind === '/' ? '/ commands' : '@ files') : null}
-      />
       <StatusBar
         agentState={state.agentState}
         layoutMode={state.layoutMode}
         grabbing={state.layoutGrabbing}
         palette={palette ? palette.kind : null}
+      />
+      {palette ? (
+        <Palette kind={palette.kind} query={state.input.slice(1)} cursor={palette.cursor} />
+      ) : null}
+      {state.hitl ? <HitlPrompt hitl={state.hitl} /> : null}
+      {/* The input is the LAST rendered line so the terminal cursor (and thus the
+          Windows IME anchor, when typing) sits at the prompt rather than at the
+          frame's bottom-right corner. */}
+      <TextInput
+        value={state.input}
+        cursor={state.cursor}
+        palette={palette ? (palette.kind === '/' ? '/ commands' : '@ files') : null}
       />
     </Box>
   )
