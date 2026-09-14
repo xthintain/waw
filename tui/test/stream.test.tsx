@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { render } from 'ink-testing-library'
 import { Stream, gradientColor, normalizeMarkdown } from '../src/stream/Stream.js'
+import { normalizeAssistantMarkdown } from '../src/lib/normalize-markdown.js'
 import type { StreamBlock } from '../src/ui-state/model.js'
 
 /** Strip ANSI CSI sequences so the asserted text is contiguous. */
@@ -69,6 +70,26 @@ describe('normalizeMarkdown', () => {
     expect(f).toContain('deploy done')
     expect(f).not.toContain('##')
     expect(f).not.toContain('**')
+  })
+})
+
+describe('normalizeAssistantMarkdown (web-native copy)', () => {
+  it('collapses 3+ newlines and trims the end', () => {
+    expect(normalizeAssistantMarkdown('a\n\n\n\nb\n\n')).toBe('a\n\nb')
+  })
+
+  it('unescapes literal \\n and strips zero-width chars', () => {
+    expect(normalizeAssistantMarkdown('line1\\nline2​')).toBe('line1\nline2')
+  })
+
+  it('promotes consecutive colon lines into a list', () => {
+    expect(normalizeAssistantMarkdown('能力：甲\n能力：乙')).toBe('- **能力**：甲\n- **能力**：乙')
+  })
+
+  it('drops a single stray open backtick instead of eating the prose', () => {
+    expect(normalizeAssistantMarkdown('用 `echo` 查看,\n再跑 `git status')).toBe(
+      '用 `echo` 查看,\n再跑 git status',
+    )
   })
 })
 

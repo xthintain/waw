@@ -1,5 +1,6 @@
 import { Box, Text } from 'ink'
 import { theme } from '../theme.js'
+import { normalizeAssistantMarkdown } from '../lib/normalize-markdown.js'
 import type { StreamBlock, ToolStatus } from '../ui-state/model.js'
 
 const toolColor: Record<ToolStatus, string> = {
@@ -169,12 +170,14 @@ function Line({
     case 'thinking':
       return (
         <Text color={theme.think}>
-          ✻ {clipText(normalizeMarkdown(b.text), clipTop, clipBottom)}
+          ✻ {clipText(normalizeMarkdown(normalizeAssistantMarkdown(b.text)), clipTop, clipBottom)}
         </Text>
       )
     case 'text':
       return (
-        <Text color={theme.ink}>{clipText(normalizeMarkdown(b.text), clipTop, clipBottom)}</Text>
+        <Text color={theme.ink}>
+          {clipText(normalizeMarkdown(normalizeAssistantMarkdown(b.text)), clipTop, clipBottom)}
+        </Text>
       )
     case 'tool':
       return <Tool b={b} />
