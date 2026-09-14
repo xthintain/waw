@@ -104,7 +104,12 @@ export function Panes({
             <Pane p={p} plugins={plugins} closePlugin={closePlugin} />
           </Box>
         ))}
-        <Box flexGrow={1}>{center}</Box>
+        {/* Center is a column so its child (stream / welcome card) stretches to
+            the full width via the default `align-items: stretch`; a row wrapper
+            would only give a content-width child, left-aligning a centered card. */}
+        <Box flexGrow={1} flexDirection="column">
+          {center}
+        </Box>
         {right.map((p) => (
           <Box key={p.id} paddingLeft={1}>
             <Pane p={p} plugins={plugins} closePlugin={closePlugin} />
