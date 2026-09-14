@@ -295,8 +295,18 @@ function runCommand(state: AppState, name: string): AppState {
 
 export function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
-    case 'append':
-      return { ...state, blocks: [...state.blocks, action.block] }
+    case 'append': {
+      const b = action.block
+      const blocks = state.blocks
+      const last = blocks[blocks.length - 1]
+      // Coalesce consecutive text chunks so a streamed answer grows as one
+      // wrapping paragraph instead of fragmenting into line-per-token blocks.
+      if (b.kind === 'text' && last?.kind === 'text') {
+        const merged: StreamBlock = { kind: 'text', text: last.text + b.text }
+        return { ...state, blocks: [...blocks.slice(0, -1), merged] }
+      }
+      return { ...state, blocks: [...blocks, b] }
+    }
     case 'setAgentState':
       return { ...state, agentState: action.state }
     case 'setMetrics':

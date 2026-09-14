@@ -53,6 +53,9 @@ export function resolveLlm(cfg: AppConfig): LlmProvider {
         tools,
         reasoningEffort: opts?.reasoningEffort ?? reasoningEffort,
         systemPrompt: opts?.systemPrompt,
+        // 正文逐 chunk 直播（llm-compat 默认挂起到回合结束，那是给 agent-service
+        // 隐藏工具轮规划句用的）；TUI 需要实时滚动。
+        streamContent: true,
       })
     },
   }

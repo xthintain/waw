@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { render } from 'ink-testing-library'
-import { Stream, gradientColor } from '../src/stream/Stream.js'
+import { Stream, gradientColor, normalizeMarkdown } from '../src/stream/Stream.js'
 import type { StreamBlock } from '../src/ui-state/model.js'
 
 /** Strip ANSI CSI sequences so the asserted text is contiguous. */
@@ -31,6 +31,44 @@ describe('gradientColor', () => {
     // In a five-letter word the head and tail are the two ends of the ramp.
     const colors = [0, 1, 2, 3, 4].map((i) => gradientColor(i, 5, 0))
     expect(new Set(colors).size).toBeGreaterThanOrEqual(3)
+  })
+})
+
+describe('normalizeMarkdown', () => {
+  it('strips bold, italic, inline code, and strikethrough', () => {
+    expect(normalizeMarkdown('**bold** and *em* and `code` and ~~gone~~')).toBe(
+      'bold and em and code and gone',
+    )
+  })
+
+  it('collapses heading markers, blockquotes, and list bullets', () => {
+    expect(normalizeMarkdown('# Heading\n## Sub\n> quote\n- one\n- two\n3. three')).toBe(
+      'Heading\nSub\nquote\none\ntwo\nthree',
+    )
+  })
+
+  it('renders links and images as their text, and unwraps code fences', () => {
+    expect(normalizeMarkdown('[docs](https://a.b) and ![alt](x.png)')).toBe('docs and alt')
+    expect(normalizeMarkdown('```ts\nconst a = 1\n```\nrest')).toBe('const a = 1\nrest')
+  })
+
+  it('keeps plain prose and line breaks intact', () => {
+    expect(normalizeMarkdown('plain text\nwith two lines')).toBe('plain text\nwith two lines')
+  })
+
+  it('normalizes an answer block and renders it as prose (no raw markers)', () => {
+    const blocks: StreamBlock[] = [
+      { kind: 'open', label: 'agent' },
+      { kind: 'text', text: '## Summary\n**deploy** done' },
+      { kind: 'close' },
+    ]
+    const { lastFrame, unmount } = render(<Stream blocks={blocks} />)
+    const f = stripAnsi(lastFrame())
+    unmount()
+    expect(f).toContain('Summary')
+    expect(f).toContain('deploy done')
+    expect(f).not.toContain('##')
+    expect(f).not.toContain('**')
   })
 })
 

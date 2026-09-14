@@ -47,6 +47,45 @@ function lerpColor(a: string, b: string, t: number): string {
 }
 
 /**
+ * Strip common markdown markers so the terminal reads clean prose instead of
+ * raw syntax. Applied to `text`/`thinking` block bodies at render time; the
+ * accumulated streamed text is normalized as a whole, so a marker split across
+ * token chunks still resolves. Handles fenced/inline code, links/images,
+ * bold/italic, headings, blockquotes, thematic breaks, list bullets, and
+ * strikethrough.
+ */
+export function normalizeMarkdown(s: string): string {
+  return (
+    s
+      // Fenced code blocks ```lang\n...``` / ~~~lang\n...~~~ -> inner text.
+      .replace(/```[^\n]*\n([\s\S]*?)```/g, (_m, c: string) => c.replace(/\n$/, ''))
+      .replace(/~~~[^\n]*\n([\s\S]*?)~~~/g, (_m, c: string) => c.replace(/\n$/, ''))
+      // Inline code `code`.
+      .replace(/`([^`]+)`/g, '$1')
+      // Images ![alt](url) -> alt; links [text](url) -> text.
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      // Strikethrough ~~x~~.
+      .replace(/~~([^~]+)~~/g, '$1')
+      // Bold / italic emphasis (non-greedy inner, not mid-word residue).
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/__([^_]+)__/g, '$1')
+      .replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1$2')
+      .replace(/(^|[^_])_([^_]+)_(?!_)/g, '$1$2')
+      // Heading markers at line start and their trailing hashes.
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/[ \t]+#+\s*$/gm, '')
+      // Blockquote markers.
+      .replace(/^>\s?/gm, '')
+      // Thematic break lines.
+      .replace(/^\s*([-*_])\1{2,}\s*$/gm, '')
+      // List bullets (unordered + ordered).
+      .replace(/^\s*[-*+]\s+/gm, '')
+      .replace(/^\s*\d{1,3}[.)]\s+/gm, '')
+  )
+}
+
+/**
  * The label's rolling ramp — accent → sky → think → accent, sampled at `STEPS`
  * colors so a word reads as a smooth gradient instead of three hard bands.
  * Built once; the frame `phase` simply rotates which sample each letter shows.
@@ -128,9 +167,15 @@ function Line({
         </Text>
       )
     case 'thinking':
-      return <Text color={theme.think}>✻ {clipText(b.text, clipTop, clipBottom)}</Text>
+      return (
+        <Text color={theme.think}>
+          ✻ {clipText(normalizeMarkdown(b.text), clipTop, clipBottom)}
+        </Text>
+      )
     case 'text':
-      return <Text color={theme.ink}>{clipText(b.text, clipTop, clipBottom)}</Text>
+      return (
+        <Text color={theme.ink}>{clipText(normalizeMarkdown(b.text), clipTop, clipBottom)}</Text>
+      )
     case 'tool':
       return <Tool b={b} />
     case 'close': {

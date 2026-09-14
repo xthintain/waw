@@ -20,6 +20,23 @@ describe('appReducer', () => {
     expect(s.blocks[0]).toMatchObject({ kind: 'text', text: 'hi' })
   })
 
+  it('append coalesces consecutive text chunks into one growing paragraph', () => {
+    let s = appReducer(initialState(), { type: 'append', block: { kind: 'text', text: 'hello' } })
+    s = appReducer(s, { type: 'append', block: { kind: 'text', text: ' world' } })
+    s = appReducer(s, { type: 'append', block: { kind: 'text', text: '!' } })
+    expect(s.blocks).toHaveLength(1)
+    expect(s.blocks[0]).toMatchObject({ kind: 'text', text: 'hello world!' })
+  })
+
+  it('append does not coalesce across a non-text boundary (tool/thinking)', () => {
+    let s = appReducer(initialState(), { type: 'append', block: { kind: 'text', text: 'hello' } })
+    s = appReducer(s, { type: 'append', block: { kind: 'tool', name: 'x', status: 'run' } })
+    s = appReducer(s, { type: 'append', block: { kind: 'text', text: 'there' } })
+    expect(s.blocks).toHaveLength(3)
+    expect(s.blocks[0]).toMatchObject({ text: 'hello' })
+    expect(s.blocks[2]).toMatchObject({ text: 'there' })
+  })
+
   it('setAgentState updates the pill', () => {
     const s = appReducer(initialState(), { type: 'setAgentState', state: 'run' })
     expect(s.agentState).toBe('run')
