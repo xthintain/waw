@@ -115,3 +115,42 @@ describe('App renders (HITL)', () => {
     expect(frame).not.toContain('deploy-allow-123')
   })
 })
+
+describe('App renders (stream bounded to the viewport)', () => {
+  function stubRows(rows: number | undefined): number | undefined {
+    const prev = (process.stdout as { rows?: number }).rows
+    ;(process.stdout as { rows?: number }).rows = rows
+    return prev
+  }
+
+  it('clips a tall response so the pinned input row stays visible', async () => {
+    const prev = stubRows(20)
+    try {
+      const tallFeed: Feed = {
+        subscribe(cb) {
+          // One open block + one multi-line text block taller than the window.
+          cb({ type: 'block', block: { kind: 'open', label: 'agent' } })
+          const lines = Array.from({ length: 30 }, (_, i) => `line-${i}`)
+          cb({ type: 'block', block: { kind: 'text', text: lines.join('\n') } })
+          cb({ type: 'state', state: 'done' })
+          return () => {}
+        },
+        run() {},
+        respond() {},
+        cancel() {},
+      }
+      const { lastFrame, unmount } = render(<App feed={tallFeed} />)
+      await new Promise((r) => setTimeout(r, 30))
+      const frame = lastFrame()
+      unmount()
+      // The footer (input + shortcuts) must not be squeezed off by the tall block.
+      expect(frame).toContain('enter send')
+      // Newest content is anchored; the oldest line is clipped out.
+      expect(frame).toContain('line-29')
+      expect(frame).not.toContain('line-0')
+      expect(frame).not.toContain('line-15')
+    } finally {
+      stubRows(prev)
+    }
+  })
+})

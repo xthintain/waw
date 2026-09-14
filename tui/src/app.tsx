@@ -10,7 +10,7 @@ import type { KeyEvent } from './input/keys.js'
 import { loadLayout, saveLayout } from './store/layout-store.js'
 import { TopBar } from './shell/TopBar.js'
 import { StatusBar } from './shell/StatusBar.js'
-import { Stream } from './stream/Stream.js'
+import { Stream, fitStream } from './stream/Stream.js'
 import { EmptyState } from './stream/EmptyState.js'
 import { TextInput } from './input/TextInput.js'
 import { Palette } from './input/palette.js'
@@ -156,13 +156,19 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
     typeof process.stdout.rows === 'number' && process.stdout.rows > 0
       ? process.stdout.rows
       : undefined
-  // Bound the stream to the last blocks that fit above the footer so it never
-  // overflows into the pinned input row. `scroll` browses upward from the tail.
+  // Bound the stream to the rows that fit above the footer so a huge block
+  // never overflows into the pinned input row. Bounding is by rendered line
+  // count (a single multi-line text block can be taller than the viewport),
+  // anchoring the newest content at the bottom. `scroll` browses upward.
   const reserved = palette ? 15 : 6 // header (~2) + footer (+dropdown) + slack
   const tail = rows ? Math.max(rows - reserved, 2) : Number.MAX_SAFE_INTEGER
-  const streamStart = Math.max(0, state.blocks.length - tail - state.scroll)
+  const { blocks: visibleBlocks, clipTop, clipBottom } = fitStream(state.blocks, tail, state.scroll)
   const center =
-    state.blocks.length > 0 ? <Stream blocks={state.blocks.slice(streamStart)} /> : <EmptyState />
+    state.blocks.length > 0 ? (
+      <Stream blocks={visibleBlocks} clipTop={clipTop} clipBottom={clipBottom} />
+    ) : (
+      <EmptyState />
+    )
 
   if (overlayNode) return overlayNode
 

@@ -123,8 +123,9 @@ export function TopBar({
           ))}
         </Box>
       ) : null}
-      {/* row2 — metric chips in layout-reversible order */}
-      <Box gap={0} paddingX={1} paddingY={1}>
+      {/* row2 — metric chips in layout-reversible order (no vertical padding,
+          so the header stays a true two-line strip) */}
+      <Box gap={0} paddingX={1}>
         {state.chipOrder.map((id, i) => {
           const spec = chipSpec(id, m)
           if (!spec) return null
