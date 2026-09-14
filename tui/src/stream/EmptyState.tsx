@@ -26,10 +26,12 @@ export function EmptyState() {
     typeof process.stdout.columns === 'number' && process.stdout.columns > 0
       ? process.stdout.columns
       : 80
-  const width = Math.max(44, Math.min(cols - 4, 84))
+  // A centered card, not a full-width panel: capped well under the terminal so
+  // it reads as the hero rather than filling the screen edge to edge.
+  const width = Math.max(44, Math.min(cols - 12, 66))
   return (
     <Box flexDirection="column" paddingY={2}>
-      <Box justifyContent="center">
+      <Box justifyContent="center" width="100%">
         <Box
           borderStyle="round"
           borderColor={theme.line}

@@ -22,7 +22,9 @@ export interface AppState {
   metrics: TopMetrics
   agentState: AgentState
   blocks: StreamBlock[]
-  startedAt: number
+  /** Wall clock of the first message, or null before any conversation. Drives the
+   *  header `runtime` — 00:00:00 until the user sends something, then it runs. */
+  startedAt: number | null
   /** The prompt buffer, including any leading `/` or `@` marker. */
   input: string
   cursor: number
@@ -101,12 +103,12 @@ export const initialMetrics: TopMetrics = {
 
 export const defaultChipOrder = ['model', 'reasoning', 'ctx', 'compact', 'mm']
 
-export function initialState(now = Date.now()): AppState {
+export function initialState(_now = Date.now()): AppState {
   return {
     metrics: initialMetrics,
     agentState: 'idle',
     blocks: [],
-    startedAt: now,
+    startedAt: null,
     input: '',
     cursor: 0,
     palette: null,
@@ -238,6 +240,8 @@ function submit(state: AppState): AppState {
     ...state,
     blocks: [...state.blocks, { kind: 'user', text: prompt }],
     agentState: 'run',
+    // First message stamps the conversation start; later sends keep it.
+    startedAt: state.startedAt ?? Date.now(),
     input: '',
     cursor: 0,
     palette: null,
@@ -249,7 +253,7 @@ function runCommand(state: AppState, name: string): AppState {
     case 'new':
       return { ...initialState(Date.now()), metrics: state.metrics }
     case 'clear':
-      return { ...state, blocks: [], agentState: 'idle' }
+      return { ...state, blocks: [], agentState: 'idle', startedAt: null }
     case 'help': {
       const text = commands.map((c) => `/${c.name} — ${c.desc}`).join('\n')
       return {

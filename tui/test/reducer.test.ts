@@ -79,6 +79,30 @@ describe('appReducer — input', () => {
   })
 })
 
+describe('appReducer — runtime starts at the first message', () => {
+  it('is null (not counting) before any conversation', () => {
+    expect(initialState().startedAt).toBeNull()
+  })
+
+  it('stamps the first submit and keeps it on later sends', () => {
+    let s = appReducer(initialState(), { type: 'setInput', value: 'hi' })
+    s = appReducer(s, { type: 'submit' })
+    const t1 = s.startedAt
+    expect(typeof t1).toBe('number')
+    // A later message keeps the same conversation start.
+    s = appReducer({ ...s, input: 'again' }, { type: 'submit' })
+    expect(s.startedAt).toBe(t1)
+  })
+
+  it('clear and new reset the runtime to null', () => {
+    let s = appReducer(initialState(), { type: 'setInput', value: 'hi' })
+    s = appReducer(s, { type: 'submit' })
+    expect(s.startedAt).not.toBeNull()
+    expect(appReducer(s, { type: 'runCommand', name: 'clear' }).startedAt).toBeNull()
+    expect(appReducer(s, { type: 'runCommand', name: 'new' }).startedAt).toBeNull()
+  })
+})
+
 describe('appReducer — palette pick', () => {
   it('paletteEnter on / runs the focused command (clear)', () => {
     let s = appReducer(initialState(), { type: 'inputChar', ch: '/' })
