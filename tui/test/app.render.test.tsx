@@ -29,6 +29,18 @@ describe('App renders (design board chrome + stream)', () => {
     expect(frame).toContain('deploy the gateway')
   })
 
+  it('/ opens the command dropdown above the input', async () => {
+    const { lastFrame, stdin, unmount } = render(<App />)
+    stdin.write('/')
+    await new Promise((r) => setTimeout(r, 40))
+    const frame = lastFrame()
+    unmount()
+    // The dropdown chrome + entries.
+    expect(frame).toContain('/ commands')
+    expect(frame).toContain('type to filter')
+    expect(frame).toContain('/new')
+  })
+
   it('/plugins opens the registry overlay (empty registry in a real run)', async () => {
     const { lastFrame, stdin, unmount } = render(<App />)
     stdin.write('/plugins')

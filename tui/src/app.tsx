@@ -150,25 +150,35 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
   }
 
   const palette = state.palette
+  // Fill the terminal so the input row stays pinned to the bottom regardless of
+  // stream growth or an open dropdown. `stdout.rows` is undefined under the test
+  // harness, so the height is left unbounded there (tests are unaffected).
+  const rows =
+    typeof process.stdout.rows === 'number' && process.stdout.rows > 0
+      ? process.stdout.rows
+      : undefined
+  // Bound the stream to the last blocks that fit above the footer so it never
+  // overflows into the pinned input row. `scroll` browses upward from the tail.
+  const reserved = palette ? 15 : 6 // header (~3) + footer (+dropdown) + slack
+  const tail = rows ? Math.max(rows - reserved, 2) : Number.MAX_SAFE_INTEGER
+  const streamStart = Math.max(0, state.blocks.length - tail - state.scroll)
   const center =
-    state.blocks.length > 0 ? (
-      <Stream blocks={state.blocks} scroll={state.scroll} />
-    ) : (
-      <EmptyState />
-    )
+    state.blocks.length > 0 ? <Stream blocks={state.blocks.slice(streamStart)} /> : <EmptyState />
 
   if (overlayNode) return overlayNode
 
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" height={rows}>
       <MenuBar active={state.menu.active} open={state.menu.open} cursor={state.menu.cursor} />
       <TopBar state={state} closePlugin={closePlugin} />
-      <Panes
-        layout={state.layout}
-        center={center}
-        plugins={state.plugins}
-        closePlugin={closePlugin}
-      />
+      <Box flexDirection="column" flexGrow={1}>
+        <Panes
+          layout={state.layout}
+          center={center}
+          plugins={state.plugins}
+          closePlugin={closePlugin}
+        />
+      </Box>
       {palette ? (
         <Palette kind={palette.kind} query={state.input.slice(1)} cursor={palette.cursor} />
       ) : null}
