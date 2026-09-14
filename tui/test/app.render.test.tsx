@@ -5,15 +5,18 @@ import type { Feed } from '../src/feed/feed.js'
 import type { AgentEvent } from '../src/feed/events.js'
 
 describe('App renders (design board chrome + stream)', () => {
-  it('empty first-run panel shows the WAW board + tips', () => {
+  it('empty first-run shows a clean shell (no demo splash)', () => {
     const { lastFrame } = render(<App />)
     const frame = lastFrame()
+    // The shell chrome still frames the idle state.
     expect(frame).toContain('branch')
     expect(frame).toContain('desktop-vscode')
-    expect(frame).toContain('WAW')
-    expect(frame).toContain('your agent in the terminal')
-    expect(frame).toContain('LATEST')
-    expect(frame).toContain('TIPS')
+    // The demo splash — branding, changelog, tips, starters — is gone.
+    expect(frame).not.toContain('WAW')
+    expect(frame).not.toContain('your agent in the terminal')
+    expect(frame).not.toContain('LATEST')
+    expect(frame).not.toContain('TIPS')
+    expect(frame).not.toContain('部署当前服务')
   })
 
   it('typing + enter drives the app — the user prompt appears in the stream', async () => {

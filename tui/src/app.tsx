@@ -7,7 +7,6 @@ import { kernelFeed } from './feed/feed.js'
 import type { Feed } from './feed/feed.js'
 import { keyToActions } from './input/keys.js'
 import type { KeyEvent } from './input/keys.js'
-import { starters } from './stream/starters.js'
 import { loadLayout, saveLayout } from './store/layout-store.js'
 import { MenuBar } from './shell/MenuBar.js'
 import { TopBar } from './shell/TopBar.js'
@@ -84,9 +83,6 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
   const host = useMemo(() => createPluginHost(dispatch), [dispatch])
   useEffect(() => feed.subscribe((e) => mapAgentEvent(e, dispatch, host)), [feed, host])
 
-  // Starter-prompt picker: up/down on an empty first-run view fills a suggestion.
-  const starterIdx = useRef(0)
-
   const closePlugin = (uiId: string) => dispatch({ type: 'pluginClose', uiId })
 
   useInput((input, key) => {
@@ -96,21 +92,6 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
       process.exit(0)
     }
     const s = stateRef.current
-    if (
-      s.blocks.length === 0 &&
-      s.input === '' &&
-      !s.palette &&
-      !s.overlay &&
-      !s.layoutMode &&
-      s.menu.active === null
-    ) {
-      if (ev.upArrow || ev.downArrow) {
-        starterIdx.current =
-          (starterIdx.current + (ev.upArrow ? -1 : 1) + starters.length) % starters.length
-        dispatch({ type: 'setInput', value: starters[starterIdx.current]!.text })
-        return
-      }
-    }
     const actions: AppAction[] = keyToActions(ev, s)
     for (const a of actions) {
       if (a.type === 'submit') {
@@ -173,7 +154,7 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
     state.blocks.length > 0 ? (
       <Stream blocks={state.blocks} scroll={state.scroll} />
     ) : (
-      <EmptyState focused={starterIdx.current} />
+      <EmptyState />
     )
 
   if (overlayNode) return overlayNode
