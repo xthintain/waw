@@ -5,17 +5,19 @@ import type { Feed } from '../src/feed/feed.js'
 import type { AgentEvent } from '../src/feed/events.js'
 
 describe('App renders (design board chrome + stream)', () => {
-  it('empty first-run shows a clean shell (no demo splash)', () => {
+  it('empty first-run shows the shell chrome + new-conversation template (no demo splash)', () => {
     const { lastFrame } = render(<App />)
     const frame = lastFrame()
     // The shell chrome still frames the idle state.
     expect(frame).toContain('branch')
     expect(frame).toContain('desktop-vscode')
-    // The demo splash — branding, changelog, tips, starters — is gone.
+    // A fresh session opens with the real new-conversation template (program
+    // info + changelog), not the demo splash.
+    expect(frame).toContain('CHANGELOG')
+    expect(frame).toContain('v0.1.99')
+    // The demo splash — branding, tagline, tips, starters — is gone.
     expect(frame).not.toContain('WAW')
     expect(frame).not.toContain('your agent in the terminal')
-    expect(frame).not.toContain('LATEST')
-    expect(frame).not.toContain('TIPS')
     expect(frame).not.toContain('部署当前服务')
   })
 
