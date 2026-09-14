@@ -1,4 +1,5 @@
 import { Box, Text } from 'ink'
+import { theme } from '../theme.js'
 
 const changelog: [string, string, string][] = [
   ['v0.1.99', '09-10', 'stream viewport · frame budget · scroll · IME'],
@@ -14,41 +15,59 @@ const keys: [string, string][] = [
 ]
 
 /**
- * New-conversation template (board T0): program info · keybindings · changelog.
- * A fresh session (first run, /new, /clear) opens with this context instead of
- * a bare cursor. No demo starters — just the facts about the running program.
+ * New-conversation template (board T0) — program info, keybindings, changelog,
+ * presented inside a large rounded panel so a fresh session opens with context
+ * instead of a bare cursor. Rendered only while the viewport is empty; the
+ * moment the first block of a conversation lands, this is replaced by the
+ * stream and disappears. No demo starters or product branding.
  */
 export function EmptyState() {
+  const cols =
+    typeof process.stdout.columns === 'number' && process.stdout.columns > 0
+      ? process.stdout.columns
+      : 80
+  const panelWidth = Math.max(44, Math.min(cols - 4, 84))
   return (
-    <Box flexDirection="column" paddingX={1} paddingY={1}>
-      <Box>
-        <Text color="#45E0C0" bold>
-          waw-tui
-        </Text>
-        <Text color="#5B6B80">
-          {' '}
-          v0.1.99 — a terminal AI agent: plan, run pwsh tools, stream the answer.
-        </Text>
-      </Box>
-      <Box flexDirection="column" paddingY={1}>
-        {keys.map(([k, d]) => (
-          <Box key={k}>
-            <Text color="#45E0C0">{k}</Text>
-            <Text color="#5B6B80"> {d}</Text>
+    <Box flexDirection="column" paddingY={2}>
+      <Box justifyContent="center">
+        <Box
+          borderStyle="round"
+          borderColor={theme.dim}
+          width={panelWidth}
+          flexDirection="column"
+          paddingX={3}
+          paddingY={1}
+        >
+          <Box>
+            <Text color={theme.accent} bold>
+              waw-tui
+            </Text>
+            <Text color={theme.ink}> v0.1.99</Text>
           </Box>
-        ))}
-      </Box>
-      <Box flexDirection="column">
-        <Text color="#5B6B80" bold>
-          CHANGELOG
-        </Text>
-        {changelog.map(([v, date, t]) => (
-          <Box key={v}>
-            <Text color="#45E0C0">{v}</Text>
-            <Text color="#5B6B80"> {date} </Text>
-            <Text color="#D8E0EE">{t}</Text>
+          <Text color={theme.dim}>
+            a terminal AI agent — plan, run pwsh tools, stream the answer.
+          </Text>
+          <Box flexDirection="column" paddingY={1}>
+            {keys.map(([k, d]) => (
+              <Box key={k}>
+                <Text color={theme.accent}>{k}</Text>
+                <Text color={theme.dim}> {d}</Text>
+              </Box>
+            ))}
           </Box>
-        ))}
+          <Box flexDirection="column">
+            <Text color={theme.dim} bold>
+              CHANGELOG
+            </Text>
+            {changelog.map(([v, date, t]) => (
+              <Box key={v}>
+                <Text color={theme.accent}>{v}</Text>
+                <Text color={theme.dim}> {date} </Text>
+                <Text color={theme.ink}>{t}</Text>
+              </Box>
+            ))}
+          </Box>
+        </Box>
       </Box>
     </Box>
   )
