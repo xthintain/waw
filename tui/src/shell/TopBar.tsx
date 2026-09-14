@@ -7,6 +7,7 @@ import { AgentState } from './AgentState.js'
 import { BranchChip, Chip, Gauge } from './Chips.js'
 import { SelectionOverlay } from '../layout/SelectionOverlay.js'
 import { getUI } from '../plugin/registry.js'
+import { menus } from './menu.js'
 
 interface ChipSpec {
   icon: string
@@ -40,17 +41,18 @@ function chipSpec(id: string, m: TopMetrics): ChipSpec | null {
 }
 
 /**
- * The top UI framework (design board 01). Row1 = clock · runtime · branch ·
- * agent pill. Row2 = the metric chips, laid out in `chipOrder` (layout-
- * reversible) so layout mode can reorder them.
+ * The header (design board 01), compressed to two steady rows:
+ *  - Row 1: menu labels + status cluster (clock · runtime · branch) on the
+ *    left, the agent-state pill on the right. A menu's submenu drops into the
+ *    line below only while it is open (transient).
+ *  - Row 2: the metric chips in `chipOrder` (layout-reversible) + topbar
+ *    plugin widgets.
  */
 export function TopBar({
   state,
-  width,
   closePlugin,
 }: {
   state: AppState
-  width?: number
   closePlugin?: (uiId: string) => void
 }) {
   const { now, runtime } = useClock(state.startedAt)
@@ -76,9 +78,20 @@ export function TopBar({
     .filter((n) => n !== null)
   return (
     <Box flexDirection="column">
-      {/* row1 */}
+      {/* row1 — menu labels + status cluster + agent state */}
       <Box justifyContent="space-between" paddingX={1}>
         <Box gap={2}>
+          <Box gap={1}>
+            {menus.map((menu, i) => (
+              <Text
+                key={menu.label}
+                color={i === state.menu.active ? '#45E0C0' : '#5B6B80'}
+                bold={i === state.menu.active}
+              >
+                {menu.label}
+              </Text>
+            ))}
+          </Box>
           <Text color="#7FA9F0">
             ◷{' '}
             <Text bold color="#D8E0EE">
@@ -95,6 +108,21 @@ export function TopBar({
         </Box>
         <AgentState state={state.agentState} />
       </Box>
+      {/* transient submenu — only while a menu is open */}
+      {state.menu.open && state.menu.active !== null ? (
+        <Box flexDirection="column" paddingLeft={1}>
+          {(menus[state.menu.active]?.items ?? []).map((it, j) => (
+            <Text
+              key={it.label}
+              color={j === state.menu.cursor ? '#45E0C0' : '#D8E0EE'}
+              bold={j === state.menu.cursor}
+            >
+              {j === state.menu.cursor ? '› ' : '  '}
+              {it.label}
+            </Text>
+          ))}
+        </Box>
+      ) : null}
       {/* row2 — metric chips in layout-reversible order */}
       <Box gap={0} paddingX={1} paddingY={1}>
         {state.chipOrder.map((id, i) => {
@@ -122,7 +150,6 @@ export function TopBar({
         })}
         {topWidgets}
       </Box>
-      <Text color="#1B2536">{'─'.repeat(width ?? 60)}</Text>
     </Box>
   )
 }

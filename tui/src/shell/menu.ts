@@ -1,4 +1,4 @@
-/** Menu bar structure — top-level menus and their submenu items (pure, used by MenuBar + reducer). */
+/** Menu bar structure — top-level menus and their submenu items (pure, used by the header + reducer). */
 
 export interface MenuItem {
   label: string

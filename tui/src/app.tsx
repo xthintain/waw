@@ -8,7 +8,6 @@ import type { Feed } from './feed/feed.js'
 import { keyToActions } from './input/keys.js'
 import type { KeyEvent } from './input/keys.js'
 import { loadLayout, saveLayout } from './store/layout-store.js'
-import { MenuBar } from './shell/MenuBar.js'
 import { TopBar } from './shell/TopBar.js'
 import { StatusBar } from './shell/StatusBar.js'
 import { Stream } from './stream/Stream.js'
@@ -159,7 +158,7 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
       : undefined
   // Bound the stream to the last blocks that fit above the footer so it never
   // overflows into the pinned input row. `scroll` browses upward from the tail.
-  const reserved = palette ? 15 : 6 // header (~3) + footer (+dropdown) + slack
+  const reserved = palette ? 15 : 6 // header (~2) + footer (+dropdown) + slack
   const tail = rows ? Math.max(rows - reserved, 2) : Number.MAX_SAFE_INTEGER
   const streamStart = Math.max(0, state.blocks.length - tail - state.scroll)
   const center =
@@ -169,7 +168,6 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
 
   return (
     <Box flexDirection="column" height={rows}>
-      <MenuBar active={state.menu.active} open={state.menu.open} cursor={state.menu.cursor} />
       <TopBar state={state} closePlugin={closePlugin} />
       <Box flexDirection="column" flexGrow={1}>
         <Panes
