@@ -61,6 +61,40 @@ describe('App renders (design board chrome + stream)', () => {
     // With no demo plugin any real run has no plugins mounted.
     expect(frame).toContain('(no plugins mounted)')
   })
+
+  it('a second submit while running routes to feed.queue, not a fresh run', async () => {
+    const ran: string[] = []
+    const queued: string[] = []
+    const testFeed: Feed = {
+      subscribe() {
+        return () => {}
+      },
+      run(prompt) {
+        ran.push(prompt)
+      },
+      queue(prompt) {
+        queued.push(prompt)
+      },
+      respond() {},
+      cancel() {},
+    }
+    const { stdin, unmount } = render(<App feed={testFeed} />)
+    // Let each typed line flush to the reducer before Enter, else ink-testing
+    // coalesces the inputChar and submit dispatches into one render and the app
+    // reads a stale (empty) input buffer.
+    stdin.write('what can you do')
+    await new Promise((r) => setTimeout(r, 30))
+    stdin.write('\r')
+    await new Promise((r) => setImmediate(r))
+    stdin.write('list your tools')
+    await new Promise((r) => setTimeout(r, 30))
+    stdin.write('\r')
+    await new Promise((r) => setImmediate(r))
+    unmount()
+    // First send is a fresh run; the mid-turn send is queued, not dropped.
+    expect(ran).toEqual(['what can you do'])
+    expect(queued).toEqual(['list your tools'])
+  })
 })
 
 /** Poll the rendered frame until `needle` appears (registry/overlay are effect-driven). */
@@ -92,6 +126,7 @@ describe('App renders (HITL)', () => {
         ran.push(prompt)
       },
       cancel() {},
+      queue() {},
     }
     const { lastFrame, stdin, unmount } = render(<App feed={testFeed} />)
     const shown = await waitFrame(lastFrame, '允许执行')
@@ -135,6 +170,7 @@ describe('App renders (agent-turn frame lifecycle)', () => {
       run() {},
       respond() {},
       cancel() {},
+      queue() {},
     }
     const { lastFrame, unmount } = render(<App feed={testFeed} />)
     const shown = await waitFrame(lastFrame, '╰─◈─')
@@ -156,6 +192,7 @@ describe('App renders (agent-turn frame lifecycle)', () => {
       run() {},
       respond() {},
       cancel() {},
+      queue() {},
     }
     const { lastFrame, unmount } = render(<App feed={testFeed} />)
     const shown = await waitFrame(lastFrame, '╰─◈─ done')

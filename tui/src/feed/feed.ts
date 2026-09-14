@@ -2,6 +2,7 @@ import type { AgentEvent } from './events.js'
 import { loadConfig } from '../config/index.js'
 import type { AppConfig } from '../config/index.js'
 import { createComposition } from '../agent/composition.js'
+import { ActionQueue } from '../agent/action-queue.js'
 import { saveSession, newSessionId, titleFrom } from '../local/history.js'
 import type { RunParams, TurnSnapshot } from '../agent/types.js'
 
@@ -17,6 +18,13 @@ export interface Feed {
   subscribe(cb: (e: AgentEvent) => void): () => void
   /** Begin streaming the agent response for a prompt. */
   run(prompt: string): void
+  /**
+   * Enqueue a user message typed while a run is active. The running kernel
+   * drains the queue at its next turn, batching consecutive entries into one
+   * merged request, so the interjection is answered within the same run instead
+   * of being dropped (web-agent's `type:'queue'` semantics).
+   */
+  queue(text: string): void
   /** Reply to a pending HITL question. */
   respond(id: string, answer: string): void
   /** Stop streaming and detach subscribers. */
@@ -35,6 +43,7 @@ export function kernelFeed(config?: AppConfig): Feed {
   let controller: AbortController | null = null
   let sessionId: string | null = null
   let startedAt = 0
+  let queue: ActionQueue | null = null
 
   const emit = (e: AgentEvent) => subs.forEach((cb) => cb(e))
 
@@ -46,6 +55,8 @@ export function kernelFeed(config?: AppConfig): Feed {
     run(prompt) {
       if (controller) return // a run is already active
       controller = new AbortController()
+      const q = new ActionQueue()
+      queue = q
       if (!sessionId) {
         sessionId = newSessionId()
         startedAt = Date.now()
@@ -55,6 +66,7 @@ export function kernelFeed(config?: AppConfig): Feed {
         prompt,
         signal: controller.signal,
         messages,
+        actionQueue: q,
         onHtl: (id: string) =>
           new Promise<string>((resolve, reject) => {
             pending.set(id, { resolve, reject })
@@ -81,8 +93,13 @@ export function kernelFeed(config?: AppConfig): Feed {
           void err
         })
         .finally(() => {
+          queue?.clear()
+          queue = null
           controller = null
         })
+    },
+    queue(text) {
+      queue?.push(text)
     },
     respond(id, answer) {
       const p = pending.get(id)

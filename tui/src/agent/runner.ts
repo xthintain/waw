@@ -7,6 +7,19 @@ import { detectToolApproval, deniedApprovalResult, parseHtlAnswer } from './appr
 import { tokenCount, shouldCompact, compact } from './context.js'
 import type { ToolExecutor } from './tool-executor.js'
 import { ASK_HUMAN_TOOL } from './tools/ask-human.js'
+import type { QueuedUserInput } from './action-queue.js'
+
+/** Merge a batch of queued user messages into one prompt, numbered in order. */
+function buildQueuedPrompt(users: QueuedUserInput[]): string {
+  const parts = users.map((u, i) => `[排队请求 ${i + 1}] ${u.text}`)
+  return `用户在对话进行中追加了以下排队请求，请一并处理（数量：${users.length}）：\n${parts.join('\n')}`
+}
+
+/** Priority contract: the model should honor P1/P2/P3 (or judge itself). */
+const QUEUED_PRIORITY_REMINDER = `（系统提示）以下是用户在运行期间追加的排队请求。请：
+1. 识别每条请求的优先级：用户若明确标注 P1/P2/P3，按标注执行（数字越小优先级越高）；未标注时由你自主判断。
+2. 这些请求不分先后顺序，请按优先级从高到低一并处理，不要遗漏任何一条。
+3. 处理时以当前对话上下文为准，把它们作为追加到当前任务中的新指令看待。`
 
 export interface RunnerDeps {
   llm: LlmProvider
@@ -140,8 +153,21 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
     messages.push({ role: 'user', content: params.prompt })
 
     for (;;) {
+      // Drain queued interjections: batch consecutive user messages and inject
+      // them (plus a priority reminder) into the conversation so the model
+      // answers them within this run. Blocks are recorded for persistence but
+      // NOT re-emitted — the frontend rendered them optimistically on submit.
+      const queued = params.actionQueue?.dequeue() ?? []
+      if (queued.length > 0) {
+        messages.push({ role: 'user', content: buildQueuedPrompt(queued) })
+        messages.push({ role: 'user', content: QUEUED_PRIORITY_REMINDER })
+        blocks.push(...queued.map((q) => ({ kind: 'user' as const, text: q.text })))
+      }
+
       const calls: PendingToolCall[] = yield* llmTurn(deps, messages, params, blocks)
-      if (calls.length === 0) break
+      // Stop only when the model produced nothing to execute AND nothing was
+      // queued mid-turn; otherwise loop again to drain a new interjection.
+      if (calls.length === 0 && !(params.actionQueue?.hasMore() ?? false)) break
 
       for (const tc of calls) {
         const ctx: ToolContext = {

@@ -1,6 +1,7 @@
 // agent/types.ts — kernel-wide contracts. Self-contained ToolDefinition/CallToolResult:
 // the TUI forks standalone and does not depend on @waw/shared-types.
 import type { LlmMessage, LlmOpenAiTool, LlmStreamItem } from '@waw/llm-compat'
+import type { ActionQueue } from './action-queue.js'
 
 /** Tool definition (MCP-shaped, used by the registry and OpenAI tool schema). */
 export interface ToolDefinition {
@@ -93,6 +94,13 @@ export interface RunParams {
   onHtl: (id: string, prompt: string) => Promise<string>
   /** Fired after each completed LLM turn so composition can persist. */
   onTurnEnd?: (snapshot: TurnSnapshot) => void
+  /**
+   * The run's live queue for user messages typed mid-turn. When present, the
+   * runner drains it at the start of every turn, merging consecutive entries
+   * into one injected user message (plus a priority reminder), so interjections
+   * are answered within the same run instead of being dropped.
+   */
+  actionQueue?: ActionQueue
 }
 
 export type { LlmMessage, LlmStreamItem, LlmOpenAiTool }

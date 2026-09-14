@@ -94,6 +94,19 @@ describe('appReducer — input', () => {
     const s = appReducer(initialState(), { type: 'submit' })
     expect(s.blocks).toHaveLength(0)
   })
+
+  it('a submit while a turn is running appends the queued-note meta block', () => {
+    let s = appReducer(initialState(), { type: 'setInput', value: 'first' })
+    s = appReducer(s, { type: 'submit' })
+    // agentState is now 'run'; sending again queues the message instead of
+    // dropping it (regression: the second prompt was silently lost).
+    s = appReducer({ ...s, input: 'second' }, { type: 'submit' })
+    expect(s.blocks).toHaveLength(3)
+    expect(s.blocks[1]).toMatchObject({ kind: 'user', text: 'second' })
+    expect(s.blocks[2]).toMatchObject({ kind: 'meta' })
+    expect(s.blocks[2]).toMatchObject({ text: expect.stringContaining('已加入运行队列') })
+    expect(s.agentState).toBe('run')
+  })
 })
 
 describe('appReducer — runtime starts at the first message', () => {

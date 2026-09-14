@@ -113,8 +113,14 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
           dispatch({ type: 'setInput', value: '' })
         } else {
           const prompt = s.input.trim()
+          const running = stateRef.current.agentState === 'run'
           dispatch(a)
-          if (prompt) feed.run(prompt)
+          // A message typed mid-turn is queued into the running kernel (drained
+          // at its next turn); an idle submit starts a fresh run.
+          if (prompt) {
+            if (running) feed.queue(prompt)
+            else feed.run(prompt)
+          }
         }
       } else {
         dispatch(a)

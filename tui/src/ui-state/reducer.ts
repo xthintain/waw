@@ -233,12 +233,22 @@ function paletteEnter(state: AppState): AppState {
   return { ...base, input, cursor: input.length }
 }
 
+const QUEUED_NOTE = '（已加入运行队列，模型将按优先级一并处理）'
+
 function submit(state: AppState): AppState {
   const prompt = state.input.trim()
   if (!prompt) return state
+  const queued = state.agentState === 'run'
   return {
     ...state,
-    blocks: [...state.blocks, { kind: 'user', text: prompt }],
+    // A message typed while a turn is running is queued, not dropped: show the
+    // prompt plus a queue notice so the user sees it was accepted (web-agent
+    // `sendQueue` semantics). Idle submits stay a single user block.
+    blocks: [
+      ...state.blocks,
+      { kind: 'user', text: prompt },
+      ...(queued ? [{ kind: 'meta' as const, text: QUEUED_NOTE }] : []),
+    ],
     agentState: 'run',
     // First message stamps the conversation start; later sends keep it.
     startedAt: state.startedAt ?? Date.now(),

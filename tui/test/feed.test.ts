@@ -46,6 +46,19 @@ describe('kernelFeed', () => {
     expect(events.some((e) => e.type === 'state' && e.state === 'done')).toBe(true)
   })
 
+  it('queue is a safe no-op with no run and a mid-run message still reaches done', async () => {
+    const feed = kernelFeed(cfg)
+    // No active run: queue must not throw (nothing to enqueue into).
+    expect(() => feed.queue('before any run')).not.toThrow()
+    const events: AgentEvent[] = []
+    feed.subscribe((e) => events.push(e))
+    feed.run('start')
+    feed.queue('queued mid-run')
+    await wait(80)
+    expect(events.some((e) => e.type === 'state' && e.state === 'run')).toBe(true)
+    expect(events.some((e) => e.type === 'state' && e.state === 'done')).toBe(true)
+  })
+
   it('cancel aborts the run but keeps subscribers (a later run still delivers)', async () => {
     const events: AgentEvent[] = []
     const feed = kernelFeed(cfg)

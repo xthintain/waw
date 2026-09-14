@@ -8,6 +8,7 @@ import { registerEchoTool } from './tools/echo.js'
 import { registerAskHumanTool } from './tools/ask-human.js'
 import type { LlmMessage } from '@waw/llm-compat'
 import type { AgentEvent } from '../feed/events.js'
+import { ActionQueue } from './action-queue.js'
 
 type AssistantMsg = Extract<LlmMessage, { role: 'assistant' }>
 
@@ -201,5 +202,51 @@ describe('runAgent', () => {
     expect(metrics.length).toBeGreaterThanOrEqual(1)
     const m = metrics[0] as Extract<AgentEvent, { type: 'metrics' }>
     expect(typeof m.metrics.ctxUsed).toBe('number')
+  })
+
+  it('drains mid-turn queued interjections and answers them with the priority reminder', async () => {
+    const deps = buildDeps()
+    const queue = new ActionQueue()
+    let injected = false
+    const seenUser: string[] = []
+    deps.llm = {
+      async *stream(messages) {
+        // Simulate the user typing two more messages while the model streams.
+        if (!injected) {
+          injected = true
+          queue.push('你会做什么?')
+          queue.push('P1 请先回答A')
+        }
+        const lastUser = [...messages].reverse().find((m) => m.role === 'user')
+        seenUser.push(typeof lastUser?.content === 'string' ? lastUser.content : '')
+        yield { type: 'text', text: 'ok' }
+      },
+    }
+    const messages: Parameters<typeof runAgent>[0]['messages'] = []
+    await collect(
+      {
+        prompt: '你好',
+        signal: new AbortController().signal,
+        messages,
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+        actionQueue: queue,
+      },
+      deps,
+    )
+    // Two turns: the first for the initial prompt, the second for the injected batch.
+    expect(seenUser).toHaveLength(2)
+    // The injected priority reminder is the last user message of the second turn.
+    expect(seenUser[1]).toContain('优先级')
+    // The merged queued prompt is persisted into the conversation.
+    const userTexts = messages
+      .filter((m): m is Extract<LlmMessage, { role: 'user' }> => m.role === 'user')
+      .map((m) => (typeof m.content === 'string' ? m.content : ''))
+    expect(userTexts.some((t) => t.includes('排队请求 1'))).toBe(true)
+    expect(userTexts.some((t) => t.includes('排队请求 2'))).toBe(true)
+    expect(userTexts.some((t) => t.includes('P1 请先回答A'))).toBe(true)
+    // The queue was drained fully.
+    expect(queue.length).toBe(0)
   })
 })
