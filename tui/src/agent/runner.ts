@@ -132,7 +132,10 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
 
   try {
     yield { type: 'state', state: 'run' }
-    yield { type: 'block', block: { kind: 'user', text: params.prompt } }
+    // The user block is owned by the frontend (rendered optimistically on
+    // submit); keep it in the persistence list but do NOT re-yield it, or the
+    // stream shows the prompt twice.
+    blocks.push({ kind: 'user', text: params.prompt })
     yield { type: 'block', block: { kind: 'open', label: 'agent' } }
     messages.push({ role: 'user', content: params.prompt })
 

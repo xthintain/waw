@@ -36,7 +36,7 @@ async function collect(
 }
 
 describe('runAgent', () => {
-  it('emits run → user → open → text → close → done for a stub turn', async () => {
+  it('emits run → open → text → close → done for a stub turn', async () => {
     const deps = buildDeps()
     const events = await collect(
       {
@@ -50,6 +50,10 @@ describe('runAgent', () => {
       deps,
     )
     const types = events.map((e) => e.type)
+    // The user block is owned by the frontend on submit; the runner must not
+    // re-emit it (regression: the prompt rendered twice in the stream).
+    const userBlocks = events.filter((e) => e.type === 'block' && e.block.kind === 'user')
+    expect(userBlocks).toEqual([])
     expect(types[0]).toBe('state')
     expect(types[events.length - 1]).toBe('state')
     const last = events[events.length - 1]

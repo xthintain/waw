@@ -19,14 +19,17 @@ describe('App renders (design board chrome + stream)', () => {
     expect(frame).not.toContain('部署当前服务')
   })
 
-  it('typing + enter drives the app — the user prompt appears in the stream', async () => {
+  it('typing + enter drives the app — the user prompt appears exactly once', async () => {
     const { lastFrame, stdin, unmount } = render(<App />)
     stdin.write('deploy the gateway')
     stdin.write('\r')
     await new Promise((r) => setImmediate(r))
     const frame = lastFrame()
     unmount()
-    expect(frame).toContain('deploy the gateway')
+    // The prompt renders once: the frontend owns the user block (optimistic on
+    // submit) and the kernel must not re-emit it (regression: showed twice).
+    const occurrences = frame.split('deploy the gateway').length - 1
+    expect(occurrences).toBe(1)
   })
 
   it('/ opens the command dropdown above the input', async () => {
