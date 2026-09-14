@@ -25,6 +25,38 @@ import { PluginRegistry } from './plugin/PluginRegistry.js'
 import { PLUGIN_REGISTRY_UI } from './plugin/model.js'
 import type { PluginUICtx } from './plugin/model.js'
 
+/**
+ * Read the terminal's VISIBLE height. `stdout.getWindowSize()` returns the
+ * window, while `stdout.rows` can report the console scrollback-buffer height
+ * (huge on Windows), which would make the stream unbounded and let it spill into
+ * the pinned input row. Prefer the window, fall back to `.rows`; if neither is a
+ * positive number (test harness / piped stdout) leave it unbounded so tests
+ * still see every block.
+ */
+export function readTerminalRows(
+  stdout: {
+    getWindowSize?: () => [number, number]
+    rows?: number
+  } = process.stdout,
+): number | undefined {
+  const g = stdout?.getWindowSize?.()
+  const rows = Array.isArray(g) ? g[1] : stdout?.rows
+  return typeof rows === 'number' && Number.isFinite(rows) && rows > 0 ? rows : undefined
+}
+
+/** Terminal height that re-renders on `resize` so the stream re-bounds live. */
+function useTerminalRows(): number | undefined {
+  const [rows, setRows] = useState<number | undefined>(() => readTerminalRows())
+  useEffect(() => {
+    const onResize = () => setRows(readTerminalRows())
+    process.stdout?.on?.('resize', onResize)
+    return () => {
+      process.stdout?.off?.('resize', onResize)
+    }
+  }, [])
+  return rows
+}
+
 /** Convert Ink's Key + typed input into our normalized KeyEvent. */
 function toKeyEvent(input: string, key: Key): KeyEvent {
   // For ctrl combos Ink delivers the letter name via `input` (e.g. ctrl+c → 'c');
@@ -168,12 +200,10 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
 
   const palette = state.palette
   // Fill the terminal so the input row stays pinned to the bottom regardless of
-  // stream growth or an open dropdown. `stdout.rows` is undefined under the test
-  // harness, so the height is left unbounded there (tests are unaffected).
-  const rows =
-    typeof process.stdout.rows === 'number' && process.stdout.rows > 0
-      ? process.stdout.rows
-      : undefined
+  // stream growth or an open dropdown. Reads the VISIBLE window height (not the
+  // scrollback buffer) and re-bounds on resize. Under the test harness no size
+  // is reported, so the height is left unbounded there (tests are unaffected).
+  const rows = useTerminalRows()
   // Bound the stream to the rows that fit above the footer so a huge block
   // never overflows into the pinned input row. Bounding is by rendered line
   // count (a single multi-line text block can be taller than the viewport),

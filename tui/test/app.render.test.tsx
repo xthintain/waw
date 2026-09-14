@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { render } from 'ink-testing-library'
-import { App } from '../src/app.js'
+import { App, readTerminalRows } from '../src/app.js'
 import type { Feed } from '../src/feed/feed.js'
 import type { AgentEvent } from '../src/feed/events.js'
 
@@ -225,6 +225,7 @@ describe('App renders (stream bounded to the viewport)', () => {
         run() {},
         respond() {},
         cancel() {},
+        queue() {},
       }
       const { lastFrame, unmount } = render(<App feed={tallFeed} />)
       await new Promise((r) => setTimeout(r, 30))
@@ -239,5 +240,55 @@ describe('App renders (stream bounded to the viewport)', () => {
     } finally {
       stubRows(prev)
     }
+  })
+
+  it('bounds to the visible window even when .rows reports a huge buffer', async () => {
+    const gws = (process.stdout as { getWindowSize?: () => [number, number] }).getWindowSize
+    const prev = stubRows(9001) // scrollback-buffer height (huge, Windows console)
+    ;(process.stdout as { getWindowSize?: () => [number, number] }).getWindowSize = () => [100, 18]
+    try {
+      const tallFeed: Feed = {
+        subscribe(cb) {
+          cb({ type: 'block', block: { kind: 'open', label: 'agent' } })
+          const lines = Array.from({ length: 40 }, (_, i) => `line-${i}`)
+          cb({ type: 'block', block: { kind: 'text', text: lines.join('\n') } })
+          cb({ type: 'state', state: 'done' })
+          return () => {}
+        },
+        run() {},
+        respond() {},
+        cancel() {},
+        queue() {},
+      }
+      const { lastFrame, unmount } = render(<App feed={tallFeed} />)
+      await new Promise((r) => setTimeout(r, 30))
+      const frame = lastFrame()
+      unmount()
+      // The window height (18) bounds it, NOT the buffer (9001): the pinned input
+      // row stays visible and the oldest lines are clipped away.
+      expect(frame).toContain('enter send')
+      expect(frame).toContain('❯')
+      expect(frame).not.toContain('line-0')
+    } finally {
+      stubRows(prev)
+      ;(process.stdout as { getWindowSize?: () => [number, number] }).getWindowSize = gws
+    }
+  })
+})
+
+describe('readTerminalRows', () => {
+  it('prefers the visible window height over the buffer-height rows', () => {
+    // Windows consoles report the scrollback buffer in `.rows`; the window is the
+    // real usable height, so it must win.
+    expect(readTerminalRows({ getWindowSize: () => [80, 18], rows: 9001 })).toBe(18)
+  })
+
+  it('falls back to .rows when getWindowSize is unavailable', () => {
+    expect(readTerminalRows({ rows: 24 })).toBe(24)
+  })
+
+  it('returns undefined (unbounded) when no positive height is reported', () => {
+    expect(readTerminalRows({ rows: 0 })).toBeUndefined()
+    expect(readTerminalRows({})).toBeUndefined()
   })
 })
