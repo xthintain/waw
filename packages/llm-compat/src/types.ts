@@ -108,6 +108,12 @@ export interface LlmWireContext {
   toolChoice?: 'auto' | 'required' | 'none'
   reasoningEffort?: LlmReasoningEffort
   systemPrompt?: string
+  /**
+   * 正文是否随 chunk 直播，而非挂起到回合结束。
+   * 默认 false（agent-service 用挂起，把工具轮前的规划句收成 thinking）；
+   * 终端/实时 UI 设为 true 时，最终正文逐 chunk 产出。
+   */
+  streamContent?: boolean
 }
 
 export interface LlmWireAdapter {

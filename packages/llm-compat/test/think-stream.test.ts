@@ -48,4 +48,21 @@ describe('ReasoningStreamMixer', () => {
     expect(m.push(undefined, 'hi')).toEqual([])
     expect(m.finish()).toEqual([{ type: 'text', text: 'hi' }])
   })
+
+  it('streamContent=true：正文随 chunk 直播，不再等 finish', () => {
+    const m = new ReasoningStreamMixer(true)
+    expect(m.push('a', 'hello')).toEqual([
+      { type: 'thinking', text: 'a' },
+      { type: 'text', text: 'hello' },
+    ])
+    expect(m.push(undefined, ' world')).toEqual([{ type: 'text', text: ' world' }])
+    expect(m.finish()).toEqual([])
+  })
+
+  it('streamContent=true：无 reasoning 纯正文也逐 chunk 直播', () => {
+    const m = new ReasoningStreamMixer(true)
+    expect(m.push(undefined, 'hi')).toEqual([{ type: 'text', text: 'hi' }])
+    expect(m.push(undefined, ' there')).toEqual([{ type: 'text', text: ' there' }])
+    expect(m.finish()).toEqual([])
+  })
 })
