@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useReducer, useRef } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Box, useInput } from 'ink'
 import type { Key } from 'ink'
 import { appReducer, initialState } from './ui-state/reducer.js'
 import type { AppAction } from './ui-state/reducer.js'
+import type { StreamBlock } from './ui-state/model.js'
 import { kernelFeed } from './feed/feed.js'
 import type { Feed } from './feed/feed.js'
 import { keyToActions } from './input/keys.js'
@@ -57,6 +58,17 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
   const [state, dispatch] = useReducer(appReducer, undefined, () => initialState())
   const stateRef = useRef(state)
   stateRef.current = state
+
+  // Agent-turn frame ticker: drives the rolling gradient on the `agent` label
+  // (and the live `working` bottom marker) while a turn is running. Killed the
+  // moment the turn closes, so an idle/done frame costs zero CPU.
+  const running = state.agentState === 'run'
+  const [phase, setPhase] = useState(0)
+  useEffect(() => {
+    if (!running) return
+    const id = setInterval(() => setPhase((p) => p + 1), 90)
+    return () => clearInterval(id)
+  }, [running])
 
   // Feed: the stream's event source. Submit drives it; a real kernel may emit
   // plugin-mount / metrics events as it runs. `feedProp` is a test seam — a feed
@@ -162,10 +174,22 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
   // anchoring the newest content at the bottom. `scroll` browses upward.
   const reserved = palette ? 15 : 6 // header (~2) + footer (+dropdown) + slack
   const tail = rows ? Math.max(rows - reserved, 2) : Number.MAX_SAFE_INTEGER
-  const { blocks: visibleBlocks, clipTop, clipBottom } = fitStream(state.blocks, tail, state.scroll)
+  // While a turn is open (running, no close yet) the frame keeps a live `working`
+  // bottom edge — synthetic, appended to the blocks so `fitStream` budgets for it.
+  const lastKind = state.blocks[state.blocks.length - 1]?.kind
+  const live: StreamBlock | null =
+    running && lastKind !== 'close' ? { kind: 'close', label: 'working', live: true } : null
+  const sourceBlocks = live ? [...state.blocks, live] : state.blocks
+  const { blocks: visibleBlocks, clipTop, clipBottom } = fitStream(sourceBlocks, tail, state.scroll)
   const center =
     state.blocks.length > 0 ? (
-      <Stream blocks={visibleBlocks} clipTop={clipTop} clipBottom={clipBottom} />
+      <Stream
+        blocks={visibleBlocks}
+        clipTop={clipTop}
+        clipBottom={clipBottom}
+        running={running}
+        phase={phase}
+      />
     ) : (
       <EmptyState />
     )

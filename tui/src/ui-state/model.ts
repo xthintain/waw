@@ -16,7 +16,9 @@ export type StreamBlock =
       note?: string
       output?: string
     }
-  | { kind: 'close' } // ────◈─╮
+  // `close` renders the symmetric bottom corner ╰─◈─ <label|done>. A `live`
+  // close is the synthetic "working" marker shown while a turn is still open.
+  | { kind: 'close'; label?: string; live?: boolean }
   | { kind: 'meta'; text: string }
 
 export type Reasoning = 'off' | 'low' | 'medium' | 'high'

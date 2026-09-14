@@ -118,6 +118,54 @@ describe('App renders (HITL)', () => {
   })
 })
 
+describe('App renders (agent-turn frame lifecycle)', () => {
+  /** Strip ANSI CSI sequences so asserted text is contiguous. */
+  function stripAnsi(s: string): string {
+    // eslint-disable-next-line no-control-regex
+    return s.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')
+  }
+
+  it('a running turn shows the live ╰─◈─ working bottom marker', async () => {
+    const testFeed: Feed = {
+      subscribe(cb) {
+        cb({ type: 'block', block: { kind: 'open', label: 'agent' } })
+        cb({ type: 'state', state: 'run' })
+        return () => {}
+      },
+      run() {},
+      respond() {},
+      cancel() {},
+    }
+    const { lastFrame, unmount } = render(<App feed={testFeed} />)
+    const shown = await waitFrame(lastFrame, '╰─◈─')
+    const frame = stripAnsi(lastFrame())
+    unmount()
+    expect(shown).toBe(true)
+    expect(frame).toContain('working')
+  })
+
+  it('a done turn closes symmetrically on ╰─◈─ done', async () => {
+    const testFeed: Feed = {
+      subscribe(cb) {
+        cb({ type: 'block', block: { kind: 'open', label: 'agent' } })
+        cb({ type: 'block', block: { kind: 'text', text: 'ok' } })
+        cb({ type: 'block', block: { kind: 'close' } })
+        cb({ type: 'state', state: 'done' })
+        return () => {}
+      },
+      run() {},
+      respond() {},
+      cancel() {},
+    }
+    const { lastFrame, unmount } = render(<App feed={testFeed} />)
+    const shown = await waitFrame(lastFrame, '╰─◈─ done')
+    const frame = stripAnsi(lastFrame())
+    unmount()
+    expect(shown).toBe(true)
+    expect(frame).not.toContain('working')
+  })
+})
+
 describe('App renders (stream bounded to the viewport)', () => {
   function stubRows(rows: number | undefined): number | undefined {
     const prev = (process.stdout as { rows?: number }).rows
