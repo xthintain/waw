@@ -17,6 +17,7 @@
  */
 import { normalizeMarkdown } from '../lib/normalize-markdown.js'
 import { strWidth } from '../lib/ea-width.js'
+import { highlight } from './syntax.js'
 import { STREAM_LEADING, type Leading } from './leading.js'
 
 export type Tone =
@@ -41,6 +42,16 @@ export type Tone =
   | 'rule'
   /** A key/value summary value. */
   | 'value'
+  /** A language keyword inside a fence (`import`, `def`, `fn`). */
+  | 'kw'
+  /** A name inside a fence — module, function, class, variable. */
+  | 'name'
+  /** A string literal inside a fence, quotes included. */
+  | 'str'
+  /** A numeric literal inside a fence. */
+  | 'num'
+  /** A comment inside a fence, to the end of its line. */
+  | 'comment'
 
 export interface Seg {
   text: string
@@ -75,6 +86,11 @@ const OL_RE = /^\s*(\d{1,3})[.)]\s+(.*)$/
 const CALLOUT_RE = /^\s*>\s*\[!(\w+)\]\s*(.*)$/
 const QUOTE_RE = /^\s*>\s?(.*)$/
 const KV_RE = /^([^\s：:][^：:]{0,11})[：:]\s*(.+)$/
+/**
+ * A code-fence line: ``` with an optional info string (the language tag).
+ * Matched on the TRIMMED line, so an indented fence still opens a block.
+ */
+const FENCE_RE = /^```\s*(\S*)\s*$/
 
 /** Inline parse: `**hl**` and `` `code` `` become their own segments. */
 function parseInline(raw: string): Seg[] {
@@ -122,6 +138,31 @@ export function annotate(
   while (i < lines.length) {
     const raw = lines[i]!
     const trimmed = raw.trim()
+
+    // ── code fence: everything up to the closing ``` is CODE, not markdown ──
+    // This branch must come FIRST. Inside a fence a `#` is a comment, not an h1,
+    // and an over-eager inline-code repair must not rewrite a template literal —
+    // so no markdown rule may see these lines, and normalizeMarkdown is bypassed
+    // entirely. The fence lines themselves stay dim: they mark the block's edge
+    // without competing with the code for attention.
+    const fence = trimmed.match(FENCE_RE)
+    if (fence) {
+      const lang = fence[1] ?? ''
+      out.push({ prefix: '', prefixTone: 'dim', segs: [{ text: trimmed, tone: 'dim' }] })
+      let j = i + 1
+      while (j < lines.length && !FENCE_RE.test(lines[j]!.trim())) {
+        // Tone the raw source line — never a normalized one. An empty source
+        // line still yields a segment so the row keeps its height.
+        out.push({ prefix: '', prefixTone: 'text', segs: highlight(lines[j]!, lang) })
+        j += 1
+      }
+      if (j < lines.length) {
+        out.push({ prefix: '', prefixTone: 'dim', segs: [{ text: lines[j]!.trim(), tone: 'dim' }] })
+        j += 1
+      }
+      i = j
+      continue
+    }
 
     // ── callout: `> [!KIND]` plus the `>` lines that follow ──
     const c = trimmed.match(CALLOUT_RE)

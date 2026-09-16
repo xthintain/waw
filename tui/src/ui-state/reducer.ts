@@ -505,7 +505,13 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       // Coalesce consecutive text chunks so a streamed answer grows as one
       // wrapping paragraph instead of fragmenting into line-per-token blocks.
       if (b.kind === 'text' && last?.kind === 'text') {
-        const merged: StreamBlock = { kind: 'text', text: last.text + b.text }
+        // …but keep a fence boundary intact. A block ending on a ``` line and
+        // the next opening one are two separate boundaries; concatenating them
+        // raw fuses them into "``````ts", which the fence reader then sees as
+        // neither. A newline is only owed at that seam — a streaming delta must
+        // still join with nothing at all.
+        const seam = last.text.endsWith('```') && b.text.startsWith('```') ? '\n' : ''
+        const merged: StreamBlock = { kind: 'text', text: last.text + seam + b.text }
         return { ...settled, blocks: [...settled.blocks.slice(0, -1), merged] }
       }
 

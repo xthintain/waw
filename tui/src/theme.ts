@@ -16,6 +16,13 @@ export const theme = {
   err: '#FA6B6B',
   warn: '#F5B942',
   userband: '#122428',
+  // ── fenced-code syntax (see stream/tone.ts for the mapping) ──
+  // Only three are new: a keyword violet, a string green and a number amber.
+  // `comment` reuses `dim` and `name` reuses `tool`, so the syntax set reads as
+  // part of the same palette rather than a second, competing one.
+  kw: '#C792EA', // violet — the code's skeleton (import / def / fn)
+  str: '#A8D98A', // green — string literals, quotes included
+  num: '#F78C6C', // amber — numeric literals
 } as const
 
 export type Theme = typeof theme

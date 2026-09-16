@@ -3,8 +3,8 @@ import { Box, Text } from 'ink'
 import { theme } from '../theme.js'
 import { normalizeAssistantMarkdown, normalizeMarkdown } from '../lib/normalize-markdown.js'
 import { annotate, clipLines, lineWidthText } from './annotate.js'
+import { toneColor } from './tone.js'
 import { STREAM_LEADING, type Leading } from './leading.js'
-import type { Tone } from './annotate.js'
 
 export { normalizeMarkdown }
 import { toolStyle } from './tool-icon.js'
@@ -12,32 +12,6 @@ import { fmtCount, fmtMs } from '../lib/format.js'
 import { lineRows } from '../lib/ea-width.js'
 import { THINK_EXPAND_LINES, THINK_STREAM_LINES } from '../ui-state/model.js'
 import type { StreamBlock, ToolStatus, ThinkView } from '../ui-state/model.js'
-
-/** Colour for an annotated tone. `hl` is drawn reversed, so it wants dark ink. */
-function toneColor(t: Tone): string {
-  switch (t) {
-    case 'dim':
-      return theme.dim
-    case 'accent':
-      return theme.accent
-    case 'warn':
-      return theme.warn
-    case 'danger':
-      return theme.err
-    case 'ok':
-      return theme.ok
-    case 'note':
-      return theme.tool
-    case 'rule':
-      return theme.line2
-    case 'code':
-      return theme.tool
-    case 'hl':
-      return '#04140F'
-    default:
-      return theme.ink
-  }
-}
 
 /**
  * Text width available to one annotated body line (undefined ⇒ unknown).
