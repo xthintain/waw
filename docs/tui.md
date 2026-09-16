@@ -197,13 +197,12 @@ tui/src/
                 认不出的语言不着色）、tone.ts（Tone→颜色唯一映射 + ALL_TONES）、
                 tool-row.ts（命令行分段 + 输出上限/折叠计数）、leading.ts（行距策略）、
                 tool-icon.ts、EmptyState.tsx
-  shell/        TopBar / StatusBar / Chips / AgentState / menu.ts / topbar-layout.ts
+  shell/        TopBar / StatusBar / menu.ts / topbar-layout.ts
                 （planTopbar 是顶栏宽度与预留行数的唯一来源）/ fit-left.ts
   panes/        panes.tsx（中心容器）、ToolsShelf.tsx
   plugin/       插件宿主：host.ts（插件运行时接口）、registry.ts、model.ts、
                 Overlay.tsx、PluginRegistry.tsx、Lifecycle.tsx、demo/
-  layout/       frame-budget.ts（固定区行数预算：顶栏/状态栏/输入/调色板/审批弹层）、
-                SelectionOverlay.tsx（布局模式选择框）
+  layout/       frame-budget.ts（固定区行数预算：顶栏/状态栏/输入/调色板/审批弹层）
   isolated/     layout-model.ts（布局引擎纯状态机，无 Ink 依赖，可独立单测）
   store/        layout-store.ts（布局持久化）
   local/        history.ts：会话 JSONL 存取（save/list/load）+ 标题派生（纯逻辑）

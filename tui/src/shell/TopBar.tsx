@@ -97,8 +97,8 @@ export function TopBar({
     if (key === 'runtime') return fromPlan.replace('00:00:00', fmtRuntime(runtime))
     return fromPlan
   }
-  // Layout mode still needs a focus cue on the chip being moved. The old
-  // SelectionOverlay wrapped siblings in a Box (flex items → chop); a focused
+  // Layout mode still needs a focus cue on the chip being moved. The retired
+  // `SelectionOverlay` wrapped the cell in a Box (flex items → chop); a focused
   // cell now reads as INVERSE, which costs no columns and no extra children.
   const focusedChip =
     state.layoutMode && state.layoutFocus !== null
