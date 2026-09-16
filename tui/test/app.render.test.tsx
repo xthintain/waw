@@ -254,7 +254,7 @@ describe('App renders (thinking segment lifecycle)', () => {
     const frame = stripAnsi(lastFrame())
     unmount()
     expect(ok).toBe(true)
-    expect(frame).toContain('ctrl+e 展开')
+    expect(frame).toContain('ctrl+e expand')
     // One summary row, not one row per streamed delta.
     expect(frame.split('thought ·').length - 1).toBe(1)
     expect(frame).not.toContain('thinking ·')

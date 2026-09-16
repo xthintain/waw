@@ -77,13 +77,13 @@ function Tool({ b }: { b: Extract<StreamBlock, { kind: 'tool' }> }) {
       {out.hidden > 0 ? (
         <Text wrap="truncate">
           <Text color={theme.dim}>{'   ⎿ '}</Text>
-          <Text color={theme.dim}>{`⋯ 还有 ${out.hidden} 行 · ctrl+o 展开`}</Text>
+          <Text color={theme.dim}>{`⋯ ${out.hidden} more · ctrl+o expand`}</Text>
         </Text>
       ) : null}
       {b.expanded && b.output ? (
         <Text wrap="truncate">
           <Text color={theme.dim}>{'   ⎿ '}</Text>
-          <Text color={theme.dim}>{'ctrl+o 收起'}</Text>
+          <Text color={theme.dim}>{'ctrl+o collapse'}</Text>
         </Text>
       ) : null}
     </Box>
@@ -318,7 +318,7 @@ function ThinkBlock({
         {rail}
         <Text color={theme.dim}>{'┊ '}</Text>
         <Text color={theme.dim}>{`thought · ${meta}`}</Text>
-        {total > 1 ? <Text color={theme.dim}>{'   ctrl+e 展开'}</Text> : null}
+        {total > 1 ? <Text color={theme.dim}>{'   ctrl+e expand'}</Text> : null}
       </Text>
     )
   }
@@ -706,7 +706,12 @@ function blockLineRows(
       // frame instead of skipping one block.
       const sample = rowSample(b)
       if (!sample) return []
-      return [lineRows(sample, columns ? columns - BARE_CHROME_COLS : undefined)]
+      // Measure PER LINE: `rowSample` may return several rows joined by `\n`
+      // (a tool row is header + command + output). Passing the joined string to
+      // `lineRows` would count it as ONE logical line and charge a single row —
+      // the stream then overflows its band by however many rows were dropped.
+      const w = columns ? columns - BARE_CHROME_COLS : undefined
+      return sample.split('\n').map((line) => lineRows(line, w))
     }
   }
 }
@@ -820,11 +825,14 @@ function rowSample(b: StreamBlock): string {
           b.durationMs !== undefined ? ` · ${fmtMs(b.durationMs)}` : ''
         }`,
       ]
-      if (b.note) lines.push(`      ${b.note}`)
+      if (b.note) lines.push(`   ${b.note}`)
       const out = toolOutputLines(b.output, b.expanded ? Number.MAX_SAFE_INTEGER : undefined)
-      for (const _ of out.lines) lines.push('      ⎿ ')
-      if (out.hidden > 0) lines.push('      ⎿ ⋯')
-      if (b.expanded && b.output) lines.push('      ⎿ ')
+      // Carry the actual TEXT, not a bare `⎿` marker: the width is what decides
+      // how many rows a line wraps into, so measuring a marker instead of the
+      // content under-counts every line long enough to fold.
+      for (const line of out.lines) lines.push(`   ⎿ ${line}`)
+      if (out.hidden > 0) lines.push(`   ⎿ ⋯ ${out.hidden} more · ctrl+o expand`)
+      if (b.expanded && b.output) lines.push('   ⎿ ctrl+o collapse')
       return lines.join('\n')
     }
     case 'meta':

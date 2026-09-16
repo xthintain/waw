@@ -201,7 +201,7 @@ describe('thinking segment (limit · follow · collapse · expand)', () => {
     unmount()
     expect(f).toContain('thought · 4.2s')
     expect(f).toContain('chars')
-    expect(f).toContain('ctrl+e 展开')
+    expect(f).toContain('ctrl+e expand')
     // Collapsed means ONE row: no body, no markers.
     expect(f).not.toContain('⋮')
     expect(f).not.toContain('t29')
