@@ -136,7 +136,7 @@ waw-tui
 - 落盘位置 `<configDir>/sessions/<id>.jsonl`（`configDir` 默认 `~/.waw/tui`）：首行 meta（标题/时间/工作区根/会话配置），其后 `{m}` 消息行与 `{b}` 块行。
 - **每次 LLM 轮次结束全量重写整个文件**（`saveSession`，`encodeLines` 重新编码所有行），中断/退出不丢已完成的轮次。
 - **落盘的是合并后的块，不是原始 delta**：内核的 `blocks` 是**逐 delta 一条**（实时渲染需要，reducer 边画边合并），但快照经 `agent/snapshot.ts` 的 `coalesceBlocks()` 合并后再写盘——否则一次回答会写成几十条块行（实测：764 字曾写成 56 条）。
-- **启动自动恢复最近一条会话**（`app.tsx` 的 boot effect，仅在第一帧前跑一次，不会覆盖进行中的回合）：读 `listSessions()` 取最新、`loadSession()` 取块，dispatch `restore` **替换**当前转写。
+- **启动是全新对话**——**刻意不自动恢复**。打开旧转写是主动行为（`/resume`），绝不能是启动副作用：否则 CLI 一开就顶着上一条对话，旧内容会被误当成当前会话。`feed.sessions()` / `feed.session()` 只为 `/resume` 这条路径存在。（注：推倒重建前的旧实现曾 `bootstrap()` 自动恢复最近会话，2026-09-16 按产品决定改为不恢复。）
 - **`/resume` 列出**可恢复会话（一 session 一行，按 `updatedAt` 倒序，最多 10 条）；**`/resume <id>` 直接打开**，id 不存在时报 `no session "<id>"` 而非静默失败。
 - reducer 只记录 `resumeRequested`（读文件是 I/O，由 App 执行——与 `quitRequested` 同一分工）；文件存取经 `Feed.sessions()` / `Feed.session()` 这条缝，App 不直接碰文件系统。
 - `restore` 会清掉旧会话的视图态（scroll / palette / 待答 HITL / turn 时钟），保留 layout 与 metrics（它们描述工作区与模型，没变）。

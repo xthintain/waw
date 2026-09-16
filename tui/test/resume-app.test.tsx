@@ -48,34 +48,30 @@ async function until(frame: () => string, needle: string, ms = 1500): Promise<bo
   return false
 }
 
-describe('App — auto-restore on boot', () => {
-  it('opens the most recent session instead of the welcome panel', async () => {
+describe('App — boot starts a NEW conversation', () => {
+  it('shows the welcome panel even when sessions exist', async () => {
+    // A saved transcript must NOT open itself. Boot is a fresh conversation;
+    // reaching an old one is a deliberate act (`/resume`), never a side effect
+    // of starting the CLI — otherwise yesterday's turn is what you are greeted
+    // with, and a stale conversation masquerades as the current one.
     const { lastFrame, unmount } = render(<App feed={stubFeed()} />)
-    const ok = await until(lastFrame, 'RESTORED-ANSWER')
+    await wait(300)
     const f = lastFrame()
     unmount()
-    expect(ok).toBe(true)
-    expect(f).toContain('RESTORED-QUESTION')
-    // The welcome panel must be gone: the restored transcript replaces it.
-    expect(f).not.toContain('Changelog')
+    expect(f).toContain('Changelog')
+    expect(f).not.toContain('RESTORED-ANSWER')
   })
 
-  it('shows the welcome panel when there is nothing to restore', async () => {
-    const feed = stubFeed({ sessions: async () => [] })
-    const { lastFrame, unmount } = render(<App feed={feed} />)
+  it('offers an empty transcript to type into', async () => {
+    const { lastFrame, stdin, unmount } = render(<App feed={stubFeed()} />)
     await wait(200)
+    stdin.write('a fresh question')
+    await wait(60)
     const f = lastFrame()
     unmount()
-    expect(f).toContain('Changelog')
-  })
-
-  it('boots normally when the feed offers no session seam', async () => {
-    const feed = stubFeed({ sessions: undefined, session: undefined })
-    const { lastFrame, unmount } = render(<App feed={feed} />)
-    await wait(150)
-    const f = lastFrame()
-    unmount()
-    expect(f).toContain('Changelog')
+    expect(f).toContain('a fresh question')
+    // Nothing restored behind it.
+    expect(f).not.toContain('RESTORED-ANSWER')
   })
 })
 

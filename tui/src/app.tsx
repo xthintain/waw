@@ -215,23 +215,11 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     quit()
   }, [state.quitRequested, feed, quit])
 
-  // Auto-restore: on boot, open the most recent session so the transcript on
-  // disk is reachable — before this the app always opened a blank welcome panel
-  // and a saved conversation could not be reached at all. Runs once, and only
-  // when nothing has been drawn yet, so a later render cannot clobber a live
-  // turn. The seam is optional (`feed.sessions`), so a bare test feed is fine.
-  const bootRef = useRef(false)
-  useEffect(() => {
-    if (bootRef.current) return
-    bootRef.current = true
-    if (!feed.session || !feed.sessions) return
-    void (async () => {
-      const [newest] = await feed.sessions!()
-      if (!newest) return
-      const saved = await feed.session!(newest.id)
-      if (saved) dispatch({ type: 'restore', blocks: saved.blocks, title: saved.title })
-    })()
-  }, [feed])
+  // Boot starts a NEW conversation — deliberately no auto-restore. Opening a
+  // saved transcript is a deliberate act (`/resume`), never a boot side effect:
+  // otherwise the CLI greets you with yesterday's turn, and a stale conversation
+  // reads as the current one. `feed.sessions`/`feed.session` exist only for the
+  // `/resume` effect below.
 
   // `/resume` — the reducer records only the request (it must stay pure); the
   // I/O lives here. `/resume` lists what can be opened, `/resume <id>` opens it.
