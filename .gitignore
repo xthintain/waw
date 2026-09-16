@@ -79,3 +79,10 @@ services/agent-service/*.png
 # bdy-core 构建产物（stdio JSON-RPC Go 二进制）
 native/bdy-core/dist/
 native/bdy-core/bdy-core
+
+# TUI 设计稿（本地预览页，零代码引用；已提交的 4 个历史板子仍跟踪，新增的不入 git）
+tui/*-board.html
+tui/stream-ui-preview.html
+
+# workbuddy agent 本地记忆目录（非项目组成）
+.workbuddy/
