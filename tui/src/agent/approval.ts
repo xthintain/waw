@@ -20,7 +20,11 @@ export interface ToolApprovalRequest {
 
 function shellGate(callId: string, approval: ShellApprovalRequiredPayload): ToolApprovalRequest {
   const shellEnv = process.platform === 'win32' ? 'Windows pwsh 7+' : 'Linux bash'
-  const prompt = `Shell 命令命中黑名单「${approval.matchedRule}」（执行环境：${shellEnv}），是否允许越权执行？\n\n${approval.command}`
+  // English: interface copy is English throughout (`docs/tui.md`), and this is
+  // the one prompt where a misread answer runs a destructive command.
+  const prompt =
+    `Shell command matched the blacklist rule "${approval.matchedRule}" (${shellEnv}). ` +
+    `Run it anyway?\n\n${approval.command}`
   return {
     hitl: {
       id: callId,
