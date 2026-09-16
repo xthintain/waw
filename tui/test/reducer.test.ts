@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { appReducer, initialState } from '../src/ui-state/reducer.js'
 import { PLUGIN_REGISTRY_UI } from '../src/plugin/model.js'
+import { THINK_EXPAND_LINES, THINK_PAGE_LINES } from '../src/ui-state/model.js'
+import type { StreamBlock } from '../src/ui-state/model.js'
 import type { MountedUI } from '../src/plugin/model.js'
 
 const ui = (over: Partial<MountedUI> = {}): MountedUI => ({
@@ -12,6 +14,13 @@ const ui = (over: Partial<MountedUI> = {}): MountedUI => ({
   pids: [4213, 4214],
   ...over,
 })
+
+/** Type a line character by character (the palette opens on the leading `/`). */
+const typed = (
+  text: string,
+  base: ReturnType<typeof initialState> = initialState(),
+): ReturnType<typeof initialState> =>
+  [...text].reduce((s, ch) => appReducer(s, { type: 'inputChar', ch }), base)
 
 describe('appReducer', () => {
   it('append pushes a block', () => {
@@ -109,27 +118,316 @@ describe('appReducer — input', () => {
   })
 })
 
-describe('appReducer — runtime starts at the first message', () => {
-  it('is null (not counting) before any conversation', () => {
-    expect(initialState().startedAt).toBeNull()
+describe('appReducer — runtime ledger (active work only)', () => {
+  it('does not count before any conversation', () => {
+    const s = initialState()
+    expect(s.runtimeMs).toBe(0)
+    expect(s.turnStartedAt).toBeNull()
   })
 
-  it('stamps the first submit and keeps it on later sends', () => {
+  it('stamps the turn clock on submit and keeps it on queued sends', () => {
     let s = appReducer(initialState(), { type: 'setInput', value: 'hi' })
     s = appReducer(s, { type: 'submit' })
-    const t1 = s.startedAt
+    const t1 = s.turnStartedAt
     expect(typeof t1).toBe('number')
-    // A later message keeps the same conversation start.
+    // A queued mid-run send keeps the same turn clock (same conversation).
     s = appReducer({ ...s, input: 'again' }, { type: 'submit' })
-    expect(s.startedAt).toBe(t1)
+    expect(s.turnStartedAt).toBe(t1)
   })
 
-  it('clear and new reset the runtime to null', () => {
+  it('folds close stats into the ledger and freezes the clock', () => {
     let s = appReducer(initialState(), { type: 'setInput', value: 'hi' })
     s = appReducer(s, { type: 'submit' })
-    expect(s.startedAt).not.toBeNull()
-    expect(appReducer(s, { type: 'runCommand', name: 'clear' }).startedAt).toBeNull()
-    expect(appReducer(s, { type: 'runCommand', name: 'new' }).startedAt).toBeNull()
+    s = appReducer(s, {
+      type: 'append',
+      block: { kind: 'close', stats: { durationMs: 2100, llmMs: 1400, toolMs: 700, toolCount: 1 } },
+    })
+    expect(s.runtimeMs).toBe(2100)
+    expect(s.turnStartedAt).toBeNull()
+    // The next run accumulates on top of the first (same conversation).
+    s = appReducer({ ...s, input: 'again' }, { type: 'submit' })
+    s = appReducer(s, {
+      type: 'append',
+      block: { kind: 'close', stats: { durationMs: 900, llmMs: 900, toolMs: 0, toolCount: 0 } },
+    })
+    expect(s.runtimeMs).toBe(3000)
+  })
+
+  it('setAgentState done folds wall time when the close carried no stats', () => {
+    let s = appReducer(initialState(), { type: 'setInput', value: 'hi' })
+    s = appReducer(s, { type: 'submit' })
+    // Simulate a turn started 5s ago (legacy close without stats).
+    s = { ...s, turnStartedAt: Date.now() - 5000 }
+    s = appReducer(s, { type: 'setAgentState', state: 'done' })
+    expect(s.turnStartedAt).toBeNull()
+    expect(s.runtimeMs).toBeGreaterThanOrEqual(4900)
+  })
+
+  it('clear and new reset the ledger', () => {
+    let s = appReducer(initialState(), { type: 'setInput', value: 'hi' })
+    s = appReducer(s, { type: 'submit' })
+    expect(s.turnStartedAt).not.toBeNull()
+    const cleared = appReducer(s, { type: 'runCommand', name: 'clear' })
+    expect(cleared.runtimeMs).toBe(0)
+    expect(cleared.turnStartedAt).toBeNull()
+    const fresh = appReducer(s, { type: 'runCommand', name: 'new' })
+    expect(fresh.runtimeMs).toBe(0)
+    expect(fresh.turnStartedAt).toBeNull()
+  })
+})
+
+describe('appReducer — thinking segment (merge · span · pager)', () => {
+  const think = (text: string): StreamBlock => ({ kind: 'thinking', text })
+  const long = (n: number): string => Array.from({ length: n }, (_, i) => `line-${i}`).join('\n')
+
+  it('merges consecutive thinking deltas into ONE segment block', () => {
+    let s = initialState()
+    for (const t of ['看日志：', '端口 8080 被占。', '下一步查进程。'])
+      s = appReducer(s, { type: 'append', block: think(t) })
+    s = appReducer(s, { type: 'append', block: { kind: 'text', text: '答案' } })
+    // Regression: every delta used to become its own one-row block.
+    expect(s.blocks.filter((b) => b.kind === 'thinking')).toHaveLength(1)
+    expect(s.blocks[0]).toMatchObject({
+      kind: 'thinking',
+      text: '看日志：端口 8080 被占。下一步查进程。',
+    })
+  })
+
+  it('stamps the segment span when the next block arrives', () => {
+    let s = appReducer(initialState(), { type: 'append', block: think('思考') })
+    expect(typeof s.thinkStartedAt).toBe('number')
+    s = { ...s, thinkStartedAt: Date.now() - 4200 }
+    s = appReducer(s, { type: 'append', block: { kind: 'text', text: '答案' } })
+    expect((s.blocks[0] as { ms?: number }).ms).toBeGreaterThanOrEqual(4100)
+    expect(s.thinkStartedAt).toBeNull()
+  })
+
+  it('stamps the span when the turn ends while thinking is still last', () => {
+    let s = appReducer(initialState(), { type: 'append', block: think('思考') })
+    s = { ...s, thinkStartedAt: Date.now() - 900 }
+    s = appReducer(s, { type: 'setAgentState', state: 'done' })
+    expect((s.blocks[0] as { ms?: number }).ms).toBeGreaterThanOrEqual(800)
+  })
+
+  it('ctrl+e opens the LAST segment and toggles back to the summary', () => {
+    let s = initialState()
+    s = appReducer(s, { type: 'append', block: think('a') })
+    s = appReducer(s, { type: 'append', block: { kind: 'text', text: 'x' } })
+    s = appReducer(s, { type: 'append', block: think('b') })
+    s = appReducer(s, { type: 'append', block: { kind: 'text', text: 'y' } })
+    s = appReducer(s, { type: 'thinkToggle' })
+    expect(s.thinkView).toMatchObject({ index: 2, focus: true })
+    s = appReducer(s, { type: 'thinkToggle' })
+    expect(s.thinkView?.focus).toBe(false)
+  })
+
+  it('scrolling up detaches the tail; scrolling to the bottom re-attaches', () => {
+    let s: ReturnType<typeof initialState> = { ...initialState(), agentState: 'run' }
+    s = appReducer(s, { type: 'append', block: think(long(40)) })
+    const max = 40 - THINK_EXPAND_LINES
+    s = appReducer(s, { type: 'thinkScroll', delta: -1 })
+    expect(s.thinkView).toMatchObject({ focus: true, follow: false, offset: max - 1 })
+    s = appReducer(s, { type: 'thinkEdge', to: 'home' })
+    expect(s.thinkView?.offset).toBe(0)
+    s = appReducer(s, { type: 'thinkEdge', to: 'end' })
+    expect(s.thinkView).toMatchObject({ offset: max, follow: true })
+    // Down from a detached state walks back toward the tail.
+    s = appReducer(s, { type: 'thinkScroll', delta: -THINK_PAGE_LINES })
+    expect(s.thinkView?.follow).toBe(false)
+    s = appReducer(s, { type: 'thinkScroll', delta: THINK_PAGE_LINES })
+    expect(s.thinkView?.follow).toBe(true)
+  })
+
+  it('a new submit retires the pager view', () => {
+    let s = initialState()
+    s = appReducer(s, { type: 'append', block: think('a') })
+    s = appReducer(s, { type: 'append', block: { kind: 'close' } })
+    s = appReducer(s, { type: 'thinkToggle' })
+    expect(s.thinkView?.focus).toBe(true)
+    s = appReducer({ ...s, input: 'hi' }, { type: 'submit' })
+    expect(s.thinkView).toBeNull()
+  })
+
+  it('thinking ops are no-ops without a segment', () => {
+    const s = initialState()
+    expect(appReducer(s, { type: 'thinkToggle' })).toBe(s)
+    expect(appReducer(s, { type: 'thinkScroll', delta: 1 })).toBe(s)
+    expect(appReducer(s, { type: 'thinkEdge', to: 'home' })).toBe(s)
+  })
+})
+
+describe('appReducer — reasoning effort switch', () => {
+  it('cycles off → low → medium → high → off', () => {
+    let s = initialState()
+    expect(s.metrics.reasoning).toBe('off')
+    for (const expected of ['low', 'medium', 'high', 'off']) {
+      s = appReducer(s, { type: 'cycleReasoning' })
+      expect(s.metrics.reasoning).toBe(expected)
+    }
+  })
+
+  it('setReasoning takes an explicit level and ignores a no-op', () => {
+    const s = appReducer(initialState(), { type: 'setReasoning', effort: 'high' })
+    expect(s.metrics.reasoning).toBe('high')
+    // Same level again: the state object is untouched (nothing to sync).
+    expect(appReducer(s, { type: 'setReasoning', effort: 'high' })).toBe(s)
+  })
+
+  it('the /reasoning command cycles, and reasoning:<level> sets a level', () => {
+    let s = appReducer(initialState(), { type: 'runCommand', name: 'reasoning' })
+    expect(s.metrics.reasoning).toBe('low')
+    s = appReducer(s, { type: 'runCommand', name: 'reasoning:high' })
+    expect(s.metrics.reasoning).toBe('high')
+    // An unknown level must not corrupt the chip — it explains itself instead.
+    const bad = appReducer(s, { type: 'runCommand', name: 'reasoning:ultra' })
+    expect(bad.metrics.reasoning).toBe('high')
+    const hint = bad.blocks[bad.blocks.length - 1]
+    expect(hint).toMatchObject({ kind: 'meta' })
+    expect(hint && hint.kind === 'meta' ? hint.text : '').toContain('ultra')
+  })
+
+  it('/reasoning <level> (typed with an argument) switches, and cycles without one', () => {
+    // Type `/reasoning high` and press enter: the argument must survive the pick.
+    let s = typed('/reasoning high')
+    expect(s.palette).toMatchObject({ kind: '/' })
+    s = appReducer(s, { type: 'paletteEnter' })
+    expect(s.metrics.reasoning).toBe('high')
+    expect(s.input).toBe('')
+    expect(s.palette).toBeNull()
+
+    s = appReducer(typed('/reasoning medium', s), { type: 'paletteEnter' })
+    expect(s.metrics.reasoning).toBe('medium')
+
+    // No argument → cycle on from the current level (medium → high).
+    s = appReducer(typed('/reasoning', s), { type: 'paletteEnter' })
+    expect(s.metrics.reasoning).toBe('high')
+  })
+
+  it('tab completes the selected command without running it', () => {
+    let s = typed('/rea')
+    expect(s.palette?.cursor).toBe(0)
+    s = appReducer(s, { type: 'paletteComplete' })
+    // The buffer now holds the full command plus the argument slot, and the
+    // command has NOT run yet (the level is untouched).
+    expect(s.input).toBe('/reasoning ')
+    expect(s.cursor).toBe('/reasoning '.length)
+    expect(s.metrics.reasoning).toBe('off')
+    // …and the palette keeps listing it while the argument is typed.
+    s = appReducer(s, { type: 'inputChar', ch: 'h' })
+    s = appReducer(s, { type: 'inputChar', ch: 'i' })
+    s = appReducer(s, { type: 'inputChar', ch: 'g' })
+    s = appReducer(s, { type: 'inputChar', ch: 'h' })
+    expect(s.palette).toMatchObject({ kind: '/' })
+    s = appReducer(s, { type: 'paletteEnter' })
+    expect(s.metrics.reasoning).toBe('high')
+  })
+
+  it('an unusable slash line is kept (never silently discarded)', () => {
+    const s = typed('/nope')
+    expect(s.palette).toMatchObject({ kind: '/' })
+    const after = appReducer(s, { type: 'paletteEnter' })
+    expect(after).toBe(s)
+  })
+
+  it('the Agent menu items drive the same switch', () => {
+    let s = initialState()
+    // Walk the menu bar to Agent (null → File → Session → Tools → Agent).
+    for (let i = 0; i < 4; i++) s = appReducer(s, { type: 'menuNav', dir: 1 })
+    expect(s.menu.active).toBe(3)
+    s = appReducer(s, { type: 'menuOpen' })
+    // Items: New session, Reason: off / low / medium / high.
+    for (let i = 0; i < 4; i++) s = appReducer(s, { type: 'menuMove', dir: 1 })
+    s = appReducer(s, { type: 'menuPick' })
+    expect(s.metrics.reasoning).toBe('high')
+    expect(s.menu.open).toBe(false)
+  })
+})
+
+describe('appReducer — quit', () => {
+  it('is not requested until something asks for it', () => {
+    expect(initialState().quitRequested).toBe(false)
+  })
+
+  it('/quit typed into the palette records the request (the App then exits)', () => {
+    let s = typed('/quit')
+    expect(s.palette).toMatchObject({ kind: '/' })
+    s = appReducer(s, { type: 'paletteEnter' })
+    expect(s.quitRequested).toBe(true)
+    // The command runs like any other: the buffer and palette are cleared.
+    expect(s.input).toBe('')
+    expect(s.palette).toBeNull()
+  })
+
+  it('the ctrl+c action records the same request from any mode', () => {
+    const deep = { ...initialState(), layoutMode: true, layoutGrabbing: true }
+    expect(appReducer(deep, { type: 'quit' }).quitRequested).toBe(true)
+  })
+
+  it('File ▸ Quit is the third entry and routes through the same command', () => {
+    let s = appReducer(initialState(), { type: 'menuNav', dir: 1 }) // null → File
+    expect(s.menu.active).toBe(0)
+    s = appReducer(s, { type: 'menuOpen' })
+    s = appReducer(s, { type: 'menuMove', dir: 1 }) // New session → Resume session
+    s = appReducer(s, { type: 'menuMove', dir: 1 }) // Resume session → Quit
+    s = appReducer(s, { type: 'menuPick' })
+    expect(s.quitRequested).toBe(true)
+    expect(s.menu.open).toBe(false)
+  })
+
+  it('a fresh session clears a pending request (a stale quit cannot fire later)', () => {
+    const asked = appReducer(initialState(), { type: 'quit' })
+    expect(asked.quitRequested).toBe(true)
+    expect(appReducer(asked, { type: 'runCommand', name: 'new' }).quitRequested).toBe(false)
+  })
+})
+
+describe('appReducer — terminal size mirror', () => {
+  it('records the reading and ignores an unchanged one (resize storms)', () => {
+    const s = appReducer(initialState(), { type: 'setTermSize', columns: 135, rows: 33 })
+    expect(s.termSize).toEqual({ columns: 135, rows: 33 })
+    expect(appReducer(s, { type: 'setTermSize', columns: 135, rows: 33 })).toBe(s)
+    expect(appReducer(s, { type: 'setTermSize', columns: 120, rows: 33 }).termSize.columns).toBe(
+      120,
+    )
+  })
+
+  it('/help reports it beside the build stamp (layout diagnostics)', () => {
+    let s = appReducer(initialState(), { type: 'setTermSize', columns: 135, rows: 33 })
+    s = appReducer(s, { type: 'runCommand', name: 'help' })
+    const first = s.blocks.find((b) => b.kind === 'text')
+    expect(first && first.kind === 'text' ? first.text : '').toContain('size 135×33')
+  })
+})
+
+describe('appReducer — body viewport', () => {
+  it('scroll adds a delta, counted up from the live tail, and never goes negative', () => {
+    let s = initialState()
+    s = appReducer(s, { type: 'scroll', delta: 5 })
+    expect(s.scroll).toBe(5)
+    s = appReducer(s, { type: 'scroll', delta: -2 })
+    expect(s.scroll).toBe(3)
+    // Back at the tail it stays put: the offset cannot go below 0.
+    s = appReducer(s, { type: 'scroll', delta: -99 })
+    expect(s.scroll).toBe(0)
+  })
+
+  it('scrollEdge jumps to the oldest row (clamped where it is drawn) or the tail', () => {
+    let s = appReducer(initialState(), { type: 'scrollEdge', to: 'top' })
+    // `fitStream` clamps the sentinel to the real maximum.
+    expect(s.scroll).toBe(Number.MAX_SAFE_INTEGER)
+    s = appReducer(s, { type: 'scrollEdge', to: 'bottom' })
+    expect(s.scroll).toBe(0)
+  })
+
+  it('records the viewport height so PgUp/PgDn can page by one screen', () => {
+    const s = appReducer(initialState(), {
+      type: 'setTermSize',
+      columns: 120,
+      rows: 30,
+      viewRows: 24,
+    })
+    expect(s.viewRows).toBe(24)
+    expect(s.termSize).toEqual({ columns: 120, rows: 30 })
   })
 })
 
@@ -195,6 +493,18 @@ describe('appReducer — commands', () => {
   it('/help inserts a help block', () => {
     const s = appReducer(initialState(), { type: 'runCommand', name: 'help' })
     expect(s.blocks.some((b) => b.kind === 'text')).toBe(true)
+  })
+
+  it('/help leads with the running build + effective request settings', () => {
+    const s = appReducer(initialState(), { type: 'runCommand', name: 'help' })
+    const text = s.blocks.find((b) => b.kind === 'text')
+    const body = text && text.kind === 'text' ? text.text : ''
+    // The two things that kept looking like bugs during iteration: a stale
+    // process, and reasoning silently off.
+    expect(body).toContain('model ')
+    expect(body).toContain('reasoning off')
+    expect(body).toMatch(/build \d\d-\d\d \d\d:\d\d/)
+    expect(body).toContain('/reasoning')
   })
 })
 

@@ -64,6 +64,19 @@ export interface TurnSnapshot {
   title: string
 }
 
+/** Per-run active-work accounting, measured by the runner and folded into the
+ *  conversation ledger when the close block lands. HITL human waits excluded. */
+export interface CloseStats {
+  /** Active work total = llmMs + toolMs. */
+  durationMs: number
+  /** Time spent streaming model responses. */
+  llmMs: number
+  /** Time spent executing tools (approval re-runs included). */
+  toolMs: number
+  /** Number of tool calls executed this run. */
+  toolCount: number
+}
+
 /** Block shape the UI renders (structurally identical to ui-state/model's StreamBlock). */
 export type StreamBlock =
   | { kind: 'user'; text: string }
@@ -74,11 +87,11 @@ export type StreamBlock =
       kind: 'tool'
       name: string
       status: 'run' | 'done' | 'err'
-      duration?: string
+      durationMs?: number
       note?: string
       output?: string
     }
-  | { kind: 'close' }
+  | { kind: 'close'; label?: string; stats?: CloseStats }
   | { kind: 'meta'; text: string }
 
 /** Parameters for one agent run. `deps` is passed separately to runAgent. */

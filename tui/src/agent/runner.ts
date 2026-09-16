@@ -8,6 +8,13 @@ import { tokenCount, shouldCompact, compact } from './context.js'
 import type { ToolExecutor } from './tool-executor.js'
 import { ASK_HUMAN_TOOL } from './tools/ask-human.js'
 import type { QueuedUserInput } from './action-queue.js'
+import { fmtMs } from '../lib/format.js'
+
+/**
+ * Text length at which a single-frame stream is worth calling out: below this
+ * a one-shot reply ("在的") is normal and saying anything would be noise.
+ */
+const NON_STREAM_MIN_CHARS = 40
 
 /** Merge a batch of queued user messages into one prompt, numbered in order. */
 function buildQueuedPrompt(users: QueuedUserInput[]): string {
@@ -20,6 +27,18 @@ const QUEUED_PRIORITY_REMINDER = `（系统提示）以下是用户在运行期�
 1. 识别每条请求的优先级：用户若明确标注 P1/P2/P3，按标注执行（数字越小优先级越高）；未标注时由你自主判断。
 2. 这些请求不分先后顺序，请按优先级从高到低一并处理，不要遗漏任何一条。
 3. 处理时以当前对话上下文为准，把它们作为追加到当前任务中的新指令看待。`
+
+/** Close-of-run stats carried on the `close` block for the frontend ledger. */
+function closeStats(
+  llmMs: number,
+  toolMs: number,
+  toolCount: number,
+): { durationMs: number; llmMs: number; toolMs: number; toolCount: number } {
+  // Active work only: the total is the sum of the measured phases (model
+  // streaming + tool execution), so HITL waits for a human never inflate the
+  // runtime ledger.
+  return { durationMs: llmMs + toolMs, llmMs, toolMs, toolCount }
+}
 
 export interface RunnerDeps {
   llm: LlmProvider
@@ -73,6 +92,12 @@ async function* llmTurn(
 
   const calls: PendingToolCall[] = []
   let textAcc = ''
+  // Frames of text the wire produced for this turn. ONE frame carrying a whole
+  // paragraph means the upstream never streamed: it computed the answer, then
+  // replayed it as a single delta. That is a gateway property, not a TUI one —
+  // but silence here reads as a broken TUI, so it gets said out loud.
+  let textFrames = 0
+  const startedAt = Date.now()
   for await (const item of deps.llm.stream(messages, params.signal, params.tools(), {
     systemPrompt: deps.systemPrompt,
   })) {
@@ -84,7 +109,18 @@ async function* llmTurn(
     if (item.type === 'tool_call') {
       calls.push({ tool: item.tool, args: item.args, callId: item.callId })
     } else if (item.type === 'text') {
+      textFrames += 1
       textAcc += item.text
+    }
+  }
+
+  if (textFrames === 1 && textAcc.trim().length >= NON_STREAM_MIN_CHARS) {
+    yield {
+      type: 'block',
+      block: {
+        kind: 'meta',
+        text: `上游未流式 · 整段 ${textAcc.trim().length} 字在 ${fmtMs(Date.now() - startedAt)} 后一次到达`,
+      },
     }
   }
 
@@ -142,6 +178,14 @@ function parseToolPayload(result: CallToolResult): unknown {
 export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncIterable<AgentEvent> {
   const { messages } = params
   const blocks: StreamBlock[] = []
+  // Active-work timing for this run (the conversation-level ledger folds these
+  // via the closing block): `llmMs` = model streaming, `toolMs` = tool
+  // execution (approval re-runs included, human HITL wait excluded). The
+  // close block carries the sum as `durationMs` — wall time between turns is
+  // never counted, the timer only runs while the agent is actually working.
+  let llmMs = 0
+  let toolMs = 0
+  let toolCount = 0
 
   try {
     yield { type: 'state', state: 'run' }
@@ -164,25 +208,34 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
         blocks.push(...queued.map((q) => ({ kind: 'user' as const, text: q.text })))
       }
 
+      const llmStart = Date.now()
       const calls: PendingToolCall[] = yield* llmTurn(deps, messages, params, blocks)
+      llmMs += Date.now() - llmStart
       // Stop only when the model produced nothing to execute AND nothing was
       // queued mid-turn; otherwise loop again to drain a new interjection.
       if (calls.length === 0 && !(params.actionQueue?.hasMore() ?? false)) break
 
       for (const tc of calls) {
+        toolCount++
         const ctx: ToolContext = {
           requestId: `run-${Date.now()}`,
           signal: params.signal,
           workspaceRoot: deps.workspaceRoot,
         }
         let result: CallToolResult
+        // Tool timing spans the executor call(s) only — HITL waits for a human
+        // answer are parked outside the measured window below.
+        const toolStart = Date.now()
+        let hitlMs = 0
 
         if (tc.tool === ASK_HUMAN_TOOL) {
           const q = String((tc.args as Record<string, unknown>).question ?? '')
           const id = `hitl-${tc.callId}`
           const answerPromise = params.onHtl(id, q)
           yield { type: 'hitl', id, prompt: q }
+          const hitlStart = Date.now()
           const answer = await raceWithSignal(answerPromise, params.signal)
+          hitlMs += Date.now() - hitlStart
           yield { type: 'hitlDone', id }
           result = { content: [{ type: 'text', text: answer }] }
         } else {
@@ -192,7 +245,9 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
             const id = approval.hitl.id
             const answerPromise = params.onHtl(id, approval.hitl.prompt)
             yield { type: 'hitl', id, prompt: approval.hitl.prompt }
+            const hitlStart = Date.now()
             const answer = await raceWithSignal(answerPromise, params.signal)
+            hitlMs += Date.now() - hitlStart
             yield { type: 'hitlDone', id }
             if (parseHtlAnswer(answer)) {
               result = await deps.executor.call(tc.tool, tc.args as Record<string, unknown>, {
@@ -206,26 +261,47 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
             result = raw
           }
         }
+        toolMs += Math.max(0, Date.now() - toolStart - hitlMs)
 
         const out = result.content
           .map((c) => ('text' in c ? c.text : JSON.stringify(c.json)))
           .join('\n')
         const isErr = result.isError === true
-        blocks.push({ kind: 'tool', name: tc.tool, status: isErr ? 'err' : 'done', output: out })
-        yield {
-          type: 'block',
-          block: { kind: 'tool', name: tc.tool, status: isErr ? 'err' : 'done', output: out },
+        const toolBlock: StreamBlock = {
+          kind: 'tool',
+          name: tc.tool,
+          status: isErr ? 'err' : 'done',
+          durationMs: Math.max(0, Date.now() - toolStart - hitlMs),
+          output: out,
         }
+        blocks.push(toolBlock)
+        yield { type: 'block', block: toolBlock }
         messages.push({ role: 'tool', tool_call_id: tc.callId, content: out })
       }
     }
 
-    yield { type: 'block', block: { kind: 'close' } }
-    yield { type: 'state', state: 'done' }
-  } catch (err) {
     yield {
       type: 'block',
-      block: { kind: 'text', text: params.signal.aborted ? 'run interrupted' : 'run failed' },
+      block: { kind: 'close', stats: closeStats(llmMs, toolMs, toolCount) },
+    }
+    yield { type: 'state', state: 'done' }
+  } catch (err) {
+    // Never swallow the reason: "run failed" alone hides protocol/endpoint
+    // problems (e.g. a gateway answering in the wrong wire protocol looks like an
+    // empty answer). Truncated so one long message cannot blow up the frame.
+    const reason = err instanceof Error ? err.message : String(err)
+    yield {
+      type: 'block',
+      block: {
+        kind: 'text',
+        text: params.signal.aborted ? 'run interrupted' : `run failed · ${reason.slice(0, 200)}`,
+      },
+    }
+    // The frame still closes on error/abort so the divider rail ends cleanly
+    // and the ledger gets the active time spent before the failure.
+    yield {
+      type: 'block',
+      block: { kind: 'close', label: 'failed', stats: closeStats(llmMs, toolMs, toolCount) },
     }
     yield { type: 'state', state: 'err' }
     void err

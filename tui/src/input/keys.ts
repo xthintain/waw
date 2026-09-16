@@ -1,5 +1,10 @@
+import type { Key } from 'ink'
 import type { AppAction, AppState } from '../ui-state/reducer.js'
 import { PLUGIN_REGISTRY_UI } from '../plugin/model.js'
+import { THINK_PAGE_LINES } from '../ui-state/model.js'
+import type { PaletteKind } from '../ui-state/model.js'
+import { slashKeyActions } from '../slash/index.js'
+import { WHEEL_STEP, isMouseSequence, wheelFromInput } from '../lib/mouse.js'
 
 /** A normalized key event (decoupled from Ink's InputKey so it is trivially testable). */
 export interface KeyEvent {
@@ -16,19 +21,87 @@ export interface KeyEvent {
   rightArrow: boolean
   upArrow: boolean
   downArrow: boolean
+  /** Ink 7 reports these directly; the thinking pager owns them. */
+  pageUp?: boolean
+  pageDown?: boolean
+  home?: boolean
+  end?: boolean
   ctrl: boolean
   shift: boolean
   meta: boolean
+  /**
+   * Mouse wheel: -1 = up (older content), 1 = down (towards the live tail).
+   * Ink's `Key` has no mouse field, so this is decoded from the raw SGR
+   * sequence in `toKeyEvent`. Clicks and releases are deliberately unmapped.
+   */
+  wheel?: -1 | 1
+}
+
+/**
+ * Convert Ink's `Key` + typed input into our normalized `KeyEvent`.
+ *
+ * For ctrl combos Ink delivers the letter name via `input` (ctrl+c → 'c'), so
+ * that is surfaced as `text` and `input` keeps printable text only. Mouse
+ * sequences arrive as raw text (`[<64;10;5M`) and are decoded here — this is the
+ * seam where Ink's input model meets ours, so it lives with the key routing
+ * (and stays testable).
+ */
+export function toKeyEvent(input: string, key: Key): KeyEvent {
+  const wheel = wheelFromInput(input)
+  // A mouse report is never text: clicks, releases and horizontal wheel turns
+  // are dropped here rather than typed into the prompt as `[<0;10;5M`.
+  const mouse = isMouseSequence(input)
+  return {
+    input: mouse || key.ctrl ? '' : input,
+    text: key.ctrl ? input : '',
+    return: key.return,
+    escape: key.escape,
+    backspace: key.backspace,
+    tab: key.tab,
+    delete: key.delete,
+    leftArrow: key.leftArrow,
+    rightArrow: key.rightArrow,
+    upArrow: key.upArrow,
+    downArrow: key.downArrow,
+    pageUp: key.pageUp,
+    pageDown: key.pageDown,
+    home: key.home,
+    end: key.end,
+    ctrl: key.ctrl,
+    shift: key.shift,
+    meta: key.meta,
+    ...(wheel === null ? {} : { wheel }),
+  }
 }
 
 /**
  * Map a normalized key event to a list of reducer actions, given the current
  * state. Routing priority: overlay → menu(submenu) → menu(focus) → layout mode
- * → palette → plain input. Global: ctrl+shift+l toggles layout mode; ctrl+m
- * toggles the menu bar focus. `ctrl+c` is left to the process handler (not
- * dispatched).
+ * → palette → thinking pager (while focused) → plain input. Global: ctrl+c
+ * quits, ctrl+shift+l toggles layout mode; ctrl+m toggles the menu bar focus;
+ * ctrl+e toggles the thinking window; ctrl+r cycles the reasoning effort.
  */
 export function keyToActions(k: KeyEvent, s: AppState): AppAction[] {
+  // Quit is the one binding that outranks EVERY mode: a user pressing ctrl+c
+  // inside an overlay, a menu, layout mode, the pager or a palette means "get
+  // me out", never "close this surface". It is dispatched as a `quit` action
+  // (rather than exiting here) so the teardown — abort the running kernel, hand
+  // the terminal back — has exactly one owner: the App's quit effect.
+  if (k.ctrl && (k.text === 'c' || k.text === 'C')) return [{ type: 'quit' }]
+  // The wheel scrolls the transcript in EVERY mode: it is the one input that
+  // means the same thing whether a menu, a palette, layout mode or the pager is
+  // on screen. Positive delta = older content (`fitStream` counts up from the
+  // live tail), so wheel-UP is +N.
+  if (k.wheel !== undefined) {
+    return [{ type: 'scroll', delta: k.wheel === -1 ? WHEEL_STEP : -WHEEL_STEP }]
+  }
+  // The wheel scrolls the transcript in EVERY mode: it is the one input that
+  // means the same thing whether a menu, a palette, layout mode or the pager is
+  // on screen. Positive delta = older content (fitStream counts up from the
+  // tail), so wheel-up is +N.
+  if (k.wheel !== undefined) {
+    return [{ type: 'scroll', delta: k.wheel === -1 ? WHEEL_STEP : -WHEEL_STEP }]
+  }
   // Overlay mode: a fullscreen surface owns the whole frame, so its keys win
   // over menu / layout / palette / input. `esc` closes the overlay (a plugin
   // UI or the registry); the registry also navigates with arrows + enter.
@@ -44,11 +117,62 @@ export function keyToActions(k: KeyEvent, s: AppState): AppAction[] {
   if (k.ctrl && k.text === 'm' && !k.return && !k.upArrow && !k.downArrow) {
     return s.menu.active === null ? [{ type: 'menuNav', dir: 1 }] : [{ type: 'closeMenu' }]
   }
+  // Thinking window toggle — global, so it also collapses while the pager owns
+  // the navigation keys.
+  if (k.ctrl && (k.text === 'e' || k.text === 'E')) return [{ type: 'thinkToggle' }]
+  // Reasoning effort cycle (off → low → medium → high → off): global too.
+  if (k.ctrl && (k.text === 'r' || k.text === 'R')) return [{ type: 'cycleReasoning' }]
   if (s.menu.open) return menuKeys(k)
   if (s.menu.active !== null) return menuFocusKeys(k)
   if (s.layoutMode) return layoutKeys(k, s)
-  if (s.palette) return paletteKeys(k)
+  if (s.palette) return paletteKeys(k, s.palette.kind)
+  // The thinking pager owns navigation ONLY while focused: every other key
+  // still falls through to the prompt.
+  if (s.thinkView?.focus) {
+    const paged = thinkKeys(k)
+    if (paged) return paged
+  }
+  // Page/Home/End drive the BODY viewport when the pager is not focused. They
+  // used to be swallowed by the thinking window even unfocused, so the stream
+  // had no page keys at all — "paging does nothing".
+  const bodyEdge = bodyNavKeys(k, s)
+  if (bodyEdge) return bodyEdge
   return inputKeys(k)
+}
+
+/** One viewport per PgUp/PgDn, minus a line of overlap so nothing is skipped. */
+function pageStep(s: AppState): number {
+  return Math.max(1, s.viewRows - 2)
+}
+
+/**
+ * Body-viewport navigation, available whenever the pager is not focused:
+ * PgUp/PgDn page, Home/End jump to the oldest/newest row. Deltas are POSITIVE
+ * for "older content" — `fitStream` counts the offset up from the live tail.
+ */
+function bodyNavKeys(k: KeyEvent, s: AppState): AppAction[] | null {
+  if (k.pageUp) return [{ type: 'scroll', delta: pageStep(s) }]
+  if (k.pageDown) return [{ type: 'scroll', delta: -pageStep(s) }]
+  if (k.home) return [{ type: 'scrollEdge', to: 'top' }]
+  if (k.end) return [{ type: 'scrollEdge', to: 'bottom' }]
+  return null
+}
+
+/** Navigation keys owned by the focused thinking window. */
+function thinkKeys(k: KeyEvent): AppAction[] | null {
+  if (k.escape) return [{ type: 'thinkClose' }]
+  if (k.upArrow) return [{ type: 'thinkScroll', delta: -1 }]
+  if (k.downArrow) return [{ type: 'thinkScroll', delta: 1 }]
+  return thinkEdgeKeys(k)
+}
+
+/** The unbound page/jump keys — thinking-window navigation in every mode. */
+function thinkEdgeKeys(k: KeyEvent): AppAction[] | null {
+  if (k.pageUp) return [{ type: 'thinkScroll', delta: -THINK_PAGE_LINES }]
+  if (k.pageDown) return [{ type: 'thinkScroll', delta: THINK_PAGE_LINES }]
+  if (k.home) return [{ type: 'thinkEdge', to: 'home' }]
+  if (k.end) return [{ type: 'thinkEdge', to: 'end' }]
+  return null
 }
 
 function overlayKeys(k: KeyEvent, s: AppState): AppAction[] {
@@ -100,9 +224,14 @@ function layoutKeys(k: KeyEvent, s: AppState): AppAction[] {
   return []
 }
 
-function paletteKeys(k: KeyEvent): AppAction[] {
+function paletteKeys(k: KeyEvent, kind: PaletteKind): AppAction[] {
   if (k.escape) return [{ type: 'closePalette' }]
   if (k.return) return [{ type: 'paletteEnter' }]
+  // The slash palette owns tab-completion; the contract lives in src/slash.
+  if (kind === '/') {
+    const slash = slashKeyActions(k)
+    if (slash) return slash
+  }
   if (k.upArrow) return [{ type: 'paletteMove', dir: -1 }]
   if (k.downArrow) return [{ type: 'paletteMove', dir: 1 }]
   if (k.backspace) return [{ type: 'inputBackspace' }]
@@ -116,8 +245,11 @@ function inputKeys(k: KeyEvent): AppAction[] {
   if (k.backspace) return [{ type: 'inputBackspace' }]
   if (k.leftArrow) return [{ type: 'inputMove', dir: -1 }]
   if (k.rightArrow) return [{ type: 'inputMove', dir: 1 }]
-  if (k.upArrow) return [{ type: 'scroll', dir: -1 }]
-  if (k.downArrow) return [{ type: 'scroll', dir: 1 }]
+  // ↑ reads back through the stream (older content = larger offset), ↓ returns
+  // toward the live tail. These were inverted, so from the tail ↑ was clamped
+  // to a no-op and scrolling looked broken.
+  if (k.upArrow) return [{ type: 'scroll', delta: 1 }]
+  if (k.downArrow) return [{ type: 'scroll', delta: -1 }]
   return typed(k)
 }
 

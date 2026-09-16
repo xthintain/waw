@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildSystemPrompt } from './system-prompt.js'
+import { buildSystemPrompt, RENDER_HINTS } from './system-prompt.js'
+import { annotate } from '../stream/annotate.js'
 
 describe('buildSystemPrompt', () => {
   it('mentions the workspace root and tool rules', () => {
@@ -7,5 +8,50 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('D:/ws')
     expect(p).toContain('shell::exec')
     expect(p).toContain('pwsh')
+  })
+
+  it('carries the render hints so the model knows the layout it is writing for', () => {
+    const p = buildSystemPrompt({ workspaceRoot: 'D:/ws' })
+    for (const hint of ['##', '**加粗**', '> [!IMPORTANT]', '---', '标签：值'])
+      expect(p).toContain(hint)
+    expect(p).toContain('不要输出 Markdown 表格')
+  })
+})
+
+/**
+ * Contract test: every syntax the prompt teaches must actually render. If
+ * `annotate.ts` drops a form (or the prompt advertises a new one), these fail —
+ * which is the only thing keeping prompt and renderer from drifting apart.
+ */
+describe('render hints ↔ annotate contract', () => {
+  it('promises only callout kinds the renderer implements', () => {
+    const kinds = [...RENDER_HINTS.join('\n').matchAll(/> \[!(\w+)\]/g)].map((m) => m[1]!)
+    expect(kinds.length).toBeGreaterThanOrEqual(5)
+    for (const k of kinds) {
+      const l = annotate(`> [!${k}]\n> 正文`)
+      expect(l[0]!.segs[0]!.text.startsWith('┏━')).toBe(true)
+      expect(l.some((x) => x.prefix === '┃ ')).toBe(true)
+    }
+  })
+
+  it('promises structures the renderer produces', () => {
+    expect(annotate('## 小节')[0]!.prefix).toBe('│ ')
+    expect(annotate('### 细项')[0]!.segs[0]!.tone).toBe('heading')
+    expect(annotate('---')[0]!.segs[0]!.tone).toBe('rule')
+    expect(annotate('根因：x\n影响：y')[0]!.prefixTone).toBe('dim')
+    const emph = annotate('改 **这一个键** 即可')[0]!
+    expect(emph.segs.some((s) => s.tone === 'hl')).toBe(true)
+    expect(annotate('- 一项')[0]!.prefix).toBe('- ')
+    expect(annotate('1. 第一步')[0]!.prefix).toBe('1. ')
+    expect(annotate('见 `endpoint.ts`')[0]!.segs.some((s) => s.tone === 'code')).toBe(true)
+  })
+
+  it('keeps the anti-clutter limits in the prompt text', () => {
+    const text = RENDER_HINTS.join('\n')
+    // The limits are what stop the decoration from burying the answer.
+    expect(text).toContain('一次回答最多一个提醒块')
+    expect(text).toContain('一次最多一根')
+    expect(text).toContain('不要嵌套')
+    expect(text).toContain('不要用 emoji 做装饰')
   })
 })

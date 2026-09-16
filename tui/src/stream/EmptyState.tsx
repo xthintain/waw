@@ -1,10 +1,13 @@
 import { Box, Text } from 'ink'
 import { theme } from '../theme.js'
+import { useTerminalSize } from '../lib/terminal-size.js'
+import { buildStamp } from '../lib/build-info.js'
 
 const commands: [string, string][] = [
   ['/new /resume', 'start or restore a session'],
   ['/clear', 'clear the viewport'],
   ['/tools /plugins', 'tool inventory · plugin registry'],
+  ['/quit', 'quit waw-tui · or ctrl+c'],
   ['ctrl+shift+l', 'layout mode'],
 ]
 
@@ -22,10 +25,8 @@ const changelog: [string, string, string][] = [
  * first block of a conversation lands it is replaced by the stream.
  */
 export function EmptyState() {
-  const cols =
-    typeof process.stdout.columns === 'number' && process.stdout.columns > 0
-      ? process.stdout.columns
-      : 80
+  // Passive width from the shared size source (push-only on resize).
+  const cols = useTerminalSize().columns ?? 80
   // A centered card, not a full-width panel: capped well under the terminal so
   // it reads as the hero rather than filling the screen edge to edge.
   const width = Math.max(44, Math.min(cols - 12, 66))
@@ -47,6 +48,9 @@ export function EmptyState() {
                 waw-tui
               </Text>
               <Text color={theme.dim}> v0.1.99</Text>
+              {/* When this build was produced — the running process can outlive
+                  the dist it started from, so say it up front. */}
+              {buildStamp() ? <Text color={theme.dim}>{` · build ${buildStamp()}`}</Text> : null}
             </Text>
             <Text color={theme.ink}>
               a terminal AI agent that plans, runs pwsh tools, and streams.

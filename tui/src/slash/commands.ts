@@ -1,4 +1,4 @@
-/** Slash-command registry — the `/` palette's data + a pure filter. Handlers live in the app/reducer. */
+/** Slash-command registry — the palette's data + a pure name/description filter. */
 
 export interface Command {
   name: string // the slash command, without the leading '/'
@@ -8,14 +8,16 @@ export interface Command {
 
 export const commands: Command[] = [
   { name: 'new', desc: 'start a fresh session', kb: 'Ctrl+N' },
-  { name: 'resume', desc: 'resume a past session by id', kb: 'Ctrl+R' },
+  { name: 'resume', desc: 'resume a past session by id', kb: '' },
   { name: 'clear', desc: 'clear the viewport', kb: '' },
+  { name: 'reasoning', desc: 'reasoning effort: /reasoning [off|low|medium|high]', kb: 'Ctrl+R' },
   { name: 'tools', desc: 'open the tool inventory', kb: '' },
   { name: 'plugins', desc: 'open the plugin registry', kb: '' },
   { name: 'help', desc: 'show help', kb: '' },
+  { name: 'quit', desc: 'quit waw-tui', kb: 'Ctrl+C' },
 ]
 
-/** Filter the command list by a prefix/query (the text a user types after `/`). */
+/** Filter the registry by a command-name prefix or a description substring. */
 export function filterCommands(query: string): Command[] {
   const q = query.trim().toLowerCase()
   if (!q) return commands

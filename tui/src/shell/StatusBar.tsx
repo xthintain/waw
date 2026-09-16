@@ -1,21 +1,54 @@
 import { Box, Text } from 'ink'
 import type { AgentState } from '../ui-state/model.js'
-import { commands } from '../input/commands.js'
+import { commands } from '../slash/index.js'
+import { fitFromLeft, usedWidth } from './fit-left.js'
+import { strWidth } from '../lib/ea-width.js'
+
+/** `enter send` never shrinks — it is the one hint needed before typing. */
+const ENTER_HINT = 'enter send'
+const ROW_PAD = 2 // paddingX={1}
+const CLUSTER_GAP = 2
+/** Below this many free columns the command roster is not worth its `…`. It is
+ * generous on purpose: a roster sized to *just* fit gets pressed against
+ * `enter send` and squeezes the row's gap away, which reads as broken. */
+const ROSTER_MIN = 12
+/** The roster's own `paddingRight`, plus a column of slack for the row gap. */
+const ROSTER_OVERHEAD = 3
+
+type RightKey = 'state' | 'thinking' | 'reasoning' | 'layout'
 
 /**
  * Bottom shortcut bar (design board 01). Reflects the real mode: plain input,
  * layout mode, or a floating palette — so it is never stale decoration.
+ *
+ * Like the header, the plain-input row degrades right-to-left: the right-hand
+ * key hints drop one by one (layout first), then the command roster, leaving
+ * `enter send` as the last thing standing. Without that, a narrow terminal had
+ * the fixed-width right cluster squeeze `enter send` off the row entirely and
+ * push the line past the terminal width.
  */
 export function StatusBar({
   agentState,
   layoutMode,
   grabbing,
   palette,
+  thinkFocus = false,
+  hasThinking = false,
+  columns,
+  scrollRows = 0,
 }: {
   agentState: AgentState
   layoutMode: boolean
   grabbing: boolean
   palette: string | null
+  /** The thinking pager owns the navigation keys (expanded window). */
+  thinkFocus?: boolean
+  /** The stream contains at least one thinking segment worth opening. */
+  hasThinking?: boolean
+  /** Terminal width. Undefined (pipe / harness) ⇒ show everything. */
+  columns?: number
+  /** Visual rows the body viewport is scrolled back from the live tail. */
+  scrollRows?: number
 }) {
   let left = null
   let right = null
@@ -31,33 +64,123 @@ export function StatusBar({
       </Text>
     )
   } else if (palette) {
-    left = <Text color="#45E0C0">{palette} palette ↑↓ filter · enter pick · esc close</Text>
+    // Slash mode advertises tab-completion (the slash module's contract).
+    left = (
+      <Text color="#45E0C0">
+        {palette} palette ↑↓ filter · enter pick
+        {palette === '/' ? ' · tab complete' : ''} · esc close
+      </Text>
+    )
     right = (
       <Text>
         <Text color="#45E0C0">esc</Text> close
       </Text>
     )
+  } else if (thinkFocus) {
+    // The pager owns the navigation keys: the bar says so, like layout/palette.
+    left = <Text color="#45E0C0">thinking ↑↓ line · pgup/pgdn page · hm/end jump</Text>
+    right = (
+      <Text>
+        <Text color="#45E0C0">esc</Text> collapse
+      </Text>
+    )
   } else {
+    // Right cluster: dropped from the right when the width runs out. Its widths
+    // are the rendered strings, measured with the same helper the header uses.
+    const rightKeys: RightKey[] = ['state', 'reasoning', 'layout']
+    if (hasThinking) rightKeys.splice(1, 0, 'thinking')
+    const rightWidth = (k: RightKey) =>
+      strWidth(
+        k === 'state'
+          ? agentState
+          : k === 'thinking'
+            ? 'ctrl+e thinking'
+            : k === 'reasoning'
+              ? 'ctrl+r reasoning'
+              : 'ctrl+shift+l layout',
+      )
+    // What is left for the right cluster once `enter send` and its gap are paid.
+    const rightBudget =
+      (columns ?? Number.MAX_SAFE_INTEGER) - ROW_PAD - strWidth(ENTER_HINT) - CLUSTER_GAP
+    const kept = fitFromLeft(rightKeys, rightWidth, CLUSTER_GAP, rightBudget)
+    // The roster earns its place only with room to show more than `…`.
+    const rosterRoom =
+      (columns ?? Number.MAX_SAFE_INTEGER) -
+      ROW_PAD -
+      strWidth(ENTER_HINT) -
+      CLUSTER_GAP -
+      usedWidth(kept, rightWidth, CLUSTER_GAP) -
+      CLUSTER_GAP
+
     left = (
-      <Box gap={2}>
-        <Text>
-          <Text color="#45E0C0">enter</Text> send
-        </Text>
-        <Text color="#5B6B80">{commands.map((c) => `/${c.name}`).join(' ')}</Text>
+      <Box gap={2} flexShrink={1}>
+        {/* `enter send` must survive any width: it is the one hint the user
+            needs before typing, so it never shrinks. */}
+        <Box flexShrink={0}>
+          <Text>
+            <Text color="#45E0C0">enter</Text> send
+          </Text>
+        </Box>
+        {/* The command roster is a discovery aid, never a layout liability. It
+            truncates (`…`) instead of wrapping: a wrapped footer would both
+            split `enter send` across two lines and eat the row budget the
+            stream was clipped against, so the frame would overflow. The right
+            padding buys the gap that a truncated roster needs — when the row is
+            over budget Yoga packs it edge to edge, leaving `space-between`
+            nothing to distribute. */}
+        {scrollRows > 0 ? (
+          // While browsing history the roster gives way to the one hint that
+          // matters: where you are and how to get back. Scrolling with no
+          // feedback is what made the old paging feel broken.
+          <Text color="#F5B942" wrap="truncate">
+            ↑ history · {scrollRows} rows · <Text color="#45E0C0">end</Text> back to live
+          </Text>
+        ) : rosterRoom - ROSTER_OVERHEAD >= ROSTER_MIN ? (
+          <Box flexShrink={1} paddingRight={2}>
+            <Text color="#5B6B80" wrap="truncate">
+              {commands.map((c) => `/${c.name}`).join(' ')}
+            </Text>
+          </Box>
+        ) : null}
       </Box>
     )
     right = (
-      <Box gap={2}>
-        <Text color="#5B6B80">{agentState}</Text>
-        <Text>
-          <Text color="#45E0C0">ctrl+shift+l</Text> layout
-        </Text>
+      <Box gap={2} flexShrink={0}>
+        {kept.map((k) =>
+          k === 'state' ? (
+            <Text key={k} color="#5B6B80">
+              {agentState}
+            </Text>
+          ) : k === 'thinking' ? (
+            <Text key={k}>
+              <Text color="#45E0C0">ctrl+e</Text> thinking
+            </Text>
+          ) : k === 'reasoning' ? (
+            <Text key={k}>
+              <Text color="#45E0C0">ctrl+r</Text> reasoning
+            </Text>
+          ) : (
+            <Text key={k}>
+              <Text color="#45E0C0">ctrl+shift+l</Text> layout
+            </Text>
+          ),
+        )}
       </Box>
     )
   }
   return (
-    <Box justifyContent="space-between" paddingX={1}>
+    // An explicit flexible spacer, not `justifyContent="space-between"`: the
+    // latter silently leaves NO gap once the two clusters are close to the row
+    // width (the row then reads as `enter senddone`). The spacer is the flexible
+    // element, so it eats exactly the slack that exists and collapses to nothing
+    // when there is none.
+    // `width="100%"` because Ink's Box defaults to `align-items: flex-start`:
+    // without it the row is only as wide as its content, the spacer below has
+    // nothing to expand into, and the two clusters end up glued together
+    // (`enter senddone`).
+    <Box paddingX={1} width="100%">
       {left}
+      <Box flexGrow={1} />
       {right}
     </Box>
   )

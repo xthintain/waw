@@ -6,15 +6,18 @@ import type {
   PaletteState,
   MenuState,
   HitlData,
+  ThinkView,
+  Reasoning,
 } from './model.js'
-import { NO_MENU } from './model.js'
+import { NO_MENU, THINK_EXPAND_LINES, REASONING_LEVELS, nextReasoning } from './model.js'
 import type { LayoutAction, LayoutState, PaneMeta } from '../isolated/layout-model.js'
 import { dock, initialLayout, layoutReducer } from '../isolated/layout-model.js'
-import { commands, filterCommands } from '../input/commands.js'
-import type { Command } from '../input/commands.js'
+import { commands, filterSlash, parseSlash, slashTarget, completeSlash } from '../slash/index.js'
+import type { Command } from '../slash/index.js'
 import { filterFiles } from '../input/fileIndex.js'
 import type { FileEntry } from '../input/fileIndex.js'
 import { menus } from '../shell/menu.js'
+import { buildStamp } from '../lib/build-info.js'
 import { PLUGIN_REGISTRY_UI } from '../plugin/model.js'
 import type { MountedUI, PluginLifecycle } from '../plugin/model.js'
 
@@ -22,9 +25,16 @@ export interface AppState {
   metrics: TopMetrics
   agentState: AgentState
   blocks: StreamBlock[]
-  /** Wall clock of the first message, or null before any conversation. Drives the
-   *  header `runtime` — 00:00:00 until the user sends something, then it runs. */
-  startedAt: number | null
+  /**
+   * Conversation runtime ledger — accumulated ACTIVE work time (model
+   * response + tool call) from completed runs, folded from each run's closing
+   * block stats. Wall time between turns never counts; a queued mid-run
+   * message keeps the same ledger entry (same conversation).
+   */
+  runtimeMs: number
+  /** Wall clock when the current run started, or null when idle. Drives the
+   *  live-ticking display; the precise total is folded on close. */
+  turnStartedAt: number | null
   /** The prompt buffer, including any leading `/` or `@` marker. */
   input: string
   cursor: number
@@ -49,6 +59,31 @@ export interface AppState {
   registryCursor: number
   /** A pending human-in-the-loop question, or null when none is outstanding. */
   hitl: HitlData | null
+  /**
+   * The thinking pager's view (which segment is paged, its scroll offset, and
+   * whether it owns the navigation keys), or null when no thinking segment has
+   * been touched. A null view does NOT mean "no thinking": a streaming segment
+   * still renders its capped window, and a settled one its one-line summary.
+   */
+  thinkView: ThinkView | null
+  /** Wall clock when the current thinking segment's first chunk landed; the
+   *  reducer stamps `ms` onto the block when the segment settles. */
+  thinkStartedAt: number | null
+  /**
+   * Set by `/quit` (or File ▸ Quit). The reducer records only the REQUEST:
+   * exiting is a side effect (abort the running kernel, hand the terminal
+   * back), so the App performs it in a quit effect — never a pure reducer.
+   */
+  quitRequested: boolean
+  /**
+   * The terminal size the TUI last saw. Owned by the App (the passive size
+   * source), mirrored here only so `/help` can report it: the stream bound, the
+   * wrap width and the row budget all derive from it, so a wrong value explains
+   * a whole class of layout bugs and is worth being able to read off.
+   */
+  termSize: { columns?: number; rows?: number }
+  /** Rows the body viewport can show; the page step for PgUp/PgDn. */
+  viewRows: number
 }
 
 export type AppAction =
@@ -64,6 +99,7 @@ export type AppAction =
   | { type: 'closePalette' }
   | { type: 'paletteMove'; dir: -1 | 1 }
   | { type: 'paletteEnter' }
+  | { type: 'paletteComplete' }
   | { type: 'submit' }
   | { type: 'runCommand'; name: string }
   | { type: 'menuNav'; dir: -1 | 1 }
@@ -77,7 +113,14 @@ export type AppAction =
   | { type: 'layoutGrab' }
   | { type: 'layoutRelease' }
   | { type: 'moveChip'; id: string; dir: -1 | 1 }
-  | { type: 'scroll'; dir: -1 | 1 }
+  /**
+   * Body viewport offset in visual rows, counted from the BOTTOM: 0 is the
+   * live tail, larger values look further back. Positive `delta` therefore
+   * means "scroll up" — the direction `fitStream` uses (`bottom = total - s`).
+   */
+  | { type: 'scroll'; delta: number }
+  /** Jump the body viewport to the oldest (`top`) or newest (`bottom`) row. */
+  | { type: 'scrollEdge'; to: 'top' | 'bottom' }
   | { type: 'hydrateLayout'; chipOrder?: string[]; panes?: PaneMeta[] }
   | { type: 'pluginMount'; ui: MountedUI }
   | { type: 'pluginStatus'; uiId: string; lifecycle: PluginLifecycle; pids?: number[] }
@@ -89,10 +132,22 @@ export type AppAction =
   | { type: 'registryEnter' }
   | { type: 'setHitl'; hitl: HitlData }
   | { type: 'clearHitl'; id: string }
+  | { type: 'thinkToggle' }
+  | { type: 'thinkScroll'; delta: number }
+  | { type: 'thinkEdge'; to: 'home' | 'end' }
+  | { type: 'thinkClose' }
+  | { type: 'setReasoning'; effort: Reasoning }
+  | { type: 'cycleReasoning' }
+  /** Quit (ctrl+c, `/quit`, File ▸ Quit). Recorded, then acted on by the App. */
+  | { type: 'quit' }
+  /** Mirror the App's passive size reading (diagnostics only — see AppState). */
+  | { type: 'setTermSize'; columns?: number; rows?: number; viewRows?: number }
 
 export const initialMetrics: TopMetrics = {
   model: 'deepseek-ai/DeepSeek-V4-Flash-0731',
-  reasoning: 'medium',
+  // Mirrors the config default (`config/index.ts` falls back to 'off'); the feed
+  // seeds the real value on subscribe, so the chip never lies about the request.
+  reasoning: 'off',
   ctxUsed: 0,
   ctxCap: 128_000,
   compactAt: 80,
@@ -108,7 +163,8 @@ export function initialState(_now = Date.now()): AppState {
     metrics: initialMetrics,
     agentState: 'idle',
     blocks: [],
-    startedAt: null,
+    runtimeMs: 0,
+    turnStartedAt: null,
     input: '',
     cursor: 0,
     palette: null,
@@ -124,6 +180,11 @@ export function initialState(_now = Date.now()): AppState {
     topbarOn: {},
     registryCursor: 0,
     hitl: null,
+    thinkView: null,
+    thinkStartedAt: null,
+    quitRequested: false,
+    termSize: {},
+    viewRows: 10,
   }
 }
 
@@ -156,6 +217,43 @@ function upsertPane(panes: PaneMeta[], meta: PaneMeta): PaneMeta[] {
 /** Drop a pane from the dock. */
 function removePane(panes: PaneMeta[], id: string): PaneMeta[] {
   return panes.filter((p) => p.id !== id)
+}
+
+/** Index of the last thinking block, or -1 when the stream has none. */
+export function lastThinkingIndex(blocks: StreamBlock[]): number {
+  for (let i = blocks.length - 1; i >= 0; i--) if (blocks[i]!.kind === 'thinking') return i
+  return -1
+}
+
+/** Logical line count of a thinking segment — its pager's content size. */
+function thinkLines(b: StreamBlock | undefined): number {
+  return b?.kind === 'thinking' && b.text ? b.text.split('\n').length : 0
+}
+
+/** Largest first-visible-line offset for a segment shown `cap` lines at a time. */
+function thinkMaxOffset(blocks: StreamBlock[], index: number): number {
+  return Math.max(0, thinkLines(blocks[index]) - THINK_EXPAND_LINES)
+}
+
+/** The view a key would act on when none has been opened yet (scroll-first UX). */
+function defaultThinkView(state: AppState): ThinkView | null {
+  const idx = lastThinkingIndex(state.blocks)
+  if (idx < 0) return null
+  return { index: idx, focus: false, offset: 0, follow: state.agentState === 'run' }
+}
+
+/**
+ * A thinking segment is one block, so its wall span is stamped when it settles
+ * (the next non-thinking block, or the turn ending). Drives `thought · 4.2s`.
+ */
+function settleThinking(state: AppState, now: number): AppState {
+  if (state.thinkStartedAt === null) return state
+  const i = lastThinkingIndex(state.blocks)
+  if (i < 0) return { ...state, thinkStartedAt: null }
+  const blocks = [...state.blocks]
+  const b = blocks[i] as Extract<StreamBlock, { kind: 'thinking' }>
+  blocks[i] = { ...b, ms: Math.max(0, now - state.thinkStartedAt) }
+  return { ...state, blocks, thinkStartedAt: null }
 }
 
 /** Open a mounted UI in its slot: overlay → fullscreen, panel → dock, topbar → show. */
@@ -217,18 +315,29 @@ function toggleUI(state: AppState, uiId: string): AppState {
 
 function paletteList(state: AppState): (Command | FileEntry)[] {
   if (!state.palette) return []
-  const q = state.input.slice(1)
-  return state.palette.kind === '/' ? filterCommands(q) : filterFiles(q)
+  // Slash rules live in the slash module: name-part matching keeps the list
+  // visible while an argument is typed (`/reasoning high` still lists `reasoning`).
+  return state.palette.kind === '/' ? filterSlash(state.input) : filterFiles(state.input.slice(1))
 }
 
+/**
+ * Enter on the palette. For `/` the slash module decides WHICH command (the typed
+ * name wins over the cursor row) and its argument is handed to the handler — so
+ * `/reasoning high` switches the level instead of silently doing nothing.
+ */
 function paletteEnter(state: AppState): AppState {
   const p = state.palette
   if (!p) return state
+  const base = { ...state, palette: null }
+  if (p.kind === '/') {
+    const target = slashTarget(state.input, p.cursor)
+    // No match: keep the line so it can be corrected (never silently discard it).
+    if (!target) return state
+    return runCommand({ ...base, input: '', cursor: 0 }, target.name, parseSlash(state.input)?.arg)
+  }
   const list = paletteList(state)
   const item = list[Math.min(p.cursor, Math.max(list.length - 1, 0))]
-  const base = { ...state, palette: null }
   if (!item) return { ...base, input: '', cursor: 0 }
-  if (p.kind === '/') return runCommand({ ...base, input: '', cursor: 0 }, (item as Command).name)
   const input = `@${(item as FileEntry).path}`
   return { ...base, input, cursor: input.length }
 }
@@ -250,22 +359,86 @@ function submit(state: AppState): AppState {
       ...(queued ? [{ kind: 'meta' as const, text: QUEUED_NOTE }] : []),
     ],
     agentState: 'run',
-    // First message stamps the conversation start; later sends keep it.
-    startedAt: state.startedAt ?? Date.now(),
+    // First message starts the turn clock; a queued send keeps it running.
+    turnStartedAt: state.turnStartedAt ?? Date.now(),
+    // A new message retires the previous segment's pager view.
+    thinkView: null,
     input: '',
     cursor: 0,
     palette: null,
   }
 }
 
-function runCommand(state: AppState, name: string): AppState {
+/**
+ * Update the reasoning chip. The App watches this value and pushes it to the
+ * kernel (`feed.setReasoning`), which persists it and uses it for the next
+ * request — so the reducer stays the single owner of the displayed level.
+ */
+function applyReasoning(state: AppState, effort: Reasoning): AppState {
+  if (effort === state.metrics.reasoning) return state
+  return { ...state, metrics: { ...state.metrics, reasoning: effort } }
+}
+
+/** Append a quiet hint line (no turn state change). */
+function withMeta(state: AppState, text: string): AppState {
+  return { ...state, blocks: [...state.blocks, { kind: 'meta', text }] }
+}
+
+/**
+ * `/reasoning [level]` — no argument cycles; an explicit level is applied when it
+ * is valid, otherwise a hint lists the options (a typo must never look like the
+ * command "did nothing").
+ */
+function applyReasoningArg(state: AppState, arg?: string): AppState {
+  const want = arg?.trim().toLowerCase()
+  if (!want) return applyReasoning(state, nextReasoning(state.metrics.reasoning))
+  if (!REASONING_LEVELS.includes(want as Reasoning))
+    return withMeta(state, `reasoning: 未知等级 "${want}" · 可选 ${REASONING_LEVELS.join(' | ')}`)
+  return applyReasoning(state, want as Reasoning)
+}
+
+function runCommand(state: AppState, name: string, arg?: string): AppState {
+  // `/reasoning [level]` and the menu's `reasoning:<level>` land in one place.
+  if (name === 'reasoning') return applyReasoningArg(state, arg)
+  if (name.startsWith('reasoning:'))
+    return applyReasoningArg(state, name.slice('reasoning:'.length))
   switch (name) {
     case 'new':
       return { ...initialState(Date.now()), metrics: state.metrics }
     case 'clear':
-      return { ...state, blocks: [], agentState: 'idle', startedAt: null }
+      return {
+        ...state,
+        blocks: [],
+        agentState: 'idle',
+        runtimeMs: 0,
+        turnStartedAt: null,
+        thinkView: null,
+        thinkStartedAt: null,
+      }
+    case 'quit':
+      // The reducer's weakest possible claim on quitting: reveal the intent.
+      // `/quit` and the File ▸ Quit item both land on `runCommand('quit')`, so
+      // the request is recorded in exactly one place.
+      return { ...state, quitRequested: true }
     case 'help': {
-      const text = commands.map((c) => `/${c.name} — ${c.desc}`).join('\n')
+      // A diagnostics header first: which BUILD is running, and what the next
+      // request will actually use — the two things that repeatedly looked like
+      // bugs while iterating (stale process / reasoning silently off).
+      const stamp = buildStamp()
+      const header = [
+        stamp ? `build ${stamp}` : undefined,
+        `model ${state.metrics.model}`,
+        `reasoning ${state.metrics.reasoning}`,
+        // The size the TUI BELIEVES the terminal is. The row budget, the stream
+        // bound and the wrap width all derive from it, so comparing this with the
+        // real window is the fastest way to explain a mis-drawn frame.
+        state.termSize.rows
+          ? `size ${state.termSize.columns ?? '?'}×${state.termSize.rows}`
+          : undefined,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      const text = `${header}\n\n${commands.map((c) => `/${c.name} — ${c.desc}`).join('\n')}`
       return {
         ...state,
         agentState: 'done',
@@ -309,16 +482,72 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       const b = action.block
       const blocks = state.blocks
       const last = blocks[blocks.length - 1]
+      const now = Date.now()
+
+      // Thinking arrives as per-chunk deltas: merge them into ONE segment block
+      // (mirrors the text rule) so the pager/limit math has a single owner.
+      // Regression: every chunk used to become its own one-line block.
+      if (b.kind === 'thinking') {
+        if (last?.kind === 'thinking') {
+          const merged: StreamBlock = { kind: 'thinking', text: last.text + b.text }
+          return {
+            ...state,
+            blocks: [...blocks.slice(0, -1), merged],
+            thinkStartedAt: state.thinkStartedAt ?? now,
+          }
+        }
+        return { ...state, blocks: [...blocks, b], thinkStartedAt: now }
+      }
+
+      // Any non-thinking block closes the open segment and stamps its span.
+      const settled = last?.kind === 'thinking' ? settleThinking(state, now) : state
+
       // Coalesce consecutive text chunks so a streamed answer grows as one
       // wrapping paragraph instead of fragmenting into line-per-token blocks.
       if (b.kind === 'text' && last?.kind === 'text') {
         const merged: StreamBlock = { kind: 'text', text: last.text + b.text }
-        return { ...state, blocks: [...blocks.slice(0, -1), merged] }
+        return { ...settled, blocks: [...settled.blocks.slice(0, -1), merged] }
       }
-      return { ...state, blocks: [...blocks, b] }
+
+      // A run's closing block settles the runtime ledger: fold its measured
+      // active work (model + tools, HITL human waits excluded) and stop the
+      // live turn clock. The kernel emits close before `state: done`, so the
+      // state handler below sees an already-settled clock — no double count.
+      if (b.kind === 'close' && b.stats) {
+        return {
+          ...settled,
+          blocks: [...settled.blocks, b],
+          runtimeMs: settled.runtimeMs + Math.max(0, b.stats.durationMs),
+          turnStartedAt: null,
+        }
+      }
+      return { ...settled, blocks: [...settled.blocks, b] }
     }
-    case 'setAgentState':
-      return { ...state, agentState: action.state }
+    case 'setAgentState': {
+      const s = action.state
+      if (s === 'run') {
+        // Kernel-side stamp (submit already stamps on the optimistic path).
+        return state.turnStartedAt === null
+          ? { ...state, agentState: s, turnStartedAt: Date.now() }
+          : { ...state, agentState: s }
+      }
+      if (s === 'done' || s === 'err') {
+        // Fallback fold: if the closing block carried no stats (legacy event
+        // shape), freeze the ledger on wall time so the clock still stops.
+        const folded =
+          state.turnStartedAt === null
+            ? state
+            : {
+                ...state,
+                runtimeMs: state.runtimeMs + Math.max(0, Date.now() - state.turnStartedAt),
+                turnStartedAt: null,
+              }
+        // A turn can end while its last segment is still thinking (no trailing
+        // block) — settle that segment so it renders as a summary with a span.
+        return { ...settleThinking(folded, Date.now()), agentState: s }
+      }
+      return { ...state, agentState: s }
+    }
     case 'setMetrics':
       return { ...state, metrics: { ...state.metrics, ...action.metrics } }
     case 'reset':
@@ -363,6 +592,19 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
     case 'paletteEnter':
       return paletteEnter(state)
+    case 'paletteComplete': {
+      // Tab: complete the selected command into the buffer (without running it)
+      // so an argument can be typed after it.
+      if (state.palette?.kind !== '/') return state
+      const next = completeSlash(state.input, state.palette.cursor)
+      if (next === null) return state
+      return {
+        ...state,
+        input: next,
+        cursor: next.length,
+        palette: paletteFor(next, state.palette),
+      }
+    }
     case 'submit':
       return submit(state)
     case 'runCommand':
@@ -409,7 +651,11 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'moveChip':
       return { ...state, chipOrder: moveChip(state.chipOrder, action.id, action.dir) }
     case 'scroll':
-      return { ...state, scroll: Math.max(0, state.scroll + action.dir) }
+      return { ...state, scroll: Math.max(0, state.scroll + action.delta) }
+    case 'scrollEdge':
+      // `top` uses a number larger than any stream: `fitStream` clamps it to
+      // the real maximum, so the viewport lands exactly at the oldest row.
+      return { ...state, scroll: action.to === 'bottom' ? 0 : Number.MAX_SAFE_INTEGER }
     case 'hydrateLayout':
       return {
         ...state,
@@ -484,5 +730,60 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, hitl: action.hitl }
     case 'clearHitl':
       return state.hitl?.id === action.id ? { ...state, hitl: null } : state
+    case 'thinkToggle': {
+      // Always targets the LAST thinking segment ("最近一段"), so ctrl+e is a
+      // single-keystroke affordance with no row-focus concept needed.
+      const idx = lastThinkingIndex(state.blocks)
+      if (idx < 0) return state
+      if (state.thinkView?.focus)
+        return { ...state, thinkView: { ...state.thinkView, focus: false } }
+      const running = state.agentState === 'run'
+      return { ...state, thinkView: { index: idx, focus: true, offset: 0, follow: running } }
+    }
+    case 'thinkScroll': {
+      const v = state.thinkView ?? defaultThinkView(state)
+      if (!v) return state
+      const max = thinkMaxOffset(state.blocks, v.index)
+      const from = v.follow ? max : v.offset
+      const next = Math.min(Math.max(0, from + action.delta), max)
+      // Up always detaches from the tail; scrolling back down to the bottom
+      // while a run is live re-attaches (tail -f semantics).
+      const follow = state.agentState === 'run' && action.delta > 0 && next >= max
+      return { ...state, thinkView: { ...v, focus: true, offset: next, follow } }
+    }
+    case 'thinkEdge': {
+      const v = state.thinkView ?? defaultThinkView(state)
+      if (!v) return state
+      const max = thinkMaxOffset(state.blocks, v.index)
+      if (action.to === 'home')
+        return { ...state, thinkView: { ...v, focus: true, follow: false, offset: 0 } }
+      return {
+        ...state,
+        thinkView: { ...v, focus: true, offset: max, follow: state.agentState === 'run' },
+      }
+    }
+    case 'thinkClose':
+      return state.thinkView ? { ...state, thinkView: { ...state.thinkView, focus: false } } : state
+    case 'setReasoning':
+      return applyReasoning(state, action.effort)
+    case 'cycleReasoning':
+      return applyReasoning(state, nextReasoning(state.metrics.reasoning))
+    case 'quit':
+      return { ...state, quitRequested: true }
+    case 'setTermSize': {
+      // Only re-render when something actually changed (resize storms re-read
+      // the TTY). `viewRows` rides along because the page step for PgUp/PgDn is
+      // one viewport, and only the App knows how tall the body band ended up.
+      const viewRows = action.viewRows ?? state.viewRows
+      return state.termSize.columns === action.columns &&
+        state.termSize.rows === action.rows &&
+        state.viewRows === viewRows
+        ? state
+        : {
+            ...state,
+            termSize: { columns: action.columns, rows: action.rows },
+            viewRows,
+          }
+    }
   }
 }

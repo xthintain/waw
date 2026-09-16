@@ -42,6 +42,79 @@ describe('history', () => {
   it('returns null for a missing session', async () => {
     expect(await loadSession(cfgDir, 'nope')).toBeNull()
   })
+
+  it('carries the configuration in the header, so listing it needs no transcript', async () => {
+    await saveSession(cfgDir, {
+      meta: {
+        id: 'cfg1',
+        title: 'configured',
+        createdAt: 1,
+        updatedAt: 3,
+        workspaceRoot: 'D:/ws',
+        config: {
+          model: 'deepseek-ai/DeepSeek-V4-Flash-0731',
+          reasoningEffort: 'high',
+          contextTokens: 128_000,
+          chipOrder: ['model', 'reasoning'],
+          panes: [{ id: 'tools', title: 'tools', edge: 'right' }],
+        },
+      },
+      messages: [],
+      blocks: [],
+    })
+    const list = await listSessions(cfgDir)
+    const row = list.find((m) => m.id === 'cfg1')
+    expect(row?.config?.reasoningEffort).toBe('high')
+    expect(row?.config?.chipOrder).toEqual(['model', 'reasoning'])
+    const loaded = await loadSession(cfgDir, 'cfg1')
+    expect(loaded?.meta.config?.model).toBe('deepseek-ai/DeepSeek-V4-Flash-0731')
+    expect(loaded?.meta.config?.panes).toEqual([{ id: 'tools', title: 'tools', edge: 'right' }])
+  })
+
+  it('sanitizes a corrupt configuration instead of failing to load the session', async () => {
+    await saveSession(cfgDir, {
+      meta: {
+        id: 'bad1',
+        title: 'bad',
+        createdAt: 1,
+        updatedAt: 1,
+        workspaceRoot: '.',
+        // Hand-edited / older file: wrong types everywhere.
+        config: {
+          model: 42,
+          reasoningEffort: 'ultra',
+          contextTokens: -1,
+          chipOrder: ['model', 7],
+          panes: [{ id: 'tools' }, { nope: true }],
+        } as never,
+      },
+      messages: [],
+      blocks: [],
+    })
+    const loaded = await loadSession(cfgDir, 'bad1')
+    expect(loaded?.meta.config).toEqual({
+      model: '',
+      reasoningEffort: 'off',
+      contextTokens: 0,
+      chipOrder: ['model'],
+      panes: [],
+    })
+  })
+
+  it('reads a session written before the config field existed', async () => {
+    const legacy = join(cfgDir, 'sessions', 'legacy.jsonl')
+    const { mkdir, writeFile } = await import('node:fs/promises')
+    await mkdir(join(cfgDir, 'sessions'), { recursive: true })
+    await writeFile(
+      legacy,
+      JSON.stringify({
+        meta: { id: 'legacy', title: 'old', createdAt: 1, updatedAt: 1, workspaceRoot: '.' },
+      }),
+    )
+    const loaded = await loadSession(cfgDir, 'legacy')
+    expect(loaded?.meta.title).toBe('old')
+    expect(loaded?.meta.config).toBeUndefined()
+  })
 })
 
 afterAll(async () => {

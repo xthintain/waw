@@ -25,11 +25,17 @@ export interface KernelComposition {
   ): AsyncIterable<AgentEvent>
 }
 
-export function createComposition(config: AppConfig): KernelComposition {
+export function createComposition(
+  config: AppConfig,
+  opts: {
+    /** Live reasoning effort (runtime-switchable from the TUI). */
+    reasoningEffort?: () => AppConfig['llm']['reasoningEffort']
+  } = {},
+): KernelComposition {
   const registry = new ToolRegistry()
   const surface = new RunToolSurface(registry)
   const executor = new ToolExecutor(registry, surface)
-  const llm = resolveLlm(config)
+  const llm = resolveLlm(config, opts.reasoningEffort)
 
   registerShellExecTool(registry, config.shellPolicy)
   registerFsReadFileTool(registry, config.workspaceRoot)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { resolveLlm } from './llm.js'
+import { WireFormatMismatchError, type LlmStreamItem, type LlmWireFormat } from '@waw/llm-compat'
+import { resolveLlm, resolveWireFormat } from './llm.js'
 import { createStubLlm } from './stub-llm.js'
 import type { AppConfig } from '../config/index.js'
 
@@ -23,6 +24,77 @@ describe('resolveLlm', () => {
   it('returns a provider when no apiKey (stub)', () => {
     expect(resolveLlm(base)).toBeDefined()
     expect(resolveLlm({ ...base, stub: true })).toBeDefined()
+  })
+})
+
+describe('resolveWireFormat (ported from the agent-service LLM hub)', () => {
+  it('infers Anthropic from the base URL whatever the config says', () => {
+    const cfg: AppConfig = {
+      ...base,
+      llm: { ...base.llm, baseUrl: 'https://api.example.com/anthropic', wireFormat: 'openai_chat' },
+    }
+    expect(resolveWireFormat(cfg)).toBe('anthropic_messages')
+  })
+
+  it('trusts an explicit value on a plain OpenAI-style URL', () => {
+    const cfg: AppConfig = {
+      ...base,
+      llm: { ...base.llm, baseUrl: 'http://192.168.0.1:8000/v1', wireFormat: 'openai_responses' },
+    }
+    expect(resolveWireFormat(cfg)).toBe('openai_responses')
+  })
+
+  it('falls back to openai_chat when nothing is configured', () => {
+    expect(resolveWireFormat(base)).toBe('openai_chat')
+  })
+})
+
+describe('resolveLlm — protocol auto-adaptation', () => {
+  const withKey: AppConfig = {
+    ...base,
+    stub: false,
+    llm: { ...base.llm, apiKey: 'k', wireFormat: 'openai_chat' },
+  }
+  const signal = () => new AbortController().signal
+  const messages = [{ role: 'user' as const, content: 'hi' }]
+
+  it('retries with the counterpart protocol instead of an empty turn', async () => {
+    const tried: LlmWireFormat[] = []
+    const p = resolveLlm(withKey, undefined, {
+      stream: async function* (opts: { profile?: { wireFormat?: LlmWireFormat } }) {
+        const wire = opts.profile?.wireFormat ?? 'openai_chat'
+        tried.push(wire)
+        if (wire === 'openai_chat') {
+          throw new WireFormatMismatchError('openai_chat', 'openai_responses', 'response.created')
+        }
+        yield { type: 'text', text: '你好' }
+      } as never,
+    })
+    const items: LlmStreamItem[] = []
+    for await (const it of p.stream(messages, signal())) items.push(it)
+    expect(items).toEqual([{ type: 'text', text: '你好' }])
+    expect(tried).toEqual(['openai_chat', 'openai_responses'])
+    // …and the winner is remembered, so later turns do not pay for the miss.
+    expect(p.wireFormat?.()).toBe('openai_responses')
+    for await (const _it of p.stream(messages, signal())) void _it
+    expect(tried).toEqual(['openai_chat', 'openai_responses', 'openai_responses'])
+  })
+
+  it('does not retry once output was produced (no duplicated answers)', async () => {
+    let calls = 0
+    const p = resolveLlm(withKey, undefined, {
+      stream: async function* () {
+        calls += 1
+        yield { type: 'text', text: '前半段' }
+        throw new WireFormatMismatchError('openai_chat', 'openai_responses', 'late')
+      } as never,
+    })
+    const items: string[] = []
+    await expect(async () => {
+      for await (const it of p.stream(messages, signal())) items.push(it.type)
+    }).rejects.toThrow(WireFormatMismatchError)
+    expect(items).toEqual(['text'])
+    expect(calls).toBe(1)
   })
 })
 

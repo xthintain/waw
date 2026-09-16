@@ -7,6 +7,7 @@ import { ToolExecutor } from './tool-executor.js'
 import { registerEchoTool } from './tools/echo.js'
 import { registerAskHumanTool } from './tools/ask-human.js'
 import type { LlmMessage } from '@waw/llm-compat'
+import type { LlmProvider } from './llm.js'
 import type { AgentEvent } from '../feed/events.js'
 import { ActionQueue } from './action-queue.js'
 
@@ -248,5 +249,49 @@ describe('runAgent', () => {
     expect(userTexts.some((t) => t.includes('P1 请先回答A'))).toBe(true)
     // The queue was drained fully.
     expect(queue.length).toBe(0)
+  })
+})
+
+describe('a non-streaming upstream is called out, once', () => {
+  // A gateway that buffers the completion and replays it as a single delta looks
+  // exactly like a TUI that cannot stream. Say which one it is — but only in the
+  // unambiguous case, so a working stream stays silent.
+  const framesLlm = (frames: string[]): LlmProvider => ({
+    async *stream() {
+      for (const f of frames) yield { type: 'text', text: f }
+    },
+  })
+
+  const metas = async (frames: string[]): Promise<string[]> => {
+    const deps = { ...buildDeps(), llm: framesLlm(frames) }
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    return events
+      .filter((e) => e.type === 'block' && e.block.kind === 'meta')
+      .map((e) => (e as { block: { text: string } }).block.text)
+  }
+
+  it('names the frame count and size when a whole answer arrives at once', async () => {
+    const notes = await metas(['x'.repeat(200)])
+    const note = notes.find((t) => t.includes('上游未流式'))
+    expect(note).toBeDefined()
+    expect(note).toContain('200 字')
+  })
+
+  it('stays silent when the answer really streamed', async () => {
+    expect(await metas(['x'.repeat(30), 'y'.repeat(30), 'z'.repeat(30)])).toEqual([])
+  })
+
+  it('stays silent for a short one-shot reply (one frame is normal there)', async () => {
+    expect(await metas(['在的'])).toEqual([])
   })
 })

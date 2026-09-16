@@ -5,6 +5,8 @@ import { createComposition } from '../agent/composition.js'
 import { ActionQueue } from '../agent/action-queue.js'
 import { saveSession, newSessionId, titleFrom } from '../local/history.js'
 import type { RunParams, TurnSnapshot } from '../agent/types.js'
+import type { Reasoning, TopMetrics } from '../ui-state/model.js'
+import type { SessionConfig } from '../config/session-config.js'
 
 /**
  * The agent event feed — the frontend consumes `AgentEvent`s from here. The
@@ -16,6 +18,11 @@ import type { RunParams, TurnSnapshot } from '../agent/types.js'
 export interface Feed {
   /** Subscribe to streamed events. Returns an unsubscribe function. */
   subscribe(cb: (e: AgentEvent) => void): () => void
+  /**
+   * The config-derived header values, readable SYNCHRONOUSLY so a consumer can
+   * seed its first frame (no "boot lie" frame before the stream's metrics land).
+   */
+  metrics?(): Partial<TopMetrics>
   /** Begin streaming the agent response for a prompt. */
   run(prompt: string): void
   /**
@@ -25,8 +32,24 @@ export interface Feed {
    * of being dropped (web-agent's `type:'queue'` semantics).
    */
   queue(text: string): void
-  /** Reply to a pending HITL question. */
+  /**
+   * Reply to a pending HITL question.
+   */
   respond(id: string, answer: string): void
+  /**
+   * Switch the reasoning effort for follow-up requests. The kernel reads it per
+   * LLM call, so the next turn already uses the new level. Session-scoped: the
+   * config file is never touched, so a restart returns to the configured level.
+   */
+  setReasoning?(effort: Reasoning): void
+  /**
+   * Register the provider for the restorable configuration (model, reasoning
+   * effort, chip order, panes). The App owns that state, the feed owns the
+   * session file, so each saved session records the whole configuration instead
+   * of just the kernel's half. Called as a closure so it always reads current
+   * state; never throws.
+   */
+  setSessionConfig?(provider: () => SessionConfig): void
   /** Stop streaming and detach subscribers. */
   cancel(): void
 }
@@ -34,7 +57,13 @@ export interface Feed {
 /** Build the live feed from a real agent kernel. `config` defaults to `loadConfig()`. */
 export function kernelFeed(config?: AppConfig): Feed {
   const cfg = config ?? loadConfig()
-  const kernel = createComposition(cfg)
+  // Runtime-switchable reasoning effort: the provider reads this through the
+  // getter below, so a switch affects the very next request.
+  let effort: Reasoning = cfg.llm.reasoningEffort
+  // The App registers a provider for the restorable configuration; it is read at
+  // save time, so a session always records the configuration in force for it.
+  let sessionConfig: (() => SessionConfig) | null = null
+  const kernel = createComposition(cfg, { reasoningEffort: () => effort })
   const subs = new Set<(e: AgentEvent) => void>()
   const pending = new Map<
     string,
@@ -48,8 +77,20 @@ export function kernelFeed(config?: AppConfig): Feed {
   const emit = (e: AgentEvent) => subs.forEach((cb) => cb(e))
 
   return {
+    metrics() {
+      // The values the kernel will ACTUALLY use (config, not a UI default).
+      return { model: cfg.llm.model, reasoning: effort, ctxCap: cfg.llm.contextTokens }
+    },
     subscribe(cb) {
       subs.add(cb)
+      // Late subscribers (and anyone reading only the event stream) still get the
+      // real config values; the App already seeded its first frame via `metrics()`.
+      // Regression: the chip used to show a hard-coded `reasoning: medium`, which
+      // hid the fact that config defaulted to `off`.
+      cb({
+        type: 'metrics',
+        metrics: { model: cfg.llm.model, reasoning: effort, ctxCap: cfg.llm.contextTokens },
+      })
       return () => subs.delete(cb)
     },
     run(prompt) {
@@ -72,6 +113,15 @@ export function kernelFeed(config?: AppConfig): Feed {
             pending.set(id, { resolve, reject })
           }),
         onTurnEnd: (snap: TurnSnapshot) => {
+          // Bind the whole configuration to the session, not just the kernel's
+          // half: the header line carries model / reasoning effort / chip order
+          // / panes so reopening a conversation can restore how it was set up.
+          let config: SessionConfig | undefined
+          try {
+            config = sessionConfig?.()
+          } catch {
+            /* a failing provider must never lose the transcript */
+          }
           void saveSession(cfg.configDir, {
             meta: {
               id: sessionId!,
@@ -79,6 +129,7 @@ export function kernelFeed(config?: AppConfig): Feed {
               createdAt: startedAt,
               updatedAt: Date.now(),
               workspaceRoot: cfg.workspaceRoot,
+              ...(config ? { config } : {}),
             },
             messages: snap.messages,
             blocks: snap.blocks,
@@ -106,6 +157,17 @@ export function kernelFeed(config?: AppConfig): Feed {
       if (!p) return
       p.resolve(answer)
       pending.delete(id)
+    },
+    setReasoning(next) {
+      if (next === effort) return
+      effort = next
+      // Session-only: the switch changes what the kernel requests from the next
+      // turn on, and is deliberately NOT written back to config.json.
+      emit({ type: 'block', block: { kind: 'meta', text: `reasoning → ${next}` } })
+      emit({ type: 'metrics', metrics: { reasoning: next } })
+    },
+    setSessionConfig(provider) {
+      sessionConfig = provider
     },
     cancel() {
       // Reject any pending HITL so the kernel's awaits unwedge instead of hanging.

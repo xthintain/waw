@@ -2,6 +2,8 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { parseSessionConfig } from '../config/session-config.js'
+import type { SessionConfig } from '../config/session-config.js'
 import type { StreamBlock } from '../agent/types.js'
 import type { LlmMessage } from '@waw/llm-compat'
 
@@ -11,6 +13,13 @@ export interface SessionMeta {
   createdAt: number
   updatedAt: number
   workspaceRoot: string
+  /**
+   * How the conversation was configured (model, reasoning effort, chip order,
+   * panes). It rides in the header line, so listing sessions gets every
+   * conversation's configuration without reading the whole transcript.
+   * Absent in files written before this existed.
+   */
+  config?: SessionConfig
 }
 
 export type SessionBlock = StreamBlock
@@ -31,6 +40,23 @@ export function titleFrom(text: string): string {
 
 export function sessionsDir(configDir: string): string {
   return join(configDir, 'sessions')
+}
+
+/**
+ * Read a header line back into a `SessionMeta`. Every field is validated: a
+ * session file may come from an older build or be hand-edited, and a bad header
+ * must never break listing or loading a conversation.
+ */
+function parseMeta(meta: SessionMeta, fallbackId: string): SessionMeta {
+  const config = parseSessionConfig((meta as { config?: unknown }).config)
+  return {
+    id: typeof meta.id === 'string' && meta.id ? meta.id : fallbackId,
+    title: typeof meta.title === 'string' ? meta.title : '',
+    createdAt: typeof meta.createdAt === 'number' ? meta.createdAt : 0,
+    updatedAt: typeof meta.updatedAt === 'number' ? meta.updatedAt : 0,
+    workspaceRoot: typeof meta.workspaceRoot === 'string' ? meta.workspaceRoot : '',
+    ...(config ? { config } : {}),
+  }
 }
 
 function pathFor(configDir: string, id: string): string {
@@ -72,7 +98,7 @@ export async function listSessions(configDir: string): Promise<SessionMeta[]> {
       const first = (await readFile(join(dir, name), 'utf8')).split('\n', 1)[0]
       if (first === undefined) continue
       const parsed = JSON.parse(first) as { meta?: SessionMeta }
-      if (parsed.meta) metas.push(parsed.meta)
+      if (parsed.meta) metas.push(parseMeta(parsed.meta, name.replace(/\.jsonl$/, '')))
     } catch {
       // skip corrupt files
     }
@@ -102,7 +128,9 @@ export async function loadSession(configDir: string, id: string): Promise<Sessio
     }
   }
   return {
-    meta: meta ?? { id, title: '', createdAt: 0, updatedAt: 0, workspaceRoot: '' },
+    meta: meta
+      ? parseMeta(meta, id)
+      : { id, title: '', createdAt: 0, updatedAt: 0, workspaceRoot: '' },
     messages,
     blocks,
   }

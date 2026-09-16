@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Box, useInput } from 'ink'
-import type { Key } from 'ink'
-import { appReducer, initialState } from './ui-state/reducer.js'
+import { appReducer, initialState, lastThinkingIndex } from './ui-state/reducer.js'
 import type { AppAction } from './ui-state/reducer.js'
 import type { StreamBlock } from './ui-state/model.js'
+import { THINK_EXPAND_LINES, THINK_STREAM_LINES } from './ui-state/model.js'
 import { kernelFeed } from './feed/feed.js'
 import type { Feed } from './feed/feed.js'
-import { keyToActions } from './input/keys.js'
-import type { KeyEvent } from './input/keys.js'
+import { keyToActions, toKeyEvent } from './input/keys.js'
 import { loadLayout, saveLayout } from './store/layout-store.js'
+import { captureSessionConfig } from './config/session-config.js'
+import { useTerminalSize } from './lib/terminal-size.js'
+import { theme } from './theme.js'
 import { TopBar } from './shell/TopBar.js'
+import { planTopbar } from './shell/topbar-layout.js'
 import { StatusBar } from './shell/StatusBar.js'
 import { Stream, fitStream } from './stream/Stream.js'
+import type { ThinkCtx } from './stream/Stream.js'
 import { EmptyState } from './stream/EmptyState.js'
 import { TextInput } from './input/TextInput.js'
 import { Palette } from './input/palette.js'
@@ -26,57 +30,12 @@ import { PLUGIN_REGISTRY_UI } from './plugin/model.js'
 import type { PluginUICtx } from './plugin/model.js'
 
 /**
- * Read the terminal's VISIBLE height. `stdout.getWindowSize()` returns the
- * window, while `stdout.rows` can report the console scrollback-buffer height
- * (huge on Windows), which would make the stream unbounded and let it spill into
- * the pinned input row. Prefer the window, fall back to `.rows`; if neither is a
- * positive number (test harness / piped stdout) leave it unbounded so tests
- * still see every block.
+ * Leave the process. Ink registers its own exit hook (signal-exit), so the
+ * terminal is handed back — including the native caret cli.tsx hides at boot and
+ * Ink's per-frame cursor management re-shows on teardown.
  */
-export function readTerminalRows(
-  stdout: {
-    getWindowSize?: () => [number, number]
-    rows?: number
-  } = process.stdout,
-): number | undefined {
-  const g = stdout?.getWindowSize?.()
-  const rows = Array.isArray(g) ? g[1] : stdout?.rows
-  return typeof rows === 'number' && Number.isFinite(rows) && rows > 0 ? rows : undefined
-}
-
-/** Terminal height that re-renders on `resize` so the stream re-bounds live. */
-function useTerminalRows(): number | undefined {
-  const [rows, setRows] = useState<number | undefined>(() => readTerminalRows())
-  useEffect(() => {
-    const onResize = () => setRows(readTerminalRows())
-    process.stdout?.on?.('resize', onResize)
-    return () => {
-      process.stdout?.off?.('resize', onResize)
-    }
-  }, [])
-  return rows
-}
-
-/** Convert Ink's Key + typed input into our normalized KeyEvent. */
-function toKeyEvent(input: string, key: Key): KeyEvent {
-  // For ctrl combos Ink delivers the letter name via `input` (e.g. ctrl+c → 'c');
-  // surface that as `text` and keep `input` as printable text only.
-  return {
-    input: key.ctrl ? '' : input,
-    text: key.ctrl ? input : '',
-    return: key.return,
-    escape: key.escape,
-    backspace: key.backspace,
-    tab: key.tab,
-    delete: key.delete,
-    leftArrow: key.leftArrow,
-    rightArrow: key.rightArrow,
-    upArrow: key.upArrow,
-    downArrow: key.downArrow,
-    ctrl: key.ctrl,
-    shift: key.shift,
-    meta: key.meta,
-  }
+function defaultQuit(): void {
+  process.exit(0)
 }
 
 /**
@@ -86,8 +45,17 @@ function toKeyEvent(input: string, key: Key): KeyEvent {
  * here is frontend interactivity. The plugin host is created against the same
  * dispatch, so a plugin's mount/status/open become regular reducer actions.
  */
-export function App({ feed: feedProp }: { feed?: Feed }) {
-  const [state, dispatch] = useReducer(appReducer, undefined, () => initialState())
+export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => void }) {
+  // The feed is built FIRST so the reducer can be seeded from it synchronously:
+  // the header must show the configured model / reasoning / ctx from the very
+  // first frame, and a UI default must never be pushed back as if the user chose
+  // it (see the reasoning-sync effect below).
+  const feed = useMemo(() => feedProp ?? kernelFeed(), [feedProp])
+  const [state, dispatch] = useReducer(appReducer, undefined, () => {
+    const base = initialState()
+    const seeded = feed.metrics?.()
+    return seeded ? { ...base, metrics: { ...base.metrics, ...seeded } } : base
+  })
   const stateRef = useRef(state)
   stateRef.current = state
 
@@ -102,10 +70,83 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
     return () => clearInterval(id)
   }, [running])
 
+  // ── Thinking window: one-shot collapse/expand transitions ──
+  // The shimmer and breathing ride the `phase` ticker (free while running); the
+  // two transitions each need a few frames of their own, so they get a single
+  // short timer that exists only while a transition is in flight.
+  const lastThink = lastThinkingIndex(state.blocks)
+  const lastThinkBlock = lastThink >= 0 ? state.blocks[lastThink] : undefined
+  const settledMs = lastThinkBlock?.kind === 'thinking' ? lastThinkBlock.ms : undefined
+  const [anim, setAnim] = useState<{
+    index: number
+    kind: 'collapse' | 'expand'
+    t: number
+  } | null>(null)
+  const prevStamp = useRef<{ index: number; ms: number | undefined }>({ index: -1, ms: undefined })
+  const prevFocus = useRef<{ index: number; focus: boolean }>({ index: -1, focus: false })
+
+  // A segment settling (its span lands on the block) plays the collapse.
+  useEffect(() => {
+    const prev = prevStamp.current
+    if (
+      lastThink >= 0 &&
+      settledMs !== undefined &&
+      prev.index === lastThink &&
+      prev.ms === undefined
+    )
+      setAnim({ index: lastThink, kind: 'collapse', t: 0 })
+    prevStamp.current = { index: lastThink, ms: settledMs }
+  }, [lastThink, settledMs])
+
+  // ctrl+e opening a segment plays the reveal.
+  useEffect(() => {
+    const idx = state.thinkView?.index ?? -1
+    const focus = state.thinkView?.focus === true
+    const prev = prevFocus.current
+    if (focus && (!prev.focus || prev.index !== idx)) setAnim({ index: idx, kind: 'expand', t: 0 })
+    prevFocus.current = { index: idx, focus }
+  }, [state.thinkView?.index, state.thinkView?.focus])
+
+  useEffect(() => {
+    if (!anim) return
+    const dur = anim.kind === 'collapse' ? 400 : 320
+    const t0 = Date.now()
+    const id = setInterval(() => {
+      const t = Math.min(1, (Date.now() - t0) / dur)
+      if (t >= 1) setAnim(null)
+      else setAnim((a) => (a ? { ...a, t } : a))
+    }, 80)
+    return () => clearInterval(id)
+  }, [anim?.index, anim?.kind])
+
+  // The animated body-line count handed to the renderer AND the row budget, so
+  // the frame never reserves rows the picture isn't drawing.
+  const thinkAnim = useMemo(() => {
+    if (!anim) return null
+    const b = state.blocks[anim.index]
+    if (!b || b.kind !== 'thinking') return null
+    const cap =
+      state.thinkView?.focus && state.thinkView.index === anim.index
+        ? THINK_EXPAND_LINES
+        : THINK_STREAM_LINES
+    const lines = Math.ceil(cap * (anim.kind === 'collapse' ? 1 - anim.t : anim.t))
+    return { index: anim.index, lines: Math.max(0, lines), kind: anim.kind }
+  }, [anim, state.blocks, state.thinkView])
+
+  const thinkCtx: ThinkCtx = {
+    running,
+    focusIndex: state.thinkView?.focus ? state.thinkView.index : null,
+    offset: state.thinkView?.offset ?? 0,
+    follow: state.thinkView?.follow ?? running,
+    streamCap: THINK_STREAM_LINES,
+    expandCap: THINK_EXPAND_LINES,
+    anim: thinkAnim,
+  }
+
   // Feed: the stream's event source. Submit drives it; a real kernel may emit
   // plugin-mount / metrics events as it runs. `feedProp` is a test seam — a feed
-  // whose subscribe emits a hitl event up front.
-  const feed = useMemo(() => feedProp ?? kernelFeed(), [feedProp])
+  // whose subscribe emits a hitl event up front. It is built above (before the
+  // reducer) so the header can be seeded from config.
 
   // Layout persistence: hydrate once, then save on reorder/dock changes. The
   // hydrate effect MUST run before the feed subscription effect — it sets the
@@ -126,14 +167,55 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
   const host = useMemo(() => createPluginHost(dispatch), [dispatch])
   useEffect(() => feed.subscribe((e) => mapAgentEvent(e, dispatch, host)), [feed, host])
 
+  // Reasoning effort: the reducer owns the displayed level (chip + header), and
+  // every change is pushed to the kernel so the NEXT request uses it (the feed
+  // persists it and reports whether it survives a restart). The first
+  // observation is the boot seed coming FROM the feed, so it is never pushed
+  // back — that would let a UI default overwrite the configured level.
+  const syncedReasoning = useRef<string | null>(null)
+  useEffect(() => {
+    const effort = state.metrics.reasoning
+    if (syncedReasoning.current === null || syncedReasoning.current === effort) {
+      syncedReasoning.current = effort
+      return
+    }
+    syncedReasoning.current = effort
+    feed.setReasoning?.(effort)
+  }, [feed, state.metrics.reasoning])
+
+  // Bind the SESSION configuration. The App owns it (model, effort, chip order,
+  // panes) and the feed owns the session file, so the App hands over a provider
+  // that the feed calls at save time. Reading through `stateRef` keeps the
+  // registration stable (no re-register per keystroke) while still capturing the
+  // configuration actually in force.
+  useEffect(() => {
+    feed.setSessionConfig?.(() =>
+      captureSessionConfig({
+        model: stateRef.current.metrics.model,
+        reasoningEffort: stateRef.current.metrics.reasoning,
+        contextTokens: stateRef.current.metrics.ctxCap,
+        chipOrder: stateRef.current.chipOrder,
+        panes: stateRef.current.layout.panes,
+      }),
+    )
+  }, [feed])
+
   const closePlugin = (uiId: string) => dispatch({ type: 'pluginClose', uiId })
+
+  // Quit: the ONE place the process actually leaves. ctrl+c, `/quit` and the
+  // File ▸ Quit item all reduce to `state.quitRequested`; the reducer only
+  // records the intent (it must stay pure), and this effect owns the teardown:
+  // cancel the running kernel so tools / the LLM stream are aborted, then leave.
+  // `onQuit` is the test seam — the harness passes a spy instead of exiting.
+  const quit = onQuit ?? defaultQuit
+  useEffect(() => {
+    if (!state.quitRequested) return
+    feed.cancel()
+    quit()
+  }, [state.quitRequested, feed, quit])
 
   useInput((input, key) => {
     const ev = toKeyEvent(input, key)
-    if (ev.ctrl && (ev.text === 'c' || ev.text === 'C')) {
-      feed.cancel()
-      process.exit(0)
-    }
     const s = stateRef.current
     const actions: AppAction[] = keyToActions(ev, s)
     for (const a of actions) {
@@ -199,24 +281,47 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
   }
 
   const palette = state.palette
-  // Fill the terminal so the input row stays pinned to the bottom regardless of
-  // stream growth or an open dropdown. Reads the VISIBLE window height (not the
-  // scrollback buffer) and re-bounds on resize. Under the test harness no size
-  // is reported, so the height is left unbounded there (tests are unaffected).
-  const rows = useTerminalRows()
-  // Bound the stream to the rows that fit above the footer so a huge block
-  // never overflows into the pinned input row. Bounding is by rendered line
-  // count (a single multi-line text block can be taller than the viewport),
-  // anchoring the newest content at the bottom. `scroll` browses upward.
-  const reserved = palette ? 15 : 6 // header (~2) + footer (+dropdown) + slack
+  // Size is taken PASSIVELY (lib/terminal-size): one read at mount, then
+  // push-only updates on the terminal's `resize` event — no polling.
+  const { columns, rows } = useTerminalSize()
+  // ── Height budget for the stream ──
+  // The header's height comes from the SAME plan TopBar draws from
+  // (`shell/topbar-layout`): as the terminal narrows it drops clusters from the
+  // right, and a row that has nothing left disappears — so the reserved rows
+  // shrink with it instead of leaving dead space. The only other thing that adds
+  // rows is an OPEN MENU, whose items drop into the line under the menu row.
+  // The plan already includes an open submenu (and hides the status row while
+  // the menu bar is focused), so this IS the header height.
+  const topbarRows = planTopbar(columns, state).rows
+  // Chrome = header + StatusBar (1) + TextInput (1), plus the palette dropdown
+  // when open, plus the body frame's 2 border rows. The frame REPLACED the old
+  // two 1-row gutters: its top/bottom rules ARE the air separating the body
+  // from the chrome, so the row budget is unchanged — see the render below for
+  // why they must be structural rows rather than padding.
+  const reserved = topbarRows + 2 + 2 + (palette ? 9 : 0)
+  // The stream is bounded to that budget so a huge block never overflows into the
+  // pinned input row. Bounding is by rendered row count — wrap-aware (a CJK/long
+  // line folds into several visual rows) via `columns` — anchoring the newest
+  // content at the bottom. `scroll` browses upward.
   const tail = rows ? Math.max(rows - reserved, 2) : Number.MAX_SAFE_INTEGER
+  // Mirror the size into the reducer so  can report it (diagnostics) and
+  // the page step for PgUp/PgDn is one viewport — only the App knows how tall
+  // the body band ended up.
+  const viewRows = rows ? tail : 10
+  useEffect(() => {
+    dispatch({ type: 'setTermSize', columns, rows, viewRows })
+  }, [columns, rows, viewRows])
   // While a turn is open (running, no close yet) the frame keeps a live `working`
   // bottom edge — synthetic, appended to the blocks so `fitStream` budgets for it.
   const lastKind = state.blocks[state.blocks.length - 1]?.kind
   const live: StreamBlock | null =
     running && lastKind !== 'close' ? { kind: 'close', label: 'working', live: true } : null
   const sourceBlocks = live ? [...state.blocks, live] : state.blocks
-  const { blocks: visibleBlocks, clipTop, clipBottom } = fitStream(sourceBlocks, tail, state.scroll)
+  const {
+    blocks: visibleBlocks,
+    clipTop,
+    clipBottom,
+  } = fitStream(sourceBlocks, tail, state.scroll, columns, thinkCtx)
   const center =
     state.blocks.length > 0 ? (
       <Stream
@@ -225,6 +330,8 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
         clipBottom={clipBottom}
         running={running}
         phase={phase}
+        think={thinkCtx}
+        columns={columns}
       />
     ) : (
       <EmptyState />
@@ -234,8 +341,22 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
 
   return (
     <Box flexDirection="column" height={rows}>
-      <TopBar state={state} closePlugin={closePlugin} />
-      <Box flexDirection="column" flexGrow={1}>
+      <Box flexShrink={0}>
+        <TopBar state={state} closePlugin={closePlugin} columns={columns} />
+      </Box>
+      {/* The body frame's border rows are the structural air (they replaced the
+          old gutter rows). Under height pressure Yoga compresses flexible
+          children — fractional heights make Ink paint every OTHER row — which
+          is how the bottom gap once vanished while the top one survived. The
+          band gets an EXPLICIT height and `flexShrink={0}` so the frame, and
+          the pinned chrome below it, survive any pressure. */}
+      <Box
+        flexShrink={0}
+        height={rows ? tail + 2 : undefined}
+        flexDirection="column"
+        borderStyle="round"
+        borderColor={theme.line2}
+      >
         <Panes
           layout={state.layout}
           center={center}
@@ -243,24 +364,39 @@ export function App({ feed: feedProp }: { feed?: Feed }) {
           closePlugin={closePlugin}
         />
       </Box>
-      <StatusBar
-        agentState={state.agentState}
-        layoutMode={state.layoutMode}
-        grabbing={state.layoutGrabbing}
-        palette={palette ? palette.kind : null}
-      />
+      <Box flexShrink={0}>
+        <StatusBar
+          agentState={state.agentState}
+          layoutMode={state.layoutMode}
+          grabbing={state.layoutGrabbing}
+          palette={palette ? palette.kind : null}
+          thinkFocus={state.thinkView?.focus === true}
+          hasThinking={lastThink >= 0}
+          columns={columns}
+          scrollRows={state.scroll}
+        />
+      </Box>
       {palette ? (
-        <Palette kind={palette.kind} query={state.input.slice(1)} cursor={palette.cursor} />
+        <Box flexShrink={0}>
+          <Palette kind={palette.kind} input={state.input} cursor={palette.cursor} />
+        </Box>
       ) : null}
-      {state.hitl ? <HitlPrompt hitl={state.hitl} /> : null}
+      {state.hitl ? (
+        <Box flexShrink={0}>
+          <HitlPrompt hitl={state.hitl} />
+        </Box>
+      ) : null}
       {/* The input is the LAST rendered line so the terminal cursor (and thus the
           Windows IME anchor, when typing) sits at the prompt rather than at the
           frame's bottom-right corner. */}
-      <TextInput
-        value={state.input}
-        cursor={state.cursor}
-        palette={palette ? (palette.kind === '/' ? '/ commands' : '@ files') : null}
-      />
+      <Box flexShrink={0}>
+        <TextInput
+          value={state.input}
+          cursor={state.cursor}
+          palette={palette ? (palette.kind === '/' ? '/ commands' : '@ files') : null}
+          columns={columns}
+        />
+      </Box>
     </Box>
   )
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { keyToActions } from '../src/input/keys.js'
+import { keyToActions, toKeyEvent } from '../src/input/keys.js'
 import type { KeyEvent } from '../src/input/keys.js'
-import { initialState } from '../src/ui-state/reducer.js'
+import { appReducer, initialState } from '../src/ui-state/reducer.js'
+import { THINK_PAGE_LINES } from '../src/ui-state/model.js'
 import { PLUGIN_REGISTRY_UI } from '../src/plugin/model.js'
 
 const ev = (p: Partial<KeyEvent>): KeyEvent => ({
@@ -20,6 +21,145 @@ const ev = (p: Partial<KeyEvent>): KeyEvent => ({
   shift: false,
   meta: false,
   ...p,
+})
+
+/** An Ink `Key` with every flag off — the shape `toKeyEvent` consumes. */
+const inkKey = (p: Partial<Record<string, boolean>> = {}) => ({
+  return: false,
+  escape: false,
+  backspace: false,
+  tab: false,
+  delete: false,
+  leftArrow: false,
+  rightArrow: false,
+  upArrow: false,
+  downArrow: false,
+  pageUp: false,
+  pageDown: false,
+  home: false,
+  end: false,
+  ctrl: false,
+  shift: false,
+  meta: false,
+  ...p,
+})
+
+describe('keyToActions — quit outranks every mode', () => {
+  const ctrlC = ev({ ctrl: true, text: 'c' })
+  const quit = [{ type: 'quit' }]
+
+  it('quits from plain input, and matches the uppercase form too', () => {
+    expect(keyToActions(ctrlC, initialState())).toEqual(quit)
+    expect(keyToActions(ev({ ctrl: true, text: 'C' }), initialState())).toEqual(quit)
+  })
+
+  it('quits from every surface that otherwise owns the keyboard', () => {
+    const base = initialState()
+    const modes: ReturnType<typeof initialState>[] = [
+      { ...base, overlay: PLUGIN_REGISTRY_UI }, // fullscreen overlay
+      { ...base, menu: { active: 0, open: true, cursor: 0 } }, // open submenu
+      { ...base, menu: { active: 1, open: false, cursor: 0 } }, // menu bar focus
+      { ...base, layoutMode: true }, // layout mode
+      { ...base, palette: { kind: '/', cursor: 0 }, input: '/' }, // slash palette
+      { ...base, thinkView: { index: 0, offset: 0, follow: false, focus: true } }, // pager
+      { ...base, agentState: 'run' }, // mid-run
+    ]
+    for (const s of modes) expect(keyToActions(ctrlC, s)).toEqual(quit)
+  })
+
+  it('leaves an unrelated ctrl combo alone (no over-eager match)', () => {
+    expect(keyToActions(ev({ ctrl: true, text: 'r' }), initialState())).toEqual([
+      { type: 'cycleReasoning' },
+    ])
+  })
+})
+
+describe('keyToActions — thinking pager', () => {
+  const withThinking = (over: Partial<ReturnType<typeof initialState>> = {}) => ({
+    ...initialState(),
+    blocks: [{ kind: 'thinking' as const, text: 'a\nb\nc', ms: 1200 }],
+    ...over,
+  })
+
+  it('ctrl+e toggles the thinking window from plain input mode', () => {
+    expect(keyToActions(ev({ ctrl: true, text: 'e' }), withThinking())).toEqual([
+      { type: 'thinkToggle' },
+    ])
+  })
+
+  it('page/jump keys drive the BODY while the pager is unfocused', () => {
+    // These used to be swallowed by the thinking window even unfocused, which
+    // left the stream with no page keys at all ("paging does nothing").
+    const s = withThinking()
+    expect(keyToActions(ev({ pageUp: true }), s)).toEqual([
+      { type: 'scroll', delta: s.viewRows - 2 },
+    ])
+    expect(keyToActions(ev({ pageDown: true }), s)).toEqual([
+      { type: 'scroll', delta: -(s.viewRows - 2) },
+    ])
+    expect(keyToActions(ev({ home: true }), s)).toEqual([{ type: 'scrollEdge', to: 'top' }])
+    expect(keyToActions(ev({ end: true }), s)).toEqual([{ type: 'scrollEdge', to: 'bottom' }])
+  })
+
+  it('covers at least a line even in a tiny viewport', () => {
+    const tiny = { ...withThinking(), viewRows: 2 }
+    expect(keyToActions(ev({ pageUp: true }), tiny)).toEqual([{ type: 'scroll', delta: 1 }])
+  })
+
+  it('while focused the pager owns ↑↓/esc, but typing still reaches the prompt', () => {
+    const s = withThinking({
+      thinkView: { index: 0, focus: true, offset: 3, follow: false },
+    })
+    expect(keyToActions(ev({ upArrow: true }), s)).toEqual([{ type: 'thinkScroll', delta: -1 }])
+    expect(keyToActions(ev({ downArrow: true }), s)).toEqual([{ type: 'thinkScroll', delta: 1 }])
+    expect(keyToActions(ev({ escape: true }), s)).toEqual([{ type: 'thinkClose' }])
+    // Printable input is NOT swallowed by the pager.
+    expect(keyToActions(ev({ input: 'x' }), s)).toEqual([{ type: 'inputChar', ch: 'x' }])
+  })
+
+  it('ctrl+r cycles the reasoning effort from any plain mode', () => {
+    expect(keyToActions(ev({ ctrl: true, text: 'r' }), initialState())).toEqual([
+      { type: 'cycleReasoning' },
+    ])
+  })
+
+  it('tab completes in the slash palette only (the module owns that key)', () => {
+    const slash = { ...initialState(), palette: { kind: '/' as const, cursor: 0 }, input: '/rea' }
+    expect(keyToActions(ev({ tab: true }), slash)).toEqual([{ type: 'paletteComplete' }])
+    // The @ file palette has no completion binding yet.
+    const at = { ...initialState(), palette: { kind: '@' as const, cursor: 0 }, input: '@llm' }
+    expect(keyToActions(ev({ tab: true }), at)).toEqual([])
+  })
+
+  it('without focus ↑↓ still scroll the chat stream', () => {
+    // ↑ looks back through the stream: the offset is counted up from the live
+    // tail, so "older" is POSITIVE. (It used to be inverted, which made ↑ a
+    // no-op at the tail — the "scrolling does nothing" bug.)
+    expect(keyToActions(ev({ upArrow: true }), withThinking())).toEqual([
+      { type: 'scroll', delta: 1 },
+    ])
+    expect(keyToActions(ev({ downArrow: true }), withThinking())).toEqual([
+      { type: 'scroll', delta: -1 },
+    ])
+  })
+
+  it('pages the body when the pager is not focused', () => {
+    const s = { ...initialState(), viewRows: 12 }
+    expect(keyToActions(ev({ pageUp: true }), s)).toEqual([{ type: 'scroll', delta: 10 }])
+    expect(keyToActions(ev({ pageDown: true }), s)).toEqual([{ type: 'scroll', delta: -10 }])
+    expect(keyToActions(ev({ home: true }), s)).toEqual([{ type: 'scrollEdge', to: 'top' }])
+    expect(keyToActions(ev({ end: true }), s)).toEqual([{ type: 'scrollEdge', to: 'bottom' }])
+  })
+
+  it('keeps page keys on the pager while it is focused', () => {
+    const focused = {
+      ...initialState(),
+      thinkView: { focus: true, index: 0, offset: 0, follow: true },
+    }
+    expect(keyToActions(ev({ pageUp: true }), focused as never)).toEqual([
+      { type: 'thinkScroll', delta: -THINK_PAGE_LINES },
+    ])
+  })
 })
 
 describe('keyToActions — routing', () => {
@@ -132,5 +272,65 @@ describe('keyToActions — overlay mode', () => {
   it('overlay mode takes precedence over plain input routing', () => {
     expect(keyToActions(ev({ return: true }), pluginOv)).toEqual([])
     expect(keyToActions(ev({ ctrl: true, text: 'l' }), pluginOv)).toEqual([])
+  })
+})
+
+describe('keyToActions — mouse wheel scrolls the transcript', () => {
+  const modes = {
+    plain: () => initialState(),
+    menu: () =>
+      appReducer(appReducer(initialState(), { type: 'menuNav', dir: 1 }), { type: 'menuOpen' }),
+    palette: () => appReducer(initialState(), { type: 'inputChar', ch: '/' }),
+    overlay: () => ({ ...initialState(), overlay: PLUGIN_REGISTRY_UI }),
+  }
+
+  it('wheel up shows OLDER content, wheel down returns towards the tail', () => {
+    expect(keyToActions(ev({ wheel: -1 }), initialState())).toEqual([{ type: 'scroll', delta: 6 }])
+    expect(keyToActions(ev({ wheel: 1 }), initialState())).toEqual([{ type: 'scroll', delta: -6 }])
+  })
+
+  it('works in every mode: the wheel always means "scroll the transcript"', () => {
+    for (const [name, state] of Object.entries(modes)) {
+      expect(keyToActions(ev({ wheel: -1 }), state()), `${name} · up`).toEqual([
+        { type: 'scroll', delta: 6 },
+      ])
+      expect(keyToActions(ev({ wheel: 1 }), state()), `${name} · down`).toEqual([
+        { type: 'scroll', delta: -6 },
+      ])
+    }
+  })
+
+  it('leaves clicks alone (only the wheel is mapped)', () => {
+    // `toKeyEvent` is the guard that keeps a report out of the text buffer; a
+    // click therefore reaches the router as "nothing happened".
+    expect(keyToActions(toKeyEvent('[<0;10;5M', inkKey()), initialState())).toEqual([])
+  })
+})
+
+describe('toKeyEvent — Ink input → our key event', () => {
+  it('decodes an SGR wheel sequence, including modifier bits', () => {
+    // 64 = wheel up, 65 = wheel down; +4 shift, +8 alt, +16 ctrl.
+    expect(toKeyEvent('[<64;10;5M', inkKey()).wheel).toBe(-1)
+    expect(toKeyEvent('[<65;10;5M', inkKey()).wheel).toBe(1)
+    expect(toKeyEvent('[<68;10;5M', inkKey()).wheel).toBe(-1)
+    expect(toKeyEvent('[<80;10;5M', inkKey()).wheel).toBe(-1)
+    // Release (`m`) and non-wheel buttons stay unmapped.
+    expect(toKeyEvent('[<64;10;5m', inkKey()).wheel).toBeUndefined()
+    expect(toKeyEvent('[<0;10;5M', inkKey()).wheel).toBeUndefined()
+    expect(toKeyEvent('[<66;10;5M', inkKey()).wheel).toBeUndefined()
+  })
+
+  it('keeps a mouse sequence out of the text buffer', () => {
+    const e = toKeyEvent('[<65;3;4M', inkKey())
+    expect(e.input).toBe('')
+    expect(e.text).toBe('')
+  })
+
+  it('still routes plain text and ctrl combos as before', () => {
+    expect(toKeyEvent('a', inkKey()).input).toBe('a')
+    const ctrlC = toKeyEvent('c', inkKey({ ctrl: true }))
+    expect(ctrlC.input).toBe('')
+    expect(ctrlC.text).toBe('c')
+    expect(toKeyEvent('', inkKey({ upArrow: true })).upArrow).toBe(true)
   })
 })

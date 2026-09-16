@@ -1,7 +1,8 @@
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import type { Edge, PaneMeta } from '../isolated/layout-model.js'
+import { resolveConfigDir } from '../config/index.js'
+import { parsePanes } from '../config/session-config.js'
+import type { PaneMeta } from '../isolated/layout-model.js'
 
 /** The subset of layout the user reorders, persisted across runs. */
 export interface PersistedLayout {
@@ -9,22 +10,10 @@ export interface PersistedLayout {
   panes: PaneMeta[]
 }
 
-const filePath = () => join(homedir(), '.waw', 'tui', 'layout.json')
-
-function isValidEdge(v: unknown): v is Edge {
-  return v === 'left' || v === 'right' || v === 'bottom'
-}
-
-function sanitize(panes: unknown): PaneMeta[] | undefined {
-  if (!Array.isArray(panes)) return undefined
-  const out: PaneMeta[] = []
-  for (const p of panes) {
-    if (!p || typeof p.id !== 'string' || typeof p.title !== 'string') continue
-    const edge = p.edge !== undefined && isValidEdge(p.edge) ? p.edge : undefined
-    out.push({ id: p.id, title: p.title, ...(edge ? { edge } : {}) })
-  }
-  return out
-}
+// Same directory as config.json (honours TUI_CONFIG_DIR). It used to hardcode
+// `homedir()`, so the two config files could live in different places — one of
+// the loose ends of having three separate configuration homes.
+const filePath = () => join(resolveConfigDir(), 'layout.json')
 
 /** Load the persisted layout, or `null` when absent / corrupt. */
 export function loadLayout(): PersistedLayout | null {
@@ -36,7 +25,7 @@ export function loadLayout(): PersistedLayout | null {
     const chipOrder = Array.isArray(raw.chipOrder)
       ? (raw.chipOrder.filter((s) => typeof s === 'string') as string[])
       : undefined
-    const panes = sanitize(raw.panes)
+    const panes = parsePanes(raw.panes) ?? undefined
     if (!chipOrder && !panes) return null
     return { chipOrder: chipOrder ?? [], panes: panes ?? [] }
   } catch {
@@ -47,8 +36,7 @@ export function loadLayout(): PersistedLayout | null {
 /** Persist the layout. Failures are non-fatal for the frontend (best-effort). */
 export function saveLayout(l: PersistedLayout): void {
   try {
-    const dir = join(homedir(), '.waw', 'tui')
-    mkdirSync(dir, { recursive: true })
+    mkdirSync(resolveConfigDir(), { recursive: true })
     writeFileSync(filePath(), JSON.stringify(l, null, 2))
   } catch {
     /* ignore — persistence is best-effort */

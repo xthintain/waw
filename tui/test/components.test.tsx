@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { render } from 'ink-testing-library'
-import { Text } from 'ink'
+import { Box, Text } from 'ink'
 import { Overlay } from '../src/plugin/Overlay.js'
 import { PluginRegistry } from '../src/plugin/PluginRegistry.js'
 import { ToolsShelf } from '../src/panes/ToolsShelf.js'
+import { StatusBar } from '../src/shell/StatusBar.js'
 import type { MountedUI } from '../src/plugin/model.js'
 
 describe('Overlay', () => {
@@ -55,5 +56,37 @@ describe('ToolsShelf', () => {
   it('filters by query', () => {
     const { lastFrame } = render(<ToolsShelf query="browser" />)
     expect(lastFrame()).toContain('mcp-browser')
+  })
+})
+
+describe('StatusBar (footer never wraps)', () => {
+  /** The bar at a pinned width (the testing library hardcodes 100 otherwise). */
+  const at = (width: number) =>
+    render(
+      <Box width={width}>
+        <StatusBar agentState="idle" layoutMode={false} grabbing={false} palette={null} />
+      </Box>,
+    )
+
+  it('lists the whole roster — /quit included — when the terminal has room', () => {
+    const { lastFrame, unmount } = at(135)
+    const f = lastFrame() ?? ''
+    unmount()
+    expect(f).toContain('/quit')
+    expect(f).toContain('/reasoning')
+    expect(f.split('\n')).toHaveLength(1)
+  })
+
+  it('truncates the roster rather than wrapping, so `enter send` never splits', () => {
+    // Regression: registering `/quit` grew the roster past the 100-col budget
+    // and the bar wrapped to two rows — which both split `enter send` across
+    // lines and ate the row budget the stream had been clipped against.
+    for (const width of [120, 100, 80]) {
+      const { lastFrame, unmount } = at(width)
+      const f = lastFrame() ?? ''
+      unmount()
+      expect(f.split('\n')).toHaveLength(1)
+      expect(f).toContain('enter send')
+    }
   })
 })

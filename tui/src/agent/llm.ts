@@ -1,10 +1,14 @@
 // agent/llm.ts — build the LlmProvider from AppConfig over @waw/llm-compat.
 import {
+  inferAuthStrategy,
+  inferWireFormatFromBaseUrl,
   streamWithProfile,
+  WireFormatMismatchError,
   type LlmMessage,
   type LlmOpenAiTool,
   type LlmProviderProfile,
   type LlmStreamItem,
+  type LlmWireFormat,
 } from '@waw/llm-compat'
 import type { AppConfig } from '../config/index.js'
 import { createStubLlm } from './stub-llm.js'
@@ -22,41 +26,102 @@ export interface LlmProvider {
     tools?: LlmOpenAiTool[],
     opts?: LlmStreamOptions,
   ): AsyncIterable<LlmStreamItem>
+  /** Wire protocol actually in use (may differ from config after auto-adapting). */
+  wireFormat?(): LlmWireFormat
 }
 
-function profileFrom(cfg: AppConfig): LlmProviderProfile {
+/**
+ * Resolve the wire protocol the way the agent-service LLM hub does
+ * (`normalizeStoredProvider`): infer from the base URL — an `/anthropic` endpoint
+ * is Anthropic whatever the config says — then trust an explicit value. Auth is
+ * derived from the resolved protocol instead of being pinned to `bearer`.
+ */
+export function resolveWireFormat(cfg: AppConfig): LlmWireFormat {
+  return inferWireFormatFromBaseUrl(cfg.llm.baseUrl ?? '', cfg.llm.wireFormat)
+}
+
+/** The protocol to try when the resolved one turns out to be wrong. */
+const COUNTERPART: Partial<Record<LlmWireFormat, LlmWireFormat>> = {
+  openai_chat: 'openai_responses',
+  openai_responses: 'openai_chat',
+}
+
+function profileFrom(cfg: AppConfig, wireFormat: LlmWireFormat): LlmProviderProfile {
+  const baseUrl = cfg.llm.baseUrl ?? ''
   return {
     id: 'tui',
     name: 'tui',
-    baseUrl: cfg.llm.baseUrl ?? '',
+    baseUrl,
     apiKey: cfg.llm.apiKey,
     model: cfg.llm.model,
-    wireFormat: cfg.llm.wireFormat,
-    authStrategy: 'bearer',
+    wireFormat,
+    authStrategy: inferAuthStrategy({ wireFormat, baseUrl }),
     temperature: cfg.llm.temperature,
     createdAt: '',
     updatedAt: '',
   }
 }
 
-/** Resolve the real provider; fall back to the stub when no apiKey. */
-export function resolveLlm(cfg: AppConfig): LlmProvider {
+/** Injection seam for tests; production uses llm-compat's real streamer. */
+export interface LlmDeps {
+  stream?: typeof streamWithProfile
+}
+
+/**
+ * Resolve the real provider; fall back to the stub when no apiKey.
+ * `liveEffort` lets the app switch reasoning effort at runtime (ctrl+r /
+ * `/reasoning`): the value is read per call instead of snapshotting config.
+ *
+ * The endpoint may speak a different protocol than the resolved one — some
+ * gateways answer a chat.completions request with OpenAI Responses events, which
+ * used to arrive as a silent EMPTY answer (the transcript was there, the parser
+ * just could not read it). On that mismatch we retry once with the counterpart
+ * protocol and remember it for the rest of the session, so the TUI adapts to the
+ * endpoint instead of requiring a config edit.
+ */
+export function resolveLlm(
+  cfg: AppConfig,
+  liveEffort?: () => AppConfig['llm']['reasoningEffort'],
+  deps: LlmDeps = {},
+): LlmProvider {
   if (cfg.stub || !cfg.llm.apiKey) return createStubLlm()
-  const profile = profileFrom(cfg)
-  const reasoningEffort = cfg.llm.reasoningEffort
+  const stream = deps.stream ?? streamWithProfile
+  let active: LlmWireFormat = resolveWireFormat(cfg)
+
   return {
+    wireFormat: () => active,
     async *stream(messages, signal, tools, opts) {
-      yield* streamWithProfile({
-        profile,
-        messages,
-        signal,
-        tools,
-        reasoningEffort: opts?.reasoningEffort ?? reasoningEffort,
-        systemPrompt: opts?.systemPrompt,
-        // 正文逐 chunk 直播（llm-compat 默认挂起到回合结束，那是给 agent-service
-        // 隐藏工具轮规划句用的）；TUI 需要实时滚动。
-        streamContent: true,
-      })
+      let switched = false
+      for (;;) {
+        let produced = 0
+        try {
+          for await (const item of stream({
+            profile: profileFrom(cfg, active),
+            messages,
+            signal,
+            tools,
+            reasoningEffort: opts?.reasoningEffort ?? liveEffort?.() ?? cfg.llm.reasoningEffort,
+            systemPrompt: opts?.systemPrompt,
+            // 正文逐 chunk 直播（llm-compat 默认挂起到回合结束，那是给 agent-service
+            // 隐藏工具轮规划句用的）；TUI 需要实时滚动。
+            streamContent: true,
+          })) {
+            produced += 1
+            yield item
+          }
+          return
+        } catch (err) {
+          const alt = COUNTERPART[active]
+          // Only before anything was emitted: a mid-stream failure has already
+          // produced visible output, so retrying would duplicate it.
+          if (!switched && produced === 0 && alt && err instanceof WireFormatMismatchError) {
+            switched = true
+            active = alt
+            continue
+          }
+          throw err
+        }
+      }
     },
   }
 }

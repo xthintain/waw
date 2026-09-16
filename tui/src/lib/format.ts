@@ -17,6 +17,28 @@ export function fmtRuntime(ms: number): string {
   return `${p(h)}:${p(m)}:${p(sec)}`
 }
 
+/**
+ * Compact duration for per-turn/per-tool stats: `823ms` under a second, `2.4s`
+ * under a minute, then `1m04s` — stable width per magnitude so stream lines
+ * don't jitter.
+ */
+export function fmtMs(ms: number): string {
+  const v = Math.max(0, ms)
+  if (v < 1000) return `${Math.round(v)}ms`
+  if (v < 60_000) return `${(v / 1000).toFixed(1)}s`
+  const m = Math.floor(v / 60_000)
+  const s = Math.round((v % 60_000) / 1000)
+  return `${m}m${String(s).padStart(2, '0')}s`
+}
+
+/** Compact count for stream stats: 842, 1.2k, 12k — stable width per magnitude. */
+export function fmtCount(n: number): string {
+  const v = Math.max(0, Math.round(n))
+  if (v < 1000) return String(v)
+  if (v < 10_000) return `${(v / 1000).toFixed(1)}k`
+  return `${Math.round(v / 1000)}k`
+}
+
 /** Wall clock as HH:MM:SS. */
 export function fmtClock(d: Date): string {
   return d.toTimeString().slice(0, 8)

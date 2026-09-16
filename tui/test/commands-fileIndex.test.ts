@@ -1,17 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { commands, filterCommands } from '../src/input/commands.js'
+import { commands, filterCommands } from '../src/slash/index.js'
 import { fileIndex, filterFiles } from '../src/input/fileIndex.js'
 import { filterTools, toolIndex } from '../src/input/toolIndex.js'
 
 describe('commands', () => {
-  it('exposes the six slash commands', () => {
+  it('exposes the slash commands', () => {
     expect(commands.map((c) => c.name)).toEqual([
       'new',
       'resume',
       'clear',
+      'reasoning',
       'tools',
       'plugins',
       'help',
+      'quit',
     ])
   })
 

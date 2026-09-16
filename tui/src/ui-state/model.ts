@@ -2,26 +2,76 @@
 
 export type ToolStatus = 'run' | 'done' | 'err'
 
-/** One line / block in the living stream. */
+/** Active-work accounting carried by a run's closing block (see agent CloseStats). */
+export interface CloseStats {
+  /** Active work total = llmMs + toolMs. */
+  durationMs: number
+  /** Time spent streaming model responses. */
+  llmMs: number
+  /** Time spent executing tools. */
+  toolMs: number
+  /** Number of tool calls executed this run. */
+  toolCount: number
+}
+
+/** thinking 段窗口的行数上限（逻辑行）。流式与展开两档；翻页步长独立。 */
+export const THINK_STREAM_LINES = 10
+export const THINK_EXPAND_LINES = 14
+export const THINK_PAGE_LINES = 12
+
+/**
+ * One line / block in the living stream. A thinking block is ALWAYS one whole
+ * reasoning segment (consecutive chunks are merged by the reducer), so its
+ * window/scroll math has a single owner.
+ */
 export type StreamBlock =
   | { kind: 'user'; text: string }
-  | { kind: 'open'; label: string } // ╭─◈─ agent ────
-  | { kind: 'thinking'; text: string }
+  // `── label ────` — the turn's top edge, threading through the label.
+  | { kind: 'open'; label: string }
+  | {
+      kind: 'thinking'
+      text: string
+      /** Wall span of the segment (first chunk → segment end), stamped by the
+       *  reducer when the segment settles. Drives `thought · 4.2s`. */
+      ms?: number
+    }
   | { kind: 'text'; text: string }
   | {
       kind: 'tool'
       name: string
       status: ToolStatus
-      duration?: string
+      durationMs?: number
       note?: string
       output?: string
     }
-  // `close` renders the symmetric bottom corner ╰─◈─ <label|done>. A `live`
-  // close is the synthetic "working" marker shown while a turn is still open.
-  | { kind: 'close'; label?: string; live?: boolean }
+  // `──── done · 2.1s · llm 1.4s · tools 0.6s ──` — the turn's bottom edge. A
+  // `live` close is the synthetic "working" marker shown while a turn is open.
+  | { kind: 'close'; label?: string; live?: boolean; stats?: CloseStats }
   | { kind: 'meta'; text: string }
 
+/**
+ * The thinking pager's view state. `index` points at the thinking block being
+ * paged; `focus` owns the navigation keys (↑↓ / PgUp·PgDn / Home·End / esc)
+ * while true. `offset` is the first visible LOGICAL line; `follow` pins the
+ * window to the tail (streaming) and overrides `offset`.
+ */
+export interface ThinkView {
+  index: number
+  focus: boolean
+  offset: number
+  follow: boolean
+}
+
 export type Reasoning = 'off' | 'low' | 'medium' | 'high'
+
+/** Cycle order for the reasoning-effort switch (ctrl+r / `/reasoning`). */
+export const REASONING_LEVELS: readonly Reasoning[] = ['off', 'low', 'medium', 'high']
+
+/** The next level in the cycle (wraps back to `off`). */
+export function nextReasoning(current: Reasoning): Reasoning {
+  const i = REASONING_LEVELS.indexOf(current)
+  return REASONING_LEVELS[(i + 1) % REASONING_LEVELS.length]!
+}
 
 export interface TopMetrics {
   model: string
