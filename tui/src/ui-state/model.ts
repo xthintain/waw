@@ -43,6 +43,8 @@ export type StreamBlock =
       durationMs?: number
       note?: string
       output?: string
+      /** ctrl+o: draw the output in full instead of the capped window. */
+      expanded?: boolean
     }
   // `──── done · 2.1s · llm 1.4s · tools 0.6s ──` — the turn's bottom edge. A
   // `live` close is the synthetic "working" marker shown while a turn is open.

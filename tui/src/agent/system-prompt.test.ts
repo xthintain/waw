@@ -46,6 +46,27 @@ describe('render hints ↔ annotate contract', () => {
     expect(annotate('见 `endpoint.ts`')[0]!.segs.some((s) => s.tone === 'code')).toBe(true)
   })
 
+  it('promises a code fence the renderer actually highlights', () => {
+    // The prompt must name the languages the highlighter speaks, or the model
+    // writes a tag the renderer silently leaves plain.
+    const text = RENDER_HINTS.join('\n')
+    expect(text).toContain('```')
+    for (const hint of ['python', 'ts', 'go', 'rust', 'java']) {
+      expect(text.toLowerCase(), `prompt names ${hint}`).toContain(hint)
+    }
+
+    // …and every language the prompt advertises really is highlighted.
+    const advertised = [...RENDER_HINTS.join('\n').matchAll(/`?(\w+)`?\/\w+/g)].map((m) => m[1]!)
+    for (const lang of advertised) {
+      if (!['python', 'ts', 'js', 'go', 'rust', 'java'].includes(lang)) continue
+      const code = annotate(`\`\`\`${lang}\nimport x\n\`\`\``)
+      expect(
+        code.some((l) => l.segs.some((s) => s.tone === 'kw')),
+        `${lang} highlights`,
+      ).toBe(true)
+    }
+  })
+
   it('keeps the anti-clutter limits in the prompt text', () => {
     const text = RENDER_HINTS.join('\n')
     // The limits are what stop the decoration from burying the answer.

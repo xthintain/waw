@@ -33,6 +33,8 @@ export const ALL_TONES: readonly Tone[] = [
   'str',
   'num',
   'comment',
+  'flag',
+  'out',
 ]
 
 export function toneColor(t: Tone): string {
@@ -43,6 +45,10 @@ export function toneColor(t: Tone): string {
     case 'accent':
       return theme.accent
     case 'warn':
+    case 'flag':
+      // A shell switch is a caution-shaped thing — it changes what the command
+      // does. Reusing `warn` keeps it distinct from the name blue without
+      // adding a colour for a single row type.
       return theme.warn
     case 'danger':
       return theme.err
@@ -54,6 +60,11 @@ export function toneColor(t: Tone): string {
       return theme.line2
     case 'code':
       return theme.tool
+    case 'out':
+      // Tool output sits below the answer in importance: brighter than the dim
+      // chrome, quieter than the body, so a long listing does not compete with
+      // the prose around it.
+      return theme.out
     case 'name':
       return theme.tool
     case 'str':

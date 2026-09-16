@@ -133,6 +133,8 @@ export type AppAction =
   | { type: 'setHitl'; hitl: HitlData }
   | { type: 'clearHitl'; id: string }
   | { type: 'thinkToggle' }
+  /** ctrl+o — show the last tool row's full output, or cap it again. */
+  | { type: 'toolToggle' }
   | { type: 'thinkScroll'; delta: number }
   | { type: 'thinkEdge'; to: 'home' | 'end' }
   | { type: 'thinkClose' }
@@ -745,6 +747,25 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         return { ...state, thinkView: { ...state.thinkView, focus: false } }
       const running = state.agentState === 'run'
       return { ...state, thinkView: { index: idx, focus: true, offset: 0, follow: running } }
+    }
+    case 'toolToggle': {
+      // Always the LAST tool row, mirroring ctrl+e on the thinking segment: the
+      // row the user is looking at is the one they just watched finish.
+      let idx = -1
+      for (let i = state.blocks.length - 1; i >= 0; i--) {
+        if (state.blocks[i]!.kind === 'tool') {
+          idx = i
+          break
+        }
+      }
+      if (idx < 0) return state
+      const row = state.blocks[idx]!
+      if (row.kind !== 'tool') return state
+      const next: StreamBlock = { ...row, expanded: !(row.expanded ?? false) }
+      return {
+        ...state,
+        blocks: [...state.blocks.slice(0, idx), next, ...state.blocks.slice(idx + 1)],
+      }
     }
     case 'thinkScroll': {
       const v = state.thinkView ?? defaultThinkView(state)

@@ -8,6 +8,7 @@ import { STREAM_LEADING, type Leading } from './leading.js'
 
 export { normalizeMarkdown }
 import { toolStyle } from './tool-icon.js'
+import { toolCommandSegs, toolOutputLines } from './tool-row.js'
 import { fmtCount, fmtMs } from '../lib/format.js'
 import { lineRows } from '../lib/ea-width.js'
 import { THINK_EXPAND_LINES, THINK_STREAM_LINES } from '../ui-state/model.js'
@@ -37,21 +38,55 @@ function Tool({ b }: { b: Extract<StreamBlock, { kind: 'tool' }> }) {
   // Category icon + category colour, mirroring the web app's tool cards. The
   // status still owns the badge, so "what ran" and "how it went" stay separable.
   const style = toolStyle(b.name)
+  const out = toolOutputLines(b.output, b.expanded ? Number.MAX_SAFE_INTEGER : undefined)
   return (
-    // One <Text>, nested spans — see the text branch: sibling <Text>s in a
-    // <Box> are flex items that shrink and chop when the row runs out of room.
-    <Text wrap="truncate">
-      <Text>{style.icon} </Text>
-      <Text color={style.color} bold>
-        {b.name}
+    <Box flexDirection="column">
+      {/* One <Text>, nested spans — see the text branch: sibling <Text>s in a
+          <Box> are flex items that shrink and chop when the row runs out of room. */}
+      <Text wrap="truncate">
+        <Text>{style.icon} </Text>
+        <Text color={style.color} bold>
+          {b.name}
+        </Text>
+        <Text color={c}> {b.status === 'run' ? '●' : b.status === 'done' ? '✓' : '✗'}</Text>
+        <Text color={theme.dim}>
+          {' '}
+          {b.status === 'run' ? 'running' : b.status}
+          {b.durationMs !== undefined ? ` · ${fmtMs(b.durationMs)}` : ''}
+        </Text>
       </Text>
-      <Text color={c}> {b.status === 'run' ? '●' : b.status === 'done' ? '✓' : '✗'}</Text>
-      <Text color={theme.dim}>
-        {' '}
-        {b.status === 'run' ? 'running' : b.status}
-        {b.durationMs !== undefined ? ` · ${fmtMs(b.durationMs)}` : ''}
-      </Text>
-    </Text>
+      {/* The command that ran: verb, switches, quoted argument. */}
+      {b.note ? (
+        <Text wrap="truncate">
+          <Text color={theme.dim}>{'   '}</Text>
+          {toolCommandSegs(b.note).map((s, i) => (
+            <Text key={i} color={toneColor(s.tone)} bold={s.tone === 'name'}>
+              {s.text}
+            </Text>
+          ))}
+        </Text>
+      ) : null}
+      {/* What came back. A failure tones the whole block, so the eye lands on
+          the error rather than reading six lines to find it. */}
+      {out.lines.map((line, i) => (
+        <Text key={i} wrap="truncate">
+          <Text color={theme.dim}>{'   ⎿ '}</Text>
+          <Text color={b.status === 'err' ? theme.err : toneColor('out')}>{line}</Text>
+        </Text>
+      ))}
+      {out.hidden > 0 ? (
+        <Text wrap="truncate">
+          <Text color={theme.dim}>{'   ⎿ '}</Text>
+          <Text color={theme.dim}>{`⋯ 还有 ${out.hidden} 行 · ctrl+o 展开`}</Text>
+        </Text>
+      ) : null}
+      {b.expanded && b.output ? (
+        <Text wrap="truncate">
+          <Text color={theme.dim}>{'   ⎿ '}</Text>
+          <Text color={theme.dim}>{'ctrl+o 收起'}</Text>
+        </Text>
+      ) : null}
+    </Box>
   )
 }
 
@@ -775,10 +810,23 @@ function rowSample(b: StreamBlock): string {
           : ''
       return `┃ ${'─'.repeat(8)} ${label}${stats} ──`
     }
-    case 'tool':
-      return `┃   ● ${b.name} ${b.status === 'run' ? 'running' : b.status}${
-        b.durationMs !== undefined ? ` · ${fmtMs(b.durationMs)}` : ''
-      }`
+    case 'tool': {
+      // The row is up to three things now — header, command, and output — so the
+      // sample must carry all of them. Joining with newlines lets the shared
+      // wrap-counter measure each line exactly as the renderer draws it; a
+      // one-line sample here would under-count and overflow the body band.
+      const lines = [
+        `┃   ● ${b.name} ${b.status === 'run' ? 'running' : b.status}${
+          b.durationMs !== undefined ? ` · ${fmtMs(b.durationMs)}` : ''
+        }`,
+      ]
+      if (b.note) lines.push(`      ${b.note}`)
+      const out = toolOutputLines(b.output, b.expanded ? Number.MAX_SAFE_INTEGER : undefined)
+      for (const _ of out.lines) lines.push('      ⎿ ')
+      if (out.hidden > 0) lines.push('      ⎿ ⋯')
+      if (b.expanded && b.output) lines.push('      ⎿ ')
+      return lines.join('\n')
+    }
     case 'meta':
       return b.text
     case 'thinking':

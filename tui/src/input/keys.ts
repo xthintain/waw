@@ -120,6 +120,9 @@ export function keyToActions(k: KeyEvent, s: AppState): AppAction[] {
   // Thinking window toggle — global, so it also collapses while the pager owns
   // the navigation keys.
   if (k.ctrl && (k.text === 'e' || k.text === 'E')) return [{ type: 'thinkToggle' }]
+  // Tool output toggle — global too: the row you want to read is the one that
+  // just finished, whatever surface currently owns the keys.
+  if (k.ctrl && (k.text === 'o' || k.text === 'O')) return [{ type: 'toolToggle' }]
   // Reasoning effort cycle (off → low → medium → high → off): global too.
   if (k.ctrl && (k.text === 'r' || k.text === 'R')) return [{ type: 'cycleReasoning' }]
   if (s.menu.open) return menuKeys(k)

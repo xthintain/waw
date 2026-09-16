@@ -52,6 +52,10 @@ export type Tone =
   | 'num'
   /** A comment inside a fence, to the end of its line. */
   | 'comment'
+  /** A command-line switch (`-NoProfile`, `--json`) on a tool row. */
+  | 'flag'
+  /** A tool's returned output — readable, but secondary to the answer. */
+  | 'out'
 
 export interface Seg {
   text: string

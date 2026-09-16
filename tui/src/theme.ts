@@ -23,6 +23,7 @@ export const theme = {
   kw: '#C792EA', // violet — the code's skeleton (import / def / fn)
   str: '#A8D98A', // green — string literals, quotes included
   num: '#F78C6C', // amber — numeric literals
+  out: '#8A93B8', // desaturated periwinkle — tool output, below the answer
 } as const
 
 export type Theme = typeof theme
