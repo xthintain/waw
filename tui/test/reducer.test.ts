@@ -475,14 +475,24 @@ describe('appReducer — commands', () => {
     expect(s.agentState).toBe('idle')
   })
 
-  it('/resume emits a recent-sessions meta block and a text hint', () => {
-    const s = appReducer(initialState(), { type: 'runCommand', name: 'resume' })
-    expect(s.agentState).toBe('done')
-    expect(s.blocks[0]).toMatchObject({ kind: 'meta', text: 'recent sessions' })
-    expect(s.blocks[1]).toMatchObject({
-      kind: 'text',
-      text: '/resume <id> to restore a session (see ~/.waw/tui/sessions)',
+  it('/resume records the request for the App to act on', () => {
+    // The reducer is pure: reading session files is I/O, so it only records the
+    // intent (bare = list, or an id to open). The App performs it — see
+    // resume-app.test.tsx for the behaviour.
+    const bare = appReducer(initialState(), { type: 'runCommand', name: 'resume' })
+    expect(bare.resumeRequested).toBe(true)
+    const withId = appReducer(initialState(), {
+      type: 'runCommand',
+      name: 'resume',
+      arg: 'abc-123',
     })
+    expect(withId.resumeRequested).toBe('abc-123')
+  })
+
+  it('clears the resume request once it has been handled', () => {
+    const asked = appReducer(initialState(), { type: 'runCommand', name: 'resume' })
+    const done = appReducer(asked, { type: 'resumeHandled' })
+    expect(done.resumeRequested).toBeNull()
   })
 
   it('/tools docks a right pane', () => {

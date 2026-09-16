@@ -3,9 +3,16 @@ import { loadConfig } from '../config/index.js'
 import type { AppConfig } from '../config/index.js'
 import { createComposition } from '../agent/composition.js'
 import { ActionQueue } from '../agent/action-queue.js'
-import { saveSession, newSessionId, titleFrom } from '../local/history.js'
+import {
+  saveSession,
+  newSessionId,
+  titleFrom,
+  listSessions,
+  loadSession,
+} from '../local/history.js'
+import type { SessionMeta } from '../local/history.js'
 import type { RunParams, TurnSnapshot } from '../agent/types.js'
-import type { Reasoning, TopMetrics } from '../ui-state/model.js'
+import type { Reasoning, StreamBlock, TopMetrics } from '../ui-state/model.js'
 import type { SessionConfig } from '../config/session-config.js'
 
 /**
@@ -50,6 +57,14 @@ export interface Feed {
    * state; never throws.
    */
   setSessionConfig?(provider: () => SessionConfig): void
+  /**
+   * The saved sessions, newest first. The feed owns the session files (and the
+   * config dir they live under), so listing and loading stay on this side of
+   * the seam rather than the App reaching for the filesystem itself.
+   */
+  sessions?(): Promise<SessionMeta[]>
+  /** The transcript of one saved session, or null when the id is unknown. */
+  session?(id: string): Promise<{ blocks: StreamBlock[]; title: string } | null>
   /** Stop streaming and detach subscribers. */
   cancel(): void
 }
@@ -168,6 +183,24 @@ export function kernelFeed(config?: AppConfig): Feed {
     },
     setSessionConfig(provider) {
       sessionConfig = provider
+    },
+    async sessions() {
+      // Never throws: a broken or unreadable sessions dir means "nothing to
+      // resume", not a failed boot.
+      try {
+        return await listSessions(cfg.configDir)
+      } catch {
+        return []
+      }
+    },
+    async session(id) {
+      try {
+        const file = await loadSession(cfg.configDir, id)
+        if (!file) return null
+        return { blocks: file.blocks, title: file.meta.title }
+      } catch {
+        return null
+      }
     },
     cancel() {
       // Reject any pending HITL so the kernel's awaits unwedge instead of hanging.

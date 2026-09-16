@@ -8,6 +8,7 @@ import { tokenCount, shouldCompact, compact } from './context.js'
 import type { ToolExecutor } from './tool-executor.js'
 import { ASK_HUMAN_TOOL } from './tools/ask-human.js'
 import { toolNote } from './tool-note.js'
+import { coalesceBlocks } from './snapshot.js'
 import type { QueuedUserInput } from './action-queue.js'
 import { fmtMs } from '../lib/format.js'
 
@@ -310,7 +311,14 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
     yield { type: 'state', state: 'err' }
     void err
   } finally {
-    const snap: TurnSnapshot = { messages, blocks, title: params.prompt.slice(0, 40) }
+    // The live stream keeps its per-delta blocks (the renderer merges them as it
+    // draws), but what reaches the SESSION FILE is the coalesced transcript —
+    // otherwise every save writes one block per token.
+    const snap: TurnSnapshot = {
+      messages,
+      blocks: coalesceBlocks(blocks),
+      title: params.prompt.slice(0, 40),
+    }
     params.onTurnEnd?.(snap)
   }
 }

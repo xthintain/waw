@@ -76,6 +76,13 @@ export interface AppState {
    */
   quitRequested: boolean
   /**
+   * Set by `/resume` — reading the session files is I/O, so the reducer records
+   * only the REQUEST and the App performs it. `true` means "list what can be
+   * resumed"; a string is the id to open directly (`/resume <id>`). Cleared by
+   * the App once it has acted, so the request fires exactly once.
+   */
+  resumeRequested: true | string | null
+  /**
    * The terminal size the TUI last saw. Owned by the App (the passive size
    * source), mirrored here only so `/help` can report it: the stream bound, the
    * wrap width and the row budget all derive from it, so a wrong value explains
@@ -101,7 +108,7 @@ export type AppAction =
   | { type: 'paletteEnter' }
   | { type: 'paletteComplete' }
   | { type: 'submit' }
-  | { type: 'runCommand'; name: string }
+  | { type: 'runCommand'; name: string; arg?: string }
   | { type: 'menuNav'; dir: -1 | 1 }
   | { type: 'menuOpen' }
   | { type: 'menuMove'; dir: -1 | 1 }
@@ -135,6 +142,13 @@ export type AppAction =
   | { type: 'thinkToggle' }
   /** ctrl+o — show the last tool row's full output, or cap it again. */
   | { type: 'toolToggle' }
+  /**
+   * Open a saved conversation: REPLACE the transcript with `blocks`. Not an
+   * append — the blocks on screen belong to the conversation being left.
+   */
+  | { type: 'restore'; blocks: StreamBlock[]; title?: string }
+  /** The App has acted on `resumeRequested`; clear it so it fires once. */
+  | { type: 'resumeHandled' }
   | { type: 'thinkScroll'; delta: number }
   | { type: 'thinkEdge'; to: 'home' | 'end' }
   | { type: 'thinkClose' }
@@ -185,6 +199,7 @@ export function initialState(_now = Date.now()): AppState {
     thinkView: null,
     thinkStartedAt: null,
     quitRequested: false,
+    resumeRequested: null,
     termSize: {},
     viewRows: 10,
   }
@@ -455,15 +470,10 @@ function runCommand(state: AppState, name: string, arg?: string): AppState {
       return { ...state, agentState: 'done', layout: { ...state.layout, panes, selected: 'tools' } }
     }
     case 'resume':
-      return {
-        ...state,
-        agentState: 'done',
-        blocks: [
-          ...state.blocks,
-          { kind: 'meta', text: 'recent sessions' },
-          { kind: 'text', text: '/resume <id> to restore a session (see ~/.waw/tui/sessions)' },
-        ],
-      }
+      // Reading the session files is I/O, so the pure reducer only records the
+      // INTENT — the App owns the effect, exactly like `quitRequested`. It also
+      // carries an id when one was given (`/resume <id>`).
+      return { ...state, resumeRequested: arg?.trim() || true }
     case 'plugins':
       return {
         ...state,
@@ -616,7 +626,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'submit':
       return submit(state)
     case 'runCommand':
-      return runCommand(state, action.name)
+      // The arg MUST be forwarded: `/resume <id>` and `/reasoning high` both
+      // read it, and dropping it silently makes the id-taking form a no-op.
+      return runCommand(state, action.name, action.arg)
     case 'menuNav': {
       const n = menus.length
       const cur = state.menu.active
@@ -747,6 +759,29 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         return { ...state, thinkView: { ...state.thinkView, focus: false } }
       const running = state.agentState === 'run'
       return { ...state, thinkView: { index: idx, focus: true, offset: 0, follow: running } }
+    }
+    case 'resumeHandled':
+      return { ...state, resumeRequested: null }
+    case 'restore': {
+      // The whole view state of the old conversation goes with it: scroll
+      // offset, an open palette, a pending HITL question and the live turn clock
+      // all describe the transcript being replaced. Layout and metrics stay —
+      // they describe the workspace and the model, which did not change.
+      return {
+        ...state,
+        blocks: action.blocks,
+        agentState: 'done',
+        // A restored transcript is settled: the turn frame closes, nothing is
+        // streaming, so `fitStream` treats every block as finished.
+        thinkView: null,
+        thinkStartedAt: null,
+        turnStartedAt: null,
+        scroll: 0,
+        palette: null,
+        input: '',
+        cursor: 0,
+        hitl: null,
+      }
     }
     case 'toolToggle': {
       // Always the LAST tool row, mirroring ctrl+e on the thinking segment: the

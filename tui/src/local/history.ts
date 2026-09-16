@@ -34,8 +34,14 @@ export function newSessionId(): string {
   return randomUUID()
 }
 
+/** A session's list label: first line, trimmed, bounded, never empty. */
 export function titleFrom(text: string): string {
-  return text.trim().slice(0, 40)
+  // First line only: the title rides in a one-row list entry, so an embedded
+  // newline would fold the row and break the list's height.
+  const first = text.split('\n').find((l) => l.trim()) ?? ''
+  const t = first.trim().slice(0, 40)
+  // A session with no usable text still needs a label to be selectable.
+  return t || '(untitled)'
 }
 
 export function sessionsDir(configDir: string): string {

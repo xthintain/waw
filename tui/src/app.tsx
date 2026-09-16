@@ -13,6 +13,7 @@ import { useTerminalSize } from './lib/terminal-size.js'
 import { theme } from './theme.js'
 import { TopBar } from './shell/TopBar.js'
 import { planTopbar } from './shell/topbar-layout.js'
+import { styledPinnedRows } from './layout/frame-budget.js'
 import { StatusBar } from './shell/StatusBar.js'
 import { Stream, fitStream } from './stream/Stream.js'
 import type { ThinkCtx } from './stream/Stream.js'
@@ -214,6 +215,66 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     quit()
   }, [state.quitRequested, feed, quit])
 
+  // Auto-restore: on boot, open the most recent session so the transcript on
+  // disk is reachable — before this the app always opened a blank welcome panel
+  // and a saved conversation could not be reached at all. Runs once, and only
+  // when nothing has been drawn yet, so a later render cannot clobber a live
+  // turn. The seam is optional (`feed.sessions`), so a bare test feed is fine.
+  const bootRef = useRef(false)
+  useEffect(() => {
+    if (bootRef.current) return
+    bootRef.current = true
+    if (!feed.session || !feed.sessions) return
+    void (async () => {
+      const [newest] = await feed.sessions!()
+      if (!newest) return
+      const saved = await feed.session!(newest.id)
+      if (saved) dispatch({ type: 'restore', blocks: saved.blocks, title: saved.title })
+    })()
+  }, [feed])
+
+  // `/resume` — the reducer records only the request (it must stay pure); the
+  // I/O lives here. `/resume` lists what can be opened, `/resume <id>` opens it.
+  useEffect(() => {
+    const req = state.resumeRequested
+    if (!req || !feed.sessions || !feed.session) return
+    // Clear first: the request must fire exactly once, not on every re-render.
+    dispatch({ type: 'resumeHandled' })
+    void (async () => {
+      const list = await feed.sessions!()
+      if (typeof req === 'string') {
+        const saved = await feed.session!(req)
+        if (saved) {
+          dispatch({ type: 'restore', blocks: saved.blocks, title: saved.title })
+          return
+        }
+        dispatch({
+          type: 'append',
+          block: { kind: 'meta', text: `no session "${req}" — /resume lists them` },
+        })
+        return
+      }
+      // Bare `/resume`: show the list, most recent first.
+      if (list.length === 0) {
+        dispatch({ type: 'append', block: { kind: 'meta', text: 'no saved sessions' } })
+        return
+      }
+      // ONE block, newline-joined. Consecutive `text` blocks coalesce (right for
+      // streaming deltas), so dispatching one block per session would run every
+      // entry together on a single line.
+      const rows = list
+        .slice(0, 10)
+        .map((s) => `${s.id}  ${s.title}`)
+        .join('\n')
+      dispatch({ type: 'append', block: { kind: 'meta', text: 'recent sessions' } })
+      dispatch({ type: 'append', block: { kind: 'text', text: rows } })
+      dispatch({
+        type: 'append',
+        block: { kind: 'meta', text: 'resume one with  /resume <id>' },
+      })
+    })()
+  }, [state.resumeRequested, feed])
+
   useInput((input, key) => {
     const ev = toKeyEvent(input, key)
     const s = stateRef.current
@@ -293,12 +354,17 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   // The plan already includes an open submenu (and hides the status row while
   // the menu bar is focused), so this IS the header height.
   const topbarRows = planTopbar(columns, state).rows
-  // Chrome = header + StatusBar (1) + TextInput (1), plus the palette dropdown
-  // when open, plus the body frame's 2 border rows. The frame REPLACED the old
-  // two 1-row gutters: its top/bottom rules ARE the air separating the body
-  // from the chrome, so the row budget is unchanged — see the render below for
-  // why they must be structural rows rather than padding.
-  const reserved = topbarRows + 2 + 2 + (palette ? 9 : 0)
+  // Chrome = header + StatusBar + TextInput, plus the palette when open, plus an
+  // open approval gate, plus the body frame's 2 border rows. The frame REPLACED
+  // the old two 1-row gutters: its top/bottom rules ARE the air separating the
+  // body from the chrome. The gate MUST be counted here — leaving it out pushed
+  // the gate and the input row past the bottom of the frame, so the prompt's key
+  // hints were never painted at all.
+  const reserved = styledPinnedRows({
+    headerRows: topbarRows,
+    palette: palette !== null,
+    hitl: state.hitl,
+  })
   // The stream is bounded to that budget so a huge block never overflows into the
   // pinned input row. Bounding is by rendered row count — wrap-aware (a CJK/long
   // line folds into several visual rows) via `columns` — anchoring the newest
