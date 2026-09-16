@@ -103,13 +103,14 @@ waw-tui
 | `Ctrl+C`              | **任何模式下都是退出**（优先级最高，含 overlay/菜单/布局模式/调色板）     |
 | `Ctrl+D`              | 退出（运行中先中断再退出）                                                |
 | `Ctrl+E`              | 折叠 ↔ 展开**思考窗口**（`thinkToggle`；不是交换折叠）                    |
+| `Ctrl+O`              | 折叠 ↔ 展开**最近一条工具输出**（`toolToggle`；默认 6 行 + `⋯ N more`）   |
 | `Ctrl+R`              | 循环推理强度 off → low → medium → high → off                              |
 | `Ctrl+L`              | 切换布局模式（`Ctrl+Shift+L` 同效；Ink 无法可靠区分该修饰键，故不 gate）  |
 | `Ctrl+M`              | 聚焦/关闭菜单栏                                                           |
 | 滚轮                  | **内部滚动**回看历史（任何模式下都生效；`WHEEL_STEP=6` 视觉行，0 = 跟随） |
 | `↑` `↓` `PgUp` `PgDn` | 页面/光标导航（思考 pager 聚焦时归 pager）                                |
 | 鼠标拖选              | 需按住 **Shift**（SGR 上报期间终端不自行选择；见上「滚轮」）              |
-| 审批弹层 `y` / `n`    | shell 黑名单命令批准 / 拒绝                                               |
+| 审批弹层 `y` / `n`    | shell 黑名单命令批准 / 拒绝（输入后 Enter 提交）                          |
 
 > 退出语义：**退出即中断**——运行中的 run 先 abort，不留后台任务；已落盘进度不丢。退出统一恢复终端（光标 + 关闭鼠标上报）。
 
@@ -132,10 +133,14 @@ waw-tui
 
 ## 会话历史（本地 JSONL）
 
-- 落盘位置 `<configDir>/sessions/<id>.jsonl`（`configDir` 默认 `~/.waw/tui`）：首行 meta（标题/时间/工作区根），其后 `{m}` 消息行与 `{b}` 块行。
+- 落盘位置 `<configDir>/sessions/<id>.jsonl`（`configDir` 默认 `~/.waw/tui`）：首行 meta（标题/时间/工作区根/会话配置），其后 `{m}` 消息行与 `{b}` 块行。
 - **每次 LLM 轮次结束全量重写整个文件**（`saveSession`，`encodeLines` 重新编码所有行），中断/退出不丢已完成的轮次。
-- 启动自动恢复**最近**一条会话并回显快照（user/agent/tool 块，工具结果按 callId 归属封口）；thinking 不落盘无法恢复。
-- 标题 = 首条用户消息前 40 字符；`/resume` 按更新时间倒序列表。
+- **落盘的是合并后的块，不是原始 delta**：内核的 `blocks` 是**逐 delta 一条**（实时渲染需要，reducer 边画边合并），但快照经 `agent/snapshot.ts` 的 `coalesceBlocks()` 合并后再写盘——否则一次回答会写成几十条块行（实测：764 字曾写成 56 条）。
+- **启动自动恢复最近一条会话**（`app.tsx` 的 boot effect，仅在第一帧前跑一次，不会覆盖进行中的回合）：读 `listSessions()` 取最新、`loadSession()` 取块，dispatch `restore` **替换**当前转写。
+- **`/resume` 列出**可恢复会话（一 session 一行，按 `updatedAt` 倒序，最多 10 条）；**`/resume <id>` 直接打开**，id 不存在时报 `no session "<id>"` 而非静默失败。
+- reducer 只记录 `resumeRequested`（读文件是 I/O，由 App 执行——与 `quitRequested` 同一分工）；文件存取经 `Feed.sessions()` / `Feed.session()` 这条缝，App 不直接碰文件系统。
+- `restore` 会清掉旧会话的视图态（scroll / palette / 待答 HITL / turn 时钟），保留 layout 与 metrics（它们描述工作区与模型，没变）。
+- 标题 = 首条用户消息前 40 字符（取**首个非空行**，空标题回落 `(untitled)`——标题占一行列表项，内嵌换行会把行折断）。
 
 ## 环境变量
 
@@ -174,6 +179,8 @@ tui/src/
     tool-registry.ts ToolRegistry：register(def, handler)，即 CLI 插件/工具扩展点
     tool-executor.ts ToolExecutor：执行已注册工具并回喂结果
     tool-surface.ts  RunToolSurface：对模型的广告面（内置始终完整 schema）
+    tool-note.ts    取一个「最有描述性」的参数作为工具行第二行（命令/路径），非整个 payload
+    snapshot.ts     coalesceBlocks：写盘前把逐 delta 块合并，避免一次回答落成几十行
     types.ts        RunParams / ToolDefinition / CallToolResult / PendingHitl / TurnSnapshot
     tools/          5 内置工具：shell::exec / fs::read_file / fs::write_file / misc::echo / misc::ask_human
   feed/         内核→UI 事件层：
@@ -185,16 +192,21 @@ tui/src/
   slash/        commands.ts 注册表 + index.ts 解析/过滤/补全（纯模块，无 React 无状态）
   input/        keys.ts（KeyEvent 归一化 + 全局键路由优先级）、TextInput.tsx、palette.tsx
   stream/       Stream.tsx（渲染 + fitStream 行预算裁剪）、annotate.ts（markdown 结构→
-                带色前缀/片段）、leading.ts（行距策略）、tool-icon.ts、EmptyState.tsx
+                带色前缀/片段；**围栏分支先于任何 markdown 规则**，内部文本走 syntax）、
+                syntax.ts + syntax-keywords.ts（围栏代码着色：6 语言关键词/注释/引号表，
+                认不出的语言不着色）、tone.ts（Tone→颜色唯一映射 + ALL_TONES）、
+                tool-row.ts（命令行分段 + 输出上限/折叠计数）、leading.ts（行距策略）、
+                tool-icon.ts、EmptyState.tsx
   shell/        TopBar / StatusBar / Chips / AgentState / menu.ts / topbar-layout.ts
                 （planTopbar 是顶栏宽度与预留行数的唯一来源）/ fit-left.ts
   panes/        panes.tsx（中心容器）、ToolsShelf.tsx
   plugin/       插件宿主：host.ts（插件运行时接口）、registry.ts、model.ts、
                 Overlay.tsx、PluginRegistry.tsx、Lifecycle.tsx、demo/
-  layout/       SelectionOverlay.tsx（布局模式选择框）
+  layout/       frame-budget.ts（固定区行数预算：顶栏/状态栏/输入/调色板/审批弹层）、
+                SelectionOverlay.tsx（布局模式选择框）
   isolated/     layout-model.ts（布局引擎纯状态机，无 Ink 依赖，可独立单测）
   store/        layout-store.ts（布局持久化）
-  local/        history.ts：会话 JSONL 存取 + resume 块快照（纯逻辑）
+  local/        history.ts：会话 JSONL 存取（save/list/load）+ 标题派生（纯逻辑）
   lib/          terminal-size.ts（useTerminalSize，择 getWindowSize）、mouse.ts（SGR 滚轮）、
                 ea-width.ts（CJK 宽度）、format.ts、build-info.ts、useClock.ts、
                 normalize-markdown.ts / tool-output-sanitize.ts / turn-end.ts（自包含拷贝，见 CLAUDE.md）
