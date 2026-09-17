@@ -21,7 +21,8 @@
   "dependencies": {
     "@waw/llm-compat": "workspace:*",
     "ink": "^7.1.1",
-    "react": "^19.3.0"
+    "react": "^19.3.0",
+    "@modelcontextprotocol/sdk": "^1.30.0"
   },
   "devDependencies": {
     "@types/node": "^22.7.0",

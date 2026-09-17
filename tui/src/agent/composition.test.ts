@@ -16,6 +16,7 @@ const cfg: AppConfig = {
     contextTokens: 128_000,
   },
   shellPolicy: { whitelist: [], blacklist: ['del /s /q *'] },
+  plugins: { storePath: '/tmp/plugins.json', autoLoad: [], servers: [] },
 }
 
 describe('createComposition', () => {
@@ -33,9 +34,30 @@ describe('createComposition', () => {
     )
   })
 
-  it('exposes the tools as OpenAI schema', () => {
+  it('exposes the built-in tools as OpenAI schema', () => {
     const c = createComposition(cfg)
-    expect(c.toolsOpenAi().length).toBe(5)
+    const names = c.toolsOpenAi().map((t) => t.function.name)
+    // The 5 built-ins the kernel has always had…
+    for (const n of [
+      'shell::exec',
+      'fs::read_file',
+      'fs::write_file',
+      'misc::echo',
+      'misc::ask_human',
+    ]) {
+      expect(names, n).toContain(n)
+    }
+    // …plus the two that reach the EXTERNAL catalogue. They are built-in because
+    // reaching an external tool must not itself require one.
+    expect(names).toContain('tool::search')
+    expect(names).toContain('tool::load')
+    expect(names).toHaveLength(7)
+  })
+
+  it('advertises no external tools until one is loaded', () => {
+    // The context budget the search/load split exists to protect.
+    const c = createComposition(cfg)
+    expect(c.toolsOpenAi().map((t) => t.function.name)).not.toContain('anything_external')
   })
 
   it('runs a stub turn end to end', async () => {

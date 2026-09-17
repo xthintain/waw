@@ -9,9 +9,17 @@ import { registerFsReadFileTool } from './tools/fs-read-file.js'
 import { registerFsWriteFileTool } from './tools/fs-write-file.js'
 import { registerEchoTool } from './tools/echo.js'
 import { registerAskHumanTool } from './tools/ask-human.js'
+import { registerToolSearchLoadTools } from './tools/tool-search-load.js'
 import { buildSystemPrompt } from './system-prompt.js'
 import { collectAgentsMd } from './agents-md.js'
 import { runAgent } from './runner.js'
+import { PluginStore } from '../plugin-hub/store.js'
+import { PluginHub } from '../plugin-hub/hub.js'
+import { McpConnection } from '../plugin-hub/mcp-client.js'
+import { buildTransport } from '../plugin-hub/transports.js'
+import { sdkTransports } from '../plugin-hub/sdk-transports.js'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import type { PluginServer, ServerStatus } from '../plugin-hub/types.js'
 import type { RunParams, OpenAiTool } from './types.js'
 import type { AgentEvent } from '../feed/events.js'
 
@@ -19,10 +27,78 @@ export interface KernelComposition {
   registry: ToolRegistry
   surface: RunToolSurface
   executor: ToolExecutor
+  /** The plugin ecosystem. Its own module — the built-ins only reach in through `tool::*`. */
+  plugins: PluginHub
   toolsOpenAi(): OpenAiTool[]
   run(
     runParams: Omit<RunParams, 'workspaceRoot' | 'systemPrompt' | 'tools'>,
   ): AsyncIterable<AgentEvent>
+}
+
+/**
+ * Build the plugin hub from a config.
+ *
+ * Declared servers come from config.json AND the store, config winning on an id
+ * clash (an explicit declaration should beat a remembered import). Nothing is
+ * started here: the hub is lazy, so booting the CLI never spawns a child process
+ * for a plugin the session may not use.
+ *
+ * `onStatus` is the lifecycle's only route to the screen. The hub does not watch
+ * its servers and the UI does not watch the hub — the hub reports, and this is
+ * where that report is handed to whoever renders it. Omitting it (an older
+ * caller) simply means nothing is rendered, which is why the production path
+ * must pass one: without it a plugin that fails to start is indistinguishable
+ * from one that was never declared.
+ */
+export function createPluginHub(
+  config: AppConfig,
+  onStatus?: (status: ServerStatus) => void,
+): PluginHub {
+  // A partial config (a hand-built one, an older caller) means "no plugins",
+  // never a crash: the ecosystem is optional to every session that does not use
+  // it, and booting must not depend on it being configured.
+  const cfg = config.plugins
+  if (!cfg) return new PluginHub({ servers: [], connect: unreachableConnect, onStatus })
+  const store = new PluginStore(cfg.storePath)
+  const byId = new Map<string, PluginServer>()
+  for (const s of store.list()) byId.set(s.id, s)
+  // Config wins on an id clash, so a server the user wrote into config.json is
+  // never shadowed by a remembered import of the same id.
+  for (const s of cfg.servers ?? []) byId.set(s.id, s)
+  const autoLoad = cfg.autoLoad ?? []
+  const servers = [...byId.values()].map((s) =>
+    autoLoad.includes(s.id) ? { ...s, autoLoad: true } : s,
+  )
+
+  // Config-declared servers are excluded from the file: plugins.json records what
+  // the PROGRAM learned, and rewriting the user's config declarations into it
+  // would leave two sources of truth for the same server.
+  const configIds = new Set((cfg.servers ?? []).map((s) => s.id))
+  const persist = (list: PluginServer[]) => {
+    const next = list.filter((s) => !configIds.has(s.id))
+    // Remove from the store whatever is no longer declared, then upsert the rest
+    // — a removal has to actually delete the entry, not merely stop mentioning it.
+    for (const existing of store.list()) {
+      if (!next.some((s) => s.id === existing.id)) store.remove(existing.id)
+    }
+    for (const s of next) store.upsert(s)
+  }
+
+  return new PluginHub({
+    servers,
+    onStatus,
+    onChange: persist,
+    connect: (server) =>
+      new McpConnection(server, {
+        client: new Client({ name: 'waw-tui', version: '1.0.0' }),
+        transport: buildTransport(server, sdkTransports),
+      }),
+  })
+}
+
+/** With no servers declared this is never called; it exists to satisfy the type. */
+function unreachableConnect(server: PluginServer): McpConnection {
+  return new McpConnection(server, { client: {} as Client, transport: {} as never })
 }
 
 export function createComposition(
@@ -30,11 +106,23 @@ export function createComposition(
   opts: {
     /** Live reasoning effort (runtime-switchable from the TUI). */
     reasoningEffort?: () => AppConfig['llm']['reasoningEffort']
+    /** A prebuilt plugin hub (tests inject one with stubbed connections). */
+    plugins?: PluginHub
+    /**
+     * Where a plugin's lifecycle report goes. The hub never renders and the UI
+     * never watches, so this is the seam between them; production passes a
+     * function that emits a `pluginStatus` event on the feed.
+     */
+    onPluginStatus?: (status: ServerStatus) => void
   } = {},
 ): KernelComposition {
   const registry = new ToolRegistry()
-  const surface = new RunToolSurface(registry)
-  const executor = new ToolExecutor(registry, surface)
+  const plugins = opts.plugins ?? createPluginHub(config, opts.onPluginStatus)
+  // The surface reads BOTH catalogues: built-ins from the registry, external
+  // tools from the hub (only the ones `tool::load` has admitted). Handing it the
+  // hub as a structural view is what keeps this file from importing MCP.
+  const surface = new RunToolSurface(registry, plugins)
+  const executor = new ToolExecutor(registry, surface, plugins)
   const llm = resolveLlm(config, opts.reasoningEffort)
 
   registerShellExecTool(registry, config.shellPolicy)
@@ -42,6 +130,9 @@ export function createComposition(
   registerFsWriteFileTool(registry, config.workspaceRoot)
   registerEchoTool(registry)
   registerAskHumanTool(registry)
+  // The two built-ins that reach the external catalogue. Registered against the
+  // hub's FACE, so the built-in side never learns what MCP is.
+  registerToolSearchLoadTools((def, handler) => registry.register(def, handler), plugins)
 
   const md = collectAgentsMd(config.workspaceRoot)
   const mdBlock = md.map((d) => `### ${d.path}\n${d.content}`).join('\n\n')
@@ -55,6 +146,7 @@ export function createComposition(
     registry,
     surface,
     executor,
+    plugins,
     toolsOpenAi: () => surface.toOpenAiTools(),
     run(runParams) {
       return runAgent(

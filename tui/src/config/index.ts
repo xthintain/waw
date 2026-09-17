@@ -4,6 +4,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { LlmReasoningEffort, LlmWireFormat } from '@waw/llm-compat'
 import { DEFAULT_BLACKLIST } from '../agent/shell-policy.js'
+import { parsePluginServer } from '../plugin-hub/store.js'
+import type { PluginServer } from '../plugin-hub/types.js'
 
 export interface AppConfig {
   stub: boolean
@@ -19,6 +21,15 @@ export interface AppConfig {
     contextTokens: number
   }
   shellPolicy: { whitelist: string[]; blacklist: string[] }
+  /** Plugin ecosystem settings. */
+  plugins: {
+    /** File the ecosystem records what it knows (absolute). */
+    storePath: string
+    /** Plugin ids to start during boot rather than on first use. */
+    autoLoad: string[]
+    /** Servers declared in config.json, already parsed. */
+    servers: PluginServer[]
+  }
 }
 
 export function resolveConfigDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -40,9 +51,24 @@ interface ShellPolicyFileShape {
   blacklist?: string[]
 }
 
+/**
+ * The plugin ecosystem's settings. `servers` is the declared catalogue — the
+ * same shape the plugin store persists, so a server can be declared here or
+ * imported later without either path being special.
+ */
+interface PluginsFileShape {
+  /** Where the ecosystem records what it knows (default: `<configDir>/plugins.json`). */
+  storePath?: string
+  /** Start these plugin ids during boot instead of waiting for a `tool::load`. */
+  autoLoad?: string[]
+  /** Servers declared straight in the config. */
+  servers?: unknown[]
+}
+
 interface FileShape {
   llm?: LlmFileShape
   shellPolicy?: ShellPolicyFileShape
+  plugins?: PluginsFileShape
 }
 
 /** Read config.json if present; never throws on missing/parse error. */
@@ -94,5 +120,23 @@ export function loadConfig(
         ? [...file.shellPolicy.blacklist]
         : [...DEFAULT_BLACKLIST],
     },
+    plugins: {
+      // Defaults to the config dir, so the whole ecosystem lives beside the
+      // session files and one TUI_CONFIG_DIR relocates all of it.
+      storePath: file.plugins?.storePath?.trim() || join(configDir, 'plugins.json'),
+      autoLoad: (file.plugins?.autoLoad ?? []).filter((x): x is string => typeof x === 'string'),
+      servers: parseServerList(file.plugins?.servers),
+    },
   }
+}
+
+/** Servers declared in config.json — validated by the store's own parser. */
+function parseServerList(raw: unknown): PluginServer[] {
+  if (!Array.isArray(raw)) return []
+  const out: PluginServer[] = []
+  for (const entry of raw) {
+    const s = parsePluginServer(entry)
+    if (s) out.push(s)
+  }
+  return out
 }
