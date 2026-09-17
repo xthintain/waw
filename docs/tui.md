@@ -142,6 +142,44 @@ waw-tui
 - `restore` 会清掉旧会话的视图态（scroll / palette / 待答 HITL / turn 时钟），保留 layout 与 metrics（它们描述工作区与模型，没变）。
 - 标题 = 首条用户消息前 40 字符（取**首个非空行**，空标题回落 `(untitled)`——标题占一行列表项，内嵌换行会把行折断）。
 
+## 插件（UI 插件 + 工具服务器）
+
+TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东西**：
+
+|          | UI 插件                                                                     | 工具服务器（MCP）                                                        |
+| -------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 是什么   | 一个 `.plugin.mjs` 模块，占一个界面槽位                                     | 一个子进程，提供工具                                                     |
+| 住哪     | `<configDir>/plugins/*.plugin.mjs`（用户目录）                              | `config.json` 的 `plugins.servers`，或 `plugins.json`，或用 `a` 现场声明 |
+| 能看到   | 面板 / 顶栏挂件 / 全屏 overlay                                              | `/plugins`、`/tools` 里的行 + 工具数                                     |
+| 生命周期 | **插件自己上报**（boot/active/done/error，可带子进程 pid）；host 只渲染上报 | hub 按连接状态报（idle/active/done/error）                               |
+| 起点     | `api.mount()`（`tui/src/plugin/loader.ts` 启动时扫目录加载）                | `tool::load` 按需启动；`autoLoad: true` 则在声明后立刻启动               |
+
+**插件契约**（`src/plugin/api.ts`）：默认导出 `(api) => cleanup?`，`api` 给 `ui`（ink 的 `Box`/`Text` + React 的 `h`/hooks —— 插件文件因此**不需要任何 import**，它所在目录没有 `node_modules`）、`mount`/`status`/`unmount`、只读的 `servers()`、以及 `addServer(draft)`（自带工具服务器，`autoLoad` 时这个 Promise 在服务器真的起来后才 resolve）。
+
+几条刻意的规矩：**失败只影响自己**（一个插件抛错，其他照常加载，原因作为一行提示写进对话正文）；**半挂载会被收回**（挂到一半抛错的插件，已挂界面被撤掉，不留悬空面板）；**文件名 `.plugin.mjs` 是标记**（插件可以把自己的 MCP 服务器、辅助模块放在同一目录，`ls` 就能看出 host 会加载什么）。
+
+现成样例见 [`tui/plugins-examples/`](../tui/plugins-examples/README.md)：`layout-showcase`（三种槽位 + 可观察的生命周期）与 `echo-tools`（自带真子进程 MCP 服务器，工具走完 search → load → call）。
+
+**注册表操作键**（`/plugins` 里）：`↑↓` 走一张两段的单表（UI 插件在上、服务器在下）、`enter` 打开选中的 UI、`d` 启停服务器、`x` 删除（config.json 声明的只拒绝不删）、`r` 重载（失败插件的修复动作）、`a` 声明一台新服务器（一行式 `id command [args…]`，URL 自动识别为 http）。
+
+**报错必须真实展示**（贯穿所有工具与插件，不是某一条路径的补丁）：
+
+| 失败                                             | 展示成                                                                                                                                                                                                                                                               |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 工具执行失败（内置 / 插件 / 审批被拒 / 中断）    | 工具行 `✗ err`，**保留输出的尾部**（栈与编译器报错的结论在末尾），带 `⋯ N earlier lines · ctrl+o expand`                                                                                                                                                             |
+| 工具失败但没给文本                               | `✗ err` + `(failed with no message)`——不留一个无法处理的空失败                                                                                                                                                                                                       |
+| 工具 handler 抛异常                              | 变成 `"<工具名> failed: <原因>"` 的工具结果（**不是** `tool aborted`，也不结束整轮），模型拿到原因可以重试                                                                                                                                                           |
+| **shell 命令失败**                               | `exit N` 一行 + **stderr 优先**（原因在 stderr 末尾）+ stdout，且每行真正换行；不再是 `{"exitCode":…}` JSON 信封（信封的 `\n` 转义会让整条报错被横向截断成一坨）                                                                                                     |
+| **pwsh 的错误流**                                | 落盘前解码：真正的原始形态是 `#< CLIXML` 文档 + `_x001B_[31;1m`（ANSI）与 `_x000D__x000A_`（换行）转义——不解码时用户和模型都只看到转义噪音，等于没有错误信息                                                                                                         |
+| **长输出**                                       | 源头就**保住两头**（缓冲中段折叠），解码后再按预算截断；只留头部正是长报错丢失结论的原因                                                                                                                                                                             |
+| 插件加载失败                                     | 正文里 `✗ plugin <文件> failed: <原因>`（错误色 + 标记，无颜色也能读）                                                                                                                                                                                               |
+| 服务器起不来                                     | `/plugins` 行下、`/tools` 行内给出真实原因；spawn 失败会诊断为 `command not found: "<程序>"`（SDK 只会说 `Connection closed`）                                                                                                                                       |
+| 整轮失败                                         | 收尾 rail 走错误色（不再和 `done` 同色）                                                                                                                                                                                                                             |
+| **模型什么都没返回**                             | 正文里 `✗ 模型没有返回任何内容（无文本/无工具调用/无思考）——检查模型 id、端点地址与 wireFormat`。实测某 OpenAI 兼容网关对**不存在的 model id** 在 `/v1/responses` 上回 `200` + `output: []`，于是整轮安静地 `done`、正文空白——和"模型无话可说"完全一样，用户无从分辨 |
+| 被拒绝的操作（删 config 声明、对 UI 行按管理键） | 注册表下方 amber 提示，不是静默 no-op                                                                                                                                                                                                                                |
+
+> **shell 的 fail-fast 语义（设计如此，不是丢错误）**：`shell::exec` 的 pwsh 前导设了 `$ErrorActionPreference = 'Stop'`，所以**第一个出错的 cmdlet 就中止脚本**，后面的语句不会执行（退出码非 0，错误本身照常展示）。多步命令要"出错继续"，自己写 `-ErrorAction Continue`。
+
 ## 环境变量
 
 | 变量                   | 说明                                                             | 默认         |
@@ -200,8 +238,13 @@ tui/src/
   shell/        TopBar / StatusBar / menu.ts / topbar-layout.ts
                 （planTopbar 是顶栏宽度与预留行数的唯一来源）/ fit-left.ts
   panes/        panes.tsx（中心容器）、ToolsShelf.tsx
-  plugin/       插件宿主：host.ts（插件运行时接口）、registry.ts、model.ts、
+  plugin/       插件宿主：host.ts（插件运行时接口）、api.ts（插件拿到的那份 API）、
+                loader.ts（启动时扫 <configDir>/plugins/*.plugin.mjs）、registry.ts（uiId→render）、
+                model.ts、server-draft.ts（`a` 的一行式声明语法）、
                 Overlay.tsx、PluginRegistry.tsx、Lifecycle.tsx、demo/
+  plugin-hub/   插件生态本体（自包含，不 import agent/）：hub.ts（唯一门面：search/load/call
+                + 增删改查 + startAutoLoad）、mcp-client.ts（SDK 只在这一个文件里）、
+                transports.ts / sdk-transports.ts、registry.ts（工具目录）、store.ts（plugins.json）、types.ts
   layout/       frame-budget.ts（固定区行数预算：顶栏/状态栏/输入/调色板/审批弹层）
   isolated/     layout-model.ts（布局引擎纯状态机，无 Ink 依赖，可独立单测）
   store/        layout-store.ts（布局持久化）
@@ -224,7 +267,7 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 | `misc::echo`      | stub 演示用（真实模型下无意义，保留演示工具循环 UI）  |
 | `misc::ask_human` | 向用户提问（HITL，runner 拦截为 hitl 事件）           |
 
-**插件/扩展接口**：外部代码拿 `composition.registry.register(def, handler)` 即扩展工具（`ToolRegistry` 即 CLI 插件接口）；对模型可见的广告面由 `RunToolSurface` 控制（内置工具始终完整 schema）。UI 插件宿主在 `tui/src/plugin/`（Spec B 演示）：插件经 `pluginMount` 挂载 `panel`/`topbar`/`overlay` 槽位并自报生命周期，宿主只按报告渲染。MCP stdio 工具生命周期与 `tool::*`/`plugin::*` 系列为后续内容，不在 v1 内核内。
+**插件/扩展接口**：两条路。① **工具**：`composition.registry.register(def, handler)`（`ToolRegistry` 即扩展点），对模型可见的广告面由 `RunToolSurface` 控制（内置工具始终完整 schema）；外部的走 `plugin-hub/`，模型经 `tool::search` → `tool::load` 取用。② **UI**：`tui/src/plugin/`，插件模块经 `api.mount()` 挂 `panel`/`topbar`/`overlay` 并自报生命周期，宿主只按报告渲染；加载器与 API 见「插件」一节。
 
 ## Windows pwsh 适配
 
@@ -240,7 +283,9 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 
 ## 已知边界（v1）
 
-- 内置工具面 5 个（shell::exec / fs::read_file / fs::write_file / misc::echo / misc::ask_human）；其余工具族（web-search、e2b、browser-use、workflow…）与 `tool::*`/`plugin::*` 元工具面、npm 市场安装、skill（frontmatter）类型仍不支持，后续经插件接口接入。
+- 内置工具面 5 个（shell::exec / fs::read_file / fs::write_file / misc::echo / misc::ask_human）+ 2 个元工具（`tool::search` / `tool::load`，通向插件 / MCP 的工具）；`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输。其余工具族（web-search、e2b、browser-use、workflow…）、npm 市场安装、skill（frontmatter）类型、以及从 claude mcpServers / codex TOML 的**导入器**（`origin: 'import'` 目前只是类型）仍不支持。
+- UI 插件的界面只出现在停靠面板 / 顶栏挂件 / overlay 三种槽位里，**不进对话正文**（StreamBlock 没有 plugin 类型）；插件输出的正文只有加载失败提示（meta 块）。
+- MCP 服务器的 `pids` 列恒为空：SDK 把子进程句柄藏在 transport 私有字段里，hub 报 `pids: []` 而不是去戳私有 API。UI 插件自己 spawn 的子进程可以自己上报。
 - 无附件上传、无上下文压缩（超限靠 LLM 供应商自身报错）；ctx 计量为 char/4 估计，非供应商精确 usage。
 - **复制/选区**：滚轮走 SGR 鼠标上报（1000+1006），**上报期间终端不再自行拖选**——需按住 **Shift** 选择复制（Windows Terminal 等通行做法）；退出时 `disableMouse()` 恢复。会话内容留在主屏 scrollback（非 alt 缓冲），全量历史另存 `~/.waw/tui/sessions/*.jsonl`（`/resume` 可回看）。
 - **内存回收**：200 块窗口外的旧工具块释放输出正文（视口上滚可见 released 标记，全量在会话 JSONL）。
