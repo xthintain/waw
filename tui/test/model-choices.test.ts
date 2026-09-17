@@ -104,9 +104,9 @@ describe('filtering', () => {
   })
 })
 
-describe('the /model panel', () => {
-  const s0 = () => openModelPanel(provider())
+const s0 = () => openModelPanel(provider())
 
+describe('the /model panel', () => {
   it('opens with the known list and says it is still loading', () => {
     // It must NOT wait for the network: a picker that blocks on a round trip is one
     // people stop opening.
@@ -153,12 +153,15 @@ describe('the /model panel', () => {
     expect(modelPanelKey(s0(), { return: true }).effect).toBeUndefined()
   })
 
-  it('refuses enter on an empty filter result instead of closing silently', () => {
+  it('takes the filter as a model name when it matches nothing', () => {
+    // This replaced the old "no model to pick — clear the filter" refusal. Filtering to
+    // nothing no longer means "you asked for something impossible": it means you TYPED a
+    // model, and enter takes it. The keyboard gesture stays the same, the meaning of a
+    // miss flips from a dead end into the feature.
     const s = modelPanelKey(s0(), { input: 'z' }).state
     expect(modelRows(s)).toEqual([])
     const res = modelPanelKey(s, { return: true })
-    expect(res.effect).toBeUndefined()
-    expect(res.state.notice).toMatch(/no model to pick/)
+    expect(res.effect).toEqual({ kind: 'pick', model: 'z' })
   })
 
   it('typing filters the list and puts the cursor back at the top', () => {
@@ -182,5 +185,60 @@ describe('the /model panel', () => {
 
   it('esc closes', () => {
     expect(modelPanelKey(s0(), { escape: true }).effect).toEqual({ kind: 'close' })
+  })
+})
+
+describe('typing a model the list does not know', () => {
+  it('takes the typed line when nothing is under the cursor', () => {
+    // Same rule the /config picker uses: a hit picks, a miss TYPES. The two commands are
+    // a bundle, so the gesture has to be the same one.
+    //
+    // The query is set directly, NOT typed one character at a time through a throwaway
+    // probe letter: the filter is a substring match on the whole buffer, so a probe
+    // character stays in it and silently becomes part of the model name ('xmy-private-model').
+    const s = { ...s0(), query: 'my-private-model' }
+    expect(modelRows(s)).toEqual([])
+    const res = modelPanelKey(s, { return: true })
+    expect(res.effect).toEqual({ kind: 'pick', model: 'my-private-model' })
+  })
+
+  it('takes a typed line even when OTHER rows match the filter', () => {
+    // The distinction that makes the key usable: the cursor is on a real row, so enter
+    // picks THAT row — and the typed text is only a new model when nothing matches.
+    let s = modelsFetched(s0(), { ok: true, models: ['deepseek-reasoner'] })
+    for (const ch of 'reason') s = modelPanelKey(s, { input: ch }).state
+    expect(modelRows(s).length).toBeGreaterThan(0)
+    expect(modelPanelKey(s, { return: true }).effect).toEqual({
+      kind: 'pick',
+      model: 'deepseek-reasoner',
+    })
+  })
+
+  it('refuses a model name that could not be one, and says the rule', () => {
+    // A model name becomes an API request parameter on the next run, and the provider
+    // answers that with a 404 two layers away. Cheap to refuse here, expensive to debug
+    // there — the same reasoning as the endpoint check in the /config line.
+    const res = modelPanelKey({ ...s0(), query: 'not a model' }, { return: true })
+    expect(res.effect).toBeUndefined()
+    expect(res.state.notice).toMatch(/space|valid model/i)
+  })
+
+  it('refuses a name that is only whitespace', () => {
+    // A whitespace query TRIMS to empty in the filter, which restores the full list rather
+    // than emptying it — so a row is under the cursor and enter takes a different path
+    // entirely. The whitespace case is therefore reached with an empty list, which is what
+    // a provider whose only model is already in force would give (see the test below).
+    const s = { ...s0(), query: '   ', models: [] }
+    expect(modelRows(s)).toEqual([])
+    const res = modelPanelKey(s, { return: true })
+    expect(res.effect).toBeUndefined()
+    expect(res.state.notice).toMatch(/type a model name/i)
+  })
+
+  it('trims the name it takes', () => {
+    // A pasted name often carries a trailing space, and the provider would 404 on it.
+    const s = { ...s0(), query: 'pasted-model ' }
+    const res = modelPanelKey(s, { return: true })
+    expect(res.effect).toEqual({ kind: 'pick', model: 'pasted-model' })
   })
 })

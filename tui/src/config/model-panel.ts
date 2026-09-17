@@ -14,6 +14,15 @@ import { filterModels, knownModels, mergeFetched } from './model-choices.js'
 import type { ModelChoice } from './model-choices.js'
 import type { ProviderEntry } from './provider-choices.js'
 
+/**
+ * What a model name may look like.
+ *
+ * Deliberately loose — model ids carry slashes, dots, colons and dashes across vendors
+ * (`deepseek-ai/DeepSeek-V4.1-Flash`, `claude-sonnet-5:beta`) — but it refuses the two
+ * things that CANNOT be one: whitespace, and an unbounded string.
+ */
+const COULD_BE_MODEL = /^\S{1,128}$/
+
 export interface ModelPanelState {
   /** The provider whose models these are — a model belongs to one provider. */
   provider: ProviderEntry
@@ -118,13 +127,33 @@ export function modelPanelKey(
 
   if (key.return) {
     const row = modelRows(s)[s.cursor]
-    // Nothing under the cursor: an empty filter result. Closing would lose the panel, so
-    // the key says what is wrong instead.
-    if (!row) return { state: { ...s, notice: 'no model to pick — clear the filter' } }
-    if (row.id === s.current) return { state: s }
+    // A row under the cursor picks — the gesture the /config picker uses, so the two
+    // commands are one habit.
+    if (row) {
+      if (row.id === s.current) return { state: s }
+      return {
+        state: { ...s, picked: row.id, notice: `${row.id} takes effect on the next turn` },
+        effect: { kind: 'pick', model: row.id },
+      }
+    }
+    // Nothing matches, so the typed text IS the model the user wants — the case this
+    // exists for: a model the provider offers but neither the preset nor the endpoint
+    // reported (a private deployment, or an endpoint that would not answer).
+    const typed = s.query.trim()
+    if (typed === '') return { state: { ...s, notice: 'type a model name, or clear the filter' } }
+    // A model name becomes a request parameter on the next run, and a bad one comes back
+    // as a 404 from two layers away. Refusing here costs a keystroke; debugging it there
+    // costs an afternoon — the same trade the endpoint check makes in /config's line.
+    if (!COULD_BE_MODEL.test(typed))
+      return {
+        state: {
+          ...s,
+          notice: `"${typed}" could not be a model name — no spaces, and at most 128 characters`,
+        },
+      }
     return {
-      state: { ...s, picked: row.id, notice: `${row.id} takes effect on the next turn` },
-      effect: { kind: 'pick', model: row.id },
+      state: { ...s, picked: typed, notice: `${typed} takes effect on the next turn` },
+      effect: { kind: 'pick', model: typed },
     }
   }
 
