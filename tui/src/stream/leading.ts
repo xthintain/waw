@@ -27,10 +27,20 @@ function fromEnv(v: string | undefined): Leading | null {
 }
 
 /**
- * Effective leading. `WAW_TUI_LEADING=1|1.5|2` is a debug escape hatch for
- * trying a value without a rebuild; the default is the shipped choice.
+ * Effective leading. `WAW_TUI_LEADING=1|1.5|2` is a debug escape hatch for trying a
+ * value without a rebuild; the default is the shipped choice.
+ *
+ * Mutable so `/config` can change it: the renderer and the row budget both read it
+ * while drawing, so the next frame uses the new value.
  */
-export const STREAM_LEADING: Leading = fromEnv(process.env.WAW_TUI_LEADING) ?? 1.5
+export let STREAM_LEADING: Leading = fromEnv(process.env.WAW_TUI_LEADING) ?? 1.5
+
+/** Change the body's leading, ignoring anything that is not 1, 1.5 or 2. */
+export function setLeading(l: unknown): boolean {
+  if (!VALID.includes(l as Leading)) return false
+  STREAM_LEADING = l as Leading
+  return true
+}
 
 /** Whether gaps are inserted at all (1 is a no-op path, kept for clarity). */
 export function leadingEnabled(l: Leading): boolean {

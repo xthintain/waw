@@ -8,16 +8,20 @@ describe('commands', () => {
       'new',
       'resume',
       'clear',
+      'compact',
       'reasoning',
       'tools',
       'plugins',
+      'config',
       'help',
       'quit',
     ])
   })
 
   it('filterCommands matches by prefix or description', () => {
-    expect(filterCommands('ne').map((c) => c.name)).toEqual(['new'])
+    // `ne` matches `new` by name and `config` by description — a description match is
+    // a match, which is the rule the palette has always used.
+    expect(filterCommands('ne').map((c) => c.name)).toEqual(['new', 'config'])
     expect(filterCommands('clear').map((c) => c.name)).toEqual(['clear'])
     // description match
     expect(filterCommands('session').map((c) => c.name)).toContain('resume')

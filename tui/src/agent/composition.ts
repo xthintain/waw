@@ -1,6 +1,7 @@
 // agent/composition.ts — wire registry + tools + llm + surface + executor into a runnable kernel.
 import type { AppConfig } from '../config/index.js'
 import { resolveLlm } from './llm.js'
+import type { LlmProvider } from './llm.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
 import { ToolExecutor } from './tool-executor.js'
@@ -101,6 +102,24 @@ function unreachableConnect(server: PluginServer): McpConnection {
   return new McpConnection(server, { client: {} as Client, transport: {} as never })
 }
 
+/**
+ * The settings a live session may change between runs.
+ *
+ * Read at the start of every run rather than baked in at composition time: rebuilding
+ * the composition to change a provider would recreate the plugin hub, killing every
+ * plugin child process the session had started.
+ */
+export interface RuntimeConfig {
+  /** The provider the next run uses. Replaced by /config when the model changes. */
+  llm: LlmProvider
+  /** Context budget in tokens. */
+  contextTokens: number
+  /** Compact automatically when the context crosses the threshold. */
+  autoCompact: boolean
+  /** The fraction of the budget that triggers compaction. */
+  compactThreshold: number
+}
+
 export function createComposition(
   config: AppConfig,
   opts: {
@@ -114,6 +133,8 @@ export function createComposition(
      * function that emits a `pluginStatus` event on the feed.
      */
     onPluginStatus?: (status: ServerStatus) => void
+    /** See RuntimeConfig: read per run, so a change lands on the next one. */
+    runtime?: RuntimeConfig
   } = {},
 ): KernelComposition {
   const registry = new ToolRegistry()
@@ -149,6 +170,9 @@ export function createComposition(
     plugins,
     toolsOpenAi: () => surface.toOpenAiTools(),
     run(runParams) {
+      // Read the swappable settings HERE, not at composition time: this is what lets
+      // /config change the provider or the compaction policy without a reboot.
+      const rt = opts.runtime
       return runAgent(
         {
           ...runParams,
@@ -157,11 +181,13 @@ export function createComposition(
           tools: () => surface.toOpenAiTools(),
         },
         {
-          llm,
+          llm: rt?.llm ?? llm,
           executor,
           workspaceRoot: config.workspaceRoot,
           systemPrompt: finalPrompt,
-          contextTokens,
+          contextTokens: rt?.contextTokens ?? contextTokens,
+          autoCompact: rt?.autoCompact ?? true,
+          compactThreshold: rt?.compactThreshold ?? 0.85,
         },
       )
     },

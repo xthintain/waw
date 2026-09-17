@@ -87,7 +87,7 @@ waw-tui
 
 ### 滚动模型与尺寸跟随
 
-- **滚动**：`state.scroll`（**0 = 自动跟随最新**）；`WHEEL_STEP = 6`（按视觉行计，不是 3——正文 1.5 行距下每隔一行是空白，3 视觉行几乎只动一行字）。上滚回看、发消息自动回底。
+- **滚动**：`state.scroll`（**0 = 自动跟随最新**，单位为「距末尾的视觉行数」）；`WHEEL_STEP = 6`（按视觉行计，不是 3——正文 1.5 行距下每隔一行是空白，3 视觉行几乎只动一行字）。上滚回看、发消息自动回底。两条不变量：**窗口绝不超出正文带**（超了会顶飞钉固底栏、终端残留未覆写的行）；**offset 由 reducer 按渲染器上报的真实上限夹紧**（`setScrollLimit`），否则它会一路涨过顶部，回滚时要先「还债」才动。整行不可切分，所以上下边缘各可能留 ≤(行高-1) 行的余量。
 - **滚轮走 SGR 鼠标上报（DECSET 1000 + 1006）**，不是 alternate scroll：`lib/mouse.ts` 的 `enableMouse()` 在 `cli.tsx` 启动时开启、`disableMouse()` 在 `process.on('exit')` 恢复。Ink 自身无鼠标支持，唯一路径是终端协议——序列以 `[<64;…M`（上）/`[<65;…M`（下）到达 `useInput`，`wheelFromInput()` 解出方向，`isMouseSequence()` 把**所有**鼠标报告吞掉（漏到输入缓冲会显示成字面量 `[<0;10;5M`）。**代价写明**：上报开启期间终端不再自己做拖选，Windows Terminal 等需按住 Shift 选择。**未用 1002/1003**（会灌入 drag/motion 噪声）；**未用 1007**。
 - **resize → 重排**：`useTerminalSize()` 只被动取尺寸——挂载时读一次，之后仅由终端 `resize` 事件推送更新，**不轮询、不逐帧探测**（尺寸系统调用是 O(resize) 而非 O(frame)）。所有消费者（流行预算、空会话卡片宽度）读同一份快照，帧内不会混用两个不同的尺寸。
 - **降级**：`rows` 缺失时（测试 harness / 管道，两者都不是正数）`tail` 取 `Number.MAX_SAFE_INTEGER`，即**有界预算退化为无界**，调用方不会被截断。
@@ -286,7 +286,9 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 - 内置工具面 5 个（shell::exec / fs::read_file / fs::write_file / misc::echo / misc::ask_human）+ 2 个元工具（`tool::search` / `tool::load`，通向插件 / MCP 的工具）；`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输。其余工具族（web-search、e2b、browser-use、workflow…）、npm 市场安装、skill（frontmatter）类型、以及从 claude mcpServers / codex TOML 的**导入器**（`origin: 'import'` 目前只是类型）仍不支持。
 - UI 插件的界面只出现在停靠面板 / 顶栏挂件 / overlay 三种槽位里，**不进对话正文**（StreamBlock 没有 plugin 类型）；插件输出的正文只有加载失败提示（meta 块）。
 - MCP 服务器的 `pids` 列恒为空：SDK 把子进程句柄藏在 transport 私有字段里，hub 报 `pids: []` 而不是去戳私有 API。UI 插件自己 spawn 的子进程可以自己上报。
-- 无附件上传、无上下文压缩（超限靠 LLM 供应商自身报错）；ctx 计量为 char/4 估计，非供应商精确 usage。
+- **上下文压缩**在单次 run 内生效（`agent/context.ts` + runner 每轮开头）：超过 `contextTokens × 85%` 就把**最早的若干条工具结果**正文换成 `[compacted]`，循环压到阈值内或没得压，并在正文里写出 `已压缩 N 条工具结果 · 上下文 a → b tokens`（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。
+- **跨提交无对话记忆**：每次提交都会新建空的 messages 数组（`feed.run`），模型看不到上一次提交的内容；会话 JSONL 里存了完整 messages，但从不读回。多轮只发生在单次 run 内（工具循环 / 排队插话）。
+- 无附件上传。
 - **复制/选区**：滚轮走 SGR 鼠标上报（1000+1006），**上报期间终端不再自行拖选**——需按住 **Shift** 选择复制（Windows Terminal 等通行做法）；退出时 `disableMouse()` 恢复。会话内容留在主屏 scrollback（非 alt 缓冲），全量历史另存 `~/.waw/tui/sessions/*.jsonl`（`/resume` 可回看）。
 - **内存回收**：200 块窗口外的旧工具块释放输出正文（视口上滚可见 released 标记，全量在会话 JSONL）。
 - thinking 块不落盘，resume 后不可回看；工具输出折叠视图内不做独立 pager（Ctrl+O 展开或调宽终端）。

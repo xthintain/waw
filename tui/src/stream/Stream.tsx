@@ -766,7 +766,8 @@ function thinkRowHeights(
 }
 
 /** Row heights of a block as it renders right now (ctx-aware for thinking). */
-function blockRowHeights(
+/** Exported for the scroll-window tests: the per-line heights a clip has to work with. */
+export function blockRowHeights(
   b: StreamBlock,
   index: number,
   columns?: number,
@@ -885,6 +886,12 @@ export interface FitResult {
   blocks: StreamBlock[]
   clipTop: number
   clipBottom: number
+  /**
+   * The largest useful offset: rows of content beyond the window. The renderer
+   * clamps to it, and callers hand it to whoever owns the offset so the stored
+   * value cannot drift past it (see AppState.scrollLimit).
+   */
+  maxScroll: number
 }
 
 /**
@@ -905,7 +912,7 @@ export function fitStream(
   leading: Leading = STREAM_LEADING,
 ): FitResult {
   const n = blocks.length
-  if (n === 0 || budget <= 0) return { blocks: [], clipTop: 0, clipBottom: 0 }
+  if (n === 0 || budget <= 0) return { blocks: [], clipTop: 0, clipBottom: 0, maxScroll: 0 }
   const lineHeights = blocks.map((b, i) => blockRowHeights(b, i, columns, ctx, leading))
   const heights = lineHeights.map((ls) => ls.reduce((a, c) => a + c, 0))
   const total = heights.reduce((a, b) => a + b, 0)
@@ -928,7 +935,10 @@ export function fitStream(
     acc += h
   }
 
-  acc = 0
+  // `acc` is deliberately NOT reset: the loop above left it holding the rows
+  // ABOVE `start`, which is the frame `bottom` is measured in. Resetting it made
+  // the running total relative while the target stayed absolute, so the window ran
+  // past the band whenever the remaining content was long enough to hide it.
   let end = n - 1
   let clipBottom = 0
   for (let i = start; i < n; i++) {
@@ -941,5 +951,5 @@ export function fitStream(
     }
   }
 
-  return { blocks: blocks.slice(start, end + 1), clipTop, clipBottom }
+  return { blocks: blocks.slice(start, end + 1), clipTop, clipBottom, maxScroll }
 }

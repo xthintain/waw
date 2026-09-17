@@ -4,7 +4,7 @@ import type { RunParams, TurnSnapshot, ToolContext, CallToolResult, StreamBlock 
 import type { LlmStreamItem, LlmMessage } from '@waw/llm-compat'
 import type { LlmProvider } from './llm.js'
 import { detectToolApproval, deniedApprovalResult, parseHtlAnswer } from './approval.js'
-import { tokenCount, shouldCompact, compact } from './context.js'
+import { compactNote, compactToTarget, tokenCount } from './context.js'
 import type { ToolExecutor } from './tool-executor.js'
 import { ASK_HUMAN_TOOL } from './tools/ask-human.js'
 import { toolNote } from './tool-note.js'
@@ -48,6 +48,10 @@ export interface RunnerDeps {
   workspaceRoot: string
   systemPrompt?: string
   contextTokens: number
+  /** Compact automatically before a turn when the context is over the threshold. */
+  autoCompact?: boolean
+  /** The fraction of the budget that triggers it. */
+  compactThreshold?: number
 }
 
 interface PendingToolCall {
@@ -82,12 +86,21 @@ async function* llmTurn(
   params: RunParams,
   blocks: StreamBlock[],
 ): AsyncGenerator<AgentEvent, PendingToolCall[]> {
-  const used = tokenCount(messages)
-  if (shouldCompact(used, deps.contextTokens)) {
-    const comp = compact(messages)
-    messages.length = 0
-    messages.push(...comp)
-  }
+  // Said out loud, because it is the one thing the agent does that DELETES
+  // information: a context that quietly drops tool results behind the user's back is
+  // its own kind of lie, and the drop is also why the next answer may be worse.
+  const report =
+    deps.autoCompact === false
+      ? null // the user turned the automatic pass off; /compact still works on demand
+      : compactToTarget(messages, deps.contextTokens, deps.compactThreshold)
+  if (report)
+    yield {
+      type: 'block',
+      block: {
+        kind: 'meta',
+        text: compactNote(report, deps.contextTokens),
+      },
+    }
   // Report the context actually being sent this turn so the metrics chip tracks
   // real usage (the demo baseline is no longer the only source).
   yield { type: 'metrics', metrics: { ctxUsed: tokenCount(messages) } }

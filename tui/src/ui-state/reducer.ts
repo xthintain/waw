@@ -18,7 +18,9 @@ import { filterFiles } from '../input/fileIndex.js'
 import type { FileEntry } from '../input/fileIndex.js'
 import { menus } from '../shell/menu.js'
 import { buildStamp } from '../lib/build-info.js'
-import { PLUGIN_REGISTRY_UI, registryRows } from '../plugin/model.js'
+import { CONFIG_UI, PLUGIN_REGISTRY_UI, registryRows } from '../plugin/model.js'
+import { panelKey } from '../config/panel-keys.js'
+import type { PanelState } from '../config/panel-state.js'
 import type { MountedUI, PluginLifecycle, RegistryRow, ServerRow } from '../plugin/model.js'
 import { parseServerDraft } from '../plugin/server-draft.js'
 import type { ServerDraft } from '../plugin/server-draft.js'
@@ -58,6 +60,14 @@ export interface AppState {
   /** Metric chip ids in their current display order (layout-reversible). */
   chipOrder: string[]
   scroll: number
+  /**
+   * The largest offset `scroll` may take: how many rows of content exist beyond
+   * the viewport. Reported by the renderer (only it knows the heights) and used to
+   * clamp here, because a stored offset that has drifted past the top costs the
+   * user a step or two of wheel before anything moves. `Number.MAX_SAFE_INTEGER`
+   * until the first report, which is "unbounded, we do not know yet".
+   */
+  scrollLimit: number
   /** Mounted plugin UIs keyed by uiId (serializable slot descriptors only). */
   plugins: Record<string, MountedUI>
   /**
@@ -86,8 +96,19 @@ export interface AppState {
   overlay: string | null
   /** Whether each topbar plugin widget is shown. */
   topbarOn: Record<string, boolean>
+  /**
+   * The panel's pending effect, waiting for the App to perform it. Recorded rather than
+   * executed because the reducer must stay pure — the same reason `pluginOp` exists.
+   */
+  configEffect: import('../config/panel-keys.js').PanelEffect | null
   /** Cursor into the /plugins registry list. */
   registryCursor: number
+  /**
+   * The `/config` panel's own state, or null when it is closed. Its shape lives with
+   * the panel (`config/panel-state`) so the keys, the rows and the drawing cannot
+   * disagree about what the cursor is on.
+   */
+  config: PanelState | null
   /** A pending human-in-the-loop question, or null when none is outstanding. */
   hitl: HitlData | null
   /**
@@ -113,6 +134,10 @@ export interface AppState {
    * the App once it has acted, so the request fires exactly once.
    */
   resumeRequested: true | string | null
+  /** Set by /new: forget the conversation, not only the visible transcript. */
+  newSessionRequested: boolean
+  /** Set by /compact: compact the conversation now. */
+  compactRequested: boolean
   /**
    * The terminal size the TUI last saw. Owned by the App (the passive size
    * source), mirrored here only so `/help` can report it: the stream bound, the
@@ -140,6 +165,27 @@ export type AppAction =
   | { type: 'paletteComplete' }
   | { type: 'submit' }
   | { type: 'runCommand'; name: string; arg?: string }
+  /**
+   * A key pressed while the `/config` panel owns the frame. The PANEL decides what it
+   * means (see `config/panel-keys`), and the App performs whatever effect comes back —
+   * the same split the registry uses for its management keys.
+   */
+  /** The App opened the panel, with the catalogue it read from the config file. */
+  | { type: 'configOpen'; panel: PanelState }
+  | {
+      type: 'configKey'
+      key: {
+        input?: string
+        upArrow?: boolean
+        downArrow?: boolean
+        return?: boolean
+        escape?: boolean
+      }
+    }
+  /** The App has performed the panel's effect; clear the notice or close. */
+  | { type: 'configDone'; close?: boolean }
+  /** The live provider catalogue, re-read from the feed after a switch. */
+  | { type: 'configLive'; panel: PanelState }
   | { type: 'menuNav'; dir: -1 | 1 }
   | { type: 'menuOpen' }
   | { type: 'menuMove'; dir: -1 | 1 }
@@ -157,6 +203,8 @@ export type AppAction =
    * means "scroll up" — the direction `fitStream` uses (`bottom = total - s`).
    */
   | { type: 'scroll'; delta: number }
+  /** The renderer's report of the largest useful offset. */
+  | { type: 'setScrollLimit'; max: number }
   /** Jump the body viewport to the oldest (`top`) or newest (`bottom`) row. */
   | { type: 'scrollEdge'; to: 'top' | 'bottom' }
   | { type: 'hydrateLayout'; chipOrder?: string[]; panes?: PaneMeta[] }
@@ -195,6 +243,10 @@ export type AppAction =
   | { type: 'restore'; blocks: StreamBlock[]; title?: string }
   /** The App has acted on `resumeRequested`; clear it so it fires once. */
   | { type: 'resumeHandled' }
+  /** The App has forgotten the conversation; clear the request so it fires once. */
+  | { type: 'newSessionHandled' }
+  /** The App has compacted; clear the request so it fires once. */
+  | { type: 'compactHandled' }
   | { type: 'thinkScroll'; delta: number }
   | { type: 'thinkEdge'; to: 'home' | 'end' }
   | { type: 'thinkClose' }
@@ -237,6 +289,7 @@ export function initialState(_now = Date.now()): AppState {
     menu: NO_MENU,
     chipOrder: defaultChipOrder,
     scroll: 0,
+    scrollLimit: Number.MAX_SAFE_INTEGER,
     plugins: {},
     pluginServers: [],
     pluginOp: null,
@@ -244,12 +297,16 @@ export function initialState(_now = Date.now()): AppState {
     registryAdd: null,
     overlay: null,
     topbarOn: {},
+    configEffect: null,
     registryCursor: 0,
+    config: null,
     hitl: null,
     thinkView: null,
     thinkStartedAt: null,
     quitRequested: false,
     resumeRequested: null,
+    newSessionRequested: false,
+    compactRequested: false,
     termSize: {},
     viewRows: 10,
   }
@@ -498,7 +555,15 @@ function runCommand(state: AppState, name: string, arg?: string): AppState {
     return applyReasoningArg(state, name.slice('reasoning:'.length))
   switch (name) {
     case 'new':
-      return { ...initialState(Date.now()), metrics: state.metrics }
+      return {
+        ...initialState(Date.now()),
+        metrics: state.metrics,
+        // The App owns the feed, so forgetting the CONVERSATION (not just the
+        // transcript) is performed there.
+        newSessionRequested: true,
+      }
+    case 'compact':
+      return { ...state, compactRequested: true }
     case 'clear':
       return {
         ...state,
@@ -551,6 +616,11 @@ function runCommand(state: AppState, name: string, arg?: string): AppState {
       // INTENT — the App owns the effect, exactly like `quitRequested`. It also
       // carries an id when one was given (`/resume <id>`).
       return { ...state, resumeRequested: arg?.trim() || true }
+    case 'config':
+      // Opening the panel needs the CATALOGUE, which lives in the config file — reading
+      // it is I/O, so the App does it and hands the panel in (`configOpen`). This case
+      // is the RESET: the overlay opens empty until that arrives, which is one frame.
+      return { ...state, config: null, overlay: CONFIG_UI, palette: null, input: '', cursor: 0 }
     case 'plugins':
       return {
         ...state,
@@ -747,12 +817,20 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, layoutGrabbing: false }
     case 'moveChip':
       return { ...state, chipOrder: moveChip(state.chipOrder, action.id, action.dir) }
-    case 'scroll':
-      return { ...state, scroll: Math.max(0, state.scroll + action.delta) }
+    case 'scroll': {
+      // Clamped against the real maximum, so a step ALWAYS moves: an offset past
+      // the top would be spent coming back under it instead of revealing a row.
+      // Moving past a refusal dismisses the notice (see the registry cases).
+      const next = Math.max(0, state.scroll + action.delta)
+      return { ...state, scroll: Math.min(next, state.scrollLimit) }
+    }
+    case 'setScrollLimit': {
+      // The content grew or the window resized. Clamp the offset we already hold,
+      // and drop a stale limit when the report is looser.
+      return { ...state, scrollLimit: action.max, scroll: Math.min(state.scroll, action.max) }
+    }
     case 'scrollEdge':
-      // `top` uses a number larger than any stream: `fitStream` clamps it to
-      // the real maximum, so the viewport lands exactly at the oldest row.
-      return { ...state, scroll: action.to === 'bottom' ? 0 : Number.MAX_SAFE_INTEGER }
+      return { ...state, scroll: action.to === 'bottom' ? 0 : state.scrollLimit }
     case 'hydrateLayout':
       return {
         ...state,
@@ -913,6 +991,27 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ? { ...opened, overlay: null, registryCursor: 0 }
         : { ...opened, registryCursor: 0 }
     }
+    case 'configKey': {
+      if (!state.config) return state
+      const res = panelKey(state.config, action.key)
+      // The effect is the App's to perform; a pure reducer cannot write a file.
+      return {
+        ...state,
+        config: res.state,
+        ...(res.effect ? { configEffect: res.effect } : {}),
+        ...(res.effect?.kind === 'close' ? { overlay: null, config: null } : {}),
+      }
+    }
+    case 'configOpen':
+      return { ...state, config: action.panel }
+    case 'configDone':
+      return {
+        ...state,
+        configEffect: null,
+        ...(action.close ? { overlay: null, config: null } : {}),
+      }
+    case 'configLive':
+      return { ...state, config: action.panel }
     case 'setHitl':
       return { ...state, hitl: action.hitl }
     case 'clearHitl':
@@ -929,6 +1028,10 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
     case 'resumeHandled':
       return { ...state, resumeRequested: null }
+    case 'newSessionHandled':
+      return { ...state, newSessionRequested: false }
+    case 'compactHandled':
+      return { ...state, compactRequested: false }
     case 'restore': {
       // The whole view state of the old conversation goes with it: scroll
       // offset, an open palette, a pending HITL question and the live turn clock

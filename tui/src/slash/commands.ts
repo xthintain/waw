@@ -10,9 +10,11 @@ export const commands: Command[] = [
   { name: 'new', desc: 'start a fresh session', kb: 'Ctrl+N' },
   { name: 'resume', desc: 'resume a past session by id', kb: '' },
   { name: 'clear', desc: 'clear the viewport', kb: '' },
+  { name: 'compact', desc: 'compact the conversation context now', kb: '' },
   { name: 'reasoning', desc: 'reasoning effort: /reasoning [off|low|medium|high]', kb: 'Ctrl+R' },
   { name: 'tools', desc: 'open the tool inventory', kb: '' },
   { name: 'plugins', desc: 'open the plugin registry', kb: '' },
+  { name: 'config', desc: 'open the config panel', kb: '' },
   { name: 'help', desc: 'show help', kb: '' },
   { name: 'quit', desc: 'quit waw-tui', kb: 'Ctrl+C' },
 ]

@@ -28,10 +28,40 @@ import { mapAgentEvent } from './feed/mapper.js'
 import { getUI } from './plugin/registry.js'
 import { Overlay } from './plugin/Overlay.js'
 import { PluginRegistry } from './plugin/PluginRegistry.js'
-import { PLUGIN_REGISTRY_UI } from './plugin/model.js'
+import { CONFIG_UI, PLUGIN_REGISTRY_UI } from './plugin/model.js'
+import { ConfigPanel } from './config/ConfigPanel.js'
+import { openPanel } from './config/panel-state.js'
+import { readLlmFileBlock, saveConfig } from './config/index.js'
+import { STREAM_LEADING } from './stream/leading.js'
 import type { PluginUICtx } from './plugin/model.js'
 import { loadPlugins } from './plugin/loader.js'
+import { compactNote } from './agent/context.js'
 import { resolveConfigDir } from './config/index.js'
+
+/**
+ * The provider catalogue, as the FILE holds it. Reading it can fail (no file yet, an
+ * unreadable one), and a panel that cannot open because of that would be worse than a
+ * panel showing the one provider the session is already using — which is what an empty
+ * block resolves to.
+ */
+function readLlvmFileBlockSafe(): Parameters<typeof openPanel>[0] {
+  try {
+    return readLlmFileBlock(resolveConfigDir())
+  } catch {
+    return {}
+  }
+}
+
+/** Write the catalogue the panel produced, merged into whatever else the file holds. */
+function saveConfigPatch(
+  patch: Record<string, unknown>,
+): { ok: true } | { ok: false; reason: string } {
+  try {
+    return saveConfig(resolveConfigDir(), patch)
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+  }
+}
 
 /**
  * Leave the process. Ink registers its own exit hook (signal-exit), so the
@@ -380,7 +410,133 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     })()
   }, [state.resumeRequested, feed])
 
+  // /new: the reducer resets the transcript; forgetting the CONVERSATION is the
+  // feed's job, because the feed owns the message array the model sees.
+  useEffect(() => {
+    if (!state.newSessionRequested) return
+    feed.newSession?.()
+    dispatch({ type: 'newSessionHandled' })
+  }, [feed, state.newSessionRequested])
+
+  // /config: the reducer opened the overlay; the CATALOGUE and the session's own
+  // settings are I/O and live-状态, so the App reads them and hands the panel in. One
+  // frame of "no panel" is the cost of keeping the reducer pure.
+  useEffect(() => {
+    if (state.overlay !== CONFIG_UI || state.config) return
+    const file = readLlvmFileBlockSafe()
+    // The SETTINGS come from the feed (it owns the runtime the kernel reads); only the
+    // provider catalogue is read from the file. A panel built from literals shows
+    // defaults the session may not be using.
+    const live = feed.panelSettings?.()
+    dispatch({
+      type: 'configOpen',
+      panel: openPanel(file, {
+        shell: live?.shell ?? 'pwsh',
+        shellFromEnv: !!process.env.WAW_SHELL_EXECUTABLE?.trim(),
+        apiKeyFromEnv: !!process.env.WAW_LLM_API_KEY?.trim(),
+        leading: live?.leading ?? String(STREAM_LEADING),
+        autoCompact: live?.autoCompact ?? 'on',
+        threshold: live?.threshold ?? '85%',
+      }),
+    })
+  }, [feed, state.overlay, state.config])
+
+  // Perform the panel's pending effect. Switching a provider or changing a setting is
+  // the feed's business (it owns the kernel), writing the file is the config module's —
+  // and the panel is told what happened so it can say so.
+  useEffect(() => {
+    const effect = state.configEffect
+    if (!effect) return
+    if (effect.kind === 'close') {
+      dispatch({ type: 'configDone', close: true })
+      return
+    }
+    if (effect.kind === 'setting') {
+      const value = effect.id === 'leading' ? (Number(effect.value) as 1 | 1.5 | 2) : effect.value
+      const patch =
+        effect.id === 'shell'
+          ? { shell: effect.value }
+          : effect.id === 'leading'
+            ? { leading: value as 1 | 1.5 | 2 }
+            : effect.id === 'autoCompact'
+              ? { autoCompact: effect.value === 'on' }
+              : effect.id === 'threshold'
+                ? { compactThreshold: Number(effect.value.replace('%', '')) / 100 }
+                : {}
+      if (Object.keys(patch).length > 0) feed.reconfigure?.(patch)
+      dispatch({ type: 'configDone' })
+      return
+    }
+    if (effect.kind === 'apply') {
+      const res = feed.reconfigure?.({ provider: effect.active })
+      dispatch({
+        type: 'append',
+        block: {
+          kind: 'meta',
+          err: !!res?.saveError,
+          text: res?.saveError
+            ? `provider 切换失败：${res.saveError}`
+            : `已切换 provider 为 ${effect.active}（下一轮生效）`,
+        },
+      })
+      dispatch({ type: 'configDone' })
+      return
+    }
+    if (effect.kind === 'save') {
+      // The draft, written as the catalogue the file holds — merged, so a key this code
+      // does not know about survives.
+      const draft = state.config?.draft
+      const res = draft
+        ? saveConfigPatch({ llm: { active: draft.active, providers: draft.providers } })
+        : { ok: false as const, reason: 'no panel' }
+      dispatch({
+        type: 'append',
+        block: {
+          kind: 'meta',
+          err: !res.ok,
+          text: res.ok
+            ? '已写入 config.json · provider 下一轮生效，设置立即生效'
+            : `写入失败：${res.reason}`,
+        },
+      })
+      dispatch({ type: 'configDone' })
+    }
+  }, [feed, state.configEffect, state.config])
+
+  // /compact: compact now, and report it either way. Compaction deletes information,
+  // so silence would be the one thing worse than the deletion itself.
+  useEffect(() => {
+    if (!state.compactRequested) return
+    dispatch({ type: 'compactHandled' })
+    const report = feed.compact?.()
+    dispatch({
+      type: 'append',
+      block: {
+        kind: 'meta',
+        text: report
+          ? compactNote(report, stateRef.current.metrics.ctxCap)
+          : '无需压缩：上下文未超过阈值，或已无可压缩的工具结果',
+      },
+    })
+  }, [feed, state.compactRequested])
+
   useInput((input, key) => {
+    // The /config panel owns the keyboard while it is open: its keys must not fall
+    // through into the prompt (a panel "x" is a command, not a letter).
+    if (state.overlay === CONFIG_UI) {
+      const ev = toKeyEvent(input, key)
+      dispatch({
+        type: 'configKey',
+        key: {
+          input: ev.input,
+          upArrow: ev.upArrow,
+          downArrow: ev.downArrow,
+          return: ev.return,
+          escape: ev.escape,
+        },
+      })
+      return
+    }
     const ev = toKeyEvent(input, key)
     const s = stateRef.current
     const actions: AppAction[] = keyToActions(ev, s)
@@ -422,7 +578,13 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   // Overlay: a fullscreen surface replaces the whole frame (Ink can't layer).
   let overlayNode = null
   if (state.overlay) {
-    if (state.overlay === PLUGIN_REGISTRY_UI) {
+    if (state.overlay === CONFIG_UI && state.config) {
+      overlayNode = (
+        <Overlay title="config" plugin="builtin" lifecycle="active" pids={[]}>
+          <ConfigPanel state={state.config} />
+        </Overlay>
+      )
+    } else if (state.overlay === PLUGIN_REGISTRY_UI) {
       overlayNode = (
         <Overlay
           title="plugins"
@@ -510,7 +672,15 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     blocks: visibleBlocks,
     clipTop,
     clipBottom,
+    maxScroll,
   } = fitStream(sourceBlocks, tail, state.scroll, columns, thinkCtx)
+  // The renderer is the only thing that knows how many rows the content occupies,
+  // and the reducer is what OWNS the offset — so the measurement is handed over.
+  // Without this the stored offset grows past the oldest row and a step back down is
+  // spent undoing that instead of moving.
+  useEffect(() => {
+    dispatch({ type: 'setScrollLimit', max: maxScroll })
+  }, [maxScroll])
   const center =
     state.blocks.length > 0 ? (
       <Stream

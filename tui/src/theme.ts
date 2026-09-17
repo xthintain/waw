@@ -1,5 +1,5 @@
 /** Design board — 00 System tokens. Ink renders these as ANSI colors (truecolor). */
-export const theme = {
+const BASE = {
   bg: '#0A0E16',
   panel: '#0D1320',
   line: '#1B2536',
@@ -24,6 +24,35 @@ export const theme = {
   str: '#A8D98A', // green — string literals, quotes included
   num: '#F78C6C', // amber — numeric literals
   out: '#8A93B8', // desaturated periwinkle — tool output, below the answer
-} as const
+}
 
-export type Theme = typeof theme
+export type Theme = Record<keyof typeof BASE, string>
+
+/**
+ * The LIVE palette.
+ *
+ * A reassigned binding rather than a constant plus a provider: every consumer reads
+ * `theme.x` while rendering, so the next frame after a reassignment draws the new
+ * value and nothing has to be threaded through the component tree.
+ */
+export let theme: Theme = BASE
+
+/**
+ * Restyle, keeping the palette valid.
+ *
+ * Only keys that exist and values that are six-digit hex: Ink throws on a colour it
+ * cannot parse, and a bad string from a config file would take the whole frame down
+ * rather than mis-colour one chip.
+ */
+export function applyTheme(patch: Partial<Record<keyof Theme, unknown>>): string[] {
+  const next: Theme = { ...theme }
+  const applied: string[] = []
+  for (const [k, v] of Object.entries(patch)) {
+    if (!(k in next)) continue
+    if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) continue
+    next[k as keyof Theme] = v
+    applied.push(k)
+  }
+  if (applied.length > 0) theme = next
+  return applied
+}

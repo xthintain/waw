@@ -18,6 +18,17 @@ import type { ServerRow } from '../plugin/model.js'
 import { buildToolInventory } from '../input/toolIndex.js'
 import type { ToolEntry } from '../input/toolIndex.js'
 import type { ServerDraft } from '../plugin/server-draft.js'
+import { compactToTarget } from '../agent/context.js'
+import { resolveLlm } from '../agent/llm.js'
+import { saveConfig } from '../config/index.js'
+import { readProviders } from '../config/provider-choices.js'
+import { readLlmFileBlock } from '../config/index.js'
+import { setLeading, STREAM_LEADING } from '../stream/leading.js'
+import { applyTheme } from '../theme.js'
+import type { CompactReport } from '../agent/context.js'
+import type { LlmMessage } from '@waw/llm-compat'
+import type { RuntimeConfig } from '../agent/composition.js'
+import type { ConfigPatch } from '../config/index.js'
 
 /**
  * The agent event feed — the frontend consumes `AgentEvent`s from here. The
@@ -69,6 +80,41 @@ export interface Feed {
   sessions?(): Promise<SessionMeta[]>
   /** The transcript of one saved session, or null when the id is unknown. */
   session?(id: string): Promise<{ blocks: StreamBlock[]; title: string } | null>
+  /**
+   * Change configuration for the session. Settings read per call (shell, leading,
+   * theme) take effect immediately; settings the kernel holds (provider, context
+   * budget, compaction policy) land on the NEXT run, because rebuilding the kernel to
+   * apply them would orphan every plugin child process.
+   */
+  reconfigure?(patch: ConfigPatch): {
+    /** In force now. */
+    applied: string[]
+    /** In force from the next run. */
+    nextRun: string[]
+    /** Set when the config file could not be written. */
+    saveError?: string
+  }
+  /**
+   * The settings the panel shows, read from the RUNTIME the kernel will use — not from
+   * the constants the panel was built with. A panel that displays a default while the
+   * session runs something else is claiming a state that is not true.
+   */
+  panelSettings?(): {
+    shell: string
+    leading: string
+    autoCompact: string
+    threshold: string
+  }
+  /**
+   * Forget the CONVERSATION (the messages, not just the visible transcript).
+   * Called by /new: without it the next run would keep talking to the old context.
+   */
+  newSession?(): void
+  /**
+   * Compact the conversation now and report what it did, or null when there was
+   * nothing worth dropping. The other half of /compact.
+   */
+  compact?(): CompactReport | null
   /**
    * The plugin ecosystem's servers, as the registry renders them. The feed owns
    * the kernel (and therefore the hub), so the App reads the catalogue through
@@ -136,6 +182,14 @@ export function kernelFeed(config?: AppConfig): Feed {
   let controller: AbortController | null = null
   let sessionId: string | null = null
   let startedAt = 0
+  /**
+   * The conversation the MODEL sees, for the whole session.
+   *
+   * One array, not one per run: a run appends to it and the next run continues from
+   * it, which is what gives the agent memory across submissions. It is the same array
+   * the session file records, so a resume can hand it back.
+   */
+  let history: LlmMessage[] = []
   let queue: ActionQueue | null = null
 
   const emit = (e: AgentEvent) => subs.forEach((cb) => cb(e))
@@ -145,6 +199,18 @@ export function kernelFeed(config?: AppConfig): Feed {
   // that fails during boot reported into a hub nobody was listening to, so the
   // failure was simply lost. Each status becomes a `pluginStatus` carrying the
   // whole row, which is what the registry draws.
+  /**
+   * What the next run will actually use. The composition reads this at the start of
+   * every run, so /config can change the provider or the compaction policy without
+   * rebuilding the kernel — which would recreate the plugin hub and orphan every
+   * plugin child process the session had started.
+   */
+  const runtime: RuntimeConfig = {
+    llm: resolveLlm(cfg, () => effort),
+    contextTokens: cfg.llm.contextTokens,
+    autoCompact: true,
+    compactThreshold: 0.85,
+  }
   const kernel = createComposition(cfg, {
     reasoningEffort: () => effort,
     // The status is passed through VERBATIM — no translating `idle` into `boot`.
@@ -153,6 +219,7 @@ export function kernelFeed(config?: AppConfig): Feed {
     // mislabelled as starting up.
     onPluginStatus: (s) =>
       emit({ type: 'pluginStatus', uiId: s.id, lifecycle: s.state, server: toServerRow(s) }),
+    runtime,
   })
 
   return {
@@ -181,7 +248,10 @@ export function kernelFeed(config?: AppConfig): Feed {
         sessionId = newSessionId()
         startedAt = Date.now()
       }
-      const messages: RunParams['messages'] = []
+      // The session's own array, so this run continues the conversation instead of
+      // starting a new one. (It used to be a fresh empty array per submit, which left
+      // the model with no memory of anything said before it.)
+      const messages: RunParams['messages'] = history
       const params = {
         prompt,
         signal: controller.signal,
@@ -261,10 +331,98 @@ export function kernelFeed(config?: AppConfig): Feed {
       try {
         const file = await loadSession(cfg.configDir, id)
         if (!file) return null
+        // Adopt it: the next run continues THIS conversation (messages included), and
+        // further turns append to the same session file. Restoring only the visible
+        // transcript would bring the picture back without the memory of it.
+        sessionId = file.meta.id
+        startedAt = file.meta.createdAt
+        history = file.messages
         return { blocks: file.blocks, title: file.meta.title }
       } catch {
         return null
       }
+    },
+    reconfigure(patch) {
+      // Settings read PER CALL take effect now; settings the kernel holds take effect
+      // on the next run. The caller is told which, so the interface can say so.
+      const applied: string[] = []
+      const nextRun: string[] = []
+
+      if (patch.shell !== undefined) {
+        // `runShell` resolves the shell from the environment on every call, so this
+        // is in force for the very next tool call.
+        process.env.WAW_SHELL_EXECUTABLE = patch.shell
+        applied.push('shell')
+      }
+      if (patch.leading !== undefined) {
+        // Reported only if it took: claiming a change that was refused is how a
+        // panel ends up lying about what it did.
+        if (setLeading(patch.leading)) applied.push('leading')
+      }
+      if (patch.theme) {
+        if (applyTheme(patch.theme).length > 0) applied.push('theme')
+      }
+      if (patch.provider) {
+        // Switching means llm.active points at a DIFFERENT entry of the catalogue the
+        // file already holds — the panel CHOOSES a provider, it does not edit one. The
+        // catalogue and the pointer are resolved into the single flat block the kernel
+        // reads, so nothing downstream of config has to learn about lists.
+        // The catalogue comes from the FILE, not from `cfg.llm`: that is the resolved
+        // entry in force (a flat block), so reading the catalogue out of it would only
+        // ever find the one provider the kernel is already using — and switching would
+        // have nothing to switch to.
+        const list = readProviders(readLlmFileBlock(cfg.configDir))
+        const chosen = list.providers.find((p) => p.id === patch.provider)
+        if (chosen) {
+          Object.assign(cfg.llm, {
+            model: chosen.model ?? cfg.llm.model,
+            wireFormat: chosen.wireFormat,
+            ...(chosen.baseUrl ? { baseUrl: chosen.baseUrl } : {}),
+            ...(chosen.apiKey ? { apiKey: chosen.apiKey } : {}),
+          })
+          // Only the next run picks it up: the kernel holds the provider it resolved.
+          runtime.llm = resolveLlm(cfg, () => effort)
+          nextRun.push('provider (' + chosen.id + ')')
+        } else {
+          // A switch to an id that is not in the catalogue changed nothing, and saying
+          // otherwise would have the panel report a switch that did not happen.
+          return { applied, nextRun, saveError: 'unknown provider: ' + patch.provider }
+        }
+      }
+      if (patch.contextTokens !== undefined) {
+        runtime.contextTokens = patch.contextTokens
+        nextRun.push('context budget')
+      }
+      if (patch.autoCompact !== undefined) runtime.autoCompact = patch.autoCompact
+      if (patch.compactThreshold !== undefined) runtime.compactThreshold = patch.compactThreshold
+      if (patch.autoCompact !== undefined || patch.compactThreshold !== undefined)
+        nextRun.push('compaction')
+
+      const saved = patch.persist ? saveConfig(cfg.configDir, patch.persist) : { ok: true as const }
+      return { applied, nextRun, ...(saved.ok ? {} : { saveError: saved.reason }) }
+    },
+    panelSettings() {
+      return {
+        // The shell is read from the environment per tool call, so this IS the value in
+        // force for the next one.
+        shell: process.env.WAW_SHELL_EXECUTABLE?.trim() || 'pwsh',
+        leading: String(STREAM_LEADING),
+        autoCompact: runtime.autoCompact ? 'on' : 'off',
+        threshold: Math.round(runtime.compactThreshold * 100) + '%',
+      }
+    },
+    newSession() {
+      // Forget the conversation as well as the transcript, or the next run would
+      // quietly keep talking to the old one through the history array.
+      sessionId = null
+      startedAt = 0
+      history = []
+    },
+    compact() {
+      // The same entry point the runner uses automatically, so the two cannot
+      // disagree about when the context fits. A run in flight owns the array.
+      if (controller) return null
+      return compactToTarget(history, cfg.llm.contextTokens)
     },
     cancel() {
       // Reject any pending HITL so the kernel's awaits unwedge instead of hanging.
