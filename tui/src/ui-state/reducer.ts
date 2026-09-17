@@ -18,8 +18,17 @@ import { filterFiles } from '../input/fileIndex.js'
 import type { FileEntry } from '../input/fileIndex.js'
 import { menus } from '../shell/menu.js'
 import { buildStamp } from '../lib/build-info.js'
-import { PLUGIN_REGISTRY_UI } from '../plugin/model.js'
-import type { MountedUI, PluginLifecycle } from '../plugin/model.js'
+import { PLUGIN_REGISTRY_UI, registryRows } from '../plugin/model.js'
+import type { MountedUI, PluginLifecycle, RegistryRow, ServerRow } from '../plugin/model.js'
+import { parseServerDraft } from '../plugin/server-draft.js'
+import type { ServerDraft } from '../plugin/server-draft.js'
+
+/**
+ * What the App has been asked to do to the ecosystem. One shape for both cases
+ * so the App has a single effect and a single "the op is done" signal.
+ */
+export type PluginOp =
+  { op: 'toggle' | 'remove' | 'reload'; id: string } | { op: 'add'; draft: ServerDraft }
 
 export interface AppState {
   metrics: TopMetrics
@@ -51,6 +60,28 @@ export interface AppState {
   scroll: number
   /** Mounted plugin UIs keyed by uiId (serializable slot descriptors only). */
   plugins: Record<string, MountedUI>
+  /**
+   * The ecosystem's TOOL servers — the plugins that mount no UI, including the
+   * MCP ones. Kept apart from `plugins` because they are a different kind of
+   * thing: a `MountedUI` exists once something has drawn itself, whereas a
+   * server exists as soon as it is declared, and is usually idle.
+   */
+  pluginServers: ServerRow[]
+  /**
+   * A management action the user asked for, resolved to a server id, waiting for
+   * the App to perform it. The reducer must stay pure, so — like
+   * `resumeRequested` and `quitRequested` — it records the INTENT and the App
+   * owns the effect. Null when there is nothing to do.
+   */
+  pluginOp: PluginOp | null
+  /** Why the last management key did nothing (a refusal worth showing). */
+  pluginNotice: string | null
+  /**
+   * The open "add a server" line, or null when nothing is being typed. Its own
+   * buffer rather than the prompt's: this text is a declaration, not a message,
+   * and sharing the buffer would leak a half-typed command into the transcript.
+   */
+  registryAdd: string | null
   /** The open fullscreen overlay's uiId, or null. */
   overlay: string | null
   /** Whether each topbar plugin widget is shown. */
@@ -131,6 +162,21 @@ export type AppAction =
   | { type: 'hydrateLayout'; chipOrder?: string[]; panes?: PaneMeta[] }
   | { type: 'pluginMount'; ui: MountedUI }
   | { type: 'pluginStatus'; uiId: string; lifecycle: PluginLifecycle; pids?: number[] }
+  /** One tool server changed state — merged into the list by id. */
+  | { type: 'pluginServer'; server: ServerRow }
+  /** The whole list, as a fresh read (used on open, and after a mutation). */
+  | { type: 'pluginServers'; servers: ServerRow[] }
+  /** A management key: resolve the row under the cursor, or refuse with a reason. */
+  | { type: 'pluginManage'; op: 'toggle' | 'remove' | 'reload' }
+  /** The App has performed the op (or failed to); clear the intent. */
+  | { type: 'pluginOpDone'; notice?: string | null }
+  /** `a` — start declaring a server on one line. */
+  | { type: 'pluginAddOpen' }
+  | { type: 'pluginAddInput'; ch: string }
+  | { type: 'pluginAddBackspace' }
+  | { type: 'pluginAddCancel' }
+  /** Enter on the line: record the draft, or refuse and keep the text to fix. */
+  | { type: 'pluginAddCommit' }
   | { type: 'pluginUnmount'; uiId: string }
   | { type: 'pluginOpen'; uiId: string }
   | { type: 'pluginClose'; uiId: string }
@@ -192,6 +238,10 @@ export function initialState(_now = Date.now()): AppState {
     chipOrder: defaultChipOrder,
     scroll: 0,
     plugins: {},
+    pluginServers: [],
+    pluginOp: null,
+    pluginNotice: null,
+    registryAdd: null,
     overlay: null,
     topbarOn: {},
     registryCursor: 0,
@@ -335,6 +385,33 @@ function paletteList(state: AppState): (Command | FileEntry)[] {
   // Slash rules live in the slash module: name-part matching keeps the list
   // visible while an argument is typed (`/reasoning high` still lists `reasoning`).
   return state.palette.kind === '/' ? filterSlash(state.input) : filterFiles(state.input.slice(1))
+}
+
+/** The registry's cursor list, in the one order both sides render and act on. */
+function registryList(state: AppState): RegistryRow[] {
+  return registryRows(state.plugins, state.pluginServers)
+}
+
+/** How many rows the cursor can reach — the two sections counted as one list. */
+function registrySize(state: AppState): number {
+  return registryList(state).length
+}
+
+/** The row under the cursor, or null when the list is empty. */
+function rowAt(state: AppState, cursor: number): RegistryRow | null {
+  return registryList(state)[cursor] ?? null
+}
+
+/**
+ * Keep the cursor on a REAL row after the list under it changed.
+ *
+ * Removing the last server (or unmounting the last UI) takes rows away, and a
+ * cursor left past the end resolves to no row at all — every management key
+ * would then refuse silently, which reads as the whole registry having broken.
+ */
+function withClampedCursor(state: AppState): AppState {
+  const registryCursor = Math.min(state.registryCursor, Math.max(registrySize(state) - 1, 0))
+  return registryCursor === state.registryCursor ? state : { ...state, registryCursor }
 }
 
 /**
@@ -708,18 +785,33 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         },
       }
     }
+    case 'pluginServer': {
+      // Merge by id, preserving list order: a status is an update to a row that
+      // already exists, and re-sorting on every transition would make the
+      // registry's rows jump around under the cursor.
+      const i = state.pluginServers.findIndex((s) => s.id === action.server.id)
+      const pluginServers =
+        i >= 0
+          ? state.pluginServers.map((s, j) => (j === i ? action.server! : s))
+          : [...state.pluginServers, action.server]
+      return { ...state, pluginServers }
+    }
+    case 'pluginServers':
+      // A fresh read can be SHORTER than what is on screen (a server was just
+      // removed), so the cursor is re-clamped to what is actually there.
+      return withClampedCursor({ ...state, pluginServers: action.servers })
     case 'pluginUnmount': {
       const plugins = { ...state.plugins }
       delete plugins[action.uiId]
       const topbarOn = { ...state.topbarOn }
       delete topbarOn[action.uiId]
-      return {
+      return withClampedCursor({
         ...state,
         plugins,
         topbarOn,
         overlay: state.overlay === action.uiId ? null : state.overlay,
         layout: { ...state.layout, panes: removePane(state.layout.panes, action.uiId) },
-      }
+      })
     }
     case 'pluginOpen':
       return openUI(state, action.uiId)
@@ -728,18 +820,93 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'pluginToggle':
       return toggleUI(state, action.uiId)
     case 'registryMove': {
-      const n = Object.keys(state.plugins).length
+      // The cursor walks ONE list that is two sections long, so its bound is the
+      // combined length — clamping to the UI plugins alone would strand the
+      // cursor above the servers and make every management key unreachable.
+      const n = registrySize(state)
       const registryCursor = Math.min(
         Math.max(state.registryCursor + action.dir, 0),
         Math.max(n - 1, 0),
       )
-      return { ...state, registryCursor }
+      // Moving past a refusal dismisses it: the notice belongs to the keystroke
+      // that produced it, not to the screen.
+      return { ...state, registryCursor, pluginNotice: null }
     }
+    case 'pluginAddOpen':
+      return { ...state, registryAdd: '', pluginNotice: null, pluginOp: null }
+    case 'pluginAddInput':
+      // A keystroke with no line open is not a draft: the router only sends these
+      // while the prompt is up, so anything else is a stale dispatch.
+      if (state.registryAdd === null) return state
+      return { ...state, registryAdd: state.registryAdd + action.ch, pluginNotice: null }
+    case 'pluginAddBackspace':
+      if (state.registryAdd === null) return state
+      return { ...state, registryAdd: state.registryAdd.slice(0, -1) }
+    case 'pluginAddCancel':
+      return { ...state, registryAdd: null, pluginNotice: null }
+    case 'pluginAddCommit': {
+      if (state.registryAdd === null) return state
+      const parsed = parseServerDraft(state.registryAdd)
+      // Refused, and the line STAYS: an incomplete declaration is one keystroke
+      // from being complete, and clearing it would discard a pasted command.
+      if (!parsed.ok) return { ...state, pluginNotice: parsed.error }
+      return {
+        ...state,
+        registryAdd: null,
+        pluginNotice: null,
+        pluginOp: { op: 'add', draft: parsed.draft },
+      }
+    }
+    case 'pluginManage': {
+      const row = rowAt(state, state.registryCursor)
+      if (!row) return { ...state, pluginOp: null, pluginNotice: null }
+      if (row.kind === 'ui') {
+        // A mounted UI has no enabled flag and no process to reload, so the key
+        // has nothing to act on. Silence would read as a broken key — the whole
+        // reason the reducer resolves the row instead of the router guessing —
+        // so it points at the key that DOES work on this row.
+        return {
+          ...state,
+          pluginOp: null,
+          pluginNotice: `"${row.ui.plugin}" is a mounted UI — enter opens it`,
+        }
+      }
+      if (action.op === 'remove' && row.server.origin === 'config') {
+        // Refused, and the refusal is the point: config.json is the user's file,
+        // and deleting from here would only come back on the next boot.
+        return {
+          ...state,
+          pluginOp: null,
+          pluginNotice: `"${row.server.id}" is declared in your config file — disable it instead`,
+        }
+      }
+      return { ...state, pluginOp: { op: action.op, id: row.server.id }, pluginNotice: null }
+    }
+    case 'pluginOpDone':
+      return {
+        ...state,
+        pluginOp: null,
+        pluginNotice: action.notice ?? null,
+        // Re-reading happens in the App (it owns the feed), so the op is only
+        // cleared here; a stale notice must not survive into the next action.
+      }
     case 'registryEnter': {
-      const ids = Object.keys(state.plugins)
-      const uiId = ids[Math.min(state.registryCursor, Math.max(ids.length - 1, 0))]
-      if (!uiId) return { ...state, overlay: null, registryCursor: 0 }
-      const opened = openUI(state, uiId)
+      const row = rowAt(state, state.registryCursor)
+      // Nothing under the cursor: an empty registry. Closing the overlay is the
+      // only way out of it that the key can offer.
+      if (!row) return { ...state, overlay: null, registryCursor: 0 }
+      if (row.kind === 'server') {
+        // Resolving the row is what keeps this key honest: asking the UI plugins
+        // alone (the old shortcut) would OPEN an unrelated plugin when the cursor
+        // sat on a server row. A tool server has no surface to open, and saying so
+        // is better than a keypress that appears to do nothing.
+        return {
+          ...state,
+          pluginOp: null,
+          pluginNotice: `"${row.server.id}" has no UI to open — d / x / r manage it`,
+        }
+      }
+      const opened = openUI(state, row.ui.uiId)
       // A picked overlay UI takes over the overlay slot; a panel/topbar UI leaves
       // the registry overlay open, so clear it.
       return opened.overlay === PLUGIN_REGISTRY_UI

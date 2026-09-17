@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { join } from 'node:path'
 import { Box, useInput } from 'ink'
 import { appReducer, initialState, lastThinkingIndex } from './ui-state/reducer.js'
 import type { AppAction } from './ui-state/reducer.js'
@@ -29,6 +30,8 @@ import { Overlay } from './plugin/Overlay.js'
 import { PluginRegistry } from './plugin/PluginRegistry.js'
 import { PLUGIN_REGISTRY_UI } from './plugin/model.js'
 import type { PluginUICtx } from './plugin/model.js'
+import { loadPlugins } from './plugin/loader.js'
+import { resolveConfigDir } from './config/index.js'
 
 /**
  * Leave the process. Ink registers its own exit hook (signal-exit), so the
@@ -168,6 +171,87 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   const host = useMemo(() => createPluginHost(dispatch), [dispatch])
   useEffect(() => feed.subscribe((e) => mapAgentEvent(e, dispatch, host)), [feed, host])
 
+  // Boot the user's UI plugins: every `.mjs` in `<configDir>/plugins/`.
+  //
+  // Loaded HERE because this is the one place that has both halves a plugin
+  // bridge needs — the plugin host (for mount/status) and the feed (for the
+  // server list, and for declaring a server the plugin brings with it).
+  //
+  // A failure is appended to the transcript rather than swallowed: a plugin that
+  // silently does nothing looks exactly like one that was never installed, and
+  // the user has no way to tell which.
+  useEffect(() => {
+    let loaded: Awaited<ReturnType<typeof loadPlugins>> | null = null
+    let cancelled = false
+    void (async () => {
+      const res = await loadPlugins({
+        dir: join(resolveConfigDir(), 'plugins'),
+        host,
+        servers: () => feed.pluginServers?.() ?? [],
+        addServer: (draft) => feed.addPlugin?.(draft) ?? Promise.resolve({ ok: false }),
+      })
+      if (cancelled) {
+        res.dispose()
+        return
+      }
+      loaded = res
+      for (const f of res.failed)
+        dispatch({
+          type: 'append',
+          block: { kind: 'meta', err: true, text: `plugin ${f.file} failed: ${f.error}` },
+        })
+    })()
+    // Reaping on a re-run matters: a plugin may hold timers or a child process,
+    // and React runs effects twice in development.
+    return () => {
+      cancelled = true
+      loaded?.dispose()
+    }
+  }, [host, feed])
+
+  // Seed the plugin-server list once, synchronously at subscribe time.
+  //
+  // The subscription alone is not enough: the hub only EMITS on a state change,
+  // so a server that is merely declared (idle, which is most of them) would never
+  // be announced — opening /plugins on a fresh boot showed an empty registry
+  // despite a configured plugin. The feed owns the hub, so it is also the one
+  // that can read the list directly.
+  useEffect(() => {
+    if (feed.pluginServers) dispatch({ type: 'pluginServers', servers: feed.pluginServers() })
+  }, [feed])
+
+  // Perform the management key the reducer recorded. The reducer stays pure, so
+  // the registry's `d` / `x` / `r` only record WHAT to do; switching a child
+  // process off or dropping it is I/O, and the feed is the one holding the hub.
+  //
+  // The list is re-read afterwards either way. A refusal changed nothing, but a
+  // SUCCESS is not announced: the hub drops a removed server from its status map
+  // without emitting anything, so without this read the deleted row would stay on
+  // screen until the next boot.
+  useEffect(() => {
+    const op = state.pluginOp
+    if (!op) return
+    // A declaration and a management key arrive as one intent so this stays one
+    // effect with one completion signal; they differ only in which seam runs.
+    const perform = async (): Promise<{ ok: boolean; reason?: string }> => {
+      if (op.op === 'add')
+        return feed.addPlugin ? feed.addPlugin(op.draft) : { ok: false, reason: 'no plugin seam' }
+      return feed.managePlugin
+        ? feed.managePlugin(op.op, op.id)
+        : { ok: false, reason: 'no plugin seam' }
+    }
+    let live = true
+    void (async () => {
+      const res = await perform()
+      if (!live) return
+      dispatch({ type: 'pluginOpDone', notice: res.ok ? null : (res.reason ?? 'failed') })
+      if (feed.pluginServers) dispatch({ type: 'pluginServers', servers: feed.pluginServers() })
+    })()
+    return () => {
+      live = false
+    }
+  }, [feed, state.pluginOp])
+
   // Reasoning effort: the reducer owns the displayed level (chip + header), and
   // every change is pushed to the kernel so the NEXT request uses it (the feed
   // persists it and reports whether it survives a restart). The first
@@ -201,6 +285,11 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     )
   }, [feed])
 
+  // The /tools inventory: read straight from the feed, so the pane describes the
+  // session rather than a fixture. The memo is keyed on the plugin list because a
+  // server changing state republishes THAT, and the inventory includes it.
+  const toolInventory = useMemo(() => feed.toolInventory?.() ?? [], [feed, state.pluginServers])
+
   const closePlugin = (uiId: string) => dispatch({ type: 'pluginClose', uiId })
 
   // Quit: the ONE place the process actually leaves. ctrl+c, `/quit` and the
@@ -212,7 +301,35 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   useEffect(() => {
     if (!state.quitRequested) return
     feed.cancel()
-    quit()
+    // Reap the plugin child processes BEFORE leaving. `dispose` may be async (the
+    // MCP SDK ends a server's stdin and then signals it), and `process.exit`
+    // would cut that short — orphaning every stdio plugin the session loaded,
+    // still holding its pipes. A feed without `dispose` (a test double, an older
+    // caller) quits immediately, as before.
+    const done = feed.dispose?.()
+    if (done && typeof (done as Promise<void>).then === 'function') {
+      let left = false
+      const leave = () => {
+        if (left) return
+        left = true
+        quit()
+      }
+      // Bounded: a wedged server must not trap the user in a CLI they asked to
+      // quit. The same 2s the SDK allows itself per signal, plus a margin.
+      const timer = setTimeout(leave, 5000)
+      void Promise.resolve(done).then(
+        () => {
+          clearTimeout(timer)
+          leave()
+        },
+        () => {
+          clearTimeout(timer)
+          leave()
+        },
+      )
+    } else {
+      quit()
+    }
   }, [state.quitRequested, feed, quit])
 
   // Boot starts a NEW conversation — deliberately no auto-restore. Opening a
@@ -307,8 +424,26 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   if (state.overlay) {
     if (state.overlay === PLUGIN_REGISTRY_UI) {
       overlayNode = (
-        <Overlay title="plugins" plugin="builtin" lifecycle="active" pids={[]}>
-          <PluginRegistry plugins={state.plugins} cursor={state.registryCursor} />
+        <Overlay
+          title="plugins"
+          plugin="builtin"
+          lifecycle="active"
+          pids={[]}
+          hints={[
+            { keys: 'enter', label: 'open' },
+            { keys: 'd', label: 'on/off' },
+            { keys: 'x', label: 'remove' },
+            { keys: 'r', label: 'reload' },
+            { keys: 'a', label: 'add' },
+          ]}
+        >
+          <PluginRegistry
+            plugins={state.plugins}
+            servers={state.pluginServers}
+            cursor={state.registryCursor}
+            notice={state.pluginNotice}
+            add={state.registryAdd}
+          />
         </Overlay>
       )
     } else {
@@ -415,6 +550,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
           layout={state.layout}
           center={center}
           plugins={state.plugins}
+          tools={toolInventory}
           closePlugin={closePlugin}
         />
       </Box>

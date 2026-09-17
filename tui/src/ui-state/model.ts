@@ -49,7 +49,8 @@ export type StreamBlock =
   // `──── done · 2.1s · llm 1.4s · tools 0.6s ──` — the turn's bottom edge. A
   // `live` close is the synthetic "working" marker shown while a turn is open.
   | { kind: 'close'; label?: string; live?: boolean; stats?: CloseStats }
-  | { kind: 'meta'; text: string }
+  /** A system line. `err` tones it as a failure rather than a hint. */
+  | { kind: 'meta'; text: string; err?: boolean }
 
 /**
  * The thinking pager's view state. `index` points at the thinking block being

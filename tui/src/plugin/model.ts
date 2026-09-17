@@ -60,3 +60,61 @@ export interface MountRequest {
   lifecycle: PluginLifecycle
   pids?: number[]
 }
+
+/**
+ * Where a tool server is in its life. Deliberately its own union rather than
+ * `PluginLifecycle`: a plugin that mounts UI reports `boot` (it is starting up
+ * its surface), whereas a plain tool server is `idle` (declared, process not
+ * started). Conflating them would make the registry print one as the other.
+ */
+export type ServerState = 'idle' | 'active' | 'done' | 'error'
+
+/**
+ * One TOOL server, as the registry renders it.
+ *
+ * Declared here rather than imported from the plugin hub: this module is the
+ * host's view of plugins, and the hub is the ecosystem's own module — the host
+ * must not depend on it (the same structural-view rule `tool-surface.ts` uses
+ * for the built-in side). The hub's `ServerStatus` satisfies this without
+ * knowing about it.
+ */
+export interface ServerRow {
+  id: string
+  name: string
+  transport: string
+  state: ServerState
+  /** How many tools it contributed. */
+  toolCount: number
+  pids: number[]
+  enabled: boolean
+  origin: string
+  /** Why it failed, when `state === 'error'`. */
+  error?: string
+}
+
+/**
+ * One row of the `/plugins` registry.
+ *
+ * The screen has TWO sections (UI plugins, then tool servers) but the cursor
+ * walks it as ONE list, so a row has to say which section it came from: that is
+ * the only thing that decides whether `d` / `x` / `r` can act on it, and the only
+ * thing that makes the refusal reasons mean anything.
+ */
+export type RegistryRow = { kind: 'ui'; ui: MountedUI } | { kind: 'server'; server: ServerRow }
+
+/**
+ * The registry's rows in CURSOR ORDER: UI plugins first, then the tool servers.
+ *
+ * Defined once, here, because two sides need it and they must agree exactly —
+ * the reducer resolves the row under the cursor while the component highlights
+ * it. An ordering rule written twice is a cursor that acts on the row above the
+ * highlighted one, which is worse than either copy being wrong on its own.
+ */
+export function registryRows(
+  plugins: Record<string, MountedUI>,
+  servers: readonly ServerRow[] = [],
+): RegistryRow[] {
+  const rows: RegistryRow[] = Object.values(plugins).map((ui) => ({ kind: 'ui', ui }))
+  for (const server of servers) rows.push({ kind: 'server', server })
+  return rows
+}

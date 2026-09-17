@@ -6,6 +6,7 @@ import { PluginRegistry } from '../src/plugin/PluginRegistry.js'
 import { ToolsShelf } from '../src/panes/ToolsShelf.js'
 import { StatusBar } from '../src/shell/StatusBar.js'
 import type { MountedUI } from '../src/plugin/model.js'
+import type { ToolEntry } from '../src/input/toolIndex.js'
 
 describe('Overlay', () => {
   it('renders title, lifecycle, pids, and children', () => {
@@ -44,18 +45,27 @@ describe('PluginRegistry', () => {
 })
 
 describe('ToolsShelf', () => {
-  it('renders grouped tools, plugins, and skills', () => {
-    const { lastFrame } = render(<ToolsShelf />)
-    const f = lastFrame()
+  // The rows are handed IN — the component draws what the session has and must
+  // never reach for an inventory of its own (that is how /tools came to show a
+  // demo list while /plugins showed the truth).
+  const items: ToolEntry[] = [
+    { kind: 'tool', name: 'shell-exec', desc: 'run a pwsh command', state: 'loaded' },
+    { kind: 'mcp', name: 'weather', desc: 'stdio · 2 tools', state: 'loaded' },
+    { kind: 'skill', name: 'skill::design', desc: 'design discipline', state: 'idle' },
+  ]
+
+  it('groups the rows by kind', () => {
+    const { lastFrame } = render(<ToolsShelf items={items} />)
+    const f = lastFrame() ?? ''
     expect(f).toContain('plugins')
     expect(f).toContain('tools')
     expect(f).toContain('skills')
-    expect(f).toContain('shell::exec')
+    expect(f).toContain('shell-exec')
   })
 
   it('filters by query', () => {
-    const { lastFrame } = render(<ToolsShelf query="browser" />)
-    expect(lastFrame()).toContain('mcp-browser')
+    const { lastFrame } = render(<ToolsShelf items={items} query="weather" />)
+    expect(lastFrame()).toContain('weather')
   })
 })
 

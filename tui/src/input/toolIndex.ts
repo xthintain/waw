@@ -1,4 +1,18 @@
-/** The `/tools` inventory data — tools, mcp plugins, and skills, with a readiness state. */
+/**
+ * The `/tools` inventory — the session's capabilities, assembled from the LIVE
+ * sources.
+ *
+ * It is DATA, not a fixture: the built-ins come from the tool registry the run
+ * actually advertises, and the tool servers come from the ecosystem's hub. This
+ * module knows how to PRESENT them (which group, which readiness pill) and
+ * nothing about where they came from, so the UI layer keeps its one-way
+ * dependency: `feed` reads the kernel, this shapes it, the component draws it.
+ *
+ * It used to be a hard-coded array naming plugins and tools this program does not
+ * have, which made `/tools` contradict `/plugins` — the fiction even marked a
+ * non-existent browser plugin as `loaded`.
+ */
+import type { ServerRow } from '../plugin/model.js'
 
 export type ToolKind = 'tool' | 'mcp' | 'skill'
 
@@ -12,35 +26,60 @@ export interface ToolEntry {
   state: ToolState
 }
 
-export const toolIndex: ToolEntry[] = [
-  // mcp plugins
-  { kind: 'mcp', name: 'mcp-context7', desc: 'library docs', state: 'loaded' },
-  { kind: 'mcp', name: 'mcp-browser', desc: 'drive a real browser', state: 'loaded' },
-  { kind: 'mcp', name: 'mcp-code', desc: 'workspace code index', state: 'idle' },
-  { kind: 'mcp', name: 'mcp-llm', desc: 'model catalog', state: 'error' },
-  // built-in tools
-  { kind: 'tool', name: 'shell::exec', desc: 'run a pwsh command', state: 'done' },
-  { kind: 'tool', name: 'shell::ls', desc: 'list a directory', state: 'loaded' },
-  { kind: 'tool', name: 'fs::read', desc: 'read a file', state: 'loaded' },
-  { kind: 'tool', name: 'fs::write', desc: 'write a file', state: 'loaded' },
-  { kind: 'tool', name: 'web::search', desc: 'search the web', state: 'running' },
-  { kind: 'tool', name: 'http::fetch', desc: 'fetch a URL', state: 'loaded' },
-  { kind: 'tool', name: 'memory', desc: 'persistent session memory', state: 'idle' },
-  { kind: 'tool', name: 'plan', desc: 'multi-step plan', state: 'loaded' },
-  { kind: 'tool', name: 'goal', desc: 'track a goal', state: 'loaded' },
-  { kind: 'tool', name: 'ask_human', desc: 'HITL approval', state: 'loaded' },
-  { kind: 'tool', name: 'subagent', desc: 'spawn a sub-agent', state: 'idle' },
-  // skills
-  { kind: 'skill', name: 'skill::frontend-design', desc: 'UI design discipline', state: 'loaded' },
-  { kind: 'skill', name: 'skill::brainstorming', desc: 'design conversations', state: 'loaded' },
-  { kind: 'skill', name: 'skill::writing-plans', desc: 'implementation plans', state: 'idle' },
-]
+/** What the inventory is built from: the registry's tools and the hub's servers. */
+export interface InventorySources {
+  /**
+   * The tools the run advertises — `ToolRegistry.list()`. Registered IS loaded:
+   * the model has been given the schema, so the tool is callable right now.
+   */
+  tools: readonly { name: string; description?: string; source?: string }[]
+  /** The ecosystem's servers, exactly as the registry draws them. */
+  servers: readonly ServerRow[]
+}
+
+/** Build the `/tools` rows from what the session really has. */
+export function buildToolInventory({ tools, servers }: InventorySources): ToolEntry[] {
+  const entries: ToolEntry[] = tools.map((t) => ({
+    // A registry entry that declares itself a skill keeps its own group; every
+    // other registered tool is a built-in.
+    kind: t.source === 'skill' ? 'skill' : 'tool',
+    name: t.name,
+    desc: t.description ?? '',
+    state: 'loaded',
+  }))
+  for (const s of servers) {
+    entries.push({ kind: 'mcp', name: s.name, desc: serverDesc(s), state: serverState(s) })
+  }
+  return entries
+}
+
+/**
+ * A server's pill. A switched-off server is PARKED, never broken: the registry
+ * draws the same distinction, and the two need opposite responses from the user.
+ */
+function serverState(s: ServerRow): ToolState {
+  if (!s.enabled) return 'idle'
+  if (s.state === 'active') return 'loaded'
+  if (s.state === 'error') return 'error'
+  if (s.state === 'done') return 'done'
+  return 'idle'
+}
+
+/** How a server reads at a glance: its wire, what it offers, and how it got here. */
+function serverDesc(s: ServerRow): string {
+  const parts = [s.transport]
+  if (!s.enabled) parts.push('off')
+  else if (s.toolCount > 0) parts.push(`${s.toolCount} tools`)
+  // The REASON, not just the pill: this screen lists the whole ecosystem, and
+  // `[error]` alone sends the reader to another screen to find out what broke.
+  if (s.error) parts.push(s.error)
+  if (s.origin === 'config') parts.push('config')
+  return parts.join(' · ')
+}
 
 /** Filter the inventory by name or description (substring). */
-export function filterTools(query: string): ToolEntry[] {
+export function filterTools(items: readonly ToolEntry[], query: string): ToolEntry[] {
   const q = query.trim().toLowerCase()
-  if (!q) return toolIndex
-  return toolIndex.filter(
-    (t) => t.name.toLowerCase().includes(q) || t.desc.toLowerCase().includes(q),
-  )
+  if (!q) return [...items]
+  return items.filter((t) => t.name.toLowerCase().includes(q) || t.desc.toLowerCase().includes(q))
 }

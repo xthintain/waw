@@ -9,9 +9,17 @@ import type { Feed } from '../src/feed/feed.js'
 import type { AgentEvent } from '../src/feed/events.js'
 
 describe('App renders (design board chrome + stream)', () => {
-  it('empty first-run shows the shell chrome + new-conversation template (no demo splash)', () => {
-    const { lastFrame } = render(<App />)
-    const frame = lastFrame()
+  it('empty first-run shows the shell chrome + new-conversation template (no demo splash)', async () => {
+    // Rendered at a pinned 120×34, not ink-testing-library's default 100×?, for
+    // two measured reasons. The header SHEDS clusters as the terminal narrows
+    // (the design's responsive rule), and at 100 columns the branch chip is
+    // squeezed to a truncated `desktop-vscod` — the header working, but it makes
+    // a whole-string assertion measure the width instead of the chrome. And the
+    // welcome card is ~20 rows tall, so a short window clips its changelog and
+    // the version line never paints. Pin the size this test is asking about.
+    const t = await mountInWindow(120, 34, createElement(App))
+    const frame = t.rows().join('\n')
+    t.unmount()
     // The shell chrome still frames the idle state.
     expect(frame).toContain('⑂')
     expect(frame).toContain('desktop-vscode')
@@ -62,8 +70,11 @@ describe('App renders (design board chrome + stream)', () => {
     const frame = lastFrame()
     unmount()
     expect(ok).toBe(true)
-    // With no demo plugin any real run has no plugins mounted.
-    expect(frame).toContain('(no plugins mounted)')
+    // With no demo plugin any real run has an empty ecosystem. The copy names
+    // plugins generally now, not just mounted UIs: the registry lists tool
+    // servers too, and "no plugins mounted" would be a lie on a screen that is
+    // legitimately showing a server which mounts nothing.
+    expect(frame).toContain('(no plugins)')
   })
 
   it('a second submit while running routes to feed.queue, not a fresh run', async () => {

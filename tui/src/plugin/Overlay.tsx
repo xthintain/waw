@@ -14,12 +14,21 @@ export function Overlay({
   plugin,
   lifecycle,
   pids,
+  hints = [],
   children,
 }: {
   title: string
   plugin: string
   lifecycle: PluginLifecycle
   pids: number[]
+  /**
+   * Extra keys THIS surface owns, shown beside the shared navigation hints.
+   *
+   * The footer is the only place a key can be discovered, so a surface with
+   * bindings of its own has to declare them — the registry's management keys are
+   * useless if the screen never mentions them.
+   */
+  hints?: { keys: string; label: string }[]
   children: ReactNode
 }) {
   return (
@@ -47,9 +56,16 @@ export function Overlay({
           <Text color="#45E0C0">esc</Text>
           <Text color="#5B6B80">close</Text>
         </Box>
-        <Text color="#5B6B80">
-          <Text color="#45E0C0">↑↓</Text> navigate
-        </Text>
+        <Box gap={2}>
+          {hints.map((h) => (
+            <Text key={h.keys} color="#5B6B80">
+              <Text color="#45E0C0">{h.keys}</Text> {h.label}
+            </Text>
+          ))}
+          <Text color="#5B6B80">
+            <Text color="#45E0C0">↑↓</Text> navigate
+          </Text>
+        </Box>
       </Box>
     </Box>
   )

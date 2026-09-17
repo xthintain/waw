@@ -95,17 +95,12 @@ export function keyToActions(k: KeyEvent, s: AppState): AppAction[] {
   if (k.wheel !== undefined) {
     return [{ type: 'scroll', delta: k.wheel === -1 ? WHEEL_STEP : -WHEEL_STEP }]
   }
-  // The wheel scrolls the transcript in EVERY mode: it is the one input that
-  // means the same thing whether a menu, a palette, layout mode or the pager is
-  // on screen. Positive delta = older content (fitStream counts up from the
-  // tail), so wheel-up is +N.
-  if (k.wheel !== undefined) {
-    return [{ type: 'scroll', delta: k.wheel === -1 ? WHEEL_STEP : -WHEEL_STEP }]
-  }
+
   // Overlay mode: a fullscreen surface owns the whole frame, so its keys win
   // over menu / layout / palette / input. `esc` closes the overlay (a plugin
   // UI or the registry); the registry also navigates with arrows + enter.
   if (s.overlay) return overlayKeys(k, s)
+
   // Layout mode toggle: accept both Ctrl+L and Ctrl+Shift+L. We deliberately
   // do NOT gate on k.shift: Ink's raw key event can't reliably distinguish the
   // modifier on control combos (Ctrl+Shift+L collapses to Ctrl+L's control
@@ -178,12 +173,47 @@ function thinkEdgeKeys(k: KeyEvent): AppAction[] | null {
   return null
 }
 
+/**
+ * The registry's one-line declaration prompt owns the keys while it is open.
+ *
+ * Letters are TEXT here, not commands: `d`, `x` and `r` are how the LIST is
+ * managed, and a plugin id or a command line contains them constantly. Escape
+ * leaves, enter commits — and ctrl+c still quits, because that check runs ahead
+ * of every mode.
+ */
+function addLineKeys(k: KeyEvent): AppAction[] {
+  if (k.escape) return [{ type: 'pluginAddCancel' }]
+  if (k.return) return [{ type: 'pluginAddCommit' }]
+  if (k.backspace) return [{ type: 'pluginAddBackspace' }]
+  if (k.ctrl || !k.input) return []
+  return [...k.input].map((ch) => ({ type: 'pluginAddInput', ch }) as AppAction)
+}
+
 function overlayKeys(k: KeyEvent, s: AppState): AppAction[] {
+  // The declaration line comes FIRST, escape included: with it open, escape means
+  // "never mind this line", and letting it fall through would close the whole
+  // registry and silently discard what was being typed.
+  if (s.overlay === PLUGIN_REGISTRY_UI && s.registryAdd !== null) return addLineKeys(k)
   if (k.escape) return [{ type: 'pluginClose', uiId: s.overlay! }]
   if (s.overlay === PLUGIN_REGISTRY_UI) {
     if (k.upArrow) return [{ type: 'registryMove', dir: -1 }]
     if (k.downArrow) return [{ type: 'registryMove', dir: 1 }]
     if (k.return) return [{ type: 'registryEnter' }]
+    // Manage the row under the cursor. The reducer resolves WHICH row and refuses
+    // the ones that cannot be acted on (a mounted UI, a config-declared server),
+    // so the routing here stays a plain map from key to intent.
+    //
+    // Matched on `input`, NOT `text`: `text` carries the letter of a CTRL COMBO
+    // (`toKeyEvent` blanks it for a bare keypress), so reading it here bound the
+    // management keys to ctrl+d / ctrl+x / ctrl+r and left the plain letters —
+    // the ones the footer advertises — doing nothing at all. ctrl+d already means
+    // something else (pull a plugin UI fullscreen) and ctrl+r cycles reasoning.
+    // Declare a new server. The only way in that does not mean finding and
+    // editing config.json by hand.
+    if (k.input === 'a') return [{ type: 'pluginAddOpen' }]
+    if (k.input === 'd') return [{ type: 'pluginManage', op: 'toggle' }]
+    if (k.input === 'x') return [{ type: 'pluginManage', op: 'remove' }]
+    if (k.input === 'r') return [{ type: 'pluginManage', op: 'reload' }]
   }
   // A plugin overlay is its own surface; only `esc` is routed from here.
   return []

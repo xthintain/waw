@@ -4,6 +4,7 @@ import type { LayoutState, PaneMeta } from '../isolated/layout-model.js'
 import { getUI } from '../plugin/registry.js'
 import type { MountedUI } from '../plugin/model.js'
 import { ToolsShelf } from './ToolsShelf.js'
+import type { ToolEntry } from '../input/toolIndex.js'
 
 /** The slim icon rail on the far left (design board L3 activity bar). */
 function ActivityBar() {
@@ -20,20 +21,25 @@ function ActivityBar() {
 }
 
 /** Body for a built-in docked pane (tools / workflow / generic placeholder). */
-function paneBody(p: PaneMeta): ReactNode {
-  if (p.id === 'tools') return <ToolsShelf />
-  if (p.id === 'workflow') return <Text color="#5B6B80">workflow graph\n(placeholder)</Text>
-  return <Text color="#5B6B80">{p.title}\n— placeholder —</Text>
+function paneBody(p: PaneMeta, tools: readonly ToolEntry[]): ReactNode {
+  if (p.id === 'tools') return <ToolsShelf items={tools} />
+  // A real newline, not JSX text: `<Text>a\nb</Text>` renders the two characters
+  // `\` and `n` — JSX text is not a string literal, so escapes are not processed
+  // and the placeholder showed its own escape to the user.
+  if (p.id === 'workflow') return <Text color="#5B6B80">{'workflow graph\n(placeholder)'}</Text>
+  return <Text color="#5B6B80">{`${p.title}\n— placeholder —`}</Text>
 }
 
 /** Body of a docked pane: a plugin panel UI, or the built-in fallback. */
 function PaneBody({
   p,
   plugins,
+  tools,
   closePlugin,
 }: {
   p: PaneMeta
   plugins: Record<string, MountedUI>
+  tools: readonly ToolEntry[]
   closePlugin?: (uiId: string) => void
 }) {
   const render = getUI(p.id)
@@ -45,16 +51,18 @@ function PaneBody({
       </>
     )
   }
-  return paneBody(p)
+  return paneBody(p, tools)
 }
 
 function Pane({
   p,
   plugins,
+  tools,
   closePlugin,
 }: {
   p: PaneMeta
   plugins: Record<string, MountedUI>
+  tools: readonly ToolEntry[]
   closePlugin?: (uiId: string) => void
 }) {
   return (
@@ -62,7 +70,7 @@ function Pane({
       <Text color="#5B6B80" bold>
         ▐ {p.title}
       </Text>
-      <PaneBody p={p} plugins={plugins} closePlugin={closePlugin} />
+      <PaneBody p={p} plugins={plugins} tools={tools} closePlugin={closePlugin} />
     </Box>
   )
 }
@@ -79,11 +87,14 @@ export function Panes({
   layout,
   center,
   plugins = {},
+  tools = [],
   closePlugin,
 }: {
   layout: LayoutState
   center: ReactNode
   plugins?: Record<string, MountedUI>
+  /** The /tools inventory, assembled by the App from the live sources. */
+  tools?: readonly ToolEntry[]
   closePlugin?: (uiId: string) => void
 }) {
   const left = layout.panes.filter((p) => p.edge === 'left')
@@ -101,7 +112,7 @@ export function Panes({
         ) : null}
         {left.map((p) => (
           <Box key={p.id} paddingRight={1}>
-            <Pane p={p} plugins={plugins} closePlugin={closePlugin} />
+            <Pane p={p} plugins={plugins} tools={tools} closePlugin={closePlugin} />
           </Box>
         ))}
         {/* Center is a column so its child (stream / welcome card) stretches to
@@ -112,13 +123,13 @@ export function Panes({
         </Box>
         {right.map((p) => (
           <Box key={p.id} paddingLeft={1}>
-            <Pane p={p} plugins={plugins} closePlugin={closePlugin} />
+            <Pane p={p} plugins={plugins} tools={tools} closePlugin={closePlugin} />
           </Box>
         ))}
       </Box>
       {bottom.map((p) => (
         <Box key={p.id}>
-          <Pane p={p} plugins={plugins} closePlugin={closePlugin} />
+          <Pane p={p} plugins={plugins} tools={tools} closePlugin={closePlugin} />
         </Box>
       ))}
     </Box>
