@@ -51,6 +51,9 @@ export const PLUGIN_REGISTRY_UI = '__plugins__'
 /** Reserved uiId for the built-in `/config` panel. Same rule: a built-in surface. */
 export const CONFIG_UI = '__config__'
 
+/** Reserved uiId for the built-in `/model` picker — the other half of the pair. */
+export const MODEL_UI = '__model__'
+
 /** What a plugin passes to `host.mount()` to claim a UI surface. */
 export interface MountRequest {
   uiId: string

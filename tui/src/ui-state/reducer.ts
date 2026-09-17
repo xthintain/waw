@@ -18,9 +18,11 @@ import { filterFiles } from '../input/fileIndex.js'
 import type { FileEntry } from '../input/fileIndex.js'
 import { menus } from '../shell/menu.js'
 import { buildStamp } from '../lib/build-info.js'
-import { CONFIG_UI, PLUGIN_REGISTRY_UI, registryRows } from '../plugin/model.js'
+import { CONFIG_UI, MODEL_UI, PLUGIN_REGISTRY_UI, registryRows } from '../plugin/model.js'
 import { panelKey } from '../config/panel-keys.js'
 import type { PanelState } from '../config/panel-state.js'
+import { modelPanelKey, modelsFetched } from '../config/model-panel.js'
+import type { ModelPanelState } from '../config/model-panel.js'
 import type { MountedUI, PluginLifecycle, RegistryRow, ServerRow } from '../plugin/model.js'
 import { parseServerDraft } from '../plugin/server-draft.js'
 import type { ServerDraft } from '../plugin/server-draft.js'
@@ -101,6 +103,8 @@ export interface AppState {
    * executed because the reducer must stay pure — the same reason `pluginOp` exists.
    */
   configEffect: import('../config/panel-keys.js').PanelEffect | null
+  /** The model picker's pending effect, on the same rule: the reducer records, the App acts. */
+  modelEffect: { kind: 'pick'; model: string } | { kind: 'close' } | null
   /** Cursor into the /plugins registry list. */
   registryCursor: number
   /**
@@ -109,6 +113,12 @@ export interface AppState {
    * disagree about what the cursor is on.
    */
   config: PanelState | null
+  /**
+   * The model picker's state, or null when it is closed. Its own field rather than a mode
+   * inside `config`: the two panels answer different questions, never show at once, and
+   * sharing one field would make each one's state nullable inside the other.
+   */
+  model: ModelPanelState | null
   /** A pending human-in-the-loop question, or null when none is outstanding. */
   hitl: HitlData | null
   /**
@@ -172,6 +182,23 @@ export type AppAction =
    */
   /** The App opened the panel, with the catalogue it read from the config file. */
   | { type: 'configOpen'; panel: PanelState }
+  /** The App opened the model picker, with the active provider it read from the file. */
+  | { type: 'modelOpen'; panel: ModelPanelState }
+  /** A key for the model picker; the picker decides what it means. */
+  | {
+      type: 'modelKey'
+      key: {
+        input?: string
+        upArrow?: boolean
+        downArrow?: boolean
+        return?: boolean
+        escape?: boolean
+      }
+    }
+  /** The endpoint answered (or did not): extend the list, or say why not. */
+  | { type: 'modelFetched'; result: { ok: boolean; models: string[]; reason?: string } }
+  /** The App has performed the pick; clear the intent. */
+  | { type: 'modelDone' }
   | {
       type: 'configKey'
       key: {
@@ -298,8 +325,10 @@ export function initialState(_now = Date.now()): AppState {
     overlay: null,
     topbarOn: {},
     configEffect: null,
+    modelEffect: null,
     registryCursor: 0,
     config: null,
+    model: null,
     hitl: null,
     thinkView: null,
     thinkStartedAt: null,
@@ -621,6 +650,10 @@ function runCommand(state: AppState, name: string, arg?: string): AppState {
       // it is I/O, so the App does it and hands the panel in (`configOpen`). This case
       // is the RESET: the overlay opens empty until that arrives, which is one frame.
       return { ...state, config: null, overlay: CONFIG_UI, palette: null, input: '', cursor: 0 }
+    case 'model':
+      // Same split: the ACTIVE PROVIDER lives in the file, so the App reads it and hands
+      // the picker in (`modelOpen`). One frame of "no picker" is the cost of purity.
+      return { ...state, model: null, overlay: MODEL_UI, palette: null, input: '', cursor: 0 }
     case 'plugins':
       return {
         ...state,
@@ -1004,6 +1037,24 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
     case 'configOpen':
       return { ...state, config: action.panel }
+    case 'modelOpen':
+      return { ...state, model: action.panel }
+    case 'modelKey': {
+      if (!state.model) return state
+      const res = modelPanelKey(state.model, action.key)
+      return {
+        ...state,
+        model: res.state,
+        // The effect is the App's to perform; a pure reducer cannot write a file.
+        ...(res.effect ? { modelEffect: res.effect } : {}),
+        ...(res.effect?.kind === 'close' ? { overlay: null, model: null } : {}),
+      }
+    }
+    case 'modelFetched':
+      // A failure keeps the list it had and reports the reason — see `modelsFetched`.
+      return state.model ? { ...state, model: modelsFetched(state.model, action.result) } : state
+    case 'modelDone':
+      return { ...state, modelEffect: null }
     case 'configDone':
       return {
         ...state,

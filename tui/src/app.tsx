@@ -28,8 +28,12 @@ import { mapAgentEvent } from './feed/mapper.js'
 import { getUI } from './plugin/registry.js'
 import { Overlay } from './plugin/Overlay.js'
 import { PluginRegistry } from './plugin/PluginRegistry.js'
-import { CONFIG_UI, PLUGIN_REGISTRY_UI } from './plugin/model.js'
+import { CONFIG_UI, MODEL_UI, PLUGIN_REGISTRY_UI } from './plugin/model.js'
 import { ConfigPanel } from './config/ConfigPanel.js'
+import { ModelPanel } from './config/ModelPanel.js'
+import { openModelPanel } from './config/model-panel.js'
+import { activeProvider } from './config/provider-choices.js'
+import { readProviders } from './config/provider-choices.js'
 import { openPanel } from './config/panel-state.js'
 import { readLlmFileBlock, saveConfig } from './config/index.js'
 import { STREAM_LEADING } from './stream/leading.js'
@@ -44,7 +48,7 @@ import { resolveConfigDir } from './config/index.js'
  * panel showing the one provider the session is already using — which is what an empty
  * block resolves to.
  */
-function readLlvmFileBlockSafe(): Parameters<typeof openPanel>[0] {
+function readLlmFileBlockSafe(): Parameters<typeof openPanel>[0] {
   try {
     return readLlmFileBlock(resolveConfigDir())
   } catch {
@@ -418,12 +422,69 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     dispatch({ type: 'newSessionHandled' })
   }, [feed, state.newSessionRequested])
 
+  // /model: the picker opens from the ACTIVE PROVIDER (a model belongs to one provider),
+  // read from the file — and the provider's /models endpoint is asked in the BACKGROUND,
+  // so the command draws immediately instead of waiting on a round trip.
+  useEffect(() => {
+    if (state.overlay !== MODEL_UI || state.model) return
+    const provider = activeProvider(readProviders(readLlmFileBlockSafe()))
+    if (!provider) {
+      dispatch({
+        type: 'append',
+        block: { kind: 'meta', err: true, text: '没有可用的 provider —— 先用 /config 添加一个' },
+      })
+      dispatch({ type: 'configDone', close: true })
+      return
+    }
+    dispatch({ type: 'modelOpen', panel: openModelPanel(provider) })
+    void (async () => {
+      const res = (await feed.providerModels?.()) ?? {
+        ok: false,
+        models: [],
+        reason: 'no endpoint',
+      }
+      dispatch({ type: 'modelFetched', result: res })
+    })()
+  }, [feed, state.overlay, state.model])
+
+  // Perform the pick: a model belongs to the provider in force, so it is written into
+  // that provider's entry — and, like a provider switch, it lands on the NEXT run.
+  useEffect(() => {
+    const effect = state.modelEffect
+    if (!effect) return
+    if (effect.kind === 'close') {
+      dispatch({ type: 'modelDone' })
+      dispatch({ type: 'configDone', close: true })
+      return
+    }
+    const panel = state.model
+    if (panel) {
+      const file = readLlmFileBlockSafe()
+      const list = readProviders(file)
+      const providers = list.providers.map((p) =>
+        p.id === panel.provider.id ? { ...p, model: effect.model } : p,
+      )
+      const res = saveConfigPatch({ llm: { active: list.active, providers } })
+      dispatch({
+        type: 'append',
+        block: {
+          kind: 'meta',
+          err: !res.ok,
+          text: res.ok
+            ? `已把 ${panel.provider.id} 的模型设为 ${effect.model}（下一轮生效）`
+            : `写入失败：${res.reason}`,
+        },
+      })
+    }
+    dispatch({ type: 'modelDone' })
+  }, [feed, state.modelEffect, state.model])
+
   // /config: the reducer opened the overlay; the CATALOGUE and the session's own
   // settings are I/O and live-状态, so the App reads them and hands the panel in. One
   // frame of "no panel" is the cost of keeping the reducer pure.
   useEffect(() => {
     if (state.overlay !== CONFIG_UI || state.config) return
-    const file = readLlvmFileBlockSafe()
+    const file = readLlmFileBlockSafe()
     // The SETTINGS come from the feed (it owns the runtime the kernel reads); only the
     // provider catalogue is read from the file. A panel built from literals shows
     // defaults the session may not be using.
@@ -523,10 +584,12 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   useInput((input, key) => {
     // The /config panel owns the keyboard while it is open: its keys must not fall
     // through into the prompt (a panel "x" is a command, not a letter).
-    if (state.overlay === CONFIG_UI) {
+    if (state.overlay === CONFIG_UI || state.overlay === MODEL_UI) {
       const ev = toKeyEvent(input, key)
+      // The two overlays speak the same key shape, so the MESSAGE differs and nothing
+      // else does — which is why they can be learned from each other.
       dispatch({
-        type: 'configKey',
+        type: state.overlay === CONFIG_UI ? 'configKey' : 'modelKey',
         key: {
           input: ev.input,
           upArrow: ev.upArrow,
@@ -582,6 +645,12 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
       overlayNode = (
         <Overlay title="config" plugin="builtin" lifecycle="active" pids={[]}>
           <ConfigPanel state={state.config} />
+        </Overlay>
+      )
+    } else if (state.overlay === MODEL_UI && state.model) {
+      overlayNode = (
+        <Overlay title="model" plugin="builtin" lifecycle="active" pids={[]}>
+          <ModelPanel state={state.model} />
         </Overlay>
       )
     } else if (state.overlay === PLUGIN_REGISTRY_UI) {

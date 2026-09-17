@@ -15,6 +15,7 @@ export const commands: Command[] = [
   { name: 'tools', desc: 'open the tool inventory', kb: '' },
   { name: 'plugins', desc: 'open the plugin registry', kb: '' },
   { name: 'config', desc: 'open the config panel', kb: '' },
+  { name: 'model', desc: 'choose the model of the active provider', kb: '' },
   { name: 'help', desc: 'show help', kb: '' },
   { name: 'quit', desc: 'quit waw-tui', kb: 'Ctrl+C' },
 ]

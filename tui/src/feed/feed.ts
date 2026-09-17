@@ -21,7 +21,8 @@ import type { ServerDraft } from '../plugin/server-draft.js'
 import { compactToTarget } from '../agent/context.js'
 import { resolveLlm } from '../agent/llm.js'
 import { saveConfig } from '../config/index.js'
-import { readProviders } from '../config/provider-choices.js'
+import { readProviders, activeProvider } from '../config/provider-choices.js'
+import { probeRemoteModels } from '@waw/llm-compat'
 import { readLlmFileBlock } from '../config/index.js'
 import { setLeading, STREAM_LEADING } from '../stream/leading.js'
 import { applyTheme } from '../theme.js'
@@ -94,6 +95,19 @@ export interface Feed {
     /** Set when the config file could not be written. */
     saveError?: string
   }
+  /**
+   * Ask the ACTIVE provider which models it offers, and report what happened.
+   *
+   * Behind this seam because it is the only part of `/model` that needs the network,
+   * the key and the auth style — all of which the feed owns. The panel opens without it
+   * and extends its list when this resolves, so a slow or dead endpoint never delays the
+   * command.
+   *
+   * `ok: false` with a reason is a DIFFERENT fact from an empty `models`: "the endpoint
+   * did not answer" and "this provider offers nothing" need different words, and the
+   * panel has no way to tell them apart from an empty array.
+   */
+  providerModels?(): Promise<{ ok: boolean; models: string[]; reason?: string }>
   /**
    * The settings the panel shows, read from the RUNTIME the kernel will use — not from
    * the constants the panel was built with. A panel that displays a default while the
@@ -410,6 +424,20 @@ export function kernelFeed(config?: AppConfig): Feed {
         autoCompact: runtime.autoCompact ? 'on' : 'off',
         threshold: Math.round(runtime.compactThreshold * 100) + '%',
       }
+    },
+    async providerModels() {
+      const p = activeProvider(readProviders(readLlmFileBlock(cfg.configDir)))
+      if (!p?.baseUrl) return { ok: false, models: [], reason: 'this provider has no endpoint' }
+      const res = await probeRemoteModels({
+        baseUrl: p.baseUrl,
+        ...(p.apiKey ? { apiKey: p.apiKey } : {}),
+        wireFormat: p.wireFormat,
+      })
+      // The probe answers `ok` for a reachable endpoint; a list it could not fetch comes
+      // back with `error`, and that is what the panel shows instead of an empty list.
+      return res.ok
+        ? { ok: true, models: res.models.map((m) => m.id) }
+        : { ok: false, models: [], reason: res.error ?? 'the endpoint did not answer' }
     },
     newSession() {
       // Forget the conversation as well as the transcript, or the next run would

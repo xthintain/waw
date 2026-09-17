@@ -13,6 +13,7 @@ describe('commands', () => {
       'tools',
       'plugins',
       'config',
+      'model',
       'help',
       'quit',
     ])

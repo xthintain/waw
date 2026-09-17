@@ -79,11 +79,16 @@ describe('StatusBar (footer never wraps)', () => {
     )
 
   it('lists the whole roster — /quit included — when the terminal has room', () => {
-    const { lastFrame, unmount } = at(135)
+    // 145, not 135: the roster grew by `/config` and `/model`, and the bar's job is to
+    // show ALL of it when it fits — measured, the full row is 139 columns wide. The
+    // truncation rule below is what protects narrower terminals, and it is still pinned.
+    const { lastFrame, unmount } = at(145)
     const f = lastFrame() ?? ''
     unmount()
     expect(f).toContain('/quit')
     expect(f).toContain('/reasoning')
+    expect(f).toContain('/config')
+    expect(f).toContain('/model')
     expect(f.split('\n')).toHaveLength(1)
   })
 
