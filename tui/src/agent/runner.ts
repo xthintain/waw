@@ -99,6 +99,7 @@ async function* llmTurn(
   // replayed it as a single delta. That is a gateway property, not a TUI one —
   // but silence here reads as a broken TUI, so it gets said out loud.
   let textFrames = 0
+  let sawThinking = false
   const startedAt = Date.now()
   for await (const item of deps.llm.stream(messages, params.signal, params.tools(), {
     systemPrompt: deps.systemPrompt,
@@ -113,6 +114,24 @@ async function* llmTurn(
     } else if (item.type === 'text') {
       textFrames += 1
       textAcc += item.text
+    } else if (item.type === 'thinking' && item.text.trim()) {
+      // Reasoning counts as output: a model that only thought still answered
+      // something, and calling that "nothing returned" would be wrong.
+      sawThinking = true
+    }
+  }
+
+  if (calls.length === 0 && !textAcc.trim() && !sawThinking) {
+    // Nothing came back: no text, no tool call, no reasoning. Closing as done
+    // without a word is how an endpoint answering 200 with an empty body looked
+    // exactly like a model with nothing to say.
+    yield {
+      type: 'block',
+      block: {
+        kind: 'meta',
+        err: true,
+        text: '模型没有返回任何内容（无文本、无工具调用、无思考）——检查模型 id、端点地址与 wireFormat',
+      },
     }
   }
 

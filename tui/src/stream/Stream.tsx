@@ -8,7 +8,7 @@ import { STREAM_LEADING, type Leading } from './leading.js'
 
 export { normalizeMarkdown }
 import { toolStyle } from './tool-icon.js'
-import { toolCommandSegs, toolOutputLines } from './tool-row.js'
+import { toolCommandSegs, toolDrawLines } from './tool-row.js'
 import { fmtCount, fmtMs } from '../lib/format.js'
 import { lineRows } from '../lib/ea-width.js'
 import { THINK_EXPAND_LINES, THINK_STREAM_LINES } from '../ui-state/model.js'
@@ -38,7 +38,7 @@ function Tool({ b }: { b: Extract<StreamBlock, { kind: 'tool' }> }) {
   // Category icon + category colour, mirroring the web app's tool cards. The
   // status still owns the badge, so "what ran" and "how it went" stay separable.
   const style = toolStyle(b.name)
-  const out = toolOutputLines(b.output, b.expanded ? Number.MAX_SAFE_INTEGER : undefined)
+  const out = toolDrawLines(b)
   return (
     <Box flexDirection="column">
       {/* One <Text>, nested spans — see the text branch: sibling <Text>s in a
@@ -77,7 +77,9 @@ function Tool({ b }: { b: Extract<StreamBlock, { kind: 'tool' }> }) {
       {out.hidden > 0 ? (
         <Text wrap="truncate">
           <Text color={theme.dim}>{'   ⎿ '}</Text>
-          <Text color={theme.dim}>{`⋯ ${out.hidden} more · ctrl+o expand`}</Text>
+          <Text
+            color={theme.dim}
+          >{`⋯ ${out.hidden} ${out.where === 'tail' ? 'earlier' : 'more'} · ctrl+o expand`}</Text>
         </Text>
       ) : null}
       {b.expanded && b.output ? (
@@ -394,6 +396,7 @@ function TurnLine({
   gradient = false,
   ellipsis = false,
   phase = 0,
+  tone = 'accent',
   active,
 }: {
   side: 'open' | 'close'
@@ -404,6 +407,8 @@ function TurnLine({
   /** Append the dim `…` (live close only). */
   ellipsis?: boolean
   phase?: number
+  /** The label's colour: the accent for a normal turn, the error tone for a failed one. */
+  tone?: 'accent' | 'err'
   active: boolean
 }) {
   return (
@@ -415,8 +420,8 @@ function TurnLine({
       <Text color={active ? theme.accent : theme.line2}>{RAIL} </Text>
       <Text color={theme.line2}>{'─'.repeat(side === 'open' ? 2 : 8)} </Text>
       {gradient ? (
-        <Text color={theme.accent} bold>
-          {gradientText(label, phase)}
+        <Text color={tone === 'err' ? theme.err : theme.accent} bold>
+          {tone === 'err' ? label : gradientText(label, phase)}
           {ellipsis ? <Text color={theme.dim}> …</Text> : null}
         </Text>
       ) : (
@@ -566,6 +571,7 @@ function Line({
         <TurnLine
           side="close"
           label={label}
+          tone={closeTone(label)}
           stats={stats}
           phase={phase}
           gradient={b.live === true}
@@ -575,11 +581,31 @@ function Line({
       )
     }
     case 'meta':
-      return <Text color={theme.dim}>{b.text}</Text>
+      return <Text color={b.err ? theme.err : theme.dim}>{metaLine(b)}</Text>
     default:
       // Render nothing for a kind this build does not know.
       return null
   }
+}
+
+/**
+ * One system line, as drawn.
+ *
+ * A failure gets a marker as well as the tint: colour alone is invisible to a
+ * colour-blind reader and to anyone piping the output, and the diagnosis has to
+ * survive both. Exported for the same reason `fitStream` is — the renderer is not
+ * reachable from a test that cannot see colour, so the decision is.
+ */
+export function metaLine(b: Extract<StreamBlock, { kind: 'meta' }>): string {
+  return b.err ? `✗ ${b.text}` : b.text
+}
+
+/**
+ * The tone of a turn's closing rail. A failed turn must not end in the accent
+ * colour: that reads as "done" whatever word the rail carries.
+ */
+export function closeTone(label: string): 'accent' | 'err' {
+  return label === 'failed' ? 'err' : 'accent'
 }
 
 /** Rail + the two-space body indent used inside a turn (open/close lines have their own). */
@@ -826,17 +852,23 @@ function rowSample(b: StreamBlock): string {
         }`,
       ]
       if (b.note) lines.push(`   ${b.note}`)
-      const out = toolOutputLines(b.output, b.expanded ? Number.MAX_SAFE_INTEGER : undefined)
+      const out = toolDrawLines(b)
       // Carry the actual TEXT, not a bare `⎿` marker: the width is what decides
       // how many rows a line wraps into, so measuring a marker instead of the
       // content under-counts every line long enough to fold.
       for (const line of out.lines) lines.push(`   ⎿ ${line}`)
-      if (out.hidden > 0) lines.push(`   ⎿ ⋯ ${out.hidden} more · ctrl+o expand`)
+      if (out.hidden > 0)
+        lines.push(
+          `   ⎿ ⋯ ${out.hidden} ${out.where === 'tail' ? 'earlier' : 'more'} · ctrl+o expand`,
+        )
       if (b.expanded && b.output) lines.push('   ⎿ ctrl+o collapse')
       return lines.join('\n')
     }
     case 'meta':
-      return b.text
+      // The SAME string the renderer draws, marker included: the row budget is a
+      // measurement, and a marker the estimator does not know about is width it
+      // does not reserve.
+      return metaLine(b)
     case 'thinking':
     case 'text':
       // Multi-line bodies are counted per line in blockLines, never via here.

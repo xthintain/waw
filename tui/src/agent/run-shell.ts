@@ -1,6 +1,7 @@
 // agent/run-shell.ts — subprocess shell exec (pwsh-native on Windows, /bin/sh elsewhere).
 // Fork-adapted from agent-service's shared/run-shell, minus cgroup/systemd/logger.
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
+import { capHeadTail, decodeShellOutput } from './shell-output.js'
 
 export interface RunShellOptions {
   command: string
@@ -109,7 +110,9 @@ export function runShell(options: RunShellOptions): Promise<RunShellResult> {
 
     let stdout = ''
     let stderr = ''
-    let truncated = false
+    /** Raw characters the buffer's middle fold discarded, per stream. */
+    let outDropped = 0
+    let errDropped = 0
     let timedOut = false
     let settled = false
 
@@ -143,18 +146,34 @@ export function runShell(options: RunShellOptions): Promise<RunShellResult> {
       }
     }
 
+    /**
+     * Accumulate RAW output, folding the middle when it grows past the cap.
+     *
+     * Raw, because decoding happens at the end: an escape sequence can straddle
+     * two chunks, so sanitizing here would leave half-decoded fragments.
+     *
+     * Folding the MIDDLE is what keeps a long failure diagnosable: stopping at the
+     * cap (the first version) discarded the last bytes at capture time, which for a
+     * failing command is exactly the line that says what went wrong. Memory stays
+     * bounded either way; the difference is which end survives.
+     */
+    const RAW_KEEP = Math.max(4096, maxOutputBytes * 4)
+    const fold = (raw: string, chunk: string): { text: string; dropped: number } => {
+      const combined = raw + chunk
+      if (combined.length <= RAW_KEEP) return { text: combined, dropped: 0 }
+      const half = Math.floor(RAW_KEEP / 2)
+      const text = combined.slice(0, half) + combined.slice(combined.length - half)
+      return { text, dropped: combined.length - text.length }
+    }
     const append = (chunk: Buffer, target: 'out' | 'err'): void => {
-      if (truncated) return
-      const text = chunk.toString('utf8')
-      const combined = (target === 'out' ? stdout : stderr) + text
-      if (Buffer.byteLength(combined, 'utf8') > maxOutputBytes) {
-        if (target === 'out') stdout = combined.slice(0, maxOutputBytes)
-        else stderr = combined.slice(0, maxOutputBytes)
-        truncated = true
-      } else if (target === 'out') {
-        stdout = combined
+      if (target === 'out') {
+        const r = fold(stdout, chunk.toString('utf8'))
+        stdout = r.text
+        outDropped += r.dropped
       } else {
-        stderr = combined
+        const r = fold(stderr, chunk.toString('utf8'))
+        stderr = r.text
+        errDropped += r.dropped
       }
     }
 
@@ -163,7 +182,21 @@ export function runShell(options: RunShellOptions): Promise<RunShellResult> {
       settled = true
       clearTimeout(timer)
       options.signal?.removeEventListener('abort', onAbort)
-      resolve({ stdout, stderr, exitCode, timedOut, truncated })
+      // Decode first, then cap: the budget is about what the READER gets, and a cut
+      // applied to the wire form would count escape noise as content.
+      const out = capHeadTail(decodeShellOutput(stdout), maxOutputBytes)
+      const err = capHeadTail(decodeShellOutput(stderr), maxOutputBytes)
+      // The fold's marker goes on AFTER decoding: a marker inside the raw text
+      // would sit outside any <S> element of a CLIXML document and be unwrapped
+      // away, leaving a silent cut.
+      const note = (dropped: number) => (dropped > 0 ? `… [${dropped} chars dropped] …\n` : '')
+      resolve({
+        stdout: note(outDropped) + out.text,
+        stderr: note(errDropped) + err.text,
+        exitCode,
+        timedOut,
+        truncated: outDropped > 0 || errDropped > 0 || out.cut || err.cut,
+      })
     }
 
     const onAbort = (): void => {
