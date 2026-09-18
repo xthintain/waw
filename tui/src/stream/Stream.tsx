@@ -651,6 +651,7 @@ export function Stream({
   blocks,
   clipTop = 0,
   clipBottom = 0,
+  firstIndex = 0,
   running = false,
   phase = 0,
   think = thinkCtxDefault,
@@ -659,6 +660,12 @@ export function Stream({
   blocks: StreamBlock[]
   clipTop?: number
   clipBottom?: number
+  /**
+   * The original index of `blocks[0]` in the FULL array (`FitResult.firstIndex`).
+   * Rows whose height depends on a block's position among all blocks — the user
+   * turn's gap — must be decided from this, not from the sliced index.
+   */
+  firstIndex?: number
   running?: boolean
   phase?: number
   think?: ThinkCtx
@@ -671,7 +678,7 @@ export function Stream({
         <Box key={i} paddingX={1} width="100%">
           <Line
             b={b}
-            index={i}
+            index={firstIndex + i}
             clipTop={i === 0 ? clipTop : 0}
             clipBottom={i === blocks.length - 1 ? clipBottom : 0}
             phase={phase}
@@ -887,6 +894,17 @@ export interface FitResult {
   clipTop: number
   clipBottom: number
   /**
+   * The ORIGINAL index of `blocks[0]` — the window's start in the full array.
+   *
+   * The renderer needs it because some rows depend on a block's position among ALL
+   * blocks, not among the visible ones: a user turn carries USER_GAP blank rows above
+   * it unless it is the very first block. `blocks` is already SLICED, so its own
+   * indices restart at 0 and a user turn scrolled to the top would look like the first
+   * block and lose two rows the budget had charged for it — the spacing lurched as the
+   * window moved. This lets the renderer ask the position the MEASUREMENT used.
+   */
+  firstIndex: number
+  /**
    * The largest useful offset: rows of content beyond the window. The renderer
    * clamps to it, and callers hand it to whoever owns the offset so the stored
    * value cannot drift past it (see AppState.scrollLimit).
@@ -912,7 +930,8 @@ export function fitStream(
   leading: Leading = STREAM_LEADING,
 ): FitResult {
   const n = blocks.length
-  if (n === 0 || budget <= 0) return { blocks: [], clipTop: 0, clipBottom: 0, maxScroll: 0 }
+  if (n === 0 || budget <= 0)
+    return { blocks: [], clipTop: 0, clipBottom: 0, firstIndex: 0, maxScroll: 0 }
   const lineHeights = blocks.map((b, i) => blockRowHeights(b, i, columns, ctx, leading))
   const heights = lineHeights.map((ls) => ls.reduce((a, c) => a + c, 0))
   const total = heights.reduce((a, b) => a + b, 0)
@@ -951,5 +970,5 @@ export function fitStream(
     }
   }
 
-  return { blocks: blocks.slice(start, end + 1), clipTop, clipBottom, maxScroll }
+  return { blocks: blocks.slice(start, end + 1), clipTop, clipBottom, firstIndex: start, maxScroll }
 }

@@ -20,7 +20,7 @@
  *     while forbidding overflow.
  */
 import { describe, expect, it } from 'vitest'
-import { blockRowHeights, fitStream, thinkCtxDefault } from '../src/stream/Stream.js'
+import { USER_GAP, blockRowHeights, fitStream, thinkCtxDefault } from '../src/stream/Stream.js'
 import { appReducer, initialState } from '../src/ui-state/reducer.js'
 import { WHEEL_STEP } from '../src/lib/mouse.js'
 import type { StreamBlock } from '../src/ui-state/model.js'
@@ -141,5 +141,69 @@ describe('a step back from the top responds immediately', () => {
     const s = appReducer(limited(), { type: 'scroll', delta: 5 })
     const shrunk = appReducer(s, { type: 'setScrollLimit', max: 2 })
     expect(shrunk.scroll).toBe(2)
+  })
+})
+
+describe('the turn gap does not depend on where the window starts', () => {
+  // Defect 4, reported from a real terminal as "the first scroll changes the line
+  // spacing": a user turn measures USER_GAP blank rows above it when it is not the
+  // first block, and the RENDERER decides that from its position in the array it is
+  // handed — which `fitStream` has already SLICED. So a scroll that brings a user
+  // turn to the top of the window drops the two rows the budget charged for it, and
+  // everything below jumps up by two. The measurement uses original indices; the
+  // drawing must use the same ones.
+  const convo: StreamBlock[] = [
+    { kind: 'text', text: 'answer zero '.repeat(10) },
+    { kind: 'user', text: 'first question' },
+    { kind: 'text', text: 'answer one '.repeat(10) },
+    { kind: 'user', text: 'second question' },
+    { kind: 'text', text: 'answer two '.repeat(10) },
+    { kind: 'user', text: 'third question' },
+    { kind: 'text', text: 'answer three' },
+  ]
+
+  /** The gap rows the BUDGET charged, using each block's ORIGINAL index. */
+  const chargedGap = (vis: StreamBlock[]) =>
+    vis.reduce((a, b) => a + (b.kind === 'user' && convo.indexOf(b) > 0 ? USER_GAP : 0), 0)
+
+  /** The gap rows a window would DRAW, using the ORIGINAL index fitStream reports. */
+  const drawnGap = (vis: StreamBlock[], firstIndex: number) =>
+    vis.reduce((a, b, i) => a + (b.kind === 'user' && firstIndex + i > 0 ? USER_GAP : 0), 0)
+
+  it('a user turn the window tops out on still gets its gap', () => {
+    // Sweep every offset: at each one the gap the renderer draws (from firstIndex,
+    // the position the MEASUREMENT used) must match the gap the budget charged. Before
+    // firstIndex existed the renderer used the sliced index, so a user turn at the top
+    // of the window lost its two rows and the spacing changed under a single scroll.
+    const budget = 8
+    const mismatches: number[] = []
+    for (let scroll = 0; scroll <= 24; scroll++) {
+      const r = fitStream(convo, budget, scroll, C, thinkCtxDefault)
+      if (drawnGap(r.blocks, r.firstIndex) !== chargedGap(r.blocks)) mismatches.push(scroll)
+    }
+    expect(mismatches).toEqual([])
+  })
+
+  it('the row count the window draws does not lurch as the offset moves by one', () => {
+    // The user-visible symptom: two adjacent offsets whose drawn row counts differ
+    // by more than the step, because the gap appeared or vanished.
+    const budget = 8
+    const counts: number[] = []
+    for (let scroll = 0; scroll <= 24; scroll++) {
+      const r = fitStream(convo, budget, scroll, C, thinkCtxDefault)
+      counts.push(r.blocks.length + drawnGap(r.blocks, r.firstIndex))
+    }
+    const lurches = counts.filter((c, i) => i > 0 && Math.abs(c - counts[i - 1]!) > 2)
+    expect(lurches).toEqual([])
+  })
+
+  it('reports the original index of the first visible block', () => {
+    // The contract the renderer depends on: `firstIndex` is a position in the FULL
+    // array, and it tracks the slice as the offset moves.
+    const budget = 8
+    for (let scroll = 0; scroll <= 24; scroll++) {
+      const r = fitStream(convo, budget, scroll, C, thinkCtxDefault)
+      expect(convo[r.firstIndex]).toBe(r.blocks[0])
+    }
   })
 })

@@ -741,6 +741,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     blocks: visibleBlocks,
     clipTop,
     clipBottom,
+    firstIndex,
     maxScroll,
   } = fitStream(sourceBlocks, tail, state.scroll, columns, thinkCtx)
   // The renderer is the only thing that knows how many rows the content occupies,
@@ -756,6 +757,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
         blocks={visibleBlocks}
         clipTop={clipTop}
         clipBottom={clipBottom}
+        firstIndex={firstIndex}
         running={running}
         phase={phase}
         think={thinkCtx}
