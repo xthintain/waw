@@ -114,6 +114,34 @@ export interface AppState {
   /** Cursor into the /plugins registry list. */
   registryCursor: number
   /**
+   * Cursor into the `/modules` list, and the last refusal it produced.
+   *
+   * Both live here rather than in the panel's own state because the reducer is
+   * what owns the keys — a panel that kept its own cursor would need the key
+   * router to reach into it, which is the shape every other panel avoids.
+   */
+  modulesCursor: number
+  /** Why the last module toggle did nothing (a refusal worth showing). */
+  modulesNotice: string | null
+  /**
+   * A module toggle the user asked for, waiting for the App to perform it.
+   *
+   * Recorded rather than executed because the reducer is pure and flipping a
+   * module reaches a live registry — the same shape `pluginOp` and
+   * `configEffect` use, for the same reason.
+   */
+  modulesOp: { id: string } | null
+  /**
+   * The module list, as the App last read it from the feed.
+   *
+   * MIRRORED here rather than read live, because the key router must answer
+   * "which module is under the cursor" synchronously and the feed is not the
+   * reducer's to call — the same reason `termSize` and `viewRows` are mirrored.
+   * The App refreshes it whenever the overlay opens or the set changes.
+   */
+  moduleOrder: string[]
+  moduleCount: number
+  /**
    * The `/config` panel's own state, or null when it is closed. Its shape lives with
    * the panel (`config/panel-state`) so the keys, the rows and the drawing cannot
    * disagree about what the cursor is on.
@@ -264,6 +292,10 @@ export type AppAction =
   | { type: 'pluginToggle'; uiId: string }
   | { type: 'registryMove'; dir: -1 | 1 }
   | { type: 'registryEnter' }
+  | { type: 'modulesMove'; dir: -1 | 1; count: number }
+  | { type: 'modulesToggle'; id: string }
+  | { type: 'modulesOpDone'; notice: string | null }
+  | { type: 'setModuleOrder'; order: string[] }
   | { type: 'setHitl'; hitl: HitlData }
   | { type: 'clearHitl'; id: string }
   | { type: 'thinkToggle' }
@@ -333,6 +365,11 @@ export function initialState(_now = Date.now()): AppState {
     configEffect: null,
     modelEffect: null,
     registryCursor: 0,
+    modulesCursor: 0,
+    modulesNotice: null,
+    modulesOp: null,
+    moduleOrder: [],
+    moduleCount: 0,
     config: null,
     model: null,
     hitl: null,
@@ -672,8 +709,19 @@ function runCommand(state: AppState, name: string, arg?: string): AppState {
     case 'modules':
       // No panel state to carry: the view is read live from the feed (the module
       // set can change while the overlay is open), so there is nothing to hand in
-      // and nothing that could go stale.
-      return { ...state, overlay: MODULES_UI, palette: null, input: '', cursor: 0 }
+      // and nothing that could go stale. The CURSOR is reset because it indexes
+      // a list that may have changed since last time — and the NOTICE because a
+      // refusal from the previous visit describes a panel state that no longer
+      // exists, so leaving it up would be the panel lying about itself.
+      return {
+        ...state,
+        overlay: MODULES_UI,
+        palette: null,
+        input: '',
+        cursor: 0,
+        modulesCursor: 0,
+        modulesNotice: null,
+      }
     default:
       return state
   }
@@ -935,6 +983,30 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         layout: { ...state.layout, panes: removePane(state.layout.panes, action.uiId) },
       })
     }
+    case 'modulesMove':
+      // Clamped here rather than at the call site: the reducer owns the cursor,
+      // so it is the thing that knows how long the list is. The panel passes the
+      // LENGTH rather than the reducer importing the module view.
+      return {
+        ...state,
+        modulesCursor: Math.min(Math.max(state.modulesCursor + action.dir, 0), action.count - 1),
+        modulesNotice: null,
+      }
+    case 'modulesToggle':
+      // The intent, recorded for the App to perform — the store is I/O and the
+      // reducer is pure, the same rule `pluginOp` and `configEffect` follow.
+      return { ...state, modulesOp: { id: action.id } }
+    case 'modulesOpDone':
+      return { ...state, modulesOp: null, modulesNotice: action.notice }
+    case 'setModuleOrder':
+      // A shorter list must not leave the cursor past its end — the same
+      // re-clamp the scroll window needs when content shrinks.
+      return {
+        ...state,
+        moduleOrder: action.order,
+        moduleCount: action.order.length,
+        modulesCursor: Math.min(state.modulesCursor, Math.max(action.order.length - 1, 0)),
+      }
     case 'pluginOpen':
       return openUI(state, action.uiId)
     case 'pluginClose':

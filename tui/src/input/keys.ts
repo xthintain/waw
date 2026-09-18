@@ -1,6 +1,6 @@
 import type { Key } from 'ink'
 import type { AppAction, AppState } from '../ui-state/reducer.js'
-import { PLUGIN_REGISTRY_UI } from '../plugin/model.js'
+import { MODULES_UI, PLUGIN_REGISTRY_UI } from '../plugin/model.js'
 import { THINK_PAGE_LINES } from '../ui-state/model.js'
 import type { PaletteKind } from '../ui-state/model.js'
 import { slashKeyActions } from '../slash/index.js'
@@ -214,6 +214,21 @@ function overlayKeys(k: KeyEvent, s: AppState): AppAction[] {
     if (k.input === 'd') return [{ type: 'pluginManage', op: 'toggle' }]
     if (k.input === 'x') return [{ type: 'pluginManage', op: 'remove' }]
     if (k.input === 'r') return [{ type: 'pluginManage', op: 'reload' }]
+  }
+  if (s.overlay === MODULES_UI) {
+    if (k.upArrow) return [{ type: 'modulesMove', dir: -1, count: s.moduleCount }]
+    if (k.downArrow) return [{ type: 'modulesMove', dir: 1, count: s.moduleCount }]
+    // `enter` and `space` both toggle — the registry above uses `d`, but there is
+    // nothing else to do on a module row, so the obvious key is the right one.
+    //
+    // Matched on `input`, NOT `text`: the registry's comment records what reading
+    // `text` cost there (the management keys silently bound to ctrl combos and
+    // the plain letters did nothing), and space is exactly the character that
+    // would go missing.
+    if (k.return || k.input === ' ') {
+      const id = s.moduleOrder[s.modulesCursor]
+      return id ? [{ type: 'modulesToggle', id }] : []
+    }
   }
   // A plugin overlay is its own surface; only `esc` is routed from here.
   return []

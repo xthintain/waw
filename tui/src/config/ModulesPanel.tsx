@@ -35,6 +35,10 @@ export interface ModuleGroupView {
 
 /** A module the manager declared but no group claims. */
 export interface ModulesView {
+  /** Which module the cursor is on, so the row can show it. */
+  cursorId?: string
+  /** A refusal from the last toggle, worth showing rather than swallowing. */
+  notice?: string | null
   /** Where the set came from, and why — the panel's most important line. */
   via: 'manager' | 'fallback'
   reason: string
@@ -77,18 +81,21 @@ export function looseModules(
   return modules.filter((m) => !claimed.has(m.id))
 }
 
-/** One module row: id, its summary, and whether it is on. */
-function ModuleRow({ m }: { m: ModuleStatus }) {
-  // A required module reads as fixed, because it is: the manager refuses to
-  // start without it, so offering it as a switch would be a lie about what the
-  // user can do. Marked rather than hidden — knowing it cannot be turned off is
-  // information.
+/** One module row: cursor, id, and whether it is on. */
+function ModuleRow({ m, selected }: { m: ModuleStatus; selected: boolean }) {
+  // A required module still reads as fixed, because it is — but it is now
+  // SELECTABLE, because `setEnabled` is the thing that refuses it and the user
+  // deserves to see the refusal rather than a key that silently does nothing.
+  // Showing it as un-selectable would hide the rule; showing the rule is the
+  // point.
   const state = m.enabled ? 'on' : 'off'
   const colour = m.enabled ? theme.ok : theme.warn
   return (
     <Text wrap="truncate">
-      <Text color={theme.dim}>{'    '}</Text>
-      <Text color={m.enabled ? theme.ink : theme.dim}>{at(22, m.id, 4)}</Text>
+      <Text color={selected ? theme.accent : theme.dim}>{selected ? '  › ' : '    '}</Text>
+      <Text color={m.enabled ? theme.ink : theme.dim} bold={selected}>
+        {at(22, m.id, 6)}
+      </Text>
       <Text color={colour}>{at(28, state, 22)}</Text>
       <Text color={theme.dim}>{m.required ? 'required' : 'optional'}</Text>
     </Text>
@@ -130,7 +137,7 @@ export function ModulesPanel({ view }: { view: ModulesView }) {
             <Text color={theme.dim}>{'   ' + g.summary}</Text>
           </Text>
           {g.members.map((m) => (
-            <ModuleRow key={m.id} m={m} />
+            <ModuleRow key={m.id} m={m} selected={m.id === view.cursorId} />
           ))}
         </Box>
       ))}
@@ -141,14 +148,24 @@ export function ModulesPanel({ view }: { view: ModulesView }) {
               statement about the grouping rather than about the modules. */}
           <Text color={theme.dim}>{'  ungrouped'}</Text>
           {view.loose.map((m) => (
-            <ModuleRow key={m.id} m={m} />
+            <ModuleRow key={m.id} m={m} selected={m.id === view.cursorId} />
           ))}
+        </Box>
+      ) : null}
+
+      {/* A refusal, in full. The registry's own words, not a rewritten summary:
+          the reason names the module that needs this one, and paraphrasing it
+          would lose the only part the user can act on. */}
+      {view.notice ? (
+        <Box marginTop={1}>
+          <Text color={theme.warn}>{' '.repeat(COLS.cursor) + view.notice}</Text>
         </Box>
       ) : null}
 
       <Box marginTop={1}>
         <Text color={theme.dim}>
-          {' '.repeat(COLS.cursor) + 'esc close · the set comes from core-manager.plugin.mjs'}
+          {' '.repeat(COLS.cursor) +
+            'esc close · ↑↓ row · enter toggle · set from core-manager.plugin.mjs'}
         </Text>
       </Box>
     </Box>

@@ -326,6 +326,46 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     }
   }, [feed, state.pluginOp])
 
+  // A module toggle: the reducer recorded the intent, this performs it against
+  // the live registry, and the result is reported either way. A refusal is a
+  // NORMAL outcome — the required rule and the dependency rule both live in the
+  // registry and it is the only thing that can answer — so the reason is what
+  // the panel shows rather than an error being thrown.
+  useEffect(() => {
+    const op = state.modulesOp
+    if (!op) return
+    // The CURRENT state is read from the feed rather than carried in the action:
+    // the action says WHICH module, not which direction, so a double-press
+    // cannot send two toggles computed from the same stale value.
+    const current = feed.modulesView?.().modules.find((m) => m.id === op.id)?.enabled ?? false
+    const res = feed.setModuleEnabled?.(op.id, !current) ?? {
+      ok: false,
+      reason: 'no module system',
+    }
+    dispatch({ type: 'modulesOpDone', notice: res.ok ? null : (res.reason ?? 'refused') })
+    // The order is re-read because a toggle can change what the view shows —
+    // and because the cursor indexes it, a stale list would point at the wrong
+    // module on the next key.
+    if (feed.modulesView) {
+      dispatch({ type: 'setModuleOrder', order: feed.modulesView().modules.map((m) => m.id) })
+    }
+    // Deps are the intent and the feed, and nothing else: `modulesView()` is read
+    // at effect time, so listing the panel state would re-run this on a cursor
+    // move and toggle the module twice.
+  }, [feed, state.modulesOp])
+
+  // The module order is mirrored into the reducer whenever the overlay opens, so
+  // the key router can answer "what is under the cursor" without calling the
+  // feed. Refreshed on open rather than continuously: the set cannot change
+  // while the panel is closed except by a plugin load, which re-runs this.
+  useEffect(() => {
+    if (state.overlay !== MODULES_UI) return
+    const view = feed.modulesView?.()
+    if (view) dispatch({ type: 'setModuleOrder', order: view.modules.map((m) => m.id) })
+    // Open only: the set cannot change while the panel is closed except by a
+    // plugin load, which re-runs the toggle effect above and refreshes it there.
+  }, [feed, state.overlay])
+
   // Reasoning effort: the reducer owns the displayed level (chip + header), and
   // every change is pushed to the kernel so the NEXT request uses it (the feed
   // persists it and reports whether it survives a restart). The first
@@ -737,6 +777,11 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
                 reason: view.reason,
                 groups: groupModules(view.modules, view.groups),
                 loose: looseModules(view.modules, view.groups),
+                // The cursor and the last refusal, so the row the user is on is
+                // visible and a refused toggle says why. Both come from state
+                // rather than the view: they are the session's, not the set's.
+                cursorId: state.moduleOrder[state.modulesCursor],
+                notice: state.modulesNotice,
               }}
             />
           ) : (
