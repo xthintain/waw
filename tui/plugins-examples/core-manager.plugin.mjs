@@ -155,7 +155,7 @@ const GROUPS = [
  * would need the config, the workspace and the plugin hub, and would stop being
  * replaceable the moment it did.
  */
-export default function coreManager({ modules, log }) {
+export default function coreManager({ modules, log, group }) {
   for (const spec of MODULES) {
     modules.register({
       meta: {
@@ -171,15 +171,10 @@ export default function coreManager({ modules, log }) {
     })
   }
 
-  // The groups are validated HERE, at registration, so a claim about the module
-  // set is checked against the set rather than asserted in a comment.
-  for (const g of GROUPS) {
-    for (const m of g.members) {
-      if (!modules.has(m)) {
-        throw new Error(`group ${g.id} names a module that is not registered: ${m}`)
-      }
-    }
-  }
+  // The groups are declared THROUGH the host, which checks the members exist — so
+  // a claim about the module set is verified against the set, not asserted in a
+  // comment and hoped for.
+  for (const g of GROUPS) group(g)
 
   const required = MODULES.filter((m) => m.required).length
   log(

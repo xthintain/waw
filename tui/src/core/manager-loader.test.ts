@@ -30,6 +30,15 @@ function dirWith(files: Record<string, string>): string {
   return dir
 }
 
+/**
+ * A `group` that does nothing.
+ *
+ * These tests are about LOADING the manager; the group-declaration path has its
+ * own tests in `bootstrap.test.ts`, where the checking lives. Swallowing it here
+ * keeps each test about one thing.
+ */
+const noopGroup = () => {}
+
 const spyHost = (): PluginHost => ({
   mount: () => {},
   status: () => {},
@@ -97,7 +106,7 @@ describe('the shipped coreManager', () => {
     const factory = await loadCoreManager(EXAMPLES)
     expect(factory).toBeDefined()
     const registry = new ModuleRegistry()
-    await factory!({ modules: registry, log: () => {} })
+    await factory!({ modules: registry, log: () => {}, group: noopGroup })
     expect(registry.list().length).toBeGreaterThan(0)
     expect(registry.explain()).toEqual([])
   })
@@ -105,7 +114,7 @@ describe('the shipped coreManager', () => {
   it('declares the three modules the program cannot run without', async () => {
     const factory = await loadCoreManager(EXAMPLES)
     const registry = new ModuleRegistry()
-    await factory!({ modules: registry, log: () => {} })
+    await factory!({ modules: registry, log: () => {}, group: noopGroup })
     for (const id of ['llm', 'tools', 'runner']) {
       expect(registry.meta(id)?.required).toBe(true)
     }
@@ -116,7 +125,7 @@ describe('the shipped coreManager', () => {
     // refusing to boot without a model.
     const factory = await loadCoreManager(EXAMPLES)
     const registry = new ModuleRegistry()
-    await factory!({ modules: registry, log: () => {} })
+    await factory!({ modules: registry, log: () => {}, group: noopGroup })
     for (const id of ['compaction', 'markdown', 'hitl', 'shell', 'prompt', 'session']) {
       expect(registry.meta(id)?.required).toBe(false)
     }
@@ -128,7 +137,7 @@ describe('the shipped coreManager', () => {
     const factory = await loadCoreManager(EXAMPLES)
     expect(() => {
       const registry = new ModuleRegistry()
-      factory!({ modules: registry, log: () => {} })
+      factory!({ modules: registry, log: () => {}, group: noopGroup })
     }).not.toThrow()
   })
 
@@ -138,7 +147,7 @@ describe('the shipped coreManager', () => {
     // ORDER, only a missing one.
     const factory = await loadCoreManager(EXAMPLES)
     const registry = new ModuleRegistry()
-    await factory!({ modules: registry, log: () => {} })
+    await factory!({ modules: registry, log: () => {}, group: noopGroup })
     const ids = registry.list().map((m) => m.id)
     for (const m of registry.list()) {
       for (const need of m.needs) {

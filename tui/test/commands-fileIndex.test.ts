@@ -12,6 +12,7 @@ describe('commands', () => {
       'reasoning',
       'tools',
       'plugins',
+      'modules',
       'config',
       'model',
       'help',

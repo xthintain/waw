@@ -19,7 +19,8 @@ import { buildToolInventory } from '../input/toolIndex.js'
 import type { ToolEntry } from '../input/toolIndex.js'
 import type { ServerDraft } from '../plugin/server-draft.js'
 import type { ModuleHandle } from '../plugin/module-handle.js'
-import type { ModuleRegistry } from '../core/registry.js'
+import type { ModuleRegistry, ModuleStatus } from '../core/registry.js'
+import type { ModuleGroupSpec } from '../core/bootstrap.js'
 import { staticModuleFallback } from '../core/modules/builtin.js'
 import { compactToTarget, tokenCount } from '../agent/context.js'
 import { resolveLlm } from '../agent/llm.js'
@@ -181,7 +182,25 @@ export interface Feed {
    * is empty and the manager's list is a report rather than a fact. After it, the
    * set a user edited in `core-manager.plugin.mjs` is the set the program has.
    */
-  adoptModules?(registry: ModuleRegistry): void
+  adoptModules?(
+    registry: ModuleRegistry,
+    origin: { via: 'manager' | 'fallback'; reason: string; groups?: ModuleGroupSpec[] },
+  ): void
+  /**
+   * What the program is made of, for `/modules`.
+   *
+   * Assembled here because the feed is what holds the registry, the chains and
+   * the boot result — a component that reached for them would be reading three
+   * things it does not own.
+   */
+  modulesView?(): {
+    via: 'manager' | 'fallback'
+    reason: string
+    modules: ModuleStatus[]
+    groups: ModuleGroupSpec[]
+  }
+  /** Turn one module on or off. Refusals come back with a reason. */
+  setModuleEnabled?(id: string, on: boolean): { ok: boolean; reason?: string }
   /**
    * Perform one management action on a tool server and report what happened.
    *
@@ -247,6 +266,23 @@ export function kernelFeed(config?: AppConfig): Feed {
   let queue: ActionQueue | null = null
 
   const emit = (e: AgentEvent) => subs.forEach((cb) => cb(e))
+
+  /**
+   * Which module set is in force, and why.
+   *
+   * Starts as `fallback` with no reason, which is the honest initial state: until
+   * a manager is adopted, whatever is registered came from the built-ins.
+   */
+  let bootOrigin: { via: 'manager' | 'fallback'; reason: string } = { via: 'fallback', reason: '' }
+  /**
+   * The manager's groupings, as it declared them.
+   *
+   * Empty until a manager supplies them. NOT hard-coded here: a grouping in
+   * source would be a second statement of a fact that belongs to the manager,
+   * and the two could disagree — which is the coupling this whole design is
+   * about avoiding.
+   */
+  let moduleGroups: ModuleGroupSpec[] = []
 
   // The kernel is built with the sink ALREADY attached. Handing it over at
   // construction (rather than subscribing later) closes a real gap: a plugin
@@ -546,12 +582,24 @@ export function kernelFeed(config?: AppConfig): Feed {
         session: null,
       })
     },
-    adoptModules(registry) {
+    adoptModules(
+      registry: ModuleRegistry,
+      origin: { via: 'manager' | 'fallback'; reason: string; groups?: ModuleGroupSpec[] },
+    ) {
       // Filled by REFERENCE, so the composition (which holds this same object)
       // sees the manager's set without being rebuilt — and rebuilding would
       // recreate the plugin hub and orphan every child process already started.
       try {
         kernel.modules.adopt(registry)
+        // Remembered so `/modules` can say WHICH set is in force. Without it a
+        // session on the fallback looks exactly like one on the manager, and the
+        // user has no way to learn that the file they edited is not the file
+        // that ran.
+        bootOrigin = { via: origin.via, reason: origin.reason }
+        // The groupings arrive WITH the set, because they are the manager's claim
+        // about it — collecting them anywhere else would be a second opinion about
+        // a fact that belongs to one place.
+        moduleGroups = origin.groups ?? []
       } catch (err) {
         // Already has a set: a second bootstrap (a React double-invoke in dev)
         // must not be able to rearrange a running program's modules.
@@ -564,6 +612,24 @@ export function kernelFeed(config?: AppConfig): Feed {
           },
         })
       }
+    },
+    modulesView() {
+      return {
+        via: bootOrigin.via,
+        reason: bootOrigin.reason,
+        modules: kernel.modules.list(),
+        // The groupings are the manager's claim about the set, so they arrive
+        // with it rather than being hard-coded here — a grouping in source would
+        // be a second, contradictable statement of the same fact.
+        groups: moduleGroups,
+      }
+    },
+    setModuleEnabled(id, on) {
+      const res = kernel.modules.setEnabled(id, on)
+      // A refusal is a normal outcome, not an error: the required rule and the
+      // dependency rule both live in the registry, and it is the only thing that
+      // can answer. Passing the reason through keeps the wording in one place.
+      return res
     },
     async addPlugin(draft) {
       try {

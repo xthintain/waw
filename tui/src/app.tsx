@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { join } from 'node:path'
-import { Box, useInput } from 'ink'
+import { Box, Text, useInput } from 'ink'
 import { appReducer, initialState, lastThinkingIndex } from './ui-state/reducer.js'
 import type { AppAction } from './ui-state/reducer.js'
 import type { StreamBlock } from './ui-state/model.js'
@@ -28,9 +28,10 @@ import { mapAgentEvent } from './feed/mapper.js'
 import { getUI } from './plugin/registry.js'
 import { Overlay } from './plugin/Overlay.js'
 import { PluginRegistry } from './plugin/PluginRegistry.js'
-import { CONFIG_UI, MODEL_UI, PLUGIN_REGISTRY_UI } from './plugin/model.js'
+import { CONFIG_UI, MODEL_UI, MODULES_UI, PLUGIN_REGISTRY_UI } from './plugin/model.js'
 import { ConfigPanel } from './config/ConfigPanel.js'
 import { ModelPanel } from './config/ModelPanel.js'
+import { ModulesPanel, groupModules, looseModules } from './config/ModulesPanel.js'
 import { openModelPanel } from './config/model-panel.js'
 import { activeProvider } from './config/provider-choices.js'
 import { readProviders } from './config/provider-choices.js'
@@ -246,7 +247,11 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
             block: { kind: 'meta', err: false, text: `模块降级：${reason}` },
           }),
       })
-      feed.adoptModules?.(boot.registry)
+      feed.adoptModules?.(boot.registry, {
+        via: boot.via,
+        reason: boot.reason,
+        groups: boot.groups,
+      })
 
       const res = await loadPlugins({
         dir,
@@ -710,6 +715,33 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
             notice={state.pluginNotice}
             add={state.registryAdd}
           />
+        </Overlay>
+      )
+    } else if (state.overlay === MODULES_UI) {
+      // Read LIVE from the feed rather than carried in state: the module set can
+      // change while this is open (a plugin loads, a switch flips), and a copy
+      // would show a program that is not the one running.
+      const view = feed.modulesView?.()
+      overlayNode = (
+        <Overlay
+          title="modules"
+          plugin="builtin"
+          lifecycle="active"
+          pids={[]}
+          hints={[{ keys: 'esc', label: 'close' }]}
+        >
+          {view ? (
+            <ModulesPanel
+              view={{
+                via: view.via,
+                reason: view.reason,
+                groups: groupModules(view.modules, view.groups),
+                loose: looseModules(view.modules, view.groups),
+              }}
+            />
+          ) : (
+            <Text color={theme.dim}>{'this session has no module system'}</Text>
+          )}
         </Overlay>
       )
     } else {

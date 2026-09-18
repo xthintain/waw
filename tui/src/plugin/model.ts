@@ -54,6 +54,16 @@ export const CONFIG_UI = '__config__'
 /** Reserved uiId for the built-in `/model` picker — the other half of the pair. */
 export const MODEL_UI = '__model__'
 
+/**
+ * Reserved uiId for the built-in `/modules` panel.
+ *
+ * The module set is what the program is MADE of, so it needs a surface like the
+ * others — and more than the others it needs one, because the set now comes from
+ * a plugin a user can edit, and nothing else in the UI can say which set is in
+ * force.
+ */
+export const MODULES_UI = '__modules__'
+
 /** What a plugin passes to `host.mount()` to claim a UI surface. */
 export interface MountRequest {
   uiId: string

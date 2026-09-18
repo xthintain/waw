@@ -18,7 +18,13 @@ import { filterFiles } from '../input/fileIndex.js'
 import type { FileEntry } from '../input/fileIndex.js'
 import { menus } from '../shell/menu.js'
 import { buildStamp } from '../lib/build-info.js'
-import { CONFIG_UI, MODEL_UI, PLUGIN_REGISTRY_UI, registryRows } from '../plugin/model.js'
+import {
+  CONFIG_UI,
+  MODEL_UI,
+  MODULES_UI,
+  PLUGIN_REGISTRY_UI,
+  registryRows,
+} from '../plugin/model.js'
 import { panelKey } from '../config/panel-keys.js'
 import type { PanelState } from '../config/panel-state.js'
 import { modelPanelKey, modelsFetched } from '../config/model-panel.js'
@@ -663,6 +669,11 @@ function runCommand(state: AppState, name: string, arg?: string): AppState {
         cursor: 0,
         registryCursor: 0,
       }
+    case 'modules':
+      // No panel state to carry: the view is read live from the feed (the module
+      // set can change while the overlay is open), so there is nothing to hand in
+      // and nothing that could go stale.
+      return { ...state, overlay: MODULES_UI, palette: null, input: '', cursor: 0 }
     default:
       return state
   }

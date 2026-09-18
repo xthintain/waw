@@ -37,6 +37,16 @@ import type { Module } from './module.js'
 export interface CoreManagerApi {
   /** The registry to fill. Empty when this is called. */
   readonly modules: ModuleRegistry
+  /**
+   * Declare a group of modules that must be managed as a unit.
+   *
+   * A METHOD rather than a field on each module, because a grouping is a claim
+   * about the SET — "these share state" — and no single module can make it alone.
+   * The manager checks the members exist before declaring, so a group naming a
+   * module nobody registered is refused at boot rather than drawn as a partly
+   * fictional row.
+   */
+  group(spec: { id: string; summary: string; members: string[] }): void
   /** Where the manager reports. */
   log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void
 }
@@ -83,6 +93,15 @@ export interface BootResult {
   noteworthy: boolean
   /** What the manager logged while filling the registry. */
   log: string[]
+  /** The groupings the manager declared, in declaration order. */
+  groups: ModuleGroupSpec[]
+}
+
+/** A group of modules managed as a unit. */
+export interface ModuleGroupSpec {
+  id: string
+  summary: string
+  members: string[]
 }
 
 /**
@@ -100,6 +119,8 @@ export async function bootstrap(deps: BootstrapDeps): Promise<BootResult> {
   const lines: string[] = []
   const log = (level: 'debug' | 'info' | 'warn' | 'error', message: string) =>
     lines.push(`${level}: ${message}`)
+  // The manager's groupings, collected as it declares them.
+  const groups: ModuleGroupSpec[] = []
 
   const fallback = (reason: string, noteworthy = true): BootResult => {
     // Registered into a FRESH registry: a manager that filled half of one before
@@ -109,7 +130,10 @@ export async function bootstrap(deps: BootstrapDeps): Promise<BootResult> {
     const clean = new ModuleRegistry()
     deps.registerFallback(clean)
     if (noteworthy) deps.onDegraded?.(reason)
-    return { registry: clean, via: 'fallback', reason, noteworthy, log: [...lines] }
+    // No groups on the fallback path: the built-in wire-up makes no claims about
+    // grouping, and inventing them here would be a second opinion about a fact
+    // that belongs to the manager.
+    return { registry: clean, via: 'fallback', reason, noteworthy, log: [...lines], groups: [] }
   }
 
   let factory: CoreManagerFactory | undefined
@@ -125,7 +149,21 @@ export async function bootstrap(deps: BootstrapDeps): Promise<BootResult> {
   if (!factory) return fallback('no core manager is installed', false)
 
   try {
-    await factory({ modules: registry, log })
+    await factory({
+      modules: registry,
+      log,
+      group: (spec) => {
+        // Checked HERE, where it can still be fixed cheaply. A group naming a
+        // module nobody registered would draw as a partly fictional row in
+        // `/modules`, and nothing would say which entry was the lie.
+        for (const m of spec.members) {
+          if (!registry.has(m)) {
+            throw new Error(`group ${spec.id} names a module that is not registered: ${m}`)
+          }
+        }
+        groups.push({ id: spec.id, summary: spec.summary, members: [...spec.members] })
+      },
+    })
   } catch (err) {
     return fallback(`the core manager failed: ${describe(err)}`)
   }
@@ -148,7 +186,7 @@ export async function bootstrap(deps: BootstrapDeps): Promise<BootResult> {
     )
   }
 
-  return { registry, via: 'manager', reason: '', noteworthy: false, log: [...lines] }
+  return { registry, via: 'manager', reason: '', noteworthy: false, log: [...lines], groups }
 }
 
 /** A failure's message, without assuming it is an Error. */

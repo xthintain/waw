@@ -14,6 +14,7 @@ export const commands: Command[] = [
   { name: 'reasoning', desc: 'reasoning effort: /reasoning [off|low|medium|high]', kb: 'Ctrl+R' },
   { name: 'tools', desc: 'open the tool inventory', kb: '' },
   { name: 'plugins', desc: 'open the plugin registry', kb: '' },
+  { name: 'modules', desc: 'what this program is made of', kb: '' },
   { name: 'config', desc: 'open the config panel', kb: '' },
   { name: 'model', desc: 'choose the model of the active provider', kb: '' },
   { name: 'help', desc: 'show help', kb: '' },
