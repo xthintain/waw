@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createComposition } from './composition.js'
 import type { AppConfig } from '../config/index.js'
+import { ModuleRegistry } from '../core/registry.js'
 
 const cfg: AppConfig = {
   stub: true,
@@ -74,5 +75,62 @@ describe('createComposition', () => {
     }
     expect(types[0]).toBe('state')
     expect(types[types.length - 1]).toBe('state')
+  })
+})
+
+/**
+ * The composition honouring the module set.
+ *
+ * These are the switches whose consumer is the COMPOSITION itself rather than a
+ * call site inside a run — the shell tool and the system prompt. Both are
+ * decided once, at build time, which is legitimate for them: a tool that is not
+ * offered and a prompt that was never assembled are not things a mid-session flip
+ * could meaningfully change.
+ */
+describe('the module set at composition time', () => {
+  /** A registry declaring the named modules, with the listed ones off. */
+  const registryWith = (off: string[] = [], only: string[] = []) => {
+    const r = new ModuleRegistry()
+    for (const id of only.length > 0 ? only : ['shell', 'prompt', 'markdown', 'compaction']) {
+      r.register({ meta: { id, required: false, summary: id }, api: null }, !off.includes(id))
+    }
+    return r
+  }
+
+  it('registers the shell tool when the module is on', () => {
+    const c = createComposition(cfg, { modules: registryWith() })
+    expect(c.registry.list().map((t) => t.name)).toContain('shell::exec')
+  })
+
+  it('does NOT register it when the module is off', () => {
+    // An absent tool is better than one that always refuses: the model keeps
+    // calling the latter, and every call costs a turn.
+    const c = createComposition(cfg, { modules: registryWith(['shell']) })
+    expect(c.registry.list().map((t) => t.name)).not.toContain('shell::exec')
+  })
+
+  it('registers it when NO module system is present', () => {
+    // Absent is not off — the same rule the connectors follow. A bare
+    // composition must keep every built-in it has always had.
+    const c = createComposition(cfg, { modules: new ModuleRegistry() })
+    expect(c.registry.list().map((t) => t.name)).toContain('shell::exec')
+  })
+
+  it('keeps the other built-ins whatever the shell switch says', () => {
+    const c = createComposition(cfg, { modules: registryWith(['shell']) })
+    const names = c.registry.list().map((t) => t.name)
+    expect(names).toEqual(
+      expect.arrayContaining(['fs::read_file', 'fs::write_file', 'misc::echo', 'misc::ask_human']),
+    )
+  })
+
+  it('builds the prompt through the connector', () => {
+    // With the prompt module off the project block is not injected. Asserted
+    // through the connectors the composition exposes, since the assembled prompt
+    // itself is closed over by `run`.
+    const on = createComposition(cfg, { modules: registryWith() })
+    const off = createComposition(cfg, { modules: registryWith(['prompt']) })
+    expect(on.connectors.prompt.build('base', 'project')).toBe('base\n\nproject')
+    expect(off.connectors.prompt.build('base', 'project')).toBe('base')
   })
 })

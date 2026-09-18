@@ -281,7 +281,16 @@ export function createComposition(
     ...(opts.sessionSink ? { session: opts.sessionSink } : {}),
   })
 
-  registerShellExecTool(registry, config.shellPolicy)
+  // The SHELL tool is conditional, and registering it conditionally is the point:
+  // a tool that exists but always refuses is worse than an absent one, because
+  // the model keeps calling it and every call costs a turn. Off means the
+  // capability is not offered, which is what the model can act on.
+  //
+  // No module system (a bare composition, a test) means "nobody said" — the tool
+  // is registered, on the same absent-is-not-off rule the connectors follow.
+  if (!modules.has('shell') || modules.isEnabled('shell')) {
+    registerShellExecTool(registry, config.shellPolicy)
+  }
   registerFsReadFileTool(registry, config.workspaceRoot)
   registerFsWriteFileTool(registry, config.workspaceRoot)
   registerEchoTool(registry)
@@ -293,8 +302,14 @@ export function createComposition(
   const md = collectAgentsMd(config.workspaceRoot)
   const mdBlock = md.map((d) => `### ${d.path}\n${d.content}`).join('\n\n')
   const systemPrompt = buildSystemPrompt({ workspaceRoot: config.workspaceRoot })
+  // Through the CONNECTOR, so the prompt module's switch means something: with it
+  // off the project block (AGENTS.md / CLAUDE.md) is not injected and the model
+  // sees only the base instructions. Done HERE rather than inside
+  // `buildSystemPrompt`, because the composition is what read those files — a
+  // function that had to know whether it was allowed to use its own arguments
+  // would be a stranger shape than one that is handed the block or is not.
   const finalPrompt = mdBlock
-    ? `${systemPrompt}\n\n## AGENTS.md / CLAUDE.md\n${mdBlock}`
+    ? connectors.prompt.build(systemPrompt, `## AGENTS.md / CLAUDE.md\n${mdBlock}`)
     : systemPrompt
   const contextTokens = config.llm.contextTokens
 
