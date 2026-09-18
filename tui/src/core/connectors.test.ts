@@ -76,11 +76,44 @@ describe('compaction', () => {
     expect(c.compaction.count([])).toBe(0)
   })
 
-  it('treats a MISSING capability the same as one switched off', () => {
+  it('treats a missing IMPLEMENTATION the same as one switched off', () => {
     // A session with no compactor and a session that turned it off both mean
     // "not available", and a caller has no use for the difference.
     const c = createConnectors<'m'>({ registry: registryWith(ALL), compaction: undefined })
     expect(c.compaction.compact([], 1000)).toBeNull()
+  })
+
+  it('does NOT gate on a module that was never REGISTERED', () => {
+    // The case that is easy to miss, and the one this got wrong first: a session
+    // with no module system at all — a bare composition, a caller that predates
+    // the manager — must keep working. An absent declaration means "nobody said",
+    // not "off", and gating on it would silently strip compaction, the session
+    // log and the rest from every such session.
+    const c = createConnectors<'m'>({
+      registry: new ModuleRegistry(), // empty: nothing declared
+      compaction: {
+        compact: () => ({ dropped: 1, before: 10, after: 9 }),
+        count: () => 10,
+      },
+    })
+    expect(c.compaction.compact([], 1000)).toEqual({ dropped: 1, before: 10, after: 9 })
+    expect(c.markdown.normalize('hi')).toBe('hi') // no impl supplied here, so identity
+  })
+
+  it('gates ONLY when the module is registered and disabled', () => {
+    // The rule, stated once: absent → usable, present+on → usable,
+    // present+off → not usable.
+    const empty = createConnectors<'m'>({
+      registry: new ModuleRegistry(),
+      session: () => {},
+    })
+    expect(empty.session.save('x')).toEqual({ saved: true })
+
+    const off = createConnectors<'m'>({
+      registry: registryWith(ALL, ['session']),
+      session: () => {},
+    })
+    expect(off.session.save('x')).toEqual({ saved: false, reason: 'the session log is disabled' })
   })
 })
 

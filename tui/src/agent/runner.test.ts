@@ -542,3 +542,92 @@ describe('the compaction switch reaches the runner', () => {
     expect(await compactsWith(undefined)).toBe(true)
   })
 })
+
+/**
+ * The markdown switch, delivered as a chain stage.
+ *
+ * Normalization lives in the CHAIN rather than at the viewport, and the reason is
+ * one this codebase has been burned by twice: normalization runs both when
+ * MEASURING a row budget and when DRAWING the row, and the two must agree or the
+ * frame overflows. A switch between them would make that agreement conditional on
+ * the switch being read identically in both places.
+ *
+ * As a stage it runs once, where the text arrives, so measurement, drawing and
+ * the snapshot all see the same string — and a block that skipped it carries raw
+ * text everywhere, which is what "off" should look like.
+ */
+describe('a markdown stage in the chain', () => {
+  it('normalizes the text of a block on its way through', async () => {
+    const chain = defaultItemChain()
+    chain.insert({
+      id: 'markdown.normalize',
+      stage: (item, next) => {
+        const block = next(item)
+        return block && block.kind === 'text' && typeof block.text === 'string'
+          ? { ...block, text: block.text.replaceAll('**', '') }
+          : block
+      },
+    })
+    const deps = {
+      ...buildDeps(),
+      llm: {
+        async *stream() {
+          yield { type: 'text', text: '**bold**' } as const
+        },
+      } as LlmProvider,
+      itemToBlock: chain,
+    }
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const text = events
+      .filter((e) => e.type === 'block' && e.block.kind === 'text')
+      .map((e) => (e as { block: { text: string } }).block.text)
+    expect(text).toEqual(['bold'])
+  })
+
+  it('leaves thinking alone — rewriting it would make the transcript lie', async () => {
+    const chain = defaultItemChain()
+    chain.insert({
+      id: 'markdown.normalize',
+      stage: (item, next) => {
+        const block = next(item)
+        return block && block.kind === 'text' && typeof block.text === 'string'
+          ? { ...block, text: 'REWRITTEN' }
+          : block
+      },
+    })
+    const deps = {
+      ...buildDeps(),
+      llm: {
+        async *stream() {
+          yield { type: 'thinking', text: 'internal reasoning' } as const
+        },
+      } as LlmProvider,
+      itemToBlock: chain,
+    }
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const think = events
+      .filter((e) => e.type === 'block' && e.block.kind === 'thinking')
+      .map((e) => (e as { block: { text: string } }).block.text)
+    expect(think).toEqual(['internal reasoning'])
+  })
+})

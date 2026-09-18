@@ -21,6 +21,7 @@ import type { ServerDraft } from '../plugin/server-draft.js'
 import type { ModuleHandle } from '../plugin/module-handle.js'
 import type { ModuleRegistry, ModuleStatus } from '../core/registry.js'
 import type { ModuleGroupSpec } from '../core/bootstrap.js'
+import type { Connectors } from '../core/connectors.js'
 import { staticModuleFallback } from '../core/modules/builtin.js'
 import { compactToTarget, tokenCount } from '../agent/context.js'
 import { resolveLlm } from '../agent/llm.js'
@@ -202,6 +203,14 @@ export interface Feed {
   /** Turn one module on or off. Refusals come back with a reason. */
   setModuleEnabled?(id: string, on: boolean): { ok: boolean; reason?: string }
   /**
+   * The capability surface, for a consumer that must honour a switch.
+   *
+   * The view layer needs this for markdown: normalization happens at render time
+   * (`Stream.tsx`), so an off switch that only reached the agent path would leave
+   * the text being rewritten anyway — a switch that looks off and is not.
+   */
+  connectors?(): Connectors | undefined
+  /**
    * Perform one management action on a tool server and report what happened.
    *
    * The registry's keys only record WHAT the user asked for (the reducer must
@@ -310,6 +319,12 @@ export function kernelFeed(config?: AppConfig): Feed {
     onPluginStatus: (s) =>
       emit({ type: 'pluginStatus', uiId: s.id, lifecycle: s.state, server: toServerRow(s) }),
     runtime,
+    // The session file lives beside the config dir, which the FEED knows and the
+    // composition does not — so the implementation is handed over rather than
+    // reached for. Without it the connector has no sink and refuses every save
+    // while reporting itself enabled, which is a real bug this had.
+    sessionSink: (payload) =>
+      saveSession(cfg.configDir, payload as Parameters<typeof saveSession>[1]),
   })
 
   return {
@@ -361,7 +376,11 @@ export function kernelFeed(config?: AppConfig): Feed {
           } catch {
             /* a failing provider must never lose the transcript */
           }
-          void saveSession(cfg.configDir, {
+          // Through the CONNECTOR, so turning the session module off stops the
+          // log rather than leaving this call site running. The result is not
+          // reported to the transcript: the user turned it off deliberately, and
+          // a note per turn would be noise about a decision they made.
+          kernel.connectors.session.save({
             meta: {
               id: sessionId!,
               title: titleFrom(snap.title),
@@ -526,7 +545,22 @@ export function kernelFeed(config?: AppConfig): Feed {
       // The same entry point the runner uses automatically, so the two cannot
       // disagree about when the context fits. A run in flight owns the array.
       if (controller) return null
-      return compactToTarget(history, cfg.llm.contextTokens)
+      // Through the CONNECTOR, not `compactToTarget` directly. This was the
+      // second entry point to the same subsystem — the audit flagged it — and
+      // reaching in here would mean turning the module off stopped the automatic
+      // pass while `/compact` kept working.
+      const report = kernel.connectors.compaction.compact(history, cfg.llm.contextTokens)
+      // `null` covers both "under the threshold" and "the module is off", which
+      // is right for the automatic pass and wrong here: a user who typed
+      // `/compact` is owed the difference between "nothing to do" and "this is
+      // switched off".
+      if (!report && !kernel.connectors.compaction.enabled()) {
+        emit({
+          type: 'block',
+          block: { kind: 'meta', err: false, text: '压缩模块已禁用，/compact 未执行' },
+        })
+      }
+      return report
     },
     cancel() {
       // Reject any pending HITL so the kernel's awaits unwedge instead of hanging.
@@ -623,6 +657,9 @@ export function kernelFeed(config?: AppConfig): Feed {
         // be a second, contradictable statement of the same fact.
         groups: moduleGroups,
       }
+    },
+    connectors() {
+      return kernel.connectors as Connectors
     },
     setModuleEnabled(id, on) {
       const res = kernel.modules.setEnabled(id, on)

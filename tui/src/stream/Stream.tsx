@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Box, Text } from 'ink'
 import { theme } from '../theme.js'
-import { normalizeAssistantMarkdown, normalizeMarkdown } from '../lib/normalize-markdown.js'
+import { normalizeMarkdown, normalizeAssistantMarkdown } from '../lib/normalize-markdown.js'
 import { annotate, clipLines, lineWidthText } from './annotate.js'
 import { toneColor } from './tone.js'
 import { STREAM_LEADING, type Leading } from './leading.js'

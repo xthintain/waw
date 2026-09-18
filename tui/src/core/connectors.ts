@@ -32,8 +32,16 @@
  *   · compaction OFF  → compact() returns null. The context grows. Nothing is
  *     deleted, which is the safe direction: compaction is the one thing the
  *     agent does that destroys information.
- *   · markdown OFF    → normalize() returns its input unchanged. Raw text
- *     reaches the viewport, which is exactly what "off" should look like.
+ *   · markdown OFF    → the text is not rewritten at the SOURCE. Delivered as a
+ *     chain stage in the composition rather than a connector the viewport calls,
+ *     because normalization runs both when measuring a row budget and when
+ *     drawing the row and those two must agree — a switch between them would make
+ *     that agreement conditional on the switch being read identically in both
+ *     places. The VIEWPORT still normalizes whatever block it is handed, because
+ *     it cannot know a block's provenance (a resumed session's blocks predate any
+ *     chain). That double pass is safe — the function is idempotent, measured —
+ *     and it means this switch governs the AGENT path, which is the part the
+ *     module owns.
  *   · extern OFF      → the gate reports nothing loaded and refuses calls. The
  *     catalogue is not reachable, and the refusal says so.
  *   · shell OFF       → exec() refuses with a reason rather than running.
@@ -151,8 +159,25 @@ export interface ConnectorDeps<Msg> {
   prompt?: { build(base: string, projectBlock: string): string } | unknown
 }
 
-/** Is this module present AND switched on? The one question every connector asks. */
-const live = (r: ModuleRegistry, id: string) => r.has(id) && r.isEnabled(id)
+/**
+ * Is this capability usable?
+ *
+ * THREE answers, not two, and the third is the one that is easy to miss:
+ *
+ *   · the module is registered and enabled  → usable
+ *   · the module is registered and disabled → NOT usable, deliberately
+ *   · the module is NOT registered at all   → usable
+ *
+ * The last case is a session with no module system — a bare composition in a
+ * test, or a caller that predates the manager. Gating on "is it registered"
+ * would make every such session silently lose compaction, the session log and
+ * the rest, which is a behaviour change nobody asked for and no panel would
+ * explain. An ABSENT declaration means "nobody said", not "off".
+ *
+ * This is the same distinction `bootstrap` makes between a manager that was never
+ * installed and one that is broken: absence is not a decision.
+ */
+const live = (r: ModuleRegistry, id: string) => !r.has(id) || r.isEnabled(id)
 
 export function createConnectors<Msg>(deps: ConnectorDeps<Msg>): Connectors<Msg> {
   const { registry, compaction, markdown, extern, session } = deps

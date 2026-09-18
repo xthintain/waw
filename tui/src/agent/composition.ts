@@ -175,6 +175,16 @@ export function createComposition(
      */
     onModuleRefusal?: (refusal: StageRefusal) => void
     /**
+     * How to persist a session, when the caller has somewhere to put it.
+     *
+     * Injected because the session FILE lives beside the feed's config dir, not
+     * here — and a composition that pretended to own it would either need the
+     * path or leave the capability unimplemented. Omitting it is legitimate (a
+     * test, a session with no store); the connector then reports that it did not
+     * save rather than failing silently.
+     */
+    sessionSink?: (...args: unknown[]) => unknown
+    /**
      * The module registry, already built by `core/bootstrap`.
      *
      * Injected rather than constructed here, and that is the whole design: the
@@ -205,6 +215,33 @@ export function createComposition(
   // The one pipeline there is so far. More arrive as more of the agent is
   // wrapped; each is a named entry here and nothing else changes.
   const itemToBlock = opts.itemToBlock ?? defaultItemChain()
+  /**
+   * Markdown normalization sits IN the chain, not at the viewport.
+   *
+   * It has to be here rather than in `Stream.tsx` for a reason that file has been
+   * burned by twice: normalization runs both when MEASURING a row budget and when
+   * DRAWING the row, and the two must agree or the frame overflows. Putting the
+   * switch between them would make that agreement conditional on the switch being
+   * read identically in both places.
+   *
+   * As a chain stage it runs ONCE, where the text arrives, so everything
+   * downstream — measurement, drawing, the snapshot — sees the same string. That
+   * is also what makes the switch real: a block that skipped normalization
+   * carries raw text everywhere, which is what "off" should look like.
+   */
+  if (modules.has('markdown') && modules.isEnabled('markdown')) {
+    itemToBlock.insert({
+      id: 'markdown.normalize',
+      stage: (item, next) => {
+        const block = next(item)
+        // Only text: a thinking block is the model reasoning with itself, and
+        // rewriting it would make the transcript lie about what it thought.
+        return block && block.kind === 'text' && typeof block.text === 'string'
+          ? { ...block, text: normalizeAssistantMarkdown(block.text) }
+          : block
+      },
+    })
+  }
   const chains = (): Record<string, AnyChain | undefined> => ({ itemToBlock })
   const moduleBridge = new PluginModuleBridge({
     registry: modules,
@@ -236,6 +273,12 @@ export function createComposition(
     },
     markdown: (text) => normalizeAssistantMarkdown(text),
     extern: plugins,
+    // The session file lives where the FEED can see it (the config dir), not
+    // here, so the implementation is injected. Passing nothing would leave the
+    // connector with no implementation and it would refuse every save — which is
+    // a real bug this had: `enabled()` said true while `save()` refused, so the
+    // two disagreed about the same module.
+    ...(opts.sessionSink ? { session: opts.sessionSink } : {}),
   })
 
   registerShellExecTool(registry, config.shellPolicy)
