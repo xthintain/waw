@@ -81,11 +81,13 @@ describe('createComposition', () => {
 /**
  * The composition honouring the module set.
  *
- * These are the switches whose consumer is the COMPOSITION itself rather than a
- * call site inside a run — the shell tool and the system prompt. Both are
- * decided once, at build time, which is legitimate for them: a tool that is not
- * offered and a prompt that was never assembled are not things a mid-session flip
- * could meaningfully change.
+ * Two different moments live here, and conflating them is what broke the shell
+ * switch: the PROMPT is assembled once at build time (a prompt that was never
+ * put together is not something a mid-session flip could meaningfully change),
+ * while a TOOL is offered per advertise (so a module switched off mid-session
+ * stops being callable on the next turn). These tests assert through the
+ * composition's public surface — `toolsOpenAi()` and `toolGate` — because that
+ * is what the model and the `/tools` inventory actually read.
  */
 describe('the module set at composition time', () => {
   /** A registry declaring the named modules, with the listed ones off. */
@@ -97,19 +99,27 @@ describe('the module set at composition time', () => {
     return r
   }
 
-  it('registers the shell tool when the module is on', () => {
+  it('offers the shell tool when the module is on', () => {
     const c = createComposition(cfg, { modules: registryWith() })
-    expect(c.registry.list().map((t) => t.name)).toContain('shell::exec')
+    expect(c.toolsOpenAi().map((t) => t.function.name)).toContain('shell::exec')
   })
 
-  it('does NOT register it when the module is off', () => {
-    // An absent tool is better than one that always refuses: the model keeps
-    // calling the latter, and every call costs a turn.
+  it('does NOT OFFER it when the module is off, though it stays registered', () => {
+    // The distinction that matters is OFFERED, not registered — and this test
+    // used to assert registration, which is why it passed while the feature was
+    // broken. `/tools` reads the registry, so a registered-but-hidden tool was
+    // still listed: a real terminal showed `/modules` saying `shell off` beside a
+    // 7-of-7 inventory naming `shell::exec`.
+    //
+    // Registered-but-not-offered also keeps the switch REVERSIBLE: flipping the
+    // module back on re-advertises the tool on the next turn, where unregistering
+    // would have needed a re-registration path that nothing else has.
     const c = createComposition(cfg, { modules: registryWith(['shell']) })
-    expect(c.registry.list().map((t) => t.name)).not.toContain('shell::exec')
+    expect(c.toolsOpenAi().map((t) => t.function.name)).not.toContain('shell::exec')
+    expect(c.toolGate.offers('shell::exec')).toBe(false)
   })
 
-  it('registers it when NO module system is present', () => {
+  it('offers it when NO module system is present', () => {
     // Absent is not off — the same rule the connectors follow. A bare
     // composition must keep every built-in it has always had.
     const c = createComposition(cfg, { modules: new ModuleRegistry() })

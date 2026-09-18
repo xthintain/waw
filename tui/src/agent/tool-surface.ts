@@ -34,6 +34,31 @@ export interface ExternSurface {
   listLoaded(): ExternToolView[]
 }
 
+/**
+ * Whether a built-in tool may be OFFERED at all, asked at advertise time.
+ *
+ * Structural, like every other seam here: the surface declares the one question
+ * it needs answered and never learns what a module is. A gate is needed at all
+ * because the alternative — registering the shell tool conditionally in the
+ * composition — cannot work, and the reason is worth recording since it looked
+ * entirely correct:
+ *
+ *   the composition built the registry, then asked `modules.has('shell')` to
+ *   decide whether to register the tool. But the module set arrives LATER, when
+ *   `bootstrap` hands the manager's registry over — so at that moment the
+ *   registry was still EMPTY, `has('shell')` was false, and the tool was
+ *   therefore ALWAYS registered. A real terminal showed it plainly: `/modules`
+ *   read `shell off` while `/tools` still listed `shell::exec`, 7 of 7.
+ *
+ * Asking here moves the decision to the moment of use, which is the rule the
+ * connectors already follow — and it means a module switched off mid-session
+ * stops being advertised on the very next turn rather than at the next boot.
+ */
+export interface ToolGate {
+  /** May this built-in tool be offered? Asked per tool, per advertise. */
+  offers(name: string): boolean
+}
+
 export class RunToolSurface {
   private readonly advertised = new Set<string>()
   private readonly disabled = new Set<string>()
@@ -41,6 +66,7 @@ export class RunToolSurface {
   constructor(
     private readonly registry: ToolRegistry,
     private readonly extern?: ExternSurface,
+    private readonly gate?: ToolGate,
   ) {}
 
   /** Legacy surface-level advertise; the plugin hub owns admission of external tools. */
@@ -114,6 +140,9 @@ export class RunToolSurface {
     const seen = new Set<string>()
     for (const d of this.registry.list()) {
       if (this.disabled.has(d.name)) continue
+      // A module that is OFF is not offered. The gate is asked HERE, per
+      // advertise, so a switch flipped mid-session lands on the next turn.
+      if (this.gate && !this.gate.offers(d.name)) continue
       if (d.source === 'plugin' && !this.advertised.has(d.name)) continue
       out.push(toWire(d))
       seen.add(d.name)

@@ -401,8 +401,14 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
 
   // The /tools inventory: read straight from the feed, so the pane describes the
   // session rather than a fixture. The memo is keyed on the plugin list because a
-  // server changing state republishes THAT, and the inventory includes it.
-  const toolInventory = useMemo(() => feed.toolInventory?.() ?? [], [feed, state.pluginServers])
+  // server changing state republishes THAT, and the inventory includes it — and
+  // on the module order, because a module switch also changes which built-ins are
+  // offered. Omitting the second key was a real bug: `/modules` said `shell off`
+  // while this pane went on listing `shell::exec`, 7 of 7, until a restart.
+  const toolInventory = useMemo(
+    () => feed.toolInventory?.() ?? [],
+    [feed, state.pluginServers, state.moduleOrder],
+  )
 
   const closePlugin = (uiId: string) => dispatch({ type: 'pluginClose', uiId })
 

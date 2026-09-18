@@ -98,3 +98,55 @@ describe('RunToolSurface — external tools join the advertised list only when l
     expect(surface.statusSnapshot().externa).toContain('read_file')
   })
 })
+
+/**
+ * A built-in whose module is OFF must vanish from the model's `tools[]`.
+ *
+ * This is the bug the gate was added for, and it was invisible to every unit
+ * test because the surface alone was correct — it was the COMPOSITION that read
+ * the module switch, at a moment when the registry was still empty. A real
+ * terminal showed the result: `/modules` said `shell off` while `/tools` listed
+ * `shell::exec`, 7 of 7.
+ *
+ * So the assertion here is about the surface's half: given a gate that refuses a
+ * name, that name is neither advertised nor callable-in-schema. The composition's
+ * half — that the gate reads the LIVE registry — is what the PTY check covers.
+ */
+describe('RunToolSurface — a tool whose module is off is not offered', () => {
+  it('drops a gated built-in from the advertised list', () => {
+    const { registry } = setup()
+    const off = new RunToolSurface(registry, undefined, { offers: () => false })
+    expect(off.toOpenAiTools().map((t) => t.function.name)).not.toContain('shell::exec')
+  })
+
+  it('keeps it when the gate allows it, so "off" is the only thing that removes it', () => {
+    // The other direction, because a gate that hid EVERYTHING would satisfy the
+    // test above and break the program.
+    const { registry } = setup()
+    const on = new RunToolSurface(registry, undefined, { offers: () => true })
+    expect(on.toOpenAiTools().map((t) => t.function.name)).toContain('shell::exec')
+  })
+
+  it('leaves a gate-less surface unchanged — absent is not off', () => {
+    // A bare composition in a test, or a caller that predates the module system.
+    // The same rule the connectors follow: an ABSENT declaration means nobody
+    // said, not "disabled".
+    const { registry } = setup()
+    expect(new RunToolSurface(registry).toOpenAiTools().map((t) => t.function.name)).toContain(
+      'shell::exec',
+    )
+  })
+
+  it('asks per tool, so one gate can cover several modules', () => {
+    const { registry } = setup()
+    const asked: string[] = []
+    const gated = new RunToolSurface(registry, undefined, {
+      offers: (n) => {
+        asked.push(n)
+        return true
+      },
+    })
+    gated.toOpenAiTools()
+    expect(asked).toContain('shell::exec')
+  })
+})

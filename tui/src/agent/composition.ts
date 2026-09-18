@@ -30,6 +30,7 @@ import type { Connectors } from '../core/connectors.js'
 import { compactToTarget, tokenCount } from './context.js'
 import { normalizeAssistantMarkdown } from '../lib/normalize-markdown.js'
 import type { Chain } from '../core/chain.js'
+import type { ToolGate } from './tool-surface.js'
 import { PluginModuleBridge, type AnyChain, type StageRefusal } from '../plugin/module-bridge.js'
 import type { LlmStreamItem } from '@waw/llm-compat'
 
@@ -56,6 +57,12 @@ export interface KernelComposition {
    * the runner does — through a connector that honours the switch.
    */
   connectors: Connectors<LlmMessage>
+  /**
+   * Which built-in tools a module switch removes. Shared with the feed so the
+   * advertise path and the `/tools` inventory cannot disagree about whether a
+   * tool is available — they did, and the panel was the one telling the truth.
+   */
+  toolGate: ToolGate
   toolsOpenAi(): OpenAiTool[]
   run(
     runParams: Omit<RunParams, 'workspaceRoot' | 'systemPrompt' | 'tools'>,
@@ -285,19 +292,33 @@ export function createComposition(
   // `ExternSurface` shape, and going through it is what makes the extern switch
   // live. Handing over the hub directly would mean `tool::search` still found
   // tools with the module off, which is the switch not working.
-  const surface = new RunToolSurface(registry, connectors.extern)
+  //
+  // The GATE is the same idea for built-ins: a tool whose module is off is not
+  // advertised, so the model never sees it and never spends a turn calling
+  // something that would refuse. A tool that exists but always refuses is worse
+  // than an absent one — the model keeps reaching for it.
+  // Which built-in tools a module switch can remove. One place, because the
+  // ADVERTISE path and the `/tools` INVENTORY must agree: a tool hidden from the
+  // model but still listed as loaded is the exact bug this replaced (the panel
+  // said `shell off` while `/tools` read 7 of 7).
+  //
+  // Asked per tool, per call, against the LIVE registry — which is why this reads
+  // `connectors` rather than a snapshot. The manager's set reaches here by `adopt`
+  // into the same registry object the composition already holds.
+  const toolGate: ToolGate = {
+    offers: (name) => name !== 'shell::exec' || connectors.shell.enabled(),
+  }
+
+  const surface = new RunToolSurface(registry, connectors.extern, toolGate)
   const executor = new ToolExecutor(registry, surface, connectors.extern)
 
-  // The SHELL tool is conditional, and registering it conditionally is the point:
-  // a tool that exists but always refuses is worse than an absent one, because
-  // the model keeps calling it and every call costs a turn. Off means the
-  // capability is not offered, which is what the model can act on.
-  //
-  // No module system (a bare composition, a test) means "nobody said" — the tool
-  // is registered, on the same absent-is-not-off rule the connectors follow.
-  if (!modules.has('shell') || modules.isEnabled('shell')) {
-    registerShellExecTool(registry, config.shellPolicy)
-  }
+  // The shell tool is ALWAYS registered, and that is a change: it used to be
+  // conditional on `modules.has('shell')`, which was read while the registry was
+  // still empty — the manager fills it later, when `bootstrap` hands it over. So
+  // the condition was false every time and the tool was registered unconditionally
+  // anyway, only now with a comment claiming otherwise. Offering is decided by the
+  // GATE instead (`offers`), at the moment the tool is advertised.
+  registerShellExecTool(registry, config.shellPolicy)
   registerFsReadFileTool(registry, config.workspaceRoot)
   registerFsWriteFileTool(registry, config.workspaceRoot)
   registerEchoTool(registry)
@@ -329,6 +350,7 @@ export function createComposition(
     moduleBridge,
     chains,
     connectors,
+    toolGate,
     toolsOpenAi: () => surface.toOpenAiTools(),
     run(runParams) {
       // Read the swappable settings HERE, not at composition time: this is what lets

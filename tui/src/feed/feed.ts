@@ -587,7 +587,13 @@ export function kernelFeed(config?: AppConfig): Feed {
       return buildToolInventory({
         // The registry's list IS what the run advertises, so a tool appearing
         // here is callable right now — not merely declared somewhere.
-        tools: kernel.registry.list(),
+        //
+        // Through the GATE, so the inventory and the advertise path agree: a tool
+        // whose module is off is neither offered to the model nor listed here.
+        // They disagreed before — `/modules` read `shell off` while this listed
+        // `shell::exec`, 7 of 7 — and an inventory that contradicts the switch is
+        // worse than no inventory, because it is the screen a user checks.
+        tools: kernel.registry.list().filter((t) => kernel.toolGate.offers(t.name)),
         servers: kernel.plugins.status().map(toServerRow),
       })
     },

@@ -25,11 +25,21 @@
  *
  * WHAT IT CANNOT DO YET, SAID PLAINLY
  *
- * The registry it fills is not yet the one the composition reads from — wiring
- * that is the next step, and this plugin is written so it will not need changing
- * when it happens (it only ever calls `register`). So today, editing this list
- * changes what the program REPORTS it is made of; it does not yet change how it
- * runs. The fallback in `bootstrap.ts` is what runs the program meanwhile.
+ * The registry it fills IS the one the composition reads: `bootstrap` hands the
+ * set to the feed, which adopts it into the kernel's own registry by reference,
+ * so editing this list changes how the program RUNS and not merely what it
+ * reports. Two things follow from that and are worth knowing:
+ *
+ *   · A module's `api` is still `undefined` here. This file declares what the
+ *     program is made of; binding a declaration to the live object it names is
+ *     the composition's job, because the composition is what holds those
+ *     objects. A manager that built them itself would need the config, the
+ *     workspace and the plugin hub, and would stop being replaceable.
+ *
+ *   · Not every module is WIRED to a behaviour yet. `shell`, `hitl`, `prompt`,
+ *     `session`, `compaction`, `markdown` and `extern` all are — switching one
+ *     off changes what the program does, which `/modules` and `/tools` will
+ *     both show. The rest are declarations the panel draws.
  *
  * WHY THE ORDER MATTERS
  *
