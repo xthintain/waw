@@ -148,3 +148,28 @@ export function providerRow(
   }
   return after ? out + '  ' + after : out
 }
+
+/**
+ * One `/model` row: marker, model id, then the source label where it belongs.
+ *
+ * The id is laid out by WALKING from the marker, not by `at(COLS.value - 2, …)`: model
+ * ids are routinely longer than the slot (`deepseek-ai/DeepSeek-V4.1-Flash` is 31 columns
+ * against a 16-column value column), `at` cannot truncate, and its pad therefore clamped
+ * to zero — which fused the two cells into one word in a real terminal:
+ *
+ *     ○deepseek-ai/DeepSeek-V4.1-Flashendpoint
+ *
+ * Overrun is allowed, collision is not: a long id pushes the source label along, and a
+ * row with no label (`in force`) gets no padding after it.
+ */
+export function modelRow(cells: { mark: string; id: string; source: string }): string {
+  const head = ' '.repeat(COLS.marker) + cells.mark
+  const label = cells.source === 'in force' ? '' : cells.source
+  if (!label) return head + cells.id
+  // The label starts at `COLS.value` — or one space past the id when the id already
+  // overran it. Overrun is allowed, collision is not, and the floor of one space is what
+  // keeps two cells from reading as one word.
+  const end = COLS.marker + strWidth(cells.mark) + strWidth(cells.id)
+  const pad = Math.max(1, COLS.value - end)
+  return head + cells.id + ' '.repeat(pad) + label
+}

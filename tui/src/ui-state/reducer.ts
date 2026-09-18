@@ -1042,12 +1042,16 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'modelKey': {
       if (!state.model) return state
       const res = modelPanelKey(state.model, action.key)
+      // Enter and esc both END the errand — a pick is a decision, not a preview, so the
+      // panel closes the same way it does for `close` and the user lands back on the
+      // transcript. A key that picks nothing (a cursor move, a keystroke) leaves it open.
+      const done = res.effect?.kind === 'pick' || res.effect?.kind === 'close'
       return {
         ...state,
-        model: res.state,
+        model: done ? null : res.state,
         // The effect is the App's to perform; a pure reducer cannot write a file.
         ...(res.effect ? { modelEffect: res.effect } : {}),
-        ...(res.effect?.kind === 'close' ? { overlay: null, model: null } : {}),
+        ...(done ? { overlay: null } : {}),
       }
     }
     case 'modelFetched':

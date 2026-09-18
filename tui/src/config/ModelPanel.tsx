@@ -1,5 +1,5 @@
 import { Box, Text } from 'ink'
-import { COLS, at } from './panel-columns.js'
+import { COLS, at, modelRow } from './panel-columns.js'
 import { modelRows } from './model-panel.js'
 import type { ModelPanelState } from './model-panel.js'
 import { theme } from '../theme.js'
@@ -46,20 +46,23 @@ export function ModelPanel({ state }: { state: ModelPanelState }) {
         </Text>
       ) : (
         shown.map((m, i) => (
-          // One string per row, and the `●` marks the model in force: the row you are
-          // USING is worth telling apart from the row you are looking at.
+          // One string per row, built by `modelRow` so the id and its source label can
+          // never fuse — the columns are walked there, not offset by arithmetic here.
+          // The `●` marks the model in force: the row you are USING is worth telling
+          // apart from the row you are looking at.
           <Text
             key={m.id}
             wrap="truncate"
             color={m.id === state.current ? theme.ok : theme.dim}
             bold={i === state.cursor}
           >
-            {' '.repeat(COLS.marker) +
-              (i === state.cursor ? '›' : m.id === state.current ? '●' : '○') +
-              at(COLS.value - 2, m.id, 1) +
-              // WHERE the row came from, in the right column — a model the endpoint
-              // reported and a model the preset suggested are not the same claim.
-              (m.source === 'in force' ? '' : m.source)}
+            {modelRow({
+              mark: i === state.cursor ? '›' : m.id === state.current ? '●' : '○',
+              id: m.id,
+              // WHERE the row came from — a model the endpoint reported and one the
+              // preset suggested are not the same claim.
+              source: m.source,
+            })}
           </Text>
         ))
       )}

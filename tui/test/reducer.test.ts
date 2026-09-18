@@ -1,9 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { appReducer, initialState } from '../src/ui-state/reducer.js'
-import { PLUGIN_REGISTRY_UI } from '../src/plugin/model.js'
+import { MODEL_UI, PLUGIN_REGISTRY_UI } from '../src/plugin/model.js'
 import { THINK_EXPAND_LINES, THINK_PAGE_LINES } from '../src/ui-state/model.js'
 import type { StreamBlock } from '../src/ui-state/model.js'
 import type { MountedUI } from '../src/plugin/model.js'
+import { openModelPanel } from '../src/config/model-panel.js'
+import type { ProviderEntry } from '../src/config/provider-choices.js'
+
+/** A provider the panel can be opened on — its model is the row in force. */
+const providerEntry = (over: Partial<ProviderEntry> = {}): ProviderEntry => ({
+  id: 'deepseek',
+  label: 'DeepSeek',
+  baseUrl: 'https://api.deepseek.com/v1',
+  wireFormat: 'openai_chat',
+  model: 'deepseek-chat',
+  ...over,
+})
 
 const ui = (over: Partial<MountedUI> = {}): MountedUI => ({
   uiId: 'defect.scan',
@@ -684,5 +696,46 @@ describe('appReducer — /plugins registry', () => {
     s = appReducer(s, { type: 'runCommand', name: 'plugins' })
     s = appReducer(s, { type: 'registryMove', dir: 1 })
     expect(s.registryCursor).toBe(0) // only one plugin, clamped
+  })
+})
+
+describe('/model closes itself once a pick is made', () => {
+  const panel = () => openModelPanel(providerEntry())
+  const opened = () => {
+    const s = appReducer(initialState(), { type: 'runCommand', name: 'model' })
+    return appReducer(s, { type: 'modelOpen', panel: panel() })
+  }
+
+  it('opens the overlay and hands the panel in', () => {
+    const s = opened()
+    expect(s.overlay).toBe(MODEL_UI)
+    expect(s.model).not.toBeNull()
+  })
+
+  it('a pick CLOSES the overlay — the user does not press esc to get back', () => {
+    // Choosing a model is the whole errand. Leaving the panel open makes the user press
+    // esc to return to the transcript they were reading, and the pick has already been
+    // recorded by then — the extra key does nothing but undo the errand.
+    let s = opened()
+    if (!s.model) throw new Error('panel missing')
+    s = appReducer(s, { type: 'modelKey', key: { input: 'z' } })
+    const res = appReducer(s, { type: 'modelKey', key: { return: true } })
+    expect(res.modelEffect).toEqual({ kind: 'pick', model: 'z' })
+    expect(res.overlay).toBeNull()
+    expect(res.model).toBeNull()
+  })
+
+  it('esc still closes, and records no pick', () => {
+    const res = appReducer(opened(), { type: 'modelKey', key: { escape: true } })
+    expect(res.modelEffect).toEqual({ kind: 'close' })
+    expect(res.overlay).toBeNull()
+    expect(res.model).toBeNull()
+  })
+
+  it('a key that picks nothing leaves the panel open', () => {
+    // Moving the cursor or typing is not a decision; only enter and esc leave.
+    const res = appReducer(opened(), { type: 'modelKey', key: { downArrow: true } })
+    expect(res.overlay).toBe(MODEL_UI)
+    expect(res.model).not.toBeNull()
   })
 })

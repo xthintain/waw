@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { COLS, at, providerRow, row, rowWithRight } from '../src/config/panel-columns.js'
+import { COLS, at, modelRow, providerRow, row, rowWithRight } from '../src/config/panel-columns.js'
 import { strWidth } from '../src/lib/ea-width.js'
 
 /** Where does the cell that starts with `needle` begin? */
@@ -99,5 +99,65 @@ describe('the panel’s columns line up by construction', () => {
   it('at() never returns a column past its target when the text already overruns', () => {
     // Overrun is allowed (the next column moves); a negative pad is not.
     expect(at(4, 'a-very-long-label', 0)).toBe('a-very-long-label')
+  })
+})
+
+describe('the /model rows keep the source label off the model id', () => {
+  it('separates the id from its source when the id is longer than the column', () => {
+    // The regression this exists for, seen in a real terminal: the id overran its slot,
+    // the pad clamped to zero, and the row read `deepseek-ai/DeepSeek-V4.1-Flashendpoint`
+    // — two cells fused into one word. The same fault `providerRow` was written to stop.
+    const line = modelRow({ mark: '○', id: 'deepseek-ai/DeepSeek-V4.1-Flash', source: 'endpoint' })
+    expect(line).toContain('deepseek-ai/DeepSeek-V4.1-Flash endpoint')
+    expect(line).not.toContain('Flashendpoint')
+  })
+
+  it('separates them for every shipped model name', () => {
+    // Every one of these is a real row from the endpoint, and every one overruns the
+    // default slot — so the guard has to hold for all of them, not just the longest.
+    const ids = [
+      'deepseek-ai/DeepSeek-V4-Flash-0731',
+      'deepseek-ai/DeepSeek-V4.1-Flash',
+      'DeepSeek-V4.1-Flash',
+      'deepseek-ai/DeepSeek-V4-Flash-Vision-Exp',
+    ]
+    for (const id of ids) {
+      const line = modelRow({ mark: '○', id, source: 'endpoint' })
+      expect(line).toContain(`${id} endpoint`)
+      expect(line).not.toContain('endpoint '.repeat(1) + 'endpoint')
+      expect(line.endsWith('endpoint')).toBe(true)
+    }
+  })
+
+  it('leaves no trailing gap on the row that is in force', () => {
+    // 'in force' carries no label, so nothing may be padded after the id.
+    const line = modelRow({ mark: '●', id: 'deepseek-chat', source: 'in force' })
+    expect(line.endsWith(' ')).toBe(false)
+    expect(line).toContain('deepseek-chat')
+  })
+
+  it('starts every row at the marker column', () => {
+    for (const line of [
+      modelRow({ mark: '›', id: 'a', source: 'preset' }),
+      modelRow({ mark: '○', id: 'deepseek-ai/DeepSeek-V4.1-Flash', source: 'endpoint' }),
+    ]) {
+      expect(strWidth(line.slice(0, line.search(/[›●○]/)))).toBe(COLS.marker)
+    }
+  })
+
+  it('puts the source label ON the value column when the id fits', () => {
+    // The aligned case, and the one a pad computed from the wrong origin silently
+    // drifts by one: the label lines up with the filter line's value, not near it.
+    const line = modelRow({ mark: '○', id: 'short', source: 'preset' })
+    expect(line.indexOf('preset')).toBe(COLS.value)
+  })
+
+  it('pushes the label one space past an id that overran, keeping them apart', () => {
+    // Overrun is allowed; a collision is not. The id ends where it ends and the label
+    // follows one space later — never fused, and never a negative pad.
+    const id = 'deepseek-ai/DeepSeek-V4.1-Flash'
+    const line = modelRow({ mark: '○', id, source: 'endpoint' })
+    const end = COLS.marker + strWidth('○') + strWidth(id)
+    expect(line.indexOf('endpoint')).toBe(end + 1)
   })
 })
