@@ -19,7 +19,9 @@ import { buildToolInventory } from '../input/toolIndex.js'
 import type { ToolEntry } from '../input/toolIndex.js'
 import type { ServerDraft } from '../plugin/server-draft.js'
 import type { ModuleHandle } from '../plugin/module-handle.js'
-import { compactToTarget } from '../agent/context.js'
+import type { ModuleRegistry } from '../core/registry.js'
+import { staticModuleFallback } from '../core/modules/builtin.js'
+import { compactToTarget, tokenCount } from '../agent/context.js'
 import { resolveLlm } from '../agent/llm.js'
 import { saveConfig } from '../config/index.js'
 import { readProviders, activeProvider } from '../config/provider-choices.js'
@@ -162,6 +164,23 @@ export interface Feed {
    * cleanup threw or was never returned.
    */
   dropPluginStages?(name: string): void
+  /**
+   * Register the built-in modules into a registry the bootstrap owns.
+   *
+   * The bootstrap builds the registry, so it needs to know what the program is
+   * made of when no manager supplies a set. The feed is what holds those parts
+   * (the registry, the surface, the executor), so it is the only thing that can
+   * describe them.
+   */
+  registerBuiltinModules?(into: ModuleRegistry): void
+  /**
+   * Take the module set the bootstrap produced as this session's own.
+   *
+   * The point of the whole exercise: until this lands, the composition's registry
+   * is empty and the manager's list is a report rather than a fact. After it, the
+   * set a user edited in `core-manager.plugin.mjs` is the set the program has.
+   */
+  adoptModules?(registry: ModuleRegistry): void
   /**
    * Perform one management action on a tool server and report what happened.
    *
@@ -508,6 +527,40 @@ export function kernelFeed(config?: AppConfig): Feed {
     },
     dropPluginStages(name) {
       kernel.moduleBridge.removeAllFor(name)
+    },
+    registerBuiltinModules(into) {
+      // The built-ins, described from what the feed actually holds — not from a
+      // list in another file that could drift away from it.
+      staticModuleFallback(into, {
+        llm: kernel.modules.get('llm') ?? null,
+        registry: kernel.registry,
+        surface: kernel.surface,
+        executor: kernel.executor,
+        compaction: { compact: compactToTarget as never, count: tokenCount as never },
+        hitl: null,
+        shell: null,
+        prompt: null,
+        session: null,
+      })
+    },
+    adoptModules(registry) {
+      // Filled by REFERENCE, so the composition (which holds this same object)
+      // sees the manager's set without being rebuilt — and rebuilding would
+      // recreate the plugin hub and orphan every child process already started.
+      try {
+        kernel.modules.adopt(registry)
+      } catch (err) {
+        // Already has a set: a second bootstrap (a React double-invoke in dev)
+        // must not be able to rearrange a running program's modules.
+        emit({
+          type: 'block',
+          block: {
+            kind: 'meta',
+            err: false,
+            text: `模块集未替换：${err instanceof Error ? err.message : String(err)}`,
+          },
+        })
+      }
     },
     async addPlugin(draft) {
       try {

@@ -130,6 +130,25 @@ export class ModuleRegistry {
   }
 
   /**
+   * Take on every module another registry holds, and its enable/disable flags.
+   *
+   * Why not just replace the object: the composition holds THIS registry by
+   * reference, and the chains a plugin inserted into were resolved against it.
+   * Swapping the object would leave the old one in the composition's hands and
+   * the new one in nobody's — two module sets, one of them invisible.
+   *
+   * Refuses if this registry is not empty. A merge would raise the question of
+   * which side wins on a clash, and there is no good answer: the caller either
+   * has a set already (in which case adopting is a mistake) or does not.
+   */
+  adopt(other: ModuleRegistry): void {
+    if (this.entries.size > 0) {
+      throw new Error('cannot adopt into a registry that already holds modules')
+    }
+    for (const [id, e] of other.entries) this.entries.set(id, e)
+  }
+
+  /**
    * Everything wrong with the current set, in one list.
    *
    * Returns ALL issues rather than the first: a person who disabled two modules

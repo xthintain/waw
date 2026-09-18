@@ -164,6 +164,21 @@ export function createComposition(
      * composition has no screen — so it reports and the feed renders.
      */
     onModuleRefusal?: (refusal: StageRefusal) => void
+    /**
+     * The module registry, already built by `core/bootstrap`.
+     *
+     * Injected rather than constructed here, and that is the whole design: the
+     * manager is a PLUGIN, so building the registry needs to load a file — which
+     * is async, and belongs at the app's boot where the other async work is.
+     * This function stays synchronous and pure, and a caller that has no module
+     * system passes nothing and gets the built-ins.
+     *
+     * The registry is held by REFERENCE and filled later (`adoptModules` on the
+     * feed), which is what lets the manager's set become the program's without
+     * rebuilding the kernel — and rebuilding would recreate the plugin hub and
+     * orphan every child process the session had started.
+     */
+    modules?: ModuleRegistry
   } = {},
 ): KernelComposition {
   const registry = new ToolRegistry()
@@ -172,7 +187,11 @@ export function createComposition(
   // The module system. Built before the tools so that the pipelines it hands out
   // exist before anything can ask to insert into them — a plugin loaded at boot
   // must find a chain, not a promise of one.
-  const modules = new ModuleRegistry()
+  //
+  // The registry comes from the caller when it has one (a booted program) and is
+  // built empty when it does not (a test). Empty rather than pre-filled: this
+  // function must not decide the module set, or the manager could not change it.
+  const modules = opts.modules ?? new ModuleRegistry()
   // The one pipeline there is so far. More arrive as more of the agent is
   // wrapped; each is a named entry here and nothing else changes.
   const itemToBlock = opts.itemToBlock ?? defaultItemChain()

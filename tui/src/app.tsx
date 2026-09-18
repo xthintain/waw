@@ -39,6 +39,8 @@ import { readLlmFileBlock, saveConfig } from './config/index.js'
 import { STREAM_LEADING } from './stream/leading.js'
 import type { PluginUICtx } from './plugin/model.js'
 import { loadPlugins, EMPTY_MODULE_HANDLE } from './plugin/loader.js'
+import { bootstrap } from './core/bootstrap.js'
+import { loadCoreManager } from './core/manager-loader.js'
 import { compactNote } from './agent/context.js'
 import { resolveConfigDir } from './config/index.js'
 
@@ -218,8 +220,36 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     let loaded: Awaited<ReturnType<typeof loadPlugins>> | null = null
     let cancelled = false
     void (async () => {
+      const dir = join(resolveConfigDir(), 'plugins')
+
+      // The module set, BEFORE the plugins are loaded: the manager fills the
+      // registry, and a plugin that inserts a stage asks the registry what is
+      // there. Loading them the other way round would have every plugin see an
+      // empty program and conclude this build has no pipelines.
+      //
+      // The outcome is appended rather than assumed. A fallback is not a failure
+      // — the program runs either way — but a session quietly missing its manager
+      // is one whose module list nobody could explain, and `/modules` would show
+      // a set that does not match the file the user edited.
+      // The outcome is reported only when it is NOTEWORTHY. A manager that was
+      // never installed is the ordinary first-run state — saying so would open
+      // every fresh session with a message about a file that was never meant to
+      // exist. A manager that is present and broken IS worth saying, because it
+      // means the file the user edited is not the file that ran, which they
+      // cannot deduce from the program continuing to work.
+      const boot = await bootstrap({
+        loadManager: () => loadCoreManager(dir),
+        registerFallback: (r) => feed.registerBuiltinModules?.(r),
+        onDegraded: (reason) =>
+          dispatch({
+            type: 'append',
+            block: { kind: 'meta', err: false, text: `模块降级：${reason}` },
+          }),
+      })
+      feed.adoptModules?.(boot.registry)
+
       const res = await loadPlugins({
-        dir: join(resolveConfigDir(), 'plugins'),
+        dir,
         host,
         servers: () => feed.pluginServers?.() ?? [],
         addServer: (draft) => feed.addPlugin?.(draft) ?? Promise.resolve({ ok: false }),

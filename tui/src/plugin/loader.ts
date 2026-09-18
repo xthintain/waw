@@ -173,11 +173,26 @@ export const EMPTY_MODULE_HANDLE: ModuleHandle = {
 /** The marker that makes a file a plugin rather than a plugin's helper. */
 export const PLUGIN_SUFFIX = '.plugin.mjs'
 
+/**
+ * Plugin files that are NOT UI plugins, and must not be loaded as one.
+ *
+ * The core manager lives in the same directory (it ships as an example, and a
+ * user copies it to the same place) but takes a different contract: it is handed
+ * a registry to fill, not a UI kit and a mount. Loading it here would give it a
+ * `PluginApi` with no `register`, and it would fail with "modules.register is not
+ * a function" — a message about the wrong thing entirely.
+ *
+ * A fixed exclusion rather than a manifest: the manager is a fixed point (see
+ * `core/manager-loader.ts`) and its filename is already fixed, so a second
+ * convention for the same fact would be one more thing to keep in step.
+ */
+const NOT_UI_PLUGINS = new Set(['core-manager.plugin.mjs'])
+
 /** Plugin files, in a stable order so a UI's slot does not depend on readdir. */
 function listPluginFiles(dir: string): string[] {
   try {
     return readdirSync(dir)
-      .filter((f) => f.endsWith(PLUGIN_SUFFIX))
+      .filter((f) => f.endsWith(PLUGIN_SUFFIX) && !NOT_UI_PLUGINS.has(f))
       .sort()
   } catch {
     return [] // no plugin directory is the normal first-run state
