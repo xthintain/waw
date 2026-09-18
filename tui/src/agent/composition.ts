@@ -223,6 +223,15 @@ export function createComposition(
   // wrapped; each is a named entry here and nothing else changes.
   const itemToBlock = opts.itemToBlock ?? defaultItemChain()
   /**
+   * Is markdown normalization live, asked at the moment a block arrives?
+   *
+   * Reads the REGISTRY rather than the markdown connector, which is built further
+   * down: the connector would have to be captured before it exists, and the
+   * absent-is-not-off rule has to be spelled out either way. Same rule the
+   * connectors use — no declaration means nobody said, not "off".
+   */
+  const liveMarkdown = (): boolean => !modules.has('markdown') || modules.isEnabled('markdown')
+  /**
    * Markdown normalization sits IN the chain, not at the viewport.
    *
    * It has to be here rather than in `Stream.tsx` for a reason that file has been
@@ -235,20 +244,33 @@ export function createComposition(
    * downstream — measurement, drawing, the snapshot — sees the same string. That
    * is also what makes the switch real: a block that skipped normalization
    * carries raw text everywhere, which is what "off" should look like.
+   *
+   * INSTALLED UNCONDITIONALLY, and the switch is read INSIDE the stage. This was
+   * a conditional insert and it was wrong in the same way the shell tool was: at
+   * this point the registry is still EMPTY, because the module set arrives later
+   * when `bootstrap` hands the manager's registry over and the feed adopts it.
+   * So `isEnabled('markdown')` was false every time and the stage was NEVER
+   * installed — markdown normalization was silently off for the entire
+   * module-system path, which no test caught because every test passes `modules`
+   * in directly and takes the one order where the condition happens to hold.
+   *
+   * Reading it inside the stage fixes both directions at once: the stage is
+   * always present, so flipping the module off stops normalizing on the next
+   * item rather than requiring a restart — which a conditional insert cannot do,
+   * since a chain stage is installed once and has no removal path here.
    */
-  if (modules.has('markdown') && modules.isEnabled('markdown')) {
-    itemToBlock.insert({
-      id: 'markdown.normalize',
-      stage: (item, next) => {
-        const block = next(item)
-        // Only text: a thinking block is the model reasoning with itself, and
-        // rewriting it would make the transcript lie about what it thought.
-        return block && block.kind === 'text' && typeof block.text === 'string'
-          ? { ...block, text: normalizeAssistantMarkdown(block.text) }
-          : block
-      },
-    })
-  }
+  itemToBlock.insert({
+    id: 'markdown.normalize',
+    stage: (item, next) => {
+      const block = next(item)
+      if (!liveMarkdown()) return block
+      // Only text: a thinking block is the model reasoning with itself, and
+      // rewriting it would make the transcript lie about what it thought.
+      return block && block.kind === 'text' && typeof block.text === 'string'
+        ? { ...block, text: normalizeAssistantMarkdown(block.text) }
+        : block
+    },
+  })
   const chains = (): Record<string, AnyChain | undefined> => ({ itemToBlock })
   const moduleBridge = new PluginModuleBridge({
     registry: modules,
