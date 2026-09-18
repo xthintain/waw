@@ -134,3 +134,36 @@ describe('the module set at composition time', () => {
     expect(off.connectors.prompt.build('base', 'project')).toBe('base')
   })
 })
+
+describe('the extern switch, through the surface', () => {
+  const registryWith = (off: string[] = []) => {
+    const r = new ModuleRegistry()
+    for (const id of ['shell', 'prompt', 'extern', 'tools']) {
+      r.register({ meta: { id, required: false, summary: id }, api: null }, !off.includes(id))
+    }
+    return r
+  }
+
+  it('advertises no external tool when the module is off', () => {
+    // The connector stands in for the hub at the SURFACE, so this is where the
+    // switch has to bite: `tool::search` must not find what `tool::load` cannot
+    // admit. Handing the hub over directly would have left the catalogue
+    // reachable with the module off — the switch not working.
+    const off = createComposition(cfg, { modules: registryWith(['extern']) })
+    expect(off.connectors.extern.isLoaded('anything')).toBe(false)
+    expect(off.connectors.extern.listLoaded()).toEqual([])
+  })
+
+  it('reports the module state honestly either way', () => {
+    const on = createComposition(cfg, { modules: registryWith() })
+    const off = createComposition(cfg, { modules: registryWith(['extern']) })
+    expect(on.connectors.extern.enabled()).toBe(true)
+    expect(off.connectors.extern.enabled()).toBe(false)
+  })
+
+  it('still composes when the module was never declared', () => {
+    // Absent is not off: a bare composition keeps the catalogue reachable.
+    const c = createComposition(cfg, { modules: new ModuleRegistry() })
+    expect(c.connectors.extern.enabled()).toBe(true)
+  })
+})

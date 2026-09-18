@@ -87,10 +87,45 @@ export interface MarkdownConnector {
   enabled(): boolean
 }
 
+/**
+ * Extern — the external tool catalogue.
+ *
+ * Typed to MIRROR the two structural views the tool path already declared
+ * (`ExternSurface` in tool-surface, `ExternToolGate` in tool-executor) rather
+ * than with `unknown`. That is not decoration: the connector is handed to those
+ * two in place of the hub, so its shapes have to BE theirs — and precise types
+ * mean the substitution is checked by the compiler instead of by a cast.
+ */
+export interface ExternToolShape {
+  name: string
+  description?: string
+  // Exactly the shape `ToolDefinition['inputSchema']` has — `properties` as a
+  // Record, not `unknown`. Widening it would compile, and would then refuse the
+  // substitution at the one place it matters: the connector is handed to the
+  // surface and the executor IN PLACE OF the hub, so its shapes must BE theirs
+  // and the compiler should prove it rather than a cast asserting it.
+  inputSchema: { type: 'object'; properties?: Record<string, unknown>; required?: string[] }
+  serverId: string
+  serverName: string
+}
+
+/**
+ * Exactly the MCP-shaped result `CallToolResult` is — including its
+ * discriminated union.
+ *
+ * A looser `{ type: string; text?: string }` would compile here and fail at the
+ * substitution, which is the right place for it to fail: the executor expects the
+ * union, and a connector that cannot satisfy it is not a stand-in for the hub.
+ */
+export interface ExternCallResult {
+  content: Array<{ type: 'text'; text: string } | { type: 'json'; json: unknown }>
+  isError?: boolean
+}
+
 export interface ExternConnector {
   isLoaded(name: string): boolean
-  listLoaded(): unknown[]
-  call(name: string, args: Record<string, unknown>): Promise<unknown>
+  listLoaded(): ExternToolShape[]
+  call(name: string, args: Record<string, unknown>): Promise<ExternCallResult>
   enabled(): boolean
 }
 
@@ -150,8 +185,8 @@ export interface ConnectorDeps<Msg> {
   markdown?: (text: string) => string
   extern?: {
     isLoaded(name: string): boolean
-    listLoaded(): unknown[]
-    call(name: string, args: Record<string, unknown>): Promise<unknown>
+    listLoaded(): ExternToolShape[]
+    call(name: string, args: Record<string, unknown>): Promise<ExternCallResult>
   }
   shell?: unknown
   hitl?: unknown

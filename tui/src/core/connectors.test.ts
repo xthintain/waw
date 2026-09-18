@@ -38,8 +38,18 @@ function deps(off: string[] = [], over: Record<string, unknown> = {}) {
     markdown: vi.fn((t: string) => t.toUpperCase()),
     extern: {
       isLoaded: vi.fn(() => true),
-      listLoaded: vi.fn(() => [{ name: 'x' }]),
-      call: vi.fn(async () => ({ ok: true })),
+      // The FULL shape, because the connector stands in for the hub at the
+      // surface and the executor — a mock that satisfied a looser type would
+      // prove nothing about that substitution.
+      listLoaded: vi.fn(() => [
+        {
+          name: 'x',
+          inputSchema: { type: 'object' as const },
+          serverId: 's',
+          serverName: 's',
+        },
+      ]),
+      call: vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'ok' }] })),
     },
     session: vi.fn(),
     ...over,
@@ -135,7 +145,7 @@ describe('extern', () => {
   it('reports loaded tools when on', () => {
     const c = createConnectors<'m'>(deps())
     expect(c.extern.isLoaded('x')).toBe(true)
-    expect(c.extern.listLoaded()).toEqual([{ name: 'x' }])
+    expect(c.extern.listLoaded().map((t) => t.name)).toEqual(['x'])
   })
 
   it('reports NOTHING loaded when off', () => {
@@ -155,7 +165,9 @@ describe('extern', () => {
 
   it('calls through when on', async () => {
     const c = createConnectors<'m'>(deps())
-    await expect(c.extern.call('x', {})).resolves.toEqual({ ok: true })
+    await expect(c.extern.call('x', {})).resolves.toEqual({
+      content: [{ type: 'text', text: 'ok' }],
+    })
   })
 })
 

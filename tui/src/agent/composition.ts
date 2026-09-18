@@ -249,11 +249,6 @@ export function createComposition(
     ...(opts.onModuleRefusal ? { onRefusal: opts.onModuleRefusal } : {}),
   })
 
-  // The surface reads BOTH catalogues: built-ins from the registry, external
-  // tools from the hub (only the ones `tool::load` has admitted). Handing it the
-  // hub as a structural view is what keeps this file from importing MCP.
-  const surface = new RunToolSurface(registry, plugins)
-  const executor = new ToolExecutor(registry, surface, plugins)
   const llm = resolveLlm(config, opts.reasoningEffort)
 
   /**
@@ -264,6 +259,9 @@ export function createComposition(
    * Built once but read per call: each connector asks the registry at the moment
    * it is consulted, which is what `autoCompact` (a boolean frozen at boot) could
    * not do.
+   *
+   * Built BEFORE the surface and the executor, because they take the extern
+   * connector where they used to take the hub — see below.
    */
   const connectors = createConnectors<LlmMessage>({
     registry: modules,
@@ -280,6 +278,15 @@ export function createComposition(
     // two disagreed about the same module.
     ...(opts.sessionSink ? { session: opts.sessionSink } : {}),
   })
+
+  // The surface reads BOTH catalogues: built-ins from the registry, external
+  // tools from the hub (only the ones `tool::load` has admitted). It is handed
+  // the extern CONNECTOR rather than the hub — the connector already has the
+  // `ExternSurface` shape, and going through it is what makes the extern switch
+  // live. Handing over the hub directly would mean `tool::search` still found
+  // tools with the module off, which is the switch not working.
+  const surface = new RunToolSurface(registry, connectors.extern)
+  const executor = new ToolExecutor(registry, surface, connectors.extern)
 
   // The SHELL tool is conditional, and registering it conditionally is the point:
   // a tool that exists but always refuses is worse than an absent one, because
