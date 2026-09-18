@@ -22,8 +22,13 @@ import { sdkTransports } from '../plugin-hub/sdk-transports.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { PluginServer, ServerStatus } from '../plugin-hub/types.js'
 import type { RunParams, OpenAiTool, StreamBlock } from './types.js'
+import type { LlmMessage } from '@waw/llm-compat'
 import type { AgentEvent } from '../feed/events.js'
 import { ModuleRegistry } from '../core/registry.js'
+import { createConnectors } from '../core/connectors.js'
+import type { Connectors } from '../core/connectors.js'
+import { compactToTarget, tokenCount } from './context.js'
+import { normalizeAssistantMarkdown } from '../lib/normalize-markdown.js'
 import type { Chain } from '../core/chain.js'
 import { PluginModuleBridge, type AnyChain, type StageRefusal } from '../plugin/module-bridge.js'
 import type { LlmStreamItem } from '@waw/llm-compat'
@@ -46,6 +51,11 @@ export interface KernelComposition {
   moduleBridge: PluginModuleBridge
   /** The named pipelines, for the bridge to resolve a plugin's request against. */
   chains(): Record<string, AnyChain | undefined>
+  /**
+   * The capability surface, so the feed can reach an optional module the same way
+   * the runner does — through a connector that honours the switch.
+   */
+  connectors: Connectors<LlmMessage>
   toolsOpenAi(): OpenAiTool[]
   run(
     runParams: Omit<RunParams, 'workspaceRoot' | 'systemPrompt' | 'tools'>,
@@ -209,6 +219,25 @@ export function createComposition(
   const executor = new ToolExecutor(registry, surface, plugins)
   const llm = resolveLlm(config, opts.reasoningEffort)
 
+  /**
+   * The connectors — the surface every consumer of an optional capability goes
+   * through, so a switch flipped in `/modules` is honoured where the capability
+   * is USED rather than only where it is displayed.
+   *
+   * Built once but read per call: each connector asks the registry at the moment
+   * it is consulted, which is what `autoCompact` (a boolean frozen at boot) could
+   * not do.
+   */
+  const connectors = createConnectors<LlmMessage>({
+    registry: modules,
+    compaction: {
+      compact: (m, cap, threshold) => compactToTarget(m, cap, threshold),
+      count: (m) => tokenCount(m),
+    },
+    markdown: (text) => normalizeAssistantMarkdown(text),
+    extern: plugins,
+  })
+
   registerShellExecTool(registry, config.shellPolicy)
   registerFsReadFileTool(registry, config.workspaceRoot)
   registerFsWriteFileTool(registry, config.workspaceRoot)
@@ -234,6 +263,7 @@ export function createComposition(
     modules,
     moduleBridge,
     chains,
+    connectors,
     toolsOpenAi: () => surface.toOpenAiTools(),
     run(runParams) {
       // Read the swappable settings HERE, not at composition time: this is what lets
@@ -254,6 +284,9 @@ export function createComposition(
           contextTokens: rt?.contextTokens ?? contextTokens,
           autoCompact: rt?.autoCompact ?? true,
           compactThreshold: rt?.compactThreshold ?? 0.85,
+          // The CAPABILITY, so a module switched off mid-session is honoured on
+          // the next turn — `autoCompact` alone could never say that.
+          compaction: connectors.compaction,
           // Handed in by reference, not copied: a stage a plugin inserts while a
           // run is in flight must take effect on the next item, which is what a
           // plugin toggled from the panel needs.

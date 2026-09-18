@@ -12,6 +12,7 @@ import { coalesceBlocks } from './snapshot.js'
 import type { QueuedUserInput } from './action-queue.js'
 import { fmtMs } from '../lib/format.js'
 import { createChain, type Chain } from '../core/chain.js'
+import type { CompactionConnector } from '../core/connectors.js'
 
 /**
  * Text length at which a single-frame stream is worth calling out: below this
@@ -53,6 +54,19 @@ export interface RunnerDeps {
   autoCompact?: boolean
   /** The fraction of the budget that triggers it. */
   compactThreshold?: number
+  /**
+   * Compaction as a CAPABILITY, rather than a pair of settings frozen at boot.
+   *
+   * `autoCompact` says whether to compact but cannot say whether the capability
+   * is there: it is read once at composition time, so a module switched off later
+   * never reaches this loop. The connector is asked PER TURN instead, and returns
+   * null when compaction is off — the same "send them as they are" answer this
+   * code already handles for "under the threshold".
+   *
+   * When present it wins over `autoCompact`, which stays for callers that predate
+   * the module system.
+   */
+  compaction?: CompactionConnector<LlmMessage>
   /**
    * The pluggable stage between the LLM's stream and the UI.
    *
@@ -113,8 +127,15 @@ async function* llmTurn(
   // Said out loud, because it is the one thing the agent does that DELETES
   // information: a context that quietly drops tool results behind the user's back is
   // its own kind of lie, and the drop is also why the next answer may be worse.
-  const report =
-    deps.autoCompact === false
+  //
+  // Asked of the CONNECTOR when there is one, so a module switched off mid-session
+  // is honoured HERE rather than only in the panel. The connector returns null when
+  // compaction is off, which reads identically to "under the threshold" — both mean
+  // send the messages as they are, and compaction is the one thing whose
+  // off-direction must delete nothing.
+  const report = deps.compaction
+    ? deps.compaction.compact(messages, deps.contextTokens, deps.compactThreshold)
+    : deps.autoCompact === false
       ? null // the user turned the automatic pass off; /compact still works on demand
       : compactToTarget(messages, deps.contextTokens, deps.compactThreshold)
   if (report)

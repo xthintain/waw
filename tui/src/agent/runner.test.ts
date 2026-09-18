@@ -10,6 +10,10 @@ import type { LlmMessage } from '@waw/llm-compat'
 import type { LlmProvider } from './llm.js'
 import type { AgentEvent } from '../feed/events.js'
 import { ActionQueue } from './action-queue.js'
+import { ModuleRegistry } from '../core/registry.js'
+import { createConnectors } from '../core/connectors.js'
+import { compactToTarget, tokenCount } from './context.js'
+import type { RunnerDeps } from './runner.js'
 
 type AssistantMsg = Extract<LlmMessage, { role: 'assistant' }>
 
@@ -440,5 +444,101 @@ describe('the llm → ui chain', () => {
       .filter((e) => e.type === 'block' && e.block.kind === 'text')
       .map((e) => (e as { block: { text: string } }).block.text)
     expect(text).toEqual(['MARKED'])
+  })
+})
+
+/**
+ * The module switch reaching the agent loop.
+ *
+ * This is what the connector exists for. `autoCompact` was a boolean read once at
+ * composition time, so a module turned off in `/modules` never reached the loop —
+ * the panel would say `off` and compaction would keep running. The connector is
+ * asked PER TURN instead, and these tests are the difference.
+ */
+describe('the compaction switch reaches the runner', () => {
+  /** A conversation long enough that compaction has something to drop. */
+  const longConversation = (): LlmMessage[] =>
+    Array.from({ length: 40 }, (_, i) => ({
+      role: 'tool' as const,
+      tool_call_id: `t${i}`,
+      content: 'x'.repeat(2000),
+    }))
+
+  /** Run one turn and report whether a compaction meta block was emitted. */
+  async function compactsWith(connector: RunnerDeps['compaction']): Promise<boolean> {
+    const deps: ReturnType<typeof buildDeps> & { compaction?: RunnerDeps['compaction'] } = {
+      ...buildDeps(),
+      contextTokens: 500, // small, so the threshold is crossed immediately
+      ...(connector ? { compaction: connector } : {}),
+    }
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: longConversation(),
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    return events.some(
+      (e) =>
+        e.type === 'block' &&
+        e.block.kind === 'meta' &&
+        typeof e.block.text === 'string' &&
+        e.block.text.includes('压缩'),
+    )
+  }
+
+  it('compacts when the module is ON', async () => {
+    const registry = new ModuleRegistry()
+    registry.register({ meta: { id: 'compaction', required: false, summary: 'c' }, api: null })
+    const c = createConnectors<LlmMessage>({
+      registry,
+      compaction: {
+        compact: (m, cap, t) => compactToTarget(m, cap, t),
+        count: (m) => tokenCount(m),
+      },
+    })
+    expect(await compactsWith(c.compaction)).toBe(true)
+  })
+
+  it('does NOT compact when the module is OFF', async () => {
+    // The claim: the switch changes behaviour, not just the panel.
+    const registry = new ModuleRegistry()
+    registry.register({ meta: { id: 'compaction', required: false, summary: 'c' }, api: null })
+    registry.setEnabled('compaction', false)
+    const c = createConnectors<LlmMessage>({
+      registry,
+      compaction: {
+        compact: (m, cap, t) => compactToTarget(m, cap, t),
+        count: (m) => tokenCount(m),
+      },
+    })
+    expect(await compactsWith(c.compaction)).toBe(false)
+  })
+
+  it('honours a switch flipped at ANY time, because it is read per turn', async () => {
+    // Not "off from the start" — flipped after the connectors were built, which
+    // is the case a frozen boolean could never handle.
+    const registry = new ModuleRegistry()
+    registry.register({ meta: { id: 'compaction', required: false, summary: 'c' }, api: null })
+    const c = createConnectors<LlmMessage>({
+      registry,
+      compaction: {
+        compact: (m, cap, t) => compactToTarget(m, cap, t),
+        count: (m) => tokenCount(m),
+      },
+    })
+    expect(await compactsWith(c.compaction)).toBe(true)
+    registry.setEnabled('compaction', false)
+    expect(await compactsWith(c.compaction)).toBe(false)
+  })
+
+  it('still compacts the OLD way when no connector is supplied', async () => {
+    // Callers that predate the module system keep working — the switch is
+    // additive, not a replacement.
+    expect(await compactsWith(undefined)).toBe(true)
   })
 })

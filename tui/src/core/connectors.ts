@@ -1,0 +1,228 @@
+/**
+ * Connectors — the thing that makes a module switch MEAN something.
+ *
+ * A module is a DECLARATION: an id, whether it is required, what it needs. That
+ * is enough for the manager to assemble a program and for `/modules` to draw it,
+ * but on its own it changes nothing — nothing reads the switch.
+ *
+ * A connector is the other half: the small, typed surface the code that USES a
+ * capability goes through, so that the switch is consulted at the moment of use
+ * rather than captured once at boot.
+ *
+ * WHY NOT JUST PASS THE OBJECT
+ *
+ * The obvious shape — hand the runner the compaction function and let it call it
+ * — makes the switch invisible: the function is captured at composition time and
+ * a later change never reaches it. That is not hypothetical; it is what
+ * `deps.autoCompact` was, a boolean read once and then frozen.
+ *
+ * So each connector answers a question at the moment it is asked:
+ *
+ *     compaction.compact(messages, cap)   // returns null when it is OFF
+ *
+ * The OFF case is the connector's business, not the caller's. A caller that had
+ * to check `isEnabled('compaction')` first would have the rule in two places, and
+ * the second place would eventually be forgotten.
+ *
+ * HOW THE "OFF" BEHAVIOUR IS CHOSEN
+ *
+ * Per capability, because "off" means something different for each — and getting
+ * it wrong would be a silent behaviour change rather than a missing feature:
+ *
+ *   · compaction OFF  → compact() returns null. The context grows. Nothing is
+ *     deleted, which is the safe direction: compaction is the one thing the
+ *     agent does that destroys information.
+ *   · markdown OFF    → normalize() returns its input unchanged. Raw text
+ *     reaches the viewport, which is exactly what "off" should look like.
+ *   · extern OFF      → the gate reports nothing loaded and refuses calls. The
+ *     catalogue is not reachable, and the refusal says so.
+ *   · shell OFF       → exec() refuses with a reason rather than running.
+ *   · hitl OFF        → approval() returns "allowed", because a gate that is off
+ *     does not block. DANGEROUS, and the module's summary says so.
+ *   · session OFF     → save() is a no-op and reports that it did not persist.
+ *   · prompt OFF      → build() returns the base prompt with no project block.
+ *
+ * A connector NEVER silently does nothing in a way that looks like success. Where
+ * "off" produces a plausible-looking result (session save), it says so in the
+ * return value — the caller is told, even if it chooses not to care.
+ */
+import type { ModuleRegistry } from './registry.js'
+
+/**
+ * Compaction, as the runner reaches it.
+ *
+ * The generic is the MESSAGE type, not the array: a connector is written against
+ * "a conversation message", and an array of them is what it is handed. Naming the
+ * array here would make every call site wrap and unwrap for no reason.
+ *
+ * `compact` returning `null` is the existing contract for "nothing to do", which
+ * makes OFF indistinguishable from "under the threshold" — deliberately. Both
+ * mean the same thing to the caller (send the messages as they are), and giving
+ * OFF its own return shape would make every caller handle a case that behaves
+ * identically.
+ */
+export interface CompactionReport {
+  dropped: number
+  before: number
+  after: number
+}
+
+export interface CompactionConnector<Msg> {
+  compact(messages: Msg[], cap: number, threshold?: number): CompactionReport | null
+  count(messages: Msg[]): number
+  /** Whether the capability is live — for a caller that must say so. */
+  enabled(): boolean
+}
+
+export interface MarkdownConnector {
+  normalize(text: string): string
+  enabled(): boolean
+}
+
+export interface ExternConnector {
+  isLoaded(name: string): boolean
+  listLoaded(): unknown[]
+  call(name: string, args: Record<string, unknown>): Promise<unknown>
+  enabled(): boolean
+}
+
+export interface ShellConnector {
+  /** Whether the shell tool may run at all. */
+  enabled(): boolean
+}
+
+export interface HitlConnector {
+  /**
+   * Whether approval is required.
+   *
+   * When the module is OFF this returns `false` — a gate that is off does not
+   * block. Named for the question the caller has (`required()`), not for the
+   * module's state, so a call site reads as what it means.
+   */
+  required(): boolean
+  enabled(): boolean
+}
+
+export interface SessionConnector {
+  /** Persist, reporting whether it actually did. */
+  save(...args: unknown[]): { saved: boolean; reason?: string }
+  enabled(): boolean
+}
+
+export interface PromptConnector {
+  build(base: string, projectBlock: string): string
+  enabled(): boolean
+}
+
+/** Every connector a composition can hand out, by module id. */
+export interface Connectors<Msg = unknown> {
+  compaction: CompactionConnector<Msg>
+  markdown: MarkdownConnector
+  extern: ExternConnector
+  shell: ShellConnector
+  hitl: HitlConnector
+  session: SessionConnector
+  prompt: PromptConnector
+}
+
+/**
+ * The raw capabilities, as the composition holds them.
+ *
+ * Undefined members are allowed: a session without a shell has no `exec`, and the
+ * connector must still be constructible so the rest of the program works. The
+ * connector treats "not provided" and "turned off" the same way — both mean the
+ * capability is not available — because a caller has no use for the difference.
+ */
+export interface ConnectorDeps<Msg> {
+  registry: ModuleRegistry
+  compaction?: {
+    compact: (m: Msg[], cap: number, threshold?: number) => CompactionReport | null
+    count: (m: Msg[]) => number
+  }
+  markdown?: (text: string) => string
+  extern?: {
+    isLoaded(name: string): boolean
+    listLoaded(): unknown[]
+    call(name: string, args: Record<string, unknown>): Promise<unknown>
+  }
+  shell?: unknown
+  hitl?: unknown
+  session?: (...args: unknown[]) => unknown
+  prompt?: { build(base: string, projectBlock: string): string } | unknown
+}
+
+/** Is this module present AND switched on? The one question every connector asks. */
+const live = (r: ModuleRegistry, id: string) => r.has(id) && r.isEnabled(id)
+
+export function createConnectors<Msg>(deps: ConnectorDeps<Msg>): Connectors<Msg> {
+  const { registry, compaction, markdown, extern, session } = deps
+
+  return {
+    compaction: {
+      enabled: () => live(registry, 'compaction'),
+      // OFF returns null — the same "send them as they are" answer the caller
+      // already handles for "under the threshold". Compaction is the one thing
+      // the agent does that DELETES information, so the off-direction must be
+      // the one that deletes nothing.
+      compact: (messages, cap, threshold) =>
+        live(registry, 'compaction') && compaction
+          ? compaction.compact(messages, cap, threshold)
+          : null,
+      count: (messages) =>
+        live(registry, 'compaction') && compaction ? compaction.count(messages) : 0,
+    },
+
+    markdown: {
+      enabled: () => live(registry, 'markdown'),
+      // Identity when off: raw text reaches the viewport, which is what "off"
+      // should look like. Normalizing anyway would make the switch cosmetic.
+      normalize: (text) => (live(registry, 'markdown') && markdown ? markdown(text) : text),
+    },
+
+    extern: {
+      enabled: () => live(registry, 'extern'),
+      // Nothing is loaded when off, so `tool::load` cannot admit anything and
+      // `tool::call` refuses — the catalogue becomes unreachable without the
+      // call sites having to know about the switch.
+      isLoaded: (name) => (live(registry, 'extern') && extern ? extern.isLoaded(name) : false),
+      listLoaded: () => (live(registry, 'extern') && extern ? extern.listLoaded() : []),
+      call: async (name, args) => {
+        if (!live(registry, 'extern') || !extern) {
+          throw new Error(`the external tool catalogue is disabled, so ${name} cannot be called`)
+        }
+        return extern.call(name, args)
+      },
+    },
+
+    shell: {
+      enabled: () => live(registry, 'shell'),
+    },
+
+    hitl: {
+      enabled: () => live(registry, 'hitl'),
+      // OFF means no approval is required. Said plainly because it is the one
+      // switch that removes a safety net rather than a convenience.
+      required: () => live(registry, 'hitl'),
+    },
+
+    session: {
+      enabled: () => live(registry, 'session'),
+      // A no-op that REPORTS: the caller is told it did not persist, even if it
+      // chooses not to care. Silence here would make "the log is off" and "the
+      // log is broken" indistinguishable.
+      save: (...args) => {
+        if (!live(registry, 'session') || !session) {
+          return { saved: false, reason: 'the session log is disabled' }
+        }
+        session(...args)
+        return { saved: true }
+      },
+    },
+
+    prompt: {
+      enabled: () => live(registry, 'prompt'),
+      build: (base, projectBlock) =>
+        live(registry, 'prompt') ? `${base}\n\n${projectBlock}` : base,
+    },
+  }
+}
