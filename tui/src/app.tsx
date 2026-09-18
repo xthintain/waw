@@ -38,7 +38,7 @@ import { openPanel } from './config/panel-state.js'
 import { readLlmFileBlock, saveConfig } from './config/index.js'
 import { STREAM_LEADING } from './stream/leading.js'
 import type { PluginUICtx } from './plugin/model.js'
-import { loadPlugins } from './plugin/loader.js'
+import { loadPlugins, EMPTY_MODULE_HANDLE } from './plugin/loader.js'
 import { compactNote } from './agent/context.js'
 import { resolveConfigDir } from './config/index.js'
 
@@ -223,6 +223,11 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
         host,
         servers: () => feed.pluginServers?.() ?? [],
         addServer: (draft) => feed.addPlugin?.(draft) ?? Promise.resolve({ ok: false }),
+        // Per plugin, so the host can tell whose stage is whose — the feed owns
+        // the chains, so this is the seam that lets a plugin reach the pipeline
+        // the runner actually uses.
+        modules: (name) => feed.pluginModules?.(name) ?? EMPTY_MODULE_HANDLE,
+        removeStages: (name) => feed.dropPluginStages?.(name),
       })
       if (cancelled) {
         res.dispose()

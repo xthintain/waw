@@ -18,6 +18,7 @@ import type { ServerRow } from '../plugin/model.js'
 import { buildToolInventory } from '../input/toolIndex.js'
 import type { ToolEntry } from '../input/toolIndex.js'
 import type { ServerDraft } from '../plugin/server-draft.js'
+import type { ModuleHandle } from '../plugin/module-handle.js'
 import { compactToTarget } from '../agent/context.js'
 import { resolveLlm } from '../agent/llm.js'
 import { saveConfig } from '../config/index.js'
@@ -142,6 +143,25 @@ export interface Feed {
    * for them directly is how `/tools` came to render a demo list.
    */
   toolInventory?(): ToolEntry[]
+  /**
+   * The module handle for a plugin named `name`.
+   *
+   * A function of the name, not one shared handle: the host tracks what each
+   * plugin installed so unloading one removes exactly its own stages. The feed
+   * owns the kernel and therefore the chains, so the App reaches them through
+   * this seam rather than importing the composition.
+   *
+   * `undefined` when this feed has no module system — the loader then hands the
+   * plugin an empty handle that refuses every insert and says so.
+   */
+  pluginModules?(name: string): ModuleHandle | undefined
+  /**
+   * Drop every stage a plugin installed.
+   *
+   * Called by the loader on teardown, so it happens even for a plugin whose own
+   * cleanup threw or was never returned.
+   */
+  dropPluginStages?(name: string): void
   /**
    * Perform one management action on a tool server and report what happened.
    *
@@ -480,6 +500,14 @@ export function kernelFeed(config?: AppConfig): Feed {
         tools: kernel.registry.list(),
         servers: kernel.plugins.status().map(toServerRow),
       })
+    },
+    pluginModules(name) {
+      // The bridge is the kernel's, so a plugin's inserts land in the chains the
+      // RUNNER will use — not in a copy that only the plugin can see.
+      return kernel.moduleBridge.handle(name)
+    },
+    dropPluginStages(name) {
+      kernel.moduleBridge.removeAllFor(name)
     },
     async addPlugin(draft) {
       try {

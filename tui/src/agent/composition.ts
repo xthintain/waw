@@ -13,7 +13,7 @@ import { registerAskHumanTool } from './tools/ask-human.js'
 import { registerToolSearchLoadTools } from './tools/tool-search-load.js'
 import { buildSystemPrompt } from './system-prompt.js'
 import { collectAgentsMd } from './agents-md.js'
-import { runAgent } from './runner.js'
+import { runAgent, defaultItemChain } from './runner.js'
 import { PluginStore } from '../plugin-hub/store.js'
 import { PluginHub } from '../plugin-hub/hub.js'
 import { McpConnection } from '../plugin-hub/mcp-client.js'
@@ -21,8 +21,12 @@ import { buildTransport } from '../plugin-hub/transports.js'
 import { sdkTransports } from '../plugin-hub/sdk-transports.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { PluginServer, ServerStatus } from '../plugin-hub/types.js'
-import type { RunParams, OpenAiTool } from './types.js'
+import type { RunParams, OpenAiTool, StreamBlock } from './types.js'
 import type { AgentEvent } from '../feed/events.js'
+import { ModuleRegistry } from '../core/registry.js'
+import type { Chain } from '../core/chain.js'
+import { PluginModuleBridge, type AnyChain, type StageRefusal } from '../plugin/module-bridge.js'
+import type { LlmStreamItem } from '@waw/llm-compat'
 
 export interface KernelComposition {
   registry: ToolRegistry
@@ -30,6 +34,18 @@ export interface KernelComposition {
   executor: ToolExecutor
   /** The plugin ecosystem. Its own module — the built-ins only reach in through `tool::*`. */
   plugins: PluginHub
+  /**
+   * The module system: what the program is made of, and the named pipelines a
+   * plugin may place a stage in.
+   *
+   * Owned here because this is where the chains are BUILT — `itemToBlock` is
+   * handed to the runner below, so the composition is the only thing that can
+   * honestly hand out a handle to it.
+   */
+  modules: ModuleRegistry
+  moduleBridge: PluginModuleBridge
+  /** The named pipelines, for the bridge to resolve a plugin's request against. */
+  chains(): Record<string, AnyChain | undefined>
   toolsOpenAi(): OpenAiTool[]
   run(
     runParams: Omit<RunParams, 'workspaceRoot' | 'systemPrompt' | 'tools'>,
@@ -135,10 +151,38 @@ export function createComposition(
     onPluginStatus?: (status: ServerStatus) => void
     /** See RuntimeConfig: read per run, so a change lands on the next one. */
     runtime?: RuntimeConfig
+    /**
+     * The llm → ui pipeline, if the caller wants to build it.
+     *
+     * Injectable so a test can hand in a chain it holds and assert on what a
+     * stage did; production lets the composition build the default.
+     */
+    itemToBlock?: Chain<LlmStreamItem, StreamBlock | null>
+    /**
+     * Where a refused stage insert goes. A plugin that asked for a pipeline this
+     * build does not have should be visible rather than silently absent, and the
+     * composition has no screen — so it reports and the feed renders.
+     */
+    onModuleRefusal?: (refusal: StageRefusal) => void
   } = {},
 ): KernelComposition {
   const registry = new ToolRegistry()
   const plugins = opts.plugins ?? createPluginHub(config, opts.onPluginStatus)
+
+  // The module system. Built before the tools so that the pipelines it hands out
+  // exist before anything can ask to insert into them — a plugin loaded at boot
+  // must find a chain, not a promise of one.
+  const modules = new ModuleRegistry()
+  // The one pipeline there is so far. More arrive as more of the agent is
+  // wrapped; each is a named entry here and nothing else changes.
+  const itemToBlock = opts.itemToBlock ?? defaultItemChain()
+  const chains = (): Record<string, AnyChain | undefined> => ({ itemToBlock })
+  const moduleBridge = new PluginModuleBridge({
+    registry: modules,
+    chains,
+    ...(opts.onModuleRefusal ? { onRefusal: opts.onModuleRefusal } : {}),
+  })
+
   // The surface reads BOTH catalogues: built-ins from the registry, external
   // tools from the hub (only the ones `tool::load` has admitted). Handing it the
   // hub as a structural view is what keeps this file from importing MCP.
@@ -168,6 +212,9 @@ export function createComposition(
     surface,
     executor,
     plugins,
+    modules,
+    moduleBridge,
+    chains,
     toolsOpenAi: () => surface.toOpenAiTools(),
     run(runParams) {
       // Read the swappable settings HERE, not at composition time: this is what lets
@@ -188,6 +235,10 @@ export function createComposition(
           contextTokens: rt?.contextTokens ?? contextTokens,
           autoCompact: rt?.autoCompact ?? true,
           compactThreshold: rt?.compactThreshold ?? 0.85,
+          // Handed in by reference, not copied: a stage a plugin inserts while a
+          // run is in flight must take effect on the next item, which is what a
+          // plugin toggled from the panel needs.
+          itemToBlock,
         },
       )
     },

@@ -19,6 +19,7 @@ import { createElement, useEffect, useRef, useState } from 'react'
 import type { PluginHost } from './host.js'
 import type { MountRequest, PluginLifecycle, ServerRow } from './model.js'
 import type { ServerDraft } from './server-draft.js'
+import type { ModuleHandle } from './module-handle.js'
 
 /** The ink/React surface a plugin builds its UI from. */
 export interface PluginUIKit {
@@ -51,6 +52,15 @@ export interface PluginApi {
    * by `tool::search` and loaded by `tool::load` like any other plugin's.
    */
   addServer(draft: ServerDraft & { autoLoad?: boolean }): Promise<{ ok: boolean; reason?: string }>
+  /**
+   * The running program's modules: what exists, what is on, and where a stage
+   * may be placed.
+   *
+   * This is the handle that makes a plugin part of the pipeline rather than a
+   * terminal beside it — before it, a plugin could draw a panel and offer tools,
+   * but could not sit between the LLM's stream and the screen.
+   */
+  modules: ModuleHandle
 }
 
 /** Build the API one plugin talks to. */
@@ -61,6 +71,7 @@ export function createPluginApi(deps: {
   addServer: (
     draft: ServerDraft & { autoLoad?: boolean },
   ) => Promise<{ ok: boolean; reason?: string }>
+  modules: ModuleHandle
 }): PluginApi {
   return {
     name: deps.name,
@@ -70,5 +81,6 @@ export function createPluginApi(deps: {
     unmount: (uiId) => deps.host.unmount(uiId),
     servers: () => deps.servers(),
     addServer: (draft) => deps.addServer(draft),
+    modules: deps.modules,
   }
 }

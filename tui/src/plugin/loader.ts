@@ -25,6 +25,7 @@ import type { PluginApi } from './api.js'
 import type { PluginHost } from './host.js'
 import type { ServerRow } from './model.js'
 import type { ServerDraft } from './server-draft.js'
+import type { ModuleHandle } from './module-handle.js'
 
 /** What a plugin module may export as its default. */
 export type PluginFactory = (api: PluginApi) => void | (() => void) | Promise<void | (() => void)>
@@ -48,6 +49,26 @@ export interface LoadPluginsDeps {
   addServer: (
     draft: ServerDraft & { autoLoad?: boolean },
   ) => Promise<{ ok: boolean; reason?: string }>
+  /**
+   * The module handle for a plugin named `name`.
+   *
+   * A FUNCTION of the plugin name, not one shared handle: the host tracks what
+   * each plugin installed so that unloading one removes exactly its stages. One
+   * handle passed to everyone would make "who put this here" unanswerable, and a
+   * plugin could then unhook another.
+   *
+   * Optional so a caller with no module system (an older test harness, a
+   * built-in-only session) need not invent one — a plugin calling `api.modules`
+   * then gets an empty handle that refuses every insert, which is honest.
+   */
+  modules?: (name: string) => ModuleHandle
+  /**
+   * Drop everything a plugin installed into a pipeline.
+   *
+   * Separate from the plugin's own teardown so it runs even when that teardown
+   * threw or was never returned.
+   */
+  removeStages?: (name: string) => void
 }
 
 /**
@@ -79,6 +100,7 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       },
       servers: deps.servers,
       addServer: deps.addServer,
+      modules: deps.modules?.(name) ?? EMPTY_MODULE_HANDLE,
     })
     try {
       // @vite-ignore — a plugin is a runtime path, never a bundler input.
@@ -118,8 +140,34 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       }
       for (const [, uiIds] of mountedBy) for (const uiId of uiIds) deps.host.unmount(uiId)
       mountedBy.clear()
+      // Stages are removed by the HOST, not left to each plugin's teardown. A
+      // plugin that threw before returning its cleanup would otherwise keep its
+      // stage in the pipeline forever, and a stage whose author is gone is worse
+      // than no stage — nothing can explain what it is doing there.
+      for (const name of loaded) deps.removeStages?.(name)
     },
   }
+}
+
+/**
+ * The handle a plugin gets when the host has no module system.
+ *
+ * Refuses everything, and says why. Returning an empty object that looked like it
+ * worked would be the silent no-op the handle's own docs warn about.
+ *
+ * Exported because a caller that has no module system still has to hand the
+ * loader SOMETHING, and a second copy of this would be a second definition of
+ * what "no module system" means.
+ */
+export const EMPTY_MODULE_HANDLE: ModuleHandle = {
+  modules: () => [],
+  isEnabled: () => false,
+  insertStage: (_pipeline, spec) => ({
+    ok: false,
+    reason: `this session has no module system, so stage ${spec.id} was not installed`,
+  }),
+  removeStage: (_pipeline, id) => ({ ok: false, reason: `${id} was never installed` }),
+  stages: () => [],
 }
 
 /** The marker that makes a file a plugin rather than a plugin's helper. */

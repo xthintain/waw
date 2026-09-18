@@ -10,12 +10,19 @@
  *   · layout-showcase claims all three slots and reports its own lifecycle;
  *   · echo-tools declares a real child process (autoLoad) and its tools go
  *     through search → load → call like any other plugin's;
- *   · neither needs a single import, which is what makes them copy-pasteable.
+ *   · text-filter inserts a stage into the llm → ui PIPELINE, which is the
+ *     difference between a plugin that is a terminal and one that is part of the
+ *     program's flow;
+ *   · none of them needs a single import, which is what makes them copy-pasteable.
  */
 import { mkdtempSync, mkdirSync, copyFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { loadPlugins } from '../src/plugin/loader.js'
+import { PluginModuleBridge } from '../src/plugin/module-bridge.js'
+import type { AnyChain } from '../src/plugin/module-bridge.js'
+import { ModuleRegistry } from '../src/core/registry.js'
+import { createChain } from '../src/core/chain.js'
 import { PluginHub } from '../src/plugin-hub/hub.js'
 import { buildTransport } from '../src/plugin-hub/transports.js'
 import { sdkTransports } from '../src/plugin-hub/sdk-transports.js'
@@ -65,7 +72,20 @@ function spyHost() {
   return { host, mounted, statuses }
 }
 
-function loaderFor(hub: PluginHub, dir: string, host: PluginHost, drafts: ServerDraft[] = []) {
+function loaderFor(
+  hub: PluginHub,
+  dir: string,
+  host: PluginHost,
+  drafts: ServerDraft[] = [],
+  deps: {
+    registry?: ModuleRegistry
+    chains?: () => Record<string, AnyChain | undefined>
+  } = {},
+) {
+  const bridge = new PluginModuleBridge({
+    registry: deps.registry ?? new ModuleRegistry(),
+    chains: deps.chains ?? (() => ({})),
+  })
   return loadPlugins({
     dir,
     host,
@@ -97,6 +117,9 @@ function loaderFor(hub: PluginHub, dir: string, host: PluginHost, drafts: Server
       await hub.startAutoLoad()
       return { ok: true }
     },
+    // The real seam, per plugin, exactly as the app wires it.
+    modules: (name) => bridge.handle(name),
+    removeStages: (name) => void bridge.removeAllFor(name),
   })
 }
 
@@ -105,7 +128,7 @@ describe('layout-showcase', () => {
     const { host, mounted, statuses } = spyHost()
     const hub = realHub()
     const res = await loaderFor(hub, installedExamples(), host)
-    expect(res.loaded.sort()).toEqual(['echo-tools', 'layout-showcase'])
+    expect(res.loaded.sort()).toEqual(['echo-tools', 'layout-showcase', 'text-filter'])
     expect(res.failed).toEqual([])
 
     // Both plugins mount a panel — that is the slot a plugin UI reaches the
@@ -124,9 +147,12 @@ describe('layout-showcase', () => {
     const showcase = mounted.filter((m) => m.uiId.startsWith('showcase.'))
     expect(showcase.every((m) => m.lifecycle === 'boot')).toBe(true)
     await new Promise((r) => setTimeout(r, 700))
+    // Filtered to SHOWCASE's surfaces, like the mount assertion above: other
+    // examples report their own lifecycle too, and this test is about what
+    // showcase claims — not about which examples exist.
     expect(
       statuses
-        .filter((s) => s.lifecycle === 'active')
+        .filter((s) => s.lifecycle === 'active' && s.uiId.startsWith('showcase.'))
         .map((s) => s.uiId)
         .sort(),
     ).toEqual(['showcase.overlay', 'showcase.panel', 'showcase.topbar'])
@@ -191,5 +217,104 @@ describe('echo-tools', () => {
     expect(out.content.map((c) => c.text).join('')).toMatch(/words 3/)
     await hub.dispose()
     res.dispose()
+  })
+})
+
+/**
+ * text-filter — the example that proves a plugin can be part of the FLOW.
+ *
+ * `echo-tools` adds things the model may call; this one changes what the model's
+ * answer becomes on its way to the screen. The difference is the whole point of
+ * the module handle: before it, `itemBlock` was called directly inside the agent
+ * loop and no plugin could sit between the LLM and the transcript.
+ *
+ * These drive the REAL loader and a REAL chain, because the claim being checked
+ * is exactly that the plugin reaches the pipeline the host will run — a stubbed
+ * chain would only prove the plugin called a function.
+ */
+describe('text-filter', () => {
+  /**
+   * A chain standing in for the llm → ui pipeline the runner owns.
+   *
+   * The terminal returns a real BLOCK, not a string — the plugin's stage inspects
+   * `block.kind` before deciding to mask, so a stub returning a bare string would
+   * pass through untouched and the test would be measuring its own stub rather
+   * than the plugin.
+   */
+  type Block = { kind: string; text: string } | null
+  const uiChain = () => createChain<string, Block>((s) => ({ kind: 'text', text: s }))
+
+  function depsWith(chain: ReturnType<typeof uiChain>) {
+    const registry = new ModuleRegistry()
+    registry.register({ meta: { id: 'llm', required: true, summary: 'the model' }, api: null })
+    return {
+      registry,
+      chains: () => ({ itemToBlock: chain as unknown as AnyChain }),
+    }
+  }
+
+  it('installs its stage into the pipeline', async () => {
+    const chain = uiChain()
+    const { host } = spyHost()
+    const res = await loaderFor(realHub(), installedExamples(), host, [], depsWith(chain))
+    expect(res.failed).toEqual([])
+    expect(chain.ids()).toEqual(['text-filter.mask'])
+  })
+
+  it('actually rewrites what the pipeline produces', async () => {
+    // The end-to-end claim: with the plugin loaded, text passing through the
+    // chain comes out masked. Without this, the stage could be installed and
+    // still do nothing.
+    const chain = uiChain()
+    const { host } = spyHost()
+    await loaderFor(realHub(), installedExamples(), host, [], depsWith(chain))
+    expect(chain.run('the SECRET is out')).toEqual({ kind: 'text', text: 'the ██████ is out' })
+  })
+
+  it('leaves other text alone', async () => {
+    const chain = uiChain()
+    const { host } = spyHost()
+    await loaderFor(realHub(), installedExamples(), host, [], depsWith(chain))
+    expect(chain.run('nothing to hide')).toEqual({ kind: 'text', text: 'nothing to hide' })
+  })
+
+  it('takes its stage out when the loader disposes', async () => {
+    // An unloaded plugin must leave the pipeline exactly as it found it.
+    const chain = uiChain()
+    const { host } = spyHost()
+    const res = await loaderFor(realHub(), installedExamples(), host, [], depsWith(chain))
+    res.dispose()
+    expect(chain.ids()).toEqual([])
+    expect(chain.run('the SECRET is out')).toEqual({ kind: 'text', text: 'the SECRET is out' })
+  })
+
+  it('mounts a panel that shows the pipeline it is in', async () => {
+    const chain = uiChain()
+    const { host, mounted } = spyHost()
+    await loaderFor(realHub(), installedExamples(), host, [], depsWith(chain))
+    const ids = mounted.map((m) => m.uiId)
+    expect(ids).toContain('text-filter.panel')
+  })
+
+  it('says so when there is no pipeline to install into', async () => {
+    // A host with no module system hands it an empty handle. The plugin must not
+    // crash, and — the part that matters — must not LOOK like it worked.
+    const { host, mounted } = spyHost()
+    const res = await loaderFor(realHub(), installedExamples(), host)
+    expect(res.failed).toEqual([])
+    const panel = mounted.find((m) => m.uiId === 'text-filter.panel')
+    expect(panel).toBeDefined()
+    // Rendered, not stringified: the refusal has to be reachable from the panel,
+    // which is the only place a user could ever learn the stage did not install.
+    // Serialising the element tree would prove nothing — the text lives in props
+    // that only a render resolves.
+    const { render } = await import('ink-testing-library')
+    const { createElement } = await import('react')
+    const frame =
+      render(
+        createElement(() => panel!.render({ lifecycle: 'active', pids: [], close: () => {} })),
+      ).lastFrame() ?? ''
+    expect(frame).toContain('NOT installed')
+    expect(frame).toContain('refused')
   })
 })
