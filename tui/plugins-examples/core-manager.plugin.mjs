@@ -79,6 +79,22 @@ const MODULES = [
     needs: ['llm'],
   },
   {
+    id: 'markdown',
+    required: false,
+    // In the conversation GROUP because it reads what the other two write: the
+    // transcript it renders is the message array's visible face.
+    summary: 'assistant markdown normalization — off means raw text reaches the viewport',
+    needs: [],
+  },
+  {
+    id: 'extern',
+    required: false,
+    // In the tools GROUP because it shares the catalogue: the surface decides what
+    // to advertise from both, so they are one path.
+    summary: 'the external tool catalogue (MCP) — off means plugin tools are unavailable',
+    needs: ['tools'],
+  },
+  {
     id: 'hitl',
     required: false,
     summary: 'human approval for shell commands — off means commands run unchecked',
@@ -101,6 +117,31 @@ const MODULES = [
     required: false,
     summary: 'session history on disk — off means the transcript is not persisted',
     needs: [],
+  },
+]
+
+/**
+ * The groupings — modules that must move together, managed as one unit.
+ *
+ * A flat list is right until two modules share STATE. These do: the conversation
+ * trio all read or rewrite the same message array, and the tool pair shares the
+ * catalogue and the admitted set. Turning off compaction without knowing the
+ * renderer reads the result does not produce "a session without compaction" — it
+ * produces one whose transcript disagrees with its own context.
+ *
+ * The grouping is a CLAIM, so it is checked: `createSubManager` refuses to name a
+ * module that is not registered.
+ */
+const GROUPS = [
+  {
+    id: 'conversation',
+    summary: 'the context: what produces it, what shortens it, what renders it',
+    members: ['llm', 'compaction', 'markdown'],
+  },
+  {
+    id: 'tools',
+    summary: 'the tool path: the catalogue, the advertise surface, and the router',
+    members: ['tools', 'extern'],
   },
 ]
 
@@ -130,9 +171,19 @@ export default function coreManager({ modules, log }) {
     })
   }
 
+  // The groups are validated HERE, at registration, so a claim about the module
+  // set is checked against the set rather than asserted in a comment.
+  for (const g of GROUPS) {
+    for (const m of g.members) {
+      if (!modules.has(m)) {
+        throw new Error(`group ${g.id} names a module that is not registered: ${m}`)
+      }
+    }
+  }
+
   const required = MODULES.filter((m) => m.required).length
   log(
     'info',
-    `coreManager: registered ${MODULES.length} modules (${required} required)`,
+    `coreManager: registered ${MODULES.length} modules (${required} required) in ${GROUPS.length} groups`,
   )
 }

@@ -36,6 +36,8 @@ export const MODULE_IDS = {
   runner: 'runner',
   tools: 'tools',
   compaction: 'compaction',
+  markdown: 'markdown',
+  extern: 'extern',
   hitl: 'hitl',
   shell: 'shell',
   prompt: 'prompt',
@@ -80,6 +82,10 @@ export interface BuiltinModuleDeps {
   executor: unknown
   /** Compaction, as a function pair rather than the array it will be called on. */
   compaction: { compact: (messages: never, cap: number) => unknown; count: (m: never) => number }
+  /** Assistant markdown normalization. */
+  markdown: unknown
+  /** The external tool catalogue — the plugin hub, as a structural view. */
+  extern: unknown
   /** The HITL gate. */
   hitl: unknown
   /** The shell runner. */
@@ -127,6 +133,24 @@ export function builtinModules(deps: BuiltinModuleDeps): Module<unknown>[] {
       summary: 'context compaction — off means the context grows unbounded',
       needs: [MODULE_IDS.llm],
       api: deps.compaction,
+    }),
+    adapt({
+      id: MODULE_IDS.markdown,
+      required: false,
+      // In the conversation group because it READS what the other two write: the
+      // transcript it renders is the message array's visible face, so changing
+      // compaction without it would leave the two disagreeing.
+      summary: 'assistant markdown normalization — off means raw text reaches the viewport',
+      api: deps.markdown,
+    }),
+    adapt({
+      id: MODULE_IDS.extern,
+      required: false,
+      // In the tools group because it SHARES the catalogue: the surface decides
+      // what is advertised from both, so they are one path rather than two.
+      summary: 'the external tool catalogue (MCP) — off means plugin tools are unavailable',
+      needs: [MODULE_IDS.tools],
+      api: deps.extern,
     }),
     adapt({
       id: MODULE_IDS.hitl,

@@ -29,6 +29,7 @@ import { probeRemoteModels } from '@waw/llm-compat'
 import { readLlmFileBlock } from '../config/index.js'
 import { setLeading, STREAM_LEADING } from '../stream/leading.js'
 import { applyTheme } from '../theme.js'
+import { normalizeAssistantMarkdown } from '../lib/normalize-markdown.js'
 import type { CompactReport } from '../agent/context.js'
 import type { LlmMessage } from '@waw/llm-compat'
 import type { RuntimeConfig } from '../agent/composition.js'
@@ -537,6 +538,8 @@ export function kernelFeed(config?: AppConfig): Feed {
         surface: kernel.surface,
         executor: kernel.executor,
         compaction: { compact: compactToTarget as never, count: tokenCount as never },
+        markdown: normalizeAssistantMarkdown,
+        extern: kernel.plugins,
         hitl: null,
         shell: null,
         prompt: null,

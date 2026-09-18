@@ -10,6 +10,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CORE_MANAGER_FILE, loadCoreManager } from './manager-loader.js'
+import { ModuleRegistry } from './registry.js'
 import { loadPlugins } from '../plugin/loader.js'
 import type { PluginHost } from '../plugin/host.js'
 
@@ -78,5 +79,71 @@ describe('the UI loader leaves the manager alone', () => {
     })
     expect(res.loaded).toEqual(['real'])
     expect(res.failed).toEqual([])
+  })
+})
+
+/**
+ * The shipped coreManager, loaded and run.
+ *
+ * The example is the documentation — `plugins-examples/` is what a user copies —
+ * so it must actually produce a registry the program can boot from. A manager
+ * that loads but registers an unusable set is worse than none: it would fall
+ * back, and the user would be editing a file that has no effect.
+ */
+describe('the shipped coreManager', () => {
+  const EXAMPLES = join(process.cwd(), 'plugins-examples')
+
+  it('loads and fills a registry that validates', async () => {
+    const factory = await loadCoreManager(EXAMPLES)
+    expect(factory).toBeDefined()
+    const registry = new ModuleRegistry()
+    await factory!({ modules: registry, log: () => {} })
+    expect(registry.list().length).toBeGreaterThan(0)
+    expect(registry.explain()).toEqual([])
+  })
+
+  it('declares the three modules the program cannot run without', async () => {
+    const factory = await loadCoreManager(EXAMPLES)
+    const registry = new ModuleRegistry()
+    await factory!({ modules: registry, log: () => {} })
+    for (const id of ['llm', 'tools', 'runner']) {
+      expect(registry.meta(id)?.required).toBe(true)
+    }
+  })
+
+  it('declares the optional ones as optional', async () => {
+    // The distinction is what lets the program boot without compaction while
+    // refusing to boot without a model.
+    const factory = await loadCoreManager(EXAMPLES)
+    const registry = new ModuleRegistry()
+    await factory!({ modules: registry, log: () => {} })
+    for (const id of ['compaction', 'markdown', 'hitl', 'shell', 'prompt', 'session']) {
+      expect(registry.meta(id)?.required).toBe(false)
+    }
+  })
+
+  it('names only groups whose members it actually registered', async () => {
+    // The grouping is a claim about the module set; the manager checks it at
+    // registration, so a member it forgot would have thrown by now.
+    const factory = await loadCoreManager(EXAMPLES)
+    expect(() => {
+      const registry = new ModuleRegistry()
+      factory!({ modules: registry, log: () => {} })
+    }).not.toThrow()
+  })
+
+  it('registers dependencies before the modules that need them', async () => {
+    // `init` follows registration order, so a module that establishes state
+    // another reads must come first — and `validate()` cannot catch a wrong
+    // ORDER, only a missing one.
+    const factory = await loadCoreManager(EXAMPLES)
+    const registry = new ModuleRegistry()
+    await factory!({ modules: registry, log: () => {} })
+    const ids = registry.list().map((m) => m.id)
+    for (const m of registry.list()) {
+      for (const need of m.needs) {
+        expect(ids.indexOf(need)).toBeLessThan(ids.indexOf(m.id))
+      }
+    }
   })
 })
