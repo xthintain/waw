@@ -12,7 +12,7 @@ import { coalesceBlocks } from './snapshot.js'
 import type { QueuedUserInput } from './action-queue.js'
 import { fmtMs } from '../lib/format.js'
 import { createChain, type Chain } from '../core/chain.js'
-import type { CompactionConnector } from '../core/connectors.js'
+import type { CompactionConnector, HitlConnector } from '../core/connectors.js'
 
 /**
  * Text length at which a single-frame stream is worth calling out: below this
@@ -67,6 +67,19 @@ export interface RunnerDeps {
    * the module system.
    */
   compaction?: CompactionConnector<LlmMessage>
+  /**
+   * The approval gate, as a capability.
+   *
+   * `required()` false means the gate is OFF. That is NOT the same as "ask and
+   * ignore the answer": the tool has already returned "approval required", so the
+   * call is re-issued with the retry context — the same path the approval would
+   * have taken, without the asking. Skipping the prompt alone would leave the
+   * command refused with nobody able to allow it.
+   *
+   * Absent means the gate is ON: a caller that predates the module system keeps
+   * the safe behaviour rather than silently losing it.
+   */
+  hitl?: HitlConnector
   /**
    * The pluggable stage between the LLM's stream and the UI.
    *
@@ -324,7 +337,19 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
         } else {
           const raw = await deps.executor.call(tc.tool, tc.args as Record<string, unknown>, ctx)
           const approval = detectToolApproval(tc.callId, parseToolPayload(raw))
-          if (approval) {
+          // With the HITL module OFF there is no gate — but the tool has already
+          // come back saying "approval required", so simply skipping the prompt
+          // would hand the model that refusal and let the command silently not
+          // run. Worse than either state: refused, with nobody able to allow it.
+          // So the call is RE-ISSUED with the retry context — the same execution
+          // path the approval would have taken, minus the asking.
+          const gateOff = approval !== null && deps.hitl?.required() === false
+          if (approval && gateOff) {
+            result = await deps.executor.call(tc.tool, tc.args as Record<string, unknown>, {
+              ...ctx,
+              ...approval.retryCtx,
+            })
+          } else if (approval) {
             const id = approval.hitl.id
             const answerPromise = params.onHtl(id, approval.hitl.prompt)
             yield { type: 'hitl', id, prompt: approval.hitl.prompt }

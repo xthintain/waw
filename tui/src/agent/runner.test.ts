@@ -13,6 +13,7 @@ import { ActionQueue } from './action-queue.js'
 import { ModuleRegistry } from '../core/registry.js'
 import { createConnectors } from '../core/connectors.js'
 import { compactToTarget, tokenCount } from './context.js'
+import { SHELL_APPROVAL_REQUIRED } from './shell-policy.js'
 import type { RunnerDeps } from './runner.js'
 
 type AssistantMsg = Extract<LlmMessage, { role: 'assistant' }>
@@ -629,5 +630,144 @@ describe('a markdown stage in the chain', () => {
       .filter((e) => e.type === 'block' && e.block.kind === 'thinking')
       .map((e) => (e as { block: { text: string } }).block.text)
     expect(think).toEqual(['internal reasoning'])
+  })
+})
+
+/**
+ * The HITL switch, end to end.
+ *
+ * This is the one module whose "off" removes a safety net rather than a
+ * convenience, so what "off" MEANS had to be decided rather than defaulted. The
+ * tool has already returned "approval required" by the time the runner looks, so
+ * simply not prompting would hand the model that refusal and let the command
+ * silently not run — refused, with nobody able to allow it, which is worse than
+ * either state.
+ *
+ * So OFF re-issues the call with the retry context: the same execution path the
+ * approval would have taken, without the asking.
+ */
+describe('the hitl switch reaches the runner', () => {
+  /** A shell tool whose policy flags one command, like the real blacklist. */
+  function depsWithGate(gateOn: boolean) {
+    const registry = new ToolRegistry()
+    registry.register(
+      {
+        name: 'shell::exec',
+        description: 'test',
+        inputSchema: { type: 'object', properties: {} },
+      },
+      async (args, ctx) => {
+        const command = String((args as { command?: string }).command ?? '')
+        // The real handler's shape: refuse with a marker, then run on the retry
+        // that carries the bypass — exactly what approval sets.
+        if (command === 'rm -rf /' && !ctx.bypassShellBlacklist) {
+          return {
+            content: [
+              {
+                type: 'text',
+                // The REAL marker key, taken from the constant rather than
+                // typed as a literal — a hand-written key is how this test first
+                // failed: `shell_approval_required` looked right and was not the
+                // string the detector looks for.
+                text: JSON.stringify({
+                  [SHELL_APPROVAL_REQUIRED]: true,
+                  command,
+                  matchedRule: 'rm -rf',
+                  reason: 'blacklisted',
+                }),
+              },
+            ],
+          }
+        }
+        return { content: [{ type: 'text', text: `ran: ${command}` }] }
+      },
+    )
+    const surface = new RunToolSurface(registry)
+    const executor = new ToolExecutor(registry, surface)
+    return {
+      // The tool call is emitted ONCE. A mock that yields it on every turn would
+      // loop forever: the runner asks again after each tool result, so the model
+      // would keep calling the same tool and the run would never end. That is
+      // what this test did the first time — it hung, which is a fact about the
+      // mock rather than about the code under test.
+      llm: (() => {
+        let turn = 0
+        return {
+          async *stream() {
+            turn += 1
+            if (turn === 1) {
+              yield {
+                type: 'tool_call',
+                tool: 'shell::exec',
+                args: { command: 'rm -rf /' },
+                callId: 'c1',
+              } as const
+            } else {
+              yield { type: 'text', text: 'done' } as const
+            }
+          },
+        } as LlmProvider
+      })(),
+      executor,
+      workspaceRoot: process.cwd(),
+      systemPrompt: undefined,
+      contextTokens: 128_000,
+      hitl: gateOn
+        ? { required: () => true, enabled: () => true }
+        : { required: () => false, enabled: () => false },
+    }
+  }
+
+  async function runWith(deps: ReturnType<typeof depsWithGate>) {
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'yes',
+      },
+      deps,
+    )
+    return {
+      asked: events.some((e) => e.type === 'hitl'),
+      ran: events.some(
+        (e) =>
+          e.type === 'block' &&
+          e.block.kind === 'tool' &&
+          typeof e.block.output === 'string' &&
+          e.block.output.includes('ran: rm -rf /'),
+      ),
+    }
+  }
+
+  it('ASKS when the gate is on', async () => {
+    const { asked, ran } = await runWith(depsWithGate(true))
+    expect(asked).toBe(true)
+    // And it runs after the yes — the approval is not the end of it.
+    expect(ran).toBe(true)
+  })
+
+  it('does NOT ask when the gate is off', async () => {
+    const { asked } = await runWith(depsWithGate(false))
+    expect(asked).toBe(false)
+  })
+
+  it('but the command STILL RUNS when the gate is off', async () => {
+    // The claim that makes "off" a decision rather than an accident: not asking
+    // must not mean not running. Skipping the prompt alone would leave the
+    // command refused with nobody able to allow it.
+    const { ran } = await runWith(depsWithGate(false))
+    expect(ran).toBe(true)
+  })
+
+  it('keeps the gate ON when no connector is supplied', async () => {
+    // A caller that predates the module system must keep the SAFE behaviour —
+    // losing a safety net by omission would be the worst possible default.
+    const d = depsWithGate(true)
+    delete (d as { hitl?: unknown }).hitl
+    const { asked } = await runWith(d)
+    expect(asked).toBe(true)
   })
 })

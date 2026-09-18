@@ -330,6 +330,9 @@ export function createComposition(
           // The CAPABILITY, so a module switched off mid-session is honoured on
           // the next turn — `autoCompact` alone could never say that.
           compaction: connectors.compaction,
+          // The approval gate, on the same rule: read per tool call, so turning
+          // it off takes effect without a rebuild.
+          hitl: connectors.hitl,
           // Handed in by reference, not copied: a stage a plugin inserts while a
           // run is in flight must take effect on the next item, which is what a
           // plugin toggled from the panel needs.
