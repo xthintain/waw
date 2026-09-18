@@ -11,6 +11,7 @@ import { toolNote } from './tool-note.js'
 import { coalesceBlocks } from './snapshot.js'
 import type { QueuedUserInput } from './action-queue.js'
 import { fmtMs } from '../lib/format.js'
+import { createChain, type Chain } from '../core/chain.js'
 
 /**
  * Text length at which a single-frame stream is worth calling out: below this
@@ -52,6 +53,17 @@ export interface RunnerDeps {
   autoCompact?: boolean
   /** The fraction of the budget that triggers it. */
   compactThreshold?: number
+  /**
+   * The pluggable stage between the LLM's stream and the UI.
+   *
+   * `itemBlock` used to be called directly here, which made "what a stream item
+   * becomes" a fixed property of the runner. Handing in a chain instead lets a
+   * stage sit BEFORE the block is made (dropping a frame, rewriting its text) or
+   * AFTER (annotating what the block carries) — and, because the default chain
+   * holds exactly `itemBlock` and nothing else, a session with no plugins runs
+   * the identical code path it did before.
+   */
+  itemToBlock?: Chain<LlmStreamItem, StreamBlock | null>
 }
 
 interface PendingToolCall {
@@ -60,10 +72,22 @@ interface PendingToolCall {
   callId: string
 }
 
-function itemBlock(item: LlmStreamItem): StreamBlock | null {
+/**
+ * The default stage: a stream item becomes a block, or nothing.
+ *
+ * Exported because it is the chain's terminal for every session that does not
+ * replace it — a caller building a chain needs the same function the runner
+ * would have used, not a copy of it.
+ */
+export function itemBlock(item: LlmStreamItem): StreamBlock | null {
   if (item.type === 'text') return { kind: 'text', text: item.text }
   if (item.type === 'thinking') return { kind: 'thinking', text: item.text }
   return null
+}
+
+/** The chain a run gets when its caller supplies none: just `itemBlock`. */
+export function defaultItemChain(): Chain<LlmStreamItem, StreamBlock | null> {
+  return createChain(itemBlock)
 }
 
 /** Reconstruct the `arguments` string for an assistant tool_call without double-encoding. */
@@ -114,10 +138,14 @@ async function* llmTurn(
   let textFrames = 0
   let sawThinking = false
   const startedAt = Date.now()
+  // Resolved once per turn rather than per item: a caller that supplies no chain
+  // still gets one holding exactly `itemBlock`, so there is no second code path
+  // for "no plugins".
+  const itemToBlock = deps.itemToBlock ?? defaultItemChain()
   for await (const item of deps.llm.stream(messages, params.signal, params.tools(), {
     systemPrompt: deps.systemPrompt,
   })) {
-    const b = itemBlock(item)
+    const b = itemToBlock.run(item)
     if (b) {
       blocks.push(b)
       yield { type: 'block', block: b }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { runAgent } from './runner.js'
+import { runAgent, defaultItemChain, itemBlock } from './runner.js'
 import { createStubLlm } from './stub-llm.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
@@ -293,5 +293,152 @@ describe('a non-streaming upstream is called out, once', () => {
 
   it('stays silent for a short one-shot reply (one frame is normal there)', async () => {
     expect(await metas(['在的'])).toEqual([])
+  })
+})
+
+/**
+ * The seam between the LLM's stream and the UI.
+ *
+ * `itemBlock` used to be called directly, which made "what a stream item becomes"
+ * a fixed property of the runner. It is now the terminal of a chain a caller can
+ * insert into — and these tests pin the two halves that matter: a run with no
+ * chain behaves EXACTLY as before, and a run with one really is influenced by it.
+ *
+ * The first is what makes the migration safe. The second is what makes it worth
+ * doing: without it the chain would be an indirection that changes nothing.
+ */
+describe('the llm → ui chain', () => {
+  /** An LLM that emits one text frame, so a turn has something to transform. */
+  const oneFrame = (text: string): LlmProvider => ({
+    async *stream() {
+      yield { type: 'text', text } as const
+    },
+  })
+
+  async function blocksOf(text: string, itemToBlock?: ReturnType<typeof defaultItemChain>) {
+    const deps = { ...buildDeps(), llm: oneFrame(text), ...(itemToBlock ? { itemToBlock } : {}) }
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    return events
+      .filter((e) => e.type === 'block' && e.block.kind === 'text')
+      .map((e) => (e as { block: { text: string } }).block.text)
+  }
+
+  it('a run with no chain produces the text unchanged', async () => {
+    expect(await blocksOf('hello world')).toEqual(['hello world'])
+  })
+
+  it('the default chain is exactly itemBlock', async () => {
+    // Not a copy of it — the same function. A caller building a chain needs what
+    // the runner would have used.
+    expect(defaultItemChain().ids()).toEqual([])
+    expect(defaultItemChain().run({ type: 'text', text: 'x' })).toEqual(
+      itemBlock({ type: 'text', text: 'x' }),
+    )
+  })
+
+  it('the default chain ignores items itemBlock ignores', () => {
+    expect(
+      defaultItemChain().run({ type: 'tool_call', tool: 't', args: {}, callId: 'c' }),
+    ).toBeNull()
+  })
+
+  it('an inserted stage CAN change what reaches the UI', async () => {
+    // The point of the whole refactor, in one test: a stage a caller inserted
+    // changes the blocks the run emits.
+    const chain = defaultItemChain()
+    chain.insert({
+      id: 'shout',
+      stage: (item, next) => {
+        const b = next(item)
+        return b && b.kind === 'text' ? { ...b, text: b.text.toUpperCase() } : b
+      },
+    })
+    expect(await blocksOf('hello', chain)).toEqual(['HELLO'])
+  })
+
+  it('a stage can drop a frame entirely', async () => {
+    const chain = defaultItemChain()
+    chain.insert({ id: 'mute', stage: (item, next) => (item.type === 'text' ? null : next(item)) })
+    expect(await blocksOf('gone', chain)).toEqual([])
+  })
+
+  it('a stage can rewrite the text the terminal sees', async () => {
+    const chain = defaultItemChain()
+    chain.insert({
+      id: 'replace',
+      stage: (_item, next) => next({ type: 'text', text: 'rewritten' }),
+    })
+    expect(await blocksOf('original', chain)).toEqual(['rewritten'])
+  })
+
+  it('a stage inserted before another runs first', async () => {
+    const chain = defaultItemChain()
+    chain.insert({
+      id: 'inner',
+      stage: (item, next) => {
+        const b = next(item)
+        return b && b.kind === 'text' ? { ...b, text: `${b.text}!` } : b
+      },
+    })
+    chain.insert(
+      {
+        id: 'outer',
+        stage: (item, next) => {
+          const b = next(item)
+          return b && b.kind === 'text' ? { ...b, text: `[${b.text}]` } : b
+        },
+      },
+      'inner',
+    )
+    // 'outer' is outermost, so it wraps what 'inner' produced.
+    expect(await blocksOf('x', chain)).toEqual(['[x!]'])
+  })
+
+  it('removing the stage restores the original behaviour', async () => {
+    // A plugin unloaded must leave the run exactly as it found it.
+    const chain = defaultItemChain()
+    chain.insert({ id: 'temp', stage: (item, next) => (item.type === 'text' ? null : next(item)) })
+    expect(await blocksOf('here', chain)).toEqual([])
+    chain.remove('temp')
+    expect(await blocksOf('here', chain)).toEqual(['here'])
+  })
+
+  it('the block the snapshot records is the one the stage produced', async () => {
+    // `blocks` is what gets persisted, so a stage that only changed the emitted
+    // event would leave the transcript disagreeing with the screen.
+    const chain = defaultItemChain()
+    chain.insert({
+      id: 'mark',
+      stage: (item, next) => {
+        const b = next(item)
+        return b && b.kind === 'text' ? { ...b, text: 'MARKED' } : b
+      },
+    })
+    const deps = { ...buildDeps(), llm: oneFrame('raw'), itemToBlock: chain }
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const text = events
+      .filter((e) => e.type === 'block' && e.block.kind === 'text')
+      .map((e) => (e as { block: { text: string } }).block.text)
+    expect(text).toEqual(['MARKED'])
   })
 })
