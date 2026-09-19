@@ -30,6 +30,18 @@ export default tseslint.config(
         'error',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
       ],
+      // 模块间依赖一律用相对路径或包名（含 @waw/* workspace 包），
+      // 禁止绝对路径与路径别名（@/ ~/），避免跨环境解析失败。
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            { group: ['/'], message: '禁止绝对路径 import；请用相对路径或包名。' },
+            { group: ['@/*', '~/*'], message: '禁止路径别名 import；请用相对路径或包名。' },
+            { group: ['[A-Za-z]:/**'], message: '禁止 Windows 绝对路径 import；请用相对路径。' },
+          ],
+        },
+      ],
     },
   },
   {
