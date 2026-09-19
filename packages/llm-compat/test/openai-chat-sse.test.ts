@@ -190,6 +190,26 @@ describe('parseOpenAiSse', () => {
     })
   })
 
+  it('streamContent=true：正文随 SSE chunk 逐个直播（不再等 [DONE]）', async () => {
+    const sse = [
+      `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: 'a', content: 'hello' } }] })}`,
+      '',
+      `data: ${JSON.stringify({ choices: [{ delta: { content: ' world' } }] })}`,
+      '',
+      'data: [DONE]',
+      '',
+    ]
+    const items = []
+    for await (const item of parseOpenAiSse(sseStream(sse), new AbortController().signal, true)) {
+      items.push(item)
+    }
+    expect(items).toEqual([
+      { type: 'thinking', text: 'a' },
+      { type: 'text', text: 'hello' },
+      { type: 'text', text: ' world' },
+    ])
+  })
+
   it('后续工具轮没有 reasoning_content 时，content 仍进 thinking', async () => {
     const sse = [
       `data: ${JSON.stringify({ choices: [{ delta: { content: '让我改用 headless chrome。' } }] })}`,

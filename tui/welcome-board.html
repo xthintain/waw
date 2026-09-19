@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>waw-tui — new-conversation template board</title>
+<style>
+  :root{
+    --bg:#090C12; --panel:#0D1320; --line:#1B2536; --ink:#D8E0EE; --dim:#5B6B80;
+    --accent:#45E0C0; --sky:#7FA9F0; --think:#9D8CFF; --ok:#4ADE80; --err:#FA6B6B;
+    --warn:#F5B942; --userband:#122428;
+    --mono: ui-monospace,"Cascadia Code","JetBrains Mono","Fira Code",Consolas,monospace;
+    --ui: "Segoe UI", system-ui, -apple-system, "Inter", Roboto, "Helvetica Neue", sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--ink)}
+  body{font-family:var(--mono);line-height:1.55;padding:44px 22px 90px;max-width:1060px;margin:0 auto}
+  h1{font-size:22px;font-weight:600;letter-spacing:.5px;margin:0 0 4px}
+  h1 .a{color:var(--accent)}
+  .lede{color:var(--dim);font-size:13px;margin:0 0 8px;max-width:80ch}
+  .lede b{color:var(--ink);font-weight:600}
+  .rule{height:1px;background:var(--line);margin:24px 0}
+  h2{font-size:13px;color:var(--accent);letter-spacing:2px;text-transform:uppercase;margin:36px 0 14px;font-weight:600}
+  h2 .n{color:var(--dim);margin-right:8px;font-weight:400}
+  .sub{color:var(--dim);font-size:12px;margin:-8px 0 16px}
+  .cap{font-size:12px;color:var(--dim);margin:10px 2px 0;max-width:78ch}
+  .cap b{color:var(--ink);font-weight:600}
+  .k{color:var(--accent);font-weight:600}
+
+  /* terminal card */
+  .term{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;box-shadow:0 12px 34px rgba(0,0,0,.4);margin:0 0 20px}
+
+  /* top framework */
+  .hd{display:flex;flex-wrap:wrap;align-items:center;gap:0;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#0F1728,#0B101A);font-family:var(--ui)}
+  .hd-clock{display:flex;align-items:center;gap:8px;flex-shrink:0;order:1;padding:8px 16px}
+  .hd-status{margin-left:auto;flex-shrink:0;order:2;padding:8px 16px 8px 8px}
+  .chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--line);border-radius:6px;background:rgba(255,255,255,.03);color:var(--dim);font-size:11px;white-space:nowrap}
+  .chip .v{color:var(--ink);font-weight:600}
+  .agent-state{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:6px;padding:4px 11px;font-family:var(--ui);font-size:10px;font-weight:600;letter-spacing:.6px;color:var(--dim);background:rgba(255,255,255,.02)}
+  .agent-state.done{color:var(--accent);border-color:rgba(69,224,192,.4);background:rgba(69,224,192,.08)}
+  .agent-state.idle{color:var(--dim)}
+  .hd-metrics{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;order:3;flex:1 1 100%;border-top:1px solid rgba(255,255,255,.04);padding:7px 16px 9px}
+
+  /* the welcome panel — the hero */
+  .term-body{padding:16px 18px;display:flex;justify-content:center}
+  .welcome{position:relative;overflow:hidden;display:inline-block;background:transparent;border:1px solid var(--line);border-radius:12px;padding:14px 22px;min-width:min(560px,100%);max-width:660px}
+  .welcome .ln{display:block;white-space:pre;font-size:13px;line-height:1.5}
+  /* big brand watermark behind the content — reads as a faint ghost */
+  .welcome > *:not(.ghost){position:relative;z-index:1}
+  .ghost{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:0;font-size:clamp(120px,26vw,200px);font-weight:800;letter-spacing:.04em;line-height:1;color:var(--accent);opacity:.055;font-family:var(--mono);white-space:nowrap}
+  .welcome .name{color:var(--accent);font-weight:700}
+  .welcome .ver{color:var(--dim)}
+  .welcome .mission{color:var(--ink)}
+  .welcome .hair{color:var(--line)}
+  .welcome .sev-head{color:var(--dim);margin-top:2px}
+  .welcome .cmd{color:var(--accent);font-weight:600}
+  .welcome .desc{color:var(--dim)}
+  .welcome .date{color:var(--dim)}
+  .welcome .note{color:var(--ink)}
+  .pad{display:block;height:6px}
+  .pad2{display:block;height:14px}
+
+  /* statusbar */
+  .statusbar{display:flex;align-items:center;gap:18px;padding:7px 18px;border-top:1px solid var(--line);background:#0B101A;font-size:11px;color:var(--dim);flex-wrap:wrap}
+  .statusbar .kbd{color:var(--accent)}
+  .statusbar .sp{margin-left:auto;display:flex;gap:18px;align-items:center}
+
+  /* stream lines (for the during-conversation contrast) */
+  .stream{display:flex;flex-direction:column;width:100%}
+  .tline{display:block;white-space:pre-wrap;word-break:break-word;font-size:12px}
+  .tstart{display:flex;align-items:center;gap:8px;font-size:11px;margin:3px 0 5px;white-space:nowrap}
+  .tstart .cu{color:var(--accent);font-weight:700}
+  .tstart .tl{color:var(--ink);font-weight:600;letter-spacing:.5px}
+  .tstart .ln{flex:1;height:1px;background:var(--line);min-width:10px}
+  .userband{background:var(--userband);display:inline-block;padding:0 4px}
+  .think{color:var(--think)}
+  .tn{color:var(--sky);font-weight:600}
+  .st{color:var(--dim)} .st.run{color:var(--warn)} .st.ok{color:var(--ok)}
+  .bul{color:var(--warn)}
+  .d{color:var(--dim)}
+
+  /* agent-turn frame — a flowing gradient while running, a static color when done */
+  .s-open{color:var(--accent);font-weight:700}
+  .line-dash{color:var(--line)}
+  .s-close{color:var(--dim)}
+  .s-live{color:var(--accent);font-weight:700}
+  .agent-state.run{color:var(--accent);border-color:rgba(69,224,192,.4);background:rgba(69,224,192,.08)}
+  /* the label's "font refresh": a color ramp rolled across the letters */
+  .grad{background:linear-gradient(90deg,var(--accent) 0%,var(--sky) 32%,var(--think) 62%,var(--accent) 100%);-webkit-background-clip:text;background-clip:text;color:transparent;background-size:220% 100%;animation:flow 2.4s linear infinite;font-weight:700}
+  .agent-static{color:var(--accent);font-weight:700}
+  @keyframes flow{to{background-position:-220% 0}}
+  @media (prefers-reduced-motion: reduce){.grad{animation:none}}
+
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  @media (max-width:760px){.two{grid-template-columns:1fr}}
+  .colcap{font-family:var(--ui);font-size:11px;color:var(--accent);margin:0 0 8px}
+
+  .lp-row{display:flex;flex-wrap:wrap;gap:0 20px;margin:4px 0 8px;align-items:center}
+  .lp-token{display:inline-flex;align-items:center;gap:8px;font-size:11px;color:var(--dim)}
+  .sw{width:14px;height:14px;border-radius:4px;display:inline-block;flex:none}
+  .pulse{animation:pulse 1s ease-in-out infinite}
+  @keyframes pulse{50%{opacity:.4}}
+  @media (prefers-reduced-motion: reduce){.pulse{animation:none !important}}
+</style>
+</head>
+<body>
+
+<h1><span class="a">waw-tui</span> — new-conversation template board</h1>
+<p class="lede">When the viewport is empty (first run, <b>/new</b>, <b>/clear</b>) the agent opens with a <b style="color:var(--accent)">welcome panel</b> instead of a bare cursor. One hero, a quiet body: the wordmark in the single accent, a one-line mission, a hairline, then two aligned lists. The moment you submit the first message the panel is replaced by the stream and <b>disappears</b>.</p>
+
+<h2><span class="n">00</span>Design tokens — one accent, the app's own palette</h2>
+<div class="lp-row">
+  <span class="lp-token"><span class="sw" style="background:var(--accent)"></span>accent <span class="d">#45E0C0</span></span>
+  <span class="lp-token"><span class="sw" style="background:var(--ink)"></span>ink <span class="d">#D8E0EE</span></span>
+  <span class="lp-token"><span class="sw" style="background:var(--dim)"></span>dim <span class="d">#5B6B80</span></span>
+  <span class="lp-token"><span class="sw" style="background:var(--line)"></span>line/rule <span class="d">#1B2536</span></span>
+  <span class="lp-token"><span class="sw" style="background:#0D1320;border:1px solid var(--line)"></span>panel <span class="d">#0D1320</span></span>
+</div>
+<p class="cap">Nothing new — the panel reuses the exact tokens the chrome already uses, so it reads as part of the same surface. The single <span class="k">accent</span> is spent once, on the wordmark and the command keys. Everything else is dim or ink.</p>
+
+<h2><span class="n">01</span>The welcome panel — a fresh session</h2>
+<div class="term">
+  <div class="hd">
+    <span class="hd-clock">
+      <span class="chip">◷ 09:59:14</span>
+      <span class="chip">◔ runtime · 00:00</span>
+      <span class="chip">⑂ branch <b class="v">desktop-vscode</b></span>
+    </span>
+    <span class="hd-status"><span class="agent-state idle">○ idle</span></span>
+  </div>
+  <div class="term-body">
+    <div class="welcome">
+      <div class="ghost" aria-hidden="true">WAW</div>
+      <span class="ln"><span class="name">waw-tui</span> <span class="ver">v0.1.99</span></span>
+      <span class="ln"><span class="mission">a terminal AI agent that plans, runs pwsh tools, and streams.</span></span>
+      <span class="pad"></span>
+      <span class="ln"><span class="hair">────────────────────────────────────────</span></span>
+      <span class="pad"></span>
+      <span class="ln"><span class="sev-head">Commands</span></span>
+      <span class="pad"></span>
+      <span class="ln"><span class="cmd">/new /resume   </span><span class="desc">start or restore a session</span></span>
+      <span class="ln"><span class="cmd">/clear         </span><span class="desc">clear the viewport</span></span>
+      <span class="ln"><span class="cmd">/tools /plugins</span><span class="desc">tool inventory · plugin registry</span></span>
+      <span class="ln"><span class="cmd">ctrl+shift+l   </span><span class="desc">layout mode</span></span>
+      <span class="pad"></span>
+      <span class="ln"><span class="sev-head">Changelog</span></span>
+      <span class="pad"></span>
+      <span class="ln"><span class="cmd">v0.1.99</span> <span class="date">09-10</span> <span class="note">stream viewport · frame budget · IME</span></span>
+      <span class="ln"><span class="cmd">v0.1.98</span> <span class="date">09-09</span> <span class="note">tools / plugin hub</span></span>
+      <span class="ln"><span class="cmd">v0.1.97</span> <span class="date">09-08</span> <span class="note">standalone CLI</span></span>
+    </div>
+  </div>
+  <div class="statusbar"><span><span class="kbd">enter</span> send</span><span class="sp"><span class="d">idle</span><span class="kbd">ctrl+shift+l</span> layout</span></div>
+</div>
+<p class="cap"><b>Board 01 / fresh session</b> — the panel is a centered rounded frame. The wordmark is the only bold accent; the mission is plain ink (no em-dash, no ALL-CAPS eyebrow); a hairline separates the hero from the two quiet, aligned lists. Commands and Changelog are sentence-case, not template chrome.</p>
+
+<h2><span class="n">02</span>It disappears the moment the conversation starts</h2>
+<div class="two">
+  <div>
+    <p class="colcap">empty viewport → panel</p>
+    <div class="term">
+      <div class="hd"><span class="hd-clock"><span class="chip">◷ 09:59:14</span></span><span class="hd-status"><span class="agent-state idle">idle</span></span></div>
+      <div class="term-body" style="padding:14px 18px">
+        <div class="welcome" style="padding:10px 16px;min-width:0;max-width:none">
+          <div class="ghost" aria-hidden="true">WAW</div>
+          <span class="ln"><span class="name">waw-tui</span> <span class="ver">v0.1.99</span></span>
+          <span class="ln"><span class="mission">plans, runs pwsh tools, streams.</span></span>
+          <span class="pad2"></span>
+          <span class="ln"><span class="sev-head">Commands</span></span>
+          <span class="ln"><span class="cmd">/new</span> <span class="desc">start a session</span></span>
+          <span class="ln"><span class="cmd">/clear</span> <span class="desc">clear viewport</span></span>
+        </div>
+      </div>
+      <div class="statusbar"><span><span class="kbd">enter</span> send</span><span class="sp"><span class="d">idle</span></span></div>
+    </div>
+  </div>
+  <div>
+    <p class="colcap">first message → panel gone, stream takes over</p>
+    <div class="term">
+      <div class="hd"><span class="hd-clock"><span class="chip">◷ 09:59:20</span></span><span class="hd-status"><span class="agent-state done">done</span></span></div>
+      <div class="term-body" style="padding:14px 18px">
+        <div class="stream">
+        <div class="tline"><span class="userband">❯ 部署网关</span></div>
+        <div class="tstart"><span class="cu">╭─◈─</span><span class="tl">agent</span><span class="ln"></span></div>
+        <div class="tline"><span class="think">✻ 收到，我先拆分任务再执行。</span></div>
+        <div class="tline"><span class="bul">●</span> <span class="tn">shell::exec</span> <span class="st ok">done</span></div>
+        <div class="tline"><span class="d">— 在 Windows PowerShell 7+ 环境中执行</span></div>
+        <div class="tline"><span class="bul">●</span> <span class="tn">fs::read</span> <span class="st ok">done</span></div>
+        <div class="tline"><span class="d">— 读取 .env 配置</span></div>
+        </div>
+      </div>
+      <div class="statusbar"><span><span class="kbd">enter</span> send <span class="d">/new /resume /clear /tools /plugins /help</span></span><span class="sp"><span class="d">done</span></span></div>
+    </div>
+  </div>
+</div>
+<p class="cap"><b>Board 02 / lifecycle</b> — the panel is gated on an empty viewport. The instant <span class="k">submit</span> writes the first user block, <code>center</code> switches from the panel to the stream and the welcome is gone — it never lingers over a conversation.</p>
+
+<h2><span class="n">03</span>The agent label — a flowing gradient while running, a static color when done</h2>
+<p class="sub">The <code>agent</code> word on the start corner is the tell. While the agent works it is rendered as a <b>rolling gradient</b> — the accent → sky → violet ramp is swept across the letters, so the word visibly <b>refreshes</b> every frame. The instant the turn finishes the gradient stops and the word reads as a single calm accent, and the frame closes <b>symmetrically</b> — <code>╰─◈─ done</code> mirrors the top <code>╭─◈─ agent</code>, so both corners sit on the left edge.</p>
+<div class="two">
+  <div>
+    <p class="colcap">running → the font refreshes (gradient rolls)</p>
+    <div class="term">
+      <div class="hd"><span class="hd-clock"><span class="chip">◷ 09:59:20</span></span><span class="hd-status"><span class="agent-state run">▸ running</span></span></div>
+      <div class="term-body" style="padding:14px 18px">
+        <div class="stream">
+          <div class="tline"><span class="s-open">╭─◈─</span> <span class="grad">agent</span> <span class="line-dash">──────────────</span></div>
+          <div class="tline"><span class="think">✻ 收到，我先拆分任务再执行。</span></div>
+          <div class="tline"><span class="bul">●</span> <span class="tn">shell::exec</span> <span class="st run">running · 3.2s</span></div>
+          <div class="tline"><span class="d">— 在 Windows PowerShell 7+ 环境中执行</span></div>
+          <div class="tline"><span class="s-live">╰─◈─</span> <span class="grad">working</span> <span class="st run">…</span></div>
+        </div>
+      </div>
+      <div class="statusbar"><span><span class="kbd">enter</span> send</span><span class="sp"><span class="d">running · 00:07</span></span></div>
+    </div>
+    <p class="cap">frame tick ~90&nbsp;ms · each letter is tinted separately and the ramp <b>rolls one cell per tick</b>, so the letters never sit still. Frames loop <span class="k">accent → sky → violet → accent</span>.</p>
+  </div>
+  <div>
+    <p class="colcap">done → static color</p>
+    <div class="term">
+      <div class="hd"><span class="hd-clock"><span class="chip">◷ 09:59:29</span></span><span class="hd-status"><span class="agent-state done">✓ done</span></span></div>
+      <div class="term-body" style="padding:14px 18px">
+        <div class="stream">
+          <div class="tline"><span class="s-open">╭─◈─</span> <span class="agent-static">agent</span> <span class="line-dash">──────────────</span></div>
+          <div class="tline"><span class="think">✻ 收到，我先拆分任务再执行。</span></div>
+          <div class="tline"><span class="bul">●</span> <span class="tn">shell::exec</span> <span class="st ok">done · 1.2s</span></div>
+          <div class="tline"><span class="d">— 部署完成</span></div>
+          <div class="tline"><span class="s-live">╰─◈─</span> <span class="agent-static">done</span></div>
+        </div>
+      </div>
+      <div class="statusbar"><span><span class="kbd">enter</span> send</span><span class="sp"><span class="d">done · total 00:09</span></span></div>
+    </div>
+    <p class="cap">on finish the gradient <span class="k">stops rolling</span> — <code>agent</code> falls to one static accent — and the frame closes <span class="k">symmetrically</span>: <code>╰─◈─ done</code>, mirroring the top <code>╭─◈─ agent</code> on the same left edge.</p>
+  </div>
+</div>
+<p class="cap"><b>Board 03 / live label</b> — one rule: <b>the ramp only moves while <code>run</code></b>. The label, the open-turn <code>working</code> marker and every in-flight tool <code>note</code> read the same <code>agentState</code>; one ~90&nbsp;ms tick advances the ramp phase, and it's killed the moment the turn closes. So <b>the same word</b> is a rolling gradient in <code>run</code> and a quiet accent in <code>done</code>.</p>
+
+<div class="rule"></div>
+<p class="cap">The welcome panel is a <b>gateway, not a billboard</b>: a single accent, a quiet list, and then it gets out of the way the moment you start talking.</p>
+
+</body>
+</html>

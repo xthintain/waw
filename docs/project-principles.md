@@ -287,3 +287,54 @@ Run 是否结束由模型在正文末行输出固定契约决定，而不是「�
 - 写入 `buildAgentSystemPrompt`，每轮 LLM 请求注入，不进会话 memory、不被上下文压缩折叠。
 - 契约行从流式 token / 落盘正文 / Markdown 归一化中剥除，不展示给用户。
 - 未写出则注入协议催促并续跑；有催促次数上限，避免空流死循环。
+
+## 四之十二、TUI CLI 客户端（2026-09-07 新增，本任务）
+
+**目标**：`tui/`（`@waw/tui`）— 终端客户端，最小闭环 = 登录 → 会话列表/新建 → WS 流式聊天 → 中断 → HITL；不实现业务功能，只定模块边界。**在 desktop-vscode 分支开发**（pwsh 原生化成果在该分支）。
+
+| 决策点                 | 结论                                                                                                                                                                                                                                      | 来源                                          |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| 技术栈                 | Node ≥22.4 + React 19 + **Ink 7.1.1**（React 终端渲染）+ TypeScript ESM                                                                                                                                                                   | 用户设定 + Q73 调研                           |
+| 分发形态               | pnpm workspace 包（`pnpm --filter @waw/tui start`），不打包独立 exe                                                                                                                                                                       | 用户设定                                      |
+| 页滚动与内存           | **Ink `<Static>` + 终端原生缓冲区**（用户确认）：不占全屏 alt-screen，已完成块一次性推入终端 scrollback 后脱离渲染树（Windows Terminal/pwsh 滚轮与 PageUp 翻页）；应用内存只保有界动态区 + 工具输出 head/tail 截断（各 20 行，预览 6 行） | 用户确认（2026-09-07）                        |
+| UI 设计风格            | **仿 grok-build**（xai-org/grok-build，Apache 2.0）：工具调用 = bullet + 名称 + **description** + summary + 状态色 + 耗时 + 折叠输出；**变化**：工具调用之间加明确分割线                                                                  | 用户设定（2026-09-07 拍板，不再重复询问）     |
+| 会话交互               | **斜杠命令**（用户确认）：登录后自动进最近会话（无则新建）；/new 新建、/sessions 列出、/clear 清屏、/help                                                                                                                                 | 用户确认（2026-09-07）                        |
+| 默认入口               | `http://127.0.0.1:3000`（生产 gateway，SPA+/api+/agent 同源）；`TUI_BASE_URL` 可覆盖                                                                                                                                                      | 用户确认（2026-09-07）                        |
+| token 过期             | **v1 简化：401 → 提示重新登录**；refresh 轮换列为扩展项                                                                                                                                                                                   | 用户确认（2026-09-07）                        |
+| 键位                   | Esc=中断运行；Ctrl+C 运行中=中断、空闲=双击退出确认；Ctrl+D=退出                                                                                                                                                                          | 用户确认（2026-09-07）                        |
+| HITL 操作              | 审批类 Y 批准 / n 拒绝（不占输入行）；提问类复用主输入行 Enter 发送                                                                                                                                                                       | 用户确认（2026-09-07）                        |
+| 退出行为               | **退出即中断**：退出前若有运行中 run 自动发送 `interrupt`                                                                                                                                                                                 | 用户确认（2026-09-07）                        |
+| 默认 shell（agent 侧） | **复用 desktop-vscode 既有 pwsh 原生化成果**（`be1d8d30`：`-EncodedCommand` UTF-16LE + windowsHide + taskkill /T 树杀 + 退出码保真 + UTF-8 前导 + shell-policy win32 黑名单），本任务不再改写                                             | 用户设定（「使用已经改写好的 pwsh 工具」）    |
+| 状态管理               | zustand v5（与 web 前端同选型，心智一致，体积小）                                                                                                                                                                                         | Q73 调研 + 仓库一致性（执行方定，用户未反对） |
+| WS 客户端              | 全局 `WebSocket`（undici，Node ≥22.4 内建），**不引入 `ws` 依赖**；发送统一包信封 `{event:'agent', data}`                                                                                                                                 | Q71 最少依赖 + 契约事实                       |
+| 日志                   | 复用 `@waw/logger`（pino + layer/detail + requestId）；TUI 必须落盘（`LOG_FILE` 默认 `.waw/logs/tui.log`）——pino 写 stdout 会破坏 Ink 渲染                                                                                                | Q72 + Ink 约束                                |
+
+**Q73 调研记录（Ink 生态，2026-09-07）**：
+
+- **Ink 7.1.1**（Vercel 维护，github.com/vadimdemedes/ink）：要求 Node ≥22.0.0、React ≥19.2.0；`render`/`useInput`/`useApp`/`useStdin`/`Static`/`setBracketedPasteMode` API 稳定；Claude Code / Gemini CLI / Cloudflare 等生产 CLI 均基于 Ink——生态稳定门槛通过。
+- **React 19.2**：与 web 前端 React 18 不同代（Ink 7 强制要求）；TUI 与 web 互不共享运行时组件，无版本冲突。
+- **grok-build**：scrollback 块类型 agent/tool/thinking/user/system；工具块 `name + summary + error + output + elapsed_ms`，折叠 header、verb-group 聚合（"Read 3 files"）；截断上限 `EDIT_HL_MAX_BYTES/LINES`——本仓库取其「块模型 + 折叠 + 截断」三要素，不搬 ratatui 全屏 alt-screen（与终端原生页滚动冲突）。
+
+**偏离记录**：
+
+- 仓库根 `engines.node >=20`，TUI 包单独 `>=22.4.0`（Ink 7 + 全局 WebSocket 要求）。偏离理由：Ink 7 硬性门槛；本机 Node 24.18 满足。TUI 是叶子消费者，不影响其余 workspace 成员。
+- 前端表达层新添第二种宿主（浏览器 CSR + 终端 Ink），同属"前端表达层"职责，分包不混装。
+
+## 四之十三、TUI 独立 CLI 形态（2026-09-07 变更，用户拍板）
+
+**变更**：`tui/` 从「连接 gateway/agent-service 的平台瘦客户端」改为**纯独立 CLI agent**（claude CLI / grok-build 形态）：直连 LLM API + 本机工具，单机单人，无登录/WS/ApiClient；agent-service 最小闭环 **fork** 进 `tui/src/agent/`（约 20 文件，基线 `8cce5c34`）独立演进，不跨包复用（用户明确：「他们不能够走复用」）。UI 层（块模型/键位/`<Static>` 滚动）零改动，仅换驱动层。
+
+| 决策点     | 结论                                                                                                                                                                          | 来源                                         |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| 产品形态   | 纯独立 CLI（放弃连平台；多用户/共享会话留给 web 端）                                                                                                                          | 用户拍板（AskUserQuestion，2026-09-07）      |
+| 内核来源   | fork agent-service 最小闭环（runner/工具/审批/action-queue/turn-end 等），此后独立演进                                                                                        | 用户设定（「复制一份到 tui 文件夹」）        |
+| v1 工具面  | 仅 `shell::exec`（pwsh+黑名单+HITL）/ `fs::read_file` / `fs::write_file` / `misc::echo`（stub 演示）/ `misc::ask_human`（HITL）；其余工具经插件接口（= ToolRegistry）后续接入 | 用户设定（「先把基础的内置工具集成到 cli」） |
+| 斜杠命令   | `/new` `/resume` `/clear` `/help` `/tools`（只做不涉其他因素的）                                                                                                              | 用户设定                                     |
+| LLM 配置   | `~/.waw/tui/config.json`（含 apiKey，用户级不入仓库）+ `WAW_LLM_*` env 逐项覆盖；无 key 降级 StubLlm（演示模式）                                                              | 用户拍板（「文件+env+引导」）                |
+| 会话历史   | JSONL 落盘 `~/.waw/tui/sessions/` + 启动恢复最近会话 + `/resume` 切换                                                                                                         | 用户拍板（「JSONL 落盘+恢复」）              |
+| 上下文依赖 | 新增仅 `@waw/llm-compat`（workspace:*）；无 Nest/Prisma/MCP SDK/e2b/dockerode/tree-sitter                                                                                     | Q71 构建轻量                                 |
+| 装配层     | `createComposition`（registry+工具+LLM+runner 一次性组装）→ `RunController`（runner 直驱 chat-store，HITL Promise 桥 + AbortController）                                      | 执行方定（Q9 分层）                          |
+| 运行中插队 | 保留 agent-service actionQueue 语义：运行中消息合并重发（真插队），非排队下一 run                                                                                             | 与 agent-service 行为对齐                    |
+| 日志       | 落盘默认改为 `<configDir>/logs/tui.log`（不再挂仓库 `.waw/`）；`LOG_*` 契约不变                                                                                               | Q72 + 独立形态（用户目录自治）               |
+
+**fork 剪除面**（相对 agent-service 源）：Nest 装饰器、present 卡片、plan/workspace 审批 gate、plugin-hub 广告面、code-guard-hooks、远端 RPC、cgroup/systemd-run 沙箱、apply-patch 修复分支、上下文压缩回调；`AgentStreamEvent` 平台事件（run_started/queued/memory_sync 等）由 run-controller 的 store action 直驱替代。

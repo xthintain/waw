@@ -1,0 +1,252 @@
+import { describe, expect, it } from 'vitest'
+import { runAgent } from './runner.js'
+import { createStubLlm } from './stub-llm.js'
+import { ToolRegistry } from './tool-registry.js'
+import { RunToolSurface } from './tool-surface.js'
+import { ToolExecutor } from './tool-executor.js'
+import { registerEchoTool } from './tools/echo.js'
+import { registerAskHumanTool } from './tools/ask-human.js'
+import type { LlmMessage } from '@waw/llm-compat'
+import type { AgentEvent } from '../feed/events.js'
+import { ActionQueue } from './action-queue.js'
+
+type AssistantMsg = Extract<LlmMessage, { role: 'assistant' }>
+
+function buildDeps() {
+  const registry = new ToolRegistry()
+  registerEchoTool(registry)
+  registerAskHumanTool(registry)
+  const surface = new RunToolSurface(registry)
+  const executor = new ToolExecutor(registry, surface)
+  return {
+    llm: createStubLlm(),
+    executor,
+    workspaceRoot: process.cwd(),
+    systemPrompt: undefined,
+    contextTokens: 128_000,
+  }
+}
+
+async function collect(
+  params: Parameters<typeof runAgent>[0],
+  deps: ReturnType<typeof buildDeps>,
+): Promise<AgentEvent[]> {
+  const out: AgentEvent[] = []
+  for await (const e of runAgent(params, deps)) out.push(e)
+  return out
+}
+
+describe('runAgent', () => {
+  it('emits run → open → text → close → done for a stub turn', async () => {
+    const deps = buildDeps()
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const types = events.map((e) => e.type)
+    // The user block is owned by the frontend on submit; the runner must not
+    // re-emit it (regression: the prompt rendered twice in the stream).
+    const userBlocks = events.filter((e) => e.type === 'block' && e.block.kind === 'user')
+    expect(userBlocks).toEqual([])
+    expect(types[0]).toBe('state')
+    expect(types[events.length - 1]).toBe('state')
+    const last = events[events.length - 1]
+    expect(last).toEqual({ type: 'state', state: 'done' })
+  })
+
+  it('executes an echo tool call and feeds the result back', async () => {
+    const deps = buildDeps()
+    const messages: Parameters<typeof runAgent>[0]['messages'] = []
+    const events = await collect(
+      {
+        prompt: 'say hi',
+        signal: new AbortController().signal,
+        messages,
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const toolBlocks = events.filter((e) => e.type === 'block' && e.block.kind === 'tool')
+    expect(toolBlocks.length).toBeGreaterThanOrEqual(1)
+
+    // The producing assistant message must be persisted so prepareMessagesForWire
+    // can match the tool result to its call (regression: it was missing).
+    const assistantMsg = messages.find((m): m is AssistantMsg => {
+      if (m.role !== 'assistant') return false
+      return m.tool_calls?.some((tc) => tc.id === 'stub-1') ?? false
+    })
+    expect(assistantMsg).toBeDefined()
+    expect(assistantMsg?.tool_calls?.[0]?.function.name).toBe('misc::echo')
+    expect(assistantMsg?.tool_calls?.[0]?.function.arguments).toContain('say hi')
+    // The tool result must follow its assistant producer in the array.
+    let toolIdx = -1
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i]?.role === 'tool') {
+        toolIdx = i
+        break
+      }
+    }
+    const asstIdx = messages.findIndex((m) => m === assistantMsg)
+    expect(asstIdx).toBeGreaterThanOrEqual(0)
+    expect(toolIdx).toBeGreaterThan(asstIdx)
+  })
+
+  it('cancel during a pending HITL unwedges the generator instead of hanging', async () => {
+    const deps = buildDeps()
+    deps.llm = {
+      async *stream() {
+        yield { type: 'text', text: 'please confirm' }
+        yield {
+          type: 'tool_call',
+          tool: 'misc::ask_human',
+          args: { question: 'proceed?' },
+          callId: 'h1',
+        }
+      },
+    }
+    const ac = new AbortController()
+    // onHtl never resolves on its own — only the abort unblocks the await.
+    const it = runAgent(
+      {
+        prompt: 'go',
+        signal: ac.signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: () => new Promise<string>(() => {}),
+      },
+      deps,
+    )[Symbol.asyncIterator]()
+
+    // Drive to the HITL yield, then abort.
+    const events: AgentEvent[] = []
+    let r = await it.next()
+    while (!r.done && r.value.type !== 'hitl') {
+      events.push(r.value)
+      r = await it.next()
+    }
+    expect(r.value).toMatchObject({ type: 'hitl' })
+    ac.abort()
+
+    // The generator must complete with an err state, not hang on the HITL await.
+    const rest: AgentEvent[] = []
+    for (let rr = await it.next(); !rr.done; rr = await it.next()) rest.push(rr.value)
+    expect(rest.some((e) => e.type === 'state' && e.state === 'err')).toBe(true)
+  }, 10_000)
+
+  it('emits hitl then hitlDone once the human answer resolves', async () => {
+    const deps = buildDeps()
+    let calls = 0
+    deps.llm = {
+      async *stream() {
+        calls++
+        if (calls === 1) {
+          yield { type: 'text', text: 'confirm?' }
+          yield {
+            type: 'tool_call',
+            tool: 'misc::ask_human',
+            args: { question: 'proceed?' },
+            callId: 'h2',
+          }
+        } else {
+          yield { type: 'text', text: 'done' }
+        }
+      },
+    }
+    const events = await collect(
+      {
+        prompt: 'ask',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'yes',
+      },
+      deps,
+    )
+    const hitls = events.filter((e) => e.type === 'hitl')
+    const dones = events.filter((e) => e.type === 'hitlDone')
+    expect(hitls).toHaveLength(1)
+    const hitl = hitls[0] as Extract<AgentEvent, { type: 'hitl' }>
+    expect(hitl.prompt).toBe('proceed?')
+    expect(dones).toEqual([{ type: 'hitlDone', id: hitl.id }])
+    // hitlDone must arrive after the prompt was shown, not before.
+    expect(events.findIndex((e) => e.type === 'hitl')).toBeLessThan(
+      events.findIndex((e) => e.type === 'hitlDone'),
+    )
+  })
+
+  it('emits a metrics event carrying the context used each turn', async () => {
+    const deps = buildDeps()
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const metrics = events.filter((e) => e.type === 'metrics')
+    expect(metrics.length).toBeGreaterThanOrEqual(1)
+    const m = metrics[0] as Extract<AgentEvent, { type: 'metrics' }>
+    expect(typeof m.metrics.ctxUsed).toBe('number')
+  })
+
+  it('drains mid-turn queued interjections and answers them with the priority reminder', async () => {
+    const deps = buildDeps()
+    const queue = new ActionQueue()
+    let injected = false
+    const seenUser: string[] = []
+    deps.llm = {
+      async *stream(messages) {
+        // Simulate the user typing two more messages while the model streams.
+        if (!injected) {
+          injected = true
+          queue.push('你会做什么?')
+          queue.push('P1 请先回答A')
+        }
+        const lastUser = [...messages].reverse().find((m) => m.role === 'user')
+        seenUser.push(typeof lastUser?.content === 'string' ? lastUser.content : '')
+        yield { type: 'text', text: 'ok' }
+      },
+    }
+    const messages: Parameters<typeof runAgent>[0]['messages'] = []
+    await collect(
+      {
+        prompt: '你好',
+        signal: new AbortController().signal,
+        messages,
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+        actionQueue: queue,
+      },
+      deps,
+    )
+    // Two turns: the first for the initial prompt, the second for the injected batch.
+    expect(seenUser).toHaveLength(2)
+    // The injected priority reminder is the last user message of the second turn.
+    expect(seenUser[1]).toContain('优先级')
+    // The merged queued prompt is persisted into the conversation.
+    const userTexts = messages
+      .filter((m): m is Extract<LlmMessage, { role: 'user' }> => m.role === 'user')
+      .map((m) => (typeof m.content === 'string' ? m.content : ''))
+    expect(userTexts.some((t) => t.includes('排队请求 1'))).toBe(true)
+    expect(userTexts.some((t) => t.includes('排队请求 2'))).toBe(true)
+    expect(userTexts.some((t) => t.includes('P1 请先回答A'))).toBe(true)
+    // The queue was drained fully.
+    expect(queue.length).toBe(0)
+  })
+})

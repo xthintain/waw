@@ -1,0 +1,969 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>waw-tui — design board</title>
+<style>
+  :root{
+    --bg:#090C12; --panel:#0D1320; --line:#1B2536; --ink:#D8E0EE; --dim:#5B6B80;
+    --accent:#45E0C0; --sky:#7FA9F0; --think:#9D8CFF; --ok:#4ADE80; --err:#FA6B6B;
+    --warn:#F5B942; --userband:#122428;
+    --mono: ui-monospace,"Cascadia Code","JetBrains Mono","Fira Code",Consolas,monospace;
+    --ui: "Segoe UI", system-ui, -apple-system, "Inter", Roboto, "Helvetica Neue", sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--ink)}
+  body{font-family:var(--mono);line-height:1.5;padding:40px 22px 80px;max-width:1180px;margin:0 auto}
+  h1{font-size:22px;font-weight:600;letter-spacing:.5px;margin:0 0 4px}
+  h1 .a{color:var(--accent)}
+  .lede{color:var(--dim);font-size:13px;margin:0 0 6px;max-width:74ch}
+  .lede b{color:var(--ink);font-weight:600}
+  .rule{height:1px;background:var(--line);margin:22px 0}
+  h2{font-size:13px;color:var(--accent);letter-spacing:2px;text-transform:uppercase;margin:34px 0 14px;font-weight:600}
+  h2 .n{color:var(--dim);margin-right:8px;font-weight:400}
+  .sub{color:var(--dim);font-size:12px;margin:-8px 0 16px}
+
+  /* palette + type row */
+  .swatches{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 4px}
+  .sw{display:flex;flex-direction:column;align-items:flex-start;gap:4px;font-size:11px;color:var(--dim)}
+  .sw i{display:block;width:64px;height:34px;border-radius:4px;border:1px solid rgba(255,255,255,.06)}
+  .sw span{font-size:10px}
+
+  /* ============ terminal card ============ */
+  .term{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.35);margin:0 0 18px}
+  .term.slim{border-radius:8px}
+
+  /* ===== TOP UI FRAMEWORK — row1 brand+status · row2 metric chips ===== */
+  .hd{display:flex;flex-wrap:wrap;align-items:center;gap:0;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#0F1728,#0B101A);font-family:var(--ui)}
+  .hd-clock{display:flex;align-items:center;gap:8px;flex-shrink:0;order:1;padding:8px 16px}
+  .hd-clock .chip .v{font-variant-numeric:tabular-nums}
+  .hd-status{margin-left:auto;flex-shrink:0;order:2;padding:8px 16px 8px 8px}
+  .hd-metrics{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;order:3;flex:1 1 100%;border-top:1px solid rgba(255,255,255,.04);padding:7px 16px 9px}
+  .chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--line);border-radius:6px;background:rgba(255,255,255,.03);color:var(--dim);font-size:11px;white-space:nowrap}
+  .chip svg{width:14px;height:14px;color:var(--sky);flex:none}
+  .chip .k{color:var(--dim)}
+  .chip .v{color:var(--ink);font-weight:600}
+  .chip .v.on{color:var(--accent)}
+  .chip .bar{width:46px;height:4px;border-radius:2px;background:rgba(255,255,255,.08);overflow:hidden;flex:none}
+  .chip .bar i{display:block;height:100%;background:var(--accent);border-radius:2px}
+  .agent-state{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:99px;padding:4px 12px;font-family:var(--ui);font-size:10px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:var(--dim);background:rgba(255,255,255,.02)}
+  .agent-state .ico{width:15px;height:15px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+  .agent-state .ico svg{width:15px;height:15px}
+  .agent-state.idle{color:var(--dim)}
+  .agent-state.run{border-color:rgba(74,222,128,.45);color:var(--ok);background:rgba(74,222,128,.08)}
+  .agent-state.run .ico svg{animation:pulse 1.1s ease-in-out infinite}
+  .agent-state.done{border-color:rgba(69,224,192,.45);color:var(--accent);background:rgba(69,224,192,.08)}
+  .agent-state.err{border-color:rgba(250,107,107,.45);color:var(--err);background:rgba(250,107,107,.08)}
+
+  /* BODY — chat area, WAW watermark (UI font) + dot-lattice texture */
+  .term-body{position:relative;overflow:hidden;padding:14px 18px;display:flex;flex-direction:column;gap:2px;font-size:13px;min-height:134px}
+  .term-body::before{content:"";position:absolute;inset:0;z-index:0;background-image:radial-gradient(circle, rgba(91,107,128,.11) 1px, transparent 1.7px);background-size:22px 22px}
+  .wm{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:0;pointer-events:none;user-select:none}
+  .wm span{font-family:var(--ui);font-size:128px;font-weight:800;letter-spacing:.04em;color:var(--accent);opacity:.05;line-height:1}
+  .content{position:relative;z-index:1}
+
+  /* TURN delimiters — start / end lines (起止线) */
+  .tstart,.tend{display:flex;align-items:center;gap:8px;font-size:11px;margin:3px 0 5px;white-space:nowrap}
+  .tstart .cu,.tend .cu{color:var(--accent);font-weight:700}
+  .tstart .tl{color:var(--ink);font-weight:600;letter-spacing:.5px}
+  .tstart .ln,.tend .ln{flex:1;height:1px;background:var(--line);min-width:10px}
+  .tend .cu{color:var(--dim)}
+
+  .tline{white-space:pre-wrap;word-break:break-word}
+  .tline .uline{color:var(--accent);font-weight:600}
+  .tline.tool .bullet{color:var(--warn)}
+  .tline.tool.ok .bullet{color:var(--ok)}
+  .tline.tool.err .bullet{color:var(--err)}
+  .tn{color:var(--sky);font-weight:600}
+  .st{color:var(--dim)}
+  .st.ok{color:var(--ok)} .st.err{color:var(--err)} .st.run{color:var(--warn)}
+  .d{color:var(--dim)}
+  .think{color:var(--think)}
+  .err{color:var(--err)}
+  .userband{background:var(--userband);display:inline-block;padding:0 4px}
+  .cin{color:var(--accent)}
+  .caret{display:inline-block;width:8px;height:16px;background:var(--accent);vertical-align:-3px;animation:blink 1.1s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .grp{display:flex;gap:18px;flex-wrap:wrap}
+  .grp .term{flex:0 0 auto}
+  .grp .anim{flex:1 1 440px;margin:0}
+
+  /* BOTTOM STATUS BAR — shortcut hints */
+  .statusbar{display:flex;align-items:center;gap:18px;padding:7px 18px;border-top:1px solid var(--line);background:#0B101A;font-size:11px;color:var(--dim);flex-wrap:wrap}
+  .statusbar .kbd{color:var(--accent)}
+  .statusbar .slash{color:var(--dim)}
+  .statusbar .sp{margin-left:auto;display:flex;gap:18px;align-items:center}
+
+  /* ===== distinct running markers: tool / mcp / skill ===== */
+  .mk{display:inline-flex;align-items:center;gap:7px;font-size:12px;white-space:nowrap}
+  .mk .ic{width:15px;height:15px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+  .mk .ic svg{width:15px;height:15px}
+  .mk.tool .ic{color:var(--sky)}
+  .mk.mcp .ic{color:var(--accent)}
+  .mk.skill .ic{color:var(--think)}
+  .mk .st{color:var(--dim);font-size:11px}
+  .mk .st.run{color:var(--warn)}
+  .mk .st.ok{color:var(--ok)}
+  .mk .st.err{color:var(--err)}
+  .mk .spin{width:12px;height:12px;border:2px solid rgba(255,255,255,.18);border-top-color:currentColor;border-radius:50%;animation:spin .7s linear infinite;flex:none}
+  .mk .deter{width:70px;height:4px;border-radius:2px;background:rgba(255,255,255,.08);overflow:hidden;position:relative;flex:none;align-self:center}
+  .mk .deter i{position:absolute;top:0;bottom:0;width:38%;background:var(--accent);border-radius:2px;animation:deter 1.1s ease-in-out infinite}
+  @keyframes deter{0%{left:-40%}100%{left:100%}}
+  .mk .pd{width:8px;height:8px;border-radius:50%;background:var(--think);animation:pulse 1s ease-in-out infinite;flex:none}
+
+  /* ===== menu bar ===== */
+  .menubar{display:flex;align-items:center;gap:4px;padding:0 14px;border-bottom:1px solid var(--line);background:#0B101A;font-family:var(--ui);font-size:12px}
+  .mi{padding:6px 11px;color:var(--dim);border-radius:5px;position:relative;cursor:default}
+  .mi:hover{color:var(--ink);background:rgba(255,255,255,.03)}
+  .mi.active{color:var(--accent)}
+  .mi.active::after{content:"";position:absolute;left:11px;right:11px;bottom:0;height:2px;background:var(--accent);border-radius:2px}
+
+  /* ===== palettes ( / commands · @ files ) ===== */
+  .palette{position:relative;z-index:2;background:#0E1524;border:1px solid var(--line);border-radius:8px;overflow:hidden;font-family:var(--mono);font-size:12px;max-width:600px}
+  .pal-head{display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--line);background:#0B101A;color:var(--dim);font-size:11px}
+  .pal-head b{color:var(--accent);font-weight:700}
+  .pal-head .hl{margin-left:auto;color:var(--dim)}
+  .pal-item{display:flex;align-items:center;gap:10px;padding:6px 12px;color:var(--ink)}
+  .pal-item .chev{color:var(--accent);width:12px;flex:none}
+  .pal-item .k{color:var(--ink);font-weight:600;min-width:110px}
+  .pal-item .d{color:var(--dim)}
+  .pal-item .kb{margin-left:auto;color:var(--dim);font-size:10px}
+  .pal-item .chev{opacity:.35}
+  .pal-item.sel{background:rgba(69,224,192,.12)}
+  .pal-item.sel .k{color:var(--accent)}
+  .pal-item.sel .chev{opacity:1}
+
+  /* streaming reveal classes for inline SVG text */
+  .typing{clip-path:inset(0 100% 0 0);animation:typing 3.4s steps(34, end) forwards}
+  .typing.slow{clip-path:inset(0 100% 0 0);animation:typing 4.6s steps(46, end) forwards}
+  @keyframes typing{to{clip-path:inset(0 0 0 0)}}
+  .reveal{opacity:0;animation:reveal .5s ease forwards}
+  .reveal.p1{animation-delay:.3s}.reveal.p2{animation-delay:1.1s}.reveal.p3{animation-delay:1.9s}.reveal.p4{animation-delay:2.7s}.reveal.p5{animation-delay:3.5s}
+  .reveal.p6{animation-delay:4.3s}.reveal.p7{animation-delay:5.1s}
+  @keyframes reveal{to{opacity:1}}
+  .pulse{animation:pulse 1s ease-in-out infinite}
+  @keyframes pulse{50%{opacity:.35}}
+  .spin{animation:spin 1s linear infinite;transform-origin:50% 50%}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  .anim{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;margin:12px 0}
+  .anim svg{display:block;width:100%;height:auto;max-height:340px}
+  .cap{font-size:12px;color:var(--dim);margin:8px 2px 0}
+  .cap b{color:var(--ink);font-weight:600}
+
+  /* ============================ 06 LAYOUT INTERACTION ============================ */
+  /* interaction vocabulary — one line of legend tokens */
+  .lp-row{display:flex;flex-wrap:wrap;gap:0 20px;margin:4px 0 16px}
+  .lp-token{display:inline-flex;align-items:center;gap:8px;font-size:11px;color:var(--dim)}
+  .lp-token .box{width:16px;height:16px;border:1px solid var(--accent);position:relative;flex:none;border-radius:3px}
+  .lp-token .box i{position:absolute;width:4px;height:4px;background:var(--accent);top:-2px;left:-2px;border-radius:1px}
+  .lp-token.bar .box{border-color:var(--line);border-radius:4px;width:120px;height:14px;background:linear-gradient(90deg,var(--accent) 30%,rgba(69,224,192,.12) 30%)}
+  .lp-token.drop .box{border-color:transparent;width:36px;height:2px;background:var(--accent);border-radius:1px}
+  .lp-token.div .box{border-color:transparent;width:2px;height:9px;background:var(--dim);border-radius:1px}
+  .lp-token.os .box{border-color:var(--sky);background:rgba(127,169,240,.15)}
+  .lp-token.os .box i{background:var(--sky);width:6px;height:4px;top:auto;left:auto;right:2px;bottom:1px;border-radius:1px}
+
+  /* layout-mode toggle strip */
+  .layoutbar{display:flex;align-items:center;gap:10px;padding:6px 14px;border-bottom:1px solid var(--line);background:#0B101A;font-family:var(--ui);font-size:11px;color:var(--dim)}
+  .layoutbar .lbtn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:5px;padding:3px 8px;color:var(--dim)}
+  .layoutbar .lbtn svg{width:13px;height:13px}
+  .layoutbar .lbtn.on{color:var(--accent);border-color:rgba(69,224,192,.5);background:rgba(69,224,192,.08)}
+  .layoutbar .kbd{color:var(--accent)}
+  .layoutbar .hint{margin-left:auto;color:var(--dim)}
+  .layoutbar .hint .kbd{color:var(--accent)}
+
+  /* selection overlay for a draggable chrome element */
+  .eldrag{position:relative;display:inline-block}
+  .eldrag .selframe{position:absolute;inset:-3px;border:1px solid var(--accent);border-radius:6px;pointer-events:none}
+  .eldrag .selframe::before{content:"";position:absolute;inset:-1px;border:1px solid rgba(69,224,192,.25);border-radius:7px}
+  .eldrag .h{position:absolute;width:7px;height:7px;background:var(--accent);border:1px solid #0D1320;border-radius:1px;pointer-events:none}
+  .eldrag .h.nw{top:-6px;left:-6px}.eldrag .h.n{top:-6px;left:50%;margin-left:-3px}.eldrag .h.ne{top:-6px;right:-6px}
+  .eldrag .h.e{top:50%;right:-6px;margin-top:-3px}.eldrag .h.se{bottom:-6px;right:-6px}.eldrag .h.s{bottom:-6px;left:50%;margin-left:-3px}
+  .eldrag .h.sw{bottom:-6px;left:-6px}.eldrag .h.w{top:50%;left:-6px;margin-top:-3px}
+  .eldrag .ellabel{position:absolute;top:-19px;left:-3px;font-family:var(--ui);font-size:9px;font-weight:600;letter-spacing:.5px;color:#08110E;background:var(--accent);border-radius:3px;padding:1px 6px;white-space:nowrap;pointer-events:none}
+  .eldrag .grab{position:absolute;right:-8px;top:-8px;width:10px;height:10px;background:#0E1524;border:1px solid var(--accent);border-radius:2px;pointer-events:none}
+  .eldrag .grab::before,.eldrag .grab::after{content:"";position:absolute;background:var(--accent)}
+  .eldrag .grab::before{left:3px;top:3px;bottom:3px;width:1px}
+  .eldrag .grab::after{top:3px;left:3px;right:3px;height:1px}
+  .pad{background:#0A0E16;border:1px solid var(--line);border-radius:6px;padding:16px 22px;margin:6px 0}
+
+  /* dragged-away chip ghost + drop insertion bar */
+  .chip.ghost{border-style:dashed;opacity:.4;background:transparent}
+  .chip.ghost svg{opacity:.5}
+  .dropbar{width:2px;height:26px;background:var(--accent);border-radius:1px;flex:none;position:relative}
+  .dropbar::after{content:"";position:absolute;left:50%;top:50%;width:9px;height:9px;transform:translate(-50%,-50%) rotate(45deg);background:var(--accent);border-radius:1px;animation:pulse 1.1s ease-in-out infinite}
+
+  /* VS Code-style dockable panes */
+  .p-grid{display:flex;gap:0;height:414px;background:var(--panel);border-top:1px solid var(--line)}
+  .p-activity{width:42px;border-right:1px solid var(--line);background:#0B101A;display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:4px;flex:none}
+  .p-activity .ai{width:30px;height:30px;display:flex;align-items:center;justify-content:center;color:var(--dim);border-radius:5px}
+  .p-activity .ai svg{width:16px;height:16px}
+  .p-activity .ai.on{color:var(--accent);background:rgba(69,224,192,.1)}
+  .p-activity .ai:hover{color:var(--ink)}
+  .p-activity .ai.bt{border-left:2px solid var(--accent);border-radius:0 5px 5px 0}
+  .p-pane{position:relative;display:flex;flex-direction:column;min-width:0;border-right:1px solid var(--line);background:var(--panel)}
+  .p-pane:last-child{border-right:0}
+  .p-pane.l{flex:0 0 208px}
+  .p-pane.c{flex:1 1 0}
+  .p-pane.r{flex:0 0 258px}
+  .p-pane .pt{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);background:#0F1728;font-family:var(--ui);font-size:11px;color:var(--dim);flex:none}
+  .p-pane .pt .tn{color:var(--ink);font-weight:600}
+  .p-pane .pt .ic2{width:13px;height:13px;color:var(--dim);flex:none}
+  .p-pane .pt .x{margin-left:auto;color:var(--dim);font-size:13px;cursor:default;padding:0 4px;border-radius:3px}
+  .p-pane .pt .x:hover{color:var(--err);background:rgba(250,107,107,.1)}
+  .p-pane .pb{flex:1 1 0;overflow:hidden;padding:10px 12px;font-size:12px;position:relative}
+  .p-pane .pb .dot{position:absolute;inset:0;background-image:radial-gradient(circle, rgba(91,107,128,.09) 1px, transparent 1.7px);background-size:22px 22px}
+  .p-pane .pb .inner{position:relative;z-index:1;display:flex;flex-direction:column;gap:4px}
+  .p-divider{width:5px;flex:none;background:#0B101A;border-left:1px solid var(--line);border-right:1px solid var(--line);cursor:col-resize;position:relative}
+  .p-divider::before{content:"";position:absolute;left:50%;top:50%;width:2px;height:28px;transform:translate(-50%,-50%);background:var(--dim);border-radius:1px;opacity:.5}
+  .p-divider:hover::before,.p-divider.active::before{background:var(--accent);opacity:1}
+  .p-divider.active{background:rgba(69,224,192,.08);border-color:var(--accent)}
+  .p-drop{outline:2px dashed var(--accent);outline-offset:-3px;background:rgba(69,224,192,.04)}
+  .p-droplabel{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:3;font-family:var(--ui);font-size:10px;font-weight:600;letter-spacing:.5px;color:var(--accent);background:rgba(8,17,14,.85);border:1px solid rgba(69,224,192,.4);border-radius:4px;padding:3px 9px;white-space:nowrap}
+  .mini-note{color:var(--dim);font-size:11px}
+
+  /* git branch chip — workspace identity + dirty marker */
+  .chip .gdot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
+  .chip .gdot.dirty{background:var(--warn)}
+
+  /* ===== T0 EMPTY STATE — a new conversation, no messages yet ===== */
+  .empty{width:100%;max-width:560px;margin:6px auto 0;display:flex;flex-direction:column;align-items:center;gap:14px;padding:18px 6px 6px;text-align:center}
+  .empty .mark{font-family:var(--ui);font-size:46px;font-weight:800;letter-spacing:.04em;color:var(--accent);line-height:1}
+  .empty .tag{font-family:var(--ui);font-size:12px;color:var(--dim)}
+  .empty .tag b{color:var(--ink);font-weight:600}
+  .empty .tag .ver{color:var(--dim);margin-left:6px}
+  .empty .sub{font-size:12px;color:var(--dim);max-width:44ch;line-height:1.55}
+  .sugs{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+  .sug{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:6px;background:rgba(255,255,255,.03);padding:6px 11px;font-size:12px;color:var(--ink);cursor:default}
+  .sug:hover{background:rgba(69,224,192,.08);border-color:rgba(69,224,192,.4)}
+  .sug .chev{color:var(--accent)}
+  .sug .d{color:var(--dim);font-size:11px}
+  .empty .cols{display:flex;gap:12px;width:100%;margin-top:2px;align-items:stretch}
+  .empty .card{flex:1 1 0;background:#0C1220;border:1px solid var(--line);border-radius:6px;padding:12px 14px;text-align:left;min-width:0}
+  .empty .card h4{margin:0 0 8px;font-family:var(--ui);font-size:10px;font-weight:600;letter-spacing:.8px;text-transform:uppercase;color:var(--dim);display:flex;align-items:center}
+  .empty .card h4 .r{margin-left:auto;color:var(--accent);letter-spacing:0;text-transform:none;font-weight:500}
+  .chg{display:flex;flex-direction:column;gap:8px}
+  .chg-item{display:flex;gap:9px;align-items:baseline;font-size:11px}
+  .chg-item .v{font-family:var(--ui);font-weight:600;color:var(--accent);flex:none;min-width:52px}
+  .chg-item .d2{color:var(--dim);font-size:10px;flex:none}
+  .chg-item .t{color:var(--ink)}
+  .tips{display:flex;flex-direction:column;gap:8px;font-size:11px;color:var(--dim)}
+  .tips .row{display:flex;gap:7px;align-items:center}
+  .tips .kb{color:var(--accent);min-width:34px}
+  .empty .foot{font-size:11px;color:var(--dim)}
+  .empty .foot .kbd{color:var(--accent)}
+
+  @media (prefers-reduced-motion: reduce){
+    .caret,.typing,.typing.slow,.reveal,.pulse,.spin,.agent-state.run .ico svg,.dropbar::after{animation:none !important;clip-path:none !important;opacity:1 !important}
+  }
+</style>
+</head>
+<body>
+
+<h1><span class="a">waw-tui</span> — web-agent terminal · design board</h1>
+<p class="lede">A full-screen terminal AI agent (<b>Ink + React</b>), visual reference for the rewrite. The top is a real <b style="color:var(--accent)">UI framework</b>: a live <b>clock</b> (current time + runtime), five <b>chip</b> metrics with icons (model · reasoning · ctx · compact · multimodal, with a live context gauge), and a status pill — laid out on the measured terminal grid. The chat body stays terminal-mono, over a ghost <b style="color:var(--accent)">WAW</b> and a fine dot lattice, with every agent turn framed by start/end boundary lines. A git branch chip marks the workspace; a <b style="color:var(--accent)">first-run empty panel</b> (WAW info · starter prompts · latest changelog · tips) greets a brand-new session. The chrome is <b style="color:var(--accent)">layout-reversible</b>: select, drag, and dock panes like VS Code — rearranging, never editing.</p>
+
+<div class="rule"></div>
+
+<h2><span class="n">00</span>System</h2>
+<div class="swatches">
+  <div class="sw"><i style="background:#0A0E16"></i><span>base</span></div>
+  <div class="sw"><i style="background:#D8E0EE"></i><span>ink</span></div>
+  <div class="sw"><i style="background:#5B6B80"></i><span>dim</span></div>
+  <div class="sw"><i style="background:#45E0C0"></i><span>accent</span></div>
+  <div class="sw"><i style="background:#7FA9F0"></i><span>tool</span></div>
+  <div class="sw"><i style="background:#9D8CFF"></i><span>think</span></div>
+  <div class="sw"><i style="background:#4ADE80"></i><span>ok</span></div>
+  <div class="sw"><i style="background:#FA6B6B"></i><span>err</span></div>
+  <div class="sw"><i style="background:#F5B942"></i><span>warn</span></div>
+</div>
+<p class="sub" style="margin-top:12px">Type, two families: the <b>shell brand + chips</b> use a UI sans (<b>Segoe UI / Inter</b>) so the chrome reads as product; the <b>chat body</b> stays terminal-native monospace (<b>Cascadia Code / JetBrains Mono</b>). The single accent is reserved for the prompt caret, live metrics, boundary corners, and user marker.</p>
+
+<div class="rule"></div>
+
+<h2><span class="n">01</span>Chrome — the top UI framework</h2>
+<p class="sub">The header is one framework with three zones: <b>clock + git branch</b> (workspace identity, left), <b>metric chips</b> (model · reasoning · ctx · compact · mm), and the <b>status pill</b> (right). Keys spread on a measured grid (computed from <b>process.stdout.columns</b> in the real TUI), each as a UI chip, not bare text.</p>
+
+<!-- Top UI framework close-up -->
+<div class="term slim" style="margin-bottom:14px">
+  <div class="hd">
+    <span class="hd-clock"><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><b class="v">15:42:07</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5V9l2 1M6 2.5h4M8 4V2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">runtime</span><b class="v">00:23:15</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="6.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.5h.4M6 12.5h.4M4 5.3v5.4M4 5.3C4 7.6 6 7.9 8.5 7.7c1.8-.14 2.6-.9 3.5-1.9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span class="k">branch</span><b class="v">desktop-vscode</b><span class="gdot dirty"></span></span></span>
+    <span class="hd-metrics">
+      <span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">deepseek-ai/DeepSeek-V4-Flash-0731</b></span>
+      <span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">medium</b></span>
+      <span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">128k</b><span class="bar"><i style="width:80%"></i></span></span>
+      <span class="chip"><svg viewBox="0 0 16 16"><path d="M5 2v3H2M11 2v3h3M5 14v-3H2M11 14v-3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">compact</span><b class="v">@80%</b></span>
+      <span class="chip"><svg viewBox="0 0 16 16"><path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">mm</span><b class="v on">yes</b></span>
+    </span>
+    <span class="hd-status"><span class="agent-state run"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 6v4M6.5 3v10M10 5v6M13 7v2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>running</span></span>
+  </div>
+</div>
+<p class="cap"><b>The top UI framework</b> — a live <b>clock</b> (current time · runtime) and a <b>git branch</b> chip (workspace identity, with a <span style="color:var(--warn)">dirty marker</span> when the tree has uncommitted changes) in the top-left, five <b>chips</b> each with an icon, a dim label, an inked value, and a <b>context gauge</b> in the <b>ctx</b> chip, and the <b>agent state</b> on the right. Keys spread on the measured grid; a long value ellipsizes only when its column runs out.</p>
+
+<!-- Agent state legend -->
+<div class="grp">
+  <div class="hd" style="flex:0 0 auto"><span class="hd-status" style="padding:8px 16px"><span class="agent-state idle"><span class="ico"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></span>idle</span></span></div>
+  <div class="hd" style="flex:0 0 auto"><span class="hd-status" style="padding:8px 16px"><span class="agent-state run"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 6v4M6.5 3v10M10 5v6M13 7v2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>running</span></span></div>
+  <div class="hd" style="flex:0 0 auto"><span class="hd-status" style="padding:8px 16px"><span class="agent-state done"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>done</span></span></div>
+  <div class="hd" style="flex:0 0 auto"><span class="hd-status" style="padding:8px 16px"><span class="agent-state err"><span class="ico"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>error</span></span></div>
+</div>
+<p class="cap"><b>Agent state</b> — one widget, four states, so you know whether the whole agent is <span style="color:var(--dim)">idle</span> (ready), <span style="color:var(--ok)">running</span> (streaming · tools · awaiting approval, pulsing), <span style="color:var(--accent)">done</span> (a turn finished cleanly), or <span style="color:var(--err)">error</span> (aborted / crashed). The state drives the badge color, icon, and animation.</p>
+
+<!-- Turn boundary reference -->
+<div class="term slim">
+  <div class="term-body" style="min-height:0;padding:12px 18px">
+    <div class="content">
+      <div class="tstart"><span class="cu">╭─◈─</span><span class="tl">agent</span><span class="ln"></span></div>
+      <div class="tline"><span class="think">✻ 思考在这里……</span></div>
+      <div class="tline">正文在这里。</div>
+      <div class="tend"><span class="ln"></span><span class="cu">──◈─╮</span></div>
+    </div>
+  </div>
+</div>
+<p class="cap"><b>Turn boundaries</b> — a turn opens <span style="color:var(--accent)">╭─◈─ agent ────</span> and closes <span style="color:var(--dim)">────◈─╮</span>. The dot lattice is the <b>花纹</b> texture keeping the chat area from reading as blank.</p>
+
+<!-- Distinct running markers: tool / mcp / skill -->
+<div class="term slim" style="margin-bottom:14px">
+  <div class="term-body" style="min-height:0;padding:12px 18px">
+    <div class="content">
+      <div class="mk tool"><span class="ic"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6.5l2 2-2 2M8 10.5h4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span><b>shell::ls</b><span class="st run">running · 2s</span><span class="spin" style="color:var(--sky)"></span></div>
+      <div class="mk mcp"><span class="ic"><svg viewBox="0 0 16 16"><path d="M5 2v3M11 2v3M5 6a3 3 0 0 0 6 0M8 9v4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span><b>mcp::browser</b><span class="st run">loading</span><span class="deter"><i></i></span></div>
+      <div class="mk skill"><span class="ic"><svg viewBox="0 0 16 16"><path d="M8 1l1.4 5.6L15 8l-5.6 1.4L8 15l-1.4-5.6L1 8l5.6-1.4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></span><b>skill::scrape</b><span class="st run">loading</span><span class="pd"></span></div>
+    </div>
+  </div>
+</div>
+<p class="cap"><b>Distinct running markers</b> — a <b>tool</b> call runs with a <span style="color:var(--sky)">sky terminal-spinner</span>, an <b>mcp</b> load with a <span style="color:var(--accent)">teal plug · indeterminate bar</span>, a <b>skill</b> load with a <span style="color:var(--think)">violet sparkle · pulsing dot</span>. Each kind of work gets its own meter, so the kind is read at a glance.</p>
+
+<div class="rule"></div>
+
+<h2><span class="n">02</span>Hero — the living stream</h2>
+<div class="anim">
+<svg viewBox="0 0 760 238" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Live streaming agent response">
+  <defs><linearGradient id="hdrbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0F1728"/><stop offset="1" stop-color="#0B101A"/></linearGradient></defs>
+  <rect x="0" y="0" width="760" height="238" rx="8" fill="#0D1320"/>
+  <rect x="0" y="0" width="760" height="30" fill="url(#hdrbg)"/>
+  <rect x="0" y="30" width="760" height="1" fill="#1B2536"/>
+  <text x="14" y="19" font-family="var(--ui)" font-size="11" font-weight="700" fill="#D8E0EE">15:42:07</text>
+  <text x="78" y="19" font-family="var(--ui)" font-size="9" fill="#5B6B80">runtime 00:23:15</text>
+  <text x="300" y="20" font-family="var(--mono)" font-size="9" fill="#5B6B80">model <tspan fill="#D8E0EE">ds-v4-flash</tspan></text>
+  <text x="420" y="20" font-family="var(--mono)" font-size="9" fill="#5B6B80">reasoning <tspan fill="#D8E0EE">med</tspan></text>
+  <text x="520" y="20" font-family="var(--mono)" font-size="9" fill="#5B6B80">ctx <tspan fill="#D8E0EE">128k</tspan></text>
+  <text x="590" y="20" font-family="var(--mono)" font-size="9" fill="#5B6B80">compact <tspan fill="#D8E0EE">@80%</tspan></text>
+  <text x="744" y="20" text-anchor="end" font-family="var(--mono)" font-size="9" fill="#5B6B80">mm <tspan fill="#45E0C0">yes</tspan></text>
+  <circle cx="705" cy="15" r="3.5" fill="#4ADE80"/>
+  <text x="714" y="19" font-family="var(--ui)" font-size="9" fill="#4ADE80" font-weight="600">running</text>
+  <text x="380" y="176" text-anchor="middle" font-family="var(--ui)" font-size="150" font-weight="800" fill="#45E0C0" opacity="0.05">WAW</text>
+  <text x="14" y="54" font-family="var(--mono)" font-size="13" fill="#45E0C0">❯ 部署当前服务</text>
+  <text x="14" y="74" font-family="var(--mono)" font-size="11" fill="#45E0C0">╭─◈─ agent</text>
+  <text class="typing" x="14" y="94" font-family="var(--mono)" font-size="13" fill="#9D8CFF">✻ 先确认服务进程数、再校验健康端点，最后灰度重启。</text>
+  <text class="typing" x="14" y="116" font-family="var(--mono)" font-size="13" fill="#D8E0EE">配置三台网关，逐台滚动，等待健康检查通过后切流。</text>
+  <text class="typing" x="14" y="138" font-family="var(--mono)" font-size="13" fill="#D8E0EE">开始执行 →</text>
+  <text x="14" y="160" font-family="var(--mono)" font-size="11" fill="#5B6B80">────◈─╮</text>
+  <rect class="pulse reveal p5" x="14" y="172" width="12" height="12" rx="2" fill="#F5B942"/>
+  <text class="reveal p5" x="32" y="183" font-family="var(--mono)" font-size="13" fill="#7FA9F0">gateway</text>
+  <text class="reveal p5" x="108" y="183" font-family="var(--mono)" font-size="12" fill="#5B6B80">restart</text>
+  <text class="reveal p6" x="202" y="183" font-family="var(--mono)" font-size="12" fill="#F5B942">running · 3s</text>
+  <text class="reveal p7" x="14" y="210" font-family="var(--mono)" font-size="13" fill="#45E0C0">❯ </text>
+  <rect class="caret" x="29" y="199" width="8" height="15" fill="#45E0C0"/>
+  <rect x="0" y="222" width="760" height="1" fill="#1B2536"/>
+  <text x="14" y="236" font-family="var(--mono)" font-size="11" fill="#5B6B80"><tspan fill="#45E0C0">enter</tspan> send · /new /resume /clear /help /tools</text>
+  <text x="744" y="236" font-family="var(--mono)" font-size="11" fill="#5B6B80" text-anchor="end"><tspan fill="#45E0C0">ctrl+e</tspan> expand · <tspan fill="#45E0C0">y/n/e</tspan> approve</text>
+</svg>
+</div>
+<p class="cap"><b>02 / The living stream</b> — thinking leads in violet, answer flows in ink, the turn is framed by its open/close boundary lines, the tool pulses amber, the caret never blinks out. The UI-sans brand and a live status pill sit in the top framework; the chat stays terminal-mono.</p>
+
+<div class="rule"></div>
+
+<h2><span class="n">03</span>Templates — one state per screen</h2>
+<p class="sub">Full-width frames for the rewrite to match. Each carries the top UI framework, the ghost WAW on a dot lattice, turn boundary lines, and the status bar.</p>
+
+<!-- T0 empty: first run, no conversation -->
+<div class="term">
+  <div class="hd"><span class="hd-clock"><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><b class="v">15:42:07</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5V9l2 1M6 2.5h4M8 4V2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">runtime</span><b class="v">00:23:15</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="6.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.5h.4M6 12.5h.4M4 5.3v5.4M4 5.3C4 7.6 6 7.9 8.5 7.7c1.8-.14 2.6-.9 3.5-1.9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span class="k">branch</span><b class="v">desktop-vscode</b><span class="gdot dirty"></span></span></span>
+    <span class="hd-metrics"><span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">ds-v4-flash</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">medium</b></span><span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">6k</b><span class="bar"><i style="width:4%"></i></span></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M5 2v3H2M11 2v3h3M5 14v-3H2M11 14v-3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">compact</span><b class="v">@80%</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">mm</span><b class="v on">yes</b></span></span>
+    <span class="hd-status"><span class="agent-state idle"><span class="ico"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></span>idle</span></span></div>
+  <div class="term-body">
+    <div class="wm"><span>WAW</span></div>
+    <div class="content">
+      <div class="empty">
+        <div class="mark">WAW</div>
+        <div class="tag"><b>your agent in the terminal</b><span class="ver">v0.1.99</span></div>
+        <div class="sub">Ask anything — it plans, runs tools, and streams the answer. Start with one of these, or type your own below.</div>
+        <div class="sugs">
+          <span class="sug"><span class="chev">❯</span>部署当前服务<span class="d"> · deploy</span></span>
+          <span class="sug"><span class="chev">❯</span>查一下依赖版本<span class="d"> · inspect</span></span>
+          <span class="sug"><span class="chev">❯</span>讲讲这个仓库<span class="d"> · explain</span></span>
+        </div>
+        <div class="cols">
+          <div class="card">
+            <h4>latest <span class="r">/changelog</span></h4>
+            <div class="chg">
+              <div class="chg-item"><span class="v">v0.1.99</span><span class="d2">09-10</span><span class="t">视口管线 · 帧预算 · 滚动 · IME</span></div>
+              <div class="chg-item"><span class="v">v0.1.98</span><span class="d2">09-09</span><span class="t">工具 / 插件 Hub</span></div>
+              <div class="chg-item"><span class="v">v0.1.97</span><span class="d2">09-08</span><span class="t">独立 CLI 形态</span></div>
+            </div>
+          </div>
+          <div class="card">
+            <h4>tips</h4>
+            <div class="tips">
+              <div class="row"><span class="kb">/</span><span>commands · <span class="kb">@</span> files</span></div>
+              <div class="row"><span class="kb">ctrl+e</span><span>expand a turn</span></div>
+              <div class="row"><span class="kb">y / n / e</span><span>approve · deny</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="foot"><span class="kbd">enter</span> send · <span class="kbd">/new</span> fresh · <span class="kbd">/resume</span> past talks</div>
+      </div>
+    </div>
+  </div>
+  <div class="statusbar"><span><span class="kbd">enter</span> send</span><span class="slash">/new /resume /clear /help /tools</span><span class="sp"><span><span class="kbd">ctrl+shift+l</span> layout</span><span><span class="kbd">pgup/pgdn</span> scroll</span></span></div>
+</div>
+<p class="cap"><b>T0 / Empty · first run</b> — no conversation yet, so the body fronts a <b>WAW</b> wordmark, a line of <b>starter prompts</b>, a two-column <b>latest changelog</b> + <b>tips</b>, and the key hints. Everything a first-run needs, without leaving the terminal.</p>
+
+<!-- T1 idle -->
+<div class="term">
+  <div class="hd"><span class="hd-clock"><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><b class="v">15:42:07</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5V9l2 1M6 2.5h4M8 4V2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">runtime</span><b class="v">00:23:15</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="6.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.5h.4M6 12.5h.4M4 5.3v5.4M4 5.3C4 7.6 6 7.9 8.5 7.7c1.8-.14 2.6-.9 3.5-1.9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span class="k">branch</span><b class="v">desktop-vscode</b><span class="gdot dirty"></span></span></span>
+    <span class="hd-metrics"><span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">deepseek-ai/DeepSeek-V4-Flash-0731</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">medium</b></span><span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">128k</b><span class="bar"><i style="width:64%"></i></span></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M5 2v3H2M11 2v3h3M5 14v-3H2M11 14v-3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">compact</span><b class="v">@80%</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">mm</span><b class="v on">yes</b></span></span>
+    <span class="hd-status"><span class="agent-state idle"><span class="ico"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></span>idle</span></span></div>
+  <div class="term-body">
+    <div class="wm"><span>WAW</span></div>
+    <div class="content">
+      <div class="tline"><span class="d">type a message to start — /new /resume /help /tools</span></div>
+      <div class="tline"> </div>
+      <div class="tline"> </div>
+      <div class="tline"><span class="cin">❯ </span><span class="caret"></span></div>
+    </div>
+  </div>
+  <div class="statusbar"><span><span class="kbd">enter</span> send</span><span class="slash">/new /resume /clear /help /tools</span><span class="sp"><span><span class="kbd">ctrl+e</span> expand</span><span><span class="kbd">y/n/e</span> approve</span><span><span class="kbd">pgup/pgdn</span> scroll</span></span></div>
+</div>
+<p class="cap"><b>T1 / Idle</b> — the framework is up top with the model identity in chips; a single dim guide line and a steady caret say the rest. Status pill: <span style="color:var(--dim)">idle</span>.</p>
+
+<!-- T2 user + live -->
+<div class="term">
+  <div class="hd"><span class="hd-clock"><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><b class="v">15:42:07</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5V9l2 1M6 2.5h4M8 4V2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">runtime</span><b class="v">00:23:15</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="6.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.5h.4M6 12.5h.4M4 5.3v5.4M4 5.3C4 7.6 6 7.9 8.5 7.7c1.8-.14 2.6-.9 3.5-1.9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span class="k">branch</span><b class="v">desktop-vscode</b><span class="gdot dirty"></span></span></span>
+    <span class="hd-metrics"><span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">deepseek-ai/DeepSeek-V4-Flash-0731</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">medium</b></span><span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">121k</b><span class="bar"><i style="width:76%"></i></span></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M5 2v3H2M11 2v3h3M5 14v-3H2M11 14v-3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">compact</span><b class="v">@80%</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">mm</span><b class="v on">yes</b></span></span>
+    <span class="hd-status"><span class="agent-state run"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 6v4M6.5 3v10M10 5v6M13 7v2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>running</span></span></div>
+  <div class="term-body">
+    <div class="wm"><span>WAW</span></div>
+    <div class="content">
+      <div class="tline"><span class="userband">❯ 部署当前服务</span></div>
+      <div class="tstart"><span class="cu">╭─◈─</span><span class="tl">agent</span><span class="ln"></span></div>
+      <div class="tline"><span class="think">✻ 先确认进程数与健康端点，再灰度重启三台网关。</span></div>
+      <div class="tline">配置三台网关，逐台滚动，健康检查通过后切流。</div>
+      <div class="tline"> </div>
+      <div class="tline"><span class="cin">❯ </span><span class="caret"></span></div>
+    </div>
+  </div>
+  <div class="statusbar"><span><span class="kbd">enter</span> send</span><span class="slash">/new /resume /clear /help /tools</span><span class="sp"><span><span class="kbd">ctrl+e</span> expand</span><span><span class="kbd">y/n/e</span> approve</span><span><span class="kbd">pgup/pgdn</span> scroll</span></span></div>
+</div>
+<p class="cap"><b>T2 / User + live answer</b> — the question sits on a teal band; the turn opens with its boundary line; reasoning is violet; the answer streams in ink. The <span style="color:var(--dim)">ctx</span> chip fills to <b>76%</b> toward <b>compact @80%</b>; status: <span style="color:var(--ok)">live</span>.</p>
+
+<!-- T3/T4 tools -->
+<div class="grp">
+  <div class="term" style="flex:1 1 460px;margin-bottom:0">
+    <div class="hd"><span class="hd-clock"><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><b class="v">15:42:07</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5V9l2 1M6 2.5h4M8 4V2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">runtime</span><b class="v">00:23:15</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="6.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.5h.4M6 12.5h.4M4 5.3v5.4M4 5.3C4 7.6 6 7.9 8.5 7.7c1.8-.14 2.6-.9 3.5-1.9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span class="k">branch</span><b class="v">desktop-vscode</b><span class="gdot dirty"></span></span></span>
+      <span class="hd-metrics"><span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">ds-v4-flash</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">medium</b></span><span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">128k</b><span class="bar"><i style="width:60%"></i></span></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M5 2v3H2M11 2v3h3M5 14v-3H2M11 14v-3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">compact</span><b class="v">@80%</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">mm</span><b class="v on">yes</b></span></span>
+      <span class="hd-status"><span class="agent-state run"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 6v4M6.5 3v10M10 5v6M13 7v2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>running</span></span></div>
+    <div class="term-body">
+      <div class="wm"><span>WAW</span></div>
+      <div class="content">
+        <div class="tline"><span class="userband">❯ 查一下当前目录结构</span></div>
+        <div class="tstart"><span class="cu">╭─◈─</span><span class="tl">agent</span><span class="ln"></span></div>
+        <div class="tline tool"><span class="bullet">●</span> <span class="tn">shell::ls</span> <span class="st run">running · 2s</span></div>
+        <div class="tline"><span class="d">└ 列出工作区根目录文件</span></div>
+        <div class="tline"><span class="d">└ </span><span class="d">▋</span></div>
+      </div>
+    </div>
+    <div class="statusbar"><span><span class="kbd">enter</span> send</span><span class="slash">/new /resume /clear /help /tools</span><span class="sp"><span><span class="kbd">ctrl+e</span> expand</span><span><span class="kbd">y/n/e</span> approve</span><span><span class="kbd">pgup/pgdn</span> scroll</span></span></div>
+  </div>
+  <div class="term" style="flex:1 1 460px;margin-bottom:0">
+    <div class="hd"><span class="hd-clock"><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><b class="v">15:42:07</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5V9l2 1M6 2.5h4M8 4V2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">runtime</span><b class="v">00:23:15</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="6.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.5h.4M6 12.5h.4M4 5.3v5.4M4 5.3C4 7.6 6 7.9 8.5 7.7c1.8-.14 2.6-.9 3.5-1.9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span class="k">branch</span><b class="v">desktop-vscode</b><span class="gdot dirty"></span></span></span>
+      <span class="hd-metrics"><span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">ds-v4-flash</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">medium</b></span><span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">128k</b><span class="bar"><i style="width:60%"></i></span></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M5 2v3H2M11 2v3h3M5 14v-3H2M11 14v-3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">compact</span><b class="v">@80%</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">mm</span><b class="v on">yes</b></span></span>
+      <span class="hd-status"><span class="agent-state done"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>done</span></span></div>
+    <div class="term-body">
+      <div class="wm"><span>WAW</span></div>
+      <div class="content">
+        <div class="tline"><span class="userband">❯ 查一下当前目录结构</span></div>
+        <div class="tstart"><span class="cu">╭─◈─</span><span class="tl">agent</span><span class="ln"></span></div>
+        <div class="tline tool ok"><span class="bullet">●</span> <span class="tn">shell::ls</span> <span class="st ok">done · 420ms</span></div>
+        <div class="tline"><span class="d">└ 列出工作区根目录文件</span></div>
+        <div class="tline"><span class="d">└ docs/  services/  web/  tui/  packages/  infra/</span></div>
+        <div class="tline">根目录共 6 个目录。</div>
+        <div class="tend"><span class="ln"></span><span class="cu">──◈─╮</span></div>
+      </div>
+    </div>
+    <div class="statusbar"><span><span class="kbd">enter</span> send</span><span class="slash">/new /resume /clear /help /tools</span><span class="sp"><span><span class="kbd">ctrl+e</span> expand</span><span><span class="kbd">y/n/e</span> approve</span><span><span class="kbd">pgup/pgdn</span> scroll</span></span></div>
+  </div>
+</div>
+<p class="cap"><b>T3 / Tool running</b> — <span style="color:var(--warn)">busy</span> pill, amber bullet + running clock. <b>T4 / Tool done</b> — <span style="color:var(--ok)">done · 420ms</span>, description under a <span style="color:var(--dim)">└</span>, then output, then the turn's closing line and an <span style="color:var(--dim)">idle</span> pill.</p>
+
+<!-- T5 scrollback -->
+<div class="term">
+  <div class="hd"><span class="hd-clock"><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><b class="v">15:42:07</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5V9l2 1M6 2.5h4M8 4V2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">runtime</span><b class="v">00:23:15</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="6.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.5h.4M6 12.5h.4M4 5.3v5.4M4 5.3C4 7.6 6 7.9 8.5 7.7c1.8-.14 2.6-.9 3.5-1.9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span class="k">branch</span><b class="v">desktop-vscode</b><span class="gdot dirty"></span></span></span>
+    <span class="hd-metrics"><span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">deepseek-ai/DeepSeek-V4-Flash-0731</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">medium</b></span><span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">96k</b><span class="bar"><i style="width:48%"></i></span></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M5 2v3H2M11 2v3h3M5 14v-3H2M11 14v-3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">compact</span><b class="v">@80%</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">mm</span><b class="v on">yes</b></span></span>
+    <span class="hd-status"><span class="agent-state done"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>done</span></span></div>
+  <div class="term-body">
+    <div class="wm"><span>WAW</span></div>
+    <div class="content">
+      <div class="tline"><span class="userband">❯ 总结这个会话</span></div>
+      <div class="tstart"><span class="cu">╭─◈─</span><span class="tl">agent</span><span class="ln"></span></div>
+      <div class="tline">共 3 轮：建目录、抓文档、跑测试。</div>
+      <div class="tend"><span class="ln"></span><span class="cu">──◈─╮</span></div>
+      <div class="tline"><span class="d">⋯ 9 lines · 2 tools · ctrl+e expand</span></div>
+      <div class="tline"> </div>
+      <div class="tline"><span class="userband">❯ 下一件事</span></div>
+      <div class="tstart"><span class="cu">╭─◈─</span><span class="tl">agent</span><span class="ln"></span></div>
+      <div class="tline"><span class="think">✻ 先读配置，再决定。</span></div>
+      <div class="tline">好的，我先看看现在的配置。</div>
+    </div>
+  </div>
+  <div class="statusbar"><span><span class="kbd">enter</span> send</span><span class="slash">/new /resume /clear /help /tools</span><span class="sp"><span><span class="kbd">ctrl+e</span> expand</span><span><span class="kbd">y/n/e</span> approve</span><span><span class="kbd">pgup/pgdn</span> scroll</span></span></div>
+</div>
+<p class="cap"><b>T5 / Scrollback</b> — a finished turn keeps its closing line, then folds into a two-line stub (<span style="color:var(--dim)">⋯ 9 lines · 2 tools · ctrl+e expand</span>) so the newest stays in front; <b>ctrl+e</b> re-expands.</p>
+
+<!-- T6 thinking -->
+<div class="term">
+  <div class="hd"><span class="hd-clock"><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><b class="v">15:42:07</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5V9l2 1M6 2.5h4M8 4V2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">runtime</span><b class="v">00:23:15</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="6.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.5h.4M6 12.5h.4M4 5.3v5.4M4 5.3C4 7.6 6 7.9 8.5 7.7c1.8-.14 2.6-.9 3.5-1.9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span class="k">branch</span><b class="v">desktop-vscode</b><span class="gdot dirty"></span></span></span>
+    <span class="hd-metrics"><span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">deepseek-ai/DeepSeek-V4-Flash-0731</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">high</b></span><span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">41k</b><span class="bar"><i style="width:21%"></i></span></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M5 2v3H2M11 2v3h3M5 14v-3H2M11 14v-3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">compact</span><b class="v">@80%</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">mm</span><b class="v on">yes</b></span></span>
+    <span class="hd-status"><span class="agent-state run"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 6v4M6.5 3v10M10 5v6M13 7v2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>running</span></span></div>
+  <div class="term-body">
+    <div class="wm"><span>WAW</span></div>
+    <div class="content">
+      <div class="tline"><span class="userband">❯ 为什么端口起不来</span></div>
+      <div class="tstart"><span class="cu">╭─◈─</span><span class="tl">agent</span><span class="ln"></span></div>
+      <div class="tline"><span class="think">✻ 看日志：端口 8080 被占。</span></div>
+      <div class="tline"><span class="think">✻ 下一步查占用进程。</span></div>
+      <div class="tline">端口 8080 被另一个服务占用了。</div>
+    </div>
+  </div>
+  <div class="statusbar"><span><span class="kbd">enter</span> send</span><span class="slash">/new /resume /clear /help /tools</span><span class="sp"><span><span class="kbd">ctrl+e</span> expand</span><span><span class="kbd">y/n/e</span> approve</span><span><span class="kbd">pgup/pgdn</span> scroll</span></span></div>
+</div>
+<p class="cap"><b>T6 / Thinking</b> — chain-of-thought stays violet and dim, never the answer. The <b>reasoning</b> chip reads <span style="color:var(--ink)">high</span>; status: <span style="color:var(--ok)">live</span>.</p>
+
+<!-- T7 guardrail -->
+<div class="term">
+  <div class="hd"><span class="hd-clock"><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><b class="v">15:42:07</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5V9l2 1M6 2.5h4M8 4V2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">runtime</span><b class="v">00:23:15</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="6.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.5h.4M6 12.5h.4M4 5.3v5.4M4 5.3C4 7.6 6 7.9 8.5 7.7c1.8-.14 2.6-.9 3.5-1.9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span class="k">branch</span><b class="v">desktop-vscode</b><span class="gdot dirty"></span></span></span>
+    <span class="hd-metrics"><span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">deepseek-ai/DeepSeek-V4-Flash-0731</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">medium</b></span><span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">52k</b><span class="bar"><i style="width:26%"></i></span></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M5 2v3H2M11 2v3h3M5 14v-3H2M11 14v-3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">compact</span><b class="v">@80%</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">mm</span><b class="v on">yes</b></span></span>
+    <span class="hd-status"><span class="agent-state done"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>done</span></span></div>
+  <div class="term-body">
+    <div class="wm"><span>WAW</span></div>
+    <div class="content">
+      <div class="tline"><span class="userband">❯ 删除第三台机器上的旧缓存</span></div>
+      <div class="tstart"><span class="cu">╭─◈─</span><span class="tl">agent</span><span class="ln"></span></div>
+      <div class="tline"><span class="err">✗ shell 拒绝执行 rm -rf（黑名单命中）</span></div>
+      <div class="tline"><span class="d">· 打算改用 git clean / 明确目录删除</span></div>
+      <div class="tline">已改用定向删除，只清目标目录。</div>
+      <div class="tend"><span class="ln"></span><span class="cu">──◈─╮</span></div>
+    </div>
+  </div>
+  <div class="statusbar"><span><span class="kbd">enter</span> send</span><span class="slash">/new /resume /clear /help /tools</span><span class="sp"><span><span class="kbd">ctrl+e</span> expand</span><span><span class="kbd">y/n/e</span> approve</span><span><span class="kbd">pgup/pgdn</span> scroll</span></span></div>
+</div>
+<p class="cap"><b>T7 / Guardrail</b> — a denied command surfaces in red with the reason, and the direction of the fix, not a wall, then the turn closes.</p>
+
+<!-- T8 HITL -->
+<div class="term">
+  <div class="hd"><span class="hd-clock"><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><b class="v">15:42:07</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5V9l2 1M6 2.5h4M8 4V2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">runtime</span><b class="v">00:23:15</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="6.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.5h.4M6 12.5h.4M4 5.3v5.4M4 5.3C4 7.6 6 7.9 8.5 7.7c1.8-.14 2.6-.9 3.5-1.9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span class="k">branch</span><b class="v">desktop-vscode</b><span class="gdot dirty"></span></span></span>
+    <span class="hd-metrics"><span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">deepseek-ai/DeepSeek-V4-Flash-0731</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">medium</b></span><span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">52k</b><span class="bar"><i style="width:26%"></i></span></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M5 2v3H2M11 2v3h3M5 14v-3H2M11 14v-3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">compact</span><b class="v">@80%</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">mm</span><b class="v on">yes</b></span></span>
+    <span class="hd-status"><span class="agent-state run"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 6v4M6.5 3v10M10 5v6M13 7v2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>running</span></span></div>
+  <div class="term-body">
+    <div class="wm"><span>WAW</span></div>
+    <div class="content">
+      <div class="tline"><span class="userband">❯ 删掉 dist 重建</span></div>
+      <div class="tstart"><span class="cu">╭─◈─</span><span class="tl">agent</span><span class="ln"></span></div>
+      <div class="tline tool"><span class="bullet">●</span> <span class="tn">shell::exec</span> <span class="st run">awaiting approval</span></div>
+      <div class="tline"><span class="d">└ 删除 dist 目录并重新构建</span></div>
+      <div class="tline"><span class="d"> └ rm -rf dist</span></div>
+      <div class="tline"><span class="cin">❯ </span><span class="d">(Y approve / n deny / E deny+explain)</span></div>
+    </div>
+  </div>
+  <div class="statusbar"><span><span class="kbd">Y</span> approve</span><span class="slash">/new /resume /clear /help /tools</span><span class="sp"><span><span class="kbd">n</span> deny</span><span><span class="kbd">E</span> deny+explain</span><span><span class="kbd">ctrl+e</span> expand</span></span></div>
+</div>
+<p class="cap"><b>T8 / HITL approval</b> — the run pins with a <span style="color:var(--warn)">busy</span> pill and asks in plain words; the status bar swaps to the approve / deny / deny-and-explain keys.</p>
+
+<!-- T9 /resume -->
+<div class="term">
+  <div class="hd"><span class="hd-clock"><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><b class="v">15:42:07</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5V9l2 1M6 2.5h4M8 4V2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">runtime</span><b class="v">00:23:15</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="6.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.5h.4M6 12.5h.4M4 5.3v5.4M4 5.3C4 7.6 6 7.9 8.5 7.7c1.8-.14 2.6-.9 3.5-1.9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span class="k">branch</span><b class="v">desktop-vscode</b><span class="gdot dirty"></span></span></span>
+    <span class="hd-metrics"><span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">deepseek-ai/DeepSeek-V4-Flash-0731</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">medium</b></span><span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">48k</b><span class="bar"><i style="width:24%"></i></span></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M5 2v3H2M11 2v3h3M5 14v-3H2M11 14v-3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">compact</span><b class="v">@80%</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">mm</span><b class="v on">yes</b></span></span>
+    <span class="hd-status"><span class="agent-state done"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>done</span></span></div>
+  <div class="term-body">
+    <div class="wm"><span>WAW</span></div>
+    <div class="content">
+      <div class="tline"><span class="userband">❯ add notification channel</span></div>
+      <div class="tline"><span class="d">Resumable sessions (/resume &lt;index|id&gt;):</span></div>
+      <div class="tline"><span class="d">  1. add notification channel  [14:02 · 12 msgs · a1b2c3d4]</span></div>
+      <div class="tline"><span class="d">  2. fix deploy              [13:41 · 8 msgs · e5f6a7b8]</span></div>
+      <div class="tline"><span class="d">  3. api redesign            [09:12 · 21 msgs · c9d0e1f2]</span></div>
+      <div class="tline"><span class="d">   ⋯ 17 total</span></div>
+      <div class="tline"><span class="cin">❯ </span><span class="caret"></span></div>
+    </div>
+  </div>
+  <div class="statusbar"><span><span class="kbd">1-9</span> pick session</span><span class="slash">/resume &lt;index|id&gt;</span><span class="sp"><span><span class="kbd">esc</span> close</span><span><span class="kbd">pgup/pgdn</span> scroll</span></span></div>
+</div>
+<p class="cap"><b>T9 / /resume</b> — past talks, one pick, timestamped; the status bar reflects the picker's own keys.</p>
+
+<!-- T10 /tools -->
+<div class="term">
+  <div class="hd"><span class="hd-clock"><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><b class="v">15:42:07</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5V9l2 1M6 2.5h4M8 4V2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">runtime</span><b class="v">00:23:15</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="6.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.5h.4M6 12.5h.4M4 5.3v5.4M4 5.3C4 7.6 6 7.9 8.5 7.7c1.8-.14 2.6-.9 3.5-1.9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span class="k">branch</span><b class="v">desktop-vscode</b><span class="gdot dirty"></span></span></span>
+    <span class="hd-metrics"><span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">deepseek-ai/DeepSeek-V4-Flash-0731</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">medium</b></span><span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">55k</b><span class="bar"><i style="width:28%"></i></span></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M5 2v3H2M11 2v3h3M5 14v-3H2M11 14v-3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">compact</span><b class="v">@80%</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">mm</span><b class="v on">yes</b></span></span>
+    <span class="hd-status"><span class="agent-state done"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>done</span></span></div>
+  <div class="term-body">
+    <div class="wm"><span>WAW</span></div>
+    <div class="content">
+      <div class="tline"><span style="color:var(--accent)">┌── inventory ──────────────</span></div>
+      <div class="tline"><span style="color:var(--accent)">│</span> <span class="d">plugins</span>  ·  tools</div>
+      <div class="tline"><span style="color:var(--accent)">│</span> ● <span style="color:var(--sky)">mcp-browser</span> <span class="st ok">loaded</span></div>
+      <div class="tline"><span style="color:var(--accent)">│</span> ● <span class="d">mcp-code</span> <span class="st">idle</span></div>
+      <div class="tline"><span style="color:var(--accent)">│</span> ● <span class="d">local-env</span> <span class="st err">error</span></div>
+      <div class="tline"><span style="color:var(--accent)">└──</span> <span class="d">… 17 tools · e=expand · q=close</span></div>
+    </div>
+  </div>
+  <div class="statusbar"><span><span class="kbd">e</span> expand</span><span class="slash">/tools · /plugins</span><span class="sp"><span><span class="kbd">q</span> close</span><span><span class="kbd">pgup/pgdn</span> scroll</span></span></div>
+</div>
+<p class="cap"><b>T10 / /tools inventory</b> — the plugin/tool shelf opens as an overlay pane; loaded / idle / error are one glance.</p>
+
+<!-- T11 error -->
+<div class="term">
+  <div class="hd"><span class="hd-clock"><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><b class="v">15:42:07</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5V9l2 1M6 2.5h4M8 4V2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">runtime</span><b class="v">00:23:15</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="6.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.5h.4M6 12.5h.4M4 5.3v5.4M4 5.3C4 7.6 6 7.9 8.5 7.7c1.8-.14 2.6-.9 3.5-1.9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span class="k">branch</span><b class="v">desktop-vscode</b><span class="gdot dirty"></span></span></span>
+    <span class="hd-metrics"><span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">deepseek-ai/DeepSeek-V4-Flash-0731</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">medium</b></span><span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">58k</b><span class="bar"><i style="width:29%"></i></span></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M5 2v3H2M11 2v3h3M5 14v-3H2M11 14v-3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">compact</span><b class="v">@80%</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">mm</span><b class="v on">yes</b></span></span>
+    <span class="hd-status"><span class="agent-state err"><span class="ico"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>error</span></span></div>
+  <div class="term-body">
+    <div class="wm"><span>WAW</span></div>
+    <div class="content">
+      <div class="tline"><span class="userband">❯ 跑一个失败的部署</span></div>
+      <div class="tstart"><span class="cu">╭─◈─</span><span class="tl">agent</span><span class="ln"></span></div>
+      <div class="tline"><span class="err">✗ run failed: EADDRINUSE 8080 already in use</span></div>
+      <div class="tline"><span class="d"> · 已中止，未写入任何变更</span></div>
+      <div class="tline">端口被占，先停掉旧进程再试。</div>
+      <div class="tend"><span class="ln"></span><span class="cu">──◈─╮</span></div>
+      <div class="tline"><span class="cin">❯ </span><span class="caret"></span></div>
+    </div>
+  </div>
+  <div class="statusbar"><span><span class="kbd">enter</span> send</span><span class="slash">/new /resume /clear /help /tools</span><span class="sp"><span><span class="kbd">ctrl+e</span> expand</span><span><span class="kbd">y/n/e</span> approve</span><span><span class="kbd">pgup/pgdn</span> scroll</span></span></div>
+</div>
+<p class="cap"><b>T11 / Error</b> — a run failure reads as a fact with the fix's direction, never a crash dump; the status pill goes <span style="color:var(--err)">error</span>.</p>
+
+<div class="rule"></div>
+
+<h2><span class="n">04</span>Flows — animated</h2>
+<p class="sub">Paused mid-state on load. Reduced-motion frees it to a static frame.</p>
+
+<!-- A tool execution -->
+<div class="grp">
+  <div class="anim">
+    <svg viewBox="0 0 460 170" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Tool execution flow">
+      <defs><linearGradient id="ha" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0F1728"/><stop offset="1" stop-color="#0B101A"/></linearGradient></defs>
+      <rect width="460" height="170" rx="8" fill="#0D1320"/>
+      <rect width="460" height="24" fill="url(#ha)"/>
+      <rect y="24" width="460" height="1" fill="#1B2536"/>
+      <text x="10" y="16" font-family="var(--ui)" font-size="10" font-weight="700" fill="#D8E0EE">15:42:07</text>
+      <text x="78" y="16" font-family="var(--ui)" font-size="9" fill="#5B6B80">runtime 12m</text>
+      <text x="200" y="16" font-family="var(--mono)" font-size="9" fill="#5B6B80">model ds-v4-flash</text>
+      <text x="310" y="16" font-family="var(--mono)" font-size="9" fill="#5B6B80">reasoning med</text>
+      <text x="400" y="16" font-family="var(--mono)" font-size="9" fill="#5B6B80">ctx 128k</text>
+      <text x="230" y="96" text-anchor="middle" font-family="var(--ui)" font-size="90" font-weight="800" fill="#45E0C0" opacity="0.05">WAW</text>
+      <text x="10" y="44" font-family="var(--mono)" font-size="12" fill="#D8E0EE"><tspan fill="#45E0C0">❯ </tspan><tspan fill="#45E0C0">查当前目录</tspan></text>
+      <text x="10" y="58" font-family="var(--mono)" font-size="10" fill="#45E0C0">╭─◈─ agent</text>
+      <g class="reveal p1"><circle class="pulse" cx="16" cy="78" r="6" fill="#F5B942"/><text x="32" y="83" font-family="var(--mono)" font-size="12" fill="#7FA9F0">shell::ls  </text><text x="104" y="83" font-family="var(--mono)" font-size="11" fill="#5B6B80">running · 2s</text></g>
+      <g class="reveal p2"><text x="32" y="100" font-family="var(--mono)" font-size="11" fill="#5B6B80">└ 列出根目录</text></g>
+      <g class="reveal p4"><circle cx="16" cy="120" r="6" fill="#4ADE80"/><text x="32" y="125" font-family="var(--mono)" font-size="12" fill="#7FA9F0">shell::ls  </text><text x="104" y="125" font-family="var(--mono)" font-size="11" fill="#4ADE80">done · 420ms</text></g>
+      <g class="reveal p5"><text x="32" y="142" font-family="var(--mono)" font-size="11" fill="#5B6B80">└ docs/ services/ web/ tui/ packages/ infra/</text></g>
+      <text x="10" y="158" font-family="var(--mono)" font-size="10" fill="#5B6B80">──◈─╮</text>
+      <rect y="150" width="460" height="1" fill="#1B2536"/>
+      <text x="10" y="164" font-family="var(--mono)" font-size="10" fill="#5B6B80"><tspan fill="#45E0C0">enter</tspan> send · /new /resume /help /tools</text>
+    </svg>
+  </div>
+  <div class="anim">
+    <svg viewBox="0 0 460 170" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Exchange collapses on the next message">
+      <defs><linearGradient id="hb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0F1728"/><stop offset="1" stop-color="#0B101A"/></linearGradient></defs>
+      <rect width="460" height="170" rx="8" fill="#0D1320"/>
+      <rect width="460" height="24" fill="url(#hb)"/>
+      <rect y="24" width="460" height="1" fill="#1B2536"/>
+      <text x="10" y="16" font-family="var(--ui)" font-size="10" font-weight="700" fill="#D8E0EE">15:42:07</text>
+      <text x="78" y="16" font-family="var(--ui)" font-size="9" fill="#5B6B80">runtime 12m</text>
+      <text x="200" y="16" font-family="var(--mono)" font-size="9" fill="#5B6B80">model ds-v4-flash</text>
+      <text x="310" y="16" font-family="var(--mono)" font-size="9" fill="#5B6B80">reasoning med</text>
+      <text x="400" y="16" font-family="var(--mono)" font-size="9" fill="#5B6B80">ctx 128k</text>
+      <text x="230" y="96" text-anchor="middle" font-family="var(--ui)" font-size="90" font-weight="800" fill="#45E0C0" opacity="0.05">WAW</text>
+      <text x="10" y="44" font-family="var(--mono)" font-size="12" fill="#45E0C0">❯ 部署</text>
+      <g class="reveal p1"><text x="10" y="62" font-family="var(--mono)" font-size="11" fill="#45E0C0">╭─◈─ agent</text><text x="10" y="82" font-family="var(--mono)" font-size="12" fill="#D8E0EE">已完成，三台网关滚动重启成功。</text><text x="10" y="98" font-family="var(--mono)" font-size="10" fill="#5B6B80">──◈─╮</text></g>
+      <g class="reveal p4"><text x="10" y="118" font-family="var(--mono)" font-size="12" fill="#45E0C0">❯ 下一件事</text></g>
+      <g class="reveal p5"><text x="10" y="136" font-family="var(--mono)" font-size="11" fill="#5B6B80">⋯ 9 lines · 2 tools · ctrl+e expand</text></g>
+      <rect y="150" width="460" height="1" fill="#1B2536"/>
+      <text x="10" y="164" font-family="var(--mono)" font-size="10" fill="#5B6B80"><tspan fill="#45E0C0">ctrl+e</tspan> expand · <tspan fill="#45E0C0">pgup/pgdn</tspan> scroll</text>
+    </svg>
+  </div>
+</div>
+<p class="cap"><b>Flow A / Tool execution</b> — live amber → printed green, description then output, turn framed by its boundary lines. <b>Flow B / Collapse on next message</b> — the done exchange stays whole; sending the next message folds it to a two-line stub. <b>ctrl+e</b> re-expands.</p>
+
+<div class="grp">
+  <div class="anim">
+    <svg viewBox="0 0 460 170" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="HITL approval">
+      <defs><linearGradient id="hc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0F1728"/><stop offset="1" stop-color="#0B101A"/></linearGradient></defs>
+      <rect width="460" height="170" rx="8" fill="#0D1320"/>
+      <rect width="460" height="24" fill="url(#hc)"/>
+      <rect y="24" width="460" height="1" fill="#1B2536"/>
+      <text x="10" y="16" font-family="var(--ui)" font-size="10" font-weight="700" fill="#D8E0EE">15:42:07</text>
+      <text x="78" y="16" font-family="var(--ui)" font-size="9" fill="#5B6B80">runtime 12m</text>
+      <text x="200" y="16" font-family="var(--mono)" font-size="9" fill="#5B6B80">model ds-v4-flash</text>
+      <text x="310" y="16" font-family="var(--mono)" font-size="9" fill="#5B6B80">reasoning med</text>
+      <text x="400" y="16" font-family="var(--mono)" font-size="9" fill="#5B6B80">ctx 128k</text>
+      <text x="230" y="96" text-anchor="middle" font-family="var(--ui)" font-size="90" font-weight="800" fill="#45E0C0" opacity="0.05">WAW</text>
+      <text x="10" y="44" font-family="var(--mono)" font-size="12" fill="#D8E0EE"><tspan fill="#45E0C0">❯ </tspan><tspan fill="#45E0C0">删掉 dist 重建</tspan></text>
+      <text x="10" y="58" font-family="var(--mono)" font-size="10" fill="#45E0C0">╭─◈─ agent</text>
+      <g class="reveal p1"><circle cx="16" cy="78" r="6" fill="#F5B942"/><text x="32" y="83" font-family="var(--mono)" font-size="12" fill="#7FA9F0">shell::exec  </text><text x="116" y="83" font-family="var(--mono)" font-size="11" fill="#F5B942">awaiting approval</text></g>
+      <g class="reveal p2"><text x="32" y="102" font-family="var(--mono)" font-size="11" fill="#5B6B80">└ rm -rf dist</text>
+        <text x="32" y="120" font-family="var(--mono)" font-size="11" fill="#5B6B80">  Y approve · n deny · E deny+explain</text></g>
+      <g class="reveal p5"><text x="10" y="142" font-family="var(--mono)" font-size="12" fill="#45E0C0">❯ </text><rect class="caret" x="25" y="131" width="8" height="15" fill="#45E0C0"/></g>
+      <rect y="150" width="460" height="1" fill="#1B2536"/>
+      <text x="10" y="164" font-family="var(--mono)" font-size="10" fill="#5B6B80"><tspan fill="#45E0C0">Y</tspan> approve · <tspan fill="#45E0C0">n</tspan> deny · <tspan fill="#45E0C0">E</tspan> deny+explain</text>
+    </svg>
+  </div>
+  <div class="anim">
+    <svg viewBox="0 0 460 170" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Inventory panel opening">
+      <defs><linearGradient id="hd2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0F1728"/><stop offset="1" stop-color="#0B101A"/></linearGradient></defs>
+      <rect width="460" height="170" rx="8" fill="#0D1320"/>
+      <rect width="460" height="24" fill="url(#hd2)"/>
+      <rect y="24" width="460" height="1" fill="#1B2536"/>
+      <text x="10" y="16" font-family="var(--ui)" font-size="10" font-weight="700" fill="#D8E0EE">15:42:07</text>
+      <text x="78" y="16" font-family="var(--ui)" font-size="9" fill="#5B6B80">runtime 12m</text>
+      <text x="200" y="16" font-family="var(--mono)" font-size="9" fill="#5B6B80">model ds-v4-flash</text>
+      <text x="310" y="16" font-family="var(--mono)" font-size="9" fill="#5B6B80">reasoning med</text>
+      <text x="400" y="16" font-family="var(--mono)" font-size="9" fill="#5B6B80">ctx 128k</text>
+      <text x="230" y="96" text-anchor="middle" font-family="var(--ui)" font-size="90" font-weight="800" fill="#45E0C0" opacity="0.05">WAW</text>
+      <text x="10" y="44" font-family="var(--mono)" font-size="12" fill="#D8E0EE"><tspan fill="#45E0C0">❯ </tspan><tspan fill="#45E0C0">/tools</tspan></text>
+      <g class="reveal p1"><rect x="10" y="52" width="240" height="96" rx="4" fill="#101726" stroke="#1B2536"/><text x="20" y="70" font-family="var(--mono)" font-size="11" fill="#45E0C0">┌ inventory</text>
+        <text x="20" y="90" font-family="var(--mono)" font-size="11" fill="#7FA9F0">● mcp-browser</text><text x="150" y="90" font-family="var(--mono)" font-size="10" fill="#4ADE80">loaded</text>
+        <text x="20" y="108" font-family="var(--mono)" font-size="11" fill="#5B6B80">● mcp-code</text><text x="150" y="108" font-family="var(--mono)" font-size="10" fill="#5B6B80">idle</text>
+        <text x="20" y="126" font-family="var(--mono)" font-size="11" fill="#5B6B80">● local-env</text><text x="150" y="126" font-family="var(--mono)" font-size="10" fill="#FA6B6B">error</text>
+        <text x="20" y="140" font-family="var(--mono)" font-size="10" fill="#5B6B80">… 17 tools · e=expand · q=close</text></g>
+      <rect y="150" width="460" height="1" fill="#1B2536"/>
+      <text x="10" y="164" font-family="var(--mono)" font-size="10" fill="#5B6B80"><tspan fill="#45E0C0">e</tspan> expand · <tspan fill="#45E0C0">q</tspan> close</text>
+    </svg>
+  </div>
+</div>
+<p class="cap"><b>Flow C / Approval</b> — the command pins the run in plain words; Y / n / E are one keystroke away. <b>Flow D / /tools overlay</b> — the shelf slides over the viewport and its state reads at a glance.</p>
+
+<div class="rule"></div>
+
+<h2><span class="n">05</span>Menus &amp; palettes</h2>
+<p class="sub">A menu bar across the top, plus two drop-down palettes that slide over the viewport: <b>/</b> for commands, <b>@</b> for the file index. Each is navigable with arrows and enter.</p>
+
+<!-- Menu bar -->
+<div class="term slim" style="margin-bottom:14px">
+  <div class="menubar">
+    <span class="mi">File</span><span class="mi active">Session</span><span class="mi">Tools</span><span class="mi">Agent</span><span class="mi">Help</span>
+  </div>
+</div>
+<p class="cap"><b>Menu bar</b> — a slim strip of top-level menus in the UI sans, the active menu underlined in accent. Hover opens a submenu; the strip collapses to a single <b>≡</b> on narrow terminals.</p>
+
+<!-- / commands palette -->
+<div class="grp">
+  <div class="term" style="flex:1 1 460px;margin-bottom:0">
+    <div class="term-body" style="min-height:0;padding:14px 18px">
+      <div class="content">
+        <div class="tline"><span class="userband">❯ /ne</span></div>
+        <div class="palette">
+          <div class="pal-head"><b>/</b> commands <span class="hl">type to filter · ↑↓ · enter</span></div>
+          <div class="pal-item sel"><span class="chev">›</span><span class="k">/new</span><span class="d">start a fresh session</span><span class="kb">Ctrl+N</span></div>
+          <div class="pal-item"><span class="chev">›</span><span class="k">/resume</span><span class="d">resume a past session</span><span class="kb">Ctrl+R</span></div>
+          <div class="pal-item"><span class="chev">›</span><span class="k">/clear</span><span class="d">clear the viewport</span><span class="kb"></span></div>
+          <div class="pal-item"><span class="chev">›</span><span class="k">/tools</span><span class="d">open the tool inventory</span><span class="kb"></span></div>
+          <div class="pal-item"><span class="chev">›</span><span class="k">/help</span><span class="d">show help</span><span class="kb"></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="cap"><b>/ command palette</b> — typing <b>/</b> opens a searchable command list right above the input; typed chars filter it, <span style="color:var(--accent)">›</span> marks the focused row, <span style="color:var(--dim)">Ctrl+N / Ctrl+R</span> show the keybinding, enter runs it.</p>
+
+<!-- @ file index palette -->
+<div class="grp" style="margin-top:10px">
+  <div class="term" style="flex:1 1 460px;margin-bottom:0">
+    <div class="term-body" style="min-height:0;padding:14px 18px">
+      <div class="content">
+        <div class="tline"><span class="userband">❯ @llm</span></div>
+        <div class="palette">
+          <div class="pal-head"><b>@</b> files <span class="hl">matching "llm" · 3 of 128</span></div>
+          <div class="pal-item sel"><span class="chev">›</span><span class="k">src/agent/llm.ts</span><span class="d">LLM wiring</span></div>
+          <div class="pal-item"><span class="chev">›</span><span class="k">packages/llm-compat/src/wire/think-stream.ts</span><span class="d">stream mixer</span></div>
+          <div class="pal-item"><span class="chev">›</span><span class="k">docs/tui.md</span><span class="d">TUI design</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="cap"><b>@ file index</b> — typing <b>@</b> opens a fuzzy file index of the workspace; query chars filter, the focused file is highlighted, enter references it into the prompt (<code>@src/agent/llm.ts</code>).</p>
+
+<div class="rule"></div>
+
+<h2><span class="n">06</span>Layout interaction — the chrome is a canvas</h2>
+<p class="sub">The <b>chrome</b> (UI font: top framework, chips, panes) is <b>layout-reversible</b>: select an element, drag it to a new place, and dock panes the way VS Code does. The <b>stream</b> (mono chat body) is content and stays put — this is <b>rearrangement, not editing</b>, so it never touches the agent or its tools.</p>
+
+<!-- interaction vocabulary -->
+<div class="lp-row">
+  <span class="lp-token"><span class="box"><i></i></span>select · drag</span>
+  <span class="lp-token bar"><span class="box"></span>drag a chip to its new slot</span>
+  <span class="lp-token drop"><span class="box"></span>drop insertion bar</span>
+  <span class="lp-token div"><span class="box"></span>pane divider · resize</span>
+  <span class="lp-token os"><span class="box"><i></i></span>VS Code dock</span>
+</div>
+
+<!-- L1 layout mode + selection overlay -->
+<div class="term slim" style="margin-bottom:14px">
+  <div class="layoutbar">
+    <span class="lbtn on"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10 8l3 1.5-2 1M3.5 2.5v-1M12.5 5v1" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>layout mode</span>
+    <span>chrome is draggable</span><span class="kbd">shift+click</span><span>multi-select</span><span class="kbd">esc</span><span>deselect</span>
+    <span class="hint"><span class="kbd">ctrl+shift+l</span> exit layout mode</span>
+  </div>
+  <div class="hd" style="border-bottom:0">
+    <span class="hd-metrics" style="border-top:0;padding:18px 30px 18px 30px">
+      <span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">128k</b><span class="bar"><i style="width:80%"></i></span></span>
+      <span class="eldrag">
+        <span class="selframe"></span>
+        <span class="h nw"></span><span class="h n"></span><span class="h ne"></span>
+        <span class="h e"></span><span class="h se"></span><span class="h s"></span>
+        <span class="h sw"></span><span class="h w"></span>
+        <span class="ellabel">model chip · drag to reorder</span>
+        <span class="grab"></span>
+        <span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">deepseek-ai/DeepSeek-V4-Flash-0731</b></span>
+      </span>
+      <span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">medium</b></span>
+    </span>
+  </div>
+</div>
+<p class="cap"><b>L1 / Layout mode &amp; selection overlay</b> — flip on <b>layout mode</b> and every chrome element becomes selectable. The <b>model</b> chip shows the selected state: a teal selection frame, <b>eight drag handles</b>, a name label naming the element, and a <b>grab</b> badge. Drag it to reorder; the chat stream underneath does not move.</p>
+
+<!-- L2 drag-to-reorder before / during / after -->
+<div class="grp">
+  <div class="term" style="flex:1 1 300px;margin-bottom:0">
+    <div class="hd" style="border-bottom:0"><span class="hd-metrics" style="border-top:0;padding:12px 18px">
+      <span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">128k</b></span>
+      <span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">ds-v4-flash</b></span>
+      <span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">med</b></span>
+    </span></div>
+    <p class="mini-note" style="padding:8px 18px 12px">before — <b>ctx · model · reasoning</b></p>
+  </div>
+  <div class="term" style="flex:1 1 340px;margin-bottom:0">
+    <div class="hd" style="border-bottom:0"><span class="hd-metrics" style="border-top:0;padding:12px 18px">
+      <span class="chip ghost"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">128k</b></span>
+      <span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">ds-v4-flash</b></span>
+      <span class="dropbar"></span>
+      <span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">med</b></span>
+    </span></div>
+    <p class="mini-note" style="padding:8px 18px 12px">during — <span style="color:var(--accent)">ctx</span> lifted (ghost), drop bar <span style="color:var(--accent)">▪</span> over the target slot</p>
+  </div>
+  <div class="term" style="flex:1 1 300px;margin-bottom:0">
+    <div class="hd" style="border-bottom:0"><span class="hd-metrics" style="border-top:0;padding:12px 18px">
+      <span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">ds-v4-flash</b></span>
+      <span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">128k</b></span>
+      <span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">med</b></span>
+    </span></div>
+    <p class="mini-note" style="padding:8px 18px 12px">after — <b>model · ctx · reasoning</b>, reflowed &amp; persisted</p>
+  </div>
+</div>
+<p class="cap"><b>L2 / Drag to reorder</b> — pick up <b>ctx</b>, and a dashed <b>ghost</b> follows the cursor while the <b>accent drop bar</b> shows the exact insertion slot. Drop, and the row reflows — the new order is saved to the layout config, not to the agent.</p>
+
+<!-- L3 VS Code-style three-pane dock -->
+<div class="term" style="margin-bottom:14px">
+  <div class="hd"><span class="hd-clock"><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><b class="v">15:42:07</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 6.5V9l2 1M6 2.5h4M8 4V2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">runtime</span><b class="v">00:23:15</b></span><span class="chip"><svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="12" cy="6.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.5h.4M6 12.5h.4M4 5.3v5.4M4 5.3C4 7.6 6 7.9 8.5 7.7c1.8-.14 2.6-.9 3.5-1.9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span class="k">branch</span><b class="v">desktop-vscode</b><span class="gdot dirty"></span></span></span>
+    <span class="hd-metrics"><span class="chip"><svg viewBox="0 0 16 16"><path d="M8 1l6 3.5v7L8 15 2 11.5v-7z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">model</span><b class="v">ds-v4-flash</b></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M9 1L3 9h4l-1 6 6-8H8z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">reasoning</span><b class="v">medium</b></span><span class="chip"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">ctx</span><b class="v">98k</b><span class="bar"><i style="width:48%"></i></span></span><span class="chip"><svg viewBox="0 0 16 16"><path d="M5 2v3H2M11 2v3h3M5 14v-3H2M11 14v-3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="k">compact</span><b class="v">@80%</b></span></span>
+    <span class="hd-status"><span class="agent-state run"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 6v4M6.5 3v10M10 5v6M13 7v2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>running</span></span></div>
+  <div class="p-grid">
+    <div class="p-activity">
+      <span class="ai on bt"><svg viewBox="0 0 16 16"><path d="M2 2.5h11v8H7l-2.5 2v-2H2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></span>
+      <span class="ai"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></span>
+      <span class="ai"><svg viewBox="0 0 16 16"><circle cx="5" cy="5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="11" cy="5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="11" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 7l2 2M11 7l-2 2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></span>
+      <span class="ai"><svg viewBox="0 0 16 16"><path d="M8 1l1.3 2.7 2.9.3-2 2.1.5 2.9L8 7.5 5.3 8.9l.5-2.9-2-2.1 2.9-.3z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><path d="M12.5 11l.6 1.3 1.4.1-.9 1 .2 1.4-1.3-.7-1.3.7.2-1.4-.9-1 1.4-.1z" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/></svg></span>
+    </div>
+    <div class="p-pane l">
+      <div class="pt"><svg class="ic2" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 6h8M4 9h5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="tn">sessions</span><span class="x">×</span></div>
+      <div class="pb"><div class="dot"></div><div class="inner">
+        <div class="tline"><span style="color:var(--accent)">●</span> <span style="color:var(--ink)">部署当前服务</span> <span class="d">14:02</span></div>
+        <div class="tline"><span style="color:var(--dim)">  12 msgs · a1b2c3d4</span></div>
+        <div class="tline"><span class="d"> ●</span> <span class="d">fix deploy</span> <span class="d">13:41</span></div>
+        <div class="tline"><span class="d"> ●</span> <span class="d">api redesign</span> <span class="d">09:12</span></div>
+      </div></div>
+    </div>
+    <div class="p-divider"></div>
+    <div class="p-pane c">
+      <div class="pt"><svg class="ic2" viewBox="0 0 16 16"><path d="M2 2.5h11v8H7l-2.5 2v-2H2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg><span class="tn">agent · live</span><span class="x">×</span></div>
+      <div class="pb"><div class="dot"></div><div class="inner">
+        <div class="tline"><span class="userband">❯ 部署三台网关</span></div>
+        <div class="tstart"><span class="cu">╭─◈─</span><span class="tl">agent</span><span class="ln"></span></div>
+        <div class="tline"><span class="think">✻ 先确认进程数与健康端点。</span></div>
+        <div class="tline tool"><span class="bullet">●</span> <span class="tn">shell::exec</span> <span class="st run">running · 2s</span></div>
+        <div class="tline"><span class="d">└ 灰度重启 gateway-1</span></div>
+      </div></div>
+    </div>
+    <div class="p-divider active"></div>
+    <div class="p-pane r">
+      <div class="pt"><svg class="ic2" viewBox="0 0 16 16"><circle cx="5" cy="5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="11" cy="5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="11" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 7l2 2M11 7l-2 2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span class="tn">workflow</span><span class="x">×</span></div>
+      <div class="pb p-drop"><div class="dot"></div><div class="inner">
+        <svg viewBox="0 0 210 110" width="100%" height="auto" style="margin-top:2px">
+          <path d="M52 22 L52 22 L104 55 L52 88" fill="none" stroke="#1B2536" stroke-width="1.5"/>
+          <path d="M104 55 L188 55" fill="none" stroke="#1B2536" stroke-width="1.5"/>
+          <rect x="8" y="14" width="44" height="16" rx="4" fill="#0E1524" stroke="#45E0C0"/>
+          <text x="12" y="25" font-family="var(--mono)" font-size="9" fill="#45E0C0">fetch</text>
+          <rect x="8" y="82" width="44" height="16" rx="4" fill="#0E1524" stroke="#7FA9F0"/>
+          <text x="12" y="93" font-family="var(--mono)" font-size="9" fill="#7FA9F0">gateway</text>
+          <rect x="82" y="47" width="44" height="16" rx="4" fill="#0E1524" stroke="#F5B942"/>
+          <text x="86" y="58" font-family="var(--mono)" font-size="9" fill="#F5B942">restart</text>
+          <rect x="166" y="47" width="38" height="16" rx="4" fill="#0E1524" stroke="#1B2536"/>
+          <text x="170" y="58" font-family="var(--mono)" font-size="9" fill="#5B6B80">plan</text>
+        </svg>
+        <div style="margin-top:6px;display:flex;gap:10px;font-size:10px;color:var(--dim)"><span style="color:var(--ok)">● done</span><span style="color:var(--warn)">● run</span><span>● queued</span></div>
+      </div>
+      <div class="p-droplabel">drag here to dock</div>
+      </div>
+    </div>
+  </div>
+  <div class="statusbar"><span><span class="kbd">ctrl+shift+l</span> layout</span><span class="slash">drag a pane title to dock · drag a divider to resize</span><span class="sp"><span><span class="kbd">esc</span> exit</span><span><span class="kbd">ctrl+e</span> expand</span></span></div>
+</div>
+<p class="cap"><b>L3 / VS Code-style dock</b> — the viewport splits into <b>left</b> (sessions · plan), <b>center</b> (the live agent stream), and <b>right</b> (a <b>workflow graph</b>), behind a slim <b>activity bar</b>. Drag a <b>pane title</b> to re-dock it to any edge (the accent <span style="color:var(--accent)">drag here to dock</span> zone marks the drop target); drag a <b>divider</b> to resize — here the right divider is <span style="color:var(--accent)">active</span>.</p>
+
+<!-- L4 dock / undock flow -->
+<div class="anim">
+<svg viewBox="0 0 460 190" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Dock a pane to the right edge">
+  <defs><linearGradient id="he" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0F1728"/><stop offset="1" stop-color="#0B101A"/></linearGradient></defs>
+  <rect width="460" height="190" rx="8" fill="#0D1320"/>
+  <rect width="460" height="24" fill="url(#he)"/>
+  <rect y="24" width="460" height="1" fill="#1B2536"/>
+  <text x="10" y="16" font-family="var(--ui)" font-size="10" font-weight="700" fill="#D8E0EE">15:42:07</text>
+  <text x="78" y="16" font-family="var(--ui)" font-size="9" fill="#5B6B80">layout mode</text>
+  <text x="230" y="106" text-anchor="middle" font-family="var(--ui)" font-size="90" font-weight="800" fill="#45E0C0" opacity="0.05">WAW</text>
+  <!-- center pane -->
+  <rect class="reveal" x="14" y="38" width="270" height="120" rx="4" fill="#0F1728" stroke="#1B2536"/>
+  <text x="22" y="54" font-family="var(--mono)" font-size="10" fill="#5B6B80">agent · live</text>
+  <text x="22" y="74" font-family="var(--mono)" font-size="10" fill="#9D8CFF">✻ 先确认进程数。</text>
+  <text x="22" y="92" font-family="var(--mono)" font-size="10" fill="#D8E0EE">配置三台网关。</text>
+  <!-- dragged pane title ghost -->
+  <g class="reveal p2">
+    <rect x="296" y="58" width="120" height="22" rx="4" fill="#0E1524" stroke="#45E0C0"/>
+    <text x="306" y="73" font-family="var(--mono)" font-size="10" fill="#45E0C0">workflow ✛</text>
+  </g>
+  <!-- drop zone flashing on the right edge -->
+  <g class="reveal p4">
+    <rect x="300" y="38" width="146" height="120" rx="4" fill="rgba(69,224,192,.05)" stroke="#45E0C0" stroke-dasharray="4 4"/>
+    <rect x="348" y="88" width="50" height="20" rx="4" fill="rgba(8,17,14,.85)" stroke="rgba(69,224,192,.5)"/>
+    <text x="373" y="102" text-anchor="middle" font-family="var(--ui)" font-size="9" fill="#45E0C0">dock</text>
+  </g>
+  <!-- docked -->
+  <g class="reveal p6">
+    <rect x="308" y="38" width="138" height="120" rx="4" fill="#0F1728" stroke="#1B2536"/>
+    <text x="316" y="54" font-family="var(--mono)" font-size="10" fill="#5B6B80">workflow</text>
+    <path d="M322 70 L340 70 L354 84 L370 70" fill="none" stroke="#45E0C0" stroke-width="1.4"/>
+    <rect x="322" y="66" width="18" height="9" rx="2" fill="#0E1524" stroke="#45E0C0"/>
+    <rect x="388" y="82" width="34" height="9" rx="2" fill="#0E1524" stroke="#1B2536"/>
+  </g>
+  <rect y="150" width="460" height="1" fill="#1B2536"/>
+  <text x="10" y="164" font-family="var(--mono)" font-size="10" fill="#5B6B80"><tspan fill="#45E0C0">drag title</tspan> to edge · <tspan fill="#45E0C0">dock</tspan> · drop to undock</text>
+</svg>
+</div>
+<p class="cap"><b>L4 / Dock &amp; undock</b> — drag a pane's title to any edge; a dashed accent <span style="color:var(--accent)">dock zone</span> lights up where it will land. Drop, and it docks as a new pane beside the stream — drag it out again to undock. The layout is the user's, never the model's.</p>
+
+<div class="rule"></div>
+<p style="color:var(--dim);font-size:12px">waw-tui · <span style="color:var(--accent)">UI chrome · terminal core · signal teal</span> · one memorable thing: the living stream behind a steady caret.</p>
+
+</body>
+</html>

@@ -82,6 +82,12 @@ function keepSuffix(buf: string, token: string): string {
 export class ReasoningStreamMixer {
   private tags = new ThinkTagParser()
   private pendingText = ''
+  private streamContent: boolean
+
+  /** `streamContent=true` 时正文随 push 直播（张力：工具轮规划句会进正文）。 */
+  constructor(streamContent = false) {
+    this.streamContent = streamContent
+  }
 
   push(reasoning: string | undefined, content: string | undefined): ThinkStreamPart[] {
     const out: ThinkStreamPart[] = []
@@ -89,6 +95,7 @@ export class ReasoningStreamMixer {
     if (!content) return out
     for (const p of this.tags.push(content)) {
       if (p.type === 'thinking') out.push(p)
+      else if (this.streamContent) out.push({ type: 'text', text: p.text })
       else this.pendingText += p.text
     }
     return out
@@ -98,6 +105,7 @@ export class ReasoningStreamMixer {
     const out: ThinkStreamPart[] = []
     for (const p of this.tags.finish()) {
       if (p.type === 'thinking') out.push(p)
+      else if (this.streamContent) out.push({ type: 'text', text: p.text })
       else this.pendingText += p.text
     }
     if (this.pendingText) {

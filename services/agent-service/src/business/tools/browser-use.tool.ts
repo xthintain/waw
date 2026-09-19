@@ -6,6 +6,8 @@ import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('browser-use', 'tool', 'basic')
 
+const isWin = process.platform === 'win32'
+
 export const browserUseTool: ToolDefinition = {
   name: 'browser_use',
   description:
@@ -64,8 +66,10 @@ export const browserUseHandler: ToolHandler = async (args, ctx): Promise<CallToo
       ? args.timeoutMs
       : Number(process.env.BROWSER_USE_TIMEOUT_MS ?? 120_000)
 
-  // heredoc 传给 browser-use stdin
-  const command = `${cmd} <<'PY'\n${body}PY`
+  // 脚本经 stdin 传给 browser-use：POSIX bash heredoc；win32 用 pwsh 单引号 here-string 管道（`<<` 在 pwsh 无此语法）
+  const command = isWin
+    ? `$__browser_use_script = @'\n${body}'@\n$__browser_use_script | & ${cmd}`
+    : `${cmd} <<'PY'\n${body}PY`
   const result = await runShell({
     command,
     timeoutMs,

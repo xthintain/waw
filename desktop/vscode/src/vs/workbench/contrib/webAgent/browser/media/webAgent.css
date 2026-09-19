@@ -1,0 +1,532 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/* ============================================================================
+ * Management container: top navigation + content.
+ * ============================================================================
+ */
+.web-agent-management {
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	background: var(--vscode-agentsPanel-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-agentsPanel-border);
+	border-radius: var(--vscode-cornerRadius-small);
+	box-sizing: border-box;
+	overflow: hidden;
+}
+
+.web-agent-management-nav {
+	display: flex;
+	gap: var(--vscode-spacing-size20);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-agentsPanel-border));
+	flex: none;
+}
+
+.web-agent-management-tab {
+	background: transparent;
+	border: none;
+	border-radius: var(--vscode-cornerRadius-xSmall);
+	color: var(--vscode-foreground);
+	font-family: inherit;
+	font-size: var(--vscode-fontSize-body1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	line-height: 22px;
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size100);
+	cursor: pointer;
+}
+
+.web-agent-management-tab:hover {
+	background: var(--vscode-list-hoverBackground);
+	color: var(--vscode-list-hoverForeground, var(--vscode-foreground));
+}
+
+.web-agent-management-tab.active {
+	background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+	color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+}
+
+.web-agent-management-tab:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
+
+.web-agent-management-content {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.web-agent-management-pane {
+	height: 100%;
+}
+
+.vscode-high-contrast .web-agent-management {
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder);
+}
+
+/* ============================================================================
+ * Shared: settings & models centered content.
+ * Mirrors agentGlobalConfigurationSettings.css layout skeleton.
+ * ============================================================================
+ */
+.web-agent-settings,
+.web-agent-models {
+	height: 100%;
+	overflow: auto;
+	box-sizing: border-box;
+}
+
+.web-agent-settings-content,
+.web-agent-models-content {
+	box-sizing: border-box;
+	max-width: 720px;
+	margin: 0 auto;
+	padding: var(--vscode-spacing-size320) var(--vscode-spacing-size280) var(--vscode-spacing-size400);
+}
+
+.web-agent-settings-content h1,
+.web-agent-models-content h1 {
+	font-size: 24px;
+	font-weight: var(--vscode-fontWeight-semiBold);
+	line-height: 32px;
+	margin: 0 0 var(--vscode-spacing-size40);
+}
+
+.web-agent-settings-intro,
+.web-agent-models-intro {
+	font-size: var(--vscode-fontSize-body1);
+	line-height: 20px;
+	color: var(--vscode-descriptionForeground);
+	margin: 0 0 var(--vscode-spacing-size240);
+}
+
+.web-agent-settings-section {
+	margin-top: var(--vscode-spacing-size240);
+}
+
+.web-agent-settings-section h2 {
+	font-size: 15px;
+	font-weight: var(--vscode-fontWeight-semiBold);
+	line-height: 22px;
+	margin: 0 0 var(--vscode-spacing-size20);
+}
+
+/* Card (form panel): agentsPanel background + border, corner radius, no hardcoded colors. */
+.web-agent-settings-card {
+	border: var(--vscode-strokeThickness) solid var(--vscode-agentsPanel-border);
+	border-radius: var(--vscode-cornerRadius-small);
+	background: color-mix(in srgb, var(--vscode-foreground) 8%, var(--vscode-agentsPanel-background));
+	overflow: hidden;
+}
+
+.web-agent-settings-row {
+	display: flex;
+	align-items: center;
+	box-sizing: border-box;
+	min-height: 54px;
+	padding: var(--vscode-spacing-size100) var(--vscode-spacing-size120);
+	gap: var(--vscode-spacing-size160);
+}
+
+.web-agent-settings-row + .web-agent-settings-row {
+	border-top: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-agentsPanel-border));
+}
+
+.web-agent-settings-labels {
+	min-width: 0;
+	flex: 1;
+}
+
+.web-agent-settings-label {
+	font-size: var(--vscode-fontSize-body1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	line-height: 19px;
+	color: var(--vscode-foreground);
+}
+
+.web-agent-settings-description {
+	font-size: var(--vscode-fontSize-label1);
+	line-height: 17px;
+	color: var(--vscode-descriptionForeground);
+}
+
+.web-agent-settings-select,
+.web-agent-settings-checkbox,
+.web-agent-settings-input {
+	margin-left: auto;
+	flex: none;
+}
+
+.web-agent-settings-select,
+.web-agent-settings-input {
+	box-sizing: border-box;
+	width: 168px;
+}
+
+.web-agent-settings-select .monaco-select-box {
+	width: 100%;
+	min-height: 26px;
+	padding: var(--vscode-spacing-size20) var(--vscode-spacing-size240) var(--vscode-spacing-size20) var(--vscode-spacing-size80);
+}
+
+.web-agent-settings-input {
+	height: 26px;
+	padding: var(--vscode-spacing-size20) var(--vscode-spacing-size80);
+}
+
+.web-agent-settings-input .monaco-inputbox {
+	width: 100%;
+}
+
+.web-agent-settings.narrow .web-agent-settings-content {
+	padding: var(--vscode-spacing-size240) var(--vscode-spacing-size160) var(--vscode-spacing-size400);
+}
+
+.web-agent-settings.narrow .web-agent-settings-row {
+	align-items: flex-start;
+	flex-wrap: wrap;
+}
+
+.web-agent-settings.narrow .web-agent-settings-select,
+.web-agent-settings.narrow .web-agent-settings-input {
+	width: 100%;
+	margin-left: 0;
+}
+
+/* ============================================================================
+ * Models: provider sections + model cards.
+ * ============================================================================
+ */
+.web-agent-models-provider {
+	margin-top: var(--vscode-spacing-size240);
+}
+
+.web-agent-models-provider-header {
+	margin-bottom: var(--vscode-spacing-size80);
+}
+
+.web-agent-models-provider-name {
+	font-size: var(--vscode-fontSize-body1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	line-height: 19px;
+	color: var(--vscode-foreground);
+}
+
+.web-agent-models-provider-description {
+	font-size: var(--vscode-fontSize-label1);
+	line-height: 17px;
+	color: var(--vscode-descriptionForeground);
+	margin-top: var(--vscode-spacing-size20);
+}
+
+.web-agent-models-card {
+	border: var(--vscode-strokeThickness) solid var(--vscode-agentsPanel-border);
+	border-radius: var(--vscode-cornerRadius-small);
+	background: color-mix(in srgb, var(--vscode-foreground) 8%, var(--vscode-agentsPanel-background));
+	overflow: hidden;
+}
+
+.web-agent-models-row {
+	display: flex;
+	align-items: center;
+	box-sizing: border-box;
+	min-height: 54px;
+	padding: var(--vscode-spacing-size100) var(--vscode-spacing-size120);
+	gap: var(--vscode-spacing-size160);
+}
+
+.web-agent-models-row + .web-agent-models-row {
+	border-top: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-agentsPanel-border));
+}
+
+.web-agent-models-labels {
+	min-width: 0;
+	flex: 1;
+}
+
+.web-agent-models-name-row {
+	display: flex;
+	align-items: baseline;
+	gap: var(--vscode-spacing-size80);
+}
+
+.web-agent-models-name {
+	font-size: var(--vscode-fontSize-body1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	line-height: 19px;
+	color: var(--vscode-foreground);
+}
+
+.web-agent-models-context {
+	font-size: var(--vscode-fontSize-label1);
+	line-height: 17px;
+	color: var(--vscode-descriptionForeground);
+}
+
+.web-agent-models-description {
+	font-size: var(--vscode-fontSize-label1);
+	line-height: 17px;
+	color: var(--vscode-descriptionForeground);
+}
+
+.web-agent-models-checkbox {
+	margin-left: auto;
+	flex: none;
+}
+
+.web-agent-models-toolbar {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size160);
+	margin-bottom: var(--vscode-spacing-size200);
+}
+
+/* Keep action buttons compact (auto width), matching native settings rows. */
+.web-agent-models-toolbar .monaco-button {
+	flex: none;
+	width: auto;
+}
+
+.web-agent-models-search {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.web-agent-models-search .monaco-inputbox {
+	width: 100%;
+}
+
+.web-agent-models-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size200);
+}
+
+.web-agent-models-provider-header {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size120);
+}
+
+.web-agent-models-provider-info {
+	min-width: 0;
+	flex: 1;
+	cursor: pointer;
+}
+
+.web-agent-models-provider-info.clickable {
+	border-radius: var(--vscode-cornerRadius-small);
+}
+
+.web-agent-models-provider-heading {
+	display: flex;
+	align-items: baseline;
+	gap: var(--vscode-spacing-size100);
+	flex-wrap: wrap;
+}
+
+.web-agent-models-wire-badge {
+	font-size: var(--vscode-fontSize-label1);
+	line-height: 17px;
+	color: var(--vscode-descriptionForeground);
+	background: color-mix(in srgb, var(--vscode-foreground) 8%, transparent);
+	border-radius: var(--vscode-cornerRadius-xSmall);
+	padding: 0 var(--vscode-spacing-size80);
+}
+
+.web-agent-models-warn {
+	font-size: var(--vscode-fontSize-label1);
+	line-height: 17px;
+	color: var(--vscode-notificationsErrorIcon-foreground);
+}
+
+.web-agent-models-provider-base {
+	font-size: var(--vscode-fontSize-label1);
+	line-height: 17px;
+	color: var(--vscode-descriptionForeground);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.web-agent-models-provider-actions {
+	display: flex;
+	gap: var(--vscode-spacing-size40);
+	flex: none;
+}
+
+.web-agent-models-radio {
+	margin: 0;
+	flex: none;
+}
+
+.web-agent-models-current {
+	flex: none;
+	font-size: var(--vscode-fontSize-label1);
+	color: var(--vscode-charts-green);
+}
+
+.web-agent-models-row-actions {
+	display: flex;
+	gap: var(--vscode-spacing-size40);
+	flex: none;
+}
+
+.web-agent-models-add-model {
+	justify-content: flex-start;
+}
+
+.web-agent-models-empty {
+	font-size: var(--vscode-fontSize-body1);
+	line-height: 20px;
+	color: var(--vscode-descriptionForeground);
+	padding: var(--vscode-spacing-size160) var(--vscode-spacing-size120);
+}
+
+/* ============================================================================
+ * vscode-native overlay scrollbars for the Settings & Models scroll containers.
+ * Thin rounded thumb using the scrollbar tokens; transparent track so it reads
+ * as an overlay bar rather than the fat native Chromium scrollbar.
+ * ============================================================================
+ */
+.web-agent-settings::-webkit-scrollbar,
+.web-agent-models::-webkit-scrollbar {
+	width: 10px;
+	height: 10px;
+}
+
+.web-agent-settings::-webkit-scrollbar-track,
+.web-agent-models::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.web-agent-settings::-webkit-scrollbar-thumb,
+.web-agent-models::-webkit-scrollbar-thumb {
+	background-color: var(--vscode-scrollbarSlider-background);
+	border-radius: 5px;
+	border: 2px solid transparent;
+	background-clip: content-box;
+}
+
+.web-agent-settings::-webkit-scrollbar-thumb:hover,
+.web-agent-models::-webkit-scrollbar-thumb:hover {
+	background-color: var(--vscode-scrollbarSlider-hoverBackground);
+}
+
+.web-agent-settings::-webkit-scrollbar-thumb:active,
+.web-agent-models::-webkit-scrollbar-thumb:active {
+	background-color: var(--vscode-scrollbarSlider-activeBackground);
+}
+
+.web-agent-settings::-webkit-scrollbar-corner,
+.web-agent-models::-webkit-scrollbar-corner {
+	background: transparent;
+}
+
+/* ============================================================================
+ * Inline form panel (add/edit provider & model) — vscode settings-panel style,
+ * rendered inside the Models content area instead of a modal dialog.
+ * ============================================================================
+ */
+.web-agent-form-host {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size200);
+	margin-bottom: var(--vscode-spacing-size200);
+}
+
+.web-agent-form-panel {
+	border: var(--vscode-strokeThickness) solid var(--vscode-agentsPanel-border);
+	border-radius: var(--vscode-cornerRadius-small);
+	background: color-mix(in srgb, var(--vscode-foreground) 8%, var(--vscode-agentsPanel-background));
+	overflow: hidden;
+}
+
+.web-agent-form-heading {
+	font-size: 15px;
+	font-weight: var(--vscode-fontWeight-semiBold);
+	line-height: 22px;
+	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size120) var(--vscode-spacing-size80);
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-agentsPanel-border));
+}
+
+.web-agent-form {
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	width: 100%;
+	padding: var(--vscode-spacing-size80) 0;
+}
+
+.web-agent-form-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size100) var(--vscode-spacing-size120);
+	border-top: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-agentsPanel-border));
+}
+
+/* Save/Cancel buttons stay compact and right-aligned, not stretched. */
+.web-agent-form-actions .monaco-button {
+	flex: none;
+	width: auto;
+}
+
+.web-agent-form-row {
+	display: flex;
+	align-items: center;
+	box-sizing: border-box;
+	min-height: 44px;
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	gap: var(--vscode-spacing-size160);
+}
+
+.web-agent-form-labels {
+	flex: 1;
+	min-width: 0;
+}
+
+.web-agent-form-label {
+	font-size: var(--vscode-fontSize-body1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	line-height: 19px;
+	color: var(--vscode-foreground);
+}
+
+.web-agent-form-description {
+	font-size: var(--vscode-fontSize-label1);
+	line-height: 17px;
+	color: var(--vscode-descriptionForeground);
+	margin-top: var(--vscode-spacing-size20);
+}
+
+.web-agent-form-control {
+	margin-left: auto;
+	flex: none;
+	width: 300px;
+}
+
+.web-agent-form-control .monaco-inputbox {
+	width: 100%;
+}
+
+.web-agent-form-control .monaco-select-box {
+	width: 100%;
+	min-height: 26px;
+}
+
+/* High-contrast support: force a visible border even when theme tokens are neutral. */
+.vscode-high-contrast .web-agent-settings-card,
+.vscode-high-contrast .web-agent-models-card,
+.vscode-high-contrast .web-agent-form-panel {
+	border-color: var(--vscode-contrastBorder);
+}
+
+.vscode-high-contrast .web-agent-settings-row + .web-agent-settings-row,
+.vscode-high-contrast .web-agent-models-row + .web-agent-models-row {
+	border-top-color: var(--vscode-contrastBorder);
+}

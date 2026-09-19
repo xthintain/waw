@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest'
+import { detectToolApproval, deniedApprovalResult, parseHtlAnswer } from './approval.js'
+import { SHELL_APPROVAL_REQUIRED } from './shell-policy.js'
+
+describe('detectToolApproval', () => {
+  it('builds a ToolApprovalRequest from a shell marker', () => {
+    const payload = {
+      [SHELL_APPROVAL_REQUIRED]: true,
+      command: 'rm -rf src',
+      matchedRule: 'rm -rf *',
+      reason: 'r',
+    }
+    const req = detectToolApproval('call-1', JSON.parse(JSON.stringify(payload)))
+    expect(req).not.toBeNull()
+    expect(req!.hitl.kind).toBe('shell_approval')
+    expect(req!.hitl.shell!.command).toBe('rm -rf src')
+    expect(req!.retryCtx.bypassShellBlacklist).toBe(true)
+    expect(req!.denyText).toContain('rm -rf src')
+  })
+
+  it('returns null for a non-marker result', () => {
+    expect(detectToolApproval('c', { contentType: 'json' })).toBeNull()
+    expect(detectToolApproval('c', 'plain')).toBeNull()
+  })
+})
+
+describe('deniedApprovalResult', () => {
+  it('marks the result as an error with the deny message', () => {
+    const r = deniedApprovalResult('denied')
+    expect(r.isError).toBe(true)
+    expect(r.content[0]).toEqual({ type: 'text', text: 'denied' })
+  })
+})
+
+describe('parseHtlAnswer', () => {
+  it('accepts y/yes/approve and denies anything else', () => {
+    expect(parseHtlAnswer('y')).toBe(true)
+    expect(parseHtlAnswer('YES')).toBe(true)
+    expect(parseHtlAnswer('approve')).toBe(true)
+    expect(parseHtlAnswer('n')).toBe(false)
+    expect(parseHtlAnswer('no')).toBe(false)
+    expect(parseHtlAnswer('')).toBe(false)
+  })
+})

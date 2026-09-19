@@ -1,4 +1,6 @@
 import { writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { isWatchCommand, runShell } from '../src/shared/run-shell'
 
@@ -24,9 +26,10 @@ describe('runShell watch timeout', () => {
   it('tail -f 在短超时内返回 timedOut，不阻塞到 30s', async () => {
     const t0 = Date.now()
     // 不传 timeoutMs → watch 检测触发短超时（5s），而非默认 30s
-    // 对一个存在的文件做 tail -f（持续阻塞），验证短超时终止
-    writeFileSync('/tmp/watch-test.log', 'x')
-    const r = await runShell({ command: 'tail -f /tmp/watch-test.log' })
+    // 对一个存在的文件做 tail -f（持续阻塞），验证短超时终止（/tmp 在 Windows 不存在，用 os.tmpdir）
+    const logPath = join(tmpdir(), 'watch-test.log')
+    writeFileSync(logPath, 'x')
+    const r = await runShell({ command: `tail -f '${logPath}'` })
     const elapsed = Date.now() - t0
     expect(r.timedOut).toBe(true)
     expect(elapsed).toBeLessThan(10000)

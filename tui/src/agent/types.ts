@@ -1,0 +1,106 @@
+// agent/types.ts — kernel-wide contracts. Self-contained ToolDefinition/CallToolResult:
+// the TUI forks standalone and does not depend on @waw/shared-types.
+import type { LlmMessage, LlmOpenAiTool, LlmStreamItem } from '@waw/llm-compat'
+import type { ActionQueue } from './action-queue.js'
+
+/** Tool definition (MCP-shaped, used by the registry and OpenAI tool schema). */
+export interface ToolDefinition {
+  name: string
+  description?: string
+  inputSchema: {
+    type: 'object'
+    properties?: Record<string, unknown>
+    required?: string[]
+  }
+  source?: 'builtin' | 'mcp' | 'skill' | 'plugin'
+  category?: string
+  usage?: string
+}
+
+/** MCP-style tool result. */
+export interface CallToolResult {
+  content: Array<{ type: 'text'; text: string } | { type: 'json'; json: unknown }>
+  isError?: boolean
+}
+
+/** Tool execution context. */
+export interface ToolContext {
+  requestId: string
+  signal: AbortSignal
+  /** Workspace root — enforced by the fs/shell path fences. */
+  workspaceRoot: string
+  /** User approved this shell command via HITL — skip the blacklist. */
+  bypassShellBlacklist?: boolean
+}
+
+/** Tool handler: parse args, run, return an MCP result. */
+export type ToolHandler = (
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+) => Promise<CallToolResult>
+
+/** A registered tool (definition + handler). */
+export interface RegisteredTool {
+  definition: ToolDefinition
+  handler: ToolHandler
+}
+
+/** OpenAI tool schema (parameters = inputSchema). */
+export type OpenAiTool = LlmOpenAiTool
+
+/** A pending human-in-the-loop question. `id` maps to HitlData.id / feed.respond. */
+export interface PendingHitl {
+  id: string
+  callId: string
+  kind: 'shell_approval' | 'ask_human'
+  prompt: string
+  shell?: { command: string; matchedRule: string }
+}
+
+/** Snapshot handed to persistence after each LLM turn. */
+export interface TurnSnapshot {
+  messages: LlmMessage[]
+  blocks: StreamBlock[]
+  title: string
+}
+
+/** Block shape the UI renders (structurally identical to ui-state/model's StreamBlock). */
+export type StreamBlock =
+  | { kind: 'user'; text: string }
+  | { kind: 'open'; label: string }
+  | { kind: 'thinking'; text: string }
+  | { kind: 'text'; text: string }
+  | {
+      kind: 'tool'
+      name: string
+      status: 'run' | 'done' | 'err'
+      duration?: string
+      note?: string
+      output?: string
+    }
+  | { kind: 'close' }
+  | { kind: 'meta'; text: string }
+
+/** Parameters for one agent run. `deps` is passed separately to runAgent. */
+export interface RunParams {
+  prompt: string
+  signal: AbortSignal
+  messages: LlmMessage[]
+  /** Re-evaluated every LLM call so the surface gating stays current. */
+  tools: () => LlmOpenAiTool[]
+  workspaceRoot: string
+  systemPrompt?: string
+  /** Resolve when the user answers the HITL id. */
+  onHtl: (id: string, prompt: string) => Promise<string>
+  /** Fired after each completed LLM turn so composition can persist. */
+  onTurnEnd?: (snapshot: TurnSnapshot) => void
+  /**
+   * The run's live queue for user messages typed mid-turn. When present, the
+   * runner drains it at the start of every turn, merging consecutive entries
+   * into one injected user message (plus a priority reminder), so interjections
+   * are answered within the same run instead of being dropped.
+   */
+  actionQueue?: ActionQueue
+}
+
+export type { LlmMessage, LlmStreamItem, LlmOpenAiTool }

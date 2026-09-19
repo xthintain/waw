@@ -202,6 +202,7 @@ export function queryLspDiagnostics(input: QueryLspInput): Promise<SyntaxDiagnos
       env: { ...process.env },
       stdio: ['pipe', 'pipe', 'pipe'],
       signal: input.signal,
+      windowsHide: true,
     })
     let buf: Buffer = Buffer.alloc(0)
     let nextId = 1

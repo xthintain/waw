@@ -58,6 +58,9 @@ Thumbs.db
 # Playwright MCP 本地抓取
 **/.playwright-mcp/
 
+# Claude Code 本地工具状态（worktrees/plans/settings，不入 git）
+.claude/
+
 # 本地临时演示页
 services/agent-service/sudoku/
 

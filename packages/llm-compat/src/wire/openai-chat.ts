@@ -132,6 +132,7 @@ export class OpenAiChatWire implements LlmWireAdapter {
         body,
       ),
       signal,
+      ctx.streamContent,
     )
   }
 }
@@ -140,11 +141,12 @@ export class OpenAiChatWire implements LlmWireAdapter {
 export async function* parseOpenAiSse(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
+  streamContent = false,
 ): AsyncIterable<LlmStreamItem> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
   const acc = new Map<number, ToolCallAcc>()
-  const mixer = new ReasoningStreamMixer()
+  const mixer = new ReasoningStreamMixer(streamContent)
   let buffer = ''
   let sawToolCalls = false
 
