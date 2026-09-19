@@ -88,6 +88,28 @@ export default tseslint.config(
     rules: { 'no-console': 'off' },
   },
   {
+    // smoke 脚本与独立工具（.mjs）：Node 环境脚本，控制台即产品输出。
+    // 这些文件原先在 Windows 上开发，未被识别为 Node 环境，导致 process/console/fetch
+    // 等全局变量全部报 no-undef（并连带 no-console 重复报错）。这里显式声明所需全局，
+    // 不引入 globals 依赖（Q71 最少依赖）。
+    files: ['scripts/**/*.mjs', 'tools/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        process: 'readonly',
+        console: 'readonly',
+        fetch: 'readonly',
+        crypto: 'readonly',
+        URL: 'readonly',
+        WebSocket: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
+        setInterval: 'readonly',
+        clearInterval: 'readonly',
+      },
+    },
+    rules: { 'no-console': 'off' },
+  },
+  {
     // desktop 内嵌 VS Code 中**本项目自研**的 webAgent 代码，纳入本仓库 lint 规则。
     // 上游目录已在顶部 ignores 排除；这里按具体子树精确纳入，避免全树扫描。
     files: [
