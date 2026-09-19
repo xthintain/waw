@@ -44,7 +44,10 @@
  *     module owns.
  *   · extern OFF      → the gate reports nothing loaded and refuses calls. The
  *     catalogue is not reachable, and the refusal says so.
- *   · shell OFF       → exec() refuses with a reason rather than running.
+ *   · shell OFF       → the tool gate marks `shell::exec` disabled, so the
+ *     executor refuses it with a reason instead of running it. Enforced at the
+ *     moment of use (`isDisabled`), not merely by hiding it from the catalogue —
+ *     hiding alone left the tool callable.
  *   · hitl OFF        → approval() returns "allowed", because a gate that is off
  *     does not block. DANGEROUS, and the module's summary says so.
  *   · session OFF     → save() is a no-op and reports that it did not persist.

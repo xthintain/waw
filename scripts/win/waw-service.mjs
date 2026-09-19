@@ -141,7 +141,7 @@ const MIME = {
 };
 
 function serveStatic(req, res) {
-  let pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  const pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   let file = path.join(WEB_DIST, pathname);
   if (!file.startsWith(WEB_DIST)) {
     res.writeHead(403).end('Forbidden');

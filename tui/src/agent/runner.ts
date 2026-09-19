@@ -326,14 +326,29 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
 
         if (tc.tool === ASK_HUMAN_TOOL) {
           const q = String((tc.args as Record<string, unknown>).question ?? '')
-          const id = `hitl-${tc.callId}`
-          const answerPromise = params.onHtl(id, q)
-          yield { type: 'hitl', id, prompt: q }
-          const hitlStart = Date.now()
-          const answer = await raceWithSignal(answerPromise, params.signal)
-          hitlMs += Date.now() - hitlStart
-          yield { type: 'hitlDone', id }
-          result = { content: [{ type: 'text', text: answer }] }
+          // HITL OFF means no human is reachable — so do not block on one.
+          // This path raises the prompt itself instead of going through the
+          // executor, so it needs its own check; without it "禁用 hitl" silenced
+          // approval prompts while ask_human kept waiting on somebody who had
+          // deliberately switched the gate off. Said plainly in the result so
+          // the model knows why it got nothing, rather than reading silence as
+          // a refusal it might retry.
+          if (deps.hitl?.required() === false) {
+            result = {
+              content: [
+                { type: 'text', text: 'hitl module is off: no human is available to answer' },
+              ],
+            }
+          } else {
+            const id = `hitl-${tc.callId}`
+            const answerPromise = params.onHtl(id, q)
+            yield { type: 'hitl', id, prompt: q }
+            const hitlStart = Date.now()
+            const answer = await raceWithSignal(answerPromise, params.signal)
+            hitlMs += Date.now() - hitlStart
+            yield { type: 'hitlDone', id }
+            result = { content: [{ type: 'text', text: answer }] }
+          }
         } else {
           const raw = await deps.executor.call(tc.tool, tc.args as Record<string, unknown>, ctx)
           const approval = detectToolApproval(tc.callId, parseToolPayload(raw))

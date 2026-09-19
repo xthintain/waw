@@ -5,7 +5,7 @@ import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
 import { ToolExecutor } from './tool-executor.js'
 import { registerEchoTool } from './tools/echo.js'
-import { registerAskHumanTool } from './tools/ask-human.js'
+import { registerAskHumanTool, ASK_HUMAN_TOOL } from './tools/ask-human.js'
 import type { LlmMessage } from '@waw/llm-compat'
 import type { LlmProvider } from './llm.js'
 import type { AgentEvent } from '../feed/events.js'
@@ -769,5 +769,73 @@ describe('the hitl switch reaches the runner', () => {
     delete (d as { hitl?: unknown }).hitl
     const { asked } = await runWith(d)
     expect(asked).toBe(true)
+  })
+
+  /** `misc::ask_human` is answered by the runner itself, not the executor. */
+  function depsAskingHuman(gateOn: boolean) {
+    const registry = new ToolRegistry()
+    const surface = new RunToolSurface(registry)
+    return {
+      llm: (() => {
+        let turn = 0
+        return {
+          async *stream() {
+            turn += 1
+            if (turn === 1) {
+              yield {
+                type: 'tool_call',
+                tool: ASK_HUMAN_TOOL,
+                args: { question: 'proceed?' },
+                callId: 'h1',
+              } as const
+            } else {
+              yield { type: 'text', text: 'done' } as const
+            }
+          },
+        } as LlmProvider
+      })(),
+      executor: new ToolExecutor(registry, surface),
+      workspaceRoot: process.cwd(),
+      systemPrompt: undefined,
+      contextTokens: 128_000,
+      hitl: gateOn
+        ? { required: () => true, enabled: () => true }
+        : { required: () => false, enabled: () => false },
+    }
+  }
+
+  it('does NOT ask ask_human when the gate is off', async () => {
+    // ask_human is the one prompt the runner raises itself rather than through
+    // the executor, so it needs its own check against the switch. Missed the
+    // first time: the blacklist path consulted the connector and this one did
+    // not, so turning hitl off silenced approval prompts while ask_human kept
+    // blocking on a human who had switched it off on purpose.
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: process.cwd(),
+        onHtl: async () => 'yes',
+      },
+      depsAskingHuman(false),
+    )
+    expect(events.some((e) => e.type === 'hitl')).toBe(false)
+  })
+
+  it('still ASKS ask_human when the gate is on', async () => {
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: process.cwd(),
+        onHtl: async () => 'yes',
+      },
+      depsAskingHuman(true),
+    )
+    expect(events.some((e) => e.type === 'hitl')).toBe(true)
   })
 })

@@ -88,7 +88,13 @@ export class RunToolSurface {
   }
 
   isDisabled(name: string): boolean {
-    return this.disabled.has(name)
+    if (this.disabled.has(name)) return true
+    // The gate is asked at the moment of USE, not only when advertising.
+    // Asking it only in `toOpenAiTools()` hid a switched-off tool from the model
+    // while still letting a call through — the executor consults `isDisabled`,
+    // so a model that called the name anyway (resumed history, a plugin, a
+    // hand-built request) ran the command with the module reported as off.
+    return this.gate !== undefined && !this.gate.offers(name)
   }
 
   disable(name: string): void {
