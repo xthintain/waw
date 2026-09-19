@@ -46,6 +46,7 @@ pnpm workspace（`pnpm-workspace.yaml`：`services/*` `web` `tui` `packages/*`�
 | `packages/dev-runtime`       | **跨平台本地编排**（非 Docker）：嵌入式 Postgres 二进制 + 多服务子进程 + 单入口 :8787 反代（`runtime-state` `proxy` `processes`）                                                                                                                                                                                                                                                                                                            |
 | `packages/logger`            | `@waw/logger`：pino + Nest logging interceptor + 循环落盘（http.interceptor）                                                                                                                                                                                                                                                                                                                                                                |
 | `native/waw-remote-agent`    | Go 远端无 UI 工具面：worker（stdio / WS 逆连 `--dial-ws`）与 daemon 双进程 supervisor；不调 LLM、不持 API Key                                                                                                                                                                                                                                                                                                                                |
+| `native/bdy-core`            | **工程树内核**（Go，模块名 `baiduyunStorage`，无 CLI）：百度网盘版本存储 + 本地内容寻址仓库 `bdynd`。agent-service spawn `dist/bdy-core`，走 stdin/stdout 4 字节大端长度前缀 JSON-RPC；无独立端口/systemd unit。详见下节                                                                                                                                                                                                                     |
 | `desktop/`                   | **非 pnpm workspace 成员**：vendor 的微软 VS Code（`desktop/vscode`，clone 上游）承载 web-agent 扩展宿主，拥有独立构建/测试链                                                                                                                                                                                                                                                                                                                |
 | `scripts/`                   | 部署（`deploy-local-domain*.sh` `restart-backend.sh`）、smoke（`*-smoke.mjs`）、win（见下）                                                                                                                                                                                                                                                                                                                                                  |
 | `infra/`                     | `docker-compose.yml`（可选完整栈：PG/Redis/Nacos/MinIO/Unleash）、`docker-compose.prod.yml`（正式+nginx）、`systemd/`、`nginx/`、`k8s/`                                                                                                                                                                                                                                                                                                      |
@@ -60,6 +61,20 @@ agent-service（`services/agent-service/src`）按 `api / business / shared / co
 - `business/session/`：conversation-memory（L1 内存 → L2 Redis 防抖 → 落 PG）、计划/目标（session-plan/session-goal）
 - `business/remote/`：远端 agent RPC、SSH、token 管理
 - `shared/`：`jwt-auth.guard` `ws-auth` `action-queue`（运行中插队重发）`run-shell`（shell 执行 + HITL 审批）`redis` `logger` 等横切件
+
+## 工程树与 bdy-core
+
+**工程树**给工作区目录做原地快照，并可在快照节点间切换 checkout（前端 `/trees` 全屏页）。
+
+- 链路：`web/src/components/engineering-tree/` + `stores/engineering-tree.store.ts` + `services/tree-api.ts` → gateway（`agent-proxy.controller.ts` 把 `/api/tree/*` 转发为 `/tree/*`）→ agent-service `@Controller('tree')`（`api/bdy.controller.ts`）→ `business/bdy/bdy-core.service.ts` → Go 子进程。
+- **RPC 方法族**：`ping`；`tree.init/status/add/snapshot/list/switch/checkout`；事务式恢复 `tree.restore.prepare/commit/recover/abort`；`timeline.status`；`netdisk.status/auth.begin/auth.poll/auth.import/sync.flush/audit` 与文件操作 `netdisk.ls/search/mkdir/rm/cp/mv`。分发是 `cmd/bdy-core/main.go` 的单个 `switch req.Method`，**每个分支取进程级互斥锁，整个服务按进程串行化**。
+- 模型工具 `bdy::ls|search|mkdir|rm|cp|mv` 走同一 RPC（`business/tools/bdy-netdisk.tools.ts`）。
+- 工作副本即工作区 `primaryRoot`（其下 `.bdynd/`：`objects/` `refs/` `index.json` `timeline/index.sqlite`）；配置 `.waw/bdy/config.json`（`BDY_CONFIG_HOME` 指定，Node 侧 `bdy-config.ts` 权威解析，可用 `BDY_APP_KEY`/`BDY_SECRET_KEY` 覆盖）。
+- **stdout 专用于 RPC 帧**，Go 侧只能在 stderr 打 pino 形 JSON 日志（`service=bdy-core`），Node 侧按白名单过滤后才转存。
+- **跨存储一致性靠 restore saga**：`<root>/.bdynd/agent-restore-saga.json` 维护 `prepared → conversation_committed → native_committed` 三阶段，跨越 `.bdynd` 文件与 conversation memory；重启后 `tree.restore.recover` 决定补完或回滚。恢复期间拒绝 snapshot/add/netdisk 写。
+- 快照本地持久化后立即返回，网盘上传后台串行；同步审计落 `.bdynd/timeline/index.sqlite` 的 `sync_audit` 表。
+- 构建：`pnpm build:bdy-core`（产物 `dist/bdy-core`，可用 `BDY_CORE_BIN` 覆盖）。Go 测试不在 `pnpm test` 内：`cd native/bdy-core && go test ./...`。
+- **信任边界**：`--token` 会被传递但 Go 侧 `handle` 不校验，安全性依赖「只有本机 agent-service 能 spawn 该子进程」，不要把 bdy-core 暴露成网络服务。
 
 ## 数据与协议要点
 
@@ -86,6 +101,8 @@ pnpm --filter <pkg> test -- <file> # 单个测试文件（如 pnpm --filter @waw
 pnpm lint / pnpm typecheck / pnpm format:check
 pnpm deploy:domain                 # 本机生产部署（systemd user，见下；非用户明确要求不得执行）
 pnpm build:remote-agent            # 原生 Go 远端 agent（native/waw-remote-agent/build.sh）
+pnpm build:bdy-core                # 原生 Go 工程树内核（native/bdy-core/build.sh → dist/bdy-core）
+cd native/bdy-core && go test ./...  # Go 侧测试（不在 pnpm test 范围内）
 pnpm smoke:slash | smoke:stream | smoke:compress | smoke:format   # 端到端 smoke 脚本
 pnpm --filter @waw/tui start      # 独立 CLI agent（需交互式终端；先 build；无后端依赖）
 ```
