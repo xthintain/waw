@@ -221,7 +221,12 @@ describe('AgentRunner 工具循环 (P4)', () => {
         }
       }
     }
-    const choice = JSON.stringify({ action: 'select', selected: ['i1'] })
+    const choice = JSON.stringify({
+      action: 'select',
+      selected: ['i1'],
+      titles: ['流'],
+      comment: '换一张侧面的',
+    })
     const onHtl = vi.fn().mockResolvedValue(choice)
     const runner = new AgentRunner(new PresentLlm(), realExecutor())
     const evs = await events(runner, {
@@ -262,10 +267,14 @@ describe('AgentRunner 工具循环 (P4)', () => {
     const parsed = JSON.parse(raw) as {
       action: string
       selected: string[]
+      comment?: string
+      titles?: string[]
       items: Array<{ id: string }>
     }
     expect(parsed.action).toBe('select')
     expect(parsed.selected).toEqual(['i1'])
+    expect(parsed.comment).toBe('换一张侧面的')
+    expect(parsed.titles).toEqual(['流'])
     expect(parsed.items[0]?.id).toBe('i1')
   })
 

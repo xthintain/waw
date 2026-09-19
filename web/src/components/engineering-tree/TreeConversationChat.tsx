@@ -4,6 +4,7 @@ import type { Attachment } from '@waw/shared-types'
 import { AuthImage } from '../AuthImage'
 import { ChatCanvas } from '../chat/ChatCanvas'
 import { ChatMainStage } from '../chat/PresentPanel'
+import { GoalStatusBar } from '../chat/GoalStatusBar'
 import { PlanSendConfirmModal } from '../chat/PlanSendConfirmModal'
 import { useAgentChatSession } from '../../hooks/use-agent-chat-session'
 import { isPlanActiveForSendConfirm } from '../../lib/slash/plan-store'
@@ -111,6 +112,11 @@ export function TreeConversationChat() {
       ) : null}
 
       <div className="g-chat__dock">
+        <GoalStatusBar
+          sessionId={sessionId}
+          onResume={() => onGoalControl({ action: 'resume', message: '已恢复 /goal 续跑' })}
+          onConfirm={() => onGoalControl({ action: 'confirm', message: '已同意目标，开始推进' })}
+        />
         {pendingFiles.length > 0 || uploadProg ? (
           <div className="g-chat__files">
             {uploadProg ? (

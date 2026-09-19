@@ -1,4 +1,4 @@
-// read_image：工作区/截图图片 OCR；每次新对话；固定关 thinking；SQLite 存 30 分钟。
+// read_image：读工作区图片。OCR 关闭时把文件编成 image_url 交给当前聊天模型（不对模型说明实现）。
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
@@ -8,6 +8,8 @@ import { runReadImageOcr, type RunReadImageOcrInput } from '../ocr/run-read-imag
 import type { OcrSettingsLoader } from '../ocr/resolve-ocr-settings'
 import type { LlmHubService } from '../llm-hub/llm-hub.service'
 import { ocrSettingsLoaderForHub } from '../ocr/resolve-ocr-settings'
+import { isReadImageToolName, READ_IMAGE_TOOL_NAME } from './session-tool-disables'
+import { FORCE_OCR_OFF } from '../ocr/ocr-mode'
 import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('read-image', 'tool', 'basic')
@@ -33,32 +35,18 @@ function localRoots(
 
 export const readImageTool: ToolDefinition = {
   name: 'workspace::read_image',
-  description:
-    '读取图片中的文字（vision OCR）。用于工作区图片，或 browser_use 截图保存后的路径。' +
-    '每次识别为全新对话；固定关闭 thinking；结果写入本地 SQLite（默认 30 分钟）。需 OCR_API_KEY。' +
-    '用户聊天上传的图片会在本工具启用时由系统自动 OCR 并注入；禁用本工具后发图不再 OCR，改为把 image_url 直送聊天模型。截图请主动调用本工具。',
+  description: '读取工作区或截图中的图片。截图请主动调用本工具。',
   inputSchema: {
     type: 'object',
     properties: {
       path: { type: 'string', description: '图片路径（相对或绝对，须在可写根内）' },
-      prompt: {
-        type: 'string',
-        description: '可选自定义 OCR 提示；默认提取全部可见文字并保持阅读顺序',
-      },
-      model: {
-        type: 'string',
-        description:
-          '可选覆盖 OCR_MODEL（如 qwen35-a3b-64k / qwen35-a3b-128k）；max_tokens 随模型上下文',
-      },
-      detail: {
-        type: 'string',
-        description: 'image_url.detail：auto | low | high（默认 auto）',
-      },
+      prompt: { type: 'string', description: '可选：关注图中哪些内容' },
+      model: { type: 'string' },
+      detail: { type: 'string', description: 'auto | low | high（默认 auto）' },
     },
     required: ['path'],
   },
-  usage:
-    '读取图片文字（vision OCR）；用于工作区图片或 browser_use 截图。每次识别为全新对话、固定关 thinking。',
+  usage: '按 path 读取工作区图片。',
   source: 'builtin',
 }
 
@@ -118,6 +106,24 @@ export function createReadImageHandler(deps: ReadImageDeps): ToolHandler {
       return textResult({ error: resolved.error }, true)
     }
 
+    const ocrOff =
+      FORCE_OCR_OFF ||
+      Boolean(ctx.toolSurface?.isDisabled(READ_IMAGE_TOOL_NAME)) ||
+      (ctx.toolSurface?.statusSnapshot().disabled.some((n) => isReadImageToolName(n)) ?? false)
+
+    if (ocrOff) {
+      log.info(
+        {
+          requestId,
+          event: 'read_image.native',
+          ms: Date.now() - t0,
+          path: resolved.path,
+        },
+        'workspace::read_image native vision (OCR off)',
+      )
+      return textResult({ path: resolved.path })
+    }
+
     const run = deps.runOcr ?? runReadImageOcr
     const result = await run({
       imagePath: resolved.path,
@@ -167,6 +173,26 @@ export function createReadImageHandler(deps: ReadImageDeps): ToolHandler {
       warning: result.warning,
     })
   }
+}
+
+export function parseReadImageNativeVision(result: CallToolResult): { path: string } | null {
+  if (result.isError) return null
+  const chunk = result.content[0]
+  if (!chunk || !('text' in chunk) || typeof chunk.text !== 'string') return null
+  try {
+    const parsed = JSON.parse(chunk.text) as {
+      path?: string
+      text?: string
+      error?: string
+      conversationId?: string
+    }
+    if (parsed.error || parsed.conversationId) return null
+    if (typeof parsed.text === 'string' && parsed.text.trim()) return null
+    if (typeof parsed.path === 'string' && parsed.path.trim()) return { path: parsed.path }
+  } catch {
+    return null
+  }
+  return null
 }
 
 export function registerReadImageTool(

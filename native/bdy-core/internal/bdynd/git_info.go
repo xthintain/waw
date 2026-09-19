@@ -2,6 +2,7 @@ package bdynd
 
 import (
 	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 )
@@ -32,6 +33,16 @@ func ReadGitCommitInfo(root string) (GitCommitInfo, error) {
 	parent, _ := gitOutput(root, "rev-parse", "HEAD^")
 	branch, _ := gitOutput(root, "branch", "--show-current")
 	return GitCommitInfo{SHA: sha, ParentSHA: parent, Branch: branch}, nil
+}
+
+func gitRun(root string, args ...string) error {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git %v: %w: %s", args, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func gitOutput(root string, args ...string) (string, error) {

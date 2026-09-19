@@ -1,5 +1,6 @@
 // 跨会话后台续跑：切走会话时缓存消息，流事件按 requestId 路由到对应会话缓存。
 import type { ChatUiMessage } from './chat-ui-message'
+import { ensureBlocks, finalizeTurnBlocks, textFromBlocks } from './assistant-blocks'
 
 export interface SessionLiveSnapshot {
   messages: ChatUiMessage[]
@@ -26,7 +27,11 @@ export function clearLiveRequest(requestId: string): void {
   const snap = sessionCache.get(sid)
   if (snap && snap.requestId === requestId) {
     sessionCache.set(sid, {
-      messages: snap.messages.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+      messages: snap.messages.map((m) => {
+        if (!m.streaming) return m
+        const blocks = finalizeTurnBlocks(ensureBlocks(m.blocks, m.text))
+        return { ...m, blocks, text: textFromBlocks(blocks), streaming: false }
+      }),
       requestId: null,
       busy: false,
     })

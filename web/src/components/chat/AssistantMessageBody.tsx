@@ -42,7 +42,7 @@ export const AssistantMessageBody = memo(function AssistantMessageBody({
           return <ToolExecutionCard key={block.run.callId} run={block.run} streaming={streaming} />
         }
         if (block.kind === 'thinking') {
-          return <ThinkingBlock key={block.id} block={block} />
+          return <ThinkingBlock key={block.id} block={block} turnStreaming={Boolean(streaming)} />
         }
         if (block.kind === 'workflow_result') {
           return <WorkflowResultCard key={`wf-${block.runId}`} block={block} />

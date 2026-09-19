@@ -34,4 +34,34 @@ describe('inferModelConfigDefaults', () => {
       inferModelConfigDefaults({ presetId: 'vllm', modelId: 'any-model' }).defaultReasoningEffort,
     ).toBe('medium')
   })
+
+  it('GPT-5.6 含 max；Gemini 不含 xhigh/max', () => {
+    expect(inferModelConfigDefaults({ modelId: 'gpt-5.6' }).supportedReasoningEfforts).toEqual([
+      'off',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ])
+    expect(
+      inferModelConfigDefaults({
+        presetId: 'gemini',
+        modelId: 'gemini-3-pro',
+      }).supportedReasoningEfforts,
+    ).toEqual(['off', 'low', 'medium', 'high'])
+  })
+
+  it('Grok 4.6 含 xhigh', () => {
+    expect(inferModelConfigDefaults({ modelId: 'grok-4.6' }).supportedReasoningEfforts).toContain(
+      'xhigh',
+    )
+  })
+
+  it('DeepSeek 支持 max', () => {
+    expect(
+      inferModelConfigDefaults({ modelId: 'deepseek-ai/DeepSeek-V4-Flash-0731' })
+        .supportedReasoningEfforts,
+    ).toContain('max')
+  })
 })

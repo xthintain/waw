@@ -43,7 +43,6 @@ export function useStickToBottom(deps: unknown[]): {
   const ignoreScrollRef = useRef(false)
   const childHeightRef = useRef(new WeakMap<Element, number>())
   const [showJumpToBottom, setShowJumpToBottom] = useState(false)
-  const contentKey = deps[0]
 
   const releaseIgnoreScroll = useCallback(() => {
     requestAnimationFrame(() => {
@@ -73,12 +72,29 @@ export function useStickToBottom(deps: unknown[]): {
     scrollToEnd()
   }, [scrollToEnd])
 
+  const detachFromFollow = useCallback(
+    (el: HTMLElement, top: number) => {
+      userDetachedRef.current = true
+      followRef.current = false
+      ignoreScrollRef.current = false
+      lastScrollTopRef.current = top
+      syncJumpButton(el)
+    },
+    [syncJumpButton],
+  )
+
   const onScroll = useCallback(
     (e: UIEvent<HTMLDivElement>) => {
-      if (ignoreScrollRef.current) return
       const el = e.currentTarget
       const top = el.scrollTop
       const deltaUp = isScrollUpward(lastScrollTopRef.current, top)
+      // 程序 scrollToEnd 期间仍可能夹进用户上翻；不能整段丢弃，否则 thinking/正文流式时无法离开底部
+      if (ignoreScrollRef.current) {
+        if (deltaUp) {
+          detachFromFollow(el, top)
+        }
+        return
+      }
       lastScrollTopRef.current = top
       syncJumpButton(el)
 
@@ -101,7 +117,7 @@ export function useStickToBottom(deps: unknown[]): {
 
       followRef.current = isAtBottom(el) || isNearBottom(el)
     },
-    [syncJumpButton],
+    [syncJumpButton, detachFromFollow],
   )
 
   useLayoutEffect(() => {
@@ -135,6 +151,7 @@ export function useStickToBottom(deps: unknown[]): {
         delta += scrollDeltaForGrowthAboveViewport({
           growth,
           elementTopRelativeToViewport: relTop,
+          elementHeight: oldH,
         })
       }
       if (delta !== 0) {
@@ -146,21 +163,53 @@ export function useStickToBottom(deps: unknown[]): {
       syncJumpButton(el)
     })
 
-    ro.observe(el)
-    for (const child of Array.from(el.children)) {
-      if (child instanceof HTMLElement) {
-        heights.set(child, child.getBoundingClientRect().height)
-        ro.observe(child)
-        for (const grand of Array.from(child.children)) {
-          if (grand instanceof HTMLElement) {
-            heights.set(grand, grand.getBoundingClientRect().height)
-            ro.observe(grand)
-          }
-        }
+    const mo = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        for (const n of m.addedNodes) observeRows(n as Element)
       }
+    })
+    const observeRows = (node: Element) => {
+      if (!(node instanceof HTMLElement) || node === el) return
+      // 全高包裹层（chat-canvas-inner / 虚拟列表 spacer）顶边永远在 -scrollTop，
+      // 不能按「顶边在视口上」补偿，否则底部流式增高会抽搐。
+      const wrapsFullList =
+        node.classList.contains('chat-canvas-inner') ||
+        node.getBoundingClientRect().height >= el.scrollHeight - 2
+      if (wrapsFullList) {
+        mo.observe(node, { childList: true })
+        for (const child of Array.from(node.children)) observeRows(child)
+        return
+      }
+      heights.set(node, node.getBoundingClientRect().height)
+      ro.observe(node)
     }
-    return () => ro.disconnect()
-  }, [scrollToEnd, contentKey, syncJumpButton, releaseIgnoreScroll])
+    mo.observe(el, { childList: true })
+    for (const child of Array.from(el.children)) observeRows(child)
+
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY < 0) detachFromFollow(el, el.scrollTop)
+    }
+    let touchY = 0
+    const onTouchStart = (e: TouchEvent) => {
+      touchY = e.touches[0]?.clientY ?? 0
+    }
+    const onTouchMove = (e: TouchEvent) => {
+      const y = e.touches[0]?.clientY ?? touchY
+      if (y - touchY > 2) detachFromFollow(el, el.scrollTop)
+      touchY = y
+    }
+    el.addEventListener('wheel', onWheel, { passive: true })
+    el.addEventListener('touchstart', onTouchStart, { passive: true })
+    el.addEventListener('touchmove', onTouchMove, { passive: true })
+
+    return () => {
+      ro.disconnect()
+      mo.disconnect()
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('touchstart', onTouchStart)
+      el.removeEventListener('touchmove', onTouchMove)
+    }
+  }, [scrollToEnd, syncJumpButton, releaseIgnoreScroll, detachFromFollow])
 
   return { listRef, onScroll, stickToBottom, showJumpToBottom }
 }

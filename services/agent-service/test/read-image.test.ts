@@ -115,7 +115,7 @@ describe('formatImageOcrBlock / enrichInputForLlm', () => {
   it('ocrEnabled=false 不跑 OCR，产出 vLLM image_url', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'waw-img-'))
     const file = join(dir, 'a.png')
-    writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
     let ocrCalled = false
     const out = await enrichInputForLlm({
       input: '看图',
@@ -128,7 +128,7 @@ describe('formatImageOcrBlock / enrichInputForLlm', () => {
       },
     })
     expect(ocrCalled).toBe(false)
-    expect(out.text).toContain('用户图片直送模型')
+    expect(out.text).toBe('看图')
     expect(out.text).not.toContain('SHOULD NOT')
     expect(out.imageParts?.[0]?.type).toBe('image_url')
     expect(out.imageParts?.[0]?.image_url.url.startsWith('data:image/png;base64,')).toBe(true)
@@ -282,6 +282,74 @@ describe('read_image tool', () => {
     const parsed = JSON.parse(text) as { text: string; thinkingDisabled: boolean }
     expect(parsed.text).toBe('LINE-1')
     expect(parsed.thinkingDisabled).toBe(true)
+  })
+
+  it('OCR 关闭时不跑 OCR，工具结果只有 path', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'waw-ri-'))
+    settingsPath = join(dir, 'workspace-settings.json')
+    prevPath = process.env.WORKSPACE_SETTINGS_PATH
+    prevRoot = process.env.WORKSPACE_ROOT
+    process.env.WORKSPACE_SETTINGS_PATH = settingsPath
+    process.env.WORKSPACE_ROOT = dir
+    writeFileSync(settingsPath, JSON.stringify({ workspaceRoot: dir }))
+    mkdirSync(join(dir, 'imgs'), { recursive: true })
+    writeFileSync(join(dir, 'imgs', 'a.png'), Buffer.from('fake'))
+
+    const settings = new WorkspaceSettingsService()
+    let ocrCalled = false
+    const handler = createReadImageHandler({
+      settings,
+      runOcr: async ({ imagePath }) => {
+        ocrCalled = true
+        return {
+          ok: true,
+          text: 'SHOULD NOT',
+          conversationId: 'c1',
+          expiresAt: Date.now() + 1000,
+          model: 'ocr',
+          maxTokens: 1,
+          usage: {},
+          path: imagePath,
+        }
+      },
+    })
+    const result = await handler(
+      { path: 'imgs/a.png' },
+      {
+        requestId: 'r1',
+        signal: new AbortController().signal,
+        sessionId: 's1',
+        toolSurface: {
+          advertise: () => [],
+          isAdvertised: () => true,
+          isDisabled: (name: string) => name === 'workspace::read_image',
+          disable: () => undefined,
+          enable: () => [],
+          enableAll: () => [],
+          statusSnapshot: () => ({
+            disabled: ['workspace::read_image'],
+            advertised: [],
+            builtins: [],
+          }),
+          detailFor: () => null,
+          toOpenAiTools: () => [],
+          searchBriefs: () => [],
+        },
+      },
+    )
+    expect(ocrCalled).toBe(false)
+    expect(result.isError).toBeFalsy()
+    const text = result.content[0] && 'text' in result.content[0] ? result.content[0].text : ''
+    const parsed = JSON.parse(text) as {
+      path: string
+      text?: string
+      mode?: string
+      thinkingDisabled?: boolean
+    }
+    expect(parsed.path).toContain('a.png')
+    expect(parsed.text).toBeUndefined()
+    expect(parsed.mode).toBeUndefined()
+    expect(parsed.thinkingDisabled).toBeUndefined()
   })
 
   it('路径越界时报错', async () => {

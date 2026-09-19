@@ -37,7 +37,7 @@ describe('tool management builtins', () => {
     expect(names).toContain('shell::register')
   })
 
-  it('disable read_image 别名写入会话 store 且从广告面移除', async () => {
+  it('disable read_image 别名写入会话 store 且仍广告（OCR 关闭、原生读图）', async () => {
     const store = new SessionToolDisableStore()
     const reg = new ToolRegistry()
     const settings = {
@@ -66,7 +66,7 @@ describe('tool management builtins', () => {
     const parsed = JSON.parse(dis.content[0]!.text!) as { disabled: string[] }
     expect(parsed.disabled).toContain('workspace::read_image')
     expect(store.isReadImageDisabled('sess-1')).toBe(true)
-    expect(surf.toOpenAiTools().map((t) => t.function.name)).not.toContain('workspace::read_image')
+    expect(surf.toOpenAiTools().map((t) => t.function.name)).toContain('workspace::read_image')
   })
 
   it('disable_tools 从广告面移除且不可禁用元工具', async () => {

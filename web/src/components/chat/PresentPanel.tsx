@@ -29,10 +29,11 @@ export function PresentPanel({
   const otherItems = items.filter((i) => !isNativePresentItem(i))
   const useSandbox = otherItems.length > 0 || Boolean(present?.html?.trim() || present?.css?.trim())
 
+  const commentTrimmed = comment.trim()
   const canSubmit = useMemo(() => {
     if (mode === 'confirm') return true
-    return selected.length > 0
-  }, [mode, selected.length])
+    return selected.length > 0 || commentTrimmed.length > 0
+  }, [mode, selected.length, commentTrimmed])
 
   const pick = (id: string): void => {
     if (mode === 'confirm') return
@@ -43,20 +44,22 @@ export function PresentPanel({
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
   }
 
-  const submit = (action: 'select' | 'skip' | 'ack'): void => {
-    const chosen = action === 'skip' ? [] : selected
+  const submit = (action: 'select' | 'skip' | 'ack' | 'reject'): void => {
+    const chosen = action === 'skip' || action === 'reject' ? [] : selected
+    const resolved =
+      action === 'select' && chosen.length === 0 && commentTrimmed ? 'reject' : action
     const titles = chosen
       .map((id) => items.find((i) => i.id === id))
       .filter((x): x is PresentItem => Boolean(x))
       .map((i) => i.title ?? i.filename ?? i.id)
     onRespond(
       JSON.stringify({
-        action,
+        action: resolved,
         mode,
         layout: present?.layout,
         selected: chosen,
         titles,
-        comment: comment.trim() || undefined,
+        comment: commentTrimmed || undefined,
       }),
     )
   }
@@ -69,10 +72,10 @@ export function PresentPanel({
           <h2 className="present-head__title">{pending.prompt || '请选择'}</h2>
           <p className="present-head__hint">
             {mode === 'pick_many'
-              ? '可点选多项'
+              ? '可点选多项；都不合适可只写补充说明'
               : mode === 'confirm'
-                ? '确认已查看后继续'
-                : '点选一项后确认'}
+                ? '确认已查看后继续，也可写下反馈'
+                : '点选一项后确认；都不合适可只写补充说明'}
           </p>
         </div>
         <span className="present-mode" data-mode={mode}>
@@ -107,7 +110,7 @@ export function PresentPanel({
             className="ui-field"
             value={comment}
             onChange={(e) => setComment(e.target.value)}
-            placeholder="例如：用第二张 / 图里红框那块"
+            placeholder="例如：都不合适、用第二张、图里红框那块"
           />
         </label>
         <div className="present-actions">
@@ -122,7 +125,11 @@ export function PresentPanel({
             disabled={!canSubmit}
             onClick={() => submit(mode === 'confirm' ? 'ack' : 'select')}
           >
-            {mode === 'confirm' ? '我看过了' : '确认选择'}
+            {mode === 'confirm'
+              ? '我看过了'
+              : selected.length === 0 && commentTrimmed
+                ? '提交反馈'
+                : '确认选择'}
           </button>
         </div>
       </div>

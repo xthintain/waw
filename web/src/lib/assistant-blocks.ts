@@ -126,7 +126,8 @@ export function sanitizeAssistantBlocks(blocks: AssistantBlock[]): AssistantBloc
     )
     .filter((b) => {
       if (b.kind === 'text') return b.text.length > 0
-      if (b.kind === 'thinking') return b.text.length > 0
+      // 与服务端 sanitizeUiBlocks 对齐：只有空白字符的思考分片不保留，避免空思考块。
+      if (b.kind === 'thinking') return b.text.trim().length > 0
       return true
     })
 }
@@ -137,6 +138,24 @@ export function finishOpenThinking(blocks: AssistantBlock[]): AssistantBlock[] {
     b.kind === 'thinking' && b.status === 'streaming'
       ? { ...b, status: 'done' as const, finishedAt: b.finishedAt ?? now }
       : b,
+  )
+}
+
+/** 对话结束/中断：同一轮收尾思考块与未返回的工具卡，不分开计时。 */
+export function finalizeTurnBlocks(blocks: AssistantBlock[]): AssistantBlock[] {
+  return finishRunningTools(finishOpenThinking(blocks))
+}
+
+/**
+ * 残留草稿收敛：服务端已无活跃 run 时加载到的 in-progress 草稿。
+ * 只把 streaming 思考块状态置为 done（**不写 finishedAt**），running 工具块按中断收尾。
+ * 若写成 finishedAt=now，数天前的残留草稿会显示成「思考 243621.1s」这种无意义耗时。
+ */
+export function closeStaleTurnBlocks(blocks: AssistantBlock[]): AssistantBlock[] {
+  return finishRunningTools(
+    blocks.map((b) =>
+      b.kind === 'thinking' && b.status === 'streaming' ? { ...b, status: 'done' as const } : b,
+    ),
   )
 }
 
@@ -168,6 +187,8 @@ export function appendAssistantThinking(blocks: AssistantBlock[], chunk: string)
     return sanitizeAssistantBlocks(next)
   }
   const closed = finishOpenThinking(next)
+  // 纯空白分片不新开思考块（与服务端一致），否则会出现展开后空白的「思考 XXms」。
+  if (!chunk.trim()) return sanitizeAssistantBlocks(closed)
   closed.push({
     kind: 'thinking',
     id: `think-${Date.now()}-${closed.length}`,

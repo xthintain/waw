@@ -18,9 +18,24 @@ import {
   WorkspaceProjectModal,
   type WorkspaceProjectFormValues,
 } from '../chat/WorkspaceProjectModal'
+import { SelectMenu } from '../ui/SelectMenu'
+import { DirectoryPicker } from '../DirectoryPicker'
+import { TreeLogPanel } from './TreeLogPanel'
+import '../../styles/gemini-tree.css'
+import '../../styles/gemini-tree-widgets.css'
 
 const log = createLogger('EngineeringTreePage')
 const remote = { layer: 'remote' as const, detail: 'basic' as const }
+
+function sameRoot(a: string, b: string): boolean {
+  const normalize = (value: string): string => value.replace(/[/\\]+$/, '') || '/'
+  return normalize(a) === normalize(b)
+}
+
+function projectNameFromRoot(root: string): string {
+  const parts = root.split(/[/\\]/).filter(Boolean)
+  return parts[parts.length - 1] ?? 'project'
+}
 
 function shortHash(id: string): string {
   return id.replace(/^sha256:/, '').slice(0, 8)
@@ -42,6 +57,8 @@ export function decorateNodes(
     seq: number
     message: string
     timeMs: number
+    kind?: string
+    gitSha?: string
   }[],
 ): TreeSnapshotNode[] {
   return raws.map((n) => ({
@@ -52,6 +69,8 @@ export function decorateNodes(
     message: n.message,
     timeLabel: timeLabel(n.timeMs),
     timeMs: n.timeMs,
+    kind: n.kind,
+    gitSha: n.gitSha,
   }))
 }
 
@@ -78,8 +97,11 @@ export function EngineeringTreePage() {
   const [status, setStatus] = useState<{ branch: string; remoteRoot: string } | null>(null)
   const [projects, setProjects] = useState<WorkspaceProject[]>([])
   const [projectModalOpen, setProjectModalOpen] = useState(false)
+  const [openPickerOpen, setOpenPickerOpen] = useState(false)
   const [projectBusy, setProjectBusy] = useState(false)
   const [projectError, setProjectError] = useState<string | null>(null)
+  const preferredRootRef = useRef<string | null>(null)
+  const treeLoadGen = useRef(0)
   const [message, setMessage] = useState('')
   const [query, setQuery] = useState('')
   const [walkMode, setWalkMode] = useState<TreeWalkMode>('dfs')
@@ -116,19 +138,34 @@ export function EngineeringTreePage() {
 
   const loadTree = useCallback(
     async (root: string, opts?: { selectCheckout?: boolean }): Promise<void> => {
-      await treeApi.init({ root }).catch(() => undefined)
+      const gen = treeLoadGen.current
+      preferredRootRef.current = root
+      const init = await treeApi.init({ root })
+      if (gen !== treeLoadGen.current) return
+      log.info('tree.mount.ui', {
+        ...remote,
+        event: 'tree.mount.ui',
+        origin: init.origin,
+        imported: init.imported ?? 0,
+        backupOnce: Boolean(init.backupOnce),
+        project: projectNameFromRoot(root),
+      })
       const st = await treeApi.status(root)
+      if (gen !== treeLoadGen.current) return
       setStatus({ branch: st.branch, remoteRoot: st.remoteRoot ?? '' })
       const list = await treeApi.list(root)
+      if (gen !== treeLoadGen.current) return
       const decorated = decorateNodes(list.nodes)
       setNodes(decorated)
       const saved = await treeApi.currentCheckout(root)
+      if (gen !== treeLoadGen.current) return
       const checkoutId = saved ?? list.nodes[list.nodes.length - 1]?.commitId ?? null
       setCurrentCheckoutId(checkoutId)
       if ((opts?.selectCheckout || !selectedNodeIdRef.current) && checkoutId) {
         setSelectedNodeId(checkoutId)
       }
       const nd = await treeApi.netdiskStatus(root).catch(() => null)
+      if (gen !== treeLoadGen.current) return
       setNetdisk(nd)
     },
     [setCurrentCheckoutId, setNodes, setSelectedNodeId],
@@ -142,7 +179,7 @@ export function EngineeringTreePage() {
         (workspaceRoot ? list.find((p) => p.primaryRoot === workspaceRoot) : undefined) ??
         list[0]
       if (!picked?.primaryRoot) {
-        throw new Error('没有可用工程树项目，请先创建项目根')
+        throw new Error('没有可用工程树项目，请先打开或创建项目')
       }
       setWorkspace(picked.id, picked.primaryRoot)
       if (picked.id && picked.id !== activeWorkspaceId) setActiveWorkspaceId(picked.id)
@@ -152,18 +189,50 @@ export function EngineeringTreePage() {
   )
 
   const reload = useCallback(async () => {
+    const gen = treeLoadGen.current
     setBusy(true)
     setError(null)
     try {
       const list = await loadProjects()
+      if (gen !== treeLoadGen.current) return
+      const preferred = preferredRootRef.current
+      if (preferred) {
+        const match = list.find((p) => sameRoot(p.primaryRoot, preferred))
+        if (!match) return
+        setActiveWorkspaceId(match.id)
+        setWorkspace(match.id, match.primaryRoot)
+        await loadTree(match.primaryRoot)
+        return
+      }
+      if (list.length === 0) {
+        setNodes([])
+        setCurrentCheckoutId(null)
+        setSelectedNodeId(null)
+        setStatus(null)
+        setNetdisk(null)
+        return
+      }
       const root = await resolveRoot(list)
+      if (gen !== treeLoadGen.current) return
       await loadTree(root)
     } catch (e) {
+      if (gen !== treeLoadGen.current) return
       setError(formatApiError(e))
     } finally {
-      setBusy(false)
+      if (gen === treeLoadGen.current) setBusy(false)
     }
-  }, [loadProjects, resolveRoot, loadTree, setBusy, setError])
+  }, [
+    loadProjects,
+    resolveRoot,
+    loadTree,
+    setBusy,
+    setError,
+    setActiveWorkspaceId,
+    setWorkspace,
+    setNodes,
+    setCurrentCheckoutId,
+    setSelectedNodeId,
+  ])
 
   const didInitialLoadRef = useRef(false)
   useEffect(() => {
@@ -181,7 +250,9 @@ export function EngineeringTreePage() {
       const root = await resolveRoot()
       const res = await treeApi.snapshot(root, message.trim(), {
         archive: true,
-        sessionId: readTreeSessionId(activeWorkspaceId) ?? undefined,
+        sessionId: selectedNodeId
+          ? (readTreeSessionId(activeWorkspaceId, selectedNodeId) ?? undefined)
+          : undefined,
         parentId: selectedNodeId ?? undefined,
       })
       log.info('tree.snapshot.ui', { ...remote, event: 'tree.snapshot.ui', forked: res.forked })
@@ -198,9 +269,9 @@ export function EngineeringTreePage() {
     }
   }
 
-  async function onSelectProject(projectId: string): Promise<void> {
-    const project = projects.find((p) => p.id === projectId)
-    if (!project) return
+  async function activateProject(project: WorkspaceProject): Promise<void> {
+    treeLoadGen.current += 1
+    preferredRootRef.current = project.primaryRoot
     setActiveWorkspaceId(project.id)
     setWorkspace(project.id, project.primaryRoot)
     setSelectedNodeId(null)
@@ -220,12 +291,54 @@ export function EngineeringTreePage() {
     }
   }
 
+  async function onSelectProject(projectId: string): Promise<void> {
+    const project = projects.find((p) => p.id === projectId)
+    if (!project) return
+    await activateProject(project)
+  }
+
+  async function onOpenExistingRoot(path: string): Promise<void> {
+    setOpenPickerOpen(false)
+    treeLoadGen.current += 1
+    preferredRootRef.current = path
+    setProjectBusy(true)
+    setProjectError(null)
+    setError(null)
+    try {
+      const list = await loadProjects()
+      const existing = list.find((p) => sameRoot(p.primaryRoot, path))
+      if (existing) {
+        log.info('tree.open.ui', {
+          ...remote,
+          event: 'tree.open.ui',
+          reused: true,
+          project: existing.name,
+        })
+        await activateProject(existing)
+        return
+      }
+      await onCreateProject({
+        name: projectNameFromRoot(path),
+        primaryRoot: path,
+        extraRoots: [],
+      })
+    } catch (e) {
+      preferredRootRef.current = null
+      setError(formatApiError(e))
+    } finally {
+      setProjectBusy(false)
+    }
+  }
+
   async function onCreateProject(values: WorkspaceProjectFormValues): Promise<void> {
+    treeLoadGen.current += 1
+    preferredRootRef.current = values.primaryRoot
     setProjectBusy(true)
     setProjectError(null)
     setError(null)
     try {
       const project = await workspacesApi.create(values)
+      preferredRootRef.current = project.primaryRoot
       const next = await loadProjects()
       setProjects(next.some((p) => p.id === project.id) ? next : [project, ...next])
       setProjectModalOpen(false)
@@ -243,6 +356,7 @@ export function EngineeringTreePage() {
         setBusy(false)
       }
     } catch (e) {
+      preferredRootRef.current = null
       setProjectError(formatApiError(e))
     } finally {
       setProjectBusy(false)
@@ -412,8 +526,13 @@ export function EngineeringTreePage() {
   }, null)
   const willFork = Boolean(selected && latest && selected.id !== latest.id)
 
+  const projectOptions = projects.map((p) => ({
+    value: p.id,
+    label: `${p.name} · ${p.primaryRoot}`,
+  }))
+
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--color-surface)]">
+    <div className="gemini-tree flex h-full min-h-0 flex-col">
       {projectModalOpen ? (
         <WorkspaceProjectModal
           mode="create"
@@ -426,7 +545,17 @@ export function EngineeringTreePage() {
         />
       ) : null}
 
-      <header className="flex shrink-0 items-center justify-between border-b border-[var(--color-line)] bg-[var(--color-panel)] px-5 py-3">
+      {openPickerOpen ? (
+        <DirectoryPicker
+          open
+          title="打开工程树项目"
+          allowCreate={false}
+          onConfirm={(path) => void onOpenExistingRoot(path)}
+          onClose={() => setOpenPickerOpen(false)}
+        />
+      ) : null}
+
+      <header className="gemini-tree__top">
         <div className="flex min-w-0 items-center gap-3">
           <a
             href="/"
@@ -439,26 +568,33 @@ export function EngineeringTreePage() {
           >
             ← 返回
           </a>
-          <div>
-            <p className="text-xs font-medium tracking-wide text-[var(--color-accent)]">TREE</p>
-            <h1 className="text-lg font-semibold">工程树</h1>
+          <div className="gemini-tree__brand">
+            <span className="gemini-tree__spark" aria-hidden />
+            <div>
+              <h1 className="gemini-tree__title">工程树</h1>
+              <p className="gemini-tree__sub">项目快照与节点回溯</p>
+            </div>
           </div>
         </div>
-        <div className="flex min-w-0 items-center gap-2">
-          <select
-            className="ui-field h-8 max-w-72 truncate py-1 text-sm"
+        <div className="gemini-tree__tools">
+          <SelectMenu
+            aria-label="切换工程树项目"
+            portal
+            className="gemini-tree__project-select"
             value={activeProject?.id ?? ''}
             disabled={busy || restoring || projects.length === 0}
-            onChange={(e) => void onSelectProject(e.target.value)}
-            aria-label="切换工程树项目"
+            placeholder={projects.length === 0 ? '暂无工程树项目' : '选择项目'}
+            options={projectOptions}
+            onChange={(id) => void onSelectProject(id)}
+          />
+          <button
+            type="button"
+            className="ui-btn-ghost text-sm"
+            disabled={projectBusy || restoring}
+            onClick={() => setOpenPickerOpen(true)}
           >
-            {projects.length === 0 ? <option value="">暂无工程树项目</option> : null}
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} · {p.primaryRoot}
-              </option>
-            ))}
-          </select>
+            打开项目
+          </button>
           <button
             type="button"
             className="ui-btn-primary text-sm"
@@ -633,6 +769,8 @@ export function EngineeringTreePage() {
         </div>
       ) : null}
 
+      <TreeLogPanel />
+
       <TreeSearchBar
         query={query}
         onQuery={setQuery}
@@ -643,21 +781,27 @@ export function EngineeringTreePage() {
         onStep={stepHit}
       />
 
-      <div className="flex min-h-0 flex-1 gap-4 p-5">
-        <div className="min-w-0 flex-1 overflow-hidden rounded-2xl border border-[var(--color-line)] bg-[var(--color-panel)]">
-          <CommitGraph
-            nodes={nodes}
-            selectedId={selectedNodeId}
-            currentCheckoutId={currentCheckoutId}
-            matchIds={hits.map((h) => h.id)}
-            searching={query.trim().length > 0}
-            onSelect={onPickNode}
-          />
+      <div className="flex min-h-0 flex-1 gap-0">
+        <div className="gemini-tree__graph min-w-0 flex-1 overflow-hidden">
+          {projects.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-sm text-[var(--color-ink-muted)]">
+              <p>还没有打开的工程树项目。请用右上角「打开项目」选择已有目录，或「创建树」新建。</p>
+            </div>
+          ) : (
+            <CommitGraph
+              nodes={nodes}
+              selectedId={selectedNodeId}
+              currentCheckoutId={currentCheckoutId}
+              matchIds={hits.map((h) => h.id)}
+              searching={query.trim().length > 0}
+              onSelect={onPickNode}
+            />
+          )}
         </div>
 
-        <aside className="w-80 shrink-0 space-y-3 overflow-y-auto">
+        <aside className="gemini-tree__right w-80 shrink-0">
           {query.trim() ? (
-            <div className="rounded-2xl border border-[var(--color-line)] bg-[var(--color-panel)] p-4">
+            <div className="gemini-tree__card">
               <p className="text-xs font-medium text-[var(--color-accent)]">
                 {walkMode === 'dfs' ? '深度优先' : '广度优先'} · 匹配结果
               </p>
@@ -689,7 +833,7 @@ export function EngineeringTreePage() {
             </div>
           ) : null}
 
-          <div className="rounded-2xl border border-[var(--color-line)] bg-[var(--color-panel)] p-4">
+          <div className="gemini-tree__card">
             <p className="text-xs font-medium text-[var(--color-accent)]">新建快照</p>
             {willFork ? (
               <p className="mt-1 text-xs text-[var(--color-ink-muted)]">
@@ -716,7 +860,7 @@ export function EngineeringTreePage() {
             </button>
           </div>
 
-          <div className="rounded-2xl border border-[var(--color-line)] bg-[var(--color-panel)] p-4">
+          <div className="gemini-tree__card">
             <p className="text-xs font-medium text-[var(--color-accent)]">节点详情</p>
             {selected ? (
               <div className="mt-2 space-y-1.5 text-sm">

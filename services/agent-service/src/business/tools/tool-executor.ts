@@ -4,6 +4,7 @@ import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
 import { stripActionDescription } from './tool-action-description'
 import type { ToolContext, ToolRegistry } from './tool-registry'
 import { applyHookReports, CODE_GUARD_HOOKS, runCodeGuardHooks } from '../hooks/code-guard-hooks'
+import { isReadImageToolName } from './session-tool-disables'
 
 /**
  * 与 AbortSignal 竞速：signal 触发时立即以中断错误返回，
@@ -43,7 +44,7 @@ export class ToolExecutor {
   ) {}
 
   async call(name: string, args: unknown, ctx: ToolContext): Promise<CallToolResult> {
-    if (ctx.toolSurface?.isDisabled(name)) {
+    if (ctx.toolSurface?.isDisabled(name) && !isReadImageToolName(name)) {
       return {
         content: [{ type: 'text', text: `tool disabled for this run: ${name}` }],
         isError: true,

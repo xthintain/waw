@@ -7,11 +7,23 @@ export interface ModelConfigDefaults {
   defaultReasoningEffort: LlmReasoningEffort
 }
 
-const ALL_REASONING: LlmReasoningEffort[] = ['off', 'low', 'medium', 'high']
+const CORE: LlmReasoningEffort[] = ['off', 'low', 'medium', 'high']
+const DEEPSEEK: LlmReasoningEffort[] = ['off', 'low', 'medium', 'high', 'max']
+const CLAUDE: LlmReasoningEffort[] = ['off', 'low', 'medium', 'high', 'xhigh', 'max']
+const OPENAI_EXTENDED: LlmReasoningEffort[] = ['off', 'low', 'medium', 'high', 'xhigh', 'max']
+const OPENAI_FULL: LlmReasoningEffort[] = ['off', 'low', 'medium', 'high', 'xhigh', 'max']
+const GROK_XHIGH: LlmReasoningEffort[] = ['off', 'low', 'medium', 'high', 'xhigh']
 const NO_REASONING: LlmReasoningEffort[] = ['off']
 
 function clampThreshold(context: number, ratio = 0.78): number {
   return Math.floor(context * ratio)
+}
+
+function openaiReasoningLadder(id: string): LlmReasoningEffort[] {
+  if (/gpt-5\.6|5\.6-sol|\bsol\b|terra|luna/.test(id)) return OPENAI_FULL
+  if (/gpt-5\.[1-9]|codex-max|gpt-5\.5/.test(id)) return OPENAI_EXTENDED
+  if (id.includes('gpt-5')) return CORE
+  return CORE
 }
 
 /** 按 preset / 上游 modelId / wire 推断模型默认配置 */
@@ -23,29 +35,26 @@ export function inferModelConfigDefaults(input: {
   const id = input.modelId.toLowerCase()
   const preset = input.presetId?.toLowerCase() ?? ''
 
-  // OpenAI o-series / reasoning models
   if (/^o[134](-|$)/.test(id) || id.includes('gpt-5') || id.includes('reasoning')) {
     const ctx = 200_000
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
-      supportedReasoningEfforts: ALL_REASONING,
+      supportedReasoningEfforts: openaiReasoningLadder(id),
       defaultReasoningEffort: id.includes('mini') ? 'low' : 'medium',
     }
   }
 
-  // DeepSeek reasoner / R1
   if (id.includes('deepseek-reasoner') || (id.includes('deepseek') && id.includes('r1'))) {
     const ctx = 128_000
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
-      supportedReasoningEfforts: ['off', 'low', 'medium', 'high'],
+      supportedReasoningEfforts: DEEPSEEK,
       defaultReasoningEffort: 'medium',
     }
   }
 
-  // DeepSeek Flash / Chat / V3/V4（非 reasoner）：默认开 thinking
   if (
     id.includes('deepseek') &&
     (id.includes('flash') || id.includes('chat') || /v[34]/.test(id))
@@ -54,23 +63,21 @@ export function inferModelConfigDefaults(input: {
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
-      supportedReasoningEfforts: ALL_REASONING,
+      supportedReasoningEfforts: DEEPSEEK,
       defaultReasoningEffort: 'medium',
     }
   }
 
-  // vLLM / SGLang 自托管：默认开 thinking
   if (preset.includes('vllm') || preset.includes('sglang')) {
     const ctx = 128_000
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
-      supportedReasoningEfforts: ALL_REASONING,
+      supportedReasoningEfforts: CORE,
       defaultReasoningEffort: 'medium',
     }
   }
 
-  // Anthropic Claude (extended thinking via wire)
   if (
     preset.includes('anthropic') ||
     preset.includes('claude') ||
@@ -81,40 +88,37 @@ export function inferModelConfigDefaults(input: {
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
-      supportedReasoningEfforts: ALL_REASONING,
+      supportedReasoningEfforts: CLAUDE,
       defaultReasoningEffort: id.includes('haiku') ? 'low' : 'medium',
     }
   }
 
-  // Gemini
   if (preset.includes('gemini') || id.includes('gemini')) {
     const ctx = 1_000_000
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx, 0.85),
-      supportedReasoningEfforts: ALL_REASONING,
+      supportedReasoningEfforts: CORE,
       defaultReasoningEffort: 'low',
     }
   }
 
-  // xAI Grok
   if (preset.includes('grok') || id.includes('grok')) {
     const ctx = 131_072
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
-      supportedReasoningEfforts: ALL_REASONING,
+      supportedReasoningEfforts: /grok-4\.6|grok-4\.20/.test(id) ? GROK_XHIGH : CORE,
       defaultReasoningEffort: 'medium',
     }
   }
 
-  // Generic OpenAI chat
   if (preset.includes('openai') || id.includes('gpt-4')) {
     const ctx = 128_000
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
-      supportedReasoningEfforts: id.includes('gpt-4o') ? ALL_REASONING : NO_REASONING,
+      supportedReasoningEfforts: id.includes('gpt-4o') ? CORE : NO_REASONING,
       defaultReasoningEffort: 'off',
     }
   }

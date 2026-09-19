@@ -1,5 +1,8 @@
 import { Injectable, Optional } from '@nestjs/common'
-import type { PrismaService } from '../../db/prisma.service'
+// 必须用值导入：`import type` 会在编译期被擦除，导致 emitDecoratorMetadata 只写出
+// `design:paramtypes = [Function]`，Nest 无法解析 PrismaService，@Optional 使 this.prisma 恒为
+// undefined，run 指标（waw_session_runs）永远不落库。
+import { PrismaService } from '../../db/prisma.service'
 
 @Injectable()
 export class SessionRunService {

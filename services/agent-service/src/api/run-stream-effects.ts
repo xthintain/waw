@@ -125,7 +125,20 @@ const effects: EffectMap = {
   },
 
   error: (event, _state, deps) => {
+    // 异常终止（上游 fetch terminated/failed）：必须与 done/interrupted 一样定稿，
+    // 否则 liveDraft 仍为 true，finally 会把半截草稿原样写回，thinking 永久停留在 streaming。
+    deps.run.liveDraft = false
     deps.saveFailedCheckpoint()
+    deps.memory.removeInProgressAssistant(deps.sessionId, deps.userId, deps.requestId)
+    const finalized = finalizeUiBlocks(_state.uiBlocks)
+    const textOnly = textFromUiBlocks(finalized).trim() || _state.assistantUi.trim()
+    if (textOnly || finalized.length) {
+      deps.memory.appendUiMessage(deps.sessionId, deps.userId, {
+        role: 'assistant',
+        text: `${textOnly}\n\n**[错误]** ${event.message}`,
+        blocks: finalized.length ? finalized : undefined,
+      })
+    }
     return { action: 'forward', event }
   },
 }

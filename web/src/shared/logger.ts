@@ -82,12 +82,44 @@ function shouldUpload(level: Level): boolean {
   return LEVEL_ORDER[level] >= LEVEL_ORDER[UPLOAD_LEVEL] && (!import.meta.env.DEV || REPORT_IN_DEV)
 }
 
+export interface LogRecord {
+  ts: string
+  level: Level
+  module: string
+  msg: string
+  [k: string]: unknown
+}
+
+const RING_MAX = 200
+const logRing: LogRecord[] = []
+const logListeners = new Set<(records: readonly LogRecord[]) => void>()
+
+function notifyLogListeners(): void {
+  const snapshot = logRing.slice()
+  for (const listener of logListeners) listener(snapshot)
+}
+
+export function getRecentLogs(): LogRecord[] {
+  return logRing.slice()
+}
+
+export function subscribeLogs(listener: (records: readonly LogRecord[]) => void): () => void {
+  logListeners.add(listener)
+  listener(logRing.slice())
+  return () => {
+    logListeners.delete(listener)
+  }
+}
+
+export function resetLogRingForTests(): void {
+  logRing.length = 0
+  notifyLogListeners()
+}
+
 function emit(level: Level, msg: string, fields: LogFields, module: string): void {
   const layer = fields.layer as LogLayer | undefined
   const detail = fields.detail as LogDetail | undefined
-  if (!shouldEmit(level, layer, detail)) return
-
-  const record = {
+  const record: LogRecord = {
     ts: new Date().toISOString(),
     level,
     module,
@@ -95,6 +127,10 @@ function emit(level: Level, msg: string, fields: LogFields, module: string): voi
     ...currentContext,
     ...fields,
   }
+  logRing.push(record)
+  if (logRing.length > RING_MAX) logRing.splice(0, logRing.length - RING_MAX)
+  notifyLogListeners()
+  if (!shouldEmit(level, layer, detail)) return
 
   if (import.meta.env.DEV) {
     /* eslint-disable no-console */

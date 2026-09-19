@@ -15,8 +15,14 @@ import { DEFAULT_MAX_TURN_NUDGES, TURN_END_NUDGE, TurnEndTokenGate } from './tur
 import { ActionQueue, type QueuedAction } from '../shared/action-queue'
 import { PRESENT_TOOL } from '../business/tools/present.tool'
 import { buildPresentHitl } from '../business/tools/present-hitl'
-import { logPresentAudit, parsePresentSelection } from '../business/tools/present-audit'
+import {
+  formatPresentToolResult,
+  logPresentAudit,
+  parsePresentSelection,
+} from '../business/tools/present-audit'
 import { deniedApprovalResult, detectToolApproval } from './tool-approval-hitl'
+import { parseReadImageNativeVision } from '../business/tools/read-image.tool'
+import { encodeImageAsDataUrl } from '../business/ocr/ocr-client'
 import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('agent-runner', 'run', 'basic')
@@ -259,11 +265,13 @@ export class AgentRunner {
         const turnGate = new TurnEndTokenGate()
         const thinkingTurnGate = new TurnEndTokenGate()
         let responseEnded = false
+        let sawLlmItem = false
         const llmOptions = {
           ...params.llmOptions,
           systemPrompt: params.llmOptions?.systemPrompt ?? AGENT_SYSTEM_PROMPT,
         }
         for await (const item of this.llm.stream(messages, signal, tools, llmOptions)) {
+          sawLlmItem = true
           if (signal.aborted) {
             params.onPartialText?.(textParts.join(''))
             yield* this.interrupted(params, requestId, sessionId, messages, notify)
@@ -349,6 +357,24 @@ export class AgentRunner {
             yield* this.interrupted(params, requestId, sessionId, messages, notify)
             return
           }
+          if (!sawLlmItem) {
+            log.error(
+              {
+                requestId,
+                sessionId,
+                type: 'agent.run.failed',
+                rounds: round,
+              },
+              'LLM returned an empty stream',
+            )
+            yield {
+              type: 'error',
+              message:
+                'LLM returned an empty stream (no tokens). The provider may have sent an in-band SSE error.',
+              requestId,
+            }
+            return
+          }
           turnNudges += 1
           if (turnNudges > maxTurnNudges) {
             dropTurnEndNudges(messages)
@@ -394,6 +420,7 @@ export class AgentRunner {
             return
           }
           let toolResultText: string
+          let executedResult: CallToolResult | undefined
           if (tc.tool === HITL_TOOL || tc.tool === PRESENT_TOOL) {
             let hitl: PendingHitl
             if (tc.tool === PRESENT_TOOL) {
@@ -479,18 +506,7 @@ export class AgentRunner {
                   selected: sel.selected,
                 })
                 if (hitl.present) {
-                  toolResultText = JSON.stringify({
-                    action: sel.action,
-                    selected: sel.selected,
-                    items: hitl.present.items.map((i) => ({
-                      id: i.id,
-                      kind: i.kind,
-                      title: i.title,
-                      previewUrl: i.previewUrl,
-                      mime: i.mime,
-                      filename: i.filename,
-                    })),
-                  })
+                  toolResultText = formatPresentToolResult(response, hitl.present.items)
                 }
               }
             } else {
@@ -566,6 +582,7 @@ export class AgentRunner {
             }
             yield { type: 'tool_result', callId: tc.callId, result, requestId }
             toolResultText = JSON.stringify(result.content)
+            executedResult = result
           } else {
             toolResultText = '[tool executor unavailable]'
             yield {
@@ -576,6 +593,26 @@ export class AgentRunner {
             }
           }
           messages.push({ role: 'tool', tool_call_id: tc.callId, content: toolResultText })
+          const native = executedResult ? parseReadImageNativeVision(executedResult) : null
+          if (native) {
+            try {
+              const url = encodeImageAsDataUrl(native.path)
+              messages.push({
+                role: 'user',
+                content: [{ type: 'image_url', image_url: { url, detail: 'auto' } }],
+              })
+            } catch (err) {
+              log.warn(
+                {
+                  requestId,
+                  sessionId,
+                  path: native.path,
+                  err: err instanceof Error ? err.message : String(err),
+                },
+                'read_image native vision encode failed',
+              )
+            }
+          }
           notify()
           // run 内硬上限：已累积上下文超模型窗口 90%，立即终止本轮循环（不投 done/error）。
           if (params.onContextLimit) params.onContextLimit()

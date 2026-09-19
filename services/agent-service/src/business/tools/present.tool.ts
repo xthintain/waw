@@ -22,6 +22,7 @@ const USAGE = `把要给人看的东西放进聊天主页面的隔离画廊（�
 items[].kind：image|file|mermaid|markdown|text|html
 图/文件：path（工作区内）只预览，不复制、不移动、不进上传库；或 https url / dataUrl。html 项用 html 字段写卡片内部片段。
 mode：pick_one（默认）/ pick_many / confirm。allowSkip 可跳过。
+用户可能在画廊下写 comment：不符合意愿、都不选、只要某一张。工具结果里会带回 action/selected/comment，按 comment 调整后再展示。
 
 九宫格示例：layout=nine，9 张 image。对比示例：layout=list 或 css 把 .waw-gallery 改成两列。`
 

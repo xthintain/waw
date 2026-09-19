@@ -1,4 +1,4 @@
-/** 正文内思考块：默认折叠；流式时标题显示「思考中」与实时耗时，内容需手动展开。 */
+/** 正文内思考块：耗时跟所在对话一轮走；对话打断/结束后不再单独计时。 */
 import { useEffect, useState } from 'react'
 import type { AssistantThinkingBlock } from '../../lib/assistant-blocks'
 import { AccordionChevron } from '../ui/chrome'
@@ -10,14 +10,36 @@ function formatDuration(startedAt: number, finishedAt?: number): string {
   return `${(ms / 1000).toFixed(1)}s`
 }
 
-export function ThinkingBlock({ block }: { block: AssistantThinkingBlock }) {
-  const streaming = block.status === 'streaming'
+/**
+ * 陈旧保护：异常终止/服务端重启可能遗留 status=streaming 的思考块。
+ * 超过该时长仍未收到任何新分片，视为已终止，直接显示「已结束」而非继续计时
+ * （曾出现 243621.1s 这类离谱数字）。
+ */
+const MAX_LIVE_THINKING_MS = 2 * 60 * 60 * 1000
+
+export function ThinkingBlock({
+  block,
+  turnStreaming = true,
+}: {
+  block: AssistantThinkingBlock
+  /** 所在 assistant 消息是否仍在本轮对话中；false 时与工具卡一样立刻停表 */
+  turnStreaming?: boolean
+}) {
+  const stale = Date.now() - block.startedAt > MAX_LIVE_THINKING_MS
+  const live = turnStreaming && block.status === 'streaming' && !stale
+  /**
+   * 显示「已结束」而非耗时的两种情形：
+   * 1) 已定稿但无结束时间（残留草稿收敛）；
+   * 2) 超过陈旧阈值仍未收到新分片（异常终止/服务端重启遗留）。
+   * 否则会按 startedAt 算出「243621.1s」这类无意义数字。
+   */
+  const endedWithoutTiming =
+    !live && (stale || (block.status === 'done' && block.finishedAt === undefined))
   const [open, setOpen] = useState(false)
-  // 用 setInterval 每 1s 更新；页面不可见时暂停，避免后台持续高频 setState 拖累主线程（弹窗输入因此卡顿）。
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
-    if (!streaming) return
+    if (!live) return
     const tick = () => {
       if (document.visibilityState === 'visible') {
         setNow(Date.now())
@@ -25,9 +47,13 @@ export function ThinkingBlock({ block }: { block: AssistantThinkingBlock }) {
     }
     const id = window.setInterval(tick, 1000)
     return () => window.clearInterval(id)
-  }, [streaming])
+  }, [live])
 
-  const duration = formatDuration(block.startedAt, streaming ? now : block.finishedAt)
+  const duration = live
+    ? formatDuration(block.startedAt, now)
+    : endedWithoutTiming
+      ? null
+      : formatDuration(block.startedAt, block.finishedAt ?? now)
   const preview = block.text.replace(/\s+/g, ' ').trim().slice(0, 72)
 
   return (
@@ -42,11 +68,11 @@ export function ThinkingBlock({ block }: { block: AssistantThinkingBlock }) {
           ✦
         </span>
         <span className="font-medium not-italic font-[family-name:var(--font-sans)]">
-          {streaming ? '思考中' : '思考'}
+          {live ? '思考中' : '思考'}
         </span>
         <span className="not-italic font-[family-name:var(--font-sans)] text-amber-700/60">
-          {duration}
-          {streaming ? '…' : ''}
+          {duration ?? '已结束'}
+          {live ? '…' : ''}
         </span>
         {!open && preview ? (
           <span
@@ -64,7 +90,7 @@ export function ThinkingBlock({ block }: { block: AssistantThinkingBlock }) {
         <div className="border-t border-amber-200/60 bg-amber-50/30 px-3 py-2">
           <div className="chat-thinking-body max-h-56 overflow-auto whitespace-pre-wrap break-words">
             {block.text}
-            {streaming ? <span className="animate-pulse text-amber-700/50">▍</span> : null}
+            {live ? <span className="animate-pulse text-amber-700/50">▍</span> : null}
           </div>
         </div>
       )}

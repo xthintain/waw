@@ -217,6 +217,17 @@ describe('AgentRunner', () => {
     expect(body).not.toContain('$waw')
   })
 
+  it('空流（无 token）立即 error，不静默 nudge 后 done', async () => {
+    const runner = new AgentRunner(new FakeLlm([]))
+    const events = []
+    for await (const e of runner.run({ input: 'hi', signal: new AbortController().signal })) {
+      events.push(e)
+    }
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ type: 'error' })
+    expect(events[0] && events[0].type === 'error' && events[0].message).toMatch(/empty stream/i)
+  })
+
   it('催促次数用尽后强制 done', async () => {
     class NeverEndLlm implements LlmProvider {
       async *stream(): AsyncIterable<LlmStreamItem> {

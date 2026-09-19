@@ -151,6 +151,12 @@ export function ChatPage() {
 
       <ChatStatusBar status={runStatus} />
 
+      <GoalStatusBar
+        sessionId={activeSessionId ?? sessionIdRef.current}
+        onResume={() => onGoalControl({ action: 'resume', message: '已恢复 /goal 续跑' })}
+        onConfirm={() => onGoalControl({ action: 'confirm', message: '已同意目标，开始推进' })}
+      />
+
       <PlanPanel
         plan={activePlan}
         sessionId={activeSessionId ?? sessionIdRef.current}
@@ -291,11 +297,6 @@ export function ChatPage() {
             onGoalControl={onGoalControl}
             onPlanControl={onPlanControl}
             onConfirmPlanBeforeSend={confirmPlanBeforeSend}
-          />
-          <GoalStatusBar
-            sessionId={activeSessionId ?? sessionIdRef.current}
-            onResume={() => onGoalControl({ action: 'resume', message: '已恢复 /goal 续跑' })}
-            onConfirm={() => onGoalControl({ action: 'confirm', message: '已同意目标，开始推进' })}
           />
         </div>
       </div>

@@ -440,8 +440,21 @@ export type AgentStreamEvent =
       status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
     }
 
-/** 推理强度（上游不支持时忽略） */
-export type LlmReasoningEffort = 'off' | 'low' | 'medium' | 'high'
+/** 推理强度（UI 统一英文档；上游不支持的档由 llm-compat 映射） */
+export const LLM_REASONING_EFFORTS = ['off', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export type LlmReasoningEffort = (typeof LLM_REASONING_EFFORTS)[number]
+
+export function isLlmReasoningEffort(raw: unknown): raw is LlmReasoningEffort {
+  return typeof raw === 'string' && (LLM_REASONING_EFFORTS as readonly string[]).includes(raw)
+}
+
+export function parseLlmReasoningEffort(
+  raw: unknown,
+  fallback: LlmReasoningEffort = 'off',
+): LlmReasoningEffort {
+  if (raw === 'ultra') return 'max'
+  return isLlmReasoningEffort(raw) ? raw : fallback
+}
 
 /** 浏览器向 agent 发送的控制消息 */
 export type AgentControlMessage =
@@ -470,7 +483,7 @@ export type AgentControlMessage =
       attachmentIds?: string[]
       attachments?: AttachmentRef[]
     }
-  | { type: 'interrupt'; requestId: string }
+  | { type: 'interrupt'; requestId: string; sessionId?: string }
   | {
       type: 'hitl_response'
       callId: string

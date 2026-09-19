@@ -8,6 +8,7 @@ interface DirectoryPickerProps {
   open: boolean
   initialPath?: string
   title?: string
+  allowCreate?: boolean
   onConfirm: (path: string) => void
   onClose: () => void
 }
@@ -16,6 +17,7 @@ export function DirectoryPicker({
   open,
   initialPath,
   title = '选择工作区目录',
+  allowCreate = true,
   onConfirm,
   onClose,
 }: DirectoryPickerProps) {
@@ -139,38 +141,40 @@ export function DirectoryPicker({
           </button>
         ) : null}
 
-        <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
-          <label
-            className="block text-xs font-medium text-gray-700"
-            htmlFor="workspace-new-directory"
-          >
-            在当前目录新建文件夹
-          </label>
-          <div className="mt-2 flex gap-2">
-            <input
-              id="workspace-new-directory"
-              className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-sky-400"
-              value={newDirectoryName}
-              disabled={creatingDirectory || loading}
-              placeholder="文件夹名称"
-              onChange={(event) => setNewDirectoryName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  void createDirectory()
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="shrink-0 rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm text-sky-700 hover:bg-sky-50 disabled:opacity-50"
-              disabled={!canCreateDirectory}
-              onClick={() => void createDirectory()}
+        {allowCreate ? (
+          <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
+            <label
+              className="block text-xs font-medium text-gray-700"
+              htmlFor="workspace-new-directory"
             >
-              {creatingDirectory ? '创建中…' : '新建文件夹'}
-            </button>
+              在当前目录新建文件夹
+            </label>
+            <div className="mt-2 flex gap-2">
+              <input
+                id="workspace-new-directory"
+                className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-sky-400"
+                value={newDirectoryName}
+                disabled={creatingDirectory || loading}
+                placeholder="文件夹名称"
+                onChange={(event) => setNewDirectoryName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    void createDirectory()
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="shrink-0 rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm text-sky-700 hover:bg-sky-50 disabled:opacity-50"
+                disabled={!canCreateDirectory}
+                onClick={() => void createDirectory()}
+              >
+                {creatingDirectory ? '创建中…' : '新建文件夹'}
+              </button>
+            </div>
           </div>
-        </div>
+        ) : null}
 
         {error ? (
           <p
@@ -212,7 +216,9 @@ export function DirectoryPicker({
         </div>
 
         <p className="text-[11px] leading-relaxed text-gray-400">
-          单击子目录进入；也可在当前目录创建文件夹。点「选择此目录」以当前所在目录作为工作区根。
+          {allowCreate
+            ? '单击子目录进入；也可在当前目录创建文件夹。点「选择此目录」以当前所在目录作为工作区根。'
+            : '单击子目录进入。点「选择此目录」打开当前已有目录作为工程树项目。'}
         </p>
       </div>
     </Modal>

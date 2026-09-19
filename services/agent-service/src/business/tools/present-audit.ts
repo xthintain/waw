@@ -71,15 +71,60 @@ export function logPresentAudit(event: PresentAuditEvent, fields: PresentAuditFi
   )
 }
 
-export function parsePresentSelection(response: string): { action?: string; selected?: string[] } {
+export function parsePresentSelection(response: string): {
+  action?: string
+  selected?: string[]
+  titles?: string[]
+  comment?: string
+} {
   try {
-    const raw = JSON.parse(response) as { action?: unknown; selected?: unknown }
+    const raw = JSON.parse(response) as {
+      action?: unknown
+      selected?: unknown
+      titles?: unknown
+      comment?: unknown
+    }
     const action = typeof raw.action === 'string' ? raw.action : undefined
     const selected = Array.isArray(raw.selected)
       ? raw.selected.filter((x): x is string => typeof x === 'string')
       : undefined
-    return { action, selected }
+    const titles = Array.isArray(raw.titles)
+      ? raw.titles.filter((x): x is string => typeof x === 'string')
+      : undefined
+    const comment =
+      typeof raw.comment === 'string' && raw.comment.trim() ? raw.comment.trim() : undefined
+    return { action, selected, titles, comment }
   } catch {
     return {}
   }
+}
+
+/** 回喂模型的展示结果：必须带上用户补充说明，不能只留 action/selected。 */
+export function formatPresentToolResult(
+  response: string,
+  items: Array<{
+    id: string
+    kind: string
+    title?: string
+    previewUrl?: string
+    mime?: string
+    filename?: string
+  }>,
+): string {
+  const sel = parsePresentSelection(response)
+  const body: Record<string, unknown> = {
+    action: sel.action,
+    selected: sel.selected ?? [],
+    items: items.map((i) => ({
+      id: i.id,
+      kind: i.kind,
+      title: i.title,
+      previewUrl: i.previewUrl,
+      mime: i.mime,
+      filename: i.filename,
+    })),
+  }
+  if (sel.titles && sel.titles.length > 0) body.titles = sel.titles
+  if (sel.comment) body.comment = sel.comment
+  return JSON.stringify(body)
 }

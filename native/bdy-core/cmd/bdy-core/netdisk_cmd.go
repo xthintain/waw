@@ -24,12 +24,12 @@ type netdiskCmdParams struct {
 }
 
 type netdiskEntry struct {
-	Path     string `json:"path"`
-	Name     string `json:"name"`
-	Size     int64  `json:"size"`
-	IsDir    bool   `json:"isDir"`
-	MTime    int64  `json:"mtime,omitempty"`
-	MD5      string `json:"md5,omitempty"`
+	Path  string `json:"path"`
+	Name  string `json:"name"`
+	Size  int64  `json:"size"`
+	IsDir bool   `json:"isDir"`
+	MTime int64  `json:"mtime,omitempty"`
+	MD5   string `json:"md5,omitempty"`
 }
 
 func (c *core) panClient() (baidu.Client, error) {

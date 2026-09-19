@@ -98,7 +98,11 @@ import { PLAN_TOOL_NAMES } from '../business/tools/plan.tools'
 import { enrichInputForLlm, toUserLlmMessage } from '../business/ocr/enrich-input-for-llm'
 import { runReadImageOcr } from '../business/ocr/run-read-image-ocr'
 import { ocrSettingsLoaderForHub } from '../business/ocr/resolve-ocr-settings'
-import { SessionToolDisableStore } from '../business/tools/session-tool-disables'
+import { FORCE_OCR_OFF } from '../business/ocr/ocr-mode'
+import {
+  READ_IMAGE_TOOL_NAME,
+  SessionToolDisableStore,
+} from '../business/tools/session-tool-disables'
 
 const log = rootLogger.child({ module: 'agent-gateway' })
 /** 流式半截助手落盘防抖：token 很密，不必每帧写 Redis/PG */
@@ -392,6 +396,10 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
         }
       } else {
         log.warn({ requestId: payload.requestId }, 'interrupt: no active run')
+        const sid = payload.sessionId?.trim()
+        if (sid && client.userId) {
+          this.publishStalledGoal(sid, client.userId, 'interrupt')
+        }
       }
       return
     }
@@ -458,9 +466,12 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     const cp = this.memory.getCheckpoint(effectiveId, userId)
     let summary = cp ? this.memory.toSummary(cp) : null
     const sessionMeta = await this.buildSessionMeta(session, effectiveId, userId)
+    const live = this.findActiveRun(userId, effectiveId)
+    // 无活跃 run：先把遗留的 in-progress 草稿定稿（关闭 streaming thinking / running 工具块），
+    // 否则重启/异常终止后 memory_sync 会把「仍在计时」的半截草稿原样下发给前端。
+    if (!live) this.memory.finalizeStaleInProgress(effectiveId, userId)
     const all = this.memory.getUiMessages(effectiveId, userId)
     const prepared = prepareUiMessagesForWire(all, { limit })
-    const live = this.findActiveRun(userId, effectiveId)
     if (live) {
       this.attachRunDelivery(live.requestId, live.run, client)
       // 在线 run 已过 HITL 但 checkpoint 尚未刷掉时，勿再下发 awaiting_hitl
@@ -520,6 +531,10 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     }
     if (this.memory instanceof PrismaConversationMemory) {
       await this.memory.hydrate(sessionId, userId)
+    }
+    // 历史分页同样可能翻到遗留的 in-progress 草稿：无活跃 run 时先定稿再下发。
+    if (!this.findActiveRun(userId, sessionId)) {
+      this.memory.finalizeStaleInProgress(sessionId, userId)
     }
     const all = this.memory.getUiMessages(sessionId, userId)
     const pageSize = resolveHistoryWindow(payload.limit, DEFAULT_CHAT_HISTORY_PAGE)
@@ -612,7 +627,8 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
             cur.status !== 'paused' &&
             cur.status !== 'interrupted' &&
             cur.status !== 'awaiting_confirm' &&
-            cur.status !== 'clarifying'
+            cur.status !== 'clarifying' &&
+            cur.status !== 'active'
           ) {
             this.send(client, {
               type: 'error',
@@ -1828,22 +1844,12 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
           outcome: runOutcome,
         })
       }
-      if (ac.signal.aborted && !contextHardLimited) {
-        const stalled = this.goals().markInterrupted(
+      if (!contextHardLimited) {
+        this.publishStalledGoal(
           run.sessionId,
           run.userId,
           run.reason === 'disconnect' ? 'disconnect' : 'interrupt',
         )
-        if (stalled && stalled.status === 'interrupted') {
-          this.sendToDelivery(run, {
-            type: 'goal_updated',
-            sessionId: run.sessionId,
-            goal: stalled,
-          })
-          if (client && client !== run.delivery) {
-            this.send(client, { type: 'goal_updated', sessionId: run.sessionId, goal: stalled })
-          }
-        }
       }
       // 对话结束：清空运行动作队列
       run.actionQueue?.clear()
@@ -2012,6 +2018,18 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     if (sock) this.send(sock, event)
   }
 
+  /** run 已结束但仍停在 active/clarifying 的 Goal：标 interrupted 并广播，避免前端一直显示「进行中」 */
+  private publishStalledGoal(
+    sessionId: string,
+    userId: string,
+    reason: 'interrupt' | 'disconnect' | 'max_iterations',
+  ): void {
+    const stalled = this.goals().markInterrupted(sessionId, userId, reason)
+    if (!stalled || stalled.status !== 'interrupted') return
+    this.broadcastToUser(userId, { type: 'goal_updated', sessionId, goal: stalled })
+    log.info({ sessionId, userId, reason }, 'goal stalled after run stop')
+  }
+
   /** 向同一用户所有在线 socket 推送（多标签 HITL 同步等） */
   private broadcastToUser(userId: string, event: AgentStreamEvent): void {
     if (!this.server) return
@@ -2107,6 +2125,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
 
   private applySessionToolDisables(sessionId: string, surface: RunToolSurface): void {
     for (const name of this.toolDisables.list(sessionId)) surface.disable(name)
+    if (FORCE_OCR_OFF) surface.disable(READ_IMAGE_TOOL_NAME)
   }
 
   private async enrichForSession(
@@ -2120,7 +2139,7 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       attachments,
       sessionId,
       accessToken,
-      ocrEnabled: !this.toolDisables.isReadImageDisabled(sessionId),
+      ocrEnabled: FORCE_OCR_OFF ? false : !this.toolDisables.isReadImageDisabled(sessionId),
       runOcr: (ocrInput) =>
         runReadImageOcr({
           ...ocrInput,

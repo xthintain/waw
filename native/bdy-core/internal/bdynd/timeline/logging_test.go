@@ -65,6 +65,17 @@ func TestJSONLoggerMatchesLoggerContract(t *testing.T) {
 			t.Fatalf("json log %q missing %q", line, want)
 		}
 	}
+	out.Reset()
+	logger.Log(ctx, LogEvent{
+		Level:   LevelInfo,
+		Op:      "tree.mount.done",
+		Message: "engineering tree mounted",
+		Fields:  SafeLogFields{Origin: "git_import", Imported: 3},
+	})
+	mounted := out.String()
+	if !strings.Contains(mounted, `"origin":"git_import"`) || !strings.Contains(mounted, `"imported":3`) {
+		t.Fatalf("json log missing origin fields: %q", mounted)
+	}
 }
 
 func TestNopLoggerDoesNothing(t *testing.T) {

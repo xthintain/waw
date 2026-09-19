@@ -104,6 +104,41 @@ describe('PrismaConversationMemory debounce + redis', () => {
     expect(prisma.wawSessionMemory.upsert).toHaveBeenCalledTimes(1)
   })
 
+  it('run checkpoint 与 goal/plan 同列落盘，hydrate 能还原 goal', async () => {
+    const { encodeCheckpointForPg, decodeCheckpointFromPg } =
+      await import('../src/business/session/prisma-conversation-memory')
+    const encoded = encodeCheckpointForPg(
+      {
+        requestId: 'r1',
+        sessionId: 's1',
+        userId: 'u1',
+        status: 'failed',
+        messages: [{ role: 'user', content: 'x' }],
+        updatedAt: 't',
+      },
+      {
+        objective: '收口商城',
+        status: 'active',
+        startedAt: 't',
+        updatedAt: 't',
+        tokensUsed: 1,
+        timeUsedSeconds: 2,
+        iterationCount: 3,
+      },
+      null,
+    )
+    expect(encoded).toMatchObject({
+      requestId: 'r1',
+      status: 'failed',
+      _wawGoalStore: { status: 'active', objective: '收口商城' },
+    })
+    const decoded = decodeCheckpointFromPg(encoded as never)
+    expect(decoded.checkpoint).toMatchObject({ requestId: 'r1', status: 'failed' })
+    expect(decoded.checkpoint).not.toHaveProperty('_wawGoalStore')
+    expect(decoded.goal).toMatchObject({ status: 'active', objective: '收口商城' })
+    expect(decoded.plan).toBeNull()
+  })
+
   it('工程树导入等待 PG 落盘并向调用方传播失败', async () => {
     const prisma = mockPrisma()
     let release!: () => void

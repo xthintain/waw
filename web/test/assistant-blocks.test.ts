@@ -6,8 +6,10 @@ import {
   appendAssistantToolCall,
   assistantBlocksFromSession,
   finishAssistantTool,
+  finalizeTurnBlocks,
   finishRunningTools,
   parseLegacyAssistantText,
+  sanitizeAssistantBlocks,
   textFromBlocks,
 } from '../src/lib/assistant-blocks'
 
@@ -105,5 +107,46 @@ describe('finishRunningTools 收尾运行中工具卡', () => {
     if (out[1]?.kind === 'tool') {
       expect(out[1].run.status).toBe('success')
     }
+  })
+})
+
+describe('finalizeTurnBlocks', () => {
+  it('对话收尾时同时关掉思考计时与运行中工具', () => {
+    let blocks = appendAssistantThinking([], '推理')
+    blocks = appendAssistantToolCall(blocks, 'c1', 'shell_exec', { command: 'sleep 9' })
+    const closed = finalizeTurnBlocks(blocks)
+    expect(closed[0]).toMatchObject({ kind: 'thinking', status: 'done' })
+    if (closed[0]?.kind === 'thinking') {
+      expect(closed[0].finishedAt).toBeTypeOf('number')
+    }
+    expect(activeStreamingThinking(closed)).toBeUndefined()
+    if (closed[1]?.kind === 'tool') {
+      expect(closed[1].run.status).toBe('error')
+    }
+  })
+})
+
+describe('纯空白 thinking 分片不成块（与服务端一致）', () => {
+  it('只有换行的分片不新开思考块', () => {
+    let blocks = appendAssistantThinking([], '\n\n')
+    expect(blocks).toHaveLength(0)
+    blocks = appendAssistantThinking(blocks, '   ')
+    expect(blocks).toHaveLength(0)
+  })
+
+  it('已有内容块时，后续空白分片只追加不新开块', () => {
+    let blocks = appendAssistantThinking([], '先想一步')
+    blocks = appendAssistantThinking(blocks, '\n\n')
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0]).toMatchObject({ kind: 'thinking', text: '先想一步\n\n' })
+  })
+
+  it('清洗阶段丢弃纯空白思考块，保留有内容块', () => {
+    const cleaned = sanitizeAssistantBlocks([
+      { kind: 'thinking', id: 't1', text: '\n\n', status: 'done', startedAt: 1 },
+      { kind: 'thinking', id: 't2', text: '有内容', status: 'done', startedAt: 1 },
+    ])
+    expect(cleaned).toHaveLength(1)
+    expect(cleaned[0]).toMatchObject({ kind: 'thinking', text: '有内容' })
   })
 })

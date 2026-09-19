@@ -23,6 +23,28 @@ describe('GoalStatusBar', () => {
     expect(screen.getByRole('button', { name: '恢复' })).toBeTruthy()
   })
 
+  it('active 但 run 已停：显示异常暂停和恢复，不显示进行中', () => {
+    syncGoalFromServer('s-stalled', {
+      objective: '收口商城',
+      status: 'active',
+      startedAt: 't',
+      updatedAt: 't',
+      tokensUsed: 0,
+      timeUsedSeconds: 1,
+      iterationCount: 1,
+    })
+    render(
+      <GoalStatusBar
+        sessionId="s-stalled"
+        onResume={() => undefined}
+        onConfirm={() => undefined}
+      />,
+    )
+    expect(screen.getByTestId('goal-status-bar').textContent).toContain('异常暂停')
+    expect(screen.getByTestId('goal-status-bar').textContent).not.toContain('进行中')
+    expect(screen.getByRole('button', { name: '恢复' })).toBeTruthy()
+  })
+
   it('complete 不展示', () => {
     syncGoalFromServer('s-done', {
       objective: 'x',

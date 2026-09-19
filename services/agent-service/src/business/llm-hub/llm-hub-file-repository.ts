@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { dirname } from 'node:path'
-import type { LlmReasoningEffort } from '@waw/shared-types'
+import { parseLlmReasoningEffort, type LlmReasoningEffort } from '@waw/shared-types'
 import { inferModelConfigDefaults } from '@waw/llm-compat'
 import type {
   LlmHubData,
@@ -31,8 +31,7 @@ interface LegacyStoreFile {
 }
 
 function normalizeReasoning(raw: unknown): LlmReasoningEffort {
-  if (raw === 'low' || raw === 'medium' || raw === 'high' || raw === 'off') return raw
-  return 'off'
+  return parseLlmReasoningEffort(raw)
 }
 
 function normalizeModel(
@@ -52,7 +51,9 @@ function normalizeModel(
     label: m.label,
     contextTokens: m.contextTokens ?? defaults.contextTokens,
     compressThresholdTokens: m.compressThresholdTokens ?? defaults.compressThresholdTokens,
-    supportedReasoningEfforts: m.supportedReasoningEfforts ?? defaults.supportedReasoningEfforts,
+    supportedReasoningEfforts: m.supportedReasoningEfforts
+      ? [...new Set(m.supportedReasoningEfforts.map(normalizeReasoning))]
+      : defaults.supportedReasoningEfforts,
     defaultReasoningEffort: normalizeReasoning(
       m.defaultReasoningEffort ?? defaults.defaultReasoningEffort,
     ),

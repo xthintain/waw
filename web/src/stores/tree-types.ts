@@ -24,6 +24,9 @@ export interface TreeSnapshotNode {
   archived?: boolean
   /** 是否为当前 worktree 的 HEAD */
   isHead?: boolean
+  /** git_commit | native | legacy */
+  kind?: string
+  gitSha?: string
 }
 
 /** 后端 /api/tree/nodes 返回的原始节点（未做 UI 装饰）。 */
@@ -34,6 +37,8 @@ export interface TreeNodeRaw {
   seq: number
   message: string
   timeMs: number
+  gitSha?: string
+  kind?: string
 }
 
 /** 时间线条目（bdynd timeline）。 */

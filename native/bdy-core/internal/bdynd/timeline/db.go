@@ -80,14 +80,14 @@ func (db *DB) prepare() error {
 		return fmt.Errorf("prepare BlockState: %w", err)
 	}
 	db.stmtRecordNode, err = db.sql.Prepare(
-		`INSERT INTO nodes (node_id, parent_id, branch, seq, block_id, message, author, timestamp_ms, git_sha, git_parent_sha, manifest_oid, format_version)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO nodes (node_id, parent_id, branch, seq, block_id, message, author, timestamp_ms, git_sha, git_parent_sha, manifest_oid, format_version, kind)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(node_id) DO UPDATE SET
 		   parent_id=excluded.parent_id, branch=excluded.branch, seq=excluded.seq,
 		   block_id=excluded.block_id, message=excluded.message, author=excluded.author,
 		   timestamp_ms=excluded.timestamp_ms, git_sha=excluded.git_sha,
 		   git_parent_sha=excluded.git_parent_sha, manifest_oid=excluded.manifest_oid,
-		   format_version=excluded.format_version`)
+		   format_version=excluded.format_version, kind=excluded.kind`)
 	if err != nil {
 		return fmt.Errorf("prepare RecordNode: %w", err)
 	}
@@ -107,7 +107,7 @@ func (db *DB) prepare() error {
 		return fmt.Errorf("prepare RecordObject: %w", err)
 	}
 	db.stmtNodesByBranch, err = db.sql.Prepare(
-		`SELECT node_id, parent_id, branch, seq, message, author, timestamp_ms, git_sha, git_parent_sha, manifest_oid, format_version
+		`SELECT node_id, parent_id, branch, seq, message, author, timestamp_ms, git_sha, git_parent_sha, manifest_oid, format_version, kind
 		 FROM nodes WHERE branch=? ORDER BY seq`)
 	if err != nil {
 		return fmt.Errorf("prepare NodesByBranch: %w", err)
@@ -136,7 +136,7 @@ func (db *DB) BlockState(id string) (BlockState, error) {
 }
 
 func (db *DB) RecordNode(n NodeMeta, blockID string) error {
-	_, err := db.stmtRecordNode.Exec(n.CommitID, n.ParentID, n.Branch, n.Seq, blockID, n.Message, n.Author, n.TimestampMs, n.GitSHA, n.GitParentSHA, n.ManifestOID, n.FormatVersion)
+	_, err := db.stmtRecordNode.Exec(n.CommitID, n.ParentID, n.Branch, n.Seq, blockID, n.Message, n.Author, n.TimestampMs, n.GitSHA, n.GitParentSHA, n.ManifestOID, n.FormatVersion, n.Kind)
 	return err
 }
 func (db *DB) UpdateRef(name, nodeID string, nowMs int64) error {
@@ -156,8 +156,8 @@ func (db *DB) NodesByBranch(branch string) ([]NodeMeta, error) {
 	defer rows.Close()
 	var out []NodeMeta
 	for rows.Next() {
-		var n NodeMeta
-		if err := rows.Scan(&n.CommitID, &n.ParentID, &n.Branch, &n.Seq, &n.Message, &n.Author, &n.TimestampMs, &n.GitSHA, &n.GitParentSHA, &n.ManifestOID, &n.FormatVersion); err != nil {
+		n, err := scanNode(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, n)
@@ -170,19 +170,25 @@ func (db *DB) LastNodeSeq(branch string) (uint64, error) {
 	return seq, err
 }
 func (db *DB) NodesAll() ([]NodeMeta, error) {
-	rows, err := db.sql.Query(`SELECT node_id, parent_id, branch, seq, message, author, timestamp_ms, git_sha, git_parent_sha, manifest_oid, format_version FROM nodes ORDER BY timestamp_ms ASC, seq ASC, node_id ASC`)
+	rows, err := db.sql.Query(`SELECT node_id, parent_id, branch, seq, message, author, timestamp_ms, git_sha, git_parent_sha, manifest_oid, format_version, kind FROM nodes ORDER BY timestamp_ms ASC, seq ASC, node_id ASC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []NodeMeta
 	for rows.Next() {
-		var n NodeMeta
-		if err := rows.Scan(&n.CommitID, &n.ParentID, &n.Branch, &n.Seq, &n.Message, &n.Author, &n.TimestampMs, &n.GitSHA, &n.GitParentSHA, &n.ManifestOID, &n.FormatVersion); err != nil {
+		n, err := scanNode(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+func scanNode(sc interface{ Scan(...any) error }) (NodeMeta, error) {
+	var n NodeMeta
+	err := sc.Scan(&n.CommitID, &n.ParentID, &n.Branch, &n.Seq, &n.Message, &n.Author, &n.TimestampMs, &n.GitSHA, &n.GitParentSHA, &n.ManifestOID, &n.FormatVersion, &n.Kind)
+	return n, err
 }
 func (db *DB) Ping() error { return db.sql.Ping() }

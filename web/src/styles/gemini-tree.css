@@ -83,6 +83,7 @@
 
 .gemini-tree__top {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
@@ -90,6 +91,43 @@
   border-bottom: 1px solid var(--gm-line);
   background: rgb(248 250 253 / 0.72);
   backdrop-filter: blur(16px);
+}
+
+.gemini-tree__tools {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.gemini-tree__project-select {
+  width: min(18rem, 42vw);
+  flex: 0 1 18rem;
+}
+
+.gemini-tree__search {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 1.25rem;
+  border-bottom: 1px solid var(--gm-line);
+  background: rgb(248 250 253 / 0.55);
+  backdrop-filter: blur(12px);
+}
+
+.gemini-tree__graph {
+  min-height: 0;
+  margin: 1rem 0 1.15rem 1.15rem;
+  border-radius: 1.75rem;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.88);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.8),
+    0 18px 40px rgb(66 133 244 / 0.08);
 }
 
 .gemini-tree__brand {
@@ -271,6 +309,63 @@
   overflow: auto;
   padding: 1rem 1.15rem 1.25rem 0.75rem;
   border-left: 1px solid var(--gm-line);
+}
+
+.gemini-tree__log-wrap {
+  margin: 0.55rem 1.25rem 0;
+  border: 1px solid var(--gm-line);
+  background: rgb(255 255 255 / 0.72);
+  border-radius: 1rem;
+}
+
+.gemini-tree__log-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.85rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--gm-text);
+}
+
+.gemini-tree__log-count {
+  font-weight: 400;
+  color: var(--gm-faint);
+}
+
+.gemini-tree__log {
+  max-height: 12rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0 0.85rem 0.75rem;
+  list-style: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.gemini-tree__log-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.28rem 0;
+  border-top: 1px solid rgb(15 23 42 / 0.06);
+}
+
+.gemini-tree__log-item--error {
+  color: #b42318;
+}
+
+.gemini-tree__log-item--warn {
+  color: #b54708;
+}
+
+.gemini-tree__log-item--muted,
+.gemini-tree__log-meta,
+.gemini-tree__log-fields {
+  color: var(--gm-faint);
 }
 
 .gemini-tree__card {
@@ -581,6 +676,7 @@
 
 .g-composer__reason {
   display: inline-flex;
+  flex-wrap: wrap;
   border-radius: 999px;
   background: rgb(161 66 244 / 0.08);
   padding: 0.12rem;

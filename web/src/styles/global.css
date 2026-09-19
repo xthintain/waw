@@ -1384,11 +1384,12 @@
 
   /* 分段控件容器 */
   .ui-segment {
-    display: inline-flex;
-    border-radius: 0.55rem;
-    background: var(--color-panel-deep);
-    padding: 0.15rem;
-  }
+  display: inline-flex;
+  flex-wrap: wrap;
+  border-radius: 0.55rem;
+  background: var(--color-panel-deep);
+  padding: 0.15rem;
+}
 
   .ui-segment-item {
     border-radius: 0.4rem;

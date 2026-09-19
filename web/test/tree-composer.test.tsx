@@ -47,8 +47,8 @@ describe('TreeComposer', () => {
         selectedModelId="m1"
         reasoningEffort="off"
         reasoningOptions={[
-          { value: 'off', label: '关' },
-          { value: 'low', label: '低' },
+          { value: 'off', label: 'off' },
+          { value: 'low', label: 'low' },
         ]}
         onModelChange={() => undefined}
         onReasoningChange={() => undefined}

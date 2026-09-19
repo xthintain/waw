@@ -44,7 +44,11 @@ type treeInitParams struct {
 }
 
 type treeInitResult struct {
-	Dir string `json:"dir"`
+	Dir               string `json:"dir"`
+	Origin            string `json:"origin,omitempty"`
+	BackupOnce        bool   `json:"backupOnce,omitempty"`
+	BackupManifestOID string `json:"backupManifestOid,omitempty"`
+	Imported          int    `json:"imported,omitempty"`
 }
 
 type statusParams struct {
@@ -100,6 +104,7 @@ type nodeInfo struct {
 	GitParentSHA  string `json:"gitParentSha,omitempty"`
 	ManifestOID   string `json:"manifestOid,omitempty"`
 	FormatVersion uint64 `json:"formatVersion,omitempty"`
+	Kind          string `json:"kind,omitempty"`
 }
 
 type timelineStatusParams struct {
@@ -188,11 +193,38 @@ func (c *core) handle(ctx context.Context, req request) response {
 			return fail(ctx, resp, err)
 		}
 		c.repos[root] = &r
-		if _, err := c.localStore(r); err != nil {
+		store, err := c.localStore(r)
+		if err != nil {
 			return fail(ctx, resp, err)
 		}
+		mounted, err := bdynd.MountEngineeringTree(ctx, r, store)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		backupOnce := mounted.BackupOnce
+		timeline.DefaultJSONLogger("rpc").Log(ctx, timeline.LogEvent{
+			Op:      "tree.init",
+			Message: "engineering tree mounted",
+			Fields: timeline.SafeLogFields{
+				Origin:     mounted.Origin,
+				Imported:   mounted.Imported,
+				BackupOnce: &backupOnce,
+			},
+		})
+		if len(mounted.ObjectIDs) > 0 {
+			_ = c.afterLocalSnapshot(ctx, store, r, timeline.PendingSync{
+				CommitID:  "backup-once",
+				BlockID:   "backup-once",
+				Branch:    "backup",
+				ObjectIDs: mounted.ObjectIDs,
+				RequestID: timeline.RequestID(ctx),
+			})
+		}
 		resp.OK = true
-		resp.Result = treeInitResult{Dir: r.Dir}
+		resp.Result = treeInitResult{
+			Dir: r.Dir, Origin: mounted.Origin, BackupOnce: mounted.BackupOnce,
+			BackupManifestOID: mounted.BackupManifestOID, Imported: mounted.Imported,
+		}
 		return resp
 
 	case "tree.status":

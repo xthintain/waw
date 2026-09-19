@@ -55,6 +55,9 @@ type SafeLogFields struct {
 	Parts       int
 	HasUploadID *bool
 	MS          int64
+	Origin      string
+	Imported    int
+	BackupOnce  *bool
 }
 
 type LogEvent struct {
@@ -221,6 +224,13 @@ func (l JSONLogger) Log(ctx context.Context, event LogEvent) {
 	}
 	if event.Fields.MS > 0 {
 		rec["ms"] = event.Fields.MS
+	}
+	if event.Fields.Origin != "" {
+		rec["origin"] = event.Fields.Origin
+		rec["imported"] = event.Fields.Imported
+	}
+	if event.Fields.BackupOnce != nil {
+		rec["backupOnce"] = *event.Fields.BackupOnce
 	}
 	enc := json.NewEncoder(l.Out)
 	_ = enc.Encode(rec)

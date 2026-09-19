@@ -54,6 +54,12 @@ func TestConsumeGitCommitEventsCreatesIdempotentTimelineNodes(t *testing.T) {
 	if second.Author != "Test User" || second.Message != "second" || second.FormatVersion != gitTimelineFormatVersion {
 		t.Fatalf("unexpected second metadata: %+v", second)
 	}
+	if second.Kind != timeline.NodeKindGitCommit {
+		t.Fatalf("kind=%q", second.Kind)
+	}
+	if second.ManifestOID != "" {
+		t.Fatalf("pointer node must not store a per-commit manifest: %+v", second)
+	}
 	if blockID, err := store.DB.NodeBlockID(second.CommitID); err != nil || blockID == "" {
 		t.Fatalf("second node block = %q, err = %v", blockID, err)
 	}
@@ -74,7 +80,7 @@ func TestConsumeGitCommitEventsCreatesIdempotentTimelineNodes(t *testing.T) {
 	}
 }
 
-func TestConsumeGitCommitEventsCapturesCommittedTreeNotLaterWorktree(t *testing.T) {
+func TestConsumeGitCommitEventsDoesNotCaptureWorktreeFiles(t *testing.T) {
 	root := t.TempDir()
 	runGit(t, root, "init", "--initial-branch=main")
 	runGit(t, root, "config", "user.name", "Test User")
@@ -100,13 +106,8 @@ func TestConsumeGitCommitEventsCapturesCommittedTreeNotLaterWorktree(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest, err := ReadSnapshotManifest(store, node.ManifestOID)
-	if err != nil || len(manifest.Files) != 1 {
-		t.Fatalf("manifest=%+v err=%v", manifest, err)
-	}
-	payload, err := store.ReadContentObject(manifest.Files[0].OID)
-	if err != nil || string(payload) != "committed" {
-		t.Fatalf("manifest payload=%q err=%v", payload, err)
+	if node.ManifestOID != "" || node.Kind != timeline.NodeKindGitCommit {
+		t.Fatalf("hook consumption must stay a pointer: %+v", node)
 	}
 }
 

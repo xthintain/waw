@@ -78,6 +78,27 @@ type NodeMeta struct {
 	GitParentSHA  string
 	ManifestOID   string
 	FormatVersion uint64
+	Kind          string
+}
+
+const (
+	NodeKindLegacy    = ""
+	NodeKindGitCommit = "git_commit"
+	NodeKindNative    = "native"
+)
+
+func (n NodeMeta) IsGitCommit() bool {
+	if n.Kind == NodeKindGitCommit {
+		return true
+	}
+	if n.Kind != "" {
+		return false
+	}
+	return len(n.CommitID) > 4 && n.CommitID[:4] == "git:"
+}
+
+func (n NodeMeta) IsNative() bool {
+	return !n.IsGitCommit()
 }
 
 // DeltaOp is one change operation in a node delta.

@@ -28,15 +28,13 @@ type restorePrepared struct {
 	Tx             *bdynd.WorkingTreeRestoreTransaction
 	PreviousHead   string
 	PreviousLegacy string
+	WorktreePath   string
 }
 
 func (c *core) prepareRestore(ctx context.Context, p restorePrepareParams) (map[string]interface{}, error) {
 	r, err := c.ensureRepo(p.Root)
 	if err != nil {
 		return nil, err
-	}
-	if bdynd.LooksLikeWawMonorepo(r.Root) {
-		return nil, fmt.Errorf("refusing to restore the running WAW monorepo in place; use an isolated worktree")
 	}
 	store, err := c.localStore(*r)
 	if err != nil {
@@ -48,6 +46,34 @@ func (c *core) prepareRestore(ctx context.Context, p restorePrepareParams) (map[
 	node, err := restoreNodeMeta(store, p.CommitID)
 	if err != nil {
 		return nil, err
+	}
+	if node.IsGitCommit() {
+		path, err := bdynd.ResolveGitWorktree(*r, node.GitSHA, node.Branch)
+		if err != nil {
+			return nil, err
+		}
+		conv, err := store.LoadConversationJSON(p.CommitID)
+		if err != nil {
+			return nil, err
+		}
+		previousHead, err := store.DB.Ref("HEAD")
+		if err != nil {
+			return nil, err
+		}
+		previousLegacy, _ := bdynd.HeadCommit(*r)
+		txID := fmt.Sprintf("restore-%d", time.Now().UnixNano())
+		c.restoreTx[txID] = &restorePrepared{
+			Root: filepath.Clean(p.Root), CommitID: p.CommitID, Node: node,
+			PreviousHead: previousHead, PreviousLegacy: previousLegacy, WorktreePath: path,
+		}
+		out := map[string]interface{}{"txId": txID, "commitId": p.CommitID, "worktreePath": path, "kind": node.Kind}
+		if len(conv) > 0 {
+			out["conversation"] = json.RawMessage(conv)
+		}
+		return out, nil
+	}
+	if bdynd.LooksLikeWawMonorepo(r.Root) {
+		return nil, fmt.Errorf("refusing to restore the running WAW monorepo in place; use an isolated worktree")
 	}
 	if node.ManifestOID == "" {
 		return nil, fmt.Errorf("timeline node %q has no transactional manifest", p.CommitID)
@@ -86,18 +112,29 @@ func (c *core) commitRestore(ctx context.Context, p restoreFinalizeParams) (map[
 		return nil, err
 	}
 	defer delete(c.restoreTx, p.TxID)
-	if err := prepared.Tx.Apply(); err != nil {
-		return nil, err
+	if prepared.Tx != nil {
+		if err := prepared.Tx.Apply(); err != nil {
+			return nil, err
+		}
 	}
 	r, err := c.ensureRepo(p.Root)
 	if err != nil {
-		_ = prepared.Tx.Rollback()
+		if prepared.Tx != nil {
+			_ = prepared.Tx.Rollback()
+		}
 		return nil, err
 	}
 	store, err := c.localStore(*r)
 	if err != nil {
-		_ = prepared.Tx.Rollback()
+		if prepared.Tx != nil {
+			_ = prepared.Tx.Rollback()
+		}
 		return nil, err
+	}
+	rollback := func() {
+		if prepared.Tx != nil {
+			_ = prepared.Tx.Rollback()
+		}
 	}
 	restorePointers := func() {
 		if prepared.Node.GitSHA == "" && prepared.PreviousLegacy != "" {
@@ -109,21 +146,27 @@ func (c *core) commitRestore(ctx context.Context, p restoreFinalizeParams) (map[
 	}
 	if prepared.Node.GitSHA == "" {
 		if err := bdynd.UpdateHead(*r, prepared.CommitID); err != nil {
-			_ = prepared.Tx.Rollback()
+			rollback()
 			return nil, err
 		}
 	}
 	if err := store.UpdateRef(ctx, "HEAD", prepared.CommitID); err != nil {
 		restorePointers()
-		_ = prepared.Tx.Rollback()
+		rollback()
 		return nil, err
 	}
-	if err := prepared.Tx.MarkCommitted(); err != nil {
-		restorePointers()
-		_ = prepared.Tx.Rollback()
-		return nil, err
+	if prepared.Tx != nil {
+		if err := prepared.Tx.MarkCommitted(); err != nil {
+			restorePointers()
+			rollback()
+			return nil, err
+		}
 	}
-	return map[string]interface{}{"commitId": prepared.CommitID}, nil
+	out := map[string]interface{}{"commitId": prepared.CommitID, "kind": prepared.Node.Kind}
+	if prepared.WorktreePath != "" {
+		out["worktreePath"] = prepared.WorktreePath
+	}
+	return out, nil
 }
 
 // recoverRestoreJournal resolves a durable native journal after a process
@@ -159,6 +202,9 @@ func (c *core) abortRestore(p restoreFinalizeParams) error {
 		return err
 	}
 	defer delete(c.restoreTx, p.TxID)
+	if prepared.Tx == nil {
+		return nil
+	}
 	return prepared.Tx.Abort()
 }
 

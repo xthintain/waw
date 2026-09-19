@@ -20,10 +20,10 @@ func TestConversationOpRoundTrip(t *testing.T) {
 }
 
 func TestMustForkOnlyWhenParentIsNotLatest(t *testing.T) {
-	a := NodeMeta{CommitID: "n1", TimestampMs: 100, Seq: 1}
-	b := NodeMeta{CommitID: "n2", ParentID: "n1", TimestampMs: 200, Seq: 2}
+	a := NodeMeta{CommitID: "n1", TimestampMs: 100, Seq: 1, Kind: NodeKindNative}
+	b := NodeMeta{CommitID: "n2", ParentID: "n1", TimestampMs: 200, Seq: 2, Kind: NodeKindNative}
 	nodes := []NodeMeta{a, b}
-	latest := LatestNode(nodes)
+	latest := LatestNativeNode(nodes)
 	if latest == nil || latest.CommitID != "n2" {
 		t.Fatalf("latest=%+v", latest)
 	}
@@ -32,6 +32,21 @@ func TestMustForkOnlyWhenParentIsNotLatest(t *testing.T) {
 	}
 	if !MustFork(&a, latest) {
 		t.Fatal("commit on an older node must always fork")
+	}
+}
+
+func TestMustForkIgnoresGitPointerHistory(t *testing.T) {
+	git := NodeMeta{CommitID: "git:aaa", TimestampMs: 900, Kind: NodeKindGitCommit}
+	native := NodeMeta{CommitID: "n1", ParentID: git.CommitID, TimestampMs: 100, Kind: NodeKindNative}
+	latest := LatestNativeNode([]NodeMeta{git, native})
+	if latest == nil || latest.CommitID != "n1" {
+		t.Fatalf("latest native=%+v", latest)
+	}
+	if MustFork(&git, latest) {
+		t.Fatal("first native snapshot on a git parent must not fork")
+	}
+	if MustFork(&native, latest) {
+		t.Fatal("native tip must not fork")
 	}
 }
 

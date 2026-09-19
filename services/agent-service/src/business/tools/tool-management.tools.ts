@@ -81,7 +81,7 @@ export const registerToolTool: ToolDefinition = {
 export const disableToolsTool: ToolDefinition = {
   name: 'shell::disable',
   description:
-    '临时禁用本会话 tools 广告中的工具（仍注册但不出现在 tools[]，调用会失败）。禁用 workspace::read_image 时用户发图不再 OCR，改为直送聊天模型。不可禁用 register_tool/disable_tools/enable_tools/human_input 等元工具。',
+    '临时禁用本会话 tools 广告中的工具（仍注册但不出现在 tools[]，调用会失败）。不可禁用 register_tool/disable_tools/enable_tools/human_input 等元工具。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -89,14 +89,13 @@ export const disableToolsTool: ToolDefinition = {
       name: { type: 'string' },
     },
   },
-  usage: '禁用本会话工具广告。关掉 workspace::read_image 时 OCR 一并关闭。不可禁用元工具。',
+  usage: '禁用本会话工具广告。不可禁用元工具。',
   source: 'builtin',
 }
 
 export const enableToolsTool: ToolDefinition = {
   name: 'shell::enable',
-  description:
-    '重新启用此前 disable_tools 禁用的工具。传 names 或 name；空则启用全部已禁用项。启用 read_image 后用户发图恢复自动 OCR。',
+  description: '重新启用此前 disable_tools 禁用的工具。传 names 或 name；空则启用全部已禁用项。',
   inputSchema: {
     type: 'object',
     properties: {

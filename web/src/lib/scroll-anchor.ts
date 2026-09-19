@@ -17,16 +17,19 @@ export function scrollDeltaToRestoreAnchor(opts: {
 }
 
 /**
- * 脱离 stick-to-bottom 时：仅当增高发生在视口上方（或贴顶），才把 delta 加到 scrollTop，
- * 避免下方流式增高把正在看的内容顶走。
+ * 脱离 stick-to-bottom 时：仅当「整块元素」都在视口顶之上，才把增高加到 scrollTop。
+ * 不能只看元素顶边：全高内容包裹层永远贴在 -scrollTop，流式 thinking/正文在底部增高
+ * 会被误当成视口上方补偿，把正在看的记录往下拽（抽搐、无法上翻）。
  */
 export function scrollDeltaForGrowthAboveViewport(opts: {
   growth: number
-  /** 变化元素顶部相对滚动容器可视区顶部（getBoundingClientRect 差） */
+  /** 变化前顶部相对滚动容器可视区顶部 */
   elementTopRelativeToViewport: number
+  /** 变化前高度；用旧高度判断增高前是否整块在视口之上 */
+  elementHeight: number
 }): number {
   if (opts.growth === 0) return 0
-  // 元素顶边在视口顶边之上（或刚好贴顶）→ 增高会把视口内内容下推
-  if (opts.elementTopRelativeToViewport < 1) return opts.growth
+  const bottom = opts.elementTopRelativeToViewport + opts.elementHeight
+  if (bottom <= 1) return opts.growth
   return 0
 }

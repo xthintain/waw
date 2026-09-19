@@ -219,4 +219,20 @@ describe('parseOpenAiSse', () => {
       text: '让我改用 headless chrome。',
     })
   })
+
+  it('SSE 内嵌 error 抛错，不把空流当成正常结束', async () => {
+    const sse = [
+      'data: {"choices":[{"index":0,"delta":{"role":"assistant"}}]}',
+      '',
+      'data: {"error":{"message":"Internal server error","type":"server_error","code":"server_error"}}',
+      '',
+      'data: [DONE]',
+      '',
+    ]
+    await expect(async () => {
+      for await (const _ of parseOpenAiSse(sseStream(sse), new AbortController().signal)) {
+        /* drain */
+      }
+    }).rejects.toThrow(/Internal server error/)
+  })
 })

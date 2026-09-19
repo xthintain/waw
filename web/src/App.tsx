@@ -220,9 +220,9 @@ export function App() {
     return <LoginPage />
   }
   if (view === 'trees') {
-    // 工程树 = 独立全屏树状图（不带工作区侧栏）。
+    // 工程树 = 独立全屏树状图（不带工作区侧栏），与节点对话页同一套 Gemini 主题。
     return (
-      <div className="h-screen w-full overflow-hidden bg-[var(--color-surface)]">
+      <div className="gemini-theme h-screen w-full overflow-hidden bg-[#f8fafd] transition-opacity duration-300 ease-out">
         <EngineeringTreePage />
         <GlobalHitlModal />
       </div>

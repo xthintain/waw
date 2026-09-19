@@ -1,4 +1,5 @@
 import type { LlmReasoningEffort } from '@waw/shared-types'
+import { REASONING_OPTIONS } from '../models/modelHubConstants'
 
 export interface ChatRunStatus {
   usedTokens: number
@@ -130,12 +131,6 @@ export function ChatStatusBar({ status }: { status: ChatRunStatus | null }) {
 export function reasoningOptionsForModel(
   supported?: LlmReasoningEffort[],
 ): { value: LlmReasoningEffort; label: string }[] {
-  const all = [
-    { value: 'off' as const, label: '关' },
-    { value: 'low' as const, label: '低' },
-    { value: 'medium' as const, label: '中' },
-    { value: 'high' as const, label: '高' },
-  ]
-  if (!supported?.length) return all
-  return all.filter((o) => supported.includes(o.value))
+  if (!supported?.length) return REASONING_OPTIONS
+  return REASONING_OPTIONS.filter((o) => supported.includes(o.value))
 }

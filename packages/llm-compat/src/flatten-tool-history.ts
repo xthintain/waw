@@ -1,4 +1,5 @@
 import type { LlmMessage } from './types'
+import { stripHistoricalImages } from './strip-historical-images'
 
 type AssistantMsg = Extract<LlmMessage, { role: 'assistant' }>
 type ToolMsg = Extract<LlmMessage, { role: 'tool' }>
@@ -17,6 +18,10 @@ type ToolMsg = Extract<LlmMessage, { role: 'tool' }>
  */
 export function prepareMessagesForWire(messages: LlmMessage[]): LlmMessage[] {
   if (messages.length === 0) return messages
+  return stripHistoricalImages(flattenToolHistory(messages))
+}
+
+function flattenToolHistory(messages: LlmMessage[]): LlmMessage[] {
   const lastIdx = messages.length - 1
   const last = messages[lastIdx]!
   if (last.role !== 'tool' || !last.tool_call_id) {

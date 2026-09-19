@@ -28,6 +28,7 @@ import { RemoteAgentGateway } from './api/remote-agent.gateway'
 import { ToolBootstrap } from './business/tools-bootstrap'
 import { SchedulerService } from './business/scheduler/scheduler.service'
 import { PerformanceProbeService } from './shared/performance-probe.service'
+import { ImageB64CacheJanitor } from './shared/image-b64-cache-janitor'
 import { ToolExecutor } from './business/tools/tool-executor'
 import { ToolRegistry } from './business/tools/tool-registry'
 import { SessionToolDisableStore } from './business/tools/session-tool-disables'
@@ -152,6 +153,7 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
     },
     ToolBootstrap,
     PerformanceProbeService,
+    ImageB64CacheJanitor,
     {
       provide: 'SessionStore',
       useFactory: (prisma?: PrismaService, git?: GitInfoService) =>

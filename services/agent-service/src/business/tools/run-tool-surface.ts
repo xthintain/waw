@@ -3,6 +3,7 @@ import type { ToolDefinition } from '@waw/shared-types'
 import { BUILTIN_PLUGIN_ID } from './builtin-ids'
 import { withActionDescription } from './tool-action-description'
 import type { OpenAiTool, ToolRegistry } from './tool-registry'
+import { isReadImageToolName } from './session-tool-disables'
 import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('run-tool-surface', 'tool', 'basic')
@@ -78,7 +79,7 @@ export class RunToolSurface {
   isAdvertised(name: string): boolean {
     const tool = this.registry.get(name)
     if (!tool) return false
-    if (this.disabled.has(name)) return false
+    if (this.disabled.has(name) && !isReadImageToolName(name)) return false
     if (isBuiltinToolDef(tool.definition)) return true
     return this.advertised.has(name)
   }
@@ -124,7 +125,7 @@ export class RunToolSurface {
   toOpenAiTools(): OpenAiTool[] {
     const out: OpenAiTool[] = []
     for (const d of this.registry.list()) {
-      if (this.disabled.has(d.name)) continue
+      if (this.disabled.has(d.name) && !isReadImageToolName(d.name)) continue
       if (isBuiltinToolDef(d) || this.advertised.has(d.name)) {
         out.push(definitionToOpenAiTool(d))
       }

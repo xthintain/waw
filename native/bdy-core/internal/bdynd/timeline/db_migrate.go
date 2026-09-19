@@ -23,6 +23,9 @@ func (db *DB) migrate() error {
 	if err := db.ensureNodeGitColumns(); err != nil {
 		return err
 	}
+	if err := db.ensureNodeKindColumn(); err != nil {
+		return err
+	}
 	if version < 2 {
 		if err := db.migrateV2(); err != nil {
 			return err
@@ -126,6 +129,13 @@ func (db *DB) ensureNodeGitColumns() error {
 	}
 	if _, err := db.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_nodes_git_sha ON nodes(git_sha)`); err != nil {
 		return fmt.Errorf("migrate git sha index: %w", err)
+	}
+	return nil
+}
+
+func (db *DB) ensureNodeKindColumn() error {
+	if _, err := db.sql.Exec(`ALTER TABLE nodes ADD COLUMN kind TEXT NOT NULL DEFAULT ''`); err != nil && !isDuplicateColumn(err) {
+		return fmt.Errorf("migrate node kind: %w", err)
 	}
 	return nil
 }

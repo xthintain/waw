@@ -20,10 +20,12 @@ export const WIRE_BADGE: Record<string, string> = {
 }
 
 export const REASONING_OPTIONS: { value: LlmReasoningEffort; label: string }[] = [
-  { value: 'off', label: '关' },
-  { value: 'low', label: '低' },
-  { value: 'medium', label: '中' },
-  { value: 'high', label: '高' },
+  { value: 'off', label: 'off' },
+  { value: 'low', label: 'low' },
+  { value: 'medium', label: 'medium' },
+  { value: 'high', label: 'high' },
+  { value: 'xhigh', label: 'xhigh' },
+  { value: 'max', label: 'max' },
 ]
 
 export function presetVisual(

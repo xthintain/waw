@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { InMemoryConversationMemory } from '../src/business/conversation-memory'
 import {
   buildGoalAuditPrompt,
   buildGoalContinuePrompt,
   GOAL_CONTINUE_NUDGE,
+  SessionGoalService,
   shouldContinueGoalPursuit,
   validateGoalObjective,
 } from '../src/business/goals/session-goal.service'
@@ -89,5 +91,16 @@ describe('session-goal', () => {
         aborted: false,
       }).continue,
     ).toBe(false)
+  })
+
+  it('markInterrupted 只把 active/clarifying 标成 interrupted', () => {
+    const mem = new InMemoryConversationMemory()
+    const goals = new SessionGoalService(mem)
+    goals.setObjective('s1', 'u1', '收口商城')
+    goals.patchStatus('s1', 'u1', 'active')
+    expect(goals.markInterrupted('s1', 'u1', 'interrupt')?.status).toBe('interrupted')
+    expect(goals.markInterrupted('s1', 'u1', 'interrupt')?.status).toBe('interrupted')
+    goals.patchStatus('s1', 'u1', 'complete')
+    expect(goals.markInterrupted('s1', 'u1', 'interrupt')?.status).toBe('complete')
   })
 })

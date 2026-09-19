@@ -194,7 +194,7 @@ skill 不再外链 `~/.claude/skills/<name>`，改为**整体复制到项目本�
 ## 四之六、bdy-core 集成（百度网盘版本存储 → 工程树，2026-09-02 新增，2026-09-03 修订）
 
 > 将 `baiduyunStorage` 作为 **monorepo 内自管理的 Go 模块** 接入 `native/bdy-core/`，
-> 为工程树提供 **工作区目录原地快照**（bdynd 工作副本 = `primaryRoot`，不是 git worktree）。
+> 为工程树提供 **工作区目录原地快照**（主工作区仍是 `primaryRoot`；工程树分支 checkout 使用 `.bdynd/worktrees/*` 隔离 Git worktree，不 `git switch` 主目录）。
 
 - **落位**：`internal/baidu`、`internal/bdynd`、`internal/bdynd/timeline`、`internal/auth`、
   `internal/config`、`cmd/bdy-core`。已删除未接入产品的 CLI 面：`pkg/baidund`、`internal/repo`、

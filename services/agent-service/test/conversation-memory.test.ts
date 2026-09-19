@@ -3,6 +3,26 @@ import { describe, expect, it } from 'vitest'
 import { InMemoryConversationMemory, llmMessagesToUi } from '../src/business/conversation-memory'
 
 describe('InMemoryConversationMemory', () => {
+  it('setLlmMessages 丢掉已完成回合的 image_url', () => {
+    const mem = new InMemoryConversationMemory()
+    mem.setLlmMessages('s1', 'u1', [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '看图' },
+          { type: 'image_url', image_url: { url: 'data:image/png;base64,AAA' } },
+        ],
+      },
+      { role: 'assistant', content: '好了' },
+    ])
+    const stored = mem.getLlmMessages('s1', 'u1')
+    expect(JSON.stringify(stored)).not.toContain('image_url')
+    expect(stored).toEqual([
+      { role: 'user', content: '看图' },
+      { role: 'assistant', content: '好了' },
+    ])
+  })
+
   it('按用户隔离 LLM / UI 消息', () => {
     const mem = new InMemoryConversationMemory()
     mem.setLlmMessages('s1', 'u1', [{ role: 'user', content: 'hi' }])

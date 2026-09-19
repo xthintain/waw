@@ -158,11 +158,28 @@ export class BdyController {
   }
 
   @Post('init')
-  init(
+  async init(
     @Req() req: FastifyRequest,
     @Body() body: { root: string; remoteRoot?: string },
   ): Promise<unknown> {
-    return this.rpc('tree.init', body, requestIdOf(req))
+    const requestId = requestIdOf(req)
+    const result = (await this.rpc('tree.init', body, requestId)) as {
+      origin?: string
+      imported?: number
+      backupOnce?: boolean
+    }
+    log.info(
+      {
+        event: 'tree.init.done',
+        requestId,
+        rootId: rootId(body.root),
+        origin: result?.origin,
+        imported: result?.imported ?? 0,
+        backupOnce: Boolean(result?.backupOnce),
+      },
+      'engineering tree mounted',
+    )
+    return result
   }
 
   @Post('status')

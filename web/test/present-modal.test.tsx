@@ -52,6 +52,44 @@ describe('PresentPanel', () => {
     expect(payload.titles).toEqual(['方案 B'])
   })
 
+  it('补充说明随选择提交；都不选时也可只交反馈', () => {
+    const onRespond = vi.fn()
+    const pending: PendingHitl = {
+      callId: 'c-comment',
+      prompt: '选一张',
+      kind: 'present',
+      present: {
+        mode: 'pick_one',
+        allowSkip: false,
+        layout: 'nine',
+        items: [{ id: 'a', kind: 'text', title: '方案 A', text: 'alpha' }],
+      },
+    }
+    render(<PresentPanel pending={pending} onRespond={onRespond} />)
+    const box = screen.getByPlaceholderText(/都不合适/)
+    fireEvent.change(box, { target: { value: '都不合适，要侧面图' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交反馈' }))
+    const rejectPayload = JSON.parse(onRespond.mock.calls[0]?.[0] as string) as {
+      action: string
+      selected: string[]
+      comment?: string
+    }
+    expect(rejectPayload.action).toBe('reject')
+    expect(rejectPayload.selected).toEqual([])
+    expect(rejectPayload.comment).toBe('都不合适，要侧面图')
+
+    fireEvent.click(screen.getByRole('button', { name: /方案 A/ }))
+    fireEvent.click(screen.getByRole('button', { name: '确认选择' }))
+    const selectPayload = JSON.parse(onRespond.mock.calls[1]?.[0] as string) as {
+      action: string
+      selected: string[]
+      comment?: string
+    }
+    expect(selectPayload.action).toBe('select')
+    expect(selectPayload.selected).toEqual(['a'])
+    expect(selectPayload.comment).toBe('都不合适，要侧面图')
+  })
+
   it('文件项用主栏卡片而不是空白列表', () => {
     render(
       <PresentPanel

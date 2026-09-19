@@ -92,15 +92,29 @@ func LatestNode(nodes []NodeMeta) *NodeMeta {
 	return best
 }
 
-// MustFork reports whether a commit whose parent is `parent` must open a new
-// branch. Rule: if the parent is not the unique latest node on the whole
-// timeline (by timestamp), the user is re-developing from history → always fork.
-// No description/feature comparison.
-func MustFork(parent *NodeMeta, latest *NodeMeta) bool {
-	if parent == nil || latest == nil {
+// LatestNativeNode is LatestNode over native/legacy snapshots only. Git pointer
+// nodes follow the Git DAG and must not force engineering-tree forks.
+func LatestNativeNode(nodes []NodeMeta) *NodeMeta {
+	filtered := make([]NodeMeta, 0, len(nodes))
+	for _, n := range nodes {
+		if n.IsNative() {
+			filtered = append(filtered, n)
+		}
+	}
+	return LatestNode(filtered)
+}
+
+// MustFork reports whether a native snapshot whose parent is `parent` must open
+// a new branch. Git pointer parents never fork. Native parents fork when they
+// are not the latest native node.
+func MustFork(parent *NodeMeta, latestNative *NodeMeta) bool {
+	if parent == nil || parent.IsGitCommit() {
 		return false
 	}
-	return parent.CommitID != latest.CommitID
+	if latestNative == nil {
+		return false
+	}
+	return parent.CommitID != latestNative.CommitID
 }
 
 // ForkBranchName derives a refs name for a new branch from the commit message.

@@ -215,6 +215,23 @@ export class SseDebugStore {
     }
   }
 
+  async captureError(meta: SseCaptureMeta, requestBody: unknown, errorText: string): Promise<void> {
+    const startedAt = this.now()
+    const id = `${new Date(startedAt).toISOString().replace(/[:.]/g, '-')}_${Math.random().toString(36).slice(2, 8)}`
+    const capDir = join(this.dir, id)
+    await this.bootCapture(capDir, id, startedAt, meta, requestBody)
+    await writeFile(join(capDir, 'error.txt'), errorText.slice(0, 8_000)).catch(() => undefined)
+    const rec: SseCaptureRecord = {
+      id,
+      startedAt: new Date(startedAt).toISOString(),
+      endedAt: new Date(this.now()).toISOString(),
+      bytes: 0,
+      dir: capDir,
+      meta,
+    }
+    await writeFile(join(capDir, 'meta.json'), JSON.stringify(rec, null, 2)).catch(() => undefined)
+  }
+
   private async readMeta(capDir: string): Promise<SseCaptureRecord | undefined> {
     try {
       const raw = await readFile(join(capDir, 'meta.json'), 'utf8')
@@ -249,4 +266,16 @@ export function captureSseResponse(
   } catch {
     return body
   }
+}
+
+/** HTTP 非 2xx 时仍落盘 request.json，便于排查 vision 400。 */
+export function captureFailedLlmRequest(
+  meta: SseCaptureMeta,
+  requestBody: unknown,
+  errorText: string,
+): void {
+  if (!sseDebugEnabled()) return
+  void getSseDebugStore()
+    .captureError(meta, requestBody, errorText)
+    .catch(() => undefined)
 }

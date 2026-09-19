@@ -12,7 +12,15 @@ async function logged<T>(event: string, run: (requestId: string) => Promise<T>):
   log.info(`${event}.start`, { ...remote, event: `${event}.start`, requestId })
   try {
     const res = await run(requestId)
-    log.info(`${event}.done`, { ...remote, event: `${event}.done`, requestId })
+    const extra =
+      event === 'tree.init' && res && typeof res === 'object'
+        ? {
+            origin: (res as { origin?: string }).origin,
+            imported: (res as { imported?: number }).imported,
+            backupOnce: (res as { backupOnce?: boolean }).backupOnce,
+          }
+        : {}
+    log.info(`${event}.done`, { ...remote, event: `${event}.done`, requestId, ...extra })
     return res
   } catch (err) {
     log.error(`${event}.fail`, {
@@ -31,6 +39,10 @@ export interface TreeInitParams {
 }
 export interface TreeInitResult {
   dir: string
+  origin?: string
+  backupOnce?: boolean
+  backupManifestOid?: string
+  imported?: number
 }
 export interface TreeListResult {
   nodes: TreeNodeRaw[]

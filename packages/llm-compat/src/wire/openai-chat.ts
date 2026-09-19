@@ -1,10 +1,10 @@
 import { buildAuthHeaders } from '../auth'
 import { prepareMessagesForWire } from '../flatten-tool-history'
 import { buildUpstreamUrl } from '../endpoint'
-import { captureSseResponse } from '../debug/sse-capture'
-import { applyReasoningToBody } from '../reasoning'
+import { captureFailedLlmRequest, captureSseResponse } from '../debug/sse-capture'
+import { applyReasoningToBody, isLocalOrPrivateLlmHost, isSelfHostedChatPreset } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
-import { inferToolChoice, prepareStrictOpenAiTools, type LlmToolChoice } from '../tool-choice'
+import { inferToolChoice, prepareOpenAiTools, type LlmToolChoice } from '../tool-choice'
 import type {
   LlmMessage,
   LlmOpenAiTool,
@@ -43,7 +43,9 @@ export function buildOpenAiChatRequestBody(opts: {
     messages: opts.messages,
   }
   if (opts.tools?.length) {
-    const prepared = prepareStrictOpenAiTools(opts.tools)
+    const selfHosted =
+      isSelfHostedChatPreset(opts.presetId) || isLocalOrPrivateLlmHost(opts.baseUrl)
+    const prepared = prepareOpenAiTools(opts.tools, { strict: !selfHosted })
     body.tools = prepared
     const forInfer = opts.inferMessages ?? (opts.messages as LlmMessage[])
     body.tool_choice = opts.toolChoice ?? inferToolChoice(forInfer, prepared)
@@ -99,6 +101,18 @@ export class OpenAiChatWire implements LlmWireAdapter {
     })
     if (!res.ok || !res.body) {
       const errText = await res.text().catch(() => '')
+      void captureFailedLlmRequest(
+        {
+          url,
+          wireFormat: 'openai_chat',
+          model: profile.model,
+          presetId: profile.presetId,
+          reasoningEffort: ctx.reasoningEffort,
+          status: res.status,
+        },
+        body,
+        errText,
+      )
       throw new Error(
         `LLM request failed: ${res.status} ${res.statusText} (${url})${errText ? ` · ${errText.slice(0, 200)}` : ''}`,
       )
@@ -171,6 +185,9 @@ export async function* parseOpenAiSse(
           return
         }
         const delta = extractOpenAiDelta(data)
+        if (delta?.error) {
+          throw new Error(`LLM stream error: ${delta.error}`)
+        }
         if (delta?.reasoning || delta?.content) {
           yield* emitParts(mixer.push(delta.reasoning, delta.content))
         }
@@ -204,6 +221,7 @@ export async function* parseOpenAiSse(
 
 function extractOpenAiDelta(data: string):
   | {
+      error?: string
       content?: string
       reasoning?: string
       finishReason?: string
@@ -216,6 +234,7 @@ function extractOpenAiDelta(data: string):
   | undefined {
   try {
     const json = JSON.parse(data) as {
+      error?: unknown
       choices?: Array<{
         delta?: {
           content?: unknown
@@ -240,6 +259,8 @@ function extractOpenAiDelta(data: string):
         finish_reason?: string | null
       }>
     }
+    const streamError = openaiStreamErrorMessage(json.error)
+    if (streamError) return { error: streamError }
     const choice = json.choices?.[0]
     const d = choice?.delta
     const m = choice?.message
@@ -267,6 +288,17 @@ function extractOpenAiDelta(data: string):
   } catch {
     return undefined
   }
+}
+
+function openaiStreamErrorMessage(error: unknown): string | undefined {
+  if (error == null) return undefined
+  if (typeof error === 'string' && error.trim()) return error.trim()
+  if (typeof error !== 'object') return 'server_error'
+  const rec = error as { message?: unknown; type?: unknown; code?: unknown }
+  const message = typeof rec.message === 'string' ? rec.message.trim() : ''
+  const type = typeof rec.type === 'string' ? rec.type : ''
+  const code = typeof rec.code === 'string' ? rec.code : ''
+  return message || type || code || 'server_error'
 }
 
 function reasoningFromUnknown(v: unknown): string | undefined {
@@ -304,7 +336,7 @@ function safeParseArgs(args: string): unknown {
   }
 }
 
-/** @deprecated 使用 prepareStrictOpenAiTools；保留别名避免外部 import 断裂 */
+/** @deprecated 使用 prepareOpenAiTools；保留别名避免外部 import 断裂 */
 export function toOpenAiTools(tools: LlmOpenAiTool[] | undefined): LlmOpenAiTool[] | undefined {
-  return tools?.length ? prepareStrictOpenAiTools(tools) : tools
+  return tools?.length ? prepareOpenAiTools(tools) : tools
 }

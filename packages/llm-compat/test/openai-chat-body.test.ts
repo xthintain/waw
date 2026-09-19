@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   inferToolChoice,
   looksLikeExecutionTurn,
+  prepareOpenAiTools,
   prepareStrictOpenAiTools,
 } from '../src/tool-choice'
 import { buildOpenAiChatRequestBody } from '../src/wire/openai-chat'
@@ -68,6 +69,12 @@ describe('prepareStrictOpenAiTools', () => {
     expect(out[0].function.parameters.additionalProperties).toBe(false)
     expect(sampleTool.function.parameters).not.toHaveProperty('additionalProperties')
   })
+
+  it('strict:false 保持原 parameters、不写 function.strict', () => {
+    const out = prepareOpenAiTools([sampleTool], { strict: false })
+    expect(out[0].function.strict).toBeUndefined()
+    expect(out[0].function.parameters).toEqual(sampleTool.function.parameters)
+  })
 })
 
 describe('buildOpenAiChatRequestBody', () => {
@@ -112,7 +119,7 @@ describe('buildOpenAiChatRequestBody', () => {
     }
   })
 
-  it('执行类用户句 → tool_choice required + tools.strict', () => {
+  it('执行类用户句 → tool_choice required；自托管 vLLM 不发 strict', () => {
     const messages = [{ role: 'user' as const, content: '帮我跑一下 git status' }]
     const body = buildOpenAiChatRequestBody({
       model: 'deepseek-v4',
@@ -124,8 +131,8 @@ describe('buildOpenAiChatRequestBody', () => {
     })
     expect(body.tool_choice).toBe('required')
     const tools = body.tools as LlmOpenAiTool[]
-    expect(tools[0].function.strict).toBe(true)
-    expect(tools[0].function.parameters.additionalProperties).toBe(false)
+    expect(tools[0].function.strict).toBeUndefined()
+    expect(tools[0].function.parameters).not.toHaveProperty('additionalProperties')
   })
 
   it('闲聊 → auto，仍带 strict', () => {

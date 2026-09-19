@@ -6,6 +6,7 @@ const api = vi.hoisted(() => ({
   workspacesList: vi.fn(),
   workspacesCreate: vi.fn(),
   workspacesCreateSession: vi.fn(),
+  workspacesBrowse: vi.fn(),
 }))
 
 vi.mock('../src/services/api', () => ({
@@ -14,6 +15,7 @@ vi.mock('../src/services/api', () => ({
     list: (...args: unknown[]) => api.workspacesList(...args),
     create: (...args: unknown[]) => api.workspacesCreate(...args),
     createSession: (...args: unknown[]) => api.workspacesCreateSession(...args),
+    browse: (...args: unknown[]) => api.workspacesBrowse(...args),
   },
   formatApiError: (e: unknown) => (e instanceof Error ? e.message : String(e)),
 }))
@@ -57,7 +59,14 @@ beforeEach(async () => {
   api.workspacesList.mockReset()
   api.workspacesCreate.mockReset()
   api.workspacesCreateSession.mockReset()
+  api.workspacesBrowse.mockReset()
   api.workspacesCreateSession.mockResolvedValue({ id: 'tree-s1', title: '工程树对话' })
+  api.workspacesBrowse.mockResolvedValue({
+    ok: true,
+    path: '/',
+    parent: null,
+    directories: [],
+  })
   localStorage.clear()
   sessionStorage.clear()
   const { useEngineeringTreeStore } = await import('../src/stores/engineering-tree.store')
@@ -171,7 +180,13 @@ describe('treeApi HTTP', () => {
 describe('EngineeringTreePage project management', () => {
   function mockTreeApi(): void {
     api.apiPost.mockImplementation(async (path: string, body?: { root?: string }) => {
-      if (path === '/tree/init') return { dir: `${body?.root}/.bdynd` }
+      if (path === '/tree/init')
+        return {
+          dir: `${body?.root}/.bdynd`,
+          origin: 'agent_resume',
+          imported: 1,
+          backupOnce: true,
+        }
       if (path === '/tree/status') return { branch: 'main', remoteRoot: 'sha256:remote' }
       if (path === '/tree/list') {
         return {
@@ -222,12 +237,13 @@ describe('EngineeringTreePage project management', () => {
       await import('../src/components/engineering-tree/EngineeringTreePage')
     render(<EngineeringTreePage />)
 
-    const select = (await screen.findByLabelText('切换工程树项目')) as HTMLSelectElement
-    expect(select.value).toBe('wp1')
+    const trigger = await screen.findByRole('button', { name: '切换工程树项目' })
+    expect(trigger.textContent).toContain('Alpha')
     await waitFor(() => expect(screen.getAllByText('first /tmp/alpha').length).toBeGreaterThan(0))
 
-    fireEvent.change(select, { target: { value: 'wp2' } })
-    await waitFor(() => expect(select.value).toBe('wp2'))
+    fireEvent.click(trigger)
+    fireEvent.click(await screen.findByRole('option', { name: /Beta/ }))
+    await waitFor(() => expect(trigger.textContent).toContain('Beta'))
     await waitFor(() => expect(screen.getAllByText('first /tmp/beta').length).toBeGreaterThan(0))
     expect(api.apiPost).toHaveBeenCalledWith(
       '/tree/init',
@@ -513,7 +529,7 @@ describe('EngineeringTreePage project management', () => {
     const { EngineeringTreePage } =
       await import('../src/components/engineering-tree/EngineeringTreePage')
     render(<EngineeringTreePage />)
-    await screen.findByLabelText('切换工程树项目')
+    await screen.findByRole('button', { name: '切换工程树项目' })
 
     fireEvent.click(screen.getByRole('button', { name: '创建树' }))
     fireEvent.change(screen.getByPlaceholderText('/absolute/path/to/project'), {
@@ -537,6 +553,200 @@ describe('EngineeringTreePage project management', () => {
       { root: '/tmp/new-tree' },
       expect.objectContaining({ requestId: expect.any(String) }),
     )
+  })
+
+  it('打开已有目录时复用同路径项目且不重复创建', async () => {
+    mockTreeApi()
+    api.workspacesList.mockResolvedValue([
+      {
+        id: 'wp1',
+        userId: 'u',
+        name: 'Alpha',
+        primaryRoot: '/tmp/alpha',
+        extraRoots: [],
+        createdAt: 't',
+        updatedAt: 't',
+      },
+    ])
+    api.workspacesBrowse.mockImplementation(async (path?: string) => {
+      if (!path || path === '/') {
+        return {
+          ok: true,
+          path: '/',
+          parent: null,
+          directories: [{ path: '/tmp', name: 'tmp' }],
+        }
+      }
+      if (path === '/tmp') {
+        return {
+          ok: true,
+          path: '/tmp',
+          parent: '/',
+          directories: [{ path: '/tmp/alpha', name: 'alpha' }],
+        }
+      }
+      return { ok: true, path, parent: '/tmp', directories: [] }
+    })
+
+    const { EngineeringTreePage } =
+      await import('../src/components/engineering-tree/EngineeringTreePage')
+    render(<EngineeringTreePage />)
+    await screen.findByRole('button', { name: '打开项目' })
+    fireEvent.click(screen.getAllByRole('button', { name: '打开项目' })[0]!)
+    fireEvent.click(await screen.findByRole('button', { name: 'tmp' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'alpha' }))
+    fireEvent.click(screen.getByRole('button', { name: '选择此目录' }))
+
+    await waitFor(() =>
+      expect(api.apiPost).toHaveBeenCalledWith(
+        '/tree/init',
+        { root: '/tmp/alpha' },
+        expect.objectContaining({ requestId: expect.any(String) }),
+      ),
+    )
+    expect(api.workspacesCreate).not.toHaveBeenCalled()
+    expect(screen.queryByText('新建文件夹')).toBeNull()
+  })
+
+  it('打开未登记目录时创建工程树项目', async () => {
+    mockTreeApi()
+    const opened = {
+      id: 'wp-open',
+      userId: 'u',
+      name: 'opened',
+      primaryRoot: '/tmp/opened',
+      extraRoots: [],
+      createdAt: 't',
+      updatedAt: 't',
+    }
+    api.workspacesList.mockImplementation(async () =>
+      api.workspacesCreate.mock.calls.length > 0 ? [opened] : [],
+    )
+    api.workspacesCreate.mockResolvedValue(opened)
+    api.workspacesBrowse.mockImplementation(async (path?: string) => {
+      if (!path || path === '/') {
+        return {
+          ok: true,
+          path: '/',
+          parent: null,
+          directories: [{ path: '/tmp', name: 'tmp' }],
+        }
+      }
+      if (path === '/tmp') {
+        return {
+          ok: true,
+          path: '/tmp',
+          parent: '/',
+          directories: [{ path: '/tmp/opened', name: 'opened' }],
+        }
+      }
+      return { ok: true, path, parent: '/tmp', directories: [] }
+    })
+
+    const { EngineeringTreePage } =
+      await import('../src/components/engineering-tree/EngineeringTreePage')
+    render(<EngineeringTreePage />)
+    await screen.findByText(/还没有打开的工程树项目/)
+    fireEvent.click(screen.getByRole('button', { name: '打开项目' }))
+    await screen.findByRole('heading', { name: '打开工程树项目' })
+    fireEvent.click(await screen.findByRole('button', { name: 'tmp' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'opened' }))
+    fireEvent.click(await screen.findByRole('button', { name: '选择此目录' }))
+
+    await waitFor(() =>
+      expect(api.workspacesCreate).toHaveBeenCalledWith({
+        name: 'opened',
+        primaryRoot: '/tmp/opened',
+        extraRoots: [],
+      }),
+    )
+    await waitFor(() => expect(screen.getAllByText('first /tmp/opened').length).toBeGreaterThan(0))
+    expect(screen.getByRole('button', { name: '切换工程树项目' }).textContent).toContain('opened')
+  })
+
+  it('打开项目后直接切到该工程树，不被初始加载覆盖', async () => {
+    let releaseAlpha: (() => void) | undefined
+    const holdAlpha = new Promise<void>((resolve) => {
+      releaseAlpha = resolve
+    })
+    let created = false
+    const alpha = {
+      id: 'wp1',
+      userId: 'u',
+      name: 'Alpha',
+      primaryRoot: '/tmp/alpha',
+      extraRoots: [],
+      createdAt: 't',
+      updatedAt: 't',
+    }
+    const opened = {
+      id: 'wp-open',
+      userId: 'u',
+      name: 'opened',
+      primaryRoot: '/tmp/opened',
+      extraRoots: [],
+      createdAt: 't',
+      updatedAt: 't',
+    }
+    api.workspacesList.mockImplementation(async () => (created ? [alpha, opened] : [alpha]))
+    api.workspacesCreate.mockImplementation(async () => {
+      created = true
+      return opened
+    })
+    api.apiPost.mockImplementation(async (path: string, body?: { root?: string }) => {
+      if (path === '/tree/init') {
+        if (body?.root === '/tmp/alpha') await holdAlpha
+        return { dir: `${body?.root}/.bdynd`, origin: 'git_import', imported: 2, backupOnce: true }
+      }
+      if (path === '/tree/status') return { branch: 'main', remoteRoot: 'sha256:remote' }
+      if (path === '/tree/list') {
+        return {
+          nodes: [
+            {
+              commitId: `${body?.root}:c1`,
+              branch: 'main',
+              seq: 1,
+              message: `first ${body?.root}`,
+              timeMs: Date.now(),
+            },
+          ],
+        }
+      }
+      if (path === '/tree/checkout') return { commitId: `${body?.root}:c1` }
+      if (path === '/tree/netdisk/status')
+        return { tokenValid: true, pending: 0, appRoot: '/apps/baiduyunStorage' }
+      if (path === '/tree/netdisk/audit')
+        return { commitId: (body as { commitId?: string })?.commitId, events: [] }
+      throw new Error(`unexpected ${path}`)
+    })
+    api.workspacesBrowse.mockImplementation(async (path?: string) => {
+      if (!path || path === '/') {
+        return { ok: true, path: '/', parent: null, directories: [{ path: '/tmp', name: 'tmp' }] }
+      }
+      if (path === '/tmp') {
+        return {
+          ok: true,
+          path: '/tmp',
+          parent: '/',
+          directories: [{ path: '/tmp/opened', name: 'opened' }],
+        }
+      }
+      return { ok: true, path, parent: '/tmp', directories: [] }
+    })
+
+    const { EngineeringTreePage } =
+      await import('../src/components/engineering-tree/EngineeringTreePage')
+    render(<EngineeringTreePage />)
+    fireEvent.click(await screen.findByRole('button', { name: '打开项目' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'tmp' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'opened' }))
+    fireEvent.click(screen.getByRole('button', { name: '选择此目录' }))
+
+    await waitFor(() => expect(screen.getAllByText('first /tmp/opened').length).toBeGreaterThan(0))
+    expect(screen.getByRole('button', { name: '切换工程树项目' }).textContent).toContain('opened')
+    releaseAlpha?.()
+    await waitFor(() => expect(screen.queryByText('first /tmp/alpha')).toBeNull())
+    expect(screen.getAllByText('first /tmp/opened').length).toBeGreaterThan(0)
   })
 })
 

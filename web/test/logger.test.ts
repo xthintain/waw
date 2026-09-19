@@ -1,10 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { installGlobalErrorReporting } from '../src/shared/logger'
+import {
+  createLogger,
+  getRecentLogs,
+  installGlobalErrorReporting,
+  resetLogRingForTests,
+  subscribeLogs,
+} from '../src/shared/logger'
 
 describe('global browser error reporting', () => {
   afterEach(() => {
     delete window.__wawGlobalErrorReportingInstalled
     vi.unstubAllGlobals()
+    resetLogRingForTests()
   })
 
   it('reports unhandled promise rejections through the client log endpoint', async () => {
@@ -19,5 +26,26 @@ describe('global browser error reporting', () => {
       'browser.unhandled_rejection',
       expect.objectContaining({ event: 'browser.unhandled_rejection', err: 'browser boom' }),
     )
+  })
+})
+
+describe('frontend log ring', () => {
+  afterEach(() => {
+    resetLogRingForTests()
+  })
+
+  it('keeps recent records and notifies subscribers', () => {
+    const seen: string[] = []
+    const stop = subscribeLogs((records) => {
+      seen.push(records.at(-1)?.msg ?? '')
+    })
+    createLogger('ring-test').info('tree.mount.ui', { origin: 'git_import' })
+    expect(getRecentLogs().at(-1)).toMatchObject({
+      module: 'ring-test',
+      msg: 'tree.mount.ui',
+      origin: 'git_import',
+    })
+    expect(seen).toContain('tree.mount.ui')
+    stop()
   })
 })

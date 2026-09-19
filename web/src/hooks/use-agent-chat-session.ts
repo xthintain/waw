@@ -15,7 +15,12 @@ import type { ChatRunStatus } from '../components/chat/ChatStatusBar'
 import { pluginHubApi, sessionsApi } from '../services/api'
 import { getAgentWs, type AgentWsClient } from '../services/agent-ws'
 import { randomUUID } from '../shared/random-id'
-import { createAssistantBlocks } from '../lib/assistant-blocks'
+import {
+  createAssistantBlocks,
+  ensureBlocks,
+  finalizeTurnBlocks,
+  textFromBlocks,
+} from '../lib/assistant-blocks'
 import { formatGoalStatusMessage, syncGoalFromServer } from '../lib/slash/goal-store'
 import {
   acknowledgePlanSendConfirm,
@@ -645,9 +650,22 @@ export function useAgentChatSession() {
       .getState()
       .messages.find((m) => m.streaming && m.requestId)?.requestId
     const rid = activeRequestIdRef.current ?? fromMsg
+    const sid = sessionIdRef.current
+    if (!rid && (!sid || sid === 'new')) return
+    getAgentWs().send({
+      type: 'interrupt',
+      requestId: rid ?? '',
+      sessionId: sid && sid !== 'new' ? sid : undefined,
+    })
     if (!rid) return
-    getAgentWs().send({ type: 'interrupt', requestId: rid })
-    // 强制本地立即进入“已停止”态，避免工具阻塞/后台续跑期间 UI 卡在运行态
+    // 强制本地立即结束本轮：工具卡、思考计时都跟对话 streaming 走，不另开钟
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (!m.streaming) return m
+        const blocks = finalizeTurnBlocks(ensureBlocks(m.blocks, m.text))
+        return { ...m, blocks, text: textFromBlocks(blocks), streaming: false }
+      }),
+    )
     setBusy(false)
     setActiveRequestId(null)
     setRunStatus((s) => (s ? { ...s, running: false } : s))

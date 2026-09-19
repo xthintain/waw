@@ -714,4 +714,36 @@ describe('HITL sync / resolved', () => {
     )
     expect(clearByCallId).toHaveBeenCalledWith('c9')
   })
+
+  it('interrupted 收尾思考块；之后的 thinking 不再续计时', () => {
+    const messages: ChatUiMessage[] = [
+      { id: 'a1', role: 'assistant', text: '', requestId: 'r-think', streaming: true, blocks: [] },
+    ]
+    const ctx = createCtx(messages)
+    dispatchChatStreamEvent({ type: 'thinking', text: '正在想', requestId: 'r-think' }, ctx)
+    const open = messages[0]?.blocks?.find((b) => b.kind === 'thinking')
+    expect(open).toMatchObject({ kind: 'thinking', status: 'streaming', text: '正在想' })
+
+    dispatchChatStreamEvent(
+      {
+        type: 'interrupted',
+        requestId: 'r-think',
+        reason: 'user_interrupt',
+        sessionId: 's-current',
+      },
+      ctx,
+    )
+    const closed = messages[0]?.blocks?.find((b) => b.kind === 'thinking')
+    expect(messages[0]?.streaming).toBe(false)
+    expect(closed).toMatchObject({ kind: 'thinking', status: 'done', text: '正在想' })
+    if (closed?.kind === 'thinking') {
+      expect(closed.finishedAt).toBeTypeOf('number')
+    }
+
+    dispatchChatStreamEvent({ type: 'thinking', text: '不该再追加', requestId: 'r-think' }, ctx)
+    expect(messages[0]?.blocks?.find((b) => b.kind === 'thinking')).toMatchObject({
+      text: '正在想',
+      status: 'done',
+    })
+  })
 })

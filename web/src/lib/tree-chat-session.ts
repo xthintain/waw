@@ -4,7 +4,8 @@ import { treeApi } from '../services/tree-api'
 
 const PARK_KEY = 'waw.parkedWorkspaceSessionId'
 const SESSION_KEY = 'waw.sessionId'
-const treeSessionKey = (workspaceId: string): string => `waw.treeSession.${workspaceId}`
+const treeSessionKey = (workspaceId: string, nodeId?: string): string =>
+  nodeId ? `waw.treeSession.${workspaceId}.${nodeId}` : `waw.treeSession.${workspaceId}`
 
 let hydratedKey = ''
 
@@ -32,34 +33,44 @@ export function unparkWorkspaceChatSession(): string | null {
   }
 }
 
-export function readTreeSessionId(workspaceId: string | null | undefined): string | null {
+export function readTreeSessionId(
+  workspaceId: string | null | undefined,
+  nodeId?: string | null,
+): string | null {
   if (!workspaceId) return null
   try {
+    if (nodeId) {
+      return sessionStorage.getItem(treeSessionKey(workspaceId, nodeId))
+    }
     return sessionStorage.getItem(treeSessionKey(workspaceId))
   } catch {
     return null
   }
 }
 
-export function persistTreeSessionId(workspaceId: string, sessionId: string): void {
-  sessionStorage.setItem(treeSessionKey(workspaceId), sessionId)
+export function persistTreeSessionId(
+  workspaceId: string,
+  sessionId: string,
+  nodeId?: string,
+): void {
+  sessionStorage.setItem(treeSessionKey(workspaceId, nodeId), sessionId)
 }
 
-export async function ensureTreeSessionId(workspaceId: string): Promise<string> {
-  const existing = readTreeSessionId(workspaceId)
+export async function ensureTreeSessionId(workspaceId: string, nodeId?: string): Promise<string> {
+  const existing = readTreeSessionId(workspaceId, nodeId)
   if (existing) return existing
   const created = await workspacesApi.createSession(workspaceId, '工程树对话')
-  persistTreeSessionId(workspaceId, created.id)
+  persistTreeSessionId(workspaceId, created.id, nodeId)
   return created.id
 }
 
-/** 把当前画布绑到该工程树节点自己的会话，并恢复节点上的对话（没有则清空）。 */
+/** 把当前画布绑到该工程树节点自己的会话，并恢复节点上的对话（没有则清空该节点会话，不覆盖其它节点）。 */
 export async function bindTreeNodeConversation(input: {
   workspaceId: string
   root: string
   commitId: string
 }): Promise<string> {
-  const sid = await ensureTreeSessionId(input.workspaceId)
+  const sid = await ensureTreeSessionId(input.workspaceId, input.commitId)
   const key = `${input.workspaceId}:${input.commitId}:${sid}`
   parkWorkspaceChatSession()
   if (hydratedKey === key && useUiStore.getState().activeSessionId === sid) return sid

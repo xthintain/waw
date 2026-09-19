@@ -169,7 +169,7 @@ export class LlmHubService implements LlmProvider {
       log.info({ id: m.id, modelId: m.modelId }, 'backfilled model config defaults')
     }
 
-    // 仅补齐 supportedReasoningEfforts（过窄时聊天页无法切换）；绝不覆盖用户已保存的 defaultReasoningEffort
+    // 补齐 supportedReasoningEfforts：过窄时整表替换；已有旧四档时并入新档，不改 default。
     for (const m of data.models) {
       const provider = providerMap.get(m.providerId)
       if (!provider) continue
@@ -178,28 +178,35 @@ export class LlmHubService implements LlmProvider {
         modelId: m.modelId,
         wireFormat: provider.wireFormat,
       })
+      const stored = m.supportedReasoningEfforts ?? []
+      const inferredList = inferred.supportedReasoningEfforts
+      const inferredSet = new Set(inferredList)
       const id = m.modelId.toLowerCase()
       const isSelfHost =
         provider.presetId === 'sglang' ||
         provider.presetId === 'vllm' ||
         (provider.presetId ?? '').toLowerCase().includes('sglang') ||
         (provider.presetId ?? '').toLowerCase().includes('vllm')
-      const supportedTooNarrow =
+      const tooNarrow =
         inferred.supportedReasoningEfforts.length > 1 &&
-        (m.supportedReasoningEfforts?.length ?? 0) <= 1 &&
+        stored.length <= 1 &&
         (isSelfHost ||
           id.includes('deepseek') ||
           id.includes('flash') ||
           inferred.supportedReasoningEfforts.includes('high'))
-      if (!supportedTooNarrow) continue
+      const missingTiers = inferredList.some((e) => !stored.includes(e))
+      const staleTiers = stored.some((e) => !inferredSet.has(e))
+      if (!tooNarrow && !missingTiers && !staleTiers) continue
+      const next = inferredList
+      if (next.length === stored.length && next.every((e, i) => e === stored[i])) continue
       const fixed: StoredLlmModel = {
         ...m,
-        supportedReasoningEfforts: inferred.supportedReasoningEfforts,
+        supportedReasoningEfforts: next,
         updatedAt: new Date().toISOString(),
       }
       await resolve(this.repo.upsertModel(fixed))
       log.info(
-        { id: m.id, modelId: m.modelId, supportedTooNarrow: true },
+        { id: m.id, modelId: m.modelId, supportedTooNarrow: tooNarrow, missingTiers },
         'expanded model supportedReasoningEfforts',
       )
     }

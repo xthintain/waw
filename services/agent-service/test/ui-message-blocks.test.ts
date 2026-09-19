@@ -7,6 +7,7 @@ import {
   finishUiTool,
   textFromUiBlocks,
 } from '../src/business/ui-message-blocks'
+import { sanitizeUiBlocks } from '../src/business/tool-output-sanitize'
 
 describe('ui-message-blocks', () => {
   it('token 与 tool 交错，text 仅含纯文本', () => {
@@ -58,5 +59,30 @@ describe('finalizeUiBlocks 收尾运行中工具块', () => {
     if (out[0]?.kind === 'tool') {
       expect(out[0].run.status).toBe('success')
     }
+  })
+})
+
+describe('纯空白 thinking 分片不成块', () => {
+  it('只有换行的分片不新开思考块', () => {
+    let blocks = appendUiThinking([], '\n\n')
+    expect(blocks).toHaveLength(0)
+    blocks = appendUiThinking(blocks, '   ')
+    expect(blocks).toHaveLength(0)
+  })
+
+  it('已有内容块时，后续空白分片只追加不新开块', () => {
+    let blocks = appendUiThinking([], '先想一步')
+    blocks = appendUiThinking(blocks, '\n\n')
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0]).toMatchObject({ kind: 'thinking', text: '先想一步\n\n' })
+  })
+
+  it('清洗阶段丢弃纯空白思考块，保留有内容块', () => {
+    const cleaned = sanitizeUiBlocks([
+      { kind: 'thinking', id: 't1', text: '\n\n', status: 'done', startedAt: 1 },
+      { kind: 'thinking', id: 't2', text: '有内容', status: 'done', startedAt: 1 },
+    ])
+    expect(cleaned).toHaveLength(1)
+    expect(cleaned[0]).toMatchObject({ kind: 'thinking', text: '有内容' })
   })
 })

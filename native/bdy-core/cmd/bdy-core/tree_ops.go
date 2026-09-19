@@ -76,6 +76,9 @@ func (c *core) consumeGitEvents(ctx context.Context, r bdynd.Repo, store *timeli
 		for _, object := range objects {
 			oids = append(oids, object.ObjectID)
 		}
+		if len(oids) == 0 {
+			continue
+		}
 		_ = c.afterLocalSnapshot(ctx, store, r, timeline.PendingSync{CommitID: node.CommitID, BlockID: "node-" + node.CommitID, Branch: "git/" + node.Branch, ObjectIDs: oids, RequestID: timeline.RequestID(ctx)})
 	}
 	return nil
@@ -93,6 +96,7 @@ func metaToInfo(n timeline.NodeMeta) nodeInfo {
 		GitParentSHA:  n.GitParentSHA,
 		ManifestOID:   n.ManifestOID,
 		FormatVersion: n.FormatVersion,
+		Kind:          n.Kind,
 	}
 }
 
@@ -148,7 +152,7 @@ func (c *core) snapshotTree(ctx context.Context, p snapshotParams) (snapshotResu
 	if err != nil {
 		return snapshotResult{}, err
 	}
-	latest := timeline.LatestNode(existing)
+	latest := timeline.LatestNativeNode(existing)
 	parentID := p.ParentID
 	if parentID == "" {
 		parentID = commit.Parent
@@ -182,6 +186,7 @@ func (c *core) snapshotTree(ctx context.Context, p snapshotParams) (snapshotResu
 		Message:       commit.Message,
 		ManifestOID:   manifestRef.ObjectID,
 		FormatVersion: 1,
+		Kind:          timeline.NodeKindNative,
 	}
 	// A clean Git worktree gives this legacy snapshot a stable, real-Git anchor.
 	// Dirty/non-Git projects remain fully supported as legacy timeline nodes.
@@ -200,14 +205,16 @@ func (c *core) snapshotTree(ctx context.Context, p snapshotParams) (snapshotResu
 	}
 	var ops []timeline.DeltaOp
 	refs := append([]timeline.ObjectRef(nil), manifestRefs...)
-	if len(p.Conversation) > 0 && string(p.Conversation) != "null" {
-		ref, err := store.WriteConversationBlob(p.Conversation, blockID)
-		if err != nil {
-			return snapshotResult{}, err
-		}
-		ops = append(ops, timeline.ConversationOp(ref.ObjectID))
-		refs = append(refs, ref)
+	conversation := p.Conversation
+	if len(conversation) == 0 || string(conversation) == "null" {
+		conversation = json.RawMessage(`{"llmMessages":[],"uiMessages":[],"checkpoint":null}`)
 	}
+	ref, err := store.WriteConversationBlob(conversation, blockID)
+	if err != nil {
+		return snapshotResult{}, err
+	}
+	ops = append(ops, timeline.ConversationOp(ref.ObjectID))
+	refs = append(refs, ref)
 	if _, err := store.FlushNode(ctx, node, ops, refs); err != nil {
 		return snapshotResult{}, err
 	}
@@ -274,7 +281,18 @@ func (c *core) switchNode(ctx context.Context, p switchParams) (map[string]inter
 
 	store.Transfer = c.liveTransfer()
 	var conv []byte
-	if node.ManifestOID != "" {
+	worktreePath := r.Root
+	if node.IsGitCommit() {
+		path, err := bdynd.ResolveGitWorktree(*r, node.GitSHA, node.Branch)
+		if err != nil {
+			return nil, err
+		}
+		worktreePath = path
+		conv, err = store.LoadConversationJSON(p.CommitID)
+		if err != nil {
+			return nil, err
+		}
+	} else if node.ManifestOID != "" {
 		if bdynd.LooksLikeWawMonorepo(r.Root) {
 			return nil, fmt.Errorf("refusing to restore the running WAW monorepo in place; use an isolated worktree")
 		}
@@ -308,7 +326,7 @@ func (c *core) switchNode(ctx context.Context, p switchParams) (map[string]inter
 	if err := store.UpdateRef(ctx, "HEAD", p.CommitID); err != nil {
 		return nil, err
 	}
-	out := map[string]interface{}{"commitId": p.CommitID}
+	out := map[string]interface{}{"commitId": p.CommitID, "worktreePath": worktreePath, "kind": node.Kind}
 	if len(conv) > 0 {
 		var raw json.RawMessage = conv
 		out["conversation"] = raw

@@ -206,10 +206,18 @@ describe('ChatPage', () => {
       requestId: 'r1',
     })
     await waitFor(() => expect(screen.getByRole('button', { name: '中断' })).toBeTruthy())
+    MockWs.last().emit({ type: 'thinking', text: '先想一步', requestId: 'r1' })
+    await waitFor(() => expect(screen.getByText('思考中')).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: '中断' }))
 
     await waitFor(() => expect(MockWs.last().sent).toHaveLength(2))
-    expect(MockWs.last().sent[1]).toEqual({ type: 'interrupt', requestId: 'r1' })
+    expect(MockWs.last().sent[1]).toMatchObject({
+      type: 'interrupt',
+      requestId: 'r1',
+      sessionId: 's1',
+    })
+    await waitFor(() => expect(screen.queryByText('思考中')).toBeNull())
+    expect(screen.getByText('思考')).toBeTruthy()
   })
 
   it('memory_sync 恢复历史；checkpoint 显示续联按钮', async () => {
@@ -248,6 +256,31 @@ describe('ChatPage', () => {
     await waitFor(() =>
       expect(MockWs.last().sent.some((m) => (m as { type: string }).type === 'resume')).toBe(true),
     )
+  })
+
+  it('memory_sync 含 active goal 时在对话页展示 Goal 状态条', async () => {
+    sessionStorage.setItem('waw.sessionId', 's-goal-bar')
+    const { ChatPage } = await import('../src/pages/ChatPage')
+    render(<ChatPage />)
+    await waitFor(() => expect(screen.getByText('已连接')).toBeTruthy())
+    MockWs.last().emit({
+      type: 'memory_sync',
+      sessionId: 's-goal-bar',
+      messages: [],
+      goal: {
+        objective: '收口商城体系',
+        status: 'active',
+        startedAt: 't',
+        updatedAt: 't',
+        tokensUsed: 0,
+        timeUsedSeconds: 0,
+        iterationCount: 1,
+      },
+    })
+    await waitFor(() => expect(screen.getByTestId('goal-status-bar')).toBeTruthy())
+    expect(screen.getByTestId('goal-status-bar').textContent).toContain('异常暂停')
+    expect(screen.getByTestId('goal-status-bar').textContent).toContain('收口商城体系')
+    expect(screen.getByRole('button', { name: '恢复' })).toBeTruthy()
   })
 
   it('memory_sync 含 blocks 时还原工具卡片', async () => {

@@ -28,20 +28,24 @@ export function GoalStatusBar({
 
   const running =
     runState === 'running' && (goal.status === 'active' || goal.status === 'clarifying')
+  const stalledActive = goal.status === 'active' && runState !== 'running'
   const label = running
     ? goal.status === 'clarifying'
       ? '澄清中'
       : '进行中'
-    : formatGoalStatusLabel(goal)
+    : stalledActive
+      ? '异常暂停'
+      : formatGoalStatusLabel(goal)
   const showResume =
     goal.status === 'paused' ||
     goal.status === 'interrupted' ||
+    stalledActive ||
     (goal.status === 'clarifying' && runState !== 'running')
   const showConfirm = goal.status === 'awaiting_confirm'
 
   return (
     <div
-      className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--color-line)] bg-[var(--color-panel)] px-3 py-2 text-sm"
+      className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--color-line)] bg-[var(--color-panel)] px-3 py-2 text-sm"
       data-testid="goal-status-bar"
     >
       <div className="min-w-0 flex-1 truncate" title={goalWorkingObjective(goal)}>

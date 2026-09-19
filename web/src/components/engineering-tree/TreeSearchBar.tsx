@@ -17,7 +17,7 @@ export function TreeSearchBar({ query, onQuery, mode, onMode, hits, activeIndex,
   const label = !hasQuery ? '' : hits.length === 0 ? '无匹配' : `${activeIndex + 1}/${hits.length}`
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--color-line)] bg-[var(--color-panel)] px-5 py-2">
+    <div className="gemini-tree__search">
       <input
         className="ui-field min-w-48 flex-1 py-1.5 text-sm"
         placeholder="按快照说明模糊搜索…"
@@ -31,17 +31,19 @@ export function TreeSearchBar({ query, onQuery, mode, onMode, hits, activeIndex,
         }}
         aria-label="按快照说明搜索节点"
       />
-      <div className="flex overflow-hidden rounded-lg border border-[var(--color-line)]">
+      <div className="ui-segment" role="group" aria-label="遍历顺序">
         <button
           type="button"
-          className={`px-2.5 py-1.5 text-xs ${mode === 'dfs' ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]' : 'text-[var(--color-ink-muted)]'}`}
+          className="ui-segment-item"
+          data-active={mode === 'dfs'}
           onClick={() => onMode('dfs')}
         >
           深度优先
         </button>
         <button
           type="button"
-          className={`border-l border-[var(--color-line)] px-2.5 py-1.5 text-xs ${mode === 'bfs' ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]' : 'text-[var(--color-ink-muted)]'}`}
+          className="ui-segment-item"
+          data-active={mode === 'bfs'}
           onClick={() => onMode('bfs')}
         >
           广度优先

@@ -1,4 +1,4 @@
-import type { LlmReasoningEffort } from '@waw/shared-types'
+import { parseLlmReasoningEffort, type LlmReasoningEffort } from '@waw/shared-types'
 import type { PrismaService } from '../../db/prisma.service'
 import type {
   LlmHubData,
@@ -15,8 +15,7 @@ function toIso(d: Date): string {
 }
 
 function reasoning(raw: string): LlmReasoningEffort {
-  if (raw === 'low' || raw === 'medium' || raw === 'high' || raw === 'off') return raw
-  return 'off'
+  return parseLlmReasoningEffort(raw)
 }
 
 export class PrismaLlmHubRepository implements LlmHubRepository {
@@ -63,7 +62,7 @@ export class PrismaLlmHubRepository implements LlmHubRepository {
         label: m.label ?? undefined,
         contextTokens: m.contextTokens,
         compressThresholdTokens: m.compressThresholdTokens,
-        supportedReasoningEfforts: m.supportedReasoningEfforts.map(reasoning),
+        supportedReasoningEfforts: [...new Set(m.supportedReasoningEfforts.map(reasoning))],
         defaultReasoningEffort: reasoning(m.defaultReasoningEffort),
         createdAt: toIso(m.createdAt),
         updatedAt: toIso(m.updatedAt),

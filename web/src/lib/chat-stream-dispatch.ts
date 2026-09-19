@@ -14,10 +14,10 @@ import {
   appendAssistantToken,
   appendAssistantToolCall,
   assistantBlocksFromSession,
+  closeStaleTurnBlocks,
   ensureBlocks,
   finishAssistantTool,
-  finishOpenThinking,
-  finishRunningTools,
+  finalizeTurnBlocks,
   textFromBlocks,
   type AssistantBlock,
 } from './assistant-blocks'
@@ -484,29 +484,23 @@ const handlers: HandlerMap = {
     const runSid = event.sessionId || ctx.sessionIdRef.current
     if (runSid && (ctx.sessionIdRef.current === runSid || !ctx.sessionIdRef.current)) {
       ctx.setMessages((prev) =>
-        prev.map((m) =>
-          m.role !== 'assistant' || !m.blocks
-            ? m
-            : {
-                ...m,
-                blocks: finishRunningTools(finishOpenThinking(ensureBlocks(m.blocks, m.text))),
-              },
-        ),
+        prev.map((m) => {
+          if (m.role !== 'assistant' || (!m.streaming && !m.blocks)) return m
+          const blocks = finalizeTurnBlocks(ensureBlocks(m.blocks, m.text))
+          return { ...m, blocks, text: textFromBlocks(blocks), streaming: false }
+        }),
       )
     }
-    // 缓存侧：同样按会话收尾该会话全部消息的工具卡
+    // 缓存侧：同样按会话收尾该会话全部消息的工具卡与思考计时
     if (runSid) {
       const snap = peekSessionSnapshot(runSid)
       if (snap) {
         updateCachedMessages(runSid, (prev) =>
-          prev.map((m) =>
-            !m.blocks
-              ? m
-              : {
-                  ...m,
-                  blocks: finishRunningTools(finishOpenThinking(ensureBlocks(m.blocks, m.text))),
-                },
-          ),
+          prev.map((m) => {
+            if (!m.streaming && !m.blocks) return m
+            const blocks = finalizeTurnBlocks(ensureBlocks(m.blocks, m.text))
+            return { ...m, blocks, text: textFromBlocks(blocks), streaming: false }
+          }),
         )
       }
     }
@@ -567,6 +561,7 @@ const handlers: HandlerMap = {
   token: (event, ctx) => {
     applyMessagesForRequest(ctx, event.requestId, (prev) =>
       patchStreamingMessage(prev, event.requestId, (m) => {
+        if (!m.streaming) return m
         const base = ensureBlocks(m.blocks, m.text)
         const blocks = appendAssistantToken(base, event.text)
         return { ...m, blocks, text: textFromBlocks(blocks) }
@@ -577,6 +572,8 @@ const handlers: HandlerMap = {
   thinking: (event, ctx) => {
     applyMessagesForRequest(ctx, event.requestId, (prev) =>
       patchStreamingMessage(prev, event.requestId, (m) => {
+        // 对话已打断/结束：不再新开思考块，计时跟这一轮 streaming 走
+        if (!m.streaming) return m
         const base = ensureBlocks(m.blocks, m.text)
         const blocks = appendAssistantThinking(base, event.text)
         return { ...m, blocks, text: textFromBlocks(blocks) }
@@ -589,7 +586,7 @@ const handlers: HandlerMap = {
     applyMessagesForRequest(ctx, event.requestId, (prev) =>
       prev.map((m) => {
         if (m.requestId !== event.requestId) return m
-        const blocks = finishRunningTools(finishOpenThinking(ensureBlocks(m.blocks, m.text)))
+        const blocks = finalizeTurnBlocks(ensureBlocks(m.blocks, m.text))
         return {
           ...m,
           blocks,
@@ -618,7 +615,7 @@ const handlers: HandlerMap = {
     applyMessagesForRequest(ctx, event.requestId, (prev) =>
       prev.map((m) => {
         if (m.requestId !== event.requestId) return m
-        const blocks = finishRunningTools(finishOpenThinking(ensureBlocks(m.blocks, m.text)))
+        const blocks = finalizeTurnBlocks(ensureBlocks(m.blocks, m.text))
         return { ...m, blocks, text: textFromBlocks(blocks), streaming: false }
       }),
     )
@@ -640,11 +637,16 @@ const handlers: HandlerMap = {
   error: (event, ctx) => {
     const visible = isVisibleRequest(ctx, event.requestId)
     applyMessagesForRequest(ctx, event.requestId, (prev) =>
-      prev.map((m) =>
-        m.requestId === event.requestId
-          ? { ...m, text: m.text + `\n\n**[错误]** ${event.message}`, streaming: false }
-          : m,
-      ),
+      prev.map((m) => {
+        if (m.requestId !== event.requestId) return m
+        const blocks = finalizeTurnBlocks(ensureBlocks(m.blocks, m.text))
+        return {
+          ...m,
+          blocks,
+          text: `${textFromBlocks(blocks)}\n\n**[错误]** ${event.message}`,
+          streaming: false,
+        }
+      }),
     )
     clearLiveRequest(event.requestId)
     const errSid = sessionIdForRequest(event.requestId)
@@ -742,6 +744,11 @@ export function messagesFromSession(list: SessionMessage[]): ChatUiMessage[] {
       requestId: null,
       streaming: false,
       attachments: m.attachments,
-      blocks: assistantBlocksFromSession(m),
+      // 服务端加载的消息一律先定稿：残留草稿里 status=streaming 的思考块 / running 工具块
+      // 若原样渲染，前端会按 startedAt 持续显示「思考中」并计时（异常终止/重启遗留）。
+      blocks: (() => {
+        const blocks = assistantBlocksFromSession(m)
+        return blocks ? closeStaleTurnBlocks(blocks) : blocks
+      })(),
     }))
 }

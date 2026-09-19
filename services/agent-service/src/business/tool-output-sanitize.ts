@@ -56,7 +56,8 @@ export function sanitizeUiBlocks(blocks: SessionAssistantBlock[]): SessionAssist
     )
     .filter((b) => {
       if (b.kind === 'text') return b.text.length > 0
-      if (b.kind === 'thinking') return b.text.length > 0
+      // 思考分片常只有空白（如 "\n\n"）：按去空白后判空，避免留下展开后空白的假思考块。
+      if (b.kind === 'thinking') return b.text.trim().length > 0
       return true
     })
 }

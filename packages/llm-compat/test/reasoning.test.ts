@@ -213,6 +213,17 @@ describe('applyReasoningToBody dialects', () => {
     expect(body.output_config).toBeUndefined()
   })
 
+  it('anthropic_claude xhigh 写入 output_config.effort', () => {
+    const body: Record<string, unknown> = {}
+    applyReasoningToBody(
+      { wireFormat: 'anthropic_messages', baseUrl: 'https://api.anthropic.com' },
+      body,
+      'xhigh',
+    )
+    expect(body.thinking).toEqual({ type: 'enabled', budget_tokens: 65536 })
+    expect(body.output_config).toEqual({ effort: 'xhigh' })
+  })
+
   it('anthropic_deepseek：output_config.effort + thinking', () => {
     const body: Record<string, unknown> = { temperature: 0.2 }
     applyReasoningToBody(
@@ -250,7 +261,53 @@ describe('applyReasoningToBody dialects', () => {
     expect(mapDeepSeekEffort('off')).toBeNull()
     expect(mapDeepSeekEffort('low')).toBe('low')
     expect(mapDeepSeekEffort('medium')).toBe('high')
-    expect(mapDeepSeekEffort('high')).toBe('max')
+    expect(mapDeepSeekEffort('high')).toBe('high')
+    expect(mapDeepSeekEffort('xhigh')).toBe('high')
+    expect(mapDeepSeekEffort('max')).toBe('max')
+  })
+
+  it('openai_chat max 按模型下发或回落到 high', () => {
+    const body56: Record<string, unknown> = {}
+    applyReasoningToBody(
+      { wireFormat: 'openai_chat', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.6' },
+      body56,
+      'max',
+    )
+    expect(body56.reasoning_effort).toBe('max')
+    const bodyO3: Record<string, unknown> = {}
+    applyReasoningToBody(
+      { wireFormat: 'openai_chat', baseUrl: 'https://api.openai.com/v1', model: 'o3-mini' },
+      bodyO3,
+      'max',
+    )
+    expect(bodyO3.reasoning_effort).toBe('high')
+  })
+
+  it('grok-4.6 off 落到 low；xhigh 原样', () => {
+    const offBody: Record<string, unknown> = {}
+    applyReasoningToBody(
+      { wireFormat: 'openai_chat', baseUrl: 'https://api.x.ai/v1', model: 'grok-4.6' },
+      offBody,
+      'off',
+    )
+    expect(offBody.reasoning_effort).toBe('low')
+    const xhighBody: Record<string, unknown> = {}
+    applyReasoningToBody(
+      { wireFormat: 'openai_chat', baseUrl: 'https://api.x.ai/v1', model: 'grok-4.6' },
+      xhighBody,
+      'xhigh',
+    )
+    expect(xhighBody.reasoning_effort).toBe('xhigh')
+  })
+
+  it('openai_responses xhigh', () => {
+    const body: Record<string, unknown> = {}
+    applyReasoningToBody(
+      { wireFormat: 'openai_responses', model: 'gpt-5.1-codex-max' },
+      body,
+      'xhigh',
+    )
+    expect(body.reasoning).toEqual({ effort: 'xhigh', summary: 'auto' })
   })
 
   it('矩阵覆盖全部方言', () => {
