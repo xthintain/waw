@@ -1,13 +1,35 @@
 import { describe, expect, it } from 'vitest'
 import { buildSystemPrompt, RENDER_HINTS } from './system-prompt.js'
 import { annotate } from '../stream/annotate.js'
+import { shellTarget } from './shell-target.js'
 
 describe('buildSystemPrompt', () => {
   it('mentions the workspace root and tool rules', () => {
     const p = buildSystemPrompt({ workspaceRoot: 'D:/ws' })
     expect(p).toContain('D:/ws')
     expect(p).toContain('shell::exec')
-    expect(p).toContain('pwsh')
+  })
+
+  // The prompt is the model's only source of truth about what syntax to write, so a
+  // prompt that names the wrong shell is worse than one that names none: the model
+  // answers in PowerShell on Linux and every command it writes fails.
+  it('names the shell actually in force, not a fixed one', () => {
+    const pwsh = buildSystemPrompt({ workspaceRoot: 'D:/ws', shell: shellTarget('pwsh') })
+    expect(pwsh).toContain('pwsh 7+')
+    expect(pwsh).toContain('Get-ChildItem')
+    expect(pwsh).toContain('-ErrorAction') // the fail-fast note, pwsh's own semantics
+
+    const bash = buildSystemPrompt({ workspaceRoot: '/ws', shell: shellTarget('bash') })
+    expect(bash).toContain('bash')
+    expect(bash).toContain('ls -la')
+    expect(bash).not.toContain('pwsh')
+    expect(bash).not.toContain('Get-ChildItem')
+  })
+
+  it('gives the syntax example for the named shell, so the model copies the right one', () => {
+    const sh = buildSystemPrompt({ workspaceRoot: '/ws', shell: shellTarget('sh') })
+    expect(sh).toContain('grep')
+    expect(sh).toContain('set -e')
   })
 
   it('carries the render hints so the model knows the layout it is writing for', () => {

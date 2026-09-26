@@ -1,14 +1,47 @@
 // agent/system-prompt.ts — CLI identity + tool rules + render hints + AGENTS.md reminder.
+import { platformName, resolveShellTarget, shellHint, type ShellTarget } from './shell-target.js'
+
 export interface SystemPromptCtx {
   workspaceRoot: string
   toolNames?: string[]
+  /** The shell in force. Defaults to what the environment resolves to. */
+  shell?: ShellTarget
 }
 
-const TOOL_RULES = [
-  '只使用 system 提供的工具执行操作，不要编造工具结果。',
-  'file/shell 操作限定在工作区根内；不得越权访问根目录外的路径。',
-  'command 写原样 shell（Windows pwsh 7+），勿自写 JSON 转义。',
-]
+/**
+ * The shell line, and the syntax example that goes with it.
+ *
+ * This used to be the literal string "系统运行环境：Windows + pwsh 7+" — which on Linux
+ * is not a stale default but a false statement, and an expensive one: the model
+ * believes it and answers in PowerShell, so every command it writes fails. The
+ * example matters as much as the name, because it is what the model copies.
+ */
+const SHELL_EXAMPLES: Record<string, string> = {
+  pwsh: '如 `Get-ChildItem -Recurse`、`Select-String -Pattern foo src/*`',
+  sh: '如 `ls -la`、`grep -rn foo src`',
+}
+
+function shellRule(target: ShellTarget): string {
+  const name = target.flavor === 'pwsh' ? 'pwsh 7+' : target.name
+  const example = SHELL_EXAMPLES[target.flavor === 'pwsh' ? 'pwsh' : 'sh'] ?? ''
+  const semantics =
+    target.flavor === 'pwsh'
+      ? 'pwsh 首个出错 cmdlet 即中止脚本；多步命令要“出错继续”需显式 -ErrorAction Continue。'
+      : 'shell 默认不因单条命令失败而中止；用 `set -e` 或 `&&` 串接需要短路的多步命令。'
+  return `command 写原样 ${name} 语法（${example}）。${semantics}勿自写 JSON 转义。`
+}
+
+function environmentLine(target: ShellTarget): string {
+  return `系统运行环境：${platformName()} + ${shellHint(target)}。`
+}
+
+function toolRules(target: ShellTarget): string[] {
+  return [
+    '只使用 system 提供的工具执行操作，不要编造工具结果。',
+    'file/shell 操作限定在工作区根内；不得越权访问根目录外的路径。',
+    shellRule(target),
+  ]
+}
 
 /**
  * How the terminal draws the reply. Kept in sync by hand with
@@ -37,14 +70,15 @@ export const RENDER_HINTS = [
 ]
 
 export function buildSystemPrompt(ctx: SystemPromptCtx): string {
+  const target = ctx.shell ?? resolveShellTarget()
   const tools =
     ctx.toolNames?.join('、') ??
     'shell::exec、fs::read_file、fs::write_file、misc::echo、misc::ask_human'
   return [
     'You are a terminal CLI agent (waw-tui). Reply concisely. Use the provided tools when they help.',
-    '系统运行环境：Windows + pwsh 7+。',
+    environmentLine(target),
     `可用工具：${tools}。`,
-    ...TOOL_RULES,
+    ...toolRules(target),
     `工作区根：${ctx.workspaceRoot}。`,
     ...RENDER_HINTS,
     '如有 AGENTS.md/CLAUDE.md，遵守其中的 hard rules。',

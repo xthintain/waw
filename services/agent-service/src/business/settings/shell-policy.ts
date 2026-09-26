@@ -110,15 +110,23 @@ export const DEFAULT_SHELL_BLACKLIST: string[] = [
   // POSIX 破坏性/提权（win32 下 `sudo`/`mkfs`/`dd` 语义不存在，保留无害）
   'sudo *',
   'sudo',
+  'doas *',
+  'doas',
   'rm -rf *',
   'rm -fr *',
   'rm -r *',
   'rm -R *',
   'mkfs*',
   'dd if=*',
+  // `dd of=` 与 `dd if=` 是两种写法：只拦 if= 会放过 `dd of=/dev/sda if=/dev/zero`。
+  'dd of=*',
   'shutdown*',
   'reboot*',
   'poweroff*',
+  'halt*',
+  'init 0',
+  'init 6',
+  'history -c',
   ':(){ :|:& };:*',
   // Windows 破坏性（仅本平台追加）
   ...(isWin ? WIN32_SHELL_BLACKLIST : []),

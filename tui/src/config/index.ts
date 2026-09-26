@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { LlmReasoningEffort, LlmWireFormat } from '@waw/llm-compat'
-import { DEFAULT_BLACKLIST } from '../agent/shell-policy.js'
+import { defaultBlacklistFor } from '../agent/shell-policy.js'
+import { resolveShellTarget } from '../agent/shell-target.js'
 import { parsePluginServer } from '../plugin-hub/store.js'
 import type { PluginServer } from '../plugin-hub/types.js'
 
@@ -29,6 +30,15 @@ export interface AppConfig {
     autoLoad: string[]
     /** Servers declared in config.json, already parsed. */
     servers: PluginServer[]
+    /**
+     * UI plugin FILES the user switched off, by name.
+     *
+     * A file, not a server: a UI plugin has no `enabled` flag to flip, so the only
+     * way to keep one off across a restart is to remember its name and not import
+     * it. Without this list the registry's switch would look like it worked and
+     * come back on the next boot — the worst kind of switch.
+     */
+    disabledPlugins: string[]
   }
 }
 
@@ -67,6 +77,8 @@ interface PluginsFileShape {
   autoLoad?: string[]
   /** Servers declared straight in the config. */
   servers?: unknown[]
+  /** UI plugin files to leave switched off. */
+  disabledPlugins?: string[]
 }
 
 interface FileShape {
@@ -85,7 +97,13 @@ interface FileShape {
  * would recreate the plugin hub and orphan every plugin child process.
  */
 export interface ConfigPatch {
-  /** `pwsh` | `cmd` | `bash` (Windows); elsewhere the shell is /bin/sh. */
+  /**
+   * Shell to run `shell::exec` under — a name the panel offers, or an absolute path.
+   *
+   * An absolute path is honoured rather than rejected: the panel's cycle is a
+   * convenience, and a user whose shell is not on it still needs a way to say so.
+   * `agent/shell-target.ts` is where a name becomes an executable and an argv.
+   */
   shell?: string
   leading?: 1 | 1.5 | 2
   theme?: Record<string, string>
@@ -239,9 +257,13 @@ export function loadConfig(
     },
     shellPolicy: {
       whitelist: file.shellPolicy?.whitelist ?? [],
+      // Per shell family: the POSIX default does not carry `del /s /q *` and the pwsh
+      // default keeps the POSIX rules (Git Bash exists on Windows). A single merged
+      // list meant a Linux user's effective blacklist was mostly rules that cannot
+      // match — longest to read, thinnest on the commands that matter there.
       blacklist: file.shellPolicy?.blacklist
         ? [...file.shellPolicy.blacklist]
-        : [...DEFAULT_BLACKLIST],
+        : defaultBlacklistFor(resolveShellTarget().flavor),
     },
     plugins: {
       // Defaults to the config dir, so the whole ecosystem lives beside the
@@ -249,6 +271,9 @@ export function loadConfig(
       storePath: file.plugins?.storePath?.trim() || join(configDir, 'plugins.json'),
       autoLoad: (file.plugins?.autoLoad ?? []).filter((x): x is string => typeof x === 'string'),
       servers: parseServerList(file.plugins?.servers),
+      disabledPlugins: (file.plugins?.disabledPlugins ?? []).filter(
+        (x): x is string => typeof x === 'string',
+      ),
     },
   }
 }

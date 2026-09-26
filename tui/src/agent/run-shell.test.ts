@@ -83,11 +83,64 @@ describe('runShell', () => {
   )
 })
 
+describe('the POSIX shell is actually selectable', () => {
+  // The bug this pins: `spawn(cmd, {shell: true})` delegates to /bin/sh, so
+  // WAW_SHELL_EXECUTABLE — and the /config panel's shell row — changed nothing on
+  // Linux. The switch existed, the panel drew it, and the command ran under `sh`.
+  it.runIf(process.platform !== 'win32')(
+    'runs under the shell named, not under /bin/sh',
+    async () => {
+      // `$0` is the shell that actually ran the command, so this asserts the spawn
+      // rather than the intent.
+      for (const [name, bin] of [
+        ['bash', 'bash'],
+        ['sh', 'sh'],
+      ] as const) {
+        const r = await runShell({
+          command: 'echo "ran=$0"',
+          timeoutMs: 10_000,
+          shell: { name, executable: bin, argv: ['-c'], flavor: 'posix' },
+        })
+        expect(r.stdout.trim(), `ran under ${name}`).toBe(`ran=${bin}`)
+      }
+    },
+    15_000,
+  )
+
+  it.runIf(process.platform !== 'win32')(
+    'kills the whole process tree on timeout, so an orphan cannot hang the call',
+    async () => {
+      // A background child that outlives the shell holds the stdout pipe, and `close`
+      // then never fires — the promise would hang forever rather than report a
+      // timeout. Killing the process GROUP (the negative pid) is what prevents it.
+      const started = Date.now()
+      const r = await runShell({
+        command: 'sleep 30 & echo spawned; wait',
+        timeoutMs: 700,
+      })
+      expect(r.timedOut).toBe(true)
+      expect(r.stdout).toContain('spawned')
+      // Settled promptly at the timeout instead of hanging on the stray child.
+      expect(Date.now() - started).toBeLessThan(5_000)
+    },
+    15_000,
+  )
+})
+
 describe('isWatchCommand', () => {
   it('detects long-running commands', () => {
     expect(isWatchCommand('tail -f app.log')).toBe(true)
     expect(isWatchCommand('npm run dev')).toBe(true)
     expect(isWatchCommand('ls -la')).toBe(false)
+  })
+
+  it('knows each shell family’s own way of following something', () => {
+    // `tail -f` means nothing to pwsh, and `Get-Content -Wait` means nothing to sh —
+    // a list that only knows one family hangs the other for the full 30s.
+    expect(isWatchCommand('Get-Content app.log -Wait', 'pwsh')).toBe(true)
+    expect(isWatchCommand('tail -f app.log', 'posix')).toBe(true)
+    expect(isWatchCommand('Get-Content app.log -Wait', 'posix')).toBe(false)
+    expect(isWatchCommand('ls -la', 'pwsh')).toBe(false)
   })
 })
 
@@ -96,5 +149,11 @@ describe('shellQuote', () => {
     const q = shellQuote("a'b")
     if (process.platform === 'win32') expect(q).toBe(`'a''b'`)
     else expect(q).toBe(`'a'\\''b'`)
+  })
+
+  it('quotes by the target flavor, not by the host', () => {
+    // Same host, two answers: the escape is decided by the shell that will read it.
+    expect(shellQuote("a'b", 'pwsh')).toBe(`'a''b'`)
+    expect(shellQuote("a'b", 'posix')).toBe(`'a'\\''b'`)
   })
 })

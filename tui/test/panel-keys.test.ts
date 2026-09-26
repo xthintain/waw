@@ -173,17 +173,42 @@ describe('the panel refuses what it cannot do, and says why', () => {
 
 describe('settings cycle, and report which of them land when', () => {
   it('cycles each setting to a sane next value', () => {
-    expect(nextSettingValue('shell', 'pwsh')).toBe('cmd')
     expect(nextSettingValue('leading', '1.5')).toBe('2')
     expect(nextSettingValue('autoCompact', 'on')).toBe('off')
     expect(nextSettingValue('threshold', '85%')).toBe('90%')
   })
 
+  // The shell cycle is per-platform: offering `cmd` on Linux (or `zsh` on Windows)
+  // would name a shell the machine cannot spawn, and picking it would leave the tool
+  // unable to run anything.
+  it('cycles the shell through ONLY shells this platform has', () => {
+    const win = ['pwsh', 'cmd', 'bash']
+    expect(nextSettingValue('shell', 'pwsh', win)).toBe('cmd')
+    expect(nextSettingValue('shell', 'cmd', win)).toBe('bash')
+    expect(nextSettingValue('shell', 'bash', win)).toBe('pwsh') // wraps
+
+    const posix = ['sh', 'bash', 'zsh']
+    expect(nextSettingValue('shell', 'sh', posix)).toBe('bash')
+    expect(nextSettingValue('shell', 'bash', posix)).toBe('zsh')
+    expect(nextSettingValue('shell', 'zsh', posix)).toBe('sh') // wraps
+    expect(nextSettingValue('shell', 'zsh', posix)).not.toBe('cmd')
+  })
+
+  it('offers the platform default cycle when the panel does not say otherwise', () => {
+    // DEFAULT_SHELLS is per-platform, so the bare call has to be a member of it.
+    const next = nextSettingValue('shell', 'nonsense')
+    expect(next).toBeTruthy()
+    expect(next).not.toBe('nonsense')
+  })
+
   it('tells the feed about the setting it changed', () => {
     const s = { ...open(), cursor: 0 } // the shell row
     const res = panelKey(s, enter)
-    expect(res.effect).toEqual({ kind: 'setting', id: 'shell', value: 'cmd' })
-    expect(res.state.settings[0]?.value).toBe('cmd')
+    // Whatever the panel cycles to, the effect must name the same value it stored —
+    // a panel whose row and effect disagree changes something other than what it drew.
+    expect(res.effect?.kind).toBe('setting')
+    expect((res.effect as { id: string }).id).toBe('shell')
+    expect((res.effect as { value: string }).value).toBe(res.state.settings[0]?.value)
   })
 
   it('drops the env marker once the user has chosen a value', () => {

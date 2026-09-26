@@ -23,6 +23,7 @@ import {
 } from './provider-choices.js'
 import { actable, clampCursor, isDirty } from './panel-state.js'
 import type { PanelState, SettingId } from './panel-state.js'
+import { DEFAULT_SHELLS } from '../agent/shell-target.js'
 
 export type PanelEffect =
   /** Hand the draft to the feed: switch the provider / apply the settings. */
@@ -45,16 +46,25 @@ function cycle(values: readonly string[], current: string): string {
   return values[(i + 1) % values.length] ?? values[0]!
 }
 
-const SHELLS = ['pwsh', 'cmd', 'bash'] as const
 const LEADINGS = ['1', '1.5', '2'] as const
 const TOGGLES = ['on', 'off'] as const
 const THRESHOLDS = ['70%', '85%', '90%'] as const
 
-/** The value a setting cycles to. Exported so the panel and its tests agree. */
-export function nextSettingValue(id: SettingId, current: string): string {
+/**
+ * The value a setting cycles to. Exported so the panel and its tests agree.
+ *
+ * `shells` is a parameter rather than a constant because the list is per-platform:
+ * cycling to `cmd` on Linux (or `zsh` on Windows) would offer a shell this machine
+ * cannot spawn, and picking it would leave the tool unable to run anything.
+ */
+export function nextSettingValue(
+  id: SettingId,
+  current: string,
+  shells: readonly string[] = DEFAULT_SHELLS,
+): string {
   switch (id) {
     case 'shell':
-      return cycle(SHELLS, current)
+      return cycle(shells, current)
     case 'leading':
       return cycle(LEADINGS, current)
     case 'autoCompact':

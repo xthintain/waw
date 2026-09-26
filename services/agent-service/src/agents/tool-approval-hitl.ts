@@ -32,7 +32,9 @@ type Gate = {
 }
 
 function shellGate(callId: string, approval: ShellApprovalRequiredPayload): ToolApprovalRequest {
-  const shellEnv = process.platform === 'win32' ? 'Windows pwsh 7+' : 'Linux bash'
+  // POSIX 侧是 /bin/sh（见 business/tools/shell-exec.tool.ts 的同类说明）：审批
+  // 弹窗要报真正会执行这条命令的 shell，写 bash 会让人按 bash 语义去判断风险。
+  const shellEnv = process.platform === 'win32' ? 'Windows pwsh 7+' : 'Linux POSIX sh'
   const prompt = `Shell 命令命中黑名单「${approval.matchedRule}」（执行环境：${shellEnv}），是否允许越权执行？\n\n${approval.command}`
   return {
     hitl: {

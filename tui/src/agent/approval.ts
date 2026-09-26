@@ -5,6 +5,7 @@ import {
   isShellApprovalRequiredPayload,
   type ShellApprovalRequiredPayload,
 } from './shell-policy.js'
+import { platformName, resolveShellTarget, shellHint } from './shell-target.js'
 
 export interface ToolApprovalRequest {
   hitl: {
@@ -19,7 +20,10 @@ export interface ToolApprovalRequest {
 }
 
 function shellGate(callId: string, approval: ShellApprovalRequiredPayload): ToolApprovalRequest {
-  const shellEnv = process.platform === 'win32' ? 'Windows pwsh 7+' : 'Linux bash'
+  // The shell the command will ACTUALLY run under, so the prompt names the thing the
+  // user is approving. It said "Linux bash" on Linux while the command went to `/bin/sh`.
+  const target = resolveShellTarget()
+  const shellEnv = `${platformName()} ${shellHint(target)}`
   // English: interface copy is English throughout (`docs/tui.md`), and this is
   // the one prompt where a misread answer runs a destructive command.
   const prompt =

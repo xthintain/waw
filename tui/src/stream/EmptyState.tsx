@@ -2,6 +2,7 @@ import { Box, Text } from 'ink'
 import { theme } from '../theme.js'
 import { useTerminalSize } from '../lib/terminal-size.js'
 import { buildStamp } from '../lib/build-info.js'
+import { resolveShellTarget } from '../agent/shell-target.js'
 
 const commands: [string, string][] = [
   ['/new /resume', 'start or restore a session'],
@@ -53,7 +54,9 @@ export function EmptyState() {
               {buildStamp() ? <Text color={theme.dim}>{` · build ${buildStamp()}`}</Text> : null}
             </Text>
             <Text color={theme.ink}>
-              a terminal AI agent that plans, runs pwsh tools, and streams.
+              {/* Named from the resolver, not a literal: this line claimed "pwsh" on a
+                  Linux session whose tools were `sh`/`bash` all along. */}
+              {`a terminal AI agent that plans, runs ${resolveShellTarget().name} tools, and streams.`}
             </Text>
           </Box>
           {/* hairline — spans the content area (`width` includes the 2 border cols) */}

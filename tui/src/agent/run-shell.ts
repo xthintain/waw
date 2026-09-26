@@ -1,7 +1,8 @@
-// agent/run-shell.ts — subprocess shell exec (pwsh-native on Windows, /bin/sh elsewhere).
+// agent/run-shell.ts — subprocess shell exec (pwsh-native on Windows, POSIX shell elsewhere).
 // Fork-adapted from agent-service's shared/run-shell, minus cgroup/systemd/logger.
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { capHeadTail, decodeShellOutput } from './shell-output.js'
+import { resolveShellTarget, type ShellFlavor, type ShellTarget } from './shell-target.js'
 
 export interface RunShellOptions {
   command: string
@@ -10,6 +11,8 @@ export interface RunShellOptions {
   signal?: AbortSignal
   maxOutputBytes?: number
   env?: Record<string, string>
+  /** Shell to run under. Defaults to the one the environment resolves to. */
+  shell?: ShellTarget
 }
 
 export interface RunShellResult {
@@ -23,18 +26,37 @@ export interface RunShellResult {
 export const DEFAULT_TIMEOUT_MS = 30_000
 export const DEFAULT_MAX_OUTPUT = 32_768
 
-const WATCH_COMMAND_RE =
-  /(?:^|\s)(tail\s+(-f|--follow|\d)|npm\s+run\s+(dev|start|serve)|pnpm\s+(dev|start|serve)|yarn\s+(dev|start|serve)|sleep\s+(\d+|\S)|watch\s|nodemon|ts-node-dev|vite)(?:\s|$)/
+/**
+ * Commands that do not finish on their own.
+ *
+ * These get a short timeout so `tail -f` or a dev server returns what it printed
+ * instead of blocking the UI for the full 30s. The names in it are the ones that
+ * appear on both platforms (`npm run dev`, `pnpm dev`, `sleep`) plus each shell's own
+ * followers — `tail -f` and `watch` are POSIX, `Get-Content -Wait` is the pwsh
+ * spelling of the same idea, and leaving it out meant a pwsh `Get-Content -Wait`
+ * hung for the entire default timeout.
+ */
+const COMMON_WATCH =
+  'npm\\s+run\\s+(dev|start|serve)|pnpm\\s+(dev|start|serve)|yarn\\s+(dev|start|serve)|sleep\\s+(\\d+|\\S)|nodemon|ts-node-dev|vite'
+const POSIX_WATCH = 'tail\\s+(-f|--follow|\\d)|watch\\s|less\\s|journalctl\\s+-f'
+const PWSH_WATCH = 'Get-Content[^|]*-Wait|Wait-Event|Wait-Process|while\\s*\\(\\s*\\$true'
 
-export function isWatchCommand(command: string): boolean {
-  return WATCH_COMMAND_RE.test(command)
+export function isWatchCommand(command: string, flavor: ShellFlavor = 'posix'): boolean {
+  const extra = flavor === 'pwsh' ? PWSH_WATCH : POSIX_WATCH
+  return new RegExp(`(?:^|\\s)(?:${COMMON_WATCH}|${extra})(?:\\s|$)`, 'i').test(command)
 }
 
 const isWin = process.platform === 'win32'
 
-/** Quote args per target shell (pwsh: `'` → `''`; POSIX: `'` → `'\''`). */
-export function shellQuote(value: string): string {
-  if (isWin) return `'${value.replace(/'/g, `''`)}'`
+/**
+ * Quote one argument for the target shell.
+ *
+ * One character differs (`'` → `''` in pwsh, `'` → `'\''` in POSIX) but it is the
+ * character that decides whether an argument survives, so it is asked of the target
+ * rather than of the platform the process happens to run on.
+ */
+export function shellQuote(value: string, flavor: ShellFlavor = isWin ? 'pwsh' : 'posix'): string {
+  if (flavor === 'pwsh') return `'${value.replace(/'/g, `''`)}'`
   return `'${value.replace(/'/g, `'\\''`)}'`
 }
 
@@ -53,60 +75,51 @@ function encodePwshCommand(command: string): string {
   return Buffer.from(command, 'utf16le').toString('base64')
 }
 
-function resolveWindowsShell(env: NodeJS.ProcessEnv): string {
-  const preferred = (env.WAW_SHELL_EXECUTABLE ?? '').trim()
-  if (preferred === 'cmd') return process.env.ComSpec ?? 'cmd.exe'
-  if (preferred === 'bash') return 'bash.exe'
-  if (preferred && preferred !== 'pwsh') return preferred
-  return env.WAW_PWSH_PATH?.trim() || 'pwsh.exe'
-}
-
-function spawnWindowsShell(command: string, env: NodeJS.ProcessEnv, cwd?: string): ChildProcess {
-  const shell = resolveWindowsShell(env)
-  const name = shell.toLowerCase()
-  if (
-    name === 'cmd' ||
-    name === 'cmd.exe' ||
-    name.endsWith('\\cmd.exe') ||
-    name.endsWith('/cmd.exe')
-  ) {
-    return spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', command], {
+/**
+ * Start the shell for one command, without a shell-in-the-middle.
+ *
+ * Both branches spawn an explicit program with an explicit argv. That is the point:
+ * `spawn(cmd, { shell: true })` delegates the choice to `/bin/sh` and makes
+ * `WAW_SHELL_EXECUTABLE` a lie on Linux — the setting existed, the panel offered it,
+ * and the command ran under `sh` regardless. Naming the executable here is what makes
+ * the switch real on both platforms.
+ */
+function spawnInShell(
+  command: string,
+  target: ShellTarget,
+  env: NodeJS.ProcessEnv,
+  cwd?: string,
+): ChildProcess {
+  if (target.flavor === 'posix') {
+    return spawn(target.executable, [...target.argv, command], {
       cwd,
       env,
       windowsHide: true,
+      // Its own process group, so a timeout can kill the whole tree: without it, an
+      // orphan (a `tail -f` the command left behind) holds the stdout pipe and
+      // `close` never fires, hanging the promise until the timeout that already ran.
+      detached: true,
     })
   }
-  if (
-    name === 'bash' ||
-    name === 'bash.exe' ||
-    name.endsWith('\\bash.exe') ||
-    name.endsWith('/bash.exe')
-  ) {
-    return spawn('bash.exe', ['-c', command], { cwd, env, windowsHide: true })
-  }
   return spawn(
-    shell,
-    [
-      '-NoProfile',
-      '-NoLogo',
-      '-NonInteractive',
-      '-EncodedCommand',
-      encodePwshCommand(wrapPwshCommand(command)),
-    ],
+    target.executable,
+    [...target.argv, '-EncodedCommand', encodePwshCommand(wrapPwshCommand(command))],
     { cwd, env, windowsHide: true },
   )
 }
 
 export function runShell(options: RunShellOptions): Promise<RunShellResult> {
-  const watch = options.timeoutMs == null && isWatchCommand(options.command)
+  const env = { ...process.env, ...options.env }
+  // Resolved per call, which is what makes `/config → shell` take effect on the very
+  // next tool call rather than the next run. Resolved BEFORE the watch check, because
+  // what counts as a follower depends on which shell is running.
+  const target = options.shell ?? resolveShellTarget(env)
+  const watch = options.timeoutMs == null && isWatchCommand(options.command, target.flavor)
   const timeoutMs = options.timeoutMs ?? (watch ? 5_000 : DEFAULT_TIMEOUT_MS)
   const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT
 
   return new Promise((resolve) => {
-    const env = { ...process.env, ...options.env }
-    const child = isWin
-      ? spawnWindowsShell(options.command, env, options.cwd)
-      : spawn(options.command, { shell: true, cwd: options.cwd, env, detached: true })
+    const child = spawnInShell(options.command, target, env, options.cwd)
 
     let stdout = ''
     let stderr = ''
@@ -121,7 +134,11 @@ export function runShell(options: RunShellOptions): Promise<RunShellResult> {
         child.kill(sig)
         return
       }
-      if (isWin) {
+      // Windows kills by parent/child relationship (taskkill /T), POSIX by process
+      // group (the negative pid) — the group exists because the spawn above asked for
+      // `detached`. Same goal, two mechanisms, decided by the shell target rather than
+      // by re-deriving the platform.
+      if (target.flavor === 'pwsh' || isWin) {
         const pid = child.pid
         // taskkill /T /F must precede child.kill — killing the root first leaves
         // grandchildren (e.g. ping/tail) holding the stdout pipe and hanging close().
@@ -142,6 +159,8 @@ export function runShell(options: RunShellOptions): Promise<RunShellResult> {
       try {
         process.kill(-child.pid, sig)
       } catch {
+        // The group can be gone already (or the kill raced its exit); the process
+        // itself is the narrower fallback, not a second attempt at the same thing.
         child.kill(sig)
       }
     }
