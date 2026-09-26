@@ -10,7 +10,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "node scripts/clean.mjs && tsc -p tsconfig.json",
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.json && node scripts/mark-cli-executable.mjs",
     "start": "node dist/cli.js",
     "dev": "tsx src/cli.tsx",
     "test": "vitest run",
