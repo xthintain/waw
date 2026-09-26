@@ -236,6 +236,8 @@ tui/src/
                 syntax.ts + syntax-keywords.ts（围栏代码着色：6 语言关键词/注释/引号表，
                 认不出的语言不着色）、tone.ts（Tone→颜色唯一映射 + ALL_TONES）、
                 tool-row.ts（命令行分段 + 输出上限/折叠计数）、leading.ts（行距策略）、
+                body-text.ts（**整块正文的唯一归一化入口** `bodyText`——渲染与行预算都走它；
+                markdown 归一化是「整篇文档级」变换，**不可逐 delta 施加**，见该文件注释）、
                 tool-icon.ts、EmptyState.tsx
   shell/        TopBar / StatusBar / menu.ts / topbar-layout.ts
                 （planTopbar 是顶栏宽度与预留行数的唯一来源）/ fit-left.ts

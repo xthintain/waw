@@ -19,6 +19,7 @@ import { styledPinnedRows } from './layout/frame-budget.js'
 import { StatusBar } from './shell/StatusBar.js'
 import { Stream, fitStream } from './stream/Stream.js'
 import type { ThinkCtx } from './stream/Stream.js'
+import { setBodyNormalizer, resetBodyNormalizer } from './stream/body-text.js'
 import { EmptyState } from './stream/EmptyState.js'
 import { TextInput } from './input/TextInput.js'
 import { Palette } from './input/palette.js'
@@ -299,6 +300,16 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
         reason: boot.reason,
         groups: boot.groups,
       })
+      // Hand the viewport its markdown gate, NOW that the registry in force exists.
+      //
+      // This is the half of the switch that a chain stage could not do honestly: the
+      // renderer and the row budget both read `bodyText`, and this is what points it
+      // at the connector's `normalize` — which asks the registry per call, so flipping
+      // the module off makes it the identity on the next frame with no restart and no
+      // second opinion about whether markdown is on. Pushed once, because the closure
+      // it installs is the thing that is live, not this call.
+      const md = feed.connectors?.()?.markdown.normalize
+      if (md) setBodyNormalizer(md)
 
       const res = await loadPlugins({
         dir,
@@ -344,6 +355,9 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
       cancelled = true
       pluginControl.current = null
       loaded?.dispose()
+      // The gate is module-level state and this is its owner leaving: a test that
+      // mounts two Apps must not inherit the first one's connector.
+      resetBodyNormalizer()
     }
   }, [host, feed])
 

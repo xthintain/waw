@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import { Box, Text } from 'ink'
 import { theme } from '../theme.js'
-import { normalizeMarkdown, normalizeAssistantMarkdown } from '../lib/normalize-markdown.js'
+import { normalizeMarkdown } from '../lib/normalize-markdown.js'
+import { bodyText } from './body-text.js'
 import { annotate, clipLines, lineWidthText } from './annotate.js'
 import { toneColor } from './tone.js'
 import { STREAM_LEADING, type Leading } from './leading.js'
@@ -246,7 +247,7 @@ export function thinkWindow(
   follow: boolean,
   animLines?: number,
 ): ThinkWindow {
-  const all = text ? normalizeMarkdown(normalizeAssistantMarkdown(text)).split('\n') : []
+  const all = text ? normalizeMarkdown(bodyText(text)).split('\n') : []
   const total = all.length
   const visible = Math.max(0, Math.min(cap, animLines ?? cap))
   const maxOffset = Math.max(0, total - visible)
@@ -506,7 +507,7 @@ function Line({
       // turn rail; the rest indent to match (the budget charges every line for
       // the rail, so indenting keeps the drawing inside its reservation).
       const body = clipLines(
-        annotate(normalizeAssistantMarkdown(b.text), bodyTextWidth(columns)),
+        annotate(bodyText(b.text), bodyTextWidth(columns)),
         clipTop,
         clipBottom,
       )
@@ -722,7 +723,10 @@ function blockLineRows(
       // and what is drawn come out of one annotate() call.
       const w = bodyTextWidth(columns)
       const blockLeading = b.kind === 'text' ? leading : 1
-      const src = b.kind === 'text' ? normalizeAssistantMarkdown(b.text) : b.text
+      // The SAME `bodyText` the renderer uses, so the two cannot disagree about the
+      // string — which is the property the old per-delta stage bought by running
+      // before both, at the cost of corrupting every delta boundary.
+      const src = b.kind === 'text' ? bodyText(b.text) : b.text
       return annotate(src, w, blockLeading).map((l) => lineRows(lineWidthText(l), w))
     }
     case 'user': {

@@ -228,54 +228,26 @@ export function createComposition(
   // wrapped; each is a named entry here and nothing else changes.
   const itemToBlock = opts.itemToBlock ?? defaultItemChain()
   /**
-   * Is markdown normalization live, asked at the moment a block arrives?
+   * Markdown normalization does NOT belong in this chain, and it took a real bug to
+   * settle that. It sat here as an `itemToBlock` stage — installed unconditionally,
+   * reading the registry inside the stage so the `/modules` switch stayed live.
    *
-   * Reads the REGISTRY rather than the markdown connector, which is built further
-   * down: the connector would have to be captured before it exists, and the
-   * absent-is-not-off rule has to be spelled out either way. Same rule the
-   * connectors use — no declaration means nobody said, not "off".
+   * Both of those choices were right. The GRANULARITY was wrong. The items flowing
+   * through this chain are DELTAS, and `normalizeAssistantMarkdown` is a whole-DOCUMENT
+   * transform: `fixInlineMarkdownLayout` merges and splits lines against one another
+   * and the result is `trimEnd()`-ed. Run per delta, it treats every fragment as a
+   * complete answer and eats the newlines sitting on fragment boundaries —
+   * `"\n- 第一"` → `"- 第一"`, `"项内容\n"` → `"项内容"`. Measured against a live
+   * endpoint, the same answer came out 10 lines raw, 4 lines through this stage, and
+   * 10 lines when normalized once at the end.
+   *
+   * So the stage is gone and the transform moved to the viewport, where the text is
+   * whole: `stream/body-text.ts` is now the single entry point, and `Stream.tsx` calls
+   * it from BOTH the row budget and the renderer — which is the agreement this comment
+   * says must not be made conditional. That agreement is kept by one shared function
+   * rather than by one shared pipeline stage, and the switch is kept live by pushing
+   * the markdown CONNECTOR into that function (`app.tsx`, after `adoptModules`).
    */
-  const liveMarkdown = (): boolean => !modules.has('markdown') || modules.isEnabled('markdown')
-  /**
-   * Markdown normalization sits IN the chain, not at the viewport.
-   *
-   * It has to be here rather than in `Stream.tsx` for a reason that file has been
-   * burned by twice: normalization runs both when MEASURING a row budget and when
-   * DRAWING the row, and the two must agree or the frame overflows. Putting the
-   * switch between them would make that agreement conditional on the switch being
-   * read identically in both places.
-   *
-   * As a chain stage it runs ONCE, where the text arrives, so everything
-   * downstream — measurement, drawing, the snapshot — sees the same string. That
-   * is also what makes the switch real: a block that skipped normalization
-   * carries raw text everywhere, which is what "off" should look like.
-   *
-   * INSTALLED UNCONDITIONALLY, and the switch is read INSIDE the stage. This was
-   * a conditional insert and it was wrong in the same way the shell tool was: at
-   * this point the registry is still EMPTY, because the module set arrives later
-   * when `bootstrap` hands the manager's registry over and the feed adopts it.
-   * So `isEnabled('markdown')` was false every time and the stage was NEVER
-   * installed — markdown normalization was silently off for the entire
-   * module-system path, which no test caught because every test passes `modules`
-   * in directly and takes the one order where the condition happens to hold.
-   *
-   * Reading it inside the stage fixes both directions at once: the stage is
-   * always present, so flipping the module off stops normalizing on the next
-   * item rather than requiring a restart — which a conditional insert cannot do,
-   * since a chain stage is installed once and has no removal path here.
-   */
-  itemToBlock.insert({
-    id: 'markdown.normalize',
-    stage: (item, next) => {
-      const block = next(item)
-      if (!liveMarkdown()) return block
-      // Only text: a thinking block is the model reasoning with itself, and
-      // rewriting it would make the transcript lie about what it thought.
-      return block && block.kind === 'text' && typeof block.text === 'string'
-        ? { ...block, text: normalizeAssistantMarkdown(block.text) }
-        : block
-    },
-  })
   const llm = resolveLlm(config, opts.reasoningEffort)
 
   /**

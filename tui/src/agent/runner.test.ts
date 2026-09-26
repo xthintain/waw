@@ -545,23 +545,19 @@ describe('the compaction switch reaches the runner', () => {
 })
 
 /**
- * The markdown switch, delivered as a chain stage.
+ * What a chain stage can and cannot do to the transcript.
  *
- * Normalization lives in the CHAIN rather than at the viewport, and the reason is
- * one this codebase has been burned by twice: normalization runs both when
- * MEASURING a row budget and when DRAWING the row, and the two must agree or the
- * frame overflows. A switch between them would make that agreement conditional on
- * the switch being read identically in both places.
- *
- * As a stage it runs once, where the text arrives, so measurement, drawing and
- * the snapshot all see the same string — and a block that skipped it carries raw
- * text everywhere, which is what "off" should look like.
+ * Mechanism only — the illustrative stage here is not, and must not be confused
+ * with, the markdown pass. Markdown normalization is NOT in this chain: the items
+ * are deltas, and a whole-document transform applied per delta eats the newlines
+ * on the fragment boundaries (see `stream/body-text.ts`). It runs at the viewport
+ * now, once, on the whole block.
  */
-describe('a markdown stage in the chain', () => {
-  it('normalizes the text of a block on its way through', async () => {
+describe('a stage in the item chain', () => {
+  it('rewrites the text of a block on its way through', async () => {
     const chain = defaultItemChain()
     chain.insert({
-      id: 'markdown.normalize',
+      id: 'example.strip-bold',
       stage: (item, next) => {
         const block = next(item)
         return block && block.kind === 'text' && typeof block.text === 'string'
@@ -595,10 +591,10 @@ describe('a markdown stage in the chain', () => {
     expect(text).toEqual(['bold'])
   })
 
-  it('leaves thinking alone — rewriting it would make the transcript lie', async () => {
+  it('leaves thinking alone when the stage only claims text', async () => {
     const chain = defaultItemChain()
     chain.insert({
-      id: 'markdown.normalize',
+      id: 'example.text-only',
       stage: (item, next) => {
         const block = next(item)
         return block && block.kind === 'text' && typeof block.text === 'string'
