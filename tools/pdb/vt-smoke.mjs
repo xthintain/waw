@@ -8,6 +8,15 @@
 // sequences Ink actually emits and prints the resulting grid, so what you see is
 // what the terminal would show.
 //
+// KNOWN LIMIT — read the grid as evidence, but not as the last word. A row that
+// interleaves narrow ASCII runs with wide CJK runs under Ink's DIFF escapes can
+// come back with a fragment displaced onto the next line, because the emulator
+// implements the subset of VT that Ink emits rather than all of it. When such a
+// row is the thing under review, confirm it against the raw stream (`● ` and
+// `\x1b[1mshell::exec` do appear intact in the bytes) or measure the component
+// directly at a pinned width — a wrong grid here once read as the app clipping
+// text it had in fact rendered in full.
+//
 // CONFIGURATION IS ALL ENVIRONMENT. Driven from Git Bash, MSYS rewrites or
 // silently DROPS argv that looks like a path or a bare number: `node -e 'argv'
 // 110 32 x.json -- node cli.js` arrives as just ["D:\\…\\cli.js"] — size, script,
@@ -38,6 +47,38 @@ let saved = { x: 0, y: 0 }
 const DEBUG = process.env.VT_DEBUG === '1'
 const seen = { bytes: 0, puts: 0, csi: 0 }
 
+/**
+ * East Asian Wide / Fullwidth code points occupy TWO cells.
+ *
+ * Without this the grid was one cell per CHARACTER, so every Chinese row was
+ * drawn N cells too short (N = its wide-glyph count) and the app looked as if it
+ * had clipped text it had in fact rendered in full: `● shell::exec …` read back
+ * as `●shell::exe …`. That is a bug in the measuring tool, not in the program
+ * being measured — and since this tool exists to check a Chinese-language TUI, it
+ * made the checks blind to the very rows under review.
+ *
+ * Ambiguous-width glyphs (● ▤ ◉, box drawing ─ │ ╭) are deliberately NOT here:
+ * they measure 1 in the Western locale these terminals run in, which is why the
+ * frames line up.
+ */
+function isWide(cp) {
+  return (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0x303e) ||
+    (cp >= 0x3041 && cp <= 0x33ff) ||
+    (cp >= 0x3400 && cp <= 0x4dbf) ||
+    (cp >= 0x4e00 && cp <= 0x9fff) ||
+    (cp >= 0xa000 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe10 && cp <= 0xfe19) ||
+    (cp >= 0xfe30 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x20000 && cp <= 0x3fffd)
+  )
+}
+
 function put(ch) {
   if (ch === '\n') {
     cy = Math.min(cy + 1, H - 1)
@@ -47,12 +88,15 @@ function put(ch) {
     cx = 0
     return
   }
+  const wide = isWide(ch.codePointAt(0) ?? 0)
   if (cx >= W) {
     cx = 0
     cy = Math.min(cy + 1, H - 1)
   }
   grid[cy][cx] = ch
-  cx++
+  // The second cell is a spacer so the printed row keeps its column alignment.
+  if (wide && cx + 1 < W) grid[cy][cx + 1] = ' '
+  cx += wide ? 2 : 1
   seen.puts++
 }
 
