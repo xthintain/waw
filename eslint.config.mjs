@@ -92,7 +92,11 @@ export default tseslint.config(
     // 这些文件原先在 Windows 上开发，未被识别为 Node 环境，导致 process/console/fetch
     // 等全局变量全部报 no-undef（并连带 no-console 重复报错）。这里显式声明所需全局，
     // 不引入 globals 依赖（Q71 最少依赖）。
-    files: ['scripts/**/*.mjs', 'tools/**/*.mjs'],
+    // `tui/scripts/*.mjs` is the same kind of file one level down (the build's
+    // post-steps). The pattern is relative to the config, so the bare
+    // `scripts/**` form did not reach it and its `process`/`console` read as
+    // undefined globals.
+    files: ['scripts/**/*.mjs', 'tools/**/*.mjs', 'tui/scripts/**/*.mjs'],
     languageOptions: {
       globals: {
         process: 'readonly',
