@@ -20,6 +20,7 @@ import type { PluginHost } from './host.js'
 import type { MountRequest, PluginLifecycle, ServerRow } from './model.js'
 import type { ServerDraft } from './server-draft.js'
 import type { ModuleHandle } from './module-handle.js'
+import type { ToolHandle } from './tool-handle.js'
 
 /** The ink/React surface a plugin builds its UI from. */
 export interface PluginUIKit {
@@ -53,6 +54,14 @@ export interface PluginApi {
    */
   addServer(draft: ServerDraft & { autoLoad?: boolean }): Promise<{ ok: boolean; reason?: string }>
   /**
+   * Declare tools whose implementation is a function in THIS file.
+   *
+   * The counterpart to `addServer`, and usually the one a plugin wants: no second
+   * program, no child process, no protocol. The tools it registers are ordinary
+   * ones — searched, loaded, gated, listed and switched off like any other.
+   */
+  tools: ToolHandle
+  /**
    * The running program's modules: what exists, what is on, and where a stage
    * may be placed.
    *
@@ -71,6 +80,7 @@ export function createPluginApi(deps: {
   addServer: (
     draft: ServerDraft & { autoLoad?: boolean },
   ) => Promise<{ ok: boolean; reason?: string }>
+  tools: ToolHandle
   modules: ModuleHandle
 }): PluginApi {
   return {
@@ -81,6 +91,7 @@ export function createPluginApi(deps: {
     unmount: (uiId) => deps.host.unmount(uiId),
     servers: () => deps.servers(),
     addServer: (draft) => deps.addServer(draft),
+    tools: deps.tools,
     modules: deps.modules,
   }
 }

@@ -118,19 +118,6 @@ describe('the registry acts on the row under the cursor', () => {
     expect(frame).toMatch(/reload/)
   })
 
-  it('advertises the management keys on the registry screen', async () => {
-    // A binding nobody can discover is a binding nobody uses: the footer is the
-    // only place the registry's keys are named.
-    const { feed } = registryFeed([srv()], { ok: true })
-    const { lastFrame, stdin, unmount } = render(createElement(App, { feed }))
-    await openRegistry(feed, stdin, lastFrame)
-    const frame = lastFrame() ?? ''
-    unmount()
-    expect(frame).toMatch(/on\/off/)
-    expect(frame).toMatch(/remove/)
-    expect(frame).toMatch(/reload/)
-  })
-
   it('shows why the hub refused, instead of failing silently', async () => {
     const reason = '"weather" is disabled'
     const { feed } = registryFeed([srv({ enabled: false })], { ok: false, reason })

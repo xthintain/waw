@@ -14,13 +14,7 @@
 import { commandExists } from './command-exists.js'
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
-import type { ExternTool, PluginServer } from './types.js'
-
-/** The minimal result shape this module returns — text blocks, and whether it failed. */
-export interface ExternCallResult {
-  content: Array<{ type: 'text'; text: string }>
-  isError?: boolean
-}
+import type { ExternCallResult, ExternTool, PluginConnection, PluginServer } from './types.js'
 
 export interface McpConnectionDeps {
   client: Client
@@ -62,7 +56,7 @@ function spawnHint(server: PluginServer): Error | null {
   )
 }
 
-export class McpConnection {
+export class McpConnection implements PluginConnection {
   private readonly client: Client
   private readonly transport: Transport
   private readonly timeoutMs: number

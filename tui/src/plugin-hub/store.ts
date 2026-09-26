@@ -6,6 +6,21 @@
  * is missing or broken costs nothing until something actually asks for its
  * tools.
  *
+ * WHY THE OFF-DECISION IS STORED SEPARATELY FROM THE DECLARATION
+ *
+ * A server a plugin brings is declared BY THE PLUGIN (`api.addServer`), and the
+ * host takes that declaration back when the plugin unloads — which, on a clean
+ * quit, is every single time. So for exactly those servers the declaration is
+ * ephemeral. A switch kept ON the declaration would therefore be erased on the
+ * way out, and the plugin's re-declaration on the next boot would silently turn
+ * the server back on: the user's `d` forgotten, with nothing to explain it.
+ *
+ * So the two are split by OWNERSHIP. The declaration belongs to the plugin and
+ * may come and go; the off-decision belongs to the user and is kept until they
+ * switch the server back on. `remove()` therefore takes the declaration and
+ * leaves the decision alone — a removal says something about the declaration,
+ * not about what the user decided.
+ *
  * Reading is defensive by design. The store is a convenience — losing it costs a
  * re-import; refusing to boot costs the user the tool. So a corrupt file yields
  * an empty list, and a single malformed ENTRY costs only that entry rather than
@@ -55,6 +70,8 @@ export function parsePluginServer(raw: unknown): PluginServer | null {
 
 export class PluginStore {
   private readonly servers = new Map<string, PluginServer>()
+  /** Ids the user switched OFF, kept apart from the declarations they were about. */
+  private readonly disabled = new Set<string>()
 
   constructor(private readonly path: string) {
     this.load()
@@ -73,11 +90,19 @@ export class PluginStore {
     } catch {
       return // unreadable: start empty, never throw
     }
-    const list = (parsed as { servers?: unknown })?.servers
+    const file = parsed as { servers?: unknown; disabled?: unknown }
+    if (Array.isArray(file.disabled)) {
+      for (const id of file.disabled) if (typeof id === 'string' && id) this.disabled.add(id)
+    }
+    const list = file.servers
     if (!Array.isArray(list)) return
     for (const raw of list) {
       const s = parsePluginServer(raw)
-      if (s) this.servers.set(s.id, s) // one bad entry costs only itself
+      if (!s) continue // one bad entry costs only itself
+      // A file written before the split kept the flag on the declaration. Move it
+      // to where it now lives, so an existing /plugins switch keeps working.
+      if (s.enabled === false) this.disabled.add(s.id)
+      this.servers.set(s.id, s)
     }
   }
 
@@ -86,7 +111,14 @@ export class PluginStore {
       mkdirSync(dirname(this.path), { recursive: true })
       writeFileSync(
         this.path,
-        JSON.stringify({ servers: [...this.servers.values()] }, null, 2),
+        JSON.stringify(
+          {
+            servers: [...this.servers.values()].map(({ enabled: _e, ...decl }) => decl),
+            disabled: [...this.disabled],
+          },
+          null,
+          2,
+        ),
         'utf8',
       )
     } catch {
@@ -103,13 +135,36 @@ export class PluginStore {
     return this.servers.get(id)
   }
 
-  /** Add or replace one server by id. */
+  /** The ids the user switched off. Survives the removal of their declarations. */
+  disabledIds(): string[] {
+    return [...this.disabled]
+  }
+
+  /**
+   * Add or replace one server by id.
+   *
+   * The `enabled` flag on the argument is the hub's in-memory way of saying "the
+   * user switched this off", and it is ROUTED rather than stored: onto the
+   * decision set when false, off it when the server comes back on. That keeps one
+   * home for the decision instead of two that could disagree — and it is why a
+   * declaration is never written with the flag.
+   */
   upsert(server: PluginServer): void {
-    this.servers.set(server.id, server)
+    const { enabled, ...declaration } = server
+    this.servers.set(server.id, declaration)
+    if (enabled === false) this.disabled.add(server.id)
+    else this.disabled.delete(server.id)
     this.persist()
   }
 
-  /** Remove one server; true when it was there. */
+  /**
+   * Remove one server's declaration; true when it was there.
+   *
+   * The off-decision is NOT removed with it. This is the path a plugin's own
+   * server takes on every unload, and dropping the decision here is exactly the
+   * bug the split exists to prevent: the plugin re-declares next boot and the
+   * switch would silently be on again.
+   */
   remove(id: string): boolean {
     const had = this.servers.delete(id)
     if (had) this.persist()

@@ -106,9 +106,7 @@ export default function textFilter(api) {
       ),
       // The refusal, in full. Without this the plugin would look identical to
       // one that installed and simply had nothing to do.
-      installed.ok
-        ? null
-        : h(Text, { color: COLORS.warn }, `  refused: ${installed.reason}`),
+      installed.ok ? null : h(Text, { color: COLORS.warn }, `  refused: ${installed.reason}`),
       h(Text, { color: COLORS.dim }, `  pipeline ${PIPELINE}: [${stages.join(' → ')}]`),
       h(Text, { color: COLORS.ink }, `  frames seen ${seen} · masked ${masked}`),
       h(
@@ -119,7 +117,19 @@ export default function textFilter(api) {
     )
   }
 
-  api.mount({ uiId: 'text-filter.panel', slot: 'panel', edge: 'right', render: () => h(Panel) })
+  // `plugin`, `title` and `lifecycle` are what the registry draws the row from —
+  // and `plugin` is what the management keys address: a mount that left it out
+  // would put a blank row in `/plugins` whose `d` key targeted `undefined`.
+  api.mount({
+    uiId: 'text-filter.panel',
+    plugin: api.name,
+    title: 'text-filter',
+    slot: 'panel',
+    edge: 'right',
+    render: () => h(Panel),
+    lifecycle: 'active',
+    pids: [],
+  })
   api.status('text-filter.panel', 'active')
 
   return () => {

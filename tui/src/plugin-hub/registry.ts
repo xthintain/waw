@@ -42,6 +42,18 @@ export class ExternRegistry {
     return this.tools.get(name)
   }
 
+  /**
+   * Drop one tool by name. Returns whether it was there.
+   *
+   * Needed for a SINGLE tool going away while its server stays: a plugin that
+   * withdraws one of its in-process tools is not removing the server. The
+   * server-wide `unregisterServer` is a different act and both are kept.
+   */
+  unregister(name: string): boolean {
+    this.uses.delete(name)
+    return this.tools.delete(name)
+  }
+
   list(): ExternTool[] {
     return [...this.tools.values()]
   }

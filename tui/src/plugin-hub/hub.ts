@@ -12,9 +12,18 @@
  * session may never touch. Failures are per-server: one broken plugin costs only
  * itself, and a later `load` retries it.
  */
-import type { McpConnection, ExternCallResult } from './mcp-client.js'
+import { LocalConnection } from './local-connection.js'
+import { LocalToolTable } from './local-tools.js'
+import type { LocalToolHandler, LocalToolSpec } from './local-tools.js'
 import { ExternRegistry } from './registry.js'
-import type { ExternTool, PluginServer, ServerStatus, ToolBrief } from './types.js'
+import type {
+  ExternCallResult,
+  ExternTool,
+  PluginConnection,
+  PluginServer,
+  ServerStatus,
+  ToolBrief,
+} from './types.js'
 
 export interface LoadResult {
   /** Full definitions — schema included — for the tools now admitted to the run. */
@@ -27,10 +36,14 @@ export interface PluginHubDeps {
   /** Declared servers, from the store. */
   servers: PluginServer[]
   /**
-   * Build a connection for one server. Injected so tests drive the hub with
-   * stubs; production passes the transport factory + MCP client.
+   * Build a connection for one server OVER A WIRE. Injected so tests drive the
+   * hub with stubs; production passes the transport factory + MCP client.
+   *
+   * Never called for `transport: 'local'` — those tools are already in this
+   * process, so the hub builds their connection itself rather than asking how to
+   * reach something that is not being reached.
    */
-  connect: (server: PluginServer) => McpConnection
+  connect: (server: PluginServer) => PluginConnection
   /** Called whenever a server's state changes, for the UI to mirror. */
   onStatus?: (status: ServerStatus) => void
   /**
@@ -43,13 +56,49 @@ export interface PluginHubDeps {
    * server is running when it is not.
    */
   onChange?: (servers: PluginServer[]) => void
+  /**
+   * Ids the user switched off in an earlier session.
+   *
+   * Handed in because the hub has to apply the decision the moment a declaration
+   * ARRIVES, not only to the ones it was constructed with: a plugin declares its
+   * server during load, after boot, and that is precisely the declaration whose
+   * switch would otherwise be forgotten. See `PluginStore` for why the decision
+   * is kept apart from the declaration in the first place.
+   */
+  disabled?: string[]
 }
 
 export class PluginHub {
   private readonly registry = new ExternRegistry()
-  private readonly conns = new Map<string, McpConnection>()
+  private readonly conns = new Map<string, PluginConnection>()
+  /**
+   * The in-process tools, held here rather than injected.
+   *
+   * The hub is the one object that must know about both kinds — it decides which
+   * connection a server gets — so the table it is paired with is its own. Handing
+   * it in would be a second place that knows a local server exists.
+   */
+  private readonly localTools = new LocalToolTable()
   private readonly states = new Map<string, ServerStatus>()
-  /** Tools admitted to the run — the gate `call` enforces. */
+  /**
+   * Tools admitted to the SESSION — the gate `call` enforces.
+   *
+   * Session, not run, and the distinction is the contract this set used to leave
+   * unsaid (an audit flagged it as an open question before the runtime
+   * registration door was opened, rightly: it decides whether a plugin's tool
+   * leaks across runs). Per-session is the deliberate answer:
+   *
+   *   · `tool::load` is the model's admission step, and re-admitting on every
+   *     user message would spend the context budget the search/load split exists
+   *     to protect — the model would re-search and re-load after every turn;
+   *   · a tool a plugin registered is not a LEAK: registering tools is what a
+   *     plugin is for, and it is visible in `/plugins` as a server row the user
+   *     can switch off or remove at any time.
+   *
+   * What is NOT allowed is a name left in here for a tool that no longer exists —
+   * hence every removal path (`unregisterLocalTool`, `unregisterServer`,
+   * `teardown`) deletes from this set as well as the catalogue.
+   */
   private readonly loaded = new Set<string>()
   /**
    * The live declarations. A COPY of what was passed in, not the caller's array:
@@ -59,6 +108,20 @@ export class PluginHub {
    */
   private readonly servers: PluginServer[]
   private readonly deps: PluginHubDeps
+  /**
+   * The user's off-decisions, by server id.
+   *
+   * Held here rather than read from the declaration, because the declaration is
+   * the plugin's and comes and goes: a plugin's server is re-declared on every
+   * load, so a switch stored only on it would be erased by the unload that
+   * precedes every re-declaration. `persist()` is what gets it written; it rides
+   * out on the declarations' `enabled` flag, which `PluginStore.upsert` routes
+   * back to its own home.
+   *
+   * Removal (`removeServer` / `removeServersOf`) does NOT touch this set: taking
+   * a declaration away says nothing about what the user decided.
+   */
+  private readonly off = new Set<string>()
   private disposed = false
   /** In-flight boot starts, so `startAutoLoad` can be awaited to their end. */
   private readonly autoStarts = new Map<string, Promise<{ ok: boolean; reason?: string }>>()
@@ -66,7 +129,8 @@ export class PluginHub {
   constructor(deps: PluginHubDeps) {
     this.servers = [...deps.servers]
     this.deps = deps
-    for (const s of this.servers) this.states.set(s.id, statusOf(s))
+    for (const id of deps.disabled ?? []) this.off.add(id)
+    for (const s of this.servers) this.states.set(s.id, statusOf(s, this.off.has(s.id)))
   }
 
   status(): ServerStatus[] {
@@ -88,17 +152,19 @@ export class PluginHub {
    */
   addServer(server: PluginServer): void {
     const i = this.servers.findIndex((s) => s.id === server.id)
+    // An id the user switched off stays off. Asked of the off-set rather than of
+    // the previous state, because on the boot after an unload there IS no
+    // previous state: the declaration was taken back and this is the plugin
+    // declaring it afresh — the exact moment the answer must come from memory.
+    const wasEnabled = this.states.get(server.id)?.enabled ?? !this.off.has(server.id)
     if (i >= 0) {
       this.servers[i] = server
       this.teardown(server.id)
-      // Preserve the enabled flag: re-declaring a parked plugin must not
-      // silently switch it back on.
-      const wasEnabled = this.states.get(server.id)?.enabled ?? true
       this.servers[i] = { ...server, enabled: wasEnabled }
       this.states.set(server.id, { ...statusOf(server), enabled: wasEnabled })
     } else {
       this.servers.push(server)
-      this.states.set(server.id, statusOf(server))
+      this.states.set(server.id, statusOf(server, !wasEnabled))
     }
     this.deps.onStatus?.(this.states.get(server.id)!)
     this.persist()
@@ -124,11 +190,168 @@ export class PluginHub {
       return { ok: false, reason: `"${id}" is declared in your config file — disable it instead` }
     }
     this.teardown(id)
+    // The functions go too. `teardown` deliberately keeps them — a reload or a
+    // re-enable must find them again — but a REMOVED server is never coming back
+    // through this hub, so keeping them would only be a leak of closures.
+    this.localTools.drop(id)
     this.states.delete(id)
     const i = this.servers.findIndex((s) => s.id === id)
     if (i >= 0) this.servers.splice(i, 1)
     this.persist()
     return { ok: true }
+  }
+
+  /**
+   * Take back every server a plugin declared.
+   *
+   * Called when the plugin is unloaded, and it is the half of unloading that is
+   * easy to forget: the plugin's surface and its stages are visibly gone, so
+   * nothing looks wrong while its tool servers keep answering — and a plugin
+   * reloaded from an edited file would then find the previous run's servers still
+   * standing beside the new ones.
+   *
+   * A config-declared server is skipped: `removeServer` refuses those, and so
+   * does this, rather than working around the refusal it just met.
+   */
+  removeServersOf(plugin: string): string[] {
+    const removed: string[] = []
+    for (const s of [...this.servers]) {
+      if (s.declaredBy !== plugin) continue
+      if (this.removeServer(s.id).ok) removed.push(s.id)
+    }
+    return removed
+  }
+
+  /**
+   * Declare one in-process tool. Server created on first call.
+   *
+   * The server exists from the first registration and is ACTIVE immediately,
+   * because there is nothing to start — so `/plugins` shows the plugin's tools
+   * the moment the plugin registers them rather than parking a row that will
+   * never move. It is otherwise an ordinary server: its tools are catalogued for
+   * `search`, admitted by `load`, refused by `call` until then, switched off by
+   * `setEnabled`, and withdrawn by `removeServer`.
+   *
+   * REFUSES rather than throws. A plugin is user-installed code, and a name clash
+   * with another plugin's tool is an ordinary mistake it should be able to report
+   * in its own panel — not a failed load.
+   */
+  registerLocalTool(
+    serverId: string,
+    serverName: string,
+    spec: LocalToolSpec,
+    handler: LocalToolHandler,
+    declaredBy?: string,
+  ): { ok: boolean; reason?: string } {
+    if (this.disposed) return { ok: false, reason: 'the plugin ecosystem is shut down' }
+    const name = spec.name?.trim()
+    if (!name) return { ok: false, reason: 'a tool needs a name' }
+    if (typeof handler !== 'function') return { ok: false, reason: `"${name}" has no handler` }
+    // Checked BEFORE the server is created, so a refused registration does not
+    // leave an empty server row behind in `/plugins`.
+    const clash = this.registry.get(name)
+    if (clash) {
+      return { ok: false, reason: `"${name}" is already offered by "${clash.serverName}"` }
+    }
+    if (!this.states.get(serverId)?.enabled && this.states.has(serverId)) {
+      // A parked server stays parked: registering into it would switch it back on
+      // through the side door, which is the opposite of what disabling it said.
+      return { ok: false, reason: `"${serverId}" is disabled` }
+    }
+
+    this.localTools.set(serverId, { ...spec, name }, handler)
+    // Parked by the user's DURABLE decision — which, on the boot after an unload,
+    // is the only thing left to ask: there is no previous state, because the
+    // declaration did not survive. The check above cannot answer this one.
+    const parked = !this.states.get(serverId)?.enabled && this.off.has(serverId)
+    const server = this.ensureLocalServer(serverId, serverName, declaredBy)
+    if (parked) {
+      // The row and the handler are kept; only the catalogue place is withheld, so
+      // `search` cannot find what `load` would refuse. Withholding the row instead
+      // (a refusal) would leave a server the user cannot see and therefore cannot
+      // switch back on, and would drop the handler — making the switch one-way.
+      this.setState(serverId, {
+        enabled: false,
+        state: 'idle',
+        toolCount: this.localTools.names(serverId).length,
+        error: undefined,
+      })
+      return { ok: true }
+    }
+    // Live by construction, so the catalogue is updated now rather than at some
+    // later load: `search` must find a tool the moment its plugin offered it.
+    const tool = this.localTools.toolOf(serverId, server.name, name)
+    if (tool && !this.registry.get(name)) this.registry.register(tool)
+    this.setState(serverId, {
+      state: 'active',
+      toolCount: this.localTools.names(serverId).length,
+      error: undefined,
+    })
+    return { ok: true }
+  }
+
+  /** Withdraw one in-process tool: table, catalogue, and the admitted set. */
+  unregisterLocalTool(serverId: string, name: string): { ok: boolean; reason?: string } {
+    if (!this.localTools.delete(serverId, name)) {
+      return { ok: false, reason: `"${name}" is not offered by "${serverId}"` }
+    }
+    this.registry.unregister(name)
+    // Both halves, for the same reason `teardown` does it: a name left in
+    // `loaded` is a gate standing open for a tool that no longer exists.
+    this.loaded.delete(name)
+    const st = this.states.get(serverId)
+    if (st) this.setState(serverId, { toolCount: this.localTools.names(serverId).length })
+    return { ok: true }
+  }
+
+  /**
+   * The declaration for a local server, creating it if this is the first tool.
+   *
+   * Marked active and given its connection here, because "starting" a local
+   * server is not an event — the tools were already in this process. Everything
+   * else (state row, status emission, persistence) is the ordinary path.
+   */
+  private ensureLocalServer(
+    serverId: string,
+    serverName: string,
+    declaredBy?: string,
+  ): PluginServer {
+    const existing = this.servers.find((s) => s.id === serverId)
+    if (existing) {
+      // A connection only appears on the first tool; a reload tears it down
+      // while keeping the declaration, so re-establish it if it is missing.
+      if (!this.conns.has(serverId)) {
+        this.conns.set(serverId, new LocalConnection(existing, this.localTools))
+      }
+      return existing
+    }
+    const server: PluginServer = {
+      id: serverId,
+      name: serverName,
+      transport: 'local',
+      // 'local' means "a plugin in the program's own directory", which is what
+      // `origin` records; the transport already says how it is reached.
+      origin: 'local',
+      ...(declaredBy ? { declaredBy } : {}),
+    }
+    this.servers.push(server)
+    // Not `active` when the user has it switched off: a parked server's tools are
+    // not published (see `registerLocalTool`), so calling it active would draw a
+    // running row over a catalogue that does not contain it.
+    const parked = this.off.has(serverId)
+    this.states.set(serverId, {
+      ...statusOf(server, parked),
+      state: parked ? 'idle' : 'active',
+    })
+    // A parked server gets NO connection, and that is what makes the switch work
+    // both ways: the connection is what `ensureLive` short-circuits on, so giving
+    // one to a parked server would make the later start a no-op and its tools
+    // could never be catalogued. Absent, the re-enable + `load` builds it and
+    // publishes the table's tools.
+    if (!parked) this.conns.set(serverId, new LocalConnection(server, this.localTools))
+    this.deps.onStatus?.(this.states.get(serverId)!)
+    this.persist()
+    return server
   }
 
   /**
@@ -155,6 +378,13 @@ export class PluginHub {
       this.setState(id, { enabled: true })
     }
     if (i >= 0 && writeThrough) {
+      // The decision is remembered in BOTH places on purpose, and they are not
+      // two sources of truth: the flag on the declaration is what `persist` hands
+      // the store, and the store routes it to its own home (see `PluginStore`).
+      // `this.off` is what the hub itself answers from — it has to, because the
+      // declaration may be gone by the time the question is asked again.
+      if (on) this.off.delete(id)
+      else this.off.add(id)
       this.servers[i] = on
         ? stripEnabled(this.servers[i]!)
         : { ...this.servers[i]!, enabled: false }
@@ -353,14 +583,27 @@ export class PluginHub {
     return { ok: false, reason: `not found: no plugin offers "${name}"` }
   }
 
+  /**
+   * How to reach one server.
+   *
+   * The ONLY branch on transport in the hub, and it is the honest one: a local
+   * server is not reached, so there is nothing for the injected factory to build.
+   * Everything after this is transport-blind.
+   */
+  private connectionFor(server: PluginServer): PluginConnection {
+    return server.transport === 'local'
+      ? new LocalConnection(server, this.localTools)
+      : this.deps.connect(server)
+  }
+
   /** Bring one server up (idempotent), cataloguing its tools. */
   private async ensureLive(
     server: PluginServer,
   ): Promise<{ ok: true } | { ok: false; reason: string }> {
     if (this.conns.has(server.id)) return { ok: true }
-    let conn: McpConnection
+    let conn: PluginConnection
     try {
-      conn = this.deps.connect(server)
+      conn = this.connectionFor(server)
       await conn.connect()
       const tools = await conn.listTools()
       // Register only after a clean connect + enumerate, so a half-started
@@ -415,7 +658,7 @@ export class PluginHub {
  * the declaration plus the two facts that are true before anything starts: it is
  * enabled, and it is idle.
  */
-function statusOf(s: PluginServer): ServerStatus {
+function statusOf(s: PluginServer, off = false): ServerStatus {
   return {
     id: s.id,
     name: s.name,
@@ -424,9 +667,12 @@ function statusOf(s: PluginServer): ServerStatus {
     toolCount: 0,
     pids: [],
     // `enabled` is absent on files written before the field existed, and absent
-    // has to keep meaning switched-on.
-    enabled: s.enabled !== false,
+    // has to keep meaning switched-on. `off` is the user's durable decision, which
+    // is the authority whenever the declaration itself says nothing — see the
+    // `off` field on the hub.
+    enabled: s.enabled !== false && !off,
     origin: s.origin,
+    ...(s.declaredBy ? { declaredBy: s.declaredBy } : {}),
   }
 }
 

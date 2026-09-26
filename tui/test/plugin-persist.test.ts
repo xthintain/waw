@@ -6,9 +6,12 @@
  * looks like the removal silently failed. So every mutation the hub offers has
  * to reach `plugins.json` and come back on the next boot.
  *
- * The split that makes this safe: config.json is the user's OWN file and stays
- * read-only (their declarations are merged in, and outrank the store on an id
- * clash); plugins.json is where the program records what it learned.
+ * The split that makes this safe: a server declared in config.json stays THERE —
+ * it is merged in and outranks the store on an id clash, and the store never
+ * claims a copy of it. (config.json is still written, but only with the user's
+ * own settings — the model and `disabledPlugins`; see `saveConfigPatch` in
+ * app.tsx. What it must never receive is a SECOND home for a server the user
+ * put in it.) plugins.json is where the program records what it learned.
  */
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
@@ -16,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PluginStore } from '../src/plugin-hub/store.js'
 import { createPluginHub } from '../src/agent/composition.js'
+import { createToolHandle } from '../src/plugin/tool-handle.js'
 import type { AppConfig } from '../src/config/index.js'
 import type { PluginServer } from '../src/plugin-hub/types.js'
 
@@ -80,12 +84,26 @@ describe('the store round-trips a declaration', () => {
     expect(new PluginStore(storePath()).list().map((s) => s.id)).toEqual(['b'])
   })
 
-  it('round-trips the disabled flag — a parked plugin stays parked', () => {
+  it('round-trips the off-decision — a parked plugin stays parked', () => {
     // Disabled is not deleted: the declaration survives so re-enabling does not
-    // mean re-entering the command and its arguments.
+    // mean re-entering the command and its arguments. The DECISION is stored
+    // apart from the declaration (see `PluginStore`), because a plugin-declared
+    // server loses its declaration on every unload and the switch has to outlive
+    // that — which is the whole reason the two are not one field.
     const store = new PluginStore(storePath())
     store.upsert({ ...srv('parked'), enabled: false })
-    expect(new PluginStore(storePath()).get('parked')?.enabled).toBe(false)
+    const again = new PluginStore(storePath())
+    expect(again.disabledIds()).toEqual(['parked'])
+    expect(again.get('parked')).toBeDefined()
+  })
+
+  it('a removal takes the declaration but leaves the decision', () => {
+    const store = new PluginStore(storePath())
+    store.upsert({ ...srv('gone'), enabled: false })
+    expect(store.remove('gone')).toBe(true)
+    const again = new PluginStore(storePath())
+    expect(again.get('gone')).toBeUndefined()
+    expect(again.disabledIds()).toEqual(['gone'])
   })
 })
 
@@ -120,6 +138,52 @@ describe('the hub persists what it is told to', () => {
     hub.setEnabled('noisy', false)
     hub.setEnabled('noisy', true)
     expect(createPluginHub(cfg()).status()[0]!.enabled).toBe(true)
+  })
+
+  it('keeps a plugin-declared server switched off across an unload', () => {
+    // What a plugin's own server actually goes through: the plugin declares it,
+    // the user switches it off, and then the HOST takes the declaration back when
+    // the plugin unloads — on a clean quit, every single time (a hard kill is the
+    // only reason it would not). A switch stored only on that declaration would be
+    // erased right here, and the plugin's re-declaration next boot would silently
+    // turn the server back on: the user's `d` forgotten, with nothing to explain it.
+    const hub = createPluginHub(cfg())
+    const declared = { ...srv('from-plugin'), declaredBy: 'p' }
+    hub.addServer(declared)
+    hub.setEnabled('from-plugin', false)
+    expect(hub.removeServersOf('p')).toEqual(['from-plugin'])
+
+    // Next boot, and the plugin declares it again — as it does on every load.
+    const next = createPluginHub(cfg())
+    next.addServer(declared)
+    expect(next.status().map((s) => [s.id, s.enabled])).toEqual([['from-plugin', false]])
+  })
+
+  it('keeps an in-process server switched off when its plugin re-registers it', async () => {
+    // The harsher form of the same case. A plugin's in-process tools are FUNCTIONS
+    // in its own file, so re-registering them on load is not avoidable — and their
+    // declaration cannot even be stored (`transport: 'local'` is session-scoped by
+    // design). The off-decision is the only thing that can carry across, which is
+    // exactly why it is stored apart from the declaration.
+    const hub = createPluginHub(cfg())
+    const h = createToolHandle({ plugin: 'p', serverId: 'plugin:p', sink: hub })
+    expect(h.register({ name: 'demo::now' }, () => 'now').ok).toBe(true)
+    hub.setEnabled('plugin:p', false)
+    expect(hub.removeServersOf('p')).toEqual(['plugin:p'])
+
+    const next = createPluginHub(cfg())
+    const h2 = createToolHandle({ plugin: 'p', serverId: 'plugin:p', sink: next })
+    expect(h2.register({ name: 'demo::now' }, () => 'now').ok).toBe(true)
+    // Parked: the row exists and says so, and the tool is out of the CATALOGUE —
+    // not merely unadvertised, which `search` would still find.
+    expect(next.status().map((s) => [s.id, s.enabled])).toEqual([['plugin:p', false]])
+    expect(next.search('demo::now')).toEqual([])
+
+    // The switch still works the other way, which is what the row is for: on, then
+    // loaded, and the tool answers from the handler its plugin just re-registered.
+    next.setEnabled('plugin:p', true)
+    await next.load(['demo::now'])
+    expect(next.search('demo::now').map((t) => t.name)).toEqual(['demo::now'])
   })
 })
 

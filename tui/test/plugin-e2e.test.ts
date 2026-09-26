@@ -13,6 +13,7 @@
 import { describe, expect, it } from 'vitest'
 import { createComposition } from '../src/agent/composition.js'
 import { PluginHub } from '../src/plugin-hub/hub.js'
+import { createToolHandle } from '../src/plugin/tool-handle.js'
 import type { AppConfig } from '../src/config/index.js'
 import type { McpConnection } from '../src/plugin-hub/mcp-client.js'
 import type { ToolContext } from '../src/agent/types.js'
@@ -200,5 +201,228 @@ describe('plugin ecosystem — the full flow through the real composition', () =
     await c.executor.call('tool::load', { names: ['get_weather'] }, ctx())
     await c.plugins.dispose()
     expect(closed).toBe(1)
+  })
+})
+
+/**
+ * In-process tools — the same flow, with no server behind it.
+ *
+ * The point of these is that NOTHING here is a special path: the tool a plugin
+ * registers as a function is found by `search`, admitted by `load`, gated before
+ * that, advertised in `tools[]`, listed as a server row, switched off by its
+ * server's toggle and withdrawn with it. If any of that needed a branch, the
+ * local tools would be a second ecosystem rather than the same one.
+ */
+describe('plugin ecosystem — tools a plugin implements in process', () => {
+  /** A handle for `probe`, built exactly as the feed builds one. */
+  function handleFor(hub: PluginHub, plugin = 'probe') {
+    return createToolHandle({ plugin, serverId: `plugin:${plugin}`, sink: hub })
+  }
+
+  const composeLocal = () => {
+    const hub = new PluginHub({ servers: [], connect: () => fakeConn('unused') })
+    return { c: createComposition(cfg(), { plugins: hub }), hub }
+  }
+
+  it('catalogues the tool and shows its server, with no process started', () => {
+    const { c, hub } = composeLocal()
+    const res = handleFor(hub).register(
+      { name: 'count_letters', description: 'Count the letters in a word' },
+      ({ word }) => String(String(word ?? '').length),
+    )
+    expect(res.ok).toBe(true)
+    // The server row exists and is ACTIVE — nothing connects, so nothing is idle.
+    const rows = hub.status()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      id: 'plugin:probe',
+      transport: 'local',
+      state: 'active',
+      toolCount: 1,
+    })
+    // The catalogue knows it, so a search finds it, but the model does not have it yet.
+    expect(c.toolsOpenAi().map((t) => t.function.name)).not.toContain('count_letters')
+  })
+
+  it('a plain string return becomes a text result', async () => {
+    const { c, hub } = composeLocal()
+    handleFor(hub).register({ name: 'shout' }, ({ text }) => String(text).toUpperCase())
+    await c.executor.call('tool::load', { names: ['shout'] }, ctx())
+    const r = await c.executor.call('shout', { text: 'hi' }, ctx())
+    expect(r.isError).toBeFalsy()
+    expect(textOf(r)).toBe('HI')
+  })
+
+  it('runs the whole searched → loaded → called flow', async () => {
+    const { c, hub } = composeLocal()
+    handleFor(hub).register(
+      {
+        name: 'count_letters',
+        description: 'Count letters',
+        inputSchema: { type: 'object', properties: { word: { type: 'string' } } },
+      },
+      ({ word }) => String(String(word ?? '').length),
+    )
+    const found = JSON.parse(textOf(await c.executor.call('tool::search', { q: 'letters' }, ctx())))
+    expect(found.hits[0].name).toBe('count_letters')
+
+    // The gate, unchanged: callable only after load.
+    expect(textOf(await c.executor.call('count_letters', { word: 'abcd' }, ctx()))).toMatch(
+      /tool::load/,
+    )
+
+    const loaded = JSON.parse(
+      textOf(await c.executor.call('tool::load', { names: ['count_letters'] }, ctx())),
+    )
+    expect(loaded.loaded[0].inputSchema.properties).toHaveProperty('word')
+    expect(c.toolsOpenAi().map((t) => t.function.name)).toContain('count_letters')
+
+    const r = await c.executor.call('count_letters', { word: 'abcd' }, ctx())
+    expect(textOf(r)).toBe('4')
+  })
+
+  it('a handler that throws is a tool error, not a run failure', async () => {
+    const { c, hub } = composeLocal()
+    handleFor(hub).register({ name: 'explode' }, () => {
+      throw new Error('boom')
+    })
+    await c.executor.call('tool::load', { names: ['explode'] }, ctx())
+    const r = await c.executor.call('explode', {}, ctx())
+    expect(r.isError).toBe(true)
+    expect(textOf(r)).toMatch(/boom/)
+  })
+
+  it('refuses a name another tool already has, and names the owner', () => {
+    const { hub } = composeLocal()
+    // An MCP tool first — the clash is across KINDS, which is the case that
+    // matters: a local tool must not silently shadow a remote one.
+    hub.addServer({
+      id: 'weather',
+      name: 'weather',
+      transport: 'stdio',
+      command: 'x',
+      origin: 'config',
+    })
+    hub.registerLocalTool('plugin:probe', 'probe', { name: 'take_it' }, async () => ({
+      content: [],
+    }))
+    // Same catalogue, so the second registration is refused rather than replacing.
+    const dupe = hub.registerLocalTool('plugin:other', 'other', { name: 'take_it' }, async () => ({
+      content: [],
+    }))
+    expect(dupe).toMatchObject({ ok: false })
+    expect(dupe.reason).toMatch(/already offered/)
+  })
+
+  it('a second plugin registers under its own server, and both coexist', async () => {
+    const { c, hub } = composeLocal()
+    handleFor(hub, 'alpha').register({ name: 'a_tool' }, () => 'a')
+    handleFor(hub, 'beta').register({ name: 'b_tool' }, () => 'b')
+    expect(
+      hub
+        .status()
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(['plugin:alpha', 'plugin:beta'])
+
+    await c.executor.call('tool::load', { names: ['a_tool', 'b_tool'] }, ctx())
+    expect(textOf(await c.executor.call('a_tool', {}, ctx()))).toBe('a')
+    expect(textOf(await c.executor.call('b_tool', {}, ctx()))).toBe('b')
+  })
+
+  it('unregistering one tool leaves the server and its siblings standing', async () => {
+    const { c, hub } = composeLocal()
+    const h = handleFor(hub)
+    h.register({ name: 'keep_me' }, () => 'k')
+    h.register({ name: 'drop_me' }, () => 'd')
+    await c.executor.call('tool::load', { names: ['keep_me', 'drop_me'] }, ctx())
+
+    expect(h.unregister('drop_me')).toMatchObject({ ok: true })
+    expect(c.toolsOpenAi().map((t) => t.function.name)).not.toContain('drop_me')
+    // The gate for the withdrawn name is CLOSED, not merely unadvertised.
+    const gone = await c.executor.call('drop_me', {}, ctx())
+    expect(gone.isError).toBe(true)
+    // And the sibling still runs.
+    expect(textOf(await c.executor.call('keep_me', {}, ctx()))).toBe('k')
+
+    expect(h.unregister('drop_me')).toMatchObject({ ok: false })
+    expect(h.names()).toEqual(['keep_me'])
+  })
+
+  it('the server toggle parks the tools and switching back restores them', async () => {
+    const { c, hub } = composeLocal()
+    handleFor(hub).register({ name: 'count_letters' }, ({ word }) => String(String(word).length))
+    await c.executor.call('tool::load', { names: ['count_letters'] }, ctx())
+
+    hub.setEnabled('plugin:probe', false)
+    // Withdrawn from the catalogue AND the gate: search finds nothing, the call fails.
+    const afterOff = JSON.parse(
+      textOf(await c.executor.call('tool::search', { q: 'count' }, ctx())),
+    )
+    expect(afterOff.count).toBe(0)
+    expect(c.toolsOpenAi().map((t) => t.function.name)).not.toContain('count_letters')
+
+    hub.setEnabled('plugin:probe', true)
+    // Re-enabled is not re-loaded: the tool is catalogued again on the next load,
+    // exactly as a parked MCP server's would be.
+    const re = await c.executor.call('tool::load', { names: ['count_letters'] }, ctx())
+    expect(re.isError).toBeFalsy()
+    expect(textOf(await c.executor.call('count_letters', { word: 'abc' }, ctx()))).toBe('3')
+  })
+
+  it('unloading the plugin takes its tools and its server back', async () => {
+    const { c, hub } = composeLocal()
+    handleFor(hub, 'probe').register({ name: 'count_letters' }, () => 'x')
+    await c.executor.call('tool::load', { names: ['count_letters'] }, ctx())
+    expect(hub.status()).toHaveLength(1)
+
+    const removed = hub.removeServersOf('probe')
+    expect(removed).toEqual(['plugin:probe'])
+    expect(hub.status()).toHaveLength(0)
+    expect(c.toolsOpenAi().map((t) => t.function.name)).not.toContain('count_letters')
+    // The catalogue is empty again, so a search is not merely empty of hits — it
+    // is empty of the tool, which is the difference between parked and removed.
+    const found = JSON.parse(textOf(await c.executor.call('tool::search', { q: 'count' }, ctx())))
+    expect(found.count).toBe(0)
+  })
+
+  it('leaves another plugin’s tools alone when one is unloaded', async () => {
+    const { hub } = composeLocal()
+    handleFor(hub, 'alpha').register({ name: 'a_tool' }, () => 'a')
+    handleFor(hub, 'beta').register({ name: 'b_tool' }, () => 'b')
+    expect(hub.removeServersOf('alpha')).toEqual(['plugin:alpha'])
+    expect(hub.status().map((s) => s.name)).toEqual(['beta'])
+    expect(hub.search('b_tool').map((h) => h.name)).toEqual(['b_tool'])
+  })
+
+  it('a reload re-reads the table, so a tool added since shows up', async () => {
+    const { c, hub } = composeLocal()
+    const h = handleFor(hub)
+    h.register({ name: 'first' }, () => '1')
+    await c.executor.call('tool::load', { names: ['first'] }, ctx())
+
+    // The plugin registers a second tool later — a panel offering a command it
+    // only just became able to run, say.
+    h.register({ name: 'second' }, () => '2')
+    await hub.reload('plugin:probe')
+    // Both are catalogued again by the reload, not just the new one.
+    expect(
+      hub
+        .search('')
+        .map((x) => x.name)
+        .sort(),
+    ).toEqual(['first', 'second'])
+    const loaded = await c.executor.call('tool::load', { names: ['second'] }, ctx())
+    expect(loaded.isError).toBeFalsy()
+    expect(textOf(await c.executor.call('second', {}, ctx()))).toBe('2')
+  })
+
+  it('dispose leaves nothing running, and a local server has nothing to close', async () => {
+    const { hub } = composeLocal()
+    handleFor(hub).register({ name: 'count_letters' }, () => 'x')
+    await hub.dispose()
+    expect(hub.status()[0]!.state).toBe('done')
+    // Registering after shutdown is refused rather than half-done.
+    expect(handleFor(hub).register({ name: 'late' }, () => 'y')).toMatchObject({ ok: false })
   })
 })

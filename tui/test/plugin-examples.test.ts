@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { loadPlugins } from '../src/plugin/loader.js'
 import { PluginModuleBridge } from '../src/plugin/module-bridge.js'
+import { createToolHandle } from '../src/plugin/tool-handle.js'
 import type { AnyChain } from '../src/plugin/module-bridge.js'
 import { ModuleRegistry } from '../src/core/registry.js'
 import { createChain } from '../src/core/chain.js'
@@ -120,6 +121,12 @@ function loaderFor(
     // The real seam, per plugin, exactly as the app wires it.
     modules: (name) => bridge.handle(name),
     removeStages: (name) => void bridge.removeAllFor(name),
+    // Also per plugin, and also exactly as the app wires it (feed.ts): one server
+    // per plugin, id-prefixed so it cannot collide with a hand-declared one. The
+    // HUB is the sink — it satisfies `LocalToolSink` structurally, which is the
+    // seam that keeps the plugin layer off the ecosystem's types.
+    tools: (name) => createToolHandle({ plugin: name, serverId: `plugin:${name}`, sink: hub }),
+    removeServers: (name) => void hub.removeServersOf(name),
   })
 }
 
@@ -128,7 +135,12 @@ describe('layout-showcase', () => {
     const { host, mounted, statuses } = spyHost()
     const hub = realHub()
     const res = await loaderFor(hub, installedExamples(), host)
-    expect(res.loaded.sort()).toEqual(['echo-tools', 'layout-showcase', 'text-filter'])
+    expect(res.loaded.sort()).toEqual([
+      'echo-tools',
+      'in-process-tools',
+      'layout-showcase',
+      'text-filter',
+    ])
     expect(res.failed).toEqual([])
 
     // Both plugins mount a panel — that is the slot a plugin UI reaches the
@@ -316,5 +328,123 @@ describe('text-filter', () => {
       ).lastFrame() ?? ''
     expect(frame).toContain('NOT installed')
     expect(frame).toContain('refused')
+  })
+})
+
+/**
+ * in-process-tools — the two seams added after the audit.
+ *
+ * The other examples cover the two ways a plugin could already take part: a UI
+ * surface, and a tool reached through an MCP SERVER it spawns. This one covers
+ * the doors that were missing, and they are the ones almost every plugin wants:
+ *
+ *   · `api.tools.register` — a tool that is a FUNCTION, with no process, no
+ *     protocol and no second file. Before it, "add one function" meant writing a
+ *     program and speaking JSON-RPC to it, which is why `echo-tools` is two files.
+ *   · the `toolCall` pipeline — a stage that sees every tool call the agent makes.
+ *     `itemToBlock` covered what the model SAID; nothing covered what it DID.
+ *
+ * Both are checked against the REAL hub here, because the claim is precisely that
+ * an in-process tool is not a second-class one: it must search, load, gate and
+ * count exactly like a server's tool does.
+ */
+describe('in-process-tools', () => {
+  it('offers its tools with no child process behind them', async () => {
+    const { host } = spyHost()
+    const hub = realHub()
+    const res = await loaderFor(hub, installedExamples(), host)
+    expect(res.failed).toEqual([])
+
+    expect(hub.search('demo::base64').map((t) => t.name)).toContain('demo::base64')
+    const row = hub.status().find((s) => s.id === 'plugin:in-process-tools')
+    expect(row).toMatchObject({ state: 'active', toolCount: 2 })
+    // The point of the whole door: a tool without a process. `echo-tools` shows
+    // the pids column filled; this one is the contrast that proves the column
+    // means what it says.
+    expect(row!.pids).toEqual([])
+    res.dispose()
+  })
+
+  it('goes through the same search → load → call gate as any other tool', async () => {
+    const { host } = spyHost()
+    const hub = realHub()
+    const res = await loaderFor(hub, installedExamples(), host)
+
+    // Refused until admitted — the gate is the context-budget mechanism and an
+    // in-process tool does not get to skip it. (The hub THROWS here; the executor
+    // is what turns that rejection into a result the model reads.)
+    await expect(hub.call('demo::base64', { text: 'hi' })).rejects.toThrow(/tool::load/)
+
+    await hub.load(['demo::base64'])
+    const out = await hub.call('demo::base64', { text: 'hi' })
+    expect(out.content.map((c) => c.text).join('')).toBe('aGk=')
+    res.dispose()
+  })
+
+  it('reports a handler that throws as a readable tool error', async () => {
+    // The contract a local handler shares with an MCP one. A demo that only ever
+    // succeeded would leave the failure path undocumented.
+    const { host } = spyHost()
+    const hub = realHub()
+    const res = await loaderFor(hub, installedExamples(), host)
+    await hub.load(['demo::base64'])
+    await expect(hub.call('demo::base64', {})).rejects.toThrow(/needs a "text" string/)
+    res.dispose()
+  })
+
+  it('installs a stage into the toolCall pipeline, and sees a real call', async () => {
+    // The second seam. A chain standing in for the executor's, with a terminal
+    // that returns a real RESULT shape — the stage awaits it and inspects
+    // `isError`, so a stub returning a bare string would test the stub.
+    const chain = createChain<
+      { name: string },
+      Promise<{ content: Array<{ type: 'text'; text: string }> }>
+    >((call) => Promise.resolve({ content: [{ type: 'text', text: `ran ${call.name}` }] }))
+    const { host, mounted } = spyHost()
+    const hub = realHub()
+    const res = await loaderFor(hub, installedExamples(), host, [], {
+      chains: () => ({ toolCall: chain as unknown as AnyChain }),
+    })
+    expect(res.failed).toEqual([])
+    expect(chain.ids()).toEqual(['in-process-tools.audit'])
+
+    // A call goes through the plugin's stage on its way to the router…
+    const out = await chain.run({ name: 'misc::echo' })
+    expect(out.content[0]!.text).toBe('ran misc::echo')
+
+    // …and the panel SAYS SO, which is the only place the count is observable.
+    // Rendering rather than reading the element tree: the text lives in props that
+    // only a render resolves.
+    const panel = mounted.find((m) => m.uiId === 'in-process-tools.panel')!
+    const { render } = await import('ink-testing-library')
+    const { createElement } = await import('react')
+    const frame =
+      render(
+        createElement(() => panel.render({ lifecycle: 'active', pids: [], close: () => {} })),
+      ).lastFrame() ?? ''
+    expect(frame).toContain('calls seen: 1')
+    expect(frame).toContain('misc::echo')
+    res.dispose()
+  })
+
+  it('takes its stage and its tools back on unload', async () => {
+    const chain = createChain<
+      { name: string },
+      Promise<{ content: Array<{ type: 'text'; text: string }> }>
+    >((call) => Promise.resolve({ content: [{ type: 'text', text: `ran ${call.name}` }] }))
+    const { host } = spyHost()
+    const hub = realHub()
+    const res = await loaderFor(hub, installedExamples(), host, [], {
+      chains: () => ({ toolCall: chain as unknown as AnyChain }),
+    })
+    expect(hub.search('demo::now').map((t) => t.name)).toContain('demo::now')
+
+    res.dispose()
+    // An unloaded plugin leaves both the pipeline and the catalogue as it found
+    // them — a withdrawn tool left in the catalogue is the worse half, because the
+    // model would keep calling something that can no longer answer.
+    expect(chain.ids()).toEqual([])
+    expect(hub.search('demo::now')).toEqual([])
+    expect(hub.status().find((s) => s.id === 'plugin:in-process-tools')).toBeUndefined()
   })
 })

@@ -78,29 +78,74 @@ describe('toggling a server on and off', () => {
   it('records the intent for the row under the cursor', () => {
     const s = open([srv()], 0)
     const after = run(s, 'd')
-    // The reducer stays pure: it records WHAT to do, the App performs it.
-    expect(after.pluginOp).toEqual({ op: 'toggle', id: 'weather' })
+    // The reducer stays pure: it records WHAT to do, the App performs it. The
+    // `target` says WHICH owner performs it — the hub holds servers, the loader
+    // holds plugin files, and they are not the same machinery.
+    expect(after.pluginOp).toEqual({ op: 'toggle', target: 'server', id: 'weather' })
+  })
+})
+
+describe('a mounted UI is a plugin FILE, and the keys reach it', () => {
+  const openUI = (): AppState => ({
+    ...initialState(),
+    overlay: PLUGIN_REGISTRY_UI,
+    plugins: { inbox: ui() },
   })
 
-  it('does nothing when the cursor is on a mounted UI, which is not a server', () => {
-    // A UI plugin has no `enabled` flag; offering the key there would either
-    // throw or silently disable something else. Silence would read as a broken
-    // key, so the refusal names the key that DOES work on this row.
-    const s: AppState = {
-      ...initialState(),
-      overlay: PLUGIN_REGISTRY_UI,
-      plugins: { inbox: ui() },
-    }
-    const after = run(s, 'd')
+  it('d unloads it, addressing the loader rather than the hub', () => {
+    // A mounted UI has no `enabled` flag to flip — it has a FILE. Switching it
+    // off means unloading it, which is the loader's verb, so the intent must
+    // carry the plugin's name and not a server id.
+    const after = run(openUI(), 'd')
+    expect(after.pluginOp).toEqual({ op: 'toggle', target: 'ui', name: 'defect' })
+    expect(after.pluginNotice).toBeNull()
+  })
+
+  it('r re-reads the file, so an edit lands without a restart', () => {
+    expect(run(openUI(), 'r').pluginOp).toEqual({ op: 'reload', target: 'ui', name: 'defect' })
+  })
+
+  it('refuses x, because removing it would mean deleting the user’s file', () => {
+    // A registry key one keystroke away from rewriting the user's disk is the
+    // thing this refusal exists to prevent. It points at the key that works.
+    const after = run(openUI(), 'x')
     expect(after.pluginOp).toBeNull()
-    expect(after.pluginNotice).toMatch(/enter/i)
+    expect(after.pluginNotice).toMatch(/disable it instead/i)
+  })
+})
+
+describe('a plugin file with no UI of its own still has a row', () => {
+  /** A plugin that is off: nothing mounted, nothing running — only this row. */
+  const openOff = (state: 'disabled' | 'failed' = 'disabled'): AppState => ({
+    ...initialState(),
+    overlay: PLUGIN_REGISTRY_UI,
+    pluginFiles: [{ name: 'quiet', state }],
+  })
+
+  it('is reachable by the cursor, so the switch can be turned back', () => {
+    // The whole reason the loader reports a file list: a plugin that mounted
+    // nothing appears NOWHERE else, so without this row switching it off would
+    // make it vanish with no way to switch it back on.
+    const after = run(openOff(), 'd')
+    expect(after.pluginOp).toEqual({ op: 'toggle', target: 'ui', name: 'quiet' })
+  })
+
+  it('loads on enter, which is the only reading of "open" it has', () => {
+    const s = openOff()
+    const after = keyToActions({ return: true } as KeyEvent, s).reduce(appReducer, s)
+    expect(after.pluginOp).toEqual({ op: 'toggle', target: 'ui', name: 'quiet' })
+  })
+
+  it('retries a failed one with the same key that loads a disabled one', () => {
+    const after = run(openOff('failed'), 'd')
+    expect(after.pluginOp).toEqual({ op: 'toggle', target: 'ui', name: 'quiet' })
   })
 })
 
 describe('removing a server', () => {
   it('records a remove intent', () => {
     const s = open([srv()], 0)
-    expect(run(s, 'x').pluginOp).toEqual({ op: 'remove', id: 'weather' })
+    expect(run(s, 'x').pluginOp).toEqual({ op: 'remove', target: 'server', id: 'weather' })
   })
 
   it('is not offered for a config-declared server, and says so', () => {
@@ -115,12 +160,12 @@ describe('removing a server', () => {
 describe('reloading a server', () => {
   it('records a reload intent', () => {
     const s = open([srv()], 0)
-    expect(run(s, 'r').pluginOp).toEqual({ op: 'reload', id: 'weather' })
+    expect(run(s, 'r').pluginOp).toEqual({ op: 'reload', target: 'server', id: 'weather' })
   })
 
   it('is offered for a failed server — that is what retry means', () => {
     const s = open([srv({ state: 'error', error: 'boom' })], 0)
-    expect(run(s, 'r').pluginOp).toEqual({ op: 'reload', id: 'weather' })
+    expect(run(s, 'r').pluginOp).toEqual({ op: 'reload', target: 'server', id: 'weather' })
   })
 })
 

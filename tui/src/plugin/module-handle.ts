@@ -54,10 +54,11 @@ export interface StageSpec<I = any, O = any> {
  * The pipelines a plugin may insert into.
  *
  * Named rather than dynamic: a plugin asks for `'itemToBlock'` and gets the
- * chain that turns an LLM stream item into a block, or `undefined` if this build
- * has no such chain. A free-form lookup by string would let a typo read as "this
- * version has no such pipeline", which is a silent no-op — the worst outcome for
- * something a plugin is trying to install.
+ * chain that turns an LLM stream item into a block, or `'toolCall'` and gets the
+ * one every tool call is routed through, or `undefined` if this build has no such
+ * chain. A free-form lookup by string would let a typo read as "this version has
+ * no such pipeline", which is a silent no-op — the worst outcome for something a
+ * plugin is trying to install.
  */
 export interface ModuleHandle {
   /** Every module the program is built from. */

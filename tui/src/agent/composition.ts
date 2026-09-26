@@ -12,6 +12,7 @@ import { registerEchoTool } from './tools/echo.js'
 import { registerAskHumanTool } from './tools/ask-human.js'
 import { registerToolSearchLoadTools } from './tools/tool-search-load.js'
 import { buildSystemPrompt } from './system-prompt.js'
+import { resolveShellTarget } from './shell-target.js'
 import { collectAgentsMd } from './agents-md.js'
 import { runAgent, defaultItemChain } from './runner.js'
 import { PluginStore } from '../plugin-hub/store.js'
@@ -122,6 +123,10 @@ export function createPluginHub(
     servers,
     onStatus,
     onChange: persist,
+    // The user's off-decisions, from the store. Handed in rather than left to be
+    // read off the declarations, because the declarations of exactly the servers
+    // that need it are the ones that do NOT survive (see `PluginStore`).
+    disabled: store.disabledIds(),
     connect: (server) =>
       new McpConnection(server, {
         client: new Client({ name: 'waw-tui', version: '1.0.0' }),
@@ -271,13 +276,6 @@ export function createComposition(
         : block
     },
   })
-  const chains = (): Record<string, AnyChain | undefined> => ({ itemToBlock })
-  const moduleBridge = new PluginModuleBridge({
-    registry: modules,
-    chains,
-    ...(opts.onModuleRefusal ? { onRefusal: opts.onModuleRefusal } : {}),
-  })
-
   const llm = resolveLlm(config, opts.reasoningEffort)
 
   /**
@@ -334,6 +332,33 @@ export function createComposition(
   const surface = new RunToolSurface(registry, connectors.extern, toolGate)
   const executor = new ToolExecutor(registry, surface, connectors.extern)
 
+  /**
+   * The named pipelines a plugin may insert into.
+   *
+   * BUILT DOWN HERE, AFTER the executor, and that is not tidiness: `toolCall` is
+   * the executor's own chain (`executor.toolCall`), so a bag assembled above it
+   * could not name it. The two things that consume this bag — the module bridge
+   * and the run loop — both take it as a FUNCTION (`chains()`), called long after
+   * this line, so their being written earlier would not have worked either; the
+   * bag has to be honest about what exists at the moment someone asks.
+   *
+   * Both entries are wrapped, so each is a seam a plugin can reach:
+   *
+   *   · `itemToBlock` — what the model SAID: stream item in, renderable block out.
+   *   · `toolCall`    — what the model DID: name+args in, result out. New here,
+   *     and the reason the ecosystem is now whole: before it, a plugin could see
+   *     the transcript but not touch a single tool call.
+   */
+  const chains = (): Record<string, AnyChain | undefined> => ({
+    itemToBlock,
+    toolCall: executor.toolCall,
+  })
+  const moduleBridge = new PluginModuleBridge({
+    registry: modules,
+    chains,
+    ...(opts.onModuleRefusal ? { onRefusal: opts.onModuleRefusal } : {}),
+  })
+
   // The shell tool is ALWAYS registered, and that is a change: it used to be
   // conditional on `modules.has('shell')`, which was read while the registry was
   // still empty — the manager fills it later, when `bootstrap` hands it over. So
@@ -351,7 +376,13 @@ export function createComposition(
 
   const md = collectAgentsMd(config.workspaceRoot)
   const mdBlock = md.map((d) => `### ${d.path}\n${d.content}`).join('\n\n')
-  const systemPrompt = buildSystemPrompt({ workspaceRoot: config.workspaceRoot })
+  // The shell is resolved once, here, and handed to both the prompt and the tool
+  // description — the two places the model learns what syntax to write. Reading it
+  // separately in each is how they came to disagree with the shell that actually ran.
+  const systemPrompt = buildSystemPrompt({
+    workspaceRoot: config.workspaceRoot,
+    shell: resolveShellTarget(),
+  })
   // Through the CONNECTOR, so the prompt module's switch means something: with it
   // off the project block (AGENTS.md / CLAUDE.md) is not injected and the model
   // sees only the base instructions. Done HERE rather than inside

@@ -13,7 +13,7 @@
  *     threw gets that surface taken back down: a pane pointing at a render that
  *     does not exist is worse than no pane.
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { loadPlugins } from '../src/plugin/loader.js'
@@ -183,6 +183,179 @@ describe('disposing what was loaded', () => {
     expect(() => res.dispose()).not.toThrow()
     expect(globalThis.__bTorn).toBe(true)
   })
+
+  it('takes back the servers a plugin declared, on top of its stages', async () => {
+    // The invisible half: a plugin whose panel is gone looks unloaded while its
+    // tool servers keep answering. The host does this, not the plugin's own
+    // cleanup, for the same reason stages are the host's job.
+    const { host } = spyHost()
+    const dir = pluginDir({
+      'brings-stuff.plugin.mjs': `export default () => () => {}`,
+    })
+    const dropped: string[] = []
+    const stages: string[] = []
+    const res = await loadPlugins({
+      ...deps(host, dir),
+      removeStages: (n) => void stages.push(n),
+      removeServers: (n) => void dropped.push(n),
+    })
+    res.dispose()
+    expect(stages).toEqual(['brings-stuff'])
+    expect(dropped).toEqual(['brings-stuff'])
+  })
+})
+
+describe('a plugin is a thing you can switch off', () => {
+  /**
+   * A plugin that records that its top level ran.
+   *
+   * The point of every "off" assertion below is that a switched-off plugin's
+   * CODE does not run — not that it runs and then declines to draw. A plugin is
+   * third-party code, so importing it to ask whether it should be imported would
+   * defeat the switch entirely.
+   */
+  const marks = (name: string) =>
+    `globalThis.__ran_${name} = true; export default (api) => {
+       api.mount({ uiId: '${name}.panel', plugin: '${name}', title: 't', slot: 'panel', lifecycle: 'active', pids: [], render: () => null })
+     }`
+
+  it('does not import a plugin the user switched off', async () => {
+    const { host } = spyHost()
+    const dir = pluginDir({ 'off.plugin.mjs': marks('off') })
+    const res = await loadPlugins({ ...deps(host, dir), disabled: ['off'] })
+    expect(res.disabled).toEqual(['off'])
+    expect(res.loaded).toEqual([])
+    expect(res.failed).toEqual([])
+    // The assertion the whole design turns on.
+    expect((globalThis as Record<string, unknown>).__ran_off).toBeUndefined()
+  })
+
+  it('still reports it, so the switch has something to turn back on', async () => {
+    // A disabled plugin mounts nothing and starts nothing, so this list is the
+    // ONLY place it exists. Without it, `d` would delete the row it acted on.
+    const { host } = spyHost()
+    const dir = pluginDir({ 'off.plugin.mjs': marks('off'), 'on.plugin.mjs': marks('on') })
+    const res = await loadPlugins({ ...deps(host, dir), disabled: ['off'] })
+    expect(res.control.list()).toEqual([
+      { name: 'off', file: 'off.plugin.mjs', state: 'disabled' },
+      { name: 'on', file: 'on.plugin.mjs', state: 'loaded' },
+    ])
+  })
+
+  it('loads one that was off, from the file', async () => {
+    const { host, mounted } = spyHost()
+    const dir = pluginDir({ 'off.plugin.mjs': marks('off') })
+    const res = await loadPlugins({ ...deps(host, dir), disabled: ['off'] })
+    expect(await res.control.enable('off')).toEqual({ ok: true })
+    expect(res.control.list()[0]).toMatchObject({ state: 'loaded' })
+    expect(mounted.map((m) => m.uiId)).toEqual(['off.panel'])
+  })
+
+  it('unloads one: its UI, its stages, its servers, and its own teardown', async () => {
+    // The four things a plugin can leave behind. Missing any one of them leaves
+    // the program holding something it cannot explain — which is why the loader
+    // does the first three itself rather than trusting the plugin's cleanup.
+    const { host, mounted, unmounted } = spyHost()
+    const dir = pluginDir({
+      'p.plugin.mjs': `export default (api) => {
+        globalThis.__torn = false
+        api.mount({ uiId: 'p.panel', plugin: 'p', title: 't', slot: 'panel', lifecycle: 'active', pids: [], render: () => null })
+        return () => { globalThis.__torn = true }
+      }`,
+    })
+    const stages: string[] = []
+    const servers: string[] = []
+    const res = await loadPlugins({
+      ...deps(host, dir),
+      removeStages: (n) => void stages.push(n),
+      removeServers: (n) => void servers.push(n),
+    })
+    expect(mounted).toHaveLength(1)
+    expect(await res.control.disable('p')).toEqual({ ok: true })
+    expect(globalThis.__torn).toBe(true)
+    expect(unmounted).toEqual(['p.panel'])
+    expect(stages).toEqual(['p'])
+    expect(servers).toEqual(['p'])
+    expect(res.control.list()[0]).toMatchObject({ state: 'disabled' })
+  })
+
+  it('re-reads the file on reload, so an edit lands without a restart', async () => {
+    // The reason `reload` cannot just re-run the cached module: a plugin lives in
+    // a directory the user is meant to edit, and `import()` would hand back the
+    // old one — a reload that looks like it worked and changed nothing.
+    const { host, mounted, unmounted } = spyHost()
+    const dir = pluginDir({
+      'edit.plugin.mjs': `export default (api) => api.mount({ uiId: 'v1', plugin: 'edit', title: 'v1', slot: 'panel', lifecycle: 'active', pids: [], render: () => null })`,
+    })
+    const res = await loadPlugins(deps(host, dir))
+    expect(mounted.map((m) => m.uiId)).toEqual(['v1'])
+
+    writeFileSync(
+      join(dir, 'edit.plugin.mjs'),
+      `export default (api) => api.mount({ uiId: 'v2', plugin: 'edit', title: 'v2', slot: 'panel', lifecycle: 'active', pids: [], render: () => null })`,
+    )
+    expect(await res.control.reload('edit')).toEqual({ ok: true })
+    // The old surface is GONE and the new one is up: a reload that only added
+    // would leave two panes claiming the same plugin.
+    expect(unmounted).toEqual(['v1'])
+    expect(mounted.map((m) => m.uiId)).toEqual(['v1', 'v2'])
+    // The re-read writes a sibling copy to defeat the module cache. It must not
+    // still be there: this is the user's own plugin directory, and leaving files
+    // in it — even ones the loader ignores — is being a bad guest.
+    expect(readdirSync(dir).filter((f) => f.includes('.reload-'))).toEqual([])
+  })
+
+  it('reports a plugin that fails on reload as failed, and keeps the surface down', async () => {
+    const { host, unmounted } = spyHost()
+    const dir = pluginDir({ 'edit.plugin.mjs': marks('edit') })
+    const res = await loadPlugins(deps(host, dir))
+    writeFileSync(join(dir, 'edit.plugin.mjs'), `throw new Error('broke it')`)
+    const out = await res.control.reload('edit')
+    expect(out).toMatchObject({ ok: false })
+    expect(out.reason).toMatch(/broke it/)
+    expect(res.control.list()[0]).toMatchObject({ state: 'failed', reason: 'broke it' })
+    expect(unmounted).toEqual(['edit.panel'])
+    // `res.failed` is the BOOT report and stays a snapshot of it — a plugin that
+    // broke later is answered by `control.list()`, which is the live truth the
+    // registry draws. Re-reporting it here would give the same fact two homes.
+    expect(res.failed).toEqual([])
+  })
+
+  it('refuses to reload what is off, and names the key that does', async () => {
+    // Off is not a thing to reload — the file is not in force. A dead key would
+    // leave the user pressing it, so the refusal points at the working one.
+    const { host } = spyHost()
+    const dir = pluginDir({ 'off.plugin.mjs': marks('off') })
+    const res = await loadPlugins({ ...deps(host, dir), disabled: ['off'] })
+    const out = await res.control.reload('off')
+    expect(out).toMatchObject({ ok: false })
+    expect(out.reason).toMatch(/is off/)
+    expect(out.reason).toMatch(/d loads it/)
+  })
+
+  it('refuses a name it does not know, and a switch that is already where asked', async () => {
+    const { host } = spyHost()
+    const dir = pluginDir({ 'p.plugin.mjs': marks('p') })
+    const res = await loadPlugins(deps(host, dir))
+    expect(await res.control.enable('nope')).toMatchObject({ ok: false })
+    expect((await res.control.enable('nope')).reason).toMatch(/no plugin named/)
+    // Already loaded / already off: both are answers, not accidents — reporting
+    // them keeps the caller from believing a no-op was a change.
+    expect(await res.control.enable('p')).toMatchObject({ ok: false })
+    expect(await res.control.disable('p')).toEqual({ ok: true })
+    expect(await res.control.disable('p')).toMatchObject({ ok: false })
+  })
+
+  it('disposes only what is still loaded', async () => {
+    const { host, unmounted } = spyHost()
+    const dir = pluginDir({ 'a.plugin.mjs': marks('a'), 'b.plugin.mjs': marks('b') })
+    const res = await loadPlugins(deps(host, dir))
+    await res.control.disable('a')
+    res.dispose()
+    // `a` was already taken down; disposing again must not unmount it twice,
+    // which would look like a plugin the host cannot account for.
+    expect(unmounted).toEqual(['a.panel', 'b.panel'])
+  })
 })
 
 describe('the api a plugin is handed', () => {
@@ -223,5 +396,71 @@ describe('the api a plugin is handed', () => {
     })
     expect(res.loaded).toEqual(['decl'])
     expect(globalThis.__draft).toMatchObject({ id: 'x', command: 'node', autoLoad: true })
+  })
+
+  it('stamps the declaring plugin on a server, so unload can take it back', async () => {
+    // The loader knows which FILE it is calling; the plugin does not name itself.
+    // If it did, a plugin could claim a server belonged to someone else and
+    // unloading that someone else would remove it.
+    const { host } = spyHost()
+    const dir = pluginDir({
+      'owner.plugin.mjs': `export default async (api) => {
+        await api.addServer({ id: 'mine', name: 'mine', transport: 'stdio', command: 'node' })
+      }`,
+    })
+    let seen: Record<string, unknown> | undefined
+    await loadPlugins({
+      ...deps(host, dir),
+      addServer: async (draft) => {
+        seen = draft
+        return { ok: true }
+      },
+    })
+    expect(seen).toMatchObject({ id: 'mine', declaredBy: 'owner' })
+  })
+
+  it('hands each plugin its own tool handle, named by the plugin', async () => {
+    const { host } = spyHost()
+    const dir = pluginDir({
+      'a.plugin.mjs': `export default (api) => {
+        globalThis.__aRegistered = api.tools.register({ name: 'a_tool' }, () => 'a')
+        globalThis.__aNames = api.tools.names()
+      }`,
+      'b.plugin.mjs': `export default (api) => {
+        globalThis.__bNames = api.tools.names()
+      }`,
+    })
+    const seen: string[] = []
+    const res = await loadPlugins({
+      ...deps(host, dir),
+      tools: (name) => {
+        seen.push(name)
+        return {
+          register: () => ({ ok: true }),
+          unregister: () => ({ ok: true }),
+          names: () => [`from:${name}`],
+        }
+      },
+    })
+    expect(res.loaded).toEqual(['a', 'b'])
+    // Per plugin, in load order — a shared handle could not answer "whose tool
+    // is this", which is what unloading has to know.
+    expect(seen).toEqual(['a', 'b'])
+    expect(globalThis.__bNames).toEqual(['from:b'])
+    expect(globalThis.__aNames).toEqual(['from:a'])
+  })
+
+  it('refuses a tool registration when this host has no ecosystem', async () => {
+    // The EMPTY handle, and it must say why rather than look like it worked.
+    const { host } = spyHost()
+    const dir = pluginDir({
+      'lonely.plugin.mjs': `export default (api) => {
+        globalThis.__tool = api.tools.register({ name: 'x' }, () => 'x')
+      }`,
+    })
+    const res = await loadPlugins(deps(host, dir))
+    expect(res.loaded).toEqual(['lonely'])
+    expect(globalThis.__tool).toMatchObject({ ok: false })
+    expect((globalThis.__tool as { reason: string }).reason).toMatch(/no plugin ecosystem/)
   })
 })

@@ -109,28 +109,59 @@ export interface ServerRow {
 }
 
 /**
- * One row of the `/plugins` registry.
+ * One plugin FILE, as the loader sees it.
  *
- * The screen has TWO sections (UI plugins, then tool servers) but the cursor
- * walks it as ONE list, so a row has to say which section it came from: that is
- * the only thing that decides whether `d` / `x` / `r` can act on it, and the only
- * thing that makes the refusal reasons mean anything.
+ * A plugin file can be off in a way a mounted UI cannot express: it is not
+ * imported, so it mounted nothing, so it has no `MountedUI` and no server row.
+ * That is exactly the state that used to be invisible — and a switch whose "off"
+ * state cannot be seen is a switch that cannot be turned back on.
+ *
+ * Declared here rather than imported from the loader for the standing reason:
+ * this module is the host's view, and the loader is the host's own machinery
+ * only in the sense that the host drives it — a structural shape keeps the two
+ * from having to name each other.
  */
-export type RegistryRow = { kind: 'ui'; ui: MountedUI } | { kind: 'server'; server: ServerRow }
+export interface PluginFileRow {
+  name: string
+  state: 'loaded' | 'disabled' | 'failed'
+  /** Why it is `failed`, or what the loader has to say about it. */
+  reason?: string
+}
 
 /**
- * The registry's rows in CURSOR ORDER: UI plugins first, then the tool servers.
+ * One row of the `/plugins` registry.
+ *
+ * The screen has THREE sections (mounted UIs, then off/failed plugin files, then
+ * tool servers) but the cursor walks it as ONE list, so a row has to say which
+ * section it came from: that is the only thing that decides whether `d` / `x` /
+ * `r` can act on it, and the only thing that makes the refusal reasons mean
+ * anything.
+ */
+export type RegistryRow =
+  | { kind: 'ui'; ui: MountedUI }
+  | { kind: 'file'; file: PluginFileRow }
+  | { kind: 'server'; server: ServerRow }
+
+/**
+ * The registry's rows in CURSOR ORDER: mounted UIs, then plugin files that are
+ * NOT loaded, then the tool servers.
  *
  * Defined once, here, because two sides need it and they must agree exactly —
  * the reducer resolves the row under the cursor while the component highlights
  * it. An ordering rule written twice is a cursor that acts on the row above the
  * highlighted one, which is worse than either copy being wrong on its own.
+ *
+ * A LOADED file contributes no row of its own: whatever it did is already on
+ * screen as its mounted UI and/or its server, and a second row for the same
+ * plugin would offer a second identity to act on.
  */
 export function registryRows(
   plugins: Record<string, MountedUI>,
   servers: readonly ServerRow[] = [],
+  files: readonly PluginFileRow[] = [],
 ): RegistryRow[] {
   const rows: RegistryRow[] = Object.values(plugins).map((ui) => ({ kind: 'ui', ui }))
+  for (const file of files) if (file.state !== 'loaded') rows.push({ kind: 'file', file })
   for (const server of servers) rows.push({ kind: 'server', server })
   return rows
 }

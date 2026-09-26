@@ -7,6 +7,7 @@ import type { StreamBlock } from './ui-state/model.js'
 import { THINK_EXPAND_LINES, THINK_STREAM_LINES } from './ui-state/model.js'
 import { kernelFeed } from './feed/feed.js'
 import type { Feed } from './feed/feed.js'
+import { resolveShellTarget } from './agent/shell-target.js'
 import { keyToActions, toKeyEvent } from './input/keys.js'
 import { loadLayout, saveLayout } from './store/layout-store.js'
 import { captureSessionConfig } from './config/session-config.js'
@@ -36,10 +37,12 @@ import { openModelPanel } from './config/model-panel.js'
 import { activeProvider } from './config/provider-choices.js'
 import { readProviders } from './config/provider-choices.js'
 import { openPanel } from './config/panel-state.js'
-import { readLlmFileBlock, saveConfig } from './config/index.js'
+import { loadConfig, readLlmFileBlock, saveConfig } from './config/index.js'
 import { STREAM_LEADING } from './stream/leading.js'
 import type { PluginUICtx } from './plugin/model.js'
 import { loadPlugins, EMPTY_MODULE_HANDLE } from './plugin/loader.js'
+import type { PluginControl } from './plugin/loader.js'
+import { EMPTY_TOOL_HANDLE } from './plugin/tool-handle.js'
 import { bootstrap } from './core/bootstrap.js'
 import { loadCoreManager } from './core/manager-loader.js'
 import { compactNote } from './agent/context.js'
@@ -68,6 +71,40 @@ function saveConfigPatch(
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) }
   }
+}
+
+/**
+ * Flip one plugin FILE, resolving the direction from its live state.
+ *
+ * The direction is read from the loader rather than carried in the intent, for
+ * the same reason the hub's toggle resolves its own: two `d` presses on one row
+ * must not both be computed from the value on screen when the first one landed.
+ */
+async function toggleFile(
+  control: PluginControl,
+  name: string,
+): Promise<{ ok: boolean; reason?: string }> {
+  const entry = control.list().find((e) => e.name === name)
+  if (!entry) return { ok: false, reason: `no plugin named "${name}"` }
+  return entry.state === 'loaded' ? control.disable(name) : control.enable(name)
+}
+
+/**
+ * Remember which plugin files are off, so the switch survives a restart.
+ *
+ * Merged into the `plugins` block rather than written whole, so the user's
+ * `autoLoad` / `servers` / `storePath` — and anything hand-added beside them —
+ * come through the write untouched. A switch that quietly dropped the rest of the
+ * file would be a worse bug than the one it fixes.
+ */
+function persistDisabledPlugins(
+  control: PluginControl,
+): { ok: true } | { ok: false; reason: string } {
+  const off = control
+    .list()
+    .filter((e) => e.state === 'disabled')
+    .map((e) => e.name)
+  return saveConfigPatch({ plugins: { disabledPlugins: off } })
 }
 
 /**
@@ -208,6 +245,15 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   const host = useMemo(() => createPluginHost(dispatch), [dispatch])
   useEffect(() => feed.subscribe((e) => mapAgentEvent(e, dispatch, host)), [feed, host])
 
+  /**
+   * The live per-plugin verbs, once the loader has produced them.
+   *
+   * A ref rather than state: the loader's control object is an interface, not
+   * something the render reads, and re-rendering the whole app when it is
+   * replaced would be a render for a value nothing on screen shows.
+   */
+  const pluginControl = useRef<PluginControl | null>(null)
+
   // Boot the user's UI plugins: every `.mjs` in `<configDir>/plugins/`.
   //
   // Loaded HERE because this is the one place that has both halves a plugin
@@ -216,7 +262,8 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   //
   // A failure is appended to the transcript rather than swallowed: a plugin that
   // silently does nothing looks exactly like one that was never installed, and
-  // the user has no way to tell which.
+  // the user has no way to tell which. A plugin the user SWITCHED OFF is not a
+  // failure and says nothing — it is the state they asked for.
   useEffect(() => {
     let loaded: Awaited<ReturnType<typeof loadPlugins>> | null = null
     let cancelled = false
@@ -256,19 +303,35 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
       const res = await loadPlugins({
         dir,
         host,
+        // What the user switched off last time. Read from the config the same way
+        // the plugin directory is: both are the user's file, and neither should be
+        // a second source of truth kept in memory.
+        disabled: loadConfig().plugins.disabledPlugins,
         servers: () => feed.pluginServers?.() ?? [],
         addServer: (draft) => feed.addPlugin?.(draft) ?? Promise.resolve({ ok: false }),
         // Per plugin, so the host can tell whose stage is whose — the feed owns
         // the chains, so this is the seam that lets a plugin reach the pipeline
         // the runner actually uses.
         modules: (name) => feed.pluginModules?.(name) ?? EMPTY_MODULE_HANDLE,
+        // Per plugin too, and for the same reason: a tool must be removable by
+        // the plugin that added it and by nobody else.
+        tools: (name) => feed.pluginTools?.(name) ?? EMPTY_TOOL_HANDLE,
         removeStages: (name) => feed.dropPluginStages?.(name),
+        // The half of unloading that is invisible when it is missing: a plugin's
+        // servers keep answering after its panel is gone.
+        removeServers: (name) => {
+          feed.dropPluginServers?.(name)
+        },
       })
       if (cancelled) {
         res.dispose()
         return
       }
       loaded = res
+      // The loader's own list, mirrored into the reducer so the registry can draw
+      // the plugins that have no other row: switched off, or broken.
+      pluginControl.current = res.control
+      dispatch({ type: 'pluginFiles', files: res.control.list() })
       for (const f of res.failed)
         dispatch({
           type: 'append',
@@ -279,6 +342,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     // and React runs effects twice in development.
     return () => {
       cancelled = true
+      pluginControl.current = null
       loaded?.dispose()
     }
   }, [host, feed])
@@ -306,10 +370,36 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     const op = state.pluginOp
     if (!op) return
     // A declaration and a management key arrive as one intent so this stays one
-    // effect with one completion signal; they differ only in which seam runs.
+    // effect with one completion signal; they differ only in which OWNER runs it.
     const perform = async (): Promise<{ ok: boolean; reason?: string }> => {
       if (op.op === 'add')
         return feed.addPlugin ? feed.addPlugin(op.draft) : { ok: false, reason: 'no plugin seam' }
+      if (op.target === 'ui') {
+        const control = pluginControl.current
+        if (!control) return { ok: false, reason: 'the plugin loader is not ready' }
+        if (op.op === 'remove')
+          return { ok: false, reason: `"${op.name}" is a file in your plugin directory` }
+        const res =
+          op.op === 'reload' ? await control.reload(op.name) : await toggleFile(control, op.name)
+        // The choice is only worth persisting when it CHANGED something: writing
+        // the file after a refused op would record a state the user never reached.
+        if (res.ok) {
+          const saved = persistDisabledPlugins(control)
+          // A toggle that survives the session but not a restart is the kind of
+          // half-truth this whole feature exists to remove, so a failed write is
+          // said out loud rather than left to the next boot to reveal.
+          if (!saved.ok)
+            dispatch({
+              type: 'append',
+              block: {
+                kind: 'meta',
+                err: true,
+                text: `plugin 开关未写入 config：${saved.reason}`,
+              },
+            })
+        }
+        return res
+      }
       return feed.managePlugin
         ? feed.managePlugin(op.op, op.id)
         : { ok: false, reason: 'no plugin seam' }
@@ -320,6 +410,11 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
       if (!live) return
       dispatch({ type: 'pluginOpDone', notice: res.ok ? null : (res.reason ?? 'failed') })
       if (feed.pluginServers) dispatch({ type: 'pluginServers', servers: feed.pluginServers() })
+      // The file list changes on EVERY UI-plugin verb (a load adds a UI row and
+      // drops a file row; a disable does the reverse), and the cursor is clamped
+      // against it, so a stale list would leave the cursor on the wrong row.
+      if (pluginControl.current)
+        dispatch({ type: 'pluginFiles', files: pluginControl.current.list() })
     })()
     return () => {
       live = false
@@ -578,7 +673,9 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     dispatch({
       type: 'configOpen',
       panel: openPanel(file, {
-        shell: live?.shell ?? 'pwsh',
+        // Same per-platform fallback the feed uses (`panelSettings`): the literal
+        // 'pwsh' that used to sit here told a Linux session it was running pwsh.
+        shell: live?.shell ?? resolveShellTarget().name,
         shellFromEnv: !!process.env.WAW_SHELL_EXECUTABLE?.trim(),
         apiKeyFromEnv: !!process.env.WAW_LLM_API_KEY?.trim(),
         leading: live?.leading ?? String(STREAM_LEADING),
@@ -757,6 +854,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
           <PluginRegistry
             plugins={state.plugins}
             servers={state.pluginServers}
+            files={state.pluginFiles}
             cursor={state.registryCursor}
             notice={state.pluginNotice}
             add={state.registryAdd}

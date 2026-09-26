@@ -131,6 +131,9 @@ export default tseslint.config(
     languageOptions: {
       globals: {
         process: 'readonly',
+        // A plugin is loaded into the Node process, so its globals are Node's —
+        // `Buffer` is no less available than `process` is.
+        Buffer: 'readonly',
         URL: 'readonly',
         setTimeout: 'readonly',
         clearTimeout: 'readonly',

@@ -29,16 +29,31 @@ import { panelKey } from '../config/panel-keys.js'
 import type { PanelState } from '../config/panel-state.js'
 import { modelPanelKey, modelsFetched } from '../config/model-panel.js'
 import type { ModelPanelState } from '../config/model-panel.js'
-import type { MountedUI, PluginLifecycle, RegistryRow, ServerRow } from '../plugin/model.js'
+import type {
+  MountedUI,
+  PluginFileRow,
+  PluginLifecycle,
+  RegistryRow,
+  ServerRow,
+} from '../plugin/model.js'
 import { parseServerDraft } from '../plugin/server-draft.js'
 import type { ServerDraft } from '../plugin/server-draft.js'
 
 /**
- * What the App has been asked to do to the ecosystem. One shape for both cases
+ * What the App has been asked to do to the ecosystem. One shape for every case
  * so the App has a single effect and a single "the op is done" signal.
+ *
+ * `target` is not decoration: a tool server and a plugin FILE are owned by two
+ * different things (the hub holds the child processes, the loader holds the
+ * imported modules), so the App has to know which owner to hand the verb to. The
+ * reducer resolves the row under the cursor and therefore already knows — putting
+ * it in the intent keeps the App from having to re-resolve a cursor that may have
+ * moved in between.
  */
 export type PluginOp =
-  { op: 'toggle' | 'remove' | 'reload'; id: string } | { op: 'add'; draft: ServerDraft }
+  | { op: 'add'; draft: ServerDraft }
+  | { op: 'toggle' | 'remove' | 'reload'; target: 'server'; id: string }
+  | { op: 'toggle' | 'remove' | 'reload'; target: 'ui'; name: string }
 
 export interface AppState {
   metrics: TopMetrics
@@ -85,6 +100,16 @@ export interface AppState {
    * server exists as soon as it is declared, and is usually idle.
    */
   pluginServers: ServerRow[]
+  /**
+   * The plugin FILES the loader found, as the App last read them.
+   *
+   * Mirrored rather than read live for the same reason `pluginServers` is: the
+   * key router has to answer "what is under the cursor" synchronously, and the
+   * loader is not the reducer's to call. It is also the only way an OFF plugin
+   * can appear at all — it mounted nothing and started nothing, so without this
+   * list switching one off would make it vanish with no way back.
+   */
+  pluginFiles: PluginFileRow[]
   /**
    * A management action the user asked for, resolved to a server id, waiting for
    * the App to perform it. The reducer must stay pure, so — like
@@ -275,6 +300,8 @@ export type AppAction =
   | { type: 'pluginServer'; server: ServerRow }
   /** The whole list, as a fresh read (used on open, and after a mutation). */
   | { type: 'pluginServers'; servers: ServerRow[] }
+  /** The plugin files, as a fresh read from the loader — the same rule. */
+  | { type: 'pluginFiles'; files: PluginFileRow[] }
   /** A management key: resolve the row under the cursor, or refuse with a reason. */
   | { type: 'pluginManage'; op: 'toggle' | 'remove' | 'reload' }
   /** The App has performed the op (or failed to); clear the intent. */
@@ -357,6 +384,7 @@ export function initialState(_now = Date.now()): AppState {
     scrollLimit: Number.MAX_SAFE_INTEGER,
     plugins: {},
     pluginServers: [],
+    pluginFiles: [],
     pluginOp: null,
     pluginNotice: null,
     registryAdd: null,
@@ -518,7 +546,7 @@ function paletteList(state: AppState): (Command | FileEntry)[] {
 
 /** The registry's cursor list, in the one order both sides render and act on. */
 function registryList(state: AppState): RegistryRow[] {
-  return registryRows(state.plugins, state.pluginServers)
+  return registryRows(state.plugins, state.pluginServers, state.pluginFiles)
 }
 
 /** How many rows the cursor can reach — the two sections counted as one list. */
@@ -970,6 +998,11 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       // A fresh read can be SHORTER than what is on screen (a server was just
       // removed), so the cursor is re-clamped to what is actually there.
       return withClampedCursor({ ...state, pluginServers: action.servers })
+    case 'pluginFiles':
+      // Same rule, and it bites harder here: switching a plugin OFF removes its
+      // UI row and adds a file row, so the list changes shape under the cursor
+      // every time the key that matters is pressed.
+      return withClampedCursor({ ...state, pluginFiles: action.files })
     case 'pluginUnmount': {
       const plugins = { ...state.plugins }
       delete plugins[action.uiId]
@@ -1054,17 +1087,48 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'pluginManage': {
       const row = rowAt(state, state.registryCursor)
       if (!row) return { ...state, pluginOp: null, pluginNotice: null }
+
       if (row.kind === 'ui') {
-        // A mounted UI has no enabled flag and no process to reload, so the key
-        // has nothing to act on. Silence would read as a broken key — the whole
-        // reason the reducer resolves the row instead of the router guessing —
-        // so it points at the key that DOES work on this row.
+        // A mounted UI is a FILE that is currently in force, so it has no child
+        // process to reload but it does have an off state: `d` unloads it, `r`
+        // re-reads the file. Both are the loader's verbs, which is why the intent
+        // carries `target: 'ui'` rather than a server id.
+        //
+        // `x` is refused — removing a UI plugin would mean deleting the user's
+        // file, and a registry key that deletes from disk is a key nobody should
+        // be one keystroke from. That is the same shape as the config-declared
+        // server refusal below, for the same reason.
+        if (action.op === 'remove')
+          return {
+            ...state,
+            pluginOp: null,
+            pluginNotice: `"${row.ui.plugin}" is a file in your plugin directory — disable it instead (d)`,
+          }
         return {
           ...state,
-          pluginOp: null,
-          pluginNotice: `"${row.ui.plugin}" is a mounted UI — enter opens it`,
+          pluginOp: { op: action.op, target: 'ui', name: row.ui.plugin },
+          pluginNotice: null,
         }
       }
+
+      if (row.kind === 'file') {
+        // The row that exists BECAUSE the plugin is off. `d` is the only verb
+        // with a meaning: it is already off (reload is the same as enable) or
+        // already failed (reload is a retry, which IS useful), so both map onto
+        // "import it" and are reported as such.
+        if (action.op === 'remove')
+          return {
+            ...state,
+            pluginOp: null,
+            pluginNotice: `"${row.file.name}" is a file in your plugin directory — there is nothing here to remove`,
+          }
+        return {
+          ...state,
+          pluginOp: { op: 'toggle', target: 'ui', name: row.file.name },
+          pluginNotice: null,
+        }
+      }
+
       if (action.op === 'remove' && row.server.origin === 'config') {
         // Refused, and the refusal is the point: config.json is the user's file,
         // and deleting from here would only come back on the next boot.
@@ -1074,7 +1138,11 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           pluginNotice: `"${row.server.id}" is declared in your config file — disable it instead`,
         }
       }
-      return { ...state, pluginOp: { op: action.op, id: row.server.id }, pluginNotice: null }
+      return {
+        ...state,
+        pluginOp: { op: action.op, target: 'server', id: row.server.id },
+        pluginNotice: null,
+      }
     }
     case 'pluginOpDone':
       return {
@@ -1098,6 +1166,16 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           ...state,
           pluginOp: null,
           pluginNotice: `"${row.server.id}" has no UI to open — d / x / r manage it`,
+        }
+      }
+      if (row.kind === 'file') {
+        // The one row where "open" has an obvious reading: it is off, so opening
+        // it means loading it. A refused load (it throws again) reports through
+        // the same notice channel as every other refusal.
+        return {
+          ...state,
+          pluginOp: { op: 'toggle', target: 'ui', name: row.file.name },
+          pluginNotice: null,
         }
       }
       const opened = openUI(state, row.ui.uiId)

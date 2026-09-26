@@ -2,6 +2,7 @@ import type { AgentEvent } from './events.js'
 import { loadConfig } from '../config/index.js'
 import type { AppConfig } from '../config/index.js'
 import { createComposition } from '../agent/composition.js'
+import { resolveShellTarget } from '../agent/shell-target.js'
 import { ActionQueue } from '../agent/action-queue.js'
 import {
   saveSession,
@@ -19,6 +20,8 @@ import { buildToolInventory } from '../input/toolIndex.js'
 import type { ToolEntry } from '../input/toolIndex.js'
 import type { ServerDraft } from '../plugin/server-draft.js'
 import type { ModuleHandle } from '../plugin/module-handle.js'
+import { createToolHandle } from '../plugin/tool-handle.js'
+import type { ToolHandle } from '../plugin/tool-handle.js'
 import type { ModuleRegistry, ModuleStatus } from '../core/registry.js'
 import type { ModuleGroupSpec } from '../core/bootstrap.js'
 import type { Connectors } from '../core/connectors.js'
@@ -161,12 +164,28 @@ export interface Feed {
    */
   pluginModules?(name: string): ModuleHandle | undefined
   /**
+   * The tool handle for a plugin named `name`, when this session has an ecosystem.
+   *
+   * Per plugin, and built here rather than in the plugin layer, because the hub
+   * that will hold the handlers is the kernel's — a handle built anywhere else
+   * would register tools nobody could call.
+   */
+  pluginTools?(name: string): ToolHandle | undefined
+  /**
    * Drop every stage a plugin installed.
    *
    * Called by the loader on teardown, so it happens even for a plugin whose own
    * cleanup threw or was never returned.
    */
   dropPluginStages?(name: string): void
+  /**
+   * Take back every server a plugin declared — MCP and in-process alike.
+   *
+   * The last half of unloading a plugin, and the one that is invisible when it is
+   * missing: a panel that disappears looks unloaded while its tools keep
+   * answering. Reported as ids so a caller can say what went.
+   */
+  dropPluginServers?(name: string): string[]
   /**
    * Register the built-in modules into a registry the bootstrap owns.
    *
@@ -233,8 +252,9 @@ export interface Feed {
    * translation lives here rather than making the host import the ecosystem's
    * module.
    */
-  addPlugin?(draft: ServerDraft & { autoLoad?: boolean }): Promise<{ ok: boolean; reason?: string }>
-
+  addPlugin?(
+    draft: ServerDraft & { autoLoad?: boolean; declaredBy?: string },
+  ): Promise<{ ok: boolean; reason?: string }>
   /**
    * Release everything the feed owns. The kernel's plugin hub may hold CHILD
    * PROCESSES (a stdio MCP server); leaving without this orphans every one of
@@ -513,8 +533,10 @@ export function kernelFeed(config?: AppConfig): Feed {
     panelSettings() {
       return {
         // The shell is read from the environment per tool call, so this IS the value in
-        // force for the next one.
-        shell: process.env.WAW_SHELL_EXECUTABLE?.trim() || 'pwsh',
+        // force for the next one. Asked of the resolver rather than defaulted here:
+        // the fallback is per-platform, and a literal 'pwsh' showed a Linux session a
+        // setting it was not using.
+        shell: resolveShellTarget().name,
         leading: String(STREAM_LEADING),
         autoCompact: runtime.autoCompact ? 'on' : 'off',
         threshold: Math.round(runtime.compactThreshold * 100) + '%',
@@ -602,8 +624,20 @@ export function kernelFeed(config?: AppConfig): Feed {
       // RUNNER will use — not in a copy that only the plugin can see.
       return kernel.moduleBridge.handle(name)
     },
+    pluginTools(name) {
+      // Built against the KERNEL's hub, so a tool a plugin registers is in the
+      // catalogue the run advertises from. The hub satisfies `LocalToolSink`
+      // structurally — this is the seam, so neither layer names the other.
+      //
+      // One server per plugin, id-prefixed so a plugin-declared server can never
+      // collide with one the user declared by hand.
+      return createToolHandle({ plugin: name, serverId: `plugin:${name}`, sink: kernel.plugins })
+    },
     dropPluginStages(name) {
       kernel.moduleBridge.removeAllFor(name)
+    },
+    dropPluginServers(name) {
+      return kernel.plugins.removeServersOf(name)
     },
     registerBuiltinModules(into) {
       // The built-ins, described from what the feed actually holds — not from a
@@ -692,6 +726,10 @@ export function kernelFeed(config?: AppConfig): Feed {
           // 'config' would claim the user wrote it into config.json and lock the
           // registry out of ever removing it again.
           origin: 'local',
+          // When a PLUGIN declared it, the ownership travels with it: unloading
+          // that plugin must take the server back, which is only possible if the
+          // hub was told whose it was.
+          ...(draft.declaredBy ? { declaredBy: draft.declaredBy } : {}),
         })
         // A declaration that asked for boot is starting right now. Waiting for it
         // is what lets the PLUGIN tell its user whether its server came up — a

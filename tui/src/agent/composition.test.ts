@@ -17,7 +17,7 @@ const cfg: AppConfig = {
     contextTokens: 128_000,
   },
   shellPolicy: { whitelist: [], blacklist: ['del /s /q *'] },
-  plugins: { storePath: '/tmp/plugins.json', autoLoad: [], servers: [] },
+  plugins: { storePath: '/tmp/plugins.json', autoLoad: [], servers: [], disabledPlugins: [] },
 }
 
 describe('createComposition', () => {
