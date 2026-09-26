@@ -11,7 +11,7 @@ import type {
 } from './model.js'
 import { NO_MENU, THINK_EXPAND_LINES, REASONING_LEVELS, nextReasoning } from './model.js'
 import type { LayoutAction, LayoutState, PaneMeta } from '../isolated/layout-model.js'
-import { dock, initialLayout, layoutReducer } from '../isolated/layout-model.js'
+import { initialLayout, layoutReducer } from '../isolated/layout-model.js'
 import { commands, filterSlash, parseSlash, slashTarget, completeSlash } from '../slash/index.js'
 import type { Command } from '../slash/index.js'
 import { filterFiles } from '../input/fileIndex.js'
@@ -23,6 +23,7 @@ import {
   MODEL_UI,
   MODULES_UI,
   PLUGIN_REGISTRY_UI,
+  TOOLS_UI,
   registryRows,
 } from '../plugin/model.js'
 import { panelKey } from '../config/panel-keys.js'
@@ -704,13 +705,19 @@ function runCommand(state: AppState, name: string, arg?: string): AppState {
         blocks: [...state.blocks, { kind: 'meta', text: 'help' }, { kind: 'text', text }],
       }
     }
-    case 'tools': {
-      const exists = state.layout.panes.some((p) => p.id === 'tools')
-      const panes = exists
-        ? dock(state.layout.panes, 'tools', 'right')
-        : [...state.layout.panes, { id: 'tools', title: 'tools', edge: 'right' } as PaneMeta]
-      return { ...state, agentState: 'done', layout: { ...state.layout, panes, selected: 'tools' } }
-    }
+    case 'tools':
+      // Read-only inventory, so it is a transient overlay like `/plugins` — NOT a
+      // docked pane. Docking one here wrote the pane into `layout.json`, which is
+      // how the home screen came to open on a tool list: opening a panel is a
+      // question, and answering it must not rearrange the user's layout.
+      return {
+        ...state,
+        agentState: 'done',
+        overlay: TOOLS_UI,
+        palette: null,
+        input: '',
+        cursor: 0,
+      }
     case 'resume':
       // Reading the session files is I/O, so the pure reducer only records the
       // INTENT — the App owns the effect, exactly like `quitRequested`. It also

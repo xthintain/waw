@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { appReducer, initialState } from '../src/ui-state/reducer.js'
-import { MODEL_UI, PLUGIN_REGISTRY_UI } from '../src/plugin/model.js'
+import { MODEL_UI, PLUGIN_REGISTRY_UI, TOOLS_UI } from '../src/plugin/model.js'
 import { THINK_EXPAND_LINES, THINK_PAGE_LINES } from '../src/ui-state/model.js'
 import type { StreamBlock } from '../src/ui-state/model.js'
 import type { MountedUI } from '../src/plugin/model.js'
@@ -507,9 +507,13 @@ describe('appReducer — commands', () => {
     expect(done.resumeRequested).toBeNull()
   })
 
-  it('/tools docks a right pane', () => {
+  it('/tools opens the inventory overlay and leaves the layout alone', () => {
+    // It used to dock a right pane, which persisted to layout.json — so the next
+    // launch opened on a tool list instead of the welcome card. A slash command
+    // answers a question; it must not rearrange the screen.
     const s = appReducer(initialState(), { type: 'runCommand', name: 'tools' })
-    expect(s.layout.panes).toContainEqual({ id: 'tools', title: 'tools', edge: 'right' })
+    expect(s.overlay).toBe(TOOLS_UI)
+    expect(s.layout.panes).toEqual([])
   })
 
   it('/help inserts a help block', () => {

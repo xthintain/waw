@@ -20,7 +20,15 @@ function ActivityBar() {
   )
 }
 
-/** Body for a built-in docked pane (tools / workflow / generic placeholder). */
+/**
+ * Body for a built-in docked pane (tools / workflow / generic placeholder).
+ *
+ * `tools` as a PANE is now only reachable from a hand-written `layout.json` (or a
+ * plugin that mounts a panel under that id): `/tools` opens the inventory as an
+ * overlay, because docking it wrote the pane into the persisted layout and made
+ * the home screen open on a tool list. The branch stays so an existing layout that
+ * names one still renders as a shelf rather than a placeholder.
+ */
 function paneBody(p: PaneMeta, tools: readonly ToolEntry[], width?: number): ReactNode {
   if (p.id === 'tools') return <ToolsShelf items={tools} width={width} />
   // A real newline, not JSX text: `<Text>a\nb</Text>` renders the two characters

@@ -64,6 +64,22 @@ export const MODEL_UI = '__model__'
  */
 export const MODULES_UI = '__modules__'
 
+/**
+ * Reserved uiId for the built-in `/tools` inventory.
+ *
+ * It is an OVERLAY like its siblings, and that is the point: `/tools` used to
+ * dock a right-hand PANE, which meant reading a list of the session's tools
+ * permanently redecorated the layout — the pane was written to `layout.json`,
+ * so the next launch opened on a tool list instead of the welcome card, and the
+ * home screen kept a panel nobody had asked for. A slash command that answers a
+ * question must not rearrange the screen (Q74: the layout is the user's).
+ *
+ * The PANE for a tool inventory still exists as a rendering path — a plugin can
+ * mount one, and a hand-written `layout.json` can name one — but nothing docks
+ * it on the user's behalf any more.
+ */
+export const TOOLS_UI = '__tools__'
+
 /** What a plugin passes to `host.mount()` to claim a UI surface. */
 export interface MountRequest {
   uiId: string

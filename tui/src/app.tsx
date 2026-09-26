@@ -26,12 +26,13 @@ import { TextInput } from './input/TextInput.js'
 import { Palette } from './input/palette.js'
 import { HitlPrompt } from './feed/HitlPrompt.js'
 import { Panes } from './panes/panes.js'
+import { ToolsShelf } from './panes/ToolsShelf.js'
 import { createPluginHost } from './plugin/host.js'
 import { mapAgentEvent } from './feed/mapper.js'
 import { getUI } from './plugin/registry.js'
 import { Overlay } from './plugin/Overlay.js'
 import { PluginRegistry } from './plugin/PluginRegistry.js'
-import { CONFIG_UI, MODEL_UI, MODULES_UI, PLUGIN_REGISTRY_UI } from './plugin/model.js'
+import { CONFIG_UI, MODEL_UI, MODULES_UI, PLUGIN_REGISTRY_UI, TOOLS_UI } from './plugin/model.js'
 import { ConfigPanel } from './config/ConfigPanel.js'
 import { ModelPanel } from './config/ModelPanel.js'
 import { ModulesPanel, groupModules, looseModules } from './config/ModulesPanel.js'
@@ -1005,6 +1006,27 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     ) : (
       <EmptyState columns={plan.centerColumns} />
     )
+
+  // The `/tools` inventory, built HERE rather than with the other overlays above:
+  // its rows are clipped to the terminal width, and the whole terminal is what an
+  // overlay gets — it replaces the frame, so unlike the center it is not a slice
+  // of it. (It is not in the chain above because it needs that width, which is
+  // only known past this point.)
+  if (state.overlay === TOOLS_UI) {
+    overlayNode = (
+      <Overlay
+        title="tools"
+        plugin="builtin"
+        lifecycle="active"
+        pids={[]}
+        // Read-only list: no cursor, so no arrow hint — the footer must not
+        // advertise a key with nothing behind it.
+        navigate={false}
+      >
+        <ToolsShelf items={toolInventory} width={columns ? columns - 2 : undefined} />
+      </Overlay>
+    )
+  }
 
   if (overlayNode) return overlayNode
 

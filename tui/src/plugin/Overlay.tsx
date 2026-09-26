@@ -15,6 +15,7 @@ export function Overlay({
   lifecycle,
   pids,
   hints = [],
+  navigate = true,
   children,
 }: {
   title: string
@@ -29,6 +30,12 @@ export function Overlay({
    * useless if the screen never mentions them.
    */
   hints?: { keys: string; label: string }[]
+  /**
+   * Whether this surface has rows to move through. `false` drops the arrow-key
+   * hint — a read-only list has no cursor, and the footer advertising a key that
+   * does nothing is the same lie as an unbound management key, just quieter.
+   */
+  navigate?: boolean
   children: ReactNode
 }) {
   return (
@@ -62,9 +69,11 @@ export function Overlay({
               <Text color="#45E0C0">{h.keys}</Text> {h.label}
             </Text>
           ))}
-          <Text color="#5B6B80">
-            <Text color="#45E0C0">↑↓</Text> navigate
-          </Text>
+          {navigate ? (
+            <Text color="#5B6B80">
+              <Text color="#45E0C0">↑↓</Text> navigate
+            </Text>
+          ) : null}
         </Box>
       </Box>
     </Box>

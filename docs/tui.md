@@ -118,18 +118,20 @@ waw-tui
 
 注册表在 `tui/src/slash/commands.ts`（纯数据 + `filterCommands` 名字/描述过滤，模块整体无 React 无状态，可单测）。**匹配只看行的 NAME 部分**，所以 `/reasoning high` 在参数输入期间仍匹配到 `reasoning` 并把参数交给 handler。
 
-| 命令                | 作用                                         |
-| ------------------- | -------------------------------------------- |
-| `/new`              | 新建会话并切换（`Ctrl+N`）                   |
-| `/resume`           | 列出可恢复会话并恢复                         |
-| `/clear`            | 清屏（重置滚动缓冲）                         |
-| `/reasoning [级别]` | 设置推理强度 off/low/medium/high（`Ctrl+R`） |
-| `/tools`            | 打开工具清单                                 |
-| `/plugins`          | 打开插件注册表                               |
-| `/help`             | 显示帮助                                     |
-| `/quit`             | 退出 waw-tui（`Ctrl+C`）                     |
+| 命令                | 作用                                               |
+| ------------------- | -------------------------------------------------- |
+| `/new`              | 新建会话并切换（`Ctrl+N`）                         |
+| `/resume`           | 列出可恢复会话并恢复                               |
+| `/clear`            | 清屏（重置滚动缓冲）                               |
+| `/reasoning [级别]` | 设置推理强度 off/low/medium/high（`Ctrl+R`）       |
+| `/tools`            | 打开工具清单（全屏 overlay，`esc` 关闭；不改布局） |
+| `/plugins`          | 打开插件注册表                                     |
+| `/help`             | 显示帮助                                           |
+| `/quit`             | 退出 waw-tui（`Ctrl+C`）                           |
 
 运行中发送的普通消息**不丢弃**：进入运行队列（`tui/src/agent/action-queue.ts`），当前 run 下一轮 LLM 调用前 dequeue 合并重发并注入 P1/P2/P3 优先级指引（真正的插队，非排队等下一 run）。
+
+**斜杠命令打开的都是瞬态界面，绝不改布局**：`/tools` `/plugins` `/config` `/model` `/modules` 一律是全屏 overlay（`esc` 关），不写入 `layout.json`。曾经的例外是 `/tools`——它把工具清单**停靠**成右侧面板，而面板属于持久化布局，于是「看一眼工具」会把主页永久改成一张工具表（下次启动仍如此）。停靠面板只由**插件的 panel 槽位**与 `layout.json` 决定（`panes/panes.tsx`；宽度由 `planPanes()` 分配）。
 
 ## 会话历史（本地 JSONL）
 
