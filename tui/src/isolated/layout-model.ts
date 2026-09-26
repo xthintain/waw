@@ -12,6 +12,16 @@ export interface PaneMeta {
   title: string
   /** Where the pane is docked; undefined = the main center pane. */
   edge?: Edge
+  /**
+   * Width of the pane's content box in columns; undefined = the default.
+   *
+   * Needed because a pane that sizes itself to its content leaves the CENTER with
+   * no way to know its own width — and the center's content, laid out at the full
+   * terminal width, then paints over the pane. `layout/plan-panes` is what divides
+   * the row; this is where the user's override for a pane lives, and it survives
+   * a restart because it is part of the persisted layout.
+   */
+  width?: number
 }
 
 export interface DragPos {

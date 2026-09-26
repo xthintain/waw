@@ -1,6 +1,5 @@
 import { Box, Text } from 'ink'
 import { theme } from '../theme.js'
-import { useTerminalSize } from '../lib/terminal-size.js'
 import { buildStamp } from '../lib/build-info.js'
 import { resolveShellTarget } from '../agent/shell-target.js'
 
@@ -24,13 +23,19 @@ const changelog: [string, string, string][] = [
  * line, a hairline, then two quiet lists — Commands and What's new — in clean
  * aligned columns. Rendered only while the viewport is empty; the moment the
  * first block of a conversation lands it is replaced by the stream.
+ *
+ * `columns` is the CENTER column's width, handed in rather than read from the
+ * terminal. It used to reach for `useTerminalSize()` itself, which is the whole
+ * terminal — so with a pane docked the card was sized and centred for a width it
+ * did not have, and its own frame was painted across the pane's text.
  */
-export function EmptyState() {
-  // Passive width from the shared size source (push-only on resize).
-  const cols = useTerminalSize().columns ?? 80
-  // A centered card, not a full-width panel: capped well under the terminal so
-  // it reads as the hero rather than filling the screen edge to edge.
-  const width = Math.max(44, Math.min(cols - 12, 66))
+export function EmptyState({ columns }: { columns?: number }) {
+  const cols = columns ?? 80
+  // A centered card, not a full-width panel: capped well under the band so it
+  // reads as the hero rather than filling the screen edge to edge. The floor
+  // yields when the center itself is narrow — a card that insists on 44 columns
+  // in a 30-column column is the overflow this prop exists to prevent.
+  const width = Math.max(Math.min(44, cols - 4), Math.min(cols - 12, 66))
   return (
     <Box flexDirection="column" paddingY={2}>
       <Box justifyContent="center" width="100%">

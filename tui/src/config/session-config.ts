@@ -56,13 +56,22 @@ export function parsePanes(raw: unknown): PaneMeta[] | null {
   const out: PaneMeta[] = []
   for (const p of raw) {
     if (!p || typeof p !== 'object') continue
-    const meta = p as { id?: unknown; title?: unknown; edge?: unknown }
+    const meta = p as { id?: unknown; title?: unknown; edge?: unknown; width?: unknown }
     if (typeof meta.id !== 'string' || typeof meta.title !== 'string') continue
-    out.push(
-      meta.edge !== undefined && isEdge(meta.edge)
-        ? { id: meta.id, title: meta.title, edge: meta.edge }
-        : { id: meta.id, title: meta.title },
-    )
+    // A width is an override, not a requirement: a hand-edited or older file
+    // without one falls back to the planner's default rather than failing to
+    // load, and a nonsense value (0, negative, NaN) is ignored for the same
+    // reason — the layout must never be the thing that stops a session starting.
+    const width =
+      typeof meta.width === 'number' && Number.isFinite(meta.width) && meta.width > 1
+        ? Math.floor(meta.width)
+        : undefined
+    out.push({
+      id: meta.id,
+      title: meta.title,
+      ...(meta.edge !== undefined && isEdge(meta.edge) ? { edge: meta.edge } : {}),
+      ...(width !== undefined ? { width } : {}),
+    })
   }
   return out
 }

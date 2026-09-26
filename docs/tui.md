@@ -74,7 +74,7 @@ waw-tui
 空会话时视口中央是 `EmptyState` 的居中卡片（`waw-tui` 词标 + 版本 + 使命句 + hairline + Commands 速查 + Changelog）；有内容时该位置换成 `Stream` 的块列表。
 
 - **顶栏（1–2 行，宽度自适应）**：单行表格状状态行 `a │ b │ c …`，分左组（固定 `clock` `runtime` `branch`）与右组（`state.chipOrder` 驱动的可变 chips：`model` `reasoning` `ctx` `compact` `mm` 等），agent 状态药丸（`○ idle` / `▮▮▮ running` / `✓ done` / `✗ error`）钉最右。**降级策略是「从右往左丢」**：终端变窄先丢最后一个 chip，依次类推直到整行消失——没有最小宽度报错态，UI 变薄而非拒绝绘制。实测（`planTopbar` + `initialState`）：135 列 8 个 chip → 120 列 6 个 → 90 列 5 个 → 80 列 3 个 → 50 列 2 个 → 30 列仅 `clock`。菜单标签不在其中（`ctrl+m` 聚焦菜单栏或子菜单展开时才渲染，其余时候由斜杠命令覆盖）。宽度计划由 `shell/topbar-layout.ts` 的 `planTopbar()` 唯一产出（返回 `{ cells: TopbarCell[]; state: string | null; rows }`，`TopbarCell.text` 即渲染文本、`strWidth(text)` 即预算真值），**TopBar（画什么）与 App（预留几行）读同一份**，因此两者永不至于对帧高产生分歧。`chipOrder` 由 `store/layout-store.ts` 持久化，可被 `hydrateLayout` 恢复。
-- **视口（中间边框区）**：`stream/Stream.tsx` 渲染，行预算 `tail = rows - reserved`（`reserved = planTopbar(...).rows + 2 + 2 + (palette ? 9 : 0)`——顶栏行数 + 边框 2 + 输入 1 + 状态栏 1 + 调色板展开时的 9）。折行是 CJK 宽字符感知的（`lib/ea-width.ts` 的 `strWidth`）；`fitStream()` 按**渲染后行数**（折行后的视觉行，非逻辑块数）裁剪，最新内容锚在底部，`scroll` 向上浏览。块样式：用户消息（涂底色，与输入行视觉隔离）、正文 agent、`✻` 思考、`●` 工具块（`⎿` 递进输出）、`⚑` HITL 记录、`·`/`✗` 系统行；`stream/annotate.ts` 把 markdown 结构（标题/引用/列表）转成带颜色的前缀+片段，`stream/leading.ts` 决定正文行距（终端行是垂直空间的原子单位，行距只能是插入整行空行）。
+- **视口（中间边框区）**：`stream/Stream.tsx` 渲染，行预算 `tail = rows - reserved`（`reserved = planTopbar(...).rows + 2 + 2 + (palette ? 9 : 0)`——顶栏行数 + 边框 2 + 输入 1 + 状态栏 1 + 调色板展开时的 9）。**列宽不是终端宽度**：视口与停靠面板共用一行，`layout/plan-panes.ts` 的 `planPanes()` 把这一行分给两边（`centerColumns` 给视口/行预算/欢迎卡，`paneColumns` 给各面板），是两者宽度的唯一来源——把终端宽度交给视口内容，正是正文右对齐行与欢迎卡画到面板上的原因。折行是 CJK 宽字符感知的（`lib/ea-width.ts` 的 `strWidth`）；`fitStream()` 按**渲染后行数**（折行后的视觉行，非逻辑块数）裁剪，最新内容锚在底部，`scroll` 向上浏览。块样式：用户消息（涂底色，与输入行视觉隔离）、正文 agent、`✻` 思考、`●` 工具块（`⎿` 递进输出）、`⚑` HITL 记录、`·`/`✗` 系统行；`stream/annotate.ts` 把 markdown 结构（标题/引用/列表）转成带颜色的前缀+片段，`stream/leading.ts` 决定正文行距（终端行是垂直空间的原子单位，行距只能是插入整行空行）。
 - **钉固区（底段）**：运行中的工具行 + HITL 弹层 + 输入行 + 状态栏。运行中（turn 未闭合）追加一个合成 `working` 底边块，交给 `fitStream` 一并预算，因此底部边缘始终反映实况。输入行渲染一个**合成的闪烁光标** `▊`（`input/TextInput.tsx`），窄宽度下缓冲区围绕光标开窗以保整行只有一行高。
 - **状态栏（底）**：`enter send` + 斜杠命令名册（`/new /resume /clear /reasoning /tools /plugins /help /quit`）+ agent 状态 + 右侧键位提示（`ctrl+r reasoning` `ctrl+shift+l layout`）。与顶栏同样右→左降级。
 
@@ -89,7 +89,7 @@ waw-tui
 
 - **滚动**：`state.scroll`（**0 = 自动跟随最新**，单位为「距末尾的视觉行数」）；`WHEEL_STEP = 6`（按视觉行计，不是 3——正文 1.5 行距下每隔一行是空白，3 视觉行几乎只动一行字）。上滚回看、发消息自动回底。两条不变量：**窗口绝不超出正文带**（超了会顶飞钉固底栏、终端残留未覆写的行）；**offset 由 reducer 按渲染器上报的真实上限夹紧**（`setScrollLimit`），否则它会一路涨过顶部，回滚时要先「还债」才动。整行不可切分，所以上下边缘各可能留 ≤(行高-1) 行的余量。
 - **滚轮走 SGR 鼠标上报（DECSET 1000 + 1006）**，不是 alternate scroll：`lib/mouse.ts` 的 `enableMouse()` 在 `cli.tsx` 启动时开启、`disableMouse()` 在 `process.on('exit')` 恢复。Ink 自身无鼠标支持，唯一路径是终端协议——序列以 `[<64;…M`（上）/`[<65;…M`（下）到达 `useInput`，`wheelFromInput()` 解出方向，`isMouseSequence()` 把**所有**鼠标报告吞掉（漏到输入缓冲会显示成字面量 `[<0;10;5M`）。**代价写明**：上报开启期间终端不再自己做拖选，Windows Terminal 等需按住 Shift 选择。**未用 1002/1003**（会灌入 drag/motion 噪声）；**未用 1007**。
-- **resize → 重排**：`useTerminalSize()` 只被动取尺寸——挂载时读一次，之后仅由终端 `resize` 事件推送更新，**不轮询、不逐帧探测**（尺寸系统调用是 O(resize) 而非 O(frame)）。所有消费者（流行预算、空会话卡片宽度）读同一份快照，帧内不会混用两个不同的尺寸。
+- **resize → 重排**：`useTerminalSize()` 只被动取尺寸——挂载时读一次，之后仅由终端 `resize` 事件推送更新，**不轮询、不逐帧探测**（尺寸系统调用是 O(resize) 而非 O(frame)）。`App` 读这一份快照，再把**派生宽度**（`planPanes` 的中间列）当 prop 传下去——帧内所有消费者（流行预算、欢迎卡）用同一个数，不会混用两个尺寸，也不会有第二个组件自己去量终端。
 - **降级**：`rows` 缺失时（测试 harness / 管道，两者都不是正数）`tail` 取 `Number.MAX_SAFE_INTEGER`，即**有界预算退化为无界**，调用方不会被截断。
 - **输入与光标**：原生终端光标在启动时被隐藏（`cli.tsx` 写 `\x1b[?25l`），App 在输入行渲染一个**合成的闪烁光标**——否则原生光标停在帧的右下角，Windows 中文输入法会把候选框弹在那里。
 - **重绘纪律**：尺寸只在 `resize` 事件更新（见上），不逐帧探测。
@@ -250,6 +250,7 @@ tui/src/
                 + 增删改查 + startAutoLoad）、mcp-client.ts（SDK 只在这一个文件里）、
                 transports.ts / sdk-transports.ts、registry.ts（工具目录）、store.ts（plugins.json）、types.ts
   layout/       frame-budget.ts（固定区行数预算：顶栏/状态栏/输入/调色板/审批弹层）
+                plan-panes.ts（行宽预算：中间列 vs 停靠面板，窄终端下先压缩再撤掉面板）
   isolated/     layout-model.ts（布局引擎纯状态机，无 Ink 依赖，可独立单测）
   store/        layout-store.ts（布局持久化）
   local/        history.ts：会话 JSONL 存取（save/list/load）+ 标题派生（纯逻辑）

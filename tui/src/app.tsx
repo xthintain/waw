@@ -16,6 +16,7 @@ import { theme } from './theme.js'
 import { TopBar } from './shell/TopBar.js'
 import { planTopbar } from './shell/topbar-layout.js'
 import { styledPinnedRows } from './layout/frame-budget.js'
+import { planPanes } from './layout/plan-panes.js'
 import { StatusBar } from './shell/StatusBar.js'
 import { Stream, fitStream } from './stream/Stream.js'
 import type { ThinkCtx } from './stream/Stream.js'
@@ -929,6 +930,14 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   // Size is taken PASSIVELY (lib/terminal-size): one read at mount, then
   // push-only updates on the terminal's `resize` event — no polling.
   const { columns, rows } = useTerminalSize()
+  // ── Width budget for the center column ──
+  // `columns` is the WHOLE terminal, which is right for the chrome (header,
+  // status bar, input, palette — they span the frame) and WRONG for the center
+  // column, which shares its row with any docked pane. Handing the center's
+  // content the terminal width is what let the transcript's right-aligned rows
+  // and the welcome card paint over a docked pane. `planPanes` divides the row
+  // and is the single source for both halves.
+  const plan = useMemo(() => planPanes(columns ?? 80, state.layout), [columns, state.layout])
   // ── Height budget for the stream ──
   // The header's height comes from the SAME plan TopBar draws from
   // (`shell/topbar-layout`): as the terminal narrows it drops clusters from the
@@ -973,7 +982,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     clipBottom,
     firstIndex,
     maxScroll,
-  } = fitStream(sourceBlocks, tail, state.scroll, columns, thinkCtx)
+  } = fitStream(sourceBlocks, tail, state.scroll, plan.centerColumns, thinkCtx)
   // The renderer is the only thing that knows how many rows the content occupies,
   // and the reducer is what OWNS the offset — so the measurement is handed over.
   // Without this the stored offset grows past the oldest row and a step back down is
@@ -991,10 +1000,10 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
         running={running}
         phase={phase}
         think={thinkCtx}
-        columns={columns}
+        columns={plan.centerColumns}
       />
     ) : (
-      <EmptyState />
+      <EmptyState columns={plan.centerColumns} />
     )
 
   if (overlayNode) return overlayNode
@@ -1023,6 +1032,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
           plugins={state.plugins}
           tools={toolInventory}
           closePlugin={closePlugin}
+          widths={plan.paneColumns}
         />
       </Box>
       <Box flexShrink={0}>
