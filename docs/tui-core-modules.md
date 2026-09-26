@@ -73,13 +73,31 @@ chain.remove(id)
 
 ### 目前的管道
 
-| 名字          | 类型                                  | 位置            |
-| ------------- | ------------------------------------- | --------------- |
-| `itemToBlock` | `LlmStreamItem → StreamBlock \| null` | `runner.ts:148` |
+| 名字          | 类型                                  | 端点在哪儿                            | 管的是什么     |
+| ------------- | ------------------------------------- | ------------------------------------- | -------------- |
+| `itemToBlock` | `LlmStreamItem → StreamBlock \| null` | `runner.ts:148`                       | 模型**说**的话 |
+| `toolCall`    | `ToolCall → Promise<CallToolResult>`  | `ToolExecutor.route`（executor 持有） | 模型**做**的事 |
 
 ```
-llm.stream() ──▶ [ 可插拔链 ] ──▶ itemBlock() ──▶ block ──▶ 屏幕
+llm.stream()        ──▶ [ 可插拔链 ] ──▶ itemBlock() ──▶ block ──▶ 屏幕
+model 发起工具调用   ──▶ [ 可插拔链 ] ──▶ 路由到目录 ──▶ CallToolResult ──▶ 回给模型
 ```
+
+`toolCall` 的终端就是 `ToolExecutor` 原先的**路由**本身（`tool-executor.ts` 的
+`route`），空链 = 原函数，所以包成链没有改变任何行为 —— 和 `itemToBlock` 一样。
+它的输出槽是 `Promise`，因为工具调用是异步的，stage 想拿到结果再决定怎么处理就得 await：
+
+```js
+// 改入参：工具根本拿不到原值（脱敏要在这一步做，改返回值已经晚了）
+stage: (call, next) => next({ ...call, args: { ...call.args, secret: '███' } })
+// 改返回值
+stage: async (call, next) => redact(await next(call))
+// 取消这次调用：不调 next
+stage: () => Promise.resolve({ content: [{ type: 'text', text: 'denied' }], isError: true })
+```
+
+**两个位置合起来才是完整的**：只有 `itemToBlock` 时，插件能看模型说的话，但碰不到
+任何一次工具调用 —— 脱敏、参数修复、缓存、审计全都写不出来。
 
 插件这样插入（见 `plugins-examples/text-filter.plugin.mjs`）：
 
@@ -231,20 +249,24 @@ tui/src/plugin/
   module-bridge.ts  宿主侧：记账、拒绝、按插件清理
 
 tui/plugins-examples/
-  core-manager.plugin.mjs   模块集本身
-  text-filter.plugin.mjs    插进 llm→UI 链的示范
+  core-manager.plugin.mjs       模块集本身
+  text-filter.plugin.mjs        插进 itemToBlock 的示范
+  in-process-tools.plugin.mjs   本进程工具 + 插进 toolCall 的示范
 ```
 
 ---
 
 ## 9. 尚未完成
 
-- **只有一条管道。** 工具调用前后、轮次开始/结束、系统提示组装都还没开。
+- **管道开了两条，还有几处没开。** 轮次开始/结束、系统提示组装还没成链。
   每个都是一次「命名一个 entry」，结构上不需要新设计。
+  （工具调用前后已经开了：`toolCall`。）
 - **模块的 `api` 尚未绑定。** coreManager 注册的是**声明**，`get(id)` 返回
   `undefined`。把声明绑到实际的 live 对象上是 composition 的活（它才持有那些对象）。
   在那之前，编辑模块集改变的是程序**声称**自己由什么组成，还不是它**如何运行**。
 - **`ASK_HUMAN_TOOL` 仍是字符串比较**（`runner.ts`）。HITL 拦截靠名字比对而不是能力声明，
   做成可选模块之前必须改成能力查询，否则"禁用 hitl"会静默失效。
-- **注册的 per-run 契约未定**。`loaded` 准入集合跨 run 存活（审计 §8），
-  在开运行期**工具**注册之前必须先定这个。
+- ~~**注册的 per-run 契约未定**~~ → **已定：session 级**。准入集合 `loaded` 跨 run
+  存活是刻意的（每轮重置会让模型在每条消息后重新 search + load，浪费 search/load
+  拆分要省的上下文预算），写进 `plugin-hub/hub.ts` 的字段注释。
+  运行期工具注册的入口（`api.tools.register`）已经开了。

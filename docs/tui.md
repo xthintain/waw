@@ -154,13 +154,13 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 | 生命周期 | **插件自己上报**（boot/active/done/error，可带子进程 pid）；host 只渲染上报 | hub 按连接状态报（idle/active/done/error）                               |
 | 起点     | `api.mount()`（`tui/src/plugin/loader.ts` 启动时扫目录加载）                | `tool::load` 按需启动；`autoLoad: true` 则在声明后立刻启动               |
 
-**插件契约**（`src/plugin/api.ts`）：默认导出 `(api) => cleanup?`，`api` 给 `ui`（ink 的 `Box`/`Text` + React 的 `h`/hooks —— 插件文件因此**不需要任何 import**，它所在目录没有 `node_modules`）、`mount`/`status`/`unmount`、只读的 `servers()`、以及 `addServer(draft)`（自带工具服务器，`autoLoad` 时这个 Promise 在服务器真的起来后才 resolve）。
+**插件契约**（`src/plugin/api.ts`）：默认导出 `(api) => cleanup?`，`api` 给 `ui`（ink 的 `Box`/`Text` + React 的 `h`/hooks —— 插件文件因此**不需要任何 import**，它所在目录没有 `node_modules`）、`mount`/`status`/`unmount`、只读的 `servers()`、`addServer(draft)`（自带工具服务器，`autoLoad` 时这个 Promise 在服务器真的起来后才 resolve）、`tools`（**本进程工具**，`register(spec, handler)` —— 不用第二个文件、不用子进程、不用协议，注册出来的工具走同一套 search → load → call）、`modules`（模块集与**流水线插入点**：`insertStage('itemToBlock' | 'toolCall', {...})`）。
 
-几条刻意的规矩：**失败只影响自己**（一个插件抛错，其他照常加载，原因作为一行提示写进对话正文）；**半挂载会被收回**（挂到一半抛错的插件，已挂界面被撤掉，不留悬空面板）；**文件名 `.plugin.mjs` 是标记**（插件可以把自己的 MCP 服务器、辅助模块放在同一目录，`ls` 就能看出 host 会加载什么）。
+几张刻意的规矩：**失败只影响自己**（一个插件抛错，其他照常加载，原因作为一行提示写进对话正文）；**半挂载会被收回**（挂到一半抛错的插件，已挂界面被撤掉，不留悬空面板）；**文件名 `.plugin.mjs` 是标记**（插件可以把自己的 MCP 服务器、辅助模块放在同一目录，`ls` 就能看出 host 会加载什么）；**关掉一个插件要能再打开**（loader 报出文件清单，`/plugins` 里那张 `off` 行就是开关的另一头，选择落在 `config.json` 的 `plugins.disabledPlugins`，重启后不再 import 那个文件）。
 
-现成样例见 [`tui/plugins-examples/`](../tui/plugins-examples/README.md)：`layout-showcase`（三种槽位 + 可观察的生命周期）与 `echo-tools`（自带真子进程 MCP 服务器，工具走完 search → load → call）。
+现成样例见 [`tui/plugins-examples/`](../tui/plugins-examples/README.md)：`layout-showcase`（三种槽位 + 可观察的生命周期）、`echo-tools`（自带真子进程 MCP 服务器，工具走完 search → load → call）、`in-process-tools`（本进程函数工具 + 插进 `toolCall` 流水线看每一次工具调用）、`text-filter`（插进 `itemToBlock`）、`core-manager`（模块集本身）。
 
-**注册表操作键**（`/plugins` 里）：`↑↓` 走一张两段的单表（UI 插件在上、服务器在下）、`enter` 打开选中的 UI、`d` 启停服务器、`x` 删除（config.json 声明的只拒绝不删）、`r` 重载（失败插件的修复动作）、`a` 声明一台新服务器（一行式 `id command [args…]`，URL 自动识别为 http）。
+**注册表操作键**（`/plugins` 里）：`↑↓` 走一张单表（UI 插件、`off`/`failed` 的插件文件、工具服务器三段）、`enter` 打开选中的 UI（`off`/`failed` 的文件行则是加载它）、`d` 启停（服务器翻转 `enabled`；插件文件卸载或加载，并写回 `config.json`）、`x` 删除服务器（`config.json` 声明的、以及插件文件行都只拒绝不删，并说明该按哪个键）、`r` 重载（服务器重连；插件文件重新读盘，改完不用重启）、`a` 声明一台新服务器（一行式 `id command [args…]`，URL 自动识别为 http）。
 
 **报错必须真实展示**（贯穿所有工具与插件，不是某一条路径的补丁）：
 
@@ -182,14 +182,14 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 
 ## 环境变量
 
-| 变量                   | 说明                                                             | 默认         |
-| ---------------------- | ---------------------------------------------------------------- | ------------ |
-| `TUI_CONFIG_DIR`       | 用户级配置目录                                                   | `~/.waw/tui` |
-| `WAW_LLM_*`            | LLM 配置（见上，7 个）                                           | —            |
-| `WAW_WS_ROOT`          | shell 工作区根（缺省进程 cwd）                                   | 进程 cwd     |
-| `WAW_SHELL_EXECUTABLE` | pwsh 之外的 shell 兜底（如 `cmd`）                               | pwsh         |
-| `WAW_PWSH_PATH`        | 指定 pwsh 可执行路径                                             | PATH 解析    |
-| `WAW_TURN_END_*`       | 结束契约标记（`_TAG`/`_JSON`/`_SIG`），由 `lib/turn-end.ts` 读取 | 内置默认     |
+| 变量                   | 说明                                                                             | 默认         |
+| ---------------------- | -------------------------------------------------------------------------------- | ------------ |
+| `TUI_CONFIG_DIR`       | 用户级配置目录                                                                   | `~/.waw/tui` |
+| `WAW_LLM_*`            | LLM 配置（见上，7 个）                                                           | —            |
+| `WAW_WS_ROOT`          | shell 工作区根（缺省进程 cwd）                                                   | 进程 cwd     |
+| `WAW_SHELL_EXECUTABLE` | 指定 shell：名字（`pwsh`/`cmd`/`bash`/`sh`/`zsh`）或绝对路径；**两个平台都生效** | 平台默认     |
+| `WAW_PWSH_PATH`        | 仅 Windows：指定 pwsh 可执行路径（排空 PATH 依赖场景）                           | PATH 解析    |
+| `WAW_TURN_END_*`       | 结束契约标记（`_TAG`/`_JSON`/`_SIG`），由 `lib/turn-end.ts` 读取                 | 内置默认     |
 
 > ⚠️ 旧文档列的 `TUI_LOG_FILE` / `WAW_SHELL_POLICY` / 其余 `LOG_*` **在当前 `config/index.ts` 中不存在**（`TUI_LOG_FILE` 与 `WAW_SHELL_POLICY` grep 命中为零），尚未确认是随推倒重建一并移除还是待恢复——**以代码为准**。
 
@@ -209,11 +209,13 @@ tui/src/
     llm.ts          resolveLlm（config.json + WAW_LLM_* env）→ @waw/llm-compat 透传
     stub-llm.ts     无 apiKey 降级：echo 工具循环演示（可完整体验工具循环）
     approval.ts     HITL 审批 gate（shell 黑名单 SHELL_APPROVAL_REQUIRED → hitl 事件）
-    shell-policy.ts shell 黑名单/围栏策略（策略与执行分离，可单测）
+    shell-target.ts 平台判定的唯一来源：shell 名 → { executable, argv, flavor }（纯函数）
+    shell-policy.ts shell 黑名单/围栏策略（按 flavor 分表，策略与执行分离，可单测）
+    shell-output.ts 命令输出解码（CLIXML 解包 / ANSI 剥离 / 首尾保留截断，纯函数）
     context.ts      上下文管理（截断/压缩，contextTokens 预算）
     system-prompt.ts CLI 身份 + 工具铁律 + AGENTS.md reminder
     agents-md.ts    AGENTS.md/CLAUDE.md 向上收集（到 .git 停）
-    run-shell.ts    pwsh 原生执行（EncodedCommand/UTF-16LE/树杀/截断）
+    run-shell.ts    子进程执行（pwsh -EncodedCommand / POSIX -c，进程组树杀，截断）
     tool-registry.ts ToolRegistry：register(def, handler)，即 CLI 插件/工具扩展点
     tool-executor.ts ToolExecutor：执行已注册工具并回喂结果
     tool-surface.ts  RunToolSurface：对模型的广告面（内置始终完整 schema）
@@ -259,27 +261,62 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 
 ### 内置工具面（v1，共 5 个）
 
-| 工具              | 说明                                                  |
-| ----------------- | ----------------------------------------------------- |
-| `shell::exec`     | pwsh 原生执行（黑名单→HITL 审批；cwd 强制落工作区根） |
-| `fs::read_file`   | 读工作区内文件（路径围栏 resolvePathAgainstRoots）    |
-| `fs::write_file`  | 写文件（默认创建父目录；围栏同上）                    |
-| `misc::echo`      | stub 演示用（真实模型下无意义，保留演示工具循环 UI）  |
-| `misc::ask_human` | 向用户提问（HITL，runner 拦截为 hitl 事件）           |
+| 工具              | 说明                                                                       |
+| ----------------- | -------------------------------------------------------------------------- |
+| `shell::exec`     | 执行所选 shell（平台默认 pwsh / sh；黑名单→HITL 审批；cwd 强制落工作区根） |
+| `fs::read_file`   | 读工作区内文件（路径围栏 resolvePathAgainstRoots）                         |
+| `fs::write_file`  | 写文件（默认创建父目录；围栏同上）                                         |
+| `misc::echo`      | stub 演示用（真实模型下无意义，保留演示工具循环 UI）                       |
+| `misc::ask_human` | 向用户提问（HITL，runner 拦截为 hitl 事件）                                |
 
 **插件/扩展接口**：两条路。① **工具**：`composition.registry.register(def, handler)`（`ToolRegistry` 即扩展点），对模型可见的广告面由 `RunToolSurface` 控制（内置工具始终完整 schema）；外部的走 `plugin-hub/`，模型经 `tool::search` → `tool::load` 取用。② **UI**：`tui/src/plugin/`，插件模块经 `api.mount()` 挂 `panel`/`topbar`/`overlay` 并自报生命周期，宿主只按报告渲染；加载器与 API 见「插件」一节。
 
-## Windows pwsh 适配
+## 跨平台 shell（Windows pwsh / Linux POSIX）
 
-`shell::exec` 的 pwsh 原生化与 agent-service 同源（fork 前是 `be1d8d30` 批次 A-D，fork 后独立维护）：
+`shell::exec` 的平台判定**只有一处**：`agent/shell-target.ts` 的 `resolveShellTarget()`。
+它把 shell 名字解析成 `{ name, executable, argv, flavor }`（`flavor` 为 `pwsh` | `posix`），
+其余所有地方——执行、黑白名单、系统提示、工具 description、审批弹窗、`/config` 面板——
+都向它取答案，不再各自 `process.platform === 'win32'`。
+
+> 之所以收敛到一处：这些判断原本散在 5 个文件里，彼此并不一致。面板提供的 shell 开关在
+> Linux 上只经 `isWin` 短路、**根本不起作用**（`runShell` 的 POSIX 分支走
+> `spawn(cmd, { shell: true })`，Node 固定用 `/bin/sh`），而系统提示又对 Linux 上的模型
+> 说「Windows + pwsh 7+」——模型据此写 PowerShell，每条命令都失败。
+
+**Windows（flavor = pwsh）**，与 agent-service 同源（fork 前是 `be1d8d30` 批次 A-D，fork 后独立维护）：
 
 - argv 直启 pwsh（`-NoProfile -NoLogo -NonInteractive -EncodedCommand`，UTF-16LE Base64——无引号歧义/注入面），`windowsHide` 不弹窗。
-- `WAW_SHELL_EXECUTABLE` / `WAW_PWSH_PATH` 可覆盖；cmd 兜底分支。
+- `WAW_SHELL_EXECUTABLE` / `WAW_PWSH_PATH` 可覆盖；cmd 兜底分支（`/d /s /c`）。
 - 脚本前导：`[Console]::OutputEncoding=UTF8`（防中文 GBK 乱码）+ `$ErrorActionPreference='Stop'` + `exit $LASTEXITCODE`（退出码保真）。
-- 超时/中断树杀 `taskkill /PID <pid> /T /F`（先于 child.kill，防孙进程持有管道挂死）。
-- `shell-policy` 含 win32 黑名单（diskpart / del /s / Remove-Item -Recurse / reg delete / format 等，命中走 HITL 审批；`whitelist` 策略=拒绝一切 shell）。
-- 工具 description 注入「Windows 走 pwsh 7+」语法提示，模型据此写 PowerShell 语法。
-- Linux/macOS 路径（bash / detached 进程组）不变。
+- 超时/中断树杀 `taskkill /PID <pid> /T /F`（先于 child.kill，防孙进程持有管道死锁）。
+- shell 黑名单取 `defaultBlacklistFor('pwsh')`：Windows 规则 + POSIX 规则（Git Bash 存在时 `rm -rf *` 同样危险）。
+- 失败命令的 stderr 是 `#< CLIXML` 序列化文档，由 `shell-output.ts` 解开（见「已知边界」）。
+
+**Linux / macOS（flavor = posix）**：
+
+- argv 直启所选 shell（`-c <命令>`），`detached: true` 独立进程组；默认 `sh`（一定存在），
+  `/config` 面板可在 `sh` → `bash` → `zsh` 之间循环，也可写绝对路径。
+- `WAW_SHELL_EXECUTABLE` 生效——这正是它以前失效的地方。解析按**每次调用**进行，
+  所以面板改完对**下一次工具调用**即刻生效（无需重开 run）。
+- 超时/中断 `process.kill(-pid, SIGTERM)` 整组杀，500ms 后 `SIGKILL` 补刀（孤儿进程持有
+  管道会让 `close` 永不触发、Promise 挂死）。
+- shell 黑名单取 `defaultBlacklistFor('posix')`：`sudo`/`doas`/`mkfs`/`dd if=`+`dd of=`/
+  `rm -rf|fr|r|R`/`shutdown`/`reboot`/`poweroff`/`halt`/`init 0|6`/`history -c`/fork bomb。
+  **不含** Windows 规则——`del`/`diskpart` 在 POSIX 只是普通词，列了也永不命中，只会让
+  清单看起来比实际更长。
+- glob 匹配**大小写敏感**（Windows 侧不敏感）：`RM -RF /` 对 POSIX shell 是与 `rm -rf /`
+  不同的词，大小写折叠只会放宽到拦住 shell 自己本来就会拒绝的东西。
+
+**两平台共同**：
+
+- 工具 description 与系统提示注入**当前生效的 shell**（`shellHint()` / `platformName()`）
+  及对应语法示例——模型据此决定写 PowerShell 还是 POSIX 语法。
+- 审批弹窗报真正会执行这条命令的 shell（原先 Linux 上写 dead 的 `bash`，实际是 `/bin/sh`）。
+- `isWatchCommand` 按 flavor 取超时名单：POSIX 认 `tail -f`/`watch`/`journalctl -f`，
+  pwsh 认 `Get-Content -Wait`/`Wait-Process`。此前只认前者，pwsh 下 `Get-Content -Wait`
+  会占满整个 30s 默认超时。
+- `shell::exec` 的 `cwd` 参数解析失败时**返回错误**而不是静默回落工作区根——静默换目录
+  会让命令成功、模型以为跑在它要的目录里，之后推导的每条路径都错一层。
 
 ## 已知边界（v1）
 

@@ -44,9 +44,9 @@ TUI 的内置工具只有 6 个（`tui/src/agent/composition.ts:149-156`）：
 （`plugin/model.ts:109-126` 的 `registryRows`）——注意 `ServerRow` 是 hub 的
 `ServerStatus` 的**结构性镜像**，不是 import（`plugin/model.ts:78-99`）。
 
-### 1.1 UI 插件 API —— 只有 6 个能力
+### 1.1 UI 插件 API —— 9 个能力
 
-全部在 `tui/src/plugin/api.ts:36-56`：
+全部在 `tui/src/plugin/api.ts` 的 `PluginApi`：
 
 ```ts
 export interface PluginApi {
@@ -57,12 +57,30 @@ export interface PluginApi {
   unmount(uiId: string): void
   servers(): ServerRow[]                // 只读
   addServer(draft): Promise<...>        // 声明一个自己带来的 MCP tool server
+  tools: ToolHandle                     // 本进程工具：register / unregister / names
+  modules: ModuleHandle                 // 模块集 + 流水线插入点：insertStage / removeStage / stages
 }
 ```
 
-**没有 `registerTool`**——工具**只能**经由 `addServer` 声明的 MCP 子进程进入
-（`api.ts:53` → `feed.addPlugin` → `hub.addServer` → MCP `listTools()`
-→ `ExternRegistry.register`，见 `plugin-hub/hub.ts:369`）。
+**`api.tools` 是本进程工具**（`plugin/tool-handle.ts`）：`register(spec, handler)`
+的 `handler` 就是本文件里的一个函数，返回字符串或 `{ content, isError? }`，可以 async、
+可以 throws。**不需要第二个文件、不需要子进程、不需要协议**（对比 `addServer` 那条路）。
+它注册出来的工具与 MCP 服务器提供的工具**没有任何区别**：走同一套
+`search → load → call`、在 `/tools` 里列着、在 `/plugins` 里有一行自己的服务器
+（`plugin:<插件名>`，pid 为 0）可以 `d` / `r` / `x`。
+重名**返回 `{ ok: false, reason }` 而不是抛错**——重名是普通错误，插件该在自己的面板里说清楚。
+
+**`api.modules` 是本程序自身的模块集与流水线**（`plugin/module-handle.ts`）：
+只读的 `modules()` / `isEnabled(id)`，加上 `insertStage(pipeline, spec)` /
+`removeStage(pipeline, id)` / `stages(pipeline)`。目前两条 pipeline：
+
+| 名字          | 类型                                  | 管的是什么     |
+| ------------- | ------------------------------------- | -------------- |
+| `itemToBlock` | `LlmStreamItem → StreamBlock \| null` | 模型**说**的话 |
+| `toolCall`    | `ToolCall → Promise<CallToolResult>`  | 模型**做**的事 |
+
+插入失败（pipeline 不存在、锚点不存在、stage id 重复）同样返回 `{ ok, reason }`，
+并且**被 host 记下来**，所以「装了但没生效」和「装上了但什么也没做」不会长得一样。
 
 **UI 槽位**（`plugin/model.ts:14`）：`'panel' | 'topbar' | 'overlay'`。
 panel 的边（`model.ts:17`）：`'left' | 'right' | 'bottom'`。
@@ -81,11 +99,11 @@ panel 的边（`model.ts:17`）：`'left' | 'right' | 'bottom'`。
 
 ### 1.2 工具注入：可以新增，**不能覆盖**
 
-| 行为         | 可行                                | 证据                           |
-| ------------ | ----------------------------------- | ------------------------------ |
-| 新增一个工具 | ✅ 但**必须**由真实 MCP server 提供 | `api.ts:53` → `hub.ts:369`     |
-| 覆盖内置工具 | ❌ **不可能**                       | 见下                           |
-| 同名冲突     | ❌ **直接抛错**，不是静默替换       | `plugin-hub/registry.ts:34-39` |
+| 行为         | 可行                                                                 | 证据                                                  |
+| ------------ | -------------------------------------------------------------------- | ----------------------------------------------------- |
+| 新增一个工具 | ✅ 两条路：MCP 子进程（`addServer`）或本进程函数（`tools.register`） | `api.ts` / `tool-handle.ts` → `hub.registerLocalTool` |
+| 覆盖内置工具 | ❌ **不可能**                                                        | 见下                                                  |
+| 同名冲突     | ❌ **被拒**，不是静默替换                                            | `plugin-hub/registry.ts`、`hub.registerLocalTool`     |
 
 不能覆盖有两个保障：
 
@@ -108,18 +126,22 @@ panel 的边（`model.ts:17`）：`'left' | 'right' | 'bottom'`。
 两个 meta 工具**刻意是内置的**（`tool-search-load.ts:4-7`）：
 _"if reaching an external tool required an external tool, nothing could ever be reached"_。
 
-> ⚠️ **一个真实的坑**：准入集合 `loaded` 是 **hub 的状态，跨 run 存活**，
-> 除了 `teardown` 之外**没有任何地方显式重置**（`hub.ts:234`）。
-> 所以"这轮加载过的工具"下一轮**仍然被广告给模型**。
-> 做 hook / 工作流时如果依赖"每轮干净的工具集"，必须先处理这件事。
+> **契约已定（当时是个待决的坑）**：准入集合 `loaded` 是 hub 的状态、**跨 run 存活**，
+> 除了删除类操作（`unregisterLocalTool` / `unregisterServer` / `teardown`）之外不重置。
+> 即**准入是 session 级、不是 run 级**，且这是刻意选的：
+> `tool::load` 是模型的准入动作，每轮重置会让它在每条用户消息后重新
+> search + load，正是 search/load 拆分要省的上下文预算；
+> 而插件注册的工具**不是泄漏**——注册工具就是插件存在的意义，
+> 它在 `/plugins` 里是一行可以随时 `d` / `x` 的服务器。
+> 不允许的只有"集合里留着一个已经不存在的工具名"，所以每条删除路径都同时清集合。
 
 ---
 
 ## 2. 你问的三件事，逐个回答
 
-### 2.1 Hook —— ❌ 当前不存在，但**实现路径最短**
+### 2.1 Hook —— ✅ 已经有了一条管道（当时是 ❌）
 
-**现状：整个 TUI 没有任何 hook / callback / middleware / interceptor 扩展点。**
+**当时的情况**：整个 TUI 没有任何 hook / callback / middleware / interceptor 扩展点。
 
 全 `tui/src` grep `hook|Hook|onTurnStart|onToolCall|preTool|postTool|middleware|interceptor`，
 只有 3 处**无关**命中：
@@ -128,48 +150,46 @@ _"if reaching an external tool required an external tool, nothing could ever be 
 - `cli.tsx:15` — 鼠标退出钩子
 - `plugin/api.ts:8` — 注释里说 React 的 `useState/useEffect/useRef`（"hooks"）
 
-具体地：
+具体地：`RunParams` 每轮 run 只有 `onHtl` / `onTurnEnd` 两个回调且都不对插件开放；
+工具执行是**直线调用**（`agent/runner.ts`）；`AgentEvent` 联合是**单向下游流**，
+只有 `pluginMount` / `pluginStatus` / `pluginUnmount` / `pluginServers` 四个**输出**事件，
+**没有可订阅的输入**；`PluginHost` 只有 `mount/status/unmount/open/close/closeOf`。
 
-- `RunParams`（`agent/types.ts:98-117`）是每轮 run 的**完整**契约，只有
-  `onHtl` / `onTurnEnd` 两个回调，且**都不对插件开放**
-  （`onTurnEnd` 由 feed 自己接，`feed/feed.ts:278-300`）
-- 工具执行是**直线调用**（`agent/runner.ts:276` 和 `287`），中间没有插点
-- `AgentEvent` 联合（`feed/events.ts:10-36`）是**单向下游流**：只有
-  `pluginMount` / `pluginStatus` / `pluginUnmount` / `pluginServers` 四个**输出**事件，
-  **没有可订阅的输入**
-- `PluginHost`（`plugin/host.ts:13-26`）只有 `mount/status/unmount/open/close/closeOf`
+**当时的结论**：插件无法观察轮次开始/结束、工具调用、工具执行前后。
 
-**所以插件无法观察：轮次开始/结束、工具调用、工具执行前后。**
-
-**但 agent-service 里已经有一份完整可用的参考实现**，就是你想要的东西：
-
-`services/agent-service/src/business/hooks/code-guard-hooks.ts` 实现了两个 hook 插件：
-
-- `hook:syntax-guard` — 写代码后自动语法检查
-- `hook:line-count-guard` — 行数守卫
-
-它的机制（`code-guard-hooks.ts:34-36`）：
+**现在的接法**（见 §1.1 的 `api.modules`）：不是 `onHook(kind, fn)`，而是**具名管道**
+（`core/chain.ts`）——插件把一个 stage 插到某个位置，stage 拿到输入和一个 `next`
+（跑完剩下的链），可以改入参、改返回值、或者不调 `next` 来取消：
 
 ```ts
-// hook 追加块的分隔格式：
-// === hook:<pluginId> === ... === end hook:<pluginId> ===
-export function hookBlock(pluginId: string, body: string): string {
-  return `\n=== hook:${pluginId} ===\n${body}\n=== end hook:${pluginId} ===`
-}
+// 当时建议的「ToolExecutor.call() 里加 runHooks(before) / runHooks(after)」，
+// 实际落地成了这一条链：ToolExecutor 的**路由本身**就是链的终点。
+api.modules.insertStage('toolCall', {
+  id: 'my-guard',
+  at: 'other-stage', // 可选：锚点 id，不是下标
+  stage: async (call, next) => {
+    const result = await next(call) // 这一次工具调用的结果
+    return result.isError ? result : annotate(result)
+  },
+})
 ```
 
-**关键设计**：hook 结果**注入模型上下文**（追加到工具返回文本），而不只是一条 UI 提示。
-挂载点在 `services/agent-service/src/business/tools/tool-executor.ts:74-80`：
+已经开的两个位置：`itemToBlock`（模型**说**的话）和 `toolCall`（模型**做**的事，
+含内置工具与插件工具）。**轮次开始/结束、系统提示组装还没开**——
+每个都是一次「命名一个 entry + 把直线调用换成链的终点」，结构上不需要新设计。
 
-```ts
-const reports = await runCodeGuardHooks(...)
-result = applyHookReports(result, reports)
-```
+**空链 = 原函数**，这是所有迁移都能不改变行为的原因：`itemToBlock` 换成链时 894 个测试
+一个没改。
 
-**TUI 要做的最小改动**：`ToolExecutor.call()` 里加同样的两步
-（`runHooks(before)` / `runHooks(after)`），`PluginApi` 加一个 `onHook(kind, fn)`。
-这是**加法，不动现有结构**——`ExternToolGate` 那种"结构化依赖"的写法（`tool-executor.ts:12-20`）
-已经证明这个仓库擅长这种接法。
+**仍然没有的**：一个能**订阅事件**的上行通道。管道是**同步嵌在流程里**的干预点，
+不是事件总线——插件不能"收到轮次结束的通知然后异步做点什么"。要做那个，
+`AgentEvent` 需要一条反向通道。
+
+> agent-service 里有一份可参考的、**可写干预**的实现：
+> `services/agent-service/src/business/hooks/code-guard-hooks.ts`（`hook:syntax-guard`、
+> `hook:line-count-guard`），它把 hook 结果**注入模型上下文**
+> （`=== hook:<pluginId> ===` 块，见 `tool-executor.ts` 的 `applyHookReports`）。
+> 想清楚「可写干预」的上下文污染问题的话，那份实现是现成的参考答案。
 
 ### 2.2 用 agent 进程创建 agent 进程 —— ⚠️ 技术上不可行，且**不建议**
 
