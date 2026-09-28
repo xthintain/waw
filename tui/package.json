@@ -15,6 +15,7 @@
     "dev": "tsx src/cli.tsx",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:pty": "pnpm build && vitest run --config vitest.pty.config.ts",
     "preview": "tsx scripts/preview.tsx",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
@@ -28,6 +29,7 @@
     "@types/node": "^22.7.0",
     "@types/react": "^19.2.0",
     "ink-testing-library": "^4.0.0",
+    "node-pty": "^1.1.0",
     "tsx": "^4.19.0",
     "typescript": "^5.6.3",
     "vitest": "^2.1.0"

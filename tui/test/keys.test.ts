@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { keyToActions, toKeyEvent } from '../src/input/keys.js'
+import { chunkToKeyEvents, keyToActions, toKeyEvent } from '../src/input/keys.js'
 import type { KeyEvent } from '../src/input/keys.js'
 import { appReducer, initialState } from '../src/ui-state/reducer.js'
 import { THINK_PAGE_LINES } from '../src/ui-state/model.js'
@@ -41,6 +41,12 @@ const inkKey = (p: Partial<Record<string, boolean>> = {}) => ({
   ctrl: false,
   shift: false,
   meta: false,
+  // Ink 7's `Key` carries these too. `test/` sits outside the package tsconfig, so
+  // omitting them only ever surfaced when the file was checked by hand.
+  super: false,
+  hyper: false,
+  capsLock: false,
+  numLock: false,
   ...p,
 })
 
@@ -332,5 +338,52 @@ describe('toKeyEvent — Ink input → our key event', () => {
     expect(ctrlC.input).toBe('')
     expect(ctrlC.text).toBe('c')
     expect(toKeyEvent('', inkKey({ upArrow: true })).upArrow).toBe(true)
+  })
+})
+
+describe('chunkToKeyEvents — one read can carry several keys', () => {
+  it('leaves a chunk with no control byte exactly as it was', () => {
+    // The fast path has to stay literally one event, or every keypress in the app
+    // starts travelling a different route than it did before.
+    expect(chunkToKeyEvents('hello', inkKey())).toEqual([toKeyEvent('hello', inkKey())])
+    expect(chunkToKeyEvents('', inkKey({ upArrow: true }))[0]?.upArrow).toBe(true)
+  })
+
+  it('splits text-and-CR into a text event and a submit', () => {
+    // The regression: Ink does not split a CR out of a coalesced read, so this
+    // arrived as `input: "hi\r", return: false` — Enter lost, CR typed as text.
+    const [typedText, enter] = chunkToKeyEvents('hi\r', inkKey())
+    expect(typedText?.input).toBe('hi')
+    expect(typedText?.return).toBe(false)
+    expect(enter?.input).toBe('')
+    expect(enter?.return).toBe(true)
+  })
+
+  it('never types a control character', () => {
+    // A stray ctrl byte is not text: dropping it is the difference between a
+    // clean prompt and one with an invisible `^A` in it.
+    const events = chunkToKeyEvents('a\x01b', inkKey())
+    expect(events.map((e) => e.input).join('')).toBe('ab')
+  })
+
+  it('turns a coalesced DEL into a backspace, not a character', () => {
+    const events = chunkToKeyEvents('ab\x7f', inkKey())
+    expect(events.map((e) => e.input).join('')).toBe('ab')
+    expect(events.at(-1)?.backspace).toBe(true)
+  })
+
+  it('treats LF as text, because a pasted line break is not Enter', () => {
+    // A raw-mode terminal sends CR for the Enter key; an LF reaches us from a
+    // paste, and starting a turn per pasted line would be its own bug.
+    const events = chunkToKeyEvents('a\nb', inkKey())
+    expect(events).toHaveLength(1)
+    expect(events[0]?.input).toBe('a\nb')
+    expect(events[0]?.return).toBe(false)
+  })
+
+  it('submits once per CR', () => {
+    const events = chunkToKeyEvents('a\rb\r', inkKey())
+    expect(events.filter((e) => e.return)).toHaveLength(2)
+    expect(events.map((e) => e.input).join('')).toBe('ab')
   })
 })

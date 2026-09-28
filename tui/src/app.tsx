@@ -8,7 +8,7 @@ import { THINK_EXPAND_LINES, THINK_STREAM_LINES } from './ui-state/model.js'
 import { kernelFeed } from './feed/feed.js'
 import type { Feed } from './feed/feed.js'
 import { resolveShellTarget } from './agent/shell-target.js'
-import { keyToActions, toKeyEvent } from './input/keys.js'
+import { chunkToKeyEvents, keyToActions } from './input/keys.js'
 import { loadLayout, saveLayout } from './store/layout-store.js'
 import { captureSessionConfig } from './config/session-config.js'
 import { useTerminalSize } from './lib/terminal-size.js'
@@ -784,44 +784,57 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     // The /config panel owns the keyboard while it is open: its keys must not fall
     // through into the prompt (a panel "x" is a command, not a letter).
     if (state.overlay === CONFIG_UI || state.overlay === MODEL_UI) {
-      const ev = toKeyEvent(input, key)
-      // The two overlays speak the same key shape, so the MESSAGE differs and nothing
-      // else does — which is why they can be learned from each other.
-      dispatch({
-        type: state.overlay === CONFIG_UI ? 'configKey' : 'modelKey',
-        key: {
-          input: ev.input,
-          upArrow: ev.upArrow,
-          downArrow: ev.downArrow,
-          return: ev.return,
-          escape: ev.escape,
-        },
-      })
+      for (const ev of chunkToKeyEvents(input, key)) {
+        // The two overlays speak the same key shape, so the MESSAGE differs and nothing
+        // else does — which is why they can be learned from each other.
+        dispatch({
+          type: state.overlay === CONFIG_UI ? 'configKey' : 'modelKey',
+          key: {
+            input: ev.input,
+            upArrow: ev.upArrow,
+            downArrow: ev.downArrow,
+            return: ev.return,
+            escape: ev.escape,
+          },
+        })
+      }
       return
     }
-    const ev = toKeyEvent(input, key)
-    const s = stateRef.current
-    const actions: AppAction[] = keyToActions(ev, s)
-    for (const a of actions) {
-      if (a.type === 'submit') {
-        const hitl = stateRef.current.hitl
-        const answer = stateRef.current.input.trim()
-        if (hitl) {
-          feed.respond(hitl.id, answer)
-          dispatch({ type: 'setInput', value: '' })
-        } else {
-          const prompt = s.input.trim()
-          const running = stateRef.current.agentState === 'run'
-          dispatch(a)
-          // A message typed mid-turn is queued into the running kernel (drained
-          // at its next turn); an idle submit starts a fresh run.
-          if (prompt) {
-            if (running) feed.queue(prompt)
-            else feed.run(prompt)
-          }
+    // `shadow` mirrors the reducer as this callback's actions are dispatched.
+    // One read can carry SEVERAL keys (see `chunkToKeyEvents`: a coalesced
+    // `"hello\r"` is text-then-Enter), and React batches the dispatches — so
+    // `stateRef.current` still holds the state from before this callback while
+    // the second key is routed. A submit that read it would carry an empty
+    // prompt, `feed.run` would never be called, and the optimistic
+    // `agentState: 'run'` the reducer sets would sit on screen forever with no
+    // turn behind it. Advancing a local copy through the same reducer makes each
+    // key in the chunk see the ones before it, exactly as the reducer does.
+    let shadow = stateRef.current
+    const step = (a: AppAction): void => {
+      dispatch(a)
+      shadow = appReducer(shadow, a)
+    }
+    for (const ev of chunkToKeyEvents(input, key)) {
+      for (const a of keyToActions(ev, shadow)) {
+        if (a.type !== 'submit') {
+          step(a)
+          continue
         }
-      } else {
-        dispatch(a)
+        const hitl = shadow.hitl
+        if (hitl) {
+          feed.respond(hitl.id, shadow.input.trim())
+          step({ type: 'setInput', value: '' })
+          continue
+        }
+        const prompt = shadow.input.trim()
+        const running = shadow.agentState === 'run'
+        step(a)
+        // A message typed mid-turn is queued into the running kernel (drained
+        // at its next turn); an idle submit starts a fresh run.
+        if (prompt) {
+          if (running) feed.queue(prompt)
+          else feed.run(prompt)
+        }
       }
     }
   })

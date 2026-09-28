@@ -14,6 +14,8 @@ allowBuilds:
   bcrypt: true
   esbuild: true
   prisma: true
+  # tui 的 PTY 集成测试（test:pty）需要真 pty；node-pty 是原生模块，必须建
+  node-pty: true
   # embedded-postgres 平台包：解压本机 Postgres 二进制（pnpm setup / start:local）
   '@embedded-postgres/darwin-arm64': true
   '@embedded-postgres/darwin-x64': true

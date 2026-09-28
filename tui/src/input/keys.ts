@@ -74,6 +74,69 @@ export function toKeyEvent(input: string, key: Key): KeyEvent {
   }
 }
 
+/** The subset of `Key` a synthesized event overrides; everything else is kept. */
+function withoutSpecials(key: Key): Key {
+  return { ...key, return: false, escape: false, backspace: false, tab: false }
+}
+
+/**
+ * Split ONE Ink callback into the key events the chunk actually carries.
+ *
+ * Ink splits ESCAPE sequences out of a coalesced read but not a carriage return:
+ * when the terminal hands `"hi\r"` over as a single chunk, Ink reports one key —
+ * `input: "hi\r"`, `return: false` — so the Enter is not merely missed, the CR is
+ * typed into the prompt as a literal control character. Typing and pressing Enter
+ * in one write is what a fast terminal produces, what a paste of a trailing
+ * newline produces, and what a pty harness produces when it does not pace itself.
+ *
+ * ONLY CR submits. A terminal in raw mode sends CR for the Enter key; an LF is
+ * what a multi-line paste carries, and starting a turn per pasted line would be a
+ * worse bug than the one this fixes — so LF stays text and is never a submit.
+ * Stray control bytes are dropped rather than typed (an invisible `^A` in the
+ * prompt is a defect nobody can see), while DEL and TAB become their real keys so
+ * a coalesced backspace still deletes.
+ */
+export function chunkToKeyEvents(input: string, key: Key): KeyEvent[] {
+  // Fast path: a plain keypress or paste with no control byte splits into itself.
+  // Kept so the common case is literally the single event it always was.
+  let special = false
+  for (const ch of input) {
+    if (ch < ' ' || ch === '\x7f') {
+      special = true
+      break
+    }
+  }
+  if (!special) return [toKeyEvent(input, key)]
+
+  const out: KeyEvent[] = []
+  const base = withoutSpecials(key)
+  let run = ''
+  const flush = (): void => {
+    if (!run) return
+    const text = run
+    run = ''
+    out.push(toKeyEvent(text, base))
+  }
+  for (const ch of input) {
+    if (ch === '\r') {
+      flush()
+      out.push(toKeyEvent('', { ...base, return: true }))
+    } else if (ch === '\x7f' || ch === '\x08') {
+      flush()
+      out.push(toKeyEvent('', { ...base, backspace: true }))
+    } else if (ch === '\t') {
+      flush()
+      out.push(toKeyEvent('', { ...base, tab: true }))
+    } else if (ch < ' ' && ch !== '\n') {
+      flush() // a stray control byte is not text
+    } else {
+      run += ch
+    }
+  }
+  flush()
+  return out
+}
+
 /**
  * Map a normalized key event to a list of reducer actions, given the current
  * state. Routing priority: overlay → menu(submenu) → menu(focus) → layout mode
