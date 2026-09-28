@@ -80,6 +80,15 @@ export const MODULES_UI = '__modules__'
  */
 export const TOOLS_UI = '__tools__'
 
+/**
+ * Reserved uiId for the plugin-authoring help, opened from `/plugins` with `h`.
+ *
+ * Reserved rather than a plugin's own surface because it is help ABOUT plugins:
+ * a plugin that had to be loaded to explain how to load plugins would be exactly
+ * the wrong thing to rely on.
+ */
+export const PLUGIN_HELP_UI = '__plugin-help__'
+
 /** What a plugin passes to `host.mount()` to claim a UI surface. */
 export interface MountRequest {
   uiId: string

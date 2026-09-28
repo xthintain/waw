@@ -11,6 +11,7 @@ import { registerFsWriteFileTool } from './tools/fs-write-file.js'
 import { registerEchoTool } from './tools/echo.js'
 import { registerAskHumanTool } from './tools/ask-human.js'
 import { registerToolSearchLoadTools } from './tools/tool-search-load.js'
+import { registerPluginHelpTool } from './tools/plugin-help.js'
 import { buildSystemPrompt } from './system-prompt.js'
 import { resolveShellTarget } from './shell-target.js'
 import { collectAgentsMd } from './agents-md.js'
@@ -345,6 +346,9 @@ export function createComposition(
   // The two built-ins that reach the external catalogue. Registered against the
   // hub's FACE, so the built-in side never learns what MCP is.
   registerToolSearchLoadTools((def, handler) => registry.register(def, handler), plugins)
+  // The ecosystem's own help. Built-in for the same reason the two above are — a
+  // plugin that failed to load cannot explain why it failed.
+  registerPluginHelpTool((def, handler) => registry.register(def, handler), plugins)
 
   const md = collectAgentsMd(config.workspaceRoot)
   const mdBlock = md.map((d) => `### ${d.path}\n${d.content}`).join('\n\n')

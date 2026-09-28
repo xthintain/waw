@@ -47,9 +47,9 @@ describe('the `/tools` overlay', () => {
     const overlay = s.snapshot()
     // A full-screen page, not a docked pane with a header.
     expect(overlay).toContain('tools')
-    // The inventory itself. `of 7` is the builtin count — a deliberate canary:
+    // The inventory itself. `of 8` is the builtin count — a deliberate canary:
     // adding a builtin tool should mean editing this line, not silently passing.
-    expect(overlay).toContain('of 7')
+    expect(overlay).toContain('of 8')
     expect(overlay).toContain('shell::exec')
     expect(overlay).toContain('misc::echo')
 

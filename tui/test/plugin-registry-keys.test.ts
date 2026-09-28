@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest'
 import { appReducer, initialState } from '../src/ui-state/reducer.js'
 import { keyToActions } from '../src/input/keys.js'
-import { PLUGIN_REGISTRY_UI } from '../src/plugin/model.js'
+import { PLUGIN_HELP_UI, PLUGIN_REGISTRY_UI } from '../src/plugin/model.js'
 import type { AppState } from '../src/ui-state/reducer.js'
 import type { MountedUI, ServerRow } from '../src/plugin/model.js'
 import type { KeyEvent } from '../src/input/keys.js'
@@ -249,5 +249,36 @@ describe('adding a server with a', () => {
   it('edits the line with backspace', () => {
     const s = typed(run(open([], 0), 'a'), 'abcd')
     expect(appReducer(s, { type: 'pluginAddBackspace' }).registryAdd).toBe('abc')
+  })
+})
+
+/**
+ * `h` — the help on writing one.
+ *
+ * The registry is where an author already is; making them leave it, remember a
+ * URL and come back is how a help nobody reads gets written. Same rule as `a`:
+ * a plain letter, matched on `input` so it is the letter the footer advertises.
+ */
+describe('help with h', () => {
+  it('opens the plugin-authoring help', () => {
+    expect(run(open([srv()], 0), 'h').overlay).toBe(PLUGIN_HELP_UI)
+  })
+
+  it('opens with no rows at all, because the question precedes the plugin', () => {
+    // Unlike the management keys, help does not address the row under the cursor
+    // — an empty registry is exactly when "how do I write one" gets asked.
+    expect(run(open([], 0), 'h').overlay).toBe(PLUGIN_HELP_UI)
+  })
+
+  it('is TEXT while the add-line is open, like the other letters', () => {
+    const after = run(run(open([], 0), 'a'), 'h')
+    expect(after.registryAdd).toBe('h')
+    expect(after.overlay).toBe(PLUGIN_REGISTRY_UI)
+  })
+
+  it('closes on escape like every other overlay', () => {
+    const s = run(open([srv()], 0), 'h')
+    const after = keyToActions({ escape: true } as KeyEvent, s).reduce(appReducer, s)
+    expect(after.overlay).toBeNull()
   })
 })

@@ -22,6 +22,7 @@ import {
   CONFIG_UI,
   MODEL_UI,
   MODULES_UI,
+  PLUGIN_HELP_UI,
   PLUGIN_REGISTRY_UI,
   TOOLS_UI,
   registryRows,
@@ -309,6 +310,8 @@ export type AppAction =
   | { type: 'pluginOpDone'; notice?: string | null }
   /** `a` — start declaring a server on one line. */
   | { type: 'pluginAddOpen' }
+  /** `h` — open the plugin-authoring help, over the registry. */
+  | { type: 'pluginHelpOpen' }
   | { type: 'pluginAddInput'; ch: string }
   | { type: 'pluginAddBackspace' }
   | { type: 'pluginAddCancel' }
@@ -1068,6 +1071,12 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
     case 'pluginAddOpen':
       return { ...state, registryAdd: '', pluginNotice: null, pluginOp: null }
+    case 'pluginHelpOpen':
+      // Its own fullscreen overlay rather than a block inside the registry: the
+      // contract plus a runnable skeleton is far longer than a list of rows, and
+      // cramming it into the registry would make both unreadable. `esc` closes it
+      // like every other overlay — the same rule, not a special one.
+      return { ...state, overlay: PLUGIN_HELP_UI }
     case 'pluginAddInput':
       // A keystroke with no line open is not a draft: the router only sends these
       // while the prompt is up, so anything else is a stale dispatch.

@@ -162,7 +162,9 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 
 现成样例见 [`tui/plugins-examples/`](../tui/plugins-examples/README.md)：`layout-showcase`（三种槽位 + 可观察的生命周期）、`echo-tools`（自带真子进程 MCP 服务器，工具走完 search → load → call）、`in-process-tools`（本进程函数工具 + 插进 `toolCall` 流水线看每一次工具调用）、`text-filter`（插进 `itemToBlock`）、`core-manager`（模块集本身）。
 
-**注册表操作键**（`/plugins` 里）：`↑↓` 走一张单表（UI 插件、`off`/`failed` 的插件文件、工具服务器三段）、`enter` 打开选中的 UI（`off`/`failed` 的文件行则是加载它）、`d` 启停（服务器翻转 `enabled`；插件文件卸载或加载，并写回 `config.json`）、`x` 删除服务器（`config.json` 声明的、以及插件文件行都只拒绝不删，并说明该按哪个键）、`r` 重载（服务器重连；插件文件重新读盘，改完不用重启）、`a` 声明一台新服务器（一行式 `id command [args…]`，URL 自动识别为 http）。
+**注册表操作键**（`/plugins` 里）：`↑↓` 走一张单表（UI 插件、`off`/`failed` 的插件文件、工具服务器三段）、`enter` 打开选中的 UI（`off`/`failed` 的文件行则是加载它）、`d` 启停（服务器翻转 `enabled`；插件文件卸载或加载，并写回 `config.json`）、`x` 删除服务器（`config.json` 声明的、以及插件文件行都只拒绝不删，并说明该按哪个键）、`r` 重载（服务器重连；插件文件重新读盘，改完不用重启）、`a` 声明一台新服务器（一行式 `id command [args…]`，URL 自动识别为 http）、`h` 打开**插件怎么写**的帮助（契约 + 可跑的最小骨架，全屏 overlay）。
+
+`h` 与模型侧的 `plugin::help` 工具读的是**同一份文本**（`tui/src/plugin/help.ts` 的 `pluginContractText()`）——写插件的人和写插件的模型看一个契约，不是两个。为什么它必须是**内置**工具：插件加载失败时，唯一能解释「为什么失败」的东西不能是插件本身（同 `tool::search`/`tool::load` 的理由）。那份 api 清单以**数据**形式存放（每条带机器可校验的点分 key path），`src/plugin/help.test.ts` 拿真实的 `createPluginApi(...)` 逐条走一遍——文档漏掉一个能力比没有更糟，因为作者会据此断定它不存在。
 
 **报错必须真实展示**（贯穿所有工具与插件，不是某一条路径的补丁）：
 
@@ -323,9 +325,27 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 - `shell::exec` 的 `cwd` 参数解析失败时**返回错误**而不是静默回落工作区根——静默换目录
   会让命令成功、模型以为跑在它要的目录里，之后推导的每条路径都错一层。
 
+## 测试（三条轨）
+
+| 轨           | 命令                              | 覆盖                                                                                                  |
+| ------------ | --------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| 逻辑共址单测 | `pnpm --filter @waw/tui test`     | `src/**/*.test.ts` + `test/**`（reducer / keys / feed / agent / 组件渲染）——**CI 门槛跑的就是这一条** |
+| PTY 集成测试 | `pnpm --filter @waw/tui test:pty` | `test/pty/**`：真 `node-pty` 里跑 `dist/cli.js`，按键 → 屏幕（脚本自带 `pnpm build`）                 |
+
+`test/pty/` 为什么单开一条轨：它依赖 `node-pty`（原生模块，要编译），不能压进 CI 的必备门槛。
+它测的是**进程渲染出来的屏幕**，而不是 React 树——`ink-testing-library` 用假 stdout 跑测试，看不到
+`cli.tsx` 的启动引导（隐藏光标 `\x1b[?25l`、鼠标上报）、Ink 的 raw-mode stdin、按键解析、
+以及 SIGWINCH 重排；至今抓到的缺陷**全部**住在这些地方（例如 Ink 不把 CR 从合并读取里拆出来，
+见 `src/input/keys.ts` 的 `chunkToKeyEvents`）。
+
+断言读的是**屏幕网格**而不是字节流：`test/pty/screen.ts` 是自包含的 VT 仿真器（重放 Ink 发出的
+那个子集 + 宽字形占 2 格 + mode 2026 同步刷新），`session.ts` 是驱动器（沙箱化 `TUI_CONFIG_DIR`
+并删除 `WAW_LLM_API_KEY`，保证走 stub 而绝不碰真模型）。这个测量工具自身的单测
+`test/screen.test.ts` **刻意留在快轨**——量错了的尺子必须由人人都会跑的门槛来校验。
+
 ## 已知边界（v1）
 
-- 内置工具面 5 个（shell::exec / fs::read_file / fs::write_file / misc::echo / misc::ask_human）+ 2 个元工具（`tool::search` / `tool::load`，通向插件 / MCP 的工具）；`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输。其余工具族（web-search、e2b、browser-use、workflow…）、npm 市场安装、skill（frontmatter）类型、以及从 claude mcpServers / codex TOML 的**导入器**（`origin: 'import'` 目前只是类型）仍不支持。
+- 内置工具面 5 个（shell::exec / fs::read_file / fs::write_file / misc::echo / misc::ask_human）+ 3 个元工具（`tool::search` / `tool::load` 通向插件 / MCP 的工具；`plugin::help` 讲插件生态本身怎么写）；`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输。其余工具族（web-search、e2b、browser-use、workflow…）、npm 市场安装、skill（frontmatter）类型、以及从 claude mcpServers / codex TOML 的**导入器**（`origin: 'import'` 目前只是类型）仍不支持。
 - UI 插件的界面只出现在停靠面板 / 顶栏挂件 / overlay 三种槽位里，**不进对话正文**（StreamBlock 没有 plugin 类型）；插件输出的正文只有加载失败提示（meta 块）。
 - MCP 服务器的 `pids` 列恒为空：SDK 把子进程句柄藏在 transport 私有字段里，hub 报 `pids: []` 而不是去戳私有 API。UI 插件自己 spawn 的子进程可以自己上报。
 - **上下文压缩**在单次 run 内生效（`agent/context.ts` + runner 每轮开头）：超过 `contextTokens × 85%` 就把**最早的若干条工具结果**正文换成 `[compacted]`，循环压到阈值内或没得压，并在正文里写出 `已压缩 N 条工具结果 · 上下文 a → b tokens`（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。

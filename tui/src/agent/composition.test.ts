@@ -52,7 +52,10 @@ describe('createComposition', () => {
     // reaching an external tool must not itself require one.
     expect(names).toContain('tool::search')
     expect(names).toContain('tool::load')
-    expect(names).toHaveLength(7)
+    // …and the ecosystem's own help, built-in for the same reason: a plugin that
+    // failed to load cannot explain why it failed.
+    expect(names).toContain('plugin::help')
+    expect(names).toHaveLength(8)
   })
 
   it('advertises no external tools until one is loaded', () => {

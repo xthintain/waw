@@ -32,7 +32,15 @@ import { mapAgentEvent } from './feed/mapper.js'
 import { getUI } from './plugin/registry.js'
 import { Overlay } from './plugin/Overlay.js'
 import { PluginRegistry } from './plugin/PluginRegistry.js'
-import { CONFIG_UI, MODEL_UI, MODULES_UI, PLUGIN_REGISTRY_UI, TOOLS_UI } from './plugin/model.js'
+import { formatPluginHelp } from './plugin/help.js'
+import {
+  CONFIG_UI,
+  MODEL_UI,
+  MODULES_UI,
+  PLUGIN_HELP_UI,
+  PLUGIN_REGISTRY_UI,
+  TOOLS_UI,
+} from './plugin/model.js'
 import { ConfigPanel } from './config/ConfigPanel.js'
 import { ModelPanel } from './config/ModelPanel.js'
 import { ModulesPanel, groupModules, looseModules } from './config/ModulesPanel.js'
@@ -878,6 +886,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
             { keys: 'x', label: 'remove' },
             { keys: 'r', label: 'reload' },
             { keys: 'a', label: 'add' },
+            { keys: 'h', label: 'help' },
           ]}
         >
           <PluginRegistry
@@ -920,6 +929,31 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
           ) : (
             <Text color={theme.dim}>{'this session has no module system'}</Text>
           )}
+        </Overlay>
+      )
+    } else if (state.overlay === PLUGIN_HELP_UI) {
+      // The SAME text `plugin::help` returns, so the model and the author read
+      // one contract. Read live, like /modules: the servers listed are the ones
+      // declared now, not when the overlay was written.
+      const text = formatPluginHelp({
+        configDir: resolveConfigDir(),
+        servers: state.pluginServers.map((s) => ({
+          id: s.id,
+          state: s.state,
+          toolCount: s.toolCount,
+        })),
+      })
+      overlayNode = (
+        <Overlay title="plugin help" plugin="builtin" lifecycle="active" pids={[]} navigate={false}>
+          <Box flexDirection="column">
+            {text.split('\n').map((line, i) => (
+              // A blank line is written as a single space: Ink drops an empty
+              // Text, which would silently collapse the paragraph breaks.
+              <Text key={i} color={theme.dim}>
+                {line || ' '}
+              </Text>
+            ))}
+          </Box>
         </Overlay>
       )
     } else {

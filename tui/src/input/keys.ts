@@ -274,6 +274,10 @@ function overlayKeys(k: KeyEvent, s: AppState): AppAction[] {
     // Declare a new server. The only way in that does not mean finding and
     // editing config.json by hand.
     if (k.input === 'a') return [{ type: 'pluginAddOpen' }]
+    // `h` — help on writing one. Matched on `input` for the reason above: `text`
+    // is blanked for a bare keypress, so reading it here would bind help to a
+    // ctrl combo and leave the advertised plain letter doing nothing.
+    if (k.input === 'h') return [{ type: 'pluginHelpOpen' }]
     if (k.input === 'd') return [{ type: 'pluginManage', op: 'toggle' }]
     if (k.input === 'x') return [{ type: 'pluginManage', op: 'remove' }]
     if (k.input === 'r') return [{ type: 'pluginManage', op: 'reload' }]
