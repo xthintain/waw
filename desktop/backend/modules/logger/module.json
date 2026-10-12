@@ -1,0 +1,5 @@
+{
+  "id": "logger",
+  "kind": "foundation",
+  "dependsOn": []
+}

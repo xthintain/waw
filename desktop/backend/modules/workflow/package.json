@@ -1,0 +1,20 @@
+{
+  "name": "@desktop/workflow",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/agent": "workspace:*",
+    "@desktop/git": "workspace:*",
+    "@desktop/host": "workspace:*",
+    "@desktop/llm-hub": "workspace:*",
+    "@desktop/plugin": "workspace:*",
+    "@desktop/session": "workspace:*",
+    "@desktop/settings": "workspace:*",
+    "@desktop/shared": "workspace:*",
+    "@desktop/shared-types": "workspace:*",
+    "@desktop/tool": "workspace:*"
+  }
+}

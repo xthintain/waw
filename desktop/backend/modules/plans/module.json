@@ -1,0 +1,5 @@
+{
+  "id": "plans",
+  "kind": "capability",
+  "dependsOn": ["session", "settings", "shared", "shared-types"]
+}

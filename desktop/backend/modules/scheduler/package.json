@@ -1,0 +1,11 @@
+{
+  "name": "@desktop/scheduler",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/shared": "workspace:*"
+  }
+}

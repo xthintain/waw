@@ -1,0 +1,23 @@
+{
+  "id": "tool",
+  "kind": "capability",
+  "dependsOn": [
+    "agent",
+    "bdy",
+    "goals",
+    "hooks",
+    "host",
+    "llm-hub",
+    "ocr",
+    "plans",
+    "plugin",
+    "remote",
+    "scheduler",
+    "session",
+    "settings",
+    "shared",
+    "shared-types",
+    "workflow",
+    "workspace"
+  ]
+}

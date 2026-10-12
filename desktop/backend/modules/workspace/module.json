@@ -1,0 +1,5 @@
+{
+  "id": "workspace",
+  "kind": "capability",
+  "dependsOn": ["host", "session", "shared", "shared-types"]
+}

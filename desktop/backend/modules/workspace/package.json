@@ -1,0 +1,14 @@
+{
+  "name": "@desktop/workspace",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/host": "workspace:*",
+    "@desktop/session": "workspace:*",
+    "@desktop/shared": "workspace:*",
+    "@desktop/shared-types": "workspace:*"
+  }
+}

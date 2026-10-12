@@ -1,0 +1,5 @@
+{
+  "id": "bdy",
+  "kind": "capability",
+  "dependsOn": ["remote", "shared"]
+}

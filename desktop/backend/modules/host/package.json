@@ -1,0 +1,30 @@
+{
+  "name": "@desktop/host",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/agent": "workspace:*",
+    "@desktop/bdy": "workspace:*",
+    "@desktop/context": "workspace:*",
+    "@desktop/git": "workspace:*",
+    "@desktop/goals": "workspace:*",
+    "@desktop/llm-compat": "workspace:*",
+    "@desktop/llm-hub": "workspace:*",
+    "@desktop/ocr": "workspace:*",
+    "@desktop/plans": "workspace:*",
+    "@desktop/plugin": "workspace:*",
+    "@desktop/pursuit": "workspace:*",
+    "@desktop/remote": "workspace:*",
+    "@desktop/scheduler": "workspace:*",
+    "@desktop/session": "workspace:*",
+    "@desktop/settings": "workspace:*",
+    "@desktop/shared": "workspace:*",
+    "@desktop/shared-types": "workspace:*",
+    "@desktop/tool": "workspace:*",
+    "@desktop/workflow": "workspace:*",
+    "@desktop/workspace": "workspace:*"
+  }
+}

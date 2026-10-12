@@ -1,0 +1,5 @@
+{
+  "id": "context",
+  "kind": "capability",
+  "dependsOn": ["llm-hub", "shared"]
+}

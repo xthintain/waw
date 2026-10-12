@@ -1,0 +1,89 @@
+// Run 结束后续跑决策：Goal 优先（仅 active），否则 Plan（仅 active + 未完成 must-do）。
+import type { SessionGoal, SessionGoalPauseReason, SessionPlan } from '@desktop/shared-types'
+import { layerLogger } from '@desktop/shared/logger'
+import {
+  buildGoalAuditPrompt,
+  buildGoalContinuePrompt,
+  shouldContinueGoalPursuit,
+} from '@desktop/goals/session-goal.service'
+import {
+  buildPlanContinuationPrompt,
+  shouldContinuePlanPursuit,
+} from '@desktop/plans/session-plan.service'
+
+const log = layerLogger('decide-pursuit-continuation', 'run', 'basic')
+
+export type PursuitContinue =
+  | { kind: 'goal'; prompt: string; updatedGoal: SessionGoal | null }
+  | { kind: 'plan'; prompt: string; plan: SessionPlan }
+  | { kind: 'stop'; interruptGoal?: SessionGoalPauseReason }
+
+export function decidePursuitContinuation(opts: {
+  goal: SessionGoal | null
+  plan: SessionPlan | null
+  iteration: number
+  /** 仅 Plan 续跑使用；Goal 不再因 0 tool 停轮询 */
+  roundToolCalls: number
+  goalCompleted: boolean
+  aborted: boolean
+  recordGoalIteration: () => SessionGoal | null
+  setGoalPursuitPhase: (phase: 'audit' | 'continue') => SessionGoal | null
+}): PursuitContinue {
+  log.debug(
+    {
+      iteration: opts.iteration,
+      goalCompleted: opts.goalCompleted,
+      aborted: opts.aborted,
+      event: 'pursuit.decide.start',
+    },
+    'decide pursuit continuation',
+  )
+  const goalDecision = shouldContinueGoalPursuit({
+    goal: opts.goal,
+    iteration: opts.iteration,
+    goalCompleted: opts.goalCompleted,
+    aborted: opts.aborted,
+  })
+
+  if (goalDecision.reason === 'max_iterations' && opts.goal?.status === 'active') {
+    log.debug({ kind: 'stop', event: 'pursuit.decide.done' }, 'pursuit stops (goal max iterations)')
+    return { kind: 'stop', interruptGoal: 'max_iterations' }
+  }
+
+  if (goalDecision.continue && opts.goal) {
+    const afterIter = opts.recordGoalIteration()
+    const g = afterIter ?? opts.goal
+    const nextPhase = g.pursuitPhase === 'audit' ? 'continue' : 'audit'
+    const updatedGoal = opts.setGoalPursuitPhase(nextPhase) ?? afterIter
+    const prompt =
+      nextPhase === 'audit' ? buildGoalAuditPrompt(updatedGoal ?? g) : buildGoalContinuePrompt()
+    log.debug(
+      { kind: 'goal', phase: nextPhase, event: 'pursuit.decide.done' },
+      'pursuit continue via goal',
+    )
+    return {
+      kind: 'goal',
+      prompt,
+      updatedGoal,
+    }
+  }
+
+  const planDecision = shouldContinuePlanPursuit({
+    plan: opts.plan,
+    iteration: opts.iteration,
+    roundToolCalls: opts.roundToolCalls,
+    aborted: opts.aborted,
+  })
+
+  if (planDecision.continue && opts.plan) {
+    log.debug({ kind: 'plan', event: 'pursuit.decide.done' }, 'pursuit continue via plan')
+    return {
+      kind: 'plan',
+      prompt: buildPlanContinuationPrompt(opts.plan),
+      plan: opts.plan,
+    }
+  }
+
+  log.debug({ kind: 'stop', event: 'pursuit.decide.done' }, 'pursuit stops')
+  return { kind: 'stop' }
+}

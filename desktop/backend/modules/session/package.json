@@ -1,0 +1,16 @@
+{
+  "name": "@desktop/session",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/agent": "workspace:*",
+    "@desktop/git": "workspace:*",
+    "@desktop/host": "workspace:*",
+    "@desktop/llm-hub": "workspace:*",
+    "@desktop/shared": "workspace:*",
+    "@desktop/shared-types": "workspace:*"
+  }
+}

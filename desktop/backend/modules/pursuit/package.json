@@ -1,0 +1,14 @@
+{
+  "name": "@desktop/pursuit",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/goals": "workspace:*",
+    "@desktop/plans": "workspace:*",
+    "@desktop/shared": "workspace:*",
+    "@desktop/shared-types": "workspace:*"
+  }
+}
