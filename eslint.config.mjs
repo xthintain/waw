@@ -96,7 +96,12 @@ export default tseslint.config(
     // post-steps). The pattern is relative to the config, so the bare
     // `scripts/**` form did not reach it and its `process`/`console` read as
     // undefined globals.
-    files: ['scripts/**/*.mjs', 'tools/**/*.mjs', 'tui/scripts/**/*.mjs'],
+    files: [
+      'scripts/**/*.mjs',
+      'tools/**/*.mjs',
+      'tui/scripts/**/*.mjs',
+      'desktop/backend/scripts/**/*.mjs',
+    ],
     languageOptions: {
       globals: {
         process: 'readonly',
