@@ -1,0 +1,340 @@
+/**
+ * Load the user's UI plugins.
+ *
+ * Ported from `tui/src/plugin/loader.ts` (the TUI backend), with ONE seam
+ * changed for the browser: where the TUI reads a directory with `node:fs` and
+ * imports a file URL, this loader is handed a `PluginSource` — list names,
+ * import a module. The bundled source (`sources.ts`) serves `src/plugins/
+ * *.plugin.mjs` through Vite's `import.meta.glob`; a future shell can supply a
+ * disk or URL source without touching anything below.
+ *
+ * Everything else is the TUI's: per-plugin failure isolation, per-plugin
+ * lifecycle (`enable` / `disable` / `reload` / `dispose`), and the rule that a
+ * switched-off plugin is never imported at all.
+ *
+ * The factory contract is unchanged: a plugin is ONE `.plugin.mjs` file whose
+ * default export is called once with the plugin API and may return a dispose
+ * function.
+ */
+import { createPluginApi } from './api'
+import type { PluginApi } from './api'
+import type { PluginHost } from './host'
+import type { ServerRow } from './model'
+import type { ServerDraft } from './server-draft'
+import type { ModuleHandle } from './module-handle'
+import { EMPTY_TOOL_HANDLE } from './tool-handle'
+import type { ToolHandle } from './tool-handle'
+
+/** Where plugin modules come from. The loader never touches the disk itself. */
+export interface PluginSource {
+  /** Every plugin name the source offers, in load order. */
+  list(): string[]
+  /**
+   * Import one plugin module by name.
+   *
+   * `fresh` asks for a re-read (enable/reload after an edit). A source that
+   * cannot re-read may ignore it and hand back its cached module — the FACTORY
+   * is re-run either way, which is what takes effect.
+   */
+  import(name: string, fresh: boolean): Promise<{ default?: PluginFactory }>
+}
+
+/** What a plugin module may export as its default. */
+export type PluginFactory = (api: PluginApi) => void | (() => void) | Promise<void | (() => void)>
+
+/** One plugin file and what became of it. */
+export interface PluginEntry {
+  name: string
+  state: 'loaded' | 'disabled' | 'failed'
+  /** Why it is `failed`, when it is. */
+  reason?: string
+}
+
+/**
+ * The per-plugin half of the loader — the verbs a one-shot `dispose()` could not
+ * express. `enable` / `disable` / `reload` are the three things a user editing a
+ * plugin needs: try it, stop it, change it. Each reports a refusal rather than
+ * throwing.
+ */
+export interface PluginControl {
+  /** Every plugin the loader knows, in load order. */
+  list(): PluginEntry[]
+  /** Import a plugin that is off, or retry one that failed. */
+  enable(name: string): Promise<{ ok: boolean; reason?: string }>
+  /** Unload a plugin: its UI and every contribution it made. */
+  disable(name: string): Promise<{ ok: boolean; reason?: string }>
+  /** Unload and re-run the factory, so an edit takes effect without a restart. */
+  reload(name: string): Promise<{ ok: boolean; reason?: string }>
+  /** Unload everything. Synchronous, so a quit path can call it on the way out. */
+  dispose(): void
+}
+
+export interface LoadPluginsResult {
+  /** Names that loaded and mounted. */
+  loaded: string[]
+  /** Plugins that did not, each with a reason worth showing. */
+  failed: Array<{ name: string; error: string }>
+  /** Plugins left alone because the user switched them off. Not a failure. */
+  disabled: string[]
+  /** The per-plugin verbs. */
+  control: PluginControl
+  /** Unmount everything these plugins mounted, and run their own teardown. */
+  dispose: () => void
+}
+
+export interface LoadPluginsDeps {
+  /** Where the modules come from. */
+  source: PluginSource
+  host: PluginHost
+  /** Plugin names the user has switched off — not imported at all. */
+  disabled?: readonly string[]
+  /** The live server list, for a plugin that wants to draw it. */
+  servers: () => ServerRow[]
+  /**
+   * Declare a server the plugin brought with it. `declaredBy` is filled in BY
+   * THIS LOADER, never by the plugin.
+   */
+  addServer: (
+    draft: ServerDraft & { autoLoad?: boolean; declaredBy?: string },
+  ) => Promise<{ ok: boolean; reason?: string }>
+  /**
+   * Extra API surface this host adds on top of the TUI contract — the desktop's
+   * contribution points (backgrounds / commands / settings). A FUNCTION of the
+   * plugin name, so every contribution can be attributed (and taken back) per
+   * plugin.
+   */
+  extras?: (name: string) => object
+  /** The module handle for a plugin named `name`. */
+  modules?: (name: string) => ModuleHandle
+  /** The tool handle for a plugin named `name`. */
+  tools?: (name: string) => ToolHandle
+  /**
+   * Drop everything a plugin installed into a pipeline. Separate from the
+   * plugin's own teardown so it runs even when that teardown threw.
+   */
+  removeStages?: (name: string) => void
+  /**
+   * Take back the servers a plugin declared. Separate from the plugin's
+   * teardown for the same reason.
+   */
+  removeServers?: (name: string) => void
+  /**
+   * Take back the contributions a plugin made through `extras` (desktop
+   * extension point; the TUI loader has no such half).
+   */
+  removeExtras?: (name: string) => void
+}
+
+/** Load every plugin the source offers. Never throws for a plugin's sake. */
+export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsResult> {
+  const names = deps.source.list().filter((name) => !NOT_UI_PLUGINS.has(`${name}${PLUGIN_SUFFIX}`))
+  const off = new Set(deps.disabled ?? [])
+  const runtimes = new Map<string, Runtime>()
+
+  for (const name of names) {
+    runtimes.set(name, {
+      // Not imported at all when off. Importing and then refusing to run would
+      // still execute the file's top level — a plugin is third-party code, and
+      // "switched off" has to mean its code does not run.
+      state: off.has(name) ? 'disabled' : 'loaded',
+      uiIds: [],
+      teardown: null,
+    })
+    if (off.has(name)) continue
+    await install(name, false)
+  }
+
+  /** Import one plugin and let it mount. Records why it failed rather than throwing. */
+  async function install(name: string, fresh: boolean): Promise<void> {
+    const rt = runtimes.get(name)!
+    const extras = deps.extras?.(name) ?? {}
+    const api = {
+      ...createPluginApi({
+        name,
+        host: {
+          // Wrapped so this loader knows what to take down, without asking the
+          // plugin to remember what it mounted.
+          ...deps.host,
+          mount: (req: Parameters<PluginHost['mount']>[0]) => {
+            rt.uiIds.push(req.uiId)
+            deps.host.mount(req)
+          },
+        },
+        servers: deps.servers,
+        // Stamped with the plugin's own name. A plugin cannot declare a server
+        // as belonging to someone else.
+        addServer: (draft: ServerDraft & { autoLoad?: boolean }) =>
+          deps.addServer({ ...draft, declaredBy: name }),
+        tools: deps.tools?.(name) ?? EMPTY_TOOL_HANDLE,
+        modules: deps.modules?.(name) ?? EMPTY_MODULE_HANDLE,
+      }),
+      ...extras,
+    } satisfies PluginApi & object
+    try {
+      const mod = await deps.source.import(name, fresh)
+      if (typeof mod.default !== 'function')
+        throw new Error('no default export — a plugin exports a function taking the plugin API')
+      const cleanup = await mod.default(api)
+      rt.teardown = typeof cleanup === 'function' ? cleanup : null
+      rt.state = 'loaded'
+      delete rt.reason
+    } catch (err) {
+      // A half-mounted plugin is worse than an unmounted one: it would leave a
+      // pane claiming a slot with nothing behind it.
+      dropSurfaces(name)
+      rt.state = 'failed'
+      rt.reason = err instanceof Error ? err.message : String(err)
+    }
+  }
+
+  /** Take back everything one plugin claimed: UI, stages, servers, contributions. */
+  function dropSurfaces(name: string): void {
+    const rt = runtimes.get(name)
+    if (!rt) return
+    if (rt.teardown) {
+      try {
+        rt.teardown()
+      } catch {
+        /* a plugin's teardown failing must not stop the rest of the unload */
+      }
+      rt.teardown = null
+    }
+    for (const uiId of rt.uiIds) {
+      try {
+        deps.host.unmount(uiId)
+      } catch {
+        /* the surface was never registered; nothing to take down */
+      }
+    }
+    rt.uiIds = []
+    // Stages, servers and contributions are removed by the HOST, not left to
+    // each plugin's teardown: a plugin that threw on its way out must not keep
+    // its stage in the pipeline or its tools answering.
+    deps.removeStages?.(name)
+    deps.removeServers?.(name)
+    deps.removeExtras?.(name)
+  }
+
+  function entryOf(name: string): PluginEntry {
+    const rt = runtimes.get(name)!
+    return {
+      name,
+      state: rt.state,
+      ...(rt.reason ? { reason: rt.reason } : {}),
+    }
+  }
+
+  function settle(name: string, want: 'loaded' | 'disabled'): { ok: boolean; reason?: string } {
+    const rt = runtimes.get(name)
+    if (!rt) return { ok: false, reason: `no plugin named "${name}"` }
+    if (rt.state === want) return { ok: false, reason: `"${name}" is already ${want}` }
+    return { ok: true }
+  }
+
+  const control: PluginControl = {
+    list: () => [...runtimes.keys()].map(entryOf),
+
+    async enable(name) {
+      const rt = runtimes.get(name)
+      if (!rt) return { ok: false, reason: `no plugin named "${name}"` }
+      if (rt.state === 'loaded') return { ok: false, reason: `"${name}" is already loaded` }
+      rt.state = 'loaded'
+      await install(name, true)
+      return rt.state === 'loaded'
+        ? { ok: true }
+        : { ok: false, reason: rt.reason ?? 'failed to load' }
+    },
+
+    async disable(name) {
+      const refusal = settle(name, 'disabled')
+      if (!refusal.ok) return refusal
+      dropSurfaces(name)
+      runtimes.get(name)!.state = 'disabled'
+      return { ok: true }
+    },
+
+    async reload(name) {
+      const rt = runtimes.get(name)
+      if (!rt) return { ok: false, reason: `no plugin named "${name}"` }
+      // Off is not a thing to reload: the file is not in force, so "re-read it"
+      // has no meaning the user could act on. Saying which key does work is the
+      // difference between a refusal and a dead key.
+      if (rt.state === 'disabled')
+        return { ok: false, reason: `"${name}" is off — enable loads it` }
+      dropSurfaces(name)
+      rt.state = 'loaded'
+      await install(name, true)
+      return rt.state === 'loaded'
+        ? { ok: true }
+        : { ok: false, reason: rt.reason ?? 'failed to load' }
+    },
+
+    dispose() {
+      for (const name of runtimes.keys()) {
+        const rt = runtimes.get(name)!
+        if (rt.state === 'loaded') dropSurfaces(name)
+      }
+    },
+  }
+
+  return {
+    loaded: control
+      .list()
+      .filter((e) => e.state === 'loaded')
+      .map((e) => e.name),
+    disabled: control
+      .list()
+      .filter((e) => e.state === 'disabled')
+      .map((e) => e.name),
+    failed: control
+      .list()
+      .filter((e) => e.state === 'failed')
+      .map((e) => ({ name: e.name, error: e.reason ?? 'failed to load' })),
+    control,
+    dispose: () => control.dispose(),
+  }
+}
+
+/** The handle a plugin gets when the host has no module system. */
+export const EMPTY_MODULE_HANDLE: ModuleHandle = {
+  modules: () => [],
+  isEnabled: () => false,
+  insertStage: (_pipeline, spec) => ({
+    ok: false,
+    reason: `this session has no module system, so stage ${spec.id} was not installed`,
+  }),
+  removeStage: (_pipeline, id) => ({ ok: false, reason: `${id} was never installed` }),
+  stages: () => [],
+}
+
+/** The marker that makes a file a plugin rather than a plugin's helper. */
+export const PLUGIN_SUFFIX = '.plugin.mjs'
+
+/**
+ * A plugin's own name: its file, minus the marker.
+ *
+ * Exported because a caller that has a file and needs the name the LOADER would
+ * give it (to match against `disabled`, say) must not re-derive the rule.
+ */
+export function nameOf(file: string): string {
+  return file.endsWith(PLUGIN_SUFFIX) ? file.slice(0, -PLUGIN_SUFFIX.length) : file
+}
+
+/** One plugin's live state, private to this loader. */
+interface Runtime {
+  state: 'loaded' | 'disabled' | 'failed'
+  /** uiIds this plugin mounted, so unloading takes back exactly its own. */
+  uiIds: string[]
+  /** What it returned, if anything — run on unload. */
+  teardown: (() => void) | null
+  reason?: string
+}
+
+/**
+ * Plugin files that are NOT UI plugins, and must not be loaded as one.
+ *
+ * Kept from the TUI loader: its `core-manager.plugin.mjs` takes a different
+ * contract (a registry to fill, not a UI kit), and loading it here would fail
+ * with a message about the wrong thing entirely.
+ */
+const NOT_UI_PLUGINS = new Set(['core-manager.plugin.mjs'])

@@ -18,18 +18,22 @@ import {
   type ProbeHealthResult,
   type ProbeModelsResult,
 } from '@waw/llm-compat'
-import type {
-  AddLlmModelRequest,
-  InstallLlmFromPresetRequest,
-  InstallLlmFromPresetResult,
-  InstallLlmProviderRequest,
-  LlmHubSnapshot,
-  LlmModelEntry,
-  LlmProviderEntry,
-  LlmProviderPresetDto,
-  LlmReasoningEffort,
-  UpdateLlmModelRequest,
-  UpdateLlmProviderRequest,
+import {
+  DEFAULT_LLM_MODEL_CAPABILITIES,
+  type AddLlmModelRequest,
+  type InstallLlmFromPresetRequest,
+  type InstallLlmFromPresetResult,
+  type InstallLlmProviderRequest,
+  type LlmHubSnapshot,
+  type LlmModelCapabilities,
+  type LlmModelEntry,
+  type LlmProbeChatBatchResult,
+  type LlmProbeChatResult,
+  type LlmProviderEntry,
+  type LlmProviderPresetDto,
+  type LlmReasoningEffort,
+  type UpdateLlmModelRequest,
+  type UpdateLlmProviderRequest,
 } from '@waw/shared-types'
 import type { AgentConfig } from '../../config/config'
 import { rootLogger } from '../../shared/logger'
@@ -72,6 +76,16 @@ function normalizeStoredProvider(stored: StoredLlmProvider): StoredLlmProvider {
   }
 }
 
+function normalizeCapabilities(
+  partial?: Partial<LlmModelCapabilities> | null,
+): LlmModelCapabilities {
+  return {
+    chat: partial?.chat !== false,
+    vision: partial?.vision !== false,
+    imageGeneration: partial?.imageGeneration !== false,
+  }
+}
+
 function modelDefaults(
   provider: StoredLlmProvider,
   modelId: string,
@@ -80,16 +94,28 @@ function modelDefaults(
       StoredLlmModel,
       | 'contextTokens'
       | 'compressThresholdTokens'
+      | 'maxOutputTokens'
+      | 'enabled'
+      | 'capabilities'
+      | 'reasoningEnabled'
+      | 'reasoningDialect'
       | 'supportedReasoningEfforts'
       | 'defaultReasoningEffort'
+      | 'reasoningEffortMap'
     >
   >,
 ): Pick<
   StoredLlmModel,
   | 'contextTokens'
   | 'compressThresholdTokens'
+  | 'maxOutputTokens'
+  | 'enabled'
+  | 'capabilities'
+  | 'reasoningEnabled'
+  | 'reasoningDialect'
   | 'supportedReasoningEfforts'
   | 'defaultReasoningEffort'
+  | 'reasoningEffortMap'
 > {
   const d = inferModelConfigDefaults({
     presetId: provider.presetId,
@@ -99,8 +125,14 @@ function modelDefaults(
   return {
     contextTokens: overrides?.contextTokens ?? d.contextTokens,
     compressThresholdTokens: overrides?.compressThresholdTokens ?? d.compressThresholdTokens,
+    maxOutputTokens: overrides?.maxOutputTokens ?? 65536,
+    enabled: overrides?.enabled !== false,
+    capabilities: normalizeCapabilities(overrides?.capabilities ?? DEFAULT_LLM_MODEL_CAPABILITIES),
+    reasoningEnabled: overrides?.reasoningEnabled !== false,
+    reasoningDialect: overrides?.reasoningDialect?.trim() || 'auto',
     supportedReasoningEfforts: overrides?.supportedReasoningEfforts ?? d.supportedReasoningEfforts,
     defaultReasoningEffort: overrides?.defaultReasoningEffort ?? d.defaultReasoningEffort,
+    reasoningEffortMap: overrides?.reasoningEffortMap,
   }
 }
 
@@ -529,8 +561,16 @@ export class LlmHubService implements LlmProvider {
     const cfg = modelDefaults(provider, modelId, {
       contextTokens: body.contextTokens,
       compressThresholdTokens: body.compressThresholdTokens,
+      maxOutputTokens: body.maxOutputTokens,
+      enabled: body.enabled,
+      capabilities: body.capabilities
+        ? normalizeCapabilities(body.capabilities)
+        : DEFAULT_LLM_MODEL_CAPABILITIES,
+      reasoningEnabled: body.reasoningEnabled,
+      reasoningDialect: body.reasoningDialect,
       supportedReasoningEfforts: body.supportedReasoningEfforts,
       defaultReasoningEffort: body.defaultReasoningEffort,
+      reasoningEffortMap: body.reasoningEffortMap,
     })
     const stored: StoredLlmModel = {
       id: randomUUID(),
@@ -553,14 +593,34 @@ export class LlmHubService implements LlmProvider {
     if (!existing) throw new Error('model not found')
     const provider = await resolve(this.repo.findProviderById(existing.providerId))
     if (!provider) throw new Error('provider not found')
+    const nextModelId = body.modelId?.trim() || existing.modelId
+    if (nextModelId !== existing.modelId) {
+      const dup = (await resolve(this.repo.modelsForProvider(existing.providerId))).find(
+        (m) => m.id !== id && m.modelId === nextModelId,
+      )
+      if (dup) throw new Error(`model already exists: ${nextModelId}`)
+    }
     const updated: StoredLlmModel = {
       ...existing,
+      modelId: nextModelId,
       label: body.label !== undefined ? body.label?.trim() || undefined : existing.label,
+      enabled: body.enabled ?? existing.enabled,
+      capabilities:
+        body.capabilities !== undefined
+          ? normalizeCapabilities({ ...existing.capabilities, ...body.capabilities })
+          : normalizeCapabilities(existing.capabilities),
       contextTokens: body.contextTokens ?? existing.contextTokens,
       compressThresholdTokens: body.compressThresholdTokens ?? existing.compressThresholdTokens,
+      maxOutputTokens: body.maxOutputTokens ?? existing.maxOutputTokens,
+      reasoningEnabled: body.reasoningEnabled ?? existing.reasoningEnabled,
+      reasoningDialect: body.reasoningDialect ?? existing.reasoningDialect,
       supportedReasoningEfforts:
         body.supportedReasoningEfforts ?? existing.supportedReasoningEfforts,
       defaultReasoningEffort: body.defaultReasoningEffort ?? existing.defaultReasoningEffort,
+      reasoningEffortMap:
+        body.reasoningEffortMap !== undefined
+          ? body.reasoningEffortMap
+          : existing.reasoningEffortMap,
       updatedAt: new Date().toISOString(),
     }
     await resolve(this.repo.upsertModel(updated))
@@ -726,6 +786,130 @@ export class LlmHubService implements LlmProvider {
     }
   }
 
+  /**
+   * 单模型 mini-chat 探活：发一句极短对话，不写会话/消息库。
+   * 失败时自动将该模型 enabled=false。
+   */
+  async probeModelChat(hubModelId: string): Promise<LlmProbeChatResult> {
+    await this.bootstrap()
+    const model = await resolve(this.repo.findModelById(hubModelId))
+    if (!model) throw new Error(`model not found: ${hubModelId}`)
+    const provider = await resolve(this.repo.findProviderById(model.providerId))
+    if (!provider) throw new Error('provider not found')
+    const profile = this.toProfile(provider, model.modelId)
+    if (!wireFormatSupported(profile.wireFormat)) {
+      return this.disableAfterProbeFail(model, {
+        ok: false,
+        status: 'unreachable',
+        modelId: model.modelId,
+        hubModelId,
+        latencyMs: 0,
+        detail: `unsupported wire format: ${profile.wireFormat}`,
+      })
+    }
+
+    const started = Date.now()
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 20_000)
+    let preview = ''
+    try {
+      const messages = prepareMessagesForWire([{ role: 'user', content: 'Reply with exactly: OK' }])
+      for await (const item of streamWithProfile({
+        profile,
+        messages,
+        signal: controller.signal,
+        reasoningEffort: 'off',
+      })) {
+        if (item.type === 'text' || item.type === 'thinking') {
+          preview += item.text
+          if (preview.trim().length > 0) {
+            controller.abort()
+            break
+          }
+        }
+      }
+    } catch (err) {
+      // 主动 abort 以截断流时，若已有预览仍算成功
+      if (!preview.trim()) {
+        const detail = err instanceof Error ? err.message : String(err)
+        const latencyMs = Date.now() - started
+        log.warn(
+          { hubModelId, modelId: model.modelId, latencyMs, detail, event: 'llm.probe-chat.fail' },
+          'model probe-chat failed',
+        )
+        clearTimeout(timer)
+        return this.disableAfterProbeFail(model, {
+          ok: false,
+          status: 'unreachable',
+          modelId: model.modelId,
+          hubModelId,
+          latencyMs,
+          detail,
+        })
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+
+    const latencyMs = Date.now() - started
+    if (!preview.trim()) {
+      return this.disableAfterProbeFail(model, {
+        ok: false,
+        status: 'unreachable',
+        modelId: model.modelId,
+        hubModelId,
+        latencyMs,
+        detail: 'empty response',
+      })
+    }
+    log.info(
+      { hubModelId, modelId: model.modelId, latencyMs, event: 'llm.probe-chat.ok' },
+      'model probe-chat ok',
+    )
+    return {
+      ok: true,
+      status: 'healthy',
+      modelId: model.modelId,
+      hubModelId,
+      latencyMs,
+      preview: preview.trim().slice(0, 80),
+    }
+  }
+
+  /** 批量探活全部已配置模型；失败者禁用。 */
+  async probeAllModelsChat(): Promise<LlmProbeChatBatchResult> {
+    await this.bootstrap()
+    const data = await resolve(this.repo.load())
+    const results: LlmProbeChatResult[] = []
+    const disabledIds: string[] = []
+    for (const model of data.models) {
+      const result = await this.probeModelChat(model.id)
+      results.push(result)
+      if (result.disabled) disabledIds.push(model.id)
+    }
+    return { results, disabledIds }
+  }
+
+  private async disableAfterProbeFail(
+    model: StoredLlmModel,
+    result: LlmProbeChatResult,
+  ): Promise<LlmProbeChatResult> {
+    if (model.enabled) {
+      const updated: StoredLlmModel = {
+        ...model,
+        enabled: false,
+        updatedAt: new Date().toISOString(),
+      }
+      await resolve(this.repo.upsertModel(updated))
+      log.info(
+        { id: model.id, modelId: model.modelId, event: 'llm.probe-chat.disable' },
+        'disabled model after probe-chat failure',
+      )
+      return { ...result, disabled: true }
+    }
+    return { ...result, disabled: false }
+  }
+
   async probeProviderModels(providerId: string): Promise<ProbeModelsResult> {
     await this.bootstrap()
     const provider = await resolve(this.repo.findProviderById(providerId))
@@ -819,21 +1003,29 @@ export class LlmHubService implements LlmProvider {
     const overrides = {
       contextTokens: stored.contextTokens,
       compressThresholdTokens: stored.compressThresholdTokens,
+      maxOutputTokens: stored.maxOutputTokens,
+      enabled: stored.enabled,
+      capabilities: normalizeCapabilities(stored.capabilities),
+      reasoningEnabled: stored.reasoningEnabled,
+      reasoningDialect: stored.reasoningDialect,
       supportedReasoningEfforts: stored.supportedReasoningEfforts,
       defaultReasoningEffort: stored.defaultReasoningEffort,
+      reasoningEffortMap: stored.reasoningEffortMap,
     }
     const cfg = provider
       ? modelDefaults(provider, stored.modelId, overrides)
-      : (() => {
-          const d = inferModelConfigDefaults({ modelId: stored.modelId })
-          return {
-            contextTokens: overrides.contextTokens ?? d.contextTokens,
-            compressThresholdTokens: overrides.compressThresholdTokens ?? d.compressThresholdTokens,
-            supportedReasoningEfforts:
-              overrides.supportedReasoningEfforts ?? d.supportedReasoningEfforts,
-            defaultReasoningEffort: overrides.defaultReasoningEffort ?? d.defaultReasoningEffort,
-          }
-        })()
+      : {
+          contextTokens: overrides.contextTokens,
+          compressThresholdTokens: overrides.compressThresholdTokens,
+          maxOutputTokens: overrides.maxOutputTokens ?? 65536,
+          enabled: overrides.enabled !== false,
+          capabilities: overrides.capabilities,
+          reasoningEnabled: overrides.reasoningEnabled !== false,
+          reasoningDialect: overrides.reasoningDialect || 'auto',
+          supportedReasoningEfforts: overrides.supportedReasoningEfforts,
+          defaultReasoningEffort: overrides.defaultReasoningEffort,
+          reasoningEffortMap: overrides.reasoningEffortMap,
+        }
     return {
       id: stored.id,
       providerId: stored.providerId,

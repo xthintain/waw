@@ -37,7 +37,7 @@ import { applyTheme } from '../theme.js'
 import { normalizeAssistantMarkdown } from '../lib/normalize-markdown.js'
 import type { CompactReport } from '../agent/context.js'
 import type { LlmMessage } from '@waw/llm-compat'
-import type { RuntimeConfig } from '../agent/composition.js'
+import type { CompositionMode, RuntimeConfig } from '../agent/composition.js'
 import type { ConfigPatch } from '../config/index.js'
 
 /**
@@ -74,6 +74,29 @@ export interface Feed {
    * config file is never touched, so a restart returns to the configured level.
    */
   setReasoning?(effort: Reasoning): void
+  /**
+   * Apply LLM settings for the next run (desktop ModelPicker ↔ TUI config).
+   * Updates in-memory cfg + runtime; optionally persists into config.json.
+   */
+  applyLlm?(patch: {
+    model?: string
+    baseUrl?: string
+    apiKey?: string
+    wireFormat?: string
+    provider?: string
+    contextTokens?: number
+    persist?: boolean
+  }): { ok: boolean; reason?: string }
+  /**
+   * Snapshot of the LLM side the host/desktop can display without reading files.
+   */
+  llmSnapshot?(): {
+    model: string
+    reasoning: Reasoning
+    ctxCap: number
+    activeProvider: string | null
+    providers: Array<{ id: string; label?: string; model?: string; baseUrl: string }>
+  }
   /**
    * Register the provider for the restorable configuration (model, reasoning
    * effort, chip order, panes). The App owns that state, the feed owns the
@@ -131,8 +154,12 @@ export interface Feed {
   /**
    * Forget the CONVERSATION (the messages, not just the visible transcript).
    * Called by /new: without it the next run would keep talking to the old context.
+   * Allocates a fresh session id immediately and returns it so HTTP clients
+   * (desktop) can keep the sidebar id aligned with the JSONL file.
    */
-  newSession?(): void
+  newSession?(): string
+  /** Active in-memory session id (null before first run / after failed resume). */
+  currentSessionId?(): string | null
   /**
    * Compact the conversation now and report what it did, or null when there was
    * nothing worth dropping. The other half of /compact.
@@ -268,11 +295,14 @@ export interface Feed {
 }
 
 /** Build the live feed from a real agent kernel. `config` defaults to `loadConfig()`. */
-export function kernelFeed(config?: AppConfig): Feed {
+export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } = {}): Feed {
   const cfg = config ?? loadConfig()
   // Runtime-switchable reasoning effort: the provider reads this through the
   // getter below, so a switch affects the very next request.
-  let effort: Reasoning = cfg.llm.reasoningEffort
+  let effort: Reasoning =
+    cfg.llm.reasoningEffort === 'none' || cfg.llm.reasoningEffort === 'off'
+      ? 'off'
+      : (cfg.llm.reasoningEffort as Reasoning)
   // The App registers a provider for the restorable configuration; it is read at
   // save time, so a session always records the configuration in force for it.
   let sessionConfig: (() => SessionConfig) | null = null
@@ -331,6 +361,7 @@ export function kernelFeed(config?: AppConfig): Feed {
     compactThreshold: 0.85,
   }
   const kernel = createComposition(cfg, {
+    mode: opts.mode ?? 'cli',
     reasoningEffort: () => effort,
     // The status is passed through VERBATIM — no translating `idle` into `boot`.
     // The row is what the registry draws, and the lifecycle word is only read by
@@ -343,8 +374,16 @@ export function kernelFeed(config?: AppConfig): Feed {
     // composition does not — so the implementation is handed over rather than
     // reached for. Without it the connector has no sink and refuses every save
     // while reporting itself enabled, which is a real bug this had.
-    sessionSink: (payload) =>
-      saveSession(cfg.configDir, payload as Parameters<typeof saveSession>[1]),
+    sessionSink: async (payload) => {
+      const file = payload as Parameters<typeof saveSession>[1]
+      await saveSession(cfg.configDir, file)
+      try {
+        const { upsertMetaSession } = await import('../local/meta-db.js')
+        upsertMetaSession(cfg.configDir, file.meta)
+      } catch {
+        /* meta cache best-effort */
+      }
+    },
   })
 
   return {
@@ -444,16 +483,125 @@ export function kernelFeed(config?: AppConfig): Feed {
       emit({ type: 'block', block: { kind: 'meta', text: `reasoning → ${next}` } })
       emit({ type: 'metrics', metrics: { reasoning: next } })
     },
+    applyLlm(patch) {
+      const notes: string[] = []
+      if (patch.provider) {
+        const list = readProviders(readLlmFileBlock(cfg.configDir))
+        const chosen = list.providers.find((p) => p.id === patch.provider)
+        if (!chosen) return { ok: false, reason: 'unknown provider: ' + patch.provider }
+        Object.assign(cfg.llm, {
+          model: chosen.model ?? cfg.llm.model,
+          wireFormat: chosen.wireFormat,
+          ...(chosen.baseUrl ? { baseUrl: chosen.baseUrl } : {}),
+          ...(chosen.apiKey ? { apiKey: chosen.apiKey } : {}),
+        })
+        notes.push('provider (' + chosen.id + ')')
+      }
+      if (patch.model) {
+        cfg.llm.model = patch.model
+        notes.push(`model (${patch.model})`)
+      }
+      if (patch.baseUrl) {
+        cfg.llm.baseUrl = patch.baseUrl
+        notes.push('baseUrl')
+      }
+      if (patch.apiKey !== undefined) {
+        cfg.llm.apiKey = patch.apiKey
+        notes.push('apiKey')
+      }
+      if (patch.wireFormat) {
+        cfg.llm.wireFormat = patch.wireFormat as AppConfig['llm']['wireFormat']
+        notes.push('wireFormat')
+      }
+      if (patch.contextTokens !== undefined) {
+        cfg.llm.contextTokens = patch.contextTokens
+        runtime.contextTokens = patch.contextTokens
+        notes.push('contextTokens')
+      }
+      runtime.llm = resolveLlm(cfg, () => effort)
+      if (patch.persist) {
+        const list = readProviders(readLlmFileBlock(cfg.configDir))
+        const active = patch.provider || list.active
+        const providers = list.providers.map((p) =>
+          p.id === active
+            ? {
+                ...p,
+                ...(patch.model ? { model: patch.model } : {}),
+                ...(patch.baseUrl ? { baseUrl: patch.baseUrl } : {}),
+                ...(patch.apiKey !== undefined ? { apiKey: patch.apiKey } : {}),
+                ...(patch.wireFormat
+                  ? { wireFormat: patch.wireFormat as AppConfig['llm']['wireFormat'] }
+                  : {}),
+              }
+            : p,
+        )
+        const saved = saveConfig(cfg.configDir, {
+          llm: {
+            ...(list.providers.length ? { active, providers } : {}),
+            model: cfg.llm.model,
+            ...(cfg.llm.baseUrl ? { baseUrl: cfg.llm.baseUrl } : {}),
+            ...(cfg.llm.apiKey ? { apiKey: cfg.llm.apiKey } : {}),
+            ...(cfg.llm.wireFormat ? { wireFormat: cfg.llm.wireFormat } : {}),
+            contextTokens: cfg.llm.contextTokens,
+          },
+        })
+        if (!saved.ok) return { ok: false, reason: saved.reason }
+      }
+      emit({
+        type: 'metrics',
+        metrics: { model: cfg.llm.model, ctxCap: cfg.llm.contextTokens },
+      })
+      if (notes.length) {
+        emit({
+          type: 'block',
+          block: { kind: 'meta', err: false, text: `llm → ${notes.join(', ')}（下一轮生效）` },
+        })
+      }
+      return { ok: true }
+    },
+    llmSnapshot() {
+      const list = readProviders(readLlmFileBlock(cfg.configDir))
+      return {
+        model: cfg.llm.model,
+        reasoning: effort,
+        ctxCap: cfg.llm.contextTokens,
+        activeProvider: list.active || null,
+        providers: list.providers.map((p) => ({
+          id: p.id,
+          ...(p.label ? { label: p.label } : {}),
+          ...(p.model ? { model: p.model } : {}),
+          baseUrl: p.baseUrl,
+        })),
+      }
+    },
     setSessionConfig(provider) {
       sessionConfig = provider
     },
     async sessions() {
-      // Never throws: a broken or unreadable sessions dir means "nothing to
-      // resume", not a failed boot.
+      // Prefer metadata SQLite (no body). Fall back to JSONL headers.
       try {
+        const { listMetaSessions, syncMetaSessionsFromJsonl } = await import('../local/meta-db.js')
+        let rows = listMetaSessions(cfg.configDir)
+        if (rows.length === 0) {
+          await syncMetaSessionsFromJsonl(cfg.configDir)
+          rows = listMetaSessions(cfg.configDir)
+        }
+        if (rows.length > 0) {
+          return rows.map(({ id, title, createdAt, updatedAt, workspaceRoot }) => ({
+            id,
+            title,
+            createdAt,
+            updatedAt,
+            workspaceRoot,
+          }))
+        }
         return await listSessions(cfg.configDir)
       } catch {
-        return []
+        try {
+          return await listSessions(cfg.configDir)
+        } catch {
+          return []
+        }
       }
     },
     async session(id) {
@@ -556,12 +704,18 @@ export function kernelFeed(config?: AppConfig): Feed {
         ? { ok: true, models: res.models.map((m) => m.id) }
         : { ok: false, models: [], reason: res.error ?? 'the endpoint did not answer' }
     },
+    currentSessionId() {
+      return sessionId
+    },
     newSession() {
       // Forget the conversation as well as the transcript, or the next run would
       // quietly keep talking to the old one through the history array.
-      sessionId = null
-      startedAt = 0
+      // Allocate id now so HTTP clients (desktop) can keep sidebar id in sync —
+      // otherwise the next /run invents a different id and resume forever 404s.
+      sessionId = newSessionId()
+      startedAt = Date.now()
       history = []
+      return sessionId
     },
     compact() {
       // The same entry point the runner uses automatically, so the two cannot

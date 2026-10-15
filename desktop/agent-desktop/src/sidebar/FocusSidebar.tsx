@@ -1,4 +1,5 @@
 import { Composer } from '../main/Composer'
+import { FocusHints } from './FocusHints'
 import { FocusLog } from './FocusLog'
 import { FocusSlot } from './FocusSlot'
 import { Mark } from './Mark'
@@ -16,6 +17,7 @@ export function FocusSidebar() {
       <FocusLog />
       <FocusSlot />
       <Composer />
+      <FocusHints />
       <ModeDock />
     </section>
   )

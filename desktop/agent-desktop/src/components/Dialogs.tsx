@@ -1,29 +1,43 @@
 import { useState } from 'react'
-import { emptySession } from '../fixtures'
+import { tuiUpsertProject } from '../agent/tui-bridge'
+import { emptySession, makeProject } from '../fixtures'
+import { ModelPickerDialog } from '../main/ModelPicker'
+import { setLastBrowseDir } from '../shell/pick-directory'
 import { useDesktop } from '../store'
+import { FolderBrowser } from './FolderBrowser'
+import { HitlDialog } from './HitlDialog'
+import { Settings } from './Settings'
 
 export function Dialogs() {
   const { state, dispatch } = useDesktop()
-  if (!state.dialog) return null
+  const wide = state.dialog === 'settings'
+  const modelWide = state.dialog === 'model'
 
   return (
-    <div
-      className="modal-back"
-      role="presentation"
-      onMouseDown={() => dispatch({ type: 'dialog', dialog: null })}
-    >
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="desk-dialog-title"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        {state.dialog === 'open' ? <OpenDialog /> : null}
-        {state.dialog === 'create' ? <CreateDialog /> : null}
-        {state.dialog === 'remote' ? <RemoteDialog /> : null}
-      </div>
-    </div>
+    <>
+      <HitlDialog />
+      {state.dialog ? (
+        <div
+          className="modal-back"
+          role="presentation"
+          onMouseDown={() => dispatch({ type: 'dialog', dialog: null })}
+        >
+          <div
+            className={wide ? 'settings-wrap' : modelWide ? 'modal model-modal' : 'modal'}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="desk-dialog-title"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            {state.dialog === 'settings' ? <Settings /> : null}
+            {state.dialog === 'open' ? <OpenDialog /> : null}
+            {state.dialog === 'create' ? <CreateDialog /> : null}
+            {state.dialog === 'remote' ? <RemoteDialog /> : null}
+            {state.dialog === 'model' ? <ModelPickerDialog /> : null}
+          </div>
+        </div>
+      ) : null}
+    </>
   )
 }
 
@@ -31,6 +45,21 @@ function OpenDialog() {
   const { state, dispatch } = useDesktop()
   const [path, setPath] = useState('')
   const [error, setError] = useState('')
+  const [browsing, setBrowsing] = useState(false)
+
+  if (browsing) {
+    return (
+      <FolderBrowser
+        initialPath={path}
+        onCancel={() => setBrowsing(false)}
+        onSelect={(selected) => {
+          setPath(selected)
+          setBrowsing(false)
+          setError('')
+        }}
+      />
+    )
+  }
 
   return (
     <>
@@ -50,11 +79,23 @@ function OpenDialog() {
       </ul>
       <label>
         目录
-        <input
-          value={path}
-          onChange={(event) => setPath(event.target.value)}
-          placeholder="/home/me/app"
-        />
+        <div className="path-field">
+          <input
+            value={path}
+            onChange={(event) => setPath(event.target.value)}
+            placeholder="/home/me/app"
+          />
+          <button
+            type="button"
+            className="btn ghost browse-btn"
+            onClick={() => {
+              setError('')
+              setBrowsing(true)
+            }}
+          >
+            浏览
+          </button>
+        </div>
       </label>
       {error ? <p className="form-error">{error}</p> : null}
       <div className="modal-actions">
@@ -75,7 +116,9 @@ function OpenDialog() {
               return
             }
             const name = location.split('/').filter(Boolean).at(-1) ?? 'project'
-            const project = { id: crypto.randomUUID(), name, kind: 'local' as const, location }
+            setLastBrowseDir(location)
+            const project = makeProject({ name, kind: 'local', location })
+            void tuiUpsertProject(project)
             dispatch({ type: 'add-project', project, session: emptySession(project.id) })
           }}
         >
@@ -120,12 +163,12 @@ function CreateDialog() {
               setError('只写一层目录名')
               return
             }
-            const project = {
-              id: crypto.randomUUID(),
+            const project = makeProject({
               name: trimmed,
-              kind: 'local' as const,
+              kind: 'local',
               location: `~/projects/${trimmed}`,
-            }
+            })
+            void tuiUpsertProject(project)
             dispatch({ type: 'add-project', project, session: emptySession(project.id) })
           }}
         >
@@ -180,12 +223,12 @@ function RemoteDialog() {
               setError('名称和地址都要填')
               return
             }
-            const project = {
-              id: crypto.randomUUID(),
+            const project = makeProject({
               name: trimmedName,
-              kind: 'remote' as const,
+              kind: 'remote',
               location,
-            }
+            })
+            void tuiUpsertProject(project)
             dispatch({ type: 'add-project', project, session: emptySession(project.id) })
           }}
         >

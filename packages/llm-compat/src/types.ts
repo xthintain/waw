@@ -3,7 +3,8 @@ export type LlmWireFormat =
   'openai_chat' | 'anthropic_messages' | 'openai_responses' | 'gemini_native'
 
 /** 推理强度（与 shared-types LlmReasoningEffort 对齐） */
-export type LlmReasoningEffort = 'off' | 'low' | 'medium' | 'high'
+export type LlmReasoningEffort =
+  'off' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 /** 认证策略（移植自 cc-switch AuthStrategy） */
 export type LlmAuthStrategy = 'anthropic' | 'bearer' | 'claude_auth' | 'google' | 'google_oauth'

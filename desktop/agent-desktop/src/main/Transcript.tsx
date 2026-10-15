@@ -2,7 +2,8 @@ import { useDesktop } from '../store'
 import { ResponseCard } from './ResponseCard'
 
 export function Transcript() {
-  const { session, project } = useDesktop()
+  const { state, session, project } = useDesktop()
+  const lastId = session.messages[session.messages.length - 1]?.id
   return (
     <div className="thread">
       <div className="who">
@@ -16,7 +17,11 @@ export function Transcript() {
               {message.text}
             </p>
           ) : (
-            <ResponseCard key={message.id} message={message} />
+            <ResponseCard
+              key={message.id}
+              message={message}
+              streaming={state.running && message.id === lastId}
+            />
           ),
         )}
       </div>

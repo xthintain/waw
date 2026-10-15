@@ -1,7 +1,9 @@
 // local/history.ts — session JSONL store under configDir/sessions.
+import { createReadStream } from 'node:fs'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { createInterface } from 'node:readline'
 import { parseSessionConfig } from '../config/session-config.js'
 import type { SessionConfig } from '../config/session-config.js'
 import type { StreamBlock } from '../agent/types.js'
@@ -78,6 +80,23 @@ function encodeLines(meta: SessionMeta, messages: LlmMessage[], blocks: SessionB
   return lines.join('\n')
 }
 
+/** Read only the first line (session header) — used for list/sync, never loads body. */
+async function readFirstLine(filePath: string): Promise<string | null> {
+  const stream = createReadStream(filePath, { encoding: 'utf8' })
+  try {
+    const rl = createInterface({ input: stream, crlfDelay: Infinity })
+    for await (const line of rl) {
+      rl.close()
+      stream.destroy()
+      return line
+    }
+    return null
+  } catch {
+    stream.destroy()
+    return null
+  }
+}
+
 /** Full rewrite of every line (each LLM round). */
 export async function saveSession(configDir: string, session: SessionFile): Promise<void> {
   const dir = sessionsDir(configDir)
@@ -101,8 +120,8 @@ export async function listSessions(configDir: string): Promise<SessionMeta[]> {
   for (const name of entries) {
     if (!name.endsWith('.jsonl')) continue
     try {
-      const first = (await readFile(join(dir, name), 'utf8')).split('\n', 1)[0]
-      if (first === undefined) continue
+      const first = await readFirstLine(join(dir, name))
+      if (first === null || first === undefined) continue
       const parsed = JSON.parse(first) as { meta?: SessionMeta }
       if (parsed.meta) metas.push(parseMeta(parsed.meta, name.replace(/\.jsonl$/, '')))
     } catch {

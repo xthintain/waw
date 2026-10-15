@@ -12,6 +12,8 @@ import { registerEchoTool } from './tools/echo.js'
 import { registerAskHumanTool } from './tools/ask-human.js'
 import { registerToolSearchLoadTools } from './tools/tool-search-load.js'
 import { registerPluginHelpTool } from './tools/plugin-help.js'
+import { createDesktopToolPorts } from './desktop-ports/create.js'
+import { registerDesktopBuiltinTools } from './tools/desktop/register.js'
 import { buildSystemPrompt } from './system-prompt.js'
 import { resolveShellTarget } from './shell-target.js'
 import { collectAgentsMd } from './agents-md.js'
@@ -159,9 +161,16 @@ export interface RuntimeConfig {
   compactThreshold: number
 }
 
+export type CompositionMode = 'cli' | 'desktop'
+
 export function createComposition(
   config: AppConfig,
   opts: {
+    /**
+     * `cli` — slim 8-tool Ink surface (default).
+     * `desktop` — full desktop-native tool surface for agent-desktop / http-host.
+     */
+    mode?: CompositionMode
     /** Live reasoning effort (runtime-switchable from the TUI). */
     reasoningEffort?: () => AppConfig['llm']['reasoningEffort']
     /** A prebuilt plugin hub (tests inject one with stubbed connections). */
@@ -332,23 +341,24 @@ export function createComposition(
     ...(opts.onModuleRefusal ? { onRefusal: opts.onModuleRefusal } : {}),
   })
 
-  // The shell tool is ALWAYS registered, and that is a change: it used to be
-  // conditional on `modules.has('shell')`, which was read while the registry was
-  // still empty — the manager fills it later, when `bootstrap` hands it over. So
-  // the condition was false every time and the tool was registered unconditionally
-  // anyway, only now with a comment claiming otherwise. Offering is decided by the
-  // GATE instead (`offers`), at the moment the tool is advertised.
-  registerShellExecTool(registry, config.shellPolicy)
-  registerFsReadFileTool(registry, config.workspaceRoot)
-  registerFsWriteFileTool(registry, config.workspaceRoot)
-  registerEchoTool(registry)
-  registerAskHumanTool(registry)
-  // The two built-ins that reach the external catalogue. Registered against the
-  // hub's FACE, so the built-in side never learns what MCP is.
-  registerToolSearchLoadTools((def, handler) => registry.register(def, handler), plugins)
-  // The ecosystem's own help. Built-in for the same reason the two above are — a
-  // plugin that failed to load cannot explain why it failed.
-  registerPluginHelpTool((def, handler) => registry.register(def, handler), plugins)
+  const mode: CompositionMode = opts.mode ?? 'cli'
+  if (mode === 'desktop') {
+    const ports = createDesktopToolPorts({
+      config,
+      plugins,
+      shellPolicy: config.shellPolicy,
+    })
+    registerDesktopBuiltinTools(registry, ports)
+  } else {
+    // Slim CLI surface. Offering is decided by the GATE (`offers`) at advertise time.
+    registerShellExecTool(registry, config.shellPolicy)
+    registerFsReadFileTool(registry, config.workspaceRoot)
+    registerFsWriteFileTool(registry, config.workspaceRoot)
+    registerEchoTool(registry)
+    registerAskHumanTool(registry)
+    registerToolSearchLoadTools((def, handler) => registry.register(def, handler), plugins)
+    registerPluginHelpTool((def, handler) => registry.register(def, handler), plugins)
+  }
 
   const md = collectAgentsMd(config.workspaceRoot)
   const mdBlock = md.map((d) => `### ${d.path}\n${d.content}`).join('\n\n')
@@ -358,6 +368,7 @@ export function createComposition(
   const systemPrompt = buildSystemPrompt({
     workspaceRoot: config.workspaceRoot,
     shell: resolveShellTarget(),
+    toolNames: registry.list().map((t) => t.name),
   })
   // Through the CONNECTOR, so the prompt module's switch means something: with it
   // off the project block (AGENTS.md / CLAUDE.md) is not injected and the model

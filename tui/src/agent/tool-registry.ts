@@ -11,6 +11,15 @@ export class ToolRegistry {
     this.tools.set(definition.name, { definition, handler })
   }
 
+  /** Desktop mode: allow same-name replace when consolidating overlapping tools. */
+  upsert(definition: ToolDefinition, handler: ToolHandler): void {
+    if (this.tools.has(definition.name)) {
+      // eslint-disable-next-line no-console
+      console.warn(`[tools] replace registered tool: ${definition.name}`)
+    }
+    this.tools.set(definition.name, { definition, handler })
+  }
+
   unregister(name: string): boolean {
     return this.tools.delete(name)
   }

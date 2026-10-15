@@ -27,10 +27,13 @@ export interface ReasoningApplyContext {
   presetId?: string
 }
 
-const BUDGET: Record<Exclude<LlmReasoningEffort, 'off'>, number> = {
+const BUDGET: Partial<Record<LlmReasoningEffort, number>> = {
+  minimal: 512,
   low: 1024,
   medium: 8192,
   high: 32768,
+  xhigh: 65536,
+  max: 128000,
 }
 
 function hostOf(baseUrl?: string): string {
@@ -93,11 +96,11 @@ export function inferReasoningDialect(ctx: ReasoningApplyContext): ReasoningDial
   }
 }
 
-/** DeepSeek effort：medium→high，high→max；off→null */
+/** DeepSeek effort：none/off→null；minimal/low→low；medium/high→high；xhigh/max→max */
 export function mapDeepSeekEffort(effort: LlmReasoningEffort): 'low' | 'high' | 'max' | null {
-  if (effort === 'off') return null
-  if (effort === 'low') return 'low'
-  if (effort === 'high') return 'max'
+  if (effort === 'off' || effort === 'none') return null
+  if (effort === 'low' || effort === 'minimal') return 'low'
+  if (effort === 'max' || effort === 'xhigh') return 'max'
   return 'high'
 }
 
@@ -187,7 +190,7 @@ function applyOpenAiChat(body: Record<string, unknown>, effort: LlmReasoningEffo
  * thinking.enabled + reasoning_effort（medium 映射 high）
  */
 function applyOpenAiChatDeepSeek(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
-  if (effort === 'off') {
+  if (effort === 'off' || effort === 'none') {
     body.thinking = { type: 'disabled' }
     delete body.reasoning_effort
     return
@@ -207,7 +210,7 @@ function applyOpenAiChatSglang(
   effort: LlmReasoningEffort,
   model: string,
 ): void {
-  const enabled = effort !== 'off'
+  const enabled = effort !== 'off' && effort !== 'none'
   const prev = (body.chat_template_kwargs as Record<string, unknown> | undefined) ?? {}
   const id = model.toLowerCase()
   const kwargs: Record<string, unknown> = { ...prev }
@@ -234,13 +237,13 @@ function applyOpenAiResponses(body: Record<string, unknown>, effort: LlmReasonin
 
 /** Claude Messages：thinking.budget_tokens；开启时去掉 temperature（上游要求） */
 function applyAnthropicClaude(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
-  if (effort === 'off') {
+  if (effort === 'off' || effort === 'none') {
     delete body.thinking
     return
   }
   body.thinking = {
     type: 'enabled',
-    budget_tokens: BUDGET[effort],
+    budget_tokens: BUDGET[effort] ?? BUDGET.medium,
   }
   delete body.temperature
 }

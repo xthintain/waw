@@ -30,9 +30,21 @@ interface LegacyStoreFile {
   models?: Partial<StoredLlmModel>[]
 }
 
+const EFFORTS = new Set<LlmReasoningEffort>([
+  'off',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+])
+
 function normalizeReasoning(raw: unknown): LlmReasoningEffort {
-  if (raw === 'low' || raw === 'medium' || raw === 'high' || raw === 'off') return raw
-  return 'off'
+  return typeof raw === 'string' && EFFORTS.has(raw as LlmReasoningEffort)
+    ? (raw as LlmReasoningEffort)
+    : 'off'
 }
 
 function normalizeModel(
@@ -45,17 +57,28 @@ function normalizeModel(
     wireFormat: provider?.wireFormat,
   })
   const now = new Date().toISOString()
+  const caps = m.capabilities
   return {
     id: m.id,
     providerId: m.providerId,
     modelId: m.modelId,
     label: m.label,
+    enabled: m.enabled !== false,
+    capabilities: {
+      chat: caps?.chat !== false,
+      vision: caps?.vision !== false,
+      imageGeneration: caps?.imageGeneration !== false,
+    },
     contextTokens: m.contextTokens ?? defaults.contextTokens,
     compressThresholdTokens: m.compressThresholdTokens ?? defaults.compressThresholdTokens,
+    maxOutputTokens: m.maxOutputTokens ?? 65536,
+    reasoningEnabled: m.reasoningEnabled !== false,
+    reasoningDialect: m.reasoningDialect?.trim() || 'auto',
     supportedReasoningEfforts: m.supportedReasoningEfforts ?? defaults.supportedReasoningEfforts,
     defaultReasoningEffort: normalizeReasoning(
       m.defaultReasoningEffort ?? defaults.defaultReasoningEffort,
     ),
+    reasoningEffortMap: m.reasoningEffortMap,
     createdAt: m.createdAt ?? now,
     updatedAt: m.updatedAt ?? now,
   }

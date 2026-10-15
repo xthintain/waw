@@ -11,6 +11,7 @@ export interface ToolDefinition {
     type: 'object'
     properties?: Record<string, unknown>
     required?: string[]
+    additionalProperties?: boolean
   }
   source?: 'builtin' | 'mcp' | 'skill' | 'plugin'
   category?: string

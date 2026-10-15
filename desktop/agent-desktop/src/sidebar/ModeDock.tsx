@@ -1,13 +1,24 @@
+import { GearIcon } from './GearIcon'
 import { useDesktop } from '../store'
 import type { Mode } from '../types'
 
 export function ModeDock() {
-  const { state, setMode } = useDesktop()
+  const { state, setMode, dispatch } = useDesktop()
   return (
     <div className="mode-dock">
-      <div className="modes" role="group" aria-label="模式">
-        <ModeButton mode="standard" current={state.mode} onSelect={setMode} label="标准" />
-        <ModeButton mode="focus" current={state.mode} onSelect={setMode} label="专注" />
+      <div className="dock-row">
+        <div className="modes" role="group" aria-label="模式">
+          <ModeButton mode="standard" current={state.mode} onSelect={setMode} label="标准" />
+          <ModeButton mode="focus" current={state.mode} onSelect={setMode} label="专注" />
+        </div>
+        <button
+          type="button"
+          className="dock-gear"
+          aria-label="打开设置"
+          onClick={() => dispatch({ type: 'dialog', dialog: 'settings' })}
+        >
+          <GearIcon />
+        </button>
       </div>
     </div>
   )

@@ -441,7 +441,9 @@ export type AgentStreamEvent =
     }
 
 /** 推理强度（上游不支持时忽略） */
-export type LlmReasoningEffort = 'off' | 'low' | 'medium' | 'high'
+/** 推理强度：合集自 OpenAI / DeepSeek / Claude 等（UI 与 Hub 存储用）。 */
+export type LlmReasoningEffort =
+  'off' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 /** 浏览器向 agent 发送的控制消息 */
 export type AgentControlMessage =
@@ -968,19 +970,49 @@ export interface LlmProviderEntry {
   updatedAt: string
 }
 
+/** 模型多模态能力（缺省全开） */
+export interface LlmModelCapabilities {
+  /** 文本对话 */
+  chat: boolean
+  /** 图像理解（输入图片） */
+  vision: boolean
+  /** 图片生成 */
+  imageGeneration: boolean
+}
+
+export const DEFAULT_LLM_MODEL_CAPABILITIES: LlmModelCapabilities = {
+  chat: true,
+  vision: true,
+  imageGeneration: true,
+}
+
 /** Hub 模型条目（归属单一供应商） */
 export interface LlmModelEntry {
   id: string
   providerId: string
+  /** 请求上游的模型名 */
   modelId: string
+  /** 对话页展示名 */
   label?: string
   active: boolean
+  /** 是否在对话页可选 */
+  enabled: boolean
+  /** 多模态能力开关 */
+  capabilities: LlmModelCapabilities
   /** 模型上下文窗口（tokens） */
   contextTokens: number
   /** 超过此估算 tokens 时触发自动压缩 */
   compressThresholdTokens: number
+  /** 最大输出 tokens */
+  maxOutputTokens: number
+  /** 是否向上游传推理参数 */
+  reasoningEnabled: boolean
+  /** 推理方言；auto=按 wire/host 推断 */
+  reasoningDialect: string
   supportedReasoningEfforts: LlmReasoningEffort[]
   defaultReasoningEffort: LlmReasoningEffort
+  /** UI 强度 → 上游取值覆盖 */
+  reasoningEffortMap?: Partial<Record<string, string>>
   createdAt: string
   updatedAt: string
 }
@@ -1022,18 +1054,32 @@ export interface AddLlmModelRequest {
   providerId: string
   modelId: string
   label?: string
+  enabled?: boolean
+  capabilities?: Partial<LlmModelCapabilities>
   contextTokens?: number
   compressThresholdTokens?: number
+  maxOutputTokens?: number
+  reasoningEnabled?: boolean
+  reasoningDialect?: string
   supportedReasoningEfforts?: LlmReasoningEffort[]
   defaultReasoningEffort?: LlmReasoningEffort
+  reasoningEffortMap?: Partial<Record<string, string>>
 }
 
 export interface UpdateLlmModelRequest {
+  /** 请求模型 ID（改名） */
+  modelId?: string
   label?: string
+  enabled?: boolean
+  capabilities?: Partial<LlmModelCapabilities>
   contextTokens?: number
   compressThresholdTokens?: number
+  maxOutputTokens?: number
+  reasoningEnabled?: boolean
+  reasoningDialect?: string
   supportedReasoningEfforts?: LlmReasoningEffort[]
   defaultReasoningEffort?: LlmReasoningEffort
+  reasoningEffortMap?: Partial<Record<string, string>>
 }
 
 export interface UpdateLlmProviderRequest {
@@ -1080,6 +1126,29 @@ export interface LlmProbeHealthResult {
   endpoint?: string
   detail?: string
   checked: string[]
+}
+
+/**
+ * 单模型 mini-chat 探活（不落会话/消息库）。
+ * 发一句极短对话，收到任意文本/思考块即视为可用。
+ */
+export interface LlmProbeChatResult {
+  ok: boolean
+  status: 'healthy' | 'unreachable'
+  modelId: string
+  hubModelId: string
+  latencyMs: number
+  /** 截断预览（便于排障）；成功时可能为空串 */
+  preview?: string
+  detail?: string
+  /** 探活失败时是否已将模型 enabled=false */
+  disabled?: boolean
+}
+
+/** 批量探活结果 */
+export interface LlmProbeChatBatchResult {
+  results: LlmProbeChatResult[]
+  disabledIds: string[]
 }
 
 /** Shell 命令权限策略（方案 C：白名单非空则须命中；黑名单始终拦截） */

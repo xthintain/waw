@@ -1,0 +1,240 @@
+import type { Dispatch } from 'react'
+import type { RegisteredBackground, PluginCommand } from '../plugin/registry'
+import type { Action } from '../store'
+import type { BackgroundSelection, DialogKind, Mode, Session } from '../types'
+
+export type ResolvedCommand = {
+  id: string
+  label: string
+  group: string
+  keys: string | null
+  enabled: boolean
+  source: 'builtin' | 'plugin'
+  conflictWith?: string
+  run: () => void
+}
+
+export type CommandHost = {
+  mode: Mode
+  dialog: DialogKind
+  running: boolean
+  session: Session
+  background: BackgroundSelection | null
+  images: RegisteredBackground[]
+  dispatch: Dispatch<Action>
+  abort: () => void
+  newSession: () => void
+}
+
+const MODIFIERS = ['Ctrl', 'Alt', 'Shift', 'Meta']
+const MAC_LABEL: Record<string, string> = { Ctrl: '⌘', Alt: '⌥', Shift: '⇧', Meta: '⌘' }
+
+export function parseKeys(text: string): string[] {
+  return text
+    .split('+')
+    .map((part) => part.trim())
+    .filter(Boolean)
+}
+
+export function keyChips(text: string): string[] {
+  const mac = isMac()
+  return parseKeys(text).map((key) => (mac ? (MAC_LABEL[key] ?? key.toUpperCase()) : key))
+}
+
+export function isMac(): boolean {
+  if (typeof navigator === 'undefined') return false
+  return /mac|iphone|ipad/i.test(navigator.platform)
+}
+
+export function matchesEvent(event: KeyboardEvent, text: string): boolean {
+  const keys = parseKeys(text)
+  if (event.ctrlKey !== keys.includes('Ctrl')) return false
+  if (event.altKey !== keys.includes('Alt')) return false
+  if (event.shiftKey !== keys.includes('Shift')) return false
+  if (event.metaKey !== keys.includes('Meta')) return false
+  const key = keys.find((part) => !MODIFIERS.includes(part))
+  return key !== undefined && event.key.toUpperCase() === key.toUpperCase()
+}
+
+export function isBareKey(text: string): boolean {
+  return parseKeys(text).every((part) => !MODIFIERS.includes(part))
+}
+
+/** 依次轮换全部背景图片，走完最后一张回到「无背景」；档位不受影响。 */
+export function nextBackground(host: CommandHost): BackgroundSelection | null {
+  const current = host.background
+  const index = host.images.findIndex(
+    (image) => image.pluginId === current?.pluginId && image.id === current?.imageId,
+  )
+  const next = host.images[index + 1]
+  if (!next) return null
+  return {
+    pluginId: next.pluginId,
+    imageId: next.id,
+    scrim: current?.scrim ?? 'mid',
+  }
+}
+
+export function buildCommands(
+  host: CommandHost,
+  pluginCommands: PluginCommand[],
+): ResolvedCommand[] {
+  const builtin: ResolvedCommand[] = [
+    {
+      id: 'command.new-session',
+      label: '新建会话',
+      group: '会话',
+      keys: 'Ctrl+N',
+      enabled: true,
+      source: 'builtin',
+      run: host.newSession,
+    },
+    {
+      id: 'session.clear',
+      label: '清空当前会话记录',
+      group: '会话',
+      keys: null,
+      enabled: true,
+      source: 'builtin',
+      run: () => host.dispatch({ type: 'clear-transcript', sessionId: host.session.id }),
+    },
+    {
+      id: 'project.open',
+      label: '打开项目…',
+      group: '项目',
+      keys: 'Ctrl+O',
+      enabled: true,
+      source: 'builtin',
+      run: () => host.dispatch({ type: 'dialog', dialog: 'open' }),
+    },
+    {
+      id: 'project.create',
+      label: '创建项目…',
+      group: '项目',
+      keys: null,
+      enabled: true,
+      source: 'builtin',
+      run: () => host.dispatch({ type: 'dialog', dialog: 'create' }),
+    },
+    {
+      id: 'remote.connect',
+      label: '远程连接…',
+      group: '项目',
+      keys: null,
+      enabled: true,
+      source: 'builtin',
+      run: () => host.dispatch({ type: 'dialog', dialog: 'remote' }),
+    },
+    {
+      id: 'view.standard',
+      label: '切换到标准模式',
+      group: '视图',
+      keys: 'Ctrl+1',
+      enabled: host.mode !== 'standard',
+      source: 'builtin',
+      run: () => host.dispatch({ type: 'mode', mode: 'standard' }),
+    },
+    {
+      id: 'view.focus',
+      label: '切换到专注模式',
+      group: '视图',
+      keys: 'Ctrl+2',
+      enabled: host.mode !== 'focus',
+      source: 'builtin',
+      run: () => host.dispatch({ type: 'mode', mode: 'focus' }),
+    },
+    {
+      id: 'settings.open',
+      label: '打开设置',
+      group: '视图',
+      keys: 'Ctrl+,',
+      enabled: true,
+      source: 'builtin',
+      run: () => host.dispatch({ type: 'dialog', dialog: 'settings' }),
+    },
+    {
+      id: 'model.pick',
+      label: '选择模型…',
+      group: '视图',
+      keys: 'Ctrl+M',
+      enabled: true,
+      source: 'builtin',
+      run: () =>
+        host.dispatch({
+          type: 'dialog',
+          dialog: host.dialog === 'model' ? null : 'model',
+        }),
+    },
+    {
+      id: 'background.cycle',
+      label: '切换背景…',
+      group: '背景',
+      keys: null,
+      enabled: host.images.length > 0,
+      source: 'builtin',
+      run: () => host.dispatch({ type: 'background', background: nextBackground(host) }),
+    },
+    {
+      id: 'background.clear',
+      label: '清除背景',
+      group: '背景',
+      keys: null,
+      enabled: host.background !== null,
+      source: 'builtin',
+      run: () => host.dispatch({ type: 'background', background: null }),
+    },
+    {
+      id: 'run.interrupt',
+      label: '中断运行',
+      group: '运行',
+      keys: 'Esc',
+      enabled: host.running,
+      source: 'builtin',
+      run: host.abort,
+    },
+  ]
+
+  const bound = new Map<string, string>()
+  const ids = new Set<string>()
+  const resolved: ResolvedCommand[] = []
+
+  for (const command of builtin) {
+    ids.add(command.id)
+    if (command.keys) bound.set(command.keys, command.label)
+    resolved.push(command)
+  }
+
+  for (const command of pluginCommands) {
+    if (ids.has(command.id)) {
+      // eslint-disable-next-line no-console -- 契约：dev 下 console.error 提示插件作者
+      console.error(`[plugin] 命令 id 与内置重复，已忽略：${command.id}`)
+      continue
+    }
+    ids.add(command.id)
+    let conflictWith: string | undefined
+    if (command.keys) {
+      const owner = bound.get(command.keys)
+      if (owner) {
+        conflictWith = owner
+      } else {
+        bound.set(command.keys, command.label)
+      }
+    }
+    resolved.push({
+      id: command.id,
+      label: command.label,
+      group: command.group,
+      keys: command.keys,
+      enabled: command.enabled(),
+      source: 'plugin',
+      conflictWith,
+      run: () => void command.run(),
+    })
+  }
+
+  return resolved
+}
+
+export function isBound(command: ResolvedCommand): boolean {
+  return command.keys !== null && command.conflictWith === undefined
+}

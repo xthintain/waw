@@ -284,6 +284,19 @@ export class AgentProxyController {
     return this.forward(req, `/llm-hub/models/${encodeURIComponent(id)}`, 'DELETE')
   }
 
+  @Post('llm-hub/models/probe-chat')
+  probeAllLlmModelsChat(@Req() req: FastifyRequest): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/llm-hub/models/probe-chat', 'POST')
+  }
+
+  @Post('llm-hub/models/:id/probe-chat')
+  probeLlmModelChat(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/llm-hub/models/${encodeURIComponent(id)}/probe-chat`, 'POST')
+  }
+
   @Post('llm-hub/providers/:id/models/remote')
   probeLlmProviderModels(
     @Req() req: FastifyRequest,

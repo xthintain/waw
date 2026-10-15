@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-fs-browse"
+description = "Allow in-app folder browser to list directories and resolve home"
+commands.allow = ["fs_home_dir", "fs_list_dir"]

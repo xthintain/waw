@@ -1,14 +1,41 @@
 # 桌面前端
 
-和 `desktop/vscode` 并列的桌面壳，只画界面。数据是本地演示，不连 gateway，也不进 pnpm workspace。
+和 `desktop/vscode` 并列的桌面壳：Vite/React 界面 + **Tauri 2** 原生窗口。数据是本地演示，不连 gateway，也不进根 pnpm workspace。
+
+窗口无系统标题栏，自绘标题栏复用前端主题 token（白底、正文色、`#eceff3` 分割线）。
+
+## 前置
+
+- Node + pnpm
+- Rust（`rustup`）；Linux 还需 webkit2gtk 等 Tauri 系统依赖
 
 ```bash
 cd desktop/agent-desktop
 pnpm install --ignore-workspace
+```
+
+## 运行
+
+**桌面窗口（推荐看完成度）**
+
+```bash
+pnpm tauri:dev
+```
+
+**浏览器调 UI（无自绘标题栏）**
+
+```bash
 pnpm dev
 ```
 
-浏览器打开 http://127.0.0.1:5190/ 。在输入框写一句再回车（或点 ↑），同一段任务会在两种模式下各演一遍。
+打开 http://127.0.0.1:5190/ 。在输入框写一句再回车（或点 ↑），同一段任务会在两种模式下各演一遍。
+
+**生产构建**
+
+```bash
+pnpm build          # 仅前端 dist
+pnpm tauri:build    # 前端 + 原生安装包
+```
 
 ## 标准模式
 

@@ -1,0 +1,120 @@
+import type { ReasoningDialect, ReasoningEffort, WireFormat } from './types'
+
+export type ModelConfigDefaults = {
+  contextTokens: number
+  compressThresholdTokens: number
+  maxOutputTokens: number
+  reasoningEnabled: boolean
+  reasoningDialect: ReasoningDialect
+  supportedReasoningEfforts: ReasoningEffort[]
+  defaultReasoningEffort: ReasoningEffort
+}
+
+/** 桌面默认：上下文 500k、压缩阈值 200k；最大输出参照 DeepSeek thinking 默认 64k */
+export const DEFAULT_CONTEXT_TOKENS = 500_000
+export const DEFAULT_COMPRESS_THRESHOLD_TOKENS = 200_000
+/** DeepSeek：非思考 8k；思考模式默认 64k（max 档 128k）→ 取思考默认 */
+export const DEFAULT_MAX_OUTPUT_TOKENS = 65_536
+
+const ALL: ReasoningEffort[] = ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+const DEEPSEEK: ReasoningEffort[] = ['off', 'none', 'low', 'high', 'max']
+const OPENAI: ReasoningEffort[] = [
+  'off',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+]
+const CLAUDE: ReasoningEffort[] = ['off', 'low', 'medium', 'high']
+const NONE: ReasoningEffort[] = ['off']
+
+function base(
+  partial: Partial<ModelConfigDefaults> &
+    Pick<
+      ModelConfigDefaults,
+      | 'supportedReasoningEfforts'
+      | 'defaultReasoningEffort'
+      | 'reasoningEnabled'
+      | 'reasoningDialect'
+    >,
+): ModelConfigDefaults {
+  return {
+    contextTokens: DEFAULT_CONTEXT_TOKENS,
+    compressThresholdTokens: DEFAULT_COMPRESS_THRESHOLD_TOKENS,
+    maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+    ...partial,
+  }
+}
+
+/** 精简自 packages/llm-compat inferModelConfigDefaults + 桌面默认覆盖 */
+export function inferModelConfigDefaults(input: {
+  presetId?: string
+  modelId: string
+  wireFormat?: WireFormat
+}): ModelConfigDefaults {
+  const id = input.modelId.toLowerCase()
+  const preset = input.presetId?.toLowerCase() ?? ''
+
+  if (/^o[134](-|$)/.test(id) || id.includes('gpt-5') || id.includes('reasoning')) {
+    return base({
+      reasoningEnabled: true,
+      reasoningDialect: 'openai_responses',
+      supportedReasoningEfforts: OPENAI,
+      defaultReasoningEffort: id.includes('mini') ? 'low' : 'medium',
+    })
+  }
+
+  if (id.includes('deepseek') || preset.includes('deepseek') || preset.includes('siliconflow')) {
+    return base({
+      reasoningEnabled: true,
+      reasoningDialect:
+        input.wireFormat === 'anthropic_messages' ? 'anthropic_deepseek' : 'openai_chat_deepseek',
+      supportedReasoningEfforts: DEEPSEEK,
+      defaultReasoningEffort: 'high',
+    })
+  }
+
+  if (preset.includes('vllm') || preset.includes('sglang')) {
+    return base({
+      reasoningEnabled: true,
+      reasoningDialect: 'openai_chat_sglang',
+      supportedReasoningEfforts: ALL,
+      defaultReasoningEffort: 'medium',
+    })
+  }
+
+  if (
+    preset.includes('claude') ||
+    preset.includes('anthropic') ||
+    id.includes('claude') ||
+    id.includes('glm') ||
+    id.includes('minimax') ||
+    input.wireFormat === 'anthropic_messages'
+  ) {
+    return base({
+      reasoningEnabled: true,
+      reasoningDialect: 'anthropic_claude',
+      supportedReasoningEfforts: CLAUDE,
+      defaultReasoningEffort: id.includes('haiku') ? 'low' : 'medium',
+    })
+  }
+
+  if (preset.includes('openai') || id.includes('gpt-4') || id.includes('gpt-')) {
+    return base({
+      reasoningEnabled: id.includes('gpt-4o') || id.includes('gpt-5'),
+      reasoningDialect: 'openai_chat',
+      supportedReasoningEfforts: OPENAI,
+      defaultReasoningEffort: 'medium',
+    })
+  }
+
+  return base({
+    reasoningEnabled: false,
+    reasoningDialect: 'auto',
+    supportedReasoningEfforts: NONE,
+    defaultReasoningEffort: 'off',
+  })
+}
