@@ -1,36 +1,83 @@
 import type { PluginFactory, PluginSource } from './loader'
 import { PLUGIN_SUFFIX } from './loader'
+import { getTuiHostBase } from '../../agent/tui-bridge'
 
 /**
- * The bundled plugin source: every `src/plugins/*.plugin.mjs` Vite can see.
+ * Plugin discovery for the desktop UI half.
  *
- * The TUI loader scans a directory with `node:fs`; a browser build has no
- * directory, so discovery is `import.meta.glob` — a build-time scan with the
- * same marker rule (`.plugin.mjs`), and the same guarantee that a helper file
- * beside a plugin is not mistaken for a broken plugin.
- *
- * `fresh` cannot force a re-read here (a bundled module is what the build
- * shipped); the factory is re-run either way, which is what takes effect — the
- * same limitation the PluginSource contract documents.
+ * Prefer Vite-bundled modules for plugins that ship under `src/plugins/` so
+ * app-relative imports (`.tsx` / settings panels) resolve. Drop-in plugins from
+ * tui-host are loaded as real ESM URLs (`/plugin-modules/…`) so sibling
+ * relative imports like `./websearch-core.mjs` keep working — blob: URLs cannot
+ * resolve those.
  */
-const modules = import.meta.glob('/src/plugins/*.plugin.mjs')
+
+const bundledModules = import.meta.glob('/src/plugins/*.plugin.mjs')
+
+/** One stamp per page load so a reload picks up edited drop-in plugins. */
+const hostModuleStamp = Date.now()
+
+function bundledNames(): string[] {
+  return Object.keys(bundledModules)
+    .map((path) => path.split('/').pop() ?? path)
+    .filter((file) => file.endsWith(PLUGIN_SUFFIX))
+    .map((file) => file.slice(0, -PLUGIN_SUFFIX.length))
+    .sort()
+}
 
 export function bundledSource(): PluginSource {
   return {
     list() {
-      return Object.keys(modules)
-        .map((path) => path.split('/').pop() ?? path)
-        .filter((file) => file.endsWith(PLUGIN_SUFFIX))
-        .map((file) => file.slice(0, -PLUGIN_SUFFIX.length))
-        .sort()
+      return bundledNames()
     },
     async import(name) {
       const path = `/src/plugins/${name}${PLUGIN_SUFFIX}`
-      const loader = modules[path]
+      const loader = bundledModules[path]
       if (!loader) throw new Error(`no bundled plugin named "${name}"`)
-      // A .mjs plugin is untyped by construction; the factory signature is the
-      // loader's contract, checked at call time (typeof mod.default !== 'function').
       return (await loader()) as { default?: PluginFactory }
+    },
+  }
+}
+
+async function fetchHostPluginNames(base: string): Promise<string[] | null> {
+  try {
+    const res = await fetch(`${base}/plugin-files`)
+    if (!res.ok) return null
+    const data = (await res.json()) as { files?: Array<{ name: string }> }
+    return (data.files ?? []).map((f) => f.name).sort()
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Resolve the UI-half source: Vite for bundled demos, host ESM for drop-ins.
+ */
+export async function resolvePluginSource(): Promise<PluginSource> {
+  const bundled = bundledSource()
+  const bundledSet = new Set(bundled.list())
+  const base = getTuiHostBase()
+  const hostNames = await fetchHostPluginNames(base)
+
+  if (!hostNames) return bundled
+
+  const names = [...new Set([...bundled.list(), ...hostNames])].sort()
+
+  return {
+    list: () => names,
+    async import(name, fresh) {
+      // Bundled: Vite graph resolves `../components/...` and `@tauri-apps/*`.
+      if (bundledSet.has(name)) {
+        return bundled.import(name, fresh)
+      }
+      // Drop-in (~/.waw/tui/plugins): HTTP ESM so `./sibling.mjs` resolves.
+      // Use absolute http URL when base is relative (`/tui-host`) so the browser
+      // does not treat it as a Vite-analyzed bare specifier.
+      const path = `${base}/plugin-modules/${name}${PLUGIN_SUFFIX}`
+      const url =
+        (path.startsWith('http') ? path : `${window.location.origin}${path}`) +
+        `?t=${fresh ? Date.now() : hostModuleStamp}`
+      return (await import(/* @vite-ignore */ url)) as { default?: PluginFactory }
     },
   }
 }

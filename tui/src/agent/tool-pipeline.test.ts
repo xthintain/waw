@@ -19,6 +19,8 @@ import { ToolExecutor } from './tool-executor.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
 import { createComposition } from './composition.js'
+import { setActiveWorkspace } from './remote-binding.js'
+import type { LlmProvider } from './llm.js'
 import type { ToolContext } from './types.js'
 import type { AppConfig } from '../config/index.js'
 
@@ -141,6 +143,7 @@ const cfg: AppConfig = {
     contextTokens: 128_000,
   },
   shellPolicy: { whitelist: [], blacklist: ['del /s /q *'] },
+  toolBlacklist: [],
   plugins: { storePath: '/tmp/plugins.json', autoLoad: [], servers: [], disabledPlugins: [] },
 }
 
@@ -212,5 +215,45 @@ describe('a PLUGIN can reach the pipeline', () => {
       .insertStage('toolResults', { id: 'x', stage: () => null })
     expect(res.ok).toBe(false)
     expect(res.reason).toContain('no such pipeline')
+  })
+})
+
+describe('remote workspace prompt', () => {
+  it('tells the model the remote root instead of the local one', async () => {
+    // Regression: tools were routed remotely while the base prompt still said
+    // the LOCAL workspace root, so the model fed local absolute paths to remote
+    // shell/fs calls and then fell back to local tools after "outside workspace".
+    setActiveWorkspace({ kind: 'remote', sshHost: 'edge', root: '/srv/ws' })
+    try {
+      let systemPrompt = ''
+      const llm: LlmProvider = {
+        async *stream(_messages, _signal, _tools, opts) {
+          systemPrompt = opts?.systemPrompt ?? ''
+          yield { type: 'text', text: 'ok' }
+        },
+      }
+      const c = createComposition(cfg, {
+        runtime: {
+          llm,
+          contextTokens: 128_000,
+          autoCompact: true,
+          compactThreshold: 0.85,
+        },
+      })
+      const ac = new AbortController()
+      for await (const _ of c.run({
+        prompt: 'hi',
+        signal: ac.signal,
+        messages: [],
+        onHtl: async () => 'no',
+      })) {
+        // drain
+      }
+      expect(systemPrompt).toContain('工作区根：/srv/ws')
+      expect(systemPrompt).toContain('远程工作区')
+      expect(systemPrompt).not.toContain(`工作区根：${process.cwd()}`)
+    } finally {
+      setActiveWorkspace(null)
+    }
   })
 })

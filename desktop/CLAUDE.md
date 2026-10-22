@@ -6,11 +6,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 三个子项目（均不在根 pnpm workspace）
 
-| 目录                    | 角色                                                                            | 工具链                                                    | 现状                                           |
-| ----------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------- |
-| `desktop/vscode`        | vendor 的微软 VS Code（上游 clone）+ 本项目 web-agent 集成；桌面端实际宿主      | **npm**（`package-lock.json`，非 pnpm），`.nvmrc` 24.18.0 | 上游占绝大多数；自研只在 webAgent 子树（见下） |
-| `desktop/agent-desktop` | 桌面前端壳：UI + TUI host 运行时（:5191）；llm-hub HTTP 仅设置；无 gateway chat | pnpm + Vite（`pnpm install --ignore-workspace`）          | 无测试                                         |
-| `desktop/backend`       | 从 `services/agent-service` 按能力域拆出的 `@desktop/*` 包（插件化地基）        | 自带 `pnpm-workspace.yaml`（`modules/*` + `contracts`）   | 仅结构拆分，尚不可安装/运行（见下）            |
+| 目录                    | 角色                                                                       | 工具链                                                    | 现状                                           |
+| ----------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------- |
+| `desktop/vscode`        | vendor 的微软 VS Code（上游 clone）+ 本项目 web-agent 集成；桌面端实际宿主 | **npm**（`package-lock.json`，非 pnpm），`.nvmrc` 24.18.0 | 上游占绝大多数；自研只在 webAgent 子树（见下） |
+| `desktop/agent-desktop` | 桌面前端壳：UI + TUI host 运行时（:5191）；模型目录在浏览器本地            | pnpm + Vite（`pnpm install --ignore-workspace`）          | `pnpm test`（vitest，纯映射/事件层）           |
+| `desktop/backend`       | 从 `services/agent-service` 按能力域拆出的 `@desktop/*` 包（插件化地基）   | 自带 `pnpm-workspace.yaml`（`modules/*` + `contracts`）   | 仅结构拆分，尚不可安装/运行（见下）            |
 
 根 `pnpm -r`（`typecheck` / `build` / `test`）**不覆盖**这三个目录；根 `pnpm lint` / `format:check` 覆盖（例外见「Lint / 格式」）。
 
@@ -45,7 +45,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 纯 UI 壳：无 host 时走 `src/fixtures.ts` + `src/play.ts` demo 回放；**运行时后端 = TUI `kernelFeed`**（`tui/src/host/http-host.ts` :5191，Vite 代理 `/tui-host`），不连 gateway chat。两种模式——标准：工作区 + 会话列表 + 工具卡；专注：左 1/6 聊天 + 右侧 diff/browser/console/model 面板。计划见 `docs/plans/agent-desktop-tui-backend.md`。
 
-**插件后端是 TUI 移植**：`src/plugin/backend/` 拷自 `tui/src/plugin/`（loader/host/api/model 保留 TUI 契约，接口冲突一律改前端侧适配——api 的 UI kit 换 DOM、loader 的 fs 换 `PluginSource`、host 的 reducer 换 surface-store）。插件是 `src/plugins/*.plugin.mjs` 单文件 factory（default export 收 `api`），经 loader 加载；在 TUI `PluginApi` 之上经 `extras.ts` 扩展桌面三贡献点（backgrounds/command/settingsSection），upsert 进 `src/plugin/registry.ts` 供命令栏/设置/背景层消费。演示回归样例 `demo.plugin.mjs`；契约与落点见 `design/plugin-interfaces.md`。设置 → 插件的开关走 loader 的 enable/disable（禁用即卸载全部贡献）。
+**插件双运行时（对齐 TUI）**：同一 `*.plugin.mjs` 在 **tui-host**（`tools`/`modules`/`servers`）与 **浏览器**（`ui`/`extras`：mount + backgrounds/command/settingsSection）各 eval 一次，用 `api.capabilities` 分支。Host：`tui/src/host/session.ts` `loadPlugins` + `GET /plugin-files` `/plugin-source/:name` `POST /plugins/control`。FE：`src/plugin/backend/`（DOM UI kit + host 源优先）。安装目录 `~/.waw/tui/plugins/` 或 bundled `src/plugins/`；演示 `remote-agent.plugin.mjs`。契约见 `design/plugin-interfaces.md`。
 
 ```bash
 cd desktop/agent-desktop
@@ -53,6 +53,7 @@ pnpm install --ignore-workspace   # 必须带 --ignore-workspace
 pnpm --filter @waw/tui host       # 另开终端：TUI 内核宿主 http://127.0.0.1:5191
 pnpm dev                          # http://127.0.0.1:5190/（strictPort）；send 优先走 tui-host
 pnpm build                        # tsc --noEmit && vite build
+pnpm test                         # vitest run（src/**/*.test.ts，node 环境）
 ```
 
 `design/` 存界面稿与 `design/live-vs-design.md`（设计 vs 实现核对报告，含几何越界检查方法）；改 UI 后按该报告方法复核。
@@ -74,4 +75,4 @@ node desktop/backend/scripts/split-from-agent.mjs   # 重新从源拷贝；先 r
 - **`pnpm lint`**：覆盖 `agent-desktop`、`backend`（含 `scripts/*.mjs` 的 Node 全局声明）与上述三个 webAgent 子树；`desktop/vscode` 其余上游树在 `eslint.config.mjs` ignores 中排除。
 - **`pnpm format:check`**：会扫描整个 `desktop/vscode` 上游树。**已知现状**：实测约 1.3 万个文件待重排（12,974 个在 `desktop/vscode`，tab/分号 vs 根 `.prettierrc`）+ 约 48 个文件解析失败（多为上游 fixture/文档），exit 2——不要用 `pnpm format` / `prettier --write .` 去「修」，上游风格以 `copilot-instructions.md` 为准。
 - **pre-commit（husky + lint-staged）**：对所有暂存 `*.ts/*.tsx` 跑 `eslint --fix` + `prettier --write`，**包括 desktop/vscode**（已实测整文件被按根风格重排）；提交 vscode 文件时注意会产生全文件 diff，按需取舍。
-- **`pnpm typecheck` / `pnpm build` / `pnpm test`**：`pnpm -r` 只达根 workspace 成员，**不覆盖 desktop/ 任何部分**；desktop 各走各的链（vscode：`npm run typecheck-client` + `scripts/test.sh`；backend：待接线；agent-desktop：仅 `pnpm build` 内置 `tsc --noEmit`）。
+- **`pnpm typecheck` / `pnpm build` / `pnpm test`**：`pnpm -r` 只达根 workspace 成员，**不覆盖 desktop/ 任何部分**；desktop 各走各的链（vscode：`npm run typecheck-client` + `scripts/test.sh`；backend：待接线；agent-desktop：`pnpm build` 内置 `tsc --noEmit`，另有 `pnpm test` 的 vitest 映射/事件层用例）。

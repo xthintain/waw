@@ -17,7 +17,7 @@
  * SUBSET — values the UI can re-apply, never credentials or endpoints.
  */
 import type { PaneMeta } from '../isolated/layout-model.js'
-import type { Reasoning } from '../ui-state/model.js'
+import { isReasoningLevel, type Reasoning } from '../ui-state/model.js'
 
 /** Non-secret configuration a conversation can be restored with. */
 export interface SessionConfig {
@@ -35,12 +35,6 @@ export interface SessionConfig {
 
 /** The values the App hands over when capturing a snapshot. */
 export type ConfigView = SessionConfig
-
-const REASONING: readonly Reasoning[] = ['off', 'low', 'medium', 'high']
-
-function isReasoning(v: unknown): v is Reasoning {
-  return typeof v === 'string' && (REASONING as readonly string[]).includes(v)
-}
 
 function isEdge(v: unknown): v is NonNullable<PaneMeta['edge']> {
   return v === 'left' || v === 'right' || v === 'bottom'
@@ -100,7 +94,7 @@ export function parseSessionConfig(raw: unknown): SessionConfig | null {
   const o = raw as Record<string, unknown>
   return {
     model: typeof o.model === 'string' ? o.model : '',
-    reasoningEffort: isReasoning(o.reasoningEffort) ? o.reasoningEffort : 'off',
+    reasoningEffort: isReasoningLevel(o.reasoningEffort) ? o.reasoningEffort : 'off',
     contextTokens:
       typeof o.contextTokens === 'number' && Number.isFinite(o.contextTokens) && o.contextTokens > 0
         ? o.contextTokens

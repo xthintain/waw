@@ -15,7 +15,14 @@ import { describe, expect, it } from 'vitest'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { saveSession, listSessions, loadSession, titleFrom } from '../src/local/history.js'
+import {
+  saveSession,
+  listSessions,
+  loadSession,
+  titleFrom,
+  blocksFromMessages,
+  repairedTranscript,
+} from '../src/local/history.js'
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'waw-resume-'))
 
@@ -69,6 +76,58 @@ describe('loadSession — the transcript comes back', () => {
 
   it('returns null for an id that is not on disk', async () => {
     expect(await loadSession(tmp(), 'nope')).toBeNull()
+  })
+})
+
+describe('repairedTranscript — old files kept messages but only the last run’s blocks', () => {
+  it('rebuilds the earlier turns from messages and keeps saved blocks verbatim', () => {
+    const messages = [
+      { role: 'user' as const, content: 'first question' },
+      { role: 'assistant' as const, content: 'first answer' },
+      { role: 'user' as const, content: 'second question' },
+    ]
+    const saved = [
+      { kind: 'user' as const, text: 'second question' },
+      { kind: 'text' as const, text: 'second answer' },
+    ]
+    const out = repairedTranscript(messages, saved)
+    expect(out).toEqual([
+      { kind: 'user', text: 'first question' },
+      { kind: 'text', text: 'first answer' },
+      { kind: 'user', text: 'second question' },
+      { kind: 'text', text: 'second answer' },
+    ])
+  })
+
+  it('pairs tool results with the call that produced them', () => {
+    const messages = [
+      { role: 'user' as const, content: 'list files' },
+      {
+        role: 'assistant' as const,
+        content: '',
+        tool_calls: [
+          {
+            id: 'c1',
+            function: {
+              name: 'shell::exec',
+              arguments: JSON.stringify({ command: 'ls', description: 'list files' }),
+            },
+          },
+        ],
+      },
+      { role: 'tool' as const, tool_call_id: 'c1', content: 'a.txt' },
+    ]
+    expect(blocksFromMessages(messages)).toEqual([
+      { kind: 'user', text: 'list files' },
+      {
+        kind: 'tool',
+        name: 'shell::exec',
+        status: 'done',
+        note: 'ls',
+        intent: 'list files',
+        output: 'a.txt',
+      },
+    ])
   })
 })
 

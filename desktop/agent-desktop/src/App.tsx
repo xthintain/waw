@@ -6,6 +6,7 @@ import { Stage } from './main/Stage'
 import { startAppearanceSync } from './settings/apply-appearance'
 import { TitleBar } from './shell/TitleBar'
 import { FocusSidebar } from './sidebar/FocusSidebar'
+import { PluginOverlays } from './sidebar/PluginSlot'
 import { StandardSidebar } from './sidebar/StandardSidebar'
 import { useDesktop } from './store'
 
@@ -30,6 +31,7 @@ export function App() {
       <TitleBar />
       <div className="desk-body">{body}</div>
       <Dialogs />
+      <PluginOverlays />
       <CommandPalette />
     </div>
   )

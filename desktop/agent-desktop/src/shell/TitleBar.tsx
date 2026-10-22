@@ -83,7 +83,7 @@ export function TitleBar() {
   return (
     <header className="titlebar">
       <div className="titlebar-title" data-tauri-drag-region>
-        桌面
+        WAW
       </div>
       <div className="titlebar-controls">
         <button

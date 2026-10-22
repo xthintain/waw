@@ -17,6 +17,7 @@ import { registerDesktopBuiltinTools } from './tools/desktop/register.js'
 import { buildSystemPrompt } from './system-prompt.js'
 import { resolveShellTarget } from './shell-target.js'
 import { collectAgentsMd } from './agents-md.js'
+import { getActiveWorkspace } from './remote-binding.js'
 import { runAgent, defaultItemChain } from './runner.js'
 import { PluginStore } from '../plugin-hub/store.js'
 import { PluginHub } from '../plugin-hub/hub.js'
@@ -32,6 +33,7 @@ import { ModuleRegistry } from '../core/registry.js'
 import { createConnectors } from '../core/connectors.js'
 import type { Connectors } from '../core/connectors.js'
 import { compactToTarget, tokenCount } from './context.js'
+import { compressContextExtractively, type ContextSummaryPort } from './context-summary.js'
 import { normalizeAssistantMarkdown } from '../lib/normalize-markdown.js'
 import type { Chain } from '../core/chain.js'
 import type { ToolGate } from './tool-surface.js'
@@ -159,6 +161,14 @@ export interface RuntimeConfig {
   autoCompact: boolean
   /** The fraction of the budget that triggers compaction. */
   compactThreshold: number
+  /** `summary` uses the background model summary; `extractive` keeps the legacy trim. */
+  compactionMode?: 'summary' | 'extractive'
+  /** A completed background summary the runner may consume. */
+  contextSummary?: ContextSummaryPort
+  /** Fraction of the window that forces a synchronous pass (default 0.9). */
+  hardLimitThreshold?: number
+  /** True when the history entering this run is already summarized. */
+  contextCompressed?: boolean
 }
 
 export type CompositionMode = 'cli' | 'desktop'
@@ -276,6 +286,13 @@ export function createComposition(
     registry: modules,
     compaction: {
       compact: (m, cap, threshold) => compactToTarget(m, cap, threshold),
+      extract: (m, cap, threshold, opts) =>
+        compressContextExtractively(m, {
+          thresholdTokens: threshold ?? Math.floor(cap * 0.85),
+          contextLimitTokens: cap,
+          modelSummary: opts?.modelSummary,
+          hardLimit: opts?.hardLimit,
+        }),
       count: (m) => tokenCount(m),
     },
     markdown: (text) => normalizeAssistantMarkdown(text),
@@ -312,7 +329,13 @@ export function createComposition(
   }
 
   const surface = new RunToolSurface(registry, connectors.extern, toolGate)
-  const executor = new ToolExecutor(registry, surface, connectors.extern)
+  const mode: CompositionMode = opts.mode ?? 'cli'
+  const executor = new ToolExecutor(
+    registry,
+    surface,
+    connectors.extern,
+    mode === 'desktop' ? () => config.toolBlacklist : undefined,
+  )
 
   /**
    * The named pipelines a plugin may insert into.
@@ -341,7 +364,6 @@ export function createComposition(
     ...(opts.onModuleRefusal ? { onRefusal: opts.onModuleRefusal } : {}),
   })
 
-  const mode: CompositionMode = opts.mode ?? 'cli'
   if (mode === 'desktop') {
     const ports = createDesktopToolPorts({
       config,
@@ -396,21 +418,42 @@ export function createComposition(
       // Read the swappable settings HERE, not at composition time: this is what lets
       // /config change the provider or the compaction policy without a reboot.
       const rt = opts.runtime
+      const remote = getActiveWorkspace()
+      const effectiveRoot = remote?.root || config.workspaceRoot
+      // The base prompt carries the workspace and shell the model should assume.
+      // Building it with the LOCAL config root while tools run remotely made the
+      // model pass local absolute paths into remote shell/fs calls ("path outside
+      // workspace") and then fall back to local tools. Rebuild it for the root in
+      // force; the local AGENTS.md block is irrelevant to a remote workspace.
+      const runPrompt = remote
+        ? buildSystemPrompt({
+            workspaceRoot: effectiveRoot,
+            shell: resolveShellTarget(),
+            toolNames: registry.list().map((t) => t.name),
+          })
+        : finalPrompt
+      const remotePrompt = remote
+        ? `${runPrompt}\n\n## 远程工作区\n本会话绑定远程目标 \`${remote.sshHost}\`，工作区 \`${remote.root}\`。shell / 文件 / code 工具经 waw-remote-agent **RPC** 在远端执行（不是本机 ssh 拼命令）。安装/刷新远端 agent 是内部引导，与用户命令无关；若工具报 remote agent unavailable，只重试或换工作区，不要诊断 scp/上传/远端 bin 路径，也不要让用户手动 mkdir 安装。不要改用本机目录，也不要把本机绝对路径传给工具。`
+        : runPrompt
       return runAgent(
         {
           ...runParams,
-          workspaceRoot: config.workspaceRoot,
-          systemPrompt: finalPrompt,
+          workspaceRoot: effectiveRoot,
+          systemPrompt: remotePrompt,
           tools: () => surface.toOpenAiTools(),
         },
         {
           llm: rt?.llm ?? llm,
           executor,
-          workspaceRoot: config.workspaceRoot,
-          systemPrompt: finalPrompt,
+          workspaceRoot: effectiveRoot,
+          systemPrompt: remotePrompt,
           contextTokens: rt?.contextTokens ?? contextTokens,
           autoCompact: rt?.autoCompact ?? true,
           compactThreshold: rt?.compactThreshold ?? 0.85,
+          compactionMode: rt?.compactionMode ?? 'extractive',
+          contextSummary: rt?.contextSummary,
+          hardLimitThreshold: rt?.hardLimitThreshold ?? 0.9,
+          compressedAtStart: rt?.contextCompressed ?? false,
           // The CAPABILITY, so a module switched off mid-session is honoured on
           // the next turn — `autoCompact` alone could never say that.
           compaction: connectors.compaction,

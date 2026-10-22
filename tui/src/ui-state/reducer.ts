@@ -804,6 +804,20 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         return { ...settled, blocks: [...settled.blocks.slice(0, -1), merged] }
       }
 
+      // run → done/err for the same tool name replaces the in-flight row
+      // (kernel emits both; without this the stream would show duplicates).
+      if (b.kind === 'tool' && (b.status === 'done' || b.status === 'err')) {
+        const blocks = settled.blocks
+        for (let i = blocks.length - 1; i >= 0; i -= 1) {
+          const prev = blocks[i]
+          if (prev?.kind === 'tool' && prev.name === b.name && prev.status === 'run') {
+            const next = [...blocks]
+            next[i] = b
+            return { ...settled, blocks: next }
+          }
+        }
+      }
+
       // A run's closing block settles the runtime ledger: fold its measured
       // active work (model + tools, HITL human waits excluded) and stop the
       // live turn clock. The kernel emits close before `state: done`, so the

@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { detectActiveTrigger } from '../slash/parse'
 import { useDesktop } from '../store'
 import { ModelPicker } from './ModelPicker'
+import { ReasoningPicker } from './ReasoningPicker'
 import { SlashSuggest } from './SlashSuggest'
 
 /**
@@ -11,7 +12,7 @@ import { SlashSuggest } from './SlashSuggest'
  * we only read it on send / blur / compositionend.
  */
 export const Composer = memo(function Composer() {
-  const { state, session, dispatch, send } = useDesktop()
+  const { state, session, dispatch, send, cancel } = useDesktop()
   const inlinePicker = state.mode === 'standard'
   const taRef = useRef<HTMLTextAreaElement>(null)
   const composingRef = useRef(false)
@@ -20,12 +21,26 @@ export const Composer = memo(function Composer() {
   const [suggestText, setSuggestText] = useState(session.draft)
   const [, setImeEpoch] = useState(0)
 
+  const fitTextarea = () => {
+    const el = taRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    const next = Math.min(el.scrollHeight, 120)
+    el.style.height = `${next}px`
+    el.style.overflowY = el.scrollHeight > 120 ? 'auto' : 'hidden'
+  }
+
   const syncSuggestFromDom = () => {
     const el = taRef.current
     if (!el || composingRef.current) return
     setSuggestText(el.value)
     setCursor(el.selectionStart)
+    fitTextarea()
   }
+
+  useEffect(() => {
+    fitTextarea()
+  }, [])
 
   useEffect(() => {
     const el = taRef.current
@@ -35,12 +50,14 @@ export const Composer = memo(function Composer() {
       el.value = session.draft
       setSuggestText(session.draft)
       setCursor(session.draft.length)
+      fitTextarea()
       return
     }
     if (!composingRef.current && session.draft === '' && el.value !== '') {
       el.value = ''
       setSuggestText('')
       setCursor(0)
+      fitTextarea()
     }
   }, [session.id, session.draft])
 
@@ -63,6 +80,7 @@ export const Composer = memo(function Composer() {
       taRef.current.value = ''
       setSuggestText('')
       setCursor(0)
+      fitTextarea()
     }
     send(next)
   }
@@ -102,7 +120,9 @@ export const Composer = memo(function Composer() {
             ref={taRef}
             defaultValue={session.draft}
             rows={1}
-            placeholder="接着改，或 /new /compact /help…"
+            placeholder={
+              inlinePicker ? '接着改，或 /new /compact /help…' : '接着改，或输入 / 命令…'
+            }
             aria-label="消息"
             autoComplete="off"
             autoCorrect="off"
@@ -110,7 +130,13 @@ export const Composer = memo(function Composer() {
             onChange={() => {
               syncSuggestFromDom()
             }}
-            onSelect={(event) => setCursor(event.currentTarget.selectionStart)}
+            onSelect={(event) => {
+              // Caret moves on every preedit update. setState here re-renders the
+              // textarea and WebKit re-reports the cursor rect, so fcitx hides
+              // and shows the candidate popup again.
+              if (composingRef.current) return
+              setCursor(event.currentTarget.selectionStart)
+            }}
             onCompositionStart={() => {
               composingRef.current = true
               setImeEpoch((n) => n + 1)
@@ -134,19 +160,32 @@ export const Composer = memo(function Composer() {
               }
             }}
           />
-          {inlinePicker ? <ModelPicker /> : null}
-          <button className="send" type="submit" aria-label="发送" disabled={state.running}>
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-            >
-              <path d="M12 19V5M6 11l6-6 6 6" />
-            </svg>
-          </button>
+          {inlinePicker ? (
+            <>
+              <ReasoningPicker />
+              <ModelPicker />
+            </>
+          ) : null}
+          {state.running ? (
+            <button className="send is-stop" type="button" aria-label="停止" onClick={cancel}>
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden>
+                <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+              </svg>
+            </button>
+          ) : (
+            <button className="send" type="submit" aria-label="发送">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+              >
+                <path d="M12 19V5M6 11l6-6 6 6" />
+              </svg>
+            </button>
+          )}
         </div>
       </div>
     </form>

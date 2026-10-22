@@ -2,7 +2,7 @@ import { describe, expect, it, afterAll } from 'vitest'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { rm } from 'node:fs/promises'
-import { saveSession, listSessions, loadSession, titleFrom } from './history.js'
+import { deleteSessionFile, saveSession, listSessions, loadSession, titleFrom } from './history.js'
 
 const cfgDir = join(tmpdir(), `tui-history-${Date.now()}`)
 
@@ -41,6 +41,18 @@ describe('history', () => {
 
   it('returns null for a missing session', async () => {
     expect(await loadSession(cfgDir, 'nope')).toBeNull()
+  })
+
+  it('deleteSessionFile removes the JSONL and is idempotent', async () => {
+    await saveSession(cfgDir, {
+      meta: { id: 'del-me', title: 'bye', createdAt: 1, updatedAt: 2, workspaceRoot: '.' },
+      messages: [],
+      blocks: [],
+    })
+    expect(await loadSession(cfgDir, 'del-me')).not.toBeNull()
+    await deleteSessionFile(cfgDir, 'del-me')
+    expect(await loadSession(cfgDir, 'del-me')).toBeNull()
+    await expect(deleteSessionFile(cfgDir, 'del-me')).resolves.toBeUndefined()
   })
 
   it('carries the configuration in the header, so listing it needs no transcript', async () => {

@@ -78,8 +78,29 @@ export interface CompactionReport {
   after: number
 }
 
+export interface CompactionOptions {
+  hardLimit?: boolean
+  /** Precomputed model summary; absent means build one extractively. */
+  modelSummary?: string
+  /** Where the verbatim suffix should start. */
+  recentStart?: number
+}
+
 export interface CompactionConnector<Msg> {
   compact(messages: Msg[], cap: number, threshold?: number): CompactionReport | null
+  /**
+   * Fold older messages into a summary and keep a recent suffix.
+   *
+   * Separate from `compact` because it is the web-agent-style pass: it can drop
+   * non-tool bloat, not just tool bodies, and it mutates the array in place.
+   * Returns null when the capability is off or nothing was removable.
+   */
+  extract?(
+    messages: Msg[],
+    cap: number,
+    threshold?: number,
+    opts?: CompactionOptions,
+  ): CompactionReport | null
   count(messages: Msg[]): number
   /** Whether the capability is live — for a caller that must say so. */
   enabled(): boolean
@@ -183,6 +204,12 @@ export interface ConnectorDeps<Msg> {
   registry: ModuleRegistry
   compaction?: {
     compact: (m: Msg[], cap: number, threshold?: number) => CompactionReport | null
+    extract?: (
+      m: Msg[],
+      cap: number,
+      threshold?: number,
+      opts?: CompactionOptions,
+    ) => CompactionReport | null
     count: (m: Msg[]) => number
   }
   markdown?: (text: string) => string
@@ -230,6 +257,10 @@ export function createConnectors<Msg>(deps: ConnectorDeps<Msg>): Connectors<Msg>
       compact: (messages, cap, threshold) =>
         live(registry, 'compaction') && compaction
           ? compaction.compact(messages, cap, threshold)
+          : null,
+      extract: (messages, cap, threshold, opts) =>
+        live(registry, 'compaction') && compaction?.extract
+          ? compaction.extract(messages, cap, threshold, opts)
           : null,
       count: (messages) =>
         live(registry, 'compaction') && compaction ? compaction.count(messages) : 0,

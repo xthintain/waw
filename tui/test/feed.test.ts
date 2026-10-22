@@ -23,9 +23,18 @@ const cfg: AppConfig = {
     contextTokens: 128_000,
   },
   shellPolicy: { whitelist: [], blacklist: [] },
+  toolBlacklist: [],
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+async function waitFor(check: () => boolean, timeoutMs = 5_000): Promise<void> {
+  const started = Date.now()
+  while (!check()) {
+    if (Date.now() - started > timeoutMs) throw new Error('timed out waiting for condition')
+    await wait(10)
+  }
+}
 
 describe('kernelFeed', () => {
   it('subscribe seeds the header from CONFIG (no demo mounts, no fake metrics)', () => {
@@ -93,6 +102,22 @@ describe('kernelFeed', () => {
     expect(events.some((e) => e.type === 'state' && e.state === 'done')).toBe(true)
   })
 
+  it('stamps run events with the session captured at run start', async () => {
+    const events: AgentEvent[] = []
+    const feed = kernelFeed(cfg)
+    feed.subscribe((e) => events.push(e))
+    feed.run('tag me')
+    await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+    const id = feed.currentSessionId?.()
+    expect(id).toBeTruthy()
+    const tagged = events.filter((e) => e.type === 'block' || e.type === 'state')
+    expect(tagged.length).toBeGreaterThan(0)
+    expect(tagged.every((e) => e.sessionId === id)).toBe(true)
+    const requestIds = new Set(tagged.map((e) => e.requestId))
+    expect(requestIds.size).toBe(1)
+    expect([...requestIds][0]).toBeTruthy()
+  })
+
   /**
    * Poll for the session header line instead of assuming a fixed delay: the stub
    * run plus the async `saveSession` can outrun a hard-coded wait under load.
@@ -145,6 +170,53 @@ describe('kernelFeed', () => {
     const header = await readHeader(dir)
     expect(header?.meta).toBeDefined()
     expect(header?.meta?.config).toBeUndefined()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  it('saves the whole transcript, not just the latest run', async () => {
+    const dir = join(tmpdir(), `tui-feed-transcript-${Date.now()}`)
+    mkdirSync(dir, { recursive: true })
+    const feed = kernelFeed({ ...cfg, configDir: dir })
+    const events: AgentEvent[] = []
+    feed.subscribe((e) => events.push(e))
+    const done = () => events.some((e) => e.type === 'state' && e.state === 'done')
+
+    feed.run('first prompt')
+    await waitFor(done)
+    events.length = 0
+    feed.run('second prompt')
+    await waitFor(done)
+
+    const readBlocks = () => {
+      try {
+        const files = readdirSync(join(dir, 'sessions'))
+        const file = files[0] && join(dir, 'sessions', files[0])
+        if (!file) return []
+        return readFileSync(file, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as { b?: { kind: string; text?: string } })
+          .map((row) => row.b)
+          .filter((b): b is { kind: string; text?: string } => Boolean(b))
+      } catch {
+        return []
+      }
+    }
+    await waitFor(() => readBlocks().some((b) => b.kind === 'user' && b.text === 'second prompt'))
+    const savedUsers = readBlocks()
+      .filter((b) => b.kind === 'user')
+      .map((b) => b.text)
+    expect(savedUsers).toEqual(expect.arrayContaining(['first prompt', 'second prompt']))
+
+    const id = feed.currentSessionId?.()
+    expect(id).toBeTruthy()
+    const resumed = kernelFeed({ ...cfg, configDir: dir })
+    const loaded = await resumed.session(id!)
+    const resumedUsers = (loaded?.blocks ?? [])
+      .filter((b) => b.kind === 'user')
+      .map((b) => ('text' in b ? b.text : ''))
+    expect(resumedUsers).toEqual(expect.arrayContaining(['first prompt', 'second prompt']))
+
     await rm(dir, { recursive: true, force: true })
   })
 

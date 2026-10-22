@@ -1,0 +1,554 @@
+/* ── Focus rail — a luminous, gradient-washed chat column ───────────────── */
+
+.focus-chat {
+  --f-ink: #1b1d2a;
+  --f-muted: #666d84;
+  --f-faint: #8b92a8;
+  --f-line: rgb(27 29 42 / 0.08);
+  --f-azure: #6aa7ff;
+  --f-iris: #9a7bff;
+  --f-coral: #ff9a7a;
+  --f-mint: #63e0cf;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: var(--f-ink);
+  background:
+    radial-gradient(85% 50% at 2% 4%, rgb(196 219 255 / 0.95) 0%, transparent 60%),
+    radial-gradient(60% 40% at 100% 12%, rgb(226 210 255 / 0.75) 0%, transparent 62%),
+    radial-gradient(70% 40% at 78% 100%, rgb(255 215 203 / 0.62) 0%, transparent 66%),
+    radial-gradient(50% 30% at 0% 96%, rgb(203 248 243 / 0.5) 0%, transparent 70%),
+    linear-gradient(180deg, #fbfcff 0%, #f6f8ff 100%);
+  box-shadow: inset -1px 0 0 rgb(27 29 42 / 0.06);
+}
+
+[data-theme='dark'] .focus-chat {
+  --f-ink: #eef1ff;
+  --f-muted: #a6adc4;
+  --f-faint: #7e859e;
+  --f-line: rgb(255 255 255 / 0.1);
+  background:
+    radial-gradient(85% 50% at 2% 4%, rgb(48 74 134 / 0.55) 0%, transparent 62%),
+    radial-gradient(60% 40% at 100% 12%, rgb(84 58 132 / 0.42) 0%, transparent 64%),
+    radial-gradient(70% 40% at 78% 100%, rgb(124 68 74 / 0.26) 0%, transparent 66%),
+    radial-gradient(50% 30% at 0% 96%, rgb(36 96 96 / 0.22) 0%, transparent 70%),
+    linear-gradient(180deg, #121621 0%, #0f121a 100%);
+  box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.07);
+}
+
+.focus-aurora {
+  position: absolute;
+  inset: -18% -30% auto;
+  height: 72%;
+  z-index: -1;
+  filter: blur(38px) saturate(1.15);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.focus-aurora span {
+  position: absolute;
+  display: block;
+  border-radius: 50%;
+  will-change: transform;
+}
+
+.focus-aurora .aurora-a {
+  width: 210px;
+  height: 210px;
+  left: -54px;
+  top: 34px;
+  background: radial-gradient(circle at 32% 32%, var(--f-azure), transparent 68%);
+  animation: focus-drift-a 24s ease-in-out infinite alternate;
+}
+
+.focus-aurora .aurora-b {
+  width: 180px;
+  height: 200px;
+  right: -48px;
+  top: 8px;
+  background: radial-gradient(circle at 42% 38%, var(--f-iris), transparent 68%);
+  animation: focus-drift-b 28s ease-in-out infinite alternate;
+}
+
+.focus-aurora .aurora-c {
+  width: 150px;
+  height: 150px;
+  left: 42px;
+  top: 168px;
+  background: radial-gradient(circle at 50% 50%, var(--f-coral), transparent 66%);
+  animation: focus-drift-c 21s ease-in-out infinite alternate;
+}
+
+.focus-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 14px 12px;
+}
+
+.focus-mark {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  color: #fff;
+  background: conic-gradient(
+    from 210deg,
+    var(--f-azure),
+    var(--f-iris),
+    var(--f-coral),
+    var(--f-azure)
+  );
+  box-shadow:
+    0 8px 20px -6px rgb(122 120 255 / 0.6),
+    inset 0 1px 0 rgb(255 255 255 / 0.55);
+}
+
+.focus-mark .mark {
+  width: 24px;
+  height: 17px;
+  margin: 0;
+  color: #fff;
+}
+
+.focus-head-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.focus-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.focus-mode-label {
+  align-self: flex-start;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.55);
+  box-shadow: inset 0 0 0 1px var(--f-line);
+  color: var(--f-muted);
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+}
+
+.focus-title {
+  margin: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.focus-live {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--f-mint);
+  box-shadow: 0 0 0 4px rgb(99 224 207 / 0.16);
+}
+
+.focus-live.is-running {
+  background: var(--f-coral);
+  animation: focus-live-pulse 1.5s ease-in-out infinite;
+}
+
+.focus-log {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 12px 12px 14px;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(120 128 160 / 0.3) transparent;
+}
+
+.focus-thread {
+  position: absolute;
+  left: 24px;
+  top: 4px;
+  bottom: 4px;
+  width: 1px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgb(106 167 255 / 0.45) 12%,
+    rgb(154 123 255 / 0.45) 48%,
+    rgb(255 154 122 / 0.4) 82%,
+    transparent 100%
+  );
+}
+
+.focus-empty {
+  margin: 10px 0 0 26px;
+  max-width: 24ch;
+  color: var(--f-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.focus-note {
+  position: relative;
+  padding: 0 0 12px 26px;
+}
+
+.focus-note-dot {
+  position: absolute;
+  left: 7px;
+  top: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--f-azure), var(--f-iris));
+  box-shadow: 0 0 0 3px rgb(252 253 255 / 0.85);
+}
+
+.focus-note p {
+  margin: 0;
+  padding: 9px 11px;
+  overflow-wrap: anywhere;
+  border-radius: 4px 14px 14px;
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.84), rgb(239 246 255 / 0.62));
+  box-shadow: inset 0 0 0 1px var(--f-line);
+  font-size: 12.8px;
+  line-height: 1.55;
+  transition:
+    background 200ms ease,
+    box-shadow 200ms ease;
+}
+
+.focus-note:hover p {
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.58));
+  box-shadow:
+    inset 0 0 0 1px rgb(154 123 255 / 0.2),
+    0 6px 18px -12px rgb(76 86 140 / 0.6);
+}
+
+.focus-note:nth-of-type(2n) p {
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.86), rgb(244 236 255 / 0.72));
+}
+
+.focus-note:nth-of-type(3n) p {
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.86), rgb(255 237 229 / 0.72));
+}
+
+.focus-note:nth-of-type(2n) .focus-note-dot {
+  background: linear-gradient(135deg, var(--f-iris), var(--f-coral));
+}
+
+.focus-note:nth-of-type(3n) .focus-note-dot {
+  background: linear-gradient(135deg, var(--f-coral), var(--f-mint));
+}
+
+.stream {
+  position: absolute;
+  left: 26px;
+  right: 12px;
+  bottom: 8px;
+  z-index: 2;
+  padding: 9px 11px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.72);
+  box-shadow:
+    inset 0 0 0 1px var(--f-line),
+    0 12px 26px -18px rgb(76 86 140 / 0.6);
+  backdrop-filter: blur(12px);
+  color: var(--f-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+
+.stream[data-fading='true'] {
+  opacity: 0;
+  transition: opacity 320ms ease;
+}
+
+.slot {
+  margin: 0 12px 12px;
+  min-height: 18px;
+}
+
+.focus-chat .slot {
+  margin: 0 14px 10px 26px;
+  min-height: 0;
+}
+
+.focus-chat .slot small {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgb(106 167 255 / 0.12);
+  color: #4f6fae;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.focus-chat .slot p {
+  margin: 4px 0 0;
+  color: var(--f-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.focus-chat .composer {
+  width: auto;
+  margin: 0 12px 8px;
+}
+
+.focus-chat .ask {
+  position: relative;
+  min-height: 52px;
+  padding: 8px 8px 8px 15px;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  font-size: 13px;
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.94), rgb(255 255 255 / 0.78)) padding-box,
+    conic-gradient(
+        from 160deg,
+        rgb(106 167 255 / 0.92),
+        rgb(154 123 255 / 0.95),
+        rgb(255 154 122 / 0.92),
+        rgb(99 224 207 / 0.8),
+        rgb(106 167 255 / 0.92)
+      )
+      border-box;
+  box-shadow:
+    0 16px 36px -22px rgb(76 86 140 / 0.65),
+    inset 0 1px 0 rgb(255 255 255 / 0.9);
+  transition: box-shadow 240ms ease;
+}
+
+.focus-chat .ask:focus-within {
+  box-shadow:
+    0 20px 44px -22px rgb(120 110 255 / 0.85),
+    inset 0 1px 0 rgb(255 255 255 / 0.95);
+}
+
+.focus-chat .ask textarea::placeholder {
+  color: var(--f-faint);
+}
+
+.focus-chat .send {
+  width: 38px;
+  height: 38px;
+  border-radius: 14px;
+  background: conic-gradient(from 160deg, var(--f-azure), var(--f-iris) 55%, var(--f-coral));
+  box-shadow:
+    0 8px 18px -6px rgb(123 105 255 / 0.75),
+    inset 0 1px 0 rgb(255 255 255 / 0.45);
+  transition:
+    transform 180ms ease,
+    filter 180ms ease;
+}
+
+.focus-chat .send:hover {
+  transform: translateY(-1px) scale(1.03);
+  filter: saturate(1.12);
+}
+
+.focus-chat .send.is-stop {
+  background: linear-gradient(135deg, #ff8a7a, #e0556b);
+  box-shadow: 0 8px 18px -6px rgb(224 85 107 / 0.65);
+}
+
+.focus-hint-list {
+  list-style: none;
+  margin: 0 12px 10px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.focus-hint-list li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px 3px 3px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.5);
+  box-shadow: inset 0 0 0 1px var(--f-line);
+  backdrop-filter: blur(8px);
+  color: var(--f-muted);
+  font-size: 10px;
+}
+
+.focus-hint-keys {
+  display: inline-flex;
+  gap: 3px;
+  flex: none;
+}
+
+.focus-hint-keys kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #fff, #eef1f8);
+  box-shadow:
+    inset 0 0 0 1px rgb(27 29 42 / 0.07),
+    0 1px 0 rgb(27 29 42 / 0.05);
+  color: #596078;
+  font:
+    9px/1 'Cascadia Mono',
+    ui-monospace,
+    monospace;
+}
+
+.focus-chat .mode-dock {
+  margin-top: 0;
+  padding: 0 12px 12px;
+}
+
+.focus-chat .dock-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.focus-chat .modes {
+  padding: 3px;
+  background: rgb(255 255 255 / 0.5);
+  box-shadow: inset 0 0 0 1px var(--f-line);
+  backdrop-filter: blur(8px);
+}
+
+.focus-chat .modes button {
+  padding: 5px 12px;
+  font-size: 11.5px;
+  color: var(--f-muted);
+  transition:
+    color 160ms ease,
+    background 160ms ease;
+}
+
+.focus-chat .modes button.on {
+  background: linear-gradient(135deg, var(--f-azure), var(--f-iris));
+  color: #fff;
+  box-shadow: 0 3px 10px -3px rgb(120 110 255 / 0.7);
+}
+
+.focus-chat .dock-gear {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.5);
+  box-shadow: inset 0 0 0 1px var(--f-line);
+  color: var(--f-muted);
+}
+
+[data-theme='dark'] .focus-mode-label,
+[data-theme='dark'] .focus-hint-list li,
+[data-theme='dark'] .focus-chat .modes,
+[data-theme='dark'] .focus-chat .dock-gear {
+  background: rgb(255 255 255 / 0.06);
+}
+
+[data-theme='dark'] .focus-note p {
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.075), rgb(255 255 255 / 0.03));
+}
+
+[data-theme='dark'] .focus-note:hover p {
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.11), rgb(255 255 255 / 0.05));
+}
+
+[data-theme='dark'] .focus-note:nth-of-type(2n) p {
+  background: linear-gradient(135deg, rgb(154 123 255 / 0.14), rgb(255 255 255 / 0.03));
+}
+
+[data-theme='dark'] .focus-note:nth-of-type(3n) p {
+  background: linear-gradient(135deg, rgb(255 154 122 / 0.12), rgb(255 255 255 / 0.03));
+}
+
+[data-theme='dark'] .focus-note-dot {
+  box-shadow: 0 0 0 3px rgb(18 22 33 / 0.9);
+}
+
+[data-theme='dark'] .stream {
+  background: rgb(24 29 42 / 0.8);
+}
+
+[data-theme='dark'] .focus-chat .ask {
+  background: linear-gradient(180deg, rgb(30 36 52 / 0.94), rgb(24 29 43 / 0.8));
+  box-shadow:
+    0 18px 38px -22px rgb(0 0 0 / 0.8),
+    inset 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+
+[data-theme='dark'] .focus-hint-keys kbd {
+  background: linear-gradient(180deg, #2a3142, #222837);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+  color: #b9c0d6;
+}
+
+[data-theme='dark'] .focus-chat .slot small {
+  background: rgb(106 167 255 / 0.16);
+  color: #9fc0ff;
+}
+
+@keyframes focus-drift-a {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(34px, 20px, 0) scale(1.14);
+  }
+}
+
+@keyframes focus-drift-b {
+  from {
+    transform: translate3d(0, 0, 0) scale(1.05);
+  }
+  to {
+    transform: translate3d(-28px, 26px, 0) scale(0.94);
+  }
+}
+
+@keyframes focus-drift-c {
+  from {
+    transform: translate3d(0, 0, 0) scale(0.96);
+  }
+  to {
+    transform: translate3d(18px, -24px, 0) scale(1.12);
+  }
+}
+
+@keyframes focus-live-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(255 154 122 / 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgb(255 154 122 / 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-aurora span,
+  .focus-live.is-running {
+    animation: none;
+  }
+}

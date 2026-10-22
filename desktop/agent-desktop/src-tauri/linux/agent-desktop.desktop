@@ -1,0 +1,10 @@
+[Desktop Entry]
+Categories=Development;Utility;
+Comment=WAW agent desktop shell
+Exec=agent-desktop
+Icon=com.waw.agent-desktop
+Name=agent-desktop
+Terminal=false
+Type=Application
+StartupNotify=true
+StartupWMClass=agent-desktop

@@ -25,8 +25,8 @@ import {
   type ProviderPreset,
   type ReasoningDialect,
 } from '../../llm/types'
-import { apiProbeProviderModels } from '../../llm/api'
-import { getModelHealthBusy, runModelHealthCheck, subscribeModelHealth } from '../../llm/health'
+import { tuiProbeModels } from '../../agent/tui-bridge'
+import { ProbeModelsField } from './ProbeModelsField'
 import {
   activateModel,
   addModel,
@@ -35,7 +35,6 @@ import {
   maskApiKey,
   removeModel,
   removeProvider,
-  syncLlmHubFromRemote,
   updateModel,
   updateProvider,
   useLlmHub,
@@ -66,14 +65,6 @@ export function ModelsPanel() {
   const [catalogPage, setCatalogPage] = useState(0)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [healthBusy, setHealthBusy] = useState(getModelHealthBusy())
-  const [healthNote, setHealthNote] = useState('')
-
-  useEffect(() => {
-    void syncLlmHubFromRemote()
-  }, [])
-
-  useEffect(() => subscribeModelHealth((checking) => setHealthBusy(checking)), [])
 
   const selectedProvider = hub.providers.find((item) => item.id === selectedProviderId) ?? null
 
@@ -159,17 +150,28 @@ export function ModelsPanel() {
         }}
         onSubmitCustom={(input) => {
           setBusy(true)
-          void installCustom(input).then((result) => {
-            setBusy(false)
-            if (!result.ok) {
+          void (async () => {
+            const result = await installCustom(input)
+            if (!result.ok || !result.provider) {
+              setBusy(false)
               setError(result.reason ?? '添加失败')
               return
             }
+            let selected = result.model?.id ?? null
+            for (const modelId of input.extraModelIds ?? []) {
+              const added = await addModel({
+                providerId: result.provider.id,
+                modelId,
+                enabled: true,
+              })
+              if (added.model) selected = added.model.id
+            }
+            setBusy(false)
             setError('')
-            setSelectedProviderId(result.provider?.id ?? null)
-            setSelectedModelId(result.model?.id ?? null)
+            setSelectedProviderId(result.provider.id)
+            setSelectedModelId(selected)
             setSheet(null)
-          })
+          })()
         }}
       />
     )
@@ -289,33 +291,7 @@ export function ModelsPanel() {
           <div className="models-box-head-actions">
             <span className="settings-row-note">
               {hub.providers.length === 0 ? '尚未添加' : `${hub.providers.length} 个`}
-              {healthNote ? ` · ${healthNote}` : ''}
             </span>
-            {hub.models.length > 0 ? (
-              <button
-                type="button"
-                className="btn ghost"
-                disabled={healthBusy || busy}
-                onClick={() => {
-                  setHealthNote('')
-                  void runModelHealthCheck().then((result) => {
-                    if (!result) {
-                      setHealthNote('检查失败')
-                      return
-                    }
-                    const fail = result.results.filter((item) => !item.ok).length
-                    const disabled = result.disabledIds.length
-                    setHealthNote(
-                      fail === 0
-                        ? `全部可用 (${result.results.length})`
-                        : `不可用 ${fail} · 已禁用 ${disabled}`,
-                    )
-                  })
-                }}
-              >
-                {healthBusy ? '检查中…' : '检查可用性'}
-              </button>
-            ) : null}
           </div>
         </div>
 
@@ -338,6 +314,7 @@ export function ModelsPanel() {
                     type="button"
                     className="provider-card-main"
                     aria-expanded={expanded}
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => {
                       if (expanded) {
                         setSelectedProviderId(null)
@@ -389,11 +366,29 @@ export function ModelsPanel() {
                         <button
                           type="button"
                           className="btn ghost"
+                          onMouseDown={(event) => event.preventDefault()}
                           onClick={() =>
                             setSheet({ kind: 'edit-provider', providerId: provider.id })
                           }
                         >
                           连接配置
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost danger"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            if (!confirm(`删除「${provider.name}」及其模型？`)) return
+                            void removeProvider(provider.id).then(() => {
+                              if (selectedProviderId === provider.id) {
+                                setSelectedProviderId(null)
+                                setSelectedModelId(null)
+                              }
+                              setSheet(null)
+                            })
+                          }}
+                        >
+                          删除
                         </button>
                       </div>
 
@@ -409,19 +404,6 @@ export function ModelsPanel() {
                           setSelectedModelId(modelKey)
                         }}
                         onConfigure={(modelKey) => {
-                          setSelectedProviderId(provider.id)
-                          setSelectedModelId(modelKey)
-                          setError('')
-                          setSheet({ kind: 'edit-model', modelId: modelKey })
-                        }}
-                      />
-
-                      <AdvancedConfigCard
-                        provider={provider}
-                        model={
-                          models.find((item) => item.id === selectedModelId) ?? models[0] ?? null
-                        }
-                        onOpenModelConfig={(modelKey) => {
                           setSelectedProviderId(provider.id)
                           setSelectedModelId(modelKey)
                           setError('')
@@ -523,6 +505,7 @@ export function ModelsPanel() {
               type="button"
               className="btn ghost"
               disabled={safeCatalogPage <= 0}
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => setCatalogPage((page) => Math.max(0, page - 1))}
             >
               上一页
@@ -534,6 +517,7 @@ export function ModelsPanel() {
                   type="button"
                   className={index === safeCatalogPage ? 'on' : undefined}
                   aria-current={index === safeCatalogPage ? 'page' : undefined}
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => setCatalogPage(index)}
                 >
                   {index + 1}
@@ -544,6 +528,7 @@ export function ModelsPanel() {
               type="button"
               className="btn ghost"
               disabled={safeCatalogPage >= catalogPageCount - 1}
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => setCatalogPage((page) => Math.min(catalogPageCount - 1, page + 1))}
             >
               下一页
@@ -561,6 +546,7 @@ export function ModelsPanel() {
             <button
               type="button"
               className="btn ghost"
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => setSheet({ kind: 'custom' })}
             >
               DIY
@@ -601,7 +587,12 @@ function CatalogPresetRow({ preset, onAdd }: { preset: ProviderPreset; onAdd: ()
         </span>
         <span className="catalog-url">{preset.baseUrl}</span>
       </div>
-      <button type="button" className="btn solid" onClick={onAdd}>
+      <button
+        type="button"
+        className="btn solid"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={onAdd}
+      >
         添加
       </button>
     </div>
@@ -663,7 +654,12 @@ function ProviderModelsBlock({
   const fetchRemote = () => {
     setRemoteBusy(true)
     setRemoteError('')
-    void apiProbeProviderModels(provider.id)
+    void tuiProbeModels({
+      baseUrl: provider.baseUrl,
+      apiKey: provider.apiKey,
+      wireFormat: provider.wireFormat,
+      authStrategy: provider.authStrategy,
+    })
       .then((result) => {
         setRemoteBusy(false)
         if (!result.ok) {
@@ -721,9 +717,10 @@ function ProviderModelsBlock({
             type="button"
             className="btn ghost"
             disabled={remoteBusy || busy}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={fetchRemote}
           >
-            {remoteBusy ? '拉取中…' : '从上游 /models'}
+            {remoteBusy ? '获取中…' : '获取模型'}
           </button>
         </div>
       </div>
@@ -742,6 +739,7 @@ function ProviderModelsBlock({
                 <button
                   type="button"
                   className="provider-model"
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
                     onSelect(model.id)
                     onConfigure(model.id)
@@ -755,7 +753,12 @@ function ProviderModelsBlock({
                   <span className="settings-row-note">请求：{model.modelId}</span>
                 </button>
                 <div className="provider-model-actions">
-                  <button type="button" className="btn ghost" onClick={() => onConfigure(model.id)}>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => onConfigure(model.id)}
+                  >
                     配置
                   </button>
                   <button
@@ -765,6 +768,7 @@ function ProviderModelsBlock({
                     aria-label={`对话中使用 ${model.label || model.modelId}`}
                     className={model.enabled ? 'switch on' : 'switch'}
                     title={model.enabled ? '对话页可选' : '对话页隐藏'}
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => void updateModel(model.id, { enabled: !model.enabled })}
                   >
                     <span />
@@ -773,6 +777,7 @@ function ProviderModelsBlock({
                     <button
                       type="button"
                       className="btn ghost"
+                      onMouseDown={(event) => event.preventDefault()}
                       onClick={() => void activateModel(model.id)}
                     >
                       默认
@@ -781,6 +786,7 @@ function ProviderModelsBlock({
                   <button
                     type="button"
                     className="btn ghost"
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => {
                       if (!confirm(`删除模型「${model.label || model.modelId}」？`)) return
                       void removeModel(model.id)
@@ -936,34 +942,109 @@ function ModelConfigSheet({
   const [capabilities, setCapabilities] = useState<ModelCapabilities>(
     model.capabilities ?? DEFAULT_MODEL_CAPABILITIES,
   )
+  const [temperature, setTemperature] = useState(
+    typeof provider.temperature === 'number' ? String(provider.temperature) : '',
+  )
+  const [contextTokens, setContextTokens] = useState(String(model.contextTokens ?? ''))
+  const [compress, setCompress] = useState(String(model.compressThresholdTokens ?? ''))
+  const [maxOutput, setMaxOutput] = useState(String(model.maxOutputTokens ?? ''))
+  const [reasoningEnabled, setReasoningEnabled] = useState(model.reasoningEnabled)
+  const [dialect, setDialect] = useState<ReasoningDialect>(model.reasoningDialect)
+  const [supported, setSupported] = useState<ReasoningEffort[]>(model.supportedReasoningEfforts)
+  const [defaultEffort, setDefaultEffort] = useState<ReasoningEffort>(model.defaultReasoningEffort)
+  const [effortMap, setEffortMap] = useState<DesktopModel['reasoningEffortMap']>(
+    model.reasoningEffortMap ?? {},
+  )
 
   useEffect(() => {
     setRequestId(model.modelId)
     setDisplayName(model.label)
     setEnabled(model.enabled)
     setCapabilities(model.capabilities ?? DEFAULT_MODEL_CAPABILITIES)
-  }, [model.id, model.updatedAt, model.modelId, model.label, model.enabled, model.capabilities])
+    setContextTokens(String(model.contextTokens ?? ''))
+    setCompress(String(model.compressThresholdTokens ?? ''))
+    setMaxOutput(String(model.maxOutputTokens ?? ''))
+    setReasoningEnabled(model.reasoningEnabled)
+    setDialect(model.reasoningDialect)
+    setSupported(model.supportedReasoningEfforts)
+    setDefaultEffort(model.defaultReasoningEffort)
+    setEffortMap(model.reasoningEffortMap ?? {})
+  }, [model])
+
+  useEffect(() => {
+    setTemperature(typeof provider.temperature === 'number' ? String(provider.temperature) : '')
+  }, [provider.id, provider.temperature])
 
   const toggleCapability = (key: keyof ModelCapabilities) => {
     setCapabilities((current) => ({ ...current, [key]: !current[key] }))
   }
 
-  const save = () => {
-    setBusy(true)
-    void updateModel(model.id, {
-      modelId: requestId,
-      label: displayName,
-      enabled,
-      capabilities,
-    }).then((result) => {
-      setBusy(false)
-      if (!result.ok) {
-        onError(result.reason ?? '保存失败')
-        return
+  const toggleSupported = (effort: ReasoningEffort) => {
+    setSupported((current) => {
+      if (current.includes(effort)) {
+        const next = current.filter((item) => item !== effort)
+        return next.length === 0 ? ['off'] : next
       }
-      onSaved()
+      return [...current, effort]
     })
   }
+
+  const save = () => {
+    setBusy(true)
+    const tempTrim = temperature.trim()
+    const tempValue =
+      tempTrim === ''
+        ? null
+        : (() => {
+            const n = Number(tempTrim)
+            return Number.isFinite(n) ? n : null
+          })()
+    const parsePositive = (raw: string, min: number): number | undefined => {
+      const t = raw.trim()
+      if (!t) return undefined
+      const n = Number(t)
+      if (!Number.isFinite(n) || n < min) return undefined
+      return Math.floor(n)
+    }
+    void updateProvider(provider.id, { temperature: tempValue }).then((providerResult) => {
+      if (!providerResult.ok) {
+        setBusy(false)
+        onError(providerResult.reason ?? '提供商保存失败')
+        return
+      }
+      void updateModel(model.id, {
+        modelId: requestId,
+        label: displayName,
+        enabled,
+        capabilities,
+        ...(parsePositive(contextTokens, 1024) !== undefined
+          ? { contextTokens: parsePositive(contextTokens, 1024) }
+          : {}),
+        ...(parsePositive(compress, 512) !== undefined
+          ? { compressThresholdTokens: parsePositive(compress, 512) }
+          : {}),
+        ...(parsePositive(maxOutput, 256) !== undefined
+          ? { maxOutputTokens: parsePositive(maxOutput, 256) }
+          : {}),
+        reasoningEnabled,
+        reasoningDialect: dialect,
+        supportedReasoningEfforts: supported,
+        defaultReasoningEffort: supported.includes(defaultEffort) ? defaultEffort : supported[0],
+        reasoningEffortMap: effortMap,
+      }).then((result) => {
+        setBusy(false)
+        if (!result.ok) {
+          onError(result.reason ?? '保存失败')
+          return
+        }
+        onSaved()
+      })
+    })
+  }
+
+  const dialectNote = REASONING_DIALECT_OPTIONS.find((item) => item.value === dialect)?.note ?? ''
+  const mapPreviewDialect = dialect === 'auto' ? 'openai_chat' : dialect
+  const effortDefaults = defaultEffortWireValues(mapPreviewDialect)
 
   return (
     <section className="settings-section">
@@ -1030,6 +1111,144 @@ function ModelConfigSheet({
             })}
           </div>
         </Field>
+        <div className="model-config-section">
+          <div className="model-config-head">
+            <strong>高级参数</strong>
+            <span className="settings-row-note">上下文、输出上限与推理映射</span>
+          </div>
+          <Field
+            label="Temperature"
+            note="提供商采样温度 0–2，对该提供商下的模型生效；留空不覆盖上游默认"
+          >
+            <input
+              className="theme-field"
+              type="number"
+              min={0}
+              max={2}
+              step={0.1}
+              value={temperature}
+              placeholder="留空"
+              onChange={(event) => setTemperature(event.target.value)}
+            />
+          </Field>
+          <Field label="上下文窗口" note="tokens；留空不改">
+            <input
+              className="theme-field"
+              type="number"
+              min={1024}
+              step={1024}
+              value={contextTokens}
+              placeholder="留空"
+              onChange={(event) => setContextTokens(event.target.value)}
+            />
+          </Field>
+          <Field
+            label="自动压缩阈值"
+            note="达到该 tokens 时启动后台模型摘要（≤10k tokens），下一轮使用摘要 + 最近消息；窗口 90% 为硬上限，届时同步抽取式压缩并继续本轮。建议设为窗口的 85%。"
+          >
+            <input
+              className="theme-field"
+              type="number"
+              min={512}
+              step={1024}
+              value={compress}
+              placeholder="留空"
+              onChange={(event) => setCompress(event.target.value)}
+            />
+          </Field>
+          <Field label="最大输出 tokens" note="max_tokens / max_output_tokens；留空不改">
+            <input
+              className="theme-field"
+              type="number"
+              min={256}
+              step={256}
+              value={maxOutput}
+              placeholder="留空"
+              onChange={(event) => setMaxOutput(event.target.value)}
+            />
+          </Field>
+          <Field label="推理开关" note="关闭后不向上游传推理参数">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={reasoningEnabled}
+              className={reasoningEnabled ? 'switch on' : 'switch'}
+              onClick={() => setReasoningEnabled((value) => !value)}
+            >
+              <span />
+            </button>
+          </Field>
+          <Field label="推理方言" note={dialectNote}>
+            <ThemeSelect
+              value={dialect}
+              ariaLabel="推理方言"
+              options={REASONING_DIALECT_OPTIONS.map((item) => ({
+                value: item.value,
+                label: item.label,
+              }))}
+              onChange={(value) => setDialect(value as ReasoningDialect)}
+            />
+          </Field>
+          <Field label="支持的推理强度">
+            <div className="segmented" role="group" aria-label="支持的推理强度">
+              {REASONING_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={supported.includes(option.value) ? 'on' : undefined}
+                  aria-pressed={supported.includes(option.value)}
+                  disabled={!reasoningEnabled && option.value !== 'off'}
+                  onClick={() => toggleSupported(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </Field>
+          <Field label="默认推理强度">
+            <ThemeSelect
+              value={defaultEffort}
+              ariaLabel="默认推理强度"
+              options={REASONING_OPTIONS.filter((item) => supported.includes(item.value)).map(
+                (item) => ({ value: item.value, label: item.label }),
+              )}
+              onChange={(value) => setDefaultEffort(value as ReasoningEffort)}
+            />
+          </Field>
+          <div className="effort-map">
+            <div className="model-config-head">
+              <strong>强度对齐映射</strong>
+              <span className="settings-row-note">
+                UI → 上游取值；留空用方言默认
+                {dialect === 'auto' ? '（自动预览按 OpenAI Chat）' : ''}
+              </span>
+            </div>
+            {MAPPABLE_EFFORTS.map((effort: MappableEffort) => {
+              if (!supported.includes(effort)) return null
+              const placeholder = effortDefaults[effort] ?? effort
+              return (
+                <Field
+                  key={effort}
+                  label={REASONING_OPTIONS.find((item) => item.value === effort)?.label ?? effort}
+                  note={`默认 ${placeholder} · 当前生效 ${resolveEffortWireValue(mapPreviewDialect, effort, effortMap)}`}
+                >
+                  <input
+                    className="theme-field"
+                    value={effortMap[effort] ?? ''}
+                    placeholder={placeholder}
+                    disabled={!reasoningEnabled}
+                    onChange={(event) =>
+                      setEffortMap((current) => ({
+                        ...current,
+                        [effort]: event.target.value,
+                      }))
+                    }
+                  />
+                </Field>
+              )
+            })}
+          </div>
+        </div>
       </div>
 
       {error ? <p className="form-error">{error}</p> : null}
@@ -1042,330 +1261,6 @@ function ModelConfigSheet({
         </button>
       </div>
     </section>
-  )
-}
-
-/** 高级参数：默认折叠；保存后自动折叠并回到模型配置卡 */
-function AdvancedConfigCard({
-  provider,
-  model,
-  onOpenModelConfig,
-}: {
-  provider: DesktopProvider
-  model: DesktopModel | null
-  onOpenModelConfig: (modelId: string) => void
-}) {
-  const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [temperature, setTemperature] = useState(
-    typeof provider.temperature === 'number' ? String(provider.temperature) : '',
-  )
-  const [contextTokens, setContextTokens] = useState(
-    model?.contextTokens != null ? String(model.contextTokens) : '',
-  )
-  const [compress, setCompress] = useState(
-    model?.compressThresholdTokens != null ? String(model.compressThresholdTokens) : '',
-  )
-  const [maxOutput, setMaxOutput] = useState(
-    model?.maxOutputTokens != null ? String(model.maxOutputTokens) : '',
-  )
-  const [reasoningEnabled, setReasoningEnabled] = useState(model?.reasoningEnabled ?? false)
-  const [dialect, setDialect] = useState<ReasoningDialect>(model?.reasoningDialect ?? 'auto')
-  const [supported, setSupported] = useState<ReasoningEffort[]>(
-    model?.supportedReasoningEfforts ?? ['off'],
-  )
-  const [defaultEffort, setDefaultEffort] = useState<ReasoningEffort>(
-    model?.defaultReasoningEffort ?? 'off',
-  )
-  const [effortMap, setEffortMap] = useState<DesktopModel['reasoningEffortMap']>(
-    model?.reasoningEffortMap ?? {},
-  )
-  const [message, setMessage] = useState('')
-
-  useEffect(() => {
-    setTemperature(typeof provider.temperature === 'number' ? String(provider.temperature) : '')
-  }, [provider.id, provider.updatedAt, provider.temperature])
-
-  useEffect(() => {
-    setContextTokens(model?.contextTokens != null ? String(model.contextTokens) : '')
-    setCompress(model?.compressThresholdTokens != null ? String(model.compressThresholdTokens) : '')
-    setMaxOutput(model?.maxOutputTokens != null ? String(model.maxOutputTokens) : '')
-    setReasoningEnabled(model?.reasoningEnabled ?? false)
-    setDialect(model?.reasoningDialect ?? 'auto')
-    setSupported(model?.supportedReasoningEfforts ?? ['off'])
-    setDefaultEffort(model?.defaultReasoningEffort ?? 'off')
-    setEffortMap(model?.reasoningEffortMap ?? {})
-    setMessage('')
-  }, [model?.id, model?.updatedAt])
-
-  const toggleSupported = (effort: ReasoningEffort) => {
-    setSupported((current) => {
-      if (current.includes(effort)) {
-        const next = current.filter((item) => item !== effort)
-        return next.length === 0 ? ['off'] : next
-      }
-      return [...current, effort]
-    })
-  }
-
-  const finishSave = (modelId?: string) => {
-    setOpen(false)
-    setMessage('')
-    if (modelId) onOpenModelConfig(modelId)
-  }
-
-  const saveAll = () => {
-    setBusy(true)
-    setMessage('')
-    const tempTrim = temperature.trim()
-    const tempValue =
-      tempTrim === ''
-        ? null
-        : (() => {
-            const n = Number(tempTrim)
-            return Number.isFinite(n) ? n : null
-          })()
-    void updateProvider(provider.id, { temperature: tempValue }).then((providerResult) => {
-      if (!providerResult.ok) {
-        setBusy(false)
-        setMessage(providerResult.reason ?? '提供商保存失败')
-        return
-      }
-      if (!model) {
-        setBusy(false)
-        finishSave()
-        return
-      }
-      const parsePositive = (raw: string, min: number): number | undefined => {
-        const t = raw.trim()
-        if (!t) return undefined
-        const n = Number(t)
-        if (!Number.isFinite(n) || n < min) return undefined
-        return Math.floor(n)
-      }
-      const patch = {
-        ...(parsePositive(contextTokens, 1024) !== undefined
-          ? { contextTokens: parsePositive(contextTokens, 1024) }
-          : {}),
-        ...(parsePositive(compress, 512) !== undefined
-          ? { compressThresholdTokens: parsePositive(compress, 512) }
-          : {}),
-        ...(parsePositive(maxOutput, 256) !== undefined
-          ? { maxOutputTokens: parsePositive(maxOutput, 256) }
-          : {}),
-        reasoningEnabled,
-        reasoningDialect: dialect,
-        supportedReasoningEfforts: supported,
-        defaultReasoningEffort: supported.includes(defaultEffort) ? defaultEffort : supported[0],
-        reasoningEffortMap: effortMap,
-      }
-      void updateModel(model.id, patch).then((modelResult) => {
-        setBusy(false)
-        if (!modelResult.ok) {
-          setMessage(modelResult.reason ?? '模型保存失败')
-          return
-        }
-        finishSave(model.id)
-      })
-    })
-  }
-
-  const dialectNote = REASONING_DIALECT_OPTIONS.find((item) => item.value === dialect)?.note ?? ''
-  const mapPreviewDialect = dialect === 'auto' ? 'openai_chat' : dialect
-  const defaults = defaultEffortWireValues(mapPreviewDialect)
-
-  return (
-    <div className="model-config-card">
-      <button
-        type="button"
-        className="advanced-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <span>
-          <strong>高级参数</strong>
-          <span className="settings-row-note">
-            {model
-              ? `${model.label || model.modelId} · 上下文 / 推理映射`
-              : '提供商采样 · 选中模型后可编辑高级参数'}
-          </span>
-        </span>
-        <span className="advanced-chevron" data-open={open ? '1' : '0'}>
-          ▾
-        </span>
-      </button>
-
-      {open ? (
-        <div className="advanced-body">
-          <div className="model-config-section">
-            <div className="model-config-head">
-              <strong>提供商</strong>
-              <span className="settings-row-note">{provider.name}</span>
-            </div>
-            <Field label="Temperature" note="采样温度 0–2；留空则不覆盖上游默认">
-              <input
-                className="theme-field"
-                type="number"
-                min={0}
-                max={2}
-                step={0.1}
-                value={temperature}
-                placeholder="留空"
-                onChange={(event) => setTemperature(event.target.value)}
-              />
-            </Field>
-          </div>
-
-          <div className="model-config-section">
-            <div className="model-config-head">
-              <strong>模型高级参数</strong>
-              <span className="settings-row-note">
-                {model ? model.label || model.modelId : '未选中模型'}
-              </span>
-            </div>
-            {!model ? (
-              <p className="settings-row-note">请先在上方列表选中或添加模型。</p>
-            ) : (
-              <>
-                <Field label="上下文窗口" note="tokens；留空不改">
-                  <input
-                    className="theme-field"
-                    type="number"
-                    min={1024}
-                    step={1024}
-                    value={contextTokens}
-                    placeholder="留空"
-                    onChange={(event) => setContextTokens(event.target.value)}
-                  />
-                </Field>
-                <Field label="自动压缩阈值" note="超过此估算 tokens 时触发压缩；留空不改">
-                  <input
-                    className="theme-field"
-                    type="number"
-                    min={512}
-                    step={1024}
-                    value={compress}
-                    placeholder="留空"
-                    onChange={(event) => setCompress(event.target.value)}
-                  />
-                </Field>
-                <Field label="最大输出 tokens" note="max_tokens / max_output_tokens；留空不改">
-                  <input
-                    className="theme-field"
-                    type="number"
-                    min={256}
-                    step={256}
-                    value={maxOutput}
-                    placeholder="留空"
-                    onChange={(event) => setMaxOutput(event.target.value)}
-                  />
-                </Field>
-                <Field label="推理开关" note="关闭后不向上游传推理参数">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={reasoningEnabled}
-                    className={reasoningEnabled ? 'switch on' : 'switch'}
-                    onClick={() => setReasoningEnabled((value) => !value)}
-                  >
-                    <span />
-                  </button>
-                </Field>
-                <Field label="推理方言" note={dialectNote}>
-                  <ThemeSelect
-                    value={dialect}
-                    ariaLabel="推理方言"
-                    options={REASONING_DIALECT_OPTIONS.map((item) => ({
-                      value: item.value,
-                      label: item.label,
-                    }))}
-                    onChange={(value) => setDialect(value as ReasoningDialect)}
-                  />
-                </Field>
-                <Field label="支持的推理强度">
-                  <div className="segmented" role="group" aria-label="支持的推理强度">
-                    {REASONING_OPTIONS.map((option) => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        className={supported.includes(option.value) ? 'on' : undefined}
-                        aria-pressed={supported.includes(option.value)}
-                        disabled={!reasoningEnabled && option.value !== 'off'}
-                        onClick={() => toggleSupported(option.value)}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                </Field>
-                <Field label="默认推理强度">
-                  <ThemeSelect
-                    value={defaultEffort}
-                    ariaLabel="默认推理强度"
-                    options={REASONING_OPTIONS.filter((item) => supported.includes(item.value)).map(
-                      (item) => ({ value: item.value, label: item.label }),
-                    )}
-                    onChange={(value) => setDefaultEffort(value as ReasoningEffort)}
-                  />
-                </Field>
-                <div className="effort-map">
-                  <div className="model-config-head">
-                    <strong>强度对齐映射</strong>
-                    <span className="settings-row-note">
-                      UI → 上游取值；留空用方言默认
-                      {dialect === 'auto' ? '（自动预览按 OpenAI Chat）' : ''}
-                    </span>
-                  </div>
-                  {MAPPABLE_EFFORTS.map((effort: MappableEffort) => {
-                    if (!supported.includes(effort)) return null
-                    const placeholder = defaults[effort] ?? effort
-                    return (
-                      <Field
-                        key={effort}
-                        label={
-                          REASONING_OPTIONS.find((item) => item.value === effort)?.label ?? effort
-                        }
-                        note={`默认 ${placeholder} · 当前生效 ${resolveEffortWireValue(mapPreviewDialect, effort, effortMap)}`}
-                      >
-                        <input
-                          className="theme-field"
-                          value={effortMap[effort] ?? ''}
-                          placeholder={placeholder}
-                          disabled={!reasoningEnabled}
-                          onChange={(event) =>
-                            setEffortMap((current) => ({
-                              ...current,
-                              [effort]: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                    )
-                  })}
-                </div>
-              </>
-            )}
-          </div>
-          <div className="models-form-actions">
-            <button
-              type="button"
-              className="btn ghost"
-              disabled={busy}
-              onClick={() => {
-                setOpen(false)
-                if (model) onOpenModelConfig(model.id)
-              }}
-            >
-              取消
-            </button>
-            <button type="button" className="btn solid" disabled={busy} onClick={saveAll}>
-              {busy ? '保存中…' : '保存配置'}
-            </button>
-          </div>
-          {message ? <p className="settings-row-note model-config-msg">{message}</p> : null}
-        </div>
-      ) : null}
-    </div>
   )
 }
 
@@ -1402,6 +1297,7 @@ function ProviderSetupSheet({
     wireFormat: WireFormat
     authStrategy: AuthStrategy
     initialModelId?: string
+    extraModelIds?: string[]
   }) => void
   onSubmitEdit?: (patch: {
     name?: string
@@ -1427,6 +1323,7 @@ function ProviderSetupSheet({
   const [modelId, setModelId] = useState(
     mode === 'add-preset' ? (preset?.defaultModel ?? '') : mode === 'add-custom' ? '' : '',
   )
+  const [extraModelIds, setExtraModelIds] = useState<string[]>([])
   const [wireFormat, setWireFormat] = useState<WireFormat>(
     mode === 'edit'
       ? (provider?.wireFormat ?? 'openai_chat')
@@ -1541,14 +1438,16 @@ function ProviderSetupSheet({
         ) : null}
 
         {mode === 'add-custom' ? (
-          <Field label="模型 ID">
-            <input
-              className="theme-field wide"
-              value={modelId}
-              placeholder="gpt-4o-mini"
-              onChange={(event) => setModelId(event.target.value)}
-            />
-          </Field>
+          <ProbeModelsField
+            baseUrl={baseUrl}
+            apiKey={apiKey}
+            wireFormat={wireFormat}
+            authStrategy={authStrategy}
+            modelId={modelId}
+            onModelId={setModelId}
+            extraIds={extraModelIds}
+            onExtraIds={setExtraModelIds}
+          />
         ) : null}
 
         {mode === 'add-preset' || (mode === 'edit' && provider?.presetId) ? (
@@ -1565,8 +1464,8 @@ function ProviderSetupSheet({
       {error ? <p className="form-error">{error}</p> : null}
       <div className="models-form-actions">
         {mode === 'edit' && onDelete ? (
-          <button type="button" className="btn ghost" disabled={busy} onClick={onDelete}>
-            删除
+          <button type="button" className="btn ghost danger" disabled={busy} onClick={onDelete}>
+            删除提供商
           </button>
         ) : null}
         <button type="button" className="btn ghost" disabled={busy} onClick={onCancel}>
@@ -1595,6 +1494,7 @@ function ProviderSetupSheet({
                 wireFormat,
                 authStrategy,
                 initialModelId: modelId.trim() || undefined,
+                extraModelIds,
               })
               return
             }

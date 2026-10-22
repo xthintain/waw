@@ -31,6 +31,7 @@ const cfg = (over: Partial<AppConfig> = {}): AppConfig =>
       contextTokens: 128_000,
     },
     shellPolicy: { whitelist: [], blacklist: [] },
+    toolBlacklist: [],
     plugins: { storePath: '/tmp/waw-e2e/plugins.json', autoLoad: [], servers: [] },
     ...over,
   }) as AppConfig

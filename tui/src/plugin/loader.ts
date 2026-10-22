@@ -33,6 +33,7 @@ import type { PluginHost } from './host.js'
 import type { ServerRow } from './model.js'
 import type { ServerDraft } from './server-draft.js'
 import type { ModuleHandle } from './module-handle.js'
+import { commandsFromSlashExport } from './slash-export.js'
 import { EMPTY_TOOL_HANDLE } from './tool-handle.js'
 import type { ToolHandle } from './tool-handle.js'
 
@@ -43,6 +44,8 @@ export type PluginFactory = (api: PluginApi) => void | (() => void) | Promise<vo
 export interface PluginEntry {
   name: string
   file: string
+  /** Absolute directory the file was loaded from. */
+  dir: string
   state: 'loaded' | 'disabled' | 'failed'
   /** Why it is `failed`, when it is. */
   reason?: string
@@ -70,6 +73,16 @@ export interface PluginControl {
   disable(name: string): Promise<{ ok: boolean; reason?: string }>
   /** Unload and re-read the file, so an edit takes effect without a restart. */
   reload(name: string): Promise<{ ok: boolean; reason?: string }>
+  /**
+   * Re-read each loaded plugin file and report `slash` exports.
+   * Does not re-run the factory.
+   */
+  scanSlash(): Promise<{
+    ok: boolean
+    checked: number
+    commands: { plugin: string; name: string; description: string }[]
+    rejected: { plugin: string; name: string; reason: string }[]
+  }>
   /** Unload everything. Synchronous, so a quit path can call it on the way out. */
   dispose(): void
 }
@@ -88,8 +101,13 @@ export interface LoadPluginsResult {
 }
 
 export interface LoadPluginsDeps {
-  /** The directory to scan. A missing one is simply "no plugins". */
+  /**
+   * The directory to scan. A missing one is simply "no plugins".
+   * When `extraDirs` is set, those are scanned too (first occurrence of a name wins).
+   */
   dir: string
+  /** Additional plugin directories (e.g. desktop bundled demos). Later dirs skip duplicate names. */
+  extraDirs?: readonly string[]
   host: PluginHost
   /** Plugin names the user has switched off — not imported at all. */
   disabled?: readonly string[]
@@ -139,6 +157,11 @@ export interface LoadPluginsDeps {
    * and the host is the only one that knows which those were.
    */
   removeServers?: (name: string) => void
+  /**
+   * What this process can actually do. Defaults are inferred from which deps
+   * were passed (tools/modules/addServer present → true; ui/extras false unless set).
+   */
+  capabilities?: Partial<import('./api.js').PluginCapabilities>
 }
 
 /**
@@ -148,7 +171,7 @@ export interface LoadPluginsDeps {
  * plugin that logs or labels a surface can name itself without being told.
  */
 export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsResult> {
-  const files = listPluginFiles(deps.dir)
+  const located = listPluginFilesAcross([deps.dir, ...(deps.extraDirs ?? [])])
   const off = new Set(deps.disabled ?? [])
   const runtimes = new Map<string, Runtime>()
   /**
@@ -158,9 +181,19 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
    */
   let reloads = 0
 
-  for (const file of files) {
+  const caps = {
+    tools: Boolean(deps.tools),
+    modules: Boolean(deps.modules),
+    servers: true,
+    ui: false,
+    extras: false,
+    ...deps.capabilities,
+  }
+
+  for (const { dir, file } of located) {
     const name = nameOf(file)
     runtimes.set(name, {
+      dir,
       file,
       // Not imported at all when off. Importing and then refusing to run would
       // still execute the file's top level — a plugin is third-party code, and
@@ -170,14 +203,15 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       teardown: null,
     })
     if (off.has(name)) continue
-    await install(name, file, false)
+    await install(name, false)
   }
 
   /** Import one plugin and let it mount. Records why it failed rather than throwing. */
-  async function install(name: string, file: string, fresh: boolean): Promise<void> {
+  async function install(name: string, fresh: boolean): Promise<void> {
     const rt = runtimes.get(name)!
     const api = createPluginApi({
       name,
+      capabilities: caps,
       host: {
         // Wrapped so this loader knows what to take down, without asking the
         // plugin to remember what it mounted — and on RELOAD the same wrapper
@@ -197,7 +231,7 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       modules: deps.modules?.(name) ?? EMPTY_MODULE_HANDLE,
     })
     try {
-      const mod = await importPlugin(deps.dir, file, fresh)
+      const mod = await importPlugin(rt.dir, rt.file, fresh)
       if (typeof mod.default !== 'function')
         throw new Error('no default export — a plugin exports a function taking the plugin API')
       const cleanup = await mod.default(api)
@@ -234,17 +268,19 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
     dir: string,
     file: string,
     fresh: boolean,
-  ): Promise<{ default?: PluginFactory }> {
+  ): Promise<{ default?: PluginFactory; slash?: unknown }> {
     // @vite-ignore — a plugin is a runtime path, never a bundler input.
     if (!fresh)
       return (await import(/* @vite-ignore */ pathToFileURL(join(dir, file)).href)) as {
         default?: PluginFactory
+        slash?: unknown
       }
     const tmp = join(dir, `${nameOf(file)}.plugin.reload-${++reloads}.mjs`)
     copyFileSync(join(dir, file), tmp)
     try {
       return (await import(/* @vite-ignore */ pathToFileURL(tmp).href)) as {
         default?: PluginFactory
+        slash?: unknown
       }
     } finally {
       try {
@@ -289,6 +325,7 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
     return {
       name,
       file: rt.file,
+      dir: rt.dir,
       state: rt.state,
       ...(rt.reason ? { reason: rt.reason } : {}),
     }
@@ -312,7 +349,7 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       // edit is the same errand as `reload`, and two paths that both mean
       // "import this file" would drift.
       rt.state = 'loaded'
-      await install(name, rt.file, true)
+      await install(name, true)
       return rt.state === 'loaded'
         ? { ok: true }
         : { ok: false, reason: rt.reason ?? 'failed to load' }
@@ -335,10 +372,40 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       if (rt.state === 'disabled') return { ok: false, reason: `"${name}" is off — d loads it` }
       dropSurfaces(name)
       rt.state = 'loaded'
-      await install(name, rt.file, true)
+      await install(name, true)
       return rt.state === 'loaded'
         ? { ok: true }
         : { ok: false, reason: rt.reason ?? 'failed to load' }
+    },
+
+    async scanSlash() {
+      const commands: { plugin: string; name: string; description: string }[] = []
+      const rejected: { plugin: string; name: string; reason: string }[] = []
+      let checked = 0
+      for (const [name, rt] of runtimes) {
+        if (rt.state !== 'loaded') continue
+        checked += 1
+        try {
+          const mod = await importPlugin(rt.dir, rt.file, true)
+          if (mod.slash == null) continue
+          const parsed = commandsFromSlashExport(mod.slash)
+          for (const item of parsed.rejected) rejected.push({ plugin: name, ...item })
+          for (const command of parsed.commands) {
+            if (BUILTIN_SLASH.has(command.name)) {
+              rejected.push({ plugin: name, name: command.name, reason: '与内置斜杠冲突' })
+              continue
+            }
+            commands.push({ plugin: name, name: command.name, description: command.description })
+          }
+        } catch (err) {
+          rejected.push({
+            plugin: name,
+            name: '',
+            reason: err instanceof Error ? err.message : String(err),
+          })
+        }
+      }
+      return { ok: true, checked, commands, rejected }
     },
 
     dispose() {
@@ -379,6 +446,28 @@ export const EMPTY_MODULE_HANDLE: ModuleHandle = {
   stages: () => [],
 }
 
+/** Names the desktop composer already owns. A plugin export of the same name is reported, not registered. */
+const BUILTIN_SLASH = new Set([
+  'new',
+  'resume',
+  'clear',
+  'compact',
+  'reasoning',
+  'tools',
+  'plugins',
+  'modules',
+  'config',
+  'model',
+  'help',
+  'quit',
+  'goal',
+  'plan',
+  'loop',
+  'btw',
+  'workflow',
+  'subagent',
+])
+
 /** The marker that makes a file a plugin rather than a plugin's helper. */
 export const PLUGIN_SUFFIX = '.plugin.mjs'
 
@@ -395,6 +484,8 @@ export function nameOf(file: string): string {
 
 /** One plugin's live state, private to this loader. */
 interface Runtime {
+  /** Directory the file was found in (user config or a bundled extra). */
+  dir: string
   file: string
   state: 'loaded' | 'disabled' | 'failed'
   /** uiIds this plugin mounted, so unloading takes back exactly its own. */
@@ -428,4 +519,28 @@ function listPluginFiles(dir: string): string[] {
   } catch {
     return [] // no plugin directory is the normal first-run state
   }
+}
+
+/**
+ * Scan several directories; the first directory that has a given plugin name wins
+ * so a user override in configDir shadows a bundled demo of the same name.
+ */
+function listPluginFilesAcross(dirs: readonly string[]): Array<{ dir: string; file: string }> {
+  const seen = new Set<string>()
+  const out: Array<{ dir: string; file: string }> = []
+  for (const dir of dirs) {
+    if (!dir) continue
+    for (const file of listPluginFiles(dir)) {
+      const name = nameOf(file)
+      if (seen.has(name)) continue
+      seen.add(name)
+      out.push({ dir, file })
+    }
+  }
+  return out
+}
+
+/** Absolute path of a plugin's source file from a control list row. */
+export function pluginFilePath(entry: PluginEntry): string {
+  return join(entry.dir, entry.file)
 }

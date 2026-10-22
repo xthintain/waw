@@ -1,5 +1,7 @@
-import { SLASH_COMMANDS } from '../slash/registry'
+import { useSyncExternalStore } from 'react'
+import { getPluginSlashCommands, getPlugins, subscribePlugins } from '../plugin/registry'
 import type { ActiveTrigger } from '../slash/parse'
+import { SLASH_COMMANDS } from '../slash/registry'
 
 type SlashSuggestProps = {
   trigger: ActiveTrigger | null
@@ -7,10 +9,15 @@ type SlashSuggestProps = {
 }
 
 export function SlashSuggest({ trigger, onPick }: SlashSuggestProps) {
+  const plugins = useSyncExternalStore(subscribePlugins, getPlugins, getPlugins)
   if (!trigger || trigger.prefix !== '/') return null
   const q = trigger.query.toLowerCase()
-  const items = SLASH_COMMANDS.filter(
-    (cmd) => !q || cmd.name.startsWith(q) || cmd.description.includes(q),
+  const match = (cmd: { name: string; description: string }) =>
+    !q || cmd.name.startsWith(q) || cmd.description.includes(q)
+  const builtins = SLASH_COMMANDS.filter(match)
+  const fromPlugins = getPluginSlashCommands(plugins).filter(match)
+  const items = (
+    q ? [...fromPlugins, ...builtins] : [...builtins.slice(0, 6), ...fromPlugins]
   ).slice(0, 8)
   if (items.length === 0) return null
 

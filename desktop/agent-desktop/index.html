@@ -3,7 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>桌面</title>
+    <title>WAW</title>
+    <script>
+      // Surface boot failures that would otherwise leave a blank #root.
+      window.__bootErrors = []
+      function __showBootError(err) {
+        try {
+          window.__bootErrors.push(String(err && err.stack ? err.stack : err))
+          var root = document.getElementById('root')
+          if (!root) return
+          if (root.dataset.booted === '1') return
+          root.innerHTML =
+            '<pre style="padding:24px;white-space:pre-wrap;color:#9b3b3b;font:13px/1.45 ui-monospace,monospace">' +
+            String(err && err.stack ? err.stack : err).replace(/[<>&]/g, function (c) {
+              return ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c]
+            }) +
+            '</pre>'
+        } catch (_) {}
+      }
+      window.addEventListener('error', function (e) {
+        __showBootError(e.error || e.message)
+      })
+      window.addEventListener('unhandledrejection', function (e) {
+        __showBootError(e.reason)
+      })
+    </script>
   </head>
   <body>
     <div id="root"></div>

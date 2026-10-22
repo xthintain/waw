@@ -36,6 +36,32 @@ describe('mapAgentEvent', () => {
     expect(actions[0]).toEqual({ type: 'setMetrics', metrics: { ctxUsed: 96_000 } })
   })
 
+  it('context_stats → setMetrics with the threshold as a percentage', () => {
+    const { actions, dispatch } = collect()
+    mapAgentEvent(
+      {
+        type: 'context_stats',
+        usedTokens: 92_000,
+        limitTokens: 128_000,
+        thresholdTokens: 108_800,
+        compressed: true,
+        compressing: false,
+      },
+      dispatch,
+      noopHost,
+    )
+    expect(actions[0]).toEqual({
+      type: 'setMetrics',
+      metrics: {
+        ctxUsed: 92_000,
+        ctxCap: 128_000,
+        compactAt: 85,
+        compressed: true,
+        compressing: false,
+      },
+    })
+  })
+
   it('hitl → setHitl; hitlDone → clearHitl', () => {
     const { actions, dispatch } = collect()
     mapAgentEvent({ type: 'hitl', id: 'a', prompt: 'ok?' }, dispatch, noopHost)

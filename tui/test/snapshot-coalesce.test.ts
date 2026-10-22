@@ -71,4 +71,28 @@ describe('coalesceBlocks — one block per thing that happened', () => {
   it('handles an empty transcript', () => {
     expect(coalesceBlocks([])).toEqual([])
   })
+
+  it('folds tool run → done for the same name (keeps parallel siblings)', () => {
+    const out = coalesceBlocks([
+      { kind: 'tool', name: 'misc::echo', status: 'run', intent: 'echo' },
+      { kind: 'tool', name: 'misc::calc', status: 'run', intent: 'calc' },
+      {
+        kind: 'tool',
+        name: 'misc::echo',
+        status: 'done',
+        intent: 'echo',
+        output: 'hello',
+      },
+      {
+        kind: 'tool',
+        name: 'misc::calc',
+        status: 'done',
+        intent: 'calc',
+        output: '42',
+      },
+    ])
+    expect(out).toHaveLength(2)
+    expect(out[0]).toMatchObject({ name: 'misc::echo', status: 'done', output: 'hello' })
+    expect(out[1]).toMatchObject({ name: 'misc::calc', status: 'done', output: '42' })
+  })
 })

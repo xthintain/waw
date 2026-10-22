@@ -36,6 +36,14 @@ Token：控制面 `POST /api/remote-agents/tokens`，或环境变量 `REMOTE_AGE
 - **worker**：daemon 派生的子进程（同一 binary），以 `<agentId>` 连控制面（工具面：exec/read_file 等）。
 - worker 非显式停止时崩溃会被 daemon **自动重启**；显式 `daemon_stop` 后不再自启，直到 `daemon_start`。
 
+#### 生命周期（WAW 开关机语义）
+
+- **控制面未启动**：daemon 只做带退避的重连，**不派生 worker**（不会在 WAW 没开时唤醒远端 agent）。
+- **WAW 关闭 / 连接断开**：立即暂停 worker 的自动重启（避免对着不存在的控制面 500ms 空转），已有进程保留到 `--idle-stop` 宽限期（默认 `30m`）；到期后 daemon 停止所有 worker（Linux 下同时清扫同一 binary 的其它非 daemon 进程），**daemon 自身常驻**。
+- **WAW 重新启动**：daemon 重连成功即取消回收并唤醒 worker。
+- 显式 `daemon_stop` 的停止意图跨重连保持；`daemon_start` / `daemon_restart` 才会重新拉起。
+- 回收宽限期可用 `--idle-stop 10m` 调整（默认 `30m`）。
+
 #### daemon 级 RPC（发到 `<agentId>:daemon` 连接）
 
 | method           | 行为                                        |

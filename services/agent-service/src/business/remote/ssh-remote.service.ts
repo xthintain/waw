@@ -371,6 +371,57 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private async callFs(
+    targetId: string,
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<unknown> {
+    const target = this.store.get(targetId)
+    if (target?.auth.kind === 'agentWs') {
+      const resp = await this.hub.call(target.auth.agentId, method, params, { timeoutMs: 30_000 })
+      if (!resp.ok) {
+        log.error(
+          { targetId, method, err: resp.error ?? `${method} failed` },
+          `ssh.${method}.failed`,
+        )
+        throw new Error(resp.error ?? `${method} failed`)
+      }
+      return resp.result
+    }
+    const conn = await this.ensureConnected(targetId)
+    const resp = await conn.rpc.call(method, params, { timeoutMs: 30_000 })
+    if (!resp.ok) {
+      log.error({ targetId, method, err: resp.error ?? `${method} failed` }, `ssh.${method}.failed`)
+      throw new Error(resp.error ?? `${method} failed`)
+    }
+    return resp.result
+  }
+
+  async listDir(
+    targetId: string,
+    path: string,
+  ): Promise<{
+    path: string
+    entries: Array<{ name: string; isDir: boolean; size?: number; modTime?: string }>
+  }> {
+    return (await this.callFs(targetId, 'list_dir', { path })) as {
+      path: string
+      entries: Array<{ name: string; isDir: boolean; size?: number; modTime?: string }>
+    }
+  }
+
+  async mkdir(targetId: string, path: string): Promise<{ path: string }> {
+    return (await this.callFs(targetId, 'mkdir', { path })) as { path: string }
+  }
+
+  async remove(targetId: string, path: string, recursive = false): Promise<{ path: string }> {
+    return (await this.callFs(targetId, 'remove', { path, recursive })) as { path: string }
+  }
+
+  async move(targetId: string, from: string, to: string): Promise<{ from: string; to: string }> {
+    return (await this.callFs(targetId, 'move', { from, to })) as { from: string; to: string }
+  }
+
   async onModuleDestroy(): Promise<void> {
     for (const id of [...this.pool.keys()]) {
       await this.disconnect(id)
@@ -397,7 +448,8 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
     await this.scpInstall(target, localBin, remoteBin)
     const sshArgs = this.sshBaseArgs(target)
     const remoteCmd = `${remoteBin} --workspace ${shellQuote(target.remoteWorkspaceRoot)} --token ${shellQuote(token)}`
-    sshArgs.push(this.sshDestination(target), remoteCmd)
+    // Login shell (fish/zsh/…) must not parse POSIX script — see remoteSh().
+    sshArgs.push(this.sshDestination(target), remoteSh(remoteCmd))
     log.info({ targetId: target.id, dest: this.sshDestination(target) }, 'ssh spawn remote agent')
     return spawn('ssh', sshArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   }
@@ -411,17 +463,31 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
     const remoteDir = remoteBin.includes('/')
       ? remoteBin.replace(/\/[^/]+$/, '')
       : join(homedir(), '.waw/bin')
+    const remoteTmp = `${remoteBin}.new`
+    // Skip when already installed; otherwise upload to .new then mv (avoid ETXTBSY).
+    try {
+      await this.runCmd('ssh', [
+        ...this.sshBaseArgs(target),
+        dest,
+        remoteSh(`if test -x ${shellQuote(remoteBin)}; then exit 0; else exit 7; fi`),
+      ])
+      return
+    } catch {
+      /* missing → install */
+    }
     await this.runCmd('ssh', [
       ...this.sshBaseArgs(target),
       dest,
-      `mkdir -p ${shellQuote(remoteDir)}`,
+      remoteSh(`mkdir -p ${shellQuote(remoteDir)}`),
     ])
-    const scpArgs = [...this.scpBaseArgs(target), localBin, `${dest}:${remoteBin}`]
+    const scpArgs = [...this.scpBaseArgs(target), localBin, `${dest}:${remoteTmp}`]
     await this.runCmd('scp', scpArgs)
     await this.runCmd('ssh', [
       ...this.sshBaseArgs(target),
       dest,
-      `chmod +x ${shellQuote(remoteBin)}`,
+      remoteSh(
+        `chmod +x ${shellQuote(remoteTmp)} && mv -f ${shellQuote(remoteTmp)} ${shellQuote(remoteBin)}`,
+      ),
     ])
   }
 
@@ -471,4 +537,9 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
 
 function shellQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`
+}
+
+/** Absolute /bin/sh so fish/zsh/csh login shells only exec a path; body stays POSIX. */
+function remoteSh(script: string): string {
+  return `/bin/sh -c ${shellQuote(script)}`
 }

@@ -343,6 +343,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
         removeServers: (name) => {
           feed.dropPluginServers?.(name)
         },
+        capabilities: { tools: true, modules: true, servers: true, ui: true, extras: false },
       })
       if (cancelled) {
         res.dispose()
@@ -776,16 +777,22 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   useEffect(() => {
     if (!state.compactRequested) return
     dispatch({ type: 'compactHandled' })
-    const report = feed.compact?.()
-    dispatch({
-      type: 'append',
-      block: {
-        kind: 'meta',
-        text: report
-          ? compactNote(report, stateRef.current.metrics.ctxCap)
-          : '无需压缩：上下文未超过阈值，或已无可压缩的工具结果',
-      },
-    })
+    void (async () => {
+      const outcome = await feed.compactOutcome?.()
+      const report = outcome?.report ?? feed.compact?.()
+      dispatch({
+        type: 'append',
+        block: {
+          kind: 'meta',
+          metaKind: 'compaction',
+          text:
+            outcome?.note ??
+            (report
+              ? compactNote(report, stateRef.current.metrics.ctxCap)
+              : '无需压缩：上下文未超过阈值，或已无可压缩的工具结果'),
+        },
+      })
+    })()
   }, [feed, state.compactRequested])
 
   useInput((input, key) => {

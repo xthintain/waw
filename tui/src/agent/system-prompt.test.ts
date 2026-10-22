@@ -38,6 +38,16 @@ describe('buildSystemPrompt', () => {
       expect(p).toContain(hint)
     expect(p).toContain('不要输出 Markdown 表格')
   })
+
+  it('requires the three-part end note and forbids mid-run body text', () => {
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(p).toContain('对话输出规范')
+    expect(p).toContain('用户要求')
+    expect(p).toContain('干了什么')
+    expect(p).toContain('对话总结')
+    expect(p).toContain('不要输出正文')
+    expect(p).toContain('改动文件清单由系统')
+  })
 })
 
 /**

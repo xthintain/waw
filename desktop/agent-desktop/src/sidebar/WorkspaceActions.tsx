@@ -1,10 +1,13 @@
+import { useSyncExternalStore, type ReactNode } from 'react'
+import { renderOf, getSurfaces, subscribeSurfaces } from '../plugin/backend/surface-store'
 import { useDesktop } from '../store'
 import { CreateIcon } from './CreateIcon'
 import { OpenIcon } from './OpenIcon'
-import { RemoteIcon } from './RemoteIcon'
 
 export function WorkspaceActions() {
   const { dispatch } = useDesktop()
+  const surfaces = useSyncExternalStore(subscribeSurfaces, getSurfaces, getSurfaces)
+  const actions = surfaces.filter((item) => item.slot === 'action' && item.open)
   return (
     <div className="acts">
       <button
@@ -23,14 +26,21 @@ export function WorkspaceActions() {
       >
         <CreateIcon />
       </button>
-      <button
-        type="button"
-        aria-label="远程"
-        title="远程"
-        onClick={() => dispatch({ type: 'dialog', dialog: 'remote' })}
-      >
-        <RemoteIcon />
-      </button>
+      {actions.map((surface) => {
+        const render = renderOf(surface.uiId)
+        if (!render) return null
+        let node: ReactNode = null
+        try {
+          node = render({
+            lifecycle: surface.lifecycle,
+            pids: surface.pids,
+            close: () => undefined,
+          })
+        } catch {
+          return null
+        }
+        return <span key={surface.uiId}>{node}</span>
+      })}
     </div>
   )
 }

@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react'
 import { getHomeDir, listDirectory, parentDir, resolveStartDir, type FsEntry } from '../shell/fs'
 import { setLastBrowseDir } from '../shell/pick-directory'
+import { listRemoteDirectory, remoteHomeDir } from '../shell/ssh-discover'
+import { getSshPassphrase } from '../settings/ssh-remote'
 
 type FolderBrowserProps = {
   initialPath?: string
+  /** SSH config alias. When set, the browser lists that machine, not this one. */
+  sshHost?: string
   onSelect: (path: string) => void
   onCancel: () => void
 }
 
-export function FolderBrowser({ initialPath, onSelect, onCancel }: FolderBrowserProps) {
+export function FolderBrowser({ initialPath, sshHost, onSelect, onCancel }: FolderBrowserProps) {
   const [cwd, setCwd] = useState('')
   const [draft, setDraft] = useState('')
   const [entries, setEntries] = useState<FsEntry[]>([])
@@ -21,12 +25,22 @@ export function FolderBrowser({ initialPath, onSelect, onCancel }: FolderBrowser
     setError('')
     setSelected(null)
     try {
-      const list = await listDirectory(path)
+      const list = sshHost
+        ? await listRemoteDirectory(sshHost, path, getSshPassphrase())
+        : await listDirectory(path)
       setCwd(path)
       setDraft(path)
       setEntries(list)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      const raw = err instanceof Error ? err.message : String(err)
+      const tip = !path.startsWith('/')
+        ? `「${path}」不是绝对路径。`
+        : raw.toLowerCase().includes('not found') || raw.includes('No such')
+          ? `目录不存在或不可读：「${path}」。`
+          : raw.toLowerCase().includes('permission') || raw.includes('Permission')
+            ? `没有权限访问：「${path}」。`
+            : `无法打开「${path}」。`
+      setError(`${tip}${raw && !tip.includes(raw) ? `（${raw}）` : ''}`)
     } finally {
       setLoading(false)
     }
@@ -34,9 +48,16 @@ export function FolderBrowser({ initialPath, onSelect, onCancel }: FolderBrowser
 
   useEffect(() => {
     let alive = true
-    void resolveStartDir(initialPath).then((start) => {
+    const start = sshHost
+      ? Promise.resolve(
+          initialPath?.trim().startsWith('/')
+            ? initialPath.trim().replace(/\/+$/, '') || '/'
+            : remoteHomeDir(sshHost, getSshPassphrase()).catch(() => '/'),
+        )
+      : resolveStartDir(initialPath)
+    void start.then((path) => {
       if (!alive) return
-      void openPath(start)
+      void openPath(path)
     })
     return () => {
       alive = false
@@ -51,7 +72,9 @@ export function FolderBrowser({ initialPath, onSelect, onCancel }: FolderBrowser
     <div className="folder-browser">
       <header className="folder-browser-head">
         <h2 id="desk-dialog-title">选择目录</h2>
-        <p className="folder-browser-sub">双击进入文件夹，选中后确认</p>
+        <p className="folder-browser-sub">
+          {sshHost ? `正在浏览 ${sshHost} 上的目录` : '双击进入文件夹，选中后确认'}
+        </p>
       </header>
 
       <div className="folder-toolbar">
@@ -69,7 +92,11 @@ export function FolderBrowser({ initialPath, onSelect, onCancel }: FolderBrowser
           className="folder-icon-btn"
           title="家目录"
           disabled={loading}
-          onClick={() => void getHomeDir().then((home) => openPath(home))}
+          onClick={() =>
+            void (sshHost ? remoteHomeDir(sshHost, getSshPassphrase()) : getHomeDir()).then(
+              (home) => openPath(home),
+            )
+          }
         >
           <HomeIcon />
         </button>
@@ -157,7 +184,7 @@ export function FolderBrowser({ initialPath, onSelect, onCancel }: FolderBrowser
           disabled={!cwd}
           onClick={() => {
             const target = selected ?? cwd
-            setLastBrowseDir(target)
+            if (!sshHost) setLastBrowseDir(target)
             onSelect(target)
           }}
         >

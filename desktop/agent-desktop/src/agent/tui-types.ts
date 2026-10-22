@@ -13,22 +13,40 @@ export type TuiStreamBlock =
       status: TuiToolStatus
       durationMs?: number
       note?: string
+      intent?: string
       output?: string
     }
   | { kind: 'close'; label?: string; live?: boolean }
-  | { kind: 'meta'; text: string; err?: boolean }
+  | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }
 
-export type TuiAgentEvent =
+export type TuiContextStats = {
+  usedTokens: number
+  limitTokens: number
+  thresholdTokens: number
+  compressed: boolean
+  compressing?: boolean
+  enabled?: boolean
+  reason?: string
+}
+
+/**
+ * Which conversation/run the event belongs to. The host stamps the id captured
+ * at run start plus a per-run requestId, so a background run cannot write into
+ * the session the user just switched to (same binding the web agent uses).
+ */
+export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
   | { type: 'block'; block: TuiStreamBlock }
   | { type: 'state'; state: 'idle' | 'run' | 'done' | 'err' }
   | { type: 'metrics'; metrics: Record<string, unknown> }
+  | ({ type: 'context_stats' } & TuiContextStats)
   | { type: 'hitl'; id: string; prompt: string; suggest?: string }
   | { type: 'hitlDone'; id: string }
   | { type: 'pluginMount'; request: unknown }
   | { type: 'pluginStatus'; uiId: string; lifecycle: string }
   | { type: 'pluginUnmount'; uiId: string }
   | { type: 'pluginServers'; servers: unknown[] }
-  | { type: 'host'; state: string }
+  | { type: 'host'; state: string; instance?: string }
+)
 
 export type TuiModuleRow = {
   id: string
@@ -73,6 +91,8 @@ export type TuiSessionMeta = {
   projectId?: string
   pinned?: boolean
   archived?: boolean
+  /** Last finished run average generation speed (tok/s). */
+  avgTokPerSec?: number | null
 }
 
 export type TuiProjectMeta = {
@@ -89,8 +109,19 @@ export type TuiLlmSnapshot = {
   model: string
   reasoning: string
   ctxCap: number
+  contextTokens?: number
+  /** Soft compaction threshold as a fraction of contextTokens. */
+  compactThreshold?: number
   activeProvider: string | null
   providers: Array<{ id: string; label?: string; model?: string; baseUrl: string }>
+}
+
+export type TuiCompactResult = {
+  ok: boolean
+  note?: string
+  report?: unknown
+  reason?: 'busy' | 'disabled' | 'nothing' | 'pending' | 'error'
+  compressing?: boolean
 }
 
 export type TuiApplyLlmPatch = {
@@ -100,5 +131,7 @@ export type TuiApplyLlmPatch = {
   wireFormat?: string
   provider?: string
   contextTokens?: number
+  /** Fraction of contextTokens that triggers auto-compact (0–1). */
+  compactThreshold?: number
   persist?: boolean
 }

@@ -3,6 +3,8 @@ import type { DesktopToolPorts } from '../../desktop-ports/types.js'
 import { registerShellExecTool } from '../shell-exec.js'
 import { jsonResult, textResult } from '../_result.js'
 import { runShell } from '../../run-shell.js'
+import { SHELL_APPROVAL_REQUIRED, evaluateShellPolicy } from '../../shell-policy.js'
+import { resolveShellTarget } from '../../shell-target.js'
 
 export function registerDesktopShellTools(registry: ToolRegistry, ports: DesktopToolPorts): void {
   registerShellExecTool(registry, ports.shellPolicy)
@@ -15,6 +17,21 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
       const proxy = ports.shellProxy.get()
       if (!proxy) return inner(args, ctx)
       const command = typeof args.command === 'string' ? args.command : ''
+      const decision = evaluateShellPolicy(command, ports.shellPolicy, {
+        bypassBlacklist: ctx.bypassShellBlacklist,
+        flavor: resolveShellTarget().flavor,
+      })
+      if (!decision.ok) {
+        if (decision.kind === 'blacklist' && decision.matchedRule && !ctx.bypassShellBlacklist) {
+          return jsonResult({
+            [SHELL_APPROVAL_REQUIRED]: true,
+            command,
+            matchedRule: decision.matchedRule,
+            reason: decision.reason,
+          })
+        }
+        return textResult(decision.reason, true)
+      }
       const cwd = typeof args.cwd === 'string' ? args.cwd : undefined
       const timeoutMs = typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined
       const result = await runShell({

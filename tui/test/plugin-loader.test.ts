@@ -237,8 +237,8 @@ describe('a plugin is a thing you can switch off', () => {
     const dir = pluginDir({ 'off.plugin.mjs': marks('off'), 'on.plugin.mjs': marks('on') })
     const res = await loadPlugins({ ...deps(host, dir), disabled: ['off'] })
     expect(res.control.list()).toEqual([
-      { name: 'off', file: 'off.plugin.mjs', state: 'disabled' },
-      { name: 'on', file: 'on.plugin.mjs', state: 'loaded' },
+      { name: 'off', file: 'off.plugin.mjs', dir, state: 'disabled' },
+      { name: 'on', file: 'on.plugin.mjs', dir, state: 'loaded' },
     ])
   })
 
@@ -462,5 +462,23 @@ describe('the api a plugin is handed', () => {
     expect(res.loaded).toEqual(['lonely'])
     expect(globalThis.__tool).toMatchObject({ ok: false })
     expect((globalThis.__tool as { reason: string }).reason).toMatch(/no plugin ecosystem/)
+  })
+
+  it('scanSlash reads a slash export without re-running the factory', async () => {
+    const { host } = spyHost()
+    const dir = pluginDir({
+      'notes.plugin.mjs': `
+        let calls = 0
+        export default () => { calls += 1; globalThis.__slashCalls = calls }
+        export const slash = [{ name: 'note', description: '记一条', run() { return 'ok' } }]
+      `,
+    })
+    const res = await loadPlugins(deps(host, dir))
+    expect(res.loaded).toEqual(['notes'])
+    expect(globalThis.__slashCalls).toBe(1)
+    const report = await res.control.scanSlash()
+    expect(globalThis.__slashCalls).toBe(1)
+    expect(report.commands).toEqual([{ plugin: 'notes', name: 'note', description: '记一条' }])
+    expect(report.rejected).toEqual([])
   })
 })

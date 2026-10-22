@@ -81,7 +81,16 @@ export interface BuiltinModuleDeps {
   surface: unknown
   executor: unknown
   /** Compaction, as a function pair rather than the array it will be called on. */
-  compaction: { compact: (messages: never, cap: number) => unknown; count: (m: never) => number }
+  compaction: {
+    compact: (messages: never, cap: number) => unknown
+    extract?: (
+      messages: never[],
+      cap: number,
+      threshold?: number,
+      opts?: { hardLimit?: boolean; modelSummary?: string },
+    ) => unknown
+    count: (m: never) => number
+  }
   /** Assistant markdown normalization. */
   markdown: unknown
   /** The external tool catalogue — the plugin hub, as a structural view. */

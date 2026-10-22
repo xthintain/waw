@@ -69,6 +69,12 @@ export const WEB_SLASH_COMMANDS: SlashCommandDef[] = [
 /** Desktop default: TUI commands first, then web extras. */
 export const SLASH_COMMANDS: SlashCommandDef[] = [...TUI_SLASH_COMMANDS, ...WEB_SLASH_COMMANDS]
 
+const BUILTIN_SLASH_NAMES = new Set(SLASH_COMMANDS.map((command) => command.name))
+
+export function isBuiltinSlashName(name: string): boolean {
+  return BUILTIN_SLASH_NAMES.has(name.toLowerCase())
+}
+
 /** `$` 面板快捷：仅当查询匹配这些名字、且 Hub 无同名资源时使用 */
 export const DOLLAR_PANEL_COMMANDS: Array<{
   name: string

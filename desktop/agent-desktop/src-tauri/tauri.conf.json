@@ -1,6 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "agent-desktop",
+  "productName": "WAW",
+  "mainBinaryName": "WAW",
   "version": "0.1.0",
   "identifier": "com.waw.agent-desktop",
   "build": {
@@ -13,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "桌面",
+        "title": "WAW",
         "width": 1280,
         "height": 800,
         "minWidth": 960,
@@ -26,6 +27,11 @@
         "backgroundColor": "#ffffff"
       }
     ],
+    "trayIcon": {
+      "id": "main",
+      "iconPath": "icons/tray-64.png",
+      "tooltip": "WAW"
+    },
     "security": {
       "csp": null
     }
@@ -37,6 +43,7 @@
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
+      "icons/icon.png",
       "icons/icon.icns",
       "icons/icon.ico"
     ]

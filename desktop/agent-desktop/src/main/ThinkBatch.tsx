@@ -2,17 +2,9 @@ import { useState } from 'react'
 import type { ThinkingPart } from '../types'
 import { ThinkingBlock } from './ThinkingBlock'
 
-const BATCH_SIZE = 5
-
-export function chunkThinking(parts: ThinkingPart[], size = BATCH_SIZE): ThinkingPart[][] {
-  if (parts.length === 0) return []
-  const chunks: ThinkingPart[][] = []
-  for (let i = 0; i < parts.length; i += size) {
-    chunks.push(parts.slice(i, i + size))
-  }
-  return chunks
-}
-
+/**
+ * 与工具栏同一规则：无打断时连续思考进同一折叠，不按 5 段硬拆。
+ */
 export function ThinkBatchList({ parts }: { parts: ThinkingPart[] }) {
   if (parts.length === 0) return null
   /** 单段不套外层批次栏，避免多余点击 */
@@ -25,9 +17,7 @@ export function ThinkBatchList({ parts }: { parts: ThinkingPart[] }) {
   }
   return (
     <div className="response-meta">
-      {chunkThinking(parts).map((batch, index) => (
-        <ThinkBatch key={batch[0]?.id ?? index} parts={batch} />
-      ))}
+      <ThinkBatch parts={parts} />
     </div>
   )
 }
@@ -36,7 +26,7 @@ function ThinkBatch({ parts }: { parts: ThinkingPart[] }) {
   const streaming = parts.some((p) => p.status === 'streaming')
   const [open, setOpen] = useState(false)
   const count = parts.length
-  const label = `think ${count} 段`
+  const label = count === 1 ? 'thought 1 block' : `thought ${count} blocks`
 
   return (
     <div className={`think-batch${streaming ? ' is-run' : ''}${open ? ' is-open' : ''}`}>
@@ -52,12 +42,9 @@ function ThinkBatch({ parts }: { parts: ThinkingPart[] }) {
         <span className="think-batch-label">{label}</span>
         <span className="think-batch-meta">
           {streaming ? (
-            <span className="tool-badge run">
-              <i className="tool-spin" aria-hidden />
-              思考中
-            </span>
+            <span className="think-badge run">Thinking</span>
           ) : (
-            <span className="tool-badge ok">完成</span>
+            <span className="think-badge ok">Done</span>
           )}
           <span className="tool-chevron" data-open={open ? '1' : '0'}>
             ▾

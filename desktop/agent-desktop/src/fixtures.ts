@@ -39,6 +39,7 @@ export function emptySession(projectId: string, title = '新会话', id?: string
     archived: false,
     messages: [],
     bodyLoaded: true,
+    avgTokPerSec: null,
     slot: null,
     streamText: '',
     streamFading: false,

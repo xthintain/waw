@@ -3,8 +3,6 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { LlmReasoningEffort, LlmWireFormat } from '@waw/llm-compat'
-import { defaultBlacklistFor } from '../agent/shell-policy.js'
-import { resolveShellTarget } from '../agent/shell-target.js'
 import { parsePluginServer } from '../plugin-hub/store.js'
 import type { PluginServer } from '../plugin-hub/types.js'
 
@@ -20,8 +18,17 @@ export interface AppConfig {
     temperature: number
     reasoningEffort: LlmReasoningEffort
     contextTokens: number
+    /** Automatic context compaction (default true). */
+    autoCompact?: boolean
+    /** Fraction of `contextTokens` that triggers a pass (default 0.85). */
+    compactThreshold?: number
   }
   shellPolicy: { whitelist: string[]; blacklist: string[] }
+  /**
+   * Tool names the user listed by hand. A match asks before the tool runs.
+   * Empty means every tool runs.
+   */
+  toolBlacklist: string[]
   /** Plugin ecosystem settings. */
   plugins: {
     /** File the ecosystem records what it knows (absolute). */
@@ -58,6 +65,8 @@ interface LlmFileShape {
   temperature?: number
   reasoningEffort?: LlmReasoningEffort
   contextTokens?: number
+  autoCompact?: boolean
+  compactThreshold?: number
 }
 
 interface ShellPolicyFileShape {
@@ -81,9 +90,14 @@ interface PluginsFileShape {
   disabledPlugins?: string[]
 }
 
+interface PermissionsFileShape {
+  toolBlacklist?: string[]
+}
+
 interface FileShape {
   llm?: LlmFileShape
   shellPolicy?: ShellPolicyFileShape
+  permissions?: PermissionsFileShape
   plugins?: PluginsFileShape
 }
 
@@ -157,6 +171,11 @@ export function saveConfig(
   }
 }
 
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.map((item) => String(item).trim()).filter(Boolean)
+}
+
 /** Read config.json if present; never throws on missing/parse error. */
 function readFileConfig(configDir: string): FileShape {
   try {
@@ -181,6 +200,12 @@ export function readLlmFileBlock(configDir: string): LlmFileShape {
 
 function num(v: string | undefined): number | undefined {
   return v == null ? undefined : Number(v)
+}
+
+/** Soft threshold is always below the 90% hard limit. */
+function thresholdFraction(v: number | undefined): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return 0.85
+  return Math.min(0.85, Math.max(0.1, v))
 }
 
 /**
@@ -254,17 +279,15 @@ export function loadConfig(
       temperature: num(env.WAW_LLM_TEMPERATURE) ?? file.llm?.temperature ?? 0.7,
       reasoningEffort,
       contextTokens: num(env.WAW_LLM_CONTEXT_TOKENS) ?? file.llm?.contextTokens ?? 128_000,
+      autoCompact: file.llm?.autoCompact ?? true,
+      compactThreshold: thresholdFraction(file.llm?.compactThreshold),
     },
     shellPolicy: {
-      whitelist: file.shellPolicy?.whitelist ?? [],
-      // Per shell family: the POSIX default does not carry `del /s /q *` and the pwsh
-      // default keeps the POSIX rules (Git Bash exists on Windows). A single merged
-      // list meant a Linux user's effective blacklist was mostly rules that cannot
-      // match — longest to read, thinnest on the commands that matter there.
-      blacklist: file.shellPolicy?.blacklist
-        ? [...file.shellPolicy.blacklist]
-        : defaultBlacklistFor(resolveShellTarget().flavor),
+      whitelist: stringList(file.shellPolicy?.whitelist),
+      // Only rules written in config.json. A missing list intercepts nothing.
+      blacklist: stringList(file.shellPolicy?.blacklist),
     },
+    toolBlacklist: stringList(file.permissions?.toolBlacklist),
     plugins: {
       // Defaults to the config dir, so the whole ecosystem lives beside the
       // session files and one TUI_CONFIG_DIR relocates all of it.

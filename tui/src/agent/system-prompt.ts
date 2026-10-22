@@ -69,6 +69,22 @@ export const RENDER_HINTS = [
   '- 不要用 emoji 做装饰：工具行图标由界面按工具类别自动生成。',
 ]
 
+/**
+ * Dialogue contract: mid-run is tools-only; the only body text is the final
+ * three-part note. File-change deltas are injected by the runtime before that
+ * note — the model must not invent them.
+ */
+export const DIALOGUE_OUTPUT_RULES = [
+  '## 对话输出规范（必须遵守）',
+  '- 除结构化工具调用外，对话进行中不要输出正文（不要边干边写进度/解释/草稿）。',
+  '- 全部工具调用与工作完成后，再输出唯一一段正文总结，且必须含三要素（可用「标签：值」）：',
+  '  用户要求：…（用户本轮所指问题/目标，一句话复述）',
+  '  干了什么：…（实际完成的操作与结果，条目化）',
+  '  对话总结：…（给用户的收束结论与后续建议，若无可省略建议）',
+  '- 不要在总结里罗列「改了哪些文件 / +N -M」：改动文件清单由系统在总结之前自动插入。',
+  '- 需要继续做事时只发 tool call；不要用正文代替工具，也不要先写半段总结再继续调用工具。',
+]
+
 export function buildSystemPrompt(ctx: SystemPromptCtx): string {
   const target = ctx.shell ?? resolveShellTarget()
   const tools =
@@ -80,6 +96,7 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     `可用工具：${tools}。`,
     ...toolRules(target),
     `工作区根：${ctx.workspaceRoot}。`,
+    ...DIALOGUE_OUTPUT_RULES,
     ...RENDER_HINTS,
     '如有 AGENTS.md/CLAUDE.md，遵守其中的 hard rules。',
   ].join('\n')

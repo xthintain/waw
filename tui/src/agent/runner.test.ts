@@ -14,7 +14,9 @@ import { ModuleRegistry } from '../core/registry.js'
 import { createConnectors } from '../core/connectors.js'
 import { compactToTarget, tokenCount } from './context.js'
 import { SHELL_APPROVAL_REQUIRED } from './shell-policy.js'
+import { MISSING_CALL_DESCRIPTION } from './tool-note.js'
 import type { RunnerDeps } from './runner.js'
+import type { TurnSnapshot } from './types.js'
 
 type AssistantMsg = Extract<LlmMessage, { role: 'assistant' }>
 
@@ -67,6 +69,28 @@ describe('runAgent', () => {
     expect(last).toEqual({ type: 'state', state: 'done' })
   })
 
+  it('checkpoints the user turn before the model finishes (crash-safe)', async () => {
+    const deps = buildDeps()
+    const snapshots: TurnSnapshot[] = []
+    await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+        onProgress: (snap) => snapshots.push(snap),
+      },
+      deps,
+    )
+    expect(snapshots.length).toBeGreaterThan(0)
+    // The first checkpoint is written right after the user message is pushed,
+    // before any model output: a host killed from here on still has the turn.
+    expect(snapshots[0]!.blocks.some((b) => b.kind === 'user' && b.text === 'hello')).toBe(true)
+    expect(snapshots[0]!.messages.some((m) => m.role === 'user')).toBe(true)
+  })
+
   it('executes an echo tool call and feeds the result back', async () => {
     const deps = buildDeps()
     const messages: Parameters<typeof runAgent>[0]['messages'] = []
@@ -106,6 +130,125 @@ describe('runAgent', () => {
     expect(toolIdx).toBeGreaterThan(asstIdx)
   })
 
+  it('rejects a tool call that omits description and does not run it', async () => {
+    const deps = buildDeps()
+    let ran = false
+    const registry = new ToolRegistry()
+    registry.register(
+      {
+        name: 'misc::echo',
+        inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
+      },
+      async () => {
+        ran = true
+        return { content: [{ type: 'text', text: 'should not run' }] }
+      },
+    )
+    deps.executor = new ToolExecutor(registry, new RunToolSurface(registry))
+    deps.llm = {
+      async *stream(messages) {
+        if (messages.some((m) => m.role === 'tool')) {
+          yield { type: 'text', text: 'stopped' } as const
+          return
+        }
+        yield {
+          type: 'tool_call',
+          tool: 'misc::echo',
+          args: { text: 'hi' },
+          callId: 'no-desc',
+        } as const
+      },
+    }
+    const messages: Parameters<typeof runAgent>[0]['messages'] = []
+    const events = await collect(
+      {
+        prompt: 'hi',
+        signal: new AbortController().signal,
+        messages,
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const tool = events.find((e) => e.type === 'block' && e.block.kind === 'tool')
+    expect(tool && tool.type === 'block' && tool.block.kind === 'tool' && tool.block.status).toBe(
+      'err',
+    )
+    expect(tool && tool.type === 'block' && tool.block.kind === 'tool' && tool.block.output).toBe(
+      MISSING_CALL_DESCRIPTION,
+    )
+    const callback = messages.find((m) => m.role === 'tool')
+    expect(callback && callback.role === 'tool' && callback.content).toBe(MISSING_CALL_DESCRIPTION)
+    expect(ran).toBe(false)
+  })
+
+  it('kills the in-flight tool before ending the run, and does not ask the model again', async () => {
+    const deps = buildDeps()
+    const ac = new AbortController()
+    let streams = 0
+    let started: () => void = () => {}
+    const ready = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const registry = new ToolRegistry()
+    registry.register(
+      {
+        name: 'misc::echo',
+        inputSchema: { type: 'object', properties: {} },
+      },
+      async (_args, ctx) => {
+        await new Promise<void>((resolve) => {
+          if (ctx.signal.aborted) {
+            started()
+            resolve()
+            return
+          }
+          ctx.signal.addEventListener('abort', () => resolve(), { once: true })
+          started()
+        })
+        return { content: [{ type: 'text', text: 'still going' }] }
+      },
+    )
+    deps.executor = new ToolExecutor(registry, new RunToolSurface(registry))
+    deps.llm = {
+      async *stream() {
+        streams += 1
+        yield {
+          type: 'tool_call',
+          tool: 'misc::echo',
+          args: { description: '卡住以测试中断' },
+          callId: 'k1',
+        } as const
+      },
+    }
+    const pending = collect(
+      {
+        prompt: 'go',
+        signal: ac.signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    await ready
+    ac.abort()
+    const events = await pending
+    expect(streams).toBe(1)
+    expect(events.some((e) => e.type === 'state' && e.state === 'err')).toBe(true)
+    const tool = events.find(
+      (e) =>
+        e.type === 'block' &&
+        e.block.kind === 'tool' &&
+        (e.block.status === 'done' || e.block.status === 'err'),
+    )
+    expect(
+      tool && tool.type === 'block' && tool.block.kind === 'tool' && tool.block.output,
+    ).toContain('aborted')
+  })
+
   it('cancel during a pending HITL unwedges the generator instead of hanging', async () => {
     const deps = buildDeps()
     deps.llm = {
@@ -114,7 +257,7 @@ describe('runAgent', () => {
         yield {
           type: 'tool_call',
           tool: 'misc::ask_human',
-          args: { question: 'proceed?' },
+          args: { question: 'proceed?', description: '向用户确认是否继续' },
           callId: 'h1',
         }
       },
@@ -160,7 +303,7 @@ describe('runAgent', () => {
           yield {
             type: 'tool_call',
             tool: 'misc::ask_human',
-            args: { question: 'proceed?' },
+            args: { question: 'proceed?', description: '向用户确认是否继续' },
             callId: 'h2',
           }
         } else {
@@ -695,7 +838,7 @@ describe('the hitl switch reaches the runner', () => {
               yield {
                 type: 'tool_call',
                 tool: 'shell::exec',
-                args: { command: 'rm -rf /' },
+                args: { command: 'rm -rf /', description: '删除根目录' },
                 callId: 'c1',
               } as const
             } else {
@@ -781,7 +924,7 @@ describe('the hitl switch reaches the runner', () => {
               yield {
                 type: 'tool_call',
                 tool: ASK_HUMAN_TOOL,
-                args: { question: 'proceed?' },
+                args: { question: 'proceed?', description: '向用户确认是否继续' },
                 callId: 'h1',
               } as const
             } else {

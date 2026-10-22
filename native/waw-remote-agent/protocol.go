@@ -56,6 +56,16 @@ type pathParams struct {
 	Mkdir   bool   `json:"mkdir"`
 }
 
+type removeParams struct {
+	Path      string `json:"path"`
+	Recursive bool   `json:"recursive"`
+}
+
+type moveParams struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
 type cancelParams struct {
 	ID string `json:"id"`
 }
@@ -161,11 +171,12 @@ func (a *agent) handle(req request) {
 	switch req.Method {
 	case "ping":
 		host, _ := os.Hostname()
-		_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]string{
-			"pong":      "ok",
-			"hostname":  host,
-			"workspace": a.workspace,
-			"agentId":   a.agentID,
+		_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]interface{}{
+			"pong":            "ok",
+			"hostname":        host,
+			"workspace":       a.workspace,
+			"agentId":         a.agentID,
+			"protocolVersion": 4,
 		}})
 	case "exec":
 		a.handleExec(req)
@@ -175,6 +186,14 @@ func (a *agent) handle(req request) {
 		a.handleWrite(req)
 	case "stat":
 		a.handleStat(req)
+	case "list_dir":
+		a.handleListDir(req)
+	case "mkdir":
+		a.handleMkdir(req)
+	case "remove":
+		a.handleRemove(req)
+	case "move":
+		a.handleMove(req)
 	case "cancel":
 		var p cancelParams
 		_ = json.Unmarshal(req.Params, &p)
@@ -322,13 +341,123 @@ func (a *agent) handleStat(req request) {
 	}})
 }
 
+func (a *agent) handleListDir(req request) {
+	var p pathParams
+	if err := json.Unmarshal(req.Params, &p); err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "bad params"})
+		return
+	}
+	path, err := a.resolveInside(p.Path)
+	if err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
+		return
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
+		return
+	}
+	out := make([]map[string]interface{}, 0, len(entries))
+	for _, e := range entries {
+		item := map[string]interface{}{
+			"name":  e.Name(),
+			"isDir": e.IsDir(),
+		}
+		if info, err := e.Info(); err == nil {
+			item["size"] = info.Size()
+			item["modTime"] = info.ModTime().UTC().Format(time.RFC3339)
+		}
+		out = append(out, item)
+	}
+	_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]interface{}{
+		"path":    path,
+		"entries": out,
+	}})
+}
+
+func (a *agent) handleMkdir(req request) {
+	var p pathParams
+	if err := json.Unmarshal(req.Params, &p); err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "bad params"})
+		return
+	}
+	path, err := a.resolveInside(p.Path)
+	if err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
+		return
+	}
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
+		return
+	}
+	_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]string{"path": path}})
+}
+
+func (a *agent) handleRemove(req request) {
+	var p removeParams
+	if err := json.Unmarshal(req.Params, &p); err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "bad params"})
+		return
+	}
+	path, err := a.resolveInside(p.Path)
+	if err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
+		return
+	}
+	if path == a.workspace {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "cannot remove workspace root"})
+		return
+	}
+	if p.Recursive {
+		err = os.RemoveAll(path)
+	} else {
+		err = os.Remove(path)
+	}
+	if err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
+		return
+	}
+	_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]string{"path": path}})
+}
+
+func (a *agent) handleMove(req request) {
+	var p moveParams
+	if err := json.Unmarshal(req.Params, &p); err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "bad params"})
+		return
+	}
+	from, err := a.resolveInside(p.From)
+	if err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
+		return
+	}
+	to, err := a.resolveInside(p.To)
+	if err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
+		return
+	}
+	if err := os.Rename(from, to); err != nil {
+		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
+		return
+	}
+	_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]string{"from": from, "to": to}})
+}
+
 func (a *agent) resolveInside(raw string) (string, error) {
 	cand := raw
 	if !filepath.IsAbs(cand) {
 		cand = filepath.Join(a.workspace, cand)
 	}
 	cand = filepath.Clean(cand)
-	ws := a.workspace
+	ws := filepath.Clean(a.workspace)
+	// Workspace "/" means the whole filesystem; HasPrefix(path, "//") would
+	// incorrectly fence every absolute path.
+	if ws == string(os.PathSeparator) {
+		if !filepath.IsAbs(cand) {
+			return "", errors.New("path outside workspace")
+		}
+		return cand, nil
+	}
 	if cand != ws && !strings.HasPrefix(cand, ws+string(os.PathSeparator)) {
 		return "", errors.New("path outside workspace")
 	}

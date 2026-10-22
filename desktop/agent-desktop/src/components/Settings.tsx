@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { keyChips, type ResolvedCommand } from '../command/registry'
-import { setPluginEnabled, usePluginEntries } from '../plugin/backend/boot'
+import { setPluginEnabled, useHostPluginFiles, usePluginEntries } from '../plugin/backend/boot'
 import {
   getSettingsSections,
   readPluginSettings,
@@ -8,13 +8,16 @@ import {
   type RegisteredBackground,
 } from '../plugin/registry'
 import type { SettingsField, SettingsSectionContribution } from '../plugin/types'
-import { useAppSettings, type AppSettings } from '../settings/app-settings'
+import { REASONING_EFFORT_USAGE, REASONING_OPTIONS } from '../llm/reasoning'
+import { useAppSettings, type AppSettings, bumpUiZoom, resetUiZoom } from '../settings/app-settings'
+import { FONT_FAMILY_OPTIONS, FONT_SIZE_OPTIONS, UI_ZOOM_STEP } from '../settings/typography'
 import { useDesktop } from '../store'
 import type { BackgroundSelection } from '../types'
 import { HistoryPanel } from './settings/HistoryPanel'
 import { ModelsPanel } from './settings/ModelsPanel'
 import { ModulesPanel } from './settings/ModulesPanel'
 import { ThemeSelect } from './settings/ThemeSelect'
+import { PermissionPanel } from './settings/PermissionPanel'
 import { ToolsPanel } from './settings/ToolsPanel'
 import { isTuiHostConnected, probeTuiHost, tuiFetchPlugins } from '../agent/tui-bridge'
 import type { TuiServerRow } from '../agent/tui-types'
@@ -72,17 +75,8 @@ const GENERAL_FIELDS: SettingsField[] = [
     kind: 'segmented',
     id: 'reasoning',
     label: '推理强度默认值',
-    description: '新会话默认思考深度（合集：off/none/minimal/low/medium/high/xhigh/max）',
-    options: [
-      { value: 'off', label: '关' },
-      { value: 'none', label: 'none' },
-      { value: 'minimal', label: 'minimal' },
-      { value: 'low', label: 'low' },
-      { value: 'medium', label: 'medium' },
-      { value: 'high', label: 'high' },
-      { value: 'xhigh', label: 'xhigh' },
-      { value: 'max', label: 'max' },
-    ],
+    description: `新会话默认思考深度（合集：${REASONING_EFFORT_USAGE.replace(/\|/g, '/')}）`,
+    options: REASONING_OPTIONS.map((item) => ({ value: item.value, label: item.label })),
     default: 'medium',
   },
   {
@@ -100,18 +94,6 @@ const GENERAL_FIELDS: SettingsField[] = [
 
 const TOOLS_FIELDS: SettingsField[] = [
   {
-    kind: 'segmented',
-    id: 'shellPolicy',
-    label: 'Shell 策略',
-    description: '对齐桌面 vscode：询问 / 允许自定义 cwd / 拒绝',
-    options: [
-      { value: 'ask', label: '询问' },
-      { value: 'allowCustomCwd', label: '允许 cwd' },
-      { value: 'deny', label: '拒绝' },
-    ],
-    default: 'ask',
-  },
-  {
     kind: 'toggle',
     id: 'browserAutomation',
     label: '浏览器自动化',
@@ -120,7 +102,36 @@ const TOOLS_FIELDS: SettingsField[] = [
   },
 ]
 
-const BUILTIN_SECTIONS = ['通用', '模型', '模块', '会话', '快捷键', '工具与权限', '插件', '关于']
+const TYPOGRAPHY_FIELDS: SettingsField[] = [
+  {
+    kind: 'segmented',
+    id: 'fontSize',
+    label: '文字大小',
+    description: '界面正文字号（聊天、侧栏、设置）',
+    options: FONT_SIZE_OPTIONS,
+    default: 'md',
+  },
+  {
+    kind: 'select',
+    id: 'fontFamily',
+    label: '文字类型',
+    description: '界面正文字体；等宽适合偏代码阅读',
+    options: FONT_FAMILY_OPTIONS,
+    default: 'default',
+  },
+]
+
+const BUILTIN_SECTIONS = [
+  '通用',
+  '主题文字',
+  '模型',
+  '模块',
+  '会话',
+  '快捷键',
+  '工具与权限',
+  '插件',
+  '关于',
+]
 
 export function Settings() {
   const { commands, images, plugins, dispatch } = useDesktop()
@@ -182,6 +193,22 @@ export function Settings() {
             <BackgroundRows images={images} />
           </Section>
         ) : null}
+        {section === '主题文字' ? (
+          <Section title="主题文字">
+            {TYPOGRAPHY_FIELDS.map((field) => (
+              <FieldRow
+                key={field.id}
+                field={field}
+                value={readAppValue(app, field.id)}
+                onChange={(value) => writeAppValue(patchApp, field.id, value)}
+              />
+            ))}
+            <ZoomRow zoom={app.uiZoom} />
+            <p className="settings-row-note settings-typo-hint">
+              快捷键：Ctrl+Shift+＋ 放大 · Ctrl+Shift+− 缩小 · Ctrl+Shift+0 重置
+            </p>
+          </Section>
+        ) : null}
         {section === '模型' ? <ModelsPanel /> : null}
         {section === '模块' ? <ModulesPanel /> : null}
         {section === '会话' ? <HistoryPanel /> : null}
@@ -192,14 +219,19 @@ export function Settings() {
         ) : null}
         {section === '工具与权限' ? (
           <ToolsPanel
-            policy={TOOLS_FIELDS.map((field) => (
-              <FieldRow
-                key={field.id}
-                field={field}
-                value={readAppValue(app, field.id)}
-                onChange={(value) => writeAppValue(patchApp, field.id, value)}
-              />
-            ))}
+            policy={
+              <>
+                <PermissionPanel />
+                {TOOLS_FIELDS.map((field) => (
+                  <FieldRow
+                    key={field.id}
+                    field={field}
+                    value={readAppValue(app, field.id)}
+                    onChange={(value) => writeAppValue(patchApp, field.id, value)}
+                  />
+                ))}
+              </>
+            }
           />
         ) : null}
         {section === '插件' ? (
@@ -223,7 +255,7 @@ export function Settings() {
             </div>
             <div className="settings-row">
               <span className="settings-row-label">模型目录</span>
-              <span className="settings-row-value">llm-hub HTTP（设置）↔ TUI config（运行）</span>
+              <span className="settings-row-value">本机配置</span>
             </div>
           </Section>
         ) : null}
@@ -267,6 +299,42 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <h3>{title}</h3>
       {children}
     </section>
+  )
+}
+
+function ZoomRow({ zoom }: { zoom: number }) {
+  const percent = Math.round(zoom * 100)
+  return (
+    <div className="settings-row">
+      <div className="settings-row-copy">
+        <span className="settings-row-label">界面缩放</span>
+        <span className="settings-row-note">整页缩放；也可 Ctrl+Shift+＋ / −</span>
+      </div>
+      <div className="settings-row-control zoom-control" role="group" aria-label="界面缩放">
+        <button
+          type="button"
+          className="zoom-btn"
+          aria-label="缩小"
+          onClick={() => bumpUiZoom(-UI_ZOOM_STEP)}
+        >
+          −
+        </button>
+        <span className="zoom-value" aria-live="polite">
+          {percent}%
+        </span>
+        <button
+          type="button"
+          className="zoom-btn"
+          aria-label="放大"
+          onClick={() => bumpUiZoom(UI_ZOOM_STEP)}
+        >
+          ＋
+        </button>
+        <button type="button" className="btn ghost zoom-reset" onClick={() => resetUiZoom()}>
+          重置
+        </button>
+      </div>
+    </div>
   )
 }
 
@@ -476,7 +544,8 @@ function KeyTable({ commands }: { commands: ResolvedCommand[] }) {
 }
 
 function PluginsPanel() {
-  const rows = usePluginEntries()
+  const hostRows = useHostPluginFiles()
+  const uiRows = usePluginEntries()
   const [servers, setServers] = useState<TuiServerRow[]>([])
   const [hubNote, setHubNote] = useState('')
 
@@ -484,7 +553,7 @@ function PluginsPanel() {
     void (async () => {
       const ok = isTuiHostConnected() || (await probeTuiHost())
       if (!ok) {
-        setHubNote('TUI host 未连接，无法读取 plugin-hub')
+        setHubNote('TUI host 未连接 — 内核半（tools/MCP）不可用，仅本地 UI fallback')
         setServers([])
         return
       }
@@ -493,43 +562,58 @@ function PluginsPanel() {
     })()
   }, [])
 
+  const uiByName = new Map(uiRows.map((r) => [r.name, r]))
+  const names = new Set([...hostRows.map((r) => r.name), ...uiRows.map((r) => r.name)])
+
   return (
     <>
       <p className="settings-row-note plugins-lead">
-        桌面 UI 插件（*.plugin.mjs）与 TUI plugin-hub（MCP / 工具服务器）分列如下。
+        同一 *.plugin.mjs：tui-host 加载内核半（tools / modules / MCP），浏览器加载 UI 半（面板 /
+        设置 / 命令）。开关以 host 为准。
       </p>
-      <h4 className="settings-subhead">桌面 UI 插件</h4>
-      {rows.map((row) => (
-        <div key={row.name} className="settings-row plugin-row">
-          <div className="settings-row-copy">
-            <span className="settings-row-label">
-              <i className={row.state === 'loaded' ? 'dot on' : 'dot'} />
-              {row.name}
-              <i className="chip">{row.state === 'loaded' ? 'plugin.mjs' : row.state}</i>
-            </span>
-            <span className="settings-row-note">
-              {row.state === 'failed' && row.reason
-                ? `加载失败：${row.reason}`
-                : '本地 src/plugins/*.plugin.mjs'}
-            </span>
+      <h4 className="settings-subhead">已安装插件</h4>
+      {[...names].sort().map((name) => {
+        const host = hostRows.find((r) => r.name === name)
+        const ui = uiByName.get(name)
+        const state = host?.state ?? ui?.state ?? 'failed'
+        const loaded = state === 'loaded'
+        const note =
+          host?.state === 'failed' && host.reason
+            ? `内核：${host.reason}`
+            : ui?.state === 'failed' && ui.reason
+              ? `UI：${ui.reason}`
+              : `内核 ${host?.state ?? '—'} · UI ${ui?.state ?? '—'}`
+        return (
+          <div key={name} className="settings-row plugin-row">
+            <div className="settings-row-copy">
+              <span className="settings-row-label">
+                <i className={loaded ? 'dot on' : 'dot'} />
+                {name}
+                <i className="chip">{state}</i>
+              </span>
+              <span className="settings-row-note">{note}</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={loaded}
+              aria-label={name}
+              className={loaded ? 'switch on' : 'switch'}
+              onClick={() => void setPluginEnabled(name, !loaded)}
+            >
+              <span />
+            </button>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={row.state === 'loaded'}
-            aria-label={row.name}
-            className={row.state === 'loaded' ? 'switch on' : 'switch'}
-            onClick={() => void setPluginEnabled(row.name, row.state !== 'loaded')}
-          >
-            <span />
-          </button>
-        </div>
-      ))}
-      {rows.length === 0 ? (
-        <p className="settings-row-note">没有 UI 插件——把 *.plugin.mjs 放进 src/plugins/ 即可。</p>
+        )
+      })}
+      {names.size === 0 ? (
+        <p className="settings-row-note">
+          没有插件 — 放到 ~/.waw/tui/plugins/ 或 desktop/agent-desktop/src/plugins/，然后重启
+          tui-host。
+        </p>
       ) : null}
 
-      <h4 className="settings-subhead">TUI Plugin Hub</h4>
+      <h4 className="settings-subhead">Tool servers（Hub）</h4>
       {hubNote ? <p className="settings-error">{hubNote}</p> : null}
       {servers.map((s) => (
         <div key={s.id} className="settings-row plugin-row">
@@ -549,7 +633,7 @@ function PluginsPanel() {
       ))}
       {!hubNote && servers.length === 0 ? (
         <p className="settings-row-note">
-          Hub 暂无工具服务器（在 TUI config/plugins 中声明 MCP）。
+          暂无 tool server（插件 tools.register 或 MCP addServer）。
         </p>
       ) : null}
     </>
@@ -584,6 +668,9 @@ function PluginSection({ contribution }: { contribution: SettingsSectionContribu
           }}
         />
       ))}
+      {contribution.render ? (
+        <div className="plugin-settings-extra">{contribution.render()}</div>
+      ) : null}
     </Section>
   )
 }

@@ -13,6 +13,12 @@ export interface RunShellOptions {
   env?: Record<string, string>
   /** Shell to run under. Defaults to the one the environment resolves to. */
   shell?: ShellTarget
+  /**
+   * This call is a background tool. An interrupt detaches it and leaves the
+   * process running. A foreground call is killed; jobs it already put in the
+   * background stay.
+   */
+  background?: boolean
 }
 
 export interface RunShellResult {
@@ -40,6 +46,27 @@ const COMMON_WATCH =
   'npm\\s+run\\s+(dev|start|serve)|pnpm\\s+(dev|start|serve)|yarn\\s+(dev|start|serve)|sleep\\s+(\\d+|\\S)|nodemon|ts-node-dev|vite'
 const POSIX_WATCH = 'tail\\s+(-f|--follow|\\d)|watch\\s|less\\s|journalctl\\s+-f'
 const PWSH_WATCH = 'Get-Content[^|]*-Wait|Wait-Event|Wait-Process|while\\s*\\(\\s*\\$true'
+
+/**
+ * A shell line that only launches background jobs and then exits.
+ *
+ * The last command must itself end with `&` (`sleep 30 &`). A later foreground
+ * command (`sleep 30 & echo started`) is still the running tool: an interrupt
+ * kills that shell, and the job it already put in the background stays.
+ * `&&` and redirections (`2>&1`) are not job control.
+ */
+export function isBackgroundShellCommand(command: string): boolean {
+  const segments = command
+    .split(/[;\n]/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  const last = segments[segments.length - 1] ?? ''
+  const stripped = last
+    .replace(/\d*>&?\d*/g, '')
+    .replace(/&>/g, '')
+    .trim()
+  return /[^&]&$/.test(stripped) || stripped === '&'
+}
 
 export function isWatchCommand(command: string, flavor: ShellFlavor = 'posix'): boolean {
   const extra = flavor === 'pwsh' ? PWSH_WATCH : POSIX_WATCH
@@ -114,6 +141,7 @@ export function runShell(options: RunShellOptions): Promise<RunShellResult> {
   // next tool call rather than the next run. Resolved BEFORE the watch check, because
   // what counts as a follower depends on which shell is running.
   const target = options.shell ?? resolveShellTarget(env)
+  const background = options.background === true || isBackgroundShellCommand(options.command)
   const watch = options.timeoutMs == null && isWatchCommand(options.command, target.flavor)
   const timeoutMs = options.timeoutMs ?? (watch ? 5_000 : DEFAULT_TIMEOUT_MS)
   const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT
@@ -218,10 +246,47 @@ export function runShell(options: RunShellOptions): Promise<RunShellResult> {
       })
     }
 
+    // Drop our pipe ends so a background child that inherited them cannot hold
+    // `close` open after the shell itself is gone.
+    const releasePipes = (): void => {
+      child.stdout?.destroy()
+      child.stderr?.destroy()
+      child.stdin?.destroy()
+    }
+
+    /**
+     * Interrupt kills the shell process only.
+     *
+     * The shell takes its foreground job with it. A job it already started with
+     * `&` is a different process and is left running — that is a background
+     * tool, not the one this call is blocked on. Timeout still uses `killTree`,
+     * because an orphan holding the pipe would otherwise hang the call.
+     */
+    const killForeground = (): void => {
+      if (background) {
+        child.unref()
+        releasePipes()
+        finish(null)
+        return
+      }
+      try {
+        child.kill('SIGTERM')
+      } catch {
+        /* already gone */
+      }
+      releasePipes()
+      setTimeout(() => {
+        try {
+          child.kill('SIGKILL')
+        } catch {
+          /* already gone */
+        }
+      }, 500).unref()
+    }
+
     const onAbort = (): void => {
       timedOut = true
-      killTree('SIGTERM')
-      setTimeout(() => killTree('SIGKILL'), 500).unref()
+      killForeground()
     }
 
     if (options.signal?.aborted) onAbort()
@@ -229,6 +294,12 @@ export function runShell(options: RunShellOptions): Promise<RunShellResult> {
 
     const timer = setTimeout(() => {
       timedOut = true
+      if (background) {
+        child.unref()
+        releasePipes()
+        finish(null)
+        return
+      }
       killTree('SIGTERM')
       setTimeout(() => killTree('SIGKILL'), 500).unref()
     }, timeoutMs)

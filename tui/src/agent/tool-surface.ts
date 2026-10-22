@@ -9,6 +9,7 @@
 // The plugin side arrives as a structural interface, so this file never imports
 // the plugin ecosystem — the built-in layer must not depend on it.
 import type { ToolRegistry } from './tool-registry.js'
+import { withCallDescription } from './tool-note.js'
 import type { OpenAiTool, ToolDefinition } from './types.js'
 
 /**
@@ -157,7 +158,11 @@ export class RunToolSurface {
       if (seen.has(t.name) || this.disabled.has(t.name)) continue
       out.push({
         type: 'function',
-        function: { name: t.name, description: t.description, parameters: t.inputSchema },
+        function: {
+          name: t.name,
+          description: t.description,
+          parameters: withCallDescription(t.inputSchema),
+        },
       })
       seen.add(t.name)
     }
@@ -188,6 +193,10 @@ export class RunToolSurface {
 function toWire(d: ToolDefinition): OpenAiTool {
   return {
     type: 'function',
-    function: { name: d.name, description: d.description, parameters: d.inputSchema },
+    function: {
+      name: d.name,
+      description: d.description,
+      parameters: withCallDescription(d.inputSchema),
+    },
   }
 }

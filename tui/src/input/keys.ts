@@ -181,7 +181,7 @@ export function keyToActions(k: KeyEvent, s: AppState): AppAction[] {
   // Tool output toggle — global too: the row you want to read is the one that
   // just finished, whatever surface currently owns the keys.
   if (k.ctrl && (k.text === 'o' || k.text === 'O')) return [{ type: 'toolToggle' }]
-  // Reasoning effort cycle (off → low → medium → high → off): global too.
+  // Reasoning effort cycle (off→none→minimal→low→medium→high→xhigh→max→off).
   if (k.ctrl && (k.text === 'r' || k.text === 'R')) return [{ type: 'cycleReasoning' }]
   if (s.menu.open) return menuKeys(k)
   if (s.menu.active !== null) return menuFocusKeys(k)

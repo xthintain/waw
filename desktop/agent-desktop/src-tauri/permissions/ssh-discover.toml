@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-ssh-discover"
+description = "Allow the desktop to scan ~/.ssh/config and private key filenames"
+commands.allow = ["ssh_discover"]

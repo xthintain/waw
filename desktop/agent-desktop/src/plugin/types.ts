@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 export type PluginId = string
 
 export type FieldOption = {
@@ -37,6 +39,11 @@ export type SettingsSectionContribution = {
   pluginId: PluginId
   title: string
   fields: SettingsField[]
+  /**
+   * Optional custom panel below declarative fields (e.g. Remote Agent SSH form).
+   * Plugins own this UI — the host only mounts it.
+   */
+  render?: () => ReactNode
 }
 
 export type BackgroundImage = {
@@ -68,10 +75,24 @@ export type CommandContribution = {
   run: () => void | Promise<void>
 }
 
+/**
+ * A `/name` the plugin adds to the composer palette.
+ * Builtins keep the name if they clash. `run` may return a short reply string.
+ */
+export type SlashContribution = {
+  name: string
+  description: string
+  usage?: string
+  argsRequired?: boolean
+  argPlaceholder?: string
+  run: (args: string) => void | string | Promise<void | string>
+}
+
 export type DesktopPlugin = {
   id: PluginId
   name: string
   backgrounds?: BackgroundContribution
   commands?: CommandContribution[]
+  slash?: SlashContribution[]
   settingsSections?: SettingsSectionContribution[]
 }

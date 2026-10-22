@@ -16,8 +16,8 @@
  * default export is called once with the plugin API and may return a dispose
  * function.
  */
-import { createPluginApi } from './api'
-import type { PluginApi } from './api'
+import { registerSlashExport } from '../slash-scan'
+import { createPluginApi, type PluginApi } from './api'
 import type { PluginHost } from './host'
 import type { ServerRow } from './model'
 import type { ServerDraft } from './server-draft'
@@ -36,7 +36,7 @@ export interface PluginSource {
    * cannot re-read may ignore it and hand back its cached module — the FACTORY
    * is re-run either way, which is what takes effect.
    */
-  import(name: string, fresh: boolean): Promise<{ default?: PluginFactory }>
+  import(name: string, fresh: boolean): Promise<{ default?: PluginFactory; slash?: unknown }>
 }
 
 /** What a plugin module may export as its default. */
@@ -123,6 +123,8 @@ export interface LoadPluginsDeps {
    * extension point; the TUI loader has no such half).
    */
   removeExtras?: (name: string) => void
+  /** Override capability flags passed into each factory. */
+  capabilities?: Partial<import('./api').PluginCapabilities>
 }
 
 /** Load every plugin the source offers. Never throws for a plugin's sake. */
@@ -130,6 +132,14 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
   const names = deps.source.list().filter((name) => !NOT_UI_PLUGINS.has(`${name}${PLUGIN_SUFFIX}`))
   const off = new Set(deps.disabled ?? [])
   const runtimes = new Map<string, Runtime>()
+  const caps = {
+    tools: false,
+    modules: false,
+    servers: false,
+    ui: true,
+    extras: Boolean(deps.extras),
+    ...deps.capabilities,
+  }
 
   for (const name of names) {
     runtimes.set(name, {
@@ -151,6 +161,7 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
     const api = {
       ...createPluginApi({
         name,
+        capabilities: caps,
         host: {
           // Wrapped so this loader knows what to take down, without asking the
           // plugin to remember what it mounted.
@@ -178,6 +189,7 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       rt.teardown = typeof cleanup === 'function' ? cleanup : null
       rt.state = 'loaded'
       delete rt.reason
+      if (mod.slash != null) registerSlashExport(name, mod.slash)
     } catch (err) {
       // A half-mounted plugin is worse than an unmounted one: it would leave a
       // pane claiming a slot with nothing behind it.
@@ -301,9 +313,9 @@ export const EMPTY_MODULE_HANDLE: ModuleHandle = {
   isEnabled: () => false,
   insertStage: (_pipeline, spec) => ({
     ok: false,
-    reason: `this session has no module system, so stage ${spec.id} was not installed`,
+    reason: `stage ${spec.id} runs on tui-host (api.capabilities.modules), not in the browser`,
   }),
-  removeStage: (_pipeline, id) => ({ ok: false, reason: `${id} was never installed` }),
+  removeStage: (_pipeline, id) => ({ ok: false, reason: `${id} was never installed here` }),
   stages: () => [],
 }
 

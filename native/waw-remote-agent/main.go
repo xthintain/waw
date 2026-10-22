@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 func main() {
@@ -15,6 +16,11 @@ func main() {
 	dialWS := flag.String("dial-ws", "", "dial control plane WebSocket URL (agent reverse-connect)")
 	daemon := flag.Bool("daemon", false, "run as常驻 daemon supervisor（派生 worker，常驻控制面）")
 	daemonWorker := flag.Bool("daemon-worker", false, "internal: run as the worker child spawned by daemon")
+	idleStop := flag.Duration(
+		"idle-stop",
+		30*time.Minute,
+		"daemon: stop all workers after this long without a control-plane connection (daemon stays)",
+	)
 	flag.Parse()
 
 	if strings.TrimSpace(*workspace) == "" || strings.TrimSpace(*token) == "" {
@@ -41,6 +47,7 @@ func main() {
 			token:     *token,
 			agentID:   id,
 			dialWS:    strings.TrimSpace(*dialWS),
+			idleStop:  *idleStop,
 		}); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

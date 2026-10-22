@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { isTuiHostConnected, probeTuiHost, tuiFetchTools } from '../../agent/tui-bridge'
 import type { TuiToolEntry } from '../../agent/tui-types'
-import { BUILTIN_TOOLS, TOOL_CATEGORY_ORDER, categoryLabel, hitlLabel } from '../../tools/catalog'
+import { BUILTIN_TOOLS, TOOL_CATEGORY_ORDER, categoryLabel } from '../../tools/catalog'
 import type { BuiltinToolEntry } from '../../tools/types'
 import { ThemeSelect } from './ThemeSelect'
 
@@ -46,7 +46,7 @@ function toCatalogRow(live: TuiToolEntry, meta?: BuiltinToolEntry): CatalogRow {
     displayName: meta?.displayName ?? live.name,
     category,
     summary: meta?.summary ?? live.desc?.slice(0, 80) ?? live.state,
-    description: meta?.description ?? live.desc ?? '',
+    description: live.desc || meta?.description || '',
     hitl: meta?.hitl,
     kind: live.kind,
     state: live.state,
@@ -99,7 +99,6 @@ export function ToolsPanel({ policy }: Props) {
         tool.description,
         tool.liveDesc,
         categoryLabel(tool.category),
-        hitlLabel(tool.hitl) ?? '',
         tool.kind,
         tool.state,
       ]
@@ -130,7 +129,7 @@ export function ToolsPanel({ policy }: Props) {
           <h3>工具与权限</h3>
           <p className="settings-row-note">
             目录来自 TUI host <code>GET /tools</code>
-            （desktop 专有模式全量注册）。扩展工具仍经 tool::search → tool::load。
+            （desktop 专有模式全量注册）。未写入黑名单的工具直接执行。
           </p>
         </div>
       </div>
@@ -222,7 +221,6 @@ export function ToolsPanel({ policy }: Props) {
                 </div>
                 {group.tools.map((tool) => {
                   const open = expanded === tool.name
-                  const hitl = hitlLabel(tool.hitl)
                   return (
                     <article
                       key={tool.name}
@@ -241,7 +239,6 @@ export function ToolsPanel({ policy }: Props) {
                           <strong className="tool-card-name">{tool.displayName}</strong>
                           <i className="chip">{categoryLabel(tool.category)}</i>
                           <i className="chip ok">{tool.state || 'loaded'}</i>
-                          {hitl ? <i className="chip warn">{hitl}</i> : null}
                         </div>
                         <p className="tool-card-summary">{tool.summary}</p>
                         <p className="tool-card-canonical">{tool.name}</p>
@@ -261,10 +258,6 @@ export function ToolsPanel({ policy }: Props) {
                             <li>
                               <span>状态</span>
                               <span>{tool.state}</span>
-                            </li>
-                            <li>
-                              <span>人机协作</span>
-                              <span>{hitl ?? '无'}</span>
                             </li>
                           </ul>
                         </div>

@@ -2,49 +2,58 @@ import { useState } from 'react'
 import { toolLabel } from '../fixtures'
 import type { ToolCard } from '../types'
 
-/** 对齐 web ToolExecutionCard：可折叠参数/结果、状态徽标、动作描述优先。 */
+/** Headline is the model's description. A missing one is an error, never a fixed sentence. */
+function cardCopy(tool: ToolCard): { summary: string; command: string } {
+  const command = tool.args.trim()
+  const raw = tool.description.trim()
+  if (tool.status === 'error') {
+    return { summary: raw || '缺少 description', command }
+  }
+  const summary = raw && raw !== tool.name && raw !== command ? raw : ''
+  return { summary, command: command && command !== summary ? command : '' }
+}
+
+/** 对齐 web ToolExecutionCard：说明在上、命令在下，折叠在左侧。 */
 export function ToolRow({ tool }: { tool: ToolCard }) {
   const [open, setOpen] = useState(false)
   const [argsOpen, setArgsOpen] = useState(false)
   const [resultOpen, setResultOpen] = useState(true)
   const running = tool.status === 'running'
-  const done = tool.status === 'done'
-  const action =
-    tool.description?.trim() && tool.description !== tool.name ? tool.description : null
+  const failed = tool.status === 'error'
+  const done = tool.status === 'done' || failed
+  const { summary, command } = cardCopy(tool)
   const displayName = toolLabel(tool.name)
 
   return (
     <div className={`tool-card${running ? ' is-run' : done ? ' is-done' : ''}`}>
       <button
         type="button"
-        className="tool-card-head"
+        className={`tool-card-head${command ? ' has-sub' : ''}`}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <span className="tool-card-icon" aria-hidden>
-          ⌘
+        <span className="tool-chevron" data-open={open ? '1' : '0'} aria-hidden>
+          ▾
         </span>
-        {action ? (
-          <span className={`tool-card-action${running ? ' breathe' : ''}`}>{action}</span>
-        ) : (
+        <span className="tool-card-main">
+          <span className={`tool-card-action${running ? ' breathe' : ''}`}>{summary}</span>
           <code className="tool-card-name">{displayName}</code>
-        )}
-        {action ? <code className="tool-card-name muted">{displayName}</code> : null}
+        </span>
         <span className="tool-card-meta">
-          <span className={`tool-badge ${running ? 'run' : 'ok'}`}>
+          <span className={`tool-badge ${running ? 'run' : failed ? 'err' : 'ok'}`}>
             {running ? (
               <>
                 <i className="tool-spin" aria-hidden />
-                运行中
+                Running
               </>
+            ) : failed ? (
+              'Error'
             ) : (
-              '完成'
+              'Done'
             )}
           </span>
-          <span className="tool-chevron" data-open={open ? '1' : '0'}>
-            ▾
-          </span>
         </span>
+        {command ? <span className="tool-card-cmd">{command}</span> : null}
       </button>
 
       {open ? (

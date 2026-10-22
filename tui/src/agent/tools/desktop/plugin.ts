@@ -3,6 +3,7 @@ import type { DesktopToolPorts } from '../../desktop-ports/types.js'
 import { registerToolSearchLoadTools } from '../tool-search-load.js'
 import { registerPluginHelpTool } from '../plugin-help.js'
 import { jsonResult, textResult } from '../_result.js'
+import { runSlashScan } from '../../../plugin/slash-scan-bridge.js'
 
 export function registerDesktopPluginTools(registry: ToolRegistry, ports: DesktopToolPorts): void {
   const hub = ports.plugins
@@ -56,6 +57,18 @@ export function registerDesktopPluginTools(registry: ToolRegistry, ports: Deskto
       category: 'plugin',
     },
     async (args) => jsonResult(await hub.reload(String(args.id ?? ''))),
+  )
+
+  registry.upsert(
+    {
+      name: 'slash::scan',
+      description:
+        '重新检测已加载插件是否导出 slash 命令，并返回可注册的名字。桌面启动时已检测一次；改了插件文件后再调这个。',
+      inputSchema: { type: 'object', properties: {} },
+      source: 'builtin',
+      category: 'plugin',
+    },
+    async () => jsonResult(await runSlashScan()),
   )
 
   registry.upsert(

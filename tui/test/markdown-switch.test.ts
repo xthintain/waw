@@ -43,6 +43,7 @@ const cfg: AppConfig = {
     contextTokens: 128_000,
   },
   shellPolicy: { whitelist: [], blacklist: [] },
+  toolBlacklist: [],
   plugins: { storePath: '/tmp/p.json', autoLoad: [], servers: [] },
 }
 

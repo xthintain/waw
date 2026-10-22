@@ -1,9 +1,9 @@
 import { keyChips } from '../command/registry'
 
 const HINTS = [
-  { keys: 'Ctrl+M', label: '切换模型' },
-  { keys: 'Ctrl+K', label: '命令面板' },
-  { keys: 'Ctrl+1', label: '标准模式' },
+  { keys: 'Ctrl+M', label: '模型' },
+  { keys: 'Ctrl+K', label: '命令' },
+  { keys: 'Ctrl+1', label: '标准' },
 ] as const
 
 export function FocusHints() {

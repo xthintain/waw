@@ -1,3 +1,4 @@
+import { REASONING_EFFORTS } from './reasoning'
 import type { ReasoningDialect, ReasoningEffort, WireFormat } from './types'
 
 export type ModelConfigDefaults = {
@@ -10,24 +11,17 @@ export type ModelConfigDefaults = {
   defaultReasoningEffort: ReasoningEffort
 }
 
-/** 桌面默认：上下文 500k、压缩阈值 200k；最大输出参照 DeepSeek thinking 默认 64k */
+/** 桌面默认：上下文 500k；压缩阈值按窗口 85% 推导（与 TUI / web agent 一致） */
 export const DEFAULT_CONTEXT_TOKENS = 500_000
-export const DEFAULT_COMPRESS_THRESHOLD_TOKENS = 200_000
+export const DEFAULT_COMPRESS_THRESHOLD_TOKENS = Math.floor(DEFAULT_CONTEXT_TOKENS * 0.85)
 /** DeepSeek：非思考 8k；思考模式默认 64k（max 档 128k）→ 取思考默认 */
 export const DEFAULT_MAX_OUTPUT_TOKENS = 65_536
 
-const ALL: ReasoningEffort[] = ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+const ALL: ReasoningEffort[] = [...REASONING_EFFORTS]
+/** DeepSeek wire subset — not a UI hardcode; vendor-supported levels only. */
 const DEEPSEEK: ReasoningEffort[] = ['off', 'none', 'low', 'high', 'max']
-const OPENAI: ReasoningEffort[] = [
-  'off',
-  'none',
-  'minimal',
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-  'max',
-]
+const OPENAI: ReasoningEffort[] = [...REASONING_EFFORTS]
+/** Claude budget-token subset. */
 const CLAUDE: ReasoningEffort[] = ['off', 'low', 'medium', 'high']
 const NONE: ReasoningEffort[] = ['off']
 
@@ -41,9 +35,10 @@ function base(
       | 'reasoningDialect'
     >,
 ): ModelConfigDefaults {
+  const contextTokens = partial.contextTokens ?? DEFAULT_CONTEXT_TOKENS
   return {
-    contextTokens: DEFAULT_CONTEXT_TOKENS,
-    compressThresholdTokens: DEFAULT_COMPRESS_THRESHOLD_TOKENS,
+    contextTokens,
+    compressThresholdTokens: Math.floor(contextTokens * 0.85),
     maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
     ...partial,
   }

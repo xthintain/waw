@@ -22,6 +22,19 @@ export function mapAgentEvent(
     case 'metrics':
       dispatch({ type: 'setMetrics', metrics: e.metrics })
       break
+    case 'context_stats':
+      dispatch({
+        type: 'setMetrics',
+        metrics: {
+          ctxUsed: e.usedTokens,
+          ctxCap: e.limitTokens,
+          compactAt:
+            e.limitTokens > 0 ? Math.round((e.thresholdTokens / e.limitTokens) * 100) : undefined,
+          compressed: e.compressed,
+          compressing: e.compressing ?? false,
+        },
+      })
+      break
     case 'hitl': {
       const { type: _type, ...hitl } = e
       dispatch({ type: 'setHitl', hitl })

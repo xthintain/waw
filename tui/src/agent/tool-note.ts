@@ -54,11 +54,48 @@ export function toolNote(_tool: string, args: unknown): string | undefined {
 
   // An unknown tool: the first short string is the best guess available, but a
   // long one is more likely a payload (`content`, `body`) than a descriptor.
-  for (const v of Object.values(rec)) {
+  // `description` is the human line, not the thing acted on — `toolIntent` owns it.
+  for (const [key, v] of Object.entries(rec)) {
+    if (key === 'description') continue
     if (typeof v === 'string' && v.length <= MAX_NOTE * 2) {
       const note = condense(v)
       if (note) return note
     }
   }
   return undefined
+}
+
+/**
+ * The model's one-line account of this call (`args.description`), when it sent one.
+ *
+ * Kept off `toolNote` on purpose: the note is the command or path, and folding
+ * the description into it is how the desktop card lost the sentence and showed
+ * only the raw command.
+ */
+export function toolIntent(args: unknown): string | undefined {
+  if (!args || typeof args !== 'object') return undefined
+  const raw = (args as Record<string, unknown>).description
+  if (typeof raw !== 'string') return undefined
+  return condense(raw)
+}
+
+/** Shown to the user and returned as the tool result when the model omitted description. */
+export const MISSING_CALL_DESCRIPTION =
+  '缺少 description。每次工具调用必须带 description（一句话说明这次调用要做什么）。请补上 description 后重试。'
+
+const CALL_DESCRIPTION_PARAM = {
+  type: 'string',
+  description: '必填。一句话说明这次调用要做什么，展示给用户。',
+}
+
+/** Advertise `description` as a required argument so the model has to write one. */
+export function withCallDescription<
+  T extends { properties?: Record<string, unknown>; required?: string[] },
+>(schema: T): T {
+  const properties = {
+    ...(schema.properties ?? {}),
+    description: schema.properties?.description ?? CALL_DESCRIPTION_PARAM,
+  }
+  const required = [...new Set([...(schema.required ?? []), 'description'])]
+  return { ...schema, properties, required }
 }

@@ -1,18 +1,7 @@
 import { useEffect, useState } from 'react'
-import {
-  apiActivateModel,
-  apiAddModel,
-  apiInstallCustom,
-  apiInstallFromPreset,
-  apiRemoveModel,
-  apiRemoveProvider,
-  apiUpdateModel,
-  apiUpdateProvider,
-  fetchHubSnapshot,
-} from './api'
-import { ensureDesktopAuth } from './auth'
 import { inferModelConfigDefaults } from './defaults'
 import { getPresetById } from './presets'
+import { REASONING_EFFORT_SET } from './reasoning'
 import type {
   AddModelInput,
   DesktopLlmHub,
@@ -40,11 +29,6 @@ const DIALECTS = new Set<ReasoningDialect>([
   'anthropic_deepseek',
   'noop',
 ])
-
-export type HubSyncStatus = 'idle' | 'syncing' | 'remote' | 'local'
-
-let syncStatus: HubSyncStatus = 'idle'
-let remoteAvailable = false
 
 function emptyHub(): DesktopLlmHub {
   return { version: 1, providers: [], models: [], activeModelId: null }
@@ -88,19 +72,9 @@ function normalizeModel(
     raw.reasoningDialect && DIALECTS.has(raw.reasoningDialect)
       ? raw.reasoningDialect
       : defaults.reasoningDialect
-  const effortSet = new Set<ReasoningEffort>([
-    'off',
-    'none',
-    'minimal',
-    'low',
-    'medium',
-    'high',
-    'xhigh',
-    'max',
-  ])
   const supported = Array.isArray(raw.supportedReasoningEfforts)
     ? (raw.supportedReasoningEfforts.filter((item) =>
-        effortSet.has(item as ReasoningEffort),
+        REASONING_EFFORT_SET.has(item as string),
       ) as ReasoningEffort[])
     : defaults.supportedReasoningEfforts
   const efforts = supported.length > 0 ? supported : (['off'] as ReasoningEffort[])
@@ -108,6 +82,7 @@ function normalizeModel(
     raw.reasoningEffortMap && typeof raw.reasoningEffortMap === 'object'
       ? raw.reasoningEffortMap
       : {}
+  const contextTokens = clampPositive(raw.contextTokens, defaults.contextTokens, 1024)
   return {
     id: raw.id,
     providerId: raw.providerId,
@@ -115,11 +90,10 @@ function normalizeModel(
     label: (raw.label ?? '').trim() || modelId,
     enabled: raw.enabled !== false,
     capabilities: normalizeCapabilities(raw.capabilities),
-    contextTokens: clampPositive(raw.contextTokens, defaults.contextTokens, 1024),
-    compressThresholdTokens: clampPositive(
-      raw.compressThresholdTokens,
-      defaults.compressThresholdTokens,
-      512,
+    contextTokens,
+    compressThresholdTokens: Math.min(
+      contextTokens,
+      clampPositive(raw.compressThresholdTokens, defaults.compressThresholdTokens, 512),
     ),
     maxOutputTokens: clampPositive(raw.maxOutputTokens, defaults.maxOutputTokens, 256),
     reasoningEnabled: raw.reasoningEnabled ?? defaults.reasoningEnabled,
@@ -172,12 +146,6 @@ function write(next: DesktopLlmHub) {
   } catch {
     // quota / private mode — keep in-memory
   }
-  emit()
-}
-
-function setSyncStatus(next: HubSyncStatus) {
-  if (syncStatus === next) return
-  syncStatus = next
   emit()
 }
 
@@ -239,26 +207,8 @@ function makeModel(
   })
 }
 
-async function refreshFromRemote(): Promise<boolean> {
-  try {
-    const snap = await fetchHubSnapshot()
-    write(normalizeHub(snap))
-    remoteAvailable = true
-    setSyncStatus('remote')
-    return true
-  } catch {
-    remoteAvailable = false
-    setSyncStatus('local')
-    return false
-  }
-}
-
 export function getLlmHub(): DesktopLlmHub {
   return hub
-}
-
-export function getHubSyncStatus(): HubSyncStatus {
-  return syncStatus
 }
 
 export function subscribeLlmHub(listener: () => void): () => void {
@@ -274,44 +224,7 @@ export function useLlmHub(): DesktopLlmHub {
   return snapshot
 }
 
-let syncPromise: Promise<HubSyncStatus> | null = null
-
-/** 启动时鉴权并拉 Hub；远端成功则走 DB，否则本地。 */
-export function syncLlmHubFromRemote(): Promise<HubSyncStatus> {
-  if (syncPromise) return syncPromise
-  setSyncStatus('syncing')
-  syncPromise = (async () => {
-    await ensureDesktopAuth()
-    const ok = await refreshFromRemote()
-    return ok ? 'remote' : 'local'
-  })()
-  return syncPromise
-}
-
-/** 强制再拉一次快照（探活后刷新 enabled 状态）。 */
-export async function refreshLlmHubSnapshot(): Promise<boolean> {
-  await ensureDesktopAuth()
-  return refreshFromRemote()
-}
-
 type MutateResult = { ok: boolean; reason?: string }
-
-async function withRemoteOrLocal(
-  remote: () => Promise<void>,
-  local: () => MutateResult,
-): Promise<MutateResult> {
-  await syncLlmHubFromRemote()
-  if (remoteAvailable) {
-    try {
-      await remote()
-      await refreshFromRemote()
-      return { ok: true }
-    } catch (err) {
-      return { ok: false, reason: err instanceof Error ? err.message : '远端保存失败' }
-    }
-  }
-  return local()
-}
 
 export async function installFromPreset(input: InstallFromPresetInput): Promise<{
   ok: boolean
@@ -327,47 +240,35 @@ export async function installFromPreset(input: InstallFromPresetInput): Promise<
   }
   if (!baseUrl) return { ok: false, reason: 'Base URL 不能为空' }
 
-  const remoteResult = await withRemoteOrLocal(
-    async () => {
-      await apiInstallFromPreset({
-        presetId: input.presetId,
-        apiKey: input.apiKey,
-        name: input.name,
-        baseUrl: input.baseUrl,
-        modelId: input.modelId,
-        temperature: input.temperature,
-      })
-    },
-    () => {
-      const stamp = now()
-      const temperature = clampTemperature(input.temperature)
-      const provider: DesktopProvider = {
-        id: id(),
-        name: (input.name ?? preset.name).trim() || preset.name,
-        presetId: preset.id,
-        baseUrl,
-        apiKey: input.apiKey?.trim() ?? '',
-        wireFormat: preset.wireFormat,
-        authStrategy: preset.authStrategy,
-        ...(temperature !== undefined ? { temperature } : {}),
-        websiteUrl: preset.websiteUrl,
-        category: preset.category,
-        createdAt: stamp,
-        updatedAt: stamp,
-      }
-      const model = makeModel(provider.id, (input.modelId ?? preset.defaultModel).trim(), {
-        presetId: preset.id,
-        wireFormat: preset.wireFormat,
-      })
-      write({
-        ...hub,
-        providers: [...hub.providers, provider],
-        models: [...hub.models, model],
-        activeModelId: hub.activeModelId ?? model.id,
-      })
-      return { ok: true }
-    },
-  )
+  const remoteResult = await (() => {
+    const stamp = now()
+    const temperature = clampTemperature(input.temperature)
+    const provider: DesktopProvider = {
+      id: id(),
+      name: (input.name ?? preset.name).trim() || preset.name,
+      presetId: preset.id,
+      baseUrl,
+      apiKey: input.apiKey?.trim() ?? '',
+      wireFormat: preset.wireFormat,
+      authStrategy: preset.authStrategy,
+      ...(temperature !== undefined ? { temperature } : {}),
+      websiteUrl: preset.websiteUrl,
+      category: preset.category,
+      createdAt: stamp,
+      updatedAt: stamp,
+    }
+    const model = makeModel(provider.id, (input.modelId ?? preset.defaultModel).trim(), {
+      presetId: preset.id,
+      wireFormat: preset.wireFormat,
+    })
+    write({
+      ...hub,
+      providers: [...hub.providers, provider],
+      models: [...hub.models, model],
+      activeModelId: hub.activeModelId ?? model.id,
+    })
+    return { ok: true }
+  })()
   if (!remoteResult.ok) return remoteResult
   const provider =
     hub.providers.find((item) => item.presetId === input.presetId) ??
@@ -387,41 +288,36 @@ export async function installCustom(input: InstallCustomInput): Promise<{
   if (!name) return { ok: false, reason: '名称不能为空' }
   if (!baseUrl) return { ok: false, reason: 'Base URL 不能为空' }
 
-  const result = await withRemoteOrLocal(
-    async () => {
-      await apiInstallCustom(input)
-    },
-    () => {
-      const stamp = now()
-      const temperature = clampTemperature(input.temperature)
-      const provider: DesktopProvider = {
-        id: id(),
-        name,
-        baseUrl,
-        apiKey: input.apiKey?.trim() ?? '',
-        wireFormat: input.wireFormat,
-        authStrategy: input.authStrategy,
-        ...(temperature !== undefined ? { temperature } : {}),
-        category: 'custom',
-        createdAt: stamp,
-        updatedAt: stamp,
-      }
-      const models = [...hub.models]
-      let model: DesktopModel | undefined
-      const initial = input.initialModelId?.trim()
-      if (initial) {
-        model = makeModel(provider.id, initial, { wireFormat: input.wireFormat })
-        models.push(model)
-      }
-      write({
-        ...hub,
-        providers: [...hub.providers, provider],
-        models,
-        activeModelId: hub.activeModelId ?? model?.id ?? null,
-      })
-      return { ok: true }
-    },
-  )
+  const result = await (() => {
+    const stamp = now()
+    const temperature = clampTemperature(input.temperature)
+    const provider: DesktopProvider = {
+      id: id(),
+      name,
+      baseUrl,
+      apiKey: input.apiKey?.trim() ?? '',
+      wireFormat: input.wireFormat,
+      authStrategy: input.authStrategy,
+      ...(temperature !== undefined ? { temperature } : {}),
+      category: 'custom',
+      createdAt: stamp,
+      updatedAt: stamp,
+    }
+    const models = [...hub.models]
+    let model: DesktopModel | undefined
+    const initial = input.initialModelId?.trim()
+    if (initial) {
+      model = makeModel(provider.id, initial, { wireFormat: input.wireFormat })
+      models.push(model)
+    }
+    write({
+      ...hub,
+      providers: [...hub.providers, provider],
+      models,
+      activeModelId: hub.activeModelId ?? model?.id ?? null,
+    })
+    return { ok: true }
+  })()
   if (!result.ok) return result
   const provider = hub.providers.find((item) => item.name === name && item.baseUrl === baseUrl)
   const model = provider ? hub.models.find((item) => item.providerId === provider.id) : undefined
@@ -435,62 +331,49 @@ export async function updateProvider(
   const index = hub.providers.findIndex((item) => item.id === providerId)
   if (index < 0) return { ok: false, reason: '供应商不存在' }
 
-  const remotePatch: UpdateProviderInput = { ...patch }
-  if (isMaskedKey(patch.apiKey)) delete remotePatch.apiKey
-
-  return withRemoteOrLocal(
-    async () => {
-      await apiUpdateProvider(providerId, remotePatch)
-    },
-    () => {
-      const current = hub.providers[index]
-      const next: DesktopProvider = {
-        ...current,
-        name: patch.name?.trim() || current.name,
-        baseUrl: patch.baseUrl?.trim() || current.baseUrl,
-        apiKey:
-          patch.apiKey !== undefined && !isMaskedKey(patch.apiKey) ? patch.apiKey : current.apiKey,
-        wireFormat: patch.wireFormat ?? current.wireFormat,
-        authStrategy: patch.authStrategy ?? current.authStrategy,
-        temperature:
-          patch.temperature === null
-            ? undefined
-            : patch.temperature !== undefined
-              ? clampTemperature(patch.temperature)
-              : current.temperature,
-        updatedAt: now(),
-      }
-      if (next.temperature === undefined) delete next.temperature
-      const providers = [...hub.providers]
-      providers[index] = next
-      write({ ...hub, providers })
-      return { ok: true }
-    },
-  )
+  return (() => {
+    const current = hub.providers[index]
+    const next: DesktopProvider = {
+      ...current,
+      name: patch.name?.trim() || current.name,
+      baseUrl: patch.baseUrl?.trim() || current.baseUrl,
+      apiKey:
+        patch.apiKey !== undefined && !isMaskedKey(patch.apiKey) ? patch.apiKey : current.apiKey,
+      wireFormat: patch.wireFormat ?? current.wireFormat,
+      authStrategy: patch.authStrategy ?? current.authStrategy,
+      temperature:
+        patch.temperature === null
+          ? undefined
+          : patch.temperature !== undefined
+            ? clampTemperature(patch.temperature)
+            : current.temperature,
+      updatedAt: now(),
+    }
+    if (next.temperature === undefined) delete next.temperature
+    const providers = [...hub.providers]
+    providers[index] = next
+    write({ ...hub, providers })
+    return { ok: true }
+  })()
 }
 
 export async function removeProvider(providerId: string): Promise<MutateResult> {
   if (!hub.providers.some((item) => item.id === providerId)) {
     return { ok: false, reason: '供应商不存在' }
   }
-  return withRemoteOrLocal(
-    async () => {
-      await apiRemoveProvider(providerId)
-    },
-    () => {
-      const models = hub.models.filter((item) => item.providerId !== providerId)
-      const activeGone = hub.activeModelId
-        ? !models.some((item) => item.id === hub.activeModelId)
-        : false
-      write({
-        ...hub,
-        providers: hub.providers.filter((item) => item.id !== providerId),
-        models,
-        activeModelId: activeGone ? (models[0]?.id ?? null) : hub.activeModelId,
-      })
-      return { ok: true }
-    },
-  )
+  return (() => {
+    const models = hub.models.filter((item) => item.providerId !== providerId)
+    const activeGone = hub.activeModelId
+      ? !models.some((item) => item.id === hub.activeModelId)
+      : false
+    write({
+      ...hub,
+      providers: hub.providers.filter((item) => item.id !== providerId),
+      models,
+      activeModelId: activeGone ? (models[0]?.id ?? null) : hub.activeModelId,
+    })
+    return { ok: true }
+  })()
 }
 
 export async function addModel(
@@ -504,34 +387,29 @@ export async function addModel(
     return { ok: false, reason: '该供应商下已有同名模型' }
   }
 
-  const result = await withRemoteOrLocal(
-    async () => {
-      await apiAddModel(input)
-    },
-    () => {
-      const model = makeModel(provider.id, modelId, {
-        label: input.label,
-        enabled: input.enabled,
-        capabilities: input.capabilities,
-        presetId: provider.presetId,
-        wireFormat: provider.wireFormat,
-        contextTokens: input.contextTokens,
-        compressThresholdTokens: input.compressThresholdTokens,
-        maxOutputTokens: input.maxOutputTokens,
-        reasoningEnabled: input.reasoningEnabled,
-        reasoningDialect: input.reasoningDialect,
-        supportedReasoningEfforts: input.supportedReasoningEfforts,
-        defaultReasoningEffort: input.defaultReasoningEffort,
-        reasoningEffortMap: input.reasoningEffortMap,
-      })
-      write({
-        ...hub,
-        models: [...hub.models, model],
-        activeModelId: hub.activeModelId ?? model.id,
-      })
-      return { ok: true }
-    },
-  )
+  const result = await (() => {
+    const model = makeModel(provider.id, modelId, {
+      label: input.label,
+      enabled: input.enabled,
+      capabilities: input.capabilities,
+      presetId: provider.presetId,
+      wireFormat: provider.wireFormat,
+      contextTokens: input.contextTokens,
+      compressThresholdTokens: input.compressThresholdTokens,
+      maxOutputTokens: input.maxOutputTokens,
+      reasoningEnabled: input.reasoningEnabled,
+      reasoningDialect: input.reasoningDialect,
+      supportedReasoningEfforts: input.supportedReasoningEfforts,
+      defaultReasoningEffort: input.defaultReasoningEffort,
+      reasoningEffortMap: input.reasoningEffortMap,
+    })
+    write({
+      ...hub,
+      models: [...hub.models, model],
+      activeModelId: hub.activeModelId ?? model.id,
+    })
+    return { ok: true }
+  })()
   if (!result.ok) return result
   const model = hub.models.find(
     (item) => item.providerId === provider.id && item.modelId === modelId,
@@ -556,84 +434,67 @@ export async function updateModel(modelId: string, patch: UpdateModelInput): Pro
     return { ok: false, reason: '该供应商下已有同名请求模型 ID' }
   }
 
-  return withRemoteOrLocal(
-    async () => {
-      await apiUpdateModel(modelId, patch)
-    },
-    () => {
-      const next = normalizeModel({
-        ...current,
-        modelId: nextModelId,
-        label: patch.label !== undefined ? patch.label.trim() || nextModelId : current.label,
-        enabled: patch.enabled ?? current.enabled,
-        capabilities:
-          patch.capabilities !== undefined
-            ? normalizeCapabilities({ ...current.capabilities, ...patch.capabilities })
-            : current.capabilities,
-        contextTokens: patch.contextTokens ?? current.contextTokens,
-        compressThresholdTokens: patch.compressThresholdTokens ?? current.compressThresholdTokens,
-        maxOutputTokens: patch.maxOutputTokens ?? current.maxOutputTokens,
-        reasoningEnabled: patch.reasoningEnabled ?? current.reasoningEnabled,
-        reasoningDialect: patch.reasoningDialect ?? current.reasoningDialect,
-        supportedReasoningEfforts:
-          patch.supportedReasoningEfforts ?? current.supportedReasoningEfforts,
-        defaultReasoningEffort: patch.defaultReasoningEffort ?? current.defaultReasoningEffort,
-        reasoningEffortMap: patch.reasoningEffortMap ?? current.reasoningEffortMap,
-        updatedAt: now(),
-      })
-      const models = [...hub.models]
-      models[index] = next
-      write({ ...hub, models })
-      return { ok: true }
-    },
-  )
+  return (() => {
+    const next = normalizeModel({
+      ...current,
+      modelId: nextModelId,
+      label: patch.label !== undefined ? patch.label.trim() || nextModelId : current.label,
+      enabled: patch.enabled ?? current.enabled,
+      capabilities:
+        patch.capabilities !== undefined
+          ? normalizeCapabilities({ ...current.capabilities, ...patch.capabilities })
+          : current.capabilities,
+      contextTokens: patch.contextTokens ?? current.contextTokens,
+      compressThresholdTokens: patch.compressThresholdTokens ?? current.compressThresholdTokens,
+      maxOutputTokens: patch.maxOutputTokens ?? current.maxOutputTokens,
+      reasoningEnabled: patch.reasoningEnabled ?? current.reasoningEnabled,
+      reasoningDialect: patch.reasoningDialect ?? current.reasoningDialect,
+      supportedReasoningEfforts:
+        patch.supportedReasoningEfforts ?? current.supportedReasoningEfforts,
+      defaultReasoningEffort: patch.defaultReasoningEffort ?? current.defaultReasoningEffort,
+      reasoningEffortMap: patch.reasoningEffortMap ?? current.reasoningEffortMap,
+      updatedAt: now(),
+    })
+    const models = [...hub.models]
+    models[index] = next
+    write({ ...hub, models })
+    return { ok: true }
+  })()
 }
 
 export async function removeModel(modelId: string): Promise<MutateResult> {
   if (!hub.models.some((item) => item.id === modelId)) {
     return { ok: false, reason: '模型不存在' }
   }
-  return withRemoteOrLocal(
-    async () => {
-      await apiRemoveModel(modelId)
-    },
-    () => {
-      const models = hub.models.filter((item) => item.id !== modelId)
-      write({
-        ...hub,
-        models,
-        activeModelId: hub.activeModelId === modelId ? (models[0]?.id ?? null) : hub.activeModelId,
-      })
-      return { ok: true }
-    },
-  )
+  return (() => {
+    const models = hub.models.filter((item) => item.id !== modelId)
+    write({
+      ...hub,
+      models,
+      activeModelId: hub.activeModelId === modelId ? (models[0]?.id ?? null) : hub.activeModelId,
+    })
+    return { ok: true }
+  })()
 }
 
 export async function activateModel(modelId: string): Promise<MutateResult> {
   if (!hub.models.some((item) => item.id === modelId)) {
     return { ok: false, reason: '模型不存在' }
   }
-  return withRemoteOrLocal(
-    async () => {
-      await apiActivateModel(modelId)
-    },
-    () => {
-      write({ ...hub, activeModelId: modelId })
-      return { ok: true }
-    },
-  )
+  return (() => {
+    write({ ...hub, activeModelId: modelId })
+    return { ok: true }
+  })()
 }
 
-/**
- * When gateway Hub is empty but TUI host already has a live model, seed a local
- * provider+model so ModelPicker shows the runtime truth (not「无模型」).
- */
+/** 本机目录里还没有 host 正在用的模型时，补一条，让选择器能看到它。 */
 export function ensureHostModelInHub(input: {
   model: string
   baseUrl?: string
   providerId?: string
   providerLabel?: string
   contextTokens?: number
+  compressThresholdTokens?: number
   wireFormat?: DesktopProvider['wireFormat']
 }): string | null {
   const modelId = input.model.trim()
@@ -665,6 +526,7 @@ export function ensureHostModelInHub(input: {
   const model = makeModel(provider.id, modelId, {
     label: modelId,
     contextTokens: input.contextTokens,
+    compressThresholdTokens: input.compressThresholdTokens,
     wireFormat: provider.wireFormat,
     reasoningEnabled: true,
   })

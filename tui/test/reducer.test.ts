@@ -58,6 +58,38 @@ describe('appReducer', () => {
     expect(s.blocks[2]).toMatchObject({ text: 'there' })
   })
 
+  it('append replaces tool run with matching done (parallel tools stay distinct)', () => {
+    let s = appReducer(initialState(), {
+      type: 'append',
+      block: { kind: 'tool', name: 'misc::echo', status: 'run', intent: 'a' },
+    })
+    s = appReducer(s, {
+      type: 'append',
+      block: { kind: 'tool', name: 'misc::calc', status: 'run', intent: 'b' },
+    })
+    s = appReducer(s, {
+      type: 'append',
+      block: { kind: 'tool', name: 'misc::echo', status: 'done', intent: 'a', output: 'hi' },
+    })
+    s = appReducer(s, {
+      type: 'append',
+      block: { kind: 'tool', name: 'misc::calc', status: 'done', intent: 'b', output: '1' },
+    })
+    expect(s.blocks).toHaveLength(2)
+    expect(s.blocks[0]).toMatchObject({
+      kind: 'tool',
+      name: 'misc::echo',
+      status: 'done',
+      output: 'hi',
+    })
+    expect(s.blocks[1]).toMatchObject({
+      kind: 'tool',
+      name: 'misc::calc',
+      status: 'done',
+      output: '1',
+    })
+  })
+
   it('setAgentState updates the pill', () => {
     const s = appReducer(initialState(), { type: 'setAgentState', state: 'run' })
     expect(s.agentState).toBe('run')

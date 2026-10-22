@@ -1,27 +1,80 @@
 /**
  * Headless TUI kernel session for desktop (and other non-Ink hosts).
- * Wraps `kernelFeed` + core module bootstrap — same stack as `app.tsx`, without UI.
+ * Wraps `kernelFeed` + core module bootstrap + UI-plugin loader — same stack as
+ * `app.tsx`, without Ink. Plugin UI half is evaluated in the browser; this
+ * process owns tools / modules / MCP (`api.capabilities.tools|modules|servers`).
  */
-import { join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { bootstrap } from '../core/bootstrap.js'
 import { loadCoreManager } from '../core/manager-loader.js'
-import { resolveConfigDir, loadConfig, type AppConfig } from '../config/index.js'
+import { loadConfig, saveConfig, type AppConfig } from '../config/index.js'
 import { kernelFeed, type Feed } from '../feed/feed.js'
 import type { AgentEvent } from '../feed/events.js'
+import {
+  loadPlugins,
+  pluginFilePath,
+  type PluginControl,
+  type PluginEntry,
+} from '../plugin/loader.js'
+import { createHeadlessPluginHost } from '../plugin/host.js'
+import { EMPTY_MODULE_HANDLE } from '../plugin/loader.js'
+import { EMPTY_TOOL_HANDLE } from '../plugin/tool-handle.js'
+import { setSlashScanner } from '../plugin/slash-scan-bridge.js'
+
+/** Repo-shipped desktop demos: `desktop/agent-desktop/src/plugins/*.plugin.mjs`. */
+function bundledDesktopPluginsDir(): string | null {
+  const here = dirname(fileURLToPath(import.meta.url))
+  // tui/src/host → repo root
+  const candidate = resolve(here, '../../../desktop/agent-desktop/src/plugins')
+  return existsSync(candidate) ? candidate : null
+}
 
 export type HostSession = {
   feed: Feed
   ready: Promise<void>
+  /** Loader control once ready; null until boot finishes or if load failed. */
+  plugins: () => PluginControl | null
+  /** Absolute source text for FE UI-half dynamic import. */
+  pluginSource(
+    name: string,
+  ): { ok: true; name: string; source: string } | { ok: false; reason: string }
+  /**
+   * Serve a file from a known plugin directory (plugin entry or sibling helper).
+   * Used by the browser UI half as real ESM so relative imports resolve.
+   */
+  pluginModule(
+    file: string,
+  ): { ok: true; file: string; body: string; contentType: string } | { ok: false; reason: string }
+  pluginFiles(): PluginEntry[]
+  setPluginEnabled(name: string, enabled: boolean): Promise<{ ok: boolean; reason?: string }>
+  reloadPlugin(name: string): Promise<{ ok: boolean; reason?: string }>
   subscribe(cb: (e: AgentEvent) => void): () => void
+  permissions(): { shellBlacklist: string[]; toolBlacklist: string[] }
+  setPermissions(next: { shellBlacklist?: string[]; toolBlacklist?: string[] }): {
+    ok: boolean
+    reason?: string
+  }
   dispose(): Promise<void>
 }
 
+/** Desktop host: a whitelist does not deny commands. An empty blacklist intercepts nothing. */
+export function loadDesktopConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const cfg = loadConfig(env)
+  cfg.shellPolicy.whitelist = []
+  return cfg
+}
+
 export function createHostSession(config?: AppConfig): HostSession {
-  const cfg = config ?? loadConfig()
+  const cfg = config ?? loadDesktopConfig()
   // agent-desktop / http-host always uses the full desktop-native tool surface
   const feed = kernelFeed(cfg, { mode: 'desktop' })
+  let pluginControl: PluginControl | null = null
+  let pluginsDispose: (() => void) | null = null
+
   const ready = (async () => {
-    const dir = join(resolveConfigDir(), 'plugins')
+    const dir = join(cfg.configDir, 'plugins')
     const boot = await bootstrap({
       loadManager: () => loadCoreManager(dir),
       registerFallback: (r) => feed.registerBuiltinModules?.(r),
@@ -31,15 +84,140 @@ export function createHostSession(config?: AppConfig): HostSession {
       reason: boot.reason,
       groups: boot.groups,
     })
+
+    const bundled = bundledDesktopPluginsDir()
+    const host = createHeadlessPluginHost()
+    const res = await loadPlugins({
+      dir,
+      ...(bundled ? { extraDirs: [bundled] } : {}),
+      host,
+      disabled: cfg.plugins.disabledPlugins,
+      servers: () => feed.pluginServers?.() ?? [],
+      addServer: (draft) =>
+        feed.addPlugin?.(draft) ?? Promise.resolve({ ok: false, reason: 'no hub' }),
+      modules: (name) => feed.pluginModules?.(name) ?? EMPTY_MODULE_HANDLE,
+      tools: (name) => feed.pluginTools?.(name) ?? EMPTY_TOOL_HANDLE,
+      removeStages: (name) => feed.dropPluginStages?.(name),
+      removeServers: (name) => {
+        feed.dropPluginServers?.(name)
+      },
+      // Host owns kernel halves; UI/extras run in the browser against the same file.
+      capabilities: { tools: true, modules: true, servers: true, ui: false, extras: false },
+    })
+    pluginControl = res.control
+    setSlashScanner(() => res.control.scanSlash())
+    pluginsDispose = res.dispose
+    for (const f of res.failed) {
+      process.stderr.write(`[tui-host] plugin ${f.file} failed: ${f.error}\n`)
+    }
+    if (res.loaded.length > 0) {
+      process.stderr.write(`[tui-host] plugins loaded: ${res.loaded.join(', ')}\n`)
+    }
   })()
+
+  function persistDisabled(): { ok: true } | { ok: false; reason: string } {
+    if (!pluginControl) return { ok: false, reason: 'plugin loader not ready' }
+    const off = pluginControl
+      .list()
+      .filter((e) => e.state === 'disabled')
+      .map((e) => e.name)
+    return saveConfig(cfg.configDir, { plugins: { disabledPlugins: off } })
+  }
+
+  function cleanList(value: string[] | undefined): string[] | undefined {
+    if (!value) return undefined
+    return value.map((item) => item.trim()).filter(Boolean)
+  }
 
   return {
     feed,
     ready,
+    permissions: () => ({
+      shellBlacklist: [...cfg.shellPolicy.blacklist],
+      toolBlacklist: [...cfg.toolBlacklist],
+    }),
+    setPermissions(next) {
+      const shellBlacklist = cleanList(next.shellBlacklist)
+      const toolBlacklist = cleanList(next.toolBlacklist)
+      if (shellBlacklist) cfg.shellPolicy.blacklist = shellBlacklist
+      if (toolBlacklist) cfg.toolBlacklist = toolBlacklist
+      const saved = saveConfig(cfg.configDir, {
+        ...(shellBlacklist ? { shellPolicy: { blacklist: shellBlacklist } } : {}),
+        ...(toolBlacklist ? { permissions: { toolBlacklist } } : {}),
+      })
+      if (!saved.ok) return saved
+      return { ok: true }
+    },
+    plugins: () => pluginControl,
+    pluginFiles: () => pluginControl?.list() ?? [],
+    pluginSource(name) {
+      const row = pluginControl?.list().find((e) => e.name === name)
+      if (!row) return { ok: false, reason: `no plugin named "${name}"` }
+      try {
+        const source = readFileSync(pluginFilePath(row), 'utf8')
+        return { ok: true, name, source }
+      } catch (err) {
+        return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+      }
+    },
+    pluginModule(file) {
+      const base = basename(file)
+      if (
+        !base ||
+        base !== file ||
+        base.includes('..') ||
+        file.includes('/') ||
+        file.includes('\\')
+      ) {
+        return { ok: false, reason: 'invalid module path' }
+      }
+      if (!/\.(mjs|js|cjs|json)$/i.test(base)) {
+        return { ok: false, reason: 'only .mjs/.js/.cjs/.json allowed' }
+      }
+      const dirs = [join(cfg.configDir, 'plugins'), bundledDesktopPluginsDir()].filter(
+        (d): d is string => Boolean(d),
+      )
+      for (const dir of dirs) {
+        const full = resolve(dir, base)
+        const root = resolve(dir)
+        if (!full.startsWith(root + '/') && full !== root) continue
+        if (!existsSync(full)) continue
+        try {
+          const body = readFileSync(full, 'utf8')
+          const contentType = base.endsWith('.json')
+            ? 'application/json; charset=utf-8'
+            : 'text/javascript; charset=utf-8'
+          return { ok: true, file: base, body, contentType }
+        } catch (err) {
+          return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+        }
+      }
+      return { ok: false, reason: `no plugin module named "${base}"` }
+    },
+    async setPluginEnabled(name, enabled) {
+      await ready
+      const control = pluginControl
+      if (!control) return { ok: false, reason: 'plugin loader not ready' }
+      const res = enabled ? await control.enable(name) : await control.disable(name)
+      if (res.ok) {
+        const saved = persistDisabled()
+        if (!saved.ok) return { ok: false, reason: saved.reason }
+      }
+      return res
+    },
+    async reloadPlugin(name) {
+      await ready
+      const control = pluginControl
+      if (!control) return { ok: false, reason: 'plugin loader not ready' }
+      return control.reload(name)
+    },
     subscribe(cb) {
       return feed.subscribe(cb)
     },
     async dispose() {
+      pluginsDispose?.()
+      pluginsDispose = null
+      pluginControl = null
       await feed.dispose?.()
       feed.cancel()
     },

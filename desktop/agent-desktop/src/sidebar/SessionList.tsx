@@ -1,29 +1,52 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   isTuiHostConnected,
+  tuiDeleteProject,
+  tuiDeleteSession,
   tuiNewSession,
   tuiPatchSessionMeta,
   tuiUpsertProject,
 } from '../agent/tui-bridge'
 import { emptySession } from '../fixtures'
+import { formatDuration, stepFromPhase } from '../main/RunStatus'
 import { useDesktop } from '../store'
 import { sortProjects, sortSessions } from './arrange'
 import { ItemActions } from './ItemActions'
-import { getSidebarPrefs, subscribeSidebarPrefs } from './prefs'
+import { getSidebarPrefs, setProjectExpanded, subscribeSidebarPrefs } from './prefs'
+import { ProjectIcon } from './ProjectIcon'
 import { RemoteIcon } from './RemoteIcon'
 import { SidebarArrange } from './SidebarArrange'
+
+/** Path / host under the project name (last two path segments, or remote host). */
+function projectWhere(location: string, kind: 'local' | 'remote'): string {
+  const raw = location.trim()
+  if (!raw) return kind === 'remote' ? '远程工作区' : '本地工作区'
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
+    const rest = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
+    return rest.split(/[/?#]/)[0] || raw
+  }
+  const parts = raw
+    .replace(/[/\\]+$/, '')
+    .split(/[/\\]/)
+    .filter(Boolean)
+  if (parts.length >= 2) return parts.slice(-2).join('/')
+  return parts[0] || (kind === 'remote' ? '远程工作区' : '本地工作区')
+}
 
 export function SessionList() {
   const { state, dispatch } = useDesktop()
   const prefs = useSyncExternalStore(subscribeSidebarPrefs, getSidebarPrefs, getSidebarPrefs)
   const projects = sortProjects(state.projects, state.sessions, prefs.arrange, prefs.showArchived)
+  /** Guard against ghost double-clicks flipping expand twice. */
+  const toggleLockRef = useRef(new Map<string, number>())
 
   const newChatInProject = (projectId: string) => {
+    setProjectExpanded(projectId, true)
     if (!isTuiHostConnected()) {
       dispatch({ type: 'add-session', session: emptySession(projectId) })
       return
     }
-    void tuiNewSession().then((created) => {
+    void tuiNewSession({ projectId, title: '新会话' }).then((created) => {
       const id = created.id
       if (id) void tuiPatchSessionMeta(id, { projectId, title: '新会话' })
       dispatch({
@@ -32,6 +55,8 @@ export function SessionList() {
       })
     })
   }
+
+  const expanded = new Set(prefs.expandedProjectIds)
 
   return (
     <div className="session-list">
@@ -42,23 +67,67 @@ export function SessionList() {
           prefs.arrange,
           prefs.showArchived,
         )
+        const open = expanded.has(project.id)
         return (
           <div
             key={project.id}
-            className={project.archived ? 'project-block archived' : 'project-block'}
+            className={
+              project.archived
+                ? open
+                  ? 'project-block archived'
+                  : 'project-block archived collapsed'
+                : open
+                  ? 'project-block'
+                  : 'project-block collapsed'
+            }
           >
-            <div className="group">
-              <span className="group-name">
-                {project.pinned ? <span className="pin-dot" title="已置顶" /> : null}
-                {project.name}
-                {project.archived ? <span className="tag">已归档</span> : null}
-              </span>
-              {project.kind === 'remote' ? (
-                <span className="remote" title="远程">
-                  <RemoteIcon />
-                  <i className="live" />
+            <div
+              className={`group project-head${project.kind === 'remote' ? ' remote-kind' : ''}${
+                open ? ' open' : ''
+              }`}
+            >
+              <button
+                type="button"
+                className="project-toggle"
+                aria-expanded={open}
+                title={open ? '折叠对话' : '展开对话'}
+                onClick={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  const now = Date.now()
+                  const until = toggleLockRef.current.get(project.id) ?? 0
+                  if (now < until) return
+                  toggleLockRef.current.set(project.id, now + 220)
+                  // Drive from visible `open` so a second event cannot race-read prefs mid-flip.
+                  setProjectExpanded(project.id, !open)
+                }}
+              >
+                <span className="project-chevron" aria-hidden>
+                  <ChevronIcon />
                 </span>
-              ) : null}
+                <span
+                  className={`project-mark${project.kind === 'remote' ? ' remote' : ''}`}
+                  title={project.kind === 'remote' ? '远程工作区' : '本地工作区'}
+                >
+                  {project.kind === 'remote' ? <RemoteIcon /> : <ProjectIcon />}
+                  {project.kind === 'remote' ? <i className="live" /> : null}
+                </span>
+                <span className="group-meta">
+                  <span className="group-name">
+                    {project.pinned ? <span className="pin-dot" title="已置顶" /> : null}
+                    <span className="group-name-text">{project.name}</span>
+                    {project.archived ? <span className="tag">已归档</span> : null}
+                    {sessions.length > 0 ? (
+                      <span className="session-count" title={`${sessions.length} 条对话`}>
+                        {sessions.length}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="group-where" title={project.location || undefined}>
+                    {projectWhere(project.location, project.kind)}
+                  </span>
+                </span>
+              </button>
               <ItemActions
                 pinned={project.pinned}
                 archived={project.archived}
@@ -77,54 +146,116 @@ export function SessionList() {
                     archived: !project.archived,
                   })
                 }}
-                onDelete={() => dispatch({ type: 'delete-project', id: project.id })}
+                onDelete={() => {
+                  if (!confirm(`删除项目「${project.name}」及其对话？此操作不可恢复。`)) return
+                  dispatch({ type: 'delete-project', id: project.id })
+                  void tuiDeleteProject(project.id, { deleteSessions: true })
+                }}
               />
             </div>
-            {sessions.map((session) => (
-              <div
-                key={session.id}
-                className={
-                  session.id === state.activeSessionId
-                    ? session.archived
-                      ? 'row on archived'
-                      : 'row on'
-                    : session.archived
-                      ? 'row archived'
-                      : 'row'
-                }
-              >
-                <button
-                  type="button"
-                  className="row-main"
-                  onClick={() => dispatch({ type: 'select-session', id: session.id })}
+            <div className="project-sessions" hidden={!open} aria-hidden={!open}>
+              {sessions.map((session) => (
+                <div
+                  key={session.id}
+                  className={
+                    session.id === state.activeSessionId
+                      ? session.archived
+                        ? 'row on archived'
+                        : 'row on'
+                      : session.archived
+                        ? 'row archived'
+                        : 'row'
+                  }
                 >
-                  <span className="row-title">
-                    {session.pinned ? <span className="pin-dot" title="已置顶" /> : null}
-                    <span className="row-title-text">{session.title}</span>
-                    {session.archived ? <span className="tag">已归档</span> : null}
-                  </span>
-                  <span className="sub">{session.when}</span>
-                </button>
-                <ItemActions
-                  pinned={session.pinned}
-                  archived={session.archived}
-                  onPin={() => {
-                    dispatch({ type: 'toggle-session-pin', id: session.id })
-                    void tuiPatchSessionMeta(session.id, { pinned: !session.pinned })
-                  }}
-                  onArchive={() => {
-                    dispatch({ type: 'toggle-session-archive', id: session.id })
-                    void tuiPatchSessionMeta(session.id, { archived: !session.archived })
-                  }}
-                  onDelete={() => dispatch({ type: 'delete-session', id: session.id })}
-                />
-              </div>
-            ))}
-            {sessions.length === 0 ? <p className="empty-hint">暂无会话</p> : null}
+                  <button
+                    type="button"
+                    className="row-main"
+                    tabIndex={open ? 0 : -1}
+                    onClick={() => dispatch({ type: 'select-session', id: session.id })}
+                  >
+                    <span className="row-title">
+                      {session.pinned ? <span className="pin-dot" title="已置顶" /> : null}
+                      <span className="row-title-text">{session.title}</span>
+                      {session.archived ? <span className="tag">已归档</span> : null}
+                    </span>
+                    <span className="sub">
+                      {state.running && state.runningSessionId === session.id ? (
+                        <SessionRunStatus startedAt={state.runStartedAt} phase={state.runPhase} />
+                      ) : (
+                        session.when
+                      )}
+                    </span>
+                  </button>
+                  <ItemActions
+                    pinned={session.pinned}
+                    archived={session.archived}
+                    onPin={() => {
+                      dispatch({ type: 'toggle-session-pin', id: session.id })
+                      void tuiPatchSessionMeta(session.id, { pinned: !session.pinned })
+                    }}
+                    onArchive={() => {
+                      dispatch({ type: 'toggle-session-archive', id: session.id })
+                      void tuiPatchSessionMeta(session.id, { archived: !session.archived })
+                    }}
+                    onDelete={() => {
+                      if (!confirm(`删除对话「${session.title}」？此操作不可恢复。`)) return
+                      dispatch({ type: 'delete-session', id: session.id })
+                      void tuiDeleteSession(session.id)
+                    }}
+                  />
+                </div>
+              ))}
+              {sessions.length === 0 ? <p className="empty-hint">暂无会话</p> : null}
+            </div>
           </div>
         )
       })}
       {projects.length === 0 ? <p className="empty-hint">暂无项目</p> : null}
     </div>
+  )
+}
+
+/** Compact twin of the run status bar above the composer (spinner + phase + clock). */
+function SessionRunStatus({
+  startedAt,
+  phase,
+}: {
+  startedAt: number | null
+  phase: string | null
+}) {
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    setNow(Date.now())
+    const id = window.setInterval(() => setNow(Date.now()), 100)
+    return () => window.clearInterval(id)
+  }, [startedAt])
+
+  const label = (phase ? stepFromPhase(phase) : null) ?? '运行中'
+  return (
+    <span className="row-run" role="status" aria-live="polite">
+      <i className="run-status-spin" aria-hidden />
+      <span className="row-run-label">{label}</span>
+      {startedAt != null ? (
+        <span className="row-run-time">{formatDuration(Math.max(0, now - startedAt))}</span>
+      ) : null}
+    </span>
+  )
+}
+
+function ChevronIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M6 3.5 11 8 6 12.5" />
+    </svg>
   )
 }

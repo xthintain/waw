@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,7 +23,12 @@ type daemonConfig struct {
 	token     string
 	agentID   string
 	dialWS    string
+	// idleStop：控制面断开后，多久关闭全部 worker（保留 daemon）。默认 30m。
+	idleStop time.Duration
 }
+
+// defaultIdleStop：WAW 关闭后保留 worker 的宽限期。
+const defaultIdleStop = 30 * time.Minute
 
 // workerState：worker 子进程状态。
 type workerState string
@@ -58,8 +64,16 @@ type daemon struct {
 	mu            sync.Mutex
 	workerCmd     *exec.Cmd
 	workerPID     int
+	workerDone    chan struct{}
 	state         workerState
-	stopRequested bool // 显式 stop 后不自动重启
+	stopRequested bool // 不自动重启（空闲回收或显式 stop）
+	userStopped   bool // 显式 daemon_stop：跨重连也保持停止
+	idleTimer     *time.Timer
+	idleTimeout   time.Duration
+
+	// 测试注入：默认走真实进程。
+	startWorkerFn func(self string) error
+	killStraysFn  func()
 
 	cancels map[string]context.CancelFunc
 	frames  frameWriter
@@ -82,30 +96,159 @@ func runDaemon(cfg daemonConfig) error {
 	if err != nil {
 		return err
 	}
-	d := &daemon{
-		cfg:           cfg,
-		daemonAgentID: cfg.agentID + ":daemon",
-		cancels:       make(map[string]context.CancelFunc),
-	}
-
-	// 连接控制面（agentId:daemon），常驻
 	if cfg.dialWS == "" {
 		return fmt.Errorf("daemon requires --dial-ws")
 	}
-	conn, err := dialDaemonWS(cfg.dialWS, cfg.token, d.daemonAgentID, cfg.workspace)
-	if err != nil {
-		return fmt.Errorf("daemon dial: %w", err)
+	idle := cfg.idleStop
+	if idle <= 0 {
+		idle = defaultIdleStop
 	}
-	d.frames = &synthFrameWriter{conn: conn}
-	defer conn.Close()
+	d := &daemon{
+		cfg:           cfg,
+		daemonAgentID: cfg.agentID + ":daemon",
+		state:         workerStopped,
+		idleTimeout:   idle,
+		cancels:       make(map[string]context.CancelFunc),
+	}
 
-	// 启动 worker 子进程
+	// 常驻重连控制面。WAW 未启动时只等待，绝不派生 worker；断线后 worker 保留
+	// idleTimeout 宽限期，到期再由 daemon 统一回收（daemon 自身常驻负责唤醒）。
+	return d.superviseControlPlane(self)
+}
+
+// superviseControlPlane：控制面重连循环（daemon 的唯一阻塞点）。
+func (d *daemon) superviseControlPlane(self string) error {
+	backoff := time.Second
+	for {
+		conn, err := dialDaemonWS(d.cfg.dialWS, d.cfg.token, d.daemonAgentID, d.cfg.workspace)
+		if err != nil {
+			// WAW 不在线：保持 daemon 常驻，worker 不启动也不重试拉起。
+			fmt.Fprintf(os.Stderr, "[daemon] control plane unavailable: %v; worker stays stopped\n", err)
+			time.Sleep(backoff)
+			if backoff < 30*time.Second {
+				backoff *= 2
+				if backoff > 30*time.Second {
+					backoff = 30 * time.Second
+				}
+			}
+			continue
+		}
+		backoff = time.Second
+		d.frames = &synthFrameWriter{conn: conn}
+		d.onControlPlaneConnected(self)
+		_ = d.serveWS(conn)
+		_ = conn.Close()
+		d.onControlPlaneDisconnected()
+	}
+}
+
+// onControlPlaneConnected：取消回收计时，并唤醒 worker（显式 stop 的除外）。
+func (d *daemon) onControlPlaneConnected(self string) {
+	d.mu.Lock()
+	if d.idleTimer != nil {
+		d.idleTimer.Stop()
+		d.idleTimer = nil
+	}
+	if !d.userStopped {
+		// 控制面回来了：允许 worker 在退出后自动重启。
+		d.stopRequested = false
+	}
+	userStopped := d.userStopped
+	active := d.workerCmd != nil || d.state == workerRunning || d.state == workerStarting
+	d.mu.Unlock()
+	if userStopped || active {
+		return
+	}
 	if err := d.startWorker(self); err != nil {
-		return err
+		fmt.Fprintf(os.Stderr, "[daemon] wake worker failed: %v\n", err)
 	}
+}
 
-	// 服务 daemon RPC（在主 goroutine 阻塞）
-	return d.serveWS(conn)
+// onControlPlaneDisconnected：起 30 分钟回收计时；期间不重启 worker。
+func (d *daemon) onControlPlaneDisconnected() {
+	d.mu.Lock()
+	// WAW 不在线时 worker 即使退出也不许自动拉起——否则会变成 500ms 一次的重启循环。
+	d.stopRequested = true
+	if d.idleTimeout <= 0 {
+		d.mu.Unlock()
+		return
+	}
+	if d.idleTimer != nil {
+		d.idleTimer.Stop()
+	}
+	d.idleTimer = time.AfterFunc(d.idleTimeout, d.reclaimIdleWorkers)
+	d.mu.Unlock()
+	fmt.Fprintf(
+		os.Stderr,
+		"[daemon] control plane disconnected; workers will stop in %s (daemon stays)\n",
+		d.idleTimeout,
+	)
+}
+
+// reclaimIdleWorkers：宽限期结束，关闭所有 worker，只保留 daemon。
+func (d *daemon) reclaimIdleWorkers() {
+	d.mu.Lock()
+	d.idleTimer = nil
+	d.mu.Unlock()
+	fmt.Fprintln(os.Stderr, "[daemon] idle timeout: stopping all workers, daemon stays resident")
+	d.stopWorker()
+	d.killStrayWorkers()
+}
+
+// killStrayWorkers：清掉同一 binary 的其它 agent 进程（worker / 历史遗留），保留 daemon。
+func (d *daemon) killStrayWorkers() {
+	if d.killStraysFn != nil {
+		d.killStraysFn()
+		return
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return
+	}
+	killStrayRemoteAgents(self)
+}
+
+// killStrayRemoteAgents：Linux 下扫描 /proc，杀掉同一 binary 的所有非 daemon 进程。
+// 其它平台找不到 /proc 时静默跳过（直接子进程已由 stopWorker 处理）。
+func killStrayRemoteAgents(self string) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid == os.Getpid() {
+			continue
+		}
+		exe, err := os.Readlink("/proc/" + entry.Name() + "/exe")
+		if err != nil || exe != self {
+			continue
+		}
+		raw, err := os.ReadFile("/proc/" + entry.Name() + "/cmdline")
+		if err != nil {
+			continue
+		}
+		isDaemon := false
+		for _, arg := range strings.Split(string(raw), "\x00") {
+			if arg == "--daemon" {
+				isDaemon = true
+				break
+			}
+		}
+		// 守护进程常驻负责唤醒；其余（worker / stdio / 遗留进程）都回收。
+		if isDaemon {
+			continue
+		}
+		p, err := os.FindProcess(pid)
+		if err != nil {
+			continue
+		}
+		_ = p.Signal(syscall.SIGTERM)
+		go func(p *os.Process) {
+			time.Sleep(2 * time.Second)
+			_ = p.Kill()
+		}(p)
+	}
 }
 
 func dialDaemonWS(wsURL, token, agentID, workspace string) (*websocket.Conn, error) {
@@ -139,6 +282,17 @@ func dialDaemonWS(wsURL, token, agentID, workspace string) (*websocket.Conn, err
 
 // startWorker：派生 worker 子进程（同一 binary, --daemon-worker）。
 func (d *daemon) startWorker(self string) error {
+	if d.startWorkerFn != nil {
+		if err := d.startWorkerFn(self); err != nil {
+			return err
+		}
+		d.mu.Lock()
+		d.state = workerRunning
+		d.stopRequested = false
+		d.workerDone = make(chan struct{})
+		d.mu.Unlock()
+		return nil
+	}
 	args := []string{
 		"--daemon-worker",
 		"--workspace", d.cfg.workspace,
@@ -152,60 +306,75 @@ func (d *daemon) startWorker(self string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	done := make(chan struct{})
 	d.mu.Lock()
 	d.workerCmd = cmd
 	d.workerPID = cmd.Process.Pid
+	d.workerDone = done
 	d.state = workerRunning
 	d.stopRequested = false
 	d.mu.Unlock()
-	go d.superviseWorker(cmd)
+	go d.superviseWorker(cmd, done)
 	return nil
 }
 
 // superviseWorker：等待 worker 退出；非显式停止则自动重启。
-func (d *daemon) superviseWorker(cmd *exec.Cmd) {
+func (d *daemon) superviseWorker(cmd *exec.Cmd, done chan struct{}) {
 	err := cmd.Wait()
+	close(done)
 	d.mu.Lock()
 	current := d.workerCmd == cmd
-	d.workerCmd = nil
-	d.workerPID = 0
-	if !d.stopRequested && current && d.state != workerStopped {
-		// 未收到显式 stop：自动重启
-		d.mu.Unlock()
+	restart := !d.stopRequested && current && d.state != workerStopped
+	if current {
+		d.workerCmd = nil
+		d.workerPID = 0
+		d.workerDone = nil
+	}
+	if restart {
+		d.state = workerStarting
+	} else if current {
+		d.state = workerStopped
+	}
+	d.mu.Unlock()
+
+	if restart {
 		time.Sleep(500 * time.Millisecond)
 		self, _ := os.Executable()
 		if rErr := d.startWorker(self); rErr != nil {
 			d.mu.Lock()
 			d.state = workerStopped
-			_ = err
 			d.mu.Unlock()
 		}
-		return
 	}
-	d.mu.Unlock()
 	_ = err
 }
 
 // stopWorker：显式停止 worker（保留 daemon）。
 func (d *daemon) stopWorker() bool {
 	d.mu.Lock()
-	if d.workerCmd != nil && d.workerCmd.Process != nil {
-		// 先 SIGTERM，随后 SIGKILL 兜底
-		_ = d.workerCmd.Process.Signal(syscall.SIGTERM)
-		go func(p *os.Process, cmd *exec.Cmd) {
-			done := make(chan struct{})
-			go func() { _ = cmd.Wait(); close(done) }()
-			select {
-			case <-done:
-			case <-time.After(2 * time.Second):
-				_ = p.Kill()
-			}
-		}(d.workerCmd.Process, d.workerCmd)
-	}
+	cmd := d.workerCmd
+	done := d.workerDone
 	d.state = workerStopped
 	d.stopRequested = true
 	d.workerPID = 0
 	d.mu.Unlock()
+
+	if cmd != nil && cmd.Process != nil {
+		// 先 SIGTERM，随后 SIGKILL 兜底
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		go func(p *os.Process, done chan struct{}) {
+			if done != nil {
+				select {
+				case <-done:
+					return
+				case <-time.After(2 * time.Second):
+				}
+			} else {
+				time.Sleep(2 * time.Second)
+			}
+			_ = p.Kill()
+		}(cmd.Process, done)
+	}
 	return true
 }
 
@@ -268,10 +437,14 @@ func (d *daemon) handleDaemonRPC(req request) error {
 		d.mu.Unlock()
 		return d.writeResp(response{ID: req.ID, OK: true, Result: st})
 	case "daemon_stop":
+		d.mu.Lock()
+		d.userStopped = true
+		d.mu.Unlock()
 		d.stopWorker()
 		return d.writeResp(response{ID: req.ID, OK: true, Result: map[string]string{"worker": "stopped"}})
 	case "daemon_start":
 		d.mu.Lock()
+		d.userStopped = false
 		already := d.workerCmd != nil && d.state == workerRunning
 		d.mu.Unlock()
 		if already {
@@ -286,6 +459,9 @@ func (d *daemon) handleDaemonRPC(req request) error {
 		}
 		return d.writeResp(response{ID: req.ID, OK: true, Result: map[string]string{"worker": "started"}})
 	case "daemon_restart":
+		d.mu.Lock()
+		d.userStopped = false
+		d.mu.Unlock()
 		d.stopWorker()
 		self, err := os.Executable()
 		if err != nil {

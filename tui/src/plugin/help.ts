@@ -45,6 +45,11 @@ export const PLUGIN_API_SURFACE: ApiGroup[] = [
     group: 'identity',
     entries: [
       { sig: 'api.name', note: 'the plugin file’s name, without `.plugin.mjs`', keys: ['name'] },
+      {
+        sig: 'api.capabilities',
+        note: 'which halves this process wires: { tools, modules, servers, ui, extras } — desktop splits kernel (host) and UI (browser)',
+        keys: ['capabilities', 'capabilities.tools', 'capabilities.ui'],
+      },
     ],
   },
   {

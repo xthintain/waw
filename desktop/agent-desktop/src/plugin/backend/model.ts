@@ -11,7 +11,7 @@ import type { ReactNode } from 'react'
 export type PluginLifecycle = 'boot' | 'active' | 'done' | 'error'
 
 /** The layout slot a plugin UI mounts into. */
-export type PluginSlot = 'panel' | 'topbar' | 'overlay'
+export type PluginSlot = 'panel' | 'topbar' | 'overlay' | 'action'
 
 /** The edge a `panel` UI docks to (mirrors the layout-model Edge). */
 export type PluginEdge = 'left' | 'right' | 'bottom'
@@ -100,6 +100,12 @@ export interface MountRequest {
   render: PluginUIRender
   lifecycle: PluginLifecycle
   pids?: number[]
+  /**
+   * Paint into the slot now. Omitted means registered but closed.
+   * A factory that mounts at boot must not redecorate the sidebar; a command
+   * the user just ran passes `open: true`.
+   */
+  open?: boolean
 }
 
 /**

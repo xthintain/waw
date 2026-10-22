@@ -1,3 +1,4 @@
+import { isReasoningEffort, REASONING_EFFORT_USAGE } from '../llm/reasoning'
 import type { SlashCommandDef } from './types'
 
 /** TUI slash commands — desktop runtime truth when using tui-host. */
@@ -33,7 +34,7 @@ export const TUI_SLASH_COMMANDS: SlashCommandDef[] = [
     name: 'reasoning',
     prefix: '/',
     description: '推理强度',
-    usage: '/reasoning [off|low|medium|high]',
+    usage: `/reasoning [${REASONING_EFFORT_USAGE}]`,
     category: 'builtin',
     implemented: true,
     argsRequired: false,
@@ -134,8 +135,11 @@ export function dispatchTuiSlash(name: string, args: string): TuiSlashResult {
       return { kind: 'compact' }
     case 'reasoning': {
       const effort = (args.trim().split(/\s+/)[0] || 'medium').toLowerCase()
-      if (!['off', 'low', 'medium', 'high'].includes(effort)) {
-        return { kind: 'error', message: '用法：/reasoning [off|low|medium|high]' }
+      if (!isReasoningEffort(effort)) {
+        return {
+          kind: 'error',
+          message: `用法：/reasoning [${REASONING_EFFORT_USAGE}]`,
+        }
       }
       return { kind: 'reasoning', effort }
     }

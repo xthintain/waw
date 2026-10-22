@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { runShell, isWatchCommand, shellQuote } from './run-shell.js'
+import { runShell, isWatchCommand, isBackgroundShellCommand, shellQuote } from './run-shell.js'
 
 describe('runShell', () => {
   it('executes a command and returns stdout', async () => {
@@ -125,6 +125,48 @@ describe('the POSIX shell is actually selectable', () => {
     },
     15_000,
   )
+
+  it.runIf(process.platform !== 'win32')(
+    'interrupt kills the foreground command and leaves a background job',
+    async () => {
+      const ac = new AbortController()
+      const pending = runShell({
+        command: 'sleep 40 >/dev/null 2>&1 & echo $!; sleep 40',
+        signal: ac.signal,
+        timeoutMs: 20_000,
+      })
+      setTimeout(() => ac.abort(), 200)
+      const started = Date.now()
+      const r = await pending
+      expect(Date.now() - started).toBeLessThan(4_000)
+      expect(r.timedOut).toBe(true)
+      const pid = Number(r.stdout.trim().split(/\s+/)[0])
+      expect(pid).toBeGreaterThan(1)
+      let alive = true
+      try {
+        process.kill(pid, 0)
+      } catch {
+        alive = false
+      }
+      expect(alive).toBe(true)
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        /* already gone */
+      }
+    },
+    15_000,
+  )
+})
+
+describe('isBackgroundShellCommand', () => {
+  it('treats a trailing job-control ampersand as a background tool', () => {
+    expect(isBackgroundShellCommand('sleep 30 &')).toBe(true)
+    expect(isBackgroundShellCommand('sleep 30 >/dev/null 2>&1 &')).toBe(true)
+    expect(isBackgroundShellCommand('echo a && echo b')).toBe(false)
+    expect(isBackgroundShellCommand('sleep 30 & echo started')).toBe(false)
+    expect(isBackgroundShellCommand('sleep 30 & echo spawned; wait')).toBe(false)
+  })
 })
 
 describe('isWatchCommand', () => {

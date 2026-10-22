@@ -7,15 +7,35 @@ import {
 } from './shell-policy.js'
 import { platformName, resolveShellTarget, shellHint } from './shell-target.js'
 
+export const TOOL_APPROVAL_REQUIRED = '__waw_tool_approval_required__' as const
+
+export interface ToolApprovalRequiredPayload {
+  [TOOL_APPROVAL_REQUIRED]: true
+  tool: string
+  matchedRule: string
+}
+
+export function isToolApprovalRequiredPayload(
+  value: unknown,
+): value is ToolApprovalRequiredPayload {
+  if (!value || typeof value !== 'object') return false
+  const o = value as Record<string, unknown>
+  return (
+    o[TOOL_APPROVAL_REQUIRED] === true &&
+    typeof o.tool === 'string' &&
+    typeof o.matchedRule === 'string'
+  )
+}
+
 export interface ToolApprovalRequest {
   hitl: {
     id: string
     callId: string
-    kind: 'shell_approval'
+    kind: 'shell_approval' | 'tool_approval'
     prompt: string
-    shell: { command: string; matchedRule: string }
+    shell?: { command: string; matchedRule: string }
   }
-  retryCtx: Pick<ToolContext, 'bypassShellBlacklist'>
+  retryCtx: Pick<ToolContext, 'bypassShellBlacklist' | 'bypassToolBlacklist'>
   denyText: string
 }
 
@@ -42,9 +62,23 @@ function shellGate(callId: string, approval: ShellApprovalRequiredPayload): Tool
   }
 }
 
-/** Detect a shell_approval marker in a tool result and build the HITL request. */
+function toolGate(callId: string, approval: ToolApprovalRequiredPayload): ToolApprovalRequest {
+  return {
+    hitl: {
+      id: callId,
+      callId,
+      kind: 'tool_approval',
+      prompt: `Tool "${approval.tool}" matched the blacklist rule "${approval.matchedRule}". Run it anyway?`,
+    },
+    retryCtx: { bypassToolBlacklist: true },
+    denyText: `user denied tool (blacklist: ${approval.matchedRule}): ${approval.tool}`,
+  }
+}
+
+/** Detect a blacklist marker in a tool result and build the HITL request. */
 export function detectToolApproval(callId: string, payload: unknown): ToolApprovalRequest | null {
   if (isShellApprovalRequiredPayload(payload)) return shellGate(callId, payload)
+  if (isToolApprovalRequiredPayload(payload)) return toolGate(callId, payload)
   return null
 }
 

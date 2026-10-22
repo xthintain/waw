@@ -103,7 +103,9 @@ describe('a handler that throws is a tool error, not a run failure', () => {
       events.push(e)
 
     const blocks = events.filter((e) => e.type === 'block').map((e) => e.block)
-    const tool = blocks.find((b) => b.kind === 'tool')
+    const tool = blocks.find(
+      (b) => b.kind === 'tool' && (b.status === 'done' || b.status === 'err'),
+    )
     expect(tool).toMatchObject({ kind: 'tool', status: 'err' })
     expect(tool && 'output' in tool ? tool.output : '').toContain('the disk is full')
     // The failure is THIS tool's, not the run's.

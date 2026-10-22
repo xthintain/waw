@@ -1,6 +1,15 @@
 # 插件前端扩展接口 · 契约设计
 
-本文只定 **agent-desktop 前端消费面**的三个插件贡献点接口：背景、快捷键、设置栏目。插件加载器 / 沙箱 / 生命周期属后续设计，不在本篇。视觉稿（SVG）在契约确认后再出。与 `command-settings.md` 的关系：那篇定命令栏与设置本体的交互，本篇定插件往这两个面里注入内容的 API。不接后端，演示走 fixture。
+本文定 **agent-desktop 插件契约**：同一 `*.plugin.mjs` 双运行时（tui-host 内核半 + 浏览器 UI 半），以及 FE 消费的三个贡献点（背景、快捷键、设置栏目）。与 `command-settings.md` 的关系：那篇定命令栏与设置本体的交互，本篇定插件往这两个面里注入内容的 API。
+
+## 双运行时（与 TUI 对齐）
+
+| 进程                 | `api.capabilities`          | 职责                                                                    |
+| -------------------- | --------------------------- | ----------------------------------------------------------------------- |
+| tui-host `:5191`     | `tools` `modules` `servers` | `tools.register` / `addServer` / `insertStage`；`GET /tools` 为目录真相 |
+| 浏览器 agent-desktop | `ui` `extras`               | `mount` / `command` / `settingsSection` / `backgrounds`                 |
+
+作者按 flags 分支；禁止把浏览器里的 `tools.register` 当成已接入 agent。安装目录：`~/.waw/tui/plugins/`（及 bundled `desktop/agent-desktop/src/plugins/`）。Host：`GET /plugin-files`、`GET /plugin-source/:name`、`POST /plugins/control`。
 
 ## 注册入口（插件拿到的唯一对象）
 
@@ -79,6 +88,31 @@ export interface CommandContribution {
 
 **消费面**：设置 → 快捷键（内置组 + 「来自插件」组 + 冲突行）；命令栏「插件」分组；`DesktopProvider` 挂一个 keydown effect 按 registry 分发。
 
+## 2.1 斜杠命令
+
+插件支持斜杠，当且仅当模块导出 `slash`（数组，或返回数组的同步函数）。桌面加载插件时读这一次并登记；没有该导出就不注册。模型要再检测时调用内置工具 `slash::scan`（重新 import，不重跑工厂）。`plugin::reload` 只重连插件服务器，不做这件事。
+
+```js
+export const slash = [
+  {
+    name: 'note', // 不含 /；^[a-z][a-z0-9-]{0,31}$
+    description: '在侧栏记一条',
+    usage: '/note <文本>',
+    argsRequired: true,
+    run(args) {
+      return `已记录：${args}`
+    },
+  },
+]
+```
+
+- 内置名（`/new`、`/help`、`/goal` 等）冲突则丢弃该条。
+- 同一插件内重名、缺 description、缺 `run` 的条目丢弃。插件之间同名，先加载者保留。
+- `run` 返回字符串时作为本地回复；返回空则只执行动作。
+- 补全：无查询时内置在前、插件命令附在后面；有查询时插件命中排在内置前面。匹配是名字前缀或描述包含。
+- 回车：先走内置 `dispatchTuiSlash`；未命中再执行已登记的 `run(args)`。
+- `slash::scan` 的结果列出名字；浏览器看到这次工具调用后自己再读 `slash` 导出，把 `run` 绑进输入框。host 不执行 `run`。
+
 ## 3. 设置栏目接口
 
 ```ts
@@ -114,35 +148,28 @@ export interface SettingsSectionContribution {
 - 值持久化：`localStorage['waw:plugin:settings:{pluginId}']`（JSON，按 `field.id` 存值）；读失败或缺键用 `default`。
 - 插件注销时其设置节与存储键一并移除（存储键保留由实现决定，接口层不暴露删除 API）。
 
-## 演示 fixture（走完整 loader 路径）
+## 演示插件
 
-`src/plugins/demo.plugin.mjs`：单文件、default export factory、零 import，一张渐变图（data: url）+ `Ctrl+Alt+B` 切换背景 + 一个设置节（三个字段：toggle 启用演示背景、segmented 遮罩档、input 标签）+ 一个 `api.mount` 面板。它经 TUI 移植的 loader 加载，兼作 loader 回归样例（旧的 `demo-fixture.ts` 编程式注册已删除）。
+`src/plugins/remote-agent.plugin.mjs`：按 `capabilities` 分支——host 注册 `remote::ping` / `remote::daemon`，浏览器挂面板 + 设置节 + 命令。兼作双运行时回归样例。
 
 ## 实现落点（现状）
 
-| 文件                             | 角色                                                              |
-| -------------------------------- | ----------------------------------------------------------------- |
-| `src/plugin/types.ts`            | 契约类型（BackgroundImage / CommandContribution / SettingsField） |
-| `src/plugin/registry.ts`         | 贡献注册表（upsert/remove + `useSyncExternalStore` 订阅）         |
-| `src/plugin/backend/`            | **TUI 插件后端移植**（见下）                                      |
-| `src/plugins/demo.plugin.mjs`    | 演示插件（loader 路径回归样例）                                   |
-| `src/store.tsx`                  | `background` 选择 + keydown 分发 + boot 装配                      |
-| `src/components/Settings.tsx`    | 通用加背景/遮罩行；快捷键合并插件组；插件节渲染；loader 行开关    |
-| `src/command/CommandPalette.tsx` | 「插件」命令分组 + 背景切换命令                                   |
-| `src/overlays.css`               | `.chat-page` 背景层 + 遮罩层；冲突键帽红样式；插件面板            |
-| `src/sidebar/PluginSlot.tsx`     | 渲染 `api.mount` 的 panel（render 查 render-registry）            |
+| 文件                                  | 角色                                                              |
+| ------------------------------------- | ----------------------------------------------------------------- |
+| `src/plugin/types.ts`                 | 契约类型（BackgroundImage / CommandContribution / SettingsField） |
+| `src/plugin/registry.ts`              | 贡献注册表                                                        |
+| `src/plugin/backend/`                 | TUI 插件后端移植 + desktop extras + `capabilities`                |
+| `src/plugins/remote-agent.plugin.mjs` | 双运行时演示                                                      |
+| `tui/src/host/session.ts`             | host `loadPlugins`（内核半权威）                                  |
+| `src/components/Settings.tsx`         | 插件开关以 host 为准                                              |
+| `src/sidebar/PluginSlot.tsx`          | 渲染 `api.mount` panel                                            |
 
-### 后端移植（`src/plugin/backend/`，源自 `tui/src/plugin/`）
+### 后端（`src/plugin/backend/`）
 
-| 文件                   | 来源        | 适配（全部在前端侧）                                             |
-| ---------------------- | ----------- | ---------------------------------------------------------------- |
-| `model.ts` 等 4 个     | 原样拷贝    | 零改动（纯类型）                                                 |
-| `api.ts`               | `api.ts`    | UI kit：ink Box/Text → DOM div/span，`h`/hooks 不变              |
-| `loader.ts`            | `loader.ts` | 注入 `PluginSource`（Vite glob 代替 node:fs）；控制动词全保留    |
-| `host.ts`              | `host.ts`   | dispatch 目标换 `surface-store`（TUI 是 reducer）                |
-| `extras.ts`            | 新增        | TUI `PluginApi` 之上扩展三贡献点（backgrounds/command/settings） |
-| `sources.ts` `boot.ts` | 新增        | 打包源 + 启动装配 + loader 状态响应式暴露                        |
+| 文件                                   | 适配                                    |
+| -------------------------------------- | --------------------------------------- |
+| `api.ts`                               | DOM UI kit + `capabilities`             |
+| `loader.ts` / `sources.ts` / `boot.ts` | host 源优先；UI 半不接 tools            |
+| `extras.ts`                            | backgrounds / command / settingsSection |
 
-后端契约（factory(api)、mount/status/unmount、enable/disable/reload、撞键规则）与 TUI 一致；接口冲突一律改前端。
-
-无新增依赖；不接服务端后端（plugin hub 接入留待后续，`addServer` 目前返回拒绝说明）。
+浏览器侧 `tools.register` / `addServer` 拒绝并指向 host；host 走真实 PluginHub。

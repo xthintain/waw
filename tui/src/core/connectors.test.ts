@@ -33,6 +33,7 @@ function deps(off: string[] = [], over: Record<string, unknown> = {}) {
     registry: registryWith(ALL, off),
     compaction: {
       compact: vi.fn(() => ({ dropped: 2, before: 100, after: 80 })),
+      extract: vi.fn(() => ({ dropped: 3, before: 100, after: 40, mode: 'extractive' as const })),
       count: vi.fn(() => 100),
     },
     markdown: vi.fn((t: string) => t.toUpperCase()),
@@ -79,6 +80,25 @@ describe('compaction', () => {
     const c = createConnectors<'m'>(d)
     c.compaction.compact([], 1000)
     expect(d.compaction.compact).not.toHaveBeenCalled()
+  })
+
+  it('extracts through the same gate, forwarding hard-limit options', () => {
+    const d = deps()
+    const c = createConnectors<'m'>(d)
+    expect(c.compaction.extract?.([], 1000, 0.85, { hardLimit: true })).toEqual({
+      dropped: 3,
+      before: 100,
+      after: 40,
+      mode: 'extractive',
+    })
+    expect(d.compaction.extract).toHaveBeenCalledWith([], 1000, 0.85, { hardLimit: true })
+  })
+
+  it('does not extract when off', () => {
+    const d = deps(['compaction'])
+    const c = createConnectors<'m'>(d)
+    expect(c.compaction.extract?.([], 1000, 0.85, { hardLimit: true })).toBeNull()
+    expect(d.compaction.extract).not.toHaveBeenCalled()
   })
 
   it('reports a count of 0 when off', () => {

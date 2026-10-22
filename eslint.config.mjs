@@ -134,9 +134,9 @@ export default tseslint.config(
     },
   },
   {
-    // tui 插件示例（.mjs）：由 TUI 宿主在 Node 中加载，控制台即产品输出。
+    // tui 插件示例 / desktop 插件（.mjs）：由 TUI 宿主在 Node 中加载，控制台即产品输出。
     // 同 scripts/tools 的处理——不声明全局时 process/URL/setTimeout 等会误报 no-undef。
-    files: ['tui/plugins-examples/**/*.mjs'],
+    files: ['tui/plugins-examples/**/*.mjs', 'desktop/agent-desktop/src/plugins/**/*.mjs'],
     languageOptions: {
       globals: {
         process: 'readonly',
@@ -148,6 +148,10 @@ export default tseslint.config(
         clearTimeout: 'readonly',
         setInterval: 'readonly',
         clearInterval: 'readonly',
+        // The desktop plugin's UI half runs in the browser (capabilities split).
+        window: 'readonly',
+        localStorage: 'readonly',
+        CustomEvent: 'readonly',
       },
     },
     rules: { 'no-console': 'off' },

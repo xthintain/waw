@@ -38,7 +38,11 @@ export function createPluginHost(): PluginHost {
         key: req.key,
         lifecycle: req.lifecycle,
         pids: req.pids ?? [],
-        open: req.slot !== 'overlay',
+        // Closed unless the caller asked. Boot-time `mount` used to open every
+        // panel into the left rail, so a plugin's status block landed on the
+        // main page. Configuration belongs in settingsSection; a panel shows
+        // when a command (or `open`) asks for it.
+        open: req.open === true,
       })
     },
     status(uiId, lifecycle, pids) {

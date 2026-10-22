@@ -35,7 +35,7 @@ export function ThinkingBlock({ block }: { block: ThinkingPart }) {
         <span className="think-card-mark" aria-hidden>
           ✦
         </span>
-        <span className="think-card-title">{streaming ? '思考中' : '思考'}</span>
+        <span className="think-card-title">{streaming ? 'Thinking' : 'Thought'}</span>
         <span className="think-card-time">
           {duration}
           {streaming ? '…' : ''}

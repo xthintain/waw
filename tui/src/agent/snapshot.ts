@@ -42,6 +42,18 @@ export function coalesceBlocks(blocks: StreamBlock[]): StreamBlock[] {
       }
       continue
     }
+    if (b.kind === 'tool' && (b.status === 'done' || b.status === 'err')) {
+      let replaced = false
+      for (let i = out.length - 1; i >= 0; i -= 1) {
+        const prev = out[i]
+        if (prev?.kind === 'tool' && prev.name === b.name && prev.status === 'run') {
+          out[i] = b
+          replaced = true
+          break
+        }
+      }
+      if (replaced) continue
+    }
     out.push(b)
   }
   return out

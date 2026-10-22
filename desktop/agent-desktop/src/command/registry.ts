@@ -1,5 +1,7 @@
 import type { Dispatch } from 'react'
 import type { RegisteredBackground, PluginCommand } from '../plugin/registry'
+import { bumpUiZoom, resetUiZoom } from '../settings/app-settings'
+import { UI_ZOOM_STEP } from '../settings/typography'
 import type { Action } from '../store'
 import type { BackgroundSelection, DialogKind, Mode, Session } from '../types'
 
@@ -38,12 +40,24 @@ export function parseKeys(text: string): string[] {
 
 export function keyChips(text: string): string[] {
   const mac = isMac()
-  return parseKeys(text).map((key) => (mac ? (MAC_LABEL[key] ?? key.toUpperCase()) : key))
+  return parseKeys(text).map((key) => {
+    if (key === 'Plus') return '+'
+    if (key === 'Minus') return '−'
+    if (key === 'Equal') return '='
+    return mac ? (MAC_LABEL[key] ?? key.toUpperCase()) : key
+  })
 }
 
 export function isMac(): boolean {
   if (typeof navigator === 'undefined') return false
   return /mac|iphone|ipad/i.test(navigator.platform)
+}
+
+/** Named keys so `Ctrl+Shift++` can be written without breaking on `+` split. */
+const KEY_NAME_MATCH: Record<string, string[]> = {
+  Plus: ['+', '='],
+  Minus: ['-', '_'],
+  Equal: ['=', '+'],
 }
 
 export function matchesEvent(event: KeyboardEvent, text: string): boolean {
@@ -53,7 +67,10 @@ export function matchesEvent(event: KeyboardEvent, text: string): boolean {
   if (event.shiftKey !== keys.includes('Shift')) return false
   if (event.metaKey !== keys.includes('Meta')) return false
   const key = keys.find((part) => !MODIFIERS.includes(part))
-  return key !== undefined && event.key.toUpperCase() === key.toUpperCase()
+  if (key === undefined) return false
+  const aliases = KEY_NAME_MATCH[key]
+  if (aliases) return aliases.includes(event.key)
+  return event.key.toUpperCase() === key.toUpperCase()
 }
 
 export function isBareKey(text: string): boolean {
@@ -118,7 +135,7 @@ export function buildCommands(
     },
     {
       id: 'remote.connect',
-      label: '远程连接…',
+      label: '远程项目…',
       group: '项目',
       keys: null,
       enabled: true,
@@ -191,6 +208,39 @@ export function buildCommands(
       enabled: host.running,
       source: 'builtin',
       run: host.abort,
+    },
+    {
+      id: 'view.zoom-in',
+      label: '放大界面',
+      group: '视图',
+      keys: 'Ctrl+Shift+Plus',
+      enabled: true,
+      source: 'builtin',
+      run: () => {
+        bumpUiZoom(UI_ZOOM_STEP)
+      },
+    },
+    {
+      id: 'view.zoom-out',
+      label: '缩小界面',
+      group: '视图',
+      keys: 'Ctrl+Shift+Minus',
+      enabled: true,
+      source: 'builtin',
+      run: () => {
+        bumpUiZoom(-UI_ZOOM_STEP)
+      },
+    },
+    {
+      id: 'view.zoom-reset',
+      label: '重置界面缩放',
+      group: '视图',
+      keys: 'Ctrl+Shift+0',
+      enabled: true,
+      source: 'builtin',
+      run: () => {
+        resetUiZoom()
+      },
     },
   ]
 

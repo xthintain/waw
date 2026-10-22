@@ -183,17 +183,8 @@ export const AUTH_OPTIONS = [
   { value: 'anthropic', label: 'Anthropic' },
 ] as const
 
-/** 各厂商推理强度去重合集（见 types.ReasoningEffort 注释）。 */
-export const REASONING_OPTIONS = [
-  { value: 'off', label: '关' },
-  { value: 'none', label: 'none' },
-  { value: 'minimal', label: 'minimal' },
-  { value: 'low', label: 'low' },
-  { value: 'medium', label: 'medium' },
-  { value: 'high', label: 'high' },
-  { value: 'xhigh', label: 'xhigh' },
-  { value: 'max', label: 'max' },
-] as const
+/** Re-export canonical options — do not hardcode effort lists elsewhere. */
+export { REASONING_OPTIONS } from './reasoning'
 
 export function wireLabel(wire: string): string {
   return WIRE_OPTIONS.find((item) => item.value === wire)?.label ?? wire

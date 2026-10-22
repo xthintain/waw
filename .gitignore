@@ -86,3 +86,6 @@ tui/stream-ui-preview.html
 
 # workbuddy agent 本地记忆目录（非项目组成）
 .workbuddy/
+
+# Codex 本地配置（不入库）
+.codex/

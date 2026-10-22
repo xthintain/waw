@@ -11,14 +11,16 @@
  *   api.backgrounds.current()        → the live selection (null = default)
  *   api.backgrounds.set(selection)   → apply / clear a selection
  *   api.command(spec)                → a palette entry + optional keybinding
- *   api.settingsSection(section)     → a settings page section (declarative fields)
+ *   api.slash(spec)                  → a `/name` in the composer (builtins win clashes)
+ *   api.settingsSection(section)     → settings section (fields + optional render)
  *
  * Contributions accumulate per plugin and upsert into the frontend registry
  * (`plugin/registry.ts`), which the palette / settings / background layer
  * already consume. Unloading the plugin removes them again (loader calls
  * `removeExtras`).
  */
-import { removePlugin, upsertPlugin } from '../registry'
+import { isBuiltinSlashName } from '../../slash/registry'
+import { getPlugins, removePlugin, upsertPlugin } from '../registry'
 import type {
   BackgroundImage,
   BackgroundSelection,
@@ -26,6 +28,7 @@ import type {
   DesktopPlugin,
   PluginId,
   SettingsSectionContribution,
+  SlashContribution,
 } from '../types'
 
 export interface DesktopExtras {
@@ -37,7 +40,12 @@ export interface DesktopExtras {
   }
   /** Contribute a command: palette entry, optional keybinding. */
   command(command: CommandContribution): void
-  /** Contribute a settings page section (declarative fields, rendered generically). */
+  /**
+   * Register a composer slash command. Ignored when the name is invalid or
+   * already taken by a builtin (`/new`, `/help`, …).
+   */
+  slash(command: SlashContribution): void
+  /** Contribute a settings section (fields and/or custom render owned by the plugin). */
   settingsSection(section: Omit<SettingsSectionContribution, 'pluginId'>): void
 }
 
@@ -75,6 +83,30 @@ export function createDesktopExtras(pluginId: PluginId, host: ExtrasHost): Deskt
     },
     command(command) {
       accumulated.commands = [...(accumulated.commands ?? []), command]
+      commit()
+    },
+    slash(command) {
+      const name = command.name.trim().toLowerCase()
+      if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) {
+        // eslint-disable-next-line no-console -- plugin author needs the reason
+        console.error(`[plugin] slash 名称无效，未注册：${command.name}`)
+        return
+      }
+      if (isBuiltinSlashName(name)) {
+        // eslint-disable-next-line no-console -- plugin author needs the reason
+        console.error(`[plugin] /${name} 与内置斜杠冲突，未注册`)
+        return
+      }
+      if ((accumulated.slash ?? []).some((item) => item.name === name)) return
+      const taken = getPlugins().some(
+        (plugin) => plugin.id !== pluginId && plugin.slash?.some((item) => item.name === name),
+      )
+      if (taken) {
+        // eslint-disable-next-line no-console -- plugin author needs the reason
+        console.error(`[plugin] /${name} 已被其他插件注册，未注册`)
+        return
+      }
+      accumulated.slash = [...(accumulated.slash ?? []), { ...command, name }]
       commit()
     },
     settingsSection(section) {

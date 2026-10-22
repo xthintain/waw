@@ -8,7 +8,7 @@
  * for `fs::write_file` would include the entire file body and swamp the row.
  */
 import { describe, expect, it } from 'vitest'
-import { toolNote } from '../src/agent/tool-note.js'
+import { toolIntent, toolNote } from '../src/agent/tool-note.js'
 
 describe('toolNote — the descriptive argument, not the whole payload', () => {
   it('shows the command for a shell tool', () => {
@@ -38,6 +38,13 @@ describe('toolNote — the descriptive argument, not the whole payload', () => {
     const note = toolNote('shell::exec', { command: long })
     expect(note!.length).toBeLessThan(long.length)
     expect(note!.endsWith('…')).toBe(true)
+  })
+
+  it('keeps the model description off the command note', () => {
+    const args = { command: 'ls', description: 'list the workspace' }
+    expect(toolNote('shell::exec', args)).toBe('ls')
+    expect(toolIntent(args)).toBe('list the workspace')
+    expect(toolNote('custom::thing', { description: 'only a sentence' })).toBeUndefined()
   })
 
   it('returns nothing when there is no useful argument', () => {

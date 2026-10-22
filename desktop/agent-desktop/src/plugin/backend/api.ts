@@ -59,9 +59,25 @@ export interface PluginUIKit {
   useRef: typeof useRef
 }
 
+/**
+ * What this process can actually honor on `api`.
+ *
+ * Desktop evaluates the same `.plugin.mjs` twice: tui-host (tools/modules/servers)
+ * and the browser (ui/extras). Authors branch on these flags.
+ */
+export interface PluginCapabilities {
+  tools: boolean
+  modules: boolean
+  servers: boolean
+  ui: boolean
+  extras: boolean
+}
+
 export interface PluginApi {
   /** The name this plugin was loaded from (its file, without the extension). */
   readonly name: string
+  /** Which halves of the contract this process wires for real. */
+  readonly capabilities: PluginCapabilities
   /** Build UI from this — no imports needed in the plugin file. */
   readonly ui: PluginUIKit
   /** Claim a UI surface. */
@@ -133,6 +149,14 @@ const ui: PluginUIKit = {
   useRef,
 }
 
+const DEFAULT_CAPS: PluginCapabilities = {
+  tools: false,
+  modules: false,
+  servers: false,
+  ui: true,
+  extras: true,
+}
+
 /** Build the API one plugin talks to. */
 export function createPluginApi(deps: {
   name: string
@@ -143,9 +167,11 @@ export function createPluginApi(deps: {
   ) => Promise<{ ok: boolean; reason?: string }>
   tools: ToolHandle
   modules: ModuleHandle
+  capabilities?: Partial<PluginCapabilities>
 }): PluginApi {
   return {
     name: deps.name,
+    capabilities: { ...DEFAULT_CAPS, ...deps.capabilities },
     ui,
     mount: (req) => deps.host.mount(req),
     status: (uiId, lifecycle, pids) => deps.host.status(uiId, lifecycle, pids),

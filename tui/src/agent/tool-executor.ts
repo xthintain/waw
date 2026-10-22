@@ -1,9 +1,22 @@
 // agent/tool-executor.ts — route a tool call to the right catalogue + race with abort.
 import { createChain } from '../core/chain.js'
 import type { Chain } from '../core/chain.js'
+import { TOOL_APPROVAL_REQUIRED } from './approval.js'
+import { applyHookReports, extractWrittenPath, runCodeGuardHooks } from './code-guard-hooks.js'
+import {
+  countFileLines,
+  countPatchLineDelta,
+  displayPathFor,
+  type FileEditLedger,
+} from './file-edit-ledger.js'
+import { matchShellGlob } from './shell-policy.js'
+import { resolvePathAgainstRoots } from './tools/resolve-path.js'
 import type { CallToolResult, ToolContext } from './types.js'
 import type { ToolRegistry } from './tool-registry.js'
 import type { RunToolSurface } from './tool-surface.js'
+
+const WRITE_PATH_TOOLS = new Set(['fs::write_file', 'write', 'create_file', 'fs::create_file'])
+const PATCH_TOOLS = new Set(['cmd::apply_patch', 'fs::apply_patch'])
 
 /** One tool call, as a pipeline stage sees it. */
 export interface ToolCall {
@@ -65,12 +78,22 @@ export class ToolExecutor {
   /** The pipeline `call` runs through. Exposed so the host can hand it to plugins. */
   readonly toolCall: ToolCallChain
 
+  /** Per-run file-edit ledger; set by the runner for the duration of one agent run. */
+  private editLedger: FileEditLedger | null = null
+
   constructor(
     private readonly registry: ToolRegistry,
     private readonly surface: RunToolSurface,
     private readonly extern?: ExternToolGate,
+    /** Names the user wrote. A match returns an approval marker instead of running. */
+    private readonly toolBlacklist?: () => readonly string[],
   ) {
     this.toolCall = createChain<ToolCall, Promise<CallToolResult>>((call) => this.route(call))
+  }
+
+  /** Bind (or clear) the run-scoped edit ledger used for the end-of-turn file note. */
+  setEditLedger(ledger: FileEditLedger | null): void {
+    this.editLedger = ledger
   }
 
   async call(
@@ -99,13 +122,41 @@ export class ToolExecutor {
     if (this.surface.isDisabled(name)) {
       return { content: [{ type: 'text', text: `tool disabled: ${name}` }], isError: true }
     }
+    if (!ctx.bypassToolBlacklist) {
+      const matchedRule = (this.toolBlacklist?.() ?? []).find((rule) => matchShellGlob(rule, name))
+      if (matchedRule) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                [TOOL_APPROVAL_REQUIRED]: true,
+                tool: name,
+                matchedRule,
+              }),
+            },
+          ],
+        }
+      }
+    }
     const tool = this.registry.get(name)
     if (tool) {
       try {
-        return await raceWithAbort(tool.handler(args, ctx), ctx.signal, () => ({
-          content: [{ type: 'text', text: `${name} aborted` }],
-          isError: true,
-        }))
+        const beforeLines = this.snapshotBeforeWrite(name, args, ctx)
+        let result = await raceWithAbort(
+          tool.handler(args, ctx),
+          ctx.signal,
+          (): CallToolResult => ({
+            content: [{ type: 'text' as const, text: `${name} aborted` }],
+            isError: true,
+          }),
+        )
+        if (!result.isError) {
+          this.recordEditAfterWrite(name, args, ctx, beforeLines)
+          const reports = await runCodeGuardHooks(name, args, ctx)
+          result = applyHookReports(result, reports)
+        }
+        return result
       } catch (err) {
         // A handler that THROWS is this tool's failure, not the run's. Reporting it
         // as a result keeps the turn alive, names the tool, and hands the model the
@@ -115,8 +166,71 @@ export class ToolExecutor {
       }
     }
     // Not a built-in: the plugin ecosystem's turn, if there is one.
-    if (this.extern) return this.callExtern(name, args, ctx)
+    if (this.extern) {
+      const beforeLines = this.snapshotBeforeWrite(name, args, ctx)
+      let result = await this.callExtern(name, args, ctx)
+      if (!result.isError) {
+        this.recordEditAfterWrite(name, args, ctx, beforeLines)
+        const reports = await runCodeGuardHooks(name, args, ctx)
+        result = applyHookReports(result, reports)
+      }
+      return result
+    }
     return { content: [{ type: 'text', text: `tool not registered: ${name}` }], isError: true }
+  }
+
+  /** Line count before a write (null when the call is not a tracked rewrite). */
+  private snapshotBeforeWrite(
+    name: string,
+    args: Record<string, unknown>,
+    ctx: ToolContext,
+  ): number | null {
+    if (!this.editLedger) return null
+    if (PATCH_TOOLS.has(name)) return null
+    if (!WRITE_PATH_TOOLS.has(name) && name !== 'shell::exec' && name !== 'shell::run_command') {
+      return null
+    }
+    const raw = extractWrittenPath(name, args, ctx.workspaceRoot)
+    if (!raw) return null
+    const resolved = resolvePathAgainstRoots(ctx.workspaceRoot, raw)
+    if (!resolved.ok) return null
+    return countFileLines(resolved.path)
+  }
+
+  private recordEditAfterWrite(
+    name: string,
+    args: Record<string, unknown>,
+    ctx: ToolContext,
+    beforeLines: number | null,
+  ): void {
+    const ledger = this.editLedger
+    if (!ledger) return
+    if (PATCH_TOOLS.has(name)) {
+      const patch = String(args.patch ?? args.diff ?? '')
+      const raw = extractWrittenPath(name, args, ctx.workspaceRoot)
+      if (!raw) return
+      const { added, removed } = countPatchLineDelta(patch)
+      ledger.record(displayPathFor(ctx.workspaceRoot, raw), added, removed)
+      return
+    }
+    const raw = extractWrittenPath(name, args, ctx.workspaceRoot)
+    if (!raw) return
+    const resolved = resolvePathAgainstRoots(ctx.workspaceRoot, raw)
+    if (!resolved.ok) return
+    const after = countFileLines(resolved.path)
+    const before = beforeLines ?? 0
+    // shell / write_file: prefer content-arg length when we have it (write_file).
+    if (WRITE_PATH_TOOLS.has(name) && typeof args.content === 'string') {
+      const content = args.content
+      const afterFromArg = content.length === 0 ? 0 : content.split(/\r?\n/).length
+      ledger.recordLineRewrite(
+        displayPathFor(ctx.workspaceRoot, resolved.path),
+        before,
+        afterFromArg,
+      )
+      return
+    }
+    ledger.recordLineRewrite(displayPathFor(ctx.workspaceRoot, resolved.path), before, after)
   }
 
   /**
@@ -168,30 +282,35 @@ function toolFailure(name: string, err: unknown): CallToolResult {
   return { content: [{ type: 'text', text: `${name} failed: ${reason}` }], isError: true }
 }
 
-/** Resolve the promise or a fallback when the signal aborts first. */
+/** Resolve when the tool finishes. An abort does not win the race: the tool is killed first, and this waits until that kill has settled. */
 export function raceWithAbort<T>(
   p: Promise<T>,
   signal: AbortSignal,
   fallback: () => T,
 ): Promise<T> {
-  if (signal.aborted) return Promise.resolve(fallback())
+  if (signal.aborted)
+    return p.then(
+      () => fallback(),
+      () => fallback(),
+    )
   return new Promise((resolve, reject) => {
+    let aborted = false
     const onAbort = () => {
-      signal.removeEventListener('abort', onAbort)
-      resolve(fallback())
+      aborted = true
     }
     signal.addEventListener('abort', onAbort, { once: true })
     p.then(
       (v) => {
         signal.removeEventListener('abort', onAbort)
-        resolve(v)
+        resolve(aborted ? fallback() : v)
       },
       // REJECTED, not "aborted": resolving the fallback here is what silently
       // replaced every thrown tool error with `tool aborted`. Whoever called this
       // decides what a rejection means (the executor turns it into a tool error).
       (err) => {
         signal.removeEventListener('abort', onAbort)
-        reject(err)
+        if (aborted) resolve(fallback())
+        else reject(err)
       },
     )
   })

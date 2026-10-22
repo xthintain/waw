@@ -99,3 +99,67 @@ export const MAPPABLE_EFFORTS: MappableEffort[] = [
   'xhigh',
   'max',
 ]
+
+/**
+ * Canonical Hub / TUI / settings effort set (single source of truth).
+ * Same as `@waw/llm-compat` `LlmReasoningEffort` — no collapsing.
+ */
+export const REASONING_EFFORTS = [
+  'off',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const satisfies readonly ReasoningEffort[]
+
+/** @deprecated Prefer REASONING_EFFORTS — kept as alias for call sites. */
+export const TUI_REASONING_LEVELS = REASONING_EFFORTS
+
+export type TuiReasoning = (typeof REASONING_EFFORTS)[number]
+
+export const REASONING_EFFORT_SET: ReadonlySet<string> = new Set(REASONING_EFFORTS)
+
+/** Slash / help usage fragment: `off|none|…|max`. */
+export const REASONING_EFFORT_USAGE = REASONING_EFFORTS.join('|')
+
+export const REASONING_EFFORT_LABELS: Record<ReasoningEffort, string> = {
+  off: '关',
+  none: 'none',
+  minimal: 'minimal',
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  xhigh: 'xhigh',
+  max: 'max',
+}
+
+/** UI option list derived from the canonical set (settings / model config). */
+export const REASONING_OPTIONS = REASONING_EFFORTS.map((value) => ({
+  value,
+  label: REASONING_EFFORT_LABELS[value],
+}))
+
+export function isReasoningEffort(raw: string | undefined | null): raw is ReasoningEffort {
+  return typeof raw === 'string' && REASONING_EFFORT_SET.has(raw.toLowerCase())
+}
+
+/** @deprecated Prefer isReasoningEffort. */
+export const isTuiReasoning = isReasoningEffort
+
+/** Normalize Hub / app-settings / host metrics onto a known effort. */
+export function toReasoningEffort(raw: string | undefined | null): ReasoningEffort {
+  const v = (raw ?? 'off').toLowerCase()
+  if (REASONING_EFFORT_SET.has(v)) return v as ReasoningEffort
+  return 'medium'
+}
+
+/** @deprecated Prefer toReasoningEffort. */
+export const toTuiReasoning = toReasoningEffort
+
+export function reasoningEffortLabel(effort: string | undefined | null): string {
+  if (!effort) return REASONING_EFFORT_LABELS.medium
+  return REASONING_EFFORT_LABELS[effort as ReasoningEffort] ?? effort
+}

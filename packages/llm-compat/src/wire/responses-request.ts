@@ -1,4 +1,5 @@
 import { prepareMessagesForWire } from '../flatten-tool-history'
+import { MAX_OUTPUT_TOKENS } from '../limits'
 import { inferToolChoice, prepareStrictOpenAiTools, type LlmToolChoice } from '../tool-choice'
 import type { LlmMessage, LlmOpenAiTool, LlmUserContent } from '../types'
 import { wireToolNameMapFromContext, type WireToolNameMap } from './tool-name'
@@ -59,7 +60,7 @@ export function buildResponsesBody(
     model,
     input,
     stream: true,
-    max_output_tokens: 8192,
+    max_output_tokens: MAX_OUTPUT_TOKENS,
   }
 
   const instructions = systemPrompt?.trim()

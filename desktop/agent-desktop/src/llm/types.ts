@@ -16,7 +16,7 @@ export type ReasoningEffort =
   'off' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 /**
- * 推理强度方言：UI 的 off/low/medium/high 如何落到上游字段。
+ * 推理强度方言：UI 的 off/none/minimal/low/medium/high/xhigh/max 如何落到上游字段。
  * auto = 按 wire + baseUrl/preset 推断（对齐 llm-compat）。
  */
 export type ReasoningDialect =

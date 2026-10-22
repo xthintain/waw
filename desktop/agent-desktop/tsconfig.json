@@ -17,5 +17,6 @@
       "@waw/shared-types": ["../../packages/shared-types/src/index.ts"]
     }
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
 }

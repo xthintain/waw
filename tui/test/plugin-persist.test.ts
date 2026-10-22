@@ -49,6 +49,7 @@ const cfg = (over: Partial<AppConfig['plugins']> = {}): AppConfig =>
       contextTokens: 128_000,
     },
     shellPolicy: { whitelist: [], blacklist: [] },
+    toolBlacklist: [],
     plugins: { storePath: storePath(), autoLoad: [], servers: [], ...over },
   }) as AppConfig
 

@@ -40,49 +40,73 @@ export function ModulesPanel() {
     }
   }
 
+  const rows = view?.modules ?? []
+
   return (
-    <section className="settings-section">
+    <section className="settings-section modules-panel">
       <header className="settings-section-head">
-        <h3>模块</h3>
-        <p>对齐 TUI `/modules`：可选模块可开关，必需模块不可关。</p>
-        <button type="button" className="ghost" onClick={() => void refresh()}>
+        <div className="settings-section-copy">
+          <h3>模块</h3>
+          <p className="settings-row-note">
+            对齐 TUI <code>/modules</code>：可选模块可开关，必需模块不可关。
+          </p>
+        </div>
+        <button type="button" className="btn ghost" onClick={() => void refresh()}>
           刷新
         </button>
       </header>
+
       {error ? <p className="settings-error">{error}</p> : null}
       {view ? (
-        <p className="settings-hint">
+        <p className="settings-row-note modules-via">
           来源：{view.via}
           {view.reason ? ` · ${view.reason}` : ''}
         </p>
       ) : null}
-      <ul className="modules-list">
-        {(view?.modules ?? []).map((row) => (
-          <li key={row.id} className="modules-row">
-            <div>
-              <strong>{row.id}</strong>
-              {row.summary ? <span>{row.summary}</span> : null}
-              {row.required ? <em>必需</em> : null}
+
+      {rows.length === 0 && !error ? <p className="settings-row-note">暂无模块数据</p> : null}
+
+      <div className="modules-list">
+        {rows.map((row) => {
+          const on = row.enabled !== false
+          const locked = Boolean(row.required)
+          return (
+            <div key={row.id} className="settings-row modules-row">
+              <div className="settings-row-copy">
+                <span className="settings-row-label">
+                  {row.id}
+                  {locked ? <i className="chip warn">必需</i> : null}
+                </span>
+                {row.summary ? <span className="settings-row-note">{row.summary}</span> : null}
+              </div>
+              <div className="settings-row-control">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={on}
+                  aria-label={row.id}
+                  className={on ? 'switch on' : 'switch'}
+                  disabled={locked || busy === row.id}
+                  onClick={() => void toggle(row)}
+                >
+                  <span />
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={row.enabled !== false}
-              disabled={!!row.required || busy === row.id}
-              onClick={() => void toggle(row)}
-            >
-              {row.enabled === false ? '关' : '开'}
-            </button>
-          </li>
-        ))}
-      </ul>
+          )
+        })}
+      </div>
+
       {view?.groups?.length ? (
         <div className="modules-groups">
-          <h4>分组</h4>
+          <h4 className="settings-subhead">分组</h4>
           {view.groups.map((g) => (
-            <p key={g.id}>
-              <strong>{g.id}</strong>：{g.members.join(', ')}
-            </p>
+            <div key={g.id} className="settings-row">
+              <div className="settings-row-copy">
+                <span className="settings-row-label">{g.id}</span>
+                <span className="settings-row-note">{g.members.join(', ')}</span>
+              </div>
+            </div>
           ))}
         </div>
       ) : null}

@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { loadConfig, resolveConfigDir } from './index.js'
-import { defaultBlacklistFor } from '../agent/shell-policy.js'
-import { resolveShellTarget } from '../agent/shell-target.js'
 import { tmpdir } from 'node:os'
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -15,16 +13,9 @@ describe('loadConfig', () => {
     expect(cfg.llm.temperature).toBe(0.7)
     expect(cfg.llm.reasoningEffort).toBe('off')
     expect(cfg.llm.contextTokens).toBe(128_000)
-    // shell blacklist must default to the destructive-command gate (not empty), and
-    // to the gate for THIS shell family: Windows rules on a POSIX shell can never
-    // match, so shipping them would pad the list without protecting anything.
-    const expected = defaultBlacklistFor(resolveShellTarget({}).flavor)
     expect(cfg.shellPolicy.whitelist).toEqual([])
-    expect(cfg.shellPolicy.blacklist).toEqual(expected)
-    expect(cfg.shellPolicy.blacklist).not.toBe(expected) // a copy, not the constant
-    expect(cfg.shellPolicy.blacklist.length).toBeGreaterThan(0)
-    // Whatever the platform, recursive delete is gated — it exists on both.
-    expect(cfg.shellPolicy.blacklist).toContain('rm -rf *')
+    expect(cfg.shellPolicy.blacklist).toEqual([])
+    expect(cfg.toolBlacklist).toEqual([])
   })
 
   it('lets config.json override shellPolicy over the defaults', () => {

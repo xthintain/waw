@@ -22,7 +22,7 @@ export const SHELL_EXEC_TOOL = 'shell::exec'
  */
 export function shellExecDescription(target: ShellTarget): string {
   const windowNote = target.flavor === 'pwsh' ? '，无窗口' : ''
-  return `在工作区默认 cwd 下执行 shell（${platformName()} 走 ${shellHint(target)}${windowNote}）。command 写原样 shell（勿把 JSON 的 \\" 写进命令、勿自写 \\n 转义）；默认 cwd 已在该目录，禁止再 cd 到根目录；可用相对路径进子目录。命中黑名单会弹窗审批。`
+  return `在工作区默认 cwd 下执行 shell（${platformName()} 走 ${shellHint(target)}${windowNote}）。command 写原样 shell（勿把 JSON 的 \\" 写进命令、勿自写 \\n 转义）；默认 cwd 已在该目录，禁止再 cd 到根目录；可用相对路径进子目录。名单为空时直接执行；只有用户写进黑名单的命令才需要审批。`
 }
 
 export const shellExecDefinition: ToolDefinition = {

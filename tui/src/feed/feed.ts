@@ -1,4 +1,5 @@
-import type { AgentEvent } from './events.js'
+import type { AgentEvent, ContextStats } from './events.js'
+import { randomUUID } from 'node:crypto'
 import { loadConfig } from '../config/index.js'
 import type { AppConfig } from '../config/index.js'
 import { createComposition } from '../agent/composition.js'
@@ -10,10 +11,16 @@ import {
   titleFrom,
   listSessions,
   loadSession,
+  repairedTranscript,
 } from '../local/history.js'
 import type { SessionMeta } from '../local/history.js'
 import type { RunParams, TurnSnapshot } from '../agent/types.js'
-import type { Reasoning, StreamBlock, TopMetrics } from '../ui-state/model.js'
+import {
+  isReasoningLevel,
+  type Reasoning,
+  type StreamBlock,
+  type TopMetrics,
+} from '../ui-state/model.js'
 import type { SessionConfig } from '../config/session-config.js'
 import type { ServerRow } from '../plugin/model.js'
 import { buildToolInventory } from '../input/toolIndex.js'
@@ -26,7 +33,23 @@ import type { ModuleRegistry, ModuleStatus } from '../core/registry.js'
 import type { ModuleGroupSpec } from '../core/bootstrap.js'
 import type { Connectors } from '../core/connectors.js'
 import { staticModuleFallback } from '../core/modules/builtin.js'
-import { compactToTarget, tokenCount } from '../agent/context.js'
+import {
+  compactNote,
+  compactToTarget,
+  estimateMessageTokens,
+  estimateTokens,
+  tokenCount,
+} from '../agent/context.js'
+import {
+  applyModelSummary,
+  compressContextExtractively,
+  isSummaryMessage,
+  modelCompressContext,
+  recentStartForTokens,
+  safeRecentStart,
+  type ContextSummary,
+  type ContextSummaryPort,
+} from '../agent/context-summary.js'
 import { resolveLlm } from '../agent/llm.js'
 import { saveConfig } from '../config/index.js'
 import { readProviders, activeProvider } from '../config/provider-choices.js'
@@ -39,6 +62,19 @@ import type { CompactReport } from '../agent/context.js'
 import type { LlmMessage } from '@waw/llm-compat'
 import type { CompositionMode, RuntimeConfig } from '../agent/composition.js'
 import type { ConfigPatch } from '../config/index.js'
+
+/**
+ * The result of a manual `/compact`. `note` is the one user-facing sentence;
+ * `reason` distinguishes "nothing to do" from "the module is off" and from
+ * "a run owns the history right now".
+ */
+export type CompactOutcome = {
+  ok: boolean
+  note: string
+  report?: CompactReport
+  reason?: 'busy' | 'disabled' | 'nothing' | 'pending' | 'error'
+  compressing?: boolean
+}
 
 /**
  * The agent event feed — the frontend consumes `AgentEvent`s from here. The
@@ -85,6 +121,8 @@ export interface Feed {
     wireFormat?: string
     provider?: string
     contextTokens?: number
+    /** Auto-compact high watermark as a fraction of contextTokens. */
+    compactThreshold?: number
     persist?: boolean
   }): { ok: boolean; reason?: string }
   /**
@@ -112,7 +150,11 @@ export interface Feed {
    */
   sessions?(): Promise<SessionMeta[]>
   /** The transcript of one saved session, or null when the id is unknown. */
-  session?(id: string): Promise<{ blocks: StreamBlock[]; title: string } | null>
+  session?(id: string): Promise<{
+    blocks: StreamBlock[]
+    title: string
+    contextStats?: ContextStats
+  } | null>
   /**
    * Change configuration for the session. Settings read per call (shell, leading,
    * theme) take effect immediately; settings the kernel holds (provider, context
@@ -165,6 +207,10 @@ export interface Feed {
    * nothing worth dropping. The other half of /compact.
    */
   compact?(): CompactReport | null
+  /** The authoritative context snapshot for the active session. */
+  contextStats?(): ContextStats | null
+  /** Manual `/compact`, with a structured note and a distinguishable reason. */
+  compactOutcome?(): Promise<CompactOutcome>
   /**
    * The plugin ecosystem's servers, as the registry renders them. The feed owns
    * the kernel (and therefore the hub), so the App reads the catalogue through
@@ -299,10 +345,9 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
   const cfg = config ?? loadConfig()
   // Runtime-switchable reasoning effort: the provider reads this through the
   // getter below, so a switch affects the very next request.
-  let effort: Reasoning =
-    cfg.llm.reasoningEffort === 'none' || cfg.llm.reasoningEffort === 'off'
-      ? 'off'
-      : (cfg.llm.reasoningEffort as Reasoning)
+  let effort: Reasoning = isReasoningLevel(cfg.llm.reasoningEffort)
+    ? cfg.llm.reasoningEffort
+    : 'off'
   // The App registers a provider for the restorable configuration; it is read at
   // save time, so a session always records the configuration in force for it.
   let sessionConfig: (() => SessionConfig) | null = null
@@ -322,9 +367,64 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
    * the session file records, so a resume can hand it back.
    */
   let history: LlmMessage[] = []
+  /**
+   * Saved transcripts, keyed by session.
+   *
+   * The runner's `snap.blocks` covers ONE run only, while history accumulates
+   * across runs. A single global array lost earlier runs AND let a run that was
+   * still finishing write into whichever session the user had switched to.
+   */
+  const transcripts = new Map<string, StreamBlock[]>()
+  /**
+   * Session writes are serialized. Progress checkpoints can overlap (a large
+   * transcript takes a moment to encode), and an older snapshot finishing last
+   * would truncate the file back to an earlier state.
+   */
+  let sessionSaveChain: Promise<unknown> = Promise.resolve()
+  const transcriptFor = (id: string): StreamBlock[] => {
+    let list = transcripts.get(id)
+    if (!list) {
+      list = []
+      transcripts.set(id, list)
+    }
+    return list
+  }
   let queue: ActionQueue | null = null
 
-  const emit = (e: AgentEvent) => subs.forEach((cb) => cb(e))
+  /** Background model-summary task (one session at a time on this host). */
+  type SummaryTask = {
+    sessionId: string
+    version: number
+    recentStart: number
+    startedAt: number
+    abort: AbortController
+    promise: Promise<ContextSummary | null>
+    result: ContextSummary | null
+    /** The summary request failed; the next run should fall back in place. */
+    failed: boolean
+  }
+  let summaryTask: SummaryTask | null = null
+  /** Bumped whenever the history is replaced/spliced outside a run. */
+  let historyVersion = 0
+  /** The history currently in force is (partly) a summary. */
+  let compressed = false
+  let lastStats: ContextStats | null = null
+
+  const emit = (
+    e: AgentEvent,
+    forSession: string | null = sessionId,
+    forRequest?: string,
+  ): void => {
+    // Stamp every event with the conversation/run it belongs to. A run outlives
+    // the UI's selection (the user may open another session while it works), so
+    // the consumer cannot infer ownership from "whatever is active now".
+    const tagged = {
+      ...e,
+      sessionId: forSession ?? undefined,
+      ...(forRequest ? { requestId: forRequest } : {}),
+    } as AgentEvent
+    subs.forEach((cb) => cb(tagged))
+  }
 
   /**
    * Which module set is in force, and why.
@@ -354,11 +454,194 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
    * rebuilding the kernel — which would recreate the plugin hub and orphan every
    * plugin child process the session had started.
    */
+  /** The compaction capability, read per call so a module switch is honoured. */
+  const compactionEnabled = (): boolean => kernel.connectors.compaction.enabled()
+
+  /**
+   * The runner's view of the background summary. `take()` is the only way a
+   * completed summary enters the history; `invalidate()` is what any other
+   * splice calls first so a task built against the old array cannot land later.
+   */
+  const summaryPort: ContextSummaryPort = {
+    take() {
+      const task = summaryTask
+      if (!task || !task.result) return null
+      if (task.sessionId !== sessionId || task.version !== historyVersion) {
+        task.abort.abort()
+        summaryTask = null
+        return null
+      }
+      const result = task.result
+      summaryTask = null
+      historyVersion += 1
+      compressed = true
+      return result
+    },
+    invalidate() {
+      if (!summaryTask) return
+      summaryTask.abort.abort()
+      summaryTask = null
+      historyVersion += 1
+    },
+  }
+
+  const summaryActive = (): boolean => summaryTask !== null && !summaryTask.failed
+
+  const thresholdTokens = (): number =>
+    Math.max(0, Math.floor(runtime.contextTokens * runtime.compactThreshold))
+
+  function statsSnapshot(over: Partial<ContextStats> = {}): ContextStats {
+    return {
+      usedTokens: estimateMessageTokens(history),
+      limitTokens: runtime.contextTokens,
+      thresholdTokens: thresholdTokens(),
+      compressed,
+      compressing: summaryActive(),
+      enabled: compactionEnabled(),
+      ...over,
+    }
+  }
+
+  function emitStats(
+    over: Partial<ContextStats> = {},
+    forSession: string | null = sessionId,
+    forRequest?: string,
+  ): ContextStats {
+    const stats = statsSnapshot(over)
+    lastStats = stats
+    emit({ type: 'context_stats', ...stats }, forSession, forRequest)
+    return stats
+  }
+
+  function abortSummary(): void {
+    if (!summaryTask) return
+    summaryTask.abort.abort()
+    summaryTask = null
+    historyVersion += 1
+  }
+
+  /** Switching conversations stops work that belongs to the old one. */
+  function stopActiveRun(): void {
+    controller?.abort()
+    controller = null
+    queue?.clear()
+    queue = null
+  }
+
+  /**
+   * Start a background summary when the next prompt would cross the soft
+   * threshold. Deliberately does NOT await: the current run keeps the full
+   * history, and the next `run()` consumes the result.
+   */
+  function startSummary(prompt: string): void {
+    if (!compactionEnabled() || !runtime.autoCompact || runtime.compactionMode !== 'summary') return
+    if (summaryTask || !sessionId || runtime.contextTokens <= 0) return
+    const used = estimateMessageTokens(history) + estimateTokens(prompt)
+    if (used <= thresholdTokens()) return
+    const recentTokens = Math.max(1, Math.floor(thresholdTokens() * 0.2))
+    const recentStart = safeRecentStart(history, recentStartForTokens(history, recentTokens))
+    if (recentStart <= 0) return
+    const older = history.slice(0, recentStart)
+    if (older.length === 0) return
+
+    const abort = new AbortController()
+    const version = historyVersion
+    const task: SummaryTask = {
+      sessionId,
+      version,
+      recentStart,
+      startedAt: Date.now(),
+      abort,
+      promise: Promise.resolve(null),
+      result: null,
+      failed: false,
+    }
+    task.promise = modelCompressContext(runtime.llm, older, { signal: abort.signal })
+      .then((r) => {
+        if (!r.compressed || abort.signal.aborted || task.version !== historyVersion) return null
+        task.result = { summary: r.summary, recentStart, version }
+        return task.result
+      })
+      .catch(() => null)
+      .finally(() => {
+        // Keep the failed task until the next run consumes it: that run is where
+        // the synchronous extractive fallback can still fold the history. It is
+        // excluded from `compressing` so the spinner stops immediately.
+        if (!task.result && summaryTask === task) {
+          task.failed = true
+          emitStats({ compressing: false, reason: 'fallback' })
+        }
+      })
+    summaryTask = task
+    emitStats({ compressing: true, reason: 'threshold' })
+  }
+
+  /**
+   * Wait for a pending summary (bounded), apply it, or fall back to the
+   * synchronous extractive pass. Called at the start of the next run only.
+   */
+  async function consumeSummary(): Promise<void> {
+    const task = summaryTask
+    if (!task) return
+    emitStats({ compressing: !task.failed, reason: 'threshold' })
+    let timedOut = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        timedOut = true
+        resolve(null)
+      }, 20_000)
+    })
+    const result = await Promise.race([task.promise, timeout])
+    if (timer) clearTimeout(timer)
+    if (summaryTask === task) summaryTask = null
+    if (timedOut) task.abort.abort()
+
+    if (result && task.version === historyVersion) {
+      const report = applyModelSummary(history, result.summary, {
+        recentStart: result.recentStart,
+        contextLimitTokens: runtime.contextTokens,
+      })
+      if (report) {
+        compressed = true
+        historyVersion += 1
+        emitStats({
+          usedTokens: estimateMessageTokens(history),
+          compressed: true,
+          compressing: false,
+          reason: 'summary-ready',
+        })
+        return
+      }
+    }
+
+    const report = compressContextExtractively(history, {
+      thresholdTokens: thresholdTokens(),
+      contextLimitTokens: runtime.contextTokens,
+    })
+    if (report) {
+      compressed = true
+      historyVersion += 1
+      emitStats({
+        usedTokens: estimateMessageTokens(history),
+        compressed: true,
+        compressing: false,
+        reason: 'fallback',
+      })
+    } else {
+      emitStats({ compressing: false })
+    }
+  }
+
   const runtime: RuntimeConfig = {
     llm: resolveLlm(cfg, () => effort),
     contextTokens: cfg.llm.contextTokens,
-    autoCompact: true,
-    compactThreshold: 0.85,
+    autoCompact: cfg.llm.autoCompact ?? true,
+    compactThreshold: cfg.llm.compactThreshold ?? 0.85,
+    compactionMode: !cfg.stub && Boolean(cfg.llm.apiKey) ? 'summary' : 'extractive',
+    contextSummary: summaryPort,
+    hardLimitThreshold: 0.9,
+    contextCompressed: false,
   }
   const kernel = createComposition(cfg, {
     mode: opts.mode ?? 'cli',
@@ -374,22 +657,36 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     // composition does not — so the implementation is handed over rather than
     // reached for. Without it the connector has no sink and refuses every save
     // while reporting itself enabled, which is a real bug this had.
-    sessionSink: async (payload) => {
+    sessionSink: (payload) => {
       const file = payload as Parameters<typeof saveSession>[1]
-      await saveSession(cfg.configDir, file)
-      try {
-        const { upsertMetaSession } = await import('../local/meta-db.js')
-        upsertMetaSession(cfg.configDir, file.meta)
-      } catch {
-        /* meta cache best-effort */
-      }
+      sessionSaveChain = sessionSaveChain
+        .then(async () => {
+          await saveSession(cfg.configDir, file)
+          try {
+            const { upsertMetaSession } = await import('../local/meta-db.js')
+            upsertMetaSession(cfg.configDir, file.meta)
+          } catch {
+            /* meta cache best-effort */
+          }
+        })
+        .catch(() => undefined)
+      return sessionSaveChain
     },
   })
 
   return {
     metrics() {
       // The values the kernel will ACTUALLY use (config, not a UI default).
-      return { model: cfg.llm.model, reasoning: effort, ctxCap: cfg.llm.contextTokens }
+      return {
+        model: cfg.llm.model,
+        reasoning: effort,
+        ctxCap: cfg.llm.contextTokens,
+        ctxUsed: estimateMessageTokens(history),
+        compactAt: Math.round(runtime.compactThreshold * 100),
+      }
+    },
+    contextStats() {
+      return lastStats ?? statsSnapshot()
     },
     subscribe(cb) {
       subs.add(cb)
@@ -399,33 +696,62 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
       // hid the fact that config defaulted to `off`.
       cb({
         type: 'metrics',
-        metrics: { model: cfg.llm.model, reasoning: effort, ctxCap: cfg.llm.contextTokens },
+        metrics: {
+          model: cfg.llm.model,
+          reasoning: effort,
+          ctxCap: cfg.llm.contextTokens,
+          ctxUsed: estimateMessageTokens(history),
+          compactAt: Math.round(runtime.compactThreshold * 100),
+        },
       })
+      const stats = statsSnapshot()
+      lastStats = stats
+      cb({ type: 'context_stats', sessionId: sessionId ?? undefined, ...stats })
       return () => subs.delete(cb)
     },
     run(prompt) {
       if (controller) return // a run is already active
-      controller = new AbortController()
+      const runController = new AbortController()
+      controller = runController
       const q = new ActionQueue()
       queue = q
       if (!sessionId) {
         sessionId = newSessionId()
         startedAt = Date.now()
       }
-      // The session's own array, so this run continues the conversation instead of
-      // starting a new one. (It used to be a fresh empty array per submit, which left
-      // the model with no memory of anything said before it.)
-      const messages: RunParams['messages'] = history
-      const params = {
-        prompt,
-        signal: controller.signal,
-        messages,
-        actionQueue: q,
-        onHtl: (id: string) =>
-          new Promise<string>((resolve, reject) => {
-            pending.set(id, { resolve, reject })
-          }),
-        onTurnEnd: (snap: TurnSnapshot) => {
+      // Capture BEFORE the async work: a later selection must not re-label this
+      // run's events or save the transcript under a different conversation.
+      const runSessionId = sessionId!
+      const runStartedAt = startedAt
+      const runRequestId = randomUUID()
+
+      void (async () => {
+        // A summary started by the previous run belongs to the history this run
+        // is about to send. Wait for it (bounded) before taking the snapshot.
+        await consumeSummary()
+        if (runController.signal.aborted) return
+        startSummary(prompt)
+        runtime.contextCompressed = compressed
+        emitStats(
+          {
+            usedTokens: estimateMessageTokens(history) + estimateTokens(prompt),
+            compressed,
+            compressing: summaryActive(),
+            reason: 'run-start',
+          },
+          runSessionId,
+          runRequestId,
+        )
+
+        // The session's own array, so this run continues the conversation instead
+        // of starting a new one. Read AFTER consumeSummary: a merge may replace it.
+        const messages: RunParams['messages'] = history
+        /**
+         * Write one snapshot of this session. `blocks` is the FULL transcript
+         * (previous runs + the snapshot's own blocks); progress snapshots arrive
+         * while the run streams, before the final `onTurnEnd`.
+         */
+        const persistRun = (snap: TurnSnapshot, blocks: StreamBlock[]): void => {
           // Bind the whole configuration to the session, not just the kernel's
           // half: the header line carries model / reasoning effort / chip order
           // / panes so reopening a conversation can restore how it was set up.
@@ -441,29 +767,53 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
           // a note per turn would be noise about a decision they made.
           kernel.connectors.session.save({
             meta: {
-              id: sessionId!,
+              id: runSessionId,
               title: titleFrom(snap.title),
-              createdAt: startedAt,
+              createdAt: runStartedAt,
               updatedAt: Date.now(),
               workspaceRoot: cfg.workspaceRoot,
               ...(config ? { config } : {}),
             },
             messages: snap.messages,
-            blocks: snap.blocks,
+            blocks,
           })
-        },
-      }
-      void (async () => {
-        for await (const e of kernel.run(params)) emit(e)
+        }
+        const params = {
+          prompt,
+          signal: runController.signal,
+          messages,
+          actionQueue: q,
+          onHtl: (id: string) =>
+            new Promise<string>((resolve, reject) => {
+              pending.set(id, { resolve, reject })
+            }),
+          /**
+           * Checkpoints keep the session resumable (and make a first turn appear
+           * on disk at all) if the host is killed or WAW is restarted mid-run.
+           */
+          onProgress: (snap: TurnSnapshot) =>
+            persistRun(snap, [...transcriptFor(runSessionId), ...snap.blocks]),
+          onTurnEnd: (snap: TurnSnapshot) => {
+            // The runner only knows the current run's blocks. Append them to THIS
+            // session's transcript, even if the UI moved on to another session.
+            const savedTranscript = [...transcriptFor(runSessionId), ...snap.blocks]
+            transcripts.set(runSessionId, savedTranscript)
+            persistRun(snap, savedTranscript)
+          },
+        }
+        for await (const e of kernel.run(params)) emit(e, runSessionId, runRequestId)
+        emitStats({ compressing: summaryActive(), reason: 'run' }, runSessionId, runRequestId)
       })()
         .catch((err) => {
-          emit({ type: 'state', state: 'err' })
+          emit({ type: 'state', state: 'err' }, runSessionId, runRequestId)
           void err
         })
         .finally(() => {
-          queue?.clear()
-          queue = null
-          controller = null
+          if (queue === q) {
+            q.clear()
+            queue = null
+          }
+          if (controller === runController) controller = null
         })
     },
     queue(text) {
@@ -485,6 +835,19 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     },
     applyLlm(patch) {
       const notes: string[] = []
+      // A summary is built against the provider/model/recent split in force when
+      // it started. Any of these changing makes its result the wrong answer.
+      if (
+        patch.provider ||
+        patch.model ||
+        patch.baseUrl ||
+        patch.apiKey !== undefined ||
+        patch.wireFormat ||
+        patch.contextTokens !== undefined ||
+        patch.compactThreshold !== undefined
+      ) {
+        abortSummary()
+      }
       if (patch.provider) {
         const list = readProviders(readLlmFileBlock(cfg.configDir))
         const chosen = list.providers.find((p) => p.id === patch.provider)
@@ -518,6 +881,12 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
         runtime.contextTokens = patch.contextTokens
         notes.push('contextTokens')
       }
+      if (patch.compactThreshold !== undefined) {
+        const next = Math.min(0.85, Math.max(0.1, patch.compactThreshold))
+        cfg.llm.compactThreshold = next
+        runtime.compactThreshold = next
+        notes.push(`compact@${Math.round(next * 100)}%`)
+      }
       runtime.llm = resolveLlm(cfg, () => effort)
       if (patch.persist) {
         const list = readProviders(readLlmFileBlock(cfg.configDir))
@@ -543,6 +912,8 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
             ...(cfg.llm.apiKey ? { apiKey: cfg.llm.apiKey } : {}),
             ...(cfg.llm.wireFormat ? { wireFormat: cfg.llm.wireFormat } : {}),
             contextTokens: cfg.llm.contextTokens,
+            autoCompact: cfg.llm.autoCompact,
+            compactThreshold: cfg.llm.compactThreshold,
           },
         })
         if (!saved.ok) return { ok: false, reason: saved.reason }
@@ -551,6 +922,7 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
         type: 'metrics',
         metrics: { model: cfg.llm.model, ctxCap: cfg.llm.contextTokens },
       })
+      emitStats({ reason: 'run' })
       if (notes.length) {
         emit({
           type: 'block',
@@ -565,6 +937,8 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
         model: cfg.llm.model,
         reasoning: effort,
         ctxCap: cfg.llm.contextTokens,
+        contextTokens: cfg.llm.contextTokens,
+        compactThreshold: runtime.compactThreshold,
         activeProvider: list.active || null,
         providers: list.providers.map((p) => ({
           id: p.id,
@@ -611,10 +985,19 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
         // Adopt it: the next run continues THIS conversation (messages included), and
         // further turns append to the same session file. Restoring only the visible
         // transcript would bring the picture back without the memory of it.
+        abortSummary()
+        stopActiveRun()
         sessionId = file.meta.id
         startedAt = file.meta.createdAt
         history = file.messages
-        return { blocks: file.blocks, title: file.meta.title }
+        // Repair sessions written before the transcript was accumulated: those
+        // files kept every message but only the last run's blocks.
+        const repaired = repairedTranscript(file.messages, file.blocks)
+        transcripts.set(file.meta.id, repaired)
+        historyVersion += 1
+        compressed = file.messages.some(isSummaryMessage)
+        const stats = emitStats({ compressed, compressing: false, reason: 'resume' })
+        return { blocks: repaired, title: file.meta.title, contextStats: stats }
       } catch {
         return null
       }
@@ -624,6 +1007,14 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
       // on the next run. The caller is told which, so the interface can say so.
       const applied: string[] = []
       const nextRun: string[] = []
+      if (
+        patch.provider ||
+        patch.contextTokens !== undefined ||
+        patch.autoCompact !== undefined ||
+        patch.compactThreshold !== undefined
+      ) {
+        abortSummary()
+      }
 
       if (patch.shell !== undefined) {
         // `runShell` resolves the shell from the environment on every call, so this
@@ -667,13 +1058,23 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
         }
       }
       if (patch.contextTokens !== undefined) {
+        cfg.llm.contextTokens = patch.contextTokens
         runtime.contextTokens = patch.contextTokens
         nextRun.push('context budget')
       }
-      if (patch.autoCompact !== undefined) runtime.autoCompact = patch.autoCompact
-      if (patch.compactThreshold !== undefined) runtime.compactThreshold = patch.compactThreshold
+      if (patch.autoCompact !== undefined) {
+        cfg.llm.autoCompact = patch.autoCompact
+        runtime.autoCompact = patch.autoCompact
+      }
+      if (patch.compactThreshold !== undefined) {
+        const next = Math.min(0.85, Math.max(0.1, patch.compactThreshold))
+        cfg.llm.compactThreshold = next
+        runtime.compactThreshold = next
+      }
       if (patch.autoCompact !== undefined || patch.compactThreshold !== undefined)
         nextRun.push('compaction')
+
+      emitStats({ reason: 'run' })
 
       const saved = patch.persist ? saveConfig(cfg.configDir, patch.persist) : { ok: true as const }
       return { applied, nextRun, ...(saved.ok ? {} : { saveError: saved.reason }) }
@@ -712,41 +1113,96 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
       // quietly keep talking to the old one through the history array.
       // Allocate id now so HTTP clients (desktop) can keep sidebar id in sync —
       // otherwise the next /run invents a different id and resume forever 404s.
+      abortSummary()
+      stopActiveRun()
       sessionId = newSessionId()
       startedAt = Date.now()
       history = []
+      transcripts.set(sessionId, [])
+      historyVersion += 1
+      compressed = false
+      lastStats = null
+      emitStats({ usedTokens: 0, compressed: false, compressing: false, reason: 'run-start' })
       return sessionId
     },
     compact() {
-      // The same entry point the runner uses automatically, so the two cannot
-      // disagree about when the context fits. A run in flight owns the array.
-      if (controller) return null
-      // Through the CONNECTOR, not `compactToTarget` directly. This was the
-      // second entry point to the same subsystem — the audit flagged it — and
-      // reaching in here would mean turning the module off stopped the automatic
-      // pass while `/compact` kept working.
-      const report = kernel.connectors.compaction.compact(history, cfg.llm.contextTokens)
-      // `null` covers both "under the threshold" and "the module is off", which
-      // is right for the automatic pass and wrong here: a user who typed
-      // `/compact` is owed the difference between "nothing to do" and "this is
-      // switched off".
-      if (!report && !kernel.connectors.compaction.enabled()) {
-        emit({
-          type: 'block',
-          block: { kind: 'meta', err: false, text: '压缩模块已禁用，/compact 未执行' },
+      // A run in flight owns the array; manual compaction must wait for it.
+      if (controller || !compactionEnabled()) return null
+      // A pending summary was built against the pre-compact history; the manual
+      // splice would make it stale. Drop it before mutating.
+      abortSummary()
+      const report = kernel.connectors.compaction.extract
+        ? kernel.connectors.compaction.extract(history, cfg.llm.contextTokens, 0)
+        : compressContextExtractively(history, {
+            // trigger=0: manual /compact always runs down to the target.
+            thresholdTokens: 0,
+            contextLimitTokens: cfg.llm.contextTokens,
+          })
+      if (report) {
+        compressed = true
+        historyVersion += 1
+        emitStats({
+          usedTokens: estimateMessageTokens(history),
+          compressed: true,
+          compressing: false,
+          reason: 'manual',
         })
       }
       return report
+    },
+    async compactOutcome() {
+      if (controller) {
+        return { ok: false, reason: 'busy', note: '当前有对话在进行，请稍后再试' }
+      }
+      if (!compactionEnabled()) {
+        return { ok: false, reason: 'disabled', note: '压缩模块已禁用，/compact 未执行' }
+      }
+      abortSummary()
+      const report = kernel.connectors.compaction.extract
+        ? kernel.connectors.compaction.extract(history, cfg.llm.contextTokens, 0)
+        : compressContextExtractively(history, {
+            thresholdTokens: 0,
+            contextLimitTokens: cfg.llm.contextTokens,
+          })
+      if (report) {
+        compressed = true
+        historyVersion += 1
+        emitStats({
+          usedTokens: estimateMessageTokens(history),
+          compressed: true,
+          compressing: false,
+          reason: 'manual',
+        })
+        return {
+          ok: true,
+          note: compactNote(report, cfg.llm.contextTokens, cfg.llm.compactThreshold),
+          report,
+          compressing: false,
+        }
+      }
+      return {
+        ok: true,
+        reason: 'nothing',
+        note: '无需压缩：上下文未超过阈值，或已无可压缩的工具结果',
+        compressing: false,
+      }
     },
     cancel() {
       // Reject any pending HITL so the kernel's awaits unwedge instead of hanging.
       for (const { reject } of pending.values()) reject(new Error('aborted'))
       pending.clear()
       controller?.abort() // do NOT clear subs — a later run() reuses them
+      // Release the run slot now, not in the aborted run's finally: a user who
+      // cancels and immediately sends again must not be silently ignored. The
+      // finally block checks controller identity before clearing.
+      controller = null
+      queue?.clear()
+      queue = null
     },
     dispose() {
       // Cancel first: a run in flight would otherwise be left holding a tool call
       // into a server we are about to kill.
+      abortSummary()
       for (const { reject } of pending.values()) reject(new Error('aborted'))
       pending.clear()
       controller?.abort()
@@ -801,7 +1257,22 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
         registry: kernel.registry,
         surface: kernel.surface,
         executor: kernel.executor,
-        compaction: { compact: compactToTarget as never, count: tokenCount as never },
+        compaction: {
+          compact: compactToTarget as never,
+          extract: ((
+            m: never[],
+            cap: number,
+            threshold?: number,
+            opts?: { hardLimit?: boolean; modelSummary?: string },
+          ) =>
+            compressContextExtractively(m, {
+              thresholdTokens: threshold ?? Math.floor(cap * 0.85),
+              contextLimitTokens: cap,
+              modelSummary: opts?.modelSummary,
+              hardLimit: opts?.hardLimit,
+            })) as never,
+          count: tokenCount as never,
+        },
         markdown: normalizeAssistantMarkdown,
         extern: kernel.plugins,
         hitl: null,
@@ -860,6 +1331,14 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
       // A refusal is a normal outcome, not an error: the required rule and the
       // dependency rule both live in the registry, and it is the only thing that
       // can answer. Passing the reason through keeps the wording in one place.
+      if (id === 'compaction' && res.ok) {
+        if (!on) abortSummary()
+        emitStats({
+          enabled: on,
+          compressing: on ? summaryActive() : false,
+          reason: on ? 'run' : 'disabled',
+        })
+      }
       return res
     },
     async addPlugin(draft) {

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { detectToolApproval, deniedApprovalResult, parseHtlAnswer } from './approval.js'
+import {
+  TOOL_APPROVAL_REQUIRED,
+  detectToolApproval,
+  deniedApprovalResult,
+  parseHtlAnswer,
+} from './approval.js'
 import { SHELL_APPROVAL_REQUIRED } from './shell-policy.js'
 
 describe('detectToolApproval', () => {
@@ -16,6 +21,17 @@ describe('detectToolApproval', () => {
     expect(req!.hitl.shell!.command).toBe('rm -rf src')
     expect(req!.retryCtx.bypassShellBlacklist).toBe(true)
     expect(req!.denyText).toContain('rm -rf src')
+  })
+
+  it('builds a request from a tool-name marker', () => {
+    const req = detectToolApproval('call-2', {
+      [TOOL_APPROVAL_REQUIRED]: true,
+      tool: 'shell::exec',
+      matchedRule: 'shell::*',
+    })
+    expect(req!.hitl.kind).toBe('tool_approval')
+    expect(req!.retryCtx.bypassToolBlacklist).toBe(true)
+    expect(req!.denyText).toContain('shell::exec')
   })
 
   it('returns null for a non-marker result', () => {

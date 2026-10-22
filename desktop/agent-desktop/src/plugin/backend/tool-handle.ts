@@ -153,8 +153,8 @@ export function createToolHandle(deps: ToolHandleDeps): ToolHandle {
 export const EMPTY_TOOL_HANDLE: ToolHandle = {
   register: (spec) => ({
     ok: false,
-    reason: `this session has no plugin ecosystem, so tool ${spec.name} was not registered`,
+    reason: `tool ${spec.name} registers on tui-host (api.capabilities.tools), not in the browser`,
   }),
-  unregister: (name) => ({ ok: false, reason: `${name} was never registered` }),
+  unregister: (name) => ({ ok: false, reason: `${name} was never registered here` }),
   names: () => [],
 }

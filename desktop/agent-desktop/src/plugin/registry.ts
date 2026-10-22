@@ -1,4 +1,11 @@
-import type { BackgroundImage, BackgroundSelection, DesktopPlugin, PluginId } from './types'
+import type {
+  BackgroundImage,
+  BackgroundSelection,
+  DesktopPlugin,
+  PluginId,
+  SlashContribution,
+} from './types'
+import { isBuiltinSlashName } from '../slash/registry'
 
 export type PluginCommand = {
   id: string
@@ -82,6 +89,54 @@ export function getBackgroundImages(list: DesktopPlugin[] = plugins): Registered
       })
       .map((image) => ({ ...image, pluginId: plugin.id, pluginName: plugin.name })),
   )
+}
+
+export type PluginSlash = {
+  pluginId: PluginId
+  name: string
+  description: string
+  usage: string
+  argsRequired: boolean
+  run: (args: string) => void | string | Promise<void | string>
+}
+
+/** Slash commands plugins registered. Builtins and duplicate names are skipped. */
+export function getPluginSlashCommands(list: DesktopPlugin[] = plugins): PluginSlash[] {
+  const taken = new Set<string>()
+  const out: PluginSlash[] = []
+  for (const plugin of list) {
+    for (const command of plugin.slash ?? []) {
+      const name = command.name.toLowerCase()
+      if (isBuiltinSlashName(name) || taken.has(name)) continue
+      taken.add(name)
+      out.push({
+        pluginId: plugin.id,
+        name,
+        description: command.description,
+        usage: command.usage ?? `/${name}`,
+        argsRequired: command.argsRequired ?? false,
+        run: command.run,
+      })
+    }
+  }
+  return out
+}
+
+export function findPluginSlash(list: DesktopPlugin[], name: string): PluginSlash | undefined {
+  const lower = name.toLowerCase()
+  return getPluginSlashCommands(list).find((command) => command.name === lower)
+}
+
+/** Replace one plugin's slash list. Used by the startup scan and `slash::scan`. */
+export function setPluginSlash(pluginId: PluginId, commands: SlashContribution[]): void {
+  const slash = commands.map((command) => ({ ...command, name: command.name.toLowerCase() }))
+  const current = plugins.find((item) => item.id === pluginId)
+  if (!current) {
+    if (slash.length === 0) return
+    upsertPlugin({ id: pluginId, name: pluginId, slash })
+    return
+  }
+  upsertPlugin({ ...current, slash })
 }
 
 export function getPluginCommands(list: DesktopPlugin[] = plugins): PluginCommand[] {

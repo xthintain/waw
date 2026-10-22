@@ -42,6 +42,8 @@ export type StreamBlock =
       status: ToolStatus
       durationMs?: number
       note?: string
+      /** Model-authored one-liner (`args.description`), separate from `note`. */
+      intent?: string
       output?: string
       /** ctrl+o: draw the output in full instead of the capped window. */
       expanded?: boolean
@@ -50,7 +52,7 @@ export type StreamBlock =
   // `live` close is the synthetic "working" marker shown while a turn is open.
   | { kind: 'close'; label?: string; live?: boolean; stats?: CloseStats }
   /** A system line. `err` tones it as a failure rather than a hint. */
-  | { kind: 'meta'; text: string; err?: boolean }
+  | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }
 
 /**
  * The thinking pager's view state. `index` points at the thinking block being
@@ -65,15 +67,29 @@ export interface ThinkView {
   follow: boolean
 }
 
-export type Reasoning = 'off' | 'low' | 'medium' | 'high'
+/** Aligns with `@waw/llm-compat` / desktop Hub `ReasoningEffort`. */
+export type Reasoning = 'off' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 /** Cycle order for the reasoning-effort switch (ctrl+r / `/reasoning`). */
-export const REASONING_LEVELS: readonly Reasoning[] = ['off', 'low', 'medium', 'high']
+export const REASONING_LEVELS: readonly Reasoning[] = [
+  'off',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+]
 
 /** The next level in the cycle (wraps back to `off`). */
 export function nextReasoning(current: Reasoning): Reasoning {
   const i = REASONING_LEVELS.indexOf(current)
   return REASONING_LEVELS[(i + 1) % REASONING_LEVELS.length]!
+}
+
+export function isReasoningLevel(v: unknown): v is Reasoning {
+  return typeof v === 'string' && (REASONING_LEVELS as readonly string[]).includes(v)
 }
 
 export interface TopMetrics {
@@ -82,6 +98,10 @@ export interface TopMetrics {
   ctxUsed: number
   ctxCap: number
   compactAt: number // auto-compact threshold, %
+  /** Current history is (partly) represented by a summary. */
+  compressed?: boolean
+  /** A background model summary is in flight. */
+  compressing?: boolean
   mm: boolean
   branch: string
   dirty: boolean

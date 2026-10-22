@@ -70,6 +70,35 @@ export const BUILTIN_TOOLS: BuiltinToolEntry[] = [
       '写入工作区内文件（默认创建父目录）。会话绑定远程目标时走远端 RPC，否则本机（可多 root）。',
   },
   {
+    name: 'fs::list_dir',
+    displayName: 'fs::list_dir',
+    category: 'fs',
+    summary: '列出目录条目',
+    description: '列出工作区内目录条目（name/isDir/size/mtime）。远程会话走远端 RPC list_dir。',
+  },
+  {
+    name: 'fs::mkdir',
+    displayName: 'fs::mkdir',
+    category: 'fs',
+    summary: '创建目录',
+    description: '在工作区内创建目录（含父目录）。远程会话走远端 RPC mkdir。',
+  },
+  {
+    name: 'fs::remove',
+    displayName: 'fs::remove',
+    category: 'fs',
+    summary: '删除文件或目录',
+    description:
+      '删除工作区内文件或目录。目录默认须为空；recursive=true 时递归删除。远程走 RPC remove。',
+  },
+  {
+    name: 'fs::move',
+    displayName: 'fs::move',
+    category: 'fs',
+    summary: '移动/重命名',
+    description: '在工作区内移动或重命名文件/目录。远程会话走远端 RPC move。',
+  },
+  {
     name: 'shell::disable',
     displayName: 'shell::disable',
     category: 'shell',
@@ -89,9 +118,9 @@ export const BUILTIN_TOOLS: BuiltinToolEntry[] = [
     name: 'shell::exec',
     displayName: 'shell::exec',
     category: 'shell',
-    summary: '在工作区执行 shell；黑名单命中需审批',
+    summary: '在工作区执行 shell',
     description:
-      '在工作区默认 cwd 下执行 shell（远端会话则走远端）。受 Shell 黑白名单约束；命中黑名单会弹窗审批。已设置 shell 代理时自动注入 HTTP(S)_PROXY。',
+      '在工作区默认 cwd 下执行 shell（远端会话则走远端）。名单为空时直接执行；只有你写进黑名单的命令才需要审批。已设置 shell 代理时自动注入 HTTP(S)_PROXY。',
     hitl: 'shell_approval',
   },
   {
@@ -381,6 +410,14 @@ export const BUILTIN_TOOLS: BuiltinToolEntry[] = [
     summary: '重新加载插件',
     description:
       '重新加载插件：传入 id 则重载单个（npm 包会 ensure 本地安装）；不传 id 则重载全部。',
+  },
+  {
+    name: 'slash::scan',
+    displayName: 'slash::scan',
+    category: 'plugin',
+    summary: '重新检测插件斜杠命令',
+    description:
+      '重新读取已加载插件的 slash 导出并登记到输入框。桌面启动时已检测一次；插件文件改过后再调用。不传参数。',
   },
   {
     name: 'plugin::search',

@@ -116,6 +116,16 @@ describe('a run compacts when the context passes the cap, and says so', () => {
     expect(meta).toMatch(/token/i) // and the before → after
   })
 
+  it('emits the compact notice once per run, not once per LLM round', async () => {
+    // Stub: thinking+tool then final text → two llmTurns. Both can compact when
+    // the cap is tiny; the stream must still carry a single 已压缩 tip.
+    const events = await collect(200)
+    const tips = events.filter(
+      (e) => e.type === 'block' && e.block.kind === 'meta' && /已压缩/.test(e.block.text),
+    )
+    expect(tips).toHaveLength(1)
+  })
+
   it('leaves the reported context smaller than it was', async () => {
     const events = await collect(200)
     const used = events
@@ -198,7 +208,10 @@ describe('a run compacts when the context passes the cap, and says so', () => {
         content: `body ${i} `.repeat(200),
       })),
     ]
-    const cap = 400
+    // Window chosen so usage sits between the 85% soft trigger and the 90% hard
+    // limit: above 90% the synchronous summary pass (which folds whole messages)
+    // runs first and this tool-trim path never sees the bodies.
+    const cap = 2_450
     for await (const e of runAgent(
       {
         prompt: 'next',
@@ -222,6 +235,6 @@ describe('a run compacts when the context passes the cap, and says so', () => {
     const after = tokenCount(messages)
     expect(after).toBeLessThanOrEqual(cap + tokenCount([{ role: 'user', content: 'next' }]) + 50)
     const compacted = messages.filter((m) => m.content === COMPACTED).length
-    expect(compacted).toBeGreaterThan(3) // more than a single call would drop
+    expect(compacted).toBeGreaterThan(1) // one body alone would leave it over the target
   })
 })

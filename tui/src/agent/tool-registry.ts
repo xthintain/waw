@@ -1,5 +1,6 @@
 // agent/tool-registry.ts — tool registration center. Registers + looks up tools, no execution.
 import type { RegisteredTool, ToolDefinition, ToolHandler, OpenAiTool } from './types.js'
+import { withCallDescription } from './tool-note.js'
 
 export class ToolRegistry {
   private readonly tools = new Map<string, RegisteredTool>()
@@ -35,7 +36,11 @@ export class ToolRegistry {
   toOpenAiTools(): OpenAiTool[] {
     return this.list().map((d) => ({
       type: 'function',
-      function: { name: d.name, description: d.description, parameters: d.inputSchema },
+      function: {
+        name: d.name,
+        description: d.description,
+        parameters: withCallDescription(d.inputSchema),
+      },
     }))
   }
 }

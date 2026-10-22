@@ -8,7 +8,7 @@
 
 ## Agent 内核 → UI 事件契约（AgentEvent）
 
-前端渲染层由**类型化事件流**驱动，而非硬编码路径。`tui/src/feed/events.ts` 定义判别联合 `AgentEvent`：`block` / `state` / `metrics` / `hitl` / `hitlDone` / `pluginMount` / `pluginStatus` / `pluginUnmount`。`Feed` 接口（`tui/src/feed/feed.ts`）只暴露 `subscribe` / `run(prompt)` / `respond(id, answer)` / `cancel`；`kernelFeed(config?)` 是 **真实内核工厂**——内部 `createComposition(config)` 装配 registry + 5 内置工具 + LLM + runner，`run` 经 `kernel.run(params)` 驱动 `AgentEvent` 流，`onTurnEnd` 把快照落盘会话 JSONL（默认 `config` 取 `loadConfig()`）。`subscribe` 仍先回推 `pluginMount`（挂载 `defect` 三槽位）+ `metrics` 基线，`run` 由真实 runner 发射 `state/block/hitl/…`。`localFeed()` 已删除（原 stub 内核不再存在）。
+前端渲染层由**类型化事件流**驱动，而非硬编码路径。`tui/src/feed/events.ts` 定义判别联合 `AgentEvent`：`block` / `state` / `metrics` / `hitl` / `hitlDone` / `pluginMount` / `pluginStatus` / `pluginUnmount`。`Feed` 接口（`tui/src/feed/feed.ts`）只暴露 `subscribe` / `run(prompt)` / `respond(id, answer)` / `cancel`；`kernelFeed(config?)` 是 **真实内核工厂**——内部 `createComposition(config)` 装配 registry + 5 内置工具 + LLM + runner，`run` 经 `kernel.run(params)` 驱动 `AgentEvent` 流，`onTurnEnd` 把快照落盘会话 JSONL（默认 `config` 取 `loadConfig()`）；运行中另有进度检查点（run 开始、每 3s、每个工具完成），进程被杀也能恢复到最近快照。`subscribe` 仍先回推 `pluginMount`（挂载 `defect` 三槽位）+ `metrics` 基线，`run` 由真实 runner 发射 `state/block/hitl/…`。`localFeed()` 已删除（原 stub 内核不再存在）。
 
 `App`（`tui/src/app.tsx`）只订阅一次 `feed.subscribe(e => mapAgentEvent(e, dispatch, host))`；纯映射器 `mapAgentEvent`（`tui/src/feed/mapper.ts`）把每个事件转为 reducer 动作或 `PluginHost` 调用，因此**插件生态由内核事件驱动**（`defect` 经 `pluginMount` 挂载为顶栏小部件 / 右 dock 面板 / overlay，无硬编码 `registerDefect` 路径）。HITL 亦经事件接线：`hitl` → reducer `setHitl` → 渲染 `HitlPrompt`；提交栏拦截 pending HITL，经 `feed.respond(id, answer)` 回传，`hitlDone` 清空。
 
@@ -136,6 +136,7 @@ waw-tui
 ## 会话历史（本地 JSONL）
 
 - 落盘位置 `<configDir>/sessions/<id>.jsonl`（`configDir` 默认 `~/.waw/tui`）：首行 meta（标题/时间/工作区根/会话配置），其后 `{m}` 消息行与 `{b}` 块行。
+- **崩溃安全**：不只在回合结束写文件——run 一开始先写用户回合（新会话因此立即产生可恢复文件），流式过程中每 3s 与每个工具完成各写一次进度快照；会话写入串行化，避免旧快照晚于新快照落盘把内容截回去。
 - **每次 LLM 轮次结束全量重写整个文件**（`saveSession`，`encodeLines` 重新编码所有行），中断/退出不丢已完成的轮次。
 - **落盘的是合并后的块，不是原始 delta**：内核的 `blocks` 是**逐 delta 一条**（实时渲染需要，reducer 边画边合并），但快照经 `agent/snapshot.ts` 的 `coalesceBlocks()` 合并后再写盘——否则一次回答会写成几十条块行（实测：764 字曾写成 56 条）。
 - **启动是全新对话**——**刻意不自动恢复**。打开旧转写是主动行为（`/resume`），绝不能是启动副作用：否则 CLI 一开就顶着上一条对话，旧内容会被误当成当前会话。`feed.sessions()` / `feed.session()` 只为 `/resume` 这条路径存在。（注：推倒重建前的旧实现曾 `bootstrap()` 自动恢复最近会话，2026-09-16 按产品决定改为不恢复。）
@@ -216,7 +217,8 @@ tui/src/
     shell-target.ts 平台判定的唯一来源：shell 名 → { executable, argv, flavor }（纯函数）
     shell-policy.ts shell 黑名单/围栏策略（按 flavor 分表，策略与执行分离，可单测）
     shell-output.ts 命令输出解码（CLIXML 解包 / ANSI 剥离 / 首尾保留截断，纯函数）
-    context.ts      上下文管理（截断/压缩，contextTokens 预算）
+    context.ts      上下文管理（token 估算/工具正文截断/压缩报告，contextTokens 预算）
+    context-summary.ts 模型摘要 + 抽取式兜底 + 安全切分（跨 run 压缩，见「已知边界」）
     system-prompt.ts CLI 身份 + 工具铁律 + AGENTS.md reminder
     agents-md.ts    AGENTS.md/CLAUDE.md 向上收集（到 .git 停）
     run-shell.ts    子进程执行（pwsh -EncodedCommand / POSIX -c，进程组树杀，截断）
@@ -348,7 +350,7 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 - 内置工具面 5 个（shell::exec / fs::read_file / fs::write_file / misc::echo / misc::ask_human）+ 3 个元工具（`tool::search` / `tool::load` 通向插件 / MCP 的工具；`plugin::help` 讲插件生态本身怎么写）；`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输。其余工具族（web-search、e2b、browser-use、workflow…）、npm 市场安装、skill（frontmatter）类型、以及从 claude mcpServers / codex TOML 的**导入器**（`origin: 'import'` 目前只是类型）仍不支持。
 - UI 插件的界面只出现在停靠面板 / 顶栏挂件 / overlay 三种槽位里，**不进对话正文**（StreamBlock 没有 plugin 类型）；插件输出的正文只有加载失败提示（meta 块）。
 - MCP 服务器的 `pids` 列恒为空：SDK 把子进程句柄藏在 transport 私有字段里，hub 报 `pids: []` 而不是去戳私有 API。UI 插件自己 spawn 的子进程可以自己上报。
-- **上下文压缩**在单次 run 内生效（`agent/context.ts` + runner 每轮开头）：超过 `contextTokens × 85%` 就把**最早的若干条工具结果**正文换成 `[compacted]`，循环压到阈值内或没得压，并在正文里写出 `已压缩 N 条工具结果 · 上下文 a → b tokens`（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。
+- **上下文压缩**（`agent/context-summary.ts` + `feed/feed.ts` + runner）已与 web agent 对齐：超过 `contextTokens × 阈值`（默认 85%）时，后台用当前模型生成 ≤10k tokens 摘要，**不阻塞本轮**；下一轮以「`[上下文压缩]` 摘要 + 最近消息」继续。摘要失败/20s 超时回落抽取式摘要；上下文到窗口 **90%** 时 runner 在 run 内同步压缩并继续本轮（每 run 最多 3 次，降幅 <5% 停手）。`compaction` 模块关闭时全部停用；无 key / stub 会话只走同步抽取式。压缩提示带 `metaKind:'compaction'` 并写出前后 token 数（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。
 - **跨提交无对话记忆**：每次提交都会新建空的 messages 数组（`feed.run`），模型看不到上一次提交的内容；会话 JSONL 里存了完整 messages，但从不读回。多轮只发生在单次 run 内（工具循环 / 排队插话）。
 - 无附件上传。
 - **复制/选区**：滚轮走 SGR 鼠标上报（1000+1006），**上报期间终端不再自行拖选**——需按住 **Shift** 选择复制（Windows Terminal 等通行做法）；退出时 `disableMouse()` 恢复。会话内容留在主屏 scrollback（非 alt 缓冲），全量历史另存 `~/.waw/tui/sessions/*.jsonl`（`/resume` 可回看）。

@@ -6,12 +6,14 @@ import { setLastBrowseDir } from '../shell/pick-directory'
 import { useDesktop } from '../store'
 import { FolderBrowser } from './FolderBrowser'
 import { HitlDialog } from './HitlDialog'
+import { RemoteProjectDialog } from './RemoteProjectDialog'
 import { Settings } from './Settings'
 
 export function Dialogs() {
   const { state, dispatch } = useDesktop()
   const wide = state.dialog === 'settings'
   const modelWide = state.dialog === 'model'
+  const remoteWide = state.dialog === 'remote'
 
   return (
     <>
@@ -23,7 +25,13 @@ export function Dialogs() {
           onMouseDown={() => dispatch({ type: 'dialog', dialog: null })}
         >
           <div
-            className={wide ? 'settings-wrap' : modelWide ? 'modal model-modal' : 'modal'}
+            className={
+              wide
+                ? 'settings-wrap'
+                : modelWide || remoteWide
+                  ? 'modal model-modal remote-modal'
+                  : 'modal'
+            }
             role="dialog"
             aria-modal="true"
             aria-labelledby="desk-dialog-title"
@@ -32,8 +40,8 @@ export function Dialogs() {
             {state.dialog === 'settings' ? <Settings /> : null}
             {state.dialog === 'open' ? <OpenDialog /> : null}
             {state.dialog === 'create' ? <CreateDialog /> : null}
-            {state.dialog === 'remote' ? <RemoteDialog /> : null}
             {state.dialog === 'model' ? <ModelPickerDialog /> : null}
+            {state.dialog === 'remote' ? <RemoteProjectDialog /> : null}
           </div>
         </div>
       ) : null}
@@ -173,66 +181,6 @@ function CreateDialog() {
           }}
         >
           创建
-        </button>
-      </div>
-    </>
-  )
-}
-
-function RemoteDialog() {
-  const { dispatch } = useDesktop()
-  const [name, setName] = useState('')
-  const [host, setHost] = useState('')
-  const [error, setError] = useState('')
-
-  return (
-    <>
-      <h2 id="desk-dialog-title">远程</h2>
-      <label>
-        名称
-        <input
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="edge-worker"
-        />
-      </label>
-      <label>
-        地址
-        <input
-          value={host}
-          onChange={(event) => setHost(event.target.value)}
-          placeholder="ssh://host/path"
-        />
-      </label>
-      {error ? <p className="form-error">{error}</p> : null}
-      <div className="modal-actions">
-        <button
-          type="button"
-          className="btn ghost"
-          onClick={() => dispatch({ type: 'dialog', dialog: null })}
-        >
-          取消
-        </button>
-        <button
-          type="button"
-          className="btn solid"
-          onClick={() => {
-            const trimmedName = name.trim()
-            const location = host.trim()
-            if (!trimmedName || !location) {
-              setError('名称和地址都要填')
-              return
-            }
-            const project = makeProject({
-              name: trimmedName,
-              kind: 'remote',
-              location,
-            })
-            void tuiUpsertProject(project)
-            dispatch({ type: 'add-project', project, session: emptySession(project.id) })
-          }}
-        >
-          连接
         </button>
       </div>
     </>

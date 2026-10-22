@@ -3,6 +3,8 @@ export type SessionArrange = 'updated' | 'default' | 'name'
 export type SidebarPrefs = {
   arrange: SessionArrange
   showArchived: boolean
+  /** Project ids the user has expanded; all others stay collapsed (default). */
+  expandedProjectIds: string[]
 }
 
 const STORAGE_KEY = 'waw:desktop:sidebar-prefs'
@@ -10,9 +12,15 @@ const STORAGE_KEY = 'waw:desktop:sidebar-prefs'
 export const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = {
   arrange: 'updated',
   showArchived: false,
+  expandedProjectIds: [],
 }
 
 const ARRANGES: SessionArrange[] = ['updated', 'default', 'name']
+
+function normalizeIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return [...new Set(raw.filter((id): id is string => typeof id === 'string' && id.length > 0))]
+}
 
 function normalize(raw: Partial<SidebarPrefs> | null | undefined): SidebarPrefs {
   const arrange = ARRANGES.includes(raw?.arrange as SessionArrange)
@@ -21,6 +29,7 @@ function normalize(raw: Partial<SidebarPrefs> | null | undefined): SidebarPrefs 
   return {
     arrange,
     showArchived: Boolean(raw?.showArchived),
+    expandedProjectIds: normalizeIds(raw?.expandedProjectIds),
   }
 }
 
@@ -46,8 +55,22 @@ export function getSidebarPrefs(): SidebarPrefs {
   return prefs
 }
 
+function sameIds(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
 export function setSidebarPrefs(patch: Partial<SidebarPrefs>): SidebarPrefs {
-  prefs = normalize({ ...prefs, ...patch })
+  const next = normalize({ ...prefs, ...patch })
+  if (
+    next.arrange === prefs.arrange &&
+    next.showArchived === prefs.showArchived &&
+    sameIds(next.expandedProjectIds, prefs.expandedProjectIds)
+  ) {
+    return prefs
+  }
+  prefs = next
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs))
   } catch {
@@ -55,6 +78,23 @@ export function setSidebarPrefs(patch: Partial<SidebarPrefs>): SidebarPrefs {
   }
   emit()
   return prefs
+}
+
+export function isProjectExpanded(projectId: string): boolean {
+  return prefs.expandedProjectIds.includes(projectId)
+}
+
+export function setProjectExpanded(projectId: string, expanded: boolean): SidebarPrefs {
+  const has = prefs.expandedProjectIds.includes(projectId)
+  if (has === expanded) return prefs
+  const set = new Set(prefs.expandedProjectIds)
+  if (expanded) set.add(projectId)
+  else set.delete(projectId)
+  return setSidebarPrefs({ expandedProjectIds: [...set] })
+}
+
+export function toggleProjectExpanded(projectId: string): SidebarPrefs {
+  return setProjectExpanded(projectId, !isProjectExpanded(projectId))
 }
 
 export function subscribeSidebarPrefs(listener: () => void): () => void {

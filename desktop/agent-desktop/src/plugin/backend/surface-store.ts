@@ -16,7 +16,7 @@ export interface MountedSurface {
   uiId: string
   plugin: string
   title: string
-  slot: 'panel' | 'topbar' | 'overlay'
+  slot: 'panel' | 'topbar' | 'overlay' | 'action'
   edge?: 'left' | 'right' | 'bottom'
   key?: string
   lifecycle: 'boot' | 'active' | 'done' | 'error'

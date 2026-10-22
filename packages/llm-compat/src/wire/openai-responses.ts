@@ -1,6 +1,7 @@
 import { buildAuthHeaders } from '../auth'
 import { buildUpstreamUrl } from '../endpoint'
 import { captureSseResponse } from '../debug/sse-capture'
+import { MAX_OUTPUT_TOKENS } from '../limits'
 import { applyReasoningToBody } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
 import type { LlmStreamItem, LlmWireAdapter, LlmWireContext } from '../types'
@@ -92,6 +93,8 @@ export async function* parseResponsesSse(
   const emitted = new Set<string>()
   let streamedText = false
   let streamedThinking = false
+  /** Set when the upstream stops because the output budget ran out. */
+  let truncation: Error | null = null
 
   const emitTool = function* (acc: ToolCallAcc): Generator<LlmStreamItem> {
     if (!acc.callId || !acc.name || emitted.has(acc.callId)) return
@@ -197,6 +200,18 @@ export async function* parseResponsesSse(
       return
     }
 
+    if (type === 'response.incomplete') {
+      const response = (json.response ?? json) as Record<string, unknown>
+      const details = (response.incomplete_details ?? json.incomplete_details) as
+        { reason?: string } | undefined
+      const reason = details?.reason ?? 'unknown'
+      truncation =
+        reason === 'max_output_tokens'
+          ? new Error(`模型输出达到 max_output_tokens 上限（${MAX_OUTPUT_TOKENS}），本轮回答被截断`)
+          : new Error(`模型响应不完整（${reason}）`)
+      return
+    }
+
     if (type === 'response.completed' || type === 'response.done') {
       const response = json.response as Record<string, unknown> | undefined
       const output = (response?.output ?? json.output) as unknown[] | undefined
@@ -260,6 +275,11 @@ export async function* parseResponsesSse(
         }
       }
     }
+
+    // The upstream flagged an incomplete response: do not flush partially
+    // accumulated tool calls, and do not let the caller mistake this for a
+    // normal end-of-turn (that is what looked like a silent pause).
+    if (truncation) throw truncation
 
     for (const acc of tools.values()) {
       yield* emitTool(acc)
