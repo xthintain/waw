@@ -1,0 +1,14 @@
+{
+  "name": "@desktop/plans",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/session": "workspace:*",
+    "@desktop/settings": "workspace:*",
+    "@desktop/shared": "workspace:*",
+    "@desktop/shared-types": "workspace:*"
+  }
+}

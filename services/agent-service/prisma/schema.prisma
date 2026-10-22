@@ -39,10 +39,20 @@ model WawLlmModel {
   providerId                String
   modelId                   String
   label                     String?
-  contextTokens             Int            @default(128000)
-  compressThresholdTokens   Int            @default(100000)
-  supportedReasoningEfforts String[]       @default(["off", "low", "medium", "high"])
-  defaultReasoningEffort    String         @default("off")
+  /// 对话页是否可选
+  enabled                   Boolean        @default(true)
+  /// 多模态能力 { chat, vision, imageGeneration }，缺省全开
+  capabilities              Json?
+  contextTokens             Int            @default(500000)
+  compressThresholdTokens   Int            @default(200000)
+  maxOutputTokens           Int            @default(65536)
+  reasoningEnabled          Boolean        @default(true)
+  /// auto | openai_chat | openai_chat_deepseek | …
+  reasoningDialect          String         @default("auto")
+  supportedReasoningEfforts String[]       @default(["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"])
+  defaultReasoningEffort    String         @default("medium")
+  /// UI effort → 上游取值覆盖 JSON
+  reasoningEffortMap        Json?
   createdAt                 DateTime       @default(now())
   updatedAt                 DateTime       @updatedAt
   provider                  WawLlmProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)

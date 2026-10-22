@@ -1,0 +1,270 @@
+// agent-service 工作区数据：LLM Hub、会话、memory、运行指标。
+// 使用独立 PostgreSQL schema `waw`，与 auth-service 的 public.User 隔离。
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["multiSchema"]
+  output          = "../generated/prisma-agent-client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  schemas  = ["waw"]
+}
+
+model WawLlmProvider {
+  id           String        @id @default(uuid())
+  name         String
+  presetId     String?
+  baseUrl      String
+  apiKey       String?
+  wireFormat   String
+  authStrategy String
+  temperature  Float         @default(0.2)
+  websiteUrl   String?
+  category     String?
+  /// DeepSeek DSML 兼容：编码 Tools/tool_result + 解析正文 DSML
+  dsmlCompat   Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  models       WawLlmModel[]
+
+  @@map("waw_llm_providers")
+  @@schema("waw")
+}
+
+model WawLlmModel {
+  id                        String         @id @default(uuid())
+  providerId                String
+  modelId                   String
+  label                     String?
+  /// 对话页是否可选
+  enabled                   Boolean        @default(true)
+  /// 多模态能力 { chat, vision, imageGeneration }，缺省全开
+  capabilities              Json?
+  contextTokens             Int            @default(500000)
+  compressThresholdTokens   Int            @default(200000)
+  maxOutputTokens           Int            @default(65536)
+  reasoningEnabled          Boolean        @default(true)
+  /// auto | openai_chat | openai_chat_deepseek | …
+  reasoningDialect          String         @default("auto")
+  supportedReasoningEfforts String[]       @default(["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"])
+  defaultReasoningEffort    String         @default("medium")
+  /// UI effort → 上游取值覆盖 JSON
+  reasoningEffortMap        Json?
+  createdAt                 DateTime       @default(now())
+  updatedAt                 DateTime       @updatedAt
+  provider                  WawLlmProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, modelId])
+  @@map("waw_llm_models")
+  @@schema("waw")
+}
+
+model WawLlmHubSettings {
+  id            String   @id @default("global")
+  activeModelId String?
+  updatedAt     DateTime @updatedAt
+
+  @@map("waw_llm_hub_settings")
+  @@schema("waw")
+}
+
+// 全局工作区设置：路径 + Shell 黑白名单策略
+model WawWorkspaceSettings {
+  id            String   @id @default("global")
+  workspaceRoot String
+  shellPolicy   Json
+  shellProxy    Json?
+  updatedAt     DateTime @updatedAt
+
+  @@map("waw_workspace_settings")
+  @@schema("waw")
+}
+
+/// Codex 风格工作区 Project：primaryRoot + extraRoots；会话挂靠其下
+model WawWorkspaceProject {
+  id             String       @id
+  userId         String
+  name           String
+  primaryRoot    String
+  /// string[] 额外可读写根
+  extraRoots     Json         @default("[]")
+  remoteTargetId String?
+  archived       Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  sessions       WawSession[]
+
+  @@index([userId, updatedAt(sort: Desc)])
+  @@map("waw_workspace_projects")
+  @@schema("waw")
+}
+
+model WawSession {
+  id                       String                @id
+  userId                   String
+  title                    String
+  archived                 Boolean               @default(false)
+  activeModelId            String?
+  reasoningEffort          String?
+  gitBranch                String?
+  gitRemote                String?
+  /// 从工作流页「运行」绑定时：会话专用填参工具读此模板
+  boundWorkflowTemplateId  String?
+  /// SSH 远程目标 id（agent-service remote-targets）
+  remoteTargetId           String?
+  /// 所属工作区 Project
+  workspaceId              String?
+  workspace                WawWorkspaceProject?  @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  createdAt                DateTime              @default(now())
+  updatedAt                DateTime              @updatedAt
+  memory                   WawSessionMemory?
+  runs                     WawSessionRun[]
+  workflowRuns             WawWorkflowRun[]
+
+  @@index([userId, updatedAt(sort: Desc)])
+  @@index([workspaceId, updatedAt(sort: Desc)])
+  @@map("waw_sessions")
+  @@schema("waw")
+}
+
+model WawSessionMemory {
+  sessionId   String     @id
+  userId      String
+  llmMessages Json       @default("[]")
+  uiMessages  Json       @default("[]")
+  checkpoint  Json?
+  updatedAt   DateTime   @updatedAt
+  session     WawSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@map("waw_session_memory")
+  @@schema("waw")
+}
+
+model WawSessionRun {
+  id                String     @id @default(uuid())
+  sessionId         String
+  userId            String
+  requestId         String     @unique
+  startedAt         DateTime   @default(now())
+  endedAt           DateTime?
+  durationMs        Int?
+  contextTokensUsed Int?
+  contextLimit      Int?
+  compressed        Boolean    @default(false)
+  /// done = 正常完成/用户主动中断（灰）；interrupted = 意外中断（红）
+  outcome           String?
+  session           WawSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, startedAt(sort: Desc)])
+  @@map("waw_session_runs")
+  @@schema("waw")
+}
+
+/// 工作流 Run：每次执行独立 pipeline + 沙箱，必绑 session
+model WawWorkflowRun {
+  id          String     @id @default(uuid())
+  sessionId   String
+  userId      String
+  status      String
+  sandboxMode String
+  promptJson  Json
+  resources   Json?
+  resultJson  Json?
+  error       String?
+  startedAt   DateTime   @default(now())
+  endedAt     DateTime?
+  session     WawSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, startedAt(sort: Desc)])
+  @@index([userId, startedAt(sort: Desc)])
+  @@map("waw_workflow_runs")
+  @@schema("waw")
+}
+
+/// 已保存的工作流模板（页面「工作流」只展示这些）
+model WawWorkflowTemplate {
+  id          String   @id @default(uuid())
+  userId      String
+  name        String
+  description String   @default("")
+  promptJson  Json
+  resources   Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId, updatedAt(sort: Desc)])
+  @@map("waw_workflow_templates")
+  @@schema("waw")
+}
+
+/// SSH / 本机 / agentWs 远程目标（元数据；不含私钥内容）
+model WawRemoteTarget {
+  id                   String   @id
+  name                 String
+  host                 String?
+  port                 Int?
+  user                 String?
+  /// RemoteTargetAuth JSON
+  auth                 Json
+  remoteWorkspaceRoot  String
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([updatedAt(sort: Desc)])
+  @@map("waw_remote_targets")
+  @@schema("waw")
+}
+
+/// 插件 Hub 安装记录（MCP / Skill / Package）；本地 npm 目录仍在 data/plugins（产物）
+model WawPluginHubEntry {
+  id          String   @id
+  kind        String
+  name        String
+  description String?
+  /// PluginHubConfig JSON
+  config      Json
+  installedAt DateTime
+  updatedAt   DateTime @updatedAt
+
+  @@unique([name])
+  @@index([updatedAt(sort: Desc)])
+  @@map("waw_plugin_hub_entries")
+  @@schema("waw")
+}
+
+/// 插件激活队列 + 使用计数（全局单行）
+model WawPluginSlotSettings {
+  id        String   @id @default("global")
+  /// string[] 激活顺序
+  queue     Json     @default("[]")
+  /// Record<string, number>
+  usage     Json     @default("{}")
+  updatedAt DateTime @updatedAt
+
+  @@map("waw_plugin_slot_settings")
+  @@schema("waw")
+}
+
+/// e2b sandbox 连接历史（连接过的 sandbox，供复用）
+model WawE2bSandboxHistory {
+  id         String   @id @default(uuid())
+  name       String?
+  apiUrl     String?
+  sandboxUrl String?
+  /// 敏感：脱敏展示
+  apiKey     String?
+  domain     String?
+  template   String?
+  debug      Boolean  @default(false)
+  sandboxId  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([sandboxId])
+  @@index([updatedAt(sort: Desc)])
+  @@map("waw_e2b_sandbox_history")
+  @@schema("waw")
+}

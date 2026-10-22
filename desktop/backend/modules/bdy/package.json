@@ -1,0 +1,12 @@
+{
+  "name": "@desktop/bdy",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/remote": "workspace:*",
+    "@desktop/shared": "workspace:*"
+  }
+}

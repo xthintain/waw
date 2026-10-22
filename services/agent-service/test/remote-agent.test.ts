@@ -89,7 +89,7 @@ describe('shell_exec remote 分流', () => {
 })
 
 describe('workspace fs tools remote 分流', () => {
-  it('read/write/stat 走 remote', async () => {
+  it('read/write/stat/list/mkdir/remove/move 走 remote', async () => {
     const { registerWorkspaceFsTools } = await import('../src/business/tools/workspace-fs.tools')
     const { ToolRegistry } = await import('../src/business/tools/tool-registry')
     const registry = new ToolRegistry()
@@ -106,6 +106,13 @@ describe('workspace fs tools remote 分流', () => {
         mode: '-rw-r--r--',
         modTime: '2026-01-01T00:00:00Z',
       })),
+      listDir: vi.fn(async () => ({
+        path: '/workspace',
+        entries: [{ name: 'a.txt', isDir: false, size: 5 }],
+      })),
+      mkdir: vi.fn(async () => ({ path: '/workspace/d' })),
+      remove: vi.fn(async () => ({ path: '/workspace/a.txt' })),
+      move: vi.fn(async () => ({ from: '/workspace/a.txt', to: '/workspace/b.txt' })),
     } as unknown as SshRemoteService
     registerWorkspaceFsTools(registry, settings, remote)
     const ctx = {
@@ -122,5 +129,13 @@ describe('workspace fs tools remote 分流', () => {
     const st = await registry.get('fs::stat_path')!.handler({ path: 'a.txt' }, ctx)
     expect(remote.stat).toHaveBeenCalled()
     expect(st.content[0]?.text).toContain('isDir')
+    await registry.get('fs::list_dir')!.handler({ path: '.' }, ctx)
+    expect(remote.listDir).toHaveBeenCalled()
+    await registry.get('fs::mkdir')!.handler({ path: 'd' }, ctx)
+    expect(remote.mkdir).toHaveBeenCalled()
+    await registry.get('fs::remove')!.handler({ path: 'a.txt' }, ctx)
+    expect(remote.remove).toHaveBeenCalled()
+    await registry.get('fs::move')!.handler({ from: 'a.txt', to: 'b.txt' }, ctx)
+    expect(remote.move).toHaveBeenCalled()
   })
 })

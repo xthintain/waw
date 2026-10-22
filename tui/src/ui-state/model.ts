@@ -2,26 +2,106 @@
 
 export type ToolStatus = 'run' | 'done' | 'err'
 
-/** One line / block in the living stream. */
+/** Active-work accounting carried by a run's closing block (see agent CloseStats). */
+export interface CloseStats {
+  /** Active work total = llmMs + toolMs. */
+  durationMs: number
+  /** Time spent streaming model responses. */
+  llmMs: number
+  /** Time spent executing tools. */
+  toolMs: number
+  /** Number of tool calls executed this run. */
+  toolCount: number
+}
+
+/** thinking 段窗口的行数上限（逻辑行）。流式与展开两档；翻页步长独立。 */
+export const THINK_STREAM_LINES = 10
+export const THINK_EXPAND_LINES = 14
+export const THINK_PAGE_LINES = 12
+
+/**
+ * One line / block in the living stream. A thinking block is ALWAYS one whole
+ * reasoning segment (consecutive chunks are merged by the reducer), so its
+ * window/scroll math has a single owner.
+ */
 export type StreamBlock =
   | { kind: 'user'; text: string }
-  | { kind: 'open'; label: string } // ╭─◈─ agent ────
-  | { kind: 'thinking'; text: string }
+  // `── label ────` — the turn's top edge, threading through the label.
+  | { kind: 'open'; label: string }
+  | {
+      kind: 'thinking'
+      text: string
+      /** Wall span of the segment (first chunk → segment end), stamped by the
+       *  reducer when the segment settles. Drives `thought · 4.2s`. */
+      ms?: number
+    }
   | { kind: 'text'; text: string }
   | {
       kind: 'tool'
       name: string
       status: ToolStatus
-      duration?: string
+      durationMs?: number
       note?: string
+      /** Model-authored one-liner (`args.description`), separate from `note`. */
+      intent?: string
       output?: string
+      /** ctrl+o: draw the output in full instead of the capped window. */
+      expanded?: boolean
     }
-  // `close` renders the symmetric bottom corner ╰─◈─ <label|done>. A `live`
-  // close is the synthetic "working" marker shown while a turn is still open.
-  | { kind: 'close'; label?: string; live?: boolean }
-  | { kind: 'meta'; text: string }
+  // `──── done · 2.1s · llm 1.4s · tools 0.6s ──` — the turn's bottom edge. A
+  // `live` close is the synthetic "working" marker shown while a turn is open.
+  | { kind: 'close'; label?: string; live?: boolean; stats?: CloseStats }
+  /** A system line. `err` tones it as a failure rather than a hint. */
+  | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }
 
-export type Reasoning = 'off' | 'low' | 'medium' | 'high'
+/**
+ * The thinking pager's view state. `index` points at the thinking block being
+ * paged; `focus` owns the navigation keys (↑↓ / PgUp·PgDn / Home·End / esc)
+ * while true. `offset` is the first visible LOGICAL line; `follow` pins the
+ * window to the tail (streaming) and overrides `offset`.
+ */
+export interface ThinkView {
+  index: number
+  focus: boolean
+  offset: number
+  follow: boolean
+}
+
+/** Aligns with `@waw/llm-compat` / desktop Hub `ReasoningEffort`. */
+export type Reasoning = 'off' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+/** Cycle order for the reasoning-effort switch (ctrl+r / `/reasoning`). */
+export const REASONING_LEVELS: readonly Reasoning[] = [
+  'off',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+]
+
+/**
+ * UI cycle 只走常用四档：off → low → medium → high → off。
+ * `none` / `minimal` / `xhigh` / `max` 仍可经 `/reasoning <level>` 或 Agent 菜单显式设置。
+ */
+export const REASONING_CYCLE: readonly Reasoning[] = ['off', 'low', 'medium', 'high']
+
+/** The next level in the cycle (wraps back to `off`). */
+export function nextReasoning(current: Reasoning): Reasoning {
+  const i = REASONING_CYCLE.indexOf(current)
+  if (i === -1) {
+    // current 是 none/minimal（显式设置）：从它之后的下一个 UI 档继续
+    const rank = REASONING_LEVELS.indexOf(current)
+    return REASONING_CYCLE.find((level) => REASONING_LEVELS.indexOf(level) > rank) ?? 'off'
+  }
+  return REASONING_CYCLE[(i + 1) % REASONING_CYCLE.length]!
+}
+
+export function isReasoningLevel(v: unknown): v is Reasoning {
+  return typeof v === 'string' && (REASONING_LEVELS as readonly string[]).includes(v)
+}
 
 export interface TopMetrics {
   model: string
@@ -29,6 +109,10 @@ export interface TopMetrics {
   ctxUsed: number
   ctxCap: number
   compactAt: number // auto-compact threshold, %
+  /** Current history is (partly) represented by a summary. */
+  compressed?: boolean
+  /** A background model summary is in flight. */
+  compressing?: boolean
   mm: boolean
   branch: string
   dirty: boolean

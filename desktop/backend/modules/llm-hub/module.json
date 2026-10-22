@@ -1,0 +1,5 @@
+{
+  "id": "llm-hub",
+  "kind": "capability",
+  "dependsOn": ["host", "llm-compat", "ocr", "shared", "shared-types", "tool"]
+}

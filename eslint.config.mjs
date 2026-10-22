@@ -92,7 +92,16 @@ export default tseslint.config(
     // 这些文件原先在 Windows 上开发，未被识别为 Node 环境，导致 process/console/fetch
     // 等全局变量全部报 no-undef（并连带 no-console 重复报错）。这里显式声明所需全局，
     // 不引入 globals 依赖（Q71 最少依赖）。
-    files: ['scripts/**/*.mjs', 'tools/**/*.mjs'],
+    // `tui/scripts/*.mjs` is the same kind of file one level down (the build's
+    // post-steps). The pattern is relative to the config, so the bare
+    // `scripts/**` form did not reach it and its `process`/`console` read as
+    // undefined globals.
+    files: [
+      'scripts/**/*.mjs',
+      'tools/**/*.mjs',
+      'tui/scripts/**/*.mjs',
+      'desktop/backend/scripts/**/*.mjs',
+    ],
     languageOptions: {
       globals: {
         process: 'readonly',
@@ -101,6 +110,7 @@ export default tseslint.config(
         crypto: 'readonly',
         URL: 'readonly',
         WebSocket: 'readonly',
+        AbortController: 'readonly',
         setTimeout: 'readonly',
         clearTimeout: 'readonly',
         setInterval: 'readonly',
@@ -123,6 +133,29 @@ export default tseslint.config(
       '@typescript-eslint/no-unused-vars': 'off',
       '@typescript-eslint/no-explicit-any': 'off',
     },
+  },
+  {
+    // tui 插件示例 / desktop 插件（.mjs）：由 TUI 宿主在 Node 中加载，控制台即产品输出。
+    // 同 scripts/tools 的处理——不声明全局时 process/URL/setTimeout 等会误报 no-undef。
+    files: ['tui/plugins-examples/**/*.mjs', 'desktop/agent-desktop/src/plugins/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        process: 'readonly',
+        // A plugin is loaded into the Node process, so its globals are Node's —
+        // `Buffer` is no less available than `process` is.
+        Buffer: 'readonly',
+        URL: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
+        setInterval: 'readonly',
+        clearInterval: 'readonly',
+        // The desktop plugin's UI half runs in the browser (capabilities split).
+        window: 'readonly',
+        localStorage: 'readonly',
+        CustomEvent: 'readonly',
+      },
+    },
+    rules: { 'no-console': 'off' },
   },
   prettier,
 )

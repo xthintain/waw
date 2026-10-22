@@ -1,0 +1,5 @@
+{
+  "id": "agent",
+  "kind": "capability",
+  "dependsOn": ["llm-hub", "plans", "settings", "shared", "shared-types", "tool", "workflow"]
+}

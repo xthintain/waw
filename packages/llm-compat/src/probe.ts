@@ -29,6 +29,43 @@ export function buildHealthCandidateUrls(baseUrl: string): string[] {
   return [...new Set(urls)]
 }
 
+type ModelListRow = {
+  id?: unknown
+  name?: unknown
+  owned_by?: unknown
+  ownedBy?: unknown
+}
+
+function modelRows(json: unknown): ModelListRow[] {
+  if (Array.isArray(json)) return json as ModelListRow[]
+  if (!json || typeof json !== 'object') return []
+  const body = json as { data?: unknown; models?: unknown }
+  if (Array.isArray(body.data)) return body.data as ModelListRow[]
+  if (Array.isArray(body.models)) return body.models as ModelListRow[]
+  return []
+}
+
+/** OpenAI `{ data: [{ id }] }` and cc-switch `{ models: [{ id|name }] }`. */
+export function parseModelsListBody(json: unknown): Array<{ id: string; ownedBy?: string }> {
+  const out: Array<{ id: string; ownedBy?: string }> = []
+  const seen = new Set<string>()
+  for (const row of modelRows(json)) {
+    if (!row || typeof row !== 'object') continue
+    const idRaw = typeof row.id === 'string' ? row.id : typeof row.name === 'string' ? row.name : ''
+    const id = idRaw.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const owned =
+      typeof row.owned_by === 'string'
+        ? row.owned_by
+        : typeof row.ownedBy === 'string'
+          ? row.ownedBy
+          : undefined
+    out.push(owned ? { id, ownedBy: owned } : { id })
+  }
+  return out
+}
+
 export interface ProbeModelsResult {
   ok: boolean
   models: Array<{ id: string; ownedBy?: string }>
@@ -101,10 +138,8 @@ export async function probeRemoteModels(req: ProbeRequest): Promise<ProbeModelsR
         error: `HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`,
       }
     }
-    const json = (await res.json()) as { data?: Array<{ id?: string; owned_by?: string }> }
-    const models = (json.data ?? [])
-      .map((m) => ({ id: m.id?.trim() ?? '', ownedBy: m.owned_by }))
-      .filter((m) => m.id.length > 0)
+    const json: unknown = await res.json()
+    const models = parseModelsListBody(json)
     return { ok: true, models, latencyMs, endpoint }
   } catch (err) {
     return {

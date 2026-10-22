@@ -1,12 +1,14 @@
 # TUI 独立 CLI Agent（`@waw/tui`）
 
-终端里的**独立 AI agent**（claude CLI / grok-build 形态）：不依赖任何后端服务，进程内自带 agent 运行时（fork 自 agent-service 最小闭环）——直连 LLM API、本机 pwsh 工具执行、HITL 审批、会话 JSONL 落盘与恢复。设计风格仿 grok-build（工具调用块 + 分割线 + 折叠截断）；界面为**全屏 alt-screen 接管**（vim/htop 形态，2026-09 设计定稿）：顶栏/底栏钉物理边缘，中间视口承载全部历史并按当前列宽折行，滚轮与 PgUp/PgDn 内部滚动。
+终端里的**独立 AI agent**（claude CLI / grok-build 形态）：不依赖任何后端服务，进程内自带 agent 运行时（fork 自 agent-service 最小闭环）——直连 LLM API、本机 pwsh 工具执行、HITL 审批、会话 JSONL 落盘与恢复。设计风格仿 grok-build（工具调用块 + 分割线 + 折叠截断）；界面为**主屏 + 定高帧**（`app.tsx` 的 `<Box column height={rows}>`，`rows` 取可见窗口行数）：顶栏/底栏钉在帧的两端，中间视口承载全部历史并按当前列宽折行，滚轮与 PgUp/PgDn 内部滚动。
 
 > 形态变更：此前 TUI 是连接 gateway/agent-service 的「平台瘦客户端」（登录 + WS 转发）。2026-09 起改为纯独立 CLI，登录/WS/ApiClient 全部移除，agent 内核 fork 进 `tui/src/agent/` 独立演进。
 
+> **本次修正记录**：2026-09-10 的「推倒重建」（`35844083`，删除旧 tui 包）废弃了早期 alt-screen 形态。本文档的「界面与操作 / 滚动模型与尺寸跟随 / 按键 / 斜杠命令 / 环境变量 / 模块边界 / 已知边界」几节原描述该旧形态，已于 2026-09-16 按当前实现逐节重写（界面为**主屏定高帧**而非 alt-screen；滚轮走 SGR 上报而非 DECSET 1007；模块树按 `tui/src/` 实际目录重列）。保留下方几处 ⚠️ 摘记为**已删除的旧设计**，供检索历史用，不代表当前实现。
+
 ## Agent 内核 → UI 事件契约（AgentEvent）
 
-前端渲染层由**类型化事件流**驱动，而非硬编码路径。`tui/src/feed/events.ts` 定义判别联合 `AgentEvent`：`block` / `state` / `metrics` / `hitl` / `hitlDone` / `pluginMount` / `pluginStatus` / `pluginUnmount`。`Feed` 接口（`tui/src/feed/feed.ts`）只暴露 `subscribe` / `run(prompt)` / `respond(id, answer)` / `cancel`；`kernelFeed(config?)` 是 **真实内核工厂**——内部 `createComposition(config)` 装配 registry + 5 内置工具 + LLM + runner，`run` 经 `kernel.run(params)` 驱动 `AgentEvent` 流，`onTurnEnd` 把快照落盘会话 JSONL（默认 `config` 取 `loadConfig()`）。`subscribe` 仍先回推 `pluginMount`（挂载 `defect` 三槽位）+ `metrics` 基线，`run` 由真实 runner 发射 `state/block/hitl/…`。`localFeed()` 已删除（原 stub 内核不再存在）。
+前端渲染层由**类型化事件流**驱动，而非硬编码路径。`tui/src/feed/events.ts` 定义判别联合 `AgentEvent`：`block` / `state` / `metrics` / `hitl` / `hitlDone` / `pluginMount` / `pluginStatus` / `pluginUnmount`。`Feed` 接口（`tui/src/feed/feed.ts`）只暴露 `subscribe` / `run(prompt)` / `respond(id, answer)` / `cancel`；`kernelFeed(config?)` 是 **真实内核工厂**——内部 `createComposition(config)` 装配 registry + 5 内置工具 + LLM + runner，`run` 经 `kernel.run(params)` 驱动 `AgentEvent` 流，`onTurnEnd` 把快照落盘会话 JSONL（默认 `config` 取 `loadConfig()`）；运行中另有进度检查点（run 开始、每 3s、每个工具完成），进程被杀也能恢复到最近快照。`subscribe` 仍先回推 `pluginMount`（挂载 `defect` 三槽位）+ `metrics` 基线，`run` 由真实 runner 发射 `state/block/hitl/…`。`localFeed()` 已删除（原 stub 内核不再存在）。
 
 `App`（`tui/src/app.tsx`）只订阅一次 `feed.subscribe(e => mapAgentEvent(e, dispatch, host))`；纯映射器 `mapAgentEvent`（`tui/src/feed/mapper.ts`）把每个事件转为 reducer 动作或 `PluginHost` 调用，因此**插件生态由内核事件驱动**（`defect` 经 `pluginMount` 挂载为顶栏小部件 / 右 dock 面板 / overlay，无硬编码 `registerDefect` 路径）。HITL 亦经事件接线：`hitl` → reducer `setHitl` → 渲染 `HitlPrompt`；提交栏拦截 pending HITL，经 `feed.respond(id, answer)` 回传，`hitlDone` 清空。
 
@@ -43,162 +45,315 @@ waw-tui
 
 ## 界面与操作
 
-界面文案**全部英文**（v3 决策）。**全屏 alt-screen 接管**：Ink 7 `alternateScreen` 渲染，顶栏/底栏钉物理边缘，帧高恒等于终端行数（`layout.frameLayout` 是唯一事实源）。三段：
+界面文案**全部英文**（v3 决策）。渲染是**主屏上的一块定高帧**：`app.tsx` 渲染 `<Box flexDirection="column" height={rows}>`，`rows` 来自 `lib/terminal-size.ts` 的 `useTerminalSize()`——**优先 `getWindowSize()`**（可见窗口），仅在缺失时回退 `.rows`/`.columns`。之所以不能直接用 `process.stdout.rows`：Windows console 会返回 scrollback 缓冲高度（极大），行预算随之无界，流会溢出盖住钉在底部的输入行。
+
+以下为 **120×30 窗口下的真实渲染**（由 `tui/test/render-real.tsx` 的 `mountInWindow()` 实测，非手绘）：
 
 ```
-W · A · W  web-agent cli                    desktop-vscode ↑5   ctx 48.2k/200k
-──────────────────────────────────────────────────────────────────────────────
- (视口：全部历史按当前列宽折行；不足一屏时顶部补空行，内容贴钉固区)
- ❯ review the tui status bar design
- ✻ user wants the chrome reviewed…
- ● shell::exec  pwsh -Command "Get-ChildItem tui/src/ui"   done · 1.4s
-   ⎿ Directory: D:\gitRepo\web-agent\tui\src\ui
-──────────────────────────────────────────────────────────────────────────────
- ⠋ shell::exec  del /s /q C:\temp\scratch  (Run a PowerShell command…)
- ╭──────────────────────────────────────────────────────╮
- │ ⚑ Shell command approval                             │
- │ command: del /s /q C:\temp\scratch                   │
- │ The model wants to run a destructive command…        │
- │ [Y] approve    [n] deny    Esc interrupt             │
- ╰──────────────────────────────────────────────────────╯
- ❯ _                                      ← 真实终端光标（IME 候选框锚定）
- ● deepseek-chat  cli design  ⠋ running · Esc to interrupt  /help
+◷ 13:26:09 │ ◔ 00:00:00 │ ⑂ desktop-vscode ● │ ◇ DeepSeek-V4-Flash-0731 │ ⚡ off │ ▤ 128k ░░░░░░░░░░            ○ idle
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                                      │
+│                          ╭────────────────────────────────────────────────────────────────╮                          │
+│                          │   a terminal AI agent that plans, runs pwsh tools, and         │                          │
+│                          │   streams.                                                     │                          │
+│                          │   ──────────────────────────────────────────────────────────   │                          │
+│                          │   Commands                                                     │                          │
+│                          │   /new /resume    start or restore a session                   │                          │
+│                          │   /tools /plugins tool inventory · plugin registry             │                          │
+│                          │   /quit           quit waw-tui · or ctrl+c                     │                          │
+│                          │   ctrl+shift+l    layout mode                                  │                          │
+│                          │   Changelog                                                    │                          │
+│                          │   v0.1.99  09-10  stream viewport · frame budget · IME         │                          │
+│                          │   v0.1.97  09-08  standalone CLI hub                           │                          │
+│                          ╰────────────────────────────────────────────────────────────────╯                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ enter send  /new /resume /clear /reasoning /tools /plugins /help /quit     idle  ctrl+r reasoning  ctrl+shift+l layout
+ ❯ ▊
 ```
 
-- **顶栏（钉固 1–2 行）**：`W · A · W` 虚影词标（灰阶 ghost + ember interpunct；运行中 A 点亮 accent 蓝）+ 副标；右段 git 分支/领先（零 spawn 读 `.git/HEAD`，ahead 每 run 刷新）+ `ctx 用量/窗口`（char/4 估计，窗口 `contextTokens`，水位 ≥60% 黄 / ≥85% 红）。
-- **视口（中间窗口）**：全部已完成块按当前列宽折行（`viewport-lines` CJK 宽字符感知），不足一屏顶部补空行；**历史超出视口 → 滚轮回看**。块样式：用户消息 = **前后两道全宽分页线 + 中间涂底色**（`bg_highlight`，与输入行视觉彻底隔离）、正文 agent、`✻` 思考、`●` 工具块（`⎿` 递进输出，连续工具块间全宽 dim 分割线）、`⚑` HITL 记录、`·`/`✗` 系统行。
-- **钉固区（底段）**：流式尾巴（流式时优先占满剩余行，置顶期给问题块让位）+ 运行工具行 + HITL 弹层 + 输入行 + 状态栏。
-- **置顶与折叠（用户设定，完整闭环）**：
-  1. **发送 → 置顶**：问题块钉在视口顶（底色带 + 双分页线），回答流与工具调用在下方正常展开（帧预算给置顶块保底，尾巴让位）；运行中插队的消息开新交换、不抢钉。
-  2. **完成 → 折叠**：run 结束时整段交换自动折叠为**两行存根**（`❯ 问题` 底色行 + 摘要行），视口回底。**存根自视口顶向下对齐**（顶部对齐——新交换在下方追加、旧存根向上翻页，视口顶下方留白）。resume 载入的历史交换默认全折叠。
-  3. **顺带总结**：run 结束后向模型发一个 fire-and-forget 的小请求，一段话总结本交换——回填存根摘要行（`⋯ 总结 · Ctrl+E expand`）；无 LLM（stub）或失败回退行数统计（`⋯ N lines · M tools · Ctrl+E expand`）。
-  4. **右侧标尺（minimap）**：视口右侧 3 列标尺——每段完成的交换一行 `--`（贴近其存根行；内容超屏后按比例压缩，**翻页出屏仍可见**），实况交换 `==`，可滚动时以 `│` 示出当前视口窗位。
-  5. **展开（Ctrl+E）**：展开目标 = 视口顶最近的交换；首屏 = 恰一页（自尾部物化），顶部以 `⋯ +N lines` 标记示出未载入量。**键盘触发而非鼠标点击**：点击需重开鼠标上报，会吃掉拖选复制。
-  6. **分块懒加载**：向上滚到标记行 → 自动增载 **12 页**（标记上移出视口即停；增载内容插在视口之上，加载时画面不跳）。再按 Ctrl+E 收起。
-- **宽度断点**：<78 列隐藏 ↑ahead，<64 列隐藏副标，<56 列隐藏 ctx；右段/状态栏/输入行超宽整行 clip（`clipLine`），**任何单行元素不换行**——帧高恒定是全屏形态的硬约束。
-- **状态栏**：`● 模型`（stub 黄牌）+ 会话标题 + `⠋ running · Esc to interrupt` + `/help`。
+空会话时视口中央是 `EmptyState` 的居中卡片（`waw-tui` 词标 + 版本 + 使命句 + hairline + Commands 速查 + Changelog）；有内容时该位置换成 `Stream` 的块列表。
+
+- **顶栏（1–2 行，宽度自适应）**：单行表格状状态行 `a │ b │ c …`，分左组（固定 `clock` `runtime` `branch`）与右组（`state.chipOrder` 驱动的可变 chips：`model` `reasoning` `ctx` `compact` `mm` 等），agent 状态药丸（`○ idle` / `▮▮▮ running` / `✓ done` / `✗ error`）钉最右。**降级策略是「从右往左丢」**：终端变窄先丢最后一个 chip，依次类推直到整行消失——没有最小宽度报错态，UI 变薄而非拒绝绘制。实测（`planTopbar` + `initialState`）：135 列 8 个 chip → 120 列 6 个 → 90 列 5 个 → 80 列 3 个 → 50 列 2 个 → 30 列仅 `clock`。菜单标签不在其中（`ctrl+m` 聚焦菜单栏或子菜单展开时才渲染，其余时候由斜杠命令覆盖）。宽度计划由 `shell/topbar-layout.ts` 的 `planTopbar()` 唯一产出（返回 `{ cells: TopbarCell[]; state: string | null; rows }`，`TopbarCell.text` 即渲染文本、`strWidth(text)` 即预算真值），**TopBar（画什么）与 App（预留几行）读同一份**，因此两者永不至于对帧高产生分歧。`chipOrder` 由 `store/layout-store.ts` 持久化，可被 `hydrateLayout` 恢复。
+- **视口（中间边框区）**：`stream/Stream.tsx` 渲染，行预算 `tail = rows - reserved`（`reserved = planTopbar(...).rows + 2 + 2 + (palette ? 9 : 0)`——顶栏行数 + 边框 2 + 输入 1 + 状态栏 1 + 调色板展开时的 9）。**列宽不是终端宽度**：视口与停靠面板共用一行，`layout/plan-panes.ts` 的 `planPanes()` 把这一行分给两边（`centerColumns` 给视口/行预算/欢迎卡，`paneColumns` 给各面板），是两者宽度的唯一来源——把终端宽度交给视口内容，正是正文右对齐行与欢迎卡画到面板上的原因。折行是 CJK 宽字符感知的（`lib/ea-width.ts` 的 `strWidth`）；`fitStream()` 按**渲染后行数**（折行后的视觉行，非逻辑块数）裁剪，最新内容锚在底部，`scroll` 向上浏览。块样式：用户消息（涂底色，与输入行视觉隔离）、正文 agent、`✻` 思考、`●` 工具块（`⎿` 递进输出）、`⚑` HITL 记录、`·`/`✗` 系统行；`stream/annotate.ts` 把 markdown 结构（标题/引用/列表）转成带颜色的前缀+片段，`stream/leading.ts` 决定正文行距（终端行是垂直空间的原子单位，行距只能是插入整行空行）。
+- **钉固区（底段）**：运行中的工具行 + HITL 弹层 + 输入行 + 状态栏。运行中（turn 未闭合）追加一个合成 `working` 底边块，交给 `fitStream` 一并预算，因此底部边缘始终反映实况。输入行渲染一个**合成的闪烁光标** `▊`（`input/TextInput.tsx`），窄宽度下缓冲区围绕光标开窗以保整行只有一行高。
+- **状态栏（底）**：`enter send` + 斜杠命令名册（`/new /resume /clear /reasoning /tools /plugins /help /quit`）+ agent 状态 + 右侧键位提示（`ctrl+r reasoning` `ctrl+shift+l layout`）。与顶栏同样右→左降级。
+
+> ⚠️ **以下为 2026-09-10 推倒重建前的旧设计，当前实现中不存在**，摘记供检索历史用：
+>
+> - 交换（exchange）的**置顶 / 完成折叠为两行存根 / `Ctrl+E` 展开交换 / 上滚分块懒加载 12 页**——当前**无交换折叠逻辑**；`Ctrl+E` 现在的语义是「折叠↔展开思考窗口」（`keys.ts:122`，`thinkToggle`）。
+> - **右侧标尺（minimap）3 列**——不存在（`mm` 只是一个可选的 chip，显示开关值）。
+> - **`W · A · W` 虚影词标**在顶栏——不存在；词标是 `EmptyState` 里的小写 `waw-tui` + 版本号。
+> - 固定的**宽度断点 78/64/56**——当前是 `planTopbar` 的「逐 chip 从右丢」算法。
 
 ### 滚动模型与尺寸跟随
 
-- **滚动**：`scrollOffset`（视口底之上行数，**0 = 自动跟随最新**）；↑/↓ ±3 行、PgUp/PgDn ±视口高；上滚回看、发消息自动回底。滚轮走 **alternate scroll（DECSET 1007）**：alt-screen 下终端把滚轮转成 ↑/↓ 方向键——**不占用鼠标**，终端原生拖选/复制直接可用（旧 SGR 上报方案会吃掉拖选，已弃用）。
-- **resize / 最大化 → 全量重排**：所有内容在 React 状态里，`useWindowSize()`（SIGWINCH）触发 → 按新列宽重折行（逐块指纹缓存）→ 视口重切片 → 帧重算。这是「触发式检查器」的落地：没有任何 append-only 固化内容。
-- **输入与 IME**：`useCursor` 把真实终端光标钉到输入插入点（Ink 7 该钩子即为此设计），中文输入法候选框锚定正确；输入按列宽尾截断（append-only 输入，光标恒在末尾）。
-- **重绘纪律**：TopBar/StatusBar selector 订阅；行级 memo + 逐块折行缓存（resize/expanded/released 变指纹才重算）；每 80ms spinner 帧只重绘所在行（帧高恒定无闪烁）；git/ctx 只在 bootstrap 与 run 结束刷新，绝不逐帧 spawn。
-- **降级**：极端小屏（钉固区+HITL 超过行数）时帧高溢出由 Ink 满屏帧路径兜底（底锚渲染），只影响钉框精度不破坏输出。
+- **滚动**：`state.scroll`（**0 = 自动跟随最新**，单位为「距末尾的视觉行数」）；`WHEEL_STEP = 6`（按视觉行计，不是 3——正文 1.5 行距下每隔一行是空白，3 视觉行几乎只动一行字）。上滚回看、发消息自动回底。两条不变量：**窗口绝不超出正文带**（超了会顶飞钉固底栏、终端残留未覆写的行）；**offset 由 reducer 按渲染器上报的真实上限夹紧**（`setScrollLimit`），否则它会一路涨过顶部，回滚时要先「还债」才动。整行不可切分，所以上下边缘各可能留 ≤(行高-1) 行的余量。
+- **滚轮走 SGR 鼠标上报（DECSET 1000 + 1006）**，不是 alternate scroll：`lib/mouse.ts` 的 `enableMouse()` 在 `cli.tsx` 启动时开启、`disableMouse()` 在 `process.on('exit')` 恢复。Ink 自身无鼠标支持，唯一路径是终端协议——序列以 `[<64;…M`（上）/`[<65;…M`（下）到达 `useInput`，`wheelFromInput()` 解出方向，`isMouseSequence()` 把**所有**鼠标报告吞掉（漏到输入缓冲会显示成字面量 `[<0;10;5M`）。**代价写明**：上报开启期间终端不再自己做拖选，Windows Terminal 等需按住 Shift 选择。**未用 1002/1003**（会灌入 drag/motion 噪声）；**未用 1007**。
+- **resize → 重排**：`useTerminalSize()` 只被动取尺寸——挂载时读一次，之后仅由终端 `resize` 事件推送更新，**不轮询、不逐帧探测**（尺寸系统调用是 O(resize) 而非 O(frame)）。`App` 读这一份快照，再把**派生宽度**（`planPanes` 的中间列）当 prop 传下去——帧内所有消费者（流行预算、欢迎卡）用同一个数，不会混用两个尺寸，也不会有第二个组件自己去量终端。
+- **降级**：`rows` 缺失时（测试 harness / 管道，两者都不是正数）`tail` 取 `Number.MAX_SAFE_INTEGER`，即**有界预算退化为无界**，调用方不会被截断。
+- **输入与光标**：原生终端光标在启动时被隐藏（`cli.tsx` 写 `\x1b[?25l`），App 在输入行渲染一个**合成的闪烁光标**——否则原生光标停在帧的右下角，Windows 中文输入法会把候选框弹在那里。
+- **重绘纪律**：尺寸只在 `resize` 事件更新（见上），不逐帧探测。
 
-| 按键                           | 作用                                                                    |
-| ------------------------------ | ----------------------------------------------------------------------- |
-| `Enter`                        | 发送消息                                                                |
-| `Esc`                          | 中断当前运行（AbortController，工具内竞速生效）                         |
-| `Ctrl+C`                       | 运行中 = 中断；空闲 = 退出确认（再按一次退出）                          |
-| `Ctrl+D`                       | 退出（运行中先中断再退出；退出即恢复主屏与鼠标模式）                    |
-| `Ctrl+O`                       | 展开/折叠最近一个工具调用的完整输出                                     |
-| `Ctrl+E`                       | 折叠 ↔ 展开视口顶最近的**交换**（展开首屏一页，上滚自动分块加载 12 页） |
-| 滚轮 / `↑` `↓` / `PgUp` `PgDn` | **内部滚动**回看历史（offset 0 = 跟随最新；发消息自动回底）             |
-| 鼠标拖选                       | **终端原生选择复制**（滚轮经 1007 转方向键，鼠标不被占用）              |
-| 审批弹层 `y` / `n`             | shell 黑名单命令批准 / 拒绝                                             |
+> ⚠️ 旧文档在此处写的 `scrollOffset` / `useWindowSize()`（SIGWINCH）/ `viewport-lines.ts` 指纹缓存 / 每 80ms 只重绘所在行 / `layout.frameLayout` 均为旧实现，当前不存在。
 
-> 退出语义（用户确认）：**退出即中断**——运行中的 run 先 abort，不留后台任务；已落盘进度不丢。退出统一恢复终端（主屏 + 光标 + 关闭鼠标上报）。
+| 按键                  | 作用                                                                      |
+| --------------------- | ------------------------------------------------------------------------- |
+| `Enter`               | 发送消息                                                                  |
+| `Esc`                 | 中断当前运行（AbortController，工具内竞速生效）                           |
+| `Ctrl+C`              | **任何模式下都是退出**（优先级最高，含 overlay/菜单/布局模式/调色板）     |
+| `Ctrl+D`              | 退出（运行中先中断再退出）                                                |
+| `Ctrl+E`              | 折叠 ↔ 展开**思考窗口**（`thinkToggle`；不是交换折叠）                    |
+| `Ctrl+O`              | 折叠 ↔ 展开**最近一条工具输出**（`toolToggle`；默认 6 行 + `⋯ N more`）   |
+| `Ctrl+R`              | 循环推理强度 off → low → medium → high → off                              |
+| `Ctrl+L`              | 切换布局模式（`Ctrl+Shift+L` 同效；Ink 无法可靠区分该修饰键，故不 gate）  |
+| `Ctrl+M`              | 聚焦/关闭菜单栏                                                           |
+| 滚轮                  | **内部滚动**回看历史（任何模式下都生效；`WHEEL_STEP=6` 视觉行，0 = 跟随） |
+| `↑` `↓` `PgUp` `PgDn` | 页面/光标导航（思考 pager 聚焦时归 pager）                                |
+| 鼠标拖选              | 需按住 **Shift**（SGR 上报期间终端不自行选择；见上「滚轮」）              |
+| 审批弹层 `y` / `n`    | shell 黑名单命令批准 / 拒绝（输入后 Enter 提交）                          |
+
+> 退出语义：**退出即中断**——运行中的 run 先 abort，不留后台任务；已落盘进度不丢。退出统一恢复终端（光标 + 关闭鼠标上报）。
 
 ## 斜杠命令
 
-| 命令          | 作用                                   |
-| ------------- | -------------------------------------- |
-| `/new [标题]` | 新建会话并切换                         |
-| `/resume`     | 列出可恢复会话；`/resume <序号         | id>` 恢复 |
-| `/clear`      | 清屏（重置滚动缓冲）                   |
-| `/tools`      | 列出当前可用工具（验证插件接口注册面） |
-| `/help`       | 显示帮助                               |
+注册表在 `tui/src/slash/commands.ts`（纯数据 + `filterCommands` 名字/描述过滤，模块整体无 React 无状态，可单测）。**匹配只看行的 NAME 部分**，所以 `/reasoning high` 在参数输入期间仍匹配到 `reasoning` 并把参数交给 handler。
 
-运行中发送的普通消息**不丢弃**：进入运行队列（actionQueue），当前 run 本轮 LLM 调用前合并重发（真正的插队，非排队等下一 run）。
+| 命令                | 作用                                               |
+| ------------------- | -------------------------------------------------- |
+| `/new`              | 新建会话并切换（`Ctrl+N`）                         |
+| `/resume`           | 列出可恢复会话并恢复                               |
+| `/clear`            | 清屏（重置滚动缓冲）                               |
+| `/reasoning [级别]` | 设置推理强度 off/low/medium/high（`Ctrl+R`）       |
+| `/tools`            | 打开工具清单（全屏 overlay，`esc` 关闭；不改布局） |
+| `/plugins`          | 打开插件注册表                                     |
+| `/help`             | 显示帮助                                           |
+| `/quit`             | 退出 waw-tui（`Ctrl+C`）                           |
+
+运行中发送的普通消息**不丢弃**：进入运行队列（`tui/src/agent/action-queue.ts`），当前 run 下一轮 LLM 调用前 dequeue 合并重发并注入 P1/P2/P3 优先级指引（真正的插队，非排队等下一 run）。
+
+**斜杠命令打开的都是瞬态界面，绝不改布局**：`/tools` `/plugins` `/config` `/model` `/modules` 一律是全屏 overlay（`esc` 关），不写入 `layout.json`。曾经的例外是 `/tools`——它把工具清单**停靠**成右侧面板，而面板属于持久化布局，于是「看一眼工具」会把主页永久改成一张工具表（下次启动仍如此）。停靠面板只由**插件的 panel 槽位**与 `layout.json` 决定（`panes/panes.tsx`；宽度由 `planPanes()` 分配）。
 
 ## 会话历史（本地 JSONL）
 
-- 落盘位置 `~/.waw/tui/sessions/<id>.jsonl`：首行 meta（标题/时间/工作区根），其后每行一条消息。
-- 每次 LLM 轮次结束（`onMessagesUpdate`）全量重写，中断/退出不丢已完成的轮次。
-- 启动自动恢复**最近**一条会话并回显快照（user/agent/tool 块，工具结果按 callId 归属封口）；thinking 不落盘无法恢复。
-- 标题 = 首条用户消息前 40 字符；`/resume` 按更新时间倒序列表。
+- 落盘位置 `<configDir>/sessions/<id>.jsonl`（`configDir` 默认 `~/.waw/tui`）：首行 meta（标题/时间/工作区根/会话配置），其后 `{m}` 消息行与 `{b}` 块行。
+- **崩溃安全**：不只在回合结束写文件——run 一开始先写用户回合（新会话因此立即产生可恢复文件），流式过程中每 3s 与每个工具完成各写一次进度快照；会话写入串行化，避免旧快照晚于新快照落盘把内容截回去。
+- **每次 LLM 轮次结束全量重写整个文件**（`saveSession`，`encodeLines` 重新编码所有行），中断/退出不丢已完成的轮次。
+- **落盘的是合并后的块，不是原始 delta**：内核的 `blocks` 是**逐 delta 一条**（实时渲染需要，reducer 边画边合并），但快照经 `agent/snapshot.ts` 的 `coalesceBlocks()` 合并后再写盘——否则一次回答会写成几十条块行（实测：764 字曾写成 56 条）。
+- **启动是全新对话**——**刻意不自动恢复**。打开旧转写是主动行为（`/resume`），绝不能是启动副作用：否则 CLI 一开就顶着上一条对话，旧内容会被误当成当前会话。`feed.sessions()` / `feed.session()` 只为 `/resume` 这条路径存在。（注：推倒重建前的旧实现曾 `bootstrap()` 自动恢复最近会话，2026-09-16 按产品决定改为不恢复。）
+- **`/resume` 列出**可恢复会话（一 session 一行，按 `updatedAt` 倒序，最多 10 条）；**`/resume <id>` 直接打开**，id 不存在时报 `no session "<id>"` 而非静默失败。
+- reducer 只记录 `resumeRequested`（读文件是 I/O，由 App 执行——与 `quitRequested` 同一分工）；文件存取经 `Feed.sessions()` / `Feed.session()` 这条缝，App 不直接碰文件系统。
+- `restore` 会清掉旧会话的视图态（scroll / palette / 待答 HITL / turn 时钟），保留 layout 与 metrics（它们描述工作区与模型，没变）。
+- 标题 = 首条用户消息前 40 字符（取**首个非空行**，空标题回落 `(untitled)`——标题占一行列表项，内嵌换行会把行折断）。
+
+## 插件（UI 插件 + 工具服务器）
+
+TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东西**：
+
+|          | UI 插件                                                                     | 工具服务器（MCP）                                                        |
+| -------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 是什么   | 一个 `.plugin.mjs` 模块，占一个界面槽位                                     | 一个子进程，提供工具                                                     |
+| 住哪     | `<configDir>/plugins/*.plugin.mjs`（用户目录）                              | `config.json` 的 `plugins.servers`，或 `plugins.json`，或用 `a` 现场声明 |
+| 能看到   | 面板 / 顶栏挂件 / 全屏 overlay                                              | `/plugins`、`/tools` 里的行 + 工具数                                     |
+| 生命周期 | **插件自己上报**（boot/active/done/error，可带子进程 pid）；host 只渲染上报 | hub 按连接状态报（idle/active/done/error）                               |
+| 起点     | `api.mount()`（`tui/src/plugin/loader.ts` 启动时扫目录加载）                | `tool::load` 按需启动；`autoLoad: true` 则在声明后立刻启动               |
+
+**插件契约**（`src/plugin/api.ts`）：默认导出 `(api) => cleanup?`，`api` 给 `ui`（ink 的 `Box`/`Text` + React 的 `h`/hooks —— 插件文件因此**不需要任何 import**，它所在目录没有 `node_modules`）、`mount`/`status`/`unmount`、只读的 `servers()`、`addServer(draft)`（自带工具服务器，`autoLoad` 时这个 Promise 在服务器真的起来后才 resolve）、`tools`（**本进程工具**，`register(spec, handler)` —— 不用第二个文件、不用子进程、不用协议，注册出来的工具走同一套 search → load → call）、`modules`（模块集与**流水线插入点**：`insertStage('itemToBlock' | 'toolCall', {...})`）。
+
+几张刻意的规矩：**失败只影响自己**（一个插件抛错，其他照常加载，原因作为一行提示写进对话正文）；**半挂载会被收回**（挂到一半抛错的插件，已挂界面被撤掉，不留悬空面板）；**文件名 `.plugin.mjs` 是标记**（插件可以把自己的 MCP 服务器、辅助模块放在同一目录，`ls` 就能看出 host 会加载什么）；**关掉一个插件要能再打开**（loader 报出文件清单，`/plugins` 里那张 `off` 行就是开关的另一头，选择落在 `config.json` 的 `plugins.disabledPlugins`，重启后不再 import 那个文件）。
+
+现成样例见 [`tui/plugins-examples/`](../tui/plugins-examples/README.md)：`layout-showcase`（三种槽位 + 可观察的生命周期）、`echo-tools`（自带真子进程 MCP 服务器，工具走完 search → load → call）、`in-process-tools`（本进程函数工具 + 插进 `toolCall` 流水线看每一次工具调用）、`text-filter`（插进 `itemToBlock`）、`core-manager`（模块集本身）。
+
+**注册表操作键**（`/plugins` 里）：`↑↓` 走一张单表（UI 插件、`off`/`failed` 的插件文件、工具服务器三段）、`enter` 打开选中的 UI（`off`/`failed` 的文件行则是加载它）、`d` 启停（服务器翻转 `enabled`；插件文件卸载或加载，并写回 `config.json`）、`x` 删除服务器（`config.json` 声明的、以及插件文件行都只拒绝不删，并说明该按哪个键）、`r` 重载（服务器重连；插件文件重新读盘，改完不用重启）、`a` 声明一台新服务器（一行式 `id command [args…]`，URL 自动识别为 http）、`h` 打开**插件怎么写**的帮助（契约 + 可跑的最小骨架，全屏 overlay）。
+
+`h` 与模型侧的 `plugin::help` 工具读的是**同一份文本**（`tui/src/plugin/help.ts` 的 `pluginContractText()`）——写插件的人和写插件的模型看一个契约，不是两个。为什么它必须是**内置**工具：插件加载失败时，唯一能解释「为什么失败」的东西不能是插件本身（同 `tool::search`/`tool::load` 的理由）。那份 api 清单以**数据**形式存放（每条带机器可校验的点分 key path），`src/plugin/help.test.ts` 拿真实的 `createPluginApi(...)` 逐条走一遍——文档漏掉一个能力比没有更糟，因为作者会据此断定它不存在。
+
+**报错必须真实展示**（贯穿所有工具与插件，不是某一条路径的补丁）：
+
+| 失败                                             | 展示成                                                                                                                                                                                                                                                               |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 工具执行失败（内置 / 插件 / 审批被拒 / 中断）    | 工具行 `✗ err`，**保留输出的尾部**（栈与编译器报错的结论在末尾），带 `⋯ N earlier lines · ctrl+o expand`                                                                                                                                                             |
+| 工具失败但没给文本                               | `✗ err` + `(failed with no message)`——不留一个无法处理的空失败                                                                                                                                                                                                       |
+| 工具 handler 抛异常                              | 变成 `"<工具名> failed: <原因>"` 的工具结果（**不是** `tool aborted`，也不结束整轮），模型拿到原因可以重试                                                                                                                                                           |
+| **shell 命令失败**                               | `exit N` 一行 + **stderr 优先**（原因在 stderr 末尾）+ stdout，且每行真正换行；不再是 `{"exitCode":…}` JSON 信封（信封的 `\n` 转义会让整条报错被横向截断成一坨）                                                                                                     |
+| **pwsh 的错误流**                                | 落盘前解码：真正的原始形态是 `#< CLIXML` 文档 + `_x001B_[31;1m`（ANSI）与 `_x000D__x000A_`（换行）转义——不解码时用户和模型都只看到转义噪音，等于没有错误信息                                                                                                         |
+| **长输出**                                       | 源头就**保住两头**（缓冲中段折叠），解码后再按预算截断；只留头部正是长报错丢失结论的原因                                                                                                                                                                             |
+| 插件加载失败                                     | 正文里 `✗ plugin <文件> failed: <原因>`（错误色 + 标记，无颜色也能读）                                                                                                                                                                                               |
+| 服务器起不来                                     | `/plugins` 行下、`/tools` 行内给出真实原因；spawn 失败会诊断为 `command not found: "<程序>"`（SDK 只会说 `Connection closed`）                                                                                                                                       |
+| 整轮失败                                         | 收尾 rail 走错误色（不再和 `done` 同色）                                                                                                                                                                                                                             |
+| **模型什么都没返回**                             | 正文里 `✗ 模型没有返回任何内容（无文本/无工具调用/无思考）——检查模型 id、端点地址与 wireFormat`。实测某 OpenAI 兼容网关对**不存在的 model id** 在 `/v1/responses` 上回 `200` + `output: []`，于是整轮安静地 `done`、正文空白——和"模型无话可说"完全一样，用户无从分辨 |
+| 被拒绝的操作（删 config 声明、对 UI 行按管理键） | 注册表下方 amber 提示，不是静默 no-op                                                                                                                                                                                                                                |
+
+> **shell 的 fail-fast 语义（设计如此，不是丢错误）**：`shell::exec` 的 pwsh 前导设了 `$ErrorActionPreference = 'Stop'`，所以**第一个出错的 cmdlet 就中止脚本**，后面的语句不会执行（退出码非 0，错误本身照常展示）。多步命令要"出错继续"，自己写 `-ErrorAction Continue`。
 
 ## 环境变量
 
-| 变量                   | 说明                                           | 默认                       |
-| ---------------------- | ---------------------------------------------- | -------------------------- |
-| `TUI_CONFIG_DIR`       | 用户级配置目录                                 | `~/.waw/tui`               |
-| `TUI_LOG_FILE`         | 日志落盘路径；`''` 关闭                        | `<configDir>/logs/tui.log` |
-| `WAW_LLM_*`            | LLM 配置（见上）                               | —                          |
-| `WAW_SHELL_POLICY`     | shell 三态：`ask`/`allowCustomCwd`/`whitelist` | `ask`                      |
-| `WAW_WS_ROOT`          | shell 工作区根（缺省进程 cwd）                 | 进程 cwd                   |
-| `WAW_SHELL_EXECUTABLE` | pwsh 之外的 shell 兜底（如 `cmd`）             | pwsh                       |
-| `WAW_PWSH_PATH`        | 指定 pwsh 可执行路径                           | PATH 解析                  |
-| 其余 `LOG_*`           | 与后端同契约（`@waw/logger`）                  | —                          |
+| 变量                   | 说明                                                                             | 默认         |
+| ---------------------- | -------------------------------------------------------------------------------- | ------------ |
+| `TUI_CONFIG_DIR`       | 用户级配置目录                                                                   | `~/.waw/tui` |
+| `WAW_LLM_*`            | LLM 配置（见上，7 个）                                                           | —            |
+| `WAW_WS_ROOT`          | shell 工作区根（缺省进程 cwd）                                                   | 进程 cwd     |
+| `WAW_SHELL_EXECUTABLE` | 指定 shell：名字（`pwsh`/`cmd`/`bash`/`sh`/`zsh`）或绝对路径；**两个平台都生效** | 平台默认     |
+| `WAW_PWSH_PATH`        | 仅 Windows：指定 pwsh 可执行路径（排空 PATH 依赖场景）                           | PATH 解析    |
+| `WAW_TURN_END_*`       | 结束契约标记（`_TAG`/`_JSON`/`_SIG`），由 `lib/turn-end.ts` 读取                 | 内置默认     |
 
-> TUI 日志只落盘不写 stdout（会破坏 Ink 渲染）；排查用 `LOG_LAYERS=run,tool` 后 grep requestId。
+> ⚠️ 旧文档列的 `TUI_LOG_FILE` / `WAW_SHELL_POLICY` / 其余 `LOG_*` **在当前 `config/index.ts` 中不存在**（`TUI_LOG_FILE` 与 `WAW_SHELL_POLICY` grep 命中为零），尚未确认是随推倒重建一并移除还是待恢复——**以代码为准**。
 
 ## 模块边界
 
 ```
 tui/src/
-  cli.ts        入口：副作用 logging → render(<App/>) → waitUntilExit → 退出码
-  runtime.ts    单例装配：loadConfig → createComposition → RunController
-  config/       env + config.json → 配置对象（单职责：解析+默认值）
-  logging/      @waw/logger 接入 + 落盘默认值（TUI 唯一日志出口）
+  cli.tsx       入口：render(<App/>, {exitOnCtrlC:false}) → 隐藏原生光标 → enableMouse()
+                → 退出钩子恢复光标/鼠标（SIGINT/SIGTERM 共用 cleanup）
+  app.tsx       装配中枢：reducer（dispatch）+ feed 订阅 + 全局键盘路由 + 帧布局
+                （useTerminalSize → reserved → fitStream → 三段渲染），唯一 owner
+  config/       env + config.json → AppConfig（单职责：解析+默认值）；session-config.ts
   agent/        agent 内核（fork 自 agent-service@8cce5c34，独立演进）：
     composition.ts  createComposition：registry + 5 内置工具注册 + LLM 解析 + runner 装配
     runner.ts       runAgent 主循环：LLM 流 → 工具调用 → HITL → 回喂 → 结束契约（async generator）
+    action-queue.ts 每 run 排队：每轮起始 dequeue 连续消息合并 + 注入 P1/P2/P3 优先级指引
     llm.ts          resolveLlm（config.json + WAW_LLM_* env）→ @waw/llm-compat 透传
     stub-llm.ts     无 apiKey 降级：echo 工具循环演示（可完整体验工具循环）
     approval.ts     HITL 审批 gate（shell 黑名单 SHELL_APPROVAL_REQUIRED → hitl 事件）
-    shell-policy.ts shell 黑名单/围栏策略（策略与执行分离，可单测）
-    context.ts      上下文管理（截断/压缩，contextTokens 预算）
+    shell-target.ts 平台判定的唯一来源：shell 名 → { executable, argv, flavor }（纯函数）
+    shell-policy.ts shell 黑名单/围栏策略（按 flavor 分表，策略与执行分离，可单测）
+    shell-output.ts 命令输出解码（CLIXML 解包 / ANSI 剥离 / 首尾保留截断，纯函数）
+    context.ts      上下文管理（token 估算/工具正文截断/压缩报告，contextTokens 预算）
+    context-summary.ts 模型摘要 + 抽取式兜底 + 安全切分（跨 run 压缩，见「已知边界」）
     system-prompt.ts CLI 身份 + 工具铁律 + AGENTS.md reminder
     agents-md.ts    AGENTS.md/CLAUDE.md 向上收集（到 .git 停）
-    run-shell.ts    pwsh 原生执行（EncodedCommand/UTF-16LE/树杀/截断）
+    run-shell.ts    子进程执行（pwsh -EncodedCommand / POSIX -c，进程组树杀，截断）
     tool-registry.ts ToolRegistry：register(def, handler)，即 CLI 插件/工具扩展点
     tool-executor.ts ToolExecutor：执行已注册工具并回喂结果
     tool-surface.ts  RunToolSurface：对模型的广告面（内置始终完整 schema）
+    tool-note.ts    取一个「最有描述性」的参数作为工具行第二行（命令/路径），非整个 payload
+    snapshot.ts     coalesceBlocks：写盘前把逐 delta 块合并，避免一次回答落成几十行
     types.ts        RunParams / ToolDefinition / CallToolResult / PendingHitl / TurnSnapshot
     tools/          5 内置工具：shell::exec / fs::read_file / fs::write_file / misc::echo / misc::ask_human
-  local/        history.ts：会话 JSONL 存取 + resume 块快照（纯逻辑）
-  state/        zustand stores（chat 块 + 滚动 offset / run-controller 驱动）+ git-status.ts（零 spawn 分支）
-  ui/           全屏渲染层：
-                chat-view.tsx    视口 + 钉固区装配（帧高恒等式 + 键位 + useCursor）
-                viewport-lines.ts 纯函数管线：块→segment→CJK 折行→切片/clip（唯一渲染源，可测）
-                layout.ts        帧预算 frameLayout + 宽度断点（纯逻辑，可测）
-                top-bar/status-bar/hitl-prompt/running-tool-row/line-view/spinner
-                text-input.tsx   useLineInput（显示与光标由 ChatView 统一）
+  feed/         内核→UI 事件层：
+    events.ts       AgentEvent 判别联合（唯一契约，加事件先扩这里）
+    feed.ts         Feed 接口（subscribe/run/queue/respond/cancel）+ kernelFeed 工厂
+    mapper.ts       mapAgentEvent：AgentEvent → reducer 动作 / PluginHost 调用（纯函数）
+    HitlPrompt.tsx  HITL 审批弹层
+  ui-state/     model.ts 数据模型 + reducer.ts（AppState/AppAction，UI 状态唯一所有者）
+  slash/        commands.ts 注册表 + index.ts 解析/过滤/补全（纯模块，无 React 无状态）
+  input/        keys.ts（KeyEvent 归一化 + 全局键路由优先级）、TextInput.tsx、palette.tsx
+  stream/       Stream.tsx（渲染 + fitStream 行预算裁剪）、annotate.ts（markdown 结构→
+                带色前缀/片段；**围栏分支先于任何 markdown 规则**，内部文本走 syntax）、
+                syntax.ts + syntax-keywords.ts（围栏代码着色：6 语言关键词/注释/引号表，
+                认不出的语言不着色）、tone.ts（Tone→颜色唯一映射 + ALL_TONES）、
+                tool-row.ts（命令行分段 + 输出上限/折叠计数）、leading.ts（行距策略）、
+                body-text.ts（**整块正文的唯一归一化入口** `bodyText`——渲染与行预算都走它；
+                markdown 归一化是「整篇文档级」变换，**不可逐 delta 施加**，见该文件注释）、
+                tool-icon.ts、EmptyState.tsx
+  shell/        TopBar / StatusBar / menu.ts / topbar-layout.ts
+                （planTopbar 是顶栏宽度与预留行数的唯一来源）/ fit-left.ts
+  panes/        panes.tsx（中心容器）、ToolsShelf.tsx
+  plugin/       插件宿主：host.ts（插件运行时接口）、api.ts（插件拿到的那份 API）、
+                loader.ts（启动时扫 <configDir>/plugins/*.plugin.mjs）、registry.ts（uiId→render）、
+                model.ts、server-draft.ts（`a` 的一行式声明语法）、
+                Overlay.tsx、PluginRegistry.tsx、Lifecycle.tsx、demo/
+  plugin-hub/   插件生态本体（自包含，不 import agent/）：hub.ts（唯一门面：search/load/call
+                + 增删改查 + startAutoLoad）、mcp-client.ts（SDK 只在这一个文件里）、
+                transports.ts / sdk-transports.ts、registry.ts（工具目录）、store.ts（plugins.json）、types.ts
+  layout/       frame-budget.ts（固定区行数预算：顶栏/状态栏/输入/调色板/审批弹层）
+                plan-panes.ts（行宽预算：中间列 vs 停靠面板，窄终端下先压缩再撤掉面板）
+  isolated/     layout-model.ts（布局引擎纯状态机，无 Ink 依赖，可独立单测）
+  store/        layout-store.ts（布局持久化）
+  local/        history.ts：会话 JSONL 存取（save/list/load）+ 标题派生（纯逻辑）
+  lib/          terminal-size.ts（useTerminalSize，择 getWindowSize）、mouse.ts（SGR 滚轮）、
+                ea-width.ts（CJK 宽度）、format.ts、build-info.ts、useClock.ts、
+                normalize-markdown.ts / tool-output-sanitize.ts / turn-end.ts（自包含拷贝，见 CLAUDE.md）
   theme.ts      颜色/符号常量（ghost 灰阶 / ember / ctx 水位 / 用户消息隔离区底色）
-tui/test/       逻辑单测（帧预算/视口管线/帧高 smoke/store/runner 全链/pwsh 双套/history/配置）
+tui/test/       渲染与集成测试（app.render / components / stream / hitl-prompt / mapper …）
+tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / config/*）
 ```
 
 ### 内置工具面（v1，共 5 个）
 
-| 工具              | 说明                                                  |
-| ----------------- | ----------------------------------------------------- |
-| `shell::exec`     | pwsh 原生执行（黑名单→HITL 审批；cwd 强制落工作区根） |
-| `fs::read_file`   | 读工作区内文件（路径围栏 resolvePathAgainstRoots）    |
-| `fs::write_file`  | 写文件（默认创建父目录；围栏同上）                    |
-| `misc::echo`      | stub 演示用（真实模型下无意义，保留演示工具循环 UI）  |
-| `misc::ask_human` | 向用户提问（HITL，runner 拦截为 hitl 事件）           |
+| 工具              | 说明                                                                       |
+| ----------------- | -------------------------------------------------------------------------- |
+| `shell::exec`     | 执行所选 shell（平台默认 pwsh / sh；黑名单→HITL 审批；cwd 强制落工作区根） |
+| `fs::read_file`   | 读工作区内文件（路径围栏 resolvePathAgainstRoots）                         |
+| `fs::write_file`  | 写文件（默认创建父目录；围栏同上）                                         |
+| `misc::echo`      | stub 演示用（真实模型下无意义，保留演示工具循环 UI）                       |
+| `misc::ask_human` | 向用户提问（HITL，runner 拦截为 hitl 事件）                                |
 
-**插件/扩展接口**：外部代码拿 `composition.registry.register(def, handler)` 即扩展工具（`ToolRegistry` 即 CLI 插件接口）；对模型可见的广告面由 `RunToolSurface` 控制（内置工具始终完整 schema）。UI 插件宿主在 `tui/src/plugin/`（Spec B 演示）：插件经 `pluginMount` 挂载 `panel`/`topbar`/`overlay` 槽位并自报生命周期，宿主只按报告渲染。MCP stdio 工具生命周期与 `tool::*`/`plugin::*` 系列为后续内容，不在 v1 内核内。
+**插件/扩展接口**：两条路。① **工具**：`composition.registry.register(def, handler)`（`ToolRegistry` 即扩展点），对模型可见的广告面由 `RunToolSurface` 控制（内置工具始终完整 schema）；外部的走 `plugin-hub/`，模型经 `tool::search` → `tool::load` 取用。② **UI**：`tui/src/plugin/`，插件模块经 `api.mount()` 挂 `panel`/`topbar`/`overlay` 并自报生命周期，宿主只按报告渲染；加载器与 API 见「插件」一节。
 
-## Windows pwsh 适配
+## 跨平台 shell（Windows pwsh / Linux POSIX）
 
-`shell::exec` 的 pwsh 原生化与 agent-service 同源（fork 前是 `be1d8d30` 批次 A-D，fork 后独立维护）：
+`shell::exec` 的平台判定**只有一处**：`agent/shell-target.ts` 的 `resolveShellTarget()`。
+它把 shell 名字解析成 `{ name, executable, argv, flavor }`（`flavor` 为 `pwsh` | `posix`），
+其余所有地方——执行、黑白名单、系统提示、工具 description、审批弹窗、`/config` 面板——
+都向它取答案，不再各自 `process.platform === 'win32'`。
+
+> 之所以收敛到一处：这些判断原本散在 5 个文件里，彼此并不一致。面板提供的 shell 开关在
+> Linux 上只经 `isWin` 短路、**根本不起作用**（`runShell` 的 POSIX 分支走
+> `spawn(cmd, { shell: true })`，Node 固定用 `/bin/sh`），而系统提示又对 Linux 上的模型
+> 说「Windows + pwsh 7+」——模型据此写 PowerShell，每条命令都失败。
+
+**Windows（flavor = pwsh）**，与 agent-service 同源（fork 前是 `be1d8d30` 批次 A-D，fork 后独立维护）：
 
 - argv 直启 pwsh（`-NoProfile -NoLogo -NonInteractive -EncodedCommand`，UTF-16LE Base64——无引号歧义/注入面），`windowsHide` 不弹窗。
-- `WAW_SHELL_EXECUTABLE` / `WAW_PWSH_PATH` 可覆盖；cmd 兜底分支。
+- `WAW_SHELL_EXECUTABLE` / `WAW_PWSH_PATH` 可覆盖；cmd 兜底分支（`/d /s /c`）。
 - 脚本前导：`[Console]::OutputEncoding=UTF8`（防中文 GBK 乱码）+ `$ErrorActionPreference='Stop'` + `exit $LASTEXITCODE`（退出码保真）。
-- 超时/中断树杀 `taskkill /PID <pid> /T /F`（先于 child.kill，防孙进程持有管道挂死）。
-- `shell-policy` 含 win32 黑名单（diskpart / del /s / Remove-Item -Recurse / reg delete / format 等，命中走 HITL 审批；`whitelist` 策略=拒绝一切 shell）。
-- 工具 description 注入「Windows 走 pwsh 7+」语法提示，模型据此写 PowerShell 语法。
-- Linux/macOS 路径（bash / detached 进程组）不变。
+- 超时/中断树杀 `taskkill /PID <pid> /T /F`（先于 child.kill，防孙进程持有管道死锁）。
+- shell 黑名单取 `defaultBlacklistFor('pwsh')`：Windows 规则 + POSIX 规则（Git Bash 存在时 `rm -rf *` 同样危险）。
+- 失败命令的 stderr 是 `#< CLIXML` 序列化文档，由 `shell-output.ts` 解开（见「已知边界」）。
+
+**Linux / macOS（flavor = posix）**：
+
+- argv 直启所选 shell（`-c <命令>`），`detached: true` 独立进程组；默认 `sh`（一定存在），
+  `/config` 面板可在 `sh` → `bash` → `zsh` 之间循环，也可写绝对路径。
+- `WAW_SHELL_EXECUTABLE` 生效——这正是它以前失效的地方。解析按**每次调用**进行，
+  所以面板改完对**下一次工具调用**即刻生效（无需重开 run）。
+- 超时/中断 `process.kill(-pid, SIGTERM)` 整组杀，500ms 后 `SIGKILL` 补刀（孤儿进程持有
+  管道会让 `close` 永不触发、Promise 挂死）。
+- shell 黑名单取 `defaultBlacklistFor('posix')`：`sudo`/`doas`/`mkfs`/`dd if=`+`dd of=`/
+  `rm -rf|fr|r|R`/`shutdown`/`reboot`/`poweroff`/`halt`/`init 0|6`/`history -c`/fork bomb。
+  **不含** Windows 规则——`del`/`diskpart` 在 POSIX 只是普通词，列了也永不命中，只会让
+  清单看起来比实际更长。
+- glob 匹配**大小写敏感**（Windows 侧不敏感）：`RM -RF /` 对 POSIX shell 是与 `rm -rf /`
+  不同的词，大小写折叠只会放宽到拦住 shell 自己本来就会拒绝的东西。
+
+**两平台共同**：
+
+- 工具 description 与系统提示注入**当前生效的 shell**（`shellHint()` / `platformName()`）
+  及对应语法示例——模型据此决定写 PowerShell 还是 POSIX 语法。
+- 审批弹窗报真正会执行这条命令的 shell（原先 Linux 上写 dead 的 `bash`，实际是 `/bin/sh`）。
+- `isWatchCommand` 按 flavor 取超时名单：POSIX 认 `tail -f`/`watch`/`journalctl -f`，
+  pwsh 认 `Get-Content -Wait`/`Wait-Process`。此前只认前者，pwsh 下 `Get-Content -Wait`
+  会占满整个 30s 默认超时。
+- `shell::exec` 的 `cwd` 参数解析失败时**返回错误**而不是静默回落工作区根——静默换目录
+  会让命令成功、模型以为跑在它要的目录里，之后推导的每条路径都错一层。
+
+## 测试（三条轨）
+
+| 轨           | 命令                              | 覆盖                                                                                                  |
+| ------------ | --------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| 逻辑共址单测 | `pnpm --filter @waw/tui test`     | `src/**/*.test.ts` + `test/**`（reducer / keys / feed / agent / 组件渲染）——**CI 门槛跑的就是这一条** |
+| PTY 集成测试 | `pnpm --filter @waw/tui test:pty` | `test/pty/**`：真 `node-pty` 里跑 `dist/cli.js`，按键 → 屏幕（脚本自带 `pnpm build`）                 |
+
+`test/pty/` 为什么单开一条轨：它依赖 `node-pty`（原生模块，要编译），不能压进 CI 的必备门槛。
+它测的是**进程渲染出来的屏幕**，而不是 React 树——`ink-testing-library` 用假 stdout 跑测试，看不到
+`cli.tsx` 的启动引导（隐藏光标 `\x1b[?25l`、鼠标上报）、Ink 的 raw-mode stdin、按键解析、
+以及 SIGWINCH 重排；至今抓到的缺陷**全部**住在这些地方（例如 Ink 不把 CR 从合并读取里拆出来，
+见 `src/input/keys.ts` 的 `chunkToKeyEvents`）。
+
+断言读的是**屏幕网格**而不是字节流：`test/pty/screen.ts` 是自包含的 VT 仿真器（重放 Ink 发出的
+那个子集 + 宽字形占 2 格 + mode 2026 同步刷新），`session.ts` 是驱动器（沙箱化 `TUI_CONFIG_DIR`
+并删除 `WAW_LLM_API_KEY`，保证走 stub 而绝不碰真模型）。这个测量工具自身的单测
+`test/screen.test.ts` **刻意留在快轨**——量错了的尺子必须由人人都会跑的门槛来校验。
 
 ## 已知边界（v1）
 
-- 内置工具面 5 个（shell::exec / fs::read_file / fs::write_file / misc::echo / misc::ask_human）；其余工具族（web-search、e2b、browser-use、workflow…）与 `tool::*`/`plugin::*` 元工具面、npm 市场安装、skill（frontmatter）类型仍不支持，后续经插件接口接入。
-- 无附件上传、无上下文压缩（超限靠 LLM 供应商自身报错）；ctx 计量为 char/4 估计，非供应商精确 usage。
-- **复制/选区**：滚轮经 alternate scroll（1007）转方向键，鼠标完全不被占用——**直接拖选/复制**（终端原生）；退出后主屏无会话内容（alt 缓冲语义），全量历史在 `~/.waw/tui/sessions/*.jsonl`（`/resume` 可回看）。
+- 内置工具面 5 个（shell::exec / fs::read_file / fs::write_file / misc::echo / misc::ask_human）+ 3 个元工具（`tool::search` / `tool::load` 通向插件 / MCP 的工具；`plugin::help` 讲插件生态本身怎么写）；`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输。其余工具族（web-search、e2b、browser-use、workflow…）、npm 市场安装、skill（frontmatter）类型、以及从 claude mcpServers / codex TOML 的**导入器**（`origin: 'import'` 目前只是类型）仍不支持。
+- UI 插件的界面只出现在停靠面板 / 顶栏挂件 / overlay 三种槽位里，**不进对话正文**（StreamBlock 没有 plugin 类型）；插件输出的正文只有加载失败提示（meta 块）。
+- MCP 服务器的 `pids` 列恒为空：SDK 把子进程句柄藏在 transport 私有字段里，hub 报 `pids: []` 而不是去戳私有 API。UI 插件自己 spawn 的子进程可以自己上报。
+- **上下文压缩**（`agent/context-summary.ts` + `feed/feed.ts` + runner）已与 web agent 对齐：超过 `contextTokens × 阈值`（默认 85%）时，后台用当前模型生成 ≤10k tokens 摘要，**不阻塞本轮**；下一轮以「`[上下文压缩]` 摘要 + 最近消息」继续。摘要失败/20s 超时回落抽取式摘要；上下文到窗口 **90%** 时 runner 在 run 内同步压缩并继续本轮（每 run 最多 3 次，降幅 <5% 停手）。`compaction` 模块关闭时全部停用；无 key / stub 会话只走同步抽取式。压缩提示带 `metaKind:'compaction'` 并写出前后 token 数（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。
+- **跨提交无对话记忆**：每次提交都会新建空的 messages 数组（`feed.run`），模型看不到上一次提交的内容；会话 JSONL 里存了完整 messages，但从不读回。多轮只发生在单次 run 内（工具循环 / 排队插话）。
+- 无附件上传。
+- **复制/选区**：滚轮走 SGR 鼠标上报（1000+1006），**上报期间终端不再自行拖选**——需按住 **Shift** 选择复制（Windows Terminal 等通行做法）；退出时 `disableMouse()` 恢复。会话内容留在主屏 scrollback（非 alt 缓冲），全量历史另存 `~/.waw/tui/sessions/*.jsonl`（`/resume` 可回看）。
 - **内存回收**：200 块窗口外的旧工具块释放输出正文（视口上滚可见 released 标记，全量在会话 JSONL）。
 - thinking 块不落盘，resume 后不可回看；工具输出折叠视图内不做独立 pager（Ctrl+O 展开或调宽终端）。
 - 输入 v1 仅尾部追加 + Backspace 删尾（无中途编辑/历史输入）；极窄终端（<20 列）下顶栏右段/副标自动隐藏。

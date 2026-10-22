@@ -5,6 +5,13 @@ import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('Config', 'sys', 'basic')
 
+/**
+ * auth-service 包根目录。
+ * 源码运行时 `__dirname` 是 `src/config`（上两级到包根）；构建后是 `dist/config`（同样上两级）。
+ * 两种情形层级一致，故统一用 join(__dirname, '..', '..')。
+ */
+export const AUTH_SERVICE_ROOT = join(__dirname, '..', '..')
+
 export interface AuthConfig {
   port: number
   jwtSecret: string
@@ -76,7 +83,10 @@ export function resolveDatabaseUrl(): string {
   const host = process.env.POSTGRES_HOST ?? 'localhost'
   const port = process.env.POSTGRES_PORT ?? '5432'
   const db = process.env.POSTGRES_DB ?? 'agent_workspace'
-  return `postgresql://${user}:${pass}@${host}:${port}/${db}?schema=public`
+  // auth-service 有独立 Prisma schema，落在 auth schema（见 .env.example）；
+  // 默认值必须是 auth 而非 public，否则回退拼接时会连到错误的 schema。
+  const schema = process.env.POSTGRES_SCHEMA ?? 'auth'
+  return `postgresql://${user}:${pass}@${host}:${port}/${db}?schema=${schema}`
 }
 
 function loadEnvFile(path: string): void {

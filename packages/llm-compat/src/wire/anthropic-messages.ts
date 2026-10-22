@@ -2,6 +2,7 @@ import { buildAuthHeaders } from '../auth'
 import { prepareMessagesForWire } from '../flatten-tool-history'
 import { buildUpstreamUrl } from '../endpoint'
 import { captureSseResponse } from '../debug/sse-capture'
+import { MAX_OUTPUT_TOKENS } from '../limits'
 import { applyReasoningToBody } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
 import {
@@ -149,7 +150,7 @@ export function buildAnthropicBody(
 
   const body: Record<string, unknown> = {
     model,
-    max_tokens: 8192,
+    max_tokens: MAX_OUTPUT_TOKENS,
     stream: true,
     messages: anthropicMessages,
   }
@@ -192,7 +193,7 @@ function isToolResultOnlyContent(content: unknown): content is unknown[] {
   )
 }
 
-async function* parseAnthropicSse(
+export async function* parseAnthropicSse(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
   decodeName: (wire: string) => string = (n) => n,
@@ -201,6 +202,7 @@ async function* parseAnthropicSse(
   const decoder = new TextDecoder()
   let buffer = ''
   const toolAcc = new Map<number, ToolAcc>()
+  let truncated = false
 
   try {
     for (;;) {
@@ -252,6 +254,13 @@ async function* parseAnthropicSse(
               toolAcc.set(idx, { id: block.id ?? '', name: block.name ?? '', args: '' })
             }
           }
+          if (event === 'message_delta') {
+            const delta = json.delta as { stop_reason?: string } | undefined
+            // The turn ended because the output budget ran out (thinking counts
+            // toward it). Surface it: silently finishing makes the agent look
+            // like it paused mid-answer.
+            if (delta?.stop_reason === 'max_tokens') truncated = true
+          }
           if (event === 'message_stop') {
             for (const a of toolAcc.values()) {
               if (a.id && a.name) {
@@ -267,6 +276,9 @@ async function* parseAnthropicSse(
           }
         } catch {
           // ignore malformed SSE chunk
+        }
+        if (truncated) {
+          throw new Error(`模型输出达到 max_tokens 上限（${MAX_OUTPUT_TOKENS}），本轮回答被截断`)
         }
       }
     }

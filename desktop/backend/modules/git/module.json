@@ -1,0 +1,5 @@
+{
+  "id": "git",
+  "kind": "capability",
+  "dependsOn": ["settings", "shared"]
+}

@@ -5,22 +5,50 @@ import {
   isShellApprovalRequiredPayload,
   type ShellApprovalRequiredPayload,
 } from './shell-policy.js'
+import { platformName, resolveShellTarget, shellHint } from './shell-target.js'
+
+export const TOOL_APPROVAL_REQUIRED = '__waw_tool_approval_required__' as const
+
+export interface ToolApprovalRequiredPayload {
+  [TOOL_APPROVAL_REQUIRED]: true
+  tool: string
+  matchedRule: string
+}
+
+export function isToolApprovalRequiredPayload(
+  value: unknown,
+): value is ToolApprovalRequiredPayload {
+  if (!value || typeof value !== 'object') return false
+  const o = value as Record<string, unknown>
+  return (
+    o[TOOL_APPROVAL_REQUIRED] === true &&
+    typeof o.tool === 'string' &&
+    typeof o.matchedRule === 'string'
+  )
+}
 
 export interface ToolApprovalRequest {
   hitl: {
     id: string
     callId: string
-    kind: 'shell_approval'
+    kind: 'shell_approval' | 'tool_approval'
     prompt: string
-    shell: { command: string; matchedRule: string }
+    shell?: { command: string; matchedRule: string }
   }
-  retryCtx: Pick<ToolContext, 'bypassShellBlacklist'>
+  retryCtx: Pick<ToolContext, 'bypassShellBlacklist' | 'bypassToolBlacklist'>
   denyText: string
 }
 
 function shellGate(callId: string, approval: ShellApprovalRequiredPayload): ToolApprovalRequest {
-  const shellEnv = process.platform === 'win32' ? 'Windows pwsh 7+' : 'Linux bash'
-  const prompt = `Shell 命令命中黑名单「${approval.matchedRule}」（执行环境：${shellEnv}），是否允许越权执行？\n\n${approval.command}`
+  // The shell the command will ACTUALLY run under, so the prompt names the thing the
+  // user is approving. It said "Linux bash" on Linux while the command went to `/bin/sh`.
+  const target = resolveShellTarget()
+  const shellEnv = `${platformName()} ${shellHint(target)}`
+  // English: interface copy is English throughout (`docs/tui.md`), and this is
+  // the one prompt where a misread answer runs a destructive command.
+  const prompt =
+    `Shell command matched the blacklist rule "${approval.matchedRule}" (${shellEnv}). ` +
+    `Run it anyway?\n\n${approval.command}`
   return {
     hitl: {
       id: callId,
@@ -34,9 +62,23 @@ function shellGate(callId: string, approval: ShellApprovalRequiredPayload): Tool
   }
 }
 
-/** Detect a shell_approval marker in a tool result and build the HITL request. */
+function toolGate(callId: string, approval: ToolApprovalRequiredPayload): ToolApprovalRequest {
+  return {
+    hitl: {
+      id: callId,
+      callId,
+      kind: 'tool_approval',
+      prompt: `Tool "${approval.tool}" matched the blacklist rule "${approval.matchedRule}". Run it anyway?`,
+    },
+    retryCtx: { bypassToolBlacklist: true },
+    denyText: `user denied tool (blacklist: ${approval.matchedRule}): ${approval.tool}`,
+  }
+}
+
+/** Detect a blacklist marker in a tool result and build the HITL request. */
 export function detectToolApproval(callId: string, payload: unknown): ToolApprovalRequest | null {
   if (isShellApprovalRequiredPayload(payload)) return shellGate(callId, payload)
+  if (isToolApprovalRequiredPayload(payload)) return toolGate(callId, payload)
   return null
 }
 

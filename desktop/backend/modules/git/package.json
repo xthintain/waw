@@ -1,0 +1,12 @@
+{
+  "name": "@desktop/git",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/settings": "workspace:*",
+    "@desktop/shared": "workspace:*"
+  }
+}

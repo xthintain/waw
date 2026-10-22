@@ -1,64 +1,42 @@
+import type { ReactNode } from 'react'
 import { Box, Text } from 'ink'
 import type { AppState } from '../ui-state/reducer.js'
-import type { TopMetrics } from '../ui-state/model.js'
-import { fmtClock, fmtRuntime, shortModel } from '../lib/format.js'
+import { fmtClock, fmtRuntime } from '../lib/format.js'
 import { useClock } from '../lib/useClock.js'
-import { AgentState } from './AgentState.js'
-import { BranchChip, Chip, Gauge } from './Chips.js'
-import { SelectionOverlay } from '../layout/SelectionOverlay.js'
+import { theme } from '../theme.js'
 import { getUI } from '../plugin/registry.js'
 import { menus } from './menu.js'
-
-interface ChipSpec {
-  icon: string
-  label: string
-  value: string
-  active: boolean
-  gauge?: boolean
-}
-
-function chipSpec(id: string, m: TopMetrics): ChipSpec | null {
-  switch (id) {
-    case 'model':
-      return { icon: '◇', label: 'model', value: shortModel(m.model), active: false }
-    case 'reasoning':
-      return { icon: '⚡', label: 'reasoning', value: m.reasoning, active: false }
-    case 'ctx':
-      return {
-        icon: '▤',
-        label: 'ctx',
-        value: `${(m.ctxCap / 1000).toFixed(0)}k`,
-        active: false,
-        gauge: true,
-      }
-    case 'compact':
-      return { icon: '⇲', label: 'compact', value: `@${m.compactAt}%`, active: false }
-    case 'mm':
-      return { icon: '◉', label: 'mm', value: m.mm ? 'yes' : 'no', active: m.mm }
-    default:
-      return null
-  }
-}
+import { CELL_SEP, planTopbar } from './topbar-layout.js'
 
 /**
- * The header (design board 01), compressed to two steady rows:
- *  - Row 1: menu labels + status cluster (clock · runtime · branch) on the
- *    left, the agent-state pill on the right. A menu's submenu drops into the
- *    line below only while it is open (transient).
- *  - Row 2: the metric chips in `chipOrder` (layout-reversible) + topbar
- *    plugin widgets.
+ * The header, compressed to ONE table-like status row:
+ *
+ *   ◷ 12:52:27 │ ◔ runtime 00:00:07 │ ⑂ branch … │ ◇ model │ ⚡ off │ …   ✓ done
+ *
+ * The menu labels are not part of it — at rest they are noise — so they render
+ * only while the menu bar is focused (ctrl+m) or a submenu is open, replacing
+ * this row for the moment. Everything is separated by `│`, the agent-state pill
+ * is anchored to the far right, and `planTopbar` decides what fits (right-most
+ * drops first) AND how many rows the App reserves.
  */
 export function TopBar({
   state,
   closePlugin,
+  columns,
 }: {
   state: AppState
   closePlugin?: (uiId: string) => void
+  /** Terminal width. Undefined (pipe / harness) ⇒ draw everything. */
+  columns?: number
 }) {
-  const { now, runtime } = useClock(state.startedAt)
+  const { now, runtime } = useClock(state.runtimeMs, state.turnStartedAt)
   const m = state.metrics
-  // Topbar plugin widgets: the plugin UI mounts into row2 (after the metric
-  // chips). Rendered straight from its registry entry + its reported state.
+  // What fits at this width. The App reserves its header rows from the SAME
+  // plan, so the budget and the drawing can never drift apart.
+  const plan = planTopbar(columns, state)
+
+  // Topbar plugin widgets: the plugin UI mounts after the metric chips.
+  // Rendered straight from its registry entry + its reported state.
   const topWidgets = Object.keys(state.topbarOn)
     .filter((id) => state.topbarOn[id])
     .map((id) => {
@@ -66,7 +44,7 @@ export function TopBar({
       const render = getUI(id)
       if (!meta || !render) return null
       return (
-        <Box key={id} paddingRight={2}>
+        <Box key={id}>
           {render({
             lifecycle: meta.lifecycle,
             pids: meta.pids,
@@ -76,81 +54,150 @@ export function TopBar({
       )
     })
     .filter((n) => n !== null)
-  return (
-    <Box flexDirection="column">
-      {/* row1 — menu labels + status cluster + agent state */}
-      <Box justifyContent="space-between" paddingX={1}>
-        <Box gap={2}>
-          <Box gap={1}>
-            {menus.map((menu, i) => (
-              <Text
-                key={menu.label}
-                color={i === state.menu.active ? '#45E0C0' : '#5B6B80'}
-                bold={i === state.menu.active}
-              >
-                {menu.label}
-              </Text>
-            ))}
-          </Box>
-          <Text color="#7FA9F0">
-            ◷{' '}
-            <Text bold color="#D8E0EE">
-              {fmtClock(new Date(now))}
-            </Text>
-          </Text>
-          <Text color="#7FA9F0">
-            ◔ <Text color="#5B6B80">runtime</Text>{' '}
-            <Text bold color="#D8E0EE">
-              {fmtRuntime(runtime)}
-            </Text>
-          </Text>
-          <BranchChip branch={m.branch} dirty={m.dirty} />
-        </Box>
-        <AgentState state={state.agentState} />
-      </Box>
-      {/* transient submenu — only while a menu is open */}
-      {state.menu.open && state.menu.active !== null ? (
-        <Box flexDirection="column" paddingLeft={1}>
-          {(menus[state.menu.active]?.items ?? []).map((it, j) => (
+
+  // ── menu mode: the labels + (while open) the submenu replace the status row ──
+  if (state.menu.active !== null) {
+    return (
+      <Box flexDirection="column" width="100%">
+        <Box gap={2} paddingX={1} width="100%">
+          {menus.map((menu, i) => (
             <Text
-              key={it.label}
-              color={j === state.menu.cursor ? '#45E0C0' : '#D8E0EE'}
-              bold={j === state.menu.cursor}
+              key={menu.label}
+              color={i === state.menu.active ? '#45E0C0' : '#5B6B80'}
+              bold={i === state.menu.active}
+              wrap="truncate"
             >
-              {j === state.menu.cursor ? '› ' : '  '}
-              {it.label}
+              {menu.label}
             </Text>
           ))}
         </Box>
-      ) : null}
-      {/* row2 — metric chips in layout-reversible order (no vertical padding,
-          so the header stays a true two-line strip) */}
-      <Box gap={0} paddingX={1}>
-        {state.chipOrder.map((id, i) => {
-          const spec = chipSpec(id, m)
-          if (!spec) return null
-          const focused = state.layoutMode && i === state.layoutFocus
-          const chip = (
-            <Box>
-              <Chip icon={spec.icon} label={spec.label} value={spec.value} active={spec.active} />
-              {spec.gauge ? (
-                <>
-                  <Text> </Text>
-                  <Gauge used={m.ctxUsed} cap={m.ctxCap} />
-                </>
-              ) : null}
-            </Box>
-          )
-          return (
-            <Box key={id} paddingRight={2}>
-              <SelectionOverlay on={focused} grabbed={state.layoutGrabbing}>
-                {chip}
-              </SelectionOverlay>
-            </Box>
-          )
-        })}
-        {topWidgets}
+        {state.menu.open
+          ? (menus[state.menu.active]?.items ?? []).map((it, j) => (
+              <Text
+                key={it.label}
+                color={j === state.menu.cursor ? '#45E0C0' : '#D8E0EE'}
+                bold={j === state.menu.cursor}
+                wrap="truncate"
+              >
+                {j === state.menu.cursor ? '› ' : '  '}
+                {it.label}
+              </Text>
+            ))
+          : null}
       </Box>
+    )
+  }
+
+  // ── status row: one <Text> per cell, `│` between them ──
+  // The TEXT comes from the plan (measured there); only clock/runtime swap in
+  // their live values, which occupy the very same `hh:mm:ss` width.
+  const cellText = (key: string): string => {
+    const fromPlan = plan.cells.find((c) => c.key === key)?.text ?? ''
+    if (key === 'clock') return fromPlan.replace('00:00:00', fmtClock(new Date(now)))
+    if (key === 'runtime') return fromPlan.replace('00:00:00', fmtRuntime(runtime))
+    return fromPlan
+  }
+  // Layout mode still needs a focus cue on the chip being moved. The retired
+  // `SelectionOverlay` wrapped the cell in a Box (flex items → chop); a focused
+  // cell now reads as INVERSE, which costs no columns and no extra children.
+  const focusedChip =
+    state.layoutMode && state.layoutFocus !== null
+      ? (state.chipOrder[state.layoutFocus] ?? null)
+      : null
+  const frame = (key: string, node: ReactNode): ReactNode =>
+    key === focusedChip ? (
+      <Text inverse bold={state.layoutGrabbing}>
+        {node}
+      </Text>
+    ) : (
+      node
+    )
+  const tone = (key: string, text: string): ReactNode => {
+    switch (key) {
+      case 'clock':
+        return frame(
+          key,
+          <Text color="#7FA9F0">
+            ◷{' '}
+            <Text bold color="#D8E0EE">
+              {text.slice(2)}
+            </Text>
+          </Text>,
+        )
+      case 'runtime':
+        return frame(
+          key,
+          <Text color="#7FA9F0">
+            ◔{' '}
+            <Text bold color="#D8E0EE">
+              {text.slice(2)}
+            </Text>
+          </Text>,
+        )
+      case 'branch':
+        return frame(
+          key,
+          <Text>
+            <Text color="#7FA9F0">⑂ </Text>
+            <Text bold color="#D8E0EE">
+              {m.branch}
+            </Text>
+            <Text color={m.dirty ? '#F5B942' : '#4ADE80'}> {m.dirty ? '●' : '○'}</Text>
+          </Text>,
+        )
+      case 'reasoning':
+        // Live request level: highlighted whenever it is not off.
+        return frame(key, <Text color={m.reasoning !== 'off' ? '#45E0C0' : '#7FA9F0'}>{text}</Text>)
+      case 'model':
+        return frame(
+          key,
+          <Text>
+            <Text color="#7FA9F0">◇ </Text>
+            <Text bold color="#D8E0EE">
+              {text.slice(2)}
+            </Text>
+          </Text>,
+        )
+      case 'mm':
+        return frame(key, <Text color={m.mm ? '#45E0C0' : '#7FA9F0'}>{text}</Text>)
+      default:
+        return frame(key, <Text color="#7FA9F0">{text}</Text>)
+    }
+  }
+
+  return (
+    // `width="100%"`: Ink's Box defaults to `align-items: flex-start`, so without
+    // it the row would be content-wide and the pill would never reach the edge.
+    <Box paddingX={1} width="100%">
+      {plan.cells.map((c, i) => (
+        <Text key={c.key}>
+          {i > 0 ? <Text color={theme.line2}>{CELL_SEP}</Text> : null}
+          {tone(c.key, cellText(c.key))}
+        </Text>
+      ))}
+      {topWidgets}
+      {plan.state ? (
+        <>
+          {/* The spacer eats the slack; the pill is pinned and never shrinks. */}
+          <Box flexGrow={1} />
+          <Box flexShrink={0}>
+            <Text
+              bold
+              color={
+                state.agentState === 'run'
+                  ? '#4ADE80'
+                  : state.agentState === 'err'
+                    ? '#FA6B6B'
+                    : state.agentState === 'done'
+                      ? '#45E0C0'
+                      : '#5B6B80'
+              }
+            >
+              {plan.state}
+            </Text>
+          </Box>
+        </>
+      ) : null}
     </Box>
   )
 }

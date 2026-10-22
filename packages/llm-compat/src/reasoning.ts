@@ -27,12 +27,13 @@ export interface ReasoningApplyContext {
   presetId?: string
 }
 
-const BUDGET: Record<Exclude<LlmReasoningEffort, 'off'>, number> = {
+const BUDGET: Partial<Record<LlmReasoningEffort, number>> = {
+  minimal: 512,
   low: 1024,
   medium: 8192,
   high: 32768,
   xhigh: 65536,
-  max: 131072,
+  max: 128000,
 }
 
 function hostOf(baseUrl?: string): string {
@@ -116,13 +117,13 @@ function isGrokModel(model?: string): boolean {
 }
 
 /**
- * OpenAI Chat / Responses：`none|low|medium|high|xhigh|max`（按模型）。
+ * OpenAI Chat / Responses：`none|minimal|low|medium|high|xhigh|max`（按模型）。
  * off → 关闭（Chat 省略字段；Responses 用 none）。
  */
 export function mapOpenAiEffort(
   effort: LlmReasoningEffort,
   model?: string,
-): 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null {
+): 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null {
   if (effort === 'off') return isGrokModel(model) ? 'low' : null
   if (effort === 'max') {
     if (openaiAcceptsMax(model)) return 'max'
@@ -132,11 +133,11 @@ export function mapOpenAiEffort(
   return effort
 }
 
-/** DeepSeek 官方：low|high|max；medium/xhigh→high。 */
+/** DeepSeek effort：none/off→null；minimal/low→low；medium/high→high；xhigh/max→max */
 export function mapDeepSeekEffort(effort: LlmReasoningEffort): 'low' | 'high' | 'max' | null {
-  if (effort === 'off') return null
-  if (effort === 'low') return 'low'
-  if (effort === 'max') return 'max'
+  if (effort === 'off' || effort === 'none') return null
+  if (effort === 'low' || effort === 'minimal') return 'low'
+  if (effort === 'max' || effort === 'xhigh') return 'max'
   return 'high'
 }
 
@@ -226,7 +227,7 @@ function applyOpenAiChat(
 }
 
 function applyOpenAiChatDeepSeek(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
-  if (effort === 'off') {
+  if (effort === 'off' || effort === 'none') {
     body.thinking = { type: 'disabled' }
     delete body.reasoning_effort
     return
@@ -240,7 +241,7 @@ function applyOpenAiChatSglang(
   effort: LlmReasoningEffort,
   model: string,
 ): void {
-  const enabled = effort !== 'off'
+  const enabled = effort !== 'off' && effort !== 'none'
   const prev = (body.chat_template_kwargs as Record<string, unknown> | undefined) ?? {}
   const id = model.toLowerCase()
   const kwargs: Record<string, unknown> = { ...prev }
@@ -270,14 +271,14 @@ function applyOpenAiResponses(
 }
 
 function applyAnthropicClaude(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
-  if (effort === 'off') {
+  if (effort === 'off' || effort === 'none') {
     delete body.thinking
     delete body.output_config
     return
   }
   body.thinking = {
     type: 'enabled',
-    budget_tokens: BUDGET[effort],
+    budget_tokens: BUDGET[effort] ?? BUDGET.medium,
   }
   if (effort === 'xhigh' || effort === 'max') {
     body.output_config = {

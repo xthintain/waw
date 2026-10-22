@@ -22,6 +22,19 @@ export function mapAgentEvent(
     case 'metrics':
       dispatch({ type: 'setMetrics', metrics: e.metrics })
       break
+    case 'context_stats':
+      dispatch({
+        type: 'setMetrics',
+        metrics: {
+          ctxUsed: e.usedTokens,
+          ctxCap: e.limitTokens,
+          compactAt:
+            e.limitTokens > 0 ? Math.round((e.thresholdTokens / e.limitTokens) * 100) : undefined,
+          compressed: e.compressed,
+          compressing: e.compressing ?? false,
+        },
+      })
+      break
     case 'hitl': {
       const { type: _type, ...hitl } = e
       dispatch({ type: 'setHitl', hitl })
@@ -34,7 +47,13 @@ export function mapAgentEvent(
       host.mount(e.request)
       break
     case 'pluginStatus':
-      host.status(e.uiId, e.lifecycle, e.pids)
+      // A tool server reports its whole row (it has no UI surface to mount, so
+      // `host.status` — which addresses a mounted UI — cannot carry it).
+      if (e.server) dispatch({ type: 'pluginServer', server: e.server })
+      else host.status(e.uiId, e.lifecycle, e.pids)
+      break
+    case 'pluginServers':
+      dispatch({ type: 'pluginServers', servers: e.servers })
       break
     case 'pluginUnmount':
       host.unmount(e.uiId)

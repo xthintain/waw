@@ -1,0 +1,78 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+> 作用域：仅 `desktop/`（三个并列子项目）。仓库整体规则（语言、Q74 计划先行、工具调用纪律、根端口/部署）见根 `CLAUDE.md` 与 `AGENTS.md`，此处不重复；冲突时以更严格者为准。
+
+## 三个子项目（均不在根 pnpm workspace）
+
+| 目录                    | 角色                                                                       | 工具链                                                    | 现状                                           |
+| ----------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------- |
+| `desktop/vscode`        | vendor 的微软 VS Code（上游 clone）+ 本项目 web-agent 集成；桌面端实际宿主 | **npm**（`package-lock.json`，非 pnpm），`.nvmrc` 24.18.0 | 上游占绝大多数；自研只在 webAgent 子树（见下） |
+| `desktop/agent-desktop` | 桌面前端壳：UI + TUI host 运行时（:5191）；模型目录在浏览器本地            | pnpm + Vite（`pnpm install --ignore-workspace`）          | `pnpm test`（vitest，纯映射/事件层）           |
+| `desktop/backend`       | 从 `services/agent-service` 按能力域拆出的 `@desktop/*` 包（插件化地基）   | 自带 `pnpm-workspace.yaml`（`modules/*` + `contracts`）   | 仅结构拆分，尚不可安装/运行（见下）            |
+
+根 `pnpm -r`（`typecheck` / `build` / `test`）**不覆盖**这三个目录；根 `pnpm lint` / `format:check` 覆盖（例外见「Lint / 格式」）。
+
+## desktop/vscode
+
+### 上游 vs 自研
+
+- 上游规则以 `desktop/vscode/AGENTS.md` → `.github/copilot-instructions.md` 为准：**tab 缩进**、`npm run typecheck-client`、`scripts/test.sh --grep <pattern>`、`npm run gulp compile-extensions`，仅在改动影响模块分层时跑 `npm run valid-layers-check`；避免把全量 typecheck 当完成仪式。与根 `.prettierrc`（空格、无分号）冲突时，**该目录以上游为准，勿用根 prettier 格式化上游代码**。
+- 本项目自研子树只有（根 `eslint.config.mjs` 精确纳入的就是这三处）：
+  - `src/vs/platform/webAgent/**` —— 配置、工具实现、子进程管理
+  - `src/vs/workbench/contrib/webAgent/**` —— Settings / Models 视图
+  - `src/vs/platform/agentHost/node/webAgent*.ts` —— `WebAgent` 适配 `IAgent`、工具协议映射
+
+  其余 `agentHost/`、`src/`、`extensions/` 为上游源码（本项目对其有少量接入补丁，如 agentHost 的接入点）——改动遵循上游 AGENTS.md 风格，不套仓库自研规则。
+
+### 运行时接线（UI 配置 → node → 子进程，三段一体）
+
+1. UI（`webAgentSettingsView` / `webAgentModelsView`）经 `WebAgentFileDataStore` 读写 `{userDataPath}/webagent/config.json`（workdir、shell 策略、provider/model 目录）。
+2. node 侧 `platform/webAgent/node/webAgentConfig.ts` 把配置折成 `WAW_LLM_*` env，**首次 spawn 时冻结**——改配置后需新开对话/重启实例才生效。
+3. `platform/agentHost/node/webAgent.ts` 惰性 spawn 子进程：`node <WAW_REPO_ROOT ?? cwd>/services/agent-service/dist/cli/stdin-server.js`（`ELECTRON_RUN_AS_NODE=1`）。工具面完全由子进程自足注册，父进程只发 `input`/`history`；事件按 `AgentStreamEvent` 子集映射回 VS Code Chat 协议。无 apiKey 时 `cli/llm-from-env.ts` 降级 StubLlm。
+
+**依赖前提**：子进程脚本是主仓库 `services/agent-service` 的构建产物，先 `pnpm --filter @waw/agent-service build`（或 `pnpm build`）。`WAW_REPO_ROOT` 需指向仓库根——Windows 用 `scripts/code-oss-dev.ps1`（自动注入）；`scripts/code.sh` 不注入且会 `cd` 到 vscode 目录，**启动前手动 `export WAW_REPO_ROOT=<仓库根>`**，否则子进程找不到 stdin-server。
+
+本目录内构建/运行：`npm install` → `npm run compile`（或 `npm run watch`）→ `scripts/code.sh`；单测 `scripts/test.sh --run <file>`（自动 preLaunch 编译）或 `npm run test-node`（mocha，需先 compile 出 `out/`）。调试 attach 配置见 `.vscode/launch.json`；隔离 profile + CDP 驱动见 `.agents/skills/launch/`。
+
+改集成前先读（现状与迁移事实）：
+
+- `docs/plans/consistency-review-embeddings/review.md` —— 主项目 vs 嵌入版功能矩阵（工具注册 60 vs 嵌入侧子集、事件 22 vs 8；HITL/工作流/远端/插件未迁移）
+- `docs/plans/full-migration/07-architecture-notes.md` —— 「子进程是唯一工具源」等架构事实
+
+## desktop/agent-desktop
+
+纯 UI 壳：无 host 时走 `src/fixtures.ts` + `src/play.ts` demo 回放；**运行时后端 = TUI `kernelFeed`**（`tui/src/host/http-host.ts` :5191，Vite 代理 `/tui-host`），不连 gateway chat。两种模式——标准：工作区 + 会话列表 + 工具卡；专注：左 1/6 聊天 + 右侧 diff/browser/console/model 面板。计划见 `docs/plans/agent-desktop-tui-backend.md`。
+
+**插件双运行时（对齐 TUI）**：同一 `*.plugin.mjs` 在 **tui-host**（`tools`/`modules`/`servers`）与 **浏览器**（`ui`/`extras`：mount + backgrounds/command/settingsSection）各 eval 一次，用 `api.capabilities` 分支。Host：`tui/src/host/session.ts` `loadPlugins` + `GET /plugin-files` `/plugin-source/:name` `POST /plugins/control`。FE：`src/plugin/backend/`（DOM UI kit + host 源优先）。安装目录 `~/.waw/tui/plugins/` 或 bundled `src/plugins/`；演示 `remote-agent.plugin.mjs`。契约见 `design/plugin-interfaces.md`。
+
+```bash
+cd desktop/agent-desktop
+pnpm install --ignore-workspace   # 必须带 --ignore-workspace
+pnpm --filter @waw/tui host       # 另开终端：TUI 内核宿主 http://127.0.0.1:5191
+pnpm dev                          # http://127.0.0.1:5190/（strictPort）；send 优先走 tui-host
+pnpm build                        # tsc --noEmit && vite build
+pnpm test                         # vitest run（src/**/*.test.ts，node 环境）
+```
+
+`design/` 存界面稿与 `design/live-vs-design.md`（设计 vs 实现核对报告，含几何越界检查方法）；改 UI 后按该报告方法复核。
+
+## desktop/backend
+
+从 `services/agent-service` + `packages/{llm-compat,shared-types,logger}` **拷贝拆分**出的能力包（23 模块 / 233 文件），跨模块引用改写为 `@desktop/<id>/...`；`contracts/` 是插件要实现的接口（现有代码尚未只依赖它）。`host` 是组合根（Nest 启动，`PORT` 默认 3001），不是插件。
+
+```bash
+node desktop/backend/scripts/split-from-agent.mjs   # 重新从源拷贝；先 rm -rf modules/ 再重建
+```
+
+- **重跑脚本会清掉 `modules/` 下的一切手改**（含 `src`、`package.json`、`module.json`）——行为改动应先改 `services/agent-service`，再重跑拆分；`contracts/` 不在删除范围。
+- 尚不可运行：无 lockfile/node_modules；`package.json` 只声明 `@desktop/*` workspace 依赖（源码 import 的 `@nestjs/*`、`pino`、`@modelcontextprotocol/sdk` 等未声明）；无 tsconfig、无 test 脚本。现有 2 个 `*.test.ts` 既不被根 `pnpm test` 触达、也无 runner 配置——需先接线才能跑。
+- `tool` ↔ `plugin` 交叉引用是历史遗留；新插件走 `contracts`，不要增加这种交叉。
+
+## Lint / 格式 / 测试对 desktop/ 的实际覆盖
+
+- **`pnpm lint`**：覆盖 `agent-desktop`、`backend`（含 `scripts/*.mjs` 的 Node 全局声明）与上述三个 webAgent 子树；`desktop/vscode` 其余上游树在 `eslint.config.mjs` ignores 中排除。
+- **`pnpm format:check`**：会扫描整个 `desktop/vscode` 上游树。**已知现状**：实测约 1.3 万个文件待重排（12,974 个在 `desktop/vscode`，tab/分号 vs 根 `.prettierrc`）+ 约 48 个文件解析失败（多为上游 fixture/文档），exit 2——不要用 `pnpm format` / `prettier --write .` 去「修」，上游风格以 `copilot-instructions.md` 为准。
+- **pre-commit（husky + lint-staged）**：对所有暂存 `*.ts/*.tsx` 跑 `eslint --fix` + `prettier --write`，**包括 desktop/vscode**（已实测整文件被按根风格重排）；提交 vscode 文件时注意会产生全文件 diff，按需取舍。
+- **`pnpm typecheck` / `pnpm build` / `pnpm test`**：`pnpm -r` 只达根 workspace 成员，**不覆盖 desktop/ 任何部分**；desktop 各走各的链（vscode：`npm run typecheck-client` + `scripts/test.sh`；backend：待接线；agent-desktop：`pnpm build` 内置 `tsc --noEmit`，另有 `pnpm test` 的 vitest 映射/事件层用例）。

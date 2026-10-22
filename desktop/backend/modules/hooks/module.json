@@ -1,0 +1,5 @@
+{
+  "id": "hooks",
+  "kind": "capability",
+  "dependsOn": ["shared", "shared-types", "tool", "workspace"]
+}

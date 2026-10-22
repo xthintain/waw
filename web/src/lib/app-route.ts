@@ -27,7 +27,7 @@ export function pathForView(view: AppView): string {
 }
 
 export function viewFromPath(pathname: string): AppView {
-  const raw = (pathname.split('?')[0] ?? '/').replace(/\/+$/, '') || '/'
+  const raw = (pathname.split(/[?#]/)[0] ?? '/').replace(/\/+$/, '') || '/'
   return PATH_VIEW[raw] ?? 'chat'
 }
 

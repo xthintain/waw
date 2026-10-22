@@ -1,7 +1,7 @@
 import { Box, Text } from 'ink'
 import type { PaletteKind } from '../ui-state/model.js'
-import { filterCommands } from './commands.js'
-import type { Command } from './commands.js'
+import { filterSlash } from '../slash/index.js'
+import type { Command } from '../slash/index.js'
 import { filterFiles } from './fileIndex.js'
 import type { FileEntry } from './fileIndex.js'
 
@@ -11,18 +11,21 @@ const MAX_ROWS = 6
  * The dropdown above the input: `/` commands or `@` file index. Purely
  * presentational — the reducer owns selection; this maps the filter + cursor to
  * a compact, height-bounded window (a scroll-around-cursor dropdown) and
- * highlights the focused row with `›`.
+ * highlights the focused row with `›`. Filtering rules come from the slash
+ * module for `/` (so `/reasoning high` keeps listing `reasoning`).
  */
 export function Palette({
   kind,
-  query,
+  input,
   cursor,
 }: {
   kind: PaletteKind
-  query: string
+  /** The raw input line (the module parses name + argument out of it). */
+  input: string
   cursor: number
 }) {
-  const items: (Command | FileEntry)[] = kind === '/' ? filterCommands(query) : filterFiles(query)
+  const items: (Command | FileEntry)[] =
+    kind === '/' ? filterSlash(input) : filterFiles(input.slice(1))
   const head = kind === '/' ? 'commands' : 'files'
   const sel = Math.min(cursor, Math.max(items.length - 1, 0))
   const start = Math.max(0, Math.min(sel - Math.floor(MAX_ROWS / 2), items.length - MAX_ROWS))

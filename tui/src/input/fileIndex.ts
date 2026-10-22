@@ -5,17 +5,25 @@ export interface FileEntry {
   desc: string
 }
 
-/** A small curated index standing in for the workspace scanner. Swap for the real one later. */
+/**
+ * A small curated index standing in for the workspace scanner. Swap for the real one later.
+ *
+ * Every path is relative to the LAUNCH directory, which is also the agent's workspace
+ * root (`workspaceRoot` in config), so the `@`-picked path is always one the tools can
+ * open. Two entries used to point outside the TUI (`docs/tui.md`,
+ * `packages/llm-compat/...`): readable only from the repo root, and from there the other
+ * seven were not — a mixed base where no launch directory could resolve the whole list.
+ */
 export const fileIndex: FileEntry[] = [
   { path: 'src/agent/llm.ts', desc: 'LLM wiring' },
-  { path: 'src/agent/tools/shell.ts', desc: 'pwsh shell tool' },
+  { path: 'src/agent/tools/shell-exec.ts', desc: 'shell exec tool' },
   { path: 'src/ui-state/reducer.ts', desc: 'app state machine' },
   { path: 'src/feed/feed.ts', desc: 'stream feed' },
+  { path: 'src/feed/mapper.ts', desc: 'agent event → UI state' },
   { path: 'src/isolated/layout-model.ts', desc: 'layout engine' },
+  { path: 'src/core/module.ts', desc: 'module contract' },
   { path: 'src/shell/TopBar.tsx', desc: 'top framework' },
   { path: 'src/stream/Stream.tsx', desc: 'living stream' },
-  { path: 'docs/tui.md', desc: 'TUI design' },
-  { path: 'packages/llm-compat/src/wire/think-stream.ts', desc: 'stream mixer' },
 ]
 
 /** Case-insensitive subsequence match on the path; the query chars must appear in order. */

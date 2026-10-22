@@ -1,0 +1,160 @@
+/**
+ * Boot the plugin UI half once for the app.
+ *
+ * Kernel halves (tools / modules / MCP) run on tui-host via session.loadPlugins.
+ * This process only wires:
+ *
+ *   source   → host PluginSource (fallback: Vite glob)
+ *   host     → createPluginHost()   (surface-store + render-registry)
+ *   extras   → createDesktopExtras  (backgrounds / command / settingsSection)
+ *
+ * `api.capabilities` is { ui, extras } true; tools/modules/servers false.
+ * Settings → 插件 switches go through tui-host control when available.
+ */
+import { useEffect, useState } from 'react'
+import { createPluginHost } from './host'
+import { loadPlugins, type PluginControl, type PluginEntry } from './loader'
+import { createDesktopExtras, removeDesktopExtras, type ExtrasHost } from './extras'
+import { resolvePluginSource } from './sources'
+import { bindSlashSource, detectPluginSlash } from '../slash-scan'
+import {
+  tuiFetchPluginFiles,
+  tuiPluginControl,
+  type TuiPluginFileRow,
+} from '../../agent/tui-bridge'
+
+let control: PluginControl | null = null
+let entries: PluginEntry[] = []
+let hostFiles: TuiPluginFileRow[] = []
+const listeners = new Set<() => void>()
+let extrasHost: ExtrasHost = {
+  getBackground: () => null,
+  setBackground: () => {},
+}
+let booting: Promise<PluginControl> | null = null
+
+function emit() {
+  for (const listener of listeners) listener()
+}
+
+function refreshEntries() {
+  entries = control?.list() ?? []
+  emit()
+}
+
+/** Register the store-backed controls plugins' extras talk to. */
+export function setExtrasHost(host: ExtrasHost) {
+  extrasHost = host
+}
+
+/**
+ * Load every UI-half plugin. Idempotent — the second call is a no-op, so both
+ * React's StrictMode double-invoke and a stray manual call stay safe.
+ */
+export async function bootPlugins(): Promise<PluginControl> {
+  if (control) return control
+  if (booting) return booting
+  booting = (async () => {
+    const host = createPluginHost()
+    const source = await resolvePluginSource()
+    bindSlashSource(source)
+    const result = await loadPlugins({
+      source,
+      host,
+      servers: () => [],
+      addServer: async () => ({
+        ok: false,
+        reason: 'MCP servers register on tui-host (api.capabilities.servers), not in the browser',
+      }),
+      extras: (name) =>
+        createDesktopExtras(name, {
+          getBackground: () => extrasHost.getBackground(),
+          setBackground: (background) => extrasHost.setBackground(background),
+        }),
+      removeExtras: (name) => removeDesktopExtras(name),
+      capabilities: { tools: false, modules: false, servers: false, ui: true, extras: true },
+    })
+    control = result.control
+    hostFiles = await tuiFetchPluginFiles()
+    refreshEntries()
+    return control
+  })()
+  try {
+    return await booting
+  } finally {
+    booting = null
+  }
+}
+
+/** The loader's per-plugin rows, in load order (UI half). */
+export function getPluginEntries(): PluginEntry[] {
+  return entries
+}
+
+/** Host kernel plugin file rows (authoritative enable/disable). */
+export function getHostPluginFiles(): TuiPluginFileRow[] {
+  return hostFiles
+}
+
+export { detectPluginSlash }
+
+export function subscribePluginEntries(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+/**
+ * Enable / disable: prefer host control (kernel + persistence), then mirror UI half.
+ */
+export async function setPluginEnabled(
+  name: string,
+  enabled: boolean,
+): Promise<{ ok: boolean; reason?: string }> {
+  const hostResult = await tuiPluginControl(name, enabled ? 'enable' : 'disable')
+  const ui = await bootPlugins()
+  const uiResult = enabled ? await ui.enable(name) : await ui.disable(name)
+  hostFiles = await tuiFetchPluginFiles()
+  refreshEntries()
+  if (hostResult.ok || uiResult.ok) return { ok: true }
+  return {
+    ok: false,
+    reason: hostResult.reason ?? uiResult.reason ?? 'failed to toggle plugin',
+  }
+}
+
+/** Reload both halves when possible. */
+export async function reloadPlugin(name: string): Promise<{ ok: boolean; reason?: string }> {
+  const hostResult = await tuiPluginControl(name, 'reload')
+  const ui = await bootPlugins()
+  const uiResult = await ui.reload(name)
+  hostFiles = await tuiFetchPluginFiles()
+  refreshEntries()
+  if (hostResult.ok || uiResult.ok) return { ok: true }
+  return { ok: false, reason: hostResult.reason ?? uiResult.reason }
+}
+
+/** React adapter: UI-half rows as state, booted on mount. */
+export function usePluginEntries(): PluginEntry[] {
+  const [rows, setRows] = useState<PluginEntry[]>(entries)
+  useEffect(() => {
+    void bootPlugins()
+    setRows(getPluginEntries())
+    return subscribePluginEntries(() => setRows(getPluginEntries()))
+  }, [])
+  return rows
+}
+
+/** Host file rows for Settings (kernel authority). */
+export function useHostPluginFiles(): TuiPluginFileRow[] {
+  const [rows, setRows] = useState<TuiPluginFileRow[]>(hostFiles)
+  useEffect(() => {
+    void (async () => {
+      await bootPlugins()
+      setRows(getHostPluginFiles())
+    })()
+    return subscribePluginEntries(() => setRows(getHostPluginFiles()))
+  }, [])
+  return rows
+}

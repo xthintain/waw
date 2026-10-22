@@ -44,19 +44,30 @@ function normalizeModel(
     wireFormat: provider?.wireFormat,
   })
   const now = new Date().toISOString()
+  const caps = m.capabilities
   return {
     id: m.id,
     providerId: m.providerId,
     modelId: m.modelId,
     label: m.label,
+    enabled: m.enabled !== false,
+    capabilities: {
+      chat: caps?.chat !== false,
+      vision: caps?.vision !== false,
+      imageGeneration: caps?.imageGeneration !== false,
+    },
     contextTokens: m.contextTokens ?? defaults.contextTokens,
     compressThresholdTokens: m.compressThresholdTokens ?? defaults.compressThresholdTokens,
+    maxOutputTokens: m.maxOutputTokens ?? 65536,
+    reasoningEnabled: m.reasoningEnabled !== false,
+    reasoningDialect: m.reasoningDialect?.trim() || 'auto',
     supportedReasoningEfforts: m.supportedReasoningEfforts
       ? [...new Set(m.supportedReasoningEfforts.map(normalizeReasoning))]
       : defaults.supportedReasoningEfforts,
     defaultReasoningEffort: normalizeReasoning(
       m.defaultReasoningEffort ?? defaults.defaultReasoningEffort,
     ),
+    reasoningEffortMap: m.reasoningEffortMap,
     createdAt: m.createdAt ?? now,
     updatedAt: m.updatedAt ?? now,
   }

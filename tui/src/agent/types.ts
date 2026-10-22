@@ -11,16 +11,28 @@ export interface ToolDefinition {
     type: 'object'
     properties?: Record<string, unknown>
     required?: string[]
+    additionalProperties?: boolean
   }
   source?: 'builtin' | 'mcp' | 'skill' | 'plugin'
   category?: string
   usage?: string
 }
 
+/** Post-tool hook report (SyntaxGuard / LineCountGuard); always for UI, inject=true also appended into content for the model. */
+export interface ToolHookReport {
+  pluginId: string
+  name: string
+  status: 'pass' | 'fail' | 'skip'
+  inject: boolean
+  summary: string
+  detail?: string
+}
+
 /** MCP-style tool result. */
 export interface CallToolResult {
   content: Array<{ type: 'text'; text: string } | { type: 'json'; json: unknown }>
   isError?: boolean
+  hooks?: ToolHookReport[]
 }
 
 /** Tool execution context. */
@@ -31,6 +43,8 @@ export interface ToolContext {
   workspaceRoot: string
   /** User approved this shell command via HITL — skip the blacklist. */
   bypassShellBlacklist?: boolean
+  /** User approved this tool name via HITL — skip the tool blacklist. */
+  bypassToolBlacklist?: boolean
 }
 
 /** Tool handler: parse args, run, return an MCP result. */
@@ -52,7 +66,7 @@ export type OpenAiTool = LlmOpenAiTool
 export interface PendingHitl {
   id: string
   callId: string
-  kind: 'shell_approval' | 'ask_human'
+  kind: 'shell_approval' | 'tool_approval' | 'ask_human'
   prompt: string
   shell?: { command: string; matchedRule: string }
 }
@@ -62,6 +76,19 @@ export interface TurnSnapshot {
   messages: LlmMessage[]
   blocks: StreamBlock[]
   title: string
+}
+
+/** Per-run active-work accounting, measured by the runner and folded into the
+ *  conversation ledger when the close block lands. HITL human waits excluded. */
+export interface CloseStats {
+  /** Active work total = llmMs + toolMs. */
+  durationMs: number
+  /** Time spent streaming model responses. */
+  llmMs: number
+  /** Time spent executing tools (approval re-runs included). */
+  toolMs: number
+  /** Number of tool calls executed this run. */
+  toolCount: number
 }
 
 /** Block shape the UI renders (structurally identical to ui-state/model's StreamBlock). */
@@ -74,12 +101,14 @@ export type StreamBlock =
       kind: 'tool'
       name: string
       status: 'run' | 'done' | 'err'
-      duration?: string
+      durationMs?: number
       note?: string
+      /** Model-authored one-liner (`args.description`), separate from `note`. */
+      intent?: string
       output?: string
     }
-  | { kind: 'close' }
-  | { kind: 'meta'; text: string }
+  | { kind: 'close'; label?: string; stats?: CloseStats }
+  | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }
 
 /** Parameters for one agent run. `deps` is passed separately to runAgent. */
 export interface RunParams {
@@ -94,6 +123,13 @@ export interface RunParams {
   onHtl: (id: string, prompt: string) => Promise<string>
   /** Fired after each completed LLM turn so composition can persist. */
   onTurnEnd?: (snapshot: TurnSnapshot) => void
+  /**
+   * Periodic checkpoint while a run is streaming. The session file is otherwise
+   * written only in `onTurnEnd`, so a killed host lost the whole turn (and a
+   * brand-new conversation had no file at all). Throttled by the runner; the
+   * snapshot is a copy so an in-flight save cannot observe later mutations.
+   */
+  onProgress?: (snapshot: TurnSnapshot) => void
   /**
    * The run's live queue for user messages typed mid-turn. When present, the
    * runner drains it at the start of every turn, merging consecutive entries

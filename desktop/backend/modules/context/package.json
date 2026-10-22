@@ -1,0 +1,12 @@
+{
+  "name": "@desktop/context",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/llm-hub": "workspace:*",
+    "@desktop/shared": "workspace:*"
+  }
+}

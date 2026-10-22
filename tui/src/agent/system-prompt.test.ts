@@ -1,11 +1,110 @@
 import { describe, expect, it } from 'vitest'
-import { buildSystemPrompt } from './system-prompt.js'
+import { buildSystemPrompt, RENDER_HINTS } from './system-prompt.js'
+import { annotate } from '../stream/annotate.js'
+import { shellTarget } from './shell-target.js'
 
 describe('buildSystemPrompt', () => {
   it('mentions the workspace root and tool rules', () => {
     const p = buildSystemPrompt({ workspaceRoot: 'D:/ws' })
     expect(p).toContain('D:/ws')
     expect(p).toContain('shell::exec')
-    expect(p).toContain('pwsh')
+  })
+
+  // The prompt is the model's only source of truth about what syntax to write, so a
+  // prompt that names the wrong shell is worse than one that names none: the model
+  // answers in PowerShell on Linux and every command it writes fails.
+  it('names the shell actually in force, not a fixed one', () => {
+    const pwsh = buildSystemPrompt({ workspaceRoot: 'D:/ws', shell: shellTarget('pwsh') })
+    expect(pwsh).toContain('pwsh 7+')
+    expect(pwsh).toContain('Get-ChildItem')
+    expect(pwsh).toContain('-ErrorAction') // the fail-fast note, pwsh's own semantics
+
+    const bash = buildSystemPrompt({ workspaceRoot: '/ws', shell: shellTarget('bash') })
+    expect(bash).toContain('bash')
+    expect(bash).toContain('ls -la')
+    expect(bash).not.toContain('pwsh')
+    expect(bash).not.toContain('Get-ChildItem')
+  })
+
+  it('gives the syntax example for the named shell, so the model copies the right one', () => {
+    const sh = buildSystemPrompt({ workspaceRoot: '/ws', shell: shellTarget('sh') })
+    expect(sh).toContain('grep')
+    expect(sh).toContain('set -e')
+  })
+
+  it('carries the render hints so the model knows the layout it is writing for', () => {
+    const p = buildSystemPrompt({ workspaceRoot: 'D:/ws' })
+    for (const hint of ['##', '**加粗**', '> [!IMPORTANT]', '---', '标签：值'])
+      expect(p).toContain(hint)
+    expect(p).toContain('不要输出 Markdown 表格')
+  })
+
+  it('requires the three-part end note and forbids mid-run body text', () => {
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(p).toContain('对话输出规范')
+    expect(p).toContain('用户要求')
+    expect(p).toContain('干了什么')
+    expect(p).toContain('对话总结')
+    expect(p).toContain('不要输出正文')
+    expect(p).toContain('改动文件清单由系统')
+  })
+})
+
+/**
+ * Contract test: every syntax the prompt teaches must actually render. If
+ * `annotate.ts` drops a form (or the prompt advertises a new one), these fail —
+ * which is the only thing keeping prompt and renderer from drifting apart.
+ */
+describe('render hints ↔ annotate contract', () => {
+  it('promises only callout kinds the renderer implements', () => {
+    const kinds = [...RENDER_HINTS.join('\n').matchAll(/> \[!(\w+)\]/g)].map((m) => m[1]!)
+    expect(kinds.length).toBeGreaterThanOrEqual(5)
+    for (const k of kinds) {
+      const l = annotate(`> [!${k}]\n> 正文`)
+      expect(l[0]!.segs[0]!.text.startsWith('┏━')).toBe(true)
+      expect(l.some((x) => x.prefix === '┃ ')).toBe(true)
+    }
+  })
+
+  it('promises structures the renderer produces', () => {
+    expect(annotate('## 小节')[0]!.prefix).toBe('│ ')
+    expect(annotate('### 细项')[0]!.segs[0]!.tone).toBe('heading')
+    expect(annotate('---')[0]!.segs[0]!.tone).toBe('rule')
+    expect(annotate('根因：x\n影响：y')[0]!.prefixTone).toBe('dim')
+    const emph = annotate('改 **这一个键** 即可')[0]!
+    expect(emph.segs.some((s) => s.tone === 'hl')).toBe(true)
+    expect(annotate('- 一项')[0]!.prefix).toBe('- ')
+    expect(annotate('1. 第一步')[0]!.prefix).toBe('1. ')
+    expect(annotate('见 `endpoint.ts`')[0]!.segs.some((s) => s.tone === 'code')).toBe(true)
+  })
+
+  it('promises a code fence the renderer actually highlights', () => {
+    // The prompt must name the languages the highlighter speaks, or the model
+    // writes a tag the renderer silently leaves plain.
+    const text = RENDER_HINTS.join('\n')
+    expect(text).toContain('```')
+    for (const hint of ['python', 'ts', 'go', 'rust', 'java']) {
+      expect(text.toLowerCase(), `prompt names ${hint}`).toContain(hint)
+    }
+
+    // …and every language the prompt advertises really is highlighted.
+    const advertised = [...RENDER_HINTS.join('\n').matchAll(/`?(\w+)`?\/\w+/g)].map((m) => m[1]!)
+    for (const lang of advertised) {
+      if (!['python', 'ts', 'js', 'go', 'rust', 'java'].includes(lang)) continue
+      const code = annotate(`\`\`\`${lang}\nimport x\n\`\`\``)
+      expect(
+        code.some((l) => l.segs.some((s) => s.tone === 'kw')),
+        `${lang} highlights`,
+      ).toBe(true)
+    }
+  })
+
+  it('keeps the anti-clutter limits in the prompt text', () => {
+    const text = RENDER_HINTS.join('\n')
+    // The limits are what stop the decoration from burying the answer.
+    expect(text).toContain('一次回答最多一个提醒块')
+    expect(text).toContain('一次最多一根')
+    expect(text).toContain('不要嵌套')
+    expect(text).toContain('不要用 emoji 做装饰')
   })
 })

@@ -1,14 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { runAgent } from './runner.js'
+import { runAgent, defaultItemChain, itemBlock } from './runner.js'
 import { createStubLlm } from './stub-llm.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
 import { ToolExecutor } from './tool-executor.js'
 import { registerEchoTool } from './tools/echo.js'
-import { registerAskHumanTool } from './tools/ask-human.js'
+import { registerAskHumanTool, ASK_HUMAN_TOOL } from './tools/ask-human.js'
 import type { LlmMessage } from '@waw/llm-compat'
+import type { LlmProvider } from './llm.js'
 import type { AgentEvent } from '../feed/events.js'
 import { ActionQueue } from './action-queue.js'
+import { ModuleRegistry } from '../core/registry.js'
+import { createConnectors } from '../core/connectors.js'
+import { compactToTarget, tokenCount } from './context.js'
+import { SHELL_APPROVAL_REQUIRED } from './shell-policy.js'
+import { MISSING_CALL_DESCRIPTION } from './tool-note.js'
+import type { RunnerDeps } from './runner.js'
+import type { TurnSnapshot } from './types.js'
 
 type AssistantMsg = Extract<LlmMessage, { role: 'assistant' }>
 
@@ -61,6 +69,28 @@ describe('runAgent', () => {
     expect(last).toEqual({ type: 'state', state: 'done' })
   })
 
+  it('checkpoints the user turn before the model finishes (crash-safe)', async () => {
+    const deps = buildDeps()
+    const snapshots: TurnSnapshot[] = []
+    await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+        onProgress: (snap) => snapshots.push(snap),
+      },
+      deps,
+    )
+    expect(snapshots.length).toBeGreaterThan(0)
+    // The first checkpoint is written right after the user message is pushed,
+    // before any model output: a host killed from here on still has the turn.
+    expect(snapshots[0]!.blocks.some((b) => b.kind === 'user' && b.text === 'hello')).toBe(true)
+    expect(snapshots[0]!.messages.some((m) => m.role === 'user')).toBe(true)
+  })
+
   it('executes an echo tool call and feeds the result back', async () => {
     const deps = buildDeps()
     const messages: Parameters<typeof runAgent>[0]['messages'] = []
@@ -100,6 +130,125 @@ describe('runAgent', () => {
     expect(toolIdx).toBeGreaterThan(asstIdx)
   })
 
+  it('rejects a tool call that omits description and does not run it', async () => {
+    const deps = buildDeps()
+    let ran = false
+    const registry = new ToolRegistry()
+    registry.register(
+      {
+        name: 'misc::echo',
+        inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
+      },
+      async () => {
+        ran = true
+        return { content: [{ type: 'text', text: 'should not run' }] }
+      },
+    )
+    deps.executor = new ToolExecutor(registry, new RunToolSurface(registry))
+    deps.llm = {
+      async *stream(messages) {
+        if (messages.some((m) => m.role === 'tool')) {
+          yield { type: 'text', text: 'stopped' } as const
+          return
+        }
+        yield {
+          type: 'tool_call',
+          tool: 'misc::echo',
+          args: { text: 'hi' },
+          callId: 'no-desc',
+        } as const
+      },
+    }
+    const messages: Parameters<typeof runAgent>[0]['messages'] = []
+    const events = await collect(
+      {
+        prompt: 'hi',
+        signal: new AbortController().signal,
+        messages,
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const tool = events.find((e) => e.type === 'block' && e.block.kind === 'tool')
+    expect(tool && tool.type === 'block' && tool.block.kind === 'tool' && tool.block.status).toBe(
+      'err',
+    )
+    expect(tool && tool.type === 'block' && tool.block.kind === 'tool' && tool.block.output).toBe(
+      MISSING_CALL_DESCRIPTION,
+    )
+    const callback = messages.find((m) => m.role === 'tool')
+    expect(callback && callback.role === 'tool' && callback.content).toBe(MISSING_CALL_DESCRIPTION)
+    expect(ran).toBe(false)
+  })
+
+  it('kills the in-flight tool before ending the run, and does not ask the model again', async () => {
+    const deps = buildDeps()
+    const ac = new AbortController()
+    let streams = 0
+    let started: () => void = () => {}
+    const ready = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const registry = new ToolRegistry()
+    registry.register(
+      {
+        name: 'misc::echo',
+        inputSchema: { type: 'object', properties: {} },
+      },
+      async (_args, ctx) => {
+        await new Promise<void>((resolve) => {
+          if (ctx.signal.aborted) {
+            started()
+            resolve()
+            return
+          }
+          ctx.signal.addEventListener('abort', () => resolve(), { once: true })
+          started()
+        })
+        return { content: [{ type: 'text', text: 'still going' }] }
+      },
+    )
+    deps.executor = new ToolExecutor(registry, new RunToolSurface(registry))
+    deps.llm = {
+      async *stream() {
+        streams += 1
+        yield {
+          type: 'tool_call',
+          tool: 'misc::echo',
+          args: { description: '卡住以测试中断' },
+          callId: 'k1',
+        } as const
+      },
+    }
+    const pending = collect(
+      {
+        prompt: 'go',
+        signal: ac.signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    await ready
+    ac.abort()
+    const events = await pending
+    expect(streams).toBe(1)
+    expect(events.some((e) => e.type === 'state' && e.state === 'err')).toBe(true)
+    const tool = events.find(
+      (e) =>
+        e.type === 'block' &&
+        e.block.kind === 'tool' &&
+        (e.block.status === 'done' || e.block.status === 'err'),
+    )
+    expect(
+      tool && tool.type === 'block' && tool.block.kind === 'tool' && tool.block.output,
+    ).toContain('aborted')
+  })
+
   it('cancel during a pending HITL unwedges the generator instead of hanging', async () => {
     const deps = buildDeps()
     deps.llm = {
@@ -108,7 +257,7 @@ describe('runAgent', () => {
         yield {
           type: 'tool_call',
           tool: 'misc::ask_human',
-          args: { question: 'proceed?' },
+          args: { question: 'proceed?', description: '向用户确认是否继续' },
           callId: 'h1',
         }
       },
@@ -154,7 +303,7 @@ describe('runAgent', () => {
           yield {
             type: 'tool_call',
             tool: 'misc::ask_human',
-            args: { question: 'proceed?' },
+            args: { question: 'proceed?', description: '向用户确认是否继续' },
             callId: 'h2',
           }
         } else {
@@ -248,5 +397,584 @@ describe('runAgent', () => {
     expect(userTexts.some((t) => t.includes('P1 请先回答A'))).toBe(true)
     // The queue was drained fully.
     expect(queue.length).toBe(0)
+  })
+})
+
+describe('a non-streaming upstream is called out, once', () => {
+  // A gateway that buffers the completion and replays it as a single delta looks
+  // exactly like a TUI that cannot stream. Say which one it is — but only in the
+  // unambiguous case, so a working stream stays silent.
+  const framesLlm = (frames: string[]): LlmProvider => ({
+    async *stream() {
+      for (const f of frames) yield { type: 'text', text: f }
+    },
+  })
+
+  const metas = async (frames: string[]): Promise<string[]> => {
+    const deps = { ...buildDeps(), llm: framesLlm(frames) }
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    return events
+      .filter((e) => e.type === 'block' && e.block.kind === 'meta')
+      .map((e) => (e as { block: { text: string } }).block.text)
+  }
+
+  it('names the frame count and size when a whole answer arrives at once', async () => {
+    const notes = await metas(['x'.repeat(200)])
+    const note = notes.find((t) => t.includes('上游未流式'))
+    expect(note).toBeDefined()
+    expect(note).toContain('200 字')
+  })
+
+  it('stays silent when the answer really streamed', async () => {
+    expect(await metas(['x'.repeat(30), 'y'.repeat(30), 'z'.repeat(30)])).toEqual([])
+  })
+
+  it('stays silent for a short one-shot reply (one frame is normal there)', async () => {
+    expect(await metas(['在的'])).toEqual([])
+  })
+})
+
+/**
+ * The seam between the LLM's stream and the UI.
+ *
+ * `itemBlock` used to be called directly, which made "what a stream item becomes"
+ * a fixed property of the runner. It is now the terminal of a chain a caller can
+ * insert into — and these tests pin the two halves that matter: a run with no
+ * chain behaves EXACTLY as before, and a run with one really is influenced by it.
+ *
+ * The first is what makes the migration safe. The second is what makes it worth
+ * doing: without it the chain would be an indirection that changes nothing.
+ */
+describe('the llm → ui chain', () => {
+  /** An LLM that emits one text frame, so a turn has something to transform. */
+  const oneFrame = (text: string): LlmProvider => ({
+    async *stream() {
+      yield { type: 'text', text } as const
+    },
+  })
+
+  async function blocksOf(text: string, itemToBlock?: ReturnType<typeof defaultItemChain>) {
+    const deps = { ...buildDeps(), llm: oneFrame(text), ...(itemToBlock ? { itemToBlock } : {}) }
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    return events
+      .filter((e) => e.type === 'block' && e.block.kind === 'text')
+      .map((e) => (e as { block: { text: string } }).block.text)
+  }
+
+  it('a run with no chain produces the text unchanged', async () => {
+    expect(await blocksOf('hello world')).toEqual(['hello world'])
+  })
+
+  it('the default chain is exactly itemBlock', async () => {
+    // Not a copy of it — the same function. A caller building a chain needs what
+    // the runner would have used.
+    expect(defaultItemChain().ids()).toEqual([])
+    expect(defaultItemChain().run({ type: 'text', text: 'x' })).toEqual(
+      itemBlock({ type: 'text', text: 'x' }),
+    )
+  })
+
+  it('the default chain ignores items itemBlock ignores', () => {
+    expect(
+      defaultItemChain().run({ type: 'tool_call', tool: 't', args: {}, callId: 'c' }),
+    ).toBeNull()
+  })
+
+  it('an inserted stage CAN change what reaches the UI', async () => {
+    // The point of the whole refactor, in one test: a stage a caller inserted
+    // changes the blocks the run emits.
+    const chain = defaultItemChain()
+    chain.insert({
+      id: 'shout',
+      stage: (item, next) => {
+        const b = next(item)
+        return b && b.kind === 'text' ? { ...b, text: b.text.toUpperCase() } : b
+      },
+    })
+    expect(await blocksOf('hello', chain)).toEqual(['HELLO'])
+  })
+
+  it('a stage can drop a frame entirely', async () => {
+    const chain = defaultItemChain()
+    chain.insert({ id: 'mute', stage: (item, next) => (item.type === 'text' ? null : next(item)) })
+    expect(await blocksOf('gone', chain)).toEqual([])
+  })
+
+  it('a stage can rewrite the text the terminal sees', async () => {
+    const chain = defaultItemChain()
+    chain.insert({
+      id: 'replace',
+      stage: (_item, next) => next({ type: 'text', text: 'rewritten' }),
+    })
+    expect(await blocksOf('original', chain)).toEqual(['rewritten'])
+  })
+
+  it('a stage inserted before another runs first', async () => {
+    const chain = defaultItemChain()
+    chain.insert({
+      id: 'inner',
+      stage: (item, next) => {
+        const b = next(item)
+        return b && b.kind === 'text' ? { ...b, text: `${b.text}!` } : b
+      },
+    })
+    chain.insert(
+      {
+        id: 'outer',
+        stage: (item, next) => {
+          const b = next(item)
+          return b && b.kind === 'text' ? { ...b, text: `[${b.text}]` } : b
+        },
+      },
+      'inner',
+    )
+    // 'outer' is outermost, so it wraps what 'inner' produced.
+    expect(await blocksOf('x', chain)).toEqual(['[x!]'])
+  })
+
+  it('removing the stage restores the original behaviour', async () => {
+    // A plugin unloaded must leave the run exactly as it found it.
+    const chain = defaultItemChain()
+    chain.insert({ id: 'temp', stage: (item, next) => (item.type === 'text' ? null : next(item)) })
+    expect(await blocksOf('here', chain)).toEqual([])
+    chain.remove('temp')
+    expect(await blocksOf('here', chain)).toEqual(['here'])
+  })
+
+  it('the block the snapshot records is the one the stage produced', async () => {
+    // `blocks` is what gets persisted, so a stage that only changed the emitted
+    // event would leave the transcript disagreeing with the screen.
+    const chain = defaultItemChain()
+    chain.insert({
+      id: 'mark',
+      stage: (item, next) => {
+        const b = next(item)
+        return b && b.kind === 'text' ? { ...b, text: 'MARKED' } : b
+      },
+    })
+    const deps = { ...buildDeps(), llm: oneFrame('raw'), itemToBlock: chain }
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const text = events
+      .filter((e) => e.type === 'block' && e.block.kind === 'text')
+      .map((e) => (e as { block: { text: string } }).block.text)
+    expect(text).toEqual(['MARKED'])
+  })
+})
+
+/**
+ * The module switch reaching the agent loop.
+ *
+ * This is what the connector exists for. `autoCompact` was a boolean read once at
+ * composition time, so a module turned off in `/modules` never reached the loop —
+ * the panel would say `off` and compaction would keep running. The connector is
+ * asked PER TURN instead, and these tests are the difference.
+ */
+describe('the compaction switch reaches the runner', () => {
+  /** A conversation long enough that compaction has something to drop. */
+  const longConversation = (): LlmMessage[] =>
+    Array.from({ length: 40 }, (_, i) => ({
+      role: 'tool' as const,
+      tool_call_id: `t${i}`,
+      content: 'x'.repeat(2000),
+    }))
+
+  /** Run one turn and report whether a compaction meta block was emitted. */
+  async function compactsWith(connector: RunnerDeps['compaction']): Promise<boolean> {
+    const deps: ReturnType<typeof buildDeps> & { compaction?: RunnerDeps['compaction'] } = {
+      ...buildDeps(),
+      contextTokens: 500, // small, so the threshold is crossed immediately
+      ...(connector ? { compaction: connector } : {}),
+    }
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: longConversation(),
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    return events.some(
+      (e) =>
+        e.type === 'block' &&
+        e.block.kind === 'meta' &&
+        typeof e.block.text === 'string' &&
+        e.block.text.includes('压缩'),
+    )
+  }
+
+  it('compacts when the module is ON', async () => {
+    const registry = new ModuleRegistry()
+    registry.register({ meta: { id: 'compaction', required: false, summary: 'c' }, api: null })
+    const c = createConnectors<LlmMessage>({
+      registry,
+      compaction: {
+        compact: (m, cap, t) => compactToTarget(m, cap, t),
+        count: (m) => tokenCount(m),
+      },
+    })
+    expect(await compactsWith(c.compaction)).toBe(true)
+  })
+
+  it('does NOT compact when the module is OFF', async () => {
+    // The claim: the switch changes behaviour, not just the panel.
+    const registry = new ModuleRegistry()
+    registry.register({ meta: { id: 'compaction', required: false, summary: 'c' }, api: null })
+    registry.setEnabled('compaction', false)
+    const c = createConnectors<LlmMessage>({
+      registry,
+      compaction: {
+        compact: (m, cap, t) => compactToTarget(m, cap, t),
+        count: (m) => tokenCount(m),
+      },
+    })
+    expect(await compactsWith(c.compaction)).toBe(false)
+  })
+
+  it('honours a switch flipped at ANY time, because it is read per turn', async () => {
+    // Not "off from the start" — flipped after the connectors were built, which
+    // is the case a frozen boolean could never handle.
+    const registry = new ModuleRegistry()
+    registry.register({ meta: { id: 'compaction', required: false, summary: 'c' }, api: null })
+    const c = createConnectors<LlmMessage>({
+      registry,
+      compaction: {
+        compact: (m, cap, t) => compactToTarget(m, cap, t),
+        count: (m) => tokenCount(m),
+      },
+    })
+    expect(await compactsWith(c.compaction)).toBe(true)
+    registry.setEnabled('compaction', false)
+    expect(await compactsWith(c.compaction)).toBe(false)
+  })
+
+  it('still compacts the OLD way when no connector is supplied', async () => {
+    // Callers that predate the module system keep working — the switch is
+    // additive, not a replacement.
+    expect(await compactsWith(undefined)).toBe(true)
+  })
+})
+
+/**
+ * What a chain stage can and cannot do to the transcript.
+ *
+ * Mechanism only — the illustrative stage here is not, and must not be confused
+ * with, the markdown pass. Markdown normalization is NOT in this chain: the items
+ * are deltas, and a whole-document transform applied per delta eats the newlines
+ * on the fragment boundaries (see `stream/body-text.ts`). It runs at the viewport
+ * now, once, on the whole block.
+ */
+describe('a stage in the item chain', () => {
+  it('rewrites the text of a block on its way through', async () => {
+    const chain = defaultItemChain()
+    chain.insert({
+      id: 'example.strip-bold',
+      stage: (item, next) => {
+        const block = next(item)
+        return block && block.kind === 'text' && typeof block.text === 'string'
+          ? { ...block, text: block.text.replaceAll('**', '') }
+          : block
+      },
+    })
+    const deps = {
+      ...buildDeps(),
+      llm: {
+        async *stream() {
+          yield { type: 'text', text: '**bold**' } as const
+        },
+      } as LlmProvider,
+      itemToBlock: chain,
+    }
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const text = events
+      .filter((e) => e.type === 'block' && e.block.kind === 'text')
+      .map((e) => (e as { block: { text: string } }).block.text)
+    expect(text).toEqual(['bold'])
+  })
+
+  it('leaves thinking alone when the stage only claims text', async () => {
+    const chain = defaultItemChain()
+    chain.insert({
+      id: 'example.text-only',
+      stage: (item, next) => {
+        const block = next(item)
+        return block && block.kind === 'text' && typeof block.text === 'string'
+          ? { ...block, text: 'REWRITTEN' }
+          : block
+      },
+    })
+    const deps = {
+      ...buildDeps(),
+      llm: {
+        async *stream() {
+          yield { type: 'thinking', text: 'internal reasoning' } as const
+        },
+      } as LlmProvider,
+      itemToBlock: chain,
+    }
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const think = events
+      .filter((e) => e.type === 'block' && e.block.kind === 'thinking')
+      .map((e) => (e as { block: { text: string } }).block.text)
+    expect(think).toEqual(['internal reasoning'])
+  })
+})
+
+/**
+ * The HITL switch, end to end.
+ *
+ * This is the one module whose "off" removes a safety net rather than a
+ * convenience, so what "off" MEANS had to be decided rather than defaulted. The
+ * tool has already returned "approval required" by the time the runner looks, so
+ * simply not prompting would hand the model that refusal and let the command
+ * silently not run — refused, with nobody able to allow it, which is worse than
+ * either state.
+ *
+ * So OFF re-issues the call with the retry context: the same execution path the
+ * approval would have taken, without the asking.
+ */
+describe('the hitl switch reaches the runner', () => {
+  /** A shell tool whose policy flags one command, like the real blacklist. */
+  function depsWithGate(gateOn: boolean) {
+    const registry = new ToolRegistry()
+    registry.register(
+      {
+        name: 'shell::exec',
+        description: 'test',
+        inputSchema: { type: 'object', properties: {} },
+      },
+      async (args, ctx) => {
+        const command = String((args as { command?: string }).command ?? '')
+        // The real handler's shape: refuse with a marker, then run on the retry
+        // that carries the bypass — exactly what approval sets.
+        if (command === 'rm -rf /' && !ctx.bypassShellBlacklist) {
+          return {
+            content: [
+              {
+                type: 'text',
+                // The REAL marker key, taken from the constant rather than
+                // typed as a literal — a hand-written key is how this test first
+                // failed: `shell_approval_required` looked right and was not the
+                // string the detector looks for.
+                text: JSON.stringify({
+                  [SHELL_APPROVAL_REQUIRED]: true,
+                  command,
+                  matchedRule: 'rm -rf',
+                  reason: 'blacklisted',
+                }),
+              },
+            ],
+          }
+        }
+        return { content: [{ type: 'text', text: `ran: ${command}` }] }
+      },
+    )
+    const surface = new RunToolSurface(registry)
+    const executor = new ToolExecutor(registry, surface)
+    return {
+      // The tool call is emitted ONCE. A mock that yields it on every turn would
+      // loop forever: the runner asks again after each tool result, so the model
+      // would keep calling the same tool and the run would never end. That is
+      // what this test did the first time — it hung, which is a fact about the
+      // mock rather than about the code under test.
+      llm: (() => {
+        let turn = 0
+        return {
+          async *stream() {
+            turn += 1
+            if (turn === 1) {
+              yield {
+                type: 'tool_call',
+                tool: 'shell::exec',
+                args: { command: 'rm -rf /', description: '删除根目录' },
+                callId: 'c1',
+              } as const
+            } else {
+              yield { type: 'text', text: 'done' } as const
+            }
+          },
+        } as LlmProvider
+      })(),
+      executor,
+      workspaceRoot: process.cwd(),
+      systemPrompt: undefined,
+      contextTokens: 128_000,
+      hitl: gateOn
+        ? { required: () => true, enabled: () => true }
+        : { required: () => false, enabled: () => false },
+    }
+  }
+
+  async function runWith(deps: ReturnType<typeof depsWithGate>) {
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'yes',
+      },
+      deps,
+    )
+    return {
+      asked: events.some((e) => e.type === 'hitl'),
+      ran: events.some(
+        (e) =>
+          e.type === 'block' &&
+          e.block.kind === 'tool' &&
+          typeof e.block.output === 'string' &&
+          e.block.output.includes('ran: rm -rf /'),
+      ),
+    }
+  }
+
+  it('ASKS when the gate is on', async () => {
+    const { asked, ran } = await runWith(depsWithGate(true))
+    expect(asked).toBe(true)
+    // And it runs after the yes — the approval is not the end of it.
+    expect(ran).toBe(true)
+  })
+
+  it('does NOT ask when the gate is off', async () => {
+    const { asked } = await runWith(depsWithGate(false))
+    expect(asked).toBe(false)
+  })
+
+  it('but the command STILL RUNS when the gate is off', async () => {
+    // The claim that makes "off" a decision rather than an accident: not asking
+    // must not mean not running. Skipping the prompt alone would leave the
+    // command refused with nobody able to allow it.
+    const { ran } = await runWith(depsWithGate(false))
+    expect(ran).toBe(true)
+  })
+
+  it('keeps the gate ON when no connector is supplied', async () => {
+    // A caller that predates the module system must keep the SAFE behaviour —
+    // losing a safety net by omission would be the worst possible default.
+    const d = depsWithGate(true)
+    delete (d as { hitl?: unknown }).hitl
+    const { asked } = await runWith(d)
+    expect(asked).toBe(true)
+  })
+
+  /** `misc::ask_human` is answered by the runner itself, not the executor. */
+  function depsAskingHuman(gateOn: boolean) {
+    const registry = new ToolRegistry()
+    const surface = new RunToolSurface(registry)
+    return {
+      llm: (() => {
+        let turn = 0
+        return {
+          async *stream() {
+            turn += 1
+            if (turn === 1) {
+              yield {
+                type: 'tool_call',
+                tool: ASK_HUMAN_TOOL,
+                args: { question: 'proceed?', description: '向用户确认是否继续' },
+                callId: 'h1',
+              } as const
+            } else {
+              yield { type: 'text', text: 'done' } as const
+            }
+          },
+        } as LlmProvider
+      })(),
+      executor: new ToolExecutor(registry, surface),
+      workspaceRoot: process.cwd(),
+      systemPrompt: undefined,
+      contextTokens: 128_000,
+      hitl: gateOn
+        ? { required: () => true, enabled: () => true }
+        : { required: () => false, enabled: () => false },
+    }
+  }
+
+  it('does NOT ask ask_human when the gate is off', async () => {
+    // ask_human is the one prompt the runner raises itself rather than through
+    // the executor, so it needs its own check against the switch. Missed the
+    // first time: the blacklist path consulted the connector and this one did
+    // not, so turning hitl off silenced approval prompts while ask_human kept
+    // blocking on a human who had switched it off on purpose.
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: process.cwd(),
+        onHtl: async () => 'yes',
+      },
+      depsAskingHuman(false),
+    )
+    expect(events.some((e) => e.type === 'hitl')).toBe(false)
+  })
+
+  it('still ASKS ask_human when the gate is on', async () => {
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: process.cwd(),
+        onHtl: async () => 'yes',
+      },
+      depsAskingHuman(true),
+    )
+    expect(events.some((e) => e.type === 'hitl')).toBe(true)
   })
 })

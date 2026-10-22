@@ -48,6 +48,27 @@ export function buildUpstreamUrl(baseUrl: string, wireFormat: LlmWireFormat): st
   }
 }
 
+/**
+ * Raised when the upstream answers with a protocol the selected wire adapter cannot
+ * read (e.g. Responses events on a chat.completions request). It is typed so callers
+ * can react programmatically — the TUI retries with the counterpart format instead of
+ * showing an empty turn.
+ */
+export class WireFormatMismatchError extends Error {
+  readonly wireFormat: LlmWireFormat
+  readonly tryInstead: LlmWireFormat
+
+  constructor(wireFormat: LlmWireFormat, tryInstead: LlmWireFormat, detail: string) {
+    super(
+      `Upstream answered with ${tryInstead} events while wireFormat=${wireFormat}. ` +
+        `Retry with wireFormat="${tryInstead}" (or fix the server route). ${detail}`,
+    )
+    this.name = 'WireFormatMismatchError'
+    this.wireFormat = wireFormat
+    this.tryInstead = tryInstead
+  }
+}
+
 export function wireFormatSupported(wireFormat: LlmWireFormat): boolean {
   return (
     wireFormat === 'openai_chat' ||

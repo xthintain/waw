@@ -1,0 +1,65 @@
+import { Component, StrictMode, type ErrorInfo, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { App } from './App'
+import { applyAppearanceTheme } from './settings/apply-appearance'
+import { DesktopProvider } from './store'
+import './styles.css'
+import './sidebar/focus.css'
+import './overlays.css'
+import './shell/shell.css'
+
+// Apply zoom/theme before first paint so uiZoom>1 cannot clip the composer.
+applyAppearanceTheme()
+
+const root = document.getElementById('root')
+if (!root) throw new Error('root missing')
+
+class BootErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    // eslint-disable-next-line no-console -- boot failure must reach the console
+    console.error('[desktop boot]', error, info.componentStack)
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <pre
+          style={{
+            padding: 24,
+            whiteSpace: 'pre-wrap',
+            color: '#9b3b3b',
+            font: '13px/1.45 ui-monospace, monospace',
+          }}
+        >
+          {this.state.error.stack || this.state.error.message}
+        </pre>
+      )
+    }
+    return this.props.children
+  }
+}
+
+try {
+  createRoot(root).render(
+    <StrictMode>
+      <BootErrorBoundary>
+        <DesktopProvider>
+          <App />
+        </DesktopProvider>
+      </BootErrorBoundary>
+    </StrictMode>,
+  )
+  root.dataset.booted = '1'
+} catch (err) {
+  // eslint-disable-next-line no-console -- boot failure must reach the console
+  console.error('[desktop boot]', err)
+  root.innerHTML = `<pre style="padding:24px;white-space:pre-wrap;color:#9b3b3b;font:13px/1.45 ui-monospace,monospace">${String(
+    err instanceof Error ? err.stack || err.message : err,
+  )}</pre>`
+}

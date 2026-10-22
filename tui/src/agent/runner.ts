@@ -4,10 +4,34 @@ import type { RunParams, TurnSnapshot, ToolContext, CallToolResult, StreamBlock 
 import type { LlmStreamItem, LlmMessage } from '@waw/llm-compat'
 import type { LlmProvider } from './llm.js'
 import { detectToolApproval, deniedApprovalResult, parseHtlAnswer } from './approval.js'
-import { tokenCount, shouldCompact, compact } from './context.js'
+import {
+  compactNote,
+  compactToTarget,
+  mergeCompactReports,
+  tokenCount,
+  type CompactReport,
+} from './context.js'
+import {
+  applyModelSummary,
+  compressContextExtractively,
+  HARD_LIMIT_RATIO,
+  type ContextSummaryPort,
+} from './context-summary.js'
 import type { ToolExecutor } from './tool-executor.js'
 import { ASK_HUMAN_TOOL } from './tools/ask-human.js'
+import { MISSING_CALL_DESCRIPTION, toolIntent, toolNote } from './tool-note.js'
+import { coalesceBlocks } from './snapshot.js'
 import type { QueuedUserInput } from './action-queue.js'
+import { fmtMs } from '../lib/format.js'
+import { createChain, type Chain } from '../core/chain.js'
+import type { CompactionConnector, HitlConnector } from '../core/connectors.js'
+import { FileEditLedger } from './file-edit-ledger.js'
+
+/**
+ * Text length at which a single-frame stream is worth calling out: below this
+ * a one-shot reply ("在的") is normal and saying anything would be noise.
+ */
+const NON_STREAM_MIN_CHARS = 40
 
 /** Merge a batch of queued user messages into one prompt, numbered in order. */
 function buildQueuedPrompt(users: QueuedUserInput[]): string {
@@ -21,12 +45,84 @@ const QUEUED_PRIORITY_REMINDER = `（系统提示）以下是用户在运行期�
 2. 这些请求不分先后顺序，请按优先级从高到低一并处理，不要遗漏任何一条。
 3. 处理时以当前对话上下文为准，把它们作为追加到当前任务中的新指令看待。`
 
+/** Close-of-run stats carried on the `close` block for the frontend ledger. */
+function closeStats(
+  llmMs: number,
+  toolMs: number,
+  toolCount: number,
+): { durationMs: number; llmMs: number; toolMs: number; toolCount: number } {
+  // Active work only: the total is the sum of the measured phases (model
+  // streaming + tool execution), so HITL waits for a human never inflate the
+  // runtime ledger.
+  return { durationMs: llmMs + toolMs, llmMs, toolMs, toolCount }
+}
+
 export interface RunnerDeps {
   llm: LlmProvider
   executor: ToolExecutor
   workspaceRoot: string
   systemPrompt?: string
   contextTokens: number
+  /** Compact automatically before a turn when the context is over the threshold. */
+  autoCompact?: boolean
+  /** The fraction of the budget that triggers it. */
+  compactThreshold?: number
+  /**
+   * Compaction as a CAPABILITY, rather than a pair of settings frozen at boot.
+   *
+   * `autoCompact` says whether to compact but cannot say whether the capability
+   * is there: it is read once at composition time, so a module switched off later
+   * never reaches this loop. The connector is asked PER TURN instead, and returns
+   * null when compaction is off — the same "send them as they are" answer this
+   * code already handles for "under the threshold".
+   *
+   * When present it wins over `autoCompact`, which stays for callers that predate
+   * the module system.
+   */
+  compaction?: CompactionConnector<LlmMessage>
+  /**
+   * `summary` — the web-agent-style pass: a background model summary is applied
+   * between runs, and only the 90% hard limit runs inside a turn.
+   * `extractive` — the legacy per-turn tool-body trim, used when no key/provider
+   * is available (stub) or when the capability has no summary implementation.
+   */
+  compactionMode?: 'summary' | 'extractive'
+  /** A completed background summary, consumed at most once. */
+  contextSummary?: ContextSummaryPort
+  /** Fraction of the window that forces a synchronous pass (default 0.9). */
+  hardLimitThreshold?: number
+  /** True when the history entering this run is already summarized. */
+  compressedAtStart?: boolean
+  /**
+   * The approval gate, as a capability.
+   *
+   * `required()` false means the gate is OFF. That is NOT the same as "ask and
+   * ignore the answer": the tool has already returned "approval required", so the
+   * call is re-issued with the retry context — the same path the approval would
+   * have taken, without the asking. Skipping the prompt alone would leave the
+   * command refused with nobody able to allow it.
+   *
+   * Absent means the gate is ON: a caller that predates the module system keeps
+   * the safe behaviour rather than silently losing it.
+   */
+  hitl?: HitlConnector
+  /**
+   * The pluggable stage between the LLM's stream and the UI.
+   *
+   * `itemBlock` used to be called directly here, which made "what a stream item
+   * becomes" a fixed property of the runner. Handing in a chain instead lets a
+   * stage sit BEFORE the block is made (dropping a frame, rewriting its text) or
+   * AFTER (annotating what the block carries) — and, because the default chain
+   * holds exactly `itemBlock` and nothing else, a session with no plugins runs
+   * the identical code path it did before.
+   */
+  itemToBlock?: Chain<LlmStreamItem, StreamBlock | null>
+  /**
+   * Run-scoped file-edit ledger. When set, successful writes are tallied by the
+   * executor and emitted as a meta block immediately before the final assistant
+   * note (the three-part end-of-turn summary).
+   */
+  fileEdits?: FileEditLedger
 }
 
 interface PendingToolCall {
@@ -35,10 +131,22 @@ interface PendingToolCall {
   callId: string
 }
 
-function itemBlock(item: LlmStreamItem): StreamBlock | null {
+/**
+ * The default stage: a stream item becomes a block, or nothing.
+ *
+ * Exported because it is the chain's terminal for every session that does not
+ * replace it — a caller building a chain needs the same function the runner
+ * would have used, not a copy of it.
+ */
+export function itemBlock(item: LlmStreamItem): StreamBlock | null {
   if (item.type === 'text') return { kind: 'text', text: item.text }
   if (item.type === 'thinking') return { kind: 'thinking', text: item.text }
   return null
+}
+
+/** The chain a run gets when its caller supplies none: just `itemBlock`. */
+export function defaultItemChain(): Chain<LlmStreamItem, StreamBlock | null> {
+  return createChain(itemBlock)
 }
 
 /** Reconstruct the `arguments` string for an assistant tool_call without double-encoding. */
@@ -60,32 +168,202 @@ async function* llmTurn(
   messages: LlmMessage[],
   params: RunParams,
   blocks: StreamBlock[],
+  /** Run-scoped accumulator: many LLM rounds must not spam one meta line each. */
+  compactAcc: { current: CompactReport | null },
+  /** Run-scoped hard-limit guard: at most a few passes per run. */
+  hardLimit: { passes: number; stalled: boolean; warned: boolean },
+  /** Throttled persistence checkpoint (time-based inside the stream loop). */
+  checkpoint: (force?: boolean) => void,
 ): AsyncGenerator<AgentEvent, PendingToolCall[]> {
-  const used = tokenCount(messages)
-  if (shouldCompact(used, deps.contextTokens)) {
-    const comp = compact(messages)
-    messages.length = 0
-    messages.push(...comp)
+  const limit = deps.contextTokens
+  const threshold = deps.compactThreshold ?? 0.85
+  const thresholdTokens = Math.max(0, Math.floor(limit * threshold))
+  const hardAt = Math.floor(limit * (deps.hardLimitThreshold ?? HARD_LIMIT_RATIO))
+  // Two switches, both must be on: the user's config (`autoCompact`) and the
+  // module registry (the panel can turn compaction off mid-session). Reading the
+  // connector alone made `autoCompact:false` a no-op whenever the module existed.
+  const enabled = deps.autoCompact !== false && (deps.compaction ? deps.compaction.enabled() : true)
+  let used = tokenCount(messages)
+  let compressedThisTurn = false
+
+  // ── Hard limit: web-agent-style synchronous fallback inside the run ──────
+  // At 90% there is no time to wait for the next run: fold older history into a
+  // summary (a completed background summary if one is ready, otherwise an
+  // extractive one) and keep going. The array is mutated in place so the feed's
+  // `history` reference stays valid.
+  if (enabled && limit > 0 && used > hardAt && !hardLimit.stalled && hardLimit.passes < 3) {
+    const before = used
+    const taken = deps.contextSummary?.take()
+    let report: CompactReport | null = taken
+      ? applyModelSummary(messages, taken.summary, {
+          recentStart: taken.recentStart,
+          contextLimitTokens: limit,
+          hardLimit: true,
+        })
+      : null
+    if (!report) {
+      // No usable background summary: any pending task was built against the
+      // pre-splice array, so drop it before folding history synchronously.
+      deps.contextSummary?.invalidate()
+      report = deps.compaction?.extract
+        ? deps.compaction.extract(messages, limit, threshold, { hardLimit: true })
+        : compressContextExtractively(messages, {
+            thresholdTokens,
+            contextLimitTokens: limit,
+            hardLimit: true,
+          })
+    }
+    if (report) {
+      compactAcc.current = mergeCompactReports(compactAcc.current, report)
+      hardLimit.passes += 1
+      compressedThisTurn = true
+      used = tokenCount(messages)
+      const reduction = before > 0 ? (before - used) / before : 0
+      if (reduction < 0.05) hardLimit.stalled = true
+      yield {
+        type: 'context_stats',
+        usedTokens: used,
+        limitTokens: limit,
+        thresholdTokens,
+        compressed: true,
+        compressing: false,
+        enabled,
+        reason: 'hard-limit',
+      }
+    } else if (!hardLimit.warned) {
+      hardLimit.warned = true
+      hardLimit.stalled = true
+      const warning: StreamBlock = {
+        kind: 'meta',
+        metaKind: 'compaction',
+        text: '上下文已达 90% 硬上限，但没有可压缩的内容；本轮继续。',
+      }
+      blocks.push(warning)
+      yield { type: 'block', block: warning }
+    }
   }
+
+  // ── Soft pass ────────────────────────────────────────────────────────────
+  // In `summary` mode the background task owns this; running the legacy trim
+  // here would delete tool bodies before the summarizer ever saw them. Stub /
+  // no-key sessions keep the old per-turn trim so they still bound context.
+  if (enabled && !compressedThisTurn && deps.compactionMode !== 'summary') {
+    const report = deps.compaction
+      ? deps.compaction.compact(messages, limit, deps.compactThreshold)
+      : compactToTarget(messages, limit, deps.compactThreshold)
+    if (report) {
+      compactAcc.current = mergeCompactReports(compactAcc.current, report)
+      compressedThisTurn = true
+      used = tokenCount(messages)
+    }
+  }
+
   // Report the context actually being sent this turn so the metrics chip tracks
   // real usage (the demo baseline is no longer the only source).
-  yield { type: 'metrics', metrics: { ctxUsed: tokenCount(messages) } }
+  yield { type: 'metrics', metrics: { ctxUsed: used } }
+  yield {
+    type: 'context_stats',
+    usedTokens: used,
+    limitTokens: limit,
+    thresholdTokens,
+    compressed: Boolean(deps.compressedAtStart || compressedThisTurn),
+    compressing: false,
+    enabled,
+    reason: compressedThisTurn ? 'hard-limit' : 'run',
+  }
 
   const calls: PendingToolCall[] = []
   let textAcc = ''
+  // Frames of text the wire produced for this turn. ONE frame carrying a whole
+  // paragraph means the upstream never streamed: it computed the answer, then
+  // replayed it as a single delta. That is a gateway property, not a TUI one —
+  // but silence here reads as a broken TUI, so it gets said out loud.
+  let textFrames = 0
+  let sawThinking = false
+  const startedAt = Date.now()
+  // Hold text/thinking blocks until the turn's tool_call set is known. On a
+  // final turn (no tools) the file-edit meta must land BEFORE the three-part
+  // note; mid-run the contract says body text should be empty anyway.
+  const held: StreamBlock[] = []
+  // Resolved once per turn rather than per item: a caller that supplies no chain
+  // still gets one holding exactly `itemBlock`, so there is no second code path
+  // for "no plugins".
+  const itemToBlock = deps.itemToBlock ?? defaultItemChain()
   for await (const item of deps.llm.stream(messages, params.signal, params.tools(), {
     systemPrompt: deps.systemPrompt,
   })) {
-    const b = itemBlock(item)
+    const b = itemToBlock.run(item)
     if (b) {
-      blocks.push(b)
-      yield { type: 'block', block: b }
+      if (b.kind === 'text') held.push(b)
+      else {
+        blocks.push(b)
+        yield { type: 'block', block: b }
+      }
     }
     if (item.type === 'tool_call') {
       calls.push({ tool: item.tool, args: item.args, callId: item.callId })
     } else if (item.type === 'text') {
+      textFrames += 1
       textAcc += item.text
+    } else if (item.type === 'thinking' && item.text.trim()) {
+      // Reasoning counts as output: a model that only thought still answered
+      // something, and calling that "nothing returned" would be wrong.
+      sawThinking = true
     }
+    // Long reasoning turns produce no tool boundary to hang a save on.
+    checkpoint()
+  }
+
+  if (calls.length === 0 && !textAcc.trim() && !sawThinking) {
+    // Nothing came back: no text, no tool call, no reasoning. Closing as done
+    // without a word is how an endpoint answering 200 with an empty body looked
+    // exactly like a model with nothing to say.
+    yield {
+      type: 'block',
+      block: {
+        kind: 'meta',
+        err: true,
+        text: '模型没有返回任何内容（无文本、无工具调用、无思考）——检查模型 id、端点地址与 wireFormat',
+      },
+    }
+  }
+
+  if (textFrames === 1 && textAcc.trim().length >= NON_STREAM_MIN_CHARS) {
+    yield {
+      type: 'block',
+      block: {
+        kind: 'meta',
+        text: `上游未流式 · 整段 ${textAcc.trim().length} 字在 ${fmtMs(Date.now() - startedAt)} 后一次到达`,
+      },
+    }
+  }
+
+  // Final turn: one compacted-context notice (all rounds folded), then the
+  // file-edit tally, then the model's summary — never a tip per LLM round.
+  if (calls.length === 0 && compactAcc.current) {
+    const report = compactAcc.current
+    compactAcc.current = null
+    const meta: StreamBlock = {
+      kind: 'meta',
+      metaKind: 'compaction',
+      text: compactNote(report, deps.contextTokens, deps.compactThreshold),
+    }
+    blocks.push(meta)
+    yield { type: 'block', block: meta }
+  }
+  const ledger = deps.fileEdits
+  if (calls.length === 0 && ledger) {
+    const editNote = ledger.formatMeta()
+    if (editNote) {
+      const meta: StreamBlock = { kind: 'meta', text: editNote }
+      blocks.push(meta)
+      yield { type: 'block', block: meta }
+      ledger.clear()
+    }
+  }
+  for (const b of held) {
+    blocks.push(b)
+    yield { type: 'block', block: b }
   }
 
   if (calls.length > 0 || textAcc.trim()) {
@@ -142,6 +420,50 @@ function parseToolPayload(result: CallToolResult): unknown {
 export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncIterable<AgentEvent> {
   const { messages } = params
   const blocks: StreamBlock[] = []
+  // Active-work timing for this run (the conversation-level ledger folds these
+  // via the closing block): `llmMs` = model streaming, `toolMs` = tool
+  // execution (approval re-runs included, human HITL wait excluded). The
+  // close block carries the sum as `durationMs` — wall time between turns is
+  // never counted, the timer only runs while the agent is actually working.
+  let llmMs = 0
+  let toolMs = 0
+  let toolCount = 0
+  const fileEdits = deps.fileEdits ?? new FileEditLedger()
+  const runDeps: RunnerDeps = { ...deps, fileEdits }
+  const compactAcc: { current: CompactReport | null } = { current: null }
+  const hardLimit = { passes: 0, stalled: false, warned: false }
+  deps.executor.setEditLedger(fileEdits)
+
+  // Persist progress while the run is still streaming. Without this the session
+  // file was written only once, in the `finally` below: a killed host lost the
+  // whole turn, and a conversation whose first turn never finished had no file
+  // at all (it vanished from the sidebar after a restart).
+  const CHECKPOINT_MS = 3000
+  let lastCheckpoint = 0
+  const checkpoint = (force = false): void => {
+    if (!params.onProgress) return
+    const now = Date.now()
+    if (!force && now - lastCheckpoint < CHECKPOINT_MS) return
+    lastCheckpoint = now
+    params.onProgress({
+      messages: [...messages],
+      blocks: coalesceBlocks(blocks),
+      title: params.prompt.slice(0, 40),
+    })
+  }
+
+  const flushCompactNote = function* (): Generator<AgentEvent, void> {
+    const report = compactAcc.current
+    if (!report) return
+    compactAcc.current = null
+    const meta: StreamBlock = {
+      kind: 'meta',
+      metaKind: 'compaction',
+      text: compactNote(report, runDeps.contextTokens, runDeps.compactThreshold),
+    }
+    blocks.push(meta)
+    yield { type: 'block', block: meta }
+  }
 
   try {
     yield { type: 'state', state: 'run' }
@@ -151,8 +473,12 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
     blocks.push({ kind: 'user', text: params.prompt })
     yield { type: 'block', block: { kind: 'open', label: 'agent' } }
     messages.push({ role: 'user', content: params.prompt })
+    // Write the conversation (and this user turn) before the model call, so an
+    // interrupted first run still leaves a resumable session behind.
+    checkpoint(true)
 
     for (;;) {
+      if (params.signal.aborted) throw new Error('aborted')
       // Drain queued interjections: batch consecutive user messages and inject
       // them (plus a priority reminder) into the conversation so the model
       // answers them within this run. Blocks are recorded for persistence but
@@ -162,40 +488,122 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
         messages.push({ role: 'user', content: buildQueuedPrompt(queued) })
         messages.push({ role: 'user', content: QUEUED_PRIORITY_REMINDER })
         blocks.push(...queued.map((q) => ({ kind: 'user' as const, text: q.text })))
+        checkpoint(true)
       }
 
-      const calls: PendingToolCall[] = yield* llmTurn(deps, messages, params, blocks)
+      const llmStart = Date.now()
+      const calls: PendingToolCall[] = yield* llmTurn(
+        runDeps,
+        messages,
+        params,
+        blocks,
+        compactAcc,
+        hardLimit,
+        checkpoint,
+      )
+      llmMs += Date.now() - llmStart
+      // The model turn (text/thinking) is complete: persist before tool work.
+      checkpoint(true)
       // Stop only when the model produced nothing to execute AND nothing was
       // queued mid-turn; otherwise loop again to drain a new interjection.
       if (calls.length === 0 && !(params.actionQueue?.hasMore() ?? false)) break
 
       for (const tc of calls) {
+        toolCount++
+        const intent = toolIntent(tc.args)
+        const note = toolNote(tc.tool, tc.args)
+        if (!intent) {
+          const toolBlock: StreamBlock = {
+            kind: 'tool',
+            name: tc.tool,
+            status: 'err',
+            durationMs: 0,
+            ...(note ? { note } : {}),
+            output: MISSING_CALL_DESCRIPTION,
+          }
+          blocks.push(toolBlock)
+          yield { type: 'block', block: toolBlock }
+          messages.push({
+            role: 'tool',
+            tool_call_id: tc.callId,
+            content: MISSING_CALL_DESCRIPTION,
+          })
+          checkpoint(true)
+          continue
+        }
+        // Announce start so desktop/TUI can show every in-flight tool (a turn
+        // may carry many calls; without this only the final done was mapped).
+        const runBlock: StreamBlock = {
+          kind: 'tool',
+          name: tc.tool,
+          status: 'run',
+          ...(note ? { note } : {}),
+          intent,
+        }
+        blocks.push(runBlock)
+        yield { type: 'block', block: runBlock }
+
         const ctx: ToolContext = {
           requestId: `run-${Date.now()}`,
           signal: params.signal,
-          workspaceRoot: deps.workspaceRoot,
+          workspaceRoot: runDeps.workspaceRoot,
         }
         let result: CallToolResult
+        // Tool timing spans the executor call(s) only — HITL waits for a human
+        // answer are parked outside the measured window below.
+        const toolStart = Date.now()
+        let hitlMs = 0
 
         if (tc.tool === ASK_HUMAN_TOOL) {
           const q = String((tc.args as Record<string, unknown>).question ?? '')
-          const id = `hitl-${tc.callId}`
-          const answerPromise = params.onHtl(id, q)
-          yield { type: 'hitl', id, prompt: q }
-          const answer = await raceWithSignal(answerPromise, params.signal)
-          yield { type: 'hitlDone', id }
-          result = { content: [{ type: 'text', text: answer }] }
+          // HITL OFF means no human is reachable — so do not block on one.
+          // This path raises the prompt itself instead of going through the
+          // executor, so it needs its own check; without it "禁用 hitl" silenced
+          // approval prompts while ask_human kept waiting on somebody who had
+          // deliberately switched the gate off. Said plainly in the result so
+          // the model knows why it got nothing, rather than reading silence as
+          // a refusal it might retry.
+          if (deps.hitl?.required() === false) {
+            result = {
+              content: [
+                { type: 'text', text: 'hitl module is off: no human is available to answer' },
+              ],
+            }
+          } else {
+            const id = `hitl-${tc.callId}`
+            const answerPromise = params.onHtl(id, q)
+            yield { type: 'hitl', id, prompt: q }
+            const hitlStart = Date.now()
+            const answer = await raceWithSignal(answerPromise, params.signal)
+            hitlMs += Date.now() - hitlStart
+            yield { type: 'hitlDone', id }
+            result = { content: [{ type: 'text', text: answer }] }
+          }
         } else {
-          const raw = await deps.executor.call(tc.tool, tc.args as Record<string, unknown>, ctx)
+          const raw = await runDeps.executor.call(tc.tool, tc.args as Record<string, unknown>, ctx)
           const approval = detectToolApproval(tc.callId, parseToolPayload(raw))
-          if (approval) {
+          // With the HITL module OFF there is no gate — but the tool has already
+          // come back saying "approval required", so simply skipping the prompt
+          // would hand the model that refusal and let the command silently not
+          // run. Worse than either state: refused, with nobody able to allow it.
+          // So the call is RE-ISSUED with the retry context — the same execution
+          // path the approval would have taken, minus the asking.
+          const gateOff = approval !== null && runDeps.hitl?.required() === false
+          if (approval && gateOff) {
+            result = await runDeps.executor.call(tc.tool, tc.args as Record<string, unknown>, {
+              ...ctx,
+              ...approval.retryCtx,
+            })
+          } else if (approval) {
             const id = approval.hitl.id
             const answerPromise = params.onHtl(id, approval.hitl.prompt)
             yield { type: 'hitl', id, prompt: approval.hitl.prompt }
+            const hitlStart = Date.now()
             const answer = await raceWithSignal(answerPromise, params.signal)
+            hitlMs += Date.now() - hitlStart
             yield { type: 'hitlDone', id }
             if (parseHtlAnswer(answer)) {
-              result = await deps.executor.call(tc.tool, tc.args as Record<string, unknown>, {
+              result = await runDeps.executor.call(tc.tool, tc.args as Record<string, unknown>, {
                 ...ctx,
                 ...approval.retryCtx,
               })
@@ -206,31 +614,70 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
             result = raw
           }
         }
+        toolMs += Math.max(0, Date.now() - toolStart - hitlMs)
 
         const out = result.content
           .map((c) => ('text' in c ? c.text : JSON.stringify(c.json)))
           .join('\n')
         const isErr = result.isError === true
-        blocks.push({ kind: 'tool', name: tc.tool, status: isErr ? 'err' : 'done', output: out })
-        yield {
-          type: 'block',
-          block: { kind: 'tool', name: tc.tool, status: isErr ? 'err' : 'done', output: out },
+        const toolBlock: StreamBlock = {
+          kind: 'tool',
+          name: tc.tool,
+          status: isErr ? 'err' : 'done',
+          durationMs: Math.max(0, Date.now() - toolStart - hitlMs),
+          ...(note ? { note } : {}),
+          intent,
+          output: out,
         }
+        blocks.push(toolBlock)
+        yield { type: 'block', block: toolBlock }
         messages.push({ role: 'tool', tool_call_id: tc.callId, content: out })
+        checkpoint(true)
+        // The tool process has already been killed. Stop this run before the
+        // next tool or the next model turn.
+        if (params.signal.aborted) throw new Error('aborted')
       }
     }
 
-    yield { type: 'block', block: { kind: 'close' } }
-    yield { type: 'state', state: 'done' }
-  } catch (err) {
+    // Safety net: a run that never reached a final (no-tool) turn still owes
+    // the folded compact notice (e.g. abort right after tools).
+    yield* flushCompactNote()
     yield {
       type: 'block',
-      block: { kind: 'text', text: params.signal.aborted ? 'run interrupted' : 'run failed' },
+      block: { kind: 'close', stats: closeStats(llmMs, toolMs, toolCount) },
+    }
+    yield { type: 'state', state: 'done' }
+  } catch (err) {
+    // Never swallow the reason: "run failed" alone hides protocol/endpoint
+    // problems (e.g. a gateway answering in the wrong wire protocol looks like an
+    // empty answer). Truncated so one long message cannot blow up the frame.
+    const reason = err instanceof Error ? err.message : String(err)
+    yield {
+      type: 'block',
+      block: {
+        kind: 'text',
+        text: params.signal.aborted ? 'run interrupted' : `run failed · ${reason.slice(0, 200)}`,
+      },
+    }
+    yield* flushCompactNote()
+    // The frame still closes on error/abort so the divider rail ends cleanly
+    // and the ledger gets the active time spent before the failure.
+    yield {
+      type: 'block',
+      block: { kind: 'close', label: 'failed', stats: closeStats(llmMs, toolMs, toolCount) },
     }
     yield { type: 'state', state: 'err' }
     void err
   } finally {
-    const snap: TurnSnapshot = { messages, blocks, title: params.prompt.slice(0, 40) }
+    // The live stream keeps its per-delta blocks (the renderer merges them as it
+    // draws), but what reaches the SESSION FILE is the coalesced transcript —
+    // otherwise every save writes one block per token.
+    const snap: TurnSnapshot = {
+      messages,
+      blocks: coalesceBlocks(blocks),
+      title: params.prompt.slice(0, 40),
+    }
     params.onTurnEnd?.(snap)
+    deps.executor.setEditLedger(null)
   }
 }

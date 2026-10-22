@@ -17,6 +17,7 @@ export const menus: Menu[] = [
     items: [
       { label: 'New session', command: 'new' },
       { label: 'Resume session', command: 'resume' },
+      { label: 'Quit', command: 'quit' },
     ],
   },
   {
@@ -36,7 +37,19 @@ export const menus: Menu[] = [
   },
   {
     label: 'Agent',
-    items: [{ label: 'New session', command: 'new' }],
+    items: [
+      { label: 'New session', command: 'new' },
+      // Reasoning effort: explicit levels (the chip shows the live value; ctrl+r
+      // cycles them).
+      { label: 'Reasoning: off', command: 'reasoning:off' },
+      { label: 'Reasoning: none', command: 'reasoning:none' },
+      { label: 'Reasoning: minimal', command: 'reasoning:minimal' },
+      { label: 'Reasoning: low', command: 'reasoning:low' },
+      { label: 'Reasoning: medium', command: 'reasoning:medium' },
+      { label: 'Reasoning: high', command: 'reasoning:high' },
+      { label: 'Reasoning: xhigh', command: 'reasoning:xhigh' },
+      { label: 'Reasoning: max', command: 'reasoning:max' },
+    ],
   },
   {
     label: 'Help',

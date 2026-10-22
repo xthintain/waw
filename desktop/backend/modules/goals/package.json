@@ -1,0 +1,13 @@
+{
+  "name": "@desktop/goals",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/session": "workspace:*",
+    "@desktop/shared": "workspace:*",
+    "@desktop/shared-types": "workspace:*"
+  }
+}

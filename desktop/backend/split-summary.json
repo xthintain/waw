@@ -1,0 +1,29 @@
+{
+  "files": 233,
+  "modules": [
+    "llm-compat",
+    "shared-types",
+    "logger",
+    "shared",
+    "tool",
+    "plugin",
+    "llm-hub",
+    "session",
+    "workflow",
+    "remote",
+    "agent",
+    "settings",
+    "workspace",
+    "hooks",
+    "bdy",
+    "plans",
+    "goals",
+    "scheduler",
+    "ocr",
+    "context",
+    "git",
+    "pursuit",
+    "host"
+  ],
+  "unresolved": []
+}

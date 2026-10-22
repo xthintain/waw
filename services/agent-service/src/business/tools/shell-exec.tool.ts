@@ -20,7 +20,13 @@ const isWin = process.platform === 'win32'
 const SHELL_EXAMPLES = isWin
   ? 'dir、Get-Content README.md、Select-String -Pattern "foo" src/*'
   : 'ls、grep -rn "foo" src'
-const SHELL_KIND_HINT = isWin ? 'Windows 走 pwsh 7+（无窗口）' : 'Linux 走 bash'
+/**
+ * 执行环境提示。POSIX 侧写 `/bin/sh` 而非 `bash`：`runShell` 的 POSIX 分支走
+ * `spawn(cmd, { shell: true })`，Node 用的是 `/bin/sh`（多数发行版指向 dash），
+ * 数组、`[[ ]]`、`function` 等 bash 扩展在此不可用。描述必须说真正在跑的那个
+ * shell —— 说 bash 会让模型写出执行不了的语法。
+ */
+const SHELL_KIND_HINT = isWin ? 'Windows 走 pwsh 7+（无窗口）' : 'Linux 走 POSIX sh'
 
 export const shellExecTool: ToolDefinition = {
   name: 'shell::exec',

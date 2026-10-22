@@ -16,6 +16,8 @@ import type {
   InstallLlmProviderRequest,
   LlmHubSnapshot,
   LlmModelEntry,
+  LlmProbeChatBatchResult,
+  LlmProbeChatResult,
   LlmProviderEntry,
   LlmProviderPresetDto,
   UpdateLlmModelRequest,
@@ -102,6 +104,20 @@ export class LlmHubController {
       await this.hub.removeModel(id)
       return { ok: true as const }
     })
+  }
+
+  /** 单模型 mini-chat 探活（不落库；失败自动禁用） */
+  @Post('models/:id/probe-chat')
+  async probeModelChat(@Param('id') id: string): Promise<LlmProbeChatResult> {
+    log.info({ id }, 'llm-hub probe-chat model')
+    return this.wrap(() => this.hub.probeModelChat(id))
+  }
+
+  /** 批量探活全部模型（启动 / 定时 / 手动） */
+  @Post('models/probe-chat')
+  async probeAllModelsChat(): Promise<LlmProbeChatBatchResult> {
+    log.info('llm-hub probe-chat all models')
+    return this.wrap(() => this.hub.probeAllModelsChat())
   }
 
   @Post('providers/:id/models/remote')

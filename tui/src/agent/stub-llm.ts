@@ -23,7 +23,12 @@ export function createStubLlm(): LlmProvider {
       if (!messages.some((m) => m.role === 'tool')) {
         yield { type: 'thinking', text: 'stub: no apiKey — demo loop' }
         yield { type: 'text', text: `stub echo loop (no apiKey) · received \`${userText}\`` }
-        yield { type: 'tool_call', tool: 'misc::echo', args: { text: userText }, callId: 'stub-1' }
+        yield {
+          type: 'tool_call',
+          tool: 'misc::echo',
+          args: { text: userText, description: '回显用户输入' },
+          callId: 'stub-1',
+        }
       } else {
         yield { type: 'text', text: 'echo complete (stub)' }
       }

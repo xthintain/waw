@@ -1,0 +1,16 @@
+{
+  "name": "@desktop/llm-hub",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/host": "workspace:*",
+    "@desktop/llm-compat": "workspace:*",
+    "@desktop/ocr": "workspace:*",
+    "@desktop/shared": "workspace:*",
+    "@desktop/shared-types": "workspace:*",
+    "@desktop/tool": "workspace:*"
+  }
+}

@@ -3,7 +3,16 @@ export type LlmWireFormat =
   'openai_chat' | 'anthropic_messages' | 'openai_responses' | 'gemini_native'
 
 /** 推理强度（与 shared-types LlmReasoningEffort 对齐） */
-export const LLM_REASONING_EFFORTS = ['off', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export const LLM_REASONING_EFFORTS = [
+  'off',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const
 export type LlmReasoningEffort = (typeof LLM_REASONING_EFFORTS)[number]
 
 /** 认证策略（移植自 cc-switch AuthStrategy） */

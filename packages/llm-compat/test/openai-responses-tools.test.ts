@@ -4,6 +4,14 @@ import { parseResponsesSse } from '../src/wire/openai-responses'
 import { createWireToolNameMap, WIRE_TOOL_NAME_PATTERN } from '../src/wire/tool-name'
 
 describe('responses wire tool names', () => {
+  // Regression pin: every streaming request MUST ask the upstream to stream.
+  // A gateway that defaults to non-streaming JSON would otherwise hand back a
+  // body the SSE parser cannot read (silent empty turn).
+  it('always requests stream: true', () => {
+    const body = buildResponsesBody('gpt-5', 0.2, [{ role: 'user', content: 'hi' }])
+    expect(body.stream).toBe(true)
+  })
+
   it('把 canonical 名编码成上游允许的 tools[].name', () => {
     const body = buildResponsesBody(
       'gpt-5',

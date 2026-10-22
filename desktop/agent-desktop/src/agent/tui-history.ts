@@ -1,0 +1,109 @@
+import type { ChatMessage, ToolCard, ThinkingPart } from '../types'
+import type { TuiStreamBlock } from './tui-types'
+
+/** Map TUI session blocks → desktop chat messages for /resume（对齐 web 块语义）。 */
+export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
+  const out: ChatMessage[] = []
+  let assistant: ChatMessage | null = null
+
+  const ensureAssistant = (): ChatMessage => {
+    if (!assistant) {
+      assistant = {
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        text: '',
+        tools: [],
+        thinking: [],
+      }
+      out.push(assistant)
+    }
+    return assistant
+  }
+
+  const finishThinking = () => {
+    if (!assistant?.thinking.length) return
+    const last = assistant.thinking[assistant.thinking.length - 1]
+    if (last && last.status === 'streaming') {
+      last.status = 'done'
+      last.finishedAt = Date.now()
+    }
+  }
+
+  for (const block of blocks) {
+    switch (block.kind) {
+      case 'user': {
+        assistant = null
+        out.push({
+          id: crypto.randomUUID(),
+          role: 'user',
+          text: block.text,
+          tools: [],
+          thinking: [],
+        })
+        break
+      }
+      case 'text': {
+        finishThinking()
+        ensureAssistant().text += block.text
+        break
+      }
+      case 'thinking': {
+        const msg = ensureAssistant()
+        const thinking = [...msg.thinking]
+        const last = thinking[thinking.length - 1]
+        if (last && last.status === 'streaming') {
+          thinking[thinking.length - 1] = { ...last, text: last.text + (block.text ?? '') }
+        } else {
+          const part: ThinkingPart = {
+            id: crypto.randomUUID(),
+            text: block.text ?? '',
+            status: 'done',
+            startedAt: Date.now(),
+            finishedAt: Date.now(),
+          }
+          thinking.push(part)
+        }
+        msg.thinking = thinking
+        break
+      }
+      case 'meta': {
+        finishThinking()
+        ensureAssistant().text += `\n（${block.err ? '错误' : '提示'}）${block.text}\n`
+        break
+      }
+      case 'tool': {
+        finishThinking()
+        const msg = ensureAssistant()
+        const failed = block.status === 'err'
+        const description = block.intent || (failed ? block.output || '工具调用失败' : '')
+        const status = block.status === 'run' ? 'running' : failed ? 'error' : 'done'
+        // run→done 成对时合并，避免历史回放出现「空结果」重复卡
+        if (block.status !== 'run') {
+          const last = msg.tools[msg.tools.length - 1]
+          if (last && last.name === block.name && last.status === 'running') {
+            last.status = status
+            last.description = description || last.description
+            last.args = block.note || last.args
+            last.result = block.output?.slice(0, 4000) || last.result
+            break
+          }
+        }
+        const tool: ToolCard = {
+          id: crypto.randomUUID(),
+          name: block.name,
+          description,
+          status,
+          args: block.note || '',
+          result: block.output?.slice(0, 4000) || '',
+          surface: 'console',
+        }
+        msg.tools = [...msg.tools, tool]
+        break
+      }
+      default:
+        break
+    }
+  }
+  finishThinking()
+  return out
+}

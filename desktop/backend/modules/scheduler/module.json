@@ -1,0 +1,5 @@
+{
+  "id": "scheduler",
+  "kind": "capability",
+  "dependsOn": ["shared"]
+}

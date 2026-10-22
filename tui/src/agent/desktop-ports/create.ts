@@ -1,0 +1,68 @@
+import type { PluginHub } from '../../plugin-hub/hub.js'
+import type { AppConfig } from '../../config/index.js'
+import type { ShellPolicyInput } from '../shell-policy.js'
+import type { DesktopToolPorts } from './types.js'
+
+export function createDesktopToolPorts(input: {
+  config: AppConfig
+  plugins: PluginHub
+  shellPolicy: ShellPolicyInput
+  sessionId?: string | null
+}): DesktopToolPorts {
+  const sessionId = input.sessionId ?? null
+  let title = '新会话'
+  let proxy: string | null = null
+  const disabled = new Set<string>()
+  const commands = new Map<string, string>()
+
+  return {
+    config: input.config,
+    workspaceRoot: input.config.workspaceRoot,
+    configDir: input.config.configDir,
+    shellPolicy: input.shellPolicy,
+    plugins: input.plugins,
+    session: {
+      getId: () => sessionId,
+      setTitle: (t) => {
+        title = t
+      },
+      getTitle: () => title,
+    },
+    shellProxy: {
+      get: () => proxy,
+      set: (url) => {
+        proxy = url && url.trim() ? url.trim() : null
+      },
+    },
+    disables: {
+      list: () => [...disabled],
+      disable: (names) => {
+        for (const n of names) disabled.add(n)
+      },
+      enable: (names) => {
+        if (names.length === 0) disabled.clear()
+        else for (const n of names) disabled.delete(n)
+      },
+    },
+    shellCommands: {
+      list: () => [...commands.entries()].map(([name, command]) => ({ name, command })),
+      register: (name, command) => {
+        commands.set(name, command)
+      },
+    },
+    models: {
+      list: () => {
+        const llm = input.config.llm
+        const active = llm.model
+        return [
+          {
+            id: active,
+            modelId: active,
+            provider: 'tui',
+            active: true,
+          },
+        ]
+      },
+    },
+  }
+}

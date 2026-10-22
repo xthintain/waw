@@ -1,0 +1,16 @@
+{
+  "id": "workflow",
+  "kind": "capability",
+  "dependsOn": [
+    "agent",
+    "git",
+    "host",
+    "llm-hub",
+    "plugin",
+    "session",
+    "settings",
+    "shared",
+    "shared-types",
+    "tool"
+  ]
+}

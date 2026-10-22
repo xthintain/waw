@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>标记稿</title>
+    <style>
+      :root {
+        font-family: 'Noto Sans CJK SC', 'Segoe UI', sans-serif;
+        color: #1c212b;
+        background: #e8ebf0;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 40px 48px 64px; }
+      h1 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+      .lead { margin: 0 0 28px; max-width: 640px; color: #5c6572; font-size: 14px; line-height: 1.6; }
+      .grid { display: flex; gap: 20px; }
+      .card { width: 320px; padding: 22px; border-radius: 18px; background: #fff; }
+      .card h2 { margin: 14px 0 4px; font-size: 14px; }
+      .card p { margin: 0; color: #8a929e; font-size: 12px; line-height: 1.5; }
+      .sizes { display: flex; align-items: flex-end; gap: 18px; min-height: 88px; }
+      .agent {
+        margin-top: 18px; display: flex; gap: 10px; align-items: flex-start;
+        padding: 12px; border-radius: 4px 14px 14px 14px; box-shadow: 0 0 0 1px #e7ebf0;
+      }
+      .agent p { margin: 0; color: #2a313c; font-size: 13px; line-height: 1.55; }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute">
+      <symbol id="mark" viewBox="0 0 40 28">
+        <g fill="none" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M1.6 7.2 6.4 23 10.6 12.2 16.8 23" />
+          <path d="M12.2 23 20 5 27.8 23" />
+          <path d="M23.2 23 29.4 12.2 33.6 23 38.4 7.2" />
+        </g>
+      </symbol>
+    </svg>
+    <h1>标记</h1>
+    <p class="lead">WAW 是同一条线连出来的。中间交叉出来的是 X，不另加一笔，也不换颜色。</p>
+    <div class="grid">
+      <article class="card" id="line">
+        <div class="sizes">
+          <svg width="160" height="112" stroke="#1c212b"><use href="#mark" /></svg>
+          <svg width="36" height="26" stroke="#1c212b"><use href="#mark" /></svg>
+          <svg width="20" height="14" stroke="#1c212b"><use href="#mark" /></svg>
+        </div>
+        <h2>线</h2>
+        <p>左右是 W，中间的尖是 A，两笔叠在一起的地方是 X。</p>
+        <div class="agent">
+          <svg width="36" height="26" stroke="#1c212b"><use href="#mark" /></svg>
+          <p>先改登录表单的错误展示，再打开页面核对。</p>
+        </div>
+      </article>
+      <article class="card" id="seal">
+        <div class="sizes">
+          <svg width="88" height="88" viewBox="0 0 40 40">
+            <rect width="40" height="40" rx="9" fill="#2c5f97" />
+            <g transform="translate(0 6)" stroke="#fff">
+              <use href="#mark" />
+            </g>
+          </svg>
+        </div>
+        <h2>色块</h2>
+        <p>同一组线，收成 agent 的头像。</p>
+        <div class="agent">
+          <svg width="32" height="32" viewBox="0 0 40 40">
+            <rect width="40" height="40" rx="9" fill="#2c5f97" />
+            <g transform="translate(0 6)" stroke="#fff"><use href="#mark" /></g>
+          </svg>
+          <p>先改登录表单的错误展示，再打开页面核对。</p>
+        </div>
+      </article>
+    </div>
+  </body>
+</html>

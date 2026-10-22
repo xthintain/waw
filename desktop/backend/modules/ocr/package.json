@@ -1,0 +1,13 @@
+{
+  "name": "@desktop/ocr",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/llm-hub": "workspace:*",
+    "@desktop/shared": "workspace:*",
+    "@desktop/shared-types": "workspace:*"
+  }
+}

@@ -128,6 +128,7 @@
 - **异步化**：达阈值取完整阈值上下文后台压缩，当前对话并发不阻塞；本次对话结束或上下文达真正满窗时注入「压缩后上下文 + system prompt + 超出阈值完整上下文」并清空旧上下文；下次 run 前若未完成则等待。
 - **降级**：保留原抽取式摘要作为降级路径（模型压缩失败/无 LLM 时回落）。
 - **UI**：前端 `ChatStatusBar` 显示「压缩中/等待压缩」提示，状态经 WS `context_stats`（带 compressing 标记）或新事件下发。
+- **TUI / agent-desktop 对齐**（2026-10）：同一语义移植到 `tui/src/agent/context-summary.ts`——后台模型摘要 + 抽取式兜底 + 90% run 内同步压缩；agent-desktop 只消费 TUI host 的 `context_stats` 与 `/compact`，不自建压缩引擎。刻意差异：TUI 压缩后保留 recent 段（不丢最近消息），硬上限在 run 内继续而非中止/续跑。
 
 ## 四之四、skill 宿主目录书籍化（本任务新增）
 

@@ -256,3 +256,36 @@ describe('parseOpenAiSse', () => {
     }).rejects.toThrow(/Internal server error/)
   })
 })
+
+describe('parseOpenAiSse — protocol guard', () => {
+  it('Responses 事件流要响亮报错，而不是静默空回合', async () => {
+    const sse = [
+      'event: response.created',
+      'data: {"type":"response.created","response":{"id":"r1"}}',
+      'event: response.output_text.delta',
+      'data: {"type":"response.output_text.delta","delta":"# DLSS 能力概览"}',
+      '',
+    ]
+    await expect(async () => {
+      for await (const item of parseOpenAiSse(sseStream(sse), new AbortController().signal)) {
+        void item
+      }
+    }).rejects.toThrow(/openai_responses|Responses/)
+  })
+
+  it('chat.completions 正常流不受守卫影响', async () => {
+    const sse = [
+      'data: {"choices":[{"delta":{"content":"你好"}}]}',
+      '',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ]
+    const items = []
+    for await (const item of parseOpenAiSse(sseStream(sse), new AbortController().signal)) {
+      items.push(item)
+    }
+    expect(items).toEqual([{ type: 'text', text: '你好' }])
+  })
+})

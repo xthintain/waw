@@ -1,0 +1,28 @@
+{
+  "name": "@desktop/tool",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/agent": "workspace:*",
+    "@desktop/bdy": "workspace:*",
+    "@desktop/goals": "workspace:*",
+    "@desktop/hooks": "workspace:*",
+    "@desktop/host": "workspace:*",
+    "@desktop/llm-hub": "workspace:*",
+    "@desktop/ocr": "workspace:*",
+    "@desktop/plans": "workspace:*",
+    "@desktop/plugin": "workspace:*",
+    "@desktop/remote": "workspace:*",
+    "@desktop/scheduler": "workspace:*",
+    "@desktop/session": "workspace:*",
+    "@desktop/settings": "workspace:*",
+    "@desktop/shared": "workspace:*",
+    "@desktop/shared-types": "workspace:*",
+    "@desktop/workflow": "workspace:*",
+    "@desktop/workspace": "workspace:*"
+  }
+}

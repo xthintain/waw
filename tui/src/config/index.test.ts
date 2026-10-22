@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { loadConfig, resolveConfigDir } from './index.js'
-import { DEFAULT_BLACKLIST } from '../agent/shell-policy.js'
 import { tmpdir } from 'node:os'
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -14,10 +13,9 @@ describe('loadConfig', () => {
     expect(cfg.llm.temperature).toBe(0.7)
     expect(cfg.llm.reasoningEffort).toBe('off')
     expect(cfg.llm.contextTokens).toBe(128_000)
-    // shell blacklist must default to the destructive-command gate (not empty).
     expect(cfg.shellPolicy.whitelist).toEqual([])
-    expect(cfg.shellPolicy.blacklist).toEqual(DEFAULT_BLACKLIST)
-    expect(cfg.shellPolicy.blacklist).not.toBe(DEFAULT_BLACKLIST)
+    expect(cfg.shellPolicy.blacklist).toEqual([])
+    expect(cfg.toolBlacklist).toEqual([])
   })
 
   it('lets config.json override shellPolicy over the defaults', () => {

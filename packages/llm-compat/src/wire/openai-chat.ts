@@ -1,6 +1,6 @@
 import { buildAuthHeaders } from '../auth'
 import { prepareMessagesForWire } from '../flatten-tool-history'
-import { buildUpstreamUrl } from '../endpoint'
+import { buildUpstreamUrl, WireFormatMismatchError } from '../endpoint'
 import { captureFailedLlmRequest, captureSseResponse } from '../debug/sse-capture'
 import { applyReasoningToBody, isLocalOrPrivateLlmHost, isSelfHostedChatPreset } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
@@ -15,6 +15,9 @@ import type {
 } from '../types'
 import { readStreamChunk, releaseReader } from './read-stream'
 import { ReasoningStreamMixer, type ThinkStreamPart } from './think-stream'
+
+/** Any OpenAI Responses-protocol event frame (`response.created`, `response.output_text.delta`, …). */
+const RESPONSES_EVENT_RE = /"type"\s*:\s*"response\./
 
 interface ToolCallAcc {
   id: string
@@ -185,6 +188,18 @@ export async function* parseOpenAiSse(
             yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
           }
           return
+        }
+        // Protocol guard: a gateway may answer a chat.completions request with
+        // the OpenAI *Responses* event protocol (`response.output_text.delta`…).
+        // This parser speaks chat.completions only, so it would silently yield
+        // nothing and the turn would look like an empty answer. Fail loudly with
+        // the fix instead — the raw stream is kept by the SSE debug capture.
+        if (RESPONSES_EVENT_RE.test(data)) {
+          throw new WireFormatMismatchError(
+            'openai_chat',
+            'openai_responses',
+            `First event: ${data.slice(0, 120)}`,
+          )
         }
         const delta = extractOpenAiDelta(data)
         if (delta?.error) {

@@ -1,0 +1,449 @@
+/**
+ * Browser client for the Node TUI host (HTTP + SSE on :5191, proxied as /tui-host).
+ */
+import { isTauriRuntime } from '../shell/isTauri'
+import type {
+  TuiAgentEvent,
+  TuiApplyLlmPatch,
+  TuiCompactResult,
+  TuiContextStats,
+  TuiLlmSnapshot,
+  TuiModulesView,
+  TuiProjectMeta,
+  TuiServerRow,
+  TuiSessionMeta,
+  TuiStreamBlock,
+  TuiToolEntry,
+} from './tui-types'
+
+/**
+ * Vite dev uses relative `/tui-host` (proxy). Packaged Tauri has no proxy —
+ * talk to the host on loopback or the build would hydrate fixtures and look
+ * like every conversation vanished.
+ */
+export function resolveTuiHostBase(): string {
+  const fromEnv = (import.meta.env.VITE_TUI_HOST_URL as string | undefined)?.replace(/\/+$/, '')
+  if (fromEnv) return fromEnv
+  if (isTauriRuntime()) return 'http://127.0.0.1:5191'
+  return '/tui-host'
+}
+
+const BASE = resolveTuiHostBase()
+
+type Listener = {
+  onEvent?: (event: TuiAgentEvent) => void
+  onStatus?: (connected: boolean) => void
+}
+
+let source: EventSource | null = null
+let connected = false
+let streamInstance: string | null = null
+let streamOpenedAt = 0
+let watchTimer: ReturnType<typeof setInterval> | null = null
+const listeners = new Set<Listener>()
+
+function notifyStatus(next: boolean): void {
+  if (connected === next) return
+  connected = next
+  for (const l of listeners) l.onStatus?.(next)
+}
+
+async function post<T extends Record<string, unknown> = { ok: boolean }>(
+  path: string,
+  body?: unknown,
+): Promise<T & { ok: boolean; message?: string }> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  try {
+    const data = (await res.json()) as T & { ok?: boolean; message?: string }
+    return { ...data, ok: data.ok ?? res.ok }
+  } catch {
+    return { ok: res.ok, message: res.statusText } as T & { ok: boolean; message?: string }
+  }
+}
+
+export function getTuiHostBase(): string {
+  return BASE
+}
+
+export function isTuiHostConnected(): boolean {
+  return connected
+}
+
+export async function probeTuiHost(): Promise<boolean> {
+  try {
+    const res = await fetch(`${BASE}/health`, { method: 'GET' })
+    if (!res.ok) return false
+    const data = (await res.json()) as { ok?: boolean }
+    return data.ok === true
+  } catch {
+    return false
+  }
+}
+
+function forceReconnect(): void {
+  source?.close()
+  source = null
+  streamInstance = null
+  streamOpenedAt = 0
+  notifyStatus(false)
+  connectTuiHost()
+}
+
+/** The event stream must belong to the process that is listening now. */
+async function checkHostInstance(): Promise<void> {
+  if (!source || source.readyState !== EventSource.OPEN) return
+  try {
+    const res = await fetch(`${BASE}/health`, { cache: 'no-store' })
+    if (!res.ok) return
+    const data = (await res.json()) as { instance?: unknown }
+    if (typeof data.instance !== 'string' || !data.instance) return
+    const stale = streamInstance
+      ? streamInstance !== data.instance
+      : streamOpenedAt > 0 && Date.now() - streamOpenedAt > 5_000
+    if (stale) forceReconnect()
+  } catch {
+    /* the next open or error path clears the spinner */
+  }
+}
+
+function watchHostInstance(): void {
+  if (watchTimer) return
+  watchTimer = setInterval(() => {
+    void checkHostInstance()
+  }, 4_000)
+}
+
+export function connectTuiHost(): boolean {
+  if (typeof EventSource === 'undefined') return false
+  watchHostInstance()
+  if (source && source.readyState !== EventSource.CLOSED) {
+    notifyStatus(source.readyState === EventSource.OPEN)
+    return true
+  }
+  source?.close()
+  const es = new EventSource(`${BASE}/events`)
+  source = es
+  streamInstance = null
+  es.onopen = () => {
+    streamOpenedAt = Date.now()
+    notifyStatus(true)
+  }
+  es.onerror = () => {
+    notifyStatus(false)
+    if (es.readyState === EventSource.CLOSED) source = null
+  }
+  es.onmessage = (msg) => {
+    try {
+      const event = JSON.parse(msg.data) as TuiAgentEvent
+      if (event.type === 'host' && event.instance) streamInstance = event.instance
+      for (const l of listeners) l.onEvent?.(event)
+    } catch {
+      /* ignore malformed */
+    }
+  }
+  return true
+}
+
+export function disconnectTuiHost(): void {
+  source?.close()
+  source = null
+  notifyStatus(false)
+}
+
+export function subscribeTuiHost(listener: Listener): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+export async function tuiRun(prompt: string): Promise<{ ok: boolean; id?: string }> {
+  const r = await post<{ ok: boolean; id?: string }>('/run', { prompt })
+  return { ok: r.ok, id: typeof r.id === 'string' ? r.id : undefined }
+}
+
+export async function tuiQueue(text: string): Promise<boolean> {
+  const r = await post('/queue', { text })
+  return r.ok
+}
+
+export async function tuiRespond(id: string, answer: string): Promise<boolean> {
+  const r = await post('/respond', { id, answer })
+  return r.ok
+}
+
+export async function tuiCancel(): Promise<boolean> {
+  const r = await post('/cancel')
+  return r.ok
+}
+
+export async function tuiNewSession(opts?: {
+  projectId?: string
+  title?: string
+}): Promise<{ ok: boolean; id?: string }> {
+  const r = await post<{ ok: boolean; id?: string }>('/new-session', {
+    projectId: opts?.projectId,
+    title: opts?.title,
+  })
+  return { ok: r.ok, id: typeof r.id === 'string' ? r.id : undefined }
+}
+
+export async function tuiCompact(): Promise<TuiCompactResult> {
+  return post<TuiCompactResult>('/compact')
+}
+
+export async function tuiSetReasoning(effort: string): Promise<boolean> {
+  const r = await post('/reasoning', { effort })
+  return r.ok
+}
+
+export async function tuiFetchModules(): Promise<TuiModulesView | null> {
+  try {
+    const res = await fetch(`${BASE}/modules`)
+    if (!res.ok) return null
+    return (await res.json()) as TuiModulesView
+  } catch {
+    return null
+  }
+}
+
+export async function tuiSetModule(id: string, enabled: boolean): Promise<boolean> {
+  const r = await post('/modules', { id, enabled })
+  return r.ok
+}
+
+export async function tuiFetchPermissions(): Promise<{
+  shellBlacklist: string[]
+  toolBlacklist: string[]
+} | null> {
+  try {
+    const res = await fetch(`${BASE}/permissions`)
+    if (!res.ok) return null
+    const data = (await res.json()) as {
+      shellBlacklist?: string[]
+      toolBlacklist?: string[]
+    }
+    return {
+      shellBlacklist: data.shellBlacklist ?? [],
+      toolBlacklist: data.toolBlacklist ?? [],
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function tuiSavePermissions(body: {
+  shellBlacklist: string[]
+  toolBlacklist: string[]
+}): Promise<{ ok: boolean; reason?: string }> {
+  const r = await post('/permissions', body)
+  return { ok: r.ok, reason: r.message }
+}
+
+export async function tuiFetchTools(): Promise<TuiToolEntry[]> {
+  try {
+    const res = await fetch(`${BASE}/tools`)
+    if (!res.ok) return []
+    const data = (await res.json()) as { tools?: TuiToolEntry[] }
+    return data.tools ?? []
+  } catch {
+    return []
+  }
+}
+
+export async function tuiFetchPlugins(): Promise<TuiServerRow[]> {
+  try {
+    const res = await fetch(`${BASE}/plugins`)
+    if (!res.ok) return []
+    const data = (await res.json()) as { servers?: TuiServerRow[] }
+    return data.servers ?? []
+  } catch {
+    return []
+  }
+}
+
+export type TuiPluginFileRow = {
+  name: string
+  file: string
+  dir: string
+  state: 'loaded' | 'disabled' | 'failed'
+  reason?: string
+}
+
+export async function tuiFetchPluginFiles(): Promise<TuiPluginFileRow[]> {
+  try {
+    const res = await fetch(`${BASE}/plugin-files`)
+    if (!res.ok) return []
+    const data = (await res.json()) as { files?: TuiPluginFileRow[] }
+    return data.files ?? []
+  } catch {
+    return []
+  }
+}
+
+export async function tuiFetchPluginSource(
+  name: string,
+): Promise<{ ok: boolean; source?: string; reason?: string }> {
+  try {
+    const res = await fetch(`${BASE}/plugin-source/${encodeURIComponent(name)}`)
+    const data = (await res.json()) as { ok?: boolean; source?: string; reason?: string }
+    return {
+      ok: Boolean(data.ok && data.source),
+      source: data.source,
+      reason: data.reason,
+    }
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+export async function tuiPluginControl(
+  name: string,
+  op: 'enable' | 'disable' | 'reload',
+): Promise<{ ok: boolean; reason?: string }> {
+  const r = await post<{ ok: boolean; reason?: string }>('/plugins/control', { name, op })
+  return { ok: r.ok, reason: r.reason ?? r.message }
+}
+
+export async function tuiFetchSessions(): Promise<TuiSessionMeta[]> {
+  try {
+    const res = await fetch(`${BASE}/sessions`)
+    if (!res.ok) return []
+    const data = (await res.json()) as { sessions?: TuiSessionMeta[] }
+    return data.sessions ?? []
+  } catch {
+    return []
+  }
+}
+
+export async function tuiFetchProjects(): Promise<TuiProjectMeta[]> {
+  try {
+    const res = await fetch(`${BASE}/projects`)
+    if (!res.ok) return []
+    const data = (await res.json()) as { projects?: TuiProjectMeta[] }
+    return data.projects ?? []
+  } catch {
+    return []
+  }
+}
+
+/** Point the host at a remote project (`ssh://alias/path`) or clear it for a local one. */
+export async function tuiSetWorkspace(location: string | null): Promise<boolean> {
+  if (location?.startsWith('ssh://')) {
+    try {
+      const { getSshPassphrase } = await import('../settings/ssh-remote')
+      const { syncSshPassphrase } = await import('../shell/ssh-discover')
+      const pass = getSshPassphrase()
+      if (pass) await syncSshPassphrase(pass)
+    } catch {
+      /* browse/tool paths still pass passphrase inline when available */
+    }
+  }
+  const r = await post('/workspace', { location })
+  return r.ok
+}
+
+export async function tuiUpsertProject(project: TuiProjectMeta): Promise<boolean> {
+  const r = await post('/projects', project)
+  return r.ok
+}
+
+export async function tuiPatchSessionMeta(
+  id: string,
+  patch: {
+    projectId?: string
+    title?: string
+    pinned?: boolean
+    archived?: boolean
+    avgTokPerSec?: number | null
+  },
+): Promise<boolean> {
+  const r = await post('/sessions/meta', { id, ...patch })
+  return r.ok
+}
+
+/** Permanently remove a session (meta row + JSONL). */
+export async function tuiDeleteSession(id: string): Promise<boolean> {
+  const r = await post('/sessions/delete', { id })
+  return r.ok
+}
+
+/** Remove a project; when `deleteSessions` is true, also wipe its conversations. */
+export async function tuiDeleteProject(
+  id: string,
+  opts?: { deleteSessions?: boolean },
+): Promise<boolean> {
+  const r = await post('/projects/delete', {
+    id,
+    deleteSessions: opts?.deleteSessions ?? false,
+  })
+  return r.ok
+}
+
+export async function tuiSyncMeta(): Promise<boolean> {
+  const r = await post('/meta/sync')
+  return r.ok
+}
+
+export async function tuiResume(id: string): Promise<{
+  ok: boolean
+  title?: string
+  blocks?: TuiStreamBlock[]
+  contextStats?: TuiContextStats
+  message?: string
+}> {
+  return post<{
+    ok: boolean
+    title?: string
+    blocks?: TuiStreamBlock[]
+    contextStats?: TuiContextStats
+  }>('/resume', { id })
+}
+
+export async function tuiProbeModels(body: {
+  baseUrl: string
+  apiKey?: string
+  wireFormat?: string
+  authStrategy?: string
+}): Promise<{
+  ok: boolean
+  models: Array<{ id: string; ownedBy?: string }>
+  endpoint?: string
+  error?: string
+}> {
+  try {
+    const data = await post<{
+      ok: boolean
+      models?: Array<{ id: string; ownedBy?: string }>
+      endpoint?: string
+      error?: string
+    }>('/llm/probe-models', body)
+    return {
+      ok: data.ok,
+      models: data.models ?? [],
+      endpoint: data.endpoint,
+      error: data.error ?? data.message,
+    }
+  } catch (err) {
+    return { ok: false, models: [], error: err instanceof Error ? err.message : '本机 host 未响应' }
+  }
+}
+
+export async function tuiFetchLlm(): Promise<TuiLlmSnapshot | null> {
+  try {
+    const res = await fetch(`${BASE}/llm`)
+    if (!res.ok) return null
+    return (await res.json()) as TuiLlmSnapshot
+  } catch {
+    return null
+  }
+}
+
+export async function tuiApplyLlm(
+  patch: TuiApplyLlmPatch,
+): Promise<{ ok: boolean; reason?: string }> {
+  const r = await post('/llm', patch)
+  return { ok: r.ok, reason: r.message }
+}

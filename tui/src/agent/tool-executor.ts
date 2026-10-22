@@ -1,54 +1,316 @@
-// agent/tool-executor.ts — route a tool call through the surface gate + race with abort.
+// agent/tool-executor.ts — route a tool call to the right catalogue + race with abort.
+import { createChain } from '../core/chain.js'
+import type { Chain } from '../core/chain.js'
+import { TOOL_APPROVAL_REQUIRED } from './approval.js'
+import { applyHookReports, extractWrittenPath, runCodeGuardHooks } from './code-guard-hooks.js'
+import {
+  countFileLines,
+  countPatchLineDelta,
+  displayPathFor,
+  type FileEditLedger,
+} from './file-edit-ledger.js'
+import { matchShellGlob } from './shell-policy.js'
+import { resolvePathAgainstRoots } from './tools/resolve-path.js'
 import type { CallToolResult, ToolContext } from './types.js'
 import type { ToolRegistry } from './tool-registry.js'
 import type { RunToolSurface } from './tool-surface.js'
 
+const WRITE_PATH_TOOLS = new Set(['fs::write_file', 'write', 'create_file', 'fs::create_file'])
+const PATCH_TOOLS = new Set(['cmd::apply_patch', 'fs::apply_patch'])
+
+/** One tool call, as a pipeline stage sees it. */
+export interface ToolCall {
+  name: string
+  args: Record<string, unknown>
+  ctx: ToolContext
+}
+
+/**
+ * The tool-call pipeline.
+ *
+ * `Promise` in the output slot rather than a plain result, because a tool call is
+ * asynchronous and a stage that wants the answer before deciding what to do with
+ * it has to await it. A stage then reads as ordinary middleware:
+ *
+ *     (call, next) => next(call).then((r) => redact(r))
+ *
+ * The chain itself stays synchronous — `run` returns the promise the terminal
+ * produced — so nothing in `core/chain.ts` had to learn about async.
+ */
+export type ToolCallChain = Chain<ToolCall, Promise<CallToolResult>>
+
+/**
+ * The slice of the plugin hub this executor uses. Structural, so the executor
+ * depends on the hub's SHAPE rather than its module — which keeps the built-in
+ * side from importing the plugin ecosystem, and lets a built-in-only session
+ * pass nothing at all.
+ */
+export interface ExternToolGate {
+  /** Has this external tool been admitted to the run (`tool::load`)? */
+  isLoaded(name: string): boolean
+  /** Run one admitted external tool. */
+  call(name: string, args: Record<string, unknown>): Promise<CallToolResult>
+}
+
+/**
+ * Route a call to one of two catalogues, through the `toolCall` pipeline.
+ *
+ * Built-ins live in the registry and are always callable. External tools live in
+ * the plugin hub and are callable only after `tool::load`. The order matters:
+ * `disabled` is checked first so a disabled external tool never starts a process,
+ * and the built-in registry is consulted before the hub so the ecosystem is never
+ * in the path of a built-in call — a broken plugin cannot break `shell::exec`.
+ *
+ * ROUTING IS THE CHAIN'S TERMINAL, and that is what makes the pipeline an
+ * extension point rather than a second router. With no stage inserted the chain
+ * is the identity (see `createChain`), so `call` is EXACTLY `route` — "no
+ * plugins" and "the old code" are the same execution path, not two that have to
+ * be kept in step. A stage inserted by a plugin wraps this function and may
+ * rewrite the arguments on the way in, rewrite the result on the way out, or
+ * decline to call it at all.
+ *
+ * The pipeline is the piece a plugin ecosystem needs to be WHOLE: `itemToBlock`
+ * lets a plugin see what the model SAID, but until this existed nothing could see
+ * or shape what the model DID. Redaction, argument repair, caching, and audit all
+ * live here, and none of them can be written by a plugin without it.
+ */
 export class ToolExecutor {
+  /** The pipeline `call` runs through. Exposed so the host can hand it to plugins. */
+  readonly toolCall: ToolCallChain
+
+  /** Per-run file-edit ledger; set by the runner for the duration of one agent run. */
+  private editLedger: FileEditLedger | null = null
+
   constructor(
     private readonly registry: ToolRegistry,
     private readonly surface: RunToolSurface,
-  ) {}
+    private readonly extern?: ExternToolGate,
+    /** Names the user wrote. A match returns an approval marker instead of running. */
+    private readonly toolBlacklist?: () => readonly string[],
+  ) {
+    this.toolCall = createChain<ToolCall, Promise<CallToolResult>>((call) => this.route(call))
+  }
+
+  /** Bind (or clear) the run-scoped edit ledger used for the end-of-turn file note. */
+  setEditLedger(ledger: FileEditLedger | null): void {
+    this.editLedger = ledger
+  }
 
   async call(
     name: string,
     args: Record<string, unknown>,
     ctx: ToolContext,
   ): Promise<CallToolResult> {
+    try {
+      return await this.toolCall.run({ name, args, ctx })
+    } catch (err) {
+      // A STAGE that throws is the pipeline's failure, not the tool's — the tool
+      // may never have run. Returning a result rather than rejecting keeps the
+      // turn alive, and naming the pipeline keeps the model from concluding the
+      // tool itself is broken and giving up on a call that would have worked.
+      const reason = err instanceof Error ? err.message : String(err)
+      return {
+        content: [{ type: 'text', text: `tool call pipeline failed: ${reason}` }],
+        isError: true,
+      }
+    }
+  }
+
+  /** The routing the chain ends in. Unchanged from before the chain existed. */
+  private async route(call: ToolCall): Promise<CallToolResult> {
+    const { name, args, ctx } = call
     if (this.surface.isDisabled(name)) {
       return { content: [{ type: 'text', text: `tool disabled: ${name}` }], isError: true }
     }
-    const tool = this.registry.get(name)
-    if (!tool) {
-      return { content: [{ type: 'text', text: `tool not registered: ${name}` }], isError: true }
+    if (!ctx.bypassToolBlacklist) {
+      const matchedRule = (this.toolBlacklist?.() ?? []).find((rule) => matchShellGlob(rule, name))
+      if (matchedRule) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                [TOOL_APPROVAL_REQUIRED]: true,
+                tool: name,
+                matchedRule,
+              }),
+            },
+          ],
+        }
+      }
     }
-    return raceWithAbort(tool.handler(args, ctx), ctx.signal, () => ({
-      content: [{ type: 'text', text: 'tool aborted' }],
-      isError: true,
-    }))
+    const tool = this.registry.get(name)
+    if (tool) {
+      try {
+        const beforeLines = this.snapshotBeforeWrite(name, args, ctx)
+        let result = await raceWithAbort(
+          tool.handler(args, ctx),
+          ctx.signal,
+          (): CallToolResult => ({
+            content: [{ type: 'text' as const, text: `${name} aborted` }],
+            isError: true,
+          }),
+        )
+        if (!result.isError) {
+          this.recordEditAfterWrite(name, args, ctx, beforeLines)
+          const reports = await runCodeGuardHooks(name, args, ctx)
+          result = applyHookReports(result, reports)
+        }
+        return result
+      } catch (err) {
+        // A handler that THROWS is this tool's failure, not the run's. Reporting it
+        // as a result keeps the turn alive, names the tool, and hands the model the
+        // reason so it can try something else — the same contract the ecosystem's
+        // failures come back through.
+        return toolFailure(name, err)
+      }
+    }
+    // Not a built-in: the plugin ecosystem's turn, if there is one.
+    if (this.extern) {
+      const beforeLines = this.snapshotBeforeWrite(name, args, ctx)
+      let result = await this.callExtern(name, args, ctx)
+      if (!result.isError) {
+        this.recordEditAfterWrite(name, args, ctx, beforeLines)
+        const reports = await runCodeGuardHooks(name, args, ctx)
+        result = applyHookReports(result, reports)
+      }
+      return result
+    }
+    return { content: [{ type: 'text', text: `tool not registered: ${name}` }], isError: true }
+  }
+
+  /** Line count before a write (null when the call is not a tracked rewrite). */
+  private snapshotBeforeWrite(
+    name: string,
+    args: Record<string, unknown>,
+    ctx: ToolContext,
+  ): number | null {
+    if (!this.editLedger) return null
+    if (PATCH_TOOLS.has(name)) return null
+    if (!WRITE_PATH_TOOLS.has(name) && name !== 'shell::exec' && name !== 'shell::run_command') {
+      return null
+    }
+    const raw = extractWrittenPath(name, args, ctx.workspaceRoot)
+    if (!raw) return null
+    const resolved = resolvePathAgainstRoots(ctx.workspaceRoot, raw)
+    if (!resolved.ok) return null
+    return countFileLines(resolved.path)
+  }
+
+  private recordEditAfterWrite(
+    name: string,
+    args: Record<string, unknown>,
+    ctx: ToolContext,
+    beforeLines: number | null,
+  ): void {
+    const ledger = this.editLedger
+    if (!ledger) return
+    if (PATCH_TOOLS.has(name)) {
+      const patch = String(args.patch ?? args.diff ?? '')
+      const raw = extractWrittenPath(name, args, ctx.workspaceRoot)
+      if (!raw) return
+      const { added, removed } = countPatchLineDelta(patch)
+      ledger.record(displayPathFor(ctx.workspaceRoot, raw), added, removed)
+      return
+    }
+    const raw = extractWrittenPath(name, args, ctx.workspaceRoot)
+    if (!raw) return
+    const resolved = resolvePathAgainstRoots(ctx.workspaceRoot, raw)
+    if (!resolved.ok) return
+    const after = countFileLines(resolved.path)
+    const before = beforeLines ?? 0
+    // shell / write_file: prefer content-arg length when we have it (write_file).
+    if (WRITE_PATH_TOOLS.has(name) && typeof args.content === 'string') {
+      const content = args.content
+      const afterFromArg = content.length === 0 ? 0 : content.split(/\r?\n/).length
+      ledger.recordLineRewrite(
+        displayPathFor(ctx.workspaceRoot, resolved.path),
+        before,
+        afterFromArg,
+      )
+      return
+    }
+    ledger.recordLineRewrite(displayPathFor(ctx.workspaceRoot, resolved.path), before, after)
+  }
+
+  /**
+   * An external tool. A name the hub has not admitted is refused with the reason,
+   * because the model's next move differs: "not loaded" means run `tool::load`,
+   * while a typo means search again.
+   */
+  private async callExtern(
+    name: string,
+    args: Record<string, unknown>,
+    ctx: ToolContext,
+  ): Promise<CallToolResult> {
+    if (!this.extern!.isLoaded(name)) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `external tool not loaded: ${name} — call tool::load first (tool::search to find it)`,
+          },
+        ],
+        isError: true,
+      }
+    }
+    return raceWithAbort(
+      this.extern!.call(name, args).catch((err: unknown) => ({
+        content: [
+          {
+            type: 'text' as const,
+            text: `external tool failed: ${err instanceof Error ? err.message : String(err)}`,
+          },
+        ],
+        isError: true,
+      })),
+      ctx.signal,
+      () => ({ content: [{ type: 'text', text: `${name} aborted` }], isError: true }),
+    )
   }
 }
 
-/** Resolve the promise or a fallback when the signal aborts first. */
+/**
+ * One tool's failure, as a result.
+ *
+ * Shaped exactly like the failures the plugin hub returns, so the runner and the
+ * UI treat every catalogue the same way: a tool row with status `err` carrying
+ * the reason.
+ */
+function toolFailure(name: string, err: unknown): CallToolResult {
+  const reason = err instanceof Error ? err.message : String(err)
+  return { content: [{ type: 'text', text: `${name} failed: ${reason}` }], isError: true }
+}
+
+/** Resolve when the tool finishes. An abort does not win the race: the tool is killed first, and this waits until that kill has settled. */
 export function raceWithAbort<T>(
   p: Promise<T>,
   signal: AbortSignal,
   fallback: () => T,
 ): Promise<T> {
-  if (signal.aborted) return Promise.resolve(fallback())
-  return new Promise((resolve) => {
+  if (signal.aborted)
+    return p.then(
+      () => fallback(),
+      () => fallback(),
+    )
+  return new Promise((resolve, reject) => {
+    let aborted = false
     const onAbort = () => {
-      signal.removeEventListener('abort', onAbort)
-      resolve(fallback())
+      aborted = true
     }
     signal.addEventListener('abort', onAbort, { once: true })
     p.then(
       (v) => {
         signal.removeEventListener('abort', onAbort)
-        resolve(v)
+        resolve(aborted ? fallback() : v)
       },
-      () => {
+      // REJECTED, not "aborted": resolving the fallback here is what silently
+      // replaced every thrown tool error with `tool aborted`. Whoever called this
+      // decides what a rejection means (the executor turns it into a tool error).
+      (err) => {
         signal.removeEventListener('abort', onAbort)
-        resolve(fallback())
+        if (aborted) resolve(fallback())
+        else reject(err)
       },
     )
   })

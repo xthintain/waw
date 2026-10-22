@@ -1,0 +1,19 @@
+#!/usr/bin/env sh
+# Auto-push the current branch after every successful commit.
+# Skips detached HEAD and in-progress rebase/cherry-pick/merge.
+
+if [ -d "$(git rev-parse --git-path rebase-merge 2>/dev/null)" ] \
+  || [ -d "$(git rev-parse --git-path rebase-apply 2>/dev/null)" ] \
+  || [ -f "$(git rev-parse --git-path MERGE_HEAD 2>/dev/null)" ] \
+  || [ -f "$(git rev-parse --git-path CHERRY_PICK_HEAD 2>/dev/null)" ]; then
+  exit 0
+fi
+
+branch="$(git symbolic-ref -q --short HEAD 2>/dev/null)" || exit 0
+[ -n "$branch" ] || exit 0
+
+# Don't block the commit UI if push fails (auth/network); print and continue.
+git push -u origin "HEAD" || {
+  echo "post-commit: auto-push failed for $branch (commit is local; push manually when ready)" >&2
+  exit 0
+}

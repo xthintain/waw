@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { estimateTokens, shouldCompact, compact, tokenCount } from './context.js'
+import {
+  COMPACT_TARGET,
+  COMPACTED,
+  compact,
+  compactToTarget,
+  estimateTokens,
+  shouldCompact,
+  tokenCount,
+} from './context.js'
 import type { LlmMessage } from '@waw/llm-compat'
 
 describe('context', () => {
@@ -37,5 +45,29 @@ describe('context', () => {
     expect(out[0]?.content).toBe('[compacted]')
     expect(out[1]?.content).toBe('[compacted]')
     expect(out[2]?.content).toBe('next')
+  })
+
+  it('does not stop at the trigger — keeps going to the target', () => {
+    // The old bug: trigger === stop (both 0.85) → 85k→84k theatre. Cap 1000,
+    // trigger 85% (=850), target 60% (=600). Start just over the trigger with
+    // many medium tool bodies; the pass must land at or under 600, not 849.
+    const body = 'x'.repeat(200) // ~50 tokens each
+    const msgs: LlmMessage[] = Array.from({ length: 20 }, (_, i) => ({
+      role: 'tool' as const,
+      tool_call_id: `t${i}`,
+      content: body,
+    }))
+    const before = tokenCount(msgs)
+    expect(before).toBeGreaterThan(850)
+    const report = compactToTarget(msgs, 1000, 0.85, 0.6)
+    expect(report).not.toBeNull()
+    expect(report!.after).toBeLessThanOrEqual(Math.floor(1000 * COMPACT_TARGET))
+    expect(report!.before - report!.after).toBeGreaterThan(100) // meaningful headroom
+    expect(msgs.filter((m) => m.content === COMPACTED).length).toBe(report!.dropped)
+  })
+
+  it('does nothing when under the trigger', () => {
+    const msgs: LlmMessage[] = [{ role: 'tool', tool_call_id: 't1', content: 'small' }]
+    expect(compactToTarget(msgs, 1000, 0.85, 0.6)).toBeNull()
   })
 })

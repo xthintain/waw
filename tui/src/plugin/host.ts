@@ -61,3 +61,26 @@ export function createPluginHost(dispatch: AppDispatch): PluginHost {
     },
   }
 }
+
+/**
+ * Headless host for http-host / desktop: kernel plugins still call mount/status,
+ * but there is no Ink reducer — UI half runs in the browser against the same file.
+ */
+export function createHeadlessPluginHost(): PluginHost {
+  return {
+    mount() {
+      /* UI surfaces are claimed on the desktop FE half */
+    },
+    status() {
+      /* no lifecycle chrome without Ink */
+    },
+    unmount() {
+      /* nothing registered */
+    },
+    open() {},
+    close() {},
+    closeOf() {
+      return () => {}
+    },
+  }
+}

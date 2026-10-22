@@ -259,10 +259,13 @@ describe('applyReasoningToBody dialects', () => {
 
   it('mapDeepSeekEffort', () => {
     expect(mapDeepSeekEffort('off')).toBeNull()
+    expect(mapDeepSeekEffort('none')).toBeNull()
+    expect(mapDeepSeekEffort('minimal')).toBe('low')
     expect(mapDeepSeekEffort('low')).toBe('low')
     expect(mapDeepSeekEffort('medium')).toBe('high')
     expect(mapDeepSeekEffort('high')).toBe('high')
-    expect(mapDeepSeekEffort('xhigh')).toBe('high')
+    // DeepSeek 最高档是 max；xhigh 向上取整
+    expect(mapDeepSeekEffort('xhigh')).toBe('max')
     expect(mapDeepSeekEffort('max')).toBe('max')
   })
 

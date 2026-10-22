@@ -1,0 +1,66 @@
+import { useState } from 'react'
+import type { ToolCard } from '../types'
+import { ToolRow } from './ToolRow'
+
+/**
+ * 连续工具进同一折叠栏，直到中间出现正文或其他打断。
+ * 不再每 5 个硬拆——否则第 6–10 会看起来像「又折进上一栏」或栏粘连。
+ * 有正文穿插时由上层按时间线分段后再各调一次本组件。
+ */
+export function ToolBatchList({ tools }: { tools: ToolCard[] }) {
+  if (tools.length === 0) return null
+  return (
+    <div className="tools">
+      <ToolBatch tools={tools} />
+    </div>
+  )
+}
+
+function ToolBatch({ tools }: { tools: ToolCard[] }) {
+  const running = tools.some((tool) => tool.status === 'running')
+  const failed = tools.some((tool) => tool.status === 'error')
+  const [open, setOpen] = useState(false)
+
+  const count = tools.length
+  const label = count === 1 ? 'ran 1 tool' : `ran ${count} tools`
+
+  return (
+    <div className={`tool-batch${running ? ' is-run' : ''}${open ? ' is-open' : ''}`}>
+      <button
+        type="button"
+        className="tool-batch-head"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="tool-chevron" data-open={open ? '1' : '0'} aria-hidden>
+          ▾
+        </span>
+        <span className="tool-batch-label">
+          <span className="tool-batch-mark" aria-hidden>
+            ⌘
+          </span>
+          {label}
+        </span>
+        <span className="tool-batch-meta">
+          {running ? (
+            <span className="tool-badge run">
+              <i className="tool-spin" aria-hidden />
+              Running
+            </span>
+          ) : failed ? (
+            <span className="tool-badge err">Error</span>
+          ) : (
+            <span className="tool-badge ok">Done</span>
+          )}
+        </span>
+      </button>
+      {open ? (
+        <div className="tool-batch-body">
+          {tools.map((tool) => (
+            <ToolRow key={tool.id} tool={tool} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}

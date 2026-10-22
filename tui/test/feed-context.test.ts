@@ -1,0 +1,247 @@
+import { afterAll, describe, expect, it } from 'vitest'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { kernelFeed } from '../src/feed/feed.js'
+import type { AgentEvent } from '../src/feed/events.js'
+import type { AppConfig } from '../src/config/index.js'
+
+const roots: string[] = []
+
+afterAll(() => {
+  for (const dir of roots) rmSync(dir, { recursive: true, force: true })
+})
+
+function configDir(): string {
+  const dir = join(
+    tmpdir(),
+    `tui-feed-context-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  )
+  mkdirSync(join(dir, 'sessions'), { recursive: true })
+  roots.push(dir)
+  return dir
+}
+
+type Handler = (body: string, res: ServerResponse) => void
+
+async function startServer(
+  handler: Handler,
+): Promise<{ baseUrl: string; close: () => Promise<void> }> {
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    let body = ''
+    req.on('data', (chunk) => (body += chunk))
+    req.on('end', () => handler(body, res))
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('no port')
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}/v1`,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  }
+}
+
+function sseAnswer(res: ServerResponse, answer: string): void {
+  res.writeHead(200, { 'content-type': 'text/event-stream' })
+  res.write(
+    `data: ${JSON.stringify({ choices: [{ delta: { content: answer }, finish_reason: null }] })}\n\n`,
+  )
+  res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`)
+  res.write('data: [DONE]\n\n')
+  res.end()
+}
+
+const SESSION_ID = 'session-under-test'
+
+/** History above a 50% threshold, below the 90% hard limit. */
+function seedSession(dir: string): void {
+  const meta = {
+    id: SESSION_ID,
+    title: 'seeded',
+    createdAt: 1,
+    updatedAt: 1,
+    workspaceRoot: process.cwd(),
+  }
+  const messages = [
+    { role: 'user', content: 'first '.repeat(40) },
+    { role: 'assistant', content: 'ok' },
+    { role: 'tool', tool_call_id: 't1', content: 'x'.repeat(1_600) },
+    { role: 'tool', tool_call_id: 't2', content: 'y'.repeat(600) },
+    { role: 'user', content: 'follow up' },
+    { role: 'assistant', content: 'ok' },
+  ]
+  const lines = [JSON.stringify({ meta }), ...messages.map((m) => JSON.stringify({ m }))]
+  writeFileSync(join(dir, 'sessions', `${SESSION_ID}.jsonl`), lines.join('\n'))
+}
+
+function makeCfg(dir: string, baseUrl: string): AppConfig {
+  return {
+    stub: false,
+    workspaceRoot: process.cwd(),
+    configDir: dir,
+    llm: {
+      apiKey: 'test-key',
+      baseUrl,
+      model: 'test-model',
+      wireFormat: 'openai_chat',
+      temperature: 0.7,
+      reasoningEffort: 'off',
+      contextTokens: 1_000,
+      autoCompact: true,
+      compactThreshold: 0.5,
+    },
+    shellPolicy: { whitelist: [], blacklist: [] },
+    toolBlacklist: [],
+  }
+}
+
+async function waitFor(check: () => boolean, timeoutMs = 5_000): Promise<void> {
+  const started = Date.now()
+  while (!check()) {
+    if (Date.now() - started > timeoutMs) throw new Error('timed out waiting for condition')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+/**
+ * The kernel persists a turn through a fire-and-forget sink, so `done` can
+ * arrive before the JSONL is on disk. Poll the file instead of assuming order.
+ */
+async function waitForSessionFile(
+  dir: string,
+  predicate: (text: string) => boolean,
+  timeoutMs = 5_000,
+): Promise<string> {
+  const path = join(dir, 'sessions', `${SESSION_ID}.jsonl`)
+  const started = Date.now()
+  for (;;) {
+    try {
+      const text = readFileSync(path, 'utf8')
+      if (predicate(text)) return text
+    } catch {
+      // not written yet
+    }
+    if (Date.now() - started > timeoutMs) throw new Error('timed out waiting for session file')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+async function readyFeed(cfg: AppConfig): Promise<{
+  feed: ReturnType<typeof kernelFeed>
+  events: AgentEvent[]
+}> {
+  const feed = kernelFeed(cfg)
+  const events: AgentEvent[] = []
+  feed.subscribe((e) => events.push(e))
+  const loaded = await feed.session(SESSION_ID)
+  expect(loaded).not.toBeNull()
+  events.length = 0
+  return { feed, events }
+}
+
+describe('feed background summary', () => {
+  it('summarizes over the threshold, then merges it on the next run', async () => {
+    const dir = configDir()
+    seedSession(dir)
+    let summaryCalls = 0
+    const server = await startServer((body, res) => {
+      if (body.includes('上下文压缩器')) {
+        summaryCalls += 1
+        sseAnswer(res, 'COMPRESSED-OLDER')
+        return
+      }
+      sseAnswer(res, 'done')
+    })
+    try {
+      const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
+
+      feed.run('next')
+      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+      await waitFor(() => summaryCalls === 1)
+      expect(
+        events.some(
+          (e) => e.type === 'context_stats' && e.reason === 'threshold' && e.compressing === true,
+        ),
+      ).toBe(true)
+
+      events.length = 0
+      feed.run('again')
+      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+
+      const stats = events.find((e) => e.type === 'context_stats' && e.reason === 'summary-ready')
+      expect(stats).toBeTruthy()
+      if (stats?.type === 'context_stats') {
+        expect(stats.usedTokens).toBeLessThan(500)
+        expect(stats.compressed).toBe(true)
+      }
+
+      const file = await waitForSessionFile(dir, (text) => text.includes('[上下文压缩]'))
+      const saved = file
+        .split('\n')
+        .slice(1)
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as { m?: { role: string; content: string } })
+        .map((row) => row.m)
+        .filter((m): m is { role: string; content: string } => Boolean(m))
+      expect(saved[0]?.content.startsWith('[上下文压缩]')).toBe(true)
+      expect(saved.some((m) => m.content === 'follow up')).toBe(true)
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('falls back to extractive compression when the summary request fails', async () => {
+    const dir = configDir()
+    seedSession(dir)
+    const server = await startServer((body, res) => {
+      if (body.includes('上下文压缩器')) {
+        res.writeHead(500, { 'content-type': 'text/plain' })
+        res.end('nope')
+        return
+      }
+      sseAnswer(res, 'done')
+    })
+    try {
+      const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
+
+      feed.run('next')
+      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+      await waitFor(() =>
+        events.some(
+          (e) => e.type === 'context_stats' && e.reason === 'fallback' && e.compressing === false,
+        ),
+      )
+
+      events.length = 0
+      feed.run('again')
+      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+      expect(events.some((e) => e.type === 'context_stats' && e.reason === 'fallback')).toBe(true)
+
+      const file = await waitForSessionFile(dir, (text) => text.includes('[上下文压缩]'))
+      expect(file).toContain('[上下文压缩]')
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('reports a manual compaction as busy while a run is active', async () => {
+    const dir = configDir()
+    seedSession(dir)
+    const server = await startServer((body, res) =>
+      sseAnswer(res, body.includes('上下文压缩器') ? 'summary' : 'done'),
+    )
+    try {
+      const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
+      feed.run('next')
+      const outcome = await feed.compactOutcome()
+      expect(outcome).toMatchObject({ ok: false, reason: 'busy' })
+      // Let the run finish before afterAll deletes the session directory: the
+      // kernel writes the JSONL asynchronously and would otherwise race the rm.
+      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+      await waitForSessionFile(dir, () => true)
+    } finally {
+      await server.close()
+    }
+  })
+})

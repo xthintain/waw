@@ -1,0 +1,5 @@
+{
+  "name": "@desktop/backend",
+  "private": true,
+  "description": "桌面后端，按能力拆成独立包。不进入仓库根 pnpm workspace，前端以后再拆。"
+}

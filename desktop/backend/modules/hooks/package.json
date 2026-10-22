@@ -1,0 +1,14 @@
+{
+  "name": "@desktop/hooks",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@desktop/shared": "workspace:*",
+    "@desktop/shared-types": "workspace:*",
+    "@desktop/tool": "workspace:*",
+    "@desktop/workspace": "workspace:*"
+  }
+}

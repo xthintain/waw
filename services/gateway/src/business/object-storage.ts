@@ -203,10 +203,25 @@ class MinioObjectStorage implements ObjectStorage {
   }
 
   private async ensureBucket(log: Logger): Promise<void> {
-    const exists = await this.client.bucketExists(this.cfg.bucket)
-    if (!exists) {
-      await this.client.makeBucket(this.cfg.bucket, '')
-      log.info({ bucket: this.cfg.bucket }, 'minio bucket created')
+    try {
+      const exists = await this.client.bucketExists(this.cfg.bucket)
+      if (!exists) {
+        await this.client.makeBucket(this.cfg.bucket, '')
+        log.info({ bucket: this.cfg.bucket }, 'minio bucket created')
+      }
+    } catch (err) {
+      // MinIO 可选：启动期探活失败不得 reject 为 unhandledRejection 打崩 gateway。
+      // 仅记日志降级；后续 put/get 等操作各自 await this.ready（本 Promise 已 resolve）
+      // 并由其调用方如实上报真实错误，不掩盖运行期故障。
+      log.warn(
+        {
+          bucket: this.cfg.bucket,
+          endpoint: this.cfg.endPoint,
+          err: err instanceof Error ? err.message : String(err),
+          event: 'objectStorage.init.degraded',
+        },
+        'minio unreachable at init; bucket not pre-created',
+      )
     }
   }
 

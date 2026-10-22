@@ -1,0 +1,26 @@
+{
+  "id": "host",
+  "kind": "host",
+  "dependsOn": [
+    "agent",
+    "bdy",
+    "context",
+    "git",
+    "goals",
+    "llm-compat",
+    "llm-hub",
+    "ocr",
+    "plans",
+    "plugin",
+    "pursuit",
+    "remote",
+    "scheduler",
+    "session",
+    "settings",
+    "shared",
+    "shared-types",
+    "tool",
+    "workflow",
+    "workspace"
+  ]
+}

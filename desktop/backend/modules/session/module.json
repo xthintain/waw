@@ -1,0 +1,5 @@
+{
+  "id": "session",
+  "kind": "capability",
+  "dependsOn": ["agent", "git", "host", "llm-hub", "shared", "shared-types"]
+}

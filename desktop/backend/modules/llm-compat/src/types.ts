@@ -1,0 +1,127 @@
+/** cc-switch apiFormat → agent wire 协议 */
+export type LlmWireFormat =
+  'openai_chat' | 'anthropic_messages' | 'openai_responses' | 'gemini_native'
+
+/** 推理强度（与 shared-types LlmReasoningEffort 对齐） */
+export type LlmReasoningEffort = 'off' | 'low' | 'medium' | 'high'
+
+/** 认证策略（移植自 cc-switch AuthStrategy） */
+export type LlmAuthStrategy = 'anthropic' | 'bearer' | 'claude_auth' | 'google' | 'google_oauth'
+
+export interface LlmProviderPreset {
+  id: string
+  name: string
+  websiteUrl: string
+  apiKeyUrl?: string
+  category?: string
+  baseUrl: string
+  defaultModel: string
+  wireFormat: LlmWireFormat
+  authStrategy: LlmAuthStrategy
+  /** cc-switch apiKeyField 映射 */
+  apiKeyField?: 'ANTHROPIC_AUTH_TOKEN' | 'ANTHROPIC_API_KEY'
+  modelsUrl?: string
+  isOfficial?: boolean
+  icon?: string
+  iconColor?: string
+  /** 自托管：安装时必须由用户填写 Base URL，preset.baseUrl 仅作占位示例 */
+  requiresBaseUrl?: boolean
+}
+
+/** 运行时供应商配置（Hub 持久化） */
+export interface LlmProviderProfile {
+  id: string
+  name: string
+  presetId?: string
+  baseUrl: string
+  /** 明文仅服务端使用；列表 API 脱敏 */
+  apiKey?: string
+  model: string
+  wireFormat: LlmWireFormat
+  authStrategy: LlmAuthStrategy
+  temperature: number
+  websiteUrl?: string
+  category?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface LlmStreamText {
+  type: 'text'
+  text: string
+}
+
+export interface LlmStreamThinking {
+  type: 'thinking'
+  text: string
+}
+
+export interface LlmStreamToolCall {
+  type: 'tool_call'
+  tool: string
+  args: unknown
+  callId: string
+}
+
+export type LlmStreamItem = LlmStreamText | LlmStreamThinking | LlmStreamToolCall
+
+/** OpenAI / vLLM Chat Completions 的 user content 块。Vision 走 image_url.url（data URL 或 http）。 */
+export type LlmUserContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string; detail?: string } }
+
+export type LlmUserContent = string | LlmUserContentPart[]
+
+export type LlmMessage =
+  | { role: 'user'; content: LlmUserContent }
+  | {
+      role: 'assistant'
+      content?: string
+      tool_calls?: Array<{
+        id: string
+        type?: 'function'
+        function: { name: string; arguments: string }
+      }>
+    }
+  | { role: 'tool'; tool_call_id: string; content: string }
+
+export interface LlmOpenAiTool {
+  type: 'function'
+  function: {
+    name: string
+    description?: string
+    /** vLLM / OpenAI strict tool calling；wire 层会默认补 true */
+    strict?: boolean
+    parameters: Record<string, unknown>
+  }
+}
+
+export interface LlmWireContext {
+  profile: LlmProviderProfile
+  messages: LlmMessage[]
+  signal: AbortSignal
+  tools?: LlmOpenAiTool[]
+  /**
+   * 显式 tool_choice；不传则按 messages 推断（执行类 → required，闲聊/tool 回喂 → auto）。
+   * @see inferToolChoice
+   */
+  toolChoice?: 'auto' | 'required' | 'none'
+  reasoningEffort?: LlmReasoningEffort
+  systemPrompt?: string
+  /**
+   * 正文是否随 chunk 直播，而非挂起到回合结束。
+   * 默认 false（agent-service 用挂起，把工具轮前的规划句收成 thinking）；
+   * 终端/实时 UI 设为 true 时，最终正文逐 chunk 产出。
+   */
+  streamContent?: boolean
+}
+
+export interface LlmWireAdapter {
+  readonly wireFormat: LlmWireFormat
+  stream(ctx: LlmWireContext): AsyncIterable<LlmStreamItem>
+}
+
+export interface ResolvedLlmEndpoint {
+  url: string
+  wireFormat: LlmWireFormat
+}

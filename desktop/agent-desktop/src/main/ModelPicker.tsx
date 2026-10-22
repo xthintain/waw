@@ -1,0 +1,187 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { tuiFetchLlm } from '../agent/tui-bridge'
+import { activateModel, useLlmHub } from '../llm/store'
+import { useDesktop } from '../store'
+import type { DesktopModel, DesktopProvider } from '../llm/types'
+
+function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`
+  if (n >= 1000) return `${Math.round(n / 1000)}k`
+  return String(n)
+}
+
+type Group = {
+  provider: DesktopProvider
+  models: DesktopModel[]
+}
+
+function useModelGroups(): Group[] {
+  const hub = useLlmHub()
+  return useMemo(() => {
+    const list: Group[] = []
+    for (const provider of hub.providers) {
+      const models = hub.models.filter((item) => item.providerId === provider.id)
+      if (models.length === 0) continue
+      list.push({ provider, models })
+    }
+    return list
+  }, [hub.providers, hub.models])
+}
+
+export function ModelPickerMenu({ onPicked }: { onPicked?: () => void }) {
+  const hub = useLlmHub()
+  const groups = useModelGroups()
+
+  if (groups.length === 0) {
+    return <p className="model-picker-empty">尚未配置模型</p>
+  }
+
+  return (
+    <>
+      {groups.map(({ provider, models }) => (
+        <div key={provider.id} className="model-picker-group">
+          <div className="model-picker-group-label">{provider.name}</div>
+          <ul>
+            {models.map((model) => {
+              const selected = model.id === hub.activeModelId
+              const available = model.enabled
+              return (
+                <li key={model.id}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    className={
+                      selected
+                        ? 'model-picker-option on'
+                        : available
+                          ? 'model-picker-option'
+                          : 'model-picker-option off'
+                    }
+                    disabled={!available}
+                    onClick={() => {
+                      if (!available) return
+                      void activateModel(model.id).then(() => onPicked?.())
+                    }}
+                  >
+                    <span className="model-picker-option-main">
+                      <strong>{model.label || model.modelId}</strong>
+                      <span className="model-picker-option-id">{model.modelId}</span>
+                    </span>
+                    <span className="model-picker-option-side">
+                      <span>{formatTokens(model.contextTokens)}</span>
+                      <i
+                        className={available ? 'dot on' : 'dot'}
+                        title={available ? '可用' : '已禁用'}
+                      />
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ))}
+    </>
+  )
+}
+
+export function ModelPicker() {
+  const hub = useLlmHub()
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  const active = hub.models.find((item) => item.id === hub.activeModelId) ?? null
+  const activeProvider = active ? hub.providers.find((item) => item.id === active.providerId) : null
+
+  useEffect(() => {
+    if (!open) return
+    const onPointer = (event: MouseEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const label = active
+    ? active.label || active.modelId
+    : hub.models.length === 0
+      ? '无模型'
+      : '选择模型'
+
+  return (
+    <div className="model-picker" ref={rootRef}>
+      <button
+        type="button"
+        className="model-picker-trigger"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={activeProvider ? `${activeProvider.name} · ${label}` : label}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="model-picker-name">{label}</span>
+        {active ? (
+          <span className="model-picker-meta">{formatTokens(active.contextTokens)}</span>
+        ) : null}
+        <span className="model-picker-chevron" data-open={open ? '1' : '0'}>
+          ▾
+        </span>
+      </button>
+
+      {open ? (
+        <div className="model-picker-menu" role="listbox" aria-label="模型">
+          <ModelPickerMenu onPicked={() => setOpen(false)} />
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export function ModelPickerDialog() {
+  const hub = useLlmHub()
+  const { dispatch } = useDesktop()
+  const [hostModel, setHostModel] = useState<string | null>(null)
+  const active = hub.models.find((item) => item.id === hub.activeModelId) ?? null
+  const provider = active ? hub.providers.find((item) => item.id === active.providerId) : null
+
+  useEffect(() => {
+    void tuiFetchLlm().then((snap) => setHostModel(snap?.model ?? null))
+  }, [hub.activeModelId])
+
+  return (
+    <>
+      <h2 id="desk-dialog-title">选择模型</h2>
+      {active ? (
+        <p className="model-dialog-current">
+          当前：{provider ? `${provider.name} · ` : ''}
+          {active.label || active.modelId}
+          <span>{formatTokens(active.contextTokens)}</span>
+        </p>
+      ) : (
+        <p className="model-dialog-current">尚未选择模型</p>
+      )}
+      {hostModel ? (
+        <p className="model-dialog-current settings-hint">TUI 运行时：{hostModel}（下一轮生效）</p>
+      ) : null}
+      <div className="model-dialog-list" role="listbox" aria-label="模型">
+        <ModelPickerMenu onPicked={() => dispatch({ type: 'dialog', dialog: null })} />
+      </div>
+      <div className="modal-actions">
+        <button
+          type="button"
+          className="btn ghost"
+          onClick={() => dispatch({ type: 'dialog', dialog: null })}
+        >
+          关闭
+        </button>
+      </div>
+    </>
+  )
+}

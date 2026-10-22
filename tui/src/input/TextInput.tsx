@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Box, Text } from 'ink'
+import { strWidth } from '../lib/ea-width.js'
 
 /** A blinking caret. Timers only run in a real TTY; tests see a steady caret. */
 function useBlink(): boolean {
@@ -11,30 +12,83 @@ function useBlink(): boolean {
   return on
 }
 
+/** The last characters of `text` that fit in `width` display columns. */
+function tail(text: string, width: number): string {
+  if (width <= 0) return ''
+  let out = ''
+  for (let i = text.length - 1; i >= 0; i--) {
+    const ch = text[i]!
+    const next = ch + out
+    if (strWidth(next) > width) break
+    out = next
+  }
+  return out
+}
+
+/** The first characters of `text` that fit in `width` display columns. */
+function head(text: string, width: number): string {
+  if (width <= 0) return ''
+  let out = ''
+  for (const ch of text) {
+    if (strWidth(out + ch) > width) break
+    out += ch
+  }
+  return out
+}
+
 /**
  * The prompt line. Purely presentational — the App owns the reducer and the
  * keyboard routing; this renders the editable buffer with the caret at `cursor`
  * and (when a palette is open) a small `…` gutter hint.
+ *
+ * Only one row tall at ANY width: `❯`, the caret and the palette hint are
+ * fixed-width, and a buffer longer than the row is windowed around the caret
+ * (tail of what is behind it, head of what is ahead of it) instead of letting
+ * Yoga fold the prompt into several rows and push the caret off screen.
  */
 export function TextInput({
   value,
   cursor,
   palette,
+  columns,
 }: {
   value: string
   cursor: number
   palette: string | null
+  /** Terminal width. Undefined (pipe / harness) ⇒ render the whole buffer. */
+  columns?: number
 }) {
   const blink = useBlink()
   const before = value.slice(0, cursor)
   const after = value.slice(cursor)
+  const hint = palette ? ` ┃ ${palette}` : ''
+  // paddingX(1) + `❯ ` + caret + the palette hint.
+  const avail =
+    columns === undefined
+      ? Number.MAX_SAFE_INTEGER
+      : Math.max(1, columns - 2 - 2 - 1 - strWidth(hint))
+
+  // The caret must stay visible, so what follows it only ever takes the right
+  // half of the room; the rest shows the TAIL of what was typed (the typing
+  // edge is the interesting part of a long buffer).
+  const shownAfter = columns === undefined ? after : head(after, Math.floor(avail / 2))
+  const shownBefore = columns === undefined ? before : tail(before, avail - strWidth(shownAfter))
+
   return (
     <Box paddingX={1}>
-      <Text color="#45E0C0">❯ </Text>
-      <Text>{before}</Text>
-      <Text color="#45E0C0">{blink ? '▊' : ' '}</Text>
-      <Text>{after}</Text>
-      {palette ? <Text color="#5B6B80"> ┃ {palette}</Text> : null}
+      <Box flexShrink={0}>
+        <Text color="#45E0C0">❯ </Text>
+      </Box>
+      <Text wrap="truncate">{shownBefore}</Text>
+      <Box flexShrink={0}>
+        <Text color="#45E0C0">{blink ? '▊' : ' '}</Text>
+      </Box>
+      <Text wrap="truncate">{shownAfter}</Text>
+      {palette ? (
+        <Box flexShrink={0}>
+          <Text color="#5B6B80">{hint}</Text>
+        </Box>
+      ) : null}
     </Box>
   )
 }
