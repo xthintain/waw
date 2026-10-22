@@ -25,7 +25,7 @@ WebUI AI Agent 工作区：多用户/团队在浏览器创建、配置、运行 
 | LLM 接入      | **`@waw/llm-compat` 包**：多供应商兼容层（openai_chat / openai_responses / anthropic_messages / 预留 gemini_native）+ 推理强度（reasoning）与采样参数方言      |
 | Feature Flags | Unleash（可选容器）                                                                                                                                            |
 | 构建          | Vite + tsc + pnpm（Q71 门槛，最少依赖；pnpm-workspace `allowBuilds` 白名单）                                                                                   |
-| 工程          | pnpm workspace / ESLint+Prettier 严格 / Vitest / Conventional Commits + commitlint / CI（`.github/workflows/ci.yml`）                                          |
+| 工程          | pnpm workspace / ESLint+Prettier 严格 / Vitest / Conventional Commits + commitlint / 本地 lint+test（CI 已移除，无 `.github/`）                                |
 
 **偏离规范默认**：后端架构（微服务，默认模块化单体）、配置管理（Nacos，默认 .env）、仓库组织（Monorepo，默认 Polyrepo）、前端渲染（CSR，默认 SSR）。均为用户明确指定或落在 Q7 适用场景，详见 project-principles.md「偏离默认项汇总」。
 
@@ -33,33 +33,35 @@ WebUI AI Agent 工作区：多用户/团队在浏览器创建、配置、运行 
 
 pnpm workspace（`pnpm-workspace.yaml`：`services/*` `web` `tui` `packages/*`）：
 
-| 目录                         | 角色                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `services/gateway`           | 唯一浏览器入口：静态 SPA（`WEB_DIST`）+ `/api` 反代 + 同源 `/agent` WS 反代（50ms token 合并）+ 上传（`api/uploads`）+ JWT 校验                                                                                                                                                                                                                                                                                                                                                          |
-| `services/agent-service`     | agent 运行时核心（体积最大，见下）                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `services/auth-service`      | 本地账号 + OAuth2（stub）+ JWT 签发/刷新/轮换；仅经 gateway 访问                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `services/workspace-service` | **预留空壳**（仅 README），会话/项目/工具/记忆管理未来迁入                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `web`                        | React dashboard：`pages`（chat/sessions/models/plugins/workflows/settings/login）+ `stores`（auth/chat-messages/live-runs/workflow-run/ui）+ `components`（chat/models/plugins/workflows/remote/ui）+ `lib/slash`（/plan /goal 等斜杠命令）                                                                                                                                                                                                                                              |
-| `tui`                        | **独立 CLI agent**（`@waw/tui`，2026-09 起不再连平台）：Ink 7 + React 19；进程内 agent 内核（fork 自 agent-service@8cce5c34，`tui/src/agent/` 独立演进）——直连 LLM（`~/.waw/tui/config.json` + `WAW_LLM_*`，无 key 降级 stub 演示）、pwsh 工具（shell/fs/ask_human）、HITL、会话 JSONL 落盘与 `/resume`；`<Static>` scrollback + grok-build 工具块；斜杠命令 `/new /resume /clear /help /tools`；ToolRegistry 即插件接口，详见 `docs/tui.md`                                             |
-| `packages/shared-types`      | **前后端契约唯一权威**：`AgentStreamEvent`/`AgentControlMessage`/`SessionMessage`/`ToolDefinition`/`WorkflowNode`/`Attachment`/LLM Hub DTO 等（改协议先改这里）                                                                                                                                                                                                                                                                                                                          |
-| `packages/llm-compat`        | 各供应商 wire 格式 / auth / endpoint / presets（cc-switch 思路精简版），被 agent-service 与 tui（fork 后的 `tui/src/agent/llm.ts`）依赖                                                                                                                                                                                                                                                                                                                                                  |
-| `packages/dev-runtime`       | **跨平台本地编排**（非 Docker）：嵌入式 Postgres 二进制 + 多服务子进程 + 单入口 :8787 反代（`runtime-state` `proxy` `processes`）                                                                                                                                                                                                                                                                                                                                                        |
-| `packages/logger`            | `@waw/logger`：pino + Nest logging interceptor + 循环落盘（http.interceptor）                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `native/waw-remote-agent`    | Go 远端无 UI 工具面：worker（stdio / WS 逆连 `--dial-ws`）与 daemon 双进程 supervisor；不调 LLM、不持 API Key                                                                                                                                                                                                                                                                                                                                                                            |
-| `native/bdy-core`            | **工程树内核**（Go，模块名 `baiduyunStorage`，无 CLI）：百度网盘版本存储 + 本地内容寻址仓库 `bdynd`。agent-service spawn `dist/bdy-core`，走 stdin/stdout 4 字节大端长度前缀 JSON-RPC；无独立端口/systemd unit。详见下节                                                                                                                                                                                                                                                                 |
-| `desktop/`                   | **非 pnpm workspace 成员**：vendor 的微软 VS Code（`desktop/vscode`，clone 上游）承载 web-agent 扩展宿主，拥有独立构建/测试链。**其中 `src/vs/platform/webAgent/`（21 文件）+ `src/vs/workbench/contrib/webAgent/`（7 文件）+ `src/vs/platform/agentHost/node/webAgent*.ts` 是本项目自研代码**（工具注册表/工具契约、memory/plan/goal 工具、workspace fs 工具、进程与 worktree 管理、模型与设置视图），叠加在上游 VS Code 上。改这些文件等于改上游树，注意与上游 diff 和后续 rebase 成本 |
-| `scripts/`                   | 部署（`deploy-local-domain*.sh` `restart-backend.sh`）、smoke（`*-smoke.mjs`）、win（见下）                                                                                                                                                                                                                                                                                                                                                                                              |
-| `infra/`                     | `docker-compose.yml`（可选完整栈：PG/Redis/Nacos/MinIO/Unleash）、`docker-compose.prod.yml`（正式+nginx）、`systemd/`、`nginx/`、`k8s/`                                                                                                                                                                                                                                                                                                                                                  |
+| 目录                         | 角色                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `services/gateway`           | 唯一浏览器入口：静态 SPA（`WEB_DIST`）+ `/api` 反代 + 同源 `/agent` WS 反代 + 上传（`api/uploads`）+ JWT 校验                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `services/agent-service`     | agent 运行时核心（体积最大，见下）；WS 侧 50ms 合并同类 token 帧（`api/token-coalesce.ts`）                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `services/auth-service`      | 本地账号 + OAuth2（stub）+ JWT 签发/刷新/轮换；仅经 gateway 访问                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `services/workspace-service` | **预留空壳**（仅 README），会话/项目/工具/记忆管理未来迁入                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `web`                        | React dashboard（CSR 路由：`/` `/sessions` `/workflows` `/plugins` `/settings` `/trees` `/trees/chat`）：`pages`（chat/sessions/plugins/workflows/settings/login）+ `components/engineering-tree`（工程树全屏页）+ `stores`（auth/chat-messages/live-runs/workflow-run/engineering-tree/ui）+ `lib/slash`（`/goal /plan /loop /btw /workflow /subagent` 与 `$` 面板）                                                                                                                                                                               |
+| `tui`                        | **独立 CLI agent**（`@waw/tui`，2026-09 起不再连平台）：Ink 7 + React 19；进程内 agent 内核（fork 自 agent-service@8cce5c34，`tui/src/agent/` 独立演进）——直连 LLM（`~/.waw/tui/config.json` + `WAW_LLM_*`，无 key 降级 stub 演示）、pwsh 工具（shell/fs/ask_human）、HITL、会话 JSONL 落盘与 `/resume`；`<Static>` scrollback + grok-build 工具块；斜杠命令 `/new /resume /clear /help /tools`；ToolRegistry 即插件接口，详见 `docs/tui.md`                                                                                                        |
+| `packages/shared-types`      | **前后端契约唯一权威**：`AgentStreamEvent`/`AgentControlMessage`/`SessionMessage`/`ToolDefinition`/`WorkflowNode`/`Attachment`/LLM Hub DTO 等（改协议先改这里）                                                                                                                                                                                                                                                                                                                                                                                     |
+| `packages/llm-compat`        | 各供应商 wire 格式 / auth / endpoint / presets（cc-switch 思路精简版），被 agent-service 与 tui（fork 后的 `tui/src/agent/llm.ts`）依赖                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `packages/dev-runtime`       | **跨平台本地编排**（非 Docker）：嵌入式 Postgres 二进制 + 多服务子进程 + 单入口 :8787 反代（`runtime-state` `proxy` `processes`）                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `packages/logger`            | `@waw/logger`：pino + Nest logging interceptor + 循环落盘（http.interceptor）                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `native/waw-remote-agent`    | Go 远端无 UI 工具面：worker（stdio / WS 逆连 `--dial-ws`）与 daemon 双进程 supervisor；不调 LLM、不持 API Key                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `native/bdy-core`            | **工程树内核**（Go，模块名 `baiduyunStorage`，无 CLI）：百度网盘版本存储 + 本地内容寻址仓库 `bdynd`。agent-service spawn `dist/bdy-core`，走 stdin/stdout 4 字节大端长度前缀 JSON-RPC；无独立端口/systemd unit。详见下节                                                                                                                                                                                                                                                                                                                            |
+| `desktop/`                   | **非 pnpm workspace 成员**：vendor 的微软 VS Code（`desktop/vscode`，clone 上游）承载 web-agent 扩展宿主，拥有独立构建/测试链。**其中 `src/vs/platform/webAgent/`（21 文件）+ `src/vs/workbench/contrib/webAgent/`（7 文件）+ `src/vs/platform/agentHost/node/webAgent*.ts` 是本项目自研代码**（工具注册表/工具契约、memory/plan/goal 工具、workspace fs 工具、进程与 worktree 管理、模型与设置视图），叠加在上游 VS Code 上。改这些文件等于改上游树，注意与上游 diff 和后续 rebase 成本。根 ESLint 只纳入上述 webAgent 子树，其余上游目录被 ignore |
+| `scripts/`                   | 部署（`deploy-local-domain*.sh` `restart-backend.sh`）、smoke（`*-smoke.mjs`）、win（见下）                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `tools/pdb/`                 | **非 workspace 成员**的 pwsh + node-pty 交互式 CLI 调试器（ConPTY 整屏快照/回放）；自带 `package-lock.json`，需在其目录单独 `npm install`                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `infra/`                     | `docker-compose.yml`（可选完整栈：PG/Redis/Nacos/MinIO/Unleash）、`docker-compose.prod.yml`（正式+nginx）、`systemd/`、`nginx/`、`k8s/`                                                                                                                                                                                                                                                                                                                                                                                                             |
 
-agent-service（`services/agent-service/src`）按 `api / business / shared / config` 分层（120+ 文件，**业务集中在 `business/`**）：
+agent-service（`services/agent-service/src`）按 `api / business / shared / config` 分层（200+ 文件，**业务集中在 `business/`**）：
 
-- `agents/`：runner（可中断 async generator 主循环）、system prompt 构建、`tool-approval-hitl`
-- `business/tools/`：**内置工具族**（`shell-exec` `web-search` `http-fetch` `plan` `goal` `memory` `e2b-sandbox` `envd-manage` `browser-use` `read-image` `subagent` `workflow.*` `remote-agent-daemon` 等 40+）+ `tool-registry`/`tool-executor`（MCP 标准 `ToolDefinition`）
-- `business/plugin-hub/`：外部插件（MCP stdio / skill）市场注册与激活（`search_tools` / `load_tools` 广告解耦）
+- `agents/`：runner（可中断 async generator 主循环）、system prompt 构建、`tool-approval-hitl`、turn-end 契约
+- `api/`：HTTP controller + 两个 WS gateway（`agent.gateway.ts` 对话、`remote-agent.gateway.ts` 远端逆连）；只做入参/鉴权/转发，业务在 `business/`
+- `business/tools/`：**内置工具族**（`shell-exec` `web-search` `http-fetch` `plan` `goal` `memory` `e2b-sandbox` `envd-manage` `browser-use` `read-image` `subagent` `present` `workflow.*` `remote-agent-daemon` `workspace-fs` 等 40+）+ `tool-registry`/`tool-executor`（MCP 标准 `ToolDefinition`）
+- `business/plugin-hub/`：外部插件（MCP stdio / skill / hook）市场注册与激活（`search_tools` / `load_tools` 广告解耦）
 - `business/llm-hub/`：模型供应商/模型管理（file 或 Prisma 存储）
-- `business/workflow/` → 独立 `workflow/` 域：`graph/`（validate/layers/patch/fill-slots）、`nodes/kinds`（node 唯一源 def+execute）、`runner/`（execute-graph）、`worker/`（per-run worker 子进程，父进程只编排；单测可 `WORKFLOW_INLINE=1`）
+- `workflow/`（与 `business/` 同级）：`graph/`（validate/layers/patch/fill-slots）、`nodes/kinds`（node 唯一源 def+execute）、`runner/`（execute-graph）、`worker/`（per-run worker 子进程，父进程只编排；单测可 `WORKFLOW_INLINE=1`）
 - `business/session/`：conversation-memory（L1 内存 → L2 Redis 防抖 → 落 PG）、计划/目标（session-plan/session-goal）
-- `business/remote/`：远端 agent RPC、SSH、token 管理
+- 其他业务域：`business/context/`（上下文压缩）、`business/goals|plans|pursuit/`（Plan/Goal HITL 续跑）、`business/ocr/`、`business/scheduler/`、`business/settings/`、`business/workspaces/`、`business/hooks/`、`business/git/`、`business/mcp/`、`business/remote/`（SSH/token）
 - `shared/`：`jwt-auth.guard` `ws-auth` `action-queue`（运行中插队重发）`run-shell`（shell 执行 + HITL 审批）`redis` `logger` 等横切件
 
 ## 工程树与 bdy-core
@@ -73,8 +75,16 @@ agent-service（`services/agent-service/src`）按 `api / business / shared / co
 - **stdout 专用于 RPC 帧**，Go 侧只能在 stderr 打 pino 形 JSON 日志（`service=bdy-core`），Node 侧按白名单过滤后才转存。
 - **跨存储一致性靠 restore saga**：`<root>/.bdynd/agent-restore-saga.json` 维护 `prepared → conversation_committed → native_committed` 三阶段，跨越 `.bdynd` 文件与 conversation memory；重启后 `tree.restore.recover` 决定补完或回滚。恢复期间拒绝 snapshot/add/netdisk 写。
 - 快照本地持久化后立即返回，网盘上传后台串行；同步审计落 `.bdynd/timeline/index.sqlite` 的 `sync_audit` 表。
-- 构建：`pnpm build:bdy-core`（产物 `dist/bdy-core`，可用 `BDY_CORE_BIN` 覆盖）。Go 测试不在 `pnpm test` 内：`cd native/bdy-core && go test ./...`。
+- 构建：`pnpm build:bdy-core`（产物 `dist/bdy-core`，可用 `BDY_CORE_BIN` 覆盖）。Go 测试不在 `pnpm test` 内：`go -C native/bdy-core test ./...`。
 - **信任边界**：`--token` 会被传递但 Go 侧 `handle` 不校验，安全性依赖「只有本机 agent-service 能 spawn 该子进程」，不要把 bdy-core 暴露成网络服务。
+
+## 请求与运行链路（新增功能落点）
+
+- **HTTP 新增接口**：`web/src/services/api.ts`（或对应 service）→ gateway `src/api/*.controller.ts`（`JwtAuthGuard` 校验；多数目录接口用通用 forward）→ agent-service `src/api/*.controller.ts` → `business/*` service → Prisma。gateway 只做校验/转发，不写业务；新 DTO/事件先落 `@waw/shared-types`。
+- **一次对话 run**：浏览器连 `ws(s)://<host>/agent?token=<access jwt>`（gateway 同源反代）→ agent-service `api/agent.gateway.ts` 校验 token 绑定 userId → `run` 到达生成 `requestId`，先回 `tool_call{tool:'session'}` 绑定前端 → `agents/agent-runner.ts` 循环「LLM 流式 → tool_call → `tool-executor`/HITL → 回喂」→ 事件经 `AgentStreamEvent` 推回。
+- **控制消息**：`interrupt` 按 requestId 取消 AbortController；`hitl_response` 解锁 `pendingHitl`；`sync` 重连补发 `memory_sync` + activeRun；`resume` 从 checkpoint 续跑。**disconnect 不杀 run**：只卸下推送 socket，run 后台继续，重连靠 `sync` 对齐运行态与半截消息。
+- **持久化**：agent-service Prisma 有 `WawSession` / `WawSessionMemory` / `WawSessionRun` / `WawLlm*` / `WawWorkspace*` / `WawWorkflow*` / `WawPlugin*` 等；auth-service 只有 `User`。运行中半截助手按 400ms 防抖落盘。
+- **本地数据目录**（均 gitignore）：`data/`（uploads、plugins、runs、ocr、image-b64-cache）、`.waw/`（嵌入式 PG、plans、bdy 配置、runtime.json）、工作区内的 `.bdynd/`。
 
 ## 数据与协议要点
 
@@ -95,21 +105,25 @@ pnpm db:init / pnpm db:serve       # 仅数据库：一次性初始化 / 常驻�
 pnpm dev                           # 高级热重载：gateway:3000 agent:3001 auth:3002 web:5173（需外部 PG）
 pnpm dev:backend / pnpm restart:backend
 pnpm build                         # 构建全部 workspace（agent/auth build 内含 prisma generate）
-pnpm test                          # 全部测试（Vitest）
+pnpm test                          # 全部测试（= pnpm -r test；不含 Go 与 desktop/vscode）
 pnpm --filter <pkg> test           # 单个 workspace 测试
 pnpm --filter <pkg> test -- <file> # 单个测试文件（如 pnpm --filter @waw/agent-service test -- workflow-runner.test.ts）
+pnpm --filter @waw/web test -- test/chat-page.test.tsx   # web（jsdom）
+pnpm --filter @waw/tui test -- test/reducer.test.ts      # tui（node 环境）
+pnpm --filter @waw/agent-service build                    # 只重建后端产物（部署/需要 dist 时）
+pnpm --filter @waw/shared-types build && pnpm --filter @waw/llm-compat build  # 改共享包后
 pnpm lint / pnpm typecheck / pnpm format:check
 pnpm deploy:domain                 # 本机生产部署（systemd user，见下；非用户明确要求不得执行）
 pnpm build:remote-agent            # 原生 Go 远端 agent（native/waw-remote-agent/build.sh）
 pnpm build:bdy-core                # 原生 Go 工程树内核（native/bdy-core/build.sh → dist/bdy-core）
-cd native/bdy-core && go test ./...  # Go 侧测试（不在 pnpm test 范围内）
+go -C native/bdy-core test ./...   # Go 侧测试（不在 pnpm test 范围内）
 pnpm smoke:slash | smoke:stream | smoke:compress | smoke:format   # 端到端 smoke 脚本
 pnpm --filter @waw/tui start      # 独立 CLI agent（需交互式终端；先 build；无后端依赖）
 ```
 
 Workspace 包名：`@waw/gateway` `@waw/agent-service` `@waw/auth-service` `@waw/workspace-service` `@waw/web` `@waw/tui` `@waw/shared-types` `@waw/llm-compat` `@waw/dev-runtime` `@waw/logger`（waw = webui-agent-workspace）。
 
-测试放各包 `test/`（vitest，node 环境为主；web 用 jsdom + Testing Library）。agent-service 测试可直接 `import` 业务模块；跑工作流 runner 单测用 `WORKFLOW_INLINE=1`。
+测试默认放各包 `test/`（vitest，node 环境为主；web 用 jsdom + Testing Library）。agent-service / tui / web 的 vitest 配置同时收集 `test/` 与被测模块同目录的 `src/**/*.test.ts`。agent-service 测试可直接 `import` 业务模块；跑工作流 runner 单测用 `WORKFLOW_INLINE=1`。
 
 ## 端口与部署约定（必须遵守）
 
@@ -122,9 +136,12 @@ Workspace 包名：`@waw/gateway` `@waw/agent-service` `@waw/auth-service` `@waw
 | 高级热重载       | http://127.0.0.1:5173/     | `pnpm dev`                                                                                                                             |
 | **Windows 单机** | http://127.0.0.1:8080/     | `scripts/win/waw-service.ps1`（计划任务 `WAW-Agent-Stack` 登录自启，无窗口 `run-hidden.vbs`；dist 进程崩溃自动重启，日志 `logs/win/`） |
 
+`pnpm start:local` 内部端口：entry `8787`；gateway / agent / auth / web 默认 `18000 / 18001 / 18002 / 18173`，被占用时自动顺延，实际值见 `.waw/runtime.json`。它用 `nest start --watch` + Vite 常驻，源码改动会自动重编译；只改共享包时先 `pnpm --filter @waw/shared-types build`（`start:local` 启动时已各构建一次）。浏览器一律走 8787（前端相对路径 `/api`、`/agent`）。
+
 - **禁止自动部署**：除非用户本轮明确说「部署 / 发布 / deploy」，不得启动 `deploy-local-domain*` 或等价流程；明确要求时用后台包装 `bash scripts/deploy-local-domain-bg.sh`（部署会重启后端 service、打断当前对话）。
 - **生产入口是 gateway :3000 单端口**（SPA + `/api` + 同源 `/agent` WS），不经过 nginx/TLS/域名反代。前端生产 env：`VITE_API_URL=/api`、WS 由页面 host 推导（相对路径），不要写 `https://` 或独立端口。
-- systemd user 单元：`waw-postgres`（`WAW_FORCE_EMBEDDED_PG=1`）、`waw-auth-service`、`waw-agent-service`、`waw-gateway`（`WEB_DIST=<repo>/web/dist`）。状态：`systemctl --user status waw.target`；服务日志：`/tmp/waw-logs/{gateway,agent,auth}.log`（被 /tmp 清理导致 209/STDOUT 时先 `mkdir -p /tmp/waw-logs` 再 restart）。
+- systemd user 单元：`waw-postgres`（`WAW_FORCE_EMBEDDED_PG=1`）、`waw-auth-service`、`waw-agent-service`、`waw-gateway`（`WEB_DIST=<repo>/web/dist`）。状态：`systemctl --user status waw.target`；服务日志走 journal：`journalctl --user -u waw-gateway -u waw-agent-service -u waw-auth-service -n 50 --no-pager`（旧文档里的 `/tmp/waw-logs/*.log` 已废弃，不要再按它排查）。
+- `infra/systemd/*.service` 内含仓库与 Node 的绝对路径；部署脚本只重写 Node 路径与 `waw-postgres` 的 ExecStart。仓库搬家后需同步改 unit，再 `systemctl --user daemon-reload && systemctl --user restart waw.target`。
 - 部署日志：`/tmp/waw-deploy/deploy-run.log`；PID：`/tmp/waw-deploy/deploy.pid`。
 - 健康检查：`curl http://127.0.0.1:300{0,1,2}/health` + `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/`。
 - 部署会重启 agent-service 致 WebSocket 断开，完成后刷新页面即可。部署前先确认是否有新改动需要重新部署（对比上次部署时间）。
@@ -135,7 +152,7 @@ Workspace 包名：`@waw/gateway` `@waw/agent-service` `@waw/auth-service` `@waw
 所有计划编写与代码更改走：**计划 → 确认 → 执行 → 验证**。
 
 - 实现功能前先呈现计划（目标、改动范围、涉及文件、影响面、回滚）获确认；小改动可豁免计划文档但仍先说明要做什么。
-- **大改动前必须** `codemap blast-radius --ref main .` 评估影响面，写入计划。
+- **大改动前必须** `codemap blast-radius --ref main .`（或 `codemap --diff --ref main` / `--importers <file> --depth 2`）评估影响面，写入计划；本机未安装 codemap 时用 `git diff --stat` + `rg` 查调用点替代。
 - 偏离计划时停下来同步，不擅自扩大范围。
 - 架构决策变更同步更新 `docs/project-principles.md` 并注明原因。
 - **产品 Plan 模式**（会话 TODO）见 `docs/plans/plan-mode.md`，与工程 `docs/plans/*.md` 计划文档区分；产品 Plan 落盘在 workspace `.waw/plans/`（模型只见 `currentTodo`），工程计划在 `docs/plans/` / `docs/superpowers/plans/`。
@@ -155,14 +172,15 @@ Agent 执行任务时，工具调用必须走**真正的 function-call / tool-ca
 
 以下为 Agent 执行 `shell_exec` / 文件读写时的行为约束，违反会导致冗余操作或内容损坏：
 
-- `shell_exec` 默认 cwd 已是仓库根目录。**禁止**再写 `cd /home/xthintain/projects/webui-agent-workspace` 或 `cd … && …`（本机上这条路径是另一环境的旧引用，不适用）。
+- `shell_exec` 默认 cwd 已是仓库根目录（本机为 `/home/xthintain/gitRepo/web-agent`）。**禁止**写绝对路径 `cd` 或 `cd … && …`。
 - 进子目录：用**相对路径**（如 `services/agent-service`），或 `shell_exec.cwd` 参数（须在可写根内），不要用绝对 `cd`。
 - **写文件 / 命令内容一律给原始文本**：真实换行、真实引号，直接写原样内容。**不要**自写转义序列（如 `\n`、`"`、`\\`）——工具协议 JSON 会自动处理引号转义。若发现内容出现字面量 `\n` 或 `"`，说明写错了，应改为原始字符。
 
 ## 编码规则与本机约定
 
 - 本仓库硬性工程规则（分层职责、文件 ≤800/1000 行、测试要求、统一配置/日志/错误处理等）见用户全局 `~/.claude/CLAUDE.md`；运行时/端口/排查规则见 `AGENTS.md`（冲突时以更严格者为准）。
-- **环境是 Windows 11 + pwsh**：终端命令用 PowerShell 语法（项目内 bash 脚本除外）。Windows 部署用 `scripts/win/`（无第三方依赖，MJS + PS1）；勿把 Windows 机当 Linux 用 systemd。
+- **双环境**：Linux（Fedora，fish）+ systemd user 部署；另有 Windows 11 + pwsh 单机路径（`scripts/win/`，无第三方依赖，MJS + PS1），Windows 上勿当 Linux 用 systemd。终端命令按当前 shell 调整；项目内 shell 脚本以 bash 为准，Windows 用对应 `.ps1`/`.mjs`。
+- **ESLint 硬规则**：禁止裸 `console`（用 `@waw/logger` / 前端 `web/src/shared/logger.ts`；仅 `main.ts`、`config/`、CLI、smoke 脚本例外）、禁止 `any`、禁止绝对路径与 `@/` `~/` 别名 import（一律相对路径或 `@waw/*` 包名）。`desktop/vscode` 只 lint 自研 webAgent 子树。
 - 排查 Bug 走 `AGENTS.md`「问题排查铁律」：先定性再定位、codemap 追依赖、沿链路逐层核实、证据支撑结论、修复后复现验证；上下文/运行态问题必须同时查服务端与前端两侧。
 
 ## codemap 使用约定
@@ -191,6 +209,15 @@ Agent 执行任务时，工具调用必须走**真正的 function-call / tool-ca
 | business（service）               | 业务逻辑、事务                    | 不处理 HTTP 格式           |
 | shared（logger/middleware/guard） | 横切关注点                        | 不含业务逻辑               |
 | config                            | 从环境/Nacos 读取配置             | —                          |
+
+## 文档地图
+
+- 运行/协议/数据流：`docs/architecture.md`
+- 技术决策与理由（Q 编号）：`docs/project-principles.md`
+- 本机部署与排障：`docs/deploy-local.md`
+- 工程计划（Q74）：`docs/plans/`（含专题 postmortem/reproduce）与 `docs/superpowers/plans|specs/`
+- TUI：`docs/tui.md`（另有 `tui-hub-ui.md`、`tui-input-design.md`）
+- 排查铁律/测试环境/端口：`AGENTS.md`
 
 ## 待决项（Learning contribution，需用户填写）
 
