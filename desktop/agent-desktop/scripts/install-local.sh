@@ -49,13 +49,17 @@ done
 
 # Desktop entry keyed by reverse-DNS app id (Wayland). No friendly-name
 # symlink: it showed up as a second identical application in the menu.
+#
+# `WEBKIT_DISABLE_DMABUF_RENDERER=1` works around a WebKitGTK DMABUF crash on
+# Wayland ("Error 71 (协议错误) dispatching to Wayland display"); XWayland is
+# unaffected, so the flag is harmless there and keeps native Wayland working.
 mkdir -p "$HOME/.local/share/applications"
 DESKTOP_FILE="$HOME/.local/share/applications/${APP_ID}.desktop"
 cat >"$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Categories=Development;Utility;
 Comment=WAW agent desktop shell
-Exec=$HOME/.local/bin/${APP_NAME}
+Exec=env WEBKIT_DISABLE_DMABUF_RENDERER=1 $HOME/.local/bin/${APP_NAME}
 Icon=${APP_ID}
 Name=${APP_NAME}
 Terminal=false
