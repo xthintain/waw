@@ -158,6 +158,12 @@ export interface RunParams {
    * are answered within the same run instead of being dropped.
    */
   actionQueue?: ActionQueue
+  /**
+   * Hard cap on model turns for this run (one turn = one LLM round plus the
+   * tools it requested). `cmd::subagent` uses it so a dispatched child cannot
+   * loop forever; the main conversation leaves it unset.
+   */
+  maxRounds?: number
 }
 
 export type { LlmMessage, LlmStreamItem, LlmOpenAiTool }

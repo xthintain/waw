@@ -15,6 +15,7 @@ import {
 } from '../local/history.js'
 import type { SessionMeta } from '../local/history.js'
 import type { RunParams, TurnSnapshot } from '../agent/types.js'
+import type { Scheduler } from '../agent/scheduler.js'
 import {
   isReasoningLevel,
   type Reasoning,
@@ -84,6 +85,11 @@ export type CompactOutcome = {
  * `createComposition(config)` so the app is driven by the agent runner.
  */
 export interface Feed {
+  /**
+   * In-process timers behind `cmd::scheduler`. The feed attaches the dispatcher
+   * (jobs start or enqueue a run); a host may inspect pending jobs.
+   */
+  scheduler: Scheduler
   /** Subscribe to streamed events. Returns an unsubscribe function. */
   subscribe(cb: (e: AgentEvent) => void): () => void
   /**
@@ -674,7 +680,8 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     },
   })
 
-  return {
+  const api: Feed = {
+    scheduler: kernel.scheduler,
     metrics() {
       // The values the kernel will ACTUALLY use (config, not a UI default).
       return {
@@ -1398,6 +1405,21 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
       }
     },
   }
+
+  // cmd::scheduler jobs fire through the SAME run slot as a user message: while
+  // a run is active the task joins its ActionQueue (answered within the turn),
+  // otherwise it starts a new run. A job created for another session is skipped
+  // and says so — the host has one active conversation, and silently running it
+  // here would put the wake-up in the wrong transcript.
+  kernel.scheduler.setDispatcher((task, job) => {
+    if (job.sessionId && job.sessionId !== sessionId) {
+      job.note = 'session is not active; wake-up skipped'
+      return
+    }
+    if (controller) queue?.push(task)
+    else api.run(task)
+  })
+  return api
 }
 
 /**

@@ -1,7 +1,7 @@
 import type { ToolRegistry } from '../../tool-registry.js'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
 import { runShell } from '../../run-shell.js'
-import { jsonResult, textResult, unsupported } from '../_result.js'
+import { jsonResult, textResult } from '../_result.js'
 
 const isWin = process.platform === 'win32'
 
@@ -23,10 +23,113 @@ mode：pick_one（默认）/ pick_many / confirm。allowSkip 可跳过。
 
 九宫格示例：layout=nine，9 张 image。对比示例：layout=list 或 css 把 .waw-gallery 改成两列。`
 
+export type SubagentTask = {
+  id?: string
+  prompt: string
+  system?: string
+  modelId?: string
+  maxRounds?: number
+}
+
+export type SubagentResult = {
+  id: string
+  ok: boolean
+  text?: string
+  error?: string
+}
+
+type BackgroundRun = {
+  runId: string
+  status: 'running' | 'done' | 'error'
+  results?: SubagentResult[]
+  error?: string
+  submittedAt: number
+  finishedAt?: number
+}
+
+const BG_TTL_MS = 10 * 60 * 1000
+
+function parseSubagentTasks(args: Record<string, unknown>): SubagentTask[] {
+  const out: SubagentTask[] = []
+  const one = args.task as Record<string, unknown> | undefined
+  if (one && typeof one === 'object') {
+    const prompt = String(one.prompt ?? '').trim()
+    if (prompt) {
+      out.push({
+        ...(one.id ? { id: String(one.id) } : {}),
+        prompt,
+        ...(one.system ? { system: String(one.system) } : {}),
+        ...(one.modelId ? { modelId: String(one.modelId) } : {}),
+        ...(typeof one.maxRounds === 'number' ? { maxRounds: one.maxRounds } : {}),
+      })
+    }
+  }
+  if (Array.isArray(args.tasks)) {
+    for (const raw of args.tasks) {
+      const t = raw as Record<string, unknown>
+      const prompt = String(t?.prompt ?? '').trim()
+      if (!prompt) continue
+      out.push({
+        ...(t.id ? { id: String(t.id) } : {}),
+        prompt,
+        ...(t.system ? { system: String(t.system) } : {}),
+        ...(t.modelId ? { modelId: String(t.modelId) } : {}),
+        ...(typeof t.maxRounds === 'number' ? { maxRounds: t.maxRounds } : {}),
+      })
+    }
+  }
+  return out
+}
+
 export function registerDesktopBrowserUiLlmTools(
   registry: ToolRegistry,
   ports: DesktopToolPorts,
 ): void {
+  const backgroundRuns = new Map<string, BackgroundRun>()
+  const sweepBackground = (): void => {
+    const now = Date.now()
+    for (const [id, run] of backgroundRuns) {
+      if (run.finishedAt && now - run.finishedAt > BG_TTL_MS) backgroundRuns.delete(id)
+    }
+  }
+  const runTasks = async (
+    tasks: SubagentTask[],
+    concurrency: number,
+    signal: AbortSignal,
+  ): Promise<SubagentResult[]> => {
+    const results = new Array<SubagentResult>(tasks.length)
+    let next = 0
+    const worker = async (): Promise<void> => {
+      while (next < tasks.length) {
+        const i = next++
+        const task = tasks[i]!
+        const id = task.id ?? `sub-${i + 1}`
+        if (signal.aborted) {
+          results[i] = { id, ok: false, error: 'aborted' }
+          continue
+        }
+        const out = await ports.subagent.run(
+          {
+            prompt: task.prompt,
+            system: task.system,
+            modelId: task.modelId,
+            maxRounds: task.maxRounds,
+          },
+          signal,
+        )
+        results[i] = {
+          id,
+          ok: out.ok,
+          ...(out.text ? { text: out.text } : {}),
+          ...(out.error ? { error: out.error } : {}),
+        }
+      }
+    }
+    const n = Math.max(1, Math.min(concurrency, tasks.length))
+    await Promise.all(Array.from({ length: n }, worker))
+    return results
+  }
+
   // Full browser-use CLI port from services/agent-service browser-use.tool.ts:
   // the script goes to the CLI on stdin, optional url is opened first.
   registry.upsert(
@@ -214,7 +317,7 @@ export function registerDesktopBrowserUiLlmTools(
       name: 'cmd::scheduler',
       category: 'cmd',
       description:
-        '设置定时器与目标任务：到时间自动唤醒当前对话执行目标任务（经服务端接口直接发送，不使用用户气泡）。action=schedule（默认）登记定时任务；action=cancel 取消；action=list 列出当前定时任务。到点若该会话已有运行中的对话，任务会自动入队排队（绝不覆盖、不丢失），等当前对话处理完再执行。',
+        '设置定时器与目标任务：到时间自动唤醒创建任务的会话执行目标任务。action=schedule（默认）登记定时任务；action=cancel 取消；action=list 列出当前定时任务。到点若该会话已有运行中的对话，任务会自动入队排队（绝不覆盖、不丢失），等当前对话处理完再执行。desktop 在 TUI host 进程内用定时器实现，host 关闭后不再触发。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -242,14 +345,51 @@ export function registerDesktopBrowserUiLlmTools(
         required: [],
       },
       usage:
-        '设置定时器与目标任务：每次到时间自动唤醒对话执行目标任务（不用用户气泡，经服务端接口直接发送）。到点若该会话有 run 在跑则入队排队、绝不覆盖。action=schedule/cancel/list。',
+        '设置定时器与目标任务：每次到时间自动唤醒创建任务的会话执行目标任务。到点若该会话有 run 在跑则入队排队、绝不覆盖。action=schedule/cancel/list。desktop 为进程内定时器，host 关闭即失效。',
       source: 'builtin',
     },
-    async () =>
-      unsupported(
-        'cmd::scheduler',
-        'desktop 无 gateway 唤醒队列，定时任务无法在会话结束后继续触发。可用 shell::exec 配合 sleep 做短周期检查。',
-      ),
+    async (args, ctx) => {
+      const action = String(args.action ?? 'schedule').trim() || 'schedule'
+      if (action === 'cancel') {
+        const id = String(args.id ?? '').trim()
+        if (!id) return textResult('scheduler cancel: id required', true)
+        return jsonResult({ action: 'cancel', id, removed: ports.scheduler.cancel(id) })
+      }
+      if (action === 'list') {
+        const jobs = ports.scheduler.list()
+        return jsonResult({ action: 'list', count: jobs.length, jobs })
+      }
+      const task = String(args.task ?? '').trim()
+      if (!task) return textResult('scheduler: task required', true)
+      let runAt: number | undefined
+      if (typeof args.delayMs === 'number' && args.delayMs > 0) {
+        runAt = Date.now() + args.delayMs
+      } else if (typeof args.runAt === 'string' && args.runAt.trim()) {
+        const raw = args.runAt.trim()
+        const ms = /^\d+$/.test(raw) ? Number(raw) : Date.parse(raw)
+        if (!Number.isFinite(ms)) {
+          return textResult('scheduler: 无法解析 runAt，需 ISO 8601 或 epoch ms', true)
+        }
+        runAt = ms
+      }
+      if (runAt === undefined) {
+        return textResult('scheduler: 需要 task + runAt(ISO/epoch) 或 delayMs', true)
+      }
+      const intervalMs =
+        typeof args.intervalMs === 'number' && args.intervalMs > 0 ? args.intervalMs : undefined
+      try {
+        const job = ports.scheduler.schedule({
+          ...(args.id ? { id: String(args.id) } : {}),
+          task,
+          runAt,
+          ...(intervalMs ? { intervalMs } : {}),
+          ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
+        })
+        return jsonResult({ action: 'schedule', job })
+      } catch (err) {
+        return textResult(err instanceof Error ? err.message : String(err), true)
+      }
+    },
   )
 
   registry.upsert(
@@ -257,7 +397,7 @@ export function registerDesktopBrowserUiLlmTools(
       name: 'cmd::subagent',
       category: 'cmd',
       description:
-        '派发一个或多个隔离子 agent 执行子任务（复用 AgentRunner，子 agent 可用工具）。task.modelId 填 llm::list_models 返回的 Hub id（或上游模型名）。支持并发：传 tasks 数组并行执行；单个用 task。子 agent 隔离运行，不入主会话。background:true 后台派发（立即返回 runId，稍后用 action=status/wait 查询）；action=status|wait + runId 读后台结果。后台任务完成后会自动唤醒主对话续跑（无需手动轮询）。',
+        '派发一个或多个隔离子 agent 执行子任务（子 agent 使用与主对话相同的工具，独立历史）。task.modelId 仅支持当前 active 模型。支持并发：传 tasks 数组并行执行；单个用 task。子 agent 隔离运行，不入主会话、不写会话文件。background:true 后台派发（立即返回 runId，稍后用 action=status/wait 查询）；action=status|wait + runId 读后台结果。desktop 后台任务不自动唤醒主对话，请主动查询。desktop 在进程内运行，不提供 memoryMb/timeoutSec 资源配额；用 task.maxRounds 限制子 agent 轮数。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -300,38 +440,90 @@ export function registerDesktopBrowserUiLlmTools(
             },
           },
           concurrency: { type: 'number', description: '并发数（默认并行全部）' },
-          memoryMb: { type: 'number', description: '资源：内存上限 MB（可选）' },
-          timeoutSec: { type: 'number', description: '资源：超时秒（可选）' },
           background: { type: 'boolean', description: 'true 则后台派发，立即返回 runId' },
           runId: { type: 'string', description: 'status/wait 查询用：后台任务 id' },
         },
         required: [],
       },
       usage:
-        '派发隔离子 agent。派发前用 llm::list_models 取模型 Hub id，写入 task.modelId。未指定则继承本轮主对话模型。background:true 后台派发（立即返回 runId，完成后自动唤醒主对话）。',
+        '派发隔离子 agent。未指定 modelId 则继承当前 active 模型；desktop 只支持 active 模型。background:true 后台派发（立即返回 runId），完成后用 action=status/wait 查询（不自动唤醒）。',
       source: 'builtin',
     },
-    async (args) => {
-      const prompts: string[] = []
-      if (args.task && typeof args.task === 'object') {
-        const p = String((args.task as { prompt?: string }).prompt ?? '').trim()
-        if (p) prompts.push(p)
-      }
-      if (Array.isArray(args.tasks)) {
-        for (const t of args.tasks) {
-          const p = String((t as { prompt?: string })?.prompt ?? '').trim()
-          if (p) prompts.push(p)
+    async (args, ctx) => {
+      const action = String(args.action ?? 'run').trim() || 'run'
+      const runId = String(args.runId ?? '').trim()
+      if (action === 'status' || action === 'wait') {
+        if (!runId) return textResult('subagent status/wait: runId required', true)
+        sweepBackground()
+        let run = backgroundRuns.get(runId)
+        if (!run) return jsonResult({ action, runId, status: 'not_found' })
+        if (action === 'wait' && run.status === 'running') {
+          const deadline = Date.now() + 50_000
+          while (Date.now() < deadline && run.status === 'running' && !ctx.signal.aborted) {
+            await new Promise((r) => setTimeout(r, 300))
+          }
+          run = backgroundRuns.get(runId)
         }
+        if (!run) return jsonResult({ action, runId, status: 'not_found' })
+        return jsonResult({
+          action,
+          runId,
+          status: run.status,
+          results: run.results,
+          error: run.error,
+        })
       }
-      return jsonResult(
-        {
-          ok: false,
-          error: 'cmd::subagent is unavailable in desktop mode (no nested AgentRunner)',
-          taskCount: prompts.length,
-          hint: 'desktop 宿主未内嵌嵌套 runner；请把任务拆入主对话，或改用 web 端 cmd::subagent。',
-        },
-        true,
-      )
+
+      const tasks = parseSubagentTasks(args)
+      if (tasks.length === 0) {
+        return textResult('subagent: 至少需要一个 task.prompt 或 tasks[]', true)
+      }
+      const concurrency =
+        typeof args.concurrency === 'number' && args.concurrency > 0
+          ? args.concurrency
+          : tasks.length
+
+      if (args.background === true) {
+        // Background runs use their own controller so the parent run's abort
+        // does not kill them (web behaves the same way).
+        const id = crypto.randomUUID()
+        const abort = new AbortController()
+        const record: BackgroundRun = {
+          runId: id,
+          status: 'running',
+          submittedAt: Date.now(),
+        }
+        backgroundRuns.set(id, record)
+        void runTasks(tasks, concurrency, abort.signal)
+          .then((results) => {
+            record.status = results.every((r) => r.ok) ? 'done' : 'error'
+            record.results = results
+            record.finishedAt = Date.now()
+            sweepBackground()
+          })
+          .catch((err) => {
+            record.status = 'error'
+            record.error = err instanceof Error ? err.message : String(err)
+            record.finishedAt = Date.now()
+          })
+        return jsonResult({
+          action: 'run',
+          background: true,
+          runId: id,
+          submitted: true,
+          count: tasks.length,
+        })
+      }
+
+      try {
+        const results = await runTasks(tasks, concurrency, ctx.signal)
+        return jsonResult({ count: results.length, results })
+      } catch (err) {
+        return textResult(
+          `subagent 失败: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+        )
+      }
     },
   )
 }

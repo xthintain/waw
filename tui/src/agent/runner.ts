@@ -486,8 +486,18 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
     // interrupted first run still leaves a resumable session behind.
     checkpoint(true)
 
+    // One round = one model turn plus the tools it asked for. A subagent passes
+    // `maxRounds` so a runaway child stops after a bounded amount of work; the
+    // main conversation leaves it unset and keeps the old behaviour.
+    const maxRounds =
+      typeof params.maxRounds === 'number' && params.maxRounds > 0
+        ? Math.floor(params.maxRounds)
+        : undefined
+    let rounds = 0
+
     for (;;) {
       if (params.signal.aborted) throw new Error('aborted')
+      rounds += 1
       // Drain queued interjections: batch consecutive user messages and inject
       // them (plus a priority reminder) into the conversation so the model
       // answers them within this run. Blocks are recorded for persistence but
@@ -650,6 +660,17 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
         // The tool process has already been killed. Stop this run before the
         // next tool or the next model turn.
         if (params.signal.aborted) throw new Error('aborted')
+      }
+
+      if (maxRounds !== undefined && rounds >= maxRounds) {
+        yield {
+          type: 'block',
+          block: {
+            kind: 'meta',
+            text: `已达到本次运行的最大模型轮数（${maxRounds}），提前结束`,
+          },
+        }
+        break
       }
     }
 
