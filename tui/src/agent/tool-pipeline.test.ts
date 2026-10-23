@@ -163,7 +163,7 @@ describe('a PLUGIN can reach the pipeline', () => {
     expect(refusal).toEqual({ ok: true })
 
     const res = await c.executor.call('misc::echo', { text: 'original' }, ctx())
-    expect(text(res)).toBe('echo: rewritten by a plugin')
+    expect(text(res)).toBe('rewritten by a plugin')
   })
 
   it('takes it out again on unload, so a removed plugin stops biting', async () => {
@@ -175,7 +175,7 @@ describe('a PLUGIN can reach the pipeline', () => {
     expect(text(await c.executor.call('misc::echo', { text: 'x' }, ctx()))).toBe('intercepted')
 
     expect(c.moduleBridge.removeAllFor('audit')).toBe(1)
-    expect(text(await c.executor.call('misc::echo', { text: 'x' }, ctx()))).toBe('echo: x')
+    expect(text(await c.executor.call('misc::echo', { text: 'x' }, ctx()))).toBe('x')
   })
 
   it('bites during a REAL run, not only when the executor is called directly', async () => {

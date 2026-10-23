@@ -45,9 +45,8 @@ describe('a tool call rendered in the transcript', () => {
     const screen = s.screen.text()
     // The stub passes the user's text straight through as the argument…
     expect(screen).toContain('probe the tool row')
-    // …and the echo tool returns it prefixed, drawn under a `⎿` result marker.
-    expect(screen).toContain('echo: probe the tool row')
-    expect(s.screen.rowHas('echo: probe the tool row', '⎿')).toBe(true)
+    // …and the echo tool returns it unchanged, drawn under a `⎿` result marker.
+    expect(s.screen.rowHas('probe the tool row', '⎿')).toBe(true)
   })
 
   it('closes the turn with a footer that accounts for the tool time', () => {

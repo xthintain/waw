@@ -15,10 +15,10 @@ export type DesktopToolPorts = {
     setTitle(title: string): void
     getTitle(): string
   }
-  /** Shell proxy URL injected into shell::exec env when set. */
+  /** Shell proxy injected into shell::exec env when set. */
   shellProxy: {
-    get(): string | null
-    set(url: string | null): void
+    get(): { url: string | null; noProxy: string | null }
+    set(value: { url: string | null; noProxy?: string | null }): void
   }
   /** Session-level tool disables (shell::disable/enable). */
   disables: {

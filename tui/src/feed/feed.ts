@@ -780,6 +780,7 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
         }
         const params = {
           prompt,
+          sessionId: runSessionId,
           signal: runController.signal,
           messages,
           actionQueue: q,

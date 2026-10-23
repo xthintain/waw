@@ -130,21 +130,23 @@ async function remoteFs(ws, call) {
         const abs = absPath(ws, path)
         const resp = await conn.rpc.call('mkdir', { path: abs }, { timeoutMs: 30_000, signal })
         if (!resp.ok) return textResult(resp.error ?? 'mkdir failed', true)
-        return textResult(`mkdir ${abs}`)
+        return jsonResult({ path: resp.result?.path ?? abs })
       }
 
       if (call.name === 'fs::remove') {
         const path = typeof call.args?.path === 'string' ? call.args.path : ''
         if (!path) return textResult('path is required', true)
         const abs = absPath(ws, path)
-        const recursive = Boolean(call.args?.recursive)
+        // Strict boolean: providers that ignore the JSON schema may send the
+        // string "false"; truthiness would then delete a whole tree.
+        const recursive = call.args?.recursive === true
         const resp = await conn.rpc.call(
           'remove',
           { path: abs, recursive },
           { timeoutMs: 30_000, signal },
         )
         if (!resp.ok) return textResult(resp.error ?? 'remove failed', true)
-        return textResult(`removed ${abs}`)
+        return jsonResult({ path: resp.result?.path ?? abs })
       }
 
       if (call.name === 'fs::move') {
@@ -159,7 +161,19 @@ async function remoteFs(ws, call) {
           { timeoutMs: 30_000, signal },
         )
         if (!resp.ok) return textResult(resp.error ?? 'move failed', true)
-        return textResult(`moved ${absFrom} → ${absTo}`)
+        return jsonResult({
+          from: resp.result?.from ?? absFrom,
+          to: resp.result?.to ?? absTo,
+        })
+      }
+
+      if (call.name === 'cmd::apply_patch') {
+        // Web refuses this tool on a remote target; forwarding it as a whole-file
+        // write silently lost the patch semantics and skipped the code guards.
+        return textResult(
+          'cmd::apply_patch requires a local workspace; use shell::exec on a remote target',
+          true,
+        )
       }
 
       const path = typeof call.args?.path === 'string' ? call.args.path : ''
@@ -169,7 +183,10 @@ async function remoteFs(ws, call) {
       if (call.name === 'fs::read_file') {
         const resp = await conn.rpc.call('read_file', { path: abs }, { timeoutMs: 30_000, signal })
         if (!resp.ok) return textResult(resp.error ?? 'read failed', true)
-        return textResult(String(resp.result?.content ?? ''))
+        return jsonResult({
+          path: resp.result?.path ?? abs,
+          content: String(resp.result?.content ?? ''),
+        })
       }
       if (call.name === 'fs::stat_path') {
         const resp = await conn.rpc.call('stat', { path: abs }, { timeoutMs: 30_000, signal })
@@ -179,25 +196,23 @@ async function remoteFs(ws, call) {
           path: st.path ?? abs,
           size: st.size,
           isDir: st.isDir,
-          isFile: !st.isDir,
-          mtimeMs: st.modTime ? Date.parse(st.modTime) : undefined,
           mode: st.mode,
+          modTime: st.modTime,
         })
       }
 
-      let content = typeof call.args?.content === 'string' ? call.args.content : ''
-      if (call.name === 'cmd::apply_patch' && String(call.args?.mode ?? 'write') === 'append') {
-        const prev = await conn.rpc.call('read_file', { path: abs }, { timeoutMs: 30_000, signal })
-        const existing = prev.ok ? String(prev.result?.content ?? '') : ''
-        content = existing + content
-      }
+      const content = typeof call.args?.content === 'string' ? call.args.content : ''
+      const mkdir = call.args?.mkdir !== false
       const resp = await conn.rpc.call(
         'write_file',
-        { path: abs, content, mkdir: true },
+        { path: abs, content, mkdir },
         { timeoutMs: 30_000, signal },
       )
       if (!resp.ok) return textResult(resp.error ?? 'write failed', true)
-      return textResult(`wrote ${abs} (${content.length} chars)`)
+      return jsonResult({
+        path: resp.result?.path ?? abs,
+        bytes: Buffer.byteLength(content, 'utf8'),
+      })
     })
   } catch (err) {
     return textResult(sanitizeRemoteError(err instanceof Error ? err.message : String(err)), true)

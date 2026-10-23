@@ -453,6 +453,7 @@ export function createComposition(
           compactionMode: rt?.compactionMode ?? 'extractive',
           contextSummary: rt?.contextSummary,
           hardLimitThreshold: rt?.hardLimitThreshold ?? 0.9,
+          surface,
           compressedAtStart: rt?.contextCompressed ?? false,
           // The CAPABILITY, so a module switched off mid-session is honoured on
           // the next turn — `autoCompact` alone could never say that.

@@ -1,33 +1,79 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
+import { basename, isAbsolute, resolve } from 'node:path'
 import type { ToolRegistry } from '../../tool-registry.js'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
 import { resolvePathAgainstRoots } from '../resolve-path.js'
 import { jsonResult, textResult } from '../_result.js'
 
+function mimeOf(path: string): string {
+  const ext = path.split('.').pop()?.toLowerCase() ?? 'png'
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg'
+  if (ext === 'gif') return 'image/gif'
+  if (ext === 'webp') return 'image/webp'
+  return 'image/png'
+}
+
 export function registerDesktopWorkspaceTools(
   registry: ToolRegistry,
   ports: DesktopToolPorts,
 ): void {
+  // Contract aligned with services/agent-service switch-workspace.tool.ts.
+  // Desktop has no multi-workspace project store: `path` switches the live
+  // root (validated), `workspaceId` is rejected with the same wording as web.
   registry.upsert(
     {
       name: 'workspace::switch',
-      description: '切换工作区根（desktop：更新内存 ports；需重启 host 才全面生效时可先提示）。',
+      description:
+        '切换工作区根目录。desktop 模式直接切换当前会话的执行根；目标必须是已存在的目录。',
       inputSchema: {
         type: 'object',
-        properties: { path: { type: 'string' } },
-        required: ['path'],
+        properties: {
+          path: {
+            type: 'string',
+            description:
+              '目标根目录（绝对路径，或相对当前根）。命中既有工作区 primaryRoot 则复用；否则新建工作区并迁入（与 workspaceId 二选一）。',
+          },
+          workspaceName: {
+            type: 'string',
+            description: '可选。新建工作区的显示名；缺省取 path 的 basename。',
+          },
+          workspaceId: {
+            type: 'string',
+            description: '目标工作区 Project id（与 path 二选一）。desktop 不支持。',
+          },
+          reason: { type: 'string', description: '切换原因（可选）' },
+        },
+        required: [],
       },
+      usage: '切换工作区根：传 path（已存在目录）；desktop 不支持 workspaceId。',
       source: 'builtin',
       category: 'workspace',
     },
     async (args) => {
-      const path = String(args.path ?? '').trim()
-      if (!path) return textResult('path required', true)
-      ;(ports as { workspaceRoot: string }).workspaceRoot = path
+      const pathRaw = String(args.path ?? '').trim()
+      const targetWorkspaceId = String(args.workspaceId ?? '').trim()
+      if (!pathRaw && !targetWorkspaceId) return textResult('path or workspaceId is required', true)
+      if (pathRaw && targetWorkspaceId) {
+        return textResult('provide either path or workspaceId, not both', true)
+      }
+      if (targetWorkspaceId) {
+        return textResult('workspaceId requires multi-workspace mode (WAW_MULTI_WORKSPACE)', true)
+      }
+      const next = isAbsolute(pathRaw) ? resolve(pathRaw) : resolve(ports.workspaceRoot, pathRaw)
+      try {
+        const st = await stat(next)
+        if (!st.isDirectory()) return textResult(`not a directory: ${next}`, true)
+      } catch {
+        return textResult(`directory not found: ${next}`, true)
+      }
+      // fs/shell/code/web handlers resolve the root per call, so this takes
+      // effect for the rest of the session (no host restart needed).
+      ports.workspaceRoot = next
       return jsonResult({
         ok: true,
-        workspaceRoot: path,
-        note: 'desktop 会话内已记录；持久化请改 TUI 配置 / 重新打开项目。',
+        workspaceRoot: next,
+        name: String(args.workspaceName ?? '').trim() || basename(next),
+        note: 'desktop 会话内已切换；持久化仍以 TUI 配置的 workspaceRoot 为准。',
       })
     },
   )
@@ -35,41 +81,57 @@ export function registerDesktopWorkspaceTools(
   registry.upsert(
     {
       name: 'workspace::read_image',
-      description: '读取工作区图片为 data URL 摘要（desktop：返回大小与路径，不做 OCR）。',
+      description:
+        '读取图片中的文字（vision OCR）。用于工作区图片，或 browser_use 截图保存后的路径。' +
+        '每次识别为全新对话；固定关闭 thinking。需 OCR_API_KEY。' +
+        '用户聊天上传的图片会在本工具启用时由系统自动 OCR 并注入；禁用本工具后发图不再 OCR，改为把 image_url 直送聊天模型。截图请主动调用本工具。',
       inputSchema: {
         type: 'object',
-        properties: { path: { type: 'string' } },
+        properties: {
+          path: { type: 'string', description: '图片路径（相对或绝对，须在可写根内）' },
+          prompt: {
+            type: 'string',
+            description: '可选自定义 OCR 提示；默认提取全部可见文字并保持阅读顺序',
+          },
+          model: {
+            type: 'string',
+            description:
+              '可选覆盖 OCR_MODEL（如 qwen35-a3b-64k / qwen35-a3b-128k）；max_tokens 随模型上下文',
+          },
+          detail: {
+            type: 'string',
+            description: 'image_url.detail：auto | low | high（默认 auto）',
+          },
+        },
         required: ['path'],
       },
+      usage:
+        '读取图片文字（vision OCR）；用于工作区图片或 browser_use 截图。每次识别为全新对话、固定关 thinking。',
       source: 'builtin',
       category: 'workspace',
     },
     async (args) => {
       const target = String(args.path ?? '')
-      if (!target) return textResult('path required', true)
+      if (!target) return jsonResult({ error: 'path required' }, true)
       const resolved = resolvePathAgainstRoots(ports.workspaceRoot, target)
-      if (!resolved.ok) return textResult(resolved.reason, true)
+      if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
       try {
         const buf = await readFile(resolved.path)
-        const b64 = buf.toString('base64')
-        const ext = resolved.path.split('.').pop()?.toLowerCase() ?? 'png'
-        const mime =
-          ext === 'jpg' || ext === 'jpeg'
-            ? 'image/jpeg'
-            : ext === 'gif'
-              ? 'image/gif'
-              : ext === 'webp'
-                ? 'image/webp'
-                : 'image/png'
-        return jsonResult({
-          path: resolved.path,
-          bytes: buf.length,
-          mime,
-          dataUrlPreview: `data:${mime};base64,${b64.slice(0, 120)}…`,
-          note: 'desktop 模式未接 OCR；完整 base64 过长已截断预览。',
-        })
+        return jsonResult(
+          {
+            error: 'desktop has no vision OCR service',
+            path: resolved.path,
+            bytes: buf.length,
+            mime: mimeOf(resolved.path),
+            hint: 'desktop 未内嵌 OCR 模型；请直接查看图片，或在本机用可用 OCR 工具处理后写入文本文件。',
+          },
+          true,
+        )
       } catch (err) {
-        return textResult(err instanceof Error ? err.message : String(err), true)
+        return jsonResult(
+          { error: err instanceof Error ? err.message : String(err), path: resolved.path },
+          true,
+        )
       }
     },
   )

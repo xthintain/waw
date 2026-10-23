@@ -18,17 +18,19 @@ import { registerDesktopBrowserUiLlmTools } from './browser-ui-llm.js'
 /** Register the full desktop-native tool surface (deduped names). */
 export function registerDesktopBuiltinTools(registry: ToolRegistry, ports: DesktopToolPorts): void {
   registerDesktopMiscTools(registry)
-  registerDesktopFsTools(registry, ports.workspaceRoot)
+  // Root is read per call (not captured): workspace::switch must immediately
+  // redirect fs/web/code tools for the rest of the session.
+  registerDesktopFsTools(registry, () => ports.workspaceRoot)
   registerDesktopShellTools(registry, ports)
-  registerDesktopWebTools(registry, ports.workspaceRoot)
-  registerDesktopCodeTools(registry, ports.workspaceRoot)
+  registerDesktopWebTools(registry, () => ports.workspaceRoot)
+  registerDesktopCodeTools(registry, () => ports.workspaceRoot)
   registerDesktopMemTools(registry, ports.configDir)
   registerDesktopWorkspaceTools(registry, ports)
   registerDesktopSessionTools(registry, ports)
   registerDesktopPlanGoalTools(registry, ports)
   registerDesktopPluginTools(registry, ports)
-  registerDesktopWorkflowTools(registry)
-  registerDesktopSandboxBdyTools(registry, ports.workspaceRoot)
+  registerDesktopWorkflowTools(registry, ports)
+  registerDesktopSandboxBdyTools(registry, () => ports.workspaceRoot)
   registerDesktopBrowserUiLlmTools(registry, ports)
 
   const have = new Set(registry.list().map((t) => t.name))

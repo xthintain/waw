@@ -1,44 +1,160 @@
+import { spawn } from 'node:child_process'
 import { readFile, writeFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import type { CallToolResult } from '../../types.js'
 import type { ToolRegistry } from '../../tool-registry.js'
 import { resolvePathAgainstRoots } from '../resolve-path.js'
+import {
+  applyCodexPatch,
+  looksLikeCodexPatch,
+  sanitizeApplyPatchArgs,
+} from '../apply-patch-text.js'
 import { jsonResult, textResult } from '../_result.js'
-import { registerFsReadFileTool } from '../fs-read-file.js'
-import { registerFsWriteFileTool } from '../fs-write-file.js'
 
-export function registerDesktopFsTools(registry: ToolRegistry, workspaceRoot: string): void {
-  registerFsReadFileTool(registry, workspaceRoot)
-  registerFsWriteFileTool(registry, workspaceRoot)
+const MAX_PATCH_BYTES = 2 * 1024 * 1024
+
+type Root = string | (() => string)
+
+function resolveRoot(root: Root): string {
+  return typeof root === 'function' ? root() : root
+}
+
+function errText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/** Run `git apply` with the patch on stdin (unified diff path). */
+async function runGitApply(
+  root: string,
+  patch: string,
+  signal: AbortSignal,
+  extra: string[] = [],
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return await new Promise((resolve, reject) => {
+    const child = spawn('git', ['apply', '--whitespace=nowarn', ...extra, '-'], {
+      cwd: root,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      signal,
+      windowsHide: true,
+    })
+    const stdout: Buffer[] = []
+    const stderr: Buffer[] = []
+    child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
+    child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
+    child.on('error', reject)
+    child.on('close', (code) =>
+      resolve({
+        code,
+        stdout: Buffer.concat(stdout).toString('utf8'),
+        stderr: Buffer.concat(stderr).toString('utf8'),
+      }),
+    )
+    child.stdin.end(patch)
+  })
+}
+
+function hintOnInvalidPatch(gitOutput: string): string {
+  return [
+    gitOutput,
+    'cmd::apply_patch 只有 patch 一个参数：标准 unified diff，或 Codex *** Begin Patch。',
+    'JSON 参数里换行必须是真正的换行，不要写成两个字符 \\n。没有 --allow-empty。',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+export function registerDesktopFsTools(registry: ToolRegistry, root: Root): void {
+  registry.upsert(
+    {
+      name: 'fs::read_file',
+      description: '读取工作区内文件全文。相对路径相对工作区根。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '文件路径（相对或绝对，须在可写根内）' },
+        },
+        required: ['path'],
+      },
+      usage: '读取文件全文；相对路径相对工作区根。',
+      source: 'builtin',
+      category: 'fs',
+    },
+    async (args) => {
+      const target = String(args.path ?? '')
+      if (!target) return jsonResult({ error: 'path is required' }, true)
+      const resolved = resolvePathAgainstRoots(resolveRoot(root), target)
+      if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
+      try {
+        const content = await readFile(resolved.path, 'utf8')
+        return jsonResult({ path: resolved.path, content })
+      } catch (err) {
+        return jsonResult({ error: errText(err), path: resolved.path }, true)
+      }
+    },
+  )
+
+  registry.upsert(
+    {
+      name: 'fs::write_file',
+      description: '写入工作区内文件（默认创建父目录）。相对路径相对工作区根。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          content: { type: 'string' },
+          mkdir: { type: 'boolean', description: '是否创建父目录，默认 true' },
+        },
+        required: ['path', 'content'],
+      },
+      usage: '写入文件（默认创建父目录）。内容给原始文本（真实换行/引号），勿自写转义序列。',
+      source: 'builtin',
+      category: 'fs',
+    },
+    async (args) => {
+      const target = String(args.path ?? '')
+      const content = String(args.content ?? '')
+      if (!target) return jsonResult({ error: 'path is required' }, true)
+      const resolved = resolvePathAgainstRoots(resolveRoot(root), target)
+      if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
+      try {
+        if (args.mkdir !== false) await mkdir(dirname(resolved.path), { recursive: true })
+        await writeFile(resolved.path, content, 'utf8')
+        return jsonResult({ path: resolved.path, bytes: Buffer.byteLength(content, 'utf8') })
+      } catch (err) {
+        return jsonResult({ error: errText(err), path: resolved.path }, true)
+      }
+    },
+  )
 
   registry.upsert(
     {
       name: 'fs::stat_path',
-      description: '对工作区内路径做 stat（size/isDir/mtime）。',
+      description: '对工作区内路径做 stat（size/isDir/mode/modTime）。',
       inputSchema: {
         type: 'object',
         properties: { path: { type: 'string' } },
         required: ['path'],
       },
+      usage: '对路径做 stat（size/isDir/mode/modTime）。',
       source: 'builtin',
       category: 'fs',
     },
     async (args) => {
-      const target = typeof args.path === 'string' ? args.path : ''
-      if (!target) return textResult('path is required', true)
-      const resolved = resolvePathAgainstRoots(workspaceRoot, target)
-      if (!resolved.ok) return textResult(resolved.reason, true)
+      const target = String(args.path ?? '')
+      if (!target) return jsonResult({ error: 'path is required' }, true)
+      const resolved = resolvePathAgainstRoots(resolveRoot(root), target)
+      if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
       try {
         const s = await stat(resolved.path)
         return jsonResult({
           path: resolved.path,
           size: s.size,
           isDir: s.isDirectory(),
-          isFile: s.isFile(),
-          mtimeMs: s.mtimeMs,
-          mode: s.mode,
+          mode: s.mode.toString(8),
+          modTime: s.mtime.toISOString(),
         })
       } catch (err) {
-        return textResult(err instanceof Error ? err.message : String(err), true)
+        return jsonResult({ error: errText(err), path: resolved.path }, true)
       }
     },
   )
@@ -46,18 +162,19 @@ export function registerDesktopFsTools(registry: ToolRegistry, workspaceRoot: st
   registry.upsert(
     {
       name: 'fs::list_dir',
-      description: '列出工作区内目录条目（name/isDir/size/mtime）。',
+      description: '列出工作区内目录条目（name/isDir/size/modTime）。',
       inputSchema: {
         type: 'object',
         properties: { path: { type: 'string', description: '目录路径，默认 .' } },
       },
+      usage: '列出目录条目（name/isDir/size/modTime）。',
       source: 'builtin',
       category: 'fs',
     },
     async (args) => {
       const target = typeof args.path === 'string' && args.path ? args.path : '.'
-      const resolved = resolvePathAgainstRoots(workspaceRoot, target)
-      if (!resolved.ok) return textResult(resolved.reason, true)
+      const resolved = resolvePathAgainstRoots(resolveRoot(root), target)
+      if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
       try {
         const names = await readdir(resolved.path)
         const entries = []
@@ -78,7 +195,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, workspaceRoot: st
         }
         return jsonResult({ path: resolved.path, entries })
       } catch (err) {
-        return textResult(err instanceof Error ? err.message : String(err), true)
+        return jsonResult({ error: errText(err), path: resolved.path }, true)
       }
     },
   )
@@ -92,19 +209,20 @@ export function registerDesktopFsTools(registry: ToolRegistry, workspaceRoot: st
         properties: { path: { type: 'string' } },
         required: ['path'],
       },
+      usage: '创建目录（递归）。',
       source: 'builtin',
       category: 'fs',
     },
     async (args) => {
-      const target = typeof args.path === 'string' ? args.path : ''
-      if (!target) return textResult('path is required', true)
-      const resolved = resolvePathAgainstRoots(workspaceRoot, target)
-      if (!resolved.ok) return textResult(resolved.reason, true)
+      const target = String(args.path ?? '')
+      if (!target) return jsonResult({ error: 'path is required' }, true)
+      const resolved = resolvePathAgainstRoots(resolveRoot(root), target)
+      if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
       try {
         await mkdir(resolved.path, { recursive: true })
-        return textResult(`mkdir ${resolved.path}`)
+        return jsonResult({ path: resolved.path })
       } catch (err) {
-        return textResult(err instanceof Error ? err.message : String(err), true)
+        return jsonResult({ error: errText(err), path: resolved.path }, true)
       }
     },
   )
@@ -121,21 +239,28 @@ export function registerDesktopFsTools(registry: ToolRegistry, workspaceRoot: st
         },
         required: ['path'],
       },
+      usage: '删除文件或目录。',
       source: 'builtin',
       category: 'fs',
     },
     async (args) => {
-      const target = typeof args.path === 'string' ? args.path : ''
-      if (!target) return textResult('path is required', true)
+      const target = String(args.path ?? '')
+      // Strict boolean: a provider that fails to honour the JSON schema may send
+      // the string "false"; truthiness would then delete a whole tree.
+      const recursive = args.recursive === true
+      if (!target) return jsonResult({ error: 'path is required' }, true)
+      const workspaceRoot = resolveRoot(root)
       const resolved = resolvePathAgainstRoots(workspaceRoot, target)
-      if (!resolved.ok) return textResult(resolved.reason, true)
-      const root = workspaceRoot.replace(/\/+$/, '') || '/'
-      if (resolved.path === root) return textResult('cannot remove workspace root', true)
+      if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
+      const base = workspaceRoot.replace(/[\\/]+$/, '') || workspaceRoot
+      if (resolved.path === base) {
+        return jsonResult({ error: 'cannot remove workspace root' }, true)
+      }
       try {
-        await rm(resolved.path, { recursive: Boolean(args.recursive), force: false })
-        return textResult(`removed ${resolved.path}`)
+        await rm(resolved.path, { recursive, force: false })
+        return jsonResult({ path: resolved.path })
       } catch (err) {
-        return textResult(err instanceof Error ? err.message : String(err), true)
+        return jsonResult({ error: errText(err), path: resolved.path }, true)
       }
     },
   )
@@ -152,23 +277,25 @@ export function registerDesktopFsTools(registry: ToolRegistry, workspaceRoot: st
         },
         required: ['from', 'to'],
       },
+      usage: '移动或重命名文件/目录。',
       source: 'builtin',
       category: 'fs',
     },
     async (args) => {
-      const from = typeof args.from === 'string' ? args.from : ''
-      const to = typeof args.to === 'string' ? args.to : ''
-      if (!from || !to) return textResult('from and to are required', true)
+      const from = String(args.from ?? '')
+      const to = String(args.to ?? '')
+      if (!from || !to) return jsonResult({ error: 'from and to are required' }, true)
+      const workspaceRoot = resolveRoot(root)
       const src = resolvePathAgainstRoots(workspaceRoot, from)
-      if (!src.ok) return textResult(src.reason, true)
+      if (!src.ok) return jsonResult({ error: src.reason }, true)
       const dst = resolvePathAgainstRoots(workspaceRoot, to)
-      if (!dst.ok) return textResult(dst.reason, true)
+      if (!dst.ok) return jsonResult({ error: dst.reason }, true)
       try {
         await mkdir(dirname(dst.path), { recursive: true })
         await rename(src.path, dst.path)
-        return textResult(`moved ${src.path} → ${dst.path}`)
+        return jsonResult({ from: src.path, to: dst.path })
       } catch (err) {
-        return textResult(err instanceof Error ? err.message : String(err), true)
+        return jsonResult({ error: errText(err), from: src.path, to: dst.path }, true)
       }
     },
   )
@@ -176,37 +303,57 @@ export function registerDesktopFsTools(registry: ToolRegistry, workspaceRoot: st
   registry.upsert(
     {
       name: 'cmd::apply_patch',
-      description: '对工作区文件应用统一 diff / 简易补丁（desktop：整文件替换或追加）。',
+      description:
+        '将补丁应用到当前工作区。唯一参数是 patch（unified diff 或 *** Begin Patch）。没有 git 开关、没有 --allow-empty。',
       inputSchema: {
         type: 'object',
         properties: {
-          path: { type: 'string' },
-          content: { type: 'string', description: '写入全文' },
-          mode: { type: 'string', description: 'write|append，默认 write' },
+          patch: {
+            type: 'string',
+            description:
+              '补丁正文。JSON 字符串里用真正的换行，不要写成两个字符反斜杠+n。不要 markdown 围栏，不要附加 --allow-empty。',
+          },
         },
-        required: ['path', 'content'],
+        required: ['patch'],
       },
+      usage:
+        '唯一参数 patch。写标准 unified diff（---/+++ /@@）或 Codex（*** Begin Patch / *** Update File:）。JSON 协议会编码换行，不要在补丁里手打 \\n 两个字符。没有 --allow-empty 或其他 git 参数；空补丁会失败。先读目标文件再打补丁。',
       source: 'builtin',
       category: 'cmd',
     },
-    async (args) => {
-      const target = typeof args.path === 'string' ? args.path : ''
-      const content = typeof args.content === 'string' ? args.content : ''
-      const mode = String(args.mode ?? 'write')
-      if (!target) return textResult('path required', true)
-      const resolved = resolvePathAgainstRoots(workspaceRoot, target)
-      if (!resolved.ok) return textResult(resolved.reason, true)
+    async (rawArgs, ctx): Promise<CallToolResult> => {
+      const args = sanitizeApplyPatchArgs(rawArgs) as Record<string, unknown>
+      let patch = String(args.patch ?? '')
+      if (!patch.trim()) return textResult('patch is required', true)
+      if (Buffer.byteLength(patch, 'utf8') > MAX_PATCH_BYTES) {
+        return textResult(`patch exceeds ${MAX_PATCH_BYTES} bytes`, true)
+      }
+      if (!patch.endsWith('\n')) patch += '\n'
+      const workspaceRoot = resolveRoot(root)
       try {
-        await mkdir(dirname(resolved.path), { recursive: true })
-        if (mode === 'append') {
-          const prev = await readFile(resolved.path, 'utf8').catch(() => '')
-          await writeFile(resolved.path, prev + content, 'utf8')
-        } else {
-          await writeFile(resolved.path, content, 'utf8')
+        if (looksLikeCodexPatch(patch)) {
+          const done = applyCodexPatch(workspaceRoot, patch)
+          return textResult(done.join('\n') || 'patch applied successfully')
         }
-        return jsonResult({ ok: true, path: resolved.path, mode })
+        let applied = await runGitApply(workspaceRoot, patch, ctx.signal)
+        if (applied.code !== 0) {
+          applied = await runGitApply(workspaceRoot, patch, ctx.signal, ['-p0'])
+        }
+        const output = [applied.stdout.trim(), applied.stderr.trim()].filter(Boolean).join('\n')
+        if (applied.code !== 0) {
+          const noValid = /no valid patches in input/i.test(output)
+          if (noValid && /^\*\*\*/m.test(patch)) {
+            const done = applyCodexPatch(workspaceRoot, patch)
+            return textResult(done.join('\n') || 'patch applied successfully')
+          }
+          return textResult(
+            hintOnInvalidPatch(output || `apply_patch failed with exit code ${applied.code}`),
+            true,
+          )
+        }
+        return textResult(output || 'patch applied successfully')
       } catch (err) {
-        return textResult(err instanceof Error ? err.message : String(err), true)
+        return textResult(`apply_patch failed: ${errText(err)}`, true)
       }
     },
   )
