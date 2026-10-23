@@ -52,16 +52,25 @@ async function post<T extends Record<string, unknown> = { ok: boolean }>(
   path: string,
   body?: unknown,
 ): Promise<T & { ok: boolean; message?: string }> {
-  const res = await fetch(`${BASE}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
   try {
-    const data = (await res.json()) as T & { ok?: boolean; message?: string }
-    return { ...data, ok: data.ok ?? res.ok }
-  } catch {
-    return { ok: res.ok, message: res.statusText } as T & { ok: boolean; message?: string }
+    const res = await fetch(`${BASE}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    try {
+      const data = (await res.json()) as T & { ok?: boolean; message?: string }
+      return { ...data, ok: data.ok ?? res.ok }
+    } catch {
+      return { ok: res.ok, message: res.statusText } as T & { ok: boolean; message?: string }
+    }
+  } catch (error) {
+    // The host is optional (demo / browser-only mode). A refused connection must
+    // read as a failed request, not reject every caller that forgets to catch.
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : String(error),
+    } as T & { ok: boolean; message?: string }
   }
 }
 

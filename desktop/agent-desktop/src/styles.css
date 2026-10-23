@@ -83,6 +83,17 @@ svg {
   grid-template-columns: 260px minmax(0, 1fr);
 }
 
+/* A plugin can hide a column (api.ui.hide('sidebar') / focus panes). Without
+   this the remaining pane would stay stuck in the now-empty first track. */
+.standard:not(:has(> .nav)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.focus-body:not(:has(> .focus-chat)),
+.focus-body:not(:has(> .stage)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .focus-body {
   height: 100%;
   display: grid;
@@ -2086,6 +2097,17 @@ svg {
   width: min(480px, calc(100% - 32px));
   max-height: min(720px, calc(100% - 48px));
   overflow: auto;
+}
+
+/* Overlay width classes: a gallery needs room for a multi-column grid; a
+   confirmation form does not. `sm` stays the historical 480px. */
+.modal.plugin-overlay[data-size='md'] {
+  width: min(640px, calc(100% - 32px));
+}
+
+.modal.plugin-overlay[data-size='lg'] {
+  width: min(820px, calc(100% - 32px));
+  max-height: min(700px, calc(100% - 48px));
 }
 
 .modal {

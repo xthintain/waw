@@ -146,8 +146,77 @@ export const PLUGIN_API_SURFACE: ApiGroup[] = [
       },
     ],
   },
+  {
+    group: 'desktop browser half — same file, capabilities.extras',
+    entries: [
+      {
+        sig: 'api.ui.replace(slotId, render, { order?, when? })',
+        note: 'render INSTEAD OF a shell region. Lower order wins; a later registration must use a smaller order to take over',
+        keys: [],
+      },
+      {
+        sig: 'api.ui.wrap(slotId, render, { order?, when? })',
+        note: 'receive the default as render({ children }) and decorate it. First registered is outermost',
+        keys: [],
+      },
+      {
+        sig: 'api.ui.before · after(slotId, render, { when? })',
+        note: 'add siblings around a region without replacing it',
+        keys: [],
+      },
+      {
+        sig: 'api.ui.hide(slotId, { when? })',
+        note: 'make a region not exist. Highest priority — wins over replace/wrap',
+        keys: [],
+      },
+      {
+        sig: 'api.ui.slots()',
+        note: 'every stable slot id (app, sidebar, chat, settings.…, stage.…, dialog.…) — the catalogue is the contract',
+        keys: [],
+      },
+      {
+        sig: 'api.css.add(css, { when? }) · set(key, css, { when? })',
+        note: 'inject a stylesheet; set() is a named upsert. Both are removed as a whole when the plugin unloads',
+        keys: [],
+      },
+      {
+        sig: 'api.css.remove(key?) · tokens(vars, { when? })',
+        note: 'drop one sheet or all of yours; tokens() writes --* custom properties on :root',
+        keys: [],
+      },
+      {
+        sig: 'api.settings.get(id) · all() · set(id, value) · subscribe(fn)',
+        note: 'your own persisted settings — the same record your settingsSection writes. onChange is NOT replayed, so read get() at startup',
+        keys: [],
+      },
+      {
+        sig: 'api.open(uiId) · close(uiId)',
+        note: 'show/hide a surface you mounted. Closing keeps it mounted (hidden), so local component state survives the next open',
+        keys: [],
+      },
+      {
+        sig: 'api.settingsSection({ title, fields, render? })',
+        note: 'declare a settings section; its fields persist under waw:plugin:settings:{pluginId} and their `default` feeds `when` before the user changes anything',
+        keys: [],
+      },
+      {
+        sig: 'api.backgrounds.add(images) · remove(id) · current() · set(selection)',
+        note: 'contribute background images and read/write the live selection',
+        keys: [],
+      },
+      {
+        sig: 'api.command({ id, keys?, run }) · api.slash(command)',
+        note: 'palette command / composer slash command. A module-level `export const slash = [...]` is preferred: it survives the plugin factory not having run yet',
+        keys: [],
+      },
+      {
+        sig: 'when: <settingId> | { setting, equals | notEquals | oneOf | truthy }',
+        note: 'gate ANY ui/css contribution on your own settings; it is evaluated on read, so it uses the persisted value as soon as your factory runs (plugins boot asynchronously, so a reload may show the default shell for a frame)',
+        keys: [],
+      },
+    ],
+  },
 ]
-
 /** The named pipelines a stage may be inserted into. */
 export const PLUGIN_PIPELINES: { name: string; note: string }[] = [
   {
@@ -159,7 +228,7 @@ export const PLUGIN_PIPELINES: { name: string; note: string }[] = [
 
 /** The slots, edges and lifecycle values a mount may use. */
 export const PLUGIN_MOUNT_VALUES = [
-  { name: 'slot', values: 'panel · topbar · overlay' },
+  { name: 'slot', values: 'panel · overlay · action (desktop) · topbar (tui)' },
   { name: 'edge', values: 'left · right · bottom (only meaningful for `panel`)' },
   { name: 'lifecycle', values: 'boot · active · done · error' },
 ]
@@ -205,6 +274,20 @@ export default function myPlugin(api) {
   })
   api.status('my.panel', 'active')
 
+  // Desktop browser half only (capabilities.extras): restyle/replace the shell,
+  // but only while the user's own setting says so. Guarded, so the same file
+  // still runs unchanged on tui-host where api.ui.hide does not exist.
+  if (api.capabilities.extras && typeof api.ui.hide === 'function') {
+    api.settingsSection({
+      title: 'my plugin',
+      fields: [
+        { id: 'compactSidebar', label: 'Compact sidebar', kind: 'toggle', default: false },
+      ],
+    })
+    api.ui.hide('sidebar', { when: 'compactSidebar' })
+    api.css.set('skin', '.sidebar { --row-height: 26px }', { when: 'compactSidebar' })
+  }
+
   // Optional but good manners: give back exactly what you took. The host also
   // does this when a plugin crashes — this keeps the unload path independent of
   // the safety net.
@@ -239,6 +322,18 @@ export function pluginContractText(): string {
   lines.push('  it is READ-ONLY about other plugins: you may place YOURSELF in a chain and')
   lines.push('  take yourself out, and ask what modules exist — you cannot toggle, reorder or')
   lines.push('  remove anything you did not add. that stays the user’s call, from the registry.')
+  lines.push('')
+  lines.push('desktop browser half (api.capabilities.extras) — the shell is open:')
+  lines.push('  api.ui.replace / wrap / before / after / hide over stable slot ids, and')
+  lines.push('  api.css.add / set / remove / tokens for styles. Both are removed as a whole')
+  lines.push('  when your plugin is switched off.')
+  lines.push('  gate ANY of them on YOUR OWN setting, so the user decides whether it applies:')
+  lines.push("    api.ui.hide('sidebar', { when: 'compactSidebar' })")
+  lines.push("    api.css.set('skin', '…', { when: { setting: 'theme', equals: 'neon' } })")
+  lines.push('  `when` is evaluated on read — it uses the persisted value as soon as your')
+  lines.push('  factory runs, survives reloads, and flips live when the setting changes.')
+  lines.push('  api.settings.get/all reads the record; onChange is NOT replayed, so read')
+  lines.push('  get() at startup.')
   lines.push('')
 
   lines.push('mount values:')

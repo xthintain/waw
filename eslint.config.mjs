@@ -150,8 +150,15 @@ export default tseslint.config(
         clearInterval: 'readonly',
         // The desktop plugin's UI half runs in the browser (capabilities split).
         window: 'readonly',
+        document: 'readonly',
         localStorage: 'readonly',
         CustomEvent: 'readonly',
+        // Image/canvas/navigator are browser-only, reached from the
+        // caps.ui/extras branch; declaring them keeps the file honest instead
+        // of scattering globalThis lookups.
+        Image: 'readonly',
+        navigator: 'readonly',
+        DOMException: 'readonly',
       },
     },
     rules: { 'no-console': 'off' },

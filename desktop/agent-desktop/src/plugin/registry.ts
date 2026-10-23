@@ -6,6 +6,7 @@ import type {
   SlashContribution,
 } from './types'
 import { isBuiltinSlashName } from '../slash/registry'
+import { notifySettingsChanged } from './settings-events'
 
 export type PluginCommand = {
   id: string
@@ -21,7 +22,21 @@ export type RegisteredBackground = BackgroundImage & {
   pluginName: string
 }
 
-const ALLOWED_SCHEME = /^(https:|data:|blob:)/
+/**
+ * Background URLs are CSS `url()` values, so the check is per scheme: `data:`
+ * must be an image (a `data:text/html` URL has no business on a background
+ * layer), and control characters are rejected because they can terminate or
+ * mangle the CSS token instead of being displayed.
+ */
+function isAllowedBackgroundUrl(url: string): boolean {
+  if (!url || url !== url.trim()) return false
+  for (const char of url) {
+    const code = char.charCodeAt(0)
+    if (code < 0x20 || code === 0x7f) return false
+  }
+  if (/^data:/i.test(url)) return /^data:image\//i.test(url)
+  return /^(https:|blob:)/i.test(url)
+}
 
 let plugins: DesktopPlugin[] = []
 const listeners = new Set<() => void>()
@@ -52,10 +67,24 @@ export function registerPlugin(plugin: DesktopPlugin): () => void {
  * accumulated entry for that plugin rather than registering a new one.
  */
 export function upsertPlugin(plugin: DesktopPlugin): void {
-  const exists = plugins.some((item) => item.id === plugin.id)
-  plugins = exists
-    ? plugins.map((item) => (item.id === plugin.id ? plugin : item))
-    : [...plugins, plugin]
+  const current = plugins.find((item) => item.id === plugin.id)
+  // Field-wise merge: the extras API accumulates contributions incrementally,
+  // and the loader registers `export const slash` after the factory returns.
+  // A whole-object replace at that moment would drop whichever half was not in
+  // the latest call.
+  const merged: DesktopPlugin = current
+    ? {
+        ...current,
+        ...plugin,
+        backgrounds: plugin.backgrounds ?? current.backgrounds,
+        commands: plugin.commands ?? current.commands,
+        slash: plugin.slash ?? current.slash,
+        settingsSections: plugin.settingsSections ?? current.settingsSections,
+      }
+    : plugin
+  plugins = current
+    ? plugins.map((item) => (item.id === plugin.id ? merged : item))
+    : [...plugins, merged]
   emit()
 }
 
@@ -82,9 +111,11 @@ export function getBackgroundImages(list: DesktopPlugin[] = plugins): Registered
   return list.flatMap((plugin) =>
     (plugin.backgrounds?.images ?? [])
       .filter((image) => {
-        if (ALLOWED_SCHEME.test(image.url)) return true
+        if (isAllowedBackgroundUrl(image.url)) return true
         // eslint-disable-next-line no-console -- 契约：dev 下 console.error 提示插件作者
-        console.error(`[plugin] 背景 url 不在白名单（https/data/blob）：${image.url}`)
+        console.error(
+          `[plugin] 背景 url 不在白名单（https/blob 或 data:image/*）：${image.url.slice(0, 80)}`,
+        )
         return false
       })
       .map((image) => ({ ...image, pluginId: plugin.id, pluginName: plugin.name })),
@@ -170,22 +201,37 @@ export function getSettingsSections(list: DesktopPlugin[] = plugins) {
 
 const STORE_PREFIX = 'waw:plugin:settings:'
 
+/**
+ * Values that could not be persisted (quota, privacy mode). They live for this
+ * page load, so reads/gates still agree with what the user just chose.
+ */
+const volatileSettings = new Map<PluginId, Record<string, unknown>>()
+
 export function readPluginSettings(pluginId: PluginId): Record<string, unknown> {
+  let base: Record<string, unknown> = {}
   try {
     const raw = localStorage.getItem(`${STORE_PREFIX}${pluginId}`)
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object') base = parsed as Record<string, unknown>
+    }
   } catch {
-    return {}
+    /* corrupt or unavailable: fall through to the volatile layer */
   }
+  const volatile = volatileSettings.get(pluginId)
+  return volatile ? { ...base, ...volatile } : base
 }
 
 export function writePluginSetting(pluginId: PluginId, fieldId: string, value: unknown) {
   const next = { ...readPluginSettings(pluginId), [fieldId]: value }
   try {
     localStorage.setItem(`${STORE_PREFIX}${pluginId}`, JSON.stringify(next))
+    // The record is durable now; the overlay would only shadow it.
+    volatileSettings.delete(pluginId)
   } catch {
-    // 存储不可用（隐私模式等）：值只在当前会话内生效
+    // 存储不可用（隐私模式/配额满）：值在当前会话内仍然生效
+    volatileSettings.set(pluginId, next)
   }
+  // Gated UI must react to the user's intent whether or not it persisted.
+  notifySettingsChanged(pluginId)
 }

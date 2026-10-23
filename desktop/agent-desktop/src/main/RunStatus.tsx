@@ -5,6 +5,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type WheelEvent } from 'react'
 import { toolLabel } from '../fixtures'
+import { UiSlot } from '../plugin/UiSlot'
 import { useDesktop } from '../store'
 import type { ToolCard } from '../types'
 
@@ -128,40 +129,50 @@ export function RunStatus() {
     host.scrollLeft = Math.max(0, Math.min(max, host.scrollLeft + delta))
   }
 
-  if (!state.running && !state.runPhase && trail.length === 0) return null
+  // The slot stays mounted while idle so a plugin can put its own status row
+  // above the composer even when the shell has nothing to report.
+  if (!state.running && !state.runPhase && trail.length === 0)
+    return <UiSlot id="chat.run-status" />
 
   return (
-    <div className="run-status" role="status" aria-live="polite" data-tool={tool ? '1' : undefined}>
-      {state.running ? <i className="run-status-spin" aria-hidden /> : null}
-      <div className="run-status-trail" ref={trailRef} onWheel={onTrailWheel}>
-        {trail.length === 0 ? (
-          <span className="run-status-label">
-            {state.running
-              ? isBodyPhase(state.runPhase)
-                ? '运行中'
-                : state.runPhase || '运行中'
-              : state.runPhase || '已完成'}
-          </span>
-        ) : (
-          trail.map((step, i) => (
-            <span key={step.id} className="run-status-step-wrap">
-              {i > 0 ? (
-                <span className="run-status-arrow" aria-hidden>
-                  →
-                </span>
-              ) : null}
-              <span
-                className="run-status-step"
-                data-current={i === trail.length - 1 && state.running ? '1' : undefined}
-                title={step.label}
-              >
-                {step.label}
-              </span>
+    <UiSlot id="chat.run-status">
+      <div
+        className="run-status"
+        role="status"
+        aria-live="polite"
+        data-tool={tool ? '1' : undefined}
+      >
+        {state.running ? <i className="run-status-spin" aria-hidden /> : null}
+        <div className="run-status-trail" ref={trailRef} onWheel={onTrailWheel}>
+          {trail.length === 0 ? (
+            <span className="run-status-label">
+              {state.running
+                ? isBodyPhase(state.runPhase)
+                  ? '运行中'
+                  : state.runPhase || '运行中'
+                : state.runPhase || '已完成'}
             </span>
-          ))
-        )}
+          ) : (
+            trail.map((step, i) => (
+              <span key={step.id} className="run-status-step-wrap">
+                {i > 0 ? (
+                  <span className="run-status-arrow" aria-hidden>
+                    →
+                  </span>
+                ) : null}
+                <span
+                  className="run-status-step"
+                  data-current={i === trail.length - 1 && state.running ? '1' : undefined}
+                  title={step.label}
+                >
+                  {step.label}
+                </span>
+              </span>
+            ))
+          )}
+        </div>
+        {state.runStartedAt != null ? <span className="run-status-time" ref={timeRef} /> : null}
       </div>
-      {state.runStartedAt != null ? <span className="run-status-time" ref={timeRef} /> : null}
-    </div>
+    </UiSlot>
   )
 }

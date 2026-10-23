@@ -21,6 +21,7 @@ import type { MountRequest, PluginLifecycle, ServerRow } from './model'
 import type { ServerDraft } from './server-draft'
 import type { ModuleHandle } from './module-handle'
 import type { ToolHandle } from './tool-handle'
+import type { PluginCssControl, PluginUiControl } from './ui-controls'
 
 /** What a plugin passes to `Box` — a div with the knobs a panel realistically needs. */
 export interface BoxProps {
@@ -73,15 +74,42 @@ export interface PluginCapabilities {
   extras: boolean
 }
 
+export interface PluginSettingsHandle {
+  /** One stored value, or undefined when the user never set it. */
+  get<T = unknown>(fieldId: string): T | undefined
+  /** The whole record (a fresh object; safe to read but not to mutate). */
+  all(): Record<string, unknown>
+  /** Persist one value; fires the same change signal Settings uses. */
+  set(fieldId: string, value: unknown): void
+  /** Called with the new record after any change, in any window. */
+  subscribe(listener: (values: Record<string, unknown>) => void): () => void
+}
+
 export interface PluginApi {
   /** The name this plugin was loaded from (its file, without the extension). */
   readonly name: string
   /** Which halves of the contract this process wires for real. */
   readonly capabilities: PluginCapabilities
-  /** Build UI from this — no imports needed in the plugin file. */
-  readonly ui: PluginUIKit
+  /**
+   * Build UI from this — no imports needed in the plugin file — and override
+   * the shell: `replace` / `wrap` / `before` / `after` / `hide` any slot from
+   * `ui.slots()`.
+   */
+  readonly ui: PluginUIKit & PluginUiControl
+  /** Plugin-owned stylesheets and theme variables. Removed with the plugin. */
+  readonly css: PluginCssControl
+  /**
+   * The plugin's own persisted settings — the same record its settings section
+   * writes. Read this on startup (`onChange` is not replayed) and use it to gate
+   * UI/CSS with `{ when: … }`.
+   */
+  readonly settings: PluginSettingsHandle
   /** Claim a UI surface. */
   mount(req: MountRequest): void
+  /** Open a surface it mounted earlier (e.g. the same overlay a second time). */
+  open(uiId: string): void
+  /** Close a surface without losing its render/state. */
+  close(uiId: string): void
   /** Self-report a lifecycle transition (and any child PIDs it owns). */
   status(uiId: string, lifecycle: PluginLifecycle, pids?: number[]): void
   /** Drop a surface it mounted earlier. */
@@ -157,6 +185,29 @@ const DEFAULT_CAPS: PluginCapabilities = {
   extras: true,
 }
 
+const EMPTY_UI_CONTROL: PluginUiControl = {
+  slots: () => [],
+  replace: () => () => {},
+  before: () => () => {},
+  after: () => () => {},
+  wrap: () => () => {},
+  hide: () => () => {},
+}
+
+const EMPTY_CSS_CONTROL: PluginCssControl = {
+  add: () => () => {},
+  set: () => {},
+  remove: () => {},
+  tokens: () => {},
+}
+
+const EMPTY_SETTINGS: PluginSettingsHandle = {
+  get: () => undefined,
+  all: () => ({}),
+  set: () => {},
+  subscribe: () => () => {},
+}
+
 /** Build the API one plugin talks to. */
 export function createPluginApi(deps: {
   name: string
@@ -168,12 +219,20 @@ export function createPluginApi(deps: {
   tools: ToolHandle
   modules: ModuleHandle
   capabilities?: Partial<PluginCapabilities>
+  /** Browser-only extension points; omitted by tests and non-UI hosts. */
+  uiControl?: PluginUiControl
+  css?: PluginCssControl
+  settings?: PluginSettingsHandle
 }): PluginApi {
   return {
     name: deps.name,
     capabilities: { ...DEFAULT_CAPS, ...deps.capabilities },
-    ui,
+    ui: { ...ui, ...(deps.uiControl ?? EMPTY_UI_CONTROL) },
+    css: deps.css ?? EMPTY_CSS_CONTROL,
+    settings: deps.settings ?? EMPTY_SETTINGS,
     mount: (req) => deps.host.mount(req),
+    open: (uiId) => deps.host.open(uiId),
+    close: (uiId) => deps.host.close(uiId),
     status: (uiId, lifecycle, pids) => deps.host.status(uiId, lifecycle, pids),
     unmount: (uiId) => deps.host.unmount(uiId),
     servers: () => deps.servers(),

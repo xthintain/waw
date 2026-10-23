@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { keyChips, type ResolvedCommand } from './registry'
 import { useDesktop } from '../store'
+import { UiSlot } from '../plugin/UiSlot'
 
 type Entry = { command: ResolvedCommand; index: number }
 type Group = { name: string; entries: Entry[] }
@@ -83,88 +84,90 @@ export function CommandPalette() {
   }
 
   return (
-    <div
-      className="modal-back palette-back"
-      role="presentation"
-      onMouseDown={() => dispatch({ type: 'palette', open: false })}
-    >
+    <UiSlot id="palette">
       <div
-        className="palette"
-        role="dialog"
-        aria-modal="true"
-        aria-label="命令栏"
-        onMouseDown={(event) => event.stopPropagation()}
+        className="modal-back palette-back"
+        role="presentation"
+        onMouseDown={() => dispatch({ type: 'palette', open: false })}
       >
-        <div className="palette-search">
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            aria-hidden="true"
-          >
-            <circle cx="7" cy="7" r="4.4" />
-            <path d="M10.4 10.4 13.5 13.5" strokeLinecap="round" />
-          </svg>
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value)
-              setActive(0)
-            }}
-            onKeyDown={onKeyDown}
-            placeholder="输入命令或搜索…"
-            aria-label="命令"
-            aria-controls="palette-list"
-            aria-activedescendant={current?.id}
-            autoComplete="off"
-          />
-          <kbd className="cap">Esc</kbd>
+        <div
+          className="palette"
+          role="dialog"
+          aria-modal="true"
+          aria-label="命令栏"
+          onMouseDown={(event) => event.stopPropagation()}
+        >
+          <div className="palette-search">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              aria-hidden="true"
+            >
+              <circle cx="7" cy="7" r="4.4" />
+              <path d="M10.4 10.4 13.5 13.5" strokeLinecap="round" />
+            </svg>
+            <input
+              ref={inputRef}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                setActive(0)
+              }}
+              onKeyDown={onKeyDown}
+              placeholder="输入命令或搜索…"
+              aria-label="命令"
+              aria-controls="palette-list"
+              aria-activedescendant={current?.id}
+              autoComplete="off"
+            />
+            <kbd className="cap">Esc</kbd>
+          </div>
+          <ul className="palette-list" id="palette-list" role="listbox" ref={listRef}>
+            {groups.map((group) => (
+              <li key={group.name} role="presentation">
+                <p className="palette-group">{group.name}</p>
+                <ul role="presentation">
+                  {group.entries.map(({ command, index }) => (
+                    <li
+                      key={command.id}
+                      id={command.id}
+                      role="option"
+                      aria-selected={index === active}
+                      className={rowClass(command, index === active)}
+                      onMouseMove={() => setActive(index)}
+                      onMouseDown={(event) => {
+                        event.preventDefault()
+                        run(command)
+                      }}
+                    >
+                      <span className="palette-row-label">{command.label}</span>
+                      {command.conflictWith ? (
+                        <span className="palette-conflict">与「{command.conflictWith}」冲突</span>
+                      ) : null}
+                      <span className="palette-keys">
+                        {command.keys
+                          ? keyChips(command.keys).map((chip) => (
+                              <kbd key={chip} className="cap">
+                                {chip}
+                              </kbd>
+                            ))
+                          : null}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+            {flat.length === 0 ? <li className="palette-empty">没有匹配的命令</li> : null}
+          </ul>
+          <p className="palette-foot">↑↓ 移动 · Enter 执行 · Esc 关闭</p>
         </div>
-        <ul className="palette-list" id="palette-list" role="listbox" ref={listRef}>
-          {groups.map((group) => (
-            <li key={group.name} role="presentation">
-              <p className="palette-group">{group.name}</p>
-              <ul role="presentation">
-                {group.entries.map(({ command, index }) => (
-                  <li
-                    key={command.id}
-                    id={command.id}
-                    role="option"
-                    aria-selected={index === active}
-                    className={rowClass(command, index === active)}
-                    onMouseMove={() => setActive(index)}
-                    onMouseDown={(event) => {
-                      event.preventDefault()
-                      run(command)
-                    }}
-                  >
-                    <span className="palette-row-label">{command.label}</span>
-                    {command.conflictWith ? (
-                      <span className="palette-conflict">与「{command.conflictWith}」冲突</span>
-                    ) : null}
-                    <span className="palette-keys">
-                      {command.keys
-                        ? keyChips(command.keys).map((chip) => (
-                            <kbd key={chip} className="cap">
-                              {chip}
-                            </kbd>
-                          ))
-                        : null}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ))}
-          {flat.length === 0 ? <li className="palette-empty">没有匹配的命令</li> : null}
-        </ul>
-        <p className="palette-foot">↑↓ 移动 · Enter 执行 · Esc 关闭</p>
       </div>
-    </div>
+    </UiSlot>
   )
 }
 
