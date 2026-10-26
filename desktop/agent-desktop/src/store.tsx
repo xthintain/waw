@@ -45,6 +45,7 @@ import {
   type RegisteredBackground,
 } from './plugin/registry'
 import type { BackgroundSelection, DesktopPlugin } from './plugin/types'
+import { normalizeBackground } from './plugin/background-selection'
 import type {
   AppState,
   ContextStats,
@@ -111,7 +112,7 @@ function initialState(): AppState {
     mode: 'standard',
     dialog: null,
     palette: false,
-    background: null,
+    background: readStoredBackground(),
     projects: PROJECTS,
     sessions: SESSIONS,
     activeSessionId: SESSIONS[0].id,
@@ -121,6 +122,24 @@ function initialState(): AppState {
     runPhase: null,
     runStartedAt: null,
     usage: { ctxUsed: 0, ctxCap: 0, outChars: 0, genActiveMs: 0, lastChunkAt: null },
+  }
+}
+
+const BACKGROUND_KEY = 'waw:desktop:background'
+
+/**
+ * The background choice is user state, not a plugin's private cache: persist it
+ * at the shell level so a wallpaper chosen from ANY plugin (or the built-in
+ * dropdown) survives a reload. `resolveBackground` still returns null when the
+ * plugin that owned the image is gone, which falls back to the plain surface.
+ */
+function readStoredBackground(): BackgroundSelection | null {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    const raw = localStorage.getItem(BACKGROUND_KEY)
+    return raw ? normalizeBackground(JSON.parse(raw)) : null
+  } catch {
+    return null
   }
 }
 
@@ -250,7 +269,9 @@ function reducer(state: AppState, action: Action): AppState {
     case 'palette':
       return { ...state, palette: action.open }
     case 'background':
-      return { ...state, background: action.background }
+      // Plugins can dispatch this through api.backgrounds.set; an unknown
+      // scrim used to match no CSS rule and paint a fully opaque white panel.
+      return { ...state, background: normalizeBackground(action.background) }
     case 'add-session':
       return {
         ...state,
@@ -784,6 +805,16 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     backgroundRef.current = state.background
+    try {
+      if (typeof localStorage === 'undefined') return
+      if (state.background) {
+        localStorage.setItem(BACKGROUND_KEY, JSON.stringify(state.background))
+      } else {
+        localStorage.removeItem(BACKGROUND_KEY)
+      }
+    } catch {
+      // Storage full/unavailable: the choice still holds for this session.
+    }
   }, [state.background])
 
   useEffect(() => {
@@ -804,7 +835,13 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setExtrasHost({
       getBackground: () => backgroundRef.current,
-      setBackground: (background) => dispatch({ type: 'background', background }),
+      setBackground: (background) => {
+        // Synchronous, so a plugin that calls current() right after set()
+        // (apply → read scrim, command.enabled()) sees the new value rather
+        // than the previous frame's.
+        backgroundRef.current = background
+        dispatch({ type: 'background', background })
+      },
     })
     void bootPlugins()
   }, [])

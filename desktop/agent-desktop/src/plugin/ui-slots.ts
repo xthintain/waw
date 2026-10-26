@@ -1,0 +1,118 @@
+/**
+ * Every stable UI region a plugin may replace, wrap, hide, or decorate.
+ *
+ * The ids are the contract's vocabulary: they are the ONLY names a plugin
+ * needs in order to own the shell's appearance and structure. Adding a slot is
+ * additive; renaming one is a breaking change (bump the doc, keep an alias).
+ *
+ * `api.ui.slots()` returns this list so a plugin (or its settings screen) can
+ * discover what is available without reading the source.
+ */
+export const UI_SLOT_IDS = [
+  // App frame
+  'app',
+  'app.body',
+
+  // Window title bar (default chrome is Tauri-only; the slot exists in both)
+  'titlebar',
+  'titlebar.title',
+  'titlebar.controls',
+
+  // Standard-mode left rail
+  'sidebar',
+  'sidebar.mark',
+  'sidebar.plugin-slot',
+  'sidebar.actions',
+  'sidebar.sessions',
+  'sidebar.arrange',
+  'sidebar.project',
+  'sidebar.session',
+  'sidebar.item-actions',
+  'sidebar.mode-dock',
+
+  // Focus mode left pane
+  'focus.sidebar',
+  'focus.aurora',
+  'focus.head',
+  'focus.mark',
+  'focus.title',
+  'focus.log',
+  'focus.slot',
+  'focus.composer',
+  'focus.hints',
+  'focus.mode-dock',
+
+  // Chat surface
+  'chat',
+  'chat.background',
+  'chat.thread',
+  'chat.thread-head',
+  'chat.context',
+  'chat.log',
+  'chat.jump',
+  'chat.run-status',
+  'chat.composer',
+  'chat.composer.ask',
+  'chat.composer.pickers',
+  'chat.slash-suggest',
+  'chat.reasoning-picker',
+  'chat.model-picker',
+
+  // One entry / block in the transcript
+  'transcript.user',
+  'transcript.response',
+  'response',
+  'response.tools',
+  'response.thinking',
+  'response.body',
+  'response.markdown',
+  'tool.batch',
+  'tool.row',
+  'thinking.block',
+  'thinking.batch',
+
+  // Focus-mode right stage
+  'stage',
+  'stage.tabs',
+  'stage.surface',
+  'stage.diff',
+  'stage.browser',
+  'stage.console',
+  'stage.model',
+
+  // Modals and overlays
+  'dialogs',
+  'dialog.hitl',
+  'dialog.open',
+  'dialog.create',
+  'dialog.model',
+  'dialog.remote',
+  'dialog.folder-browser',
+  'settings',
+  'settings.head',
+  'settings.nav',
+  'settings.nav.item',
+  'settings.content',
+  'settings.general',
+  'settings.typography',
+  'settings.models',
+  'settings.modules',
+  'settings.history',
+  'settings.keybindings',
+  'settings.tools',
+  'settings.permissions',
+  'settings.plugins',
+  'settings.plugin-section',
+  'settings.about',
+  'settings.field',
+  'palette',
+  'plugin.overlays',
+] as const
+
+export type KnownUiSlot = (typeof UI_SLOT_IDS)[number]
+
+const KNOWN = new Set<string>(UI_SLOT_IDS)
+
+export function isKnownUiSlot(id: string): id is KnownUiSlot {
+  return KNOWN.has(id)
+}

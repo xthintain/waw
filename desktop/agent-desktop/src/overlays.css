@@ -1630,32 +1630,80 @@
 .chat-bg {
   position: absolute;
   inset: 0;
+  z-index: 0;
   border-radius: 18px;
   overflow: hidden;
   pointer-events: none;
 }
 
-.chat-bg img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
+/* The layer that actually moves. `.chat-bg` clips it, so a 1.08× scale cannot
+   paint over the 12px margin / sidebar the way transforming the wrapper did. */
+.chat-bg-layer {
+  position: absolute;
+  inset: 0;
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-position: center;
+  transform-origin: center;
 }
 
-.chat-bg[data-fit='contain'] img {
-  object-fit: contain;
+/* Real tiling: `repeat` with an explicit tile edge (renderer default 280px).
+   The old `<img>` + object-fit:fill stretched one copy, which is not tiling. */
+.chat-bg-layer[data-fit='contain'] {
+  background-size: contain;
 }
 
-.chat-bg[data-fit='tile'] img {
-  object-fit: fill;
+.chat-bg-layer[data-fit='tile'] {
+  background-repeat: repeat;
+}
+
+/* Slow wallpaper motion. Kept subtle so text stays readable; disabled when the
+   OS asks for reduced motion. */
+.chat-bg-layer[data-motion='drift'] {
+  will-change: transform;
+  animation: chat-bg-drift 64s ease-in-out infinite alternate;
+}
+
+.chat-bg-layer[data-motion='zoom'] {
+  will-change: transform;
+  animation: chat-bg-zoom 48s ease-in-out infinite alternate;
+}
+
+@keyframes chat-bg-drift {
+  from {
+    transform: scale(1.08) translate3d(-1.4%, -0.9%, 0);
+  }
+  to {
+    transform: scale(1.08) translate3d(1.4%, 0.9%, 0);
+  }
+}
+
+@keyframes chat-bg-zoom {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.07);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-bg-layer[data-motion] {
+    animation: none;
+    transform: none;
+    will-change: auto;
+  }
 }
 
 .chat-scrim {
   position: absolute;
   inset: 0;
+  z-index: 1;
   background: #fff;
   border-radius: 18px;
   pointer-events: none;
+  /* Fallback for an unknown data-scrim: a mid wash, never an opaque panel. */
+  opacity: 0.66;
 }
 
 /* 白遮罩档：0.82 / 0.66 / 0.50（契约 design/plugin-interfaces.md） */
@@ -1677,10 +1725,13 @@
   isolation: isolate;
 }
 
+/* Explicit stacking contract: wallpaper 0, scrim 1, everything interactive 2.
+   Relying on DOM order alone let a future static sibling paint under the scrim. */
 .chat-page > .thread,
+.chat-page > .run-status,
 .chat-page > .composer {
   position: relative;
-  z-index: 1;
+  z-index: 2;
 }
 
 /* ---------- HITL / Modules ---------- */

@@ -1,5 +1,6 @@
 /** 对齐 web ThinkingBlock：默认折叠；流式显示「思考中」与耗时。 */
 import { useEffect, useState } from 'react'
+import { UiSlot } from '../plugin/UiSlot'
 import type { ThinkingPart } from '../types'
 
 function formatDuration(startedAt: number, finishedAt?: number, now = Date.now()): string {
@@ -25,38 +26,40 @@ export function ThinkingBlock({ block }: { block: ThinkingPart }) {
   const preview = block.text.replace(/\s+/g, ' ').trim().slice(0, 72)
 
   return (
-    <div className="think-card">
-      <button
-        type="button"
-        className="think-card-head"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-      >
-        <span className="think-card-mark" aria-hidden>
-          ✦
-        </span>
-        <span className="think-card-title">{streaming ? 'Thinking' : 'Thought'}</span>
-        <span className="think-card-time">
-          {duration}
-          {streaming ? '…' : ''}
-        </span>
-        {!open && preview ? (
-          <span className="think-card-preview" title={preview}>
-            {preview}
+    <UiSlot id="thinking.block">
+      <div className="think-card">
+        <button
+          type="button"
+          className="think-card-head"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+        >
+          <span className="think-card-mark" aria-hidden>
+            ✦
           </span>
-        ) : (
-          <span className="think-card-spacer" />
-        )}
-        <span className="think-card-chevron" data-open={open ? '1' : '0'}>
-          ▾
-        </span>
-      </button>
-      {open ? (
-        <div className="think-card-body">
-          {block.text}
-          {streaming ? <span className="think-card-caret">▍</span> : null}
-        </div>
-      ) : null}
-    </div>
+          <span className="think-card-title">{streaming ? 'Thinking' : 'Thought'}</span>
+          <span className="think-card-time">
+            {duration}
+            {streaming ? '…' : ''}
+          </span>
+          {!open && preview ? (
+            <span className="think-card-preview" title={preview}>
+              {preview}
+            </span>
+          ) : (
+            <span className="think-card-spacer" />
+          )}
+          <span className="think-card-chevron" data-open={open ? '1' : '0'}>
+            ▾
+          </span>
+        </button>
+        {open ? (
+          <div className="think-card-body">
+            {block.text}
+            {streaming ? <span className="think-card-caret">▍</span> : null}
+          </div>
+        ) : null}
+      </div>
+    </UiSlot>
   )
 }

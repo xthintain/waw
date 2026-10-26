@@ -1,4 +1,4 @@
-import { Component, useSyncExternalStore, type ErrorInfo, type ReactNode } from 'react'
+import { Component, useEffect, useSyncExternalStore, type ErrorInfo, type ReactNode } from 'react'
 import {
   getSurfaces,
   patchSurface,
@@ -17,7 +17,8 @@ import {
 /** Plugin-owned modal. The desktop only supplies the backdrop. */
 export function PluginOverlays() {
   const surfaces = useSyncExternalStore(subscribeSurfaces, getSurfaces, getSurfaces)
-  const overlays = surfaces.filter((item) => item.slot === 'overlay' && item.open)
+  // Closed overlays stay mounted (hidden) so `api.open` restores their state.
+  const overlays = surfaces.filter((item) => item.slot === 'overlay')
   if (overlays.length === 0) return null
   return (
     <>
@@ -30,24 +31,56 @@ export function PluginOverlays() {
 
 function PluginOverlay({ surface }: { surface: MountedSurface }) {
   const render = renderOf(surface.uiId)
-  if (!render) return null
   const close = () => patchSurface(surface.uiId, { open: false })
+
+  // Esc closes the topmost OPEN plugin modal. Capture + stopImmediatePropagation
+  // so the global Esc binding (run.interrupt) does not also fire: opening a
+  // gallery mid-run and pressing Esc must not abort the answer. Lower overlays
+  // bail out without stopping the event, letting the visually topmost one win.
+  useEffect(() => {
+    if (!surface.open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      const open = document.querySelectorAll('.plugin-overlay[data-open="1"]')
+      const top = open[open.length - 1]
+      if (top?.getAttribute('data-ui-id') !== surface.uiId) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      patchSurface(surface.uiId, { open: false })
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [surface.uiId, surface.open])
+
+  if (!render) return null
   let node: ReactNode = null
   try {
     node = render({ lifecycle: surface.lifecycle, pids: surface.pids, close })
   } catch {
     return null
   }
+  const content = <PluginPanelBoundary title={surface.title}>{node}</PluginPanelBoundary>
+  // Same element tree in both states: switching the wrapper shape on close
+  // would remount the plugin subtree and throw its state away.
   return (
-    <div className="modal-back" role="presentation" onMouseDown={close}>
+    <div
+      className="modal-back"
+      role="presentation"
+      aria-hidden={surface.open ? undefined : true}
+      style={surface.open ? undefined : { display: 'none' }}
+      onMouseDown={surface.open ? close : undefined}
+    >
       <div
         className="modal plugin-overlay"
+        data-open={surface.open ? '1' : undefined}
+        data-ui-id={surface.uiId}
+        data-size={surface.size ?? 'sm'}
         role="dialog"
-        aria-modal="true"
+        aria-modal={surface.open ? true : undefined}
         aria-label={surface.title}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <PluginPanelBoundary title={surface.title}>{node}</PluginPanelBoundary>
+        {content}
       </div>
     </div>
   )
@@ -55,7 +88,8 @@ function PluginOverlay({ surface }: { surface: MountedSurface }) {
 
 export function PluginSlot() {
   const surfaces = useSyncExternalStore(subscribeSurfaces, getSurfaces, getSurfaces)
-  const panels = surfaces.filter((item) => item.slot === 'panel' && item.open)
+  // Same rule for panels: close hides, it does not throw away component state.
+  const panels = surfaces.filter((item) => item.slot === 'panel')
   if (panels.length === 0) return null
   return (
     <div className="plugin-slot">
@@ -83,7 +117,13 @@ function PluginPanel({ surface }: { surface: MountedSurface }) {
     return null
   }
   return (
-    <div className="plugin-panel" role="group" aria-label={surface.title}>
+    <div
+      className="plugin-panel"
+      role="group"
+      aria-label={surface.title}
+      style={surface.open ? undefined : { display: 'none' }}
+      aria-hidden={surface.open ? undefined : true}
+    >
       <PluginPanelBoundary title={surface.title}>{node}</PluginPanelBoundary>
     </div>
   )

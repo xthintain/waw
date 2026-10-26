@@ -4,6 +4,7 @@ import { emptySession, makeProject } from '../fixtures'
 import { ModelPickerDialog } from '../main/ModelPicker'
 import { setLastBrowseDir } from '../shell/pick-directory'
 import { useDesktop } from '../store'
+import { UiSlot } from '../plugin/UiSlot'
 import { FolderBrowser } from './FolderBrowser'
 import { HitlDialog } from './HitlDialog'
 import { RemoteProjectDialog } from './RemoteProjectDialog'
@@ -16,36 +17,56 @@ export function Dialogs() {
   const remoteWide = state.dialog === 'remote'
 
   return (
-    <>
-      <HitlDialog />
-      {state.dialog ? (
-        <div
-          className="modal-back"
-          role="presentation"
-          onMouseDown={() => dispatch({ type: 'dialog', dialog: null })}
-        >
+    <UiSlot id="dialogs">
+      <>
+        <UiSlot id="dialog.hitl">
+          <HitlDialog />
+        </UiSlot>
+        {state.dialog ? (
           <div
-            className={
-              wide
-                ? 'settings-wrap'
-                : modelWide || remoteWide
-                  ? 'modal model-modal remote-modal'
-                  : 'modal'
-            }
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="desk-dialog-title"
-            onMouseDown={(event) => event.stopPropagation()}
+            className="modal-back"
+            role="presentation"
+            onMouseDown={() => dispatch({ type: 'dialog', dialog: null })}
           >
-            {state.dialog === 'settings' ? <Settings /> : null}
-            {state.dialog === 'open' ? <OpenDialog /> : null}
-            {state.dialog === 'create' ? <CreateDialog /> : null}
-            {state.dialog === 'model' ? <ModelPickerDialog /> : null}
-            {state.dialog === 'remote' ? <RemoteProjectDialog /> : null}
+            <div
+              className={
+                wide
+                  ? 'settings-wrap'
+                  : modelWide || remoteWide
+                    ? 'modal model-modal remote-modal'
+                    : 'modal'
+              }
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="desk-dialog-title"
+              onMouseDown={(event) => event.stopPropagation()}
+            >
+              {state.dialog === 'settings' ? <Settings /> : null}
+              {state.dialog === 'open' ? (
+                <UiSlot id="dialog.open">
+                  <OpenDialog />
+                </UiSlot>
+              ) : null}
+              {state.dialog === 'create' ? (
+                <UiSlot id="dialog.create">
+                  <CreateDialog />
+                </UiSlot>
+              ) : null}
+              {state.dialog === 'model' ? (
+                <UiSlot id="dialog.model">
+                  <ModelPickerDialog />
+                </UiSlot>
+              ) : null}
+              {state.dialog === 'remote' ? (
+                <UiSlot id="dialog.remote">
+                  <RemoteProjectDialog />
+                </UiSlot>
+              ) : null}
+            </div>
           </div>
-        </div>
-      ) : null}
-    </>
+        ) : null}
+      </>
+    </UiSlot>
   )
 }
 
@@ -57,15 +78,17 @@ function OpenDialog() {
 
   if (browsing) {
     return (
-      <FolderBrowser
-        initialPath={path}
-        onCancel={() => setBrowsing(false)}
-        onSelect={(selected) => {
-          setPath(selected)
-          setBrowsing(false)
-          setError('')
-        }}
-      />
+      <UiSlot id="dialog.folder-browser">
+        <FolderBrowser
+          initialPath={path}
+          onCancel={() => setBrowsing(false)}
+          onSelect={(selected) => {
+            setPath(selected)
+            setBrowsing(false)
+            setError('')
+          }}
+        />
+      </UiSlot>
     )
   }
 

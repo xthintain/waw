@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { ToolCard } from '../types'
+import { UiSlot } from '../plugin/UiSlot'
 import { ToolRow } from './ToolRow'
 
 /**
@@ -10,9 +11,11 @@ import { ToolRow } from './ToolRow'
 export function ToolBatchList({ tools }: { tools: ToolCard[] }) {
   if (tools.length === 0) return null
   return (
-    <div className="tools">
-      <ToolBatch tools={tools} />
-    </div>
+    <UiSlot id="tool.batch">
+      <div className="tools">
+        <ToolBatch tools={tools} />
+      </div>
+    </UiSlot>
   )
 }
 

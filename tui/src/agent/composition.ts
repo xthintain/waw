@@ -39,6 +39,9 @@ import type { Chain } from '../core/chain.js'
 import type { ToolGate } from './tool-surface.js'
 import { PluginModuleBridge, type AnyChain, type StageRefusal } from '../plugin/module-bridge.js'
 import type { LlmStreamItem } from '@waw/llm-compat'
+import { randomUUID } from 'node:crypto'
+import { Scheduler } from './scheduler.js'
+import type { SubagentPort } from './desktop-ports/types.js'
 
 export interface KernelComposition {
   registry: ToolRegistry
@@ -69,6 +72,8 @@ export interface KernelComposition {
    * tool is available — they did, and the panel was the one telling the truth.
    */
   toolGate: ToolGate
+  /** In-process timers for cmd::scheduler (the feed attaches the run dispatcher). */
+  scheduler: Scheduler
   toolsOpenAi(): OpenAiTool[]
   run(
     runParams: Omit<RunParams, 'workspaceRoot' | 'systemPrompt' | 'tools'>,
@@ -364,11 +369,98 @@ export function createComposition(
     ...(opts.onModuleRefusal ? { onRefusal: opts.onModuleRefusal } : {}),
   })
 
+  const scheduler = new Scheduler()
+  /**
+   * Isolated nested run for cmd::subagent.
+   *
+   * Web reuse is `AgentRunner` in a fresh process-like context. Here the kernel
+   * is in-process, so isolation means a fresh history + a fresh ToolExecutor
+   * (its own edit ledger) + a surface that cannot recurse into cmd::subagent or
+   * block on a human. The tool registry is shared on purpose: that is what makes
+   * the subagent able to use the same built-ins.
+   */
+  const subagentPort: SubagentPort = {
+    async run(input, signal) {
+      const requested = input.modelId?.trim()
+      if (requested && requested !== config.llm.model) {
+        return {
+          ok: false,
+          error: `desktop only runs its active model (${config.llm.model}); requested ${requested}`,
+        }
+      }
+      const workspaceRoot = getActiveWorkspace()?.root || config.workspaceRoot
+      const nested = new RunToolSurface(registry, connectors.extern, toolGate)
+      for (const name of [
+        'cmd::subagent',
+        'cmd::scheduler',
+        'session::set_title',
+        'misc::ask_human',
+        'ui::present',
+        'workspace::switch',
+      ]) {
+        nested.disable(name)
+      }
+      const nestedExecutor = new ToolExecutor(
+        registry,
+        nested,
+        connectors.extern,
+        mode === 'desktop' ? () => config.toolBlacklist : undefined,
+      )
+      const basePrompt = buildSystemPrompt({
+        workspaceRoot,
+        shell: resolveShellTarget(),
+        toolNames: registry.list().map((t) => t.name),
+      })
+      const systemPrompt = input.system?.trim()
+        ? `${basePrompt}\n\n${input.system.trim()}`
+        : basePrompt
+      let text = ''
+      try {
+        for await (const ev of runAgent(
+          {
+            prompt: input.prompt,
+            sessionId: `subagent-${randomUUID()}`,
+            signal,
+            messages: [],
+            tools: () => nested.toOpenAiTools(),
+            workspaceRoot,
+            systemPrompt,
+            ...(typeof input.maxRounds === 'number' && input.maxRounds > 0
+              ? { maxRounds: Math.floor(input.maxRounds) }
+              : {}),
+            // No human is attached to a subagent: approvals resolve to "deny"
+            // rather than leaving the nested run blocked forever.
+            onHtl: async () => 'no',
+          },
+          {
+            llm: opts.runtime?.llm ?? llm,
+            executor: nestedExecutor,
+            workspaceRoot,
+            systemPrompt,
+            contextTokens: opts.runtime?.contextTokens ?? config.llm.contextTokens,
+            autoCompact: false,
+            compaction: connectors.compaction,
+            compactionMode: 'extractive',
+            surface: nested,
+            itemToBlock,
+          },
+        )) {
+          if (ev.type === 'block' && ev.block.kind === 'text') text += ev.block.text
+        }
+        return { ok: true, text: text.trim() || '(empty response)' }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  }
+
   if (mode === 'desktop') {
     const ports = createDesktopToolPorts({
       config,
       plugins,
       shellPolicy: config.shellPolicy,
+      scheduler,
+      subagent: subagentPort,
     })
     registerDesktopBuiltinTools(registry, ports)
   } else {
@@ -413,6 +505,7 @@ export function createComposition(
     chains,
     connectors,
     toolGate,
+    scheduler,
     toolsOpenAi: () => surface.toOpenAiTools(),
     run(runParams) {
       // Read the swappable settings HERE, not at composition time: this is what lets
@@ -453,6 +546,7 @@ export function createComposition(
           compactionMode: rt?.compactionMode ?? 'extractive',
           contextSummary: rt?.contextSummary,
           hardLimitThreshold: rt?.hardLimitThreshold ?? 0.9,
+          surface,
           compressedAtStart: rt?.contextCompressed ?? false,
           // The CAPABILITY, so a module switched off mid-session is honoured on
           // the next turn — `autoCompact` alone could never say that.

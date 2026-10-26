@@ -15,8 +15,16 @@ import { useEffect, useState } from 'react'
 import { createPluginHost } from './host'
 import { loadPlugins, type PluginControl, type PluginEntry } from './loader'
 import { createDesktopExtras, removeDesktopExtras, type ExtrasHost } from './extras'
+import {
+  createPluginCssControl,
+  createPluginSettingsHandle,
+  createPluginUiControl,
+  removePluginSettingsSubscriptions,
+} from './ui-controls'
+import { removePluginUi } from '../ui-registry'
+import { removePluginCss } from '../css-registry'
 import { resolvePluginSource } from './sources'
-import { bindSlashSource, detectPluginSlash } from '../slash-scan'
+import { bindSlashSource, detectPluginSlash, markSlashDisabled } from '../slash-scan'
 import {
   tuiFetchPluginFiles,
   tuiPluginControl,
@@ -57,10 +65,18 @@ export async function bootPlugins(): Promise<PluginControl> {
   booting = (async () => {
     const host = createPluginHost()
     const source = await resolvePluginSource()
-    bindSlashSource(source)
+    // The kernel owns whether a plugin is on. Feeding that list into the UI
+    // loader keeps a disabled plugin's browser half from resurrecting on
+    // reload (it used to load unconditionally).
+    const initialFiles = await tuiFetchPluginFiles()
+    const disabled = initialFiles
+      .filter((file) => file.state === 'disabled')
+      .map((file) => file.name)
+    bindSlashSource(source, disabled)
     const result = await loadPlugins({
       source,
       host,
+      disabled,
       servers: () => [],
       addServer: async () => ({
         ok: false,
@@ -72,6 +88,12 @@ export async function bootPlugins(): Promise<PluginControl> {
           setBackground: (background) => extrasHost.setBackground(background),
         }),
       removeExtras: (name) => removeDesktopExtras(name),
+      ui: (name) => createPluginUiControl(name),
+      css: (name) => createPluginCssControl(name),
+      settings: (name) => createPluginSettingsHandle(name),
+      removeUi: (name) => removePluginUi(name),
+      removeCss: (name) => removePluginCss(name),
+      removeSettings: (name) => removePluginSettingsSubscriptions(name),
       capabilities: { tools: false, modules: false, servers: false, ui: true, extras: true },
     })
     control = result.control
@@ -115,6 +137,7 @@ export async function setPluginEnabled(
   const hostResult = await tuiPluginControl(name, enabled ? 'enable' : 'disable')
   const ui = await bootPlugins()
   const uiResult = enabled ? await ui.enable(name) : await ui.disable(name)
+  markSlashDisabled(name, !enabled)
   hostFiles = await tuiFetchPluginFiles()
   refreshEntries()
   if (hostResult.ok || uiResult.ok) return { ok: true }

@@ -22,6 +22,8 @@ export interface MountedSurface {
   lifecycle: 'boot' | 'active' | 'done' | 'error'
   pids: number[]
   open: boolean
+  /** Overlay width class; see MountRequest.size. */
+  size?: 'sm' | 'md' | 'lg'
 }
 
 let surfaces: MountedSurface[] = []

@@ -12,9 +12,36 @@ export type SlashDetectReport = {
 }
 
 let source: PluginSource | null = null
+/** Plugins the user switched off: never import them, even to scan slash. */
+let disabled = new Set<string>()
+/**
+ * The last module instance the loader actually ran, per plugin. Re-importing
+ * would create a fresh module whose module-level `slash` closure is not bound
+ * to a factory run (the runner would read as "still loading").
+ */
+const activeSlash = new Map<string, unknown>()
 
-export function bindSlashSource(next: PluginSource): void {
+/** Files that are not UI plugins and must not be evaluated as one. */
+const NOT_UI_PLUGINS = new Set(['core-manager'])
+
+export function bindSlashSource(next: PluginSource, off: Iterable<string> = []): void {
   source = next
+  disabled = new Set(off)
+}
+
+/** Keep the scan in step with the Settings switch. */
+export function markSlashDisabled(name: string, off: boolean): void {
+  if (off) disabled.add(name)
+  else disabled.delete(name)
+}
+
+/** Record the module the loader just imported (its `slash` export included). */
+export function noteSlashModule(name: string, slash: unknown): void {
+  activeSlash.set(name, slash)
+}
+
+export function forgetSlashModule(name: string): void {
+  activeSlash.delete(name)
 }
 
 /** Register one plugin's `slash` export. Builtins and invalid rows are dropped. */
@@ -59,14 +86,27 @@ export async function detectPluginSlash(): Promise<SlashDetectReport> {
   const rejected: SlashDetectReport['rejected'] = []
   const names = source.list()
   for (const name of names) {
+    if (disabled.has(name) || NOT_UI_PLUGINS.has(name)) {
+      setPluginSlash(name, [])
+      continue
+    }
     try {
-      const mod = await source.import(name, true)
-      if (mod.slash == null) {
+      let slash: unknown
+      if (activeSlash.has(name)) {
+        slash = activeSlash.get(name)
+      } else {
+        // A plugin the loader has not seen (added after boot): import once and
+        // remember the instance so later scans do not re-instantiate it.
+        const mod = await source.import(name, true)
+        slash = mod.slash
+        activeSlash.set(name, slash)
+      }
+      if (slash == null) {
         setPluginSlash(name, [])
         continue
       }
-      rejected.push(...registerSlashExport(name, mod.slash))
-      const parsed = commandsFromSlashExport(mod.slash)
+      rejected.push(...registerSlashExport(name, slash))
+      const parsed = commandsFromSlashExport(slash)
       for (const command of parsed.commands) {
         if (isBuiltinSlashName(command.name) || typeof command.run !== 'function') continue
         commands.push({ plugin: name, name: command.name, description: command.description })

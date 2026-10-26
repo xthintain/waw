@@ -5,42 +5,63 @@ import { FocusSlot } from './FocusSlot'
 import { Mark } from './Mark'
 import { ModeDock } from './ModeDock'
 import { useDesktop } from '../store'
+import { UiSlot } from '../plugin/UiSlot'
 
 export function FocusSidebar() {
   const { state, session } = useDesktop()
   const title = session.title || '新对话'
   return (
-    <section className="focus-chat" aria-label="聊天">
-      <div className="focus-aurora" aria-hidden="true">
-        <span className="aurora-a" />
-        <span className="aurora-b" />
-        <span className="aurora-c" />
-      </div>
-
-      <header className="focus-head">
-        <div className="focus-mark">
-          <Mark />
-        </div>
-        <div className="focus-head-copy">
-          <div className="focus-meta">
-            <span className="focus-mode-label">专注</span>
-            <span
-              className={`focus-live${state.running ? ' is-running' : ''}`}
-              aria-label={state.running ? '运行中' : '空闲'}
-              role="status"
-            />
+    <UiSlot id="focus.sidebar">
+      <section className="focus-chat" aria-label="聊天">
+        <UiSlot id="focus.aurora">
+          <div className="focus-aurora" aria-hidden="true">
+            <span className="aurora-a" />
+            <span className="aurora-b" />
+            <span className="aurora-c" />
           </div>
-          <h1 className="focus-title" title={title}>
-            {title}
-          </h1>
-        </div>
-      </header>
+        </UiSlot>
 
-      <FocusLog />
-      <FocusSlot />
-      <Composer />
-      <FocusHints />
-      <ModeDock />
-    </section>
+        <UiSlot id="focus.head">
+          <header className="focus-head">
+            <div className="focus-mark">
+              <UiSlot id="focus.mark">
+                <Mark />
+              </UiSlot>
+            </div>
+            <div className="focus-head-copy">
+              <div className="focus-meta">
+                <span className="focus-mode-label">专注</span>
+                <span
+                  className={`focus-live${state.running ? ' is-running' : ''}`}
+                  aria-label={state.running ? '运行中' : '空闲'}
+                  role="status"
+                />
+              </div>
+              <UiSlot id="focus.title">
+                <h1 className="focus-title" title={title}>
+                  {title}
+                </h1>
+              </UiSlot>
+            </div>
+          </header>
+        </UiSlot>
+
+        <UiSlot id="focus.log">
+          <FocusLog />
+        </UiSlot>
+        <UiSlot id="focus.slot">
+          <FocusSlot />
+        </UiSlot>
+        <UiSlot id="focus.composer">
+          <Composer />
+        </UiSlot>
+        <UiSlot id="focus.hints">
+          <FocusHints />
+        </UiSlot>
+        <UiSlot id="focus.mode-dock">
+          <ModeDock />
+        </UiSlot>
+      </section>
+    </UiSlot>
   )
 }

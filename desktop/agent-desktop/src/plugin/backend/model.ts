@@ -106,6 +106,11 @@ export interface MountRequest {
    * the user just ran passes `open: true`.
    */
   open?: boolean
+  /**
+   * Overlay width class. `sm` is the historical 480px; a gallery asks for `lg`.
+   * Ignored for non-overlay slots.
+   */
+  size?: 'sm' | 'md' | 'lg'
 }
 
 /**

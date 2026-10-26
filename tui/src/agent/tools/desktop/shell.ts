@@ -5,6 +5,38 @@ import { jsonResult, textResult } from '../_result.js'
 import { runShell } from '../../run-shell.js'
 import { SHELL_APPROVAL_REQUIRED, evaluateShellPolicy } from '../../shell-policy.js'
 import { resolveShellTarget } from '../../shell-target.js'
+import { resolvePathAgainstRoots } from '../resolve-path.js'
+
+/** Meta tools the model must not be able to switch off (aligned with web). */
+const PROTECTED_TOOL_NAMES = new Set([
+  'shell::register',
+  'shell::disable',
+  'shell::enable',
+  'shell::list',
+  'misc::ask_human',
+  'ui::present',
+  'tool::load',
+  'tool::search',
+])
+
+/** `{{arg}}` substitution for dynamic shell tools (aligned with web shell::register). */
+function applyTemplate(template: string, args: Record<string, unknown>): string {
+  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, key: string) => {
+    const v = args[key]
+    if (v == null) return ''
+    return String(v)
+  })
+}
+
+function sanitizeToolName(raw: string): string | null {
+  const n = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+  if (!n || n.length > 64) return null
+  if (!/^[a-z][a-z0-9_]*$/.test(n)) return null
+  return n
+}
 
 export function registerDesktopShellTools(registry: ToolRegistry, ports: DesktopToolPorts): void {
   registerShellExecTool(registry, ports.shellPolicy)
@@ -13,9 +45,19 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
   const existing = registry.get('shell::exec')
   if (existing) {
     const inner = existing.handler
-    registry.upsert(existing.definition, async (args, ctx) => {
+    const definition = {
+      ...existing.definition,
+      description:
+        '在工作区默认 cwd 下执行 shell。command 写原样 shell（按平台解释语法）；不要把 JSON 的 \\" 写进命令。' +
+        '受 Shell 黑白名单约束；命中黑名单会弹窗审批。已设置 shell 代理时自动注入 HTTP(S)_PROXY/NO_PROXY 环境变量。',
+      usage:
+        '执行 shell 命令。command 写原样 shell（勿把 JSON 的 " 写进命令、勿自写 \\n 转义）；默认 cwd 已在该目录，禁止再 cd 到根目录；可进子目录（相对路径或 cwd 参数）。绑定远程目标时在远端执行。已设置 shell 代理（shell::set_proxy）时自动走代理。',
+    }
+    registry.upsert(definition, async (args, ctx) => {
       const proxy = ports.shellProxy.get()
-      if (!proxy) return inner(args, ctx)
+      // After workspace::switch the run's ctx root is stale; the port is live.
+      const root = ports.workspaceRoot
+      if (!proxy.url) return inner(args, { ...ctx, workspaceRoot: root })
       const command = typeof args.command === 'string' ? args.command : ''
       const decision = evaluateShellPolicy(command, ports.shellPolicy, {
         bypassBlacklist: ctx.bypassShellBlacklist,
@@ -32,21 +74,32 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
         }
         return textResult(decision.reason, true)
       }
-      const cwd = typeof args.cwd === 'string' ? args.cwd : undefined
+      const rawCwd = typeof args.cwd === 'string' ? args.cwd : undefined
+      let cwd = root
+      if (rawCwd) {
+        const resolved = resolvePathAgainstRoots(root, rawCwd)
+        if (!resolved.ok) return textResult(resolved.reason, true)
+        cwd = resolved.path
+      }
       const timeoutMs = typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined
+      const env: Record<string, string> = {
+        HTTP_PROXY: proxy.url,
+        HTTPS_PROXY: proxy.url,
+        ALL_PROXY: proxy.url,
+        http_proxy: proxy.url,
+        https_proxy: proxy.url,
+        all_proxy: proxy.url,
+      }
+      if (proxy.noProxy) {
+        env.NO_PROXY = proxy.noProxy
+        env.no_proxy = proxy.noProxy
+      }
       const result = await runShell({
         command,
         cwd: cwd ?? ports.workspaceRoot,
         timeoutMs,
         signal: ctx.signal,
-        env: {
-          HTTP_PROXY: proxy,
-          HTTPS_PROXY: proxy,
-          ALL_PROXY: proxy,
-          http_proxy: proxy,
-          https_proxy: proxy,
-          all_proxy: proxy,
-        },
+        env,
       })
       return jsonResult(result, (result.exitCode ?? 1) !== 0)
     })
@@ -55,65 +108,176 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
   registry.upsert(
     {
       name: 'shell::set_proxy',
-      description: '设置/清除工作区级 shell 代理（注入 HTTP(S)_PROXY）。传空 url 清除。',
-      inputSchema: {
-        type: 'object',
-        properties: { url: { type: 'string' } },
-      },
-      source: 'builtin',
-      category: 'shell',
-    },
-    async (args) => {
-      const url = typeof args.url === 'string' ? args.url : ''
-      ports.shellProxy.set(url || null)
-      return jsonResult({ ok: true, url: ports.shellProxy.get() })
-    },
-  )
-
-  registry.upsert(
-    {
-      name: 'shell::register',
-      description: '注册具名 shell 快捷命令（desktop 本机会话级）。',
+      description:
+        '设置/清除工作区级 shell 代理。传 url 后所有 shell::exec / shell::register 命令自动注入 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY 环境变量走代理；传空 url 或省略 url 即清除代理。',
       inputSchema: {
         type: 'object',
         properties: {
-          name: { type: 'string' },
-          command: { type: 'string' },
+          url: {
+            type: 'string',
+            description:
+              '代理地址，如 http://127.0.0.1:7890 / socks5://127.0.0.1:1080。传空字符串即关闭代理。',
+          },
+          noProxy: {
+            type: 'string',
+            description: '可选：不走代理的主机，逗号分隔，如 localhost,127.0.0.1',
+          },
         },
-        required: ['name', 'command'],
+        required: [],
       },
+      usage: '设置 shell 代理：传 url 生效于后续 shell 命令；传空 url 清除；noProxy 可选。',
       source: 'builtin',
       category: 'shell',
     },
     async (args) => {
-      const name = String(args.name ?? '').trim()
-      const command = String(args.command ?? '')
-      if (!name) return textResult('name required', true)
-      ports.shellCommands.register(name, command)
-      return jsonResult({ ok: true, name, command })
+      const url = typeof args.url === 'string' ? args.url.trim() : ''
+      const noProxy = typeof args.noProxy === 'string' ? args.noProxy.trim() : ''
+      ports.shellProxy.set({ url: url || null, noProxy: noProxy || null })
+      return jsonResult({
+        ok: true,
+        proxy: ports.shellProxy.get(),
+        message: url ? `shell proxy set to ${url}` : 'shell proxy cleared',
+      })
+    },
+  )
+
+  // Dynamic tool with a shell template — the web contract, implemented in-process.
+  registry.upsert(
+    {
+      name: 'shell::register',
+      description:
+        '向本进程注册一个临时扩展工具（本轮自动 load）。实现仅为 shell 模板：commandTemplate 中用 {{arg}} 插值。不可覆盖内置工具名。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '工具名（小写字母开头，[a-z0-9_]）' },
+          description: { type: 'string' },
+          commandTemplate: {
+            type: 'string',
+            description: 'bash 命令模板，如 echo {{message}}',
+          },
+          inputSchema: {
+            type: 'object',
+            description: '可选 JSON Schema（properties）；默认接受任意对象参数',
+          },
+        },
+        required: ['name', 'description', 'commandTemplate'],
+      },
+      usage:
+        '向本进程注册临时扩展工具（shell 模板，commandTemplate 中用 {{arg}} 插值）。不可覆盖内置名。',
+      source: 'builtin',
+      category: 'shell',
+    },
+    async (args, ctx) => {
+      const name = sanitizeToolName(String(args.name ?? ''))
+      const description = String(args.description ?? '').trim()
+      const commandTemplate = String(args.commandTemplate ?? '').trim()
+      if (!name) return textResult('invalid name (lowercase letter first, [a-z0-9_])', true)
+      if (!description) return textResult('description is required', true)
+      if (!commandTemplate) return textResult('commandTemplate is required', true)
+      if (registry.get(name)) return textResult(`tool already exists: ${name}`, true)
+      const schema =
+        args.inputSchema && typeof args.inputSchema === 'object'
+          ? (args.inputSchema as Record<string, unknown>)
+          : { type: 'object', properties: {} }
+      registry.upsert(
+        {
+          name,
+          description,
+          inputSchema: {
+            type: 'object',
+            properties: (schema.properties as Record<string, unknown> | undefined) ?? {},
+            ...(Array.isArray(schema.required) ? { required: schema.required as string[] } : {}),
+          },
+          source: 'plugin',
+          category: 'dynamic',
+        },
+        async (callArgs, callCtx) => {
+          const command = applyTemplate(commandTemplate, callArgs)
+          const decision = evaluateShellPolicy(command, ports.shellPolicy, {
+            bypassBlacklist: callCtx.bypassShellBlacklist,
+            flavor: resolveShellTarget().flavor,
+          })
+          if (!decision.ok) {
+            if (
+              decision.kind === 'blacklist' &&
+              decision.matchedRule &&
+              !callCtx.bypassShellBlacklist
+            ) {
+              return jsonResult({
+                [SHELL_APPROVAL_REQUIRED]: true,
+                command,
+                matchedRule: decision.matchedRule,
+                reason: decision.reason,
+              })
+            }
+            return textResult(decision.reason, true)
+          }
+          const result = await runShell({
+            command,
+            cwd: ports.workspaceRoot,
+            signal: callCtx.signal,
+          })
+          if ((result.exitCode ?? 1) !== 0) {
+            return jsonResult(
+              {
+                command,
+                exitCode: result.exitCode,
+                stderr: result.stderr,
+                stdout: result.stdout,
+              },
+              true,
+            )
+          }
+          return jsonResult({
+            command,
+            exitCode: result.exitCode,
+            stdout: result.stdout,
+            stderr: result.stderr,
+          })
+        },
+      )
+      // A runtime tool is source='plugin'; the surface only advertises plugin
+      // tools that have been admitted, so admit it for this run.
+      ctx.toolSurface?.advertise([name])
+      return jsonResult({ ok: true, name, description })
     },
   )
 
   registry.upsert(
     {
       name: 'shell::list',
-      description: '列出已注册的 shell 快捷命令与已禁用工具名。',
+      description: '列出本轮工具广告状态：enabled / disabled / advertised 扩展工具。',
       inputSchema: { type: 'object', properties: {} },
+      usage: '列出本轮工具广告状态：enabled/disabled/advertised 扩展工具。',
       source: 'builtin',
       category: 'shell',
     },
-    async () =>
-      jsonResult({
-        commands: ports.shellCommands.list(),
+    async (_args, ctx) => {
+      if (ctx.toolSurface) return jsonResult(ctx.toolSurface.statusSnapshot())
+      // Direct handler invocation (tests / no run surface): report what we know.
+      return jsonResult({
         disabled: ports.disables.list(),
-        proxy: ports.shellProxy.get(),
-      }),
+        advertised: registry
+          .list()
+          .filter((t) => t.source !== 'builtin')
+          .map((t) => t.name)
+          .sort(),
+        builtins: registry
+          .list()
+          .filter((t) => t.source === 'builtin')
+          .map((t) => t.name)
+          .sort(),
+        externa: [],
+      })
+    },
   )
 
   registry.upsert(
     {
       name: 'shell::disable',
-      description: '禁用本会话 tools 广告中的工具名。',
+      description:
+        '临时禁用本会话 tools 广告中的工具（仍注册但不出现在 tools[]，调用会失败）。禁用 workspace::read_image 时用户发图不再 OCR，改为直送聊天模型。不可禁用 register_tool/disable_tools/enable_tools/human_input 等元工具。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -121,25 +285,44 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
           name: { type: 'string' },
         },
       },
+      usage: '禁用本会话工具广告。关掉 workspace::read_image 时 OCR 一并关闭。不可禁用元工具。',
       source: 'builtin',
       category: 'shell',
     },
-    async (args) => {
+    async (args, ctx) => {
       const names = Array.isArray(args.names)
         ? args.names.map(String)
         : args.name
           ? [String(args.name)]
           : []
       if (names.length === 0) return textResult('names or name required', true)
-      ports.disables.disable(names)
-      return jsonResult({ ok: true, disabled: ports.disables.list() })
+      const skipped: Array<{ name: string; reason: string }> = []
+      const accepted: string[] = []
+      for (const n of names) {
+        if (PROTECTED_TOOL_NAMES.has(n)) {
+          skipped.push({ name: n, reason: 'protected meta tool' })
+          continue
+        }
+        if (!registry.get(n)) {
+          skipped.push({ name: n, reason: 'unknown tool' })
+          continue
+        }
+        accepted.push(n)
+      }
+      for (const n of accepted) ctx.toolSurface?.disable(n)
+      ports.disables.disable(accepted)
+      return jsonResult({
+        disabled: ctx.toolSurface?.statusSnapshot().disabled ?? ports.disables.list(),
+        skipped,
+      })
     },
   )
 
   registry.upsert(
     {
       name: 'shell::enable',
-      description: '重新启用此前禁用的工具；空则启用全部。',
+      description:
+        '重新启用此前 disable_tools 禁用的工具。传 names 或 name；空则启用全部已禁用项。启用 read_image 后用户发图恢复自动 OCR。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -147,17 +330,20 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
           name: { type: 'string' },
         },
       },
+      usage: '重新启用此前禁用的工具；传 names/name，空则启用全部。',
       source: 'builtin',
       category: 'shell',
     },
-    async (args) => {
+    async (args, ctx) => {
       const names = Array.isArray(args.names)
         ? args.names.map(String)
         : args.name
           ? [String(args.name)]
           : []
+      if (names.length === 0) ctx.toolSurface?.enableAll()
+      else ctx.toolSurface?.enable(names)
       ports.disables.enable(names)
-      return jsonResult({ ok: true, disabled: ports.disables.list() })
+      return jsonResult({ enabled: names.length === 0 ? 'all' : names })
     },
   )
 }

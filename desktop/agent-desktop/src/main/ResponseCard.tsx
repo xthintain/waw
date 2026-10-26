@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../types'
+import { UiSlot } from '../plugin/UiSlot'
 import { MarkdownBody } from './MarkdownBody'
 import { ThinkBatchList } from './ThinkBatch'
 import { ToolBatchList } from './ToolBatch'
@@ -16,34 +17,56 @@ export function ResponseCard({
   if (!hasThinking && !hasTools && !hasText) {
     if (streaming) {
       return (
-        <article className="response" data-streaming="1">
-          <div className="response-body" data-empty="1">
-            <span className="stream-caret" aria-hidden>
-              ▋
-            </span>
-          </div>
-        </article>
+        <UiSlot id="response">
+          <article className="response" data-streaming="1">
+            <UiSlot id="response.body">
+              <div className="response-body" data-empty="1">
+                <span className="stream-caret" aria-hidden>
+                  ▋
+                </span>
+              </div>
+            </UiSlot>
+          </article>
+        </UiSlot>
       )
     }
     return null
   }
   return (
-    <article className="response" data-streaming={streaming ? '1' : undefined}>
-      {hasThinking ? <ThinkBatchList parts={message.thinking} /> : null}
-      {hasTools ? <ToolBatchList tools={message.tools} /> : null}
-      {hasText || streaming ? (
-        <div className="response-body" data-empty={!hasText ? '1' : undefined}>
-          <div className="response-body-rail" aria-hidden />
-          <div className="response-body-main">
-            {hasText ? <MarkdownBody text={message.text} streaming={streaming} /> : null}
-            {streaming ? (
-              <span className="stream-caret" aria-hidden>
-                ▋
-              </span>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-    </article>
+    <UiSlot id="response">
+      <article className="response" data-streaming={streaming ? '1' : undefined}>
+        {hasThinking ? (
+          <UiSlot id="response.thinking">
+            <UiSlot id="thinking.batch">
+              <ThinkBatchList parts={message.thinking} />
+            </UiSlot>
+          </UiSlot>
+        ) : null}
+        {hasTools ? (
+          <UiSlot id="response.tools">
+            <ToolBatchList tools={message.tools} />
+          </UiSlot>
+        ) : null}
+        {hasText || streaming ? (
+          <UiSlot id="response.body">
+            <div className="response-body" data-empty={!hasText ? '1' : undefined}>
+              <div className="response-body-rail" aria-hidden />
+              <div className="response-body-main">
+                {hasText ? (
+                  <UiSlot id="response.markdown">
+                    <MarkdownBody text={message.text} streaming={streaming} />
+                  </UiSlot>
+                ) : null}
+                {streaming ? (
+                  <span className="stream-caret" aria-hidden>
+                    ▋
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </UiSlot>
+        ) : null}
+      </article>
+    </UiSlot>
   )
 }

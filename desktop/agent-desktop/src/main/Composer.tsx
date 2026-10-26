@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { detectActiveTrigger } from '../slash/parse'
+import { UiSlot } from '../plugin/UiSlot'
 import { useDesktop } from '../store'
 import { ModelPicker } from './ModelPicker'
 import { ReasoningPicker } from './ReasoningPicker'
@@ -88,106 +89,118 @@ export const Composer = memo(function Composer() {
   const trigger = composingRef.current ? null : detectActiveTrigger(suggestText, cursor)
 
   return (
-    <form
-      className="composer"
-      onSubmit={(event) => {
-        event.preventDefault()
-        doSend()
-      }}
-    >
-      <div className="ask-wrap">
-        <SlashSuggest
-          trigger={trigger}
-          onPick={(insert) => {
-            const el = taRef.current
-            if (!el) return
-            const start = trigger?.start ?? el.selectionStart
-            const end = el.selectionStart
-            const before = el.value.slice(0, start)
-            const after = el.value.slice(end)
-            const next = `${before}${insert}${after}`
-            el.value = next
-            const caret = before.length + insert.length
-            el.setSelectionRange(caret, caret)
-            setSuggestText(next)
-            setCursor(caret)
-            flush(next)
-            el.focus()
-          }}
-        />
-        <div className="ask">
-          <textarea
-            ref={taRef}
-            defaultValue={session.draft}
-            rows={1}
-            placeholder={
-              inlinePicker ? '接着改，或 /new /compact /help…' : '接着改，或输入 / 命令…'
-            }
-            aria-label="消息"
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-            onChange={() => {
-              syncSuggestFromDom()
-            }}
-            onSelect={(event) => {
-              // Caret moves on every preedit update. setState here re-renders the
-              // textarea and WebKit re-reports the cursor rect, so fcitx hides
-              // and shows the candidate popup again.
-              if (composingRef.current) return
-              setCursor(event.currentTarget.selectionStart)
-            }}
-            onCompositionStart={() => {
-              composingRef.current = true
-              setImeEpoch((n) => n + 1)
-            }}
-            onCompositionEnd={(event) => {
-              composingRef.current = false
-              const value = event.currentTarget.value
-              setSuggestText(value)
-              setCursor(event.currentTarget.selectionStart)
-              flush(value)
-              setImeEpoch((n) => n + 1)
-            }}
-            onBlur={() => {
-              if (!composingRef.current) flush(read())
-            }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return
-              if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault()
-                doSend()
-              }
-            }}
-          />
-          {inlinePicker ? (
-            <>
-              <ReasoningPicker />
-              <ModelPicker />
-            </>
-          ) : null}
-          {state.running ? (
-            <button className="send is-stop" type="button" aria-label="停止" onClick={cancel}>
-              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden>
-                <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
-              </svg>
-            </button>
-          ) : (
-            <button className="send" type="submit" aria-label="发送">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-              >
-                <path d="M12 19V5M6 11l6-6 6 6" />
-              </svg>
-            </button>
-          )}
-        </div>
-      </div>
-    </form>
+    <UiSlot id="chat.composer">
+      <form
+        className="composer"
+        onSubmit={(event) => {
+          event.preventDefault()
+          doSend()
+        }}
+      >
+        <UiSlot id="chat.composer.ask">
+          <div className="ask-wrap">
+            <UiSlot id="chat.slash-suggest">
+              <SlashSuggest
+                trigger={trigger}
+                onPick={(insert) => {
+                  const el = taRef.current
+                  if (!el) return
+                  const start = trigger?.start ?? el.selectionStart
+                  const end = el.selectionStart
+                  const before = el.value.slice(0, start)
+                  const after = el.value.slice(end)
+                  const next = `${before}${insert}${after}`
+                  el.value = next
+                  const caret = before.length + insert.length
+                  el.setSelectionRange(caret, caret)
+                  setSuggestText(next)
+                  setCursor(caret)
+                  flush(next)
+                  el.focus()
+                }}
+              />
+            </UiSlot>
+            <div className="ask">
+              <textarea
+                ref={taRef}
+                defaultValue={session.draft}
+                rows={1}
+                placeholder={
+                  inlinePicker ? '接着改，或 /new /compact /help…' : '接着改，或输入 / 命令…'
+                }
+                aria-label="消息"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                onChange={() => {
+                  syncSuggestFromDom()
+                }}
+                onSelect={(event) => {
+                  // Caret moves on every preedit update. setState here re-renders the
+                  // textarea and WebKit re-reports the cursor rect, so fcitx hides
+                  // and shows the candidate popup again.
+                  if (composingRef.current) return
+                  setCursor(event.currentTarget.selectionStart)
+                }}
+                onCompositionStart={() => {
+                  composingRef.current = true
+                  setImeEpoch((n) => n + 1)
+                }}
+                onCompositionEnd={(event) => {
+                  composingRef.current = false
+                  const value = event.currentTarget.value
+                  setSuggestText(value)
+                  setCursor(event.currentTarget.selectionStart)
+                  flush(value)
+                  setImeEpoch((n) => n + 1)
+                }}
+                onBlur={() => {
+                  if (!composingRef.current) flush(read())
+                }}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault()
+                    doSend()
+                  }
+                }}
+              />
+              {inlinePicker ? (
+                <UiSlot id="chat.composer.pickers">
+                  <>
+                    <UiSlot id="chat.reasoning-picker">
+                      <ReasoningPicker />
+                    </UiSlot>
+                    <UiSlot id="chat.model-picker">
+                      <ModelPicker />
+                    </UiSlot>
+                  </>
+                </UiSlot>
+              ) : null}
+              {state.running ? (
+                <button className="send is-stop" type="button" aria-label="停止" onClick={cancel}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden>
+                    <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+                  </svg>
+                </button>
+              ) : (
+                <button className="send" type="submit" aria-label="发送">
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                  >
+                    <path d="M12 19V5M6 11l6-6 6 6" />
+                  </svg>
+                </button>
+              )}
+            </div>
+          </div>
+        </UiSlot>
+      </form>
+    </UiSlot>
   )
 })

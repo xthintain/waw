@@ -1,6 +1,13 @@
 // agent/runner.ts — the single async-generator main loop.
 import type { AgentEvent } from '../feed/events.js'
-import type { RunParams, TurnSnapshot, ToolContext, CallToolResult, StreamBlock } from './types.js'
+import type {
+  RunParams,
+  TurnSnapshot,
+  ToolContext,
+  CallToolResult,
+  StreamBlock,
+  ToolSurfaceView,
+} from './types.js'
 import type { LlmStreamItem, LlmMessage } from '@waw/llm-compat'
 import type { LlmProvider } from './llm.js'
 import { detectToolApproval, deniedApprovalResult, parseHtlAnswer } from './approval.js'
@@ -61,6 +68,8 @@ export interface RunnerDeps {
   llm: LlmProvider
   executor: ToolExecutor
   workspaceRoot: string
+  /** The run's advertise surface, so shell::disable/enable affect the next turn. */
+  surface?: ToolSurfaceView
   systemPrompt?: string
   contextTokens: number
   /** Compact automatically before a turn when the context is over the threshold. */
@@ -477,8 +486,18 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
     // interrupted first run still leaves a resumable session behind.
     checkpoint(true)
 
+    // One round = one model turn plus the tools it asked for. A subagent passes
+    // `maxRounds` so a runaway child stops after a bounded amount of work; the
+    // main conversation leaves it unset and keeps the old behaviour.
+    const maxRounds =
+      typeof params.maxRounds === 'number' && params.maxRounds > 0
+        ? Math.floor(params.maxRounds)
+        : undefined
+    let rounds = 0
+
     for (;;) {
       if (params.signal.aborted) throw new Error('aborted')
+      rounds += 1
       // Drain queued interjections: batch consecutive user messages and inject
       // them (plus a priority reminder) into the conversation so the model
       // answers them within this run. Blocks are recorded for persistence but
@@ -547,6 +566,8 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
           requestId: `run-${Date.now()}`,
           signal: params.signal,
           workspaceRoot: runDeps.workspaceRoot,
+          ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+          ...(runDeps.surface ? { toolSurface: runDeps.surface } : {}),
         }
         let result: CallToolResult
         // Tool timing spans the executor call(s) only — HITL waits for a human
@@ -555,7 +576,10 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
         let hitlMs = 0
 
         if (tc.tool === ASK_HUMAN_TOOL) {
-          const q = String((tc.args as Record<string, unknown>).question ?? '')
+          // `prompt` is the web/agent-service contract; `question` kept as a
+          // fallback for old sessions and models trained on the previous schema.
+          const askArgs = tc.args as Record<string, unknown>
+          const q = String(askArgs.prompt ?? askArgs.question ?? '')
           // HITL OFF means no human is reachable — so do not block on one.
           // This path raises the prompt itself instead of going through the
           // executor, so it needs its own check; without it "禁用 hitl" silenced
@@ -636,6 +660,17 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
         // The tool process has already been killed. Stop this run before the
         // next tool or the next model turn.
         if (params.signal.aborted) throw new Error('aborted')
+      }
+
+      if (maxRounds !== undefined && rounds >= maxRounds) {
+        yield {
+          type: 'block',
+          block: {
+            kind: 'meta',
+            text: `已达到本次运行的最大模型轮数（${maxRounds}），提前结束`,
+          },
+        }
+        break
       }
     }
 

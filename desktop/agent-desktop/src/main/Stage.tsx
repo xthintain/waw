@@ -1,4 +1,5 @@
 import { useDesktop } from '../store'
+import { UiSlot } from '../plugin/UiSlot'
 import type { Surface } from '../types'
 import { BrowserSurface } from './surfaces/BrowserSurface'
 import { ConsoleSurface } from './surfaces/ConsoleSurface'
@@ -16,32 +17,54 @@ export function Stage() {
   const { session, dispatch } = useDesktop()
   const active = session.activeSurface
   return (
-    <section className="stage" aria-label="主画面">
-      <div className="tabs" role="tablist">
-        {TABS.map((tab) => {
-          const ready = session.readySurfaces.includes(tab.id)
-          const className = active === tab.id ? 'on' : ready ? undefined : 'off'
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              className={className}
-              aria-selected={active === tab.id}
-              disabled={!ready}
-              onClick={() =>
-                dispatch({ type: 'active-surface', sessionId: session.id, surface: tab.id })
-              }
-            >
-              {tab.label}
-            </button>
-          )
-        })}
-      </div>
-      {active === 'diff' ? <DiffSurface /> : null}
-      {active === 'browser' ? <BrowserSurface /> : null}
-      {active === 'console' ? <ConsoleSurface /> : null}
-      {active === 'model' ? <ModelSurface /> : null}
-    </section>
+    <UiSlot id="stage">
+      <section className="stage" aria-label="主画面">
+        <UiSlot id="stage.tabs">
+          <div className="tabs" role="tablist">
+            {TABS.map((tab) => {
+              const ready = session.readySurfaces.includes(tab.id)
+              const className = active === tab.id ? 'on' : ready ? undefined : 'off'
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  className={className}
+                  aria-selected={active === tab.id}
+                  disabled={!ready}
+                  onClick={() =>
+                    dispatch({ type: 'active-surface', sessionId: session.id, surface: tab.id })
+                  }
+                >
+                  {tab.label}
+                </button>
+              )
+            })}
+          </div>
+        </UiSlot>
+        <UiSlot id="stage.surface">
+          {active === 'diff' ? (
+            <UiSlot id="stage.diff">
+              <DiffSurface />
+            </UiSlot>
+          ) : null}
+          {active === 'browser' ? (
+            <UiSlot id="stage.browser">
+              <BrowserSurface />
+            </UiSlot>
+          ) : null}
+          {active === 'console' ? (
+            <UiSlot id="stage.console">
+              <ConsoleSurface />
+            </UiSlot>
+          ) : null}
+          {active === 'model' ? (
+            <UiSlot id="stage.model">
+              <ModelSurface />
+            </UiSlot>
+          ) : null}
+        </UiSlot>
+      </section>
+    </UiSlot>
   )
 }

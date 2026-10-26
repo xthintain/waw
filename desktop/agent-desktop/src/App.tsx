@@ -9,6 +9,7 @@ import { FocusSidebar } from './sidebar/FocusSidebar'
 import { PluginOverlays } from './sidebar/PluginSlot'
 import { StandardSidebar } from './sidebar/StandardSidebar'
 import { useDesktop } from './store'
+import { UiSlot } from './plugin/UiSlot'
 
 export function App() {
   const { state } = useDesktop()
@@ -27,12 +28,18 @@ export function App() {
     )
 
   return (
-    <div className="desk">
-      <TitleBar />
-      <div className="desk-body">{body}</div>
-      <Dialogs />
-      <PluginOverlays />
-      <CommandPalette />
-    </div>
+    <UiSlot id="app">
+      <div className="desk">
+        <TitleBar />
+        <UiSlot id="app.body">
+          <div className="desk-body">{body}</div>
+        </UiSlot>
+        <Dialogs />
+        <UiSlot id="plugin.overlays">
+          <PluginOverlays />
+        </UiSlot>
+        <CommandPalette />
+      </div>
+    </UiSlot>
   )
 }

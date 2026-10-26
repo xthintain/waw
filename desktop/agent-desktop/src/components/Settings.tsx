@@ -8,9 +8,11 @@ import {
   type RegisteredBackground,
 } from '../plugin/registry'
 import type { SettingsField, SettingsSectionContribution } from '../plugin/types'
+import { subscribeSettings } from '../plugin/settings-events'
 import { REASONING_EFFORT_USAGE, REASONING_OPTIONS } from '../llm/reasoning'
 import { useAppSettings, type AppSettings, bumpUiZoom, resetUiZoom } from '../settings/app-settings'
 import { FONT_FAMILY_OPTIONS, FONT_SIZE_OPTIONS, UI_ZOOM_STEP } from '../settings/typography'
+import { ContributionBoundary, UiSlot } from '../plugin/UiSlot'
 import { useDesktop } from '../store'
 import type { BackgroundSelection } from '../types'
 import { HistoryPanel } from './settings/HistoryPanel'
@@ -142,126 +144,166 @@ export function Settings() {
   const active = sections.find((item) => navKey(item) === section)
 
   return (
-    <div className={wide ? 'settings-card' : 'settings-card compact'}>
-      <header className="settings-head">
-        <h2 id="desk-dialog-title">设置</h2>
-        <button
-          type="button"
-          className="settings-close"
-          aria-label="关闭"
-          onClick={() => dispatch({ type: 'dialog', dialog: null })}
-        >
-          ×
-        </button>
-      </header>
-      <nav className="settings-nav" aria-label="设置分节">
-        {BUILTIN_SECTIONS.map((name) => (
-          <button
-            key={name}
-            type="button"
-            className={section === name ? 'on' : undefined}
-            aria-current={section === name}
-            onClick={() => setSection(name)}
-          >
-            {name}
-          </button>
-        ))}
-        {sections.length > 0 ? <p className="settings-nav-group">插件</p> : null}
-        {sections.map((item) => (
-          <button
-            key={navKey(item)}
-            type="button"
-            className={section === navKey(item) ? 'on' : undefined}
-            aria-current={section === navKey(item)}
-            onClick={() => setSection(navKey(item))}
-          >
-            {item.title}
-          </button>
-        ))}
-      </nav>
-      <div className="settings-content">
-        {section === '通用' ? (
-          <Section title="通用">
-            {GENERAL_FIELDS.map((field) => (
-              <FieldRow
-                key={field.id}
-                field={field}
-                value={readAppValue(app, field.id)}
-                onChange={(value) => writeAppValue(patchApp, field.id, value)}
-              />
+    <UiSlot id="settings">
+      <div className={wide ? 'settings-card' : 'settings-card compact'}>
+        <UiSlot id="settings.head">
+          <header className="settings-head">
+            <h2 id="desk-dialog-title">设置</h2>
+            <button
+              type="button"
+              className="settings-close"
+              aria-label="关闭"
+              onClick={() => dispatch({ type: 'dialog', dialog: null })}
+            >
+              ×
+            </button>
+          </header>
+        </UiSlot>
+        <UiSlot id="settings.nav">
+          <nav className="settings-nav" aria-label="设置分节">
+            {BUILTIN_SECTIONS.map((name) => (
+              <UiSlot key={name} id="settings.nav.item">
+                <button
+                  type="button"
+                  className={section === name ? 'on' : undefined}
+                  aria-current={section === name}
+                  onClick={() => setSection(name)}
+                >
+                  {name}
+                </button>
+              </UiSlot>
             ))}
-            <BackgroundRows images={images} />
-          </Section>
-        ) : null}
-        {section === '主题文字' ? (
-          <Section title="主题文字">
-            {TYPOGRAPHY_FIELDS.map((field) => (
-              <FieldRow
-                key={field.id}
-                field={field}
-                value={readAppValue(app, field.id)}
-                onChange={(value) => writeAppValue(patchApp, field.id, value)}
-              />
+            {sections.length > 0 ? <p className="settings-nav-group">插件</p> : null}
+            {sections.map((item) => (
+              <UiSlot key={navKey(item)} id="settings.nav.item">
+                <button
+                  type="button"
+                  className={section === navKey(item) ? 'on' : undefined}
+                  aria-current={section === navKey(item)}
+                  onClick={() => setSection(navKey(item))}
+                >
+                  {item.title}
+                </button>
+              </UiSlot>
             ))}
-            <ZoomRow zoom={app.uiZoom} />
-            <p className="settings-row-note settings-typo-hint">
-              快捷键：Ctrl+Shift+＋ 放大 · Ctrl+Shift+− 缩小 · Ctrl+Shift+0 重置
-            </p>
-          </Section>
-        ) : null}
-        {section === '模型' ? <ModelsPanel /> : null}
-        {section === '模块' ? <ModulesPanel /> : null}
-        {section === '会话' ? <HistoryPanel /> : null}
-        {section === '快捷键' ? (
-          <Section title="快捷键">
-            <KeyTable commands={commands} />
-          </Section>
-        ) : null}
-        {section === '工具与权限' ? (
-          <ToolsPanel
-            policy={
-              <>
-                <PermissionPanel />
-                {TOOLS_FIELDS.map((field) => (
-                  <FieldRow
-                    key={field.id}
-                    field={field}
-                    value={readAppValue(app, field.id)}
-                    onChange={(value) => writeAppValue(patchApp, field.id, value)}
-                  />
-                ))}
-              </>
-            }
-          />
-        ) : null}
-        {section === '插件' ? (
-          <Section title="插件">
-            <PluginsPanel />
-          </Section>
-        ) : null}
-        {section === '关于' ? (
-          <Section title="关于">
-            <div className="settings-row">
-              <span className="settings-row-label">版本</span>
-              <span className="settings-row-value">0.1.0</span>
-            </div>
-            <div className="settings-row">
-              <span className="settings-row-label">仓库</span>
-              <span className="settings-row-value">xthintain/web-agent</span>
-            </div>
-            <div className="settings-row">
-              <span className="settings-row-label">运行时</span>
-              <span className="settings-row-value">TUI host :5191（kernelFeed）</span>
-            </div>
-            <div className="settings-row">
-              <span className="settings-row-label">模型目录</span>
-              <span className="settings-row-value">本机配置</span>
-            </div>
-          </Section>
-        ) : null}
-        {active ? <PluginSection contribution={active} /> : null}
+          </nav>
+        </UiSlot>
+        <UiSlot id="settings.content">
+          <div className="settings-content">
+            {section === '通用' ? (
+              <UiSlot id="settings.general">
+                <Section title="通用">
+                  {GENERAL_FIELDS.map((field) => (
+                    <FieldRow
+                      key={field.id}
+                      field={field}
+                      value={readAppValue(app, field.id)}
+                      onChange={(value) => writeAppValue(patchApp, field.id, value)}
+                    />
+                  ))}
+                  <BackgroundRows images={images} />
+                </Section>
+              </UiSlot>
+            ) : null}
+            {section === '主题文字' ? (
+              <UiSlot id="settings.typography">
+                <Section title="主题文字">
+                  {TYPOGRAPHY_FIELDS.map((field) => (
+                    <FieldRow
+                      key={field.id}
+                      field={field}
+                      value={readAppValue(app, field.id)}
+                      onChange={(value) => writeAppValue(patchApp, field.id, value)}
+                    />
+                  ))}
+                  <ZoomRow zoom={app.uiZoom} />
+                  <p className="settings-row-note settings-typo-hint">
+                    快捷键：Ctrl+Shift+＋ 放大 · Ctrl+Shift+− 缩小 · Ctrl+Shift+0 重置
+                  </p>
+                </Section>
+              </UiSlot>
+            ) : null}
+            {section === '模型' ? (
+              <UiSlot id="settings.models">
+                <ModelsPanel />
+              </UiSlot>
+            ) : null}
+            {section === '模块' ? (
+              <UiSlot id="settings.modules">
+                <ModulesPanel />
+              </UiSlot>
+            ) : null}
+            {section === '会话' ? (
+              <UiSlot id="settings.history">
+                <HistoryPanel />
+              </UiSlot>
+            ) : null}
+            {section === '快捷键' ? (
+              <UiSlot id="settings.keybindings">
+                <Section title="快捷键">
+                  <KeyTable commands={commands} />
+                </Section>
+              </UiSlot>
+            ) : null}
+            {section === '工具与权限' ? (
+              <UiSlot id="settings.tools">
+                <ToolsPanel
+                  policy={
+                    <>
+                      <UiSlot id="settings.permissions">
+                        <PermissionPanel />
+                      </UiSlot>
+                      {TOOLS_FIELDS.map((field) => (
+                        <FieldRow
+                          key={field.id}
+                          field={field}
+                          value={readAppValue(app, field.id)}
+                          onChange={(value) => writeAppValue(patchApp, field.id, value)}
+                        />
+                      ))}
+                    </>
+                  }
+                />
+              </UiSlot>
+            ) : null}
+            {section === '插件' ? (
+              <UiSlot id="settings.plugins">
+                <Section title="插件">
+                  <PluginsPanel />
+                </Section>
+              </UiSlot>
+            ) : null}
+            {section === '关于' ? (
+              <UiSlot id="settings.about">
+                <Section title="关于">
+                  <div className="settings-row">
+                    <span className="settings-row-label">版本</span>
+                    <span className="settings-row-value">0.1.0</span>
+                  </div>
+                  <div className="settings-row">
+                    <span className="settings-row-label">仓库</span>
+                    <span className="settings-row-value">xthintain/web-agent</span>
+                  </div>
+                  <div className="settings-row">
+                    <span className="settings-row-label">运行时</span>
+                    <span className="settings-row-value">TUI host :5191（kernelFeed）</span>
+                  </div>
+                  <div className="settings-row">
+                    <span className="settings-row-label">模型目录</span>
+                    <span className="settings-row-value">本机配置</span>
+                  </div>
+                </Section>
+              </UiSlot>
+            ) : null}
+            {active ? (
+              <UiSlot id="settings.plugin-section">
+                <PluginSection key={navKey(active)} contribution={active} />
+              </UiSlot>
+            ) : null}
+          </div>
+        </UiSlot>
       </div>
-    </div>
+    </UiSlot>
   )
 }
 
@@ -348,66 +390,77 @@ function FieldRow({
   onChange: (value: Value) => void
 }) {
   return (
-    <div className="settings-row">
-      <div className="settings-row-copy">
-        <span className="settings-row-label">{field.label}</span>
-        {field.description ? <span className="settings-row-note">{field.description}</span> : null}
+    <UiSlot id="settings.field">
+      <div className="settings-row">
+        <div className="settings-row-copy">
+          <span className="settings-row-label">{field.label}</span>
+          {field.description ? (
+            <span className="settings-row-note">{field.description}</span>
+          ) : null}
+        </div>
+        <div className="settings-row-control">
+          {field.kind === 'toggle' ? (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={value === true}
+              aria-label={field.label}
+              className={value === true ? 'switch on' : 'switch'}
+              onClick={() => onChange(value !== true)}
+            >
+              <span />
+            </button>
+          ) : null}
+          {field.kind === 'select' ? (
+            <ThemeSelect
+              value={typeof value === 'string' ? value : field.default}
+              options={field.options}
+              ariaLabel={field.label}
+              onChange={onChange}
+            />
+          ) : null}
+          {field.kind === 'segmented' ? (
+            <div className="segmented" role="group" aria-label={field.label}>
+              {field.options.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={value === option.value ? 'on' : undefined}
+                  aria-pressed={value === option.value}
+                  onClick={() => onChange(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {field.kind === 'input' ? (
+            <input
+              className="theme-field wide"
+              type={field.secret ? 'password' : 'text'}
+              value={typeof value === 'string' ? value : field.default}
+              placeholder={field.placeholder}
+              aria-label={field.label}
+              onChange={(event) => onChange(event.target.value)}
+            />
+          ) : null}
+        </div>
       </div>
-      <div className="settings-row-control">
-        {field.kind === 'toggle' ? (
-          <button
-            type="button"
-            role="switch"
-            aria-checked={value === true}
-            aria-label={field.label}
-            className={value === true ? 'switch on' : 'switch'}
-            onClick={() => onChange(value !== true)}
-          >
-            <span />
-          </button>
-        ) : null}
-        {field.kind === 'select' ? (
-          <ThemeSelect
-            value={typeof value === 'string' ? value : field.default}
-            options={field.options}
-            ariaLabel={field.label}
-            onChange={onChange}
-          />
-        ) : null}
-        {field.kind === 'segmented' ? (
-          <div className="segmented" role="group" aria-label={field.label}>
-            {field.options.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                className={value === option.value ? 'on' : undefined}
-                aria-pressed={value === option.value}
-                onClick={() => onChange(option.value)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-        ) : null}
-        {field.kind === 'input' ? (
-          <input
-            className="theme-field wide"
-            type={field.secret ? 'password' : 'text'}
-            value={typeof value === 'string' ? value : field.default}
-            placeholder={field.placeholder}
-            aria-label={field.label}
-            onChange={(event) => onChange(event.target.value)}
-          />
-        ) : null}
-      </div>
-    </div>
+    </UiSlot>
   )
 }
 
 function BackgroundRows({ images }: { images: RegisteredBackground[] }) {
   const { state, dispatch } = useDesktop()
   const background = state.background
-  const value = background ? `${background.pluginId}:${background.imageId}` : 'none'
+  const currentImage = images.find(
+    (item) => item.pluginId === background?.pluginId && item.id === background?.imageId,
+  )
+  // A stored selection whose plugin is disabled/booted late resolves to
+  // nothing. Show the fallback explicitly instead of printing a raw id and
+  // leaving the scrim buttons looking active but dead.
+  const dangling = background !== null && !currentImage
+  const value = currentImage ? `${currentImage.pluginId}:${currentImage.id}` : 'none'
 
   const selectImage = (next: string) => {
     if (next === 'none') {
@@ -418,7 +471,7 @@ function BackgroundRows({ images }: { images: RegisteredBackground[] }) {
     if (!image) return
     dispatch({
       type: 'background',
-      background: selection(image, background?.scrim ?? 'mid'),
+      background: selection(image, background?.scrim ?? 'mid', background),
     })
   }
 
@@ -427,11 +480,21 @@ function BackgroundRows({ images }: { images: RegisteredBackground[] }) {
       (item) => item.pluginId === background?.pluginId && item.id === background?.imageId,
     )
     if (!image) return
-    dispatch({ type: 'background', background: selection(image, scrim) })
+    dispatch({ type: 'background', background: selection(image, scrim, background) })
   }
 
   return (
     <>
+      {dangling ? (
+        <div className="settings-row">
+          <div className="settings-row-copy">
+            <span className="settings-row-label">背景来源不可用</span>
+            <span className="settings-row-note">
+              当前背景来自已停用或尚未加载的插件，聊天区已回退纯色。
+            </span>
+          </div>
+        </div>
+      ) : null}
       <div className="settings-row">
         <div className="settings-row-copy">
           <span className="settings-row-label">背景</span>
@@ -463,7 +526,9 @@ function BackgroundRows({ images }: { images: RegisteredBackground[] }) {
       <div className="settings-row">
         <div className="settings-row-copy">
           <span className="settings-row-label">背景遮罩</span>
-          <span className="settings-row-note">叠在背景上的白色遮罩档</span>
+          <span className="settings-row-note">
+            更柔和 = 更厚的白遮罩；更清晰 = 壁纸更明显（文字对比度更低）
+          </span>
         </div>
         <div className="settings-row-control">
           <div className="segmented" role="group" aria-label="背景遮罩">
@@ -471,7 +536,7 @@ function BackgroundRows({ images }: { images: RegisteredBackground[] }) {
               <button
                 key={option.value}
                 type="button"
-                disabled={background === null}
+                disabled={currentImage === null}
                 className={background?.scrim === option.value ? 'on' : undefined}
                 aria-pressed={background?.scrim === option.value}
                 onClick={() => setScrim(option.value)}
@@ -487,16 +552,26 @@ function BackgroundRows({ images }: { images: RegisteredBackground[] }) {
 }
 
 const SCRIMS: { value: BackgroundSelection['scrim']; label: string }[] = [
-  { value: 'weak', label: '弱' },
-  { value: 'mid', label: '中' },
-  { value: 'strong', label: '强' },
+  { value: 'weak', label: '更柔和' },
+  { value: 'mid', label: '平衡' },
+  { value: 'strong', label: '更清晰' },
 ]
 
 function selection(
   image: RegisteredBackground,
   scrim: BackgroundSelection['scrim'],
+  previous?: BackgroundSelection | null,
 ): BackgroundSelection {
-  return { pluginId: image.pluginId, imageId: image.id, scrim }
+  const same =
+    previous?.pluginId === image.pluginId && previous?.imageId === image.id ? previous : null
+  // Spread the previous selection so fields added later (position, opacity…)
+  // survive a scrim change by construction, not by remembering to list them.
+  return {
+    ...(same ?? {}),
+    pluginId: image.pluginId,
+    imageId: image.id,
+    scrim,
+  }
 }
 
 function KeyTable({ commands }: { commands: ResolvedCommand[] }) {
@@ -641,19 +716,30 @@ function PluginsPanel() {
 }
 
 function PluginSection({ contribution }: { contribution: SettingsSectionContribution }) {
-  const [values, setValues] = useState<Record<string, Value>>(() => {
-    const stored = readPluginSettings(contribution.pluginId)
-    const initial: Record<string, Value> = {}
-    for (const field of contribution.fields) {
-      const value = stored[field.id]
-      if (field.kind === 'toggle') {
-        initial[field.id] = typeof value === 'boolean' ? value : field.default
-      } else {
-        initial[field.id] = typeof value === 'string' ? value : field.default
-      }
+  const [values, setValues] = useState<Record<string, Value>>(() => valuesOf(contribution))
+
+  // Another window (or the plugin itself via api.settings.set) may change the
+  // record while this section is open. Follow it, so the controls never show a
+  // snapshot that contradicts the gated UI.
+  useEffect(() => {
+    const sync = (changed?: string) => {
+      if (changed !== undefined && changed !== contribution.pluginId) return
+      const stored = readPluginSettings(contribution.pluginId)
+      setValues((current) => {
+        const next = { ...current }
+        let dirty = false
+        for (const field of contribution.fields) {
+          const value = readFieldValue(field, stored)
+          if (!Object.is(next[field.id], value)) {
+            next[field.id] = value
+            dirty = true
+          }
+        }
+        return dirty ? next : current
+      })
     }
-    return initial
-  })
+    return subscribeSettings(sync)
+  }, [contribution])
 
   return (
     <Section title={contribution.title}>
@@ -665,12 +751,39 @@ function PluginSection({ contribution }: { contribution: SettingsSectionContribu
           onChange={(value) => {
             setValues((current) => ({ ...current, [field.id]: value }))
             writePluginSetting(contribution.pluginId, field.id, value)
+            try {
+              field.onChange?.(value)
+            } catch {
+              // A plugin's reaction must not break the Settings page.
+            }
           }}
         />
       ))}
       {contribution.render ? (
-        <div className="plugin-settings-extra">{contribution.render()}</div>
+        <div className="plugin-settings-extra">
+          <ContributionBoundary>
+            <PluginNode render={contribution.render} />
+          </ContributionBoundary>
+        </div>
       ) : null}
     </Section>
   )
+}
+
+/** A child component so a throwing plugin panel is caught by the boundary. */
+function PluginNode({ render }: { render: () => ReactNode }) {
+  return <>{render()}</>
+}
+
+function readFieldValue(field: SettingsField, stored: Record<string, unknown>): Value {
+  const value = stored[field.id]
+  if (field.kind === 'toggle') return typeof value === 'boolean' ? value : field.default
+  return typeof value === 'string' ? value : field.default
+}
+
+function valuesOf(contribution: SettingsSectionContribution): Record<string, Value> {
+  const stored = readPluginSettings(contribution.pluginId)
+  const initial: Record<string, Value> = {}
+  for (const field of contribution.fields) initial[field.id] = readFieldValue(field, stored)
+  return initial
 }

@@ -9,6 +9,7 @@ import {
 } from '../agent/tui-bridge'
 import { emptySession } from '../fixtures'
 import { formatDuration, stepFromPhase } from '../main/RunStatus'
+import { UiSlot } from '../plugin/UiSlot'
 import { useDesktop } from '../store'
 import { sortProjects, sortSessions } from './arrange'
 import { ItemActions } from './ItemActions'
@@ -59,159 +60,173 @@ export function SessionList() {
   const expanded = new Set(prefs.expandedProjectIds)
 
   return (
-    <div className="session-list">
-      <SidebarArrange />
-      {projects.map((project) => {
-        const sessions = sortSessions(
-          state.sessions.filter((session) => session.projectId === project.id),
-          prefs.arrange,
-          prefs.showArchived,
-        )
-        const open = expanded.has(project.id)
-        return (
-          <div
-            key={project.id}
-            className={
-              project.archived
-                ? open
-                  ? 'project-block archived'
-                  : 'project-block archived collapsed'
-                : open
-                  ? 'project-block'
-                  : 'project-block collapsed'
-            }
-          >
-            <div
-              className={`group project-head${project.kind === 'remote' ? ' remote-kind' : ''}${
-                open ? ' open' : ''
-              }`}
-            >
-              <button
-                type="button"
-                className="project-toggle"
-                aria-expanded={open}
-                title={open ? '折叠对话' : '展开对话'}
-                onClick={(event) => {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  const now = Date.now()
-                  const until = toggleLockRef.current.get(project.id) ?? 0
-                  if (now < until) return
-                  toggleLockRef.current.set(project.id, now + 220)
-                  // Drive from visible `open` so a second event cannot race-read prefs mid-flip.
-                  setProjectExpanded(project.id, !open)
-                }}
+    <UiSlot id="sidebar.sessions">
+      <div className="session-list">
+        <UiSlot id="sidebar.arrange">
+          <SidebarArrange />
+        </UiSlot>
+        {projects.map((project) => {
+          const sessions = sortSessions(
+            state.sessions.filter((session) => session.projectId === project.id),
+            prefs.arrange,
+            prefs.showArchived,
+          )
+          const open = expanded.has(project.id)
+          return (
+            <UiSlot key={project.id} id="sidebar.project">
+              <div
+                className={
+                  project.archived
+                    ? open
+                      ? 'project-block archived'
+                      : 'project-block archived collapsed'
+                    : open
+                      ? 'project-block'
+                      : 'project-block collapsed'
+                }
               >
-                <span className="project-chevron" aria-hidden>
-                  <ChevronIcon />
-                </span>
-                <span
-                  className={`project-mark${project.kind === 'remote' ? ' remote' : ''}`}
-                  title={project.kind === 'remote' ? '远程工作区' : '本地工作区'}
-                >
-                  {project.kind === 'remote' ? <RemoteIcon /> : <ProjectIcon />}
-                  {project.kind === 'remote' ? <i className="live" /> : null}
-                </span>
-                <span className="group-meta">
-                  <span className="group-name">
-                    {project.pinned ? <span className="pin-dot" title="已置顶" /> : null}
-                    <span className="group-name-text">{project.name}</span>
-                    {project.archived ? <span className="tag">已归档</span> : null}
-                    {sessions.length > 0 ? (
-                      <span className="session-count" title={`${sessions.length} 条对话`}>
-                        {sessions.length}
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="group-where" title={project.location || undefined}>
-                    {projectWhere(project.location, project.kind)}
-                  </span>
-                </span>
-              </button>
-              <ItemActions
-                pinned={project.pinned}
-                archived={project.archived}
-                onNewChat={() => newChatInProject(project.id)}
-                onPin={() => {
-                  dispatch({ type: 'toggle-project-pin', id: project.id })
-                  void tuiUpsertProject({
-                    ...project,
-                    pinned: !project.pinned,
-                  })
-                }}
-                onArchive={() => {
-                  dispatch({ type: 'toggle-project-archive', id: project.id })
-                  void tuiUpsertProject({
-                    ...project,
-                    archived: !project.archived,
-                  })
-                }}
-                onDelete={() => {
-                  if (!confirm(`删除项目「${project.name}」及其对话？此操作不可恢复。`)) return
-                  dispatch({ type: 'delete-project', id: project.id })
-                  void tuiDeleteProject(project.id, { deleteSessions: true })
-                }}
-              />
-            </div>
-            <div className="project-sessions" hidden={!open} aria-hidden={!open}>
-              {sessions.map((session) => (
                 <div
-                  key={session.id}
-                  className={
-                    session.id === state.activeSessionId
-                      ? session.archived
-                        ? 'row on archived'
-                        : 'row on'
-                      : session.archived
-                        ? 'row archived'
-                        : 'row'
-                  }
+                  className={`group project-head${project.kind === 'remote' ? ' remote-kind' : ''}${
+                    open ? ' open' : ''
+                  }`}
                 >
                   <button
                     type="button"
-                    className="row-main"
-                    tabIndex={open ? 0 : -1}
-                    onClick={() => dispatch({ type: 'select-session', id: session.id })}
+                    className="project-toggle"
+                    aria-expanded={open}
+                    title={open ? '折叠对话' : '展开对话'}
+                    onClick={(event) => {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      const now = Date.now()
+                      const until = toggleLockRef.current.get(project.id) ?? 0
+                      if (now < until) return
+                      toggleLockRef.current.set(project.id, now + 220)
+                      // Drive from visible `open` so a second event cannot race-read prefs mid-flip.
+                      setProjectExpanded(project.id, !open)
+                    }}
                   >
-                    <span className="row-title">
-                      {session.pinned ? <span className="pin-dot" title="已置顶" /> : null}
-                      <span className="row-title-text">{session.title}</span>
-                      {session.archived ? <span className="tag">已归档</span> : null}
+                    <span className="project-chevron" aria-hidden>
+                      <ChevronIcon />
                     </span>
-                    <span className="sub">
-                      {state.running && state.runningSessionId === session.id ? (
-                        <SessionRunStatus startedAt={state.runStartedAt} phase={state.runPhase} />
-                      ) : (
-                        session.when
-                      )}
+                    <span
+                      className={`project-mark${project.kind === 'remote' ? ' remote' : ''}`}
+                      title={project.kind === 'remote' ? '远程工作区' : '本地工作区'}
+                    >
+                      {project.kind === 'remote' ? <RemoteIcon /> : <ProjectIcon />}
+                      {project.kind === 'remote' ? <i className="live" /> : null}
+                    </span>
+                    <span className="group-meta">
+                      <span className="group-name">
+                        {project.pinned ? <span className="pin-dot" title="已置顶" /> : null}
+                        <span className="group-name-text">{project.name}</span>
+                        {project.archived ? <span className="tag">已归档</span> : null}
+                        {sessions.length > 0 ? (
+                          <span className="session-count" title={`${sessions.length} 条对话`}>
+                            {sessions.length}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="group-where" title={project.location || undefined}>
+                        {projectWhere(project.location, project.kind)}
+                      </span>
                     </span>
                   </button>
-                  <ItemActions
-                    pinned={session.pinned}
-                    archived={session.archived}
-                    onPin={() => {
-                      dispatch({ type: 'toggle-session-pin', id: session.id })
-                      void tuiPatchSessionMeta(session.id, { pinned: !session.pinned })
-                    }}
-                    onArchive={() => {
-                      dispatch({ type: 'toggle-session-archive', id: session.id })
-                      void tuiPatchSessionMeta(session.id, { archived: !session.archived })
-                    }}
-                    onDelete={() => {
-                      if (!confirm(`删除对话「${session.title}」？此操作不可恢复。`)) return
-                      dispatch({ type: 'delete-session', id: session.id })
-                      void tuiDeleteSession(session.id)
-                    }}
-                  />
+                  <UiSlot id="sidebar.item-actions">
+                    <ItemActions
+                      pinned={project.pinned}
+                      archived={project.archived}
+                      onNewChat={() => newChatInProject(project.id)}
+                      onPin={() => {
+                        dispatch({ type: 'toggle-project-pin', id: project.id })
+                        void tuiUpsertProject({
+                          ...project,
+                          pinned: !project.pinned,
+                        })
+                      }}
+                      onArchive={() => {
+                        dispatch({ type: 'toggle-project-archive', id: project.id })
+                        void tuiUpsertProject({
+                          ...project,
+                          archived: !project.archived,
+                        })
+                      }}
+                      onDelete={() => {
+                        if (!confirm(`删除项目「${project.name}」及其对话？此操作不可恢复。`))
+                          return
+                        dispatch({ type: 'delete-project', id: project.id })
+                        void tuiDeleteProject(project.id, { deleteSessions: true })
+                      }}
+                    />
+                  </UiSlot>
                 </div>
-              ))}
-              {sessions.length === 0 ? <p className="empty-hint">暂无会话</p> : null}
-            </div>
-          </div>
-        )
-      })}
-      {projects.length === 0 ? <p className="empty-hint">暂无项目</p> : null}
-    </div>
+                <div className="project-sessions" hidden={!open} aria-hidden={!open}>
+                  {sessions.map((session) => (
+                    <UiSlot key={session.id} id="sidebar.session">
+                      <div
+                        className={
+                          session.id === state.activeSessionId
+                            ? session.archived
+                              ? 'row on archived'
+                              : 'row on'
+                            : session.archived
+                              ? 'row archived'
+                              : 'row'
+                        }
+                      >
+                        <button
+                          type="button"
+                          className="row-main"
+                          tabIndex={open ? 0 : -1}
+                          onClick={() => dispatch({ type: 'select-session', id: session.id })}
+                        >
+                          <span className="row-title">
+                            {session.pinned ? <span className="pin-dot" title="已置顶" /> : null}
+                            <span className="row-title-text">{session.title}</span>
+                            {session.archived ? <span className="tag">已归档</span> : null}
+                          </span>
+                          <span className="sub">
+                            {state.running && state.runningSessionId === session.id ? (
+                              <SessionRunStatus
+                                startedAt={state.runStartedAt}
+                                phase={state.runPhase}
+                              />
+                            ) : (
+                              session.when
+                            )}
+                          </span>
+                        </button>
+                        <UiSlot id="sidebar.item-actions">
+                          <ItemActions
+                            pinned={session.pinned}
+                            archived={session.archived}
+                            onPin={() => {
+                              dispatch({ type: 'toggle-session-pin', id: session.id })
+                              void tuiPatchSessionMeta(session.id, { pinned: !session.pinned })
+                            }}
+                            onArchive={() => {
+                              dispatch({ type: 'toggle-session-archive', id: session.id })
+                              void tuiPatchSessionMeta(session.id, { archived: !session.archived })
+                            }}
+                            onDelete={() => {
+                              if (!confirm(`删除对话「${session.title}」？此操作不可恢复。`)) return
+                              dispatch({ type: 'delete-session', id: session.id })
+                              void tuiDeleteSession(session.id)
+                            }}
+                          />
+                        </UiSlot>
+                      </div>
+                    </UiSlot>
+                  ))}
+                  {sessions.length === 0 ? <p className="empty-hint">暂无会话</p> : null}
+                </div>
+              </div>
+            </UiSlot>
+          )
+        })}
+        {projects.length === 0 ? <p className="empty-hint">暂无项目</p> : null}
+      </div>
+    </UiSlot>
   )
 }
 

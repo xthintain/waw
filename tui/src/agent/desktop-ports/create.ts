@@ -1,17 +1,21 @@
 import type { PluginHub } from '../../plugin-hub/hub.js'
 import type { AppConfig } from '../../config/index.js'
 import type { ShellPolicyInput } from '../shell-policy.js'
-import type { DesktopToolPorts } from './types.js'
+import type { Scheduler } from '../scheduler.js'
+import type { DesktopToolPorts, SubagentPort } from './types.js'
 
 export function createDesktopToolPorts(input: {
   config: AppConfig
   plugins: PluginHub
   shellPolicy: ShellPolicyInput
   sessionId?: string | null
+  scheduler: Scheduler
+  subagent: SubagentPort
 }): DesktopToolPorts {
   const sessionId = input.sessionId ?? null
   let title = '新会话'
-  let proxy: string | null = null
+  let proxyUrl: string | null = null
+  let noProxy: string | null = null
   const disabled = new Set<string>()
   const commands = new Map<string, string>()
 
@@ -29,9 +33,10 @@ export function createDesktopToolPorts(input: {
       getTitle: () => title,
     },
     shellProxy: {
-      get: () => proxy,
-      set: (url) => {
-        proxy = url && url.trim() ? url.trim() : null
+      get: () => ({ url: proxyUrl, noProxy }),
+      set: (value) => {
+        proxyUrl = value.url && value.url.trim() ? value.url.trim() : null
+        noProxy = value.noProxy && value.noProxy.trim() ? value.noProxy.trim() : null
       },
     },
     disables: {
@@ -64,5 +69,7 @@ export function createDesktopToolPorts(input: {
         ]
       },
     },
+    scheduler: input.scheduler,
+    subagent: input.subagent,
   }
 }

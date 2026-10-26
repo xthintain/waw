@@ -35,12 +35,31 @@ export interface CallToolResult {
   hooks?: ToolHookReport[]
 }
 
+/** Session-level advertise switch, shared with `shell::disable` / `shell::enable`. */
+export interface ToolSurfaceView {
+  /** Admit a runtime-registered tool to this run's advertise list. */
+  advertise(names: string[]): string[]
+  disable(name: string): void
+  enable(names: string[]): string[]
+  enableAll(): string[]
+  statusSnapshot(): {
+    disabled: string[]
+    advertised: string[]
+    builtins: string[]
+    externa: string[]
+  }
+}
+
 /** Tool execution context. */
 export interface ToolContext {
   requestId: string
   signal: AbortSignal
   /** Workspace root — enforced by the fs/shell path fences. */
   workspaceRoot: string
+  /** Current run's session id (plan/goal/title scoping). */
+  sessionId?: string
+  /** Present in a real run; absent in unit tests that call a handler directly. */
+  toolSurface?: ToolSurfaceView
   /** User approved this shell command via HITL — skip the blacklist. */
   bypassShellBlacklist?: boolean
   /** User approved this tool name via HITL — skip the tool blacklist. */
@@ -113,6 +132,8 @@ export type StreamBlock =
 /** Parameters for one agent run. `deps` is passed separately to runAgent. */
 export interface RunParams {
   prompt: string
+  /** The session this run belongs to; tools use it for session-scoped state. */
+  sessionId?: string
   signal: AbortSignal
   messages: LlmMessage[]
   /** Re-evaluated every LLM call so the surface gating stays current. */
@@ -137,6 +158,12 @@ export interface RunParams {
    * are answered within the same run instead of being dropped.
    */
   actionQueue?: ActionQueue
+  /**
+   * Hard cap on model turns for this run (one turn = one LLM round plus the
+   * tools it requested). `cmd::subagent` uses it so a dispatched child cannot
+   * loop forever; the main conversation leaves it unset.
+   */
+  maxRounds?: number
 }
 
 export type { LlmMessage, LlmStreamItem, LlmOpenAiTool }

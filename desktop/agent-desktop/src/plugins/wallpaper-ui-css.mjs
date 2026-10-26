@@ -1,0 +1,214 @@
+/**
+ * Stylesheet for the wallpaper plugin's own UI.
+ *
+ * Extracted from `wallpaper.plugin.mjs` to keep that file below the repo's
+ * size limit. Pure string: safe for the host-side (Node) evaluation too.
+ */
+export const WALLPAPER_CSS = `
+.wp-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.wp-btn { transition: background .15s ease, border-color .15s ease; }
+.wp-btn:hover:not(:disabled) { border-color: var(--accent, #2F6FED); }
+
+.wp-card-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.wp-card {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border-radius: 11px;
+  overflow: hidden;
+  background: var(--surface, #fff);
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: box-shadow .16s ease, transform .16s ease;
+}
+.wp-card:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgb(28 33 43 / .10); }
+.wp-card:focus-visible { outline: 2px solid var(--accent, #2F6FED); outline-offset: 2px; }
+.wp-card-media { transition: transform .22s ease; }
+.wp-card:hover .wp-card-media { transform: scale(1.015); }
+.wp-card-meta { padding: 9px 10px 10px; }
+.wp-card-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.wp-card-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: inherit;
+}
+.wp-card-hint {
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--muted, #6b7280);
+}
+.wp-theme-dot { flex: none; width: 7px; height: 7px; border-radius: 999px; display: inline-block; }
+
+.wp-card-tools { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 0 1px; }
+.wp-theme-label { flex: none; font-size: 11px; color: var(--faint, #8b95a1); }
+
+/* Themed select shell: the OS arrow is removed so the caret can follow
+   currentColor. In the settings page the surrounding theme card supplies
+   --surface/--border/--muted; in the gallery overlay the fallbacks keep the
+   light plugin palette. */
+.wp-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.wp-select select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 23px 5px 9px;
+  border: 1px solid var(--border, #e3e8ef);
+  border-radius: 8px;
+  background: var(--surface, #fff);
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.45;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+.wp-select select:hover { border-color: var(--accent, #2F6FED); }
+.wp-select select:focus-visible { outline: 2px solid var(--accent, #2F6FED); outline-offset: 1px; }
+.wp-select-caret {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  font-size: 9px;
+  line-height: 1;
+  color: var(--muted, #6b7280);
+}
+.wp-select-default { flex: none; }
+.wp-theme-select { flex: 1; }
+.wp-group-theme { flex: none; min-width: 0; max-width: 62%; }
+
+.wp-card-remove {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  border: none;
+  background: rgba(15, 23, 42, .62);
+  color: #fff;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.wp-card-remove:hover { background: #b42318; }
+
+.wp-group { margin-top: 18px; }
+.wp-group-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 9px; }
+.wp-group-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted, #6b7280);
+}
+.wp-group-empty { margin: 2px 0 0; font-size: 12px; color: var(--faint, #8b95a1); }
+.wp-grid { display: grid; gap: 12px; }
+
+.wp-theme-bar {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--border, #e5eaf1);
+  border-radius: 14px;
+  background: var(--surface-muted, #f8fafc);
+}
+.wp-theme-bar-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.wp-theme-bar-title { font-size: 13.5px; font-weight: 700; color: inherit; }
+.wp-theme-bar-sub { margin-top: 4px; font-size: 12px; color: var(--muted, #6b7280); }
+.wp-theme-bar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wp-theme-default-label { font-size: 12px; color: var(--muted, #6b7280); }
+.wp-theme-group { margin-top: 12px; }
+.wp-theme-group-label {
+  margin: 2px 0 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted, #7a8594);
+}
+/* No horizontal scroller: every theme is visible at once. The light family
+   grows to multiple rows instead of hiding behind an overflow rail. */
+.wp-theme-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.wp-theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border, #e3e8ef);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wp-theme-card:hover { border-color: var(--accent, #2F6FED); }
+.wp-theme-card.on { border-color: var(--accent, #2F6FED); box-shadow: inset 0 0 0 1px var(--accent, #2F6FED); }
+.wp-theme-card:focus-visible { outline: 2px solid var(--accent, #2F6FED); outline-offset: 2px; }
+.wp-theme-swatches { display: flex; gap: 4px; }
+.wp-theme-swatches i { width: 20px; height: 11px; border-radius: 3px; display: block; }
+.wp-theme-name { font-size: 12.5px; font-weight: 700; }
+.wp-theme-hint {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+  font-size: 11px;
+  line-height: 1.45;
+  min-height: 2.9em;
+  color: var(--muted, #6b7280);
+}
+.wp-theme-fonts { display: flex; gap: 8px; align-items: baseline; min-width: 0; margin-top: auto; }
+.wp-theme-fonts span,
+.wp-theme-fonts code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted, #3a4250);
+}
+
+/* Scroll wheels still work; the rail itself is not drawn. */
+.modal.plugin-overlay:has(.wp-gallery) { scrollbar-width: none; }
+.modal.plugin-overlay:has(.wp-gallery)::-webkit-scrollbar { width: 0; height: 0; }
+.settings-card .settings-content:has(.wp-theme-bar) { scrollbar-width: none; }
+.settings-card .settings-content:has(.wp-theme-bar)::-webkit-scrollbar { width: 0; height: 0; }
+
+.wp-gallery.compact .wp-group { margin-top: 14px; }
+.wp-gallery.compact .wp-theme-card .wp-theme-hint { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wp-btn, .wp-card, .wp-card-media { transition: none; }
+  .wp-card:hover { transform: none; }
+  .wp-card:hover .wp-card-media { transform: none; }
+}
+`

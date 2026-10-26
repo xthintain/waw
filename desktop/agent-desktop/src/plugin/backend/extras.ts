@@ -34,7 +34,13 @@ import type {
 export interface DesktopExtras {
   /** Background images, plus the live selection behind them. */
   backgrounds: {
+    /**
+     * Add or update images by `id`. Re-adding an id replaces that image — a
+     * plugin that regenerates its art does not accumulate stale copies.
+     */
     add(images: BackgroundImage[]): void
+    /** Remove one image; clears the selection if it was showing. */
+    remove(imageId: string): void
     current(): BackgroundSelection | null
     set(selection: BackgroundSelection | null): void
   }
@@ -72,11 +78,26 @@ export function createDesktopExtras(pluginId: PluginId, host: ExtrasHost): Deskt
   return {
     backgrounds: {
       add(images) {
+        const current = accumulated.backgrounds?.images ?? []
+        const incoming = new Map(images.map((image) => [image.id, image]))
         accumulated.backgrounds = {
           pluginId,
-          images: [...(accumulated.backgrounds?.images ?? []), ...images],
+          images: [...current.filter((image) => !incoming.has(image.id)), ...images],
         }
         commit()
+      },
+      remove(imageId) {
+        const current = accumulated.backgrounds?.images ?? []
+        accumulated.backgrounds = {
+          pluginId,
+          images: current.filter((image) => image.id !== imageId),
+        }
+        commit()
+        // A removed image must not stay on screen as a broken layer.
+        const selected = host.getBackground()
+        if (selected && selected.pluginId === pluginId && selected.imageId === imageId) {
+          host.setBackground(null)
+        }
       },
       current: () => host.getBackground(),
       set: (selection) => host.setBackground(selection),

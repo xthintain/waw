@@ -1,82 +1,302 @@
+import { readFile, readdir, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { delimiter, join } from 'node:path'
 import type { ToolRegistry } from '../../tool-registry.js'
-import { runShell } from '../../run-shell.js'
-import { textResult, jsonResult } from '../_result.js'
+import { runShell, shellQuote } from '../../run-shell.js'
+import { resolvePathAgainstRoots } from '../resolve-path.js'
+import {
+  SKIP_DIR_NAMES,
+  SYNTAX_LANGS,
+  detectSyntaxLang,
+  fileMatchesLang,
+  isSyntaxLang,
+  type SyntaxLang,
+} from '../../syntax-check-languages.js'
+import { parseSourceInProcess } from '../../syntax-check-engine.js'
+import { hasErrorDiagnostic, type SyntaxDiagnostic } from '../../syntax-check-parse.js'
+import { textResult } from '../_result.js'
 
-export function registerDesktopCodeTools(registry: ToolRegistry, workspaceRoot: string): void {
+const CODEMAP_ACTIONS = ['structure', 'deps', 'importers', 'diff'] as const
+const DEFAULT_EXCLUDE = 'node_modules,dist,.git,coverage,.turbo,.codemap'
+const SYNTAX_MAX_FILES = 40
+
+type Root = string | (() => string)
+
+function resolveRoot(root: Root): string {
+  return typeof root === 'function' ? root() : root
+}
+
+function mergeExclude(extra?: string): string {
+  const parts = [
+    ...DEFAULT_EXCLUDE.split(','),
+    ...(extra ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  ]
+  return [...new Set(parts)].join(',')
+}
+
+export function registerDesktopCodeTools(registry: ToolRegistry, root: Root): void {
   registry.upsert(
     {
       name: 'code::map',
-      description: '调用本机 codemap CLI 查看目录/依赖（需 PATH 上有 codemap）。',
+      description:
+        'Map the current workspace with the local codemap CLI: directory tree, import/dependency flow, who-imports-a-file, or git diff vs a ref. Read-only. Prefer this over shell::exec for structure questions.',
       inputSchema: {
         type: 'object',
         properties: {
-          mode: { type: 'string', description: 'structure|deps|importers|diff' },
-          path: { type: 'string' },
-          ref: { type: 'string' },
+          action: {
+            type: 'string',
+            enum: [...CODEMAP_ACTIONS],
+            description:
+              'structure = tree (default); deps = import/function flow; importers = who depends on file; diff = changed files vs ref',
+          },
+          path: {
+            type: 'string',
+            description:
+              'Subdirectory or file to analyze (relative to workspace root). Default: root.',
+          },
+          file: {
+            type: 'string',
+            description: 'Required for importers: relative path of the file to check.',
+          },
+          depth: {
+            type: 'number',
+            description: 'Tree / reverse-dep depth. structure default 4; importers default 2.',
+          },
+          ref: { type: 'string', description: 'Git ref for diff (default main).' },
+          exclude: {
+            type: 'string',
+            description: `Extra exclude patterns, comma-separated. Always includes ${DEFAULT_EXCLUDE}.`,
+          },
+          only: {
+            type: 'string',
+            description: 'Only these extensions, comma-separated, e.g. ts,tsx.',
+          },
+          json: { type: 'boolean', description: 'Ask CLI for JSON output when supported.' },
         },
       },
+      usage:
+        '查仓库结构/依赖/影响面时用 code::map，不要用 shell 跑 codemap。structure 看目录；deps 看 import 流；改某文件前 importers+file；大改前 diff。',
       source: 'builtin',
       category: 'code',
     },
     async (args, ctx) => {
-      const mode = String(args.mode ?? 'structure')
-      const path = String(args.path ?? '.')
-      let cmd = `codemap --exclude node_modules,dist,.git ${JSON.stringify(path)}`
-      if (mode === 'deps')
-        cmd = `codemap --deps --exclude node_modules,dist,.git ${JSON.stringify(path)}`
-      if (mode === 'importers') cmd = `codemap --importers ${JSON.stringify(path)} --depth 2`
-      if (mode === 'diff')
-        cmd = `codemap --diff --ref ${JSON.stringify(String(args.ref ?? 'main'))}`
+      const actionRaw = String(args.action ?? 'structure').trim() || 'structure'
+      if (!(CODEMAP_ACTIONS as readonly string[]).includes(actionRaw)) {
+        return textResult(`invalid action: ${actionRaw} (use ${CODEMAP_ACTIONS.join('|')})`, true)
+      }
+      if (actionRaw === 'importers' && !String(args.file ?? '').trim()) {
+        return textResult('importers requires file (relative path of the source file)', true)
+      }
+      const workspaceRoot = resolveRoot(root)
+      const rawPath = String(args.path ?? '').trim()
+      let target = workspaceRoot
+      if (rawPath) {
+        const resolved = resolvePathAgainstRoots(workspaceRoot, rawPath)
+        if (!resolved.ok) return textResult(resolved.reason, true)
+        target = resolved.path
+      }
+
+      const argv: string[] = []
+      if (actionRaw === 'deps') argv.push('--deps')
+      if (actionRaw === 'diff')
+        argv.push('--diff', '--ref', String(args.ref ?? '').trim() || 'main')
+      if (actionRaw === 'importers') argv.push('--importers', String(args.file ?? '').trim())
+      const depth =
+        typeof args.depth === 'number' && Number.isFinite(args.depth) ? args.depth : undefined
+      if (depth != null && depth > 0) argv.push('--depth', String(Math.min(Math.floor(depth), 32)))
+      else if (actionRaw === 'structure') argv.push('--depth', '4')
+      else if (actionRaw === 'importers') argv.push('--depth', '2')
+      argv.push('--exclude', mergeExclude(String(args.exclude ?? '').trim() || undefined))
+      if (String(args.only ?? '').trim()) argv.push('--only', String(args.only).trim())
+      if (args.json === true) argv.push('--json')
+      argv.push(target)
+
+      // Web resolves CODEMAP_BIN / ~/.local/bin / GOBIN explicitly; a bare
+      // `codemap` on PATH misses Go/user installs under a desktop launcher.
+      const bin = process.env.CODEMAP_BIN?.trim() || 'codemap'
+      const goBin = process.env.GOBIN?.trim() || join(homedir(), 'go', 'bin')
+      const pathPrefix = [join(homedir(), '.local', 'bin'), goBin].join(delimiter)
       const result = await runShell({
-        command: cmd,
+        command: [shellQuote(bin), ...argv.map((a) => shellQuote(a))].join(' '),
+        env: { PATH: `${pathPrefix}${delimiter}${process.env.PATH ?? ''}` },
         cwd: workspaceRoot,
         signal: ctx.signal,
         timeoutMs: 60_000,
+        maxOutputBytes: 65_536,
       })
+      if (result.timedOut) {
+        return textResult('[timed out] codemap did not finish in 60s', true)
+      }
       if ((result.exitCode ?? 1) !== 0) {
+        const detail = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n')
         return textResult(
-          result.stderr || result.stdout || 'codemap failed（是否已安装 codemap？）',
+          detail || 'codemap CLI not found. Install it or set CODEMAP_BIN on PATH.',
           true,
         )
       }
-      return textResult(result.stdout)
+      const suffix = [result.timedOut ? '[timed out]' : '', result.truncated ? '[truncated]' : '']
+        .filter(Boolean)
+        .join(' ')
+      return textResult([result.stdout.trim() || '(empty)', suffix].filter(Boolean).join('\n'))
     },
   )
 
   registry.upsert(
     {
       name: 'code::syntax',
-      description: '用 node --check / tsc 等做轻量语法检查（desktop 简化版）。',
+      description:
+        'Syntax-check source files (rust, go, python, ts/js, java, c/c++, c#, lua) using in-process tree-sitter grammars bundled with the service. Optional LSP/compiler fallback. Returns diagnostics (file, line, column, message).',
       inputSchema: {
         type: 'object',
         properties: {
-          path: { type: 'string' },
-          language: { type: 'string' },
+          path: {
+            type: 'string',
+            description:
+              'File or directory relative to workspace root. Directory walks supported languages (skips node_modules/dist/.git).',
+          },
+          language: {
+            type: 'string',
+            enum: [...SYNTAX_LANGS],
+            description: 'Force language. Default: detect from extension.',
+          },
         },
         required: ['path'],
       },
+      usage:
+        '改完代码后用 code::syntax 查语法。解析器内嵌在 TUI 中（tree-sitter），不依赖本机 rustc/tsc。path 给文件或目录；返回 JSON：ok + diagnostics（backend=parser）。',
       source: 'builtin',
       category: 'code',
     },
     async (args, ctx) => {
-      const path = String(args.path ?? '')
-      if (!path) return textResult('path required', true)
-      const lang = String(args.language ?? '').toLowerCase()
-      let cmd = `node --check ${JSON.stringify(path)}`
-      if (lang === 'ts' || lang === 'typescript' || path.endsWith('.ts') || path.endsWith('.tsx')) {
-        cmd = `npx --yes tsc --noEmit --pretty false ${JSON.stringify(path)} 2>&1 | head -n 40`
+      const rawPath = String(args.path ?? '').trim()
+      if (!rawPath) return textResult('path required', true)
+      const langRaw = String(args.language ?? '').trim()
+      if (langRaw && !isSyntaxLang(langRaw)) {
+        return textResult(`unsupported language: ${langRaw} (use ${SYNTAX_LANGS.join('|')})`, true)
       }
-      const result = await runShell({
-        command: cmd,
-        cwd: workspaceRoot,
-        signal: ctx.signal,
-        timeoutMs: 60_000,
-      })
-      return jsonResult({
-        path,
-        ok: (result.exitCode ?? 1) === 0,
-        output: (result.stdout || result.stderr).slice(0, 8000),
-      })
+      const forcedLang = langRaw && isSyntaxLang(langRaw) ? (langRaw as SyntaxLang) : undefined
+      const workspaceRoot = resolveRoot(root)
+      const resolved = resolvePathAgainstRoots(workspaceRoot, rawPath)
+      if (!resolved.ok) return textResult(resolved.reason, true)
+
+      const collected = await collectSourceFiles(resolved.path, forcedLang)
+      if ('error' in collected && collected.error) {
+        return textResult(collected.error, true)
+      }
+      if (collected.files.length === 0) {
+        return textResult(
+          JSON.stringify(
+            {
+              ok: false,
+              filesChecked: 0,
+              diagnostics: [],
+              error: `no supported source files (${SYNTAX_LANGS.join('/')})`,
+            },
+            null,
+            2,
+          ),
+          true,
+        )
+      }
+
+      const diagnostics: SyntaxDiagnostic[] = []
+      const missingCheckers: string[] = []
+      const filesChecked: string[] = []
+      for (const file of collected.files) {
+        if (ctx.signal.aborted) break
+        const detected = forcedLang ?? detectSyntaxLang(file)
+        if (!detected) continue
+        let text: string
+        try {
+          text = await readFile(file, 'utf8')
+        } catch (err) {
+          missingCheckers.push(`${file}: ${err instanceof Error ? err.message : String(err)}`)
+          continue
+        }
+        const inProcess = await parseSourceInProcess({ lang: detected, file, text })
+        if (inProcess === null) {
+          missingCheckers.push(`${file}: in-process parser unavailable`)
+          diagnostics.push({
+            file,
+            line: 1,
+            column: 1,
+            severity: 'error',
+            message: 'in-process parser unavailable',
+            source: detected,
+            backend: 'parser',
+          })
+          continue
+        }
+        filesChecked.push(file)
+        diagnostics.push(...inProcess)
+      }
+
+      const ok = !hasErrorDiagnostic(diagnostics) && missingCheckers.length === 0
+      const payload = {
+        ok,
+        filesChecked: filesChecked.length,
+        truncated: collected.truncated,
+        missingCheckers: missingCheckers.length ? missingCheckers : undefined,
+        diagnostics,
+      }
+      return textResult(JSON.stringify(payload, null, 2), !ok)
     },
   )
+}
+
+async function collectSourceFiles(
+  target: string,
+  lang?: SyntaxLang,
+): Promise<{ files: string[]; truncated: boolean; error?: string }> {
+  let st
+  try {
+    st = await stat(target)
+  } catch (err) {
+    return { files: [], truncated: false, error: err instanceof Error ? err.message : String(err) }
+  }
+  if (st.isFile()) {
+    const detected = detectSyntaxLang(target)
+    if (lang ? !fileMatchesLang(target, lang) : !detected) return { files: [], truncated: false }
+    return { files: [target], truncated: false }
+  }
+  const files: string[] = []
+  let truncated = false
+  const walk = async (dir: string): Promise<void> => {
+    if (files.length >= SYNTAX_MAX_FILES) {
+      truncated = true
+      return
+    }
+    let entries
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (files.length >= SYNTAX_MAX_FILES) {
+        truncated = true
+        return
+      }
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (
+          SKIP_DIR_NAMES.has(entry.name) ||
+          entry.name === 'coverage' ||
+          entry.name.startsWith('.')
+        )
+          continue
+        await walk(full)
+      } else if (entry.isFile()) {
+        const detected = detectSyntaxLang(full)
+        if (!detected) continue
+        if (lang && !fileMatchesLang(full, lang)) continue
+        files.push(full)
+      }
+    }
+  }
+  await walk(target)
+  return { files, truncated }
 }

@@ -20,7 +20,7 @@ export const PLUGIN_HELP_NAME = 'plugin::help'
 const HELP_DEF: ToolDefinition = {
   name: PLUGIN_HELP_NAME,
   description:
-    'Explain the waw-tui plugin ecosystem: where a plugin file goes, the full `api` a plugin is handed (mount UI, register tools, declare a server, insert a pipeline stage), how its tools are gated behind tool::search/tool::load, why failures are refusals rather than exceptions, and a minimal plugin skeleton that runs as-is. Call this when writing a plugin or when asked how plugins are written or loaded.',
+    'Explain the waw-tui plugin ecosystem: where a plugin file goes, the full `api` a plugin is handed (mount UI, register tools, declare a server, insert a pipeline stage), how its tools are gated behind tool::search/tool::load, why failures are refusals rather than exceptions, and a minimal plugin skeleton that runs as-is. Also documents the desktop browser half of the same file: api.ui replace/wrap/before/after/hide over stable slot ids, api.css stylesheet management, and `when` gates that apply either only while the plugin’s own persisted setting says so. Call this when writing a plugin or when asked how plugins are written, loaded, or allowed to restyle the shell.',
   inputSchema: { type: 'object', properties: {} },
   usage: '返回插件接入契约与最小骨架。',
   source: 'builtin',

@@ -43,6 +43,7 @@ export function createPluginHost(): PluginHost {
         // main page. Configuration belongs in settingsSection; a panel shows
         // when a command (or `open`) asks for it.
         open: req.open === true,
+        ...(req.size ? { size: req.size } : {}),
       })
     },
     status(uiId, lifecycle, pids) {

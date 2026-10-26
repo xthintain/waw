@@ -16,14 +16,15 @@
  * default export is called once with the plugin API and may return a dispose
  * function.
  */
-import { registerSlashExport } from '../slash-scan'
-import { createPluginApi, type PluginApi } from './api'
+import { forgetSlashModule, noteSlashModule, registerSlashExport } from '../slash-scan'
+import { createPluginApi, type PluginApi, type PluginSettingsHandle } from './api'
 import type { PluginHost } from './host'
 import type { ServerRow } from './model'
 import type { ServerDraft } from './server-draft'
 import type { ModuleHandle } from './module-handle'
 import { EMPTY_TOOL_HANDLE } from './tool-handle'
 import type { ToolHandle } from './tool-handle'
+import type { PluginCssControl, PluginUiControl } from './ui-controls'
 
 /** Where plugin modules come from. The loader never touches the disk itself. */
 export interface PluginSource {
@@ -108,6 +109,18 @@ export interface LoadPluginsDeps {
   modules?: (name: string) => ModuleHandle
   /** The tool handle for a plugin named `name`. */
   tools?: (name: string) => ToolHandle
+  /** Browser-only: per-plugin UI override handle. */
+  ui?: (name: string) => PluginUiControl
+  /** Browser-only: per-plugin stylesheet handle. */
+  css?: (name: string) => PluginCssControl
+  /** Browser-only: per-plugin persisted settings handle. */
+  settings?: (name: string) => PluginSettingsHandle
+  /** Take back every UI override a plugin registered. */
+  removeUi?: (name: string) => void
+  /** Take back every stylesheet a plugin registered. */
+  removeCss?: (name: string) => void
+  /** Drop settings subscriptions a plugin left behind. */
+  removeSettings?: (name: string) => void
   /**
    * Drop everything a plugin installed into a pipeline. Separate from the
    * plugin's own teardown so it runs even when that teardown threw.
@@ -149,6 +162,7 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       state: off.has(name) ? 'disabled' : 'loaded',
       uiIds: [],
       teardown: null,
+      inflight: null,
     })
     if (off.has(name)) continue
     await install(name, false)
@@ -157,45 +171,76 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
   /** Import one plugin and let it mount. Records why it failed rather than throwing. */
   async function install(name: string, fresh: boolean): Promise<void> {
     const rt = runtimes.get(name)!
-    const extras = deps.extras?.(name) ?? {}
-    const api = {
-      ...createPluginApi({
-        name,
-        capabilities: caps,
-        host: {
-          // Wrapped so this loader knows what to take down, without asking the
-          // plugin to remember what it mounted.
-          ...deps.host,
-          mount: (req: Parameters<PluginHost['mount']>[0]) => {
-            rt.uiIds.push(req.uiId)
-            deps.host.mount(req)
+    // The factory is third-party async work (dynamic import, fetch). Serialising
+    // installs per plugin means disable/reload never race a half-finished one:
+    // they wait for it, then tear down whatever it managed to mount.
+    const run = (async () => {
+      const extras = deps.extras?.(name) ?? {}
+      const api = {
+        ...createPluginApi({
+          name,
+          capabilities: caps,
+          host: {
+            // Wrapped so this loader knows what to take down, without asking the
+            // plugin to remember what it mounted.
+            ...deps.host,
+            mount: (req: Parameters<PluginHost['mount']>[0]) => {
+              // A reopen is a mount of the same uiId: keep the teardown list a
+              // set, or repeated opens grow it without bound.
+              if (!rt.uiIds.includes(req.uiId)) rt.uiIds.push(req.uiId)
+              deps.host.mount(req)
+            },
+            unmount: (uiId: string) => {
+              rt.uiIds = rt.uiIds.filter((id) => id !== uiId)
+              deps.host.unmount(uiId)
+            },
           },
-        },
-        servers: deps.servers,
-        // Stamped with the plugin's own name. A plugin cannot declare a server
-        // as belonging to someone else.
-        addServer: (draft: ServerDraft & { autoLoad?: boolean }) =>
-          deps.addServer({ ...draft, declaredBy: name }),
-        tools: deps.tools?.(name) ?? EMPTY_TOOL_HANDLE,
-        modules: deps.modules?.(name) ?? EMPTY_MODULE_HANDLE,
-      }),
-      ...extras,
-    } satisfies PluginApi & object
+          servers: deps.servers,
+          // Stamped with the plugin's own name. A plugin cannot declare a server
+          // as belonging to someone else.
+          addServer: (draft: ServerDraft & { autoLoad?: boolean }) =>
+            deps.addServer({ ...draft, declaredBy: name }),
+          tools: deps.tools?.(name) ?? EMPTY_TOOL_HANDLE,
+          modules: deps.modules?.(name) ?? EMPTY_MODULE_HANDLE,
+          ...(deps.ui ? { uiControl: deps.ui(name) } : {}),
+          ...(deps.css ? { css: deps.css(name) } : {}),
+          ...(deps.settings ? { settings: deps.settings(name) } : {}),
+        }),
+        ...extras,
+      } satisfies PluginApi & object
+      try {
+        const mod = await deps.source.import(name, fresh)
+        if (typeof mod.default !== 'function')
+          throw new Error('no default export — a plugin exports a function taking the plugin API')
+        const cleanup = await mod.default(api)
+        noteSlashModule(name, mod.slash)
+        rt.teardown = typeof cleanup === 'function' ? cleanup : null
+        rt.state = 'loaded'
+        delete rt.reason
+        if (mod.slash != null) registerSlashExport(name, mod.slash)
+      } catch (err) {
+        // A half-mounted plugin is worse than an unmounted one: it would leave a
+        // pane claiming a slot with nothing behind it.
+        forgetSlashModule(name)
+        dropSurfaces(name)
+        rt.state = 'failed'
+        rt.reason = err instanceof Error ? err.message : String(err)
+      }
+    })()
+    rt.inflight = run
     try {
-      const mod = await deps.source.import(name, fresh)
-      if (typeof mod.default !== 'function')
-        throw new Error('no default export — a plugin exports a function taking the plugin API')
-      const cleanup = await mod.default(api)
-      rt.teardown = typeof cleanup === 'function' ? cleanup : null
-      rt.state = 'loaded'
-      delete rt.reason
-      if (mod.slash != null) registerSlashExport(name, mod.slash)
-    } catch (err) {
-      // A half-mounted plugin is worse than an unmounted one: it would leave a
-      // pane claiming a slot with nothing behind it.
-      dropSurfaces(name)
-      rt.state = 'failed'
-      rt.reason = err instanceof Error ? err.message : String(err)
+      await run
+    } finally {
+      if (rt.inflight === run) rt.inflight = null
+    }
+  }
+
+  /** Let an in-flight install finish so an unload sees everything it mounted. */
+  async function settlePending(rt: Runtime): Promise<void> {
+    try {
+      await rt.inflight
+    } catch {
+      /* install() records its own failures; nothing to rethrow here */
     }
   }
 
@@ -225,6 +270,10 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
     deps.removeStages?.(name)
     deps.removeServers?.(name)
     deps.removeExtras?.(name)
+    deps.removeUi?.(name)
+    deps.removeCss?.(name)
+    deps.removeSettings?.(name)
+    forgetSlashModule(name)
   }
 
   function entryOf(name: string): PluginEntry {
@@ -250,6 +299,7 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       const rt = runtimes.get(name)
       if (!rt) return { ok: false, reason: `no plugin named "${name}"` }
       if (rt.state === 'loaded') return { ok: false, reason: `"${name}" is already loaded` }
+      await settlePending(rt)
       rt.state = 'loaded'
       await install(name, true)
       return rt.state === 'loaded'
@@ -258,10 +308,12 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
     },
 
     async disable(name) {
+      const rt = runtimes.get(name)
       const refusal = settle(name, 'disabled')
       if (!refusal.ok) return refusal
+      await settlePending(rt!)
       dropSurfaces(name)
-      runtimes.get(name)!.state = 'disabled'
+      rt!.state = 'disabled'
       return { ok: true }
     },
 
@@ -273,6 +325,7 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       // difference between a refusal and a dead key.
       if (rt.state === 'disabled')
         return { ok: false, reason: `"${name}" is off — enable loads it` }
+      await settlePending(rt)
       dropSurfaces(name)
       rt.state = 'loaded'
       await install(name, true)
@@ -339,6 +392,8 @@ interface Runtime {
   uiIds: string[]
   /** What it returned, if anything — run on unload. */
   teardown: (() => void) | null
+  /** The import/factory call currently running, if any. */
+  inflight: Promise<void> | null
   reason?: string
 }
 

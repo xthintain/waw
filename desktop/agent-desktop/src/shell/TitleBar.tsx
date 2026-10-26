@@ -1,6 +1,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useState } from 'react'
 import { isTauriRuntime } from './isTauri'
+import { UiSlot } from '../plugin/UiSlot'
 
 function MinimizeIcon() {
   return (
@@ -76,41 +77,49 @@ export function TitleBar() {
     }
   }, [])
 
-  if (!active) return null
+  // Not a Tauri window (browser dev): there is no native chrome to drive, but
+  // the slot stays mounted so a plugin can still supply its own title bar.
+  if (!active) return <UiSlot id="titlebar" />
 
   const win = getCurrentWindow()
 
   return (
-    <header className="titlebar">
-      <div className="titlebar-title" data-tauri-drag-region>
-        WAW
-      </div>
-      <div className="titlebar-controls">
-        <button
-          type="button"
-          className="titlebar-btn"
-          aria-label="最小化"
-          onClick={() => void win.minimize()}
-        >
-          <MinimizeIcon />
-        </button>
-        <button
-          type="button"
-          className="titlebar-btn"
-          aria-label={maximized ? '还原' : '最大化'}
-          onClick={() => void win.toggleMaximize()}
-        >
-          <MaximizeIcon restored={maximized} />
-        </button>
-        <button
-          type="button"
-          className="titlebar-btn titlebar-btn-close"
-          aria-label="关闭"
-          onClick={() => void win.close()}
-        >
-          <CloseIcon />
-        </button>
-      </div>
-    </header>
+    <UiSlot id="titlebar">
+      <header className="titlebar">
+        <UiSlot id="titlebar.title">
+          <div className="titlebar-title" data-tauri-drag-region>
+            WAW
+          </div>
+        </UiSlot>
+        <UiSlot id="titlebar.controls">
+          <div className="titlebar-controls">
+            <button
+              type="button"
+              className="titlebar-btn"
+              aria-label="最小化"
+              onClick={() => void win.minimize()}
+            >
+              <MinimizeIcon />
+            </button>
+            <button
+              type="button"
+              className="titlebar-btn"
+              aria-label={maximized ? '还原' : '最大化'}
+              onClick={() => void win.toggleMaximize()}
+            >
+              <MaximizeIcon restored={maximized} />
+            </button>
+            <button
+              type="button"
+              className="titlebar-btn titlebar-btn-close"
+              aria-label="关闭"
+              onClick={() => void win.close()}
+            >
+              <CloseIcon />
+            </button>
+          </div>
+        </UiSlot>
+      </header>
+    </UiSlot>
   )
 }
