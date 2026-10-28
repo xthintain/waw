@@ -1,4 +1,5 @@
 /** UI data model — the shape the frontend renders. Service feed is deferred; a stub fills this. */
+import type { PresentRequestWire } from '../plugin/present-contract.js'
 
 export type ToolStatus = 'run' | 'done' | 'err'
 
@@ -25,7 +26,16 @@ export const THINK_PAGE_LINES = 12
  * window/scroll math has a single owner.
  */
 export type StreamBlock =
-  | { kind: 'user'; text: string }
+  | {
+      kind: 'user'
+      text: string
+      /**
+       * Files sent with this turn. The prompt text stays exactly what the user
+       * typed; the attachment list is separate so a renderer can show chips
+       * without parsing the prompt.
+       */
+      attachments?: Array<{ name: string; size: number; contentType: string }>
+    }
   // `── label ────` — the turn's top edge, threading through the label.
   | { kind: 'open'; label: string }
   | {
@@ -120,11 +130,27 @@ export interface TopMetrics {
 
 export type AgentState = 'idle' | 'run' | 'done' | 'err'
 
-/** A pending human-in-the-loop question the kernel is waiting on an answer for. */
+/**
+ * A pending human-in-the-loop question the kernel is waiting on an answer for.
+ *
+ * `callId` / `kind` / `shell` carry the web agent's `human_in_the_loop` fields:
+ * a client must be able to attach the prompt to the tool card that asked (not
+ * merely to the conversation) and render a command before approving it.
+ */
 export interface HitlData {
   id: string
   prompt: string
   suggest?: string
+  callId?: string
+  kind?: 'shell_approval' | 'tool_approval' | 'ask_human' | 'present'
+  shell?: { command: string; matchedRule: string }
+  /**
+   * `kind: 'present'`: the gallery the model asked for. The terminal has no
+   * gallery, so only a shell that installs a `present` sink ever sends this —
+   * but the contract lives here so a client written against the web event
+   * vocabulary reads it the same way.
+   */
+  present?: PresentRequestWire
 }
 
 /** Which palette floats over the input: `/` commands or `@` file index. */

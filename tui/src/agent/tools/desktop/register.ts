@@ -6,12 +6,9 @@ import { registerDesktopFsTools } from './fs.js'
 import { registerDesktopShellTools } from './shell.js'
 import { registerDesktopWebTools } from './web.js'
 import { registerDesktopCodeTools } from './code.js'
-import { registerDesktopMemTools } from './mem.js'
 import { registerDesktopWorkspaceTools } from './workspace.js'
 import { registerDesktopSessionTools } from './session.js'
-import { registerDesktopPlanGoalTools } from './plan-goal.js'
 import { registerDesktopPluginTools } from './plugin.js'
-import { registerDesktopWorkflowTools } from './workflow.js'
 import { registerDesktopSandboxBdyTools } from './sandbox-bdy.js'
 import { registerDesktopBrowserUiLlmTools } from './browser-ui-llm.js'
 
@@ -24,12 +21,12 @@ export function registerDesktopBuiltinTools(registry: ToolRegistry, ports: Deskt
   registerDesktopShellTools(registry, ports)
   registerDesktopWebTools(registry, () => ports.workspaceRoot)
   registerDesktopCodeTools(registry, () => ports.workspaceRoot)
-  registerDesktopMemTools(registry, ports.configDir)
   registerDesktopWorkspaceTools(registry, ports)
   registerDesktopSessionTools(registry, ports)
-  registerDesktopPlanGoalTools(registry, ports)
   registerDesktopPluginTools(registry, ports)
-  registerDesktopWorkflowTools(registry, ports)
+  // `workflow::*` is registered by the bundled `workflow` plugin (loaded before
+  // this function runs), not here: the graph engine is a mechanism with its own
+  // switch, not a desktop tool family.
   registerDesktopSandboxBdyTools(registry, () => ports.workspaceRoot)
   registerDesktopBrowserUiLlmTools(registry, ports)
 

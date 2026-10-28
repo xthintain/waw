@@ -163,7 +163,7 @@
 
 .focus-live.is-running {
   background: var(--f-coral);
-  animation: focus-live-pulse 1.5s ease-in-out infinite;
+  box-shadow: 0 0 0 4px rgb(255 154 122 / 0.16);
 }
 
 .focus-log {
@@ -533,16 +533,6 @@
   }
   to {
     transform: translate3d(18px, -24px, 0) scale(1.12);
-  }
-}
-
-@keyframes focus-live-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgb(255 154 122 / 0.35);
-  }
-  50% {
-    box-shadow: 0 0 0 5px rgb(255 154 122 / 0);
   }
 }
 

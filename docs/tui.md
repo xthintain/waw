@@ -149,15 +149,17 @@ waw-tui
 
 TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东西**：
 
-|          | UI 插件                                                                     | 工具服务器（MCP）                                                        |
-| -------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| 是什么   | 一个 `.plugin.mjs` 模块，占一个界面槽位                                     | 一个子进程，提供工具                                                     |
-| 住哪     | `<configDir>/plugins/*.plugin.mjs`（用户目录）                              | `config.json` 的 `plugins.servers`，或 `plugins.json`，或用 `a` 现场声明 |
-| 能看到   | 面板 / 顶栏挂件 / 全屏 overlay                                              | `/plugins`、`/tools` 里的行 + 工具数                                     |
-| 生命周期 | **插件自己上报**（boot/active/done/error，可带子进程 pid）；host 只渲染上报 | hub 按连接状态报（idle/active/done/error）                               |
-| 起点     | `api.mount()`（`tui/src/plugin/loader.ts` 启动时扫目录加载）                | `tool::load` 按需启动；`autoLoad: true` 则在声明后立刻启动               |
+|          | UI 插件                                                                                     | 工具服务器（MCP）                                                        |
+| -------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 是什么   | 一个 `.plugin.mjs` 模块，或一个带 `plugin.json` 的插件包，占一个界面槽位                    | 一个子进程，提供工具                                                     |
+| 住哪     | `<configDir>/plugins/*.plugin.mjs`，或 `<configDir>/plugins/<name>/plugin.json`（用户目录） | `config.json` 的 `plugins.servers`，或 `plugins.json`，或用 `a` 现场声明 |
+| 能看到   | 面板 / 顶栏挂件 / 全屏 overlay                                                              | `/plugins`、`/tools` 里的行 + 工具数                                     |
+| 生命周期 | **插件自己上报**（boot/active/done/error，可带子进程 pid）；host 只渲染上报                 | hub 按连接状态报（idle/active/done/error）                               |
+| 起点     | `api.mount()`（`tui/src/plugin/loader.ts` 启动时扫目录加载）                                | `tool::load` 按需启动；`autoLoad: true` 则在声明后立刻启动               |
 
-**插件契约**（`src/plugin/api.ts`）：默认导出 `(api) => cleanup?`，`api` 给 `ui`（ink 的 `Box`/`Text` + React 的 `h`/hooks —— 插件文件因此**不需要任何 import**，它所在目录没有 `node_modules`）、`mount`/`status`/`unmount`、只读的 `servers()`、`addServer(draft)`（自带工具服务器，`autoLoad` 时这个 Promise 在服务器真的起来后才 resolve）、`tools`（**本进程工具**，`register(spec, handler)` —— 不用第二个文件、不用子进程、不用协议，注册出来的工具走同一套 search → load → call）、`modules`（模块集与**流水线插入点**：`insertStage('itemToBlock' | 'toolCall', {...})`）。
+**插件契约**（`src/plugin/api.ts`）：默认导出 `(api) => cleanup?`，`api` 给 `ui`（ink 的 `Box`/`Text` + React 的 `h`/hooks —— 单文件插件因此**不需要任何 import**，它所在目录没有 `node_modules`）、`mount`/`status`/`unmount`、只读的 `servers()`、`addServer(draft)`（自带工具服务器，`autoLoad` 时这个 Promise 在服务器真的起来后才 resolve）、`tools`（**本进程工具**，`register(spec, handler)` —— 不用第二个文件、不用子进程、不用协议，注册出来的工具走同一套 search → load → call）、`modules`（模块集与**流水线插入点**：11 条链，名单以 `src/core/pipeline-names.ts` 为唯一来源；`declare(meta)` 声明自己的模块与 `owns`）、`prompt.section(id, text | null)`、`store`（插件目录内 `.state/<name>.json`）、`timers`（卸载时自动清除）、`events.on(type | '*')`、`llm.info()`、`session.info()`。
+
+插件包写法：目录内 `plugin.json` 写 `{ "entry": "./index.mjs" }`，目录名即插件名，entry 可以 import 同目录的辅助文件（entry 不得指向包外）。同名的 `<name>.plugin.mjs` 优先于目录。
 
 几张刻意的规矩：**失败只影响自己**（一个插件抛错，其他照常加载，原因作为一行提示写进对话正文）；**半挂载会被收回**（挂到一半抛错的插件，已挂界面被撤掉，不留悬空面板）；**文件名 `.plugin.mjs` 是标记**（插件可以把自己的 MCP 服务器、辅助模块放在同一目录，`ls` 就能看出 host 会加载什么）；**关掉一个插件要能再打开**（loader 报出文件清单，`/plugins` 里那张 `off` 行就是开关的另一头，选择落在 `config.json` 的 `plugins.disabledPlugins`，重启后不再 import 那个文件）。
 
@@ -185,16 +187,53 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 
 > **shell 的 fail-fast 语义（设计如此，不是丢错误）**：`shell::exec` 的 pwsh 前导设了 `$ErrorActionPreference = 'Stop'`，所以**第一个出错的 cmdlet 就中止脚本**，后面的语句不会执行（退出码非 0，错误本身照常展示）。多步命令要"出错继续"，自己写 `-ErrorAction Continue`。
 
+## 远端 agent（TUI host 作为控制面）
+
+web 平台的远端 agent 逆连 `ws://…/remote-agent`；TUI 的 host 是普通 HTTP 服务，所以同一套
+「agentId + 每 agent token」走 HTTP 长轮询。**传输是唯一差异**：方法名与语义和 web 平面一致
+（`ping` / `exec` / `read_file` / `write_file` / `stat` / `list_dir` / `mkdir` / `remove` /
+`move` / `cancel`；daemon 侧 `daemon_status` / `daemon_start` / `daemon_stop` / `daemon_restart`）。
+
+| 端点                                            | 用途                                               |
+| ----------------------------------------------- | -------------------------------------------------- |
+| `GET /remote/agents`                            | 在线列表                                           |
+| `POST /remote/agents/register`                  | 注册 / 刷新会话（host 重启后 agent 重新注册）      |
+| `GET /remote/agents/poll?agentId=&token=&wait=` | 长轮询取请求；**404 表示会话已不在**，agent 重注册 |
+| `POST /remote/agents/reply`                     | 回传响应（可批量）                                 |
+
+host 侧两层鉴权：`WAW_TUI_REMOTE_HUB_TOKEN`（未设置时只接受 loopback 注册）与注册时登记的
+per-agent token（每次 poll / reply 都校验，故第二个进程抢不走已注册的 id）。
+
+```bash
+# host
+WAW_TUI_REMOTE_HUB_TOKEN=secret pnpm --filter @waw/tui host   # http://127.0.0.1:5191
+
+# worker（工具面）
+waw-remote-agent --workspace /srv/app --token secret --agent-id pod-a \
+  --dial-http http://127.0.0.1:5191
+
+# daemon（命令面 + 监督 worker）
+waw-remote-agent --daemon --workspace /srv/app --token secret --agent-id pod-a \
+  --dial-http http://127.0.0.1:5191
+```
+
+- 模型侧工具 `misc::remote_agent_daemon{agentId, action(status|stop|start|restart)}` 由 `remote`
+  模块提供，经 hub 发到 `<agentId>:daemon`（30s 超时）。**desktop 模式注册该工具；CLI 没有
+  接入面，只声明模块**（`/modules` 里能看到它，但不会给模型一个必然失败的入口）。
+- 断线处理：worker 退避重连；daemon 的 worker 回收宽限期仍是 `--idle-stop`（默认 30m）。
+- 与 `--dial-ws` 并存时以 `--dial-http` 为准，并在 stderr 明说。
+
 ## 环境变量
 
-| 变量                   | 说明                                                                             | 默认         |
-| ---------------------- | -------------------------------------------------------------------------------- | ------------ |
-| `TUI_CONFIG_DIR`       | 用户级配置目录                                                                   | `~/.waw/tui` |
-| `WAW_LLM_*`            | LLM 配置（见上，7 个）                                                           | —            |
-| `WAW_WS_ROOT`          | shell 工作区根（缺省进程 cwd）                                                   | 进程 cwd     |
-| `WAW_SHELL_EXECUTABLE` | 指定 shell：名字（`pwsh`/`cmd`/`bash`/`sh`/`zsh`）或绝对路径；**两个平台都生效** | 平台默认     |
-| `WAW_PWSH_PATH`        | 仅 Windows：指定 pwsh 可执行路径（排空 PATH 依赖场景）                           | PATH 解析    |
-| `WAW_TURN_END_*`       | 结束契约标记（`_TAG`/`_JSON`/`_SIG`），由 `lib/turn-end.ts` 读取                 | 内置默认     |
+| 变量                       | 说明                                                                             | 默认         |
+| -------------------------- | -------------------------------------------------------------------------------- | ------------ |
+| `TUI_CONFIG_DIR`           | 用户级配置目录                                                                   | `~/.waw/tui` |
+| `WAW_LLM_*`                | LLM 配置（见上，7 个）                                                           | —            |
+| `WAW_WS_ROOT`              | shell 工作区根（缺省进程 cwd）                                                   | 进程 cwd     |
+| `WAW_SHELL_EXECUTABLE`     | 指定 shell：名字（`pwsh`/`cmd`/`bash`/`sh`/`zsh`）或绝对路径；**两个平台都生效** | 平台默认     |
+| `WAW_PWSH_PATH`            | 仅 Windows：指定 pwsh 可执行路径（排空 PATH 依赖场景）                           | PATH 解析    |
+| `WAW_TURN_END_*`           | 结束契约标记（`_TAG`/`_JSON`/`_SIG`），由 `lib/turn-end.ts` 读取                 | 内置默认     |
+| `WAW_TUI_REMOTE_HUB_TOKEN` | 远端控制面的 bearer token；未设置时 `/remote/agents/*` 只接受 loopback           | —            |
 
 > ⚠️ 旧文档列的 `TUI_LOG_FILE` / `WAW_SHELL_POLICY` / 其余 `LOG_*` **在当前 `config/index.ts` 中不存在**（`TUI_LOG_FILE` 与 `WAW_SHELL_POLICY` grep 命中为零），尚未确认是随推倒重建一并移除还是待恢复——**以代码为准**。
 

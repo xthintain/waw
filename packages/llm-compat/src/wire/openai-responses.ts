@@ -1,7 +1,7 @@
 import { buildAuthHeaders } from '../auth'
 import { buildUpstreamUrl } from '../endpoint'
 import { captureSseResponse } from '../debug/sse-capture'
-import { MAX_OUTPUT_TOKENS } from '../limits'
+import { MAX_OUTPUT_TOKENS, httpErrorBodyText } from '../limits'
 import { applyReasoningToBody } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
 import type { LlmStreamItem, LlmWireAdapter, LlmWireContext } from '../types'
@@ -58,7 +58,7 @@ export class OpenAiResponsesWire implements LlmWireAdapter {
     if (!res.ok || !res.body) {
       const errText = await res.text().catch(() => '')
       throw new Error(
-        `Responses LLM failed: ${res.status} ${res.statusText}${errText ? ` · ${errText.slice(0, 200)}` : ''}`,
+        `Responses LLM failed: ${res.status} ${res.statusText}${errText ? ` · ${httpErrorBodyText(errText)}` : ''}`,
       )
     }
 

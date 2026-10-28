@@ -4,12 +4,13 @@ import { FocusLog } from './FocusLog'
 import { FocusSlot } from './FocusSlot'
 import { Mark } from './Mark'
 import { ModeDock } from './ModeDock'
-import { useDesktop } from '../store'
+import { sessionOwnsRun, useDesktop } from '../store'
 import { UiSlot } from '../plugin/UiSlot'
 
 export function FocusSidebar() {
   const { state, session } = useDesktop()
   const title = session.title || '新对话'
+  const running = sessionOwnsRun(state, session.id)
   return (
     <UiSlot id="focus.sidebar">
       <section className="focus-chat" aria-label="聊天">
@@ -32,8 +33,8 @@ export function FocusSidebar() {
               <div className="focus-meta">
                 <span className="focus-mode-label">专注</span>
                 <span
-                  className={`focus-live${state.running ? ' is-running' : ''}`}
-                  aria-label={state.running ? '运行中' : '空闲'}
+                  className={`focus-live${running ? ' is-running' : ''}`}
+                  aria-label={running ? '运行中' : '空闲'}
                   role="status"
                 />
               </div>

@@ -33,6 +33,15 @@ import { fmtMs } from '../lib/format.js'
 import { createChain, type Chain } from '../core/chain.js'
 import type { CompactionConnector, HitlConnector } from '../core/connectors.js'
 import { FileEditLedger } from './file-edit-ledger.js'
+import type {
+  CompactionInput,
+  ContinuationDecision,
+  ContinuationInput,
+  ToolApprovalDecision,
+  ToolApprovalInput,
+  TurnEndInput,
+  TurnStartInput,
+} from './pipelines.js'
 
 /**
  * Text length at which a single-frame stream is worth calling out: below this
@@ -70,6 +79,8 @@ export interface RunnerDeps {
   workspaceRoot: string
   /** The run's advertise surface, so shell::disable/enable affect the next turn. */
   surface?: ToolSurfaceView
+  /** Rename the conversation this run belongs to (its own sink, not the active one). */
+  onSessionTitle?: (title: string) => void
   systemPrompt?: string
   contextTokens: number
   /** Compact automatically before a turn when the context is over the threshold. */
@@ -132,6 +143,31 @@ export interface RunnerDeps {
    * note (the three-part end-of-turn summary).
    */
   fileEdits?: FileEditLedger
+  /**
+   * The lifecycle seams, all optional so a caller that predates them keeps the
+   * old behaviour. Each is an identity chain when the composition supplies it
+   * with nothing inserted; omitting one means "no policy of this kind", which the
+   * loop resolves to exactly the behaviour it had.
+   */
+  turnStart?: Chain<TurnStartInput, TurnStartInput>
+  /**
+   * Approval policy. `detect` (the default) keeps the executor's own marker
+   * rule; `allow` / `deny` / `ask` overrule it. A stage may therefore approve a
+   * whole class of calls — or forbid one — without touching the tool.
+   */
+  toolApproval?: Chain<ToolApprovalInput, ToolApprovalDecision>
+  /** Compaction policy. Default: hard when the hard limit is crossed, else soft. */
+  compactionPolicy?: Chain<CompactionInput, 'skip' | 'soft' | 'hard'>
+  /** Observational turn-end hook (memory, plan progress, title, telemetry). */
+  turnEnd?: Chain<TurnEndInput, void>
+  /**
+   * Whether the loop continues after a turn, and what it injects to do so.
+   * A stage may return a Promise (pursuit reads the session's goal/plan from
+   * disk); the loop awaits it. The default terminal stays synchronous.
+   */
+  continuation?: Chain<ContinuationInput, ContinuationDecision | Promise<ContinuationDecision>>
+  /** The event outlet: a stage may rewrite or drop a frame on its way out. */
+  eventOut?: Chain<AgentEvent, AgentEvent | null>
 }
 
 interface PendingToolCall {
@@ -183,7 +219,7 @@ async function* llmTurn(
   hardLimit: { passes: number; stalled: boolean; warned: boolean },
   /** Throttled persistence checkpoint (time-based inside the stream loop). */
   checkpoint: (force?: boolean) => void,
-): AsyncGenerator<AgentEvent, PendingToolCall[]> {
+): AsyncGenerator<AgentEvent, { calls: PendingToolCall[]; text: string }> {
   const limit = deps.contextTokens
   const threshold = deps.compactThreshold ?? 0.85
   const thresholdTokens = Math.max(0, Math.floor(limit * threshold))
@@ -195,12 +231,28 @@ async function* llmTurn(
   let used = tokenCount(messages)
   let compressedThisTurn = false
 
+  // The POLICY seam. Eligibility is computed here from the hard guards; the
+  // chain decides which eligible pass actually runs, so a plugin can defer or
+  // downgrade compaction without re-implementing the thresholds. The guards stay
+  // in the calls below: a stage that says `hard` when it is not eligible must not
+  // be able to loop the hard pass forever.
+  const hardEligible =
+    enabled && limit > 0 && used > hardAt && !hardLimit.stalled && hardLimit.passes < 3
+  const softEligible = enabled && deps.compactionMode !== 'summary'
+  const policy = deps.compactionPolicy
+    ? deps.compactionPolicy.run({ used, limit, threshold, hard: hardEligible, soft: softEligible })
+    : hardEligible
+      ? 'hard'
+      : softEligible
+        ? 'soft'
+        : 'skip'
+
   // ── Hard limit: web-agent-style synchronous fallback inside the run ──────
   // At 90% there is no time to wait for the next run: fold older history into a
   // summary (a completed background summary if one is ready, otherwise an
   // extractive one) and keep going. The array is mutated in place so the feed's
   // `history` reference stays valid.
-  if (enabled && limit > 0 && used > hardAt && !hardLimit.stalled && hardLimit.passes < 3) {
+  if (hardEligible && policy === 'hard') {
     const before = used
     const taken = deps.contextSummary?.take()
     let report: CompactReport | null = taken
@@ -256,7 +308,7 @@ async function* llmTurn(
   // In `summary` mode the background task owns this; running the legacy trim
   // here would delete tool bodies before the summarizer ever saw them. Stub /
   // no-key sessions keep the old per-turn trim so they still bound context.
-  if (enabled && !compressedThisTurn && deps.compactionMode !== 'summary') {
+  if (softEligible && !compressedThisTurn && (policy === 'soft' || policy === 'hard')) {
     const report = deps.compaction
       ? deps.compaction.compact(messages, limit, deps.compactThreshold)
       : compactToTarget(messages, limit, deps.compactThreshold)
@@ -388,7 +440,7 @@ async function* llmTurn(
     }
     messages.push(assistant)
   }
-  return calls
+  return { calls, text: textAcc.trim() }
 }
 
 /** Resolve a HITL answer or reject quickly when the run signal aborts. */
@@ -426,7 +478,25 @@ function parseToolPayload(result: CallToolResult): unknown {
   return null
 }
 
+/**
+ * Run one agent turn loop.
+ *
+ * The public entry point, and the one place `eventOut` is applied. Wrapping the
+ * whole loop — rather than routing every `yield` through a helper — is what
+ * makes the outlet TOTAL: the close and error frames the inner loop emits from
+ * its own `catch` pass the same chain exactly once, like every other frame.
+ */
 export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncIterable<AgentEvent> {
+  for await (const event of runAgentInner(params, deps)) {
+    const out = deps.eventOut ? deps.eventOut.run(event) : event
+    if (out) yield out
+  }
+}
+
+async function* runAgentInner(
+  params: RunParams,
+  deps: RunnerDeps,
+): AsyncGenerator<AgentEvent, void> {
   const { messages } = params
   const blocks: StreamBlock[] = []
   // Active-work timing for this run (the conversation-level ledger folds these
@@ -479,9 +549,29 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
     // The user block is owned by the frontend (rendered optimistically on
     // submit); keep it in the persistence list but do NOT re-yield it, or the
     // stream shows the prompt twice.
-    blocks.push({ kind: 'user', text: params.prompt })
+    if (!params.suppressUserTurn) {
+      const attachments = params.attachments ?? []
+      blocks.push({
+        kind: 'user',
+        text: params.prompt,
+        ...(attachments.length > 0
+          ? {
+              attachments: attachments.map((a) => ({
+                name: a.filename,
+                size: a.size,
+                contentType: a.contentType,
+              })),
+            }
+          : {}),
+      })
+      // The attachment mechanism builds this through `inputEnrich`; without it
+      // (switched off, or no attachments) the model gets the typed text alone.
+      messages.push({
+        role: 'user',
+        content: params.userContent ?? params.prompt,
+      })
+    }
     yield { type: 'block', block: { kind: 'open', label: 'agent' } }
-    messages.push({ role: 'user', content: params.prompt })
     // Write the conversation (and this user turn) before the model call, so an
     // interrupted first run still leaves a resumable session behind.
     checkpoint(true)
@@ -502,16 +592,37 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
       // them (plus a priority reminder) into the conversation so the model
       // answers them within this run. Blocks are recorded for persistence but
       // NOT re-emitted — the frontend rendered them optimistically on submit.
-      const queued = params.actionQueue?.dequeue() ?? []
-      if (queued.length > 0) {
-        messages.push({ role: 'user', content: buildQueuedPrompt(queued) })
+      const drained = params.actionQueue?.dequeue() ?? []
+      if (drained.length > 0) {
+        messages.push({ role: 'user', content: buildQueuedPrompt(drained) })
         messages.push({ role: 'user', content: QUEUED_PRIORITY_REMINDER })
-        blocks.push(...queued.map((q) => ({ kind: 'user' as const, text: q.text })))
+        blocks.push(...drained.map((q) => ({ kind: 'user' as const, text: q.text })))
         checkpoint(true)
       }
 
+      // The turn-start seam. A stage may append a reminder, a wake message or a
+      // plan step to the history before the model sees it. A returned array is
+      // SPLICED into the run's array rather than replacing the reference: the
+      // feed, the checkpoint and the caller all hold that same array.
+      if (runDeps.turnStart) {
+        const before = messages.length
+        const start = runDeps.turnStart.run({
+          round: rounds,
+          messages,
+          ...(runDeps.systemPrompt ? { systemPrompt: runDeps.systemPrompt } : {}),
+          ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+        })
+        if (start.messages !== messages) {
+          messages.splice(0, messages.length, ...start.messages)
+        }
+        // Persist an injected message now: a stage that woke the agent has
+        // changed the conversation, and losing it on a crash would make the
+        // resumed run unlike the one the model actually saw.
+        if (messages.length !== before) checkpoint(true)
+      }
+
       const llmStart = Date.now()
-      const calls: PendingToolCall[] = yield* llmTurn(
+      const turn = yield* llmTurn(
         runDeps,
         messages,
         params,
@@ -520,12 +631,26 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
         hardLimit,
         checkpoint,
       )
+      const calls = turn.calls
       llmMs += Date.now() - llmStart
       // The model turn (text/thinking) is complete: persist before tool work.
       checkpoint(true)
-      // Stop only when the model produced nothing to execute AND nothing was
-      // queued mid-turn; otherwise loop again to drain a new interjection.
-      if (calls.length === 0 && !(params.actionQueue?.hasMore() ?? false)) break
+
+      // The continuation seam decides what happens after this round. It runs on
+      // EVERY round (pursuit injects its nudge after a working round too), but a
+      // "stop" only takes effect on a round with no tool calls: stopping with
+      // `tool_calls` pending would leave the assistant message without matching
+      // tool results, which the wire protocol rejects. The default terminal is
+      // the pre-module rule — keep going when there is tool work or a queue.
+      const queued = params.actionQueue?.hasMore() ?? false
+      const continuation: ContinuationDecision = runDeps.continuation
+        ? await runDeps.continuation.run({
+            round: rounds,
+            toolCalls: calls.length,
+            queued,
+            ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+          })
+        : { continue: calls.length > 0 || queued }
 
       for (const tc of calls) {
         toolCount++
@@ -536,6 +661,7 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
             kind: 'tool',
             name: tc.tool,
             status: 'err',
+            callId: tc.callId,
             durationMs: 0,
             ...(note ? { note } : {}),
             output: MISSING_CALL_DESCRIPTION,
@@ -556,6 +682,7 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
           kind: 'tool',
           name: tc.tool,
           status: 'run',
+          callId: tc.callId,
           ...(note ? { note } : {}),
           intent,
         }
@@ -568,6 +695,7 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
           workspaceRoot: runDeps.workspaceRoot,
           ...(params.sessionId ? { sessionId: params.sessionId } : {}),
           ...(runDeps.surface ? { toolSurface: runDeps.surface } : {}),
+          ...(runDeps.onSessionTitle ? { onSessionTitle: runDeps.onSessionTitle } : {}),
         }
         let result: CallToolResult
         // Tool timing spans the executor call(s) only — HITL waits for a human
@@ -596,7 +724,7 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
           } else {
             const id = `hitl-${tc.callId}`
             const answerPromise = params.onHtl(id, q)
-            yield { type: 'hitl', id, prompt: q }
+            yield { type: 'hitl', id, callId: tc.callId, kind: 'ask_human', prompt: q }
             const hitlStart = Date.now()
             const answer = await raceWithSignal(answerPromise, params.signal)
             hitlMs += Date.now() - hitlStart
@@ -606,22 +734,41 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
         } else {
           const raw = await runDeps.executor.call(tc.tool, tc.args as Record<string, unknown>, ctx)
           const approval = detectToolApproval(tc.callId, parseToolPayload(raw))
-          // With the HITL module OFF there is no gate — but the tool has already
-          // come back saying "approval required", so simply skipping the prompt
-          // would hand the model that refusal and let the command silently not
-          // run. Worse than either state: refused, with nobody able to allow it.
-          // So the call is RE-ISSUED with the retry context — the same execution
-          // path the approval would have taken, minus the asking.
-          const gateOff = approval !== null && runDeps.hitl?.required() === false
-          if (approval && gateOff) {
+          // The approval POLICY. `detect` is the old rule: only a call the tool
+          // itself flagged is gated, and with the HITL module off the call is
+          // re-issued without asking rather than left refused (see the original
+          // note below — that distinction is still load-bearing).
+          const policy: ToolApprovalDecision = runDeps.toolApproval
+            ? runDeps.toolApproval.run({ tool: tc.tool, args: tc.args, callId: tc.callId })
+            : 'detect'
+          const skipPrompt =
+            approval !== null &&
+            (policy === 'allow' || (policy === 'detect' && runDeps.hitl?.required() === false))
+          const needsPrompt =
+            policy === 'ask' || (approval !== null && !skipPrompt && policy !== 'allow')
+          if (policy === 'deny') {
+            result = deniedApprovalResult(approval?.denyText ?? `已按策略拒绝执行工具 ${tc.tool}`)
+          } else if (skipPrompt) {
+            // With the HITL module OFF there is no gate — but the tool has
+            // already come back saying "approval required", so simply skipping
+            // the prompt would hand the model that refusal and let the command
+            // silently not run. So the call is RE-ISSUED with the retry context.
             result = await runDeps.executor.call(tc.tool, tc.args as Record<string, unknown>, {
               ...ctx,
-              ...approval.retryCtx,
+              ...(approval?.retryCtx ?? {}),
             })
-          } else if (approval) {
-            const id = approval.hitl.id
-            const answerPromise = params.onHtl(id, approval.hitl.prompt)
-            yield { type: 'hitl', id, prompt: approval.hitl.prompt }
+          } else if (needsPrompt) {
+            const id = approval?.hitl.id ?? `hitl-${tc.callId}`
+            const prompt = approval?.hitl.prompt ?? `允许执行工具 ${tc.tool}？`
+            const answerPromise = params.onHtl(id, prompt)
+            yield {
+              type: 'hitl',
+              id,
+              callId: tc.callId,
+              kind: approval?.hitl.kind ?? 'tool_approval',
+              prompt,
+              ...(approval?.hitl.shell ? { shell: approval.hitl.shell } : {}),
+            }
             const hitlStart = Date.now()
             const answer = await raceWithSignal(answerPromise, params.signal)
             hitlMs += Date.now() - hitlStart
@@ -629,10 +776,10 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
             if (parseHtlAnswer(answer)) {
               result = await runDeps.executor.call(tc.tool, tc.args as Record<string, unknown>, {
                 ...ctx,
-                ...approval.retryCtx,
+                ...(approval?.retryCtx ?? {}),
               })
             } else {
-              result = deniedApprovalResult(approval.denyText)
+              result = deniedApprovalResult(approval?.denyText ?? `已拒绝执行工具 ${tc.tool}`)
             }
           } else {
             result = raw
@@ -648,6 +795,7 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
           kind: 'tool',
           name: tc.tool,
           status: isErr ? 'err' : 'done',
+          callId: tc.callId,
           durationMs: Math.max(0, Date.now() - toolStart - hitlMs),
           ...(note ? { note } : {}),
           intent,
@@ -661,6 +809,29 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
         // next tool or the next model turn.
         if (params.signal.aborted) throw new Error('aborted')
       }
+
+      // Injection happens AFTER tool results are in the history: a user message
+      // between an assistant `tool_calls` message and its results would break
+      // the wire protocol. This is also where pursuit asks for another round.
+      if (continuation.inject) {
+        messages.push({ role: 'user', content: continuation.inject })
+        checkpoint(true)
+      }
+      // Stop only when the model produced nothing to execute, nothing was queued
+      // mid-turn, and no stage asked for another turn.
+      if (calls.length === 0 && !continuation.continue && !continuation.inject) break
+
+      // One model turn is over, tools and all. Observational by contract: the
+      // seam cannot change the transcript (that is `turnStart`'s and
+      // `continuation`'s job), so memory/plan/title/observability stages can
+      // hook here without a way to corrupt the run.
+      runDeps.turnEnd?.run({
+        round: rounds,
+        messages,
+        text: turn.text,
+        toolCalls: calls.length,
+        ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+      })
 
       if (maxRounds !== undefined && rounds >= maxRounds) {
         yield {
@@ -685,13 +856,21 @@ export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncItera
   } catch (err) {
     // Never swallow the reason: "run failed" alone hides protocol/endpoint
     // problems (e.g. a gateway answering in the wrong wire protocol looks like an
-    // empty answer). Truncated so one long message cannot blow up the frame.
+    // empty answer). The old 200-char cap cut provider error bodies mid-JSON, so
+    // the user could not see the status code and the endpoint's explanation.
+    // Keep a generous ceiling only as a guard against a pathological multi-MB
+    // response, and mark it when it actually applies.
     const reason = err instanceof Error ? err.message : String(err)
+    const ERROR_TEXT_LIMIT = 8_000
+    const detail =
+      reason.length > ERROR_TEXT_LIMIT
+        ? `${reason.slice(0, ERROR_TEXT_LIMIT)}\n…（错误信息过长，已截断；完整内容见日志）`
+        : reason
     yield {
       type: 'block',
       block: {
         kind: 'text',
-        text: params.signal.aborted ? 'run interrupted' : `run failed · ${reason.slice(0, 200)}`,
+        text: params.signal.aborted ? 'run interrupted' : `run failed · ${detail}`,
       },
     }
     yield* flushCompactNote()

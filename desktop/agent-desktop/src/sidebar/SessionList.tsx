@@ -8,6 +8,8 @@ import {
   tuiUpsertProject,
 } from '../agent/tui-bridge'
 import { emptySession } from '../fixtures'
+import { getLlmHub } from '../llm/store'
+import { forgetSessionModel, setSessionModel } from '../llm/session-models'
 import { formatDuration, stepFromPhase } from '../main/RunStatus'
 import { UiSlot } from '../plugin/UiSlot'
 import { useDesktop } from '../store'
@@ -43,17 +45,19 @@ export function SessionList() {
 
   const newChatInProject = (projectId: string) => {
     setProjectExpanded(projectId, true)
+    const modelId = getLlmHub().activeModelId
     if (!isTuiHostConnected()) {
-      dispatch({ type: 'add-session', session: emptySession(projectId) })
+      const local = emptySession(projectId, '新会话', undefined, modelId)
+      setSessionModel(local.id, modelId)
+      dispatch({ type: 'add-session', session: local })
       return
     }
     void tuiNewSession({ projectId, title: '新会话' }).then((created) => {
       const id = created.id
       if (id) void tuiPatchSessionMeta(id, { projectId, title: '新会话' })
-      dispatch({
-        type: 'add-session',
-        session: emptySession(projectId, '新会话', id),
-      })
+      const local = emptySession(projectId, '新会话', id, modelId)
+      setSessionModel(local.id, modelId)
+      dispatch({ type: 'add-session', session: local })
     })
   }
 
@@ -119,7 +123,9 @@ export function SessionList() {
                     <span className="group-meta">
                       <span className="group-name">
                         {project.pinned ? <span className="pin-dot" title="已置顶" /> : null}
-                        <span className="group-name-text">{project.name}</span>
+                        <span className="group-name-text" title={project.name}>
+                          {project.name}
+                        </span>
                         {project.archived ? <span className="tag">已归档</span> : null}
                         {sessions.length > 0 ? (
                           <span className="session-count" title={`${sessions.length} 条对话`}>
@@ -137,6 +143,12 @@ export function SessionList() {
                       pinned={project.pinned}
                       archived={project.archived}
                       onNewChat={() => newChatInProject(project.id)}
+                      onRename={() => {
+                        const next = prompt('重命名项目', project.name)?.trim()
+                        if (!next || next === project.name) return
+                        dispatch({ type: 'rename-project', id: project.id, name: next })
+                        void tuiUpsertProject({ ...project, name: next })
+                      }}
                       onPin={() => {
                         dispatch({ type: 'toggle-project-pin', id: project.id })
                         void tuiUpsertProject({
@@ -178,6 +190,7 @@ export function SessionList() {
                           type="button"
                           className="row-main"
                           tabIndex={open ? 0 : -1}
+                          title={session.title}
                           onClick={() => dispatch({ type: 'select-session', id: session.id })}
                         >
                           <span className="row-title">
@@ -200,6 +213,12 @@ export function SessionList() {
                           <ItemActions
                             pinned={session.pinned}
                             archived={session.archived}
+                            onRename={() => {
+                              const next = prompt('重命名对话', session.title)?.trim()
+                              if (!next || next === session.title) return
+                              dispatch({ type: 'rename-session', id: session.id, title: next })
+                              void tuiPatchSessionMeta(session.id, { title: next })
+                            }}
                             onPin={() => {
                               dispatch({ type: 'toggle-session-pin', id: session.id })
                               void tuiPatchSessionMeta(session.id, { pinned: !session.pinned })
@@ -210,6 +229,7 @@ export function SessionList() {
                             }}
                             onDelete={() => {
                               if (!confirm(`删除对话「${session.title}」？此操作不可恢复。`)) return
+                              forgetSessionModel(session.id)
                               dispatch({ type: 'delete-session', id: session.id })
                               void tuiDeleteSession(session.id)
                             }}

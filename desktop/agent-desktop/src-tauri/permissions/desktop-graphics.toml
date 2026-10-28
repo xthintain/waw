@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-desktop-graphics"
+description = "Allow the settings dialog to read and persist the WebKit DMABUF preference, and to restart the app to apply it"
+commands.allow = ["desktop_graphics_prefs", "set_webkit_dmabuf", "restart_app"]

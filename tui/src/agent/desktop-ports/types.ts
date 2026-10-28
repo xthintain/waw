@@ -1,21 +1,6 @@
 import type { PluginHub } from '../../plugin-hub/hub.js'
 import type { AppConfig } from '../../config/index.js'
 import type { ShellPolicyInput } from '../shell-policy.js'
-import type { Scheduler } from '../scheduler.js'
-
-/** One isolated subagent run, backed by the same kernel as the parent. */
-export type SubagentPort = {
-  run(
-    input: {
-      prompt: string
-      system?: string
-      /** Desktop has one active model; only an empty/match value is accepted. */
-      modelId?: string
-      maxRounds?: number
-    },
-    signal: AbortSignal,
-  ): Promise<{ ok: boolean; text?: string; error?: string }>
-}
 
 /** Desktop-only ports — never import Nest / agent-service ports. */
 export type DesktopToolPorts = {
@@ -50,8 +35,4 @@ export type DesktopToolPorts = {
   models: {
     list(): Array<{ id: string; modelId: string; provider: string; active: boolean }>
   }
-  /** In-process timers for cmd::scheduler. */
-  scheduler: Scheduler
-  /** Isolated nested runs for cmd::subagent. */
-  subagent: SubagentPort
 }

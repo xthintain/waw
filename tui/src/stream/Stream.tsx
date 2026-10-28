@@ -487,6 +487,17 @@ function Line({
               </Text>
             </Box>
           ))}
+          {b.attachments?.length ? (
+            <Box
+              width={columns === undefined ? undefined : Math.max(8, columns - BARE_CHROME_COLS)}
+              justifyContent="flex-end"
+            >
+              <Text color={theme.dim}>
+                {'↳ '}
+                {b.attachments.map((a) => a.name).join(', ')}
+              </Text>
+            </Box>
+          ) : null}
         </Box>
       )
     case 'open':

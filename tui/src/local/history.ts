@@ -9,6 +9,20 @@ import type { SessionConfig } from '../config/session-config.js'
 import type { StreamBlock } from '../agent/types.js'
 import { llmUserText, type LlmMessage } from '@waw/llm-compat'
 
+/**
+ * How the last run ended, as recorded in the session header.
+ *
+ * The transcript alone cannot say whether a turn finished: the runner's `close`
+ * divider is streamed, not persisted, so a finished conversation and one killed
+ * mid-answer look identical on disk. `resume` needs that distinction, and the
+ * web agent keeps the same four states in its checkpoint.
+ */
+export interface SessionRunInfo {
+  status: 'running' | 'awaiting_hitl' | 'interrupted' | 'done'
+  /** The question a stopped run was waiting on, so a resume can ask it again. */
+  hitl?: { id: string; callId: string; prompt: string }
+}
+
 export interface SessionMeta {
   id: string
   title: string
@@ -22,6 +36,8 @@ export interface SessionMeta {
    * Absent in files written before this existed.
    */
   config?: SessionConfig
+  /** Where the last run stopped. Absent in files written before this existed. */
+  run?: SessionRunInfo
 }
 
 export type SessionBlock = StreamBlock
@@ -51,12 +67,73 @@ export function sessionsDir(configDir: string): string {
 }
 
 /**
+ * One backwards page of a stored transcript.
+ *
+ * The desktop opens a conversation at its tail and walks backwards, so the
+ * cursor is the index just past the page (`before = start` of the previous
+ * response). `limit` is clamped to keep one request from re-reading a huge file
+ * into its response.
+ */
+export interface BlockPage<T> {
+  blocks: T[]
+  start: number
+  end: number
+  total: number
+  hasMore: boolean
+  /** Cursor for the next (older) page; absent at the beginning of the file. */
+  before?: number
+}
+
+export function pageBlocks<T>(blocks: T[], limit: number, before?: number): BlockPage<T> {
+  const size = Number.isFinite(limit) ? Math.min(500, Math.max(1, Math.floor(limit))) : 100
+  const total = blocks.length
+  const end =
+    typeof before === 'number' && Number.isFinite(before) && before > 0
+      ? Math.min(total, Math.floor(before))
+      : total
+  const start = Math.max(0, end - size)
+  return {
+    blocks: blocks.slice(start, end),
+    start,
+    end,
+    total,
+    hasMore: start > 0,
+    ...(start > 0 ? { before: start } : {}),
+  }
+}
+
+function parseRunInfo(value: unknown): SessionRunInfo | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as { status?: unknown; hitl?: unknown }
+  const status = raw.status
+  if (
+    status !== 'running' &&
+    status !== 'awaiting_hitl' &&
+    status !== 'interrupted' &&
+    status !== 'done'
+  ) {
+    return undefined
+  }
+  const hitl = raw.hitl as { id?: unknown; callId?: unknown; prompt?: unknown } | undefined
+  if (
+    hitl &&
+    typeof hitl.id === 'string' &&
+    typeof hitl.callId === 'string' &&
+    typeof hitl.prompt === 'string'
+  ) {
+    return { status, hitl: { id: hitl.id, callId: hitl.callId, prompt: hitl.prompt } }
+  }
+  return { status }
+}
+
+/**
  * Read a header line back into a `SessionMeta`. Every field is validated: a
  * session file may come from an older build or be hand-edited, and a bad header
  * must never break listing or loading a conversation.
  */
 function parseMeta(meta: SessionMeta, fallbackId: string): SessionMeta {
   const config = parseSessionConfig((meta as { config?: unknown }).config)
+  const run = parseRunInfo((meta as { run?: unknown }).run)
   return {
     id: typeof meta.id === 'string' && meta.id ? meta.id : fallbackId,
     title: typeof meta.title === 'string' ? meta.title : '',
@@ -64,6 +141,7 @@ function parseMeta(meta: SessionMeta, fallbackId: string): SessionMeta {
     updatedAt: typeof meta.updatedAt === 'number' ? meta.updatedAt : 0,
     workspaceRoot: typeof meta.workspaceRoot === 'string' ? meta.workspaceRoot : '',
     ...(config ? { config } : {}),
+    ...(run ? { run } : {}),
   }
 }
 

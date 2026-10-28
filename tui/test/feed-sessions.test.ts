@@ -1,0 +1,172 @@
+/**
+ * One conversation's run must never leak into another's.
+ *
+ * The feed used to hold a single set of module-level variables — one history,
+ * one controller, one transcript map slot per session id but one ACTIVE id —
+ * so a second conversation either could not start or wrote into the first's
+ * transcript. These tests pin the replacement: state per session, one run per
+ * session, and settings scoped to the run that asked for them.
+ */
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { kernelFeed } from '../src/feed/feed.js'
+import type { AgentEvent } from '../src/feed/events.js'
+import type { AppConfig } from '../src/config/index.js'
+
+const dirs: string[] = []
+
+async function setup(): Promise<{ feed: ReturnType<typeof kernelFeed>; dir: string }> {
+  const dir = await mkdtemp(join(tmpdir(), 'waw-feed-sessions-'))
+  dirs.push(dir)
+  const cfg: AppConfig = {
+    stub: true,
+    workspaceRoot: dir,
+    configDir: dir,
+    llm: {
+      apiKey: undefined,
+      baseUrl: undefined,
+      model: 'gpt-4o-mini',
+      wireFormat: 'openai_chat',
+      temperature: 0.7,
+      reasoningEffort: 'off',
+      contextTokens: 128_000,
+    },
+    shellPolicy: { whitelist: [], blacklist: [] },
+    toolBlacklist: [],
+  }
+  return { feed: kernelFeed(cfg), dir }
+}
+
+afterEach(async () => {
+  // A run that is still finishing keeps writing the transcript after the test
+  // body returns; the retrying rm outlasts it instead of failing on ENOTEMPTY.
+  await Promise.all(
+    dirs
+      .splice(0)
+      .map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })),
+  )
+})
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+async function waitFor(check: () => boolean, timeoutMs = 5_000): Promise<void> {
+  const started = Date.now()
+  while (!check()) {
+    if (Date.now() - started > timeoutMs) throw new Error('timed out waiting for condition')
+    await wait(10)
+  }
+}
+
+/**
+ * The user-visible text of a saved session file, as the model saw it.
+ *
+ * The JSONL is a header line (`{meta}`) followed by one line per message
+ * (`{m}`) and per transcript block (`{b}`) — so messages are picked line by
+ * line, not read off the last line.
+ */
+async function savedUserTexts(dir: string, id: string): Promise<string[]> {
+  for (let i = 0; i < 150; i += 1) {
+    try {
+      const raw = await readFile(join(dir, 'sessions', `${id}.jsonl`), 'utf8')
+      const texts: string[] = []
+      for (const line of raw.split('\n')) {
+        if (!line) continue
+        const parsed = JSON.parse(line) as { m?: { role?: string; content?: unknown } }
+        if (parsed.m?.role === 'user' && typeof parsed.m.content === 'string') {
+          texts.push(parsed.m.content)
+        }
+      }
+      if (texts.length > 0) return texts
+    } catch {
+      /* not written yet, or caught mid-rewrite */
+    }
+    await wait(20)
+  }
+  throw new Error(`session ${id} was never saved`)
+}
+
+describe('kernelFeed — per conversations', () => {
+  it('runs two conversations at once, each with its own events and transcript', async () => {
+    const { feed, dir } = await setup()
+    const events: AgentEvent[] = []
+    feed.subscribe((e) => events.push(e))
+
+    feed.run('alpha asks', { sessionId: 'sess-a' })
+    feed.run('beta asks', { sessionId: 'sess-b' })
+
+    // Both were accepted: a second run in the SAME session is refused, but these
+    // are different conversations and each gets its own controller.
+    await waitFor(
+      () =>
+        events.some((e) => e.type === 'state' && e.state === 'run' && e.sessionId === 'sess-a') &&
+        events.some((e) => e.type === 'state' && e.state === 'run' && e.sessionId === 'sess-b'),
+    )
+    await waitFor(() => {
+      const done = events.filter(
+        (e) => e.type === 'state' && (e.state === 'done' || e.state === 'idle'),
+      )
+      return (
+        done.some((e) => e.sessionId === 'sess-a') && done.some((e) => e.sessionId === 'sess-b')
+      )
+    })
+    // Wait for the debounced writes, then read what each conversation recorded.
+    const alpha = await savedUserTexts(dir, 'sess-a')
+    const beta = await savedUserTexts(dir, 'sess-b')
+    expect(alpha.at(-1)).toContain('alpha asks')
+    expect(alpha.join('\n')).not.toContain('beta asks')
+    expect(beta.at(-1)).toContain('beta asks')
+    expect(beta.join('\n')).not.toContain('alpha asks')
+
+    feed.cancel('sess-a')
+    feed.cancel('sess-b')
+    await feed.dispose!()
+  })
+
+  it('refuses a second run in the same conversation', async () => {
+    const { feed } = await setup()
+    const events: AgentEvent[] = []
+    feed.subscribe((e) => events.push(e))
+    feed.run('first', { sessionId: 'one' })
+    feed.run('second', { sessionId: 'one' })
+    await wait(80)
+    const requestIds = new Set(
+      events.filter((e) => e.type === 'state' && e.state === 'run').map((e) => e.requestId),
+    )
+    expect(requestIds.size).toBe(1)
+    await feed.dispose!()
+  })
+
+  it('reports the model a run chose, not the process default', async () => {
+    const { feed } = await setup()
+    const events: AgentEvent[] = []
+    feed.subscribe((e) => events.push(e))
+    feed.run('pick a model', { sessionId: 'scoped', modelId: 'some-other-model' })
+    await waitFor(() =>
+      events.some(
+        (e) =>
+          e.type === 'metrics' &&
+          e.sessionId === 'scoped' &&
+          e.metrics.model === 'some-other-model',
+      ),
+    )
+    // The header default is untouched: another conversation still runs on config.
+    expect(feed.metrics?.().model).toBe('gpt-4o-mini')
+    feed.cancel('scoped')
+    await feed.dispose!()
+  })
+
+  it('cancels one conversation without releasing the other', async () => {
+    const { feed } = await setup()
+    const events: AgentEvent[] = []
+    feed.subscribe((e) => events.push(e))
+    feed.run('slow', { sessionId: 'cancel-me' })
+    feed.run('keep going', { sessionId: 'keep-me' })
+    feed.cancel('cancel-me')
+    await waitFor(() =>
+      events.some((e) => e.type === 'state' && e.state === 'done' && e.sessionId === 'keep-me'),
+    )
+    await feed.dispose!()
+  })
+})

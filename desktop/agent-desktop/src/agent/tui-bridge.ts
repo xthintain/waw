@@ -12,8 +12,11 @@ import type {
   TuiProjectMeta,
   TuiServerRow,
   TuiSessionMeta,
+  TuiStoredAttachment,
   TuiStreamBlock,
   TuiToolEntry,
+  TuiWorkflowRun,
+  TuiWorkflowTemplate,
 } from './tui-types'
 
 /**
@@ -168,9 +171,140 @@ export function subscribeTuiHost(listener: Listener): () => void {
   return () => listeners.delete(listener)
 }
 
-export async function tuiRun(prompt: string): Promise<{ ok: boolean; id?: string }> {
-  const r = await post<{ ok: boolean; id?: string }>('/run', { prompt })
-  return { ok: r.ok, id: typeof r.id === 'string' ? r.id : undefined }
+export async function tuiRun(
+  prompt: string,
+  attachmentIds: string[] = [],
+): Promise<{ ok: boolean; id?: string; message?: string }> {
+  const r = await post<{ ok: boolean; id?: string; message?: string }>('/run', {
+    prompt,
+    ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+  })
+  return { ok: r.ok, id: typeof r.id === 'string' ? r.id : undefined, message: r.message }
+}
+
+/**
+ * One request, one file: the host has no object store, so it takes the bytes
+ * directly and answers with the content-addressed record (SHA-256 id).
+ */
+export async function tuiUploadAttachment(
+  file: Blob,
+  filename: string,
+): Promise<{ ok: boolean; attachment?: TuiStoredAttachment; message?: string }> {
+  try {
+    const res = await fetch(`${BASE}/attachments?filename=${encodeURIComponent(filename)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+    })
+    const data = (await res.json()) as {
+      ok?: boolean
+      attachment?: TuiStoredAttachment
+      message?: string
+    }
+    return {
+      ok: Boolean(data.ok ?? res.ok),
+      attachment: data.attachment,
+      message: data.message ?? (res.ok ? undefined : res.statusText),
+    }
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/** Re-run the last user turn; the host aborts any run in flight first. */
+export async function tuiRegenerate(
+  sessionId?: string,
+): Promise<{ ok: boolean; id?: string; message?: string }> {
+  const r = await post<{ ok: boolean; id?: string; message?: string }>('/regenerate', {
+    ...(sessionId ? { sessionId } : {}),
+  })
+  return { ok: r.ok, id: typeof r.id === 'string' ? r.id : undefined, message: r.message }
+}
+
+export type TuiHistoryPage = {
+  blocks: TuiStreamBlock[]
+  start: number
+  end: number
+  total: number
+  hasMore: boolean
+  before?: number
+}
+
+/** Backwards pagination over one stored transcript (web's "load older"). */
+export async function tuiFetchHistory(
+  id: string,
+  opts?: { limit?: number; before?: number },
+): Promise<TuiHistoryPage | null> {
+  const query = new URLSearchParams({ id })
+  if (opts?.limit) query.set('limit', String(opts.limit))
+  if (opts?.before != null) query.set('before', String(opts.before))
+  try {
+    const res = await fetch(`${BASE}/sessions/history?${query.toString()}`)
+    if (!res.ok) return null
+    const data = (await res.json()) as { ok?: boolean } & Partial<TuiHistoryPage>
+    if (!data.ok || !Array.isArray(data.blocks)) return null
+    return {
+      blocks: data.blocks,
+      start: data.start ?? 0,
+      end: data.end ?? 0,
+      total: data.total ?? 0,
+      hasMore: Boolean(data.hasMore),
+      ...(data.before != null ? { before: data.before } : {}),
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function tuiFetchWorkflowTemplates(): Promise<TuiWorkflowTemplate[] | null> {
+  try {
+    const res = await fetch(`${BASE}/workflow/templates`)
+    if (!res.ok) return null
+    const data = (await res.json()) as { ok?: boolean; templates?: unknown }
+    if (!data.ok || !Array.isArray(data.templates)) return null
+    return data.templates as TuiWorkflowTemplate[]
+  } catch {
+    return null
+  }
+}
+
+export async function tuiSaveWorkflowTemplate(input: {
+  name: string
+  description?: string
+  prompt: Record<string, unknown>
+}): Promise<{ ok: boolean; template?: TuiWorkflowTemplate; message?: string }> {
+  const r = await post<{ template?: TuiWorkflowTemplate }>('/workflow/templates', input)
+  return { ok: r.ok, template: r.template, message: r.message }
+}
+
+/** Runs live in host memory, so `null` means "host unreachable / module off". */
+export async function tuiFetchWorkflowRuns(sessionId?: string): Promise<TuiWorkflowRun[] | null> {
+  const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''
+  try {
+    const res = await fetch(`${BASE}/workflow/runs${query}`)
+    if (!res.ok) return null
+    const data = (await res.json()) as { ok?: boolean; runs?: unknown }
+    if (!data.ok || !Array.isArray(data.runs)) return null
+    return data.runs as TuiWorkflowRun[]
+  } catch {
+    return null
+  }
+}
+
+export async function tuiStartWorkflowRun(input: {
+  templateId?: string
+  prompt?: Record<string, unknown>
+  sessionId?: string
+}): Promise<{ ok: boolean; run?: TuiWorkflowRun; message?: string }> {
+  const r = await post<{ run?: TuiWorkflowRun }>('/workflow/run', input)
+  return { ok: r.ok, run: r.run, message: r.message }
+}
+
+export async function tuiCancelWorkflowRun(
+  runId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  const r = await post('/workflow/runs/cancel', { runId })
+  return { ok: r.ok, message: r.message }
 }
 
 export async function tuiQueue(text: string): Promise<boolean> {

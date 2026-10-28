@@ -334,6 +334,19 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
         // the chains, so this is the seam that lets a plugin reach the pipeline
         // the runner actually uses.
         modules: (name) => feed.pluginModules?.(name) ?? EMPTY_MODULE_HANDLE,
+        // The non-UI half: prompt sections, the live model, the session, and the
+        // event stream. The stream is attached HERE because the feed's
+        // `subscribe` is the only way to observe it — a plugin filtering locally
+        // would still pay for every frame it does not care about.
+        services: (name) => ({
+          ...feed.pluginServices?.(name),
+          events: {
+            on: (type, fn) =>
+              feed.subscribe((e) => {
+                if (type === '*' || e.type === type) fn(e)
+              }),
+          },
+        }),
         // Per plugin too, and for the same reason: a tool must be removable by
         // the plugin that added it and by nobody else.
         tools: (name) => feed.pluginTools?.(name) ?? EMPTY_TOOL_HANDLE,

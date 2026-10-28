@@ -28,7 +28,7 @@
  * behaviour-preserving, and an adapter that eagerly did work would be a change,
  * not a wrapper.
  */
-import type { Module } from '../module.js'
+import type { Module, ModuleOwns } from '../module.js'
 
 /** Ids, as constants so a caller never types one as a string literal twice. */
 export const MODULE_IDS = {
@@ -59,6 +59,7 @@ export function adapt<T>(spec: {
   required: boolean
   summary: string
   needs?: string[]
+  owns?: ModuleOwns
   api: T
 }): Module<T> {
   return {
@@ -67,6 +68,7 @@ export function adapt<T>(spec: {
       required: spec.required,
       summary: spec.summary,
       ...(spec.needs ? { needs: spec.needs } : {}),
+      ...(spec.owns ? { owns: spec.owns } : {}),
     },
     api: spec.api,
   }
@@ -141,6 +143,10 @@ export function builtinModules(deps: BuiltinModuleDeps): Module<unknown>[] {
       required: false,
       summary: 'context compaction — off means the context grows unbounded',
       needs: [MODULE_IDS.llm],
+      // The policy seam belongs to compaction: with the module off the
+      // `compactionPolicy` chain still runs (its terminal is the default rule),
+      // but a stage that asks to change the policy knows who owns that decision.
+      owns: { pipelines: ['compactionPolicy'] },
       api: deps.compaction,
     }),
     adapt({
@@ -165,18 +171,24 @@ export function builtinModules(deps: BuiltinModuleDeps): Module<unknown>[] {
       id: MODULE_IDS.hitl,
       required: false,
       summary: 'human approval for shell commands — off means commands run unchecked',
+      owns: { pipelines: ['toolApproval'] },
       api: deps.hitl,
     }),
     adapt({
       id: MODULE_IDS.shell,
       required: false,
       summary: 'the shell tool — off means shell::exec is unavailable',
+      // The declaration the composition used to hard-code. Now the generic gate
+      // reads it, so a plugin-declared module can own tools without the kernel
+      // learning any of their names.
+      owns: { tools: ['shell::exec'] },
       api: deps.shell,
     }),
     adapt({
       id: MODULE_IDS.prompt,
       required: false,
       summary: 'system-prompt assembly, including AGENTS.md / CLAUDE.md',
+      owns: { pipelines: ['promptBuild'], promptSections: ['agents'] },
       api: deps.prompt,
     }),
     adapt({

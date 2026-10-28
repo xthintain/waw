@@ -5,6 +5,24 @@ import type { SessionPlan } from '@waw/shared-types'
  * 按 sessionId 分键存储，避免多会话间 plan 互相覆盖（切会话不串 plan）。
  */
 const cachedPlans = new Map<string, SessionPlan>()
+let version = 0
+const listeners = new Set<() => void>()
+
+function emit(): void {
+  version += 1
+  for (const listener of listeners) listener()
+}
+
+export function subscribePlans(onStoreChange: () => void): () => void {
+  listeners.add(onStoreChange)
+  return () => {
+    listeners.delete(onStoreChange)
+  }
+}
+
+export function getPlanStoreVersion(): number {
+  return version
+}
 
 export function readPlan(sessionId?: string | null): SessionPlan | null {
   // 无指定会话（slash get 等历史调用）：返回最近一次同步的任一会话 plan（面板不受影响，以 plan_updated 权威纠正）
@@ -28,6 +46,7 @@ export function syncPlanFromServer(
   } else {
     cachedPlans.delete(sessionId)
   }
+  emit()
 }
 
 /** 发送前确认：仅 active Plan（paused/done/cleared 不弹） */

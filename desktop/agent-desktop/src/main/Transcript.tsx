@@ -1,15 +1,45 @@
+import { useCallback, useSyncExternalStore } from 'react'
 import { useStickToBottom } from '../lib/use-stick-to-bottom'
+import { getStreamSnapshot, subscribeStream, type StreamSnapshot } from '../agent/stream-store'
 import { UiSlot } from '../plugin/UiSlot'
-import { useDesktop } from '../store'
+import { sessionOwnsRun, useDesktop } from '../store'
+import { AttachmentChips } from './AttachmentChips'
 import { ContextCard } from './ContextCard'
+import { GoalStatusBar } from './GoalStatusBar'
+import { PlanPanel } from './PlanPanel'
 import { ResponseCard } from './ResponseCard'
 
+const EMPTY_STREAM: StreamSnapshot = { text: '', thinking: [] }
+
 export function Transcript() {
-  const { state, session, project } = useDesktop()
+  const { state, session, project, regenerate, loadOlder, loadingOlder } = useDesktop()
+  // Only the conversation that owns the host run is streaming.
+  const running = sessionOwnsRun(state, session.id)
+  const canRegenerate = !state.running && session.messages.some((m) => m.role === 'user')
+  const history = state.historyBySession[session.id]
   const lastId = session.messages[session.messages.length - 1]?.id
   const last = session.messages[session.messages.length - 1]
-  const streamKey = `${session.messages.length}:${last?.text?.length ?? 0}:${state.running ? 1 : 0}`
-  const { listRef, onScroll, following, jumpToBottom } = useStickToBottom([streamKey], session.id)
+  // Streaming deltas live outside the reducer; the one card drawing them reads
+  // the buffer here and merges it into the turn it belongs to.
+  const subscribe = useCallback((cb: () => void) => subscribeStream(session.id, cb), [session.id])
+  const live = useSyncExternalStore(
+    subscribe,
+    () => getStreamSnapshot(session.id),
+    () => EMPTY_STREAM,
+  )
+  const liveActive = running && (live.text.length > 0 || live.thinking.length > 0)
+  const streamKey = `${session.messages.length}:${last?.text?.length ?? 0}:${
+    running ? 1 : 0
+  }:${live.text.length}:${live.thinking.length}`
+  const { listRef, onScroll, showJump, jumpToBottom } = useStickToBottom([streamKey], session.id)
+  const streamedLast =
+    running && last?.role === 'assistant' && (liveActive || last.text || last.thinking?.length)
+      ? {
+          ...last,
+          text: last.text + live.text,
+          thinking: [...(last.thinking ?? []), ...live.thinking],
+        }
+      : last
 
   return (
     <UiSlot id="chat.thread">
@@ -25,26 +55,64 @@ export function Transcript() {
             </UiSlot>
           </div>
         </UiSlot>
+        <UiSlot id="chat.goal">
+          <GoalStatusBar />
+        </UiSlot>
+        <UiSlot id="chat.plan">
+          <PlanPanel />
+        </UiSlot>
         <div className="log-wrap">
           <UiSlot id="chat.log">
             <div className="log" ref={listRef} onScroll={onScroll}>
-              {session.messages.map((message) =>
+              {history?.hasMore ? (
+                <div className="history-more">
+                  <button
+                    type="button"
+                    className="history-more-btn"
+                    onClick={loadOlder}
+                    disabled={loadingOlder}
+                  >
+                    {loadingOlder ? '载入中…' : '载入更早'}
+                  </button>
+                </div>
+              ) : null}
+              {session.messages.map((message, index) =>
                 message.role === 'user' ? (
                   <UiSlot key={message.id} id="transcript.user">
-                    <p className="user">{message.text}</p>
+                    <div className="user-turn">
+                      {message.attachments?.length ? (
+                        <AttachmentChips items={message.attachments} />
+                      ) : null}
+                      <p className="user">{message.text}</p>
+                    </div>
                   </UiSlot>
                 ) : (
                   <UiSlot key={message.id} id="transcript.response">
                     <ResponseCard
-                      message={message}
-                      streaming={state.running && message.id === lastId}
+                      message={
+                        index === session.messages.length - 1 ? (streamedLast ?? message) : message
+                      }
+                      streaming={running && message.id === lastId}
                     />
                   </UiSlot>
                 ),
               )}
+              {canRegenerate ? (
+                <div className="regenerate-row">
+                  <button
+                    type="button"
+                    className="regenerate"
+                    onClick={regenerate}
+                    title="重新运行上一轮提问"
+                  >
+                    <span aria-hidden>↻</span>
+                    重新生成这一轮
+                  </button>
+                </div>
+              ) : null}
             </div>
           </UiSlot>
-          {!following ? (
+          {showJump ? (
             <UiSlot id="chat.jump">
               <button
                 type="button"

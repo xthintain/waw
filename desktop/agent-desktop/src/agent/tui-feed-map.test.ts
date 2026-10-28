@@ -3,6 +3,7 @@
  * run→done) events must each become their own card — never collapse into one.
  */
 import { describe, expect, it, beforeEach } from 'vitest'
+import type { SessionGoal, SessionPlan } from '@waw/shared-types'
 import {
   dispatchTuiAgentEvent,
   resetTuiFeedMapSeq,
@@ -10,11 +11,18 @@ import {
   type TuiFeedCtx,
 } from './tui-feed-map.js'
 import type { Action } from '../store'
+import { getPendingHitl } from './hitl-store'
+import { getPluginsVersion, resetHostEvents } from './host-events'
+import { resetStreamBuffers, takeStream } from './stream-store'
+import { resetWorkflowRuns, workflowRunStatus } from './workflow-run-store'
+import { readGoal } from '../slash/goal-store'
+import { readPlan } from '../slash/plan-store'
 
 describe('dispatchTuiAgentEvent — parallel tools', () => {
   beforeEach(() => {
     resetTuiFeedMapSeq()
     resetTuiRequestBindings()
+    resetStreamBuffers()
   })
 
   function collect(events: Parameters<typeof dispatchTuiAgentEvent>[0][]) {
@@ -70,6 +78,17 @@ describe('dispatchTuiAgentEvent — parallel tools', () => {
     expect(actions.some((a) => a.type === 'assistant-text-append')).toBe(false)
   })
 
+  it('renames the conversation that the title tool named', () => {
+    const { actions } = collect([
+      { type: 'session_updated', sessionId: 's1', title: '排查模型切换' },
+    ])
+    expect(actions).toContainEqual({
+      type: 'rename-session',
+      id: 's1',
+      title: '排查模型切换',
+    })
+  })
+
   it('matches run→done by name without collapsing siblings', () => {
     const { actions, ctx } = collect([
       {
@@ -114,6 +133,7 @@ describe('dispatchTuiAgentEvent — context stats', () => {
   beforeEach(() => {
     resetTuiFeedMapSeq()
     resetTuiRequestBindings()
+    resetStreamBuffers()
   })
 
   it('forwards host context_stats with the session it belongs to', () => {
@@ -206,13 +226,58 @@ describe('dispatchTuiAgentEvent — session isolation', () => {
 
     expect(actions.find((a) => a.type === 'tool')).toMatchObject({ sessionId: 'lab' })
     expect(actions.find((a) => a.type === 'tool-result')).toMatchObject({ sessionId: 'lab' })
-    expect(actions.find((a) => a.type === 'assistant-text-append')).toMatchObject({
-      sessionId: 'lab',
-    })
+    // Text deltas live in the per-session stream buffer, not the reducer; the
+    // buffer is what a commit takes (synchronous, pre-flush).
+    expect(takeStream('lab')?.text).toBe('remote output')
+    expect(actions.some((a) => a.type === 'assistant-text-append')).toBe(false)
     // Phase is ambient UI: a background run must not relabel the active session.
     expect(actions.some((a) => a.type === 'run-phase')).toBe(false)
     expect(buckets.get('lab')).toHaveLength(0)
     expect(buckets.get('active')).toHaveLength(0)
+  })
+
+  it('keeps a background run’s metrics on its own conversation', () => {
+    const actions: Action[] = []
+    const ctx: TuiFeedCtx = { sessionId: 'active', pendingTools: [] }
+    dispatchTuiAgentEvent(
+      {
+        type: 'metrics',
+        sessionId: 'lab',
+        metrics: { ctxUsed: 42_000, ctxCap: 200_000 },
+      },
+      (action) => actions.push(action),
+      ctx,
+    )
+
+    // Unlike the phase banner, the meter is not gated: the run keeps filling
+    // its own conversation's numbers while another chat is on screen.
+    expect(actions).toContainEqual({
+      type: 'usage-metrics',
+      sessionId: 'lab',
+      ctxUsed: 42_000,
+      ctxCap: 200_000,
+    })
+    expect(actions.some((a) => a.type === 'run-phase')).toBe(false)
+  })
+
+  it('resolves metrics without sessionId through the request binding', () => {
+    const actions: Action[] = []
+    const ctx: TuiFeedCtx = { sessionId: 'active', pendingTools: [] }
+    dispatchTuiAgentEvent(
+      { type: 'state', state: 'run', requestId: 'run-9', sessionId: 'lab' },
+      (action) => actions.push(action),
+      ctx,
+    )
+    dispatchTuiAgentEvent(
+      { type: 'metrics', requestId: 'run-9', metrics: { ctxUsed: 1_000 } },
+      (action) => actions.push(action),
+      ctx,
+    )
+
+    expect(actions.find((a) => a.type === 'usage-metrics')).toMatchObject({
+      sessionId: 'lab',
+      ctxUsed: 1_000,
+    })
   })
 
   it('marks the session that owns the run, so its sidebar card can show it', () => {
@@ -234,7 +299,8 @@ describe('dispatchTuiAgentEvent — session isolation', () => {
       (action) => actions.push(action),
       ctx,
     )
-    // Later events may omit sessionId; the binding must still route them.
+    // Later events may omit sessionId; the binding must still route them —
+    // here into lab's stream buffer, not the active conversation's.
     dispatchTuiAgentEvent(
       {
         type: 'block',
@@ -244,8 +310,155 @@ describe('dispatchTuiAgentEvent — session isolation', () => {
       (action) => actions.push(action),
       ctx,
     )
-    expect(actions.find((a) => a.type === 'assistant-text-append')).toMatchObject({
-      sessionId: 'lab',
+    expect(takeStream('lab')?.text).toBe('from lab')
+    expect(takeStream('active')).toBeNull()
+  })
+})
+
+/** The lifecycle half of `AgentStreamEvent` — same names, SSE transport. */
+describe('dispatchTuiAgentEvent — run lifecycle', () => {
+  beforeEach(() => {
+    resetTuiFeedMapSeq()
+    resetTuiRequestBindings()
+    resetHostEvents()
+    resetWorkflowRuns()
+    resetStreamBuffers()
+  })
+
+  function collect(events: Parameters<typeof dispatchTuiAgentEvent>[0][]) {
+    const actions: Action[] = []
+    const ctx: TuiFeedCtx = { sessionId: 's1', pendingTools: [] }
+    for (const event of events) {
+      dispatchTuiAgentEvent(event, (a) => actions.push(a), ctx)
+    }
+    return { actions, ctx }
+  }
+
+  function types(actions: Action[]): string[] {
+    return actions.map((a) => a.type)
+  }
+
+  it('starts the clock from the host’s startedAt, not from arrival time', () => {
+    const { actions } = collect([
+      { type: 'run_started', sessionId: 's1', startedAt: '2026-10-27T08:00:00.000Z' },
+    ])
+    expect(actions).toContainEqual({
+      type: 'running',
+      running: true,
+      sessionId: 's1',
+      startedAt: Date.parse('2026-10-27T08:00:00.000Z'),
     })
+  })
+
+  it('run_timing records the authoritative wall clock', () => {
+    const { actions } = collect([{ type: 'run_timing', sessionId: 's1', elapsedMs: 4321 }])
+    expect(actions).toContainEqual({ type: 'run-timing', sessionId: 's1', elapsedMs: 4321 })
+  })
+
+  it('run_ended settles the run and records its outcome', () => {
+    const { actions } = collect([
+      { type: 'state', state: 'run', sessionId: 's1', requestId: 'r1' },
+      { type: 'run_ended', sessionId: 's1', requestId: 'r1', outcome: 'done' },
+    ])
+    expect(actions).toContainEqual({ type: 'run-outcome', sessionId: 's1', outcome: 'done' })
+    expect(types(actions)).toContain('thinking-finish')
+    expect(actions).toContainEqual({ type: 'running', running: false })
+  })
+
+  it('interrupted appends the web marker and marks the outcome', () => {
+    const { actions } = collect([
+      { type: 'interrupted', sessionId: 's1', requestId: 'r1', reason: 'user_interrupt' },
+    ])
+    expect(actions).toContainEqual({
+      type: 'assistant-interrupt-note',
+      sessionId: 's1',
+      text: 'user_interrupt',
+    })
+    expect(actions).toContainEqual({
+      type: 'run-outcome',
+      sessionId: 's1',
+      outcome: 'interrupted',
+    })
+    expect(actions).toContainEqual({ type: 'running', running: false })
+  })
+
+  it('error appends the web error line and marks the run failed', () => {
+    const { actions } = collect([
+      { type: 'error', sessionId: 's1', requestId: 'r1', message: 'boom' },
+    ])
+    expect(actions).toContainEqual({ type: 'assistant-error-note', sessionId: 's1', text: 'boom' })
+    expect(actions).toContainEqual({ type: 'run-outcome', sessionId: 's1', outcome: 'error' })
+    expect(actions).toContainEqual({ type: 'running', running: false })
+  })
+
+  it('queued needs no UI, exactly like the web handler', () => {
+    const { actions } = collect([{ type: 'queued', sessionId: 's1', seq: 1, text: 'next' }])
+    expect(actions).toEqual([])
+  })
+
+  it('hitl_resolved closes the pending dialog from another viewer', () => {
+    const actions: Action[] = []
+    const ctx: TuiFeedCtx = { sessionId: 's1', pendingTools: [] }
+    dispatchTuiAgentEvent(
+      { type: 'hitl', sessionId: 's1', id: 'h1', prompt: 'run it?' },
+      (a) => actions.push(a),
+      ctx,
+    )
+    expect(getPendingHitl()?.id).toBe('h1')
+    dispatchTuiAgentEvent(
+      { type: 'hitl_resolved', sessionId: 's1', id: 'h1', callId: 'c1' },
+      (a) => actions.push(a),
+      ctx,
+    )
+    expect(getPendingHitl()).toBeNull()
+  })
+
+  it('syncs goal and plan per conversation, not into the visible one', () => {
+    const goal: SessionGoal = {
+      objective: 'ship it',
+      status: 'active',
+      startedAt: '2026-10-27T08:00:00.000Z',
+      updatedAt: '2026-10-27T08:01:00.000Z',
+      tokensUsed: 10,
+      timeUsedSeconds: 60,
+      iterationCount: 1,
+    }
+    const plan: SessionPlan = {
+      id: 'plan-1',
+      sessionId: 'lab',
+      kind: 'feature',
+      title: 'Align panels',
+      objective: 'same events everywhere',
+      status: 'active',
+      todos: [],
+      planDir: '.waw/plans/plan-1',
+      createdAt: '2026-10-27T08:00:00.000Z',
+      updatedAt: '2026-10-27T08:01:00.000Z',
+    }
+    collect([
+      { type: 'goal_updated', sessionId: 'lab', goal },
+      { type: 'plan_updated', sessionId: 'lab', plan },
+    ])
+    expect(readGoal('lab')?.objective).toBe('ship it')
+    expect(readPlan('lab')?.title).toBe('Align panels')
+    // The shell was looking at `s1`; nothing leaked into it.
+    expect(readGoal('s1')).toBeNull()
+    expect(readPlan('s1')).toBeNull()
+  })
+
+  it('goal_iteration keeps the same bubble on screen', () => {
+    const { actions } = collect([{ type: 'goal_iteration', sessionId: 's1', iteration: 2 }])
+    expect(actions).toEqual([])
+  })
+
+  it('plugins_updated bumps the roster version panels subscribe to', () => {
+    const before = getPluginsVersion()
+    collect([{ type: 'plugins_updated', sessionId: 's1', ts: 1 }])
+    expect(getPluginsVersion()).toBe(before + 1)
+  })
+
+  it('workflow_run_updated records the pushed terminal status', () => {
+    collect([{ type: 'workflow_run_updated', sessionId: 's1', runId: 'wf-1', status: 'completed' }])
+    expect(workflowRunStatus('wf-1')).toBe('completed')
   })
 })

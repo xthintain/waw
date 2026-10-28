@@ -6,8 +6,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type WheelEvent } from 'react'
 import { toolLabel } from '../fixtures'
 import { UiSlot } from '../plugin/UiSlot'
-import { useDesktop } from '../store'
-import type { ToolCard } from '../types'
+import { sessionOwnsRun, useDesktop } from '../store'
+import type { LastRunSummary, ToolCard } from '../types'
 
 type TrailStep = {
   id: string
@@ -53,8 +53,24 @@ function stepFromTool(tool: ToolCard): string {
   return toolLabel(tool.name)
 }
 
+/** Terminal label for the status line once the run is over. */
+export function lastRunLabel(run: LastRunSummary): string {
+  if (run.outcome === 'error') return '出错'
+  if (run.outcome === 'interrupted') return '已中断'
+  return '已完成'
+}
+
 export function RunStatus() {
   const { state, session } = useDesktop()
+  // The host runs one conversation. Another session's run must never paint
+  // this one's status bar, clock or trail.
+  const ownsRun = sessionOwnsRun(state, session.id)
+  const runPhase = ownsRun ? state.runPhase : null
+  const runStartedAt = ownsRun ? state.runStartedAt : null
+  // The outcome line belongs to the conversation the run belonged to. It stays
+  // until the next run so a finished duration is readable, like the web agent's
+  // run status.
+  const lastRun = !ownsRun && state.lastRun?.sessionId === session.id ? state.lastRun : null
   const [trail, setTrail] = useState<TrailStep[]>([])
   const trailRef = useRef<HTMLDivElement>(null)
   const timeRef = useRef<HTMLSpanElement>(null)
@@ -64,43 +80,48 @@ export function RunStatus() {
   // Drive the clock via the DOM — React setState every 250ms was starved by
   // heavy transcript updates, so the label jumped 0.5s / 0.8s at a time.
   useEffect(() => {
-    const startedAt = state.runStartedAt
     const el = timeRef.current
-    if (startedAt == null || !el) {
+    if (runStartedAt == null || !el) {
       if (el) el.textContent = ''
       return
     }
     const tick = () => {
-      el.textContent = formatDuration(Math.max(0, Date.now() - startedAt))
+      el.textContent = formatDuration(Math.max(0, Date.now() - runStartedAt))
     }
     tick()
-    if (!state.running) return
+    if (!ownsRun) return
     const id = window.setInterval(tick, 100)
     return () => window.clearInterval(id)
-  }, [state.running, state.runStartedAt])
+  }, [ownsRun, runStartedAt])
 
   useEffect(() => {
-    if (state.running && !wasRunning.current) {
+    if (ownsRun && !wasRunning.current) {
       setTrail([])
       stepSeq.current = 0
     }
-    wasRunning.current = state.running
-  }, [state.running])
+    wasRunning.current = ownsRun
+  }, [ownsRun])
+
+  // Switching conversations must not carry the previous run's trail along.
+  useEffect(() => {
+    setTrail([])
+    stepSeq.current = 0
+  }, [session.id])
 
   useEffect(() => {
-    if (!state.running && !state.runPhase) setTrail([])
-  }, [state.running, state.runPhase])
+    if (!ownsRun && !runPhase) setTrail([])
+  }, [ownsRun, runPhase])
 
   const lastAssistant = [...session.messages].reverse().find((m) => m.role === 'assistant')
-  const tool = state.running && lastAssistant ? activeTool(lastAssistant.tools) : null
+  const tool = ownsRun && lastAssistant ? activeTool(lastAssistant.tools) : null
 
   useEffect(() => {
-    if (!state.running) return
+    if (!ownsRun) return
     let label: string | null = null
     if (tool) {
       label = stepFromTool(tool)
-    } else if (state.runPhase) {
-      label = stepFromPhase(state.runPhase)
+    } else if (runPhase) {
+      label = stepFromPhase(runPhase)
     }
     if (!label) return
     setTrail((prev) => {
@@ -109,7 +130,7 @@ export function RunStatus() {
       stepSeq.current += 1
       return [...prev, { id: `s${stepSeq.current}`, label }]
     })
-  }, [state.running, state.runPhase, tool?.id, tool?.description, tool?.name])
+  }, [ownsRun, runPhase, tool?.id, tool?.description, tool?.name])
 
   // Keep the newest step in view when the trail grows.
   useLayoutEffect(() => {
@@ -131,7 +152,7 @@ export function RunStatus() {
 
   // The slot stays mounted while idle so a plugin can put its own status row
   // above the composer even when the shell has nothing to report.
-  if (!state.running && !state.runPhase && trail.length === 0)
+  if (!ownsRun && !runPhase && trail.length === 0 && !lastRun)
     return <UiSlot id="chat.run-status" />
 
   return (
@@ -141,16 +162,22 @@ export function RunStatus() {
         role="status"
         aria-live="polite"
         data-tool={tool ? '1' : undefined}
+        data-outcome={!ownsRun && lastRun ? lastRun.outcome : undefined}
       >
-        {state.running ? <i className="run-status-spin" aria-hidden /> : null}
+        {ownsRun ? <i className="run-status-spin" aria-hidden /> : null}
         <div className="run-status-trail" ref={trailRef} onWheel={onTrailWheel}>
           {trail.length === 0 ? (
-            <span className="run-status-label">
-              {state.running
-                ? isBodyPhase(state.runPhase)
-                  ? '运行中'
-                  : state.runPhase || '运行中'
-                : state.runPhase || '已完成'}
+            <span
+              className="run-status-label"
+              data-outcome={!ownsRun && lastRun ? lastRun.outcome : undefined}
+            >
+              {!ownsRun && lastRun
+                ? lastRunLabel(lastRun)
+                : ownsRun
+                  ? isBodyPhase(runPhase)
+                    ? '运行中'
+                    : runPhase || '运行中'
+                  : runPhase || '已完成'}
             </span>
           ) : (
             trail.map((step, i) => (
@@ -162,7 +189,7 @@ export function RunStatus() {
                 ) : null}
                 <span
                   className="run-status-step"
-                  data-current={i === trail.length - 1 && state.running ? '1' : undefined}
+                  data-current={i === trail.length - 1 && ownsRun ? '1' : undefined}
                   title={step.label}
                 >
                   {step.label}
@@ -171,7 +198,11 @@ export function RunStatus() {
             ))
           )}
         </div>
-        {state.runStartedAt != null ? <span className="run-status-time" ref={timeRef} /> : null}
+        {runStartedAt != null ? (
+          <span className="run-status-time" ref={timeRef} />
+        ) : lastRun?.elapsedMs != null ? (
+          <span className="run-status-time">{formatDuration(lastRun.elapsedMs)}</span>
+        ) : null}
       </div>
     </UiSlot>
   )

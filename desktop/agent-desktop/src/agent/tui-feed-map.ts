@@ -1,7 +1,13 @@
 import type { Dispatch } from 'react'
+import type { SessionGoal, SessionPlan } from '@waw/shared-types'
 import type { Action } from '../store'
 import type { TuiAgentEvent, TuiStreamBlock } from './tui-types'
-import { setPendingHitl, clearPendingHitl } from './hitl-store'
+import { clearPendingHitl, setPendingHitl } from './hitl-store'
+import { appendStreamText, appendStreamThinking, takeStream } from './stream-store'
+import { notifyPluginsUpdated } from './host-events'
+import { applyWorkflowRunUpdate } from './workflow-run-store'
+import { syncGoalFromServer } from '../slash/goal-store'
+import { syncPlanFromServer } from '../slash/plan-store'
 import { detectPluginSlash } from '../plugin/backend/boot'
 
 let toolSeq = 0
@@ -65,6 +71,53 @@ function isActive(ctx: TuiFeedCtx, sessionId: string): boolean {
   return sessionId === ctx.sessionId
 }
 
+/**
+ * Commit buffered streaming content into the reducer as ONE action.
+ *
+ * Text/thinking deltas accumulate in the stream store (outside `AppState`), so
+ * they land on the message only at boundaries — a tool card, a meta note, the
+ * run settling — where the message content genuinely changes. Must run before
+ * the boundary's own dispatches so the text lands above the tool card.
+ */
+function commitStream(sid: string, dispatch: Dispatch<Action>): void {
+  const pending = takeStream(sid)
+  if (!pending) return
+  const chars =
+    pending.text.length + pending.thinking.reduce((sum, part) => sum + part.text.length, 0)
+  dispatch({
+    type: 'assistant-stream-commit',
+    sessionId: sid,
+    text: pending.text,
+    thinking: pending.thinking,
+    chars,
+  })
+}
+
+/**
+ * Settle a run: close the thinking block, drop the live indicator, retire the
+ * slot and the request binding.
+ *
+ * Both halves of the contract call this — `state: done|idle|err` from the kernel
+ * and the terminal lifecycle events (`run_ended` / `error` / `interrupted`) —
+ * because a disconnect can lose either one. The web agent's `run_ended` handler
+ * does the same double duty for the same reason.
+ */
+function finishRun(
+  sid: string,
+  requestId: string | undefined,
+  dispatch: Dispatch<Action>,
+  ctx: TuiFeedCtx,
+): void {
+  // A run that ends mid-sentence still owns its last words.
+  commitStream(sid, dispatch)
+  dispatch({ type: 'thinking-finish', sessionId: sid })
+  dispatch({ type: 'running', running: false })
+  dispatch({ type: 'settle-slot', sessionId: sid })
+  if (isActive(ctx, sid)) dispatch({ type: 'run-phase', phase: null })
+  pendingFor(ctx, sid).length = 0
+  if (requestId) requestToSession.delete(requestId)
+}
+
 /** Map TUI AgentEvent → desktop store actions (+ HITL store). 尽量对齐 web 的块语义。 */
 export function dispatchTuiAgentEvent(
   event: TuiAgentEvent,
@@ -81,23 +134,84 @@ export function dispatchTuiAgentEvent(
   switch (event.type) {
     case 'state': {
       if (event.state === 'run') {
+        // A fresh run must not inherit a dead run's uncommitted words (a host
+        // restart can lose the events that would have committed them).
+        takeStream(sid)
         dispatch({ type: 'running', running: true, sessionId: sid })
         if (isActive(ctx, sid)) dispatch({ type: 'run-phase', phase: '生成中' })
       } else if (event.state === 'done' || event.state === 'idle' || event.state === 'err') {
-        dispatch({ type: 'thinking-finish', sessionId: sid })
-        dispatch({ type: 'running', running: false })
-        dispatch({ type: 'settle-slot', sessionId: sid })
-        if (isActive(ctx, sid)) dispatch({ type: 'run-phase', phase: null })
-        pendingFor(ctx, sid).length = 0
-        if (event.state === 'err') {
-          dispatch({
-            type: 'assistant-text-append',
-            sessionId: sid,
-            text: '\n\n（运行出错）',
-          })
-        }
-        if (event.requestId) requestToSession.delete(event.requestId)
+        finishRun(sid, event.requestId, dispatch, ctx)
       }
+      return
+    }
+    case 'run_started': {
+      // The host says when the run actually began. Honouring it keeps a
+      // reconnect's elapsed display honest instead of restarting the clock.
+      takeStream(sid)
+      const startedAt = Date.parse(event.startedAt)
+      dispatch({
+        type: 'running',
+        running: true,
+        sessionId: sid,
+        ...(Number.isFinite(startedAt) ? { startedAt } : {}),
+      })
+      if (isActive(ctx, sid)) dispatch({ type: 'run-phase', phase: '生成中' })
+      return
+    }
+    case 'run_timing': {
+      dispatch({ type: 'run-timing', sessionId: sid, elapsedMs: event.elapsedMs })
+      return
+    }
+    case 'run_ended': {
+      dispatch({ type: 'run-outcome', sessionId: sid, outcome: event.outcome })
+      finishRun(sid, event.requestId, dispatch, ctx)
+      return
+    }
+    case 'interrupted': {
+      commitStream(sid, dispatch)
+      dispatch({ type: 'assistant-interrupt-note', sessionId: sid, text: event.reason })
+      dispatch({ type: 'run-outcome', sessionId: sid, outcome: 'interrupted' })
+      finishRun(sid, event.requestId, dispatch, ctx)
+      return
+    }
+    case 'error': {
+      commitStream(sid, dispatch)
+      dispatch({ type: 'assistant-error-note', sessionId: sid, text: event.message })
+      dispatch({ type: 'run-outcome', sessionId: sid, outcome: 'error' })
+      finishRun(sid, event.requestId, dispatch, ctx)
+      return
+    }
+    case 'queued': {
+      // Accepted into the run's action queue; the composer already echoed it.
+      return
+    }
+    case 'hitl_resolved': {
+      // Another viewer (or the host itself) answered: close the same dialog.
+      clearPendingHitl(event.id)
+      return
+    }
+    case 'goal_updated': {
+      syncGoalFromServer(sid, event.goal as SessionGoal | null)
+      return
+    }
+    case 'plan_updated': {
+      syncPlanFromServer(sid, event.plan as SessionPlan | null)
+      return
+    }
+    case 'goal_iteration': {
+      // The pursuit loop continues inside the same requestId; the assistant
+      // bubble stays streaming, exactly as on the web agent.
+      return
+    }
+    case 'plugins_updated': {
+      // The host roster moved in another window: refresh what this shell reads
+      // (status panels re-fetch on the version bump; slash exports re-scan).
+      notifyPluginsUpdated()
+      void detectPluginSlash()
+      return
+    }
+    case 'workflow_run_updated': {
+      applyWorkflowRunUpdate(event.runId, event.status)
       return
     }
     case 'block': {
@@ -105,7 +219,14 @@ export function dispatchTuiAgentEvent(
       return
     }
     case 'hitl': {
-      setPendingHitl({ id: event.id, prompt: event.prompt, suggest: event.suggest })
+      // The run parks with the buffer's turn content on screen.
+      commitStream(sid, dispatch)
+      setPendingHitl({
+        id: event.id,
+        prompt: event.prompt,
+        suggest: event.suggest,
+        ...(event.present ? { present: event.present } : {}),
+      })
       if (isActive(ctx, sid)) dispatch({ type: 'run-phase', phase: '等待确认' })
       return
     }
@@ -114,12 +235,13 @@ export function dispatchTuiAgentEvent(
       return
     }
     case 'metrics': {
-      // The host has one run; its usage belongs to THAT session.
-      if (!isActive(ctx, sid)) return
+      // The host has one run; its usage belongs to THAT session. No `isActive`
+      // gate: a background run keeps filling its own meter while the user reads
+      // another conversation, and switching back must show its real numbers.
       const ctxUsed = typeof event.metrics.ctxUsed === 'number' ? event.metrics.ctxUsed : undefined
       const ctxCap = typeof event.metrics.ctxCap === 'number' ? event.metrics.ctxCap : undefined
       if (ctxUsed == null && ctxCap == null) return
-      dispatch({ type: 'usage-metrics', ctxUsed, ctxCap })
+      dispatch({ type: 'usage-metrics', sessionId: sid, ctxUsed, ctxCap })
       return
     }
     case 'context_stats': {
@@ -135,6 +257,10 @@ export function dispatchTuiAgentEvent(
           enabled: event.enabled,
         },
       })
+      return
+    }
+    case 'session_updated': {
+      dispatch({ type: 'rename-session', id: sid, title: event.title })
       return
     }
     default:
@@ -162,29 +288,24 @@ function applyBlock(
       return
     }
     case 'close': {
+      commitStream(sid, dispatch)
       dispatch({ type: 'thinking-finish', sessionId: sid })
       return
     }
     case 'text': {
-      dispatch({ type: 'thinking-finish', sessionId: sid })
-      dispatch({
-        type: 'assistant-text-append',
-        sessionId: sid,
-        text: block.text,
-      })
+      // Deltas live in the stream store; the reducer sees them at the next
+      // boundary. Only the streaming card subscribes to the buffer.
+      appendStreamText(sid, block.text)
       if (active) dispatch({ type: 'run-phase', phase: '回复中' })
       return
     }
     case 'thinking': {
-      dispatch({
-        type: 'thinking-append',
-        sessionId: sid,
-        text: block.text ?? '',
-      })
+      appendStreamThinking(sid, block.text ?? '')
       if (active) dispatch({ type: 'run-phase', phase: '思考中' })
       return
     }
     case 'meta': {
+      commitStream(sid, dispatch)
       dispatch({ type: 'thinking-finish', sessionId: sid })
       // Compaction notes are typed by the host; the regex stays as a fallback
       // for sessions/hosts that predate `metaKind`.
@@ -204,6 +325,7 @@ function applyBlock(
       return
     }
     case 'tool': {
+      commitStream(sid, dispatch)
       dispatch({ type: 'thinking-finish', sessionId: sid })
       if (block.name === 'slash::scan') void detectPluginSlash()
       const failed = block.status === 'err'

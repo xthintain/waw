@@ -15,7 +15,7 @@
  * Nothing here writes anything: a pick or a parsed line produces a DRAFT, and the
  * panel writes `config.json` only when the user saves.
  */
-import { LLM_PROVIDER_PRESETS } from '@waw/llm-compat'
+import { LLM_PROVIDER_PRESETS, normalizeWireFormat, wireForModel } from '@waw/llm-compat'
 import type { LlmProviderPreset, LlmWireFormat } from '@waw/llm-compat'
 
 /** The providers a config file holds, and which one is in force. */
@@ -166,6 +166,208 @@ export function writeProviders(list: ProviderList): {
   providers: ProviderEntry[]
 } {
   return { active: list.active, providers: list.providers }
+}
+
+/** Fields a desktop/host push may carry. `apiKey === undefined` means "leave the key". */
+export type PersistPatch = {
+  model?: string
+  baseUrl?: string
+  apiKey?: string
+  wireFormat?: string
+  provider?: string
+}
+
+export type PersistResolution =
+  | { ok: true; list: ProviderList; target: ProviderEntry; switched: boolean }
+  | { ok: false; reason: string }
+
+function normUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '')
+}
+
+function sameEndpoint(
+  entry: { baseUrl: string; wireFormat: string },
+  endpoint: { baseUrl: string; wireFormat: string },
+): boolean {
+  return (
+    normUrl(entry.baseUrl) === normUrl(endpoint.baseUrl) && entry.wireFormat === endpoint.wireFormat
+  )
+}
+
+/**
+ * True when `wireForModel` would refuse to serve this model on openai_chat.
+ * That is the alias rule; this file does not keep a second copy of the prefix.
+ */
+export function modelForcesNonChatWire(model: string | undefined | null): boolean {
+  return Boolean(model?.trim()) && wireForModel(model, 'openai_chat') !== 'openai_chat'
+}
+
+/**
+ * `host + '--' + wire`. A collision with a *different* endpoint gets `-2`, `-3`, …
+ * The same endpoint is matched before this is called, so a repeat push does not
+ * allocate another id.
+ */
+export function stableProviderId(
+  baseUrl: string,
+  wire: string,
+  taken: ReadonlySet<string>,
+): string {
+  const host = hostOf(baseUrl) || 'provider'
+  const base = `${host}--${wire}`
+  if (!taken.has(base)) return base
+  let n = 2
+  while (taken.has(`${base}-${n}`)) n += 1
+  return `${base}-${n}`
+}
+
+function overlay(
+  entry: ProviderEntry,
+  patch: PersistPatch,
+  model: string | undefined,
+): ProviderEntry {
+  return {
+    ...entry,
+    ...(model ? { model } : {}),
+    ...(patch.apiKey !== undefined ? { apiKey: patch.apiKey } : {}),
+  }
+}
+
+function withTarget(
+  list: ProviderList,
+  target: ProviderEntry,
+  previousActive: string,
+): PersistResolution {
+  const providers = list.providers.some((p) => p.id === target.id)
+    ? list.providers.map((p) => (p.id === target.id ? target : p))
+    : [...list.providers, target]
+  return {
+    ok: true,
+    target,
+    switched: previousActive !== target.id,
+    list: { active: target.id, providers },
+  }
+}
+
+/** Wire the patch is actually asking for, after the alias rewrite. Absent if the patch didn't say. */
+function patchWire(patch: PersistPatch): LlmWireFormat | undefined {
+  const model = patch.model?.trim()
+  if (modelForcesNonChatWire(model)) return wireForModel(model, patch.wireFormat ?? 'openai_chat')
+  if (patch.wireFormat?.trim()) return wireForModel(model, patch.wireFormat)
+  return undefined
+}
+
+function resolveByEndpoint(
+  list: ProviderList,
+  patch: PersistPatch,
+  baseUrl: string,
+  wire: LlmWireFormat,
+  model: string | undefined,
+): PersistResolution {
+  const match = list.providers.find((p) => sameEndpoint(p, { baseUrl, wireFormat: wire }))
+  if (match) return withTarget(list, overlay(match, patch, model), list.active)
+  const taken = new Set(list.providers.map((p) => p.id))
+  const id = stableProviderId(baseUrl, wire, taken)
+  const target: ProviderEntry = {
+    id,
+    label: id,
+    baseUrl,
+    wireFormat: wire,
+    ...(model ? { model } : {}),
+    ...(patch.apiKey !== undefined ? { apiKey: patch.apiKey } : {}),
+  }
+  return withTarget(list, target, list.active)
+}
+
+/**
+ * Where a push lands.
+ *
+ * An existing row's baseUrl and wireFormat are never rewritten. The patch updates
+ * model/apiKey on the row whose endpoint already matches, or creates one stable
+ * row when nothing matches. A provider id the catalogue does not know is not a
+ * failure when the endpoint is present — desktop ids are local UUIDs.
+ */
+export function resolvePersistTarget(list: ProviderList, patch: PersistPatch): PersistResolution {
+  const model = patch.model?.trim() || undefined
+  const wire = patchWire(patch)
+  const baseUrl = patch.baseUrl?.trim() || undefined
+  const named = patch.provider ? list.providers.find((p) => p.id === patch.provider) : undefined
+  const endpointKnown = Boolean(baseUrl && wire)
+
+  if (named && (!endpointKnown || sameEndpoint(named, { baseUrl: baseUrl!, wireFormat: wire! }))) {
+    // A model-only (or named-id) push must not park an alias on a non-Anthropic row.
+    if (
+      model &&
+      modelForcesNonChatWire(model) &&
+      normalizeWireFormat(named.wireFormat) !== wireForModel(model, 'openai_chat')
+    ) {
+      return resolveByEndpoint(
+        list,
+        patch,
+        named.baseUrl,
+        wireForModel(model, named.wireFormat),
+        model,
+      )
+    }
+    return withTarget(list, overlay(named, patch, model), list.active)
+  }
+
+  if (endpointKnown) return resolveByEndpoint(list, patch, baseUrl!, wire!, model)
+
+  if (model && modelForcesNonChatWire(model)) {
+    const current = activeProvider(list)
+    if (current && normalizeWireFormat(current.wireFormat) !== wireForModel(model, 'openai_chat')) {
+      return resolveByEndpoint(
+        list,
+        patch,
+        current.baseUrl,
+        wireForModel(model, current.wireFormat),
+        model,
+      )
+    }
+  }
+
+  if (patch.provider && !named) {
+    return { ok: false, reason: 'unknown provider: ' + patch.provider }
+  }
+
+  const current = activeProvider(list)
+  if (!current) {
+    return {
+      ok: false,
+      reason: patch.provider ? 'unknown provider: ' + patch.provider : 'no provider',
+    }
+  }
+  if (model || patch.apiKey !== undefined) {
+    return withTarget(list, overlay(current, patch, model), list.active)
+  }
+  return { ok: true, target: current, switched: false, list }
+}
+
+/**
+ * Drop rows that store a forced-wire alias on the wrong protocol.
+ *
+ * The last remaining row is kept: deleting it would drop the only endpoint and
+ * key, and the request path still rewrites the wire. Idempotent.
+ */
+export function repairIllegalAliasEntries(list: ProviderList): {
+  list: ProviderList
+  changed: boolean
+} {
+  const illegal = (p: ProviderEntry) =>
+    modelForcesNonChatWire(p.model) &&
+    normalizeWireFormat(p.wireFormat) !== wireForModel(p.model, 'openai_chat')
+  if (!list.providers.some(illegal)) return { list, changed: false }
+  const removed = list.providers.filter(illegal)
+  const kept = list.providers.filter((p) => !illegal(p))
+  if (kept.length === 0) return { list, changed: false }
+  let active = list.active
+  if (!kept.some((p) => p.id === active)) {
+    const alias = removed.find((p) => p.model)?.model
+    const forced = alias ? wireForModel(alias, 'openai_chat') : undefined
+    const sibling = kept.find((p) => p.wireFormat === forced && alias && p.model === alias)
+    active = sibling?.id ?? kept[0]!.id
+  }
+  return { list: { active, providers: kept }, changed: true }
 }
 
 function isProviderEntry(v: unknown): v is ProviderEntry {

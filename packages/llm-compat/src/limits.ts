@@ -11,3 +11,18 @@
  * ending the turn.
  */
 export const MAX_OUTPUT_TOKENS = 393_216
+
+/**
+ * How much of an HTTP error body reaches the user-facing message.
+ *
+ * The old 200-char cut landed mid-JSON and hid the provider/proxy explanation —
+ * the exact part that tells the user whether the model name, endpoint or key is
+ * wrong. Keep the body, but bound it so a multi-MB HTML error page cannot bloat
+ * the event frame.
+ */
+export const HTTP_ERROR_BODY_LIMIT = 4_000
+
+export function httpErrorBodyText(body: string): string {
+  if (body.length <= HTTP_ERROR_BODY_LIMIT) return body
+  return `${body.slice(0, HTTP_ERROR_BODY_LIMIT)}…（错误响应过长，已截断）`
+}

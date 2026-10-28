@@ -26,7 +26,12 @@ export const PROJECTS: Project[] = [
   }),
 ]
 
-export function emptySession(projectId: string, title = '新会话', id?: string): Session {
+export function emptySession(
+  projectId: string,
+  title = '新会话',
+  id?: string,
+  modelId: string | null = null,
+): Session {
   const createdAt = Date.now()
   return {
     id: id ?? crypto.randomUUID(),
@@ -39,6 +44,7 @@ export function emptySession(projectId: string, title = '新会话', id?: string
     archived: false,
     messages: [],
     bodyLoaded: true,
+    modelId,
     avgTokPerSec: null,
     slot: null,
     streamText: '',

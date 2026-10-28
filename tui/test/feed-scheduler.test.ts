@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AppConfig } from '../src/config/index.js'
+import type { Scheduler } from '../src/agent/scheduler.js'
 import { kernelFeed } from '../src/feed/feed.js'
 import type { AgentEvent } from '../src/feed/events.js'
 
@@ -55,12 +56,24 @@ function waitFor(
   })
 }
 
+/**
+ * The scheduler is a bundled plugin now, so it is reached as a MODULE — the
+ * same door a user switching it off in `/modules` acts on. A test that imported
+ * the class and built its own would pass while the program's scheduler was
+ * broken.
+ */
+function jobs(feed: ReturnType<typeof kernelFeed>): Scheduler {
+  const scheduler = feed.moduleApi<Scheduler>('scheduler')
+  if (!scheduler) throw new Error('the scheduler module is not registered')
+  return scheduler
+}
+
 describe('kernelFeed × scheduler', () => {
   it('starts a run when a job for the active session comes due', async () => {
     const { feed } = await setup()
     const sessionId = feed.newSession!()
     const runStarted = waitFor(feed, (e) => e.type === 'state' && e.state === 'run')
-    const job = feed.scheduler.schedule({
+    const job = jobs(feed).schedule({
       task: 'wake up and check the queue',
       delayMs: 20,
       sessionId,
@@ -72,14 +85,14 @@ describe('kernelFeed × scheduler', () => {
     await feed.dispose!()
   })
 
-  it('skips a job aimed at a different session and says why', async () => {
+  it('skips a job aimed at a session that is not loaded, and says why', async () => {
     const { feed } = await setup()
     feed.newSession!()
     let ran = false
     const off = feed.subscribe((e) => {
       if (e.type === 'state' && e.state === 'run') ran = true
     })
-    const job = feed.scheduler.schedule({
+    const job = jobs(feed).schedule({
       task: 'belongs elsewhere',
       delayMs: 20,
       sessionId: 'another-session',
@@ -88,7 +101,27 @@ describe('kernelFeed × scheduler', () => {
     off()
     expect(ran).toBe(false)
     expect(job.status).toBe('fired')
-    expect(job.note).toContain('not active')
+    // Running it would create a transcript from the wake-up alone and overwrite
+    // whatever that session already holds on disk, so it is refused instead.
+    expect(job.note).toContain('not loaded')
+    await feed.dispose!()
+  })
+
+  it('runs a job in its own conversation even when another one is active', async () => {
+    const { feed } = await setup()
+    const target = feed.newSession!()
+    // Loaded but no longer the selection: the wake-up belongs to it, not to
+    // whatever the UI happens to be showing.
+    await feed.session!(target)
+    const visible = feed.newSession!()
+    expect(visible).not.toBe(target)
+
+    const started = waitFor(feed, (e) => e.type === 'state' && e.state === 'run')
+    const job = jobs(feed).schedule({ task: 'check the queue', delayMs: 20, sessionId: target })
+    const event = await started
+    expect(event.sessionId).toBe(target)
+    expect(job.status).toBe('fired')
+    feed.cancel(target)
     await feed.dispose!()
   })
 })

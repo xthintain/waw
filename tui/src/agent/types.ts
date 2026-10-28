@@ -1,7 +1,9 @@
 // agent/types.ts — kernel-wide contracts. Self-contained ToolDefinition/CallToolResult:
 // the TUI forks standalone and does not depend on @waw/shared-types.
-import type { LlmMessage, LlmOpenAiTool, LlmStreamItem } from '@waw/llm-compat'
+import type { LlmMessage, LlmOpenAiTool, LlmStreamItem, LlmUserContent } from '@waw/llm-compat'
 import type { ActionQueue } from './action-queue.js'
+import type { ContextSummaryPort } from './context-summary.js'
+import type { LlmProvider } from './llm.js'
 
 /** Tool definition (MCP-shaped, used by the registry and OpenAI tool schema). */
 export interface ToolDefinition {
@@ -60,6 +62,11 @@ export interface ToolContext {
   sessionId?: string
   /** Present in a real run; absent in unit tests that call a handler directly. */
   toolSurface?: ToolSurfaceView
+  /**
+   * Rename THIS conversation. Bound per run, so a title chosen while two
+   * conversations are in flight lands on the one whose model asked for it.
+   */
+  onSessionTitle?: (title: string) => void
   /** User approved this shell command via HITL — skip the blacklist. */
   bypassShellBlacklist?: boolean
   /** User approved this tool name via HITL — skip the tool blacklist. */
@@ -120,6 +127,13 @@ export type StreamBlock =
       kind: 'tool'
       name: string
       status: 'run' | 'done' | 'err'
+      /**
+       * The model's tool-call id. Present for a real call, so a client can pair
+       * the run block with its result (and with HITL) the way the web agent
+       * pairs `tool_call` and `tool_result` by `callId`; absent on blocks read
+       * back from old transcripts that predate the field.
+       */
+      callId?: string
       durationMs?: number
       note?: string
       /** Model-authored one-liner (`args.description`), separate from `note`. */
@@ -130,8 +144,64 @@ export type StreamBlock =
   | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }
 
 /** Parameters for one agent run. `deps` is passed separately to runAgent. */
+/**
+ * Per-run overrides of the composition's runtime.
+ *
+ * Read at the start of ONE run and merged over the process defaults, so two
+ * conversations can run on different models at the same time. The web agent's
+ * `run` message carrying `modelId` / `reasoningEffort` is the same idea, and it
+ * is why this is an override object rather than a second mutable global.
+ */
+export interface RunRuntimeOverrides {
+  llm?: LlmProvider
+  contextTokens?: number
+  autoCompact?: boolean
+  compactThreshold?: number
+  compactionMode?: 'summary' | 'extractive'
+  contextSummary?: ContextSummaryPort
+  hardLimitThreshold?: number
+  /** The history entering this run is already summarized. */
+  contextCompressed?: boolean
+  onSessionTitle?: (title: string) => void
+}
+
+/** One file attached to a user turn, as the runner needs it. */
+export interface TurnAttachment {
+  id: string
+  filename: string
+  contentType: string
+  size: number
+  /** Absolute local path — the model can read it with fs / shell tools. */
+  path: string
+}
+
 export interface RunParams {
   prompt: string
+  /**
+   * Files sent with this turn.
+   *
+   * Structural rather than imported from `local/`: the kernel must not depend on
+   * the storage layer, and the host's stored attachment already has this shape.
+   * The runner turns images into `image_url` parts and names every other file's
+   * local path, so the model can read it.
+   */
+  attachments?: TurnAttachment[]
+  /**
+   * Prebuilt content for the user turn.
+   *
+   * Supplied by the attachment mechanism through `inputEnrich`; absent means the
+   * runner sends `prompt` as plain text (the mechanism is off, or there is
+   * nothing to attach).
+   */
+  userContent?: LlmUserContent
+  /**
+   * The history already ends with the turn being answered.
+   *
+   * Regenerate keeps the last user message in `messages` and re-runs it, so the
+   * runner must not push the prompt as a second user turn. The prompt is still
+   * the title hint, which is why it is not simply empty.
+   */
+  suppressUserTurn?: boolean
   /** The session this run belongs to; tools use it for session-scoped state. */
   sessionId?: string
   signal: AbortSignal
@@ -164,6 +234,11 @@ export interface RunParams {
    * loop forever; the main conversation leaves it unset.
    */
   maxRounds?: number
+  /**
+   * Runtime fields this run overrides. Merged over the composition's defaults
+   * for the duration of the run only.
+   */
+  runtime?: RunRuntimeOverrides
 }
 
 export type { LlmMessage, LlmStreamItem, LlmOpenAiTool }

@@ -44,7 +44,6 @@ function chromeCss(theme: WallpaperTheme): string {
   background-size: var(--waw-wallpaper-size, cover);
   background-position: center;
   background-repeat: var(--waw-wallpaper-repeat, no-repeat);
-  background-attachment: fixed;
   background-color: ${w.frameColor};
 }
 
@@ -53,7 +52,6 @@ function chromeCss(theme: WallpaperTheme): string {
    and selects do not stay a light island over a dark theme. */
 .desk .modal.plugin-overlay:has(.wp-gallery) {
   background: ${ui.panelBg};
-  backdrop-filter: ${w.blur} saturate(1.08);
   color: ${ui.ink};
   color-scheme: ${theme.mode};
   border: 1px solid ${ui.borderSoft};
@@ -82,7 +80,6 @@ function chromeCss(theme: WallpaperTheme): string {
   background-image: ${w.chat};
   color: ${ui.ink};
   color-scheme: ${theme.mode};
-  text-shadow: ${ui.textShadow};
   box-shadow: ${ui.shadowChat};
   border-radius: ${ui.radiusChat};
 }
@@ -90,7 +87,10 @@ function chromeCss(theme: WallpaperTheme): string {
 /* Host tokens: scoped to the themed panes only, never \`.desk\`, or the HITL and
    command dialogs (which inherit --surface) would turn dark-on-dark. */
 .desk .nav,
-.desk .chat-page {
+.desk .chat-page,
+.desk .focus-chat,
+.desk .stage {
+  --ink: ${ui.ink};
   --muted: ${ui.muted};
   --faint: ${ui.faint};
   --accent: ${ui.accent};
@@ -105,10 +105,202 @@ function chromeCss(theme: WallpaperTheme): string {
   --think-fg-faint: ${ui.thinkFgFaint};
 }
 
+/* ── focus mode ───────────────────────────────────────────────────────────
+   The focus rail ships its own saturated gradient + aurora. With a wallpaper
+   that is a second background competing with the image, and the hardcoded
+   whites make the rail/stage boundary read as a cut. Replace both with the
+   theme's translucent tints so the image continues across the whole shell. */
+.desk .focus-body {
+  background: transparent;
+}
+
+.desk .focus-chat {
+  background-color: transparent;
+  background-image: ${w.nav};
+  color: ${ui.ink};
+  color-scheme: ${theme.mode};
+  box-shadow: inset -1px 0 0 ${ui.borderSoft};
+  --f-ink: ${ui.ink};
+  --f-muted: ${ui.muted};
+  --f-faint: ${ui.faint};
+  --f-line: ${ui.borderSoft};
+}
+
+.desk .focus-chat .focus-aurora {
+  display: none;
+}
+
+.desk .focus-chat .focus-mark {
+  background: ${ui.accent};
+  color: ${ui.accentInk};
+  box-shadow: 0 8px 20px -12px ${ui.border};
+}
+
+.desk .focus-chat .focus-mark .mark {
+  color: ${ui.accentInk};
+}
+
+.desk .focus-chat .focus-mode-label,
+.desk .focus-chat .slot small,
+.desk .focus-chat .focus-hint-list li,
+.desk .focus-chat .modes,
+.desk .focus-chat .dock-gear {
+  background: ${ui.surfaceMuted};
+  box-shadow: inset 0 0 0 1px ${ui.borderSoft};
+  color: ${ui.muted};
+  backdrop-filter: none;
+}
+
+.desk .focus-chat .focus-thread {
+  background: linear-gradient(180deg, transparent, ${ui.border}, transparent);
+}
+
+.desk .focus-chat .focus-note-dot,
+.desk .focus-chat .focus-note:nth-of-type(2n) .focus-note-dot,
+.desk .focus-chat .focus-note:nth-of-type(3n) .focus-note-dot {
+  background: ${ui.accent};
+  box-shadow: 0 0 0 3px ${ui.surfaceMuted};
+}
+
+.desk .focus-chat .focus-note p,
+.desk .focus-chat .focus-note:nth-of-type(2n) p,
+.desk .focus-chat .focus-note:nth-of-type(3n) p {
+  background: ${ui.surface};
+  box-shadow: inset 0 0 0 1px ${ui.borderSoft};
+  color: ${ui.ink};
+}
+
+.desk .focus-chat .focus-note:hover p {
+  background: ${ui.surfaceMuted};
+  box-shadow: inset 0 0 0 1px ${ui.border};
+}
+
+.desk .focus-chat .stream {
+  background: ${ui.surface};
+  box-shadow:
+    inset 0 0 0 1px ${ui.borderSoft},
+    ${ui.shadowPanel};
+  backdrop-filter: none;
+  color: ${ui.muted};
+}
+
+.desk .focus-chat .ask {
+  background: ${ui.surface};
+  border-color: ${ui.border};
+  border-radius: ${ui.radiusControl};
+  box-shadow: ${ui.shadowPanel};
+}
+
+.desk .focus-chat .ask:focus-within {
+  border-color: ${ui.accent};
+  box-shadow:
+    0 0 0 1px ${ui.accent},
+    ${ui.shadowPanel};
+}
+
+.desk .focus-chat .ask textarea {
+  color: ${ui.ink};
+}
+
+.desk .focus-chat .ask textarea::placeholder {
+  color: ${ui.faint};
+}
+
+.desk .focus-chat .send {
+  background: ${ui.accent};
+  color: ${ui.accentInk};
+}
+
+.desk .focus-chat .send.is-stop {
+  background: ${ui.stop};
+  color: #fff;
+}
+
+.desk .focus-chat .modes button {
+  color: ${ui.muted};
+}
+
+.desk .focus-chat .modes button.on {
+  background: ${ui.accent};
+  color: ${ui.accentInk};
+  box-shadow: none;
+}
+
+.desk .focus-chat .focus-hint-keys kbd {
+  background: ${ui.surface};
+  box-shadow: inset 0 0 0 1px ${ui.borderSoft};
+  color: ${ui.muted};
+}
+
+.desk .focus-chat .focus-live {
+  background: ${ui.ok};
+  box-shadow: 0 0 0 4px ${ui.surfaceMuted};
+}
+
+.desk .stage {
+  background-color: transparent;
+  background-image: ${w.chat};
+  color: ${ui.ink};
+  color-scheme: ${theme.mode};
+  box-shadow: inset 1px 0 0 ${ui.borderSoft};
+}
+
+.desk .stage .tabs button {
+  color: ${ui.muted};
+}
+
+.desk .stage .tabs button.on {
+  color: ${ui.inkStrong};
+}
+
+.desk .stage .path,
+.desk .stage .browser-chrome {
+  color: ${ui.faint};
+}
+
+.desk .stage .diff .row {
+  color: ${ui.ink};
+}
+
+.desk .stage .diff .ln {
+  color: ${ui.faint};
+}
+
+.desk .stage .del {
+  background: color-mix(in srgb, ${ui.stop} 12%, transparent);
+}
+
+.desk .stage .add {
+  background: color-mix(in srgb, ${ui.ok} 12%, transparent);
+}
+
+.desk .stage .browser-page input,
+.desk .stage .wire {
+  background: ${ui.surfaceMuted};
+  border: 1px solid ${ui.borderSoft};
+  color: ${ui.ink};
+}
+
+.desk .stage .wire.accent {
+  background: ${ui.surface};
+  color: ${ui.accent};
+}
+
+.desk .stage .browser-page button {
+  background: ${ui.accent};
+  color: ${ui.accentInk};
+}
+
 .desk .titlebar,
 .desk .nav {
   box-shadow: inset 0 -1px 0 ${ui.hairline};
   color: ${ui.ink};
+}
+
+/* Text shadow is cheap on the fixed titlebar but catastrophic on scroll
+   surfaces: WebKitGTK re-rasterises every shadowed glyph when it enters the
+   viewport, turning a 60 fps transcript into ~25 fps. Keep it only here. */
+.desk .titlebar {
   text-shadow: ${ui.textShadowSoft};
 }
 
@@ -146,11 +338,8 @@ function chromeCss(theme: WallpaperTheme): string {
   display: none;
 }
 
-/* Focus mode's right-hand stage keeps dark-on-light text; the dark frame
-   behind it must not show through. */
-.desk .stage {
-  background: var(--surface, #fff);
-}
+/* Focus mode's stage now uses the same translucent wallpaper tint as the
+   chat pane (see the focus section above), so it must not be made opaque. */
 
 /* ── sidebar ─────────────────────────────────────────────────────────── */
 .desk .nav .group-name,
@@ -294,16 +483,9 @@ function chromeCss(theme: WallpaperTheme): string {
   background: ${ui.panelBg};
   border-color: ${ui.borderSoft};
   color: ${ui.muted};
-  backdrop-filter: ${w.blur};
 }
 
-.desk .chat-page .run-status[data-tool='1'] {
-  background: ${ui.runBg};
-  border-color: ${ui.runLine};
-}
-
-.desk .chat-page .run-status-label,
-.desk .chat-page .run-status-step[data-current='1'] {
+.desk .chat-page .run-status-label {
   color: ${ui.inkStrong};
 }
 
@@ -318,7 +500,6 @@ function chromeCss(theme: WallpaperTheme): string {
   color: ${ui.ink};
   border-color: ${ui.border};
   box-shadow: 0 0 0 1px ${ui.borderSoft}, ${ui.shadowPanel};
-  backdrop-filter: ${w.blur};
 }
 
 .desk .chat-page .log-jump:hover {
@@ -345,7 +526,6 @@ function chromeCss(theme: WallpaperTheme): string {
   background: ${ui.surface};
   box-shadow: ${ui.shadowPanel}, 0 0 0 1px ${ui.border};
   color: ${ui.ink};
-  backdrop-filter: ${w.blur};
 }
 
 .desk .chat-page .slash-suggest button {
@@ -380,12 +560,6 @@ function chromeCss(theme: WallpaperTheme): string {
   background: ${ui.panelBg};
   border-color: ${ui.borderSoft};
   box-shadow: none;
-  backdrop-filter: ${w.blur};
-}
-
-.desk .chat-page .tool-batch.is-run {
-  background: ${ui.cardRunBg};
-  border-color: ${ui.cardRunLine};
 }
 
 .desk .chat-page .tool-batch-head:hover,
@@ -410,18 +584,7 @@ function chromeCss(theme: WallpaperTheme): string {
   background: ${ui.panelBg};
   border-color: ${ui.borderSoft};
   box-shadow: none;
-  backdrop-filter: ${w.blur};
   border-radius: ${ui.radiusPanel};
-}
-
-.desk .chat-page .tool-card.is-run {
-  background: ${ui.cardRunBg};
-  border-color: ${ui.cardRunLine};
-}
-
-.desk .chat-page .tool-card.is-done {
-  background: ${ui.panelBg};
-  border-color: ${ui.cardDoneLine};
 }
 
 .desk .chat-page .tool-card-action,
@@ -500,7 +663,19 @@ function bubblesCss(theme: WallpaperTheme): string {
   box-shadow: ${b.userShadow};
   border-radius: 0;
   padding: ${b.userPad};
+}
+
+/* The width cap rides on the turn wrapper, NOT the <p>: .user-turn is a
+   flex item of the definite-width .log, so the percentage resolves there.
+   Putting it back on .user (as this sheet once did) re-introduces a
+   percentage max-width inside .user-turn's shrink-to-fit width, which
+   WebKitGTK resolves as 0 — every CJK glyph wrapped onto its own line. */
+.desk .chat-page .user-turn {
   max-width: ${b.userMax};
+}
+
+.desk .chat-page .user-turn .user {
+  max-width: none;
 }
 
 .desk .chat-page .response,
@@ -561,14 +736,12 @@ function settingsCss(theme: WallpaperTheme): string {
   return `
 .desk .modal-back:has(.settings-card) {
   background: ${s.backdrop};
-  backdrop-filter: ${s.backdropBlur};
 }
 
 .desk .settings-card {
   background-image: ${s.card};
   background-size: cover;
   background-position: center;
-  background-attachment: fixed;
   color: ${s.ink};
   color-scheme: ${s.mode};
   border-radius: ${s.radius};
@@ -587,7 +760,6 @@ function settingsCss(theme: WallpaperTheme): string {
   --think-fg: ${s.ink};
   --think-fg-soft: ${s.muted};
   --think-fg-faint: ${s.faint};
-  text-shadow: ${s.textShadow};
 }
 
 .desk .settings-card code,
@@ -680,7 +852,6 @@ body:has(.settings-card) .theme-select-menu {
   border-color: ${s.border};
   color: ${s.ink};
   color-scheme: ${s.mode};
-  backdrop-filter: ${s.blur};
 }
 
 body:has(.settings-card) .theme-select-menu button:hover {

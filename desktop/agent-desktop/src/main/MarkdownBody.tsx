@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
@@ -7,6 +7,13 @@ import { normalizeAssistantMarkdown } from '../lib/normalize-markdown'
 
 const LONG_TEXT_THRESHOLD = 2500
 const LONG_PREVIEW_LEN = 1800
+/**
+ * Streaming re-parse cadence. The buffer notifies ~12×/s; each notify used to
+ * run the full remark/sanitize pipeline over the whole growing text — visible
+ * jank on long turns in the software-painted WebKitGTK shell. Settled text
+ * (streaming off) always renders immediately.
+ */
+const STREAM_PARSE_INTERVAL_MS = 240
 
 export const MarkdownBody = memo(function MarkdownBody({
   text,
@@ -18,8 +25,27 @@ export const MarkdownBody = memo(function MarkdownBody({
   const [expanded, setExpanded] = useState(false)
   const normalized = normalizeAssistantMarkdown(text)
   const display = streaming ? stabilizeStreamingMarkdown(normalized) : normalized
-  const isLong = !streaming && display.length > LONG_TEXT_THRESHOLD
-  const renderText = isLong && !expanded ? display.slice(0, LONG_PREVIEW_LEN) : display
+  // Throttle the expensive pipeline while streaming: re-parse at most once per
+  // interval, measured from the last parse (a plain debounce would never fire
+  // while deltas keep arriving).
+  const [rendered, setRendered] = useState(display)
+  const lastParseRef = useRef(0)
+  useEffect(() => {
+    if (!streaming) {
+      lastParseRef.current = 0
+      setRendered(display)
+      return
+    }
+    const wait = Math.max(0, lastParseRef.current + STREAM_PARSE_INTERVAL_MS - Date.now())
+    const id = window.setTimeout(() => {
+      lastParseRef.current = Date.now()
+      setRendered(display)
+    }, wait)
+    return () => window.clearTimeout(id)
+  }, [display, streaming])
+  const source = streaming ? rendered : display
+  const isLong = !streaming && source.length > LONG_TEXT_THRESHOLD
+  const renderText = isLong && !expanded ? source.slice(0, LONG_PREVIEW_LEN) : source
 
   return (
     <div className="markdown-body">
@@ -48,7 +74,7 @@ export const MarkdownBody = memo(function MarkdownBody({
       </ReactMarkdown>
       {isLong && !expanded ? (
         <button type="button" className="md-expand" onClick={() => setExpanded(true)}>
-          展开全文（{display.length.toLocaleString()} 字符）
+          展开全文（{source.length.toLocaleString()} 字符）
         </button>
       ) : null}
     </div>

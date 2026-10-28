@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLlmHub } from '../llm/store'
-import { averageTokPerSec, useDesktop } from '../store'
+import { averageTokPerSec, sessionOwnsRun, sessionUsage, useDesktop } from '../store'
 import type { ChatMessage, ContextStats, UsageMeter } from '../types'
 
 /** How often the corner line is recomputed while a run is streaming. */
@@ -100,11 +100,14 @@ function snapshot(
 export function ContextCard() {
   const { state, session } = useDesktop()
   const hub = useLlmHub()
-  const active = hub.models.find((model) => model.id === hub.activeModelId)
+  // The window belongs to the model THIS conversation is bound to; the hub
+  // pointer may already have moved to another session's model.
+  const boundModel = hub.models.find((model) => model.id === session.modelId)
+  const activeModel = hub.models.find((model) => model.id === hub.activeModelId)
   const stats = state.contextBySession[session.id]
-  const capFallback = active?.contextTokens ?? 0
-  const running = state.running
-  const usage = state.usage
+  const capFallback = (boundModel ?? activeModel)?.contextTokens ?? 0
+  const running = sessionOwnsRun(state, session.id)
+  const usage = sessionUsage(state, session.id)
   const messages = session.messages
   const storedRate = session.avgTokPerSec
   const inputs = useRef({ usage, messages, stats, capFallback, storedRate, running })

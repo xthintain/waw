@@ -19,6 +19,7 @@ import { resolveShellTarget } from './shell-target.js'
 import { collectAgentsMd } from './agents-md.js'
 import { getActiveWorkspace } from './remote-binding.js'
 import { runAgent, defaultItemChain } from './runner.js'
+import { createAgentPipelines, type AgentPipelines } from './pipelines.js'
 import { PluginStore } from '../plugin-hub/store.js'
 import { PluginHub } from '../plugin-hub/hub.js'
 import { McpConnection } from '../plugin-hub/mcp-client.js'
@@ -40,8 +41,10 @@ import type { ToolGate } from './tool-surface.js'
 import { PluginModuleBridge, type AnyChain, type StageRefusal } from '../plugin/module-bridge.js'
 import type { LlmStreamItem } from '@waw/llm-compat'
 import { randomUUID } from 'node:crypto'
-import { Scheduler } from './scheduler.js'
-import type { SubagentPort } from './desktop-ports/types.js'
+import { runBundledPlugins } from '../plugins/runner.js'
+import type { BundledRuntime } from '../plugins/runner.js'
+import { BUNDLED_PLUGINS } from '../plugins/index.js'
+import type { BundledNested, BundledPresent } from '../plugin/bundled.js'
 
 export interface KernelComposition {
   registry: ToolRegistry
@@ -59,8 +62,22 @@ export interface KernelComposition {
    */
   modules: ModuleRegistry
   moduleBridge: PluginModuleBridge
+  /**
+   * The eleven typed seams, held here so the host can reach the ones the runner
+   * does not own — a scheduler wake is `wakeInject`, a memory plugin writes on
+   * `turnEnd`. `chains()` is the same set, untyped, for the plugin bridge.
+   */
+  pipelines: AgentPipelines
   /** The named pipelines, for the bridge to resolve a plugin's request against. */
   chains(): Record<string, AnyChain | undefined>
+  /**
+   * Prompt sections contributed by plugins, merged into every prompt build.
+   *
+   * A live MAP rather than a setter function: a section added while a run is in
+   * flight must reach the next run, and a plugin removing one on unload must not
+   * need the pipeline to be rebuilt. The composition reads it per run.
+   */
+  pluginPromptSections: Map<string, string>
   /**
    * The capability surface, so the feed can reach an optional module the same way
    * the runner does — through a connector that honours the switch.
@@ -72,8 +89,16 @@ export interface KernelComposition {
    * tool is available — they did, and the panel was the one telling the truth.
    */
   toolGate: ToolGate
-  /** In-process timers for cmd::scheduler (the feed attaches the run dispatcher). */
-  scheduler: Scheduler
+  /**
+   * The mechanisms that ship with the program, loaded through the plugin
+   * contract rather than wired in by this file.
+   *
+   * Held so the host can (a) hand them the run slot they cannot have yet at
+   * construction time and (b) unload them with everything they installed. A
+   * mechanism's own capability is reached through `modules.get(id)` — this is
+   * the lifecycle handle, not the capability.
+   */
+  bundled: BundledRuntime
   toolsOpenAi(): OpenAiTool[]
   run(
     runParams: Omit<RunParams, 'workspaceRoot' | 'systemPrompt' | 'tools'>,
@@ -174,6 +199,14 @@ export interface RuntimeConfig {
   hardLimitThreshold?: number
   /** True when the history entering this run is already summarized. */
   contextCompressed?: boolean
+  /**
+   * Called when `session::set_title` renames the conversation.
+   *
+   * The tool port itself is process-local (one title in memory); persistence and
+   * the sidebar event belong to whoever owns the session store, so the feed
+   * injects this rather than the port reaching for a path it does not own.
+   */
+  onSessionTitle?: (title: string) => void
 }
 
 export type CompositionMode = 'cli' | 'desktop'
@@ -236,6 +269,15 @@ export function createComposition(
      * orphan every child process the session had started.
      */
     modules?: ModuleRegistry
+    /**
+     * The gallery surface, when the shell hosting this kernel has one.
+     *
+     * The `present` mechanism owns the `ui::present` tool; this is the one thing
+     * it cannot build. Without it the tool still exists in desktop mode and says
+     * the surface is unavailable — the mechanism stays honest, and installing a
+     * surface later needs no change here or in the plugin.
+     */
+    present?: BundledPresent
   } = {},
 ): KernelComposition {
   const registry = new ToolRegistry()
@@ -249,6 +291,14 @@ export function createComposition(
   // built empty when it does not (a test). Empty rather than pre-filled: this
   // function must not decide the module set, or the manager could not change it.
   const modules = opts.modules ?? new ModuleRegistry()
+  /**
+   * Prompt sections plugins contribute, keyed by section id.
+   *
+   * Declared up here because the prompt assembly closure below reads it, and the
+   * plugin API writes to it long after this function returned — one map, two
+   * directions, no rebuild in between.
+   */
+  const pluginPromptSections = new Map<string, string>()
   // The one pipeline there is so far. More arrive as more of the agent is
   // wrapped; each is a named entry here and nothing else changes.
   const itemToBlock = opts.itemToBlock ?? defaultItemChain()
@@ -329,8 +379,17 @@ export function createComposition(
   // Asked per tool, per call, against the LIVE registry — which is why this reads
   // `connectors` rather than a snapshot. The manager's set reaches here by `adopt`
   // into the same registry object the composition already holds.
+  //
+  // The rule is DECLARATIVE: a module says which tools it owns, and a tool is
+  // offered unless its owner is switched off. `shell::exec` used to be the one
+  // hard-coded name here; that made the kernel the only party able to gate a
+  // tool, so a plugin-declared module could never do it. An unowned tool is
+  // offered — absence is not a decision.
   const toolGate: ToolGate = {
-    offers: (name) => name !== 'shell::exec' || connectors.shell.enabled(),
+    offers: (name) => {
+      const owner = modules.ownerOfTool(name)
+      return owner === undefined || modules.isEnabled(owner)
+    },
   }
 
   const surface = new RunToolSurface(registry, connectors.extern, toolGate)
@@ -343,7 +402,29 @@ export function createComposition(
   )
 
   /**
-   * The named pipelines a plugin may insert into.
+   * Assemble a prompt from its base and the sections that may contribute.
+   *
+   * A SECTION is included when its owner is on. That is the same rule the tool
+   * gate uses one level up, and it is what lets a plugin add a prompt section by
+   * declaring it: the kernel never learns the section's name, and `prompt` off
+   * drops exactly the section that module owns (the AGENTS.md block) rather than
+   * the whole assembly — a plugin's section does not become collateral damage of
+   * a switch on a different module.
+   */
+  const assemblePrompt = (base: string, sections: Record<string, string>): string => {
+    let out = base
+    for (const [id, text] of Object.entries(sections)) {
+      const body = text.trim()
+      if (!body) continue
+      const owner = modules.ownerOfPromptSection(id)
+      if (owner !== undefined && !modules.isEnabled(owner)) continue
+      out = `${out}\n\n${body}`
+    }
+    return out
+  }
+
+  /**
+   * The eleven named pipelines a plugin may insert into.
    *
    * BUILT DOWN HERE, AFTER the executor, and that is not tidiness: `toolCall` is
    * the executor's own chain (`executor.toolCall`), so a bag assembled above it
@@ -352,24 +433,23 @@ export function createComposition(
    * this line, so their being written earlier would not have worked either; the
    * bag has to be honest about what exists at the moment someone asks.
    *
-   * Both entries are wrapped, so each is a seam a plugin can reach:
-   *
-   *   · `itemToBlock` — what the model SAID: stream item in, renderable block out.
-   *   · `toolCall`    — what the model DID: name+args in, result out. New here,
-   *     and the reason the ecosystem is now whole: before it, a plugin could see
-   *     the transcript but not touch a single tool call.
+   * Every chain's terminal is the behaviour that was hard-coded before the seam,
+   * so with nothing inserted this is the old code path rather than a parallel
+   * implementation of it.
    */
-  const chains = (): Record<string, AnyChain | undefined> => ({
+  const pipelines: AgentPipelines = createAgentPipelines({
     itemToBlock,
     toolCall: executor.toolCall,
+    assemblePrompt,
   })
+
+  const chains = (): Record<string, AnyChain | undefined> => ({ ...pipelines })
   const moduleBridge = new PluginModuleBridge({
     registry: modules,
     chains,
     ...(opts.onModuleRefusal ? { onRefusal: opts.onModuleRefusal } : {}),
   })
 
-  const scheduler = new Scheduler()
   /**
    * Isolated nested run for cmd::subagent.
    *
@@ -379,7 +459,7 @@ export function createComposition(
    * block on a human. The tool registry is shared on purpose: that is what makes
    * the subagent able to use the same built-ins.
    */
-  const subagentPort: SubagentPort = {
+  const subagentPort: { run: BundledNested } = {
     async run(input, signal) {
       const requested = input.modelId?.trim()
       if (requested && requested !== config.llm.model) {
@@ -454,13 +534,61 @@ export function createComposition(
     },
   }
 
+  /**
+   * The program's own mechanisms, loaded through the SAME plugin contract a file
+   * plugin uses — so each one declares a module (visible in `/modules`, switchable
+   * by the user), owns its tools, and is taken back when unloaded.
+   *
+   * Loaded HERE — after the isolation primitive above, before the built-in tool
+   * surface below. The ordering is load-bearing twice: the desktop registrar
+   * asserts that every name in `DESKTOP_TOOL_NAMES` exists, and `cmd::scheduler` /
+   * `cmd::subagent` are now registered by their mechanisms rather than by that
+   * file; and it runs before any run can start, which is what lets a mechanism's
+   * tool be in the catalogue the first prompt is built from.
+   *
+   * `nested` is ready at this point because isolation is assembled from the kernel
+   * surface. The run slot (`wake`) is not: the feed that owns conversations is
+   * built after this returns, so the host refuses a wake-up with a reason until
+   * the feed installs it, rather than dropping it silently.
+   */
+  const bundled = runBundledPlugins({
+    plugins: BUNDLED_PLUGINS,
+    registry,
+    moduleBridge,
+    promptSections: pluginPromptSections,
+    llm: () => ({ model: config.llm.model, wireFormat: config.llm.wireFormat }),
+    hub: plugins,
+    paths: { workspaceRoot: config.workspaceRoot, configDir: config.configDir },
+    nested: (input, signal) => subagentPort.run(input, signal),
+    // A mechanism that calls a tool does it the way the model does — through the
+    // SAME executor, so the tool-call chain, the user's blacklist and the edit
+    // ledger all apply. Reaching into the registry's handler would be a back door
+    // the model never had. A call made outside any run gets a signal that never
+    // aborts; the mechanism's own cancellation is in `opts.signal`.
+    callTool: (name, args, callOpts) =>
+      executor.call(name, args, {
+        requestId: callOpts?.requestId ?? 'workflow',
+        signal: callOpts?.signal ?? new AbortController().signal,
+        workspaceRoot: getActiveWorkspace()?.root || config.workspaceRoot,
+        ...(callOpts?.sessionId ? { sessionId: callOpts.sessionId } : {}),
+      }),
+    // The runtime-level sink is the fallback for a call made outside a run; a
+    // run's own sink reaches the tool through ToolContext instead, so concurrent
+    // conversations rename themselves rather than whatever the UI is showing.
+    session: { setTitle: (title) => opts.runtime?.onSessionTitle?.(title) },
+    mode,
+    // A gallery belongs to the shell that can draw one. Desktop has the tool but
+    // no surface yet, so the mechanism refuses honestly; a shell that installs
+    // `present` gets the same tool with real behaviour and no plugin change.
+    ...(opts.present ? { present: opts.present } : {}),
+  })
+
   if (mode === 'desktop') {
     const ports = createDesktopToolPorts({
       config,
       plugins,
       shellPolicy: config.shellPolicy,
-      scheduler,
-      subagent: subagentPort,
+      ...(opts.runtime?.onSessionTitle ? { onTitle: opts.runtime.onSessionTitle } : {}),
     })
     registerDesktopBuiltinTools(registry, ports)
   } else {
@@ -484,15 +612,19 @@ export function createComposition(
     shell: resolveShellTarget(),
     toolNames: registry.list().map((t) => t.name),
   })
-  // Through the CONNECTOR, so the prompt module's switch means something: with it
-  // off the project block (AGENTS.md / CLAUDE.md) is not injected and the model
-  // sees only the base instructions. Done HERE rather than inside
-  // `buildSystemPrompt`, because the composition is what read those files — a
-  // function that had to know whether it was allowed to use its own arguments
-  // would be a stranger shape than one that is handed the block or is not.
-  const finalPrompt = mdBlock
-    ? connectors.prompt.build(systemPrompt, `## AGENTS.md / CLAUDE.md\n${mdBlock}`)
-    : systemPrompt
+  // Through the PROMPT PIPELINE, so a plugin can add or drop sections and the
+  // `prompt` module's switch still means something: with it off the project block
+  // (AGENTS.md / CLAUDE.md) is not injected and the model sees only the base
+  // instructions. The assembly runs PER RUN rather than once here — a stage
+  // inserted after boot must reach the next run, and caching the string would
+  // make the seam dead for exactly the plugin that installed it.
+  const promptSections = (): Record<string, string> => ({
+    ...(mdBlock ? { agents: `## AGENTS.md / CLAUDE.md\n${mdBlock}` } : {}),
+    // Plugin sections AFTER the project block, in insertion order: a plugin is
+    // adding to the program's instructions, and the project's own memory is the
+    // more specific context that should come first.
+    ...Object.fromEntries(pluginPromptSections),
+  })
   const contextTokens = config.llm.contextTokens
 
   return {
@@ -502,15 +634,20 @@ export function createComposition(
     plugins,
     modules,
     moduleBridge,
+    pipelines,
     chains,
+    pluginPromptSections,
     connectors,
     toolGate,
-    scheduler,
+    bundled,
     toolsOpenAi: () => surface.toOpenAiTools(),
-    run(runParams) {
+    async *run(runParams) {
       // Read the swappable settings HERE, not at composition time: this is what lets
       // /config change the provider or the compaction policy without a reboot.
-      const rt = opts.runtime
+      // A run may override part of them for its own conversation; fields it does
+      // not name keep the LIVE default, so a model scoped to one session does not
+      // freeze everyone else's view of the config.
+      const rt = runParams.runtime ? { ...opts.runtime, ...runParams.runtime } : opts.runtime
       const remote = getActiveWorkspace()
       const effectiveRoot = remote?.root || config.workspaceRoot
       // The base prompt carries the workspace and shell the model should assume.
@@ -518,19 +655,50 @@ export function createComposition(
       // model pass local absolute paths into remote shell/fs calls ("path outside
       // workspace") and then fall back to local tools. Rebuild it for the root in
       // force; the local AGENTS.md block is irrelevant to a remote workspace.
-      const runPrompt = remote
+      const basePrompt = remote
         ? buildSystemPrompt({
             workspaceRoot: effectiveRoot,
             shell: resolveShellTarget(),
             toolNames: registry.list().map((t) => t.name),
           })
-        : finalPrompt
+        : systemPrompt
+      const builtPrompt = pipelines.promptBuild.run({
+        base: basePrompt,
+        // Sections are LOCAL project context; a remote workspace has its own.
+        sections: remote ? {} : promptSections(),
+      })
       const remotePrompt = remote
-        ? `${runPrompt}\n\n## 远程工作区\n本会话绑定远程目标 \`${remote.sshHost}\`，工作区 \`${remote.root}\`。shell / 文件 / code 工具经 waw-remote-agent **RPC** 在远端执行（不是本机 ssh 拼命令）。安装/刷新远端 agent 是内部引导，与用户命令无关；若工具报 remote agent unavailable，只重试或换工作区，不要诊断 scp/上传/远端 bin 路径，也不要让用户手动 mkdir 安装。不要改用本机目录，也不要把本机绝对路径传给工具。`
-        : runPrompt
-      return runAgent(
+        ? `${builtPrompt.prompt}\n\n## 远程工作区\n本会话绑定远程目标 \`${remote.sshHost}\`，工作区 \`${remote.root}\`。shell / 文件 / code 工具经 waw-remote-agent **RPC** 在远端执行（不是本机 ssh 拼命令）。安装/刷新远端 agent 是内部引导，与用户命令无关；若工具报 remote agent unavailable，只重试或换工作区，不要诊断 scp/上传/远端 bin 路径，也不要让用户手动 mkdir 安装。不要改用本机目录，也不要把本机绝对路径传给工具。`
+        : builtPrompt.prompt
+      // The two entry seams. `inputEnrich` may add attachments/memory to the
+      // prompt or the history; `wakeInject` may add a message the run should see
+      // before its first turn (a finished subagent, a due schedule). Both replace
+      // the history IN PLACE when they return a new array: the feed holds the
+      // same array, and swapping the reference would leave it watching a dead one.
+      const enriched = await pipelines.inputEnrich.run({
+        prompt: runParams.prompt,
+        ...(runParams.sessionId ? { sessionId: runParams.sessionId } : {}),
+        messages: runParams.messages,
+        ...(runParams.attachments?.length ? { attachments: runParams.attachments } : {}),
+      })
+      if (enriched.messages !== runParams.messages) {
+        runParams.messages.splice(0, runParams.messages.length, ...enriched.messages)
+      }
+      const woke = pipelines.wakeInject.run({
+        ...(runParams.sessionId ? { sessionId: runParams.sessionId } : {}),
+        messages: runParams.messages,
+      })
+      if (woke.messages !== runParams.messages) {
+        runParams.messages.splice(0, runParams.messages.length, ...woke.messages)
+      }
+      yield* runAgent(
         {
           ...runParams,
+          prompt: enriched.prompt,
+          // Built by the attachment mechanism through `inputEnrich`. Absent means
+          // the mechanism is off (or there was nothing to attach), and the runner
+          // then sends the typed text only.
+          ...(enriched.content ? { userContent: enriched.content } : {}),
           workspaceRoot: effectiveRoot,
           systemPrompt: remotePrompt,
           tools: () => surface.toOpenAiTools(),
@@ -547,6 +715,7 @@ export function createComposition(
           contextSummary: rt?.contextSummary,
           hardLimitThreshold: rt?.hardLimitThreshold ?? 0.9,
           surface,
+          ...(rt?.onSessionTitle ? { onSessionTitle: rt.onSessionTitle } : {}),
           compressedAtStart: rt?.contextCompressed ?? false,
           // The CAPABILITY, so a module switched off mid-session is honoured on
           // the next turn — `autoCompact` alone could never say that.
@@ -558,6 +727,15 @@ export function createComposition(
           // run is in flight must take effect on the next item, which is what a
           // plugin toggled from the panel needs.
           itemToBlock,
+          // The rest of the seams. Passed as chains rather than resolved values
+          // for the same reason: the runner asks them mid-run, so a stage added
+          // while a run is in flight is honoured by the next turn.
+          turnStart: pipelines.turnStart,
+          toolApproval: pipelines.toolApproval,
+          compactionPolicy: pipelines.compactionPolicy,
+          turnEnd: pipelines.turnEnd,
+          continuation: pipelines.continuation,
+          eventOut: pipelines.eventOut,
         },
       )
     },

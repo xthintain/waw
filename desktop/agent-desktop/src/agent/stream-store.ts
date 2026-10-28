@@ -1,0 +1,149 @@
+/**
+ * In-flight streaming content, outside the reducer.
+ *
+ * Every text/thinking delta used to dispatch into the app reducer, which
+ * changed the whole `AppState` identity ~20×/s while a run streamed — and every
+ * `useDesktop()` consumer re-rendered for content only one card displays.
+ *
+ * Deltas now accumulate HERE (per conversation); the components that draw the
+ * streaming turn subscribe through `useSyncExternalStore`, and everything else
+ * sees state change only at real boundaries — a tool card, a run end — when the
+ * buffer is committed back into the reducer as one action.
+ */
+import type { ThinkingPart } from '../types'
+
+/** Notify cadence for subscribers. Host already coalesces to 50ms; this keeps
+ * the render rate well under that while staying visually smooth. */
+export const STREAM_FLUSH_MS = 80
+
+export interface StreamSnapshot {
+  /** Live text appended since the last commit. */
+  text: string
+  /** Live thinking parts (same shape the reducer keeps on the message). */
+  thinking: ThinkingPart[]
+}
+
+const EMPTY: StreamSnapshot = { text: '', thinking: [] }
+
+interface StreamBuffer {
+  text: string
+  thinking: ThinkingPart[]
+  /** Published snapshot; identity changes only when content is flushed. */
+  snapshot: StreamSnapshot
+}
+
+const buffers = new Map<string, StreamBuffer>()
+const listeners = new Map<string, Set<() => void>>()
+const timers = new Map<string, ReturnType<typeof setTimeout>>()
+
+function bufferFor(sessionId: string): StreamBuffer {
+  let buffer = buffers.get(sessionId)
+  if (!buffer) {
+    buffer = { text: '', thinking: [], snapshot: EMPTY }
+    buffers.set(sessionId, buffer)
+  }
+  return buffer
+}
+
+function scheduleFlush(sessionId: string): void {
+  if (timers.has(sessionId)) return
+  timers.set(
+    sessionId,
+    setTimeout(() => {
+      timers.delete(sessionId)
+      flush(sessionId)
+    }, STREAM_FLUSH_MS),
+  )
+}
+
+function flush(sessionId: string): void {
+  const buffer = buffers.get(sessionId)
+  if (!buffer) return
+  // Republish only when something is actually buffered: an empty buffer keeps
+  // its snapshot identity so subscribers skip the render entirely.
+  if (buffer.text || buffer.thinking.length > 0) {
+    buffer.snapshot = {
+      text: buffer.text,
+      thinking: [...buffer.thinking],
+    }
+  }
+  const set = listeners.get(sessionId)
+  if (set) for (const listener of set) listener()
+}
+
+/** Append assistant text since the last boundary. */
+export function appendStreamText(sessionId: string, text: string): void {
+  if (!text) return
+  bufferFor(sessionId).text += text
+  scheduleFlush(sessionId)
+}
+
+/** Append thinking text; merges into the streaming part like the reducer does. */
+export function appendStreamThinking(sessionId: string, text: string): void {
+  if (!text) return
+  const buffer = bufferFor(sessionId)
+  const thinking = [...buffer.thinking]
+  const last = thinking[thinking.length - 1]
+  if (last && last.status === 'streaming') {
+    thinking[thinking.length - 1] = { ...last, text: last.text + text }
+  } else {
+    thinking.push({
+      id: crypto.randomUUID(),
+      text,
+      status: 'streaming',
+      startedAt: Date.now(),
+    })
+  }
+  buffer.thinking = thinking
+  scheduleFlush(sessionId)
+}
+
+/** Current snapshot; stable identity between flushes (useSyncExternalStore). */
+export function getStreamSnapshot(sessionId: string): StreamSnapshot {
+  return buffers.get(sessionId)?.snapshot ?? EMPTY
+}
+
+export function subscribeStream(sessionId: string, listener: () => void): () => void {
+  let set = listeners.get(sessionId)
+  if (!set) {
+    set = new Set()
+    listeners.set(sessionId, set)
+  }
+  set.add(listener)
+  return () => {
+    set!.delete(listener)
+    if (set!.size === 0) listeners.delete(sessionId)
+  }
+}
+
+/**
+ * Hand the buffered turn content to the reducer and clear the buffer.
+ *
+ * Returns null when nothing is pending. The caller dispatches
+ * `assistant-stream-commit` with the result in the SAME task: React renders
+ * once, seeing the committed message and an empty buffer — never both copies.
+ */
+export function takeStream(sessionId: string): StreamSnapshot | null {
+  const buffer = buffers.get(sessionId)
+  if (!buffer || (!buffer.text && buffer.thinking.length === 0)) return null
+  const taken: StreamSnapshot = { text: buffer.text, thinking: buffer.thinking }
+  buffer.text = ''
+  buffer.thinking = []
+  buffer.snapshot = EMPTY
+  // The timer (if armed) would flush an empty buffer; drop it so an idle
+  // conversation does not wake a subscriber for nothing.
+  const timer = timers.get(sessionId)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    timers.delete(sessionId)
+  }
+  return taken
+}
+
+/** Test seam: drop every buffer and listener. */
+export function resetStreamBuffers(): void {
+  for (const timer of timers.values()) clearTimeout(timer)
+  timers.clear()
+  buffers.clear()
+  listeners.clear()
+}

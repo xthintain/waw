@@ -144,6 +144,71 @@ export const PLUGIN_API_SURFACE: ApiGroup[] = [
         note: 'what a pipeline holds, in order',
         keys: ['modules.stages'],
       },
+      {
+        sig: 'api.modules.declare(spec)',
+        note: 'declare a MODULE you bring: { id, summary, needs?, owns?, api?, init?, start?, dispose? }. `owns` is how your tools/pipelines/prompt sections get gated — the kernel never learns their names. Removed on unload',
+        keys: ['modules.declare'],
+      },
+    ],
+  },
+  {
+    group: 'prompt — instructions you contribute',
+    entries: [
+      {
+        sig: 'api.prompt.section(id, text | null)',
+        note: 'add or (with null) withdraw a named prompt block. Sections are assembled per run, so an edit reaches the next one',
+        keys: ['prompt.section'],
+      },
+      {
+        sig: 'api.prompt.sections()',
+        note: 'every section currently contributing, including the project’s own `agents`',
+        keys: ['prompt.sections'],
+      },
+    ],
+  },
+  {
+    group: 'state — yours, across restarts',
+    entries: [
+      {
+        sig: 'api.store.get(key) · set(key, value) · delete(key) · all()',
+        note: 'a JSON key/value shelf in your plugin directory (`.state/<name>.json`); async. Write failures come back as { ok: false, reason }',
+        keys: ['store.get', 'store.set', 'store.delete', 'store.all'],
+      },
+    ],
+  },
+  {
+    group: 'time — timers that die with you',
+    entries: [
+      {
+        sig: 'api.timers.timeout(fn, ms) · interval(fn, ms)',
+        note: 'both return a cancel function and are CLEARED on unload. A bare setInterval in your file outlives the plugin — use these',
+        keys: ['timers.timeout', 'timers.interval'],
+      },
+    ],
+  },
+  {
+    group: 'observe — the run, while it happens',
+    entries: [
+      {
+        sig: 'api.events.on(type, fn)',
+        note: 'observe one event type (or `*`); returns an unsubscribe function. Observation only — rewriting a frame is the `eventOut` pipeline',
+        keys: ['events.on'],
+      },
+    ],
+  },
+  {
+    group: 'context — what this session is',
+    entries: [
+      {
+        sig: 'api.llm.info()',
+        note: 'the live model: { model, provider?, wireFormat? }, or null when the host has none',
+        keys: ['llm.info'],
+      },
+      {
+        sig: 'api.session.info()',
+        note: 'this session: { sessionId?, title?, messages }, or null when the host has no session',
+        keys: ['session.info'],
+      },
     ],
   },
   {
@@ -217,13 +282,56 @@ export const PLUGIN_API_SURFACE: ApiGroup[] = [
     ],
   },
 ]
-/** The named pipelines a stage may be inserted into. */
+/**
+ * The named pipelines a stage may be inserted into.
+ *
+ * Must stay equal to `PIPELINE_LIST` in `core/pipeline-names.ts` — a parity test
+ * asserts the two sets are identical, because this is the list an author reads
+ * and that one is the list the bridge resolves against. A name here that the
+ * build does not have is a refused insert the author cannot explain.
+ */
 export const PLUGIN_PIPELINES: { name: string; note: string }[] = [
   {
     name: 'itemToBlock',
-    note: 'what the model SAID — an LLM stream item in, a renderable block out',
+    note: 'what the model SAID — an LLM stream item in, a renderable block out (drop or annotate before it lands)',
   },
   { name: 'toolCall', note: 'what the model DID — name + args in, the tool result out' },
+  {
+    name: 'inputEnrich',
+    note: 'a user turn on its way in — add prompt text, attachments or recalled context',
+  },
+  {
+    name: 'promptBuild',
+    note: 'base instructions + named sections → the final system prompt (add or drop sections)',
+  },
+  {
+    name: 'turnStart',
+    note: 'before each model turn — inject a reminder, a wake message or a plan step into the history',
+  },
+  {
+    name: 'toolApproval',
+    note: 'one tool call → detect / allow / deny / ask (a policy, not a prompt)',
+  },
+  {
+    name: 'compactionPolicy',
+    note: 'context usage + limit → skip / soft / hard (when to compact, and how hard)',
+  },
+  {
+    name: 'turnEnd',
+    note: 'one turn is over — memory writes, plan advance, titles, observability (observational: cannot change the transcript)',
+  },
+  {
+    name: 'continuation',
+    note: 'after a turn with no tool calls — continue or stop, and what to inject (goal / pursuit / queue)',
+  },
+  {
+    name: 'wakeInject',
+    note: 'before a run starts — inject a message from background work (finished subagent, due schedule)',
+  },
+  {
+    name: 'eventOut',
+    note: 'the event outlet — filter, rewrite or observe every frame; return null drops it',
+  },
 ]
 
 /** The slots, edges and lifecycle values a mount may use. */
@@ -308,6 +416,12 @@ export function pluginContractText(): string {
   lines.push('  them for broken plugins. relative imports work; `node_modules` does NOT resolve.')
   lines.push('  your default export is a factory called ONCE with `api`; return a dispose')
   lines.push('  function if you have something to give back.')
+  lines.push('')
+  lines.push('a plugin that outgrows one file may be a DIRECTORY instead:')
+  lines.push('  <configDir>/plugins/<name>/plugin.json  →  { "entry": "./index.mjs" }')
+  lines.push('  the directory name is the plugin name; the entry may import helpers beside')
+  lines.push('  itself, and `entry` may not point outside the package. a `<name>.plugin.mjs`')
+  lines.push('  file of the same name wins over the directory.')
   lines.push('')
   lines.push('a plugin that throws at load is REPORTED, not swallowed — the failure line names')
   lines.push('the file. so "no row in /plugins" is a real finding, not a silent no-op.')

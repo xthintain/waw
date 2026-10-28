@@ -14,7 +14,7 @@
  *     does not exist is worse than no pane.
  */
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { loadPlugins } from '../src/plugin/loader.js'
 import type { PluginHost } from '../src/plugin/host.js'
@@ -52,8 +52,17 @@ const TMP_ROOT = join(process.cwd(), 'node_modules', '.waw-plugins-test')
 function pluginDir(files: Record<string, string>): string {
   mkdirSync(TMP_ROOT, { recursive: true })
   const dir = mkdtempSync(join(TMP_ROOT, 'p-'))
-  for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body)
+  writeTree(dir, files)
   return dir
+}
+
+/** Write files into a plugin root, creating subdirectories as needed. */
+function writeTree(dir: string, files: Record<string, string>): void {
+  for (const [name, body] of Object.entries(files)) {
+    const full = join(dir, name)
+    mkdirSync(dirname(full), { recursive: true })
+    writeFileSync(full, body)
+  }
 }
 
 const deps = (host: PluginHost, dir: string) => ({
@@ -108,6 +117,66 @@ describe('loading a plugin directory', () => {
     const dir = pluginDir({ 'typo.plugin.mjs': 'export default { not: "a function" }' })
     const res = await loadPlugins(deps(host, dir))
     expect(res.failed.map((f) => f.file)).toEqual(['typo.plugin.mjs'])
+  })
+})
+
+describe('a plugin package', () => {
+  /** A directory carrying `plugin.json`, whose entry imports a sibling helper. */
+  const packageFiles = (suffix: string): Record<string, string> => ({
+    'pkg/plugin.json': JSON.stringify({ entry: './index.mjs' }),
+    'pkg/helper.mjs': `export const title = 'from helper'`,
+    'pkg/index.mjs': `import { title } from './helper.mjs'
+      const suffix = '${suffix}'
+      export default (api) => {
+        api.mount({ uiId: 'pkg.panel', plugin: api.name, title: title + ' ' + suffix, slot: 'panel', lifecycle: 'boot', pids: [], render: () => null })
+      }`,
+  })
+
+  it('loads a directory with plugin.json, named after the directory', async () => {
+    const { host, mounted } = spyHost()
+    const dir = pluginDir(packageFiles('v1'))
+    const res = await loadPlugins(deps(host, dir))
+    expect(res.loaded).toEqual(['pkg'])
+    expect(res.failed).toEqual([])
+    // The entry's relative import resolved — that is the reason the package form
+    // exists at all.
+    expect(mounted[0]).toMatchObject({ plugin: 'pkg', title: 'from helper v1' })
+    expect(res.control.list()).toMatchObject([{ name: 'pkg', file: 'pkg/index.mjs' }])
+  })
+
+  it('refuses an entry that points outside the package', async () => {
+    // A manifest is data written by the plugin author; `../` must not turn a
+    // plugin directory into a way to load any file on disk.
+    const { host } = spyHost()
+    const dir = pluginDir({
+      'outside.mjs': 'export default () => {}',
+      'escape/plugin.json': JSON.stringify({ entry: '../outside.mjs' }),
+    })
+    const res = await loadPlugins(deps(host, dir))
+    expect(res.loaded).toEqual([])
+    expect(res.failed).toEqual([])
+  })
+
+  it('prefers a plain .plugin.mjs over a directory of the same name', async () => {
+    const { host, mounted } = spyHost()
+    const dir = pluginDir({
+      ...packageFiles('package'),
+      'pkg.plugin.mjs': `export default (api) => {
+        api.mount({ uiId: 'file.panel', plugin: api.name, title: 'from file', slot: 'panel', lifecycle: 'boot', pids: [], render: () => null })
+      }`,
+    })
+    const res = await loadPlugins(deps(host, dir))
+    expect(res.loaded).toEqual(['pkg'])
+    expect(mounted[0]).toMatchObject({ uiId: 'file.panel', title: 'from file' })
+  })
+
+  it('reloads the entry in place, so its sibling imports still resolve', async () => {
+    const { host, mounted } = spyHost()
+    const dir = pluginDir(packageFiles('v1'))
+    const res = await loadPlugins(deps(host, dir))
+    writeFileSync(join(dir, 'pkg', 'index.mjs'), packageFiles('v2')['pkg/index.mjs']!)
+    expect(await res.control.reload('pkg')).toEqual({ ok: true })
+    expect(mounted.at(-1)).toMatchObject({ title: 'from helper v2' })
   })
 })
 
@@ -480,5 +549,112 @@ describe('the api a plugin is handed', () => {
     expect(globalThis.__slashCalls).toBe(1)
     expect(report.commands).toEqual([{ plugin: 'notes', name: 'note', description: '记一条' }])
     expect(report.rejected).toEqual([])
+  })
+})
+
+/**
+ * The two services the loader supplies itself — `store` and `timers` — plus the
+ * prompt-section bookkeeping around the host's handle.
+ *
+ * They are tested through a REAL plugin file because that is the only place the
+ * contract exists: a plugin file has no `node_modules`, so the loader must hand
+ * over state and scheduling as values that actually work, and must take them back
+ * on unload even when the plugin forgot.
+ */
+describe('the primitives the loader supplies itself', () => {
+  /** A prompt handle the host would normally own, recording what it was given. */
+  function promptSpy() {
+    const sections: Record<string, string> = {}
+    return {
+      sections,
+      handle: {
+        section: (id: string, text: string | null) => {
+          if (text === null) delete sections[id]
+          else sections[id] = text
+          return { ok: true }
+        },
+        sections: () => ({ ...sections }),
+      },
+    }
+  }
+
+  it('persists api.store in the plugin directory, across a reload', async () => {
+    const { host } = spyHost()
+    const dir = pluginDir({
+      'keeper.plugin.mjs': `export default async (api) => {
+        const n = (await api.store.get('n')) ?? 0
+        await api.store.set('n', n + 1)
+      }`,
+    })
+    const prompt = promptSpy()
+    const services = () => ({ prompt: prompt.handle })
+    const res = await loadPlugins({ ...deps(host, dir), services })
+
+    // A reload re-runs the factory in the same directory: if state lived only in
+    // process memory the second run would see nothing.
+    expect((await res.control.reload('keeper')).ok).toBe(true)
+    const { readFileSync } = await import('node:fs')
+    const saved = JSON.parse(readFileSync(join(dir, '.state', 'keeper.json'), 'utf8')) as {
+      n: number
+    }
+    expect(saved.n).toBe(2)
+  })
+
+  it('withdraws the prompt sections a plugin contributed when it is switched off', async () => {
+    const { host } = spyHost()
+    const dir = pluginDir({
+      'rules.plugin.mjs': `export default (api) => {
+        api.prompt.section('rules', 'be brief')
+      }`,
+    })
+    const prompt = promptSpy()
+    const services = () => ({ prompt: prompt.handle })
+    const res = await loadPlugins({ ...deps(host, dir), services })
+    expect(prompt.sections).toEqual({ rules: 'be brief' })
+
+    // No teardown was returned: the loader still has to take the instructions
+    // back, or the model keeps following text whose author is gone.
+    await res.control.disable('rules')
+    expect(prompt.sections).toEqual({})
+  })
+
+  it('clears a plugin timer when the plugin is switched off', async () => {
+    const { host, statuses } = spyHost()
+    const dir = pluginDir({
+      'ticker.plugin.mjs': `export default (api) => {
+        api.timers.interval(() => api.status('ticker.tick', 'active'), 10)
+      }`,
+    })
+    const res = await loadPlugins(deps(host, dir))
+    await new Promise((r) => setTimeout(r, 55))
+    expect(statuses.length).toBeGreaterThan(0)
+
+    await res.control.disable('ticker')
+    const after = statuses.length
+    await new Promise((r) => setTimeout(r, 55))
+    expect(statuses.length).toBe(after)
+  })
+
+  it('passes the host event stream through, and an unsubscribe back', async () => {
+    const { host } = spyHost()
+    const dir = pluginDir({
+      'listener.plugin.mjs': `export default (api) => {
+        globalThis.__off = typeof api.events.on('block', (e) => { globalThis.__saw = e })
+        globalThis.__llm = api.llm.info()
+        globalThis.__session = api.session.info()
+      }`,
+    })
+    const res = await loadPlugins({
+      ...deps(host, dir),
+      services: () => ({
+        events: { on: () => () => {} },
+        llm: () => ({ model: 'm1' }),
+        session: () => ({ sessionId: 's1', messages: 0 }),
+      }),
+    })
+    expect(res.loaded).toEqual(['listener'])
+    expect(globalThis.__off).toBe('function')
+    expect(globalThis.__llm).toEqual({ model: 'm1' })
+    expect(globalThis.__session).toEqual({ sessionId: 's1', messages: 0 })
   })
 })

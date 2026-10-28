@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { buildAuthHeaders, inferAuthStrategy, maskApiKey } from '../src/auth'
-import { buildUpstreamUrl, inferWireFormatFromBaseUrl, normalizeWireFormat } from '../src/endpoint'
+import {
+  buildUpstreamUrl,
+  inferWireFormatFromBaseUrl,
+  normalizeWireFormat,
+  wireForModel,
+} from '../src/endpoint'
 import { importCcSwitchClaudePreset } from '../src/preset-from-cc-switch'
 import { getPresetById } from '../src/presets'
 
@@ -65,6 +70,18 @@ describe('llm-compat endpoint', () => {
     expect(buildUpstreamUrl('https://api.openai.com/v1', 'openai_responses')).toBe(
       'https://api.openai.com/v1/responses',
     )
+  })
+
+  it('wireForModel 只改写 ccs-claude 别名', () => {
+    expect(wireForModel('ccs-claude-workbuddy--deepseek-v4.1-flash', 'openai_chat')).toBe(
+      'anthropic_messages',
+    )
+    expect(wireForModel('ccs-claude-x', 'openai_responses')).toBe('anthropic_messages')
+    expect(wireForModel('ccs-claude-x', 'anthropic_messages')).toBe('anthropic_messages')
+    expect(wireForModel('ccs-claude-x', 'anthropic')).toBe('anthropic_messages')
+    expect(wireForModel('gpt-4o-mini', 'openai_responses')).toBe('openai_responses')
+    expect(wireForModel('gpt-4o-mini', undefined)).toBe('openai_chat')
+    expect(wireForModel(undefined, 'anthropic_messages')).toBe('anthropic_messages')
   })
 })
 

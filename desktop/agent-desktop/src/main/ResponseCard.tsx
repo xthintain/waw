@@ -1,10 +1,17 @@
+import { memo } from 'react'
 import type { ChatMessage } from '../types'
 import { UiSlot } from '../plugin/UiSlot'
 import { MarkdownBody } from './MarkdownBody'
 import { ThinkBatchList } from './ThinkBatch'
 import { ToolBatchList } from './ToolBatch'
 
-export function ResponseCard({
+/**
+ * Memoised: the transcript re-renders whenever follow/FAB state changes (and
+ * once per token while streaming). Historical messages keep the same object and
+ * `streaming=false`, so their markdown/tool trees must not be rebuilt just
+ * because the list around them re-rendered.
+ */
+export const ResponseCard = memo(function ResponseCard({
   message,
   streaming,
 }: {
@@ -69,4 +76,4 @@ export function ResponseCard({
       </article>
     </UiSlot>
   )
-}
+})

@@ -94,37 +94,6 @@ async function readSession(file: string): Promise<ParsedSession | null> {
 }
 
 export function registerDesktopSessionTools(registry: ToolRegistry, ports: DesktopToolPorts): void {
-  registry.upsert(
-    {
-      name: 'session::set_title',
-      description:
-        'Set the sidebar title for this chat thread. Call once early in a new conversation when the title is still the default placeholder. Prefer a short Chinese summary of the user intent (≤40 chars).',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          title: {
-            type: 'string',
-            description: 'Short thread title shown in the sidebar (≤40 chars).',
-          },
-        },
-        required: ['title'],
-      },
-      usage: '侧栏标题仍为默认占位时，本轮尽早调用，用 ≤40 字中文标题概括用户意图；只需一次。',
-      source: 'builtin',
-      category: 'session',
-    },
-    async (args) => {
-      const raw = args.title
-      if (typeof raw !== 'string') return textResult('title must be a string', true)
-      const title = raw.replace(/\s+/g, ' ').trim()
-      if (!title) return textResult('title must not be empty', true)
-      if (title === '新会话') return textResult('title must not be the default placeholder', true)
-      const normalized = title.slice(0, 40)
-      ports.session.setTitle(normalized)
-      return jsonResult({ ok: true, title: normalized })
-    },
-  )
-
   // Schema copied from search-conversation-context.tool.ts. Desktop searches
   // the local JSONL transcripts; there is no PG and no separate UI/LLM feeds,
   // so every hit is reported with source='llm' and dataSource='memory'.

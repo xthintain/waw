@@ -2,6 +2,7 @@ import { buildAuthHeaders } from '../auth'
 import { prepareMessagesForWire } from '../flatten-tool-history'
 import { buildUpstreamUrl, WireFormatMismatchError } from '../endpoint'
 import { captureFailedLlmRequest, captureSseResponse } from '../debug/sse-capture'
+import { httpErrorBodyText } from '../limits'
 import { applyReasoningToBody, isLocalOrPrivateLlmHost, isSelfHostedChatPreset } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
 import { inferToolChoice, prepareOpenAiTools, type LlmToolChoice } from '../tool-choice'
@@ -117,7 +118,7 @@ export class OpenAiChatWire implements LlmWireAdapter {
         errText,
       )
       throw new Error(
-        `LLM request failed: ${res.status} ${res.statusText} (${url})${errText ? ` · ${errText.slice(0, 200)}` : ''}`,
+        `LLM request failed: ${res.status} ${res.statusText} (${url})${errText ? ` · ${httpErrorBodyText(errText)}` : ''}`,
       )
     }
 

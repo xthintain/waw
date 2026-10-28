@@ -13,7 +13,8 @@ func main() {
 	workspace := flag.String("workspace", "", "workspace root (required)")
 	token := flag.String("token", "", "auth token (required)")
 	agentID := flag.String("agent-id", "", "stable agent id (required for --dial-ws)")
-	dialWS := flag.String("dial-ws", "", "dial control plane WebSocket URL (agent reverse-connect)")
+	dialWS := flag.String("dial-ws", "", "dial control plane WebSocket URL (web 平台逆连)")
+	dialHTTP := flag.String("dial-http", "", "dial control plane HTTP base URL, e.g. http://127.0.0.1:5191 (TUI host 长轮询)")
 	daemon := flag.Bool("daemon", false, "run as常驻 daemon supervisor（派生 worker，常驻控制面）")
 	daemonWorker := flag.Bool("daemon-worker", false, "internal: run as the worker child spawned by daemon")
 	idleStop := flag.Duration(
@@ -24,7 +25,7 @@ func main() {
 	flag.Parse()
 
 	if strings.TrimSpace(*workspace) == "" || strings.TrimSpace(*token) == "" {
-		fmt.Fprintln(os.Stderr, "usage: waw-remote-agent --workspace <abs> --token <tok> [--dial-ws URL --agent-id ID] [--daemon]")
+		fmt.Fprintln(os.Stderr, "usage: waw-remote-agent --workspace <abs> --token <tok> [--dial-ws URL | --dial-http URL] [--agent-id ID] [--daemon]")
 		os.Exit(2)
 	}
 	ws, err := filepath.Abs(*workspace)
@@ -47,6 +48,7 @@ func main() {
 			token:     *token,
 			agentID:   id,
 			dialWS:    strings.TrimSpace(*dialWS),
+			dialHTTP:  strings.TrimSpace(*dialHTTP),
 			idleStop:  *idleStop,
 		}); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -55,7 +57,7 @@ func main() {
 		return
 	case *daemonWorker:
 		// worker 子进程（由 daemon 派生）：以 <agentId> 连控制面，走常规工具面
-		if err := serveToolAgent(ws, *token, id, strings.TrimSpace(*dialWS)); err != nil {
+		if err := serveToolAgent(ws, *token, id, strings.TrimSpace(*dialWS), strings.TrimSpace(*dialHTTP)); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -63,14 +65,22 @@ func main() {
 	}
 
 	// 兼容旧调用：无 --daemon / --daemon-worker，直接作为 worker 运行
-	if err := serveToolAgent(ws, *token, id, strings.TrimSpace(*dialWS)); err != nil {
+	if err := serveToolAgent(ws, *token, id, strings.TrimSpace(*dialWS), strings.TrimSpace(*dialHTTP)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-// serveToolAgent：worker 主体。有 dial-ws 则逆连控制面；否则走 stdio（SSH 管道场景）。
-func serveToolAgent(ws, token, agentID, dialWS string) error {
+// serveToolAgent：worker 主体。--dial-http 走 TUI host 长轮询；--dial-ws 逆连 web
+// 平台；都没有则走 stdio（SSH 管道场景）。两者同时给以 --dial-http 为准，并在
+// 启动时明说，避免用户以为另一个配置生效了。
+func serveToolAgent(ws, token, agentID, dialWS, dialHTTP string) error {
+	if dialHTTP != "" {
+		if dialWS != "" {
+			fmt.Fprintln(os.Stderr, "[agent] both --dial-ws and --dial-http given; using --dial-http")
+		}
+		return serveHTTP(dialHTTP, token, agentID, ws)
+	}
 	if dialWS != "" {
 		return dialAndServe(dialWS, token, agentID, ws)
 	}

@@ -51,6 +51,42 @@ export interface StageSpec<I = any, O = any> {
 }
 
 /**
+ * What a plugin may claim, as a MODULE.
+ *
+ * A plugin that brings a mechanism — memory, plan, scheduler, a tool family —
+ * declares it here. The declaration is what the rest of the program reads: the
+ * registry draws it in `/modules`, a stage can ask `isEnabled` about it, and its
+ * `owns` lists make the generic gates work without the kernel learning any of
+ * its names. The alternative, a feature wired straight into the kernel, is what
+ * this whole layer exists to avoid.
+ *
+ * `required` is deliberately NOT part of this: a plugin cannot make itself
+ * impossible to remove, because the user must always be able to unload a plugin.
+ * Disabling it is how a plugin is switched off.
+ */
+export interface ModuleDeclaration {
+  id: string
+  summary: string
+  /** Module ids this one expects to exist. Checked by the registry, not here. */
+  needs?: string[]
+  /** What the module owns — tools, pipelines, prompt sections, UI surfaces. */
+  owns?: {
+    tools?: string[]
+    pipelines?: string[]
+    promptSections?: string[]
+    ui?: string[]
+  }
+  /** What a consumer gets from `modules.get(id)`. Free-form on purpose. */
+  api?: unknown
+  /** Establish state. No side effects, by the registry's contract. */
+  init?: () => void | Promise<void>
+  /** Begin work, when the module is on. */
+  start?: () => void | Promise<void>
+  /** Release on unload. Failures are logged, never fatal. */
+  dispose?: () => void | Promise<void>
+}
+
+/**
  * The pipelines a plugin may insert into.
  *
  * Named rather than dynamic: a plugin asks for `'itemToBlock'` and gets the
@@ -76,6 +112,14 @@ export interface ModuleHandle {
   insertStage(pipeline: string, spec: StageSpec): { ok: boolean; reason?: string }
   /** Remove a stage this plugin inserted. Idempotent. */
   removeStage(pipeline: string, id: string): { ok: boolean; reason?: string }
+  /**
+   * Declare a module this plugin brings.
+   *
+   * The declaration is the plugin's half of "the program is made of modules"; the
+   * host owns the registry. Refused (with a reason) when the id is taken or the
+   * caller is gone, so a plugin can report it rather than fail to load.
+   */
+  declare(spec: ModuleDeclaration): { ok: boolean; reason?: string }
   /** What a pipeline currently holds, in order. */
   stages(pipeline: string): string[]
 }

@@ -8,7 +8,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { ModuleRegistry } from './registry.js'
-import type { Module, ModuleCtx } from './module.js'
+import type { Module, ModuleCtx, ModuleOwns } from './module.js'
 
 /** A module that records what happened to it. */
 function mod<T>(
@@ -16,6 +16,7 @@ function mod<T>(
   opts: {
     required?: boolean
     needs?: string[]
+    owns?: ModuleOwns
     api?: T
     init?: (ctx: ModuleCtx) => void
     start?: () => void
@@ -23,7 +24,13 @@ function mod<T>(
   } = {},
 ): Module<T> {
   return {
-    meta: { id, required: opts.required ?? false, summary: `the ${id} module`, needs: opts.needs },
+    meta: {
+      id,
+      required: opts.required ?? false,
+      summary: `the ${id} module`,
+      needs: opts.needs,
+      ...(opts.owns ? { owns: opts.owns } : {}),
+    },
     api: (opts.api ?? { id }) as T,
     init: opts.init,
     start: opts.start,
@@ -242,5 +249,106 @@ describe('lifecycle ordering', () => {
     r.register(mod('a', { init: (ctx) => ctx.log('debug', 'x') }))
     await r.initAll()
     expect(r.log()).toHaveLength(1)
+  })
+})
+
+describe('ownership', () => {
+  it('answers which module owns a tool, a pipeline, a section and a surface', () => {
+    const r = new ModuleRegistry()
+    r.register(
+      mod('shell', {
+        owns: {
+          tools: ['shell::exec'],
+          pipelines: ['toolApproval'],
+          promptSections: ['shell'],
+          ui: ['panel.shell'],
+        },
+      }),
+    )
+    expect(r.ownerOfTool('shell::exec')).toBe('shell')
+    expect(r.ownerOfPipeline('toolApproval')).toBe('shell')
+    expect(r.ownerOfPromptSection('shell')).toBe('shell')
+    expect(r.ownerOfUi('panel.shell')).toBe('shell')
+  })
+
+  it('answers undefined for something nobody claimed', () => {
+    // Absence is NOT disabled: the caller must treat an unclaimed tool as
+    // available, or every built-in would disappear the moment the module system
+    // existed but claimed nothing.
+    const r = new ModuleRegistry()
+    r.register(mod('shell', { owns: { tools: ['shell::exec'] } }))
+    expect(r.ownerOfTool('fs::read')).toBeUndefined()
+    expect(r.ownerOfPipeline('toolApproval')).toBeUndefined()
+  })
+
+  it('reports ownership in the list, and omits it when nothing is claimed', () => {
+    const r = new ModuleRegistry()
+    r.register(mod('shell', { owns: { tools: ['shell::exec'] } }))
+    r.register(mod('plain'))
+    const rows = r.list()
+    expect(rows[0]?.owns).toEqual({ tools: ['shell::exec'] })
+    // An empty object would draw as a row with nothing behind it.
+    expect(rows[1]?.owns).toBeUndefined()
+  })
+
+  it('follows the switch — ownership is a declaration, not a registration', () => {
+    const r = new ModuleRegistry()
+    r.register(mod('shell', { owns: { tools: ['shell::exec'] } }))
+    r.setEnabled('shell', false)
+    // The owner is still reported; the CALLER consults `isEnabled` too. Merging
+    // the two here would make "who owns this?" unknowable for a disabled module.
+    expect(r.ownerOfTool('shell::exec')).toBe('shell')
+    expect(r.isEnabled('shell')).toBe(false)
+  })
+})
+
+describe('unregistering a module', () => {
+  it('removes an optional module', () => {
+    const r = new ModuleRegistry()
+    r.register(mod('compaction'))
+    expect(r.unregister('compaction')).toEqual({ ok: true })
+    expect(r.has('compaction')).toBe(false)
+  })
+
+  it('refuses a required module', () => {
+    const r = new ModuleRegistry()
+    r.register(mod('llm', { required: true }))
+    const res = r.unregister('llm')
+    expect(res.ok).toBe(false)
+    expect(res.reason).toMatch(/required/)
+    expect(r.has('llm')).toBe(true)
+  })
+
+  it('refuses while an enabled module still needs it', () => {
+    const r = new ModuleRegistry()
+    r.register(mod('llm'))
+    r.register(mod('compaction', { needs: ['llm'] }))
+    const res = r.unregister('llm')
+    expect(res.ok).toBe(false)
+    expect(res.reason).toMatch(/needed by compaction/)
+  })
+
+  it('allows it once the dependent is off', () => {
+    const r = new ModuleRegistry()
+    r.register(mod('llm'))
+    r.register(mod('compaction', { needs: ['llm'] }))
+    r.setEnabled('compaction', false)
+    expect(r.unregister('llm')).toEqual({ ok: true })
+  })
+
+  it('refuses something that is not there, rather than pretending', () => {
+    const r = new ModuleRegistry()
+    const res = r.unregister('ghost')
+    expect(res.ok).toBe(false)
+    expect(res.reason).toMatch(/no such module/)
+  })
+
+  it('does NOT dispose — the caller owns the lifecycle it started', async () => {
+    const dispose = vi.fn()
+    const r = new ModuleRegistry()
+    r.register(mod('compaction', { dispose }))
+    r.unregister('compaction')
+    await r.disposeAll()
+    expect(dispose).not.toHaveBeenCalled()
   })
 })

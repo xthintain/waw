@@ -22,9 +22,22 @@ type daemonConfig struct {
 	workspace string
 	token     string
 	agentID   string
-	dialWS    string
+	// dialWS / dialHTTP：二选一。WS 是 web 平台的逆连方式；HTTP 长轮询是 TUI host。
+	// 两者都为空时 daemon 拒绝启动（没有控制面就无从唤醒 worker）。
+	dialWS   string
+	dialHTTP string
 	// idleStop：控制面断开后，多久关闭全部 worker（保留 daemon）。默认 30m。
 	idleStop time.Duration
+}
+
+// controlPlane：把两种传输收敛成「读一帧 + 写一帧 + 关闭」。
+//
+// daemon 的 RPC 分发、worker 唤醒、空闲回收都只依赖这三个动作，因此 WS 逆连与
+// HTTP 长轮询在 supervisor 里是同一条代码路径。
+type controlPlane struct {
+	read  func() ([]byte, error)
+	write frameWriter
+	close func()
 }
 
 // defaultIdleStop：WAW 关闭后保留 worker 的宽限期。
@@ -96,8 +109,8 @@ func runDaemon(cfg daemonConfig) error {
 	if err != nil {
 		return err
 	}
-	if cfg.dialWS == "" {
-		return fmt.Errorf("daemon requires --dial-ws")
+	if cfg.dialWS == "" && cfg.dialHTTP == "" {
+		return fmt.Errorf("daemon requires --dial-ws or --dial-http")
 	}
 	idle := cfg.idleStop
 	if idle <= 0 {
@@ -120,7 +133,7 @@ func runDaemon(cfg daemonConfig) error {
 func (d *daemon) superviseControlPlane(self string) error {
 	backoff := time.Second
 	for {
-		conn, err := dialDaemonWS(d.cfg.dialWS, d.cfg.token, d.daemonAgentID, d.cfg.workspace)
+		cp, err := d.dialControlPlane()
 		if err != nil {
 			// WAW 不在线：保持 daemon 常驻，worker 不启动也不重试拉起。
 			fmt.Fprintf(os.Stderr, "[daemon] control plane unavailable: %v; worker stays stopped\n", err)
@@ -134,11 +147,55 @@ func (d *daemon) superviseControlPlane(self string) error {
 			continue
 		}
 		backoff = time.Second
-		d.frames = &synthFrameWriter{conn: conn}
+		d.frames = cp.write
 		d.onControlPlaneConnected(self)
-		_ = d.serveWS(conn)
-		_ = conn.Close()
+		err = d.serveControlPlane(cp.read)
+		cp.close()
 		d.onControlPlaneDisconnected()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[daemon] control plane disconnected: %v\n", err)
+		}
+	}
+}
+
+// dialControlPlane：按配置选传输。HTTP 传输在这里完成注册，所以「连上」的含义
+// 对两种传输一致：注册成功且首帧可读。
+func (d *daemon) dialControlPlane() (*controlPlane, error) {
+	if d.cfg.dialHTTP != "" {
+		tr, err := newHTTPTransport(d.cfg.dialHTTP, d.cfg.token, d.daemonAgentID, d.cfg.workspace)
+		if err != nil {
+			return nil, err
+		}
+		if err := tr.register(); err != nil {
+			tr.close()
+			return nil, err
+		}
+		tr.start()
+		return &controlPlane{read: tr.nextFrame, write: tr, close: tr.close}, nil
+	}
+	conn, err := dialDaemonWS(d.cfg.dialWS, d.cfg.token, d.daemonAgentID, d.cfg.workspace)
+	if err != nil {
+		return nil, err
+	}
+	return &controlPlane{
+		read:  wsReadFn(conn),
+		write: &synthFrameWriter{conn: conn},
+		close: func() { _ = conn.Close() },
+	}, nil
+}
+
+// wsReadFn：把 WS 连接包装成逐帧读取。控制面若误发「长度前缀 + JSON」整包，这里
+// 与 worker 侧一样做兼容拆包。
+func wsReadFn(conn *websocket.Conn) func() ([]byte, error) {
+	return func() ([]byte, error) {
+		mt, data, err := conn.ReadMessage()
+		if err != nil {
+			return nil, err
+		}
+		if mt != websocket.BinaryMessage && mt != websocket.TextMessage {
+			return nil, fmt.Errorf("unexpected ws message type %d", mt)
+		}
+		return unwrapWSPayload(data), nil
 	}
 }
 
@@ -298,7 +355,12 @@ func (d *daemon) startWorker(self string) error {
 		"--workspace", d.cfg.workspace,
 		"--token", d.cfg.token,
 		"--agent-id", d.cfg.agentID,
-		"--dial-ws", d.cfg.dialWS,
+	}
+	// worker 与控制面用同一种传输，否则 daemon 与 worker 会各自连一个平面。
+	if d.cfg.dialHTTP != "" {
+		args = append(args, "--dial-http", d.cfg.dialHTTP)
+	} else {
+		args = append(args, "--dial-ws", d.cfg.dialWS)
 	}
 	cmd := exec.Command(self, args...)
 	cmd.Stdout = os.Stdout
@@ -378,18 +440,9 @@ func (d *daemon) stopWorker() bool {
 	return true
 }
 
-// serveWS：daemon 的命令服务，复用帧协议。
-func (d *daemon) serveWS(conn *websocket.Conn) error {
-	return serveReaderLoop(func() ([]byte, error) {
-		mt, data, err := conn.ReadMessage()
-		if err != nil {
-			return nil, err
-		}
-		if mt != websocket.BinaryMessage && mt != websocket.TextMessage {
-			return nil, fmt.Errorf("unexpected ws message type %d", mt)
-		}
-		return unwrapWSPayload(data), nil
-	}, func(frame []byte) error {
+// serveControlPlane：daemon 的命令服务，复用帧协议（WS / HTTP 共用）。
+func (d *daemon) serveControlPlane(readFn func() ([]byte, error)) error {
+	return serveReaderLoop(readFn, func(frame []byte) error {
 		var req request
 		if err := json.Unmarshal(frame, &req); err != nil {
 			q := "invalid json"

@@ -96,6 +96,17 @@ export function createHostSession(config?: AppConfig): HostSession {
       addServer: (draft) =>
         feed.addPlugin?.(draft) ?? Promise.resolve({ ok: false, reason: 'no hub' }),
       modules: (name) => feed.pluginModules?.(name) ?? EMPTY_MODULE_HANDLE,
+      // Same bundle the TUI hands in: the host owns the kernel, so a plugin's
+      // sections and event subscription work identically in both modes.
+      services: (name) => ({
+        ...feed.pluginServices?.(name),
+        events: {
+          on: (type, fn) =>
+            feed.subscribe((e) => {
+              if (type === '*' || e.type === type) fn(e)
+            }),
+        },
+      }),
       tools: (name) => feed.pluginTools?.(name) ?? EMPTY_TOOL_HANDLE,
       removeStages: (name) => feed.dropPluginStages?.(name),
       removeServers: (name) => {

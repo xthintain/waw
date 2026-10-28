@@ -2,14 +2,25 @@
  * HTTP + SSE host for agent-desktop.
  *
  *   GET  /health
- *   GET  /events          (text/event-stream of AgentEvent)
- *   POST /run             { prompt }
- *   POST /queue           { text }
- *   POST /respond         { id, answer }
- *   POST /cancel
+ *   GET  /events          (text/event-stream; `?after=<seq>` or Last-Event-ID replays)
+ *   POST /run             { prompt, sessionId?, modelId?, provider?, reasoningEffort?, attachmentIds? }
+ *   POST /attachments     raw bytes (`?filename=`; Content-Type declares the type)
+ *   GET  /attachments     stored attachment index
+ *   GET  /attachments/:id the stored bytes
+ *   DELETE /attachments/:id
+ *   POST /queue           { text, sessionId? }
+ *   POST /respond         { id, answer, sessionId? }
+ *   GET  /present/:hitlId/:itemId  gallery card preview (fenced, request-scoped)
+ *   POST /cancel          { sessionId? }
  *   POST /new-session     { projectId?, title? } — allocates id + meta row
- *   POST /compact
- *   POST /reasoning       { effort }
+ *   POST /compact         { sessionId? }
+ *   POST /reasoning       { effort, sessionId? }
+ *   GET  /sessions/history  { id, limit?, before? } — backwards pagination
+ *   GET  /workflow/templates     stored graphs
+ *   POST /workflow/templates     { name, description?, prompt, resources? } — save
+ *   GET  /workflow/runs          ?sessionId= (in-memory, newest first)
+ *   POST /workflow/run           { templateId | prompt, sessionId?, resources? }
+ *   POST /workflow/runs/cancel   { runId }
  *   GET  /modules
  *   POST /modules         { id, enabled }
  *   GET  /tools
@@ -25,6 +36,10 @@
  *   POST /workspace       { location } — ssh://host/path, or empty to clear
  *   POST /remote/home     { host } — remote $HOME via waw-remote-agent RPC
  *   POST /remote/list-dir { host, path } — list remote dir via RPC
+ *   POST /remote/agents/register  { agentId, token, workspace?, hostname? }
+ *   GET  /remote/agents/poll      ?agentId=&token=&wait=  — long poll for RPC
+ *   POST /remote/agents/reply     { agentId, token, responses[] }
+ *   GET  /remote/agents           online agents (loopback UI)
  *   GET  /ssh/discover    scan ~/.ssh/config + private keys; upsert hosts into meta.sqlite
  *   GET  /ssh/settings    profile + passphrase + known hosts from meta.sqlite
  *   POST /ssh/settings    { profile?, passphrase? } — auto-persist from desktop
@@ -32,7 +47,9 @@
  *   POST /projects        MetaProject upsert
  *   POST /projects/delete { id, deleteSessions?: boolean }
  *   POST /meta/sync       rebuild session meta from JSONL headers
- *   POST /resume          { id }  — loads JSONL body (lazy)
+ *   POST /resume          { id, continue?, modelId?, reasoningEffort? } — loads JSONL body (lazy);
+ *                         `continue: true` also continues the stopped turn
+ *   POST /regenerate      { sessionId?, modelId?, reasoningEffort? } — re-run the last user turn
  *   GET  /llm
  *   POST /llm             applyLlm patch
  *   POST /llm/probe-models  { baseUrl, apiKey?, wireFormat?, authStrategy? }
@@ -41,13 +58,19 @@
  * Default listen: 127.0.0.1:5191 (WAW_TUI_HOST_PORT).
  */
 import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHostSession } from './session.js'
+import { EventHub, type HostFrame } from './event-hub.js'
+import { BodyTooLargeError, cors, readBody, readJson, sendJson } from './http-io.js'
+import { handleRemoteRoutes } from './remote-routes.js'
+import { handleWorkflowRoutes, type WorkflowModuleApi } from './workflow-routes.js'
+import type { RemoteAgentHub } from '../remote/hub.js'
 import type { Reasoning } from '../ui-state/model.js'
 import { probeRemoteModels, type LlmAuthStrategy, type LlmWireFormat } from '@waw/llm-compat'
-import { loadConfig, type ConfigPatch } from '../config/index.js'
+import { loadConfig, repairPersistedProviders, type ConfigPatch } from '../config/index.js'
 import { parseRemoteLocation, setActiveWorkspace } from '../agent/remote-binding.js'
 import { discoverLocalSsh } from './ssh-discover.js'
 
@@ -87,7 +110,16 @@ async function hydrateBridgePassphrase(): Promise<void> {
     /* bridge optional at boot */
   }
 }
-import { deleteSessionFile } from '../local/history.js'
+import { deleteSessionFile, loadSession, pageBlocks } from '../local/history.js'
+import {
+  ATTACHMENT_POLICY,
+  AttachmentError,
+  deleteAttachment,
+  isAttachmentId,
+  listAttachments,
+  loadAttachment,
+  saveAttachment,
+} from '../local/attachments.js'
 import {
   deleteMetaProject,
   deleteMetaSession,
@@ -107,18 +139,32 @@ import {
 
 const PORT = Number(process.env.WAW_TUI_HOST_PORT || 5191)
 const HOST = process.env.WAW_TUI_HOST_BIND || '127.0.0.1'
+// Before the first loadConfig: drop ccs-claude aliases stored on a non-Anthropic
+// row so the next request cannot select that 404 combo. No-op when nothing changed.
+repairPersistedProviders()
 const configDir = loadConfig().configDir
 /** Identifies this process. A desktop event stream from an older process will not match. */
 const INSTANCE = `${process.pid}-${Date.now()}`
 
 const session = createHostSession()
 const sseClients = new Set<ServerResponse>()
+/**
+ * Sequence numbers + replay + delta coalescing. The desktop reconnects with
+ * `?after=<last seq>` (or the standard `Last-Event-ID` header) and gets the turn
+ * it missed instead of starting from "now".
+ */
+const hub = new EventHub()
 
-function writeSse(res: ServerResponse, event: unknown): void {
-  res.write(`data: ${JSON.stringify(event)}\n\n`)
+function writeSse(res: ServerResponse, event: unknown, seq?: number): void {
+  res.write(`${seq === undefined ? '' : `id: ${seq}\n`}data: ${JSON.stringify(event)}\n\n`)
 }
 
-function broadcastSse(event: unknown): void {
+function writeFrame(res: ServerResponse, frame: HostFrame): void {
+  writeSse(res, frame.event, frame.seq)
+}
+
+/** A ping is liveness, not conversation state: it is not buffered or replayed. */
+function broadcastPing(event: unknown): void {
   for (const res of sseClients) {
     try {
       writeSse(res, event)
@@ -129,44 +175,24 @@ function broadcastSse(event: unknown): void {
 }
 
 session.subscribe((event) => {
-  broadcastSse(event)
+  hub.publish(event)
 })
 
-setInterval(() => {
-  broadcastSse({ type: 'host', state: 'ready', instance: INSTANCE })
-}, 4_000).unref()
+const pingTimer = setInterval(() => {
+  broadcastPing({ type: 'host', state: 'ready', instance: INSTANCE })
+}, 4_000)
+pingTimer.unref()
 
-function cors(res: ServerResponse): void {
-  res.setHeader('Access-Control-Allow-Origin', '*')
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+/** Attachment bytes for a download; the name is only a hint for the client. */
+function contentDisposition(filename: string): string {
+  const ascii = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
+  return `inline; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = []
-  for await (const chunk of req) chunks.push(Buffer.from(chunk))
-  if (chunks.length === 0) return {}
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
-  } catch {
-    return {}
-  }
-}
-
-function sendJson(
-  res: ServerResponse,
-  status: number,
-  body: unknown,
-  extra?: Record<string, string>,
-): void {
-  cors(res)
-  const raw = JSON.stringify(body)
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(raw),
-    ...extra,
-  })
-  res.end(raw)
+/** A request from this machine: the only peer the control plane admits untokened. */
+function isLoopback(req: IncomingMessage): boolean {
+  const address = req.socket.remoteAddress ?? ''
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -183,8 +209,143 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   await session.ready
   const feed = session.feed
 
+  // ---- remote agent control plane ---------------------------------------
+  // The hub belongs to the bundled `remote` module; switching it off removes
+  // the routes' backing and the endpoint answers 503 rather than pretending.
+  if (
+    await handleRemoteRoutes(req, res, url, {
+      hub: () => feed.moduleApi<{ hub: RemoteAgentHub }>('remote')?.hub,
+      hubToken: process.env.WAW_TUI_REMOTE_HUB_TOKEN ?? '',
+      loopback: isLoopback(req),
+    })
+  ) {
+    return
+  }
+
+  // ---- workflow panel ---------------------------------------------------
+  // Templates and runs belong to the bundled `workflow` module. With it off the
+  // routes answer 503, because disabling it has already cancelled the runs.
+  if (
+    await handleWorkflowRoutes(req, res, url, {
+      api: () => feed.moduleApi<WorkflowModuleApi>('workflow'),
+      currentSessionId: () => feed.currentSessionId?.() ?? undefined,
+    })
+  ) {
+    return
+  }
+
   if (req.method === 'GET' && path === '/health') {
     sendJson(res, 200, { ok: true, ready: true, instance: INSTANCE }, { Connection: 'close' })
+    return
+  }
+
+  // ---- attachments ------------------------------------------------------
+  // The web agent's upload flow (init → PUT → complete) exists to talk to
+  // object storage. There is no second hop here, so the host takes the bytes in
+  // one request and answers with the stored record; SHA-256 dedupe is the same.
+  if (req.method === 'POST' && path === '/attachments') {
+    const filename = url.searchParams.get('filename') ?? ''
+    let data: Buffer
+    try {
+      data = await readBody(req, ATTACHMENT_POLICY.maxFileBytes)
+    } catch (err) {
+      if (err instanceof BodyTooLargeError) {
+        sendJson(res, 413, { ok: false, code: 'too_large', message: err.message })
+        return
+      }
+      sendJson(res, 400, { ok: false, message: 'upload failed' })
+      return
+    }
+    const header = req.headers['content-type']
+    try {
+      const saved = await saveAttachment(configDir, {
+        filename,
+        contentType: typeof header === 'string' ? header : undefined,
+        data,
+      })
+      sendJson(res, 200, { ok: true, deduped: saved.deduped, attachment: saved.attachment })
+    } catch (err) {
+      if (err instanceof AttachmentError) {
+        sendJson(res, err.code === 'too_large' ? 413 : 400, {
+          ok: false,
+          code: err.code,
+          message: err.message,
+        })
+        return
+      }
+      throw err
+    }
+    return
+  }
+
+  if (req.method === 'GET' && path === '/attachments') {
+    sendJson(res, 200, { ok: true, attachments: await listAttachments(configDir) })
+    return
+  }
+
+  if (path.startsWith('/attachments/')) {
+    const id = decodeURIComponent(path.slice('/attachments/'.length))
+    if (!isAttachmentId(id)) {
+      sendJson(res, 400, { ok: false, message: 'bad attachment id' })
+      return
+    }
+    if (req.method === 'DELETE') {
+      await deleteAttachment(configDir, id)
+      sendJson(res, 200, { ok: true })
+      return
+    }
+    if (req.method === 'GET') {
+      const found = await loadAttachment(configDir, id)
+      if (!found) {
+        sendJson(res, 404, { ok: false, message: 'attachment not found' })
+        return
+      }
+      const bytes = await readFile(found.path).catch(() => null)
+      if (!bytes) {
+        sendJson(res, 404, { ok: false, message: 'attachment not found' })
+        return
+      }
+      cors(res)
+      res.writeHead(200, {
+        'Content-Type': found.contentType,
+        'Content-Length': bytes.length,
+        'Content-Disposition': contentDisposition(found.filename),
+        'Cache-Control': 'private, max-age=86400, immutable',
+      })
+      res.end(bytes)
+      return
+    }
+  }
+
+  // ---- present gallery assets -------------------------------------------
+  // A `ui::present` card may name a workspace file instead of copying it into
+  // the chat. The feed keeps that path only while the request is parked, so
+  // this route is a preview pipe, not a file server: an unknown or expired
+  // pair is a 404, and the path never leaves the process.
+  if (req.method === 'GET' && path.startsWith('/present/')) {
+    const rest = path.slice('/present/'.length)
+    const slash = rest.indexOf('/')
+    if (slash <= 0) {
+      sendJson(res, 404, { ok: false, message: 'present asset not found' })
+      return
+    }
+    const hitlId = decodeURIComponent(rest.slice(0, slash))
+    const itemId = decodeURIComponent(rest.slice(slash + 1))
+    const asset = feed.presentAsset(hitlId, itemId)
+    const bytes = asset ? await readFile(asset.path).catch(() => null) : null
+    if (!asset || !bytes) {
+      sendJson(res, 404, { ok: false, message: 'present asset not found' })
+      return
+    }
+    cors(res)
+    res.writeHead(200, {
+      'Content-Type': asset.mime,
+      'Content-Length': bytes.length,
+      // The gallery is transient: caching it past the request would outlive the
+      // fence that allowed reading it in the first place.
+      'Cache-Control': 'private, no-store',
+    })
+    res.end(bytes)
     return
   }
 
@@ -195,13 +356,39 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       'Cache-Control': 'no-cache, no-transform',
       Connection: 'keep-alive',
     })
-    writeSse(res, { type: 'host', state: 'ready', instance: INSTANCE })
+    // `?after=` is the explicit form; `Last-Event-ID` is what an EventSource
+    // sends on its own after a reconnect, so honour both.
+    const rawAfter = url.searchParams.get('after') ?? req.headers['last-event-id']
+    const parsedAfter = Number(Array.isArray(rawAfter) ? rawAfter[0] : rawAfter)
+    const after = Number.isFinite(parsedAfter) && parsedAfter > 0 ? Math.floor(parsedAfter) : 0
+    writeSse(res, {
+      type: 'host',
+      state: 'ready',
+      instance: INSTANCE,
+      // The client's new cursor, and whether the replay it asked for could be
+      // complete. `gap: true` means events were dropped — refresh, don't guess.
+      cursor: hub.latestSeq,
+      oldest: hub.oldestSeq,
+      ...(hub.hasGap(after) ? { gap: true } : {}),
+    })
     const snap = feed.metrics?.()
-    if (snap) res.write(`data: ${JSON.stringify({ type: 'metrics', metrics: snap })}\n\n`)
+    if (snap) writeSse(res, { type: 'metrics', metrics: snap })
     const stats = feed.contextStats?.()
-    if (stats) res.write(`data: ${JSON.stringify({ type: 'context_stats', ...stats })}\n\n`)
+    if (stats) writeSse(res, { type: 'context_stats', ...stats })
+    let off = (): void => {}
+    off = hub.subscribe(after, (frame) => {
+      try {
+        writeFrame(res, frame)
+      } catch {
+        off()
+        sseClients.delete(res)
+      }
+    })
     sseClients.add(res)
-    req.on('close', () => sseClients.delete(res))
+    req.on('close', () => {
+      off()
+      sseClients.delete(res)
+    })
     return
   }
 
@@ -586,38 +773,66 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
 
   if (req.method === 'POST' && path === '/run') {
-    const body = (await readJson(req)) as { prompt?: string }
+    const body = (await readJson(req)) as {
+      prompt?: string
+      sessionId?: string
+      modelId?: string
+      model?: string
+      provider?: string
+      reasoningEffort?: string
+      attachmentIds?: unknown
+    }
     const prompt = (body.prompt ?? '').trim()
     if (!prompt) {
       sendJson(res, 400, { ok: false, message: 'prompt required' })
       return
     }
-    feed.run(prompt)
-    const id = feed.currentSessionId?.() ?? undefined
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+    const attachmentIds = Array.isArray(body.attachmentIds)
+      ? body.attachmentIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : []
+    // A run for a conversation this process has never opened continues what is
+    // on disk. An already-open one is left alone: reloading would replace the
+    // history (including a turn in flight) with the older file.
+    if (sessionId && !(feed.hasSession?.(sessionId) ?? false)) {
+      await feed.session?.(sessionId)
+    }
+    feed.run(prompt, {
+      ...(sessionId ? { sessionId } : {}),
+      ...(body.modelId ? { modelId: body.modelId } : {}),
+      ...(body.model ? { model: body.model } : {}),
+      ...(body.provider ? { provider: body.provider } : {}),
+      ...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort as Reasoning } : {}),
+      ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+    })
+    const id = sessionId || (feed.currentSessionId?.() ?? undefined)
     sendJson(res, 200, { ok: true, ...(id ? { id } : {}) })
     return
   }
 
   if (req.method === 'POST' && path === '/queue') {
-    const body = (await readJson(req)) as { text?: string }
-    feed.queue(body.text ?? '')
+    const body = (await readJson(req)) as { text?: string; sessionId?: string }
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId : undefined
+    feed.queue(body.text ?? '', sessionId)
     sendJson(res, 200, { ok: true })
     return
   }
 
   if (req.method === 'POST' && path === '/respond') {
-    const body = (await readJson(req)) as { id?: string; answer?: string }
+    const body = (await readJson(req)) as { id?: string; answer?: string; sessionId?: string }
     if (!body.id) {
       sendJson(res, 400, { ok: false, message: 'id required' })
       return
     }
-    feed.respond(body.id, body.answer ?? '')
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId : undefined
+    feed.respond(body.id, body.answer ?? '', sessionId)
     sendJson(res, 200, { ok: true })
     return
   }
 
   if (req.method === 'POST' && path === '/cancel') {
-    feed.cancel()
+    const body = (await readJson(req)) as { sessionId?: string }
+    feed.cancel(typeof body.sessionId === 'string' ? body.sessionId : undefined)
     sendJson(res, 200, { ok: true })
     return
   }
@@ -647,17 +862,21 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
 
   if (req.method === 'POST' && path === '/compact') {
+    const body = (await readJson(req)) as { sessionId?: string }
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId : undefined
     const result = feed.compactOutcome
-      ? await feed.compactOutcome()
-      : { ok: true, note: '', report: feed.compact?.() ?? null }
+      ? await feed.compactOutcome(sessionId)
+      : { ok: true, note: '', report: feed.compact?.(sessionId) ?? null }
     sendJson(res, 200, result)
     return
   }
 
   if (req.method === 'POST' && path === '/reasoning') {
-    const body = (await readJson(req)) as { effort?: string }
+    const body = (await readJson(req)) as { effort?: string; sessionId?: string }
     const effort = body.effort as Reasoning | undefined
-    if (effort) feed.setReasoning?.(effort)
+    if (effort) {
+      feed.setReasoning?.(effort, typeof body.sessionId === 'string' ? body.sessionId : undefined)
+    }
     sendJson(res, 200, { ok: true })
     return
   }
@@ -674,7 +893,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
 
   if (req.method === 'POST' && path === '/resume') {
-    const body = (await readJson(req)) as { id?: string }
+    const body = (await readJson(req)) as {
+      id?: string
+      continue?: boolean
+      modelId?: string
+      reasoningEffort?: string
+    }
     const id = (body.id ?? '').trim()
     if (!id) {
       sendJson(res, 400, { ok: false, message: 'id required' })
@@ -685,12 +909,74 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       sendJson(res, 404, { ok: false, message: `unknown session: ${id}` })
       return
     }
+    // `continue` is the web agent's `resume`: open the conversation AND finish
+    // the turn that stopped. Opening alone stays the default so the sidebar can
+    // peek at a session without starting a run.
+    const continued = body.continue === true ? ((await feed.resume?.(id)) ?? 'nothing') : undefined
     sendJson(res, 200, {
       ok: true,
       title: loaded.title,
       blocks: loaded.blocks,
       ...(loaded.contextStats ? { contextStats: loaded.contextStats } : {}),
+      ...(continued ? { continued } : {}),
     })
+    return
+  }
+
+  if (req.method === 'POST' && path === '/regenerate') {
+    const body = (await readJson(req)) as {
+      sessionId?: string
+      modelId?: string
+      reasoningEffort?: string
+    }
+    const sessionId =
+      typeof body.sessionId === 'string' && body.sessionId.trim()
+        ? body.sessionId.trim()
+        : undefined
+    const outcome =
+      (await feed.regenerate?.(sessionId, {
+        ...(sessionId ? { sessionId } : {}),
+        ...(body.modelId ? { modelId: body.modelId } : {}),
+        ...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort as Reasoning } : {}),
+      })) ?? 'nothing'
+    if (outcome === 'nothing') {
+      sendJson(res, 409, { ok: false, message: 'no user turn to regenerate' })
+      return
+    }
+    const id = sessionId ?? feed.currentSessionId?.() ?? undefined
+    sendJson(res, 200, { ok: true, ...(id ? { id } : {}) })
+    return
+  }
+
+  if (req.method === 'GET' && path === '/sessions/history') {
+    // Backwards pagination over a stored transcript. `/resume` still returns the
+    // whole thing (the desktop wants the tail on open); this is how a long
+    // conversation reaches further back without re-reading the file per page.
+    const id = (url.searchParams.get('id') ?? '').trim()
+    if (!id) {
+      sendJson(res, 400, { ok: false, message: 'id required' })
+      return
+    }
+    const rawLimit = Number(url.searchParams.get('limit') ?? '')
+    const rawBefore = Number(url.searchParams.get('before') ?? '')
+    try {
+      const file = await loadSession(configDir, id)
+      if (!file) {
+        sendJson(res, 404, { ok: false, message: `unknown session: ${id}` })
+        return
+      }
+      const page = pageBlocks(
+        file.blocks,
+        Number.isFinite(rawLimit) ? rawLimit : 100,
+        Number.isFinite(rawBefore) ? rawBefore : undefined,
+      )
+      sendJson(res, 200, { ok: true, id, ...page })
+    } catch (err) {
+      sendJson(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      })
+    }
     return
   }
 

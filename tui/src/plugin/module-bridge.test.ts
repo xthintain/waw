@@ -191,3 +191,187 @@ describe('unloading a plugin', () => {
     expect(b.installedBy('p')).toEqual([{ pipeline: 'c', stageId: 'shout' }])
   })
 })
+
+describe('a stage that throws', () => {
+  it('does not abort the run — the chain carries on as if it were absent', () => {
+    // A panel someone installed must not be able to kill a turn. The guarded
+    // stage reports the failure and continues with the input it was handed.
+    const chain = stringChain()
+    const b = bridge({ c: chain })
+    b.handle('p').insertStage('c', {
+      id: 'bad',
+      stage: () => {
+        throw new Error('boom')
+      },
+    })
+    expect(chain.run('hi')).toBe('hi')
+    expect(b.stageErrorLog()).toEqual([
+      { plugin: 'p', pipeline: 'c', stageId: 'bad', error: 'boom' },
+    ])
+  })
+
+  it('reports the failure to the host as well', () => {
+    const onStageError = vi.fn()
+    const chain = stringChain()
+    const b = new PluginModuleBridge({
+      registry: registryWith([]),
+      chains: () => ({ c: chain }),
+      onStageError,
+    })
+    b.handle('p').insertStage('c', {
+      id: 'bad',
+      stage: () => {
+        throw 'not an Error'
+      },
+    })
+    chain.run('x')
+    expect(onStageError).toHaveBeenCalledWith({
+      plugin: 'p',
+      pipeline: 'c',
+      stageId: 'bad',
+      error: 'not an Error',
+    })
+  })
+
+  it('keeps the other stages working', () => {
+    const chain = stringChain()
+    const b = bridge({ c: chain })
+    b.handle('p').insertStage('c', {
+      id: 'bad',
+      stage: () => {
+        throw new Error('boom')
+      },
+    })
+    b.handle('p').insertStage('c', { ...shouter, id: 'good' })
+    expect(chain.run('hi')).toBe('HI')
+  })
+})
+
+describe('declaring a module', () => {
+  it('registers it and shows it in the module list', () => {
+    const r = registryWith(['llm'])
+    const b = bridge({}, r)
+    const res = b.handle('p').declare({ id: 'telemetry', summary: 'sends spans' })
+    expect(res).toEqual({ ok: true })
+    expect(b.handle('q').modules()).toContainEqual({
+      id: 'telemetry',
+      required: false,
+      enabled: true,
+      summary: 'sends spans',
+    })
+    expect(b.modulesDeclaredBy('p')).toEqual(['telemetry'])
+  })
+
+  it('forces required: false, so the user can always unload the plugin', () => {
+    const r = registryWith([])
+    const b = bridge({}, r)
+    // `required` is not even on the declaration type; a JS plugin passing it
+    // anyway must not be able to make itself unremovable. Passing through a
+    // variable (not a literal) keeps the excess property out of the type check —
+    // which is exactly the situation a plain `.mjs` plugin is in.
+    const declaration = { id: 'sticky', summary: 'x', required: true }
+    b.handle('p').declare(declaration)
+    expect(r.list()[0]?.required).toBe(false)
+    expect(r.unregister('sticky')).toEqual({ ok: true })
+  })
+
+  it('carries `owns`, `needs` and the api through', () => {
+    const r = registryWith(['llm'])
+    const b = bridge({}, r)
+    const api = { ping: () => 'pong' }
+    b.handle('p').declare({
+      id: 'telemetry',
+      summary: 'spans',
+      needs: ['llm'],
+      owns: { tools: ['telemetry::span'], promptSections: ['telemetry'] },
+      api,
+    })
+    expect(r.ownerOfTool('telemetry::span')).toBe('telemetry')
+    expect(r.ownerOfPromptSection('telemetry')).toBe('telemetry')
+    expect(r.get<typeof api>('telemetry')).toBe(api)
+    expect(r.validate()).toEqual([])
+  })
+
+  it('refuses a duplicate id and remembers the refusal', () => {
+    const r = registryWith(['llm'])
+    const b = bridge({}, r)
+    const res = b.handle('p').declare({ id: 'llm', summary: 'second llm' })
+    expect(res.ok).toBe(false)
+    expect(res.reason).toMatch(/already registered/)
+    expect(b.refusalLog()).toEqual([
+      {
+        plugin: 'p',
+        pipeline: 'modules',
+        stageId: 'llm',
+        reason: 'module already registered: llm',
+      },
+    ])
+  })
+
+  it('runs init/start through the registry like any other module', async () => {
+    const r = registryWith([])
+    const b = bridge({}, r)
+    const calls: string[] = []
+    b.handle('p').declare({
+      id: 'telemetry',
+      summary: 'spans',
+      init: () => void calls.push('init'),
+      start: () => void calls.push('start'),
+    })
+    await r.initAll()
+    await r.startAll()
+    expect(calls).toEqual(['init', 'start'])
+  })
+})
+
+describe('unloading a plugin that declared modules', () => {
+  it('unregisters them in reverse order and runs their teardown', () => {
+    const r = registryWith([])
+    const b = bridge({}, r)
+    const order: string[] = []
+    b.handle('p').declare({
+      id: 'base',
+      summary: 'base',
+      dispose: () => void order.push('base'),
+    })
+    b.handle('p').declare({
+      id: 'top',
+      summary: 'top',
+      needs: ['base'],
+      dispose: () => void order.push('top'),
+    })
+    b.removeAllFor('p')
+    // Reverse order matters: the registry refuses removing a module an enabled
+    // module still needs, so `base` must go last.
+    expect(order).toEqual(['top', 'base'])
+    expect(r.has('base')).toBe(false)
+    expect(r.has('top')).toBe(false)
+    expect(b.modulesDeclaredBy('p')).toEqual([])
+  })
+
+  it('swallows a throwing teardown, so one plugin cannot strand the rest', () => {
+    const r = registryWith([])
+    const b = bridge({}, r)
+    const other = vi.fn()
+    b.handle('p').declare({
+      id: 'bad',
+      summary: 'bad',
+      dispose: () => {
+        throw new Error('teardown failed')
+      },
+    })
+    b.handle('p').declare({ id: 'good', summary: 'good', dispose: other })
+    expect(() => b.removeAllFor('p')).not.toThrow()
+    expect(other).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves modules declared by another plugin alone', () => {
+    const r = registryWith([])
+    const b = bridge({}, r)
+    b.handle('mine').declare({ id: 'mine-mod', summary: 'x' })
+    b.handle('theirs').declare({ id: 'their-mod', summary: 'y' })
+    b.removeAllFor('mine')
+    expect(r.has('mine-mod')).toBe(false)
+    expect(r.has('their-mod')).toBe(true)
+  })
+})

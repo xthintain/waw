@@ -50,6 +50,81 @@ export interface PluginCapabilities {
   extras: boolean
 }
 
+/**
+ * Contribute a prompt section.
+ *
+ * A section is a named block of instructions the prompt pipeline may include. The
+ * `prompt` module owns `agents`; a plugin adds its own id (and, if it wants the
+ * section gated by a switch, declares a module whose `owns.promptSections` names
+ * it). Passing `null` removes it — which is what unload does anyway, but a plugin
+ * that only wants its block on during a task needs the explicit form.
+ */
+export interface PluginPromptHandle {
+  section(id: string, text: string | null): { ok: boolean; reason?: string }
+  sections(): Record<string, string>
+}
+
+/**
+ * A plugin's own key/value store.
+ *
+ * Per plugin, in the plugin directory, so state survives a restart without a
+ * plugin having to find or own a path. JSON values only: this is a configuration
+ * shelf, not a database.
+ */
+export interface PluginStoreHandle {
+  get<T = unknown>(key: string): Promise<T | undefined>
+  set(key: string, value: unknown): Promise<{ ok: boolean; reason?: string }>
+  delete(key: string): Promise<void>
+  all(): Promise<Record<string, unknown>>
+}
+
+/**
+ * Timers the host clears on unload.
+ *
+ * A plugin that schedules work must not keep firing after it is switched off. The
+ * host tracks every timer made here and clears them when the plugin unloads, so
+ * this is the RIGHT way to be periodic — a bare `setInterval` in a plugin file
+ * outlives the plugin.
+ */
+export interface PluginTimers {
+  timeout(fn: () => void, ms: number): () => void
+  interval(fn: () => void, ms: number): () => void
+}
+
+/** The agent's event stream, as a plugin sees it. */
+export interface PluginEvents {
+  /**
+   * Observe events. `type` is the event's `type` field (`'block'`, `'hitl'`, …)
+   * or `'*'` for all of them. Returns an unsubscribe function.
+   *
+   * Observation only: an event handler cannot rewrite what the UI sees. Rewriting
+   * is what `eventOut` is for, and that is a pipeline stage with a return value.
+   */
+  on(type: string, fn: (event: unknown) => void): () => void
+}
+
+export interface PluginLlmInfo {
+  model: string
+  provider?: string
+  wireFormat?: string
+}
+
+export interface PluginSessionInfo {
+  sessionId?: string
+  title?: string
+  messages: number
+}
+
+/** What the host supplies for the non-UI half of the API, per plugin. */
+export interface PluginServices {
+  prompt: PluginPromptHandle
+  store: PluginStoreHandle
+  timers: PluginTimers
+  events: PluginEvents
+  llm?: () => PluginLlmInfo | null
+  session?: () => PluginSessionInfo | null
+}
+
 export interface PluginApi {
   /** The name this plugin was loaded from (its file, without the extension). */
   readonly name: string
@@ -87,6 +162,18 @@ export interface PluginApi {
    * but could not sit between the LLM's stream and the screen.
    */
   modules: ModuleHandle
+  /** Contribute prompt sections. */
+  prompt: PluginPromptHandle
+  /** This plugin's own persisted key/value state. */
+  store: PluginStoreHandle
+  /** Timers the host clears when the plugin unloads. */
+  timers: PluginTimers
+  /** The agent's event stream, observation only. */
+  events: PluginEvents
+  /** Which model this session is running — or `null` when the host has none. */
+  llm: { info(): PluginLlmInfo | null }
+  /** The current session's identity, for a plugin that labels or indexes it. */
+  session: { info(): PluginSessionInfo | null }
 }
 
 const DEFAULT_CAPS: PluginCapabilities = {
@@ -95,6 +182,49 @@ const DEFAULT_CAPS: PluginCapabilities = {
   servers: true,
   ui: true,
   extras: false,
+}
+
+/**
+ * The honest fallbacks.
+ *
+ * A plugin should not have to branch on which half of the host it is running in:
+ * every member of the API is present, and one the host cannot honour says so
+ * instead of throwing. The two exceptions are `timers` (real timers are real
+ * timers — the host only adds tracking) and `events` (an unsubscribing no-op is
+ * indistinguishable from observing a stream that never emits, which is what a
+ * host without a feed has).
+ */
+const NO_PROMPT: PluginPromptHandle = {
+  section: (id) => ({
+    ok: false,
+    reason: `this host has no prompt pipeline, so section ${id} was not added`,
+  }),
+  sections: () => ({}),
+}
+
+const NO_STORE: PluginStoreHandle = {
+  get: async () => undefined,
+  set: async () => ({ ok: false, reason: 'this host has no writable plugin directory' }),
+  delete: async () => undefined,
+  all: async () => ({}),
+}
+
+const GLOBAL_TIMERS: PluginTimers = {
+  timeout: (fn, ms) => {
+    const t = setTimeout(fn, ms)
+    // Never hold the process open for a plugin's timer.
+    if (typeof t.unref === 'function') t.unref()
+    return () => clearTimeout(t)
+  },
+  interval: (fn, ms) => {
+    const t = setInterval(fn, ms)
+    if (typeof t.unref === 'function') t.unref()
+    return () => clearInterval(t)
+  },
+}
+
+const NO_EVENTS: PluginEvents = {
+  on: () => () => undefined,
 }
 
 /** Build the API one plugin talks to. */
@@ -107,8 +237,11 @@ export function createPluginApi(deps: {
   ) => Promise<{ ok: boolean; reason?: string }>
   tools: ToolHandle
   modules: ModuleHandle
+  /** The non-UI half. Absent members fall back to the honest no-ops above. */
+  services?: Partial<PluginServices>
   capabilities?: Partial<PluginCapabilities>
 }): PluginApi {
+  const services = deps.services ?? {}
   return {
     name: deps.name,
     capabilities: { ...DEFAULT_CAPS, ...deps.capabilities },
@@ -120,5 +253,11 @@ export function createPluginApi(deps: {
     addServer: (draft) => deps.addServer(draft),
     tools: deps.tools,
     modules: deps.modules,
+    prompt: services.prompt ?? NO_PROMPT,
+    store: services.store ?? NO_STORE,
+    timers: services.timers ?? GLOBAL_TIMERS,
+    events: services.events ?? NO_EVENTS,
+    llm: { info: () => services.llm?.() ?? null },
+    session: { info: () => services.session?.() ?? null },
   }
 }

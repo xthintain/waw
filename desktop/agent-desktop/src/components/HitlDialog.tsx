@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from 'react'
 import { tuiRespond } from '../agent/tui-bridge'
 import { clearPendingHitl, getPendingHitl, subscribeHitl } from '../agent/hitl-store'
+import { PresentGallery } from './PresentGallery'
 
 export function HitlDialog() {
   const pending = useSyncExternalStore(subscribeHitl, getPendingHitl, getPendingHitl)
@@ -8,13 +9,17 @@ export function HitlDialog() {
   const [busy, setBusy] = useState(false)
 
   if (!pending) return null
+  // A gallery is answered by cards, not by typing a sentence.
+  if (pending.present) return <PresentGallery pending={pending} />
 
   const submit = async () => {
     const text = (answer.trim() || pending.suggest || '').trim()
     if (!text || busy) return
     setBusy(true)
     try {
-      await tuiRespond(pending.id, text)
+      const ok = await tuiRespond(pending.id, text)
+      // Keep the dialog while the host has not accepted the answer.
+      if (!ok) return
       clearPendingHitl(pending.id)
       setAnswer('')
     } finally {
@@ -55,7 +60,8 @@ export function HitlDialog() {
                 void (async () => {
                   setBusy(true)
                   try {
-                    await tuiRespond(pending.id, pending.suggest || '')
+                    const ok = await tuiRespond(pending.id, pending.suggest || '')
+                    if (!ok) return
                     clearPendingHitl(pending.id)
                     setAnswer('')
                   } finally {

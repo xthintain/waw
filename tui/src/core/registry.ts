@@ -20,7 +20,7 @@
  * Enforcing it per-caller is how programs end up booting without an LLM and
  * failing three screens later with an unrelated error.
  */
-import type { Module, ModuleCtx, ModuleId, ModuleMeta } from './module.js'
+import type { Module, ModuleCtx, ModuleId, ModuleMeta, ModuleOwns } from './module.js'
 
 /** A registered module and its current switch. */
 interface Entry<T = unknown> {
@@ -35,6 +35,8 @@ export interface ModuleStatus {
   summary: string
   /** Modules this one declared, whether or not they are present. */
   needs: ModuleId[]
+  /** What this module claims, when it claims anything. */
+  owns?: ModuleOwns
 }
 
 /**
@@ -54,6 +56,8 @@ export class ModuleRegistry {
   private readonly disposers: Array<() => void | Promise<void>> = []
   private readonly logLines: string[] = []
   private started = false
+  /** Whether a boot set has already been taken on — see `adopt`. */
+  private adopted = false
 
   /**
    * Declare a module. Enabled unless `enabled` says otherwise.
@@ -120,32 +124,124 @@ export class ModuleRegistry {
 
   /** Every module, in registration order. */
   list(): ModuleStatus[] {
-    return [...this.entries.values()].map((e) => ({
-      id: e.module.meta.id,
-      required: e.module.meta.required,
-      enabled: e.enabled,
-      summary: e.module.meta.summary,
-      needs: e.module.meta.needs ?? [],
-    }))
+    return [...this.entries.values()].map((e) => {
+      const owns = e.module.meta.owns
+      return {
+        id: e.module.meta.id,
+        required: e.module.meta.required,
+        enabled: e.enabled,
+        summary: e.module.meta.summary,
+        needs: e.module.meta.needs ?? [],
+        // Only when claimed: an empty object would draw as a row with nothing
+        // behind it, and every existing caller compares these snapshots.
+        ...(owns && Object.keys(owns).length > 0 ? { owns } : {}),
+      }
+    })
   }
 
   /**
-   * Take on every module another registry holds, and its enable/disable flags.
+   * Which module owns `tool`, if any.
+   *
+   * Scanned per call rather than indexed at registration time because modules
+   * arrive LATER than the composition that asks (`adopt`), so an index built at
+   * construction would answer for an empty set forever. The list is tiny, and
+   * the alternative is one more thing to keep in step.
+   *
+   * An absent owner means "nobody claimed it" — NOT "disabled". The caller must
+   * treat that as available; conflating the two would hide every built-in tool
+   * the moment a module system existed but claimed nothing.
+   */
+  ownerOfTool(tool: string): ModuleId | undefined {
+    return this.ownerOf((meta) => meta.owns?.tools, tool)
+  }
+
+  /** Which module owns a pipeline, if any. */
+  ownerOfPipeline(pipeline: string): ModuleId | undefined {
+    return this.ownerOf((meta) => meta.owns?.pipelines, pipeline)
+  }
+
+  /** Which module contributes a prompt section, if any. */
+  ownerOfPromptSection(section: string): ModuleId | undefined {
+    return this.ownerOf((meta) => meta.owns?.promptSections, section)
+  }
+
+  /** Which module draws a UI surface, if any. */
+  ownerOfUi(surface: string): ModuleId | undefined {
+    return this.ownerOf((meta) => meta.owns?.ui, surface)
+  }
+
+  /**
+   * Remove a module.
+   *
+   * Refused for `required` modules and for any module an ENABLED module still
+   * needs — the same two rules `setEnabled` enforces, because removal is the
+   * stronger form of the same act and must not have a weaker gate.
+   *
+   * This does NOT dispose: the caller owns the lifecycle it started, and a
+   * synchronous remove that awaited a plugin's teardown would be a different
+   * contract. It is the plugin bridge's job to unload what it declared.
+   */
+  unregister(id: ModuleId): { ok: boolean; reason?: string } {
+    const e = this.entries.get(id)
+    if (!e) return { ok: false, reason: `no such module: ${id}` }
+    if (e.module.meta.required) return { ok: false, reason: `${id} is required` }
+    const dependents = [...this.entries.values()].filter(
+      (o) => o.enabled && o.module.meta.id !== id && o.module.meta.needs?.includes(id),
+    )
+    if (dependents.length > 0) {
+      return {
+        ok: false,
+        reason: `${id} is needed by ${dependents.map((d) => d.module.meta.id).join(', ')}`,
+      }
+    }
+    this.entries.delete(id)
+    return { ok: true }
+  }
+
+  private ownerOf(
+    pick: (meta: ModuleMeta) => readonly string[] | undefined,
+    value: string,
+  ): ModuleId | undefined {
+    for (const e of this.entries.values()) {
+      if (pick(e.module.meta)?.includes(value)) return e.module.meta.id
+    }
+    return undefined
+  }
+
+  /**
+   * Take on the module set another registry holds.
    *
    * Why not just replace the object: the composition holds THIS registry by
    * reference, and the chains a plugin inserted into were resolved against it.
    * Swapping the object would leave the old one in the composition's hands and
    * the new one in nobody's — two module sets, one of them invisible.
    *
-   * Refuses if this registry is not empty. A merge would raise the question of
-   * which side wins on a clash, and there is no good answer: the caller either
-   * has a set already (in which case adopting is a mistake) or does not.
+   * TAKE ON, NOT REPLACE — because this registry is no longer empty when the boot
+   * set arrives. A bundled mechanism declares its module while the composition is
+   * being built (before the manager's file has even been read), and its `api` is a
+   * LIVE object (the scheduler's timers). The boot set can describe that module's
+   * switch but cannot supply its implementation, so for an id both sides know the
+   * rule is: keep the module built here, take the manager's enabled/disabled
+   * decision. An id only the boot set has is added — that is the manager extending
+   * the program. An id only this registry has is KEPT: a compiled-in mechanism
+   * cannot be removed by omission, and dropping it would leave its tools with no
+   * owner, which the gate reads as "always offered" — the opposite of the intent.
+   *
+   * Refuses a second adoption. A React double-invoke in dev must not be able to
+   * rearrange a running program's modules; that was the original reason for the
+   * emptiness check and it is now tracked explicitly.
    */
   adopt(other: ModuleRegistry): void {
-    if (this.entries.size > 0) {
-      throw new Error('cannot adopt into a registry that already holds modules')
+    if (this.adopted) throw new Error('cannot adopt a module set twice')
+    this.adopted = true
+    for (const [id, incoming] of other.entries) {
+      const mine = this.entries.get(id)
+      if (mine) {
+        mine.enabled = incoming.enabled
+        continue
+      }
+      this.entries.set(id, incoming)
     }
-    for (const [id, e] of other.entries) this.entries.set(id, e)
   }
 
   /**

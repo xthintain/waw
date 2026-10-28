@@ -2,7 +2,7 @@ import { buildAuthHeaders } from '../auth'
 import { prepareMessagesForWire } from '../flatten-tool-history'
 import { buildUpstreamUrl } from '../endpoint'
 import { captureSseResponse } from '../debug/sse-capture'
-import { MAX_OUTPUT_TOKENS } from '../limits'
+import { MAX_OUTPUT_TOKENS, httpErrorBodyText } from '../limits'
 import { applyReasoningToBody } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
 import {
@@ -71,7 +71,7 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
     if (!res.ok || !res.body) {
       const errText = await res.text().catch(() => '')
       throw new Error(
-        `Anthropic LLM failed: ${res.status} ${res.statusText}${errText ? ` · ${errText.slice(0, 200)}` : ''}`,
+        `Anthropic LLM failed: ${res.status} ${res.statusText}${errText ? ` · ${httpErrorBodyText(errText)}` : ''}`,
       )
     }
 

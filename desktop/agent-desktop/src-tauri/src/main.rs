@@ -7,9 +7,17 @@ fn main() {
   // candidate update — the window blinks. Drop the module before GTK starts so
   // this process uses im-wayland / text-input-v3 and the compositor places it.
   #[cfg(target_os = "linux")]
-  if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-    // Safety: this is the first thing main does, before GTK or any other thread.
-    unsafe { std::env::remove_var("GTK_IM_MODULE") }
+  {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+      // Safety: this is the first thing main does, before GTK or any other thread.
+      unsafe {
+        std::env::remove_var("GTK_IM_MODULE");
+      }
+    }
+    // WebKitGTK's DMABUF renderer can wedge or abort the Wayland connection
+    // ("Error 71"). `~/.config/waw/desktop.json` decides whether to take the
+    // faster path; this must run before the webview creates its surface.
+    agent_desktop_lib::prefs::apply_graphics_env();
   }
   agent_desktop_lib::run();
 }

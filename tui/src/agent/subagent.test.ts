@@ -177,7 +177,8 @@ describe('cmd::scheduler in the desktop runtime', () => {
     expect(cancelled.removed).toBe(true)
     const after = json(await c.executor.call('cmd::scheduler', { action: 'list' }, ctx))
     expect(after.count).toBe(0)
-    c.scheduler.dispose()
+    // The mechanism is a plugin now: unloading it takes its timers away.
+    c.bundled.dispose()
   })
 
   it('requires a task and a time', async () => {

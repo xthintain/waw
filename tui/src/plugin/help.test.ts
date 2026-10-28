@@ -14,6 +14,7 @@
  * against a recording api, which is the part that has nothing to do with ink.
  */
 import { describe, expect, it } from 'vitest'
+import { PIPELINE_LIST } from '../core/pipeline-names.js'
 import { createPluginApi } from './api.js'
 import { EMPTY_MODULE_HANDLE } from './loader.js'
 import { EMPTY_TOOL_HANDLE } from './tool-handle.js'
@@ -84,10 +85,12 @@ describe('the documented api surface', () => {
 })
 
 describe('the pipelines and mount values it lists', () => {
-  it('names the chains the composition actually exposes', () => {
-    // `itemToBlock` and `toolCall` are built in composition.ts; if one is renamed
-    // the help would send authors after a pipeline that no longer exists.
-    expect(PLUGIN_PIPELINES.map((p) => p.name).sort()).toEqual(['itemToBlock', 'toolCall'])
+  it('names exactly the chains `core/pipeline-names.ts` declares, in order', () => {
+    // The help is what an author reads; `PIPELINE_LIST` is what the bridge
+    // resolves against. A name in one and not the other is a refused insert the
+    // author cannot explain. `agent/pipelines.test.ts` closes the same loop
+    // against the bag the composition actually builds.
+    expect(PLUGIN_PIPELINES.map((p) => p.name)).toEqual([...PIPELINE_LIST])
   })
 
   it('lists the three mount-value sets with their real members', () => {

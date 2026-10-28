@@ -14,7 +14,11 @@
  * touching the chain directly. A pipeline a plugin cannot reach is not an
  * extension point, it is a private field.
  */
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { PIPELINE_LIST } from '../core/pipeline-names.js'
 import { ToolExecutor } from './tool-executor.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
@@ -132,7 +136,10 @@ describe('a stage may shape a call', () => {
 const cfg: AppConfig = {
   stub: true,
   workspaceRoot: process.cwd(),
-  configDir: 'D:/cfg',
+  // Real directory: these cases run full turns, and the `observability`
+  // mechanism writes `<configDir>/runs/<session>.jsonl`. A literal like
+  // 'D:/cfg' becomes a directory named `D:` inside the repo on Linux.
+  configDir: mkdtempSync(join(tmpdir(), 'waw-tui-tool-pipeline-')),
   llm: {
     apiKey: undefined,
     baseUrl: undefined,
@@ -205,9 +212,11 @@ describe('a PLUGIN can reach the pipeline', () => {
     expect(seen).toContain('misc::echo')
   })
 
-  it('names both pipelines a plugin may ask for, and refuses a third', () => {
+  it('names every pipeline a plugin may ask for, and refuses an unknown one', () => {
+    // The bag is the authority; `PIPELINE_LIST` is what the bridge resolves
+    // against, and `plugin/help.ts` tells authors the same list.
     const c = createComposition(cfg)
-    expect(Object.keys(c.chains()).sort()).toEqual(['itemToBlock', 'toolCall'])
+    expect(Object.keys(c.chains()).sort()).toEqual([...PIPELINE_LIST].sort())
     // An unknown pipeline is refused LOUDLY, not silently skipped — a plugin that
     // asked for a chain this build does not have must be able to say so.
     const res = c.moduleBridge

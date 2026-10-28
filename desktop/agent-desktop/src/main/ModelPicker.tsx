@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { tuiFetchLlm } from '../agent/tui-bridge'
 import { activateModel, useLlmHub } from '../llm/store'
+import { setSessionModel } from '../llm/session-models'
 import { useDesktop } from '../store'
 import type { DesktopModel, DesktopProvider } from '../llm/types'
 
@@ -31,6 +32,10 @@ function useModelGroups(): Group[] {
 export function ModelPickerMenu({ onPicked }: { onPicked?: () => void }) {
   const hub = useLlmHub()
   const groups = useModelGroups()
+  const { state, dispatch } = useDesktop()
+  // The choice belongs to the conversation, not to the process-wide pointer.
+  const boundId = state.sessions.find((item) => item.id === state.activeSessionId)?.modelId ?? null
+  const selectedId = boundId ?? hub.activeModelId
 
   if (groups.length === 0) {
     return <p className="model-picker-empty">尚未配置模型</p>
@@ -43,7 +48,7 @@ export function ModelPickerMenu({ onPicked }: { onPicked?: () => void }) {
           <div className="model-picker-group-label">{provider.name}</div>
           <ul>
             {models.map((model) => {
-              const selected = model.id === hub.activeModelId
+              const selected = model.id === selectedId
               const available = model.enabled
               return (
                 <li key={model.id}>
@@ -61,6 +66,25 @@ export function ModelPickerMenu({ onPicked }: { onPicked?: () => void }) {
                     disabled={!available}
                     onClick={() => {
                       if (!available) return
+                      const sessionId = state.activeSessionId
+                      // Conversations that never picked a model were implicitly
+                      // following the global pointer. Pin them to the model they
+                      // are using RIGHT NOW before moving the pointer, otherwise
+                      // selecting a model here would retarget every one of them.
+                      const previous = hub.activeModelId
+                      if (previous) {
+                        for (const other of state.sessions) {
+                          if (other.id === sessionId || other.modelId) continue
+                          setSessionModel(other.id, previous)
+                          dispatch({
+                            type: 'session-model',
+                            sessionId: other.id,
+                            modelId: previous,
+                          })
+                        }
+                      }
+                      setSessionModel(sessionId, model.id)
+                      dispatch({ type: 'session-model', sessionId, modelId: model.id })
                       void activateModel(model.id).then(() => onPicked?.())
                     }}
                   >
@@ -88,10 +112,12 @@ export function ModelPickerMenu({ onPicked }: { onPicked?: () => void }) {
 
 export function ModelPicker() {
   const hub = useLlmHub()
+  const { state } = useDesktop()
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
 
-  const active = hub.models.find((item) => item.id === hub.activeModelId) ?? null
+  const boundId = state.sessions.find((item) => item.id === state.activeSessionId)?.modelId ?? null
+  const active = hub.models.find((item) => item.id === (boundId ?? hub.activeModelId)) ?? null
   const activeProvider = active ? hub.providers.find((item) => item.id === active.providerId) : null
 
   useEffect(() => {
@@ -146,9 +172,10 @@ export function ModelPicker() {
 
 export function ModelPickerDialog() {
   const hub = useLlmHub()
-  const { dispatch } = useDesktop()
+  const { state, dispatch } = useDesktop()
   const [hostModel, setHostModel] = useState<string | null>(null)
-  const active = hub.models.find((item) => item.id === hub.activeModelId) ?? null
+  const boundId = state.sessions.find((item) => item.id === state.activeSessionId)?.modelId ?? null
+  const active = hub.models.find((item) => item.id === (boundId ?? hub.activeModelId)) ?? null
   const provider = active ? hub.providers.find((item) => item.id === active.providerId) : null
 
   useEffect(() => {

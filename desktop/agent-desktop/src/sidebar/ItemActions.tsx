@@ -1,6 +1,7 @@
 type ItemActionsProps = {
   pinned: boolean
   archived: boolean
+  onRename: () => void
   onPin: () => void
   onArchive: () => void
   onDelete: () => void
@@ -11,6 +12,7 @@ type ItemActionsProps = {
 export function ItemActions({
   pinned,
   archived,
+  onRename,
   onPin,
   onArchive,
   onDelete,
@@ -32,6 +34,9 @@ export function ItemActions({
           <NewChatIcon />
         </button>
       ) : null}
+      <button type="button" title="重命名" aria-label="重命名" onClick={onRename}>
+        <RenameIcon />
+      </button>
       <button
         type="button"
         className={pinned ? 'on' : undefined}
@@ -70,6 +75,24 @@ function NewChatIcon() {
     >
       <path d="M3.2 11.2 3.2 4.2A1.4 1.4 0 0 1 4.6 2.8h6.8A1.4 1.4 0 0 1 12.8 4.2v4.4A1.4 1.4 0 0 1 11.4 10H6.2z" />
       <path d="M8 5.2v3.6M6.2 7h3.6" />
+    </svg>
+  )
+}
+
+function RenameIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M9.8 2.6 13.4 6.2 6.4 13.2 2.8 13.6 3.2 10z" />
+      <path d="M8.4 4 12 7.6" />
     </svg>
   )
 }

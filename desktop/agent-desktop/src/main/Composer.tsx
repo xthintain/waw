@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { detectActiveTrigger } from '../slash/parse'
 import { UiSlot } from '../plugin/UiSlot'
-import { useDesktop } from '../store'
+import { sessionOwnsRun, useDesktop } from '../store'
+import { AttachmentChips } from './AttachmentChips'
 import { ModelPicker } from './ModelPicker'
 import { ReasoningPicker } from './ReasoningPicker'
 import { SlashSuggest } from './SlashSuggest'
@@ -13,14 +14,20 @@ import { SlashSuggest } from './SlashSuggest'
  * we only read it on send / blur / compositionend.
  */
 export const Composer = memo(function Composer() {
-  const { state, session, dispatch, send, cancel } = useDesktop()
+  const { state, session, dispatch, send, cancel, attachFile, detachAttachment } = useDesktop()
   const inlinePicker = state.mode === 'standard'
   const taRef = useRef<HTMLTextAreaElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
   const composingRef = useRef(false)
   const sessionIdRef = useRef(session.id)
   const [cursor, setCursor] = useState(0)
   const [suggestText, setSuggestText] = useState(session.draft)
+  const [uploading, setUploading] = useState(0)
+  const [attachError, setAttachError] = useState<string | null>(null)
   const [, setImeEpoch] = useState(0)
+  // Staged per conversation, like the draft: switching chats must not carry
+  // one conversation's uploads into another's composer.
+  const staged = state.attachmentsBySession[session.id] ?? []
 
   const fitTextarea = () => {
     const el = taRef.current
@@ -71,8 +78,23 @@ export const Composer = memo(function Composer() {
 
   const read = () => taRef.current?.value ?? ''
 
+  const uploadFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const list = Array.from(files)
+      if (list.length === 0) return
+      setAttachError(null)
+      setUploading((n) => n + list.length)
+      for (const file of list) {
+        const result = await attachFile(file)
+        if (!result.ok) setAttachError(result.message ?? `「${file.name}」上传失败`)
+        setUploading((n) => n - 1)
+      }
+    },
+    [attachFile],
+  )
+
   const doSend = () => {
-    if (composingRef.current || state.running) return
+    if (composingRef.current || state.running || uploading > 0) return
     const next = read()
     if (!next.trim()) return
     flush(next)
@@ -87,6 +109,11 @@ export const Composer = memo(function Composer() {
   }
 
   const trigger = composingRef.current ? null : detectActiveTrigger(suggestText, cursor)
+  // The host runs one conversation at a time. Only the run's owner sees a stop
+  // button; every other chat shows a disabled send with the reason, never a
+  // control that would stop someone else's run.
+  const ownsRun = sessionOwnsRun(state, session.id)
+  const otherRunning = state.running && !ownsRun
 
   return (
     <UiSlot id="chat.composer">
@@ -96,7 +123,27 @@ export const Composer = memo(function Composer() {
           event.preventDefault()
           doSend()
         }}
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+        }}
+        onDrop={(event) => {
+          const files = event.dataTransfer.files
+          if (!files || files.length === 0) return
+          event.preventDefault()
+          void uploadFiles(files)
+        }}
       >
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(event) => {
+            const files = event.currentTarget.files
+            event.currentTarget.value = ''
+            if (files && files.length > 0) void uploadFiles(files)
+          }}
+        />
         <UiSlot id="chat.composer.ask">
           <div className="ask-wrap">
             <UiSlot id="chat.slash-suggest">
@@ -120,7 +167,43 @@ export const Composer = memo(function Composer() {
                 }}
               />
             </UiSlot>
+            {staged.length > 0 || uploading > 0 ? (
+              <div className="ask-files">
+                <AttachmentChips items={staged} onRemove={detachAttachment} />
+                {uploading > 0 ? (
+                  <span className="ask-uploading" role="status">
+                    上传中…
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+            {attachError ? (
+              <p className="ask-attach-error" role="alert">
+                {attachError}
+              </p>
+            ) : null}
             <div className="ask">
+              <button
+                type="button"
+                className="attach"
+                aria-label="添加附件"
+                title="添加附件（也可粘贴或拖入文件）"
+                disabled={state.running}
+                onClick={() => fileRef.current?.click()}
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  aria-hidden
+                >
+                  <path d="M21 12.5 12.9 20.6a5 5 0 0 1-7.1-7.1l8.1-8.1a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.8 1.8 0 0 1-2.6-2.6l7.2-7.2" />
+                </svg>
+              </button>
               <textarea
                 ref={taRef}
                 defaultValue={session.draft}
@@ -141,6 +224,12 @@ export const Composer = memo(function Composer() {
                   // and shows the candidate popup again.
                   if (composingRef.current) return
                   setCursor(event.currentTarget.selectionStart)
+                }}
+                onPaste={(event) => {
+                  const files = event.clipboardData.files
+                  if (!files || files.length === 0) return
+                  event.preventDefault()
+                  void uploadFiles(files)
                 }}
                 onCompositionStart={() => {
                   composingRef.current = true
@@ -177,14 +266,26 @@ export const Composer = memo(function Composer() {
                   </>
                 </UiSlot>
               ) : null}
-              {state.running ? (
+              {ownsRun ? (
                 <button className="send is-stop" type="button" aria-label="停止" onClick={cancel}>
                   <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden>
                     <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
                   </svg>
                 </button>
               ) : (
-                <button className="send" type="submit" aria-label="发送">
+                <button
+                  className="send"
+                  type="submit"
+                  aria-label="发送"
+                  disabled={otherRunning || uploading > 0}
+                  title={
+                    uploading > 0
+                      ? '附件上传中，完成后再发送'
+                      : otherRunning
+                        ? '另一会话正在运行，完成或停止后才能发送'
+                        : undefined
+                  }
+                >
                   <svg
                     width="16"
                     height="16"

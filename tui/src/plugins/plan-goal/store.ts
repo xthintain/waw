@@ -1,0 +1,129 @@
+/**
+ * The on-disk shape of a session's plan and goal, and the paths they live at.
+ *
+ * Shared by two plugins (`plan`, `goal`) because they are two switches over one
+ * store: the product keeps both under the workspace's `.waw/`, and neither ever
+ * reads the other's file. Keeping the types here is what lets one plugin be
+ * switched off without dragging the other's schema with it.
+ */
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+export type PlanTodoStatus = 'pending' | 'in_progress' | 'completed' | 'skipped'
+export type PlanKind = 'project' | 'feature' | 'problem'
+export type PlanStatus = 'active' | 'paused' | 'done' | 'cleared'
+
+export type PlanTodo = {
+  id: string
+  order: number
+  title: string
+  mustComplete: boolean
+  status: PlanTodoStatus
+  scaffoldStep: string
+  detailAnchor: string
+}
+
+export type Plan = {
+  id: string
+  sessionId: string
+  kind: PlanKind
+  title: string
+  objective: string
+  status: PlanStatus
+  todos: PlanTodo[]
+  planDir: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type GoalStatus =
+  'clarifying' | 'awaiting_confirm' | 'active' | 'paused' | 'interrupted' | 'complete' | 'cleared'
+
+/** Web's pursuit loop alternates audit → continue; the TUI mirrors the names. */
+export type GoalPursuitPhase = 'clarify' | 'audit' | 'continue'
+
+export type GoalPauseReason = 'user' | 'interrupt' | 'disconnect' | 'max_iterations'
+
+/** Mirrors shared-types SessionGoal (web returns this object verbatim). */
+export type Goal = {
+  objective: string
+  status: GoalStatus
+  startedAt: string
+  updatedAt: string
+  tokensUsed: number
+  timeUsedSeconds: number
+  tokenBudget?: number
+  iterationCount: number
+  clarifiedObjective?: string
+  pursuitPhase?: GoalPursuitPhase
+  pauseReason?: GoalPauseReason
+}
+
+export const PLAN_OBJECTIVE_MAX = 4000
+
+/**
+ * Session ids are UUIDs; fall back to 'current' when a handler is invoked
+ * outside a run (tests, a slash command) or the id is not path-safe.
+ */
+export function sessionKey(id?: string): string {
+  return id && /^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : 'current'
+}
+
+const planFile = (workspaceRoot: string, id?: string): string =>
+  join(workspaceRoot, '.waw', 'plans', `${sessionKey(id)}.json`)
+
+const goalFile = (workspaceRoot: string, id?: string): string =>
+  join(workspaceRoot, '.waw', 'goals', `${sessionKey(id)}.json`)
+
+export async function readPlan(workspaceRoot: string, id?: string): Promise<Plan | null> {
+  try {
+    return JSON.parse(await readFile(planFile(workspaceRoot, id), 'utf8')) as Plan
+  } catch {
+    return null
+  }
+}
+
+export async function writePlan(workspaceRoot: string, plan: Plan): Promise<void> {
+  const file = planFile(workspaceRoot, plan.sessionId)
+  await mkdir(join(file, '..'), { recursive: true })
+  plan.updatedAt = new Date().toISOString()
+  await writeFile(file, JSON.stringify(plan, null, 2), 'utf8')
+  // Web keeps the authoritative copy in .waw/plans/<id>/; mirror the layout so
+  // planDir points at a directory that actually exists.
+  const dir = join(workspaceRoot, plan.planDir)
+  await mkdir(dir, { recursive: true })
+  await writeFile(
+    join(dir, 'meta.json'),
+    JSON.stringify(
+      {
+        id: plan.id,
+        sessionId: plan.sessionId,
+        kind: plan.kind,
+        title: plan.title,
+        objective: plan.objective,
+        status: plan.status,
+        createdAt: plan.createdAt,
+        updatedAt: plan.updatedAt,
+      },
+      null,
+      2,
+    ),
+    'utf8',
+  )
+  await writeFile(join(dir, 'todos.json'), JSON.stringify(plan.todos, null, 2), 'utf8')
+}
+
+export async function readGoal(workspaceRoot: string, id?: string): Promise<Goal | null> {
+  try {
+    return JSON.parse(await readFile(goalFile(workspaceRoot, id), 'utf8')) as Goal
+  } catch {
+    return null
+  }
+}
+
+export async function writeGoal(workspaceRoot: string, goal: Goal, id?: string): Promise<void> {
+  const file = goalFile(workspaceRoot, id)
+  goal.updatedAt = new Date().toISOString()
+  await mkdir(join(file, '..'), { recursive: true })
+  await writeFile(file, JSON.stringify(goal, null, 2), 'utf8')
+}

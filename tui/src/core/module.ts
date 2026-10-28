@@ -48,6 +48,33 @@ export interface ModuleMeta {
    * moves that failure to start-up, where it can be reported in one line.
    */
   needs?: ModuleId[]
+  /**
+   * What this module OWNS, so the rest of the program can ask generically.
+   *
+   * Before this, "which tool does the shell switch hide?" was a hard-coded
+   * `name !== 'shell::exec'` in the composition. That worked for exactly one
+   * module and had to be edited for every new one — so a plugin could never
+   * own a tool's visibility without the kernel learning its name.
+   *
+   * Ownership is a DECLARATION, not a runtime registration: a module that is
+   * absent owns nothing and changes nothing ("absence is not a decision"), and
+   * a module that is present but off makes its owned tools invisible and
+   * uncallable. The same rule applies to pipelines it inserted and prompt
+   * sections it contributes.
+   */
+  owns?: ModuleOwns
+}
+
+/** The things a module may claim ownership of. */
+export interface ModuleOwns {
+  /** Tool names whose availability follows this module's switch. */
+  tools?: string[]
+  /** Pipeline names this module installs stages into. */
+  pipelines?: string[]
+  /** Prompt section ids this module contributes. */
+  promptSections?: string[]
+  /** UI surface ids this module draws. */
+  ui?: string[]
 }
 
 /**

@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createComposition } from './composition.js'
 import type { AppConfig } from '../config/index.js'
@@ -6,7 +9,10 @@ import { ModuleRegistry } from '../core/registry.js'
 const cfg: AppConfig = {
   stub: true,
   workspaceRoot: process.cwd(),
-  configDir: 'D:/cfg',
+  // A real directory: a full turn reaches the `observability` mechanism, which
+  // writes `<configDir>/runs/<session>.jsonl`. A literal like 'D:/cfg' becomes a
+  // directory named `D:` inside the repo when the suite runs on Linux.
+  configDir: mkdtempSync(join(tmpdir(), 'waw-tui-composition-')),
   llm: {
     apiKey: undefined,
     baseUrl: undefined,
@@ -56,7 +62,21 @@ describe('createComposition', () => {
     // …and the ecosystem's own help, built-in for the same reason: a plugin that
     // failed to load cannot explain why it failed.
     expect(names).toContain('plugin::help')
-    expect(names).toHaveLength(8)
+    // The scheduler, subagent, memory and workflow are bundled MECHANISMS now:
+    // registered by their plugins before this surface is built, so they are
+    // offered in both modes. `mode: 'desktop'` adds the rest of the desktop
+    // family on top.
+    expect(names).toContain('cmd::scheduler')
+    expect(names).toContain('cmd::subagent')
+    expect(names).toContain('cmd::plan::create')
+    expect(names).toContain('cmd::goal::get')
+    expect(names).toContain('mem::search_nodes')
+    expect(names).toContain('session::set_title')
+    expect(names).toContain('workflow::run')
+    // Unique names, not a fixed count: a magic number here would have to be
+    // edited by every new mechanism, which is exactly the churn it was meant to
+    // prevent.
+    expect(new Set(names).size).toBe(names.length)
   })
 
   it('advertises no external tools until one is loaded', () => {
@@ -94,11 +114,32 @@ describe('createComposition', () => {
  * is what the model and the `/tools` inventory actually read.
  */
 describe('the module set at composition time', () => {
-  /** A registry declaring the named modules, with the listed ones off. */
+  /**
+   * A registry declaring the named modules, with the listed ones off.
+   *
+   * `owns` mirrors `builtinModules`: the gate is DECLARATIVE now, so a fixture
+   * that registered a module but claimed nothing would be a shape the product
+   * never builds — an unowned tool is offered by design.
+   */
   const registryWith = (off: string[] = [], only: string[] = []) => {
     const r = new ModuleRegistry()
+    const owns: Record<string, { tools: string[] } | { promptSections: string[] }> = {
+      shell: { tools: ['shell::exec'] },
+      prompt: { promptSections: ['agents'] },
+    }
     for (const id of only.length > 0 ? only : ['shell', 'prompt', 'markdown', 'compaction']) {
-      r.register({ meta: { id, required: false, summary: id }, api: null }, !off.includes(id))
+      r.register(
+        {
+          meta: {
+            id,
+            required: false,
+            summary: id,
+            ...(owns[id] ? { owns: owns[id] } : {}),
+          },
+          api: null,
+        },
+        !off.includes(id),
+      )
     }
     return r
   }

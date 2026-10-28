@@ -16,6 +16,16 @@ import {
 
 const AT_BOTTOM_PX = 4
 const NEAR_BOTTOM_PX = 72
+/**
+ * How long after the last scroll event the FAB may appear.
+ *
+ * WebKitGTK (the desktop webview) repaints the scrolled region in software when
+ * an absolutely-positioned element with a shadow overlaps it. The jump button
+ * only exists while detached, which made upward scrolling measurably slower
+ * than downward (19.7ms vs 16.7ms average, p95 40ms vs 17ms). Keeping it out of
+ * the way until the wheel/trackpad goes quiet restores full-rate scrolling.
+ */
+const JUMP_IDLE_MS = 280
 
 function distanceFromBottom(el: HTMLElement): number {
   return el.scrollHeight - el.scrollTop - el.clientHeight
@@ -40,8 +50,8 @@ export function useStickToBottom(
 ): {
   listRef: RefObject<HTMLDivElement>
   onScroll: (e: UIEvent<HTMLDivElement>) => void
-  /** True while auto-following the latest output. */
-  following: boolean
+  /** True when the jump FAB should be painted (only after scrolling stops). */
+  showJump: boolean
   /** Re-arm follow and jump to the end (FAB). */
   jumpToBottom: () => void
 } {
@@ -50,13 +60,27 @@ export function useStickToBottom(
   const userDetachedRef = useRef(false)
   const lastScrollTopRef = useRef(0)
   const ignoreScrollRef = useRef(false)
+  const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const scrollRafRef = useRef<number | null>(null)
   const contentKey = deps[0]
-  const [following, setFollowing] = useState(true)
+  const [showJump, setShowJump] = useState(false)
 
-  const setFollow = useCallback((next: boolean) => {
-    followRef.current = next
-    setFollowing(next)
+  const clearJumpTimer = useCallback(() => {
+    if (jumpTimerRef.current == null) return
+    clearTimeout(jumpTimerRef.current)
+    jumpTimerRef.current = null
   }, [])
+
+  const setFollow = useCallback(
+    (next: boolean) => {
+      followRef.current = next
+      if (next) {
+        clearJumpTimer()
+        setShowJump(false)
+      }
+    },
+    [clearJumpTimer],
+  )
 
   const releaseIgnoreScroll = useCallback(() => {
     requestAnimationFrame(() => {
@@ -66,7 +90,7 @@ export function useStickToBottom(
     })
   }, [])
 
-  const scrollToEnd = useCallback(() => {
+  const doScrollToEnd = useCallback(() => {
     const el = listRef.current
     if (!el) return
     ignoreScrollRef.current = true
@@ -75,15 +99,34 @@ export function useStickToBottom(
     releaseIgnoreScroll()
   }, [releaseIgnoreScroll])
 
+  /**
+   * One scroll per frame. During streaming both the content-effect and the
+   * MutationObserver want to follow at the same instant; without coalescing
+   * each forced `scrollHeight` layout ran twice per frame — twice the reflow
+   * cost in a software-painted webview, for the same position.
+   */
+  const scrollToEnd = useCallback(() => {
+    if (scrollRafRef.current != null) return
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null
+      doScrollToEnd()
+    })
+  }, [doScrollToEnd])
+
   const jumpToBottom = useCallback(() => {
     userDetachedRef.current = false
+    clearJumpTimer()
+    setShowJump(false)
     setFollow(true)
     scrollToEnd()
-  }, [scrollToEnd, setFollow])
+  }, [clearJumpTimer, scrollToEnd, setFollow])
 
   const onScroll = useCallback(
     (e: UIEvent<HTMLDivElement>) => {
       if (ignoreScrollRef.current) return
+      // Any live scroll hides the FAB; it reappears only once the gesture ends.
+      clearJumpTimer()
+      setShowJump(false)
       const el = e.currentTarget
       const top = el.scrollTop
       const deltaUp = isScrollUpward(lastScrollTopRef.current, top)
@@ -92,29 +135,33 @@ export function useStickToBottom(
       if (deltaUp || (!userDetachedRef.current && !isNearBottom(el))) {
         userDetachedRef.current = true
         setFollow(false)
-        return
-      }
-
-      if (userDetachedRef.current) {
+      } else if (userDetachedRef.current) {
         if (isAtBottom(el)) {
           userDetachedRef.current = false
           setFollow(true)
         } else {
           setFollow(false)
         }
-        return
+      } else {
+        setFollow(isAtBottom(el) || isNearBottom(el))
       }
 
-      setFollow(isAtBottom(el) || isNearBottom(el))
+      if (!followRef.current) {
+        jumpTimerRef.current = setTimeout(() => {
+          jumpTimerRef.current = null
+          setShowJump(true)
+        }, JUMP_IDLE_MS)
+      }
     },
-    [setFollow],
+    [clearJumpTimer, setFollow],
   )
 
   useLayoutEffect(() => {
     userDetachedRef.current = false
     setFollow(true)
-    scrollToEnd()
-  }, [resetKey, scrollToEnd, setFollow])
+    // Session switch: position synchronously, not a frame late.
+    doScrollToEnd()
+  }, [resetKey, doScrollToEnd, setFollow])
 
   useLayoutEffect(() => {
     if (!followRef.current) return
@@ -155,5 +202,18 @@ export function useStickToBottom(
     }
   }, [scrollToEnd, contentKey, resetKey])
 
-  return { listRef, onScroll, following, jumpToBottom }
+  // A pending timer must not outlive the transcript (session switch/unmount),
+  // and neither may a pending follow frame.
+  useEffect(
+    () => () => {
+      clearJumpTimer()
+      if (scrollRafRef.current != null) {
+        cancelAnimationFrame(scrollRafRef.current)
+        scrollRafRef.current = null
+      }
+    },
+    [clearJumpTimer],
+  )
+
+  return { listRef, onScroll, showJump, jumpToBottom }
 }

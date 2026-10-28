@@ -1,9 +1,7 @@
 import type { ToolRegistry } from '../../tool-registry.js'
-import { jsonResult, textResult } from '../_result.js'
+import { textResult } from '../_result.js'
 import { registerEchoTool } from '../echo.js'
 import { registerAskHumanTool } from '../ask-human.js'
-
-const REMOTE_DAEMON_ACTIONS = ['status', 'stop', 'start', 'restart'] as const
 
 export function registerDesktopMiscTools(registry: ToolRegistry): void {
   registerEchoTool(registry)
@@ -64,52 +62,5 @@ export function registerDesktopMiscTools(registry: ToolRegistry): void {
       category: 'misc',
     },
     async () => textResult(new Date().toISOString()),
-  )
-
-  // Desktop has no control plane (RemoteAgentHub), so the action cannot be
-  // executed here. Keep the exact web contract so a model trained on web never
-  // emits an invalid call; report the missing dependency in structured form.
-  registry.upsert(
-    {
-      name: 'misc::remote_agent_daemon',
-      description:
-        '控制远程 Go agent 的守护进程：可 stop 其 worker（保留 daemon 常驻）、start/restart 重启 worker、status 查询，按 agentId 指定目标。',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          agentId: { type: 'string', description: '目标远程 agent id（如 pod-a）' },
-          action: {
-            type: 'string',
-            enum: [...REMOTE_DAEMON_ACTIONS],
-            description:
-              'status=查询; stop=关闭worker(留daemon); start=经daemon拉起worker; restart=重启worker',
-          },
-        },
-        required: ['agentId', 'action'],
-      },
-      usage: '控制远程 Go agent 的守护进程：status/stop/start/restart，按 agentId 指定目标。',
-      source: 'builtin',
-      category: 'misc',
-    },
-    async (args) => {
-      const agentId = String(args.agentId ?? '').trim()
-      const action = String(args.action ?? '').trim()
-      if (!agentId) return jsonResult({ error: 'agentId required' }, true)
-      if (!(REMOTE_DAEMON_ACTIONS as readonly string[]).includes(action)) {
-        return jsonResult(
-          { error: `action must be one of ${REMOTE_DAEMON_ACTIONS.join(', ')}` },
-          true,
-        )
-      }
-      return jsonResult(
-        {
-          error: 'remote agent control plane is unavailable in desktop mode',
-          agentId,
-          action,
-          hint: 'desktop 宿主不带 RemoteAgentHub；请在 web 端控制远程 daemon，或直接在本机使用 shell::exec / fs::*。',
-        },
-        true,
-      )
-    },
   )
 }

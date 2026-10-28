@@ -37,6 +37,16 @@ export type ThinkingPart = {
   finishedAt?: number
 }
 
+export type MessageAttachment = {
+  /** Host attachment id while pending; empty for history (user blocks keep names only). */
+  id: string
+  name: string
+  size: number
+  contentType: string
+  /** Local object URL for an image preview while the turn is pending. */
+  previewUrl?: string
+}
+
 export type ChatMessage = {
   id: string
   role: 'user' | 'assistant'
@@ -44,6 +54,8 @@ export type ChatMessage = {
   tools: ToolCard[]
   /** 结构化思考块（勿塞进 markdown 引用） */
   thinking: ThinkingPart[]
+  /** Sent files, as the web agent's user bubble shows them. */
+  attachments?: MessageAttachment[]
 }
 
 export type Slot = {
@@ -79,6 +91,13 @@ export type Session = {
   messages: ChatMessage[]
   /** false = 仅元数据（来自 meta.sqlite）；点开后再从 JSONL resume 正文 */
   bodyLoaded: boolean
+  /**
+   * Desktop hub model bound to this conversation (`DesktopModel.id`).
+   * null = follow the global selection (legacy sessions). Choosing a model in
+   * the composer writes it here so switching conversations does not retarget
+   * the others.
+   */
+  modelId: string | null
   /**
    * Last finished run's average generation speed (tok/s).
    * Persisted in meta.sqlite; cleared when the session/project is deleted.
@@ -121,9 +140,38 @@ export type UsageMeter = {
   compressing?: boolean
 }
 
+/**
+ * How the last run ended, for the status line that replaces the live clock.
+ *
+ * The web agent keeps this per conversation in its live-runs store
+ * (`done` / `interrupted`); a failure arrives as a separate `error` event and is
+ * remembered here as `error` so it cannot be downgraded by the `run_ended` that
+ * follows it.
+ */
+export type RunOutcome = 'done' | 'error' | 'interrupted'
+
+export type LastRunSummary = {
+  sessionId: string
+  outcome: RunOutcome
+  /** Wall-clock for the whole run, from the host's `run_timing`. */
+  elapsedMs: number | null
+}
+
+/**
+ * Where the loaded transcript starts in the host's JSONL, so the desktop can
+ * ask for the page before it ("载入更早") the way the web agent paginates a
+ * long conversation instead of rendering every stored block at once.
+ */
+export type HistoryCursor = {
+  start: number
+  hasMore: boolean
+}
+
 export type AppState = {
   mode: Mode
   dialog: DialogKind
+  /** Section the settings dialog opens on (`/tools`, `/plugins`, …). */
+  settingsSection?: string
   palette: boolean
   background: BackgroundSelection | null
   projects: Project[]
@@ -131,11 +179,25 @@ export type AppState = {
   activeSessionId: string
   /** Per-session context accounting; survives session switches. */
   contextBySession: Record<string, ContextStats>
+  /**
+   * Per-session live run meter. The host runs one conversation at a time, so
+   * only the run owner's entry advances — switching away must not move another
+   * conversation's tok/s, generated chars or context count into view.
+   */
+  usageBySession: Record<string, UsageMeter>
+  /**
+   * Files staged in each conversation's composer. Kept per session like the
+   * draft, so switching chats never carries another conversation's uploads.
+   */
+  attachmentsBySession: Record<string, MessageAttachment[]>
+  /** Backwards-pagination cursor for each conversation's loaded transcript. */
+  historyBySession: Record<string, HistoryCursor>
   running: boolean
   /** Which conversation owns the current run (the host runs one at a time). */
   runningSessionId: string | null
   /** 本轮运行阶段文案（TUI open 块 / 工具中），对齐 web 状态感 */
   runPhase: string | null
   runStartedAt: number | null
-  usage: UsageMeter
+  /** Outcome of the most recent run; the status line renders it once idle. */
+  lastRun: LastRunSummary | null
 }

@@ -6,34 +6,59 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
   useSyncExternalStore,
   type Dispatch,
   type ReactNode,
 } from 'react'
 import {
   connectTuiHost,
+  getTuiHostBase,
   probeTuiHost,
   subscribeTuiHost,
   tuiCancel,
   tuiCompact,
   tuiFetchProjects,
+  tuiFetchHistory,
   tuiFetchSessions,
   tuiNewSession,
   tuiPatchSessionMeta,
+  tuiRegenerate,
   tuiResume,
   tuiRun,
   tuiSetWorkspace,
-  tuiSetReasoning,
+  tuiUploadAttachment,
 } from './agent/tui-bridge'
 import { dispatchTuiAgentEvent } from './agent/tui-feed-map'
 import { messagesFromTuiBlocks } from './agent/tui-history'
-import { startTuiLlmSync } from './agent/tui-llm-sync'
+import {
+  reasoningForSession,
+  setSessionModelResolver,
+  setSessionReasoningResolver,
+  startTuiLlmSync,
+  syncActiveModelToHost,
+  syncActiveReasoningToHost,
+} from './agent/tui-llm-sync'
+import { toReasoningEffort } from './llm/reasoning'
+import {
+  getSessionModel,
+  pruneSessionModels,
+  rebaseSessionModel,
+  setSessionModel,
+} from './llm/session-models'
+import {
+  getSessionReasoning,
+  rebaseSessionReasoning,
+  setSessionReasoning,
+} from './llm/session-reasoning'
+import { activateModel, getLlmHub } from './llm/store'
 import { buildCommands, isBareKey, matchesEvent, type ResolvedCommand } from './command/registry'
 import { emptySession, makeProject, PROJECTS, SESSIONS, stepsForDraft } from './fixtures'
 import { playSteps } from './play'
 import { dispatchSlash } from './slash/dispatch'
 import { parseInvocation } from './slash/parse'
 import { dispatchTuiSlash, TUI_SLASH_COMMANDS } from './slash/tui-commands'
+import { runWorkflowSlashAction } from './slash/workflow-action'
 import { formatWhen } from './sidebar/arrange'
 import { bootPlugins, setExtrasHost } from './plugin/backend/boot'
 import {
@@ -50,21 +75,31 @@ import type {
   AppState,
   ContextStats,
   DialogKind,
+  HistoryCursor,
+  MessageAttachment,
   Mode,
   Project,
+  RunOutcome,
   Session,
   Slot,
   Step,
   Surface,
+  ThinkingPart,
   ToolCard,
+  UsageMeter,
 } from './types'
+
+/** Blocks per transcript page; "载入更早" walks back one page at a time. */
+const HISTORY_PAGE = 60
 
 export type Action =
   | { type: 'mode'; mode: Mode }
-  | { type: 'dialog'; dialog: DialogKind }
+  | { type: 'dialog'; dialog: DialogKind; section?: string }
   | { type: 'palette'; open: boolean }
   | { type: 'background'; background: BackgroundSelection | null }
   | { type: 'add-session'; session: Session }
+  | { type: 'rename-session'; id: string; title: string }
+  | { type: 'session-model'; sessionId: string; modelId: string | null }
   | { type: 'draft'; sessionId: string; draft: string }
   | { type: 'select-session'; id: string }
   | { type: 'select-project'; id: string }
@@ -73,19 +108,45 @@ export type Action =
   | { type: 'toggle-session-archive'; id: string }
   | { type: 'delete-session'; id: string }
   | { type: 'toggle-project-pin'; id: string }
+  | { type: 'rename-project'; id: string; name: string }
   | { type: 'toggle-project-archive'; id: string }
   | { type: 'delete-project'; id: string }
-  | { type: 'running'; running: boolean; sessionId?: string }
+  | { type: 'running'; running: boolean; sessionId?: string; startedAt?: number }
   | { type: 'clear-transcript'; sessionId: string }
-  | { type: 'user'; sessionId: string; id: string; text: string }
+  | { type: 'user'; sessionId: string; id: string; text: string; attachments?: MessageAttachment[] }
+  | { type: 'attach'; sessionId: string; attachment: MessageAttachment }
+  | { type: 'detach'; sessionId: string; id: string }
+  | { type: 'attachments-clear'; sessionId: string }
+  /** Regenerate: keep the user turn, drop the answer it got. */
+  | { type: 'retry-start'; sessionId: string; id: string }
   | { type: 'assistant'; sessionId: string; id: string }
   | { type: 'assistant-text'; sessionId: string; text: string }
   | { type: 'assistant-text-append'; sessionId: string; text: string }
+  | {
+      type: 'assistant-stream-commit'
+      sessionId: string
+      text: string
+      thinking: ThinkingPart[]
+      /** Buffered output size, fed to the tok/s meter. */
+      chars: number
+    }
   /** One compact tip per run — replaces a prior tip instead of stacking duplicates. */
   | { type: 'assistant-compact-note'; sessionId: string; text: string }
   | { type: 'thinking-append'; sessionId: string; text: string }
   | { type: 'thinking-finish'; sessionId: string }
   | { type: 'replace-messages'; sessionId: string; messages: Session['messages'] }
+  /**
+   * A page from `/sessions/history`. `prepend` loads older blocks above the
+   * transcript; otherwise it replaces the loaded tail (initial open).
+   */
+  | {
+      type: 'history-page'
+      sessionId: string
+      messages: Session['messages']
+      start: number
+      hasMore: boolean
+      prepend: boolean
+    }
   | { type: 'hydrate'; projects: Project[]; sessions: Session[]; activeSessionId: string }
   | { type: 'rebase-session-id'; fromId: string; toId: string }
   | { type: 'slot'; sessionId: string; slot: Slot | null }
@@ -104,10 +165,18 @@ export type Action =
     }
   | { type: 'active-surface'; sessionId: string; surface: Surface }
   | { type: 'run-phase'; phase: string | null }
-  | { type: 'usage-metrics'; ctxUsed?: number; ctxCap?: number }
+  /** Authoritative whole-run wall-clock from the host's `run_timing`. */
+  | { type: 'run-timing'; sessionId: string; elapsedMs: number }
+  /** How the run ended; `error` must not be overwritten by the later `done`. */
+  | { type: 'run-outcome'; sessionId: string; outcome: RunOutcome }
+  /** Web's `**[错误]** message` line, skipped when the block already said it. */
+  | { type: 'assistant-error-note'; sessionId: string; text: string }
+  | { type: 'assistant-interrupt-note'; sessionId: string; text: string }
+  | { type: 'usage-metrics'; sessionId: string; ctxUsed?: number; ctxCap?: number }
   | { type: 'context-stats'; sessionId: string; stats: Omit<ContextStats, 'updatedAt'> }
 
-function initialState(): AppState {
+/** Exported for the reducer tests; the app always starts through DesktopProvider. */
+export function initialState(): AppState {
   return {
     mode: 'standard',
     dialog: null,
@@ -117,12 +186,45 @@ function initialState(): AppState {
     sessions: SESSIONS,
     activeSessionId: SESSIONS[0].id,
     contextBySession: {},
+    usageBySession: {},
+    attachmentsBySession: {},
+    historyBySession: {},
     running: false,
     runningSessionId: null,
     runPhase: null,
     runStartedAt: null,
-    usage: { ctxUsed: 0, ctxCap: 0, outChars: 0, genActiveMs: 0, lastChunkAt: null },
+    lastRun: null,
   }
+}
+
+/** A conversation that has not run yet — never shared as mutable state. */
+export const EMPTY_USAGE: UsageMeter = {
+  ctxUsed: 0,
+  ctxCap: 0,
+  outChars: 0,
+  genActiveMs: 0,
+  lastChunkAt: null,
+}
+
+/** Only the run owner is "running" to the UI; the host still has a single run. */
+export function sessionOwnsRun(state: AppState, sessionId: string): boolean {
+  return state.running && state.runningSessionId === sessionId
+}
+
+/** The meter a conversation sees. Another conversation's run never leaks in. */
+export function sessionUsage(state: AppState, sessionId: string): UsageMeter {
+  return state.usageBySession[sessionId] ?? EMPTY_USAGE
+}
+
+function withUsage(
+  state: AppState,
+  sessionId: string,
+  update: (usage: UsageMeter) => UsageMeter,
+): AppState {
+  const current = sessionUsage(state, sessionId)
+  const next = update(current)
+  if (next === current) return state
+  return { ...state, usageBySession: { ...state.usageBySession, [sessionId]: next } }
 }
 
 const BACKGROUND_KEY = 'waw:desktop:background'
@@ -146,22 +248,12 @@ function readStoredBackground(): BackgroundSelection | null {
 /** Gaps longer than this between chunks are treated as tool/idle waits — not counted. */
 const GEN_BURST_GAP_MS = 1500
 
-function resetRunUsage(usage: AppState['usage']): AppState['usage'] {
+function resetRunUsage(usage: UsageMeter): UsageMeter {
   return { ...usage, outChars: 0, genActiveMs: 0, lastChunkAt: null }
 }
 
-function resetSessionUsage(usage: AppState['usage']): AppState['usage'] {
-  return {
-    ctxUsed: 0,
-    ctxCap: usage.ctxCap,
-    outChars: 0,
-    genActiveMs: 0,
-    lastChunkAt: null,
-  }
-}
-
 /** Count only active generation bursts; skip tool-wait gaps. */
-function noteOutput(usage: AppState['usage'], chars: number, now: number): AppState['usage'] {
+function noteOutput(usage: UsageMeter, chars: number, now: number): UsageMeter {
   if (chars <= 0) return usage
   let genActiveMs = usage.genActiveMs
   if (usage.lastChunkAt != null) {
@@ -177,11 +269,20 @@ function noteOutput(usage: AppState['usage'], chars: number, now: number): AppSt
 }
 
 /** Output tokens / active generation seconds. */
-export function averageTokPerSec(usage: AppState['usage']): number | null {
+export function averageTokPerSec(usage: UsageMeter): number | null {
   if (usage.outChars <= 0 || usage.genActiveMs <= 0) return null
   const tokens = Math.ceil(usage.outChars / 4)
   const seconds = Math.max(usage.genActiveMs, 400) / 1000
   return tokens / seconds
+}
+
+/**
+ * Attribute generated output to the conversation that owns the run. A late
+ * event from a previous run must not inflate the conversation on screen.
+ */
+function noteStreamOutput(state: AppState, sessionId: string, chars: number): AppState {
+  if (!sessionOwnsRun(state, sessionId) || chars <= 0) return state
+  return withUsage(state, sessionId, (usage) => noteOutput(usage, chars, Date.now()))
 }
 
 function updateSession(
@@ -248,6 +349,43 @@ function patchAssistant(
   return session
 }
 
+/**
+ * Web's `**[错误]** message` line.
+ *
+ * The TUI kernel already streams `run failed · …` as a text block, and the host
+ * follows it with the `error` event carrying the same message. Appending again
+ * would print the failure twice; the substring check keeps the web formatting
+ * for hosts that send only the event, and stays silent when the block won.
+ */
+function appendErrorNote(state: AppState, sessionId: string, message: string): AppState {
+  const text = message.trim()
+  if (!text) return state
+  return updateSession(state, sessionId, (session) =>
+    patchAssistant(session, (assistant) =>
+      assistant.text.includes(text)
+        ? assistant
+        : { ...assistant, text: `${assistant.text}\n\n**[错误]** ${text}` },
+    ),
+  )
+}
+
+/**
+ * Web's `*[已中断 · reason]*` marker.
+ *
+ * An abort has already streamed `run interrupted` from the kernel; the reason
+ * is the only new fact, so the note is skipped when the transcript says it was
+ * interrupted at all.
+ */
+function appendInterruptNote(state: AppState, sessionId: string, reason: string): AppState {
+  return updateSession(state, sessionId, (session) =>
+    patchAssistant(session, (assistant) =>
+      /已中断|run interrupted/.test(assistant.text)
+        ? assistant
+        : { ...assistant, text: `${assistant.text}\n\n*[已中断 · ${reason}]*` },
+    ),
+  )
+}
+
 function finishThinking(session: Session): Session {
   return patchAssistant(session, (message) => {
     const thinking = message.thinking ?? []
@@ -260,12 +398,20 @@ function finishThinking(session: Session): Session {
   })
 }
 
-function reducer(state: AppState, action: Action): AppState {
+/** Exported for the reducer tests (pure state transitions, no React). */
+export function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'mode':
       return { ...state, mode: action.mode }
     case 'dialog':
-      return { ...state, dialog: action.dialog }
+      // `/tools`, `/plugins`, `/modules`, `/config` each name the panel they
+      // mean. Keeping the section in state (not in Settings' local hook) means
+      // the dialog opens where the command asked, not always on 通用.
+      return {
+        ...state,
+        dialog: action.dialog,
+        ...(action.dialog === 'settings' ? { settingsSection: action.section ?? '通用' } : {}),
+      }
     case 'palette':
       return { ...state, palette: action.open }
     case 'background':
@@ -279,30 +425,27 @@ function reducer(state: AppState, action: Action): AppState {
         activeSessionId: action.session.id,
         dialog: null,
         palette: false,
-        usage: resetSessionUsage(state.usage),
       }
     case 'draft':
       return updateSession(state, action.sessionId, (session) => ({
         ...session,
         draft: action.draft,
       }))
+    case 'rename-session':
+      return updateSession(state, action.id, (session) =>
+        session.title === action.title ? session : { ...session, title: action.title },
+      )
+    case 'session-model':
+      return updateSession(state, action.sessionId, (session) =>
+        session.modelId === action.modelId ? session : { ...session, modelId: action.modelId },
+      )
     case 'select-session': {
       if (!state.sessions.some((session) => session.id === action.id)) return state
-      const ctx = state.contextBySession[action.id]
+      // Usage and stats are read per conversation; switching only moves focus.
       return {
         ...state,
         activeSessionId: action.id,
         dialog: null,
-        usage: ctx
-          ? {
-              ...state.usage,
-              ctxUsed: ctx.usedTokens,
-              ctxCap: ctx.limitTokens,
-              thresholdTokens: ctx.thresholdTokens,
-              compressed: ctx.compressed,
-              compressing: ctx.compressing,
-            }
-          : resetSessionUsage(state.usage),
       }
     }
     case 'select-project': {
@@ -312,7 +455,6 @@ function reducer(state: AppState, action: Action): AppState {
         ...state,
         activeSessionId: session.id,
         dialog: null,
-        usage: resetSessionUsage(state.usage),
       }
     }
     case 'add-project':
@@ -322,7 +464,6 @@ function reducer(state: AppState, action: Action): AppState {
         sessions: [...state.sessions, action.session],
         activeSessionId: action.session.id,
         dialog: null,
-        usage: resetSessionUsage(state.usage),
       }
     case 'toggle-session-pin':
       return updateSession(state, action.id, (session) => ({
@@ -354,6 +495,15 @@ function reducer(state: AppState, action: Action): AppState {
         ...state,
         projects: state.projects.map((project) =>
           project.id === action.id ? { ...project, pinned: !project.pinned } : project,
+        ),
+      }
+    case 'rename-project':
+      return {
+        ...state,
+        projects: state.projects.map((project) =>
+          project.id === action.id && project.name !== action.name
+            ? { ...project, name: action.name }
+            : project,
         ),
       }
     case 'toggle-project-archive': {
@@ -393,52 +543,112 @@ function reducer(state: AppState, action: Action): AppState {
     }
     case 'running': {
       if (action.running) {
-        // Keep the original anchor when the stream re-asserts `run` (desktop
-        // already set running before the host event). Resetting here made the
-        // status timer jump backward mid-run.
-        const fresh = !(state.running && state.runStartedAt != null)
+        const owner = action.sessionId ?? state.runningSessionId ?? state.activeSessionId
+        // Re-asserting `run` mid-stream must not reset the clock or the meter.
+        const fresh = !state.running || state.runningSessionId !== owner
         return {
           ...state,
           running: true,
-          runningSessionId: action.sessionId ?? state.runningSessionId ?? state.activeSessionId,
-          runStartedAt: fresh ? Date.now() : state.runStartedAt,
-          runPhase: state.runPhase ?? '生成中',
-          usage: fresh ? resetRunUsage(state.usage) : state.usage,
+          runningSessionId: owner,
+          // `run_started.startedAt` is authoritative when present: a client that
+          // reconnects mid-run must draw the real elapsed time, not zero.
+          runStartedAt:
+            fresh || state.runStartedAt == null
+              ? (action.startedAt ?? Date.now())
+              : state.runStartedAt,
+          runPhase: fresh ? '生成中' : (state.runPhase ?? '生成中'),
+          // A new run retires the previous outcome; the status line goes live.
+          lastRun: fresh ? null : state.lastRun,
+          usageBySession: fresh
+            ? {
+                ...state.usageBySession,
+                [owner]: resetRunUsage(sessionUsage(state, owner)),
+              }
+            : state.usageBySession,
         }
       }
-      const rate = averageTokPerSec(state.usage)
+      // The run may end while the user is looking at another conversation.
+      // The rate belongs to the run's owner, never to whatever is on screen.
+      const owner = state.runningSessionId
+      const ownerUsage = owner ? state.usageBySession[owner] : undefined
+      const rate = ownerUsage ? averageTokPerSec(ownerUsage) : null
       const sessions =
-        rate == null
+        rate == null || !owner
           ? state.sessions
           : state.sessions.map((session) =>
-              session.id === state.activeSessionId ? { ...session, avgTokPerSec: rate } : session,
+              session.id === owner ? { ...session, avgTokPerSec: rate } : session,
             )
       return {
         ...state,
         running: false,
         runningSessionId: null,
         runStartedAt: null,
+        runPhase: null,
         sessions,
-        usage: state.usage,
       }
     }
-    case 'run-phase':
+    case 'run-phase': {
+      // Streaming deltas re-label the phase many times a second; a same-value
+      // phase must not give the whole tree a new state identity for nothing.
+      const startedAtNeeded = Boolean(action.phase && state.running && !state.runStartedAt)
+      if (action.phase === state.runPhase && !startedAtNeeded) return state
       return {
         ...state,
         runPhase: action.phase,
-        runStartedAt: action.phase && !state.runStartedAt ? Date.now() : state.runStartedAt,
+        runStartedAt: startedAtNeeded ? Date.now() : state.runStartedAt,
       }
-    case 'clear-transcript':
-      return updateSession(state, action.sessionId, (session) => ({
-        ...session,
-        messages: [],
-        slot: null,
-        streamText: '',
-        streamFading: false,
-        readySurfaces: [],
-        activeSurface: null,
-        bodyLoaded: true,
-      }))
+    }
+    case 'run-timing': {
+      // Arrives with the closing block, before `run_ended`. Keep whatever
+      // outcome was already known for THIS run; a later `run-outcome` refines it.
+      const prev = state.lastRun
+      const same = prev?.sessionId === action.sessionId
+      return {
+        ...state,
+        lastRun: {
+          sessionId: action.sessionId,
+          outcome: same ? prev.outcome : 'done',
+          elapsedMs: action.elapsedMs,
+        },
+      }
+    }
+    case 'run-outcome': {
+      const prev = state.lastRun
+      const same = prev?.sessionId === action.sessionId
+      // `error` is terminal: `run_ended` (outcome `done`) follows it, and must
+      // not repaint a failed run as a clean one.
+      const outcome: RunOutcome =
+        same && prev.outcome === 'error' && action.outcome === 'done' ? 'error' : action.outcome
+      return {
+        ...state,
+        lastRun: {
+          sessionId: action.sessionId,
+          outcome,
+          elapsedMs: same ? prev.elapsedMs : null,
+        },
+      }
+    }
+    case 'assistant-error-note':
+      return appendErrorNote(state, action.sessionId, action.text)
+    case 'assistant-interrupt-note':
+      return appendInterruptNote(state, action.sessionId, action.text)
+    case 'clear-transcript': {
+      const historyBySession = { ...state.historyBySession }
+      delete historyBySession[action.sessionId]
+      return {
+        ...updateSession(state, action.sessionId, (session) => ({
+          ...session,
+          messages: [],
+          slot: null,
+          streamText: '',
+          streamFading: false,
+          readySurfaces: [],
+          activeSurface: null,
+          bodyLoaded: true,
+        })),
+        historyBySession,
+      }
+    }
     case 'user':
       return updateSession(state, action.sessionId, (session) =>
         touchSession({
@@ -450,10 +660,67 @@ function reducer(state: AppState, action: Action): AppState {
               : session.title,
           messages: [
             ...session.messages,
-            { id: action.id, role: 'user', text: action.text, tools: [], thinking: [] },
+            {
+              id: action.id,
+              role: 'user',
+              text: action.text,
+              tools: [],
+              thinking: [],
+              ...(action.attachments?.length ? { attachments: action.attachments } : {}),
+            },
           ],
         }),
       )
+    case 'attach': {
+      const list = state.attachmentsBySession[action.sessionId] ?? []
+      // Content-addressed on the host: the same bytes are one attachment.
+      if (list.some((item) => item.id === action.attachment.id)) return state
+      return {
+        ...state,
+        attachmentsBySession: {
+          ...state.attachmentsBySession,
+          [action.sessionId]: [...list, action.attachment],
+        },
+      }
+    }
+    case 'detach': {
+      const list = state.attachmentsBySession[action.sessionId]
+      if (!list) return state
+      return {
+        ...state,
+        attachmentsBySession: {
+          ...state.attachmentsBySession,
+          [action.sessionId]: list.filter((item) => item.id !== action.id),
+        },
+      }
+    }
+    case 'attachments-clear': {
+      if (!state.attachmentsBySession[action.sessionId]) return state
+      const next = { ...state.attachmentsBySession }
+      delete next[action.sessionId]
+      return { ...state, attachmentsBySession: next }
+    }
+    case 'retry-start':
+      return updateSession(state, action.sessionId, (session) => {
+        // Web's regenerate: keep the last user turn, drop everything the model
+        // said after it (tool cards included) and start a fresh answer.
+        let lastUser = -1
+        for (let i = session.messages.length - 1; i >= 0; i -= 1) {
+          if (session.messages[i]?.role === 'user') {
+            lastUser = i
+            break
+          }
+        }
+        if (lastUser < 0) return session
+        return {
+          ...session,
+          bodyLoaded: true,
+          messages: [
+            ...session.messages.slice(0, lastUser + 1),
+            { id: action.id, role: 'assistant', text: '', tools: [], thinking: [] },
+          ],
+        }
+      })
     case 'assistant':
       return updateSession(state, action.sessionId, (session) => ({
         ...session,
@@ -469,16 +736,17 @@ function reducer(state: AppState, action: Action): AppState {
         [...(target?.messages ?? [])].reverse().find((message) => message.role === 'assistant')
           ?.text ?? ''
       const delta = Math.max(0, action.text.length - prevText.length)
-      return {
-        ...updateSession(state, action.sessionId, (session) =>
+      return noteStreamOutput(
+        updateSession(state, action.sessionId, (session) =>
           patchAssistant(session, (message) => ({ ...message, text: action.text })),
         ),
-        usage: state.running ? noteOutput(state.usage, delta, Date.now()) : state.usage,
-      }
+        action.sessionId,
+        delta,
+      )
     }
     case 'assistant-text-append':
-      return {
-        ...updateSession(state, action.sessionId, (session) => {
+      return noteStreamOutput(
+        updateSession(state, action.sessionId, (session) => {
           const hasAssistant = session.messages.some((message) => message.role === 'assistant')
           const base = hasAssistant
             ? session
@@ -500,14 +768,46 @@ function reducer(state: AppState, action: Action): AppState {
             text: message.text + action.text,
           }))
         }),
-        usage: state.running
-          ? noteOutput(state.usage, action.text.length, Date.now())
-          : state.usage,
-      }
+        action.sessionId,
+        action.text.length,
+      )
+    case 'assistant-stream-commit':
+      // Streaming deltas accumulate in the stream store and land here as one
+      // commit per boundary (tool card / meta / run end) — the reducer no
+      // longer changes identity for every coalesced delta frame.
+      return noteStreamOutput(
+        updateSession(state, action.sessionId, (session) => {
+          const hasAssistant = session.messages.some((message) => message.role === 'assistant')
+          const base = hasAssistant
+            ? session
+            : {
+                ...session,
+                messages: [
+                  ...session.messages,
+                  {
+                    id: crypto.randomUUID(),
+                    role: 'assistant' as const,
+                    text: '',
+                    tools: [],
+                    thinking: [],
+                  },
+                ],
+              }
+          return patchAssistant(base, (message) => {
+            const text = message.text + action.text
+            const thinking = action.thinking.length
+              ? [...(message.thinking ?? []), ...action.thinking]
+              : message.thinking
+            return { ...message, text, thinking }
+          })
+        }),
+        action.sessionId,
+        action.chars,
+      )
     case 'assistant-compact-note': {
       const line = `\n（提示）${action.text}\n`
-      return {
-        ...updateSession(state, action.sessionId, (session) => {
+      return noteStreamOutput(
+        updateSession(state, action.sessionId, (session) => {
           const hasAssistant = session.messages.some((message) => message.role === 'assistant')
           const base = hasAssistant
             ? session
@@ -534,12 +834,13 @@ function reducer(state: AppState, action: Action): AppState {
             return { ...message, text: stripped + line }
           })
         }),
-        usage: state.running ? noteOutput(state.usage, line.length, Date.now()) : state.usage,
-      }
+        action.sessionId,
+        line.length,
+      )
     }
     case 'thinking-append':
-      return {
-        ...updateSession(state, action.sessionId, (session) => {
+      return noteStreamOutput(
+        updateSession(state, action.sessionId, (session) => {
           const hasAssistant = session.messages.some((message) => message.role === 'assistant')
           const base = hasAssistant
             ? session
@@ -572,16 +873,18 @@ function reducer(state: AppState, action: Action): AppState {
             return { ...message, thinking }
           })
         }),
-        usage: state.running
-          ? noteOutput(state.usage, action.text.length, Date.now())
-          : state.usage,
-      }
+        action.sessionId,
+        action.text.length,
+      )
     case 'thinking-finish':
       return updateSession(state, action.sessionId, (session) => finishThinking(session))
     case 'replace-messages':
       return updateSession(state, action.sessionId, (session) => {
-        // 发送中 / 已有正文时勿被迟到的 resume 覆盖
-        if (state.running || (session.bodyLoaded && session.messages.length > 0)) {
+        // 正在跑的会话 / 已有正文时勿被迟到的 resume 覆盖。别的会话在跑不影响本会话。
+        if (
+          sessionOwnsRun(state, action.sessionId) ||
+          (session.bodyLoaded && session.messages.length > 0)
+        ) {
           return { ...session, bodyLoaded: true }
         }
         return {
@@ -593,6 +896,40 @@ function reducer(state: AppState, action: Action): AppState {
           streamFading: false,
         }
       })
+    case 'history-page': {
+      const target = state.sessions.find((item) => item.id === action.sessionId)
+      if (!target) return state
+      const cursor: HistoryCursor = { start: action.start, hasMore: action.hasMore }
+      const historyBySession = { ...state.historyBySession, [action.sessionId]: cursor }
+      // A late initial page must not overwrite a live turn; prepending older
+      // blocks is always safe (they sit above everything already rendered).
+      if (
+        !action.prepend &&
+        (sessionOwnsRun(state, action.sessionId) ||
+          (target.bodyLoaded && target.messages.length > 0))
+      ) {
+        return { ...state, historyBySession }
+      }
+      const messages = action.prepend ? [...action.messages, ...target.messages] : action.messages
+      return {
+        ...state,
+        historyBySession,
+        sessions: state.sessions.map((item) =>
+          item.id === action.sessionId
+            ? action.prepend
+              ? { ...item, messages, bodyLoaded: true }
+              : touchSession({
+                  ...item,
+                  messages,
+                  bodyLoaded: true,
+                  slot: null,
+                  streamText: '',
+                  streamFading: false,
+                })
+            : item,
+        ),
+      }
+    }
     case 'hydrate': {
       // Don't steal focus / wipe bubbles mid-run or after the user already typed.
       if (state.running) return state
@@ -638,22 +975,48 @@ function reducer(state: AppState, action: Action): AppState {
     }
     case 'rebase-session-id': {
       if (action.fromId === action.toId) return state
+      // The id of a conversation can change mid-run (placeholder → persisted
+      // run id). Everything keyed by that conversation must move with it, or
+      // the live meter and the owner flag would be orphaned under the old id.
+      const { [action.fromId]: movedContext, ...restContext } = state.contextBySession
+      const { [action.fromId]: movedUsage, ...restUsage } = state.usageBySession
+      const { [action.fromId]: movedAttachments, ...restAttachments } = state.attachmentsBySession
+      const { [action.fromId]: movedHistory, ...restHistory } = state.historyBySession
+      const contextBySession = movedContext
+        ? { ...restContext, [action.toId]: movedContext }
+        : restContext
+      const usageBySession = movedUsage ? { ...restUsage, [action.toId]: movedUsage } : restUsage
+      const attachmentsBySession = movedAttachments
+        ? { ...restAttachments, [action.toId]: movedAttachments }
+        : restAttachments
+      const historyBySession = movedHistory
+        ? { ...restHistory, [action.toId]: movedHistory }
+        : restHistory
+      const activeSessionId =
+        state.activeSessionId === action.fromId ? action.toId : state.activeSessionId
+      const keyed = {
+        contextBySession,
+        usageBySession,
+        attachmentsBySession,
+        historyBySession,
+        activeSessionId,
+        runningSessionId:
+          state.runningSessionId === action.fromId ? action.toId : state.runningSessionId,
+      }
       if (state.sessions.some((s) => s.id === action.toId)) {
         // Target already exists — just focus it and drop the placeholder.
         return {
           ...state,
+          ...keyed,
           sessions: state.sessions.filter((s) => s.id !== action.fromId),
-          activeSessionId:
-            state.activeSessionId === action.fromId ? action.toId : state.activeSessionId,
         }
       }
       return {
         ...state,
+        ...keyed,
         sessions: state.sessions.map((s) =>
           s.id === action.fromId ? { ...s, id: action.toId } : s,
         ),
-        activeSessionId:
-          state.activeSessionId === action.fromId ? action.toId : state.activeSessionId,
       }
     }
     case 'slot':
@@ -697,32 +1060,27 @@ function reducer(state: AppState, action: Action): AppState {
         // Tool args are not model generation — exclude from tok/s.
       }
     case 'usage-metrics':
-      return {
-        ...state,
-        usage: {
-          ...state.usage,
-          ctxUsed: action.ctxUsed ?? state.usage.ctxUsed,
-          ctxCap: action.ctxCap ?? state.usage.ctxCap,
-        },
-      }
+      // Routed by the run's own session, not by what is on screen: the host
+      // keeps streaming a background run while the user reads another chat.
+      return withUsage(state, action.sessionId, (usage) => ({
+        ...usage,
+        ctxUsed: action.ctxUsed ?? usage.ctxUsed,
+        ctxCap: action.ctxCap ?? usage.ctxCap,
+      }))
     case 'context-stats': {
       const stats: ContextStats = { ...action.stats, updatedAt: Date.now() }
       const contextBySession = { ...state.contextBySession, [action.sessionId]: stats }
-      if (action.sessionId !== state.activeSessionId) {
-        return { ...state, contextBySession }
-      }
-      return {
-        ...state,
-        contextBySession,
-        usage: {
-          ...state.usage,
-          ctxUsed: stats.usedTokens,
-          ctxCap: stats.limitTokens,
-          thresholdTokens: stats.thresholdTokens,
-          compressed: stats.compressed,
-          compressing: stats.compressing,
-        },
-      }
+      // Mirror into that conversation's own meter. It used to mirror into the
+      // active session's, which credited a background run's context to whichever
+      // chat happened to be open.
+      return withUsage({ ...state, contextBySession }, action.sessionId, (usage) => ({
+        ...usage,
+        ctxUsed: stats.usedTokens,
+        ctxCap: stats.limitTokens,
+        thresholdTokens: stats.thresholdTokens,
+        compressed: stats.compressed,
+        compressing: stats.compressing,
+      }))
     }
     case 'tool-done':
       return updateSession(state, action.sessionId, (session) => {
@@ -772,6 +1130,14 @@ type DesktopApi = {
   setMode: (mode: Mode) => void
   send: (text?: string) => void
   cancel: () => void
+  /** Re-run the last user turn (web's "重新生成这一轮"). */
+  regenerate: () => void
+  /** Fetch the page of blocks before the transcript's current start. */
+  loadOlder: () => void
+  loadingOlder: boolean
+  /** Stage one file for the active conversation; uploads to the host first. */
+  attachFile: (file: File) => Promise<{ ok: boolean; message?: string }>
+  detachAttachment: (id: string) => void
   session: Session
   project: Project | undefined
   commands: ResolvedCommand[]
@@ -793,7 +1159,11 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
   const tuiLiveRef = useRef(false)
   const pendingBySessionRef = useRef(new Map<string, { id: string; name: string }[]>())
   const activeSessionRef = useRef(state.activeSessionId)
+  const runningSessionRef = useRef<string | null>(state.runningSessionId)
+  const activeSessionModelRef = useRef<string | null>(null)
   const bodyLoadAbortRef = useRef<AbortController | null>(null)
+  const olderLoadRef = useRef(false)
+  const [olderBusy, setOlderBusy] = useState(false)
 
   const plugins = useSyncExternalStore(subscribePlugins, getPlugins, getPlugins)
 
@@ -821,16 +1191,78 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
     activeSessionRef.current = state.activeSessionId
   }, [state.activeSessionId])
 
-  // Persist finished-run avg tok/s into meta.sqlite (overwrites prior value).
-  const wasRunningRef = useRef(false)
   useEffect(() => {
-    const was = wasRunningRef.current
-    wasRunningRef.current = state.running
-    if (!was || state.running) return
-    const current = state.sessions.find((item) => item.id === state.activeSessionId) ?? null
-    if (!current || current.avgTokPerSec == null) return
-    void tuiPatchSessionMeta(current.id, { avgTokPerSec: current.avgTokPerSec })
-  }, [state.running, state.activeSessionId, state.sessions])
+    runningSessionRef.current = state.runningSessionId
+  }, [state.runningSessionId])
+
+  /**
+   * Restore the conversation's own model on switch.
+   *
+   * The host has a single active model, so the pointer must move with the
+   * conversation. Skipped while a DIFFERENT session is running: that run owns
+   * the host's model, and retargeting it from the sidebar would be a silent
+   * mid-run model change.
+   */
+  const activeSessionModel = session.modelId
+  useEffect(() => {
+    activeSessionModelRef.current = activeSessionModel
+    if (!activeSessionModel) return
+    if (state.running && state.runningSessionId !== state.activeSessionId) return
+    if (getLlmHub().activeModelId === activeSessionModel) return
+    void activateModel(activeSessionModel).then((result) => {
+      if (result.ok) void syncActiveModelToHost()
+    })
+  }, [state.activeSessionId, state.running, state.runningSessionId, activeSessionModel])
+
+  /**
+   * Restore the conversation's own reasoning effort on switch.
+   *
+   * The host holds one effort for the whole process, exactly like the model
+   * pointer. Pushing it here keeps the next run on this conversation's tier
+   * instead of inheriting whatever the last chat selected. Skipped while a
+   * different conversation is running — that run owns the host's effort.
+   */
+  useEffect(() => {
+    if (state.running && state.runningSessionId !== state.activeSessionId) return
+    void syncActiveReasoningToHost()
+  }, [state.activeSessionId, state.running, state.runningSessionId])
+
+  /**
+   * Migrate conversations created before per-conversation model bindings.
+   *
+   * They carry `modelId: null`, and a null binding is resolved through the
+   * global pointer at render/run time — which is exactly why one selection used
+   * to move every conversation. Pin them once to the model currently in force.
+   */
+  useEffect(() => {
+    const fallback = getLlmHub().activeModelId
+    if (!fallback) return
+    for (const item of state.sessions) {
+      if (item.modelId) continue
+      setSessionModel(item.id, fallback)
+      dispatch({ type: 'session-model', sessionId: item.id, modelId: fallback })
+    }
+  }, [state.sessions, dispatch])
+
+  // Persist finished-run avg tok/s into meta.sqlite. The rate belongs to the
+  // conversation that ran, which may no longer be the one on screen.
+  const wasRunningRef = useRef(false)
+  const runOwnerRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (state.running) {
+      if (state.runningSessionId) runOwnerRef.current = state.runningSessionId
+      wasRunningRef.current = true
+      return
+    }
+    if (!wasRunningRef.current) return
+    wasRunningRef.current = false
+    const ownerId = runOwnerRef.current
+    runOwnerRef.current = null
+    if (!ownerId) return
+    const owner = state.sessions.find((item) => item.id === ownerId)
+    if (!owner || owner.avgTokPerSec == null) return
+    void tuiPatchSessionMeta(owner.id, { avgTokPerSec: owner.avgTokPerSec })
+  }, [state.running, state.runningSessionId, state.sessions])
 
   useEffect(() => {
     setExtrasHost({
@@ -850,7 +1282,10 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
     const onProject = (event: Event) => {
       const project = (event as CustomEvent<Project>).detail
       if (!project?.id || !project.name || project.kind !== 'remote') return
-      dispatch({ type: 'add-project', project, session: emptySession(project.id) })
+      const modelId = getLlmHub().activeModelId
+      const created = emptySession(project.id, '新会话', undefined, modelId)
+      setSessionModel(created.id, modelId)
+      dispatch({ type: 'add-project', project, session: created })
     }
     const onDialog = (event: Event) => {
       const detail = (event as CustomEvent<{ dialog?: DialogKind }>).detail
@@ -887,6 +1322,11 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         return import('./shell/ssh-discover').then(({ syncSshPassphrase }) =>
           syncSshPassphrase(pass),
         )
+      })
+      setSessionModelResolver(() => activeSessionModelRef.current)
+      setSessionReasoningResolver(() => {
+        const id = activeSessionRef.current
+        return id ? getSessionReasoning(id) : null
       })
       stopSync = startTuiLlmSync()
       unsubTui = subscribeTuiHost({
@@ -931,6 +1371,10 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
 
         const fallbackProjectId = projects[0]?.id ?? 'default'
         const now = Date.now()
+        // A conversation with no stored binding still needs its own model. Pin
+        // the one it is implicitly using now, so a later switch elsewhere does
+        // not drag it along through the global pointer.
+        const defaultModelId = getLlmHub().activeModelId
         const sessions: Session[] = metaSessions.map((row) => ({
           ...emptySession(row.projectId || fallbackProjectId, row.title || '会话'),
           id: row.id,
@@ -939,6 +1383,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           when: formatWhen(row.updatedAt || now, now),
           pinned: Boolean(row.pinned),
           archived: Boolean(row.archived),
+          modelId: getSessionModel(row.id) ?? defaultModelId,
           avgTokPerSec:
             typeof row.avgTokPerSec === 'number' && Number.isFinite(row.avgTokPerSec)
               ? row.avgTokPerSec
@@ -948,6 +1393,10 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         }))
 
         if (sessions.length === 0) return
+        for (const session of sessions) {
+          if (session.modelId) setSessionModel(session.id, session.modelId)
+        }
+        pruneSessionModels(sessions.map((s) => s.id))
 
         const preferred = sessions.find((s) => !s.archived) ?? sessions[0]
         // Keep project cards collapsed by default — only the user's prefs expand them.
@@ -966,6 +1415,8 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       cancelled = true
       unsubTui()
       stopSync()
+      setSessionModelResolver(null)
+      setSessionReasoningResolver(null)
     }
   }, [])
 
@@ -973,23 +1424,44 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
   const activeBodyLoaded = session.bodyLoaded
   useEffect(() => {
     if (!tuiLiveRef.current) return
-    if (activeBodyLoaded || state.running) return
+    if (activeBodyLoaded) return
     const id = state.activeSessionId
+    // While a run is in flight the conversation loader must NOT adopt: POST
+    // /resume flips the host's active session (feed.session → activeId) under
+    // the running turn. The stored transcript is still readable — /sessions/
+    // history is a pure disk read — and /run re-adopts via hasSession before
+    // the next run, so peeking at another conversation loses nothing.
+    const peekOnly = state.running
     bodyLoadAbortRef.current?.abort()
     const ac = new AbortController()
     bodyLoadAbortRef.current = ac
-    void tuiResume(id).then((loaded) => {
+    void (async () => {
+      let fallback: Session['messages'] = []
+      if (!peekOnly) {
+        const loaded = await tuiResume(id)
+        if (ac.signal.aborted) return
+        if (!loaded.ok || !loaded.blocks) {
+          dispatch({ type: 'replace-messages', sessionId: id, messages: [] })
+          return
+        }
+        fallback = messagesFromTuiBlocks(loaded.blocks)
+      }
+      // Open on the tail page and let the transcript ask for older blocks.
+      const page = await tuiFetchHistory(id, { limit: HISTORY_PAGE })
       if (ac.signal.aborted) return
-      if (!loaded.ok || !loaded.blocks) {
-        dispatch({ type: 'replace-messages', sessionId: id, messages: [] })
+      if (page && page.blocks.length > 0) {
+        dispatch({
+          type: 'history-page',
+          sessionId: id,
+          prepend: false,
+          messages: messagesFromTuiBlocks(page.blocks),
+          start: page.start,
+          hasMore: page.hasMore,
+        })
         return
       }
-      dispatch({
-        type: 'replace-messages',
-        sessionId: id,
-        messages: messagesFromTuiBlocks(loaded.blocks),
-      })
-    })
+      dispatch({ type: 'replace-messages', sessionId: id, messages: fallback })
+    })()
     return () => {
       ac.abort()
     }
@@ -999,7 +1471,9 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
 
   const cancel = useCallback(() => {
     abortRef.current?.abort()
-    const sessionId = activeSessionRef.current
+    // Stop the run that owns the host, not whatever chat is on screen: Esc /
+    // the stop button can be pressed after switching away mid-run.
+    const sessionId = runningSessionRef.current ?? activeSessionRef.current
     if (tuiLiveRef.current) void tuiCancel()
     dispatch({ type: 'thinking-finish', sessionId })
     dispatch({ type: 'running', running: false })
@@ -1008,17 +1482,19 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
   }, [dispatch])
 
   const newSession = useCallback(() => {
+    const modelId = getLlmHub().activeModelId
     if (!tuiLiveRef.current) {
-      dispatch({ type: 'add-session', session: emptySession(session.projectId) })
+      const created = emptySession(session.projectId, '新会话', undefined, modelId)
+      setSessionModel(created.id, modelId)
+      dispatch({ type: 'add-session', session: created })
       return
     }
     const projectId = session.projectId
     void tuiNewSession({ projectId, title: '新会话' }).then((created) => {
       if (created.id) void tuiPatchSessionMeta(created.id, { projectId, title: '新会话' })
-      dispatch({
-        type: 'add-session',
-        session: emptySession(projectId, '新会话', created.id),
-      })
+      const local = emptySession(projectId, '新会话', created.id, modelId)
+      setSessionModel(local.id, modelId)
+      dispatch({ type: 'add-session', session: local })
     })
   }, [dispatch, session.projectId])
 
@@ -1137,13 +1613,14 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       })
     }
 
-    const startTui = (sessionId: string, text: string) => {
+    const startTui = (sessionId: string, text: string, attachments: MessageAttachment[] = []) => {
       // 取消迟到的 resume，避免覆盖本轮气泡
       bodyLoadAbortRef.current?.abort()
       dispatch({ type: 'running', running: true, sessionId })
       dispatch({ type: 'run-phase', phase: '生成中' })
       dispatch({ type: 'draft', sessionId, draft: '' })
-      dispatch({ type: 'user', sessionId, id: crypto.randomUUID(), text })
+      dispatch({ type: 'user', sessionId, id: crypto.randomUUID(), text, attachments })
+      dispatch({ type: 'attachments-clear', sessionId })
       dispatch({ type: 'assistant', sessionId, id: crypto.randomUUID() })
       pendingBySessionRef.current.set(sessionId, [])
       void (async () => {
@@ -1172,6 +1649,8 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
             void tuiPatchSessionMeta(created.id, { projectId })
             if (created.id !== sessionId) {
               dispatch({ type: 'rebase-session-id', fromId: sessionId, toId: created.id })
+              rebaseSessionModel(sessionId, created.id)
+              rebaseSessionReasoning(sessionId, created.id)
               liveId = created.id
               activeSessionRef.current = created.id
             }
@@ -1182,9 +1661,25 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           state.sessions.find((item) => item.id === sessionId)?.projectId
         const bound = state.projects.find((item) => item.id === projectIdForWs)
         await tuiSetWorkspace(bound?.kind === 'remote' ? bound.location : null)
-        const ran = await tuiRun(text)
+        // The conversation's model must reach the host before the run starts:
+        // the automatic push is fire-and-forget and would race the request.
+        const boundModel =
+          state.sessions.find((item) => item.id === liveId)?.modelId ??
+          state.sessions.find((item) => item.id === sessionId)?.modelId ??
+          null
+        if (boundModel && getLlmHub().activeModelId !== boundModel) {
+          await activateModel(boundModel)
+        }
+        await syncActiveModelToHost()
+        // Same for reasoning: the host holds one effort, so it must be this
+        // conversation's before the request leaves. Target `liveId` explicitly —
+        // the user may have switched chats while resume was in flight.
+        await syncActiveReasoningToHost(reasoningForSession(liveId))
+        const ran = await tuiRun(text, attachments.map((item) => item.id).filter(Boolean))
         if (ran.id && ran.id !== liveId) {
           dispatch({ type: 'rebase-session-id', fromId: liveId, toId: ran.id })
+          rebaseSessionModel(liveId, ran.id)
+          rebaseSessionReasoning(liveId, ran.id)
           liveId = ran.id
           activeSessionRef.current = ran.id
         }
@@ -1212,9 +1707,98 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       dispatch,
       setMode: (mode) => dispatch({ type: 'mode', mode }),
       cancel,
+      regenerate: () => {
+        if (state.running) return
+        const sessionId = session.id
+        if (!session.messages.some((message) => message.role === 'user')) return
+        if (!tuiLiveRef.current) {
+          dispatch({
+            type: 'assistant-text-append',
+            sessionId,
+            text: '\n\n（演示模式不支持重新生成，请连接 TUI host）',
+          })
+          return
+        }
+        // Web's regenerate: the host aborts whatever is running, drops the last
+        // answer and re-runs the same user turn. Rebinding model/reasoning first
+        // keeps the retry on this conversation's provider, not the previous one.
+        abortRef.current?.abort()
+        bodyLoadAbortRef.current?.abort()
+        dispatch({ type: 'retry-start', sessionId, id: crypto.randomUUID() })
+        dispatch({ type: 'running', running: true, sessionId })
+        dispatch({ type: 'run-phase', phase: '生成中' })
+        pendingBySessionRef.current.set(sessionId, [])
+        void (async () => {
+          const boundModel = session.modelId ?? getLlmHub().activeModelId
+          if (boundModel && getLlmHub().activeModelId !== boundModel) {
+            await activateModel(boundModel)
+          }
+          await syncActiveModelToHost()
+          await syncActiveReasoningToHost(reasoningForSession(sessionId))
+          const res = await tuiRegenerate(sessionId)
+          if (!res.ok) {
+            dispatch({ type: 'running', running: false })
+            dispatch({ type: 'run-phase', phase: null })
+            dispatch({
+              type: 'assistant-text-append',
+              sessionId,
+              text: `\n\n（重新生成失败：${res.message ?? 'TUI host 未响应'}）`,
+            })
+          }
+        })()
+      },
+      attachFile: async (file) => {
+        if (!tuiLiveRef.current) return { ok: false, message: 'TUI host 未连接，无法上传附件' }
+        const sessionId = session.id
+        const uploaded = await tuiUploadAttachment(file, file.name)
+        if (!uploaded.ok || !uploaded.attachment) {
+          return { ok: false, message: uploaded.message ?? '上传失败' }
+        }
+        const stored = uploaded.attachment
+        dispatch({
+          type: 'attach',
+          sessionId,
+          attachment: {
+            id: stored.id,
+            name: stored.filename,
+            size: stored.size,
+            contentType: stored.contentType,
+            ...(stored.contentType.startsWith('image/')
+              ? { previewUrl: `${getTuiHostBase()}/attachments/${stored.id}` }
+              : {}),
+          },
+        })
+        return { ok: true }
+      },
+      detachAttachment: (id) => dispatch({ type: 'detach', sessionId: session.id, id }),
+      loadOlder: () => {
+        const sessionId = session.id
+        const cursor = state.historyBySession[sessionId]
+        if (!cursor?.hasMore || olderLoadRef.current) return
+        olderLoadRef.current = true
+        setOlderBusy(true)
+        void tuiFetchHistory(sessionId, { before: cursor.start, limit: HISTORY_PAGE })
+          .then((page) => {
+            if (!page) return
+            dispatch({
+              type: 'history-page',
+              sessionId,
+              prepend: true,
+              messages: messagesFromTuiBlocks(page.blocks),
+              start: page.start,
+              hasMore: page.hasMore,
+            })
+          })
+          .finally(() => {
+            olderLoadRef.current = false
+            setOlderBusy(false)
+          })
+      },
+      loadingOlder: olderBusy,
       send: (override) => {
         let text = (override ?? session.draft).trim()
         if (!text || state.running) return
+        const staged = state.attachmentsBySession[session.id] ?? []
 
         const inv = parseInvocation(text)
         if (inv && inv.prefix === '/') {
@@ -1279,13 +1863,26 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
               return
             }
             if (tui.kind === 'reasoning') {
-              void tuiSetReasoning(tui.effort)
-              replyLocal(session.id, text, `reasoning → ${tui.effort}`)
+              // Bind to this conversation, not to the process-wide counter the
+              // host happens to hold — otherwise the next switch inherits it.
+              setSessionReasoning(session.id, toReasoningEffort(tui.effort))
+              void syncActiveReasoningToHost()
+              replyLocal(session.id, text, `reasoning → ${tui.effort}（本会话）`)
               return
             }
             if (tui.kind === 'open_settings') {
               dispatch({ type: 'draft', sessionId: session.id, draft: '' })
-              dispatch({ type: 'dialog', dialog: 'settings' })
+              dispatch({ type: 'dialog', dialog: 'settings', section: tui.section })
+              return
+            }
+            if (tui.kind === 'workflow') {
+              dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+              void runWorkflowSlashAction(tui.action, { sessionId: session.id })
+                .then((message) => replyLocal(session.id, text, message))
+                .catch((err: unknown) => {
+                  const message = err instanceof Error ? err.message : String(err)
+                  replyLocal(session.id, text, `/workflow 失败：${message}`)
+                })
               return
             }
             if (tui.kind === 'open_model') {
@@ -1376,24 +1973,37 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
             text = result.kind === 'expand' ? result.prompt : result.expanded
           } else if (result.kind === 'passthrough') {
             text = result.text
-          } else if (
-            result.kind === 'workflow' ||
-            result.kind === 'goal_control' ||
-            result.kind === 'plan_control' ||
-            result.kind === 'open_panel'
-          ) {
+          } else if (result.kind === 'workflow') {
+            // Demo mode has no host run, but the workflow routes are independent
+            // of the conversation — a connected host can still answer them.
+            void runWorkflowSlashAction(result.action, { sessionId: session.id })
+              .then((message) => replyLocal(session.id, text, message))
+              .catch((err: unknown) => {
+                const message = err instanceof Error ? err.message : String(err)
+                replyLocal(session.id, text, `/workflow 失败：${message}`)
+              })
+            return
+          } else if (result.kind === 'open_panel') {
+            // The TUI opens a dedicated panel; the desktop shell has one Settings
+            // surface, so the same command lands on the matching section instead
+            // of telling the user to go find it.
+            dispatch({
+              type: 'dialog',
+              dialog: 'settings',
+              section: result.panel === 'workflows' ? '工作流' : '插件',
+            })
+            return
+          } else if (result.kind === 'goal_control' || result.kind === 'plan_control') {
             replyLocal(
               session.id,
               text,
-              result.kind === 'open_panel'
-                ? '面板跳转尚未接到桌面端，请用设置 → 会话历史 / 模块。'
-                : '该 web 斜杠命令依赖 gateway；桌面运行时走 TUI host，请用 /help 查看可用命令。',
+              '该 web 斜杠命令依赖 gateway；桌面运行时走 TUI host，请用 /help 查看可用命令。',
             )
             return
           }
         }
 
-        if (tuiLiveRef.current) startTui(session.id, text)
+        if (tuiLiveRef.current) startTui(session.id, text, staged)
         else startDemo(session.id, stepsForDraft(text))
       },
       session,

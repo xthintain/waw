@@ -1,5 +1,6 @@
 import type { StreamBlock, AgentState, TopMetrics, HitlData } from '../ui-state/model.js'
 import type { PluginLifecycle, MountRequest, ServerRow, ServerState } from '../plugin/model.js'
+import type { Goal, Plan } from '../plugins/plan-goal/store.js'
 
 /**
  * Authoritative context accounting, mirroring the web agent's `context_stats`.
@@ -35,22 +36,109 @@ export interface ContextStats {
 /**
  * Which conversation/run an event belongs to.
  *
- * The host has ONE active run at a time, but the UI can switch sessions while it
- * runs. Without these tags every block was written into whatever session the user
+ * The host runs one run per conversation (different conversations run
+ * concurrently), but the UI can switch sessions while a run is in flight.
+ * Without these tags every block was written into whatever session the user
  * happened to be looking at — two conversations visibly merged. The feed stamps
  * the id captured at RUN START (not the current selection), plus a per-run
  * `requestId` so the client can bind and route exactly like the web agent.
  */
 type SessionScoped = { sessionId?: string; requestId?: string }
 
+/**
+ * The event names are deliberately the WEB AGENT's names wherever the fact is
+ * the same (`run_started`, `run_timing`, `run_ended`, `interrupted`, `queued`,
+ * `goal_updated`, `plan_updated`, `goal_iteration`, `session_updated`,
+ * `plugins_updated`, `context_stats`, `hitl_resolved`). The two transports are
+ * allowed to differ (SSE here, WebSocket there); the vocabulary is not, so a
+ * client written against one runtime reads the other.
+ *
+ * The streamed CONTENT is the one place this contract projects rather than
+ * mirrors: web sends `token` / `thinking` / `tool_call` / `tool_result`
+ * separately, while `block` is their coalesced rendering form (one transport
+ * frame per UI block, which is also what the host's delta coalescer needs to
+ * stay bounded). `WEB_EVENT_CARRIERS` below records that mapping explicitly and
+ * a test fails when the web contract grows a member this file has not accounted
+ * for.
+ *
+ * `memory_sync` / `history_page` are carried by the transport instead of the
+ * event stream: reconnecting with `GET /events?after=<seq>` replays exactly the
+ * missed frames, and history is paged over `POST /sessions/history`. The
+ * mapping names `history` as their carrier so the omission is a decision, not a
+ * gap.
+ */
 export type AgentEvent = SessionScoped &
   (
     | { type: 'block'; block: StreamBlock }
     | { type: 'state'; state: AgentState }
     | { type: 'metrics'; metrics: Partial<TopMetrics> }
     | ({ type: 'context_stats' } & ContextStats)
+    /**
+     * A run began. `startedAt` is ISO so a client that reconnects can continue
+     * the elapsed-time display instead of restarting it at zero.
+     */
+    | {
+        type: 'run_started'
+        startedAt: string
+        /** The model this run actually talks to (not the process default). */
+        model?: string
+        effort?: string
+        /** Context ceiling/threshold frozen for this run, as on the web agent. */
+        limitTokens?: number
+        thresholdTokens?: number
+      }
+    /**
+     * Active work timing, emitted when a run's closing block lands.
+     * `elapsedMs` is wall-clock for the whole run; the per-phase split is in the
+     * close block's `stats`.
+     */
+    | { type: 'run_timing'; elapsedMs: number; endedAt: string }
+    /**
+     * A run settled. `interrupted` means it can still be resumed; `error` is a
+     * failure to retry. The web agent only has done/interrupted because its
+     * errors arrive as a separate `error` event; both are emitted here.
+     */
+    | { type: 'run_ended'; outcome: 'done' | 'interrupted' }
+    /** A run was stopped by someone, and why. */
+    | {
+        type: 'interrupted'
+        reason: 'user_interrupt' | 'client_abort' | 'regenerate' | 'disconnect'
+      }
+    /** A model or transport error. The message is the one the user needs to read. */
+    | { type: 'error'; message: string }
+    /**
+     * The model renamed this conversation through `session::set_title`.
+     * Hosts that persist metadata already wrote it; the event is how the live
+     * sidebar learns without polling `/sessions`.
+     */
+    | { type: 'session_updated'; title: string }
     | ({ type: 'hitl' } & HitlData)
     | { type: 'hitlDone'; id: string }
+    /**
+     * Some client answered a HITL question.
+     *
+     * Every other viewer of the conversation must close the same dialog, not
+     * only the one that sent the answer — the web agent broadcasts this for the
+     * same reason. `callId` is the bare tool-call id (`hitl-<callId>` removes the
+     * prefix) so a client can match its own per-call card without parsing.
+     */
+    | { type: 'hitl_resolved'; id: string; callId?: string }
+    /** A message typed mid-run joined the run's action queue. */
+    | { type: 'queued'; seq: number; text: string }
+    /** The session goal changed (the mechanism owns the state; carried verbatim). */
+    | { type: 'goal_updated'; goal: Goal | null }
+    /** The session plan changed. */
+    | { type: 'plan_updated'; plan: Plan | null }
+    /** The pursuit loop advanced one goal iteration. */
+    | { type: 'goal_iteration'; iteration: number }
+    /** The plugin/tool set changed; a client can refetch rather than poll. */
+    | { type: 'plugins_updated'; ts: number; reason?: string }
+    /** A workflow run changed state (emitted by the workflow mechanism). */
+    | {
+        type: 'workflow_run_updated'
+        runId: string
+        status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+      }
     | { type: 'pluginMount'; request: MountRequest }
     /**
      * A plugin's lifecycle. `uiId`/`lifecycle`/`pids` are the UI-plugin form (a
@@ -73,3 +161,41 @@ export type AgentEvent = SessionScoped &
     | { type: 'pluginUnmount'; uiId: string }
     | { type: 'pluginServers'; servers: ServerRow[] }
   )
+
+/** The event type a web event travels as on this transport. */
+type Carrier = AgentEvent['type'] | 'history'
+
+/**
+ * Every member of the web agent's `AgentStreamEvent`, and how this contract
+ * carries the same fact.
+ *
+ * This is not documentation that can drift: `tui/test/web-event-parity.test.ts`
+ * reads `packages/shared-types/src/index.ts`, extracts the union's members, and
+ * fails when one is missing here (or when this table names a member the web
+ * contract no longer has). Add a row — and, where the fact is new, the event —
+ * instead of weakening the test.
+ */
+export const WEB_EVENT_CARRIERS = {
+  token: 'block',
+  thinking: 'block',
+  tool_call: 'block',
+  tool_result: 'block',
+  human_in_the_loop: 'hitl',
+  hitl_resolved: 'hitl_resolved',
+  done: 'run_ended',
+  error: 'error',
+  interrupted: 'interrupted',
+  memory_sync: 'history',
+  history_page: 'history',
+  goal_updated: 'goal_updated',
+  plan_updated: 'plan_updated',
+  goal_iteration: 'goal_iteration',
+  run_started: 'run_started',
+  context_stats: 'context_stats',
+  run_timing: 'run_timing',
+  run_ended: 'run_ended',
+  queued: 'queued',
+  plugins_updated: 'plugins_updated',
+  session_updated: 'session_updated',
+  workflow_run_updated: 'workflow_run_updated',
+} as const satisfies Record<string, Carrier>

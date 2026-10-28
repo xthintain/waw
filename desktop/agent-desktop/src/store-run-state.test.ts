@@ -1,0 +1,275 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  averageTokPerSec,
+  EMPTY_USAGE,
+  initialState,
+  reducer,
+  sessionOwnsRun,
+  sessionUsage,
+} from './store'
+import type { AppState, Project, Session } from './types'
+
+const PROJECT: Project = {
+  id: 'p1',
+  name: 'Workspace',
+  kind: 'local',
+  location: '/tmp',
+  pinned: false,
+  archived: false,
+  createdAt: 0,
+}
+
+function makeSession(id: string): Session {
+  return {
+    id,
+    projectId: PROJECT.id,
+    title: id,
+    when: '',
+    createdAt: 0,
+    updatedAt: 0,
+    pinned: false,
+    archived: false,
+    messages: [],
+    bodyLoaded: true,
+    modelId: null,
+    avgTokPerSec: null,
+    slot: null,
+    streamText: '',
+    streamFading: false,
+    readySurfaces: [],
+    activeSurface: null,
+    draft: '',
+  }
+}
+
+/** Two conversations, no shared run state. */
+function baseState(activeSessionId = 'a'): AppState {
+  return {
+    ...initialState(),
+    projects: [PROJECT],
+    sessions: [makeSession('a'), makeSession('b')],
+    activeSessionId,
+    contextBySession: {},
+    usageBySession: {},
+  }
+}
+
+function session(state: AppState, id: string): Session {
+  const found = state.sessions.find((item) => item.id === id)
+  if (!found) throw new Error(`missing session ${id}`)
+  return found
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('per-conversation run isolation', () => {
+  it('lets only the run owner claim the status bar', () => {
+    let state = reducer(baseState(), { type: 'running', running: true, sessionId: 'a' })
+    state = reducer(state, { type: 'select-session', id: 'b' })
+
+    // Switching chats does not hand the run over to the chat on screen.
+    expect(state.activeSessionId).toBe('b')
+    expect(state.runningSessionId).toBe('a')
+    expect(sessionOwnsRun(state, 'a')).toBe(true)
+    expect(sessionOwnsRun(state, 'b')).toBe(false)
+  })
+
+  it('keeps each conversation on its own meter', () => {
+    let state = reducer(baseState(), { type: 'running', running: true, sessionId: 'a' })
+    state = reducer(state, { type: 'assistant-text-append', sessionId: 'a', text: 'hello' })
+
+    expect(sessionUsage(state, 'a').outChars).toBe(5)
+    expect(sessionUsage(state, 'b')).toEqual(EMPTY_USAGE)
+    expect(sessionUsage(state, 'a')).not.toBe(sessionUsage(state, 'b'))
+  })
+
+  it('ignores output a non-owning conversation never generated', () => {
+    let state = reducer(baseState(), { type: 'running', running: true, sessionId: 'a' })
+    state = reducer(state, { type: 'assistant-text-append', sessionId: 'b', text: 'leak' })
+
+    expect(sessionUsage(state, 'b').outChars).toBe(0)
+    expect(sessionUsage(state, 'a').outChars).toBe(0)
+  })
+
+  it('credits the finished run to its owner even when another chat is open', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(10_000)
+
+    let state = reducer(baseState(), { type: 'running', running: true, sessionId: 'a' })
+    state = reducer(state, { type: 'assistant-text-append', sessionId: 'a', text: 'x'.repeat(40) })
+    vi.setSystemTime(10_100)
+    state = reducer(state, { type: 'assistant-text-append', sessionId: 'a', text: 'x'.repeat(40) })
+
+    // 80 chars → 20 tokens over the 400ms floor → 50 tok/s.
+    expect(averageTokPerSec(sessionUsage(state, 'a'))).toBeCloseTo(50)
+
+    state = reducer(state, { type: 'select-session', id: 'b' })
+    state = reducer(state, { type: 'running', running: false })
+
+    expect(state.running).toBe(false)
+    expect(state.runningSessionId).toBeNull()
+    expect(state.activeSessionId).toBe('b')
+    expect(session(state, 'a').avgTokPerSec).toBeCloseTo(50)
+    expect(session(state, 'b').avgTokPerSec).toBeNull()
+  })
+
+  it('re-announcing the same run does not reset its clock or meter', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(20_000)
+
+    let state = reducer(baseState(), { type: 'running', running: true, sessionId: 'a' })
+    const startedAt = state.runStartedAt
+    state = reducer(state, { type: 'assistant-text-append', sessionId: 'a', text: 'abcdef' })
+    state = reducer(state, { type: 'running', running: true, sessionId: 'a' })
+
+    expect(state.runStartedAt).toBe(startedAt)
+    expect(sessionUsage(state, 'a').outChars).toBe(6)
+  })
+
+  it('starts a new meter for the next run in the same conversation', () => {
+    let state = reducer(baseState(), { type: 'running', running: true, sessionId: 'a' })
+    state = reducer(state, { type: 'usage-metrics', sessionId: 'a', ctxUsed: 900, ctxCap: 200_000 })
+    state = reducer(state, { type: 'assistant-text-append', sessionId: 'a', text: 'abcdef' })
+    state = reducer(state, { type: 'running', running: false })
+
+    state = reducer(state, { type: 'running', running: true, sessionId: 'a' })
+
+    const usage = sessionUsage(state, 'a')
+    expect(usage.outChars).toBe(0)
+    expect(usage.genActiveMs).toBe(0)
+    // Context accounting survives into the next run; generation does not.
+    expect(usage.ctxUsed).toBe(900)
+    expect(usage.ctxCap).toBe(200_000)
+  })
+
+  it('routes background metrics to the run and not to the visible chat', () => {
+    let state = baseState('b')
+    state = reducer(state, { type: 'usage-metrics', sessionId: 'a', ctxUsed: 42, ctxCap: 128_000 })
+    state = reducer(state, {
+      type: 'context-stats',
+      sessionId: 'a',
+      stats: {
+        usedTokens: 1_200,
+        limitTokens: 200_000,
+        thresholdTokens: 150_000,
+        compressed: false,
+      },
+    })
+
+    expect(sessionUsage(state, 'a').ctxUsed).toBe(1_200)
+    expect(sessionUsage(state, 'a').ctxCap).toBe(200_000)
+    expect(sessionUsage(state, 'b')).toEqual(EMPTY_USAGE)
+    expect(state.contextBySession.b).toBeUndefined()
+    expect(state.contextBySession.a?.usedTokens).toBe(1_200)
+  })
+
+  it('moves meter, stats and ownership when the host rebases the id', () => {
+    let state = reducer(baseState(), { type: 'running', running: true, sessionId: 'a' })
+    state = reducer(state, {
+      type: 'context-stats',
+      sessionId: 'a',
+      stats: {
+        usedTokens: 120,
+        limitTokens: 200_000,
+        thresholdTokens: 150_000,
+        compressed: false,
+      },
+    })
+    state = reducer(state, { type: 'rebase-session-id', fromId: 'a', toId: 'host-a' })
+
+    expect(state.activeSessionId).toBe('host-a')
+    expect(state.runningSessionId).toBe('host-a')
+    expect(sessionOwnsRun(state, 'host-a')).toBe(true)
+    expect(sessionOwnsRun(state, 'a')).toBe(false)
+    expect(sessionUsage(state, 'host-a').ctxUsed).toBe(120)
+    expect(state.usageBySession.a).toBeUndefined()
+    expect(state.contextBySession.a).toBeUndefined()
+    expect(state.contextBySession['host-a']?.usedTokens).toBe(120)
+  })
+})
+
+describe('run summary (web run status parity)', () => {
+  it('keeps a failed outcome when run_ended later reports done', () => {
+    // The host emits `error` before `run_ended`; a generic "done" must not
+    // overwrite the failure the user was just shown.
+    let state = reducer(baseState(), { type: 'run-outcome', sessionId: 'a', outcome: 'error' })
+    state = reducer(state, { type: 'run-outcome', sessionId: 'a', outcome: 'done' })
+
+    expect(state.lastRun).toEqual({ sessionId: 'a', outcome: 'error', elapsedMs: null })
+  })
+
+  it('keeps the host wall clock across the terminal outcome', () => {
+    let state = reducer(baseState(), { type: 'run-timing', sessionId: 'a', elapsedMs: 1_200 })
+    state = reducer(state, { type: 'run-outcome', sessionId: 'a', outcome: 'interrupted' })
+
+    expect(state.lastRun).toEqual({ sessionId: 'a', outcome: 'interrupted', elapsedMs: 1_200 })
+  })
+
+  it('starts the next run with no stale outcome', () => {
+    let state = reducer(baseState(), { type: 'run-outcome', sessionId: 'a', outcome: 'error' })
+    state = reducer(state, { type: 'running', running: true, sessionId: 'a' })
+
+    expect(state.lastRun).toBeNull()
+  })
+
+  it('keeps one conversation’s summary out of another’s status bar', () => {
+    const state = reducer(baseState('b'), { type: 'run-outcome', sessionId: 'a', outcome: 'error' })
+    // The state keeps it per session; RunStatus only paints a matching id.
+    expect(state.lastRun?.sessionId).toBe('a')
+    expect(state.activeSessionId).toBe('b')
+  })
+})
+
+describe('assistant lifecycle notes', () => {
+  function textOf(state: AppState, id: string): string {
+    return session(state, id).messages.at(-1)?.text ?? ''
+  }
+
+  it('appends the web-format error line once', () => {
+    let state = reducer(baseState(), {
+      type: 'assistant-text-append',
+      sessionId: 'a',
+      text: 'halo',
+    })
+    state = reducer(state, { type: 'assistant-error-note', sessionId: 'a', text: 'boom' })
+    state = reducer(state, { type: 'assistant-error-note', sessionId: 'a', text: 'boom' })
+
+    expect(textOf(state, 'a')).toBe('halo\n\n**[错误]** boom')
+  })
+
+  it('does not print a failure the kernel already streamed', () => {
+    let state = reducer(baseState(), {
+      type: 'assistant-text-append',
+      sessionId: 'a',
+      text: 'run failed · boom',
+    })
+    state = reducer(state, { type: 'assistant-error-note', sessionId: 'a', text: 'boom' })
+
+    expect(textOf(state, 'a')).toBe('run failed · boom')
+  })
+
+  it('appends the interruption marker once and ignores blank reasons', () => {
+    let state = reducer(baseState(), {
+      type: 'assistant-text-append',
+      sessionId: 'a',
+      text: 'halo',
+    })
+    state = reducer(state, {
+      type: 'assistant-interrupt-note',
+      sessionId: 'a',
+      text: 'user_interrupt',
+    })
+    state = reducer(state, {
+      type: 'assistant-interrupt-note',
+      sessionId: 'a',
+      text: 'user_interrupt',
+    })
+    const once = textOf(state, 'a')
+    state = reducer(state, { type: 'assistant-interrupt-note', sessionId: 'a', text: '   ' })
+
+    expect(once).toBe('halo\n\n*[已中断 · user_interrupt]*')
+    expect(textOf(state, 'a')).toBe(once)
+  })
+})

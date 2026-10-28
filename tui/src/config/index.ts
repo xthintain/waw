@@ -3,8 +3,16 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { LlmReasoningEffort, LlmWireFormat } from '@waw/llm-compat'
+import { normalizeWireFormat, wireForModel } from '@waw/llm-compat'
 import { parsePluginServer } from '../plugin-hub/store.js'
 import type { PluginServer } from '../plugin-hub/types.js'
+import {
+  activeProvider,
+  modelForcesNonChatWire,
+  readProviders,
+  repairIllegalAliasEntries,
+  writeProviders,
+} from './provider-choices.js'
 
 export interface AppConfig {
   stub: boolean
@@ -198,6 +206,30 @@ export function readLlmFileBlock(configDir: string): LlmFileShape {
   return readFileConfig(configDir).llm ?? {}
 }
 
+/**
+ * One-shot catalogue repair for host startup. Not called from `loadConfig`
+ * (tests and every hot path hit that). Writes only when a row was removed.
+ */
+export function repairPersistedProviders(configDir: string = resolveConfigDir()): {
+  changed: boolean
+} {
+  const file = readFileConfig(configDir)
+  if (!file.llm?.providers) return { changed: false }
+  const repaired = repairIllegalAliasEntries(readProviders(file.llm))
+  if (!repaired.changed) return { changed: false }
+  const target = activeProvider(repaired.list)
+  const saved = saveConfig(configDir, {
+    llm: {
+      ...writeProviders(repaired.list),
+      ...(target?.model ? { model: target.model } : {}),
+      ...(target?.baseUrl ? { baseUrl: target.baseUrl } : {}),
+      ...(target?.wireFormat ? { wireFormat: target.wireFormat } : {}),
+      ...(target?.apiKey ? { apiKey: target.apiKey } : {}),
+    },
+  })
+  return { changed: saved.ok }
+}
+
 function num(v: string | undefined): number | undefined {
   return v == null ? undefined : Number(v)
 }
@@ -253,19 +285,39 @@ export function loadConfig(
   // fields, so the rest of this function (and everything downstream) sees one provider
   // and never has to know a list exists.
   const chosen = activeEntry(file.llm)
+  const model = env.WAW_LLM_MODEL?.trim() || chosen?.model || file.llm?.model || 'gpt-4o-mini'
+  const storedWire = chosen?.wireFormat || file.llm?.wireFormat
 
-  const wireFormat: LlmWireFormat =
-    (env.WAW_LLM_WIRE_FORMAT?.trim() as LlmWireFormat | '') ||
-    chosen?.wireFormat ||
-    file.llm?.wireFormat ||
-    'openai_chat'
+  let wireFormat: LlmWireFormat = wireForModel(
+    model,
+    (env.WAW_LLM_WIRE_FORMAT?.trim() as LlmWireFormat | '') || storedWire || 'openai_chat',
+  )
+  let baseUrl = env.WAW_LLM_BASE_URL?.trim() || chosen?.baseUrl || file.llm?.baseUrl || undefined
+  let apiKey = env.WAW_LLM_API_KEY?.trim() || chosen?.apiKey || file.llm?.apiKey || undefined
+
+  // Hand-edited file: don't serve ccs-claude-* on a non-Anthropic wire. Prefer the
+  // Anthropic row that already holds the alias. This process only — no disk write.
+  if (
+    modelForcesNonChatWire(model) &&
+    storedWire &&
+    normalizeWireFormat(storedWire) !== wireForModel(model, 'openai_chat') &&
+    !env.WAW_LLM_BASE_URL?.trim()
+  ) {
+    const forced = wireForModel(model, 'openai_chat')
+    const sibling = readProviders(file.llm ?? {}).providers.find(
+      (p) => p.wireFormat === forced && p.model === model,
+    )
+    if (sibling) {
+      wireFormat = forced
+      if (sibling.baseUrl) baseUrl = sibling.baseUrl
+      if (!env.WAW_LLM_API_KEY?.trim() && sibling.apiKey) apiKey = sibling.apiKey
+    }
+  }
 
   const reasoningEffort: LlmReasoningEffort =
     (env.WAW_LLM_REASONING_EFFORT?.trim() as LlmReasoningEffort | '') ||
     file.llm?.reasoningEffort ||
     'off'
-
-  const apiKey = env.WAW_LLM_API_KEY?.trim() || chosen?.apiKey || file.llm?.apiKey || undefined
 
   return {
     stub: !apiKey,
@@ -273,8 +325,8 @@ export function loadConfig(
     configDir,
     llm: {
       apiKey,
-      baseUrl: env.WAW_LLM_BASE_URL?.trim() || chosen?.baseUrl || file.llm?.baseUrl || undefined,
-      model: env.WAW_LLM_MODEL?.trim() || chosen?.model || file.llm?.model || 'gpt-4o-mini',
+      baseUrl,
+      model,
       wireFormat,
       temperature: num(env.WAW_LLM_TEMPERATURE) ?? file.llm?.temperature ?? 0.7,
       reasoningEffort,

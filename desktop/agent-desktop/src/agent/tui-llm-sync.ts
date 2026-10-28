@@ -3,7 +3,9 @@
  * Desktop hub remains the catalog UI; host is the runtime truth for the next run.
  */
 import { toReasoningEffort } from '../llm/reasoning'
+import { getSessionReasoning } from '../llm/session-reasoning'
 import { activateModel, ensureHostModelInHub, getLlmHub, subscribeLlmHub } from '../llm/store'
+import type { DesktopProvider, ReasoningEffort } from '../llm/types'
 import { getAppSettings, subscribeAppSettings } from '../settings/app-settings'
 import {
   isTuiHostConnected,
@@ -14,50 +16,225 @@ import {
   tuiSetReasoning,
 } from './tui-bridge'
 
-let lastPushedModelId: string | null = null
-let lastPushedCompactKey: string | null = null
+/** cc-switch serves this prefix only on Anthropic Messages. Desktop cannot import llm-compat. */
+const CCS_CLAUDE_ALIAS = /^ccs-claude-/
+
+export type HostPushModel = {
+  id: string
+  modelId: string
+  providerId: string
+  contextTokens: number
+  compressThresholdTokens: number
+}
+
+export type HostPushProvider = {
+  id: string
+  baseUrl: string
+  apiKey: string
+  wireFormat: string
+}
+
+export type HostLlmPatch = {
+  model: string
+  baseUrl?: string
+  apiKey?: string
+  wireFormat?: string
+  provider?: string
+  contextTokens: number
+  compactThreshold?: number
+  persist: true
+}
+
+/** Compared in memory. `apiKey` is never interpolated into a log line. */
+export type HostPushStamp = {
+  desktopModelId: string
+  providerId: string
+  baseUrl: string
+  wireFormat: string
+  contextTokens: number
+  compressThresholdTokens: number
+  apiKey: string | undefined
+}
+
+export function wireForHostPush(modelId: string, wire: string | undefined): string | undefined {
+  if (CCS_CLAUDE_ALIAS.test(modelId.trim())) {
+    return wire === 'anthropic_messages' ? wire : 'anthropic_messages'
+  }
+  return wire
+}
+
+export function isPlaceholderApiKey(raw: string): boolean {
+  const key = raw.trim()
+  return !key || key.includes('••••') || /^sk-x{3,}$/i.test(key)
+}
+
+/** Session binding wins. A missing binding follows the hub pointer. */
+export function selectPushModel<T extends { id: string }>(
+  models: readonly T[],
+  activeModelId: string | null,
+  boundId: string | null,
+): T | undefined {
+  if (boundId) {
+    const bound = models.find((m) => m.id === boundId)
+    if (bound) return bound
+  }
+  if (!activeModelId) return undefined
+  return models.find((m) => m.id === activeModelId)
+}
+
+export function buildHostLlmPatch(input: {
+  model: HostPushModel
+  provider: HostPushProvider | null
+  knownProviderIds: readonly string[]
+}): HostLlmPatch {
+  const compactThreshold =
+    input.model.contextTokens > 0
+      ? Math.min(
+          0.85,
+          Math.max(0.1, input.model.compressThresholdTokens / input.model.contextTokens),
+        )
+      : undefined
+  const wire = wireForHostPush(input.model.modelId, input.provider?.wireFormat)
+  const rawKey = input.provider?.apiKey ?? ''
+  const known = input.knownProviderIds.includes(input.model.providerId)
+  return {
+    model: input.model.modelId,
+    ...(input.provider ? { baseUrl: input.provider.baseUrl } : {}),
+    ...(isPlaceholderApiKey(rawKey) ? {} : { apiKey: rawKey.trim() }),
+    ...(wire ? { wireFormat: wire } : {}),
+    ...(known ? { provider: input.model.providerId } : {}),
+    contextTokens: input.model.contextTokens,
+    ...(compactThreshold !== undefined ? { compactThreshold } : {}),
+    persist: true,
+  }
+}
+
+export function hostPushStamp(input: {
+  model: HostPushModel
+  provider: HostPushProvider | null
+  knownProviderIds: readonly string[]
+}): HostPushStamp {
+  const patch = buildHostLlmPatch(input)
+  return {
+    desktopModelId: input.model.id,
+    providerId: input.model.providerId,
+    baseUrl: patch.baseUrl ?? '',
+    wireFormat: patch.wireFormat ?? '',
+    contextTokens: input.model.contextTokens,
+    compressThresholdTokens: input.model.compressThresholdTokens,
+    apiKey: patch.apiKey,
+  }
+}
+
+export function sameHostPush(a: HostPushStamp, b: HostPushStamp): boolean {
+  return (
+    a.desktopModelId === b.desktopModelId &&
+    a.providerId === b.providerId &&
+    a.baseUrl === b.baseUrl &&
+    a.wireFormat === b.wireFormat &&
+    a.contextTokens === b.contextTokens &&
+    a.compressThresholdTokens === b.compressThresholdTokens &&
+    a.apiKey === b.apiKey
+  )
+}
+
+function asWire(value: string | undefined): DesktopProvider['wireFormat'] | undefined {
+  if (value === 'openai_chat' || value === 'anthropic_messages' || value === 'openai_responses') {
+    return value
+  }
+  return undefined
+}
+
+let lastPush: HostPushStamp | null = null
+let knownHostProviderIds: readonly string[] = []
 let unsubHub: (() => void) | null = null
 let unsubTui: (() => void) | null = null
 let unsubApp: (() => void) | null = null
 let reasoningBootstrapped = false
 let lastPushedReasoning: string | null = null
 
+/**
+ * Reads the active conversation's explicit model binding (`DesktopModel.id`),
+ * or null when it follows the global pointer.
+ *
+ * The host reports ITS current model, which belongs to whichever conversation
+ * ran last. Without this, a reconnect or a metrics event would globally adopt
+ * that model and silently retarget a conversation that has its own choice.
+ */
+let resolveSessionModel: (() => string | null) | null = null
+
+export function setSessionModelResolver(fn: (() => string | null) | null): void {
+  resolveSessionModel = fn
+}
+
+/**
+ * Reads the active conversation's explicit reasoning binding, or null when it
+ * follows the app-wide default. The host keeps ONE effort for the process, so
+ * without this every conversation would inherit whichever one was set last.
+ */
+let resolveSessionReasoning: (() => ReasoningEffort | null) | null = null
+
+export function setSessionReasoningResolver(fn: (() => ReasoningEffort | null) | null): void {
+  resolveSessionReasoning = fn
+}
+
+/** Session binding wins; otherwise the app-wide default. */
+export function desiredReasoning(): ReasoningEffort {
+  return resolveSessionReasoning?.() ?? toReasoningEffort(getAppSettings().reasoning)
+}
+
+/** The effort a specific conversation intends, regardless of what is on screen. */
+export function reasoningForSession(sessionId: string): ReasoningEffort {
+  return getSessionReasoning(sessionId) ?? toReasoningEffort(getAppSettings().reasoning)
+}
+
+/**
+ * Push the conversation's intended effort to the host and wait for it to land.
+ *
+ * Callers `await` this before starting a run and after switching conversations:
+ * the host applies one effort per process, so the run must not start on the
+ * previous conversation's tier. Pass `effort` to target a conversation other
+ * than the one on screen (the send path may outlive a switch).
+ */
+export async function syncActiveReasoningToHost(effort?: ReasoningEffort): Promise<void> {
+  const desired = effort ?? desiredReasoning()
+  if (desired === lastPushedReasoning) return
+  lastPushedReasoning = desired
+  await tuiSetReasoning(desired)
+}
+
+/** True when the active conversation pinned a different model than the host's. */
+function sessionOverrides(hostModelId: string): boolean {
+  const bound = resolveSessionModel?.() ?? null
+  return Boolean(bound && bound !== hostModelId)
+}
+
 async function pushActiveToHost(): Promise<void> {
   if (!(isTuiHostConnected() || (await probeTuiHost()))) return
   const hub = getLlmHub()
-  const model = hub.models.find((m) => m.id === hub.activeModelId)
+  const bound = resolveSessionModel?.() ?? null
+  const model = selectPushModel(hub.models, hub.activeModelId, bound)
   if (!model) return
-  // Desktop stores an absolute token trigger; host wants a fraction of the cap.
-  const compactThreshold =
-    model.contextTokens > 0
-      ? Math.min(0.85, Math.max(0.1, model.compressThresholdTokens / model.contextTokens))
-      : undefined
-  const compactKey = `${model.id}:${model.contextTokens}:${model.compressThresholdTokens}`
-  if (model.id === lastPushedModelId && compactKey === lastPushedCompactKey) return
-  const provider = hub.providers.find((p) => p.id === model.providerId)
-  // The hub may hold a display placeholder instead of the real key (models the
-  // host seeded, or values typed as `sk-xxx`). Pushing those back would wipe the
-  // key the host already has and make the next run 401 — omit them instead.
-  const rawKey = provider?.apiKey?.trim() ?? ''
-  const placeholderKey = !rawKey || rawKey.includes('••••') || /^sk-x{3,}$/i.test(rawKey)
-  const result = await tuiApplyLlm({
-    model: model.modelId,
-    baseUrl: provider?.baseUrl,
-    apiKey: placeholderKey ? undefined : rawKey,
-    wireFormat: provider?.wireFormat,
-    contextTokens: model.contextTokens,
-    compactThreshold,
-    persist: true,
-  })
-  if (result.ok) {
-    lastPushedModelId = model.id
-    lastPushedCompactKey = compactKey
+  const provider = hub.providers.find((p) => p.id === model.providerId) ?? null
+  if (knownHostProviderIds.length === 0) {
+    const snap = await tuiFetchLlm()
+    if (snap) knownHostProviderIds = snap.providers.map((p) => p.id)
   }
+  const input = {
+    model,
+    provider,
+    knownProviderIds: knownHostProviderIds,
+  }
+  const stamp = hostPushStamp(input)
+  if (lastPush && sameHostPush(lastPush, stamp)) return
+  const result = await tuiApplyLlm(buildHostLlmPatch(input))
+  if (result.ok) lastPush = stamp
 }
 
 async function pullHostIntoHub(): Promise<void> {
   const snap = await tuiFetchLlm()
   if (!snap?.model) return
+  knownHostProviderIds = snap.providers.map((p) => p.id)
 
   const activeProvider =
     snap.providers.find((p) => p.id === snap.activeProvider) ?? snap.providers[0]
@@ -66,6 +243,10 @@ async function pullHostIntoHub(): Promise<void> {
     typeof snap.compactThreshold === 'number' && Number.isFinite(snap.compactThreshold)
       ? Math.min(0.85, Math.max(0.1, snap.compactThreshold))
       : 0.85
+  const hubBefore = getLlmHub()
+  const existing = hubBefore.models.find((m) => m.modelId === snap.model || m.id === snap.model)
+  const bound = resolveSessionModel?.() ?? null
+  const activate = existing ? !(bound && bound !== existing.id) : !bound
   const seeded = ensureHostModelInHub({
     model: snap.model,
     baseUrl: activeProvider?.baseUrl,
@@ -73,36 +254,53 @@ async function pullHostIntoHub(): Promise<void> {
     providerLabel: activeProvider?.label ?? 'TUI 运行时',
     contextTokens: ctxCap,
     compressThresholdTokens: ctxCap && ctxCap > 0 ? Math.floor(ctxCap * hostThreshold) : undefined,
+    wireFormat: asWire(activeProvider?.wireFormat ?? snap.wireFormat),
+    activate,
   })
-  if (seeded) {
-    lastPushedModelId = seeded
-    // Pull wins over the next automatic push: the host is runtime truth.
-    lastPushedCompactKey = `${seeded}:${ctxCap ?? 0}:${ctxCap ? Math.floor(ctxCap * hostThreshold) : 0}`
+  if (seeded && activate) {
+    const seededModel = getLlmHub().models.find((m) => m.id === seeded)
+    const seededProvider = seededModel
+      ? (getLlmHub().providers.find((p) => p.id === seededModel.providerId) ?? null)
+      : null
+    if (seededModel) {
+      lastPush = hostPushStamp({
+        model: seededModel,
+        provider: seededProvider,
+        knownProviderIds: knownHostProviderIds,
+      })
+    }
   }
 
-  // Thinking blocks only appear when TUI reasoning ≠ off. Prefer the desktop
-  // app-settings default (composer / 设置 → 通用) over leaving the host at off.
+  // Thinking blocks only appear when TUI reasoning ≠ off. Seed the host from
+  // this conversation's intent (its own binding, else 设置 → 通用), not from a
+  // blanket app default that would overwrite a per-conversation choice.
   if (!reasoningBootstrapped) {
     reasoningBootstrapped = true
-    const desired = toReasoningEffort(getAppSettings().reasoning)
-    const current = toReasoningEffort(snap.reasoning)
-    if (desired !== current) {
-      lastPushedReasoning = desired
-      void tuiSetReasoning(desired)
-    } else {
-      lastPushedReasoning = current
-    }
+    lastPushedReasoning = toReasoningEffort(snap.reasoning)
+    await syncActiveReasoningToHost()
   }
 
   const hub = getLlmHub()
   const match = hub.models.find((m) => m.modelId === snap.model || m.id === snap.model)
   if (!match) return
-  if (match.id === hub.activeModelId) {
-    lastPushedModelId = match.id
-    return
-  }
-  lastPushedModelId = match.id
+  // Leave the pointer alone when the conversation owns a different model: the
+  // store's switch effect will push that model, and adopting the host's (last
+  // run's) model here would overwrite the user's per-conversation choice.
+  if (sessionOverrides(match.id)) return
+  if (match.id === hub.activeModelId) return
   await activateModel(match.id)
+}
+
+/**
+ * Push the hub's active model to the host and wait for it to land.
+ *
+ * The background subscription is fire-and-forget, which is right for clicks but
+ * wrong before a run: switching conversations changes the model, and the run
+ * must not start against the previous conversation's model. Callers `await`
+ * this after `activateModel`.
+ */
+export async function syncActiveModelToHost(): Promise<void> {
+  await pushActiveToHost()
 }
 
 /** Start syncing once TUI host is the runtime. */
@@ -112,12 +310,10 @@ export function startTuiLlmSync(): () => void {
   unsubHub = subscribeLlmHub(() => {
     void pushActiveToHost()
   })
-  // Settings → 通用「推理强度默认值」also drives the live host (composer mirrors it).
+  // Settings → 通用「推理强度默认值」also drives the live host, but only for
+  // conversations that did not pick their own tier (desiredReasoning()).
   unsubApp = subscribeAppSettings(() => {
-    const next = toReasoningEffort(getAppSettings().reasoning)
-    if (next === lastPushedReasoning) return
-    lastPushedReasoning = next
-    void tuiSetReasoning(next)
+    void syncActiveReasoningToHost()
   })
   unsubTui = subscribeTuiHost({
     onEvent: (event) => {
@@ -126,15 +322,30 @@ export function startTuiLlmSync(): () => void {
       if (typeof reasoning === 'string') lastPushedReasoning = toReasoningEffort(reasoning)
       const model = typeof event.metrics.model === 'string' ? event.metrics.model : null
       if (!model) return
-      ensureHostModelInHub({ model })
+      const hubBefore = getLlmHub()
+      const existing = hubBefore.models.find((m) => m.modelId === model)
+      const bound = resolveSessionModel?.() ?? null
+      ensureHostModelInHub({
+        model,
+        activate: existing ? !(bound && bound !== existing.id) : !bound,
+      })
       const hub = getLlmHub()
       const match = hub.models.find((m) => m.modelId === model)
-      if (!match || match.id === hub.activeModelId) return
-      lastPushedModelId = match.id
+      if (!match) return
+      if (sessionOverrides(match.id)) return
+      if (match.id === hub.activeModelId) return
       void activateModel(match.id)
     },
     onStatus: (connected) => {
-      if (connected) void pullHostIntoHub().then(() => pushActiveToHost())
+      if (!connected) return
+      // A restarted host comes back on its own default effort and model.
+      // Forget the dedupe stamp so the conversation's intent is re-asserted.
+      lastPushedReasoning = null
+      lastPush = null
+      void pullHostIntoHub().then(() => {
+        void syncActiveReasoningToHost()
+        return pushActiveToHost()
+      })
     },
   })
   return stopTuiLlmSync

@@ -1,16 +1,51 @@
 mod fs_browse;
+pub mod prefs;
 mod ssh_discover;
+mod tui_host;
+
+#[tauri::command]
+fn desktop_graphics_prefs() -> prefs::GraphicsPrefs {
+  prefs::snapshot()
+}
+
+#[tauri::command]
+fn set_webkit_dmabuf(enabled: bool) -> Result<prefs::GraphicsPrefs, String> {
+  prefs::set_webkit_dmabuf(enabled)
+}
+
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle) {
+  app.restart()
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  tauri::Builder::default()
+  let app = tauri::Builder::default()
+    // Must be registered first: a second launch forwards its argv to the
+    // running instance and exits, so it cannot create a second tray icon.
+    .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+      if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+      }
+    }))
     .plugin(tauri_plugin_dialog::init())
+    .manage(tui_host::TuiHostState::default())
     .invoke_handler(tauri::generate_handler![
       fs_browse::fs_home_dir,
       fs_browse::fs_list_dir,
-      ssh_discover::ssh_discover
+      ssh_discover::ssh_discover,
+      desktop_graphics_prefs,
+      set_webkit_dmabuf,
+      restart_app
     ])
     .setup(|app| {
+      // Start the TUI runtime before the window paints: the sidebar hydrates
+      // from its meta.sqlite on first mount, so a late host would leave the
+      // fixture "示例项目" on screen until the next manual refresh.
+      tui_host::ensure_running(app.handle());
+
       if cfg!(debug_assertions) {
         app.handle().plugin(
           tauri_plugin_log::Builder::default()
@@ -105,6 +140,12 @@ pub fn run() {
 
       Ok(())
     })
-    .run(tauri::generate_context!())
+    .build(tauri::generate_context!())
     .expect("error while building tauri application");
+
+  app.run(|handle, event| {
+    if let tauri::RunEvent::Exit = event {
+      tui_host::stop(handle);
+    }
+  });
 }

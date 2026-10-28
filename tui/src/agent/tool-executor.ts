@@ -2,7 +2,7 @@
 import { createChain } from '../core/chain.js'
 import type { Chain } from '../core/chain.js'
 import { TOOL_APPROVAL_REQUIRED } from './approval.js'
-import { applyHookReports, extractWrittenPath, runCodeGuardHooks } from './code-guard-hooks.js'
+import { extractWrittenPath } from '../plugins/hooks/engine.js'
 import {
   countFileLines,
   countPatchLineDelta,
@@ -143,7 +143,7 @@ export class ToolExecutor {
     if (tool) {
       try {
         const beforeLines = this.snapshotBeforeWrite(name, args, ctx)
-        let result = await raceWithAbort(
+        const result = await raceWithAbort(
           tool.handler(args, ctx),
           ctx.signal,
           (): CallToolResult => ({
@@ -151,11 +151,7 @@ export class ToolExecutor {
             isError: true,
           }),
         )
-        if (!result.isError) {
-          this.recordEditAfterWrite(name, args, ctx, beforeLines)
-          const reports = await runCodeGuardHooks(name, args, ctx)
-          result = applyHookReports(result, reports)
-        }
+        if (!result.isError) this.recordEditAfterWrite(name, args, ctx, beforeLines)
         return result
       } catch (err) {
         // A handler that THROWS is this tool's failure, not the run's. Reporting it
@@ -168,12 +164,8 @@ export class ToolExecutor {
     // Not a built-in: the plugin ecosystem's turn, if there is one.
     if (this.extern) {
       const beforeLines = this.snapshotBeforeWrite(name, args, ctx)
-      let result = await this.callExtern(name, args, ctx)
-      if (!result.isError) {
-        this.recordEditAfterWrite(name, args, ctx, beforeLines)
-        const reports = await runCodeGuardHooks(name, args, ctx)
-        result = applyHookReports(result, reports)
-      }
+      const result = await this.callExtern(name, args, ctx)
+      if (!result.isError) this.recordEditAfterWrite(name, args, ctx, beforeLines)
       return result
     }
     return { content: [{ type: 'text', text: `tool not registered: ${name}` }], isError: true }

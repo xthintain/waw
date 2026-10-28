@@ -496,12 +496,18 @@ export function ensureHostModelInHub(input: {
   contextTokens?: number
   compressThresholdTokens?: number
   wireFormat?: DesktopProvider['wireFormat']
+  /**
+   * When false, add the model if missing but do not move `activeModelId`.
+   * A session that pinned another model must not be retargeted by a host pull.
+   */
+  activate?: boolean
 }): string | null {
   const modelId = input.model.trim()
   if (!modelId) return null
+  const activate = input.activate !== false
   const existing = hub.models.find((m) => m.modelId === modelId || m.id === modelId)
   if (existing) {
-    if (hub.activeModelId !== existing.id) {
+    if (activate && hub.activeModelId !== existing.id) {
       write({ ...hub, activeModelId: existing.id })
     }
     return existing.id
@@ -534,7 +540,7 @@ export function ensureHostModelInHub(input: {
     ...hub,
     providers: [...hub.providers.filter((p) => p.id !== provider!.id), provider],
     models: [...hub.models, model],
-    activeModelId: model.id,
+    activeModelId: activate ? model.id : hub.activeModelId,
   })
   return model.id
 }

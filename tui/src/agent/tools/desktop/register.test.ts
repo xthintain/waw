@@ -23,7 +23,12 @@ describe('desktop tool registration', () => {
     expect(names.has('shell::exec')).toBe(true)
     expect(names.has('fs::read_file')).toBe(true)
     expect(names.has('plugin::help')).toBe(true)
-    expect(names.has('workflow::run')).toBe(false)
-    expect(names.size).toBeLessThan(20)
+    // The mechanisms (plan/goal/memory/scheduler/subagent/workflow) are
+    // program-level and are offered in both modes, so absence — not a magic
+    // count — is what makes the CLI surface slim: none of the desktop families
+    // below are here.
+    for (const desktopOnly of ['bdy::ls', 'llm::list_models', 'ui::present', 'web::search']) {
+      expect(names.has(desktopOnly), desktopOnly).toBe(false)
+    }
   })
 })

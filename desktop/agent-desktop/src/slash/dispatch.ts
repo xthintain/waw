@@ -7,7 +7,6 @@ import {
   mcpInvokeInstruction,
   pluginInvokeInstruction,
   skillInvokeInstruction,
-  workflowUsageMessage,
 } from './instructions'
 import { formatGoalStatusMessage, readGoal } from './goal-store'
 import { formatPlanStatusMessage, readPlan } from './plan-store'
@@ -19,7 +18,7 @@ import {
   isPlanSubcommand,
 } from './registry'
 import type { SlashDispatchResult, SlashInvocation, SlashResourceItem } from './types'
-import type { WorkflowSlashAction } from './workflow-action'
+import { parseWorkflowAction } from './workflow-action'
 
 const log = createLogger('slash.dispatch')
 
@@ -97,64 +96,11 @@ function dispatchSubagent(args: string): SlashDispatchResult {
 }
 
 function dispatchWorkflow(args: string): SlashDispatchResult {
-  const trimmed = args.trim()
-  if (!trimmed) {
-    return { kind: 'workflow', action: { action: 'open' } }
-  }
-
-  const space = trimmed.search(/\s/)
-  const sub = (space < 0 ? trimmed : trimmed.slice(0, space)).toLowerCase()
-  const rest = space < 0 ? '' : trimmed.slice(space).trim()
-
-  if (sub === 'help' || sub === '-h' || sub === '--help') {
-    return { kind: 'error', message: workflowUsageMessage() }
-  }
-  if (sub === 'pause' || sub === 'resume') {
-    return {
-      kind: 'error',
-      message: `工作流 Run 不支持 ${sub}。取消请用 /workflow stop [runId]`,
-    }
-  }
-
-  let action: WorkflowSlashAction
-  switch (sub) {
-    case 'list':
-    case 'ls':
-      action = { action: 'list' }
-      break
-    case 'status':
-    case 'st':
-      action = { action: 'status', runId: rest || undefined }
-      break
-    case 'run':
-      if (!rest) return { kind: 'error', message: workflowUsageMessage() }
-      action = { action: 'run', target: rest }
-      break
-    case 'stop':
-    case 'cancel':
-      action = { action: 'stop', runId: rest || undefined }
-      break
-    case 'save': {
-      if (!rest) return { kind: 'error', message: workflowUsageMessage() }
-      const jsonAt = rest.indexOf('{')
-      if (jsonAt < 0) {
-        action = { action: 'save', name: rest, description: '' }
-      } else {
-        const name = rest.slice(0, jsonAt).trim()
-        if (!name) return { kind: 'error', message: workflowUsageMessage() }
-        action = {
-          action: 'save',
-          name,
-          description: '',
-          promptJson: rest.slice(jsonAt).trim(),
-        }
-      }
-      break
-    }
-    default:
-      return { kind: 'error', message: workflowUsageMessage() }
-  }
-
+  // The grammar is shared with the desktop's TUI-host executor; this wrapper
+  // only maps it onto the web dispatcher's result kinds.
+  const parsed = parseWorkflowAction(args)
+  if (!parsed.ok) return { kind: 'error', message: parsed.message }
+  const action = parsed.action
   log.info('workflow action', { action: action.action })
   return { kind: 'workflow', action }
 }

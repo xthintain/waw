@@ -6,6 +6,12 @@
  * which is why the examples are single files with no imports at all: everything
  * they need arrives as an argument (see `api.ts`).
  *
+ * A plugin may also be a DIRECTORY carrying `plugin.json`: `{ "entry": "./index.mjs" }`.
+ * The directory's name is the plugin's name, and the entry may import helpers
+ * beside itself with ordinary relative imports. The package form exists for
+ * plugins that outgrow one file; the single-file form stays the default because
+ * it is the one that needs no explanation.
+ *
  * The `.plugin.mjs` marker is what lets a plugin SHIP OTHER FILES — an MCP server
  * it spawns, a helper module — in the same directory. Treating every `.mjs` as a
  * plugin made a plugin's own server look like a broken plugin; skipping invalid
@@ -24,11 +30,20 @@
  * plugin file without restarting the CLI. A plugin directory a user is meant to
  * EDIT needs the other three verbs.
  */
-import { copyFileSync, readdirSync, unlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createPluginApi } from './api.js'
-import type { PluginApi } from './api.js'
+import type { PluginApi, PluginServices, PluginStoreHandle, PluginTimers } from './api.js'
 import type { PluginHost } from './host.js'
 import type { ServerRow } from './model.js'
 import type { ServerDraft } from './server-draft.js'
@@ -43,6 +58,7 @@ export type PluginFactory = (api: PluginApi) => void | (() => void) | Promise<vo
 /** One plugin file and what became of it. */
 export interface PluginEntry {
   name: string
+  /** Entry path RELATIVE to `dir` — `x.plugin.mjs`, or `pkg/index.mjs` for a package. */
   file: string
   /** Absolute directory the file was loaded from. */
   dir: string
@@ -162,6 +178,16 @@ export interface LoadPluginsDeps {
    * were passed (tools/modules/addServer present → true; ui/extras false unless set).
    */
   capabilities?: Partial<import('./api.js').PluginCapabilities>
+  /**
+   * The non-UI half of the API, per plugin: prompt sections, the event stream,
+   * the model/session facts.
+   *
+   * A function of the name for the same reason `modules` and `tools` are: what a
+   * plugin contributes has to be attributable to it, and unloading must take back
+   * exactly its own. The loader supplies `store` and `timers` itself — those need
+   * the plugin's directory and its runtime, neither of which the host knows.
+   */
+  services?: (name: string) => Partial<PluginServices>
 }
 
 /**
@@ -190,8 +216,7 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
     ...deps.capabilities,
   }
 
-  for (const { dir, file } of located) {
-    const name = nameOf(file)
+  for (const { dir, file, name } of located) {
     runtimes.set(name, {
       dir,
       file,
@@ -201,6 +226,8 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       state: off.has(name) ? 'disabled' : 'loaded',
       uiIds: [],
       teardown: null,
+      timerCancels: new Set(),
+      sections: new Set(),
     })
     if (off.has(name)) continue
     await install(name, false)
@@ -209,6 +236,12 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
   /** Import one plugin and let it mount. Records why it failed rather than throwing. */
   async function install(name: string, fresh: boolean): Promise<void> {
     const rt = runtimes.get(name)!
+    const hostServices = deps.services?.(name) ?? {}
+    // Track which prompt sections this plugin added so unload can take them
+    // back. The host keeps the section MAP; the loader only records the ids,
+    // because a plugin that forgot to remove its instructions would leave the
+    // model following text whose author is gone.
+    const prompt = hostServices.prompt
     const api = createPluginApi({
       name,
       capabilities: caps,
@@ -229,6 +262,27 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
       addServer: (draft) => deps.addServer({ ...draft, declaredBy: name }),
       tools: deps.tools?.(name) ?? EMPTY_TOOL_HANDLE,
       modules: deps.modules?.(name) ?? EMPTY_MODULE_HANDLE,
+      services: {
+        ...hostServices,
+        prompt: prompt
+          ? {
+              section: (id, text) => {
+                const res = prompt.section(id, text)
+                if (res.ok) {
+                  if (text === null) rt.sections.delete(id)
+                  else rt.sections.add(id)
+                }
+                return res
+              },
+              sections: () => prompt.sections(),
+            }
+          : undefined,
+        // The loader's own two, after the host's: they need the plugin's
+        // DIRECTORY and RUNTIME, which only this side knows — and they are what
+        // make a plugin's state survive a restart and its timers stop on unload.
+        store: storeFor(rt.dir, name),
+        timers: timersFor(rt),
+      },
     })
     try {
       const mod = await importPlugin(rt.dir, rt.file, fresh)
@@ -275,8 +329,12 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
         default?: PluginFactory
         slash?: unknown
       }
-    const tmp = join(dir, `${nameOf(file)}.plugin.reload-${++reloads}.mjs`)
-    copyFileSync(join(dir, file), tmp)
+    // A package's entry lives in a subdirectory, and its helpers resolve
+    // relative to THAT file, so the fresh copy goes beside the entry rather than
+    // beside the plugins root.
+    const src = join(dir, file)
+    const tmp = join(dirname(src), `${basename(file, '.mjs')}.plugin.reload-${++reloads}.mjs`)
+    copyFileSync(src, tmp)
     try {
       return (await import(/* @vite-ignore */ pathToFileURL(tmp).href)) as {
         default?: PluginFactory
@@ -302,6 +360,33 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
         /* a plugin's teardown failing must not stop the rest of the unload */
       }
       rt.teardown = null
+    }
+    // Cleared AFTER its own teardown (a plugin may cancel its own timers there),
+    // and before the surfaces come down, so nothing it scheduled fires into a
+    // half-unloaded plugin.
+    for (const cancel of rt.timerCancels) {
+      try {
+        cancel()
+      } catch {
+        /* an already-cleared timer is not a problem */
+      }
+    }
+    rt.timerCancels.clear()
+    // Withdraw the prompt sections it contributed. Nothing else can: the map is
+    // the host's, and an instruction block outliving its plugin is instructions
+    // with no author.
+    if (rt.sections.size > 0) {
+      const prompt = deps.services?.(name)?.prompt
+      if (prompt) {
+        for (const id of rt.sections) {
+          try {
+            prompt.section(id, null)
+          } catch {
+            /* the host is going away too; nothing to clean */
+          }
+        }
+      }
+      rt.sections.clear()
     }
     for (const uiId of rt.uiIds) {
       try {
@@ -443,6 +528,10 @@ export const EMPTY_MODULE_HANDLE: ModuleHandle = {
     reason: `this session has no module system, so stage ${spec.id} was not installed`,
   }),
   removeStage: (_pipeline, id) => ({ ok: false, reason: `${id} was never installed` }),
+  declare: (spec) => ({
+    ok: false,
+    reason: `this session has no module system, so module ${spec.id} was not declared`,
+  }),
   stages: () => [],
 }
 
@@ -492,7 +581,95 @@ interface Runtime {
   uiIds: string[]
   /** What it returned, if anything — run on unload. */
   teardown: (() => void) | null
+  /** Cancellers for every timer the plugin made through `api.timers`. */
+  timerCancels: Set<() => void>
+  /** Prompt section ids the plugin contributed, so unload can withdraw them. */
+  sections: Set<string>
   reason?: string
+}
+
+/**
+ * A plugin's own key/value shelf.
+ *
+ * The file sits INSIDE the plugin's directory (`.state/<name>.json`) rather than
+ * in a central store, so the state travels with the plugin it belongs to and a
+ * plugin copied to another machine brings its settings. A directory the process
+ * cannot write (a bundled read-only demo) reports a refusal rather than
+ * pretending to save.
+ */
+function storeFor(dir: string, name: string): PluginStoreHandle {
+  const stateDir = join(dir, '.state')
+  const file = join(stateDir, `${name}.json`)
+  const read = (): Record<string, unknown> => {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}
+    } catch {
+      // Missing or unreadable is "empty", not an error: a first run has no file.
+      return {}
+    }
+  }
+  const write = (data: Record<string, unknown>): void => {
+    mkdirSync(stateDir, { recursive: true })
+    writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+  }
+  return {
+    async get<T>(key: string) {
+      return read()[key] as T | undefined
+    },
+    async set(key, value) {
+      try {
+        const data = read()
+        data[key] = value
+        write(data)
+        return { ok: true }
+      } catch (err) {
+        return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+      }
+    },
+    async delete(key) {
+      try {
+        const data = read()
+        delete data[key]
+        write(data)
+      } catch {
+        /* nothing persisted, so nothing to remove */
+      }
+    },
+    async all() {
+      return read()
+    },
+  }
+}
+
+/**
+ * Timers that die with the plugin.
+ *
+ * The cancellation is tracked on the plugin's runtime, so unloading takes the
+ * timers with it even when the plugin forgot to. `unref` keeps a pending timer
+ * from holding the process open — a plugin's schedule must not be able to make
+ * the CLI refuse to exit.
+ */
+function timersFor(rt: Runtime): PluginTimers {
+  const track = (cancel: () => void): (() => void) => {
+    rt.timerCancels.add(cancel)
+    return () => {
+      rt.timerCancels.delete(cancel)
+      cancel()
+    }
+  }
+  return {
+    timeout: (fn, ms) => {
+      const t = setTimeout(fn, ms)
+      if (typeof t.unref === 'function') t.unref()
+      return track(() => clearTimeout(t))
+    },
+    interval: (fn, ms) => {
+      const t = setInterval(fn, ms)
+      if (typeof t.unref === 'function') t.unref()
+      return track(() => clearInterval(t))
+    },
+  }
 }
 
 /**
@@ -511,30 +688,81 @@ interface Runtime {
 const NOT_UI_PLUGINS = new Set(['core-manager.plugin.mjs'])
 
 /** Plugin files, in a stable order so a UI's slot does not depend on readdir. */
-function listPluginFiles(dir: string): string[] {
+function listPluginFiles(dir: string): Array<{ file: string; name: string }> {
+  let names: string[]
   try {
-    return readdirSync(dir)
-      .filter((f) => f.endsWith(PLUGIN_SUFFIX) && !NOT_UI_PLUGINS.has(f))
-      .sort()
+    names = readdirSync(dir).sort()
   } catch {
     return [] // no plugin directory is the normal first-run state
   }
+  const out: Array<{ file: string; name: string }> = []
+  for (const file of names) {
+    if (file.endsWith(PLUGIN_SUFFIX) && !NOT_UI_PLUGINS.has(file))
+      out.push({ file, name: nameOf(file) })
+  }
+  // Packages second, so a plain `<name>.plugin.mjs` wins a name clash with a
+  // directory of the same name (a user dropping one file beside a package should
+  // not have the package silently shadow it).
+  for (const folder of names) {
+    if (folder.endsWith(PLUGIN_SUFFIX)) continue
+    try {
+      if (!statSync(join(dir, folder)).isDirectory()) continue
+    } catch {
+      continue
+    }
+    const file = packageEntry(dir, folder)
+    if (!file) continue
+    if (out.some((p) => p.name === folder)) continue
+    out.push({ file, name: folder })
+  }
+  return out
+}
+
+/** The manifest that turns a directory into a plugin package. */
+const PLUGIN_MANIFEST = 'plugin.json'
+
+/**
+ * Read `<dir>/<folder>/plugin.json` and return its `entry` as a path relative to
+ * `dir`, or `null` when the folder is not a usable package.
+ *
+ * `entry` is resolved and then CONTAINMENT-CHECKED: a manifest is data written by
+ * the plugin's author, and `"entry": "../../../something.js"` must not turn a
+ * plugin directory into a way to load a file from anywhere. A manifest without an
+ * entry, or one pointing at a missing file, is simply not a plugin — the folder is
+ * then treated like any other non-plugin directory, with nothing printed at boot.
+ */
+function packageEntry(dir: string, folder: string): string | null {
+  const root = resolve(dir, folder)
+  let entry: unknown
+  try {
+    const raw: unknown = JSON.parse(readFileSync(join(root, PLUGIN_MANIFEST), 'utf8'))
+    if (!raw || typeof raw !== 'object') return null
+    entry = (raw as { entry?: unknown }).entry
+  } catch {
+    return null
+  }
+  if (typeof entry !== 'string' || entry.trim() === '') return null
+  const target = resolve(root, entry)
+  if (target !== root && !target.startsWith(root + sep)) return null
+  if (!existsSync(target)) return null
+  return join(folder, entry)
 }
 
 /**
  * Scan several directories; the first directory that has a given plugin name wins
  * so a user override in configDir shadows a bundled demo of the same name.
  */
-function listPluginFilesAcross(dirs: readonly string[]): Array<{ dir: string; file: string }> {
+function listPluginFilesAcross(
+  dirs: readonly string[],
+): Array<{ dir: string; file: string; name: string }> {
   const seen = new Set<string>()
-  const out: Array<{ dir: string; file: string }> = []
+  const out: Array<{ dir: string; file: string; name: string }> = []
   for (const dir of dirs) {
     if (!dir) continue
-    for (const file of listPluginFiles(dir)) {
-      const name = nameOf(file)
+    for (const { file, name } of listPluginFiles(dir)) {
       if (seen.has(name)) continue
       seen.add(name)
-      out.push({ dir, file })
+      out.push({ dir, file, name })
     }
   }
   return out

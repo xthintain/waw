@@ -1,7 +1,8 @@
+import { AttachmentChips } from '../main/AttachmentChips'
 import { useDesktop } from '../store'
 
 export function FocusLog() {
-  const { session } = useDesktop()
+  const { state, session, regenerate } = useDesktop()
   const users = session.messages.filter((message) => message.role === 'user')
   return (
     <div className="focus-log">
@@ -12,6 +13,7 @@ export function FocusLog() {
       {users.map((message) => (
         <article key={message.id} className="focus-note">
           <span className="focus-note-dot" aria-hidden="true" />
+          {message.attachments?.length ? <AttachmentChips items={message.attachments} /> : null}
           <p>{message.text}</p>
         </article>
       ))}
@@ -19,6 +21,16 @@ export function FocusLog() {
         <div className="stream" data-fading={session.streamFading}>
           {session.streamText}
         </div>
+      ) : null}
+      {!state.running && users.length > 0 ? (
+        <button
+          type="button"
+          className="focus-regenerate"
+          onClick={regenerate}
+          title="重新运行上一轮提问"
+        >
+          <span aria-hidden>↻</span> 重新生成这一轮
+        </button>
       ) : null}
     </div>
   )

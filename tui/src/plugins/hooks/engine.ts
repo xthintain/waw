@@ -4,11 +4,11 @@
 // 本模块不注册任何工具——仅作为 kind=hook 的内置插件条目展示于插件 Hub。
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, isAbsolute } from 'node:path'
-import type { CallToolResult, ToolContext, ToolHookReport } from './types.js'
-import { resolvePathAgainstRoots } from './tools/resolve-path.js'
-import { detectSyntaxLang, type SyntaxLang } from './syntax-check-languages.js'
-import { parseSourceInProcess } from './syntax-check-engine.js'
-import { hasErrorDiagnostic } from './syntax-check-parse.js'
+import type { CallToolResult, ToolContext, ToolHookReport } from '../../agent/types.js'
+import { resolvePathAgainstRoots } from '../../agent/tools/resolve-path.js'
+import { detectSyntaxLang, type SyntaxLang } from '../../agent/syntax-check-languages.js'
+import { parseSourceInProcess } from '../../agent/syntax-check-engine.js'
+import { hasErrorDiagnostic } from '../../agent/syntax-check-parse.js'
 
 const log = {
   warn: (meta: Record<string, unknown>, msg: string) => {

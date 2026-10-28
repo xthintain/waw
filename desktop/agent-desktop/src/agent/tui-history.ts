@@ -39,6 +39,18 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
           text: block.text,
           tools: [],
           thinking: [],
+          // History keeps names and sizes, never bytes: the host's store is the
+          // only place that can hand them back, same as the web agent's refs.
+          ...(block.attachments?.length
+            ? {
+                attachments: block.attachments.map((a) => ({
+                  id: '',
+                  name: a.name,
+                  size: a.size,
+                  contentType: a.contentType,
+                })),
+              }
+            : {}),
         })
         break
       }

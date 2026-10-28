@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { subscribeTuiHost, tuiFetchLlm, tuiSetReasoning } from '../agent/tui-bridge'
+import { subscribeTuiHost } from '../agent/tui-bridge'
+import { syncActiveReasoningToHost } from '../agent/tui-llm-sync'
 import {
   REASONING_EFFORT_LABELS,
   REASONING_EFFORTS,
   reasoningEffortLabel,
   toReasoningEffort,
 } from '../llm/reasoning'
+import { getSessionReasoning, setSessionReasoning } from '../llm/session-reasoning'
 import { useLlmHub } from '../llm/store'
 import type { ReasoningEffort } from '../llm/types'
-import { getAppSettings, patchAppSettings, subscribeAppSettings } from '../settings/app-settings'
+import { getAppSettings, subscribeAppSettings } from '../settings/app-settings'
+import { sessionOwnsRun, useDesktop } from '../store'
 
 /** Prefer the active model's configured efforts; fall back to the full set. */
 function optionsForModel(supported: ReasoningEffort[] | undefined): ReasoningEffort[] {
@@ -24,24 +27,40 @@ function optionsForModel(supported: ReasoningEffort[] | undefined): ReasoningEff
 }
 
 export function ReasoningPicker() {
+  const { state, session } = useDesktop()
   const hub = useLlmHub()
   const [open, setOpen] = useState(false)
-  const [effort, setEffort] = useState<ReasoningEffort>(() =>
-    toReasoningEffort(getAppSettings().reasoning),
+  // The tier THIS conversation intends. The host holds one effort for the whole
+  // process, so showing its live value would leak the last chat's choice in.
+  const [effort, setEffort] = useState<ReasoningEffort>(
+    () => getSessionReasoning(session.id) ?? toReasoningEffort(getAppSettings().reasoning),
   )
   const rootRef = useRef<HTMLDivElement>(null)
+  const ownsRun = sessionOwnsRun(state, session.id)
+  const sessionIdRef = useRef(session.id)
+  sessionIdRef.current = session.id
+  const ownsRunRef = useRef(ownsRun)
+  ownsRunRef.current = ownsRun
 
-  const active = hub.models.find((item) => item.id === hub.activeModelId) ?? null
+  // Bound model first: the hub pointer may already belong to another chat.
+  const active =
+    hub.models.find((item) => item.id === session.modelId) ??
+    hub.models.find((item) => item.id === hub.activeModelId) ??
+    null
   const options = useMemo(
     () => optionsForModel(active?.supportedReasoningEfforts),
     [active?.supportedReasoningEfforts],
   )
 
+  // Switching conversations swaps in that conversation's intent.
   useEffect(() => {
-    void tuiFetchLlm().then((snap) => {
-      if (snap?.reasoning) setEffort(toReasoningEffort(snap.reasoning))
-    })
+    setEffort(getSessionReasoning(session.id) ?? toReasoningEffort(getAppSettings().reasoning))
+  }, [session.id])
+
+  // A default change only applies to conversations that never picked a tier.
+  useEffect(() => {
     return subscribeAppSettings(() => {
+      if (getSessionReasoning(sessionIdRef.current)) return
       setEffort(toReasoningEffort(getAppSettings().reasoning))
     })
   }, [])
@@ -49,7 +68,8 @@ export function ReasoningPicker() {
   useEffect(() => {
     return subscribeTuiHost({
       onEvent: (event) => {
-        if (event.type !== 'metrics') return
+        // Ignore a background run's effort: it belongs to another conversation.
+        if (event.type !== 'metrics' || !ownsRunRef.current) return
         const next = event.metrics.reasoning
         if (typeof next === 'string') setEffort(toReasoningEffort(next))
       },
@@ -80,10 +100,12 @@ export function ReasoningPicker() {
   }, [options, effort])
 
   const pick = (next: ReasoningEffort) => {
+    setSessionReasoning(session.id, next)
     setEffort(next)
     setOpen(false)
-    patchAppSettings({ reasoning: next })
-    void tuiSetReasoning(next)
+    // Don't retarget a run another conversation owns — that would change its
+    // effort mid-flight. The switch effect re-asserts this value later.
+    if (!state.running || ownsRun) void syncActiveReasoningToHost(next)
   }
 
   const disabled = active != null && active.reasoningEnabled === false

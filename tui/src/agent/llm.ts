@@ -3,6 +3,7 @@ import {
   inferAuthStrategy,
   inferWireFormatFromBaseUrl,
   streamWithProfile,
+  wireForModel,
   WireFormatMismatchError,
   type LlmMessage,
   type LlmOpenAiTool,
@@ -37,7 +38,10 @@ export interface LlmProvider {
  * derived from the resolved protocol instead of being pinned to `bearer`.
  */
 export function resolveWireFormat(cfg: AppConfig): LlmWireFormat {
-  return inferWireFormatFromBaseUrl(cfg.llm.baseUrl ?? '', cfg.llm.wireFormat)
+  return wireForModel(
+    cfg.llm.model,
+    inferWireFormatFromBaseUrl(cfg.llm.baseUrl ?? '', cfg.llm.wireFormat),
+  )
 }
 
 /** The protocol to try when the resolved one turns out to be wrong. */

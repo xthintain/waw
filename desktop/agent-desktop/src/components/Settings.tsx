@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { keyChips, type ResolvedCommand } from '../command/registry'
 import { setPluginEnabled, useHostPluginFiles, usePluginEntries } from '../plugin/backend/boot'
 import {
@@ -16,12 +16,15 @@ import { ContributionBoundary, UiSlot } from '../plugin/UiSlot'
 import { useDesktop } from '../store'
 import type { BackgroundSelection } from '../types'
 import { HistoryPanel } from './settings/HistoryPanel'
+import { GraphicsRow } from './settings/GraphicsRow'
 import { ModelsPanel } from './settings/ModelsPanel'
 import { ModulesPanel } from './settings/ModulesPanel'
+import { WorkflowsPanel } from './settings/WorkflowsPanel'
 import { ThemeSelect } from './settings/ThemeSelect'
 import { PermissionPanel } from './settings/PermissionPanel'
 import { ToolsPanel } from './settings/ToolsPanel'
 import { isTuiHostConnected, probeTuiHost, tuiFetchPlugins } from '../agent/tui-bridge'
+import { getPluginsVersion, subscribePluginsUpdated } from '../agent/host-events'
 import type { TuiServerRow } from '../agent/tui-types'
 
 type Value = string | boolean
@@ -128,6 +131,7 @@ const BUILTIN_SECTIONS = [
   '主题文字',
   '模型',
   '模块',
+  '工作流',
   '会话',
   '快捷键',
   '工具与权限',
@@ -136,10 +140,10 @@ const BUILTIN_SECTIONS = [
 ]
 
 export function Settings() {
-  const { commands, images, plugins, dispatch } = useDesktop()
+  const { commands, images, plugins, dispatch, state } = useDesktop()
   const [app, patchApp] = useAppSettings()
   const sections = getSettingsSections(plugins)
-  const [section, setSection] = useState('通用')
+  const [section, setSection] = useState(state.settingsSection ?? '通用')
   const wide = useWide()
   const active = sections.find((item) => navKey(item) === section)
 
@@ -202,6 +206,7 @@ export function Settings() {
                     />
                   ))}
                   <BackgroundRows images={images} />
+                  <GraphicsRow />
                 </Section>
               </UiSlot>
             ) : null}
@@ -231,6 +236,11 @@ export function Settings() {
             {section === '模块' ? (
               <UiSlot id="settings.modules">
                 <ModulesPanel />
+              </UiSlot>
+            ) : null}
+            {section === '工作流' ? (
+              <UiSlot id="settings.workflows">
+                <WorkflowsPanel />
               </UiSlot>
             ) : null}
             {section === '会话' ? (
@@ -623,19 +633,24 @@ function PluginsPanel() {
   const uiRows = usePluginEntries()
   const [servers, setServers] = useState<TuiServerRow[]>([])
   const [hubNote, setHubNote] = useState('')
+  // Another window switched a plugin off: the host pushes `plugins_updated`,
+  // and the hub list re-fetches instead of waiting for a reload.
+  const pluginsVersion = useSyncExternalStore(subscribePluginsUpdated, getPluginsVersion)
+
+  const refresh = useCallback(async () => {
+    const ok = isTuiHostConnected() || (await probeTuiHost())
+    if (!ok) {
+      setHubNote('TUI host 未连接 — 内核半（tools/MCP）不可用，仅本地 UI fallback')
+      setServers([])
+      return
+    }
+    setHubNote('')
+    setServers(await tuiFetchPlugins())
+  }, [])
 
   useEffect(() => {
-    void (async () => {
-      const ok = isTuiHostConnected() || (await probeTuiHost())
-      if (!ok) {
-        setHubNote('TUI host 未连接 — 内核半（tools/MCP）不可用，仅本地 UI fallback')
-        setServers([])
-        return
-      }
-      setHubNote('')
-      setServers(await tuiFetchPlugins())
-    })()
-  }, [])
+    void refresh()
+  }, [refresh, pluginsVersion])
 
   const uiByName = new Map(uiRows.map((r) => [r.name, r]))
   const names = new Set([...hostRows.map((r) => r.name), ...uiRows.map((r) => r.name)])

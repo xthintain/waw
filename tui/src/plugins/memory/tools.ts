@@ -1,13 +1,12 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { CallToolResult } from '../../types.js'
-import type { ToolRegistry } from '../../tool-registry.js'
-import { textResult } from '../_result.js'
+import type { BundledHost } from '../../plugin/bundled.js'
+import type { CallToolResult, ToolDefinition, ToolHandler } from '../../agent/types.js'
+import { textResult } from '../../agent/tools/_result.js'
 
 type Entity = { name: string; entityType: string; observations: string[] }
 type Relation = { from: string; to: string; relationType: string }
 type Graph = { entities: Entity[]; relations: Relation[] }
-type ToolDef = Parameters<ToolRegistry['upsert']>[0]
 
 /**
  * Local knowledge-graph store, semantically aligned with
@@ -121,7 +120,7 @@ const SCHEMA_RELATION = {
   required: ['from', 'to', 'relationType'],
 } as const
 
-const TOOLS: ToolDef[] = [
+const TOOLS: ToolDefinition[] = [
   {
     name: 'mem::create_entities',
     description:
@@ -296,7 +295,13 @@ const TOOLS: ToolDef[] = [
   },
 ]
 
-export function registerDesktopMemTools(registry: ToolRegistry, configDir: string): void {
+/** What the memory module claims, so switching it off hides exactly these. */
+export const MEMORY_TOOL_NAMES: readonly string[] = TOOLS.map((t) => t.name)
+
+export function registerMemoryTools(
+  host: BundledHost,
+  configDir: string,
+): { ok: boolean; reason?: string } {
   const exec = async <T>(fn: () => Promise<T>): Promise<CallToolResult> => {
     try {
       return textResult(JSON.stringify(await fn(), null, 2))
@@ -309,13 +314,18 @@ export function registerDesktopMemTools(registry: ToolRegistry, configDir: strin
   }
 
   const defs = new Map(TOOLS.map((t) => [t.name, t]))
+  const results: Array<{ ok: boolean; reason?: string }> = []
   const register = (
     name: string,
     handler: (args: Record<string, unknown>) => Promise<CallToolResult>,
-  ) => {
+  ): void => {
     const def = defs.get(name)
-    if (!def) throw new Error(`missing memory tool definition: ${name}`)
-    registry.upsert(def, async (args) => handler(args))
+    if (!def) {
+      results.push({ ok: false, reason: `missing memory tool definition: ${name}` })
+      return
+    }
+    const wrapped: ToolHandler = async (args) => handler(args)
+    results.push(host.tools.register(def, wrapped))
   }
 
   register('mem::create_entities', (args) =>
@@ -465,4 +475,7 @@ export function registerDesktopMemTools(registry: ToolRegistry, configDir: strin
       return { entities, relations }
     }),
   )
+
+  const failed = results.find((r) => !r.ok)
+  return failed ?? { ok: true }
 }

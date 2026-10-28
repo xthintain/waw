@@ -49,6 +49,19 @@ describe('resolveWireFormat (ported from the agent-service LLM hub)', () => {
   it('falls back to openai_chat when nothing is configured', () => {
     expect(resolveWireFormat(base)).toBe('openai_chat')
   })
+
+  it('serves a ccs-claude alias on anthropic_messages even when config says openai_chat', () => {
+    const cfg: AppConfig = {
+      ...base,
+      llm: {
+        ...base.llm,
+        model: 'ccs-claude-workbuddy--deepseek-v4.1-flash',
+        baseUrl: 'http://127.0.0.1:15721/v1',
+        wireFormat: 'openai_chat',
+      },
+    }
+    expect(resolveWireFormat(cfg)).toBe('anthropic_messages')
+  })
 })
 
 describe('resolveLlm — protocol auto-adaptation', () => {

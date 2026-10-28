@@ -10,8 +10,8 @@ import {
   HOOK_SYNTAX_GUARD_ID,
   isCodeEditCall,
   runCodeGuardHooks,
-} from './code-guard-hooks.js'
-import type { CallToolResult, ToolContext } from './types.js'
+} from './engine.js'
+import type { CallToolResult, ToolContext } from '../../agent/types.js'
 
 function makeCtx(root: string): ToolContext {
   return {
