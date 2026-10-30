@@ -33,6 +33,33 @@ class FakeOut extends EventEmitter {
   write = (frame: string) => this.frames.push(frame)
 }
 
+const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * Wait until the last content frame has stopped changing, and return it.
+ *
+ * The harness used fixed sleeps, which made "the app has redrawn by now" a bet
+ * on the machine being idle. `pnpm test` runs four vitest suites at once, so
+ * that bet lost frames under load and the scroll test measured the screen
+ * *before* the key it had just sent — or mid-burst, from the initial mount.
+ */
+async function settleContent(out: FakeOut, quietMs = 25, timeoutMs = 2_000): Promise<string> {
+  const start = Date.now()
+  let last = lastContentFrame(out.frames)
+  let changedAt = Date.now()
+  for (;;) {
+    if (Date.now() - start > timeoutMs) return last
+    await tick()
+    const now = lastContentFrame(out.frames)
+    if (now !== last) {
+      last = now
+      changedAt = Date.now()
+    } else if (Date.now() - changedAt >= quietMs) {
+      return last
+    }
+  }
+}
+
 /**
  * A pull-based stdin — Ink reads input with `while ((chunk = stdin.read()))`, so
  * a fake that merely emits `data`/`readable` never delivers anything and every
@@ -91,7 +118,7 @@ export async function mountInWindow(
     exitOnCtrlC: false,
     patchConsole: false,
   })
-  await new Promise((r) => setTimeout(r, 60))
+  await settleContent(stdout)
 
   const rows = () => {
     // Ink emits an empty clear frame on some redraws/unmounts; walk back to the
@@ -109,8 +136,16 @@ export async function mountInWindow(
     rows,
     rawFrame: () => lastContentFrame(stdout.frames),
     send: async (seq: string) => {
+      const before = await settleContent(stdout, 10)
       stdin.send(seq)
-      await new Promise((r) => setTimeout(r, 40))
+      // Resolve once the screen has changed *and* settled (Ink emits a bare clear
+      // frame first, and a mount burst can still be landing). Keys that change
+      // nothing — a click — sit out the timeout: the price of not guessing.
+      const start = Date.now()
+      while (lastContentFrame(stdout.frames) === before && Date.now() - start < 600) {
+        await tick()
+      }
+      await settleContent(stdout, 10)
     },
     unmount: () => {
       inst.unmount()

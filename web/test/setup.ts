@@ -6,6 +6,10 @@ import { cleanup } from '@testing-library/react'
 // globals:false 下 testing-library 不会自动注册 cleanup，导致多测试用例共用同一 document 而误判重复元素。
 afterEach(() => {
   cleanup()
+  // 超时中断的用例会留下半提交的树：React 先卸掉自己知道的 root，被 abort 的那次
+  // render 随后才提交进已摘除的容器。清空 body，保证下一个用例的全局查询（screen.*）
+  // 不会匹配到两份同名元素。
+  document.body.innerHTML = ''
 })
 
 if (!globalThis.localStorage) {

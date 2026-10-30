@@ -28,6 +28,24 @@ const cfg: AppConfig = {
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/**
+ * The writer rewrites the whole session file on every round, so a run may save
+ * again after the assertion that triggered the cleanup. `rm` then reads an empty
+ * dir and fails on the file that appeared before its rmdir (ENOTEMPTY); retry
+ * until the writer has gone quiet instead of leaving the temp dir behind.
+ */
+async function removeDir(dir: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(dir, { recursive: true, force: true })
+      return
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOTEMPTY' || attempt >= 40) throw err
+      await wait(25)
+    }
+  }
+}
+
 async function waitFor(check: () => boolean, timeoutMs = 5_000): Promise<void> {
   const started = Date.now()
   while (!check()) {
@@ -97,7 +115,9 @@ describe('kernelFeed', () => {
     const feed = kernelFeed(cfg)
     feed.subscribe((e) => events.push(e))
     feed.run('deploy')
-    await wait(60)
+    // Poll instead of sleeping: on a loaded machine (four vitest suites at once)
+    // the stub run can outlast any fixed delay.
+    await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
     expect(events.some((e) => e.type === 'state' && e.state === 'run')).toBe(true)
     expect(events.some((e) => e.type === 'state' && e.state === 'done')).toBe(true)
   })
@@ -158,7 +178,7 @@ describe('kernelFeed', () => {
       chipOrder: ['model', 'reasoning'],
       panes: [{ id: 'tools', title: 'tools', edge: 'right' }],
     })
-    await rm(dir, { recursive: true, force: true })
+    await removeDir(dir)
   })
 
   it('a saved session omits the config when no provider is registered', async () => {
@@ -170,7 +190,7 @@ describe('kernelFeed', () => {
     const header = await readHeader(dir)
     expect(header?.meta).toBeDefined()
     expect(header?.meta?.config).toBeUndefined()
-    await rm(dir, { recursive: true, force: true })
+    await removeDir(dir)
   })
 
   it('saves the whole transcript, not just the latest run', async () => {
@@ -217,7 +237,7 @@ describe('kernelFeed', () => {
       .map((b) => ('text' in b ? b.text : ''))
     expect(resumedUsers).toEqual(expect.arrayContaining(['first prompt', 'second prompt']))
 
-    await rm(dir, { recursive: true, force: true })
+    await removeDir(dir)
   })
 
   it('queue is a safe no-op with no run and a mid-run message still reaches done', async () => {
@@ -228,7 +248,7 @@ describe('kernelFeed', () => {
     feed.subscribe((e) => events.push(e))
     feed.run('start')
     feed.queue('queued mid-run')
-    await wait(80)
+    await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
     expect(events.some((e) => e.type === 'state' && e.state === 'run')).toBe(true)
     expect(events.some((e) => e.type === 'state' && e.state === 'done')).toBe(true)
   })
@@ -241,8 +261,7 @@ describe('kernelFeed', () => {
     feed.cancel()
     events.length = 0
     feed.run('second')
-    await wait(60)
-    expect(events.some((e) => e.type === 'state')).toBe(true)
+    await waitFor(() => events.some((e) => e.type === 'state'))
   })
 
   it('respond is a no-op for an unknown id, and says so', async () => {
@@ -255,5 +274,5 @@ describe('kernelFeed', () => {
 })
 
 afterAll(async () => {
-  await rm(cfgDir, { recursive: true, force: true })
+  await removeDir(cfgDir)
 })

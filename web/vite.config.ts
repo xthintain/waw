@@ -25,6 +25,11 @@ export default defineConfig({
     environment: 'jsdom',
     environmentOptions: { jsdom: { url: 'http://localhost:5173' } },
     globals: false,
+    // `pnpm test` runs four vitest instances at once, and a jsdom mount that takes
+    // 0.7s alone can cross the 5s default under that load. A timed-out test leaves
+    // its tree behind (see test/setup.ts), so the failure surfaces as an unrelated
+    // "found multiple elements" in the *next* test.
+    testTimeout: 15_000,
     setupFiles: ['test/setup.ts'],
     include: ['test/**/*.test.{ts,tsx}', 'src/**/*.test.{ts,tsx}'],
   },

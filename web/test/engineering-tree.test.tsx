@@ -238,7 +238,9 @@ describe('EngineeringTreePage project management', () => {
     render(<EngineeringTreePage />)
 
     const trigger = await screen.findByRole('button', { name: '切换工程树项目' })
-    expect(trigger.textContent).toContain('Alpha')
+    // 触发器先以空态渲染，项目列表是 workspacesList 的 promise 回来后才填上，
+    // 所以这里必须等文本，不能 find 到按钮就同步断言。
+    await waitFor(() => expect(trigger.textContent).toContain('Alpha'))
     await waitFor(() => expect(screen.getAllByText('first /tmp/alpha').length).toBeGreaterThan(0))
 
     fireEvent.click(trigger)
