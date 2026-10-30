@@ -11,7 +11,7 @@ import { getSessionReasoning, setSessionReasoning } from '../llm/session-reasoni
 import { useLlmHub } from '../llm/store'
 import type { ReasoningEffort } from '../llm/types'
 import { getAppSettings, subscribeAppSettings } from '../settings/app-settings'
-import { sessionOwnsRun, useDesktop } from '../store'
+import { sessionOwnsRun, anotherSessionRunning, useDesktop } from '../store'
 
 /** Prefer the active model's configured efforts; fall back to the full set. */
 function optionsForModel(supported: ReasoningEffort[] | undefined): ReasoningEffort[] {
@@ -105,7 +105,8 @@ export function ReasoningPicker() {
     setOpen(false)
     // Don't retarget a run another conversation owns — that would change its
     // effort mid-flight. The switch effect re-asserts this value later.
-    if (!state.running || ownsRun) void syncActiveReasoningToHost(next)
+    // The host holds one effort; another chat's in-flight turn owns it.
+    if (!anotherSessionRunning(state, session.id)) void syncActiveReasoningToHost(next)
   }
 
   const disabled = active != null && active.reasoningEnabled === false

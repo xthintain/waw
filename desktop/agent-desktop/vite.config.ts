@@ -1,4 +1,5 @@
 import http from 'node:http'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
@@ -7,11 +8,18 @@ import react from '@vitejs/plugin-react'
 const host = process.env.TAURI_DEV_HOST
 const here = path.dirname(fileURLToPath(import.meta.url))
 const tuiHostTarget = process.env.VITE_TUI_HOST_PROXY || 'http://127.0.0.1:5191'
+// The About panel must not carry a version that drifts from package.json.
+const pkg = JSON.parse(readFileSync(path.resolve(here, 'package.json'), 'utf8')) as {
+  version?: string
+}
 
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
   envPrefix: ['VITE_', 'TAURI_'],
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version ?? '0.0.0'),
+  },
   resolve: {
     // agent-desktop is outside the root workspace; without dedupe, react-dom can
     // hoist to repo-root react while local modules use a second copy → invalid hooks.

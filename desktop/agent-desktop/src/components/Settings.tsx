@@ -13,17 +13,24 @@ import { REASONING_EFFORT_USAGE, REASONING_OPTIONS } from '../llm/reasoning'
 import { useAppSettings, type AppSettings, bumpUiZoom, resetUiZoom } from '../settings/app-settings'
 import { FONT_FAMILY_OPTIONS, FONT_SIZE_OPTIONS, UI_ZOOM_STEP } from '../settings/typography'
 import { ContributionBoundary, UiSlot } from '../plugin/UiSlot'
+import { PANEL_EDGES } from '../settings/panel-geometry'
 import { useDesktop } from '../store'
 import type { BackgroundSelection } from '../types'
 import { HistoryPanel } from './settings/HistoryPanel'
 import { GraphicsRow } from './settings/GraphicsRow'
-import { ModelsPanel } from './settings/ModelsPanel'
+import { ModelsPanel } from './settings/models/ModelsPanel'
 import { ModulesPanel } from './settings/ModulesPanel'
 import { WorkflowsPanel } from './settings/WorkflowsPanel'
 import { ThemeSelect } from './settings/ThemeSelect'
 import { PermissionPanel } from './settings/PermissionPanel'
 import { ToolsPanel } from './settings/ToolsPanel'
-import { isTuiHostConnected, probeTuiHost, tuiFetchPlugins } from '../agent/tui-bridge'
+import { usePanelRect } from './settings/usePanelRect'
+import {
+  getTuiHostBase,
+  isTuiHostConnected,
+  probeTuiHost,
+  tuiFetchPlugins,
+} from '../agent/tui-bridge'
 import { getPluginsVersion, subscribePluginsUpdated } from '../agent/host-events'
 import type { TuiServerRow } from '../agent/tui-types'
 
@@ -43,67 +50,12 @@ const GENERAL_FIELDS: SettingsField[] = [
     default: 'light',
   },
   {
-    kind: 'select',
-    id: 'language',
-    label: '语言',
-    description: '菜单与提示文字',
-    options: [
-      { value: 'zh-CN', label: '简体中文' },
-      { value: 'en', label: 'English' },
-      { value: 'ja', label: '日本語' },
-    ],
-    default: 'zh-CN',
-  },
-  {
-    kind: 'input',
-    id: 'workspaceRoot',
-    label: '工作区根目录',
-    description: '本机项目路径（本地落盘，尚未驱动 agent）',
-    placeholder: '~/gitRepo/web-agent',
-    default: '',
-  },
-  {
-    kind: 'toggle',
-    id: 'restoreSession',
-    label: '启动时恢复上次会话',
-    description: '重新打开时回到最近的会话',
-    default: true,
-  },
-  {
-    kind: 'toggle',
-    id: 'minimizeToTray',
-    label: '关闭窗口最小化到托盘',
-    description: '常驻后台，加速下次唤起',
-    default: false,
-  },
-  {
     kind: 'segmented',
     id: 'reasoning',
     label: '推理强度默认值',
     description: `新会话默认思考深度（合集：${REASONING_EFFORT_USAGE.replace(/\|/g, '/')}）`,
     options: REASONING_OPTIONS.map((item) => ({ value: item.value, label: item.label })),
     default: 'medium',
-  },
-  {
-    kind: 'segmented',
-    id: 'sendKey',
-    label: '发送快捷键',
-    description: 'Enter 发送，Ctrl+Enter 换行',
-    options: [
-      { value: 'enter', label: 'Enter' },
-      { value: 'ctrl-enter', label: 'Ctrl+Enter' },
-    ],
-    default: 'enter',
-  },
-]
-
-const TOOLS_FIELDS: SettingsField[] = [
-  {
-    kind: 'toggle',
-    id: 'browserAutomation',
-    label: '浏览器自动化',
-    description: '允许打开与操作网页（本地开关，尚未接线）',
-    default: true,
   },
 ]
 
@@ -144,14 +96,33 @@ export function Settings() {
   const [app, patchApp] = useAppSettings()
   const sections = getSettingsSections(plugins)
   const [section, setSection] = useState(state.settingsSection ?? '通用')
-  const wide = useWide()
+  const { rect, dragging, resizing, beginMove, beginResize, reset } = usePanelRect()
+  // The card is resizable, so "compact" follows the card, not the window.
+  const wide = rect.width >= 800
   const active = sections.find((item) => navKey(item) === section)
+
+  const cardClass = [
+    'settings-card',
+    wide ? '' : 'compact',
+    dragging ? 'dragging' : '',
+    resizing ? 'resizing' : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
 
   return (
     <UiSlot id="settings">
-      <div className={wide ? 'settings-card' : 'settings-card compact'}>
+      <div
+        className={cardClass}
+        style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
+      >
         <UiSlot id="settings.head">
-          <header className="settings-head">
+          <header
+            className="settings-head"
+            title="拖动移动 · 双击复位"
+            onPointerDown={beginMove}
+            onDoubleClick={reset}
+          >
             <h2 id="desk-dialog-title">设置</h2>
             <button
               type="button"
@@ -259,19 +230,9 @@ export function Settings() {
               <UiSlot id="settings.tools">
                 <ToolsPanel
                   policy={
-                    <>
-                      <UiSlot id="settings.permissions">
-                        <PermissionPanel />
-                      </UiSlot>
-                      {TOOLS_FIELDS.map((field) => (
-                        <FieldRow
-                          key={field.id}
-                          field={field}
-                          value={readAppValue(app, field.id)}
-                          onChange={(value) => writeAppValue(patchApp, field.id, value)}
-                        />
-                      ))}
-                    </>
+                    <UiSlot id="settings.permissions">
+                      <PermissionPanel />
+                    </UiSlot>
                   }
                 />
               </UiSlot>
@@ -288,7 +249,7 @@ export function Settings() {
                 <Section title="关于">
                   <div className="settings-row">
                     <span className="settings-row-label">版本</span>
-                    <span className="settings-row-value">0.1.0</span>
+                    <span className="settings-row-value">{__APP_VERSION__}</span>
                   </div>
                   <div className="settings-row">
                     <span className="settings-row-label">仓库</span>
@@ -296,11 +257,7 @@ export function Settings() {
                   </div>
                   <div className="settings-row">
                     <span className="settings-row-label">运行时</span>
-                    <span className="settings-row-value">TUI host :5191（kernelFeed）</span>
-                  </div>
-                  <div className="settings-row">
-                    <span className="settings-row-label">模型目录</span>
-                    <span className="settings-row-value">本机配置</span>
+                    <span className="settings-row-value">{getTuiHostBase()}（kernelFeed）</span>
                   </div>
                 </Section>
               </UiSlot>
@@ -312,6 +269,15 @@ export function Settings() {
             ) : null}
           </div>
         </UiSlot>
+        {PANEL_EDGES.map((edge) => (
+          <span
+            key={edge}
+            className={`settings-resize ${edge}`}
+            role="separator"
+            aria-label={`调整设置面板大小（${edge}）`}
+            onPointerDown={(event) => beginResize(edge, event)}
+          />
+        ))}
       </div>
     </UiSlot>
   )
@@ -329,20 +295,6 @@ function writeAppValue(patchApp: (patch: Partial<AppSettings>) => void, id: stri
 
 function navKey(section: SettingsSectionContribution): string {
   return `plugin:${section.pluginId}:${section.title}`
-}
-
-function useWide(): boolean {
-  const query = '(min-width: 1100px)'
-  const [wide, setWide] = useState(
-    () => typeof window === 'undefined' || window.matchMedia(query).matches,
-  )
-  useEffect(() => {
-    const media = window.matchMedia(query)
-    const update = () => setWide(media.matches)
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [])
-  return wide
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {

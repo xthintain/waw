@@ -1,0 +1,604 @@
+.chat-page {
+  display: flex;
+  flex-direction: column;
+  margin: 0 12px 12px 0;
+  border-radius: 18px;
+  background: #f5f6f8;
+  /* 工作面：左右内边距收在页面上，正文不再居中窄栏 */
+  padding-inline: 18px;
+  box-sizing: border-box;
+}
+
+.thread {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 0 0;
+  box-sizing: border-box;
+}
+
+.thread-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 2px 12px;
+}
+
+.thread-head .who {
+  padding: 0;
+  min-width: 0;
+}
+
+.who {
+  padding: 8px 2px 14px;
+}
+
+.who strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.who span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Goal / Plan surfaces (web's GoalStatusBar + PlanPanel, host-driven state) */
+.goal-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
+  font-size: 13px;
+}
+
+.goal-bar-label {
+  flex: none;
+  font-weight: 600;
+  color: var(--think-fg);
+}
+
+.goal-bar-objective {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.goal-bar-meta {
+  flex: none;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 控制被 host 拒绝时的一句话说明：按键看起来点了却不生效，必须说出来。 */
+.goal-bar-error {
+  flex: none;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--stop, #b4322f);
+  font-size: 12px;
+}
+
+/* 胶囊控制键：确认/暂停/继续/放弃。pursuit 的效果经 goal_updated 回流，
+   按键只发意图，不本地改状态。 */
+.goal-bar-btn {
+  flex: none;
+  margin-left: 2px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.goal-bar-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.goal-bar-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.plan-panel {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
+  padding: 6px 14px 8px;
+  font-size: 13px;
+}
+
+.plan-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+
+.plan-caret {
+  flex: none;
+  color: var(--faint);
+}
+
+.plan-head-text {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.plan-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--think-fg);
+  font-weight: 600;
+}
+
+.plan-sub {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.plan-todos {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0 0 0 18px;
+  list-style: none;
+  max-height: 200px;
+  overflow: auto;
+}
+
+.plan-todo {
+  display: flex;
+  gap: 7px;
+  color: var(--muted);
+}
+
+.plan-todo[data-status='in_progress'] {
+  color: var(--think-fg);
+  font-weight: 550;
+}
+
+.plan-todo.is-done {
+  color: var(--faint);
+}
+
+.plan-glyph {
+  flex: none;
+  width: 12px;
+  color: var(--accent);
+}
+
+.plan-toggle,
+.plan-empty {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.plan-empty {
+  cursor: default;
+}
+
+.ctx-line {
+  display: flex;
+  align-items: baseline;
+  flex: none;
+  margin: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #8a929e;
+  white-space: nowrap;
+}
+
+.ctx-line-used {
+  color: #1c212b;
+  font-weight: 600;
+}
+
+.ctx-line[data-level='high'] .ctx-line-used {
+  color: #8d3b32;
+}
+
+.ctx-line-cap {
+  margin-right: 12px;
+}
+
+.ctx-line-rate {
+  color: #5c6572;
+}
+
+.log-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.log {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 0 0 20px;
+  width: 100%;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.log::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+/* Scroll cache: each row is an independent layout/paint boundary, so moving
+   the scroller does not invalidate the whole transcript's paint tree. Measured
+   on WebKitGTK with 80+ rows (the engine the Tauri shell uses): no regression
+   on short chats, fewer repaints on long ones. `contain: content` was slower
+   (it also enables style containment), `content-visibility: auto` caused
+   scroll-height jumps with variable-height messages — do not substitute them. */
+.log > .user,
+.log > .response {
+  contain: layout style paint;
+}
+
+.log-jump {
+  position: absolute;
+  right: 14px;
+  bottom: 16px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid #d5dde8;
+  background: #fff;
+  color: #2a313c;
+  font-size: 12px;
+  font-weight: 550;
+  box-shadow: 0 4px 16px rgb(20 28 40 / 0.12);
+  cursor: pointer;
+}
+
+.log-jump:hover {
+  border-color: #b8c4d4;
+  background: #f7f9fc;
+}
+
+.log-jump span {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.user {
+  margin: 0;
+  line-height: 1.6;
+  font-size: 15px;
+}
+
+.chat-page .user {
+  align-self: flex-end;
+  /* 用户气泡保持会话感，不拉满整行；助手/工具占满工作面 */
+  max-width: min(42rem, 85%);
+  padding: 9px 14px;
+  border-radius: 14px 14px 3px 14px;
+  background: var(--think-bg);
+  color: inherit;
+  box-shadow: inset 0 0 0 1px var(--think-border);
+}
+
+/* 用户回合：附件 chips 在气泡上方，对齐 web 的 user bubble */
+.user-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chat-page .user-turn {
+  align-self: flex-end;
+  align-items: flex-end;
+  max-width: min(42rem, 85%);
+}
+
+.chat-page .user-turn .user {
+  max-width: none;
+}
+
+.user-turn .attachment-chips {
+  justify-content: flex-end;
+}
+
+.attachment-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 260px;
+  padding: 4px 6px 4px 4px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px #e3e8ef;
+  font-size: 12px;
+}
+
+.attachment-thumb {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  object-fit: cover;
+  flex: none;
+}
+
+.attachment-ext {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  flex: none;
+  background: #eef2f7;
+  color: #55606f;
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+
+.attachment-meta {
+  display: grid;
+  min-width: 0;
+}
+
+.attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #2a313c;
+}
+
+.attachment-size {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.attachment-remove {
+  border: 0;
+  background: transparent;
+  color: #8a929e;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.attachment-remove:hover {
+  background: #f0f2f5;
+  color: #2a313c;
+}
+
+.ask-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 4px 6px;
+}
+
+.ask-uploading {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.ask-attach-error {
+  margin: 0 4px 6px;
+  color: #b4452e;
+  font-size: 12px;
+}
+
+.attach {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #6b7482;
+  cursor: pointer;
+}
+
+.attach:hover:not(:disabled) {
+  background: #f0f2f5;
+  color: #2a313c;
+}
+
+.attach:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.regenerate-row {
+  display: flex;
+  justify-content: flex-start;
+  padding: 2px 0 8px;
+}
+
+.history-more {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 10px;
+}
+
+.history-more-hint {
+  color: #8892a0;
+  font-size: 12px;
+  user-select: none;
+}
+
+.history-more-hint.busy {
+  color: #4a5361;
+}
+
+.regenerate {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid #d5dde8;
+  background: #fff;
+  color: #4a5361;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.regenerate:hover {
+  background: #f7f9fc;
+  border-color: #b8c4d4;
+  color: #2a313c;
+}
+
+.focus-regenerate {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 10px 0 0 14px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid #d5dde8;
+  background: #fff;
+  color: #4a5361;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.focus-regenerate:hover {
+  background: #f7f9fc;
+  color: #2a313c;
+}
+
+/* 助手回合：外层无气泡；思考/工具裸排；正文单独进文档栏 */
+.response {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.response-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.response-body {
+  position: relative;
+  display: grid;
+  grid-template-columns: 3px minmax(0, 1fr);
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  border-radius: 2px 12px 12px 2px;
+  background: var(--surface-muted);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.response-body-rail {
+  border-radius: 2px 0 0 2px;
+  background: linear-gradient(180deg, #3a7bc8 0%, var(--accent) 55%, #1e4a78 100%);
+  opacity: 0.92;
+}
+
+.response[data-streaming='1'] .response-body-rail {
+  background: linear-gradient(180deg, #5b9be0 0%, #2c5f97 50%, #3a7bc8 100%);
+  background-size: 100% 200%;
+  animation: response-rail-flow 1.6s ease-in-out infinite;
+}
+
+@keyframes response-rail-flow {
+  0%,
+  100% {
+    background-position: 0 0;
+  }
+  50% {
+    background-position: 0 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .response[data-streaming='1'] .response-body-rail {
+    animation: none;
+  }
+}
+
+.response-body-main {
+  min-width: 0;
+  padding: 14px 16px 14px 14px;
+}
+
+.response-body[data-empty='1'] .response-body-main {
+  padding-block: 12px;
+  min-height: 2.5rem;
+  display: flex;
+  align-items: center;
+}
+
+.prose {
+  margin: 0;
+  line-height: 1.7;
+  color: #2a313c;
+  font-size: 15px;
+  white-space: pre-wrap;
+}
+

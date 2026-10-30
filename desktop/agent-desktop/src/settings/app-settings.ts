@@ -10,18 +10,19 @@ import {
   type FontSizeId,
 } from './typography'
 
-export type ShellPolicy = 'ask' | 'allowCustomCwd' | 'deny'
+export type AppearanceMode = 'light' | 'dark' | 'system'
 
+/**
+ * Preferences the shell actually honours.
+ *
+ * Only keys with a working control belong here: an entry that no component
+ * reads is worse than no entry, because the panel shows a switch that does
+ * nothing. Old JSON may still carry retired keys — `normalizeAppSettings`
+ * rebuilds the object from this list, so they disappear on the next write.
+ */
 export type AppSettings = {
-  appearance: 'light' | 'dark' | 'system'
-  language: string
-  restoreSession: boolean
-  minimizeToTray: boolean
+  appearance: AppearanceMode
   reasoning: ReasoningEffort
-  sendKey: 'enter' | 'ctrl-enter'
-  workspaceRoot: string
-  shellPolicy: ShellPolicy
-  browserAutomation: boolean
   /** 界面正文字号档 */
   fontSize: FontSizeId
   /** 界面正文字体 */
@@ -37,14 +38,7 @@ const listeners = new Set<() => void>()
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   appearance: 'light',
-  language: 'zh-CN',
-  restoreSession: true,
-  minimizeToTray: false,
   reasoning: 'medium',
-  sendKey: 'enter',
-  workspaceRoot: '',
-  shellPolicy: 'ask',
-  browserAutomation: true,
   fontSize: 'md',
   fontFamily: 'default',
   uiZoom: UI_ZOOM_DEFAULT,
@@ -54,18 +48,28 @@ function emit() {
   for (const listener of listeners) listener()
 }
 
-function normalize(raw: Partial<AppSettings> | null | undefined): AppSettings {
-  const base = { ...DEFAULT_APP_SETTINGS, ...(raw ?? {}) }
-  if (!isReasoningEffort(base.reasoning)) {
-    base.reasoning = 'medium'
+function isAppearance(value: unknown): value is AppearanceMode {
+  return value === 'light' || value === 'dark' || value === 'system'
+}
+
+/** Rebuild from known keys only, so retired settings cannot survive a write. */
+export function normalizeAppSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
+  const source = raw ?? {}
+  return {
+    appearance: isAppearance(source.appearance)
+      ? source.appearance
+      : DEFAULT_APP_SETTINGS.appearance,
+    reasoning: isReasoningEffort(source.reasoning)
+      ? source.reasoning
+      : DEFAULT_APP_SETTINGS.reasoning,
+    fontSize: isFontSizeId(String(source.fontSize))
+      ? (source.fontSize as FontSizeId)
+      : DEFAULT_APP_SETTINGS.fontSize,
+    fontFamily: isFontFamilyId(String(source.fontFamily))
+      ? (source.fontFamily as FontFamilyId)
+      : DEFAULT_APP_SETTINGS.fontFamily,
+    uiZoom: clampUiZoom(Number(source.uiZoom)),
   }
-  if (!['ask', 'allowCustomCwd', 'deny'].includes(base.shellPolicy)) {
-    base.shellPolicy = 'ask'
-  }
-  if (!isFontSizeId(String(base.fontSize))) base.fontSize = 'md'
-  if (!isFontFamilyId(String(base.fontFamily))) base.fontFamily = 'default'
-  base.uiZoom = clampUiZoom(Number(base.uiZoom))
-  return base
 }
 
 export function bumpUiZoom(delta: number): AppSettings {
@@ -80,7 +84,7 @@ function readRaw(): AppSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return { ...DEFAULT_APP_SETTINGS }
-    return normalize(JSON.parse(raw) as Partial<AppSettings>)
+    return normalizeAppSettings(JSON.parse(raw) as Partial<AppSettings>)
   } catch {
     return { ...DEFAULT_APP_SETTINGS }
   }
@@ -91,7 +95,7 @@ function migrateZoomFit(current: AppSettings): AppSettings {
     if (localStorage.getItem(ZOOM_FIT_MIGRATION_KEY)) return current
     localStorage.setItem(ZOOM_FIT_MIGRATION_KEY, '1')
     if (current.uiZoom === UI_ZOOM_DEFAULT) return current
-    const next = normalize({ ...current, uiZoom: UI_ZOOM_DEFAULT })
+    const next = normalizeAppSettings({ ...current, uiZoom: UI_ZOOM_DEFAULT })
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
     return next
   } catch {
@@ -114,7 +118,7 @@ export function subscribeAppSettings(listener: () => void): () => void {
 }
 
 export function patchAppSettings(patch: Partial<AppSettings>): AppSettings {
-  settings = normalize({ ...settings, ...patch })
+  settings = normalizeAppSettings({ ...settings, ...patch })
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
   } catch {

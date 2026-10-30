@@ -1,0 +1,160 @@
+/* —— 思考批次折叠（连续思考同一栏，直至打断） —— */
+.think-batch {
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--think-border);
+  background: var(--think-bg);
+}
+
+.think-batch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: var(--think-fg);
+  font-size: 12px;
+}
+
+.think-batch-head:hover {
+  background: rgb(44 95 151 / 0.04);
+}
+
+[data-theme='dark'] .think-batch-head:hover {
+  background: rgb(110 168 224 / 0.08);
+}
+
+.think-batch-mark {
+  flex: none;
+  color: var(--accent);
+}
+
+.think-batch-label {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.think-batch-meta {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.think-batch-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 8px 8px;
+}
+
+.think-batch-body .think-card {
+  box-shadow: none;
+}
+
+/* —— 思考块：随 data-theme 走冷色主题 token —— */
+.think-card {
+  margin: 0;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--think-border);
+  background: var(--think-bg);
+  text-align: left;
+}
+
+.think-card-head {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--think-fg);
+  font-size: 12px;
+}
+
+.think-card-head:hover {
+  background: rgb(44 95 151 / 0.04);
+}
+
+[data-theme='dark'] .think-card-head:hover {
+  background: rgb(110 168 224 / 0.08);
+}
+
+.think-card-mark {
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.think-card-title {
+  font-weight: 600;
+  flex: none;
+}
+
+.think-card-time {
+  color: var(--think-fg-soft);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.think-card-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--think-fg-faint);
+}
+
+.think-card-spacer {
+  flex: 1;
+}
+
+.think-card-chevron {
+  color: var(--think-fg-faint);
+  flex: none;
+  transition: transform 0.15s ease;
+}
+
+.think-card-chevron[data-open='1'] {
+  transform: rotate(180deg);
+}
+
+.think-card-body {
+  max-height: 14rem;
+  overflow: auto;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--think-border);
+  background: var(--think-bg-open);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--think-fg);
+}
+
+.think-card-caret {
+  color: var(--think-fg-faint);
+  animation: think-blink 1s steps(1) infinite;
+}
+
+@keyframes think-blink {
+  50% {
+    opacity: 0;
+  }
+}
+

@@ -17,7 +17,7 @@ export function HitlDialog() {
     if (!text || busy) return
     setBusy(true)
     try {
-      const ok = await tuiRespond(pending.id, text)
+      const ok = await tuiRespond(pending.id, text, pending.sessionId)
       // Keep the dialog while the host has not accepted the answer.
       if (!ok) return
       clearPendingHitl(pending.id)
@@ -60,7 +60,11 @@ export function HitlDialog() {
                 void (async () => {
                   setBusy(true)
                   try {
-                    const ok = await tuiRespond(pending.id, pending.suggest || '')
+                    const ok = await tuiRespond(
+                      pending.id,
+                      pending.suggest || '',
+                      pending.sessionId,
+                    )
                     if (!ok) return
                     clearPendingHitl(pending.id)
                     setAnswer('')

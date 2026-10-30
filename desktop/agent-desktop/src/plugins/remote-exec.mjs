@@ -34,8 +34,19 @@ function sanitizeRemoteError(msg) {
   return text
 }
 
-function activeWorkspace() {
-  const value = globalThis.__wawActiveWorkspace
+/**
+ * The remote workspace of ONE conversation.
+ *
+ * A process-global single value used to make every conversation share whichever
+ * root was posted last; a local conversation posting an empty workspace cleared
+ * a remote run's binding mid-turn. The host now files bindings per session (see
+ * tui/src/agent/remote-binding.ts), and the tool call carries the session.
+ */
+function activeWorkspace(sessionId) {
+  const map = globalThis.__wawSessionWorkspaces
+  if (!map || typeof map !== 'object') return null
+  const key = String(sessionId ?? '').trim()
+  const value = map[key === 'new' ? '' : key]
   if (!value || value.kind !== 'remote' || !value.sshHost || !String(value.root).startsWith('/')) {
     return null
   }
@@ -286,7 +297,7 @@ export function installRemoteExec(api) {
   api.modules.insertStage('toolCall', {
     id,
     stage: async (call, next) => {
-      const ws = activeWorkspace()
+      const ws = activeWorkspace(call.ctx?.sessionId)
       if (!ws || !REMOTE_TOOLS.has(call.name)) return next(call)
       if (call.name === 'shell::exec') return remoteShell(ws, call)
       if (call.name === 'code::map' || call.name === 'code::syntax') {

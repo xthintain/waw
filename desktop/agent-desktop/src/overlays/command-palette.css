@@ -1,0 +1,127 @@
+/* ---------- 命令栏 ---------- */
+
+.palette-back {
+  align-items: start;
+  padding-top: 148px;
+}
+
+.palette {
+  width: min(640px, calc(100% - 32px));
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 16px 50px rgb(0 0 0 / 0.18);
+  overflow: hidden;
+}
+
+.palette-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #eceff3;
+  color: var(--faint);
+}
+
+.palette-search input {
+  flex: 1;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #1c212b;
+  font-size: 15px;
+}
+
+.palette-search input::placeholder {
+  color: var(--faint);
+}
+
+.palette-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  max-height: min(56vh, 480px);
+  overflow: auto;
+}
+
+.palette-group {
+  margin: 10px 8px 4px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.palette-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.palette-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  position: relative;
+}
+
+.palette-row.on {
+  background: #edf2f9;
+}
+
+.palette-row.on::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.palette-row.off {
+  color: #b4bac4;
+}
+
+.palette-row-label {
+  flex: 1;
+}
+
+.palette-conflict {
+  color: #b42318;
+  font-size: 12px;
+}
+
+.palette-keys {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.palette-empty {
+  padding: 24px 8px;
+  text-align: center;
+  color: var(--faint);
+}
+
+.palette-foot {
+  margin: 0;
+  padding: 10px 16px;
+  border-top: 1px solid #eceff3;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.cap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: #f0f2f5;
+  color: var(--muted);
+  font-family: 'Cascadia Mono', monospace;
+  font-size: 11px;
+}
+

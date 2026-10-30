@@ -1,5 +1,5 @@
 import { AttachmentChips } from '../main/AttachmentChips'
-import { useDesktop } from '../store'
+import { sessionOwnsRun, useDesktop } from '../store'
 
 export function FocusLog() {
   const { state, session, regenerate } = useDesktop()
@@ -22,7 +22,7 @@ export function FocusLog() {
           {session.streamText}
         </div>
       ) : null}
-      {!state.running && users.length > 0 ? (
+      {!sessionOwnsRun(state, session.id) && users.length > 0 ? (
         <button
           type="button"
           className="focus-regenerate"

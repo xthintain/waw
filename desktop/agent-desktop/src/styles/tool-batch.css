@@ -1,0 +1,68 @@
+/* —— 工具批次折叠（连续工具同一栏，直至正文打断） —— */
+.tools {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tool-batch {
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid #e3e8ef;
+  background: #f7f9fc;
+  box-shadow: 0 1px 2px rgb(20 28 40 / 0.04);
+}
+
+.tool-batch-head {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.tool-batch-head:hover {
+  background: rgb(20 28 40 / 0.03);
+}
+
+.tool-batch-mark {
+  flex: none;
+  color: #8a7348;
+}
+
+.tool-batch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 600;
+  color: #2a313c;
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-batch-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tool-batch-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 8px 8px;
+}
+
+.tool-batch-body .tool-card {
+  box-shadow: none;
+}
+

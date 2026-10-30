@@ -151,8 +151,6 @@ export const COMMON_PRESET_IDS = [
   'siliconflow',
 ] as const
 
-export const CATALOG_PAGE_SIZE = 5
-
 export function isCommonPreset(id: string): boolean {
   return (COMMON_PRESET_IDS as readonly string[]).includes(id)
 }

@@ -198,6 +198,23 @@ export type AppState = {
   /** 本轮运行阶段文案（TUI open 块 / 工具中），对齐 web 状态感 */
   runPhase: string | null
   runStartedAt: number | null
+  /**
+   * Per-conversation run state.
+   *
+   * The host runs each conversation independently (its `feed.run` keys on
+   * `sessionId`), so a shell that models "one run at a time" loses a second
+   * conversation's progress and refuses to send while someone else runs. The
+   * fields above stay as a compatibility view of the ACTIVE conversation;
+   * this map is the authority for "is THIS chat running, since when, at what
+   * phase".
+   */
+  runsBySession: Record<string, SessionRunState>
   /** Outcome of the most recent run; the status line renders it once idle. */
   lastRun: LastRunSummary | null
+}
+
+/** One conversation's live run: absent means idle. */
+export type SessionRunState = {
+  startedAt: number
+  phase: string | null
 }

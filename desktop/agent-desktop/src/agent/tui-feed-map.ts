@@ -2,6 +2,7 @@ import type { Dispatch } from 'react'
 import type { SessionGoal, SessionPlan } from '@waw/shared-types'
 import type { Action } from '../store'
 import type { TuiAgentEvent, TuiStreamBlock } from './tui-types'
+import { isLlmSwitchNote } from './meta-notes'
 import { clearPendingHitl, setPendingHitl } from './hitl-store'
 import { appendStreamText, appendStreamThinking, takeStream } from './stream-store'
 import { notifyPluginsUpdated } from './host-events'
@@ -111,9 +112,10 @@ function finishRun(
   // A run that ends mid-sentence still owns its last words.
   commitStream(sid, dispatch)
   dispatch({ type: 'thinking-finish', sessionId: sid })
-  dispatch({ type: 'running', running: false })
+  // Settle THIS conversation only: another chat may still be running.
+  dispatch({ type: 'running', running: false, sessionId: sid })
   dispatch({ type: 'settle-slot', sessionId: sid })
-  if (isActive(ctx, sid)) dispatch({ type: 'run-phase', phase: null })
+  dispatch({ type: 'run-phase', phase: null, sessionId: sid })
   pendingFor(ctx, sid).length = 0
   if (requestId) requestToSession.delete(requestId)
 }
@@ -225,6 +227,8 @@ export function dispatchTuiAgentEvent(
         id: event.id,
         prompt: event.prompt,
         suggest: event.suggest,
+        // Which conversation asked: the host routes the answer by this id.
+        ...(sid ? { sessionId: sid } : {}),
         ...(event.present ? { present: event.present } : {}),
       })
       if (isActive(ctx, sid)) dispatch({ type: 'run-phase', phase: '等待确认' })
@@ -317,6 +321,11 @@ function applyBlock(
         })
         return
       }
+      // Model/config switches are routine bookkeeping: the picker already shows
+      // the new target, and appending `（提示）llm → …（下一轮生效）` to the
+      // assistant bubble repeated on every switch. Real meta (errors, degraded
+      // modules, plugin failures) still surfaces.
+      if (!block.err && isLlmSwitchNote(block.text)) return
       dispatch({
         type: 'assistant-text-append',
         sessionId: sid,

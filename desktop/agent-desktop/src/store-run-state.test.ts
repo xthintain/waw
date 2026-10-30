@@ -106,10 +106,10 @@ describe('per-conversation run isolation', () => {
     expect(averageTokPerSec(sessionUsage(state, 'a'))).toBeCloseTo(50)
 
     state = reducer(state, { type: 'select-session', id: 'b' })
-    state = reducer(state, { type: 'running', running: false })
+    state = reducer(state, { type: 'running', running: false, sessionId: 'a' })
 
-    expect(state.running).toBe(false)
-    expect(state.runningSessionId).toBeNull()
+    // a settled; the compatibility view belongs to b, which never ran.
+    expect(sessionOwnsRun(state, 'a')).toBe(false)
     expect(state.activeSessionId).toBe('b')
     expect(session(state, 'a').avgTokPerSec).toBeCloseTo(50)
     expect(session(state, 'b').avgTokPerSec).toBeNull()
@@ -132,7 +132,7 @@ describe('per-conversation run isolation', () => {
     let state = reducer(baseState(), { type: 'running', running: true, sessionId: 'a' })
     state = reducer(state, { type: 'usage-metrics', sessionId: 'a', ctxUsed: 900, ctxCap: 200_000 })
     state = reducer(state, { type: 'assistant-text-append', sessionId: 'a', text: 'abcdef' })
-    state = reducer(state, { type: 'running', running: false })
+    state = reducer(state, { type: 'running', running: false, sessionId: 'a' })
 
     state = reducer(state, { type: 'running', running: true, sessionId: 'a' })
 
@@ -165,6 +165,29 @@ describe('per-conversation run isolation', () => {
     expect(state.contextBySession.a?.usedTokens).toBe(1_200)
   })
 
+  it('runs two conversations at once without settling the other', () => {
+    let state = baseState('a')
+    state = reducer(state, { type: 'running', running: true, sessionId: 'a' })
+    state = reducer(state, { type: 'running', running: true, sessionId: 'b' })
+
+    expect(sessionOwnsRun(state, 'a')).toBe(true)
+    expect(sessionOwnsRun(state, 'b')).toBe(true)
+
+    // Settling a must leave b running — the regression this map exists for.
+    state = reducer(state, { type: 'running', running: false, sessionId: 'a' })
+    expect(sessionOwnsRun(state, 'a')).toBe(false)
+    expect(sessionOwnsRun(state, 'b')).toBe(true)
+  })
+
+  it('keeps the active view honest when a background chat starts', () => {
+    let state = baseState('a')
+    state = reducer(state, { type: 'running', running: true, sessionId: 'b' })
+    // b is not the visible conversation: its run must not paint a's status bar.
+    expect(sessionOwnsRun(state, 'a')).toBe(false)
+    expect(sessionOwnsRun(state, 'b')).toBe(true)
+    expect(state.runsBySession.b?.startedAt).toBeGreaterThan(0)
+  })
+
   it('moves meter, stats and ownership when the host rebases the id', () => {
     let state = reducer(baseState(), { type: 'running', running: true, sessionId: 'a' })
     state = reducer(state, {
@@ -180,7 +203,8 @@ describe('per-conversation run isolation', () => {
     state = reducer(state, { type: 'rebase-session-id', fromId: 'a', toId: 'host-a' })
 
     expect(state.activeSessionId).toBe('host-a')
-    expect(state.runningSessionId).toBe('host-a')
+    expect(state.runsBySession['host-a']).toBeTruthy()
+    expect(state.runsBySession.a).toBeUndefined()
     expect(sessionOwnsRun(state, 'host-a')).toBe(true)
     expect(sessionOwnsRun(state, 'a')).toBe(false)
     expect(sessionUsage(state, 'host-a').ctxUsed).toBe(120)

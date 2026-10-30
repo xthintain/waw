@@ -1,0 +1,28 @@
+/* 侧栏模式坞（插件面板 + 齿轮）。原属于 overlays.css，按界面对应区域拆出。 */
+
+/* ---------- 模式坞齿轮 ---------- */
+
+.plugin-panel {
+  margin: 0 4px 8px;
+  font-size: 12px;
+}
+
+.dock-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dock-gear {
+  border: 0;
+  padding: 6px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.dock-gear:hover {
+  background: #f0f2f5;
+  color: #1c212b;
+}
+

@@ -240,40 +240,35 @@ export async function installFromPreset(input: InstallFromPresetInput): Promise<
   }
   if (!baseUrl) return { ok: false, reason: 'Base URL 不能为空' }
 
-  const remoteResult = await (() => {
-    const stamp = now()
-    const temperature = clampTemperature(input.temperature)
-    const provider: DesktopProvider = {
-      id: id(),
-      name: (input.name ?? preset.name).trim() || preset.name,
-      presetId: preset.id,
-      baseUrl,
-      apiKey: input.apiKey?.trim() ?? '',
-      wireFormat: preset.wireFormat,
-      authStrategy: preset.authStrategy,
-      ...(temperature !== undefined ? { temperature } : {}),
-      websiteUrl: preset.websiteUrl,
-      category: preset.category,
-      createdAt: stamp,
-      updatedAt: stamp,
-    }
-    const model = makeModel(provider.id, (input.modelId ?? preset.defaultModel).trim(), {
-      presetId: preset.id,
-      wireFormat: preset.wireFormat,
-    })
-    write({
-      ...hub,
-      providers: [...hub.providers, provider],
-      models: [...hub.models, model],
-      activeModelId: hub.activeModelId ?? model.id,
-    })
-    return { ok: true }
-  })()
-  if (!remoteResult.ok) return remoteResult
-  const provider =
-    hub.providers.find((item) => item.presetId === input.presetId) ??
-    hub.providers[hub.providers.length - 1]
-  const model = provider ? hub.models.find((item) => item.providerId === provider.id) : undefined
+  // Create outside a closure and return THESE objects: looking the provider up
+  // again by presetId/name picks the wrong row once the same preset is added
+  // twice, which would make a following auto-import target an existing provider.
+  const stamp = now()
+  const temperature = clampTemperature(input.temperature)
+  const provider: DesktopProvider = {
+    id: id(),
+    name: (input.name ?? preset.name).trim() || preset.name,
+    presetId: preset.id,
+    baseUrl,
+    apiKey: input.apiKey?.trim() ?? '',
+    wireFormat: preset.wireFormat,
+    authStrategy: preset.authStrategy,
+    ...(temperature !== undefined ? { temperature } : {}),
+    websiteUrl: preset.websiteUrl,
+    category: preset.category,
+    createdAt: stamp,
+    updatedAt: stamp,
+  }
+  const model = makeModel(provider.id, (input.modelId ?? preset.defaultModel).trim(), {
+    presetId: preset.id,
+    wireFormat: preset.wireFormat,
+  })
+  write({
+    ...hub,
+    providers: [...hub.providers, provider],
+    models: [...hub.models, model],
+    activeModelId: hub.activeModelId ?? model.id,
+  })
   return { ok: true, provider, model }
 }
 
@@ -288,39 +283,33 @@ export async function installCustom(input: InstallCustomInput): Promise<{
   if (!name) return { ok: false, reason: '名称不能为空' }
   if (!baseUrl) return { ok: false, reason: 'Base URL 不能为空' }
 
-  const result = await (() => {
-    const stamp = now()
-    const temperature = clampTemperature(input.temperature)
-    const provider: DesktopProvider = {
-      id: id(),
-      name,
-      baseUrl,
-      apiKey: input.apiKey?.trim() ?? '',
-      wireFormat: input.wireFormat,
-      authStrategy: input.authStrategy,
-      ...(temperature !== undefined ? { temperature } : {}),
-      category: 'custom',
-      createdAt: stamp,
-      updatedAt: stamp,
-    }
-    const models = [...hub.models]
-    let model: DesktopModel | undefined
-    const initial = input.initialModelId?.trim()
-    if (initial) {
-      model = makeModel(provider.id, initial, { wireFormat: input.wireFormat })
-      models.push(model)
-    }
-    write({
-      ...hub,
-      providers: [...hub.providers, provider],
-      models,
-      activeModelId: hub.activeModelId ?? model?.id ?? null,
-    })
-    return { ok: true }
-  })()
-  if (!result.ok) return result
-  const provider = hub.providers.find((item) => item.name === name && item.baseUrl === baseUrl)
-  const model = provider ? hub.models.find((item) => item.providerId === provider.id) : undefined
+  const stamp = now()
+  const temperature = clampTemperature(input.temperature)
+  const provider: DesktopProvider = {
+    id: id(),
+    name,
+    baseUrl,
+    apiKey: input.apiKey?.trim() ?? '',
+    wireFormat: input.wireFormat,
+    authStrategy: input.authStrategy,
+    ...(temperature !== undefined ? { temperature } : {}),
+    category: 'custom',
+    createdAt: stamp,
+    updatedAt: stamp,
+  }
+  const models = [...hub.models]
+  let model: DesktopModel | undefined
+  const initial = input.initialModelId?.trim()
+  if (initial) {
+    model = makeModel(provider.id, initial, { wireFormat: input.wireFormat })
+    models.push(model)
+  }
+  write({
+    ...hub,
+    providers: [...hub.providers, provider],
+    models,
+    activeModelId: hub.activeModelId ?? model?.id ?? null,
+  })
   return { ok: true, provider, model }
 }
 
@@ -417,6 +406,94 @@ export async function addModel(
   return { ok: true, model }
 }
 
+export type ProviderImportPlan = {
+  /** New models, ready to append in one write. */
+  models: DesktopModel[]
+  /** IDs that were actually added. */
+  added: string[]
+  /** IDs that already existed for this provider. */
+  duplicated: string[]
+}
+
+/**
+ * Compute the models an upstream listing would add, without touching storage.
+ *
+ * Auto-imported models start hidden: a provider can expose hundreds of models
+ * and the chat picker must not drown in them. The one exception is handled by
+ * `importModels` — a provider with no enabled model at all gets its first
+ * import enabled so the conversation stays usable.
+ */
+export function planProviderImport(
+  base: DesktopLlmHub,
+  providerId: string,
+  ids: string[],
+  opts?: { enabled?: boolean },
+): ProviderImportPlan {
+  const provider = base.providers.find((item) => item.id === providerId)
+  if (!provider) return { models: [], added: [], duplicated: [] }
+
+  const existing = new Set(
+    base.models.filter((item) => item.providerId === providerId).map((item) => item.modelId),
+  )
+  const models: DesktopModel[] = []
+  const duplicated: string[] = []
+
+  for (const raw of ids) {
+    const modelId = raw.trim()
+    if (!modelId) continue
+    if (existing.has(modelId)) {
+      if (!duplicated.includes(modelId)) duplicated.push(modelId)
+      continue
+    }
+    existing.add(modelId)
+    models.push(
+      makeModel(provider.id, modelId, {
+        presetId: provider.presetId,
+        wireFormat: provider.wireFormat,
+        enabled: opts?.enabled ?? false,
+      }),
+    )
+  }
+
+  return { models, added: models.map((item) => item.modelId), duplicated }
+}
+
+/**
+ * Import an upstream model listing in a single write.
+ *
+ * `addModel` persists once per model; importing an OpenRouter-sized catalog
+ * through it would emit hundreds of times and rewrite localStorage as often.
+ */
+export async function importModels(
+  providerId: string,
+  ids: string[],
+  opts?: { enabled?: boolean },
+): Promise<{ ok: boolean; added: string[]; duplicated: string[]; reason?: string }> {
+  const provider = hub.providers.find((item) => item.id === providerId)
+  if (!provider) return { ok: false, added: [], duplicated: [], reason: '供应商不存在' }
+
+  const plan = planProviderImport(hub, providerId, ids, opts)
+  if (plan.models.length === 0) {
+    return { ok: true, added: [], duplicated: plan.duplicated }
+  }
+
+  // A provider with every model hidden would be selectable but unusable.
+  const providerHasEnabled = hub.models.some(
+    (item) => item.providerId === providerId && item.enabled,
+  )
+  const models =
+    providerHasEnabled || plan.models.some((item) => item.enabled)
+      ? plan.models
+      : plan.models.map((item, index) => (index === 0 ? { ...item, enabled: true } : item))
+
+  write({
+    ...hub,
+    models: [...hub.models, ...models],
+    activeModelId: hub.activeModelId ?? models.find((item) => item.enabled)?.id ?? null,
+  })
+  return { ok: true, added: plan.added, duplicated: plan.duplicated }
+}
+
 export async function updateModel(modelId: string, patch: UpdateModelInput): Promise<MutateResult> {
   const index = hub.models.findIndex((item) => item.id === modelId)
   if (index < 0) return { ok: false, reason: '模型不存在' }
@@ -460,6 +537,27 @@ export async function updateModel(modelId: string, patch: UpdateModelInput): Pro
     write({ ...hub, models })
     return { ok: true }
   })()
+}
+
+/**
+ * Batch enable/hide in one write.
+ *
+ * The model list exposes 全部启用 / 全部隐藏 over a filtered view; routing that
+ * through `updateModel` would persist once per model (hundreds for an
+ * OpenRouter-sized catalog).
+ */
+export async function setModelsEnabled(
+  modelIds: string[],
+  enabled: boolean,
+): Promise<MutateResult> {
+  const wanted = new Set(modelIds)
+  if (!hub.models.some((item) => wanted.has(item.id))) return { ok: true }
+  const stamp = now()
+  const models = hub.models.map((item) =>
+    wanted.has(item.id) && item.enabled !== enabled ? { ...item, enabled, updatedAt: stamp } : item,
+  )
+  write({ ...hub, models })
+  return { ok: true }
 }
 
 export async function removeModel(modelId: string): Promise<MutateResult> {

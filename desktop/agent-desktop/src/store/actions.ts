@@ -1,0 +1,98 @@
+// 会话界面能派发的全部动作（纯类型，reducer 与测试共用）。
+import type { BackgroundSelection } from '../plugin/types'
+import type {
+  ContextStats,
+  DialogKind,
+  MessageAttachment,
+  Mode,
+  Project,
+  RunOutcome,
+  Session,
+  Slot,
+  Surface,
+  ThinkingPart,
+  ToolCard,
+} from '../types'
+
+export type Action =
+  | { type: 'mode'; mode: Mode }
+  | { type: 'dialog'; dialog: DialogKind; section?: string }
+  | { type: 'palette'; open: boolean }
+  | { type: 'background'; background: BackgroundSelection | null }
+  | { type: 'add-session'; session: Session }
+  | { type: 'rename-session'; id: string; title: string }
+  | { type: 'session-model'; sessionId: string; modelId: string | null }
+  | { type: 'draft'; sessionId: string; draft: string }
+  | { type: 'select-session'; id: string }
+  | { type: 'select-project'; id: string }
+  | { type: 'add-project'; project: Project; session: Session }
+  | { type: 'toggle-session-pin'; id: string }
+  | { type: 'toggle-session-archive'; id: string }
+  | { type: 'delete-session'; id: string }
+  | { type: 'toggle-project-pin'; id: string }
+  | { type: 'rename-project'; id: string; name: string }
+  | { type: 'toggle-project-archive'; id: string }
+  | { type: 'delete-project'; id: string }
+  | { type: 'running'; running: boolean; sessionId?: string; startedAt?: number }
+  | { type: 'clear-transcript'; sessionId: string }
+  | { type: 'user'; sessionId: string; id: string; text: string; attachments?: MessageAttachment[] }
+  | { type: 'attach'; sessionId: string; attachment: MessageAttachment }
+  | { type: 'detach'; sessionId: string; id: string }
+  | { type: 'attachments-clear'; sessionId: string }
+  /** Regenerate: keep the user turn, drop the answer it got. */
+  | { type: 'retry-start'; sessionId: string; id: string }
+  | { type: 'assistant'; sessionId: string; id: string }
+  | { type: 'assistant-text'; sessionId: string; text: string }
+  | { type: 'assistant-text-append'; sessionId: string; text: string }
+  | {
+      type: 'assistant-stream-commit'
+      sessionId: string
+      text: string
+      thinking: ThinkingPart[]
+      /** Buffered output size, fed to the tok/s meter. */
+      chars: number
+    }
+  /** One compact tip per run — replaces a prior tip instead of stacking duplicates. */
+  | { type: 'assistant-compact-note'; sessionId: string; text: string }
+  | { type: 'thinking-append'; sessionId: string; text: string }
+  | { type: 'thinking-finish'; sessionId: string }
+  | { type: 'replace-messages'; sessionId: string; messages: Session['messages'] }
+  /**
+   * A page from `/sessions/history`. `prepend` loads older blocks above the
+   * transcript; otherwise it replaces the loaded tail (initial open).
+   */
+  | {
+      type: 'history-page'
+      sessionId: string
+      messages: Session['messages']
+      start: number
+      hasMore: boolean
+      prepend: boolean
+    }
+  | { type: 'hydrate'; projects: Project[]; sessions: Session[]; activeSessionId: string }
+  | { type: 'rebase-session-id'; fromId: string; toId: string }
+  | { type: 'slot'; sessionId: string; slot: Slot | null }
+  | { type: 'settle-slot'; sessionId: string }
+  | { type: 'stream'; sessionId: string; text: string; fading: boolean }
+  | { type: 'tool'; sessionId: string; tool: ToolCard }
+  | { type: 'tool-done'; sessionId: string; id: string }
+  | {
+      type: 'tool-result'
+      sessionId: string
+      id: string
+      result: string
+      status?: 'done' | 'error'
+      description?: string
+      args?: string
+    }
+  | { type: 'active-surface'; sessionId: string; surface: Surface }
+  | { type: 'run-phase'; phase: string | null; sessionId?: string }
+  /** Authoritative whole-run wall-clock from the host's `run_timing`. */
+  | { type: 'run-timing'; sessionId: string; elapsedMs: number }
+  /** How the run ended; `error` must not be overwritten by the later `done`. */
+  | { type: 'run-outcome'; sessionId: string; outcome: RunOutcome }
+  /** Web's `**[错误]** message` line, skipped when the block already said it. */
+  | { type: 'assistant-error-note'; sessionId: string; text: string }
+  | { type: 'assistant-interrupt-note'; sessionId: string; text: string }
+  | { type: 'usage-metrics'; sessionId: string; ctxUsed?: number; ctxCap?: number }
+  | { type: 'context-stats'; sessionId: string; stats: Omit<ContextStats, 'updatedAt'> }

@@ -1,5 +1,6 @@
 import { REASONING_EFFORTS } from './reasoning'
 import type { ReasoningDialect, ReasoningEffort, WireFormat } from './types'
+import { lookupContextTokens } from './context-db'
 
 export type ModelConfigDefaults = {
   contextTokens: number
@@ -52,9 +53,15 @@ export function inferModelConfigDefaults(input: {
 }): ModelConfigDefaults {
   const id = input.modelId.toLowerCase()
   const preset = input.presetId?.toLowerCase() ?? ''
+  // The context window is a per-model-name fact (context-db), not the 500k
+  // shell default. The default stays as the fallback for unknown names; a
+  // `[1M]` tag or a known family name wins over it.
+  const contextFallback = DEFAULT_CONTEXT_TOKENS
+  const ctx = lookupContextTokens(input.modelId, contextFallback)
 
   if (/^o[134](-|$)/.test(id) || id.includes('gpt-5') || id.includes('reasoning')) {
     return base({
+      contextTokens: ctx,
       reasoningEnabled: true,
       reasoningDialect: 'openai_responses',
       supportedReasoningEfforts: OPENAI,
@@ -64,6 +71,7 @@ export function inferModelConfigDefaults(input: {
 
   if (id.includes('deepseek') || preset.includes('deepseek') || preset.includes('siliconflow')) {
     return base({
+      contextTokens: ctx,
       reasoningEnabled: true,
       reasoningDialect:
         input.wireFormat === 'anthropic_messages' ? 'anthropic_deepseek' : 'openai_chat_deepseek',
@@ -74,6 +82,7 @@ export function inferModelConfigDefaults(input: {
 
   if (preset.includes('vllm') || preset.includes('sglang')) {
     return base({
+      contextTokens: ctx,
       reasoningEnabled: true,
       reasoningDialect: 'openai_chat_sglang',
       supportedReasoningEfforts: ALL,
@@ -90,6 +99,7 @@ export function inferModelConfigDefaults(input: {
     input.wireFormat === 'anthropic_messages'
   ) {
     return base({
+      contextTokens: ctx,
       reasoningEnabled: true,
       reasoningDialect: 'anthropic_claude',
       supportedReasoningEfforts: CLAUDE,
@@ -99,6 +109,7 @@ export function inferModelConfigDefaults(input: {
 
   if (preset.includes('openai') || id.includes('gpt-4') || id.includes('gpt-')) {
     return base({
+      contextTokens: ctx,
       reasoningEnabled: id.includes('gpt-4o') || id.includes('gpt-5'),
       reasoningDialect: 'openai_chat',
       supportedReasoningEfforts: OPENAI,
@@ -107,6 +118,7 @@ export function inferModelConfigDefaults(input: {
   }
 
   return base({
+    contextTokens: ctx,
     reasoningEnabled: false,
     reasoningDialect: 'auto',
     supportedReasoningEfforts: NONE,

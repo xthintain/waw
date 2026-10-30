@@ -58,6 +58,10 @@ pnpm test                         # vitest run（src/**/*.test.ts，node 环境�
 
 `design/` 存界面稿与 `design/live-vs-design.md`（设计 vs 实现核对报告，含几何越界检查方法）；改 UI 后按该报告方法复核。
 
+**样式按布局拆分**：`src/styles.css` / `src/overlays.css` 只是 `@import` 入口，规则分别在 `src/styles/`（主壳：`base` `app-shell` `sidebar` `chat` `composer` `dialogs` …）与 `src/overlays/`（浮层：`command-palette` `settings-*` `model-hub` `hitl` `remote` …），一个界面区块一个文件。入口只负责顺序（主壳 → 浮层 → `sidebar/focus.css` → `shell/shell.css`）；搬迁/拆分不得改选择器、类名、CSS 变量和先后顺序 —— 插件 CSS 覆盖与壁纸主题依赖这些。分类与命名的总规则见根 `CLAUDE.md`「文件命名与目录分类」。
+
+**状态按职责拆分**：`src/store.tsx` 只做导出面，实现在 `src/store/`——`actions`（Action 联合）、`reducer`（纯 reducer）、`state`（初始值/派生查询）、`usage`（用量记账）、`session-mutations`（会话变更与注记）、`provider`（React 上下文）、`api`（宿主调用）。新增状态逻辑先想清归属，不要回填成 `store/helpers.ts` 这类无主文件。模型目录与设置面板的纯逻辑同理放在 `src/llm/`（`model-auto` `format` `defaults`）与 `src/settings/`（`panel-geometry` `panel-rect-store` `app-settings`），各自带同目录单测。
+
 ## desktop/backend
 
 从 `services/agent-service` + `packages/{llm-compat,shared-types,logger}` **拷贝拆分**出的能力包（23 模块 / 233 文件），跨模块引用改写为 `@desktop/<id>/...`；`contracts/` 是插件要实现的接口（现有代码尚未只依赖它）。`host` 是组合根（Nest 启动，`PORT` 默认 3001），不是插件。

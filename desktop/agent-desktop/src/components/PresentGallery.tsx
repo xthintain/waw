@@ -79,7 +79,7 @@ export function PresentGallery({ pending }: { pending: PendingHitl }) {
     setBusy(true)
     try {
       const answer = buildPresentAnswer({ request, selected, comment, action })
-      const ok = await tuiRespond(pending.id, answer)
+      const ok = await tuiRespond(pending.id, answer, pending.sessionId)
       // The run is still parked until the host accepts the answer; closing the
       // gallery on a failed post would leave the question with no surface.
       if (!ok) return

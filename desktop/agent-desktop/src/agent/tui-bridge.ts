@@ -174,9 +174,13 @@ export function subscribeTuiHost(listener: Listener): () => void {
 export async function tuiRun(
   prompt: string,
   attachmentIds: string[] = [],
+  sessionId?: string,
 ): Promise<{ ok: boolean; id?: string; message?: string }> {
   const r = await post<{ ok: boolean; id?: string; message?: string }>('/run', {
     prompt,
+    // ALWAYS name the conversation. Without it the host targets whatever session
+    // is active in its process, so a send from one chat could land in another.
+    ...(sessionId ? { sessionId } : {}),
     ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
   })
   return { ok: r.ok, id: typeof r.id === 'string' ? r.id : undefined, message: r.message }
@@ -231,6 +235,30 @@ export type TuiHistoryPage = {
 }
 
 /** Backwards pagination over one stored transcript (web's "load older"). */
+/**
+ * Read a conversation's stored state WITHOUT adopting it as the host's active
+ * session.
+ *
+ * `POST /resume` exists and does more (it flips `activeId`, restores the
+ * checkpoint and the context stats), but calling it for a chat the user merely
+ * typed into would swap the host's active conversation out from under a turn
+ * running elsewhere. This peek answers the two things the composer needs —
+ * "does this conversation exist on disk, and how full is its context" — from
+ * disk only.
+ */
+export async function tuiResumePeek(id: string): Promise<{ ok: boolean; contextStats: null }> {
+  try {
+    const res = await fetch(`${BASE}/sessions/history?id=${encodeURIComponent(id)}&limit=1`, {
+      cache: 'no-store',
+    })
+    if (!res.ok) return { ok: false, contextStats: null }
+    const data = (await res.json()) as { ok?: boolean }
+    return { ok: Boolean(data.ok), contextStats: null }
+  } catch {
+    return { ok: false, contextStats: null }
+  }
+}
+
 export async function tuiFetchHistory(
   id: string,
   opts?: { limit?: number; before?: number },
@@ -312,13 +340,16 @@ export async function tuiQueue(text: string): Promise<boolean> {
   return r.ok
 }
 
-export async function tuiRespond(id: string, answer: string): Promise<boolean> {
-  const r = await post('/respond', { id, answer })
+export async function tuiRespond(id: string, answer: string, sessionId?: string): Promise<boolean> {
+  // Name the conversation: the host resolves "who owns this question" by id
+  // first, but the session is the unambiguous answer, and without it the reply
+  // used to be filed under whichever chat happened to be in front.
+  const r = await post('/respond', { id, answer, ...(sessionId ? { sessionId } : {}) })
   return r.ok
 }
 
-export async function tuiCancel(): Promise<boolean> {
-  const r = await post('/cancel')
+export async function tuiCancel(sessionId?: string): Promise<boolean> {
+  const r = await post('/cancel', sessionId ? { sessionId } : {})
   return r.ok
 }
 
@@ -340,6 +371,15 @@ export async function tuiCompact(): Promise<TuiCompactResult> {
 export async function tuiSetReasoning(effort: string): Promise<boolean> {
   const r = await post('/reasoning', { effort })
   return r.ok
+}
+
+export type TuiGoalAction = 'pause' | 'resume' | 'activate' | 'clear'
+
+export async function tuiGoalControl(
+  action: TuiGoalAction,
+  sessionId: string,
+): Promise<{ ok: boolean; goal?: unknown; message?: string }> {
+  return post<{ goal?: unknown }>('/goal', { action, sessionId })
 }
 
 export async function tuiFetchModules(): Promise<TuiModulesView | null> {
@@ -473,7 +513,10 @@ export async function tuiFetchProjects(): Promise<TuiProjectMeta[]> {
 }
 
 /** Point the host at a remote project (`ssh://alias/path`) or clear it for a local one. */
-export async function tuiSetWorkspace(location: string | null): Promise<boolean> {
+export async function tuiSetWorkspace(
+  sessionId: string,
+  location: string | null,
+): Promise<boolean> {
   if (location?.startsWith('ssh://')) {
     try {
       const { getSshPassphrase } = await import('../settings/ssh-remote')
@@ -484,7 +527,8 @@ export async function tuiSetWorkspace(location: string | null): Promise<boolean>
       /* browse/tool paths still pass passphrase inline when available */
     }
   }
-  const r = await post('/workspace', { location })
+  // 工作区按会话绑定：不带 sessionId 会把别的对话的远程根一起改掉。
+  const r = await post('/workspace', { sessionId, location })
   return r.ok
 }
 

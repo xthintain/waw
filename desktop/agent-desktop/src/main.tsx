@@ -1,6 +1,7 @@
 import { Component, StrictMode, type ErrorInfo, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
+import { installFocusModality } from './lib/focus-modality'
 import { applyAppearanceTheme } from './settings/apply-appearance'
 import { DesktopProvider } from './store'
 import './styles.css'
@@ -10,6 +11,7 @@ import './shell/shell.css'
 
 // Apply zoom/theme before first paint so uiZoom>1 cannot clip the composer.
 applyAppearanceTheme()
+installFocusModality()
 
 const root = document.getElementById('root')
 if (!root) throw new Error('root missing')

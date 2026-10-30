@@ -1,4 +1,11 @@
-import { useCallback, useSyncExternalStore } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type UIEvent,
+} from 'react'
 import { useStickToBottom } from '../lib/use-stick-to-bottom'
 import { getStreamSnapshot, subscribeStream, type StreamSnapshot } from '../agent/stream-store'
 import { UiSlot } from '../plugin/UiSlot'
@@ -10,12 +17,18 @@ import { PlanPanel } from './PlanPanel'
 import { ResponseCard } from './ResponseCard'
 
 const EMPTY_STREAM: StreamSnapshot = { text: '', thinking: [] }
+/** `scrollTop` at or below this counts as the top (trackpads report negatives). */
+const LOAD_OLDER_TOP_PX = 4
+/** Ask for the next warm-up this far from the loaded start, before the top. */
+const PREWARM_TRIGGER_PX = 400
+/** Same band the stick-to-bottom hook treats as the live end. */
+const NEAR_BOTTOM_PX = 72
 
 export function Transcript() {
-  const { state, session, project, regenerate, loadOlder, loadingOlder } = useDesktop()
+  const { state, session, project, regenerate, prefetchOlder, loadingOlder } = useDesktop()
   // Only the conversation that owns the host run is streaming.
   const running = sessionOwnsRun(state, session.id)
-  const canRegenerate = !state.running && session.messages.some((m) => m.role === 'user')
+  const canRegenerate = !running && session.messages.some((m) => m.role === 'user')
   const history = state.historyBySession[session.id]
   const lastId = session.messages[session.messages.length - 1]?.id
   const last = session.messages[session.messages.length - 1]
@@ -32,6 +45,70 @@ export function Transcript() {
     running ? 1 : 0
   }:${live.text.length}:${live.thinking.length}`
   const { listRef, onScroll, showJump, jumpToBottom } = useStickToBottom([streamKey], session.id)
+  const firstId = session.messages[0]?.id
+  /**
+   * Older history is warmed, not fetched on demand.
+   *
+   * Waiting for the user to reach the very top stalls the scroll: the spinner
+   * waits on disk, and once the page lands the viewport sits below the top with
+   * no scroll event left to fire. The store keeps two or three pages ready, so
+   * this only asks for a top-up once the view comes within `PREWARM_TRIGGER_PX`
+   * of the loaded start — the next pages arrive while the user is still reading
+   * the ones already rendered.
+   *
+   * `anchorRef` records the scroll height and first message id at trigger time.
+   * It survives several prepends (a warm-up delivers pages back to back) and is
+   * only released at the live end or when there is nothing older left.
+   */
+  const anchorRef = useRef<{ height: number; firstId: string | undefined } | null>(null)
+  /** Session whose opening warm-up already ran; one per conversation. */
+  const warmedRef = useRef<string | null>(null)
+  const maybeLoadOlder = (el: HTMLDivElement) => {
+    if (!history?.hasMore) return
+    // A log that does not overflow has no top to scroll to; warming there would
+    // cascade every page as soon as the transcript mounts.
+    if (el.scrollHeight <= el.clientHeight + LOAD_OLDER_TOP_PX) return
+    if (el.scrollTop > PREWARM_TRIGGER_PX) {
+      // Back at the live end: let the stick-to-bottom hook own the position.
+      if (el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX) {
+        anchorRef.current = null
+      }
+      return
+    }
+    if (!anchorRef.current) anchorRef.current = { height: el.scrollHeight, firstId }
+    prefetchOlder(session.id)
+  }
+  const onLogScroll = (event: UIEvent<HTMLDivElement>) => {
+    onScroll(event)
+    maybeLoadOlder(event.currentTarget)
+  }
+  // First open: warm the pages before the ones on screen, so the first gesture
+  // upward already has somewhere to go.
+  useEffect(() => {
+    if (!session.bodyLoaded || warmedRef.current === session.id) return
+    const el = listRef.current
+    if (!el || !history?.hasMore) return
+    if (el.scrollHeight <= el.clientHeight + LOAD_OLDER_TOP_PX) return
+    warmedRef.current = session.id
+    anchorRef.current = { height: el.scrollHeight, firstId }
+    prefetchOlder(session.id)
+  }, [session.bodyLoaded, session.id, history?.hasMore, firstId, listRef, prefetchOlder])
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current
+    const el = listRef.current
+    if (!anchor || !el || firstId === anchor.firstId) return
+    // Following the end: the next frame re-pins the bottom, and nudging here
+    // would read as an upward scroll and detach the follow.
+    const wasAtBottom = anchor.height - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX
+    anchor.firstId = firstId
+    if (!wasAtBottom) el.scrollTop += el.scrollHeight - anchor.height
+    anchor.height = el.scrollHeight
+  }, [firstId, listRef])
+  // Nothing older will arrive — release the anchor so a later unrelated content
+  // change is not mistaken for a prepend.
+  useEffect(() => {
+    if (!history?.hasMore) anchorRef.current = null
+  }, [history?.hasMore])
   const streamedLast =
     running && last?.role === 'assistant' && (liveActive || last.text || last.thinking?.length)
       ? {
@@ -63,17 +140,12 @@ export function Transcript() {
         </UiSlot>
         <div className="log-wrap">
           <UiSlot id="chat.log">
-            <div className="log" ref={listRef} onScroll={onScroll}>
-              {history?.hasMore ? (
-                <div className="history-more">
-                  <button
-                    type="button"
-                    className="history-more-btn"
-                    onClick={loadOlder}
-                    disabled={loadingOlder}
-                  >
-                    {loadingOlder ? '载入中…' : '载入更早'}
-                  </button>
+            <div className="log" ref={listRef} onScroll={onLogScroll}>
+              {history?.hasMore || loadingOlder ? (
+                <div className="history-more" aria-live="polite">
+                  <span className={loadingOlder ? 'history-more-hint busy' : 'history-more-hint'}>
+                    {loadingOlder ? '载入更早…' : '向上滚动加载更早消息'}
+                  </span>
                 </div>
               ) : null}
               {session.messages.map((message, index) =>

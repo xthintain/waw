@@ -30,7 +30,7 @@ function hostLine(host: SshConfigHost): string {
  *   3. name + create project
  */
 export function RemoteProjectDialog() {
-  const { dispatch } = useDesktop()
+  const { dispatch, state } = useDesktop()
   const { discover, passphrase, refresh } = useSshRemote()
   const hosts = discover?.hosts ?? []
   const [step, setStep] = useState<Step>('host')
@@ -153,7 +153,7 @@ export function RemoteProjectDialog() {
         remoteWorkspaceRoot: workspace,
       })
       await tuiUpsertProject(project)
-      await tuiSetWorkspace(location)
+      await tuiSetWorkspace(state.activeSessionId, location)
       window.dispatchEvent(new CustomEvent('waw-desktop-project', { detail: project }))
       dispatch({ type: 'dialog', dialog: null })
     } catch (err) {

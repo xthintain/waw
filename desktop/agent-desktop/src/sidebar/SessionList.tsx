@@ -12,7 +12,7 @@ import { getLlmHub } from '../llm/store'
 import { forgetSessionModel, setSessionModel } from '../llm/session-models'
 import { formatDuration, stepFromPhase } from '../main/RunStatus'
 import { UiSlot } from '../plugin/UiSlot'
-import { useDesktop } from '../store'
+import { sessionRun, useDesktop } from '../store'
 import { sortProjects, sortSessions } from './arrange'
 import { ItemActions } from './ItemActions'
 import { getSidebarPrefs, setProjectExpanded, subscribeSidebarPrefs } from './prefs'
@@ -199,10 +199,10 @@ export function SessionList() {
                             {session.archived ? <span className="tag">已归档</span> : null}
                           </span>
                           <span className="sub">
-                            {state.running && state.runningSessionId === session.id ? (
+                            {sessionRun(state, session.id) ? (
                               <SessionRunStatus
-                                startedAt={state.runStartedAt}
-                                phase={state.runPhase}
+                                startedAt={sessionRun(state, session.id)!.startedAt}
+                                phase={sessionRun(state, session.id)!.phase}
                               />
                             ) : (
                               session.when

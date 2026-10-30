@@ -234,6 +234,14 @@ export const BUILTIN_TOOLS: BuiltinToolEntry[] = [
       'Update the thread goal: awaiting_confirm with a clarified objective, or complete after an audit. Cannot pause or clear.',
   },
   {
+    name: 'cmd::goal::control',
+    displayName: 'goal::control',
+    category: 'cmd',
+    summary: '用户侧目标控制',
+    description:
+      'User-initiated goal control: pause (stop auto-continuation), resume/activate (enter or re-enter the pursuit loop), clear (remove the goal).',
+  },
+  {
     name: 'cmd::plan::clear',
     displayName: 'plan::clear',
     category: 'cmd',

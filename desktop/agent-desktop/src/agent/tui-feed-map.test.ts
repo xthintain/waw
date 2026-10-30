@@ -362,7 +362,7 @@ describe('dispatchTuiAgentEvent — run lifecycle', () => {
     ])
     expect(actions).toContainEqual({ type: 'run-outcome', sessionId: 's1', outcome: 'done' })
     expect(types(actions)).toContain('thinking-finish')
-    expect(actions).toContainEqual({ type: 'running', running: false })
+    expect(actions).toContainEqual({ type: 'running', running: false, sessionId: 's1' })
   })
 
   it('interrupted appends the web marker and marks the outcome', () => {
@@ -379,7 +379,7 @@ describe('dispatchTuiAgentEvent — run lifecycle', () => {
       sessionId: 's1',
       outcome: 'interrupted',
     })
-    expect(actions).toContainEqual({ type: 'running', running: false })
+    expect(actions).toContainEqual({ type: 'running', running: false, sessionId: 's1' })
   })
 
   it('error appends the web error line and marks the run failed', () => {
@@ -388,7 +388,7 @@ describe('dispatchTuiAgentEvent — run lifecycle', () => {
     ])
     expect(actions).toContainEqual({ type: 'assistant-error-note', sessionId: 's1', text: 'boom' })
     expect(actions).toContainEqual({ type: 'run-outcome', sessionId: 's1', outcome: 'error' })
-    expect(actions).toContainEqual({ type: 'running', running: false })
+    expect(actions).toContainEqual({ type: 'running', running: false, sessionId: 's1' })
   })
 
   it('queued needs no UI, exactly like the web handler', () => {

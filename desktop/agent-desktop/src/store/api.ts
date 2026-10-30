@@ -1,0 +1,548 @@
+// 桌面壳的对外动作面：把 provider 的 state/refs 绑成一套可调用 API。
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
+import {
+  getTuiHostBase,
+  tuiCancel,
+  tuiCompact,
+  tuiFetchHistory,
+  tuiFetchSessions,
+  tuiNewSession,
+  tuiPatchSessionMeta,
+  tuiRegenerate,
+  tuiResume,
+  tuiResumePeek,
+  tuiRun,
+  tuiSetWorkspace,
+  tuiUploadAttachment,
+} from '../agent/tui-bridge'
+import type { TuiContextStats } from '../agent/tui-types'
+import { messagesFromTuiBlocks } from '../agent/tui-history'
+import {
+  reasoningForSession,
+  syncActiveModelToHost,
+  syncActiveReasoningToHost,
+} from '../agent/tui-llm-sync'
+import { toReasoningEffort } from '../llm/reasoning'
+import { rebaseSessionModel } from '../llm/session-models'
+import { rebaseSessionReasoning, setSessionReasoning } from '../llm/session-reasoning'
+import { activateModel, getLlmHub } from '../llm/store'
+import type { ResolvedCommand } from '../command/registry'
+import { emptySession, stepsForDraft } from '../fixtures'
+import { playSteps } from '../play'
+import { dispatchSlash } from '../slash/dispatch'
+import { parseInvocation } from '../slash/parse'
+import { dispatchTuiSlash, TUI_SLASH_COMMANDS } from '../slash/tui-commands'
+import { runWorkflowSlashAction } from '../slash/workflow-action'
+import { findPluginSlash } from '../plugin/registry'
+import type { RegisteredBackground } from '../plugin/registry'
+import type { DesktopPlugin } from '../plugin/types'
+import type { AppState, MessageAttachment, Mode, Project, Session, Step } from '../types'
+import type { Action } from './actions'
+import { HISTORY_PAGE, HISTORY_PREWARM_PAGES, sessionOwnsRun } from './state'
+
+export type DesktopApi = {
+  state: AppState
+  dispatch: Dispatch<Action>
+  setMode: (mode: Mode) => void
+  send: (text?: string) => void
+  cancel: (sessionId?: string) => void
+  /** Re-run the last user turn (web's "重新生成这一轮"). */
+  regenerate: () => void
+  /** Warm the pages before the transcript's current start (default: 3). */
+  prefetchOlder: (sessionId: string, pages?: number) => void
+  loadingOlder: boolean
+  /** Stage one file for the active conversation; uploads to the host first. */
+  attachFile: (file: File) => Promise<{ ok: boolean; message?: string }>
+  detachAttachment: (id: string) => void
+  session: Session
+  project: Project | undefined
+  commands: ResolvedCommand[]
+  plugins: DesktopPlugin[]
+  images: RegisteredBackground[]
+}
+
+/** Everything the handlers close over; refs stay by reference so writes are shared. */
+export interface DesktopApiDeps {
+  state: AppState
+  dispatch: Dispatch<Action>
+  session: Session
+  project: Project | undefined
+  commands: ResolvedCommand[]
+  plugins: DesktopPlugin[]
+  images: RegisteredBackground[]
+  cancel: (sessionId?: string) => void
+  olderBusySession: string | null
+  setOlderBusySession: Dispatch<SetStateAction<string | null>>
+  stateRef: MutableRefObject<AppState>
+  activeSessionRef: MutableRefObject<string>
+  bodyLoadAbortRef: MutableRefObject<AbortController | null>
+  pendingBySessionRef: MutableRefObject<Map<string, { id: string; name: string }[]>>
+  prefetchRef: MutableRefObject<Map<string, true>>
+  tuiLiveRef: MutableRefObject<boolean>
+  abortRef: MutableRefObject<AbortController | null>
+}
+
+export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
+  const {
+    state,
+    dispatch,
+    session,
+    project,
+    commands,
+    plugins,
+    images,
+    cancel,
+    olderBusySession,
+    setOlderBusySession,
+    stateRef,
+    activeSessionRef,
+    bodyLoadAbortRef,
+    pendingBySessionRef,
+    prefetchRef,
+    tuiLiveRef,
+    abortRef,
+  } = deps
+
+  const startDemo = (sessionId: string, steps: Step[]) => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    dispatch({ type: 'running', running: true, sessionId })
+    dispatch({ type: 'draft', sessionId, draft: '' })
+    void playSteps(sessionId, steps, dispatch, controller.signal).finally(() => {
+      if (abortRef.current !== controller) return
+      dispatch({ type: 'running', running: false, sessionId })
+      dispatch({ type: 'settle-slot', sessionId })
+    })
+  }
+
+  const startTui = (sessionId: string, text: string, attachments: MessageAttachment[] = []) => {
+    // 取消迟到的 resume，避免覆盖本轮气泡
+    bodyLoadAbortRef.current?.abort()
+    dispatch({ type: 'running', running: true, sessionId })
+    dispatch({ type: 'run-phase', phase: '生成中' })
+    dispatch({ type: 'draft', sessionId, draft: '' })
+    dispatch({ type: 'user', sessionId, id: crypto.randomUUID(), text, attachments })
+    dispatch({ type: 'attachments-clear', sessionId })
+    dispatch({ type: 'assistant', sessionId, id: crypto.randomUUID() })
+    pendingBySessionRef.current.set(sessionId, [])
+    void (async () => {
+      let liveId = sessionId
+      // A stale run for THIS conversation (host restart, lost run_ended)
+      // would make the host refuse a second run on it. Scoped to this chat:
+      // an unscoped cancel would kill whichever session the host holds active
+      // — another project's in-flight turn.
+      await tuiCancel(sessionId)
+      // Align the host's view of this conversation WITHOUT making it the
+      // host's active session: `POST /run` already adopts an unopened session
+      // through `hasSession`, and an unconditional `/resume` here would flip
+      // `activeId` — swapping the host's active conversation out from under a
+      // turn running in another project. Peek the stored transcript instead
+      // (disk-only) when this chat has never been opened here.
+      const existing = state.sessions.find((item) => item.id === sessionId)
+      const resumed: {
+        ok: boolean
+        contextStats: TuiContextStats | null
+      } = existing?.bodyLoaded ? { ok: true, contextStats: null } : await tuiResumePeek(sessionId)
+      if (resumed.contextStats) {
+        dispatch({
+          type: 'context-stats',
+          sessionId,
+          stats: {
+            usedTokens: resumed.contextStats.usedTokens,
+            limitTokens: resumed.contextStats.limitTokens,
+            thresholdTokens: resumed.contextStats.thresholdTokens,
+            compressed: resumed.contextStats.compressed,
+            compressing: resumed.contextStats.compressing,
+            enabled: resumed.contextStats.enabled,
+          },
+        })
+      }
+      if (!resumed.ok) {
+        const projectId =
+          state.sessions.find((item) => item.id === sessionId)?.projectId ?? session.projectId
+        const created = await tuiNewSession({ projectId })
+        if (created.id) {
+          void tuiPatchSessionMeta(created.id, { projectId })
+          if (created.id !== sessionId) {
+            dispatch({ type: 'rebase-session-id', fromId: sessionId, toId: created.id })
+            rebaseSessionModel(sessionId, created.id)
+            rebaseSessionReasoning(sessionId, created.id)
+            liveId = created.id
+            activeSessionRef.current = created.id
+          }
+        }
+      }
+      const projectIdForWs =
+        state.sessions.find((item) => item.id === liveId)?.projectId ??
+        state.sessions.find((item) => item.id === sessionId)?.projectId
+      const bound = state.projects.find((item) => item.id === projectIdForWs)
+      await tuiSetWorkspace(liveId, bound?.kind === 'remote' ? bound.location : null)
+      // The conversation's model must reach the host before the run starts:
+      // the automatic push is fire-and-forget and would race the request.
+      const boundModel =
+        state.sessions.find((item) => item.id === liveId)?.modelId ??
+        state.sessions.find((item) => item.id === sessionId)?.modelId ??
+        null
+      if (boundModel && getLlmHub().activeModelId !== boundModel) {
+        await activateModel(boundModel)
+      }
+      await syncActiveModelToHost()
+      // Same for reasoning: the host holds one effort, so it must be this
+      // conversation's before the request leaves. Target `liveId` explicitly —
+      // the user may have switched chats while resume was in flight.
+      await syncActiveReasoningToHost(reasoningForSession(liveId))
+      const ran = await tuiRun(text, attachments.map((item) => item.id).filter(Boolean), liveId)
+      if (ran.id && ran.id !== liveId) {
+        dispatch({ type: 'rebase-session-id', fromId: liveId, toId: ran.id })
+        rebaseSessionModel(liveId, ran.id)
+        rebaseSessionReasoning(liveId, ran.id)
+        liveId = ran.id
+        activeSessionRef.current = ran.id
+      }
+      if (!ran.ok) {
+        dispatch({ type: 'running', running: false, sessionId: liveId })
+        dispatch({ type: 'run-phase', phase: null, sessionId: liveId })
+        dispatch({
+          type: 'assistant-text-append',
+          sessionId: liveId,
+          text: '\n\n（TUI host 未响应，请确认 `pnpm --filter @waw/tui host` 已启动）',
+        })
+      }
+    })()
+  }
+
+  const replyLocal = (sessionId: string, userText: string, message: string) => {
+    dispatch({ type: 'draft', sessionId, draft: '' })
+    dispatch({ type: 'user', sessionId, id: crypto.randomUUID(), text: userText })
+    dispatch({ type: 'assistant', sessionId, id: crypto.randomUUID() })
+    dispatch({ type: 'assistant-text', sessionId, text: message })
+  }
+
+  return {
+    state,
+    dispatch,
+    setMode: (mode) => dispatch({ type: 'mode', mode }),
+    cancel,
+    regenerate: () => {
+      if (sessionOwnsRun(state, session.id)) return
+      const sessionId = session.id
+      if (!session.messages.some((message) => message.role === 'user')) return
+      if (!tuiLiveRef.current) {
+        dispatch({
+          type: 'assistant-text-append',
+          sessionId,
+          text: '\n\n（演示模式不支持重新生成，请连接 TUI host）',
+        })
+        return
+      }
+      // Web's regenerate: the host aborts whatever is running, drops the last
+      // answer and re-runs the same user turn. Rebinding model/reasoning first
+      // keeps the retry on this conversation's provider, not the previous one.
+      abortRef.current?.abort()
+      bodyLoadAbortRef.current?.abort()
+      dispatch({ type: 'retry-start', sessionId, id: crypto.randomUUID() })
+      dispatch({ type: 'running', running: true, sessionId })
+      dispatch({ type: 'run-phase', phase: '生成中' })
+      pendingBySessionRef.current.set(sessionId, [])
+      void (async () => {
+        const boundModel = session.modelId ?? getLlmHub().activeModelId
+        if (boundModel && getLlmHub().activeModelId !== boundModel) {
+          await activateModel(boundModel)
+        }
+        await syncActiveModelToHost()
+        await syncActiveReasoningToHost(reasoningForSession(sessionId))
+        const res = await tuiRegenerate(sessionId)
+        if (!res.ok) {
+          // Scoped to THIS conversation: an unscoped `running: false` clears
+          // whatever chat the shell believes is running, which may be another
+          // project's live turn.
+          dispatch({ type: 'running', running: false, sessionId })
+          dispatch({ type: 'run-phase', phase: null, sessionId })
+          dispatch({
+            type: 'assistant-text-append',
+            sessionId,
+            text: `\n\n（重新生成失败：${res.message ?? 'TUI host 未响应'}）`,
+          })
+        }
+      })()
+    },
+    attachFile: async (file) => {
+      if (!tuiLiveRef.current) return { ok: false, message: 'TUI host 未连接，无法上传附件' }
+      const sessionId = session.id
+      const uploaded = await tuiUploadAttachment(file, file.name)
+      if (!uploaded.ok || !uploaded.attachment) {
+        return { ok: false, message: uploaded.message ?? '上传失败' }
+      }
+      const stored = uploaded.attachment
+      dispatch({
+        type: 'attach',
+        sessionId,
+        attachment: {
+          id: stored.id,
+          name: stored.filename,
+          size: stored.size,
+          contentType: stored.contentType,
+          ...(stored.contentType.startsWith('image/')
+            ? { previewUrl: `${getTuiHostBase()}/attachments/${stored.id}` }
+            : {}),
+        },
+      })
+      return { ok: true }
+    },
+    detachAttachment: (id) => dispatch({ type: 'detach', sessionId: session.id, id }),
+    prefetchOlder: (targetId, pages = HISTORY_PREWARM_PAGES) => {
+      // One request per conversation at a time: a scroll gesture fires dozens
+      // of events, and they must not become dozens of page reads.
+      if (prefetchRef.current.has(targetId)) return
+      const cursor = stateRef.current.historyBySession[targetId]
+      if (!cursor?.hasMore) return
+      prefetchRef.current.set(targetId, true)
+      setOlderBusySession(targetId)
+      void (async () => {
+        try {
+          // One read for the whole warm-up: the host re-reads and re-parses
+          // the JSONL per request, so three 60-block calls cost three times
+          // what one 180-block call does.
+          const page = await tuiFetchHistory(targetId, {
+            before: cursor.start,
+            limit: pages * HISTORY_PAGE,
+          })
+          // Failure or an empty page leaves the cursor where it was: the next
+          // scroll retries instead of skipping blocks.
+          if (!page || page.blocks.length === 0) return
+          dispatch({
+            type: 'history-page',
+            sessionId: targetId,
+            prepend: true,
+            messages: messagesFromTuiBlocks(page.blocks),
+            start: page.start,
+            hasMore: page.hasMore,
+          })
+        } finally {
+          prefetchRef.current.delete(targetId)
+          setOlderBusySession((current) => (current === targetId ? null : current))
+        }
+      })()
+    },
+    loadingOlder: olderBusySession === session.id,
+    send: (override) => {
+      let text = (override ?? session.draft).trim()
+      // Another conversation's run must not block this one: the host keys
+      // runs by sessionId and runs them concurrently.
+      if (!text || sessionOwnsRun(state, session.id)) return
+      const staged = state.attachmentsBySession[session.id] ?? []
+
+      const inv = parseInvocation(text)
+      if (inv && inv.prefix === '/') {
+        const pluginSlash = findPluginSlash(plugins, inv.command)
+        if (pluginSlash && dispatchTuiSlash(inv.command, inv.args) == null) {
+          void Promise.resolve()
+            .then(() => pluginSlash.run(inv.args))
+            .then((message) => {
+              if (typeof message === 'string' && message.trim()) {
+                replyLocal(session.id, text, message)
+                return
+              }
+              dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+            })
+            .catch((err: unknown) => {
+              const message = err instanceof Error ? err.message : String(err)
+              replyLocal(session.id, text, `/${pluginSlash.name} 失败：${message}`)
+            })
+          return
+        }
+        const tui = dispatchTuiSlash(inv.command, inv.args)
+        if (tui) {
+          if (tui.kind === 'error' || tui.kind === 'help' || tui.kind === 'handled') {
+            replyLocal(session.id, text, tui.message)
+            return
+          }
+          if (tui.kind === 'clear') {
+            dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+            dispatch({ type: 'clear-transcript', sessionId: session.id })
+            return
+          }
+          if (tui.kind === 'new_session') {
+            dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+            if (!tuiLiveRef.current) {
+              dispatch({ type: 'add-session', session: emptySession(session.projectId) })
+              return
+            }
+            const projectId = session.projectId
+            void tuiNewSession({ projectId, title: '新会话' }).then((created) => {
+              if (created.id) void tuiPatchSessionMeta(created.id, { projectId, title: '新会话' })
+              dispatch({
+                type: 'add-session',
+                session: emptySession(projectId, '新会话', created.id),
+              })
+            })
+            return
+          }
+          if (tui.kind === 'compact') {
+            dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+            void tuiCompact().then((res) => {
+              const note =
+                res.note ??
+                (res.reason === 'disabled'
+                  ? '压缩模块已禁用，/compact 未执行'
+                  : res.reason === 'busy'
+                    ? '当前有对话在进行，请稍后再试'
+                    : res.reason === 'nothing'
+                      ? '无需压缩：上下文未超过阈值，或已无可压缩的工具结果'
+                      : '已压缩')
+              replyLocal(session.id, text, note)
+            })
+            return
+          }
+          if (tui.kind === 'reasoning') {
+            // Bind to this conversation, not to the process-wide counter the
+            // host happens to hold — otherwise the next switch inherits it.
+            setSessionReasoning(session.id, toReasoningEffort(tui.effort))
+            void syncActiveReasoningToHost()
+            replyLocal(session.id, text, `reasoning → ${tui.effort}（本会话）`)
+            return
+          }
+          if (tui.kind === 'open_settings') {
+            dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+            dispatch({ type: 'dialog', dialog: 'settings', section: tui.section })
+            return
+          }
+          if (tui.kind === 'workflow') {
+            dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+            void runWorkflowSlashAction(tui.action, { sessionId: session.id })
+              .then((message) => replyLocal(session.id, text, message))
+              .catch((err: unknown) => {
+                const message = err instanceof Error ? err.message : String(err)
+                replyLocal(session.id, text, `/workflow 失败：${message}`)
+              })
+            return
+          }
+          if (tui.kind === 'open_model') {
+            dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+            dispatch({ type: 'dialog', dialog: 'model' })
+            return
+          }
+          if (tui.kind === 'resume') {
+            dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+            const resumeId = tui.id
+            if (!resumeId) {
+              void tuiFetchSessions().then((rows) => {
+                if (rows.length === 0) {
+                  replyLocal(session.id, text, '没有可恢复的会话。')
+                  return
+                }
+                replyLocal(
+                  session.id,
+                  text,
+                  rows
+                    .slice(0, 20)
+                    .map(
+                      (r) =>
+                        `${r.id.slice(0, 8)}…  ${r.title || '(untitled)'}  ${new Date(r.updatedAt).toLocaleString()}`,
+                    )
+                    .join('\n') + '\n\n用法：/resume <id>',
+                )
+              })
+              return
+            }
+            void tuiResume(resumeId).then((loaded) => {
+              if (loaded.contextStats) {
+                dispatch({
+                  type: 'context-stats',
+                  sessionId: resumeId,
+                  stats: {
+                    usedTokens: loaded.contextStats.usedTokens,
+                    limitTokens: loaded.contextStats.limitTokens,
+                    thresholdTokens: loaded.contextStats.thresholdTokens,
+                    compressed: loaded.contextStats.compressed,
+                    compressing: loaded.contextStats.compressing,
+                    enabled: loaded.contextStats.enabled,
+                  },
+                })
+              }
+              if (!loaded.ok || !loaded.blocks) {
+                replyLocal(session.id, text, loaded.message || `未找到会话 ${resumeId}`)
+                return
+              }
+              const messages = messagesFromTuiBlocks(loaded.blocks)
+              const exists = state.sessions.some((s) => s.id === resumeId)
+              if (exists) {
+                dispatch({ type: 'replace-messages', sessionId: resumeId, messages })
+                dispatch({ type: 'select-session', id: resumeId })
+              } else {
+                dispatch({
+                  type: 'add-session',
+                  session: {
+                    ...emptySession(session.projectId, loaded.title || '已恢复会话'),
+                    id: resumeId,
+                    messages,
+                  },
+                })
+              }
+              replyLocal(session.id, text, `已恢复：${loaded.title || resumeId}`)
+            })
+            return
+          }
+        }
+
+        // TUI host 只接 TUI_SLASH_COMMANDS；勿把 web 斜杠展开成 cmd::*/workflow 等未接线工具提示
+        if (tuiLiveRef.current) {
+          replyLocal(
+            session.id,
+            text,
+            `「/${inv.command}」在桌面 TUI 运行时未接线。\n` +
+              TUI_SLASH_COMMANDS.map((c) => `/${c.name} — ${c.description}`).join('\n'),
+          )
+          return
+        }
+
+        const result = dispatchSlash(inv, { sessionId: session.id })
+        if (result.kind === 'error') {
+          replyLocal(session.id, text, result.message)
+          return
+        }
+        if (result.kind === 'expand' || result.kind === 'btw') {
+          text = result.kind === 'expand' ? result.prompt : result.expanded
+        } else if (result.kind === 'passthrough') {
+          text = result.text
+        } else if (result.kind === 'workflow') {
+          // Demo mode has no host run, but the workflow routes are independent
+          // of the conversation — a connected host can still answer them.
+          void runWorkflowSlashAction(result.action, { sessionId: session.id })
+            .then((message) => replyLocal(session.id, text, message))
+            .catch((err: unknown) => {
+              const message = err instanceof Error ? err.message : String(err)
+              replyLocal(session.id, text, `/workflow 失败：${message}`)
+            })
+          return
+        } else if (result.kind === 'open_panel') {
+          // The TUI opens a dedicated panel; the desktop shell has one Settings
+          // surface, so the same command lands on the matching section instead
+          // of telling the user to go find it.
+          dispatch({
+            type: 'dialog',
+            dialog: 'settings',
+            section: result.panel === 'workflows' ? '工作流' : '插件',
+          })
+          return
+        } else if (result.kind === 'goal_control' || result.kind === 'plan_control') {
+          replyLocal(
+            session.id,
+            text,
+            '该 web 斜杠命令依赖 gateway；桌面运行时走 TUI host，请用 /help 查看可用命令。',
+          )
+          return
+        }
+      }
+
+      if (tuiLiveRef.current) startTui(session.id, text, staged)
+      else startDemo(session.id, stepsForDraft(text))
+    },
+    session,
+    project,
+    commands,
+    plugins,
+    images,
+  }
+}

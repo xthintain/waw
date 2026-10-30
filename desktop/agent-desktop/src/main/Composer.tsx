@@ -93,8 +93,11 @@ export const Composer = memo(function Composer() {
     [attachFile],
   )
 
+  // Only THIS conversation's own run blocks another send. The host runs each
+  // conversation independently, so a chat elsewhere must not silence this one.
+  const ownsRun = sessionOwnsRun(state, session.id)
   const doSend = () => {
-    if (composingRef.current || state.running || uploading > 0) return
+    if (composingRef.current || ownsRun || uploading > 0) return
     const next = read()
     if (!next.trim()) return
     flush(next)
@@ -109,11 +112,8 @@ export const Composer = memo(function Composer() {
   }
 
   const trigger = composingRef.current ? null : detectActiveTrigger(suggestText, cursor)
-  // The host runs one conversation at a time. Only the run's owner sees a stop
-  // button; every other chat shows a disabled send with the reason, never a
-  // control that would stop someone else's run.
-  const ownsRun = sessionOwnsRun(state, session.id)
-  const otherRunning = state.running && !ownsRun
+  // Only the conversation that owns a run renders the stop control, and it
+  // names itself when stopping — another chat's turn must never be the target.
 
   return (
     <UiSlot id="chat.composer">
@@ -188,7 +188,7 @@ export const Composer = memo(function Composer() {
                 className="attach"
                 aria-label="添加附件"
                 title="添加附件（也可粘贴或拖入文件）"
-                disabled={state.running}
+                disabled={ownsRun}
                 onClick={() => fileRef.current?.click()}
               >
                 <svg
@@ -267,7 +267,12 @@ export const Composer = memo(function Composer() {
                 </UiSlot>
               ) : null}
               {ownsRun ? (
-                <button className="send is-stop" type="button" aria-label="停止" onClick={cancel}>
+                <button
+                  className="send is-stop"
+                  type="button"
+                  aria-label="停止"
+                  onClick={() => cancel(session.id)}
+                >
                   <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden>
                     <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
                   </svg>
@@ -277,14 +282,8 @@ export const Composer = memo(function Composer() {
                   className="send"
                   type="submit"
                   aria-label="发送"
-                  disabled={otherRunning || uploading > 0}
-                  title={
-                    uploading > 0
-                      ? '附件上传中，完成后再发送'
-                      : otherRunning
-                        ? '另一会话正在运行，完成或停止后才能发送'
-                        : undefined
-                  }
+                  disabled={uploading > 0}
+                  title={uploading > 0 ? '附件上传中，完成后再发送' : undefined}
                 >
                   <svg
                     width="16"

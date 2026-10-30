@@ -1,0 +1,376 @@
+/* ---------- 设置浮层 ---------- */
+
+/* Dialogs 的事件包装层：display:contents 让 .settings-card 直接作为
+   .modal-back 的 grid item（有全屏宽度参照），否则百分比宽度按收缩宽度解析。 */
+.settings-wrap {
+  display: contents;
+}
+
+.settings-card {
+  /* 位置与尺寸由 usePanelRect 以内联样式写入；这里的宽高只是无 JS 时的兜底。
+     fixed + 显式 left/top 让它脱离 .modal-back 的居中网格，可自由拖动。 */
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: min(960px, calc(100% - 64px));
+  height: min(700px, calc(100vh - 96px));
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    'head head'
+    'nav content';
+  padding: 0;
+  border-radius: 16px;
+  background: var(--surface);
+  color: inherit;
+  box-shadow: 0 16px 50px rgb(0 0 0 / 0.12);
+  overflow: hidden;
+}
+
+.settings-card.dragging,
+.settings-card.resizing {
+  user-select: none;
+  /* 拖动时别让 iframe / 图片抢走指针 */
+  pointer-events: auto;
+}
+
+.settings-card.dragging {
+  box-shadow: 0 24px 70px rgb(0 0 0 / 0.2);
+}
+
+.settings-head {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+  touch-action: none;
+}
+
+.settings-card.dragging .settings-head {
+  cursor: grabbing;
+}
+
+/* 八向缩放手柄：压边放置，touch-action:none 让 Pointer Events 在触屏/触控板
+   上持续收到 move。右下角那把额外加一点可见握把。 */
+.settings-resize {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+}
+
+.settings-resize.n,
+.settings-resize.s {
+  left: 10px;
+  right: 10px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.settings-resize.n {
+  top: 0;
+}
+
+.settings-resize.s {
+  bottom: 0;
+}
+
+.settings-resize.e,
+.settings-resize.w {
+  top: 10px;
+  bottom: 10px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.settings-resize.e {
+  right: 0;
+}
+
+.settings-resize.w {
+  left: 0;
+}
+
+.settings-resize.ne,
+.settings-resize.nw,
+.settings-resize.se,
+.settings-resize.sw {
+  width: 16px;
+  height: 16px;
+}
+
+.settings-resize.ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+
+.settings-resize.nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+.settings-resize.se {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+}
+
+.settings-resize.sw {
+  left: 0;
+  bottom: 0;
+  cursor: nesw-resize;
+}
+
+.settings-resize.se::after {
+  content: '';
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--faint);
+  border-bottom: 1.5px solid var(--faint);
+  border-bottom-right-radius: 2px;
+  opacity: 0.7;
+}
+
+.settings-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.settings-close {
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 20px;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+
+.settings-close:hover {
+  background: var(--surface-muted);
+  color: inherit;
+}
+
+.settings-nav {
+  grid-area: nav;
+  width: 168px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 8px;
+  border-right: 1px solid var(--border);
+  background: var(--surface-muted);
+  overflow: auto;
+}
+
+.settings-nav button {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.settings-nav button:hover {
+  background: color-mix(in srgb, var(--surface) 55%, var(--border));
+  color: inherit;
+}
+
+.settings-nav button.on {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.settings-nav-group {
+  margin: 12px 10px 4px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.settings-content {
+  grid-area: content;
+  min-width: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  padding: 18px 22px;
+}
+
+.settings-section h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: inherit;
+}
+
+.settings-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.settings-section-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.settings-section-head .btn.ghost {
+  flex: none;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.settings-section-head .btn.ghost:hover:not(:disabled) {
+  background: var(--surface-muted);
+  color: inherit;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-row:last-child {
+  border-bottom: 0;
+}
+
+.settings-row-copy {
+  display: grid;
+  gap: 2px;
+}
+
+.settings-row-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-row-note {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.settings-row-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.settings-row-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  position: relative;
+}
+
+.theme-field {
+  min-width: 150px;
+  padding: 7px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  color: inherit;
+  outline: none;
+}
+
+.theme-field.wide {
+  min-width: 240px;
+  width: min(100%, 420px);
+}
+
+.theme-field::placeholder {
+  color: var(--faint);
+}
+
+.theme-field:hover {
+  background: color-mix(in srgb, var(--surface-muted) 70%, var(--border));
+}
+
+.theme-field:focus {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-muted));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+
+.settings-row-control .btn.ghost {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.settings-row-control .btn.ghost:hover:not(:disabled) {
+  background: #f0f2f5;
+  color: #1c212b;
+}
+
+.settings-row-control .btn:disabled,
+.settings-row-control button:disabled {
+  cursor: default;
+  color: #b4bac4;
+}
+
+.zoom-control {
+  gap: 6px;
+}
+
+.zoom-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: #f5f6f8;
+  color: #1c212b;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.zoom-btn:hover {
+  background: #edf2f9;
+}
+
+.zoom-value {
+  min-width: 3.5rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: #1c212b;
+}
+
+.zoom-reset {
+  margin-left: 4px;
+}
+
+.settings-typo-hint {
+  margin: 4px 0 0;
+  padding: 0 2px;
+}
+
+.plugin-settings-extra {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+

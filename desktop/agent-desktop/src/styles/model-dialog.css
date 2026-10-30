@@ -1,0 +1,33 @@
+.model-modal {
+  width: min(420px, calc(100% - 32px));
+}
+
+.remote-modal {
+  width: min(560px, calc(100% - 32px));
+  max-height: min(720px, calc(100vh - 48px));
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.model-dialog-current {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.model-dialog-current span {
+  color: var(--faint);
+}
+
+.model-dialog-list {
+  max-height: min(420px, 55vh);
+  overflow: auto;
+  padding: 4px;
+  border-radius: 12px;
+  background: #f7f8fa;
+}
+

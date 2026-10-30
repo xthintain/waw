@@ -1,0 +1,88 @@
+/* —— 运行状态条（thinking → tool → … 一览；横向滚动、无滚动条） —— */
+.run-status {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 18px 8px;
+  min-height: 40px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #e3e8ef;
+  background: #f7f9fc;
+  color: #5b6573;
+  font-size: 12px;
+  overflow: hidden;
+}
+
+.run-status-spin {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #c9d3e0;
+  border-top-color: #3b82f6;
+  border-radius: 50%;
+  animation: tool-spin 0.7s linear infinite;
+}
+
+.run-status-label {
+  font-weight: 550;
+  color: #2a313c;
+  white-space: nowrap;
+}
+
+/* Terminal outcome: the same red/amber the web agent gives interrupted runs. */
+.run-status-label[data-outcome='error'] {
+  color: #b42318;
+}
+
+.run-status-label[data-outcome='interrupted'] {
+  color: #a15c00;
+}
+
+.run-status-trail {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  overscroll-behavior-x: contain;
+}
+
+.run-status-trail::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.run-status-step-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.run-status-arrow {
+  flex: none;
+  margin: 0 6px;
+  color: #a0aab8;
+}
+
+.run-status-step {
+  flex: none;
+  white-space: nowrap;
+  font-weight: 550;
+  color: #5b6573;
+}
+
+.run-status-time {
+  margin-left: auto;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: #8090a0;
+}
+

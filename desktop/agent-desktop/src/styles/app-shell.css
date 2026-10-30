@@ -1,0 +1,38 @@
+.desk {
+  height: 100%;
+  min-width: 960px;
+  background: var(--surface, #fff);
+  color: inherit;
+}
+
+.standard {
+  height: 100%;
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+}
+
+/* A plugin can hide a column (api.ui.hide('sidebar') / focus panes). Without
+   this the remaining pane would stay stuck in the now-empty first track. */
+.standard:not(:has(> .nav)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.focus-body:not(:has(> .focus-chat)),
+.focus-body:not(:has(> .stage)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.focus-body {
+  height: 100%;
+  display: grid;
+  grid-template-columns: clamp(272px, 18vw, 320px) minmax(0, 1fr);
+}
+
+.nav,
+.focus-chat,
+.stage,
+.chat-page {
+  min-width: 0;
+  min-height: 0;
+}
+

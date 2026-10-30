@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type WheelEvent } from 'react'
 import { toolLabel } from '../fixtures'
 import { UiSlot } from '../plugin/UiSlot'
-import { sessionOwnsRun, useDesktop } from '../store'
+import { sessionOwnsRun, sessionRun, useDesktop } from '../store'
 import type { LastRunSummary, ToolCard } from '../types'
 
 type TrailStep = {
@@ -65,8 +65,9 @@ export function RunStatus() {
   // The host runs one conversation. Another session's run must never paint
   // this one's status bar, clock or trail.
   const ownsRun = sessionOwnsRun(state, session.id)
-  const runPhase = ownsRun ? state.runPhase : null
-  const runStartedAt = ownsRun ? state.runStartedAt : null
+  const live = sessionRun(state, session.id)
+  const runPhase = ownsRun ? (live?.phase ?? null) : null
+  const runStartedAt = ownsRun ? (live?.startedAt ?? null) : null
   // The outcome line belongs to the conversation the run belonged to. It stays
   // until the next run so a finished duration is readable, like the web agent's
   // run status.
