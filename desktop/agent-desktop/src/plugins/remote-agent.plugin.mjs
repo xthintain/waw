@@ -364,7 +364,7 @@ export default async function remoteAgent(api) {
     void ensureSshDiscover()
     const { h } = api.ui
     api.settingsSection({
-      title: 'Remote Agent',
+      title: '远程设备',
       fields: [],
       render: () => h(SshRemotePanel),
     })

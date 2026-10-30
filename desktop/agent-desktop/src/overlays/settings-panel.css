@@ -44,7 +44,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 18px 12px;
+  gap: 12px;
+  padding: 14px 16px 12px;
   border-bottom: 1px solid var(--border);
   cursor: grab;
   touch-action: none;
@@ -52,6 +53,29 @@
 
 .settings-card.dragging .settings-head {
   cursor: grabbing;
+}
+
+.settings-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.settings-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+}
+
+.settings-brand-name {
+  font-size: 15px;
+  font-weight: 650;
 }
 
 /* 八向缩放手柄：压边放置，touch-action:none 让 Pointer Events 在触屏/触控板
@@ -139,11 +163,6 @@
   opacity: 0.7;
 }
 
-.settings-head h2 {
-  margin: 0;
-  font-size: 16px;
-}
-
 .settings-close {
   border: 0;
   background: transparent;
@@ -161,23 +180,47 @@
 
 .settings-nav {
   grid-area: nav;
-  width: 168px;
+  width: 188px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 12px 8px;
+  gap: 14px;
+  padding: 14px 10px 12px;
   border-right: 1px solid var(--border);
   background: var(--surface-muted);
   overflow: auto;
 }
 
+.settings-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-nav-group-title {
+  margin: 0 0 2px;
+  padding: 0 10px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
 .settings-nav button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   border: 0;
   background: transparent;
   text-align: left;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: 9px;
   color: var(--muted);
+  font-size: 13px;
+}
+
+.settings-nav-icon {
+  flex: none;
+  opacity: 0.8;
 }
 
 .settings-nav button:hover {
@@ -186,13 +229,20 @@
 }
 
 .settings-nav button.on {
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  background: var(--surface);
   color: var(--accent);
   font-weight: 600;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.08), inset 0 0 0 1px var(--border);
 }
 
-.settings-nav-group {
-  margin: 12px 10px 4px;
+.settings-nav button.on .settings-nav-icon {
+  opacity: 1;
+}
+
+.settings-nav-foot {
+  margin: auto 0 0;
+  padding: 10px 10px 2px;
+  border-top: 1px solid var(--border);
   color: var(--faint);
   font-size: 11px;
 }
@@ -207,7 +257,7 @@
 
 .settings-section h3 {
   margin: 0 0 4px;
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 600;
   color: inherit;
 }

@@ -1,55 +1,53 @@
-import { useEffect, useMemo, useState } from 'react'
-import { tuiProbeModels } from '../../../agent/tui-bridge'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatTokens } from '../../../llm/format'
 import { isModelAuto } from '../../../llm/model-auto'
-import { wireLabel } from '../../../llm/presets'
-import {
-  activateModel,
-  addModel,
-  importModels,
-  maskApiKey,
-  setModelsEnabled,
-  updateModel,
-} from '../../../llm/store'
+import { activateModel, addModel, setModelsEnabled, updateModel } from '../../../llm/store'
 import type { DesktopModel, DesktopProvider } from '../../../llm/types'
 import { Field } from './Field'
-import { ProviderIcon } from '../ProviderIcon'
 
 /**
- * 右栏：连接摘要 + 上游同步 + 模型行。
+ * 某个提供商的模型列表：搜索、批量开关、逐行启用/设为默认、手动添加。
  *
- * 每个模型行只留两个控件（★ 设为默认 / ⏻ 启用），其余操作进入模型配置页，
- * 避免一屏全是按钮。
+ * 搜索是这一层自己的状态：批量操作只作用于「当前看得见」的行，所以两者必须
+ * 同源，否则用户会对着 5 行结果按下「全部启用」，然后发现 200 行都被打开。
  */
-export function ProviderDetail({
+export function ModelList({
   provider,
   models,
   activeModelId,
-  note,
-  onEditProvider,
   onOpenModel,
 }: {
   provider: DesktopProvider
   models: DesktopModel[]
   activeModelId: string | null
-  note: string | null
-  onEditProvider: () => void
   onOpenModel: (modelId: string) => void
 }) {
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
-  const [syncNote, setSyncNote] = useState('')
+  const [note, setNote] = useState('')
   const [adding, setAdding] = useState(false)
   const [requestId, setRequestId] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [addError, setAddError] = useState('')
+  const search = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     setQuery('')
-    setSyncNote('')
+    setNote('')
     setAdding(false)
     setAddError('')
   }, [provider.id])
+
+  // 搜索框自带 Ctrl K：设计稿里标在输入框右侧，键位在这里落地。
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return
+      event.preventDefault()
+      search.current?.focus()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const normalized = query.trim().toLowerCase()
   const visible = useMemo(() => {
@@ -59,45 +57,9 @@ export function ProviderDetail({
     )
   }, [models, normalized])
 
-  const enabledCount = models.filter((item) => item.enabled).length
   const searching = normalized.length > 0
   const allVisibleEnabled = visible.length > 0 && visible.every((item) => item.enabled)
   const allVisibleHidden = visible.length > 0 && visible.every((item) => !item.enabled)
-
-  const sync = () => {
-    setBusy(true)
-    setSyncNote('')
-    void tuiProbeModels({
-      baseUrl: provider.baseUrl,
-      apiKey: provider.apiKey,
-      wireFormat: provider.wireFormat,
-      authStrategy: provider.authStrategy,
-    })
-      .then(async (result) => {
-        if (!result.ok) {
-          setBusy(false)
-          setSyncNote(`同步失败：${result.error ?? '无法获取上游模型'}`)
-          return
-        }
-        const ids = result.models.map((item) => item.id)
-        if (ids.length === 0) {
-          setBusy(false)
-          setSyncNote('上游返回空列表')
-          return
-        }
-        const imported = await importModels(provider.id, ids)
-        setBusy(false)
-        setSyncNote(
-          imported.added.length > 0
-            ? `新导入 ${imported.added.length} 个（默认隐藏）· 已存在 ${imported.duplicated.length} 个`
-            : `上游 ${ids.length} 个模型均已在本地`,
-        )
-      })
-      .catch((error) => {
-        setBusy(false)
-        setSyncNote(`同步失败：${error instanceof Error ? error.message : '未知错误'}`)
-      })
-  }
 
   const setAll = (enabled: boolean) => {
     setBusy(true)
@@ -106,9 +68,7 @@ export function ProviderDetail({
       enabled,
     ).then(() => {
       setBusy(false)
-      setSyncNote(
-        `${enabled ? '已启用' : '已隐藏'} ${visible.length} 个${searching ? '匹配' : ''}模型`,
-      )
+      setNote(`${enabled ? '已启用' : '已隐藏'} ${visible.length} 个${searching ? '匹配' : ''}模型`)
     })
   }
 
@@ -139,36 +99,7 @@ export function ProviderDetail({
   }
 
   return (
-    <div className="provider-detail">
-      <div className="provider-detail-head">
-        <ProviderIcon presetId={provider.presetId} name={provider.name} size={36} />
-        <div className="provider-detail-copy">
-          <div className="provider-detail-title">
-            <strong>{provider.name}</strong>
-            <i className="chip">{wireLabel(provider.wireFormat)}</i>
-            <i className="chip">{provider.presetId ? '预设' : 'Custom'}</i>
-          </div>
-          <p className="provider-detail-url">{provider.baseUrl}</p>
-          <p className="provider-detail-meta">
-            <i className={provider.apiKey.trim() ? 'dot on' : 'dot'} />
-            {maskApiKey(provider.apiKey)}
-            <span>·</span>
-            {enabledCount}/{models.length} 可用
-          </p>
-        </div>
-        <div className="provider-detail-actions">
-          <button type="button" className="btn ghost" onClick={onEditProvider}>
-            连接配置
-          </button>
-          <button type="button" className="btn ghost" disabled={busy} onClick={sync}>
-            {busy ? '同步中…' : '从上游同步'}
-          </button>
-        </div>
-      </div>
-
-      {note ? <p className="settings-row-note provider-detail-note">{note}</p> : null}
-      {syncNote ? <p className="settings-row-note provider-detail-note">{syncNote}</p> : null}
-
+    <div className="model-list-wrap">
       <div className="catalog-search model-search">
         <svg className="catalog-search-icon" width="14" height="14" viewBox="0 0 14 14" aria-hidden>
           <circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" strokeWidth="1.4" />
@@ -181,10 +112,11 @@ export function ProviderDetail({
           />
         </svg>
         <input
+          ref={search}
           className="theme-field catalog-search-input"
           type="search"
           value={query}
-          placeholder="搜索模型名称或请求 ID…"
+          placeholder="搜索模型名称或请求 ID"
           aria-label="搜索模型"
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -197,13 +129,15 @@ export function ProviderDetail({
           >
             清除
           </button>
-        ) : null}
+        ) : (
+          <kbd className="catalog-search-kbd">Ctrl K</kbd>
+        )}
       </div>
 
       <div className="model-list-head">
         <span className="settings-row-note">
           {searching ? `${visible.length} / ${models.length} 个模型` : `${models.length} 个模型`}
-          {searching ? ' · 批量操作只影响匹配项' : ''}
+          {note ? ` · ${note}` : ''}
         </span>
         <div className="models-box-head-actions">
           <button
@@ -312,9 +246,8 @@ function ModelRow({
       <button type="button" className="model-row-main" onClick={onOpen}>
         <span className="model-row-name">
           <strong>{model.label || model.modelId}</strong>
-          {isDefault ? <i className="chip">默认</i> : null}
-          {!model.enabled ? <i className="chip">隐藏</i> : null}
-          <i className="chip">{auto ? '自动' : '自定义'}</i>
+          {/* 默认由实心星标表达、隐藏由整行变淡表达；只有「改过默认参数」需要说明。 */}
+          {auto ? null : <i className="chip subtle">自定义</i>}
         </span>
         <span className="model-row-meta">
           {model.modelId} · 上下文 {formatTokens(model.contextTokens)} · 输出{' '}

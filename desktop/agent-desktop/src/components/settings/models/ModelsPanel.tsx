@@ -1,21 +1,22 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { tuiProbeModels } from '../../../agent/tui-bridge'
-import { PROVIDER_PRESETS, sortPresetsForCatalog } from '../../../llm/presets'
+import { formatTokens } from '../../../llm/format'
+import { PROVIDER_PRESETS, sortPresetsForCatalog, wireLabel } from '../../../llm/presets'
 import {
+  activateModel,
   importModels,
   installCustom,
   installFromPreset,
+  maskApiKey,
   removeProvider,
   updateProvider,
   useLlmHub,
 } from '../../../llm/store'
 import type { DesktopProvider } from '../../../llm/types'
 import { ProviderIcon } from '../ProviderIcon'
-import { useElementWidth } from '../useElementWidth'
 import { CatalogSheet } from './CatalogSheet'
 import { ModelConfigSheet } from './ModelConfigSheet'
-import { ProviderDetail } from './ProviderDetail'
-import { ProviderRail } from './ProviderRail'
+import { ModelList } from './ModelList'
 import { ProviderSetupSheet } from './ProviderSetupSheet'
 
 type Sheet =
@@ -26,9 +27,12 @@ type Sheet =
   | { kind: 'edit-provider'; providerId: string }
   | { kind: 'edit-model'; modelId: string }
 
-/** 左栏供应商 / 右栏模型；窄容器时上下堆叠。 */
-const NARROW_BREAKPOINT = 720
-
+/**
+ * 模型页：当前默认模型 → 提供商 chips → 该提供商的模型列表。
+ *
+ * 提供商不再占一列：一屏能放下的数量（个位数）用 chips 表达更省空间，模型
+ * 列表才是这一页的主体。
+ */
 export function ModelsPanel() {
   const hub = useLlmHub()
   const [sheet, setSheet] = useState<Sheet>(null)
@@ -36,8 +40,8 @@ export function ModelsPanel() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<{ providerId: string; text: string } | null>(null)
-  const { ref, width } = useElementWidth<HTMLDivElement>()
-  const narrow = width < NARROW_BREAKPOINT
+  const [switcherOpen, setSwitcherOpen] = useState(false)
+  const switcherRef = useRef<HTMLDivElement>(null)
 
   const installedPresetIds = useMemo(
     () => new Set(hub.providers.map((item) => item.presetId).filter(Boolean) as string[]),
@@ -58,7 +62,20 @@ export function ModelsPanel() {
     [hub.models, selectedProvider],
   )
   const activeModel = hub.models.find((item) => item.id === hub.activeModelId) ?? null
+  const activeProvider = activeModel
+    ? (hub.providers.find((item) => item.id === activeModel.providerId) ?? null)
+    : null
   const enabledCount = hub.models.filter((item) => item.enabled).length
+
+  // 点空白处关掉「更换」菜单——它是个浮层，和面板一样要能被点走。
+  useEffect(() => {
+    if (!switcherOpen) return
+    const onDown = (event: PointerEvent) => {
+      if (!switcherRef.current?.contains(event.target as Node)) setSwitcherOpen(false)
+    }
+    window.addEventListener('pointerdown', onDown)
+    return () => window.removeEventListener('pointerdown', onDown)
+  }, [switcherOpen])
 
   // Adding a provider is the moment the shell knows its endpoint and key, so it
   // probes once and imports everything hidden. The model created during install
@@ -74,10 +91,7 @@ export function ModelsPanel() {
     })
       .then(async (result) => {
         if (!result.ok) {
-          setNote({
-            providerId: provider.id,
-            text: '未能自动获取模型，可稍后点「从上游同步」',
-          })
+          setNote({ providerId: provider.id, text: '未能自动获取模型，可稍后点「从上游同步」' })
           return
         }
         const ids = result.models.map((item) => item.id)
@@ -90,7 +104,7 @@ export function ModelsPanel() {
           providerId: provider.id,
           text:
             imported.added.length > 0
-              ? `已自动导入 ${imported.added.length} 个模型（默认隐藏，在右栏按需启用）`
+              ? `已自动导入 ${imported.added.length} 个模型（默认隐藏，按需启用）`
               : '上游模型均已在本地',
         })
       })
@@ -98,6 +112,49 @@ export function ModelsPanel() {
         setNote({
           providerId: provider.id,
           text: `未能自动获取模型：${probeError instanceof Error ? probeError.message : '未知错误'}`,
+        })
+      })
+  }, [])
+
+  const syncProvider = useCallback((provider: DesktopProvider) => {
+    setBusy(true)
+    setNote({ providerId: provider.id, text: '正在从上游同步…' })
+    void tuiProbeModels({
+      baseUrl: provider.baseUrl,
+      apiKey: provider.apiKey,
+      wireFormat: provider.wireFormat,
+      authStrategy: provider.authStrategy,
+    })
+      .then(async (result) => {
+        if (!result.ok) {
+          setBusy(false)
+          setNote({
+            providerId: provider.id,
+            text: `同步失败：${result.error ?? '无法获取上游模型'}`,
+          })
+          return
+        }
+        const ids = result.models.map((item) => item.id)
+        if (ids.length === 0) {
+          setBusy(false)
+          setNote({ providerId: provider.id, text: '上游返回空列表' })
+          return
+        }
+        const imported = await importModels(provider.id, ids)
+        setBusy(false)
+        setNote({
+          providerId: provider.id,
+          text:
+            imported.added.length > 0
+              ? `新导入 ${imported.added.length} 个（默认隐藏）· 已存在 ${imported.duplicated.length} 个`
+              : `上游 ${ids.length} 个模型均已在本地`,
+        })
+      })
+      .catch((syncError) => {
+        setBusy(false)
+        setNote({
+          providerId: provider.id,
+          text: `同步失败：${syncError instanceof Error ? syncError.message : '未知错误'}`,
         })
       })
   }, [])
@@ -263,21 +320,14 @@ export function ModelsPanel() {
     )
   }
 
+  const switchable = hub.models.filter((item) => item.enabled)
+
   return (
     <section className="settings-section models-panel">
-      <div className="models-head">
-        <div>
+      <header className="models-head">
+        <div className="models-head-copy">
           <h3>模型</h3>
-          <p className="settings-row-note">
-            {activeModel ? (
-              <>
-                当前默认：
-                <i className="dot on" /> {activeModel.label || activeModel.modelId}
-              </>
-            ) : (
-              '尚未选择默认模型'
-            )}
-          </p>
+          <p className="settings-row-note">选择默认模型，管理提供商与可用模型</p>
         </div>
         <div className="models-head-actions">
           <span className="settings-row-note">
@@ -292,57 +342,157 @@ export function ModelsPanel() {
               setSheet({ kind: 'catalog' })
             }}
           >
-            添加提供商
+            + 添加提供商
           </button>
         </div>
-      </div>
+      </header>
 
-      <div className={narrow ? 'models-split narrow' : 'models-split'} ref={ref}>
-        <ProviderRail
-          providers={hub.providers}
-          models={hub.models}
-          activeModelId={hub.activeModelId}
-          selectedId={selectedProvider?.id ?? null}
-          onSelect={(providerId) => setSelectedProviderId(providerId)}
-          onAdd={() => {
-            setError('')
-            setSheet({ kind: 'catalog' })
-          }}
-        />
-        {selectedProvider ? (
-          <ProviderDetail
+      {activeModel ? (
+        <div className="model-default-card">
+          <div className="model-default-copy">
+            <p className="model-default-label">
+              <i className="dot on" /> 当前默认模型
+            </p>
+            <strong>{activeModel.label || activeModel.modelId}</strong>
+            <p className="settings-row-note">
+              {activeProvider?.name ?? '未知提供商'} · 上下文{' '}
+              {formatTokens(activeModel.contextTokens)} · 输出{' '}
+              {formatTokens(activeModel.maxOutputTokens)}
+              {activeModel.reasoningEnabled ? ` · 推理 ${activeModel.defaultReasoningEffort}` : ''}
+            </p>
+          </div>
+          <div className="model-default-switch" ref={switcherRef}>
+            <button
+              type="button"
+              className="btn ghost"
+              aria-haspopup="menu"
+              aria-expanded={switcherOpen}
+              onClick={() => setSwitcherOpen((open) => !open)}
+            >
+              更换 ▾
+            </button>
+            {switcherOpen ? (
+              <ul className="model-switch-menu" role="menu">
+                {switchable.length === 0 ? (
+                  <li className="settings-row-note">没有可用模型</li>
+                ) : (
+                  switchable.map((item) => (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={item.id === activeModel.id}
+                        className={item.id === activeModel.id ? 'on' : undefined}
+                        onClick={() => {
+                          void activateModel(item.id)
+                          setSwitcherOpen(false)
+                        }}
+                      >
+                        <span>{item.label || item.modelId}</span>
+                        <span className="model-switch-menu-meta">
+                          {hub.providers.find((p) => p.id === item.providerId)?.name ?? ''}
+                        </span>
+                      </button>
+                    </li>
+                  ))
+                )}
+              </ul>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <p className="settings-row-note">尚未选择默认模型</p>
+      )}
+
+      {selectedProvider ? (
+        <>
+          <div className="provider-chips">
+            <div className="provider-chip-row" role="tablist" aria-label="提供商">
+              {hub.providers.map((provider) => (
+                <button
+                  key={provider.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={provider.id === selectedProvider.id}
+                  className={
+                    provider.id === selectedProvider.id ? 'provider-chip on' : 'provider-chip'
+                  }
+                  onClick={() => setSelectedProviderId(provider.id)}
+                >
+                  <ProviderIcon presetId={provider.presetId} name={provider.name} size={16} />
+                  <span>{provider.name}</span>
+                </button>
+              ))}
+            </div>
+            <div className="provider-chip-actions">
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => {
+                  setError('')
+                  setSheet({ kind: 'edit-provider', providerId: selectedProvider.id })
+                }}
+              >
+                连接配置
+              </button>
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={busy}
+                onClick={() => syncProvider(selectedProvider)}
+              >
+                {busy ? '同步中…' : '从上游同步'}
+              </button>
+            </div>
+          </div>
+
+          <p className="provider-meta-line">
+            <span className="chip subtle">{wireLabel(selectedProvider.wireFormat)}</span>
+            {selectedProvider.baseUrl ? <span>{selectedProvider.baseUrl}</span> : null}
+            <span>·</span>
+            <span>
+              {selectedProvider.apiKey.trim()
+                ? `密钥 ${maskApiKey(selectedProvider.apiKey)}`
+                : '未配置密钥'}
+            </span>
+            <span>·</span>
+            <span>
+              {providerModels.filter((item) => item.enabled).length}/{providerModels.length} 可用
+            </span>
+          </p>
+
+          {note?.providerId === selectedProvider.id ? (
+            <p className="settings-row-note provider-note">{note.text}</p>
+          ) : null}
+
+          <ModelList
             provider={selectedProvider}
             models={providerModels}
             activeModelId={hub.activeModelId}
-            note={note?.providerId === selectedProvider.id ? note.text : null}
-            onEditProvider={() => {
-              setError('')
-              setSheet({ kind: 'edit-provider', providerId: selectedProvider.id })
-            }}
             onOpenModel={(modelId) => {
               setError('')
               setSheet({ kind: 'edit-model', modelId })
             }}
           />
-        ) : (
-          <div className="provider-detail-empty">
-            <ProviderIcon name="Custom" size={40} />
-            <p className="settings-row-note">
-              还没有提供商。添加后会从上游自动导入模型，默认隐藏，按需在右栏启用。
-            </p>
-            <button
-              type="button"
-              className="btn solid"
-              onClick={() => {
-                setError('')
-                setSheet({ kind: 'catalog' })
-              }}
-            >
-              添加提供商
-            </button>
-          </div>
-        )}
-      </div>
+        </>
+      ) : (
+        <div className="provider-empty">
+          <ProviderIcon name="Custom" size={40} />
+          <p className="settings-row-note">
+            还没有提供商。添加后会从上游自动导入模型，默认隐藏，按需启用。
+          </p>
+          <button
+            type="button"
+            className="btn solid"
+            onClick={() => {
+              setError('')
+              setSheet({ kind: 'catalog' })
+            }}
+          >
+            添加提供商
+          </button>
+        </div>
+      )}
     </section>
   )
 }
