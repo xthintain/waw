@@ -1,0 +1,100 @@
+@layer components {
+  .ui-segment {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border-radius: 0.55rem;
+  background: var(--color-panel-deep);
+  padding: 0.15rem;
+}
+
+  .ui-segment-item {
+    border-radius: 0.4rem;
+    padding: 0.3rem 0.6rem;
+    font-size: 0.75rem;
+    color: var(--color-ink-muted);
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+
+  .ui-segment-item[data-active='true'] {
+    background: var(--color-surface);
+    color: #8a3d14;
+    font-weight: 500;
+    box-shadow: var(--shadow-field);
+  }
+
+  .ui-segment-item:hover:not([data-active='true']) {
+    color: var(--color-ink);
+  }
+
+  .chat-bubble-system {
+    display: inline-block;
+    font-size: 0.75rem;
+    color: var(--color-ink-muted);
+  }
+
+  .chat-attach-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    border-radius: 0.5rem;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.75rem;
+  }
+
+  .chat-attach-chip--on-user {
+    background: rgb(255 250 245 / 0.18);
+    color: #fffaf5;
+  }
+
+  .chat-attach-chip--on-assistant {
+    background: var(--color-panel-deep);
+    color: var(--color-ink);
+  }
+
+  .chat-bubble-user,
+  .chat-bubble-assistant {
+    font-family: var(--font-body);
+    font-weight: 400;
+    letter-spacing: 0;
+    -webkit-font-smoothing: auto;
+    -moz-osx-font-smoothing: auto;
+    text-rendering: auto;
+  }
+
+  .chat-bubble-user .font-mono,
+  .chat-bubble-assistant .font-mono,
+  .chat-bubble-assistant code,
+  .chat-bubble-assistant kbd,
+  .chat-bubble-assistant pre,
+  .chat-bubble-assistant .markdown-body pre,
+  .chat-bubble-assistant .markdown-body code {
+    font-family: var(--font-mono);
+  }
+
+  /* 思考块：优雅斜体（拉丁用 Literata italic；中文允许斜体合成） */
+  .chat-thinking {
+    font-family: var(--font-thinking);
+    font-style: italic;
+    font-synthesis: style;
+    font-optical-sizing: auto;
+  }
+
+  .chat-thinking-preview {
+    font-family: var(--font-thinking);
+    font-style: italic;
+    font-synthesis: style;
+  }
+
+  .chat-thinking-body {
+    font-family: var(--font-thinking);
+    font-style: italic;
+    font-synthesis: style;
+    font-size: 0.8125rem;
+    line-height: 1.65;
+    letter-spacing: 0;
+    color: rgb(69 42 16 / 0.9);
+  }
+}

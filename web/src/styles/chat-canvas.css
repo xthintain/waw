@@ -1,0 +1,152 @@
+@layer components {
+  .chat-canvas {
+    position: relative;
+    min-height: 0;
+    flex: 1;
+    overflow: auto;
+    /* 禁用浏览器 overflow-anchor，改由 ChatCanvas 元素锚定，避免上翻时跳到气泡交界 */
+    overflow-anchor: none;
+  }
+
+  .chat-canvas-shell {
+    position: relative;
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+  }
+
+  .chat-canvas-shell > .chat-canvas {
+    flex: 1;
+  }
+
+  /* 一键到底：悬于输入区上方中央，类似常见 AI 对话页 */
+  .chat-jump-bottom {
+    position: absolute;
+    bottom: 0.85rem;
+    left: 50%;
+    z-index: 20;
+    display: inline-flex;
+    height: 2.25rem;
+    width: 2.25rem;
+    transform: translateX(-50%);
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--color-line);
+    border-radius: 9999px;
+    background: var(--color-surface);
+    color: var(--color-ink-muted);
+    box-shadow:
+      var(--shadow-field),
+      0 6px 18px rgb(31 22 18 / 0.12);
+    transition:
+      color 0.15s ease,
+      background-color 0.15s ease,
+      transform 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+
+  .chat-jump-bottom:hover {
+    color: var(--color-ink);
+    background: var(--color-panel);
+    transform: translateX(-50%) translateY(-1px);
+  }
+
+  .chat-jump-bottom:active {
+    transform: translateX(-50%) translateY(0);
+  }
+
+  /* 消息流：主区全宽（与改版前一致），不收窄居中列 */
+  .chat-canvas-inner {
+    display: flex;
+    min-height: 100%;
+    width: 100%;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1rem;
+  }
+
+  .chat-canvas-empty {
+    margin: auto;
+    max-width: 18rem;
+    text-align: center;
+    font-size: 0.8125rem;
+    color: var(--color-ink-muted);
+  }
+
+  .chat-composer {
+    flex-shrink: 0;
+    border-top: 1px solid var(--color-line);
+    background:
+      linear-gradient(180deg, rgb(255 250 245 / 0.2), rgb(239 230 220 / 0.65));
+    padding: 0.65rem 1rem 0.85rem;
+  }
+
+  .chat-composer-inner {
+    width: 100%;
+  }
+
+  .chat-regen-btn {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    font-size: 0.75rem;
+    color: var(--color-ink-muted);
+    cursor: pointer;
+  }
+
+  .chat-regen-btn:hover {
+    color: var(--color-ink);
+    text-decoration: underline;
+  }
+
+  .chat-status-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 1rem;
+    border-bottom: 1px solid var(--color-line);
+    background: rgb(255 250 245 / 0.72);
+    padding: 0.3rem 1rem;
+    font-size: 0.6875rem;
+    color: var(--color-ink-muted);
+  }
+
+  /* 对话气泡 · 改版前原样 */
+  .chat-bubble-user {
+    display: inline-block;
+    max-width: 85%;
+    border-radius: 1rem 1rem 0.35rem 1rem;
+    background: linear-gradient(165deg, #c45c26 0%, #a84a1c 100%);
+    padding: 0.55rem 0.9rem;
+    text-align: left;
+    color: #fffaf5;
+    box-shadow: 0 2px 8px rgb(196 92 38 / 0.22);
+  }
+
+  .chat-bubble-assistant {
+    display: inline-block;
+    max-width: 85%;
+    min-width: 0;
+    overflow-x: auto;
+    border-radius: 1rem 1rem 1rem 0.35rem;
+    border: 1px solid var(--color-line);
+    background: var(--color-surface);
+    padding: 0.65rem 0.95rem;
+    text-align: left;
+    color: var(--color-ink);
+    word-break: normal;
+    overflow-wrap: break-word;
+    box-shadow: var(--shadow-field);
+  }
+
+  /* 含工具调用：气泡随工具卡内容拉伸，上限为对话列全宽，文字自然换行 */
+  .chat-bubble-assistant--tools {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    overflow-x: visible;
+  }
+
+  /* 分段控件容器 */
+}

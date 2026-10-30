@@ -1,0 +1,51 @@
+@import '@fontsource/literata/500-italic.css';
+
+/* ─── Design tokens：暖色工作台（砂纸底 + 铜橙强调）· chat shell utilitarian ─── */
+@theme {
+  /*
+   * UI/正文：系统栈优先（Segoe + 雅黑 / 苹方）
+   * 等宽：Windows Consolas/Cascadia → IBM Plex Mono 兜底
+   * 思考：楷体优先（中文清晰），Literata 仅补拉丁斜体
+   */
+  --font-sans:
+    'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Hiragino Sans GB',
+    system-ui, sans-serif;
+  --font-mono:
+    'Cascadia Mono', Consolas, 'IBM Plex Mono', 'Microsoft YaHei UI', monospace;
+  --font-body:
+    'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Hiragino Sans GB',
+    system-ui, sans-serif;
+  --font-thinking: 'KaiTi', 'STKaiti', 'Literata', 'PingFang SC', serif;
+
+  --color-ink: #16110e;
+  /* 略加深，避免浅字 + 抗锯齿显得发糊 */
+  --color-ink-muted: #56483c;
+  --color-panel: #efe6dc;
+  --color-panel-deep: #e4d8cb;
+  --color-surface: #faf6f1;
+  --color-line: #d9cbbd;
+  --color-line-strong: #c0ae9a;
+  --color-accent: #c45c26;
+  --color-accent-soft: #fde6d4;
+  --color-focus-ring: rgb(196 92 38 / 0.22);
+  --color-ok: #5c7a3a;
+  --color-ok-soft: #e8f0d8;
+  --color-warn: #b45309;
+  --color-warn-soft: #fef3c7;
+  --color-danger: #b42318;
+  --color-danger-soft: #fef3f2;
+
+  /* 滚动条：与暖色工作台保持同一组米色 / 铜橙语义 */
+  --scrollbar-track: rgb(228 216 203 / 0.52);
+  --scrollbar-thumb: #c0ae9a;
+  --scrollbar-thumb-hover: #a88f79;
+  --scrollbar-thumb-active: #8f735a;
+
+  --shadow-field: 0 1px 2px rgb(31 22 18 / 0.05);
+  --shadow-raised: 0 8px 24px rgb(31 22 18 / 0.08);
+  --radius-control: 0.55rem;
+
+  --shell-sidebar-w: 16.75rem;
+  --chat-chrome-h: 2.5rem;
+}
+
