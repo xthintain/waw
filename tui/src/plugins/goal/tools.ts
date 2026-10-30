@@ -14,7 +14,11 @@ import {
   type Goal,
 } from '../plan-goal/store.js'
 
-export const GOAL_TOOL_NAMES: readonly string[] = ['cmd::goal::get', 'cmd::goal::update']
+export const GOAL_TOOL_NAMES: readonly string[] = [
+  'cmd::goal::get',
+  'cmd::goal::update',
+  'cmd::goal::control',
+]
 
 /** The goal changed on disk. The plugin turns this into `goal_updated`. */
 export type GoalChange = (goal: Goal | null, sessionId?: string) => void
@@ -134,6 +138,67 @@ export function goalTools(
         await write(next, ctx.sessionId)
         changed(next, ctx)
         return jsonResult({ goal: next })
+      },
+    ],
+    [
+      {
+        name: 'cmd::goal::control',
+        description:
+          'User-initiated goal control: pause (stop auto-continuation), resume/activate (enter or re-enter the pursuit loop), clear (remove the goal).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['pause', 'resume', 'activate', 'clear'],
+            },
+          },
+          required: ['action'],
+        },
+        usage: '用户侧目标控制：pause 暂停续跑 / resume|activate 进入或恢复续跑 / clear 清除目标。',
+        source: 'builtin',
+        category: 'cmd',
+      },
+      async (args, ctx) => {
+        const action = String(args.action ?? '')
+        const stored = await read(ctx.sessionId)
+        const current = stored && stored.status !== 'cleared' ? stored : null
+        if (action === 'clear') {
+          if (!current) return jsonResult({ goal: null })
+          const cleared: Goal = { ...current, status: 'cleared' }
+          await write(cleared, ctx.sessionId)
+          changed(cleared, ctx)
+          return jsonResult({ goal: null })
+        }
+        if (action === 'pause') {
+          if (!current || current.status === 'paused' || current.status === 'complete') {
+            return textResult('no running goal to pause', true)
+          }
+          const paused: Goal = { ...current, status: 'paused', pauseReason: 'user' }
+          await write(paused, ctx.sessionId)
+          changed(paused, ctx)
+          return jsonResult({ goal: paused })
+        }
+        // resume | activate
+        if (action !== 'resume' && action !== 'activate') {
+          return textResult(`invalid action: ${action} (use pause|resume|activate|clear)`, true)
+        }
+        if (!current) {
+          if (action === 'resume') return textResult('no goal to resume', true)
+          return textResult('activate requires an existing goal (clarify first)', true)
+        }
+        if (current.status === 'complete' || current.status === 'cleared') {
+          return textResult('goal already complete', true)
+        }
+        const resumed: Goal = {
+          ...current,
+          status: 'active',
+          pursuitPhase: current.pursuitPhase ?? 'audit',
+        }
+        delete resumed.pauseReason
+        await write(resumed, ctx.sessionId)
+        changed(resumed, ctx)
+        return jsonResult({ goal: resumed })
       },
     ],
   ]

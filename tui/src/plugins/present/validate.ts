@@ -14,7 +14,7 @@ import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 import { resolvePathAgainstRoots } from '../../agent/tools/resolve-path.js'
 import { resolveContentType } from '../../local/attachments.js'
-import { getActiveWorkspace } from '../../agent/remote-binding.js'
+import { getSessionWorkspace } from '../../agent/remote-binding.js'
 import type { PresentRequestWire, PresentItemWire } from '../../plugin/present-contract.js'
 
 /** Mirrors web `MAX_PRESENT_ITEMS` / `MAX_INLINE_CHARS` / `MAX_PRESENT_*`. */
@@ -76,7 +76,11 @@ export type PresentArgsResult =
  * (auto ids `i1, i2, …` with web's `_n` clash suffix, image→file downgrade) or
  * the reason the call must fail — the same reason a web model would read.
  */
-export function buildPresentRequest(args: Args, workspaceRoot: string): PresentArgsResult {
+export function buildPresentRequest(
+  args: Args,
+  workspaceRoot: string,
+  sessionId?: string,
+): PresentArgsResult {
   const rawItems = args.items
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
     return { ok: false, error: 'items 不能为空' }
@@ -86,7 +90,7 @@ export function buildPresentRequest(args: Args, workspaceRoot: string): PresentA
   }
   // Web rejects `path` items for a remote session: the file lives on another
   // machine, so a local preview could only show the wrong bytes.
-  if (getActiveWorkspace()) {
+  if (getSessionWorkspace(sessionId)) {
     const needsFile = rawItems.some((it) => {
       if (!it || typeof it !== 'object') return false
       const o = it as Args

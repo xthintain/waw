@@ -29,6 +29,7 @@ export const DESKTOP_TOOL_NAMES = [
   'cmd::apply_patch',
   'cmd::goal::get',
   'cmd::goal::update',
+  'cmd::goal::control',
   'cmd::plan::clear',
   'cmd::plan::create',
   'cmd::plan::delete_todo',

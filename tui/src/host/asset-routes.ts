@@ -1,0 +1,192 @@
+import { readFile } from 'node:fs/promises'
+
+import { type IncomingMessage, type ServerResponse } from 'node:http'
+
+import { BodyTooLargeError, cors, readBody, sendJson } from './http-io.js'
+
+import {
+  ATTACHMENT_POLICY,
+  AttachmentError,
+  deleteAttachment,
+  isAttachmentId,
+  listAttachments,
+  loadAttachment,
+  saveAttachment,
+} from '../local/attachments.js'
+
+import type { HostDeps } from './host-deps.js'
+
+/** Attachment bytes for a download; the name is only a hint for the client. */
+function contentDisposition(filename: string): string {
+  const ascii = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
+  return `inline; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`
+}
+
+export async function handleAssetRoutes(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  deps: HostDeps,
+): Promise<boolean> {
+  const { session, hub, sseClients, INSTANCE, configDir, writeSse, writeFrame } = deps
+  const path = url.pathname.replace(/\/+$/, '') || '/'
+  const feed = session.feed
+  if (req.method === 'GET' && path === '/health') {
+    sendJson(res, 200, { ok: true, ready: true, instance: INSTANCE }, { Connection: 'close' })
+    return true
+  }
+
+  // ---- attachments ------------------------------------------------------
+  // The web agent's upload flow (init → PUT → complete) exists to talk to
+  // object storage. There is no second hop here, so the host takes the bytes in
+  // one request and answers with the stored record; SHA-256 dedupe is the same.
+  if (req.method === 'POST' && path === '/attachments') {
+    const filename = url.searchParams.get('filename') ?? ''
+    let data: Buffer
+    try {
+      data = await readBody(req, ATTACHMENT_POLICY.maxFileBytes)
+    } catch (err) {
+      if (err instanceof BodyTooLargeError) {
+        sendJson(res, 413, { ok: false, code: 'too_large', message: err.message })
+        return true
+      }
+      sendJson(res, 400, { ok: false, message: 'upload failed' })
+      return true
+    }
+    const header = req.headers['content-type']
+    try {
+      const saved = await saveAttachment(configDir, {
+        filename,
+        contentType: typeof header === 'string' ? header : undefined,
+        data,
+      })
+      sendJson(res, 200, { ok: true, deduped: saved.deduped, attachment: saved.attachment })
+    } catch (err) {
+      if (err instanceof AttachmentError) {
+        sendJson(res, err.code === 'too_large' ? 413 : 400, {
+          ok: false,
+          code: err.code,
+          message: err.message,
+        })
+        return true
+      }
+      throw err
+    }
+    return true
+  }
+
+  if (req.method === 'GET' && path === '/attachments') {
+    sendJson(res, 200, { ok: true, attachments: await listAttachments(configDir) })
+    return true
+  }
+
+  if (path.startsWith('/attachments/')) {
+    const id = decodeURIComponent(path.slice('/attachments/'.length))
+    if (!isAttachmentId(id)) {
+      sendJson(res, 400, { ok: false, message: 'bad attachment id' })
+      return true
+    }
+    if (req.method === 'DELETE') {
+      await deleteAttachment(configDir, id)
+      sendJson(res, 200, { ok: true })
+      return true
+    }
+    if (req.method === 'GET') {
+      const found = await loadAttachment(configDir, id)
+      if (!found) {
+        sendJson(res, 404, { ok: false, message: 'attachment not found' })
+        return true
+      }
+      const bytes = await readFile(found.path).catch(() => null)
+      if (!bytes) {
+        sendJson(res, 404, { ok: false, message: 'attachment not found' })
+        return true
+      }
+      cors(res)
+      res.writeHead(200, {
+        'Content-Type': found.contentType,
+        'Content-Length': bytes.length,
+        'Content-Disposition': contentDisposition(found.filename),
+        'Cache-Control': 'private, max-age=86400, immutable',
+      })
+      res.end(bytes)
+      return true
+    }
+  }
+
+  // ---- present gallery assets -------------------------------------------
+  // A `ui::present` card may name a workspace file instead of copying it into
+  // the chat. The feed keeps that path only while the request is parked, so
+  // this route is a preview pipe, not a file server: an unknown or expired
+  // pair is a 404, and the path never leaves the process.
+  if (req.method === 'GET' && path.startsWith('/present/')) {
+    const rest = path.slice('/present/'.length)
+    const slash = rest.indexOf('/')
+    if (slash <= 0) {
+      sendJson(res, 404, { ok: false, message: 'present asset not found' })
+      return true
+    }
+    const hitlId = decodeURIComponent(rest.slice(0, slash))
+    const itemId = decodeURIComponent(rest.slice(slash + 1))
+    const asset = feed.presentAsset(hitlId, itemId)
+    const bytes = asset ? await readFile(asset.path).catch(() => null) : null
+    if (!asset || !bytes) {
+      sendJson(res, 404, { ok: false, message: 'present asset not found' })
+      return true
+    }
+    cors(res)
+    res.writeHead(200, {
+      'Content-Type': asset.mime,
+      'Content-Length': bytes.length,
+      // The gallery is transient: caching it past the request would outlive the
+      // fence that allowed reading it in the first place.
+      'Cache-Control': 'private, no-store',
+    })
+    res.end(bytes)
+    return true
+  }
+
+  if (req.method === 'GET' && path === '/events') {
+    cors(res)
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+    })
+    // `?after=` is the explicit form; `Last-Event-ID` is what an EventSource
+    // sends on its own after a reconnect, so honour both.
+    const rawAfter = url.searchParams.get('after') ?? req.headers['last-event-id']
+    const parsedAfter = Number(Array.isArray(rawAfter) ? rawAfter[0] : rawAfter)
+    const after = Number.isFinite(parsedAfter) && parsedAfter > 0 ? Math.floor(parsedAfter) : 0
+    writeSse(res, {
+      type: 'host',
+      state: 'ready',
+      instance: INSTANCE,
+      // The client's new cursor, and whether the replay it asked for could be
+      // complete. `gap: true` means events were dropped — refresh, don't guess.
+      cursor: hub.latestSeq,
+      oldest: hub.oldestSeq,
+      ...(hub.hasGap(after) ? { gap: true } : {}),
+    })
+    const snap = feed.metrics?.()
+    if (snap) writeSse(res, { type: 'metrics', metrics: snap })
+    const stats = feed.contextStats?.()
+    if (stats) writeSse(res, { type: 'context_stats', ...stats })
+    let off = (): void => {}
+    off = hub.subscribe(after, (frame) => {
+      try {
+        writeFrame(res, frame)
+      } catch {
+        off()
+        sseClients.delete(res)
+      }
+    })
+    sseClients.add(res)
+    req.on('close', () => {
+      off()
+      sseClients.delete(res)
+    })
+    return true
+  }
+  return false
+}

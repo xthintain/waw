@@ -187,6 +187,10 @@ const AgentNode = defineNode({
         prompt,
         ...(system ? { system } : {}),
         ...(modelId ? { modelId } : {}),
+        // Same conversation as the run: without it the child turn fell back to
+        // the process workspace while the Tool node next to it (which IS given
+        // the session) ran on the remote root — half a graph on each machine.
+        ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
       },
       ctx.signal,
     )

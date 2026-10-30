@@ -1,3 +1,21 @@
+import { Tool } from './tool-view.js'
+import { gradientText } from './gradient.js'
+import {
+  thinkChars,
+  thinkCtxDefault,
+  thinkModeFor,
+  thinkTotalLines,
+  thinkWindow,
+  breatheColor,
+  shimmerColor,
+  type RailMark,
+  type ThinkCtx,
+} from './think-model.js'
+export { thinkCtxDefault } from './think-model.js'
+export type { ThinkCtx } from './think-model.js'
+// Rendering helpers that used to live here. Kept on the module's public surface
+// so callers (and tests) keep one import path for the stream's pieces.
+export { gradientColor, gradientText, lerpColor } from './gradient.js'
 import type { ReactNode } from 'react'
 import { Box, Text } from 'ink'
 import { theme } from '../theme.js'
@@ -8,12 +26,10 @@ import { toneColor } from './tone.js'
 import { STREAM_LEADING, type Leading } from './leading.js'
 
 export { normalizeMarkdown }
-import { toolStyle } from './tool-icon.js'
-import { toolCommandSegs, toolDrawLines } from './tool-row.js'
+import { toolDrawLines } from './tool-row.js'
 import { fmtCount, fmtMs } from '../lib/format.js'
 import { lineRows } from '../lib/ea-width.js'
-import { THINK_EXPAND_LINES, THINK_STREAM_LINES } from '../ui-state/model.js'
-import type { StreamBlock, ToolStatus, ThinkView } from '../ui-state/model.js'
+import type { StreamBlock } from '../ui-state/model.js'
 
 /**
  * Text width available to one annotated body line (undefined ⇒ unknown).
@@ -28,129 +44,6 @@ function bodyTextWidth(columns?: number): number | undefined {
   return columns === undefined ? undefined : Math.max(8, columns - BODY_CHROME_COLS)
 }
 
-const toolColor: Record<ToolStatus, string> = {
-  run: theme.warn,
-  done: theme.ok,
-  err: theme.err,
-}
-
-function Tool({ b }: { b: Extract<StreamBlock, { kind: 'tool' }> }) {
-  const c = toolColor[b.status]
-  // Category icon + category colour, mirroring the web app's tool cards. The
-  // status still owns the badge, so "what ran" and "how it went" stay separable.
-  const style = toolStyle(b.name)
-  const out = toolDrawLines(b)
-  return (
-    <Box flexDirection="column">
-      {/* One <Text>, nested spans — see the text branch: sibling <Text>s in a
-          <Box> are flex items that shrink and chop when the row runs out of room. */}
-      <Text wrap="truncate">
-        <Text>{style.icon} </Text>
-        <Text color={style.color} bold>
-          {b.name}
-        </Text>
-        <Text color={c}> {b.status === 'run' ? '●' : b.status === 'done' ? '✓' : '✗'}</Text>
-        <Text color={theme.dim}>
-          {' '}
-          {b.status === 'run' ? 'running' : b.status}
-          {b.durationMs !== undefined ? ` · ${fmtMs(b.durationMs)}` : ''}
-        </Text>
-      </Text>
-      {/* The command that ran: verb, switches, quoted argument. */}
-      {b.note ? (
-        <Text wrap="truncate">
-          <Text color={theme.dim}>{'   '}</Text>
-          {toolCommandSegs(b.note).map((s, i) => (
-            <Text key={i} color={toneColor(s.tone)} bold={s.tone === 'name'}>
-              {s.text}
-            </Text>
-          ))}
-        </Text>
-      ) : null}
-      {/* What came back. A failure tones the whole block, so the eye lands on
-          the error rather than reading six lines to find it. */}
-      {out.lines.map((line, i) => (
-        <Text key={i} wrap="truncate">
-          <Text color={theme.dim}>{'   ⎿ '}</Text>
-          <Text color={b.status === 'err' ? theme.err : toneColor('out')}>{line}</Text>
-        </Text>
-      ))}
-      {out.hidden > 0 ? (
-        <Text wrap="truncate">
-          <Text color={theme.dim}>{'   ⎿ '}</Text>
-          <Text
-            color={theme.dim}
-          >{`⋯ ${out.hidden} ${out.where === 'tail' ? 'earlier' : 'more'} · ctrl+o expand`}</Text>
-        </Text>
-      ) : null}
-      {b.expanded && b.output ? (
-        <Text wrap="truncate">
-          <Text color={theme.dim}>{'   ⎿ '}</Text>
-          <Text color={theme.dim}>{'ctrl+o collapse'}</Text>
-        </Text>
-      ) : null}
-    </Box>
-  )
-}
-
-/** Linear interpolation between two `#rrggbb` colors. */
-function lerpColor(a: string, b: string, t: number): string {
-  const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16))
-  const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16))
-  const mix = pa.map((v, i) => Math.round(v + (pb[i]! - v) * t))
-  return '#' + mix.map((v) => v.toString(16).padStart(2, '0')).join('')
-}
-
-/**
- * The label's rolling ramp — accent → sky → think → accent, sampled at `STEPS`
- * colors so a word reads as a smooth gradient instead of three hard bands.
- * Built once; the frame `phase` simply rotates which sample each letter shows.
- */
-const STEPS = 12
-const RAMP: string[] = (() => {
-  const stops = [theme.accent, theme.tool, theme.think] as const
-  const per = STEPS / stops.length
-  const out: string[] = []
-  for (let s = 0; s < stops.length; s++) {
-    const a = stops[s]!
-    const b = stops[(s + 1) % stops.length]!
-    for (let k = 0; k < per; k++) out.push(lerpColor(a, b, k / per))
-  }
-  return out
-})()
-
-/**
- * Pure: the ramp color for the letter at `i` of a `len`-letter word at frame
- * `phase`. Advancing the phase shifts every letter one ramp step, so the
- * gradient appears to flow across the label while the agent is working.
- */
-export function gradientColor(i: number, len: number, phase: number): string {
-  const t = len <= 1 ? 0 : i / (len - 1)
-  const idx = (Math.round(t * (RAMP.length - 1)) + phase) % RAMP.length
-  return RAMP[idx]!
-}
-
-/** Render `text` as a per-letter colored gradient (bold, like the static label). */
-function gradientText(text: string, phase: number) {
-  const len = text.length
-  if (len === 0) return null
-  return (
-    <Text>
-      {[...text].map((ch, i) => (
-        <Text key={i} color={gradientColor(i, len, phase)} bold>
-          {ch}
-        </Text>
-      ))}
-    </Text>
-  )
-}
-
-/**
- * The turn frame's left rail. `┃` (U+2503) sits in the same code block as the
- * `─` used for the lines — plain narrow width everywhere, unlike the old `◈`
- * whose East-Asian-Ambiguous width made CJK terminals draw the frame askew.
- * Active turn → accent; settled turns dim to a quiet spine.
- */
 const RAIL = '┃'
 /** Blank rows between the previous answer and your next message. */
 export const USER_GAP = 2
@@ -158,137 +51,6 @@ export const USER_GAP = 2
 const RAIL_INDENT = '  '
 
 /** Per-block turn-frame info computed by one scan in `Stream`. */
-interface RailMark {
-  /** Inside an agent turn (open…close) — draw the rail prefix. */
-  rail: boolean
-  /** Part of the turn that is currently running — rail/lines get accent. */
-  active: boolean
-}
-
-/**
- * Everything the thinking renderer (and the row budget) needs to know about the
- * pager. Passed down from the App so the render and `blockLines` can never
- * disagree about how many rows a segment occupies.
- */
-export interface ThinkCtx {
-  /** A run is live — segments without a settled span shimmer and follow the tail. */
-  running: boolean
-  /** The expanded segment's block index, or null when none is open. */
-  focusIndex: number | null
-  /** First visible logical line of the focused segment (ignored while following). */
-  offset: number
-  /** Pin the window to the segment's tail (streaming follow). */
-  follow: boolean
-  /** Visible-line caps: streaming vs user-expanded. */
-  streamCap: number
-  expandCap: number
-  /** One-shot collapse/expand animation: which segment, how it is moving, and
-   *  how many body lines to draw this frame. */
-  anim: { index: number; lines: number; kind: 'collapse' | 'expand' } | null
-}
-
-/** Defaults: no pager open, streaming cap, no animation. */
-export const thinkCtxDefault: ThinkCtx = {
-  running: false,
-  focusIndex: null,
-  offset: 0,
-  follow: false,
-  streamCap: THINK_STREAM_LINES,
-  expandCap: THINK_EXPAND_LINES,
-  anim: null,
-}
-
-/** Build the ctx from a reducer view (null view ⇒ a streaming segment, if any). */
-export function thinkCtxFor(
-  running: boolean,
-  view: ThinkView | null,
-  anim: ThinkCtx['anim'] = null,
-): ThinkCtx {
-  return {
-    running,
-    focusIndex: view?.focus ? view.index : null,
-    offset: view?.offset ?? 0,
-    follow: view?.follow ?? running,
-    streamCap: THINK_STREAM_LINES,
-    expandCap: THINK_EXPAND_LINES,
-    anim,
-  }
-}
-
-/** How a thinking segment renders right now. */
-type ThinkMode = 'collapsed' | 'window'
-
-function thinkModeFor(index: number, b: StreamBlock, ctx: ThinkCtx): ThinkMode {
-  if (b.kind !== 'thinking') return 'collapsed'
-  // Mid-transition the body is drawn even though the segment has settled.
-  if (ctx.anim?.index === index) return 'window'
-  if (ctx.focusIndex === index) return 'window'
-  // A settled segment carries its span; anything without one is still streaming
-  // (and therefore shows the capped follow window).
-  return b.ms === undefined && b.text ? 'window' : 'collapsed'
-}
-
-export interface ThinkWindow {
-  total: number
-  lines: string[]
-  above: number
-  below: number
-}
-
-/**
- * The visible slice of a reasoning segment. `cap` is in LOGICAL lines; `follow`
- * pins to the tail (streaming), otherwise `offset` is clamped into range.
- * `animLines` overrides the visible count during collapse/expand transitions.
- */
-export function thinkWindow(
-  text: string,
-  cap: number,
-  offset: number,
-  follow: boolean,
-  animLines?: number,
-): ThinkWindow {
-  const all = text ? normalizeMarkdown(bodyText(text)).split('\n') : []
-  const total = all.length
-  const visible = Math.max(0, Math.min(cap, animLines ?? cap))
-  const maxOffset = Math.max(0, total - visible)
-  const start = follow ? maxOffset : Math.min(Math.max(0, offset), maxOffset)
-  const end = Math.min(total, start + visible)
-  return { total, lines: all.slice(start, end), above: start, below: total - end }
-}
-
-/** Logical-line count of a segment (its content size, unclipped). */
-function thinkTotalLines(b: StreamBlock): number {
-  return b.kind === 'thinking' && b.text ? b.text.split('\n').length : 0
-}
-
-/** Text chars of a segment — what `1.2k chars` reports. */
-function thinkChars(b: StreamBlock): number {
-  return b.kind === 'thinking' ? b.text.length : 0
-}
-
-/** Triangle wave in 0..1 over `period` phases — the shimmer/breathe source. */
-function wave(phase: number, period: number): number {
-  const k = ((phase % period) + period) % period
-  const half = period / 2
-  return k < half ? k / half : (period - k) / half
-}
-
-/** Line colour of the reasoning body: a highlight travelling down the lines. */
-function shimmerColor(line: number, phase: number): string {
-  const w = wave(line * 2 - phase, 16)
-  return lerpColor(theme.thinkTrough, theme.thinkCrest, 0.35 + 0.65 * w)
-}
-
-/** Header colour: a slower breath between the deep and bright violets. */
-function breatheColor(phase: number): string {
-  return lerpColor('#5E539E', theme.think, 0.35 + 0.65 * wave(phase, 22))
-}
-
-/**
- * A reasoning segment: a one-line summary once settled, or a capped window with
- * a live header while streaming / expanded. Every row keeps the turn rail so
- * the frame column stays unbroken; the body is nested two extra columns.
- */
 function ThinkBlock({
   b,
   index,

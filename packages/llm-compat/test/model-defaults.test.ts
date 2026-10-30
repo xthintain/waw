@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { inferModelConfigDefaults } from '../src/model-defaults'
 
 describe('inferModelConfigDefaults', () => {
+  it('proxy aliases infer from the REAL model name', () => {
+    // `ccs-claude-…--grok-4.7` contains "claude" but is a Grok model; matching
+    // the raw id handed it the Claude ladder (and its `max` rung).
+    const grok = inferModelConfigDefaults({ modelId: 'ccs-claude-xai--grok-4.7' })
+    expect(grok.contextTokens).toBe(256_000)
+    expect(grok.supportedReasoningEfforts).not.toContain('max')
+  })
+
   it('DeepSeek reasoner 默认 medium 推理', () => {
     const d = inferModelConfigDefaults({ modelId: 'deepseek-reasoner' })
     expect(d.defaultReasoningEffort).toBe('medium')

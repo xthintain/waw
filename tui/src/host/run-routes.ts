@@ -1,0 +1,366 @@
+import { type IncomingMessage, type ServerResponse } from 'node:http'
+
+import { readJson, sendJson } from './http-io.js'
+
+import type { Reasoning } from '../ui-state/model.js'
+
+import { probeRemoteModels, type LlmAuthStrategy, type LlmWireFormat } from '@waw/llm-compat'
+
+import { loadSession, pageBlocks } from '../local/history.js'
+
+import { upsertMetaSession } from '../local/meta-db.js'
+
+import type { HostDeps } from './host-deps.js'
+
+export async function handleRunRoutes(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  deps: HostDeps,
+): Promise<boolean> {
+  const { session, configDir } = deps
+  const path = url.pathname.replace(/\/+$/, '') || '/'
+  const feed = session.feed
+  if (req.method === 'GET' && path === '/llm') {
+    sendJson(
+      res,
+      200,
+      feed.llmSnapshot?.() ?? {
+        model: '',
+        reasoning: 'off',
+        ctxCap: 0,
+        activeProvider: null,
+        providers: [],
+      },
+    )
+    return true
+  }
+
+  if (req.method === 'POST' && path === '/run') {
+    const body = (await readJson(req)) as {
+      prompt?: string
+      sessionId?: string
+      modelId?: string
+      model?: string
+      provider?: string
+      reasoningEffort?: string
+      attachmentIds?: unknown
+    }
+    const prompt = (body.prompt ?? '').trim()
+    if (!prompt) {
+      sendJson(res, 400, { ok: false, message: 'prompt required' })
+      return true
+    }
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+    const attachmentIds = Array.isArray(body.attachmentIds)
+      ? body.attachmentIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : []
+    // A run for a conversation this process has never opened continues what is
+    // on disk. An already-open one is left alone: reloading would replace the
+    // history (including a turn in flight) with the older file.
+    if (sessionId && !(feed.hasSession?.(sessionId) ?? false)) {
+      await feed.session?.(sessionId)
+    }
+    feed.run(prompt, {
+      ...(sessionId ? { sessionId } : {}),
+      ...(body.modelId ? { modelId: body.modelId } : {}),
+      ...(body.model ? { model: body.model } : {}),
+      ...(body.provider ? { provider: body.provider } : {}),
+      ...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort as Reasoning } : {}),
+      ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+    })
+    const id = sessionId || (feed.currentSessionId?.() ?? undefined)
+    sendJson(res, 200, { ok: true, ...(id ? { id } : {}) })
+    return true
+  }
+
+  if (req.method === 'POST' && path === '/queue') {
+    const body = (await readJson(req)) as { text?: string; sessionId?: string }
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId : undefined
+    feed.queue(body.text ?? '', sessionId)
+    sendJson(res, 200, { ok: true })
+    return true
+  }
+
+  if (req.method === 'POST' && path === '/respond') {
+    const body = (await readJson(req)) as { id?: string; answer?: string; sessionId?: string }
+    if (!body.id) {
+      sendJson(res, 400, { ok: false, message: 'id required' })
+      return true
+    }
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId : undefined
+    // A refusal must not read as success: the desktop closes its dialog on
+    // `ok` and the run would stay parked with nobody able to answer it.
+    const accepted = feed.respond(body.id, body.answer ?? '', sessionId)
+    sendJson(res, accepted ? 200 : 409, {
+      ok: accepted,
+      ...(accepted ? {} : { message: 'no conversation is waiting on this question' }),
+    })
+    return true
+  }
+
+  if (req.method === 'POST' && path === '/cancel') {
+    const body = (await readJson(req)) as { sessionId?: string }
+    feed.cancel(typeof body.sessionId === 'string' ? body.sessionId : undefined)
+    sendJson(res, 200, { ok: true })
+    return true
+  }
+
+  if (req.method === 'POST' && path === '/new-session') {
+    const body = (await readJson(req)) as { projectId?: string; title?: string }
+    // HTTP clients keep MANY conversations alive (the desktop sidebar), so
+    // creating one must not stop the run of whichever session the host happens
+    // to hold active — that is another project's in-flight turn.
+    const id = feed.newSession?.({ stopActive: false }) ?? null
+    if (id) {
+      const now = Date.now()
+      upsertMetaSession(
+        configDir,
+        {
+          id,
+          title: typeof body.title === 'string' && body.title ? body.title : '新会话',
+          createdAt: now,
+          updatedAt: now,
+          workspaceRoot: '',
+        },
+        {
+          projectId:
+            typeof body.projectId === 'string' && body.projectId ? body.projectId : undefined,
+        },
+      )
+    }
+    sendJson(res, 200, { ok: true, id })
+    return true
+  }
+
+  if (req.method === 'POST' && path === '/compact') {
+    const body = (await readJson(req)) as { sessionId?: string }
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId : undefined
+    const result = feed.compactOutcome
+      ? await feed.compactOutcome(sessionId)
+      : { ok: true, note: '', report: feed.compact?.(sessionId) ?? null }
+    sendJson(res, 200, result)
+    return true
+  }
+
+  if (req.method === 'POST' && path === '/reasoning') {
+    const body = (await readJson(req)) as { effort?: string; sessionId?: string }
+    const effort = body.effort as Reasoning | undefined
+    if (effort) {
+      feed.setReasoning?.(effort, typeof body.sessionId === 'string' ? body.sessionId : undefined)
+    }
+    sendJson(res, 200, { ok: true })
+    return true
+  }
+
+  // Goal capsule controls. The `goal` module owns the state; with it off there
+  // is nothing to control and the route says so rather than faking success.
+  if (req.method === 'POST' && path === '/goal') {
+    const body = (await readJson(req)) as { action?: string; sessionId?: string }
+    const action = body.action ?? ''
+    if (action !== 'pause' && action !== 'resume' && action !== 'activate' && action !== 'clear') {
+      sendJson(res, 400, { ok: false, message: 'action must be pause|resume|activate|clear' })
+      return true
+    }
+    // The module switch is the authority: `moduleApi` still resolves after a
+    // module is turned off (the capability stays registered), so ask the
+    // enabled flag rather than inferring "available" from a successful lookup.
+    if (feed.isModuleEnabled?.('goal') === false) {
+      sendJson(res, 503, { ok: false, message: 'goal module is disabled' })
+      return true
+    }
+    const goal = feed.moduleApi<{ control: (a: typeof action, s?: string) => Promise<unknown> }>(
+      'goal',
+    )?.control
+    if (!goal) {
+      sendJson(res, 503, { ok: false, message: 'goal module is disabled' })
+      return true
+    }
+    const result = await goal(
+      action,
+      typeof body.sessionId === 'string' ? body.sessionId : undefined,
+    )
+    sendJson(res, 200, { ok: true, goal: result })
+    return true
+  }
+
+  if (req.method === 'POST' && path === '/modules') {
+    const body = (await readJson(req)) as { id?: string; enabled?: boolean }
+    if (!body.id || typeof body.enabled !== 'boolean') {
+      sendJson(res, 400, { ok: false, message: 'id and enabled required' })
+      return true
+    }
+    const result = feed.setModuleEnabled?.(body.id, body.enabled)
+    sendJson(res, 200, { ok: true, result })
+    return true
+  }
+
+  if (req.method === 'POST' && path === '/resume') {
+    const body = (await readJson(req)) as {
+      id?: string
+      continue?: boolean
+      modelId?: string
+      reasoningEffort?: string
+    }
+    const id = (body.id ?? '').trim()
+    if (!id) {
+      sendJson(res, 400, { ok: false, message: 'id required' })
+      return true
+    }
+    const loaded = (await feed.session?.(id)) ?? null
+    if (!loaded) {
+      sendJson(res, 404, { ok: false, message: `unknown session: ${id}` })
+      return true
+    }
+    // `continue` is the web agent's `resume`: open the conversation AND finish
+    // the turn that stopped. Opening alone stays the default so the sidebar can
+    // peek at a session without starting a run.
+    const continued = body.continue === true ? ((await feed.resume?.(id)) ?? 'nothing') : undefined
+    sendJson(res, 200, {
+      ok: true,
+      title: loaded.title,
+      blocks: loaded.blocks,
+      ...(loaded.contextStats ? { contextStats: loaded.contextStats } : {}),
+      ...(continued ? { continued } : {}),
+    })
+    return true
+  }
+
+  if (req.method === 'POST' && path === '/regenerate') {
+    const body = (await readJson(req)) as {
+      sessionId?: string
+      modelId?: string
+      reasoningEffort?: string
+    }
+    const sessionId =
+      typeof body.sessionId === 'string' && body.sessionId.trim()
+        ? body.sessionId.trim()
+        : undefined
+    const outcome =
+      (await feed.regenerate?.(sessionId, {
+        ...(sessionId ? { sessionId } : {}),
+        ...(body.modelId ? { modelId: body.modelId } : {}),
+        ...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort as Reasoning } : {}),
+      })) ?? 'nothing'
+    if (outcome === 'nothing') {
+      sendJson(res, 409, { ok: false, message: 'no user turn to regenerate' })
+      return true
+    }
+    const id = sessionId ?? feed.currentSessionId?.() ?? undefined
+    sendJson(res, 200, { ok: true, ...(id ? { id } : {}) })
+    return true
+  }
+
+  if (req.method === 'GET' && path === '/sessions/history') {
+    // Backwards pagination over a stored transcript. `/resume` still returns the
+    // whole thing (the desktop wants the tail on open); this is how a long
+    // conversation reaches further back without re-reading the file per page.
+    const id = (url.searchParams.get('id') ?? '').trim()
+    if (!id) {
+      sendJson(res, 400, { ok: false, message: 'id required' })
+      return true
+    }
+    const rawLimit = Number(url.searchParams.get('limit') ?? '')
+    const rawBefore = Number(url.searchParams.get('before') ?? '')
+    try {
+      const file = await loadSession(configDir, id)
+      if (!file) {
+        sendJson(res, 404, { ok: false, message: `unknown session: ${id}` })
+        return true
+      }
+      const page = pageBlocks(
+        file.blocks,
+        Number.isFinite(rawLimit) ? rawLimit : 100,
+        Number.isFinite(rawBefore) ? rawBefore : undefined,
+      )
+      sendJson(res, 200, { ok: true, id, ...page })
+    } catch (err) {
+      sendJson(res, 500, {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      })
+    }
+    return true
+  }
+
+  if (req.method === 'POST' && path === '/llm/probe-models') {
+    const body = (await readJson(req)) as {
+      baseUrl?: string
+      apiKey?: string
+      wireFormat?: string
+      authStrategy?: string
+    }
+    const baseUrl = (body.baseUrl ?? '').trim()
+    let parsed: URL
+    try {
+      parsed = new URL(baseUrl)
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'Base URL 无效' })
+      return true
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      sendJson(res, 400, { ok: false, error: '只支持 http 或 https' })
+      return true
+    }
+    const authStrategy = (body.authStrategy as LlmAuthStrategy | undefined) ?? 'bearer'
+    const wireFormat = (body.wireFormat as LlmWireFormat | undefined) ?? 'openai_chat'
+    let result = await probeRemoteModels({
+      baseUrl,
+      apiKey: body.apiKey,
+      wireFormat,
+      authStrategy,
+    })
+    // cc-switch :15721 answers GET /v1/models with {"models":[]} unless the
+    // request carries anthropic-version + x-api-key. Retry the other header
+    // style when a key was given and the first list is empty.
+    if (result.ok && result.models.length === 0 && (body.apiKey ?? '').trim()) {
+      const alternate: LlmAuthStrategy = authStrategy === 'anthropic' ? 'bearer' : 'anthropic'
+      const second = await probeRemoteModels({
+        baseUrl,
+        apiKey: body.apiKey,
+        wireFormat,
+        authStrategy: alternate,
+      })
+      if (second.ok && second.models.length > 0) result = second
+    }
+    sendJson(res, 200, result)
+    return true
+  }
+
+  if (req.method === 'POST' && path === '/llm') {
+    const body = (await readJson(req)) as {
+      model?: string
+      baseUrl?: string
+      apiKey?: string
+      wireFormat?: string
+      provider?: string
+      contextTokens?: number
+      compactThreshold?: number
+      persist?: boolean
+    }
+    const result = feed.applyLlm?.(body) ?? { ok: false, reason: 'applyLlm unavailable' }
+    sendJson(res, result.ok ? 200 : 400, result)
+    return true
+  }
+
+  if (req.method === 'GET' && path === '/permissions') {
+    sendJson(res, 200, { ok: true, ...session.permissions() })
+    return true
+  }
+
+  if (req.method === 'POST' && path === '/permissions') {
+    const body = (await readJson(req)) as {
+      shellBlacklist?: unknown
+      toolBlacklist?: unknown
+    }
+    const asList = (value: unknown): string[] | undefined =>
+      Array.isArray(value) ? value.map((item) => String(item)) : undefined
+    const result = session.setPermissions({
+      shellBlacklist: asList(body.shellBlacklist),
+      toolBlacklist: asList(body.toolBlacklist),
+    })
+    sendJson(res, result.ok ? 200 : 400, result)
+    return true
+  }
+  return false
+}

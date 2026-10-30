@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -104,6 +104,40 @@ describe('SseDebugStore', () => {
     expect(req.apiKey).toBe('[redacted]')
   })
 
+  it('上游读到一半出错也会收尾并写 endedAt', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'waw-sse-'))
+    const store = new SseDebugStore(dir, 30 * 60 * 1000)
+    const broken = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"a":1}\n\n'))
+        controller.error(new Error('upstream reset'))
+      },
+    })
+    const tapped = store.capture(broken, { url: 'http://x/v1', wireFormat: 'openai_chat' })
+    await expect(readAll(tapped)).rejects.toThrow('upstream reset')
+    // The tap must still finalise: without finish() the meta keeps `bytes: 0`
+    // and no `endedAt`, and the fd stays open.
+    const rows = await waitUntil(async () => {
+      const list = await store.list()
+      if (!list[0]?.endedAt) throw new Error('not finalised')
+      return list
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.endedAt).toBeTruthy()
+  })
+
+  it('没有 meta.json 的残留目录也会被 prune', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'waw-sse-'))
+    const orphan = join(dir, 'orphan-without-meta')
+    await mkdir(orphan, { recursive: true })
+    const store = new SseDebugStore(dir, 30 * 60 * 1000)
+    // Aged by the directory itself: a capture that crashed during boot would
+    // otherwise live forever (list() cannot see it, so nothing else prunes it).
+    const removed = await store.prune(Date.now() + 31 * 60 * 1000)
+    expect(removed).toBe(1)
+    await expect(readFile(join(orphan, 'meta.json'), 'utf8')).rejects.toThrow()
+  })
+
   it('超过 TTL 的捕获被 prune 掉', async () => {
     dir = await mkdtemp(join(tmpdir(), 'waw-sse-'))
     let now = 1_000_000
@@ -130,7 +164,14 @@ describe('SseDebugStore', () => {
       return rows
     })
     expect(list).toHaveLength(1)
-    const sse = await readFile(join(list[0]!.dir, 'response.sse'), 'utf8')
-    expect(sse).toBe('new')
+    // The file's bytes reach disk asynchronously after the stream ends (the
+    // writer flushes independently of the meta write), so poll for content
+    // instead of reading once — a bare read intermittently saw the truncated
+    // file just before the buffered chunk landed.
+    await waitUntil(async () => {
+      const sse = await readFile(join(list[0]!.dir, 'response.sse'), 'utf8')
+      if (sse !== 'new') throw new Error(`want 'new' got ${JSON.stringify(sse)}`)
+      return sse
+    })
   })
 })

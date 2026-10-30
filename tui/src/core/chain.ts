@@ -45,6 +45,12 @@ export interface Chain<I, O> {
   run(input: I): O
   /** The ids in the order they will run — for `/modules` and for tests. */
   ids(): ModuleId[]
+  /**
+   * The stages themselves, in order. A chain built around a DIFFERENT terminal
+   * (the nested run's own executor) uses this to start with the same middleware
+   * instead of running naked — see `ToolExecutor.inheritStagesFrom`.
+   */
+  snapshot(): ChainEntry<I, O>[]
   has(id: ModuleId): boolean
 }
 
@@ -99,6 +105,7 @@ export function createChain<I, O>(terminal: (input: I) => O): Chain<I, O> {
 
     run,
     ids: () => entries.map((e) => e.id),
+    snapshot: () => [...entries],
     has: (id) => entries.some((e) => e.id === id),
   }
 }

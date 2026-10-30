@@ -17,7 +17,7 @@ import { registerDesktopBuiltinTools } from './tools/desktop/register.js'
 import { buildSystemPrompt } from './system-prompt.js'
 import { resolveShellTarget } from './shell-target.js'
 import { collectAgentsMd } from './agents-md.js'
-import { getActiveWorkspace } from './remote-binding.js'
+import { getSessionWorkspace } from './remote-binding.js'
 import { runAgent, defaultItemChain } from './runner.js'
 import { createAgentPipelines, type AgentPipelines } from './pipelines.js'
 import { PluginStore } from '../plugin-hub/store.js'
@@ -468,7 +468,7 @@ export function createComposition(
           error: `desktop only runs its active model (${config.llm.model}); requested ${requested}`,
         }
       }
-      const workspaceRoot = getActiveWorkspace()?.root || config.workspaceRoot
+      const workspaceRoot = getSessionWorkspace(input.sessionId)?.root || config.workspaceRoot
       const nested = new RunToolSurface(registry, connectors.extern, toolGate)
       for (const name of [
         'cmd::subagent',
@@ -486,6 +486,11 @@ export function createComposition(
         connectors.extern,
         mode === 'desktop' ? () => config.toolBlacklist : undefined,
       )
+      // The nested run gets its own tail (isolated ledger) but must keep the
+      // stages plugins put on the tool call — above all the remote agent's
+      // routing, without which a subagent of a remote conversation ran its
+      // shell/fs tools LOCALLY with the remote path as cwd.
+      nestedExecutor.inheritStagesFrom(executor)
       const basePrompt = buildSystemPrompt({
         workspaceRoot,
         shell: resolveShellTarget(),
@@ -499,7 +504,11 @@ export function createComposition(
         for await (const ev of runAgent(
           {
             prompt: input.prompt,
-            sessionId: `subagent-${randomUUID()}`,
+            // The PARENT conversation's id when the caller supplied one: the
+            // toolCall stages (remote routing) look the workspace up by
+            // sessionId, so a synthetic id made a remote subagent unresolvable.
+            // Events are consumed here, not emitted into that conversation.
+            sessionId: input.sessionId ?? `subagent-${randomUUID()}`,
             signal,
             messages: [],
             tools: () => nested.toOpenAiTools(),
@@ -569,7 +578,7 @@ export function createComposition(
       executor.call(name, args, {
         requestId: callOpts?.requestId ?? 'workflow',
         signal: callOpts?.signal ?? new AbortController().signal,
-        workspaceRoot: getActiveWorkspace()?.root || config.workspaceRoot,
+        workspaceRoot: getSessionWorkspace(callOpts?.sessionId)?.root || config.workspaceRoot,
         ...(callOpts?.sessionId ? { sessionId: callOpts.sessionId } : {}),
       }),
     // The runtime-level sink is the fallback for a call made outside a run; a
@@ -648,7 +657,7 @@ export function createComposition(
       // not name keep the LIVE default, so a model scoped to one session does not
       // freeze everyone else's view of the config.
       const rt = runParams.runtime ? { ...opts.runtime, ...runParams.runtime } : opts.runtime
-      const remote = getActiveWorkspace()
+      const remote = getSessionWorkspace(runParams.sessionId)
       const effectiveRoot = remote?.root || config.workspaceRoot
       // The base prompt carries the workspace and shell the model should assume.
       // Building it with the LOCAL config root while tools run remotely made the

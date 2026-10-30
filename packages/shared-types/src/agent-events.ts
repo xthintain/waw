@@ -1,0 +1,276 @@
+// Agent 流式事件 / 控制消息 / 推理强度。
+
+import type { AttachmentRef } from './attachments.js'
+import type { CheckpointSummary, HitlKind, PresentHitl } from './hitl.js'
+import type { SessionRuntimeMeta } from './workspace.js'
+import type { CallToolResult } from './tools.js'
+import type {
+  PlanHitlAction,
+  PlanTodoStatus,
+  SessionAssistantBlock,
+  SessionGoal,
+  SessionMessage,
+  SessionPlan,
+  SessionPlanKind,
+} from './session.js'
+
+export type AgentStreamEvent =
+  | { type: 'token'; text: string; requestId: string }
+  /** 模型推理/思考增量（与正文 token 分离） */
+  | { type: 'thinking'; text: string; requestId: string }
+  | { type: 'tool_call'; tool: string; args: unknown; callId: string; requestId: string }
+  | { type: 'tool_result'; callId: string; result: CallToolResult; requestId: string }
+  | {
+      type: 'human_in_the_loop'
+      prompt: string
+      callId: string
+      requestId: string
+      sessionId?: string
+      /** 缺省等同 prompt（human_input）；审批弹窗或 ui::present 画廊 */
+      kind?: HitlKind
+      present?: PresentHitl
+      shell?: { command: string; matchedRule: string }
+      workspace?: {
+        mode?: 'move_workspace' | 'move_session' | 'set_global'
+        from: string
+        to: string
+        reason?: string
+        workspaceId?: string
+        workspaceName?: string
+        targetWorkspaceId?: string
+        targetWorkspaceName?: string
+      }
+      plan?: {
+        action: PlanHitlAction
+        planId?: string
+        title?: string
+        timeoutMs: number
+      }
+    }
+  /** HITL 已解除（用户同意/拒绝、超时默认同意、中断）：所有在线客户端应收起同 callId 弹窗 */
+  | {
+      type: 'hitl_resolved'
+      callId: string
+      sessionId: string
+      requestId?: string
+    }
+  | { type: 'done'; requestId: string }
+  | { type: 'error'; message: string; requestId: string }
+  | {
+      type: 'interrupted'
+      requestId: string
+      sessionId: string
+      reason: 'user_interrupt' | 'disconnect' | 'client_abort' | 'regenerate'
+    }
+  | {
+      type: 'memory_sync'
+      sessionId: string
+      messages: SessionMessage[]
+      checkpoint: CheckpointSummary | null
+      /** 会话元数据（模型默认推理、Git 分支等） */
+      sessionMeta?: SessionRuntimeMeta
+      /** 当前会话 /goal 状态（若有） */
+      goal?: SessionGoal | null
+      /** 当前会话 Plan 索引（若有；TODO 权威在工作区文件） */
+      plan?: SessionPlan | null
+      /** 是否还有更早 UI 消息未下发（可 history_load） */
+      hasMoreOlder?: boolean
+      /** 会话 UI 消息总数（未窗口前） */
+      totalCount?: number
+      /** 重连时后台仍在运行的任务快照（前端据此恢复 busy + 中断按钮 + 本轮计时） */
+      activeRun?: {
+        requestId: string
+        /** 本轮 run 开始时间（ISO）；刷新/重连后前端用它续计时，而不是从 0 再计 */
+        startedAt?: string
+        /** 半截正文（若有） */
+        text?: string
+        /** 半截结构化块（若有） */
+        blocks?: SessionAssistantBlock[]
+      } | null
+    }
+  | {
+      type: 'history_page'
+      sessionId: string
+      /** 比 beforeMessageId 更早的一页（时间序旧→新） */
+      messages: SessionMessage[]
+      hasMoreOlder: boolean
+      /** 客户端请求时的锚点（本页应插在该 id 之前） */
+      beforeMessageId: string
+    }
+  | { type: 'goal_updated'; sessionId: string; goal: SessionGoal | null }
+  | { type: 'plan_updated'; sessionId: string; plan: SessionPlan | null }
+  | { type: 'goal_iteration'; requestId: string; iteration: number }
+  | {
+      type: 'run_started'
+      requestId: string
+      startedAt: string
+      sessionId: string
+      /** 新对话/新 run 开始即冻结的上下文上限与压缩阈值（服务端权威，对话内不变） */
+      limitTokens?: number
+      thresholdTokens?: number
+    }
+  | {
+      type: 'context_stats'
+      requestId: string
+      sessionId: string
+      usedTokens: number
+      limitTokens: number
+      thresholdTokens: number
+      compressed: boolean
+      /** 异步上下文压缩进行中（模型压缩尚未完成） */
+      compressing?: boolean
+    }
+  | {
+      type: 'run_timing'
+      requestId: string
+      elapsedMs: number
+      endedAt: string
+    }
+  /** 服务端 run 收尾主动广播（对话主动触发）：带 sessionId，前端据此无条件转换该会话运行态并收尾相关调用 */
+  | {
+      type: 'run_ended'
+      sessionId: string
+      requestId: string
+      outcome: 'done' | 'interrupted'
+    }
+  /** 用户排队消息已写入运行动作队列（插队成功） */
+  | {
+      type: 'queued'
+      sessionId: string
+      seq: number
+      text: string
+    }
+  /** 插件/工具集合已变更（install/import/reload/load_tools 等），前端可据此拉取最新 plugin-hub */
+  | {
+      type: 'plugins_updated'
+      /** 触发时间戳（ms），用于前端节流/去重 */
+      ts: number
+      reason?: string
+    }
+  | {
+      type: 'session_updated'
+      sessionId: string
+      title: string
+    }
+  /** workflow run 状态变更主动推送（替代前端高频轮询 getRun） */
+  | {
+      type: 'workflow_run_updated'
+      sessionId: string
+      runId: string
+      status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+    }
+
+/** 推理强度（UI 统一英文档；上游不支持的档由 llm-compat 映射） */
+export const LLM_REASONING_EFFORTS = [
+  'off',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const
+export type LlmReasoningEffort = (typeof LLM_REASONING_EFFORTS)[number]
+
+export function isLlmReasoningEffort(raw: unknown): raw is LlmReasoningEffort {
+  return typeof raw === 'string' && (LLM_REASONING_EFFORTS as readonly string[]).includes(raw)
+}
+
+export function parseLlmReasoningEffort(
+  raw: unknown,
+  fallback: LlmReasoningEffort = 'off',
+): LlmReasoningEffort {
+  if (raw === 'ultra') return 'max'
+  return isLlmReasoningEffort(raw) ? raw : fallback
+}
+
+/** 浏览器向 agent 发送的控制消息 */
+export type AgentControlMessage =
+  | {
+      type: 'run'
+      agentId: string
+      input: string
+      sessionId: string
+      /** Hub 模型条目 id；省略则用当前 active 模型 */
+      modelId?: string
+      /** 推理强度；省略或 off 时不传上游 */
+      reasoningEffort?: LlmReasoningEffort
+      /** 已 ready 的附件 id */
+      attachmentIds?: string[]
+      /** 客户端附带的轻量元数据，供 runner 拼进上下文 */
+      attachments?: AttachmentRef[]
+      /** /goal 设定：与会话首条 run 同发，服务端在 create session 后写入 goal */
+      goalObjective?: string
+    }
+  | {
+      type: 'queue'
+      sessionId: string
+      /** 用户对话进行中插入的消息（插队信号） */
+      input: string
+      /** 排队消息附带附件 */
+      attachmentIds?: string[]
+      attachments?: AttachmentRef[]
+    }
+  | { type: 'interrupt'; requestId: string; sessionId?: string }
+  | {
+      type: 'hitl_response'
+      callId: string
+      response: string
+      /** 用户随 HITL 回复附带的一次性附件（图片走 OCR 注入，不持久化到会话历史） */
+      attachmentIds?: string[]
+      /** 客户端附带的附件元数据，供 HITL 图片 OCR 注入（与 run 消息一致） */
+      attachments?: AttachmentRef[]
+    }
+  | {
+      type: 'sync'
+      sessionId: string
+      /** 首包最近 N 条；省略则服务端默认窗口 */
+      limit?: number
+    }
+  | {
+      type: 'history_load'
+      sessionId: string
+      /** 加载该消息 id 之前（更早）的一页 */
+      beforeMessageId: string
+      limit?: number
+    }
+  | {
+      type: 'resume'
+      sessionId: string
+      requestId?: string
+      /** 续跑时当前 UI 模型/推理强度（中断后切换时须带上） */
+      modelId?: string
+      reasoningEffort?: LlmReasoningEffort
+    }
+  | {
+      type: 'goal_control'
+      sessionId: string
+      action: 'set' | 'pause' | 'resume' | 'clear' | 'get' | 'confirm'
+      /** set 时必填；最长 4000 字符 */
+      objective?: string
+    }
+  | {
+      type: 'plan_control'
+      sessionId: string
+      action:
+        'create' | 'pause' | 'resume' | 'done' | 'get' | 'clear' | 'update_todo' | 'delete_todo'
+      /** create 时：目标描述 */
+      objective?: string
+      /** create 时可选：project | feature | problem */
+      kind?: SessionPlanKind
+      title?: string
+      /** update_todo / delete_todo */
+      todoId?: string
+      /** update_todo：可改正文标题与/或状态 */
+      todoTitle?: string
+      todoStatus?: PlanTodoStatus
+    }
+  | {
+      type: 'regenerate'
+      agentId: string
+      sessionId: string
+      /** 续跑时当前 UI 模型/推理强度（中断后切换时须带上） */
+      modelId?: string
+      reasoningEffort?: LlmReasoningEffort
+    }

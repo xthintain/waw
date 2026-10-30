@@ -1,0 +1,334 @@
+import {
+  CONTINUE_HINT,
+  resumableStatus,
+  trimBlocksToLastUserTurn,
+  trimToLastUserTurn,
+  userText,
+} from './session-turn.js'
+import { listSessions, loadSession, repairedTranscript } from '../local/history.js'
+
+import { createSessionState, stateFor, type SessionState } from './session-state.js'
+
+import { compactNote, estimateMessageTokens } from '../agent/context.js'
+
+import { compressContextExtractively, isSummaryMessage } from '../agent/context-summary.js'
+
+import type { Feed } from './types.js'
+
+import type { FeedCtx } from './api-context.js'
+
+export function sessionApi(
+  ctx: FeedCtx,
+): Pick<
+  Feed,
+  | 'sessions'
+  | 'session'
+  | 'newSession'
+  | 'compact'
+  | 'compactOutcome'
+  | 'resume'
+  | 'regenerate'
+  | 'dispose'
+  | 'currentSessionId'
+  | 'hasSession'
+  | 'presentAsset'
+> {
+  /** A conversation that owns its transcript answers from memory, not the file. */
+  const liveView = (state: SessionState) => ({
+    blocks: state.blocks,
+    title: state.manualTitle ?? '',
+    contextStats: ctx.statsSnapshot(state),
+  })
+  return {
+    async sessions() {
+      // Prefer metadata SQLite (no body). Fall back to JSONL headers.
+      try {
+        const { listMetaSessions, syncMetaSessionsFromJsonl } = await import('../local/meta-db.js')
+        let rows = listMetaSessions(ctx.cfg.configDir)
+        if (rows.length === 0) {
+          await syncMetaSessionsFromJsonl(ctx.cfg.configDir)
+          rows = listMetaSessions(ctx.cfg.configDir)
+        }
+        if (rows.length > 0) {
+          return rows.map(({ id, title, createdAt, updatedAt, workspaceRoot }) => ({
+            id,
+            title,
+            createdAt,
+            updatedAt,
+            workspaceRoot,
+          }))
+        }
+        return await listSessions(ctx.cfg.configDir)
+      } catch {
+        try {
+          return await listSessions(ctx.cfg.configDir)
+        } catch {
+          return []
+        }
+      }
+    },
+    async session(id) {
+      try {
+        // A conversation with a run in flight OWNS its transcript. The file on
+        // disk is a checkpoint that lags the live turn, so reloading it would
+        // drop the answer being written — and tearing the run down first (an
+        // earlier version called `stopRun` here) killed it outright. The desktop
+        // keeps several conversations open at once and opens them by id, so
+        // answer from memory and leave the run alone.
+        const live = ctx.states.get(id)
+        if (live?.controller) return liveView(live)
+        const file = await loadSession(ctx.cfg.configDir, id)
+        if (!file) return null
+        // Adopt it: the next run continues THIS conversation (messages included), and
+        // further turns append to the same session file. Restoring only the visible
+        // transcript would bring the picture back without the memory of it.
+        const state = stateFor(ctx.states, file.meta.id, file.meta.createdAt)
+        // `loadSession` yields. Two requests for the same unopened conversation
+        // (`/run` and `/resume`, or a client's body load racing its send) both
+        // pass the check above and both await the file; the first one back can
+        // start a run while the second is still reading. Re-check HERE, or the
+        // late one aborts that run and overwrites its turn with the stale file.
+        if (state.controller) return liveView(state)
+        ctx.abortSummary(state)
+        ctx.stopRun(state)
+        // The stored conversation replaces whatever this process held. Its header
+        // says where the last run stopped, so `resume` can continue a turn that
+        // ended with the host (a completed one records `done` and is not resumed).
+        const storedRun = file.meta.run
+        state.checkpoint =
+          storedRun && resumableStatus(storedRun.status)
+            ? {
+                requestId: '',
+                status: storedRun.status,
+                ...(storedRun.hitl ? { hitl: storedRun.hitl } : {}),
+              }
+            : null
+        ctx.activeId = state.id
+        state.startedAt = file.meta.createdAt
+        // A stored title may be the model's own naming; keep it across resumes.
+        state.manualTitle = file.meta.title || null
+        state.history = file.messages
+        // Repair sessions written before the transcript was accumulated: those
+        // files kept every message but only the last run's blocks.
+        state.blocks = repairedTranscript(file.messages, file.blocks)
+        state.historyVersion += 1
+        state.compressed = file.messages.some(isSummaryMessage)
+        const stats = ctx.emitStats(state, {
+          compressed: state.compressed,
+          compressing: false,
+          reason: 'resume',
+        })
+        return { blocks: state.blocks, title: file.meta.title, contextStats: stats }
+      } catch {
+        return null
+      }
+    },
+    newSession(opts = {}) {
+      // Forget the conversation as well as the transcript, or the next run would
+      // quietly keep talking to the old one through the history array.
+      // Allocate id now so HTTP clients (desktop) can keep sidebar id in sync —
+      // otherwise the next /run invents a different id and resume forever 404s.
+      // `stopActive` defaults to true (a terminal abandons the conversation it
+      // was showing). The desktop host passes false: "new chat" in a sidebar is
+      // not "abandon the turn running in another project", and stopping the
+      // host's active session there used to interrupt it.
+      const previous = opts.stopActive === false ? null : ctx.activeState()
+      if (previous) {
+        ctx.abortSummary(previous)
+        ctx.stopRun(previous)
+      }
+      const state = createSessionState()
+      ctx.states.set(state.id, state)
+      ctx.activeId = state.id
+      ctx.emitStats(state, {
+        usedTokens: 0,
+        compressed: false,
+        compressing: false,
+        reason: 'run-start',
+      })
+      return state.id
+    },
+    compact(sessionId) {
+      const state = sessionId ? ctx.states.get(sessionId) : ctx.activeState()
+      // A run in flight owns the array; manual compaction must wait for it.
+      if (!state || state.controller || !ctx.compactionEnabled()) return null
+      // A pending summary was built against the pre-compact history; the manual
+      // splice would make it stale. Drop it before mutating.
+      ctx.abortSummary(state)
+      const report = ctx.kernel.connectors.compaction.extract
+        ? ctx.kernel.connectors.compaction.extract(state.history, ctx.cfg.llm.contextTokens, 0)
+        : compressContextExtractively(state.history, {
+            // trigger=0: manual /compact always runs down to the target.
+            thresholdTokens: 0,
+            contextLimitTokens: ctx.cfg.llm.contextTokens,
+          })
+      if (report) {
+        state.compressed = true
+        state.historyVersion += 1
+        ctx.emitStats(state, {
+          usedTokens: estimateMessageTokens(state.history),
+          compressed: true,
+          compressing: false,
+          reason: 'manual',
+        })
+      }
+      return report
+    },
+    async compactOutcome(sessionId) {
+      const state = sessionId ? ctx.states.get(sessionId) : ctx.activeState()
+      if (!state) {
+        return { ok: false, reason: 'nothing', note: '当前没有会话，/compact 未执行' }
+      }
+      if (state.controller) {
+        return { ok: false, reason: 'busy', note: '当前有对话在进行，请稍后再试' }
+      }
+      if (!ctx.compactionEnabled()) {
+        return { ok: false, reason: 'disabled', note: '压缩模块已禁用，/compact 未执行' }
+      }
+      ctx.abortSummary(state)
+      const report = ctx.kernel.connectors.compaction.extract
+        ? ctx.kernel.connectors.compaction.extract(state.history, ctx.cfg.llm.contextTokens, 0)
+        : compressContextExtractively(state.history, {
+            thresholdTokens: 0,
+            contextLimitTokens: ctx.cfg.llm.contextTokens,
+          })
+      if (report) {
+        state.compressed = true
+        state.historyVersion += 1
+        ctx.emitStats(state, {
+          usedTokens: estimateMessageTokens(state.history),
+          compressed: true,
+          compressing: false,
+          reason: 'manual',
+        })
+        return {
+          ok: true,
+          note: compactNote(report, ctx.cfg.llm.contextTokens, ctx.cfg.llm.compactThreshold),
+          report,
+          compressing: false,
+        }
+      }
+      return {
+        ok: true,
+        reason: 'nothing',
+        note: '无需压缩：上下文未超过阈值，或已无可压缩的工具结果',
+        compressing: false,
+      }
+    },
+    async resume(sessionId) {
+      const id = sessionId ?? ctx.activeId ?? undefined
+      let state = id ? ctx.states.get(id) : ctx.activeState()
+      if (!state && id) {
+        // Never opened in this process: read the stored conversation back so the
+        // continued run has its history, not just an empty shell.
+        await ctx.api.session?.(id)
+        state = ctx.states.get(id)
+      }
+      if (!state) return 'nothing'
+      // Already working: resuming is a no-op rather than a second run.
+      if (state.controller) return 'nothing'
+
+      const cp = state.checkpoint
+      // A QUESTION OUTRANKS THE STATUS WORD.
+      //
+      // A cancelled turn keeps its `hitl` (cancel() preserves it precisely so the
+      // question stays answerable), and its status becomes `interrupted`. Keying
+      // the re-ask on `awaiting_hitl` alone therefore turned "resume a parked
+      // conversation" into "continue past an unanswered tool call" — the model
+      // got a dangling tool_call and the question was lost for good. A checkpoint
+      // that still names a question means that question is still open.
+      if (cp?.hitl) {
+        // Re-ask. The answer comes back through respond(), which appends the tool
+        // result and continues — the same two-step the web agent uses when the
+        // client reconnects while a question is outstanding.
+        ctx.emit(
+          {
+            type: 'hitl',
+            id: cp.hitl.id,
+            prompt: cp.hitl.prompt,
+            // A parked gallery must come back as a gallery: a plain prompt
+            // would ask a text question the model never wrote.
+            ...(cp.hitl.present ? { kind: 'present' as const, present: cp.hitl.present } : {}),
+          },
+          state.id,
+          cp.requestId,
+        )
+        return 'awaiting_hitl'
+      }
+      if (cp?.status === 'interrupted' || cp?.status === 'running') {
+        // `running` is what the header says when the host died mid-answer: the
+        // turn is simply not finished yet.
+        ctx.api.run(CONTINUE_HINT, { sessionId: state.id })
+        return 'started'
+      }
+      return 'nothing'
+    },
+    async regenerate(sessionId, runOpts = {}) {
+      const id = sessionId ?? ctx.activeId ?? undefined
+      if (!id) return 'nothing'
+      let state = ctx.states.get(id)
+      if (!state) {
+        await ctx.api.session?.(id)
+        state = ctx.states.get(id)
+      }
+      if (!state) return 'nothing'
+      // Stop the run in flight and let it settle BEFORE rewriting the history:
+      // its finally block appends the aborted turn, and it would otherwise land
+      // on top of the trimmed one.
+      if (state.controller) {
+        // Label the abort before cancel() runs: the settling catch reads this to
+        // report `interrupted{reason}` truthfully.
+        state.abortReason = 'regenerate'
+        ctx.api.cancel(id)
+        const settled = state.done
+        if (settled) {
+          await Promise.race([settled, new Promise<void>((r) => setTimeout(r, 2_000))])
+        }
+      }
+      const trimmed = trimToLastUserTurn(state.history)
+      if (!trimmed) return 'nothing'
+      const last = trimmed[trimmed.length - 1]
+      const prompt = last ? userText(last) : ''
+      state.history = trimmed
+      // Keep the user's turn on screen; everything after it is about to be
+      // produced again.
+      state.blocks = trimBlocksToLastUserTurn(state.blocks)
+      state.historyVersion += 1
+      state.checkpoint = null
+      // `suppressUserTurn`: the history already ends with this user message.
+      ctx.api.run(prompt, { ...runOpts, sessionId: id, suppressUserTurn: true })
+      return 'started'
+    },
+    dispose() {
+      // Cancel first: a run in flight would otherwise be left holding a tool call
+      // into a server we are about to kill.
+      for (const state of ctx.states.values()) {
+        ctx.abortSummary(state)
+        for (const { reject } of state.pending.values()) reject(new Error('aborted'))
+        state.pending.clear()
+        // Shutdown, not a user's decision: label it so a run settling during
+        // teardown reports `disconnect` rather than a bogus interrupt.
+        state.abortReason ??= 'disconnect'
+        state.controller?.abort()
+      }
+      ctx.subs.clear()
+      // Unload the bundled mechanisms before the hub: a timer that fires while
+      // the process is going down would start a run against a ctx.kernel whose tool
+      // servers are being killed. `dispose` is synchronous and idempotent.
+      ctx.kernel.bundled.dispose()
+      // The hub owns any plugin child processes. It is idempotent, and it must be
+      // AWAITED — the SDK ends stdin and then signals, so exiting as soon as this
+      // returns would race the reap and orphan the servers it was closing.
+      return ctx.kernel.plugins.dispose()
+    },
+    currentSessionId() {
+      return ctx.activeId
+    },
+    hasSession(sessionId) {
+      return ctx.states.has(sessionId)
+    },
+    presentAsset(id, itemId) {
+      return ctx.presentAssets.get(`${id}/${itemId}`) ?? null
+    },
+  }
+}

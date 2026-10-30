@@ -1,4 +1,5 @@
 import type { LlmReasoningEffort, LlmWireFormat } from './types'
+import { lookupContextTokens, stripAliasPrefix } from './context-db'
 
 export interface ModelConfigDefaults {
   contextTokens: number
@@ -32,11 +33,18 @@ export function inferModelConfigDefaults(input: {
   modelId: string
   wireFormat?: LlmWireFormat
 }): ModelConfigDefaults {
-  const id = input.modelId.toLowerCase()
+  // Family detection reads the REAL model name: a cc-switch alias like
+  // `ccs-claude-workbuddy--grok-4.7` contains "claude" but is a Grok model, and
+  // matching the raw id handed it the Claude reasoning ladder. The context
+  // window already strips the prefix (context-db); the ladder must agree.
+  const id = stripAliasPrefix(input.modelId).toLowerCase()
   const preset = input.presetId?.toLowerCase() ?? ''
+  // The context window is a per-model-name fact (context-db), not a family
+  // guess. `[1M]`-tagged rows and `-1m`/`2m` tier markers rank above these
+  // family branches; each branch keeps its ladder only.
+  const ctx = lookupContextTokens(input.modelId, 128_000)
 
   if (/^o[134](-|$)/.test(id) || id.includes('gpt-5') || id.includes('reasoning')) {
-    const ctx = 200_000
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
@@ -46,7 +54,6 @@ export function inferModelConfigDefaults(input: {
   }
 
   if (id.includes('deepseek-reasoner') || (id.includes('deepseek') && id.includes('r1'))) {
-    const ctx = 128_000
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
@@ -59,7 +66,6 @@ export function inferModelConfigDefaults(input: {
     id.includes('deepseek') &&
     (id.includes('flash') || id.includes('chat') || /v[34]/.test(id))
   ) {
-    const ctx = 128_000
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
@@ -69,7 +75,6 @@ export function inferModelConfigDefaults(input: {
   }
 
   if (preset.includes('vllm') || preset.includes('sglang')) {
-    const ctx = 128_000
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
@@ -84,7 +89,6 @@ export function inferModelConfigDefaults(input: {
     id.includes('claude') ||
     input.wireFormat === 'anthropic_messages'
   ) {
-    const ctx = id.includes('opus') ? 200_000 : 128_000
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
@@ -94,7 +98,6 @@ export function inferModelConfigDefaults(input: {
   }
 
   if (preset.includes('gemini') || id.includes('gemini')) {
-    const ctx = 1_000_000
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx, 0.85),
@@ -104,7 +107,6 @@ export function inferModelConfigDefaults(input: {
   }
 
   if (preset.includes('grok') || id.includes('grok')) {
-    const ctx = 131_072
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
@@ -114,7 +116,6 @@ export function inferModelConfigDefaults(input: {
   }
 
   if (preset.includes('openai') || id.includes('gpt-4')) {
-    const ctx = 128_000
     return {
       contextTokens: ctx,
       compressThresholdTokens: clampThreshold(ctx),
@@ -123,7 +124,6 @@ export function inferModelConfigDefaults(input: {
     }
   }
 
-  const ctx = 128_000
   return {
     contextTokens: ctx,
     compressThresholdTokens: clampThreshold(ctx),

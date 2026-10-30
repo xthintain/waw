@@ -90,6 +90,7 @@ async function runTasks(
   tasks: SubagentTask[],
   concurrency: number,
   signal: AbortSignal,
+  sessionId?: string,
 ): Promise<SubagentResult[]> {
   const results = new Array<SubagentResult>(tasks.length)
   let next = 0
@@ -105,6 +106,7 @@ async function runTasks(
       const out = await nested(
         {
           prompt: task.prompt,
+          ...(sessionId ? { sessionId } : {}),
           system: task.system,
           modelId: task.modelId,
           maxRounds: task.maxRounds,
@@ -234,7 +236,7 @@ export function subagentHandler(nested: BundledNested): ToolHandler {
         submittedAt: Date.now(),
       }
       backgroundRuns.set(id, record)
-      void runTasks(nested, tasks, concurrency, abort.signal)
+      void runTasks(nested, tasks, concurrency, abort.signal, ctx.sessionId)
         .then((results) => {
           record.status = results.every((r) => r.ok) ? 'done' : 'error'
           record.results = results
@@ -256,7 +258,7 @@ export function subagentHandler(nested: BundledNested): ToolHandler {
     }
 
     try {
-      const results = await runTasks(nested, tasks, concurrency, ctx.signal)
+      const results = await runTasks(nested, tasks, concurrency, ctx.signal, ctx.sessionId)
       return jsonResult({ count: results.length, results })
     } catch (err) {
       return textResult(`subagent 失败: ${err instanceof Error ? err.message : String(err)}`, true)

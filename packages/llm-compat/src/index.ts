@@ -1,4 +1,5 @@
 export * from './model-defaults'
+export * from './context-db'
 export * from './types'
 export * from './user-content'
 export * from './auth'

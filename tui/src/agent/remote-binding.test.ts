@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest'
-import { getActiveWorkspace, parseRemoteLocation, setActiveWorkspace } from './remote-binding.js'
+import { beforeEach, describe, expect, it } from 'vitest'
+import {
+  clearSessionWorkspaces,
+  getSessionWorkspace,
+  parseRemoteLocation,
+  setSessionWorkspace,
+} from './remote-binding.js'
 
 describe('parseRemoteLocation', () => {
   it('reads an ssh config alias and absolute path', () => {
@@ -14,14 +19,39 @@ describe('parseRemoteLocation', () => {
     expect(parseRemoteLocation('/data/ws')).toBeNull()
     expect(parseRemoteLocation('agentWs://pod@127.0.0.1/remote-agent')).toBeNull()
   })
+
+  it('returns null for a malformed percent escape instead of throwing', () => {
+    // `new URL` accepts this; decoding the pathname throws URIError, and a throw
+    // here turned a typo into a 500 from POST /workspace.
+    expect(parseRemoteLocation('ssh://edge/%')).toBeNull()
+    expect(parseRemoteLocation('ssh://edge/%zz')).toBeNull()
+  })
 })
 
-describe('active workspace', () => {
-  it('round-trips through globalThis', () => {
-    setActiveWorkspace({ kind: 'remote', sshHost: 'edge', root: '/data' })
-    expect(getActiveWorkspace()).toEqual({ kind: 'remote', sshHost: 'edge', root: '/data' })
-    setActiveWorkspace(null)
-    expect(getActiveWorkspace()).toBeNull()
+describe('session workspace', () => {
+  beforeEach(() => clearSessionWorkspaces())
+
+  it('keeps each conversation on its own remote root', () => {
+    setSessionWorkspace('conv-a', { kind: 'remote', sshHost: 'edge', root: '/data/a' })
+    setSessionWorkspace('conv-b', { kind: 'remote', sshHost: 'edge', root: '/data/b' })
+    expect(getSessionWorkspace('conv-a')?.root).toBe('/data/a')
+    expect(getSessionWorkspace('conv-b')?.root).toBe('/data/b')
+    setSessionWorkspace('conv-b', null)
+    expect(getSessionWorkspace('conv-a')?.root).toBe('/data/a')
+    expect(getSessionWorkspace('conv-b')).toBeNull()
+  })
+
+  it('does not let a local conversation clear a remote one', () => {
+    setSessionWorkspace('remote-1', { kind: 'remote', sshHost: 'edge', root: '/srv/ws' })
+    // A local project posts an empty workspace for ITS OWN session.
+    setSessionWorkspace('local-1', null)
+    expect(getSessionWorkspace('remote-1')?.root).toBe('/srv/ws')
+    expect(getSessionWorkspace('local-1')).toBeNull()
+  })
+
+  it('treats a brand-new conversation as unbound', () => {
+    setSessionWorkspace('new', { kind: 'remote', sshHost: 'edge', root: '/srv/ws' })
+    expect(getSessionWorkspace('new')?.root).toBe('/srv/ws')
   })
 })
 

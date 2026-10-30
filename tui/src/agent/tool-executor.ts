@@ -96,6 +96,24 @@ export class ToolExecutor {
     this.editLedger = ledger
   }
 
+  /**
+   * Start this executor's pipeline with ANOTHER executor's stages.
+   *
+   * A nested run (cmd::subagent, a workflow Agent node) builds its own executor
+   * on purpose — a private edit ledger and a surface that cannot recurse. But the
+   * stages plugins insert (remote routing, redaction, audit) describe the TOOL
+   * CALL, not one executor; a nested run without them silently executed built-ins
+   * locally while its workspace pointed at a remote root.
+   *
+   * A snapshot: the nested run is short-lived and keeps the set it started with.
+   */
+  inheritStagesFrom(source: ToolExecutor): void {
+    for (const entry of source.toolCall.snapshot()) {
+      if (this.toolCall.has(entry.id)) continue
+      this.toolCall.insert(entry)
+    }
+  }
+
   async call(
     name: string,
     args: Record<string, unknown>,

@@ -23,7 +23,7 @@ import { ToolExecutor } from './tool-executor.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
 import { createComposition } from './composition.js'
-import { setActiveWorkspace } from './remote-binding.js'
+import { setSessionWorkspace } from './remote-binding.js'
 import type { LlmProvider } from './llm.js'
 import type { ToolContext } from './types.js'
 import type { AppConfig } from '../config/index.js'
@@ -232,7 +232,7 @@ describe('remote workspace prompt', () => {
     // Regression: tools were routed remotely while the base prompt still said
     // the LOCAL workspace root, so the model fed local absolute paths to remote
     // shell/fs calls and then fell back to local tools after "outside workspace".
-    setActiveWorkspace({ kind: 'remote', sshHost: 'edge', root: '/srv/ws' })
+    setSessionWorkspace('remote-test', { kind: 'remote', sshHost: 'edge', root: '/srv/ws' })
     try {
       let systemPrompt = ''
       const llm: LlmProvider = {
@@ -252,6 +252,7 @@ describe('remote workspace prompt', () => {
       const ac = new AbortController()
       for await (const _ of c.run({
         prompt: 'hi',
+        sessionId: 'remote-test',
         signal: ac.signal,
         messages: [],
         onHtl: async () => 'no',
@@ -262,7 +263,7 @@ describe('remote workspace prompt', () => {
       expect(systemPrompt).toContain('远程工作区')
       expect(systemPrompt).not.toContain(`工作区根：${process.cwd()}`)
     } finally {
-      setActiveWorkspace(null)
+      setSessionWorkspace('remote-test', null)
     }
   })
 })

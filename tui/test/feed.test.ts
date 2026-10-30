@@ -245,9 +245,12 @@ describe('kernelFeed', () => {
     expect(events.some((e) => e.type === 'state')).toBe(true)
   })
 
-  it('respond is a no-op for an unknown id', async () => {
+  it('respond is a no-op for an unknown id, and says so', async () => {
     const feed = kernelFeed(cfg)
     expect(() => feed.respond('nope', 'x')).not.toThrow()
+    // A refusal has to be visible: the HTTP route turns `false` into 409 so a
+    // client keeps its dialog open instead of closing it over a parked run.
+    expect(feed.respond('nope', 'x')).toBe(false)
   })
 })
 

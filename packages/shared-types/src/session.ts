@@ -1,0 +1,130 @@
+// 会话消息 / 计划 / 目标契约。
+
+import type { AttachmentRef } from './attachments.js'
+import type { LlmReasoningEffort } from './agent-events.js'
+import type { CallToolResult } from './tools.js'
+
+/** 持久化的工具执行快照（memory_sync / UI 消息落盘）。 */
+export interface SessionToolRun {
+  callId: string
+  tool: string
+  args: unknown
+  status: 'running' | 'success' | 'error'
+  result?: CallToolResult
+  startedAt: number
+  finishedAt?: number
+  /** wire 瘦身：结果正文已截断（仅影响 sync/history 下发，不改落盘权威） */
+  truncated?: boolean
+}
+
+/** 助手思考块（与正文/工具按事件顺序交错；流式时直接在正文时间线展示）。 */
+export interface SessionThinkingBlock {
+  kind: 'thinking'
+  id: string
+  text: string
+  status: 'streaming' | 'done'
+  startedAt: number
+  finishedAt?: number
+}
+
+/** 助手消息结构化内容块：思考 / 文本 / 工具按事件顺序交错。 */
+export type SessionAssistantBlock =
+  { kind: 'text'; text: string } | { kind: 'tool'; run: SessionToolRun } | SessionThinkingBlock
+
+/** 会话内面向 UI 的消息（与 LLM messages 解耦：工具轮次可折叠为展示文本）。 */
+export interface SessionMessage {
+  id: string
+  role: 'user' | 'assistant' | 'system'
+  text: string
+  createdAt: string
+  /** 本条消息关联的附件（用户上传 / agent 产出） */
+  attachments?: AttachmentRef[]
+  /** 助手消息结构化块；重连 memory_sync 时用于还原 ToolExecutionCard */
+  blocks?: SessionAssistantBlock[]
+}
+
+/** /goal 持久目标状态（对齐 Codex CLI Goals 生命周期） */
+export type SessionGoalStatus =
+  'clarifying' | 'awaiting_confirm' | 'active' | 'paused' | 'interrupted' | 'complete' | 'cleared'
+
+export type SessionGoalPauseReason = 'user' | 'interrupt' | 'disconnect' | 'max_iterations'
+
+/** 服务端 pursuit 轮询相位（不进 UI 长文） */
+export type SessionGoalPursuitPhase = 'clarify' | 'audit' | 'continue'
+
+export interface SessionGoal {
+  objective: string
+  status: SessionGoalStatus
+  startedAt: string
+  updatedAt: string
+  /** 追求目标累计 token（估算） */
+  tokensUsed: number
+  /** 追求目标累计墙钟秒数 */
+  timeUsedSeconds: number
+  tokenBudget?: number
+  /** 服务端自动续跑轮次（不含用户首条） */
+  iterationCount: number
+  /** subagent 澄清后的验收口径 */
+  clarifiedObjective?: string
+  pauseReason?: SessionGoalPauseReason
+  pursuitPhase?: SessionGoalPursuitPhase
+}
+
+/** Plan 模式：建项目 / 做功能 / 解问题 */
+export type SessionPlanKind = 'project' | 'feature' | 'problem'
+export type SessionPlanStatus = 'active' | 'paused' | 'done' | 'cleared'
+export type PlanTodoStatus = 'pending' | 'in_progress' | 'completed' | 'skipped'
+
+/** 有序必须完成项（权威在 .waw/plans，不进模型上下文） */
+export interface PlanTodoItem {
+  id: string
+  order: number
+  title: string
+  mustComplete: boolean
+  status: PlanTodoStatus
+  /** scaffold 步骤键，如 gather-requirements / write-principles */
+  scaffoldStep: string
+  /** plan.md 内锚点（标题 slug） */
+  detailAnchor: string
+}
+
+export interface SessionPlan {
+  id: string
+  sessionId: string
+  kind: SessionPlanKind
+  title: string
+  objective: string
+  status: SessionPlanStatus
+  todos: PlanTodoItem[]
+  /** 相对 workspaceRoot：.waw/plans/<id> */
+  planDir: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type PlanHitlAction = 'create' | 'update_todo' | 'delete_todo' | 'clear'
+
+/** HITL 种类：提问、审批、向用户展示并选择。 */
+export interface Session {
+  id: string
+  userId: string
+  title: string
+  createdAt: string
+  updatedAt: string
+  /** 归档后不出现在默认历史列表 */
+  archived?: boolean
+  /** 本会话选用的 Hub 模型 id */
+  activeModelId?: string
+  /** 会话级推理强度；省略则用模型 defaultReasoningEffort */
+  reasoningEffort?: LlmReasoningEffort
+  gitBranch?: string
+  gitRemote?: string
+  /** 工作流页「运行」绑定的模板 id；有值时暴露 workflow_fill_run */
+  boundWorkflowTemplateId?: string
+  /** 绑定的 SSH 远程目标 id；有值时 shell/计划落盘走远端 */
+  remoteTargetId?: string
+  /** 所属工作区 Project id（多工作区） */
+  workspaceId?: string
+}
+
+/** Codex 风格本地工作区 Project：primary + 可选 extraRoots */

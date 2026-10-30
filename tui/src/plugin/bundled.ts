@@ -100,6 +100,8 @@ export type BundledWake = (task: string, opts?: BundledWakeOptions) => BundledWa
 /** One isolated child run, as `cmd::subagent` asks for it. */
 export interface BundledNestedInput {
   prompt: string
+  /** 发起它的会话：子代理继承该会话的工作区（远程项目），不能落到默认根。 */
+  sessionId?: string
   /** Extra instructions appended to the child's own system prompt. */
   system?: string
   /** A model to run the child on; the host may refuse one it cannot serve. */

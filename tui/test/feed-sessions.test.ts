@@ -51,9 +51,9 @@ afterEach(async () => {
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-async function waitFor(check: () => boolean, timeoutMs = 5_000): Promise<void> {
+async function waitFor(check: () => boolean | Promise<boolean>, timeoutMs = 5_000): Promise<void> {
   const started = Date.now()
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() - started > timeoutMs) throw new Error('timed out waiting for condition')
     await wait(10)
   }
@@ -167,6 +167,193 @@ describe('kernelFeed — per conversations', () => {
     await waitFor(() =>
       events.some((e) => e.type === 'state' && e.state === 'done' && e.sessionId === 'keep-me'),
     )
+    await feed.dispose!()
+  })
+
+  /**
+   * How the desktop creates a chat: the sidebar's "+" posts /new-session while
+   * another project's turn may be streaming. That is not "abandon what I was
+   * doing" — a terminal's /new is, and it says so.
+   */
+  it('creating a chat does not stop another conversation’s run', async () => {
+    const { feed } = await setup()
+    const events: AgentEvent[] = []
+    feed.subscribe((e) => events.push(e))
+    const running = feed.newSession!()
+    // Same tick as the run: the controller is installed synchronously, so the
+    // old `newSession` aborted it before the model was ever called.
+    feed.run('write something', { sessionId: running })
+    const created = feed.newSession!({ stopActive: false })
+    expect(created).not.toBe(running)
+
+    await waitFor(() => events.some((e) => e.type === 'run_ended' && e.sessionId === running))
+    expect(events.some((e) => e.type === 'interrupted' && e.sessionId === running)).toBe(false)
+    expect(events.find((e) => e.type === 'run_ended' && e.sessionId === running)).toMatchObject({
+      outcome: 'done',
+    })
+    await feed.dispose!()
+  })
+
+  it('a terminal /new still stops the conversation it leaves', async () => {
+    const { feed } = await setup()
+    const events: AgentEvent[] = []
+    feed.subscribe((e) => events.push(e))
+    const running = feed.newSession!()
+    feed.run('write something', { sessionId: running })
+    // Default keeps the Ink app's meaning: `/new` abandons the turn on screen.
+    feed.newSession!()
+
+    await waitFor(() => events.some((e) => e.type === 'run_ended' && e.sessionId === running))
+    expect(events.find((e) => e.type === 'run_ended' && e.sessionId === running)).toMatchObject({
+      outcome: 'interrupted',
+    })
+    await feed.dispose!()
+  })
+
+  it('opening a running conversation reads memory and leaves the run alone', async () => {
+    const { feed } = await setup()
+    const events: AgentEvent[] = []
+    feed.subscribe((e) => events.push(e))
+    const id = feed.newSession!()
+    const started = waitFor(() => events.some((e) => e.type === 'block' && e.sessionId === id))
+    feed.run('open me', { sessionId: id })
+    // `POST /resume` lands here. Reloading the stored transcript would either
+    // tear the run down (the old code) or replace the live turn with a lagging
+    // checkpoint.
+    const loaded = await feed.session!(id)
+    expect(loaded).not.toBeNull()
+    expect(loaded?.blocks).toEqual(expect.any(Array))
+    await started
+
+    await waitFor(() => events.some((e) => e.type === 'run_ended' && e.sessionId === id))
+    expect(events.some((e) => e.type === 'interrupted' && e.sessionId === id)).toBe(false)
+    await feed.dispose!()
+  })
+
+  /**
+   * A user's cancel stops the model stream exactly like a finished turn does,
+   * so "the stream ended" must not be recorded as `done`: the stored header is
+   * what a restarted host reads to decide whether a turn can be continued.
+   */
+  /**
+   * A question belongs to the conversation that asked it, not to the one the
+   * UI happens to be showing. The desktop's HITL dialog sends `{id, answer}`
+   * with no sessionId, so "who owns this id" has to be the routing rule.
+   */
+  it('answers the conversation that asked, not the one in front', async () => {
+    const { feed } = await setup()
+    const owner = feed.newSession!()
+    const front = feed.newSession!()
+    expect(front).not.toBe(owner)
+    const events: AgentEvent[] = []
+    feed.subscribe((e) => events.push(e))
+
+    const ac = new AbortController()
+    const pending = feed.askPresent(
+      { prompt: '选一个', items: [{ id: 'a', kind: 'image', path: 'pic.png' }] },
+      ac.signal,
+      owner,
+    )
+    await waitFor(() => events.some((e) => e.type === 'hitl'))
+    const hitl = events.find((e) => e.type === 'hitl')
+    if (!hitl || hitl.type !== 'hitl') throw new Error('no hitl event')
+
+    // No sessionId: the answer must reach `owner`, not `front`.
+    feed.respond(hitl.id, JSON.stringify({ action: 'select', selected: ['a'] }))
+    await expect(pending).resolves.toMatchObject({ action: 'select', selected: ['a'] })
+    await feed.dispose!()
+  })
+
+  /**
+   * Cancelling a turn that is parked on a question must keep the question. The
+   * checkpoint status becomes `interrupted`, but `hitl` is what makes it
+   * answerable: `resume` re-asks and `respond` accepts.
+   */
+  it('keeps a cancelled question answerable and re-asks it on resume', async () => {
+    const { feed } = await setup()
+    const id = feed.newSession!()
+    const events: AgentEvent[] = []
+    feed.subscribe((e) => events.push(e))
+
+    const ac = new AbortController()
+    feed.run('park on a question', { sessionId: id })
+    const pending = feed.askPresent({ prompt: '继续吗', items: [] }, ac.signal, id)
+    // Cancelling rejects the live waiter on purpose; the checkpoint keeps the ask.
+    void pending.catch(() => undefined)
+    feed.cancel(id)
+    await waitFor(() => events.some((e) => e.type === 'run_ended' && e.sessionId === id))
+
+    expect(await feed.resume!(id)).toBe('awaiting_hitl')
+    const reasked = [...events].reverse().find((e) => e.type === 'hitl')
+    if (!reasked || reasked.type !== 'hitl') throw new Error('question was not re-asked')
+    expect(reasked.prompt).toBe('继续吗')
+
+    feed.respond(reasked.id, JSON.stringify({ action: 'select', selected: [] }))
+    await waitFor(() => events.some((e) => e.type === 'hitl_resolved' && e.id === reasked.id))
+    feed.cancel(id)
+    await feed.dispose!()
+  })
+
+  /**
+   * `session(id)` yields on `loadSession`. A run started during that await owns
+   * the conversation; adopting the file afterwards would abort it.
+   */
+  it('does not adopt the file over a run that started during the read', async () => {
+    const { feed, dir } = await setup()
+    const events: AgentEvent[] = []
+    feed.subscribe((e) => events.push(e))
+    const id = feed.newSession!()
+    const first = waitFor(() => events.some((e) => e.type === 'run_ended' && e.sessionId === id))
+    feed.run('first', { sessionId: id })
+    await first
+    await waitFor(async () => {
+      try {
+        await readFile(join(dir, 'sessions', `${id}.jsonl`))
+        return true
+      } catch {
+        return false
+      }
+    })
+
+    const loading = feed.session!(id)
+    feed.run('second', { sessionId: id })
+    const loaded = await loading
+    expect(loaded).not.toBeNull()
+    await waitFor(
+      () => events.filter((e) => e.type === 'run_ended' && e.sessionId === id).length >= 2,
+    )
+    expect(events.some((e) => e.type === 'interrupted' && e.sessionId === id)).toBe(false)
+    await feed.dispose!()
+  })
+
+  it('stores a cancelled turn as interrupted, so a restart can resume it', async () => {
+    const { feed, dir } = await setup()
+    const events: AgentEvent[] = []
+    feed.subscribe((e) => events.push(e))
+    const id = feed.newSession!()
+    const started = waitFor(() => events.some((e) => e.type === 'block' && e.sessionId === id))
+    feed.run('stop me halfway', { sessionId: id })
+    await started
+    feed.cancel(id)
+    await waitFor(() => events.some((e) => e.type === 'run_ended' && e.sessionId === id))
+
+    let status = ''
+    for (let i = 0; i < 40; i += 1) {
+      try {
+        const first = (await readFile(join(dir, 'sessions', `${id}.jsonl`), 'utf8')).split('\n')[0]
+        status =
+          (JSON.parse(first ?? '{}') as { meta?: { run?: { status?: string } } }).meta?.run
+            ?.status ?? ''
+      } catch {
+        /* the save chain is still writing */
+      }
+      if (status === 'interrupted') break
+      await wait(50)
+    }
+    expect(status).toBe('interrupted')
+    // And the in-memory checkpoint still knows the turn can be continued.
+    expect(await feed.resume!(id)).toBe('started')
+    feed.cancel(id)
     await feed.dispose!()
   })
 })

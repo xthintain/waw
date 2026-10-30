@@ -21,7 +21,9 @@ import { describe, expect, it } from 'vitest'
 import { WEB_EVENT_CARRIERS } from '../src/feed/events.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const SHARED_TYPES = join(HERE, '..', '..', 'packages', 'shared-types', 'src', 'index.ts')
+// `src/index.ts` is a barrel (`export *` per domain); the event union itself
+// lives in its domain file, which is what this test has to scan.
+const SHARED_TYPES = join(HERE, '..', '..', 'packages', 'shared-types', 'src', 'agent-events.ts')
 
 /** Every `type: '<name>'` in the `AgentStreamEvent` union, in declaration order. */
 function webEventNames(): string[] {
@@ -29,7 +31,7 @@ function webEventNames(): string[] {
   const start = source.indexOf('export type AgentStreamEvent =')
   expect(
     start,
-    'AgentStreamEvent must remain declared in shared-types/src/index.ts',
+    'AgentStreamEvent must remain declared in shared-types/src/agent-events.ts',
   ).toBeGreaterThan(-1)
   const end = source.indexOf('export type AgentControlMessage', start)
   expect(end, 'AgentControlMessage must follow AgentStreamEvent').toBeGreaterThan(start)

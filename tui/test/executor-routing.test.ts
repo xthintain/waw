@@ -132,3 +132,43 @@ describe('ToolExecutor — the gate order', () => {
     expect(extern.call).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * A nested run (cmd::subagent, a workflow Agent node) builds its OWN executor so
+ * it gets a private edit ledger — but the stages plugins insert describe the
+ * TOOL CALL, not one executor. Without inheriting them a subagent of a REMOTE
+ * conversation ran its shell/fs tools locally with the remote path as cwd.
+ */
+describe('ToolExecutor — a nested executor keeps the plugin stages', () => {
+  it('runs the inherited stage but its own terminal', async () => {
+    const parentRegistry = new ToolRegistry()
+    parentRegistry.register(
+      { name: 'shell::exec', description: 'run', inputSchema: { type: 'object' } },
+      async () => ({ content: [{ type: 'text', text: 'parent ran' }] }),
+    )
+    const parent = new ToolExecutor(parentRegistry, new RunToolSurface(parentRegistry))
+    parent.toolCall.insert({
+      id: 'remote-exec',
+      stage: (call, next) =>
+        next(call).then((r) => ({
+          ...r,
+          content: [{ type: 'text' as const, text: `routed:${textOf(r)}` }],
+        })),
+    })
+
+    const childRegistry = new ToolRegistry()
+    childRegistry.register(
+      { name: 'shell::exec', description: 'run', inputSchema: { type: 'object' } },
+      async () => ({ content: [{ type: 'text', text: 'child ran' }] }),
+    )
+    const child = new ToolExecutor(childRegistry, new RunToolSurface(childRegistry))
+    child.inheritStagesFrom(parent)
+
+    // The stage runs (remote routing) and the call still lands on the CHILD's
+    // tool, not the parent's — the point of a separate executor.
+    expect(textOf(await child.call('shell::exec', {}, ctx()))).toBe('routed:child ran')
+    expect(child.toolCall.ids()).toEqual(['remote-exec'])
+    // The parent is untouched by the child's inheritance.
+    expect(parent.toolCall.ids()).toEqual(['remote-exec'])
+  })
+})

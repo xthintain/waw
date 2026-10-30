@@ -130,7 +130,11 @@ export const presentPlugin: BundledPlugin = {
       // Web validates before parking (buildPresentHitl): count caps, https-only
       // urls, a dataUrl whitelist, file stat + byte caps. Fail for the same
       // reasons a web model would read — the run never parks on a bad call.
-      const built = buildPresentRequest(args, host.paths.workspaceRoot)
+      const built = buildPresentRequest(
+        args,
+        ctx.workspaceRoot ?? host.paths.workspaceRoot,
+        ctx.sessionId,
+      )
       if (!built.ok) return textResult(built.error, true)
       if (!host.present) {
         return jsonResult(
