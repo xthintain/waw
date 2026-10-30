@@ -7,7 +7,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-NODE_BIN="${NODE_BIN:-/home/xthintain/.nvm/versions/node/v26.3.1/bin/node}"
+NODE_BIN="${NODE_BIN:-$(command -v node || echo /usr/bin/node)}"
 # unit 模板里写死的历史仓库路径（搬家后由此校正到当前 ROOT）
 UNIT_STALE_ROOT="/home/xthintain/projects/webui-agent-workspace"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"

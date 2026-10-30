@@ -10,8 +10,9 @@ DEPLOY_DIR=/tmp/waw-deploy
 LOG="$DEPLOY_DIR/deploy-run.log"
 PIDF="$DEPLOY_DIR/deploy.pid"
 UNIT=waw-deploy-once
-NODE_BIN="${NODE_BIN:-/home/xthintain/.nvm/versions/node/v26.3.1/bin/node}"
+NODE_BIN="${NODE_BIN:-$(command -v node || echo /usr/bin/node)}"
 NODE_DIR="$(dirname "$NODE_BIN")"
+PNPM_DIR="$(dirname "$(command -v pnpm 2>/dev/null || echo /usr/local/bin/pnpm)")"
 
 mkdir -p "$DEPLOY_DIR"
 
@@ -41,7 +42,7 @@ if command -v systemd-run >/dev/null 2>&1; then
     --working-directory="$ROOT" \
     --property="StandardOutput=append:${LOG}" \
     --property="StandardError=append:${LOG}" \
-    --setenv="PATH=${NODE_DIR}:${ROOT}/node_modules/.bin:/usr/local/bin:/usr/bin:/bin" \
+    --setenv="PATH=${NODE_DIR}:${PNPM_DIR}:${ROOT}/node_modules/.bin:/usr/local/bin:/usr/bin:/bin" \
     --setenv="NODE_BIN=${NODE_BIN}" \
     --setenv="HOME=${HOME}" \
     --setenv="XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
