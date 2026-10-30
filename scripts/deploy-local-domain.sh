@@ -8,6 +8,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NODE_BIN="${NODE_BIN:-/home/xthintain/.nvm/versions/node/v26.3.1/bin/node}"
+# unit 模板里写死的历史仓库路径（搬家后由此校正到当前 ROOT）
+UNIT_STALE_ROOT="/home/xthintain/projects/webui-agent-workspace"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 LOGDIR=/tmp/waw-logs
 
@@ -16,6 +18,7 @@ mkdir -p "$LOGDIR" "$UNIT_DIR"
 
 # 保证 pnpm/node 在 PATH（systemd-run / 无登录 shell 时尤其需要）
 NODE_DIR="$(dirname "$NODE_BIN")"
+PNPM_DIR="$(dirname "$(command -v pnpm 2>/dev/null || echo /usr/local/bin/pnpm)")"
 export PATH="${NODE_DIR}:${ROOT}/node_modules/.bin:${PATH:-/usr/bin:/bin}"
 
 if [[ ! -x "$NODE_BIN" ]]; then
@@ -76,7 +79,13 @@ if [[ ! -f "$TSX_CLI" ]]; then
   exit 1
 fi
 for u in waw-postgres.service waw-gateway.service waw-auth-service.service waw-agent-service.service; do
+  # 仓库搬过家：模板里的绝对路径按当前 ROOT 校正，否则 WorkingDirectory 指向
+  # 一个不存在的目录，unit 直接 CHDIR 失败。
+  sed -i "s|$UNIT_STALE_ROOT|$ROOT|g" "$UNIT_DIR/$u"
   sed -i "s|/home/xthintain/.nvm/versions/node/[^/]*/bin/node|${NODE_BIN}|g" "$UNIT_DIR/$u"
+  # 模板里的 PATH 写死了 nvm 目录；换成 node 所在目录 + pnpm 实际安装目录，
+  # 否则 db-serve 里 `spawn pnpm` 找不到（pnpm 装在 ~/.npm-global/bin）。
+  sed -i "s|^Environment=PATH=.*|Environment=PATH=${NODE_DIR}:${PNPM_DIR}:/usr/local/bin:/usr/bin:/bin|" "$UNIT_DIR/$u"
 done
 # waw-postgres: 固定用本仓库 tsx cli
 sed -i "s|ExecStart=.*db-serve|ExecStart=${NODE_BIN} ${TSX_CLI} ${ROOT}/packages/dev-runtime/src/cli.ts db-serve|" "$UNIT_DIR/waw-postgres.service"
@@ -104,7 +113,7 @@ for i in $(seq 1 90); do
     break
   fi
   if ! systemctl --user is-active --quiet waw-postgres.service \
-    && ! systemctl --user is-activating --quiet waw-postgres.service \
+    && [[ "$(systemctl --user show -p ActiveState --value waw-postgres.service)" != "activating" ]] \
     && [[ "$i" -gt 5 ]]; then
     # 已退出且非 activating：提前失败
     break

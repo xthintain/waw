@@ -287,7 +287,7 @@ func (t *httpTransport) sendResponses(frames [][]byte) error {
 
 // serveHTTP: worker over long poll. Reconnects like the daemon's supervisor so a
 // host restart does not require restarting the agent, unless shutdown was asked.
-func serveHTTP(base, token, agentID, workspace string) error {
+func serveHTTP(base, token, agentID, workspace string, roots []string) error {
 	backoff := time.Second
 	for {
 		tr, err := newHTTPTransport(base, token, agentID, workspace)
@@ -303,7 +303,7 @@ func serveHTTP(base, token, agentID, workspace string) error {
 		}
 		backoff = time.Second
 		tr.start()
-		a := newAgent(workspace, token, agentID, tr)
+		a := newAgent(workspace, token, agentID, tr, roots...)
 		err = a.serveReader(tr.nextFrame)
 		tr.close()
 		if err == nil {

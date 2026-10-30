@@ -76,6 +76,10 @@ type frameWriter interface {
 
 type agent struct {
 	workspace string
+	/** 允许访问的根目录集合（第一个是默认工作区）。 */
+	roots     []string
+	/** 执行 shell 的二进制：有 bash 用 bash，没有则退到 sh。 */
+	shell     string
 	token     string
 	agentID   string
 	mu        sync.Mutex
@@ -103,9 +107,12 @@ func (w *wsWriter) WriteFrame(payload []byte) error {
 	return w.conn.WriteMessage(websocket.BinaryMessage, payload)
 }
 
-func newAgent(workspace, token, agentID string, writer frameWriter) *agent {
+func newAgent(workspace, token, agentID string, writer frameWriter, roots ...string) *agent {
+	allowed := normalizeRoots(workspace, roots)
 	return &agent{
 		workspace: workspace,
+		roots:     allowed,
+		shell:     pickShell(),
 		token:     token,
 		agentID:   agentID,
 		cancels:   make(map[string]context.CancelFunc),
@@ -176,6 +183,7 @@ func (a *agent) handle(req request) {
 			"hostname":        host,
 			"workspace":       a.workspace,
 			"agentId":         a.agentID,
+			"roots":           a.roots,
 			"protocolVersion": 4,
 		}})
 	case "exec":
@@ -247,20 +255,26 @@ func (a *agent) handleExec(req request) {
 		a.mu.Unlock()
 	}()
 
-	cmd := exec.CommandContext(ctx, "bash", "-lc", cmdLine)
+	cmd := exec.CommandContext(ctx, a.shell, "-lc", cmdLine)
 	cmd.Dir = cwd
 	stdout, errOut, err := runCapture(cmd)
 	exit := 0
 	if err != nil {
+		// Ask WHY the wait ended BEFORE classifying the error: exec.CommandContext
+		// kills the process on deadline, so a timeout arrives as *exec.ExitError
+		// too — checking it first reported `OK:true, exitCode:-1` and the caller
+		// never learned it had timed out.
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "timeout"})
+			return
+		case errors.Is(ctx.Err(), context.Canceled):
+			_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "cancelled"})
+			return
+		}
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			exit = ee.ExitCode()
-		} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "timeout"})
-			return
-		} else if errors.Is(ctx.Err(), context.Canceled) {
-			_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "cancelled"})
-			return
 		} else {
 			_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
 			return
@@ -404,9 +418,16 @@ func (a *agent) handleRemove(req request) {
 		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
 		return
 	}
-	if path == a.workspace {
-		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "cannot remove workspace root"})
-		return
+	// EVERY configured root is off limits, not just --workspace: `--root /data/ws2`
+	// is a place this agent may work IN, and a recursive remove of the root itself
+	// would wipe the whole tree the operator meant to expose (both sides resolved,
+	// so "rm ." and a symlink to the root are refused too).
+	real := realPath(path)
+	for _, root := range a.roots {
+		if real == realPath(root) {
+			_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "cannot remove root"})
+			return
+		}
 	}
 	if p.Recursive {
 		err = os.RemoveAll(path)
@@ -443,25 +464,93 @@ func (a *agent) handleMove(req request) {
 	_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]string{"from": from, "to": to}})
 }
 
+// normalizeRoots 把 --workspace 与若干 --root 归一成去重后的绝对路径集合。
+// --workspace 永远在集合里，并作为相对路径的基准与默认 cwd。
+func normalizeRoots(workspace string, extra []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(extra)+1)
+	add := func(raw string) {
+		if strings.TrimSpace(raw) == "" {
+			return
+		}
+		path := filepath.Clean(raw)
+		if !filepath.IsAbs(path) {
+			// A relative --root silently widening nothing is a setup mistake the
+			// operator must hear about: the agent would otherwise run with fewer
+			// roots than the command line reads as.
+			fmt.Fprintf(os.Stderr, "[agent] ignoring non-absolute --root %q (roots must be absolute)\n", raw)
+			return
+		}
+		if seen[path] {
+			return
+		}
+		seen[path] = true
+		out = append(out, path)
+	}
+	if filepath.IsAbs(workspace) {
+		add(workspace)
+	}
+	for _, root := range extra {
+		add(root)
+	}
+	if len(out) == 0 && filepath.IsAbs(workspace) {
+		out = append(out, filepath.Clean(workspace))
+	}
+	return out
+}
+
+// insideRoot：cand 等于 root 或位于其下。
+//
+// 用 filepath.Rel 而不是 "root + 分隔符" 前缀比较：前缀法在 Windows 盘符根
+//（C:\）上会拼出双分隔符，把该根下的所有路径都当成越界；Rel 还会把卷不同的
+// 路径判为错误（越界），这正是我们要的。
+func insideRoot(cand, root string) bool {
+	rel, err := filepath.Rel(root, cand)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && !filepath.IsAbs(rel)
+}
+
+// realPath 解析符号链接，但对「尚不存在的路径」保留其已存在的祖先。
+//
+// 只做 Clean 的围栏挡不住根内的 symlink 指向根外：写入会顺着链接落到被禁
+// 止的位置。path 本身可能是待创建文件，所以逐步向上找到第一个存在的祖先，
+// 解析它，再把剩余部分拼回去。
+func realPath(path string) string {
+	clean := filepath.Clean(path)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return resolved
+	}
+	parent := filepath.Dir(clean)
+	if parent == clean {
+		return clean
+	}
+	return filepath.Join(realPath(parent), filepath.Base(clean))
+}
+
 func (a *agent) resolveInside(raw string) (string, error) {
 	cand := raw
 	if !filepath.IsAbs(cand) {
 		cand = filepath.Join(a.workspace, cand)
 	}
 	cand = filepath.Clean(cand)
-	ws := filepath.Clean(a.workspace)
-	// Workspace "/" means the whole filesystem; HasPrefix(path, "//") would
-	// incorrectly fence every absolute path.
-	if ws == string(os.PathSeparator) {
-		if !filepath.IsAbs(cand) {
-			return "", errors.New("path outside workspace")
+	real := realPath(cand)
+	for _, root := range a.roots {
+		// Both sides are resolved, so a root that IS a symlink still matches.
+		if insideRoot(real, realPath(root)) {
+			return cand, nil
 		}
-		return cand, nil
 	}
-	if cand != ws && !strings.HasPrefix(cand, ws+string(os.PathSeparator)) {
-		return "", errors.New("path outside workspace")
+	return "", errors.New("path outside allowed roots")
+}
+
+// pickShell：远端不保证有 bash（Alpine 等精简镜像只有 sh）。
+func pickShell() string {
+	if _, err := exec.LookPath("bash"); err == nil {
+		return "bash"
 	}
-	return cand, nil
+	return "sh"
 }
 
 func (a *agent) writeResponse(resp response) error {
@@ -474,7 +563,7 @@ func (a *agent) writeResponse(resp response) error {
 	return a.writer.WriteFrame(b)
 }
 
-func dialAndServe(wsURL, token, agentID, workspace string) error {
+func dialAndServe(wsURL, token, agentID, workspace string, roots []string) error {
 	u, err := url.Parse(wsURL)
 	if err != nil {
 		return err
@@ -502,7 +591,7 @@ func dialAndServe(wsURL, token, agentID, workspace string) error {
 		return err
 	}
 
-	a := newAgent(workspace, token, agentID, &wsWriter{conn: conn})
+	a := newAgent(workspace, token, agentID, &wsWriter{conn: conn}, roots...)
 	return a.serveWS(conn)
 }
 

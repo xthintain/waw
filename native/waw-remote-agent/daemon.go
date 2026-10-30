@@ -20,6 +20,7 @@ import (
 // daemonConfig：daemon 启动参数（由 main 传入）。
 type daemonConfig struct {
 	workspace string
+	roots     []string
 	token     string
 	agentID   string
 	// dialWS / dialHTTP：二选一。WS 是 web 平台的逆连方式；HTTP 长轮询是 TUI host。
@@ -355,6 +356,9 @@ func (d *daemon) startWorker(self string) error {
 		"--workspace", d.cfg.workspace,
 		"--token", d.cfg.token,
 		"--agent-id", d.cfg.agentID,
+	}
+	for _, root := range d.cfg.roots {
+		args = append(args, "--root", root)
 	}
 	// worker 与控制面用同一种传输，否则 daemon 与 worker 会各自连一个平面。
 	if d.cfg.dialHTTP != "" {

@@ -11,6 +11,8 @@ import (
 
 func main() {
 	workspace := flag.String("workspace", "", "workspace root (required)")
+	var roots stringList
+	flag.Var(&roots, "root", "additional allowed root (repeatable); --workspace is always allowed")
 	token := flag.String("token", "", "auth token (required)")
 	agentID := flag.String("agent-id", "", "stable agent id (required for --dial-ws)")
 	dialWS := flag.String("dial-ws", "", "dial control plane WebSocket URL (web 平台逆连)")
@@ -45,6 +47,7 @@ func main() {
 		// daemon 模式：常驻 supervisor，派生 worker 子进程，自身以 <agentId>:daemon 连控制面
 		if err := runDaemon(daemonConfig{
 			workspace: ws,
+			roots:     roots,
 			token:     *token,
 			agentID:   id,
 			dialWS:    strings.TrimSpace(*dialWS),
@@ -57,7 +60,7 @@ func main() {
 		return
 	case *daemonWorker:
 		// worker 子进程（由 daemon 派生）：以 <agentId> 连控制面，走常规工具面
-		if err := serveToolAgent(ws, *token, id, strings.TrimSpace(*dialWS), strings.TrimSpace(*dialHTTP)); err != nil {
+		if err := serveToolAgent(ws, roots, *token, id, strings.TrimSpace(*dialWS), strings.TrimSpace(*dialHTTP)); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -65,7 +68,7 @@ func main() {
 	}
 
 	// 兼容旧调用：无 --daemon / --daemon-worker，直接作为 worker 运行
-	if err := serveToolAgent(ws, *token, id, strings.TrimSpace(*dialWS), strings.TrimSpace(*dialHTTP)); err != nil {
+	if err := serveToolAgent(ws, roots, *token, id, strings.TrimSpace(*dialWS), strings.TrimSpace(*dialHTTP)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -74,16 +77,26 @@ func main() {
 // serveToolAgent：worker 主体。--dial-http 走 TUI host 长轮询；--dial-ws 逆连 web
 // 平台；都没有则走 stdio（SSH 管道场景）。两者同时给以 --dial-http 为准，并在
 // 启动时明说，避免用户以为另一个配置生效了。
-func serveToolAgent(ws, token, agentID, dialWS, dialHTTP string) error {
+// stringList 是 repeatable 的字符串 flag（--root a --root b）。
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+
+func (s *stringList) Set(value string) error {
+	*s = append(*s, value)
+	return nil
+}
+
+func serveToolAgent(ws string, roots []string, token, agentID, dialWS, dialHTTP string) error {
 	if dialHTTP != "" {
 		if dialWS != "" {
 			fmt.Fprintln(os.Stderr, "[agent] both --dial-ws and --dial-http given; using --dial-http")
 		}
-		return serveHTTP(dialHTTP, token, agentID, ws)
+		return serveHTTP(dialHTTP, token, agentID, ws, roots)
 	}
 	if dialWS != "" {
-		return dialAndServe(dialWS, token, agentID, ws)
+		return dialAndServe(dialWS, token, agentID, ws, roots)
 	}
-	a := newAgent(ws, token, agentID, &stdioWriter{w: os.Stdout})
+	a := newAgent(ws, token, agentID, &stdioWriter{w: os.Stdout}, roots...)
 	return a.serveStdio(os.Stdin)
 }
