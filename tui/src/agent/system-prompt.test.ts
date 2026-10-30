@@ -39,6 +39,17 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('不要输出 Markdown 表格')
   })
 
+  it('requires the body structure: conclusion first, at most two heading levels', () => {
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(p).toContain('正文结构')
+    expect(p).toContain('结论先行')
+    expect(p).toContain('标题最多两级')
+    expect(p).toContain('一段一意')
+    // The terminal cannot draw them, so the contract must not ask for them.
+    expect(p).toContain('不要用 Markdown 表格')
+    expect(p).toContain('不要用 ASCII 箭头')
+  })
+
   it('requires the three-part end note and forbids mid-run body text', () => {
     const p = buildSystemPrompt({ workspaceRoot: '/ws' })
     expect(p).toContain('对话输出规范')
