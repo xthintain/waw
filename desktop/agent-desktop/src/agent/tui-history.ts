@@ -1,5 +1,5 @@
 import type { ChatMessage, ToolCard, ThinkingPart } from '../types'
-import { isLlmSwitchNote } from './meta-notes'
+import { isSwitchNote } from './meta-notes'
 import type { TuiStreamBlock } from './tui-types'
 
 /** Map TUI session blocks → desktop chat messages for /resume（对齐 web 块语义）。 */
@@ -81,7 +81,7 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
       }
       case 'meta': {
         finishThinking()
-        if (block.err || !isLlmSwitchNote(block.text)) {
+        if (block.err || !isSwitchNote(block.text)) {
           ensureAssistant().text += `\n（${block.err ? '错误' : '提示'}）${block.text}\n`
         }
         break

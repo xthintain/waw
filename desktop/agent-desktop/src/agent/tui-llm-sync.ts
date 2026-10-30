@@ -169,13 +169,26 @@ export function setSessionModelResolver(fn: (() => string | null) | null): void 
 
 /**
  * Reads the active conversation's explicit reasoning binding, or null when it
- * follows the app-wide default. The host keeps ONE effort for the process, so
+ * follows the app-wide default. The host keeps an effort PER conversation, and
  * without this every conversation would inherit whichever one was set last.
  */
 let resolveSessionReasoning: (() => ReasoningEffort | null) | null = null
 
 export function setSessionReasoningResolver(fn: (() => ReasoningEffort | null) | null): void {
   resolveSessionReasoning = fn
+}
+
+/**
+ * The conversation whose settings a sync is for.
+ *
+ * `/reasoning` is session-scoped on the host, so a push without an id would
+ * retarget whichever conversation the host happens to hold active — usually
+ * not the one the user just changed.
+ */
+let resolveActiveSession: (() => string | null) | null = null
+
+export function setActiveSessionResolver(fn: (() => string | null) | null): void {
+  resolveActiveSession = fn
 }
 
 /** Session binding wins; otherwise the app-wide default. */
@@ -188,19 +201,29 @@ export function reasoningForSession(sessionId: string): ReasoningEffort {
   return getSessionReasoning(sessionId) ?? toReasoningEffort(getAppSettings().reasoning)
 }
 
+/** Dedupe key: effort is per conversation, so a global "last" would skip A after B. */
+export function reasoningPushKey(sessionId: string | null, effort: ReasoningEffort): string {
+  return `${sessionId ?? '*'}:${effort}`
+}
+
 /**
- * Push the conversation's intended effort to the host and wait for it to land.
+ * Push a conversation's intended effort to the host and wait for it to land.
  *
  * Callers `await` this before starting a run and after switching conversations:
- * the host applies one effort per process, so the run must not start on the
- * previous conversation's tier. Pass `effort` to target a conversation other
- * than the one on screen (the send path may outlive a switch).
+ * the run must not start on the previous conversation's tier. `sessionId`
+ * targets a conversation other than the one on screen (the send path may
+ * outlive a switch); omitted, it resolves the active one.
  */
-export async function syncActiveReasoningToHost(effort?: ReasoningEffort): Promise<void> {
-  const desired = effort ?? desiredReasoning()
-  if (desired === lastPushedReasoning) return
-  lastPushedReasoning = desired
-  await tuiSetReasoning(desired)
+export async function syncActiveReasoningToHost(
+  effort?: ReasoningEffort,
+  sessionId?: string,
+): Promise<void> {
+  const sid = sessionId ?? resolveActiveSession?.() ?? null
+  const desired = effort ?? (sid ? reasoningForSession(sid) : desiredReasoning())
+  const key = reasoningPushKey(sid, desired)
+  if (key === lastPushedReasoning) return
+  lastPushedReasoning = key
+  await tuiSetReasoning(desired, sid ?? undefined)
 }
 
 /** True when the active conversation pinned a different model than the host's. */
@@ -276,7 +299,12 @@ async function pullHostIntoHub(): Promise<void> {
   // blanket app default that would overwrite a per-conversation choice.
   if (!reasoningBootstrapped) {
     reasoningBootstrapped = true
-    lastPushedReasoning = toReasoningEffort(snap.reasoning)
+    // Seed the dedupe with what the host already has, for THIS conversation,
+    // so the sync below is a no-op unless the conversation pinned another tier.
+    lastPushedReasoning = reasoningPushKey(
+      resolveActiveSession?.() ?? null,
+      toReasoningEffort(snap.reasoning),
+    )
     await syncActiveReasoningToHost()
   }
 
@@ -319,7 +347,12 @@ export function startTuiLlmSync(): () => void {
     onEvent: (event) => {
       if (event.type !== 'metrics') return
       const reasoning = event.metrics.reasoning
-      if (typeof reasoning === 'string') lastPushedReasoning = toReasoningEffort(reasoning)
+      if (typeof reasoning === 'string') {
+        // Metrics describe the conversation that produced them; record the
+        // stamp under that id so another conversation's sync is not skipped.
+        const owner = typeof event.sessionId === 'string' ? event.sessionId : null
+        lastPushedReasoning = reasoningPushKey(owner, toReasoningEffort(reasoning))
+      }
       const model = typeof event.metrics.model === 'string' ? event.metrics.model : null
       if (!model) return
       const hubBefore = getLlmHub()

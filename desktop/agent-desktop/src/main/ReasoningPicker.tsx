@@ -105,8 +105,7 @@ export function ReasoningPicker() {
     setOpen(false)
     // Don't retarget a run another conversation owns — that would change its
     // effort mid-flight. The switch effect re-asserts this value later.
-    // The host holds one effort; another chat's in-flight turn owns it.
-    if (!anotherSessionRunning(state, session.id)) void syncActiveReasoningToHost(next)
+    if (!anotherSessionRunning(state, session.id)) void syncActiveReasoningToHost(next, session.id)
   }
 
   const disabled = active != null && active.reasoningEnabled === false

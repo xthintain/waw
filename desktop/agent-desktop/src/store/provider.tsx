@@ -27,6 +27,7 @@ import { dispatchTuiAgentEvent } from '../agent/tui-feed-map'
 
 import { messagesFromTuiBlocks } from '../agent/tui-history'
 import {
+  setActiveSessionResolver,
   setSessionModelResolver,
   setSessionReasoningResolver,
   startTuiLlmSync,
@@ -243,6 +244,9 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         const id = activeSessionRef.current
         return id ? getSessionReasoning(id) : null
       })
+      // `/reasoning` is session-scoped on the host: the sync must name the
+      // conversation it is for, never whichever one the host last ran.
+      setActiveSessionResolver(() => activeSessionRef.current)
       stopSync = startTuiLlmSync()
       unsubTui = subscribeTuiHost({
         onEvent: (event) => {
@@ -335,6 +339,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       stopSync()
       setSessionModelResolver(null)
       setSessionReasoningResolver(null)
+      setActiveSessionResolver(null)
     }
   }, [])
 

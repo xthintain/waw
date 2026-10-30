@@ -2,7 +2,7 @@ import type { Dispatch } from 'react'
 import type { SessionGoal, SessionPlan } from '@waw/shared-types'
 import type { Action } from '../store'
 import type { TuiAgentEvent, TuiStreamBlock } from './tui-types'
-import { isLlmSwitchNote } from './meta-notes'
+import { isSwitchNote } from './meta-notes'
 import { clearPendingHitl, setPendingHitl } from './hitl-store'
 import { appendStreamText, appendStreamThinking, takeStream } from './stream-store'
 import { notifyPluginsUpdated } from './host-events'
@@ -321,11 +321,11 @@ function applyBlock(
         })
         return
       }
-      // Model/config switches are routine bookkeeping: the picker already shows
-      // the new target, and appending `（提示）llm → …（下一轮生效）` to the
-      // assistant bubble repeated on every switch. Real meta (errors, degraded
-      // modules, plugin failures) still surfaces.
-      if (!block.err && isLlmSwitchNote(block.text)) return
+      // Model/reasoning switches are routine bookkeeping: the pickers already
+      // show the new target, and appending `（提示）llm → …` / `（提示）reasoning
+      // → …` to the assistant bubble repeated on every switch. Real meta
+      // (errors, degraded modules, plugin failures) still surfaces.
+      if (!block.err && isSwitchNote(block.text)) return
       dispatch({
         type: 'assistant-text-append',
         sessionId: sid,

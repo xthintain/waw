@@ -188,10 +188,10 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
         await activateModel(boundModel)
       }
       await syncActiveModelToHost()
-      // Same for reasoning: the host holds one effort, so it must be this
-      // conversation's before the request leaves. Target `liveId` explicitly —
-      // the user may have switched chats while resume was in flight.
-      await syncActiveReasoningToHost(reasoningForSession(liveId))
+      // Same for reasoning: the host applies it per conversation, so it must be
+      // this conversation's before the request leaves. Target `liveId`
+      // explicitly — the user may have switched chats while resume was in flight.
+      await syncActiveReasoningToHost(reasoningForSession(liveId), liveId)
       const ran = await tuiRun(text, attachments.map((item) => item.id).filter(Boolean), liveId)
       if (ran.id && ran.id !== liveId) {
         dispatch({ type: 'rebase-session-id', fromId: liveId, toId: ran.id })
@@ -251,7 +251,7 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
           await activateModel(boundModel)
         }
         await syncActiveModelToHost()
-        await syncActiveReasoningToHost(reasoningForSession(sessionId))
+        await syncActiveReasoningToHost(reasoningForSession(sessionId), sessionId)
         const res = await tuiRegenerate(sessionId)
         if (!res.ok) {
           // Scoped to THIS conversation: an unscoped `running: false` clears
@@ -396,10 +396,10 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             return
           }
           if (tui.kind === 'reasoning') {
-            // Bind to this conversation, not to the process-wide counter the
-            // host happens to hold — otherwise the next switch inherits it.
+            // Bind to this conversation, not to whatever the host last touched
+            // — otherwise the next switch inherits it.
             setSessionReasoning(session.id, toReasoningEffort(tui.effort))
-            void syncActiveReasoningToHost()
+            void syncActiveReasoningToHost(undefined, session.id)
             replyLocal(session.id, text, `reasoning → ${tui.effort}（本会话）`)
             return
           }

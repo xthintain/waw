@@ -368,8 +368,14 @@ export async function tuiCompact(): Promise<TuiCompactResult> {
   return post<TuiCompactResult>('/compact')
 }
 
-export async function tuiSetReasoning(effort: string): Promise<boolean> {
-  const r = await post('/reasoning', { effort })
+/**
+ * Set the effort for one conversation.
+ *
+ * The host keeps an effort PER session; sending no id would land on whichever
+ * conversation the host last touched, so the caller's id travels with it.
+ */
+export async function tuiSetReasoning(effort: string, sessionId?: string): Promise<boolean> {
+  const r = await post('/reasoning', { effort, ...(sessionId ? { sessionId } : {}) })
   return r.ok
 }
 

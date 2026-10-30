@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildHostLlmPatch,
   hostPushStamp,
+  reasoningPushKey,
   sameHostPush,
   selectPushModel,
   type HostPushModel,
@@ -94,5 +95,15 @@ describe('buildHostLlmPatch', () => {
     expect(selectPushModel(models, active.id, bound.id)?.id).toBe(bound.id)
     expect(selectPushModel(models, active.id, null)?.id).toBe(active.id)
     expect(selectPushModel(models, active.id, 'missing')?.id).toBe(active.id)
+  })
+})
+
+describe('reasoningPushKey', () => {
+  it('scopes the dedupe to the conversation, not the process', () => {
+    // Two chats on the same tier must both be pushed: the host stores an effort
+    // per session, so "already sent low" says nothing about the other chat.
+    expect(reasoningPushKey('a', 'low')).not.toBe(reasoningPushKey('b', 'low'))
+    expect(reasoningPushKey('a', 'low')).toBe(reasoningPushKey('a', 'low'))
+    expect(reasoningPushKey(null, 'low')).not.toBe(reasoningPushKey('a', 'low'))
   })
 })
