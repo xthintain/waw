@@ -30,15 +30,15 @@ const MD_CLASS =
   'markdown-body max-w-none text-left font-[family-name:var(--font-body)] text-[16px] font-normal leading-[27px] text-[var(--color-ink)] break-normal ' +
   '[&_p]:my-0 [&_p+p]:mt-[14px] [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 ' +
   '[&_ul]:my-[14px] [&_ol]:my-[14px] [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 ' +
-  '[&_li]:my-1 [&_li]:indent-0 [&_li]:leading-[27px] [&_li]:[overflow-wrap:break-word] [&_li]:[word-break:normal] ' +
+  '[&_li]:my-[4px] [&_li]:indent-0 [&_li]:leading-[27px] [&_li]:[overflow-wrap:break-word] [&_li]:[word-break:normal] ' +
   '[&_h1]:mt-[40px] [&_h2]:mt-[40px] [&_h3]:mt-[16px] [&_h1]:mb-[14px] [&_h2]:mb-[14px] [&_h3]:mb-[10px] ' +
   '[&_h1]:text-[24px] [&_h1]:leading-[34px] [&_h2]:text-[24px] [&_h2]:leading-[34px] [&_h3]:text-[18px] [&_h3]:leading-[28px] ' +
   '[&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold ' +
   '[&_pre]:my-[14px] [&_pre]:overflow-x-auto [&_pre]:rounded-[11px] [&_pre]:bg-[var(--color-ink)] [&_pre]:p-3 [&_pre]:text-[12.5px] [&_pre]:leading-[21px] [&_pre]:text-[#f7efe6] ' +
   // 行内 code 样式在 components.code 上设置，避免 break-all 拆词
   '[&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-inherit [&_pre_code]:whitespace-pre ' +
-  '[&_table]:my-[14px] [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-[var(--color-line)] [&_td]:border [&_td]:border-[var(--color-line)] [&_th]:bg-[var(--color-panel)] [&_th]:px-2 [&_th]:py-2 [&_td]:px-2 [&_td]:py-2 [&_th]:text-left [&_th]:text-[12px] [&_td]:text-[14px] [&_td]:leading-[20px] ' +
-  '[&_blockquote]:my-[14px] [&_blockquote]:border-l-4 [&_blockquote]:border-[var(--color-line-strong)] [&_blockquote]:pl-3 [&_blockquote]:pr-4 [&_blockquote]:text-[16px] [&_blockquote]:leading-[28px] [&_blockquote]:text-[var(--color-ink-muted)] ' +
+  '[&_table]:my-[14px] [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-[var(--color-line)] [&_td]:border [&_td]:border-[var(--color-line)] [&_th]:bg-[var(--color-panel)] [&_th]:px-[8px] [&_th]:py-[8px] [&_td]:px-[8px] [&_td]:py-[8px] [&_th]:text-left [&_th]:text-[12px] [&_td]:text-[14px] [&_td]:leading-[20px] ' +
+  '[&_blockquote]:my-[14px] [&_blockquote]:border-l-4 [&_blockquote]:border-[var(--color-line-strong)] [&_blockquote]:pl-[12px] [&_blockquote]:pr-[16px] [&_blockquote]:text-[16px] [&_blockquote]:leading-[28px] [&_blockquote]:text-[var(--color-ink-muted)] ' +
   '[&_.footnotes]:mt-[14px] [&_.footnotes]:text-[12px] [&_.footnotes]:leading-[18px] [&_.footnotes]:text-[var(--color-ink-muted)] ' +
   '[&_a]:text-[var(--color-accent)] [&_a]:underline [&_img]:my-2 [&_img]:max-h-64 [&_img]:rounded'
 
