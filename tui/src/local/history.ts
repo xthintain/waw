@@ -1,6 +1,6 @@
 // local/history.ts — session JSONL store under configDir/sessions.
 import { createReadStream } from 'node:fs'
-import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
@@ -175,15 +175,22 @@ async function readFirstLine(filePath: string): Promise<string | null> {
   }
 }
 
-/** Full rewrite of every line (each LLM round). */
+/** Full rewrite of every line (each LLM round).
+ *
+ * Written to a sibling temp file and renamed into place. The transcript is
+ * rewritten whole every round, so a `writeFile` straight onto it left a window
+ * where a reader (resume, list/sync in another feed) — or a crash — saw a
+ * truncated session. `rename` within a directory is atomic, and the `.tmp`
+ * suffix keeps the half-written file out of `listSessions` (which only takes
+ * `*.jsonl`).
+ */
 export async function saveSession(configDir: string, session: SessionFile): Promise<void> {
   const dir = sessionsDir(configDir)
   await mkdir(dir, { recursive: true })
-  await writeFile(
-    pathFor(configDir, session.meta.id),
-    encodeLines(session.meta, session.messages, session.blocks),
-    'utf8',
-  )
+  const target = pathFor(configDir, session.meta.id)
+  const tmp = `${target}.tmp`
+  await writeFile(tmp, encodeLines(session.meta, session.messages, session.blocks), 'utf8')
+  await rename(tmp, target)
 }
 
 export async function listSessions(configDir: string): Promise<SessionMeta[]> {
