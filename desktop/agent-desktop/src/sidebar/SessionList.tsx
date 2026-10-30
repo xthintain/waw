@@ -20,20 +20,31 @@ import { ProjectIcon } from './ProjectIcon'
 import { RemoteIcon } from './RemoteIcon'
 import { SidebarArrange } from './SidebarArrange'
 
-/** Path / host under the project name (last two path segments, or remote host). */
-function projectWhere(location: string, kind: 'local' | 'remote'): string {
+/** Path / host under the project name (last two path segments, or remote host).
+ *
+ * Split into parents and leaf so the segment that actually names this project
+ * can carry the ink while its parents stay quiet — two checkouts of the same
+ * repo differ only in the leaf.
+ */
+function projectWhereParts(
+  location: string,
+  kind: 'local' | 'remote',
+): { parents: string | null; leaf: string } {
+  const fallback = kind === 'remote' ? '远程工作区' : '本地工作区'
   const raw = location.trim()
-  if (!raw) return kind === 'remote' ? '远程工作区' : '本地工作区'
+  if (!raw) return { parents: null, leaf: fallback }
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
     const rest = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
-    return rest.split(/[/?#]/)[0] || raw
+    return { parents: null, leaf: rest.split(/[/?#]/)[0] || raw }
   }
   const parts = raw
     .replace(/[/\\]+$/, '')
     .split(/[/\\]/)
     .filter(Boolean)
-  if (parts.length >= 2) return parts.slice(-2).join('/')
-  return parts[0] || (kind === 'remote' ? '远程工作区' : '本地工作区')
+  if (parts.length >= 2) {
+    return { parents: parts.slice(-2, -1).join('/'), leaf: parts[parts.length - 1] ?? fallback }
+  }
+  return { parents: null, leaf: parts[0] || fallback }
 }
 
 export function SessionList() {
@@ -76,18 +87,19 @@ export function SessionList() {
             prefs.showArchived,
           )
           const open = expanded.has(project.id)
+          const where = projectWhereParts(project.location, project.kind)
+          const hasActive = sessions.some((session) => session.id === state.activeSessionId)
           return (
             <UiSlot key={project.id} id="sidebar.project">
               <div
-                className={
-                  project.archived
-                    ? open
-                      ? 'project-block archived'
-                      : 'project-block archived collapsed'
-                    : open
-                      ? 'project-block'
-                      : 'project-block collapsed'
-                }
+                className={[
+                  'project-block',
+                  open ? '' : 'collapsed',
+                  project.archived ? 'archived' : '',
+                  hasActive ? 'active' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               >
                 <div
                   className={`group project-head${project.kind === 'remote' ? ' remote-kind' : ''}${
@@ -110,14 +122,11 @@ export function SessionList() {
                       setProjectExpanded(project.id, !open)
                     }}
                   >
-                    <span className="project-chevron" aria-hidden>
-                      <ChevronIcon />
-                    </span>
                     <span
                       className={`project-mark${project.kind === 'remote' ? ' remote' : ''}`}
                       title={project.kind === 'remote' ? '远程工作区' : '本地工作区'}
                     >
-                      {project.kind === 'remote' ? <RemoteIcon /> : <ProjectIcon />}
+                      {project.kind === 'remote' ? <RemoteIcon /> : <ProjectIcon open={open} />}
                       {project.kind === 'remote' ? <i className="live" /> : null}
                     </span>
                     <span className="group-meta">
@@ -127,14 +136,19 @@ export function SessionList() {
                           {project.name}
                         </span>
                         {project.archived ? <span className="tag">已归档</span> : null}
+                      </span>
+                      <span className="group-sub">
+                        <span className="group-where" title={project.location || undefined}>
+                          {where.parents ? (
+                            <span className="group-where-parents">{where.parents}/</span>
+                          ) : null}
+                          <span className="group-where-leaf">{where.leaf}</span>
+                        </span>
                         {sessions.length > 0 ? (
                           <span className="session-count" title={`${sessions.length} 条对话`}>
                             {sessions.length}
                           </span>
                         ) : null}
-                      </span>
-                      <span className="group-where" title={project.location || undefined}>
-                        {projectWhere(project.location, project.kind)}
                       </span>
                     </span>
                   </button>
@@ -275,22 +289,5 @@ function SessionRunStatus({
         <span className="row-run-time">{formatDuration(Math.max(0, now - startedAt))}</span>
       ) : null}
     </span>
-  )
-}
-
-function ChevronIcon() {
-  return (
-    <svg
-      width="12"
-      height="12"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M6 3.5 11 8 6 12.5" />
-    </svg>
   )
 }
