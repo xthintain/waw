@@ -141,6 +141,9 @@ waw-tui
 - **落盘的是合并后的块，不是原始 delta**：内核的 `blocks` 是**逐 delta 一条**（实时渲染需要，reducer 边画边合并），但快照经 `agent/snapshot.ts` 的 `coalesceBlocks()` 合并后再写盘——否则一次回答会写成几十条块行（实测：764 字曾写成 56 条）。
 - **启动是全新对话**——**刻意不自动恢复**。打开旧转写是主动行为（`/resume`），绝不能是启动副作用：否则 CLI 一开就顶着上一条对话，旧内容会被误当成当前会话。`feed.sessions()` / `feed.session()` 只为 `/resume` 这条路径存在。（注：推倒重建前的旧实现曾 `bootstrap()` 自动恢复最近会话，2026-09-16 按产品决定改为不恢复。）
 - **`/resume` 列出**可恢复会话（一 session 一行，按 `updatedAt` 倒序，最多 10 条）；**`/resume <id>` 直接打开**，id 不存在时报 `no session "<id>"` 而非静默失败。
+- **HITL 的归属**：`respond(id, answer, sessionId?)` 按「谁持有这个问题」路由——先找 `pending` 里有该 id 的会话，再找 checkpoint 里记着该问题的会话，最后才回落到 active。省略 sessionId 不会再把答案送到前台会话。
+- **取消不吞问题**：取消一个停在提问上的回合会保留 `hitl`（checkpoint 状态记为 `interrupted`）。`resume` 遇到带 `hitl` 的 checkpoint 会重新提问而不是继续跑，稍后 `respond` 仍接受这个答案；旧行为是两者都丢掉，history 尾部留下悬空 `tool_calls`。
+- **`newSession({ stopActive:false })`**：HTTP 的 `POST /new-session` 用它，新建对话不会停掉别的会话正在跑的回合；终端 `/new` 仍默认停止当前会话（`stopActive` 默认 true）。
 - reducer 只记录 `resumeRequested`（读文件是 I/O，由 App 执行——与 `quitRequested` 同一分工）；文件存取经 `Feed.sessions()` / `Feed.session()` 这条缝，App 不直接碰文件系统。
 - `restore` 会清掉旧会话的视图态（scroll / palette / 待答 HITL / turn 时钟），保留 layout 与 metrics（它们描述工作区与模型，没变）。
 - 标题 = 首条用户消息前 40 字符（取**首个非空行**，空标题回落 `(untitled)`——标题占一行列表项，内嵌换行会把行折断）。
@@ -208,8 +211,8 @@ per-agent token（每次 poll / reply 都校验，故第二个进程抢不走已
 # host
 WAW_TUI_REMOTE_HUB_TOKEN=secret pnpm --filter @waw/tui host   # http://127.0.0.1:5191
 
-# worker（工具面）
-waw-remote-agent --workspace /srv/app --token secret --agent-id pod-a \
+# worker（工具面）：--workspace 是默认根，--root 可重复追加允许根
+waw-remote-agent --workspace /srv/app --root /srv/other --token secret --agent-id pod-a \
   --dial-http http://127.0.0.1:5191
 
 # daemon（命令面 + 监督 worker）
@@ -220,6 +223,9 @@ waw-remote-agent --daemon --workspace /srv/app --token secret --agent-id pod-a \
 - 模型侧工具 `misc::remote_agent_daemon{agentId, action(status|stop|start|restart)}` 由 `remote`
   模块提供，经 hub 发到 `<agentId>:daemon`（30s 超时）。**desktop 模式注册该工具；CLI 没有
   接入面，只声明模块**（`/modules` 里能看到它，但不会给模型一个必然失败的入口）。
+- **工作区按会话绑定**：`POST /workspace { sessionId, location }` 只改该会话的远程根（`tui/src/agent/remote-binding.ts` 的 map）；本地项目发送空 location 只清自己的绑定。每轮 run 在启动时取本会话的根，工具调用按请求带 `cwd`，并发对话不再共享/覆盖同一个全局工作区。
+- **一个 agent 可服务多个根**：`--workspace` 永远是默认根与相对路径基准，`--root <abs>`（可重复）追加允许根；请求里的 `cwd`/路径必须落在任一允许根内，否则返回 `path outside allowed roots`。
+- **shell 回退**：`exec` 优先 `bash -lc`，镜像里没有 bash（Alpine 等）时自动用 `sh -lc`。
 - 断线处理：worker 退避重连；daemon 的 worker 回收宽限期仍是 `--idle-stop`（默认 30m）。
 - 与 `--dial-ws` 并存时以 `--dial-http` 为准，并在 stderr 明说。
 

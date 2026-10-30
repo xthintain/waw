@@ -1,6 +1,6 @@
 # 项目定制规范：WebUI AI Agent 工作区
 
-> 本文件依据《通用项目原则规范》（Q1–Q74 + M1–M3）固化本项目所有技术决策。
+> 本文件依据《通用项目原则规范》（Q1–Q89 + M1–M3）固化本项目所有技术决策。
 > 每项决策记录：决策内容 + 来源（Q 编号 / 用户设定 / Q73 调研）+ 理由（必须询问项与调研项必填）。
 > 冲突时以 M1 完整优先级链为准：**安全 > 生产可用性门槛（生态稳定 Q73 > 可调试与日志 Q72 > 构建轻量 Q71）> 性能 = 体验 > 开发便利**。
 
@@ -186,7 +186,7 @@ skill 不再外链 `~/.claude/skills/<name>`，改为**整体复制到项目本�
 
 ## 六、查阅指引
 
-- 本规范母本：`~/.claude/plugins/.../project-scaffold/skills/project-scaffold/reference/`（Q1–Q74 + M1–M3）。
+- 本规范母本：`~/.claude/plugins/cache/general-project-template/nova-assistant/<版本>/skills/nova-assistant/reference/`（Q1–Q89 + M1–M3；`<版本>` 随插件升级变化，用 `find ~/.claude/plugins -path '*nova-assistant*/reference/00-index.md'` 定位，条目以 `00-index.md` 为准）。
 - 遇到新决策点：先 Grep 母本定位条目（`Grep "Q55" path=...`），按条目类型（固定默认 / 必须询问 / 用户输入）处理；母本未覆盖按 M3 泛化原则网络研究后补全。
 - 所有架构更改走 Q74 Workflow：计划 → 确认 → 执行 → 验证；大改前用 `codemap blast-radius --ref main .` 评估影响面。
 

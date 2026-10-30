@@ -34,7 +34,8 @@
     "smoke:format": "node scripts/format-smoke.mjs",
     "prepare": "husky",
     "build:bdy-core": "bash native/bdy-core/build.sh",
-    "build:bdy-core:win": "pwsh -NoProfile -ExecutionPolicy Bypass -File native/bdy-core/build.ps1"
+    "build:bdy-core:win": "pwsh -NoProfile -ExecutionPolicy Bypass -File native/bdy-core/build.ps1",
+    "smoke:remote-agent": "bash scripts/smoke-remote-agent.sh"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.5.0",

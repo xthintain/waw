@@ -46,7 +46,7 @@ pnpm workspace（`pnpm-workspace.yaml`：`services/*` `web` `tui` `packages/*`�
 | `packages/dev-runtime`       | **跨平台本地编排**（非 Docker）：嵌入式 Postgres 二进制 + 多服务子进程 + 单入口 :8787 反代（`runtime-state` `proxy` `processes`）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `packages/logger`            | `@waw/logger`：pino + Nest logging interceptor + 循环落盘（http.interceptor）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `native/waw-remote-agent`    | Go 远端无 UI 工具面：worker（stdio / WS 逆连 `--dial-ws` / HTTP 长轮询 `--dial-http`）与 daemon 双进程 supervisor（两种远端传输任选，worker 继承 daemon 的选择）；不调 LLM、不持 API Key                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `native/bdy-core`            | **工程树内核**（Go，模块名 `baiduyunStorage`，无 CLI）：百度网盘版本存储 + 本地内容寻址仓库 `bdynd`。agent-service spawn `dist/bdy-core`，走 stdin/stdout 4 字节大端长度前缀 JSON-RPC；无独立端口/systemd unit。详见下节                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `native/bdy-core`            | **工程树内核**（Go，模块名 `baiduyunStorage`，无 CLI）：百度网盘版本存储 + 本地内容寻址仓库 `bdynd`。agent-service spawn `native/bdy-core/dist/bdy-core`，走 stdin/stdout 4 字节大端长度前缀 JSON-RPC；无独立端口/systemd unit。详见下节                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `desktop/`                   | **非 pnpm workspace 成员，三个并列子项目**：`vscode`（vendor 的微软 VS Code 上游 clone + web-agent 集成，npm 工具链）、`agent-desktop`（Tauri 2 + Vite/React 桌面壳，后端取 TUI `kernelFeed` :5191）、`backend`（从 agent-service 拆出的 `@desktop/*` 能力包，尚不可运行）。根 `pnpm -r` **不覆盖**这三个目录；构建/测试/风格规则见 `desktop/CLAUDE.md` 与 `desktop/vscode/AGENTS.md`。**其中 `src/vs/platform/webAgent/`（21 文件）+ `src/vs/workbench/contrib/webAgent/`（7 文件）+ `src/vs/platform/agentHost/node/webAgent*.ts` 是本项目自研代码**（工具注册表/工具契约、memory/plan/goal 工具、workspace fs 工具、进程与 worktree 管理、模型与设置视图），叠加在上游 VS Code 上。改这些文件等于改上游树，注意与上游 diff 和后续 rebase 成本。根 ESLint 只纳入上述 webAgent 子树，其余上游目录被 ignore |
 | `scripts/`                   | 部署（`deploy-local-domain*.sh` `restart-backend.sh`）、smoke（`*-smoke.mjs`）、win（见下）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `tools/pdb/`                 | **非 workspace 成员**的 pwsh + node-pty 交互式 CLI 调试器（ConPTY 整屏快照/回放）；自带 `package-lock.json`，需在其目录单独 `npm install`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -75,7 +75,7 @@ agent-service（`services/agent-service/src`）按 `api / business / shared / co
 - **stdout 专用于 RPC 帧**，Go 侧只能在 stderr 打 pino 形 JSON 日志（`service=bdy-core`），Node 侧按白名单过滤后才转存。
 - **跨存储一致性靠 restore saga**：`<root>/.bdynd/agent-restore-saga.json` 维护 `prepared → conversation_committed → native_committed` 三阶段，跨越 `.bdynd` 文件与 conversation memory；重启后 `tree.restore.recover` 决定补完或回滚。恢复期间拒绝 snapshot/add/netdisk 写。
 - 快照本地持久化后立即返回，网盘上传后台串行；同步审计落 `.bdynd/timeline/index.sqlite` 的 `sync_audit` 表。
-- 构建：`pnpm build:bdy-core`（产物 `dist/bdy-core`，可用 `BDY_CORE_BIN` 覆盖）。Go 测试不在 `pnpm test` 内：`go -C native/bdy-core test ./...`。
+- 构建：`pnpm build:bdy-core`（产物 `native/bdy-core/dist/bdy-core`，可用 `BDY_CORE_BIN` 覆盖）。Go 测试不在 `pnpm test` 内：`go -C native/bdy-core test ./...`。
 - **信任边界**：`--token` 会被传递但 Go 侧 `handle` 不校验，安全性依赖「只有本机 agent-service 能 spawn 该子进程」，不要把 bdy-core 暴露成网络服务。
 
 ## 请求与运行链路（新增功能落点）
@@ -115,7 +115,7 @@ pnpm --filter @waw/shared-types build && pnpm --filter @waw/llm-compat build  # 
 pnpm lint / pnpm typecheck / pnpm format:check
 pnpm deploy:domain                 # 本机生产部署（systemd user，见下；非用户明确要求不得执行）
 pnpm build:remote-agent            # 原生 Go 远端 agent（native/waw-remote-agent/build.sh）
-pnpm build:bdy-core                # 原生 Go 工程树内核（native/bdy-core/build.sh → dist/bdy-core）
+pnpm build:bdy-core                # 原生 Go 工程树内核（native/bdy-core/build.sh → native/bdy-core/dist/bdy-core）
 go -C native/bdy-core test ./...   # Go 侧测试（不在 pnpm test 范围内）
 pnpm smoke:slash | smoke:stream | smoke:compress | smoke:format   # 端到端 smoke 脚本
 pnpm --filter @waw/tui start      # 独立 CLI agent（需交互式终端；先 build；无后端依赖）
@@ -184,7 +184,7 @@ Agent 执行任务时，工具调用必须走**真正的 function-call / tool-ca
 
 ## 编码规则与本机约定
 
-- 本仓库硬性工程规则（分层职责、文件 ≤800/1000 行、测试要求、统一配置/日志/错误处理等）见用户全局 `~/.claude/CLAUDE.md`；运行时/端口/排查规则见 `AGENTS.md`（冲突时以更严格者为准）。
+- 本仓库硬性工程规则以本文件为准（用户全局 `~/.claude/CLAUDE.md` 只放语言与环境约定，不含工程规则）：分层职责见「分层职责（Q9）」，文件 ≤800 行 / 硬上限 1000 与命名分类见「文件命名与目录分类」，统一日志 `@waw/logger` 与错误处理见「技术决策摘要」；运行时/端口/排查规则见 `AGENTS.md`（冲突时以更严格者为准）。
 - **双环境**：Linux（Fedora，fish）+ systemd user 部署；另有 Windows 11 + pwsh 单机路径（`scripts/win/`，无第三方依赖，MJS + PS1），Windows 上勿当 Linux 用 systemd。终端命令按当前 shell 调整；项目内 shell 脚本以 bash 为准，Windows 用对应 `.ps1`/`.mjs`。
 - **ESLint 硬规则**：禁止裸 `console`（用 `@waw/logger` / 前端 `web/src/shared/logger.ts`；仅 `main.ts`、`config/`、CLI、smoke 脚本例外）、禁止 `any`、禁止绝对路径与 `@/` `~/` 别名 import（一律相对路径或 `@waw/*` 包名）。`desktop/vscode` 只 lint 自研 webAgent 子树。
 - 排查 Bug 走 `AGENTS.md`「问题排查铁律」：先定性再定位、codemap 追依赖、沿链路逐层核实、证据支撑结论、修复后复现验证；上下文/运行态问题必须同时查服务端与前端两侧。
@@ -205,7 +205,13 @@ Agent 执行任务时，工具调用必须走**真正的 function-call / tool-ca
 
 ## 母本规范
 
-决策依据是《通用项目原则规范》（Q1–Q74 + M1–M3）。遇到新决策点：先 Grep 母本定位条目（`Grep "Q55" path=...`，母本在 `~/.claude/plugins/.../project-scaffold/skills/project-scaffold/reference/`），按条目类型处理；母本未覆盖按 M3 泛化原则网络研究后补全。
+决策依据是《通用项目原则规范》（条款 Q1–Q89 + M1–M3，条目以母本 `00-index.md` 为准）。母本随 nova-assistant 插件安装，路径带版本号、升级会变：
+
+```
+~/.claude/plugins/cache/general-project-template/nova-assistant/<版本>/skills/nova-assistant/reference/
+```
+
+定位时不要写死版本：`find ~/.claude/plugins -path '*nova-assistant*/reference/00-index.md'`。遇到新决策点：先 Grep 母本定位条目（`Grep "Q55" path=<reference 目录>`），按条目类型（固定默认 / 必须询问 / 用户输入 / 门槛）处理；母本未覆盖按 M3 泛化原则网络研究后补全。
 
 ## 分层职责（Q9）
 
@@ -215,6 +221,36 @@ Agent 执行任务时，工具调用必须走**真正的 function-call / tool-ca
 | business（service）               | 业务逻辑、事务                    | 不处理 HTTP 格式           |
 | shared（logger/middleware/guard） | 横切关注点                        | 不含业务逻辑               |
 | config                            | 从环境/Nacos 读取配置             | —                          |
+
+## 文件命名与目录分类（必须遵守）
+
+目标：**只读路径就能判断「这是什么、属于哪一层/哪块界面、改动会不会外溢」**。项目的可塑造性来自「新增东西总有明确归属」，可读性来自「同类东西总在同一处」。新建文件前先回答：它属于哪个业务域或哪块界面？答不上来就先补分类，不要新建 `misc/`、`utils.ts`、`helpers.ts`、`common.ts` 这类无主文件/目录。
+
+**通用**
+
+- 文件名一律 kebab-case（`session-run.service.ts`、`use-stick-to-bottom.ts`）；React 组件用 PascalCase 且与文件同名（`ToolRow.tsx`、`SettingsPanel.tsx`）。
+- 一个文件一个职责；单文件 ≤800 行（硬上限 1000），超了按职责拆，不要按行数硬切。
+- 测试与被测模块同名 `*.test.ts`，放同目录或该包的 `test/`（以各包 vitest 配置为准）。
+- 目录名表达「哪一层 / 哪块界面」，不表达技术栈，也不要用 `new/`、`old/`、`tmp/`、`v2/`、`backup/` 这类临时语义目录进主干。
+
+**后端（`services/*`、`packages/*`、`native/*`）**
+
+- 先分层（api / business / shared / config，见上节 Q9），层内再**按业务域一个目录**：目录名就是域（`session/`、`plugin-hub/`、`llm-hub/`、`bdy/`）。
+- 文件名 `<域>-<职责>.ts`，Nest 构件的层后缀固定：`*.controller.ts` / `*.gateway.ts` / `*.service.ts` / `*.tools.ts` / `*.guard.ts`；纯领域工具不带后缀放进所属域目录，不要跨域堆放。
+- 横切件（logger、redis、action-queue、jwt、ws-auth）进 `shared/`；跨服务/跨端契约一律 `@waw/shared-types`，业务域之间不互相 import 具体实现。
+- Go 侧沿用 `native/<项目>/cmd|internal` 布局，一个 RPC 方法族一个文件，与 `main.go` 的分发表一一对应。
+
+**前端（`web/`、`tui/`、`desktop/agent-desktop/`）**
+
+- **按界面区块分类，不按控件类型堆平**：`components/<区块>/`（`chat/`、`engineering-tree/`、`settings/`、`sidebar/`、`main/`）、页面进 `pages/`、状态进 `stores/`（`<域>.store.ts`）、接口进 `services/`、纯函数进 `lib/`、hook 用 `useXxx.ts`。
+- 一个区块的组件、样式、子组件放同一目录；跨区块复用的才上移。插件/工具类代码只进 `plugins/`、`tools/`、`plugin/`，不混进界面组件目录。
+- **CSS 按布局拆分**：一个界面区块一个文件（`styles/sidebar.css`、`styles/composer.css`、`overlays/settings-panel.css`）；入口 `styles.css` / `overlays.css` 只做 `@import` 排顺序，不写规则。拆分/搬迁**不得改选择器、类名、CSS 变量和文件先后顺序** —— 插件覆盖与主题依赖这些（约定见 `desktop/agent-desktop/src/styles.css` 头注释）。
+- 样式入口的加载顺序也是规则的一部分：主壳 → 浮层 → 专注模式/外壳，新增样式表按归属插入对应位置，不要追加到末尾图省事。
+
+**例外与搬迁**
+
+- 框架/上游约定优先（`desktop/vscode` 上游树、`*.plugin.mjs` 由插件契约固定、Nest/Prisma 生成物）。
+- 既有结构合理时不要为了整齐而搬迁；确实需要目录重构，按 Q74 先给计划（影响面、涉及的 import、回滚方式），确认后再动。
 
 ## 文档地图
 
