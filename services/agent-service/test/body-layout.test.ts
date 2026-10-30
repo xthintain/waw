@@ -1,0 +1,42 @@
+/**
+ * 正文版式契约：system 里必须有规则，完整规格由 ui::layout_spec 按需取。
+ *
+ * 规则与规格分开是刻意的——规格（元素 → 字号/行高/用法）体积大，只在写长回答
+ * 时有用；常驻 system 会让每轮都付这份 token。
+ */
+import { describe, expect, it } from 'vitest'
+import { AGENT_SYSTEM_PROMPT } from '../src/agents/agent-system-prompt'
+import { BODY_LAYOUT_GUIDE, BODY_LAYOUT_RULES, BODY_LAYOUT_SPEC } from '../src/agents/body-layout'
+import {
+  LAYOUT_SPEC_TOOL,
+  layoutSpecHandler,
+  layoutSpecTool,
+} from '../src/business/tools/layout-spec.tool'
+
+describe('body layout contract', () => {
+  it('is injected into the agent system prompt', () => {
+    expect(AGENT_SYSTEM_PROMPT).toContain(BODY_LAYOUT_RULES)
+  })
+
+  it('requires the parts the layout depends on', () => {
+    for (const rule of ['结论先行', '标题最多三级', '一段一意', '表格', 'mermaid', '来源']) {
+      expect(BODY_LAYOUT_RULES).toContain(rule)
+    }
+  })
+
+  it('keeps the spec out of the always-on prompt', () => {
+    expect(AGENT_SYSTEM_PROMPT).not.toContain('## 版式规格')
+    expect(BODY_LAYOUT_SPEC).toContain('H2 标题')
+    expect(BODY_LAYOUT_SPEC).toContain('Mermaid 图')
+  })
+
+  it('exposes the whole contract through the tool', async () => {
+    expect(layoutSpecTool.name).toBe(LAYOUT_SPEC_TOOL)
+    expect(layoutSpecTool.source).toBe('builtin')
+    const result = await layoutSpecHandler({}, { requestId: 'test' } as never)
+    const text = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
+    expect(text).toBe(BODY_LAYOUT_GUIDE)
+    expect(text).toContain('正文版式')
+    expect(text).toContain('版式规格')
+  })
+})

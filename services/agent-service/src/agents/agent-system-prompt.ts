@@ -1,4 +1,5 @@
 import { layerLogger } from '../shared/logger'
+import { BODY_LAYOUT_RULES } from './body-layout'
 
 const log = layerLogger('agent-system-prompt', 'run', 'basic')
 
@@ -29,6 +30,8 @@ export const AGENT_SYSTEM_PROMPT = `你是 WebUI Agent 工作区的 AI 助手，
 - 短回复 1–3 段即可，避免无意义重复与过长铺垫。
 - 代码、命令、路径用反引号或 fenced code block；不要整段回复包进代码块。
 - 流式输出时仍须遵守上述换行与列表规则；emoji 后若接正文请换行。
+
+${BODY_LAYOUT_RULES}
 
 ## 工具
 - 仅在需要时调用工具；详见 system 中「内置工具」与「扩展工具目录」章节。

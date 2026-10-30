@@ -8,6 +8,7 @@ import { datetimeHandler, datetimeTool } from './datetime.tool'
 import { echoHandler, echoTool } from './echo.tool'
 import { humanInputHandler, humanInputTool } from './human-input.tool'
 import { presentHandler, presentTool } from './present.tool'
+import { layoutSpecHandler, layoutSpecTool } from './layout-spec.tool'
 import { httpFetchHandler, httpFetchTool } from './http-fetch.tool'
 import { webSearchHandler, webSearchTool } from './web-search.tool'
 import { shellExecHandler, shellExecTool, registerShellExecTool } from './shell-exec.tool'
@@ -101,6 +102,7 @@ export function registerBuiltinTools(
   wrap(browserUseTool, browserUseHandler)
   wrap(humanInputTool, humanInputHandler)
   wrap(presentTool, presentHandler)
+  wrap(layoutSpecTool, layoutSpecHandler)
   registerBdyNetdiskTools(registry, opts?.bdy)
   if (opts?.llmHub) {
     registerListModelsTool(registry, opts.llmHub)
