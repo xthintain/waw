@@ -36,6 +36,10 @@ export type TuiStreamBlock =
       callId?: string
       /** SyntaxGuard / LineCountGuard reports, on the finished block only. */
       hooks?: ToolHookReport[]
+      /** The model turn's reasoning behind this call (the card's "think" beat). */
+      thinking?: string
+      /** Wall span of that reasoning, stamped by the kernel's run loop. */
+      thinkingMs?: number
     }
   | { kind: 'close'; label?: string; live?: boolean }
   | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }

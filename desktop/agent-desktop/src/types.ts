@@ -27,12 +27,22 @@ export type ToolCard = {
   args: string
   result: string
   surface: Surface
+  /** Executor wall time, as the kernel measured it (finished blocks only). */
+  durationMs?: number
   /**
    * Post-tool hook reports (SyntaxGuard / LineCountGuard). The desktop is the
    * only surface of the TUI kernel, so the chips here are that kernel's
    * equivalent of the web agent's `result.hooks` row on a tool card.
    */
   hooks?: ToolHookReport[]
+  /**
+   * The reasoning beat that led to this call: the model's thinking since the
+   * previous tool call. The two-beat card shows this or the call, never both
+   * at once; parallel calls share one beat, a round without reasoning has none.
+   */
+  thinking?: string
+  /** Wall-clock length of that beat, when the live stream saw its first delta. */
+  thinkingMs?: number
 }
 
 /** 对齐 web AssistantThinkingBlock */
@@ -84,6 +94,8 @@ export type Step =
       args: string
       result: string
       surface: Surface
+      /** Demo only: the reasoning beat the two-beat card shows beside the call. */
+      thinking?: string
     }
 
 export type Session = {

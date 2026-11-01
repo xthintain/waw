@@ -1,0 +1,1164 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>工具执行卡 · 三种形态</title>
+    <style>
+      :root {
+        --ink: #1c212b;
+        --muted: #5c6572;
+        --faint: #8a929e;
+        --paper: #f7f9fc;
+        --surface: #fff;
+        --rule: #e3e8ef;
+        --accent: #2c5f97;
+        --ok: #22724e;
+        --err: #b42318;
+        --warn: #a15c00;
+        --think: #f2f6fb;
+        --think-rule: #c9d7e8;
+        --think-fg: #2a4a6e;
+        --mono: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+        font-family: 'Noto Sans CJK SC', 'Segoe UI', sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 36px 48px 80px;
+        background: #090a0c;
+        color: #f2f3f5;
+      }
+      h1 {
+        margin: 0 0 10px;
+        font-size: 20px;
+        font-weight: 600;
+      }
+      .lead {
+        margin: 0 0 6px;
+        max-width: 780px;
+        color: #8b919c;
+        font-size: 14px;
+        line-height: 1.65;
+      }
+      .lead code {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: #b9c1cd;
+      }
+
+      /* —— 版板骨架 —— */
+      .sec {
+        margin-top: 44px;
+      }
+      .sec-head {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+        margin-bottom: 6px;
+      }
+      .sec-key {
+        display: inline-grid;
+        place-items: center;
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: #1b1f26;
+        color: #d7dde6;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .sec-head h2 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .sec-note {
+        margin: 0 0 16px 34px;
+        max-width: 760px;
+        color: #8b919c;
+        font-size: 13px;
+        line-height: 1.65;
+      }
+      .stage {
+        margin-left: 34px;
+        width: 760px;
+        padding: 26px 28px 30px;
+        border-radius: 14px;
+        background: #fbfcfe;
+        color: var(--ink);
+      }
+      /* A 是「现状」：它的颜色是硬编码的浅色，深色主题下不会跟着变。这里如实展示，
+         不当成缺陷来修——它正是 B/C 用 token 的理由。 */
+      .stage.dark .card-a {
+        background: #f7f9fc;
+        border-color: #e3e8ef;
+        color: #1c212b;
+        --ink: #1c212b;
+        --muted: #5c6572;
+        --faint: #8a929e;
+      }
+      .stage.dark {
+        background: #12161c;
+        color: #e6eaf0;
+        --ink: #e6eaf0;
+        --muted: #9aa3b2;
+        --faint: #6f7886;
+        --paper: #1a2029;
+        --surface: #1a2029;
+        --rule: #2e3847;
+        --accent: #6ea8e0;
+        --ok: #3dba7e;
+        --err: #e0897f;
+        --warn: #d6a45e;
+        --think: #1c2736;
+        --think-rule: #3a4d66;
+        --think-fg: #b7cce4;
+      }
+      .col {
+        display: grid;
+        gap: 18px;
+      }
+      .case {
+        display: grid;
+        grid-template-columns: 84px minmax(0, 1fr);
+        gap: 14px;
+        align-items: start;
+      }
+      .case-label {
+        padding-top: 6px;
+        color: var(--faint);
+        font-size: 11px;
+        line-height: 1.5;
+        text-align: right;
+      }
+      .case-label b {
+        display: block;
+        color: var(--muted);
+        font-weight: 600;
+      }
+
+      /* —— 共用：工具名 / 计时 / 状态点 —— */
+      .tname {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--faint);
+      }
+      .ttime {
+        font-variant-numeric: tabular-nums;
+        font-size: 11px;
+        color: var(--faint);
+      }
+
+      /* ================= A · 现状卡 ================= */
+      .card-a {
+        border: 1px solid var(--rule);
+        border-radius: 12px;
+        background: var(--paper);
+        overflow: hidden;
+      }
+      .a-head {
+        display: grid;
+        grid-template-columns: 22px minmax(0, 1fr) auto;
+        gap: 8px;
+        align-items: center;
+        width: 100%;
+        padding: 8px 10px;
+        border: 0;
+        background: transparent;
+        font: inherit;
+        color: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      .a-chevron {
+        display: grid;
+        place-items: center;
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: rgb(20 28 40 / 0.06);
+        color: var(--muted);
+        font-size: 11px;
+        transition: transform 160ms ease;
+      }
+      .card-a.open .a-chevron {
+        transform: rotate(180deg);
+      }
+      .a-main {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        min-width: 0;
+      }
+      .a-action {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .a-badge {
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+      }
+      .a-badge.ok {
+        background: #dcfce7;
+        color: #166534;
+      }
+      .a-badge.run {
+        background: #fef3c7;
+        color: #92400e;
+      }
+      .a-badge.err {
+        background: #fee2e2;
+        color: #991b1b;
+      }
+      .a-cmd {
+        grid-column: 2;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .card-a.open .a-head.has-sub .a-chevron {
+        grid-row: 1 / span 2;
+      }
+      .a-hooks {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        padding: 0 10px 8px;
+      }
+      .a-body {
+        display: none;
+        gap: 8px;
+        padding: 0 12px 10px;
+        border-top: 1px solid rgb(0 0 0 / 0.05);
+      }
+      .card-a.open .a-body {
+        display: grid;
+      }
+      .a-block-toggle {
+        padding: 6px 0 2px;
+        border: 0;
+        background: transparent;
+        font: inherit;
+        font-size: 12px;
+        color: var(--muted);
+        cursor: pointer;
+      }
+      .a-pre {
+        margin: 0;
+        max-height: 130px;
+        overflow: auto;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: rgb(255 255 255 / 0.75);
+        font-family: var(--mono);
+        font-size: 12px;
+        color: #2a313c;
+        white-space: pre-wrap;
+        word-break: break-all;
+      }
+
+      /* 印章（A 与 C 共用） */
+      .hook-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .hook-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        max-width: 100%;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        line-height: 1.4;
+      }
+      .hook-chip.pass {
+        background: #dcfce7;
+        color: #166534;
+      }
+      .hook-chip.fail {
+        background: #fee2e2;
+        color: #991b1b;
+      }
+      .hook-chip.skip {
+        background: #eef1f5;
+        color: #5c6570;
+      }
+      .hook-chip b {
+        font-weight: 600;
+      }
+      .hook-chip .inj {
+        font-size: 10px;
+        opacity: 0.7;
+      }
+
+      /* ================= B · 两拍卡 ================= */
+      .card-b {
+        border: 1px solid var(--rule);
+        border-radius: 12px;
+        background: var(--surface);
+        overflow: hidden;
+      }
+      .b-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 10px 7px 8px;
+      }
+      .b-toggle {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        min-width: 0;
+        padding: 2px;
+        border: 0;
+        background: transparent;
+        font: inherit;
+        color: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      .b-caret {
+        align-self: center;
+        color: var(--faint);
+        font-size: 10px;
+        transition: transform 160ms ease;
+      }
+      .card-b.open .b-caret {
+        transform: rotate(90deg);
+      }
+      .b-state {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--ink);
+      }
+      .b-state[data-tone='run'] {
+        color: var(--warn);
+      }
+      .b-state[data-tone='ok'] {
+        color: var(--ok);
+      }
+      .b-state[data-tone='err'] {
+        color: var(--err);
+      }
+      .b-name {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .b-switch {
+        display: inline-flex;
+        padding: 2px;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--rule) 55%, transparent);
+      }
+      .b-switch button {
+        padding: 3px 10px;
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        font: inherit;
+        font-size: 11px;
+        color: var(--muted);
+        cursor: pointer;
+      }
+      .b-switch button.on {
+        background: var(--surface);
+        color: var(--ink);
+        box-shadow: 0 1px 2px rgb(20 28 40 / 0.14);
+      }
+      /* 展开时两拍都在，开关只对折叠态有意义 */
+      .card-b.open .b-switch {
+        display: none;
+      }
+      .b-switch button:focus-visible,
+      .b-toggle:focus-visible,
+      .a-head:focus-visible,
+      .c-head:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      .b-body {
+        display: grid;
+        gap: 0;
+        padding: 0 12px 10px 12px;
+      }
+      .b-stop {
+        position: relative;
+        display: grid;
+        grid-template-columns: 12px minmax(0, 1fr);
+        gap: 10px;
+        padding-bottom: 10px;
+      }
+      .b-stop::before {
+        content: '';
+        position: absolute;
+        left: 5px;
+        top: 14px;
+        bottom: 0;
+        width: 1px;
+        background: var(--rule);
+      }
+      .b-stop:last-of-type::before {
+        display: none;
+      }
+      .b-dot {
+        width: 11px;
+        height: 11px;
+        margin-top: 4px;
+        border: 2px solid var(--rule);
+        border-radius: 50%;
+        background: var(--surface);
+      }
+      /* 环说结果，实心说「当前这一拍」：另一拍即使没被选中，圆环也还带着它的成败。 */
+      .b-stop[data-tone='run'] .b-dot {
+        border-color: var(--warn);
+      }
+      .b-stop[data-tone='ok'] .b-dot {
+        border-color: var(--ok);
+      }
+      .b-stop[data-tone='err'] .b-dot {
+        border-color: var(--err);
+      }
+      .b-stop[data-on='1'] .b-dot {
+        border-color: var(--accent);
+        background: var(--accent);
+      }
+      .b-stop[data-tone='run'][data-on='1'] .b-dot {
+        border-color: var(--warn);
+        background: var(--warn);
+      }
+      .b-stop[data-tone='ok'][data-on='1'] .b-dot {
+        border-color: var(--ok);
+        background: var(--ok);
+      }
+      .b-stop[data-tone='err'][data-on='1'] .b-dot {
+        border-color: var(--err);
+        background: var(--err);
+      }
+      .b-stop-label {
+        margin-bottom: 2px;
+        font-size: 11px;
+        color: var(--faint);
+      }
+      .b-think {
+        padding: 4px 0 4px 10px;
+        border-left: 2px solid var(--think-rule);
+        background: var(--think);
+        border-radius: 0 6px 6px 0;
+        color: var(--think-fg);
+        font-size: 12.5px;
+        line-height: 1.6;
+        white-space: pre-wrap;
+      }
+      .b-call {
+        padding: 2px 0 2px 10px;
+        border-left: 2px solid var(--rule);
+        font-size: 12.5px;
+        line-height: 1.6;
+      }
+      .b-stop[data-tone='run'] .b-call {
+        border-left-color: var(--warn);
+      }
+      .b-stop[data-tone='ok'] .b-call {
+        border-left-color: var(--ok);
+      }
+      .b-stop[data-tone='err'] .b-call {
+        border-left-color: var(--err);
+      }
+      .b-desc {
+        color: var(--ink);
+      }
+      .b-target {
+        margin-top: 2px;
+        font-family: var(--mono);
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+      .b-out {
+        margin-top: 6px;
+        max-height: 110px;
+        overflow: auto;
+        padding: 6px 8px;
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--rule) 42%, transparent);
+        font-family: var(--mono);
+        font-size: 11.5px;
+        color: var(--muted);
+        white-space: pre-wrap;
+        word-break: break-all;
+      }
+      .b-meta {
+        margin-top: 4px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        color: var(--faint);
+      }
+      .b-detail {
+        display: none;
+        padding: 2px 0 0 22px;
+        gap: 8px;
+      }
+      .card-b.open .b-detail {
+        display: grid;
+      }
+
+      /* 折叠态：只留当前那一拍的前两行 */
+      .card-b:not(.open) .b-stop:not([data-on='1']) {
+        display: none;
+      }
+      .card-b:not(.open) .b-think,
+      .card-b:not(.open) .b-desc {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .card-b:not(.open) .b-out,
+      .card-b:not(.open) .b-meta,
+      .card-b:not(.open) .b-stop-label {
+        display: none;
+      }
+      .card-b:not(.open) .b-stop {
+        padding-bottom: 4px;
+      }
+      .card-b:not(.open) .b-stop::before {
+        display: none;
+      }
+
+      /* ================= C · web agent 式 ================= */
+      .card-c {
+        width: fit-content;
+        min-width: 420px;
+        max-width: 100%;
+        border: 1px solid #a7f3d0;
+        border-radius: 12px;
+        background: #ecfdf5;
+        box-shadow: 0 1px 2px rgb(20 28 40 / 0.04);
+        overflow: hidden;
+      }
+      .c-head {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        width: 100%;
+        padding: 10px 12px;
+        border: 0;
+        background: transparent;
+        font: inherit;
+        color: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      .c-icon {
+        font-size: 13px;
+        line-height: 1;
+      }
+      .c-desc {
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--ink);
+      }
+      .c-name {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: #4b5563;
+      }
+      .c-right {
+        margin-left: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .c-badge {
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 11px;
+      }
+      .c-badge.ok {
+        background: #d1fae5;
+        color: #065f46;
+      }
+      .c-badge.run {
+        background: #fef3c7;
+        color: #92400e;
+      }
+      .c-badge.err {
+        background: #fee2e2;
+        color: #991b1b;
+      }
+      .c-chev {
+        color: #6b7280;
+        font-size: 11px;
+        transition: transform 160ms ease;
+      }
+      .card-c.open .c-chev {
+        transform: rotate(180deg);
+      }
+      .c-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        padding: 0 12px 8px;
+      }
+      .c-body {
+        display: none;
+        gap: 6px;
+        padding: 8px 12px 10px;
+        border-top: 1px solid rgb(0 0 0 / 0.06);
+      }
+      .card-c.open .c-body {
+        display: grid;
+      }
+      .c-sec-title {
+        font-size: 11px;
+        color: #4b5563;
+      }
+      .c-pre {
+        margin: 0 0 4px;
+        max-height: 120px;
+        overflow: auto;
+        padding: 7px 9px;
+        border-radius: 7px;
+        background: rgb(255 255 255 / 0.72);
+        font-family: var(--mono);
+        font-size: 11.5px;
+        color: #1f2937;
+        white-space: pre-wrap;
+        word-break: break-all;
+      }
+
+      /* —— 说明与对照 —— */
+      .notes {
+        margin: 16px 0 0 34px;
+        max-width: 760px;
+        color: #8b919c;
+        font-size: 12.5px;
+        line-height: 1.7;
+      }
+      .notes li {
+        margin: 4px 0;
+      }
+      .notes b {
+        color: #c3cad4;
+        font-weight: 600;
+      }
+      table.compare {
+        margin: 44px 0 0 34px;
+        border-collapse: collapse;
+        font-size: 12.5px;
+        color: #aab3bf;
+      }
+      table.compare th,
+      table.compare td {
+        padding: 8px 14px 8px 0;
+        border-bottom: 1px solid #1b1f26;
+        text-align: left;
+        vertical-align: top;
+      }
+      table.compare th {
+        color: #6f7682;
+        font-weight: 500;
+      }
+      @media (max-width: 960px) {
+        body {
+          padding: 24px 20px 60px;
+        }
+        .stage {
+          margin-left: 0;
+          width: 100%;
+          padding: 18px 16px 22px;
+        }
+        .sec-note,
+        .notes,
+        table.compare {
+          margin-left: 0;
+        }
+        .case {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 6px;
+        }
+        .case-label {
+          padding-top: 0;
+          text-align: left;
+        }
+        .case-label b {
+          display: inline;
+          margin-right: 6px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>工具执行卡 · 三种形态</h1>
+    <p class="lead">
+      同一段会话：模型先想了一下，然后改 <code>ToolRow.tsx</code>，写入后 SyntaxGuard /
+      LineCountGuard 各出一份报告。三种卡都默认折叠，点标题行展开。
+    </p>
+
+    <!-- ========== A ========== -->
+    <section class="sec">
+      <div class="sec-head"><span class="sec-key">A</span><h2>现状卡</h2></div>
+      <p class="sec-note">
+        带边框的纸面卡，头部两行：动作描述在上、工具名与命令在下。展开后是参数与结果。稳定、信息全，但每张卡都占一块「面板」，连续多个工具时对话节奏会被切成方块。
+      </p>
+      <div class="stage">
+        <div class="col">
+          <div class="case">
+            <div class="case-label"><b>调用中</b></div>
+            <div class="card-a">
+              <button class="a-head has-sub" type="button">
+                <span class="a-chevron">▾</span>
+                <span class="a-main">
+                  <span class="a-action">把 Inspector 的折叠状态放进 store</span>
+                  <code class="tname">apply_patch</code>
+                </span>
+                <span class="a-badge run">Running</span>
+                <span class="a-cmd">apply_patch src/main/ToolRow.tsx</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="case">
+            <div class="case-label"><b>完成</b></div>
+            <div class="card-a">
+              <button class="a-head has-sub" type="button">
+                <span class="a-chevron">▾</span>
+                <span class="a-main">
+                  <span class="a-action">把 Inspector 的折叠状态放进 store</span>
+                  <code class="tname">apply_patch</code>
+                </span>
+                <span class="a-badge ok">Done</span>
+                <span class="a-cmd">apply_patch src/main/ToolRow.tsx</span>
+              </button>
+              <div class="a-hooks hook-chips" style="padding: 0 10px 8px">
+                <span class="hook-chip pass"><b>SyntaxGuard</b> 通过 <span>无语法错误</span></span>
+                <span class="hook-chip skip"><b>LineCountGuard</b> 通过 <span>412 行 / 上限 800</span></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="case">
+            <div class="case-label"><b>失败</b></div>
+            <div class="card-a">
+              <button class="a-head has-sub" type="button">
+                <span class="a-chevron">▾</span>
+                <span class="a-main">
+                  <span class="a-action">把 Inspector 的折叠状态放进 store</span>
+                  <code class="tname">apply_patch</code>
+                </span>
+                <span class="a-badge err">Error</span>
+                <span class="a-cmd">apply_patch src/main/ToolRow.tsx</span>
+              </button>
+              <div class="a-hooks hook-chips" style="padding: 0 10px 8px">
+                <span class="hook-chip fail"
+                  ><b>SyntaxGuard</b> 问题 <span>第 3 处补丁上下文不匹配</span></span
+                >
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <ul class="notes">
+        <li><b>优势</b>：一眼能看出「哪个工具、做什么、成没成」，失败时红色徽章最先被看到。</li>
+        <li><b>代价</b>：卡片有完整边框与底色，长对话里工具段像一列抽屉；思考过程完全不在卡里，只能回看上面的思考块。</li>
+      </ul>
+    </section>
+
+    <!-- ========== B ========== -->
+    <section class="sec">
+      <div class="sec-head"><span class="sec-key">B</span><h2>两拍卡</h2></div>
+      <p class="sec-note">
+        一次动作有两拍：模型想清楚，然后动手。折叠时只显示当前那一拍，默认停在「调用」，头部可在「思考 / 调用」之间切换；展开时两拍沿一条竖轨连起来，点和线就是这次动作的时间线，开关随之收起。
+      </p>
+      <div class="stage">
+        <div class="col">
+          <div class="case">
+            <div class="case-label"><b>思考中</b></div>
+            <div class="card-b" data-face="think">
+              <div class="b-head">
+                <button class="b-toggle" type="button" aria-expanded="false">
+                  <span class="b-caret">▸</span>
+                  <span class="b-state" data-tone="run">思考中 · 2.4s</span>
+                  <span class="b-name">apply_patch</span>
+                </button>
+                <div class="b-switch" role="group" aria-label="显示哪一拍">
+                  <button type="button" data-face="think" class="on">思考</button>
+                  <button type="button" data-face="tool">调用</button>
+                </div>
+              </div>
+              <div class="b-body">
+                <div class="b-stop" data-stop="think" data-on="1" data-tone="run">
+                  <span class="b-dot"></span>
+                  <div>
+                    <div class="b-stop-label">正在想</div>
+                    <div class="b-think">
+                      钩子已经把报告挂在 result.hooks 上了，但 runner 组块时只看 content，所以这条信息在出块时就丢了。得先让 finished 块带上 hooks，再让 ToolCard 一路透传到 ToolRow。
+                    </div>
+                  </div>
+                </div>
+                <div class="b-stop" data-stop="tool">
+                  <span class="b-dot"></span>
+                  <div>
+                    <div class="b-stop-label">还没开始</div>
+                    <div class="b-call">
+                      <div class="b-desc">把 Inspector 的折叠状态放进 store</div>
+                      <div class="b-target">src/main/ToolRow.tsx</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="b-detail">
+                  <div class="b-meta"><span>工具尚未调用</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="case">
+            <div class="case-label"><b>完成</b><br />折叠</div>
+            <div class="card-b" data-face="tool">
+              <div class="b-head">
+                <button class="b-toggle" type="button" aria-expanded="false">
+                  <span class="b-caret">▸</span>
+                  <span class="b-state" data-tone="ok">完成</span>
+                  <span class="b-name">apply_patch</span>
+                  <span class="ttime">1.2s</span>
+                </button>
+                <div class="b-switch" role="group" aria-label="显示哪一拍">
+                  <button type="button" data-face="think">思考</button>
+                  <button type="button" data-face="tool" class="on">调用</button>
+                </div>
+              </div>
+              <div class="b-body">
+                <div class="b-stop" data-stop="think">
+                  <span class="b-dot"></span>
+                  <div>
+                    <div class="b-stop-label">思考 · 2.4s</div>
+                    <div class="b-think">
+                      钩子已经把报告挂在 result.hooks 上了，但 runner 组块时只看 content，所以这条信息在出块时就丢了。得先让 finished 块带上 hooks，再让 ToolCard 一路透传到 ToolRow。
+                    </div>
+                  </div>
+                </div>
+                <div class="b-stop" data-stop="tool" data-on="1" data-tone="ok">
+                  <span class="b-dot"></span>
+                  <div>
+                    <div class="b-stop-label">调用 · 完成</div>
+                    <div class="b-call">
+                      <div class="b-desc">把 Inspector 的折叠状态放进 store</div>
+                      <div class="b-target">src/main/ToolRow.tsx</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="b-detail">
+                  <div class="hook-chips">
+                    <span class="hook-chip pass"><b>SyntaxGuard</b> 通过 <span>无语法错误</span></span>
+                    <span class="hook-chip skip"><b>LineCountGuard</b> 通过 <span>412 行 / 上限 800</span></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="case">
+            <div class="case-label"><b>完成</b><br />展开</div>
+            <div class="card-b open" data-face="tool">
+              <div class="b-head">
+                <button class="b-toggle" type="button" aria-expanded="true">
+                  <span class="b-caret">▸</span>
+                  <span class="b-state" data-tone="ok">完成</span>
+                  <span class="b-name">apply_patch</span>
+                  <span class="ttime">1.2s</span>
+                </button>
+                <div class="b-switch" role="group" aria-label="显示哪一拍">
+                  <button type="button" data-face="think">思考</button>
+                  <button type="button" data-face="tool" class="on">调用</button>
+                </div>
+              </div>
+              <div class="b-body">
+                <div class="b-stop" data-stop="think">
+                  <span class="b-dot"></span>
+                  <div>
+                    <div class="b-stop-label">思考 · 2.4s</div>
+                    <div class="b-think">
+                      钩子已经把报告挂在 result.hooks 上了，但 runner 组块时只看 content，所以这条信息在出块时就丢了。得先让 finished 块带上 hooks，再让 ToolCard 一路透传到 ToolRow。
+                    </div>
+                  </div>
+                </div>
+                <div class="b-stop" data-stop="tool" data-on="1" data-tone="ok">
+                  <span class="b-dot"></span>
+                  <div>
+                    <div class="b-stop-label">调用 · 完成</div>
+                    <div class="b-call">
+                      <div class="b-desc">把 Inspector 的折叠状态放进 store</div>
+                      <div class="b-target">src/main/ToolRow.tsx</div>
+                      <pre class="b-out">--- a/src/main/ToolRow.tsx
++++ b/src/main/ToolRow.tsx
+@@ -12,6 +12,7 @@
+   const [open, setOpen] = useState(false)
++  const [hooksOpen, setHooksOpen] = useState(false)</pre>
+                    </div>
+                  </div>
+                </div>
+                <div class="b-detail">
+                  <div class="hook-chips">
+                    <span class="hook-chip pass"><b>SyntaxGuard</b> 通过 <span>无语法错误</span></span>
+                    <span class="hook-chip skip"><b>LineCountGuard</b> 通过 <span>412 行 / 上限 800</span></span>
+                  </div>
+                  <div class="b-meta"><span>参数</span><span>1 个文件 · +1 −0</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="case">
+            <div class="case-label"><b>失败</b></div>
+            <div class="card-b" data-face="tool">
+              <div class="b-head">
+                <button class="b-toggle" type="button" aria-expanded="false">
+                  <span class="b-caret">▸</span>
+                  <span class="b-state" data-tone="err">失败</span>
+                  <span class="b-name">apply_patch</span>
+                  <span class="ttime">0.3s</span>
+                </button>
+                <div class="b-switch" role="group" aria-label="显示哪一拍">
+                  <button type="button" data-face="think">思考</button>
+                  <button type="button" data-face="tool" class="on">调用</button>
+                </div>
+              </div>
+              <div class="b-body">
+                <div class="b-stop" data-stop="think">
+                  <span class="b-dot"></span>
+                  <div>
+                    <div class="b-stop-label">思考 · 1.1s</div>
+                    <div class="b-think">先补 hooks 的类型，再改映射，最后才是卡片。</div>
+                  </div>
+                </div>
+                <div class="b-stop" data-stop="tool" data-on="1" data-tone="err">
+                  <span class="b-dot"></span>
+                  <div>
+                    <div class="b-stop-label">调用 · 失败</div>
+                    <div class="b-call">
+                      <div class="b-desc">第 3 处补丁上下文不匹配</div>
+                      <div class="b-target">src/main/ToolRow.tsx</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="b-detail">
+                  <div class="hook-chips">
+                    <span class="hook-chip fail"
+                      ><b>SyntaxGuard</b> 问题 <span>第 3 处补丁上下文不匹配</span>
+                      <span class="inj">已注入</span></span
+                    >
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <ul class="notes">
+        <li><b>优势</b>：思考不再只是「上面那一段」，而是这次动作的第一拍；折叠态一行两行就能读懂这次调用为什么发生。</li>
+        <li><b>代价</b>：头部多一个切换控件；理解它需要用户先接受「一次动作两拍」这个模型。思考很长时折叠态只截两行，要展开看全文。</li>
+      </ul>
+    </section>
+
+    <!-- ========== C ========== -->
+    <section class="sec">
+      <div class="sec-head"><span class="sec-key">C</span><h2>web agent 式</h2></div>
+      <p class="sec-note">
+        与网页端一致：按工具分类着色（这里 <code>fs</code> 是绿色系），图标 + 动作描述做标题，工具名跟在后面，状态与耗时靠右；hook 印章独占一行，展开后是参数 / Hook 详情 / 结果三段折叠。
+      </p>
+      <div class="stage">
+        <div class="col">
+          <div class="case">
+            <div class="case-label"><b>调用中</b></div>
+            <div class="card-c">
+              <button class="c-head" type="button">
+                <span class="c-icon">🗂️</span>
+                <span class="c-desc">把 Inspector 的折叠状态放进 store</span>
+                <code class="c-name">fs::apply_patch</code>
+                <span class="c-right">
+                  <span class="c-badge run">运行中</span>
+                  <span class="c-chev">▾</span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div class="case">
+            <div class="case-label"><b>完成</b><br />展开</div>
+            <div class="card-c open">
+              <button class="c-head" type="button" aria-expanded="true">
+                <span class="c-icon">🗂️</span>
+                <span class="c-desc">把 Inspector 的折叠状态放进 store</span>
+                <code class="c-name">fs::apply_patch</code>
+                <span class="c-right">
+                  <span class="c-badge ok">完成</span>
+                  <span class="ttime">1.2s</span>
+                  <span class="c-chev">▾</span>
+                </span>
+              </button>
+              <div class="c-chips hook-chips">
+                <span class="hook-chip pass"><b>SyntaxGuard</b> 通过 <span>无语法错误</span></span>
+                <span class="hook-chip skip"><b>LineCountGuard</b> 通过 <span>412 行 / 上限 800</span></span>
+              </div>
+              <div class="c-body">
+                <div class="c-sec-title">参数</div>
+                <pre class="c-pre">{ "path": "src/main/ToolRow.tsx", "mode": "patch" }</pre>
+                <div class="c-sec-title">结果</div>
+                <pre class="c-pre">Applied 1 hunk · +1 −0</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <ul class="notes">
+        <li><b>优势</b>：分类颜色让人靠颜色就能扫出「文件、命令、网络」；和网页端是同一套心智，跨端不用重新学。</li>
+        <li><b>代价</b>：彩色底在深色主题里要重新配（网页端没有深色）；宽高随内容浮动，连续多张卡时左边缘不齐。</li>
+      </ul>
+    </section>
+
+    <!-- ========== 深色 ========== -->
+    <section class="sec">
+      <div class="sec-head"><span class="sec-key">◐</span><h2>深色下的折叠态</h2></div>
+      <p class="sec-note">
+        B 全部走 token，深色下不写覆盖规则；A 是现状——它的颜色写死在样式里，深色主题下仍是浅卡（这里如实展示）；C
+        的分类着色需要深色另一套配色。
+      </p>
+      <div class="stage dark">
+        <div class="col">
+          <div class="card-a">
+            <button class="a-head" type="button">
+              <span class="a-chevron">▾</span>
+              <span class="a-main">
+                <span class="a-action">把 Inspector 的折叠状态放进 store</span>
+                <code class="tname">apply_patch</code>
+              </span>
+              <span class="a-badge ok">Done</span>
+            </button>
+          </div>
+          <div class="card-b" data-face="tool">
+            <div class="b-head">
+              <button class="b-toggle" type="button" aria-expanded="false">
+                <span class="b-caret">▸</span>
+                <span class="b-state" data-tone="ok">完成</span>
+                <span class="b-name">apply_patch</span>
+                <span class="ttime">1.2s</span>
+              </button>
+              <div class="b-switch" role="group" aria-label="显示哪一拍">
+                <button type="button" data-face="think">思考</button>
+                <button type="button" data-face="tool" class="on">调用</button>
+              </div>
+            </div>
+            <div class="b-body">
+              <div class="b-stop" data-stop="think">
+                <span class="b-dot"></span>
+                <div>
+                  <div class="b-stop-label">思考</div>
+                  <div class="b-think">先补 hooks 的类型，再改映射，最后才是卡片。</div>
+                </div>
+              </div>
+              <div class="b-stop" data-stop="tool" data-on="1" data-tone="ok">
+                <span class="b-dot"></span>
+                <div>
+                  <div class="b-stop-label">调用</div>
+                  <div class="b-call">
+                    <div class="b-desc">把 Inspector 的折叠状态放进 store</div>
+                    <div class="b-target">src/main/ToolRow.tsx</div>
+                  </div>
+                </div>
+              </div>
+              <div class="b-detail">
+                <div class="hook-chips">
+                  <span class="hook-chip pass"><b>SyntaxGuard</b> 通过</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <table class="compare">
+      <tr>
+        <th>形态</th>
+        <th>折叠态说什么</th>
+        <th>思考在哪</th>
+        <th>适合</th>
+      </tr>
+      <tr>
+        <td>A 现状</td>
+        <td>工具名 + 动作 + 状态</td>
+        <td>卡片外，上面的思考块</td>
+        <td>保持不动，作为基线</td>
+      </tr>
+      <tr>
+        <td>B 两拍</td>
+        <td>当前那一拍（思考或调用）</td>
+        <td>卡片第一拍，可切回</td>
+        <td>想让「为什么调用」留在卡里</td>
+      </tr>
+      <tr>
+        <td>C web</td>
+        <td>分类图标 + 描述 + 状态</td>
+        <td>卡片外</td>
+        <td>跨端一致、靠颜色扫读</td>
+      </tr>
+    </table>
+
+    <script>
+      // 展开 / 折叠
+      document.querySelectorAll('[aria-expanded]').forEach((btn) => {
+        btn.addEventListener('click', (event) => {
+          if (event.target.closest('.b-switch')) return
+          const card = btn.closest('.card-a, .card-b, .card-c')
+          if (!card) return
+          card.classList.toggle('open')
+          btn.setAttribute('aria-expanded', card.classList.contains('open') ? 'true' : 'false')
+        })
+      })
+      // 两拍切换
+      document.querySelectorAll('.b-switch').forEach((group) => {
+        group.querySelectorAll('button').forEach((btn) => {
+          btn.setAttribute('aria-pressed', btn.classList.contains('on') ? 'true' : 'false')
+          btn.addEventListener('click', () => {
+            const card = group.closest('.card-b')
+            const face = btn.dataset.face
+            card.dataset.face = face
+            group.querySelectorAll('button').forEach((b) => {
+              const on = b === btn
+              b.classList.toggle('on', on)
+              b.setAttribute('aria-pressed', on ? 'true' : 'false')
+            })
+            card.querySelectorAll('.b-stop').forEach((stop) => {
+              stop.dataset.on = stop.dataset.stop === face ? '1' : '0'
+            })
+          })
+        })
+      })
+    </script>
+  </body>
+</html>

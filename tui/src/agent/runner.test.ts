@@ -247,6 +247,57 @@ describe('runAgent', () => {
     expect(finished[0]?.hooks).toEqual(reports)
   })
 
+  it('stamps the turn’s reasoning on every call it produced', async () => {
+    // The desktop's two-beat card shows "what the model was thinking" next to
+    // the call; the block is the only carrier, so every call of one model turn
+    // (parallel calls included) must carry that turn's reasoning.
+    const deps = buildDeps()
+    const registry = new ToolRegistry()
+    registry.register(
+      { name: 'misc::echo', inputSchema: { type: 'object', properties: {} } },
+      async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    )
+    deps.executor = new ToolExecutor(registry, new RunToolSurface(registry))
+    deps.llm = {
+      async *stream(messages) {
+        if (messages.some((m) => m.role === 'tool')) {
+          yield { type: 'text', text: 'done' } as const
+          return
+        }
+        yield { type: 'thinking', text: '先看 store，再改卡片。' } as const
+        yield {
+          type: 'tool_call',
+          tool: 'misc::echo',
+          args: { description: '读 store' },
+          callId: 'beat-1',
+        } as const
+        yield {
+          type: 'tool_call',
+          tool: 'misc::echo',
+          args: { description: '改卡片' },
+          callId: 'beat-2',
+        } as const
+      },
+    }
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const blocks = events.flatMap((e) =>
+      e.type === 'block' && e.block.kind === 'tool' ? [e.block] : [],
+    )
+    expect(blocks.length).toBeGreaterThan(1)
+    expect(blocks.every((b) => b.thinking === '先看 store，再改卡片。')).toBe(true)
+    expect(blocks.every((b) => typeof b.thinkingMs === 'number')).toBe(true)
+  })
+
   it('kills the in-flight tool before ending the run, and does not ask the model again', async () => {
     const deps = buildDeps()
     const ac = new AbortController()

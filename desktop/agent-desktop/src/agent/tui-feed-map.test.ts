@@ -112,6 +112,35 @@ describe('dispatchTuiAgentEvent — parallel tools', () => {
     expect(result && result.type === 'tool-result' ? result.hooks : undefined).toEqual(hooks)
   })
 
+  it('carries the round’s reasoning onto the card as the think beat', () => {
+    const doneOnly = collect([
+      {
+        type: 'block',
+        block: {
+          kind: 'tool',
+          name: 'fs::write_file',
+          status: 'done',
+          intent: '写入',
+          output: 'ok',
+          thinking: '先读 store，再改卡片',
+          thinkingMs: 2400,
+        },
+      },
+    ])
+    const card = doneOnly.actions.find((a) => a.type === 'tool')
+    expect(card && card.type === 'tool' ? card.tool : null).toMatchObject({
+      thinking: '先读 store，再改卡片',
+      thinkingMs: 2400,
+    })
+
+    // A call without reasoning must not invent one.
+    const plain = collect([
+      { type: 'block', block: { kind: 'tool', name: 'fs::stat_path', status: 'done' } },
+    ])
+    const plainCard = plain.actions.find((a) => a.type === 'tool')
+    expect(plainCard && plainCard.type === 'tool' ? plainCard.tool.thinking : 'x').toBeUndefined()
+  })
+
   it('routes compaction meta to assistant-compact-note', () => {
     const { actions } = collect([
       {

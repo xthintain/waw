@@ -60,6 +60,10 @@ export type StreamBlock =
       expanded?: boolean
       /** Post-tool guard reports; the block is the only carrier on this transport. */
       hooks?: ToolHookReport[]
+      /** The model turn's reasoning behind this call (carried, not rendered here). */
+      thinking?: string
+      /** Wall span of that reasoning, stamped by the run loop. */
+      thinkingMs?: number
     }
   // `──── done · 2.1s · llm 1.4s · tools 0.6s ──` — the turn's bottom edge. A
   // `live` close is the synthetic "working" marker shown while a turn is open.

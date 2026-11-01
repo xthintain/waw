@@ -1,4 +1,4 @@
-/* —— 工具卡（对齐 web ToolExecutionCard） —— */
+/* —— 工具卡：两拍卡（想 / 调）+ 批次栏 + hook 印章 —— */
 .tool-card {
   max-width: 100%;
   overflow: hidden;
@@ -9,72 +9,11 @@
   text-align: left;
 }
 
-.tool-card-head {
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
-  grid-template-rows: auto;
-  align-items: center;
-  column-gap: 8px;
-  row-gap: 2px;
-  width: 100%;
-  padding: 8px 10px;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  font: inherit;
-  color: inherit;
-}
-
-.tool-card-head.has-sub {
-  grid-template-rows: auto auto;
-}
-
-.tool-card-head.has-sub .tool-chevron {
-  grid-row: 1 / span 2;
-}
-
-.tool-card-main {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-
-.tool-card-action {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.35;
-  color: #1c212b;
-}
-
 .tool-card-name {
   flex: none;
   font-size: 11px;
   line-height: 1.2;
   color: #8b95a1;
-}
-
-.tool-card-cmd {
-  grid-column: 2;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
-  font-size: 12px;
-  line-height: 1.35;
-  color: #5c6570;
-}
-
-.tool-card-meta {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
 }
 
 .tool-badge {
@@ -132,7 +71,6 @@
     background 160ms ease;
 }
 
-.tool-card-head:hover .tool-chevron,
 .tool-batch-head:hover .tool-chevron {
   background: rgb(20 28 40 / 0.12);
   color: #2a313c;
@@ -142,11 +80,294 @@
   transform: rotate(180deg);
 }
 
-.tool-card-body {
-  padding: 0 12px 10px;
-  border-top: 1px solid rgb(0 0 0 / 0.05);
+/* —— 两拍卡：一次动作的「想」与「调」 —— */
+.card-b {
   display: grid;
+}
+
+.b-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   gap: 8px;
+  padding: 6px 10px 6px 8px;
+}
+
+.b-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.b-caret {
+  align-self: center;
+  color: #8a929e;
+  font-size: 10px;
+  line-height: 1;
+  transform: rotate(-90deg);
+  transition: transform 160ms ease;
+}
+
+.b-caret[data-open='1'] {
+  transform: none;
+}
+
+.b-state {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #1c212b;
+}
+
+.b-state[data-tone='run'] {
+  color: #92400e;
+}
+
+.b-state[data-tone='ok'] {
+  color: #22724e;
+}
+
+.b-state[data-tone='err'] {
+  color: #991b1b;
+}
+
+.b-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+  font-size: 11px;
+  line-height: 1.2;
+  color: #5c6570;
+}
+
+.b-time {
+  flex: none;
+  font-size: 11px;
+  line-height: 1.2;
+  color: #8a929e;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 分段开关：哪一拍在折叠态里露出来 */
+.b-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgb(20 28 40 / 0.06);
+}
+
+.b-switch button {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.3;
+  color: #5c6570;
+  cursor: pointer;
+}
+
+.b-switch button.on {
+  background: #fff;
+  color: #1c212b;
+  box-shadow: 0 1px 2px rgb(20 28 40 / 0.14);
+}
+
+.b-toggle:hover .b-name {
+  color: #2a313c;
+}
+
+.b-toggle:focus-visible,
+.b-switch button:focus-visible {
+  outline: 2px solid #2c5f97;
+  outline-offset: 2px;
+}
+
+.b-body {
+  display: grid;
+  padding: 0 12px 8px 10px;
+}
+
+.b-stop {
+  position: relative;
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  gap: 10px;
+  padding-bottom: 8px;
+}
+
+.b-stop::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 16px;
+  bottom: 0;
+  width: 1px;
+  background: #e3e8ef;
+}
+
+.b-stop:last-of-type::before {
+  display: none;
+}
+
+.b-dot {
+  width: 11px;
+  height: 11px;
+  margin-top: 3px;
+  border: 2px solid #cbd5e1;
+  border-radius: 50%;
+  background: #fff;
+}
+
+/* 环说这一拍的结局，实心说「当前露出的就是它」：另一拍没被选中，环也还带着成败。 */
+.b-stop[data-tone='run'] .b-dot {
+  border-color: #f59e0b;
+}
+
+.b-stop[data-tone='ok'] .b-dot {
+  border-color: #22724e;
+}
+
+.b-stop[data-tone='err'] .b-dot {
+  border-color: #dc2626;
+}
+
+.b-stop[data-on='1'] .b-dot {
+  border-color: #2c5f97;
+  background: #2c5f97;
+}
+
+.b-stop[data-tone='run'][data-on='1'] .b-dot {
+  border-color: #f59e0b;
+  background: #f59e0b;
+}
+
+.b-stop[data-tone='ok'][data-on='1'] .b-dot {
+  border-color: #22724e;
+  background: #22724e;
+}
+
+.b-stop[data-tone='err'][data-on='1'] .b-dot {
+  border-color: #dc2626;
+  background: #dc2626;
+}
+
+.b-stop-label {
+  margin-bottom: 2px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: #8a929e;
+}
+
+.b-think {
+  padding: 4px 8px 4px 10px;
+  border-left: 2px solid #c9d7e8;
+  border-radius: 0 6px 6px 0;
+  background: #f2f6fb;
+  color: #2a4a6e;
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.b-call {
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid #e3e8ef;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.b-stop[data-tone='run'] .b-call {
+  border-left-color: #f59e0b;
+}
+
+.b-stop[data-tone='ok'] .b-call {
+  border-left-color: #22724e;
+}
+
+.b-stop[data-tone='err'] .b-call {
+  border-left-color: #dc2626;
+}
+
+.b-desc {
+  color: #1c212b;
+}
+
+.b-target {
+  margin-top: 2px;
+  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #5c6570;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.b-out {
+  margin: 6px 0 0;
+  max-height: 160px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgb(20 28 40 / 0.05);
+  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #5c6570;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.b-detail {
+  display: grid;
+  gap: 6px;
+  padding: 2px 0 0 22px;
+}
+
+/* 折叠态：只留当前那一拍，正文最多两行 */
+.card-b:not(.is-open) .b-stop:not([data-on='1']) {
+  display: none;
+}
+
+.card-b:not(.is-open) .b-think,
+.card-b:not(.is-open) .b-desc {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.card-b:not(.is-open) .b-out,
+.card-b:not(.is-open) .b-target,
+.card-b:not(.is-open) .b-stop-label {
+  display: none;
+}
+
+.card-b:not(.is-open) .b-stop {
+  padding-bottom: 2px;
+}
+
+.card-b:not(.is-open) .b-stop::before {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .b-caret {
+    transition: none;
+  }
 }
 
 .tool-block-toggle {
@@ -199,7 +420,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 0 10px 8px;
+  padding: 0 12px 8px 32px;
 }
 
 .hook-chip {

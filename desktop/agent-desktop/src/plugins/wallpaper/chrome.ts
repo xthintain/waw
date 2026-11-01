@@ -556,18 +556,45 @@ export function chromeCss(theme: WallpaperTheme): string {
   border-radius: ${ui.radiusPanel};
 }
 
-.desk .chat-page .tool-card-action,
-.desk .chat-page .tool-card-name {
+.desk .chat-page .b-state,
+.desk .chat-page .b-desc {
   color: ${ui.inkStrong};
 }
 
-.desk .chat-page .tool-card-name {
+.desk .chat-page .b-name,
+.desk .chat-page .b-target,
+.desk .chat-page .b-time {
   color: ${ui.muted};
 }
 
-.desk .chat-page .tool-card-cmd,
-.desk .chat-page .tool-card-meta {
+.desk .chat-page .b-caret,
+.desk .chat-page .b-stop-label {
   color: ${ui.muted};
+}
+
+.desk .chat-page .b-think {
+  background: ${ui.thinkBg};
+  border-left-color: ${ui.thinkBorder};
+  color: ${ui.thinkFg};
+}
+
+.desk .chat-page .b-out {
+  background: ${ui.codeBg};
+  color: ${ui.codeInk};
+}
+
+.desk .chat-page .b-dot {
+  background: ${ui.panelBg};
+  border-color: ${ui.borderSoft};
+}
+
+.desk .chat-page .b-switch {
+  background: ${ui.surfaceMuted};
+}
+
+.desk .chat-page .b-switch button.on {
+  background: ${ui.panelBg};
+  color: ${ui.inkStrong};
 }
 
 .desk .chat-page .tool-pre {

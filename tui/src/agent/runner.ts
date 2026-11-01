@@ -177,6 +177,14 @@ async function* runAgentInner(
         checkpoint,
       )
       const calls = turn.calls
+      // The reasoning behind this turn's calls rides on each tool block — the
+      // only carrier on this transport, same as `hooks`.
+      const beat = turn.thinking
+        ? {
+            thinking: turn.thinking,
+            ...(turn.thinkingMs !== undefined ? { thinkingMs: turn.thinkingMs } : {}),
+          }
+        : {}
       llmMs += Date.now() - llmStart
       // The model turn (text/thinking) is complete: persist before tool work.
       checkpoint(true)
@@ -209,6 +217,7 @@ async function* runAgentInner(
             callId: tc.callId,
             durationMs: 0,
             ...(note ? { note } : {}),
+            ...beat,
             output: MISSING_CALL_DESCRIPTION,
           }
           blocks.push(toolBlock)
@@ -230,6 +239,7 @@ async function* runAgentInner(
           callId: tc.callId,
           ...(note ? { note } : {}),
           intent,
+          ...beat,
         }
         blocks.push(runBlock)
         yield { type: 'block', block: runBlock }
@@ -348,6 +358,7 @@ async function* runAgentInner(
           ...(note ? { note } : {}),
           intent,
           output: out,
+          ...beat,
           // The guards' reports are produced by the toolCall stage and only the
           // finished block can carry them (no separate tool_result event here).
           ...(result.hooks?.length ? { hooks: result.hooks } : {}),

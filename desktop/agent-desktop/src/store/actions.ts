@@ -87,6 +87,8 @@ export type Action =
       args?: string
       /** Hook reports ride the finishing block, not the run block. */
       hooks?: ToolHookReport[]
+      /** Executor wall time, known only once the call finishes. */
+      durationMs?: number
     }
   | { type: 'active-surface'; sessionId: string; surface: Surface }
   | { type: 'run-phase'; phase: string | null; sessionId?: string }

@@ -219,7 +219,10 @@ export async function* llmTurn(
   hardLimit: { passes: number; stalled: boolean; warned: boolean },
   /** Throttled persistence checkpoint (time-based inside the stream loop). */
   checkpoint: (force?: boolean) => void,
-): AsyncGenerator<AgentEvent, { calls: PendingToolCall[]; text: string }> {
+): AsyncGenerator<
+  AgentEvent,
+  { calls: PendingToolCall[]; text: string; thinking: string; thinkingMs?: number }
+> {
   const limit = deps.contextTokens
   const threshold = deps.compactThreshold ?? 0.85
   const thresholdTokens = Math.max(0, Math.floor(limit * threshold))
@@ -335,6 +338,10 @@ export async function* llmTurn(
 
   const calls: PendingToolCall[] = []
   let textAcc = ''
+  // The turn's displayed reasoning, handed to the caller so each tool block
+  // can carry the "why" of its call (see `StreamBlock.kind: 'tool'.thinking`).
+  let thinkAcc = ''
+  let thinkStart: number | null = null
   // Frames of text the wire produced for this turn. ONE frame carrying a whole
   // paragraph means the upstream never streamed: it computed the answer, then
   // replayed it as a single delta. That is a gateway property, not a TUI one —
@@ -357,6 +364,10 @@ export async function* llmTurn(
     if (b) {
       if (b.kind === 'text') held.push(b)
       else {
+        if (b.kind === 'thinking') {
+          thinkAcc += b.text
+          thinkStart ??= Date.now()
+        }
         blocks.push(b)
         yield { type: 'block', block: b }
       }
@@ -440,7 +451,12 @@ export async function* llmTurn(
     }
     messages.push(assistant)
   }
-  return { calls, text: textAcc.trim() }
+  return {
+    calls,
+    text: textAcc.trim(),
+    thinking: thinkAcc.trim(),
+    ...(thinkStart !== null ? { thinkingMs: Math.max(0, Date.now() - thinkStart) } : {}),
+  }
 }
 
 /** Resolve a HITL answer or reject quickly when the run signal aborts. */

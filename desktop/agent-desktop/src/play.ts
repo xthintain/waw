@@ -109,6 +109,7 @@ export async function playSteps(
         args: step.args,
         result: step.result,
         surface: step.surface,
+        ...(step.thinking ? { thinking: step.thinking } : {}),
       },
     })
     await sleep(720, signal)

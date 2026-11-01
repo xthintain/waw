@@ -146,6 +146,15 @@ export type StreamBlock =
        * ride the block instead — without them the guards run invisibly.
        */
       hooks?: ToolHookReport[]
+      /**
+       * The reasoning of the model turn that issued this call, stamped by the
+       * run loop. The desktop's tool card shows it as the "think" beat beside
+       * the call; as with `hooks`, the block is the only carrier on this
+       * transport. Parallel calls of one turn share the text.
+       */
+      thinking?: string
+      /** Wall span of that reasoning: first delta → end of the model turn. */
+      thinkingMs?: number
     }
   | { kind: 'close'; label?: string; stats?: CloseStats }
   | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }

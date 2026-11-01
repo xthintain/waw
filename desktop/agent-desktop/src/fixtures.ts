@@ -88,6 +88,8 @@ export function stepsForDraft(text: string): Step[] {
       args: 'path: —',
       result: '已写入一版修改。',
       surface: 'diff',
+      thinking:
+        '改动只有一处：侧栏的会话按更新时间排。先把文件读出来，确认没有别的地方也排这个列表，再原地改，免得动到文案。',
     },
     {
       type: 'tool',
@@ -96,6 +98,7 @@ export function stepsForDraft(text: string): Step[] {
       args: 'level: error',
       result: '[ok] 0 error',
       surface: 'console',
+      thinking: '改完先看控制台有没有新报错，再决定要不要继续。',
     },
     {
       type: 'tool',

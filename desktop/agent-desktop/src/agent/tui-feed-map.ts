@@ -351,6 +351,14 @@ function applyBlock(
       }
       const description = block.intent || (failed ? block.output || '工具调用失败' : '')
       const pendingTools = pendingFor(ctx, sid)
+      // The kernel stamps the round's reasoning onto the block: the block is
+      // the only carrier on this transport, exactly as with `hooks`.
+      const beat = block.thinking
+        ? {
+            thinking: block.thinking,
+            ...(block.thinkingMs !== undefined ? { thinkingMs: block.thinkingMs } : {}),
+          }
+        : {}
 
       if (block.status === 'run') {
         const id = toolId(block.name)
@@ -366,6 +374,7 @@ function applyBlock(
             args: block.note || '',
             result: '',
             surface: 'console',
+            ...(beat ?? {}),
           },
         })
         return
@@ -387,6 +396,7 @@ function applyBlock(
           description: description || undefined,
           args: block.note || undefined,
           ...(block.hooks?.length ? { hooks: block.hooks } : {}),
+          ...(block.durationMs !== undefined ? { durationMs: block.durationMs } : {}),
         })
         return
       }
@@ -403,6 +413,8 @@ function applyBlock(
           result: block.output?.slice(0, 4000) || '',
           surface: 'console',
           ...(block.hooks?.length ? { hooks: block.hooks } : {}),
+          ...(block.durationMs !== undefined ? { durationMs: block.durationMs } : {}),
+          ...(beat ?? {}),
         },
       })
       return

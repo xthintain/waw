@@ -92,6 +92,12 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
         const failed = block.status === 'err'
         const description = block.intent || (failed ? block.output || '工具调用失败' : '')
         const status = block.status === 'run' ? 'running' : failed ? 'error' : 'done'
+        const beat = block.thinking
+          ? {
+              thinking: block.thinking,
+              ...(block.thinkingMs !== undefined ? { thinkingMs: block.thinkingMs } : {}),
+            }
+          : undefined
         // run→done 成对时合并，避免历史回放出现「空结果」重复卡
         if (block.status !== 'run') {
           const last = msg.tools[msg.tools.length - 1]
@@ -101,6 +107,7 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
             last.args = block.note || last.args
             last.result = block.output?.slice(0, 4000) || last.result
             if (block.hooks?.length) last.hooks = block.hooks
+            if (beat && last.thinking === undefined) Object.assign(last, beat)
             break
           }
         }
@@ -113,6 +120,8 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
           result: block.output?.slice(0, 4000) || '',
           surface: 'console',
           ...(block.hooks?.length ? { hooks: block.hooks } : {}),
+          ...(block.durationMs !== undefined ? { durationMs: block.durationMs } : {}),
+          ...(beat ?? {}),
         }
         msg.tools = [...msg.tools, tool]
         break
