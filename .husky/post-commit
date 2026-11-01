@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# Auto-push the current branch after every successful commit.
+# Auto-push the current branch after every successful commit: origin (local
+# Gitea) first, then the `github` mirror when that remote exists.
 # Skips detached HEAD and in-progress rebase/cherry-pick/merge.
 
 if [ -d "$(git rev-parse --git-path rebase-merge 2>/dev/null)" ] \
@@ -14,6 +15,13 @@ branch="$(git symbolic-ref -q --short HEAD 2>/dev/null)" || exit 0
 
 # Don't block the commit UI if push fails (auth/network); print and continue.
 git push -u origin "HEAD" || {
-  echo "post-commit: auto-push failed for $branch (commit is local; push manually when ready)" >&2
+  echo "post-commit: auto-push to origin failed for $branch (commit is local; push manually when ready)" >&2
   exit 0
 }
+
+# Mirror. No `github` remote is not an error, and a failed mirror must not be
+# reported as an origin failure — origin already has the commit either way.
+if git remote get-url github >/dev/null 2>&1; then
+  git push github "HEAD" ||
+    echo "post-commit: mirror push to github failed for $branch (origin is up to date)" >&2
+fi
