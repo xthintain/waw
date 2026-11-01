@@ -1,5 +1,6 @@
 /** UI data model — the shape the frontend renders. Service feed is deferred; a stub fills this. */
 import type { PresentRequestWire } from '../plugin/present-contract.js'
+import type { ToolHookReport } from '../agent/types.js'
 
 export type ToolStatus = 'run' | 'done' | 'err'
 
@@ -57,6 +58,8 @@ export type StreamBlock =
       output?: string
       /** ctrl+o: draw the output in full instead of the capped window. */
       expanded?: boolean
+      /** Post-tool guard reports; the block is the only carrier on this transport. */
+      hooks?: ToolHookReport[]
     }
   // `──── done · 2.1s · llm 1.4s · tools 0.6s ──` — the turn's bottom edge. A
   // `live` close is the synthetic "working" marker shown while a turn is open.

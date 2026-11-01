@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { ToolHookReport } from '@waw/shared-types'
 import { toolLabel } from '../fixtures'
 import { UiSlot } from '../plugin/UiSlot'
 import type { ToolCard } from '../types'
@@ -19,11 +20,14 @@ export function ToolRow({ tool }: { tool: ToolCard }) {
   const [open, setOpen] = useState(false)
   const [argsOpen, setArgsOpen] = useState(false)
   const [resultOpen, setResultOpen] = useState(true)
+  const [hooksOpen, setHooksOpen] = useState(false)
   const running = tool.status === 'running'
   const failed = tool.status === 'error'
   const done = tool.status === 'done' || failed
   const { summary, command } = cardCopy(tool)
   const displayName = toolLabel(tool.name)
+  const hooks = tool.hooks ?? []
+  const hookDetails = hooks.filter((h) => h.detail)
 
   return (
     <UiSlot id="tool.row">
@@ -58,6 +62,14 @@ export function ToolRow({ tool }: { tool: ToolCard }) {
           {command ? <span className="tool-card-cmd">{command}</span> : null}
         </button>
 
+        {hooks.length > 0 ? (
+          <div className="tool-hooks">
+            {hooks.map((hook) => (
+              <HookChip key={hook.pluginId} report={hook} />
+            ))}
+          </div>
+        ) : null}
+
         {open ? (
           <div className="tool-card-body">
             <div className="tool-block">
@@ -72,6 +84,22 @@ export function ToolRow({ tool }: { tool: ToolCard }) {
               </button>
               {argsOpen ? <pre className="tool-pre">{tool.args || '—'}</pre> : null}
             </div>
+            {hookDetails.length > 0 ? (
+              <div className="tool-block">
+                <button
+                  type="button"
+                  className="tool-block-toggle"
+                  aria-expanded={hooksOpen}
+                  onClick={() => setHooksOpen((v) => !v)}
+                >
+                  <span data-open={hooksOpen ? '1' : '0'}>▸</span>
+                  Hook 详情
+                </button>
+                {hooksOpen ? (
+                  <pre className="tool-pre">{hookDetails.map((h) => h.detail).join('\n\n')}</pre>
+                ) : null}
+              </div>
+            ) : null}
             {done ? (
               <div className="tool-block">
                 <button
@@ -94,5 +122,23 @@ export function ToolRow({ tool }: { tool: ToolCard }) {
         ) : null}
       </div>
     </UiSlot>
+  )
+}
+
+/**
+ * One post-tool guard report, aligned with the web agent's `HookStatusChip`.
+ *
+ * The chip is the report; the injected text (failures only) is already part of
+ * the tool output below it, so nothing here is duplicated into the model.
+ */
+function HookChip({ report }: { report: ToolHookReport }) {
+  const label = report.status === 'fail' ? '问题' : report.status === 'skip' ? '跳过' : '通过'
+  return (
+    <span className={`hook-chip ${report.status}`} title={report.detail ?? report.summary}>
+      <span className="hook-chip-name">{report.name}</span>
+      <span className="hook-chip-status">{label}</span>
+      <span className="hook-chip-summary">{report.summary}</span>
+      {report.inject ? <span className="hook-chip-inject">已注入</span> : null}
+    </span>
   )
 }

@@ -100,6 +100,7 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
             last.description = description || last.description
             last.args = block.note || last.args
             last.result = block.output?.slice(0, 4000) || last.result
+            if (block.hooks?.length) last.hooks = block.hooks
             break
           }
         }
@@ -111,6 +112,7 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
           args: block.note || '',
           result: block.output?.slice(0, 4000) || '',
           surface: 'console',
+          ...(block.hooks?.length ? { hooks: block.hooks } : {}),
         }
         msg.tools = [...msg.tools, tool]
         break

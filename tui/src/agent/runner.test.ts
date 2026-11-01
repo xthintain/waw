@@ -183,6 +183,70 @@ describe('runAgent', () => {
     expect(ran).toBe(false)
   })
 
+  it('carries post-tool hook reports on the finished block', async () => {
+    // The toolCall stage attaches `result.hooks`; there is no separate
+    // tool_result event on this transport, so the finished block has to carry
+    // them or the guards run invisibly (web agent renders them on the card).
+    const deps = buildDeps()
+    const reports = [
+      {
+        pluginId: 'hook:syntax-guard',
+        name: 'SyntaxGuard',
+        status: 'pass' as const,
+        inject: false,
+        summary: '语法检查通过',
+      },
+      {
+        pluginId: 'hook:line-count-guard',
+        name: 'LineCountGuard',
+        status: 'skip' as const,
+        inject: false,
+        summary: '非代码文件，跳过',
+      },
+    ]
+    const registry = new ToolRegistry()
+    registry.register(
+      { name: 'misc::echo', inputSchema: { type: 'object', properties: {} } },
+      async () => ({ content: [{ type: 'text', text: 'written' }], hooks: reports }),
+    )
+    deps.executor = new ToolExecutor(registry, new RunToolSurface(registry))
+    deps.llm = {
+      async *stream(messages) {
+        if (messages.some((m) => m.role === 'tool')) {
+          yield { type: 'text', text: 'done' } as const
+          return
+        }
+        yield {
+          type: 'tool_call',
+          tool: 'misc::echo',
+          args: { description: '写入代码文件' },
+          callId: 'hooks-1',
+        } as const
+      },
+    }
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const blocks = events.flatMap((e) =>
+      e.type === 'block' && e.block.kind === 'tool' ? [e.block] : [],
+    )
+    const running = blocks.filter((b) => b.status === 'run')
+    const finished = blocks.filter((b) => b.status !== 'run')
+    // A check cannot have run yet when the call is still in flight.
+    expect(running.length).toBeGreaterThan(0)
+    expect(running.every((b) => b.hooks === undefined)).toBe(true)
+    expect(finished).toHaveLength(1)
+    expect(finished[0]?.hooks).toEqual(reports)
+  })
+
   it('kills the in-flight tool before ending the run, and does not ask the model again', async () => {
     const deps = buildDeps()
     const ac = new AbortController()

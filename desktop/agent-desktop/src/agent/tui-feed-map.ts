@@ -386,6 +386,7 @@ function applyBlock(
           status: finished,
           description: description || undefined,
           args: block.note || undefined,
+          ...(block.hooks?.length ? { hooks: block.hooks } : {}),
         })
         return
       }
@@ -401,6 +402,7 @@ function applyBlock(
           args: block.note || '',
           result: block.output?.slice(0, 4000) || '',
           surface: 'console',
+          ...(block.hooks?.length ? { hooks: block.hooks } : {}),
         },
       })
       return

@@ -1,3 +1,4 @@
+import type { ToolHookReport } from '@waw/shared-types'
 import type { BackgroundSelection, Scrim } from './plugin/types'
 
 export type Mode = 'standard' | 'focus'
@@ -26,6 +27,12 @@ export type ToolCard = {
   args: string
   result: string
   surface: Surface
+  /**
+   * Post-tool hook reports (SyntaxGuard / LineCountGuard). The desktop is the
+   * only surface of the TUI kernel, so the chips here are that kernel's
+   * equivalent of the web agent's `result.hooks` row on a tool card.
+   */
+  hooks?: ToolHookReport[]
 }
 
 /** 对齐 web AssistantThinkingBlock */

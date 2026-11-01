@@ -348,6 +348,9 @@ async function* runAgentInner(
           ...(note ? { note } : {}),
           intent,
           output: out,
+          // The guards' reports are produced by the toolCall stage and only the
+          // finished block can carry them (no separate tool_result event here).
+          ...(result.hooks?.length ? { hooks: result.hooks } : {}),
         }
         blocks.push(toolBlock)
         yield { type: 'block', block: toolBlock }

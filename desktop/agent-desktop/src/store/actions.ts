@@ -1,4 +1,5 @@
 // 会话界面能派发的全部动作（纯类型，reducer 与测试共用）。
+import type { ToolHookReport } from '@waw/shared-types'
 import type { BackgroundSelection } from '../plugin/types'
 import type {
   ContextStats,
@@ -84,6 +85,8 @@ export type Action =
       status?: 'done' | 'error'
       description?: string
       args?: string
+      /** Hook reports ride the finishing block, not the run block. */
+      hooks?: ToolHookReport[]
     }
   | { type: 'active-surface'; sessionId: string; surface: Surface }
   | { type: 'run-phase'; phase: string | null; sessionId?: string }

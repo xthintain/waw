@@ -64,6 +64,54 @@ describe('dispatchTuiAgentEvent — parallel tools', () => {
     ])
   })
 
+  it('carries hook reports onto the card, done-only and run→done alike', () => {
+    const hooks = [
+      {
+        pluginId: 'hook:syntax-guard',
+        name: 'SyntaxGuard',
+        status: 'pass' as const,
+        inject: false,
+        summary: '语法检查通过',
+      },
+      {
+        pluginId: 'hook:line-count-guard',
+        name: 'LineCountGuard',
+        status: 'fail' as const,
+        inject: true,
+        summary: '超过 800 行',
+        detail: 'line-count-guard: 912 lines',
+      },
+    ]
+    const doneOnly = collect([
+      {
+        type: 'block',
+        block: {
+          kind: 'tool',
+          name: 'fs::write_file',
+          status: 'done',
+          intent: '写入',
+          output: 'ok',
+          hooks,
+        },
+      },
+    ])
+    const card = doneOnly.actions.find((a) => a.type === 'tool')
+    expect(card && card.type === 'tool' ? card.tool.hooks : undefined).toEqual(hooks)
+
+    const paired = collect([
+      {
+        type: 'block',
+        block: { kind: 'tool', name: 'fs::write_file', status: 'run', intent: '写入' },
+      },
+      {
+        type: 'block',
+        block: { kind: 'tool', name: 'fs::write_file', status: 'done', output: 'ok', hooks },
+      },
+    ])
+    const result = paired.actions.find((a) => a.type === 'tool-result')
+    expect(result && result.type === 'tool-result' ? result.hooks : undefined).toEqual(hooks)
+  })
+
   it('routes compaction meta to assistant-compact-note', () => {
     const { actions } = collect([
       {

@@ -1,5 +1,7 @@
 /** Subset of TUI AgentEvent / StreamBlock shapes the desktop mapper needs. */
 
+import type { ToolHookReport } from '@waw/shared-types'
+
 export type TuiToolStatus = 'run' | 'done' | 'err'
 
 export type TuiAttachmentMeta = {
@@ -32,6 +34,8 @@ export type TuiStreamBlock =
       output?: string
       /** Pairs the call with its result run/HITL, as the web agent does. */
       callId?: string
+      /** SyntaxGuard / LineCountGuard reports, on the finished block only. */
+      hooks?: ToolHookReport[]
     }
   | { kind: 'close'; label?: string; live?: boolean }
   | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }

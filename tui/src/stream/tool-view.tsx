@@ -77,6 +77,22 @@ export function Tool({ b }: { b: Extract<StreamBlock, { kind: 'tool' }> }) {
           >{`⋯ ${out.hidden} ${out.where === 'tail' ? 'earlier' : 'more'} · ctrl+o expand`}</Text>
         </Text>
       ) : null}
+      {/* Post-tool guards (SyntaxGuard / LineCountGuard). Passing checks would
+          otherwise be invisible: only a failure injects text into the output. */}
+      {b.hooks?.length ? (
+        <Text wrap="truncate">
+          <Text color={theme.dim}>{'   ⎿ '}</Text>
+          {b.hooks.map((h, i) => (
+            <Text
+              key={h.pluginId}
+              color={h.status === 'fail' ? theme.err : h.status === 'skip' ? theme.dim : theme.ok}
+            >
+              {i > 0 ? ' · ' : ''}
+              {h.name} {h.status}
+            </Text>
+          ))}
+        </Text>
+      ) : null}
       {b.expanded && b.output ? (
         <Text wrap="truncate">
           <Text color={theme.dim}>{'   ⎿ '}</Text>

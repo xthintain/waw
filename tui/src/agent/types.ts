@@ -139,6 +139,13 @@ export type StreamBlock =
       /** Model-authored one-liner (`args.description`), separate from `note`. */
       intent?: string
       output?: string
+      /**
+       * Post-tool hook reports (SyntaxGuard / LineCountGuard), only on the
+       * finished block. The web agent's `tool_result` event carries these on
+       * its `CallToolResult`; the block transport has no such event, so they
+       * ride the block instead — without them the guards run invisibly.
+       */
+      hooks?: ToolHookReport[]
     }
   | { kind: 'close'; label?: string; stats?: CloseStats }
   | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }

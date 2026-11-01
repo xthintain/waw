@@ -753,6 +753,7 @@ export function reducer(state: AppState, action: Action): AppState {
                   result: action.result,
                   ...(action.description ? { description: action.description } : {}),
                   ...(action.args !== undefined ? { args: action.args } : {}),
+                  ...(action.hooks?.length ? { hooks: action.hooks } : {}),
                 }
               : tool,
           ),
