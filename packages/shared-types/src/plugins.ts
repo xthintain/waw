@@ -53,14 +53,20 @@ export interface SkillHubConfig {
     path: string
     description?: string
   }>
-  /** 来源：github 表示由 tarball 下载安装 */
-  source?: 'github'
+  /** 来源：github = tarball 下载安装；clawhub = ClawHub ZIP 下载安装 */
+  source?: 'github' | 'clawhub'
   /** GitHub 仓库 fullName（owner/repo） */
   githubRepo?: string
   /** 安装时使用的 branch / tag / SHA */
   githubRef?: string
   /** 书根相对仓库的子目录 */
   subdir?: string
+  /** ClawHub 引用（owner/slug） */
+  clawhubRef?: string
+  /** ClawHub 包 _meta.json 里的版本号 */
+  clawhubVersion?: string
+  /** ClawHub 条目页 */
+  clawhubUrl?: string
 }
 
 export type PluginPackageSource = 'npm' | 'local'
@@ -285,6 +291,48 @@ export interface InstallGithubRequest {
   name?: string
   version?: string
   subdir?: string
+  description?: string
+}
+
+/** ClawHub skill 预览：ZIP 清单 + SKILL.md 摘要 + 官方元数据。 */
+export interface ClawhubSkillPreview {
+  owner: string
+  slug: string
+  installRef: string
+  url: string
+  name: string
+  description?: string
+  version?: string
+  publishedAt?: string
+  ownerHandle?: string
+  downloads?: number
+  stars?: number
+  /** ClawHub 官方标记（true 时安装会被拒绝） */
+  suspicious?: boolean
+  /** 书根下的相对路径清单 */
+  files: string[]
+  /** SKILL.md 纯文本（截断） */
+  skillMd?: string
+}
+
+export interface ResolveClawhubRefRequest {
+  ref: string
+  /** 指定版本（默认 latest） */
+  version?: string
+}
+
+export interface ResolveClawhubRefResult {
+  owner: string
+  slug: string
+  installRef: string
+  preview: ClawhubSkillPreview
+}
+
+/** ClawHub 一键安装：ZIP 下载 → 安全解压 → 登记为 skill 书。 */
+export interface InstallClawhubRequest {
+  ref: string
+  version?: string
+  name?: string
   description?: string
 }
 

@@ -7,6 +7,7 @@ import type {
   PluginImportSource,
   PluginKind,
   PluginPackageConfig,
+  ResolveClawhubRefResult,
   ResolveGithubRefResult,
   ResolvePluginRefResult,
   SearchPluginRefHit,
@@ -24,7 +25,7 @@ interface InstallDialogProps {
   onSaved: (installedId?: string) => void | Promise<void>
 }
 
-type InstallMode = 'market' | 'ref' | 'github' | 'manual' | 'import'
+type InstallMode = 'market' | 'ref' | 'github' | 'clawhub' | 'manual' | 'import'
 
 const SOURCE_LABEL: Record<MarketSearchHit['source'], string> = {
   npm: 'npm',
@@ -63,6 +64,9 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
   const [githubSubdir, setGithubSubdir] = useState('')
   const [githubPreview, setGithubPreview] = useState<ResolveGithubRefResult | null>(null)
   const [githubLoading, setGithubLoading] = useState(false)
+  const [clawhubRef, setClawhubRef] = useState('')
+  const [clawhubPreview, setClawhubPreview] = useState<ResolveClawhubRefResult | null>(null)
+  const [clawhubLoading, setClawhubLoading] = useState(false)
 
   // npm 模糊查询：输入防抖
   useEffect(() => {
@@ -168,7 +172,55 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
       void loadGithubPreview(hit.installRef)
       return
     }
-    setMarketNotice('ClawHub skill 安装通道计划在后续里程碑接入。')
+    if (hit.source === 'clawhub') {
+      setMarketNotice(null)
+      setClawhubRef(`clawhub:${hit.installRef}`)
+      setClawhubPreview(null)
+      setMode('clawhub')
+      void loadClawhubPreview(`clawhub:${hit.installRef}`)
+      return
+    }
+  }
+
+  /** ClawHub 预览：ZIP 文件清单 + SKILL.md 摘要 + 官方元数据。 */
+  const loadClawhubPreview = async (raw: string, version?: string) => {
+    const query = raw.trim()
+    if (!query) return
+    setClawhubLoading(true)
+    setErr(null)
+    try {
+      const result = await pluginHubApi.resolveClawhub({
+        ref: query,
+        version: version?.trim() || undefined,
+      })
+      setClawhubPreview(result)
+      setDescription((prev) =>
+        prev.trim() ? prev : (result.preview.description ?? '').slice(0, 200),
+      )
+    } catch (error) {
+      setClawhubPreview(null)
+      setErr(error instanceof Error ? error.message : String(error))
+    } finally {
+      setClawhubLoading(false)
+    }
+  }
+
+  const submitClawhub = async () => {
+    if (!clawhubPreview) return
+    setSaving(true)
+    setErr(null)
+    try {
+      const entry = await pluginHubApi.installClawhub({
+        ref: clawhubRef.trim(),
+        name: name.trim() || undefined,
+        description: description.trim() || undefined,
+      })
+      await onSaved(entry.id)
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSaving(false)
+    }
   }
 
   /** GitHub 预览：仓库元数据 + SKILL.md 候选 + 深度 ≤2 子目录。 */
@@ -353,9 +405,11 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
         ? Boolean(ref.trim())
         : mode === 'github'
           ? Boolean(githubPreview && githubRef.trim())
-          : mode === 'manual'
-            ? Boolean(name.trim())
-            : Boolean(importContent.trim())
+          : mode === 'clawhub'
+            ? Boolean(clawhubPreview && clawhubRef.trim() && !clawhubPreview.preview.suspicious)
+            : mode === 'manual'
+              ? Boolean(name.trim())
+              : Boolean(importContent.trim())
 
   return (
     <PluginDialog title="安装插件" onClose={onClose}>
@@ -363,6 +417,7 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
         {modeBtn('market', '市场搜索')}
         {modeBtn('ref', 'npm 安装')}
         {modeBtn('github', 'GitHub 安装')}
+        {modeBtn('clawhub', 'ClawHub 安装')}
         {modeBtn('manual', '手动配置')}
         {modeBtn('import', '导入配置')}
       </div>
@@ -433,8 +488,8 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
           )}
           {marketNotice && <p className="mb-2 text-xs text-gray-600">{marketNotice}</p>}
           <p className="text-xs text-gray-400">
-            点击 npm 包或 Registry 的 npm 条目继续走 npm 安装；点击 GitHub 仓库进入预览后按 skill 书
-            / plugin 书安装。ClawHub skill 安装通道在后续里程碑接入。
+            点击 npm 包或 Registry 的 npm 条目继续走 npm 安装；点击 GitHub 仓库或 ClawHub skill
+            进入预览后按 skill 书 / plugin 书安装。
           </p>
         </>
       ) : mode === 'ref' ? (
@@ -657,6 +712,111 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
             />
           </label>
         </>
+      ) : mode === 'clawhub' ? (
+        <>
+          <p className="mb-2 text-xs text-gray-500">
+            支持 <code>clawhub:owner/slug</code>、<code>owner/slug</code> 与 ClawHub 条目
+            URL。下载官方 ZIP 后安全解压并登记为 skill 书，不执行包内脚本；被 ClawHub 标记为可疑的
+            skill 会拒绝安装。
+          </p>
+          <div className="mb-2 flex gap-2">
+            <label className="block flex-1 text-sm">
+              ClawHub 引用
+              <input
+                className="ui-field mt-1 font-mono text-xs"
+                placeholder="clawhub:awspace/pdf"
+                value={clawhubRef}
+                onChange={(event) => {
+                  setClawhubRef(event.target.value)
+                  setClawhubPreview(null)
+                }}
+                autoComplete="off"
+              />
+            </label>
+            <button
+              type="button"
+              className="ui-btn-ghost mt-5 shrink-0"
+              disabled={clawhubLoading || !clawhubRef.trim()}
+              onClick={() => void loadClawhubPreview(clawhubRef)}
+            >
+              {clawhubLoading ? '解析中…' : '解析预览'}
+            </button>
+          </div>
+          {clawhubPreview && (
+            <div className="ui-card mb-2 max-h-64 overflow-y-auto p-2 text-xs">
+              <p className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-[11px] text-gray-900">
+                  {clawhubPreview.installRef}
+                </span>
+                <span className="text-gray-400">{clawhubPreview.preview.name}</span>
+                {clawhubPreview.preview.version && (
+                  <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-600">
+                    v{clawhubPreview.preview.version}
+                  </span>
+                )}
+                {typeof clawhubPreview.preview.downloads === 'number' && (
+                  <span className="text-gray-400">↓ {clawhubPreview.preview.downloads}</span>
+                )}
+                {typeof clawhubPreview.preview.stars === 'number' && (
+                  <span className="text-gray-400">★ {clawhubPreview.preview.stars}</span>
+                )}
+              </p>
+              {clawhubPreview.preview.description && (
+                <p className="mt-1 line-clamp-3 text-[11px] text-gray-500">
+                  {clawhubPreview.preview.description}
+                </p>
+              )}
+              {clawhubPreview.preview.suspicious && (
+                <p className="mt-1 text-[11px] text-red-600">
+                  ClawHub 将该 skill 标记为可疑，安装会被拒绝。
+                </p>
+              )}
+              <p className="mt-2 text-gray-600">
+                文件 {clawhubPreview.preview.files.length} 个
+                {clawhubPreview.preview.publishedAt
+                  ? ` · 发布 ${clawhubPreview.preview.publishedAt.slice(0, 10)}`
+                  : ''}
+              </p>
+              <details className="mt-1">
+                <summary className="cursor-pointer text-[11px] text-gray-500">文件清单</summary>
+                <ul className="mt-1 max-h-24 overflow-y-auto font-mono text-[10px] text-gray-500">
+                  {clawhubPreview.preview.files.slice(0, 40).map((file) => (
+                    <li key={file}>{file}</li>
+                  ))}
+                  {clawhubPreview.preview.files.length > 40 && (
+                    <li>… 其余 {clawhubPreview.preview.files.length - 40} 个</li>
+                  )}
+                </ul>
+              </details>
+              {clawhubPreview.preview.skillMd && (
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-[11px] text-gray-500">
+                    SKILL.md（截断）
+                  </summary>
+                  <pre className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap text-[10px] text-gray-500">
+                    {clawhubPreview.preview.skillMd}
+                  </pre>
+                </details>
+              )}
+            </div>
+          )}
+          <label className="mb-2 block text-sm">
+            名称（可选，默认取 SKILL.md 的 name）
+            <input
+              className="ui-field mt-1"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          <label className="mb-2 block text-sm">
+            说明（可选）
+            <input
+              className="ui-field mt-1"
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+            />
+          </label>
+        </>
       ) : mode === 'manual' ? (
         <>
           <label className="mb-2 block text-sm">
@@ -774,9 +934,11 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
                 ? submitRef()
                 : mode === 'github'
                   ? submitGithub()
-                  : mode === 'manual'
-                    ? submitManual()
-                    : submitImport())
+                  : mode === 'clawhub'
+                    ? submitClawhub()
+                    : mode === 'manual'
+                      ? submitManual()
+                      : submitImport())
             }
           >
             {saving ? '处理中…' : mode === 'import' ? '导入' : '安装'}

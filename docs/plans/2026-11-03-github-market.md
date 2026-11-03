@@ -1,7 +1,7 @@
 # GitHub 市场：插件/Skill/MCP 全仓库搜索与安装（设计稿）
 
-> 状态：**里程碑 1–3 已实现**（四源聚合搜索、GitHub tarball 安装、模型自主搜索/安装 +
-> npm 仓库溯源）；ClawHub 安装待后续。
+> 状态：**里程碑 1–4 已实现**（四源聚合搜索、GitHub tarball 安装、模型自主搜索/安装 +
+> npm 仓库溯源、ClawHub ZIP 安装）。
 > 目标：插件安装市场的搜索源从「仅 npm 模糊搜索」扩展为
 > 「npm + GitHub 全仓库 + 官方 MCP Registry + ClawHub skill」，
 > 并把搜索 → 分类 → 安装 → 激活跑在同一条链路上，复用现有 plugin-hub 的全部机制。
@@ -55,22 +55,22 @@
 调研结论直接改变了实现形态：**不止 GitHub，还有三个可免鉴权接入的现成市场**，
 因此后端做成「源适配器」（market-search.ts + 每源一个文件），而不是只写 GitHub。
 
-| 源                    | 接口                                                                                                                 | 鉴权           | 实测                                             | 采用       |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------ | ---------- |
-| **GitHub**            | `GET https://api.github.com/search/repositories?q=&sort=&per_page=`                                                  | 可选 token     | 正常；匿名 10 req/min                            | ✅         |
-| **官方 MCP Registry** | `GET https://registry.modelcontextprotocol.io/v0.1/servers?search=&limit=&version=latest`                            | 免鉴权         | 正常，返回 `packages[]`/`remotes[]`/`repository` | ✅         |
-| **ClawHub（skill）**  | `GET https://clawhub.ai/api/v1/search?q=&limit=`；详情 `/api/v1/skills/{slug}`；下载 `/api/v1/download?slug=`（ZIP） | 免鉴权         | 正常，rate limit 3000                            | ✅（搜索） |
-| Smithery              | `GET https://api.smithery.ai/servers`                                                                                | **需 API key** | 未接                                             | 后续可选   |
-| Glama                 | `GET https://glama.ai/api/mcp/v1/servers`                                                                            | **需 API key** | 未接                                             | 后续可选   |
-| mcp.so                | 无公开 REST API                                                                                                      | —              | 仅网页                                           | 不接       |
-| npm                   | `GET https://registry.npmjs.org/-/v1/search`                                                                         | 免鉴权         | 已有实现                                         | ✅（复用） |
+| 源                    | 接口                                                                                                                                           | 鉴权           | 实测                                             | 采用              |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------ | ----------------- |
+| **GitHub**            | `GET https://api.github.com/search/repositories?q=&sort=&per_page=`                                                                            | 可选 token     | 正常；匿名 10 req/min                            | ✅                |
+| **官方 MCP Registry** | `GET https://registry.modelcontextprotocol.io/v0.1/servers?search=&limit=&version=latest`                                                      | 免鉴权         | 正常，返回 `packages[]`/`remotes[]`/`repository` | ✅                |
+| **ClawHub（skill）**  | `GET https://clawhub.ai/api/v1/search?q=&limit=`；下载 `GET /api/v1/download?slug=&owner=[&version=]`（ZIP）；无公开详情接口（预览直接读 ZIP） | 免鉴权         | 正常，rate limit 3000                            | ✅（搜索 + 安装） |
+| Smithery              | `GET https://api.smithery.ai/servers`                                                                                                          | **需 API key** | 未接                                             | 后续可选          |
+| Glama                 | `GET https://glama.ai/api/mcp/v1/servers`                                                                                                      | **需 API key** | 未接                                             | 后续可选          |
+| mcp.so                | 无公开 REST API                                                                                                                                | —              | 仅网页                                           | 不接              |
+| npm                   | `GET https://registry.npmjs.org/-/v1/search`                                                                                                   | 免鉴权         | 已有实现                                         | ✅（复用）        |
 
 **关键收益**：
 
 - 官方 Registry 的条目里 `packages[0].registryType === 'npm'` + `identifier` 就是
   npm 包名 → **直接复用现有 npm 安装通道**，无需新装法。
 - ClawHub 的 skill 是 `SKILL.md` 目录（ZIP 下载）→ 复用现有 `classify-package` 的
-  skill 分支；ZIP 解包即可（里程碑 3）。
+  skill 分支；ZIP 解包即可（里程碑 4，见 8.3）。
 - 纯 `remotes`（streamable-http）条目当前 MCP client 只支持 stdio
   （`register-mcp.ts` 只用 `StdioClientTransport`），因此**只展示、标记不可安装**，
   `meta.installable=false`。
@@ -414,7 +414,9 @@ classify-package 内部 / npm-search 内部 / TUI 一切。
    resolve-github 路由 + InstallDialog 预览安装。交付"能装 skill/plugin 书"。
 3. **模型自主 + npm 联动**（已实现，见 8.2）：plugin::search 的 source 参数 +
    discoverPlugins 第三源 + npm package.json.repository.url 反写 githubRepo。
-4. （可选后续）mcp-with-build 通道评估：是否给 GitHub mcp 仓库做
+4. **ClawHub 安装通道**（已实现，见 8.3）：resolve-clawhub 预览 + install-clawhub
+   ZIP 安装 + 前端「ClawHub 安装」tab + 模型工具 `source=clawhub`。
+5. （可选后续）mcp-with-build 通道评估：是否给 GitHub mcp 仓库做
    npm-install-from-github-repo（把 GitHub 作为 npm 安装的 ref 形式），
    单独计划。
 
@@ -459,3 +461,32 @@ classify-package 内部 / npm-search 内部 / TUI 一切。
 - **验证**：单测覆盖 GitHub 发现（含限速）、npm 不请求、工具参数透传、
   GitHub/npm 安装分流、repository 归一化；8787 环境用 dist 直跑
   `discoverPlugins(source=github)` 验证真实 GitHub 结果。
+
+### 8.3 里程碑 4 实施记录（2026-11-03）
+
+- **契约**：`ClawhubSkillPreview` / `ResolveClawhubRefRequest|Result` /
+  `InstallClawhubRequest`；`SkillHubConfig` 增加 `source:'clawhub'`、
+  `clawhubRef`、`clawhubVersion`、`clawhubUrl`（均可选，旧 JSON 无需迁移）。
+- **ref 规范**：`owner/slug`、`clawhub:owner/slug`、`https://clawhub.ai/owner/skills/slug`；
+  两端都做 `[A-Za-z0-9_.-]` 校验，拒绝 `/` 多段与 `..`。
+- **下载**：`GET /api/v1/download?slug=&owner=[&version=]`；20 MB 上限、30 s 超时、
+  流式累计校验；404 明确提示「ClawHub 上未找到 skill」；非 `zip` / `octet-stream`
+  的 content-type 直接拒绝。
+- **ZIP 解包**（`zip-archive.ts`，无新增依赖）：只支持 store / deflate，拒绝加密条目、
+  符号链接、绝对路径、`..`、重复路径与 ZIP64；条目数 ≤500、单条目 ≤10 MB、
+  解压后总计 ≤50 MB，inflate 带 `maxOutputLength`。先解到 `.incoming/<id>` 再
+  `rename` 到 `data/plugins/<id>`，失败回滚并清理 `.incoming`。
+- **书根**：优先根目录 `SKILL.md`，否则取唯一的 `<dir>/SKILL.md`；只复制书根内文件，
+  包内 `skill-card.md` / `_meta.json` 一并保留（版本与发布时间取自 `_meta.json`）。
+- **安全**：安装前用搜索接口匹配 `install.reference` 读取 `native.skill.isSuspicious`，
+  为 true 时拒绝安装；元数据读取失败不阻断（下载与解包仍受上述约束）。
+- **入口**：`POST /plugin-hub/resolve-clawhub`、`POST /plugin-hub/install-clawhub`
+  （gateway 同名转发）；`InstallDialog` 新增「ClawHub 安装」tab，市场里的 ClawHub
+  命中点击直达预览；卡片元信息行展示 `◎ owner/slug`。
+- **模型工具**：`plugin::search` 的 `source` 增加 `clawhub`（已安装 + ClawHub）；
+  `plugin::install` 支持 `clawhub:` 前缀 / ClawHub URL / `source:'clawhub'`，
+  结果摘要补 `clawhubRef / clawhubVersion / clawhubUrl`。
+- **验证**：单测覆盖 ZIP 读取与拒绝路径（穿越/绝对路径/符号链接/重复/超限）、
+  ref 解析、预览、安装、可疑拒绝、嵌套书根、工具分流；8787 浏览器实测
+  `awspace/pdf` 预览与安装，确认 `data/plugins/<id>` 落盘、卡片 chip 不溢出，
+  删除后目录被清理。

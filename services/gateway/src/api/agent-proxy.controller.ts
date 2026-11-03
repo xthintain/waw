@@ -157,6 +157,22 @@ export class AgentProxyController {
     return this.forward(req, '/plugin-hub/install-github', 'POST', body)
   }
 
+  @Post('plugin-hub/resolve-clawhub')
+  resolveClawhubPlugin(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/plugin-hub/resolve-clawhub', 'POST', body)
+  }
+
+  @Post('plugin-hub/install-clawhub')
+  installClawhubPlugin(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/plugin-hub/install-clawhub', 'POST', body)
+  }
+
   @Post('plugin-hub/install-ref')
   installPluginRef(
     @Req() req: FastifyRequest,

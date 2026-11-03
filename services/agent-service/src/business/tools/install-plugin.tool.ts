@@ -10,18 +10,20 @@ const log = layerLogger('install-plugin', 'tool', 'basic')
 export const installPluginTool: ToolDefinition = {
   name: 'plugin::install',
   description:
-    '安装插件到项目本地（data/plugins/<id>）并写入 Hub 元数据。ref 可以是 npm 包名（browser-use-mcp、@scope/pkg），也可以是 GitHub 仓库（owner/repo、owner/repo/subdir@branch、完整 URL）——后者按目录自动识别 skill / plugin 书。可用 list_plugins / configure_plugin / reload_plugin / uninstall_plugin 管理。',
+    '安装插件到项目本地（data/plugins/<id>）并写入 Hub 元数据。ref 可以是 npm 包名（browser-use-mcp、@scope/pkg）、GitHub 仓库（owner/repo、owner/repo/subdir@branch、完整 URL）或 ClawHub skill（owner/slug，建议加 clawhub: 前缀）——后两者按目录自动识别 skill / plugin 书。可用 list_plugins / configure_plugin / reload_plugin / uninstall_plugin 管理。',
   inputSchema: {
     type: 'object',
     properties: {
       ref: {
         type: 'string',
-        description: 'npm 包名或 GitHub 引用（owner/repo[/subdir][@branch]）',
+        description:
+          'npm 包名、GitHub 引用（owner/repo[/subdir][@branch]）或 ClawHub 引用（clawhub:owner/slug）',
       },
       source: {
         type: 'string',
-        enum: ['auto', 'npm', 'github'],
-        description: '默认 auto：含 / 的引用按 GitHub 处理；@scope/pkg 仍是 npm',
+        enum: ['auto', 'npm', 'github', 'clawhub'],
+        description:
+          '默认 auto：clawhub: 前缀 → ClawHub；含 / 的引用按 GitHub 处理；@scope/pkg 仍是 npm',
       },
       subdir: { type: 'string', description: 'GitHub 书根子目录（如 skills/pdf）' },
       name: { type: 'string', description: 'Hub 中显示名称（可选，默认从包名/目录名推导）' },
@@ -49,22 +51,31 @@ export function createInstallPluginHandler(hub: PluginHubService): ToolHandler {
     }
     try {
       const source = parseSource(args.source)
-      const useGithub = source === 'github' || (source !== 'npm' && looksLikeGithubRef(ref))
-      const entry = useGithub
-        ? await hub.installGithub({
-            ref,
-            name: args.name ? String(args.name) : undefined,
-            version: args.version ? String(args.version) : undefined,
-            subdir: args.subdir ? String(args.subdir) : undefined,
-            description: args.pluginDescription ? String(args.pluginDescription) : undefined,
-          })
-        : await hub.agentInstall({
+      const useClawhub = source === 'clawhub' || (source !== 'npm' && looksLikeClawhubRef(ref))
+      const useGithub =
+        !useClawhub && (source === 'github' || (source !== 'npm' && looksLikeGithubRef(ref)))
+      const entry = useClawhub
+        ? await hub.installClawhub({
             ref,
             name: args.name ? String(args.name) : undefined,
             version: args.version ? String(args.version) : undefined,
             description: args.pluginDescription ? String(args.pluginDescription) : undefined,
-            requestedBy: 'agent',
           })
+        : useGithub
+          ? await hub.installGithub({
+              ref,
+              name: args.name ? String(args.name) : undefined,
+              version: args.version ? String(args.version) : undefined,
+              subdir: args.subdir ? String(args.subdir) : undefined,
+              description: args.pluginDescription ? String(args.pluginDescription) : undefined,
+            })
+          : await hub.agentInstall({
+              ref,
+              name: args.name ? String(args.name) : undefined,
+              version: args.version ? String(args.version) : undefined,
+              description: args.pluginDescription ? String(args.pluginDescription) : undefined,
+              requestedBy: 'agent',
+            })
       log.info(
         { requestId, event: 'plugin.install.done', ms: Date.now() - t0, ref, status: entry.status },
         'plugin::install done',
@@ -84,8 +95,13 @@ export function createInstallPluginHandler(hub: PluginHubService): ToolHandler {
   }
 }
 
-function parseSource(raw: unknown): 'auto' | 'npm' | 'github' | undefined {
-  return raw === 'github' || raw === 'npm' || raw === 'auto' ? raw : undefined
+function parseSource(raw: unknown): 'auto' | 'npm' | 'github' | 'clawhub' | undefined {
+  return raw === 'github' || raw === 'npm' || raw === 'auto' || raw === 'clawhub' ? raw : undefined
+}
+
+/** `clawhub:owner/slug` 或 ClawHub 条目 URL。 */
+function looksLikeClawhubRef(ref: string): boolean {
+  return /^clawhub:/i.test(ref) || /^https?:\/\/(?:www\.)?clawhub\.ai\//i.test(ref)
 }
 
 /** `owner/repo`、`gh:` 或完整 GitHub URL；`@scope/pkg` 仍按 npm 处理。 */
@@ -104,6 +120,9 @@ function summarizeInstall(entry: PluginHubEntry): Record<string, unknown> {
     githubRepo?: string
     githubRef?: string
     subdir?: string
+    clawhubRef?: string
+    clawhubVersion?: string
+    clawhubUrl?: string
   }
   return {
     id: entry.id,
@@ -119,6 +138,9 @@ function summarizeInstall(entry: PluginHubEntry): Record<string, unknown> {
     githubRepo: cfg.githubRepo,
     githubRef: cfg.githubRef,
     subdir: cfg.subdir,
+    clawhubRef: cfg.clawhubRef,
+    clawhubVersion: cfg.clawhubVersion,
+    clawhubUrl: cfg.clawhubUrl,
   }
 }
 

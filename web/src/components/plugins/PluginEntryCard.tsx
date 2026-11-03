@@ -26,6 +26,8 @@ export function PluginEntryCard({
   const skillConfig = entry.kind === 'skill' ? (entry.config as SkillHubConfig) : null
   const anySkills = (entry.config as SkillHubConfig | undefined)?.skills
   const githubRepo = (entry.config as { githubRepo?: string }).githubRepo
+  const clawhubRef = (entry.config as { clawhubRef?: string }).clawhubRef
+  const clawhubUrl = (entry.config as { clawhubUrl?: string }).clawhubUrl
   // 宿主目录书：config 含 root + skills（skill 或 plugin 均可能为书）
   const isBook = Boolean(anySkills && anySkills.length > 0)
   const meta = KIND_META[entry.kind]
@@ -93,6 +95,17 @@ export function PluginEntryCard({
                 title={`https://github.com/${githubRepo}`}
               >
                 ⌥ {githubRepo}
+              </span>
+            )}
+            {!isBook && clawhubRef && (
+              <span
+                className="truncate rounded bg-[var(--color-panel-deep)] px-1 py-0.5 text-[var(--color-ink-muted)]"
+                title={
+                  clawhubUrl ??
+                  `https://clawhub.ai/${clawhubRef.split('/')[0]}/skills/${clawhubRef.split('/')[1]}`
+                }
+              >
+                ◎ {clawhubRef}
               </span>
             )}
           </div>

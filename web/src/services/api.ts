@@ -283,6 +283,15 @@ export const pluginHubApi = {
   /** GitHub tarball 一键安装（skill / plugin 书） */
   installGithub: (body: import('@waw/shared-types').InstallGithubRequest) =>
     apiPost<import('@waw/shared-types').PluginHubEntry>('/plugin-hub/install-github', body),
+  /** ClawHub skill 安装预览 */
+  resolveClawhub: (body: import('@waw/shared-types').ResolveClawhubRefRequest) =>
+    apiPost<import('@waw/shared-types').ResolveClawhubRefResult>(
+      '/plugin-hub/resolve-clawhub',
+      body,
+    ),
+  /** ClawHub ZIP 一键安装（skill 书） */
+  installClawhub: (body: import('@waw/shared-types').InstallClawhubRequest) =>
+    apiPost<import('@waw/shared-types').PluginHubEntry>('/plugin-hub/install-clawhub', body),
   installRef: (body: import('@waw/shared-types').InstallPluginRefRequest) =>
     apiPost<import('@waw/shared-types').PluginHubEntry>('/plugin-hub/install-ref', body),
   /** 模型/agent 自主安装预设接口 */

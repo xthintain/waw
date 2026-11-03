@@ -57,6 +57,46 @@ describe('discoverPlugins github source', () => {
     ])
   })
 
+  it('source=clawhub 返回 skill 命中且不请求 npm / GitHub', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                slug: 'pdf',
+                ownerHandle: 'awspace',
+                displayName: 'Pdf',
+                summary: 'PDF toolkit',
+                canonicalUrl: '/awspace/skills/pdf',
+                stats: { downloads: 51596, stars: 66 },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await discoverPlugins(makeSvc(), {
+      q: 'pdf',
+      source: 'clawhub',
+      limit: 5,
+    })
+
+    expect(result.hits).toEqual([
+      expect.objectContaining({
+        source: 'clawhub',
+        installRef: 'awspace/pdf',
+        kind: 'skill',
+        stars: 66,
+      }),
+    ])
+    expect(fetchMock.mock.calls.map((call) => String(call[0]))).toEqual([
+      expect.stringContaining('clawhub.ai/api/v1/search'),
+    ])
+  })
+
   it('GitHub 限速时返回 rateLimited 而不是抛错', async () => {
     vi.stubGlobal(
       'fetch',

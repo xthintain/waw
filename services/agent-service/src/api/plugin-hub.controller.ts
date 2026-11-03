@@ -16,10 +16,13 @@ import type {
   InstallPluginRequest,
   ImportPluginsRequest,
   ImportPluginsResult,
+  InstallClawhubRequest,
   InstallGithubRequest,
   MarketSearchRequest,
   MarketSearchResult,
   PluginHubEntry,
+  ResolveClawhubRefRequest,
+  ResolveClawhubRefResult,
   ResolveGithubRefRequest,
   ResolveGithubRefResult,
   ResolvePluginRefResult,
@@ -75,6 +78,19 @@ export class PluginHubController {
   installGithub(@Body() body: InstallGithubRequest): Promise<PluginHubEntry> {
     log.info({ ref: body.ref, subdir: body.subdir }, 'plugin hub install-github')
     return this.wrap(() => this.hub.installGithub(body))
+  }
+
+  /** ClawHub skill 安装预览（ZIP 文件清单 / SKILL.md 摘要 / 官方元数据） */
+  @Post('resolve-clawhub')
+  resolveClawhub(@Body() body: ResolveClawhubRefRequest): Promise<ResolveClawhubRefResult> {
+    return this.wrap(() => this.hub.resolveClawhub(body))
+  }
+
+  /** ClawHub ZIP 一键安装（skill 书） */
+  @Post('install-clawhub')
+  installClawhub(@Body() body: InstallClawhubRequest): Promise<PluginHubEntry> {
+    log.info({ ref: body.ref, version: body.version }, 'plugin hub install-clawhub')
+    return this.wrap(() => this.hub.installClawhub(body))
   }
 
   /** UI：npm 包名一键安装 */

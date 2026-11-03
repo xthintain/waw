@@ -85,6 +85,37 @@ describe('install_plugin tool', () => {
     )
   })
 
+  it('clawhub: 前缀与 source=clawhub 走 installClawhub', async () => {
+    const entry = {
+      id: 'c1',
+      kind: 'skill',
+      name: 'pdf',
+      config: { clawhubRef: 'awspace/pdf', clawhubVersion: '0.1.0' },
+      status: 'installed',
+      toolCount: 0,
+      tools: [],
+      installedAt: '',
+      updatedAt: '',
+    }
+    const hub = {
+      agentInstall: vi.fn(async () => entry),
+      installGithub: vi.fn(async () => entry),
+      installClawhub: vi.fn(async () => entry),
+    } as unknown as PluginHubService
+    const handler = createInstallPluginHandler(hub)
+    const ctx = { requestId: 'r1', signal: new AbortController().signal }
+
+    await handler({ ref: 'clawhub:awspace/pdf' }, ctx)
+    expect(hub.installClawhub).toHaveBeenCalledWith(
+      expect.objectContaining({ ref: 'clawhub:awspace/pdf' }),
+    )
+    expect(hub.installGithub).not.toHaveBeenCalled()
+
+    await handler({ ref: 'awspace/pdf', source: 'clawhub' }, ctx)
+    expect(hub.installClawhub).toHaveBeenCalledTimes(2)
+    expect(hub.agentInstall).not.toHaveBeenCalled()
+  })
+
   it('installPluginTool 定义含 ref 参数', () => {
     expect(installPluginTool.name).toBe('plugin::install')
     expect(installPluginTool.inputSchema.required).toContain('ref')

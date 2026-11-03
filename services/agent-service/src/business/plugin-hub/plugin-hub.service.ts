@@ -9,6 +9,7 @@ import type {
   InstallPluginRequest,
   ImportPluginsRequest,
   ImportPluginsResult,
+  InstallClawhubRequest,
   InstallGithubRequest,
   MarketSearchRequest,
   MarketSearchResult,
@@ -18,6 +19,8 @@ import type {
   PluginHubStatus,
   PluginKind,
   PluginPackageConfig,
+  ResolveClawhubRefRequest,
+  ResolveClawhubRefResult,
   ResolveGithubRefRequest,
   ResolveGithubRefResult,
   ResolvePluginRefResult,
@@ -58,6 +61,7 @@ import {
 
 import { searchMarket as runMarketSearch } from './market-search'
 import { installGithub, resolveGithub } from './github-install'
+import { installClawhub, resolveClawhub } from './clawhub-install'
 import {
   agentInstall,
   discoverPlugins,
@@ -92,15 +96,17 @@ export interface PluginHubRuntimeState {
 }
 
 export interface PluginDiscoveryHit {
-  source: 'installed' | 'npm' | 'github'
+  source: 'installed' | 'npm' | 'github' | 'clawhub'
   id?: string
   name: string
   kind?: PluginKind
   description?: string
   packageRef?: string
-  /** npm 包名或 GitHub owner/repo（github 源） */
+  /** npm 包名 / GitHub owner/repo / ClawHub owner/slug */
   installRef?: string
   repoUrl?: string
+  /** 条目页（ClawHub） */
+  url?: string
   stars?: number
   version?: string
   loaded?: boolean
@@ -522,7 +528,7 @@ export class PluginHubService {
     loadId?: string
     loadRef?: string
     version?: string
-    source?: 'auto' | 'npm' | 'github'
+    source?: 'auto' | 'npm' | 'github' | 'clawhub'
   }): Promise<{
     query: string
     hits: PluginDiscoveryHit[]
@@ -578,6 +584,16 @@ export class PluginHubService {
   /** GitHub tarball 安装：只接受 skill / plugin 书，纯 MCP 仓库引导走 npm。 */
   async installGithub(body: InstallGithubRequest): Promise<PluginHubEntry> {
     return installGithub(this, body)
+  }
+
+  /** ClawHub skill 预览：ZIP 文件清单 + SKILL.md 摘要 + 官方元数据。 */
+  async resolveClawhub(body: ResolveClawhubRefRequest): Promise<ResolveClawhubRefResult> {
+    return resolveClawhub(body)
+  }
+
+  /** ClawHub ZIP 安装：只接受含 SKILL.md 的 skill 包。 */
+  async installClawhub(body: InstallClawhubRequest): Promise<PluginHubEntry> {
+    return installClawhub(this, body)
   }
 
   async update(id: string, body: UpdatePluginRequest): Promise<PluginHubEntry> {

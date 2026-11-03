@@ -36,6 +36,8 @@ import { searchNpmPackages } from './npm-search'
 
 import { searchGithubRepos } from './github-search'
 
+import { searchClawhub } from './clawhub-search'
+
 import { parsePluginImportContent } from './import/parse-plugin-import'
 
 import { emitPluginsUpdated } from './plugin-event-bus'
@@ -54,8 +56,11 @@ export async function discoverPlugins(
     loadId?: string
     loadRef?: string
     version?: string
-    /** 默认 auto = 已安装 + npm；github = 已安装 + GitHub 仓库（不触发 npm） */
-    source?: 'auto' | 'npm' | 'github'
+    /**
+     * 默认 auto = 已安装 + npm；github = 已安装 + GitHub 仓库；
+     * clawhub = 已安装 + ClawHub skill（均不触发 npm）。
+     */
+    source?: 'auto' | 'npm' | 'github' | 'clawhub'
   },
 ): Promise<{
   query: string
@@ -93,7 +98,7 @@ export async function discoverPlugins(
     }))
 
   const npmHits: PluginDiscoveryHit[] =
-    source === 'github'
+    source === 'github' || source === 'clawhub'
       ? []
       : (await searchNpmPackages(query, limit)).map((h) => ({
           source: 'npm' as const,
@@ -125,7 +130,23 @@ export async function discoverPlugins(
     }))
   }
 
-  const hits = [...installedHits, ...npmHits, ...githubHits].slice(0, limit)
+  let clawhubHits: PluginDiscoveryHit[] = []
+  if (source === 'clawhub') {
+    const claw = await searchClawhub(query, { limit })
+    clawhubHits = claw.map((h) => ({
+      source: 'clawhub' as const,
+      name: h.name,
+      kind: 'skill' as const,
+      installRef: h.installRef,
+      description: h.description,
+      version: h.version,
+      url: h.url,
+      stars: h.stars,
+      score: h.stars ?? 0,
+    }))
+  }
+
+  const hits = [...installedHits, ...npmHits, ...githubHits, ...clawhubHits].slice(0, limit)
 
   let loaded: PluginHubEntry | undefined
   let evicted: string | undefined
