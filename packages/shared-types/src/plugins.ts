@@ -51,6 +51,14 @@ export interface SkillHubConfig {
     path: string
     description?: string
   }>
+  /** 来源：github 表示由 tarball 下载安装 */
+  source?: 'github'
+  /** GitHub 仓库 fullName（owner/repo） */
+  githubRepo?: string
+  /** 安装时使用的 branch / tag / SHA */
+  githubRef?: string
+  /** 书根相对仓库的子目录 */
+  subdir?: string
 }
 
 export type PluginPackageSource = 'npm' | 'local'
@@ -221,6 +229,59 @@ export interface MarketSearchHit {
   updatedAt?: string
   /** 源相关附加信息（下载量、传输类型等），仅用于展示 */
   meta?: Record<string, string | number | boolean>
+}
+
+/** GitHub 书预览：安装前确认结构与子目录。 */
+export interface GithubSkillCandidate {
+  /** 书根相对仓库路径（'' 表示仓库根） */
+  dir: string
+  /** SKILL.md 相对仓库路径 */
+  skillMd: string
+  name?: string
+  description?: string
+}
+
+export interface GithubRepoPreview {
+  fullName: string
+  description?: string
+  defaultBranch: string
+  stars: number
+  pushedAt?: string
+  language?: string
+  license?: string
+  topics?: string[]
+  /** README 纯文本（截断） */
+  readme?: string
+  skillCandidates: GithubSkillCandidate[]
+  /** 深度 ≤2 的目录（供选择书根），hasSkills 表示其下存在 SKILL.md */
+  subdirs: Array<{ dir: string; hasSkills: boolean }>
+}
+
+export interface ResolveGithubRefRequest {
+  ref: string
+  /** 覆盖 ref 里的 branch/tag/SHA */
+  version?: string
+  /** 覆盖 ref 里的子目录 */
+  subdir?: string
+}
+
+export interface ResolveGithubRefResult {
+  owner: string
+  repo: string
+  ref?: string
+  subdir?: string
+  /** 规范化后的引用：owner/repo[@ref][/subdir] */
+  installRef: string
+  preview: GithubRepoPreview
+}
+
+/** GitHub 一键安装：tarball 下载 → 子目录 → 自动分类（skill / plugin 书）。 */
+export interface InstallGithubRequest {
+  ref: string
+  name?: string
+  version?: string
+  subdir?: string
+  description?: string
 }
 
 export interface MarketSearchResult {

@@ -277,6 +277,12 @@ export const pluginHubApi = {
   /** 市场聚合搜索：npm / GitHub / 官方 MCP Registry / ClawHub */
   searchMarket: (body: import('@waw/shared-types').MarketSearchRequest) =>
     apiPost<import('@waw/shared-types').MarketSearchResult>('/plugin-hub/market/search', body),
+  /** GitHub 书安装预览 */
+  resolveGithub: (body: import('@waw/shared-types').ResolveGithubRefRequest) =>
+    apiPost<import('@waw/shared-types').ResolveGithubRefResult>('/plugin-hub/resolve-github', body),
+  /** GitHub tarball 一键安装（skill / plugin 书） */
+  installGithub: (body: import('@waw/shared-types').InstallGithubRequest) =>
+    apiPost<import('@waw/shared-types').PluginHubEntry>('/plugin-hub/install-github', body),
   installRef: (body: import('@waw/shared-types').InstallPluginRefRequest) =>
     apiPost<import('@waw/shared-types').PluginHubEntry>('/plugin-hub/install-ref', body),
   /** 模型/agent 自主安装预设接口 */

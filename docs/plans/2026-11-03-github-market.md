@@ -1,6 +1,7 @@
 # GitHub 市场：插件/Skill/MCP 全仓库搜索与安装（设计稿）
 
-> 状态：**里程碑 1 已实现**（四源聚合搜索），安装通道待后续里程碑。
+> 状态：**里程碑 1、2 已实现**（四源聚合搜索 + GitHub tarball 安装 skill/plugin 书）；
+> 里程碑 3（模型自主 / npm 联动）与 ClawHub 安装待后续。
 > 目标：插件安装市场的搜索源从「仅 npm 模糊搜索」扩展为
 > 「npm + GitHub 全仓库 + 官方 MCP Registry + ClawHub skill」，
 > 并把搜索 → 分类 → 安装 → 激活跑在同一条链路上，复用现有 plugin-hub 的全部机制。
@@ -418,3 +419,23 @@ classify-package 内部 / npm-search 内部 / TUI 一切。
    单独计划。
 
 每步完成后跑 `pnpm --filter @waw/agent-service test` 相关文件 + 8787 手测。
+
+### 8.1 实施记录（2026-11-03）
+
+- **搜索**合并为单入口 `POST /plugin-hub/market/search`（不是每源一条路由），
+  四源并行、单源失败进 `errors`、GitHub 匿名限速标 `rateLimited`。
+- **安装**为 `POST /plugin-hub/resolve-github`（预览）+ `POST /plugin-hub/install-github`，
+  前端 `InstallDialog` 新增「GitHub 安装」tab；市场里的 GitHub 命中点击直达预览。
+- **ref 规范**：`owner/repo`、`owner/repo[/subdir][@ref]`、完整 GitHub URL、
+  `gh:` 前缀。子目录在前、ref 在后（ref 可含 `/`，如 `feature/x`）。
+  完整 URL 的 `tree/<ref>/<subdir>` 按首段取 ref；分支名含 `/` 时用 `version` 覆盖。
+- **安装实现**：codeload tarball 流式下载（`tar.x`，拒绝符号链接/绝对路径/`..`，
+  200 MB 上限，120 s 超时）→ 取唯一顶层目录 → 裁剪 subdir → `classify-package`。
+  纯 MCP 仓库（需要构建/启动命令）明确报错并引导走 npm；安装不执行仓库内任何脚本。
+- **登记**：`SkillHubConfig{ source:'github', githubRepo, githubRef, subdir, files }`，
+  skill 展示名/描述优先取 `SKILL.md` frontmatter（`skill-meta` 现支持 YAML
+  `>` / `|` 块），其次 plugin manifest / 目录名。
+- **清理**：`removeLocalInstall` 只删除插件安装根内的目录；卸载 skill/plugin 书时
+  一并清理 `data/plugins/<id>`（此前仅 MCP 清理）。
+- **已知限制**：预览只读取前 8 个 `SKILL.md` 的 frontmatter（其余候选仅显示路径）；
+  预览与安装都依赖 GitHub 匿名配额，配置 `GITHUB_TOKEN` 可提升。

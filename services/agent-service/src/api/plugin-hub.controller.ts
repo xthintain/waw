@@ -16,9 +16,12 @@ import type {
   InstallPluginRequest,
   ImportPluginsRequest,
   ImportPluginsResult,
+  InstallGithubRequest,
   MarketSearchRequest,
   MarketSearchResult,
   PluginHubEntry,
+  ResolveGithubRefRequest,
+  ResolveGithubRefResult,
   ResolvePluginRefResult,
   SearchPluginRefRequest,
   SearchPluginRefResult,
@@ -59,6 +62,19 @@ export class PluginHubController {
   @Post('market/search')
   searchMarket(@Body() body: MarketSearchRequest): Promise<MarketSearchResult> {
     return this.wrap(() => this.hub.searchMarket(body))
+  }
+
+  /** GitHub 书安装预览（仓库元数据 / SKILL.md 候选 / 子目录） */
+  @Post('resolve-github')
+  resolveGithub(@Body() body: ResolveGithubRefRequest): Promise<ResolveGithubRefResult> {
+    return this.wrap(() => this.hub.resolveGithub(body))
+  }
+
+  /** GitHub tarball 一键安装（skill / plugin 书） */
+  @Post('install-github')
+  installGithub(@Body() body: InstallGithubRequest): Promise<PluginHubEntry> {
+    log.info({ ref: body.ref, subdir: body.subdir }, 'plugin hub install-github')
+    return this.wrap(() => this.hub.installGithub(body))
   }
 
   /** UI：npm 包名一键安装 */

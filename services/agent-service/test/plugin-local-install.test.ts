@@ -1,5 +1,5 @@
 // plugin-local-install 单测（mock runShell）。
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -100,5 +100,13 @@ describe('plugin-local-install', () => {
     expect(launch.resolvedVersion).toBe('1.0.0')
     removeLocalInstall(installPath)
     expect(isLocalPackagePresent(installPath, 'x')).toBe(false)
+  })
+
+  it('removeLocalInstall 跳过安装根之外的目录', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'waw-outside-'))
+    writeFileSync(join(outside, 'keep.txt'), 'x')
+    await removeLocalInstall(outside)
+    expect(existsSync(join(outside, 'keep.txt'))).toBe(true)
+    rmSync(outside, { recursive: true, force: true })
   })
 })

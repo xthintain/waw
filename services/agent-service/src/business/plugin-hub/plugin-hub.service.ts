@@ -9,6 +9,7 @@ import type {
   InstallPluginRequest,
   ImportPluginsRequest,
   ImportPluginsResult,
+  InstallGithubRequest,
   MarketSearchRequest,
   MarketSearchResult,
   McpHubConfig,
@@ -17,6 +18,8 @@ import type {
   PluginHubStatus,
   PluginKind,
   PluginPackageConfig,
+  ResolveGithubRefRequest,
+  ResolveGithubRefResult,
   ResolvePluginRefResult,
   SearchPluginRefResult,
   SkillHubConfig,
@@ -54,6 +57,7 @@ import {
 } from './plugin-hub-lifecycle'
 
 import { searchMarket as runMarketSearch } from './market-search'
+import { installGithub, resolveGithub } from './github-install'
 import {
   agentInstall,
   discoverPlugins,
@@ -560,6 +564,16 @@ export class PluginHubService {
     return runMarketSearch(body)
   }
 
+  /** GitHub 书安装预览：仓库树、SKILL.md 候选、子目录。 */
+  async resolveGithub(body: ResolveGithubRefRequest): Promise<ResolveGithubRefResult> {
+    return resolveGithub(body)
+  }
+
+  /** GitHub tarball 安装：只接受 skill / plugin 书，纯 MCP 仓库引导走 npm。 */
+  async installGithub(body: InstallGithubRequest): Promise<PluginHubEntry> {
+    return installGithub(this, body)
+  }
+
   async update(id: string, body: UpdatePluginRequest): Promise<PluginHubEntry> {
     if (id === BUILTIN_PLUGIN_ID) throw new Error('builtin plugin is readonly')
     const stored = this.store.findById(id)
@@ -630,9 +644,8 @@ export class PluginHubService {
     } else if (stored.kind === 'mcp') {
       await this.disconnectMcp(id)
     }
-    if (stored.kind === 'mcp') {
-      await removeLocalInstall((stored.config as McpHubConfig).installPath)
-    }
+    // MCP 的 npm 安装与 GitHub/webui 安装的 skill 书都落在 data/plugins/<id>，统一清理。
+    await removeLocalInstall((stored.config as { installPath?: string }).installPath)
     this.registry.unregisterByPluginId(id)
     this.runtime.delete(id)
     this.store.remove(id)

@@ -7,6 +7,7 @@ import type {
   PluginImportSource,
   PluginKind,
   PluginPackageConfig,
+  ResolveGithubRefResult,
   ResolvePluginRefResult,
   SearchPluginRefHit,
   SkillHubConfig,
@@ -23,7 +24,7 @@ interface InstallDialogProps {
   onSaved: (installedId?: string) => void | Promise<void>
 }
 
-type InstallMode = 'market' | 'ref' | 'manual' | 'import'
+type InstallMode = 'market' | 'ref' | 'github' | 'manual' | 'import'
 
 const SOURCE_LABEL: Record<MarketSearchHit['source'], string> = {
   npm: 'npm',
@@ -58,6 +59,10 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
   const [marketErr, setMarketErr] = useState<string | null>(null)
   const [marketRateLimited, setMarketRateLimited] = useState(false)
   const [marketNotice, setMarketNotice] = useState<string | null>(null)
+  const [githubRef, setGithubRef] = useState('')
+  const [githubSubdir, setGithubSubdir] = useState('')
+  const [githubPreview, setGithubPreview] = useState<ResolveGithubRefResult | null>(null)
+  const [githubLoading, setGithubLoading] = useState(false)
 
   // npm 模糊查询：输入防抖
   useEffect(() => {
@@ -155,10 +160,58 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
       return
     }
     if (hit.source === 'github') {
-      setMarketNotice(`GitHub 仓库安装通道将随里程碑 2 接入；仓库地址：${hit.url ?? ''}`)
+      setMarketNotice(null)
+      setGithubRef(hit.installRef)
+      setGithubSubdir('')
+      setGithubPreview(null)
+      setMode('github')
+      void loadGithubPreview(hit.installRef)
       return
     }
     setMarketNotice('ClawHub skill 安装通道计划在后续里程碑接入。')
+  }
+
+  /** GitHub 预览：仓库元数据 + SKILL.md 候选 + 深度 ≤2 子目录。 */
+  const loadGithubPreview = async (raw: string, subdir?: string) => {
+    const query = raw.trim()
+    if (!query) return
+    setGithubLoading(true)
+    setErr(null)
+    try {
+      const result = await pluginHubApi.resolveGithub({
+        ref: query,
+        subdir: subdir?.trim() || undefined,
+      })
+      setGithubPreview(result)
+      setGithubSubdir(result.subdir ?? '')
+      setDescription((prev) =>
+        prev.trim() ? prev : (result.preview.description ?? '').slice(0, 200),
+      )
+    } catch (error) {
+      setGithubPreview(null)
+      setErr(error instanceof Error ? error.message : String(error))
+    } finally {
+      setGithubLoading(false)
+    }
+  }
+
+  const submitGithub = async () => {
+    if (!githubPreview) return
+    setSaving(true)
+    setErr(null)
+    try {
+      const entry = await pluginHubApi.installGithub({
+        ref: githubRef.trim(),
+        subdir: githubSubdir.trim() || undefined,
+        name: name.trim() || undefined,
+        description: description.trim() || undefined,
+      })
+      await onSaved(entry.id)
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSaving(false)
+    }
   }
 
   const parseEnv = (): Record<string, string> | undefined => {
@@ -298,15 +351,18 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
       ? false
       : mode === 'ref'
         ? Boolean(ref.trim())
-        : mode === 'manual'
-          ? Boolean(name.trim())
-          : Boolean(importContent.trim())
+        : mode === 'github'
+          ? Boolean(githubPreview && githubRef.trim())
+          : mode === 'manual'
+            ? Boolean(name.trim())
+            : Boolean(importContent.trim())
 
   return (
     <PluginDialog title="安装插件" onClose={onClose}>
       <div className="mb-3 flex flex-wrap gap-2 text-sm">
         {modeBtn('market', '市场搜索')}
         {modeBtn('ref', 'npm 安装')}
+        {modeBtn('github', 'GitHub 安装')}
         {modeBtn('manual', '手动配置')}
         {modeBtn('import', '导入配置')}
       </div>
@@ -377,8 +433,8 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
           )}
           {marketNotice && <p className="mb-2 text-xs text-gray-600">{marketNotice}</p>}
           <p className="text-xs text-gray-400">
-            命中 npm 包或 Registry 的 npm 条目时点击可继续走一键安装；GitHub 仓库与 ClawHub skill
-            的直接安装通道在后续里程碑接入。
+            点击 npm 包或 Registry 的 npm 条目继续走 npm 安装；点击 GitHub 仓库进入预览后按 skill 书
+            / plugin 书安装。ClawHub skill 安装通道在后续里程碑接入。
           </p>
         </>
       ) : mode === 'ref' ? (
@@ -467,6 +523,137 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
               rows={2}
               value={envJson}
               onChange={(event) => setEnvJson(event.target.value)}
+            />
+          </label>
+        </>
+      ) : mode === 'github' ? (
+        <>
+          <p className="mb-2 text-xs text-gray-500">
+            支持 <code>owner/repo</code>、<code>owner/repo@branch</code>、
+            <code>owner/repo/subdir</code> 与完整 GitHub URL。下载 tarball 后按目录自动识别 skill 书
+            / plugin 书；纯 MCP server 仓库请改用 npm 包名安装（不执行仓库内构建）。
+          </p>
+          <div className="mb-2 flex gap-2">
+            <label className="block flex-1 text-sm">
+              GitHub 引用
+              <input
+                className="ui-field mt-1 font-mono text-xs"
+                placeholder="anthropics/skills/skills/pdf"
+                value={githubRef}
+                onChange={(event) => {
+                  setGithubRef(event.target.value)
+                  setGithubPreview(null)
+                }}
+                autoComplete="off"
+              />
+            </label>
+            <button
+              type="button"
+              className="ui-btn-ghost mt-5 shrink-0"
+              disabled={githubLoading || !githubRef.trim()}
+              onClick={() => void loadGithubPreview(githubRef, githubSubdir)}
+            >
+              {githubLoading ? '解析中…' : '解析预览'}
+            </button>
+          </div>
+          {githubPreview && (
+            <div className="ui-card mb-2 max-h-64 overflow-y-auto p-2 text-xs">
+              <p className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-[11px] text-gray-900">
+                  {githubPreview.preview.fullName}
+                </span>
+                <span className="text-gray-400">★ {githubPreview.preview.stars}</span>
+                {githubPreview.preview.license && (
+                  <span className="text-gray-400">{githubPreview.preview.license}</span>
+                )}
+                {githubPreview.preview.language && (
+                  <span className="text-gray-400">{githubPreview.preview.language}</span>
+                )}
+                <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-600">
+                  {githubPreview.preview.defaultBranch}
+                </span>
+              </p>
+              {githubPreview.preview.description && (
+                <p className="mt-1 line-clamp-2 text-[11px] text-gray-500">
+                  {githubPreview.preview.description}
+                </p>
+              )}
+              <p className="mt-2 text-gray-600">
+                SKILL.md 候选 {githubPreview.preview.skillCandidates.length}
+                {githubSubdir ? ` · 书根 ${githubSubdir}` : ' · 书根为仓库根'}
+              </p>
+              <div className="mt-1 flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  className={
+                    githubSubdir === ''
+                      ? 'rounded bg-orange-100 px-2 py-0.5 text-[10px] text-orange-800'
+                      : 'rounded bg-gray-100 px-2 py-0.5 text-[10px] text-gray-600'
+                  }
+                  onClick={() => setGithubSubdir('')}
+                >
+                  仓库根
+                </button>
+                {githubPreview.preview.skillCandidates.map((candidate) => (
+                  <button
+                    key={candidate.skillMd}
+                    type="button"
+                    title={candidate.description}
+                    className={
+                      githubSubdir === candidate.dir
+                        ? 'rounded bg-orange-100 px-2 py-0.5 text-[10px] text-orange-800'
+                        : 'rounded bg-gray-100 px-2 py-0.5 text-[10px] text-gray-600'
+                    }
+                    onClick={() => setGithubSubdir(candidate.dir)}
+                  >
+                    {candidate.name || candidate.dir || '(仓库根)'}
+                  </button>
+                ))}
+              </div>
+              {githubPreview.preview.subdirs.length > 0 && (
+                <label className="mt-2 block text-[11px] text-gray-500">
+                  或选择子目录
+                  <select
+                    className="ui-select mt-1 text-xs"
+                    value={githubSubdir}
+                    onChange={(event) => setGithubSubdir(event.target.value)}
+                  >
+                    <option value="">仓库根</option>
+                    {githubPreview.preview.subdirs.map((dir) => (
+                      <option key={dir.dir} value={dir.dir}>
+                        {dir.dir}
+                        {dir.hasSkills ? ' · 含 SKILL.md' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {githubPreview.preview.readme && (
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-[11px] text-gray-500">
+                    README（截断）
+                  </summary>
+                  <pre className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap text-[10px] text-gray-500">
+                    {githubPreview.preview.readme}
+                  </pre>
+                </details>
+              )}
+            </div>
+          )}
+          <label className="mb-2 block text-sm">
+            名称（可选，默认取插件名或目录名）
+            <input
+              className="ui-field mt-1"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          <label className="mb-2 block text-sm">
+            说明（可选）
+            <input
+              className="ui-field mt-1"
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
             />
           </label>
         </>
@@ -585,9 +772,11 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
             onClick={() =>
               void (mode === 'ref'
                 ? submitRef()
-                : mode === 'manual'
-                  ? submitManual()
-                  : submitImport())
+                : mode === 'github'
+                  ? submitGithub()
+                  : mode === 'manual'
+                    ? submitManual()
+                    : submitImport())
             }
           >
             {saving ? '处理中…' : mode === 'import' ? '导入' : '安装'}

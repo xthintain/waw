@@ -141,6 +141,22 @@ export class AgentProxyController {
     return this.forward(req, '/plugin-hub/market/search', 'POST', body)
   }
 
+  @Post('plugin-hub/resolve-github')
+  resolveGithubPlugin(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/plugin-hub/resolve-github', 'POST', body)
+  }
+
+  @Post('plugin-hub/install-github')
+  installGithubPlugin(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/plugin-hub/install-github', 'POST', body)
+  }
+
   @Post('plugin-hub/install-ref')
   installPluginRef(
     @Req() req: FastifyRequest,
