@@ -1,8 +1,9 @@
 # GitHub 市场：插件/Skill/MCP 全仓库搜索与安装（设计稿）
 
-> 状态：**计划待确认**（Q74）。目标：插件安装市场的搜索源从「仅 npm 模糊搜索」
-> 扩展为「GitHub 全仓库搜索」，并把搜索 → 分类 → 安装 → 激活跑在同一条链路上，
-> 复用现有 plugin-hub 的全部机制。
+> 状态：**里程碑 1 已实现**（四源聚合搜索），安装通道待后续里程碑。
+> 目标：插件安装市场的搜索源从「仅 npm 模糊搜索」扩展为
+> 「npm + GitHub 全仓库 + 官方 MCP Registry + ClawHub skill」，
+> 并把搜索 → 分类 → 安装 → 激活跑在同一条链路上，复用现有 plugin-hub 的全部机制。
 
 ---
 
@@ -45,6 +46,33 @@
 （`docs/tui.md`、`docs/plugin-capability-and-modularity.md` 已论证两套刻意单向依赖，
 本设计不打破）。TUI 的 MCP servers 部分若将来接，可复用 `install-host-dir` /
 `import` 的数据面。
+
+---
+
+## 0.5 现成市场接口调研（2026-11-03 实测）
+
+调研结论直接改变了实现形态：**不止 GitHub，还有三个可免鉴权接入的现成市场**，
+因此后端做成「源适配器」（market-search.ts + 每源一个文件），而不是只写 GitHub。
+
+| 源                    | 接口                                                                                                                 | 鉴权           | 实测                                             | 采用       |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------ | ---------- |
+| **GitHub**            | `GET https://api.github.com/search/repositories?q=&sort=&per_page=`                                                  | 可选 token     | 正常；匿名 10 req/min                            | ✅         |
+| **官方 MCP Registry** | `GET https://registry.modelcontextprotocol.io/v0.1/servers?search=&limit=&version=latest`                            | 免鉴权         | 正常，返回 `packages[]`/`remotes[]`/`repository` | ✅         |
+| **ClawHub（skill）**  | `GET https://clawhub.ai/api/v1/search?q=&limit=`；详情 `/api/v1/skills/{slug}`；下载 `/api/v1/download?slug=`（ZIP） | 免鉴权         | 正常，rate limit 3000                            | ✅（搜索） |
+| Smithery              | `GET https://api.smithery.ai/servers`                                                                                | **需 API key** | 未接                                             | 后续可选   |
+| Glama                 | `GET https://glama.ai/api/mcp/v1/servers`                                                                            | **需 API key** | 未接                                             | 后续可选   |
+| mcp.so                | 无公开 REST API                                                                                                      | —              | 仅网页                                           | 不接       |
+| npm                   | `GET https://registry.npmjs.org/-/v1/search`                                                                         | 免鉴权         | 已有实现                                         | ✅（复用） |
+
+**关键收益**：
+
+- 官方 Registry 的条目里 `packages[0].registryType === 'npm'` + `identifier` 就是
+  npm 包名 → **直接复用现有 npm 安装通道**，无需新装法。
+- ClawHub 的 skill 是 `SKILL.md` 目录（ZIP 下载）→ 复用现有 `classify-package` 的
+  skill 分支；ZIP 解包即可（里程碑 3）。
+- 纯 `remotes`（streamable-http）条目当前 MCP client 只支持 stdio
+  （`register-mcp.ts` 只用 `StdioClientTransport`），因此**只展示、标记不可安装**，
+  `meta.installable=false`。
 
 ---
 

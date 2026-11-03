@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type {
   ImportPluginsResult,
   InstallPluginRequest,
+  MarketSearchHit,
   McpHubConfig,
   PluginImportSource,
   PluginKind,
@@ -22,10 +23,17 @@ interface InstallDialogProps {
   onSaved: (installedId?: string) => void | Promise<void>
 }
 
-type InstallMode = 'ref' | 'manual' | 'import'
+type InstallMode = 'market' | 'ref' | 'manual' | 'import'
+
+const SOURCE_LABEL: Record<MarketSearchHit['source'], string> = {
+  npm: 'npm',
+  github: 'GitHub',
+  'mcp-registry': 'MCP Registry',
+  clawhub: 'ClawHub',
+}
 
 export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
-  const [mode, setMode] = useState<InstallMode>('ref')
+  const [mode, setMode] = useState<InstallMode>('market')
   const [ref, setRef] = useState('')
   const [version, setVersion] = useState('')
   const [envJson, setEnvJson] = useState('{}')
@@ -44,6 +52,12 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
   const [importResult, setImportResult] = useState<ImportPluginsResult | null>(null)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [marketQuery, setMarketQuery] = useState('')
+  const [marketHits, setMarketHits] = useState<MarketSearchHit[]>([])
+  const [marketSearching, setMarketSearching] = useState(false)
+  const [marketErr, setMarketErr] = useState<string | null>(null)
+  const [marketRateLimited, setMarketRateLimited] = useState(false)
+  const [marketNotice, setMarketNotice] = useState<string | null>(null)
 
   // npm 模糊查询：输入防抖
   useEffect(() => {
@@ -81,6 +95,71 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
       window.clearTimeout(timer)
     }
   }, [ref, mode])
+
+  // 市场聚合搜索（npm / GitHub / MCP Registry / ClawHub）：GitHub 限速，防抖更保守。
+  useEffect(() => {
+    if (mode !== 'market') return
+    const query = marketQuery.trim()
+    if (query.length < 2) {
+      setMarketHits([])
+      setMarketErr(null)
+      setMarketSearching(false)
+      setMarketRateLimited(false)
+      return
+    }
+
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      setMarketSearching(true)
+      setMarketErr(null)
+      setMarketNotice(null)
+      void pluginHubApi
+        .searchMarket({ q: query, limit: 10 })
+        .then((result) => {
+          if (cancelled) return
+          setMarketHits(result.hits)
+          setMarketRateLimited(Boolean(result.rateLimited))
+          if (result.errors?.length) {
+            setMarketErr(
+              result.errors.map((e) => `${SOURCE_LABEL[e.source]}: ${e.message}`).join('；'),
+            )
+          }
+        })
+        .catch((error) => {
+          if (!cancelled) {
+            setMarketHits([])
+            setMarketErr(error instanceof Error ? error.message : String(error))
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setMarketSearching(false)
+        })
+    }, 450)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [marketQuery, mode])
+
+  const pickMarketHit = (hit: MarketSearchHit) => {
+    const npmInstallable =
+      hit.source === 'npm' || (hit.source === 'mcp-registry' && hit.meta?.installable === true)
+    if (npmInstallable) {
+      setRef(hit.installRef)
+      setVersion(hit.version && hit.version !== 'latest' ? hit.version : '')
+      if (hit.description) setDescription(hit.description)
+      setPreview(null)
+      setMarketNotice(null)
+      setMode('ref')
+      return
+    }
+    if (hit.source === 'github') {
+      setMarketNotice(`GitHub 仓库安装通道将随里程碑 2 接入；仓库地址：${hit.url ?? ''}`)
+      return
+    }
+    setMarketNotice('ClawHub skill 安装通道计划在后续里程碑接入。')
+  }
 
   const parseEnv = (): Record<string, string> | undefined => {
     try {
@@ -215,21 +294,94 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
   )
 
   const canSubmit =
-    mode === 'ref'
-      ? Boolean(ref.trim())
-      : mode === 'manual'
-        ? Boolean(name.trim())
-        : Boolean(importContent.trim())
+    mode === 'market'
+      ? false
+      : mode === 'ref'
+        ? Boolean(ref.trim())
+        : mode === 'manual'
+          ? Boolean(name.trim())
+          : Boolean(importContent.trim())
 
   return (
     <PluginDialog title="安装插件" onClose={onClose}>
       <div className="mb-3 flex flex-wrap gap-2 text-sm">
+        {modeBtn('market', '市场搜索')}
         {modeBtn('ref', 'npm 安装')}
         {modeBtn('manual', '手动配置')}
         {modeBtn('import', '导入配置')}
       </div>
 
-      {mode === 'ref' ? (
+      {mode === 'market' ? (
+        <>
+          <p className="mb-2 text-xs text-gray-500">
+            并行搜索 npm、GitHub 全仓库、官方 MCP Registry 与 ClawHub skill。GitHub
+            支持完整搜索语法（如 <code>topic:mcp-server</code>、<code>stars:&gt;100</code>、
+            <code>repo:owner/name</code>）。
+          </p>
+          <label className="mb-2 block text-sm">
+            搜索
+            <input
+              className="ui-field mt-1"
+              placeholder="pdf / topic:mcp-server / stars:>500"
+              value={marketQuery}
+              onChange={(event) => setMarketQuery(event.target.value)}
+              autoComplete="off"
+            />
+          </label>
+          {marketRateLimited && (
+            <p className="mb-2 text-xs text-amber-700">
+              GitHub 匿名限速已触发，结果可能不完整；配置 GITHUB_TOKEN 可提升配额。
+            </p>
+          )}
+          {(marketSearching || marketErr || marketHits.length > 0) && (
+            <div className="ui-card mb-2 max-h-64 overflow-y-auto text-xs">
+              {marketSearching && <p className="px-2 py-2 text-orange-700">正在搜索市场…</p>}
+              {marketErr && !marketSearching && (
+                <p className="px-2 py-2 text-red-600">{marketErr}</p>
+              )}
+              {!marketSearching &&
+                marketHits.map((hit) => (
+                  <button
+                    key={`${hit.source}:${hit.installRef}`}
+                    type="button"
+                    className="flex w-full flex-col items-start gap-0.5 border-t border-gray-100 px-2 py-2 text-left hover:bg-orange-50"
+                    onClick={() => pickMarketHit(hit)}
+                  >
+                    <span className="flex w-full items-center gap-2">
+                      <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-600">
+                        {SOURCE_LABEL[hit.source]}
+                      </span>
+                      <span className="truncate font-mono text-[11px] text-gray-900">
+                        {hit.name}
+                      </span>
+                      {typeof hit.stars === 'number' && (
+                        <span className="ml-auto shrink-0 text-[10px] text-gray-400">
+                          ★ {hit.stars}
+                        </span>
+                      )}
+                    </span>
+                    <span className="line-clamp-2 text-[11px] text-gray-500">
+                      {hit.description || '无描述'}
+                      {hit.version ? ` · v${hit.version}` : ''}
+                      {hit.meta?.transport ? ` · ${hit.meta.transport}` : ''}
+                    </span>
+                  </button>
+                ))}
+              {!marketSearching &&
+                !marketErr &&
+                marketHits.length === 0 &&
+                marketQuery.trim().length >= 2 && (
+                  <p className="px-2 py-2 text-gray-400">未找到匹配条目</p>
+                )}
+            </div>
+          )}
+          {marketNotice && <p className="mb-2 text-xs text-gray-600">{marketNotice}</p>}
+          <p className="text-xs text-gray-400">
+            命中 npm 包或 Registry 的 npm 条目时点击可继续走一键安装；GitHub 仓库与 ClawHub skill
+            的直接安装通道在后续里程碑接入。
+          </p>
+        </>
+      ) : mode === 'ref' ? (
         <>
           <p className="mb-2 text-xs text-gray-500">
             输入关键词模糊搜索相似 npm 包（如 browser、mcp），或直接填写完整包名
@@ -423,22 +575,24 @@ export function InstallDialog({ onClose, onSaved }: InstallDialogProps) {
       {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
       <div className="mt-4 flex justify-end gap-2">
         <button type="button" className="ui-btn-ghost" onClick={onClose}>
-          取消
+          {mode === 'market' ? '关闭' : '取消'}
         </button>
-        <button
-          type="button"
-          disabled={saving || !canSubmit}
-          className="ui-btn-primary"
-          onClick={() =>
-            void (mode === 'ref'
-              ? submitRef()
-              : mode === 'manual'
-                ? submitManual()
-                : submitImport())
-          }
-        >
-          {saving ? '处理中…' : mode === 'import' ? '导入' : '安装'}
-        </button>
+        {mode !== 'market' && (
+          <button
+            type="button"
+            disabled={saving || !canSubmit}
+            className="ui-btn-primary"
+            onClick={() =>
+              void (mode === 'ref'
+                ? submitRef()
+                : mode === 'manual'
+                  ? submitManual()
+                  : submitImport())
+            }
+          >
+            {saving ? '处理中…' : mode === 'import' ? '导入' : '安装'}
+          </button>
+        )}
       </div>
     </PluginDialog>
   )

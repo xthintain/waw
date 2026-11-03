@@ -133,6 +133,14 @@ export class AgentProxyController {
     return this.forward(req, '/plugin-hub/search-ref', 'POST', body)
   }
 
+  @Post('plugin-hub/market/search')
+  searchPluginMarket(
+    @Req() req: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, '/plugin-hub/market/search', 'POST', body)
+  }
+
   @Post('plugin-hub/install-ref')
   installPluginRef(
     @Req() req: FastifyRequest,

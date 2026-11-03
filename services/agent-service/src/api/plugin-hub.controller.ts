@@ -16,6 +16,8 @@ import type {
   InstallPluginRequest,
   ImportPluginsRequest,
   ImportPluginsResult,
+  MarketSearchRequest,
+  MarketSearchResult,
   PluginHubEntry,
   ResolvePluginRefResult,
   SearchPluginRefRequest,
@@ -48,6 +50,15 @@ export class PluginHubController {
   @Post('search-ref')
   searchRef(@Body() body: SearchPluginRefRequest): Promise<SearchPluginRefResult> {
     return this.wrap(() => this.hub.searchRef(body.q, body.limit))
+  }
+
+  /**
+   * 市场聚合搜索：npm / GitHub / 官方 MCP Registry / ClawHub。
+   * 单源失败不影响其它源，错误随 errors 返回。
+   */
+  @Post('market/search')
+  searchMarket(@Body() body: MarketSearchRequest): Promise<MarketSearchResult> {
+    return this.wrap(() => this.hub.searchMarket(body))
   }
 
   /** UI：npm 包名一键安装 */

@@ -185,3 +185,49 @@ export interface SearchPluginRefResult {
   query: string
   hits: SearchPluginRefHit[]
 }
+
+/**
+ * 市场聚合搜索源：
+ * - npm：registry.npmjs.org（已有）
+ * - github：GitHub 仓库搜索（全仓库，Search 语法透传）
+ * - mcp-registry：官方 MCP Registry（registry.modelcontextprotocol.io，免鉴权）
+ * - clawhub：ClawHub skill 市场（clawhub.ai，免鉴权）
+ */
+export type MarketSource = 'npm' | 'github' | 'mcp-registry' | 'clawhub'
+
+export interface MarketSearchRequest {
+  q: string
+  /** 默认全部源 */
+  sources?: MarketSource[]
+  /** 每个源返回条数，默认 10，最大 30 */
+  limit?: number
+  sort?: 'relevance' | 'stars' | 'updated'
+}
+
+/** 统一市场命中：installRef 是该源的稳定安装引用（安装阶段按 source 解释） */
+export interface MarketSearchHit {
+  source: MarketSource
+  /** npm 包名 / GitHub owner/repo / mcp-registry 的 npm identifier / clawhub owner/slug */
+  installRef: string
+  name: string
+  description?: string
+  version?: string
+  kind?: PluginKind
+  /** 人类可读条目页 */
+  url?: string
+  /** 源码仓库（若有） */
+  repoUrl?: string
+  stars?: number
+  updatedAt?: string
+  /** 源相关附加信息（下载量、传输类型等），仅用于展示 */
+  meta?: Record<string, string | number | boolean>
+}
+
+export interface MarketSearchResult {
+  query: string
+  hits: MarketSearchHit[]
+  /** 单源失败不影响其它源 */
+  errors?: Array<{ source: MarketSource; message: string }>
+  /** GitHub 匿名限速导致结果不完整时为 true */
+  rateLimited?: boolean
+}

@@ -9,6 +9,8 @@ import type {
   InstallPluginRequest,
   ImportPluginsRequest,
   ImportPluginsResult,
+  MarketSearchRequest,
+  MarketSearchResult,
   McpHubConfig,
   PluginHubConfig,
   PluginHubEntry,
@@ -51,6 +53,7 @@ import {
   reloadOne,
 } from './plugin-hub-lifecycle'
 
+import { searchMarket as runMarketSearch } from './market-search'
 import {
   agentInstall,
   discoverPlugins,
@@ -550,6 +553,11 @@ export class PluginHubService {
 
   async searchRef(q: string, limit?: number): Promise<SearchPluginRefResult> {
     return searchRef(this, q, limit)
+  }
+
+  /** 市场聚合搜索：npm / GitHub / 官方 MCP Registry / ClawHub */
+  async searchMarket(body: MarketSearchRequest): Promise<MarketSearchResult> {
+    return runMarketSearch(body)
   }
 
   async update(id: string, body: UpdatePluginRequest): Promise<PluginHubEntry> {

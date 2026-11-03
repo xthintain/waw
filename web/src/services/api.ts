@@ -274,6 +274,9 @@ export const pluginHubApi = {
     apiPost<import('@waw/shared-types').ResolvePluginRefResult>('/plugin-hub/resolve-ref', body),
   searchRef: (body: import('@waw/shared-types').SearchPluginRefRequest) =>
     apiPost<import('@waw/shared-types').SearchPluginRefResult>('/plugin-hub/search-ref', body),
+  /** 市场聚合搜索：npm / GitHub / 官方 MCP Registry / ClawHub */
+  searchMarket: (body: import('@waw/shared-types').MarketSearchRequest) =>
+    apiPost<import('@waw/shared-types').MarketSearchResult>('/plugin-hub/market/search', body),
   installRef: (body: import('@waw/shared-types').InstallPluginRefRequest) =>
     apiPost<import('@waw/shared-types').PluginHubEntry>('/plugin-hub/install-ref', body),
   /** 模型/agent 自主安装预设接口 */
