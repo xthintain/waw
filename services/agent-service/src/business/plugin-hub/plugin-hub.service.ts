@@ -92,12 +92,16 @@ export interface PluginHubRuntimeState {
 }
 
 export interface PluginDiscoveryHit {
-  source: 'installed' | 'npm'
+  source: 'installed' | 'npm' | 'github'
   id?: string
   name: string
   kind?: PluginKind
   description?: string
   packageRef?: string
+  /** npm 包名或 GitHub owner/repo（github 源） */
+  installRef?: string
+  repoUrl?: string
+  stars?: number
   version?: string
   loaded?: boolean
   useCount?: number
@@ -511,18 +515,20 @@ export class PluginHubService {
     emitPluginsUpdated('unload')
   }
 
-  /** 搜索已安装 + npm；可 loadId / loadRef 主动加载（npm 未安装则先本地安装） */
+  /** 搜索已安装 + npm（source=github 时改为已安装 + GitHub 仓库）；可 loadId / loadRef 主动加载 */
   async discoverPlugins(opts: {
     q: string
     limit?: number
     loadId?: string
     loadRef?: string
     version?: string
+    source?: 'auto' | 'npm' | 'github'
   }): Promise<{
     query: string
     hits: PluginDiscoveryHit[]
     loaded?: PluginHubEntry
     evicted?: string
+    rateLimited?: boolean
   }> {
     return discoverPlugins(this, opts)
   }

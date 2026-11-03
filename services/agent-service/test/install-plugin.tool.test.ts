@@ -54,6 +54,37 @@ describe('install_plugin tool', () => {
     expect(r.isError).toBe(true)
   })
 
+  it('owner/repo 走 installGithub，@scope/pkg 仍走 agentInstall', async () => {
+    const entry = {
+      id: 'g1',
+      kind: 'skill',
+      name: 'pdf',
+      config: { githubRepo: 'acme/books', githubRef: 'main', subdir: 'skills/pdf' },
+      status: 'installed',
+      toolCount: 0,
+      tools: [],
+      installedAt: '',
+      updatedAt: '',
+    }
+    const hub = {
+      agentInstall: vi.fn(async () => entry),
+      installGithub: vi.fn(async () => entry),
+    } as unknown as PluginHubService
+    const handler = createInstallPluginHandler(hub)
+    const ctx = { requestId: 'r1', signal: new AbortController().signal }
+
+    await handler({ ref: 'acme/books/skills/pdf' }, ctx)
+    expect(hub.installGithub).toHaveBeenCalledWith(
+      expect.objectContaining({ ref: 'acme/books/skills/pdf' }),
+    )
+    expect(hub.agentInstall).not.toHaveBeenCalled()
+
+    await handler({ ref: '@acme/pkg', source: 'npm' }, ctx)
+    expect(hub.agentInstall).toHaveBeenCalledWith(
+      expect.objectContaining({ ref: '@acme/pkg', requestedBy: 'agent' }),
+    )
+  })
+
   it('installPluginTool 定义含 ref 参数', () => {
     expect(installPluginTool.name).toBe('plugin::install')
     expect(installPluginTool.inputSchema.required).toContain('ref')

@@ -1,7 +1,7 @@
 # GitHub 市场：插件/Skill/MCP 全仓库搜索与安装（设计稿）
 
-> 状态：**里程碑 1、2 已实现**（四源聚合搜索 + GitHub tarball 安装 skill/plugin 书）；
-> 里程碑 3（模型自主 / npm 联动）与 ClawHub 安装待后续。
+> 状态：**里程碑 1–3 已实现**（四源聚合搜索、GitHub tarball 安装、模型自主搜索/安装 +
+> npm 仓库溯源）；ClawHub 安装待后续。
 > 目标：插件安装市场的搜索源从「仅 npm 模糊搜索」扩展为
 > 「npm + GitHub 全仓库 + 官方 MCP Registry + ClawHub skill」，
 > 并把搜索 → 分类 → 安装 → 激活跑在同一条链路上，复用现有 plugin-hub 的全部机制。
@@ -412,7 +412,7 @@ classify-package 内部 / npm-search 内部 / TUI 一切。
    search-github 路由 + 前端搜索 tab。搜索先不装，交付"能搜"。
 2. **安装通道**：github-ref-resolver + github-install + install-github /
    resolve-github 路由 + InstallDialog 预览安装。交付"能装 skill/plugin 书"。
-3. **模型自主 + npm 联动**：plugin::search 的 source 参数 +
+3. **模型自主 + npm 联动**（已实现，见 8.2）：plugin::search 的 source 参数 +
    discoverPlugins 第三源 + npm package.json.repository.url 反写 githubRepo。
 4. （可选后续）mcp-with-build 通道评估：是否给 GitHub mcp 仓库做
    npm-install-from-github-repo（把 GitHub 作为 npm 安装的 ref 形式），
@@ -439,3 +439,23 @@ classify-package 内部 / npm-search 内部 / TUI 一切。
   一并清理 `data/plugins/<id>`（此前仅 MCP 清理）。
 - **已知限制**：预览只读取前 8 个 `SKILL.md` 的 frontmatter（其余候选仅显示路径）；
   预览与安装都依赖 GitHub 匿名配额，配置 `GITHUB_TOKEN` 可提升。
+
+### 8.2 里程碑 3 实施记录（2026-11-03）
+
+- **模型自主搜索**：`plugin::search` 新增 `source: 'auto' | 'npm' | 'github'`
+  （默认 `auto`，行为与之前完全一致）。`source=github` 时 `discoverPlugins`
+  改为「已安装 + GitHub 仓库」，不再请求 npm；命中带 `installRef`（owner/repo）、
+  `repoUrl`、`stars`，限速时返回 `rateLimited` 而非抛错。
+  GitHub 发现用**相关度排序**而非 star 排序（star 排序会让 awesome-list 霸榜）。
+- **模型自主安装**：`plugin::install` 的 `ref` 支持 GitHub 引用并自动判定——
+  `gh:` / 完整 URL / 含 `/` 且不以 `@` 开头 → `installGithub`；`@scope/pkg` 与
+  普通包名仍走 npm。新增可选 `source: 'auto' | 'npm' | 'github'` 与 `subdir`。
+  安装结果摘要补 `githubRepo / githubRef / subdir`。
+- **npm 仓库溯源**：`npm-repository.ts` 读取本地安装包的 `package.json.repository`，
+  归一化 `git+https` / `git://` / `git@` / `github:` / 子路径等写法为 `owner/repo`，
+  写入 `McpHubConfig.githubRepo` / `PluginPackageConfig.githubRepo` /
+  `SkillHubConfig.githubRepo`（均可选字段，旧 JSON 无需迁移）。
+- **UI**：非「书」条目的卡片在元信息行展示 GitHub 仓库标识（tooltip 给出 URL）。
+- **验证**：单测覆盖 GitHub 发现（含限速）、npm 不请求、工具参数透传、
+  GitHub/npm 安装分流、repository 归一化；8787 环境用 dist 直跑
+  `discoverPlugins(source=github)` 验证真实 GitHub 结果。

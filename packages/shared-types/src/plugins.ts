@@ -31,6 +31,8 @@ export interface McpHubConfig {
   resolvedVersion?: string
   /** 项目本地安装目录（相对或绝对），如 data/plugins/<id> */
   installPath?: string
+  /** npm 包 package.json.repository 指向的 GitHub 仓库（owner/repo），用于展示与溯源 */
+  githubRepo?: string
   /** 最近一次成功连接时列出的工具名（进程未启动时供 search/load 解析） */
   discoveredTools?: Array<{ name: string; description?: string }>
 }
@@ -68,6 +70,8 @@ export interface PluginPackageConfig {
   packageRef: string
   version?: string
   source?: PluginPackageSource
+  /** npm 包 package.json.repository 指向的 GitHub 仓库（owner/repo） */
+  githubRepo?: string
 }
 
 export type PluginHubConfig = McpHubConfig | SkillHubConfig | PluginPackageConfig

@@ -30,7 +30,11 @@ import { mergeMcpEnv, resolvePluginRef } from './plugin-ref-resolver'
 
 import { getPluginInstallRoot, installNpmPackage } from './plugin-local-install'
 
+import { readGithubRepoFromInstall } from './npm-repository'
+
 import { searchNpmPackages } from './npm-search'
+
+import { searchGithubRepos } from './github-search'
 
 import { parsePluginImportContent } from './import/parse-plugin-import'
 
@@ -50,17 +54,21 @@ export async function discoverPlugins(
     loadId?: string
     loadRef?: string
     version?: string
+    /** 默认 auto = 已安装 + npm；github = 已安装 + GitHub 仓库（不触发 npm） */
+    source?: 'auto' | 'npm' | 'github'
   },
 ): Promise<{
   query: string
   hits: PluginDiscoveryHit[]
   loaded?: PluginHubEntry
   evicted?: string
+  rateLimited?: boolean
 }> {
   const query = opts.q.trim()
   if (!query) throw new Error('q is required')
   const limit = Math.min(Math.max(1, opts.limit ?? 12), 30)
   const qLower = query.toLowerCase()
+  const source = opts.source ?? 'auto'
 
   const installedHits: PluginDiscoveryHit[] = svc.store
     .load()
@@ -84,20 +92,40 @@ export async function discoverPlugins(
       score: 1,
     }))
 
-  const npmHits: PluginDiscoveryHit[] = (await searchNpmPackages(query, limit)).map((h) => ({
-    source: 'npm' as const,
-    name: h.name,
-    packageRef: h.name,
-    version: h.version,
-    description: h.description,
-    score: h.score,
-    loaded: svc.store.load().some((e) => {
-      const ref = (e.config as McpHubConfig).packageRef
-      return ref === h.name && svc.isLoaded(e.id)
-    }),
-  }))
+  const npmHits: PluginDiscoveryHit[] =
+    source === 'github'
+      ? []
+      : (await searchNpmPackages(query, limit)).map((h) => ({
+          source: 'npm' as const,
+          name: h.name,
+          packageRef: h.name,
+          version: h.version,
+          description: h.description,
+          score: h.score,
+          loaded: svc.store.load().some((e) => {
+            const ref = (e.config as McpHubConfig).packageRef
+            return ref === h.name && svc.isLoaded(e.id)
+          }),
+        }))
 
-  const hits = [...installedHits, ...npmHits].slice(0, limit)
+  let githubHits: PluginDiscoveryHit[] = []
+  let rateLimited: boolean | undefined
+  if (source === 'github') {
+    // 发现场景用相关度而非 star 排序：star 排序会让 awesome-list 霸榜。
+    const gh = await searchGithubRepos(query, { limit, sort: 'relevance' })
+    rateLimited = gh.rateLimited
+    githubHits = gh.hits.map((h) => ({
+      source: 'github' as const,
+      name: h.name,
+      installRef: h.installRef,
+      repoUrl: h.repoUrl,
+      description: h.description,
+      stars: h.stars,
+      score: h.stars ?? 0,
+    }))
+  }
+
+  const hits = [...installedHits, ...npmHits, ...githubHits].slice(0, limit)
 
   let loaded: PluginHubEntry | undefined
   let evicted: string | undefined
@@ -125,7 +153,7 @@ export async function discoverPlugins(
     }
   }
 
-  return { query, hits, loaded, evicted }
+  return { query, hits, loaded, evicted, ...(rateLimited ? { rateLimited } : {}) }
 }
 
 export async function install(
@@ -156,12 +184,14 @@ export async function install(
         packageName: mcp.packageRef,
         version: mcp.version,
       })
+      const githubRepo = readGithubRepoFromInstall(installed.installPath, mcp.packageRef)
       config = {
         ...mcp,
         installPath: installed.installPath,
         resolvedVersion: installed.resolvedVersion,
         command: installed.command,
         args: installed.args,
+        ...(githubRepo ? { githubRepo } : {}),
       }
     }
   }
@@ -320,6 +350,8 @@ export async function installFromRef(
       version: mcpConfig.version,
     })
     const classified = classifyPackage(installed.installPath)
+    const githubRepo = readGithubRepoFromInstall(installed.installPath, mcpConfig.packageRef)
+    const repoField = githubRepo ? { githubRepo } : {}
     if (classified.kind === 'skill') {
       // 装成 skill：登记目录 + 绑定多 md
       return svc.install({
@@ -329,6 +361,7 @@ export async function installFromRef(
         config: {
           path: installed.installPath,
           files: classified.skillFiles,
+          ...repoField,
         } as SkillHubConfig,
       })
     }
@@ -341,6 +374,7 @@ export async function installFromRef(
           packageRef: mcpConfig.packageRef,
           version: mcpConfig.version,
           source: 'npm',
+          ...repoField,
         } as PluginPackageConfig,
       })
     }
@@ -355,6 +389,7 @@ export async function installFromRef(
         resolvedVersion: installed.resolvedVersion,
         command: installed.command,
         args: installed.args,
+        ...repoField,
       },
     })
   }
