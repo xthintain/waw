@@ -105,6 +105,7 @@ pnpm db:init / pnpm db:serve       # 仅数据库：一次性初始化 / 常驻�
 pnpm dev                           # 高级热重载：gateway:3000 agent:3001 auth:3002 web:5173（需外部 PG）
 pnpm dev:backend / pnpm restart:backend
 pnpm build                         # 构建全部 workspace（agent/auth build 内含 prisma generate）
+pnpm build:backend                 # 只构建 shared-types + auth/agent/gateway
 pnpm test                          # 全部测试（= pnpm -r test；不含 Go 与 desktop/vscode）
 pnpm --filter <pkg> test           # 单个 workspace 测试
 pnpm --filter <pkg> test -- <file> # 单个测试文件（如 pnpm --filter @waw/agent-service test -- workflow-runner.test.ts）
@@ -116,11 +117,14 @@ pnpm lint / pnpm typecheck / pnpm format:check
 pnpm deploy:domain                 # 本机生产部署（systemd user，见下；非用户明确要求不得执行）
 pnpm build:remote-agent            # 原生 Go 远端 agent（native/waw-remote-agent/build.sh）
 pnpm build:bdy-core                # 原生 Go 工程树内核（native/bdy-core/build.sh → native/bdy-core/dist/bdy-core）
+pnpm build:remote-agent:win / pnpm build:bdy-core:win   # Windows 侧构建（.ps1）
 go -C native/bdy-core test ./...   # Go 侧测试（不在 pnpm test 范围内）
-pnpm smoke:slash | smoke:stream | smoke:compress | smoke:format   # 端到端 smoke 脚本
+pnpm smoke:slash | smoke:stream | smoke:compress | smoke:format | smoke:remote-agent   # 端到端 smoke 脚本
 pnpm --filter @waw/tui start      # 独立 CLI agent（需交互式终端；先 build；无后端依赖）
 pnpm --filter @waw/tui dev        # TUI 热重载（tsx 直跑 src/cli.tsx）
 pnpm --filter @waw/tui host       # TUI 内核宿主 http://127.0.0.1:5191（agent-desktop 后端）
+pnpm --filter @waw/tui host:stdio # 同一内核的 stdio 宿主（VS Code 嵌入 / 子进程使用）
+pnpm --filter @waw/tui test:pty   # PTY 集成测试（先 build；依赖 node-pty 原生构建）
 # 桌面壳（非 workspace，详见 desktop/CLAUDE.md）
 pnpm --dir desktop/agent-desktop install --ignore-workspace   # 必须带 --ignore-workspace
 pnpm --dir desktop/agent-desktop dev    # 浏览器 UI http://127.0.0.1:5190/；tauri:dev 出原生窗口
@@ -130,6 +134,11 @@ pnpm --dir desktop/agent-desktop build  # 前端产物（tsc --noEmit + vite bui
 Workspace 包名：`@waw/gateway` `@waw/agent-service` `@waw/auth-service` `@waw/workspace-service` `@waw/web` `@waw/tui` `@waw/shared-types` `@waw/llm-compat` `@waw/dev-runtime` `@waw/logger`（waw = webui-agent-workspace）。
 
 测试默认放各包 `test/`（vitest，node 环境为主；web 用 jsdom + Testing Library）。agent-service / tui / web 的 vitest 配置同时收集 `test/` 与被测模块同目录的 `src/**/*.test.ts`。agent-service 测试可直接 `import` 业务模块；跑工作流 runner 单测用 `WORKFLOW_INLINE=1`。
+
+**两条验证纪律**（与 `AGENTS.md` 一致，冲突时以更严格者为准）：
+
+- **前端/交互/布局改动必须在 8787 测试环境用浏览器真实验证**，确认几何位置（视口内、不遮挡、不溢出），不能只凭构建通过或代码审查下结论。
+- **`pnpm format:check` 全量必失败**：它会扫描 `desktop/vscode` 上游树（约 1.3 万文件待重排 + 数十个解析失败，exit 2）。这是既有现状，**不要**用 `pnpm format` / `prettier --write .` 去「修」，也不要把它当成改动的验收门槛。
 
 ## 端口与部署约定（必须遵守）
 
@@ -185,7 +194,7 @@ Agent 执行任务时，工具调用必须走**真正的 function-call / tool-ca
 ## 编码规则与本机约定
 
 - 本仓库硬性工程规则以本文件为准（用户全局 `~/.claude/CLAUDE.md` 只放语言与环境约定，不含工程规则）：分层职责见「分层职责（Q9）」，文件 ≤800 行 / 硬上限 1000 与命名分类见「文件命名与目录分类」，统一日志 `@waw/logger` 与错误处理见「技术决策摘要」；运行时/端口/排查规则见 `AGENTS.md`（冲突时以更严格者为准）。
-- **双环境**：Linux（Fedora，fish）+ systemd user 部署；另有 Windows 11 + pwsh 单机路径（`scripts/win/`，无第三方依赖，MJS + PS1），Windows 上勿当 Linux 用 systemd。终端命令按当前 shell 调整；项目内 shell 脚本以 bash 为准，Windows 用对应 `.ps1`/`.mjs`。
+- **双环境**：Linux + systemd user 部署（本机为 Arch，登录 shell zsh；不要假定发行版或 fish/bash）；另有 Windows 11 + pwsh 单机路径（`scripts/win/`，无第三方依赖，MJS + PS1），Windows 上勿当 Linux 用 systemd。终端命令按当前 shell 调整；项目内 shell 脚本以 bash 为准，Windows 用对应 `.ps1`/`.mjs`。
 - **ESLint 硬规则**：禁止裸 `console`（用 `@waw/logger` / 前端 `web/src/shared/logger.ts`；仅 `main.ts`、`config/`、CLI、smoke 脚本例外）、禁止 `any`、禁止绝对路径与 `@/` `~/` 别名 import（一律相对路径或 `@waw/*` 包名）。`desktop/vscode` 只 lint 自研 webAgent 子树。
 - 排查 Bug 走 `AGENTS.md`「问题排查铁律」：先定性再定位、codemap 追依赖、沿链路逐层核实、证据支撑结论、修复后复现验证；上下文/运行态问题必须同时查服务端与前端两侧。
 
