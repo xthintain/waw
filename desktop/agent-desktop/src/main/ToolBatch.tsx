@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { batchHookBadge } from '../lib/tool-hooks'
 import type { ToolCard } from '../types'
 import { UiSlot } from '../plugin/UiSlot'
 import { ToolRow } from './ToolRow'
@@ -26,6 +27,9 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
 
   const count = tools.length
   const label = count === 1 ? 'ran 1 tool' : `ran ${count} tools`
+  // Guard reports are drawn inside the card; the closed bar has to say that
+  // one of them found a problem, or the user never opens it to look.
+  const hookBadge = batchHookBadge(tools)
 
   return (
     <div className={`tool-batch${running ? ' is-run' : ''}${open ? ' is-open' : ''}`}>
@@ -45,6 +49,15 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
           {label}
         </span>
         <span className="tool-batch-meta">
+          {hookBadge ? (
+            <span
+              className={`tool-batch-hook ${hookBadge.tone}`}
+              title={hookBadge.title}
+              data-tone={hookBadge.tone}
+            >
+              {hookBadge.label}
+            </span>
+          ) : null}
           {running ? (
             <span className="tool-badge run">
               <i className="tool-spin" aria-hidden />
