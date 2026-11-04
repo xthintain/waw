@@ -350,10 +350,15 @@
   pointer-events: none;
 }
 
+/* Hover reveals the chips; keyboard focus does too, but pointer focus must not.
+   A clicked button keeps focus (WebKitGTK included), `focus-within` would then
+   pin the chips on a row the mouse has long left — and no ring shows, because
+   pointer focus is silent (`lib/focus-modality.ts`). Same modality gate as the
+   rings: the chips belong to the keyboard only while `html.kbd-nav`. */
 .group.project-head:hover .item-acts,
-.group.project-head:focus-within .item-acts,
 .row:hover .item-acts,
-.row:focus-within .item-acts {
+html.kbd-nav .group.project-head:focus-within .item-acts,
+html.kbd-nav .row:focus-within .item-acts {
   opacity: 1;
   pointer-events: auto;
 }
