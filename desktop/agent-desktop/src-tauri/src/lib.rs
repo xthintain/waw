@@ -15,6 +15,11 @@ fn set_webkit_dmabuf(enabled: bool) -> Result<prefs::GraphicsPrefs, String> {
 
 #[tauri::command]
 fn restart_app(app: tauri::AppHandle) {
+  // The graphics preference may have just changed: drop the env var this
+  // process set, or the restarted process inherits it and the new choice
+  // never takes effect.
+  #[cfg(target_os = "linux")]
+  prefs::release_graphics_env();
   app.restart()
 }
 
@@ -45,6 +50,14 @@ pub fn run() {
       // from its meta.sqlite on first mount, so a late host would leave the
       // fixture "示例项目" on screen until the next manual refresh.
       tui_host::ensure_running(app.handle());
+
+      // Once the webview has been up for a while it has proved the graphics
+      // path works: mark the launch record confirmed so a later death is not
+      // mistaken for the DMABUF startup crash.
+      std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(15));
+        prefs::confirm_launch();
+      });
 
       if cfg!(debug_assertions) {
         app.handle().plugin(

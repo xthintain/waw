@@ -14,14 +14,17 @@ use serde::{Deserialize, Serialize};
 
 const DMABUF_DISABLE_ENV: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
 const APP_OVERRIDE_ENV: &str = "WAW_WEBKIT_DMABUF";
-const LAUNCH_GUARD_FILE: &str = "graphics-guard.json";
 /**
- * A process that dies inside this window never got a usable webview. On
- * Wayland the DMABUF renderer kills the connection ("Error 71") about half a
- * second in, so a death this early is attributed to it and the next launch
- * falls back to software rendering by itself.
+ * Set alongside `DMABUF_DISABLE_ENV` when this process is the one that turned
+ * the renderer off. `app.restart()` re-execs with the inherited environment,
+ * so without the sentinel a restart could not tell "the user launched with the
+ * workaround" from "we chose it" — and a freshly enabled preference would
+ * never take effect.
  */
-const LAUNCH_CRASH_WINDOW: Duration = Duration::from_secs(20);
+const APP_SET_ENV: &str = "WAW_DMABUF_APPLIED";
+const LAUNCH_GUARD_FILE: &str = "graphics-guard.json";
+/** A launch older than this is not worth judging; treat it as stale. */
+const LAUNCH_RECORD_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +83,31 @@ pub fn dmabuf_active() -> bool {
   std::env::var_os(DMABUF_DISABLE_ENV).is_none()
 }
 
+/** Turn the renderer off for this process, remembering that we chose it. */
+fn disable_dmabuf() {
+  // Safety: only called from main() before GTK/Tauri start any thread.
+  unsafe {
+    std::env::set_var(DMABUF_DISABLE_ENV, "1");
+    std::env::set_var(APP_SET_ENV, "1");
+  }
+}
+
+/**
+ * Undo our own workaround before a restart, so the next process is judged by
+ * the stored preference instead of inheriting this one's choice. A value the
+ * user set explicitly has no sentinel and is left alone.
+ */
+pub fn release_graphics_env() {
+  if std::env::var_os(APP_SET_ENV).is_none() {
+    return;
+  }
+  // Safety: restart happens from the command handler, not mid-startup.
+  unsafe {
+    std::env::remove_var(DMABUF_DISABLE_ENV);
+    std::env::remove_var(APP_SET_ENV);
+  }
+}
+
 /** What the launch before this one left behind. */
 #[derive(Debug, PartialEq, Eq)]
 enum LaunchVerdict {
@@ -96,6 +124,14 @@ struct LaunchRecord {
   pid: u32,
   #[serde(rename = "startedAt")]
   started_at: u128,
+  /**
+   * Set once the webview has been up long enough to be considered working.
+   * Without it a dead process is assumed to have died during startup — the
+   * exact failure the DMABUF renderer causes — however long the user took to
+   * launch again.
+   */
+  #[serde(default)]
+  confirmed: bool,
 }
 
 fn state_dir() -> Option<PathBuf> {
@@ -135,6 +171,10 @@ fn read_launch_record(path: &Path) -> Option<LaunchRecord> {
  * Decide what the previous process did, and clean the record up when it is
  * ours to judge. A file owned by a live pid is left untouched: a second launch
  * of the app must not read the running instance's marker as a crash.
+ *
+ * The dead process is judged by `confirmed`, not by how recently it started:
+ * the user may relaunch a minute or an hour later, and the DMABUF crash still
+ * means the same thing.
  */
 fn launch_verdict_at(path: &Path) -> LaunchVerdict {
   let Some(record) = read_launch_record(path) else {
@@ -145,11 +185,12 @@ fn launch_verdict_at(path: &Path) -> LaunchVerdict {
   }
   let _ = fs::remove_file(path);
   let now = now_millis();
-  let recent = record.started_at <= now && now - record.started_at <= LAUNCH_CRASH_WINDOW.as_millis();
-  if recent {
-    LaunchVerdict::Crashed
-  } else {
+  let stale = record.started_at > now
+    || now - record.started_at > LAUNCH_RECORD_MAX_AGE.as_millis();
+  if record.confirmed || stale {
     LaunchVerdict::Fresh
+  } else {
+    LaunchVerdict::Crashed
   }
 }
 
@@ -164,7 +205,28 @@ fn mark_launch_started() {
   let record = LaunchRecord {
     pid: std::process::id(),
     started_at: now_millis(),
+    confirmed: false,
   };
+  if let Ok(body) = serde_json::to_string(&record) {
+    let _ = fs::write(path, body);
+  }
+}
+
+/**
+ * Mark this launch as working, once the webview has been up for a while.
+ * Called from a delayed thread in `run()`.
+ */
+pub fn confirm_launch() {
+  let Some(path) = launch_guard_path() else {
+    return;
+  };
+  let Some(mut record) = read_launch_record(&path) else {
+    return;
+  };
+  if record.pid != std::process::id() || record.confirmed {
+    return;
+  }
+  record.confirmed = true;
   if let Ok(body) = serde_json::to_string(&record) {
     let _ = fs::write(path, body);
   }
@@ -195,8 +257,7 @@ pub fn apply_graphics_env() {
     return;
   }
   if !desired_dmabuf() {
-    // Safety: called from main() before GTK/Tauri start any thread.
-    unsafe { std::env::set_var(DMABUF_DISABLE_ENV, "1") };
+    disable_dmabuf();
     eprintln!(
       "[graphics] DMABUF disabled (stored preference off{})",
       if env_override().is_some() { ", env override" } else { "" }
@@ -212,8 +273,7 @@ pub fn apply_graphics_env() {
     .unwrap_or(LaunchVerdict::Fresh);
   match verdict {
     LaunchVerdict::Crashed => {
-      // Safety: as above — no GTK thread exists yet.
-      unsafe { std::env::set_var(DMABUF_DISABLE_ENV, "1") };
+      disable_dmabuf();
       let _ = set_webkit_dmabuf(false);
       eprintln!(
         "[graphics] previous launch crashed with DMABUF; disabled for compatibility \
@@ -275,8 +335,12 @@ mod tests {
     dir.join(LAUNCH_GUARD_FILE)
   }
 
-  fn write_record(path: &Path, pid: u32, started_at: u128) {
-    let record = LaunchRecord { pid, started_at };
+  fn write_record(path: &Path, pid: u32, started_at: u128, confirmed: bool) {
+    let record = LaunchRecord {
+      pid,
+      started_at,
+      confirmed,
+    };
     fs::write(path, serde_json::to_string(&record).unwrap()).unwrap();
   }
 
@@ -290,18 +354,25 @@ mod tests {
   }
 
   #[test]
-  fn a_recent_launch_that_died_is_a_crash() {
-    let path = guard_tmp("recent");
-    write_record(&path, dead_pid(), now_millis().saturating_sub(500));
+  fn an_unconfirmed_launch_that_died_is_a_crash() {
+    let path = guard_tmp("unconfirmed");
+    write_record(&path, dead_pid(), now_millis().saturating_sub(500), false);
     assert_eq!(launch_verdict_at(&path), LaunchVerdict::Crashed);
     assert!(!path.exists(), "the record is consumed");
   }
 
   #[test]
-  fn an_old_launch_record_is_not_a_crash() {
-    let path = guard_tmp("old");
-    let old = now_millis().saturating_sub(LAUNCH_CRASH_WINDOW.as_millis() + 60_000);
-    write_record(&path, dead_pid(), old);
+  fn a_crash_is_still_recognised_after_a_long_relaunch_delay() {
+    let path = guard_tmp("delay");
+    // Ten minutes later — the user relaunched when they felt like it.
+    write_record(&path, dead_pid(), now_millis().saturating_sub(600_000), false);
+    assert_eq!(launch_verdict_at(&path), LaunchVerdict::Crashed);
+  }
+
+  #[test]
+  fn a_confirmed_launch_that_died_is_not_a_crash() {
+    let path = guard_tmp("confirmed");
+    write_record(&path, dead_pid(), now_millis().saturating_sub(60_000), true);
     assert_eq!(launch_verdict_at(&path), LaunchVerdict::Fresh);
     assert!(!path.exists());
   }
@@ -316,7 +387,7 @@ mod tests {
         .spawn()
         .unwrap();
       let path = guard_tmp("running");
-      write_record(&path, other.id(), now_millis());
+      write_record(&path, other.id(), now_millis(), false);
       assert_eq!(launch_verdict_at(&path), LaunchVerdict::Running);
       assert!(path.exists(), "a running instance keeps its record");
       let _ = other.kill();
