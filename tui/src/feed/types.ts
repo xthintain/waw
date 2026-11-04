@@ -26,6 +26,14 @@ import type { ModuleGroupSpec } from '../core/bootstrap.js'
 import type { Connectors } from '../core/connectors.js'
 
 import type { ConfigPatch } from '../config/index.js'
+import type {
+  SkillInstallRequest,
+  SkillInstallResult,
+  SkillMarketSearchRequest,
+  SkillMarketSearchResult,
+  SkillResolveRequest,
+  SkillResolveResult,
+} from '../plugin-hub/skill-book/types.js'
 
 // Feed 的对外契约：运行选项、事件与 Feed 接口。
 
@@ -439,6 +447,17 @@ export interface Feed {
   addPlugin?(
     draft: ServerDraft & { autoLoad?: boolean; declaredBy?: string },
   ): Promise<{ ok: boolean; reason?: string }>
+  /**
+   * Skill market: search, preview and install from GitHub / ClawHub.
+   *
+   * Optional like the rest of the desktop-only surface: the slim CLI feed has no
+   * market panel, and the host route answers 503 rather than pretending.
+   * Installation goes through the HUB (`addServer`) so the result is an ordinary
+   * `transport: 'file'` server row, and emits `plugins_updated` for other windows.
+   */
+  pluginMarketSearch?(req: SkillMarketSearchRequest): Promise<SkillMarketSearchResult>
+  pluginResolveSkill?(req: SkillResolveRequest): Promise<SkillResolveResult>
+  pluginInstallSkill?(req: SkillInstallRequest): Promise<SkillInstallResult>
   /**
    * Release everything the feed owns. The kernel's plugin hub may hold CHILD
    * PROCESSES (a stdio MCP server); leaving without this orphans every one of

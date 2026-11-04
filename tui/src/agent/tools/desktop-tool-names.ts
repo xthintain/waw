@@ -56,6 +56,7 @@ export const DESKTOP_TOOL_NAMES = [
   'plugin::search',
   'plugin::uninstall',
   'plugin::help',
+  'skill::read',
   'slash::scan',
   'tool::load',
   'tool::search',

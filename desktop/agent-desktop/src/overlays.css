@@ -12,6 +12,7 @@
 @import './overlays/settings-panel.css';
 @import './overlays/settings-ssh.css';
 @import './overlays/settings-controls.css';
+@import './overlays/settings-skills.css';
 @import './overlays/model-hub.css';
 @import './overlays/background.css';
 @import './overlays/hitl.css';

@@ -29,6 +29,7 @@ const cfg: AppConfig = {
   stub: true,
   workspaceRoot: process.cwd(),
   configDir: 'D:/cfg',
+  skillsDir: 'D:/cfg/skills',
   llm: {
     apiKey: undefined,
     baseUrl: undefined,

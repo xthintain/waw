@@ -1,6 +1,14 @@
+import { join } from 'node:path'
 import type { ToolRegistry } from '../../tool-registry.js'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
 import type { PluginServer } from '../../../plugin-hub/types.js'
+import {
+  classifySkillRef,
+  installSkill,
+  removeSkillDir,
+  searchSkillMarket,
+} from '../../../plugin-hub/skill-book/index.js'
+import type { SkillMarketSearchResult } from '../../../plugin-hub/skill-book/index.js'
 import { registerToolSearchLoadTools } from '../tool-search-load.js'
 import { registerPluginHelpTool } from '../plugin-help.js'
 import { jsonResult, textResult } from '../_result.js'
@@ -51,21 +59,29 @@ function parseCodexToml(
   return out
 }
 
-function summarize(s: ReturnType<DesktopToolPorts['plugins']['status']>[number]) {
+function summarize(
+  s: ReturnType<DesktopToolPorts['plugins']['status']>[number],
+  skillsDir: string,
+) {
+  const isBook = s.transport === 'file'
   return {
     id: s.id,
     name: s.name,
-    kind: 'mcp',
+    kind: isBook ? 'skill' : 'mcp',
     status: s.state,
     statusMessage: s.error,
     loaded: s.state === 'active',
     useCount: 0,
     toolCount: s.toolCount,
     tools: [] as string[],
+    description: s.skill?.description,
+    source: s.skill?.source,
+    ref: s.skill?.ref,
+    files: s.skill?.files?.length,
     packageRef: undefined,
-    version: undefined,
+    version: s.skill?.version,
     resolvedVersion: undefined,
-    installPath: undefined,
+    installPath: isBook ? join(skillsDir, s.id) : undefined,
     readonly: s.origin === 'config',
   }
 }
@@ -79,6 +95,12 @@ function addNpxServer(ports: DesktopToolPorts, ref: string, name?: string): stri
   // A non-ASCII display name can sanitize to '' — never register an id that
   // cannot be addressed later.
   const id = raw || `mcp-${crypto.randomUUID().replace(/-/g, '').slice(0, 8)}`
+  // Never let an npm declaration take over an installed skill's id: `addServer`
+  // would replace the declaration while the book stays on disk, leaving a skill
+  // row pointing at files it no longer describes.
+  if (ports.plugins.listServers().some((s) => s.id === id && s.transport === 'file')) {
+    throw new Error(`id "${id}" 已被已安装的 skill 占用；请用 name 参数换一个 id`)
+  }
   ports.plugins.addServer({
     id,
     name: name || ref,
@@ -110,7 +132,7 @@ export function registerDesktopPluginTools(registry: ToolRegistry, ports: Deskto
       const allTools = hub.search('', 1000)
       return jsonResult(
         hub.status().map((s) => ({
-          ...summarize(s),
+          ...summarize(s, ports.config.skillsDir),
           tools: allTools.filter((t) => t.serverId === s.id).map((t) => t.name),
         })),
       )
@@ -121,19 +143,25 @@ export function registerDesktopPluginTools(registry: ToolRegistry, ports: Deskto
     {
       name: 'plugin::search',
       description:
-        '搜索 skill/mcp/plugin（已安装 Hub + npm）。可用 loadId 激活已安装插件进程，或 loadRef 安装并激活 npm 包。扩展工具要对本轮模型可调用，请再用 load_tools。',
+        '搜索 skill/mcp/plugin：默认搜已安装 Hub + 工具名；source=github|clawhub 时搜远端 skill 市场（装 skill 用 plugin::install）。可用 loadId 激活已安装插件进程，或 loadRef 安装并激活 npm 包。扩展工具要对本轮模型可调用，请再用 load_tools。',
       inputSchema: {
         type: 'object',
         properties: {
           q: { type: 'string', description: '关键词（名称/描述/包名）' },
           limit: { type: 'number', description: '返回条数，默认 12，最大 30' },
+          source: {
+            type: 'string',
+            enum: ['auto', 'github', 'clawhub'],
+            description: '默认 auto：只搜本地；github/clawhub：另搜远端 skill 市场',
+          },
           loadId: { type: 'string', description: '可选：激活已安装插件 id（连接进程）' },
           loadRef: { type: 'string', description: '可选：npm 包名，未安装则本地安装后激活' },
           version: { type: 'string', description: '配合 loadRef 的版本' },
         },
         required: ['q'],
       },
-      usage: '搜索 skill/mcp/plugin（已安装 Hub + npm）。可用 loadId 激活、loadRef 安装并激活。',
+      usage:
+        '搜索 skill/mcp/plugin（已安装 Hub + 工具名）；source=github|clawhub 搜远端 skill 市场。可用 loadId 激活、loadRef 安装并激活。',
       source: 'builtin',
       category: 'plugin',
     },
@@ -171,6 +199,29 @@ export function registerDesktopPluginTools(registry: ToolRegistry, ports: Deskto
         useCount: 0,
         score: 1,
       }))
+      // The market is opt-in: `auto` stays local so a model searching for a tool
+      // cannot spend GitHub's small anonymous quota by accident.
+      const source = String(args.source ?? 'auto')
+        .trim()
+        .toLowerCase()
+      let market: SkillMarketSearchResult | undefined
+      if (source === 'github' || source === 'clawhub') {
+        market = await searchSkillMarket({ q, sources: [source], limit })
+      }
+      const marketHits = (market?.hits ?? []).map((h) => ({
+        source: h.source,
+        id: h.installRef,
+        name: h.name,
+        kind: 'skill' as const,
+        description: h.description,
+        packageRef: h.installRef,
+        version: h.version,
+        stars: h.stars,
+        url: h.url,
+        loaded: false,
+        useCount: 0,
+        score: 1,
+      }))
       let loaded:
         | { id: string; name: string; loaded: boolean; toolCount: number; tools: string[] }
         | undefined
@@ -194,11 +245,16 @@ export function registerDesktopPluginTools(registry: ToolRegistry, ports: Deskto
       }
       const loadRef = String(args.loadRef ?? '').trim()
       if (loadRef) {
-        const id = addNpxServer(
-          ports,
-          args.version ? `${loadRef}@${String(args.version)}` : loadRef,
-          loadRef,
-        )
+        let id: string
+        try {
+          id = addNpxServer(
+            ports,
+            args.version ? `${loadRef}@${String(args.version)}` : loadRef,
+            loadRef,
+          )
+        } catch (err) {
+          return textResult(err instanceof Error ? err.message : String(err), true)
+        }
         await hub.reload(id)
         const st = hub.status().find((s) => s.id === id)
         loaded = {
@@ -209,7 +265,13 @@ export function registerDesktopPluginTools(registry: ToolRegistry, ports: Deskto
           tools: [],
         }
       }
-      return jsonResult({ query: q, hits: [...servers, ...tools], loaded })
+      return jsonResult({
+        query: q,
+        hits: [...servers, ...tools, ...marketHits],
+        loaded,
+        ...(market?.errors ? { errors: market.errors } : {}),
+        ...(market?.rateLimited ? { rateLimited: true } : {}),
+      })
     },
   )
 
@@ -256,7 +318,7 @@ export function registerDesktopPluginTools(registry: ToolRegistry, ports: Deskto
     {
       name: 'plugin::uninstall',
       description:
-        '删除插件：断开 MCP、移除 Hub 元数据，并删除项目本地 data/plugins/<id> 安装目录。',
+        '删除插件：断开 MCP、移除 Hub 元数据；skill 书还会删除 ~/.waw/tui/skills/<id> 目录。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -264,17 +326,33 @@ export function registerDesktopPluginTools(registry: ToolRegistry, ports: Deskto
         },
         required: ['id'],
       },
-      usage: '删除插件：断开 MCP、移除 Hub 元数据并删除本地安装目录。',
+      usage: '删除插件：断开 MCP、移除 Hub 元数据；skill 书连同目录一起删除。',
       source: 'builtin',
       category: 'plugin',
     },
     async (args) => {
       const id = String(args.id ?? '').trim()
       if (!id) return textResult('id is required', true)
+      const server = hub.listServers().find((s) => s.id === id)
       const r = hub.removeServer(id)
-      return r.ok
-        ? jsonResult({ ok: true, removed: id })
-        : textResult(r.reason ?? 'remove failed', true)
+      if (!r.ok) return textResult(r.reason ?? 'remove failed', true)
+      if (server?.transport !== 'file') return jsonResult({ ok: true, removed: id })
+      try {
+        return jsonResult({
+          ok: true,
+          removed: id,
+          directoryRemoved: removeSkillDir(id, ports.config.skillsDir),
+        })
+      } catch (err) {
+        // The row is already gone, so report the partial result instead of
+        // pretending the removal failed and leaving the model to retry blindly.
+        return jsonResult({
+          ok: true,
+          removed: id,
+          directoryRemoved: false,
+          warning: err instanceof Error ? err.message : String(err),
+        })
+      }
     },
   )
 
@@ -363,19 +441,36 @@ export function registerDesktopPluginTools(registry: ToolRegistry, ports: Deskto
     {
       name: 'plugin::install',
       description:
-        '从 npm 安装 MCP 插件到项目本地（data/plugins/<id>）并写入 Hub 元数据；安装成功后工具自动注册。参数 ref 为 npm 包名（如 browser-use-mcp、@scope/pkg）。可用 list_plugins / configure_plugin / reload_plugin / uninstall_plugin 管理。',
+        '安装插件或 skill 书。npm 包（如 browser-use-mcp、@scope/pkg）→ 装成 MCP 插件；GitHub（owner/repo[/subdir][@ref]）或 ClawHub（clawhub:owner/slug）→ 装成 skill 书（~/.waw/tui/skills/<id>，不是工具，用 skill::read 读）。source 默认 auto 自动判断。',
       inputSchema: {
         type: 'object',
         properties: {
-          ref: { type: 'string', description: 'npm 包名' },
-          name: { type: 'string', description: 'Hub 中显示名称（可选，默认从包名推导）' },
-          version: { type: 'string', description: '版本号（可选）' },
-          pluginDescription: { type: 'string', description: 'Hub 中显示的插件说明（可选）' },
+          ref: {
+            type: 'string',
+            description:
+              'npm 包名；或 GitHub owner/repo[/subdir][@ref]；或 ClawHub clawhub:owner/slug',
+          },
+          source: {
+            type: 'string',
+            enum: ['auto', 'npm', 'github', 'clawhub'],
+            description: '默认 auto：按 ref 形态判断',
+          },
+          name: { type: 'string', description: '显示名称 / skill id 的来源（可选）' },
+          version: {
+            type: 'string',
+            description: 'npm 版本；GitHub 分支/tag/SHA；ClawHub 版本',
+          },
+          subdir: {
+            type: 'string',
+            description: 'GitHub 仓库内的 skill 目录（可选，省略则自动定位）',
+          },
+          description: { type: 'string', description: 'Hub 中显示的说明（可选）' },
+          pluginDescription: { type: 'string', description: 'description 的旧名（兼容）' },
         },
         required: ['ref'],
       },
       usage:
-        '从 npm 安装 MCP 插件（desktop：以 npx -y 声明为 stdio 服务器）并写入 Hub 元数据；安装成功后工具自动注册。',
+        '安装插件或 skill 书：npm 包 → MCP 插件；GitHub/ClawHub → skill 书（用 skill::read 读）。',
       source: 'builtin',
       category: 'plugin',
     },
@@ -383,11 +478,52 @@ export function registerDesktopPluginTools(registry: ToolRegistry, ports: Deskto
       const ref = String(args.ref ?? '').trim()
       if (!ref) return textResult('ref is required', true)
       const version = String(args.version ?? '').trim()
-      const id = addNpxServer(
-        ports,
-        version ? `${ref}@${version}` : ref,
-        typeof args.name === 'string' ? args.name : undefined,
-      )
+      const requested = String(args.source ?? 'auto')
+        .trim()
+        .toLowerCase()
+      const kind =
+        requested === 'npm' || requested === 'github' || requested === 'clawhub'
+          ? requested
+          : classifySkillRef(ref)
+
+      if (kind !== 'npm') {
+        const name = typeof args.name === 'string' ? args.name.trim() : ''
+        const description =
+          (typeof args.description === 'string' ? args.description : '') ||
+          (typeof args.pluginDescription === 'string' ? args.pluginDescription : '')
+        try {
+          const installed = await installSkill(
+            { hub, skillsDir: ports.config.skillsDir },
+            {
+              source: kind,
+              ref,
+              ...(version ? { version } : {}),
+              ...(typeof args.subdir === 'string' && args.subdir.trim()
+                ? { subdir: args.subdir.trim() }
+                : {}),
+              ...(name ? { name } : {}),
+              ...(description.trim() ? { description: description.trim() } : {}),
+            },
+          )
+          // Installing a book is the whole lifecycle: there is no process to
+          // start, and `addServer` persists the declaration for the next boot.
+          hub.addServer(installed.server)
+          return jsonResult(installed.result)
+        } catch (err) {
+          return textResult(err instanceof Error ? err.message : String(err), true)
+        }
+      }
+
+      let id: string
+      try {
+        id = addNpxServer(
+          ports,
+          version ? `${ref}@${version}` : ref,
+          typeof args.name === 'string' ? args.name : undefined,
+        )
+      } catch (err) {
+        return textResult(err instanceof Error ? err.message : String(err), true)
+      }
       // "Installed" means the server is declared AND started, so its tools are
       // actually registered. addServer alone leaves it idle.
       await hub.reload(id)

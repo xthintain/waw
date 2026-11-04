@@ -28,10 +28,42 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import type { PluginOrigin, PluginServer, PluginTransport } from './types.js'
+import type { PluginOrigin, PluginServer, PluginTransport, SkillBookMeta } from './types.js'
+import { SKILL_FILES_MAX } from './skill-book/types.js'
 
-const TRANSPORTS: readonly PluginTransport[] = ['stdio', 'http', 'sse']
-const ORIGINS: readonly PluginOrigin[] = ['local', 'import', 'config']
+const TRANSPORTS: readonly PluginTransport[] = ['stdio', 'http', 'sse', 'file']
+const ORIGINS: readonly PluginOrigin[] = ['local', 'import', 'config', 'skill']
+
+/** Skill metadata is user-editable JSON: keep only the fields with a known shape. */
+export function parseSkillBookMeta(raw: unknown): SkillBookMeta | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const source = r.source
+  if (source !== 'github' && source !== 'clawhub') return null
+  const ref = typeof r.ref === 'string' ? r.ref.trim() : ''
+  if (!ref) return null
+  const text = (key: string): string | undefined => {
+    const value = r[key]
+    return typeof value === 'string' && value.trim() ? value : undefined
+  }
+  const files = Array.isArray(r.files)
+    ? r.files.filter((f): f is string => typeof f === 'string').slice(0, SKILL_FILES_MAX)
+    : undefined
+  return {
+    source,
+    ref,
+    ...(text('version') ? { version: text('version') } : {}),
+    ...(text('description') ? { description: text('description') } : {}),
+    ...(files && files.length > 0 ? { files } : {}),
+    ...(text('installedAt') ? { installedAt: text('installedAt') } : {}),
+    ...(text('githubRepo') ? { githubRepo: text('githubRepo') } : {}),
+    ...(text('githubRef') ? { githubRef: text('githubRef') } : {}),
+    ...(text('subdir') ? { subdir: text('subdir') } : {}),
+    ...(text('clawhubRef') ? { clawhubRef: text('clawhubRef') } : {}),
+    ...(text('clawhubVersion') ? { clawhubVersion: text('clawhubVersion') } : {}),
+    ...(text('clawhubUrl') ? { clawhubUrl: text('clawhubUrl') } : {}),
+  }
+}
 
 /** Coerce one stored entry into a server, or reject it. */
 export function parsePluginServer(raw: unknown): PluginServer | null {
@@ -41,6 +73,22 @@ export function parsePluginServer(raw: unknown): PluginServer | null {
   if (!TRANSPORTS.includes(r.transport as PluginTransport)) return null
 
   const transport = r.transport as PluginTransport
+  if (transport === 'file') {
+    // A book without provenance cannot be listed meaningfully or refreshed; drop
+    // it rather than showing a row that explains nothing.
+    const skill = parseSkillBookMeta(r.skill)
+    if (!skill) return null
+    return {
+      id: r.id,
+      name: typeof r.name === 'string' && r.name ? r.name : r.id,
+      transport,
+      origin: ORIGINS.includes(r.origin as PluginOrigin) ? (r.origin as PluginOrigin) : 'skill',
+      ...(r.autoLoad === true ? { autoLoad: true } : {}),
+      ...(r.enabled === false ? { enabled: false } : {}),
+      skill,
+    }
+  }
+
   const command = typeof r.command === 'string' ? r.command : undefined
   const url = typeof r.url === 'string' ? r.url : undefined
   // A stdio server needs a program; an http/sse one needs a URL. Without the

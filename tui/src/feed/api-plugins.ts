@@ -1,5 +1,13 @@
 import { toServerRow } from '../plugin/server-row.js'
 
+import {
+  installSkill,
+  removeSkillDir,
+  resolveClawhubSkill,
+  resolveGithubSkill,
+  searchSkillMarket,
+} from '../plugin-hub/skill-book/index.js'
+
 import { buildToolInventory } from '../input/toolIndex.js'
 
 import { createToolHandle } from '../plugin/tool-handle.js'
@@ -41,6 +49,9 @@ export function pluginsApi(
   | 'connectors'
   | 'setModuleEnabled'
   | 'addPlugin'
+  | 'pluginMarketSearch'
+  | 'pluginResolveSkill'
+  | 'pluginInstallSkill'
   | 'managePlugin'
 > {
   return {
@@ -256,8 +267,33 @@ export function pluginsApi(
         return { ok: false, reason: err instanceof Error ? err.message : String(err) }
       }
     },
+    pluginMarketSearch(req) {
+      return searchSkillMarket(req)
+    },
+    pluginResolveSkill(req) {
+      return req.source === 'github'
+        ? resolveGithubSkill({
+            ref: req.ref,
+            ...(req.version ? { version: req.version } : {}),
+            ...(req.subdir ? { subdir: req.subdir } : {}),
+          })
+        : resolveClawhubSkill({
+            ref: req.ref,
+            ...(req.version ? { version: req.version } : {}),
+          })
+    },
+    async pluginInstallSkill(req) {
+      const hub = ctx.kernel.plugins
+      const installed = await installSkill({ hub, skillsDir: ctx.cfg.skillsDir }, req)
+      // Declaring the book IS the installation: a file server has nothing to
+      // start, and `addServer` persists it for the next boot.
+      hub.addServer(installed.server)
+      ctx.emit({ type: 'plugins_updated', ts: Date.now(), reason: 'install' }, ctx.activeId)
+      return installed.result
+    },
     async managePlugin(op, id) {
       const hub = ctx.kernel.plugins
+      const server = hub.listServers().find((s) => s.id === id)
       if (!hub.status().some((s) => s.id === id))
         return { ok: false, reason: `unknown plugin: ${id}` }
       /**
@@ -281,7 +317,18 @@ export function pluginsApi(
         }
         if (op === 'remove') {
           const removed = hub.removeServer(id)
-          if (removed.ok) announce()
+          if (!removed.ok) return removed
+          // A book's declaration and its directory are one installation: leaving
+          // the files behind would let a later reinstall collide with an orphan.
+          if (server?.transport === 'file') {
+            try {
+              removeSkillDir(id, ctx.cfg.skillsDir)
+            } catch (err) {
+              announce()
+              return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+            }
+          }
+          announce()
           return removed
         }
         const reloaded = await hub.reload(id)

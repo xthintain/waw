@@ -172,6 +172,7 @@ async function compositionAt(dir: string): Promise<ReturnType<typeof createCompo
     stub: true,
     workspaceRoot: dir,
     configDir: join(dir, '.waw'),
+    skillsDir: join(dir, '.waw', 'skills'),
     llm: {
       apiKey: undefined,
       baseUrl: undefined,

@@ -8,6 +8,7 @@ const base: AppConfig = {
   stub: true,
   workspaceRoot: 'D:/ws',
   configDir: 'D:/cfg',
+  skillsDir: 'D:/cfg/skills',
   llm: {
     apiKey: undefined,
     baseUrl: undefined,

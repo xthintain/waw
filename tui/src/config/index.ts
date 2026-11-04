@@ -18,6 +18,8 @@ export interface AppConfig {
   stub: boolean
   workspaceRoot: string
   configDir: string
+  /** Where installed skill books live (default: `<configDir>/skills`). */
+  skillsDir: string
   llm: {
     apiKey?: string
     baseUrl?: string
@@ -59,6 +61,14 @@ export interface AppConfig {
 
 export function resolveConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.TUI_CONFIG_DIR?.trim() || join(homedir(), '.waw', 'tui')
+}
+
+/** Skill-book root: `WAW_TUI_SKILLS_DIR`, else `<configDir>/skills`. */
+export function resolveSkillsDir(
+  env: NodeJS.ProcessEnv = process.env,
+  configDir: string = resolveConfigDir(env),
+): string {
+  return env.WAW_TUI_SKILLS_DIR?.trim() || join(configDir, 'skills')
 }
 
 interface LlmFileShape {
@@ -323,6 +333,10 @@ export function loadConfig(
     stub: !apiKey,
     workspaceRoot: env.WAW_WS_ROOT?.trim() || process.cwd(),
     configDir,
+    // One relocation rule for the whole ecosystem: TUI_CONFIG_DIR moves the
+    // session files, plugins.json and skills together. WAW_TUI_SKILLS_DIR is the
+    // escape hatch for a shared skill collection.
+    skillsDir: resolveSkillsDir(env, configDir),
     llm: {
       apiKey,
       baseUrl,

@@ -17,6 +17,7 @@ import { registerDesktopBuiltinTools } from './tools/desktop/register.js'
 import { buildSystemPrompt } from './system-prompt.js'
 import { resolveShellTarget } from './shell-target.js'
 import { collectAgentsMd } from './agents-md.js'
+import { formatSkillPromptSection } from '../plugin-hub/skill-book/index.js'
 import { getSessionWorkspace } from './remote-binding.js'
 import { runAgent, defaultItemChain } from './runner.js'
 import { createAgentPipelines, type AgentPipelines } from './pipelines.js'
@@ -627,13 +628,19 @@ export function createComposition(
   // instructions. The assembly runs PER RUN rather than once here — a stage
   // inserted after boot must reach the next run, and caching the string would
   // make the seam dead for exactly the plugin that installed it.
-  const promptSections = (): Record<string, string> => ({
-    ...(mdBlock ? { agents: `## AGENTS.md / CLAUDE.md\n${mdBlock}` } : {}),
-    // Plugin sections AFTER the project block, in insertion order: a plugin is
-    // adding to the program's instructions, and the project's own memory is the
-    // more specific context that should come first.
-    ...Object.fromEntries(pluginPromptSections),
-  })
+  const promptSections = (): Record<string, string> => {
+    // Read at assembly time: a skill installed mid-session must be advertised on
+    // the next run, and the index is cheap (names + one-line descriptions).
+    const skills = formatSkillPromptSection(plugins.status())
+    return {
+      ...(mdBlock ? { agents: `## AGENTS.md / CLAUDE.md\n${mdBlock}` } : {}),
+      // Plugin sections AFTER the project block, in insertion order: a plugin is
+      // adding to the program's instructions, and the project's own memory is the
+      // more specific context that should come first.
+      ...Object.fromEntries(pluginPromptSections),
+      ...(skills ? { skills } : {}),
+    }
+  }
   const contextTokens = config.llm.contextTokens
 
   return {
@@ -671,10 +678,13 @@ export function createComposition(
             toolNames: registry.list().map((t) => t.name),
           })
         : systemPrompt
+      // Skills are local resources: `skill::read` runs here even when the shell
+      // and filesystem tools execute on a remote host, so the index stays.
+      const skills = remote ? formatSkillPromptSection(plugins.status()) : ''
       const builtPrompt = pipelines.promptBuild.run({
         base: basePrompt,
         // Sections are LOCAL project context; a remote workspace has its own.
-        sections: remote ? {} : promptSections(),
+        sections: remote ? (skills ? { skills } : {}) : promptSections(),
       })
       const remotePrompt = remote
         ? `${builtPrompt.prompt}\n\n## 远程工作区\n本会话绑定远程目标 \`${remote.sshHost}\`，工作区 \`${remote.root}\`。shell / 文件 / code 工具经 waw-remote-agent **RPC** 在远端执行（不是本机 ssh 拼命令）。安装/刷新远端 agent 是内部引导，与用户命令无关；若工具报 remote agent unavailable，只重试或换工作区，不要诊断 scp/上传/远端 bin 路径，也不要让用户手动 mkdir 安装。不要改用本机目录，也不要把本机绝对路径传给工具。`

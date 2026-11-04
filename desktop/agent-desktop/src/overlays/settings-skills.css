@@ -1,0 +1,168 @@
+/* Skill market — the search/preview/install panel under 插件 → Tool servers. */
+.skill-market {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 0 4px;
+}
+
+.skill-market-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.skill-tab {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.skill-tab:hover {
+  background: var(--surface-muted);
+}
+
+.skill-tab.active {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-muted));
+  color: inherit;
+}
+
+.skill-market-search {
+  flex: 1;
+  min-width: 180px;
+}
+
+.skill-warn {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #d99b2b 12%, var(--surface-muted));
+  color: var(--muted);
+}
+
+.skill-error {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #d2574e 12%, var(--surface-muted));
+  color: #b5403a;
+  font-size: 12px;
+}
+
+.skill-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.skill-hits {
+  display: grid;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.skill-hit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.skill-hit:hover {
+  background: var(--surface-muted);
+}
+
+.skill-hit.active {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-muted));
+}
+
+/* A typed reference: an entry to preview, not a search result. */
+.skill-hit-direct {
+  border-style: dashed;
+}
+
+.skill-hit-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.skill-hit-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.skill-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.skill-preview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.skill-preview-desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.skill-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.skill-field .theme-field {
+  flex: 1;
+  min-width: 160px;
+}
+
+.skill-preview-md summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.skill-preview-md pre {
+  max-height: 220px;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  color: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.skill-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}

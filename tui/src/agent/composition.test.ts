@@ -13,6 +13,7 @@ const cfg: AppConfig = {
   // writes `<configDir>/runs/<session>.jsonl`. A literal like 'D:/cfg' becomes a
   // directory named `D:` inside the repo when the suite runs on Linux.
   configDir: mkdtempSync(join(tmpdir(), 'waw-tui-composition-')),
+  skillsDir: mkdtempSync(join(tmpdir(), 'waw-tui-skills-')),
   llm: {
     apiKey: undefined,
     baseUrl: undefined,

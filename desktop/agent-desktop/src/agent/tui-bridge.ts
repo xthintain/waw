@@ -12,6 +12,10 @@ import type {
   TuiProjectMeta,
   TuiServerRow,
   TuiSessionMeta,
+  TuiSkillInstallResult,
+  TuiSkillMarketResult,
+  TuiSkillResolveRequest,
+  TuiSkillResolveResult,
   TuiStoredAttachment,
   TuiStreamBlock,
   TuiToolEntry,
@@ -494,6 +498,54 @@ export async function tuiPluginControl(
 ): Promise<{ ok: boolean; reason?: string }> {
   const r = await post<{ ok: boolean; reason?: string }>('/plugins/control', { name, op })
   return { ok: r.ok, reason: r.reason ?? r.message }
+}
+
+/**
+ * Hub SERVER control (MCP servers and skill books) — distinct from
+ * `tuiPluginControl`, which drives the `*.plugin.mjs` files. `toggle` carries no
+ * direction: the hub resolves it next to the state it reads.
+ */
+export async function tuiServerControl(
+  id: string,
+  op: 'toggle' | 'remove' | 'reload',
+): Promise<{ ok: boolean; reason?: string }> {
+  const r = await post<{ ok: boolean; reason?: string }>('/plugin-servers/control', { id, op })
+  return { ok: r.ok, reason: r.reason ?? r.message }
+}
+
+export type TuiResult<T> = { ok: true; value: T } | { ok: false; message: string }
+
+export async function tuiSearchSkillMarket(
+  q: string,
+  sources: Array<'github' | 'clawhub'>,
+  limit: number,
+): Promise<TuiResult<TuiSkillMarketResult>> {
+  const params = new URLSearchParams({ q, limit: String(limit) })
+  if (sources.length > 0) params.set('sources', sources.join(','))
+  try {
+    const res = await fetch(`${BASE}/plugin-market/search?${params.toString()}`)
+    const data = (await res.json()) as TuiSkillMarketResult & { message?: string }
+    if (!res.ok) return { ok: false, message: data.message ?? res.statusText }
+    return { ok: true, value: data }
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+export async function tuiResolveSkill(
+  req: TuiSkillResolveRequest,
+): Promise<TuiResult<TuiSkillResolveResult>> {
+  const r = await post<TuiSkillResolveResult & { message?: string }>('/plugin-market/resolve', req)
+  if (!r.ok) return { ok: false, message: r.message ?? 'preview failed' }
+  return { ok: true, value: r }
+}
+
+export async function tuiInstallSkill(
+  req: TuiSkillResolveRequest & { name?: string; description?: string },
+): Promise<TuiResult<TuiSkillInstallResult>> {
+  const r = await post<TuiSkillInstallResult & { message?: string }>('/plugin-market/install', req)
+  if (!r.ok) return { ok: false, message: r.message ?? 'install failed' }
+  return { ok: true, value: r }
 }
 
 export async function tuiFetchSessions(): Promise<TuiSessionMeta[]> {

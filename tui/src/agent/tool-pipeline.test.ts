@@ -140,6 +140,7 @@ const cfg: AppConfig = {
   // mechanism writes `<configDir>/runs/<session>.jsonl`. A literal like
   // 'D:/cfg' becomes a directory named `D:` inside the repo on Linux.
   configDir: mkdtempSync(join(tmpdir(), 'waw-tui-tool-pipeline-')),
+  skillsDir: mkdtempSync(join(tmpdir(), 'waw-tui-skills-')),
   llm: {
     apiKey: undefined,
     baseUrl: undefined,

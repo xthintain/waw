@@ -23,6 +23,12 @@ export function toServerRow(s: {
   enabled: boolean
   origin: string
   error?: string
+  skill?: {
+    source: 'github' | 'clawhub'
+    ref: string
+    description?: string
+    files?: string[]
+  }
 }): ServerRow {
   // The copy is defensive: a later mutation of the hub's state must not
   // retroactively change a row the caller is already drawing.
@@ -36,5 +42,14 @@ export function toServerRow(s: {
     enabled: s.enabled,
     origin: s.origin,
     ...(s.error ? { error: s.error } : {}),
+    ...(s.skill
+      ? {
+          kind: 'skill' as const,
+          ...(s.skill.description ? { description: s.skill.description } : {}),
+          source: s.skill.source,
+          ref: s.skill.ref,
+          ...(s.skill.files ? { files: s.skill.files.length } : {}),
+        }
+      : {}),
   }
 }

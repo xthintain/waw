@@ -25,11 +25,13 @@ import { ThemeSelect } from './settings/ThemeSelect'
 import { PermissionPanel } from './settings/PermissionPanel'
 import { ToolsPanel } from './settings/ToolsPanel'
 import { usePanelRect } from './settings/usePanelRect'
+import { SkillMarketPanel } from './settings/SkillMarketPanel'
 import {
   getTuiHostBase,
   isTuiHostConnected,
   probeTuiHost,
   tuiFetchPlugins,
+  tuiServerControl,
 } from '../agent/tui-bridge'
 import { getPluginsVersion, subscribePluginsUpdated } from '../agent/host-events'
 import type { TuiServerRow } from '../agent/tui-types'
@@ -742,6 +744,8 @@ function PluginsPanel() {
   const uiRows = usePluginEntries()
   const [servers, setServers] = useState<TuiServerRow[]>([])
   const [hubNote, setHubNote] = useState('')
+  const [hubError, setHubError] = useState('')
+  const [busyId, setBusyId] = useState('')
   // Another window switched a plugin off: the host pushes `plugins_updated`,
   // and the hub list re-fetches instead of waiting for a reload.
   const pluginsVersion = useSyncExternalStore(subscribePluginsUpdated, getPluginsVersion)
@@ -760,6 +764,18 @@ function PluginsPanel() {
   useEffect(() => {
     void refresh()
   }, [refresh, pluginsVersion])
+
+  const control = async (id: string, op: 'toggle' | 'remove') => {
+    setBusyId(id)
+    setHubError('')
+    const r = await tuiServerControl(id, op)
+    setBusyId('')
+    if (!r.ok) {
+      setHubError(r.reason ?? '操作失败')
+      return
+    }
+    await refresh()
+  }
 
   const uiByName = new Map(uiRows.map((r) => [r.name, r]))
   const names = new Set([...hostRows.map((r) => r.name), ...uiRows.map((r) => r.name)])
@@ -814,27 +830,65 @@ function PluginsPanel() {
 
       <h4 className="settings-subhead">Tool servers（Hub）</h4>
       {hubNote ? <p className="settings-error">{hubNote}</p> : null}
-      {servers.map((s) => (
-        <div key={s.id} className="settings-row plugin-row">
-          <div className="settings-row-copy">
-            <span className="settings-row-label">
-              <i className={s.state === 'active' || s.enabled ? 'dot on' : 'dot'} />
-              {s.name || s.id}
-              <i className="chip">{s.transport}</i>
-            </span>
-            <span className="settings-row-note">
-              {s.state} · 工具 {s.toolCount} · {s.origin}
-              {s.error ? ` · ${s.error}` : ''}
-            </span>
+      {hubError ? <p className="settings-error">{hubError}</p> : null}
+      {servers.map((s) => {
+        const isSkill = s.kind === 'skill'
+        return (
+          <div key={s.id} className="settings-row plugin-row">
+            <div className="settings-row-copy">
+              <span className="settings-row-label">
+                <i className={s.state === 'active' || s.enabled ? 'dot on' : 'dot'} />
+                {s.name || s.id}
+                <i className="chip">{isSkill ? 'skill' : s.transport}</i>
+              </span>
+              <span className="settings-row-note">
+                {isSkill
+                  ? `${s.state} · ${s.files ?? 0} 文件 · ${s.source ?? ''} ${s.ref ?? ''}`
+                  : `${s.state} · 工具 ${s.toolCount} · ${s.origin}`}
+                {s.error ? ` · ${s.error}` : ''}
+              </span>
+              {isSkill && s.description ? (
+                <span className="settings-row-note">{s.description}</span>
+              ) : null}
+            </div>
+            <div className="settings-row-control">
+              {s.origin === 'config' ? null : (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={busyId === s.id}
+                  onClick={() => void control(s.id, 'remove')}
+                >
+                  删除
+                </button>
+              )}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={s.enabled}
+                aria-label={`${s.name || s.id} 启用`}
+                className={s.enabled ? 'switch on' : 'switch'}
+                disabled={busyId === s.id}
+                onClick={() => void control(s.id, 'toggle')}
+              >
+                <span />
+              </button>
+            </div>
           </div>
-          <span className="settings-row-value">{s.enabled ? '开' : '关'}</span>
-        </div>
-      ))}
+        )
+      })}
       {!hubNote && servers.length === 0 ? (
         <p className="settings-row-note">
           暂无 tool server（插件 tools.register 或 MCP addServer）。
         </p>
       ) : null}
+
+      <h4 className="settings-subhead">安装 skill</h4>
+      <p className="settings-row-note">
+        从 GitHub 或 ClawHub 安装 skill 书到 ~/.waw/tui/skills/&lt;id&gt;。它不是工具：装好后模型用
+        skill::read 读取，再照做。GitHub 仓库若只有 MCP 包、没有 SKILL.md，会提示改用 npm。
+      </p>
+      <SkillMarketPanel onInstalled={() => void refresh()} />
     </>
   )
 }

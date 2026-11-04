@@ -48,7 +48,10 @@ export function buildToolInventory({ tools, servers }: InventorySources): ToolEn
     state: 'loaded',
   }))
   for (const s of servers) {
-    entries.push({ kind: 'mcp', name: s.name, desc: serverDesc(s), state: serverState(s) })
+    // A skill book is a document, not a tool server: it belongs in the `skill`
+    // group it was always meant for, and its "readiness" is availability.
+    const kind: ToolKind = s.kind === 'skill' ? 'skill' : 'mcp'
+    entries.push({ kind, name: s.name, desc: serverDesc(s), state: serverState(s) })
   }
   return entries
 }
@@ -67,6 +70,13 @@ function serverState(s: ServerRow): ToolState {
 
 /** How a server reads at a glance: its wire, what it offers, and how it got here. */
 function serverDesc(s: ServerRow): string {
+  if (s.kind === 'skill') {
+    const parts = ['skill book']
+    if (!s.enabled) parts.push('off')
+    else if (typeof s.files === 'number') parts.push(`${s.files} files`)
+    if (s.source) parts.push(s.source)
+    return parts.join(' · ')
+  }
   const parts = [s.transport]
   if (!s.enabled) parts.push('off')
   else if (s.toolCount > 0) parts.push(`${s.toolCount} tools`)

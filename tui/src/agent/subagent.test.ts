@@ -25,6 +25,7 @@ async function setup(model = 'gpt-4o-mini'): Promise<{
     stub: true,
     workspaceRoot: dir,
     configDir: join(dir, '.waw'),
+    skillsDir: join(dir, '.waw', 'skills'),
     llm: {
       apiKey: undefined,
       baseUrl: undefined,

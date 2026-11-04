@@ -69,6 +69,26 @@ export async function handlePluginRoutes(
     return true
   }
 
+  // Hub SERVER control — distinct from `/plugins/control`, which drives the
+  // *.plugin.mjs files. A skill book and an MCP server are both hub servers, so
+  // enable/disable/reload/remove share one route.
+  if (req.method === 'POST' && path === '/plugin-servers/control') {
+    const body = (await readJson(req)) as { id?: string; op?: string }
+    const id = (body.id ?? '').trim()
+    const op = (body.op ?? '').trim()
+    if (!id || !['toggle', 'remove', 'reload'].includes(op)) {
+      sendJson(res, 400, { ok: false, reason: 'id and op (toggle|remove|reload) required' })
+      return true
+    }
+    if (!feed.managePlugin) {
+      sendJson(res, 503, { ok: false, reason: 'plugin hub unavailable in this host mode' })
+      return true
+    }
+    const result = await feed.managePlugin(op as 'toggle' | 'remove' | 'reload', id)
+    sendJson(res, result.ok ? 200 : 400, result)
+    return true
+  }
+
   if (req.method === 'POST' && path === '/plugins/control') {
     const body = (await readJson(req)) as { name?: string; op?: string }
     const name = (body.name ?? '').trim()

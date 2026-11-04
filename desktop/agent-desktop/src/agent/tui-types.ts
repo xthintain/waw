@@ -171,6 +171,92 @@ export type TuiServerRow = {
   enabled: boolean
   origin: string
   error?: string
+  /** `'skill'` for an installed skill book (`transport: 'file'`). */
+  kind?: 'skill'
+  description?: string
+  source?: TuiSkillSource
+  ref?: string
+  /** Number of files the book carries. */
+  files?: number
+}
+
+export type TuiSkillSource = 'github' | 'clawhub'
+
+export type TuiSkillMarketHit = {
+  source: TuiSkillSource
+  /** What install accepts: `owner/repo[/subdir][@ref]` or `owner/slug`. */
+  installRef: string
+  name: string
+  description?: string
+  version?: string
+  stars?: number
+  url?: string
+  meta?: Record<string, string | number | boolean>
+}
+
+export type TuiSkillMarketResult = {
+  query: string
+  hits: TuiSkillMarketHit[]
+  errors?: Array<{ source: TuiSkillSource; message: string }>
+  rateLimited?: boolean
+}
+
+export type TuiSkillPreviewBase = {
+  name: string
+  description?: string
+  version?: string
+  files: string[]
+  skillMd?: string
+}
+
+export type TuiGithubSkillPreview = TuiSkillPreviewBase & {
+  fullName: string
+  defaultBranch: string
+  stars: number
+  license?: string
+  language?: string
+  readme?: string
+  skillCandidates: Array<{ dir: string; skillMd: string; name?: string; description?: string }>
+  subdirs: Array<{ dir: string; hasSkills: boolean; hasSkillMd?: boolean }>
+}
+
+export type TuiClawhubSkillPreview = TuiSkillPreviewBase & {
+  owner: string
+  slug: string
+  installRef: string
+  url: string
+  publishedAt?: string
+  downloads?: number
+  stars?: number
+  suspicious?: boolean
+}
+
+export type TuiSkillPreview = TuiGithubSkillPreview | TuiClawhubSkillPreview
+
+export type TuiSkillResolveRequest =
+  | { source: 'github'; ref: string; version?: string; subdir?: string }
+  | { source: 'clawhub'; ref: string; version?: string }
+
+export type TuiSkillResolveResult = {
+  source: TuiSkillSource
+  ref: string
+  installRef: string
+  subdir?: string
+  preview: TuiSkillPreview
+}
+
+export type TuiSkillInstallResult = {
+  ok: true
+  id: string
+  name: string
+  kind: 'skill'
+  status: string
+  installPath: string
+  source: TuiSkillSource
+  ref: string
+  version?: string
+  files: string[]
+  description?: string
 }
 
 export type TuiToolEntry = {

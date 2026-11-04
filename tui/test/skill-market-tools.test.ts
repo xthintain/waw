@@ -1,0 +1,275 @@
+/**
+ * The model-facing plugins over a fake hub: routing, listing and removal.
+ *
+ * The hub itself is covered elsewhere (plugin-hub.test.ts, plugin-file-transport)
+ * and the network by skill-install.test.ts; here the question is what the TOOLS
+ * hand the model — which branch an install takes, what a listing says, and that
+ * removing a book takes its directory with it.
+ */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ToolRegistry } from '../src/agent/tool-registry.js'
+import type { DesktopToolPorts } from '../src/agent/desktop-ports/types.js'
+import { registerDesktopPluginTools } from '../src/agent/tools/desktop/plugin.js'
+import { registerDesktopSkillTools } from '../src/agent/tools/desktop/skill.js'
+import type { PluginServer, ServerStatus } from '../src/plugin-hub/types.js'
+import { buildZip } from './helpers/zip-fixture.js'
+
+const SKILL_MD = '---\nname: pdf\ndescription: Work with PDFs\n---\n\n# PDF\n'
+
+interface FakeHub {
+  servers: PluginServer[]
+  statuses: Map<string, ServerStatus>
+  live: Set<string>
+}
+
+function makeHub(initial: PluginServer[] = []) {
+  const h: FakeHub = { servers: [], statuses: new Map(), live: new Set() }
+  const statusOf = (s: PluginServer): ServerStatus => ({
+    id: s.id,
+    name: s.name,
+    state:
+      s.transport === 'file'
+        ? h.statuses.get(s.id)?.enabled === false
+          ? 'idle'
+          : 'active'
+        : h.live.has(s.id)
+          ? 'active'
+          : 'idle',
+    transport: s.transport,
+    toolCount: 0,
+    pids: [],
+    enabled: h.statuses.get(s.id)?.enabled ?? true,
+    origin: s.origin,
+    ...(s.skill ? { skill: s.skill } : {}),
+  })
+  const put = (s: PluginServer): void => {
+    const i = h.servers.findIndex((x) => x.id === s.id)
+    if (i >= 0) h.servers[i] = s
+    else h.servers.push(s)
+    h.statuses.set(s.id, statusOf(s))
+  }
+  const api = {
+    listServers: () => [...h.servers],
+    status: () => [...h.statuses.values()],
+    addServer: put,
+    removeServer: (id: string) => {
+      const i = h.servers.findIndex((s) => s.id === id)
+      if (i < 0) return { ok: false, reason: `unknown plugin: ${id}` }
+      h.servers.splice(i, 1)
+      h.statuses.delete(id)
+      return { ok: true }
+    },
+    reload: async (id: string) => {
+      if (!h.servers.some((s) => s.id === id)) throw new Error(`unknown plugin: ${id}`)
+      h.live.add(id)
+      const s = h.servers.find((x) => x.id === id)!
+      h.statuses.set(id, statusOf(s))
+      return { ok: true as const }
+    },
+    setEnabled: (id: string, on: boolean) => {
+      const st = h.statuses.get(id)
+      if (!st) return
+      h.statuses.set(id, { ...st, enabled: on, state: on ? st.state : 'idle' })
+    },
+    search: () => [],
+  }
+  for (const s of initial) put(s)
+  return { api, h }
+}
+
+let skillsDir: string
+let registry: ToolRegistry
+let hub: ReturnType<typeof makeHub>
+
+beforeEach(() => {
+  skillsDir = mkdtempSync(join(tmpdir(), 'waw-skill-tools-'))
+  hub = makeHub()
+  registry = new ToolRegistry()
+  const ports = {
+    config: { skillsDir },
+    plugins: hub.api,
+  } as unknown as DesktopToolPorts
+  registerDesktopPluginTools(registry, ports)
+  registerDesktopSkillTools(registry, ports)
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+async function run(name: string, args: Record<string, unknown>) {
+  const tool = registry.get(name)
+  if (!tool) throw new Error(`tool not registered: ${name}`)
+  const result = await tool.handler(args)
+  const text = result.content.map((c) => c.text).join('')
+  return { result, text, json: result.isError ? undefined : (JSON.parse(text) as unknown) }
+}
+
+function zipOf(entries: Array<{ path: string; content: string }>): Response {
+  return new Response(buildZip(entries), { headers: { 'content-type': 'application/zip' } })
+}
+
+describe('plugin::install routing', () => {
+  it('keeps the npm branch: an npx stdio server that comes up', async () => {
+    const { json } = await run('plugin::install', { ref: 'browser-use-mcp' })
+    expect(json).toMatchObject({
+      ok: true,
+      id: 'browser-use-mcp',
+      status: 'active',
+      packageRef: 'browser-use-mcp',
+    })
+    expect(hub.h.servers[0]).toMatchObject({ transport: 'stdio', command: 'npx' })
+  })
+
+  it('installs a GitHub book when the ref names a repository', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => zipOf([{ path: 'pdf-main/SKILL.md', content: SKILL_MD }])),
+    )
+    const { json } = await run('plugin::install', { ref: 'acme/pdf' })
+    expect(json).toMatchObject({ ok: true, id: 'pdf', kind: 'skill', source: 'github' })
+    expect(hub.h.servers[0]).toMatchObject({ transport: 'file', origin: 'skill' })
+    expect(readFileSync(join(skillsDir, 'pdf', 'SKILL.md'), 'utf8')).toContain('# PDF')
+  })
+
+  it('honours an explicit source over the ref shape', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) =>
+        String(input).includes('/api/v1/download')
+          ? zipOf([{ path: 'SKILL.md', content: SKILL_MD }])
+          : new Response(JSON.stringify({ results: [] }), { status: 200 }),
+      ),
+    )
+    // `awspace/pdf` looks like GitHub; source=clawhub must still mean ClawHub.
+    const { json } = await run('plugin::install', {
+      ref: 'awspace/pdf',
+      source: 'clawhub',
+    })
+    expect(json).toMatchObject({ ok: true, source: 'clawhub', ref: 'awspace/pdf' })
+  })
+
+  it('reports an install failure as an error result, not a throw', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => zipOf([{ path: 'mcp-main/README.md', content: 'no book' }])),
+    )
+    const { result, text } = await run('plugin::install', { ref: 'acme/mcp' })
+    expect(result.isError).toBe(true)
+    expect(text).toContain('plugin::install ref=<package>')
+  })
+})
+
+describe('plugin::search market sources', () => {
+  it('stays local by default and never touches the network', async () => {
+    const spy = vi.fn(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', spy)
+    const { json } = await run('plugin::search', { q: 'pdf' })
+    expect(spy).not.toHaveBeenCalled()
+    expect(json).toMatchObject({ query: 'pdf' })
+  })
+
+  it('merges GitHub market hits when source=github', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  full_name: 'acme/skills',
+                  html_url: 'https://github.com/acme/skills',
+                  description: 'books',
+                  stargazers_count: 42,
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+      ),
+    )
+    const { json } = await run('plugin::search', { q: 'pdf', source: 'github' })
+    const hits = (json as { hits: Array<Record<string, unknown>> }).hits
+    expect(hits).toContainEqual(
+      expect.objectContaining({ source: 'github', kind: 'skill', id: 'acme/skills', stars: 42 }),
+    )
+  })
+})
+
+describe('plugin::list / plugin::uninstall / skill::read', () => {
+  function installBook(): void {
+    hub.h.servers.push({
+      id: 'pdf',
+      name: 'pdf',
+      transport: 'file',
+      origin: 'skill',
+      skill: {
+        source: 'github',
+        ref: 'acme/pdf',
+        description: 'Work with PDFs',
+        files: ['SKILL.md'],
+      },
+    })
+    const skill = hub.h.servers[0]!.skill
+    hub.h.statuses.set('pdf', {
+      id: 'pdf',
+      name: 'pdf',
+      state: 'active',
+      transport: 'file',
+      toolCount: 0,
+      pids: [],
+      enabled: true,
+      origin: 'skill',
+      ...(skill ? { skill } : {}),
+    })
+    const target = join(skillsDir, 'pdf')
+    // The book's files, written the way installSkill lays them out.
+    mkdirSync(target, { recursive: true })
+    writeFileSync(join(target, 'SKILL.md'), SKILL_MD)
+  }
+
+  it('marks a book as kind skill with its install path', async () => {
+    installBook()
+    const { json } = await run('plugin::list', {})
+    expect(json).toContainEqual(
+      expect.objectContaining({
+        id: 'pdf',
+        kind: 'skill',
+        source: 'github',
+        ref: 'acme/pdf',
+        files: 1,
+        installPath: join(skillsDir, 'pdf'),
+      }),
+    )
+  })
+
+  it('removes the directory along with the declaration', async () => {
+    installBook()
+    const { json } = await run('plugin::uninstall', { id: 'pdf' })
+    expect(json).toMatchObject({ ok: true, removed: 'pdf', directoryRemoved: true })
+    expect(existsSync(join(skillsDir, 'pdf'))).toBe(false)
+    expect(hub.h.servers).toEqual([])
+  })
+
+  it('reads SKILL.md for the model', async () => {
+    installBook()
+    const { json } = await run('skill::read', { id: 'pdf' })
+    expect(json).toMatchObject({ id: 'pdf', name: 'pdf', file: 'SKILL.md', truncated: false })
+    expect((json as { content: string }).content).toContain('# PDF')
+  })
+
+  it('refuses a disabled book and an unknown id', async () => {
+    installBook()
+    hub.api.setEnabled('pdf', false)
+    const disabled = await run('skill::read', { id: 'pdf' })
+    expect(disabled.result.isError).toBe(true)
+    expect(disabled.text).toContain('disabled')
+    const unknown = await run('skill::read', { id: 'ghost' })
+    expect(unknown.result.isError).toBe(true)
+    expect(unknown.text).toContain('unknown skill')
+  })
+})

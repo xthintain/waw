@@ -12,6 +12,7 @@
  * session may never touch. Failures are per-server: one broken plugin costs only
  * itself, and a later `load` retries it.
  */
+import { FileConnection } from './file-connection.js'
 import { LocalConnection } from './local-connection.js'
 import { LocalToolTable } from './local-tools.js'
 import type { LocalToolHandler, LocalToolSpec } from './local-tools.js'
@@ -373,9 +374,11 @@ export class PluginHub {
       this.teardown(id)
       this.setState(id, { enabled: false, state: 'idle', toolCount: 0, pids: [] })
     } else {
+      const fileBook = this.servers[i]?.transport === 'file'
       // Re-enabling only lifts the flag: the server is still idle, and starts on
       // the next `load` like any other — switching it on is not asking it to run.
-      this.setState(id, { enabled: true })
+      // A book has nothing to start, so it is readable again immediately.
+      this.setState(id, fileBook ? { enabled: true, state: 'active' } : { enabled: true })
     }
     if (i >= 0 && writeThrough) {
       // The decision is remembered in BOTH places on purpose, and they are not
@@ -550,9 +553,13 @@ export class PluginHub {
    */
   private async ensureOwnerOf(name: string): Promise<{ ok: true } | { ok: false; reason: string }> {
     // A disabled server is never a candidate: it must not start, no matter who
-    // asks or what they ask for.
-    const live = this.servers.filter((s) => this.states.get(s.id)?.enabled !== false)
-    const disabled = this.servers.filter((s) => this.states.get(s.id)?.enabled === false)
+    // asks or what they ask for. A book owns no tool either — including it would
+    // mark every skill "started" on the first cold load of an unrelated name.
+    const ownable = (s: PluginServer): boolean => s.transport !== 'file'
+    const live = this.servers.filter((s) => ownable(s) && this.states.get(s.id)?.enabled !== false)
+    const disabled = this.servers.filter(
+      (s) => ownable(s) && this.states.get(s.id)?.enabled === false,
+    )
     // The server whose id prefixes this tool name is the likely owner, so it
     // goes first — but it is only a hint; the answer is whoever has the tool.
     const hinted = live.find((s) => name.startsWith(`${s.id}_`) || name.startsWith(`${s.id}:`))
@@ -591,6 +598,7 @@ export class PluginHub {
    * Everything after this is transport-blind.
    */
   private connectionFor(server: PluginServer): PluginConnection {
+    if (server.transport === 'file') return new FileConnection(server)
     return server.transport === 'local'
       ? new LocalConnection(server, this.localTools)
       : this.deps.connect(server)
@@ -659,20 +667,23 @@ export class PluginHub {
  * enabled, and it is idle.
  */
 function statusOf(s: PluginServer, off = false): ServerStatus {
+  // `enabled` is absent on files written before the field existed, and absent
+  // has to keep meaning switched-on. `off` is the user's durable decision, which
+  // is the authority whenever the declaration itself says nothing — see the
+  // `off` field on the hub.
+  const enabled = s.enabled !== false && !off
   return {
     id: s.id,
     name: s.name,
-    state: 'idle',
+    // A book has nothing to start: it is readable the moment its row exists.
+    state: s.transport === 'file' && enabled ? 'active' : 'idle',
     transport: s.transport,
     toolCount: 0,
     pids: [],
-    // `enabled` is absent on files written before the field existed, and absent
-    // has to keep meaning switched-on. `off` is the user's durable decision, which
-    // is the authority whenever the declaration itself says nothing — see the
-    // `off` field on the hub.
-    enabled: s.enabled !== false && !off,
+    enabled,
     origin: s.origin,
     ...(s.declaredBy ? { declaredBy: s.declaredBy } : {}),
+    ...(s.skill ? { skill: s.skill } : {}),
   }
 }
 

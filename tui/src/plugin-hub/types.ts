@@ -28,6 +28,13 @@ export type PluginTransport =
    * is reached differs, and that is settled here.
    */
   | 'local'
+  /**
+   * A skill book on disk: a directory holding SKILL.md. It offers NO tools — the
+   * model reads it (`skill::read`) and follows it, and its presence is what the
+   * prompt index advertises. Modelled as a transport so install, listing,
+   * enable/disable and uninstall all reuse the ordinary server lifecycle.
+   */
+  | 'file'
 
 /** How a plugin was brought in. */
 export type PluginOrigin =
@@ -37,6 +44,8 @@ export type PluginOrigin =
   | 'import'
   /** Declared straight in the TUI config. */
   | 'config'
+  /** Installed from a market (GitHub / ClawHub) as a skill book. */
+  | 'skill'
 
 /** Where a plugin is in its life. Reported by the plugin, never inferred. */
 export type PluginState =
@@ -81,6 +90,30 @@ export interface PluginServer {
    * user declared directly: nobody else should be able to remove that.
    */
   declaredBy?: string
+  /**
+   * Present for `transport: 'file'`: where the book came from. The directory is
+   * derived (`<skillsDir>/<id>`) rather than stored, so moving the config dir or
+   * a skill root never leaves a stale absolute path behind.
+   */
+  skill?: SkillBookMeta
+}
+
+/** Provenance of an installed skill book. */
+export interface SkillBookMeta {
+  source: 'github' | 'clawhub'
+  /** Canonical ref: `owner/repo[/subdir][@ref]` or `owner/slug`. */
+  ref: string
+  version?: string
+  description?: string
+  /** Book-root-relative paths, SKILL.md first. */
+  files?: string[]
+  installedAt?: string
+  githubRepo?: string
+  githubRef?: string
+  subdir?: string
+  clawhubRef?: string
+  clawhubVersion?: string
+  clawhubUrl?: string
 }
 
 /**
@@ -169,4 +202,6 @@ export interface ServerStatus {
   origin: PluginOrigin
   /** The plugin that declared it, when one did — see `PluginServer.declaredBy`. */
   declaredBy?: string
+  /** Provenance of a skill book (`transport: 'file'`). */
+  skill?: SkillBookMeta
 }

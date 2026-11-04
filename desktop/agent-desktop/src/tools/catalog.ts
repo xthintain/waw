@@ -399,9 +399,9 @@ export const BUILTIN_TOOLS: BuiltinToolEntry[] = [
     name: 'plugin::install',
     displayName: 'plugin::install',
     category: 'plugin',
-    summary: '从 npm 安装 MCP 插件',
+    summary: '安装插件或 skill 书',
     description:
-      '从 npm 安装 MCP 插件到项目本地（data/plugins/<id>）并写入 Hub 元数据；安装成功后工具自动注册。参数 ref 为 npm 包名（如 browser-use-mcp、@scope/pkg）。可用 list_plugins / configure_plugin / reload_plugin / uninstall_plugin 管理。',
+      '安装插件或 skill 书。npm 包（如 browser-use-mcp、@scope/pkg）→ 装成 MCP 插件；GitHub（owner/repo[/subdir][@ref]）或 ClawHub（clawhub:owner/slug）→ 装成 skill 书（~/.waw/tui/skills/<id>，不是工具，用 skill::read 读）。source 默认 auto 自动判断。',
   },
   {
     name: 'plugin::list',
@@ -433,14 +433,23 @@ export const BUILTIN_TOOLS: BuiltinToolEntry[] = [
     category: 'plugin',
     summary: '搜索 skill/MCP 插件',
     description:
-      '搜索 skill/mcp/plugin（已安装 Hub + npm）。可用 loadId 激活已安装插件进程，或 loadRef 安装并激活 npm 包。扩展工具要对本轮模型可调用，请再用 load_tools。',
+      '搜索 skill/mcp/plugin：默认搜已安装 Hub + 工具名；source=github|clawhub 时搜远端 skill 市场。可用 loadId 激活已安装插件进程，或 loadRef 安装并激活 npm 包。扩展工具要对本轮模型可调用，请再用 load_tools。',
+  },
+  {
+    name: 'skill::read',
+    displayName: 'skill::read',
+    category: 'plugin',
+    summary: '读取已安装的 skill 书',
+    description:
+      '读取已安装的 skill 书（GitHub / ClawHub 安装）：默认读 SKILL.md，也可读书内其他文件（如 references/*.md）。skill 不是工具，装了之后用这个读，再照它做。',
   },
   {
     name: 'plugin::uninstall',
     displayName: 'plugin::uninstall',
     category: 'plugin',
     summary: '卸载并删除本地插件',
-    description: '删除插件：断开 MCP、移除 Hub 元数据，并删除项目本地 data/plugins/<id> 安装目录。',
+    description:
+      '删除插件：断开 MCP、移除 Hub 元数据；skill 书还会删除 ~/.waw/tui/skills/<id> 目录。',
   },
   {
     name: 'tool::load',

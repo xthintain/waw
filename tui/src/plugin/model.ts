@@ -131,6 +131,14 @@ export interface ServerRow {
   origin: string
   /** Why it failed, when `state === 'error'`. */
   error?: string
+  /** `skill` for an installed skill book (zero tools), `mcp` for everything else. */
+  kind?: 'mcp' | 'skill'
+  description?: string
+  /** Provenance of a skill book. */
+  source?: 'github' | 'clawhub'
+  ref?: string
+  /** How many files the book holds — what the UI shows instead of a tool count. */
+  files?: number
 }
 
 /**

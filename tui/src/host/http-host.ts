@@ -29,7 +29,11 @@
  *   GET  /plugin-files
  *   GET  /plugin-source/:name
  *   GET  /plugin-modules/:file   raw ESM (plugin + sibling helpers)
- *   POST /plugins/control   { name, op: enable|disable|reload }
+ *   POST /plugins/control   { name, op: enable|disable|reload }   (plugin files)
+ *   POST /plugin-servers/control { id, op: toggle|remove|reload } (hub servers)
+ *   GET  /plugin-market/search?q=&sources=github,clawhub&limit=
+ *   POST /plugin-market/resolve  { source, ref, version?, subdir? }
+ *   POST /plugin-market/install  { source, ref, version?, subdir?, name?, description? }
  *   GET  /sessions
  *   POST /sessions/meta   { id, projectId?, title?, pinned?, archived? }
  *   POST /sessions/delete { id } — drop meta row + JSONL body
@@ -66,6 +70,7 @@ import { handleRemoteRoutes } from './remote-routes.js'
 import { handleWorkflowRoutes, type WorkflowModuleApi } from './workflow-routes.js'
 import { handleAssetRoutes } from './asset-routes.js'
 import { handlePluginRoutes } from './plugin-routes.js'
+import { handleSkillRoutes } from './skill-routes.js'
 import { handleWorkspaceRoutes } from './workspace-routes.js'
 import { handleRunRoutes } from './run-routes.js'
 import { hydrateBridgePassphrase, loadRemoteBridge } from './bridge.js'
@@ -152,6 +157,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   if (await handleAssetRoutes(req, res, url, deps)) return
   if (await handlePluginRoutes(req, res, url, deps)) return
+  if (await handleSkillRoutes(req, res, url, deps)) return
   if (await handleWorkspaceRoutes(req, res, url, deps)) return
   if (await handleRunRoutes(req, res, url, deps)) return
 

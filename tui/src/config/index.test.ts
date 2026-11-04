@@ -18,6 +18,12 @@ describe('loadConfig', () => {
     expect(cfg.toolBlacklist).toEqual([])
   })
 
+  it('puts skill books beside plugins.json unless WAW_TUI_SKILLS_DIR says otherwise', () => {
+    const dir = tmpdir()
+    expect(loadConfig({}, dir).skillsDir).toBe(join(dir, 'skills'))
+    expect(loadConfig({ WAW_TUI_SKILLS_DIR: '/srv/skills' }, dir).skillsDir).toBe('/srv/skills')
+  })
+
   it('lets config.json override shellPolicy over the defaults', () => {
     const dir = join(tmpdir(), `tui-config-${Date.now()}`)
     mkdirSync(dir, { recursive: true })

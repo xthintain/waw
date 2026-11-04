@@ -9,6 +9,7 @@ import { registerDesktopCodeTools } from './code.js'
 import { registerDesktopWorkspaceTools } from './workspace.js'
 import { registerDesktopSessionTools } from './session.js'
 import { registerDesktopPluginTools } from './plugin.js'
+import { registerDesktopSkillTools } from './skill.js'
 import { registerDesktopSandboxBdyTools } from './sandbox-bdy.js'
 import { registerDesktopBrowserUiLlmTools } from './browser-ui-llm.js'
 
@@ -24,6 +25,7 @@ export function registerDesktopBuiltinTools(registry: ToolRegistry, ports: Deskt
   registerDesktopWorkspaceTools(registry, ports)
   registerDesktopSessionTools(registry, ports)
   registerDesktopPluginTools(registry, ports)
+  registerDesktopSkillTools(registry, ports)
   // `workflow::*` is registered by the bundled `workflow` plugin (loaded before
   // this function runs), not here: the graph engine is a mechanism with its own
   // switch, not a desktop tool family.
