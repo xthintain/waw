@@ -11,12 +11,14 @@
  * Binding/resolution logic lives in `wallpaper-themes.ts`.
  */
 import { GLASS, NOIR, TERMINAL } from './wallpaper-theme-dark'
+import { ROSE } from './wallpaper-theme-gothic'
 import { DAYLIGHT, GRAPHITE, LAGOON, MEADOW, PORCELAIN } from './wallpaper-theme-light-cool'
 import { APRICOT, BLOSSOM, PAPER } from './wallpaper-theme-light-warm'
 import type { WallpaperTheme } from './wallpaper-theme-shared'
 
 export * from './wallpaper-theme-shared'
 export { GLASS, NOIR, TERMINAL } from './wallpaper-theme-dark'
+export { ROSE } from './wallpaper-theme-gothic'
 export { DAYLIGHT, GRAPHITE, LAGOON, MEADOW, PORCELAIN } from './wallpaper-theme-light-cool'
 export { APRICOT, BLOSSOM, PAPER } from './wallpaper-theme-light-warm'
 
@@ -28,6 +30,7 @@ export const THEMES: WallpaperTheme[] = [
   MEADOW,
   LAGOON,
   APRICOT,
+  ROSE,
   GRAPHITE,
   GLASS,
   TERMINAL,

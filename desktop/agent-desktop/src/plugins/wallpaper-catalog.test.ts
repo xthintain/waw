@@ -6,7 +6,7 @@ import {
   groupOf,
   nextInPool,
   randomFromPool,
-  wallpaperDataUrl,
+  wallpaperUrl,
 } from './wallpaper-catalog'
 
 describe('wallpaper catalogue', () => {
@@ -17,11 +17,18 @@ describe('wallpaper catalogue', () => {
     expect(new Set(labels).size).toBe(labels.length)
   })
 
-  it('encodes every wallpaper as self-contained SVG data URL', () => {
+  it('serves every wallpaper as a self-contained URL the renderer can embed', () => {
     for (const spec of WALLPAPERS) {
       expect(spec.label.length).toBeGreaterThan(0)
       expect(spec.hint.length).toBeGreaterThan(0)
-      const url = wallpaperDataUrl(spec)
+      const url = wallpaperUrl(spec)
+      if (spec.url) {
+        // A photo built-in ships with the app instead of inside localStorage.
+        expect(spec.url.startsWith('/wallpapers/')).toBe(true)
+        expect(spec.svg).toBeUndefined()
+        expect(url).toBe(spec.url)
+        continue
+      }
       expect(url.startsWith('data:image/svg+xml,')).toBe(true)
       const svg = decodeURIComponent(url.slice('data:image/svg+xml,'.length))
       expect(svg.startsWith('<svg')).toBe(true)
@@ -45,7 +52,7 @@ describe('wallpaper catalogue', () => {
     for (const image of images) {
       expect(image.fit).toBe('cover')
       expect(image.motion).toBe('none')
-      expect(image.url.startsWith('data:image/svg+xml,')).toBe(true)
+      expect(image.url.startsWith('data:image/svg+xml,') || image.url.startsWith('/')).toBe(true)
     }
   })
 

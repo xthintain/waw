@@ -16,7 +16,7 @@ import type { BackgroundFit, BackgroundMotion } from '../plugin/types'
 import {
   filterWallpapers,
   galleryImages,
-  wallpaperDataUrl,
+  wallpaperUrl,
   type WallpaperImage,
   type WallpaperScope,
 } from './wallpaper-catalog'
@@ -367,7 +367,8 @@ export function poolImages(
   const builtin = filterWallpapers(scope).map((spec) => ({
     id: spec.id,
     label: spec.label,
-    url: wallpaperDataUrl(spec),
+    url: wallpaperUrl(spec),
+    ...(spec.previewUrl ? { previewUrl: spec.previewUrl } : {}),
     fit: 'cover' as const,
     motion: 'none' as const,
     tone: spec.tone,

@@ -1,11 +1,12 @@
 /**
  * The wallpaper plugin's catalogue — pure data and pure functions.
  *
- * Every wallpaper is generated here as an SVG string and served as a
- * `data:image/svg+xml,` URL: no network, no binary assets, nothing to version
- * or license. The plugin (`wallpaper.plugin.mjs`) only decides where these
- * images go; the shapes live in this module so a Node test can verify them
- * without a DOM.
+ * Generated wallpapers are SVG strings served as `data:image/svg+xml,` URLs:
+ * no network, no binary assets. A photo built-in may instead point at a file
+ * bundled under `public/` (`url`), which keeps full resolution out of the
+ * localStorage quota. The plugin (`wallpaper.plugin.mjs`) only decides where
+ * these images go; the shapes live in this module so a Node test can verify
+ * them without a DOM.
  */
 import type { BackgroundFit, BackgroundMotion } from '../plugin/types'
 
@@ -20,7 +21,12 @@ export interface WallpaperSpec {
   tone: WallpaperTone
   /** One line shown under the thumbnail in the gallery. */
   hint: string
-  svg: string
+  /** Generated artwork. Exactly one of `svg` / `url` is set. */
+  svg?: string
+  /** App-relative asset (e.g. `/wallpapers/name.jpg`) for a photo built-in. */
+  url?: string
+  /** Small copy for the gallery grid; defaults to the full image. */
+  previewUrl?: string
 }
 
 /** The shape the plugin registers with `api.backgrounds`. */
@@ -46,6 +52,14 @@ const SVG = (body: string): string =>
  * a quiet grey wash; the two `deep` tones are for users who pick the weak scrim.
  */
 export const WALLPAPERS: WallpaperSpec[] = [
+  {
+    id: 'gothic-rose',
+    label: '哥特蔷薇',
+    tone: 'warm',
+    hint: '落日蔷薇 · 黑红礼裙',
+    url: '/wallpapers/gothic-rose.jpg',
+    previewUrl: '/wallpapers/gothic-rose.thumb.jpg',
+  },
   {
     id: 'aurora',
     label: '极光',
@@ -296,8 +310,10 @@ export const WALLPAPERS: WallpaperSpec[] = [
   },
 ]
 
-export function wallpaperDataUrl(spec: WallpaperSpec): string {
-  return `data:image/svg+xml,${encodeURIComponent(spec.svg)}`
+/** The image URL a spec contributes: a bundled asset, or inline SVG. */
+export function wallpaperUrl(spec: WallpaperSpec): string {
+  if (spec.url) return spec.url
+  return `data:image/svg+xml,${encodeURIComponent(spec.svg ?? '')}`
 }
 
 /** The built-in gallery in the shape the background contribution expects. */
@@ -305,7 +321,8 @@ export function galleryImages(): WallpaperImage[] {
   return WALLPAPERS.map((spec) => ({
     id: spec.id,
     label: spec.label,
-    url: wallpaperDataUrl(spec),
+    url: wallpaperUrl(spec),
+    ...(spec.previewUrl ? { previewUrl: spec.previewUrl } : {}),
     fit: 'cover',
     motion: 'none',
     tone: spec.tone,

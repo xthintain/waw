@@ -15,7 +15,7 @@ import { THEME_KEYS, themeCss, wallpaperVarCss } from './wallpaper-theme-css'
 
 describe('theme catalogue', () => {
   it('ships a closed set with unique ids and a valid default', () => {
-    expect(THEMES).toHaveLength(11)
+    expect(THEMES).toHaveLength(12)
     expect(new Set(THEMES.map((theme) => theme.id)).size).toBe(THEMES.length)
     expect(THEMES.map((theme) => theme.id)).toContain(DEFAULT_THEME_ID)
     for (const theme of THEMES) {

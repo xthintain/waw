@@ -239,7 +239,10 @@ describe('pools', () => {
 
   it('combines built-ins and local art in the gallery', () => {
     const images = allImages(local)
-    expect(images[0]?.url.startsWith('data:image/svg+xml,')).toBe(true)
+    expect(images.some((image) => image.url.startsWith('data:image/svg+xml,'))).toBe(true)
+    expect(images.find((image) => image.id === 'gothic-rose')?.previewUrl).toMatch(
+      /^\/wallpapers\//,
+    )
     expect(images.at(-1)?.id).toBe('local-1')
     expect(localImages(local)).toHaveLength(1)
   })

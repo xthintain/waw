@@ -9,7 +9,7 @@
 - 开箱即用：13 张离线壁纸，不依赖网络、不下载资源。
 - 本地图片：用户导入自己的照片，设备内处理与保存，不上传。
 - 轮换：5 分钟 – 每天，窗口可见时才换，重启后接着算。
-- 主题：11 套「壁纸 + 字体 + UI」组合（亮色系 8 / 深色系 3），其中 6 套专为白底/高调照片调校；每张壁纸、每个栏目（浅色/深色/我的图片）或全局默认都能绑定主题，按 `image > column > default > glass` 解析。
+- 主题：12 套「壁纸 + 字体 + UI」组合（亮色系 9 / 深色系 3），其中 6 套专为白底/高调照片调校；每张壁纸、每个栏目（浅色/深色/我的图片）或全局默认都能绑定主题，按 `image > column > default > glass` 解析。
 - 全部入口可用：侧栏图标、`Ctrl+Alt+W`、命令栏、设置栏目、`/wallpaper`。
 - 零宿主特判：只用插件契约；实现中新增的通用能力（overlay `size`、`open/close`、`settingsSection.onChange`、背景动效/平铺）对其它插件同样可用。
 
@@ -21,21 +21,21 @@
 - 不新增顶层设置导航项；壁纸节在「插件」分组下。
 - 不让 host 进程切换背景（背景是浏览器状态；host 半为空载）。
 
-## 2. 目录（13 张，全部离线 SVG）
+## 2. 目录（14 张：13 张离线 SVG + 1 张随包照片）
 
-| 分组 | id                                                                                     | 名称                                                     |
-| ---- | -------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| 浅色 | `aurora` `dawn` `mist` `mint` `lilac` `sand` `paper` `topo` `bokeh` `circuit` `ripple` | 极光 晨光 薄雾 薄荷 丁香 沙丘 纸纹 等高线 光斑 电路 涟漪 |
-| 深色 | `dusk` `noir`                                                                          | 暮色 夜幕                                                |
+| 分组 | id                                                                                                   | 名称                                                              |
+| ---- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 浅色 | `gothic-rose` `aurora` `dawn` `mist` `mint` `lilac` `sand` `paper` `topo` `bokeh` `circuit` `ripple` | 哥特蔷薇 极光 晨光 薄雾 薄荷 丁香 沙丘 纸纹 等高线 光斑 电路 涟漪 |
+| 深色 | `dusk` `noir`                                                                                        | 暮色 夜幕                                                         |
 
-每张由 `wallpaper-catalog.ts` 生成 SVG 字符串，编码为 `data:image/svg+xml,`。无外部引用、无脚本；测试断言 id/名称唯一、编码后不含 `#`/`"`/`<`。聊天区叠白遮罩，浅色系占多数；深色系适合「更清晰」档。
+除 `gothic-rose` 外每张由 `wallpaper-catalog.ts` 生成 SVG 字符串，编码为 `data:image/svg+xml,`。无外部引用、无脚本；测试断言 id/名称唯一、编码后不含 `#`/`"`/`<`。`gothic-rose` 是唯一随包照片，放在 `public/wallpapers/`（全图 + 480px 缩略图），用站点相对路径引用，避免占满 localStorage 配额。聊天区叠白遮罩，浅色系占多数；深色系适合「更清晰」档。
 
 ## 3. 入口
 
 1. 侧栏 `.acts` 第三个图标（打开/创建之后），`aria-label="壁纸"`。
 2. `Ctrl+Alt+W`（命令 `wallpaper.gallery`）。
 3. 命令栏「壁纸」组：打开画廊 / 下一张 / 随机一张 / 开-关轮换 / 清除背景。
-4. 设置 → 插件 → 壁纸：字段 + 主题条（11 套主题卡，按亮色系/深色系分组 + 默认主题 + 清除绑定）+ 三栏图库（逐卡/逐栏主题选择器，下拉按 `optgroup` 分组）。
+4. 设置 → 插件 → 壁纸：字段 + 主题条（12 套主题卡，按亮色系/深色系分组 + 默认主题 + 清除绑定）+ 三栏图库（逐卡/逐栏主题选择器，下拉按 `optgroup` 分组）。
 5. `/wallpaper [list|next|random|clear|rotate on|off|theme list|<id>|none|inherit|<id|名称>]`。
 
 ## 4. 架构
@@ -46,7 +46,7 @@ wallpaper-catalog.ts   纯数据：SVG 生成、分组、next/random 纯函数�
 wallpaper-store.ts     localStorage：设置、本地图片、轮换状态、主题绑定（可注入 storage，Node 可测）
 wallpaper-image.ts     导入管线：MIME/体积/像素上限 → 白底 canvas → JPEG 质量阶梯 + 480×300 缩略图
 wallpaper-theme-shared.ts 主题类型 + 三套字体栈（CJK 无衬线/衬线/等宽）
-wallpaper-theme-dark.ts / -light-warm.ts / -light-cool.ts 11 套主题数据，按族拆分，单文件 < 600 行
+wallpaper-theme-dark.ts / -light-warm.ts / -light-cool.ts / -gothic.ts 12 套主题数据，按族拆分，单文件 < 600 行
 wallpaper-theme-data.ts 目录装配：THEMES / THEME_IDS / DEFAULT_THEME_ID / themeById
 wallpaper-themes.ts    绑定模型：优先级、校验、归一化、修剪（纯函数，Node 可测）
 wallpaper-theme-css.ts 四张样式表生成器 + 共享图片变量（纯函数，Node 可测）
@@ -100,7 +100,7 @@ plugin/background-selection.ts  选择校验 + fit/motion/position 解析（宿�
 - **UI**：主色、强调色、面板与描边、圆角、阴影、代码/引用/工具卡/思考卡配色；
 - **设置页皮肤**：深色或浅色、磨砂强度、遮罩、卡片圆角（与 shell 可以不同）。
 
-内置 11 套，主题条与下拉按模式分组：
+内置 12 套，主题条与下拉按模式分组：
 
 | 模式  | id          | 名称             | 设计要点                                          |
 | ----- | ----------- | ---------------- | ------------------------------------------------- |
@@ -111,6 +111,7 @@ plugin/background-selection.ts  选择校验 + fit/motion/position 解析（宿�
 | light | `meadow`    | 青禾             | 鼠尾草青、扁平细线、300 字重标题、低饱和绿强调    |
 | light | `lagoon`    | 潟湖             | 清透湖蓝、无衬线标题、细圆角、青蓝强调            |
 | light | `apricot`   | 杏桃             | 暖杏薄雾、大圆角、衬线标题、暖橙强调              |
+| light | `rose`      | 哥特蔷薇         | 落日蔷薇照片、黑红礼裙配色、衬线标题、猩红强调    |
 | light | `graphite`  | 石墨白           | 中性灰白、方角、单色强调、无额外色偏              |
 | dark  | `glass`     | 深色玻璃（默认） | 暗玻璃、蓝紫强调                                  |
 | dark  | `terminal`  | 磷光终端         | 扫描线、等宽字、磷光绿                            |
