@@ -23,6 +23,16 @@ const APP_OVERRIDE_ENV: &str = "WAW_WEBKIT_DMABUF";
  * never take effect.
  */
 const APP_SET_ENV: &str = "WAW_DMABUF_APPLIED";
+/**
+ * NVIDIA's EGL platform switch. WebKit #324551: GTK3 creates the window's EGL
+ * surface while painting the first frame, NVIDIA turns explicit sync on for
+ * that surface, and GTK then finishes the frame with a shared-memory buffer —
+ * a commit without an acquire point, which the compositor rejects
+ * (`wp_linux_drm_syncobj_surface_v1 ... Missing acquire timeline`, GDK
+ * Error 71). Upstream lists this variable as the workaround that keeps the
+ * DMA-BUF renderer and WebGL working; only explicit sync is dropped.
+ */
+const NVIDIA_EXPLICIT_SYNC_ENV: &str = "__NV_DISABLE_EXPLICIT_SYNC";
 const LAUNCH_GUARD_FILE: &str = "graphics-guard.json";
 /**
  * Remembers that this machine's WebKit build cannot drive the DMABUF renderer.
@@ -94,6 +104,31 @@ pub fn desired_dmabuf() -> bool {
 /// True when THIS process booted with WebKit's DMABUF renderer available.
 pub fn dmabuf_active() -> bool {
   std::env::var_os(DMABUF_DISABLE_ENV).is_none()
+}
+
+/** Proprietary NVIDIA driver on a Wayland session. */
+fn nvidia_wayland() -> bool {
+  std::env::var_os("WAYLAND_DISPLAY").is_some()
+    && (Path::new("/proc/driver/nvidia/version").is_file()
+      || std::env::var("__GLX_VENDOR_LIBRARY_NAME")
+        .map(|name| name.eq_ignore_ascii_case("nvidia"))
+        .unwrap_or(false))
+}
+
+/**
+ * Keep the DMA-BUF renderer usable on NVIDIA Wayland by dropping explicit
+ * sync. Must run before GTK/EGL initialise, like the DMABUF choice itself.
+ */
+fn tame_nvidia_explicit_sync() {
+  if std::env::var_os(NVIDIA_EXPLICIT_SYNC_ENV).is_some() || !nvidia_wayland() {
+    return;
+  }
+  // Safety: only called from main() before GTK starts any thread.
+  unsafe { std::env::set_var(NVIDIA_EXPLICIT_SYNC_ENV, "1") };
+  eprintln!(
+    "[graphics] NVIDIA on Wayland: explicit sync disabled \
+     (WebKit #324551 workaround; DMA-BUF stays on)"
+  );
 }
 
 /** Turn the renderer off for this process, remembering that we chose it. */
@@ -393,9 +428,11 @@ pub fn apply_graphics_env() {
       );
     }
     LaunchVerdict::Running => {
+      tame_nvidia_explicit_sync();
       eprintln!("[graphics] another instance owns the graphics guard; DMABUF stays on");
     }
     LaunchVerdict::Fresh => {
+      tame_nvidia_explicit_sync();
       mark_launch_started();
       eprintln!("[graphics] DMABUF enabled (faster WebKitGTK path)");
     }

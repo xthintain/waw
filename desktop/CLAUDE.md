@@ -59,7 +59,7 @@ pnpm test                         # vitest run（src/**/*.test.ts，node 环境�
 
 **TUI 宿主的生命周期归 Tauri 壳**（`src-tauri/src/tui_host.rs`）：启动时若 :5191 已在监听就**接管**该进程（先 `/health` 取 `instance` 里的 pid，再核 `/proc/<pid>/cmdline` 含 `http-host`，避免误杀复用 pid 的其他服务），否则自己 spawn 一个单 Node 进程（tsx preflight/loader，不走会被二次 spawn 的 tsx CLI）并等它就绪；退出（`RunEvent::Exit`）时按进程组 TERM → 1.2s → KILL，接管的宿主按 pid 同样处理。仓库根解析顺序：`WAW_REPO_ROOT` → `~/.config/waw/desktop.json` 的 `repoRoot` → 编译期路径 → 从可执行文件向上找；生命周期决策追加到 `~/.local/state/waw/tui-host.log`（`[supervisor]` 行）。因此**不要再为原生窗口手动起 host**；只有 `pnpm dev` 的浏览器模式没有壳来管进程。
 
-**图形兼容守卫**（`src-tauri/src/prefs.rs`）：WebKitGTK 的 DMABUF 渲染器在 NVIDIA + Wayland 上提交的 buffer 不带 acquire point，合成器回 `wp_linux_drm_syncobj_surface_v1 ... Missing acquire timeline`，GDK 随即以 `Error 71` abort（上游同款报告：stemdeck#780；无客户端开关可绕过）。`main()` 在创建 webview 前读 `desktop.json` 的 `webkitDmabuf`：
+**图形兼容守卫**（`src-tauri/src/prefs.rs`）：WebKitGTK 2.54 的 DMABUF 渲染器在 NVIDIA + Wayland 上提交的 buffer 不带 acquire point，合成器回 `wp_linux_drm_syncobj_surface_v1 ... Missing acquire timeline`，GDK 随即以 `Error 71` abort（WebKit #324551，已在 main 修复、尚未进发行版；同现象 stemdeck#780）。**主要解法是 NVIDIA 官方的 `__NV_DISABLE_EXPLICIT_SYNC=1`**——上游确认它保留 DMA-BUF 渲染与 WebGL，只关掉显式同步；`main()` 在 NVIDIA + Wayland 且要开 DMABUF 时自动设置它（WebKit 升级到含 322671@main 的版本后可去掉）。`main()` 在创建 webview 前读 `desktop.json` 的 `webkitDmabuf`，其余守卫作为补充：
 
 - 若开启，写 `~/.local/state/waw/graphics-guard.json`（`pid` + `startedAt` + `confirmed`），正常退出删除；webview 存活 15s 后后台线程把 `confirmed` 置真。下次启动时，进程已死且**未确认**即判定上次启动崩溃（与隔多久无关），记录到 `~/.local/state/waw/graphics-state.json`（`broken` + 当时 WebKit 版本）。
 - `graphics-state.json` 命中当前 WebKit 版本 → 以后每次启动直接走兼容渲染，**不再尝试、不再崩溃**；WebKit 升级（版本变化）或用户在设置里重新开启该开关时清除该记录，重试一次。
