@@ -30,9 +30,14 @@ export interface HookRunOutcome {
   body: string
 }
 
-/** hook 追加块的分隔格式：=== hook:<pluginId> === ... === end hook:<pluginId> === */
+/**
+ * hook 追加块的分隔格式：=== hook:<id> === ... === end hook:<id> ===。
+ * 内置插件 id 本身已带 `hook:` 前缀（`hook:syntax-guard`），此处统一去掉再补，
+ * 否则模型看到的是 `hook:hook:syntax-guard`。
+ */
 export function hookBlock(pluginId: string, body: string): string {
-  return `\n=== hook:${pluginId} ===\n${body}\n=== end hook:${pluginId} ===`
+  const id = pluginId.replace(/^hook:/, '')
+  return `\n=== hook:${id} ===\n${body}\n=== end hook:${id} ===`
 }
 
 /** 编辑类工具：本身就是编辑代码文件（apply_patch 等结构化编辑），无条件触发。 */

@@ -141,8 +141,8 @@ describe('runCodeGuardHooks 仅问题注入上下文，报告始终产出', () =
     expect(lines?.status).toBe('pass')
     const applied = applyHookReports({ content: [{ type: 'text', text: 'done' }] }, reports)
     const text = applied.content[0]?.type === 'text' ? applied.content[0].text : ''
-    expect(text).toContain(`=== hook:${HOOK_SYNTAX_GUARD_ID} ===`)
-    expect(text).not.toContain(`=== hook:${HOOK_LINE_COUNT_GUARD_ID} ===`)
+    expect(text).toContain('=== hook:syntax-guard ===')
+    expect(text).not.toContain('=== hook:line-count-guard ===')
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -162,8 +162,8 @@ describe('runCodeGuardHooks 仅问题注入上下文，报告始终产出', () =
     expect(lines?.detail).toMatch(/请拆分该文件/)
     const applied = applyHookReports({ content: [{ type: 'text', text: 'done' }] }, reports)
     const text = applied.content[0]?.type === 'text' ? applied.content[0].text : ''
-    expect(text).toContain(`=== hook:${HOOK_LINE_COUNT_GUARD_ID} ===`)
-    expect(text).not.toContain(`=== hook:${HOOK_SYNTAX_GUARD_ID} ===`)
+    expect(text).toContain('=== hook:line-count-guard ===')
+    expect(text).not.toContain('=== hook:syntax-guard ===')
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -173,6 +173,16 @@ describe('runCodeGuardHooks 仅问题注入上下文，报告始终产出', () =
     const reports = await runCodeGuardHooks('misc::calc', { a: 1, op: 'add', b: 2 }, ctx)
     expect(reports).toEqual([])
     rmSync(dir, { recursive: true, force: true })
+  })
+})
+
+describe('hookBlock 分隔标记', () => {
+  it('内置 id 已带 hook: 前缀时不再重复', () => {
+    const block = hookBlock(HOOK_SYNTAX_GUARD_ID, 'body')
+    expect(block).toContain('=== hook:syntax-guard ===')
+    expect(block).toContain('=== end hook:syntax-guard ===')
+    expect(block).not.toContain('hook:hook:')
+    expect(hookBlock('line-count-guard', 'body')).toContain('=== hook:line-count-guard ===')
   })
 })
 

@@ -8,6 +8,7 @@ import {
   extractWrittenPath,
   HOOK_LINE_COUNT_GUARD_ID,
   HOOK_SYNTAX_GUARD_ID,
+  hookBlock,
   isCodeEditCall,
   runCodeGuardHooks,
 } from './engine.js'
@@ -75,6 +76,16 @@ describe('runCodeGuardHooks', () => {
     const line = reports.find((r) => r.pluginId === HOOK_LINE_COUNT_GUARD_ID)
     expect(line?.status).toBe('fail')
     expect(line?.inject).toBe(true)
+  })
+
+  it('marks the injected block once, not hook:hook:', () => {
+    // pluginId already carries the `hook:` prefix; the marker must not repeat it.
+    const block = hookBlock(HOOK_SYNTAX_GUARD_ID, 'body')
+    expect(block).toContain('=== hook:syntax-guard ===')
+    expect(block).toContain('=== end hook:syntax-guard ===')
+    expect(block).not.toContain('hook:hook:')
+    // An id without the prefix lands the same way.
+    expect(hookBlock('line-count-guard', 'body')).toContain('=== hook:line-count-guard ===')
   })
 
   it('syntax guard injects on broken ts', async () => {
