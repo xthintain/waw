@@ -89,6 +89,9 @@ export type Action =
       hooks?: ToolHookReport[]
       /** Executor wall time, known only once the call finishes. */
       durationMs?: number
+      /** The patch an apply-patch call ran; upgrades a console card to diff. */
+      diff?: string
+      diffTruncated?: boolean
     }
   | { type: 'active-surface'; sessionId: string; surface: Surface }
   | { type: 'run-phase'; phase: string | null; sessionId?: string }

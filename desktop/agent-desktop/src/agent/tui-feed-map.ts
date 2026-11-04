@@ -24,6 +24,17 @@ export function resetTuiRequestBindings(): void {
   requestToSession.clear()
 }
 
+/** The patch fields of a tool block: only the apply-patch family carries any. */
+function diffFields(block: Extract<TuiStreamBlock, { kind: 'tool' }>): {
+  diff?: string
+  diffTruncated?: boolean
+} {
+  return {
+    ...(block.diff ? { diff: block.diff } : {}),
+    ...(block.diffTruncated ? { diffTruncated: true } : {}),
+  }
+}
+
 function toolId(name: string): string {
   toolSeq += 1
   return `tui-tool-${name}-${toolSeq}`
@@ -373,7 +384,7 @@ function applyBlock(
             status: 'running',
             args: block.note || '',
             result: '',
-            surface: 'console',
+            ...diffFields(block),
             ...(beat ?? {}),
           },
         })
@@ -395,6 +406,7 @@ function applyBlock(
           status: finished,
           description: description || undefined,
           args: block.note || undefined,
+          ...diffFields(block),
           ...(block.hooks?.length ? { hooks: block.hooks } : {}),
           ...(block.durationMs !== undefined ? { durationMs: block.durationMs } : {}),
         })
@@ -411,7 +423,7 @@ function applyBlock(
           status: finished,
           args: block.note || '',
           result: block.output?.slice(0, 4000) || '',
-          surface: 'console',
+          ...diffFields(block),
           ...(block.hooks?.length ? { hooks: block.hooks } : {}),
           ...(block.durationMs !== undefined ? { durationMs: block.durationMs } : {}),
           ...(beat ?? {}),

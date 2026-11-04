@@ -40,6 +40,10 @@ export type TuiStreamBlock =
       thinking?: string
       /** Wall span of that reasoning, stamped by the kernel's run loop. */
       thinkingMs?: number
+      /** The patch an apply-patch call runs (≤ 64 KiB, host-truncated). */
+      diff?: string
+      /** `diff` is a truncated prefix of a larger patch. */
+      diffTruncated?: boolean
     }
   | { kind: 'close'; label?: string; live?: boolean }
   | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }

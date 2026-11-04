@@ -38,6 +38,7 @@ function makeSession(id: string): Session {
     streamFading: false,
     readySurfaces: [],
     activeSurface: null,
+    surfacePinned: false,
     draft: '',
   }
 }

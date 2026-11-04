@@ -51,6 +51,7 @@ export function emptySession(
     streamFading: false,
     readySurfaces: [],
     activeSurface: null,
+    surfacePinned: false,
     draft: '',
   }
 }
@@ -76,6 +77,22 @@ export const SESSIONS: Session[] = [
   seedSession('demo', '旧讨论', { updatedAt: now - 3 * 86_400_000, archived: true }),
 ]
 
+/** A real unified diff, so the demo's code-changes pane parses it like live data. */
+const DEMO_PATCH = `--- a/web/src/sidebar/session-list.tsx
++++ b/web/src/sidebar/session-list.tsx
+@@ -18,10 +18,10 @@ export function SessionList({ sessions }: Props) {
+   const visible = sessions
+     .filter((session) => !session.archived)
+     .filter((session) => session.projectId === projectId)
+-    .sort((a, b) => b.updatedAt - a.updatedAt)
++    .sort((a, b) => b.updatedAt - a.updatedAt || a.title.localeCompare(b.title))
+
+   if (visible.length === 0) {
+-    return <EmptyHint text="还没有会话" />
++    return <EmptyHint text="这个项目还没有会话" />
+   }
+`
+
 export function stepsForDraft(text: string): Step[] {
   return [
     { type: 'user', text },
@@ -83,47 +100,36 @@ export function stepsForDraft(text: string): Step[] {
     { type: 'body', text: '我按你的说法改一处，并把改动留在右侧。' },
     {
       type: 'tool',
-      name: 'fs::write_file',
-      description: '按刚才的说法更新文件',
-      args: 'path: —',
-      result: '已写入一版修改。',
-      surface: 'diff',
+      name: 'fs::read_file',
+      description: '按刚才的说法先读一遍要改的文件',
+      args: 'path: web/src/sidebar/session-list.tsx',
+      result: '读取 42 行。',
       thinking:
         '改动只有一处：侧栏的会话按更新时间排。先把文件读出来，确认没有别的地方也排这个列表，再原地改，免得动到文案。',
     },
     {
       type: 'tool',
-      name: 'browser::console',
-      description: '核对控制台没有新增报错',
-      args: 'level: error',
-      result: '[ok] 0 error',
-      surface: 'console',
-      thinking: '改完先看控制台有没有新报错，再决定要不要继续。',
+      name: 'cmd::apply_patch',
+      description: '把会话列表改成按更新时间倒序',
+      args: 'path: web/src/sidebar/session-list.tsx',
+      result: 'updated web/src/sidebar/session-list.tsx',
+      diff: DEMO_PATCH,
+      thinking: '排序只看 updatedAt，降序；标题和徽标都不动。',
     },
     {
       type: 'tool',
-      name: 'model::design',
-      description: '把这次改动补进模型',
-      args: 'field: —',
-      result: '已更新模型。',
-      surface: 'model',
-    },
-    {
-      type: 'tool',
-      name: 'browser::open',
-      description: '打开页面并等待渲染',
-      args: 'url: /',
-      result: '页面已打开。',
-      surface: 'browser',
+      name: 'shell::exec',
+      description: '跑一遍侧栏相关测试',
+      args: 'pnpm test -- sidebar',
+      result: '✓ 24 passed (24)',
     },
   ]
 }
 
 const TOOL_LABEL: Record<string, string> = {
-  'fs::write_file': '写入文件',
-  'browser::open': '打开页面',
-  'browser::console': '读取控制台',
-  'model::design': '模型设计',
+  'fs::read_file': '读取文件',
+  'cmd::apply_patch': '应用补丁',
+  'shell::exec': '执行命令',
 }
 
 export function toolLabel(name: string): string {

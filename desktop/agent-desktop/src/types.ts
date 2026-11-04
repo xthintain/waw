@@ -7,7 +7,13 @@ export type DialogKind = 'open' | 'create' | 'settings' | 'model' | 'remote' | n
 
 export type { BackgroundSelection, Scrim }
 
-export type Surface = 'diff' | 'browser' | 'console' | 'model'
+/**
+ * The focus-mode stage's panes. Only surfaces the host can actually fill:
+ * code changes (from an apply-patch call) and console (every tool call).
+ * A browser/model pane had no data source at all and was deleted rather than
+ * shown with a fixture.
+ */
+export type Surface = 'diff' | 'console'
 
 export type Project = {
   id: string
@@ -26,7 +32,14 @@ export type ToolCard = {
   status: 'running' | 'done' | 'error'
   args: string
   result: string
-  surface: Surface
+  /**
+   * The patch this call runs, when it is an apply-patch call (host-side,
+   * truncated at 64 KiB). Its presence is what makes the code-changes pane
+   * available; `args` is only a 120-char note and cannot reconstruct it.
+   */
+  diff?: string
+  /** `diff` is a truncated prefix of a larger patch. */
+  diffTruncated?: boolean
   /** Executor wall time, as the kernel measured it (finished blocks only). */
   durationMs?: number
   /**
@@ -93,7 +106,9 @@ export type Step =
       description: string
       args: string
       result: string
-      surface: Surface
+      /** Demo only: a real patch so the code-changes pane has something true to draw. */
+      diff?: string
+      diffTruncated?: boolean
       /** Demo only: the reasoning beat the two-beat card shows beside the call. */
       thinking?: string
     }
@@ -127,6 +142,11 @@ export type Session = {
   streamFading: boolean
   readySurfaces: Surface[]
   activeSurface: Surface | null
+  /**
+   * The user picked a tab by hand. Auto-focus stops after that: a new pane may
+   * still become ready, but it no longer steals the stage from under them.
+   */
+  surfacePinned: boolean
   draft: string
 }
 

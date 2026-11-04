@@ -43,3 +43,37 @@ describe('messagesFromTuiBlocks — reasoning beat', () => {
     expect(messages[0]?.tools[0]?.thinking).toBeUndefined()
   })
 })
+
+describe('messagesFromTuiBlocks — apply-patch diffs', () => {
+  const PATCH = ['--- a/x.ts', '+++ b/x.ts', '@@ -1 +1 @@', '-a', '+b'].join('\n')
+
+  it('keeps the patch when a run block is completed by its done block', () => {
+    const messages = messagesFromTuiBlocks([
+      { kind: 'tool', name: 'cmd::apply_patch', status: 'run', intent: '修改', diff: PATCH },
+      {
+        kind: 'tool',
+        name: 'cmd::apply_patch',
+        status: 'done',
+        output: 'updated x.ts',
+        diff: PATCH,
+      },
+    ])
+    const tools = messages.flatMap((m) => m.tools)
+    expect(tools).toHaveLength(1)
+    expect(tools[0]).toMatchObject({ diff: PATCH })
+  })
+
+  it('keeps the patch on a standalone done card', () => {
+    const messages = messagesFromTuiBlocks([
+      {
+        kind: 'tool',
+        name: 'cmd::apply_patch',
+        status: 'done',
+        output: 'updated x.ts',
+        diff: PATCH,
+        diffTruncated: true,
+      },
+    ])
+    expect(messages[0]?.tools[0]).toMatchObject({ diff: PATCH, diffTruncated: true })
+  })
+})

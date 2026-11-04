@@ -15,6 +15,7 @@ import {
 } from './session-mutations'
 import { averageTokPerSec, noteStreamOutput, resetRunUsage } from './usage'
 import { sessionOwnsRun, sessionUsage, withUsage } from './state'
+import { noteSurface, surfaceOfTool, withHistorySurfaces, withPrependedSurfaces } from './surfaces'
 
 export function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -286,6 +287,7 @@ export function reducer(state: AppState, action: Action): AppState {
           streamFading: false,
           readySurfaces: [],
           activeSurface: null,
+          surfacePinned: false,
           bodyLoaded: true,
         })),
         historyBySession,
@@ -529,13 +531,15 @@ export function reducer(state: AppState, action: Action): AppState {
         ) {
           return { ...session, bodyLoaded: true }
         }
+        const messages = action.messages.map((m) => ({ ...m, thinking: m.thinking ?? [] }))
         return {
           ...session,
-          messages: action.messages.map((m) => ({ ...m, thinking: m.thinking ?? [] })),
+          messages,
           bodyLoaded: true,
           slot: null,
           streamText: '',
           streamFading: false,
+          ...withHistorySurfaces(session, messages),
         }
       })
     case 'history-page': {
@@ -559,7 +563,12 @@ export function reducer(state: AppState, action: Action): AppState {
         sessions: state.sessions.map((item) =>
           item.id === action.sessionId
             ? action.prepend
-              ? { ...item, messages, bodyLoaded: true }
+              ? {
+                  ...item,
+                  messages,
+                  bodyLoaded: true,
+                  ...withPrependedSurfaces(item, messages),
+                }
               : touchSession({
                   ...item,
                   messages,
@@ -567,6 +576,7 @@ export function reducer(state: AppState, action: Action): AppState {
                   slot: null,
                   streamText: '',
                   streamFading: false,
+                  ...withHistorySurfaces(item, messages),
                 })
             : item,
         ),
@@ -608,6 +618,7 @@ export function reducer(state: AppState, action: Action): AppState {
               streamFading: prev.streamFading,
               readySurfaces: prev.readySurfaces,
               activeSurface: prev.activeSurface,
+              surfacePinned: prev.surfacePinned,
             }
           }
           return incoming
@@ -684,17 +695,13 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'tool':
       return {
         ...updateSession(state, action.sessionId, (session) => {
-          const ready = session.readySurfaces.includes(action.tool.surface)
-            ? session.readySurfaces
-            : [...session.readySurfaces, action.tool.surface]
           const withTool = patchAssistant(finishThinking(session), (message) => ({
             ...message,
             tools: [...message.tools, action.tool],
           }))
           return {
             ...withTool,
-            readySurfaces: ready,
-            activeSurface: action.tool.surface,
+            ...noteSurface(session, surfaceOfTool(action.tool)),
             slot: {
               key: action.tool.id,
               kind: 'tool',
@@ -755,18 +762,32 @@ export function reducer(state: AppState, action: Action): AppState {
                   ...(action.args !== undefined ? { args: action.args } : {}),
                   ...(action.hooks?.length ? { hooks: action.hooks } : {}),
                   ...(action.durationMs !== undefined ? { durationMs: action.durationMs } : {}),
+                  ...(action.diff ? { diff: action.diff } : {}),
+                  ...(action.diffTruncated ? { diffTruncated: true } : {}),
                 }
               : tool,
           ),
         }))
         const slot =
           next.slot && next.slot.key === action.id ? { ...next.slot, running: false } : next.slot
-        return { ...next, slot }
+        // A call that finished as an apply-patch was already a console card
+        // while running; now its patch makes the diff pane available.
+        const upgraded = next.messages
+          .flatMap((message) => message.tools)
+          .find((tool) => tool.id === action.id)
+        return {
+          ...next,
+          slot,
+          ...(action.diff && upgraded ? noteSurface(next, surfaceOfTool(upgraded)) : {}),
+        }
       })
     case 'active-surface':
       return updateSession(state, action.sessionId, (session) => ({
         ...session,
         activeSurface: action.surface,
+        // A hand-picked tab is an instruction, not a coincidence: stop moving
+        // the stage under the user as new panes become ready.
+        surfacePinned: true,
       }))
     default:
       return state

@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline'
 import { parseSessionConfig } from '../config/session-config.js'
 import type { SessionConfig } from '../config/session-config.js'
 import type { StreamBlock } from '../agent/types.js'
+import { patchDiffOf } from '../agent/patch-diff.js'
 import { llmUserText, type LlmMessage } from '@waw/llm-compat'
 
 /**
@@ -257,12 +258,14 @@ export function blocksFromMessages(messages: LlmMessage[], end = messages.length
         (typeof args.query === 'string' && args.query) ||
         undefined
       const intent = typeof args.description === 'string' ? args.description : undefined
+      const diffInfo = patchDiffOf(info?.name ?? 'tool', args)
       blocks.push({
         kind: 'tool',
         name: info?.name ?? 'tool',
         status: 'done',
         ...(note ? { note } : {}),
         ...(intent ? { intent } : {}),
+        ...diffInfo,
         output: m.content,
       })
     }

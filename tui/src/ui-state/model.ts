@@ -64,6 +64,10 @@ export type StreamBlock =
       thinking?: string
       /** Wall span of that reasoning, stamped by the run loop. */
       thinkingMs?: number
+      /** The patch this apply-patch call runs; drawn by the desktop's diff pane. */
+      diff?: string
+      /** `diff` is a truncated prefix of a larger patch. */
+      diffTruncated?: boolean
     }
   // `──── done · 2.1s · llm 1.4s · tools 0.6s ──` — the turn's bottom edge. A
   // `live` close is the synthetic "working" marker shown while a turn is open.

@@ -10,6 +10,8 @@ import { ASK_HUMAN_TOOL } from './tools/ask-human.js'
 
 import { MISSING_CALL_DESCRIPTION, toolIntent, toolNote } from './tool-note.js'
 
+import { patchDiffOf } from './patch-diff.js'
+
 import { readableModelText } from './text-unescape.js'
 
 import { coalesceBlocks } from './snapshot.js'
@@ -209,6 +211,10 @@ async function* runAgentInner(
         toolCount++
         const intent = toolIntent(tc.args)
         const note = toolNote(tc.tool, tc.args)
+        // Computed once and carried on BOTH blocks: the done block replaces the
+        // run block on settle, so a field only on one of them would either be
+        // lost from history or make the desktop flash console→diff.
+        const diffInfo = patchDiffOf(tc.tool, tc.args)
         if (!intent) {
           const toolBlock: StreamBlock = {
             kind: 'tool',
@@ -240,6 +246,7 @@ async function* runAgentInner(
           ...(note ? { note } : {}),
           intent,
           ...beat,
+          ...diffInfo,
         }
         blocks.push(runBlock)
         yield { type: 'block', block: runBlock }
@@ -359,6 +366,7 @@ async function* runAgentInner(
           intent,
           output: out,
           ...beat,
+          ...diffInfo,
           // The guards' reports are produced by the toolCall stage and only the
           // finished block can carry them (no separate tool_result event here).
           ...(result.hooks?.length ? { hooks: result.hooks } : {}),

@@ -108,7 +108,8 @@ export async function playSteps(
         status: 'running',
         args: step.args,
         result: step.result,
-        surface: step.surface,
+        ...(step.diff ? { diff: step.diff } : {}),
+        ...(step.diffTruncated ? { diffTruncated: true } : {}),
         ...(step.thinking ? { thinking: step.thinking } : {}),
       },
     })

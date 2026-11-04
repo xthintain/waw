@@ -155,6 +155,16 @@ export type StreamBlock =
       thinking?: string
       /** Wall span of that reasoning: first delta → end of the model turn. */
       thinkingMs?: number
+      /**
+       * The patch an apply-patch call is about to run (≤ 64 KiB, normalized to
+       * LF). The desktop's code-changes pane draws this; `note` is far too
+       * short to reconstruct it, and the tool's output only names the file.
+       * Present on both the run and the done block, because the done block
+       * replaces the run block when a turn settles.
+       */
+      diff?: string
+      /** The patch was longer than the cap and `diff` is a prefix of it. */
+      diffTruncated?: boolean
     }
   | { kind: 'close'; label?: string; stats?: CloseStats }
   | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }

@@ -78,9 +78,7 @@ export const UI_SLOT_IDS = [
   'stage.tabs',
   'stage.surface',
   'stage.diff',
-  'stage.browser',
   'stage.console',
-  'stage.model',
 
   // Modals and overlays
   'dialogs',

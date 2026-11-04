@@ -539,3 +539,90 @@ describe('dispatchTuiAgentEvent — run lifecycle', () => {
     expect(workflowRunStatus('wf-1')).toBe('completed')
   })
 })
+
+describe('dispatchTuiAgentEvent — apply-patch diffs', () => {
+  beforeEach(() => {
+    resetTuiFeedMapSeq()
+    resetTuiRequestBindings()
+    resetStreamBuffers()
+  })
+
+  const PATCH = ['--- a/x.ts', '+++ b/x.ts', '@@ -1 +1 @@', '-a', '+b'].join('\n')
+
+  function collect(events: Parameters<typeof dispatchTuiAgentEvent>[0][]) {
+    const actions: Action[] = []
+    const ctx: TuiFeedCtx = { sessionId: 's1', pendingTools: [] }
+    for (const event of events) {
+      dispatchTuiAgentEvent(event, (a) => actions.push(a), ctx)
+    }
+    return { actions }
+  }
+
+  it('puts the patch on the running card', () => {
+    const { actions } = collect([
+      {
+        type: 'block',
+        block: {
+          kind: 'tool',
+          name: 'cmd::apply_patch',
+          status: 'run',
+          intent: '修改',
+          diff: PATCH,
+        },
+      },
+    ])
+    const card = actions.find((a) => a.type === 'tool')
+    expect(card && card.type === 'tool' ? card.tool : null).toMatchObject({ diff: PATCH })
+  })
+
+  it('puts the patch on a done-only card, with its truncation flag', () => {
+    const { actions } = collect([
+      {
+        type: 'block',
+        block: {
+          kind: 'tool',
+          name: 'fs::apply_patch',
+          status: 'done',
+          intent: '修改',
+          diff: PATCH,
+          diffTruncated: true,
+        },
+      },
+    ])
+    const card = actions.find((a) => a.type === 'tool')
+    expect(card && card.type === 'tool' ? card.tool : null).toMatchObject({
+      diff: PATCH,
+      diffTruncated: true,
+    })
+  })
+
+  it('hands the patch to tool-result when a run block is completed', () => {
+    const { actions } = collect([
+      {
+        type: 'block',
+        block: { kind: 'tool', name: 'cmd::apply_patch', status: 'run', intent: '修改' },
+      },
+      {
+        type: 'block',
+        block: {
+          kind: 'tool',
+          name: 'cmd::apply_patch',
+          status: 'done',
+          intent: '修改',
+          output: 'updated x.ts',
+          diff: PATCH,
+        },
+      },
+    ])
+    const result = actions.find((a) => a.type === 'tool-result')
+    expect(result && result.type === 'tool-result' ? result : null).toMatchObject({ diff: PATCH })
+  })
+
+  it('adds no diff key to calls that carry no patch', () => {
+    const { actions } = collect([
+      { type: 'block', block: { kind: 'tool', name: 'shell::exec', status: 'done', intent: 'ls' } },
+    ])
+    const card = actions.find((a) => a.type === 'tool')
+    expect(card && card.type === 'tool' ? 'diff' in card.tool : true).toBe(false)
+  })
+})

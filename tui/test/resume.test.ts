@@ -129,6 +129,29 @@ describe('repairedTranscript — old files kept messages but only the last run�
       },
     ])
   })
+
+  it('recovers the patch of an apply-patch call from its arguments', () => {
+    const patch = '--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-a\n+b'
+    const messages = [
+      { role: 'user' as const, content: 'change it' },
+      {
+        role: 'assistant' as const,
+        content: '',
+        tool_calls: [
+          {
+            id: 'c1',
+            function: {
+              name: 'cmd::apply_patch',
+              arguments: JSON.stringify({ patch, description: 'change it' }),
+            },
+          },
+        ],
+      },
+      { role: 'tool' as const, tool_call_id: 'c1', content: 'updated x.ts' },
+    ]
+    const tools = blocksFromMessages(messages).flatMap((b) => (b.kind === 'tool' ? [b] : []))
+    expect(tools[0]).toMatchObject({ name: 'cmd::apply_patch', diff: patch })
+  })
 })
 
 describe('titleFrom — the label a session is listed under', () => {

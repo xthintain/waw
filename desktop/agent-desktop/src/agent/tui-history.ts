@@ -107,6 +107,8 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
             last.args = block.note || last.args
             last.result = block.output?.slice(0, 4000) || last.result
             if (block.hooks?.length) last.hooks = block.hooks
+            if (block.diff) last.diff = block.diff
+            if (block.diffTruncated) last.diffTruncated = true
             if (beat && last.thinking === undefined) Object.assign(last, beat)
             break
           }
@@ -118,7 +120,8 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
           status,
           args: block.note || '',
           result: block.output?.slice(0, 4000) || '',
-          surface: 'console',
+          ...(block.diff ? { diff: block.diff } : {}),
+          ...(block.diffTruncated ? { diffTruncated: true } : {}),
           ...(block.hooks?.length ? { hooks: block.hooks } : {}),
           ...(block.durationMs !== undefined ? { durationMs: block.durationMs } : {}),
           ...(beat ?? {}),

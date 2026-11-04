@@ -31,6 +31,7 @@ function makeSession(id: string, messages: ChatMessage[] = []): Session {
     streamFading: false,
     readySurfaces: [],
     activeSurface: null,
+    surfacePinned: false,
     draft: '',
   }
 }

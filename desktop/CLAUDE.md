@@ -43,7 +43,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## desktop/agent-desktop
 
-纯 UI 壳：无 host 时走 `src/fixtures.ts` + `src/play.ts` demo 回放；**运行时后端 = TUI `kernelFeed`**（`tui/src/host/http-host.ts` :5191，Vite 代理 `/tui-host`），不连 gateway chat。两种模式——标准：工作区 + 会话列表 + 工具卡；专注：左 1/6 聊天 + 右侧 diff/browser/console/model 面板。计划见 `docs/plans/agent-desktop-tui-backend.md`。
+纯 UI 壳：无 host 时走 `src/fixtures.ts` + `src/play.ts` demo 回放；**运行时后端 = TUI `kernelFeed`**（`tui/src/host/http-host.ts` :5191，Vite 代理 `/tui-host`），不连 gateway chat。两种模式——标准：工作区 + 会话列表 + 工具卡；专注：左 1/6 聊天 + 右侧「代码更改 / 控制台」两块（补丁由 TUI 宿主随 apply-patch 工具块带来；控制台列本会话工具调用。浏览器 / 模型设计页签无数据源，已连同组件与 `stage.browser` `stage.model` 槽位删除）。计划见 `docs/plans/agent-desktop-tui-backend.md`。
 
 **插件双运行时（对齐 TUI）**：同一 `*.plugin.mjs` 在 **tui-host**（`tools`/`modules`/`servers`）与 **浏览器**（`ui`/`extras`：mount + backgrounds/command/settingsSection）各 eval 一次，用 `api.capabilities` 分支。Host：`tui/src/host/session.ts` `loadPlugins` + `GET /plugin-files` `/plugin-source/:name` `POST /plugins/control`。FE：`src/plugin/backend/`（DOM UI kit + host 源优先）。安装目录 `~/.waw/tui/plugins/` 或 bundled `src/plugins/`；演示 `remote-agent.plugin.mjs`。契约见 `design/plugin-interfaces.md`。
 
