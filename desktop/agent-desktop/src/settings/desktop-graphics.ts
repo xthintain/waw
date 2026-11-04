@@ -12,6 +12,8 @@ export type GraphicsPrefs = {
   dmabufActive: boolean
   envOverride: string | null
   restartRequired: boolean
+  /** Set when the preference is on but this launch had to use the compat path. */
+  fallback?: string | null
 }
 
 export function graphicsSupported(): boolean {

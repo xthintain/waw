@@ -8,6 +8,7 @@
  */
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -23,8 +24,18 @@ const APP_OVERRIDE_ENV: &str = "WAW_WEBKIT_DMABUF";
  */
 const APP_SET_ENV: &str = "WAW_DMABUF_APPLIED";
 const LAUNCH_GUARD_FILE: &str = "graphics-guard.json";
+/**
+ * Remembers that this machine's WebKit build cannot drive the DMABUF renderer.
+ * It lives beside the launch guard, NOT in `desktop.json`: the user asked for
+ * acceleration, and silently flipping their switch back is worse than telling
+ * them the renderer is unavailable.
+ */
+const RENDERER_STATE_FILE: &str = "graphics-state.json";
 /** A launch older than this is not worth judging; treat it as stale. */
 const LAUNCH_RECORD_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Why this process is not using DMABUF although it was asked to.
+static FALLBACK_REASON: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +48,8 @@ pub struct GraphicsPrefs {
   pub env_override: Option<String>,
   /// The stored value differs from what this process booted with.
   pub restart_required: bool,
+  /// Set when the preference is on but this launch had to use the compat path.
+  pub fallback: Option<String>,
 }
 
 fn config_path() -> Option<PathBuf> {
@@ -142,6 +155,84 @@ fn state_dir() -> Option<PathBuf> {
 
 fn launch_guard_path() -> Option<PathBuf> {
   state_dir().map(|dir| dir.join(LAUNCH_GUARD_FILE))
+}
+
+fn renderer_state_path() -> Option<PathBuf> {
+  state_dir().map(|dir| dir.join(RENDERER_STATE_FILE))
+}
+
+#[derive(Deserialize, Serialize)]
+struct RendererState {
+  #[serde(default)]
+  broken: bool,
+  /// The WebKit build that failed. A different build gets a fresh attempt, so
+  /// upgrading WebKit re-enables the fast path without touching the setting.
+  #[serde(default)]
+  webkit: String,
+}
+
+#[cfg(target_os = "linux")]
+fn webkit_version() -> String {
+  // Safety: the version getters only report the library version that is
+  // already linked into this process; they touch no shared state.
+  let (major, minor, micro) = unsafe {
+    (
+      webkit2gtk::ffi::webkit_get_major_version(),
+      webkit2gtk::ffi::webkit_get_minor_version(),
+      webkit2gtk::ffi::webkit_get_micro_version(),
+    )
+  };
+  format!("{major}.{minor}.{micro}")
+}
+
+#[cfg(not(target_os = "linux"))]
+fn webkit_version() -> String {
+  String::new()
+}
+
+fn renderer_unusable_at(path: &Path, webkit: &str) -> bool {
+  let Ok(raw) = fs::read_to_string(path) else {
+    return false;
+  };
+  let Ok(state) = serde_json::from_str::<RendererState>(&raw) else {
+    return false;
+  };
+  state.broken && state.webkit == webkit
+}
+
+/// The renderer crashed this WebKit build on this machine: never try it again
+/// here until the build changes or the user re-enables it by hand.
+fn remember_broken_renderer() {
+  let Some(path) = renderer_state_path() else {
+    return;
+  };
+  if let Some(dir) = path.parent() {
+    let _ = fs::create_dir_all(dir);
+  }
+  let state = RendererState {
+    broken: true,
+    webkit: webkit_version(),
+  };
+  if let Ok(body) = serde_json::to_string(&state) {
+    let _ = fs::write(path, body);
+  }
+}
+
+fn clear_renderer_state() {
+  if let Some(path) = renderer_state_path() {
+    let _ = fs::remove_file(path);
+  }
+}
+
+fn note_fallback(reason: String) {
+  if let Ok(mut slot) = FALLBACK_REASON.lock() {
+    *slot = Some(reason);
+  }
+}
+
+/// Why this launch did not use DMABUF although it was asked to, if it did not.
+pub fn fallback_reason() -> Option<String> {
+  FALLBACK_REASON.lock().ok().and_then(|slot| slot.clone())
 }
 
 fn now_millis() -> u128 {
@@ -264,20 +355,41 @@ pub fn apply_graphics_env() {
     );
     return;
   }
-  // DMABUF is requested. If the previous launch died before its webview came
-  // up, this display stack cannot drive the renderer (Wayland answers with a
-  // protocol error and GDK aborts). Fall back for this run and persist the
-  // choice, so the app comes up instead of crash-looping.
+  // DMABUF is requested. This WebKit build may not be able to drive it: on
+  // NVIDIA Wayland it commits a buffer without an acquire point and the
+  // compositor answers `wp_linux_drm_syncobj_surface_v1 ... Missing acquire
+  // timeline`, which aborts GDK. A launch that died unconfirmed is that crash.
+  // Use the compat renderer from then on for this build, but leave the user's
+  // switch exactly as they set it.
+  let webkit = webkit_version();
+  let known_broken = renderer_state_path()
+    .map(|path| renderer_unusable_at(&path, &webkit))
+    .unwrap_or(false);
+  if known_broken {
+    disable_dmabuf();
+    note_fallback(format!(
+      "本机 WebKit {webkit} 的 DMABUF 渲染器会导致启动崩溃，已自动改用兼容渲染（设置保持不变）；升级 WebKit 或重新开关本项会再尝试一次"
+    ));
+    eprintln!(
+      "[graphics] DMABUF requested, but WebKit {webkit} is known to crash with it here; \
+       using the compat renderer"
+    );
+    return;
+  }
   let verdict = launch_guard_path()
     .map(|path| launch_verdict_at(&path))
     .unwrap_or(LaunchVerdict::Fresh);
   match verdict {
     LaunchVerdict::Crashed => {
+      remember_broken_renderer();
       disable_dmabuf();
-      let _ = set_webkit_dmabuf(false);
+      note_fallback(
+        "上次以 DMABUF 启动时崩溃，已自动改用兼容渲染（设置保持不变）；升级 WebKit 或重新开关本项会再尝试一次"
+          .to_string(),
+      );
       eprintln!(
-        "[graphics] previous launch crashed with DMABUF; disabled for compatibility \
-         (Wayland protocol error), stored preference turned off"
+        "[graphics] previous launch crashed with DMABUF; remembered for WebKit {webkit}, \
+         using the compat renderer (preference left as set)"
       );
     }
     LaunchVerdict::Running => {
@@ -298,11 +410,15 @@ pub fn snapshot() -> GraphicsPrefs {
   let stored = read_config()
     .get("webkitDmabuf")
     .and_then(serde_json::Value::as_bool);
+  let fallback = fallback_reason();
   GraphicsPrefs {
     webkit_dmabuf: desired,
     dmabuf_active: dmabuf_active(),
     env_override: env_override(),
-    restart_required: stored.is_some() && stored != Some(dmabuf_active()),
+    // A fallback already explains why the setting is not in effect; asking for
+    // a restart on top of it would claim a restart can fix it.
+    restart_required: fallback.is_none() && stored.is_some() && stored != Some(dmabuf_active()),
+    fallback,
   }
 }
 
@@ -310,6 +426,11 @@ pub fn set_webkit_dmabuf(enabled: bool) -> Result<GraphicsPrefs, String> {
   let Some(path) = config_path() else {
     return Err("无法定位用户配置目录".to_string());
   };
+  // Turning it on is the retry: forget the recorded failure so the next launch
+  // tries the renderer again (useful after a WebKit or driver update).
+  if enabled {
+    clear_renderer_state();
+  }
   if let Some(dir) = path.parent() {
     fs::create_dir_all(dir).map_err(|err| format!("创建配置目录失败: {err}"))?;
   }
@@ -393,6 +514,19 @@ mod tests {
       let _ = other.kill();
       let _ = other.wait();
     }
+  }
+
+  #[test]
+  fn a_renderer_failure_only_counts_for_the_same_webkit_build() {
+    let path = guard_tmp("renderer");
+    fs::write(&path, r#"{"broken":true,"webkit":"2.54.1"}"#).unwrap();
+    assert!(renderer_unusable_at(&path, "2.54.1"));
+    assert!(
+      !renderer_unusable_at(&path, "2.56.0"),
+      "a new WebKit build gets a fresh attempt"
+    );
+    fs::write(&path, r#"{"broken":false,"webkit":"2.54.1"}"#).unwrap();
+    assert!(!renderer_unusable_at(&path, "2.54.1"));
   }
 
   #[test]

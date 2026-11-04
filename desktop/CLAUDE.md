@@ -59,7 +59,12 @@ pnpm test                         # vitest run（src/**/*.test.ts，node 环境�
 
 **TUI 宿主的生命周期归 Tauri 壳**（`src-tauri/src/tui_host.rs`）：启动时若 :5191 已在监听就**接管**该进程（先 `/health` 取 `instance` 里的 pid，再核 `/proc/<pid>/cmdline` 含 `http-host`，避免误杀复用 pid 的其他服务），否则自己 spawn 一个单 Node 进程（tsx preflight/loader，不走会被二次 spawn 的 tsx CLI）并等它就绪；退出（`RunEvent::Exit`）时按进程组 TERM → 1.2s → KILL，接管的宿主按 pid 同样处理。仓库根解析顺序：`WAW_REPO_ROOT` → `~/.config/waw/desktop.json` 的 `repoRoot` → 编译期路径 → 从可执行文件向上找；生命周期决策追加到 `~/.local/state/waw/tui-host.log`（`[supervisor]` 行）。因此**不要再为原生窗口手动起 host**；只有 `pnpm dev` 的浏览器模式没有壳来管进程。
 
-**图形兼容守卫**（`src-tauri/src/prefs.rs`）：WebKitGTK 的 DMABUF 渲染器在部分 Wayland 合成器上会以 `Gdk-Message: Error 71 (协议错误)` 直接 abort。`main()` 在创建 webview 前读 `desktop.json` 的 `webkitDmabuf`，若开启则写 `~/.local/state/waw/graphics-guard.json`（`pid` + `startedAt` + `confirmed`），正常退出时删除；webview 存活 15s 后由后台线程把 `confirmed` 置真。下次启动时：记录属于存活进程 → 不动（第二实例不能把它误判成崩溃）；进程已死且**未确认** → 判定上次启动崩溃，自动关掉 DMABUF 并把偏好写回 `false`（日志 `previous launch crashed with DMABUF`），**不看过了多久**（用户可能几分钟后才重开）；已确认 → 正常启动。`WAW_WEBKIT_DMABUF=0/1` 始终优先。设置面板的「重启」会先清掉本进程自己设的 `WEBKIT_DISABLE_DMABUF_RENDERER`（哨兵 `WAW_DMABUF_APPLIED`），否则重启进程继承旧变量、新开的加速选项永远不生效。
+**图形兼容守卫**（`src-tauri/src/prefs.rs`）：WebKitGTK 的 DMABUF 渲染器在 NVIDIA + Wayland 上提交的 buffer 不带 acquire point，合成器回 `wp_linux_drm_syncobj_surface_v1 ... Missing acquire timeline`，GDK 随即以 `Error 71` abort（上游同款报告：stemdeck#780；无客户端开关可绕过）。`main()` 在创建 webview 前读 `desktop.json` 的 `webkitDmabuf`：
+
+- 若开启，写 `~/.local/state/waw/graphics-guard.json`（`pid` + `startedAt` + `confirmed`），正常退出删除；webview 存活 15s 后后台线程把 `confirmed` 置真。下次启动时，进程已死且**未确认**即判定上次启动崩溃（与隔多久无关），记录到 `~/.local/state/waw/graphics-state.json`（`broken` + 当时 WebKit 版本）。
+- `graphics-state.json` 命中当前 WebKit 版本 → 以后每次启动直接走兼容渲染，**不再尝试、不再崩溃**；WebKit 升级（版本变化）或用户在设置里重新开启该开关时清除该记录，重试一次。
+- **绝不改写用户的 `webkitDmabuf`**：偏好保持用户设定，`snapshot()` 多返回 `fallback`（原因文案），设置行据此显示「已开启，但当前环境已回退兼容渲染」；`restartRequired` 在 fallback 时不再为真。记录属于存活进程时不判崩溃（第二实例安全）。
+- `WAW_WEBKIT_DMABUF=0/1` 始终优先；设置面板的「重启」会先清掉本进程自己设的 `WEBKIT_DISABLE_DMABUF_RENDERER`（哨兵 `WAW_DMABUF_APPLIED`），否则重启进程继承旧变量、新开的加速选项永远不生效。
 
 `design/` 存界面稿与 `design/live-vs-design.md`（设计 vs 实现核对报告，含几何越界检查方法）；改 UI 后按该报告方法复核。
 

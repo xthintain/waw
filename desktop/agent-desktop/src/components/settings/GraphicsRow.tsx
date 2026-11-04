@@ -68,9 +68,11 @@ export function GraphicsRow() {
         <span className="settings-row-note">
           {locked
             ? `已由环境变量 WAW_WEBKIT_DMABUF=${prefs?.envOverride} 接管，修改此项无效`
-            : prefs?.restartRequired
-              ? '已保存；重启应用后生效'
-              : '默认关闭以避免 Wayland 花屏。若画面正常，开启后滚动/动画更快'}
+            : prefs?.fallback
+              ? prefs.fallback
+              : prefs?.restartRequired
+                ? '已保存；重启应用后生效'
+                : '默认关闭以避免 Wayland 花屏。若画面正常，开启后滚动/动画更快'}
         </span>
         {error ? <span className="settings-row-note settings-error">{error}</span> : null}
       </div>
