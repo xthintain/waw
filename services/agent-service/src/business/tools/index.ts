@@ -41,6 +41,7 @@ import { KnowledgeGraphStore } from '../knowledge-graph.store'
 import { registerApplyPatchTool } from './apply-patch.tool'
 import { registerCodemapTool } from './codemap.tool'
 import { registerSyntaxCheckTool } from './syntax-check.tool'
+import { skillReadHandler, skillReadTool } from './skill-book.tool'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
 
 const log = layerLogger('tools', 'tool', 'basic')
@@ -101,6 +102,7 @@ export function registerBuiltinTools(
   }
   wrap(browserUseTool, browserUseHandler)
   wrap(humanInputTool, humanInputHandler)
+  wrap(skillReadTool, skillReadHandler)
   wrap(presentTool, presentHandler)
   wrap(layoutSpecTool, layoutSpecHandler)
   registerBdyNetdiskTools(registry, opts?.bdy)

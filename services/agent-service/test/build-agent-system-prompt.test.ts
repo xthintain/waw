@@ -3,7 +3,7 @@ import { registerBuiltinTools, ToolRegistry } from '../src/business/tools'
 import { RunToolSurface } from '../src/business/tools/run-tool-surface'
 import { BUILTIN_TOOLS_USAGE_SECTION } from '../src/agents/builtin-tools-prompt'
 import { buildAgentSystemPrompt } from '../src/agents/build-agent-system-prompt'
-import { AGENT_SYSTEM_PROMPT } from '../src/agents/agent-system-prompt'
+import { AGENT_SYSTEM_PROMPT, STAGE_METHOD_RULES } from '../src/agents/agent-system-prompt'
 
 describe('buildAgentSystemPrompt', () => {
   it('包含基础规范、内置工具规范与扩展目录各一段', async () => {
@@ -25,6 +25,20 @@ describe('buildAgentSystemPrompt', () => {
     expect(prompt).toContain('"$waw"')
     expect(prompt).toContain('## 扩展工具目录')
     expect(prompt.split('## 内置工具（每轮 system 注入）').length).toBe(2)
+  })
+
+  it('方法段在静态 base prompt 里，技能书索引随目录注入', async () => {
+    const registry = new ToolRegistry()
+    registerBuiltinTools(registry)
+    const surface = new RunToolSurface(registry)
+    const prompt = await buildAgentSystemPrompt({ registry, toolSurface: surface })
+
+    // base 里就有，因此工作流绑定模板 / 子 agent / 远端走同一份 base 时都不会丢。
+    expect(AGENT_SYSTEM_PROMPT).toContain(STAGE_METHOD_RULES)
+    expect(prompt).toContain('## 方法与阶段（必须遵守）')
+    expect(prompt).toContain('`skill::read { id }`')
+    expect(prompt).toContain('## 技能书（skill::read）')
+    expect(prompt).toContain('`waw-stage-locate`')
   })
 
   it('agentsMdReminder 非空时注入全局规则段', async () => {

@@ -33,7 +33,8 @@
 ## 串行推进
 
 1. 创建后仅第 1 个 must-do 为 `in_progress`。
-2. 模型可见摘要只有 `currentTodo` + 进度（`plan_get` / `summaryForModel`）。
+2. 模型可见摘要只有 `currentTodo` + 进度（`plan_get` / `summaryForModel`）；`currentTodo` 带 `stage`（locate / implement / verify）与对应技能书 `skill`（`waw-stage-*`），模型用 `skill::read` 读当前阶段那一本。
+   旧 todo 没有 `stage` 时按 `scaffoldStep` 回退（`business/plans/plan-stages.ts`），旧数据无需迁移。
 3. `plan_update_todo` 可改正文标题与/或状态；完成当前项后自动下一项 `in_progress`。
 4. Run 结束时：若 **Goal 不续跑** 且 Plan 仍为 TODO 态 → 注入 continuation（仅当前项）再跑。
 

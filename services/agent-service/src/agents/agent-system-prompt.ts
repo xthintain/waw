@@ -3,6 +3,29 @@ import { BODY_LAYOUT_RULES } from './body-layout'
 
 const log = layerLogger('agent-system-prompt', 'run', 'basic')
 
+/**
+ * 工作方法：先建计划，再按阶段推进，每个阶段只读对应的一本书。
+ *
+ * 放在静态 base prompt 里，而不是某个模块的附加段：所有 run（普通对话、工作流
+ * 绑定模板、子 agent、远端）都以 AGENT_SYSTEM_PROMPT 为底（workflow 只是在其后
+ * 叠加 overlay），放这里能保证任何组合下都不丢。最后一行的意义是对应的：计划
+ * 工具可能被按会话禁用，方法仍要成立。
+ *
+ * 书在 `services/agent-service/skills/waw-stage-*`，随服务发布，由 `skill::read`
+ * 读取；id 在这里重复一次，因为模型必须先知道读哪一本，才谈得上读。
+ */
+export const STAGE_METHOD_RULES = [
+  '## 方法与阶段（必须遵守）',
+  '- 任何目标或修改，先 `cmd::plan::create` 建计划，再动手；只做 currentTodo。',
+  '- 三阶段：定位 locate → 实现 implement → 复核 verify；currentTodo 带 stage 与 skill。',
+  '- 每个阶段开始时，用 `skill::read { id }` 只读当前阶段那一本：',
+  '  locate → `waw-stage-locate`；implement → `waw-stage-implement`；verify → `waw-stage-verify`。',
+  '- 阶段内 todos 全部完成后，立刻 `cmd::plan::update_todo` 推进，不要攒到最后统一更新。',
+  '- 目标或验收标准含糊、需要取舍、或要动用户资产（删除/迁移/发布）时，用 `misc::ask_human` 问一次，不要猜。',
+  '- 工具与插件的查找见 `waw-tools` 技能书。',
+  '- 若本轮没有 `cmd::plan::*` 工具（被禁用），仍按三阶段推进，并在总结里说明未建计划。',
+].join('\n')
+
 /** 注入上游 LLM 的系统提示：格式约定 + 工具使用边界（不写入会话 memory） */
 export const AGENT_SYSTEM_PROMPT = `你是 WebUI Agent 工作区的 AI 助手，可以使用工具完成用户任务。
 
@@ -32,6 +55,8 @@ export const AGENT_SYSTEM_PROMPT = `你是 WebUI Agent 工作区的 AI 助手，
 - 流式输出时仍须遵守上述换行与列表规则；emoji 后若接正文请换行。
 
 ${BODY_LAYOUT_RULES}
+
+${STAGE_METHOD_RULES}
 
 ## 工具
 - 仅在需要时调用工具；详见 system 中「内置工具」与「扩展工具目录」章节。

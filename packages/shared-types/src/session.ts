@@ -74,6 +74,8 @@ export interface SessionGoal {
 export type SessionPlanKind = 'project' | 'feature' | 'problem'
 export type SessionPlanStatus = 'active' | 'paused' | 'done' | 'cleared'
 export type PlanTodoStatus = 'pending' | 'in_progress' | 'completed' | 'skipped'
+/** 计划三阶段：定位 → 实现 → 复核；每阶段对应一本随包技能书。 */
+export type PlanStage = 'locate' | 'implement' | 'verify'
 
 /** 有序必须完成项（权威在 .waw/plans，不进模型上下文） */
 export interface PlanTodoItem {
@@ -86,6 +88,11 @@ export interface PlanTodoItem {
   scaffoldStep: string
   /** plan.md 内锚点（标题 slug） */
   detailAnchor: string
+  /**
+   * 所属阶段。**可选**：本字段之前的旧计划、以及与 web 共享同一份 todos.json
+   * 的旧客户端都没有它，读取方须按 scaffoldStep 回退（见 plan-stages.stageOfTodo）。
+   */
+  stage?: PlanStage
 }
 
 export interface SessionPlan {

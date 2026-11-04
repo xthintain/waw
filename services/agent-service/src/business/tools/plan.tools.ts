@@ -34,7 +34,7 @@ export const PLAN_TOOL_NAMES = [...PLAN_MUTATING_TOOL_NAMES, 'cmd::plan::get'] a
 export const planCreateTool: ToolDefinition = {
   name: 'cmd::plan::create',
   description:
-    'Enter plan mode: create an ordered must-complete TODO plan (project|feature|problem). Requires HITL (30s auto-approve). Only currentTodo advances one-at-a-time. TODOs live on disk/UI — not in model context.',
+    'Enter plan mode: create an ordered must-complete TODO plan (project|feature|problem) with locate → implement → verify stages. Requires HITL (30s auto-approve). Only currentTodo advances one-at-a-time; read the stage book named in its `skill` field. TODOs live on disk/UI — not in model context.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -45,7 +45,7 @@ export const planCreateTool: ToolDefinition = {
     required: ['objective'],
   },
   usage:
-    '进入 plan 模式：创建有序必须完成 TODO 计划（project|feature|problem）。需 HITL（30s 自动同意）。一次只推进 currentTodo。',
+    '进入 plan 模式：创建有序必须完成 TODO 计划（project|feature|problem），含 locate → implement → verify 三阶段。需 HITL（30s 自动同意）。一次只推进 currentTodo；阶段书见其 skill 字段（skill::read）。',
   source: 'builtin',
 }
 

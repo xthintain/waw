@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type {
+  PlanStage,
   PlanTodoItem,
   PlanTodoStatus,
   SessionPlan,
@@ -12,6 +13,7 @@ import type {
 import type { ConversationMemory } from '../conversation-memory'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
 import { emitPlanUpdated } from '../plan-event-bus'
+import { stageOfTodo, stageSkillId } from './plan-stages'
 import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('session-plan', 'run', 'basic')
@@ -35,32 +37,42 @@ function slugify(title: string): string {
     .slice(0, 80)
 }
 
-type TemplateRow = { scaffoldStep: string; title: string }
+type TemplateRow = { scaffoldStep: string; title: string; stage: PlanStage }
 
+/**
+ * 三类计划的起始 TODO，按 locate → implement → verify 排序。
+ *
+ * stage 落在行上而不是读取时推导：模型可以改标题（editTodo 接受 title），
+ * 但这一行代表的步骤不变。没有 stage 的旧 todo 由 STAGE_BY_SCAFFOLD 回退。
+ */
 const TEMPLATES: Record<SessionPlanKind, TemplateRow[]> = {
   project: [
-    { scaffoldStep: 'gather-requirements', title: '采集主题与必须询问项' },
-    { scaffoldStep: 'freeze-decisions', title: '固化技术决策（门槛 Q71–Q74）' },
-    { scaffoldStep: 'write-principles', title: '写 docs/project-principles.md' },
-    { scaffoldStep: 'scaffold-dirs', title: '初始化目录与工程配置' },
-    { scaffoldStep: 'logging-baseline', title: '日志 / request id 骨架就位' },
-    { scaffoldStep: 'verify', title: '跑通最小闭环并记录验证' },
+    { scaffoldStep: 'gather-requirements', title: '采集主题与必须询问项', stage: 'locate' },
+    { scaffoldStep: 'freeze-decisions', title: '固化技术决策（门槛 Q71–Q74）', stage: 'locate' },
+    {
+      scaffoldStep: 'write-principles',
+      title: '写 docs/project-principles.md',
+      stage: 'implement',
+    },
+    { scaffoldStep: 'scaffold-dirs', title: '初始化目录与工程配置', stage: 'implement' },
+    { scaffoldStep: 'logging-baseline', title: '日志 / request id 骨架就位', stage: 'implement' },
+    { scaffoldStep: 'verify', title: '跑通最小闭环并记录验证', stage: 'verify' },
   ],
   feature: [
-    { scaffoldStep: 'clarify-scope', title: '明确目标、非目标、验收标准' },
-    { scaffoldStep: 'blast-radius', title: '影响面（谁依赖、改哪些层）' },
-    { scaffoldStep: 'write-plan', title: '分步实现计划（每步可验证）' },
-    { scaffoldStep: 'implement', title: '按计划实现' },
-    { scaffoldStep: 'test-verify', title: '测试与手动验收' },
-    { scaffoldStep: 'docs-sync', title: '同步规范/README（若决策变更）' },
+    { scaffoldStep: 'clarify-scope', title: '明确目标、非目标、验收标准', stage: 'locate' },
+    { scaffoldStep: 'blast-radius', title: '影响面（谁依赖、改哪些层）', stage: 'locate' },
+    { scaffoldStep: 'write-plan', title: '分步实现计划（每步可验证）', stage: 'locate' },
+    { scaffoldStep: 'implement', title: '按计划实现', stage: 'implement' },
+    { scaffoldStep: 'test-verify', title: '测试与手动验收', stage: 'verify' },
+    { scaffoldStep: 'docs-sync', title: '同步规范/README（若决策变更）', stage: 'verify' },
   ],
   problem: [
-    { scaffoldStep: 'reproduce', title: '稳定复现与现象记录' },
-    { scaffoldStep: 'hypothesize', title: '假设与排除顺序' },
-    { scaffoldStep: 'evidence', title: '收集证据（日志/代码路径）' },
-    { scaffoldStep: 'fix', title: '最小修复' },
-    { scaffoldStep: 'regression', title: '回归验证' },
-    { scaffoldStep: 'postmortem', title: '简要复盘' },
+    { scaffoldStep: 'reproduce', title: '稳定复现与现象记录', stage: 'locate' },
+    { scaffoldStep: 'hypothesize', title: '假设与排除顺序', stage: 'locate' },
+    { scaffoldStep: 'evidence', title: '收集证据（日志/代码路径）', stage: 'locate' },
+    { scaffoldStep: 'fix', title: '最小修复', stage: 'implement' },
+    { scaffoldStep: 'regression', title: '回归验证', stage: 'verify' },
+    { scaffoldStep: 'postmortem', title: '简要复盘', stage: 'verify' },
   ],
 }
 
@@ -86,6 +98,7 @@ function buildPlanMarkdown(opts: {
     lines.push(`## ${t.order}. ${t.title}`)
     lines.push('')
     lines.push(`- scaffoldStep: \`${t.scaffoldStep}\``)
+    lines.push(`- stage: \`${stageOfTodo(t)}\`（技能书 \`${stageSkillId(t)}\`）`)
     lines.push(`- mustComplete: ${t.mustComplete}`)
     lines.push(`- detailAnchor: \`${t.detailAnchor}\``)
     lines.push('')
@@ -147,6 +160,7 @@ export class SessionPlanService {
         status: (i === 0 ? 'in_progress' : 'pending') as PlanTodoStatus,
         scaffoldStep: r.scaffoldStep,
         detailAnchor,
+        stage: r.stage,
       }
     })
 
@@ -330,6 +344,10 @@ export class SessionPlanService {
               status: current.status,
               scaffoldStep: current.scaffoldStep,
               detailAnchor: current.detailAnchor,
+              // stage 与对应技能书：摘要是模型两轮之间唯一保证会看的地方，
+              // 所以方法跟着工作项走，而不只活在 system prompt 里。
+              stage: stageOfTodo(current),
+              skill: stageSkillId(current),
             }
           : null,
         planDir: plan.planDir,
@@ -517,10 +535,11 @@ export function buildPlanContinuationPrompt(plan: SessionPlan): string {
     lines.push(
       '',
       'Current todo (authoritative; do not invent other todos):',
-      `<current_todo id="${current.id}" order="${current.order}" scaffold="${current.scaffoldStep}" anchor="${current.detailAnchor}">`,
+      `<current_todo id="${current.id}" order="${current.order}" scaffold="${current.scaffoldStep}" stage="${stageOfTodo(current)}" skill="${stageSkillId(current)}" anchor="${current.detailAnchor}">`,
       current.title,
       '</current_todo>',
       '',
+      `Before working on it, call skill::read { id: "${stageSkillId(current)}" } if you have not read this stage's book in this session.`,
       'When this todo is finished, call plan_update_todo with its id and status "completed" (or "skipped").',
       'Do not work on later todos until the current one is closed. Full list lives in the Plan UI only.',
     )

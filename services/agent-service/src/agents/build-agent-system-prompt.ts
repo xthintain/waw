@@ -9,6 +9,7 @@ import {
 } from './builtin-tools-prompt'
 import { TURN_END_PROTOCOL_SECTION } from './turn-end-protocol'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
+import { formatSkillBooksSection } from './skill-books'
 import { buildSystemPromptForSession } from '../business/tools/workflow-session-tools'
 import { buildSessionTitleNudge } from '../business/tools/set-session-title.tool'
 import type { WorkflowFillSlot } from '../workflow/graph/fill-slots'
@@ -89,6 +90,7 @@ export async function buildAgentSystemPrompt(opts: BuildAgentSystemPromptOpts): 
     BUILTIN_TOOLS_USAGE_SECTION,
     formatBuiltinToolsUsage(opts.registry),
     formatBuiltinToolsCatalog(opts.registry, opts.toolSurface),
+    formatSkillBooksSection(),
     opts.toolSurface.formatCatalogForPrompt().trim(),
   ]
 
