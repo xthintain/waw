@@ -94,7 +94,10 @@ export function formatSkillPromptSection(statuses: ServerStatus[]): string {
     shown += 1
   }
   const hidden = books.length - shown
-  if (hidden > 0) lines.push(`- …另有 ${hidden} 个已安装 skill 未列出，可用 plugin::list 查看。`)
+  // No `plugin::list` here: that tool is desktop-only, while this index is
+  // injected in every mode. `skill::read` exists wherever the index does.
+  if (hidden > 0)
+    lines.push(`- …另有 ${hidden} 个已安装 skill 未列出，可用 skill::read 按 id 读取。`)
   return lines.join('\n')
 }
 

@@ -36,6 +36,7 @@ import { readProviders } from '../config/provider-choices.js'
 import type { CompositionMode, RuntimeConfig } from '../agent/composition.js'
 import { resolvePathAgainstRoots } from '../agent/tools/resolve-path.js'
 import type { PresentRequestWire } from '../plugin/present-contract.js'
+import { ensureBuiltinSkillBooks } from '../plugin-hub/skill-book/seed.js'
 
 /**
  * The result of a manual `/compact`. `note` is the one user-facing sentence;
@@ -45,6 +46,20 @@ import type { PresentRequestWire } from '../plugin/present-contract.js'
 export type { CompactOutcome, RunOptions, ResumeOutcome, RegenerateOutcome, Feed } from './types.js'
 export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } = {}): Feed {
   const cfg = config ?? loadConfig()
+  // The shipped skill books have to be on disk BEFORE the composition builds the
+  // plugin hub: the hub reads its declarations, and the prompt index advertises
+  // whatever it finds there. Seeding later would advertise next boot's books.
+  //
+  // A config without a skills directory or a plugin store is a hand-built one
+  // (tests, embedders) and gets nothing; a failure here must never cost the
+  // session, since a book is an aid, not a dependency.
+  if (cfg.skillsDir && cfg.plugins?.storePath) {
+    try {
+      ensureBuiltinSkillBooks({ skillsDir: cfg.skillsDir, storePath: cfg.plugins.storePath })
+    } catch {
+      /* best-effort: a read-only or missing skills dir is not a boot failure */
+    }
+  }
   // Runtime-switchable reasoning effort: the provider reads this through the
   // getter below, so a switch affects the very next request. It is the
   // PROCESS default; a conversation may carry its own (`state.reasoning`) and a

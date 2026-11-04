@@ -114,3 +114,70 @@ describe('PluginStore — a broken file must not break the CLI', () => {
     expect(new PluginStore(path).get('a')?.origin).toBe('config')
   })
 })
+
+describe('PluginStore — built-in and installed skill books', () => {
+  const book = (id: string, source: 'builtin' | 'github' = 'builtin'): PluginServer => ({
+    id,
+    name: id,
+    transport: 'file',
+    origin: 'skill',
+    skill: {
+      source,
+      ref: source === 'builtin' ? 'waw-tui/builtin' : `acme/${id}`,
+      files: ['SKILL.md'],
+    },
+  })
+
+  it('round-trips a built-in book, provenance included', () => {
+    const path = join(tmp(), 'plugins.json')
+    new PluginStore(path).upsert(book('waw-tools'))
+    expect(new PluginStore(path).get('waw-tools')?.skill).toMatchObject({
+      source: 'builtin',
+      ref: 'waw-tui/builtin',
+    })
+  })
+
+  it('still rejects an unknown provenance', () => {
+    const path = join(tmp(), 'plugins.json')
+    writeFileSync(
+      path,
+      JSON.stringify({
+        servers: [
+          {
+            id: 'x',
+            name: 'x',
+            transport: 'file',
+            origin: 'skill',
+            skill: { source: 'ftp', ref: 'r' },
+          },
+        ],
+      }),
+    )
+    expect(new PluginStore(path).list()).toEqual([])
+  })
+
+  it('ensureDeclaration writes a declaration without touching the off-decision', () => {
+    const path = join(tmp(), 'plugins.json')
+    // A parked book whose declaration has not been written yet — the state a
+    // first boot after switching it off would see.
+    writeFileSync(path, JSON.stringify({ servers: [], disabled: ['waw-tools'] }))
+    const a = new PluginStore(path)
+    expect(a.get('waw-tools')).toBeUndefined()
+
+    // The seeding path. `upsert` here would clear the decision and switch the
+    // user's parked book back on, every boot.
+    expect(a.ensureDeclaration(book('waw-tools'))).toBe(true)
+    const b = new PluginStore(path)
+    expect(b.get('waw-tools')).toBeDefined()
+    expect(b.disabledIds()).toEqual(['waw-tools'])
+  })
+
+  it('ensureDeclaration skips an identical declaration so boot does not rewrite the file', () => {
+    const path = join(tmp(), 'plugins.json')
+    const a = new PluginStore(path)
+    a.ensureDeclaration(book('waw-tools'))
+    const before = readFileSync(path, 'utf8')
+    expect(a.ensureDeclaration(book('waw-tools'))).toBe(false)
+    expect(readFileSync(path, 'utf8')).toBe(before)
+  })
+})

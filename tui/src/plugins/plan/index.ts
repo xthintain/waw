@@ -15,6 +15,7 @@
  */
 import type { BundledPlugin } from '../../plugin/bundled.js'
 import { PLAN_TOOL_NAMES, planTools } from './tools.js'
+import { createPlanNudgeStage } from './nudge.js'
 import { registerTools } from '../register-tools.js'
 
 export const planPlugin: BundledPlugin = {
@@ -25,8 +26,16 @@ export const planPlugin: BundledPlugin = {
       id: 'plan',
       summary:
         '计划模式：有序 must-complete TODO，只推进 currentTodo（cmd::plan::*）。关掉只是不再向模型提供这些工具；已有计划文件保留。',
-      owns: { tools: [...PLAN_TOOL_NAMES] },
+      owns: { tools: [...PLAN_TOOL_NAMES], pipelines: ['plan'] },
     })
+    // Non-blocking nudge when a file changes with no active plan. Installed under
+    // the module's own id so the loader takes it back on unload and
+    // `owns.pipelines` explains what it belongs to.
+    const nudge = createPlanNudgeStage(host.paths.workspaceRoot)
+    const inserted = api.modules.insertStage('toolCall', { id: 'plan', stage: nudge.stage })
+    if (!inserted.ok) {
+      throw new Error(`plan toolCall stage could not be installed: ${inserted.reason ?? 'unknown'}`)
+    }
     const registered = registerTools(
       host,
       planTools(host.paths.workspaceRoot, (plan, sessionId) =>

@@ -190,6 +190,12 @@ export class PluginHub {
     if (status.origin === 'config') {
       return { ok: false, reason: `"${id}" is declared in your config file — disable it instead` }
     }
+    // The same rule as a config declaration, for the same reason: a builtin book
+    // is re-asserted on the next boot, so "removed" would only mean "back
+    // tomorrow" — with the directory deleted in the meantime.
+    if (status.skill?.source === 'builtin') {
+      return { ok: false, reason: `"${id}" is a built-in skill — disable it instead` }
+    }
     this.teardown(id)
     // The functions go too. `teardown` deliberately keeps them — a reload or a
     // re-enable must find them again — but a REMOVED server is never coming back

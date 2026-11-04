@@ -13,6 +13,16 @@ export type PlanTodoStatus = 'pending' | 'in_progress' | 'completed' | 'skipped'
 export type PlanKind = 'project' | 'feature' | 'problem'
 export type PlanStatus = 'active' | 'paused' | 'done' | 'cleared'
 
+/**
+ * The three stages every todo moves through: understand, change, prove.
+ *
+ * Optional on a todo so plans written before this field existed — and plans the
+ * web runtime writes, which share this file layout but not this schema — keep
+ * loading unchanged. `stageOfTodo` in `plugins/plan/stages.ts` derives the stage
+ * from `scaffoldStep` when it is absent.
+ */
+export type PlanStage = 'locate' | 'implement' | 'verify'
+
 export type PlanTodo = {
   id: string
   order: number
@@ -21,6 +31,7 @@ export type PlanTodo = {
   status: PlanTodoStatus
   scaffoldStep: string
   detailAnchor: string
+  stage?: PlanStage
 }
 
 export type Plan = {

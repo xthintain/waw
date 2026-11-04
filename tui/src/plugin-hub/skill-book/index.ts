@@ -28,6 +28,16 @@ export { installSkill, slugify } from './install.js'
 export type { InstallDeps, InstalledSkill } from './install.js'
 export { removeSkillDir } from './remove.js'
 export {
+  BUILTIN_SKILL_IDS,
+  BUILTIN_SKILL_ID_SET,
+  BUILTIN_SKILLS_VERSION,
+  readBuiltinBooks,
+  resolveBuiltinSkillsSource,
+} from './builtin.js'
+export type { BuiltinBook, BuiltinSkillId } from './builtin.js'
+export { ensureBuiltinSkillBooks } from './seed.js'
+export type { SeedBuiltinDeps, SeedBuiltinResult } from './seed.js'
+export {
   formatSkillPromptSection,
   readSkillFile,
   SKILL_FILE_MAX_BYTES,

@@ -16,34 +16,51 @@ import {
   writePlan,
   type Plan,
   type PlanKind,
+  type PlanStage,
   type PlanTodo,
   type PlanTodoStatus,
 } from '../plan-goal/store.js'
+import { stageOfTodo, stageSkillId } from './stages.js'
 
-const TEMPLATES: Record<PlanKind, Array<{ scaffoldStep: string; title: string }>> = {
+/**
+ * The starting plan for each kind, ordered locate → implement → verify.
+ *
+ * The stage is carried on the row, not inferred at read time, because a row's
+ * title may be rewritten by the model (`update_todo` takes a title) while the
+ * step it stands for stays the same. `STAGE_BY_SCAFFOLD` in `stages.ts` is the
+ * fallback for todos that have no stage at all.
+ */
+const TEMPLATES: Record<
+  PlanKind,
+  Array<{ scaffoldStep: string; title: string; stage: PlanStage }>
+> = {
   project: [
-    { scaffoldStep: 'gather-requirements', title: '采集主题与必须询问项' },
-    { scaffoldStep: 'freeze-decisions', title: '固化技术决策（门槛 Q71–Q74）' },
-    { scaffoldStep: 'write-principles', title: '写 docs/project-principles.md' },
-    { scaffoldStep: 'scaffold-dirs', title: '初始化目录与工程配置' },
-    { scaffoldStep: 'logging-baseline', title: '日志 / request id 骨架就位' },
-    { scaffoldStep: 'verify', title: '跑通最小闭环并记录验证' },
+    { scaffoldStep: 'gather-requirements', title: '采集主题与必须询问项', stage: 'locate' },
+    { scaffoldStep: 'freeze-decisions', title: '固化技术决策（门槛 Q71–Q74）', stage: 'locate' },
+    {
+      scaffoldStep: 'write-principles',
+      title: '写 docs/project-principles.md',
+      stage: 'implement',
+    },
+    { scaffoldStep: 'scaffold-dirs', title: '初始化目录与工程配置', stage: 'implement' },
+    { scaffoldStep: 'logging-baseline', title: '日志 / request id 骨架就位', stage: 'implement' },
+    { scaffoldStep: 'verify', title: '跑通最小闭环并记录验证', stage: 'verify' },
   ],
   feature: [
-    { scaffoldStep: 'clarify-scope', title: '明确目标、非目标、验收标准' },
-    { scaffoldStep: 'blast-radius', title: '影响面（谁依赖、改哪些层）' },
-    { scaffoldStep: 'write-plan', title: '分步实现计划（每步可验证）' },
-    { scaffoldStep: 'implement', title: '按计划实现' },
-    { scaffoldStep: 'test-verify', title: '测试与手动验收' },
-    { scaffoldStep: 'docs-sync', title: '同步规范/README（若决策变更）' },
+    { scaffoldStep: 'clarify-scope', title: '明确目标、非目标、验收标准', stage: 'locate' },
+    { scaffoldStep: 'blast-radius', title: '影响面（谁依赖、改哪些层）', stage: 'locate' },
+    { scaffoldStep: 'write-plan', title: '分步实现计划（每步可验证）', stage: 'locate' },
+    { scaffoldStep: 'implement', title: '按计划实现', stage: 'implement' },
+    { scaffoldStep: 'test-verify', title: '测试与手动验收', stage: 'verify' },
+    { scaffoldStep: 'docs-sync', title: '同步规范/README（若决策变更）', stage: 'verify' },
   ],
   problem: [
-    { scaffoldStep: 'reproduce', title: '稳定复现与现象记录' },
-    { scaffoldStep: 'hypothesize', title: '假设与排除顺序' },
-    { scaffoldStep: 'evidence', title: '收集证据（日志/代码路径）' },
-    { scaffoldStep: 'fix', title: '最小修复' },
-    { scaffoldStep: 'regression', title: '回归验证' },
-    { scaffoldStep: 'postmortem', title: '简要复盘' },
+    { scaffoldStep: 'reproduce', title: '稳定复现与现象记录', stage: 'locate' },
+    { scaffoldStep: 'hypothesize', title: '假设与排除顺序', stage: 'locate' },
+    { scaffoldStep: 'evidence', title: '收集证据（日志/代码路径）', stage: 'locate' },
+    { scaffoldStep: 'fix', title: '最小修复', stage: 'implement' },
+    { scaffoldStep: 'regression', title: '回归验证', stage: 'verify' },
+    { scaffoldStep: 'postmortem', title: '简要复盘', stage: 'verify' },
   ],
 }
 
@@ -122,10 +139,15 @@ function summaryForModel(plan: Plan | null): Record<string, unknown> {
             status: current.status,
             scaffoldStep: current.scaffoldStep,
             detailAnchor: current.detailAnchor,
+            // The stage and the book to read for it: the summary is the one place
+            // the model is guaranteed to look between turns, so the method rides
+            // along with the work item instead of living only in the prompt.
+            stage: stageOfTodo(current),
+            skill: stageSkillId(current),
           }
         : null,
       planDir: plan.planDir,
-      hint: 'Work only on currentTodo. Mark it completed via plan_update_todo, then the next item is assigned. Full TODO list is in the Plan UI — do not paste into chat.',
+      hint: 'Work only on currentTodo. Mark it completed via cmd::plan::update_todo, then the next item is assigned. Full TODO list is in the Plan UI — do not paste into chat.',
     },
   }
 }
@@ -148,7 +170,7 @@ export function planTools(
       {
         name: 'cmd::plan::create',
         description:
-          'Enter plan mode: create an ordered must-complete TODO plan (project|feature|problem). Requires HITL (30s auto-approve). Only currentTodo advances one-at-a-time. TODOs live on disk/UI — not in model context.',
+          'Enter plan mode: create an ordered must-complete TODO plan (project|feature|problem) with locate → implement → verify stages. Do this before any change. Only currentTodo advances one-at-a-time; read the stage book named in its `skill` field. TODOs live on disk/UI — not in model context.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -159,7 +181,7 @@ export function planTools(
           required: ['objective'],
         },
         usage:
-          '进入 plan 模式：创建有序必须完成 TODO 计划（project|feature|problem）。需 HITL（30s 自动同意）。一次只推进 currentTodo。',
+          '进入 plan 模式：创建有序必须完成 TODO 计划（project|feature|problem），含 locate → implement → verify 三阶段。动手前先调用。一次只推进 currentTodo，阶段书见其 skill 字段。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -189,6 +211,7 @@ export function planTools(
             status: i === 0 ? 'in_progress' : 'pending',
             scaffoldStep: row.scaffoldStep,
             detailAnchor: slugify(`${order}-${row.title}`),
+            stage: row.stage,
           }
         })
         const now = new Date().toISOString()

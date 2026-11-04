@@ -13,6 +13,7 @@ import { parseClawhubRef, parseGithubRef } from './refs.js'
 import { downloadGithubZip } from './github.js'
 import { downloadClawhubZip, fetchClawhubMeta, selectBook } from './clawhub.js'
 import { parseSkillFrontmatterText } from './frontmatter.js'
+import { BUILTIN_SKILL_ID_SET } from './builtin.js'
 import { SKILL_FILES_MAX } from './types.js'
 import type { SkillInstallRequest, SkillInstallResult, SkillSource } from './types.js'
 import type { PluginServer } from '../types.js'
@@ -57,6 +58,13 @@ export async function installSkill(
   const name = (req.name?.trim() || frontmatter?.name || fallback).trim()
   const id = slugify(name)
   if (!id) throw new Error(`无法从名称推导安装 id：${name}`)
+
+  // A shipped book's id is program-owned even if the user deleted its directory:
+  // writing one there would be silently replaced on the next boot, and the market
+  // would be stealing a name the prompt index already means.
+  if (BUILTIN_SKILL_ID_SET.has(id)) {
+    throw new Error(`"${id}" 是内置 skill 的 id，请换一个名字安装`)
+  }
 
   const collision = deps.hub.listServers().find((s) => s.id === id || s.name === name)
   if (collision) {

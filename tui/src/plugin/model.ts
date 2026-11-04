@@ -134,8 +134,8 @@ export interface ServerRow {
   /** `skill` for an installed skill book (zero tools), `mcp` for everything else. */
   kind?: 'mcp' | 'skill'
   description?: string
-  /** Provenance of a skill book. */
-  source?: 'github' | 'clawhub'
+  /** Provenance of a skill book. `builtin` ships with the program. */
+  source?: 'github' | 'clawhub' | 'builtin'
   ref?: string
   /** How many files the book holds — what the UI shows instead of a tool count. */
   files?: number

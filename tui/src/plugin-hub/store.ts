@@ -39,7 +39,7 @@ export function parseSkillBookMeta(raw: unknown): SkillBookMeta | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
   const source = r.source
-  if (source !== 'github' && source !== 'clawhub') return null
+  if (source !== 'github' && source !== 'clawhub' && source !== 'builtin') return null
   const ref = typeof r.ref === 'string' ? r.ref.trim() : ''
   if (!ref) return null
   const text = (key: string): string | undefined => {
@@ -203,6 +203,23 @@ export class PluginStore {
     if (enabled === false) this.disabled.add(server.id)
     else this.disabled.delete(server.id)
     this.persist()
+  }
+
+  /**
+   * Ensure a declaration exists WITHOUT changing the off-decision.
+   *
+   * `upsert` routes `enabled` and treats an absent flag as "on", so using it to
+   * re-assert a program-provided book on every boot would silently re-enable one
+   * the user parked. Identical declarations are skipped so boot does not rewrite
+   * `plugins.json` for nothing.
+   */
+  ensureDeclaration(server: PluginServer): boolean {
+    const { enabled: _ignored, ...declaration } = server
+    const current = this.servers.get(server.id)
+    if (current && JSON.stringify(current) === JSON.stringify(declaration)) return false
+    this.servers.set(server.id, declaration)
+    this.persist()
+    return true
   }
 
   /**

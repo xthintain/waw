@@ -36,6 +36,13 @@ describe('formatSkillPromptSection', () => {
     expect(text).toContain('pdf (id: pdf) — pdf book [clawhub]')
   })
 
+  it('labels a shipped book as builtin, so the model knows it is not the user’s', () => {
+    const text = formatSkillPromptSection([
+      status('waw-tools', { skill: { source: 'builtin', ref: 'waw-tui/builtin' } }),
+    ])
+    expect(text).toContain('waw-tools (id: waw-tools) [builtin]')
+  })
+
   it('omits disabled books', () => {
     const text = formatSkillPromptSection([status('pdf'), status('parked', { enabled: false })])
     expect(text).toContain('pdf')

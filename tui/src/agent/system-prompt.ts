@@ -3,7 +3,6 @@ import { platformName, resolveShellTarget, shellHint, type ShellTarget } from '.
 
 export interface SystemPromptCtx {
   workspaceRoot: string
-  toolNames?: string[]
   /** The shell in force. Defaults to what the environment resolves to. */
   shell?: ShellTarget
 }
@@ -70,6 +69,33 @@ export const RENDER_HINTS = [
 ]
 
 /**
+ * The working method: plan first, then one stage at a time, reading only the
+ * book for the stage in front of you.
+ *
+ * STATIC, not a plugin prompt section. A remote-workspace run rebuilds the
+ * prompt from its own base and injects ONLY the skills section
+ * (`composition.ts`), so anything a module contributes would vanish there — and
+ * this is the rule that has to survive every composition. The last line is the
+ * counterpart of that: the plan module can be switched off, and the method must
+ * still make sense when its tools are gone.
+ *
+ * The books are `waw-stage-*` in `tui/skills/`, seeded into the user's skills
+ * directory at boot. Their ids are repeated here because the model has to know
+ * WHICH book to read before it has read anything.
+ */
+export const STAGE_METHOD_RULES = [
+  '## 方法与阶段（必须遵守）',
+  '- 任何目标或修改，先 cmd::plan::create 建计划，再动手；只做 currentTodo。',
+  '- 三阶段：定位 locate → 实现 implement → 复核 verify；currentTodo 带 stage。',
+  '- 每个阶段开始时，用 skill::read { id } 只读当前阶段那一本：',
+  '  locate → waw-stage-locate；implement → waw-stage-implement；verify → waw-stage-verify。',
+  '- 阶段内 todos 全部完成后，立刻 cmd::plan::update_todo 推进，不要攒到最后统一更新。',
+  '- 目标或验收标准含糊、需要取舍、或要动用户资产（删除/迁移/发布）时，用 misc::ask_human 问一次，不要猜。',
+  '- 工具与插件的查找见 waw-tools；写/装插件见 waw-plugins。',
+  '- 若本轮没有 cmd::plan::* 工具（模块被关），仍按三阶段推进，并在总结里说明未建计划。',
+]
+
+/**
  * Dialogue contract: mid-run is tools-only; the only body text is the final
  * three-part note. File-change deltas are injected by the runtime before that
  * note — the model must not invent them.
@@ -99,22 +125,23 @@ export const BODY_LAYOUT_RULES = [
   '- 章节顺序：结论 → 依据/数据（「标签：值」或列表）→ 做法（步骤/清单）→ 参考（代码）→ 来源。',
   '- 标题最多两级：`##` 章节、`###` 子节；第一个标题就是结论所在的章节。',
   '- 一段一意：超过四行就换段，段间空一行，段首不缩进。',
-  '- 对比数据用「标签：值」或列表，不要用 Markdown 表格（终端不渲染）。',
+  '- 对比数据用「标签：值」或列表。',
   '- 流程与层级用一层缩进列表表达，不要用 ASCII 箭头画图。',
   '- 中文不用斜体；中英文、数字与汉字之间各留一个空格。',
 ]
 
 export function buildSystemPrompt(ctx: SystemPromptCtx): string {
   const target = ctx.shell ?? resolveShellTarget()
-  const tools =
-    ctx.toolNames?.join('、') ??
-    'shell::exec、fs::read_file、fs::write_file、misc::echo、misc::ask_human'
   return [
     'You are a terminal CLI agent (waw-tui). Reply concisely. Use the provided tools when they help.',
     environmentLine(target),
-    `可用工具：${tools}。`,
+    // The tool list itself is the `tools[]` array on every request — pasting the
+    // names here too (the desktop surface has ~80) was paying for them twice and
+    // going stale whenever a module was switched off.
+    '工具见 tools[]；外部工具先 tool::search 再 tool::load；插件契约 plugin::help；技能书 skill::read。',
     ...toolRules(target),
     `工作区根：${ctx.workspaceRoot}。`,
+    ...STAGE_METHOD_RULES,
     ...DIALOGUE_OUTPUT_RULES,
     ...BODY_LAYOUT_RULES,
     ...RENDER_HINTS,

@@ -12,6 +12,7 @@ import { registerEchoTool } from './tools/echo.js'
 import { registerAskHumanTool } from './tools/ask-human.js'
 import { registerToolSearchLoadTools } from './tools/tool-search-load.js'
 import { registerPluginHelpTool } from './tools/plugin-help.js'
+import { registerSkillReadTool } from './tools/skill-read.js'
 import { createDesktopToolPorts } from './desktop-ports/create.js'
 import { registerDesktopBuiltinTools } from './tools/desktop/register.js'
 import { buildSystemPrompt } from './system-prompt.js'
@@ -495,7 +496,6 @@ export function createComposition(
       const basePrompt = buildSystemPrompt({
         workspaceRoot,
         shell: resolveShellTarget(),
-        toolNames: registry.list().map((t) => t.name),
       })
       const systemPrompt = input.system?.trim()
         ? `${basePrompt}\n\n${input.system.trim()}`
@@ -610,6 +610,13 @@ export function createComposition(
     registerAskHumanTool(registry)
     registerToolSearchLoadTools((def, handler) => registry.register(def, handler), plugins)
     registerPluginHelpTool((def, handler) => registry.register(def, handler), plugins)
+    // The prompt index advertises skill books in every mode, so the tool that
+    // opens them has to exist in every mode. Reading is local even when the
+    // shell/fs tools run remotely.
+    registerSkillReadTool((def, handler) => registry.register(def, handler), {
+      skillsDir: config.skillsDir,
+      hub: plugins,
+    })
   }
 
   const md = collectAgentsMd(config.workspaceRoot)
@@ -620,7 +627,6 @@ export function createComposition(
   const systemPrompt = buildSystemPrompt({
     workspaceRoot: config.workspaceRoot,
     shell: resolveShellTarget(),
-    toolNames: registry.list().map((t) => t.name),
   })
   // Through the PROMPT PIPELINE, so a plugin can add or drop sections and the
   // `prompt` module's switch still means something: with it off the project block
@@ -675,7 +681,6 @@ export function createComposition(
         ? buildSystemPrompt({
             workspaceRoot: effectiveRoot,
             shell: resolveShellTarget(),
-            toolNames: registry.list().map((t) => t.name),
           })
         : systemPrompt
       // Skills are local resources: `skill::read` runs here even when the shell

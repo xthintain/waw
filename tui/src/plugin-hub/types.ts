@@ -98,9 +98,19 @@ export interface PluginServer {
   skill?: SkillBookMeta
 }
 
+/**
+ * Where a skill book came from.
+ *
+ * Deliberately NOT `SkillSource`: that union is the install channels
+ * (`installSkill` branches on it and treats `clawhub` as non-null), and a
+ * program-provided book never travels through them. Widening it there would put
+ * a `builtin` request on a code path that asserts a ClawHub ref exists.
+ */
+export type SkillBookSource = 'github' | 'clawhub' | 'builtin'
+
 /** Provenance of an installed skill book. */
 export interface SkillBookMeta {
-  source: 'github' | 'clawhub'
+  source: SkillBookSource
   /** Canonical ref: `owner/repo[/subdir][@ref]` or `owner/slug`. */
   ref: string
   version?: string

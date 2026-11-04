@@ -190,6 +190,50 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 
 > **shell 的 fail-fast 语义（设计如此，不是丢错误）**：`shell::exec` 的 pwsh 前导设了 `$ErrorActionPreference = 'Stop'`，所以**第一个出错的 cmdlet 就中止脚本**，后面的语句不会执行（退出码非 0，错误本身照常展示）。多步命令要"出错继续"，自己写 `-ErrorAction Continue`。
 
+## 工作方法与内置技能书
+
+**先建计划，再按三阶段推进**——这条规则写在静态 base prompt（`STAGE_METHOD_RULES`，
+`agent/system-prompt.ts`），而不是某个模块的 prompt section：远程工作区的 run 只注入
+`skills` 这一节，模块 section 会被丢掉，方法段必须活下来。它由三件东西落地：
+
+| 件         | 在哪                                                                               | 管什么                                                  |
+| ---------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| 计划任务   | `cmd::plan::create`（`plugins/plan/`），落 `<workspace>/.waw/plans/<session>.json` | 每项 todo 带 `stage`：`locate` → `implement` → `verify` |
+| 阶段技能书 | `tui/skills/waw-stage-{locate,implement,verify}/SKILL.md`                          | 该阶段做什么、产出什么、何时问用户、出口条件            |
+| 即时推进   | `cmd::plan::update_todo` 的返回摘要 + pursuit 续跑提示                             | 每次返回都带 `currentTodo.stage` 与 `currentTodo.skill` |
+
+模型在每个阶段**起点自己读一本**（`skill::read { id }`），不是一次性灌进 prompt。`summaryForModel`
+的 `currentTodo` 因此是方法的载体：关掉一个 locate todo 的那次返回里，`skill` 已经变成
+`waw-stage-implement`，模型不需要猜自己在哪一阶段。旧计划（没有 `stage` 字段，或由 web 端写入）
+由 `plugins/plan/stages.ts` 的 `stageOfTodo` 按 `scaffoldStep` 推导，未知步骤回落到 locate。
+
+**无计划时的非阻断提示**：plan 模块在 `toolCall` 流水线上装了一个阶段（`plugins/plan/nudge.ts`），
+文件被改（`cmd::apply_patch` / `fs::apply_patch` / `fs::write_file`）且当前没有 `active` 计划时，
+在该工具结果后追加一行 `[建议] 本次修改尚未建立计划任务；按方法先 cmd::plan::create。`
+它是**建议不是闸**：结果仍然成功（不改 `isError`），每个会话最多提示一次；plan 模块关掉时
+阶段随 `owns.pipelines` 一起消失。
+
+### 五本内置书
+
+| id                    | 内容                                                                 |
+| --------------------- | -------------------------------------------------------------------- |
+| `waw-tools`           | 工具怎么找、怎么选、怎么调用：内置 vs 外部 vs 技能书的分工           |
+| `waw-plugins`         | 怎么写一个插件或技能书，怎么装、怎么验证（先 `plugin::help` 拿契约） |
+| `waw-stage-locate`    | 定位：目标/非目标、验收标准、影响面、证据；本阶段不改实现代码        |
+| `waw-stage-implement` | 实现：入口条件、方案取舍、最小改动、每步可验证                       |
+| `waw-stage-verify`    | 复核：代码审验（diff/边界/分层/lint+test）+ 真实 run 复核            |
+
+它们以 Markdown 随包发布（`tui/skills/`，`tsc` 不复制，靠 `package.json` 向上定位），启动时由
+`ensureBuiltinSkillBooks()` 播种到 `<skillsDir>/`（`TUI_CONFIG_DIR` 默认的 `skills/`）：
+
+- 目标目录不存在 → 先写 `.incoming/` 再整目录 `rename`，最后写 `.builtin.json` 标记；
+- 目录存在但没有标记 → 视为**用户自己装的同名书**，文件与声明都不碰；
+- 标记版本旧 → 原子覆盖 `SKILL.md` 并重写标记（`BUILTIN_SKILLS_VERSION` 是手写常量，不用包版本——开发期不 bump 版本）；
+- 声明走 `PluginStore.ensureDeclaration`（**不是** `upsert`）：它只写声明、不碰「关掉」这个决定，否则每次启动都会把用户关掉的书重新打开；
+- 内置书**不能卸载**（`removeServer` 拒绝，`installSkill` 也拒绝装到这些 id 上），只能用 `d` 关掉；关掉的书照常播种与声明，只是不再出现在 prompt 索引里。
+
+播种失败（源目录缺失、技能目录不可写）只跳过那一本，不阻断启动。
+
 ## 远端 agent（TUI host 作为控制面）
 
 web 平台的远端 agent 逆连 `ws://…/remote-agent`；TUI 的 host 是普通 HTTP 服务，所以同一套
@@ -231,15 +275,18 @@ waw-remote-agent --daemon --workspace /srv/app --token secret --agent-id pod-a \
 
 ## 环境变量
 
-| 变量                       | 说明                                                                             | 默认         |
-| -------------------------- | -------------------------------------------------------------------------------- | ------------ |
-| `TUI_CONFIG_DIR`           | 用户级配置目录                                                                   | `~/.waw/tui` |
-| `WAW_LLM_*`                | LLM 配置（见上，7 个）                                                           | —            |
-| `WAW_WS_ROOT`              | shell 工作区根（缺省进程 cwd）                                                   | 进程 cwd     |
-| `WAW_SHELL_EXECUTABLE`     | 指定 shell：名字（`pwsh`/`cmd`/`bash`/`sh`/`zsh`）或绝对路径；**两个平台都生效** | 平台默认     |
-| `WAW_PWSH_PATH`            | 仅 Windows：指定 pwsh 可执行路径（排空 PATH 依赖场景）                           | PATH 解析    |
-| `WAW_TURN_END_*`           | 结束契约标记（`_TAG`/`_JSON`/`_SIG`），由 `lib/turn-end.ts` 读取                 | 内置默认     |
-| `WAW_TUI_REMOTE_HUB_TOKEN` | 远端控制面的 bearer token；未设置时 `/remote/agents/*` 只接受 loopback           | —            |
+| 变量                         | 说明                                                                             | 默认                 |
+| ---------------------------- | -------------------------------------------------------------------------------- | -------------------- |
+| `TUI_CONFIG_DIR`             | 用户级配置目录                                                                   | `~/.waw/tui`         |
+| `WAW_LLM_*`                  | LLM 配置（见上，7 个）                                                           | —                    |
+| `WAW_WS_ROOT`                | shell 工作区根（缺省进程 cwd）                                                   | 进程 cwd             |
+| `WAW_TUI_SKILLS_DIR`         | 技能书目录（`skill::read` / prompt 索引都读它）                                  | `<configDir>/skills` |
+| `WAW_TUI_BUILTIN_SKILLS_DIR` | 内置书的**源**目录（测试 / 打包时覆盖包内 `tui/skills`）                         | 包根 `skills/`       |
+| `WAW_TUI_HOST_PORT`          | `pnpm --filter @waw/tui host` 的端口                                             | `5191`               |
+| `WAW_SHELL_EXECUTABLE`       | 指定 shell：名字（`pwsh`/`cmd`/`bash`/`sh`/`zsh`）或绝对路径；**两个平台都生效** | 平台默认             |
+| `WAW_PWSH_PATH`              | 仅 Windows：指定 pwsh 可执行路径（排空 PATH 依赖场景）                           | PATH 解析            |
+| `WAW_TURN_END_*`             | 结束契约标记（`_TAG`/`_JSON`/`_SIG`），由 `lib/turn-end.ts` 读取                 | 内置默认             |
+| `WAW_TUI_REMOTE_HUB_TOKEN`   | 远端控制面的 bearer token；未设置时 `/remote/agents/*` 只接受 loopback           | —                    |
 
 > ⚠️ 旧文档列的 `TUI_LOG_FILE` / `WAW_SHELL_POLICY` / 其余 `LOG_*` **在当前 `config/index.ts` 中不存在**（`TUI_LOG_FILE` 与 `WAW_SHELL_POLICY` grep 命中为零），尚未确认是随推倒重建一并移除还是待恢复——**以代码为准**。
 
@@ -313,7 +360,7 @@ tui/test/       渲染与集成测试（app.render / components / stream / hitl-
 tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / config/*）
 ```
 
-### 内置工具面（v1，共 5 个）
+### 内置工具面（v1，共 9 个）
 
 | 工具              | 说明                                                                       |
 | ----------------- | -------------------------------------------------------------------------- |
@@ -322,6 +369,10 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 | `fs::write_file`  | 写文件（默认创建父目录；围栏同上）                                         |
 | `misc::echo`      | stub 演示用（真实模型下无意义，保留演示工具循环 UI）                       |
 | `misc::ask_human` | 向用户提问（HITL，runner 拦截为 hitl 事件）                                |
+| `tool::search`    | 外部工具简报（插件 / MCP 的工具，按关键词）                                |
+| `tool::load`      | 载入某个外部工具的完整 schema 并准入本次运行                               |
+| `plugin::help`    | 插件生态的接入契约与最小骨架（与 `/plugins` 的 `h` 同一份文本）            |
+| `skill::read`     | 读已安装技能书（内置 / GitHub / ClawHub），默认读 `SKILL.md`               |
 
 **插件/扩展接口**：两条路。① **工具**：`composition.registry.register(def, handler)`（`ToolRegistry` 即扩展点），对模型可见的广告面由 `RunToolSurface` 控制（内置工具始终完整 schema）；外部的走 `plugin-hub/`，模型经 `tool::search` → `tool::load` 取用。② **UI**：`tui/src/plugin/`，插件模块经 `api.mount()` 挂 `panel`/`topbar`/`overlay` 并自报生命周期，宿主只按报告渲染；加载器与 API 见「插件」一节。
 
@@ -392,7 +443,7 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 
 ## 已知边界（v1）
 
-- 内置工具面 5 个（shell::exec / fs::read_file / fs::write_file / misc::echo / misc::ask_human）+ 3 个元工具（`tool::search` / `tool::load` 通向插件 / MCP 的工具；`plugin::help` 讲插件生态本身怎么写）；`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输。其余工具族（web-search、e2b、browser-use、workflow…）、npm 市场安装、skill（frontmatter）类型、以及从 claude mcpServers / codex TOML 的**导入器**（`origin: 'import'` 目前只是类型）仍不支持。
+- 内置工具面 9 个（5 个执行面 + `tool::search` / `tool::load` / `plugin::help` / `skill::read` 四个元工具）；`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输，`file` 传输即技能书（`SKILL.md`，只读不提供工具）。其余工具族（web-search、e2b、browser-use、workflow…）、npm 市场安装、以及从 claude mcpServers / codex TOML 的**导入器**（`origin: 'import'` 目前只是类型）仍不支持。
 - UI 插件的界面只出现在停靠面板 / 顶栏挂件 / overlay 三种槽位里，**不进对话正文**（StreamBlock 没有 plugin 类型）；插件输出的正文只有加载失败提示（meta 块）。
 - MCP 服务器的 `pids` 列恒为空：SDK 把子进程句柄藏在 transport 私有字段里，hub 报 `pids: []` 而不是去戳私有 API。UI 插件自己 spawn 的子进程可以自己上报。
 - **上下文压缩**（`agent/context-summary.ts` + `feed/feed.ts` + runner）已与 web agent 对齐：超过 `contextTokens × 阈值`（默认 85%）时，后台用当前模型生成 ≤10k tokens 摘要，**不阻塞本轮**；下一轮以「`[上下文压缩]` 摘要 + 最近消息」继续。摘要失败/20s 超时回落抽取式摘要；上下文到窗口 **90%** 时 runner 在 run 内同步压缩并继续本轮（每 run 最多 3 次，降幅 <5% 停手）。`compaction` 模块关闭时全部停用；无 key / stub 会话只走同步抽取式。压缩提示带 `metaKind:'compaction'` 并写出前后 token 数（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。

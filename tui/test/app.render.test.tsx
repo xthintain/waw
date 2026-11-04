@@ -58,7 +58,7 @@ describe('App renders (design board chrome + stream)', () => {
     expect(frame).toContain('/new')
   })
 
-  it('/plugins opens the registry overlay (empty registry in a real run)', async () => {
+  it('/plugins opens the registry overlay (lists the shipped skill books)', async () => {
     const { lastFrame, stdin, unmount } = render(<App />)
     stdin.write('/plugins')
     // Let ink settle the palette before Enter, else the return coalesces into
@@ -70,11 +70,12 @@ describe('App renders (design board chrome + stream)', () => {
     const frame = lastFrame()
     unmount()
     expect(ok).toBe(true)
-    // With no demo plugin any real run has an empty ecosystem. The copy names
-    // plugins generally now, not just mounted UIs: the registry lists tool
-    // servers too, and "no plugins mounted" would be a lie on a screen that is
-    // legitimately showing a server which mounts nothing.
-    expect(frame).toContain('(no plugins)')
+    // The one thing a real run is guaranteed to have is the shipped skill books:
+    // they are seeded into the config dir at boot and listed here like any other
+    // file-transport server. Their presence is also what proves the seeder ran
+    // before the hub was built.
+    expect(frame).toContain('waw-tools')
+    expect(frame).toContain('file')
   })
 
   it('a second submit while running routes to feed.queue, not a fresh run', async () => {

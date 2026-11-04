@@ -7,7 +7,10 @@ describe('buildSystemPrompt', () => {
   it('mentions the workspace root and tool rules', () => {
     const p = buildSystemPrompt({ workspaceRoot: 'D:/ws' })
     expect(p).toContain('D:/ws')
-    expect(p).toContain('shell::exec')
+    // The tool list is the request's own `tools[]`; the prompt points at it
+    // rather than printing a second copy that goes stale per composition.
+    expect(p).toContain('tools[]')
+    expect(p).not.toContain('可用工具：')
   })
 
   // The prompt is the model's only source of truth about what syntax to write, so a
@@ -45,9 +48,32 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('结论先行')
     expect(p).toContain('标题最多两级')
     expect(p).toContain('一段一意')
-    // The terminal cannot draw them, so the contract must not ask for them.
-    expect(p).toContain('不要用 Markdown 表格')
     expect(p).toContain('不要用 ASCII 箭头')
+    // The terminal cannot draw tables, so the contract says so — ONCE. It used to
+    // appear in both the render hints and the layout rules, which is two lines of
+    // prompt saying one thing.
+    expect(p.match(/Markdown 表格/g) ?? []).toHaveLength(1)
+  })
+
+  it('states the plan-first method and names exactly one book per stage', () => {
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(p).toContain('cmd::plan::create')
+    expect(p).toContain('只做 currentTodo')
+    expect(p).toContain('waw-stage-locate')
+    expect(p).toContain('waw-stage-implement')
+    expect(p).toContain('waw-stage-verify')
+    // Immediate advancement, not a batch at the end of the work.
+    expect(p).toContain('立刻 cmd::plan::update_todo')
+    // The method must survive a composition with the plan module switched off.
+    expect(p).toContain('若本轮没有 cmd::plan::* 工具')
+  })
+
+  it('points at the plugin and skill entry points without pasting their catalogues', () => {
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(p).toContain('tool::search')
+    expect(p).toContain('tool::load')
+    expect(p).toContain('plugin::help')
+    expect(p).toContain('skill::read')
   })
 
   it('requires the three-part end note and forbids mid-run body text', () => {

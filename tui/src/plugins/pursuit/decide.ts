@@ -14,6 +14,7 @@
  * `round - 1`; that keeps the ceilings below comparable with the web ones.
  */
 import type { Goal, GoalPursuitPhase, Plan, PlanTodo } from '../plan-goal/store.js'
+import { stageOfTodo, stageSkillId } from '../plan/stages.js'
 
 export const MAX_GOAL_ITERATIONS = 30
 export const MAX_PLAN_ITERATIONS = 40
@@ -74,18 +75,20 @@ export function buildPlanContinuationPrompt(plan: Plan): string {
     `Progress: ${done}/${must.length} must-complete items closed.`,
   ]
   if (current) {
+    const stage = stageOfTodo(current)
     lines.push(
       '',
       'Current todo (authoritative; do not invent other todos):',
-      `<current_todo id="${current.id}" order="${current.order}" scaffold="${current.scaffoldStep}" anchor="${current.detailAnchor}">`,
+      `<current_todo id="${current.id}" order="${current.order}" scaffold="${current.scaffoldStep}" stage="${stage}" anchor="${current.detailAnchor}">`,
       current.title,
       '</current_todo>',
       '',
-      'When this todo is finished, call plan_update_todo with its id and status "completed" (or "skipped").',
+      `If you have not read this stage's book in this session, do it first: skill::read with id "${stageSkillId(current)}".`,
+      'When this todo is finished, call cmd::plan::update_todo with its id and status "completed" (or "skipped").',
       'Do not work on later todos until the current one is closed. Full list lives in the Plan UI only.',
     )
   } else {
-    lines.push('', 'No current todo — call plan_get; if the plan is done, stop.')
+    lines.push('', 'No current todo — call cmd::plan::get; if the plan is done, stop.')
   }
   return lines.join('\n')
 }

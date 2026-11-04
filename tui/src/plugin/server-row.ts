@@ -24,7 +24,7 @@ export function toServerRow(s: {
   origin: string
   error?: string
   skill?: {
-    source: 'github' | 'clawhub'
+    source: 'github' | 'clawhub' | 'builtin'
     ref: string
     description?: string
     files?: string[]

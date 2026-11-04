@@ -10,6 +10,7 @@ import {
   mustCompleteAllDone,
 } from './decide.js'
 import type { Goal, Plan, PlanTodo } from '../plan-goal/store.js'
+import { PLAN_TOOL_NAMES } from '../plan/tools.js'
 
 const NOW = '2026-10-27T00:00:00.000Z'
 
@@ -136,7 +137,33 @@ describe('plan pursuit', () => {
     expect(step.prompt).toBe(buildPlanContinuationPrompt(p))
     expect(step.prompt).toContain('事项 b')
     expect(step.prompt).toContain('Progress: 1/2')
-    expect(step.prompt).toContain('plan_update_todo')
+    expect(step.prompt).toContain('cmd::plan::update_todo')
+  })
+
+  it('names the current stage and the one book to read for it', () => {
+    const p = plan([
+      { ...todo('a', 1, 'in_progress'), scaffoldStep: 'implement', stage: 'implement' },
+    ])
+    const prompt = buildPlanContinuationPrompt(p)
+    expect(prompt).toContain('stage="implement"')
+    expect(prompt).toContain('"waw-stage-implement"')
+  })
+
+  it('derives the stage for a todo written before the field existed', () => {
+    const p = plan([{ ...todo('a', 1, 'in_progress'), scaffoldStep: 'fix' }])
+    const prompt = buildPlanContinuationPrompt(p)
+    expect(prompt).toContain('stage="implement"')
+    expect(prompt).toContain('"waw-stage-implement"')
+  })
+
+  it('only names plan tools that actually exist', () => {
+    // An unprefixed `plan_update_todo` here reads as an instruction and does
+    // nothing: the executor has no alias resolution. Check the prompt against the
+    // registry's own list instead of trusting the string.
+    const prompt = buildPlanContinuationPrompt(plan([todo('a', 1, 'in_progress')]))
+    const named = [...prompt.matchAll(/cmd::plan::\w+/g)].map((m) => m[0])
+    expect(named.length).toBeGreaterThan(0)
+    for (const name of named) expect(PLAN_TOOL_NAMES).toContain(name)
   })
 
   it('stops when every must-complete item is closed', () => {
