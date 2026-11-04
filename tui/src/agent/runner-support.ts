@@ -82,6 +82,13 @@ export interface RunnerDeps {
   /** Rename the conversation this run belongs to (its own sink, not the active one). */
   onSessionTitle?: (title: string) => void
   systemPrompt?: string
+  /**
+   * Tokens the request carries besides `messages`: the system prompt and the
+   * advertised tool schemas. The window holds them too, so `used` must include
+   * them — counting history alone fired compaction tens of thousands of tokens
+   * late and made the meter report a fraction of the real occupancy.
+   */
+  overheadTokens?: number
   contextTokens: number
   /** Compact automatically before a turn when the context is over the threshold. */
   autoCompact?: boolean
@@ -231,7 +238,8 @@ export async function* llmTurn(
   // module registry (the panel can turn compaction off mid-session). Reading the
   // connector alone made `autoCompact:false` a no-op whenever the module existed.
   const enabled = deps.autoCompact !== false && (deps.compaction ? deps.compaction.enabled() : true)
-  let used = tokenCount(messages)
+  const overhead = Math.max(0, deps.overheadTokens ?? 0)
+  let used = tokenCount(messages) + overhead
   let compressedThisTurn = false
 
   // The POLICY seam. Eligibility is computed here from the hard guards; the
@@ -281,7 +289,7 @@ export async function* llmTurn(
       compactAcc.current = mergeCompactReports(compactAcc.current, report)
       hardLimit.passes += 1
       compressedThisTurn = true
-      used = tokenCount(messages)
+      used = tokenCount(messages) + overhead
       const reduction = before > 0 ? (before - used) / before : 0
       if (reduction < 0.05) hardLimit.stalled = true
       yield {
@@ -318,7 +326,7 @@ export async function* llmTurn(
     if (report) {
       compactAcc.current = mergeCompactReports(compactAcc.current, report)
       compressedThisTurn = true
-      used = tokenCount(messages)
+      used = tokenCount(messages) + overhead
     }
   }
 

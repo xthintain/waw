@@ -179,9 +179,16 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
   const thresholdTokens = (): number =>
     Math.max(0, Math.floor(runtime.contextTokens * runtime.compactThreshold))
 
+  /**
+   * What a request costs before the transcript: system prompt (with the skills
+   * index) and the advertised tool schemas. Assigned once the kernel exists —
+   * the composition owns what it sends, the feed only reports it.
+   */
+  let overheadTokensFor: (state: SessionState) => number = () => 0
+
   function statsSnapshot(state: SessionState, over: Partial<ContextStats> = {}): ContextStats {
     return {
-      usedTokens: estimateMessageTokens(state.history),
+      usedTokens: overheadTokensFor(state) + estimateMessageTokens(state.history),
       limitTokens: runtime.contextTokens,
       thresholdTokens: thresholdTokens(),
       compressed: state.compressed,
@@ -225,7 +232,7 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
   function startSummary(state: SessionState, prompt: string): void {
     if (!compactionEnabled() || !runtime.autoCompact || runtime.compactionMode !== 'summary') return
     if (state.summaryTask || runtime.contextTokens <= 0) return
-    const used = estimateMessageTokens(state.history) + estimateTokens(prompt)
+    const used = statsSnapshot(state).usedTokens + estimateTokens(prompt)
     if (used <= thresholdTokens()) return
     const recentTokens = Math.max(1, Math.floor(thresholdTokens() * 0.2))
     const recentStart = safeRecentStart(
@@ -392,6 +399,14 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
       return sessionSaveChain
     },
   })
+
+  overheadTokensFor = (state) => {
+    try {
+      return kernel.contextOverheadTokens(state.id)
+    } catch {
+      return 0
+    }
+  }
 
   /** A throwaway state, so the header can be answered before any conversation exists. */
   const EMPTY_STATE = createSessionState('')

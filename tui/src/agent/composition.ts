@@ -35,7 +35,7 @@ import type { AgentEvent } from '../feed/events.js'
 import { ModuleRegistry } from '../core/registry.js'
 import { createConnectors } from '../core/connectors.js'
 import type { Connectors } from '../core/connectors.js'
-import { compactToTarget, tokenCount } from './context.js'
+import { compactToTarget, estimateTokens, tokenCount } from './context.js'
 import { compressContextExtractively, type ContextSummaryPort } from './context-summary.js'
 import { normalizeAssistantMarkdown } from '../lib/normalize-markdown.js'
 import type { Chain } from '../core/chain.js'
@@ -102,6 +102,13 @@ export interface KernelComposition {
    */
   bundled: BundledRuntime
   toolsOpenAi(): OpenAiTool[]
+  /**
+   * Tokens a request carries besides the transcript for one conversation: the
+   * system prompt (skills index included) and the advertised tool schemas.
+   * The feed adds this to the history it reports, so the meter and the
+   * compaction guards see the same number the wire does.
+   */
+  contextOverheadTokens(sessionId?: string): number
   run(
     runParams: Omit<RunParams, 'workspaceRoot' | 'systemPrompt' | 'tools'>,
   ): AsyncIterable<AgentEvent>
@@ -649,6 +656,43 @@ export function createComposition(
   }
   const contextTokens = config.llm.contextTokens
 
+  /**
+   * The prompt a run actually sends, for one conversation.
+   *
+   * Built per call, never cached: a skill installed mid-session must be
+   * advertised on the next run, and the prompt pipeline's stages are read at
+   * assembly time. `contextOverheadTokens` composes the same string, so the
+   * context meter and the wire cannot disagree about what a request carries.
+   */
+  const composePrompt = (sessionId?: string): string => {
+    const remote = sessionId ? getSessionWorkspace(sessionId) : undefined
+    const effectiveRoot = remote?.root || config.workspaceRoot
+    // The base prompt carries the workspace and shell the model should assume.
+    // Building it with the LOCAL config root while tools run remotely made the
+    // model pass local absolute paths into remote shell/fs calls ("path outside
+    // workspace") and then fall back to local tools. Rebuild it for the root in
+    // force; the local AGENTS.md block is irrelevant to a remote workspace.
+    const basePrompt = remote
+      ? buildSystemPrompt({
+          workspaceRoot: effectiveRoot,
+          shell: resolveShellTarget(),
+        })
+      : systemPrompt
+    // Skills are local resources: `skill::read` runs here even when the shell
+    // and filesystem tools execute on a remote host, so the index stays.
+    const skills = remote ? formatSkillPromptSection(plugins.status()) : ''
+    const builtPrompt = pipelines.promptBuild.run({
+      base: basePrompt,
+      // Sections are LOCAL project context; a remote workspace has its own.
+      sections: remote ? (skills ? { skills } : {}) : promptSections(),
+    })
+    if (!remote) return builtPrompt.prompt
+    return `${builtPrompt.prompt}\n\n## 远程工作区\n本会话绑定远程目标 \`${remote.sshHost}\`，工作区 \`${remote.root}\`。shell / 文件 / code 工具经 waw-remote-agent **RPC** 在远端执行（不是本机 ssh 拼命令）。安装/刷新远端 agent 是内部引导，与用户命令无关；若工具报 remote agent unavailable，只重试或换工作区，不要诊断 scp/上传/远端 bin 路径，也不要让用户手动 mkdir 安装。不要改用本机目录，也不要把本机绝对路径传给工具。`
+  }
+
+  /** The tool schemas a request advertises, measured once per use. */
+  const toolSchemaTokens = (): number => estimateTokens(JSON.stringify(surface.toOpenAiTools()))
+
   return {
     registry,
     surface,
@@ -663,6 +707,17 @@ export function createComposition(
     toolGate,
     bundled,
     toolsOpenAi: () => surface.toOpenAiTools(),
+    /**
+     * Tokens every request carries besides the transcript: the system prompt
+     * (with the skills index) and the advertised tool schemas.
+     *
+     * The transcript alone is a fraction of a real request — a session with
+     * three messages still sends tens of kilobytes of prompt and schemas — so a
+     * meter that counts only history understates the window by an order of
+     * magnitude and fires compaction late.
+     */
+    contextOverheadTokens: (sessionId?: string): number =>
+      estimateTokens(composePrompt(sessionId)) + toolSchemaTokens(),
     async *run(runParams) {
       // Read the swappable settings HERE, not at composition time: this is what lets
       // /config change the provider or the compaction policy without a reboot.
@@ -672,28 +727,10 @@ export function createComposition(
       const rt = runParams.runtime ? { ...opts.runtime, ...runParams.runtime } : opts.runtime
       const remote = getSessionWorkspace(runParams.sessionId)
       const effectiveRoot = remote?.root || config.workspaceRoot
-      // The base prompt carries the workspace and shell the model should assume.
-      // Building it with the LOCAL config root while tools run remotely made the
-      // model pass local absolute paths into remote shell/fs calls ("path outside
-      // workspace") and then fall back to local tools. Rebuild it for the root in
-      // force; the local AGENTS.md block is irrelevant to a remote workspace.
-      const basePrompt = remote
-        ? buildSystemPrompt({
-            workspaceRoot: effectiveRoot,
-            shell: resolveShellTarget(),
-          })
-        : systemPrompt
-      // Skills are local resources: `skill::read` runs here even when the shell
-      // and filesystem tools execute on a remote host, so the index stays.
-      const skills = remote ? formatSkillPromptSection(plugins.status()) : ''
-      const builtPrompt = pipelines.promptBuild.run({
-        base: basePrompt,
-        // Sections are LOCAL project context; a remote workspace has its own.
-        sections: remote ? (skills ? { skills } : {}) : promptSections(),
-      })
-      const remotePrompt = remote
-        ? `${builtPrompt.prompt}\n\n## 远程工作区\n本会话绑定远程目标 \`${remote.sshHost}\`，工作区 \`${remote.root}\`。shell / 文件 / code 工具经 waw-remote-agent **RPC** 在远端执行（不是本机 ssh 拼命令）。安装/刷新远端 agent 是内部引导，与用户命令无关；若工具报 remote agent unavailable，只重试或换工作区，不要诊断 scp/上传/远端 bin 路径，也不要让用户手动 mkdir 安装。不要改用本机目录，也不要把本机绝对路径传给工具。`
-        : builtPrompt.prompt
+      const remotePrompt = composePrompt(runParams.sessionId)
+      // What this request costs before the transcript: the runner folds it into
+      // the same `used` the meter and the compaction guards read.
+      const overheadTokens = estimateTokens(remotePrompt) + toolSchemaTokens()
       // The two entry seams. `inputEnrich` may add attachments/memory to the
       // prompt or the history; `wakeInject` may add a message the run should see
       // before its first turn (a finished subagent, a due schedule). Both replace
@@ -732,6 +769,7 @@ export function createComposition(
           executor,
           workspaceRoot: effectiveRoot,
           systemPrompt: remotePrompt,
+          overheadTokens,
           contextTokens: rt?.contextTokens ?? contextTokens,
           autoCompact: rt?.autoCompact ?? true,
           compactThreshold: rt?.compactThreshold ?? 0.85,
