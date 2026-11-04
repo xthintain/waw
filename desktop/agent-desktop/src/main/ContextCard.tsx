@@ -1,20 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLlmHub } from '../llm/store'
-import { averageTokPerSec, sessionOwnsRun, sessionUsage, useDesktop } from '../store'
+import { getStreamStats } from '../agent/stream-store'
+import { liveTokPerSec, sessionOwnsRun, sessionUsage, useDesktop } from '../store'
+import { estimateTokens, tokensForChars } from '../lib/token-estimate'
 import type { ChatMessage, ContextStats, UsageMeter } from '../types'
 
 /** How often the corner line is recomputed while a run is streaming. */
-const SAMPLE_MS = 5000
+const SAMPLE_MS = 1000
 
-/** Same chars/4 estimate the TUI uses for context. */
-function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4)
-}
+/** No deltas in flight: the reading is the committed usage alone. */
+const ZERO_BUFFER = { tokens: 0, activeMs: 0 }
 
-function charsToTokens(chars: number): number {
-  return Math.ceil(chars / 4)
-}
-
+/** Same CJK-aware estimate the TUI uses for a whole conversation. */
 function estimateMessages(messages: ChatMessage[]): number {
   let total = 0
   for (const message of messages) {
@@ -55,6 +52,8 @@ type MeterSnap = {
   status: string
   rateLabel: string
   high: boolean
+  /** What the request carries, for the tooltip: prompt / tools / history. */
+  breakdown: string
 }
 
 function snapshot(
@@ -64,9 +63,15 @@ function snapshot(
   capFallback: number,
   storedRate: number | null,
   running: boolean,
+  /** Deltas still in the stream buffer, which the reducer has not seen yet. */
+  buffered: { tokens: number; activeMs: number },
 ): MeterSnap {
   const cap = stats?.limitTokens || usage.ctxCap || capFallback
-  const generated = running ? charsToTokens(usage.outChars) : 0
+  // A measured count already covers every request so far; adding this run's
+  // output on top would count the previous turn twice.
+  const streamingTokens = usage.outTokens + buffered.tokens
+  const generated =
+    running && !stats?.measured ? streamingTokens || tokensForChars(usage.outChars) : 0
   const used = stats
     ? Math.min(cap > 0 ? cap : Number.MAX_SAFE_INTEGER, stats.usedTokens + generated)
     : usage.ctxUsed > 0
@@ -77,12 +82,20 @@ function snapshot(
   const compressing = stats?.compressing ?? usage.compressing ?? false
   const over = cap > 0 && used > cap
   const high = threshold > 0 && used >= threshold
-  const live = averageTokPerSec(usage)
-  const rate = running ? live : (live ?? storedRate)
+  const live = liveTokPerSec(usage, buffered.tokens, buffered.activeMs)
+  const rate = running ? live : (storedRate ?? live)
+  const parts =
+    stats?.promptTokens != null || stats?.toolTokens != null || stats?.historyTokens != null
+      ? `提示词 ${formatTok(stats.promptTokens ?? 0)} · 工具 ${formatTok(
+          stats.toolTokens ?? 0,
+        )} · 对话 ${formatTok(stats.historyTokens ?? 0)}`
+      : ''
+  const source = stats ? (stats.measured ? '实测' : '估算') : ''
   return {
     usedLabel: formatTok(used),
     capLabel: cap > 0 ? formatTok(cap) : '—',
     thresholdLabel: threshold > 0 ? formatTok(threshold) : '—',
+    breakdown: [parts, source].filter(Boolean).join(' · '),
     status: compressing
       ? '压缩中…'
       : compressed
@@ -113,23 +126,41 @@ export function ContextCard() {
   const inputs = useRef({ usage, messages, stats, capFallback, storedRate, running })
   inputs.current = { usage, messages, stats, capFallback, storedRate, running }
   const [shown, setShown] = useState(() =>
-    snapshot(usage, messages, stats, capFallback, storedRate, running),
+    snapshot(usage, messages, stats, capFallback, storedRate, running, ZERO_BUFFER),
   )
 
   useEffect(() => {
     if (running) return
     const next = inputs.current
     setShown(
-      snapshot(next.usage, next.messages, next.stats, next.capFallback, next.storedRate, false),
+      snapshot(
+        next.usage,
+        next.messages,
+        next.stats,
+        next.capFallback,
+        next.storedRate,
+        false,
+        ZERO_BUFFER,
+      ),
     )
   }, [running, session.id, usage, messages, stats, capFallback, storedRate])
 
   useEffect(() => {
     if (!running) return
+    // Streaming deltas never reach the reducer; the meter has to ask the buffer
+    // for them or a long reply shows no rate until it is committed.
     const publish = () => {
       const next = inputs.current
       setShown(
-        snapshot(next.usage, next.messages, next.stats, next.capFallback, next.storedRate, true),
+        snapshot(
+          next.usage,
+          next.messages,
+          next.stats,
+          next.capFallback,
+          next.storedRate,
+          true,
+          getStreamStats(session.id),
+        ),
       )
     }
     publish()
@@ -144,9 +175,14 @@ export function ContextCard() {
     <p
       className="ctx-line"
       data-level={shown.high ? 'high' : undefined}
+      title={
+        shown.breakdown
+          ? `上下文 ${shown.usedLabel}：${shown.breakdown}`
+          : `上下文 ${shown.usedLabel} / ${shown.capLabel}`
+      }
       aria-label={`当前上下文 ${shown.usedLabel}，上限 ${shown.capLabel}，压缩阈值 ${shown.thresholdLabel}${
-        shown.status ? `，${shown.status}` : ''
-      }，平均 ${shown.rateLabel}`}
+        shown.breakdown ? `（${shown.breakdown}）` : ''
+      }${shown.status ? `，${shown.status}` : ''}，平均 ${shown.rateLabel}`}
     >
       <span className="ctx-line-used">{shown.usedLabel}</span>
       <span className="ctx-line-cap"> / {shown.capLabel}</span>

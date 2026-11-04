@@ -5,6 +5,7 @@ import type { TuiAgentEvent, TuiStreamBlock } from './tui-types'
 import { isSwitchNote } from './meta-notes'
 import { clearPendingHitl, setPendingHitl } from './hitl-store'
 import { appendStreamText, appendStreamThinking, takeStream } from './stream-store'
+import { estimateTokens } from '../lib/token-estimate'
 import { notifyPluginsUpdated } from './host-events'
 import { applyWorkflowRunUpdate } from './workflow-run-store'
 import { syncGoalFromServer } from '../slash/goal-store'
@@ -96,12 +97,17 @@ function commitStream(sid: string, dispatch: Dispatch<Action>): void {
   if (!pending) return
   const chars =
     pending.text.length + pending.thinking.reduce((sum, part) => sum + part.text.length, 0)
+  const tokens =
+    estimateTokens(pending.text) +
+    pending.thinking.reduce((sum, part) => sum + estimateTokens(part.text), 0)
   dispatch({
     type: 'assistant-stream-commit',
     sessionId: sid,
     text: pending.text,
     thinking: pending.thinking,
     chars,
+    tokens,
+    activeMs: pending.activeMs,
   })
 }
 
@@ -270,6 +276,12 @@ export function dispatchTuiAgentEvent(
           compressed: event.compressed,
           compressing: event.compressing,
           enabled: event.enabled,
+          ...(event.measured ? { measured: true } : {}),
+          ...(typeof event.promptTokens === 'number' ? { promptTokens: event.promptTokens } : {}),
+          ...(typeof event.toolTokens === 'number' ? { toolTokens: event.toolTokens } : {}),
+          ...(typeof event.historyTokens === 'number'
+            ? { historyTokens: event.historyTokens }
+            : {}),
         },
       })
       return

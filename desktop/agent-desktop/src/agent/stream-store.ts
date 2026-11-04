@@ -10,6 +10,8 @@
  * sees state change only at real boundaries — a tool card, a run end — when the
  * buffer is committed back into the reducer as one action.
  */
+import { GEN_BURST_GAP_MS } from '../lib/gen-timing'
+import { estimateTokens } from '../lib/token-estimate'
 import type { ThinkingPart } from '../types'
 
 /** Notify cadence for subscribers. Host already coalesces to 50ms; this keeps
@@ -25,11 +27,25 @@ export interface StreamSnapshot {
 
 const EMPTY: StreamSnapshot = { text: '', thinking: [] }
 
+/** What a commit hands the reducer: content plus the time spent producing it. */
+export interface StreamTake extends StreamSnapshot {
+  /**
+   * Wall-clock ms spent between the deltas of THIS burst, measured where they
+   * arrive. Gap timing at commit time cannot work: the reducer only sees one
+   * commit per boundary, so its "gap" spans tool calls and human waits.
+   */
+  activeMs: number
+}
+
 interface StreamBuffer {
   text: string
   thinking: ThinkingPart[]
   /** Published snapshot; identity changes only when content is flushed. */
   snapshot: StreamSnapshot
+  /** Accumulated time between consecutive deltas of the current burst. */
+  activeMs: number
+  /** Arrival time of the previous delta; null before the first of a burst. */
+  lastDeltaAt: number | null
 }
 
 const buffers = new Map<string, StreamBuffer>()
@@ -39,10 +55,25 @@ const timers = new Map<string, ReturnType<typeof setTimeout>>()
 function bufferFor(sessionId: string): StreamBuffer {
   let buffer = buffers.get(sessionId)
   if (!buffer) {
-    buffer = { text: '', thinking: [], snapshot: EMPTY }
+    buffer = { text: '', thinking: [], snapshot: EMPTY, activeMs: 0, lastDeltaAt: null }
     buffers.set(sessionId, buffer)
   }
   return buffer
+}
+
+/**
+ * Charge the time since the previous delta to this burst.
+ *
+ * Only deltas of one uninterrupted burst count: a delta that arrives after a
+ * tool call or a HITL answer starts a new burst, and the wait before it is not
+ * generation time.
+ */
+function noteDelta(buffer: StreamBuffer, now: number): void {
+  if (buffer.lastDeltaAt != null) {
+    const gap = now - buffer.lastDeltaAt
+    if (gap > 0 && gap <= GEN_BURST_GAP_MS) buffer.activeMs += gap
+  }
+  buffer.lastDeltaAt = now
 }
 
 function scheduleFlush(sessionId: string): void {
@@ -74,7 +105,9 @@ function flush(sessionId: string): void {
 /** Append assistant text since the last boundary. */
 export function appendStreamText(sessionId: string, text: string): void {
   if (!text) return
-  bufferFor(sessionId).text += text
+  const buffer = bufferFor(sessionId)
+  buffer.text += text
+  noteDelta(buffer, Date.now())
   scheduleFlush(sessionId)
 }
 
@@ -95,12 +128,28 @@ export function appendStreamThinking(sessionId: string, text: string): void {
     })
   }
   buffer.thinking = thinking
+  noteDelta(buffer, Date.now())
   scheduleFlush(sessionId)
 }
 
 /** Current snapshot; stable identity between flushes (useSyncExternalStore). */
 export function getStreamSnapshot(sessionId: string): StreamSnapshot {
   return buffers.get(sessionId)?.snapshot ?? EMPTY
+}
+
+/**
+ * What the buffered (uncommitted) turn contributes right now.
+ *
+ * The reducer only learns about output at commit boundaries, so a tok/s meter
+ * reading usage alone stays empty for the whole of a long text stream. These
+ * are the same numbers that commit will carry, computed on demand.
+ */
+export function getStreamStats(sessionId: string): { tokens: number; activeMs: number } {
+  const buffer = buffers.get(sessionId)
+  if (!buffer) return { tokens: 0, activeMs: 0 }
+  let tokens = estimateTokens(buffer.text)
+  for (const part of buffer.thinking) tokens += estimateTokens(part.text)
+  return { tokens, activeMs: buffer.activeMs }
 }
 
 export function subscribeStream(sessionId: string, listener: () => void): () => void {
@@ -123,13 +172,21 @@ export function subscribeStream(sessionId: string, listener: () => void): () => 
  * `assistant-stream-commit` with the result in the SAME task: React renders
  * once, seeing the committed message and an empty buffer — never both copies.
  */
-export function takeStream(sessionId: string): StreamSnapshot | null {
+export function takeStream(sessionId: string): StreamTake | null {
   const buffer = buffers.get(sessionId)
   if (!buffer || (!buffer.text && buffer.thinking.length === 0)) return null
-  const taken: StreamSnapshot = { text: buffer.text, thinking: buffer.thinking }
+  const taken: StreamTake = {
+    text: buffer.text,
+    thinking: buffer.thinking,
+    activeMs: buffer.activeMs,
+  }
   buffer.text = ''
   buffer.thinking = []
   buffer.snapshot = EMPTY
+  // The burst is committed: the next delta starts a new one, and the time
+  // between the two (a tool call, a HITL answer) is not generation.
+  buffer.activeMs = 0
+  buffer.lastDeltaAt = null
   // The timer (if armed) would flush an empty buffer; drop it so an idle
   // conversation does not wake a subscriber for nothing.
   const timer = timers.get(sessionId)

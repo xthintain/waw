@@ -14,5 +14,5 @@ export {
   sessionRun,
   sessionUsage,
 } from './store/state'
-export { averageTokPerSec } from './store/usage'
+export { averageTokPerSec, liveTokPerSec } from './store/usage'
 export { DesktopProvider, useDesktop } from './store/provider'

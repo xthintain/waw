@@ -184,16 +184,42 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
    * index) and the advertised tool schemas. Assigned once the kernel exists —
    * the composition owns what it sends, the feed only reports it.
    */
-  let overheadTokensFor: (state: SessionState) => number = () => 0
+  let overheadPartsFor: (state: SessionState) => {
+    promptTokens: number
+    toolTokens: number
+  } = () => ({ promptTokens: 0, toolTokens: 0 })
 
-  function statsSnapshot(state: SessionState, over: Partial<ContextStats> = {}): ContextStats {
+  /**
+   * Everything one request carries, as the meter reports it.
+   *
+   * `calibration` comes from provider-reported usage (`context_stats.measured`):
+   * the endpoint's own count divided by the estimate at that moment. It scales
+   * every later estimate to the same tokenizer, so the number keeps tracking
+   * history growth without jumping back to the raw char-based figure after a
+   * measured turn. 1 means "no measurement yet".
+   */
+  function statsSnapshot(
+    state: SessionState,
+    over: Partial<ContextStats> = {},
+    pendingText = '',
+  ): ContextStats {
+    const parts = overheadPartsFor(state)
+    const k = state.calibration > 0 ? state.calibration : 1
+    const promptTokens = Math.round(parts.promptTokens * k)
+    const toolTokens = Math.round(parts.toolTokens * k)
+    const historyTokens = Math.round(
+      (estimateMessageTokens(state.history) + estimateTokens(pendingText)) * k,
+    )
     return {
-      usedTokens: overheadTokensFor(state) + estimateMessageTokens(state.history),
+      usedTokens: promptTokens + toolTokens + historyTokens,
       limitTokens: runtime.contextTokens,
       thresholdTokens: thresholdTokens(),
       compressed: state.compressed,
       compressing: summaryActive(state),
       enabled: compactionEnabled(),
+      promptTokens,
+      toolTokens,
+      historyTokens,
       ...over,
     }
   }
@@ -202,8 +228,10 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     state: SessionState,
     over: Partial<ContextStats> = {},
     forRequest?: string,
+    /** The user turn about to be sent — not in history yet, still on the wire. */
+    pendingText = '',
   ): ContextStats {
-    const stats = statsSnapshot(state, over)
+    const stats = statsSnapshot(state, over, pendingText)
     state.lastStats = stats
     emit({ type: 'context_stats', ...stats }, state.id, forRequest)
     return stats
@@ -400,11 +428,11 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     },
   })
 
-  overheadTokensFor = (state) => {
+  overheadPartsFor = (state) => {
     try {
-      return kernel.contextOverheadTokens(state.id)
+      return kernel.contextOverheadParts(state.id)
     } catch {
-      return 0
+      return { promptTokens: 0, toolTokens: 0 }
     }
   }
 

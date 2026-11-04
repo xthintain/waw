@@ -203,6 +203,22 @@ export async function* parseAnthropicSse(
   let buffer = ''
   const toolAcc = new Map<number, ToolAcc>()
   let truncated = false
+  // Anthropic splits accounting across events: `message_start` carries the input
+  // side (with cache reads itemized separately — they still occupy the window),
+  // `message_delta` carries the cumulative output count.
+  let promptTokens: number | undefined
+  let completionTokens: number | undefined
+  let usageSent = false
+
+  const usageItem = function* (): Generator<LlmStreamItem> {
+    if (usageSent || (promptTokens == null && completionTokens == null)) return
+    usageSent = true
+    yield {
+      type: 'usage',
+      ...(promptTokens != null ? { promptTokens } : {}),
+      ...(completionTokens != null ? { completionTokens } : {}),
+    }
+  }
 
   try {
     for (;;) {
@@ -254,14 +270,38 @@ export async function* parseAnthropicSse(
               toolAcc.set(idx, { id: block.id ?? '', name: block.name ?? '', args: '' })
             }
           }
+          if (event === 'message_start') {
+            const message = json.message as { usage?: Record<string, unknown> } | undefined
+            const usage = message?.usage
+            if (usage) {
+              const num = (v: unknown): number => (typeof v === 'number' && v > 0 ? v : 0)
+              // Cached input is billed differently but still fills the window.
+              const input =
+                num(usage.input_tokens) +
+                num(usage.cache_creation_input_tokens) +
+                num(usage.cache_read_input_tokens)
+              if (input > 0) promptTokens = input
+              if (num(usage.output_tokens) > 0) completionTokens = num(usage.output_tokens)
+            }
+          }
           if (event === 'message_delta') {
             const delta = json.delta as { stop_reason?: string } | undefined
             // The turn ended because the output budget ran out (thinking counts
             // toward it). Surface it: silently finishing makes the agent look
             // like it paused mid-answer.
             if (delta?.stop_reason === 'max_tokens') truncated = true
+            const usage = json.usage as Record<string, unknown> | undefined
+            if (usage) {
+              const out = usage.output_tokens
+              if (typeof out === 'number' && out >= 0) completionTokens = out
+              const input = usage.input_tokens
+              if (typeof input === 'number' && input > 0 && promptTokens == null) {
+                promptTokens = input
+              }
+            }
           }
           if (event === 'message_stop') {
+            yield* usageItem()
             for (const a of toolAcc.values()) {
               if (a.id && a.name) {
                 yield {
@@ -282,6 +322,9 @@ export async function* parseAnthropicSse(
         }
       }
     }
+    // A gateway may close the stream without `message_stop`; the counts it did
+    // send are still exact, so report them instead of dropping them.
+    yield* usageItem()
   } finally {
     releaseReader(reader)
   }

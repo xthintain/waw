@@ -11,10 +11,23 @@ import {
 import type { LlmMessage } from '@waw/llm-compat'
 
 describe('context', () => {
-  it('estimates tokens at char/4', () => {
+  it('estimates tokens at char/4 for latin text', () => {
     expect(estimateTokens('abcd')).toBe(1)
     expect(estimateTokens('abcdefgh')).toBe(2)
     expect(estimateTokens('')).toBe(0)
+  })
+
+  it('charges CJK one token per character instead of a quarter', () => {
+    // A tokenizer spends ~1 token per Chinese character; char/4 made a whole
+    // Chinese prompt look four times smaller than the request really was.
+    expect(estimateTokens('你好世界')).toBe(4)
+    expect(estimateTokens('日本語のテキスト')).toBe(8)
+    expect(estimateTokens('你好abcd')).toBe(3)
+    const mixed: LlmMessage[] = [
+      { role: 'user', content: '请压缩这段上下文' },
+      { role: 'assistant', content: 'ok' },
+    ]
+    expect(tokenCount(mixed)).toBe(8 + 1)
   })
 
   it('compacts when used exceeds the threshold', () => {

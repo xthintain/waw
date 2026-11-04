@@ -52,6 +52,10 @@ export type Action =
       thinking: ThinkingPart[]
       /** Buffered output size, fed to the tok/s meter. */
       chars: number
+      /** Token estimate for the same content (CJK-aware). */
+      tokens: number
+      /** Generation time the buffer measured between its deltas. */
+      activeMs: number
     }
   /** One compact tip per run — replaces a prior tip instead of stacking duplicates. */
   | { type: 'assistant-compact-note'; sessionId: string; text: string }

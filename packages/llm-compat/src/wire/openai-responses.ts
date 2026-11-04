@@ -113,6 +113,16 @@ export async function* parseResponsesSse(
   ): Generator<LlmStreamItem> {
     const type = (json.type as string | undefined) ?? event
 
+    // Terminal events carry the request's real token accounting.
+    if (
+      type === 'response.completed' ||
+      type === 'response.done' ||
+      type === 'response.incomplete'
+    ) {
+      const usage = responsesUsage(json)
+      if (usage) yield { type: 'usage', ...usage }
+    }
+
     // vLLM / OpenAI Responses：只有 *.delta 是增量；*.done / completed 是整段快照，不能再拼进正文。
     if (type === 'response.output_text.delta') {
       const delta = json.delta
@@ -286,6 +296,24 @@ export async function* parseResponsesSse(
     }
   } finally {
     releaseReader(reader)
+  }
+}
+
+/** `response.usage` (or a top-level `usage`) in either naming convention. */
+function responsesUsage(
+  json: Record<string, unknown>,
+): { promptTokens?: number; completionTokens?: number } | undefined {
+  const response = (json.response ?? json) as Record<string, unknown>
+  const raw = (response.usage ?? json.usage) as Record<string, unknown> | undefined
+  if (!raw || typeof raw !== 'object') return undefined
+  const num = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
+  const promptTokens = num(raw.input_tokens) ?? num(raw.prompt_tokens)
+  const completionTokens = num(raw.output_tokens) ?? num(raw.completion_tokens)
+  if (promptTokens == null && completionTokens == null) return undefined
+  return {
+    ...(promptTokens != null ? { promptTokens } : {}),
+    ...(completionTokens != null ? { completionTokens } : {}),
   }
 }
 

@@ -15,6 +15,18 @@ export interface ContextStats {
   compressing?: boolean
   /** Whether the compaction module is live (an off switch is visible, not inferred). */
   enabled?: boolean
+  /**
+   * The endpoint reported this count (OpenAI usage frame, Anthropic
+   * message_start/delta, Responses response.completed) instead of it being
+   * estimated. `usedTokens` is then exact for the request just made.
+   */
+  measured?: boolean
+  /** The estimate that accompanied a measured count, for calibration. */
+  estimatedTokens?: number
+  /** What the request carried before the transcript, split for display. */
+  promptTokens?: number
+  toolTokens?: number
+  historyTokens?: number
   reason?:
     | 'run-start'
     | 'run'

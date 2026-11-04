@@ -73,7 +73,24 @@ export interface LlmStreamToolCall {
   callId: string
 }
 
-export type LlmStreamItem = LlmStreamText | LlmStreamThinking | LlmStreamToolCall
+/**
+ * Provider-reported accounting for ONE request.
+ *
+ * Emitted at the end of a stream when the endpoint reports it; wire formats that
+ * were never asked for usage simply never yield this item. `promptTokens` is the
+ * real size of what the request carried — system prompt, tool schemas and
+ * history together — which makes it the authoritative value for a context meter
+ * and the calibration source for the char-based estimate.
+ */
+export interface LlmStreamUsage {
+  type: 'usage'
+  /** Input tokens, including cached input when the provider itemizes it. */
+  promptTokens?: number
+  /** Tokens generated for this turn (thinking included where the provider counts it). */
+  completionTokens?: number
+}
+
+export type LlmStreamItem = LlmStreamText | LlmStreamThinking | LlmStreamToolCall | LlmStreamUsage
 
 /** OpenAI / vLLM Chat Completions 的 user content 块。Vision 走 image_url.url（data URL 或 http）。 */
 export type LlmUserContentPart =

@@ -44,6 +44,9 @@ export function buildOpenAiChatRequestBody(opts: {
   const body: Record<string, unknown> = {
     model: opts.model,
     stream: true,
+    // The final `usage` frame is the only exact token count the endpoint sends.
+    // Without asking for it the context meter can only estimate from characters.
+    stream_options: { include_usage: true },
     messages: opts.messages,
   }
   if (opts.tools?.length) {
@@ -206,6 +209,9 @@ export async function* parseOpenAiSse(
         if (delta?.error) {
           throw new Error(`LLM stream error: ${delta.error}`)
         }
+        if (delta?.usage) {
+          yield { type: 'usage', ...delta.usage }
+        }
         if (delta?.reasoning || delta?.content) {
           yield* emitParts(mixer.push(delta.reasoning, delta.content))
         }
@@ -237,12 +243,30 @@ export async function* parseOpenAiSse(
   }
 }
 
+/** Accept both the OpenAI `*_tokens` names and the Responses-style `input/output`. */
+function openAiUsage(
+  raw: unknown,
+): { promptTokens?: number; completionTokens?: number } | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const u = raw as Record<string, unknown>
+  const num = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
+  const promptTokens = num(u.prompt_tokens) ?? num(u.input_tokens)
+  const completionTokens = num(u.completion_tokens) ?? num(u.output_tokens)
+  if (promptTokens == null && completionTokens == null) return undefined
+  return {
+    ...(promptTokens != null ? { promptTokens } : {}),
+    ...(completionTokens != null ? { completionTokens } : {}),
+  }
+}
+
 function extractOpenAiDelta(data: string):
   | {
       error?: string
       content?: string
       reasoning?: string
       finishReason?: string
+      usage?: { promptTokens?: number; completionTokens?: number }
       toolCalls?: Array<{
         index?: number
         id?: string
@@ -253,6 +277,7 @@ function extractOpenAiDelta(data: string):
   try {
     const json = JSON.parse(data) as {
       error?: unknown
+      usage?: unknown
       choices?: Array<{
         delta?: {
           content?: unknown
@@ -301,6 +326,7 @@ function extractOpenAiDelta(data: string):
       content: content || undefined,
       reasoning: reasoning || undefined,
       finishReason,
+      usage: openAiUsage(json.usage),
       toolCalls: d?.tool_calls ?? m?.tool_calls,
     }
   } catch {

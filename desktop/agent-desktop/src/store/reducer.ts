@@ -13,6 +13,7 @@ import {
   touchSession,
   updateSession,
 } from './session-mutations'
+import { estimateTokens } from '../lib/token-estimate'
 import { averageTokPerSec, noteStreamOutput, resetRunUsage } from './usage'
 import { sessionOwnsRun, sessionUsage, withUsage } from './state'
 import { noteSurface, surfaceOfTool, withHistorySurfaces, withPrependedSurfaces } from './surfaces'
@@ -386,6 +387,9 @@ export function reducer(state: AppState, action: Action): AppState {
         ),
         action.sessionId,
         delta,
+        // The CUMULATIVE text is on hand, so charge only what this replacement
+        // added rather than re-measuring the whole answer.
+        { tokens: Math.max(0, estimateTokens(action.text) - estimateTokens(prevText)) },
       )
     }
     case 'assistant-text-append':
@@ -414,6 +418,7 @@ export function reducer(state: AppState, action: Action): AppState {
         }),
         action.sessionId,
         action.text.length,
+        { tokens: estimateTokens(action.text) },
       )
     case 'assistant-stream-commit':
       // Streaming deltas accumulate in the stream store and land here as one
@@ -447,6 +452,9 @@ export function reducer(state: AppState, action: Action): AppState {
         }),
         action.sessionId,
         action.chars,
+        // Both halves come with the buffer: the CJK-aware token count and the
+        // generation time measured where the deltas actually arrived.
+        { tokens: action.tokens, activeMs: action.activeMs },
       )
     case 'assistant-compact-note': {
       const line = `\n（提示）${action.text}\n`
@@ -480,6 +488,7 @@ export function reducer(state: AppState, action: Action): AppState {
         }),
         action.sessionId,
         line.length,
+        { tokens: estimateTokens(line) },
       )
     }
     case 'thinking-append':
@@ -519,6 +528,7 @@ export function reducer(state: AppState, action: Action): AppState {
         }),
         action.sessionId,
         action.text.length,
+        { tokens: estimateTokens(action.text) },
       )
     case 'thinking-finish':
       return updateSession(state, action.sessionId, (session) => finishThinking(session))

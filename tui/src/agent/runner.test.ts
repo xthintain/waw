@@ -1093,3 +1093,47 @@ describe('the hitl switch reaches the runner', () => {
     expect(events.some((e) => e.type === 'hitl')).toBe(true)
   })
 })
+
+describe('provider-reported usage', () => {
+  /** A provider whose stream ends with the OpenAI-style usage frame. */
+  function usageLlm(): LlmProvider {
+    return {
+      async *stream() {
+        yield { type: 'text', text: 'ok' }
+        yield { type: 'usage', promptTokens: 1234, completionTokens: 9 }
+      },
+    }
+  }
+
+  it('reports the measured request size as context_stats', async () => {
+    const deps = { ...buildDeps(), llm: usageLlm(), contextTokens: 100_000 }
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    // The pre-call estimate is emitted first; the measured frame follows it.
+    const metrics = events.filter((e) => e.type === 'metrics').at(-1)
+    expect(metrics).toMatchObject({ metrics: { ctxUsed: 1234 } })
+    const measured = events.find((e) => e.type === 'context_stats' && e.measured)
+    expect(measured).toMatchObject({
+      type: 'context_stats',
+      usedTokens: 1234,
+      measured: true,
+      reason: 'run',
+    })
+    if (measured?.type === 'context_stats') {
+      expect(measured.estimatedTokens).toBeGreaterThan(0)
+    }
+  })
+
+  it('never turns the usage frame into a visible block', () => {
+    expect(itemBlock({ type: 'usage', promptTokens: 1 })).toBeNull()
+  })
+})

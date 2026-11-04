@@ -1,10 +1,27 @@
-// agent/context.ts — char/4 token estimate + over-window compression (no PG/Redis).
+// agent/context.ts — token estimate + over-window compression (no PG/Redis).
 import type { LlmMessage } from '@waw/llm-compat'
 import { llmUserText } from '@waw/llm-compat'
 import { fmtCount } from '../lib/format.js'
 
+/**
+ * CJK ideographs, kana and hangul.
+ *
+ * These do NOT cost a quarter token each the way Latin text does: a modern
+ * tokenizer spends roughly one token per character. Dividing them by four — the
+ * old blanket rule — made a Chinese prompt look three times smaller than the
+ * request really was, so a 400k-token conversation showed as 130k.
+ */
+const CJK_RANGES = new RegExp(
+  '[\\u3000-\\u303f\\u3040-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff\\uac00-\\ud7af\\uff00-\\uffef]',
+  'g',
+)
+
 export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4)
+  if (!text) return 0
+  const cjk = text.match(CJK_RANGES)?.length ?? 0
+  // ASCII costs ~4 chars/token; CJK ~1 char/token. Provider-reported usage
+  // replaces this whenever the endpoint sends it (see `context_stats.measured`).
+  return Math.ceil(cjk + (text.length - cjk) / 4)
 }
 
 /** Per-image character cap, mirroring the agent-service estimator. */
@@ -19,25 +36,26 @@ const IMAGE_CHAR_CAP = 24_000
  * and the `ctxUsed` metric can never disagree.
  */
 export function estimateMessageTokens(messages: LlmMessage[]): number {
-  let chars = 0
+  let tokens = 0
   for (const m of messages) {
     if (m.role === 'user') {
-      chars += llmUserText(m.content).length
+      tokens += estimateTokens(llmUserText(m.content))
       if (Array.isArray(m.content)) {
         for (const p of m.content) {
           if (p.type === 'image_url') {
-            chars += Math.min(p.image_url.url.length, IMAGE_CHAR_CAP)
+            // Image URLs are base64/ASCII: keep the character cap and the /4 rule.
+            tokens += Math.ceil(Math.min(p.image_url.url.length, IMAGE_CHAR_CAP) / 4)
           }
         }
       }
     } else if (m.role === 'tool') {
-      chars += m.content.length
+      tokens += estimateTokens(m.content)
     } else {
-      chars += m.content?.length ?? 0
-      if (m.tool_calls?.length) chars += JSON.stringify(m.tool_calls).length
+      tokens += estimateTokens(m.content ?? '')
+      if (m.tool_calls?.length) tokens += estimateTokens(JSON.stringify(m.tool_calls))
     }
   }
-  return Math.ceil(chars / 4)
+  return tokens
 }
 
 export function tokenCount(messages: LlmMessage[]): number {

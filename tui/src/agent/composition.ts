@@ -109,6 +109,12 @@ export interface KernelComposition {
    * compaction guards see the same number the wire does.
    */
   contextOverheadTokens(sessionId?: string): number
+  /**
+   * The same overhead, split: what the instructions cost and what the
+   * advertised tool schemas cost. Kept in one place so the meter's breakdown
+   * and its total can never disagree.
+   */
+  contextOverheadParts(sessionId?: string): { promptTokens: number; toolTokens: number }
   run(
     runParams: Omit<RunParams, 'workspaceRoot' | 'systemPrompt' | 'tools'>,
   ): AsyncIterable<AgentEvent>
@@ -716,6 +722,10 @@ export function createComposition(
      * meter that counts only history understates the window by an order of
      * magnitude and fires compaction late.
      */
+    contextOverheadParts: (sessionId?: string) => ({
+      promptTokens: estimateTokens(composePrompt(sessionId)),
+      toolTokens: toolSchemaTokens(),
+    }),
     contextOverheadTokens: (sessionId?: string): number =>
       estimateTokens(composePrompt(sessionId)) + toolSchemaTokens(),
     async *run(runParams) {

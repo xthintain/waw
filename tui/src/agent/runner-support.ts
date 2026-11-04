@@ -345,6 +345,9 @@ export async function* llmTurn(
   }
 
   const calls: PendingToolCall[] = []
+  // Provider-reported accounting for THIS LLM call. Endpoints that never send a
+  // usage frame leave it null and the estimate stays the only source.
+  let measuredUsage: { promptTokens?: number; completionTokens?: number } | null = null
   let textAcc = ''
   // The turn's displayed reasoning, handed to the caller so each tool block
   // can carry the "why" of its call (see `StreamBlock.kind: 'tool'.thinking`).
@@ -368,6 +371,16 @@ export async function* llmTurn(
   for await (const item of deps.llm.stream(messages, params.signal, params.tools(), {
     systemPrompt: deps.systemPrompt,
   })) {
+    // Accounting is not content: never a block, never chained, never shown.
+    if (item.type === 'usage') {
+      measuredUsage = {
+        ...(typeof item.promptTokens === 'number' ? { promptTokens: item.promptTokens } : {}),
+        ...(typeof item.completionTokens === 'number'
+          ? { completionTokens: item.completionTokens }
+          : {}),
+      }
+      continue
+    }
     const b = itemToBlock.run(item)
     if (b) {
       if (b.kind === 'text') held.push(b)
@@ -392,6 +405,26 @@ export async function* llmTurn(
     }
     // Long reasoning turns produce no tool boundary to hang a save on.
     checkpoint()
+  }
+
+  // The endpoint's own count for the request just made. `promptTokens` covers
+  // the whole request — system prompt, tool schemas and history — so the meter
+  // stops guessing about what MCP/plugins/skills put on the wire; the estimate
+  // rides along so the feed can calibrate later turns to the same tokenizer.
+  if (measuredUsage?.promptTokens != null) {
+    yield { type: 'metrics', metrics: { ctxUsed: measuredUsage.promptTokens } }
+    yield {
+      type: 'context_stats',
+      usedTokens: measuredUsage.promptTokens,
+      limitTokens: limit,
+      thresholdTokens,
+      compressed: Boolean(deps.compressedAtStart || compressedThisTurn),
+      compressing: false,
+      enabled,
+      reason: 'run',
+      measured: true,
+      estimatedTokens: Math.max(1, used),
+    }
   }
 
   if (calls.length === 0 && !textAcc.trim() && !sawThinking) {

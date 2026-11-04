@@ -31,11 +31,16 @@ export interface FeedCtx {
   readonly summaryPortFor: (state: SessionState) => ContextSummaryPort
   readonly summaryActive: (state: SessionState) => boolean
   readonly thresholdTokens: () => number
-  readonly statsSnapshot: (state: SessionState, over?: Partial<ContextStats>) => ContextStats
+  readonly statsSnapshot: (
+    state: SessionState,
+    over?: Partial<ContextStats>,
+    pendingText?: string,
+  ) => ContextStats
   readonly emitStats: (
     state: SessionState,
     over?: Partial<ContextStats>,
     forRequest?: string,
+    pendingText?: string,
   ) => ContextStats
   readonly abortSummary: (state: SessionState) => void
   readonly stopRun: (state: SessionState) => void

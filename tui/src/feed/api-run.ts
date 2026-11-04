@@ -15,8 +15,6 @@ import { type StreamBlock } from '../ui-state/model.js'
 
 import type { SessionConfig } from '../config/session-config.js'
 
-import { estimateMessageTokens, estimateTokens } from '../agent/context.js'
-
 import type { Feed } from './types.js'
 
 import type { FeedCtx } from './api-context.js'
@@ -123,15 +121,19 @@ export function runApi(
         await ctx.consumeSummary(state)
         if (runController.signal.aborted) return
         ctx.startSummary(state, prompt)
+        // No `usedTokens` override: the snapshot adds prompt, tool schemas and
+        // history itself. Handing it an override without the overhead (the old
+        // shape of this call) made the meter DROP at run start by more than the
+        // system prompt and every advertised tool schema cost together.
         ctx.emitStats(
           state,
           {
-            usedTokens: estimateMessageTokens(state.history) + estimateTokens(prompt),
             compressed: state.compressed,
             compressing: ctx.summaryActive(state),
             reason: 'run-start',
           },
           runRequestId,
+          prompt,
         )
         // The run's own model is worth stating: the header otherwise shows the
         // session default while this run talks to something else.
@@ -254,6 +256,15 @@ export function runApi(
           },
         }
         for await (const e of ctx.kernel.run(params)) {
+          // A provider-measured count is exact. Remember how far this turn's
+          // estimate was from it, so the next snapshot counts in the same unit
+          // instead of snapping back to the char-based figure.
+          if (e.type === 'context_stats' && e.measured && e.estimatedTokens) {
+            const ratio = e.usedTokens / e.estimatedTokens
+            if (Number.isFinite(ratio) && ratio > 0) {
+              state.calibration = Math.min(8, Math.max(0.25, ratio))
+            }
+          }
           ctx.emit(e, runSessionId, runRequestId)
           // The ctx.kernel's closing block is where a run's own timing appears.
           // Reported as `run_timing` so a client that reconnects mid-run can

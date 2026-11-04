@@ -8,6 +8,7 @@ import {
   appendStreamText,
   appendStreamThinking,
   getStreamSnapshot,
+  getStreamStats,
   resetStreamBuffers,
   STREAM_FLUSH_MS,
   subscribeStream,
@@ -70,6 +71,37 @@ describe('stream store', () => {
     expect(taken?.thinking).toHaveLength(1)
     expect(getStreamSnapshot('s1').text).toBe('')
     expect(takeStream('s1')).toBeNull()
+  })
+
+  it('measures generation time between deltas, not between commits', () => {
+    appendStreamText('s1', 'a')
+    vi.advanceTimersByTime(100)
+    appendStreamText('s1', 'b')
+    vi.advanceTimersByTime(100)
+    appendStreamThinking('s1', 'c')
+    expect(takeStream('s1')?.activeMs).toBe(200)
+
+    // A tool call happens: the wait before the next delta is not generation.
+    vi.advanceTimersByTime(5000)
+    appendStreamText('s1', 'd')
+    vi.advanceTimersByTime(50)
+    appendStreamText('s1', 'e')
+    expect(takeStream('s1')?.activeMs).toBe(50)
+  })
+
+  it('reports buffered tokens and burst time for the live meter', () => {
+    appendStreamText('s1', '你好世界')
+    vi.advanceTimersByTime(120)
+    appendStreamThinking('s1', 'hmm')
+    vi.advanceTimersByTime(80)
+    appendStreamText('s1', 'abcd')
+    // 4 CJK chars ≈ 4 tokens, 4 ASCII ≈ 1 token, 3 ASCII thinking ≈ 1 token.
+    const stats = getStreamStats('s1')
+    expect(stats.tokens).toBe(6)
+    expect(stats.activeMs).toBe(200)
+    // Committing clears what the live meter was reading.
+    takeStream('s1')
+    expect(getStreamStats('s1')).toEqual({ tokens: 0, activeMs: 0 })
   })
 
   it('keeps conversations isolated', () => {

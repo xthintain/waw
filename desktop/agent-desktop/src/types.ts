@@ -158,6 +158,12 @@ export type ContextStats = {
   compressed: boolean
   compressing?: boolean
   enabled?: boolean
+  /** The host's endpoint reported the count instead of estimating it. */
+  measured?: boolean
+  /** What the request carried before the transcript, split for the tooltip. */
+  promptTokens?: number
+  toolTokens?: number
+  historyTokens?: number
   updatedAt: number
 }
 
@@ -169,6 +175,8 @@ export type UsageMeter = {
   ctxCap: number
   /** 本轮已生成的字符（正文 + 思考；不含工具等待间隙）。 */
   outChars: number
+  /** 本轮已生成的 token 估算（CJK 按 1 字/token，其余按 4 字符/token）。 */
+  outTokens: number
   /** Accumulated ms spent in active generation bursts only. */
   genActiveMs: number
   /** Timestamp of the last counted output chunk; null before first chunk. */

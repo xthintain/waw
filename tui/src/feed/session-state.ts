@@ -100,6 +100,12 @@ export interface SessionState {
   historyVersion: number
   /** The history currently in force is (partly) a summary. */
   compressed: boolean
+  /**
+   * Provider-measured tokens ÷ the local estimate when that measurement was
+   * taken. Scales later estimates to the endpoint's real tokenizer; 1 until a
+   * run reports usage.
+   */
+  calibration: number
   lastStats: ContextStats | null
   /**
    * Session-scoped defaults for the next run, chosen in the desktop's pickers.
@@ -139,6 +145,7 @@ export function createSessionState(
     summaryTask: null,
     historyVersion: 0,
     compressed: false,
+    calibration: 1,
     lastStats: null,
     model: null,
     provider: null,

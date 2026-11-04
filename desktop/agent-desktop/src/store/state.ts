@@ -62,6 +62,7 @@ export const EMPTY_USAGE: UsageMeter = {
   ctxUsed: 0,
   ctxCap: 0,
   outChars: 0,
+  outTokens: 0,
   genActiveMs: 0,
   lastChunkAt: null,
 }
