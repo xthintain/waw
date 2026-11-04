@@ -50,11 +50,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 cd desktop/agent-desktop
 pnpm install --ignore-workspace   # 必须带 --ignore-workspace
-pnpm --filter @waw/tui host       # 另开终端：TUI 内核宿主 http://127.0.0.1:5191
+pnpm tauri:dev                    # 原生窗口：应用自己拉起/接管 TUI 宿主，退出时一并结束
+pnpm --filter @waw/tui host       # 仅浏览器调试时需要：另开终端手动起 http://127.0.0.1:5191
 pnpm dev                          # http://127.0.0.1:5190/（strictPort）；send 优先走 tui-host
 pnpm build                        # tsc --noEmit && vite build
 pnpm test                         # vitest run（src/**/*.test.ts，node 环境）
 ```
+
+**TUI 宿主的生命周期归 Tauri 壳**（`src-tauri/src/tui_host.rs`）：启动时若 :5191 已在监听就**接管**该进程（先 `/health` 取 `instance` 里的 pid，再核 `/proc/<pid>/cmdline` 含 `http-host`，避免误杀复用 pid 的其他服务），否则自己 spawn 一个单 Node 进程（tsx preflight/loader，不走会被二次 spawn 的 tsx CLI）并等它就绪；退出（`RunEvent::Exit`）时按进程组 TERM → 1.2s → KILL，接管的宿主按 pid 同样处理。仓库根解析顺序：`WAW_REPO_ROOT` → `~/.config/waw/desktop.json` 的 `repoRoot` → 编译期路径 → 从可执行文件向上找；生命周期决策追加到 `~/.local/state/waw/tui-host.log`（`[supervisor]` 行）。因此**不要再为原生窗口手动起 host**；只有 `pnpm dev` 的浏览器模式没有壳来管进程。
 
 `design/` 存界面稿与 `design/live-vs-design.md`（设计 vs 实现核对报告，含几何越界检查方法）；改 UI 后按该报告方法复核。
 

@@ -27,5 +27,8 @@ tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 dirs = "7.0.0"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
