@@ -109,21 +109,45 @@ function forceReconnect(): void {
   connectTuiHost()
 }
 
-/** The event stream must belong to the process that is listening now. */
+/** Consecutive failed health checks; one blip must not grey every row. */
+let healthFailStreak = 0
+
+/**
+ * The event stream must belong to the process that is listening now.
+ *
+ * `/health` is also the only signal that survives a proxy holding a dead
+ * upstream's socket open — the Vite dev proxy does exactly that, so the
+ * EventSource never errors and would otherwise keep reporting a host that is
+ * gone. Two failures in a row mean the host is gone, not that the check blipped.
+ */
 async function checkHostInstance(): Promise<void> {
-  if (!source || source.readyState !== EventSource.OPEN) return
+  let instance = ''
   try {
     const res = await fetch(`${BASE}/health`, { cache: 'no-store' })
-    if (!res.ok) return
+    if (!res.ok) throw new Error(`health ${res.status}`)
     const data = (await res.json()) as { instance?: unknown }
-    if (typeof data.instance !== 'string' || !data.instance) return
-    const stale = streamInstance
-      ? streamInstance !== data.instance
-      : streamOpenedAt > 0 && Date.now() - streamOpenedAt > 5_000
-    if (stale) forceReconnect()
+    instance = typeof data.instance === 'string' ? data.instance : ''
   } catch {
-    /* the next open or error path clears the spinner */
+    healthFailStreak += 1
+    if (healthFailStreak >= 2) {
+      healthFailStreak = 0
+      forceReconnect()
+    }
+    return
   }
+  healthFailStreak = 0
+  if (!instance) return
+  // Nothing attached any more (its own retries gave up — a 5xx answer is fatal
+  // to EventSource): try again, so the app heals once the host is back.
+  if (!source || source.readyState === EventSource.CLOSED) {
+    connectTuiHost()
+    return
+  }
+  if (source.readyState !== EventSource.OPEN) return
+  const stale = streamInstance
+    ? streamInstance !== instance
+    : streamOpenedAt > 0 && Date.now() - streamOpenedAt > 5_000
+  if (stale) forceReconnect()
 }
 
 function watchHostInstance(): void {

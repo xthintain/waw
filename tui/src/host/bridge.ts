@@ -4,6 +4,12 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { getSshProfile } from '../local/meta-db.js'
 
+/** Health of one remote workspace's agent, as the bridge observed it. */
+export type RemoteAgentHealth = { state: 'ok' | 'error'; error?: string; at: number }
+
+/** A health value plus the workspace it belongs to (what the bridge emits). */
+export type RemoteAgentHealthEvent = RemoteAgentHealth & { sshHost: string; root: string }
+
 export type RemoteBridge = {
   remoteHomeDir: (host: string) => Promise<string>
   listRemoteDirectory: (
@@ -12,6 +18,18 @@ export type RemoteBridge = {
   ) => Promise<Array<{ name: string; path: string; isDir: boolean }>>
   warmRemoteAgent?: (target: { sshHost: string; root: string }) => void
   setSshPassphrase?: (value: string) => void
+  /**
+   * Open (or reuse) the agent and report health. Never throws; optional so a
+   * bridge from an older checkout still satisfies this type.
+   */
+  probeRemoteAgent?: (
+    target: { sshHost: string; root: string },
+    opts?: { timeoutMs?: number },
+  ) => Promise<RemoteAgentHealthEvent>
+  /** Every workspace this process has observed, for a cold UI. */
+  remoteAgentStatuses?: () => RemoteAgentHealthEvent[]
+  /** Health changes, pushed rather than polled — including an agent exiting. */
+  onRemoteAgentState?: (cb: (event: RemoteAgentHealthEvent) => void) => () => void
 }
 
 let remoteBridgePromise: Promise<RemoteBridge> | null = null

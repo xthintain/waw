@@ -71,6 +71,23 @@ export function clearSessionWorkspaces(): void {
   ;(globalThis as GlobalWithStore)[KEY] = {}
 }
 
+/**
+ * host + root → the canonical `ssh://alias/absolute/path`.
+ *
+ * The inverse of `parseRemoteLocation`, and the ONE spelling every caller keys
+ * state by: the bridge knows a workspace as (host, root), the sidebar as a
+ * project location, and a rounding difference between the two would make a
+ * healthy row look unknown.
+ */
+export function formatRemoteLocation(sshHost: string, root: string): string | null {
+  const host = String(sshHost ?? '').trim()
+  const rawRoot = String(root ?? '').trim()
+  if (!rawRoot) return null
+  const dir = rawRoot.replace(/\/+$/, '') || '/'
+  if (!host || !/^[A-Za-z0-9._-]+$/.test(host) || !dir.startsWith('/')) return null
+  return `ssh://${host}${dir}`
+}
+
 /** `ssh://alias/absolute/path` → host + remote root. Anything else is not a remote workspace. */
 export function parseRemoteLocation(location: string): ActiveWorkspace | null {
   const raw = location.trim()

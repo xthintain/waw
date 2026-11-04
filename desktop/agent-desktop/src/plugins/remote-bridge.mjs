@@ -12,6 +12,11 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { RemoteRpcClient } from './remote-rpc.mjs'
+import {
+  listRemoteAgentHealth,
+  recordRemoteAgentHealth,
+  subscribeRemoteAgentHealth,
+} from './remote-status.mjs'
 
 const REMOTE_BIN_REL =
   process.env.WAW_REMOTE_AGENT_REMOTE_PATH?.trim() || '.waw/bin/waw-remote-agent'
@@ -372,46 +377,67 @@ export async function ensureRemoteAgent(target, opts = {}) {
   if (!workspace.startsWith('/')) throw new Error('remote workspace must be absolute')
 
   const key = poolKey(sshHost, workspace)
+  const healthTarget = { sshHost, root: workspace }
   const existing = pool.get(key)
   if (!opts.forceInstall && existing && !existing.child.killed && existing.child.exitCode == null) {
+    // A live pooled pipe is the healthiest answer there is; record it so a
+    // previous error does not outlive the reconnect that fixed it.
+    recordRemoteAgentHealth(healthTarget, 'ok')
     return existing
   }
   if (existing) {
     dropRemoteAgent(existing)
   }
 
-  const token = randomBytes(24).toString('hex')
-  const child = await spawnAgent(sshHost, workspace, token, {
-    forceInstall: Boolean(opts.forceInstall),
-  })
-  const rpc = new RemoteRpcClient(child.stdin, child.stdout, token)
-  const conn = { key, child, rpc, workspace, sshHost }
-  pool.set(key, conn)
+  try {
+    const token = randomBytes(24).toString('hex')
+    const child = await spawnAgent(sshHost, workspace, token, {
+      forceInstall: Boolean(opts.forceInstall),
+    })
+    const rpc = new RemoteRpcClient(child.stdin, child.stdout, token)
+    const conn = { key, child, rpc, workspace, sshHost }
+    pool.set(key, conn)
 
-  child.on('exit', () => {
-    if (pool.get(key) === conn) pool.delete(key)
-    try {
-      rpc.close()
-    } catch {
-      /* */
+    child.on('exit', (code, signal) => {
+      // `dropRemoteAgent` / `disconnectRemoteAgent` remove the conn from the
+      // pool BEFORE killing it, so "still pooled here" means it died on its
+      // own — that is the failure the sidebar should show, not a teardown.
+      const unexpected = pool.get(key) === conn
+      if (unexpected) pool.delete(key)
+      try {
+        rpc.close()
+      } catch {
+        /* */
+      }
+      if (unexpected) {
+        recordRemoteAgentHealth(
+          healthTarget,
+          'error',
+          `远端 agent 已退出（${signal ?? code ?? 'unknown'}）`,
+        )
+      }
+    })
+    child.stderr?.on('data', () => {
+      /* keep pipe drained; errors surface on ping/call */
+    })
+
+    const ping = await rpc.call('ping', {}, { timeoutMs: 20_000 })
+    if (!ping.ok) {
+      dropRemoteAgent(conn)
+      throw new Error(ping.error ?? 'remote agent ping failed')
     }
-  })
-  child.stderr?.on('data', () => {
-    /* keep pipe drained; errors surface on ping/call */
-  })
-
-  const ping = await rpc.call('ping', {}, { timeoutMs: 20_000 })
-  if (!ping.ok) {
-    dropRemoteAgent(conn)
-    throw new Error(ping.error ?? 'remote agent ping failed')
+    const ver = Number(ping.result?.protocolVersion ?? 0)
+    if (sshHost !== 'local' && ver < REQUIRED_PROTOCOL_VERSION && !opts.forceInstall) {
+      dropRemoteAgent(conn)
+      hostCache.delete(sshHost)
+      return await ensureRemoteAgent(target, { forceInstall: true })
+    }
+    recordRemoteAgentHealth(healthTarget, 'ok')
+    return conn
+  } catch (err) {
+    recordRemoteAgentHealth(healthTarget, 'error', err instanceof Error ? err.message : String(err))
+    throw err
   }
-  const ver = Number(ping.result?.protocolVersion ?? 0)
-  if (sshHost !== 'local' && ver < REQUIRED_PROTOCOL_VERSION && !opts.forceInstall) {
-    dropRemoteAgent(conn)
-    hostCache.delete(sshHost)
-    return ensureRemoteAgent(target, { forceInstall: true })
-  }
-  return conn
 }
 
 /**
@@ -443,6 +469,76 @@ export function warmRemoteAgent(target) {
       warmInflight.delete(key)
     })
   warmInflight.set(key, job)
+}
+
+/** @type {Map<string, Promise<object>>} */
+const probeInflight = new Map()
+
+/**
+ * Open (or reuse) the remote agent for one workspace and report its health.
+ *
+ * This is what "the sidebar row is expanded" asks for: the same work
+ * `POST /workspace` already does when a conversation binds a remote root, made
+ * observable. It never throws and never reports a stale answer — concurrent
+ * probes for one target share a single SSH handshake, and a timeout still
+ * records the failure (a later success overwrites it through the normal path).
+ */
+export async function probeRemoteAgent(target, { timeoutMs = 25_000 } = {}) {
+  const sshHost = String(target?.sshHost ?? '').trim()
+  const root = String(target?.root ?? '').replace(/\/+$/, '') || '/'
+  if (!sshHost || !root.startsWith('/')) {
+    return {
+      sshHost,
+      root,
+      state: 'error',
+      error: 'remote workspace must be absolute',
+      at: Date.now(),
+    }
+  }
+  const norm = { sshHost, root }
+  const key = poolKey(sshHost, root)
+  const running = probeInflight.get(key)
+  if (running) return running
+
+  const job = (async () => {
+    let timer
+    try {
+      await Promise.race([
+        ensureRemoteAgent(norm),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`远端探测超时（${Math.round(timeoutMs / 1000)}s）`)),
+            timeoutMs,
+          )
+          timer.unref?.()
+        }),
+      ])
+      return recordRemoteAgentHealth(norm, 'ok')
+    } catch (err) {
+      return recordRemoteAgentHealth(
+        norm,
+        'error',
+        err instanceof Error ? err.message : String(err),
+      )
+    } finally {
+      clearTimeout(timer)
+    }
+  })().finally(() => {
+    probeInflight.delete(key)
+  })
+
+  probeInflight.set(key, job)
+  return job
+}
+
+/** Cached health of every remote workspace this process has touched. */
+export function remoteAgentStatuses() {
+  return listRemoteAgentHealth()
+}
+
+/** Subscribe to health changes (the host contract's `onRemoteAgentState`). */
+export function onRemoteAgentState(listener) {
+  return subscribeRemoteAgentHealth(listener)
 }
 
 export async function disconnectRemoteAgent(sshHost, workspace) {

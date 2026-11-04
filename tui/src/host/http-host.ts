@@ -41,6 +41,8 @@
  *   POST /workspace       { location } — ssh://host/path, or empty to clear
  *   POST /remote/home     { host } — remote $HOME via waw-remote-agent RPC
  *   POST /remote/list-dir { host, path } — list remote dir via RPC
+ *   GET  /remote/workspaces/status  cached remote-agent health (no spawn)
+ *   POST /remote/workspaces/probe   { location } — open + verify the remote agent
  *   POST /remote/agents/register  { agentId, token, workspace?, hostname? }
  *   GET  /remote/agents/poll      ?agentId=&token=&wait=  — long poll for RPC
  *   POST /remote/agents/reply     { agentId, token, responses[] }
@@ -73,6 +75,7 @@ import { handlePluginRoutes } from './plugin-routes.js'
 import { handleSkillRoutes } from './skill-routes.js'
 import { handleWorkspaceRoutes } from './workspace-routes.js'
 import { handleRunRoutes } from './run-routes.js'
+import { bindRemoteStatusBroadcast, handleRemoteStatusRoutes } from './remote-status-routes.js'
 import { hydrateBridgePassphrase, loadRemoteBridge } from './bridge.js'
 import type { HostDeps } from './host-deps.js'
 import type { RemoteAgentHub } from '../remote/hub.js'
@@ -125,6 +128,12 @@ const pingTimer = setInterval(() => {
 }, 4_000)
 pingTimer.unref()
 
+// Load the bridge once at boot (import only — it spawns nothing) so an agent
+// that dies while nobody is asking can still turn its dot red.
+void loadRemoteBridge()
+  .then((bridge) => bindRemoteStatusBroadcast(bridge, broadcastPing))
+  .catch(() => undefined)
+
 /** A request from this machine: the only peer the control plane admits untokened. */
 function isLoopback(req: IncomingMessage): boolean {
   const address = req.socket.remoteAddress ?? ''
@@ -159,6 +168,17 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (await handlePluginRoutes(req, res, url, deps)) return
   if (await handleSkillRoutes(req, res, url, deps)) return
   if (await handleWorkspaceRoutes(req, res, url, deps)) return
+  if (
+    await handleRemoteStatusRoutes(req, res, url, {
+      loadRemoteBridge,
+      hydratePassphrase: hydrateBridgePassphrase,
+      configDir,
+      broadcastPing,
+      loopback: isLoopback(req),
+    })
+  ) {
+    return
+  }
   if (await handleRunRoutes(req, res, url, deps)) return
 
   // ---- remote agent control plane ---------------------------------------

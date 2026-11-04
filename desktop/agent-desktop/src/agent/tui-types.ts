@@ -150,6 +150,21 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
   | { type: 'host'; state: string; instance?: string }
 )
 
+/**
+ * A host-pushed health value for one SSH workspace's remote agent.
+ *
+ * Deliberately outside `TuiAgentEvent`: it is derived state, not conversation
+ * state, so it is not buffered or replayed. The sidebar validates it at the
+ * parser (`sidebar/remote-status-core.ts`) instead of trusting the wire.
+ */
+export type TuiRemoteAgentEvent = {
+  type: 'remote_agent'
+  location: string
+  state: 'ok' | 'error'
+  error?: string
+  at: number
+}
+
 export type TuiModuleRow = {
   id: string
   summary?: string

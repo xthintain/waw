@@ -17,7 +17,7 @@ import { sortProjects, sortSessions } from './arrange'
 import { ItemActions } from './ItemActions'
 import { getSidebarPrefs, setProjectExpanded, subscribeSidebarPrefs } from './prefs'
 import { ProjectIcon } from './ProjectIcon'
-import { RemoteIcon } from './RemoteIcon'
+import { RemoteProjectMark } from './RemoteProjectMark'
 import { SidebarArrange } from './SidebarArrange'
 
 /** Path / host under the project name (last two path segments, or remote host).
@@ -122,13 +122,13 @@ export function SessionList() {
                       setProjectExpanded(project.id, !open)
                     }}
                   >
-                    <span
-                      className={`project-mark${project.kind === 'remote' ? ' remote' : ''}`}
-                      title={project.kind === 'remote' ? '远程工作区' : '本地工作区'}
-                    >
-                      {project.kind === 'remote' ? <RemoteIcon /> : <ProjectIcon open={open} />}
-                      {project.kind === 'remote' ? <i className="live" /> : null}
-                    </span>
+                    {project.kind === 'remote' ? (
+                      <RemoteProjectMark location={project.location} open={open} />
+                    ) : (
+                      <span className="project-mark" title="本地工作区">
+                        <ProjectIcon open={open} />
+                      </span>
+                    )}
                     <span className="group-meta">
                       <span className="group-name">
                         {project.pinned ? <span className="pin-dot" title="已置顶" /> : null}

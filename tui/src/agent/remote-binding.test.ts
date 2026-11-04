@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   clearSessionWorkspaces,
+  formatRemoteLocation,
   getSessionWorkspace,
   parseRemoteLocation,
   setSessionWorkspace,
@@ -52,6 +53,31 @@ describe('session workspace', () => {
   it('treats a brand-new conversation as unbound', () => {
     setSessionWorkspace('new', { kind: 'remote', sshHost: 'edge', root: '/srv/ws' })
     expect(getSessionWorkspace('new')?.root).toBe('/srv/ws')
+  })
+})
+
+describe('formatRemoteLocation', () => {
+  it('round-trips through parseRemoteLocation, trailing slashes included', () => {
+    for (const [host, root] of [
+      ['oem', '/data1/workspace/infra'],
+      ['edge-dev', '/data/ws/'],
+      ['edge-dev', '/'],
+    ] as const) {
+      const location = formatRemoteLocation(host, root)
+      expect(location).not.toBeNull()
+      expect(parseRemoteLocation(location!)).toEqual({
+        kind: 'remote',
+        sshHost: host,
+        root: root.replace(/\/+$/, '') || '/',
+      })
+    }
+  })
+
+  it('refuses what parseRemoteLocation would refuse', () => {
+    expect(formatRemoteLocation('', '/w')).toBeNull()
+    expect(formatRemoteLocation('oem', 'relative')).toBeNull()
+    expect(formatRemoteLocation('bad host', '/w')).toBeNull()
+    expect(formatRemoteLocation('oem', '')).toBeNull()
   })
 })
 

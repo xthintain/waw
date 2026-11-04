@@ -12,6 +12,7 @@
   --faint: #8a929e;
   --accent: #2c5f97;
   --ok: #22724e;
+  --danger: #b42318;
   --surface: #fff;
   --surface-muted: #f5f6f8;
   --border: #e2e8f0;
@@ -32,6 +33,7 @@
   --faint: #6f7886;
   --accent: #6ea8e0;
   --ok: #3dba7e;
+  --danger: #f07171;
   --surface: #1a2029;
   --surface-muted: #222a35;
   --border: #2e3847;
@@ -88,4 +90,3 @@ html.kbd-nav [tabindex]:focus-visible {
 svg {
   display: block;
 }
-

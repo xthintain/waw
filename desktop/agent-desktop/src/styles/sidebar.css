@@ -201,9 +201,23 @@
   color: var(--muted);
 }
 
-.project-block.active .project-mark,
-.project-mark.remote {
+.project-block.active .project-mark {
   color: var(--accent);
+}
+
+/* A remote project's glyph is lit by its agent, not by the project being
+   active: collapsed (or unknown) is muted, a healthy agent keeps the old accent
+   look, and a failure is red. */
+.project-mark.remote {
+  color: var(--muted);
+}
+
+.project-mark.remote[data-remote-state='ok'] {
+  color: var(--accent);
+}
+
+.project-mark.remote[data-remote-state='error'] {
+  color: var(--danger);
 }
 
 .project-mark .live {
@@ -401,6 +415,24 @@
      every frame; with several remote projects it kept a WebKit renderer at
      ~20% CPU even while idle. */
   box-shadow: 0 0 0 2px rgb(125 206 160 / 0.18);
+}
+
+/* The dot only lights while the row is open and its agent answers. */
+.live[data-state='off'],
+.live[data-state='probing'] {
+  background: var(--muted);
+  box-shadow: none;
+  opacity: 0.5;
+}
+
+.live[data-state='ok'] {
+  background: var(--ok);
+  box-shadow: 0 0 0 2px rgb(125 206 160 / 0.18);
+}
+
+.live[data-state='error'] {
+  background: var(--danger);
+  box-shadow: 0 0 0 2px rgb(229 72 77 / 0.2);
 }
 
 .row {
