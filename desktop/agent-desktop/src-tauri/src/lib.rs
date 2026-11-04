@@ -145,6 +145,9 @@ pub fn run() {
 
   app.run(|handle, event| {
     if let tauri::RunEvent::Exit = event {
+      // A clean exit means this launch was usable: the next start may take
+      // the fast graphics path again.
+      prefs::note_clean_exit();
       tui_host::stop(handle);
     }
   });

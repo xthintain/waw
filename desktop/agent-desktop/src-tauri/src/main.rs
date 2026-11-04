@@ -16,7 +16,9 @@ fn main() {
     }
     // WebKitGTK's DMABUF renderer can wedge or abort the Wayland connection
     // ("Error 71"). `~/.config/waw/desktop.json` decides whether to take the
-    // faster path; this must run before the webview creates its surface.
+    // faster path; a launch that dies before its webview comes up flips that
+    // preference off on the next start, so the app cannot crash-loop. This
+    // must run before the webview creates its surface.
     agent_desktop_lib::prefs::apply_graphics_env();
   }
   agent_desktop_lib::run();

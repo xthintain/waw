@@ -7,12 +7,21 @@
  * — the same file that holds `repoRoot` — and read it in `main()`.
  */
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 const DMABUF_DISABLE_ENV: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
 const APP_OVERRIDE_ENV: &str = "WAW_WEBKIT_DMABUF";
+const LAUNCH_GUARD_FILE: &str = "graphics-guard.json";
+/**
+ * A process that dies inside this window never got a usable webview. On
+ * Wayland the DMABUF renderer kills the connection ("Error 71") about half a
+ * second in, so a death this early is attributed to it and the next launch
+ * falls back to software rendering by itself.
+ */
+const LAUNCH_CRASH_WINDOW: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +80,109 @@ pub fn dmabuf_active() -> bool {
   std::env::var_os(DMABUF_DISABLE_ENV).is_none()
 }
 
+/** What the launch before this one left behind. */
+#[derive(Debug, PartialEq, Eq)]
+enum LaunchVerdict {
+  /** No usable record: this is the first launch, or the last one was old. */
+  Fresh,
+  /** Another process owns the guard file — a second launch of the same app. */
+  Running,
+  /** The previous process died inside the crash window. */
+  Crashed,
+}
+
+#[derive(Deserialize, Serialize)]
+struct LaunchRecord {
+  pid: u32,
+  #[serde(rename = "startedAt")]
+  started_at: u128,
+}
+
+fn state_dir() -> Option<PathBuf> {
+  dirs::state_dir()
+    .or_else(dirs::data_local_dir)
+    .map(|dir| dir.join("waw"))
+}
+
+fn launch_guard_path() -> Option<PathBuf> {
+  state_dir().map(|dir| dir.join(LAUNCH_GUARD_FILE))
+}
+
+fn now_millis() -> u128 {
+  SystemTime::now()
+    .duration_since(UNIX_EPOCH)
+    .map(|elapsed| elapsed.as_millis())
+    .unwrap_or(0)
+}
+
+#[cfg(unix)]
+fn pid_alive(pid: u32) -> bool {
+  // Safety: signal 0 only performs the existence/permission check.
+  unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+#[cfg(not(unix))]
+fn pid_alive(_pid: u32) -> bool {
+  false
+}
+
+fn read_launch_record(path: &Path) -> Option<LaunchRecord> {
+  let raw = fs::read_to_string(path).ok()?;
+  serde_json::from_str(&raw).ok()
+}
+
+/**
+ * Decide what the previous process did, and clean the record up when it is
+ * ours to judge. A file owned by a live pid is left untouched: a second launch
+ * of the app must not read the running instance's marker as a crash.
+ */
+fn launch_verdict_at(path: &Path) -> LaunchVerdict {
+  let Some(record) = read_launch_record(path) else {
+    return LaunchVerdict::Fresh;
+  };
+  if record.pid != std::process::id() && pid_alive(record.pid) {
+    return LaunchVerdict::Running;
+  }
+  let _ = fs::remove_file(path);
+  let now = now_millis();
+  let recent = record.started_at <= now && now - record.started_at <= LAUNCH_CRASH_WINDOW.as_millis();
+  if recent {
+    LaunchVerdict::Crashed
+  } else {
+    LaunchVerdict::Fresh
+  }
+}
+
+/** Leave a record that this process is starting with DMABUF on. */
+fn mark_launch_started() {
+  let Some(path) = launch_guard_path() else {
+    return;
+  };
+  if let Some(dir) = path.parent() {
+    let _ = fs::create_dir_all(dir);
+  }
+  let record = LaunchRecord {
+    pid: std::process::id(),
+    started_at: now_millis(),
+  };
+  if let Ok(body) = serde_json::to_string(&record) {
+    let _ = fs::write(path, body);
+  }
+}
+
+/**
+ * Drop the launch record on a clean shutdown, so the next start is trusted.
+ * Only removes the file when this process wrote it.
+ */
+pub fn note_clean_exit() {
+  let Some(path) = launch_guard_path() else {
+    return;
+  };
+  if read_launch_record(&path).is_some_and(|record| record.pid == std::process::id()) {
+    let _ = fs::remove_file(path);
+  }
+}
+
 /**
  * Apply the DMABUF choice before Tauri creates the webview.
  *
@@ -89,8 +201,32 @@ pub fn apply_graphics_env() {
       "[graphics] DMABUF disabled (stored preference off{})",
       if env_override().is_some() { ", env override" } else { "" }
     );
-  } else {
-    eprintln!("[graphics] DMABUF enabled (faster WebKitGTK path)");
+    return;
+  }
+  // DMABUF is requested. If the previous launch died before its webview came
+  // up, this display stack cannot drive the renderer (Wayland answers with a
+  // protocol error and GDK aborts). Fall back for this run and persist the
+  // choice, so the app comes up instead of crash-looping.
+  let verdict = launch_guard_path()
+    .map(|path| launch_verdict_at(&path))
+    .unwrap_or(LaunchVerdict::Fresh);
+  match verdict {
+    LaunchVerdict::Crashed => {
+      // Safety: as above — no GTK thread exists yet.
+      unsafe { std::env::set_var(DMABUF_DISABLE_ENV, "1") };
+      let _ = set_webkit_dmabuf(false);
+      eprintln!(
+        "[graphics] previous launch crashed with DMABUF; disabled for compatibility \
+         (Wayland protocol error), stored preference turned off"
+      );
+    }
+    LaunchVerdict::Running => {
+      eprintln!("[graphics] another instance owns the graphics guard; DMABUF stays on");
+    }
+    LaunchVerdict::Fresh => {
+      mark_launch_started();
+      eprintln!("[graphics] DMABUF enabled (faster WebKitGTK path)");
+    }
   }
 }
 
@@ -128,6 +264,65 @@ pub fn set_webkit_dmabuf(enabled: bool) -> Result<GraphicsPrefs, String> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn guard_tmp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+      "waw-graphics-guard-{name}-{}",
+      std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir.join(LAUNCH_GUARD_FILE)
+  }
+
+  fn write_record(path: &Path, pid: u32, started_at: u128) {
+    let record = LaunchRecord { pid, started_at };
+    fs::write(path, serde_json::to_string(&record).unwrap()).unwrap();
+  }
+
+  /// A pid that cannot exist, so liveness checks read "the process is gone".
+  fn dead_pid() -> u32 {
+    let mut pid = 4_000_000u32;
+    while pid_alive(pid) {
+      pid += 1;
+    }
+    pid
+  }
+
+  #[test]
+  fn a_recent_launch_that_died_is_a_crash() {
+    let path = guard_tmp("recent");
+    write_record(&path, dead_pid(), now_millis().saturating_sub(500));
+    assert_eq!(launch_verdict_at(&path), LaunchVerdict::Crashed);
+    assert!(!path.exists(), "the record is consumed");
+  }
+
+  #[test]
+  fn an_old_launch_record_is_not_a_crash() {
+    let path = guard_tmp("old");
+    let old = now_millis().saturating_sub(LAUNCH_CRASH_WINDOW.as_millis() + 60_000);
+    write_record(&path, dead_pid(), old);
+    assert_eq!(launch_verdict_at(&path), LaunchVerdict::Fresh);
+    assert!(!path.exists());
+  }
+
+  #[test]
+  fn a_live_record_belongs_to_the_running_instance() {
+    #[cfg(unix)]
+    {
+      // A real process that is not this one: the guard must leave its record be.
+      let mut other = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+      let path = guard_tmp("running");
+      write_record(&path, other.id(), now_millis());
+      assert_eq!(launch_verdict_at(&path), LaunchVerdict::Running);
+      assert!(path.exists(), "a running instance keeps its record");
+      let _ = other.kill();
+      let _ = other.wait();
+    }
+  }
 
   #[test]
   fn persists_choice_and_preserves_other_keys() {
