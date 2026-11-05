@@ -24,9 +24,15 @@ export class RemoteRpcClient {
   constructor(stdin, stdout, token) {
     this.#stdin = stdin
     this.#token = token
+    // A dead remote's pipe reports EPIPE as an ASYNCHRONOUS 'error' event. A
+    // stream with no listener turns that into an uncaught exception and exits
+    // the whole host — every conversation, mid-run. Fail this client instead;
+    // callers treat that as a transport error and reconnect (withRemoteAgent).
+    stdin.on('error', (err) => this.#fail(err instanceof Error ? err : new Error(String(err))))
+    stdin.on('close', () => this.#fail(new Error('remote agent stdin closed')))
     stdout.on('data', (chunk) => this.#onData(chunk))
-    stdout.on('end', () => this.#failAll(new Error('remote agent stdout ended')))
-    stdout.on('error', (err) => this.#failAll(err instanceof Error ? err : new Error(String(err))))
+    stdout.on('end', () => this.#fail(new Error('remote agent stdout ended')))
+    stdout.on('error', (err) => this.#fail(err instanceof Error ? err : new Error(String(err))))
   }
 
   async call(method, params, opts = {}) {
@@ -79,6 +85,12 @@ export class RemoteRpcClient {
   close() {
     this.#closed = true
     this.#failAll(new Error('remote rpc closed'))
+  }
+
+  /** The pipe is gone; end this client so no later write reaches a dead socket. */
+  #fail(err) {
+    this.#closed = true
+    this.#failAll(err)
   }
 
   #onData(chunk) {

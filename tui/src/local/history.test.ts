@@ -2,7 +2,14 @@ import { describe, expect, it, afterAll } from 'vitest'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { rm } from 'node:fs/promises'
-import { deleteSessionFile, saveSession, listSessions, loadSession, titleFrom } from './history.js'
+import {
+  deleteSessionFile,
+  saveSession,
+  listSessions,
+  loadSession,
+  repairStaleRuns,
+  titleFrom,
+} from './history.js'
 
 const cfgDir = join(tmpdir(), `tui-history-${Date.now()}`)
 
@@ -111,6 +118,71 @@ describe('history', () => {
       chipOrder: ['model'],
       panes: [],
     })
+  })
+
+  it('repairs a run a dead host left running, closing its open tool card', async () => {
+    await saveSession(cfgDir, {
+      meta: {
+        id: 'stale-run',
+        title: 'stale',
+        createdAt: 1,
+        updatedAt: 10,
+        workspaceRoot: '.',
+        run: { status: 'running' },
+      },
+      messages: [{ role: 'user', content: 'go' }],
+      blocks: [
+        { kind: 'user', text: 'go' },
+        { kind: 'tool', name: 'shell::exec', status: 'run', callId: 'c1' },
+      ],
+    })
+    expect(await repairStaleRuns(cfgDir)).toBe(1)
+    const loaded = await loadSession(cfgDir, 'stale-run')
+    expect(loaded?.meta.run?.status).toBe('interrupted')
+    const tool = loaded?.blocks.find((block) => block.kind === 'tool')
+    expect(tool && tool.kind === 'tool' ? tool.status : null).toBe('err')
+    expect(tool && tool.kind === 'tool' ? tool.output : '').toMatch(/宿主重启/)
+    // The repair must not reshuffle the sidebar.
+    expect(loaded?.meta.updatedAt).toBe(10)
+  })
+
+  it('keeps a parked question answerable by only changing the status', async () => {
+    await saveSession(cfgDir, {
+      meta: {
+        id: 'parked',
+        title: 'parked',
+        createdAt: 1,
+        updatedAt: 1,
+        workspaceRoot: '.',
+        run: { status: 'awaiting_hitl', hitl: { id: 'h1', callId: 'c1', prompt: 'run it?' } },
+      },
+      messages: [],
+      blocks: [],
+    })
+    await repairStaleRuns(cfgDir)
+    const loaded = await loadSession(cfgDir, 'parked')
+    expect(loaded?.meta.run).toEqual({
+      status: 'interrupted',
+      hitl: { id: 'h1', callId: 'c1', prompt: 'run it?' },
+    })
+  })
+
+  it('leaves a finished run alone', async () => {
+    await saveSession(cfgDir, {
+      meta: {
+        id: 'finished',
+        title: 'done',
+        createdAt: 1,
+        updatedAt: 1,
+        workspaceRoot: '.',
+        run: { status: 'done' },
+      },
+      messages: [],
+      blocks: [],
+    })
+    expect(await repairStaleRuns(cfgDir)).toBe(0)
+    const loaded = await loadSession(cfgDir, 'finished')
+    expect(loaded?.meta.run?.status).toBe('done')
   })
 
   it('reads a session written before the config field existed', async () => {

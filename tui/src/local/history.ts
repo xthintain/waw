@@ -206,6 +206,44 @@ export async function saveSession(configDir: string, session: SessionFile): Prom
   await rename(tmp, target)
 }
 
+/**
+ * Mark runs a dead process left "running" as interrupted.
+ *
+ * The final write of a run records how it ended, but a crash or a kill
+ * mid-turn never reaches it. At startup no run is live, so `running` (or
+ * `awaiting_hitl`) in a stored header is always stale — and `resume` reads it
+ * to decide whether there is a turn to continue. The question itself is kept,
+ * so an interrupted HITL can still be re-asked; only the status changes.
+ *
+ * Open tool cards are closed too: a `run` block persisted without its result
+ * would otherwise come back as a tool that is still running.
+ *
+ * CALL ONLY after this process owns the host port: a second host repairing
+ * while the first one runs would overwrite a live run's state.
+ */
+export async function repairStaleRuns(configDir: string): Promise<number> {
+  let repaired = 0
+  for (const meta of await listSessions(configDir)) {
+    const status = meta.run?.status
+    if (status !== 'running' && status !== 'awaiting_hitl') continue
+    const file = await loadSession(configDir, meta.id).catch(() => null)
+    if (!file?.meta.run) continue
+    const run: SessionRunInfo = { ...file.meta.run, status: 'interrupted' }
+    const blocks = file.blocks.map((block) => {
+      if (block.kind !== 'tool' || block.status !== 'run') return block
+      const marker = '(宿主重启，此工具未记录结果)'
+      return {
+        ...block,
+        status: 'err' as const,
+        output: block.output?.trim() ? `${block.output}\n\n${marker}` : marker,
+      }
+    })
+    await saveSession(configDir, { ...file, meta: { ...file.meta, run }, blocks })
+    repaired += 1
+  }
+  return repaired
+}
+
 export async function listSessions(configDir: string): Promise<SessionMeta[]> {
   const dir = sessionsDir(configDir)
   let entries: string[]

@@ -15,6 +15,7 @@ import { getPendingHitl } from './hitl-store'
 import { getPluginsVersion, resetHostEvents } from './host-events'
 import { resetStreamBuffers, takeStream } from './stream-store'
 import { resetWorkflowRuns, workflowRunStatus } from './workflow-run-store'
+import { applyParallelTask, resetParallelStore } from './parallel-store'
 import { readGoal } from '../slash/goal-store'
 import { readPlan } from '../slash/plan-store'
 
@@ -624,5 +625,45 @@ describe('dispatchTuiAgentEvent — apply-patch diffs', () => {
     ])
     const card = actions.find((a) => a.type === 'tool')
     expect(card && card.type === 'tool' ? 'diff' in card.tool : true).toBe(false)
+  })
+})
+
+describe('dispatchTuiAgentEvent — host restart', () => {
+  beforeEach(() => {
+    resetTuiFeedMapSeq()
+    resetTuiRequestBindings()
+    resetStreamBuffers()
+  })
+
+  it('retires every run slot a dead host left behind', () => {
+    const actions: Action[] = []
+    const ctx: TuiFeedCtx = { sessionId: 's1', pendingTools: [] }
+    dispatchTuiAgentEvent(
+      { type: 'host_restarted', previous: '42-1700' },
+      (a) => actions.push(a),
+      ctx,
+    )
+    expect(actions).toEqual([{ type: 'host-restart' }])
+  })
+
+  it('is handled even while a parallel child is in view', () => {
+    applyParallelTask({
+      id: 'child-1',
+      parentId: 's1',
+      title: '并行 · x',
+      prompt: 'x',
+      status: 'running',
+      createdAt: 1,
+      startedAt: 1,
+      files: [],
+      conflicts: [],
+      locks: [],
+      summarySource: 'none',
+    })
+    const actions: Action[] = []
+    const ctx: TuiFeedCtx = { sessionId: 'child-1', pendingTools: [] }
+    dispatchTuiAgentEvent({ type: 'host_restarted' }, (a) => actions.push(a), ctx)
+    expect(actions).toEqual([{ type: 'host-restart' }])
+    resetParallelStore()
   })
 })

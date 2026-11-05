@@ -190,6 +190,14 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
   | { type: 'pluginUnmount'; uiId: string }
   | { type: 'pluginServers'; servers: unknown[] }
   | { type: 'host'; state: string; instance?: string }
+  /**
+   * The host process this client was talking to is gone.
+   *
+   * Emitted by the bridge (not the host) when `/health` or the `host` ping
+   * reports a different instance. The dead process never sent `run_ended`
+   * for the turns it owned, so the store must drop those run states itself.
+   */
+  | { type: 'host_restarted'; previous?: string }
 )
 
 /**

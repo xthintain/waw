@@ -166,6 +166,39 @@ export function reducer(state: AppState, action: Action): AppState {
         ),
       })
     }
+    case 'host-restart': {
+      const owners = Object.keys(state.runsBySession)
+      if (owners.length === 0) return state
+      // The new process knows nothing about those turns, so their slots are
+      // void. Reloading the body is what reconciles the transcript: the dead
+      // host persisted up to its last checkpoint, and the tail the client saw
+      // while streaming is no longer authoritative.
+      let next: AppState = {
+        ...state,
+        runsBySession: {},
+        running: false,
+        runningSessionId: null,
+        runStartedAt: null,
+        runPhase: null,
+      }
+      for (const id of owners) {
+        next = updateSession(next, id, (session) => ({
+          ...session,
+          bodyLoaded: false,
+          slot: session.slot ? { ...session.slot, running: false } : session.slot,
+        }))
+      }
+      return owners.includes(state.activeSessionId)
+        ? {
+            ...next,
+            lastRun: {
+              sessionId: state.activeSessionId,
+              outcome: 'interrupted',
+              elapsedMs: null,
+            },
+          }
+        : next
+    }
     case 'running': {
       if (action.running) {
         const owner = action.sessionId ?? state.runningSessionId ?? state.activeSessionId

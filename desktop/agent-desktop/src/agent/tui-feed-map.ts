@@ -158,6 +158,14 @@ export function dispatchTuiAgentEvent(
   }
   const bound = event.requestId ? requestToSession.get(event.requestId) : undefined
   const sid = event.sessionId ?? bound ?? ctx.sessionId
+  // Handled before the child gate: a restart is host-global, and viewing a
+  // child must not swallow the fact that its process is gone.
+  if (event.type === 'host_restarted') {
+    // The question was parked on the dead process; it can never be answered.
+    clearPendingHitl()
+    dispatch({ type: 'host-restart' })
+    return
+  }
   // A child's stream never enters the main transcript. Its blocks feed the
   // drawer; its run state is already carried by `parallel_updated`, so the
   // reducer's per-session run slots must not learn the child id at all.

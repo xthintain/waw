@@ -35,6 +35,13 @@ export type Action =
   | { type: 'toggle-project-archive'; id: string }
   | { type: 'delete-project'; id: string }
   | { type: 'running'; running: boolean; sessionId?: string; startedAt?: number }
+  /**
+   * The host process changed: every run slot it owned is void.
+   *
+   * Not a per-session `running: false` — a crash leaves no `run_ended` naming
+   * the session, so the client has to retire all of them at once.
+   */
+  | { type: 'host-restart' }
   | { type: 'clear-transcript'; sessionId: string }
   | { type: 'user'; sessionId: string; id: string; text: string; attachments?: MessageAttachment[] }
   /**

@@ -50,6 +50,8 @@ type Listener = {
 let source: EventSource | null = null
 let connected = false
 let streamInstance: string | null = null
+/** The last instance this page has seen, kept across reconnects. */
+let lastInstance = ''
 let streamOpenedAt = 0
 let watchTimer: ReturnType<typeof setInterval> | null = null
 const listeners = new Set<Listener>()
@@ -105,6 +107,23 @@ export async function probeTuiHost(): Promise<boolean> {
   }
 }
 
+/**
+ * Notice that the process behind the stream changed.
+ *
+ * A dead host never settled the runs it owned, and the replacement starts with
+ * an empty replay buffer. Without telling the store, those runs keep their
+ * `Running` indicator forever — the exact symptom of a "conversation that
+ * paused by itself". Emitted once per change, from whichever probe saw it
+ * first (the `/health` check or the `host` ping).
+ */
+function observeInstance(instance: string): void {
+  if (!instance || instance === lastInstance) return
+  const previous = lastInstance
+  lastInstance = instance
+  if (!previous) return
+  for (const l of listeners) l.onEvent?.({ type: 'host_restarted', previous })
+}
+
 function forceReconnect(): void {
   source?.close()
   source = null
@@ -142,6 +161,9 @@ async function checkHostInstance(): Promise<void> {
   }
   healthFailStreak = 0
   if (!instance) return
+  // The health answer names the process that is listening NOW. A different
+  // instance means the previous one died (or was restarted) under the stream.
+  observeInstance(instance)
   // Nothing attached any more (its own retries gave up — a 5xx answer is fatal
   // to EventSource): try again, so the app heals once the host is back.
   if (!source || source.readyState === EventSource.CLOSED) {
@@ -184,7 +206,10 @@ export function connectTuiHost(): boolean {
   es.onmessage = (msg) => {
     try {
       const event = JSON.parse(msg.data) as TuiAgentEvent
-      if (event.type === 'host' && event.instance) streamInstance = event.instance
+      if (event.type === 'host' && event.instance) {
+        streamInstance = event.instance
+        observeInstance(event.instance)
+      }
       for (const l of listeners) l.onEvent?.(event)
     } catch {
       /* ignore malformed */

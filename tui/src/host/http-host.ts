@@ -68,6 +68,8 @@
  *
  * Default listen: 127.0.0.1:5191 (WAW_TUI_HOST_PORT).
  */
+import { appendFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createHostSession } from './session.js'
 import { EventHub, type HostFrame } from './event-hub.js'
@@ -91,6 +93,7 @@ import type { HostDeps } from './host-deps.js'
 import type { RemoteAgentHub } from '../remote/hub.js'
 import { loadConfig, repairPersistedProviders, type ConfigPatch } from '../config/index.js'
 import { syncMetaSessionsFromJsonl } from '../local/meta-db.js'
+import { repairStaleRuns } from '../local/history.js'
 
 const PORT = Number(process.env.WAW_TUI_HOST_PORT || 5191)
 const HOST = process.env.WAW_TUI_HOST_BIND || '127.0.0.1'
@@ -286,7 +289,27 @@ void session.ready.then(async () => {
   server.listen(PORT, HOST, () => {
     void hydrateBridgePassphrase(configDir)
     process.stderr.write(`[tui-host] listening http://${HOST}:${PORT}\n`)
+    // The port is ours, so nothing in this process (or another host) is
+    // running: every stored `running` header is a leftover from a dead process.
+    void repairStaleRuns(configDir)
+      .then((n) => {
+        if (n > 0) process.stderr.write(`[tui-host] marked ${n} stale run(s) interrupted\n`)
+      })
+      .catch((err) => {
+        process.stderr.write(
+          `[tui-host] stale-run repair skipped: ${err instanceof Error ? err.message : String(err)}\n`,
+        )
+      })
   })
+})
+
+// The default `uncaughtException` guard now keeps the process alive, so a lost
+// port race must exit explicitly — a second host that cannot listen is useless
+// and would keep the desktop pointed at the wrong instance.
+server.on('error', (err: NodeJS.ErrnoException) => {
+  const line = err.code === 'EADDRINUSE' ? `port ${PORT} already in use` : err.message
+  process.stderr.write(`[tui-host] server error: ${line}\n`)
+  if (err.code === 'EADDRINUSE') process.exit(1)
 })
 
 const shutdown = () => {
@@ -296,3 +319,24 @@ const shutdown = () => {
 }
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
+
+/**
+ * Keep the host serving when an error escapes its owner.
+ *
+ * One event loop serves every conversation: Node's default "uncaught" exit
+ * would kill runs that were healthy, and the desktop would keep their
+ * `Running` indicator because no terminal event can arrive from a dead
+ * process. Record the fault and carry on — a stream/plugin failure leaves the
+ * rest of the host usable, and the next run starts on a working process.
+ */
+function recordHostFault(kind: string, err: unknown): void {
+  const detail = err instanceof Error ? (err.stack ?? err.message) : String(err)
+  process.stderr.write(`[tui-host] ${kind}: ${detail.split('\n')[0]}\n`)
+  void appendFile(
+    join(configDir, 'host-errors.log'),
+    `${new Date().toISOString()} ${kind}: ${detail}\n`,
+    'utf8',
+  ).catch(() => undefined)
+}
+process.on('uncaughtException', (err) => recordHostFault('uncaughtException', err))
+process.on('unhandledRejection', (reason) => recordHostFault('unhandledRejection', reason))
