@@ -15,6 +15,7 @@ import {
 } from '../local/attachments.js'
 
 import type { HostDeps } from './host-deps.js'
+import { sessionStateFrames } from './session-state.js'
 
 /** Attachment bytes for a download; the name is only a hint for the client. */
 function contentDisposition(filename: string): string {
@@ -172,6 +173,10 @@ export async function handleAssetRoutes(
     if (snap) writeSse(res, { type: 'metrics', metrics: snap })
     const stats = feed.contextStats?.()
     if (stats) writeSse(res, { type: 'context_stats', ...stats })
+    // Plans and goals outlive the socket: a restart empties the client's caches
+    // while the model still holds its plan. Sent BEFORE subscribing, so any
+    // replayed or live update that follows is the newer word on the subject.
+    for (const frame of await sessionStateFrames(deps.workspaceRoot)) writeSse(res, frame)
     let off = (): void => {}
     off = hub.subscribe(after, (frame) => {
       try {

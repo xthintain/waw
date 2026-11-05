@@ -1,4 +1,5 @@
 import type { SessionGoal } from '@waw/shared-types'
+import { isOlderUpdate } from './updated-at'
 
 /**
  * 前端 goal 缓存：权威状态在 agent-service，经 goal_updated / memory_sync 同步。
@@ -41,6 +42,9 @@ export function syncGoalFromServer(
     return
   }
   if (goal) {
+    // Same race as plans: a connect snapshot and a replayed frame may arrive in
+    // either order; the goal's timestamp breaks the tie.
+    if (isOlderUpdate(goal.updatedAt, cachedGoals.get(sessionId)?.updatedAt)) return
     cachedGoals.set(sessionId, { ...goal })
   } else {
     cachedGoals.delete(sessionId)

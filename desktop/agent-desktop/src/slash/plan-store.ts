@@ -1,4 +1,5 @@
 import type { SessionPlan } from '@waw/shared-types'
+import { isOlderUpdate } from './updated-at'
 
 /**
  * 前端 plan 缓存：权威在 agent-service，经 plan_updated / memory_sync 同步。
@@ -42,6 +43,9 @@ export function syncPlanFromServer(
     return
   }
   if (plan) {
+    // A connect snapshot and a replayed frame race; the plan's own timestamp
+    // decides, not arrival order.
+    if (isOlderUpdate(plan.updatedAt, cachedPlans.get(sessionId)?.updatedAt)) return
     cachedPlans.set(sessionId, structuredClone(plan))
   } else {
     cachedPlans.delete(sessionId)

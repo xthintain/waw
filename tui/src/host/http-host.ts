@@ -87,7 +87,10 @@ const HOST = process.env.WAW_TUI_HOST_BIND || '127.0.0.1'
 // Before the first loadConfig: drop ccs-claude aliases stored on a non-Anthropic
 // row so the next request cannot select that 404 combo. No-op when nothing changed.
 repairPersistedProviders()
-const configDir = loadConfig().configDir
+const hostConfig = loadConfig()
+const configDir = hostConfig.configDir
+/** The kernel's workspace: the root `.waw/plans` and `.waw/goals` hang off. */
+const workspaceRoot = hostConfig.workspaceRoot
 /** Identifies this process. A desktop event stream from an older process will not match. */
 const INSTANCE = `${process.pid}-${Date.now()}`
 
@@ -159,6 +162,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     sseClients,
     INSTANCE,
     configDir,
+    workspaceRoot,
     broadcastPing,
     writeSse,
     writeFrame,

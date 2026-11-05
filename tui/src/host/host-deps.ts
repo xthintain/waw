@@ -10,6 +10,12 @@ export interface HostDeps {
   sseClients: Set<ServerResponse>
   INSTANCE: string
   configDir: string
+  /**
+   * The workspace the kernel runs in. Plans and goals are persisted under it
+   * (`.waw/plans`, `.waw/goals`), so a connecting client's snapshot must read
+   * the same root the plan/goal plugins write — not a guess.
+   */
+  workspaceRoot: string
   broadcastPing: (event: unknown) => void
   writeSse: (res: ServerResponse, event: unknown, seq?: number) => void
   writeFrame: (res: ServerResponse, frame: HostFrame) => void

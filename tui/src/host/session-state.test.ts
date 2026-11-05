@@ -1,0 +1,89 @@
+/**
+ * What a client is handed the moment it connects.
+ *
+ * Plans and goals are persisted per session, so a snapshot must (a) address
+ * every frame to the session it belongs to, (b) skip what is not a state to
+ * restore (cleared, half-written, foreign files) and (c) survive a workspace
+ * that never had either directory.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
+import { sessionStateFrames } from './session-state.js'
+
+const roots: string[] = []
+
+function workspace(): { root: string; plans: string; goals: string } {
+  const root = mkdtempSync(join(tmpdir(), 'waw-session-state-'))
+  roots.push(root)
+  const plans = join(root, '.waw', 'plans')
+  const goals = join(root, '.waw', 'goals')
+  mkdirSync(plans, { recursive: true })
+  mkdirSync(goals, { recursive: true })
+  return { root, plans, goals }
+}
+
+function writeJson(dir: string, name: string, body: unknown): void {
+  writeFileSync(join(dir, name), JSON.stringify(body), 'utf8')
+}
+
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true })
+})
+
+describe('sessionStateFrames', () => {
+  it('addresses each plan and goal to its own session', async () => {
+    const { root, plans, goals } = workspace()
+    writeJson(plans, 's1.json', {
+      id: 'p1',
+      sessionId: 's1',
+      status: 'active',
+      title: 'One',
+      todos: [],
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    })
+    writeJson(goals, 's2.json', {
+      objective: 'ship it',
+      status: 'active',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    })
+
+    const frames = await sessionStateFrames(root)
+
+    expect(frames).toHaveLength(2)
+    const plan = frames.find((f) => f.type === 'plan_updated')
+    const goal = frames.find((f) => f.type === 'goal_updated')
+    expect(plan && 'sessionId' in plan ? plan.sessionId : null).toBe('s1')
+    expect(plan && 'plan' in plan ? plan.plan?.title : null).toBe('One')
+    // The goal file is named by session: the object itself carries no id.
+    expect(goal && 'sessionId' in goal ? goal.sessionId : null).toBe('s2')
+    expect(goal && 'goal' in goal ? goal.goal?.objective : null).toBe('ship it')
+  })
+
+  it('omits cleared, unreadable and non-plan files', async () => {
+    const { root, plans, goals } = workspace()
+    writeJson(plans, 'active.json', {
+      sessionId: 'active',
+      status: 'active',
+      todos: [],
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    })
+    writeJson(plans, 'cleared.json', { sessionId: 'cleared', status: 'cleared', todos: [] })
+    writeFileSync(join(plans, 'broken.json'), '{ not json', 'utf8')
+    writeFileSync(join(plans, 'notes.txt'), 'ignore me', 'utf8')
+    writeJson(plans, 'no-todos.json', { sessionId: 'no-todos', status: 'active' })
+    writeJson(goals, 'cleared-goal.json', { objective: 'x', status: 'cleared' })
+
+    const frames = await sessionStateFrames(root)
+
+    expect(frames).toHaveLength(1)
+    expect(frames[0]?.type).toBe('plan_updated')
+  })
+
+  it('is empty when the workspace has no state directories', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'waw-session-state-empty-'))
+    roots.push(root)
+    await expect(sessionStateFrames(root)).resolves.toEqual([])
+  })
+})

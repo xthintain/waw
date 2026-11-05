@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createComposition } from '../../agent/composition.js'
-import type { AppConfig } from '../../config.js'
+import type { AppConfig } from '../../config/index.js'
 
 const dirs: string[] = []
 
@@ -13,8 +13,10 @@ afterEach(() => {
 
 function cfgFor(workspaceRoot: string): AppConfig {
   return {
+    stub: false,
     configDir: join(workspaceRoot, '.waw'),
     workspaceRoot,
+    skillsDir: join(workspaceRoot, 'skills'),
     llm: {
       provider: 'openai',
       model: 'stub',

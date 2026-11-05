@@ -6,7 +6,7 @@
  * reads the other's file. Keeping the types here is what lets one plugin be
  * switched off without dragging the other's schema with it.
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 export type PlanTodoStatus = 'pending' | 'in_progress' | 'completed' | 'skipped'
@@ -92,6 +92,68 @@ export async function readPlan(workspaceRoot: string, id?: string): Promise<Plan
   } catch {
     return null
   }
+}
+
+/**
+ * Every persisted plan, one per session.
+ *
+ * The host reads these when a client connects: the plan lives on disk, but the
+ * desktop's panel only ever heard live `plan_updated` frames, so a restarted
+ * app (a new webview, an empty cache) showed nothing until the model touched
+ * the plan again. Cleared plans are omitted — they are not a state to restore.
+ */
+export async function listPlans(workspaceRoot: string): Promise<Plan[]> {
+  const dir = join(workspaceRoot, '.waw', 'plans')
+  let names: string[]
+  try {
+    names = await readdir(dir)
+  } catch {
+    return []
+  }
+  const plans: Plan[] = []
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue
+    try {
+      const plan = JSON.parse(await readFile(join(dir, name), 'utf8')) as Plan
+      if (!plan || plan.status === 'cleared' || !Array.isArray(plan.todos)) continue
+      plans.push({
+        ...plan,
+        sessionId:
+          typeof plan.sessionId === 'string' && plan.sessionId
+            ? plan.sessionId
+            : name.slice(0, -'.json'.length),
+      })
+    } catch {
+      // A half-written or foreign file is not a plan; skip it rather than
+      // failing the whole snapshot.
+    }
+  }
+  return plans
+}
+
+/** Every persisted goal, paired with the session its file is named after. */
+export async function listGoals(
+  workspaceRoot: string,
+): Promise<Array<{ sessionId: string; goal: Goal }>> {
+  const dir = join(workspaceRoot, '.waw', 'goals')
+  let names: string[]
+  try {
+    names = await readdir(dir)
+  } catch {
+    return []
+  }
+  const rows: Array<{ sessionId: string; goal: Goal }> = []
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue
+    try {
+      const goal = JSON.parse(await readFile(join(dir, name), 'utf8')) as Goal
+      if (!goal || goal.status === 'cleared' || typeof goal.objective !== 'string') continue
+      rows.push({ sessionId: name.slice(0, -'.json'.length), goal })
+    } catch {
+      // Same as listPlans: one unreadable file must not hide the rest.
+    }
+  }
+  return rows
 }
 
 export async function writePlan(workspaceRoot: string, plan: Plan): Promise<void> {
