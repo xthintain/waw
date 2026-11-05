@@ -15,6 +15,8 @@ import {
   tuiRegenerate,
   tuiResume,
   tuiResumePeek,
+  tuiCreateParallel,
+  tuiQueue,
   tuiRun,
   tuiSetWorkspace,
   tuiUploadAttachment,
@@ -51,6 +53,10 @@ export type DesktopApi = {
   dispatch: Dispatch<Action>
   setMode: (mode: Mode) => void
   send: (text?: string) => void
+  /** Hold this text until the current run ends (host action queue). */
+  queue: (text?: string) => void
+  /** Run this text as a parallel child of the active conversation. */
+  sendParallel: (text?: string) => Promise<{ ok: boolean; message?: string }>
   cancel: (sessionId?: string) => void
   /** Re-run the last user turn (web's "重新生成这一轮"). */
   regenerate: () => void
@@ -446,11 +452,7 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             void tuiPlanCreate(tui.objective, tui.kindHint, session.id)
               .then((res) => {
                 if (!res.ok) {
-                  replyLocal(
-                    session.id,
-                    text,
-                    `/plan 创建失败：${res.message ?? 'host 拒绝'}`,
-                  )
+                  replyLocal(session.id, text, `/plan 创建失败：${res.message ?? 'host 拒绝'}`)
                   return
                 }
                 const plan =
@@ -508,6 +510,16 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             setSessionReasoning(session.id, toReasoningEffort(tui.effort))
             void syncActiveReasoningToHost(undefined, session.id)
             replyLocal(session.id, text, `reasoning → ${tui.effort}（本会话）`)
+            return
+          }
+          if (tui.kind === 'explore') {
+            dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+            dispatch({ type: 'dialog', dialog: 'tasks', topic: tui.topic })
+            return
+          }
+          if (tui.kind === 'init') {
+            dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+            dispatch({ type: 'dialog', dialog: 'init', topic: tui.scope })
             return
           }
           if (tui.kind === 'open_settings') {
@@ -645,6 +657,32 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
 
       if (tuiLiveRef.current) startTui(session.id, text, staged)
       else startDemo(session.id, stepsForDraft(text))
+    },
+    queue: (override) => {
+      const text = (override ?? session.draft).trim()
+      if (!text || !tuiLiveRef.current) return
+      dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+      dispatch({ type: 'attachments-clear', sessionId: session.id })
+      dispatch({ type: 'user', sessionId: session.id, id: crypto.randomUUID(), text })
+      void tuiQueue(text, session.id)
+    },
+    sendParallel: async (override) => {
+      const text = (override ?? session.draft).trim()
+      if (!text) return { ok: false, message: '请输入任务内容' }
+      if (!tuiLiveRef.current) return { ok: false, message: '并行任务需要连接 TUI 宿主' }
+      // The child inherits the host session's model; the desktop's Hub id is
+      // not a host model name and sending it as one produced a 404 before the
+      // first token.
+      const result = await tuiCreateParallel({
+        parentId: session.id,
+        prompt: text,
+      })
+      if (!result.ok) return { ok: false, message: result.message ?? '并行任务启动失败' }
+      // The child keeps the prompt in its own conversation. The main chat only
+      // receives the merged summary when it settles, so no user bubble here.
+      dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+      dispatch({ type: 'attachments-clear', sessionId: session.id })
+      return { ok: true }
     },
     session,
     project,

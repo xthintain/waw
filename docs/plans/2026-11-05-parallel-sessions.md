@@ -1,6 +1,6 @@
 # 并行会话（Parallel Sessions）— 设计方案
 
-> 2026-11-05 · 状态：**待确认**（Q74 计划先行）  
+> 2026-11-05 · 状态：**已实现**（TUI host + desktop；浏览器实测通过）  
 > 目标表面：`desktop/agent-desktop`（UI）+ `tui`（host / feed / 工具运行时）。web 运行时不在本轮改造范围，只保证数据格式可向后兼容。
 
 ---
@@ -686,9 +686,15 @@ CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id);
 
 ---
 
-## 14. 需要确认的两点
+## 14. 实现决策（已落地）
 
-1. **锁的保守程度**：v1 用一把 workspace 级 `toolchain` 锁串行 build/test/install，最安全但并行任务在编译时会排队。是否接受，还是按 `build` / `test` / `install` 分成三把锁（并发更高，但共享产物的项目仍可能互踩）？
-   - 建议：v1 一把锁；有实际痛点再细分。
-2. **归并是否自动唤醒主会话**：当前设计是「忙碌进队列，空闲只写上下文、不自动起 run」。是否希望子会话完成后主会话立即跑一轮来整合/复核？
-   - 建议：不自动跑；卡片提供「让主会话处理」按钮，用户显式触发。
+1. **锁的保守程度**：v1 用一把 workspace 级 `toolchain` 锁串行 build/test/install。并行任务编译时会排队并显示 `waiting_lock`，不静默重试；有实际痛点再按命令细分。
+2. **归并是否自动唤醒主会话**：不自动起 run。主会话忙碌时结果进入 `notices`（随下一轮模型上下文投递），空闲时只写一条 user 级通知；UI 侧用合并卡片展示，由用户决定是否让主会话接着处理。
+3. **子会话模型**：继承 host 会话模型（不把 desktop Hub 的模型 id 传给 host，避免 404）；子会话的 `parallel::*` 工具仅对子会话可见。
+
+## 15. 实现与验证记录
+
+- 代码落点：`tui/src/feed/parallel/`（coordinator / tools / locks / context-snapshot）、`tui/src/feed/api-run.ts`、`tui/src/feed/api-session.ts`、`tui/src/local/{history,meta-db}.ts`、`tui/src/host/parallel-routes.ts`；desktop `src/agent/{parallel-store,parallel-types,tui-bridge,tui-feed-map}.ts`、`src/main/{ParallelRail,ParallelCard,Composer}.tsx`、`src/overlays/ParallelPanel.tsx`、`src/sidebar/ParallelSessionRows.tsx`。
+- 自动化：`pnpm --filter @waw/tui test`（174 文件 / 1763 用例）、desktop `pnpm test`（44 文件 / 320 用例）、两侧 typecheck / build、定向 ESLint 全绿。新增 coordinator 用例覆盖：未知父会话拒绝、有界归并、跨子会话写冲突、provider 失败不伪造总结。
+- 浏览器实测（http://127.0.0.1:5190 + host :5191）：运行中显示「排队 / 并行」；子会话方块状态 `启动中 → 运行中 → 已完成`；右侧方块栏、合并卡片、左栏嵌套行、子会话抽屉（总结/验证/冲突/完整对话/工具）均正常；960px 宽度无横向溢出。
+- 已知现状：根 `pnpm build` 在 `services/agent-service` 因 `LlmStreamItem` 与 `@waw/llm-compat` 的 `LlmStreamUsage` 漂移而失败（`cc62bb58` 遗留，非本次改动）；本次只跑 TUI/desktop 构建。

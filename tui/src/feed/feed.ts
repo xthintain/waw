@@ -10,7 +10,19 @@ import { randomUUID } from 'node:crypto'
 import { loadConfig } from '../config/index.js'
 import type { AppConfig } from '../config/index.js'
 import { createComposition } from '../agent/composition.js'
-import { saveSession } from '../local/history.js'
+import {
+  deleteSessionFile,
+  listSessions,
+  loadSession,
+  repairedTranscript,
+  saveSession,
+  titleFrom,
+} from '../local/history.js'
+import { ParallelCoordinator } from './parallel/coordinator.js'
+import { registerParallelTools } from './parallel/tools.js'
+import type { ParallelTask } from './parallel/types.js'
+import { lastUserText } from './parallel/context-snapshot.js'
+import { readPlan } from '../plugins/plan-goal/store.js'
 import { resolveContentType } from '../local/attachments.js'
 import { toServerRow } from '../plugin/server-row.js'
 import {
@@ -631,6 +643,7 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
 
   /** 拆到 ./api-*.ts 的动作面通过它访问本次 kernelFeed 的闭包状态。 */
   let apiRef: Feed | null = null
+  let parallel: ParallelCoordinator | null = null
   const ctx = {
     get cfg() {
       return cfg
@@ -740,6 +753,9 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     get askPresent() {
       return askPresent
     },
+    get parallel() {
+      return parallel ?? undefined
+    },
     get api() {
       return apiRef as Feed
     },
@@ -753,6 +769,143 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     askPresent,
   }
   apiRef = api
+
+  /**
+   * Persist a conversation outside the run loop (a merge, a status change).
+   *
+   * The run loop has its own writer because it also records checkpoints; this
+   * one is for the moments the coordinator changes a child after its run is
+   * over. Both go through the same connector, so a disabled session module
+   * stops both.
+   */
+  const persistStateNow = (
+    state: SessionState,
+    status: 'running' | 'awaiting_hitl' | 'interrupted' | 'done' = 'done',
+  ): void => {
+    const meta = {
+      id: state.id,
+      title:
+        state.manualTitle ??
+        state.parallel?.title ??
+        titleFrom(lastUserText(state) || state.parallel?.prompt || ''),
+      createdAt: state.startedAt,
+      updatedAt: Date.now(),
+      workspaceRoot: cfg.workspaceRoot,
+      run: { status },
+      ...(state.parentId ? { kind: 'parallel' as const, parentId: state.parentId } : {}),
+      ...(state.parallel ? { parallel: state.parallel } : {}),
+    }
+    kernel.connectors.session.save({
+      meta,
+      messages: state.history,
+      blocks: state.blocks,
+    })
+  }
+
+  parallel = new ParallelCoordinator({
+    states,
+    emit,
+    run: (prompt, opts) => api.run(prompt, opts),
+    cancelRun: (sessionId) => api.cancel(sessionId),
+    ...(kernel.tasks ? { tasks: () => kernel.tasks ?? undefined } : {}),
+    planFor: async (sessionId) => {
+      const plan = await readPlan(cfg.workspaceRoot, sessionId).catch(() => null)
+      if (!plan) return null
+      const current = plan.todos.find((todo) => todo.status === 'in_progress')
+      return {
+        objective: plan.objective,
+        currentTodo: current?.title ?? null,
+        todos: plan.todos
+          .filter((todo) => todo.status !== 'completed' && todo.status !== 'skipped')
+          .slice(0, 12)
+          .map((todo) => `${todo.status}: ${todo.title}`),
+      }
+    },
+    persist: (state) =>
+      persistStateNow(state, state.parallel?.status === 'failed' ? 'interrupted' : 'done'),
+    appendBlock: (parent, block) => {
+      parent.blocks.push(block)
+      emit({ type: 'block', block }, parent.id, parent.checkpoint?.requestId)
+      void persistStateNow(parent, 'done')
+    },
+    notify: (parent, text) => {
+      if (parent.controller) {
+        parent.notices.push(text)
+        return
+      }
+      // Idle parent: write it into the model's context, but never start a run.
+      // The user sees the merge card; the next turn sees the summary.
+      parent.history.push({ role: 'user', content: text })
+      parent.historyVersion += 1
+      void persistStateNow(parent, 'done')
+    },
+    deleteSession: (childId) => deleteSessionFile(cfg.configDir, childId),
+  })
+  parallel.setWorkspaceRoot(cfg.workspaceRoot)
+  registerParallelTools(kernel.registry, parallel)
+
+  const coordinator = parallel
+  api.parallelCreate = (parentId, prompt, opts) => coordinator.create(parentId, prompt, opts)
+  api.parallelList = (parentId) => coordinator.list(parentId)
+  api.parallelOne = (childId) => coordinator.one(childId)
+  api.parallelCancel = (childId) => coordinator.cancel(childId)
+  api.parallelSeen = (childId) => coordinator.seen(childId)
+  api.parallelRemove = (childId) => coordinator.remove(childId)
+  api.parallelAll = () =>
+    [...states.values()]
+      .map((state) => state.parallel)
+      .filter((task): task is ParallelTask => Boolean(task))
+
+  /**
+   * Restore children written by an earlier process.
+   *
+   * The main conversation list reads headers, but a child is hidden from that
+   * list by design; without this pass a restart would show a main session with
+   * no record of the parallel work it had done. Runs that were live when the
+   * process died are marked interrupted — their controller is gone.
+   */
+  let parallelHydrated = false
+  api.parallelHydrate = async () => {
+    if (parallelHydrated) return
+    parallelHydrated = true
+    const metas = await listSessions(cfg.configDir).catch(() => [])
+    for (const meta of metas) {
+      if (meta.kind !== 'parallel' || !meta.parentId || states.has(meta.id)) continue
+      const file = await loadSession(cfg.configDir, meta.id).catch(() => null)
+      if (!file) continue
+      const child = stateFor(states, meta.id, meta.createdAt)
+      child.parentId = meta.parentId
+      child.history = file.messages
+      child.blocks = repairedTranscript(file.messages, file.blocks)
+      const stored: ParallelTask = meta.parallel ?? {
+        id: meta.id,
+        parentId: meta.parentId,
+        title: meta.title || '并行任务',
+        prompt: '',
+        status: 'interrupted',
+        createdAt: meta.createdAt,
+        startedAt: meta.createdAt,
+        files: [],
+        conflicts: [],
+        locks: [],
+        summarySource: 'none',
+      }
+      const live =
+        stored.status === 'starting' ||
+        stored.status === 'running' ||
+        stored.status === 'waiting_lock' ||
+        stored.status === 'awaiting_hitl'
+      child.parallel = live
+        ? {
+            ...stored,
+            status: 'interrupted',
+            endedAt: stored.endedAt ?? (meta.updatedAt || Date.now()),
+          }
+        : stored
+      child.model = stored.model ?? null
+      child.reasoning = isReasoningLevel(stored.reasoning) ? stored.reasoning : null
+    }
+  }
 
   // A bundled mechanism's wake-up becomes a message in the session it named,
   // through the SAME run slot as a user message: while that conversation has a

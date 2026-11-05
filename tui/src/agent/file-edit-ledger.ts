@@ -9,6 +9,8 @@ export interface FileEditDelta {
   path: string
   added: number
   removed: number
+  /** Last time this run wrote the file; parallel conflict checks use it. */
+  updatedAt?: number
 }
 
 export class FileEditLedger {
@@ -19,11 +21,12 @@ export class FileEditLedger {
     const key = displayPath.replace(/\\/g, '/')
     const prev = this.byPath.get(key)
     if (!prev) {
-      this.byPath.set(key, { path: key, added, removed })
+      this.byPath.set(key, { path: key, added, removed, updatedAt: Date.now() })
       return
     }
     prev.added += added
     prev.removed += removed
+    prev.updatedAt = Date.now()
   }
 
   /** Record before→after line counts for a full-file rewrite. */

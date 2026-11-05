@@ -1,6 +1,7 @@
 /** Subset of TUI AgentEvent / StreamBlock shapes the desktop mapper needs. */
 
 import type { HitlOption, ToolHookReport } from '@waw/shared-types'
+import type { ParallelResultBlock, ParallelTask } from './parallel-types'
 
 export type TuiToolStatus = 'run' | 'done' | 'err'
 
@@ -53,6 +54,8 @@ export type TuiStreamBlock =
     }
   | { kind: 'close'; label?: string; live?: boolean }
   | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }
+  /** A merged parallel child's result; persisted in the parent, UI-only. */
+  | ParallelResultBlock
 
 export type TuiContextStats = {
   usedTokens: number
@@ -157,6 +160,17 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
    * answer to something the reader never saw.
    */
   | { type: 'task_notice'; text: string }
+  /**
+   * A parallel child appeared, changed, merged or was removed.
+   *
+   * Addressed to the parent (`sessionId = parentId`): the child's own blocks
+   * still carry the child id, so its transcript streams separately from the
+   * main conversation.
+   */
+  | { type: 'parallel_started'; task: ParallelTask }
+  | { type: 'parallel_updated'; task: ParallelTask }
+  | { type: 'parallel_merged'; parentId: string; childId: string; block: TuiStreamBlock }
+  | { type: 'parallel_removed'; parentId: string; childId: string }
   | {
       type: 'hitl'
       id: string

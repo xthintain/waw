@@ -11,7 +11,7 @@ import { resolveAttachments } from '../local/attachments.js'
 
 import type { SessionRunInfo } from '../local/history.js'
 
-import type { RunParams, TurnSnapshot } from '../agent/types.js'
+import type { HitlOption, RunParams, TurnSnapshot } from '../agent/types.js'
 
 import { type StreamBlock } from '../ui-state/model.js'
 
@@ -76,6 +76,7 @@ export function runApi(
       state.checkpoint = { requestId: runRequestId, status: 'running' }
       const runStartedMs = Date.now()
       state.abortReason = undefined
+      state.runError = null
       /**
        * What this conversation is titled, for the saves below.
        *
@@ -218,6 +219,10 @@ export function runApi(
               updatedAt: Date.now(),
               workspaceRoot: ctx.cfg.workspaceRoot,
               run: runInfo,
+              ...(state.parentId ? { kind: 'parallel' as const, parentId: state.parentId } : {}),
+              // The whole record: the drawer/rail need the id, title, claims and
+              // lock views after a restart, not only the summary fields.
+              ...(state.parallel ? { parallel: { ...state.parallel } } : {}),
               ...(config ? { config } : {}),
             },
             messages: snap.messages,
@@ -237,25 +242,36 @@ export function runApi(
           signal: runController.signal,
           messages,
           actionQueue: q,
+          // Runtime notices share the per-conversation array: a finished child
+          // merges into THIS parent even if the UI moved on.
+          notices: state.notices,
+          ...(runOpts.parallel ? { parallel: runOpts.parallel } : {}),
           // Per-run: a background summary, the model choice and the title sink all
           // belong to THIS conversation, not to whatever the UI is showing.
           runtime: {
             ...(scoped ? { llm: scoped.provider } : {}),
             contextSummary: ctx.summaryPortFor(state),
             contextCompressed: state.compressed,
+            fileEdits: state.editLedger,
             onSessionTitle: (title) => ctx.setSessionTitle(state, title),
           },
-          onHtl: (id: string, prompt: string) =>
+          onHtl: (id: string, prompt: string, options?: HitlOption[]) =>
             new Promise<string>((resolve, reject) => {
               const callId = id.startsWith('hitl-') ? id.slice('hitl-'.length) : id
-              state.pending.set(id, { resolve, reject, callId, prompt })
+              state.pending.set(id, {
+                resolve,
+                reject,
+                callId,
+                prompt,
+                ...(options ? { options } : {}),
+              })
               // Parked on a human: record which question, so a resumed run can
               // re-ask it instead of continuing past a tool call nobody approved.
               if (state.checkpoint?.requestId === runRequestId) {
                 state.checkpoint = {
                   requestId: runRequestId,
                   status: 'awaiting_hitl',
-                  hitl: { id, callId, prompt },
+                  hitl: { id, callId, prompt, ...(options ? { options } : {}) },
                 }
               }
             }),
@@ -282,6 +298,16 @@ export function runApi(
             if (Number.isFinite(ratio) && ratio > 0) {
               state.calibration = Math.min(8, Math.max(0.25, ratio))
             }
+          }
+          if (e.type === 'block' && e.block.kind === 'tool') {
+            ctx.parallel?.onToolBlock(runSessionId, e.block)
+          }
+          // A provider failure is reported by the runner as a failed close, not
+          // thrown, so a parallel child would otherwise record "done" with an
+          // empty transcript. The detail stays in the transcript; the task only
+          // needs the fact so the rail can show 失败.
+          if (e.type === 'block' && e.block.kind === 'close' && e.block.label === 'failed') {
+            state.runError ??= 'run failed'
           }
           ctx.emit(e, runSessionId, runRequestId)
           // The ctx.kernel's closing block is where a run's own timing appears.
@@ -310,14 +336,19 @@ export function runApi(
         // The per-turn save happened while the run was still "running"; this one
         // records how it ended, which is how a later `resume` tells a completed
         // conversation from one that was stopped mid-answer.
-        persistRun({ messages: state.history, blocks: state.blocks, title: titleSeed }, state.blocks, {
-          status: aborted ? 'interrupted' : 'done',
-        })
+        persistRun(
+          { messages: state.history, blocks: state.blocks, title: titleSeed },
+          state.blocks,
+          {
+            status: aborted ? 'interrupted' : 'done',
+          },
+        )
         ctx.emitStats(state, { compressing: ctx.summaryActive(state), reason: 'run' }, runRequestId)
         finishRun(aborted ? 'interrupted' : 'done')
       })()
         .catch((err) => {
           const aborted = runController.signal.aborted
+          state.runError = aborted ? null : errorText(err)
           if (state.checkpoint?.requestId === runRequestId) {
             // Aborted means the user (or a session switch) stopped it and it can
             // be continued; anything else is a failure to retry, not resume.
@@ -341,6 +372,9 @@ export function runApi(
           }
           if (state.controller === runController) state.controller = null
           if (state.done === runPromise) state.done = null
+          // A turn's file claims last exactly as long as the turn; a later run
+          // re-claims what it writes.
+          ctx.parallel?.releaseSession(runSessionId)
         })
       state.done = runPromise
     },

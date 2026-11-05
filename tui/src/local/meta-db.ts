@@ -6,6 +6,7 @@ import { chmodSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SessionMeta } from './history.js'
+import type { ParallelTask } from '../feed/parallel/types.js'
 import { listSessions as listSessionsFromJsonl } from './history.js'
 
 export type MetaProject = {
@@ -62,7 +63,10 @@ export function openMetaDb(configDir: string): DatabaseSync {
       workspace_root TEXT NOT NULL DEFAULT '',
       pinned INTEGER NOT NULL DEFAULT 0,
       archived INTEGER NOT NULL DEFAULT 0,
-      avg_tok_per_sec REAL
+      avg_tok_per_sec REAL,
+      kind TEXT,
+      parent_id TEXT,
+      parallel_json TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id);
@@ -100,6 +104,15 @@ function ensureSessionColumns(database: DatabaseSync): void {
   if (!names.has('avg_tok_per_sec')) {
     database.exec(`ALTER TABLE sessions ADD COLUMN avg_tok_per_sec REAL`)
   }
+  // Parallel children: `kind`/`parent_id` keep them out of the top-level list,
+  // `parallel_json` carries the structured record the tray renders.
+  if (!names.has('kind')) database.exec(`ALTER TABLE sessions ADD COLUMN kind TEXT`)
+  if (!names.has('parent_id')) database.exec(`ALTER TABLE sessions ADD COLUMN parent_id TEXT`)
+  if (!names.has('parallel_json'))
+    database.exec(`ALTER TABLE sessions ADD COLUMN parallel_json TEXT`)
+  database.exec(
+    `CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_id, updated_at DESC)`,
+  )
 }
 
 function ensureDefaultProject(database: DatabaseSync): void {
@@ -133,6 +146,18 @@ function mapSession(row: Record<string, unknown>): MetaSession {
       : rawAvg != null && rawAvg !== '' && Number.isFinite(Number(rawAvg))
         ? Number(rawAvg)
         : null
+  const kind = row.kind === 'parallel' || row.kind === 'main' ? row.kind : undefined
+  const parentId =
+    row.parent_id != null && String(row.parent_id) !== '' ? String(row.parent_id) : undefined
+  let parallel: ParallelTask | undefined
+  if (row.parallel_json != null && String(row.parallel_json) !== '') {
+    try {
+      const parsed = JSON.parse(String(row.parallel_json)) as unknown
+      if (parsed && typeof parsed === 'object') parallel = parsed as ParallelTask
+    } catch {
+      /* a corrupt cache row falls back to the JSONL header */
+    }
+  }
   return {
     id: String(row.id),
     projectId: String(row.project_id || DEFAULT_PROJECT_ID),
@@ -143,10 +168,13 @@ function mapSession(row: Record<string, unknown>): MetaSession {
     pinned: Number(row.pinned) === 1,
     archived: Number(row.archived) === 1,
     avgTokPerSec,
+    ...(kind ? { kind } : {}),
+    ...(parentId ? { parentId } : {}),
+    ...(parallel ? { parallel } : {}),
   }
 }
 
-const SESSION_SELECT = `id, project_id, title, created_at, updated_at, workspace_root, pinned, archived, avg_tok_per_sec`
+const SESSION_SELECT = `id, project_id, title, created_at, updated_at, workspace_root, pinned, archived, avg_tok_per_sec, kind, parent_id, parallel_json`
 
 export function listMetaProjects(configDir: string): MetaProject[] {
   const database = openMetaDb(configDir)
@@ -228,8 +256,8 @@ export function upsertMetaSession(
 
   database
     .prepare(
-      `INSERT INTO sessions (id, project_id, title, created_at, updated_at, workspace_root, pinned, archived, avg_tok_per_sec)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO sessions (id, project_id, title, created_at, updated_at, workspace_root, pinned, archived, avg_tok_per_sec, kind, parent_id, parallel_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          title = excluded.title,
          created_at = excluded.created_at,
@@ -238,7 +266,10 @@ export function upsertMetaSession(
          project_id = COALESCE(excluded.project_id, sessions.project_id),
          pinned = excluded.pinned,
          archived = excluded.archived,
-         avg_tok_per_sec = excluded.avg_tok_per_sec`,
+         avg_tok_per_sec = excluded.avg_tok_per_sec,
+         kind = COALESCE(excluded.kind, sessions.kind),
+         parent_id = COALESCE(excluded.parent_id, sessions.parent_id),
+         parallel_json = COALESCE(excluded.parallel_json, sessions.parallel_json)`,
     )
     .run(
       meta.id,
@@ -250,7 +281,22 @@ export function upsertMetaSession(
       pinned ? 1 : 0,
       archived ? 1 : 0,
       avgTokPerSec,
+      meta.kind ?? null,
+      meta.parentId ?? null,
+      meta.parallel ? JSON.stringify(meta.parallel) : null,
     )
+}
+
+/** Children of one main session, newest first — the desktop's parallel tray. */
+export function listChildMetaSessions(configDir: string, parentId: string): MetaSession[] {
+  const database = openMetaDb(configDir)
+  const rows = database
+    .prepare(
+      `SELECT ${SESSION_SELECT} FROM sessions
+       WHERE parent_id = ? ORDER BY created_at ASC`,
+    )
+    .all(parentId) as Record<string, unknown>[]
+  return rows.map(mapSession)
 }
 
 export function patchMetaSession(

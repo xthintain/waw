@@ -9,6 +9,13 @@ import { estimateTokens } from '../lib/token-estimate'
 import { notifyPluginsUpdated } from './host-events'
 import { applyWorkflowRunUpdate } from './workflow-run-store'
 import { applyTaskUpdate } from './task-store'
+import {
+  applyParallelChildBlock,
+  applyParallelMerged,
+  applyParallelRemoved,
+  applyParallelTask,
+  isParallelChild,
+} from './parallel-store'
 import { syncGoalFromServer } from '../slash/goal-store'
 import { syncPlanFromServer } from '../slash/plan-store'
 import { detectPluginSlash } from '../plugin/backend/boot'
@@ -151,6 +158,20 @@ export function dispatchTuiAgentEvent(
   }
   const bound = event.requestId ? requestToSession.get(event.requestId) : undefined
   const sid = event.sessionId ?? bound ?? ctx.sessionId
+  // A child's stream never enters the main transcript. Its blocks feed the
+  // drawer; its run state is already carried by `parallel_updated`, so the
+  // reducer's per-session run slots must not learn the child id at all.
+  if (isParallelChild(sid)) {
+    switch (event.type) {
+      case 'block':
+        applyParallelChildBlock(sid, event.block)
+        return
+      case 'error':
+        return
+      default:
+        return
+    }
+  }
   switch (event.type) {
     case 'state': {
       if (event.state === 'run') {
@@ -248,6 +269,21 @@ export function dispatchTuiAgentEvent(
       // changing while the user reads another conversation, and coming back
       // must show its real state rather than the one it had when they left.
       applyTaskUpdate(event.task)
+      return
+    }
+    case 'parallel_started':
+    case 'parallel_updated': {
+      applyParallelTask(event.task)
+      return
+    }
+    case 'parallel_merged': {
+      // The inline card is drawn from the store; the parent transcript's
+      // persisted `parallel` block is a record for reloads, not a second card.
+      applyParallelMerged(event.parentId, event.childId)
+      return
+    }
+    case 'parallel_removed': {
+      applyParallelRemoved(event.childId)
       return
     }
     case 'block': {

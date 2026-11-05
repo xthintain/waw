@@ -50,18 +50,22 @@ export function sessionApi(
           rows = listMetaSessions(ctx.cfg.configDir)
         }
         if (rows.length > 0) {
-          return rows.map(({ id, title, createdAt, updatedAt, workspaceRoot }) => ({
-            id,
-            title,
-            createdAt,
-            updatedAt,
-            workspaceRoot,
-          }))
+          // A parallel child is a secondary record of its parent, not a
+          // top-level conversation: the desktop groups it under the main one.
+          return rows
+            .filter((row) => !row.parentId)
+            .map(({ id, title, createdAt, updatedAt, workspaceRoot }) => ({
+              id,
+              title,
+              createdAt,
+              updatedAt,
+              workspaceRoot,
+            }))
         }
-        return await listSessions(ctx.cfg.configDir)
+        return (await listSessions(ctx.cfg.configDir)).filter((meta) => !meta.parentId)
       } catch {
         try {
-          return await listSessions(ctx.cfg.configDir)
+          return (await listSessions(ctx.cfg.configDir)).filter((meta) => !meta.parentId)
         } catch {
           return []
         }
@@ -89,6 +93,11 @@ export function sessionApi(
         // start a run while the second is still reading. Re-check HERE, or the
         // late one aborts that run and overwrites its turn with the stale file.
         if (state.controller) return liveView(state)
+        // A child keeps its parent link on reopen; without it the next save
+        // would write a header with no `parentId` and the child would surface as
+        // a top-level conversation after the restart.
+        state.parentId = file.meta.parentId ?? null
+        state.parallel = file.meta.parallel ?? state.parallel
         ctx.abortSummary(state)
         ctx.stopRun(state)
         // The stored conversation replaces whatever this process held. Its header
@@ -103,7 +112,10 @@ export function sessionApi(
                 ...(storedRun.hitl ? { hitl: storedRun.hitl } : {}),
               }
             : null
-        ctx.activeId = state.id
+        // Opening a child transcript is a VIEW of the parent's secondary record;
+        // it must not take the host's active-session slot, or the next plain
+        // `/run` (no sessionId) would start inside the hidden child.
+        if (!state.parentId) ctx.activeId = state.id
         state.startedAt = file.meta.createdAt
         // A stored title may be the model's own naming; keep it across resumes.
         state.manualTitle = file.meta.title || null
@@ -246,6 +258,9 @@ export function sessionApi(
             type: 'hitl',
             id: cp.hitl.id,
             prompt: cp.hitl.prompt,
+            // A parked question must come back with its options, or a resumed
+            // run asks the user to retype a choice the model had already framed.
+            ...(cp.hitl.options ? { options: cp.hitl.options } : {}),
             // A parked gallery must come back as a gallery: a plain prompt
             // would ask a text question the model never wrote.
             ...(cp.hitl.present ? { kind: 'present' as const, present: cp.hitl.present } : {}),
@@ -312,6 +327,9 @@ export function sessionApi(
         state.controller?.abort()
       }
       ctx.subs.clear()
+      // The bridge is process-global; a disposed feed must stop being the
+      // executor's write gate, or a later feed would route writes to dead state.
+      ctx.parallel?.dispose()
       // Unload the bundled mechanisms before the hub: a timer that fires while
       // the process is going down would start a run against a ctx.kernel whose tool
       // servers are being killed. `dispose` is synchronous and idempotent.

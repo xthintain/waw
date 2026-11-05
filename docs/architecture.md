@@ -65,6 +65,16 @@
 - **refresh token 哈希用 SHA-256（非 bcrypt）**：JWT 长 > 72 字节，bcrypt 会截断到前 72 字节，共享前缀的不同 token 会产生相同哈希——故高熵 token 用 SHA-256 + timingSafeEqual，bcrypt 仅用于低熵密码。
 - **OAuth2（占位 stub）**：`POST /api/auth/oauth/:provider` 诚实地返回 `OAUTH_UNCONFIGURED`，待用户在 `.env` 填 provider 配置后实现回调流程。
 
+### 3.3 并行会话（TUI host / desktop）
+
+主会话 run 进行中，桌面输入框提供「排队 / 并行」二选一。并行不新建顶层对话：
+
+1. desktop `POST /tui-host/parallel {parentId, prompt}` → host 创建子 session（`kind='parallel'`、`parentId`、`parallel` 任务记录），起独立 run，SSE 事件带 `sessionId + requestId`。
+2. 子会话 system prompt 要求先 `parallel::context` 读主会话快照，再 `parallel::conflict_check` 声明读写文件/资源；写文件前 `claim`，build/test/install 走进程级 `toolchain` 锁。
+3. 结束时必须 `parallel::finish` 提交 `summary` / `files` / `verification`；host 用子会话 `FileEditLedger` 校正文件清单。失败 run 不生成伪总结。
+4. 归并只写一条 ≤1.5 KB 通知（总结 + 文件路径）到主会话（在跑进 `notices`，空闲写一条 user 通知）+ 一个 `parallel` 流块；子会话完整对话不进入主上下文。
+5. 子会话是完整 JSONL（meta 带 `parentId` / `parallel`），顶层 `/sessions` 过滤 `parentId`；`/parallel?parentId=` 合并 live + 冷记录，`/parallel/one|cancel|seen|remove` 供方块栏与抽屉使用。删除主会话级联删除子会话。
+
 ## 4. 跨切关注点
 
 - **日志（Q72）**：pino 结构化日志，request id 由 gateway 生成、向下游透传；错误响应带 request id。

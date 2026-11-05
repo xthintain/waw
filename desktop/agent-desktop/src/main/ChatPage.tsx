@@ -4,6 +4,7 @@ import { UiSlot } from '../plugin/UiSlot'
 import { resolveBackground } from '../plugin/registry'
 import { useDesktop } from '../store'
 import { Composer } from './Composer'
+import { ParallelRail } from './ParallelRail'
 import { RunStatus } from './RunStatus'
 import { TaskStrip } from './TaskStrip'
 import { Transcript } from './Transcript'
@@ -57,6 +58,7 @@ export function ChatPage() {
           ) : null}
         </UiSlot>
         <Transcript />
+        <ParallelRail />
         <TaskStrip />
         <RunStatus />
         <Composer />

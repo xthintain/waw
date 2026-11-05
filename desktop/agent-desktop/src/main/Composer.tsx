@@ -14,7 +14,17 @@ import { SlashSuggest } from './SlashSuggest'
  * we only read it on send / blur / compositionend.
  */
 export const Composer = memo(function Composer() {
-  const { state, session, dispatch, send, cancel, attachFile, detachAttachment } = useDesktop()
+  const {
+    state,
+    session,
+    dispatch,
+    send,
+    queue,
+    sendParallel,
+    cancel,
+    attachFile,
+    detachAttachment,
+  } = useDesktop()
   const inlinePicker = state.mode === 'standard'
   const taRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -24,6 +34,7 @@ export const Composer = memo(function Composer() {
   const [suggestText, setSuggestText] = useState(session.draft)
   const [uploading, setUploading] = useState(0)
   const [attachError, setAttachError] = useState<string | null>(null)
+  const [parallelError, setParallelError] = useState<string | null>(null)
   const [, setImeEpoch] = useState(0)
   // Staged per conversation, like the draft: switching chats must not carry
   // one conversation's uploads into another's composer.
@@ -111,6 +122,43 @@ export const Composer = memo(function Composer() {
     send(next)
   }
 
+  const clearComposer = () => {
+    flush('')
+    if (taRef.current) {
+      taRef.current.value = ''
+      setSuggestText('')
+      setCursor(0)
+      fitTextarea()
+    }
+  }
+
+  /** The run owns the host slot: this text waits for it (排队). */
+  const doQueue = () => {
+    if (composingRef.current || uploading > 0) return
+    const next = read()
+    if (!next.trim()) return
+    clearComposer()
+    queue(next)
+  }
+
+  /** The run owns the host slot: this text runs in its own child (并行). */
+  const doParallel = async () => {
+    if (composingRef.current || uploading > 0) return
+    const next = read()
+    if (!next.trim()) return
+    if (staged.length > 0) {
+      setParallelError('并行任务暂不支持附件：请先移除附件，或用「排队」发送')
+      return
+    }
+    setParallelError(null)
+    const result = await sendParallel(next)
+    if (!result.ok) {
+      setParallelError(result.message ?? '并行任务启动失败')
+      return
+    }
+    clearComposer()
+  }
+
   const trigger = composingRef.current ? null : detectActiveTrigger(suggestText, cursor)
   // Only the conversation that owns a run renders the stop control, and it
   // names itself when stopping — another chat's turn must never be the target.
@@ -180,6 +228,11 @@ export const Composer = memo(function Composer() {
             {attachError ? (
               <p className="ask-attach-error" role="alert">
                 {attachError}
+              </p>
+            ) : null}
+            {parallelError ? (
+              <p className="ask-attach-error" role="alert">
+                {parallelError}
               </p>
             ) : null}
             <div className="ask">
@@ -267,16 +320,38 @@ export const Composer = memo(function Composer() {
                 </UiSlot>
               ) : null}
               {ownsRun ? (
-                <button
-                  className="send is-stop"
-                  type="button"
-                  aria-label="停止"
-                  onClick={() => cancel(session.id)}
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden>
-                    <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
-                  </svg>
-                </button>
+                <>
+                  <div className="busy-choice" role="group" aria-label="当前任务进行中">
+                    <button
+                      type="button"
+                      className="busy-choice-btn"
+                      title="当前任务结束后，在同一上下文处理这条消息"
+                      aria-label="排队"
+                      onClick={doQueue}
+                    >
+                      排队
+                    </button>
+                    <button
+                      type="button"
+                      className="busy-choice-btn"
+                      title="新开独立上下文执行，完成后只把总结和文件合并回主会话"
+                      aria-label="并行"
+                      onClick={() => void doParallel()}
+                    >
+                      并行
+                    </button>
+                  </div>
+                  <button
+                    className="send is-stop"
+                    type="button"
+                    aria-label="停止"
+                    onClick={() => cancel(session.id)}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden>
+                      <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+                    </svg>
+                  </button>
+                </>
               ) : (
                 <button
                   className="send"

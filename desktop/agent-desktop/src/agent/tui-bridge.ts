@@ -1,12 +1,7 @@
 /**
  * Browser client for the Node TUI host (HTTP + SSE on :5191, proxied as /tui-host).
  */
-import type {
-  PlanStage,
-  PlanTodoStatus,
-  SessionPlan,
-  SessionPlanStatus,
-} from '@waw/shared-types'
+import type { PlanStage, PlanTodoStatus, SessionPlan, SessionPlanStatus } from '@waw/shared-types'
 import { isTauriRuntime } from '../shell/isTauri'
 import type {
   TuiAgentEvent,
@@ -31,6 +26,7 @@ import type {
   TuiWorkflowRun,
   TuiWorkflowTemplate,
 } from './tui-types'
+import type { ParallelTask as TuiParallelTask } from './parallel-types'
 
 /**
  * Vite dev uses relative `/tui-host` (proxy). Packaged Tauri has no proxy —
@@ -440,10 +436,12 @@ export async function tuiPlanSetStatus(input: {
  * Read-only project scan for `/init`. `null` means the host is unreachable (or
  * refused the path); an empty scan is a different, valid answer.
  */
-export async function tuiInitScan(input: {
-  path?: string
-  depth?: number
-} = {}): Promise<TuiInitScan | null> {
+export async function tuiInitScan(
+  input: {
+    path?: string
+    depth?: number
+  } = {},
+): Promise<TuiInitScan | null> {
   const query = new URLSearchParams()
   if (input.path) query.set('path', input.path)
   if (input.depth != null) query.set('depth', String(input.depth))
@@ -461,6 +459,54 @@ export async function tuiInitScan(input: {
 
 export async function tuiQueue(text: string, sessionId?: string): Promise<boolean> {
   const r = await post('/queue', { text, ...(sessionId ? { sessionId } : {}) })
+  return r.ok
+}
+
+/** Run `prompt` in its own child conversation under `parentId`. */
+export async function tuiCreateParallel(input: {
+  parentId: string
+  prompt: string
+  modelId?: string
+  reasoningEffort?: string
+}): Promise<{ ok: boolean; id?: string; message?: string }> {
+  const r = await post<{ ok: boolean; id?: string; message?: string }>('/parallel', input)
+  return { ok: r.ok, ...(r.id ? { id: r.id } : {}), ...(r.message ? { message: r.message } : {}) }
+}
+
+export async function tuiFetchParallel(parentId: string): Promise<TuiParallelTask[]> {
+  try {
+    const res = await fetch(`${BASE}/parallel?${new URLSearchParams({ parentId }).toString()}`)
+    if (!res.ok) return []
+    const data = (await res.json()) as { tasks?: TuiParallelTask[] }
+    return Array.isArray(data.tasks) ? data.tasks : []
+  } catch {
+    return []
+  }
+}
+
+export async function tuiFetchParallelOne(childId: string): Promise<TuiParallelTask | null> {
+  try {
+    const res = await fetch(`${BASE}/parallel/one?${new URLSearchParams({ childId }).toString()}`)
+    if (!res.ok) return null
+    const data = (await res.json()) as { task?: TuiParallelTask }
+    return data.task ?? null
+  } catch {
+    return null
+  }
+}
+
+export async function tuiCancelParallel(childId: string): Promise<boolean> {
+  const r = await post('/parallel/cancel', { childId })
+  return r.ok
+}
+
+export async function tuiSeenParallel(childId: string): Promise<boolean> {
+  const r = await post('/parallel/seen', { childId })
+  return r.ok
+}
+
+export async function tuiRemoveParallel(childId: string): Promise<boolean> {
+  const r = await post('/parallel/remove', { childId })
   return r.ok
 }
 
@@ -520,7 +566,13 @@ export async function tuiPlanStatus(
   sessionId: string,
 ): Promise<{ ok: boolean; plan?: unknown; message?: string }> {
   const status =
-    action === 'pause' ? 'paused' : action === 'resume' ? 'active' : action === 'clear' ? 'cleared' : action
+    action === 'pause'
+      ? 'paused'
+      : action === 'resume'
+        ? 'active'
+        : action === 'clear'
+          ? 'cleared'
+          : action
   return post<{ plan?: unknown }>('/plan/status', { status, sessionId })
 }
 

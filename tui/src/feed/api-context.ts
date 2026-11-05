@@ -11,6 +11,7 @@ import type { Reasoning } from '../ui-state/model.js'
 import type { AgentEvent, ContextStats } from './events.js'
 import type { SessionState } from './session-state.js'
 import type { Feed, RunOptions } from './types.js'
+import type { ParallelCoordinator } from './parallel/coordinator.js'
 
 export interface FeedCtx {
   /** 组装完成后的动作面：方法之间互调（run/session/cancel）。 */
@@ -61,4 +62,6 @@ export interface FeedCtx {
     signal: AbortSignal,
     sessionId?: string,
   ) => Promise<unknown>
+  /** Present once the feed has built it; absent only during early boot. */
+  readonly parallel?: ParallelCoordinator
 }

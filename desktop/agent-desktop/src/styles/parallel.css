@@ -1,0 +1,317 @@
+/*
+ * Parallel child sessions — the right rail, merged transcript cards and the
+ * nested sidebar rows. Distinct `.parallel-*` classes only: an existing
+ * selector must not change meaning because this feature appeared.
+ */
+
+.chat-page {
+  position: relative;
+}
+
+/* Only reserve the rail's width when one is actually mounted. */
+.chat-page:has(> .parallel-rail) .thread {
+  padding-right: 60px;
+}
+
+.parallel-rail {
+  position: absolute;
+  top: 118px;
+  right: 8px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-height: calc(100% - 230px);
+  overflow-y: auto;
+  padding: 6px 4px;
+  box-sizing: border-box;
+  scrollbar-width: none;
+}
+
+.parallel-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.parallel-rail-count {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--surface-muted, #ececf1);
+  color: var(--muted, #6b6b76);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.parallel-block {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 50px;
+  height: 50px;
+  padding: 4px;
+  border: 1px solid var(--border, #e3e3ea);
+  border-radius: 13px;
+  background: var(--surface, #fff);
+  color: var(--fg, #23232b);
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.parallel-block:hover {
+  border-color: var(--accent, #5b6cff);
+}
+
+.parallel-block[data-seen='0'] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #5b6cff) 25%, transparent);
+}
+
+.parallel-block[data-status='done'] {
+  border-color: color-mix(in srgb, var(--ok, #2f9e66) 45%, var(--border, #e3e3ea));
+}
+
+.parallel-block[data-status='failed'],
+.parallel-block[data-status='interrupted'] {
+  border-color: color-mix(in srgb, #c94f4f 45%, var(--border, #e3e3ea));
+}
+
+.parallel-block-mark {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent, #5b6cff);
+  line-height: 1;
+}
+
+.parallel-block-title {
+  max-width: 42px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9px;
+  color: var(--muted, #6b6b76);
+}
+
+.parallel-block-files {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent, #5b6cff);
+  color: #fff;
+  font-size: 9px;
+  line-height: 15px;
+  text-align: center;
+}
+
+.parallel-block-spin {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--accent, #5b6cff) 35%, transparent);
+  border-top-color: var(--accent, #5b6cff);
+  animation: parallel-spin 0.8s linear infinite;
+}
+
+@keyframes parallel-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---- merged cards in the main transcript ------------------------------- */
+
+.parallel-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.parallel-inline-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 10px 12px 10px 14px;
+  border: 1px solid var(--border, #e3e3ea);
+  border-left: 3px solid var(--accent, #5b6cff);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.parallel-inline-card:hover {
+  border-color: color-mix(in srgb, var(--accent, #5b6cff) 40%, var(--border, #e3e3ea));
+}
+
+.parallel-inline-card[data-status='failed'],
+.parallel-inline-card[data-status='interrupted'] {
+  border-left-color: #c94f4f;
+}
+
+.parallel-inline-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.parallel-inline-mark {
+  color: var(--accent, #5b6cff);
+  font-weight: 700;
+}
+
+.parallel-inline-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg, #23232b);
+}
+
+.parallel-inline-status {
+  flex: none;
+  color: var(--muted, #6b6b76);
+  font-size: 11px;
+}
+
+.parallel-inline-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--fg-soft, #43434d);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.parallel-inline-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.parallel-inline-file {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-muted, #f1f1f6);
+  color: var(--muted, #6b6b76);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 10px;
+}
+
+/* ---- nested sidebar rows ----------------------------------------------- */
+
+.parallel-side-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 1px 0 3px 22px;
+}
+
+.parallel-side-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted, #6b6b76);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.parallel-side-row:hover {
+  background: var(--surface-muted, #f1f1f6);
+}
+
+.parallel-side-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint, #b9b9c4);
+}
+
+.parallel-side-dot.busy {
+  background: var(--accent, #5b6cff);
+  animation: parallel-pulse 1.1s ease-in-out infinite;
+}
+
+.parallel-side-row[data-status='done'] .parallel-side-dot {
+  background: var(--ok, #2f9e66);
+}
+
+.parallel-side-row[data-status='failed'] .parallel-side-dot,
+.parallel-side-row[data-status='interrupted'] .parallel-side-dot {
+  background: #c94f4f;
+}
+
+@keyframes parallel-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.parallel-side-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.parallel-side-status {
+  flex: none;
+  font-size: 10px;
+  color: var(--faint, #9a9aa6);
+}
+
+/* ---- composer choice while a run owns the slot ------------------------- */
+
+.busy-choice {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-muted, #f1f1f6);
+}
+
+.busy-choice-btn {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted, #6b6b76);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.busy-choice-btn:hover {
+  background: var(--surface, #fff);
+  color: var(--fg, #23232b);
+}

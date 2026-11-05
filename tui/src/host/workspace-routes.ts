@@ -12,6 +12,7 @@ import {
   deleteMetaProject,
   deleteMetaSession,
   getSshProfile,
+  listChildMetaSessions,
   listMetaProjects,
   listMetaSessions,
   listSshHosts,
@@ -44,7 +45,9 @@ export async function handleWorkspaceRoutes(
         await syncMetaSessionsFromJsonl(configDir)
         sessions = listMetaSessions(configDir)
       }
-      sendJson(res, 200, { sessions })
+      // A parallel child is not a top-level conversation; the tray fetches it
+      // by parent through /parallel.
+      sendJson(res, 200, { sessions: sessions.filter((s) => !s.parentId) })
     } catch {
       const sessions = (await feed.sessions?.()) ?? []
       sendJson(res, 200, { sessions })
@@ -282,6 +285,17 @@ export async function handleWorkspaceRoutes(
     if (!body.id) {
       sendJson(res, 400, { ok: false, message: 'id required' })
       return true
+    }
+    // Parallel children are a secondary record of this conversation: deleting
+    // the parent must not leave hidden JSONL files nobody can reach again.
+    for (const child of listChildMetaSessions(configDir, body.id)) {
+      try {
+        await feed.parallelRemove?.(child.id)
+        await deleteSessionFile(configDir, child.id)
+        deleteMetaSession(configDir, child.id)
+      } catch {
+        /* a missing/being-written child must not block deleting the parent */
+      }
     }
     deleteMetaSession(configDir, body.id)
     try {

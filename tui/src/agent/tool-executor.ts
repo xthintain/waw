@@ -10,6 +10,7 @@ import {
   type FileEditLedger,
 } from './file-edit-ledger.js'
 import { matchShellGlob } from './shell-policy.js'
+import { getParallelBridge, isWriteTool } from './parallel-bridge.js'
 import { resolvePathAgainstRoots } from './tools/resolve-path.js'
 import type { CallToolResult, ToolContext } from './types.js'
 import type { ToolRegistry } from './tool-registry.js'
@@ -157,36 +158,49 @@ export class ToolExecutor {
         }
       }
     }
-    const tool = this.registry.get(name)
-    if (tool) {
-      try {
+    // The parallel write gate: a child's claim is checked here, and the
+    // per-file mutex is held for the duration of the call. A main run preempts
+    // a child's claim instead of waiting. No bridge means no host — no-op.
+    const gate = isWriteTool(name)
+      ? await getParallelBridge()?.beforeWrite(name, args, ctx)
+      : undefined
+    if (gate?.error) {
+      return { content: [{ type: 'text', text: gate.error }], isError: true }
+    }
+    try {
+      const tool = this.registry.get(name)
+      if (tool) {
+        try {
+          const beforeLines = this.snapshotBeforeWrite(name, args, ctx)
+          const result = await raceWithAbort(
+            tool.handler(args, ctx),
+            ctx.signal,
+            (): CallToolResult => ({
+              content: [{ type: 'text' as const, text: `${name} aborted` }],
+              isError: true,
+            }),
+          )
+          if (!result.isError) this.recordEditAfterWrite(name, args, ctx, beforeLines)
+          return result
+        } catch (err) {
+          // A handler that THROWS is this tool's failure, not the run's. Reporting it
+          // as a result keeps the turn alive, names the tool, and hands the model the
+          // reason so it can try something else — the same contract the ecosystem's
+          // failures come back through.
+          return toolFailure(name, err)
+        }
+      }
+      // Not a built-in: the plugin ecosystem's turn, if there is one.
+      if (this.extern) {
         const beforeLines = this.snapshotBeforeWrite(name, args, ctx)
-        const result = await raceWithAbort(
-          tool.handler(args, ctx),
-          ctx.signal,
-          (): CallToolResult => ({
-            content: [{ type: 'text' as const, text: `${name} aborted` }],
-            isError: true,
-          }),
-        )
+        const result = await this.callExtern(name, args, ctx)
         if (!result.isError) this.recordEditAfterWrite(name, args, ctx, beforeLines)
         return result
-      } catch (err) {
-        // A handler that THROWS is this tool's failure, not the run's. Reporting it
-        // as a result keeps the turn alive, names the tool, and hands the model the
-        // reason so it can try something else — the same contract the ecosystem's
-        // failures come back through.
-        return toolFailure(name, err)
       }
+      return { content: [{ type: 'text', text: `tool not registered: ${name}` }], isError: true }
+    } finally {
+      gate?.release()
     }
-    // Not a built-in: the plugin ecosystem's turn, if there is one.
-    if (this.extern) {
-      const beforeLines = this.snapshotBeforeWrite(name, args, ctx)
-      const result = await this.callExtern(name, args, ctx)
-      if (!result.isError) this.recordEditAfterWrite(name, args, ctx, beforeLines)
-      return result
-    }
-    return { content: [{ type: 'text', text: `tool not registered: ${name}` }], isError: true }
   }
 
   /** Line count before a write (null when the call is not a tracked rewrite). */

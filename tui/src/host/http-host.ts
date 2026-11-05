@@ -82,6 +82,7 @@ import { handlePluginRoutes } from './plugin-routes.js'
 import { handleSkillRoutes } from './skill-routes.js'
 import { handleWorkspaceRoutes } from './workspace-routes.js'
 import { handleRunRoutes } from './run-routes.js'
+import { handleParallelRoutes } from './parallel-routes.js'
 import { handleTaskRoutes } from './task-routes.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
 import { bindRemoteStatusBroadcast, handleRemoteStatusRoutes } from './remote-status-routes.js'
@@ -192,6 +193,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   ) {
     return
   }
+  if (await handleParallelRoutes(req, res, url, deps)) return
   if (await handleRunRoutes(req, res, url, deps)) return
 
   // ---- background tasks -------------------------------------------------

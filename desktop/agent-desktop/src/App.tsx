@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { CommandPalette } from './command/CommandPalette'
 import { BackgroundTaskPanel } from './components/BackgroundTaskPanel'
 import { Dialogs } from './components/Dialogs'
+import { ParallelPanel } from './overlays/ParallelPanel'
 import { ChatPage } from './main/ChatPage'
 import { Stage } from './main/Stage'
 import { startAppearanceSync } from './settings/apply-appearance'
@@ -36,6 +37,7 @@ export function App() {
           <div className="desk-body">{body}</div>
         </UiSlot>
         <Dialogs />
+        <ParallelPanel />
         <BackgroundTaskPanel />
         <UiSlot id="plugin.overlays">
           <PluginOverlays />

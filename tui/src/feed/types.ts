@@ -1,4 +1,6 @@
 import type { CompactReport } from '../agent/context.js'
+import type { ParallelRunContext } from '../agent/types.js'
+import type { ParallelTask } from './parallel/types.js'
 import type { PresentRequestWire } from '../plugin/present-contract.js'
 import type { SessionMeta } from '../local/history.js'
 import type { AgentEvent, ContextStats } from './events.js'
@@ -67,6 +69,11 @@ export type NewSessionOptions = {
 export interface RunOptions {
   /** The conversation this run belongs to; omitted means the active one. */
   sessionId?: string
+  /**
+   * Present only for a parallel child: appends the child prompt section and
+   * advertises `parallel::*`. The coordinator fills it in; a client never does.
+   */
+  parallel?: ParallelRunContext
   /**
    * A provider-row id from the catalogue, matching the web agent's `modelId`.
    * A value that matches no row is treated as a literal model name rather than
@@ -275,6 +282,26 @@ export interface Feed {
    * there is not the same act as abandoning the one that is working.
    */
   newSession?(opts?: NewSessionOptions): string
+  /**
+   * Parallel child sessions, owned by the feed because it owns the run slot.
+   *
+   * The host routes and the desktop speak only these methods; the coordinator
+   * (claims, locks, merge) stays behind them.
+   */
+  parallelCreate?(
+    parentId: string,
+    prompt: string,
+    opts?: { modelId?: string; model?: string; reasoningEffort?: string },
+  ): Promise<{ ok: boolean; id?: string; message?: string }>
+  parallelList?(parentId: string): ParallelTask[]
+  parallelOne?(childId: string): ParallelTask | null
+  parallelCancel?(childId: string): boolean
+  parallelSeen?(childId: string): boolean
+  parallelRemove?(childId: string): Promise<boolean>
+  /** Restore completed children from JSONL headers after a restart. */
+  parallelHydrate?(): Promise<void>
+  /** Snapshot for the desktop's reconnect: every known child, grouped by parent. */
+  parallelAll?(): ParallelTask[]
   /** Active in-memory session id (null before first run / after failed resume). */
   currentSessionId?(): string | null
   /**

@@ -13,6 +13,7 @@ import { UiSlot } from '../plugin/UiSlot'
 import { sessionOwnsRun, useDesktop } from '../store'
 import { AttachmentChips } from './AttachmentChips'
 import { ContextCard } from './ContextCard'
+import { ParallelCards } from './ParallelCard'
 import { GoalStatusBar } from './GoalStatusBar'
 import { PlanPanel } from './PlanPanel'
 import { ResponseCard } from './ResponseCard'
@@ -182,6 +183,7 @@ export function Transcript() {
                   </UiSlot>
                 )
               })}
+              <ParallelCards />
               {canRegenerate ? (
                 <div className="regenerate-row">
                   <button

@@ -1,0 +1,226 @@
+/*
+ * Parallel child drawer. A right-side panel over the shell, not a modal in the
+ * middle: the child conversation is a record the user consults beside the main
+ * one, and the main chat must stay visible behind it.
+ */
+
+.parallel-back {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(18, 18, 24, 0.18);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.parallel-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(480px, 46vw);
+  height: 100%;
+  background: var(--surface, #fff);
+  border-left: 1px solid var(--border, #e3e3ea);
+  box-shadow: -18px 0 40px rgba(20, 20, 30, 0.14);
+  box-sizing: border-box;
+}
+
+.parallel-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--border, #e3e3ea);
+}
+
+.parallel-panel-name {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+
+.parallel-panel-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent, #5b6cff) 12%, transparent);
+  color: var(--accent, #5b6cff);
+  font-weight: 700;
+  flex: none;
+}
+
+.parallel-panel-name strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+.parallel-panel-sub {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted, #6b6b76);
+  font-size: 11px;
+}
+
+.parallel-panel-close {
+  border: 0;
+  background: transparent;
+  color: var(--muted, #6b6b76);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.parallel-panel-error {
+  margin: 10px 18px 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #c94f4f 10%, transparent);
+  color: #a33a3a;
+  font-size: 12px;
+}
+
+.parallel-panel-section {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border, #f0f0f4);
+}
+
+.parallel-panel-section h4 {
+  margin: 0 0 7px;
+  color: var(--muted, #6b6b76);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.parallel-panel-summary {
+  margin: 0;
+  white-space: pre-wrap;
+  color: var(--fg, #23232b);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.parallel-panel-note {
+  margin: 6px 0 0;
+  color: var(--muted, #6b6b76);
+  font-size: 12px;
+}
+
+.parallel-panel-files {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.parallel-panel-files li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.parallel-file-path {
+  overflow-wrap: anywhere;
+  color: var(--fg, #23232b);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+
+.parallel-file-stat {
+  color: var(--muted, #6b6b76);
+  font-size: 10px;
+}
+
+.parallel-file-note {
+  flex-basis: 100%;
+  color: var(--muted, #6b6b76);
+  font-size: 11px;
+}
+
+.parallel-panel-transcript {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.parallel-msg {
+  margin: 0 0 9px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.parallel-msg p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.parallel-msg.user {
+  background: var(--surface-muted, #f1f1f6);
+}
+
+.parallel-msg.assistant {
+  background: color-mix(in srgb, var(--accent, #5b6cff) 5%, transparent);
+}
+
+.parallel-msg-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.parallel-msg-tool {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #e3e3ea);
+  color: var(--muted, #6b6b76);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 10px;
+}
+
+.parallel-msg-tool[data-status='running'] {
+  border-color: var(--accent, #5b6cff);
+  color: var(--accent, #5b6cff);
+}
+
+.parallel-msg-tool[data-status='error'] {
+  border-color: #c94f4f;
+  color: #a33a3a;
+}
+
+.parallel-panel-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 11px 18px 14px;
+  border-top: 1px solid var(--border, #e3e3ea);
+}
+
+.parallel-panel-foot button {
+  padding: 5px 10px;
+  border: 1px solid var(--border, #e3e3ea);
+  border-radius: 7px;
+  background: var(--surface, #fff);
+  color: var(--fg, #23232b);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.parallel-panel-foot button.danger {
+  color: #a33a3a;
+  border-color: color-mix(in srgb, #c94f4f 35%, var(--border, #e3e3ea));
+}

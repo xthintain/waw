@@ -1,4 +1,5 @@
 import type { StreamBlock, AgentState, TopMetrics, HitlData } from '../ui-state/model.js'
+import type { ParallelTask } from './parallel/types.js'
 import type { PluginLifecycle, MountRequest, ServerRow, ServerState } from '../plugin/model.js'
 import type { Goal, Plan } from '../plugins/plan-goal/store.js'
 import type { TaskSummary } from '../agent/task-registry.js'
@@ -164,6 +165,17 @@ export type AgentEvent = SessionScoped &
      * is exactly what the model received.
      */
     | { type: 'task_notice'; text: string }
+    /**
+     * A parallel child session appeared or changed state.
+     *
+     * Addressed to the PARENT (`sessionId = parentId`), because the desktop
+     * groups children under the main conversation. The child's own block/run
+     * events still carry the child id, so its transcript streams separately.
+     */
+    | { type: 'parallel_started'; task: ParallelTask }
+    | { type: 'parallel_updated'; task: ParallelTask }
+    | { type: 'parallel_merged'; parentId: string; childId: string; block: StreamBlock }
+    | { type: 'parallel_removed'; parentId: string; childId: string }
     /** A workflow run changed state (emitted by the workflow mechanism). */
     | {
         type: 'workflow_run_updated'

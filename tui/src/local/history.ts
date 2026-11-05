@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline'
 import { parseSessionConfig } from '../config/session-config.js'
 import type { SessionConfig } from '../config/session-config.js'
 import type { StreamBlock } from '../agent/types.js'
+import type { ParallelTask } from '../feed/parallel/types.js'
 import { patchDiffOf } from '../agent/patch-diff.js'
 import { llmUserText, type LlmMessage } from '@waw/llm-compat'
 
@@ -39,6 +40,12 @@ export interface SessionMeta {
   config?: SessionConfig
   /** Where the last run stopped. Absent in files written before this existed. */
   run?: SessionRunInfo
+  /** `parallel` marks a child session; absent means an ordinary conversation. */
+  kind?: 'main' | 'parallel'
+  /** The main conversation this child belongs to. */
+  parentId?: string
+  /** The child's structured record: status, summary, edits, conflicts. */
+  parallel?: ParallelTask
 }
 
 export type SessionBlock = StreamBlock
@@ -141,6 +148,11 @@ function parseMeta(meta: SessionMeta, fallbackId: string): SessionMeta {
     createdAt: typeof meta.createdAt === 'number' ? meta.createdAt : 0,
     updatedAt: typeof meta.updatedAt === 'number' ? meta.updatedAt : 0,
     workspaceRoot: typeof meta.workspaceRoot === 'string' ? meta.workspaceRoot : '',
+    ...(meta.kind === 'parallel' || meta.kind === 'main' ? { kind: meta.kind } : {}),
+    ...(typeof meta.parentId === 'string' && meta.parentId ? { parentId: meta.parentId } : {}),
+    ...(meta.parallel && typeof meta.parallel === 'object'
+      ? { parallel: meta.parallel as ParallelTask }
+      : {}),
     ...(config ? { config } : {}),
     ...(run ? { run } : {}),
   }

@@ -305,6 +305,29 @@ CLI 保持旧行为（30s 杀死、无任务），预算只由桌面注册处注
   `components/BackgroundTaskPanel.tsx`（列表 + 日志尾部 + 停止，`Ctrl+Shift+T`）、工具卡上的
   `后台任务 · 状态` 标记、Transcript 里的通知卡（`lib/task-notice.ts` 解析原文）。
 
+## 并行会话（`parentId` 子会话）
+
+主机对话正在跑 run 时，用户可以再发一条任务并选择**并行**：host 新建一个隔离 session，独立
+上下文执行，完成后只把有界总结与文件路径合并回主会话。
+
+- 入口：`POST /parallel {parentId, prompt}`；`GET /parallel?parentId=`、`GET /parallel/one`、
+  `POST /parallel/{cancel,seen,remove}`。子会话不会出现在 `GET /sessions`。
+- 子会话工具（只在子 run 注入）：`parallel::context`（主会话快照）、`parallel::conflict_check`、
+  `parallel::claim` / `release`（文件/资源声明）、`parallel::finish`（结构化总结）、
+  `parallel::status`。主 run 的工具列表会过滤掉这些。
+- 冲突处理是运行时硬约束，不只靠 prompt：文件写入走 per-file 互斥与声明，主会话写入会抢占子会话
+  声明并通知它重读；build/test/install 共享一把进程级 `toolchain` 锁，等待状态为 `waiting_lock`。
+- 状态：`starting → running → done | failed | interrupted`（首次工具块到达即 `running`）。失败 run
+  不生成兜底总结；取消/重启残留在启动时标为 `interrupted`。
+- 归并：每个子会话只产生一个 `parallel` 流块 + 一条 ≤1.5 KB 通知。主会话忙碌时通知进
+  `notices`，随下一轮模型上下文投递；不会自动起 run。
+- 持久化：子会话是普通 JSONL（`~/.waw/tui/sessions/<id>.jsonl`），meta 增加 `kind='parallel'`、
+  `parentId` 与完整 `parallel` 任务记录；SQLite `meta.sqlite` 同步 `kind` / `parent_id` /
+  `parallel_json`。删除主会话会级联删除子会话文件与 meta 行。
+- 桌面 UI：右侧方块栏 `ParallelRail`、transcript 合并卡片 `ParallelCard`、抽屉
+  `ParallelPanel`（总结/文件/冲突/完整子会话）、左栏嵌套行 `ParallelSessionRows`；输入框 run 中显示
+  `排队 / 并行`。完整设计见 `docs/plans/2026-11-05-parallel-sessions.md`。
+
 ## 环境变量
 
 | 变量                         | 说明                                                                             | 默认                 |

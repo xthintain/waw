@@ -1,6 +1,7 @@
 /** UI data model — the shape the frontend renders. Service feed is deferred; a stub fills this. */
 import type { PresentRequestWire } from '../plugin/present-contract.js'
-import type { ToolHookReport } from '../agent/types.js'
+import type { HitlOption, ToolHookReport } from '../agent/types.js'
+import type { ParallelResultBlock } from '../feed/parallel/types.js'
 
 export type ToolStatus = 'run' | 'done' | 'err'
 
@@ -74,6 +75,12 @@ export type StreamBlock =
   | { kind: 'close'; label?: string; live?: boolean; stats?: CloseStats }
   /** A system line. `err` tones it as a failure rather than a hint. */
   | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }
+  /**
+   * A merged parallel child's result card. It is part of the parent transcript
+   * but was produced in another conversation; the child's own transcript stays
+   * in its JSONL and is opened separately.
+   */
+  | ParallelResultBlock
 
 /**
  * The thinking pager's view state. `index` points at the thinking block being
@@ -152,6 +159,8 @@ export interface HitlData {
   id: string
   prompt: string
   suggest?: string
+  /** ask_human's selectable answers; shells append a custom "Other" choice. */
+  options?: HitlOption[]
   callId?: string
   kind?: 'shell_approval' | 'tool_approval' | 'ask_human' | 'present'
   shell?: { command: string; matchedRule: string }

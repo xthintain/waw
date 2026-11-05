@@ -7,6 +7,7 @@
 import { spawnShellJob, runShell, isWatchCommand, DEFAULT_MAX_OUTPUT } from '../run-shell.js'
 import { resolveShellTarget, type ShellTarget } from '../shell-target.js'
 import type { TaskRegistry, TaskStatus } from '../task-registry.js'
+import { getParallelBridge } from '../parallel-bridge.js'
 
 /** A command that never exits still has to hand back its startup output. */
 const WATCH_FOREGROUND_MS = 5_000
@@ -71,7 +72,33 @@ export async function execShellWithBudget(
 ): Promise<ShellExecutionOutcome> {
   const target = request.shell ?? resolveShellTarget()
   const env = request.env
+  // Build/test/install share one workspace-wide lock. Every conversation takes
+  // it through this function (including the proxy-wrapped desktop shell), so a
+  // child cannot race the main run's build. Detached commands keep the lease
+  // until their task settles.
+  const bridge = getParallelBridge()
+  const toolchain = bridge
+    ? await bridge.acquireToolchain(request.sessionId, request.command, request.signal)
+    : null
+  let transferred = false
+  try {
+    const outcome = await execShellLocked(request, runtime, target, env)
+    if (outcome.execution.task && toolchain) {
+      toolchain.holdUntilTask(outcome.execution.task.id)
+      transferred = true
+    }
+    return outcome
+  } finally {
+    if (!transferred) toolchain?.release()
+  }
+}
 
+async function execShellLocked(
+  request: ShellBudgetRequest,
+  runtime: ShellTaskRuntime | undefined,
+  target: ShellTarget,
+  env: Record<string, string> | undefined,
+): Promise<ShellExecutionOutcome> {
   if (!runtime) {
     const result = await runShell({
       command: request.command,
@@ -117,7 +144,8 @@ export async function execShellWithBudget(
   if (winner.kind === 'done') {
     return {
       execution: winner.result,
-      isError: winner.result.timedOut || (winner.result.exitCode !== 0 && winner.result.exitCode !== null),
+      isError:
+        winner.result.timedOut || (winner.result.exitCode !== 0 && winner.result.exitCode !== null),
     }
   }
   // The process may have exited between the timer firing and this line.

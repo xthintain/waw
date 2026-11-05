@@ -14,12 +14,15 @@
  * the event stream.
  */
 import type { LlmMessage } from '@waw/llm-compat'
+import type { HitlOption } from '../agent/types.js'
 import type { ActionQueue } from '../agent/action-queue.js'
 import type { ContextSummary } from '../agent/context-summary.js'
+import { FileEditLedger } from '../agent/file-edit-ledger.js'
 import type { Reasoning, StreamBlock } from '../ui-state/model.js'
 import type { PresentRequestWire } from '../plugin/present-contract.js'
 import { newSessionId } from '../local/history.js'
 import type { ContextStats } from './events.js'
+import type { ParallelTask } from './parallel/types.js'
 
 /** A HITL question someone is waiting for. Keyed by the runner's `hitl-<callId>` id. */
 export type HitlWaiter = {
@@ -28,6 +31,8 @@ export type HitlWaiter = {
   /** The tool call that asked, for `hitl_resolved` (web agent calls it `callId`). */
   callId: string
   prompt: string
+  /** ask_human's selectable answers; carried through resume as well. */
+  options?: HitlOption[]
   /**
    * A gallery request, when this question is `ui::present`. Carried into the
    * checkpoint so a resumed run re-asks the same pictures, not an empty prompt.
@@ -62,12 +67,41 @@ export interface RunCheckpoint {
   requestId: string
   status: 'running' | 'awaiting_hitl' | 'interrupted'
   /** The question that was still waiting when the run stopped. */
-  hitl?: { id: string; callId: string; prompt: string; present?: PresentRequestWire }
+  hitl?: {
+    id: string
+    callId: string
+    prompt: string
+    options?: HitlOption[]
+    present?: PresentRequestWire
+  }
 }
 
 export interface SessionState {
   id: string
   startedAt: number
+  /** The main conversation this state was spawned from, for a parallel child. */
+  parentId: string | null
+  /** Non-null only on a parallel child; the parent keeps `null`. */
+  parallel: ParallelTask | null
+  /**
+   * Files this conversation has written, accumulated across runs.
+   *
+   * The runner records into it through `RunRuntimeOverrides.fileEdits`; a new
+   * child still starts empty (it has its own conversation), but a resumed
+   * conversation keeps what it wrote earlier.
+   */
+  editLedger: FileEditLedger
+  /** Tool calls in flight right now, for a parallel child reading the parent. */
+  inFlightTools: Map<string, { name: string; intent?: string; startedAt: number }>
+  /**
+   * Runtime notices for the model, independent of `queue`.
+   *
+   * A completed parallel child is not a user request: it must not be wrapped in
+   * the queued-request envelope, so it gets its own queue drained at turn start.
+   */
+  notices: string[]
+  /** The last run's terminal error, when it failed rather than finishing. */
+  runError: string | null
   /**
    * A title the model chose through `session::set_title`.
    *
@@ -134,6 +168,12 @@ export function createSessionState(
   return {
     id,
     startedAt,
+    parentId: null,
+    parallel: null,
+    editLedger: new FileEditLedger(),
+    inFlightTools: new Map(),
+    notices: [],
+    runError: null,
     manualTitle: null,
     history: [],
     blocks: [],

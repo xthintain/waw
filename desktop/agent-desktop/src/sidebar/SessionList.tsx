@@ -15,6 +15,7 @@ import { UiSlot } from '../plugin/UiSlot'
 import { sessionRun, useDesktop } from '../store'
 import { sortProjects, sortSessions } from './arrange'
 import { ItemActions } from './ItemActions'
+import { ParallelSessionRows } from './ParallelSessionRows'
 import { getSidebarPrefs, setProjectExpanded, subscribeSidebarPrefs } from './prefs'
 import { ProjectIcon } from './ProjectIcon'
 import { RemoteProjectMark } from './RemoteProjectMark'
@@ -250,6 +251,7 @@ export function SessionList() {
                           />
                         </UiSlot>
                       </div>
+                      <ParallelSessionRows parentId={session.id} />
                     </UiSlot>
                   ))}
                   {sessions.length === 0 ? <p className="empty-hint">暂无会话</p> : null}

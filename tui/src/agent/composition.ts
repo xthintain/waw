@@ -18,6 +18,7 @@ import { registerSkillReadTool } from './tools/skill-read.js'
 import { createDesktopToolPorts } from './desktop-ports/create.js'
 import { registerDesktopBuiltinTools } from './tools/desktop/register.js'
 import { buildSystemPrompt } from './system-prompt.js'
+import { parallelPromptSection } from '../feed/parallel/prompt.js'
 import { resolveShellTarget } from './shell-target.js'
 import { collectAgentsMd } from './agents-md.js'
 import { formatSkillPromptSection } from '../plugin-hub/skill-book/index.js'
@@ -32,6 +33,7 @@ import { sdkTransports } from '../plugin-hub/sdk-transports.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { PluginServer, ServerStatus } from '../plugin-hub/types.js'
 import type { RunParams, OpenAiTool, StreamBlock } from './types.js'
+import type { FileEditLedger } from './file-edit-ledger.js'
 import type { LlmMessage } from '@waw/llm-compat'
 import type { AgentEvent } from '../feed/events.js'
 import { ModuleRegistry } from '../core/registry.js'
@@ -232,6 +234,11 @@ export interface RuntimeConfig {
    * injects this rather than the port reaching for a path it does not own.
    */
   onSessionTitle?: (title: string) => void
+  /**
+   * The conversation's file ledger. A parallel child needs its own (its run
+   * writes are not the parent's), so the owner passes it per run.
+   */
+  fileEdits?: FileEditLedger
 }
 
 export type CompositionMode = 'cli' | 'desktop'
@@ -730,6 +737,18 @@ export function createComposition(
     return `${builtPrompt.prompt}\n\n## 远程工作区\n本会话绑定远程目标 \`${remote.sshHost}\`，工作区 \`${remote.root}\`。shell / 文件 / code 工具经 waw-remote-agent **RPC** 在远端执行（不是本机 ssh 拼命令）。安装/刷新远端 agent 是内部引导，与用户命令无关；若工具报 remote agent unavailable，只重试或换工作区，不要诊断 scp/上传/远端 bin 路径，也不要让用户手动 mkdir 安装。不要改用本机目录，也不要把本机绝对路径传给工具。`
   }
 
+  /**
+   * The tool schemas a request advertises.
+   *
+   * `parallel::*` is a child-only surface: a main run must not spend context on
+   * tools it is forbidden to call. The handlers re-check caller identity anyway,
+   * so a resumed history cannot smuggle one in.
+   */
+  const toolsForRun = (parallel: unknown): ReturnType<typeof surface.toOpenAiTools> => {
+    const all = surface.toOpenAiTools()
+    if (parallel) return all
+    return all.filter((tool) => !tool.function.name.startsWith('parallel::'))
+  }
   /** The tool schemas a request advertises, measured once per use. */
   const toolSchemaTokens = (): number => estimateTokens(JSON.stringify(surface.toOpenAiTools()))
 
@@ -772,7 +791,12 @@ export function createComposition(
       const rt = runParams.runtime ? { ...opts.runtime, ...runParams.runtime } : opts.runtime
       const remote = getSessionWorkspace(runParams.sessionId)
       const effectiveRoot = remote?.root || config.workspaceRoot
-      const remotePrompt = composePrompt(runParams.sessionId)
+      const base = composePrompt(runParams.sessionId)
+      // A parallel child gets one extra, non-negotiable section: read the parent
+      // first, declare conflicts, and finish with a structured result.
+      const remotePrompt = runParams.parallel
+        ? `${base}\n\n${parallelPromptSection(runParams.parallel)}`
+        : base
       // What this request costs before the transcript: the runner folds it into
       // the same `used` the meter and the compaction guards read.
       const overheadTokens = estimateTokens(remotePrompt) + toolSchemaTokens()
@@ -807,7 +831,7 @@ export function createComposition(
           ...(enriched.content ? { userContent: enriched.content } : {}),
           workspaceRoot: effectiveRoot,
           systemPrompt: remotePrompt,
-          tools: () => surface.toOpenAiTools(),
+          tools: () => toolsForRun(runParams.parallel),
         },
         {
           llm: rt?.llm ?? llm,
@@ -815,6 +839,7 @@ export function createComposition(
           workspaceRoot: effectiveRoot,
           systemPrompt: remotePrompt,
           overheadTokens,
+          ...(rt?.fileEdits ? { fileEdits: rt.fileEdits } : {}),
           contextTokens: rt?.contextTokens ?? contextTokens,
           autoCompact: rt?.autoCompact ?? true,
           compactThreshold: rt?.compactThreshold ?? 0.85,
