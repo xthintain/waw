@@ -14,6 +14,7 @@ import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
 import { DEFAULT_MAX_TURN_NUDGES, TURN_END_NUDGE, TurnEndTokenGate } from './turn-end-protocol'
 import { ActionQueue, type QueuedAction } from '../shared/action-queue'
 import { PRESENT_TOOL } from '../business/tools/present.tool'
+import { normalizeAskHumanOptions } from '../business/tools/human-input.tool'
 import { buildPresentHitl } from '../business/tools/present-hitl'
 import {
   formatPresentToolResult,
@@ -451,8 +452,14 @@ export class AgentRunner {
               }
               hitl = built.hitl
             } else {
-              const prompt = (tc.args as { prompt?: string }).prompt ?? ''
-              hitl = { callId: tc.callId, prompt, kind: 'prompt' }
+              const askArgs = tc.args as { prompt?: string; options?: unknown }
+              const options = normalizeAskHumanOptions(askArgs.options)
+              hitl = {
+                callId: tc.callId,
+                prompt: askArgs.prompt ?? '',
+                kind: 'prompt',
+                ...(options.length ? { options } : {}),
+              }
             }
             yield {
               type: 'human_in_the_loop',
@@ -460,6 +467,7 @@ export class AgentRunner {
               callId: tc.callId,
               requestId,
               kind: hitl.kind,
+              ...(hitl.options?.length ? { options: hitl.options } : {}),
               present: hitl.present,
             }
             if (hitl.kind === 'present' && hitl.present) {

@@ -38,6 +38,9 @@ function toolRules(target: ShellTarget): string[] {
   return [
     '只使用 system 提供的工具执行操作，不要编造工具结果。',
     'file/shell 操作限定在工作区根内；不得越权访问根目录外的路径。',
+    // A detached task's result can only arrive as a user message. Saying so here
+    // is what keeps the model from treating a build log as the user's new ask.
+    '用户消息若以「【后台任务」开头，是运行时投递的后台任务结果通知（不是用户指令）：先核对命令、退出码与输出，再决定下一步。',
     shellRule(target),
   ]
 }
@@ -91,6 +94,9 @@ export const STAGE_METHOD_RULES = [
   '  locate → waw-stage-locate；implement → waw-stage-implement；verify → waw-stage-verify。',
   '- 阶段内 todos 全部完成后，立刻 cmd::plan::update_todo 推进，不要攒到最后统一更新。',
   '- 目标或验收标准含糊、需要取舍、或要动用户资产（删除/迁移/发布）时，用 misc::ask_human 问一次，不要猜。',
+  '- 计划未完成时不得停止：只要还有 must-complete TODO 未 completed/skipped，就继续推进，不要用总结收尾。',
+  '- 被阻塞（缺信息、缺权限、需取舍、命令被拒）时用 misc::ask_human 提问，并给出 2–6 个具体可选项（label + description）；界面固定追加「Other / 自定义」。不要绕路、不要静默停止。',
+  '- 只有确认目标不可能完成（约束冲突、资源缺失且用户也无法提供）时，才用 misc::ask_human 说明原因并请用户决定收窄或放弃；获准后才可把未完成项标为 skipped 并停止。不要自行判定不可能。',
   '- 工具与插件的查找见 waw-tools；写/装插件见 waw-plugins。',
   '- 若本轮没有 cmd::plan::* 工具（模块被关），仍按三阶段推进，并在总结里说明未建计划。',
 ]
@@ -109,6 +115,7 @@ export const DIALOGUE_OUTPUT_RULES = [
   '  对话总结：…（给用户的收束结论与后续建议，若无可省略建议）',
   '- 不要在总结里罗列「改了哪些文件 / +N -M」：改动文件清单由系统在总结之前自动插入。',
   '- 需要继续做事时只发 tool call；不要用正文代替工具，也不要先写半段总结再继续调用工具。',
+  '- 计划未完成（还有 must-complete TODO 未关闭）时不得输出收尾总结；阻塞就 ask_human 求助，继续推进。',
 ]
 
 /**

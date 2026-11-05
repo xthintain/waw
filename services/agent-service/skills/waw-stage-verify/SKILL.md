@@ -1,6 +1,6 @@
 ---
 name: waw-stage-verify
-description: 计划第三阶段（verify）的动作清单：代码审验 + 真实 run 复核，两道都过才算完成；失败回上一步补 todo。
+description: 计划第三阶段（verify）的动作清单：代码审验 + 真实 run 复核，两道都过才算完成；计划未完成不得停止，失败回上一步补 todo。
 ---
 
 # 阶段三：代码审验与真实 run 复核
@@ -33,6 +33,13 @@ description: 计划第三阶段（verify）的动作清单：代码审验 + 真�
 - 把**命令 + 关键输出摘要**写进 todo 的完成依据；不要把原始 JSON / 长日志粘进对话。
 - 任一复核失败：不要标记完成。回到 `waw-stage-implement`（必要时先回 `waw-stage-locate`），把要补的工作写进 todo 再做。
 - 结论必须能被证据支撑；没验证的部分明确列为"未验证"。
+
+## 计划未完成不得收尾
+
+- 只要还有 must-complete todo 未 `completed` / `skipped`，就继续工作；「先给个总结」不是停止的理由。
+- 被阻塞（缺信息、缺权限、需取舍、命令被拒）时，用 `misc::ask_human` 求助：prompt 写清决策与后果，options 给 2–6 个具体选项（label + description）；界面固定追加「Other / 自定义」，用户始终能自己写。
+- 只有确认目标不可能完成（约束冲突、资源缺失且用户也无法提供）时，才用 `misc::ask_human` 说明原因并请用户决定收窄或放弃；获准后才可把未完成项标为 `skipped` 并停止。
+- 不要自行判定「做不了」就静默停止，也不要用总结代替继续推进。
 
 ## 收尾
 

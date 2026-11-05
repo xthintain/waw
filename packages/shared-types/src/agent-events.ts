@@ -1,7 +1,7 @@
 // Agent 流式事件 / 控制消息 / 推理强度。
 
 import type { AttachmentRef } from './attachments.js'
-import type { CheckpointSummary, HitlKind, PresentHitl } from './hitl.js'
+import type { CheckpointSummary, HitlKind, HitlOption, PresentHitl } from './hitl.js'
 import type { SessionRuntimeMeta } from './workspace.js'
 import type { CallToolResult } from './tools.js'
 import type {
@@ -28,6 +28,8 @@ export type AgentStreamEvent =
       sessionId?: string
       /** 缺省等同 prompt（human_input）；审批弹窗或 ui::present 画廊 */
       kind?: HitlKind
+      /** ask_human 给的候选答案；前端追加「Other / 自定义」后一并展示。 */
+      options?: HitlOption[]
       present?: PresentHitl
       shell?: { command: string; matchedRule: string }
       workspace?: {

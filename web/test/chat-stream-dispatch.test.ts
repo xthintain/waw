@@ -677,6 +677,29 @@ describe('HITL sync / resolved', () => {
     )
   })
 
+  it('human_in_the_loop 透传 ask_human options', () => {
+    const ctx = createCtx([])
+    const options = [
+      { value: 'full', label: '完整发布', description: '包含沙盒重启' },
+      { value: 'restart', label: '只重启后端' },
+    ]
+    dispatchChatStreamEvent(
+      {
+        type: 'human_in_the_loop',
+        callId: 'c4',
+        prompt: '怎么发布？',
+        requestId: 'r4',
+        sessionId: 's-current',
+        kind: 'prompt',
+        options,
+      },
+      ctx,
+    )
+    expect(ctx.setPendingHtl).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'prompt', options }),
+    )
+  })
+
   it('human_in_the_loop 透传 present', () => {
     const ctx = createCtx([])
     dispatchChatStreamEvent(

@@ -6,7 +6,7 @@ import { detectToolApproval, deniedApprovalResult, parseHtlAnswer } from './appr
 
 import { compactNote, type CompactReport } from './context.js'
 
-import { ASK_HUMAN_TOOL } from './tools/ask-human.js'
+import { ASK_HUMAN_TOOL, normalizeAskHumanOptions } from './tools/ask-human.js'
 
 import { MISSING_CALL_DESCRIPTION, toolIntent, toolNote } from './tool-note.js'
 
@@ -144,6 +144,15 @@ async function* runAgentInner(
         messages.push({ role: 'user', content: buildQueuedPrompt(drained) })
         messages.push({ role: 'user', content: QUEUED_PRIORITY_REMINDER })
         blocks.push(...drained.map((q) => ({ kind: 'user' as const, text: q.text })))
+        checkpoint(true)
+      }
+
+      // Runtime notices (a parallel child finished, a claim was preempted) are
+      // NOT user requests: they enter as plain messages with no "排队请求"
+      // wrapper, and produce no user block (the parent already has a card).
+      const notices = params.notices?.splice(0) ?? []
+      if (notices.length > 0) {
+        for (const notice of notices) messages.push({ role: 'user', content: notice })
         checkpoint(true)
       }
 
@@ -288,8 +297,16 @@ async function* runAgentInner(
             }
           } else {
             const id = `hitl-${tc.callId}`
-            const answerPromise = params.onHtl(id, q)
-            yield { type: 'hitl', id, callId: tc.callId, kind: 'ask_human', prompt: q }
+            const options = normalizeAskHumanOptions(askArgs.options)
+            const answerPromise = params.onHtl(id, q, options.length ? options : undefined)
+            yield {
+              type: 'hitl',
+              id,
+              callId: tc.callId,
+              kind: 'ask_human',
+              prompt: q,
+              ...(options.length ? { options } : {}),
+            }
             const hitlStart = Date.now()
             const answer = await raceWithSignal(answerPromise, params.signal)
             hitlMs += Date.now() - hitlStart

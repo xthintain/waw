@@ -5,19 +5,124 @@
 }
 
 .hitl-modal {
-  max-width: 420px;
+  width: min(560px, calc(100% - 32px));
+  max-height: min(760px, calc(100% - 40px));
+  /* A decision dialog: the question and the choices scroll inside it, the
+     submit row never leaves the screen however long the question is. */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
+.hitl-modal h2 {
+  flex: none;
+}
+
+/* The question is body text (Markdown), so it uses the same `.markdown-body`
+   rhythm as the transcript. Only the container adds the scroll bound: a long
+   question must not push the choices off the bottom of a small window. */
 .hitl-prompt {
-  white-space: pre-wrap;
-  margin: 0 0 12px;
-  color: #1c212b;
-  font-size: 14px;
-  line-height: 1.45;
-  /* Questions arrive numbered and can run long: scroll the text rather than
-     pushing the answer field off the bottom of a small window. */
-  max-height: 45vh;
+  /* The question keeps its fair share: it is the thing being decided, so let
+     it use the cap instead of yielding space to the option list. */
+  flex: 0 0 auto;
+  min-height: 0;
+  margin: 0 0 14px;
+  max-height: min(42vh, 320px);
   overflow: auto;
+}
+
+.hitl-prompt .markdown-body {
+  font-size: 14px;
+  line-height: 1.55;
+  color: #1c212b;
+}
+
+.hitl-prompt .markdown-body > :first-child {
+  margin-top: 0;
+}
+
+.hitl-prompt .markdown-body > :last-child {
+  margin-bottom: 0;
+}
+
+/* Selectable answers. The last row is always “Other / 自定义”. */
+.hitl-options {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 12px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+/* Inputs and the action row are the fixed part of the dialog. */
+.hitl-modal input {
+  flex: none;
+}
+
+.hitl-modal .modal-actions {
+  flex: none;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #eef0f3;
+}
+
+.hitl-option {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #e4e8ee;
+  border-radius: 10px;
+  background: #fafbfc;
+  color: #1c212b;
+  text-align: left;
+}
+
+.hitl-option:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, #e4e8ee);
+  background: color-mix(in srgb, var(--accent) 5%, #fafbfc);
+}
+
+.hitl-option[data-selected='1'] {
+  border-color: color-mix(in srgb, var(--accent) 65%, #e4e8ee);
+  background: color-mix(in srgb, var(--accent) 9%, #fff);
+}
+
+.hitl-option:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.hitl-option-mark {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.hitl-option-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hitl-option-label {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.hitl-option-desc {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .modules-panel .modules-via {

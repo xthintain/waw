@@ -5,6 +5,19 @@ import type { PlanHitlAction } from './session.js'
 export type HitlKind =
   'prompt' | 'shell_approval' | 'workspace_switch' | 'plan_approval' | 'present'
 
+/**
+ * One selectable answer for a HITL question (ask_human).
+ *
+ * `value` is what `hitl_response.response` carries back to the model; it
+ * defaults to `label`. Every surface also offers an “Other / 自定义” escape
+ * hatch, so an option list never traps the user in the model's framing.
+ */
+export interface HitlOption {
+  value: string
+  label: string
+  description?: string
+}
+
 /** 展示给用户的一项：图/文件走 previewUrl；图示/文走内联源；html 为卡片内隔离片段。 */
 export type PresentItemKind = 'image' | 'file' | 'mermaid' | 'markdown' | 'text' | 'html'
 
@@ -63,6 +76,8 @@ export interface PendingHitl {
   /** 所属会话：多标签 sync / hitl_resolved 时按会话清弹窗 */
   sessionId?: string
   kind?: HitlKind
+  /** ask_human 给的候选答案；前端还会追加「Other / 自定义」。 */
+  options?: HitlOption[]
   shell?: { command: string; matchedRule: string }
   workspace?: {
     /** move_workspace | move_session | set_global */

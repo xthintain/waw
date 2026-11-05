@@ -143,6 +143,7 @@ export function App() {
             prompt: e.prompt,
             sessionId: e.sessionId,
             kind: e.kind,
+            options: e.options,
             shell: e.shell,
             workspace: e.workspace,
             plan: e.plan,

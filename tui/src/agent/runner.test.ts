@@ -1092,6 +1092,61 @@ describe('the hitl switch reaches the runner', () => {
     )
     expect(events.some((e) => e.type === 'hitl')).toBe(true)
   })
+
+  it('carries ask_human options into the event and the HITL callback', async () => {
+    let asked: unknown
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: process.cwd(),
+        onHtl: async (_id, _prompt, options) => {
+          asked = options
+          return 'sandbox'
+        },
+      },
+      {
+        ...depsAskingHuman(true),
+        llm: (() => {
+          let turn = 0
+          return {
+            async *stream() {
+              turn += 1
+              if (turn === 1) {
+                yield {
+                  type: 'tool_call',
+                  tool: ASK_HUMAN_TOOL,
+                  args: {
+                    prompt: '怎么发布？',
+                    options: [
+                      { label: '完整发布', value: 'full', description: '包含沙盒重启' },
+                      '只重启后端',
+                    ],
+                    description: '向用户确认发布范围',
+                  },
+                  callId: 'h2',
+                } as const
+              } else {
+                yield { type: 'text', text: 'done' } as const
+              }
+            },
+          } as LlmProvider
+        })(),
+      },
+    )
+    const hitl = events.find((e) => e.type === 'hitl')
+    expect(hitl).toMatchObject({
+      kind: 'ask_human',
+      prompt: '怎么发布？',
+      options: [
+        { value: 'full', label: '完整发布', description: '包含沙盒重启' },
+        { value: '只重启后端', label: '只重启后端' },
+      ],
+    })
+    expect(asked).toHaveLength(2)
+  })
 })
 
 describe('provider-reported usage', () => {

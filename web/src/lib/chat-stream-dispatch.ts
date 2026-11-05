@@ -547,6 +547,7 @@ const handlers: HandlerMap = {
       prompt: event.prompt,
       sessionId: event.sessionId ?? ctx.sessionIdRef.current ?? undefined,
       kind: event.kind,
+      options: event.options,
       shell: event.shell,
       workspace: event.workspace,
       plan: event.plan,

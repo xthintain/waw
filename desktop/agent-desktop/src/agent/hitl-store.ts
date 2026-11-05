@@ -1,9 +1,12 @@
+import type { HitlOption } from '@waw/shared-types'
 import type { TuiPresentRequest } from './tui-types'
 
 export type PendingHitl = {
   id: string
   prompt: string
   suggest?: string
+  /** ask_human 的候选答案；弹窗固定追加「Other / 自定义」。 */
+  options?: HitlOption[]
   /**
    * A gallery request (`ui::present`). When present, the shell draws cards
    * instead of the text dialog and answers with the gallery's JSON.

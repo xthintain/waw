@@ -104,12 +104,21 @@ export interface RegisteredTool {
 /** OpenAI tool schema (parameters = inputSchema). */
 export type OpenAiTool = LlmOpenAiTool
 
+/** One selectable answer offered by an ask_human prompt. */
+export interface HitlOption {
+  value: string
+  label: string
+  description?: string
+}
+
 /** A pending human-in-the-loop question. `id` maps to HitlData.id / feed.respond. */
 export interface PendingHitl {
   id: string
   callId: string
   kind: 'shell_approval' | 'tool_approval' | 'ask_human'
   prompt: string
+  /** ask_human's candidate answers; every surface also offers a custom answer. */
+  options?: HitlOption[]
   shell?: { command: string; matchedRule: string }
 }
 
@@ -191,6 +200,40 @@ export type StreamBlock =
     }
   | { kind: 'close'; label?: string; stats?: CloseStats }
   | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }
+  /**
+   * A completed parallel child session, as a card in the PARENT transcript.
+   *
+   * UI-only: it is persisted with the parent's blocks but never enters the
+   * parent's messages. The model gets a bounded runtime notice instead, so a
+   * child cannot blow up the parent's context with its own tool history.
+   */
+  | {
+      kind: 'parallel'
+      childId: string
+      title: string
+      prompt: string
+      status:
+        | 'starting'
+        | 'running'
+        | 'waiting_lock'
+        | 'awaiting_hitl'
+        | 'done'
+        | 'failed'
+        | 'interrupted'
+      summary?: string
+      summarySource: 'tool' | 'fallback' | 'none'
+      files: Array<{
+        path: string
+        added: number
+        removed: number
+        note?: string
+        unverified?: boolean
+      }>
+      conflicts?: string[]
+      startedAt: number
+      endedAt?: number
+      mergedAt: number
+    }
 
 /** Parameters for one agent run. `deps` is passed separately to runAgent. */
 /**
@@ -212,6 +255,24 @@ export interface RunRuntimeOverrides {
   /** The history entering this run is already summarized. */
   contextCompressed?: boolean
   onSessionTitle?: (title: string) => void
+  /**
+   * The conversation's cumulative file-edit ledger.
+   *
+   * The runner records writes into it; the feed keeps it across runs so a
+   * parallel child can read what the main session has changed, and the merge
+   * card can show the authoritative file list.
+   */
+  fileEdits?: import('./file-edit-ledger.js').FileEditLedger
+}
+
+/** The per-run facts a parallel child's system prompt needs. */
+export interface ParallelRunContext {
+  parentId: string
+  childId: string
+  /** The parent's current objective, already bounded by the caller. */
+  parentObjective: string
+  /** The child's own task text (same as `RunParams.prompt`). */
+  taskPrompt: string
 }
 
 /** One file attached to a user turn, as the runner needs it. */
@@ -260,7 +321,7 @@ export interface RunParams {
   workspaceRoot: string
   systemPrompt?: string
   /** Resolve when the user answers the HITL id. */
-  onHtl: (id: string, prompt: string) => Promise<string>
+  onHtl: (id: string, prompt: string, options?: HitlOption[]) => Promise<string>
   /** Fired after each completed LLM turn so composition can persist. */
   onTurnEnd?: (snapshot: TurnSnapshot) => void
   /**
@@ -277,6 +338,15 @@ export interface RunParams {
    * are answered within the same run instead of being dropped.
    */
   actionQueue?: ActionQueue
+  /**
+   * Runtime notices injected at the start of a turn (a parallel child settled,
+   * a claim was preempted). Unlike `actionQueue` these are NOT user requests:
+   * they are appended as plain user messages and never wrapped in the
+   * "排队请求" envelope.
+   */
+  notices?: string[]
+  /** Present only for a parallel child run; drives the special system prompt. */
+  parallel?: ParallelRunContext
   /**
    * Hard cap on model turns for this run (one turn = one LLM round plus the
    * tools it requested). `cmd::subagent` uses it so a dispatched child cannot
