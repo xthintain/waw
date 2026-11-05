@@ -82,17 +82,28 @@ export default async function wallpaper(api) {
 
   // Browser-only helpers are imported HERE, not at module top: tui-host runs
   // the same file in Node where `.ts` specifiers do not resolve.
-  const [catalog, store, imageTools, uiTools, panelTools, skinTools, slashTools, themesModule] =
-    await Promise.all([
-      import('./wallpaper-catalog'),
-      import('./wallpaper-store'),
-      import('./wallpaper-image'),
-      import('./wallpaper-ui.mjs'),
-      import('./wallpaper-panels.mjs'),
-      import('./wallpaper-skin.mjs'),
-      import('./wallpaper-slash.mjs'),
-      import('./wallpaper-themes'),
-    ])
+  const [
+    catalog,
+    store,
+    imageTools,
+    uiTools,
+    panelTools,
+    skinTools,
+    slashTools,
+    themesModule,
+    selectTools,
+  ] = await Promise.all([
+    import('./wallpaper-catalog'),
+    import('./wallpaper-store'),
+    import('./wallpaper-image'),
+    import('./wallpaper-ui.mjs'),
+    import('./wallpaper-panels.mjs'),
+    import('./wallpaper-skin.mjs'),
+    import('./wallpaper-slash.mjs'),
+    import('./wallpaper-themes'),
+    import('../components/settings/ThemeSelect'),
+  ])
+  const { ThemeSelect } = selectTools
   const { WALLPAPERS, galleryImages, nextInPool, randomFromPool } = catalog
   const {
     MAX_LOCAL_DATA_URL,
@@ -249,6 +260,7 @@ export default async function wallpaper(api) {
     currentOfMine,
     hintOf,
     useState,
+    ThemeSelect,
   })
 
   function randomImageAndApply() {

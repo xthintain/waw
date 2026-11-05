@@ -5,6 +5,8 @@ export type PluginId = string
 export type FieldOption = {
   value: string
   label: string
+  /** Optional heading above this option in the dropdown. */
+  group?: string
 }
 
 type FieldBase = {

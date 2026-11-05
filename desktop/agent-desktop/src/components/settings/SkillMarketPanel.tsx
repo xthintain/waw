@@ -20,6 +20,7 @@ import {
   previewTitle,
   subdirOptions,
 } from '../../settings/skill-market'
+import { ThemeSelect } from './ThemeSelect'
 
 const SOURCES: Array<{ id: TuiSkillSource; label: string }> = [
   { id: 'github', label: 'GitHub' },
@@ -235,17 +236,12 @@ export function SkillMarketPanel({ onInstalled }: { onInstalled?: () => void }) 
           {githubPreview && subdirOptions(githubPreview).length > 1 ? (
             <label className="skill-field">
               <span>安装目录</span>
-              <select
-                className="theme-field"
+              <ThemeSelect
                 value={subdir}
-                onChange={(e) => setSubdir(e.target.value)}
-              >
-                {subdirOptions(githubPreview).map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                options={subdirOptions(githubPreview)}
+                ariaLabel="安装目录"
+                onChange={setSubdir}
+              />
             </label>
           ) : null}
           <label className="skill-field">

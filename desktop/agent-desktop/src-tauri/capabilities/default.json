@@ -6,7 +6,6 @@
   "permissions": [
     "core:default",
     "core:path:default",
-    "dialog:default",
     "allow-fs-browse",
     "allow-ssh-discover",
     "allow-desktop-graphics",

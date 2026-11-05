@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { formatTokens } from '../../../llm/format'
+import { confirmRequest } from '../../../lib/dialog-request'
 import { deriveModelConfig, isModelAuto } from '../../../llm/model-auto'
 import {
   MAPPABLE_EFFORTS,
@@ -189,8 +190,16 @@ export function ModelConfigSheet({
     })
   }
 
-  const remove = () => {
-    if (!confirm(`删除模型「${model.label || model.modelId}」？`)) return
+  const remove = async () => {
+    if (
+      !(await confirmRequest({
+        title: '删除模型',
+        body: `「${model.label || model.modelId}」将从提供商中移除。`,
+        confirmLabel: '删除',
+        danger: true,
+      }))
+    )
+      return
     setBusy(true)
     void removeModel(model.id).then(() => {
       setBusy(false)

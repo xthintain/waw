@@ -8,6 +8,7 @@ import {
   tuiUpsertProject,
 } from '../agent/tui-bridge'
 import { emptySession } from '../fixtures'
+import { confirmRequest, promptRequest } from '../lib/dialog-request'
 import { getLlmHub } from '../llm/store'
 import { forgetSessionModel, setSessionModel } from '../llm/session-models'
 import { formatDuration, stepFromPhase } from '../main/RunStatus'
@@ -158,8 +159,14 @@ export function SessionList() {
                       pinned={project.pinned}
                       archived={project.archived}
                       onNewChat={() => newChatInProject(project.id)}
-                      onRename={() => {
-                        const next = prompt('重命名项目', project.name)?.trim()
+                      onRename={async () => {
+                        const next = (
+                          await promptRequest({
+                            title: '重命名项目',
+                            value: project.name,
+                            confirmLabel: '重命名',
+                          })
+                        )?.trim()
                         if (!next || next === project.name) return
                         dispatch({ type: 'rename-project', id: project.id, name: next })
                         void tuiUpsertProject({ ...project, name: next })
@@ -178,8 +185,15 @@ export function SessionList() {
                           archived: !project.archived,
                         })
                       }}
-                      onDelete={() => {
-                        if (!confirm(`删除项目「${project.name}」及其对话？此操作不可恢复。`))
+                      onDelete={async () => {
+                        if (
+                          !(await confirmRequest({
+                            title: '删除项目',
+                            body: `「${project.name}」及其对话将被删除，此操作不可恢复。`,
+                            confirmLabel: '删除',
+                            danger: true,
+                          }))
+                        )
                           return
                         dispatch({ type: 'delete-project', id: project.id })
                         void tuiDeleteProject(project.id, { deleteSessions: true })
@@ -228,8 +242,14 @@ export function SessionList() {
                           <ItemActions
                             pinned={session.pinned}
                             archived={session.archived}
-                            onRename={() => {
-                              const next = prompt('重命名对话', session.title)?.trim()
+                            onRename={async () => {
+                              const next = (
+                                await promptRequest({
+                                  title: '重命名对话',
+                                  value: session.title,
+                                  confirmLabel: '重命名',
+                                })
+                              )?.trim()
                               if (!next || next === session.title) return
                               dispatch({ type: 'rename-session', id: session.id, title: next })
                               void tuiPatchSessionMeta(session.id, { title: next })
@@ -242,8 +262,16 @@ export function SessionList() {
                               dispatch({ type: 'toggle-session-archive', id: session.id })
                               void tuiPatchSessionMeta(session.id, { archived: !session.archived })
                             }}
-                            onDelete={() => {
-                              if (!confirm(`删除对话「${session.title}」？此操作不可恢复。`)) return
+                            onDelete={async () => {
+                              if (
+                                !(await confirmRequest({
+                                  title: '删除对话',
+                                  body: `「${session.title}」将被删除，此操作不可恢复。`,
+                                  confirmLabel: '删除',
+                                  danger: true,
+                                }))
+                              )
+                                return
                               forgetSessionModel(session.id)
                               dispatch({ type: 'delete-session', id: session.id })
                               void tuiDeleteSession(session.id)

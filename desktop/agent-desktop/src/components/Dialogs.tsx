@@ -10,6 +10,7 @@ import { UiSlot } from '../plugin/UiSlot'
 import { FolderBrowser } from './FolderBrowser'
 import { HitlDialog } from './HitlDialog'
 import { RemoteProjectDialog } from './RemoteProjectDialog'
+import { RequestDialog } from './RequestDialog'
 import { Settings } from './Settings'
 
 export function Dialogs() {
@@ -83,6 +84,7 @@ export function Dialogs() {
             </div>
           </div>
         ) : null}
+        <RequestDialog />
       </>
     </UiSlot>
   )

@@ -14,7 +14,7 @@
  */
 
 export function createWallpaperUi(h, deps) {
-  const { colors, builtin, localImages, readLocal, currentOfMine, hintOf } = deps
+  const { colors, builtin, localImages, readLocal, currentOfMine, hintOf, ThemeSelect } = deps
   const { useState } = deps
 
   function btn(label, onClick, options = {}) {
@@ -55,41 +55,26 @@ export function createWallpaperUi(h, deps) {
    * every select (the catalogue is large enough that a flat list buries it).
    */
   function themeOptions(themes) {
-    return [
-      { key: 'light', label: '亮色系' },
-      { key: 'dark', label: '深色系' },
-    ]
-      .map((group) => ({ ...group, rows: themes.filter((theme) => theme.mode === group.key) }))
-      .filter((group) => group.rows.length > 0)
-      .map((group) =>
-        h(
-          'optgroup',
-          { key: group.key, label: group.label },
-          group.rows.map((theme) => h('option', { key: theme.id, value: theme.id }, theme.label)),
-        ),
-      )
+    return ['light', 'dark'].flatMap((mode) =>
+      themes
+        .filter((theme) => theme.mode === mode)
+        .map((theme) => ({
+          value: theme.id,
+          label: theme.label,
+          group: mode === 'light' ? '亮色系' : '深色系',
+        })),
+    )
   }
 
   /**
-   * Native <select> dressed by the plugin instead of the OS: removing the
-   * platform arrow and drawing our own caret lets the control inherit the
-   * settings theme's ink/surface/border. The native widget stays underneath,
-   * so keyboard and optgroup behaviour are unchanged.
+   * The shell's own dropdown (ThemeSelect), never a native <select>: the popup
+   * list has to be drawn by the app, not the OS.
    */
-  function Select({ value, ariaLabel, onChange, children, className }) {
+  function Select({ value, ariaLabel, onChange, options, className }) {
     return h(
       'span',
       { className: className ? `wp-select ${className}` : 'wp-select' },
-      h(
-        'select',
-        {
-          value,
-          'aria-label': ariaLabel,
-          onChange: (event) => onChange(event.currentTarget.value),
-        },
-        children,
-      ),
-      h('span', { className: 'wp-select-caret', 'aria-hidden': true }, '▾'),
+      ThemeSelect ? h(ThemeSelect, { value, options, ariaLabel, onChange }) : null,
     )
   }
 
@@ -133,10 +118,7 @@ export function createWallpaperUi(h, deps) {
             value: defaultId,
             ariaLabel: '默认主题',
             onChange: onDefaultThemeChange,
-            children: [
-              themeOptions(themes),
-              h('option', { key: 'none', value: 'none' }, '不使用主题'),
-            ],
+            options: [...themeOptions(themes), { value: 'none', label: '不使用主题' }],
           }),
           btn(confirmReset ? '确认清除？' : '清除绑定', () => {
             if (!confirmReset) {
@@ -272,10 +254,10 @@ export function createWallpaperUi(h, deps) {
           value: themeBound,
           ariaLabel: `「${image.label}」的主题，${sourceLabel}`,
           onChange: (value) => onThemeChange(image, value),
-          children: [
-            h('option', { key: 'inherit', value: '' }, '继承（跟随栏目/默认）'),
-            h('option', { key: 'none', value: 'none' }, '不使用主题'),
-            themeOptions(themes),
+          options: [
+            { value: '', label: '继承（跟随栏目/默认）' },
+            { value: 'none', label: '不使用主题' },
+            ...themeOptions(themes),
           ],
         }),
       ),
@@ -309,10 +291,10 @@ export function createWallpaperUi(h, deps) {
         value: bound,
         ariaLabel: `${title}的主题`,
         onChange: (value) => onChange(group, value === '' ? null : value),
-        children: [
-          h('option', { key: 'inherit', value: '' }, `继承默认（${defaultLabel}）`),
-          h('option', { key: 'none', value: 'none' }, '不使用主题'),
-          themeOptions(themes),
+        options: [
+          { value: '', label: `继承默认（${defaultLabel}）` },
+          { value: 'none', label: '不使用主题' },
+          ...themeOptions(themes),
         ],
       }),
     )

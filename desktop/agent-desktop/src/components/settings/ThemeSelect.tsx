@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { FieldOption } from '../../plugin/types'
 
@@ -31,8 +31,29 @@ export function ThemeSelect({
     const trigger = rootRef.current?.querySelector('button')
     if (!trigger) return
     const rect = trigger.getBoundingClientRect()
-    setBox({ top: rect.bottom + 4, left: rect.left, width: rect.width })
+    const width = Math.min(rect.width, window.innerWidth - 16)
+    const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8)
+    setBox({ top: rect.bottom + 4, left, width })
   }
+
+  // The list can be taller than the space under its trigger (the wallpaper
+  // section's theme list is). Flip it above the trigger, or clamp it inside the
+  // viewport, once it has been laid out.
+  useEffect(() => {
+    if (!open || !box) return
+    const menu = menuRef.current
+    const trigger = rootRef.current?.querySelector('button')
+    if (!menu || !trigger) return
+    const height = menu.offsetHeight
+    const top = trigger.getBoundingClientRect().top
+    const maxBottom = window.innerHeight - 8
+    let next = box.top
+    if (next + height > maxBottom) {
+      next = top - 4 - height
+      if (next < 8 || next + height > maxBottom) next = Math.max(8, maxBottom - height)
+    }
+    if (Math.abs(next - box.top) > 1) setBox({ ...box, top: next })
+  }, [open, box])
 
   useEffect(() => {
     if (!open) return
@@ -118,22 +139,29 @@ export function ThemeSelect({
               }}
               onMouseDown={(event) => event.stopPropagation()}
             >
-              {options.map((option) => (
-                <li key={option.value}>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={option.value === value}
-                    className={option.value === value ? 'on' : undefined}
-                    onMouseDown={(event) => {
-                      event.preventDefault()
-                      event.stopPropagation()
-                      choose(option.value)
-                    }}
-                  >
-                    {option.label}
-                  </button>
-                </li>
+              {options.map((option, index) => (
+                <Fragment key={option.value}>
+                  {option.group && options[index - 1]?.group !== option.group ? (
+                    <li className="theme-select-group" role="presentation">
+                      {option.group}
+                    </li>
+                  ) : null}
+                  <li>
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={option.value === value}
+                      className={option.value === value ? 'on' : undefined}
+                      onMouseDown={(event) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        choose(option.value)
+                      }}
+                    >
+                      {option.label}
+                    </button>
+                  </li>
+                </Fragment>
               ))}
             </ul>,
             document.body,

@@ -35,7 +35,6 @@ pub fn run() {
         let _ = window.set_focus();
       }
     }))
-    .plugin(tauri_plugin_dialog::init())
     .manage(tui_host::TuiHostState::default())
     .invoke_handler(tauri::generate_handler![
       fs_browse::fs_home_dir,

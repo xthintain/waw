@@ -343,6 +343,36 @@
   margin-top: 16px;
 }
 
+/* App-owned confirm/prompt (replaces window.confirm/prompt). Above the settings
+   modal it may be opened from; below the parallel panel's own overlay. */
+.request-back {
+  z-index: 70;
+}
+
+.request-modal {
+  width: min(400px, calc(100% - 32px));
+}
+
+.request-body {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.request-modal input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.btn.solid.danger {
+  background: #b3453a;
+}
+
+.btn.solid.danger:hover:not(:disabled) {
+  background: #9a3b32;
+}
+
 /* ui::present gallery: the iframe is the surface, the frame around it is ours. */
 .present-modal {
   display: flex;

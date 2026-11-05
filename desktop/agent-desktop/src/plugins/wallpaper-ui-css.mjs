@@ -67,34 +67,22 @@ export const WALLPAPER_CSS = `
   min-width: 0;
   max-width: 100%;
 }
-.wp-select select {
-  appearance: none;
-  -webkit-appearance: none;
+/* ThemeSelect (app dropdown) inherits the card's compact type scale. */
+.wp-select .theme-select {
   width: 100%;
   min-width: 0;
-  max-width: 100%;
-  padding: 5px 23px 5px 9px;
+}
+.wp-select .theme-select-trigger {
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
   border: 1px solid var(--border, #e3e8ef);
-  border-radius: 8px;
   background: var(--surface, #fff);
   color: inherit;
-  font: inherit;
   font-size: 11.5px;
-  line-height: 1.45;
-  cursor: pointer;
-  transition: border-color .15s ease, background .15s ease;
 }
-.wp-select select:hover { border-color: var(--accent, #2F6FED); }
-.wp-select select:focus-visible { outline: 2px solid var(--accent, #2F6FED); outline-offset: 1px; }
-.wp-select-caret {
-  position: absolute;
-  right: 7px;
-  top: 50%;
-  transform: translateY(-50%);
-  pointer-events: none;
-  font-size: 9px;
-  line-height: 1;
-  color: var(--muted, #6b7280);
+.wp-select .theme-select-trigger:hover:not(:disabled) {
+  border-color: var(--accent, #2F6FED);
 }
 .wp-select-default { flex: none; }
 .wp-theme-select { flex: 1; }

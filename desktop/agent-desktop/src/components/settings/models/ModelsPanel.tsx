@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { tuiProbeModels } from '../../../agent/tui-bridge'
+import { confirmRequest } from '../../../lib/dialog-request'
 import { formatTokens } from '../../../llm/format'
 import { PROVIDER_PRESETS, sortPresetsForCatalog, wireLabel } from '../../../llm/presets'
 import {
@@ -272,8 +273,16 @@ export function ModelsPanel() {
             setSheet(null)
           })
         }}
-        onDelete={() => {
-          if (!confirm(`删除「${provider.name}」及其模型？`)) return
+        onDelete={async () => {
+          if (
+            !(await confirmRequest({
+              title: '删除提供商',
+              body: `「${provider.name}」及其模型将被删除。`,
+              confirmLabel: '删除',
+              danger: true,
+            }))
+          )
+            return
           setBusy(true)
           void removeProvider(provider.id).then(() => {
             setBusy(false)

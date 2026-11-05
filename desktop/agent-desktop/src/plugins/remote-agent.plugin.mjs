@@ -157,17 +157,6 @@ function explainWorkspacePath(raw) {
   return { ok: true, location }
 }
 
-async function pickDirectoryNative() {
-  try {
-    const { open } = await import('@tauri-apps/plugin-dialog')
-    const selected = await open({ directory: true, multiple: false, title: '选择远端工作区目录' })
-    if (typeof selected === 'string' && selected.trim()) return selected.trim()
-  } catch {
-    /* browser / dialog unavailable */
-  }
-  return null
-}
-
 export default async function remoteAgent(api) {
   const caps = capsOf(api)
   const teardowns = []
@@ -347,12 +336,15 @@ export default async function remoteAgent(api) {
   }
 
   let FolderBrowser = null
+  let ThemeSelect = null
   if (caps.ui || caps.extras) {
     // App-relative imports only work for the Vite-bundled UI half.
     try {
       FolderBrowser = (await import('../components/FolderBrowser')).FolderBrowser
+      ThemeSelect = (await import('../components/settings/ThemeSelect')).ThemeSelect
     } catch {
       FolderBrowser = null
+      ThemeSelect = null
     }
   }
 
@@ -427,29 +419,15 @@ export default async function remoteAgent(api) {
 
     async function browseWorkspace() {
       setErr(null)
-      if (authKind === 'sshConfig') {
-        if (!host.trim()) {
+      if (authKind === 'local' || authKind === 'sshConfig') {
+        if (authKind === 'sshConfig' && !host.trim()) {
           setErr('请先填写 SSH config 里的 Host 名，再浏览那台机器上的目录')
           return
         }
         setBrowsing(true)
         return
       }
-      if (authKind !== 'local') {
-        setErr('私钥主机请手填远端绝对路径。要浏览目录，请改用「SSH config Host」。')
-        return
-      }
-      const picked = await pickDirectoryNative()
-      if (!picked) {
-        setErr('未选择目录（本机管道才用系统文件夹对话框）。')
-        return
-      }
-      const check = explainWorkspacePath(picked)
-      if (!check.ok) {
-        setErr(check.error)
-        return
-      }
-      setRemoteRoot(check.location)
+      setErr('私钥主机请手填远端绝对路径。要浏览目录，请改用「SSH config Host」。')
     }
 
     async function publishProject(row) {
@@ -553,9 +531,9 @@ export default async function remoteAgent(api) {
       notify()
     }
 
-    if (browsing && authKind === 'sshConfig' && FolderBrowser) {
+    if (browsing && FolderBrowser) {
       return h(FolderBrowser, {
-        sshHost: host.trim(),
+        sshHost: authKind === 'sshConfig' ? host.trim() : undefined,
         initialPath: remoteRoot.startsWith('/') ? remoteRoot : '',
         onCancel: () => setBrowsing(false),
         onSelect: (selected) => {
@@ -659,23 +637,18 @@ export default async function remoteAgent(api) {
       field('名称', input(name, setName, '本机远端')),
       field(
         '鉴权',
-        h(
-          'select',
-          {
-            value: authKind,
-            onChange: (e) => setAuthKind(e.target.value),
-            style: {
-              display: 'block',
-              width: '100%',
-              marginTop: 2,
-              padding: '4px 6px',
-              fontSize: 12,
-              borderRadius: 4,
-              border: `1px solid ${COLORS.line}`,
-            },
-          },
-          ...AUTH_KINDS.map((k) => h('option', { key: k.value, value: k.value }, k.label)),
-        ),
+        ThemeSelect
+          ? h(ThemeSelect, {
+              value: authKind,
+              options: AUTH_KINDS,
+              ariaLabel: '鉴权方式',
+              onChange: setAuthKind,
+            })
+          : h(
+              Text,
+              { color: COLORS.dim },
+              AUTH_KINDS.find((k) => k.value === authKind)?.label ?? authKind,
+            ),
       ),
       authKind === 'agentWs' ? field('agentId', input(agentId, setAgentId, 'pod-a')) : null,
       authKind === 'agentWs'
