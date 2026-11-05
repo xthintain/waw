@@ -8,6 +8,7 @@ import { appendStreamText, appendStreamThinking, takeStream } from './stream-sto
 import { estimateTokens } from '../lib/token-estimate'
 import { notifyPluginsUpdated } from './host-events'
 import { applyWorkflowRunUpdate } from './workflow-run-store'
+import { applyTaskUpdate } from './task-store'
 import { syncGoalFromServer } from '../slash/goal-store'
 import { syncPlanFromServer } from '../slash/plan-store'
 import { detectPluginSlash } from '../plugin/backend/boot'
@@ -233,6 +234,14 @@ export function dispatchTuiAgentEvent(
       applyWorkflowRunUpdate(event.runId, event.status)
       return
     }
+    case 'task_updated': {
+      // Not a transcript event: the row lives in its own store and the tool
+      // card looks itself up by `taskId`. No `isActive` gate — a task keeps
+      // changing while the user reads another conversation, and coming back
+      // must show its real state rather than the one it had when they left.
+      applyTaskUpdate(event.task)
+      return
+    }
     case 'block': {
       applyBlock(event.block, sid, dispatch, ctx)
       return
@@ -382,6 +391,9 @@ function applyBlock(
             ...(block.thinkingMs !== undefined ? { thinkingMs: block.thinkingMs } : {}),
           }
         : {}
+      // A detached call keeps the same card: the run block already says which
+      // task it became, and the finished block repeats it.
+      const taskField = block.taskId ? { taskId: block.taskId } : {}
 
       if (block.status === 'run') {
         const id = toolId(block.name)
@@ -398,6 +410,7 @@ function applyBlock(
             result: '',
             ...diffFields(block),
             ...(beat ?? {}),
+            ...taskField,
           },
         })
         return
@@ -421,6 +434,7 @@ function applyBlock(
           ...diffFields(block),
           ...(block.hooks?.length ? { hooks: block.hooks } : {}),
           ...(block.durationMs !== undefined ? { durationMs: block.durationMs } : {}),
+          ...taskField,
         })
         return
       }
@@ -439,6 +453,7 @@ function applyBlock(
           ...(block.hooks?.length ? { hooks: block.hooks } : {}),
           ...(block.durationMs !== undefined ? { durationMs: block.durationMs } : {}),
           ...(beat ?? {}),
+          ...taskField,
         },
       })
       return

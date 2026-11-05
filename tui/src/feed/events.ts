@@ -1,6 +1,7 @@
 import type { StreamBlock, AgentState, TopMetrics, HitlData } from '../ui-state/model.js'
 import type { PluginLifecycle, MountRequest, ServerRow, ServerState } from '../plugin/model.js'
 import type { Goal, Plan } from '../plugins/plan-goal/store.js'
+import type { TaskSummary } from '../agent/task-registry.js'
 
 /**
  * Authoritative context accounting, mirroring the web agent's `context_stats`.
@@ -145,6 +146,15 @@ export type AgentEvent = SessionScoped &
     | { type: 'goal_iteration'; iteration: number }
     /** The plugin/tool set changed; a client can refetch rather than poll. */
     | { type: 'plugins_updated'; ts: number; reason?: string }
+    /**
+     * A background task changed state (emitted by the tasks mechanism).
+     *
+     * TUI-only: the web agent has no detached shell jobs, so there is no
+     * counterpart to mirror and deliberately no `WEB_EVENT_CARRIERS` row — the
+     * same convention the other TUI-only events follow. The summary is carried
+     * whole so a client renders the row without a fetch.
+     */
+    | { type: 'task_updated'; task: TaskSummary }
     /** A workflow run changed state (emitted by the workflow mechanism). */
     | {
         type: 'workflow_run_updated'

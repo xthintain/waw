@@ -1,12 +1,19 @@
 /**
  * Browser client for the Node TUI host (HTTP + SSE on :5191, proxied as /tui-host).
  */
+import type {
+  PlanStage,
+  PlanTodoStatus,
+  SessionPlan,
+  SessionPlanStatus,
+} from '@waw/shared-types'
 import { isTauriRuntime } from '../shell/isTauri'
 import type {
   TuiAgentEvent,
   TuiApplyLlmPatch,
   TuiCompactResult,
   TuiContextStats,
+  TuiInitScan,
   TuiLlmSnapshot,
   TuiModulesView,
   TuiProjectMeta,
@@ -18,6 +25,8 @@ import type {
   TuiSkillResolveResult,
   TuiStoredAttachment,
   TuiStreamBlock,
+  TuiTaskOutput,
+  TuiTaskSummary,
   TuiToolEntry,
   TuiWorkflowRun,
   TuiWorkflowTemplate,
@@ -351,6 +360,12 @@ export async function tuiStartWorkflowRun(input: {
   templateId?: string
   prompt?: Record<string, unknown>
   sessionId?: string
+  /** Shown in the task panel and in the wake message. */
+  label?: string
+  /** Literal input slots (`<nodeId>.<field>`, e.g. `1.text`) for a template. */
+  fills?: Record<string, unknown>
+  /** Per-run overrides merged over the template's resources. */
+  resources?: Record<string, unknown>
 }): Promise<{ ok: boolean; run?: TuiWorkflowRun; message?: string }> {
   const r = await post<{ run?: TuiWorkflowRun }>('/workflow/run', input)
   return { ok: r.ok, run: r.run, message: r.message }
@@ -363,8 +378,89 @@ export async function tuiCancelWorkflowRun(
   return { ok: r.ok, message: r.message }
 }
 
-export async function tuiQueue(text: string): Promise<boolean> {
-  const r = await post('/queue', { text })
+/** The active plan, or null when there is none / the module is off (503). */
+export async function tuiPlanRead(sessionId: string): Promise<SessionPlan | null> {
+  try {
+    const res = await fetch(`${BASE}/plan?sessionId=${encodeURIComponent(sessionId)}`)
+    if (!res.ok) return null
+    const data = (await res.json()) as { ok?: boolean; plan?: SessionPlan | null }
+    return data.ok ? (data.plan ?? null) : null
+  } catch {
+    return null
+  }
+}
+
+export interface TuiPlanMutationResult {
+  ok: boolean
+  plan?: SessionPlan | null
+  message?: string
+}
+
+/** Add a top-level task, a sub-task, or a group (= sub-plan heading). */
+export async function tuiPlanAddTodo(input: {
+  sessionId: string
+  title: string
+  parentId?: string
+  kind?: 'task' | 'group'
+  stage?: PlanStage
+  mustComplete?: boolean
+}): Promise<TuiPlanMutationResult> {
+  const r = await post<{ plan?: SessionPlan | null }>('/plan/todo', { ...input, op: 'add' })
+  return { ok: r.ok, plan: r.plan, message: r.message }
+}
+
+export async function tuiPlanUpdateTodo(input: {
+  sessionId: string
+  todoId: string
+  title?: string
+  status?: PlanTodoStatus
+  stage?: PlanStage
+}): Promise<TuiPlanMutationResult> {
+  const r = await post<{ plan?: SessionPlan | null }>('/plan/todo', { ...input, op: 'update' })
+  return { ok: r.ok, plan: r.plan, message: r.message }
+}
+
+export async function tuiPlanDeleteTodo(input: {
+  sessionId: string
+  todoId: string
+}): Promise<TuiPlanMutationResult> {
+  const r = await post<{ plan?: SessionPlan | null }>('/plan/todo', { ...input, op: 'delete' })
+  return { ok: r.ok, plan: r.plan, message: r.message }
+}
+
+export async function tuiPlanSetStatus(input: {
+  sessionId: string
+  status: SessionPlanStatus
+}): Promise<TuiPlanMutationResult> {
+  const r = await post<{ plan?: SessionPlan | null }>('/plan/status', input)
+  return { ok: r.ok, plan: r.plan, message: r.message }
+}
+
+/**
+ * Read-only project scan for `/init`. `null` means the host is unreachable (or
+ * refused the path); an empty scan is a different, valid answer.
+ */
+export async function tuiInitScan(input: {
+  path?: string
+  depth?: number
+} = {}): Promise<TuiInitScan | null> {
+  const query = new URLSearchParams()
+  if (input.path) query.set('path', input.path)
+  if (input.depth != null) query.set('depth', String(input.depth))
+  const suffix = query.size > 0 ? `?${query.toString()}` : ''
+  try {
+    const res = await fetch(`${BASE}/init/scan${suffix}`)
+    if (!res.ok) return null
+    const data = (await res.json()) as { ok?: boolean; scan?: unknown }
+    if (!data.ok || !data.scan || typeof data.scan !== 'object') return null
+    return data.scan as TuiInitScan
+  } catch {
+    return null
+  }
+}
+
+export async function tuiQueue(text: string, sessionId?: string): Promise<boolean> {
+  const r = await post('/queue', { text, ...(sessionId ? { sessionId } : {}) })
   return r.ok
 }
 
@@ -414,6 +510,31 @@ export async function tuiGoalControl(
   sessionId: string,
 ): Promise<{ ok: boolean; goal?: unknown; message?: string }> {
   return post<{ goal?: unknown }>('/goal', { action, sessionId })
+}
+
+export type TuiPlanAction = 'pause' | 'resume' | 'done' | 'clear'
+
+/** `/plan pause|resume|done|clear` — the host's plan routes map these to PlanStatus. */
+export async function tuiPlanStatus(
+  action: TuiPlanAction,
+  sessionId: string,
+): Promise<{ ok: boolean; plan?: unknown; message?: string }> {
+  const status =
+    action === 'pause' ? 'paused' : action === 'resume' ? 'active' : action === 'clear' ? 'cleared' : action
+  return post<{ plan?: unknown }>('/plan/status', { status, sessionId })
+}
+
+/** `/plan <目标>` — create a plan without a model turn, like the web command. */
+export async function tuiPlanCreate(
+  objective: string,
+  kind: 'project' | 'feature' | 'problem' | undefined,
+  sessionId: string,
+): Promise<{ ok: boolean; plan?: unknown; message?: string }> {
+  return post<{ plan?: unknown }>('/plan/create', {
+    objective,
+    ...(kind ? { kind } : {}),
+    sessionId,
+  })
 }
 
 export async function tuiFetchModules(): Promise<TuiModulesView | null> {
@@ -715,4 +836,45 @@ export async function tuiApplyLlm(
 ): Promise<{ ok: boolean; reason?: string }> {
   const r = await post('/llm', patch)
   return { ok: r.ok, reason: r.message }
+}
+
+// ---- background tasks -------------------------------------------------------
+// The registry lives in the host's `tasks` module. `null` from a read means the
+// host is unreachable or the module is off; a failed kill says why (404 unknown
+// task, 409 already finished) so the panel can refresh instead of guessing.
+
+export async function tuiFetchTasks(sessionId?: string): Promise<TuiTaskSummary[] | null> {
+  const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''
+  try {
+    const res = await fetch(`${BASE}/tasks${query}`)
+    if (!res.ok) return null
+    const data = (await res.json()) as { ok?: boolean; tasks?: unknown }
+    if (!data.ok || !Array.isArray(data.tasks)) return null
+    return data.tasks as TuiTaskSummary[]
+  } catch {
+    return null
+  }
+}
+
+export async function tuiFetchTaskOutput(
+  taskId: string,
+  maxBytes?: number,
+): Promise<TuiTaskOutput | null> {
+  const query = new URLSearchParams({ taskId })
+  if (maxBytes) query.set('maxBytes', String(maxBytes))
+  try {
+    const res = await fetch(`${BASE}/tasks/output?${query.toString()}`)
+    if (!res.ok) return null
+    const data = (await res.json()) as { ok?: boolean; output?: TuiTaskOutput }
+    return data.ok && data.output ? data.output : null
+  } catch {
+    return null
+  }
+}
+
+export async function tuiKillTask(
+  taskId: string,
+): Promise<{ ok: boolean; task?: TuiTaskSummary; message?: string }> {
+  const r = await post<{ task?: TuiTaskSummary }>('/tasks/kill', { taskId })
+  return { ok: r.ok, task: r.task, message: r.message }
 }

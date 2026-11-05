@@ -21,6 +21,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { BodyTooLargeError, readJsonObject, sendJson } from './http-io.js'
+import { applyFills } from '../plugins/workflow/fill-slots.js'
 import type { WorkflowRuns } from '../plugins/workflow/runs.js'
 import type { WorkflowTemplateStore } from '../plugins/workflow/templates.js'
 import type { WorkflowPrompt, WorkflowResources } from '../plugins/workflow/types.js'
@@ -194,7 +195,9 @@ export async function handleWorkflowRoutes(
         return true
       }
       prompt = template.prompt
-      resources = resources ?? template.resources
+      // Merge, not replace: the client sending one override (`notify: 'none'`)
+      // must not silently drop the template's timeout/concurrency. Body wins.
+      resources = { ...(template.resources ?? {}), ...(resources ?? {}) }
     } else if (isPlainObject(body.prompt)) {
       prompt = body.prompt as unknown as WorkflowPrompt
     } else {
@@ -202,14 +205,23 @@ export async function handleWorkflowRoutes(
       return true
     }
 
+    // `fills` is the same literal-input mechanism the model's `workflow::fill_run`
+    // uses: the task panel fills `<nodeId>.<field>` (e.g. `1.text`) on a stored
+    // template without rebuilding the graph in the browser.
+    if (isPlainObject(body.fills)) {
+      prompt = applyFills(prompt, body.fills as Record<string, unknown>)
+    }
+
     try {
       // `start` validates the graph before recording anything, so a bad prompt
       // leaves no half-created run behind. Its throw is the caller's only chance
       // to see which links are wrong.
+      const label = typeof body.label === 'string' ? body.label.trim() : ''
       const run = api.runs.start({
         sessionId,
         prompt,
         ...(templateId ? { templateId } : {}),
+        ...(label ? { label } : {}),
         ...(resources ? { resources } : {}),
       })
       sendJson(res, 200, { ok: true, run })

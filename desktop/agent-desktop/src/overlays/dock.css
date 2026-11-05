@@ -13,6 +13,20 @@
   gap: 6px;
 }
 
+.dock-tasks {
+  border: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.dock-tasks:hover {
+  background: #f0f2f5;
+  color: #1c212b;
+}
+
 .dock-gear {
   border: 0;
   padding: 6px;

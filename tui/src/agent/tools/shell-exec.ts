@@ -1,5 +1,4 @@
 // agent/tools/shell-exec.ts — built-in shell::exec (native shell per platform; blacklist → HITL marker).
-import { runShell, DEFAULT_MAX_OUTPUT } from '../run-shell.js'
 import {
   SHELL_APPROVAL_REQUIRED,
   evaluateShellPolicy,
@@ -9,6 +8,7 @@ import { resolvePathAgainstRoots } from './resolve-path.js'
 import { platformName, resolveShellTarget, shellHint, type ShellTarget } from '../shell-target.js'
 import type { CallToolResult, ToolContext, ToolHandler, ToolDefinition } from '../types.js'
 import type { ToolRegistry } from '../tool-registry.js'
+import { execShellWithBudget, type ShellTaskRuntime } from './shell-budget.js'
 
 export const SHELL_EXEC_TOOL = 'shell::exec'
 
@@ -33,14 +33,25 @@ export const shellExecDefinition: ToolDefinition = {
     properties: {
       command: { type: 'string', description: '原样 shell 命令' },
       cwd: { type: 'string', description: '可选工作目录（须在工作区根内）' },
-      timeoutMs: { type: 'number', description: '超时毫秒，默认 30000' },
+      timeoutMs: {
+        type: 'number',
+        description:
+          '前台等待毫秒（不是进程寿命）。桌面端到期自动转后台任务继续跑（默认 120000，0 = 立即转后台）；CLI 到期终止进程（默认 30000）。',
+      },
+      background: {
+        type: 'boolean',
+        description: '桌面端：立即转入后台任务，不等待（适合长构建）。CLI 忽略。',
+      },
     },
     required: ['command'],
   },
   source: 'builtin',
   category: 'shell',
+  backgroundable: true,
   usage:
-    '执行 shell 命令。command 写原样 shell；默认 cwd 已在该目录；可进子目录（相对路径或 cwd 参数）。',
+    '执行 shell 命令。command 写原样 shell；默认 cwd 已在该目录；可进子目录（相对路径或 cwd 参数）。' +
+    '桌面端有前台预算（默认 2 分钟）：超时自动转入后台任务并立即返回 taskId，任务结束后自动通知会话；' +
+    '可用 cmd::task 查看/终止。',
 }
 
 function approvalRequiredResult(
@@ -59,7 +70,10 @@ function approvalRequiredResult(
   }
 }
 
-export function createShellExecHandler(policy: ShellPolicyInput): ToolHandler {
+export function createShellExecHandler(
+  policy: ShellPolicyInput,
+  runtime?: ShellTaskRuntime,
+): ToolHandler {
   return async (args, ctx: ToolContext): Promise<CallToolResult> => {
     const command = String(args.command ?? '').trim()
     if (!command) return { content: [{ type: 'text', text: 'command is required' }], isError: true }
@@ -97,37 +111,30 @@ export function createShellExecHandler(policy: ShellPolicyInput): ToolHandler {
       cwd = resolved.path
     }
     const timeoutMs = typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined
-    const result = await runShell({
-      command,
-      cwd,
-      timeoutMs,
-      signal: ctx.signal,
-      maxOutputBytes: DEFAULT_MAX_OUTPUT,
-      shell: target,
-    })
-    const isError = result.timedOut || (result.exitCode !== 0 && result.exitCode !== null)
+    const { execution, isError } = await execShellWithBudget(
+      {
+        command,
+        cwd,
+        ...(timeoutMs != null ? { timeoutMs } : {}),
+        background: args.background === true,
+        signal: ctx.signal,
+        ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
+        shell: target,
+      },
+      runtime,
+    )
     return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify(
-            {
-              exitCode: result.exitCode,
-              timedOut: result.timedOut,
-              truncated: result.truncated,
-              stdout: result.stdout,
-              stderr: result.stderr,
-            },
-            null,
-            2,
-          ),
-        },
-      ],
+      content: [{ type: 'text', text: JSON.stringify(execution, null, 2) }],
       isError,
+      ...(execution.task ? { task: execution.task } : {}),
     }
   }
 }
 
-export function registerShellExecTool(registry: ToolRegistry, policy: ShellPolicyInput): void {
-  registry.register(shellExecDefinition, createShellExecHandler(policy))
+export function registerShellExecTool(
+  registry: ToolRegistry,
+  policy: ShellPolicyInput,
+  runtime?: ShellTaskRuntime,
+): void {
+  registry.register(shellExecDefinition, createShellExecHandler(policy, runtime))
 }

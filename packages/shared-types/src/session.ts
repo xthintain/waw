@@ -77,6 +77,9 @@ export type PlanTodoStatus = 'pending' | 'in_progress' | 'completed' | 'skipped'
 /** 计划三阶段：定位 → 实现 → 复核；每阶段对应一本随包技能书。 */
 export type PlanStage = 'locate' | 'implement' | 'verify'
 
+/** Plan TODO 的两种角色：可执行任务，或承载子项的子计划分组。 */
+export type PlanTodoKind = 'task' | 'group'
+
 /** 有序必须完成项（权威在 .waw/plans，不进模型上下文） */
 export interface PlanTodoItem {
   id: string
@@ -93,6 +96,16 @@ export interface PlanTodoItem {
    * 的旧客户端都没有它，读取方须按 scaffoldStep 回退（见 plan-stages.stageOfTodo）。
    */
   stage?: PlanStage
+  /**
+   * 父项 id；省略表示顶层项。**可选**：旧计划没有嵌套。
+   * 嵌套只表达 UI/模型的组织关系，文件仍然是每个会话一份 plan。
+   */
+  parentId?: string
+  /**
+   * `task`（默认）= 可执行项；`group` = 子计划分组，本身不推进，
+   * 状态由子项推导。旧计划缺省按 `task` 读。
+   */
+  kind?: PlanTodoKind
 }
 
 export interface SessionPlan {

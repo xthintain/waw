@@ -1,5 +1,7 @@
 // agent/composition.ts — wire registry + tools + llm + surface + executor into a runnable kernel.
-import type { AppConfig } from '../config/index.js'
+import { join } from 'node:path'
+import { DEFAULT_TASKS, type AppConfig } from '../config/index.js'
+import { TaskRegistry } from './task-registry.js'
 import { resolveLlm } from './llm.js'
 import type { LlmProvider } from './llm.js'
 import { ToolRegistry } from './tool-registry.js'
@@ -101,6 +103,14 @@ export interface KernelComposition {
    * the lifecycle handle, not the capability.
    */
   bundled: BundledRuntime
+  /**
+   * Shell jobs that outlived their tool call (desktop mode only).
+   *
+   * Held by the composition because the host must be able to kill them on
+   * shutdown: they run in their own process group, so nothing else would take
+   * them down and a closed window would leave builds running forever.
+   */
+  tasks: TaskRegistry | null
   toolsOpenAi(): OpenAiTool[]
   /**
    * Tokens a request carries besides the transcript for one conversation: the
@@ -574,6 +584,27 @@ export function createComposition(
    * built after this returns, so the host refuses a wake-up with a reason until
    * the feed installs it, rather than dropping it silently.
    */
+  /**
+   * Background tasks, where the program can honour them.
+   *
+   * The desktop host keeps conversations alive across a detached build; the CLI
+   * is one process per invocation with nowhere to report back to, so it keeps
+   * the old "the timeout kills" behaviour rather than claiming otherwise.
+   * `ready()` reads the previous run's records and marks anything still
+   * `running` as lost — a task whose process died with the old host must not
+   * look alive in the panel.
+   */
+  const tasks =
+    mode === 'desktop'
+      ? new TaskRegistry({
+          dir: join(config.configDir, 'tasks'),
+          // A hand-built config in a test may predate `tasks`; the defaults are
+          // the same ones loadConfig would have filled in.
+          maxRuntimeMs: (config.tasks ?? DEFAULT_TASKS).maxMs,
+        })
+      : null
+  void tasks?.ready()
+
   const bundled = runBundledPlugins({
     plugins: BUNDLED_PLUGINS,
     registry,
@@ -594,12 +625,14 @@ export function createComposition(
         signal: callOpts?.signal ?? new AbortController().signal,
         workspaceRoot: getSessionWorkspace(callOpts?.sessionId)?.root || config.workspaceRoot,
         ...(callOpts?.sessionId ? { sessionId: callOpts.sessionId } : {}),
+        ...(callOpts?.bypassShellBlacklist ? { bypassShellBlacklist: true } : {}),
       }),
     // The runtime-level sink is the fallback for a call made outside a run; a
     // run's own sink reaches the tool through ToolContext instead, so concurrent
     // conversations rename themselves rather than whatever the UI is showing.
     session: { setTitle: (title) => opts.runtime?.onSessionTitle?.(title) },
     mode,
+    ...(tasks ? { tasks } : {}),
     // A gallery belongs to the shell that can draw one. Desktop has the tool but
     // no surface yet, so the mechanism refuses honestly; a shell that installs
     // `present` gets the same tool with real behaviour and no plugin change.
@@ -612,6 +645,7 @@ export function createComposition(
       plugins,
       shellPolicy: config.shellPolicy,
       ...(opts.runtime?.onSessionTitle ? { onTitle: opts.runtime.onSessionTitle } : {}),
+      ...(tasks ? { tasks } : {}),
     })
     registerDesktopBuiltinTools(registry, ports)
   } else {
@@ -712,6 +746,7 @@ export function createComposition(
     connectors,
     toolGate,
     bundled,
+    tasks,
     toolsOpenAi: () => surface.toOpenAiTools(),
     /**
      * Tokens every request carries besides the transcript: the system prompt

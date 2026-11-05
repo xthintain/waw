@@ -1,0 +1,191 @@
+/**
+ * Plan 的读写门面：纯变更（mutations.ts） + `.waw/plans` 落盘 + 变更广播。
+ *
+ * 模型工具和桌面宿主路由都通过它改计划，因此「保存后谁会收到 plan_updated」
+ * 只有一个答案。读写的文件布局没有变化（每个会话一份 JSON），嵌套只是 JSON
+ * 里的可选字段。
+ */
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import {
+  PLAN_OBJECTIVE_MAX,
+  readPlan,
+  sessionKey,
+  writePlan,
+  type Plan,
+  type PlanKind,
+  type PlanStage,
+  type PlanStatus,
+  type PlanTodo,
+} from '../plan-goal/store.js'
+import {
+  addTodo,
+  deleteTodo,
+  setPlanStatus,
+  slugify,
+  updateTodo,
+  type AddTodoInput,
+  type PlanMutation,
+  type UpdateTodoInput,
+} from './mutations.js'
+
+/** 计划变了：`plan === null` 表示被清除。 */
+export type PlanChange = (plan: Plan | null, sessionId?: string) => void
+
+export interface CreatePlanInput {
+  objective: string
+  kind?: PlanKind
+  title?: string
+}
+
+export type PlanServiceResult =
+  | { ok: true; plan: Plan | null; deleted?: number }
+  | { ok: false; error: string }
+
+export interface PlanService {
+  read(sessionId?: string): Promise<Plan | null>
+  create(input: CreatePlanInput, sessionId?: string): Promise<PlanServiceResult>
+  addTodo(input: AddTodoInput, sessionId?: string): Promise<PlanServiceResult>
+  updateTodo(input: UpdateTodoInput, sessionId?: string): Promise<PlanServiceResult>
+  deleteTodo(todoId: string, sessionId?: string): Promise<PlanServiceResult>
+  setStatus(status: PlanStatus, sessionId?: string): Promise<PlanServiceResult>
+  clear(sessionId?: string): Promise<PlanServiceResult>
+}
+
+/**
+ * The starting plan for each kind, ordered locate → implement → verify.
+ *
+ * The stage is carried on the row, not inferred at read time, because a row's
+ * title may be rewritten (`update_todo` takes a title) while the step it stands
+ * for stays the same. `STAGE_BY_SCAFFOLD` in `stages.ts` is the fallback for
+ * todos that have no stage at all.
+ */
+export const PLAN_TEMPLATES: Record<
+  PlanKind,
+  Array<{ scaffoldStep: string; title: string; stage: PlanStage }>
+> = {
+  project: [
+    { scaffoldStep: 'gather-requirements', title: '采集主题与必须询问项', stage: 'locate' },
+    { scaffoldStep: 'freeze-decisions', title: '固化技术决策（门槛 Q71–Q74）', stage: 'locate' },
+    {
+      scaffoldStep: 'write-principles',
+      title: '写 docs/project-principles.md',
+      stage: 'implement',
+    },
+    { scaffoldStep: 'scaffold-dirs', title: '初始化目录与工程配置', stage: 'implement' },
+    { scaffoldStep: 'logging-baseline', title: '日志 / request id 骨架就位', stage: 'implement' },
+    { scaffoldStep: 'verify', title: '跑通最小闭环并记录验证', stage: 'verify' },
+  ],
+  feature: [
+    { scaffoldStep: 'clarify-scope', title: '明确目标、非目标、验收标准', stage: 'locate' },
+    { scaffoldStep: 'blast-radius', title: '影响面（谁依赖、改哪些层）', stage: 'locate' },
+    { scaffoldStep: 'write-plan', title: '分步实现计划（每步可验证）', stage: 'locate' },
+    { scaffoldStep: 'implement', title: '按计划实现', stage: 'implement' },
+    { scaffoldStep: 'test-verify', title: '测试与手动验收', stage: 'verify' },
+    { scaffoldStep: 'docs-sync', title: '同步规范/README（若决策变更）', stage: 'verify' },
+  ],
+  problem: [
+    { scaffoldStep: 'reproduce', title: '稳定复现与现象记录', stage: 'locate' },
+    { scaffoldStep: 'hypothesize', title: '假设与排除顺序', stage: 'locate' },
+    { scaffoldStep: 'evidence', title: '收集证据（日志/代码路径）', stage: 'locate' },
+    { scaffoldStep: 'fix', title: '最小修复', stage: 'implement' },
+    { scaffoldStep: 'regression', title: '回归验证', stage: 'verify' },
+    { scaffoldStep: 'postmortem', title: '简要复盘', stage: 'verify' },
+  ],
+}
+
+export function inferPlanKind(objective: string): PlanKind {
+  const o = objective.toLowerCase()
+  if (/bug|fix|报错|故障|排障|reproduce|error/.test(o)) return 'problem'
+  if (/新项目|从零|scaffold|初始化项目|create project|新建/.test(o)) return 'project'
+  return 'feature'
+}
+
+function buildTodos(kind: PlanKind): PlanTodo[] {
+  return PLAN_TEMPLATES[kind].map((row, index) => {
+    const order = index + 1
+    return {
+      id: `t${order}`,
+      order,
+      title: row.title,
+      mustComplete: true,
+      status: index === 0 ? 'in_progress' : 'pending',
+      scaffoldStep: row.scaffoldStep,
+      detailAnchor: slugify(`${order}-${row.title}`),
+      stage: row.stage,
+    }
+  })
+}
+
+export function createPlanService(
+  workspaceRoot: string,
+  onChange?: PlanChange,
+): PlanService {
+  const read = (sessionId?: string): Promise<Plan | null> => readPlan(workspaceRoot, sessionId)
+
+  const commit = async (
+    plan: Plan,
+    sessionId?: string,
+  ): Promise<PlanServiceResult> => {
+    await writePlan(workspaceRoot, plan)
+    onChange?.(plan, sessionId)
+    return { ok: true, plan }
+  }
+
+  const mutate = async (
+    operation: (plan: Plan) => PlanMutation,
+    sessionId?: string,
+  ): Promise<PlanServiceResult> => {
+    const plan = await read(sessionId)
+    if (!plan || plan.status === 'cleared') return { ok: false, error: 'no active plan' }
+    const result = operation(plan)
+    if (!result.ok) return result
+    await commit(result.plan, sessionId)
+    return result.deleted === undefined
+      ? { ok: true, plan: result.plan }
+      : { ok: true, plan: result.plan, deleted: result.deleted }
+  }
+
+  return {
+    read,
+    async create(input, sessionId) {
+      const objective = input.objective.trim()
+      if (!objective) return { ok: false, error: 'plan objective must not be empty' }
+      if (objective.length > PLAN_OBJECTIVE_MAX) {
+        return {
+          ok: false,
+          error: `plan objective must be at most ${PLAN_OBJECTIVE_MAX} characters`,
+        }
+      }
+      const kind = input.kind ?? inferPlanKind(objective)
+      const title = input.title?.trim() || objective.slice(0, 80)
+      const id = randomUUID().replace(/-/g, '').slice(0, 16)
+      const now = new Date().toISOString()
+      const plan: Plan = {
+        id,
+        sessionId: sessionKey(sessionId),
+        kind,
+        title,
+        objective,
+        status: 'active',
+        todos: buildTodos(kind),
+        planDir: join('.waw', 'plans', id),
+        createdAt: now,
+        updatedAt: now,
+      }
+      return commit(plan, sessionId)
+    },
+    addTodo: (input, sessionId) => mutate((plan) => addTodo(plan, input), sessionId),
+    updateTodo: (input, sessionId) => mutate((plan) => updateTodo(plan, input), sessionId),
+    deleteTodo: (todoId, sessionId) => mutate((plan) => deleteTodo(plan, todoId), sessionId),
+    setStatus: (status, sessionId) => mutate((plan) => setPlanStatus(plan, status), sessionId),
+    async clear(sessionId) {
+      const plan = await read(sessionId)
+      if (!plan) return { ok: true, plan: null }
+      const cleared = { ...plan, status: 'cleared' as PlanStatus }
+      await writePlan(workspaceRoot, cleared)
+      onChange?.(null, sessionId)
+      return { ok: true, plan: null }
+    },
+  }
+}

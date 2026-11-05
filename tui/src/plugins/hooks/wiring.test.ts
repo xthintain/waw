@@ -29,6 +29,7 @@ function cfgFor(workspaceRoot: string): AppConfig {
     },
     shellPolicy: { whitelist: [], blacklist: [] },
     toolBlacklist: [],
+    tasks: { foregroundMs: 120_000, maxMs: 1_800_000 },
     plugins: {
       storePath: join(workspaceRoot, 'plugins.json'),
       autoLoad: [],

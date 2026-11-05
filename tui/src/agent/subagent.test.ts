@@ -37,6 +37,7 @@ async function setup(model = 'gpt-4o-mini'): Promise<{
     },
     shellPolicy: { whitelist: [], blacklist: [] },
     toolBlacklist: [],
+    tasks: { foregroundMs: 120_000, maxMs: 1_800_000 },
     plugins: {
       storePath: join(dir, 'plugins.json'),
       autoLoad: [],

@@ -17,7 +17,7 @@ import type {
 
 export type Action =
   | { type: 'mode'; mode: Mode }
-  | { type: 'dialog'; dialog: DialogKind; section?: string }
+  | { type: 'dialog'; dialog: DialogKind; section?: string; topic?: string }
   | { type: 'palette'; open: boolean }
   | { type: 'background'; background: BackgroundSelection | null }
   | { type: 'add-session'; session: Session }
@@ -96,9 +96,13 @@ export type Action =
       /** The patch an apply-patch call ran; upgrades a console card to diff. */
       diff?: string
       diffTruncated?: boolean
+      /** The background task the call was detached into, when one exists. */
+      taskId?: string
     }
   | { type: 'active-surface'; sessionId: string; surface: Surface }
   | { type: 'run-phase'; phase: string | null; sessionId?: string }
+  /** Append one status-trail step for a conversation (deduped by the reducer). */
+  | { type: 'run-trail-push'; sessionId: string; label: string }
   /** Authoritative whole-run wall-clock from the host's `run_timing`. */
   | { type: 'run-timing'; sessionId: string; elapsedMs: number }
   /** How the run ended; `error` must not be overwritten by the later `done`. */

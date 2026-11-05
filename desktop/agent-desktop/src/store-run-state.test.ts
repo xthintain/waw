@@ -247,6 +247,38 @@ describe('run summary (web run status parity)', () => {
   })
 })
 
+describe('run status trail', () => {
+  const steps = (state: AppState, id: string): string[] =>
+    (state.runTrailBySession[id] ?? []).map((step) => step.label)
+
+  it('records a step once even when the same phase repeats', () => {
+    let state = reducer(baseState(), { type: 'run-trail-push', sessionId: 'a', label: 'thinking' })
+    state = reducer(state, { type: 'run-trail-push', sessionId: 'a', label: 'thinking' })
+    state = reducer(state, { type: 'run-trail-push', sessionId: 'a', label: '读取文件' })
+
+    expect(steps(state, 'a')).toEqual(['thinking', '读取文件'])
+  })
+
+  it('keeps a conversation’s trail when another chat is selected', () => {
+    let state = reducer(baseState(), { type: 'run-trail-push', sessionId: 'a', label: 'thinking' })
+    state = reducer(state, { type: 'run-trail-push', sessionId: 'a', label: '读取文件' })
+    state = reducer(state, { type: 'select-session', id: 'b' })
+    state = reducer(state, { type: 'select-session', id: 'a' })
+
+    expect(steps(state, 'a')).toEqual(['thinking', '读取文件'])
+    expect(steps(state, 'b')).toEqual([])
+  })
+
+  it('starts a new trail only for the conversation whose run begins', () => {
+    let state = reducer(baseState(), { type: 'run-trail-push', sessionId: 'a', label: 'thinking' })
+    state = reducer(state, { type: 'run-trail-push', sessionId: 'b', label: '读取文件' })
+    state = reducer(state, { type: 'running', running: true, sessionId: 'a' })
+
+    expect(steps(state, 'a')).toEqual([])
+    expect(steps(state, 'b')).toEqual(['读取文件'])
+  })
+})
+
 describe('assistant lifecycle notes', () => {
   function textOf(state: AppState, id: string): string {
     return session(state, id).messages.at(-1)?.text ?? ''

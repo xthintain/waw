@@ -22,6 +22,10 @@
  *   GET  /workflow/runs          ?sessionId= (in-memory, newest first)
  *   POST /workflow/run           { templateId | prompt, sessionId?, resources? }
  *   POST /workflow/runs/cancel   { runId }
+ *   GET  /plan                   ?sessionId=
+ *   POST /plan/create            { objective, kind?, title?, sessionId? }
+ *   POST /plan/todo              { op: add|update|delete, … }
+ *   POST /plan/status            { status }
  *   GET  /modules
  *   POST /modules         { id, enabled }
  *   GET  /tools
@@ -70,11 +74,16 @@ import { EventHub, type HostFrame } from './event-hub.js'
 import { cors, readJson, sendJson } from './http-io.js'
 import { handleRemoteRoutes } from './remote-routes.js'
 import { handleWorkflowRoutes, type WorkflowModuleApi } from './workflow-routes.js'
+import { handlePlanRoutes } from './plan-routes.js'
+import { handleInitRoutes } from './init-routes.js'
+import type { PlanService } from '../plugins/plan/service.js'
 import { handleAssetRoutes } from './asset-routes.js'
 import { handlePluginRoutes } from './plugin-routes.js'
 import { handleSkillRoutes } from './skill-routes.js'
 import { handleWorkspaceRoutes } from './workspace-routes.js'
 import { handleRunRoutes } from './run-routes.js'
+import { handleTaskRoutes } from './task-routes.js'
+import type { TaskRegistry } from '../agent/task-registry.js'
 import { bindRemoteStatusBroadcast, handleRemoteStatusRoutes } from './remote-status-routes.js'
 import { hydrateBridgePassphrase, loadRemoteBridge } from './bridge.js'
 import type { HostDeps } from './host-deps.js'
@@ -185,6 +194,19 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   if (await handleRunRoutes(req, res, url, deps)) return
 
+  // ---- background tasks -------------------------------------------------
+  // The registry is the bundled `tasks` module's api; with the module off the
+  // routes answer 503 rather than an empty list, because "no tasks" and "you
+  // turned the panel off" are different states.
+  if (
+    await handleTaskRoutes(req, res, url, {
+      api: () => feed.moduleApi<TaskRegistry>('tasks'),
+      loopback: isLoopback(req),
+    })
+  ) {
+    return
+  }
+
   // ---- remote agent control plane ---------------------------------------
   // The hub belongs to the bundled `remote` module; switching it off removes
   // the routes' backing and the endpoint answers 503 rather than pretending.
@@ -209,6 +231,23 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   ) {
     return
   }
+
+  // ---- plan panel -------------------------------------------------------
+  // The plan module owns the rules and the emit; these routes are the desktop's
+  // edit path, gated by the same module switch as the `cmd::plan::*` tools.
+  if (
+    await handlePlanRoutes(req, res, url, {
+      api: () => feed.moduleApi<PlanService>('plan'),
+      currentSessionId: () => feed.currentSessionId?.() ?? undefined,
+    })
+  ) {
+    return
+  }
+
+  // ---- /init project scan ----------------------------------------------
+  // Read-only and capped; `/init` shows the result for confirmation before any
+  // model turn. Outside the workspace it refuses rather than scanning.
+  if (await handleInitRoutes(req, res, url, { workspaceRoot })) return
 
   if (req.method === 'POST' && path === '/reconfigure') {
     const body = (await readJson(req)) as ConfigPatch

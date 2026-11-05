@@ -24,6 +24,7 @@ import {
   tuiResume,
 } from '../agent/tui-bridge'
 import { dispatchTuiAgentEvent } from '../agent/tui-feed-map'
+import { hydrateTasks } from '../agent/task-store'
 
 import { messagesFromTuiBlocks } from '../agent/tui-history'
 import {
@@ -260,7 +261,13 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           })
         },
         onStatus: (connected) => {
-          if (connected) return
+          if (connected) {
+            // A reconnect may have skipped the connect-time snapshot (the host
+            // restarted, or the stream re-opened after a drop): ask once more
+            // so running work is on screen before its next state change.
+            void hydrateTasks(activeSessionRef.current)
+            return
+          }
           // The host went away: no conversation's run survives it.
           for (const id of Object.keys(stateRef.current.runsBySession)) {
             dispatch({ type: 'running', running: false, sessionId: id })
@@ -342,6 +349,14 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       setActiveSessionResolver(null)
     }
   }, [])
+
+  // Background tasks belong to a conversation and outlive the socket. Opening
+  // one pulls its rows, so the strip is right even when nothing has changed
+  // since the event stream connected.
+  useEffect(() => {
+    if (!tuiLiveRef.current) return
+    void hydrateTasks(state.activeSessionId)
+  }, [state.activeSessionId])
 
   // Lazy-load JSONL body only when the user views a session (cancelled by send).
   const activeBodyLoaded = session.bodyLoaded

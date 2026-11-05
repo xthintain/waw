@@ -53,6 +53,7 @@ export function initialState(): AppState {
     runPhase: null,
     runStartedAt: null,
     runsBySession: {},
+    runTrailBySession: {},
     lastRun: null,
   }
 }

@@ -370,6 +370,10 @@ async function* runAgentInner(
           // The guards' reports are produced by the toolCall stage and only the
           // finished block can carry them (no separate tool_result event here).
           ...(result.hooks?.length ? { hooks: result.hooks } : {}),
+          // A detached call: the card needs the task id to show live state, and
+          // the done block is the one that survives — the run block was emitted
+          // before the tool had decided anything.
+          ...(result.task?.id ? { taskId: result.task.id } : {}),
         }
         blocks.push(toolBlock)
         yield { type: 'block', block: toolBlock }

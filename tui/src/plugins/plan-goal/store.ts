@@ -12,6 +12,8 @@ import { join } from 'node:path'
 export type PlanTodoStatus = 'pending' | 'in_progress' | 'completed' | 'skipped'
 export type PlanKind = 'project' | 'feature' | 'problem'
 export type PlanStatus = 'active' | 'paused' | 'done' | 'cleared'
+/** 可执行任务，或承载子项的子计划分组（状态由子项推导）。 */
+export type PlanTodoKind = 'task' | 'group'
 
 /**
  * The three stages every todo moves through: understand, change, prove.
@@ -32,6 +34,10 @@ export type PlanTodo = {
   scaffoldStep: string
   detailAnchor: string
   stage?: PlanStage
+  /** 父项 id；省略 = 顶层。旧计划没有嵌套。 */
+  parentId?: string
+  /** `task`（默认）或 `group`（子计划分组，本身不推进）。 */
+  kind?: PlanTodoKind
 }
 
 export type Plan = {

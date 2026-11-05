@@ -1,13 +1,17 @@
 // 桌面壳的对外动作面：把 provider 的 state/refs 绑成一套可调用 API。
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
+import type { SessionGoal, SessionPlan } from '@waw/shared-types'
 import {
   getTuiHostBase,
   tuiCancel,
   tuiCompact,
   tuiFetchHistory,
   tuiFetchSessions,
+  tuiGoalControl,
   tuiNewSession,
   tuiPatchSessionMeta,
+  tuiPlanCreate,
+  tuiPlanStatus,
   tuiRegenerate,
   tuiResume,
   tuiResumePeek,
@@ -30,7 +34,9 @@ import type { ResolvedCommand } from '../command/registry'
 import { emptySession, stepsForDraft } from '../fixtures'
 import { playSteps } from '../play'
 import { dispatchSlash } from '../slash/dispatch'
+import { formatGoalStatusMessage, readGoal } from '../slash/goal-store'
 import { parseInvocation } from '../slash/parse'
+import { formatPlanStatusMessage, readPlan } from '../slash/plan-store'
 import { dispatchTuiSlash, TUI_SLASH_COMMANDS } from '../slash/tui-commands'
 import { runWorkflowSlashAction } from '../slash/workflow-action'
 import { findPluginSlash } from '../plugin/registry'
@@ -336,7 +342,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
       const inv = parseInvocation(text)
       if (inv && inv.prefix === '/') {
         const pluginSlash = findPluginSlash(plugins, inv.command)
-        if (pluginSlash && dispatchTuiSlash(inv.command, inv.args) == null) {
+        const live = tuiLiveRef.current
+        if (pluginSlash && dispatchTuiSlash(inv.command, inv.args, { live }) == null) {
           void Promise.resolve()
             .then(() => pluginSlash.run(inv.args))
             .then((message) => {
@@ -352,10 +359,110 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             })
           return
         }
-        const tui = dispatchTuiSlash(inv.command, inv.args)
+        const tui = dispatchTuiSlash(inv.command, inv.args, { live })
         if (tui) {
           if (tui.kind === 'error' || tui.kind === 'help' || tui.kind === 'handled') {
             replyLocal(session.id, text, tui.message)
+            return
+          }
+          if (tui.kind === 'expand') {
+            // The web dispatcher's `/loop`, `/btw`, `/subagent` and objective
+            // form of `/goal` are prompt expansions: hand them to the run.
+            text = tui.prompt
+          }
+          if (tui.kind === 'goal') {
+            if (tui.action === 'get') {
+              replyLocal(session.id, text, formatGoalStatusMessage(readGoal(session.id)))
+              return
+            }
+            const action = tui.action
+            void tuiGoalControl(action, session.id)
+              .then((res) => {
+                if (!res.ok) {
+                  replyLocal(
+                    session.id,
+                    text,
+                    `/goal ${action} 失败：${res.message ?? 'host 拒绝'}`,
+                  )
+                  return
+                }
+                const goal =
+                  res.goal && typeof res.goal === 'object'
+                    ? (res.goal as SessionGoal)
+                    : readGoal(session.id)
+                const verb =
+                  action === 'pause'
+                    ? '已暂停'
+                    : action === 'resume'
+                      ? '已恢复'
+                      : action === 'activate'
+                        ? '已激活'
+                        : '已清除'
+                replyLocal(session.id, text, `${verb}\n${formatGoalStatusMessage(goal)}`)
+              })
+              .catch((err: unknown) => {
+                const message = err instanceof Error ? err.message : String(err)
+                replyLocal(session.id, text, `/goal 失败：${message}`)
+              })
+            return
+          }
+          if (tui.kind === 'plan') {
+            if (tui.action === 'get') {
+              replyLocal(session.id, text, formatPlanStatusMessage(readPlan(session.id)))
+              return
+            }
+            const action = tui.action
+            void tuiPlanStatus(action, session.id)
+              .then((res) => {
+                if (!res.ok) {
+                  replyLocal(
+                    session.id,
+                    text,
+                    `/plan ${action} 失败：${res.message ?? 'host 拒绝'}`,
+                  )
+                  return
+                }
+                const plan =
+                  res.plan && typeof res.plan === 'object'
+                    ? (res.plan as SessionPlan)
+                    : readPlan(session.id)
+                const verb =
+                  action === 'pause'
+                    ? '已暂停'
+                    : action === 'resume'
+                      ? '已恢复'
+                      : action === 'done'
+                        ? '已标记完成'
+                        : '已清除'
+                replyLocal(session.id, text, `${verb}\n${formatPlanStatusMessage(plan)}`)
+              })
+              .catch((err: unknown) => {
+                const message = err instanceof Error ? err.message : String(err)
+                replyLocal(session.id, text, `/plan 失败：${message}`)
+              })
+            return
+          }
+          if (tui.kind === 'plan-create') {
+            void tuiPlanCreate(tui.objective, tui.kindHint, session.id)
+              .then((res) => {
+                if (!res.ok) {
+                  replyLocal(
+                    session.id,
+                    text,
+                    `/plan 创建失败：${res.message ?? 'host 拒绝'}`,
+                  )
+                  return
+                }
+                const plan =
+                  res.plan && typeof res.plan === 'object'
+                    ? (res.plan as SessionPlan)
+                    : readPlan(session.id)
+                replyLocal(session.id, text, `已创建 Plan\n${formatPlanStatusMessage(plan)}`)
+              })
+              .catch((err: unknown) => {
+                const message = err instanceof Error ? err.message : String(err)
+                replyLocal(session.id, text, `/plan 创建失败：${message}`)
+              })
             return
           }
           if (tui.kind === 'clear') {

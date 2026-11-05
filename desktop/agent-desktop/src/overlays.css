@@ -17,3 +17,5 @@
 @import './overlays/background.css';
 @import './overlays/hitl.css';
 @import './overlays/remote.css';
+@import './overlays/tasks-panel.css';
+@import './overlays/init-panel.css';

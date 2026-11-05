@@ -44,6 +44,12 @@ export type TuiStreamBlock =
       diff?: string
       /** `diff` is a truncated prefix of a larger patch. */
       diffTruncated?: boolean
+      /**
+       * The background task this call was detached into, when the foreground
+       * budget expired. Stamped by the kernel on the run block and repeated on
+       * the finished one, so the card can find its live row in the task store.
+       */
+      taskId?: string
     }
   | { kind: 'close'; label?: string; live?: boolean }
   | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }
@@ -137,6 +143,12 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
       runId: string
       status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
     }
+  /*
+   * A background task's row changed. The host also sends one per existing task
+   * when `/events` connects, so a client that opens late still sees running
+   * work. This is the live source for the task strip and the tool card's chip.
+   */
+  | { type: 'task_updated'; task: TuiTaskSummary }
   | {
       type: 'hitl'
       id: string
@@ -364,6 +376,8 @@ export type TuiWorkflowRun = {
   id: string
   sessionId: string
   templateId?: string
+  /** Human-facing topic (explore); the task panel's title. */
+  label?: string
   status: TuiWorkflowRunStatus
   sandboxMode: 'in-process'
   createdAt: string
@@ -372,6 +386,10 @@ export type TuiWorkflowRun = {
   outputs?: Record<string, unknown>
   currentNodeId?: string
   progress?: { done: number; total: number }
+  /** The run's report was handed to the session (possibly queued). */
+  notified?: boolean
+  /** Why the wake-up was refused; the run still finished. */
+  wakeError?: string
 }
 
 export type TuiWorkflowTemplate = {
@@ -383,4 +401,85 @@ export type TuiWorkflowTemplate = {
   resources?: Record<string, unknown>
   createdAt: string
   updatedAt: string
+  /** Merged from the program's built-ins, not stored in the user's directory. */
+  builtin?: boolean
+}
+
+/**
+ * A detached shell job, as the host's `TaskRegistry` reports it.
+ *
+ * Mirrors `tui/src/agent/task-registry.ts` field for field: the panel renders
+ * host truth verbatim rather than deriving a parallel story. `sessionId` is
+ * absent when the task has no conversation to wake; `wake` records what the
+ * host did with the completion (`pending` until the 750 ms batch fires).
+ */
+export type TuiTaskStatus = 'running' | 'done' | 'failed' | 'killed' | 'lost'
+
+export type TuiTaskWakeState = 'none' | 'pending' | 'queued' | 'woken' | 'skipped'
+
+export type TuiTaskSummary = {
+  id: string
+  kind: 'shell'
+  sessionId?: string
+  command: string
+  cwd: string
+  pid?: number
+  status: TuiTaskStatus
+  startedAt: string
+  detachedAt?: string
+  endedAt?: string
+  durationMs?: number
+  exitCode: number | null
+  /** The foreground budget expired before the process finished. */
+  timedOut: boolean
+  notify: boolean
+  wake: TuiTaskWakeState
+  wakeReason?: string
+  /** The model (or the user, through the panel) has seen the result. */
+  delivered: boolean
+  bytesOut: number
+  bytesErr: number
+  logTruncated: boolean
+  /** Last 2 KiB of output; enough for a chip, never a substitute for the log. */
+  tailPreview?: string
+  error?: string
+}
+
+export type TuiTaskOutput = {
+  taskId: string
+  stdout: string
+  stderr: string
+  truncated: boolean
+  bytesOut: number
+  bytesErr: number
+  logTruncated: boolean
+}
+
+export type TuiInitIoKind = 'read_file' | 'write_file' | 'network' | 'db' | 'shell'
+
+/**
+ * `/init/scan` 的返回结果（`tui/src/host/init-scan.ts` 的镜像）。
+ *
+ * 这是**抽样**清单：服务端有文件/模块/读写点上限，`truncated` 为真时面板
+ * 必须明示；模型拿到 prompt 后会自行用 code::map / rg 复核。
+ */
+export type TuiInitScan = {
+  root: string
+  scannedAt: string
+  categories: Array<{ name: string; dirs: number; files: number }>
+  modules: Array<{
+    path: string
+    language: string
+    entry: boolean
+    exports: string[]
+    imports: string[]
+  }>
+  ioPoints: Array<{
+    kind: TuiInitIoKind
+    file: string
+    line: number
+    snippet: string
+  }>
+  manifests: Array<{ path: string; name?: string; scripts?: string[] }>
+  truncated: boolean
 }

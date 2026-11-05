@@ -66,8 +66,15 @@ export const WEB_SLASH_COMMANDS: SlashCommandDef[] = [
   },
 ]
 
-/** Desktop default: TUI commands first, then web extras. */
-export const SLASH_COMMANDS: SlashCommandDef[] = [...TUI_SLASH_COMMANDS, ...WEB_SLASH_COMMANDS]
+/**
+ * Desktop default: TUI commands first, then the web extras the TUI list does
+ * not already cover. A shared name (`goal`, `plan`, `workflow`, …) appears once.
+ */
+const TUI_COMMAND_NAMES = new Set(TUI_SLASH_COMMANDS.map((command) => command.name))
+export const SLASH_COMMANDS: SlashCommandDef[] = [
+  ...TUI_SLASH_COMMANDS,
+  ...WEB_SLASH_COMMANDS.filter((command) => !TUI_COMMAND_NAMES.has(command.name)),
+]
 
 const BUILTIN_SLASH_NAMES = new Set(SLASH_COMMANDS.map((command) => command.name))
 

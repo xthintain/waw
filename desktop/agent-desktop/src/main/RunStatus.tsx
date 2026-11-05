@@ -3,16 +3,13 @@
  * Shows a full trail of thinking / tool steps (not assistant body text).
  * Overflow scrolls horizontally (wheel → pan); no scrollbar chrome.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type WheelEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, type WheelEvent } from 'react'
 import { toolLabel } from '../fixtures'
 import { UiSlot } from '../plugin/UiSlot'
 import { sessionOwnsRun, sessionRun, useDesktop } from '../store'
-import type { LastRunSummary, ToolCard } from '../types'
+import type { LastRunSummary, RunTrailStep, ToolCard } from '../types'
 
-type TrailStep = {
-  id: string
-  label: string
-}
+const EMPTY_TRAIL: RunTrailStep[] = []
 
 /** Stable 0.1s steps so a delayed tick never prints an awkward 0.5/0.8 jump. */
 export function formatDuration(ms: number): string {
@@ -61,9 +58,9 @@ export function lastRunLabel(run: LastRunSummary): string {
 }
 
 export function RunStatus() {
-  const { state, session } = useDesktop()
+  const { state, session, dispatch } = useDesktop()
   // The host runs one conversation. Another session's run must never paint
-  // this one's status bar, clock or trail.
+  // this one's status bar or clock.
   const ownsRun = sessionOwnsRun(state, session.id)
   const live = sessionRun(state, session.id)
   const runPhase = ownsRun ? (live?.phase ?? null) : null
@@ -72,11 +69,12 @@ export function RunStatus() {
   // until the next run so a finished duration is readable, like the web agent's
   // run status.
   const lastRun = !ownsRun && state.lastRun?.sessionId === session.id ? state.lastRun : null
-  const [trail, setTrail] = useState<TrailStep[]>([])
+  // The trail is per conversation and lives in the store: switching away and
+  // back must show what the run did, not an empty strip. A fresh run in this
+  // conversation clears it (reducer's `running` case).
+  const trail = state.runTrailBySession[session.id] ?? EMPTY_TRAIL
   const trailRef = useRef<HTMLDivElement>(null)
   const timeRef = useRef<HTMLSpanElement>(null)
-  const wasRunning = useRef(false)
-  const stepSeq = useRef(0)
 
   // Drive the clock via the DOM — React setState every 250ms was starved by
   // heavy transcript updates, so the label jumped 0.5s / 0.8s at a time.
@@ -95,43 +93,15 @@ export function RunStatus() {
     return () => window.clearInterval(id)
   }, [ownsRun, runStartedAt])
 
-  useEffect(() => {
-    if (ownsRun && !wasRunning.current) {
-      setTrail([])
-      stepSeq.current = 0
-    }
-    wasRunning.current = ownsRun
-  }, [ownsRun])
-
-  // Switching conversations must not carry the previous run's trail along.
-  useEffect(() => {
-    setTrail([])
-    stepSeq.current = 0
-  }, [session.id])
-
-  useEffect(() => {
-    if (!ownsRun && !runPhase) setTrail([])
-  }, [ownsRun, runPhase])
-
   const lastAssistant = [...session.messages].reverse().find((m) => m.role === 'assistant')
   const tool = ownsRun && lastAssistant ? activeTool(lastAssistant.tools) : null
 
   useEffect(() => {
     if (!ownsRun) return
-    let label: string | null = null
-    if (tool) {
-      label = stepFromTool(tool)
-    } else if (runPhase) {
-      label = stepFromPhase(runPhase)
-    }
+    const label = tool ? stepFromTool(tool) : runPhase ? stepFromPhase(runPhase) : null
     if (!label) return
-    setTrail((prev) => {
-      const last = prev[prev.length - 1]
-      if (last && last.label === label) return prev
-      stepSeq.current += 1
-      return [...prev, { id: `s${stepSeq.current}`, label }]
-    })
-  }, [ownsRun, runPhase, tool?.id, tool?.description, tool?.name])
+    dispatch({ type: 'run-trail-push', sessionId: session.id, label })
+  }, [dispatch, ownsRun, runPhase, session.id, tool?.id, tool?.description, tool?.name])
 
   // Keep the newest step in view when the trail grows.
   useLayoutEffect(() => {

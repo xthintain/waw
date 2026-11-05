@@ -1,6 +1,7 @@
 import type { PluginHub } from '../../plugin-hub/hub.js'
 import type { AppConfig } from '../../config/index.js'
 import type { ShellPolicyInput } from '../shell-policy.js'
+import type { TaskRegistry } from '../task-registry.js'
 import type { DesktopToolPorts } from './types.js'
 
 export function createDesktopToolPorts(input: {
@@ -10,6 +11,8 @@ export function createDesktopToolPorts(input: {
   sessionId?: string | null
   /** Host hook: persist the new title and tell the sidebar. */
   onTitle?: (title: string) => void
+  /** Background tasks, when the host runs shell jobs that can outlive a turn. */
+  tasks?: TaskRegistry
 }): DesktopToolPorts {
   const sessionId = input.sessionId ?? null
   let title = '新会话'
@@ -55,6 +58,7 @@ export function createDesktopToolPorts(input: {
         commands.set(name, command)
       },
     },
+    ...(input.tasks ? { tasks: input.tasks } : {}),
     models: {
       list: () => {
         const llm = input.config.llm

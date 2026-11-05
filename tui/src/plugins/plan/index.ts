@@ -16,17 +16,25 @@
 import type { BundledPlugin } from '../../plugin/bundled.js'
 import { PLAN_TOOL_NAMES, planTools } from './tools.js'
 import { createPlanNudgeStage } from './nudge.js'
+import { createPlanService } from './service.js'
 import { registerTools } from '../register-tools.js'
 
 export const planPlugin: BundledPlugin = {
   name: 'plan',
   summary: '计划模式（cmd::plan::*）：有序必须完成 TODO，一次推进一项',
   factory(api, host) {
+    // The module's `api` is the same service the model tools use. The host's
+    // `/plan/*` routes reach it through `feed.moduleApi('plan')`, so a UI edit
+    // and a model edit share one set of invariants and one `plan_updated` emit.
+    const service = createPlanService(host.paths.workspaceRoot, (plan, sessionId) =>
+      host.emit({ type: 'plan_updated', plan }, sessionId),
+    )
     api.modules.declare({
       id: 'plan',
       summary:
         '计划模式：有序 must-complete TODO，只推进 currentTodo（cmd::plan::*）。关掉只是不再向模型提供这些工具；已有计划文件保留。',
       owns: { tools: [...PLAN_TOOL_NAMES], pipelines: ['plan'] },
+      api: service,
     })
     // Non-blocking nudge when a file changes with no active plan. Installed under
     // the module's own id so the loader takes it back on unload and
@@ -36,12 +44,7 @@ export const planPlugin: BundledPlugin = {
     if (!inserted.ok) {
       throw new Error(`plan toolCall stage could not be installed: ${inserted.reason ?? 'unknown'}`)
     }
-    const registered = registerTools(
-      host,
-      planTools(host.paths.workspaceRoot, (plan, sessionId) =>
-        host.emit({ type: 'plan_updated', plan }, sessionId),
-      ),
-    )
+    const registered = registerTools(host, planTools(service))
     if (!registered.ok) {
       throw new Error(`plan tools could not be registered: ${registered.reason ?? 'unknown'}`)
     }

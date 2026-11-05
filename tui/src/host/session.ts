@@ -22,6 +22,7 @@ import { createHeadlessPluginHost } from '../plugin/host.js'
 import { EMPTY_MODULE_HANDLE } from '../plugin/loader.js'
 import { EMPTY_TOOL_HANDLE } from '../plugin/tool-handle.js'
 import { setSlashScanner } from '../plugin/slash-scan-bridge.js'
+import type { TaskRegistry } from '../agent/task-registry.js'
 
 /** Repo-shipped desktop demos: `desktop/agent-desktop/src/plugins/*.plugin.mjs`. */
 function bundledDesktopPluginsDir(): string | null {
@@ -226,6 +227,9 @@ export function createHostSession(config?: AppConfig): HostSession {
       return feed.subscribe(cb)
     },
     async dispose() {
+      // Detached shell jobs are their own process groups: nothing else takes
+      // them down, so a closed window would leave builds running forever.
+      feed.moduleApi<TaskRegistry>('tasks')?.dispose()
       pluginsDispose?.()
       pluginsDispose = null
       pluginControl = null

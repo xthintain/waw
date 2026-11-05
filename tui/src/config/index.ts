@@ -35,6 +35,18 @@ export interface AppConfig {
   }
   shellPolicy: { whitelist: string[]; blacklist: string[] }
   /**
+   * Background tasks.
+   *
+   * `foregroundMs` is how long a tool call WAITS — not how long the process may
+   * live. On expiry the command is detached into a task, so a long build stops
+   * costing a conversation turn. `maxMs` is the separate, much larger ceiling
+   * after which a detached process is killed, so nothing hangs around forever.
+   */
+  tasks: {
+    foregroundMs: number
+    maxMs: number
+  }
+  /**
    * Tool names the user listed by hand. A match asks before the tool runs.
    * Empty means every tool runs.
    */
@@ -112,11 +124,19 @@ interface PermissionsFileShape {
   toolBlacklist?: string[]
 }
 
+interface TasksFileShape {
+  /** Foreground budget for one tool call, in ms. */
+  foregroundMs?: number
+  /** Hard ceiling for a detached task, in ms (0 disables). */
+  maxMs?: number
+}
+
 interface FileShape {
   llm?: LlmFileShape
   shellPolicy?: ShellPolicyFileShape
   permissions?: PermissionsFileShape
   plugins?: PluginsFileShape
+  tasks?: TasksFileShape
 }
 
 /**
@@ -244,6 +264,21 @@ function num(v: string | undefined): number | undefined {
   return v == null ? undefined : Number(v)
 }
 
+/** Env wins over the file, which wins over the default. Negative is not a duration. */
+function duration(
+  envValue: string | undefined,
+  fileValue: number | undefined,
+  fallback: number,
+): number {
+  const fromEnv = envValue?.trim() ? Number(envValue) : undefined
+  const value = fromEnv ?? fileValue
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return fallback
+  return Math.floor(value)
+}
+
+/** Defaults for the background-task budgets, shared by loaders and test fixtures. */
+export const DEFAULT_TASKS = { foregroundMs: 120_000, maxMs: 1_800_000 } as const
+
 /** Soft threshold is always below the 90% hard limit. */
 function thresholdFraction(v: number | undefined): number {
   if (typeof v !== 'number' || !Number.isFinite(v)) return 0.85
@@ -352,6 +387,14 @@ export function loadConfig(
       whitelist: stringList(file.shellPolicy?.whitelist),
       // Only rules written in config.json. A missing list intercepts nothing.
       blacklist: stringList(file.shellPolicy?.blacklist),
+    },
+    tasks: {
+      foregroundMs: duration(
+        env.WAW_TASK_FOREGROUND_MS,
+        file.tasks?.foregroundMs,
+        DEFAULT_TASKS.foregroundMs,
+      ),
+      maxMs: duration(env.WAW_TASK_MAX_MS, file.tasks?.maxMs, DEFAULT_TASKS.maxMs),
     },
     toolBlacklist: stringList(file.permissions?.toolBlacklist),
     plugins: {

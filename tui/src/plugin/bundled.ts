@@ -27,6 +27,7 @@
  * built-in surface would have registered, not a lossy translation of it.
  */
 import type { CallToolResult, ToolDefinition, ToolHandler } from '../agent/types.js'
+import type { TaskRegistry } from '../agent/task-registry.js'
 import type { AgentEvent } from '../feed/events.js'
 import type { PresentItemWire, PresentRequestWire, PresentSink } from './present-contract.js'
 import type { PluginApi } from './api.js'
@@ -44,6 +45,15 @@ export interface BundledToolCallOptions {
   sessionId?: string
   /** Correlates the call in logs and the tool surfaces; `workflow:<runId>` by default. */
   requestId?: string
+  /**
+   * The user already approved this command through HITL.
+   *
+   * Needed because a mechanism that re-issues a shell call (the tasks plugin
+   * starting a command the gate asked about) runs under the OUTER tool's
+   * approval: without the flag the inner call would raise a second prompt for
+   * the same command, which reads as a loop.
+   */
+  bypassShellBlacklist?: boolean
 }
 
 /** The kernel tools a bundled plugin may add. */
@@ -227,6 +237,14 @@ export interface BundledHost {
    * for.
    */
   nested: BundledNested
+  /**
+   * Background tasks, when this host has them.
+   *
+   * The desktop host does; the CLI does not — one process per invocation has no
+   * conversation to wake. A mechanism asking for a task without this must
+   * refuse honestly instead of pretending the work was suspended.
+   */
+  tasks?: TaskRegistry
 }
 
 /**

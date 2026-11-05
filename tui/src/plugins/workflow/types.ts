@@ -66,6 +66,11 @@ export interface WorkflowResources {
   network?: 'allow' | 'deny'
   /** Global concurrency cap; 0/absent = every ready node runs at once. */
   maxConcurrent?: number
+  /**
+   * Run 进入终态后是否把结果唤醒到绑定会话：`none`（默认）不打扰，
+   * `wake` 交给 feed——会话在跑就排队，空闲就起一轮。取消永远不唤醒。
+   */
+  notify?: 'none' | 'wake'
 }
 
 export const DEFAULT_WORKFLOW_RESOURCES: Required<WorkflowResources> = {
@@ -75,6 +80,7 @@ export const DEFAULT_WORKFLOW_RESOURCES: Required<WorkflowResources> = {
   timeoutSec: 600,
   network: 'allow',
   maxConcurrent: 0,
+  notify: 'none',
 }
 
 export function mergeResources(partial?: WorkflowResources): Required<WorkflowResources> {
@@ -85,6 +91,7 @@ export function mergeResources(partial?: WorkflowResources): Required<WorkflowRe
     timeoutSec: partial?.timeoutSec ?? DEFAULT_WORKFLOW_RESOURCES.timeoutSec,
     network: partial?.network ?? DEFAULT_WORKFLOW_RESOURCES.network,
     maxConcurrent: partial?.maxConcurrent ?? DEFAULT_WORKFLOW_RESOURCES.maxConcurrent,
+    notify: partial?.notify ?? DEFAULT_WORKFLOW_RESOURCES.notify,
   }
 }
 

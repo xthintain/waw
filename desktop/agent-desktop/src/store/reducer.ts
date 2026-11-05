@@ -30,6 +30,9 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         dialog: action.dialog,
         ...(action.dialog === 'settings' ? { settingsSection: action.section ?? '通用' } : {}),
+        // A topic is meaningful only while that dialog is open; keeping the
+        // last one would prefill the next unrelated panel.
+        dialogTopic: action.dialog ? (action.topic ?? '') : '',
       }
     case 'palette':
       return { ...state, palette: action.open }
@@ -99,9 +102,12 @@ export function reducer(state: AppState, action: Action): AppState {
       const target = state.sessions.find((session) => session.id === action.id)
       if (!target) return state
       const sessions = state.sessions.filter((session) => session.id !== action.id)
+      const runTrailBySession = { ...state.runTrailBySession }
+      delete runTrailBySession[action.id]
       return ensureSessions({
         ...state,
         sessions,
+        runTrailBySession,
         activeSessionId: pickActiveSessionId(
           sessions,
           target.projectId,
@@ -175,6 +181,11 @@ export function reducer(state: AppState, action: Action): AppState {
         return {
           ...state,
           runsBySession: { ...state.runsBySession, [owner]: { startedAt, phase } },
+          // A new run starts a new trail; the previous one stays readable only
+          // until the next run in THIS conversation begins.
+          runTrailBySession: fresh
+            ? { ...state.runTrailBySession, [owner]: [] }
+            : state.runTrailBySession,
           // Compatibility view of the ACTIVE conversation (see types.ts).
           ...(active
             ? {
@@ -242,6 +253,22 @@ export function reducer(state: AppState, action: Action): AppState {
           : {}),
       }
     }
+    case 'run-trail-push': {
+      const prev = state.runTrailBySession[action.sessionId] ?? []
+      // Streaming events repeat a phase many times a second; a step is a
+      // CHANGE of what the run is doing, not another tick of the same label.
+      if (prev[prev.length - 1]?.label === action.label) return state
+      return {
+        ...state,
+        runTrailBySession: {
+          ...state.runTrailBySession,
+          [action.sessionId]: [
+            ...prev,
+            { id: `t${prev.length + 1}`, label: action.label },
+          ],
+        },
+      }
+    }
     case 'run-timing': {
       // Arrives with the closing block, before `run_ended`. Keep whatever
       // outcome was already known for THIS run; a later `run-outcome` refines it.
@@ -279,6 +306,9 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'clear-transcript': {
       const historyBySession = { ...state.historyBySession }
       delete historyBySession[action.sessionId]
+      // `/clear` clears the viewport; the status trail described it.
+      const runTrailBySession = { ...state.runTrailBySession }
+      delete runTrailBySession[action.sessionId]
       return {
         ...updateSession(state, action.sessionId, (session) => ({
           ...session,
@@ -292,6 +322,7 @@ export function reducer(state: AppState, action: Action): AppState {
           bodyLoaded: true,
         })),
         historyBySession,
+        runTrailBySession,
       }
     }
     case 'user':
@@ -774,6 +805,7 @@ export function reducer(state: AppState, action: Action): AppState {
                   ...(action.durationMs !== undefined ? { durationMs: action.durationMs } : {}),
                   ...(action.diff ? { diff: action.diff } : {}),
                   ...(action.diffTruncated ? { diffTruncated: true } : {}),
+                  ...(action.taskId || tool.taskId ? { taskId: action.taskId ?? tool.taskId } : {}),
                 }
               : tool,
           ),

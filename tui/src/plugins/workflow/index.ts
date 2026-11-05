@@ -50,6 +50,9 @@ export const workflowPlugin: BundledPlugin = {
           { type: 'workflow_run_updated', runId: run.id, status: run.status },
           run.sessionId,
         ),
+      // `notify: 'wake'` on a run ends here: the feed decides whether this starts
+      // a turn or joins the conversation's queue (busy = queue, never overwrite).
+      wake: (task, sessionId) => host.wake(task, { sessionId }),
     })
 
     api.modules.declare({

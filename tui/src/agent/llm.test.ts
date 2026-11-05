@@ -20,6 +20,7 @@ const base: AppConfig = {
   },
   shellPolicy: { whitelist: [], blacklist: [] },
   toolBlacklist: [],
+  tasks: { foregroundMs: 120_000, maxMs: 1_800_000 },
   plugins: { storePath: '/tmp/plugins.json', autoLoad: [], servers: [], disabledPlugins: [] },
 }
 

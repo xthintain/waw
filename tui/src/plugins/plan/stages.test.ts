@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { STAGE_BY_SCAFFOLD, STAGE_SKILL_IDS, stageOfTodo, stageSkillId } from './stages.js'
 import { planTools } from './tools.js'
+import { createPlanService } from './service.js'
 import { readPlan, type Plan } from '../plan-goal/store.js'
 import { existsSync } from 'node:fs'
 import { resolveBuiltinSkillsSource } from '../../plugin-hub/skill-book/builtin.js'
@@ -37,7 +38,9 @@ async function setup(): Promise<{
   call: (name: string, args: Record<string, unknown>) => Promise<CallToolResult>
 }> {
   const dir = mkdtempSync(join(tmpdir(), 'waw-stages-'))
-  const tools = new Map(planTools(dir).map(([def, handler]) => [def.name, handler]))
+  const tools = new Map(
+    planTools(createPlanService(dir)).map(([def, handler]) => [def.name, handler]),
+  )
   return {
     dir,
     call: (name, args) => {

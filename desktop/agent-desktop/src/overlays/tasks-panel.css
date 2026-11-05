@@ -1,0 +1,258 @@
+/* --- 任务面板：把工作流 Run 当后台任务（explore / explore-quick） --- */
+
+.modal.tasks-modal {
+  width: min(860px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.tasks-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.tasks-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tasks-head h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.tasks-note {
+  margin: 0;
+  max-width: 60ch;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.tasks-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-muted);
+}
+
+.tasks-field {
+  display: grid;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.tasks-field-grow {
+  flex: 1 1 260px;
+  min-width: 200px;
+}
+
+.tasks-field input {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.tasks-field input:focus {
+  border-color: var(--accent);
+}
+
+.tasks-segmented {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.tasks-segmented button {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.tasks-segmented button.on {
+  background: var(--accent);
+  color: #fff;
+}
+
+.tasks-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.tasks-error {
+  margin: 0;
+  color: #b4232c;
+  font-size: 12.5px;
+}
+
+.tasks-info {
+  margin: 0;
+  color: #2b6b3f;
+  font-size: 12.5px;
+}
+
+.tasks-subhead {
+  margin: 6px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+.tasks-empty {
+  margin: 0;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
+.task-list {
+  display: grid;
+  gap: 8px;
+}
+
+.task-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.task-card[data-status='running'] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.task-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.task-status {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.task-status[data-status='running'] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.task-status[data-status='completed'] {
+  background: #e7f4ea;
+  color: #2b6b3f;
+}
+
+.task-status[data-status='failed'] {
+  background: #fbeaea;
+  color: #b4232c;
+}
+
+.task-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-meta {
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+.task-progress {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.task-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 240ms ease;
+}
+
+.task-progress > i {
+  position: absolute;
+  right: 3px;
+  top: -1px;
+  color: var(--faint);
+  font-size: 9px;
+  font-style: normal;
+}
+
+.task-error {
+  margin: 0;
+  color: #b4232c;
+  font-size: 12px;
+}
+
+.task-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.task-output {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.task-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.task-actions .btn {
+  font-size: 12px;
+}

@@ -10,6 +10,7 @@
  */
 import type { BundledHost, ToolDefinition, ToolHandler } from '../../plugin/bundled.js'
 import { jsonResult, textResult } from '../../agent/tools/_result.js'
+import { EXPLORE_QUICK_TEMPLATE_ID, EXPLORE_TEMPLATE_ID } from './builtin-templates.js'
 import { applyFills, extractFillSlots } from './fill-slots.js'
 import { getNodeDefinition, listNodeDefinitions } from './kinds.js'
 import { applyWorkflowPatch, type PatchOp } from './patch.js'
@@ -29,6 +30,7 @@ export const WORKFLOW_TOOL_NAMES = [
   'workflow::update_template',
   'workflow::patch_template',
   'workflow::run',
+  'workflow::explore',
   'workflow::fill_run',
   'workflow::build_link',
 ] as const
@@ -262,6 +264,7 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
           description: t.description,
           updatedAt: t.updatedAt,
           nodeCount: Object.keys(t.prompt ?? {}).length,
+          builtin: t.builtin === true,
         })),
       )
     },
@@ -470,6 +473,76 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
         // `fill_run` can rely on.
         if (templateId) bindings.set(sessionId, templateId)
         return jsonResult(summary)
+      } catch (e) {
+        return textResult(e instanceof Error ? e.message : String(e), true)
+      }
+    },
+  )
+
+  register(
+    def({
+      name: 'workflow::explore',
+      usage:
+        '用内置探索模板调查一段代码：定位 → 追踪 → 综合，结论带 file:line；完成后默认唤醒当前会话（忙则排队）。',
+      description:
+        '启动一次代码探索 Run。模板内置，使用 code::map 与 rg 做只读调查；depth=quick 只跑定位+综合，deep（默认）多一段调用链追踪。notify 默认 true：完成后把报告唤醒到当前会话，若会话正在运行则排队，不覆盖当前 turn。不修改任何文件。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          topic: {
+            type: 'string',
+            description: '要探索的主题/问题，例如「会话 memory 三级写入链路」',
+          },
+          depth: {
+            type: 'string',
+            enum: ['quick', 'deep'],
+            description: 'quick = 两段式；deep（默认）= 三段式',
+          },
+          notify: {
+            type: 'boolean',
+            description: '完成后是否唤醒会话（默认 true；会话忙时自动排队）',
+          },
+        },
+        required: ['topic'],
+      },
+    }),
+    async (args, ctx) => {
+      const topic = String(args.topic ?? '').trim()
+      if (!topic) return textResult('workflow::explore: topic required', true)
+      const sessionId = String(ctx.sessionId ?? '').trim()
+      if (!sessionId) {
+        return textResult('workflow::explore: no current session in tool context', true)
+      }
+      const templateId =
+        args.depth === 'quick' ? EXPLORE_QUICK_TEMPLATE_ID : EXPLORE_TEMPLATE_ID
+      const template = await templates.get(templateId)
+      if (!template) {
+        return textResult(
+          `explore template missing: ${templateId} (workflow module may be partially loaded)`,
+          true,
+        )
+      }
+      // Node "1" is the topic input; every other node reads from it. Cloning
+      // keeps the built-in template itself untouched for the next run.
+      const prompt = structuredClone(template.prompt)
+      const topicNode = prompt['1']
+      if (!topicNode || topicNode.class_type !== 'InputText') {
+        return textResult('explore template is malformed: node 1 must be InputText', true)
+      }
+      topicNode.inputs = { ...(topicNode.inputs ?? {}), text: topic }
+      try {
+        const summary = runs.start({
+          sessionId,
+          prompt,
+          templateId,
+          label: topic,
+          resources: {
+            ...(template.resources ?? {}),
+            notify: args.notify === false ? 'none' : 'wake',
+          },
+        })
+        bindings.set(sessionId, templateId)
+        return jsonResult({ ok: true, templateId, run: summary })
       } catch (e) {
         return textResult(e instanceof Error ? e.message : String(e), true)
       }

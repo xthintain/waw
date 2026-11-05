@@ -158,8 +158,13 @@ describe('workflow tools', () => {
     const saved = json(await h.call('workflow::save_template', { name: 'T', prompt: graph })) as {
       id: string
     }
-    const listed = json(await h.call('workflow::list_templates', {})) as { id: string }[]
-    expect(listed.map((t) => t.id)).toEqual([saved.id])
+    const listed = json(await h.call('workflow::list_templates', {})) as {
+      id: string
+      builtin?: boolean
+    }[]
+    // The module also ships the built-in explore templates; this assertion is
+    // about the user's saved graph being listed alongside them.
+    expect(listed.filter((t) => !t.builtin).map((t) => t.id)).toEqual([saved.id])
 
     const updated = json(
       await h.call('workflow::update_template', { templateId: saved.id, name: 'T2' }),

@@ -1,0 +1,196 @@
+// agent/tools/shell-budget.ts — how long a shell call WAITS before it becomes a task.
+//
+// This is the one place the foreground budget lives, because there are two
+// shell::exec implementations (the plain built-in and the desktop one that wraps
+// it to inject a proxy). Giving only one of them a budget is how a proxy-enabled
+// session would quietly go back to blocking a conversation for twenty minutes.
+import { spawnShellJob, runShell, isWatchCommand, DEFAULT_MAX_OUTPUT } from '../run-shell.js'
+import { resolveShellTarget, type ShellTarget } from '../shell-target.js'
+import type { TaskRegistry, TaskStatus } from '../task-registry.js'
+
+/** A command that never exits still has to hand back its startup output. */
+const WATCH_FOREGROUND_MS = 5_000
+
+export interface ShellTaskRuntime {
+  tasks: TaskRegistry
+  /** Default wait before detaching, from `config.tasks.foregroundMs`. */
+  foregroundMs: number
+}
+
+export interface ShellBudgetRequest {
+  command: string
+  cwd: string
+  /** The model's own wait: overrides the default budget, never the process. */
+  timeoutMs?: number
+  /** Detach immediately instead of waiting. */
+  background?: boolean
+  signal: AbortSignal
+  sessionId?: string
+  /** Wake the session when it settles (default true). */
+  notify?: boolean
+  env?: Record<string, string>
+  shell?: ShellTarget
+}
+
+export interface ShellTaskMark {
+  id: string
+  status: TaskStatus
+}
+
+export interface ShellExecution {
+  exitCode: number | null
+  timedOut: boolean
+  truncated: boolean
+  stdout: string
+  stderr: string
+  /** Present when the call was detached into a task. */
+  task?: ShellTaskMark
+  /** The budget that was in force, when this call was subject to one. */
+  foregroundMs?: number
+  /** What the model should do about a detached call. */
+  hint?: string
+}
+
+export interface ShellExecutionOutcome {
+  execution: ShellExecution
+  isError: boolean
+}
+
+/**
+ * Run a shell command under the foreground budget.
+ *
+ * Without a runtime this is the old `runShell`: the timeout KILLS. With one, the
+ * timeout DETACHES — the process is adopted by a task and keeps running, and the
+ * tool call returns at once so the conversation is free. That difference is the
+ * whole point of the feature and the reason the two modes share this function
+ * rather than each keeping its own idea of what `timeoutMs` means.
+ */
+export async function execShellWithBudget(
+  request: ShellBudgetRequest,
+  runtime?: ShellTaskRuntime,
+): Promise<ShellExecutionOutcome> {
+  const target = request.shell ?? resolveShellTarget()
+  const env = request.env
+
+  if (!runtime) {
+    const result = await runShell({
+      command: request.command,
+      cwd: request.cwd,
+      ...(request.timeoutMs != null ? { timeoutMs: request.timeoutMs } : {}),
+      signal: request.signal,
+      maxOutputBytes: DEFAULT_MAX_OUTPUT,
+      ...(env ? { env } : {}),
+      shell: target,
+    })
+    return {
+      execution: result,
+      isError: result.timedOut || (result.exitCode !== 0 && result.exitCode !== null),
+    }
+  }
+
+  const budget = foregroundBudget(request, target, runtime.foregroundMs)
+  const job = spawnShellJob({
+    command: request.command,
+    cwd: request.cwd,
+    signal: request.signal,
+    // The budget belongs to this function: a second timer inside the job would
+    // be a second, differently-worded answer to "what happens at the deadline".
+    onDeadline: 'none',
+    maxOutputBytes: DEFAULT_MAX_OUTPUT,
+    ...(env ? { env } : {}),
+    shell: target,
+  })
+
+  // An explicit background call must not be killable by the run's interrupt:
+  // the user asked for it to survive the turn. Detaching before the race also
+  // clears the abort listener, which is exactly the intent.
+  if (budget <= 0) {
+    job.detach('background')
+    return adoptTask(request, runtime, job, request.command, request.cwd, 0)
+  }
+
+  const winner = await Promise.race([
+    job.done.then((result) => ({ kind: 'done' as const, result })),
+    delay(budget).then(() => ({ kind: 'budget' as const })),
+  ])
+
+  if (winner.kind === 'done') {
+    return {
+      execution: winner.result,
+      isError: winner.result.timedOut || (winner.result.exitCode !== 0 && winner.result.exitCode !== null),
+    }
+  }
+  // The process may have exited between the timer firing and this line.
+  if (job.settled) {
+    const result = await job.done
+    return {
+      execution: result,
+      isError: result.timedOut || (result.exitCode !== 0 && result.exitCode !== null),
+    }
+  }
+  job.detach('deadline')
+  return adoptTask(request, runtime, job, request.command, request.cwd, budget)
+}
+
+/** The wait in force: model override > watch floor > default budget. */
+function foregroundBudget(
+  request: ShellBudgetRequest,
+  target: ShellTarget,
+  foregroundMs: number,
+): number {
+  if (request.background) return 0
+  const override = request.timeoutMs
+  const base =
+    typeof override === 'number' && Number.isFinite(override) && override >= 0
+      ? Math.floor(override)
+      : Math.max(0, foregroundMs)
+  if (override == null && isWatchCommand(request.command, target.flavor)) {
+    return Math.min(base, WATCH_FOREGROUND_MS)
+  }
+  return base
+}
+
+async function adoptTask(
+  request: ShellBudgetRequest,
+  runtime: ShellTaskRuntime,
+  job: ReturnType<typeof spawnShellJob>,
+  command: string,
+  cwd: string,
+  budget: number,
+): Promise<ShellExecutionOutcome> {
+  const tail = job.tail(DEFAULT_MAX_OUTPUT)
+  const task = await runtime.tasks.adopt({
+    job,
+    command,
+    cwd,
+    ...(request.sessionId ? { sessionId: request.sessionId } : {}),
+    ...(request.notify != null ? { notify: request.notify } : {}),
+  })
+  return {
+    execution: {
+      exitCode: null,
+      // `timedOut` is about the PROCESS. It is still running, so the honest
+      // answer is "not timed out" — the caller says `task` instead.
+      timedOut: false,
+      truncated: tail.truncated,
+      stdout: tail.stdout,
+      stderr: tail.stderr,
+      task: { id: task.id, status: 'running' },
+      foregroundMs: budget,
+      hint:
+        `命令已转入后台任务 ${task.id}（前台等待 ${Math.round(budget / 1000)}s）。` +
+        `进程继续运行，结束后会自动通知本会话；也可用 cmd::task action=output|status|kill ` +
+        `taskId=${task.id} 查看进度或终止。不要再重复执行同一条命令。`,
+    },
+    // A detached call is not a failure. Reporting it as one made models retry
+    // the long build immediately, which is the behaviour this feature removes.
+    isError: false,
+  }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    timer.unref?.()
+  })
+}

@@ -3,7 +3,15 @@ import type { BackgroundSelection, Scrim } from './plugin/types'
 
 export type Mode = 'standard' | 'focus'
 
-export type DialogKind = 'open' | 'create' | 'settings' | 'model' | 'remote' | null
+export type DialogKind =
+  | 'open'
+  | 'create'
+  | 'settings'
+  | 'model'
+  | 'remote'
+  | 'tasks'
+  | 'init'
+  | null
 
 export type { BackgroundSelection, Scrim }
 
@@ -56,6 +64,12 @@ export type ToolCard = {
   thinking?: string
   /** Wall-clock length of that beat, when the live stream saw its first delta. */
   thinkingMs?: number
+  /**
+   * The background task this call was detached into once its foreground budget
+   * ran out. The card follows the task store by this id, so it shows "running"
+   * after the turn ended and flips to the real result when the task settles.
+   */
+  taskId?: string
 }
 
 /** 对齐 web AssistantThinkingBlock */
@@ -219,6 +233,8 @@ export type AppState = {
   dialog: DialogKind
   /** Section the settings dialog opens on (`/tools`, `/plugins`, …). */
   settingsSection?: string
+  /** Prefill for `/explore <topic>` / `/init <part>`; cleared when the dialog closes. */
+  dialogTopic?: string
   palette: boolean
   background: BackgroundSelection | null
   projects: Project[]
@@ -256,6 +272,13 @@ export type AppState = {
    * phase".
    */
   runsBySession: Record<string, SessionRunState>
+  /**
+   * Per-conversation status trail (thinking / tool / confirmation steps).
+   *
+   * It lives in state, not in the status component, so switching chats restores
+   * what the run actually did. A fresh run in that conversation clears it.
+   */
+  runTrailBySession: Record<string, RunTrailStep[]>
   /** Outcome of the most recent run; the status line renders it once idle. */
   lastRun: LastRunSummary | null
 }
@@ -264,4 +287,10 @@ export type AppState = {
 export type SessionRunState = {
   startedAt: number
   phase: string | null
+}
+
+/** One step in a conversation's run trail; body text is never a step. */
+export type RunTrailStep = {
+  id: string
+  label: string
 }

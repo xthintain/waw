@@ -16,6 +16,7 @@ import {
 
 import type { HostDeps } from './host-deps.js'
 import { sessionStateFrames } from './session-state.js'
+import type { TaskRegistry } from '../agent/task-registry.js'
 
 /** Attachment bytes for a download; the name is only a hint for the client. */
 function contentDisposition(filename: string): string {
@@ -177,6 +178,12 @@ export async function handleAssetRoutes(
     // while the model still holds its plan. Sent BEFORE subscribing, so any
     // replayed or live update that follows is the newer word on the subject.
     for (const frame of await sessionStateFrames(deps.workspaceRoot)) writeSse(res, frame)
+    // Running tasks outlive a socket, not the process. A client that connects
+    // while one is still going must see it now rather than at its next state
+    // change — and a settled row is how it learns about work it never watched.
+    for (const task of feed.moduleApi<TaskRegistry>('tasks')?.list() ?? []) {
+      writeSse(res, { type: 'task_updated', sessionId: task.sessionId, task })
+    }
     let off = (): void => {}
     off = hub.subscribe(after, (frame) => {
       try {

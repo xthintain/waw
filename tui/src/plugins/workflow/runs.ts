@@ -25,6 +25,8 @@ export interface WorkflowRunSummary {
   sessionId: string
   /** The template this run was submitted from, when it was. */
   templateId?: string
+  /** Human-facing topic (explore) — used by the task panel and the wake message. */
+  label?: string
   status: WorkflowRunStatus
   /**
    * The web reports the sandbox mode it managed to create. This program has no
@@ -39,12 +41,18 @@ export interface WorkflowRunSummary {
   nodes?: NodeProgress[]
   currentNodeId?: string
   progress?: { done: number; total: number }
+  /** `notify: 'wake'` was honoured (the task may have been queued, not started). */
+  notified?: boolean
+  /** Why the wake-up did not happen; the run itself still finished. */
+  wakeError?: string
 }
 
 export interface StartRunInput {
   sessionId: string
   prompt: WorkflowPrompt
   templateId?: string
+  /** Topic shown in the task panel and in the wake message. */
+  label?: string
   resources?: WorkflowResources
 }
 
@@ -59,6 +67,14 @@ export interface WorkflowRunDeps {
   ) => Promise<CallToolResult>
   /** Status changes, as the web runtime emits them. */
   emitStatus: (run: WorkflowRunSummary) => void
+  /**
+   * Put a finished run's report in front of the model. The feed owns the run
+   * slot: a busy conversation queues the text, an idle one starts a turn.
+   */
+  wake?: (
+    task: string,
+    sessionId: string,
+  ) => { ok: boolean; reason?: string }
 }
 
 export class WorkflowRuns {
@@ -80,11 +96,13 @@ export class WorkflowRuns {
     }
 
     const resources = mergeResources(input.resources)
+    const notify = resources.notify
     const id = randomUUID()
     const summary: WorkflowRunSummary = {
       id,
       sessionId: input.sessionId,
       ...(input.templateId ? { templateId: input.templateId } : {}),
+      ...(input.label ? { label: input.label } : {}),
       status: 'queued',
       sandboxMode: 'in-process',
       createdAt: new Date().toISOString(),
@@ -129,19 +147,27 @@ export class WorkflowRuns {
     })
       .then((result) => {
         if (timedOut && result.status === 'cancelled') {
-          this.finish(id, {
-            status: 'failed',
-            error: `run timed out after ${resources.timeoutSec}s`,
-          })
+          this.finish(
+            id,
+            {
+              status: 'failed',
+              error: `run timed out after ${resources.timeoutSec}s`,
+            },
+            notify,
+          )
           return
         }
-        this.finish(id, result)
+        this.finish(id, result, notify)
       })
       .catch((err: unknown) => {
-        this.finish(id, {
-          status: 'failed',
-          error: err instanceof Error ? err.message : String(err),
-        })
+        this.finish(
+          id,
+          {
+            status: 'failed',
+            error: err instanceof Error ? err.message : String(err),
+          },
+          notify,
+        )
       })
       .finally(() => {
         if (timer) clearTimeout(timer)
@@ -191,6 +217,7 @@ export class WorkflowRuns {
       outputs?: Record<string, unknown>
       error?: string
     },
+    notify: 'none' | 'wake',
   ): void {
     const run = this.runs.get(runId)
     if (!run) return
@@ -198,6 +225,18 @@ export class WorkflowRuns {
     run.endedAt = new Date().toISOString()
     if (result.outputs) run.outputs = result.outputs
     if (result.error) run.error = result.error
+
+    // A cancelled run is a user decision; waking the model to report it would
+    // be noise. Completed and failed runs are exactly what the caller asked to
+    // hear about.
+    if (notify === 'wake' && run.status !== 'cancelled' && this.deps.wake) {
+      const woke = this.deps.wake(wakeMessage(run), run.sessionId)
+      if (woke.ok) run.notified = true
+      else run.wakeError = woke.reason ?? 'wake-up refused'
+    } else if (notify === 'wake' && run.status !== 'cancelled') {
+      run.wakeError = 'this process has no run slot'
+    }
+
     this.emit(runId)
   }
 
@@ -205,4 +244,51 @@ export class WorkflowRuns {
     const run = this.runs.get(runId)
     if (run) this.deps.emitStatus(run)
   }
+}
+
+/** The model reads this in its next turn; keep it useful but bounded. */
+const WAKE_REPORT_MAX = 6000
+
+function outputText(run: WorkflowRunSummary): string {
+  const outputs = run.outputs ?? {}
+  const first = outputs.report ?? Object.values(outputs)[0]
+  if (typeof first === 'string') return first
+  if (first == null) return ''
+  try {
+    return JSON.stringify(first)
+  } catch {
+    return String(first)
+  }
+}
+
+function elapsedLabel(run: WorkflowRunSummary): string {
+  const end = run.endedAt ? Date.parse(run.endedAt) : NaN
+  const start = Date.parse(run.createdAt)
+  if (!Number.isFinite(end) || !Number.isFinite(start)) return '未知'
+  const seconds = Math.max(0, Math.round((end - start) / 1000))
+  if (seconds < 60) return `${seconds}s`
+  return `${Math.floor(seconds / 60)}m${seconds % 60}s`
+}
+
+function wakeMessage(run: WorkflowRunSummary): string {
+  const label = run.label || run.templateId || run.id
+  if (run.status === 'failed') {
+    return [
+      `[workflow] 任务失败：${label}`,
+      `原因：${run.error ?? '未知错误'}`,
+      '可在「任务」面板查看节点进度，必要时修正后重跑。',
+    ].join('\n')
+  }
+  const report = outputText(run)
+  const clipped =
+    report.length > WAKE_REPORT_MAX
+      ? `${report.slice(0, WAKE_REPORT_MAX)}\n…（已截断，完整内容在任务面板）`
+      : report
+  return [
+    `[explore] 代码探索完成：${label}`,
+    `状态：completed · 用时：${elapsedLabel(run)}`,
+    '报告：',
+    clipped || '（无输出）',
+    '（完整节点进度见「任务」面板；结论请用 code::map / rg 核实到 file:line。）',
+  ].join('\n')
 }

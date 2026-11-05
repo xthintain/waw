@@ -18,6 +18,14 @@ export interface ToolDefinition {
   source?: 'builtin' | 'mcp' | 'skill' | 'plugin'
   category?: string
   usage?: string
+  /**
+   * This tool's call may be suspended into a background task.
+   *
+   * Advertised so a client can offer "run in background" for the tools that can
+   * honour it, rather than guessing from the name. Only `shell::exec` sets it
+   * today; the field exists so the next one does not need a protocol change.
+   */
+  backgroundable?: boolean
 }
 
 /** Post-tool hook report (SyntaxGuard / LineCountGuard); always for UI, inject=true also appended into content for the model. */
@@ -35,6 +43,14 @@ export interface CallToolResult {
   content: Array<{ type: 'text'; text: string } | { type: 'json'; json: unknown }>
   isError?: boolean
   hooks?: ToolHookReport[]
+  /**
+   * The call was suspended into a background task instead of finishing.
+   *
+   * Structured rather than only embedded in the text: the runner copies the id
+   * onto both tool blocks so a client can show "background task" on the card
+   * without parsing the JSON body, which is capped and truncated.
+   */
+  task?: { id: string; status: string }
 }
 
 /** Session-level advertise switch, shared with `shell::disable` / `shell::enable`. */
@@ -165,6 +181,13 @@ export type StreamBlock =
       diff?: string
       /** The patch was longer than the cap and `diff` is a prefix of it. */
       diffTruncated?: boolean
+      /**
+       * This call was detached into a background task with this id.
+       *
+       * Present on BOTH the run and the done block: the task outlives the
+       * block, and the card must keep pointing at it after the turn settles.
+       */
+      taskId?: string
     }
   | { kind: 'close'; label?: string; stats?: CloseStats }
   | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }

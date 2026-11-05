@@ -10,6 +10,9 @@ export type Viewport = { width: number; height: number }
 
 export type PanelRect = { x: number; y: number; width: number; height: number }
 
+/** The size a panel opens at before the user drags it. */
+export type PanelSize = { width: number; height: number }
+
 export type PanelEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 
 export const PANEL_EDGES: PanelEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
@@ -46,11 +49,14 @@ function clampPosition(value: number, size: number, extent: number): number {
   return Math.min(Math.max(next, PANEL_MARGIN), upper)
 }
 
-export function defaultPanelRect(viewport: Viewport): PanelRect {
+export function defaultPanelRect(
+  viewport: Viewport,
+  preferred: PanelSize = { width: PANEL_DEFAULT_WIDTH, height: PANEL_DEFAULT_HEIGHT },
+): PanelRect {
   const { width, height } = track(viewport)
   const size = {
-    width: Math.min(PANEL_DEFAULT_WIDTH, width),
-    height: Math.min(PANEL_DEFAULT_HEIGHT, height),
+    width: Math.min(preferred.width, width),
+    height: Math.min(preferred.height, height),
   }
   return clampPanelRect(
     {

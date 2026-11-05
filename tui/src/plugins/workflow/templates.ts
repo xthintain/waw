@@ -13,6 +13,10 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import {
+  BUILTIN_TEMPLATES,
+  type BuiltinWorkflowTemplate,
+} from './builtin-templates.js'
 import type { WorkflowPrompt, WorkflowResources } from './types.js'
 
 export interface WorkflowTemplate {
@@ -23,6 +27,8 @@ export interface WorkflowTemplate {
   resources?: WorkflowResources
   createdAt: string
   updatedAt: string
+  /** Merged from the program's built-ins rather than read from a file. */
+  builtin?: boolean
 }
 
 export interface TemplateCreateInput {
@@ -56,9 +62,18 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 export class WorkflowTemplateStore {
   private readonly dir: string
+  private readonly builtins: readonly BuiltinWorkflowTemplate[]
 
-  constructor(configDir: string) {
+  constructor(
+    configDir: string,
+    builtins: readonly BuiltinWorkflowTemplate[] = BUILTIN_TEMPLATES,
+  ) {
     this.dir = join(configDir, 'workflows')
+    this.builtins = builtins
+  }
+
+  private builtinOf(id: string): WorkflowTemplate | null {
+    return this.builtins.find((template) => template.id === id) ?? null
   }
 
   async get(id: string): Promise<WorkflowTemplate | null> {
@@ -66,7 +81,7 @@ export class WorkflowTemplateStore {
     try {
       return parseTemplate(JSON.parse(await readFile(this.pathOf(id), 'utf8')))
     } catch {
-      return null
+      return this.builtinOf(id)
     }
   }
 
@@ -75,12 +90,22 @@ export class WorkflowTemplateStore {
     try {
       files = (await readdir(this.dir)).filter((f) => f.endsWith('.json'))
     } catch {
-      return []
+      files = []
     }
     const out: WorkflowTemplate[] = []
+    const shadowed = new Set<string>()
     for (const file of files) {
-      const t = await this.get(file.replace(/\.json$/, ''))
-      if (t) out.push(t)
+      const id = file.replace(/\.json$/, '')
+      const t = await this.get(id)
+      if (t) {
+        out.push(t)
+        shadowed.add(id)
+      }
+    }
+    // A stored file shadows the built-in of the same id; deleting it restores
+    // the built-in without the store ever writing a seed back to disk.
+    for (const template of this.builtins) {
+      if (!shadowed.has(template.id)) out.push({ ...template })
     }
     return out.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
   }
@@ -104,8 +129,12 @@ export class WorkflowTemplateStore {
   async update(id: string, patch: TemplateUpdateInput): Promise<WorkflowTemplate | null> {
     const existing = await this.get(id)
     if (!existing) return null
+    // Editing a built-in materialises it as a user file (a shadow). The stored
+    // copy is a normal template from then on: the builtin flag is not persisted.
+    const base = { ...existing }
+    delete base.builtin
     const next: WorkflowTemplate = {
-      ...existing,
+      ...base,
       ...(patch.name !== undefined ? { name: patch.name } : {}),
       ...(patch.description !== undefined ? { description: patch.description } : {}),
       ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),

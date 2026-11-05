@@ -1,6 +1,7 @@
 import type { PluginHub } from '../../plugin-hub/hub.js'
 import type { AppConfig } from '../../config/index.js'
 import type { ShellPolicyInput } from '../shell-policy.js'
+import type { TaskRegistry } from '../task-registry.js'
 
 /** Desktop-only ports — never import Nest / agent-service ports. */
 export type DesktopToolPorts = {
@@ -35,4 +36,9 @@ export type DesktopToolPorts = {
   models: {
     list(): Array<{ id: string; modelId: string; provider: string; active: boolean }>
   }
+  /**
+   * Background tasks. Absent in a host that has none, and then `shell::exec`
+   * keeps its old blocking behaviour rather than pretending to detach.
+   */
+  tasks?: TaskRegistry
 }

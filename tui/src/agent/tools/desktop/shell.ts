@@ -1,8 +1,10 @@
 import type { ToolRegistry } from '../../tool-registry.js'
+import { DEFAULT_TASKS } from '../../../config/index.js'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
 import { registerShellExecTool } from '../shell-exec.js'
 import { jsonResult, textResult } from '../_result.js'
 import { runShell } from '../../run-shell.js'
+import { execShellWithBudget } from '../shell-budget.js'
 import { SHELL_APPROVAL_REQUIRED, evaluateShellPolicy } from '../../shell-policy.js'
 import { resolveShellTarget } from '../../shell-target.js'
 import { resolvePathAgainstRoots } from '../resolve-path.js'
@@ -39,7 +41,16 @@ function sanitizeToolName(raw: string): string | null {
 }
 
 export function registerDesktopShellTools(registry: ToolRegistry, ports: DesktopToolPorts): void {
-  registerShellExecTool(registry, ports.shellPolicy)
+  // The budget runtime is handed in here, not read from the config inside the
+  // handler: a test can then register a shell with no tasks at all and keep the
+  // old blocking behaviour.
+  const runtime = ports.tasks
+    ? {
+        tasks: ports.tasks,
+        foregroundMs: (ports.config.tasks ?? DEFAULT_TASKS).foregroundMs,
+      }
+    : undefined
+  registerShellExecTool(registry, ports.shellPolicy, runtime)
 
   // Wrap shell::exec to inject proxy env when set — replace handler after register.
   const existing = registry.get('shell::exec')
@@ -94,14 +105,21 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
         env.NO_PROXY = proxy.noProxy
         env.no_proxy = proxy.noProxy
       }
-      const result = await runShell({
-        command,
-        cwd: cwd ?? ports.workspaceRoot,
-        timeoutMs,
-        signal: ctx.signal,
-        env,
-      })
-      return jsonResult(result, (result.exitCode ?? 1) !== 0)
+      // Same budget path as the unwrapped built-in: a proxy-enabled session must
+      // not lose the 2-minute detach that every other session has.
+      const { execution, isError } = await execShellWithBudget(
+        {
+          command,
+          cwd: cwd ?? ports.workspaceRoot,
+          ...(timeoutMs != null ? { timeoutMs } : {}),
+          background: args.background === true,
+          signal: ctx.signal,
+          ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
+          env,
+        },
+        runtime,
+      )
+      return { content: [{ type: 'text', text: JSON.stringify(execution, null, 2) }], isError }
     })
   }
 

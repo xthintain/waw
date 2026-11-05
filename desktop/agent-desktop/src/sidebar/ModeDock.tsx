@@ -13,6 +13,14 @@ export function ModeDock() {
         </div>
         <button
           type="button"
+          className="dock-tasks"
+          title="探索任务与后台 Run"
+          onClick={() => dispatch({ type: 'dialog', dialog: 'tasks' })}
+        >
+          任务
+        </button>
+        <button
+          type="button"
           className="dock-gear"
           aria-label="打开设置"
           onClick={() => dispatch({ type: 'dialog', dialog: 'settings' })}

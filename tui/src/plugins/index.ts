@@ -22,6 +22,7 @@ import { pursuitPlugin } from './pursuit/index.js'
 import { remotePlugin } from './remote/index.js'
 import { schedulerPlugin } from './scheduler/index.js'
 import { subagentPlugin } from './subagent/index.js'
+import { tasksPlugin } from './tasks/index.js'
 import { titlePlugin } from './title/index.js'
 import { workflowPlugin } from './workflow/index.js'
 
@@ -37,6 +38,7 @@ export const BUNDLED_PLUGINS: readonly BundledPlugin[] = [
   remotePlugin,
   schedulerPlugin,
   subagentPlugin,
+  tasksPlugin,
   titlePlugin,
   workflowPlugin,
 ]

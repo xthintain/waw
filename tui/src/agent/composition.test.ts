@@ -25,6 +25,7 @@ const cfg: AppConfig = {
   },
   shellPolicy: { whitelist: [], blacklist: ['del /s /q *'] },
   toolBlacklist: [],
+  tasks: { foregroundMs: 120_000, maxMs: 1_800_000 },
   plugins: { storePath: '/tmp/plugins.json', autoLoad: [], servers: [], disabledPlugins: [] },
 }
 

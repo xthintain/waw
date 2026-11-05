@@ -28,6 +28,7 @@ import type { ModuleHandle } from '../plugin/module-handle.js'
 import type { PluginModuleBridge } from '../plugin/module-bridge.js'
 import { toServerRow } from '../plugin/server-row.js'
 import type { ToolRegistry } from '../agent/tool-registry.js'
+import type { TaskRegistry } from '../agent/task-registry.js'
 import type { CallToolResult, ToolDefinition, ToolHandler } from '../agent/types.js'
 import type {
   BundledEmit,
@@ -106,6 +107,8 @@ export interface BundledRuntimeDeps {
     args: Record<string, unknown>,
     opts?: BundledToolCallOptions,
   ) => Promise<CallToolResult>
+  /** Background tasks, on a host that has a conversation to wake. */
+  tasks?: TaskRegistry
 }
 
 export interface BundledRuntime {
@@ -219,6 +222,7 @@ export function runBundledPlugins(deps: BundledRuntimeDeps): BundledRuntime {
       session: deps.session,
       mode: deps.mode,
       ...(deps.present ? { present: deps.present } : {}),
+      ...(deps.tasks ? { tasks: deps.tasks } : {}),
     }
 
     const modules: ModuleHandle = deps.moduleBridge.handle(plugin.name)

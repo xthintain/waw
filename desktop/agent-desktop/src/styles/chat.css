@@ -208,6 +208,179 @@
   cursor: default;
 }
 
+/* ---------- Plan：阶段分组与子项 ---------- */
+
+.plan-body {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.plan-stage {
+  display: grid;
+  gap: 2px;
+}
+
+.plan-stage-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.plan-stage-label {
+  color: var(--think-fg);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+
+.plan-stage-key {
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.plan-stage-actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.plan-todos {
+  max-height: none;
+  padding-left: 4px;
+}
+
+.plan-branches {
+  display: grid;
+  gap: 3px;
+  margin: 2px 0 2px 14px;
+  padding: 0 0 0 8px;
+  list-style: none;
+  border-left: 1px solid var(--border);
+}
+
+.plan-branch {
+  display: grid;
+  gap: 2px;
+}
+
+.plan-todo-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-glyph.as-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.plan-glyph.as-button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.plan-chip {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--faint);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.plan-row-action,
+.plan-mini {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--faint);
+  font: inherit;
+  font-size: 10px;
+  line-height: 16px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.plan-todo:hover .plan-row-action,
+.plan-todo:focus-within .plan-row-action,
+.plan-stage-head:hover .plan-mini,
+.plan-stage-head:focus-within .plan-mini {
+  opacity: 1;
+}
+
+.plan-row-action:hover,
+.plan-mini:hover {
+  border-color: var(--border);
+  color: var(--think-fg);
+}
+
+.plan-row-action.danger,
+.plan-mini.danger {
+  color: #b04a3f;
+}
+
+.plan-add-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0 2px 18px;
+}
+
+.plan-add-input {
+  min-width: 0;
+  flex: 1;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface, #fff);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+}
+
+.plan-add-row .plan-mini {
+  opacity: 1;
+}
+
+.plan-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.plan-foot-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.plan-toggle {
+  font-size: 11px;
+}
+
+.plan-toggle.danger {
+  color: #b04a3f;
+}
+
+.plan-error {
+  margin: 4px 0 0;
+  color: #b04a3f;
+  font-size: 11px;
+}
+
 .ctx-line {
   display: flex;
   align-items: baseline;

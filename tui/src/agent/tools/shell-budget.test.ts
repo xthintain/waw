@@ -1,0 +1,107 @@
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { TaskRegistry } from '../task-registry.js'
+import { execShellWithBudget, type ShellTaskRuntime } from './shell-budget.js'
+
+const posix = it.runIf(process.platform !== 'win32')
+let registries: TaskRegistry[] = []
+
+afterEach(() => {
+  for (const reg of registries) reg.dispose()
+  registries = []
+})
+
+async function runtime(foregroundMs: number): Promise<ShellTaskRuntime> {
+  const dir = await mkdtemp(join(tmpdir(), 'waw-budget-'))
+  const tasks = new TaskRegistry({ dir, wakeGraceMs: 20 })
+  registries.push(tasks)
+  return { tasks, foregroundMs }
+}
+
+async function until(cond: () => boolean, ms = 8_000): Promise<void> {
+  const started = Date.now()
+  while (!cond()) {
+    if (Date.now() - started > ms) throw new Error('condition not reached in time')
+    await new Promise((r) => setTimeout(r, 20))
+  }
+}
+
+describe('execShellWithBudget', () => {
+  it('runs a short command inline with no task', async () => {
+    const rt = await runtime(5_000)
+    const { execution, isError } = await execShellWithBudget(
+      {
+        command: process.platform === 'win32' ? 'Write-Output hi' : 'echo hi',
+        cwd: process.cwd(),
+        signal: new AbortController().signal,
+        sessionId: 's1',
+      },
+      rt,
+    )
+    expect(isError).toBe(false)
+    expect(execution.exitCode).toBe(0)
+    expect(execution.stdout).toContain('hi')
+    expect(execution.task).toBeUndefined()
+    expect(rt.tasks.list('s1')).toHaveLength(0)
+  }, 20_000)
+
+  posix('detaches when the budget expires instead of killing', async () => {
+    const rt = await runtime(200)
+    const started = Date.now()
+    const { execution, isError } = await execShellWithBudget(
+      { command: 'sleep 1; echo done', cwd: process.cwd(), signal: new AbortController().signal },
+      rt,
+    )
+    // The call returns at the budget, not at the process's end.
+    expect(Date.now() - started).toBeLessThan(900)
+    expect(isError).toBe(false)
+    expect(execution.timedOut).toBe(false)
+    expect(execution.task?.status).toBe('running')
+    expect(execution.hint).toContain('cmd::task')
+
+    const id = execution.task!.id
+    await until(() => rt.tasks.get(id)?.status === 'done')
+    expect(rt.tasks.get(id)?.exitCode).toBe(0)
+  }, 20_000)
+
+  posix('background:true detaches at once', async () => {
+    const rt = await runtime(60_000)
+    const started = Date.now()
+    const { execution } = await execShellWithBudget(
+      {
+        command: 'sleep 1',
+        cwd: process.cwd(),
+        signal: new AbortController().signal,
+        background: true,
+      },
+      rt,
+    )
+    expect(Date.now() - started).toBeLessThan(1_000)
+    expect(execution.task?.status).toBe('running')
+    expect(execution.foregroundMs).toBe(0)
+  }, 20_000)
+
+  posix('the model`s timeoutMs is the budget, and 0 detaches immediately', async () => {
+    const rt = await runtime(60_000)
+    const { execution } = await execShellWithBudget(
+      { command: 'sleep 1', cwd: process.cwd(), signal: new AbortController().signal, timeoutMs: 0 },
+      rt,
+    )
+    expect(execution.task?.status).toBe('running')
+    expect(execution.foregroundMs).toBe(0)
+  }, 20_000)
+
+  posix('without a runtime the timeout still kills', async () => {
+    const { execution, isError } = await execShellWithBudget({
+      command: 'sleep 5',
+      cwd: process.cwd(),
+      signal: new AbortController().signal,
+      timeoutMs: 150,
+    })
+    expect(execution.timedOut).toBe(true)
+    expect(execution.task).toBeUndefined()
+    expect(isError).toBe(true)
+  }, 20_000)
+})
