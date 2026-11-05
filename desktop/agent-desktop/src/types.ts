@@ -3,15 +3,7 @@ import type { BackgroundSelection, Scrim } from './plugin/types'
 
 export type Mode = 'standard' | 'focus'
 
-export type DialogKind =
-  | 'open'
-  | 'create'
-  | 'settings'
-  | 'model'
-  | 'remote'
-  | 'tasks'
-  | 'init'
-  | null
+export type DialogKind = 'open' | 'create' | 'settings' | 'model' | 'remote' | 'tasks' | null
 
 export type { BackgroundSelection, Scrim }
 

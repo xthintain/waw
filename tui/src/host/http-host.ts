@@ -77,7 +77,6 @@ import { cors, readJson, sendJson } from './http-io.js'
 import { handleRemoteRoutes } from './remote-routes.js'
 import { handleWorkflowRoutes, type WorkflowModuleApi } from './workflow-routes.js'
 import { handlePlanRoutes } from './plan-routes.js'
-import { handleInitRoutes } from './init-routes.js'
 import type { PlanService } from '../plugins/plan/service.js'
 import { handleAssetRoutes } from './asset-routes.js'
 import { handlePluginRoutes } from './plugin-routes.js'
@@ -248,11 +247,6 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   ) {
     return
   }
-
-  // ---- /init project scan ----------------------------------------------
-  // Read-only and capped; `/init` shows the result for confirmation before any
-  // model turn. Outside the workspace it refuses rather than scanning.
-  if (await handleInitRoutes(req, res, url, { workspaceRoot })) return
 
   if (req.method === 'POST' && path === '/reconfigure') {
     const body = (await readJson(req)) as ConfigPatch

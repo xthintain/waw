@@ -8,7 +8,6 @@ import type {
   TuiApplyLlmPatch,
   TuiCompactResult,
   TuiContextStats,
-  TuiInitScan,
   TuiLlmSnapshot,
   TuiModulesView,
   TuiProjectMeta,
@@ -458,31 +457,6 @@ export async function tuiPlanSetStatus(input: {
 }): Promise<TuiPlanMutationResult> {
   const r = await post<{ plan?: SessionPlan | null }>('/plan/status', input)
   return { ok: r.ok, plan: r.plan, message: r.message }
-}
-
-/**
- * Read-only project scan for `/init`. `null` means the host is unreachable (or
- * refused the path); an empty scan is a different, valid answer.
- */
-export async function tuiInitScan(
-  input: {
-    path?: string
-    depth?: number
-  } = {},
-): Promise<TuiInitScan | null> {
-  const query = new URLSearchParams()
-  if (input.path) query.set('path', input.path)
-  if (input.depth != null) query.set('depth', String(input.depth))
-  const suffix = query.size > 0 ? `?${query.toString()}` : ''
-  try {
-    const res = await fetch(`${BASE}/init/scan${suffix}`)
-    if (!res.ok) return null
-    const data = (await res.json()) as { ok?: boolean; scan?: unknown }
-    if (!data.ok || !data.scan || typeof data.scan !== 'object') return null
-    return data.scan as TuiInitScan
-  } catch {
-    return null
-  }
 }
 
 export async function tuiQueue(text: string, sessionId?: string): Promise<boolean> {

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { loadConfig } from '../../../config/index.js'
 import { createComposition } from '../../composition.js'
+import { clearSessionWorkspaces, setSessionWorkspace } from '../../remote-binding.js'
 import type { CallToolResult, ToolContext, ToolDefinition } from '../../types.js'
 
 function text(res: CallToolResult): string {
@@ -388,6 +389,20 @@ describe('desktop tool contracts match web-agent', () => {
     ).toMatchObject({ path: join(dir, 'next', 'x.txt') })
     // The old root must not receive the file.
     await expect(readFile(join(dir, 'x.txt'), 'utf8')).rejects.toThrow()
+  })
+
+  it('workspace::switch refuses a remotely bound conversation instead of lying', async () => {
+    const { c, ctx, dir } = await setup()
+    await mkdir(join(dir, 'next'), { recursive: true })
+    const remoteCtx = { ...ctx, sessionId: 'remote-session' }
+    setSessionWorkspace(remoteCtx.sessionId, { kind: 'remote', sshHost: 'host', root: '/srv/app' })
+    try {
+      const res = await c.executor.call('workspace::switch', { path: 'next' }, remoteCtx)
+      expect(res.isError).toBe(true)
+      expect(text(res)).toContain('ssh://host/srv/app')
+    } finally {
+      clearSessionWorkspaces()
+    }
   })
 
   it('fs::remove refuses the workspace root even with a trailing separator', async () => {

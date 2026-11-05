@@ -2,6 +2,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { basename, isAbsolute, resolve } from 'node:path'
 import type { ToolRegistry } from '../../tool-registry.js'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
+import { getSessionWorkspace } from '../../remote-binding.js'
 import { resolvePathAgainstRoots } from '../resolve-path.js'
 import { jsonResult, textResult } from '../_result.js'
 
@@ -24,7 +25,7 @@ export function registerDesktopWorkspaceTools(
     {
       name: 'workspace::switch',
       description:
-        '切换工作区根目录。desktop 模式直接切换当前会话的执行根；目标必须是已存在的目录。',
+        '切换本机工作区根目录；目标必须是已存在的目录。绑定远程工作区的会话不能切换（会明确报错），直接在远程根内操作。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -49,7 +50,16 @@ export function registerDesktopWorkspaceTools(
       source: 'builtin',
       category: 'workspace',
     },
-    async (args) => {
+    async (args, ctx) => {
+      // A remote conversation's shell/fs tools ignore the local root: pretending
+      // to switch would report success while every later call still ran remotely.
+      const bound = getSessionWorkspace(ctx.sessionId)
+      if (bound) {
+        return textResult(
+          `当前会话绑定远程工作区 ssh://${bound.sshHost}${bound.root}；workspace::switch 只切换本机根，无法改变远程绑定。请直接在这个远程工作区里操作，或由用户切换/清除项目后再试。`,
+          true,
+        )
+      }
       const pathRaw = String(args.path ?? '').trim()
       const targetWorkspaceId = String(args.workspaceId ?? '').trim()
       if (!pathRaw && !targetWorkspaceId) return textResult('path or workspaceId is required', true)

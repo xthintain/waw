@@ -2,6 +2,7 @@ import { isReasoningEffort, REASONING_EFFORT_USAGE } from '../llm/reasoning'
 import {
   btwExpanded,
   goalInstruction,
+  initInstruction,
   loopScheduleInstruction,
   loopUsageMessage,
 } from './instructions'
@@ -135,6 +136,16 @@ export const TUI_SLASH_COMMANDS: SlashCommandDef[] = [
     argPlaceholder: 'list',
   },
   {
+    name: 'init',
+    prefix: '/',
+    description: '项目认知：让模型自行只读梳理当前工作区',
+    usage: '/init [想了解的指定部分]',
+    category: 'builtin',
+    implemented: true,
+    argsRequired: false,
+    argPlaceholder: 'agent-service',
+  },
+  {
     name: 'config',
     prefix: '/',
     description: '打开设置',
@@ -221,10 +232,7 @@ function dispatchLiveExtra(n: string, args: string): TuiSlashResult {
       }
       const kindMatch = /^(project|feature|problem)\s+(.+)$/i.exec(trimmed)
       const kindHint = kindMatch?.[1]?.toLowerCase() as
-        | 'project'
-        | 'feature'
-        | 'problem'
-        | undefined
+        'project' | 'feature' | 'problem' | undefined
       return {
         kind: 'plan-create',
         objective: kindMatch ? kindMatch[2]!.trim() : trimmed,
@@ -307,6 +315,8 @@ export function dispatchTuiSlash(
       }
       return { kind: 'workflow', action }
     }
+    case 'init':
+      return { kind: 'expand', command: 'init', prompt: initInstruction(args.trim()) }
     case 'config':
       return { kind: 'open_settings', section: '通用' }
     case 'model':

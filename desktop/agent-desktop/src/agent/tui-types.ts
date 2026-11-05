@@ -486,32 +486,3 @@ export type TuiTaskOutput = {
   bytesErr: number
   logTruncated: boolean
 }
-
-export type TuiInitIoKind = 'read_file' | 'write_file' | 'network' | 'db' | 'shell'
-
-/**
- * `/init/scan` 的返回结果（`tui/src/host/init-scan.ts` 的镜像）。
- *
- * 这是**抽样**清单：服务端有文件/模块/读写点上限，`truncated` 为真时面板
- * 必须明示；模型拿到 prompt 后会自行用 code::map / rg 复核。
- */
-export type TuiInitScan = {
-  root: string
-  scannedAt: string
-  categories: Array<{ name: string; dirs: number; files: number }>
-  modules: Array<{
-    path: string
-    language: string
-    entry: boolean
-    exports: string[]
-    imports: string[]
-  }>
-  ioPoints: Array<{
-    kind: TuiInitIoKind
-    file: string
-    line: number
-    snippet: string
-  }>
-  manifests: Array<{ path: string; name?: string; scripts?: string[] }>
-  truncated: boolean
-}

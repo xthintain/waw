@@ -14,6 +14,7 @@ import { sessionOwnsRun, useDesktop } from '../store'
 import { AttachmentChips } from './AttachmentChips'
 import { ContextCard } from './ContextCard'
 import { ParallelCards } from './ParallelCard'
+import { UserMessage } from './UserMessage'
 import { GoalStatusBar } from './GoalStatusBar'
 import { PlanPanel } from './PlanPanel'
 import { ResponseCard } from './ResponseCard'
@@ -169,7 +170,7 @@ export function Transcript() {
                       {message.attachments?.length ? (
                         <AttachmentChips items={message.attachments} />
                       ) : null}
-                      <p className="user">{message.text}</p>
+                      <UserMessage text={message.text} />
                     </div>
                   </UiSlot>
                 ) : (

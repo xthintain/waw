@@ -372,9 +372,13 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             return
           }
           if (tui.kind === 'expand') {
-            // The web dispatcher's `/loop`, `/btw`, `/subagent` and objective
-            // form of `/goal` are prompt expansions: hand them to the run.
+            // `/loop`, `/btw`, `/subagent`, `/init` and the objective form of
+            // `/goal` are prompt expansions: hand them straight to the run.
+            // Falling through would hit the "not wired" reply below.
             text = tui.prompt
+            if (tuiLiveRef.current) startTui(session.id, text, staged)
+            else startDemo(session.id, stepsForDraft(text))
+            return
           }
           if (tui.kind === 'goal') {
             if (tui.action === 'get') {
@@ -515,11 +519,6 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
           if (tui.kind === 'explore') {
             dispatch({ type: 'draft', sessionId: session.id, draft: '' })
             dispatch({ type: 'dialog', dialog: 'tasks', topic: tui.topic })
-            return
-          }
-          if (tui.kind === 'init') {
-            dispatch({ type: 'draft', sessionId: session.id, draft: '' })
-            dispatch({ type: 'dialog', dialog: 'init', topic: tui.scope })
             return
           }
           if (tui.kind === 'open_settings') {

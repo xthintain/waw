@@ -51,6 +51,34 @@ export function goalInstruction(objective: string): string {
   ].join('\n')
 }
 
+/**
+ * `/init` is a model task, not a host scan dialog.
+ *
+ * The old panel scanned the host process's local root, which is the wrong tree
+ * for a remotely bound conversation. The model's own fs/shell tools always run
+ * against the conversation's effective workspace (local or remote), so the
+ * instruction asks it to gather the structure itself instead of trusting a
+ * possibly unrelated snapshot.
+ */
+export function initInstruction(scope: string): string {
+  const target = scope.trim() || '未指定：先给出目录全貌，再挑 2–3 条主链路深入。'
+  return [
+    '# /init — 只读认知梳理',
+    '',
+    `关注范围：${target}`,
+    '',
+    '请对**当前工作区**做一次只读梳理。',
+    '',
+    '要求：',
+    '- 自己用 fs::list_dir、fs::read_file、shell::exec（rg --files、sed、wc）获取结构与关键文件，',
+    '  不要等待或假设宿主扫描结果。',
+    '- 只读：不得写文件、改 git、安装依赖或部署。',
+    '- 以工具实际给出的工作区根为准（远程会话就在远端），不要切换到别的目录。',
+    '- 输出：项目概览、目录分类、核心模块与入口、关键读写点、2–3 条主链路、风险与未验证项。',
+    '- 总长控制在 120 行以内；没有读到证据的地方标注「未验证」，不要补全猜测。',
+  ].join('\n')
+}
+
 export function btwExpanded(question: string): string {
   return [
     '# /btw — 旁路提问（不中断主任务上下文）',

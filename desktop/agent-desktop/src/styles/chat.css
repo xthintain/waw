@@ -510,6 +510,24 @@
   max-width: none;
 }
 
+/* 用户消息默认只展示前 200 字；展开/收起是气泡外的一条轻量文字。 */
+.user-more {
+  align-self: flex-end;
+  margin: 0 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.user-more:hover {
+  color: var(--fg);
+  text-decoration: underline;
+}
+
 .user-turn .attachment-chips {
   justify-content: flex-end;
 }
@@ -774,4 +792,3 @@
   font-size: 15px;
   white-space: pre-wrap;
 }
-

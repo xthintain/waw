@@ -3,15 +3,23 @@
 > 2026-11-05 · 状态：**待确认**（Q74 计划先行）  
 > 目标表面：`desktop/agent-desktop`（UI）+ `tui`（host / 内置插件）。web 运行时只保证数据兼容，不在本轮改造范围。
 
+> **2026-11-05 修订（已落地）：`/init` 改为模型驱动，不再有确认面板。**
+>
+> 原因：面板扫描的是**宿主进程**的 `workspaceRoot`，与「当前会话实际绑定的工作区」可能是两个目录（远程 `ssh://` 会话尤其如此）。实测中用户在 `/init` 面板里勾选的是本机 `tui/`，随后模型却在远程 `SVCFusion` 上执行——面板给出的「项目认知」和目标工作区根本不是同一份，这正是「工作区混乱」的直接来源。由用户挑选扫描范围，本身也违背「模型自己获取信息」的定位。
+>
+> 现行为：`/init [关注范围]` 在 `desktop/agent-desktop/src/slash/tui-commands.ts` 直接展开为 `initInstruction()` 的只读 prompt（`src/slash/instructions.ts`），立即进入 run；模型用 `fs::list_dir` / `fs::read_file` / `shell::exec`（`rg --files`、`sed`、`wc`）在**会话真实工作区**里自行梳理，只读、不写文件、不改 git、不装依赖、不部署。删除物：`overlays/InitPanel.tsx`、`overlays/init-panel.css`、`slash/init-instruction.ts`（含单测）、`tui/src/host/init-routes.ts`、`tui/src/host/init-scan.ts`（含单测）、`DialogKind` 的 `'init'`、ui-slot `dialog.init`、跨端类型 `TuiInitScan`。
+>
+> 下文第 1 节保留原始设计，仅作历史对照；以本节为准。
+
 ---
 
 ## 0. TL;DR
 
-| 特性        | 落点                                                                                  | 关键机制                                                                 |
-| ----------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `/init`     | desktop slash + overlay；host `GET /init/scan`                                        | 宿主只读扫描 → 分类/模块/符号/读写点 → 用户勾选确认 → 结构化 prompt 交给模型 |
-| explore     | workflow 插件内置模板（`explore` / `explore-quick`）+ 任务面板                        | Run 完成 → `host.wake()`；会话忙则进 `ActionQueue` 排队，空闲则直接起跑   |
-| Plan 子任务 | shared-types 可选字段 + plan 插件 `add_todo` + host `/plan/*` + PlanPanel 阶段分组/嵌套 | 不迁移存储；`parentId` / `kind:'group'` 表达“子计划 / 子任务”              |
+| 特性        | 落点                                                                                    | 关键机制                                                                     |
+| ----------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `/init`     | desktop slash + overlay；host `GET /init/scan`                                          | 宿主只读扫描 → 分类/模块/符号/读写点 → 用户勾选确认 → 结构化 prompt 交给模型 |
+| explore     | workflow 插件内置模板（`explore` / `explore-quick`）+ 任务面板                          | Run 完成 → `host.wake()`；会话忙则进 `ActionQueue` 排队，空闲则直接起跑      |
+| Plan 子任务 | shared-types 可选字段 + plan 插件 `add_todo` + host `/plan/*` + PlanPanel 阶段分组/嵌套 | 不迁移存储；`parentId` / `kind:'group'` 表达“子计划 / 子任务”                |
 
 统一原则：
 
@@ -117,19 +125,19 @@ export function buildInitPrompt(input: {
 
 ### 1.5 涉及文件
 
-| 文件                                                   | 变更                                         |
-| ------------------------------------------------------ | -------------------------------------------- |
-| `tui/src/host/init-scan.ts`                            | 新增：纯扫描                                 |
-| `tui/src/host/init-routes.ts`                          | 新增：`GET /init/scan`                       |
-| `tui/src/host/http-host.ts`                            | 接线路由                                     |
-| `desktop/agent-desktop/src/overlays/InitPanel.tsx`     | 新增：确认面板                               |
-| `desktop/agent-desktop/src/overlays/init-panel.css`    | 新增：样式（在 `overlays.css` 按归属插入）   |
-| `desktop/agent-desktop/src/slash/init-instruction.ts`  | 新增：prompt 构造（纯函数）                  |
-| `desktop/agent-desktop/src/slash/tui-commands.ts`      | 新增 `init` 命令与 `{kind:'init'}`           |
-| `desktop/agent-desktop/src/store/api.ts`               | 处理 `init` 结果（打开面板 / 排队发送）      |
-| `desktop/agent-desktop/src/components/Dialogs.tsx`     | 挂载新 dialog                                |
-| `desktop/agent-desktop/src/agent/tui-bridge.ts`        | `tuiInitScan()`                              |
-| `docs/tui.md`（如适用）                                | 记录 `/init` 与扫描接口                      |
+| 文件                                                  | 变更                                       |
+| ----------------------------------------------------- | ------------------------------------------ |
+| `tui/src/host/init-scan.ts`                           | 新增：纯扫描                               |
+| `tui/src/host/init-routes.ts`                         | 新增：`GET /init/scan`                     |
+| `tui/src/host/http-host.ts`                           | 接线路由                                   |
+| `desktop/agent-desktop/src/overlays/InitPanel.tsx`    | 新增：确认面板                             |
+| `desktop/agent-desktop/src/overlays/init-panel.css`   | 新增：样式（在 `overlays.css` 按归属插入） |
+| `desktop/agent-desktop/src/slash/init-instruction.ts` | 新增：prompt 构造（纯函数）                |
+| `desktop/agent-desktop/src/slash/tui-commands.ts`     | 新增 `init` 命令与 `{kind:'init'}`         |
+| `desktop/agent-desktop/src/store/api.ts`              | 处理 `init` 结果（打开面板 / 排队发送）    |
+| `desktop/agent-desktop/src/components/Dialogs.tsx`    | 挂载新 dialog                              |
+| `desktop/agent-desktop/src/agent/tui-bridge.ts`       | `tuiInitScan()`                            |
+| `docs/tui.md`（如适用）                               | 记录 `/init` 与扫描接口                    |
 
 ---
 
@@ -240,21 +248,21 @@ resources = { ...template.resources, ...(body.resources ?? {}) }
 
 ### 2.4 涉及文件
 
-| 文件                                                        | 变更                                        |
-| ----------------------------------------------------------- | ------------------------------------------- |
-| `tui/src/plugins/workflow/builtin-templates.ts`             | 新增：两张内置图 + 三段 system prompt       |
-| `tui/src/plugins/workflow/templates.ts`                     | 内置模板合并 / shadow / `builtin` 标记      |
-| `tui/src/plugins/workflow/types.ts`                         | `WorkflowResources.notify`、run 摘要字段    |
-| `tui/src/plugins/workflow/runs.ts`                          | 终态唤醒 + 记录结果                         |
-| `tui/src/plugins/workflow/tools.ts`                         | `workflow::explore` 工具                    |
-| `tui/src/plugins/workflow/index.ts`                         | 注入 `wake`                                 |
-| `tui/src/host/workflow-routes.ts`                           | resources 合并；透传 notify                 |
-| `desktop/agent-desktop/src/main/TasksPanel.tsx`             | 新增：任务面板                              |
-| `desktop/agent-desktop/src/styles/tasks.css`                | 新增：样式                                  |
-| `desktop/agent-desktop/src/agent/workflow-run-store.ts`     | 查询辅助（按会话、活跃计数）                |
-| `desktop/agent-desktop/src/agent/tui-bridge.ts`             | 已存在 run 接口，补 notify 参数             |
-| `desktop/agent-desktop/src/sidebar/ModeDock.tsx`            | “任务”入口                                  |
-| `desktop/agent-desktop/src/slash/tui-commands.ts`           | `/explore [topic]`                          |
+| 文件                                                    | 变更                                     |
+| ------------------------------------------------------- | ---------------------------------------- |
+| `tui/src/plugins/workflow/builtin-templates.ts`         | 新增：两张内置图 + 三段 system prompt    |
+| `tui/src/plugins/workflow/templates.ts`                 | 内置模板合并 / shadow / `builtin` 标记   |
+| `tui/src/plugins/workflow/types.ts`                     | `WorkflowResources.notify`、run 摘要字段 |
+| `tui/src/plugins/workflow/runs.ts`                      | 终态唤醒 + 记录结果                      |
+| `tui/src/plugins/workflow/tools.ts`                     | `workflow::explore` 工具                 |
+| `tui/src/plugins/workflow/index.ts`                     | 注入 `wake`                              |
+| `tui/src/host/workflow-routes.ts`                       | resources 合并；透传 notify              |
+| `desktop/agent-desktop/src/main/TasksPanel.tsx`         | 新增：任务面板                           |
+| `desktop/agent-desktop/src/styles/tasks.css`            | 新增：样式                               |
+| `desktop/agent-desktop/src/agent/workflow-run-store.ts` | 查询辅助（按会话、活跃计数）             |
+| `desktop/agent-desktop/src/agent/tui-bridge.ts`         | 已存在 run 接口，补 notify 参数          |
+| `desktop/agent-desktop/src/sidebar/ModeDock.tsx`        | “任务”入口                               |
+| `desktop/agent-desktop/src/slash/tui-commands.ts`       | `/explore [topic]`                       |
 
 ---
 
@@ -306,11 +314,11 @@ api.modules.declare({
 
 新增 `tui/src/host/plan-routes.ts`：
 
-| 方法   | 路径           | 请求                                                       | 返回               |
-| ------ | -------------- | ---------------------------------------------------------- | ------------------ |
-| `GET`  | `/plan`        | `?sessionId=`                                              | `{ ok, plan }`     |
-| `POST` | `/plan/todo`   | `{ sessionId, op:'add'\|'update'\|'delete', … }`           | `{ ok, plan }`     |
-| `POST` | `/plan/status` | `{ sessionId, status:'active'\|'paused'\|'done'\|'cleared' }` | `{ ok, plan }`  |
+| 方法   | 路径           | 请求                                                          | 返回           |
+| ------ | -------------- | ------------------------------------------------------------- | -------------- |
+| `GET`  | `/plan`        | `?sessionId=`                                                 | `{ ok, plan }` |
+| `POST` | `/plan/todo`   | `{ sessionId, op:'add'\|'update'\|'delete', … }`              | `{ ok, plan }` |
+| `POST` | `/plan/status` | `{ sessionId, status:'active'\|'paused'\|'done'\|'cleared' }` | `{ ok, plan }` |
 
 模块关闭时返回 503（与 `/workflow/*` 一致），不伪装成空计划。UI 收到响应后 `syncPlanFromServer`；同时插件照常广播 `plan_updated`，其他客户端也能对齐。
 
@@ -329,20 +337,20 @@ api.modules.declare({
 
 ### 3.5 涉及文件
 
-| 文件                                                       | 变更                                    |
-| ---------------------------------------------------------- | --------------------------------------- |
-| `packages/shared-types/src/session.ts`                     | `parentId` / `kind` 可选字段            |
-| `tui/src/plugins/plan-goal/store.ts`                       | 同步类型                                |
-| `tui/src/plugins/plan/mutations.ts`                        | 新增：嵌套/推进/级联/分组推导           |
-| `tui/src/plugins/plan/tools.ts`                            | 复用 mutations；新增 `add_todo`         |
-| `tui/src/plugins/plan/index.ts`                            | 声明模块 api                            |
-| `tui/src/host/plan-routes.ts`                              | 新增：UI 编辑接口                       |
-| `tui/src/host/http-host.ts`                                | 接线路由                                |
-| `desktop/agent-desktop/src/main/PlanPanel.tsx`             | 阶段分组 / 嵌套 / 行内新增              |
-| `desktop/agent-desktop/src/lib/plan-tree.ts`               | 新增：树与阶段纯逻辑                    |
-| `desktop/agent-desktop/src/slash/plan-store.ts`            | `applyPlanSnapshot()`                   |
-| `desktop/agent-desktop/src/agent/tui-bridge.ts`            | `tuiPlanAddTodo` / `tuiPlanUpdateTodo` 等 |
-| `desktop/agent-desktop/src/styles/chat.css`                | 嵌套、阶段头、行内输入样式              |
+| 文件                                            | 变更                                      |
+| ----------------------------------------------- | ----------------------------------------- |
+| `packages/shared-types/src/session.ts`          | `parentId` / `kind` 可选字段              |
+| `tui/src/plugins/plan-goal/store.ts`            | 同步类型                                  |
+| `tui/src/plugins/plan/mutations.ts`             | 新增：嵌套/推进/级联/分组推导             |
+| `tui/src/plugins/plan/tools.ts`                 | 复用 mutations；新增 `add_todo`           |
+| `tui/src/plugins/plan/index.ts`                 | 声明模块 api                              |
+| `tui/src/host/plan-routes.ts`                   | 新增：UI 编辑接口                         |
+| `tui/src/host/http-host.ts`                     | 接线路由                                  |
+| `desktop/agent-desktop/src/main/PlanPanel.tsx`  | 阶段分组 / 嵌套 / 行内新增                |
+| `desktop/agent-desktop/src/lib/plan-tree.ts`    | 新增：树与阶段纯逻辑                      |
+| `desktop/agent-desktop/src/slash/plan-store.ts` | `applyPlanSnapshot()`                     |
+| `desktop/agent-desktop/src/agent/tui-bridge.ts` | `tuiPlanAddTodo` / `tuiPlanUpdateTodo` 等 |
+| `desktop/agent-desktop/src/styles/chat.css`     | 嵌套、阶段头、行内输入样式                |
 
 ---
 

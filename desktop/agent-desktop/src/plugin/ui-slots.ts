@@ -91,7 +91,6 @@ export const UI_SLOT_IDS = [
   'dialog.model',
   'dialog.remote',
   'dialog.tasks',
-  'dialog.init',
   'dialog.folder-browser',
   'background-tasks',
   'settings',

@@ -22,4 +22,3 @@
 @import './overlays/parallel.css';
 /* 后台 shell 任务面板：与上面的工作流「任务」面板并存，类名独立（.bgt-*） */
 @import './overlays/background-tasks.css';
-@import './overlays/init-panel.css';
