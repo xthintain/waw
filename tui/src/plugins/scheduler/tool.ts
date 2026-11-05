@@ -13,12 +13,45 @@ import type { CallToolResult, ToolContext, ToolDefinition, ToolHandler } from '.
 
 export const SCHEDULER_TOOL_NAME = 'cmd::scheduler'
 
+/** `2026-11-06 09:30[:00]` reads as the user's local wall clock. */
+const LOCAL_TIME = /^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/
+
+/**
+ * Parse the time a scheduled task should fire.
+ *
+ * ISO 8601 with an offset is unambiguous and preferred; `2026-11-06 09:30` is
+ * what a person (and often the model) writes for "明天九点半", and `Date.parse`
+ * alone would reject it — so it is read as LOCAL time, the clock the user set.
+ */
+export function parseRunAt(raw: string): number | null {
+  const text = raw.trim()
+  if (!text) return null
+  if (/^\d+$/.test(text)) {
+    const ms = Number(text)
+    return Number.isFinite(ms) ? ms : null
+  }
+  const local = LOCAL_TIME.exec(text)
+  if (local) {
+    const [, y, mo, d, h, mi, s] = local
+    return new Date(
+      Number(y),
+      Number(mo) - 1,
+      Number(d),
+      Number(h),
+      Number(mi),
+      s ? Number(s) : 0,
+    ).getTime()
+  }
+  const ms = Date.parse(text)
+  return Number.isFinite(ms) ? ms : null
+}
+
 export function schedulerDefinition(): ToolDefinition {
   return {
     name: SCHEDULER_TOOL_NAME,
     category: 'cmd',
     description:
-      '设置定时器与目标任务：到时间自动唤醒创建任务的会话执行目标任务。action=schedule（默认）登记定时任务；action=cancel 取消；action=list 列出当前定时任务。到点若该会话已有运行中的对话，任务会自动入队排队（绝不覆盖、不丢失），等当前对话处理完再执行。desktop 在 TUI host 进程内用定时器实现，host 关闭后不再触发。',
+      '设置定时任务：到指定时间自动唤醒创建任务的会话执行目标任务。action=schedule（默认）登记；action=cancel 取消；action=list 列出（含已触发/已取消的历史）。到点若该会话已有运行中的对话，任务会自动入队排队（绝不覆盖、不丢失），等当前对话处理完再执行。桌面端的定时任务落盘保存：关掉应用后仍保留，重启后未到期的继续计时、错过的补跑一次并标注。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -31,7 +64,7 @@ export function schedulerDefinition(): ToolDefinition {
         runAt: {
           type: 'string',
           description:
-            'ISO 8601 触发时间（如 2026-08-29T13:30:00+08:00）或 epoch 毫秒字符串。与 delayMs 二选一。',
+            '触发时间：ISO 8601（2026-11-06T09:30:00+08:00）、本地时间（2026-11-06 09:30，按用户所在时区）或 epoch 毫秒字符串。与 delayMs 二选一。',
         },
         delayMs: {
           type: 'number',
@@ -39,14 +72,14 @@ export function schedulerDefinition(): ToolDefinition {
         },
         intervalMs: {
           type: 'number',
-          description: '重复间隔毫秒（可选；缺省一次性任务）。',
+          description: '重复间隔毫秒（可选；缺省一次性任务。86400000 = 每天）。',
         },
         task: { type: 'string', description: '到点唤醒对话执行的目标任务描述。' },
       },
       required: [],
     },
     usage:
-      '设置定时器与目标任务：每次到时间自动唤醒创建任务的会话执行目标任务。到点若该会话有 run 在跑则入队排队、绝不覆盖。action=schedule/cancel/list。desktop 为进程内定时器，host 关闭即失效。',
+      '设置定时任务：到时间自动唤醒创建任务的会话执行目标任务。到点若该会话有 run 在跑则入队排队、绝不覆盖。action=schedule/cancel/list。桌面端落盘、重启保留；CLI 为进程内，退出即失效。',
     source: 'builtin',
   }
 }
@@ -67,7 +100,10 @@ export function schedulerHandler(jobs: Scheduler): ToolHandler {
     }
     if (action === 'list') {
       const listed = jobs.list()
-      return jsonResult({ action: 'list', count: listed.length, jobs: listed })
+      // `count` includes history (fired/cancelled); `pending` is what will still
+      // fire. A model asking "what did I schedule" wants the second number.
+      const pending = listed.filter((job) => job.status === 'scheduled').length
+      return jsonResult({ action: 'list', count: listed.length, pending, jobs: listed })
     }
     const task = String(args.task ?? '').trim()
     if (!task) return textResult('scheduler: task required', true)
@@ -75,12 +111,14 @@ export function schedulerHandler(jobs: Scheduler): ToolHandler {
     if (typeof args.delayMs === 'number' && args.delayMs > 0) {
       runAt = Date.now() + args.delayMs
     } else if (typeof args.runAt === 'string' && args.runAt.trim()) {
-      const raw = args.runAt.trim()
-      const ms = /^\d+$/.test(raw) ? Number(raw) : Date.parse(raw)
-      if (!Number.isFinite(ms)) {
-        return textResult('scheduler: 无法解析 runAt，需 ISO 8601 或 epoch ms', true)
+      const parsed = parseRunAt(args.runAt)
+      if (parsed === null) {
+        return textResult(
+          'scheduler: 无法解析 runAt，需 ISO 8601、本地时间（2026-11-06 09:30）或 epoch ms',
+          true,
+        )
       }
-      runAt = ms
+      runAt = parsed
     }
     if (runAt === undefined) {
       return textResult('scheduler: 需要 task + runAt(ISO/epoch) 或 delayMs', true)

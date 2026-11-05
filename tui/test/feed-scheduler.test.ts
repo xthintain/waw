@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AppConfig } from '../src/config/index.js'
 import type { Scheduler } from '../src/agent/scheduler.js'
+import { saveSession, newSessionId } from '../src/local/history.js'
 import { kernelFeed } from '../src/feed/feed.js'
 import type { AgentEvent } from '../src/feed/events.js'
 
@@ -85,7 +86,7 @@ describe('kernelFeed × scheduler', () => {
     await feed.dispose!()
   })
 
-  it('skips a job aimed at a session that is not loaded, and says why', async () => {
+  it('does not invent a conversation for a session id with no file', async () => {
     const { feed } = await setup()
     feed.newSession!()
     let ran = false
@@ -99,11 +100,37 @@ describe('kernelFeed × scheduler', () => {
     })
     await new Promise((r) => setTimeout(r, 120))
     off()
+    // The wake-up tries to load that id; with nothing on disk there is no
+    // transcript to continue, so no run starts — and never one in the active
+    // conversation, which would answer a task meant for another chat.
     expect(ran).toBe(false)
     expect(job.status).toBe('fired')
-    // Running it would create a transcript from the wake-up alone and overwrite
-    // whatever that session already holds on disk, so it is refused instead.
-    expect(job.note).toContain('not loaded')
+    await feed.dispose!()
+  })
+
+  it('loads an unopened conversation from disk and wakes it there', async () => {
+    const { feed, dir } = await setup()
+    const stored = newSessionId()
+    await saveSession(join(dir, '.waw'), {
+      meta: {
+        id: stored,
+        title: 'closed yesterday',
+        createdAt: Date.now() - 60_000,
+        updatedAt: Date.now() - 60_000,
+        workspaceRoot: dir,
+      },
+      messages: [],
+      blocks: [],
+    })
+    // Not loaded in this process — exactly the state after a host restart.
+    expect(feed.hasSession!(stored)).toBe(false)
+    feed.newSession!()
+
+    const started = waitFor(feed, (e) => e.type === 'state' && e.state === 'run')
+    jobs(feed).schedule({ task: 'nightly check', delayMs: 20, sessionId: stored })
+    const event = await started
+    expect(event.sessionId).toBe(stored)
+    feed.cancel(stored)
     await feed.dispose!()
   })
 

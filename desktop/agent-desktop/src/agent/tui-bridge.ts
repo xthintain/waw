@@ -12,6 +12,7 @@ import type {
   TuiModulesView,
   TuiProjectMeta,
   TuiRunTarget,
+  TuiSchedulerJob,
   TuiServerRow,
   TuiSessionMeta,
   TuiSkillInstallResult,
@@ -941,4 +942,39 @@ export async function tuiKillTask(
 ): Promise<{ ok: boolean; task?: TuiTaskSummary; message?: string }> {
   const r = await post<{ task?: TuiTaskSummary }>('/tasks/kill', { taskId })
   return { ok: r.ok, task: r.task, message: r.message }
+}
+
+// ---- scheduled tasks --------------------------------------------------------
+// The schedule lives in the host's `scheduler` module and is persisted there.
+// `null` from a read means the host is unreachable or the module is off; a
+// failed cancel returns the row's real status (200) or says why (404).
+
+export async function tuiFetchSchedules(sessionId?: string): Promise<TuiSchedulerJob[] | null> {
+  const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''
+  try {
+    const res = await fetch(`${BASE}/schedules${query}`)
+    if (!res.ok) return null
+    const data = (await res.json()) as { ok?: boolean; jobs?: unknown }
+    if (!data.ok || !Array.isArray(data.jobs)) return null
+    return data.jobs as TuiSchedulerJob[]
+  } catch {
+    return null
+  }
+}
+
+export async function tuiCreateSchedule(input: {
+  task: string
+  runAt: number
+  intervalMs?: number
+  sessionId?: string
+}): Promise<{ ok: boolean; job?: TuiSchedulerJob; message?: string }> {
+  const r = await post<{ job?: TuiSchedulerJob }>('/schedules', input)
+  return { ok: r.ok, job: r.job, message: r.message }
+}
+
+export async function tuiCancelSchedule(
+  id: string,
+): Promise<{ ok: boolean; removed?: boolean; job?: TuiSchedulerJob; message?: string }> {
+  const r = await post<{ removed?: boolean; job?: TuiSchedulerJob }>('/schedules/cancel', { id })
+  return { ok: r.ok, removed: r.removed, job: r.job, message: r.message }
 }

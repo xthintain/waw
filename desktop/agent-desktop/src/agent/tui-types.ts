@@ -502,3 +502,29 @@ export type TuiTaskOutput = {
   bytesErr: number
   logTruncated: boolean
 }
+
+/**
+ * A scheduled task, as the host's `Scheduler` reports it.
+ *
+ * Mirrors `tui/src/agent/scheduler.ts`: `runAt`/`firedAt`/`cancelledAt` are epoch
+ * ms (JSON has no dates), and `note`/`lastError` carry the host's reason when a
+ * firing did not reach its conversation. `restored` marks a row re-armed from
+ * the persisted file after a host restart.
+ */
+export type TuiSchedulerJobStatus = 'scheduled' | 'fired' | 'cancelled'
+
+export type TuiSchedulerJob = {
+  id: string
+  task: string
+  runAt: number
+  intervalMs?: number
+  sessionId?: string
+  status: TuiSchedulerJobStatus
+  createdAt: number
+  firedAt?: number
+  cancelledAt?: number
+  fireCount?: number
+  lastError?: string
+  note?: string
+  restored?: boolean
+}

@@ -87,7 +87,9 @@ import { handleWorkspaceRoutes } from './workspace-routes.js'
 import { handleRunRoutes } from './run-routes.js'
 import { handleParallelRoutes } from './parallel-routes.js'
 import { handleTaskRoutes } from './task-routes.js'
+import { handleSchedulerRoutes } from './scheduler-routes.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
+import type { Scheduler } from '../agent/scheduler.js'
 import { bindRemoteStatusBroadcast, handleRemoteStatusRoutes } from './remote-status-routes.js'
 import { hydrateBridgePassphrase, loadRemoteBridge } from './bridge.js'
 import type { HostDeps } from './host-deps.js'
@@ -207,6 +209,18 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (
     await handleTaskRoutes(req, res, url, {
       api: () => feed.moduleApi<TaskRegistry>('tasks'),
+      loopback: isLoopback(req),
+    })
+  ) {
+    return
+  }
+
+  // ---- scheduled tasks --------------------------------------------------
+  // Same module rule as `/tasks`: the schedule belongs to the bundled
+  // `scheduler` module, and "you turned it off" must not read as "no tasks".
+  if (
+    await handleSchedulerRoutes(req, res, url, {
+      api: () => feed.moduleApi<Scheduler>('scheduler'),
       loopback: isLoopback(req),
     })
   ) {

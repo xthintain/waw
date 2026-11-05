@@ -178,7 +178,9 @@ describe('cmd::scheduler in the desktop runtime', () => {
     )
     expect(cancelled.removed).toBe(true)
     const after = json(await c.executor.call('cmd::scheduler', { action: 'list' }, ctx))
-    expect(after.count).toBe(0)
+    // The cancelled row stays as history; nothing is still pending.
+    expect(after.pending).toBe(0)
+    expect((after.jobs as Array<{ status: string }>)[0]?.status).toBe('cancelled')
     // The mechanism is a plugin now: unloading it takes its timers away.
     c.bundled.dispose()
   })

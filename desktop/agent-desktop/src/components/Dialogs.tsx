@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { tuiUpsertProject } from '../agent/tui-bridge'
 import { emptySession, makeProject } from '../fixtures'
 import { ModelPickerDialog } from '../main/ModelPicker'
+import { ScheduledTasks } from '../main/ScheduledTasks'
 import { TasksPanel } from '../main/TasksPanel'
 import { setLastBrowseDir } from '../shell/pick-directory'
 import { useDesktop } from '../store'
@@ -70,6 +71,7 @@ export function Dialogs() {
               {state.dialog === 'tasks' ? (
                 <UiSlot id="dialog.tasks">
                   <TasksPanel />
+                  <ScheduledTasks />
                 </UiSlot>
               ) : null}
             </div>

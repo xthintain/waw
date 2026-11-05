@@ -934,9 +934,7 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
   // Installed as a PORT rather than read from the composition because the run
   // slot is this file's, not the kernel's: a mechanism that reached into `states`
   // would be exactly the coupling the plugin boundary exists to prevent.
-  kernel.bundled.setWake((task, opts) => {
-    const state = opts?.sessionId ? states.get(opts.sessionId) : stateForCall()
-    if (!state) return { ok: false, reason: 'session is not loaded; wake-up skipped' }
+  const deliverWake = (state: SessionState, task: string): void => {
     // The notice is model input, not something the person typed. A client echoes
     // its own message locally, so without this event the runtime's message would
     // only appear in the transcript after a reload — the next answer would look
@@ -944,10 +942,33 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     emit({ type: 'task_notice', text: task }, state.id, state.checkpoint?.requestId)
     if (state.controller) {
       state.queue?.push(task)
-      return { ok: true }
+      return
     }
     api.run(task, { sessionId: state.id })
-    return { ok: true }
+  }
+
+  kernel.bundled.setWake((task, opts) => {
+    const targetId = opts?.sessionId
+    const state = targetId ? states.get(targetId) : stateForCall()
+    if (state) {
+      deliverWake(state, task)
+      return { ok: true }
+    }
+    if (targetId && api.session) {
+      // A timer may fire for a conversation the desktop has not opened since the
+      // host started (e.g. a scheduled task after a restart). Skipping it would
+      // make "scheduled" mean "only if you happen to have that chat open", so
+      // load it from disk and deliver once it is adopted.
+      void api
+        .session(targetId)
+        .then(() => {
+          const adopted = states.get(targetId)
+          if (adopted) deliverWake(adopted, task)
+        })
+        .catch(() => undefined)
+      return { ok: true }
+    }
+    return { ok: false, reason: 'session is not loaded; wake-up skipped' }
   })
 
   // A bundled mechanism's own state change (goal/plan/pursuit) becomes a

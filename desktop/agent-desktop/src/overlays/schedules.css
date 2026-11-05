@@ -1,0 +1,154 @@
+/* --- 定时任务：任务面板下半部分（读取/写入 host 的 scheduler 模块） ---
+   与上半部分的工作流「任务」共用 .tasks-* 的排版基类，这里只放自己的
+   .sched-* 结构与状态色；类名独立，插件覆盖与主题不受影响。 */
+
+.sched-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.sched-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sched-head .tasks-subhead {
+  margin: 0 0 4px;
+}
+
+.sched-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-muted);
+}
+
+.sched-field {
+  display: grid;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.sched-task {
+  flex: 1 1 280px;
+  min-width: 220px;
+}
+
+.sched-form input,
+.sched-form select {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: #f5f6f8;
+  color: #1c212b;
+  font: inherit;
+  outline: none;
+}
+
+.sched-time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sched-time input[type='number'] {
+  width: 76px;
+}
+
+.sched-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sched-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.sched-row[data-status='scheduled'] {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+}
+
+.sched-status {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.sched-status[data-status='scheduled'] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.sched-status[data-status='fired'] {
+  background: #e7f4ea;
+  color: #2b6b3f;
+}
+
+.sched-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.sched-task-text {
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sched-meta {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sched-note {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.sched-note.error {
+  color: var(--danger);
+}
+
+.sched-cancel {
+  flex: none;
+}
+
+.sched-history-toggle {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sched-history-toggle:hover {
+  color: var(--accent);
+}

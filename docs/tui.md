@@ -305,6 +305,30 @@ CLI 保持旧行为（30s 杀死、无任务），预算只由桌面注册处注
   `components/BackgroundTaskPanel.tsx`（列表 + 日志尾部 + 停止，`Ctrl+Shift+T`）、工具卡上的
   `后台任务 · 状态` 标记、Transcript 里的通知卡（`lib/task-notice.ts` 解析原文）。
 
+## 定时任务（`cmd::scheduler`）
+
+后台任务是「现在就跑」，定时任务是「到点再叫醒模型」。两者共用宿主的 `setWake` 端口：
+到点空闲就起一轮，正在跑就进 `ActionQueue` 排队（绝不覆盖当前这一轮）。
+
+- 工具 `cmd::scheduler`（bundled 插件 `plugins/scheduler/`）：
+  `action: schedule | cancel | list`。`runAt` 接受 ISO 8601、本地墙钟（`2026-11-06 09:30`）或
+  epoch ms，`delayMs` 是相对延时，`intervalMs` 用于重复（`86400000` = 每天）。`list` 返回
+  `{ count, pending, jobs }`，取消后行仍以 `cancelled` 留在历史里。
+- 内核 `agent/scheduler.ts`：`schedule / cancel / list / restore / subscribe`，时钟可注入，
+  不做 I/O —— 落盘是插件的事，单测不碰磁盘。`cancel` 保留终止行（历史上限 30 条）。
+- **持久化**：桌面 host 写 `<configDir>/scheduled-jobs.json`（250ms 防抖，tmp + rename）。
+  启动时 `restore()`：未到期的继续计时；一次性任务到期未触发 → 启动后 1.5s **补跑一次**并标
+  「宿主重启后补跑」；重复任务 → 算到下一个 occurrence，不补发一串。卸载时先 flush 再清 timer。
+- **目标会话没打开**：`setWake` 在 `states` 里找不到目标 id 时，用 `session(id)` 从磁盘载入再投递，
+  因此重启后仍能唤醒关掉的对话；磁盘上也没有的 id 不虚构会话，事件不会落到当前打开的聊天里。
+- **CLI**：一次调用一个进程，没有可稍后唤醒的对话，因此不读不写桌面端的文件（避免覆盖），
+  只在进程内计时；退出即失效。
+- host 路由（loopback-only，模块关 → 503）：`GET /schedules?sessionId=`、`POST /schedules`、
+  `POST /schedules/cancel`。
+- 桌面 UI：任务弹窗（侧栏「任务」）下半部分 `main/ScheduledTasks.tsx` —— 任务文本 +「指定时间 /
+  延时」+ 重复（一次·每天·每周）+ 倒计时行 + 取消 + 折叠历史；纯格式化在
+  `lib/schedule-format.ts`（含 `datetime-local` 的本地时间换算与单测）。
+
 ## 并行会话（`parentId` 子会话）
 
 主机对话正在跑 run 时，用户可以再发一条任务并选择**并行**：host 新建一个隔离 session，独立
