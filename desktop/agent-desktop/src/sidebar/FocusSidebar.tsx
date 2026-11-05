@@ -1,4 +1,5 @@
 import { Composer } from '../main/Composer'
+import { TaskStrip } from '../main/TaskStrip'
 import { FocusHints } from './FocusHints'
 import { FocusLog } from './FocusLog'
 import { FocusSlot } from './FocusSlot'
@@ -52,6 +53,9 @@ export function FocusSidebar() {
         </UiSlot>
         <UiSlot id="focus.slot">
           <FocusSlot />
+        </UiSlot>
+        <UiSlot id="focus.tasks">
+          <TaskStrip compact />
         </UiSlot>
         <UiSlot id="focus.composer">
           <Composer />

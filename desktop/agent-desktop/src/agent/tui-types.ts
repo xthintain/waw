@@ -1,6 +1,6 @@
 /** Subset of TUI AgentEvent / StreamBlock shapes the desktop mapper needs. */
 
-import type { ToolHookReport } from '@waw/shared-types'
+import type { HitlOption, ToolHookReport } from '@waw/shared-types'
 
 export type TuiToolStatus = 'run' | 'done' | 'err'
 
@@ -149,11 +149,21 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
    * work. This is the live source for the task strip and the tool card's chip.
    */
   | { type: 'task_updated'; task: TuiTaskSummary }
+  /**
+   * A settled task's notice joined the conversation as model input.
+   *
+   * The desktop echoes the messages *it* sends, so this one has no local copy:
+   * without it the transcript would jump from the tool card straight to an
+   * answer to something the reader never saw.
+   */
+  | { type: 'task_notice'; text: string }
   | {
       type: 'hitl'
       id: string
       prompt: string
       suggest?: string
+      /** ask_human 的候选答案；界面固定追加「Other / 自定义」。 */
+      options?: HitlOption[]
       callId?: string
       kind?: 'shell_approval' | 'tool_approval' | 'ask_human' | 'present'
       /** `kind: 'present'`: the gallery to draw instead of a text prompt. */

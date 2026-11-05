@@ -37,6 +37,13 @@ export type Action =
   | { type: 'running'; running: boolean; sessionId?: string; startedAt?: number }
   | { type: 'clear-transcript'; sessionId: string }
   | { type: 'user'; sessionId: string; id: string; text: string; attachments?: MessageAttachment[] }
+  /**
+   * A message the runtime injected (a settled background task's notice).
+   *
+   * Separate from `user` because nobody typed it: it must not title the
+   * conversation, and it marks the bubble as coming from the host.
+   */
+  | { type: 'user-notice'; sessionId: string; id: string; text: string }
   | { type: 'attach'; sessionId: string; attachment: MessageAttachment }
   | { type: 'detach'; sessionId: string; id: string }
   | { type: 'attachments-clear'; sessionId: string }

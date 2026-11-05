@@ -5,6 +5,7 @@ import { resolveBackground } from '../plugin/registry'
 import { useDesktop } from '../store'
 import { Composer } from './Composer'
 import { RunStatus } from './RunStatus'
+import { TaskStrip } from './TaskStrip'
 import { Transcript } from './Transcript'
 
 export function ChatPage() {
@@ -56,6 +57,7 @@ export function ChatPage() {
           ) : null}
         </UiSlot>
         <Transcript />
+        <TaskStrip />
         <RunStatus />
         <Composer />
       </section>

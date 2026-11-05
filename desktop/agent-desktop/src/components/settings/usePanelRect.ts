@@ -12,9 +12,17 @@ import {
   resizePanelRect,
   type PanelEdge,
   type PanelRect,
+  type PanelSize,
   type Viewport,
 } from '../../settings/panel-geometry'
 import { loadPanelRect, savePanelRect } from '../../settings/panel-rect-store'
+
+export type PanelRectOptions = {
+  /** Storage slot to remember geometry in; panels do not share one rect. */
+  storageKey?: string
+  /** Opening size before the user drags or resizes the panel. */
+  size?: PanelSize
+}
 
 type Gesture = { mode: 'move' } | { mode: 'resize'; edge: PanelEdge }
 
@@ -41,8 +49,14 @@ function readViewport(): Viewport {
 
 const NO_DRAG = 'button, a, input, select, textarea, [data-no-drag]'
 
-export function usePanelRect() {
-  const [rect, setRect] = useState<PanelRect>(() => loadPanelRect(readViewport()))
+export function usePanelRect(options?: PanelRectOptions) {
+  // Read once: callers pass an object literal, which is a new value each render.
+  const opts = useRef(options).current
+  const storageKey = opts?.storageKey
+  const preferred = opts?.size
+  const [rect, setRect] = useState<PanelRect>(() =>
+    loadPanelRect(readViewport(), storageKey, preferred),
+  )
   const [gestureKind, setGestureKind] = useState<'move' | 'resize' | null>(null)
   /** The rect currently on screen — pointerup persists this, not a lagging state read. */
   const latest = useRef(rect)
@@ -129,7 +143,7 @@ export function usePanelRect() {
         window.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', finish)
         window.removeEventListener('pointercancel', finish)
-        savePanelRect(latest.current)
+        savePanelRect(latest.current, storageKey)
       }
 
       window.addEventListener('pointermove', onMove)
@@ -157,10 +171,10 @@ export function usePanelRect() {
   )
 
   const reset = useCallback(() => {
-    const next = defaultPanelRect(readViewport())
+    const next = defaultPanelRect(readViewport(), preferred)
     apply(next)
-    savePanelRect(next)
-  }, [apply])
+    savePanelRect(next, storageKey)
+  }, [apply, preferred, storageKey])
 
   return {
     rect,

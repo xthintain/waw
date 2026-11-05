@@ -1,0 +1,245 @@
+/* --- 后台任务条（聊天区）与工具卡上的任务标记 ------------------------------- */
+
+/* 一条任务摘要，位于 Transcript 与 RunStatus 之间；没有任务时组件不渲染，
+   所以这里不需要「空态」样式。 */
+.bgt-strip {
+  display: flex;
+  padding: 2px 2px 6px;
+}
+
+.bgt-strip-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.bgt-strip-open:hover {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+
+/* 有刚结束、用户还没看过的任务：整条换成成功色描边，不抢正文的注意力。 */
+.bgt-strip[data-fresh='1'] .bgt-strip-open {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+  background: color-mix(in srgb, var(--ok) 6%, var(--surface));
+}
+
+.bgt-strip-spin {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.bgt-strip-spin[data-run='1'] {
+  color: var(--accent);
+  animation: bgt-spin 2.4s linear infinite;
+}
+
+@keyframes bgt-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.bgt-strip-title {
+  flex: 0 0 auto;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.bgt-strip-rows {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 12px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.bgt-strip-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.bgt-strip-row code {
+  max-width: 220px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.bgt-strip-age,
+.bgt-strip-more {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.bgt-strip-go {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--accent);
+}
+
+/* 专注模式：聊天栏只有 1/6 宽，只留一行摘要。 */
+.bgt-strip[data-compact='1'] {
+  padding: 0 0 4px;
+}
+
+.bgt-strip[data-compact='1'] .bgt-strip-open {
+  gap: 6px;
+  padding: 4px 8px;
+}
+
+.bgt-strip[data-compact='1'] .bgt-strip-go {
+  display: none;
+}
+
+.bgt-strip[data-compact='1'] .bgt-strip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 状态点：颜色由组件写在 data-tone 上（run / ok / err / muted）。 */
+.bgt-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.bgt-dot[data-tone='run'] {
+  background: var(--accent);
+}
+
+.bgt-dot[data-tone='ok'] {
+  background: var(--ok);
+}
+
+.bgt-dot[data-tone='err'] {
+  background: var(--danger);
+}
+
+.bgt-dot[data-tone='muted'] {
+  background: var(--faint);
+}
+
+/* --- 工具卡上的「后台任务」标记 -------------------------------------------- */
+
+/* 与状态文字同一行：一次调用转后台后，卡片必须继续回答「它现在怎么样了」，
+   哪怕回合已经结束。 */
+.bgt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  margin: 0 2px;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.bgt-chip:hover {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  color: var(--accent);
+}
+
+/* --- 会话里的「后台任务已结束」卡片 ---------------------------------------- */
+
+/* 这条消息来自运行时，不是用户打的字：卡片样式替它说明来源，正文仍保留原文
+   （模型读到的就是这些）。 */
+.bgt-notice {
+  margin: 6px 0 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--faint);
+  border-radius: 10px;
+  background: var(--surface-muted);
+  padding: 8px 10px;
+}
+
+.bgt-notice[data-tone='ok'] {
+  border-left-color: var(--ok);
+}
+
+.bgt-notice[data-tone='err'] {
+  border-left-color: var(--danger);
+}
+
+.bgt-notice[data-tone='run'] {
+  border-left-color: var(--accent);
+}
+
+.bgt-notice-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bgt-notice-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.bgt-notice-count {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.bgt-notice-toggle,
+.bgt-notice-open {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.bgt-notice-open {
+  margin-left: 0;
+}
+
+.bgt-notice-body {
+  margin-top: 4px;
+  padding-left: 15px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.bgt-notice-body p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.bgt-notice-body p:first-child {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--faint);
+}

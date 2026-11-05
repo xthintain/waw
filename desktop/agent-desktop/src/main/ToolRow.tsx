@@ -1,5 +1,8 @@
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import type { ToolHookReport } from '@waw/shared-types'
+import { getTasksVersion, subscribeTasks, taskById } from '../agent/task-store'
+import { openTaskPanel } from '../agent/task-panel-store'
+import { TASK_STATUS_LABEL, taskTone } from '../lib/task-format'
 import { toolLabel } from '../fixtures'
 import { UiSlot } from '../plugin/UiSlot'
 import type { ToolCard } from '../types'
@@ -27,6 +30,10 @@ type Beat = 'think' | 'tool'
  * 调用：卡片先回答「做了什么」，想转到「为什么」是一次点击的事。
  */
 export function ToolRow({ tool }: { tool: ToolCard }) {
+  // A detached call keeps updating after the turn ended: the card follows the
+  // task store rather than the result it returned when the budget expired.
+  useSyncExternalStore(subscribeTasks, getTasksVersion, getTasksVersion)
+  const task = tool.taskId ? taskById(tool.taskId) : undefined
   const [open, setOpen] = useState(false)
   const [face, setFace] = useState<Beat>('tool')
   const [argsOpen, setArgsOpen] = useState(false)
@@ -67,6 +74,18 @@ export function ToolRow({ tool }: { tool: ToolCard }) {
             <code className="b-name">{displayName}</code>
             {spent ? <span className="b-time">{spent}</span> : null}
           </button>
+          {task ? (
+            <button
+              type="button"
+              className="bgt-chip"
+              data-tone={taskTone(task.status)}
+              title="打开后台任务面板"
+              onClick={() => openTaskPanel(task.id)}
+            >
+              <i className="bgt-dot" data-tone={taskTone(task.status)} aria-hidden="true" />
+              后台任务 · {TASK_STATUS_LABEL[task.status]}
+            </button>
+          ) : null}
           {/* 展开时两拍都在，开关就只对折叠态有意义 */}
           {reasoning && !open ? (
             <div className="b-switch" role="group" aria-label="显示哪一拍">

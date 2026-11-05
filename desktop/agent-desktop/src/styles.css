@@ -24,6 +24,8 @@
 @import './styles/tool-batch.css';
 @import './styles/think-cards.css';
 @import './styles/run-status.css';
+/* 后台任务条与工具卡上的任务标记：排在 run-status 之后，只新增 .bgt-* 类名 */
+@import './styles/task-strip.css';
 @import './styles/tool-cards.css';
 /* 展开块（思考 / 工具）末尾的收起键：排在两类卡片之后，只新增类名、不改既有选择器 */
 @import './styles/block-tail.css';

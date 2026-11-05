@@ -38,6 +38,7 @@ export const UI_SLOT_IDS = [
   'focus.title',
   'focus.log',
   'focus.slot',
+  'focus.tasks',
   'focus.composer',
   'focus.hints',
   'focus.mode-dock',
@@ -50,6 +51,7 @@ export const UI_SLOT_IDS = [
   'chat.context',
   'chat.goal',
   'chat.plan',
+  'chat.tasks',
   'chat.log',
   'chat.jump',
   'chat.run-status',
@@ -62,6 +64,7 @@ export const UI_SLOT_IDS = [
 
   // One entry / block in the transcript
   'transcript.user',
+  'transcript.task-notice',
   'transcript.response',
   'response',
   'response.tools',
@@ -90,6 +93,7 @@ export const UI_SLOT_IDS = [
   'dialog.tasks',
   'dialog.init',
   'dialog.folder-browser',
+  'background-tasks',
   'settings',
   'settings.head',
   'settings.nav',

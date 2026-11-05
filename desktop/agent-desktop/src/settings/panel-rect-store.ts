@@ -1,4 +1,10 @@
-import { clampPanelRect, defaultPanelRect, type PanelRect, type Viewport } from './panel-geometry'
+import {
+  clampPanelRect,
+  defaultPanelRect,
+  type PanelRect,
+  type PanelSize,
+  type Viewport,
+} from './panel-geometry'
 
 export const PANEL_RECT_STORAGE_KEY = 'waw:desktop:settings-panel-rect'
 
@@ -12,15 +18,19 @@ function currentViewport(): Viewport {
  * non-numeric fields — falls back to the default rect instead of throwing on
  * boot, and a rect saved on a larger screen is clamped to the current one.
  */
-export function loadPanelRect(viewport: Viewport = currentViewport()): PanelRect {
+export function loadPanelRect(
+  viewport: Viewport = currentViewport(),
+  storageKey: string = PANEL_RECT_STORAGE_KEY,
+  preferred?: PanelSize,
+): PanelRect {
   try {
-    const raw = localStorage.getItem(PANEL_RECT_STORAGE_KEY)
-    if (!raw) return defaultPanelRect(viewport)
+    const raw = localStorage.getItem(storageKey)
+    if (!raw) return defaultPanelRect(viewport, preferred)
     const parsed = JSON.parse(raw) as Partial<PanelRect> | null
-    if (!parsed || typeof parsed !== 'object') return defaultPanelRect(viewport)
+    if (!parsed || typeof parsed !== 'object') return defaultPanelRect(viewport, preferred)
     const fields = [parsed.x, parsed.y, parsed.width, parsed.height]
     if (fields.some((value) => typeof value !== 'number' || !Number.isFinite(value))) {
-      return defaultPanelRect(viewport)
+      return defaultPanelRect(viewport, preferred)
     }
     return clampPanelRect(
       {
@@ -36,9 +46,9 @@ export function loadPanelRect(viewport: Viewport = currentViewport()): PanelRect
   }
 }
 
-export function savePanelRect(rect: PanelRect): void {
+export function savePanelRect(rect: PanelRect, storageKey: string = PANEL_RECT_STORAGE_KEY): void {
   try {
-    localStorage.setItem(PANEL_RECT_STORAGE_KEY, JSON.stringify(rect))
+    localStorage.setItem(storageKey, JSON.stringify(rect))
   } catch {
     // Storage disabled / quota: the panel still works for this session.
   }

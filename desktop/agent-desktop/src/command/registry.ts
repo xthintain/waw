@@ -2,6 +2,7 @@ import type { Dispatch } from 'react'
 import type { RegisteredBackground, PluginCommand } from '../plugin/registry'
 import { bumpUiZoom, resetUiZoom } from '../settings/app-settings'
 import { UI_ZOOM_STEP } from '../settings/typography'
+import { openTaskPanel } from '../agent/task-panel-store'
 import type { Action } from '../store'
 import type { BackgroundSelection, DialogKind, Mode, Session } from '../types'
 
@@ -159,6 +160,15 @@ export function buildCommands(
       enabled: host.mode !== 'focus',
       source: 'builtin',
       run: () => host.dispatch({ type: 'mode', mode: 'focus' }),
+    },
+    {
+      id: 'tasks.open',
+      label: '后台任务…',
+      group: '视图',
+      keys: 'Ctrl+Shift+T',
+      enabled: true,
+      source: 'builtin',
+      run: () => openTaskPanel(),
     },
     {
       id: 'settings.open',

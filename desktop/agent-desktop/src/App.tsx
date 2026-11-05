@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { CommandPalette } from './command/CommandPalette'
+import { BackgroundTaskPanel } from './components/BackgroundTaskPanel'
 import { Dialogs } from './components/Dialogs'
 import { ChatPage } from './main/ChatPage'
 import { Stage } from './main/Stage'
@@ -35,6 +36,7 @@ export function App() {
           <div className="desk-body">{body}</div>
         </UiSlot>
         <Dialogs />
+        <BackgroundTaskPanel />
         <UiSlot id="plugin.overlays">
           <PluginOverlays />
         </UiSlot>

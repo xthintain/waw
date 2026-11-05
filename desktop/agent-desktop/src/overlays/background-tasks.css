@@ -1,0 +1,269 @@
+/* --- 后台任务面板（被前台预算摘下来的 shell 作业） --------------------------- */
+
+/* 与 main/TasksPanel.tsx（工作流探索任务）是两回事：这里是宿主的 TaskRegistry，
+   每行都是真实进程记录。几何由 usePanelRect 以内联样式写入，可拖动/缩放。 */
+.bgt-panel-back {
+  /* 让 fixed 定位的卡片不受 .modal-back 居中网格约束。 */
+  display: contents;
+}
+
+.bgt-panel {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: min(820px, calc(100% - 64px));
+  height: min(560px, calc(100vh - 96px));
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  border-radius: 16px;
+  background: var(--surface);
+  color: inherit;
+  box-shadow: 0 16px 50px rgb(0 0 0 / 0.16);
+  overflow: hidden;
+}
+
+.bgt-panel.dragging,
+.bgt-panel.resizing {
+  user-select: none;
+}
+
+.bgt-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+  touch-action: none;
+}
+
+.bgt-panel.dragging .bgt-panel-head {
+  cursor: grabbing;
+}
+
+.bgt-panel-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.bgt-panel-scope {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: auto;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+}
+
+.bgt-panel-scope button {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.bgt-panel-scope button.on {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+}
+
+.bgt-panel-close {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.bgt-panel-close:hover {
+  background: var(--surface-muted);
+  color: var(--muted);
+}
+
+.bgt-panel-body {
+  display: grid;
+  grid-template-columns: minmax(160px, 280px) minmax(0, 1fr);
+  min-height: 0;
+}
+
+/* --- 列表 ---------------------------------------------------------------- */
+
+.bgt-list {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+}
+
+.bgt-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bgt-row:hover {
+  background: var(--surface-muted);
+}
+
+.bgt-row[aria-current='true'] {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+.bgt-row .bgt-dot {
+  margin-top: 5px;
+}
+
+.bgt-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bgt-row-main code {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+
+.bgt-row-meta {
+  font-size: 11px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.bgt-list-empty {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--faint);
+  line-height: 1.5;
+}
+
+/* --- 输出 ---------------------------------------------------------------- */
+
+.bgt-log {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 10px 12px 12px;
+}
+
+.bgt-log-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bgt-log-state {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.bgt-log-state[data-tone='run'] {
+  color: var(--accent);
+}
+
+.bgt-log-state[data-tone='ok'] {
+  color: var(--ok);
+}
+
+.bgt-log-state[data-tone='err'] {
+  color: var(--danger);
+}
+
+.bgt-log-command {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+
+.bgt-kill {
+  flex: 0 0 auto;
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-radius: 7px;
+  background: transparent;
+  color: var(--danger);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.bgt-kill:hover {
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+}
+
+.bgt-log-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 6px 0;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.bgt-log-loading {
+  color: var(--accent);
+}
+
+.bgt-log-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.bgt-log-note,
+.bgt-log-empty {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.bgt-log-error {
+  margin: 4px 0;
+}
+
+.bgt-log-empty {
+  padding: 10px 2px;
+}

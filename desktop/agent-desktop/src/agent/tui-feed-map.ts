@@ -234,6 +234,14 @@ export function dispatchTuiAgentEvent(
       applyWorkflowRunUpdate(event.runId, event.status)
       return
     }
+    case 'task_notice': {
+      // The host injected the text as model input; no local echo exists for it.
+      // One message, verbatim — `Transcript` draws it as a task card.
+      if (sid) {
+        dispatch({ type: 'user-notice', sessionId: sid, id: crypto.randomUUID(), text: event.text })
+      }
+      return
+    }
     case 'task_updated': {
       // Not a transcript event: the row lives in its own store and the tool
       // card looks itself up by `taskId`. No `isActive` gate — a task keeps
@@ -253,6 +261,7 @@ export function dispatchTuiAgentEvent(
         id: event.id,
         prompt: event.prompt,
         suggest: event.suggest,
+        ...(event.options?.length ? { options: event.options } : {}),
         // Which conversation asked: the host routes the answer by this id.
         ...(sid ? { sessionId: sid } : {}),
         ...(event.present ? { present: event.present } : {}),

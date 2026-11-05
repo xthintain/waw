@@ -7,6 +7,7 @@ import {
   type UIEvent,
 } from 'react'
 import { useStickToBottom } from '../lib/use-stick-to-bottom'
+import { parseTaskNotice } from '../lib/task-notice'
 import { getStreamSnapshot, subscribeStream, type StreamSnapshot } from '../agent/stream-store'
 import { UiSlot } from '../plugin/UiSlot'
 import { sessionOwnsRun, useDesktop } from '../store'
@@ -15,6 +16,7 @@ import { ContextCard } from './ContextCard'
 import { GoalStatusBar } from './GoalStatusBar'
 import { PlanPanel } from './PlanPanel'
 import { ResponseCard } from './ResponseCard'
+import { TaskNoticeCard } from './TaskNoticeCard'
 
 const EMPTY_STREAM: StreamSnapshot = { text: '', thinking: [] }
 /** `scrollTop` at or below this counts as the top (trackpads report negatives). */
@@ -148,8 +150,19 @@ export function Transcript() {
                   </span>
                 </div>
               ) : null}
-              {session.messages.map((message, index) =>
-                message.role === 'user' ? (
+              {session.messages.map((message, index) => {
+                // A background task reports itself as a user message; drawing
+                // that as the person's bubble would be a lie the model itself
+                // was told not to believe.
+                const notice = message.role === 'user' ? parseTaskNotice(message.text) : null
+                if (notice) {
+                  return (
+                    <UiSlot key={message.id} id="transcript.task-notice">
+                      <TaskNoticeCard notice={notice} />
+                    </UiSlot>
+                  )
+                }
+                return message.role === 'user' ? (
                   <UiSlot key={message.id} id="transcript.user">
                     <div className="user-turn">
                       {message.attachments?.length ? (
@@ -167,8 +180,8 @@ export function Transcript() {
                       streaming={running && message.id === lastId}
                     />
                   </UiSlot>
-                ),
-              )}
+                )
+              })}
               {canRegenerate ? (
                 <div className="regenerate-row">
                   <button

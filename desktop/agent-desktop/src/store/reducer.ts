@@ -262,10 +262,7 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         runTrailBySession: {
           ...state.runTrailBySession,
-          [action.sessionId]: [
-            ...prev,
-            { id: `t${prev.length + 1}`, label: action.label },
-          ],
+          [action.sessionId]: [...prev, { id: `t${prev.length + 1}`, label: action.label }],
         },
       }
     }
@@ -344,6 +341,19 @@ export function reducer(state: AppState, action: Action): AppState {
               thinking: [],
               ...(action.attachments?.length ? { attachments: action.attachments } : {}),
             },
+          ],
+        }),
+      )
+    case 'user-notice':
+      // Same transcript slot as a typed message (the model read it in one), but
+      // never the title: a task settling must not rename the conversation.
+      return updateSession(state, action.sessionId, (session) =>
+        touchSession({
+          ...session,
+          bodyLoaded: true,
+          messages: [
+            ...session.messages,
+            { id: action.id, role: 'user', text: action.text, tools: [], thinking: [] },
           ],
         }),
       )

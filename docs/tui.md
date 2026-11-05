@@ -273,6 +273,38 @@ waw-remote-agent --daemon --workspace /srv/app --token secret --agent-id pod-a \
 - 断线处理：worker 退避重连；daemon 的 worker 回收宽限期仍是 `--idle-stop`（默认 30m）。
 - 与 `--dial-ws` 并存时以 `--dial-http` 为准，并在 stderr 明说。
 
+## 后台任务（前台预算 / `cmd::task`）
+
+构建、测试、`pnpm dev` 动辄几分钟，把整轮对话卡在工具调用上不划算。桌面（`pnpm --filter
+@waw/tui host`）里 `shell::exec` 有一个**前台预算**：到点不杀进程，而是把它**摘到后台任务**
+继续跑，工具调用立刻返回 `{ taskId, status: 'running', detached: true }`，对话马上空出来。
+
+| 场景                                                                   | 行为                                                                       |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| 普通命令                                                               | 前台等 `foregroundMs`（默认 120000），到点 detach，进程继续跑              |
+| 模型给 `timeoutMs`                                                     | 用它当本次**前台预算**（不是杀死阈值）；`0` = 立即转后台                   |
+| watch 类命令（`pnpm dev` / `tail -f` / `watch` / `Get-Content -Wait`） | 预算取 `min(foregroundMs, 5000)`：先拿启动输出再转后台                     |
+| `shell::exec` 传 `background:true`                                     | 立即转后台                                                                 |
+| 用户中断运行                                                           | 前台进程照旧**杀死**；任务记 `killed` 且**不唤醒**；已在后台的任务不受影响 |
+| 超过 `maxMs`（默认 30 分钟）                                           | killTree，记 `failed(timeout)`，防挂死进程一直占着                         |
+| `cmd::task action=start`                                               | 显式挂起，立即返回 `taskId`，不等待                                        |
+
+**预算是「本次调用等多久」，不是「进程活多久」** —— 这是与 `runShell` 旧超时语义的根本区别。
+CLI 保持旧行为（30s 杀死、无任务），预算只由桌面注册处注入。
+
+- 任务记录落 `<configDir>/tasks/<taskId>.json|.out|.err`（`agent/task-registry.ts`），进程退出
+  由宿主 `dispose()` 显式 kill；下次启动把仍 `running` 的记录标 `lost`，不投递。
+- 结算后 750ms 聚合窗口：同一会话的多个任务合成一条通知，**空闲则起一轮、在跑则进
+  `ActionQueue`**（复用 `kernel.bundled.setWake`），注入文本以 `【后台任务完成】` 开头。
+- 三种客户端来源就此对齐：`task_updated` 事件（行状态，连接时补发快照）、`task_notice` 事件
+  （注入对话的原文）、`/tasks` 系列 HTTP 路由（面板补数据）。
+- `cmd::task`（bundled 插件 `plugins/tasks/`）：`action: start|list|status|output|wait|kill`；
+  `start` 转调 `shell::exec{background:true}`，让策略 / 代理 / 远程 / HITL 只在一处生效。远程
+  工作区没有本地 shell，会明确回「仅支持本机 shell」，不假称已挂起。
+- 桌面前端：`main/TaskStrip.tsx`（聊天区任务条，专注模式 compact 药丸）、
+  `components/BackgroundTaskPanel.tsx`（列表 + 日志尾部 + 停止，`Ctrl+Shift+T`）、工具卡上的
+  `后台任务 · 状态` 标记、Transcript 里的通知卡（`lib/task-notice.ts` 解析原文）。
+
 ## 环境变量
 
 | 变量                         | 说明                                                                             | 默认                 |
@@ -287,6 +319,8 @@ waw-remote-agent --daemon --workspace /srv/app --token secret --agent-id pod-a \
 | `WAW_PWSH_PATH`              | 仅 Windows：指定 pwsh 可执行路径（排空 PATH 依赖场景）                           | PATH 解析            |
 | `WAW_TURN_END_*`             | 结束契约标记（`_TAG`/`_JSON`/`_SIG`），由 `lib/turn-end.ts` 读取                 | 内置默认             |
 | `WAW_TUI_REMOTE_HUB_TOKEN`   | 远端控制面的 bearer token；未设置时 `/remote/agents/*` 只接受 loopback           | —                    |
+| `WAW_TASK_FOREGROUND_MS`     | `shell::exec` 的前台预算毫秒（`config.json` 的 `tasks.foregroundMs` 次之）       | `120000`             |
+| `WAW_TASK_MAX_MS`            | 单个后台任务的最长生命（超过即杀，记 `failed(timeout)`）                         | `1800000`            |
 
 > ⚠️ 旧文档列的 `TUI_LOG_FILE` / `WAW_SHELL_POLICY` / 其余 `LOG_*` **在当前 `config/index.ts` 中不存在**（`TUI_LOG_FILE` 与 `WAW_SHELL_POLICY` grep 命中为零），尚未确认是随推倒重建一并移除还是待恢复——**以代码为准**。
 
