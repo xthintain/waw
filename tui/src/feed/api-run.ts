@@ -21,6 +21,7 @@ import type { Feed } from './types.js'
 
 import type { FeedCtx } from './api-context.js'
 import type { SessionState } from './session-state.js'
+import { boundRootFor } from '../agent/session-workspace.js'
 
 /**
  * Does this conversation's checkpoint describe question `id`?
@@ -217,7 +218,7 @@ export function runApi(
               title: state.manualTitle ?? titleFrom(titleSeed),
               createdAt: runStartedAt,
               updatedAt: Date.now(),
-              workspaceRoot: ctx.cfg.workspaceRoot,
+              workspaceRoot: boundRootFor(runSessionId, ctx.cfg.workspaceRoot),
               run: runInfo,
               ...(state.parentId ? { kind: 'parallel' as const, parentId: state.parentId } : {}),
               // The whole record: the drawer/rail need the id, title, claims and

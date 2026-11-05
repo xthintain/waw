@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { runAgent, defaultItemChain, itemBlock } from './runner.js'
 import { createStubLlm } from './stub-llm.js'
@@ -10,6 +13,7 @@ import type { LlmMessage } from '@waw/llm-compat'
 import type { LlmProvider } from './llm.js'
 import type { AgentEvent } from '../feed/events.js'
 import { ActionQueue } from './action-queue.js'
+import { clearSessionWorkspaces, localWorkspace, setSessionWorkspace } from './session-workspace.js'
 import { ModuleRegistry } from '../core/registry.js'
 import { createConnectors } from '../core/connectors.js'
 import { compactToTarget, tokenCount } from './context.js'
@@ -89,6 +93,49 @@ describe('runAgent', () => {
     // before any model output: a host killed from here on still has the turn.
     expect(snapshots[0]!.blocks.some((b) => b.kind === 'user' && b.text === 'hello')).toBe(true)
     expect(snapshots[0]!.messages.some((m) => m.role === 'user')).toBe(true)
+  })
+
+  it('hands each tool the conversation root, not the run-start copy', async () => {
+    // A project-bound conversation must run its tools in that project even when
+    // the host itself was started somewhere else. `workspace::switch` relies on
+    // the same per-call lookup to move the NEXT call.
+    const projectRoot = mkdtempSync(join(tmpdir(), 'waw-run-root-'))
+    setSessionWorkspace('conv-root', localWorkspace(projectRoot))
+    const seen: string[] = []
+    const registry = new ToolRegistry()
+    registry.upsert(
+      {
+        name: 'misc::echo',
+        description: 'echo',
+        inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
+      },
+      async (_args, ctx) => {
+        seen.push(ctx.workspaceRoot)
+        return { content: [{ type: 'text', text: 'ok' }] }
+      },
+    )
+    const surface = new RunToolSurface(registry)
+    const deps = {
+      ...buildDeps(),
+      executor: new ToolExecutor(registry, surface),
+    }
+    try {
+      await collect(
+        {
+          prompt: 'say hi',
+          sessionId: 'conv-root',
+          signal: new AbortController().signal,
+          messages: [],
+          tools: () => [],
+          workspaceRoot: process.cwd(),
+          onHtl: async () => 'no',
+        },
+        deps,
+      )
+      expect(seen).toEqual([projectRoot])
+    } finally {
+      clearSessionWorkspaces()
+    }
   })
 
   it('executes an echo tool call and feeds the result back', async () => {

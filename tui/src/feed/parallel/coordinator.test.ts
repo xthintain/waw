@@ -4,6 +4,12 @@ import type { StreamBlock } from '../../agent/types.js'
 import { createSessionState, type SessionState } from '../session-state.js'
 import { getParallelBridge } from '../../agent/parallel-bridge.js'
 import { ParallelCoordinator } from './coordinator.js'
+import {
+  clearSessionWorkspaces,
+  getSessionWorkspace,
+  localWorkspace,
+  setSessionWorkspace,
+} from '../../agent/session-workspace.js'
 
 type Harness = {
   states: Map<string, SessionState>
@@ -56,9 +62,23 @@ let current: Harness | null = null
 afterEach(() => {
   current?.coordinator.dispose()
   current = null
+  clearSessionWorkspaces()
 })
 
 describe('ParallelCoordinator', () => {
+  it("runs a child in its parent's workspace, and drops the binding with it", async () => {
+    // A child has a fresh id and therefore no binding of its own; without the
+    // copy it would fall back to the host's default root — another project.
+    const h = harness()
+    current = h
+    setSessionWorkspace(h.parent.id, localWorkspace('/srv/proj'))
+    const created = await h.coordinator.create(h.parent.id, 'do work')
+    expect(created.ok).toBe(true)
+    expect(getSessionWorkspace(created.id)).toEqual({ kind: 'local', root: '/srv/proj' })
+    await h.coordinator.remove(created.id!)
+    expect(getSessionWorkspace(created.id)).toBeNull()
+  })
+
   it('rejects an unknown parent instead of creating an orphan', async () => {
     const h = harness()
     current = h

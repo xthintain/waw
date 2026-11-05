@@ -49,6 +49,7 @@ import type { CompositionMode, RuntimeConfig } from '../agent/composition.js'
 import { resolvePathAgainstRoots } from '../agent/tools/resolve-path.js'
 import type { PresentRequestWire } from '../plugin/present-contract.js'
 import { ensureBuiltinSkillBooks } from '../plugin-hub/skill-book/seed.js'
+import { boundRootFor, localRootFor } from '../agent/session-workspace.js'
 
 /**
  * The result of a manual `/compact`. `note` is the one user-facing sentence;
@@ -586,7 +587,10 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     for (const item of items) {
       if (!item.id || !item.path) continue
       if (item.kind !== 'image' && item.kind !== 'file') continue
-      const fenced = resolvePathAgainstRoots(cfg.workspaceRoot, item.path)
+      // The file a project-bound conversation previews lives in ITS root; the
+      // host's start directory would fence it out and drop the card silently.
+      // This is a LOCAL read, so a remote binding keeps the default root.
+      const fenced = resolvePathAgainstRoots(localRootFor(sessionId, cfg.workspaceRoot), item.path)
       if (!fenced.ok) continue
       presentAssets.set(`${assetPrefix}${item.id}`, {
         path: fenced.path,
@@ -790,7 +794,7 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
         titleFrom(lastUserText(state) || state.parallel?.prompt || ''),
       createdAt: state.startedAt,
       updatedAt: Date.now(),
-      workspaceRoot: cfg.workspaceRoot,
+      workspaceRoot: boundRootFor(state.id, cfg.workspaceRoot),
       run: { status },
       ...(state.parentId ? { kind: 'parallel' as const, parentId: state.parentId } : {}),
       ...(state.parallel ? { parallel: state.parallel } : {}),
@@ -841,7 +845,7 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     },
     deleteSession: (childId) => deleteSessionFile(cfg.configDir, childId),
   })
-  parallel.setWorkspaceRoot(cfg.workspaceRoot)
+  parallel.setWorkspaceRootFor((sessionId) => boundRootFor(sessionId, cfg.workspaceRoot))
   registerParallelTools(kernel.registry, parallel)
 
   const coordinator = parallel

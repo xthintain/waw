@@ -1,6 +1,7 @@
 import type { AgentEvent } from '../feed/events.js'
 
-import type { RunParams, TurnSnapshot, ToolContext, CallToolResult, StreamBlock } from './types.js'
+import type { RunParams, TurnSnapshot, CallToolResult, StreamBlock } from './types.js'
+import { buildToolContext } from './tool-context.js'
 
 import { detectToolApproval, deniedApprovalResult, parseHtlAnswer } from './approval.js'
 
@@ -260,14 +261,13 @@ async function* runAgentInner(
         blocks.push(runBlock)
         yield { type: 'block', block: runBlock }
 
-        const ctx: ToolContext = {
-          requestId: `run-${Date.now()}`,
-          signal: params.signal,
-          workspaceRoot: runDeps.workspaceRoot,
+        const ctx = buildToolContext({
           ...(params.sessionId ? { sessionId: params.sessionId } : {}),
-          ...(runDeps.surface ? { toolSurface: runDeps.surface } : {}),
+          signal: params.signal,
+          runWorkspaceRoot: runDeps.workspaceRoot,
+          ...(runDeps.surface ? { surface: runDeps.surface } : {}),
           ...(runDeps.onSessionTitle ? { onSessionTitle: runDeps.onSessionTitle } : {}),
-        }
+        })
         let result: CallToolResult
         // Tool timing spans the executor call(s) only — HITL waits for a human
         // answer are parked outside the measured window below.

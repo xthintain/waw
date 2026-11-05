@@ -150,6 +150,16 @@ export type BundledNested = (
  * path, both of which are how a file ends up somewhere nobody looks.
  */
 export interface BundledPaths {
+  /**
+   * The program's start workspace — deliberately NOT the conversation's project.
+   *
+   * Plans and goals are session state keyed by session id, not project content:
+   * they must survive a conversation moving between projects, be listable in one
+   * scan (`sessionStateFrames`), and stay writable even when the bound root is
+   * read-only or remote. Anything that acts on project FILES (present previews,
+   * attachment paths) reads `ToolContext.workspaceRoot` instead, which is the
+   * conversation's own root, resolved per call.
+   */
   workspaceRoot: string
   configDir: string
 }

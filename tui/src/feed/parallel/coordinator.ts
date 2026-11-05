@@ -17,6 +17,7 @@ import type { RunOptions } from '../types.js'
 import { buildParallelContext, lastUserText, type PlanView } from './context-snapshot.js'
 import { ResourceLocks, type LockLease, type LockOwner } from './resource-locks.js'
 import { shellResourceOf } from './shell-resources.js'
+import { getSessionWorkspace, setSessionWorkspace } from '../../agent/session-workspace.js'
 import type {
   ParallelConflict,
   ParallelContextSnapshot,
@@ -124,6 +125,10 @@ export class ParallelCoordinator {
     const at = this.now()
     const child = createSessionState()
     child.parentId = parentId
+    // A child works in its parent's workspace: it is the same project's work,
+    // and its own fresh id has no binding of its own to fall back on.
+    const inherited = getSessionWorkspace(parentId)
+    if (inherited) setSessionWorkspace(child.id, inherited)
     child.model = opts.model ?? opts.modelId ?? parent.model
     child.provider = parent.provider
     child.reasoning = parent.reasoning
@@ -191,6 +196,9 @@ export class ParallelCoordinator {
     if (child.controller) this.deps.cancelRun(childId)
     this.releaseAll(childId)
     this.states.delete(childId)
+    // The child's inherited binding dies with it; leaving it behind would leak
+    // one entry per parallel run for the life of the host.
+    setSessionWorkspace(childId, null)
     await this.deps.deleteSession?.(childId)
     this.deps.emit(
       { type: 'parallel_removed', parentId: child.parallel.parentId, childId },
@@ -240,7 +248,7 @@ export class ParallelCoordinator {
     const conflicts: ParallelConflict[] = []
     const parentFiles = new Set(parent?.editLedger.entries().map((entry) => entry.path) ?? [])
     for (const raw of files) {
-      const path = this.display(raw)
+      const path = this.display(raw, childId)
       if (!path) continue
       if (parentFiles.has(path)) {
         conflicts.push({
@@ -323,9 +331,10 @@ export class ParallelCoordinator {
     }
     const acquired: LockLease[] = []
     const denied: ParallelConflict[] = []
-    const targets = [...files.map((file) => `file:${this.display(file)}`), ...resources].filter(
-      (resource) => resource && resource !== 'file:',
-    )
+    const targets = [
+      ...files.map((file) => `file:${this.display(file, childId)}`),
+      ...resources,
+    ].filter((resource) => resource && resource !== 'file:')
     for (const resource of targets) {
       try {
         const lease = await this.claims.acquire(resource, owner, { ttlMs })
@@ -414,7 +423,7 @@ export class ParallelCoordinator {
     if (!isWriteName(name)) return { release: () => undefined }
     const raw = extractWrittenPath(name, args, ctx.workspaceRoot)
     if (!raw) return { release: () => undefined }
-    const path = this.display(raw)
+    const path = this.display(raw, ctx.sessionId)
     if (!path) return { release: () => undefined }
     const resource = `file:${path}`
     const owner = this.ownerOf(ctx.sessionId)
@@ -570,7 +579,7 @@ export class ParallelCoordinator {
     )
     const notes = this.notes.get(childId) ?? []
     for (const note of notes) {
-      const path = this.display(note.path) || note.path
+      const path = this.display(note.path, childId) || note.path
       if (!byPath.has(path)) {
         byPath.set(path, { path, added: 0, removed: 0, updatedAt: this.now() })
       }
@@ -578,7 +587,9 @@ export class ParallelCoordinator {
     task.files = [...byPath.values()]
       .sort((a, b) => a.path.localeCompare(b.path))
       .map((entry) => {
-        const note = notes.find((item) => (this.display(item.path) || item.path) === entry.path)
+        const note = notes.find(
+          (item) => (this.display(item.path, childId) || item.path) === entry.path,
+        )
         return {
           ...entry,
           ...(note?.note ? { note: note.note } : {}),
@@ -675,15 +686,21 @@ export class ParallelCoordinator {
       : { kind: 'main', sessionId: sessionId ?? 'main' }
   }
 
-  private display(raw: string): string {
-    if (!this.workspaceRoot) return raw.replace(/\\/g, '/')
-    return displayPathFor(this.workspaceRoot, raw)
+  /**
+   * Paths in locks and ledger notes are shown relative to the conversation's
+   * own root — a child of a project-bound conversation is in that project, and
+   * one host-wide root would label its files as if they were elsewhere.
+   */
+  private display(raw: string, sessionId?: string): string {
+    const root = sessionId ? this.workspaceRootFor(sessionId) : ''
+    if (!root) return raw.replace(/\\/g, '/')
+    return displayPathFor(root, raw)
   }
 
-  private workspaceRoot = ''
+  private workspaceRootFor: (sessionId?: string) => string = () => ''
 
-  setWorkspaceRoot(root: string): void {
-    this.workspaceRoot = root
+  setWorkspaceRootFor(resolve: (sessionId?: string) => string): void {
+    this.workspaceRootFor = resolve
   }
 
   private publish(state: SessionState | undefined): void {
