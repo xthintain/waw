@@ -54,27 +54,18 @@ function sseAnswer(res: ServerResponse, answer: string): void {
 
 const SESSION_ID = 'session-under-test'
 
-/** History above a 50% threshold, below the 90% hard limit. */
-function seedSession(dir: string): void {
-  const meta = {
-    id: SESSION_ID,
-    title: 'seeded',
-    createdAt: 1,
-    updatedAt: 1,
-    workspaceRoot: process.cwd(),
-  }
-  const messages = [
-    { role: 'user', content: 'first '.repeat(40) },
-    { role: 'assistant', content: 'ok' },
-    { role: 'tool', tool_call_id: 't1', content: 'x'.repeat(1_600) },
-    { role: 'tool', tool_call_id: 't2', content: 'y'.repeat(600) },
-    { role: 'user', content: 'follow up' },
-    { role: 'assistant', content: 'ok' },
-  ]
-  const lines = [JSON.stringify({ meta }), ...messages.map((m) => JSON.stringify({ m }))]
-  writeFileSync(join(dir, 'sessions', `${SESSION_ID}.jsonl`), lines.join('\n'))
-}
-
+/**
+ * A window with room for the request's fixed overhead.
+ *
+ * Every request carries the system prompt (skills index included) and the
+ * advertised tool schemas — tens of thousands of tokens before the first
+ * history message. A window that the overhead alone nearly fills puts every run
+ * over the 90% hard limit, and the hard pass invalidates the background summary
+ * the run had just started, so the summary could never complete.
+ *
+ * Sized here at 55% of the window: above the 50% soft threshold, well below the
+ * hard limit (the seeded history is ~48k tokens of the 120k window).
+ */
 function makeCfg(dir: string, baseUrl: string): AppConfig {
   return {
     stub: false,
@@ -87,13 +78,35 @@ function makeCfg(dir: string, baseUrl: string): AppConfig {
       wireFormat: 'openai_chat',
       temperature: 0.7,
       reasoningEffort: 'off',
-      contextTokens: 1_000,
+      contextTokens: 120_000,
       autoCompact: true,
       compactThreshold: 0.5,
     },
     shellPolicy: { whitelist: [], blacklist: [] },
     toolBlacklist: [],
   }
+}
+
+/** History above a 50% threshold, below the 90% hard limit. */
+function seedSession(dir: string): void {
+  const meta = {
+    id: SESSION_ID,
+    title: 'seeded',
+    createdAt: 1,
+    updatedAt: 1,
+    workspaceRoot: process.cwd(),
+  }
+  const messages = [
+    { role: 'user', content: 'first '.repeat(40) },
+    { role: 'assistant', content: 'ok' },
+    // ~40k + ~8k tokens at the estimator's 4 ASCII chars per token.
+    { role: 'tool', tool_call_id: 't1', content: 'x'.repeat(160_000) },
+    { role: 'tool', tool_call_id: 't2', content: 'y'.repeat(32_000) },
+    { role: 'user', content: 'follow up' },
+    { role: 'assistant', content: 'ok' },
+  ]
+  const lines = [JSON.stringify({ meta }), ...messages.map((m) => JSON.stringify({ m }))]
+  writeFileSync(join(dir, 'sessions', `${SESSION_ID}.jsonl`), lines.join('\n'))
 }
 
 async function waitFor(check: () => boolean, timeoutMs = 5_000): Promise<void> {
@@ -165,6 +178,13 @@ describe('feed background summary', () => {
         ),
       ).toBe(true)
 
+      // What the merge has to beat: the history the first run carried. The
+      // request's fixed prompt + tool-schema overhead survives every compaction,
+      // so it is the history that must shrink, not `usedTokens`.
+      const before = events.find((e) => e.type === 'context_stats' && e.reason === 'run-start')
+      const seededTokens = before?.type === 'context_stats' ? (before.historyTokens ?? 0) : 0
+      expect(seededTokens).toBeGreaterThan(0)
+
       events.length = 0
       feed.run('again')
       await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
@@ -172,8 +192,10 @@ describe('feed background summary', () => {
       const stats = events.find((e) => e.type === 'context_stats' && e.reason === 'summary-ready')
       expect(stats).toBeTruthy()
       if (stats?.type === 'context_stats') {
-        expect(stats.usedTokens).toBeLessThan(500)
         expect(stats.compressed).toBe(true)
+        expect(stats.historyTokens ?? 0).toBeLessThan(seededTokens / 2)
+        // The meter still reports the whole request: history + fixed overhead.
+        expect(stats.usedTokens).toBeGreaterThan(stats.historyTokens ?? 0)
       }
 
       const file = await waitForSessionFile(dir, (text) => text.includes('[上下文压缩]'))

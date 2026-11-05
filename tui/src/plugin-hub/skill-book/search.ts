@@ -25,6 +25,7 @@ interface GithubRepoItem {
   description?: string | null
   stargazers_count?: number
   pushed_at?: string
+  topics?: string[]
 }
 
 interface GithubSearchBody {
@@ -42,26 +43,116 @@ interface ClawhubItem {
   native?: { skill?: { stats?: { downloads?: number; stars?: number } } }
 }
 
-export async function searchGithubRepos(q: string, limit: number): Promise<SkillMarketHit[]> {
-  const query = encodeURIComponent(q)
-  const body = await githubJson<GithubSearchBody>(
-    `/search/repositories?q=${query}&sort=stars&order=desc&per_page=${limit}`,
+/** A query the caller already shaped themselves (`in:name`, `topic:x`, …). */
+const HAS_QUALIFIER = /(^|\s)-?[a-z-]+:/i
+
+/** Lowercase words of the query, minus qualifiers GitHub would interpret. */
+export function githubQueryTerms(q: string): string[] {
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((part) => part && !part.includes(':'))
+    .flatMap((part) => part.replace(/[^\p{L}\p{N}]+/gu, ' ').split(' '))
+    .filter((term) => term.length >= 2)
+}
+
+/** `Find-Skills` and `find_skills` compare equal to `find-skills`. */
+function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+/**
+ * How much the repository's own name looks like what was typed. 0 is an exact
+ * name, 3 means only the description happens to carry the words.
+ */
+export function githubNameTier(fullName: string, q: string): number {
+  const repo = slugify(fullName.split('/')[1] ?? fullName)
+  const slug = slugify(q)
+  const terms = githubQueryTerms(q)
+  if (slug && repo === slug) return 0
+  if (slug && repo.includes(slug)) return 1
+  if (terms.length > 0 && terms.every((term) => repo.includes(term))) return 2
+  return 3
+}
+
+function githubHaystack(item: GithubRepoItem): string {
+  return slugify(`${item.full_name} ${item.description ?? ''} ${(item.topics ?? []).join(' ')}`)
+}
+
+/** Every query word appears in the name, description or topics. */
+export function githubCarriesAllTerms(item: GithubRepoItem, q: string): boolean {
+  const hay = githubHaystack(item)
+  const terms = githubQueryTerms(q)
+  return terms.length > 0 && terms.every((term) => hay.includes(term))
+}
+
+/** Name relevance first, then stars: a starred repo merely *mentioning* the words loses. */
+function rankGithubItems(items: GithubRepoItem[], q: string): GithubRepoItem[] {
+  return [...items].sort(
+    (a, b) =>
+      githubNameTier(a.full_name, q) - githubNameTier(b.full_name, q) ||
+      (b.stargazers_count ?? 0) - (a.stargazers_count ?? 0) ||
+      a.full_name.localeCompare(b.full_name),
   )
-  return (body.items ?? []).map((item) => {
-    const [owner, repo] = item.full_name.split('/')
-    return {
-      source: 'github' as const,
-      installRef: item.full_name,
-      name: repo ?? item.full_name,
-      ...(item.description ? { description: item.description } : {}),
-      ...(item.stargazers_count !== undefined ? { stars: item.stargazers_count } : {}),
-      url: item.html_url,
-      meta: {
-        ...(owner ? { owner } : {}),
-        ...(item.pushed_at ? { updatedAt: item.pushed_at } : {}),
-      },
-    }
-  })
+}
+
+function toGithubHit(item: GithubRepoItem): SkillMarketHit {
+  const [owner, repo] = item.full_name.split('/')
+  return {
+    source: 'github' as const,
+    installRef: item.full_name,
+    name: repo ?? item.full_name,
+    ...(item.description ? { description: item.description } : {}),
+    ...(item.stargazers_count !== undefined ? { stars: item.stargazers_count } : {}),
+    url: item.html_url,
+    meta: {
+      ...(owner ? { owner } : {}),
+      ...(item.pushed_at ? { updatedAt: item.pushed_at } : {}),
+    },
+  }
+}
+
+/**
+ * GitHub repository search.
+ *
+ * Unqualified, GitHub tokenizes the query and orders by stars, so `find-skills`
+ * answered with a photo-geolocation skill: both words appear somewhere in its
+ * description, and it has more stars than any real `find-skills` repository.
+ * The name qualifier is what keeps the answer about the repository that was
+ * asked for; the local ranking then puts an exact `owner/find-skills` above
+ * `finding-unknowns-skills`. Only when nothing carries the words in its name do
+ * we relax to name+description — and then keep only repositories whose text
+ * carries *every* word, so a broad query yields fewer, honest results instead
+ * of the biggest repos that mention one of them.
+ */
+export async function searchGithubRepos(q: string, limit: number): Promise<SkillMarketHit[]> {
+  const trimmed = q.trim()
+  if (!trimmed) return []
+  const perPage = Math.min(50, Math.max(limit * 3, 10))
+  const search = async (query: string): Promise<GithubRepoItem[]> => {
+    const body = await githubJson<GithubSearchBody>(
+      `/search/repositories?q=${encodeURIComponent(query)}&sort=stars&order=desc&per_page=${perPage}`,
+    )
+    return body.items ?? []
+  }
+  // A caller who wrote their own qualifiers gets exactly that query: appending
+  // `in:name` to `topic:agent-skills` would narrow it in a way they did not ask
+  // for, and our word filter does not speak GitHub's qualifier grammar.
+  if (HAS_QUALIFIER.test(trimmed)) {
+    return (await search(trimmed)).slice(0, limit).map(toGithubHit)
+  }
+
+  const named = rankGithubItems(await search(`${trimmed} in:name`), trimmed)
+  const items =
+    named.length > 0
+      ? named
+      : rankGithubItems(await search(`${trimmed} in:name,description`), trimmed).filter((item) =>
+          githubCarriesAllTerms(item, trimmed),
+        )
+  return items.slice(0, limit).map(toGithubHit)
 }
 
 export async function searchClawhub(q: string, limit: number): Promise<SkillMarketHit[]> {

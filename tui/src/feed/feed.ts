@@ -333,8 +333,10 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
       if (report) {
         state.compressed = true
         state.historyVersion += 1
+        // No `usedTokens` override: history alone is not what the next request
+        // costs. Overriding here made the meter drop by the whole prompt + tool
+        // schema overhead at every summary, then jump back at run start.
         emitStats(state, {
-          usedTokens: estimateMessageTokens(state.history),
           compressed: true,
           compressing: false,
           reason: 'summary-ready',
@@ -344,14 +346,19 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     }
 
     const report = compressContextExtractively(state.history, {
-      thresholdTokens: thresholdTokens(),
+      // The decision to compact was already taken when the background task was
+      // started (which weighs the request's prompt + tool schema overhead too),
+      // so this pass must not re-gate on the history alone: that comparison is
+      // smaller than the one that triggered the task, and the fallback would
+      // silently do nothing.
+      thresholdTokens: 0,
       contextLimitTokens: runtime.contextTokens,
     })
     if (report) {
       state.compressed = true
       state.historyVersion += 1
+      // Same reason as `summary-ready`: the meter reports the whole request.
       emitStats(state, {
-        usedTokens: estimateMessageTokens(state.history),
         compressed: true,
         compressing: false,
         reason: 'fallback',
