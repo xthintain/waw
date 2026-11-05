@@ -181,8 +181,8 @@ describe('plugin::search market sources', () => {
             JSON.stringify({
               items: [
                 {
-                  full_name: 'acme/skills',
-                  html_url: 'https://github.com/acme/skills',
+                  full_name: 'acme/pdf-skills',
+                  html_url: 'https://github.com/acme/pdf-skills',
                   description: 'books',
                   stargazers_count: 42,
                 },
@@ -195,7 +195,12 @@ describe('plugin::search market sources', () => {
     const { json } = await run('plugin::search', { q: 'pdf', source: 'github' })
     const hits = (json as { hits: Array<Record<string, unknown>> }).hits
     expect(hits).toContainEqual(
-      expect.objectContaining({ source: 'github', kind: 'skill', id: 'acme/skills', stars: 42 }),
+      expect.objectContaining({
+        source: 'github',
+        kind: 'skill',
+        id: 'acme/pdf-skills',
+        stars: 42,
+      }),
     )
   })
 })

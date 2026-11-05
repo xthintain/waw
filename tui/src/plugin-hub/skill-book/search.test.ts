@@ -63,29 +63,31 @@ describe('searchGithubRepos', () => {
     const hits = await searchGithubRepos('find-skills', 10)
 
     expect(queries).toEqual(['find-skills in:name'])
+    // `geo-sleuth` is the repo GitHub actually returned first: its description
+    // mentions both words, but its name carries neither, so it is not an answer.
     expect(hits.map((h) => h.installRef)).toEqual([
       'su-ron/find-skills',
       'Neeeophytee/finding-unknowns-skills',
-      'Oldcircle/geo-sleuth',
     ])
     expect(hits[0]).toMatchObject({ source: 'github', name: 'find-skills', stars: 8 })
   })
 
-  it('relaxes to name+description only when no name matches, and keeps whole-phrase hits', async () => {
+  it('never returns a repository whose own name does not carry the query', async () => {
     const { queries } = answerWith([
-      [],
       [
-        repo('acme/pdf-tools', 900, 'A skill that turns PDFs into markdown'),
-        repo('big/pdf', 50_000, 'Everything about the PDF format'),
+        repo('acme/pdf-skill-tools', 900, 'A skill that turns PDFs into markdown'),
+        repo('big/pdf', 50_000, 'Everything about the PDF format, plus a pdf skill'),
         repo('other/agent-skills', 300, 'Skills for many tasks', ['pdf', 'agent-skills']),
       ],
     ])
 
     const hits = await searchGithubRepos('pdf skill', 10)
 
-    expect(queries).toEqual(['pdf skill in:name', 'pdf skill in:name,description'])
-    // `big/pdf` mentions only half the query; it must not fill a slot.
-    expect(hits.map((h) => h.installRef)).toEqual(['acme/pdf-tools', 'other/agent-skills'])
+    expect(queries).toEqual(['pdf skill in:name'])
+    // `other/agent-skills` mentions both words in its description and topics,
+    // `big/pdf` half of them — neither name carries the query, so neither is an
+    // answer. Fewer hits beat lookalikes that fill the list.
+    expect(hits.map((h) => h.installRef)).toEqual(['acme/pdf-skill-tools'])
   })
 
   it("passes a caller's own qualifier through untouched", async () => {

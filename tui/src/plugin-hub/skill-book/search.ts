@@ -25,7 +25,6 @@ interface GithubRepoItem {
   description?: string | null
   stargazers_count?: number
   pushed_at?: string
-  topics?: string[]
 }
 
 interface GithubSearchBody {
@@ -65,8 +64,9 @@ function slugify(text: string): string {
 }
 
 /**
- * How much the repository's own name looks like what was typed. 0 is an exact
- * name, 3 means only the description happens to carry the words.
+ * How much the repository's own name looks like what was typed: 0 is an exact
+ * name, 1 contains the whole query, 2 carries every query word, 3 is a repo
+ * only the description could justify.
  */
 export function githubNameTier(fullName: string, q: string): number {
   const repo = slugify(fullName.split('/')[1] ?? fullName)
@@ -78,15 +78,9 @@ export function githubNameTier(fullName: string, q: string): number {
   return 3
 }
 
-function githubHaystack(item: GithubRepoItem): string {
-  return slugify(`${item.full_name} ${item.description ?? ''} ${(item.topics ?? []).join(' ')}`)
-}
-
-/** Every query word appears in the name, description or topics. */
-export function githubCarriesAllTerms(item: GithubRepoItem, q: string): boolean {
-  const hay = githubHaystack(item)
-  const terms = githubQueryTerms(q)
-  return terms.length > 0 && terms.every((term) => hay.includes(term))
+/** The name floor: a repository only answers when its own name carries the query. */
+export function githubNameCarriesQuery(fullName: string, q: string): boolean {
+  return githubNameTier(fullName, q) <= 2
 }
 
 /** Name relevance first, then stars: a starred repo merely *mentioning* the words loses. */
@@ -122,11 +116,14 @@ function toGithubHit(item: GithubRepoItem): SkillMarketHit {
  * answered with a photo-geolocation skill: both words appear somewhere in its
  * description, and it has more stars than any real `find-skills` repository.
  * The name qualifier is what keeps the answer about the repository that was
- * asked for; the local ranking then puts an exact `owner/find-skills` above
- * `finding-unknowns-skills`. Only when nothing carries the words in its name do
- * we relax to name+description — and then keep only repositories whose text
- * carries *every* word, so a broad query yields fewer, honest results instead
- * of the biggest repos that mention one of them.
+ * asked for, and the name is also the FLOOR: `githubNameCarriesQuery` drops any
+ * repository whose own name does not carry the query. This endpoint searches
+ * repository names (there is no unauthenticated code search), so a repo that
+ * only mentions the words in its description is not an answer — returning fewer
+ * hits, or none, is better than filling the list with lookalikes.
+ *
+ * The ranking orders what survives: exact name, then the whole query, then all
+ * its words; stars only break ties inside a tier.
  */
 export async function searchGithubRepos(q: string, limit: number): Promise<SkillMarketHit[]> {
   const trimmed = q.trim()
@@ -145,14 +142,10 @@ export async function searchGithubRepos(q: string, limit: number): Promise<Skill
     return (await search(trimmed)).slice(0, limit).map(toGithubHit)
   }
 
-  const named = rankGithubItems(await search(`${trimmed} in:name`), trimmed)
-  const items =
-    named.length > 0
-      ? named
-      : rankGithubItems(await search(`${trimmed} in:name,description`), trimmed).filter((item) =>
-          githubCarriesAllTerms(item, trimmed),
-        )
-  return items.slice(0, limit).map(toGithubHit)
+  const named = (await search(`${trimmed} in:name`)).filter((item) =>
+    githubNameCarriesQuery(item.full_name, trimmed),
+  )
+  return rankGithubItems(named, trimmed).slice(0, limit).map(toGithubHit)
 }
 
 export async function searchClawhub(q: string, limit: number): Promise<SkillMarketHit[]> {
