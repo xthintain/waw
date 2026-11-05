@@ -18,7 +18,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { formatRemoteLocation, parseRemoteLocation } from '../agent/remote-binding.js'
+import { formatRemoteLocation, parseRemoteLocation } from '../agent/session-workspace.js'
 import type { RemoteAgentHealthEvent, RemoteBridge, loadRemoteBridge } from './bridge.js'
 import { BodyTooLargeError, readJsonObject, sendJson } from './http-io.js'
 

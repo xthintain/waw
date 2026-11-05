@@ -14,7 +14,7 @@
  * touching the chain directly. A pipeline a plugin cannot reach is not an
  * extension point, it is a private field.
  */
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -23,7 +23,7 @@ import { ToolExecutor } from './tool-executor.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
 import { createComposition } from './composition.js'
-import { setSessionWorkspace } from './remote-binding.js'
+import { localWorkspace, setSessionWorkspace } from './session-workspace.js'
 import type { LlmProvider } from './llm.js'
 import type { ToolContext } from './types.js'
 import type { AppConfig } from '../config/index.js'
@@ -266,6 +266,45 @@ describe('remote workspace prompt', () => {
       expect(systemPrompt).not.toContain(`工作区根：${process.cwd()}`)
     } finally {
       setSessionWorkspace('remote-test', null)
+    }
+  })
+})
+
+describe('local project prompt', () => {
+  it('names the bound project root and reads ITS AGENTS.md', async () => {
+    // The desktop sidebar selects a project per conversation. Before bindings
+    // existed for local projects, every one of them ran in the host's cwd: the
+    // model was told `web-agent/tui` while the user was looking at another repo.
+    const projectRoot = mkdtempSync(join(tmpdir(), 'waw-tui-project-'))
+    writeFileSync(join(projectRoot, 'CLAUDE.md'), '# project marker: bound-root\n')
+    setSessionWorkspace('local-test', localWorkspace(projectRoot))
+    try {
+      let systemPrompt = ''
+      const llm: LlmProvider = {
+        async *stream(_messages, _signal, _tools, opts) {
+          systemPrompt = opts?.systemPrompt ?? ''
+          yield { type: 'text', text: 'ok' }
+        },
+      }
+      const c = createComposition(cfg, {
+        runtime: { llm, contextTokens: 128_000, autoCompact: true, compactThreshold: 0.85 },
+      })
+      const ac = new AbortController()
+      for await (const _ of c.run({
+        prompt: 'hi',
+        sessionId: 'local-test',
+        signal: ac.signal,
+        messages: [],
+        onHtl: async () => 'no',
+      })) {
+        // drain
+      }
+      expect(systemPrompt).toContain(`工作区根：${projectRoot}`)
+      expect(systemPrompt).toContain('bound-root')
+      expect(systemPrompt).not.toContain(`工作区根：${process.cwd()}`)
+      expect(systemPrompt).not.toContain('远程工作区')
+    } finally {
+      setSessionWorkspace('local-test', null)
     }
   })
 })

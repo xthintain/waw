@@ -10,14 +10,9 @@ import {
   sanitizeApplyPatchArgs,
 } from '../apply-patch-text.js'
 import { jsonResult, textResult } from '../_result.js'
+import { resolveDesktopRoot, type DesktopRoot } from './root.js'
 
 const MAX_PATCH_BYTES = 2 * 1024 * 1024
-
-type Root = string | (() => string)
-
-function resolveRoot(root: Root): string {
-  return typeof root === 'function' ? root() : root
-}
 
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -63,7 +58,7 @@ function hintOnInvalidPatch(gitOutput: string): string {
     .join('\n')
 }
 
-export function registerDesktopFsTools(registry: ToolRegistry, root: Root): void {
+export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot): void {
   registry.upsert(
     {
       name: 'fs::read_file',
@@ -79,10 +74,10 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: Root): void
       source: 'builtin',
       category: 'fs',
     },
-    async (args) => {
+    async (args, ctx) => {
       const target = String(args.path ?? '')
       if (!target) return jsonResult({ error: 'path is required' }, true)
-      const resolved = resolvePathAgainstRoots(resolveRoot(root), target)
+      const resolved = resolvePathAgainstRoots(resolveDesktopRoot(root, ctx.sessionId), target)
       if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
       try {
         const content = await readFile(resolved.path, 'utf8')
@@ -110,11 +105,11 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: Root): void
       source: 'builtin',
       category: 'fs',
     },
-    async (args) => {
+    async (args, ctx) => {
       const target = String(args.path ?? '')
       const content = String(args.content ?? '')
       if (!target) return jsonResult({ error: 'path is required' }, true)
-      const resolved = resolvePathAgainstRoots(resolveRoot(root), target)
+      const resolved = resolvePathAgainstRoots(resolveDesktopRoot(root, ctx.sessionId), target)
       if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
       try {
         if (args.mkdir !== false) await mkdir(dirname(resolved.path), { recursive: true })
@@ -139,10 +134,10 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: Root): void
       source: 'builtin',
       category: 'fs',
     },
-    async (args) => {
+    async (args, ctx) => {
       const target = String(args.path ?? '')
       if (!target) return jsonResult({ error: 'path is required' }, true)
-      const resolved = resolvePathAgainstRoots(resolveRoot(root), target)
+      const resolved = resolvePathAgainstRoots(resolveDesktopRoot(root, ctx.sessionId), target)
       if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
       try {
         const s = await stat(resolved.path)
@@ -171,9 +166,9 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: Root): void
       source: 'builtin',
       category: 'fs',
     },
-    async (args) => {
+    async (args, ctx) => {
       const target = typeof args.path === 'string' && args.path ? args.path : '.'
-      const resolved = resolvePathAgainstRoots(resolveRoot(root), target)
+      const resolved = resolvePathAgainstRoots(resolveDesktopRoot(root, ctx.sessionId), target)
       if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
       try {
         const names = await readdir(resolved.path)
@@ -213,10 +208,10 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: Root): void
       source: 'builtin',
       category: 'fs',
     },
-    async (args) => {
+    async (args, ctx) => {
       const target = String(args.path ?? '')
       if (!target) return jsonResult({ error: 'path is required' }, true)
-      const resolved = resolvePathAgainstRoots(resolveRoot(root), target)
+      const resolved = resolvePathAgainstRoots(resolveDesktopRoot(root, ctx.sessionId), target)
       if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
       try {
         await mkdir(resolved.path, { recursive: true })
@@ -243,13 +238,13 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: Root): void
       source: 'builtin',
       category: 'fs',
     },
-    async (args) => {
+    async (args, ctx) => {
       const target = String(args.path ?? '')
       // Strict boolean: a provider that fails to honour the JSON schema may send
       // the string "false"; truthiness would then delete a whole tree.
       const recursive = args.recursive === true
       if (!target) return jsonResult({ error: 'path is required' }, true)
-      const workspaceRoot = resolveRoot(root)
+      const workspaceRoot = resolveDesktopRoot(root, ctx.sessionId)
       const resolved = resolvePathAgainstRoots(workspaceRoot, target)
       if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
       const base = workspaceRoot.replace(/[\\/]+$/, '') || workspaceRoot
@@ -281,11 +276,11 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: Root): void
       source: 'builtin',
       category: 'fs',
     },
-    async (args) => {
+    async (args, ctx) => {
       const from = String(args.from ?? '')
       const to = String(args.to ?? '')
       if (!from || !to) return jsonResult({ error: 'from and to are required' }, true)
-      const workspaceRoot = resolveRoot(root)
+      const workspaceRoot = resolveDesktopRoot(root, ctx.sessionId)
       const src = resolvePathAgainstRoots(workspaceRoot, from)
       if (!src.ok) return jsonResult({ error: src.reason }, true)
       const dst = resolvePathAgainstRoots(workspaceRoot, to)
@@ -329,7 +324,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: Root): void
         return textResult(`patch exceeds ${MAX_PATCH_BYTES} bytes`, true)
       }
       if (!patch.endsWith('\n')) patch += '\n'
-      const workspaceRoot = resolveRoot(root)
+      const workspaceRoot = resolveDesktopRoot(root, ctx.sessionId)
       try {
         if (looksLikeCodexPatch(patch)) {
           const done = applyCodexPatch(workspaceRoot, patch)

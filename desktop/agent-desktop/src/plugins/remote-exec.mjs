@@ -40,7 +40,7 @@ function sanitizeRemoteError(msg) {
  * A process-global single value used to make every conversation share whichever
  * root was posted last; a local conversation posting an empty workspace cleared
  * a remote run's binding mid-turn. The host now files bindings per session (see
- * tui/src/agent/remote-binding.ts), and the tool call carries the session.
+ * tui/src/agent/session-workspace.ts), and the tool call carries the session.
  */
 function activeWorkspace(sessionId) {
   const map = globalThis.__wawSessionWorkspaces

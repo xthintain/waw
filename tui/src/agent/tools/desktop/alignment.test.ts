@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { loadConfig } from '../../../config/index.js'
 import { createComposition } from '../../composition.js'
-import { clearSessionWorkspaces, setSessionWorkspace } from '../../remote-binding.js'
+import { clearSessionWorkspaces, setSessionWorkspace } from '../../session-workspace.js'
 import type { CallToolResult, ToolContext, ToolDefinition } from '../../types.js'
 
 function text(res: CallToolResult): string {
@@ -389,6 +389,42 @@ describe('desktop tool contracts match web-agent', () => {
     ).toMatchObject({ path: join(dir, 'next', 'x.txt') })
     // The old root must not receive the file.
     await expect(readFile(join(dir, 'x.txt'), 'utf8')).rejects.toThrow()
+  })
+
+  it('workspace::switch moves only the conversation that asked', async () => {
+    const { c, ctx, dir } = await setup()
+    await mkdir(join(dir, 'next'), { recursive: true })
+    const a = { ...ctx, sessionId: 'conv-a' }
+    const b = { ...ctx, sessionId: 'conv-b' }
+    try {
+      const switched = json(await c.executor.call('workspace::switch', { path: 'next' }, a))
+      expect(switched).toMatchObject({ ok: true, workspaceRoot: join(dir, 'next') })
+
+      // Both conversations write the same relative name; only A is redirected.
+      await c.executor.call('fs::write_file', { path: 'x.txt', content: 'a' }, a)
+      await c.executor.call('fs::write_file', { path: 'x.txt', content: 'b' }, b)
+      expect(await readFile(join(dir, 'next', 'x.txt'), 'utf8')).toBe('a')
+      expect(await readFile(join(dir, 'x.txt'), 'utf8')).toBe('b')
+    } finally {
+      clearSessionWorkspaces()
+    }
+  })
+
+  it('a locally bound conversation runs its fs tools in that directory', async () => {
+    const { c, ctx, dir } = await setup()
+    await mkdir(join(dir, 'project'), { recursive: true })
+    const bound = { ...ctx, sessionId: 'local-conv' }
+    setSessionWorkspace('local-conv', { kind: 'local', root: join(dir, 'project') })
+    try {
+      const written = json(
+        await c.executor.call('fs::write_file', { path: 'note.txt', content: 'hi' }, bound),
+      )
+      expect(written).toMatchObject({ path: join(dir, 'project', 'note.txt') })
+      // The process-default root must not receive it.
+      await expect(readFile(join(dir, 'note.txt'), 'utf8')).rejects.toThrow()
+    } finally {
+      clearSessionWorkspaces()
+    }
   })
 
   it('workspace::switch refuses a remotely bound conversation instead of lying', async () => {

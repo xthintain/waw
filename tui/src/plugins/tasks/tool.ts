@@ -8,7 +8,7 @@
  */
 import type { TaskRegistry, TaskSummary } from '../../agent/task-registry.js'
 import { formatTaskLine } from '../../agent/task-notice.js'
-import { getSessionWorkspace } from '../../agent/remote-binding.js'
+import { getRemoteWorkspace } from '../../agent/session-workspace.js'
 import { jsonResult, textResult } from '../../agent/tools/_result.js'
 import type { CallToolResult, ToolContext, ToolDefinition, ToolHandler } from '../../agent/types.js'
 
@@ -60,7 +60,12 @@ export function taskDefinition(): ToolDefinition {
 type CallTool = (
   name: string,
   args: Record<string, unknown>,
-  opts?: { sessionId?: string; signal?: AbortSignal; requestId?: string; bypassShellBlacklist?: boolean },
+  opts?: {
+    sessionId?: string
+    signal?: AbortSignal
+    requestId?: string
+    bypassShellBlacklist?: boolean
+  },
 ) => Promise<CallToolResult>
 
 export function taskHandler(tasks: TaskRegistry, callTool: CallTool): ToolHandler {
@@ -127,7 +132,8 @@ async function start(
   if (!command) return textResult('cmd::task start: command required', true)
   // A detached process lives on THIS machine. In a remote-bound session the
   // shell runs on the other side of the RPC, and a task id here would be a lie.
-  if (ctx.sessionId && getSessionWorkspace(ctx.sessionId)) {
+  // A LOCAL binding is still this machine, so it keeps background tasks.
+  if (getRemoteWorkspace(ctx.sessionId)) {
     return textResult(
       'cmd::task start 仅支持本机 shell：当前会话绑定远程工作区，远端工具调用不会产生本地后台任务。请直接运行命令，或改用远端自己的长时间方式。',
       true,
@@ -177,7 +183,10 @@ async function withTask(
   if (!task) {
     const known = tasks.list()
     const hint = known.length
-      ? `已知任务：${known.slice(0, 10).map((t) => t.id).join(', ')}`
+      ? `已知任务：${known
+          .slice(0, 10)
+          .map((t) => t.id)
+          .join(', ')}`
       : '当前没有任务'
     return textResult(`cmd::task: unknown task ${id}（${hint}）`, true)
   }
@@ -226,12 +235,14 @@ function summarize(task: TaskSummary) {
 }
 
 function byteBudget(value: unknown): number {
-  const n = typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : DEFAULT_OUTPUT_BYTES
+  const n =
+    typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : DEFAULT_OUTPUT_BYTES
   return Math.min(MAX_OUTPUT_BYTES, Math.max(512, n))
 }
 
 function waitBudget(value: unknown): number {
-  const n = typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : DEFAULT_WAIT_MS
+  const n =
+    typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : DEFAULT_WAIT_MS
   return Math.min(MAX_WAIT_MS, Math.max(0, n))
 }
 

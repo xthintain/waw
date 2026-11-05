@@ -20,7 +20,7 @@ const HOST = /^[A-Za-z0-9._-]+$/
 /**
  * `ssh://alias/absolute/path` → the one spelling both sides key by.
  *
- * Mirrors `formatRemoteLocation` in `tui/src/agent/remote-binding.ts`: the host
+ * Mirrors `formatRemoteLocation` in `tui/src/agent/session-workspace.ts`: the host
  * keys health by (host, root), the sidebar by project location, and a trailing
  * slash on either side must not split them into two entries.
  */

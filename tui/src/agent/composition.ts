@@ -22,7 +22,7 @@ import { parallelPromptSection } from '../feed/parallel/prompt.js'
 import { resolveShellTarget } from './shell-target.js'
 import { collectAgentsMd } from './agents-md.js'
 import { formatSkillPromptSection } from '../plugin-hub/skill-book/index.js'
-import { getSessionWorkspace } from './remote-binding.js'
+import { boundRootFor, getRemoteWorkspace } from './session-workspace.js'
 import { runAgent, defaultItemChain } from './runner.js'
 import { createAgentPipelines, type AgentPipelines } from './pipelines.js'
 import { PluginStore } from '../plugin-hub/store.js'
@@ -500,7 +500,7 @@ export function createComposition(
           error: `desktop only runs its active model (${config.llm.model}); requested ${requested}`,
         }
       }
-      const workspaceRoot = getSessionWorkspace(input.sessionId)?.root || config.workspaceRoot
+      const workspaceRoot = boundRootFor(input.sessionId, config.workspaceRoot)
       const nested = new RunToolSurface(registry, connectors.extern, toolGate)
       for (const name of [
         'cmd::subagent',
@@ -630,7 +630,7 @@ export function createComposition(
       executor.call(name, args, {
         requestId: callOpts?.requestId ?? 'workflow',
         signal: callOpts?.signal ?? new AbortController().signal,
-        workspaceRoot: getSessionWorkspace(callOpts?.sessionId)?.root || config.workspaceRoot,
+        workspaceRoot: boundRootFor(callOpts?.sessionId, config.workspaceRoot),
         ...(callOpts?.sessionId ? { sessionId: callOpts.sessionId } : {}),
         ...(callOpts?.bypassShellBlacklist ? { bypassShellBlacklist: true } : {}),
       }),
@@ -673,8 +673,12 @@ export function createComposition(
     })
   }
 
-  const md = collectAgentsMd(config.workspaceRoot)
-  const mdBlock = md.map((d) => `### ${d.path}\n${d.content}`).join('\n\n')
+  /** The project block of ONE root: AGENTS.md / CLAUDE.md up to its git top. */
+  const agentsBlockFor = (root: string): string => {
+    const md = collectAgentsMd(root)
+    return md.map((d) => `### ${d.path}\n${d.content}`).join('\n\n')
+  }
+  const mdBlock = agentsBlockFor(config.workspaceRoot)
   // The shell is resolved once, here, and handed to both the prompt and the tool
   // description — the two places the model learns what syntax to write. Reading it
   // separately in each is how they came to disagree with the shell that actually ran.
@@ -688,12 +692,15 @@ export function createComposition(
   // instructions. The assembly runs PER RUN rather than once here — a stage
   // inserted after boot must reach the next run, and caching the string would
   // make the seam dead for exactly the plugin that installed it.
-  const promptSections = (): Record<string, string> => {
+  const promptSections = (root: string = config.workspaceRoot): Record<string, string> => {
     // Read at assembly time: a skill installed mid-session must be advertised on
     // the next run, and the index is cheap (names + one-line descriptions).
     const skills = formatSkillPromptSection(plugins.status())
+    // A locally bound project has its OWN AGENTS.md; handing it the host root's
+    // would brief the model on an unrelated repository.
+    const md = root === config.workspaceRoot ? mdBlock : agentsBlockFor(root)
     return {
-      ...(mdBlock ? { agents: `## AGENTS.md / CLAUDE.md\n${mdBlock}` } : {}),
+      ...(md ? { agents: `## AGENTS.md / CLAUDE.md\n${md}` } : {}),
       // Plugin sections AFTER the project block, in insertion order: a plugin is
       // adding to the program's instructions, and the project's own memory is the
       // more specific context that should come first.
@@ -712,26 +719,27 @@ export function createComposition(
    * context meter and the wire cannot disagree about what a request carries.
    */
   const composePrompt = (sessionId?: string): string => {
-    const remote = sessionId ? getSessionWorkspace(sessionId) : undefined
-    const effectiveRoot = remote?.root || config.workspaceRoot
+    const remote = getRemoteWorkspace(sessionId)
+    // A local project binding is a different directory on THIS machine, so it
+    // changes the root the model must name, exactly like a remote one does.
+    const effectiveRoot = boundRootFor(sessionId, config.workspaceRoot)
     // The base prompt carries the workspace and shell the model should assume.
-    // Building it with the LOCAL config root while tools run remotely made the
-    // model pass local absolute paths into remote shell/fs calls ("path outside
-    // workspace") and then fall back to local tools. Rebuild it for the root in
-    // force; the local AGENTS.md block is irrelevant to a remote workspace.
-    const basePrompt = remote
-      ? buildSystemPrompt({
-          workspaceRoot: effectiveRoot,
-          shell: resolveShellTarget(),
-        })
-      : systemPrompt
+    // Building it with the LOCAL config root while tools run remotely — or in
+    // another project — made the model pass paths that its own tools rejected.
+    const basePrompt =
+      effectiveRoot === config.workspaceRoot
+        ? systemPrompt
+        : buildSystemPrompt({
+            workspaceRoot: effectiveRoot,
+            shell: resolveShellTarget(),
+          })
     // Skills are local resources: `skill::read` runs here even when the shell
     // and filesystem tools execute on a remote host, so the index stays.
     const skills = remote ? formatSkillPromptSection(plugins.status()) : ''
     const builtPrompt = pipelines.promptBuild.run({
       base: basePrompt,
       // Sections are LOCAL project context; a remote workspace has its own.
-      sections: remote ? (skills ? { skills } : {}) : promptSections(),
+      sections: remote ? (skills ? { skills } : {}) : promptSections(effectiveRoot),
     })
     if (!remote) return builtPrompt.prompt
     return `${builtPrompt.prompt}\n\n## 远程工作区\n本会话绑定远程目标 \`${remote.sshHost}\`，工作区 \`${remote.root}\`。shell / 文件 / code 工具经 waw-remote-agent **RPC** 在远端执行（不是本机 ssh 拼命令）。安装/刷新远端 agent 是内部引导，与用户命令无关；若工具报 remote agent unavailable，只重试或换工作区，不要诊断 scp/上传/远端 bin 路径，也不要让用户手动 mkdir 安装。不要改用本机目录，也不要把本机绝对路径传给工具。`
@@ -789,8 +797,7 @@ export function createComposition(
       // not name keep the LIVE default, so a model scoped to one session does not
       // freeze everyone else's view of the config.
       const rt = runParams.runtime ? { ...opts.runtime, ...runParams.runtime } : opts.runtime
-      const remote = getSessionWorkspace(runParams.sessionId)
-      const effectiveRoot = remote?.root || config.workspaceRoot
+      const effectiveRoot = boundRootFor(runParams.sessionId, config.workspaceRoot)
       const base = composePrompt(runParams.sessionId)
       // A parallel child gets one extra, non-negotiable section: read the parent
       // first, declare conflicts, and finish with a structured result.

@@ -6,7 +6,18 @@ import type { TaskRegistry } from '../task-registry.js'
 /** Desktop-only ports — never import Nest / agent-service ports. */
 export type DesktopToolPorts = {
   config: AppConfig
+  /** The process default root: the configured workspace, used by unbound sessions. */
   workspaceRoot: string
+  /**
+   * The local root ONE conversation's tools act in.
+   *
+   * A project is bound per conversation, so this is the only correct answer for
+   * a tool call; reading `workspaceRoot` directly would hand every conversation
+   * the root of whichever project the host happened to start in. A remote
+   * conversation's binding names a path on another host and is not returned
+   * here — its routing stage redirects the call instead.
+   */
+  rootFor(sessionId?: string | null): string
   configDir: string
   shellPolicy: ShellPolicyInput
   plugins: PluginHub

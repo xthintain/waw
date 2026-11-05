@@ -1,6 +1,7 @@
 import type { ToolRegistry } from '../../tool-registry.js'
 import { runShell, shellQuote } from '../../run-shell.js'
 import { jsonResult, textResult } from '../_result.js'
+import { resolveDesktopRoot, type DesktopRoot } from './root.js'
 
 const BODY_LIMIT = 2000
 const STATUS_MARK = '__HTTP_STATUS__:'
@@ -9,13 +10,7 @@ function searxngBaseUrl(): string {
   return process.env.SEARXNG_URL?.trim() || 'http://127.0.0.1:8888'
 }
 
-type Root = string | (() => string)
-
-function resolveRoot(root: Root): string {
-  return typeof root === 'function' ? root() : root
-}
-
-export function registerDesktopWebTools(registry: ToolRegistry, root: Root): void {
+export function registerDesktopWebTools(registry: ToolRegistry, root: DesktopRoot): void {
   // Contract and output copied from services/agent-service http-fetch.tool.ts:
   // status code on the first line, body truncated to 2000 chars.
   registry.upsert(
@@ -37,7 +32,7 @@ export function registerDesktopWebTools(registry: ToolRegistry, root: Root): voi
       const command = `curl -sS -L --max-time 30 -w '\n${STATUS_MARK}%{http_code}' ${shellQuote(url)}`
       const result = await runShell({
         command,
-        cwd: resolveRoot(root),
+        cwd: resolveDesktopRoot(root, ctx.sessionId),
         signal: ctx.signal,
         timeoutMs: 35_000,
         maxOutputBytes: 65_536,

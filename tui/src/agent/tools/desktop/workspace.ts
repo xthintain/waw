@@ -2,7 +2,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { basename, isAbsolute, resolve } from 'node:path'
 import type { ToolRegistry } from '../../tool-registry.js'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
-import { getSessionWorkspace } from '../../remote-binding.js'
+import { getRemoteWorkspace, localWorkspace, setSessionWorkspace } from '../../session-workspace.js'
 import { resolvePathAgainstRoots } from '../resolve-path.js'
 import { jsonResult, textResult } from '../_result.js'
 
@@ -53,7 +53,7 @@ export function registerDesktopWorkspaceTools(
     async (args, ctx) => {
       // A remote conversation's shell/fs tools ignore the local root: pretending
       // to switch would report success while every later call still ran remotely.
-      const bound = getSessionWorkspace(ctx.sessionId)
+      const bound = getRemoteWorkspace(ctx.sessionId)
       if (bound) {
         return textResult(
           `当前会话绑定远程工作区 ssh://${bound.sshHost}${bound.root}；workspace::switch 只切换本机根，无法改变远程绑定。请直接在这个远程工作区里操作，或由用户切换/清除项目后再试。`,
@@ -69,21 +69,24 @@ export function registerDesktopWorkspaceTools(
       if (targetWorkspaceId) {
         return textResult('workspaceId requires multi-workspace mode (WAW_MULTI_WORKSPACE)', true)
       }
-      const next = isAbsolute(pathRaw) ? resolve(pathRaw) : resolve(ports.workspaceRoot, pathRaw)
+      const current = ports.rootFor(ctx.sessionId)
+      const next = isAbsolute(pathRaw) ? resolve(pathRaw) : resolve(current, pathRaw)
       try {
         const st = await stat(next)
         if (!st.isDirectory()) return textResult(`not a directory: ${next}`, true)
       } catch {
         return textResult(`directory not found: ${next}`, true)
       }
-      // fs/shell/code/web handlers resolve the root per call, so this takes
-      // effect for the rest of the session (no host restart needed).
-      ports.workspaceRoot = next
+      // Filed against THIS conversation, like a project binding from the
+      // sidebar: switching one chat's root must not move another chat's tools.
+      // fs/shell/code/web handlers look the root up per call, so the change
+      // reaches the next call in this session and no host restart is needed.
+      setSessionWorkspace(ctx.sessionId, localWorkspace(next))
       return jsonResult({
         ok: true,
         workspaceRoot: next,
         name: String(args.workspaceName ?? '').trim() || basename(next),
-        note: 'desktop 会话内已切换；持久化仍以 TUI 配置的 workspaceRoot 为准。',
+        note: '本会话已切换；新对话仍以 TUI 配置的 workspaceRoot 或所选项目为准。',
       })
     },
   )
@@ -120,10 +123,10 @@ export function registerDesktopWorkspaceTools(
       source: 'builtin',
       category: 'workspace',
     },
-    async (args) => {
+    async (args, ctx) => {
       const target = String(args.path ?? '')
       if (!target) return jsonResult({ error: 'path required' }, true)
-      const resolved = resolvePathAgainstRoots(ports.workspaceRoot, target)
+      const resolved = resolvePathAgainstRoots(ports.rootFor(ctx.sessionId), target)
       if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
       try {
         const buf = await readFile(resolved.path)

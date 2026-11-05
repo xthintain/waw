@@ -14,7 +14,7 @@ import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 import { resolvePathAgainstRoots } from '../../agent/tools/resolve-path.js'
 import { resolveContentType } from '../../local/attachments.js'
-import { getSessionWorkspace } from '../../agent/remote-binding.js'
+import { getRemoteWorkspace } from '../../agent/session-workspace.js'
 import type { PresentRequestWire, PresentItemWire } from '../../plugin/present-contract.js'
 
 /** Mirrors web `MAX_PRESENT_ITEMS` / `MAX_INLINE_CHARS` / `MAX_PRESENT_*`. */
@@ -89,8 +89,9 @@ export function buildPresentRequest(
     return { ok: false, error: `items 最多 ${MAX_PRESENT_ITEMS} 项` }
   }
   // Web rejects `path` items for a remote session: the file lives on another
-  // machine, so a local preview could only show the wrong bytes.
-  if (getSessionWorkspace(sessionId)) {
+  // machine, so a local preview could only show the wrong bytes. A locally
+  // bound project keeps its files here, so it can preview them.
+  if (getRemoteWorkspace(sessionId)) {
     const needsFile = rawItems.some((it) => {
       if (!it || typeof it !== 'object') return false
       const o = it as Args

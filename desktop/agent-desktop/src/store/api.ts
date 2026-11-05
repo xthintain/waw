@@ -189,7 +189,16 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
         state.sessions.find((item) => item.id === liveId)?.projectId ??
         state.sessions.find((item) => item.id === sessionId)?.projectId
       const bound = state.projects.find((item) => item.id === projectIdForWs)
-      await tuiSetWorkspace(liveId, bound?.kind === 'remote' ? bound.location : null)
+      // The project's own location is the conversation's root — local projects
+      // included. A project with no location (the default one) means "whatever
+      // the host is configured for" and clears this conversation's binding.
+      const location = bound?.location?.trim() || null
+      if (location && !(await tuiSetWorkspace(liveId, location))) {
+        // The directory is gone or unreachable. Falling back to the default is
+        // the only honest option left, but leaving the previous project's root
+        // bound would run the turn in a third, unrelated directory.
+        await tuiSetWorkspace(liveId, null)
+      }
       // The conversation's model must reach the host before the run starts:
       // the automatic push is fire-and-forget and would race the request.
       const boundModel =

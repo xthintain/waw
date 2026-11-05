@@ -16,12 +16,13 @@ import { registerDesktopBrowserUiLlmTools } from './browser-ui-llm.js'
 /** Register the full desktop-native tool surface (deduped names). */
 export function registerDesktopBuiltinTools(registry: ToolRegistry, ports: DesktopToolPorts): void {
   registerDesktopMiscTools(registry)
-  // Root is read per call (not captured): workspace::switch must immediately
-  // redirect fs/web/code tools for the rest of the session.
-  registerDesktopFsTools(registry, () => ports.workspaceRoot)
+  // Root is read per call (not captured), keyed by the calling conversation: a
+  // project is bound per session, so two chats must not share one directory —
+  // and workspace::switch must reach the next call in that session only.
+  registerDesktopFsTools(registry, (sessionId) => ports.rootFor(sessionId))
   registerDesktopShellTools(registry, ports)
-  registerDesktopWebTools(registry, () => ports.workspaceRoot)
-  registerDesktopCodeTools(registry, () => ports.workspaceRoot)
+  registerDesktopWebTools(registry, (sessionId) => ports.rootFor(sessionId))
+  registerDesktopCodeTools(registry, (sessionId) => ports.rootFor(sessionId))
   registerDesktopWorkspaceTools(registry, ports)
   registerDesktopSessionTools(registry, ports)
   registerDesktopPluginTools(registry, ports)
@@ -29,7 +30,7 @@ export function registerDesktopBuiltinTools(registry: ToolRegistry, ports: Deskt
   // `workflow::*` is registered by the bundled `workflow` plugin (loaded before
   // this function runs), not here: the graph engine is a mechanism with its own
   // switch, not a desktop tool family.
-  registerDesktopSandboxBdyTools(registry, () => ports.workspaceRoot)
+  registerDesktopSandboxBdyTools(registry, (sessionId) => ports.rootFor(sessionId))
   registerDesktopBrowserUiLlmTools(registry, ports)
 
   const have = new Set(registry.list().map((t) => t.name))

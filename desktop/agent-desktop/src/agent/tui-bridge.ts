@@ -769,7 +769,10 @@ export async function tuiFetchProjects(): Promise<TuiProjectMeta[]> {
   }
 }
 
-/** Point the host at a remote project (`ssh://alias/path`) or clear it for a local one. */
+/**
+ * Bind this conversation's workspace: a remote project (`ssh://alias/path`), a
+ * local project (its absolute directory), or `null` for the host's default.
+ */
 export async function tuiSetWorkspace(
   sessionId: string,
   location: string | null,

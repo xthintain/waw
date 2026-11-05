@@ -1,8 +1,7 @@
 import type { ToolRegistry } from '../../tool-registry.js'
 import { runShell } from '../../run-shell.js'
 import { jsonResult, textResult, unsupported } from '../_result.js'
-
-type Root = string | (() => string)
+import { resolveDesktopRoot, type DesktopRoot } from './root.js'
 
 const ENVD_CONTAINER = 'envd'
 const ENVD_IMAGE = 'envd-debug'
@@ -100,8 +99,8 @@ const BDY_TOOLS: Array<{
   },
 ]
 
-export function registerDesktopSandboxBdyTools(registry: ToolRegistry, root: Root): void {
-  const resolveRoot = () => (typeof root === 'function' ? root() : root)
+export function registerDesktopSandboxBdyTools(registry: ToolRegistry, root: DesktopRoot): void {
+  const resolveRoot = (sessionId?: string | null) => resolveDesktopRoot(root, sessionId)
 
   registry.upsert(
     {
@@ -130,7 +129,7 @@ export function registerDesktopSandboxBdyTools(registry: ToolRegistry, root: Roo
         return textResult(`action 必须为 ${ENVD_ACTIONS.join(' | ')}`, true)
       }
       const run = async (command: string, timeoutMs = 20_000) =>
-        runShell({ command, cwd: resolveRoot(), signal: ctx.signal, timeoutMs })
+        runShell({ command, cwd: resolveRoot(ctx.sessionId), signal: ctx.signal, timeoutMs })
       const ps = await run(
         `docker ps -a --filter name=^/${ENVD_CONTAINER}$ --format '{{.ID}}|{{.State}}|{{.Status}}|{{.Image}}'`,
       )
@@ -273,7 +272,7 @@ export function registerDesktopSandboxBdyTools(registry: ToolRegistry, root: Roo
             : 'command -v bdy-core || command -v bdy || true'
         const probe = await runShell({
           command: probeCommand,
-          cwd: resolveRoot(),
+          cwd: resolveRoot(ctx.sessionId),
           signal: ctx.signal,
           timeoutMs: 5_000,
         })

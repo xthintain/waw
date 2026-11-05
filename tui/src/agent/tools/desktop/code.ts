@@ -15,16 +15,11 @@ import {
 import { parseSourceInProcess } from '../../syntax-check-engine.js'
 import { hasErrorDiagnostic, type SyntaxDiagnostic } from '../../syntax-check-parse.js'
 import { textResult } from '../_result.js'
+import { resolveDesktopRoot, type DesktopRoot } from './root.js'
 
 const CODEMAP_ACTIONS = ['structure', 'deps', 'importers', 'diff'] as const
 const DEFAULT_EXCLUDE = 'node_modules,dist,.git,coverage,.turbo,.codemap'
 const SYNTAX_MAX_FILES = 40
-
-type Root = string | (() => string)
-
-function resolveRoot(root: Root): string {
-  return typeof root === 'function' ? root() : root
-}
 
 function mergeExclude(extra?: string): string {
   const parts = [
@@ -37,7 +32,7 @@ function mergeExclude(extra?: string): string {
   return [...new Set(parts)].join(',')
 }
 
-export function registerDesktopCodeTools(registry: ToolRegistry, root: Root): void {
+export function registerDesktopCodeTools(registry: ToolRegistry, root: DesktopRoot): void {
   registry.upsert(
     {
       name: 'code::map',
@@ -90,7 +85,7 @@ export function registerDesktopCodeTools(registry: ToolRegistry, root: Root): vo
       if (actionRaw === 'importers' && !String(args.file ?? '').trim()) {
         return textResult('importers requires file (relative path of the source file)', true)
       }
-      const workspaceRoot = resolveRoot(root)
+      const workspaceRoot = resolveDesktopRoot(root, ctx.sessionId)
       const rawPath = String(args.path ?? '').trim()
       let target = workspaceRoot
       if (rawPath) {
@@ -178,7 +173,7 @@ export function registerDesktopCodeTools(registry: ToolRegistry, root: Root): vo
         return textResult(`unsupported language: ${langRaw} (use ${SYNTAX_LANGS.join('|')})`, true)
       }
       const forcedLang = langRaw && isSyntaxLang(langRaw) ? (langRaw as SyntaxLang) : undefined
-      const workspaceRoot = resolveRoot(root)
+      const workspaceRoot = resolveDesktopRoot(root, ctx.sessionId)
       const resolved = resolvePathAgainstRoots(workspaceRoot, rawPath)
       if (!resolved.ok) return textResult(resolved.reason, true)
 

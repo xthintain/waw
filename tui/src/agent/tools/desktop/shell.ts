@@ -66,8 +66,9 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
     }
     registry.upsert(definition, async (args, ctx) => {
       const proxy = ports.shellProxy.get()
-      // After workspace::switch the run's ctx root is stale; the port is live.
-      const root = ports.workspaceRoot
+      // The conversation's binding is live: a project switch reaches the next
+      // call, while a concurrent chat keeps its own root.
+      const root = ports.rootFor(ctx.sessionId)
       if (!proxy.url) return inner(args, { ...ctx, workspaceRoot: root })
       const command = typeof args.command === 'string' ? args.command : ''
       const decision = evaluateShellPolicy(command, ports.shellPolicy, {
@@ -110,7 +111,7 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
       const { execution, isError } = await execShellWithBudget(
         {
           command,
-          cwd: cwd ?? ports.workspaceRoot,
+          cwd: cwd ?? root,
           ...(timeoutMs != null ? { timeoutMs } : {}),
           background: args.background === true,
           signal: ctx.signal,
@@ -233,7 +234,7 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
           }
           const result = await runShell({
             command,
-            cwd: ports.workspaceRoot,
+            cwd: ports.rootFor(callCtx.sessionId),
             signal: callCtx.signal,
           })
           if ((result.exitCode ?? 1) !== 0) {

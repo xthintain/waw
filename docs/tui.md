@@ -267,7 +267,7 @@ waw-remote-agent --daemon --workspace /srv/app --token secret --agent-id pod-a \
 - 模型侧工具 `misc::remote_agent_daemon{agentId, action(status|stop|start|restart)}` 由 `remote`
   模块提供，经 hub 发到 `<agentId>:daemon`（30s 超时）。**desktop 模式注册该工具；CLI 没有
   接入面，只声明模块**（`/modules` 里能看到它，但不会给模型一个必然失败的入口）。
-- **工作区按会话绑定**：`POST /workspace { sessionId, location }` 只改该会话的远程根（`tui/src/agent/remote-binding.ts` 的 map）；本地项目发送空 location 只清自己的绑定。每轮 run 在启动时取本会话的根，工具调用按请求带 `cwd`，并发对话不再共享/覆盖同一个全局工作区。
+- **工作区按会话绑定**：`POST /workspace { sessionId, location }` 只改该会话的根（`tui/src/agent/session-workspace.ts` 的 map）。`location` 是 `ssh://主机别名/绝对路径`（远程）或本机目录的绝对路径（本地项目）；空 location 只清自己的绑定，回到宿主配置的默认根。每轮 run 在启动时取本会话的根，工具调用按请求解析（`DesktopToolPorts.rootFor(sessionId)`），并发对话不再共享/覆盖同一个全局工作区；`workspace::switch` 写的是当前会话的绑定，不影响其他对话。远程绑定的根在另一台机器上，因此只进 prompt 与远端路由，本机工具仍以默认根为准。
 - **一个 agent 可服务多个根**：`--workspace` 永远是默认根与相对路径基准，`--root <abs>`（可重复）追加允许根；请求里的 `cwd`/路径必须落在任一允许根内，否则返回 `path outside allowed roots`。
 - **shell 回退**：`exec` 优先 `bash -lc`，镜像里没有 bash（Alpine 等）时自动用 `sh -lc`。
 - 断线处理：worker 退避重连；daemon 的 worker 回收宽限期仍是 `--idle-stop`（默认 30m）。

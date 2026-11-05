@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  boundRootFor,
   clearSessionWorkspaces,
   formatRemoteLocation,
+  getRemoteWorkspace,
   getSessionWorkspace,
+  localRootFor,
   parseRemoteLocation,
   setSessionWorkspace,
-} from './remote-binding.js'
+} from './session-workspace.js'
 
 describe('parseRemoteLocation', () => {
   it('reads an ssh config alias and absolute path', () => {
@@ -53,6 +56,24 @@ describe('session workspace', () => {
   it('treats a brand-new conversation as unbound', () => {
     setSessionWorkspace('new', { kind: 'remote', sshHost: 'edge', root: '/srv/ws' })
     expect(getSessionWorkspace('new')?.root).toBe('/srv/ws')
+  })
+
+  it('keeps a local project per conversation, beside the remote ones', () => {
+    setSessionWorkspace('local-a', { kind: 'local', root: '/home/me/proj-a' })
+    setSessionWorkspace('remote-b', { kind: 'remote', sshHost: 'edge', root: '/srv/b' })
+    expect(localRootFor('local-a', '/host/cwd')).toBe('/home/me/proj-a')
+    // A remote root is elsewhere: local tools keep the host's default.
+    expect(localRootFor('remote-b', '/host/cwd')).toBe('/host/cwd')
+    expect(boundRootFor('remote-b', '/host/cwd')).toBe('/srv/b')
+    expect(localRootFor('unbound', '/host/cwd')).toBe('/host/cwd')
+    expect(getRemoteWorkspace('local-a')).toBeNull()
+    expect(getRemoteWorkspace('remote-b')).toMatchObject({ sshHost: 'edge' })
+  })
+
+  it('drops a malformed local binding instead of trusting it', () => {
+    setSessionWorkspace('bad', { kind: 'local', root: '' })
+    expect(getSessionWorkspace('bad')).toBeNull()
+    expect(localRootFor('bad', '/host/cwd')).toBe('/host/cwd')
   })
 })
 

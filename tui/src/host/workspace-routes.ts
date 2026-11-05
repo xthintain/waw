@@ -1,8 +1,14 @@
 import { type IncomingMessage, type ServerResponse } from 'node:http'
+import { stat } from 'node:fs/promises'
+import { isAbsolute, resolve } from 'node:path'
 
 import { readJson, sendJson } from './http-io.js'
 
-import { parseRemoteLocation, setSessionWorkspace } from '../agent/remote-binding.js'
+import {
+  localWorkspace,
+  parseRemoteLocation,
+  setSessionWorkspace,
+} from '../agent/session-workspace.js'
 
 import { discoverLocalSsh } from './ssh-discover.js'
 
@@ -72,10 +78,25 @@ export async function handleWorkspaceRoutes(
     }
     const workspace = parseRemoteLocation(location)
     if (!workspace) {
-      sendJson(res, 400, {
-        ok: false,
-        message: '远程工作区须为 ssh://主机别名/绝对路径',
-      })
+      // A local project names its directory outright. Binding it here is what
+      // makes the sidebar's project selection reach the conversation's tools:
+      // without it every conversation ran in the host's own cwd.
+      if (!isAbsolute(location)) {
+        sendJson(res, 400, {
+          ok: false,
+          message: '工作区须为 ssh://主机别名/绝对路径，或本机目录的绝对路径',
+        })
+        return true
+      }
+      const root = resolve(location)
+      const st = await stat(root).catch(() => null)
+      if (!st?.isDirectory()) {
+        sendJson(res, 400, { ok: false, message: `目录不可用：${root}` })
+        return true
+      }
+      const local = localWorkspace(root)
+      setSessionWorkspace(sessionId, local)
+      sendJson(res, 200, { ok: true, workspace: local })
       return true
     }
     setSessionWorkspace(sessionId, workspace)

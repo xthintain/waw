@@ -50,7 +50,7 @@ export function registerDesktopBrowserUiLlmTools(
         : `${cmd} <<'PY'\n${body}PY`
       const result = await runShell({
         command,
-        cwd: ports.workspaceRoot,
+        cwd: ports.rootFor(ctx.sessionId),
         timeoutMs,
         signal: ctx.signal,
         maxOutputBytes: 65_536,

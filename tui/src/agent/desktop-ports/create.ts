@@ -2,6 +2,7 @@ import type { PluginHub } from '../../plugin-hub/hub.js'
 import type { AppConfig } from '../../config/index.js'
 import type { ShellPolicyInput } from '../shell-policy.js'
 import type { TaskRegistry } from '../task-registry.js'
+import { localRootFor } from '../session-workspace.js'
 import type { DesktopToolPorts } from './types.js'
 
 export function createDesktopToolPorts(input: {
@@ -24,6 +25,7 @@ export function createDesktopToolPorts(input: {
   return {
     config: input.config,
     workspaceRoot: input.config.workspaceRoot,
+    rootFor: (sessionId) => localRootFor(sessionId, input.config.workspaceRoot),
     configDir: input.config.configDir,
     shellPolicy: input.shellPolicy,
     plugins: input.plugins,

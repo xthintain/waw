@@ -1,23 +1,34 @@
 /**
- * Per-conversation remote workspace.
+ * Per-conversation workspace binding.
  *
  * WHY A MAP AND NOT A SINGLE VALUE
  *
- * A process used to hold ONE active remote workspace in a global. That is wrong
- * the moment two conversations run at once (the desktop runs them concurrently):
- * whichever conversation called `POST /workspace` last decided the root for every
- * run started afterwards, and a LOCAL conversation posting an empty workspace
- * cleared the remote binding out from under a remote run. The symptom was a
- * conversation whose tools fell back to the local root mid-turn.
+ * A process used to hold ONE active workspace in a global. That is wrong the
+ * moment two conversations run at once (the desktop runs them concurrently):
+ * whichever conversation bound last decided the root for every run started
+ * afterwards, and clearing one conversation's binding cleared it out from under
+ * a run in another. The symptom was a conversation whose tools fell back to
+ * another project's root mid-turn.
+ *
+ * A local project has the same problem: the desktop sidebar lists one project
+ * per directory, so "the host's cwd" cannot be the root of all of them. Local
+ * bindings therefore live here too, filed under the same session key.
  *
  * The store lives on `globalThis` because the remote tool plugins are evaluated
  * in their own bundle and read it without importing this module.
  */
-export type ActiveWorkspace = {
+export type RemoteWorkspace = {
   kind: 'remote'
   sshHost: string
   root: string
 }
+
+export type LocalWorkspace = {
+  kind: 'local'
+  root: string
+}
+
+export type ActiveWorkspace = RemoteWorkspace | LocalWorkspace
 
 const KEY = '__wawSessionWorkspaces'
 
@@ -37,7 +48,12 @@ function store(): Store {
   return holder[KEY]
 }
 
-/** Bind (or clear) the remote workspace of ONE conversation. */
+/** A local binding's root. Absolute and normalized by the caller. */
+export function localWorkspace(root: string): LocalWorkspace {
+  return { kind: 'local', root }
+}
+
+/** Bind (or clear) the workspace of ONE conversation. */
 export function setSessionWorkspace(
   sessionId: string | null | undefined,
   next: ActiveWorkspace | null,
@@ -54,16 +70,48 @@ export function setSessionWorkspace(
 function valid(value: unknown): ActiveWorkspace | null {
   if (!value || typeof value !== 'object') return null
   const ws = value as Partial<ActiveWorkspace>
+  if (ws.kind === 'local') {
+    const root = String(ws.root ?? '')
+    return root ? { kind: 'local', root } : null
+  }
   if (ws.kind !== 'remote') return null
   if (!ws.sshHost || !String(ws.root).startsWith('/')) return null
   return { kind: 'remote', sshHost: String(ws.sshHost), root: String(ws.root) }
 }
 
-/** The remote workspace of one conversation (undefined session → default bucket). */
+/** The workspace of one conversation (undefined session → default bucket). */
 export function getSessionWorkspace(sessionId?: string | null): ActiveWorkspace | null {
   const map = store()
   const key = sessionWorkspaceKey(sessionId)
   return valid(map[key])
+}
+
+/** The remote binding of one conversation; a local binding is not remote. */
+export function getRemoteWorkspace(sessionId?: string | null): RemoteWorkspace | null {
+  const bound = getSessionWorkspace(sessionId)
+  return bound?.kind === 'remote' ? bound : null
+}
+
+/**
+ * The root a conversation's prompt and tool calls name.
+ *
+ * Either kind qualifies: a remote binding's root is the path the model must
+ * write, and the remote stage is what turns those calls into RPC.
+ */
+export function boundRootFor(sessionId: string | null | undefined, fallback: string): string {
+  return getSessionWorkspace(sessionId)?.root || fallback
+}
+
+/**
+ * The root a conversation's LOCAL tools run in.
+ *
+ * A remote binding's root is a path ON THE OTHER HOST: a handler that ran
+ * locally with it would shell out into a directory that does not exist here, so
+ * remote conversations keep `fallback` and let their routing stage take over.
+ */
+export function localRootFor(sessionId: string | null | undefined, fallback: string): string {
+  const bound = getSessionWorkspace(sessionId)
+  return bound?.kind === 'local' ? bound.root : fallback
 }
 
 /** Drop every binding (tests, or a host restart). */
@@ -89,7 +137,7 @@ export function formatRemoteLocation(sshHost: string, root: string): string | nu
 }
 
 /** `ssh://alias/absolute/path` → host + remote root. Anything else is not a remote workspace. */
-export function parseRemoteLocation(location: string): ActiveWorkspace | null {
+export function parseRemoteLocation(location: string): RemoteWorkspace | null {
   const raw = location.trim()
   if (!raw.startsWith('ssh://')) return null
   let url: URL
