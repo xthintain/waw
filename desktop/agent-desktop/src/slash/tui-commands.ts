@@ -99,6 +99,16 @@ export const TUI_SLASH_COMMANDS: SlashCommandDef[] = [
     argPlaceholder: '<任务描述>',
   },
   {
+    name: 'explore',
+    prefix: '/',
+    description: '代码探索：打开任务面板（可预填主题）',
+    usage: '/explore [主题]',
+    category: 'builtin',
+    implemented: true,
+    argsRequired: false,
+    argPlaceholder: '<主题>',
+  },
+  {
     name: 'tools',
     prefix: '/',
     description: '打开工具与权限设置',
@@ -207,6 +217,8 @@ export type TuiSlashResult =
       objective: string
       kindHint?: 'project' | 'feature' | 'problem'
     }
+  /** Open the task panel; `topic` prefills the explore run's title. */
+  | { kind: 'explore'; topic: string }
   | { kind: 'error'; message: string }
   | null
 
@@ -249,6 +261,9 @@ function dispatchLiveExtra(n: string, args: string): TuiSlashResult {
       if (!question) return { kind: 'error', message: '用法: /btw <问题>' }
       return { kind: 'expand', command: 'btw', prompt: btwExpanded(question) }
     }
+    case 'explore':
+      // Bare `/explore` still opens the panel; the topic is only a prefill.
+      return { kind: 'explore', topic: args.trim() }
     case 'subagent': {
       const task = args.trim()
       if (!task) {

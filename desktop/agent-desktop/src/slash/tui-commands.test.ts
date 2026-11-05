@@ -49,6 +49,15 @@ describe('desktop TUI slash commands', () => {
     })
   })
 
+  it('opens the task panel for explore, carrying the topic', () => {
+    expect(dispatchTuiSlash('explore', '登录链路')).toMatchObject({
+      kind: 'explore',
+      topic: '登录链路',
+    })
+    // Bare `/explore` opens the panel with an empty prefill.
+    expect(dispatchTuiSlash('explore', '  ')).toMatchObject({ kind: 'explore', topic: '' })
+  })
+
   it('leaves host-only commands to the web dispatcher without a live host', () => {
     expect(dispatchTuiSlash('goal', 'pause', { live: false })).toBeNull()
     expect(dispatchTuiSlash('plan', 'pause', { live: false })).toBeNull()
