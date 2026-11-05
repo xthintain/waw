@@ -155,6 +155,15 @@ export type AgentEvent = SessionScoped &
      * whole so a client renders the row without a fetch.
      */
     | { type: 'task_updated'; task: TaskSummary }
+    /**
+     * A background task's notice joined the conversation as model input.
+     *
+     * Carried as its own event because the text is not a person's message: the
+     * client that sent it never echoed it, so a client that only renders its own
+     * sends would show the next answer out of nowhere. The text is verbatim — it
+     * is exactly what the model received.
+     */
+    | { type: 'task_notice'; text: string }
     /** A workflow run changed state (emitted by the workflow mechanism). */
     | {
         type: 'workflow_run_updated'

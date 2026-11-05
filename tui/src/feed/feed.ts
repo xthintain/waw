@@ -767,6 +767,11 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
   kernel.bundled.setWake((task, opts) => {
     const state = opts?.sessionId ? states.get(opts.sessionId) : stateForCall()
     if (!state) return { ok: false, reason: 'session is not loaded; wake-up skipped' }
+    // The notice is model input, not something the person typed. A client echoes
+    // its own message locally, so without this event the runtime's message would
+    // only appear in the transcript after a reload — the next answer would look
+    // like a reply to a question nobody asked.
+    emit({ type: 'task_notice', text: task }, state.id, state.checkpoint?.requestId)
     if (state.controller) {
       state.queue?.push(task)
       return { ok: true }

@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 
 import { ActionQueue } from '../agent/action-queue.js'
 
+import { isTaskNotice } from '../agent/task-notice.js'
+
 import { titleFrom } from '../local/history.js'
 
 import { resolveAttachments } from '../local/attachments.js'
@@ -74,6 +76,22 @@ export function runApi(
       state.checkpoint = { requestId: runRequestId, status: 'running' }
       const runStartedMs = Date.now()
       state.abortReason = undefined
+      /**
+       * What this conversation is titled, for the saves below.
+       *
+       * A runtime notice is not something anyone asked: the settle of a
+       * background task must not rename the conversation, or the sidebar would
+       * relabel it every time a task finishes. Fall back to the first message the
+       * person actually typed, and only use the notice when there is none.
+       */
+      let firstUserText = ''
+      for (const block of state.blocks) {
+        if (block.kind === 'user' && !isTaskNotice(block.text)) {
+          firstUserText = block.text
+          break
+        }
+      }
+      const titleSeed = isTaskNotice(prompt) ? firstUserText || prompt : prompt
       // Say what this run will use, not what the header guesses: a run can pick a
       // different model from the process default, and a client needs the moment
       // it began to keep its elapsed-time display honest across a reconnect.
@@ -195,7 +213,7 @@ export function runApi(
           ctx.kernel.connectors.session.save({
             meta: {
               id: runSessionId,
-              title: state.manualTitle ?? titleFrom(snap.title),
+              title: state.manualTitle ?? titleFrom(titleSeed),
               createdAt: runStartedAt,
               updatedAt: Date.now(),
               workspaceRoot: ctx.cfg.workspaceRoot,
@@ -292,7 +310,7 @@ export function runApi(
         // The per-turn save happened while the run was still "running"; this one
         // records how it ended, which is how a later `resume` tells a completed
         // conversation from one that was stopped mid-answer.
-        persistRun({ messages: state.history, blocks: state.blocks, title: prompt }, state.blocks, {
+        persistRun({ messages: state.history, blocks: state.blocks, title: titleSeed }, state.blocks, {
           status: aborted ? 'interrupted' : 'done',
         })
         ctx.emitStats(state, { compressing: ctx.summaryActive(state), reason: 'run' }, runRequestId)
