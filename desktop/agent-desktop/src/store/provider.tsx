@@ -42,7 +42,6 @@ import { activateModel, getLlmHub } from '../llm/store'
 import { buildCommands, isBareKey, matchesEvent } from '../command/registry'
 import { emptySession } from '../fixtures'
 
-import { formatWhen } from '../sidebar/arrange'
 import { bootPlugins, setExtrasHost } from '../plugin/backend/boot'
 import {
   getBackgroundImages,
@@ -309,7 +308,6 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           id: row.id,
           createdAt: row.createdAt || now,
           updatedAt: row.updatedAt || now,
-          when: formatWhen(row.updatedAt || now, now),
           pinned: Boolean(row.pinned),
           archived: Boolean(row.archived),
           modelId: getSessionModel(row.id) ?? defaultModelId,

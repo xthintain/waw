@@ -1,6 +1,5 @@
 // reducer 的纯会话变更：定位/更新、补全示例数据、错误与中断注记。
 import { emptySession, makeProject } from '../fixtures'
-import { formatWhen } from '../sidebar/arrange'
 import type { AppState, Session } from '../types'
 
 export function updateSession(
@@ -17,7 +16,7 @@ export function updateSession(
 }
 
 export function touchSession(session: Session, at = Date.now()): Session {
-  return { ...session, updatedAt: at, when: formatWhen(at, at) }
+  return { ...session, updatedAt: at }
 }
 
 export function pickActiveSessionId(

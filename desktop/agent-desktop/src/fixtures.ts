@@ -1,5 +1,4 @@
 import type { Project, Session, Step } from './types'
-import { formatWhen } from './sidebar/arrange'
 
 const now = Date.now()
 
@@ -37,7 +36,6 @@ export function emptySession(
     id: id ?? crypto.randomUUID(),
     projectId,
     title,
-    when: formatWhen(createdAt, createdAt),
     createdAt,
     updatedAt: createdAt,
     pinned: false,
@@ -65,7 +63,6 @@ function seedSession(
     ...emptySession(projectId, title),
     createdAt: opts.updatedAt - 3_600_000,
     updatedAt: opts.updatedAt,
-    when: formatWhen(opts.updatedAt, now),
     pinned: opts.pinned ?? false,
     archived: opts.archived ?? false,
   }

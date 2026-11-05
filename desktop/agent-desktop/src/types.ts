@@ -123,7 +123,6 @@ export type Session = {
   id: string
   projectId: string
   title: string
-  when: string
   createdAt: number
   updatedAt: number
   pinned: boolean

@@ -17,7 +17,6 @@ function makeSession(id: string): Session {
     id,
     projectId: PROJECT.id,
     title: id,
-    when: '',
     createdAt: 0,
     updatedAt: 0,
     pinned: false,

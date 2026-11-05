@@ -14,7 +14,8 @@ import { forgetSessionModel, setSessionModel } from '../llm/session-models'
 import { formatDuration, stepFromPhase } from '../main/RunStatus'
 import { UiSlot } from '../plugin/UiSlot'
 import { sessionRun, useDesktop } from '../store'
-import { sortProjects, sortSessions } from './arrange'
+import { useNow } from '../lib/use-now'
+import { formatExactWhen, formatWhen, sortProjects, sortSessions } from './arrange'
 import { ItemActions } from './ItemActions'
 import { ParallelSessionRows } from './ParallelSessionRows'
 import { getSidebarPrefs, setProjectExpanded, subscribeSidebarPrefs } from './prefs'
@@ -51,6 +52,8 @@ function projectWhereParts(
 
 export function SessionList() {
   const { state, dispatch } = useDesktop()
+  /** Ages the "N 分钟前 / 昨天 04:03" labels without reloading the sidebar. */
+  const now = useNow()
   const prefs = useSyncExternalStore(subscribeSidebarPrefs, getSidebarPrefs, getSidebarPrefs)
   const projects = sortProjects(state.projects, state.sessions, prefs.arrange, prefs.showArchived)
   /** Guard against ghost double-clicks flipping expand twice. */
@@ -227,14 +230,14 @@ export function SessionList() {
                             <span className="row-title-text">{session.title}</span>
                             {session.archived ? <span className="tag">已归档</span> : null}
                           </span>
-                          <span className="sub">
+                          <span className="sub" title={formatExactWhen(session.updatedAt)}>
                             {sessionRun(state, session.id) ? (
                               <SessionRunStatus
                                 startedAt={sessionRun(state, session.id)!.startedAt}
                                 phase={sessionRun(state, session.id)!.phase}
                               />
                             ) : (
-                              session.when
+                              formatWhen(session.updatedAt, now)
                             )}
                           </span>
                         </button>
