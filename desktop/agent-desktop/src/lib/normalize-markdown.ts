@@ -158,10 +158,17 @@ function expandCommaSeparatedCodes(line: string): string {
   if (tickCount < 3 || !/[，,]/.test(line)) return line
   if (!/`[^`]+`/.test(line)) return line
 
+  // 只拆「引导语：`项` 描述，`项` 描述」这种清单行。正文里同样会在一句话中
+  // 出现三个以上行内 code 和中文逗号（计划号、路径…），按逗号切开会把句子
+  // 撕成一串假列表项，并在中间插入原文没有的破折号。
+  const firstTick = line.search(/`/)
+  const leadIn = line.slice(0, firstTick).trim()
+  if (leadIn && !/[：:]$/.test(leadIn)) return line
+  if (/[。！？]/.test(line.slice(firstTick))) return line
+
   const parts = line.split(/(?<=[^\s])[，,]\s*(?=`)/)
   if (parts.length < 2) return line
 
-  const firstTick = parts[0]!.search(/`/)
   if (firstTick < 0) return line
   const prefix = parts[0]!
     .slice(0, firstTick)
@@ -213,6 +220,17 @@ export function peelTrailingCta(text: string): string {
 const SECTION_HEAD =
   '(?:验证结果|体验细节|如何运行|功能(?:特性|列表)?|使用(?:方法|说明)|安装(?:步骤)?|注意事项|运行(?:方式|说明)|测试结果|总结|下一步|候选(?:数)?)'
 
+/** 不会与正文组成复合词的标题，无加粗也能直接由前文撕开 */
+const SECTION_HEAD_GLUED =
+  '(?:验证结果|体验细节|如何运行|使用(?:方法|说明)|安装(?:步骤)?|注意事项|运行(?:方式|说明)|测试结果|候选(?:数)?)'
+
+/**
+ * 既是小节标题、也常作标签行后缀的词（`对话总结：` / `下一步计划：`）。
+ * 无加粗时只有前文不是文字（如 `完成。总结：`）才当标题，否则留给
+ * promoteColonLinesToList 当标签行处理——先撕开会把标签拆成两段。
+ */
+const SECTION_HEAD_LABELISH = '(?:总结|下一步|功能)'
+
 /**
  * 行内粘连的小节标题撕成独立段。
  * 不主动加粗；段间保留一个空行，标题与列表之间不额外空行。
@@ -224,7 +242,12 @@ export function splitGluedSectionHeadings(text: string): string {
   // 无冒号加粗常见词：**验证结果**
   s = s.replace(new RegExp(`([^\\n*])(\\*\\*(?:${SECTION_HEAD})\\*\\*)`, 'g'), '$1\n\n$2')
   // 无加粗：均正常如何运行：
-  s = s.replace(new RegExp(`([^\\n*])((?:${SECTION_HEAD})[：:])`, 'g'), '$1\n\n$2')
+  s = s.replace(new RegExp(`([^\\n*])((?:${SECTION_HEAD_GLUED})[：:])`, 'g'), '$1\n\n$2')
+  // 通用词只有在前文不是文字时才断开：「完成。总结：」是标题，「对话总结：」是标签行
+  s = s.replace(
+    new RegExp(`([^\\n*\\u4e00-\\u9fffA-Za-z0-9])((?:${SECTION_HEAD_LABELISH})[：:])`, 'g'),
+    '$1\n\n$2',
+  )
   // 无加粗带括号说明：验证结果（…）：
   s = s.replace(/([^\n])((?:验证结果|体验细节|如何运行)[（(][^）)\n]{0,48}[）)][：:])/g, '$1\n\n$2')
   return s
