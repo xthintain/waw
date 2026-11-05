@@ -128,6 +128,31 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
     })
   }
 
+  /**
+   * Point the host at the project THIS conversation belongs to.
+   *
+   * Every path that starts a run goes through here: the host keeps bindings in
+   * memory, so a restarted host (or a conversation opened before any run) has
+   * none, and a turn started without one would run in the host's start
+   * directory — another project.
+   */
+  const bindWorkspace = async (liveId: string, sourceId: string): Promise<void> => {
+    const projectIdForWs =
+      state.sessions.find((item) => item.id === liveId)?.projectId ??
+      state.sessions.find((item) => item.id === sourceId)?.projectId
+    const bound = state.projects.find((item) => item.id === projectIdForWs)
+    // The project's own location is the conversation's root — local projects
+    // included. A project with no location (the default one) means "whatever
+    // the host is configured for" and clears this conversation's binding.
+    const location = bound?.location?.trim() || null
+    if (location && !(await tuiSetWorkspace(liveId, location))) {
+      // The directory is gone or unreachable. Falling back to the default is
+      // the only honest option left, but leaving the previous project's root
+      // bound would run the turn in a third, unrelated directory.
+      await tuiSetWorkspace(liveId, null)
+    }
+  }
+
   const startTui = (sessionId: string, text: string, attachments: MessageAttachment[] = []) => {
     // 取消迟到的 resume，避免覆盖本轮气泡
     bodyLoadAbortRef.current?.abort()
@@ -185,20 +210,7 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
           }
         }
       }
-      const projectIdForWs =
-        state.sessions.find((item) => item.id === liveId)?.projectId ??
-        state.sessions.find((item) => item.id === sessionId)?.projectId
-      const bound = state.projects.find((item) => item.id === projectIdForWs)
-      // The project's own location is the conversation's root — local projects
-      // included. A project with no location (the default one) means "whatever
-      // the host is configured for" and clears this conversation's binding.
-      const location = bound?.location?.trim() || null
-      if (location && !(await tuiSetWorkspace(liveId, location))) {
-        // The directory is gone or unreachable. Falling back to the default is
-        // the only honest option left, but leaving the previous project's root
-        // bound would run the turn in a third, unrelated directory.
-        await tuiSetWorkspace(liveId, null)
-      }
+      await bindWorkspace(liveId, sessionId)
       // The conversation's model must reach the host before the run starts:
       // the automatic push is fire-and-forget and would race the request.
       const boundModel =
@@ -273,6 +285,9 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
         }
         await syncActiveModelToHost()
         await syncActiveReasoningToHost(reasoningForSession(sessionId), sessionId)
+        // A regenerate starts a fresh run on the host, which needs the project
+        // binding just as much as a typed turn does.
+        await bindWorkspace(sessionId, sessionId)
         const res = await tuiRegenerate(sessionId)
         if (!res.ok) {
           // Scoped to THIS conversation: an unscoped `running: false` clears
