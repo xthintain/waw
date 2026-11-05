@@ -182,6 +182,9 @@ function watchHostInstance(): void {
   watchTimer = setInterval(() => {
     void checkHostInstance()
   }, 4_000)
+  // A liveness check must never be the reason a Node process stays alive
+  // (tests, the embedded host); the browser's numeric id has no unref.
+  ;(watchTimer as unknown as { unref?: () => void }).unref?.()
 }
 
 export function connectTuiHost(): boolean {
