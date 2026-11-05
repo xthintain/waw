@@ -3,6 +3,7 @@ import type { ToolHookReport } from '@waw/shared-types'
 import { toolLabel } from '../fixtures'
 import { UiSlot } from '../plugin/UiSlot'
 import type { ToolCard } from '../types'
+import { CollapseTail } from './CollapseTail'
 import { formatDuration } from './RunStatus'
 
 /** Headline is the model's description. A missing one is an error, never a fixed sentence. */
@@ -170,6 +171,8 @@ export function ToolRow({ tool }: { tool: ToolCard }) {
             ))}
           </div>
         ) : null}
+
+        {open ? <CollapseTail onClick={() => setOpen(false)} /> : null}
       </div>
     </UiSlot>
   )

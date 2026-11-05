@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { batchHookBadge } from '../lib/tool-hooks'
 import type { ToolCard } from '../types'
 import { UiSlot } from '../plugin/UiSlot'
+import { CollapseTail } from './CollapseTail'
 import { ToolRow } from './ToolRow'
 
 /**
@@ -77,6 +78,7 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
           ))}
         </div>
       ) : null}
+      {open ? <CollapseTail onClick={() => setOpen(false)} /> : null}
     </div>
   )
 }

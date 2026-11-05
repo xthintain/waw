@@ -1,0 +1,41 @@
+/**
+ * 展开块的底部「收起」键（见 main/CollapseTail.tsx）。
+ *
+ * 它属于思考块、思考栏、工具栏、工具卡这四类折叠体的公共尾巴，所以单列一个
+ * 文件。默认色是工具卡那套浅底灰字（工具卡在深色主题下仍是浅底，不能继承正文
+ * 颜色）；思考类由 think-cards.css 换成 --think-* 令牌，壁纸主题在 chrome.ts
+ * 里另有覆盖。
+ */
+.block-tail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 10px;
+  border: 0;
+  border-top: 1px solid rgb(20 28 40 / 0.07);
+  background: transparent;
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #5c6570;
+  cursor: pointer;
+}
+
+.block-tail:hover {
+  background: rgb(20 28 40 / 0.045);
+  color: #2a313c;
+}
+
+.block-tail:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  color: #2a313c;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.block-tail-caret {
+  font-size: 10px;
+  line-height: 1;
+}

@@ -152,6 +152,24 @@
   animation: think-blink 1s steps(1) infinite;
 }
 
+/* —— 展开块末尾的收起键：思考类换成冷色令牌（见 block-tail.css） —— */
+.think-card .block-tail,
+.think-batch .block-tail {
+  border-top-color: var(--think-border);
+  color: var(--think-fg-soft);
+}
+
+.think-card .block-tail:hover,
+.think-batch .block-tail:hover {
+  background: rgb(44 95 151 / 0.06);
+  color: var(--think-fg);
+}
+
+[data-theme='dark'] .think-card .block-tail:hover,
+[data-theme='dark'] .think-batch .block-tail:hover {
+  background: rgb(110 168 224 / 0.1);
+}
+
 @keyframes think-blink {
   50% {
     opacity: 0;

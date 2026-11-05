@@ -25,6 +25,8 @@
 @import './styles/think-cards.css';
 @import './styles/run-status.css';
 @import './styles/tool-cards.css';
+/* 展开块（思考 / 工具）末尾的收起键：排在两类卡片之后，只新增类名、不改既有选择器 */
+@import './styles/block-tail.css';
 @import './styles/composer.css';
 @import './styles/model-dialog.css';
 @import './styles/stage.css';

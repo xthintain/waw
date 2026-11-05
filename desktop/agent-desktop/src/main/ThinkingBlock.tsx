@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { UiSlot } from '../plugin/UiSlot'
 import type { ThinkingPart } from '../types'
+import { CollapseTail } from './CollapseTail'
 
 function formatDuration(startedAt: number, finishedAt?: number, now = Date.now()): string {
   const ms = Math.max(0, (finishedAt ?? now) - startedAt)
@@ -59,6 +60,7 @@ export function ThinkingBlock({ block }: { block: ThinkingPart }) {
             {streaming ? <span className="think-card-caret">▍</span> : null}
           </div>
         ) : null}
+        {open ? <CollapseTail onClick={() => setOpen(false)} /> : null}
       </div>
     </UiSlot>
   )

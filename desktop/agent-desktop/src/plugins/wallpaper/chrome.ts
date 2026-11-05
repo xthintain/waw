@@ -618,6 +618,16 @@ export function chromeCss(theme: WallpaperTheme): string {
   border-top-color: ${ui.borderSoft};
 }
 
+.desk .chat-page .block-tail {
+  border-top-color: ${ui.borderSoft};
+  color: ${ui.muted};
+}
+
+.desk .chat-page .block-tail:hover {
+  background: ${ui.hover};
+  color: ${ui.inkStrong};
+}
+
 .desk .chat-page .tool-block-toggle,
 .desk .chat-page .tool-running-hint {
   color: ${ui.muted};

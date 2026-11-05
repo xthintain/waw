@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { ThinkingPart } from '../types'
+import { CollapseTail } from './CollapseTail'
 import { ThinkingBlock } from './ThinkingBlock'
 
 /**
@@ -58,6 +59,7 @@ function ThinkBatch({ parts }: { parts: ThinkingPart[] }) {
           ))}
         </div>
       ) : null}
+      {open ? <CollapseTail onClick={() => setOpen(false)} /> : null}
     </div>
   )
 }
