@@ -25,6 +25,7 @@ import type { TuiContextStats } from '../agent/tui-types'
 import { messagesFromTuiBlocks } from '../agent/tui-history'
 import {
   reasoningForSession,
+  runTargetFor,
   syncActiveModelToHost,
   syncActiveReasoningToHost,
 } from '../agent/tui-llm-sync'
@@ -225,7 +226,16 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
       // this conversation's before the request leaves. Target `liveId`
       // explicitly — the user may have switched chats while resume was in flight.
       await syncActiveReasoningToHost(reasoningForSession(liveId), liveId)
-      const ran = await tuiRun(text, attachments.map((item) => item.id).filter(Boolean), liveId)
+      // The run names its own model and endpoint. `/llm` is shared by every
+      // connected window, so a push can be overwritten between here and the
+      // request; the payload cannot.
+      const target = runTargetFor(liveId)
+      const ran = await tuiRun(
+        text,
+        attachments.map((item) => item.id).filter(Boolean),
+        liveId,
+        target,
+      )
       if (ran.id && ran.id !== liveId) {
         dispatch({ type: 'rebase-session-id', fromId: liveId, toId: ran.id })
         rebaseSessionModel(liveId, ran.id)
@@ -288,7 +298,7 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
         // A regenerate starts a fresh run on the host, which needs the project
         // binding just as much as a typed turn does.
         await bindWorkspace(sessionId, sessionId)
-        const res = await tuiRegenerate(sessionId)
+        const res = await tuiRegenerate(sessionId, runTargetFor(sessionId))
         if (!res.ok) {
           // Scoped to THIS conversation: an unscoped `running: false` clears
           // whatever chat the shell believes is running, which may be another

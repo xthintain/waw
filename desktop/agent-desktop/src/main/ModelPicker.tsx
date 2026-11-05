@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { tuiFetchLlm } from '../agent/tui-bridge'
+import { getHostLlm, subscribeHostLlm } from '../agent/tui-llm-sync'
 import { activateModel, useLlmHub } from '../llm/store'
 import { setSessionModel } from '../llm/session-models'
 import { useDesktop } from '../store'
@@ -114,6 +115,10 @@ export function ModelPicker() {
   const boundId = state.sessions.find((item) => item.id === state.activeSessionId)?.modelId ?? null
   const active = hub.models.find((item) => item.id === (boundId ?? hub.activeModelId)) ?? null
   const activeProvider = active ? hub.providers.find((item) => item.id === active.providerId) : null
+  // The pickers show this client's intent; the host keeps its own pointer, which
+  // another window can move. Mark the divergence instead of hiding it.
+  const host = useSyncExternalStore(subscribeHostLlm, getHostLlm, getHostLlm)
+  const drift = Boolean(host && active && host.model !== active.modelId)
 
   useEffect(() => {
     if (!open) return
@@ -148,6 +153,12 @@ export function ModelPicker() {
         onClick={() => setOpen((value) => !value)}
       >
         <span className="model-picker-name">{label}</span>
+        {drift ? (
+          <span
+            className="model-picker-drift"
+            title={`宿主运行时：${host?.model ?? ''}；本轮会按当前选择发送`}
+          />
+        ) : null}
         {active ? (
           <span className="model-picker-meta">{formatTokens(active.contextTokens)}</span>
         ) : null}

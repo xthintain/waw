@@ -9,6 +9,8 @@ import { type Reasoning, type StreamBlock, type TopMetrics } from '../ui-state/m
 
 import type { SessionConfig } from '../config/session-config.js'
 
+import type { LlmWireFormat } from '@waw/llm-compat'
+
 import type { ServerRow } from '../plugin/model.js'
 
 import type { ToolEntry } from '../input/toolIndex.js'
@@ -84,6 +86,18 @@ export interface RunOptions {
   model?: string
   /** A catalogue row id for this run only (the desktop's spelling). */
   provider?: string
+  /**
+   * The endpoint this run talks to.
+   *
+   * A model alone is not enough to be self-describing: the process-wide pointer
+   * may have been moved by another client between this caller's `/llm` push and
+   * its run, and `modelId` would then be sent to that client's endpoint. A
+   * client that knows its provider sends all three, so the run cannot be
+   * retargeted.
+   */
+  baseUrl?: string
+  apiKey?: string
+  wireFormat?: LlmWireFormat
   reasoningEffort?: Reasoning
   /**
    * The history already ends with the turn to answer, so the kernel must not

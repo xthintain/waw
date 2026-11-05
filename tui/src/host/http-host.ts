@@ -3,7 +3,8 @@
  *
  *   GET  /health
  *   GET  /events          (text/event-stream; `?after=<seq>` or Last-Event-ID replays)
- *   POST /run             { prompt, sessionId?, modelId?, provider?, reasoningEffort?, attachmentIds? }
+ *   POST /run             { prompt, sessionId?, model?, modelId?, provider?, baseUrl?, apiKey?,
+ *                           wireFormat?, reasoningEffort?, attachmentIds? }
  *   POST /attachments     raw bytes (`?filename=`; Content-Type declares the type)
  *   GET  /attachments     stored attachment index
  *   GET  /attachments/:id the stored bytes
@@ -60,7 +61,8 @@
  *   POST /meta/sync       rebuild session meta from JSONL headers
  *   POST /resume          { id, continue?, modelId?, reasoningEffort? } — loads JSONL body (lazy);
  *                         `continue: true` also continues the stopped turn
- *   POST /regenerate      { sessionId?, modelId?, reasoningEffort? } — re-run the last user turn
+ *   POST /regenerate      { sessionId?, model?, modelId?, baseUrl?, apiKey?, wireFormat?,
+ *                           reasoningEffort? } — re-run the last user turn
  *   GET  /llm
  *   POST /llm             applyLlm patch
  *   POST /llm/probe-models  { baseUrl, apiKey?, wireFormat?, authStrategy? }

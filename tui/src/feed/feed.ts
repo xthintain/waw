@@ -475,7 +475,15 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     const rowId = opts.provider ?? opts.modelId
     const wantedModel = opts.model ?? (opts.modelId && !rowId ? opts.modelId : undefined)
     const effortOverride = opts.reasoningEffort ?? state.reasoning
-    if (!wantedModel && !opts.provider && !opts.modelId && effortOverride === null) return undefined
+    const endpointOverride = Boolean(opts.baseUrl || opts.apiKey !== undefined || opts.wireFormat)
+    if (
+      !wantedModel &&
+      !opts.provider &&
+      !opts.modelId &&
+      !endpointOverride &&
+      effortOverride === null
+    )
+      return undefined
 
     const llm = { ...cfg.llm }
     if (wantedModel) llm.model = wantedModel
@@ -495,6 +503,11 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
         llm.model = rowId
       }
     }
+    // Last, so a caller that names its own endpoint wins over whatever row the
+    // process happened to be pointed at (see RunOptions.baseUrl).
+    if (opts.baseUrl) llm.baseUrl = opts.baseUrl
+    if (opts.apiKey !== undefined) llm.apiKey = opts.apiKey
+    if (opts.wireFormat) llm.wireFormat = opts.wireFormat
     const scopedEffort = effortOverride ?? effort
     return {
       provider: resolveLlm({ ...cfg, llm }, () => scopedEffort),

@@ -208,6 +208,15 @@
   color: #6b7785;
 }
 
+/* 宿主运行时与本会话选择不一致（另一窗口或配置文件改过），悬停看详情。 */
+.model-picker-drift {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #d97706;
+}
+
 .model-picker-chevron {
   flex: none;
   font-size: 10px;
@@ -335,4 +344,3 @@
 .send.is-stop {
   background: #c2413a;
 }
-

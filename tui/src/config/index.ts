@@ -11,6 +11,7 @@ import {
   modelForcesNonChatWire,
   readProviders,
   repairIllegalAliasEntries,
+  repairDuplicateAliasModels,
   writeProviders,
 } from './provider-choices.js'
 
@@ -238,15 +239,19 @@ export function readLlmFileBlock(configDir: string): LlmFileShape {
 
 /**
  * One-shot catalogue repair for host startup. Not called from `loadConfig`
- * (tests and every hot path hit that). Writes only when a row was removed.
+ * (tests and every hot path hit that). Writes only when the catalogue changed.
  */
 export function repairPersistedProviders(configDir: string = resolveConfigDir()): {
   changed: boolean
 } {
   const file = readFileConfig(configDir)
   if (!file.llm?.providers) return { changed: false }
-  const repaired = repairIllegalAliasEntries(readProviders(file.llm))
-  if (!repaired.changed) return { changed: false }
+  // Remove rows on the wrong wire first: an alias those rows carried is not a
+  // duplicate, it is the same provider stored twice, and the surviving row owns
+  // the name.
+  const legal = repairIllegalAliasEntries(readProviders(file.llm))
+  const repaired = repairDuplicateAliasModels(legal.list)
+  if (!legal.changed && !repaired.changed) return { changed: false }
   const target = activeProvider(repaired.list)
   const saved = saveConfig(configDir, {
     llm: {

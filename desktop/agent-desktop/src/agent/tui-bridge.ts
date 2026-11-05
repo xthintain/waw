@@ -11,6 +11,7 @@ import type {
   TuiLlmSnapshot,
   TuiModulesView,
   TuiProjectMeta,
+  TuiRunTarget,
   TuiServerRow,
   TuiSessionMeta,
   TuiSkillInstallResult,
@@ -235,6 +236,7 @@ export async function tuiRun(
   prompt: string,
   attachmentIds: string[] = [],
   sessionId?: string,
+  target?: TuiRunTarget,
 ): Promise<{ ok: boolean; id?: string; message?: string }> {
   const r = await post<{ ok: boolean; id?: string; message?: string }>('/run', {
     prompt,
@@ -242,6 +244,9 @@ export async function tuiRun(
     // is active in its process, so a send from one chat could land in another.
     ...(sessionId ? { sessionId } : {}),
     ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+    // The endpoint travels WITH the run: `/llm` is process-wide and another
+    // client can move it between this client's push and this request.
+    ...target,
   })
   return { ok: r.ok, id: typeof r.id === 'string' ? r.id : undefined, message: r.message }
 }
@@ -278,9 +283,11 @@ export async function tuiUploadAttachment(
 /** Re-run the last user turn; the host aborts any run in flight first. */
 export async function tuiRegenerate(
   sessionId?: string,
+  target?: TuiRunTarget,
 ): Promise<{ ok: boolean; id?: string; message?: string }> {
   const r = await post<{ ok: boolean; id?: string; message?: string }>('/regenerate', {
     ...(sessionId ? { sessionId } : {}),
+    ...target,
   })
   return { ok: r.ok, id: typeof r.id === 'string' ? r.id : undefined, message: r.message }
 }

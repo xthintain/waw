@@ -3,10 +3,14 @@
  * this only checks what the desktop is willing to send.
  */
 import { describe, expect, it } from 'vitest'
+import { setSessionModel } from '../llm/session-models'
+import { setSessionReasoning } from '../llm/session-reasoning'
+import { activateModel, ensureHostModelInHub } from '../llm/store'
 import {
   buildHostLlmPatch,
   hostPushStamp,
   reasoningPushKey,
+  runTargetFor,
   sameHostPush,
   selectPushModel,
   type HostPushModel,
@@ -95,6 +99,51 @@ describe('buildHostLlmPatch', () => {
     expect(selectPushModel(models, active.id, bound.id)?.id).toBe(bound.id)
     expect(selectPushModel(models, active.id, null)?.id).toBe(active.id)
     expect(selectPushModel(models, active.id, 'missing')?.id).toBe(active.id)
+  })
+})
+
+describe('runTargetFor', () => {
+  it('sends the conversation model WITH its endpoint, so another window cannot retarget the run', async () => {
+    const id = ensureHostModelInHub({
+      model: 'group/never-stuck',
+      baseUrl: 'http://127.0.0.1:3425',
+      providerId: 'magpie:run-target',
+      providerLabel: 'magpie',
+      wireFormat: 'anthropic_messages',
+    })
+    expect(id).toBeTruthy()
+    await activateModel(id!)
+    setSessionModel('session-run-target', id!)
+    setSessionReasoning('session-run-target', 'low')
+    // `/llm` is process-wide: only the endpoint in the run payload keeps this
+    // request on the provider the composer shows.
+    expect(runTargetFor('session-run-target')).toEqual({
+      model: 'group/never-stuck',
+      baseUrl: 'http://127.0.0.1:3425',
+      wireFormat: 'anthropic_messages',
+      reasoningEffort: 'low',
+    })
+  })
+
+  it('prefers the conversation binding over the hub pointer and rewrites the alias wire', async () => {
+    const pointer = ensureHostModelInHub({
+      model: 'run-target-pointer',
+      baseUrl: 'http://pointer',
+      providerId: 'pointer:run-target',
+      wireFormat: 'openai_chat',
+    })
+    const bound = ensureHostModelInHub({
+      model: 'ccs-claude-x--y',
+      baseUrl: 'http://bound',
+      providerId: 'bound:run-target',
+      wireFormat: 'openai_chat',
+    })
+    await activateModel(pointer!)
+    setSessionModel('session-run-binding', bound!)
+    const target = runTargetFor('session-run-binding')
+    expect(target.model).toBe('ccs-claude-x--y')
+    expect(target.baseUrl).toBe('http://bound')
+    expect(target.wireFormat).toBe('anthropic_messages')
   })
 })
 

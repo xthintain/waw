@@ -313,6 +313,16 @@ export function resolvePersistTarget(list: ProviderList, patch: PersistPatch): P
 
   if (endpointKnown) return resolveByEndpoint(list, patch, baseUrl!, wire!, model)
 
+  // A model identifies the provider that already serves it. A model-only push
+  // (the desktop's host snapshot carries no endpoint when the hub entry came
+  // from `/llm`) must not park an alias on whichever row happens to be active:
+  // that is how a cc-switch alias ended up on the magpie endpoint and made every
+  // run 404. The row that already holds the model wins.
+  if (model) {
+    const holder = list.providers.find((p) => p.model?.trim() === model)
+    if (holder) return withTarget(list, overlay(holder, patch, model), list.active)
+  }
+
   if (model && modelForcesNonChatWire(model)) {
     const current = activeProvider(list)
     if (current && normalizeWireFormat(current.wireFormat) !== wireForModel(model, 'openai_chat')) {
@@ -368,6 +378,44 @@ export function repairIllegalAliasEntries(list: ProviderList): {
     active = sibling?.id ?? kept[0]!.id
   }
   return { list: { active, providers: kept }, changed: true }
+}
+
+/**
+ * A forced-wire alias belongs to ONE row.
+ *
+ * The same `ccs-claude-…` alias stored on two endpoints is never a second
+ * provider: it is the mark of a model-only push that landed on the active row
+ * instead of the row that serves the alias. Keep the first row (the catalogue
+ * that owns the name), clear the field on the rest, and point `active` at the
+ * owner when the active row is one of the cleared ones — otherwise the next run
+ * would keep the endpoint and borrow the flat model name.
+ */
+export function repairDuplicateAliasModels(list: ProviderList): {
+  list: ProviderList
+  changed: boolean
+} {
+  const owner = new Map<string, string>()
+  const cleared = new Set<string>()
+  let changed = false
+  const providers = list.providers.map((entry) => {
+    const model = entry.model?.trim()
+    if (!model || !modelForcesNonChatWire(model)) return entry
+    const first = owner.get(model)
+    if (!first) {
+      owner.set(model, entry.id)
+      return entry
+    }
+    changed = true
+    cleared.add(entry.id)
+    const rest: ProviderEntry = { ...entry }
+    delete rest.model
+    return rest
+  })
+  if (!changed) return { list, changed: false }
+  const lostModel = list.providers.find((p) => p.id === list.active)?.model?.trim()
+  const nextActive =
+    cleared.has(list.active) && lostModel ? (owner.get(lostModel) ?? list.active) : list.active
+  return { list: { active: nextActive, providers }, changed: true }
 }
 
 function isProviderEntry(v: unknown): v is ProviderEntry {

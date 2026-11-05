@@ -12,6 +12,11 @@ import { upsertMetaSession } from '../local/meta-db.js'
 
 import type { HostDeps } from './host-deps.js'
 
+/** A run may name the wire it speaks; an unknown spelling is ignored, not guessed. */
+function isWireFormat(value: string | undefined): value is LlmWireFormat {
+  return value === 'openai_chat' || value === 'openai_responses' || value === 'anthropic_messages'
+}
+
 export async function handleRunRoutes(
   req: IncomingMessage,
   res: ServerResponse,
@@ -43,6 +48,9 @@ export async function handleRunRoutes(
       modelId?: string
       model?: string
       provider?: string
+      baseUrl?: string
+      apiKey?: string
+      wireFormat?: string
       reasoningEffort?: string
       attachmentIds?: unknown
     }
@@ -66,6 +74,9 @@ export async function handleRunRoutes(
       ...(body.modelId ? { modelId: body.modelId } : {}),
       ...(body.model ? { model: body.model } : {}),
       ...(body.provider ? { provider: body.provider } : {}),
+      ...(body.baseUrl ? { baseUrl: body.baseUrl } : {}),
+      ...(typeof body.apiKey === 'string' ? { apiKey: body.apiKey } : {}),
+      ...(isWireFormat(body.wireFormat) ? { wireFormat: body.wireFormat } : {}),
       ...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort as Reasoning } : {}),
       ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
     })
@@ -230,6 +241,10 @@ export async function handleRunRoutes(
     const body = (await readJson(req)) as {
       sessionId?: string
       modelId?: string
+      model?: string
+      baseUrl?: string
+      apiKey?: string
+      wireFormat?: string
       reasoningEffort?: string
     }
     const sessionId =
@@ -240,6 +255,10 @@ export async function handleRunRoutes(
       (await feed.regenerate?.(sessionId, {
         ...(sessionId ? { sessionId } : {}),
         ...(body.modelId ? { modelId: body.modelId } : {}),
+        ...(body.model ? { model: body.model } : {}),
+        ...(body.baseUrl ? { baseUrl: body.baseUrl } : {}),
+        ...(typeof body.apiKey === 'string' ? { apiKey: body.apiKey } : {}),
+        ...(isWireFormat(body.wireFormat) ? { wireFormat: body.wireFormat } : {}),
         ...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort as Reasoning } : {}),
       })) ?? 'nothing'
     if (outcome === 'nothing') {

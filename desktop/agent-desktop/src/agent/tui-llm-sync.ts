@@ -3,6 +3,7 @@
  * Desktop hub remains the catalog UI; host is the runtime truth for the next run.
  */
 import { toReasoningEffort } from '../llm/reasoning'
+import { getSessionModel } from '../llm/session-models'
 import { getSessionReasoning } from '../llm/session-reasoning'
 import { activateModel, ensureHostModelInHub, getLlmHub, subscribeLlmHub } from '../llm/store'
 import type { DesktopProvider, ReasoningEffort } from '../llm/types'
@@ -15,6 +16,7 @@ import {
   tuiFetchLlm,
   tuiSetReasoning,
 } from './tui-bridge'
+import type { TuiRunTarget } from './tui-types'
 
 /** cc-switch serves this prefix only on Anthropic Messages. Desktop cannot import llm-compat. */
 const CCS_CLAUDE_ALIAS = /^ccs-claude-/
@@ -207,6 +209,65 @@ export function reasoningPushKey(sessionId: string | null, effort: ReasoningEffo
 }
 
 /**
+ * What the host process is running right now.
+ *
+ * Shown beside the composer as a drift mark: the pickers render this client's
+ * intent, and without the runtime value there is no way to see that another
+ * window (or a config edit) moved the host. Runs no longer depend on it — they
+ * carry their own endpoint — but a silent divergence is still worth surfacing.
+ */
+export type HostLlmView = { model: string; reasoning: string }
+
+let hostLlm: HostLlmView | null = null
+const hostLlmSubs = new Set<() => void>()
+
+export function getHostLlm(): HostLlmView | null {
+  return hostLlm
+}
+
+export function subscribeHostLlm(cb: () => void): () => void {
+  hostLlmSubs.add(cb)
+  return () => hostLlmSubs.delete(cb)
+}
+
+function setHostLlm(next: HostLlmView | null): void {
+  if (
+    next === null
+      ? hostLlm === null
+      : hostLlm?.model === next.model && hostLlm?.reasoning === next.reasoning
+  ) {
+    return
+  }
+  hostLlm = next
+  for (const cb of hostLlmSubs) cb()
+}
+
+/**
+ * What one run should send: the conversation's model and endpoint, plus its
+ * reasoning tier.
+ *
+ * Resolved exactly the way the `/llm` push resolves it (binding → hub pointer)
+ * so the run and the composer cannot disagree. The endpoint is part of the
+ * payload because `/llm` is process-wide: two connected windows push to it, and
+ * the last push would otherwise decide where this run's model is sent.
+ */
+export function runTargetFor(sessionId: string): TuiRunTarget {
+  const hub = getLlmHub()
+  const model = selectPushModel(hub.models, hub.activeModelId, getSessionModel(sessionId))
+  if (!model) return { reasoningEffort: reasoningForSession(sessionId) }
+  const provider = hub.providers.find((p) => p.id === model.providerId) ?? null
+  const wire = wireForHostPush(model.modelId, provider?.wireFormat)
+  const apiKey = provider?.apiKey ?? ''
+  return {
+    model: model.modelId,
+    ...(provider?.baseUrl ? { baseUrl: provider.baseUrl } : {}),
+    ...(isPlaceholderApiKey(apiKey) ? {} : { apiKey: apiKey.trim() }),
+    ...(wire ? { wireFormat: wire } : {}),
+    reasoningEffort: reasoningForSession(sessionId),
+  }
+}
+
+/**
  * Push a conversation's intended effort to the host and wait for it to land.
  *
  * Callers `await` this before starting a run and after switching conversations:
@@ -258,6 +319,7 @@ async function pullHostIntoHub(): Promise<void> {
   const snap = await tuiFetchLlm()
   if (!snap?.model) return
   knownHostProviderIds = snap.providers.map((p) => p.id)
+  setHostLlm({ model: snap.model, reasoning: String(snap.reasoning ?? 'off') })
 
   const activeProvider =
     snap.providers.find((p) => p.id === snap.activeProvider) ?? snap.providers[0]
@@ -267,9 +329,11 @@ async function pullHostIntoHub(): Promise<void> {
       ? Math.min(0.85, Math.max(0.1, snap.compactThreshold))
       : 0.85
   const hubBefore = getLlmHub()
-  const existing = hubBefore.models.find((m) => m.modelId === snap.model || m.id === snap.model)
   const bound = resolveSessionModel?.() ?? null
-  const activate = existing ? !(bound && bound !== existing.id) : !bound
+  // Adopt the host's model only for a client that has no catalogue of its own
+  // yet. Adopting it on every connect is what let one window's host snapshot
+  // become the other window's active model (and then be pushed right back).
+  const activate = !hubBefore.activeModelId && !bound
   const seeded = ensureHostModelInHub({
     model: snap.model,
     baseUrl: activeProvider?.baseUrl,
@@ -334,7 +398,10 @@ export async function syncActiveModelToHost(): Promise<void> {
 /** Start syncing once TUI host is the runtime. */
 export function startTuiLlmSync(): () => void {
   stopTuiLlmSync()
-  void pullHostIntoHub().then(() => pushActiveToHost())
+  // Pull only. A push on connect made the host's own snapshot round-trip: the
+  // seeded entry was selected, pushed back, and persisted over the provider row
+  // another window had chosen. Pushes belong to a user action or a run.
+  void pullHostIntoHub()
   unsubHub = subscribeLlmHub(() => {
     void pushActiveToHost()
   })
@@ -355,13 +422,19 @@ export function startTuiLlmSync(): () => void {
       }
       const model = typeof event.metrics.model === 'string' ? event.metrics.model : null
       if (!model) return
-      const hubBefore = getLlmHub()
-      const existing = hubBefore.models.find((m) => m.modelId === model)
-      const bound = resolveSessionModel?.() ?? null
-      ensureHostModelInHub({
+      setHostLlm({
         model,
-        activate: existing ? !(bound && bound !== existing.id) : !bound,
+        reasoning:
+          typeof reasoning === 'string'
+            ? reasoning
+            : (hostLlm?.reasoning ?? toReasoningEffort(getAppSettings().reasoning)),
       })
+      const hubBefore = getLlmHub()
+      const bound = resolveSessionModel?.() ?? null
+      // Catalogue the model the host reports, but only let it take the pointer
+      // when this client had none. A background/subagent model must not silently
+      // retarget the conversation the user is looking at.
+      ensureHostModelInHub({ model, activate: !hubBefore.activeModelId && !bound })
       const hub = getLlmHub()
       const match = hub.models.find((m) => m.modelId === model)
       if (!match) return
@@ -370,15 +443,15 @@ export function startTuiLlmSync(): () => void {
       void activateModel(match.id)
     },
     onStatus: (connected) => {
-      if (!connected) return
+      if (!connected) {
+        setHostLlm(null)
+        return
+      }
       // A restarted host comes back on its own default effort and model.
       // Forget the dedupe stamp so the conversation's intent is re-asserted.
       lastPushedReasoning = null
       lastPush = null
-      void pullHostIntoHub().then(() => {
-        void syncActiveReasoningToHost()
-        return pushActiveToHost()
-      })
+      void pullHostIntoHub().then(() => syncActiveReasoningToHost())
     },
   })
   return stopTuiLlmSync

@@ -251,6 +251,36 @@ describe('applyLlm persist matches the endpoint, not the active row', () => {
     expect(llm.providers?.find((p) => p.id === 'claude')?.model).toBe('claude-sonnet')
   })
 
+  it('parks a model-only push on the row that already carries it, not the active row', () => {
+    const dir = writeCatalogue('magpie', [
+      {
+        id: 'magpie',
+        baseUrl: 'http://127.0.0.1:3425/v1',
+        wireFormat: 'anthropic_messages',
+        model: 'group/never-stuck',
+        apiKey: 'sk-magpie',
+      },
+      {
+        id: 'claude',
+        baseUrl: CCS,
+        wireFormat: 'anthropic_messages',
+        model: ALIAS,
+        apiKey: 'key-anthropic',
+      },
+    ])
+    const feed = open(dir)
+    // A host snapshot carries the model but no endpoint. Writing it onto the
+    // active row is what put a cc-switch alias on the magpie endpoint.
+    expect(feed.applyLlm?.({ model: ALIAS, persist: true })).toEqual({ ok: true })
+    const llm = readLlm(dir)
+    expect(llm.active).toBe('claude')
+    expect(llm.providers?.find((p) => p.id === 'magpie')?.model).toBe('group/never-stuck')
+    expect(llm.providers?.find((p) => p.id === 'claude')?.model).toBe(ALIAS)
+    expect(llm.model).toBe(ALIAS)
+    expect(llm.baseUrl).toBe(CCS)
+    expect(llm.apiKey).toBe('key-anthropic')
+  })
+
   it('omits apiKey without clearing the target, and a switch keeps the target key', () => {
     const dir = writeCatalogue('claude-openai', [
       {
@@ -315,6 +345,33 @@ describe('startup repair', () => {
     })
     expect(llm.wireFormat).toBe('anthropic_messages')
     expect(JSON.stringify(llm)).not.toContain('192.168.90.62')
+    expect(repairPersistedProviders(dir)).toEqual({ changed: false })
+  })
+
+  it('clears a duplicated alias from the active row and points at its owner', () => {
+    const dir = writeCatalogue('magpie', [
+      {
+        id: 'claude',
+        baseUrl: CCS,
+        wireFormat: 'anthropic_messages',
+        model: ALIAS,
+        apiKey: 'key-anthropic',
+      },
+      {
+        id: 'magpie',
+        baseUrl: 'http://127.0.0.1:3425/v1',
+        wireFormat: 'anthropic_messages',
+        model: ALIAS,
+        apiKey: 'sk-magpie',
+      },
+    ])
+    expect(repairPersistedProviders(dir)).toEqual({ changed: true })
+    const llm = readLlm(dir)
+    expect(llm.active).toBe('claude')
+    expect(llm.providers?.find((p) => p.id === 'claude')?.model).toBe(ALIAS)
+    expect(llm.providers?.find((p) => p.id === 'magpie')?.model).toBeUndefined()
+    expect(llm.model).toBe(ALIAS)
+    expect(llm.baseUrl).toBe(CCS)
     expect(repairPersistedProviders(dir)).toEqual({ changed: false })
   })
 

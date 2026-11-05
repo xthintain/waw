@@ -397,6 +397,22 @@ export type TuiApplyLlmPatch = {
   persist?: boolean
 }
 
+/**
+ * What a single run talks to.
+ *
+ * The host's `/llm` push is process-wide state that any connected window can
+ * move; a run that only names a model inherits whichever endpoint was pushed
+ * last. Sending the endpoint with the run makes the request self-describing, so
+ * the model in the composer is the model that answers.
+ */
+export type TuiRunTarget = {
+  model?: string
+  baseUrl?: string
+  apiKey?: string
+  wireFormat?: string
+  reasoningEffort?: string
+}
+
 export type TuiWorkflowRunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 
 /**
