@@ -22,7 +22,15 @@ if [[ ! -x "$BIN_SRC" ]]; then
 fi
 
 mkdir -p "$HOME/.local/bin"
-install -m 755 "$BIN_SRC" "$HOME/.local/bin/${APP_NAME}"
+# Replace by RENAME, not by truncating the destination: the app is usually
+# running while we reinstall, and writing into a live executable fails with
+# ETXTBSY. rename(2) leaves the running process on its old inode and points the
+# path at the new build, so no restart is forced at install time.
+tmp="$HOME/.local/bin/.${APP_NAME}.new.$$"
+trap 'rm -f "$tmp"' EXIT
+install -m 755 "$BIN_SRC" "$tmp"
+mv -f "$tmp" "$HOME/.local/bin/${APP_NAME}"
+trap - EXIT
 
 # Remove the previous agent-desktop name so the menu and PATH hold one program.
 rm -f "$HOME/.local/bin/agent-desktop"
