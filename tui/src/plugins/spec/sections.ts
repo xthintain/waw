@@ -22,8 +22,8 @@ export interface DocSection {
 }
 
 const HEADING = /^##(?!#)\s+(.+?)\s*#*\s*$/
-/** `Requirements *(mandatory)*` → `Requirements`: the marker is not part of the name. */
-const REQUIREMENT_MARK = /\s*\*\([^)]*\)\*\s*$/
+/** `Requirements *(mandatory)*` / `_(mandatory)_` → `Requirements`: the marker is not part of the name. */
+const REQUIREMENT_MARK = /\s*[*_]\([^)]*\)[*_]\s*$/
 
 function headingTitle(raw: string): string {
   return raw.replace(REQUIREMENT_MARK, '').trim()

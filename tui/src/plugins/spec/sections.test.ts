@@ -49,6 +49,13 @@ describe('splitSections', () => {
     expect(sections[0]?.anchor).toBe('sec-0')
   })
 
+  it('strips the mandatory marker in either emphasis style', () => {
+    const sections = splitSections(
+      '## Requirements *(mandatory)*\na\n## Success _(mandatory)_\nb\n',
+    )
+    expect(sections.map((s) => s.anchor)).toEqual(['requirements', 'success'])
+  })
+
   it('dedupes repeated headings', () => {
     const sections = splitSections('## Notes\na\n## Notes\nb\n')
     expect(sections.map((s) => s.anchor)).toEqual(['notes', 'notes-2'])

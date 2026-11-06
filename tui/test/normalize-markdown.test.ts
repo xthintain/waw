@@ -39,4 +39,20 @@ describe('normalizeAssistantMarkdown — labels vs prose', () => {
     expect(out).toContain('- `write` — 写入')
     expect(out).toContain('- `remove` — 删除')
   })
+
+  it('does not split prose at a second colon', () => {
+    const line =
+      '结论：我上次判断有误：这台机器上确实有 kaggle CLI，只是它没有放进 `PATH`，所以 `which kaggle` 找不到它。'
+    expect(normalizeAssistantMarkdown(line)).toBe(line)
+  })
+
+  it('still splits a glued second label that is a known label word', () => {
+    const out = normalizeAssistantMarkdown('已完成：修复 pyproject 原因：PATH 里没有它')
+    expect(out).toBe('已完成：修复 pyproject\n\n原因：PATH 里没有它')
+  })
+
+  it('keeps the blank line between a paragraph and an existing list', () => {
+    const out = normalizeAssistantMarkdown('这一段写完了。\n\n- 列表项：内容')
+    expect(out).toBe('这一段写完了。\n\n- 列表项：内容')
+  })
 })

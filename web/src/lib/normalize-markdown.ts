@@ -305,6 +305,14 @@ function splitDashListItems(rest: string): string[] {
   return items
 }
 
+/**
+ * 行内粘连的第二个「标签：」只认常用标签词。
+ * 正文里同样会出现「短词 + 冒号」（`结论：我上次判断有误：…`），按长度
+ * 分不出来，只按词表拆才不会把一句话撕成两段。
+ */
+const INLINE_LABEL =
+  '(?:结论|总结|原因|说明|注意|问题|方案|建议|状态|结果|背景|目标|计划|风险|影响|验证|依据|证据|改动|变更|限制|前提|做法|步骤|方法|内容|优点|缺点|要点|细节|补充|下一步|后续|待办)'
+
 /** 修复模型把列表/段落挤在同一行（如 `能力：- A- B`） */
 export function fixInlineMarkdownLayout(text: string): string {
   let s = text
@@ -341,14 +349,17 @@ export function fixInlineMarkdownLayout(text: string): string {
 
   // 行内连续列表项：- 后必须是中文/加粗/反引号。
   // 不能用 A-Za-z，否则「检查；- git diff --check」会被拆行，后文整段变成列表项。
-  s = s.replace(/(?<=[\u4e00-\u9fff。！？；;])(?:\s*)-\s+(?=[\u4e00-\u9fff*`])/g, '\n- ')
+  // 只吃行内空白：已有换行时列表项本来就成行，把空行收掉会让列表贴住上一段
+  s = s.replace(/(?<=[\u4e00-\u9fff。！？；;])[ \t\u3000]*-\s+(?=[\u4e00-\u9fff*`])/g, '\n- ')
 
-  // 行内粘连的第二个「短中文标签：」；避开 URL / 反引号片段
+  // 行内粘连的第二个「标签：」；避开 URL / 反引号片段
   s = s.replace(
-    /([：:][^\n：:]{1,48}?)([\u4e00-\u9fff][\u4e00-\u9fffA-Za-z0-9]{0,11}[：:])/g,
+    new RegExp(`([：:][^\\n：:]{1,48}?)(${INLINE_LABEL}[：:])`, 'g'),
     (full, g1: string, g2: string) => {
       if (g1.includes('//') || g1.includes('`') || /\/|:\d/.test(g1)) return full
-      return `${g1}\n\n${g2}`
+      // 标签词不能从词中间开始（`上次出错原因：` 里 `原因` 前面还有字）
+      if (/[\u4e00-\u9fffA-Za-z0-9]/.test(g1[g1.length - 1] ?? '')) return full
+      return `${g1.replace(/[ \t\u3000]+$/, '')}\n\n${g2}`
     },
   )
 
