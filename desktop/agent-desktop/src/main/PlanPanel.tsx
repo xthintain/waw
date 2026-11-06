@@ -24,6 +24,7 @@ import {
   syncPlanFromServer,
 } from '../slash/plan-store'
 import { useDesktop } from '../store'
+import { SpecIndex } from './SpecIndex'
 
 function statusGlyph(status: PlanTodoItem['status']): string {
   switch (status) {
@@ -152,9 +153,7 @@ export function PlanPanel() {
       setConfirmDelete(todo.id)
       return
     }
-    const ok = await mutate(() =>
-      tuiPlanDeleteTodo({ sessionId: session.id, todoId: todo.id }),
-    )
+    const ok = await mutate(() => tuiPlanDeleteTodo({ sessionId: session.id, todoId: todo.id }))
     if (ok) setConfirmDelete(null)
   }
 
@@ -181,7 +180,12 @@ export function PlanPanel() {
             }
           }}
         />
-        <button type="button" className="plan-mini" disabled={busy} onClick={() => void submitAdd()}>
+        <button
+          type="button"
+          className="plan-mini"
+          disabled={busy}
+          onClick={() => void submitAdd()}
+        >
           添加
         </button>
         <button
@@ -314,6 +318,8 @@ export function PlanPanel() {
             ))}
           </div>
 
+          <SpecIndex />
+
           <div className="plan-foot">
             {done.length > 0 ? (
               <button
@@ -329,7 +335,9 @@ export function PlanPanel() {
                 type="button"
                 className="plan-toggle"
                 disabled={busy}
-                onClick={() => void mutate(() => tuiPlanSetStatus({ sessionId: session.id, status: 'done' }))}
+                onClick={() =>
+                  void mutate(() => tuiPlanSetStatus({ sessionId: session.id, status: 'done' }))
+                }
               >
                 完成计划
               </button>
@@ -338,9 +346,7 @@ export function PlanPanel() {
                 className="plan-toggle danger"
                 disabled={busy}
                 onClick={() =>
-                  void mutate(() =>
-                    tuiPlanSetStatus({ sessionId: session.id, status: 'cleared' }),
-                  )
+                  void mutate(() => tuiPlanSetStatus({ sessionId: session.id, status: 'cleared' }))
                 }
               >
                 清除

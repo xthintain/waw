@@ -22,6 +22,23 @@ export const STAGE_SKILL_IDS: Record<PlanStage, string> = {
 }
 
 /**
+ * The spec-kit books, one per planning step.
+ *
+ * A feature plan runs the spec workflow, and each step has its own method. Naming
+ * the book per scaffold step is what keeps that method out of the prompt: the
+ * model reads exactly the step it is on, then the next one.
+ */
+export const SPEC_SKILL_BY_SCAFFOLD: Record<string, string> = {
+  specify: 'waw-spec-specify',
+  clarify: 'waw-spec-clarify',
+  'spec-plan': 'waw-spec-plan',
+  'spec-tasks': 'waw-spec-tasks',
+  'spec-analyze': 'waw-spec-analyze',
+  'spec-implement': 'waw-spec-implement',
+  'spec-verify': 'waw-spec-verify',
+}
+
+/**
  * Scaffold step → stage. Covers `TEMPLATES` in `tools.ts` row for row; a step
  * not listed here (a template edit that forgot this table, or a todo renamed by
  * the model) reads as locate.
@@ -41,6 +58,14 @@ export const STAGE_BY_SCAFFOLD: Record<string, PlanStage> = {
   implement: 'implement',
   'test-verify': 'verify',
   'docs-sync': 'verify',
+  // feature, spec-kit workflow
+  specify: 'locate',
+  clarify: 'locate',
+  'spec-plan': 'locate',
+  'spec-tasks': 'locate',
+  'spec-analyze': 'locate',
+  'spec-implement': 'implement',
+  'spec-verify': 'verify',
   // problem
   reproduce: 'locate',
   hypothesize: 'locate',
@@ -62,5 +87,7 @@ export function stageOfTodo(todo: Pick<PlanTodo, 'stage' | 'scaffoldStep'>): Pla
 
 /** The skill book id to read when entering this stage. */
 export function stageSkillId(todo: Pick<PlanTodo, 'stage' | 'scaffoldStep'>): string {
+  const specBook = SPEC_SKILL_BY_SCAFFOLD[todo.scaffoldStep]
+  if (specBook) return specBook
   return STAGE_SKILL_IDS[stageOfTodo(todo)]
 }

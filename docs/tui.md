@@ -213,15 +213,16 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 它是**建议不是闸**：结果仍然成功（不改 `isError`），每个会话最多提示一次；plan 模块关掉时
 阶段随 `owns.pipelines` 一起消失。
 
-### 五本内置书
+### 内置技能书
 
-| id                    | 内容                                                                 |
-| --------------------- | -------------------------------------------------------------------- |
-| `waw-tools`           | 工具怎么找、怎么选、怎么调用：内置 vs 外部 vs 技能书的分工           |
-| `waw-plugins`         | 怎么写一个插件或技能书，怎么装、怎么验证（先 `plugin::help` 拿契约） |
-| `waw-stage-locate`    | 定位：目标/非目标、验收标准、影响面、证据；本阶段不改实现代码        |
-| `waw-stage-implement` | 实现：入口条件、方案取舍、最小改动、每步可验证                       |
-| `waw-stage-verify`    | 复核：代码审验（diff/边界/分层/lint+test）+ 真实 run 复核            |
+| id                    | 内容                                                                                                                      |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `waw-tools`           | 工具怎么找、怎么选、怎么调用：内置 vs 外部 vs 技能书的分工                                                                |
+| `waw-plugins`         | 怎么写一个插件或技能书，怎么装、怎么验证（先 `plugin::help` 拿契约）                                                      |
+| `waw-stage-locate`    | 定位：目标/非目标、验收标准、影响面、证据；本阶段不改实现代码                                                             |
+| `waw-stage-implement` | 实现：入口条件、方案取舍、最小改动、每步可验证                                                                            |
+| `waw-stage-verify`    | 复核：代码审验（diff/边界/分层/lint+test）+ 真实 run 复核                                                                 |
+| `waw-spec-*`          | spec-kit 各阶段方法（constitution / specify / clarify / plan / tasks / analyze / implement / checklist / verify），见下节 |
 
 它们以 Markdown 随包发布（`tui/skills/`，`tsc` 不复制，靠 `package.json` 向上定位），启动时由
 `ensureBuiltinSkillBooks()` 播种到 `<skillsDir>/`（`TUI_CONFIG_DIR` 默认的 `skills/`）：
@@ -233,6 +234,69 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 - 内置书**不能卸载**（`removeServer` 拒绝，`installSkill` 也拒绝装到这些 id 上），只能用 `d` 关掉；关掉的书照常播种与声明，只是不再出现在 prompt 索引里。
 
 播种失败（源目录缺失、技能目录不可写）只跳过那一本，不阻断启动。
+
+## 规格工作流（spec-kit 移植）
+
+`plugins/spec/` 完整移植 [github/spec-kit](https://github.com/github/spec-kit) 的规格先行流程，
+并加了一层**索引**：模型在任何时刻只读当前阶段需要的那一节，不整篇读计划。产物与目录沿用
+spec-kit 约定，脚本（建目录/拷模板）由工具内部实现，不需要 Python/shell。
+
+### 目录与产物
+
+```text
+<workspace>/.specify/
+  memory/constitution.md      # 项目宪法（首次 scaffold 从模板播种，可改）
+  templates/*-template.md     # 项目可编辑副本（优先于随包模板）
+  index.json                  # 派生缓存：feature 列表（幂等重建，不是真相）
+specs/<NNN>-<slug>/
+  spec.md  plan.md  research.md  data-model.md  quickstart.md  tasks.md  checklist.md
+  contracts/
+  index.json                  # 派生缓存：产物 + 分节（同样每次从磁盘重算）
+```
+
+阶段：`specify → clarify → plan → tasks → analyze → implement → verify`，写在 feature 的
+`stage` 上；产物文件本身是唯一真相，两个 `index.json` 只给 UI 与其它客户端读。
+
+### 索引与分节
+
+- 分节只按 `##` 切（`###` 属于父节）；`intro` 是首个标题前的前言；锚点取标题 slug
+  （`Requirements *(mandatory)*` → `requirements`），中文标题回落到 `sec-<n>`，重名加 `-2`。
+- `spec::index` 只给**地图**：feature、stage、每个产物的 token 量、每节的锚点与字符数。
+- `spec::read` 一次给一节（可带 `offset/maxChars`，默认 32k、上限 64k，超出返回 `nextOffset`）；
+  `spec::write` 一次写一节（`replace` 需要 `section`，正文省略 `## 标题` 会沿用原标题；
+  `append` 追加到文末；`overwrite` 整篇覆盖），可顺带推进 `stage`。
+- 每次写入后重建索引；读取时也重扫，所以手改文件、git checkout、另一个 run 的写入都不会让模型
+  读到过期表格。
+
+### 计划集成
+
+`feature` 计划的模板改成 spec-kit 七步（`plugins/plan/service.ts`），每一步的
+`scaffoldStep` 经 `SPEC_SKILL_BY_SCAFFOLD`（`plugins/plan/stages.ts`）指向对应方法书：
+
+| scaffoldStep     | 阶段      | 方法书               |
+| ---------------- | --------- | -------------------- |
+| `specify`        | locate    | `waw-spec-specify`   |
+| `clarify`        | locate    | `waw-spec-clarify`   |
+| `spec-plan`      | locate    | `waw-spec-plan`      |
+| `spec-tasks`     | locate    | `waw-spec-tasks`     |
+| `spec-analyze`   | locate    | `waw-spec-analyze`   |
+| `spec-implement` | implement | `waw-spec-implement` |
+| `spec-verify`    | verify    | `waw-spec-verify`    |
+
+旧计划（`clarify-scope` / `write-plan` …）继续按 `STAGE_BY_SCAFFOLD` 回落到三本阶段书，
+不需要迁移。`waw-spec-constitution` 与 `waw-spec-checklist` 不绑定 todo，按需读取。
+
+### 成本
+
+新增 4 个工具（schema ≈ 1.0k tokens）、9 本方法书让 prompt 里的技能索引从 6 本 ≈ 370 tokens
+涨到 14 本 ≈ 820 tokens，另加一节 ≈ 120 tokens 的 `## 规格` 提示；合计常驻 ≈ +1.6k tokens。
+方法书正文按需读（每本 ≈ 1–2k tokens），计划/规格正文按节读——这是本移植的主要目的。
+
+### host 路由与 UI
+
+`GET /spec/index?feature=`、`GET /spec/read?feature=&artifact=&section=&offset=&maxChars=`
+（`host/spec-routes.ts`）：只读、仅 loopback、模块关闭时 503。桌面端 Plan 面板下半部分
+「规格索引」（`main/SpecIndex.tsx`）用它们渲染 feature → 产物 → 分节，点一节才取该节正文。
 
 ## 远端 agent（TUI host 作为控制面）
 

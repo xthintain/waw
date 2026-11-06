@@ -10,9 +10,15 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { STAGE_BY_SCAFFOLD, STAGE_SKILL_IDS, stageOfTodo, stageSkillId } from './stages.js'
+import {
+  SPEC_SKILL_BY_SCAFFOLD,
+  STAGE_BY_SCAFFOLD,
+  STAGE_SKILL_IDS,
+  stageOfTodo,
+  stageSkillId,
+} from './stages.js'
 import { planTools } from './tools.js'
-import { createPlanService } from './service.js'
+import { PLAN_TEMPLATES, createPlanService } from './service.js'
 import { readPlan, type Plan } from '../plan-goal/store.js'
 import { existsSync } from 'node:fs'
 import { resolveBuiltinSkillsSource } from '../../plugin-hub/skill-book/builtin.js'
@@ -59,7 +65,7 @@ describe('plan stages', () => {
       const { dir, call } = await setup()
       await call('cmd::plan::create', { objective: 'x', kind })
       const plan = (await readPlan(dir)) as Plan
-      expect(plan.todos.length).toBe(6)
+      expect(plan.todos.length).toBe(PLAN_TEMPLATES[kind].length)
       for (const todo of plan.todos) {
         expect(todo.stage, `${kind}/${todo.scaffoldStep}`).toBeDefined()
         expect(STAGE_BY_SCAFFOLD[todo.scaffoldStep]).toBe(todo.stage)
@@ -67,13 +73,14 @@ describe('plan stages', () => {
     }
   })
 
-  it('starts on locate and names its book in the summary the model receives', async () => {
+  it('starts a feature plan on the spec book the model receives', async () => {
     const { call } = await setup()
     const res = json(await call('cmd::plan::create', { objective: 'x' })) as {
       plan: { currentTodo: Current }
     }
     expect(res.plan.currentTodo.stage).toBe('locate')
-    expect(res.plan.currentTodo.skill).toBe('waw-stage-locate')
+    expect(res.plan.currentTodo.skill).toBe('waw-spec-specify')
+    expect(res.plan.currentTodo.scaffoldStep).toBe('specify')
   })
 
   it('moves to the next stage when the current one is closed', async () => {
@@ -81,7 +88,7 @@ describe('plan stages', () => {
     await call('cmd::plan::create', { objective: 'x', kind: 'feature' })
     const plan = (await readPlan(dir)) as Plan
     const locate = plan.todos.filter((t) => t.stage === 'locate').map((t) => t.id)
-    expect(locate).toHaveLength(3)
+    expect(locate).toHaveLength(5)
 
     let last: { plan: { currentTodo: Current } } | null = null
     for (const id of locate) {
@@ -92,8 +99,8 @@ describe('plan stages', () => {
     // The very response that closes the last locate todo already points at the
     // implement book — the model never has to ask which stage it is in.
     expect(last?.plan.currentTodo.stage).toBe('implement')
-    expect(last?.plan.currentTodo.skill).toBe('waw-stage-implement')
-    expect(last?.plan.currentTodo.scaffoldStep).toBe('implement')
+    expect(last?.plan.currentTodo.skill).toBe('waw-spec-implement')
+    expect(last?.plan.currentTodo.scaffoldStep).toBe('spec-implement')
   })
 
   it('lets the model rename a todo without losing its stage', async () => {
@@ -137,5 +144,14 @@ describe('stageOfTodo — plans that predate the field', () => {
       expect(existsSync(join(source, id, 'SKILL.md')), id).toBe(true)
     }
     expect(stageSkillId({ scaffoldStep: 'evidence' })).toBe('waw-stage-locate')
+  })
+
+  it('ships a spec book for every spec-kit step', () => {
+    const source = resolveBuiltinSkillsSource()
+    if (!source) throw new Error('the repo must ship tui/skills')
+    for (const [step, id] of Object.entries(SPEC_SKILL_BY_SCAFFOLD)) {
+      expect(existsSync(join(source, id, 'SKILL.md')), `${step} → ${id}`).toBe(true)
+      expect(stageSkillId({ scaffoldStep: step })).toBe(id)
+    }
   })
 })

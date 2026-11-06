@@ -19,6 +19,9 @@ import type {
   TuiSkillMarketResult,
   TuiSkillResolveRequest,
   TuiSkillResolveResult,
+  TuiSpecFeature,
+  TuiSpecReadResult,
+  TuiSpecWorkspaceIndex,
   TuiStoredAttachment,
   TuiStreamBlock,
   TuiTaskOutput,
@@ -977,4 +980,46 @@ export async function tuiCancelSchedule(
 ): Promise<{ ok: boolean; removed?: boolean; job?: TuiSchedulerJob; message?: string }> {
   const r = await post<{ removed?: boolean; job?: TuiSchedulerJob }>('/schedules/cancel', { id })
   return { ok: r.ok, removed: r.removed, job: r.job, message: r.message }
+}
+
+// ---- spec index (spec-kit) --------------------------------------------------
+// Read-only: the map and one section. `null` means the host is unreachable or
+// the spec module is off — the panel shows that instead of an empty list.
+
+export async function tuiFetchSpecIndex(
+  feature?: string,
+): Promise<TuiSpecWorkspaceIndex | TuiSpecFeature | null> {
+  const query = feature ? `?feature=${encodeURIComponent(feature)}` : ''
+  try {
+    const res = await fetch(`${BASE}/spec/index${query}`)
+    if (!res.ok) return null
+    const data = (await res.json()) as { ok?: boolean; index?: unknown }
+    if (!data.ok || !data.index || typeof data.index !== 'object') return null
+    return data.index as TuiSpecWorkspaceIndex | TuiSpecFeature
+  } catch {
+    return null
+  }
+}
+
+export async function tuiReadSpec(input: {
+  feature?: string
+  artifact: string
+  section?: string
+  offset?: number
+  maxChars?: number
+}): Promise<TuiSpecReadResult | null> {
+  const query = new URLSearchParams({ artifact: input.artifact })
+  if (input.feature) query.set('feature', input.feature)
+  if (input.section) query.set('section', input.section)
+  if (input.offset != null) query.set('offset', String(input.offset))
+  if (input.maxChars != null) query.set('maxChars', String(input.maxChars))
+  try {
+    const res = await fetch(`${BASE}/spec/read?${query.toString()}`)
+    if (!res.ok) return null
+    const data = (await res.json()) as { ok?: boolean } & Partial<TuiSpecReadResult>
+    if (!data.ok || typeof data.text !== 'string' || !data.artifact) return null
+    return data as TuiSpecReadResult
+  } catch {
+    return null
+  }
 }

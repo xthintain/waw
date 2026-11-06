@@ -528,3 +528,65 @@ export type TuiSchedulerJob = {
   note?: string
   restored?: boolean
 }
+
+/**
+ * The spec-kit index, as `/spec/index` and `/spec/read` return it.
+ *
+ * Mirrors `tui/src/plugins/spec/store.ts`: the workspace index lists features by
+ * size and stage; one feature's index lists its artifacts and their `##`
+ * sections. Section text is fetched separately — the map is small, a plan is not.
+ */
+export type TuiSpecSection = {
+  anchor: string
+  title: string
+  start: number
+  end: number
+  chars: number
+}
+
+export type TuiSpecArtifact = {
+  id: string
+  file: string
+  title: string
+  chars: number
+  tokens: number
+  sections: TuiSpecSection[] | null
+  files?: string[]
+}
+
+export type TuiSpecFeature = {
+  id: string
+  title: string
+  stage: string
+  dir: string
+  updatedAt: number
+  artifacts: TuiSpecArtifact[]
+}
+
+export type TuiSpecSummary = {
+  id: string
+  title: string
+  stage: string
+  dir: string
+  updatedAt: number
+  artifactCount: number
+  tokens: number
+}
+
+export type TuiSpecWorkspaceIndex = {
+  version: number
+  updatedAt: number
+  features: TuiSpecSummary[]
+}
+
+export type TuiSpecReadResult = {
+  ok: true
+  feature?: string
+  artifact: string
+  section?: string
+  text: string
+  chars: number
+  truncated: boolean
+  nextOffset: number | null
+  sections: TuiSpecSection[]
+}

@@ -1,0 +1,165 @@
+/**
+ * 规格索引（spec-kit）：Plan 面板下半部分。
+ *
+ * 只新增 .spec-* 类名，复用 .plan-toggle / .plan-empty / .plan-error 的既有外观；
+ * 索引本身是窄列表，正文预览限高滚动，避免把侧栏撑开。
+ */
+
+.spec-index {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.spec-body {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  /* 面板长在输入框之上，不是独立滚动区：展开后必须给 composer 留出空间，
+     超出部分在索引内部滚动，而不是把面板撑到 composer 底下。 */
+  max-height: min(28vh, 220px);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.spec-features,
+.spec-artifacts,
+.spec-sections {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.spec-features {
+  display: grid;
+  gap: 4px;
+}
+
+.spec-feature {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.spec-feature:hover {
+  color: var(--think-fg);
+}
+
+.spec-caret {
+  flex: none;
+  width: 10px;
+  color: var(--faint);
+}
+
+.spec-feature-id {
+  flex: none;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.spec-feature-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--think-fg);
+}
+
+.spec-stage {
+  flex: none;
+  margin-left: auto;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.spec-stage[data-stage='implement'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.spec-stage[data-stage='verify'] {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.spec-meta {
+  flex: none;
+  color: var(--faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.spec-artifacts {
+  display: grid;
+  gap: 5px;
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
+.spec-artifact-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.spec-artifact-id {
+  color: var(--think-fg);
+}
+
+.spec-sections {
+  display: grid;
+  gap: 1px;
+  margin-top: 2px;
+  padding-left: 12px;
+  max-height: 140px;
+  overflow: auto;
+}
+
+.spec-section {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 1px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.spec-section:hover,
+.spec-section[data-active='true'] {
+  color: var(--accent);
+}
+
+.spec-preview {
+  max-height: 240px;
+  margin: 2px 0 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--think-fg);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

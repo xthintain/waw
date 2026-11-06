@@ -20,6 +20,8 @@
 @import './styles/app-shell.css';
 @import './styles/sidebar.css';
 @import './styles/chat.css';
+/* 规格索引（spec-kit）：Plan 面板下半部分，类名均以 .spec- 开头，不覆盖既有选择器 */
+@import './styles/spec-index.css';
 @import './styles/markdown.css';
 @import './styles/tool-batch.css';
 @import './styles/think-cards.css';

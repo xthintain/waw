@@ -39,8 +39,7 @@ export interface CreatePlanInput {
 }
 
 export type PlanServiceResult =
-  | { ok: true; plan: Plan | null; deleted?: number }
-  | { ok: false; error: string }
+  { ok: true; plan: Plan | null; deleted?: number } | { ok: false; error: string }
 
 export interface PlanService {
   read(sessionId?: string): Promise<Plan | null>
@@ -76,13 +75,17 @@ export const PLAN_TEMPLATES: Record<
     { scaffoldStep: 'logging-baseline', title: '日志 / request id 骨架就位', stage: 'implement' },
     { scaffoldStep: 'verify', title: '跑通最小闭环并记录验证', stage: 'verify' },
   ],
+  // spec-kit driven: each step names an artifact to write and the book that
+  // explains the step. `stages.ts` maps the scaffold step to that book, so the
+  // model reads one method at a time instead of a wall of planning rules.
   feature: [
-    { scaffoldStep: 'clarify-scope', title: '明确目标、非目标、验收标准', stage: 'locate' },
-    { scaffoldStep: 'blast-radius', title: '影响面（谁依赖、改哪些层）', stage: 'locate' },
-    { scaffoldStep: 'write-plan', title: '分步实现计划（每步可验证）', stage: 'locate' },
-    { scaffoldStep: 'implement', title: '按计划实现', stage: 'implement' },
-    { scaffoldStep: 'test-verify', title: '测试与手动验收', stage: 'verify' },
-    { scaffoldStep: 'docs-sync', title: '同步规范/README（若决策变更）', stage: 'verify' },
+    { scaffoldStep: 'specify', title: '写规格：用户故事、FR/SC、验收场景', stage: 'locate' },
+    { scaffoldStep: 'clarify', title: '消歧：≤3 个问题一次问全并记录', stage: 'locate' },
+    { scaffoldStep: 'spec-plan', title: '技术计划：上下文、原则检查、影响面', stage: 'locate' },
+    { scaffoldStep: 'spec-tasks', title: '任务拆分：T###、[P]、按用户故事', stage: 'locate' },
+    { scaffoldStep: 'spec-analyze', title: '一致性分析：覆盖、重复、歧义', stage: 'locate' },
+    { scaffoldStep: 'spec-implement', title: '按 tasks.md 逐项实现并勾选', stage: 'implement' },
+    { scaffoldStep: 'spec-verify', title: '验收对照 SC + 勾 checklist', stage: 'verify' },
   ],
   problem: [
     { scaffoldStep: 'reproduce', title: '稳定复现与现象记录', stage: 'locate' },
@@ -117,16 +120,10 @@ function buildTodos(kind: PlanKind): PlanTodo[] {
   })
 }
 
-export function createPlanService(
-  workspaceRoot: string,
-  onChange?: PlanChange,
-): PlanService {
+export function createPlanService(workspaceRoot: string, onChange?: PlanChange): PlanService {
   const read = (sessionId?: string): Promise<Plan | null> => readPlan(workspaceRoot, sessionId)
 
-  const commit = async (
-    plan: Plan,
-    sessionId?: string,
-  ): Promise<PlanServiceResult> => {
+  const commit = async (plan: Plan, sessionId?: string): Promise<PlanServiceResult> => {
     await writePlan(workspaceRoot, plan)
     onChange?.(plan, sessionId)
     return { ok: true, plan }

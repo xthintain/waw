@@ -60,7 +60,7 @@ export function planTools(service: PlanService): Array<[ToolDefinition, ToolHand
       {
         name: 'cmd::plan::create',
         description:
-          'Enter plan mode: create an ordered must-complete TODO plan (project|feature|problem) with locate → implement → verify stages. Do this before any change. Only currentTodo advances one-at-a-time; read the stage book named in its `skill` field. TODOs live on disk/UI — not in model context.',
+          'Enter plan mode: create an ordered must-complete TODO plan (project|feature|problem) with locate → implement → verify stages. Do this before any change. Only currentTodo advances one-at-a-time; read the stage book named in its `skill` field. TODOs live on disk/UI — not in model context. feature 计划走 spec-kit：先 spec::new 建 specs/<NNN>-<slug>，每个 todo 的 skill 指向 waw-spec-* 方法书，产物用 spec::index/read/write 读写。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -125,8 +125,7 @@ export function planTools(service: PlanService): Array<[ToolDefinition, ToolHand
           stageRaw === 'locate' || stageRaw === 'implement' || stageRaw === 'verify'
             ? stageRaw
             : undefined
-        const mustComplete =
-          typeof args.mustComplete === 'boolean' ? args.mustComplete : undefined
+        const mustComplete = typeof args.mustComplete === 'boolean' ? args.mustComplete : undefined
         const result = await service.addTodo(
           {
             title,

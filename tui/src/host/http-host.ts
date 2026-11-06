@@ -88,8 +88,10 @@ import { handleRunRoutes } from './run-routes.js'
 import { handleParallelRoutes } from './parallel-routes.js'
 import { handleTaskRoutes } from './task-routes.js'
 import { handleSchedulerRoutes } from './scheduler-routes.js'
+import { handleSpecRoutes } from './spec-routes.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
 import type { Scheduler } from '../agent/scheduler.js'
+import type { SpecService } from '../plugins/spec/service.js'
 import { bindRemoteStatusBroadcast, handleRemoteStatusRoutes } from './remote-status-routes.js'
 import { hydrateBridgePassphrase, loadRemoteBridge } from './bridge.js'
 import type { HostDeps } from './host-deps.js'
@@ -221,6 +223,18 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (
     await handleSchedulerRoutes(req, res, url, {
       api: () => feed.moduleApi<Scheduler>('scheduler'),
+      loopback: isLoopback(req),
+    })
+  ) {
+    return
+  }
+
+  // ---- spec index (spec-kit) --------------------------------------------
+  // Read-only: the panel shows the map and one section; writes stay with the
+  // model's `spec::write` or the user's editor.
+  if (
+    await handleSpecRoutes(req, res, url, {
+      api: () => feed.moduleApi<SpecService>('spec'),
       loopback: isLoopback(req),
     })
   ) {
