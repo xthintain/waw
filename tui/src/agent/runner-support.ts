@@ -10,6 +10,7 @@ import {
   compactNote,
   compactToTarget,
   mergeCompactReports,
+  MEASURED_PROMPT_MIN_RATIO,
   tokenCount,
   type CompactReport,
 } from './context.js'
@@ -411,11 +412,22 @@ export async function* llmTurn(
   // the whole request — system prompt, tool schemas and history — so the meter
   // stops guessing about what MCP/plugins/skills put on the wire; the estimate
   // rides along so the feed can calibrate later turns to the same tokenizer.
-  if (measuredUsage?.promptTokens != null) {
-    yield { type: 'metrics', metrics: { ctxUsed: measuredUsage.promptTokens } }
+  //
+  // Only when it is a PROMPT count. Some gateways (magpie's `group/*` with
+  // server-side prompt caching) report just the uncached delta and zero the
+  // cache fields — a 224k-token request answers `input_tokens: 2409`. Publishing
+  // that as the window's fill level made the chip flip between 227k and 2.4k
+  // every round, and taught the feed a bogus calibration on the way. Below
+  // `MEASURED_PROMPT_MIN_RATIO` of our own estimate the count is describing
+  // something else; keep the estimate and say nothing measured.
+  const measuredPrompt = measuredUsage?.promptTokens
+  const measuredIsPromptSize =
+    measuredPrompt != null && measuredPrompt >= used * MEASURED_PROMPT_MIN_RATIO
+  if (measuredPrompt != null && measuredIsPromptSize) {
+    yield { type: 'metrics', metrics: { ctxUsed: measuredPrompt } }
     yield {
       type: 'context_stats',
-      usedTokens: measuredUsage.promptTokens,
+      usedTokens: measuredPrompt,
       limitTokens: limit,
       thresholdTokens,
       compressed: Boolean(deps.compressedAtStart || compressedThisTurn),

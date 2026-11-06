@@ -16,6 +16,19 @@ const CJK_RANGES = new RegExp(
   'g',
 )
 
+/**
+ * How small a provider-reported prompt count may be, relative to this turn's
+ * local estimate, before it stops describing the request.
+ *
+ * Some gateways report only the uncached delta after server-side prompt
+ * caching and zero the cache fields: a 224k-token request comes back as
+ * `usage.input_tokens: 2409`. Treating that as the window's fill level made the
+ * context meter collapse to a few thousand and rebound to the estimate every
+ * LLM round — the "200k ↔ 1.4k" flicker. A tokenizer can differ by a fraction,
+ * never by two orders of magnitude, so below this ratio the estimate wins.
+ */
+export const MEASURED_PROMPT_MIN_RATIO = 0.5
+
 export function estimateTokens(text: string): number {
   if (!text) return 0
   const cjk = text.match(CJK_RANGES)?.length ?? 0

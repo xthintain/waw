@@ -267,3 +267,53 @@ describe('feed background summary', () => {
     }
   })
 })
+
+/**
+ * The chip has one number, and it is the size of the request.
+ *
+ * A gateway that caches the prompt server-side can report only the uncached
+ * delta as `usage.input_tokens` (a 224k request answered "2.4k"). Relaying
+ * that collapsed the meter to a few thousand and back every LLM round. The
+ * frame must stay on the local estimate, and the delivered frames must all
+ * describe the same request size.
+ */
+describe('provider usage that is not the prompt size', () => {
+  it('keeps every frame on the estimate when the endpoint reports a delta', async () => {
+    const dir = configDir()
+    seedSession(dir)
+    const server = await startServer((_body, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write(
+        `data: ${JSON.stringify({ choices: [{ delta: { content: 'ok' }, finish_reason: null }] })}\n\n`,
+      )
+      res.write(
+        `data: ${JSON.stringify({
+          choices: [{ delta: {}, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 5, completion_tokens: 2 },
+        })}\n\n`,
+      )
+      res.write('data: [DONE]\n\n')
+      res.end()
+    })
+    try {
+      const cfg = makeCfg(dir, server.baseUrl)
+      cfg.llm.contextTokens = 500_000
+      cfg.llm.autoCompact = false
+      const { feed, events } = await readyFeed(cfg)
+
+      feed.run('next')
+      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+
+      const stats = events.filter(
+        (e): e is Extract<AgentEvent, { type: 'context_stats' }> => e.type === 'context_stats',
+      )
+      expect(stats.length).toBeGreaterThan(0)
+      // The seeded history alone is ~48k tokens; none of the frames may claim
+      // the request was a five-token one.
+      for (const frame of stats) expect(frame.usedTokens).toBeGreaterThan(10_000)
+      expect(stats.some((frame) => frame.measured)).toBe(false)
+    } finally {
+      await server.close()
+    }
+  })
+})

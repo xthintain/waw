@@ -329,6 +329,19 @@ export function dispatchTuiAgentEvent(
       return
     }
     case 'context_stats': {
+      // A provider count is only usable as "how full is the window" when it is
+      // in the same league as the host's estimate. Gateways that report the
+      // uncached delta answer a 224k prompt with "2.4k"; following that made
+      // the chip collapse and rebound every round. Same rule as the host.
+      const estimated = event.estimatedTokens
+      if (
+        event.measured &&
+        typeof estimated === 'number' &&
+        estimated > 0 &&
+        event.usedTokens < estimated * 0.5
+      ) {
+        return
+      }
       dispatch({
         type: 'context-stats',
         sessionId: sid,

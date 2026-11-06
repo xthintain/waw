@@ -84,6 +84,8 @@ export type TuiContextStats = {
   reason?: string
   /** The endpoint reported the count (provider usage), not an estimate. */
   measured?: boolean
+  /** The estimate that accompanied a measured count, for calibration. */
+  estimatedTokens?: number
   /** Prompt / tool-schema / history split, when the host reports it. */
   promptTokens?: number
   toolTokens?: number

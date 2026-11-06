@@ -2,6 +2,7 @@ import { CONTINUE_HINT, errorText } from './session-turn.js'
 import { randomUUID } from 'node:crypto'
 
 import { ActionQueue } from '../agent/action-queue.js'
+import { MEASURED_PROMPT_MIN_RATIO } from '../agent/context.js'
 
 import { isTaskNotice } from '../agent/task-notice.js'
 
@@ -291,14 +292,39 @@ export function runApi(
           },
         }
         for await (const e of ctx.kernel.run(params)) {
-          // A provider-measured count is exact. Remember how far this turn's
-          // estimate was from it, so the next snapshot counts in the same unit
-          // instead of snapping back to the char-based figure.
-          if (e.type === 'context_stats' && e.measured && e.estimatedTokens) {
-            const ratio = e.usedTokens / e.estimatedTokens
-            if (Number.isFinite(ratio) && ratio > 0) {
-              state.calibration = Math.min(8, Math.max(0.25, ratio))
-            }
+          /**
+           * ONE meter, one number.
+           *
+           * The kernel emits its own estimate before every LLM call and the
+           * provider's count after it. Relaying both verbatim made the chip
+           * flip between them — and they disagree whenever the tokenizer does,
+           * or whenever the gateway reports a delta instead of the prompt
+           * (see `MEASURED_PROMPT_MIN_RATIO`). Every frame is rebuilt from the
+           * session snapshot instead: calibrated, with the prompt/tool/history
+           * split the tooltip draws, and with the same `lastStats` a resumed
+           * client reads. A measured count still calibrates the estimate, but
+           * only when it is plausible as a prompt size.
+           */
+          if (e.type === 'context_stats') {
+            const ratio =
+              e.measured && e.estimatedTokens && e.estimatedTokens > 0
+                ? e.usedTokens / e.estimatedTokens
+                : 0
+            const trusted = ratio >= MEASURED_PROMPT_MIN_RATIO && ratio <= 8
+            if (trusted) state.calibration = ratio
+            ctx.emitStats(
+              state,
+              {
+                compressed: e.compressed,
+                compressing: ctx.summaryActive(state),
+                ...(e.reason ? { reason: e.reason } : {}),
+                ...(trusted && e.estimatedTokens
+                  ? { measured: true, estimatedTokens: e.estimatedTokens }
+                  : {}),
+              },
+              runRequestId,
+            )
+            continue
           }
           if (e.type === 'block' && e.block.kind === 'tool') {
             ctx.parallel?.onToolBlock(runSessionId, e.block)

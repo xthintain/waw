@@ -246,6 +246,25 @@ describe('dispatchTuiAgentEvent — context stats', () => {
     })
   })
 
+  it('ignores a measured count that cannot be this prompt', () => {
+    const actions: Action[] = []
+    const ctx: TuiFeedCtx = { sessionId: 's1', pendingTools: [] }
+    dispatchTuiAgentEvent(
+      {
+        type: 'context_stats',
+        usedTokens: 2409,
+        limitTokens: 500_000,
+        thresholdTokens: 425_000,
+        compressed: false,
+        measured: true,
+        estimatedTokens: 224_541,
+      },
+      (action) => actions.push(action),
+      ctx,
+    )
+    expect(actions.some((action) => action.type === 'context-stats')).toBe(false)
+  })
+
   it('treats metaKind=compaction as a compact note without the legacy regex', () => {
     const actions: Action[] = []
     const ctx: TuiFeedCtx = { sessionId: 's1', pendingTools: [] }

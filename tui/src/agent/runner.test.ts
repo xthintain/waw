@@ -1238,6 +1238,42 @@ describe('provider-reported usage', () => {
   it('never turns the usage frame into a visible block', () => {
     expect(itemBlock({ type: 'usage', promptTokens: 1 })).toBeNull()
   })
+
+  /**
+   * A gateway with server-side prompt caching may report only the uncached
+   * delta: the request carries 224k tokens, `usage.input_tokens` says 2.4k.
+   * Metering that as the window's fill level made the chip flip between the
+   * estimate and a few thousand every round, so a count far below the local
+   * estimate is not published as measured.
+   */
+  it('does not publish a count two orders below the estimate', async () => {
+    const deltaLlm: LlmProvider = {
+      async *stream() {
+        yield { type: 'text', text: 'ok' }
+        yield { type: 'usage', promptTokens: 5, completionTokens: 2 }
+      },
+    }
+    const deps = { ...buildDeps(), llm: deltaLlm, contextTokens: 500_000 }
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [{ role: 'user', content: 'x'.repeat(20_000) }],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    expect(events.some((e) => e.type === 'context_stats' && e.measured)).toBe(false)
+    // The estimate is still reported, and it is the real one (~5k tokens).
+    const last = events.filter((e) => e.type === 'context_stats').at(-1)
+    if (last?.type === 'context_stats') expect(last.usedTokens).toBeGreaterThan(4_000)
+    const metrics = events.filter((e) => e.type === 'metrics').at(-1)
+    if (metrics?.type === 'metrics') {
+      expect(metrics.metrics.ctxUsed ?? 0).toBeGreaterThan(4_000)
+    }
+  })
 })
 
 describe('the edit tally', () => {
