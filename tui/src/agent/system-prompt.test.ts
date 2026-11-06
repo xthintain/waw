@@ -102,6 +102,33 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('若本轮没有 cmd::plan::* 工具')
   })
 
+  it('routes the turn to a task chain before the plan method', () => {
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(p).toContain('任务链路选择')
+    // The router is only useful if it names the book to read; a vague pointer
+    // leaves the model to invent the steps.
+    for (const id of [
+      'waw-playbook-onboard',
+      'waw-playbook-diagnose',
+      'waw-playbook-deliver',
+      'waw-playbook-deep-change',
+      'waw-playbook-build-spec',
+      'waw-playbook-verify-release',
+      'waw-playbook-observe',
+      'waw-playbook-orchestrate',
+    ]) {
+      expect(p, id).toContain(id)
+    }
+    // Router first, method second: choosing the chain is what decides the plan
+    // kind/weight the method then executes.
+    expect(p.indexOf('任务链路选择')).toBeLessThan(p.indexOf('方法与阶段'))
+    // The four common shapes must be reachable without opening a book.
+    expect(p).toContain('problem/standard')
+    expect(p).toContain('feature/standard')
+    expect(p).toContain('quick')
+    expect(p).toContain('deep')
+  })
+
   it('points at the plugin and skill entry points without pasting their catalogues', () => {
     const p = buildSystemPrompt({ workspaceRoot: '/ws' })
     expect(p).toContain('tool::search')

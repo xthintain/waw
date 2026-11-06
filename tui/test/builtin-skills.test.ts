@@ -169,12 +169,43 @@ describe('ensureBuiltinSkillBooks', () => {
     const { skillsDir, storePath } = fresh()
     ensureBuiltinSkillBooks({ skillsDir, storePath, sourceDir })
     const section = formatSkillPromptSection(statusFromStore(new PluginStore(storePath)))
-    const listed = BUILTIN_SKILL_IDS.map((id) =>
+    // The index caps at 25 books. Playbooks are appended last on purpose, so
+    // every handbook (the 21 that existed before them) stays visible.
+    const indexed = BUILTIN_SKILL_IDS.slice(0, 25)
+    for (const id of indexed) expect(section, id).toContain(`id: ${id}`)
+    const listed = indexed.map((id) =>
       section.split('\n').findIndex((l) => l.includes(`id: ${id}`)),
     )
-    expect(listed.every((i) => i >= 0)).toBe(true)
     expect([...listed].sort((a, b) => a - b)).toEqual(listed)
     expect(section).toContain('[builtin]')
+    // The playbooks are read by id from the router, not discovered via the index.
+    const hidden = BUILTIN_SKILL_IDS.slice(25)
+    expect(hidden.length).toBeGreaterThan(0)
+    for (const id of hidden) expect(section, id).not.toContain(`id: ${id}`)
+    expect(section).toContain(`另有 ${hidden.length} 个已安装 skill 未列出`)
+  })
+
+  it('ships the eight task-chain playbooks with a name and description', () => {
+    if (!sourceDir) throw new Error('the repo must ship tui/skills')
+    const books = readBuiltinBooks(sourceDir)
+    const ids = books.map((b) => b.id)
+    expect(ids.slice(-8)).toEqual([
+      'waw-playbook-onboard',
+      'waw-playbook-diagnose',
+      'waw-playbook-deliver',
+      'waw-playbook-deep-change',
+      'waw-playbook-build-spec',
+      'waw-playbook-verify-release',
+      'waw-playbook-observe',
+      'waw-playbook-orchestrate',
+    ])
+    for (const book of books.filter((b) => b.id.startsWith('waw-playbook-'))) {
+      expect(book.name).toBe(book.id)
+      expect(book.description, book.id).toBeTruthy()
+      // A playbook is a chain, not a stub: it must carry steps and an exit.
+      expect(book.text).toContain('## ')
+      expect(book.text.length).toBeGreaterThan(1_000)
+    }
   })
 })
 

@@ -21,6 +21,7 @@ import {
   type PlanWeight,
 } from '../plan-goal/store.js'
 import { currentTodo, mustTodos } from './mutations.js'
+import { playbookForPlan } from './playbooks.js'
 import type { PlanService } from './service.js'
 import { PLAN_CONSTRUCTION_SKILL_IDS, stageOfTodo, stageSkillId } from './stages.js'
 
@@ -35,6 +36,10 @@ export function summaryForModel(plan: Plan | null): Record<string, unknown> {
       id: plan.id,
       kind: plan.kind,
       weight: plan.weight ?? 'standard',
+      // The chain this plan follows, derived from kind + weight. It is the one
+      // route marker the model sees on every plan tool result, so it does not
+      // have to remember the router's table between turns.
+      playbook: playbookForPlan(plan.kind, plan.weight ?? 'standard'),
       title: plan.title,
       status: plan.status,
       mustCompleteProgress: `${done}/${must.length}`,
@@ -68,7 +73,7 @@ export function planTools(service: PlanService): Array<[ToolDefinition, ToolHand
       {
         name: 'cmd::plan::create',
         description:
-          'Enter plan mode only when the work needs multi-step tracking (several dependent steps, progress/evidence to keep across turns, or a run that may be interrupted and resumed). For a question, a lookup, or a one-step change, do not create a plan. kind picks the template (project|feature|problem); weight picks its size — quick = 3 steps for one small reversible change, standard = the kind template, deep = standard + 影响面 / 观测 / 回滚 for protocol, data, release or irreversible work. If the size is not obvious, read waw-plan-frame first. After creating, read waw-plan-decompose and trim/rename/extend the template so every todo is independently verifiable. Only currentTodo advances; read the stage book named in its `skill` field. TODOs live on disk/UI — not in model context. feature 计划走 spec-kit：先 spec::new 建 specs/<NNN>-<slug>，之后每个 todo 用对应的 spec 能力工具（spec::specify / spec::plan / spec::tasks …），工具调用会自动带上 waw-spec-* 方法书，不需要另行 skill::read。',
+          'Enter plan mode only when the work needs multi-step tracking (several dependent steps, progress/evidence to keep across turns, or a run that may be interrupted and resumed). For a question, a lookup, or a one-step change, do not create a plan. kind picks the template (project|feature|problem); weight picks its size — quick = 3 steps for one small reversible change, standard = the kind template, deep = standard + 影响面 / 观测 / 回滚 for protocol, data, release or irreversible work. If the size is not obvious, read waw-plan-frame first. After creating, read waw-plan-decompose and trim/rename/extend the template so every todo is independently verifiable. Only currentTodo advances; read the stage book named in its `skill` field. The plan summary `playbook` field names the task-chain book for this plan (read it once to fix the route, then follow the stage books). TODOs live on disk/UI — not in model context. feature 计划走 spec-kit：先 spec::new 建 specs/<NNN>-<slug>，之后每个 todo 用对应的 spec 能力工具（spec::specify / spec::plan / spec::tasks …），工具调用会自动带上 waw-spec-* 方法书，不需要另行 skill::read。',
         inputSchema: {
           type: 'object',
           properties: {

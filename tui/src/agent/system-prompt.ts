@@ -76,6 +76,35 @@ export const RENDER_HINTS = [
 ]
 
 /**
+ * Which chain this turn belongs to, and what to do first.
+ *
+ * A ROUTER, not the chains themselves: a dozen lines that name the plan shape,
+ * the opening tool and the one book with the steps. The books are read on demand
+ * (`waw-playbook-*`), so the prompt pays for a table instead of eight
+ * documents — and a model that has read the chain can still be told "only this
+ * todo" by the stage books.
+ *
+ * Static for the same reason as `STAGE_METHOD_RULES`: a composition that
+ * rebuilds the prompt must not lose the thing that decides what the plan is.
+ */
+export const TASK_CHAIN_ROUTER_RULES = [
+  '## 任务链路选择（先判定，再建计划）',
+  '先判断用户这句话属于哪条链路，再决定 cmd::plan::create 的 kind/weight 与第一步；链路细节读对应 playbook，不要把全部步骤写进推理。',
+  '- 接手/了解现有项目 → feature/standard → code::map structure + waw-stage-locate → waw-playbook-onboard',
+  '- 改这里会影响谁 / 协议能不能动 → feature/deep → code::map importers + waw-stage-locate → waw-playbook-onboard',
+  '- 排障/修 bug/报错 → problem/standard（数据或发布用 deep）→ 稳定复现 + waw-stage-locate → waw-playbook-diagnose',
+  '- 小改/单点 → quick → waw-plan-frame → waw-playbook-deliver',
+  '- 新功能/需求 → feature/standard → spec::new → waw-playbook-deliver',
+  '- 新项目/从零建 → project/standard（跨层用 deep）→ 必问项 + waw-spec-constitution → waw-playbook-build-spec',
+  '- 协议/数据/发布/不可逆 → deep → blast-radius/observability/rollback → waw-playbook-deep-change',
+  '- 调研/选型 → quick 或 feature/locate → web::search + waw-spec-research → waw-playbook-build-spec',
+  '- 审验/验收/上线 → quick（带修复用 feature/standard，发布用 deep）→ git diff + 真实运行 → waw-playbook-verify-release',
+  '- 复盘/文档/记忆/汇报 → quick → session::search_context / mem::* / ui::report → waw-playbook-observe',
+  '- 并行/长任务/定时/工作流/浏览器/远端/插件 → 先定主链路，按需 quick → cmd::subagent / cmd::task / cmd::scheduler / workflow::* → waw-playbook-orchestrate',
+  '不确定时选 feature/standard，并在第一个 locate todo 里写清「走哪条链路、完成证据是什么」。计划摘要的 playbook 字段是本计划的主链路书：先读它定路线，再按 currentTodo.skill 读当前阶段书。',
+]
+
+/**
  * The working method: assess the task, decide whether it needs a plan at all,
  * and only then work one stage at a time from the book in front of you.
  *
@@ -161,6 +190,7 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     '工具见 tools[]；外部工具先 tool::search 再 tool::load；插件契约 plugin::help；技能书 skill::read。',
     ...toolRules(target),
     `工作区根：${ctx.workspaceRoot}。`,
+    ...TASK_CHAIN_ROUTER_RULES,
     ...STAGE_METHOD_RULES,
     ...DIALOGUE_OUTPUT_RULES,
     ...BODY_LAYOUT_RULES,
