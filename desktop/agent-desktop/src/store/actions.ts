@@ -99,6 +99,12 @@ export type Action =
       type: 'tool-result'
       sessionId: string
       id: string
+      /**
+       * The tool that ran. Needed when its `run` card never landed (a late
+       * joiner loaded the transcript after the call started): the reducer opens
+       * the finished card instead of dropping the result.
+       */
+      name?: string
       result: string
       status?: 'done' | 'error'
       description?: string

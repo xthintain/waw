@@ -377,6 +377,28 @@ export type TuiLlmSnapshot = {
   }>
 }
 
+/**
+ * A conversation's unfinished turn, as the host reports it on `/resume` and
+ * `/run-state`.
+ *
+ * Mirrors `tui/src/feed/types.ts` `SessionRunView`: `live` says the host is
+ * working on it right now (a run parked on a question counts — the loop is
+ * waiting on the answer), while a stored `running` header left by a dead
+ * process does not.
+ */
+export type TuiSessionRunState = {
+  live: boolean
+  status: 'running' | 'awaiting_hitl' | 'interrupted'
+  requestId?: string
+  hitl?: {
+    id: string
+    callId: string
+    prompt: string
+    options?: HitlOption[]
+    present?: TuiPresentRequest
+  }
+}
+
 export type TuiCompactResult = {
   ok: boolean
   note?: string

@@ -15,6 +15,7 @@ import type {
   TuiSchedulerJob,
   TuiServerRow,
   TuiSessionMeta,
+  TuiSessionRunState,
   TuiSkillInstallResult,
   TuiSkillMarketResult,
   TuiSkillResolveRequest,
@@ -850,6 +851,8 @@ export async function tuiResume(id: string): Promise<{
   title?: string
   blocks?: TuiStreamBlock[]
   contextStats?: TuiContextStats
+  /** The unfinished turn the host still holds for this conversation. */
+  run?: TuiSessionRunState
   message?: string
 }> {
   return post<{
@@ -857,7 +860,32 @@ export async function tuiResume(id: string): Promise<{
     title?: string
     blocks?: TuiStreamBlock[]
     contextStats?: TuiContextStats
+    run?: TuiSessionRunState
   }>('/resume', { id })
+}
+
+/**
+ * Ask what the host is doing with a conversation right now.
+ *
+ * The SSE stream only carries changes from the moment it connected, so a client
+ * that (re)joins mid-run — the desktop was restarted, or the stream dropped —
+ * has to ask, exactly as the web agent's `sync` does. `null` means the host
+ * holds no unfinished turn; `undefined` means the host could not be asked — a
+ * caller must not settle a live run on "no answer".
+ */
+export async function tuiFetchRunState(
+  sessionId: string,
+): Promise<TuiSessionRunState | null | undefined> {
+  try {
+    const res = await fetch(`${BASE}/run-state?sessionId=${encodeURIComponent(sessionId)}`, {
+      cache: 'no-store',
+    })
+    if (!res.ok) return undefined
+    const data = (await res.json()) as { run?: TuiSessionRunState | null }
+    return data.run ?? null
+  } catch {
+    return undefined
+  }
 }
 
 export async function tuiProbeModels(body: {

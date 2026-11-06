@@ -480,6 +480,10 @@ function applyBlock(
           type: 'tool-result',
           sessionId: sid,
           id: pending!.id,
+          // The run card may not exist in the store (the caller joined late and
+          // its first event was this result). The name lets the reducer open a
+          // finished card instead of silently dropping the call.
+          name: block.name,
           result: block.output?.slice(0, 4000) || '',
           status: finished,
           description: description || undefined,

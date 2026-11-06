@@ -27,6 +27,7 @@ export function sessionApi(
   | 'compact'
   | 'compactOutcome'
   | 'resume'
+  | 'runState'
   | 'regenerate'
   | 'dispose'
   | 'currentSessionId'
@@ -277,6 +278,43 @@ export function sessionApi(
         return 'started'
       }
       return 'nothing'
+    },
+    async runState(sessionId) {
+      const id = sessionId ?? ctx.activeId ?? undefined
+      if (!id) return null
+      const state = ctx.states.get(id)
+      if (state) {
+        const cp = state.checkpoint
+        // `controller` is the only proof that this process is working on the
+        // conversation. A parked run keeps it (the loop is waiting on the
+        // answer); a turn left behind by a dead process does not.
+        if (state.controller) {
+          return {
+            live: true,
+            status: cp?.status ?? 'running',
+            ...(cp?.requestId ? { requestId: cp.requestId } : {}),
+            ...(cp?.hitl ? { hitl: cp.hitl } : {}),
+          }
+        }
+        if (!cp) return null
+        return {
+          live: false,
+          status: cp.status,
+          ...(cp.requestId ? { requestId: cp.requestId } : {}),
+          ...(cp.hitl ? { hitl: cp.hitl } : {}),
+        }
+      }
+      // Not held in memory: answer from the stored header and leave it cold.
+      // Adopting the conversation here would flip the host's active session
+      // under whatever turn is actually running.
+      const file = await loadSession(ctx.cfg.configDir, id).catch(() => null)
+      const stored = file?.meta.run
+      if (!stored || !resumableStatus(stored.status)) return null
+      return {
+        live: false,
+        status: stored.status,
+        ...(stored.hitl ? { hitl: stored.hitl } : {}),
+      }
     },
     async regenerate(sessionId, runOpts = {}) {
       const id = sessionId ?? ctx.activeId ?? undefined

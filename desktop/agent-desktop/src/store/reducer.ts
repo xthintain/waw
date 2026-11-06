@@ -6,6 +6,7 @@ import type { Action } from './actions'
 import {
   appendErrorNote,
   appendInterruptNote,
+  ensureAssistant,
   ensureSessions,
   finishThinking,
   patchAssistant,
@@ -468,28 +469,12 @@ export function reducer(state: AppState, action: Action): AppState {
     }
     case 'assistant-text-append':
       return noteStreamOutput(
-        updateSession(state, action.sessionId, (session) => {
-          const hasAssistant = session.messages.some((message) => message.role === 'assistant')
-          const base = hasAssistant
-            ? session
-            : {
-                ...session,
-                messages: [
-                  ...session.messages,
-                  {
-                    id: crypto.randomUUID(),
-                    role: 'assistant' as const,
-                    text: '',
-                    tools: [],
-                    thinking: [],
-                  },
-                ],
-              }
-          return patchAssistant(finishThinking(base), (message) => ({
+        updateSession(state, action.sessionId, (session) =>
+          ensureAssistant(finishThinking(session), (message) => ({
             ...message,
             text: message.text + action.text,
-          }))
-        }),
+          })),
+        ),
         action.sessionId,
         action.text.length,
         { tokens: estimateTokens(action.text) },
@@ -499,31 +484,15 @@ export function reducer(state: AppState, action: Action): AppState {
       // commit per boundary (tool card / meta / run end) — the reducer no
       // longer changes identity for every coalesced delta frame.
       return noteStreamOutput(
-        updateSession(state, action.sessionId, (session) => {
-          const hasAssistant = session.messages.some((message) => message.role === 'assistant')
-          const base = hasAssistant
-            ? session
-            : {
-                ...session,
-                messages: [
-                  ...session.messages,
-                  {
-                    id: crypto.randomUUID(),
-                    role: 'assistant' as const,
-                    text: '',
-                    tools: [],
-                    thinking: [],
-                  },
-                ],
-              }
-          return patchAssistant(base, (message) => {
+        updateSession(state, action.sessionId, (session) =>
+          ensureAssistant(session, (message) => {
             const text = message.text + action.text
             const thinking = action.thinking.length
               ? [...(message.thinking ?? []), ...action.thinking]
               : message.thinking
             return { ...message, text, thinking }
-          })
-        }),
+          }),
+        ),
         action.sessionId,
         action.chars,
         // Both halves come with the buffer: the CJK-aware token count and the
@@ -533,24 +502,8 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'assistant-compact-note': {
       const line = `\n（提示）${action.text}\n`
       return noteStreamOutput(
-        updateSession(state, action.sessionId, (session) => {
-          const hasAssistant = session.messages.some((message) => message.role === 'assistant')
-          const base = hasAssistant
-            ? session
-            : {
-                ...session,
-                messages: [
-                  ...session.messages,
-                  {
-                    id: crypto.randomUUID(),
-                    role: 'assistant' as const,
-                    text: '',
-                    tools: [],
-                    thinking: [],
-                  },
-                ],
-              }
-          return patchAssistant(finishThinking(base), (message) => {
+        updateSession(state, action.sessionId, (session) =>
+          ensureAssistant(finishThinking(session), (message) => {
             // Drop earlier compact tips in this bubble so a multi-turn run
             // never stacks "已压缩 3 条…" lines on top of each other.
             const stripped = message.text.replace(
@@ -558,8 +511,8 @@ export function reducer(state: AppState, action: Action): AppState {
               '',
             )
             return { ...message, text: stripped + line }
-          })
-        }),
+          }),
+        ),
         action.sessionId,
         line.length,
         { tokens: estimateTokens(line) },
@@ -567,24 +520,8 @@ export function reducer(state: AppState, action: Action): AppState {
     }
     case 'thinking-append':
       return noteStreamOutput(
-        updateSession(state, action.sessionId, (session) => {
-          const hasAssistant = session.messages.some((message) => message.role === 'assistant')
-          const base = hasAssistant
-            ? session
-            : {
-                ...session,
-                messages: [
-                  ...session.messages,
-                  {
-                    id: crypto.randomUUID(),
-                    role: 'assistant' as const,
-                    text: '',
-                    tools: [],
-                    thinking: [],
-                  },
-                ],
-              }
-          return patchAssistant(base, (message) => {
+        updateSession(state, action.sessionId, (session) =>
+          ensureAssistant(session, (message) => {
             const thinking = [...(message.thinking ?? [])]
             const last = thinking[thinking.length - 1]
             if (last && last.status === 'streaming') {
@@ -598,8 +535,8 @@ export function reducer(state: AppState, action: Action): AppState {
               })
             }
             return { ...message, thinking }
-          })
-        }),
+          }),
+        ),
         action.sessionId,
         action.text.length,
         { tokens: estimateTokens(action.text) },
@@ -609,9 +546,14 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'replace-messages':
       return updateSession(state, action.sessionId, (session) => {
         // 正在跑的会话 / 已有正文时勿被迟到的 resume 覆盖。别的会话在跑不影响本会话。
+        //
+        // "Running" alone must NOT refuse the page: a client that joined late
+        // has a run slot (replayed `state:run`) but no transcript yet, and
+        // bailing there left the chat blank under a live turn. Protect rendered
+        // messages, not the run claim.
         if (
-          sessionOwnsRun(state, action.sessionId) ||
-          (session.bodyLoaded && session.messages.length > 0)
+          session.messages.length > 0 &&
+          (sessionOwnsRun(state, action.sessionId) || session.bodyLoaded)
         ) {
           return { ...session, bodyLoaded: true }
         }
@@ -633,10 +575,12 @@ export function reducer(state: AppState, action: Action): AppState {
       const historyBySession = { ...state.historyBySession, [action.sessionId]: cursor }
       // A late initial page must not overwrite a live turn; prepending older
       // blocks is always safe (they sit above everything already rendered).
+      // Again the guard is "there is something to protect", not "a run is
+      // claimed": a late joiner's run slot arrives before its transcript.
       if (
         !action.prepend &&
-        (sessionOwnsRun(state, action.sessionId) ||
-          (target.bodyLoaded && target.messages.length > 0))
+        target.messages.length > 0 &&
+        (sessionOwnsRun(state, action.sessionId) || target.bodyLoaded)
       ) {
         return { ...state, historyBySession }
       }
@@ -779,7 +723,11 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'tool':
       return {
         ...updateSession(state, action.sessionId, (session) => {
-          const withTool = patchAssistant(finishThinking(session), (message) => ({
+          // `ensureAssistant`, not `patchAssistant`: a late-joining client's
+          // transcript can still end on the user's turn when the first tool
+          // result arrives, and the card had nowhere to land (it vanished and
+          // only reappeared after a reload).
+          const withTool = ensureAssistant(finishThinking(session), (message) => ({
             ...message,
             tools: [...message.tools, action.tool],
           }))
@@ -834,25 +782,57 @@ export function reducer(state: AppState, action: Action): AppState {
       })
     case 'tool-result':
       return updateSession(state, action.sessionId, (session) => {
-        const next = patchAssistant(session, (message) => ({
-          ...message,
-          tools: message.tools.map((tool) =>
-            tool.id === action.id
-              ? {
-                  ...tool,
-                  status: action.status ?? 'done',
-                  result: action.result,
-                  ...(action.description ? { description: action.description } : {}),
-                  ...(action.args !== undefined ? { args: action.args } : {}),
-                  ...(action.hooks?.length ? { hooks: action.hooks } : {}),
-                  ...(action.durationMs !== undefined ? { durationMs: action.durationMs } : {}),
-                  ...(action.diff ? { diff: action.diff } : {}),
-                  ...(action.diffTruncated ? { diffTruncated: true } : {}),
-                  ...(action.taskId || tool.taskId ? { taskId: action.taskId ?? tool.taskId } : {}),
-                }
-              : tool,
-          ),
-        }))
+        // The run card can be missing while its id is still "pending" in the
+        // client (the `run` frame arrived before the transcript was loaded and
+        // landed on a session that did not exist yet). Open the finished card
+        // rather than dropping the only evidence the call happened.
+        const known = session.messages.some((message) =>
+          message.tools.some((tool) => tool.id === action.id),
+        )
+        const next =
+          known || !action.name
+            ? patchAssistant(session, (message) => ({
+                ...message,
+                tools: message.tools.map((tool) =>
+                  tool.id === action.id
+                    ? {
+                        ...tool,
+                        status: action.status ?? 'done',
+                        result: action.result,
+                        ...(action.description ? { description: action.description } : {}),
+                        ...(action.args !== undefined ? { args: action.args } : {}),
+                        ...(action.hooks?.length ? { hooks: action.hooks } : {}),
+                        ...(action.durationMs !== undefined
+                          ? { durationMs: action.durationMs }
+                          : {}),
+                        ...(action.diff ? { diff: action.diff } : {}),
+                        ...(action.diffTruncated ? { diffTruncated: true } : {}),
+                        ...(action.taskId || tool.taskId
+                          ? { taskId: action.taskId ?? tool.taskId }
+                          : {}),
+                      }
+                    : tool,
+                ),
+              }))
+            : ensureAssistant(session, (message) => ({
+                ...message,
+                tools: [
+                  ...message.tools,
+                  {
+                    id: action.id,
+                    name: action.name!,
+                    description: action.description ?? '',
+                    status: action.status ?? 'done',
+                    args: action.args ?? '',
+                    result: action.result,
+                    ...(action.hooks?.length ? { hooks: action.hooks } : {}),
+                    ...(action.durationMs !== undefined ? { durationMs: action.durationMs } : {}),
+                    ...(action.diff ? { diff: action.diff } : {}),
+                    ...(action.diffTruncated ? { diffTruncated: true } : {}),
+                    ...(action.taskId ? { taskId: action.taskId } : {}),
+                  },
+                ],
+              }))
         const slot =
           next.slot && next.slot.key === action.id ? { ...next.slot, running: false } : next.slot
         // A call that finished as an apply-patch was already a console card

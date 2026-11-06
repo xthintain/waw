@@ -61,6 +61,7 @@
  *   POST /meta/sync       rebuild session meta from JSONL headers
  *   POST /resume          { id, continue?, modelId?, reasoningEffort? } — loads JSONL body (lazy);
  *                         `continue: true` also continues the stopped turn
+ *   GET  /run-state       ?sessionId= — the live/parked run (web agent's `sync`)
  *   POST /regenerate      { sessionId?, model?, modelId?, baseUrl?, apiKey?, wireFormat?,
  *                           reasoningEffort? } — re-run the last user turn
  *   GET  /llm
@@ -310,20 +311,22 @@ void session.ready.then(async () => {
       `[tui-host] meta sync skipped: ${err instanceof Error ? err.message : String(err)}\n`,
     )
   }
+  // The port is ours, so nothing in this process (or another host) is running:
+  // every stored `running` header is a leftover from a dead process. Repair
+  // BEFORE listening — a client that connects the moment the port opens would
+  // otherwise read the stale header and draw a dead turn as Running, and the
+  // repair would arrive after it had already built its transcript.
+  try {
+    const n = await repairStaleRuns(configDir)
+    if (n > 0) process.stderr.write(`[tui-host] marked ${n} stale run(s) interrupted\n`)
+  } catch (err) {
+    process.stderr.write(
+      `[tui-host] stale-run repair skipped: ${err instanceof Error ? err.message : String(err)}\n`,
+    )
+  }
   server.listen(PORT, HOST, () => {
     void hydrateBridgePassphrase(configDir)
     process.stderr.write(`[tui-host] listening http://${HOST}:${PORT}\n`)
-    // The port is ours, so nothing in this process (or another host) is
-    // running: every stored `running` header is a leftover from a dead process.
-    void repairStaleRuns(configDir)
-      .then((n) => {
-        if (n > 0) process.stderr.write(`[tui-host] marked ${n} stale run(s) interrupted\n`)
-      })
-      .catch((err) => {
-        process.stderr.write(
-          `[tui-host] stale-run repair skipped: ${err instanceof Error ? err.message : String(err)}\n`,
-        )
-      })
   })
 })
 

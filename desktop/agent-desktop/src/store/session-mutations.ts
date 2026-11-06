@@ -67,6 +67,35 @@ export function patchAssistant(
 }
 
 /**
+ * Patch the newest assistant message, OPENING one when the transcript ends on
+ * the user's turn.
+ *
+ * A client that joined late (a desktop restart) loads a checkpoint that stops
+ * at the user block; the next thing it hears may be a tool finishing, with no
+ * bubble for the card to land in. `patchAssistant` drops that card on the
+ * floor — which is why an answered question reappeared after a reload and not
+ * before it.
+ */
+export function ensureAssistant(
+  session: Session,
+  update: (message: Session['messages'][number]) => Session['messages'][number],
+): Session {
+  // The LAST message, not "any assistant": a transcript ending on the user's
+  // turn must get a NEW bubble. Appending to an earlier turn's assistant would
+  // file this turn's tool card and answer under the previous question.
+  if (session.messages[session.messages.length - 1]?.role === 'assistant') {
+    return patchAssistant(session, update)
+  }
+  return {
+    ...session,
+    messages: [
+      ...session.messages,
+      update({ id: crypto.randomUUID(), role: 'assistant', text: '', tools: [], thinking: [] }),
+    ],
+  }
+}
+
+/**
  * Web's `**[错误]** message` line.
  *
  * The TUI kernel already streams `run failed · …` as a text block, and the host

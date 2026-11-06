@@ -1,5 +1,5 @@
 import type { CompactReport } from '../agent/context.js'
-import type { ParallelRunContext } from '../agent/types.js'
+import type { HitlOption, ParallelRunContext } from '../agent/types.js'
 import type { ParallelTask } from './parallel/types.js'
 import type { PresentRequestWire } from '../plugin/present-contract.js'
 import type { SessionMeta } from '../local/history.js'
@@ -120,6 +120,30 @@ export type ResumeOutcome = 'started' | 'awaiting_hitl' | 'nothing'
 
 /** What `feed.regenerate()` did — a fresh run started, or there was no user turn. */
 export type RegenerateOutcome = 'started' | 'nothing'
+
+/**
+ * A conversation's unfinished turn, as a late-joining client must see it.
+ *
+ * `live` is the only field that answers "is the host working right now": a run
+ * parked on a question is live (the run loop is waiting on the answer), while a
+ * stored `running` header on a process that was restarted is not — the web
+ * agent draws the same line between its run row and a dead run.
+ */
+export type SessionRunView = {
+  /** The run loop is executing (or parked on `hitl`) in this host process. */
+  live: boolean
+  status: 'running' | 'awaiting_hitl' | 'interrupted'
+  /** The run's own id, for `hitl_response`/interrupt routing. */
+  requestId?: string
+  /** A question that is still open; the client must re-ask it. */
+  hitl?: {
+    id: string
+    callId: string
+    prompt: string
+    options?: HitlOption[]
+    present?: PresentRequestWire
+  }
+}
 
 /**
  * The agent event feed — the frontend consumes `AgentEvent`s from here. The
@@ -246,6 +270,21 @@ export interface Feed {
     title: string
     contextStats?: ContextStats
   } | null>
+  /**
+   * What a conversation's run looks like to a client that just joined.
+   *
+   * The event stream only reports CHANGES, so a client that (re)connects — a
+   * page reload, a webview restart — would otherwise learn nothing about a run
+   * already in flight or parked on a question, and its transcript would keep
+   * claiming "Running" with no way to answer. This is the `activeRun` half of
+   * the web agent's `sync`, exposed over HTTP for the desktop. `null` means
+   * nothing is unfinished.
+   *
+   * A conversation this process never opened is answered from its stored header
+   * WITHOUT adopting it: asking "is anything running?" must not move the host's
+   * active session out from under another conversation's turn.
+   */
+  runState?(id?: string): Promise<SessionRunView | null>
   /**
    * Change configuration for the session. Settings read per call (shell, leading,
    * theme) take effect immediately; settings the kernel holds (provider, context

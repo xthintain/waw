@@ -227,13 +227,27 @@ export async function handleRunRoutes(
     // the turn that stopped. Opening alone stays the default so the sidebar can
     // peek at a session without starting a run.
     const continued = body.continue === true ? ((await feed.resume?.(id)) ?? 'nothing') : undefined
+    // Open AND reconcile in one round trip: a client that just started (page
+    // reload, webview restart) must learn that the turn is still live — or that
+    // it is parked on a question — before it draws the transcript as settled.
+    const run = (await feed.runState?.(id)) ?? null
     sendJson(res, 200, {
       ok: true,
       title: loaded.title,
       blocks: loaded.blocks,
       ...(loaded.contextStats ? { contextStats: loaded.contextStats } : {}),
+      ...(run ? { run } : {}),
       ...(continued ? { continued } : {}),
     })
+    return true
+  }
+
+  if (req.method === 'GET' && path === '/run-state') {
+    // The web agent's `sync`: the client asks what the host is actually doing,
+    // because the stream it just joined only carries what changes from now on.
+    const id = (url.searchParams.get('sessionId') ?? '').trim() || undefined
+    const run = (await feed.runState?.(id)) ?? null
+    sendJson(res, 200, { ok: true, ...(run ? { run } : {}) })
     return true
   }
 

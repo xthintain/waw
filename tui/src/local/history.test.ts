@@ -146,6 +146,20 @@ describe('history', () => {
     expect(loaded?.meta.updatedAt).toBe(10)
   })
 
+  it('closes an open tool card even when the header has no run record', async () => {
+    await saveSession(cfgDir, {
+      meta: { id: 'no-run-header', title: 'old', createdAt: 1, updatedAt: 3, workspaceRoot: '.' },
+      messages: [],
+      blocks: [{ kind: 'tool', name: 'misc::ask_human', status: 'run', callId: 'c9' }],
+    })
+    expect(await repairStaleRuns(cfgDir)).toBe(1)
+    const loaded = await loadSession(cfgDir, 'no-run-header')
+    // No `run` existed, so none is invented: only the card is settled.
+    expect(loaded?.meta.run).toBeUndefined()
+    const tool = loaded?.blocks.find((block) => block.kind === 'tool')
+    expect(tool && tool.kind === 'tool' ? tool.status : null).toBe('err')
+  })
+
   it('keeps a parked question answerable by only changing the status', async () => {
     await saveSession(cfgDir, {
       meta: {

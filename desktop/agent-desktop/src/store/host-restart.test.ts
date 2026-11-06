@@ -46,4 +46,139 @@ describe('reducer — host-restart', () => {
     const state = initialState()
     expect(reducer(state, { type: 'host-restart' })).toBe(state)
   })
+
+  /**
+   * A restarted shell replays the stream (including `state:run`) before it has
+   * loaded any transcript. Refusing the first page because "a run owns this
+   * conversation" left the chat blank under a live turn, with the question the
+   * run was parked on floating over nothing.
+   */
+  it('accepts a first transcript page for a run-holding chat with no body yet', () => {
+    const base = initialState()
+    const id = base.sessions[0].id
+    const live = {
+      ...base,
+      activeSessionId: id,
+      runsBySession: { [id]: { startedAt: 1, phase: '生成中' } },
+      sessions: base.sessions.map((session) =>
+        session.id === id ? { ...session, messages: [], bodyLoaded: false } : session,
+      ),
+    }
+    const next = reducer(live, {
+      type: 'history-page',
+      sessionId: id,
+      messages: [{ id: 'm1', role: 'user', text: 'hi', tools: [], thinking: [] }],
+      start: 0,
+      hasMore: false,
+      prepend: false,
+    })
+    const session = next.sessions.find((item) => item.id === id)
+    expect(session?.messages).toHaveLength(1)
+    expect(session?.bodyLoaded).toBe(true)
+  })
+
+  /**
+   * The same late joiner hears a tool finish before it has heard any assistant
+   * text. The card belongs to THIS turn: appending it to an older bubble would
+   * file it under the previous question.
+   */
+  it('opens an assistant bubble for the first tool card of a user-ended transcript', () => {
+    const base = initialState()
+    const id = base.sessions[0].id
+    const loaded = {
+      ...base,
+      activeSessionId: id,
+      sessions: base.sessions.map((session) =>
+        session.id === id
+          ? {
+              ...session,
+              bodyLoaded: true,
+              messages: [
+                { id: 'old-a', role: 'assistant' as const, text: 'old', tools: [], thinking: [] },
+                { id: 'u1', role: 'user' as const, text: 'this turn', tools: [], thinking: [] },
+              ],
+            }
+          : session,
+      ),
+    }
+    const next = reducer(loaded, {
+      type: 'tool',
+      sessionId: id,
+      tool: {
+        id: 't1',
+        name: 'misc::ask_human',
+        description: '',
+        status: 'done',
+        args: '',
+        result: 'yes',
+      },
+    })
+    const messages = next.sessions.find((session) => session.id === id)?.messages ?? []
+    expect(messages).toHaveLength(3)
+    expect(messages[1]?.tools).toHaveLength(0)
+    expect(messages[2]?.role).toBe('assistant')
+    expect(messages[2]?.tools[0]?.name).toBe('misc::ask_human')
+  })
+
+  it('opens the finished card when its run frame never landed', () => {
+    const base = initialState()
+    const id = base.sessions[0].id
+    const loaded = {
+      ...base,
+      activeSessionId: id,
+      sessions: base.sessions.map((session) =>
+        session.id === id
+          ? {
+              ...session,
+              bodyLoaded: true,
+              messages: [
+                { id: 'u1', role: 'user' as const, text: 'ask me', tools: [], thinking: [] },
+              ],
+            }
+          : session,
+      ),
+    }
+    const next = reducer(loaded, {
+      type: 'tool-result',
+      sessionId: id,
+      id: 'tui-tool-misc::ask_human-9',
+      name: 'misc::ask_human',
+      result: 'yes',
+      status: 'done',
+    })
+    const messages = next.sessions.find((session) => session.id === id)?.messages ?? []
+    expect(messages).toHaveLength(2)
+    expect(messages[1]?.tools[0]).toMatchObject({
+      id: 'tui-tool-misc::ask_human-9',
+      name: 'misc::ask_human',
+      status: 'done',
+      result: 'yes',
+    })
+  })
+
+  it('still refuses a first page that would overwrite rendered messages', () => {
+    const { id, state } = stateWithRun()
+    const rendered = {
+      ...state,
+      sessions: state.sessions.map((session) =>
+        session.id === id
+          ? {
+              ...session,
+              messages: [
+                { id: 'old', role: 'user' as const, text: 'live', tools: [], thinking: [] },
+              ],
+            }
+          : session,
+      ),
+    }
+    const next = reducer(rendered, {
+      type: 'history-page',
+      sessionId: id,
+      messages: [{ id: 'm1', role: 'user', text: 'stored', tools: [], thinking: [] }],
+      start: 0,
+      hasMore: false,
+      prepend: false,
+    })
+    expect(next.sessions.find((session) => session.id === id)?.messages[0]?.text).toBe('live')
+  })
 })

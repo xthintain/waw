@@ -18,12 +18,15 @@ import {
   tuiCancel,
   tuiFetchProjects,
   tuiFetchHistory,
+  tuiFetchRunState,
   tuiFetchSessions,
   tuiNewSession,
   tuiPatchSessionMeta,
   tuiResume,
 } from '../agent/tui-bridge'
 import { dispatchTuiAgentEvent } from '../agent/tui-feed-map'
+import { applyHostRunState } from '../agent/tui-run-sync'
+import type { TuiSessionRunState } from '../agent/tui-types'
 import { hydrateTasks } from '../agent/task-store'
 
 import { messagesFromTuiBlocks } from '../agent/tui-history'
@@ -248,6 +251,36 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       // conversation it is for, never whichever one the host last ran.
       setActiveSessionResolver(() => activeSessionRef.current)
       stopSync = startTuiLlmSync()
+      /**
+       * The web agent's `sync`, over HTTP.
+       *
+       * A stream that just (re)opened carries no history: a shell that was
+       * restarted while a run was in flight would otherwise draw the stored
+       * transcript — which says `running` — and never hear another word about
+       * it. The host's current answer is the only authority on whether that
+       * turn is live, dead, or parked on a question.
+       */
+      const syncHostRun = (id: string) => {
+        if (!id) return
+        void tuiFetchRunState(id).then((run) => {
+          // `undefined` = the host could not be asked; never settle on silence.
+          if (run === undefined) return
+          // Nothing unfinished in the host and nothing claimed here: no work.
+          if (run === null && !stateRef.current.runsBySession[id]) return
+          const buckets = pendingBySessionRef.current
+          if (!buckets.has(id)) buckets.set(id, [])
+          applyHostRunState(
+            run,
+            id,
+            dispatch,
+            { sessionId: id, pendingTools: buckets.get(id)!, pendingBySession: buckets },
+            // A live run means the host holds the conversation, so an answer
+            // has somewhere to land. A stored one may not be adopted yet — its
+            // question is opened by the body load, whose `/resume` adopts it.
+            { reask: Boolean(run?.live) },
+          )
+        })
+      }
       unsubTui = subscribeTuiHost({
         onEvent: (event) => {
           const buckets = pendingBySessionRef.current
@@ -265,6 +298,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
             // restarted, or the stream re-opened after a drop): ask once more
             // so running work is on screen before its next state change.
             void hydrateTasks(activeSessionRef.current)
+            syncHostRun(activeSessionRef.current)
             return
           }
           // The host went away: no conversation's run survives it.
@@ -375,6 +409,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
     bodyLoadAbortRef.current = ac
     void (async () => {
       let fallback: Session['messages'] = []
+      let run: TuiSessionRunState | null = null
       if (!peekOnly) {
         const loaded = await tuiResume(id)
         if (ac.signal.aborted) return
@@ -383,6 +418,13 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           return
         }
         fallback = messagesFromTuiBlocks(loaded.blocks)
+        // The stream only reports changes, so opening a body says nothing about
+        // a turn that is still in flight (or parked on a question). The host
+        // answers both questions in this same response — the web agent's
+        // `sync` — and the client must agree with it. `/resume` adopted the
+        // conversation, so an answer to a re-asked question has somewhere to
+        // land.
+        run = loaded.run ?? null
       }
       // Open on the tail page and let the transcript ask for older blocks.
       const page = await tuiFetchHistory(id, { limit: HISTORY_PAGE })
@@ -396,9 +438,38 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           start: page.start,
           hasMore: page.hasMore,
         })
-        return
+      } else {
+        dispatch({ type: 'replace-messages', sessionId: id, messages: fallback })
       }
-      dispatch({ type: 'replace-messages', sessionId: id, messages: fallback })
+      // Reconcile only AFTER the transcript landed. `running` changes the
+      // `runsBySession` identity this effect depends on, so dispatching it with
+      // the page fetch still in flight would abort that fetch, re-run the
+      // effect and loop.
+      //
+      // When a run was already claimed locally (`peekOnly`), the body load
+      // skipped `/resume` — but the claim came from the event stream, which is
+      // no proof the run is still alive. Ask the host; settle on its answer.
+      const reconcile: TuiSessionRunState | null | undefined = run
+        ? run
+        : peekOnly
+          ? await tuiFetchRunState(id)
+          : null
+      if (ac.signal.aborted) return
+      // `undefined` = the host could not be asked; a quiet `null` needs nothing
+      // done — the transcript it just gave us is the truth.
+      if (!reconcile) return
+      const buckets = pendingBySessionRef.current
+      if (!buckets.has(id)) buckets.set(id, [])
+      applyHostRunState(
+        reconcile,
+        id,
+        dispatch,
+        { sessionId: id, pendingTools: buckets.get(id)!, pendingBySession: buckets },
+        // `/resume` just adopted the conversation, so even a stored question is
+        // answerable (`respond` continues from the tool result). A run fetched
+        // for a locally-claimed body is only answerable while it is live.
+        { reask: Boolean(run) || reconcile.live },
+      )
     })()
     return () => {
       ac.abort()

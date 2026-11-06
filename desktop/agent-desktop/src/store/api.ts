@@ -23,6 +23,7 @@ import {
 } from '../agent/tui-bridge'
 import type { TuiContextStats } from '../agent/tui-types'
 import { messagesFromTuiBlocks } from '../agent/tui-history'
+import { applyHostRunState } from '../agent/tui-run-sync'
 import {
   reasoningForSession,
   runTargetFor,
@@ -632,6 +633,21 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
                   },
                 })
               }
+              // A resumed conversation may still own a live (or parked) turn;
+              // the transcript alone cannot say so.
+              const buckets = pendingBySessionRef.current
+              if (!buckets.has(resumeId)) buckets.set(resumeId, [])
+              applyHostRunState(
+                loaded.run ?? null,
+                resumeId,
+                dispatch,
+                {
+                  sessionId: resumeId,
+                  pendingTools: buckets.get(resumeId)!,
+                  pendingBySession: buckets,
+                },
+                { reask: true },
+              )
               replyLocal(session.id, text, `已恢复：${loaded.title || resumeId}`)
             })
             return

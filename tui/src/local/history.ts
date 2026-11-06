@@ -225,10 +225,19 @@ export async function repairStaleRuns(configDir: string): Promise<number> {
   let repaired = 0
   for (const meta of await listSessions(configDir)) {
     const status = meta.run?.status
-    if (status !== 'running' && status !== 'awaiting_hitl') continue
+    const staleRun = status === 'running' || status === 'awaiting_hitl'
     const file = await loadSession(configDir, meta.id).catch(() => null)
-    if (!file?.meta.run) continue
-    const run: SessionRunInfo = { ...file.meta.run, status: 'interrupted' }
+    if (!file) continue
+    // An open tool block is stale by the same argument whether or not the header
+    // recorded a run: older files (and a header written before the first
+    // checkpoint of a turn) can carry one with no `run` record at all, and a
+    // client would render it as a tool that is still running.
+    const hasOpenTool = file.blocks.some((block) => block.kind === 'tool' && block.status === 'run')
+    if (!staleRun && !hasOpenTool) continue
+    // Only a stale STATUS is rewritten. A header that genuinely recorded `done`
+    // keeps it, so `resume` still knows the turn finished.
+    const run: SessionRunInfo | undefined =
+      file.meta.run && staleRun ? { ...file.meta.run, status: 'interrupted' } : file.meta.run
     const blocks = file.blocks.map((block) => {
       if (block.kind !== 'tool' || block.status !== 'run') return block
       const marker = '(宿主重启，此工具未记录结果)'
@@ -238,7 +247,11 @@ export async function repairStaleRuns(configDir: string): Promise<number> {
         output: block.output?.trim() ? `${block.output}\n\n${marker}` : marker,
       }
     })
-    await saveSession(configDir, { ...file, meta: { ...file.meta, run }, blocks })
+    await saveSession(configDir, {
+      ...file,
+      meta: { ...file.meta, ...(run ? { run } : {}) },
+      blocks,
+    })
     repaired += 1
   }
   return repaired

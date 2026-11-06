@@ -295,6 +295,50 @@ describe('kernelFeed — per conversations', () => {
   })
 
   /**
+   * A client that (re)joins has missed every event so far. `runState` is the
+   * answer to "what is the host doing?" — the `activeRun` half of the web
+   * agent's `sync`. A header left by a dead process must read as NOT live, or
+   * the desktop draws a finished turn as Running forever.
+   */
+  it('reports a live run to a client that just joined', async () => {
+    const { feed } = await setup()
+    const id = feed.newSession!()
+    const events: AgentEvent[] = []
+    feed.subscribe((e) => events.push(e))
+    expect(await feed.runState!(id)).toBeNull()
+
+    feed.run('hello', { sessionId: id })
+    // `state.controller` is set synchronously, before the run awaits anything.
+    expect(await feed.runState!(id)).toMatchObject({ live: true, status: 'running' })
+
+    await waitFor(() => events.some((e) => e.type === 'run_ended' && e.sessionId === id))
+    expect(await feed.runState!(id)).toBeNull()
+    await feed.dispose!()
+  })
+
+  it('reads a stored running header as not live, without adopting the conversation', async () => {
+    const { feed, dir } = await setup()
+    const { saveSession } = await import('../src/local/history.js')
+    await saveSession(dir, {
+      meta: {
+        id: 'cold-run',
+        title: 'cold',
+        createdAt: 1,
+        updatedAt: 2,
+        workspaceRoot: dir,
+        run: { status: 'running' },
+      },
+      messages: [],
+      blocks: [],
+    })
+
+    expect(await feed.runState!('cold-run')).toEqual({ live: false, status: 'running' })
+    // Asking must not flip the host's active session under another turn.
+    expect(feed.currentSessionId!()).toBeNull()
+    await feed.dispose!()
+  })
+
+  /**
    * `session(id)` yields on `loadSession`. A run started during that await owns
    * the conversation; adopting the file afterwards would abort it.
    */
