@@ -134,6 +134,14 @@ async function* runAgentInner(
         ? Math.floor(params.maxRounds)
         : undefined
     let rounds = 0
+    // Pursuit's web counterpart decides once per completed RUN, when the model
+    // has stopped: `iteration` counts the nudges it has injected, and
+    // `roundToolCalls` accumulates work since the last nudge. This loop asks the
+    // seam every round instead, so it has to carry those same two counters —
+    // deriving iteration from `round` made every zero-tool round after the first
+    // look like an idle model and ended active plans mid-todo.
+    let pursuitIteration = 0
+    let toolCallsSinceIteration = 0
 
     for (;;) {
       if (params.signal.aborted) throw new Error('aborted')
@@ -215,6 +223,10 @@ async function* runAgentInner(
             round: rounds,
             toolCalls: calls.length,
             queued,
+            iteration: pursuitIteration,
+            // The tools this round asked for have not run yet, but they are the
+            // work the next decision looks back on.
+            iterationToolCalls: toolCallsSinceIteration + calls.length,
             ...(params.sessionId ? { sessionId: params.sessionId } : {}),
           })
         : { continue: calls.length > 0 || queued }
@@ -403,11 +415,18 @@ async function* runAgentInner(
         if (params.signal.aborted) throw new Error('aborted')
       }
 
+      // The tools above are now part of the work the next continuation sees.
+      toolCallsSinceIteration += calls.length
+
       // Injection happens AFTER tool results are in the history: a user message
       // between an assistant `tool_calls` message and its results would break
       // the wire protocol. This is also where pursuit asks for another round.
       if (continuation.inject) {
         messages.push({ role: 'user', content: continuation.inject })
+        // A new pursuit iteration starts here, exactly as web starts a fresh
+        // runner pass after its decision: its tool calls are counted from zero.
+        pursuitIteration += 1
+        toolCallsSinceIteration = 0
         checkpoint(true)
       }
       // Stop only when the model produced nothing to execute, nothing was queued

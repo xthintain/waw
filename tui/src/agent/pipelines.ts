@@ -112,9 +112,25 @@ export interface TurnEndInput {
 /** `continuation` — the loop's stop/continue decision. */
 export interface ContinuationInput {
   round: number
+  /** Tool calls the model asked for in THIS round. */
   toolCalls: number
   /** Interjections are still queued. */
   queued: boolean
+  /**
+   * Continuation prompts already injected in this run (0 on the user's first
+   * turn). Pursuit's ceilings and its "has this nudge produced any work yet?"
+   * guard count NUDGES, not rounds: a goal/plan that works for ten rounds and
+   * then stops has taken no continuation at all.
+   */
+  iteration?: number
+  /**
+   * Tool calls executed since the last injected prompt (this round included).
+   * `roundToolCalls` in pursuit's counterpart of web's `iterationCount`: web
+   * resets it when a continuation starts a new runner pass, so a model that
+   * stopped right after working is nudged, and only a model that answered a
+   * nudge with text alone is left alone.
+   */
+  iterationToolCalls?: number
   /**
    * The conversation this round belongs to. Pursuit (goal / plan auto-continue)
    * is per-session state, so the decision cannot be made from the round alone.

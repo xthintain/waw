@@ -51,19 +51,26 @@ export const pursuitPlugin: BundledPlugin = {
           readGoal(workspaceRoot, input.sessionId),
           readPlan(workspaceRoot, input.sessionId),
         ])
-        const iteration = Math.max(0, input.round - 1)
+        // The runner supplies web's two counters; `round` is only a fallback for
+        // a caller (a test, a future host) that runs the chain directly.
+        const iteration = input.iteration ?? Math.max(0, input.round - 1)
         const step = decidePursuit({
           goal,
           plan,
           iteration,
-          roundToolCalls: input.toolCalls,
+          roundToolCalls: input.iterationToolCalls ?? input.toolCalls,
         })
         if (step.kind === 'goal') {
           // Persist BEFORE asking for another round: a crash between the two
           // would otherwise replay the same phase with a stale counter.
           await writeGoal(workspaceRoot, step.goal, input.sessionId)
           host.emit({ type: 'goal_updated', goal: step.goal }, input.sessionId)
-          host.emit({ type: 'goal_iteration', iteration }, input.sessionId)
+          // Web reports the persisted count, and that is the one the ceiling
+          // is measured against; a per-run nudge index would reset on resume.
+          host.emit(
+            { type: 'goal_iteration', iteration: step.goal.iterationCount },
+            input.sessionId,
+          )
           return { continue: true, inject: step.prompt }
         }
         if (step.kind === 'plan') return { continue: true, inject: step.prompt }

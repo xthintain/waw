@@ -9,9 +9,11 @@
  *
  * ITERATION
  *
- * Web counts continuation rounds per run (`iterationCount`), starting at 0 for
- * the user's first turn. The runner's `round` is 1-based, so iteration is
- * `round - 1`; that keeps the ceilings below comparable with the web ones.
+ * Web counts CONTINUATION PROMPTS per run (`iterationCount`), starting at 0 for
+ * the user's first turn, and `roundToolCalls` accumulates work since the last
+ * one. Both are supplied by the runner; counting model rounds instead made every
+ * plan stop after a prose-only round, because `round - 1` was already > 0 and
+ * the round itself had no tool calls.
  */
 import type { Goal, GoalPursuitPhase, Plan, PlanTodo } from '../plan-goal/store.js'
 import { SPEC_TOOL_BY_SCAFFOLD, stageOfTodo, stageSkillId } from '../plan/stages.js'

@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { loadConfig } from '../../config/index.js'
 import { createComposition } from '../../agent/composition.js'
-import { writeGoal } from '../plan-goal/store.js'
+import { writeGoal, writePlan, type Plan } from '../plan-goal/store.js'
 
 async function setup(status: 'active' | 'paused' = 'active') {
   const dir = await mkdtemp(join(tmpdir(), 'waw-pursuit-'))
@@ -36,12 +36,12 @@ async function setup(status: 'active' | 'paused' = 'active') {
     },
     's1',
   )
-  return c
+  return { c, dir }
 }
 
 describe('pursuit continuation', () => {
   it('stays quiet while the round is still doing work', async () => {
-    const c = await setup()
+    const { c } = await setup()
     const decision = await c.pipelines.continuation.run({
       round: 3,
       toolCalls: 2,
@@ -55,7 +55,7 @@ describe('pursuit continuation', () => {
   })
 
   it('nudges once the model has stopped', async () => {
-    const c = await setup()
+    const { c } = await setup()
     const decision = await c.pipelines.continuation.run({
       round: 3,
       toolCalls: 0,
@@ -66,8 +66,61 @@ describe('pursuit continuation', () => {
     expect(typeof decision.inject).toBe('string')
   })
 
+  it('nudges a plan that stopped after working, on any round', async () => {
+    // The counters are a continuation NEW iteration, not the model's round
+    // number: round 12 that follows eleven working rounds has spent no nudge,
+    // so the plan must be continued instead of being mistaken for an idle loop.
+    // A paused goal must not shadow the plan under test.
+    const { c, dir } = await setup('paused')
+    const plan: Plan = {
+      id: 'p1',
+      sessionId: 's1',
+      kind: 'feature',
+      title: '上线开关',
+      objective: '把开关上线',
+      status: 'active',
+      todos: [
+        {
+          id: 't1',
+          order: 1,
+          title: '跑冒烟测试',
+          mustComplete: true,
+          status: 'in_progress',
+          scaffoldStep: 'implement',
+          detailAnchor: 'run-smoke',
+        },
+      ],
+      planDir: '.waw/plans/p1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }
+    await writePlan(dir, plan)
+
+    const afterWork = await c.pipelines.continuation.run({
+      round: 12,
+      toolCalls: 0,
+      queued: false,
+      iteration: 0,
+      iterationToolCalls: 11,
+      sessionId: 's1',
+    })
+    expect(afterWork.continue).toBe(true)
+    expect(afterWork.inject).toContain('跑冒烟测试')
+
+    // A nudge answered with text alone is a stalled model: stop nudging it.
+    const stalled = await c.pipelines.continuation.run({
+      round: 13,
+      toolCalls: 0,
+      queued: false,
+      iteration: 1,
+      iterationToolCalls: 0,
+      sessionId: 's1',
+    })
+    expect(stalled).toEqual({ continue: false })
+  })
+
   it('leaves a paused goal alone', async () => {
-    const c = await setup('paused')
+    const { c } = await setup('paused')
     const decision = await c.pipelines.continuation.run({
       round: 2,
       toolCalls: 0,

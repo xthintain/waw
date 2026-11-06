@@ -21,6 +21,8 @@ import { SHELL_APPROVAL_REQUIRED } from './shell-policy.js'
 import { MISSING_CALL_DESCRIPTION } from './tool-note.js'
 import type { RunnerDeps } from './runner.js'
 import type { TurnSnapshot } from './types.js'
+import { createChain } from '../core/chain.js'
+import type { ContinuationDecision, ContinuationInput } from './pipelines.js'
 
 type AssistantMsg = Extract<LlmMessage, { role: 'assistant' }>
 
@@ -41,7 +43,7 @@ function buildDeps() {
 
 async function collect(
   params: Parameters<typeof runAgent>[0],
-  deps: ReturnType<typeof buildDeps>,
+  deps: RunnerDeps,
 ): Promise<AgentEvent[]> {
   const out: AgentEvent[] = []
   for await (const e of runAgent(params, deps)) out.push(e)
@@ -559,6 +561,68 @@ describe('runAgent', () => {
     expect(userTexts.some((t) => t.includes('P1 请先回答A'))).toBe(true)
     // The queue was drained fully.
     expect(queue.length).toBe(0)
+  })
+
+  it('gives continuation the pursuit counters, not the model round number', async () => {
+    // The regression this pins: the seam runs every round, while web runs it
+    // once per completed run. Deriving `iteration` from `round` made a plan
+    // stop after its first prose-only round — exactly the round where a plan
+    // needs its nudge ("环境已重启，现在运行…" followed by silence).
+    const seen: ContinuationInput[] = []
+    let turns = 0
+    const continuation = createChain<
+      ContinuationInput,
+      ContinuationDecision | Promise<ContinuationDecision>
+    >((input) => {
+      seen.push({ ...input })
+      if (input.toolCalls > 0 || input.queued) return { continue: true }
+      const nudged = (input.iteration ?? 0) > 0
+      const worked = (input.iterationToolCalls ?? input.toolCalls) > 0
+      if (nudged && !worked) return { continue: false }
+      return { continue: true, inject: 'KEEP GOING' }
+    })
+    const deps: RunnerDeps = {
+      ...buildDeps(),
+      continuation,
+      llm: {
+        async *stream() {
+          turns += 1
+          if (turns === 1) {
+            yield {
+              type: 'tool_call',
+              tool: 'misc::echo',
+              args: { text: 'hi', description: '回显' },
+              callId: 'round-1',
+            } as const
+            return
+          }
+          yield { type: 'text', text: `turn ${turns} 只说话` } as const
+        },
+      } as LlmProvider,
+    }
+    const messages: Parameters<typeof runAgent>[0]['messages'] = []
+    await collect(
+      {
+        prompt: '先做一件事',
+        signal: new AbortController().signal,
+        messages,
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+
+    expect(seen.map((i) => i.round)).toEqual([1, 2, 3])
+    // Round 1 is work, not a continuation.
+    expect(seen[0]).toMatchObject({ toolCalls: 1, iteration: 0, iterationToolCalls: 1 })
+    // Round 2 stopped after working: no nudge has been spent yet, and the work
+    // since the (non-existent) nudge is real → the stage may continue it.
+    expect(seen[1]).toMatchObject({ toolCalls: 0, iteration: 0, iterationToolCalls: 1 })
+    // The nudge was injected after round 2; round 3 answered it with text only,
+    // so the counters say "nudged, no work" and the loop may stop for good.
+    expect(seen[2]).toMatchObject({ toolCalls: 0, iteration: 1, iterationToolCalls: 0 })
+    expect(messages.filter((m) => m.role === 'user' && m.content === 'KEEP GOING')).toHaveLength(1)
   })
 })
 
