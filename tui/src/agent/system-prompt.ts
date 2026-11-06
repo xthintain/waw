@@ -82,16 +82,19 @@ export const RENDER_HINTS = [
  * counterpart of that: the plan module can be switched off, and the method must
  * still make sense when its tools are gone.
  *
- * The books are `waw-stage-*` in `tui/skills/`, seeded into the user's skills
- * directory at boot. Their ids are repeated here because the model has to know
- * WHICH book to read before it has read anything.
+ * The stage books are `waw-stage-*` and the construction books are
+ * `waw-plan-*` in `tui/skills/`, seeded into the user's skills directory at
+ * boot. Their ids are repeated here because the model has to know WHICH book to
+ * read before it has read anything.
  */
 export const STAGE_METHOD_RULES = [
   '## 方法与阶段（必须遵守）',
   '- 任何目标或修改，先 cmd::plan::create 建计划，再动手；只做 currentTodo。',
-  '- 三阶段：定位 locate → 实现 implement → 复核 verify；currentTodo 带 stage。',
-  '- 每个阶段开始时，用 skill::read { id } 只读当前阶段那一本：',
+  '- 计划按量级选 weight：一两处文件、可逆、一条命令可验收 → quick；常规 → standard；跨层/协议/数据/发布/不可逆 → deep。不确定先读 waw-plan-frame；创建后按 waw-plan-decompose 把模板裁成可独立验收的 todo。',
+  '- 三阶段：定位 locate → 实现 implement → 复核 verify；currentTodo 带 stage 与 skill。',
+  '- 每个阶段开始时，按 currentTodo.skill 只读当前那一本；阶段书为：',
   '  locate → waw-stage-locate；implement → waw-stage-implement；verify → waw-stage-verify。',
+  '  spec-kit 步骤由对应 spec::* 工具自动附带 waw-spec-* 书，不需要另行 skill::read。',
   '- 阶段内 todos 全部完成后，立刻 cmd::plan::update_todo 推进，不要攒到最后统一更新。',
   '- 目标或验收标准含糊、需要取舍、或要动用户资产（删除/迁移/发布）时，用 misc::ask_human 问一次，不要猜。',
   '- 计划未完成时不得停止：只要还有 must-complete TODO 未 completed/skipped，就继续推进，不要用总结收尾。',

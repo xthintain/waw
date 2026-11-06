@@ -17,6 +17,7 @@ import {
   type PlanStage,
   type PlanStatus,
   type PlanTodo,
+  type PlanWeight,
 } from '../plan-goal/store.js'
 import {
   addTodo,
@@ -35,6 +36,8 @@ export type PlanChange = (plan: Plan | null, sessionId?: string) => void
 export interface CreatePlanInput {
   objective: string
   kind?: PlanKind
+  /** Default `standard`; `quick` is the 3-step plan, `deep` adds impact/release. */
+  weight?: PlanWeight
   title?: string
 }
 
@@ -104,8 +107,64 @@ export function inferPlanKind(objective: string): PlanKind {
   return 'feature'
 }
 
-function buildTodos(kind: PlanKind): PlanTodo[] {
-  return PLAN_TEMPLATES[kind].map((row, index) => {
+type TemplateRow = { scaffoldStep: string; title: string; stage: PlanStage }
+
+/**
+ * The whole plan for a small, reversible change: decide what "done" means, make
+ * the change, prove it. No spec-kit, no artifact documents, no template rows
+ * that do not apply.
+ */
+export const QUICK_TEMPLATE: TemplateRow[] = [
+  { scaffoldStep: 'frame', title: '定形：范围、落点与验收证据', stage: 'locate' },
+  { scaffoldStep: 'change', title: '实施最小改动，改完立刻验证', stage: 'implement' },
+  { scaffoldStep: 'verify', title: '用真实入口复核并留下证据', stage: 'verify' },
+]
+
+/**
+ * Rows a deep plan adds to the kind template.
+ *
+ * `blast-radius` goes after the last locate row (impact is decided before any
+ * code); observability goes after the last implement row; rollback goes just
+ * before the last verify row. Each stays inside its stage, so the plan still
+ * moves strictly locate → implement → verify.
+ */
+export const DEEP_ROWS = {
+  blastRadius: {
+    scaffoldStep: 'blast-radius',
+    title: '影响面：调用方、协议、数据与发布路径',
+    stage: 'locate',
+  },
+  observability: {
+    scaffoldStep: 'observability',
+    title: '观测：上线后看哪些日志/指标，怎样算成功',
+    stage: 'implement',
+  },
+  rollback: {
+    scaffoldStep: 'rollback',
+    title: '回滚/降级：触发条件、步骤与验证',
+    stage: 'verify',
+  },
+} satisfies Record<string, TemplateRow>
+
+function templateFor(kind: PlanKind, weight: PlanWeight): TemplateRow[] {
+  if (weight === 'quick') return QUICK_TEMPLATE.map((row) => ({ ...row }))
+  const rows = PLAN_TEMPLATES[kind].map((row) => ({ ...row }))
+  if (weight !== 'deep') return rows
+  const lastLocate = rows.map((row) => row.stage).lastIndexOf('locate')
+  rows.splice(lastLocate + 1, 0, { ...DEEP_ROWS.blastRadius })
+  // Observability is implementation work: decide what proves it works in the
+  // real environment before verification starts. Rollback is the last thing
+  // before final acceptance. Keeping each insert inside its stage means the
+  // plan still moves strictly locate → implement → verify.
+  const lastImplement = rows.map((row) => row.stage).lastIndexOf('implement')
+  rows.splice(lastImplement + 1, 0, { ...DEEP_ROWS.observability })
+  const lastVerify = rows.map((row) => row.stage).lastIndexOf('verify')
+  rows.splice(lastVerify, 0, { ...DEEP_ROWS.rollback })
+  return rows
+}
+
+function buildTodos(kind: PlanKind, weight: PlanWeight): PlanTodo[] {
+  return templateFor(kind, weight).map((row, index) => {
     const order = index + 1
     return {
       id: `t${order}`,
@@ -155,6 +214,7 @@ export function createPlanService(workspaceRoot: string, onChange?: PlanChange):
         }
       }
       const kind = input.kind ?? inferPlanKind(objective)
+      const weight = input.weight ?? 'standard'
       const title = input.title?.trim() || objective.slice(0, 80)
       const id = randomUUID().replace(/-/g, '').slice(0, 16)
       const now = new Date().toISOString()
@@ -162,10 +222,11 @@ export function createPlanService(workspaceRoot: string, onChange?: PlanChange):
         id,
         sessionId: sessionKey(sessionId),
         kind,
+        weight,
         title,
         objective,
         status: 'active',
-        todos: buildTodos(kind),
+        todos: buildTodos(kind, weight),
         planDir: join('.waw', 'plans', id),
         createdAt: now,
         updatedAt: now,

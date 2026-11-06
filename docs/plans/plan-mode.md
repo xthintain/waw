@@ -33,8 +33,9 @@
 ## 串行推进
 
 1. 创建后仅第 1 个 must-do 为 `in_progress`。
-2. 模型可见摘要只有 `currentTodo` + 进度（`plan_get` / `summaryForModel`）；`currentTodo` 带 `stage`（locate / implement / verify）与对应技能书 `skill`（`waw-stage-*`），模型用 `skill::read` 读当前阶段那一本。
+2. 模型可见摘要只有 `currentTodo` + 进度（`plan_get` / `summaryForModel`）；`currentTodo` 带 `stage`（locate / implement / verify）与对应技能书 `skill`。阶段书是 `waw-stage-*`；spec-kit 步骤是 `waw-spec-*`（由对应 `spec::*` 工具自动附带）；quick 计划的第一步是 `waw-plan-frame`。模型按 `skill` 读当前那一本。
    旧 todo 没有 `stage` 时按 `scaffoldStep` 回退（`business/plans/plan-stages.ts`），旧数据无需迁移。
+   计划规模由创建时的 `weight` 决定（`quick` 3 步 / `standard` kind 模板 / `deep` 模板 + 影响面、观测、回滚）；构建方法见 [`plan-authoring.md`](./plan-authoring.md)。
 3. `plan_update_todo` 可改正文标题与/或状态；完成当前项后自动下一项 `in_progress`。
 4. Run 结束时：若 **Goal 不续跑** 且 Plan 仍为 TODO 态 → 注入 continuation（仅当前项）再跑。
 
@@ -53,7 +54,7 @@ Goal 绑在会话 ID 上：设定后先 `clarifying`（subagent 澄清，可问�
 
 ## 工具面
 
-- `plan_create` / `plan_update_todo`（含 edit）/ `plan_delete_todo` / `plan_clear` / `plan_get`
+- `plan_create`（`kind` + `weight`）/ `plan_update_todo`（含 edit）/ `plan_delete_todo` / `plan_clear` / `plan_get`
 
 ## 发送前确认
 

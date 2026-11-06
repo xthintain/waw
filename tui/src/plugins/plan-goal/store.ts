@@ -12,6 +12,17 @@ import { join } from 'node:path'
 export type PlanTodoStatus = 'pending' | 'in_progress' | 'completed' | 'skipped'
 export type PlanKind = 'project' | 'feature' | 'problem'
 export type PlanStatus = 'active' | 'paused' | 'done' | 'cleared'
+
+/**
+ * How much planning the task deserves. `kind` chooses WHICH template, `weight`
+ * chooses how much of it survives: a config toggle and a data migration are both
+ * `feature`-shaped, but only one of them needs impact analysis and a rollback.
+ *
+ * Optional so plans written before this field existed keep loading; absent means
+ * `standard`, the behaviour every plan had until now.
+ */
+export type PlanWeight = 'quick' | 'standard' | 'deep'
+export const PLAN_WEIGHTS: readonly PlanWeight[] = ['quick', 'standard', 'deep']
 /** 可执行任务，或承载子项的子计划分组（状态由子项推导）。 */
 export type PlanTodoKind = 'task' | 'group'
 
@@ -44,6 +55,8 @@ export type Plan = {
   id: string
   sessionId: string
   kind: PlanKind
+  /** Absent on plans written before weights existed; read it as `standard`. */
+  weight?: PlanWeight
   title: string
   objective: string
   status: PlanStatus

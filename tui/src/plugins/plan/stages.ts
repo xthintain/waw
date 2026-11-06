@@ -22,6 +22,22 @@ export const STAGE_SKILL_IDS: Record<PlanStage, string> = {
 }
 
 /**
+ * The two books for BUILDING a plan, not for executing one.
+ *
+ * `frame` is also the first todo of a quick plan, so it is looked up like a
+ * stage book; `decompose` is a construction-time read named in the create
+ * result, not a todo — there is no step called "decompose" to execute.
+ */
+export const PLAN_CONSTRUCTION_SKILL_IDS = {
+  frame: 'waw-plan-frame',
+  decompose: 'waw-plan-decompose',
+} as const
+
+export const PLAN_SKILL_BY_SCAFFOLD: Record<string, string> = {
+  frame: PLAN_CONSTRUCTION_SKILL_IDS.frame,
+}
+
+/**
  * The spec-kit books, one per planning step.
  *
  * A feature plan runs the spec workflow, and each step has its own method. Naming
@@ -69,13 +85,18 @@ export const STAGE_BY_SCAFFOLD: Record<string, PlanStage> = {
   'scaffold-dirs': 'implement',
   'logging-baseline': 'implement',
   verify: 'verify',
+  // quick plan
+  frame: 'locate',
+  change: 'implement',
   // feature
   'clarify-scope': 'locate',
   'blast-radius': 'locate',
   'write-plan': 'locate',
   implement: 'implement',
+  observability: 'implement',
   'test-verify': 'verify',
   'docs-sync': 'verify',
+  rollback: 'verify',
   // feature, spec-kit workflow
   specify: 'locate',
   clarify: 'locate',
@@ -105,6 +126,8 @@ export function stageOfTodo(todo: Pick<PlanTodo, 'stage' | 'scaffoldStep'>): Pla
 
 /** The skill book id to read when entering this stage. */
 export function stageSkillId(todo: Pick<PlanTodo, 'stage' | 'scaffoldStep'>): string {
+  const constructionBook = PLAN_SKILL_BY_SCAFFOLD[todo.scaffoldStep]
+  if (constructionBook) return constructionBook
   const specBook = SPEC_SKILL_BY_SCAFFOLD[todo.scaffoldStep]
   if (specBook) return specBook
   return STAGE_SKILL_IDS[stageOfTodo(todo)]

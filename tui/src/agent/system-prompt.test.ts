@@ -62,6 +62,12 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('waw-stage-locate')
     expect(p).toContain('waw-stage-implement')
     expect(p).toContain('waw-stage-verify')
+    // Small tasks must be allowed to stay small; the static rule is what makes
+    // the weight choice reachable before the model has read any book.
+    expect(p).toContain('weight')
+    expect(p).toContain('quick')
+    expect(p).toContain('waw-plan-frame')
+    expect(p).toContain('waw-plan-decompose')
     // Immediate advancement, not a batch at the end of the work.
     expect(p).toContain('立刻 cmd::plan::update_todo')
     // The method must survive a composition with the plan module switched off.

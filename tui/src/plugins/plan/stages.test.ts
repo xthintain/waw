@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  PLAN_CONSTRUCTION_SKILL_IDS,
+  PLAN_SKILL_BY_SCAFFOLD,
   SPEC_SKILL_BY_SCAFFOLD,
   SPEC_TOOL_BY_SCAFFOLD,
   STAGE_BY_SCAFFOLD,
@@ -19,7 +21,7 @@ import {
   stageSkillId,
 } from './stages.js'
 import { planTools } from './tools.js'
-import { PLAN_TEMPLATES, createPlanService } from './service.js'
+import { DEEP_ROWS, PLAN_TEMPLATES, QUICK_TEMPLATE, createPlanService } from './service.js'
 import { readPlan, type Plan } from '../plan-goal/store.js'
 import { existsSync } from 'node:fs'
 import { resolveBuiltinSkillsSource } from '../../plugin-hub/skill-book/builtin.js'
@@ -71,6 +73,78 @@ describe('plan stages', () => {
         expect(todo.stage, `${kind}/${todo.scaffoldStep}`).toBeDefined()
         expect(STAGE_BY_SCAFFOLD[todo.scaffoldStep]).toBe(todo.stage)
       }
+    }
+  })
+
+  it('keeps every weight strictly locate → implement → verify', async () => {
+    const rank = { locate: 0, implement: 1, verify: 2 } as const
+    for (const weight of ['quick', 'standard', 'deep'] as const) {
+      for (const kind of ['project', 'feature', 'problem'] as const) {
+        const { dir, call } = await setup()
+        await call('cmd::plan::create', { objective: 'x', kind, weight })
+        const plan = (await readPlan(dir)) as Plan
+        expect(plan.weight).toBe(weight)
+        expect(plan.todos.length).toBe(
+          weight === 'quick'
+            ? QUICK_TEMPLATE.length
+            : PLAN_TEMPLATES[kind].length + (weight === 'deep' ? 3 : 0),
+        )
+        let previous = -1
+        for (const todo of plan.todos) {
+          expect(todo.stage, `${weight}/${kind}/${todo.scaffoldStep}`).toBeDefined()
+          const stage = todo.stage ?? 'locate'
+          expect(rank[stage], `${weight}/${kind}/${todo.scaffoldStep}`).toBeGreaterThanOrEqual(
+            previous,
+          )
+          previous = rank[stage]
+        }
+      }
+    }
+  })
+
+  it('gives a quick plan three steps and the frame book', async () => {
+    const { dir, call } = await setup()
+    const res = json(
+      await call('cmd::plan::create', {
+        objective: '把开关默认值改成开',
+        kind: 'feature',
+        weight: 'quick',
+      }),
+    ) as { plan: { weight: string; currentTodo: Current } }
+    expect(res.plan.weight).toBe('quick')
+    expect(res.plan.currentTodo.scaffoldStep).toBe('frame')
+    expect(res.plan.currentTodo.stage).toBe('locate')
+    expect(res.plan.currentTodo.skill).toBe('waw-plan-frame')
+    const plan = (await readPlan(dir)) as Plan
+    expect(plan.todos.map((t) => t.scaffoldStep)).toEqual(QUICK_TEMPLATE.map((r) => r.scaffoldStep))
+    // A quick plan must not pull in the spec workflow.
+    expect(plan.todos.some((t) => t.scaffoldStep.startsWith('spec-'))).toBe(false)
+  })
+
+  it('inserts the deep rows inside their own stages', async () => {
+    for (const kind of ['project', 'feature', 'problem'] as const) {
+      const { dir, call } = await setup()
+      await call('cmd::plan::create', { objective: 'x', kind, weight: 'deep' })
+      const plan = (await readPlan(dir)) as Plan
+      const index = (step: string) => plan.todos.findIndex((t) => t.scaffoldStep === step)
+      expect(index(DEEP_ROWS.blastRadius.scaffoldStep)).toBeGreaterThanOrEqual(0)
+      expect(index(DEEP_ROWS.observability.scaffoldStep)).toBeGreaterThanOrEqual(0)
+      expect(index(DEEP_ROWS.rollback.scaffoldStep)).toBeGreaterThanOrEqual(0)
+      // Impact before any implementation; observability after it; rollback in verify.
+      expect(index(DEEP_ROWS.blastRadius.scaffoldStep)).toBeLessThan(
+        plan.todos.findIndex((t) => t.stage === 'implement'),
+      )
+      const observability = index(DEEP_ROWS.observability.scaffoldStep)
+      const lastImplementBefore = plan.todos.reduce(
+        (last, todo, i) =>
+          todo.stage === 'implement' && todo.scaffoldStep !== DEEP_ROWS.observability.scaffoldStep
+            ? i
+            : last,
+        -1,
+      )
+      expect(observability).toBeGreaterThan(lastImplementBefore)
+      expect(observability).toBeLessThan(plan.todos.findIndex((t) => t.stage === 'verify'))
+      expect(plan.todos[index(DEEP_ROWS.rollback.scaffoldStep)]?.stage).toBe('verify')
     }
   })
 
@@ -143,6 +217,12 @@ describe('stageOfTodo — plans that predate the field', () => {
     if (!source) throw new Error('the repo must ship tui/skills')
     for (const id of Object.values(STAGE_SKILL_IDS)) {
       expect(existsSync(join(source, id, 'SKILL.md')), id).toBe(true)
+    }
+    for (const id of Object.values(PLAN_CONSTRUCTION_SKILL_IDS)) {
+      expect(existsSync(join(source, id, 'SKILL.md')), id).toBe(true)
+    }
+    for (const [step, id] of Object.entries(PLAN_SKILL_BY_SCAFFOLD)) {
+      expect(stageSkillId({ scaffoldStep: step })).toBe(id)
     }
     expect(stageSkillId({ scaffoldStep: 'evidence' })).toBe('waw-stage-locate')
   })

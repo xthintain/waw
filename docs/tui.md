@@ -196,11 +196,12 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 `agent/system-prompt.ts`），而不是某个模块的 prompt section：远程工作区的 run 只注入
 `skills` 这一节，模块 section 会被丢掉，方法段必须活下来。它由三件东西落地：
 
-| 件         | 在哪                                                                               | 管什么                                                  |
-| ---------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| 计划任务   | `cmd::plan::create`（`plugins/plan/`），落 `<workspace>/.waw/plans/<session>.json` | 每项 todo 带 `stage`：`locate` → `implement` → `verify` |
-| 阶段技能书 | `tui/skills/waw-stage-{locate,implement,verify}/SKILL.md`                          | 该阶段做什么、产出什么、何时问用户、出口条件            |
-| 即时推进   | `cmd::plan::update_todo` 的返回摘要 + pursuit 续跑提示                             | 每次返回都带 `currentTodo.stage` 与 `currentTodo.skill` |
+| 件         | 在哪                                                                               | 管什么                                                                                  |
+| ---------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| 计划任务   | `cmd::plan::create`（`plugins/plan/`），落 `<workspace>/.waw/plans/<session>.json` | `kind` 定走向、`weight` 定量级；每项 todo 带 `stage`：`locate` → `implement` → `verify` |
+| 构建技能书 | `tui/skills/waw-plan-{frame,decompose}/SKILL.md`                                   | 创建前定级定形；创建后把模板裁成可独立验收的 todo                                       |
+| 阶段技能书 | `tui/skills/waw-stage-{locate,implement,verify}/SKILL.md`                          | 该阶段做什么、产出什么、何时问用户、出口条件                                            |
+| 即时推进   | `cmd::plan::update_todo` 的返回摘要 + pursuit 续跑提示                             | 每次返回都带 `currentTodo.stage` 与 `currentTodo.skill`                                 |
 
 模型在每个阶段**起点自己读一本**（`skill::read { id }`），不是一次性灌进 prompt。`summaryForModel`
 的 `currentTodo` 因此是方法的载体：关掉一个 locate todo 的那次返回里，`skill` 已经变成
@@ -219,6 +220,8 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `waw-tools`           | 工具怎么找、怎么选、怎么调用：内置 vs 外部 vs 技能书的分工                                                                |
 | `waw-plugins`         | 怎么写一个插件或技能书，怎么装、怎么验证（先 `plugin::help` 拿契约）                                                      |
+| `waw-plan-frame`      | 计划构建一：按可逆性与改动面定 `quick/standard/deep`，写清目标、验收证据、落点                                            |
+| `waw-plan-decompose`  | 计划构建二：把模板裁成有序、可独立验收的 todo，按量级控制条数，补齐影响面/观测/回滚                                       |
 | `waw-stage-locate`    | 定位：目标/非目标、验收标准、影响面、证据；本阶段不改实现代码                                                             |
 | `waw-stage-implement` | 实现：入口条件、方案取舍、最小改动、每步可验证                                                                            |
 | `waw-stage-verify`    | 复核：代码审验（diff/边界/分层/lint+test）+ 真实 run 复核                                                                 |
@@ -279,8 +282,11 @@ specs/<NNN>-<slug>/
 
 ### 计划集成
 
-`feature` 计划的模板改成 spec-kit 七步（`plugins/plan/service.ts`），每一步的
-`scaffoldStep` 经 `SPEC_SKILL_BY_SCAFFOLD`（`plugins/plan/stages.ts`）指向对应方法书：
+`feature` 计划的 `standard` / `deep` 模板是 spec-kit 七步（`plugins/plan/service.ts`），
+每一步的 `scaffoldStep` 经 `SPEC_SKILL_BY_SCAFFOLD`（`plugins/plan/stages.ts`）指向对应方法书。
+`weight: quick` 不走 spec-kit，只生成 `frame → change → verify` 三步；`deep` 在七步基础上补
+`blast-radius`（locate）、`observability`（implement）、`rollback`（verify），插在各自阶段内。
+量级判据与裁剪方法见 [`plans/plan-authoring.md`](./plans/plan-authoring.md)。
 
 | scaffoldStep     | 阶段      | 方法书               |
 | ---------------- | --------- | -------------------- |
