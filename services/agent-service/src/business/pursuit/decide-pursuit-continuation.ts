@@ -1,5 +1,5 @@
 // Run 结束后续跑决策：Goal 优先（仅 active），否则 Plan（仅 active + 未完成 must-do）。
-import type { SessionGoal, SessionGoalPauseReason, SessionPlan } from '@waw/shared-types'
+import type { SessionGoal, SessionPlan } from '@waw/shared-types'
 import { layerLogger } from '../../shared/logger'
 import {
   buildGoalAuditPrompt,
@@ -16,13 +16,13 @@ const log = layerLogger('decide-pursuit-continuation', 'run', 'basic')
 export type PursuitContinue =
   | { kind: 'goal'; prompt: string; updatedGoal: SessionGoal | null }
   | { kind: 'plan'; prompt: string; plan: SessionPlan }
-  | { kind: 'stop'; interruptGoal?: SessionGoalPauseReason }
+  | { kind: 'stop' }
 
 export function decidePursuitContinuation(opts: {
   goal: SessionGoal | null
   plan: SessionPlan | null
   iteration: number
-  /** 仅 Plan 续跑使用；Goal 不再因 0 tool 停轮询 */
+  /** 仅 Plan 续跑使用；Goal 不限轮数，也不因 0 tool 停轮询 */
   roundToolCalls: number
   goalCompleted: boolean
   aborted: boolean
@@ -38,17 +38,12 @@ export function decidePursuitContinuation(opts: {
     },
     'decide pursuit continuation',
   )
+
   const goalDecision = shouldContinueGoalPursuit({
     goal: opts.goal,
-    iteration: opts.iteration,
     goalCompleted: opts.goalCompleted,
     aborted: opts.aborted,
   })
-
-  if (goalDecision.reason === 'max_iterations' && opts.goal?.status === 'active') {
-    log.debug({ kind: 'stop', event: 'pursuit.decide.done' }, 'pursuit stops (goal max iterations)')
-    return { kind: 'stop', interruptGoal: 'max_iterations' }
-  }
 
   if (goalDecision.continue && opts.goal) {
     const afterIter = opts.recordGoalIteration()

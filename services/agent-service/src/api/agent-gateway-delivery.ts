@@ -59,7 +59,7 @@ export function publishStalledGoal(
 
   sessionId: string,
   userId: string,
-  reason: 'interrupt' | 'disconnect' | 'max_iterations',
+  reason: 'interrupt' | 'disconnect',
 ): void {
   const stalled = svc.goals().markInterrupted(sessionId, userId, reason)
   if (!stalled || stalled.status !== 'interrupted') return

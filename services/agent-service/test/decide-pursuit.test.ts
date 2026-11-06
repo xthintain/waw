@@ -76,6 +76,21 @@ describe('decidePursuitContinuation', () => {
     if (d.kind === 'goal') expect(d.prompt).toBe(GOAL_CONTINUE_NUDGE)
   })
 
+  it('active goal 不因 iteration 大而停止', () => {
+    const active: SessionGoal = { ...goal, iterationCount: 5000 }
+    const d = decidePursuitContinuation({
+      goal: active,
+      plan: null,
+      iteration: 5000,
+      roundToolCalls: 0,
+      goalCompleted: false,
+      aborted: false,
+      recordGoalIteration: () => ({ ...active, iterationCount: 5001 }),
+      setGoalPursuitPhase: (phase) => ({ ...active, pursuitPhase: phase, iterationCount: 5001 }),
+    })
+    expect(d.kind).toBe('goal')
+  })
+
   it('无 Goal 时续跑 Plan', () => {
     const d = decidePursuitContinuation({
       goal: null,

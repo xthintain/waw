@@ -542,19 +542,6 @@ export async function executeRun(
             })
           }
 
-          if (decision.kind === 'stop' && decision.interruptGoal) {
-            const stalled = goals.markInterrupted(
-              opts.sessionId,
-              opts.userId,
-              decision.interruptGoal,
-            )
-            sendToDelivery(svc, run, {
-              type: 'goal_updated',
-              sessionId: opts.sessionId,
-              goal: stalled,
-            })
-          }
-
           // 最终 done 已经 run-stream-effects 落 outcome=done；标记后 finally 不再补落
           hadDone = true
           forwardEvent(event, false)

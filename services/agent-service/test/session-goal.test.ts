@@ -46,7 +46,25 @@ describe('session-goal', () => {
     expect(
       shouldContinueGoalPursuit({
         goal,
-        iteration: 1,
+        goalCompleted: false,
+        aborted: false,
+      }).continue,
+    ).toBe(true)
+  })
+
+  it('active goal 不受轮数上限约束', () => {
+    const goal = {
+      objective: 'x',
+      status: 'active' as const,
+      startedAt: 't',
+      updatedAt: 't',
+      tokensUsed: 0,
+      timeUsedSeconds: 0,
+      iterationCount: 5000,
+    }
+    expect(
+      shouldContinueGoalPursuit({
+        goal,
         goalCompleted: false,
         aborted: false,
       }).continue,
@@ -66,7 +84,6 @@ describe('session-goal', () => {
     expect(
       shouldContinueGoalPursuit({
         goal,
-        iteration: 0,
         goalCompleted: false,
         aborted: false,
       }).continue,
@@ -86,7 +103,6 @@ describe('session-goal', () => {
     expect(
       shouldContinueGoalPursuit({
         goal,
-        iteration: 0,
         goalCompleted: true,
         aborted: false,
       }).continue,
