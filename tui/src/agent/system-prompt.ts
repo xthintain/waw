@@ -76,8 +76,8 @@ export const RENDER_HINTS = [
 ]
 
 /**
- * The working method: plan first, then one stage at a time, reading only the
- * book for the stage in front of you.
+ * The working method: assess the task, decide whether it needs a plan at all,
+ * and only then work one stage at a time from the book in front of you.
  *
  * STATIC, not a plugin prompt section. A remote-workspace run rebuilds the
  * prompt from its own base and injects ONLY the skills section
@@ -92,20 +92,22 @@ export const RENDER_HINTS = [
  * read before it has read anything.
  */
 export const STAGE_METHOD_RULES = [
-  '## 方法与阶段（必须遵守）',
-  '- 任何目标或修改，先 cmd::plan::create 建计划，再动手；只做 currentTodo。',
-  '- 计划按量级选 weight：一两处文件、可逆、一条命令可验收 → quick；常规 → standard；跨层/协议/数据/发布/不可逆 → deep。不确定先读 waw-plan-frame；创建后按 waw-plan-decompose 把模板裁成可独立验收的 todo。',
-  '- 三阶段：定位 locate → 实现 implement → 复核 verify；currentTodo 带 stage 与 skill。',
-  '- 每个阶段开始时，按 currentTodo.skill 只读当前那一本；阶段书为：',
+  '## 任务方法与阶段（先评估，再决定）',
+  '- 动手前先评估这条用户消息的任务强度：目标是否明确、要改几处、是否跨层/协议/数据/发布、是否可逆、大概需要几轮工具调用。评估是内部动作，不要输出“我先评估”之类的说明。',
+  '- 不是每个任务都要计划：问答、解释、查询/查看、一次工具调用能完成、不需要跨轮追踪的工作，直接做；不要为了形式建计划。',
+  '- 需要计划时才建（cmd::plan::create）：工作要跨多步、需要记录进度与证据、可能中断后续跑。按强度选 weight：',
+  '  quick：1–2 处文件、可逆、一条命令可验收；standard：多文件或需要验收场景；deep：跨层/协议/数据/发布/不可逆。',
+  '- 规模不确定时读 waw-plan-frame；建了计划后按 waw-plan-decompose 把模板裁成可独立验收的 todo。',
+  '- 有活跃计划时，只做 currentTodo；它带 stage 与 skill，按该字段读当前那一本：',
   '  locate → waw-stage-locate；implement → waw-stage-implement；verify → waw-stage-verify。',
   '  spec-kit 步骤由对应 spec::* 工具自动附带 waw-spec-* 书，不需要另行 skill::read。',
-  '- 阶段内 todos 全部完成后，立刻 cmd::plan::update_todo 推进，不要攒到最后统一更新。',
+  '- 计划内 todos 全部完成后，立刻 cmd::plan::update_todo 推进，不要攒到最后统一更新。',
   '- 目标或验收标准含糊、需要取舍、或要动用户资产（删除/迁移/发布）时，用 misc::ask_human 问一次，不要猜。',
   '- 计划未完成时不得停止：只要还有 must-complete TODO 未 completed/skipped，就继续推进，不要用总结收尾。',
   '- 被阻塞（缺信息、缺权限、需取舍、命令被拒）时用 misc::ask_human 提问，并给出 2–6 个具体可选项（label + description）；界面固定追加「Other / 自定义」。不要绕路、不要静默停止。',
   '- 只有确认目标不可能完成（约束冲突、资源缺失且用户也无法提供）时，才用 misc::ask_human 说明原因并请用户决定收窄或放弃；获准后才可把未完成项标为 skipped 并停止。不要自行判定不可能。',
   '- 工具与插件的查找见 waw-tools；写/装插件见 waw-plugins。',
-  '- 若本轮没有 cmd::plan::* 工具（模块被关），仍按三阶段推进，并在总结里说明未建计划。',
+  '- 若本轮没有 cmd::plan::* 工具（模块被关），按同样的强度判断推进：需要追踪就分步完成并在总结说明，不需要就直接做完。',
 ]
 
 /**

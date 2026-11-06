@@ -78,9 +78,14 @@ describe('buildSystemPrompt', () => {
     }
   })
 
-  it('states the plan-first method and names exactly one book per stage', () => {
+  it('lets the model decide whether a plan is warranted, and names one book per stage', () => {
     const p = buildSystemPrompt({ workspaceRoot: '/ws' })
     expect(p).toContain('cmd::plan::create')
+    // Planning is a judgement, not an entrance fee: simple work must be allowed
+    // to run without one, and the old unconditional rule must be gone.
+    expect(p).toContain('不是每个任务都要计划')
+    expect(p).toContain('直接做')
+    expect(p).not.toContain('任何目标或修改，先 cmd::plan::create')
     expect(p).toContain('只做 currentTodo')
     expect(p).toContain('waw-stage-locate')
     expect(p).toContain('waw-stage-implement')

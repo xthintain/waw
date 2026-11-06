@@ -1,7 +1,8 @@
 /**
  * The no-plan nudge: one line, once per session, never blocking.
  *
- * It exists because "plan first" is a prompt rule, and a prompt rule is advice.
+ * It exists because deciding not to plan is fine for a one-shot edit, but a multi-step
+ * change that keeps going without one is worth making visible.
  * The test therefore pins the three ways it must stay harmless: a read-only call
  * says nothing, a failed call says nothing, and the call it does annotate still
  * succeeds.
@@ -51,7 +52,7 @@ describe('createPlanNudgeStage', () => {
     const dir = mkdtempSync(join(tmpdir(), 'waw-nudge-'))
     const nudge = createPlanNudgeStage(dir)
     const res = await nudge.stage(call('fs::read_file', dir), nextWith(ok('content')))
-    expect(JSON.stringify(res)).not.toContain('尚未建立计划')
+    expect(JSON.stringify(res)).not.toContain('文件改动没有建计划')
   })
 
   it('stays quiet when the call already failed', async () => {
@@ -61,7 +62,7 @@ describe('createPlanNudgeStage', () => {
       call('fs::write_file', dir),
       nextWith({ content: [{ type: 'text', text: 'boom' }], isError: true }),
     )
-    expect(JSON.stringify(res)).not.toContain('尚未建立计划')
+    expect(JSON.stringify(res)).not.toContain('文件改动没有建计划')
   })
 
   it('stays quiet while a plan is active', async () => {
@@ -72,19 +73,19 @@ describe('createPlanNudgeStage', () => {
     await create({ objective: 'x' }, ctx(dir))
     const nudge = createPlanNudgeStage(dir)
     const res = await nudge.stage(call('fs::write_file', dir), nextWith(ok()))
-    expect(JSON.stringify(res)).not.toContain('尚未建立计划')
+    expect(JSON.stringify(res)).not.toContain('文件改动没有建计划')
   })
 
   it('nudges at most once per session', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'waw-nudge-'))
     const nudge = createPlanNudgeStage(dir)
     const first = await nudge.stage(call('fs::write_file', dir), nextWith(ok()))
-    expect(JSON.stringify(first)).toContain('尚未建立计划')
+    expect(JSON.stringify(first)).toContain('文件改动没有建计划')
     const second = await nudge.stage(call('fs::write_file', dir), nextWith(ok()))
-    expect(JSON.stringify(second)).not.toContain('尚未建立计划')
+    expect(JSON.stringify(second)).not.toContain('文件改动没有建计划')
     // …but another session starts with its own clean slate.
     const other = await nudge.stage(call('fs::write_file', dir, 's2'), nextWith(ok()))
-    expect(JSON.stringify(other)).toContain('尚未建立计划')
+    expect(JSON.stringify(other)).toContain('文件改动没有建计划')
   })
 
   it('appends a text block to a JSON-shaped result instead of corrupting it', async () => {

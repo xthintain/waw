@@ -77,6 +77,9 @@ Plan 原来只有 `kind` 一个维度：`project` 6 步、`feature` 7 步（spec
 
 ## 3. 构建流程
 
+先判断**是否需要计划**：问答、解释、查询与一步改动直接做；只有跨多步、需要记录进度/证据、
+可能中断后续跑的工作才进入下面的流程。需要计划时再按量级选深度。
+
 ```text
 定级定形（waw-plan-frame）
    → cmd::plan::create { objective, kind, weight }
