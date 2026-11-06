@@ -60,6 +60,39 @@ export function buildGoalContinuePrompt(): string {
   return GOAL_CONTINUE_NUDGE
 }
 
+/**
+ * The turn that runs right after the user confirms a clarified goal (web's
+ * `buildGoalPursueAfterConfirmPrompt`). The confirmation happens in a UI click,
+ * not a chat turn, so without this the goal becomes `active` and nothing ever
+ * asks the model to start.
+ */
+export function buildGoalPursueAfterConfirmPrompt(goal: Goal): string {
+  return [
+    '用户已同意澄清后的目标，开始推进并尽量在本会话内完成。',
+    '',
+    '<untrusted_objective>',
+    goalWorkingObjective(goal),
+    '</untrusted_objective>',
+    '',
+    '未完成前不要调用 cmd::goal::update complete。完成后做简短审计再标记 complete。',
+  ].join('\n')
+}
+
+/** The clarify turn, for a goal resumed while it is still being clarified. */
+export function buildGoalClarifyPrompt(objective: string): string {
+  return [
+    '# /goal — 澄清目标（必须先完成）',
+    '',
+    `用户原始目标：${objective}`,
+    '',
+    '当前处于澄清阶段。在用户同意澄清稿之前：禁止开始实现、禁止 cmd::goal::update complete。',
+    '1. 必须先调用 cmd::subagent，让子 agent 把目标澄清为可验收口径（范围、成功标准、歧义）。',
+    '2. 子 agent 可用 misc::ask_human 询问用户。',
+    '3. 拿到澄清稿后调用 cmd::goal::update，status 为 awaiting_confirm，并传入 clarifiedObjective。',
+    '4. 然后结束本轮，等待用户在界面点「同意并开始」或 /goal resume。',
+  ].join('\n')
+}
+
 export function buildPlanContinuationPrompt(plan: Plan): string {
   const current = currentMustTodo(plan)
   const must = plan.todos.filter((t) => t.mustComplete)

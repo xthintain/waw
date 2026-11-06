@@ -20,7 +20,7 @@ import { tuiGoalControl, type TuiGoalAction } from '../agent/tui-bridge'
  * resume, anything live or stalled can be dropped.
  */
 export function GoalStatusBar() {
-  const { state, session } = useDesktop()
+  const { state, session, startHostTurn } = useDesktop()
   useSyncExternalStore(subscribeGoals, getGoalStoreVersion)
   const goal = readGoal(session.id)
   const [busy, setBusy] = useState(false)
@@ -47,7 +47,14 @@ export function GoalStatusBar() {
       // action); ignoring `ok` left the buttons showing the old state and the
       // user with no idea the click did nothing.
       const res = await tuiGoalControl(action, session.id)
-      if (!res.ok) setError(res.message ?? 'Goal 控制未生效（host 拒绝）')
+      if (!res.ok) {
+        setError(res.message ?? 'Goal 控制未生效（host 拒绝）')
+        return
+      }
+      // 恢复/同意并开始 has no chat turn behind it. The host answers with the
+      // prompt that should start the loop; sending it from here keeps the run's
+      // requestId in this client, like every other turn.
+      if (res.followUp) startHostTurn(session.id, res.followUp.prompt, res.followUp.display)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -55,29 +62,44 @@ export function GoalStatusBar() {
     }
   }
 
+  // Web's GoalStatusBar buttons, per state: only a confirmed objective gets
+  // 「同意并开始」; a goal that is still clarifying, paused, interrupted or
+  // stalled is resumed. Resuming a clarifying goal re-runs the clarify turn
+  // instead of activating an objective the user has not agreed to yet.
   const buttons: Array<{ action: TuiGoalAction; label: string; title: string }> = []
-  if (goal.status === 'awaiting_confirm' || goal.status === 'clarifying') {
-    buttons.push({ action: 'activate', label: '确认并开始', title: '确认目标并进入续跑循环' })
+  if (goal.status === 'awaiting_confirm') {
+    buttons.push({ action: 'activate', label: '同意并开始', title: '确认目标并进入续跑循环' })
   }
-  if (goal.status === 'active' || goal.status === 'interrupted') {
+  if (
+    goal.status === 'paused' ||
+    goal.status === 'interrupted' ||
+    stalledActive ||
+    (goal.status === 'clarifying' && !running)
+  ) {
+    buttons.push({ action: 'resume', label: '恢复', title: '恢复自动续跑' })
+  }
+  if (goal.status === 'active' && running) {
     buttons.push({ action: 'pause', label: '暂停', title: '暂停自动续跑' })
-  }
-  if (goal.status === 'paused') {
-    buttons.push({ action: 'resume', label: '继续', title: '恢复自动续跑' })
   }
   if (goal.status !== 'complete' && goal.status !== 'cleared') {
     buttons.push({ action: 'clear', label: '放弃', title: '清除该目标' })
   }
 
   return (
-    <div className="goal-bar" data-testid="goal-status-bar" title={goalWorkingObjective(goal)}>
-      <span className="goal-bar-label">Goal · {label}</span>
-      <span className="goal-bar-objective">{goalWorkingObjective(goal)}</span>
+    <div
+      className="goal-capsule"
+      data-testid="goal-status-bar"
+      data-status={goal.status}
+      title={goalWorkingObjective(goal)}
+    >
+      <span className="goal-capsule-dot" aria-hidden />
+      <span className="goal-capsule-state">{label}</span>
+      <span className="goal-capsule-objective">{goalWorkingObjective(goal)}</span>
       {goal.iterationCount > 0 ? (
-        <span className="goal-bar-meta">· {goal.iterationCount} 轮</span>
+        <span className="goal-capsule-meta">{goal.iterationCount} 轮</span>
       ) : null}
       {error ? (
-        <span className="goal-bar-error" role="alert" title={error}>
+        <span className="goal-capsule-error" role="alert" title={error}>
           {error}
         </span>
       ) : null}
@@ -85,7 +107,7 @@ export function GoalStatusBar() {
         <button
           key={button.action}
           type="button"
-          className="goal-bar-btn"
+          className="goal-capsule-btn"
           disabled={busy}
           title={button.title}
           onClick={() => void send(button.action)}

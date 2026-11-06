@@ -14,8 +14,10 @@ import { sessionOwnsRun, useDesktop } from '../store'
 import { AttachmentChips } from './AttachmentChips'
 import { ContextCard } from './ContextCard'
 import { ParallelCards } from './ParallelCard'
+import { SlashTurn } from './SlashTurn'
 import { UserMessage } from './UserMessage'
 import { GoalStatusBar } from './GoalStatusBar'
+import { splitSlashEcho } from '../slash/echo'
 import { PlanPanel } from './PlanPanel'
 import { ResponseCard } from './ResponseCard'
 import { TaskNoticeCard } from './TaskNoticeCard'
@@ -170,7 +172,16 @@ export function Transcript() {
                       {message.attachments?.length ? (
                         <AttachmentChips items={message.attachments} />
                       ) : null}
-                      <UserMessage text={message.text} />
+                      {(() => {
+                        // A slash command names the turn; its expansion belongs
+                        // to the model, never to the person's bubble.
+                        const echo = splitSlashEcho(message.text)
+                        return echo ? (
+                          <SlashTurn echo={echo} />
+                        ) : (
+                          <UserMessage text={message.text} />
+                        )
+                      })()}
                     </div>
                   </UiSlot>
                 ) : (

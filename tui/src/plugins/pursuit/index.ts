@@ -41,6 +41,12 @@ export const pursuitPlugin: BundledPlugin = {
         next: (i: ContinuationInput) => ContinuationDecision | Promise<ContinuationDecision>,
       ): Promise<ContinuationDecision> => {
         if (!api.modules.isEnabled(PURSUIT_MODULE_ID)) return next(input)
+        // The nudge answers a model that STOPPED. A round that ran tools (or has
+        // interjections waiting) is still working, and the runner continues it on
+        // its own — web makes the same decision once per completed turn. Doing it
+        // every round injected 49 nudges into one goal session, burned the
+        // 30-round ceiling in minutes and left the capsule reading "异常暂停".
+        if (input.toolCalls > 0 || input.queued) return next(input)
         const [goal, plan] = await Promise.all([
           readGoal(workspaceRoot, input.sessionId),
           readPlan(workspaceRoot, input.sessionId),

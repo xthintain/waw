@@ -12,6 +12,13 @@ import { upsertMetaSession } from '../local/meta-db.js'
 
 import type { HostDeps } from './host-deps.js'
 
+import {
+  buildGoalAuditPrompt,
+  buildGoalClarifyPrompt,
+  buildGoalPursueAfterConfirmPrompt,
+} from '../plugins/pursuit/decide.js'
+import type { Goal } from '../plugins/plan-goal/store.js'
+
 /** A run may name the wire it speaks; an unknown spelling is ignored, not guessed. */
 function isWireFormat(value: string | undefined): value is LlmWireFormat {
   return value === 'openai_chat' || value === 'openai_responses' || value === 'anthropic_messages'
@@ -53,6 +60,8 @@ export async function handleRunRoutes(
       wireFormat?: string
       reasoningEffort?: string
       attachmentIds?: unknown
+      /** The line the transcript shows when `prompt` is a slash expansion. */
+      display?: string
     }
     const prompt = (body.prompt ?? '').trim()
     if (!prompt) {
@@ -79,6 +88,9 @@ export async function handleRunRoutes(
       ...(isWireFormat(body.wireFormat) ? { wireFormat: body.wireFormat } : {}),
       ...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort as Reasoning } : {}),
       ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+      ...(typeof body.display === 'string' && body.display.trim()
+        ? { displayPrompt: body.display.trim() }
+        : {}),
     })
     const id = sessionId || (feed.currentSessionId?.() ?? undefined)
     sendJson(res, 200, { ok: true, ...(id ? { id } : {}) })
@@ -167,10 +179,19 @@ export async function handleRunRoutes(
   // Goal capsule controls. The `goal` module owns the state; with it off there
   // is nothing to control and the route says so rather than faking success.
   if (req.method === 'POST' && path === '/goal') {
-    const body = (await readJson(req)) as { action?: string; sessionId?: string }
+    const body = (await readJson(req)) as {
+      action?: string
+      sessionId?: string
+      objective?: string
+    }
     const action = body.action ?? ''
-    if (action !== 'pause' && action !== 'resume' && action !== 'activate' && action !== 'clear') {
-      sendJson(res, 400, { ok: false, message: 'action must be pause|resume|activate|clear' })
+    const controlAction =
+      action === 'pause' || action === 'resume' || action === 'activate' || action === 'clear'
+    // `set` seeds the record a `/goal <objective>` turn is about; the model then
+    // clarifies it. Without it the capsule had nothing to draw until the model
+    // happened to reach `cmd::goal::update`.
+    if (!controlAction && action !== 'set') {
+      sendJson(res, 400, { ok: false, message: 'action must be set|pause|resume|activate|clear' })
       return true
     }
     // The module switch is the authority: `moduleApi` still resolves after a
@@ -180,18 +201,63 @@ export async function handleRunRoutes(
       sendJson(res, 503, { ok: false, message: 'goal module is disabled' })
       return true
     }
-    const goal = feed.moduleApi<{ control: (a: typeof action, s?: string) => Promise<unknown> }>(
-      'goal',
-    )?.control
-    if (!goal) {
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId : undefined
+    const mod = feed.moduleApi<{
+      control: (a: 'pause' | 'resume' | 'activate' | 'clear', s?: string) => Promise<unknown>
+      set?: (objective: string, s?: string) => Promise<unknown>
+      read?: (s?: string) => Promise<Goal | null>
+    }>('goal')
+    if (!mod || !mod.control) {
       sendJson(res, 503, { ok: false, message: 'goal module is disabled' })
       return true
     }
-    const result = await goal(
-      action,
-      typeof body.sessionId === 'string' ? body.sessionId : undefined,
-    )
-    sendJson(res, 200, { ok: true, goal: result })
+    if (action === 'set') {
+      const objective = typeof body.objective === 'string' ? body.objective.trim() : ''
+      if (!objective) {
+        sendJson(res, 400, { ok: false, message: 'objective required for set' })
+        return true
+      }
+      if (!mod.set) {
+        sendJson(res, 503, { ok: false, message: 'goal module cannot seed a goal' })
+        return true
+      }
+      sendJson(res, 200, { ok: true, goal: await mod.set(objective, sessionId) })
+      return true
+    }
+    // What the goal was BEFORE the switch, because the prompt to send depends on
+    // where the loop stopped (web's `agent-gateway-hitl` does the same).
+    const before = sessionId ? ((await mod.read?.(sessionId)) ?? null) : null
+    const result = await mod.control(action as 'pause' | 'resume' | 'activate' | 'clear', sessionId)
+    // Activate/resume means "keep going", and the click does not carry a chat
+    // turn. The host does NOT start that turn itself: a run the client never
+    // asked for has no requestId on its side, and its blocks land in the
+    // transcript a second time next to the ones the stream already appended.
+    // The answer names the prompt instead, and the caller sends it through the
+    // same `/run` path as every other turn. A goal still in `clarifying` stays
+    // there (control leaves it alone, as web does): the follow-up is the clarify
+    // prompt again.
+    const goal = result as Goal | null
+    let followUp: { prompt: string; display: string } | null = null
+    if (
+      sessionId &&
+      goal &&
+      (action === 'activate' || action === 'resume') &&
+      (goal.status === 'active' || goal.status === 'clarifying')
+    ) {
+      const live = await feed.runState?.(sessionId)
+      if (!live?.live) {
+        followUp = {
+          prompt:
+            goal.status === 'clarifying'
+              ? buildGoalClarifyPrompt(goal.objective)
+              : before?.status === 'awaiting_confirm'
+                ? buildGoalPursueAfterConfirmPrompt(goal)
+                : buildGoalAuditPrompt(goal),
+          display: `/goal ${action}`,
+        }
+      }
+    }
+    sendJson(res, 200, { ok: true, goal: result, ...(followUp ? { followUp } : {}) })
     return true
   }
 

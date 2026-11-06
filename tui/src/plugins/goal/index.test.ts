@@ -59,7 +59,9 @@ describe('goal control', () => {
 
     const activated = await api.control('activate', 's1')
     expect(activated?.status).toBe('active')
-    expect(activated?.pursuitPhase).toBe('audit')
+    // Web's `activateForResume`: a just-confirmed goal restarts at `clarify`, so
+    // the next continuation is an audit rather than a second "keep going".
+    expect(activated?.pursuitPhase).toBe('clarify')
 
     const paused = await api.control('pause', 's1')
     expect(paused?.status).toBe('paused')
@@ -133,5 +135,81 @@ describe('goal control', () => {
     // A model asking for nonsense gets a refusal, not a silent success.
     const bad = await c.executor.call('cmd::goal::control', { action: 'nope' }, ctx)
     expect(bad.isError).toBe(true)
+  })
+})
+
+describe('goal lifecycle from the shell', () => {
+  it('seeds a clarifying goal for every /goal objective', async () => {
+    const { api, dir } = await setup()
+    const { readGoal } = await import('../plan-goal/store.js')
+
+    const seeded = await api.set('  把对齐做完  ', 's1')
+    expect(seeded).toMatchObject({ objective: '把对齐做完', status: 'clarifying' })
+    expect((await readGoal(dir, 's1'))?.status).toBe('clarifying')
+
+    // Web's `setObjective`: the newest objective wins. Keeping the old one made
+    // a fresh `/goal …` look like it did nothing.
+    expect(await api.set('另一个目标', 's1')).toMatchObject({
+      objective: '另一个目标',
+      status: 'clarifying',
+    })
+  })
+
+  it('marks a stalled active goal interrupted, and only that one', async () => {
+    const { api, dir } = await setup()
+    const { writeGoal, readGoal } = await import('../plan-goal/store.js')
+    await writeGoal(
+      dir,
+      {
+        objective: 'o',
+        status: 'active',
+        startedAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        tokensUsed: 0,
+        timeUsedSeconds: 0,
+        iterationCount: 3,
+      },
+      's1',
+    )
+    const stalled = await api.markInterrupted('interrupt', 's1')
+    expect(stalled).toMatchObject({ status: 'interrupted', pauseReason: 'interrupt' })
+    expect((await readGoal(dir, 's1'))?.status).toBe('interrupted')
+
+    // A finished goal keeps its verdict: no "异常暂停" over a delivered result.
+    await writeGoal(dir, { ...stalled!, status: 'complete' }, 's1')
+    expect((await api.markInterrupted('interrupt', 's1'))?.status).toBe('complete')
+
+    // A clarify turn ends by design (it hands the clarified objective to the
+    // confirm button). Calling that a stall put 异常暂停 over every `/goal` whose
+    // model simply waited for the person instead of calling cmd::goal::update.
+    await writeGoal(dir, { ...stalled!, status: 'clarifying', pauseReason: undefined }, 's1')
+    expect((await api.markInterrupted('interrupt', 's1'))?.status).toBe('clarifying')
+  })
+
+  it('resumes a clarifying goal without confirming it', async () => {
+    const { api, dir } = await setup()
+    const { writeGoal } = await import('../plan-goal/store.js')
+    await writeGoal(
+      dir,
+      {
+        objective: 'o',
+        status: 'clarifying',
+        startedAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        tokensUsed: 0,
+        timeUsedSeconds: 0,
+        iterationCount: 0,
+        pursuitPhase: 'clarify',
+      },
+      's1',
+    )
+    // Web's resume branch: still clarifying, so the next turn is the clarify
+    // prompt again. Flipping it to `active` would let pursuit drive an
+    // objective the user has not agreed to.
+    expect(await api.control('resume', 's1')).toMatchObject({
+      status: 'clarifying',
+      pursuitPhase: 'clarify',
+    })
+    expect(await api.control('activate', 's1')).toMatchObject({ status: 'clarifying' })
   })
 })

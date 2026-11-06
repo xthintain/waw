@@ -52,24 +52,56 @@
   font-size: 12px;
 }
 
-/* Goal / Plan surfaces (web's GoalStatusBar + PlanPanel, host-driven state) */
-.goal-bar {
-  display: flex;
+/* Goal / Plan surfaces (web's GoalStatusBar + PlanPanel, host-driven state).
+   The goal is one capsule: a status dot, one word of state, the objective, the
+   round count and the two buttons that apply to it. It replaced a full-width
+   bar whose sentence repeated what the transcript already said. */
+.goal-capsule {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 14px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-muted);
-  font-size: 13px;
+  align-self: flex-start;
+  max-width: min(46rem, 100%);
+  margin: 8px 14px 0;
+  padding: 5px 10px 5px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 12.5px;
 }
 
-.goal-bar-label {
+.goal-capsule-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.goal-capsule[data-status='clarifying'] .goal-capsule-dot,
+.goal-capsule[data-status='awaiting_confirm'] .goal-capsule-dot {
+  background: var(--warn, #d97706);
+}
+
+.goal-capsule[data-status='active'] .goal-capsule-dot {
+  background: var(--ok, #16a34a);
+}
+
+.goal-capsule[data-status='interrupted'] .goal-capsule-dot {
+  background: var(--stop, #b4322f);
+}
+
+.goal-capsule[data-status='complete'] .goal-capsule-dot {
+  background: var(--accent);
+}
+
+.goal-capsule-state {
   flex: none;
   font-weight: 600;
   color: var(--think-fg);
 }
 
-.goal-bar-objective {
+.goal-capsule-objective {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -77,14 +109,22 @@
   color: var(--muted);
 }
 
-.goal-bar-meta {
+/* 「进行中 · 目标摘要」：状态词与目标之间需要一眼可见的分隔，否则两个中文
+   词会连成一句读不懂的话。 */
+.goal-capsule-objective::before {
+  content: '·';
+  margin-right: 6px;
+  color: var(--faint);
+}
+
+.goal-capsule-meta {
   flex: none;
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
 
 /* 控制被 host 拒绝时的一句话说明：按键看起来点了却不生效，必须说出来。 */
-.goal-bar-error {
+.goal-capsule-error {
   flex: none;
   max-width: 240px;
   overflow: hidden;
@@ -94,26 +134,26 @@
   font-size: 12px;
 }
 
-/* 胶囊控制键：确认/暂停/继续/放弃。pursuit 的效果经 goal_updated 回流，
+/* 胶囊内控制键：确认/暂停/继续/放弃。pursuit 的效果经 goal_updated 回流，
    按键只发意图，不本地改状态。 */
-.goal-bar-btn {
+.goal-capsule-btn {
   flex: none;
-  margin-left: 2px;
-  padding: 3px 10px;
-  border: 1px solid var(--border);
+  padding: 2px 9px;
+  border: 1px solid transparent;
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--surface-muted);
   color: var(--muted);
+  font: inherit;
   font-size: 12px;
   cursor: pointer;
 }
 
-.goal-bar-btn:hover:not(:disabled) {
+.goal-capsule-btn:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
 }
 
-.goal-bar-btn:disabled {
+.goal-capsule-btn:disabled {
   opacity: 0.55;
   cursor: default;
 }
@@ -508,6 +548,39 @@
 
 .chat-page .user-turn .user {
   max-width: none;
+}
+
+/* A slash command's turn: the command the person typed, not the instruction it
+   expanded into. Drawn as a chip so it never reads as a long user message. */
+.chat-page .slash-turn {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  /* 100% of the turn, never a percentage of the chip's own intrinsic width:
+     `85%` against a shrink-to-fit parent resolved to ~30px and clipped every
+     argument (`/goal ac…`). The turn's own max-width still caps the row. */
+  max-width: 100%;
+  padding: 5px 13px;
+  border: 1px solid var(--think-border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.slash-turn-cmd {
+  flex: none;
+  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.slash-turn-args {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
 }
 
 /* 用户消息默认只展示前 200 字；展开/收起是气泡外的一条轻量文字。 */

@@ -113,6 +113,15 @@ export interface RunOptions {
    * and an id that no longer resolves is dropped rather than failing the turn.
    */
   attachmentIds?: string[]
+  /**
+   * What the transcript shows for this turn, when the prompt is a program
+   * expansion the user never typed.
+   *
+   * A slash command sends a long instruction the model needs; the reader who
+   * typed `/init` must not be handed that instruction back as their own message.
+   * The model still receives `prompt` — this only names the turn.
+   */
+  displayPrompt?: string
 }
 
 /** What `feed.resume()` did — a stopped turn continued, a question re-asked, or nothing to do. */

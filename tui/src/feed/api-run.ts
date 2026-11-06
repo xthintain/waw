@@ -94,7 +94,13 @@ export function runApi(
           break
         }
       }
-      const titleSeed = isTaskNotice(prompt) ? firstUserText || prompt : prompt
+      // A slash expansion's title hint is the command the user typed, not the
+      // instruction the shell built from it.
+      const turnText = runOpts.displayPrompt?.trim() || prompt
+      // The FIRST turn names the conversation. Using the current turn renamed a
+      // thread on every save until the model chose a title — a goal's
+      // system-started `activate` run retitled the chat `/goal activate`.
+      const titleSeed = firstUserText || turnText
       // Say what this run will use, not what the header guesses: a run can pick a
       // different model from the process default, and a client needs the moment
       // it began to keep its elapsed-time display honest across a reconnect.
@@ -238,6 +244,7 @@ export function runApi(
         if (runController.signal.aborted) return
         const params: Omit<RunParams, 'workspaceRoot' | 'systemPrompt' | 'tools'> = {
           prompt,
+          ...(runOpts.displayPrompt ? { displayPrompt: runOpts.displayPrompt } : {}),
           ...(attachments.length > 0 ? { attachments } : {}),
           ...(runOpts.suppressUserTurn ? { suppressUserTurn: true } : {}),
           sessionId: runSessionId,
@@ -357,6 +364,20 @@ export function runApi(
         // cancel must keep the checkpoint `interrupted`, or the stored header
         // would say `done` and a later resume would find nothing to continue.
         const aborted = runController.signal.aborted
+        // Web's `publishStalledGoal`: reaching the end with the goal still
+        // `active` means the pursuit loop stopped, so nothing will drive it any
+        // more. Marking it interrupted is what lets the capsule say 异常暂停
+        // instead of claiming a run that is not coming; the goal module ignores
+        // every other status (a clarify turn ends by design).
+        if (!superseded() && !state.parentId && ctx.kernel.modules.isEnabled('goal')) {
+          const goalApi = ctx.kernel.modules.get<{
+            markInterrupted?: (
+              reason: 'interrupt' | 'disconnect' | 'max_iterations',
+              sessionId?: string,
+            ) => Promise<unknown>
+          }>('goal')
+          void goalApi?.markInterrupted?.('interrupt', runSessionId)?.catch(() => {})
+        }
         // A run that reached its final turn is complete: there is nothing left
         // to resume, and a stale checkpoint would let `resume` re-answer it.
         if (!aborted && state.checkpoint?.requestId === runRequestId) state.checkpoint = null

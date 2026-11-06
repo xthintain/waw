@@ -101,7 +101,9 @@ async function* runAgentInner(
       const attachments = params.attachments ?? []
       blocks.push({
         kind: 'user',
-        text: params.prompt,
+        // What the reader typed. A slash expansion names the turn by the
+        // command; the model still receives the full instruction below.
+        text: params.displayPrompt ?? params.prompt,
         ...(attachments.length > 0
           ? {
               attachments: attachments.map((a) => ({

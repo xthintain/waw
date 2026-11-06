@@ -308,6 +308,14 @@ export interface TurnAttachment {
 export interface RunParams {
   prompt: string
   /**
+   * The turn's label in the transcript, when `prompt` is a program expansion.
+   *
+   * Stored on the user block instead of the prompt so the transcript a client
+   * re-reads later says `/init`, not the instruction it triggered. The model
+   * still gets `prompt`.
+   */
+  displayPrompt?: string
+  /**
    * Files sent with this turn.
    *
    * Structural rather than imported from `local/`: the kernel must not depend on

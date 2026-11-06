@@ -156,8 +156,14 @@ export async function handleAssetRoutes(
       Connection: 'keep-alive',
     })
     // `?after=` is the explicit form; `Last-Event-ID` is what an EventSource
-    // sends on its own after a reconnect, so honour both.
-    const rawAfter = url.searchParams.get('after') ?? req.headers['last-event-id']
+    // sends on its own after a reconnect, so honour both — but the header FIRST.
+    // A browser retrying the original URL still carries a stale `?after=` from
+    // the moment that source was created, while the header names the last frame
+    // it actually applied. Letting the stale parameter win replayed frames the
+    // client had applied already, and the transcript duplicated them.
+    const headerId = req.headers['last-event-id']
+    const rawAfter =
+      (Array.isArray(headerId) ? headerId[0] : headerId) ?? url.searchParams.get('after')
     const parsedAfter = Number(Array.isArray(rawAfter) ? rawAfter[0] : rawAfter)
     const after = Number.isFinite(parsedAfter) && parsedAfter > 0 ? Math.floor(parsedAfter) : 0
     writeSse(res, {

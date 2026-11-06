@@ -8,6 +8,7 @@ import {
   tuiFetchHistory,
   tuiFetchSessions,
   tuiGoalControl,
+  tuiGoalSet,
   tuiNewSession,
   tuiPatchSessionMeta,
   tuiPlanCreate,
@@ -55,6 +56,13 @@ export type DesktopApi = {
   dispatch: Dispatch<Action>
   setMode: (mode: Mode) => void
   send: (text?: string) => void
+  /**
+   * Start a turn the host asked for rather than the person (the prompt behind a
+   * goal capsule's 恢复/同意并开始). Sent through the ordinary `/run` path so the
+   * conversation owns the requestId — a run started inside the host itself has
+   * no local claim, and its blocks reach the transcript a second time.
+   */
+  startHostTurn: (sessionId: string, prompt: string, display: string) => void
   /** Hold this text until the current run ends (host action queue). */
   queue: (text?: string) => void
   /** Run this text as a parallel child of the active conversation. */
@@ -155,13 +163,25 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
     }
   }
 
-  const startTui = (sessionId: string, text: string, attachments: MessageAttachment[] = []) => {
+  const startTui = (
+    sessionId: string,
+    text: string,
+    attachments: MessageAttachment[] = [],
+    /** What the transcript shows when `text` is a program expansion. */
+    display?: string,
+  ) => {
     // 取消迟到的 resume，避免覆盖本轮气泡
     bodyLoadAbortRef.current?.abort()
     dispatch({ type: 'running', running: true, sessionId })
     dispatch({ type: 'run-phase', phase: '生成中' })
     dispatch({ type: 'draft', sessionId, draft: '' })
-    dispatch({ type: 'user', sessionId, id: crypto.randomUUID(), text, attachments })
+    dispatch({
+      type: 'user',
+      sessionId,
+      id: crypto.randomUUID(),
+      text: display ?? text,
+      attachments,
+    })
     dispatch({ type: 'attachments-clear', sessionId })
     dispatch({ type: 'assistant', sessionId, id: crypto.randomUUID() })
     pendingBySessionRef.current.set(sessionId, [])
@@ -236,6 +256,7 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
         attachments.map((item) => item.id).filter(Boolean),
         liveId,
         target,
+        display,
       )
       if (ran.id && ran.id !== liveId) {
         dispatch({ type: 'rebase-session-id', fromId: liveId, toId: ran.id })
@@ -410,9 +431,22 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             // `/loop`, `/btw`, `/subagent`, `/init` and the objective form of
             // `/goal` are prompt expansions: hand them straight to the run.
             // Falling through would hit the "not wired" reply below.
-            text = tui.prompt
-            if (tuiLiveRef.current) startTui(session.id, text, staged)
-            else startDemo(session.id, stepsForDraft(text))
+            const prompt = tui.prompt
+            // What the reader sees is the command they typed. The instruction
+            // goes to the model only — displaying it made the transcript read
+            // like the person had pasted the program's own prompt back.
+            const echo = inv.raw.trim()
+            if (tuiLiveRef.current) {
+              // A goal has to exist before the clarify turn starts, or the
+              // capsule has nothing to draw until the model reaches
+              // `cmd::goal::update`. Best-effort: the turn runs either way.
+              if (tui.command === 'goal' && inv.args.trim()) {
+                void tuiGoalSet(inv.args.trim(), session.id)
+              }
+              startTui(session.id, prompt, staged, echo)
+            } else {
+              startDemo(session.id, stepsForDraft(prompt))
+            }
             return
           }
           if (tui.kind === 'goal') {
@@ -444,6 +478,11 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
                         ? '已激活'
                         : '已清除'
                 replyLocal(session.id, text, `${verb}\n${formatGoalStatusMessage(goal)}`)
+                // `resume`/`activate` changes the goal but carries no turn;
+                // the host names the prompt so this client can start it.
+                if (res.followUp) {
+                  startTui(session.id, res.followUp.prompt, [], res.followUp.display)
+                }
               })
               .catch((err: unknown) => {
                 const message = err instanceof Error ? err.message : String(err)
@@ -706,6 +745,10 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
 
       if (tuiLiveRef.current) startTui(session.id, text, staged)
       else startDemo(session.id, stepsForDraft(text))
+    },
+    startHostTurn: (sessionId, prompt, display) => {
+      if (!tuiLiveRef.current) return
+      startTui(sessionId, prompt, [], display)
     },
     queue: (override) => {
       const text = (override ?? session.draft).trim()

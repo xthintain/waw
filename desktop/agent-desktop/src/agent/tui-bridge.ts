@@ -58,7 +58,23 @@ let streamInstance: string | null = null
 /** The last instance this page has seen, kept across reconnects. */
 let lastInstance = ''
 let streamOpenedAt = 0
+/** Last frame of ANY kind (the host pings `host` every 4s), for mute detection. */
+let lastEventAt = 0
+/** Sequence of the last applied frame, and the process that numbered it. */
+let cursor = 0
+let cursorInstance = ''
 let watchTimer: ReturnType<typeof setInterval> | null = null
+
+/**
+ * How long a silent stream keeps its claim to the socket.
+ *
+ * The host pings every 4s, so 12s of silence means three missed pings: the pipe
+ * is dead even if `readyState` still says OPEN. A dev proxy (or a `CONNECTING`
+ * EventSource retrying after one) can sit like that forever while `/health`
+ * keeps answering, and the shell froze — a run stayed "生成中" and a finished
+ * goal kept its 进行中 capsule because no frame ever arrived again.
+ */
+const STREAM_MUTE_MS = 12_000
 const listeners = new Set<Listener>()
 
 function notifyStatus(next: boolean): void {
@@ -134,6 +150,9 @@ function forceReconnect(): void {
   source = null
   streamInstance = null
   streamOpenedAt = 0
+  // Arm the mute clock now: if the replacement never delivers a frame, the next
+  // check must be able to try again rather than reading the old silence.
+  lastEventAt = Date.now()
   notifyStatus(false)
   connectTuiHost()
 }
@@ -175,11 +194,17 @@ async function checkHostInstance(): Promise<void> {
     connectTuiHost()
     return
   }
-  if (source.readyState !== EventSource.OPEN) return
+  const mute = lastEventAt > 0 && Date.now() - lastEventAt > STREAM_MUTE_MS
+  if (source.readyState !== EventSource.OPEN) {
+    // CONNECTING with the host alive is EventSource's own backoff; it can stay
+    // there for good behind a proxy. Silence that long means take over.
+    if (mute) forceReconnect()
+    return
+  }
   const stale = streamInstance
     ? streamInstance !== instance
     : streamOpenedAt > 0 && Date.now() - streamOpenedAt > 5_000
-  if (stale) forceReconnect()
+  if (stale || mute) forceReconnect()
 }
 
 function watchHostInstance(): void {
@@ -200,9 +225,14 @@ export function connectTuiHost(): boolean {
     return true
   }
   source?.close()
-  const es = new EventSource(`${BASE}/events`)
+  // Resume from the last frame applied (`?after=`), so a reconnect heals the
+  // transcript instead of replaying the whole ring: the replay re-appends blocks
+  // the shell already has.
+  const url = cursor > 0 ? `${BASE}/events?after=${cursor}` : `${BASE}/events`
+  const es = new EventSource(url)
   source = es
   streamInstance = null
+  lastEventAt = Date.now()
   es.onopen = () => {
     streamOpenedAt = Date.now()
     notifyStatus(true)
@@ -212,9 +242,22 @@ export function connectTuiHost(): boolean {
     if (es.readyState === EventSource.CLOSED) source = null
   }
   es.onmessage = (msg) => {
+    lastEventAt = Date.now()
+    const seq = Number(msg.lastEventId)
+    if (Number.isFinite(seq) && seq > 0) cursor = seq
     try {
       const event = JSON.parse(msg.data) as TuiAgentEvent
       if (event.type === 'host' && event.instance) {
+        // Another process numbers its frames from 1 again. Keeping this cursor
+        // would ask it for frames above a sequence it will never reach, i.e.
+        // silence; drop it and take the full replay once.
+        if (cursorInstance && cursorInstance !== event.instance && cursor > 0) {
+          cursor = 0
+          cursorInstance = event.instance
+          forceReconnect()
+          return
+        }
+        cursorInstance = event.instance
         streamInstance = event.instance
         observeInstance(event.instance)
       }
@@ -242,9 +285,12 @@ export async function tuiRun(
   attachmentIds: string[] = [],
   sessionId?: string,
   target?: TuiRunTarget,
+  /** The transcript line for an expanded slash command (the host stores it). */
+  display?: string,
 ): Promise<{ ok: boolean; id?: string; message?: string }> {
   const r = await post<{ ok: boolean; id?: string; message?: string }>('/run', {
     prompt,
+    ...(display ? { display } : {}),
     // ALWAYS name the conversation. Without it the host targets whatever session
     // is active in its process, so a send from one chat could land in another.
     ...(sessionId ? { sessionId } : {}),
@@ -565,11 +611,45 @@ export async function tuiSetReasoning(effort: string, sessionId?: string): Promi
 
 export type TuiGoalAction = 'pause' | 'resume' | 'activate' | 'clear'
 
+/**
+ * A goal control, plus the turn the host wants run afterwards.
+ *
+ * The host does not start that turn itself: a run with no client-side claim
+ * duplicates its blocks in the transcript. It names the prompt and the caller
+ * sends it through `/run`, where `startHostTurn` can account for it.
+ */
 export async function tuiGoalControl(
   action: TuiGoalAction,
   sessionId: string,
+): Promise<{
+  ok: boolean
+  goal?: unknown
+  message?: string
+  followUp?: { prompt: string; display: string }
+}> {
+  return post<{ goal?: unknown; followUp?: { prompt: string; display: string } }>('/goal', {
+    action,
+    sessionId,
+  })
+}
+
+/**
+ * Record the objective the user just asked for, before the clarify turn runs.
+ *
+ * The capsule is the only place a goal is visible while it is being clarified,
+ * and it can only draw a goal that exists. A refused set is not fatal: the
+ * model's own `cmd::goal::update` still creates the record later, so the turn
+ * proceeds either way and the error is dropped rather than blocking the send.
+ */
+export async function tuiGoalSet(
+  objective: string,
+  sessionId?: string,
 ): Promise<{ ok: boolean; goal?: unknown; message?: string }> {
-  return post<{ goal?: unknown }>('/goal', { action, sessionId })
+  return post<{ goal?: unknown }>('/goal', {
+    action: 'set',
+    objective,
+    ...(sessionId ? { sessionId } : {}),
+  })
 }
 
 export type TuiPlanAction = 'pause' | 'resume' | 'done' | 'clear'
