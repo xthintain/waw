@@ -260,6 +260,55 @@ describe('dispatchTuiAgentEvent — context stats', () => {
     expect(actions.some((a) => a.type === 'assistant-compact-note')).toBe(true)
     expect(actions.some((a) => a.type === 'assistant-text-append')).toBe(false)
   })
+
+  it('routes the edit tally to the change card, not a （提示） paragraph', () => {
+    const actions: Action[] = []
+    const ctx: TuiFeedCtx = { sessionId: 's1', pendingTools: [] }
+    dispatchTuiAgentEvent(
+      {
+        type: 'block',
+        block: {
+          kind: 'meta',
+          metaKind: 'file-edits',
+          text: '改动文件：\n  src/a.ts  +12 -3',
+          files: [{ path: 'src/a.ts', added: 12, removed: 3 }],
+        },
+      },
+      (action) => actions.push(action),
+      ctx,
+    )
+    expect(actions).toContainEqual({
+      type: 'file-edits',
+      sessionId: 's1',
+      files: [{ path: 'src/a.ts', added: 12, removed: 3 }],
+    })
+    expect(actions.some((a) => a.type === 'assistant-text-append')).toBe(false)
+  })
+
+  it('rebuilds the card from an old transcript that only has the text list', () => {
+    const actions: Action[] = []
+    const ctx: TuiFeedCtx = { sessionId: 's1', pendingTools: [] }
+    dispatchTuiAgentEvent(
+      {
+        type: 'block',
+        block: {
+          kind: 'meta',
+          text: '改动文件：\n  quiz/test bar.py  +254 -0\n  src/b.ts  +5 -3',
+        },
+      },
+      (action) => actions.push(action),
+      ctx,
+    )
+    expect(actions).toContainEqual({
+      type: 'file-edits',
+      sessionId: 's1',
+      files: [
+        { path: 'quiz/test bar.py', added: 254, removed: 0 },
+        { path: 'src/b.ts', added: 5, removed: 3 },
+      ],
+    })
+    expect(actions.some((a) => a.type === 'assistant-text-append')).toBe(false)
+  })
 })
 
 describe('dispatchTuiAgentEvent — session isolation', () => {

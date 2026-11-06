@@ -4,6 +4,7 @@ import type { BackgroundSelection } from '../plugin/types'
 import type {
   ContextStats,
   DialogKind,
+  FileChange,
   MessageAttachment,
   Mode,
   Project,
@@ -73,6 +74,14 @@ export type Action =
     }
   /** One compact tip per run — replaces a prior tip instead of stacking duplicates. */
   | { type: 'assistant-compact-note'; sessionId: string; text: string }
+  /**
+   * Files this turn wrote, as the host's edit tally reported them.
+   *
+   * Its own action (not prose appended to the bubble): the change card is a
+   * structured surface, and a reloaded transcript must rebuild it from the
+   * same rows rather than re-reading a formatted line.
+   */
+  | { type: 'file-edits'; sessionId: string; files: FileChange[] }
   | { type: 'thinking-append'; sessionId: string; text: string }
   | { type: 'thinking-finish'; sessionId: string }
   | { type: 'replace-messages'; sessionId: string; messages: Session['messages'] }

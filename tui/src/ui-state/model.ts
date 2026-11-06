@@ -1,6 +1,6 @@
 /** UI data model — the shape the frontend renders. Service feed is deferred; a stub fills this. */
 import type { PresentRequestWire } from '../plugin/present-contract.js'
-import type { HitlOption, ToolHookReport } from '../agent/types.js'
+import type { FileEditSummary, HitlOption, ToolHookReport } from '../agent/types.js'
 import type { ParallelResultBlock } from '../feed/parallel/types.js'
 
 export type ToolStatus = 'run' | 'done' | 'err'
@@ -74,7 +74,14 @@ export type StreamBlock =
   // `live` close is the synthetic "working" marker shown while a turn is open.
   | { kind: 'close'; label?: string; live?: boolean; stats?: CloseStats }
   /** A system line. `err` tones it as a failure rather than a hint. */
-  | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }
+  | {
+      kind: 'meta'
+      text: string
+      err?: boolean
+      metaKind?: 'compaction' | 'file-edits'
+      /** Structured twin of the edit tally; see `StreamBlock` in agent/types. */
+      files?: FileEditSummary[]
+    }
   /**
    * A merged parallel child's result card. It is part of the parent transcript
    * but was produced in another conversation; the child's own transcript stays

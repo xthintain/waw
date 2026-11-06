@@ -1,0 +1,168 @@
+/* —— 本轮改动文件：宿主编辑台账的结构化清单 ——
+   闭合条给出「文件数 + 总增删 + 增删比例」，展开后每个文件一行，
+   右侧按同一个标尺画 diff 条（GitHub diff-stat 的读法）。
+   类名均以 .file-change/.fc- 开头，不与既有选择器重叠。 */
+.file-changes {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-muted);
+}
+
+.file-changes-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+.file-changes-head:hover {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.file-changes-chevron {
+  color: var(--faint);
+  font-size: 11px;
+  transition: transform 0.15s ease;
+}
+
+.file-changes-chevron[data-open='0'] {
+  transform: rotate(-90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-changes-chevron {
+    transition: none;
+  }
+}
+
+.file-changes-mark {
+  color: var(--faint);
+  font-weight: 600;
+}
+
+.file-changes-title {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.file-changes-title strong {
+  color: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.file-changes-stat,
+.file-change-stat {
+  display: inline-flex;
+  gap: 6px;
+  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.file-changes-stat {
+  margin-left: auto;
+}
+
+.fc-plus {
+  color: var(--ok);
+}
+
+.fc-minus {
+  color: var(--danger);
+}
+
+.file-changes-meter,
+.file-change-meter {
+  display: flex;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 65%, transparent);
+}
+
+.file-changes-meter {
+  width: 84px;
+  height: 6px;
+}
+
+.fc-bar-add {
+  height: 100%;
+  background: var(--ok);
+}
+
+.fc-bar-del {
+  height: 100%;
+  background: var(--danger);
+}
+
+.file-changes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0 6px 6px;
+  list-style: none;
+}
+
+.file-change {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px auto;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.file-change:hover {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.file-change-path {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.file-change-dir {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--faint);
+  text-overflow: ellipsis;
+}
+
+.file-change-name {
+  flex: none;
+  color: var(--muted);
+}
+
+.file-change-meter {
+  width: 84px;
+  height: 6px;
+}
+
+.file-change-stat {
+  justify-content: flex-end;
+}
+
+/* One row narrower than the card: drop the bars rather than squeeze the path. */
+@media (max-width: 560px) {
+  .file-change {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .file-change-meter {
+    display: none;
+  }
+}

@@ -468,7 +468,14 @@ export async function* llmTurn(
   if (calls.length === 0 && ledger) {
     const editNote = ledger.formatMeta()
     if (editNote) {
-      const meta: StreamBlock = { kind: 'meta', text: editNote }
+      const meta: StreamBlock = {
+        kind: 'meta',
+        metaKind: 'file-edits',
+        text: editNote,
+        // The same rows in a form a structured client can draw: `text` is the
+        // CLI's list, and parsing it back would re-break on paths with spaces.
+        files: ledger.entries().map(({ path, added, removed }) => ({ path, added, removed })),
+      }
       blocks.push(meta)
       yield { type: 'block', block: meta }
       ledger.clear()

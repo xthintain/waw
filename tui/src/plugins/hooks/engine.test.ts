@@ -61,6 +61,24 @@ describe('extractWrittenPath', () => {
     ).toBe('src/a.ts')
     expect(extractShellWriteTarget('echo x > b.py')).toBe('b.py')
   })
+
+  it('keeps the heredoc target and ignores redirects inside the body', () => {
+    const cmd = [
+      "cat > quiz/install.sh <<'EOF'",
+      'if [ $x > 0 ]; then',
+      '  printf \'> %s\\n\' "$x"',
+      '  echo "ll\'," > /dev/null',
+      'fi',
+      'EOF',
+    ].join('\n')
+    expect(extractShellWriteTarget(cmd)).toBe('quiz/install.sh')
+  })
+
+  it('ignores quoted text and descriptor duplications', () => {
+    expect(extractShellWriteTarget('echo "a > b"')).toBeNull()
+    expect(extractShellWriteTarget('npm test 2>&1')).toBeNull()
+    expect(extractShellWriteTarget('npm test > run.log 2>&1')).toBe('run.log')
+  })
 })
 
 describe('runCodeGuardHooks', () => {

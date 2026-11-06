@@ -2,6 +2,7 @@ import { memo } from 'react'
 import type { ChatMessage } from '../types'
 import { UiSlot } from '../plugin/UiSlot'
 import { MarkdownBody } from './MarkdownBody'
+import { FileChangesCard } from './FileChangesCard'
 import { ThinkBatchList } from './ThinkBatch'
 import { ToolBatchList } from './ToolBatch'
 
@@ -20,8 +21,9 @@ export const ResponseCard = memo(function ResponseCard({
 }) {
   const hasThinking = (message.thinking?.length ?? 0) > 0
   const hasTools = message.tools.length > 0
+  const hasChanges = (message.changes?.length ?? 0) > 0
   const hasText = Boolean(message.text)
-  if (!hasThinking && !hasTools && !hasText) {
+  if (!hasThinking && !hasTools && !hasChanges && !hasText) {
     if (streaming) {
       return (
         <UiSlot id="response">
@@ -52,6 +54,11 @@ export const ResponseCard = memo(function ResponseCard({
         {hasTools ? (
           <UiSlot id="response.tools">
             <ToolBatchList tools={message.tools} />
+          </UiSlot>
+        ) : null}
+        {hasChanges ? (
+          <UiSlot id="response.changes">
+            <FileChangesCard changes={message.changes ?? []} />
           </UiSlot>
         ) : null}
         {hasText || streaming ? (

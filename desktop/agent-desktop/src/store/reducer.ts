@@ -15,6 +15,7 @@ import {
   updateSession,
 } from './session-mutations'
 import { estimateTokens } from '../lib/token-estimate'
+import { mergeChanges } from '../lib/file-edits'
 import { averageTokPerSec, noteStreamOutput, resetRunUsage } from './usage'
 import { sessionOwnsRun, sessionUsage, withUsage } from './state'
 import { noteSurface, surfaceOfTool, withHistorySurfaces, withPrependedSurfaces } from './surfaces'
@@ -518,6 +519,15 @@ export function reducer(state: AppState, action: Action): AppState {
         { tokens: estimateTokens(line) },
       )
     }
+    case 'file-edits':
+      // Its own turn's card: the host emits one tally per run, right before
+      // the closing prose. Merging by path keeps a replay from doubling rows.
+      return updateSession(state, action.sessionId, (session) =>
+        ensureAssistant(finishThinking(session), (message) => ({
+          ...message,
+          changes: mergeChanges(message.changes, action.files),
+        })),
+      )
     case 'thinking-append':
       return noteStreamOutput(
         updateSession(state, action.sessionId, (session) =>

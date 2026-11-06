@@ -1239,3 +1239,37 @@ describe('provider-reported usage', () => {
     expect(itemBlock({ type: 'usage', promptTokens: 1 })).toBeNull()
   })
 })
+
+describe('the edit tally', () => {
+  // The desktop draws this as a change card; the CLI draws `text`. Both fields
+  // must carry the same rows, or the two clients disagree about what was written.
+  it('ships the structured rows beside the CLI text', async () => {
+    const { FileEditLedger } = await import('./file-edit-ledger.js')
+    const fileEdits = new FileEditLedger()
+    fileEdits.record('src/a.ts', 12, 3)
+    fileEdits.record('quiz/test bar.py', 254, 0)
+    const deps = { ...buildDeps(), fileEdits }
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+    const meta = events.find(
+      (e) => e.type === 'block' && e.block.kind === 'meta' && e.block.metaKind === 'file-edits',
+    )
+    expect(meta).toBeDefined()
+    if (meta?.type !== 'block' || meta.block.kind !== 'meta') throw new Error('unreachable')
+    expect(meta.block.files).toEqual([
+      { path: 'quiz/test bar.py', added: 254, removed: 0 },
+      { path: 'src/a.ts', added: 12, removed: 3 },
+    ])
+    expect(meta.block.text).toContain('改动文件')
+    expect(fileEdits.isEmpty()).toBe(true)
+  })
+})

@@ -6,6 +6,7 @@ import { isSwitchNote } from './meta-notes'
 import { clearPendingHitl, setPendingHitl } from './hitl-store'
 import { appendStreamText, appendStreamThinking, takeStream } from './stream-store'
 import { estimateTokens } from '../lib/token-estimate'
+import { parseEditNote } from '../lib/file-edits'
 import { notifyPluginsUpdated } from './host-events'
 import { applyWorkflowRunUpdate } from './workflow-run-store'
 import { applyTaskUpdate } from './task-store'
@@ -396,6 +397,16 @@ function applyBlock(
     case 'meta': {
       commitStream(sid, dispatch)
       dispatch({ type: 'thinking-finish', sessionId: sid })
+      // The edit tally is a card, not a `（提示）` line. Structured `files` is
+      // the host's own row list; the text fallback covers a transcript replayed
+      // from before the host sent the rows.
+      const changes = block.err
+        ? null
+        : ((block.files?.length ? block.files : parseEditNote(block.text)) ?? null)
+      if (changes?.length) {
+        dispatch({ type: 'file-edits', sessionId: sid, files: changes })
+        return
+      }
       // Compaction notes are typed by the host; the regex stays as a fallback
       // for sessions/hosts that predate `metaKind`.
       if (!block.err && (block.metaKind === 'compaction' || /已压缩/.test(block.text))) {

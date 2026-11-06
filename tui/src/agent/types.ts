@@ -28,6 +28,13 @@ export interface ToolDefinition {
   backgroundable?: boolean
 }
 
+/** One file this run wrote: display path plus counted line delta. */
+export interface FileEditSummary {
+  path: string
+  added: number
+  removed: number
+}
+
 /** Post-tool hook report (SyntaxGuard / LineCountGuard); always for UI, inject=true also appended into content for the model. */
 export interface ToolHookReport {
   pluginId: string
@@ -199,7 +206,20 @@ export type StreamBlock =
       taskId?: string
     }
   | { kind: 'close'; label?: string; stats?: CloseStats }
-  | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }
+  | {
+      kind: 'meta'
+      text: string
+      err?: boolean
+      metaKind?: 'compaction' | 'file-edits'
+      /**
+       * The run's written files, when this note is the edit tally.
+       *
+       * `text` stays the CLI's rendering of the same fact; a structured client
+       * (the desktop) draws a change card from `files` and ignores `text`, so
+       * the host is the only place that decides what the tally contains.
+       */
+      files?: FileEditSummary[]
+    }
   /**
    * A completed parallel child session, as a card in the PARENT transcript.
    *

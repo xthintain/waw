@@ -11,6 +11,13 @@ export type TuiAttachmentMeta = {
   contentType: string
 }
 
+/** One row of the run's edit tally, as the host reports it. */
+export type TuiFileEdit = {
+  path: string
+  added: number
+  removed: number
+}
+
 export type TuiStoredAttachment = {
   /** SHA-256 hex — the host's content-addressed id. */
   id: string
@@ -53,7 +60,17 @@ export type TuiStreamBlock =
       taskId?: string
     }
   | { kind: 'close'; label?: string; live?: boolean }
-  | { kind: 'meta'; text: string; err?: boolean; metaKind?: 'compaction' }
+  | {
+      kind: 'meta'
+      text: string
+      err?: boolean
+      metaKind?: 'compaction' | 'file-edits'
+      /**
+       * The run's written files when this note is the edit tally. Structured
+       * clients draw a change card from this; `text` is the CLI's list.
+       */
+      files?: TuiFileEdit[]
+    }
   /** A merged parallel child's result; persisted in the parent, UI-only. */
   | ParallelResultBlock
 

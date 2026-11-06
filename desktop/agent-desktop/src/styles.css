@@ -24,6 +24,8 @@
 @import './styles/spec-index.css';
 @import './styles/markdown.css';
 @import './styles/tool-batch.css';
+/* 本轮改动文件卡：接在工具批次之后，只新增 .file-change/.fc- 类名 */
+@import './styles/file-changes.css';
 @import './styles/think-cards.css';
 @import './styles/run-status.css';
 /* 后台任务条与工具卡上的任务标记：排在 run-status 之后，只新增 .bgt-* 类名 */

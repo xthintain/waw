@@ -77,3 +77,34 @@ describe('messagesFromTuiBlocks — apply-patch diffs', () => {
     expect(messages[0]?.tools[0]).toMatchObject({ diff: PATCH, diffTruncated: true })
   })
 })
+
+describe('messagesFromTuiBlocks — change tally', () => {
+  it('rebuilds the change card from the structured rows', () => {
+    const messages = messagesFromTuiBlocks([
+      { kind: 'user', text: '改一下' },
+      { kind: 'text', text: '完成。' },
+      {
+        kind: 'meta',
+        metaKind: 'file-edits',
+        text: '改动文件：\n  src/a.ts  +12 -3',
+        files: [{ path: 'src/a.ts', added: 12, removed: 3 }],
+      },
+    ])
+    const assistant = messages.find((m) => m.role === 'assistant')
+    expect(assistant?.changes).toEqual([{ path: 'src/a.ts', added: 12, removed: 3 }])
+    expect(assistant?.text).toBe('完成。')
+  })
+
+  it('recovers the rows from a transcript written before the field existed', () => {
+    const messages = messagesFromTuiBlocks([
+      { kind: 'user', text: '改一下' },
+      { kind: 'meta', text: '改动文件：\n  quiz/test bar.py  +254 -0\n  src/b.ts  +5 -3' },
+    ])
+    const assistant = messages.find((m) => m.role === 'assistant')
+    expect(assistant?.changes).toEqual([
+      { path: 'quiz/test bar.py', added: 254, removed: 0 },
+      { path: 'src/b.ts', added: 5, removed: 3 },
+    ])
+    expect(assistant?.text ?? '').not.toContain('改动文件')
+  })
+})

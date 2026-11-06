@@ -83,6 +83,19 @@ export type MessageAttachment = {
   previewUrl?: string
 }
 
+/**
+ * One file a run wrote, as the transcript's change card draws it.
+ *
+ * The host's edit ledger is the source: `added`/`removed` are counted at write
+ * time, not re-derived from a patch (a shell redirect has no patch to parse).
+ */
+export type FileChange = {
+  /** Workspace-relative when possible. */
+  path: string
+  added: number
+  removed: number
+}
+
 export type ChatMessage = {
   id: string
   role: 'user' | 'assistant'
@@ -90,6 +103,8 @@ export type ChatMessage = {
   tools: ToolCard[]
   /** 结构化思考块（勿塞进 markdown 引用） */
   thinking: ThinkingPart[]
+  /** Files this turn wrote. Drawn as a change card, never as prose. */
+  changes?: FileChange[]
   /** Sent files, as the web agent's user bubble shows them. */
   attachments?: MessageAttachment[]
 }

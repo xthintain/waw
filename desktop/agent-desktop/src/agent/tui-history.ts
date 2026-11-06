@@ -1,5 +1,6 @@
 import type { ChatMessage, ToolCard, ThinkingPart } from '../types'
 import { isSwitchNote } from './meta-notes'
+import { mergeChanges, parseEditNote } from '../lib/file-edits'
 import type { TuiStreamBlock } from './tui-types'
 
 /** Map TUI session blocks → desktop chat messages for /resume（对齐 web 块语义）。 */
@@ -81,6 +82,16 @@ export function messagesFromTuiBlocks(blocks: TuiStreamBlock[]): ChatMessage[] {
       }
       case 'meta': {
         finishThinking()
+        // Same rule as the live mapper: the edit tally rebuilds as a card, not
+        // as a `（提示）改动文件：` paragraph. Old transcripts carry only text.
+        const changes = block.err
+          ? null
+          : ((block.files?.length ? block.files : parseEditNote(block.text)) ?? null)
+        if (changes?.length) {
+          const msg = ensureAssistant()
+          msg.changes = mergeChanges(msg.changes, changes)
+          break
+        }
         if (block.err || !isSwitchNote(block.text)) {
           ensureAssistant().text += `\n（${block.err ? '错误' : '提示'}）${block.text}\n`
         }

@@ -87,18 +87,59 @@ function stripShellQuotes(s: string): string {
 
 /**
  * 从 shell 命令中提取「重定向写入」的目标文件路径（相对或绝对），提取不出返回 null。
- * 引号感知：直接在原命令上匹配 > / >> 后的目标，优先捕获引号包裹的完整块
- * （文件名可含空格，如 'my file.go'），再回退到普通 token；取「最后一个重定向」的目标，
- * 规避引号内 echo 'a > b' 这类干扰。
+ *
+ * 按字符扫描而不是在整条命令上跑正则：`>` 只有在**引号外**、且不是 `>&` 描述符复制
+ * 时才算重定向；遇到 heredoc 运算符（`<<` / `<<-`）就停止——它之后是脚本文本，
+ * 里面的 `[ $x > 0 ]`、`printf '> %s'` 都不是写盘。旧实现取「最后一个 `>`」，
+ * 于是 heredoc 正文里的比较符被当成文件名，改动清单里冒出 `0`、`ll',` 这类行。
+ * 引号包裹的目标（可含空格）取引号内文本。
  */
 export function extractShellWriteTarget(cmd: string): string | null {
-  if (!/[>]{1,2}/.test(cmd)) return null
-  const re = /[>]{1,2}\s*(?:(['"])(.*?)\1|([^\s|;&]+))/g
+  if (!cmd.includes('>')) return null
   let target: string | null = null
-  let mm: RegExpExecArray | null
-  while ((mm = re.exec(cmd)) !== null) {
-    const t = mm[2] ?? mm[3]
+  let quote: "'" | '"' | '`' | null = null
+  for (let i = 0; i < cmd.length; i += 1) {
+    const ch = cmd[i]!
+    if (quote) {
+      if (ch === '\\' && quote === '"') {
+        i += 1
+        continue
+      }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch
+      continue
+    }
+    if (ch === '\\') {
+      i += 1
+      continue
+    }
+    if (ch === '<' && cmd[i + 1] === '<') break
+    if (ch !== '>') continue
+    let j = i + 1
+    while (cmd[j] === '>') j += 1
+    if (cmd[j] === '&') {
+      // `2>&1` / `>&-`: a descriptor, not a file.
+      i = j
+      continue
+    }
+    if (cmd[j] === '|') j += 1
+    while (j < cmd.length && /\s/.test(cmd[j]!)) j += 1
+    const open = cmd[j]
+    if (open === "'" || open === '"') {
+      const close = cmd.indexOf(open, j + 1)
+      const t = close > j ? cmd.slice(j + 1, close) : ''
+      if (t) target = t
+      i = close > j ? close : cmd.length
+      continue
+    }
+    let end = j
+    while (end < cmd.length && !/[\s|;&<>()]/.test(cmd[end]!)) end += 1
+    const t = cmd.slice(j, end)
     if (t) target = t
+    i = end - 1
   }
   if (!target) return null
   // 目标含变量/命令替换时无法确定实际路径，放弃（避免对未知路径做错误检查）
