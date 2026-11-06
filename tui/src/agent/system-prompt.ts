@@ -1,10 +1,14 @@
 // agent/system-prompt.ts — CLI identity + tool rules + render hints + AGENTS.md reminder.
+import { DEFAULT_OUTPUT_STYLE, type OutputStyleId } from '../config/output-style.js'
+import { outputStyleSection } from './output-styles.js'
 import { platformName, resolveShellTarget, shellHint, type ShellTarget } from './shell-target.js'
 
 export interface SystemPromptCtx {
   workspaceRoot: string
   /** The shell in force. Defaults to what the environment resolves to. */
   shell?: ShellTarget
+  /** Default reply layout. Defaults to `concise`. */
+  outputStyle?: OutputStyleId
 }
 
 /**
@@ -68,7 +72,7 @@ export const RENDER_HINTS = [
   '  按语言着色（关键字、字符串、注释分色）；不写语言标签则整段不上色。',
   '  一段代码一个围栏，不要把多段拼进同一个围栏。',
   '- 不要输出 Markdown 表格（终端不渲染），改用「标签：值」或列表。',
-  '- 不要用 emoji 做装饰：工具行图标由界面按工具类别自动生成。',
+  '- 默认不用 emoji 做装饰（可爱版式允许每节最多一个）：工具行图标由界面按工具类别自动生成。',
 ]
 
 /**
@@ -124,26 +128,30 @@ export const DIALOGUE_OUTPUT_RULES = [
 /**
  * Body structure, terminal edition.
  *
+ * These are the invariants every reply layout shares. What changes between
+ * styles — section order, rhythm, tone, how many headings — lives in
+ * `agent/output-styles.ts`; keeping it out of here is what stops "专业" and
+ * "可爱" from fighting a single hard-coded chapter order.
+ *
  * The platform agent's layout contract assumes tables and Mermaid; a terminal
- * renders neither, so this names only the structures `annotate.ts` supports and
- * the order they should appear in. Kept separate from RENDER_HINTS: that one
- * says HOW a construct is drawn, this one says WHEN to use it.
+ * renders neither, so this names only the structures `annotate.ts` supports.
+ * Kept separate from RENDER_HINTS: that one says HOW a construct is drawn, this
+ * one says WHICH invariants the content must keep.
  */
 export const BODY_LAYOUT_RULES = [
   '## 正文结构（必须遵守）',
   '- 结论先行：第一段先给结论，再展开依据与做法。',
-  '- 章节顺序：结论 → 依据/数据（「标签：值」或列表）→ 做法（步骤/清单）→ 参考（代码）→ 来源。',
   '- 标题最多两级：`##` 章节、`###` 子节；第一个标题就是结论所在的章节。',
   '- 一段一意：超过四行就换段，段间空一行，段首不缩进。',
-  '- 对比数据用「标签：值」或列表。',
-  '- 流程与层级用一层缩进列表表达，不要用 ASCII 箭头画图。',
+  '- 层级用一层缩进列表表达，不要用 ASCII 箭头画图。',
   '- 中文不用斜体；中英文、数字与汉字之间各留一个空格。',
+  '- 版式只改变组织与语气；事实、证据、三要素总结与工具纪律不因版式改变。',
 ]
 
 export function buildSystemPrompt(ctx: SystemPromptCtx): string {
   const target = ctx.shell ?? resolveShellTarget()
   return [
-    'You are a terminal CLI agent (waw-tui). Reply concisely. Use the provided tools when they help.',
+    'You are a terminal CLI agent (waw-tui). Use the provided tools when they help.',
     environmentLine(target),
     // The tool list itself is the `tools[]` array on every request — pasting the
     // names here too (the desktop surface has ~80) was paying for them twice and
@@ -154,6 +162,7 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     ...STAGE_METHOD_RULES,
     ...DIALOGUE_OUTPUT_RULES,
     ...BODY_LAYOUT_RULES,
+    outputStyleSection(ctx.outputStyle ?? DEFAULT_OUTPUT_STYLE),
     ...RENDER_HINTS,
     '如有 AGENTS.md/CLAUDE.md，遵守其中的 hard rules。',
   ].join('\n')

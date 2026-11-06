@@ -19,6 +19,8 @@ import { setLeading, STREAM_LEADING } from '../stream/leading.js'
 
 import { applyTheme } from '../theme.js'
 
+import { isOutputStyle } from '../config/output-style.js'
+
 import type { Feed } from './types.js'
 
 import type { FeedCtx } from './api-context.js'
@@ -172,6 +174,13 @@ export function llmApi(
       }
       if (patch.theme) {
         if (applyTheme(patch.theme).length > 0) applied.push('theme')
+      }
+      if (patch.outputStyle !== undefined && isOutputStyle(patch.outputStyle)) {
+        // The system prompt is assembled per run from ctx.cfg, so the new layout
+        // reaches the next run without rebuilding the kernel — and the run that is
+        // already streaming keeps the prompt it started with.
+        ctx.cfg.outputStyle = patch.outputStyle
+        nextRun.push('outputStyle')
       }
       if (patch.provider) {
         // Switching means llm.active points at a DIFFERENT entry of the catalogue the

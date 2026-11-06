@@ -55,6 +55,29 @@ describe('buildSystemPrompt', () => {
     expect(p.match(/Markdown 表格/g) ?? []).toHaveLength(1)
   })
 
+  it('injects the configured reply style and a catalogue of the others', () => {
+    const concise = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(concise).toContain('正文版式（当前：简洁）')
+    expect(concise).toContain('专业：')
+    expect(concise).toContain('可爱：')
+    // Naming a style in the turn overrides the configured default.
+    expect(concise).toContain('用户本轮明确点名版式')
+
+    const pro = buildSystemPrompt({ workspaceRoot: '/ws', outputStyle: 'professional' })
+    expect(pro).toContain('正文版式（当前：专业）')
+    expect(pro).toContain('可归档')
+
+    const cute = buildSystemPrompt({ workspaceRoot: '/ws', outputStyle: 'cute' })
+    expect(cute).toContain('正文版式（当前：可爱）')
+    expect(cute).toContain('表情')
+
+    // Shared invariants survive every style.
+    for (const p of [concise, pro, cute]) {
+      expect(p).toContain('结论先行')
+      expect(p).toContain('三要素')
+    }
+  })
+
   it('states the plan-first method and names exactly one book per stage', () => {
     const p = buildSystemPrompt({ workspaceRoot: '/ws' })
     expect(p).toContain('cmd::plan::create')
@@ -148,6 +171,8 @@ describe('render hints ↔ annotate contract', () => {
     expect(text).toContain('一次回答最多一个提醒块')
     expect(text).toContain('一次最多一根')
     expect(text).toContain('不要嵌套')
-    expect(text).toContain('不要用 emoji 做装饰')
+    expect(text).toContain('默认不用 emoji 做装饰')
+    // The one exception is scoped to the cute layout, not a free pass.
+    expect(text).toContain('可爱版式允许每节最多一个')
   })
 })

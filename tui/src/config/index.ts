@@ -14,6 +14,7 @@ import {
   repairDuplicateAliasModels,
   writeProviders,
 } from './provider-choices.js'
+import { DEFAULT_OUTPUT_STYLE, isOutputStyle, type OutputStyleId } from './output-style.js'
 
 export interface AppConfig {
   stub: boolean
@@ -21,6 +22,14 @@ export interface AppConfig {
   configDir: string
   /** Where installed skill books live (default: `<configDir>/skills`). */
   skillsDir: string
+  /**
+   * Default reply layout. The model may switch for one reply when the user names
+   * a layout in the conversation; absent/unknown values read as `concise`.
+   *
+   * Optional so test fixtures and older callers can omit it; `loadConfig` always
+   * fills it in, and prompt assembly falls back to the same default.
+   */
+  outputStyle?: OutputStyleId
   llm: {
     apiKey?: string
     baseUrl?: string
@@ -133,6 +142,7 @@ interface TasksFileShape {
 }
 
 interface FileShape {
+  outputStyle?: string
   llm?: LlmFileShape
   shellPolicy?: ShellPolicyFileShape
   permissions?: PermissionsFileShape
@@ -160,6 +170,11 @@ export interface ConfigPatch {
   shell?: string
   leading?: 1 | 1.5 | 2
   theme?: Record<string, string>
+  /**
+   * Default reply layout. Read at prompt assembly time, so a switch applies to
+   * the next run without rebuilding the kernel.
+   */
+  outputStyle?: OutputStyleId
   /**
    * The provider to put in force, BY ID — chosen from the catalogue the config file
    * already holds. Not a set of fields to merge: the panel chooses a provider, and
@@ -213,6 +228,11 @@ export function saveConfig(
 function stringList(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return value.map((item) => String(item).trim()).filter(Boolean)
+}
+
+/** A known output style, or undefined so the caller can fall through. */
+function outputStyle(value: unknown): OutputStyleId | undefined {
+  return isOutputStyle(value) ? value : undefined
 }
 
 /** Read config.json if present; never throws on missing/parse error. */
@@ -377,6 +397,12 @@ export function loadConfig(
     // session files, plugins.json and skills together. WAW_TUI_SKILLS_DIR is the
     // escape hatch for a shared skill collection.
     skillsDir: resolveSkillsDir(env, configDir),
+    // Valid env wins over a valid file value, which wins over the default. An
+    // unknown word in either place falls through rather than breaking boot.
+    outputStyle:
+      outputStyle(env.WAW_OUTPUT_STYLE?.trim()) ??
+      outputStyle(file.outputStyle) ??
+      DEFAULT_OUTPUT_STYLE,
     llm: {
       apiKey,
       baseUrl,
