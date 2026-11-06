@@ -146,6 +146,16 @@ export const TUI_SLASH_COMMANDS: SlashCommandDef[] = [
     argPlaceholder: 'list',
   },
   {
+    name: 'explore',
+    prefix: '/',
+    description: '代码探索任务：后台运行，完成后唤醒模型或排队',
+    usage: '/explore [主题]',
+    category: 'builtin',
+    implemented: true,
+    argsRequired: false,
+    argPlaceholder: '会话 memory 写入链路',
+  },
+  {
     name: 'init',
     prefix: '/',
     description: '项目认知：让模型自行只读梳理当前工作区',
@@ -199,6 +209,8 @@ export type TuiSlashResult =
   | { kind: 'open_settings'; section?: string }
   | { kind: 'workflow'; action: WorkflowSlashAction }
   | { kind: 'open_model' }
+  /** `/explore [topic]` — open the tasks panel, prefilled. */
+  | { kind: 'explore'; topic: string }
   | { kind: 'clear' }
   | { kind: 'new_session' }
   | { kind: 'compact' }
@@ -330,6 +342,8 @@ export function dispatchTuiSlash(
       }
       return { kind: 'workflow', action }
     }
+    case 'explore':
+      return { kind: 'explore', topic: args.trim() }
     case 'init':
       return { kind: 'expand', command: 'init', prompt: initInstruction(args.trim()) }
     case 'config':

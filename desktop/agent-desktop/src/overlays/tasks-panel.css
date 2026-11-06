@@ -97,14 +97,20 @@
   color: #fff;
 }
 
-.tasks-check {
+/* `.modal label` is `display: grid`; these two are single-line controls. */
+.tasks-panel .tasks-check {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin-top: 0;
   padding-bottom: 6px;
   color: var(--muted);
   font-size: 12.5px;
   white-space: nowrap;
+}
+
+.tasks-panel .tasks-field {
+  margin-top: 0;
 }
 
 .tasks-error {
@@ -198,14 +204,20 @@
 }
 
 .task-progress {
-  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-bar {
+  flex: 1 1 auto;
   height: 6px;
   border-radius: 999px;
   background: var(--surface-muted);
   overflow: hidden;
 }
 
-.task-progress > span {
+.task-bar > span {
   display: block;
   height: 100%;
   background: var(--accent);
@@ -213,12 +225,11 @@
 }
 
 .task-progress > i {
-  position: absolute;
-  right: 3px;
-  top: -1px;
+  flex: none;
   color: var(--faint);
-  font-size: 9px;
+  font-size: 11px;
   font-style: normal;
+  font-variant-numeric: tabular-nums;
 }
 
 .task-error {

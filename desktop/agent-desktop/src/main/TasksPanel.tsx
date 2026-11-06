@@ -8,11 +8,7 @@ import {
   tuiQueue,
   tuiStartWorkflowRun,
 } from '../agent/tui-bridge'
-import type {
-  TuiWorkflowRun,
-  TuiWorkflowRunStatus,
-  TuiWorkflowTemplate,
-} from '../agent/tui-types'
+import type { TuiWorkflowRun, TuiWorkflowRunStatus, TuiWorkflowTemplate } from '../agent/tui-types'
 import {
   getWorkflowRunsVersion,
   isTerminalWorkflowStatus,
@@ -181,8 +177,8 @@ export function TasksPanel() {
   const active = (runs ?? []).filter(
     (run) => !isTerminalWorkflowStatus(workflowRunStatus(run.id) ?? run.status),
   )
-  const finished = (runs ?? []).filter(
-    (run) => isTerminalWorkflowStatus(workflowRunStatus(run.id) ?? run.status),
+  const finished = (runs ?? []).filter((run) =>
+    isTerminalWorkflowStatus(workflowRunStatus(run.id) ?? run.status),
   )
 
   return (
@@ -330,7 +326,11 @@ function TaskCard({
       </div>
       {progress ? (
         <div className="task-progress" aria-label={`节点 ${progress.done}/${progress.total}`}>
-          <span style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} />
+          <span className="task-bar">
+            <span
+              style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }}
+            />
+          </span>
           <i>
             {progress.done}/{progress.total}
           </i>
@@ -345,7 +345,12 @@ function TaskCard({
       {open ? <pre className="task-output">{report || '（无输出）'}</pre> : null}
       <div className="task-actions">
         {!terminal ? (
-          <button type="button" className="btn ghost" disabled={busy === `stop:${run.id}`} onClick={onStop}>
+          <button
+            type="button"
+            className="btn ghost"
+            disabled={busy === `stop:${run.id}`}
+            onClick={onStop}
+          >
             取消
           </button>
         ) : (
