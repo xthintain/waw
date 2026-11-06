@@ -12,6 +12,7 @@ import {
 import { matchShellGlob } from './shell-policy.js'
 import { getParallelBridge, isWriteTool } from './parallel-bridge.js'
 import { resolvePathAgainstRoots } from './tools/resolve-path.js'
+import { nearToolNames, resolveToolName, unknownToolText } from './tool-name-match.js'
 import type { CallToolResult, ToolContext } from './types.js'
 import type { ToolRegistry } from './tool-registry.js'
 import type { RunToolSurface } from './tool-surface.js'
@@ -51,6 +52,8 @@ export interface ExternToolGate {
   isLoaded(name: string): boolean
   /** Run one admitted external tool. */
   call(name: string, args: Record<string, unknown>): Promise<CallToolResult>
+  /** Names the ecosystem could serve, loaded or not — for "did you mean". */
+  listLoaded?(): Array<{ name: string }>
 }
 
 /**
@@ -138,11 +141,24 @@ export class ToolExecutor {
   /** The routing the chain ends in. Unchanged from before the chain existed. */
   private async route(call: ToolCall): Promise<CallToolResult> {
     const { name, args, ctx } = call
-    if (this.surface.isDisabled(name)) {
-      return { content: [{ type: 'text', text: `tool disabled: ${name}` }], isError: true }
+    // A name the model wrote differently than the wire spelling still means the
+    // tool it names — see `tool-name-match.ts` for the session that proved it.
+    // Resolved BEFORE the gates: a rule the user wrote against `cmd::plan::x`
+    // must apply to a call that spelled the same tool `cmd-plan-x`, or the
+    // fallback would be a way around the blacklist.
+    const resolved = resolveToolName(
+      name,
+      this.registry.list().map((t) => t.name),
+      (n) => this.registry.get(n),
+    )
+    const runName = resolved?.name ?? name
+    if (this.surface.isDisabled(runName)) {
+      return { content: [{ type: 'text', text: `tool disabled: ${runName}` }], isError: true }
     }
     if (!ctx.bypassToolBlacklist) {
-      const matchedRule = (this.toolBlacklist?.() ?? []).find((rule) => matchShellGlob(rule, name))
+      const matchedRule = (this.toolBlacklist?.() ?? []).find((rule) =>
+        matchShellGlob(rule, runName),
+      )
       if (matchedRule) {
         return {
           content: [
@@ -150,7 +166,7 @@ export class ToolExecutor {
               type: 'text',
               text: JSON.stringify({
                 [TOOL_APPROVAL_REQUIRED]: true,
-                tool: name,
+                tool: runName,
                 matchedRule,
               }),
             },
@@ -161,33 +177,33 @@ export class ToolExecutor {
     // The parallel write gate: a child's claim is checked here, and the
     // per-file mutex is held for the duration of the call. A main run preempts
     // a child's claim instead of waiting. No bridge means no host — no-op.
-    const gate = isWriteTool(name)
-      ? await getParallelBridge()?.beforeWrite(name, args, ctx)
+    const gate = isWriteTool(runName)
+      ? await getParallelBridge()?.beforeWrite(runName, args, ctx)
       : undefined
     if (gate?.error) {
       return { content: [{ type: 'text', text: gate.error }], isError: true }
     }
     try {
-      const tool = this.registry.get(name)
+      const tool = resolved?.tool
       if (tool) {
         try {
-          const beforeLines = this.snapshotBeforeWrite(name, args, ctx)
+          const beforeLines = this.snapshotBeforeWrite(runName, args, ctx)
           const result = await raceWithAbort(
             tool.handler(args, ctx),
             ctx.signal,
             (): CallToolResult => ({
-              content: [{ type: 'text' as const, text: `${name} aborted` }],
+              content: [{ type: 'text' as const, text: `${runName} aborted` }],
               isError: true,
             }),
           )
-          if (!result.isError) this.recordEditAfterWrite(name, args, ctx, beforeLines)
+          if (!result.isError) this.recordEditAfterWrite(runName, args, ctx, beforeLines)
           return result
         } catch (err) {
           // A handler that THROWS is this tool's failure, not the run's. Reporting it
           // as a result keeps the turn alive, names the tool, and hands the model the
           // reason so it can try something else — the same contract the ecosystem's
           // failures come back through.
-          return toolFailure(name, err)
+          return toolFailure(runName, err)
         }
       }
       // Not a built-in: the plugin ecosystem's turn, if there is one.
@@ -197,7 +213,18 @@ export class ToolExecutor {
         if (!result.isError) this.recordEditAfterWrite(name, args, ctx, beforeLines)
         return result
       }
-      return { content: [{ type: 'text', text: `tool not registered: ${name}` }], isError: true }
+      return {
+        content: [
+          {
+            type: 'text',
+            text: unknownToolText(
+              name,
+              this.registry.list().map((t) => t.name),
+            ),
+          },
+        ],
+        isError: true,
+      }
     } finally {
       gate?.release()
     }
@@ -261,6 +288,12 @@ export class ToolExecutor {
    * An external tool. A name the hub has not admitted is refused with the reason,
    * because the model's next move differs: "not loaded" means run `tool::load`,
    * while a typo means search again.
+   *
+   * The two cases must not be confused. A name that names NO tool — because the
+   * model spelled a built-in with different separators — used to land here and
+   * read as "not loaded", which sent it to `tool::load` for something that was
+   * already registered. So when nothing answers to the name anywhere, the reply
+   * says so and names the closest registered tools instead.
    */
   private async callExtern(
     name: string,
@@ -268,15 +301,12 @@ export class ToolExecutor {
     ctx: ToolContext,
   ): Promise<CallToolResult> {
     if (!this.extern!.isLoaded(name)) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `external tool not loaded: ${name} — call tool::load first (tool::search to find it)`,
-          },
-        ],
-        isError: true,
-      }
+      const externNames = this.extern!.listLoaded?.().map((t) => t.name) ?? []
+      const near = nearToolNames(name, [...this.registry.list().map((t) => t.name), ...externNames])
+      const text = near.length
+        ? `unknown tool: ${name} — 没有这个名字；已注册的相近工具：${near.join(' / ')}。工具名必须与 tools[] 完全一致（分隔符不能换写），不要调用 tool::load。`
+        : `external tool not loaded: ${name} — call tool::load first (tool::search to find it)`
+      return { content: [{ type: 'text', text }], isError: true }
     }
     return raceWithAbort(
       this.extern!.call(name, args).catch((err: unknown) => ({

@@ -70,6 +70,35 @@ describe('with no stage inserted the pipeline is the router', () => {
     expect(res.isError).toBe(true)
     expect(text(res)).toBe('tool not registered: nope::nope')
   })
+
+  /**
+   * The session that motivated this: the model wrote the wire's spelling
+   * (`cmd-plan-update-todo`) for a built-in registered as `cmd::plan::update_todo`,
+   * got "external tool not loaded — call tool::load first", believed it, and
+   * retried the same wrong name until the run stopped mid-task.
+   */
+  it('runs a built-in the model spelled with a different separator', async () => {
+    const seen: Record<string, unknown>[] = []
+    const registry = echoRegistry(seen)
+    const executor = new ToolExecutor(registry, new RunToolSurface(registry))
+    const res = await executor.call('misc-echo', { text: 'hi' }, ctx())
+    expect(res.isError).toBeUndefined()
+    expect(text(res)).toBe('echo: hi')
+    expect(seen).toEqual([{ text: 'hi' }])
+  })
+
+  it('applies the user blacklist to the resolved name, not the written one', async () => {
+    // A rule written against the registered name must not be dodged by spelling
+    // it differently; the fallback is a convenience, not a way around a gate.
+    const seen: Record<string, unknown>[] = []
+    const registry = echoRegistry(seen)
+    const executor = new ToolExecutor(registry, new RunToolSurface(registry), undefined, () => [
+      'misc::echo',
+    ])
+    const res = await executor.call('misc-echo', { text: 'hi' }, ctx())
+    expect(seen).toEqual([])
+    expect(text(res)).toContain('misc::echo')
+  })
 })
 
 describe('a stage may shape a call', () => {

@@ -50,6 +50,21 @@ describe('wire tool name map', () => {
     expect(map.decode('web-search')).toBe('web-search')
   })
 
+  it('模型换写分隔符时仍回解到同一个 canonical', () => {
+    // 真实会话里同一条调用出现过三种写法：上游并不总是原样复述 tools[] 的名字。
+    const map = createWireToolNameMap(['cmd::plan::update_todo', 'shell::exec'])
+    expect(map.decode('cmd-plan-update-todo')).toBe('cmd::plan::update_todo')
+    expect(map.decode('cmd-plan-update_todo')).toBe('cmd::plan::update_todo')
+    expect(map.decode('CMD.PLAN.UPDATE-TODO')).toBe('cmd::plan::update_todo')
+    expect(map.decode('shell-exec')).toBe('shell::exec')
+  })
+
+  it('松匹配有歧义时不猜', () => {
+    const map = createWireToolNameMap(['web::search', 'web-search'])
+    expect(map.decode('web-search')).toBe('web-search')
+    expect(map.decode('web_search')).toBe('web_search')
+  })
+
   it('从 tools + 历史 tool_calls 收集 canonical', () => {
     const tools: LlmOpenAiTool[] = [
       { type: 'function', function: { name: 'misc::echo', parameters: {} } },
