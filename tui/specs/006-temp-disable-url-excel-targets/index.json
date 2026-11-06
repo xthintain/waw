@@ -1,0 +1,183 @@
+{
+  "version": 1,
+  "id": "006-temp-disable-url-excel-targets",
+  "title": "temp-disable-url-excel-targets",
+  "stage": "analyze",
+  "updatedAt": 1793949978083,
+  "artifacts": [
+    {
+      "id": "spec",
+      "file": "spec.md",
+      "title": "temp-disable-url-excel-targets",
+      "chars": 4817,
+      "tokens": 3241,
+      "sections": [
+        {
+          "anchor": "intro",
+          "title": "(前言)",
+          "start": 1,
+          "end": 10,
+          "chars": 241
+        },
+        {
+          "anchor": "user-scenarios-testing",
+          "title": "User Scenarios & Testing",
+          "start": 11,
+          "end": 68,
+          "chars": 1951
+        },
+        {
+          "anchor": "requirements",
+          "title": "Requirements",
+          "start": 69,
+          "end": 89,
+          "chars": 1052
+        },
+        {
+          "anchor": "success-criteria",
+          "title": "Success Criteria",
+          "start": 90,
+          "end": 99,
+          "chars": 431
+        },
+        {
+          "anchor": "assumptions",
+          "title": "Assumptions",
+          "start": 100,
+          "end": 110,
+          "chars": 457
+        },
+        {
+          "anchor": "clarifications",
+          "title": "Clarifications",
+          "start": 111,
+          "end": 124,
+          "chars": 680
+        }
+      ]
+    },
+    {
+      "id": "plan",
+      "file": "plan.md",
+      "title": "技术计划：临时禁用 URL 与 Excel 多目标提交",
+      "chars": 5481,
+      "tokens": 2256,
+      "sections": [
+        {
+          "anchor": "intro",
+          "title": "(前言)",
+          "start": 1,
+          "end": 6,
+          "chars": 133
+        },
+        {
+          "anchor": "technical-context",
+          "title": "Technical Context",
+          "start": 7,
+          "end": 16,
+          "chars": 881
+        },
+        {
+          "anchor": "constitution-check",
+          "title": "Constitution Check",
+          "start": 17,
+          "end": 27,
+          "chars": 515
+        },
+        {
+          "anchor": "sec-2",
+          "title": "设计",
+          "start": 28,
+          "end": 97,
+          "chars": 2928
+        },
+        {
+          "anchor": "project-structure",
+          "title": "Project Structure（改动落点）",
+          "start": 98,
+          "end": 108,
+          "chars": 629
+        },
+        {
+          "anchor": "sec-4",
+          "title": "可验证性",
+          "start": 109,
+          "end": 118,
+          "chars": 257
+        },
+        {
+          "anchor": "complexity-tracking",
+          "title": "Complexity Tracking",
+          "start": 119,
+          "end": 122,
+          "chars": 132
+        }
+      ]
+    },
+    {
+      "id": "tasks",
+      "file": "tasks.md",
+      "title": "临时禁用 URL 与 Excel 多目标提交",
+      "chars": 3462,
+      "tokens": 1297,
+      "sections": [
+        {
+          "anchor": "intro",
+          "title": "(前言)",
+          "start": 1,
+          "end": 6,
+          "chars": 145
+        },
+        {
+          "anchor": "phase-1-setup",
+          "title": "Phase 1 Setup",
+          "start": 7,
+          "end": 11,
+          "chars": 254
+        },
+        {
+          "anchor": "phase-2-foundational",
+          "title": "Phase 2 Foundational",
+          "start": 12,
+          "end": 18,
+          "chars": 807
+        },
+        {
+          "anchor": "phase-3-user-story-1-p1-mvp",
+          "title": "Phase 3 User Story 1 — 暂停期间提交入口收敛（P1）🎯 MVP",
+          "start": 19,
+          "end": 29,
+          "chars": 1166
+        },
+        {
+          "anchor": "phase-4-user-story-2-p2",
+          "title": "Phase 4 User Story 2 — 开关可恢复（P2）",
+          "start": 30,
+          "end": 36,
+          "chars": 278
+        },
+        {
+          "anchor": "phase-5-user-story-3-p3",
+          "title": "Phase 5 User Story 3 — 存量任务不受影响（P3）",
+          "start": 37,
+          "end": 42,
+          "chars": 146
+        },
+        {
+          "anchor": "phase-6",
+          "title": "Phase 6 上线",
+          "start": 43,
+          "end": 49,
+          "chars": 332
+        },
+        {
+          "anchor": "sec-6",
+          "title": "覆盖对照",
+          "start": 50,
+          "end": 67,
+          "chars": 327
+        }
+      ]
+    }
+  ]
+}

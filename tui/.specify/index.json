@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "updatedAt": 1793966273515,
+  "features": [
+    {
+      "id": "006-temp-disable-url-excel-targets",
+      "title": "temp-disable-url-excel-targets",
+      "stage": "analyze",
+      "dir": "specs/006-temp-disable-url-excel-targets",
+      "updatedAt": 1793949978083,
+      "artifactCount": 3,
+      "tokens": 6794
+    },
+    {
+      "id": "005-streaming-turn-concurrency",
+      "title": "streaming-turn-concurrency",
+      "stage": "verify",
+      "dir": "specs/005-streaming-turn-concurrency",
+      "updatedAt": 1793946028266,
+      "artifactCount": 4,
+      "tokens": 12460
+    },
+    {
+      "id": "004-e2b-only-runtime",
+      "title": "spec",
+      "stage": "verify",
+      "dir": "specs/004-e2b-only-runtime",
+      "updatedAt": 1793944746311,
+      "artifactCount": 4,
+      "tokens": 9782
+    }
+  ]
+}

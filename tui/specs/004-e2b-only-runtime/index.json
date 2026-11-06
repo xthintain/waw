@@ -1,0 +1,234 @@
+{
+  "version": 1,
+  "id": "004-e2b-only-runtime",
+  "title": "spec",
+  "stage": "verify",
+  "updatedAt": 1793944746311,
+  "artifacts": [
+    {
+      "id": "spec",
+      "file": "spec.md",
+      "title": "spec",
+      "chars": 5213,
+      "tokens": 3451,
+      "sections": [
+        {
+          "anchor": "intro",
+          "title": "(前言)",
+          "start": 1,
+          "end": 58,
+          "chars": 2393
+        },
+        {
+          "anchor": "requirements",
+          "title": "Requirements",
+          "start": 59,
+          "end": 81,
+          "chars": 1354
+        },
+        {
+          "anchor": "success-criteria",
+          "title": "Success Criteria",
+          "start": 82,
+          "end": 91,
+          "chars": 575
+        },
+        {
+          "anchor": "assumptions",
+          "title": "Assumptions",
+          "start": 92,
+          "end": 100,
+          "chars": 343
+        },
+        {
+          "anchor": "clarifications",
+          "title": "Clarifications",
+          "start": 101,
+          "end": 114,
+          "chars": 544
+        }
+      ]
+    },
+    {
+      "id": "plan",
+      "file": "plan.md",
+      "title": "e2b-only-runtime",
+      "chars": 5222,
+      "tokens": 2054,
+      "sections": [
+        {
+          "anchor": "intro",
+          "title": "(前言)",
+          "start": 1,
+          "end": 5,
+          "chars": 222
+        },
+        {
+          "anchor": "summary",
+          "title": "Summary",
+          "start": 6,
+          "end": 9,
+          "chars": 277
+        },
+        {
+          "anchor": "technical-context",
+          "title": "Technical Context",
+          "start": 10,
+          "end": 20,
+          "chars": 913
+        },
+        {
+          "anchor": "constitution-check",
+          "title": "Constitution Check",
+          "start": 21,
+          "end": 33,
+          "chars": 512
+        },
+        {
+          "anchor": "project-structure",
+          "title": "Project Structure",
+          "start": 34,
+          "end": 62,
+          "chars": 1654
+        },
+        {
+          "anchor": "phase-0",
+          "title": "Phase 0 研究项（已在本轮查完，结论记录在此）",
+          "start": 63,
+          "end": 71,
+          "chars": 1040
+        },
+        {
+          "anchor": "phase-1",
+          "title": "Phase 1 数据模型 / 契约",
+          "start": 72,
+          "end": 87,
+          "chars": 367
+        },
+        {
+          "anchor": "phase",
+          "title": "验证方式（每个 Phase 后立即执行）",
+          "start": 88,
+          "end": 93,
+          "chars": 230
+        }
+      ]
+    },
+    {
+      "id": "tasks",
+      "file": "tasks.md",
+      "title": "e2b-only-runtime",
+      "chars": 8960,
+      "tokens": 3341,
+      "sections": [
+        {
+          "anchor": "intro",
+          "title": "(前言)",
+          "start": 1,
+          "end": 9,
+          "chars": 235
+        },
+        {
+          "anchor": "phase-1-setup",
+          "title": "Phase 1 — Setup（无依赖，可并行）",
+          "start": 10,
+          "end": 17,
+          "chars": 545
+        },
+        {
+          "anchor": "phase-2-foundational-us1-us2-us3",
+          "title": "Phase 2 — Foundational（所有故事的前置，完成前不开工 US1/US2/US3）",
+          "start": 18,
+          "end": 30,
+          "chars": 1740
+        },
+        {
+          "anchor": "phase-3-us1-mvp-e2b",
+          "title": "Phase 3 — US1 🎯 MVP：对话与任务一律跑在 E2B 沙箱",
+          "start": 31,
+          "end": 44,
+          "chars": 1679
+        },
+        {
+          "anchor": "phase-4-us2-vm",
+          "title": "Phase 4 — US2：VM 入口不再出现",
+          "start": 45,
+          "end": 56,
+          "chars": 1252
+        },
+        {
+          "anchor": "phase-5-us3-vm",
+          "title": "Phase 5 — US3：沙箱不可用时明确失败，不回退 VM",
+          "start": 57,
+          "end": 68,
+          "chars": 1122
+        },
+        {
+          "anchor": "phase-6-vm-us1-us2-us3",
+          "title": "Phase 6 — 删除 VM 代码（US1/US2/US3 上线稳定后再做）",
+          "start": 69,
+          "end": 82,
+          "chars": 1655
+        },
+        {
+          "anchor": "sec-6",
+          "title": "需求覆盖对照",
+          "start": 83,
+          "end": 103,
+          "chars": 564
+        },
+        {
+          "anchor": "sec-7",
+          "title": "并行与依赖",
+          "start": 104,
+          "end": 109,
+          "chars": 160
+        }
+      ]
+    },
+    {
+      "id": "checklist",
+      "file": "checklist.md",
+      "title": "Verification Checklist — e2b-only-runtime",
+      "chars": 2248,
+      "tokens": 936,
+      "sections": [
+        {
+          "anchor": "intro",
+          "title": "(前言)",
+          "start": 1,
+          "end": 5,
+          "chars": 291
+        },
+        {
+          "anchor": "sec-0",
+          "title": "验收结论",
+          "start": 6,
+          "end": 15,
+          "chars": 860
+        },
+        {
+          "anchor": "sec-1",
+          "title": "复测过程中发现并已修复的缺陷",
+          "start": 16,
+          "end": 22,
+          "chars": 339
+        },
+        {
+          "anchor": "sec-2",
+          "title": "遗留 / 未验证",
+          "start": 23,
+          "end": 31,
+          "chars": 640
+        },
+        {
+          "anchor": "sec-3",
+          "title": "结论",
+          "start": 32,
+          "end": 35,
+          "chars": 114
+        }
+      ]
+    }
+  ]
+}

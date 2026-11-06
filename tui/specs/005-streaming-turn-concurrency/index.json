@@ -1,0 +1,269 @@
+{
+  "version": 1,
+  "id": "005-streaming-turn-concurrency",
+  "title": "streaming-turn-concurrency",
+  "stage": "verify",
+  "updatedAt": 1793946028266,
+  "artifacts": [
+    {
+      "id": "spec",
+      "file": "spec.md",
+      "title": "streaming-turn-concurrency",
+      "chars": 7776,
+      "tokens": 5594,
+      "sections": [
+        {
+          "anchor": "intro",
+          "title": "(前言)",
+          "start": 1,
+          "end": 10,
+          "chars": 301
+        },
+        {
+          "anchor": "user-scenarios-testing",
+          "title": "User Scenarios & Testing",
+          "start": 11,
+          "end": 84,
+          "chars": 2494
+        },
+        {
+          "anchor": "requirements",
+          "title": "Requirements",
+          "start": 85,
+          "end": 119,
+          "chars": 2177
+        },
+        {
+          "anchor": "success-criteria",
+          "title": "Success Criteria",
+          "start": 120,
+          "end": 131,
+          "chars": 659
+        },
+        {
+          "anchor": "assumptions",
+          "title": "Assumptions",
+          "start": 132,
+          "end": 144,
+          "chars": 539
+        },
+        {
+          "anchor": "clarifications",
+          "title": "Clarifications",
+          "start": 145,
+          "end": 179,
+          "chars": 1601
+        }
+      ]
+    },
+    {
+      "id": "plan",
+      "file": "plan.md",
+      "title": "streaming-turn-concurrency",
+      "chars": 5026,
+      "tokens": 2317,
+      "sections": [
+        {
+          "anchor": "intro",
+          "title": "(前言)",
+          "start": 1,
+          "end": 5,
+          "chars": 198
+        },
+        {
+          "anchor": "summary",
+          "title": "Summary",
+          "start": 6,
+          "end": 9,
+          "chars": 111
+        },
+        {
+          "anchor": "technical-context",
+          "title": "Technical Context",
+          "start": 10,
+          "end": 20,
+          "chars": 597
+        },
+        {
+          "anchor": "constitution-check",
+          "title": "Constitution Check",
+          "start": 21,
+          "end": 33,
+          "chars": 703
+        },
+        {
+          "anchor": "phase-0",
+          "title": "Phase 0 研究结论",
+          "start": 34,
+          "end": 59,
+          "chars": 1212
+        },
+        {
+          "anchor": "phase-1",
+          "title": "Phase 1 设计",
+          "start": 60,
+          "end": 112,
+          "chars": 1912
+        },
+        {
+          "anchor": "sec-5",
+          "title": "验证策略",
+          "start": 113,
+          "end": 118,
+          "chars": 287
+        }
+      ]
+    },
+    {
+      "id": "tasks",
+      "file": "tasks.md",
+      "title": "streaming-turn-concurrency",
+      "chars": 7679,
+      "tokens": 3129,
+      "sections": [
+        {
+          "anchor": "sec-0",
+          "title": "(前言)",
+          "start": 1,
+          "end": 6,
+          "chars": 204
+        },
+        {
+          "anchor": "phase-1-setup",
+          "title": "Phase 1 · Setup",
+          "start": 7,
+          "end": 11,
+          "chars": 326
+        },
+        {
+          "anchor": "phase-2-foundational",
+          "title": "Phase 2 · Foundational（所有故事共用，先做完再开故事）",
+          "start": 12,
+          "end": 21,
+          "chars": 1106
+        },
+        {
+          "anchor": "phase-3-us1-p1-mvp",
+          "title": "Phase 3 · [US1] 并发只数在途推理轮次（P1，🎯 MVP）",
+          "start": 22,
+          "end": 29,
+          "chars": 628
+        },
+        {
+          "anchor": "phase-4-us2-p1",
+          "title": "Phase 4 · [US2] 工具续写接回会话且不被饿死（P1）",
+          "start": 30,
+          "end": 37,
+          "chars": 1023
+        },
+        {
+          "anchor": "phase-5-us3-p2",
+          "title": "Phase 5 · [US3] 运营看到在途与连接两个数（P2）",
+          "start": 38,
+          "end": 44,
+          "chars": 320
+        },
+        {
+          "anchor": "phase-6-us4-p3",
+          "title": "Phase 6 · [US4] 排队与超时语义不变（P3）",
+          "start": 45,
+          "end": 51,
+          "chars": 542
+        },
+        {
+          "anchor": "phase-7",
+          "title": "Phase 7 · 收口验证",
+          "start": 52,
+          "end": 55,
+          "chars": 292
+        },
+        {
+          "anchor": "sec-8",
+          "title": "需求覆盖对照",
+          "start": 56,
+          "end": 71,
+          "chars": 630
+        },
+        {
+          "anchor": "sec-9",
+          "title": "依赖与并行",
+          "start": 72,
+          "end": 77,
+          "chars": 152
+        },
+        {
+          "anchor": "phase-4b-us5-dispatch-p1",
+          "title": "Phase 4b · [US5] 准入点下移到推理 dispatch 前（P1，追加需求）",
+          "start": 78,
+          "end": 93,
+          "chars": 2446
+        }
+      ]
+    },
+    {
+      "id": "checklist",
+      "file": "checklist.md",
+      "title": "streaming-turn-concurrency（按轮次计量）",
+      "chars": 3111,
+      "tokens": 1420,
+      "sections": [
+        {
+          "anchor": "intro",
+          "title": "(前言)",
+          "start": 1,
+          "end": 6,
+          "chars": 144
+        },
+        {
+          "anchor": "sec-0",
+          "title": "一、代码审验（已过）",
+          "start": 7,
+          "end": 15,
+          "chars": 499
+        },
+        {
+          "anchor": "sec-1",
+          "title": "二、自动门禁（已过）",
+          "start": 16,
+          "end": 24,
+          "chars": 426
+        },
+        {
+          "anchor": "sc",
+          "title": "三、SC 逐条验收",
+          "start": 25,
+          "end": 36,
+          "chars": 1054
+        },
+        {
+          "anchor": "sec-3",
+          "title": "四、真实线上复核（未部署，故仅记录基线）",
+          "start": 37,
+          "end": 42,
+          "chars": 233
+        },
+        {
+          "anchor": "sec-4",
+          "title": "五、未验证项与原因",
+          "start": 43,
+          "end": 48,
+          "chars": 289
+        },
+        {
+          "anchor": "spec",
+          "title": "六、偏离 spec 的实现",
+          "start": 49,
+          "end": 55,
+          "chars": 380
+        },
+        {
+          "anchor": "sec-6",
+          "title": "结论",
+          "start": 56,
+          "end": 59,
+          "chars": 79
+        }
+      ]
+    }
+  ]
+}
