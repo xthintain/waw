@@ -6,6 +6,8 @@ import {
   tuiCancel,
   tuiCompact,
   tuiFetchHistory,
+  tuiFetchPluginFiles,
+  tuiFetchPlugins,
   tuiFetchSessions,
   tuiGoalControl,
   tuiGoalSet,
@@ -40,6 +42,7 @@ import { emptySession, stepsForDraft } from '../fixtures'
 import { playSteps } from '../play'
 import { dispatchSlash } from '../slash/dispatch'
 import { formatGoalStatusMessage, readGoal } from '../slash/goal-store'
+import { hostSlashResources } from '../slash/live-resources'
 import { parseInvocation } from '../slash/parse'
 import { formatPlanStatusMessage, readPlan } from '../slash/plan-store'
 import { dispatchTuiSlash, TUI_SLASH_COMMANDS } from '../slash/tui-commands'
@@ -741,6 +744,47 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
           )
           return
         }
+      }
+
+      // `$` resources belong to the HOST, not to this shell: ask it for the
+      // roster before dispatching, or every `$name` answers "当前 Hub 无已安装
+      // 资源" while the host has books and plugins installed.
+      if (inv && inv.prefix === '$' && tuiLiveRef.current) {
+        const echo = inv.raw.trim() || text
+        dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+        void Promise.all([tuiFetchPlugins(), tuiFetchPluginFiles()])
+          .then(([servers, files]) => {
+            const result = dispatchSlash(inv, {
+              sessionId: session.id,
+              resources: hostSlashResources(servers, files),
+            })
+            if (result.kind === 'expand') {
+              startTui(session.id, result.prompt, staged, echo)
+              return
+            }
+            if (result.kind === 'btw') {
+              startTui(session.id, result.expanded, staged, echo)
+              return
+            }
+            if (result.kind === 'open_panel') {
+              dispatch({
+                type: 'dialog',
+                dialog: 'settings',
+                section: result.panel === 'workflows' ? '工作流' : '插件',
+              })
+              return
+            }
+            replyLocal(
+              session.id,
+              text,
+              result.kind === 'error' ? result.message : '该 $ 资源暂未接线',
+            )
+          })
+          .catch((err: unknown) => {
+            const message = err instanceof Error ? err.message : String(err)
+            replyLocal(session.id, text, `$ 命令失败：${message}`)
+          })
+        return
       }
 
       if (tuiLiveRef.current) startTui(session.id, text, staged)

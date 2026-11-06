@@ -26,9 +26,10 @@ export function loopScheduleInstruction(args: string): string {
     '最小 60 秒。若未给出间隔，询问用户，不要臆造默认值。',
     '',
     '## 行动',
-    '1. 根据间隔与提示安排周期性检查（可用 shell sleep 循环 + 监控输出）',
+    '1. 用 cmd::scheduler 登记周期任务：action=schedule、delayMs=<间隔毫秒>、intervalMs=<间隔毫秒>、task=<自包含提示>',
+    '   —— 不要用 shell sleep 等待：它阻塞本轮 run，进程退出即丢，也无法列出或取消任务。',
     '2. 立即执行一次提示内容',
-    '3. 确认间隔、停止条件、如何手动停止',
+    '3. 回报任务 id、间隔与停止条件；停止用 cmd::scheduler { action: "cancel", id: "<id>" }',
     '4. 不要在本轮内重复执行提示正文',
     '',
     '## 输入',
@@ -105,15 +106,23 @@ export function workflowUsageMessage(): string {
   ].join('\n')
 }
 
-export function skillInvokeInstruction(name: string, path?: string): string {
+/**
+ * `$` 展开文案按 TUI 内核的工具名写：web 时代的 `search_tools` / `load_tools`
+ * / `search_plugins` 在本进程里并不存在，模型照着找只会空转。技能书用
+ * `skill::read { id }` 打开——宿主给的 id 才是书本身的名字。
+ */
+export function skillInvokeInstruction(name: string, path?: string, id?: string): string {
   return [
     `# $ — 调用 Skill: ${name}`,
     '',
     path ? `Skill 路径：${path}` : '',
-    '读取并遵循该 Skill 的流程与约束，然后执行用户后续意图。',
+    id
+      ? `先用 skill::read { id: "${id}" } 读取该技能书，遵循其流程与约束。`
+      : '读取并遵循该 Skill 的流程与约束。',
+    '然后执行用户后续意图。',
     '',
-    '约束：不要调用 search_plugins 的 loadId/loadRef 仅为响应该 slash。',
-    '若相关扩展工具不可见：先 search_tools，再 load_tools 加载详情后调用；内置工具可直接使用。',
+    '约束：不要为了响应该 slash 去激活/安装插件（plugin::install、tool::load）。',
+    '若相关扩展工具不可见：先 tool::search，再 tool::load 加载详情后调用；内置工具可直接使用。',
   ]
     .filter(Boolean)
     .join('\n')
@@ -124,8 +133,8 @@ export function mcpInvokeInstruction(name: string, loaded?: boolean): string {
     `# $ — 使用 MCP: ${name}`,
     '',
     loaded ? '该 MCP 进程已激活；其工具开场可能仅在名称目录中。' : '该 MCP 当前可能尚未激活。',
-    '不要调用 search_plugins 的 loadId/loadRef 仅为响应该 slash。',
-    '若工具不在当前 tools 列表：用 search_tools 查找，再 load_tools 加载详细用法后调用。',
+    '不要为了响应该 slash 去激活/安装插件（plugin::install、tool::load）。',
+    '若工具不在当前 tools 列表：用 tool::search 查找，再 tool::load 加载详细用法后调用。',
     '用户意图见后续消息；若本条即为全部输入，询问用户具体要做什么。',
   ].join('\n')
 }
@@ -135,7 +144,7 @@ export function pluginInvokeInstruction(name: string, loaded?: boolean): string 
     `# $ — 使用插件: ${name}`,
     '',
     loaded ? '插件进程若已激活，工具可能仅在名称目录中。' : '插件可能尚未激活。',
-    '不要调用 search_plugins 的 loadId/loadRef 仅为响应该 slash。',
-    '若工具不可见：search_tools → load_tools 后再调用。',
+    '不要为了响应该 slash 去激活/安装插件（plugin::install、tool::load）。',
+    '若工具不可见：tool::search → tool::load 后再调用。',
   ].join('\n')
 }

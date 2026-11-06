@@ -224,7 +224,8 @@ function dispatchDollar(inv: SlashInvocation, ctx: DispatchContext): SlashDispat
         kind: 'expand',
         command: 'skill',
         prompt: [
-          skillInvokeInstruction(resource.name, path),
+          // A host skill book has no path: its id is what `skill::read` takes.
+          skillInvokeInstruction(resource.name, path, path ? undefined : resource.id),
           rest ? `\n## 用户附加说明\n${rest}` : '',
         ]
           .filter(Boolean)
@@ -272,7 +273,7 @@ function dispatchDollar(inv: SlashInvocation, ctx: DispatchContext): SlashDispat
         return {
           kind: 'expand',
           command: 'skill',
-          prompt: skillInvokeInstruction(byArg.name, path),
+          prompt: skillInvokeInstruction(byArg.name, path, path ? undefined : byArg.id),
           meta: { skillName: byArg.name, resourceId: byArg.id, kind: byArg.kind },
         }
       }
@@ -290,7 +291,7 @@ function dispatchDollar(inv: SlashInvocation, ctx: DispatchContext): SlashDispat
       : '当前 Hub 无已安装资源；可先到插件页安装，或输入 $skills / $mcps / $plugins 打开面板'
   return {
     kind: 'error',
-    message: `未知资源: $${name}。输入 $ 可补全 skill / MCP / 插件名。\n${hint}`,
+    message: `未知资源: $${name}。可用 /plugins 查看已安装的 skill / MCP / 插件，再直接用它们的 id 调用。\n${hint}`,
   }
 }
 
