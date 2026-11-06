@@ -5,15 +5,23 @@
  * so these routes reach it through `feed.moduleApi('spec')` and answer 503 when
  * the module is off — the same rule the scheduler routes follow. Reading is
  * deliberately separated from writing: the panel shows the map and one section,
- * and every mutation stays with the model's `spec::write` or the user's editor.
+ * and every mutation stays with the model's per-capability `spec::*` tools or the
+ * user's editor.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { sendJson } from './http-io.js'
-import type { SpecReadInput, SpecService } from '../plugins/spec/service.js'
+import type { SpecModuleApi } from '../plugins/spec/index.js'
+import type { SpecReadInput } from '../plugins/spec/service.js'
 
 export interface SpecRouteDeps {
   /** The module's api, or undefined when the module is off/absent. */
-  api: () => SpecService | undefined
+  api: () => SpecModuleApi | undefined
+  /**
+   * The LOCAL root of the conversation the panel is showing. A remote binding
+   * cannot be read from this machine, so it answers with a reason rather than
+   * listing the host's own checkout.
+   */
+  rootFor: (sessionId?: string) => { root: string } | { error: string }
   loopback: boolean
 }
 
@@ -59,9 +67,16 @@ export async function handleSpecRoutes(
     return true
   }
 
+  const where = deps.rootFor(str(url, 'sessionId'))
+  if ('error' in where) {
+    fail(res, where.error, 400)
+    return true
+  }
+  const service = api.forRoot(where.root)
+
   // ---- GET /spec/index?feature= -----------------------------------------
   if (path === '/spec/index') {
-    const result = await api.index(str(url, 'feature'))
+    const result = await service.index(str(url, 'feature'))
     if (!result.ok) {
       fail(res, result.error, 404)
       return true
@@ -75,15 +90,17 @@ export async function handleSpecRoutes(
     const input: SpecReadInput = {}
     const feature = str(url, 'feature')
     const artifact = str(url, 'artifact')
+    const file = str(url, 'file')
     const section = str(url, 'section')
     const offset = number(url, 'offset')
     const maxChars = number(url, 'maxChars')
     if (feature) input.feature = feature
     if (artifact) input.artifact = artifact
+    if (file) input.file = file
     if (section) input.section = section
     if (offset !== undefined) input.offset = offset
     if (maxChars !== undefined) input.maxChars = maxChars
-    const result = await api.read(input)
+    const result = await service.read(input)
     if (!result.ok) {
       fail(res, result.error, 404)
       return true

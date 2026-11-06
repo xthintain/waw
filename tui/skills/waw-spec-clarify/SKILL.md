@@ -39,7 +39,7 @@ spec::read { artifact: "spec", section: "success-criteria" }
 
 ## 写回
 
-在 spec 末尾追加 `## Clarifications` 一节（`spec::write { artifact:"spec", mode:"append" }`），
+在 spec 末尾追加 `## Clarifications` 一节（`spec::clarify { mode:"append", content }`），
 每条记成：
 
 ```
@@ -53,4 +53,4 @@ spec::read { artifact: "spec", section: "success-criteria" }
 
 ## 出口
 
-`stage: "plan"`；todo 完成。
+调用 `spec::clarify` 写回后 todo 完成，进入 plan。

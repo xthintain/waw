@@ -25,11 +25,11 @@ spec::read { artifact: "constitution" }
 2. **Constitution Check**：逐条对照宪法；违反项要么改设计，要么在
    `## Complexity Tracking` 写清为什么必须、更简单的方案为什么不行。门槛不过不许开工。
 3. **Phase 0 研究**：每个 `NEEDS CLARIFICATION` 变成一条研究项，查代码/文档/依赖，
-   结论写 `research.md`（每条：问题 → 结论 → 依据）。
+   结论用 `spec::research` 写进 `research.md`（每条：问题 → 结论 → 依据）。
 4. **Phase 1 设计**：
-   - 数据 → `data-model.md`（实体、字段、关系、约束、状态迁移）
-   - 对外接口 → `contracts/`（每个契约一个文件）
-   - 跑通用法 → `quickstart.md`
+   - 数据 → `spec::data-model` 写 `data-model.md`（实体、字段、关系、约束、状态迁移）
+   - 对外接口 → `spec::contracts` 写 `contracts/`（每个契约一个文件）
+   - 跑通用法 → `spec::quickstart` 写 `quickstart.md`
    - 目录落点 → `plan.md` 的 `## Project Structure`，写真实路径
 5. **复查门槛**：设计完成后按宪法再查一遍；新违反项回到步骤 2。
 
@@ -42,5 +42,5 @@ spec::read { artifact: "constitution" }
 
 ## 出口
 
-`spec::write { artifact: "plan", mode: "overwrite", content, stage: "tasks" }`；
-数据/契约/研究按需各自写入。todo 完成。
+`spec::plan { mode: "overwrite", content }`；
+数据/契约/研究/快速验证分别用 `spec::data-model` / `spec::contracts` / `spec::research` / `spec::quickstart`。todo 完成。

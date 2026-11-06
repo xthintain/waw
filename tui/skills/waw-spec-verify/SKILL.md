@@ -31,5 +31,5 @@ description: 规格阶段 verify（spec-kit）：实现后收口——对照 SC/
 
 ## 出口
 
-通过 → `spec::write { artifact: "checklist", mode: "append", stage: "verify" }` 记录结论，
+通过 → `spec::verify { mode: "overwrite", content }` 写 `verify.md` 记录结论，
 todo 完成；失败 → 新增 implement todo 并回到上一阶段。

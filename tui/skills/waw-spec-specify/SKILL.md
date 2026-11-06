@@ -35,5 +35,5 @@ description: 规格阶段 specify（spec-kit）：把需求写成可独立验收
 
 ## 出口
 
-`spec::write { artifact: "spec", mode: "overwrite", content, stage: "clarify" }`
+`spec::specify { mode: "overwrite", content }`
 （已有内容时用 section 替换，不要整篇重写）。todo 标记完成后进入 clarify。

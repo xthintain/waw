@@ -16,8 +16,8 @@ description: 规格阶段 implement（spec-kit）：按 tasks.md 逐项实现、
 ## 执行规则
 
 1. **按阶段推进**：Phase 1 → 2 → 用户故事分组；前一阶段 checkpoint 没过，不开下一阶段。
-2. **一次一项**：做完一项立刻在 `tasks.md` 把 `[ ]` 改成 `[x]`（用
-   `spec::write` 的 section 替换，或直接编辑该行），再开下一项。
+2. **一次一项**：做完一项立刻用 `spec::implement { feature, taskId }` 勾选
+   （返回剩余数量），再开下一项。
 3. **测试优先**：spec 要求测试的任务，先写测试并确认失败，再实现。
 4. **最小改动**：只改任务点名的文件；需要扩大范围时先更新 tasks.md 并说明原因。
 5. **每项可验证**：任务完成前跑对应的最小验证（单测 / 类型检查 / 手动命令），
@@ -31,4 +31,4 @@ description: 规格阶段 implement（spec-kit）：按 tasks.md 逐项实现、
 
 ## 出口
 
-tasks.md 全勾选、checkpoint 全过 → `stage: "verify"`；todo 完成。
+tasks.md 全勾选、checkpoint 全过 → 进入 verify；todo 完成。

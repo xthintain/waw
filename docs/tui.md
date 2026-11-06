@@ -263,10 +263,19 @@ specs/<NNN>-<slug>/
   （`Requirements *(mandatory)*` → `requirements`），中文标题回落到 `sec-<n>`，重名加 `-2`。
 - `spec::index` 只给**地图**：feature、stage、每个产物的 token 量、每节的锚点与字符数。
 - `spec::read` 一次给一节（可带 `offset/maxChars`，默认 32k、上限 64k，超出返回 `nextOffset`）；
-  `spec::write` 一次写一节（`replace` 需要 `section`，正文省略 `## 标题` 会沿用原标题；
-  `append` 追加到文末；`overwrite` 整篇覆盖），可顺带推进 `stage`。
+  `contracts` 是目录，要再给 `file`。
+- 写入按**能力**拆成独立工具，每个只产出一类文件：`spec::specify` / `spec::clarify`（spec.md）、
+  `spec::plan`、`spec::research`、`spec::data-model`、`spec::contracts`（`contracts/<file>.md`）、
+  `spec::quickstart`、`spec::tasks`、`spec::tests`、`spec::checklist`、`spec::analyze`（只读核对）、
+  `spec::implement`（勾选 `T###`）、`spec::verify`、`spec::constitution`。通用写工具
+  `spec::write` 已删除。
+- **调用时自动带方法书**：每个能力工具的结果第一个 block 是对应 `waw-spec-*` 的 SKILL.md 全文，
+  第二个 block 才是 JSON 结果。书取自 `<skillsDir>`（与 `skill::read` 同一份，用户改过也生效），
+  缺书时给一行警告并继续。计划/续跑提示因此不再要求先 `skill::read`。
 - 每次写入后重建索引；读取时也重扫，所以手改文件、git checkout、另一个 run 的写入都不会让模型
-  读到过期表格。
+  读到过期表格。`stage` 只前进：在 implement 阶段回改 spec 不会把 feature 拖回 `specify`。
+- 根解析：工具用会话的**本地**绑定根（`localRootFor`），不是 host 启动目录；会话绑定远端时明确
+  拒绝，而不是把规格写进本机的另一个仓库。
 
 ### 计划集成
 
@@ -284,18 +293,22 @@ specs/<NNN>-<slug>/
 | `spec-verify`    | verify    | `waw-spec-verify`    |
 
 旧计划（`clarify-scope` / `write-plan` …）继续按 `STAGE_BY_SCAFFOLD` 回落到三本阶段书，
-不需要迁移。`waw-spec-constitution` 与 `waw-spec-checklist` 不绑定 todo，按需读取。
+不需要迁移。`SPEC_TOOL_BY_SCAFFOLD` 给出每个 spec todo 对应的能力工具；续跑提示直接点名该
+工具（方法书随调用附带），不再要求 `skill::read`。`constitution` / `checklist` / `tests` /
+`contracts` 等不属于七步 todo 的产物，用各自的能力工具按需写。
 
 ### 成本
 
-新增 4 个工具（schema ≈ 1.0k tokens）、9 本方法书让 prompt 里的技能索引从 6 本 ≈ 370 tokens
-涨到 14 本 ≈ 820 tokens，另加一节 ≈ 120 tokens 的 `## 规格` 提示；合计常驻 ≈ +1.6k tokens。
-方法书正文按需读（每本 ≈ 1–2k tokens），计划/规格正文按节读——这是本移植的主要目的。
+17 个工具（schema ≈ 2.2k tokens）、19 本方法书让 prompt 里的技能索引从 6 本 ≈ 370 tokens
+涨到 19 本 ≈ 1.1k tokens，另加一节 ≈ 150 tokens 的 `## 规格` 提示；合计常驻 ≈ +3k tokens。
+方法书在**调用能力工具时**随结果注入（每本 ≈ 0.6–1.2k tokens），计划/规格正文仍按节读——
+常驻换成了随用随取。
 
 ### host 路由与 UI
 
-`GET /spec/index?feature=`、`GET /spec/read?feature=&artifact=&section=&offset=&maxChars=`
-（`host/spec-routes.ts`）：只读、仅 loopback、模块关闭时 503。桌面端 Plan 面板下半部分
+`GET /spec/index?feature=&sessionId=`、`GET /spec/read?feature=&artifact=&file=&section=&offset=&maxChars=&sessionId=`
+（`host/spec-routes.ts`）：只读、仅 loopback、模块关闭时 503；根按 `sessionId` 的本地绑定解析，
+远端绑定返回 400。桌面端 Plan 面板下半部分
 「规格索引」（`main/SpecIndex.tsx`）用它们渲染 feature → 产物 → 分节，点一节才取该节正文。
 
 ## 远端 agent（TUI host 作为控制面）

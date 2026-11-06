@@ -21,6 +21,7 @@ import {
   type WorkspaceIndex,
   featureSlug,
   isSpecStage,
+  advanceStage,
   listFeatureIds,
   nextFeatureId,
   scanFeature,
@@ -28,16 +29,20 @@ import {
   scanWorkspace,
   specPaths,
   writeFeatureIndex,
-  writeStage,
 } from './store.js'
 import { readTemplate, type TemplateName } from './templates.js'
 
 const READ_DEFAULT_CHARS = 32_000
 const READ_MAX_CHARS = 64_000
 
+/** One contract file inside `contracts/`; no separators, no traversal. */
+const CONTRACT_FILE = /^[a-z0-9][a-z0-9-]*\.md$/
+
 export interface SpecReadInput {
   feature?: string
   artifact?: string
+  /** `contracts` is a directory: name one file inside it. */
+  file?: string
   section?: string
   offset?: number
   maxChars?: number
@@ -58,6 +63,30 @@ export interface SpecCreateInput {
   stage?: string
 }
 
+export interface SpecContractInput {
+  feature?: string
+  /** File name inside `contracts/`, e.g. `http-api.md`. */
+  file: string
+  content: string
+  mode?: 'append' | 'overwrite'
+}
+
+export interface SpecTaskToggleInput {
+  feature?: string
+  /** Task id from tasks.md, e.g. `T012`. */
+  taskId: string
+  done?: boolean
+}
+
+export interface SpecAnalysisResult {
+  feature: string
+  stage: string
+  artifacts: string[]
+  requirements: { fr: number; sc: number; uncovered: string[] }
+  tasks: { total: number; open: number; ids: string[] }
+  findings: string[]
+}
+
 export type SpecResult<T> = ({ ok: true } & T) | { ok: false; error: string }
 
 export interface SpecService {
@@ -66,6 +95,17 @@ export interface SpecService {
   read(input: SpecReadInput): Promise<SpecResult<SpecReadResult>>
   write(input: SpecWriteInput): Promise<SpecResult<SpecWriteResult>>
   create(input: SpecCreateInput): Promise<SpecResult<{ feature: FeatureEntry }>>
+  writeContract(input: SpecContractInput): Promise<SpecResult<SpecWriteResult>>
+  toggleTask(input: SpecTaskToggleInput): Promise<
+    SpecResult<{
+      feature: string
+      taskId: string
+      done: boolean
+      total: number
+      remaining: number
+    }>
+  >
+  analyze(feature?: string): Promise<SpecResult<SpecAnalysisResult>>
 }
 
 export interface SpecReadResult {
@@ -181,6 +221,42 @@ export function createSpecService(workspaceRoot: string): SpecService {
       return readFileAt(paths.constitution, 'constitution', input, undefined)
     }
 
+    if (artifact.id === 'contracts') {
+      const found = await featureDir(input.feature)
+      if (!found.ok) return found
+      const dir = join(found.dir, 'contracts')
+      if (!existsSync(dir)) {
+        return { ok: false, error: 'contracts 目录不存在（先用 spec::contracts 写一个契约）' }
+      }
+      const file = String(input.file ?? '').trim()
+      if (!file) {
+        const files = (await readdir(dir)).sort()
+        const text = files.length ? files.map((name) => `- ${name}`).join('\n') : '(空目录)'
+        return {
+          ok: true,
+          feature: found.id,
+          artifact: 'contracts',
+          text,
+          chars: text.length,
+          truncated: false,
+          nextOffset: null,
+          sections: [],
+        }
+      }
+      if (!CONTRACT_FILE.test(file)) {
+        return { ok: false, error: `非法的契约文件：${file}（形如 <name>.md）` }
+      }
+      const target = join(dir, file)
+      if (!existsSync(target)) {
+        const files = (await readdir(dir)).sort()
+        return {
+          ok: false,
+          error: `契约不存在：${file}（该 feature 已有：${files.join(', ') || '无'}）`,
+        }
+      }
+      return readFileAt(target, 'contracts', input, found.id)
+    }
+
     const found = await featureDir(input.feature)
     if (!found.ok) return found
     const file = join(found.dir, `${artifact.id}.md`)
@@ -292,7 +368,7 @@ export function createSpecService(workspaceRoot: string): SpecService {
     await mkdir(found.dir, { recursive: true })
     const normalized = next.endsWith('\n') ? next : `${next}\n`
     await writeFile(file, normalized, 'utf8')
-    if (stage) await writeStage(paths.specsDir, found.id, stage)
+    if (stage) await advanceStage(paths.specsDir, found.id, stage)
     await scanWorkspace(workspaceRoot)
 
     return {
@@ -337,5 +413,131 @@ export function createSpecService(workspaceRoot: string): SpecService {
     return { ok: true, feature: entry }
   }
 
-  return { workspaceRoot, index, read, write, create }
+  async function writeContract(input: SpecContractInput): Promise<SpecResult<SpecWriteResult>> {
+    const file = String(input.file ?? '').trim()
+    if (!CONTRACT_FILE.test(file)) {
+      return { ok: false, error: `非法的契约文件：${file}（形如 <name>.md）` }
+    }
+    const content = typeof input.content === 'string' ? input.content : ''
+    if (!content.trim()) return { ok: false, error: 'content required' }
+    const found = await featureDir(input.feature)
+    if (!found.ok) return found
+    const dir = join(found.dir, 'contracts')
+    await mkdir(dir, { recursive: true })
+    const target = join(dir, file)
+    const before = existsSync(target) ? await readFile(target, 'utf8') : ''
+    const mode = input.mode ?? 'overwrite'
+    const next =
+      mode === 'append'
+        ? before
+          ? `${before.replace(/\s*$/, '')}\n\n${content.trim()}\n`
+          : `${content.trim()}\n`
+        : content
+    const normalized = next.endsWith('\n') ? next : `${next}\n`
+    await writeFile(target, normalized, 'utf8')
+    await advanceStage(paths.specsDir, found.id, 'plan')
+    await scanWorkspace(workspaceRoot)
+    return {
+      ok: true,
+      feature: found.id,
+      artifact: 'contracts',
+      file: `${found.id}/contracts/${file}`,
+      chars: normalized.length,
+      tokens: estimateTokens(normalized),
+      sections: splitSections(normalized),
+    }
+  }
+
+  async function toggleTask(input: SpecTaskToggleInput): Promise<
+    SpecResult<{
+      feature: string
+      taskId: string
+      done: boolean
+      total: number
+      remaining: number
+    }>
+  > {
+    const taskId = String(input.taskId ?? '')
+      .trim()
+      .toUpperCase()
+    if (!/^T\d{3,}$/.test(taskId)) {
+      return { ok: false, error: `非法的任务 id：${taskId}（形如 T012）` }
+    }
+    const found = await featureDir(input.feature)
+    if (!found.ok) return found
+    const file = join(found.dir, 'tasks.md')
+    if (!existsSync(file)) {
+      return { ok: false, error: 'tasks.md 不存在（先用 spec::tasks 写任务清单）' }
+    }
+    const text = await readFile(file, 'utf8')
+    const lines = text.split('\n')
+    const row = new RegExp(`^\\s*- \\[( |x|X)\\]\\s+${taskId}\\b`)
+    const at = lines.findIndex((line) => row.test(line))
+    if (at < 0) {
+      const ids = [...text.matchAll(/^\s*- \[(?: |x|X)\]\s+(T\d+)\b/gm)].map((match) => match[1])
+      return {
+        ok: false,
+        error: `tasks.md 里没有任务 ${taskId}${ids.length ? `（已有：${ids.join(', ')}）` : ''}`,
+      }
+    }
+    const done = input.done !== false
+    lines[at] = lines[at]!.replace(/\[( |x|X)\]/, done ? '[x]' : '[ ]')
+    const next = lines.join('\n')
+    await writeFile(file, next, 'utf8')
+    await advanceStage(paths.specsDir, found.id, 'implement')
+    await scanWorkspace(workspaceRoot)
+    const total = next.match(/^\s*- \[(?: |x|X)\]\s+T\d+\b/gm)?.length ?? 0
+    const remaining = next.match(/^\s*- \[ \]\s+T\d+\b/gm)?.length ?? 0
+    return { ok: true, feature: found.id, taskId, done, total, remaining }
+  }
+
+  async function analyze(feature?: string): Promise<SpecResult<SpecAnalysisResult>> {
+    const found = await featureDir(feature)
+    if (!found.ok) return found
+    const entry = await scanFeatureEntry(paths.specsDir, found.id)
+    if (!entry) return { ok: false, error: `feature 索引失败：${found.id}` }
+    const readIf = async (name: string): Promise<string> => {
+      const file = join(found.dir, name)
+      return existsSync(file) ? readFile(file, 'utf8') : ''
+    }
+    const spec = await readIf('spec.md')
+    const plan = await readIf('plan.md')
+    const tasks = await readIf('tasks.md')
+    const requirements = [
+      ...new Set([...spec.matchAll(/\b(?:FR|SC)-\d{3}\b/g)].map((match) => match[0])),
+    ]
+    const uncovered = requirements.filter((id) => !tasks.includes(id))
+    const ids = [...tasks.matchAll(/^\s*- \[(?: |x|X)\]\s+(T\d+)\b/gm)].map((match) => match[1]!)
+    const open = tasks.match(/^\s*- \[ \]\s+T\d+\b/gm)?.length ?? 0
+    const findings: string[] = []
+    if (!spec) findings.push('缺少 spec.md')
+    if (!plan) findings.push('缺少 plan.md')
+    if (!tasks) findings.push('缺少 tasks.md')
+    if (uncovered.length) findings.push(`未被任务覆盖的需求：${uncovered.join(', ')}`)
+    if (open) findings.push(`还有 ${open} 个未完成任务`)
+    return {
+      ok: true,
+      feature: found.id,
+      stage: entry.stage,
+      artifacts: entry.artifacts.map((artifact) => artifact.id),
+      requirements: {
+        fr: requirements.filter((id) => id.startsWith('FR-')).length,
+        sc: requirements.filter((id) => id.startsWith('SC-')).length,
+        uncovered,
+      },
+      tasks: { total: ids.length, open, ids },
+      findings,
+    }
+  }
+
+  return {
+    workspaceRoot,
+    index,
+    read,
+    write,
+    create,
+    writeContract,
+    toggleTask,
+    analyze,
+  }
 }

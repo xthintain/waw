@@ -14,7 +14,7 @@
  * `round - 1`; that keeps the ceilings below comparable with the web ones.
  */
 import type { Goal, GoalPursuitPhase, Plan, PlanTodo } from '../plan-goal/store.js'
-import { stageOfTodo, stageSkillId } from '../plan/stages.js'
+import { SPEC_TOOL_BY_SCAFFOLD, stageOfTodo, stageSkillId } from '../plan/stages.js'
 
 export const MAX_GOAL_ITERATIONS = 30
 export const MAX_PLAN_ITERATIONS = 40
@@ -116,7 +116,9 @@ export function buildPlanContinuationPrompt(plan: Plan): string {
       current.title,
       '</current_todo>',
       '',
-      `If you have not read this stage's book in this session, do it first: skill::read with id "${stageSkillId(current)}".`,
+      SPEC_TOOL_BY_SCAFFOLD[current.scaffoldStep]
+        ? `This todo is a spec step: call ${SPEC_TOOL_BY_SCAFFOLD[current.scaffoldStep]} — its method book (${stageSkillId(current)}) is attached to the tool result automatically.`
+        : `If you have not read this stage's book in this session, do it first: skill::read with id "${stageSkillId(current)}".`,
       'When this todo is finished, call cmd::plan::update_todo with its id and status "completed" (or "skipped").',
       'Do not work on later todos until the current one is closed. Full list lives in the Plan UI only.',
     )

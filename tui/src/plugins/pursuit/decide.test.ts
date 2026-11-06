@@ -149,6 +149,13 @@ describe('plan pursuit', () => {
     expect(prompt).toContain('"waw-stage-implement"')
   })
 
+  it('points a spec todo at the capability tool instead of skill::read', () => {
+    const p = plan([{ ...todo('a', 1, 'in_progress'), scaffoldStep: 'specify', stage: 'locate' }])
+    const prompt = buildPlanContinuationPrompt(p)
+    expect(prompt).toContain('spec::specify')
+    expect(prompt).not.toContain('skill::read with id "waw-spec-specify"')
+  })
+
   it('derives the stage for a todo written before the field existed', () => {
     const p = plan([{ ...todo('a', 1, 'in_progress'), scaffoldStep: 'fix' }])
     const prompt = buildPlanContinuationPrompt(p)

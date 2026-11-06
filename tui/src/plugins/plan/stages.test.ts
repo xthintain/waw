@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   SPEC_SKILL_BY_SCAFFOLD,
+  SPEC_TOOL_BY_SCAFFOLD,
   STAGE_BY_SCAFFOLD,
   STAGE_SKILL_IDS,
   stageOfTodo,
@@ -153,5 +154,10 @@ describe('stageOfTodo — plans that predate the field', () => {
       expect(existsSync(join(source, id, 'SKILL.md')), `${step} → ${id}`).toBe(true)
       expect(stageSkillId({ scaffoldStep: step })).toBe(id)
     }
+    // Every spec step names the capability tool that carries that book, so the
+    // continuation prompt can stop telling the model to skill::read it.
+    expect(Object.keys(SPEC_TOOL_BY_SCAFFOLD).sort()).toEqual(
+      Object.keys(SPEC_SKILL_BY_SCAFFOLD).sort(),
+    )
   })
 })

@@ -99,8 +99,10 @@ const KNOWN_ARTIFACT_ORDER = [
   'research',
   'data-model',
   'quickstart',
+  'tests',
   'tasks',
   'checklist',
+  'verify',
 ]
 
 function firstHeading(text: string): string | null {
@@ -248,6 +250,21 @@ export async function writeWorkspaceIndex(paths: SpecPaths, index: WorkspaceInde
 export async function writeStage(specsDir: string, id: string, stage: SpecStage): Promise<void> {
   const entry = await scanFeatureEntry(specsDir, id)
   if (!entry) return
+  entry.stage = stage
+  await writeFeatureIndex(specsDir, entry)
+}
+
+/**
+ * Move a feature FORWARD only.
+ *
+ * Each capability tool names the stage it belongs to, so a spec edit during
+ * implement (a correction, a later clarify answer) must not drag the feature
+ * back to `specify` and make the panel/plan believe the work restarted.
+ */
+export async function advanceStage(specsDir: string, id: string, stage: SpecStage): Promise<void> {
+  const entry = await scanFeatureEntry(specsDir, id)
+  if (!entry) return
+  if (SPEC_STAGES.indexOf(stage) <= SPEC_STAGES.indexOf(entry.stage)) return
   entry.stage = stage
   await writeFeatureIndex(specsDir, entry)
 }

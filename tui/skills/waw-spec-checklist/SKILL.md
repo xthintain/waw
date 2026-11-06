@@ -34,4 +34,4 @@ description: 规格阶段 checklist（spec-kit）：生成"需求质量"检查�
 
 ## 出口
 
-`spec::write { artifact: "checklist", mode: "overwrite", content, stage: "verify" }`；todo 完成。
+`spec::checklist { mode: "overwrite", content }`；todo 完成。

@@ -38,7 +38,8 @@ spec::index { feature }     // 看 contracts 有没有内容
 - `T###` 全局递增、不重复；`[P]` 仅当与其它任务不同文件且无依赖；
   `[USn]` 对应 spec 的用户故事。
 - 每条写**确切文件路径**，动词开头，粒度是一轮可完成、可验证的改动。
-- 测试任务：spec 明确要求测试时才加，且排在对应实现之前。
+- 测试任务：spec 明确要求测试时才加，且排在对应实现之前；用例编号来自
+  `spec::tests` 写出的 `tests.md`（先写用例，再排实现任务）。
 - 依赖关系写进描述（`依赖 T012`），不要靠顺序暗示。
 
 ## 自检
@@ -49,4 +50,4 @@ spec::index { feature }     // 看 contracts 有没有内容
 
 ## 出口
 
-`spec::write { artifact: "tasks", mode: "overwrite", content, stage: "analyze" }`；todo 完成。
+`spec::tasks { mode: "overwrite", content }`；测试用例用 `spec::tests` 单独写；todo 完成。

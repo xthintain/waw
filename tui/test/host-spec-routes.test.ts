@@ -18,10 +18,18 @@ import { createSpecService, type SpecService } from '../src/plugins/spec/service
 const servers: Server[] = []
 
 async function harness(service: SpecService | undefined, loopback = true): Promise<string> {
+  const api = service ? { forRoot: () => service } : undefined
   const server = createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://localhost')
     void (async () => {
-      if (await handleSpecRoutes(req, res, url, { api: () => service, loopback })) return
+      if (
+        await handleSpecRoutes(req, res, url, {
+          api: () => api,
+          rootFor: () => ({ root: '/tmp' }),
+          loopback,
+        })
+      )
+        return
       sendJson(res, 404, { ok: false, message: 'not found' })
     })().catch((err: unknown) => {
       sendJson(res, 500, { message: err instanceof Error ? err.message : String(err) })

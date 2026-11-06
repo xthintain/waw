@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { tuiFetchSpecIndex, tuiReadSpec } from '../agent/tui-bridge'
 import type { TuiSpecArtifact, TuiSpecFeature, TuiSpecSummary } from '../agent/tui-types'
+import { useDesktop } from '../store'
 
 /**
  * The spec-kit index, rendered from `/spec/index` on the TUI host.
  *
- * Read-only on purpose: the model writes artifacts through `spec::write` and the
- * user through an editor. This view answers "what exists, how big is it, which
+ * Read-only on purpose: the model writes artifacts through the per-capability
+ * `spec::*` tools and the user through an editor. This view answers "what
+ * exists, how big is it, which
  * sections does it have" — the same map the model gets — and opens one section
  * at a time so the panel never loads a whole plan into the page.
  */
@@ -36,6 +38,10 @@ function sizeLabel(tokens: number): string {
 }
 
 export function SpecIndex() {
+  const { state } = useDesktop()
+  // Spec artifacts belong to the conversation's own workspace. Without this the
+  // panel read the host's start directory and showed another repo's features.
+  const sessionId = state.activeSessionId
   const [features, setFeatures] = useState<TuiSpecSummary[] | null>(null)
   const [open, setOpen] = useState(false)
   const [loadedId, setLoadedId] = useState<string | null>(null)
@@ -54,15 +60,15 @@ export function SpecIndex() {
   }, [preview])
 
   const load = useCallback(async () => {
-    const index = await tuiFetchSpecIndex()
+    const index = await tuiFetchSpecIndex(undefined, sessionId)
     if (!index) {
       setFeatures([])
-      setError('宿主未连接或 spec 模块已关闭')
+      setError('宿主未连接、spec 模块已关闭，或该会话是远端工作区')
       return
     }
     setFeatures('features' in index ? index.features : [])
     setError('')
-  }, [])
+  }, [sessionId])
 
   useEffect(() => {
     if (!open) return
@@ -78,7 +84,7 @@ export function SpecIndex() {
       setPreview('')
       return
     }
-    const index = await tuiFetchSpecIndex(id)
+    const index = await tuiFetchSpecIndex(id, sessionId)
     if (!index || !('artifacts' in index)) {
       setError('读取规格索引失败')
       return
@@ -102,6 +108,7 @@ export function SpecIndex() {
       feature: loadedId,
       artifact: item.id,
       section: anchor,
+      sessionId,
     })
     if (!result) {
       setError('读取该节失败')

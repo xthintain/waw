@@ -30,7 +30,11 @@ const HUB = {} as unknown as PluginHub
 const NO_NESTED: BundledNested = async () => ({ ok: false, error: 'no kernel in this test' })
 
 /** Nothing in these fixtures reads or writes the program's directories. */
-const PATHS = { workspaceRoot: '/tmp/waw-w', configDir: '/tmp/waw-c' }
+const PATHS = {
+  workspaceRoot: '/tmp/waw-w',
+  configDir: '/tmp/waw-c',
+  skillsDir: '/tmp/waw-c/skills',
+}
 
 /** The standalone runner has no sidebar; the composition tests pass the real sink. */
 const NO_SESSION = { setTitle: () => {} }

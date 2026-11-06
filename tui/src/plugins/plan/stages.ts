@@ -39,6 +39,24 @@ export const SPEC_SKILL_BY_SCAFFOLD: Record<string, string> = {
 }
 
 /**
+ * The capability tool that carries each spec book.
+ *
+ * Since `spec::*` injects its own method book at call time, a feature todo does
+ * not need a separate `skill::read`; naming the tool is enough to tell the model
+ * where to start. Stage books (locate/implement/verify) are a different case and
+ * still come from `skill::read`.
+ */
+export const SPEC_TOOL_BY_SCAFFOLD: Record<string, string> = {
+  specify: 'spec::specify',
+  clarify: 'spec::clarify',
+  'spec-plan': 'spec::plan',
+  'spec-tasks': 'spec::tasks',
+  'spec-analyze': 'spec::analyze',
+  'spec-implement': 'spec::implement',
+  'spec-verify': 'spec::verify',
+}
+
+/**
  * Scaffold step → stage. Covers `TEMPLATES` in `tools.ts` row for row; a step
  * not listed here (a template edit that forgot this table, or a todo renamed by
  * the model) reads as locate.

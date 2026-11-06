@@ -28,6 +28,11 @@ export const BUILTIN_SKILL_IDS = [
   'waw-spec-specify',
   'waw-spec-clarify',
   'waw-spec-plan',
+  'waw-spec-research',
+  'waw-spec-data-model',
+  'waw-spec-contracts',
+  'waw-spec-quickstart',
+  'waw-spec-tests',
   'waw-spec-tasks',
   'waw-spec-analyze',
   'waw-spec-implement',
@@ -49,7 +54,7 @@ export const BUILTIN_SKILL_ID_SET: ReadonlySet<string> = new Set(BUILTIN_SKILL_I
  * source tree, and the version is not bumped between edits, so a version-keyed
  * marker would never refresh a book the user already has on disk.
  */
-export const BUILTIN_SKILLS_VERSION = 2
+export const BUILTIN_SKILLS_VERSION = 3
 
 /** One shipped book, already read and parsed. */
 export interface BuiltinBook {

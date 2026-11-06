@@ -32,4 +32,5 @@ description: 规格阶段 analyze（spec-kit）：实现前做跨产物一致性
 
 ## 出口
 
-审查结论写进 todo 的完成依据；无阻塞项 → `stage: "implement"`，todo 完成。
+先调一次 `spec::analyze { feature }` 拿机械核对结果（缺产物、未覆盖的 FR/SC、未完成任务），
+再按上面的六项补充人工审查。审查结论写进 todo 的完成依据；无阻塞项 → 进入 implement，todo 完成。

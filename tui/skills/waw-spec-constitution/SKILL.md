@@ -17,7 +17,7 @@ description: 项目宪法（spec-kit）：把不可谈判的工程原则写成�
 
 ## 写什么
 
-`spec::write { artifact: "constitution", content }`，结构固定：
+`spec::constitution { content }`，结构固定：
 
 - **Core Principles**：每条编号、一句话原则、可检查的判定方式（不是口号）。
 - **Additional Constraints**：技术/安全/合规约束。

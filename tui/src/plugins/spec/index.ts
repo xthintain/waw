@@ -1,36 +1,84 @@
 /**
- * Spec workflow (spec-kit port): `spec::*` tools + the `specs/` index.
+ * Spec workflow (spec-kit): one capability tool per artifact + its method book.
  *
  * It is a bundled mechanism rather than loose tools because it owns a workflow
  * across turns: features on disk, an artifact index rebuilt from them, and the
  * stage a feature has reached. Turning the module off hides the tools and the
  * prompt pointer; the files stay where they are.
+ *
+ * ROOT: spec files are project content, so every call resolves the conversation's
+ * own LOCAL root (`localRootFor`). The host's start directory is only the fallback
+ * for a conversation that never bound a project — it used to be the only root,
+ * which wrote specs into the program's own checkout while the model worked in a
+ * different (or remote) repository. A remote binding is refused rather than
+ * silently written to the wrong machine.
  */
+import { getRemoteWorkspace, localRootFor } from '../../agent/session-workspace.js'
+import type { ToolContext } from '../../agent/types.js'
 import type { BundledPlugin } from '../../plugin/bundled.js'
+import { readSkillFile } from '../../plugin-hub/skill-book/read.js'
 import { registerTools } from '../register-tools.js'
-import { createSpecService } from './service.js'
+import { createSpecService, type SpecService } from './service.js'
 import { SPEC_TOOL_NAMES, specTools } from './tools.js'
 
 const PROMPT_SECTION = `## 规格（spec-kit）
-做功能/计划时先 \`spec::index\` 看索引（feature、产物体量、分节锚点），再按当前阶段用 \`spec::read\` 读一节——不要整篇读。新需求用 \`spec::new\`；产物写回用 \`spec::write\`（replace/append/overwrite），写完索引自动重建。每个阶段的方法在对应的 \`waw-spec-*\` 技能书里，plan todo 的 \`skill\` 字段会指明读哪一本。`
+每个能力一个工具，调用时会自动带上对应方法书：spec::new、spec::specify、spec::clarify、spec::plan、spec::research、spec::data-model、spec::contracts、spec::quickstart、spec::tasks、spec::tests、spec::analyze、spec::checklist、spec::implement、spec::verify、spec::constitution。
+先用 \`spec::index\` 看已有 feature 与产物；读正文用 \`spec::read\`（一次一节）。不要再找 specs 目录、也不要手建——工具自己定位当前会话的工作区。`
+
+/** The module API the host's read-only /spec/* routes use. */
+export interface SpecModuleApi {
+  forRoot(root: string): SpecService
+}
 
 export const specPlugin: BundledPlugin = {
   name: 'spec',
-  summary: '规格工作流（spec-kit）：specs/ 索引 + spec::index/read/write/new',
+  summary: '规格工作流（spec-kit）：一能力一工具，自带方法书',
   factory(api, host) {
-    const service = createSpecService(host.paths.workspaceRoot)
+    const services = new Map<string, SpecService>()
+    const serviceForRoot = (root: string): SpecService => {
+      const cached = services.get(root)
+      if (cached) return cached
+      const created = createSpecService(root)
+      services.set(root, created)
+      return created
+    }
+
+    function serviceFor(
+      ctx: ToolContext,
+    ): { ok: true; service: SpecService } | { ok: false; error: string } {
+      const remote = getRemoteWorkspace(ctx.sessionId)
+      if (remote) {
+        return {
+          ok: false,
+          error: `spec 只作用于本地工作区；当前会话绑定 ssh://${remote.sshHost}${remote.root}。请在本地工作区操作，或由用户解除远端绑定。`,
+        }
+      }
+      return {
+        ok: true,
+        service: serviceForRoot(localRootFor(ctx.sessionId, host.paths.workspaceRoot)),
+      }
+    }
+
+    const method = (id: string): string | null => {
+      try {
+        return readSkillFile({ skillsDir: host.paths.skillsDir, id }).content
+      } catch {
+        return null
+      }
+    }
+
     api.modules.declare({
       id: 'spec',
       summary:
-        '规格工作流：specs/<NNN>-<slug>/ 产物与索引，按阶段读一节（spec::*）。关掉只隐藏工具与提示；已有文件保留。',
+        '规格工作流：specs/<NNN>-<slug>/ 产物与索引，按能力分工具并自动带方法书。关掉只隐藏工具与提示；已有文件保留。',
       owns: { tools: [...SPEC_TOOL_NAMES], promptSections: ['spec'] },
-      api: service,
+      api: { forRoot: serviceForRoot } satisfies SpecModuleApi,
     })
     const prompt = api.prompt.section('spec', PROMPT_SECTION)
     if (!prompt.ok) {
       throw new Error(`spec prompt section could not be installed: ${prompt.reason ?? 'unknown'}`)
     }
-    const registered = registerTools(host, specTools(service))
+    const registered = registerTools(host, specTools({ serviceFor, method }))
     if (!registered.ok) {
       throw new Error(`spec tools could not be registered: ${registered.reason ?? 'unknown'}`)
     }

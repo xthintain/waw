@@ -162,6 +162,14 @@ export interface BundledPaths {
    */
   workspaceRoot: string
   configDir: string
+  /**
+   * Where the skill books live (`TUI_CONFIG_DIR/skills` by default).
+   *
+   * A mechanism whose tool carries its method book at call time reads the SAME
+   * files `skill::read` serves, so a book the user edited is the one the model
+   * gets — not a second copy compiled into the program.
+   */
+  skillsDir: string
 }
 
 /**

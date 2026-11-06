@@ -18,7 +18,11 @@ import { TITLE_TOOL_NAME } from './tools.js'
 
 const HUB = {} as unknown as PluginHub
 const NO_NESTED: BundledNested = async () => ({ ok: false, error: 'no kernel in this test' })
-const PATHS = { workspaceRoot: '/tmp/waw-w', configDir: '/tmp/waw-c' }
+const PATHS = {
+  workspaceRoot: '/tmp/waw-w',
+  configDir: '/tmp/waw-c',
+  skillsDir: '/tmp/waw-c/skills',
+}
 const NO_SESSION = { setTitle: () => {} }
 
 function run(plugin: BundledPlugin = titlePlugin) {

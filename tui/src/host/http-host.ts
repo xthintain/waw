@@ -93,7 +93,8 @@ import { handleSpecRoutes } from './spec-routes.js'
 import { handleReportRoutes } from './report-routes.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
 import type { Scheduler } from '../agent/scheduler.js'
-import type { SpecService } from '../plugins/spec/service.js'
+import type { SpecModuleApi } from '../plugins/spec/index.js'
+import { getRemoteWorkspace, localRootFor } from '../agent/session-workspace.js'
 import { bindRemoteStatusBroadcast, handleRemoteStatusRoutes } from './remote-status-routes.js'
 import { hydrateBridgePassphrase, loadRemoteBridge } from './bridge.js'
 import type { HostDeps } from './host-deps.js'
@@ -233,10 +234,19 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 
   // ---- spec index (spec-kit) --------------------------------------------
   // Read-only: the panel shows the map and one section; writes stay with the
-  // model's `spec::write` or the user's editor.
+  // model's per-capability `spec::*` tools or the user's editor.
   if (
     await handleSpecRoutes(req, res, url, {
-      api: () => feed.moduleApi<SpecService>('spec'),
+      api: () => feed.moduleApi<SpecModuleApi>('spec'),
+      rootFor: (sessionId) => {
+        const remote = getRemoteWorkspace(sessionId)
+        if (remote) {
+          return {
+            error: `spec 只作用于本地工作区；该会话绑定 ssh://${remote.sshHost}${remote.root}`,
+          }
+        }
+        return { root: localRootFor(sessionId, workspaceRoot) }
+      },
       loopback: isLoopback(req),
     })
   ) {

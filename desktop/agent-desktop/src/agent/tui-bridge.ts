@@ -1111,8 +1111,12 @@ export async function tuiCancelSchedule(
 
 export async function tuiFetchSpecIndex(
   feature?: string,
+  sessionId?: string,
 ): Promise<TuiSpecWorkspaceIndex | TuiSpecFeature | null> {
-  const query = feature ? `?feature=${encodeURIComponent(feature)}` : ''
+  const params = new URLSearchParams()
+  if (feature) params.set('feature', feature)
+  if (sessionId) params.set('sessionId', sessionId)
+  const query = params.size > 0 ? `?${params.toString()}` : ''
   try {
     const res = await fetch(`${BASE}/spec/index${query}`)
     if (!res.ok) return null
@@ -1127,12 +1131,16 @@ export async function tuiFetchSpecIndex(
 export async function tuiReadSpec(input: {
   feature?: string
   artifact: string
+  file?: string
   section?: string
   offset?: number
   maxChars?: number
+  sessionId?: string
 }): Promise<TuiSpecReadResult | null> {
   const query = new URLSearchParams({ artifact: input.artifact })
   if (input.feature) query.set('feature', input.feature)
+  if (input.file) query.set('file', input.file)
+  if (input.sessionId) query.set('sessionId', input.sessionId)
   if (input.section) query.set('section', input.section)
   if (input.offset != null) query.set('offset', String(input.offset))
   if (input.maxChars != null) query.set('maxChars', String(input.maxChars))

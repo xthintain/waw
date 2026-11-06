@@ -158,6 +158,81 @@ describe('spec service', () => {
     expect(next.text).not.toBe(first.text)
   })
 
+  it('writes contract files and lists them back', async () => {
+    const root = workspace()
+    const service = createSpecService(root)
+    const created = await service.create({ name: 'demo' })
+    if (!created.ok) throw new Error(created.error)
+    const id = created.feature.id
+
+    const written = await service.writeContract({
+      feature: id,
+      file: 'http-api.md',
+      content: '## GET /v1/things\n\n返回列表。',
+    })
+    expect(written.ok).toBe(true)
+    expect(existsSync(join(root, `specs/${id}/contracts/http-api.md`))).toBe(true)
+
+    const list = await service.read({ feature: id, artifact: 'contracts' })
+    if (!list.ok) throw new Error(list.error)
+    expect(list.text).toContain('http-api.md')
+
+    const one = await service.read({ feature: id, artifact: 'contracts', file: 'http-api.md' })
+    if (!one.ok) throw new Error(one.error)
+    expect(one.text).toContain('GET /v1/things')
+
+    const escape = await service.writeContract({
+      feature: id,
+      file: '../evil.md',
+      content: 'x',
+    })
+    expect(escape.ok).toBe(false)
+  })
+
+  it('ticks a task, reports remaining work, and analyses coverage', async () => {
+    const service = createSpecService(workspace())
+    const created = await service.create({ name: 'demo' })
+    if (!created.ok) throw new Error(created.error)
+    const id = created.feature.id
+    await service.write({
+      feature: id,
+      artifact: 'spec',
+      mode: 'overwrite',
+      content: '# Spec\n\n## Requirements\n\n- **FR-001** MUST do A\n- **FR-002** MUST do B\n',
+    })
+    await service.write({
+      feature: id,
+      artifact: 'tasks',
+      mode: 'overwrite',
+      content: '- [ ] T001 做 A（FR-001）\n- [ ] T002 做 B（FR-002）\n',
+    })
+
+    const ticked = await service.toggleTask({ feature: id, taskId: 't001' })
+    expect(ticked.ok).toBe(true)
+    if (!ticked.ok) return
+    expect(ticked).toMatchObject({ taskId: 'T001', done: true, total: 2, remaining: 1 })
+
+    const analysis = await service.analyze(id)
+    expect(analysis.ok).toBe(true)
+    if (!analysis.ok) return
+    expect(analysis.tasks).toEqual({ total: 2, open: 1, ids: ['T001', 'T002'] })
+    expect(analysis.requirements).toMatchObject({ fr: 2, sc: 0, uncovered: [] })
+  })
+
+  it('never moves a feature backwards when an earlier artifact is edited', async () => {
+    const root = workspace()
+    const service = createSpecService(root)
+    const created = await service.create({ name: 'demo' })
+    if (!created.ok) throw new Error(created.error)
+    const id = created.feature.id
+    await service.write({ feature: id, artifact: 'plan', content: '## P\n\nx', stage: 'plan' })
+    await service.write({ feature: id, artifact: 'spec', content: '## S\n', stage: 'specify' })
+
+    const index = await service.index(id)
+    if (!index.ok || !('artifacts' in index.index)) throw new Error('no feature index')
+    expect(index.index.stage).toBe('plan')
+  })
+
   it('seeds and reads the constitution without a feature', async () => {
     const service = createSpecService(workspace())
     const read = await service.read({ artifact: 'constitution' })

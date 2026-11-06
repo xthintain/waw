@@ -627,7 +627,11 @@ export function createComposition(
     promptSections: pluginPromptSections,
     llm: () => ({ model: config.llm.model, wireFormat: config.llm.wireFormat }),
     hub: plugins,
-    paths: { workspaceRoot: config.workspaceRoot, configDir: config.configDir },
+    paths: {
+      workspaceRoot: config.workspaceRoot,
+      configDir: config.configDir,
+      skillsDir: config.skillsDir,
+    },
     nested: (input, signal) => subagentPort.run(input, signal),
     // A mechanism that calls a tool does it the way the model does — through the
     // SAME executor, so the tool-call chain, the user's blacklist and the edit
