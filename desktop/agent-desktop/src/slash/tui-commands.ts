@@ -261,9 +261,6 @@ function dispatchLiveExtra(n: string, args: string): TuiSlashResult {
       if (!question) return { kind: 'error', message: '用法: /btw <问题>' }
       return { kind: 'expand', command: 'btw', prompt: btwExpanded(question) }
     }
-    case 'explore':
-      // Bare `/explore` still opens the panel; the topic is only a prefill.
-      return { kind: 'explore', topic: args.trim() }
     case 'subagent': {
       const task = args.trim()
       if (!task) {
@@ -330,6 +327,9 @@ export function dispatchTuiSlash(
       }
       return { kind: 'workflow', action }
     }
+    case 'explore':
+      // Bare `/explore` still opens the panel; the topic is only a prefill.
+      return { kind: 'explore', topic: args.trim() }
     case 'init':
       return { kind: 'expand', command: 'init', prompt: initInstruction(args.trim()) }
     case 'config':

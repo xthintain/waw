@@ -192,9 +192,11 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 
 ## 工作方法与内置技能书
 
-**先建计划，再按三阶段推进**——这条规则写在静态 base prompt（`STAGE_METHOD_RULES`，
+**先评估任务强度，再决定是否建计划**——这条规则写在静态 base prompt（`STAGE_METHOD_RULES`，
 `agent/system-prompt.ts`），而不是某个模块的 prompt section：远程工作区的 run 只注入
-`skills` 这一节，模块 section 会被丢掉，方法段必须活下来。它由三件东西落地：
+`skills` 这一节，模块 section 会被丢掉，方法段必须活下来。问答、解释、查询与一步改动直接做；
+只有跨多步、需要记录进度/证据、可能中断后续跑的工作才建计划，并按 quick / standard / deep
+选择深度。计划一旦存在，仍按三阶段串行推进。它由三件东西落地：
 
 | 件         | 在哪                                                                               | 管什么                                                                                  |
 | ---------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -210,9 +212,19 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 
 **无计划时的非阻断提示**：plan 模块在 `toolCall` 流水线上装了一个阶段（`plugins/plan/nudge.ts`），
 文件被改（`cmd::apply_patch` / `fs::apply_patch` / `fs::write_file`）且当前没有 `active` 计划时，
-在该工具结果后追加一行 `[建议] 本次修改尚未建立计划任务；按方法先 cmd::plan::create。`
+在该工具结果后追加一行 `[建议] 这次文件改动没有建计划；如果后续还要多步推进或需要回滚，可用 cmd::plan::create 记录进度。`
 它是**建议不是闸**：结果仍然成功（不改 `isError`），每个会话最多提示一次；plan 模块关掉时
 阶段随 `owns.pipelines` 一起消失。
+
+### 正文版式
+
+正文的组织与语气由 system prompt 里的版式段决定，渲染层不做按风格改写（不碰代码块、路径与日志原文）。
+
+- `concise`（默认）：结论先行、3–5 条要点、尽量 ≤15 行。
+- `professional`：结论 / 依据 / 做法 / 风险分层，结论带 `file:line`、命令或指标。
+- `cute`：温和短句、少量语气词，每节最多一个表情；代码与路径保持原样。
+
+默认值取 `config.json` 的 `outputStyle`（`WAW_OUTPUT_STYLE` 优先；非法值回落到 `concise`）；用户在对话里明确点名版式时覆盖默认值。版式只改变组织与语气，三要素总结、工具纪律与事实准确性不变。
 
 ### 内置技能书
 
@@ -225,6 +237,7 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 | `waw-stage-locate`    | 定位：目标/非目标、验收标准、影响面、证据；本阶段不改实现代码                                                             |
 | `waw-stage-implement` | 实现：入口条件、方案取舍、最小改动、每步可验证                                                                            |
 | `waw-stage-verify`    | 复核：代码审验（diff/边界/分层/lint+test）+ 真实 run 复核                                                                 |
+| `waw-playbook-*`      | 任务链路：接手/排障/交付/深水区/建规格/复核发布/复盘/编排，见下节                                                         |
 | `waw-spec-*`          | spec-kit 各阶段方法（constitution / specify / clarify / plan / tasks / analyze / implement / checklist / verify），见下节 |
 
 它们以 Markdown 随包发布（`tui/skills/`，`tsc` 不复制，靠 `package.json` 向上定位），启动时由
@@ -237,6 +250,37 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 - 内置书**不能卸载**（`removeServer` 拒绝，`installSkill` 也拒绝装到这些 id 上），只能用 `d` 关掉；关掉的书照常播种与声明，只是不再出现在 prompt 索引里。
 
 播种失败（源目录缺失、技能目录不可写）只跳过那一本，不阻断启动。
+
+### 任务链路与 playbook
+
+阶段书回答「当前 todo 怎么做」，但不回答更前置的问题：**用户这句话属于哪条链路、先做什么、什么算完成**。这一层由 `TASK_CHAIN_ROUTER_RULES`（`agent/system-prompt.ts`，插在 `STAGE_METHOD_RULES` 之前）负责：先判定意图，再决定 `cmd::plan::create` 的 kind/weight 与第一步，并把链路细节交给对应 playbook。
+
+路由器只放约 12 行映射，不抄步骤；8 本 `waw-playbook-*` 按需读取：
+
+| id                            | 覆盖                                               |
+| ----------------------------- | -------------------------------------------------- |
+| `waw-playbook-onboard`        | 接手既有项目、影响面/调用链查询（本链路不改实现）  |
+| `waw-playbook-diagnose`       | 复现 → 根因 → 修复 → 回归；线上/性能/构建/兼容变体 |
+| `waw-playbook-deliver`        | quick 三步、feature + spec-kit、测试先行           |
+| `waw-playbook-deep-change`    | 协议/数据/发布/不可逆与架构迁移：影响面、回滚演练  |
+| `waw-playbook-build-spec`     | 新项目骨架、完整 spec、宪法原则、外部调研          |
+| `waw-playbook-verify-release` | diff 审验、真实入口冒烟、发布/灰度/回滚            |
+| `waw-playbook-observe`        | 事故复盘、文档同步、记忆沉淀、展示汇报             |
+| `waw-playbook-orchestrate`    | 子代理、后台任务、定时、工作流、浏览器/远端/插件   |
+
+- 8 本追加在 `BUILTIN_SKILL_IDS` **末尾**（阶段书之后），因此不挤占 prompt 索引的 25 本上限；它们由路由器按 id 点名，`skill::read` 仍可读，索引尾部显示「另有 N 个已安装 skill 未列出」。
+- `summaryForModel` 的计划摘要新增 `playbook` 字段（`plugins/plan/playbooks.ts` 按 kind/weight 派生，不落盘、不改协议）：
+
+  | kind/weight      | playbook                   |
+  | ---------------- | -------------------------- |
+  | 任意 quick       | `waw-playbook-deliver`     |
+  | problem/*        | `waw-playbook-diagnose`    |
+  | project/deep     | `waw-playbook-deep-change` |
+  | project/standard | `waw-playbook-build-spec`  |
+  | feature/deep     | `waw-playbook-deep-change` |
+  | feature/standard | `waw-playbook-deliver`     |
+
+  模型在每次 `cmd::plan::*` 返回时都能看到本计划的主链路书，不必记忆映射表；先读 playbook 定路线，再按 `currentTodo.skill` 读当前阶段书。
 
 ## 规格工作流（spec-kit 移植）
 

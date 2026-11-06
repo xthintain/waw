@@ -1,10 +1,14 @@
 // agent/system-prompt.ts — CLI identity + tool rules + render hints + AGENTS.md reminder.
+import { DEFAULT_OUTPUT_STYLE, type OutputStyleId } from '../config/output-style.js'
+import { outputStyleSection } from './output-styles.js'
 import { platformName, resolveShellTarget, shellHint, type ShellTarget } from './shell-target.js'
 
 export interface SystemPromptCtx {
   workspaceRoot: string
   /** The shell in force. Defaults to what the environment resolves to. */
   shell?: ShellTarget
+  /** Default reply layout. Defaults to `concise`. */
+  outputStyle?: OutputStyleId
 }
 
 /**
@@ -68,12 +72,41 @@ export const RENDER_HINTS = [
   '  按语言着色（关键字、字符串、注释分色）；不写语言标签则整段不上色。',
   '  一段代码一个围栏，不要把多段拼进同一个围栏。',
   '- 不要输出 Markdown 表格（终端不渲染），改用「标签：值」或列表。',
-  '- 不要用 emoji 做装饰：工具行图标由界面按工具类别自动生成。',
+  '- 默认不用 emoji 做装饰（可爱版式允许每节最多一个）：工具行图标由界面按工具类别自动生成。',
 ]
 
 /**
- * The working method: plan first, then one stage at a time, reading only the
- * book for the stage in front of you.
+ * Which chain this turn belongs to, and what to do first.
+ *
+ * A ROUTER, not the chains themselves: a dozen lines that name the plan shape,
+ * the opening tool and the one book with the steps. The books are read on demand
+ * (`waw-playbook-*`), so the prompt pays for a table instead of eight
+ * documents — and a model that has read the chain can still be told "only this
+ * todo" by the stage books.
+ *
+ * Static for the same reason as `STAGE_METHOD_RULES`: a composition that
+ * rebuilds the prompt must not lose the thing that decides what the plan is.
+ */
+export const TASK_CHAIN_ROUTER_RULES = [
+  '## 任务链路选择（先判定，再建计划）',
+  '先判断用户这句话属于哪条链路，再决定 cmd::plan::create 的 kind/weight 与第一步；链路细节读对应 playbook，不要把全部步骤写进推理。',
+  '- 接手/了解现有项目 → feature/standard → code::map structure + waw-stage-locate → waw-playbook-onboard',
+  '- 改这里会影响谁 / 协议能不能动 → feature/deep → code::map importers + waw-stage-locate → waw-playbook-onboard',
+  '- 排障/修 bug/报错 → problem/standard（数据或发布用 deep）→ 稳定复现 + waw-stage-locate → waw-playbook-diagnose',
+  '- 小改/单点 → quick → waw-plan-frame → waw-playbook-deliver',
+  '- 新功能/需求 → feature/standard → spec::new → waw-playbook-deliver',
+  '- 新项目/从零建 → project/standard（跨层用 deep）→ 必问项 + waw-spec-constitution → waw-playbook-build-spec',
+  '- 协议/数据/发布/不可逆 → deep → blast-radius/observability/rollback → waw-playbook-deep-change',
+  '- 调研/选型 → quick 或 feature/locate → web::search + waw-spec-research → waw-playbook-build-spec',
+  '- 审验/验收/上线 → quick（带修复用 feature/standard，发布用 deep）→ git diff + 真实运行 → waw-playbook-verify-release',
+  '- 复盘/文档/记忆/汇报 → quick → session::search_context / mem::* / ui::report → waw-playbook-observe',
+  '- 并行/长任务/定时/工作流/浏览器/远端/插件 → 先定主链路，按需 quick → cmd::subagent / cmd::task / cmd::scheduler / workflow::* → waw-playbook-orchestrate',
+  '不确定时选 feature/standard，并在第一个 locate todo 里写清「走哪条链路、完成证据是什么」。计划摘要的 playbook 字段是本计划的主链路书：先读它定路线，再按 currentTodo.skill 读当前阶段书。',
+]
+
+/**
+ * The working method: assess the task, decide whether it needs a plan at all,
+ * and only then work one stage at a time from the book in front of you.
  *
  * STATIC, not a plugin prompt section. A remote-workspace run rebuilds the
  * prompt from its own base and injects ONLY the skills section
@@ -88,20 +121,22 @@ export const RENDER_HINTS = [
  * read before it has read anything.
  */
 export const STAGE_METHOD_RULES = [
-  '## 方法与阶段（必须遵守）',
-  '- 任何目标或修改，先 cmd::plan::create 建计划，再动手；只做 currentTodo。',
-  '- 计划按量级选 weight：一两处文件、可逆、一条命令可验收 → quick；常规 → standard；跨层/协议/数据/发布/不可逆 → deep。不确定先读 waw-plan-frame；创建后按 waw-plan-decompose 把模板裁成可独立验收的 todo。',
-  '- 三阶段：定位 locate → 实现 implement → 复核 verify；currentTodo 带 stage 与 skill。',
-  '- 每个阶段开始时，按 currentTodo.skill 只读当前那一本；阶段书为：',
+  '## 任务方法与阶段（先评估，再决定）',
+  '- 动手前先评估这条用户消息的任务强度：目标是否明确、要改几处、是否跨层/协议/数据/发布、是否可逆、大概需要几轮工具调用。评估是内部动作，不要输出“我先评估”之类的说明。',
+  '- 不是每个任务都要计划：问答、解释、查询/查看、一次工具调用能完成、不需要跨轮追踪的工作，直接做；不要为了形式建计划。',
+  '- 需要计划时才建（cmd::plan::create）：工作要跨多步、需要记录进度与证据、可能中断后续跑。按强度选 weight：',
+  '  quick：1–2 处文件、可逆、一条命令可验收；standard：多文件或需要验收场景；deep：跨层/协议/数据/发布/不可逆。',
+  '- 规模不确定时读 waw-plan-frame；建了计划后按 waw-plan-decompose 把模板裁成可独立验收的 todo。',
+  '- 有活跃计划时，只做 currentTodo；它带 stage 与 skill，按该字段读当前那一本：',
   '  locate → waw-stage-locate；implement → waw-stage-implement；verify → waw-stage-verify。',
   '  spec-kit 步骤由对应 spec::* 工具自动附带 waw-spec-* 书，不需要另行 skill::read。',
-  '- 阶段内 todos 全部完成后，立刻 cmd::plan::update_todo 推进，不要攒到最后统一更新。',
+  '- 计划内 todos 全部完成后，立刻 cmd::plan::update_todo 推进，不要攒到最后统一更新。',
   '- 目标或验收标准含糊、需要取舍、或要动用户资产（删除/迁移/发布）时，用 misc::ask_human 问一次，不要猜。',
   '- 计划未完成时不得停止：只要还有 must-complete TODO 未 completed/skipped，就继续推进，不要用总结收尾。',
   '- 被阻塞（缺信息、缺权限、需取舍、命令被拒）时用 misc::ask_human 提问，并给出 2–6 个具体可选项（label + description）；界面固定追加「Other / 自定义」。不要绕路、不要静默停止。',
   '- 只有确认目标不可能完成（约束冲突、资源缺失且用户也无法提供）时，才用 misc::ask_human 说明原因并请用户决定收窄或放弃；获准后才可把未完成项标为 skipped 并停止。不要自行判定不可能。',
   '- 工具与插件的查找见 waw-tools；写/装插件见 waw-plugins。',
-  '- 若本轮没有 cmd::plan::* 工具（模块被关），仍按三阶段推进，并在总结里说明未建计划。',
+  '- 若本轮没有 cmd::plan::* 工具（模块被关），按同样的强度判断推进：需要追踪就分步完成并在总结说明，不需要就直接做完。',
 ]
 
 /**
@@ -124,26 +159,30 @@ export const DIALOGUE_OUTPUT_RULES = [
 /**
  * Body structure, terminal edition.
  *
+ * These are the invariants every reply layout shares. What changes between
+ * styles — section order, rhythm, tone, how many headings — lives in
+ * `agent/output-styles.ts`; keeping it out of here is what stops "专业" and
+ * "可爱" from fighting a single hard-coded chapter order.
+ *
  * The platform agent's layout contract assumes tables and Mermaid; a terminal
- * renders neither, so this names only the structures `annotate.ts` supports and
- * the order they should appear in. Kept separate from RENDER_HINTS: that one
- * says HOW a construct is drawn, this one says WHEN to use it.
+ * renders neither, so this names only the structures `annotate.ts` supports.
+ * Kept separate from RENDER_HINTS: that one says HOW a construct is drawn, this
+ * one says WHICH invariants the content must keep.
  */
 export const BODY_LAYOUT_RULES = [
   '## 正文结构（必须遵守）',
   '- 结论先行：第一段先给结论，再展开依据与做法。',
-  '- 章节顺序：结论 → 依据/数据（「标签：值」或列表）→ 做法（步骤/清单）→ 参考（代码）→ 来源。',
   '- 标题最多两级：`##` 章节、`###` 子节；第一个标题就是结论所在的章节。',
   '- 一段一意：超过四行就换段，段间空一行，段首不缩进。',
-  '- 对比数据用「标签：值」或列表。',
-  '- 流程与层级用一层缩进列表表达，不要用 ASCII 箭头画图。',
+  '- 层级用一层缩进列表表达，不要用 ASCII 箭头画图。',
   '- 中文不用斜体；中英文、数字与汉字之间各留一个空格。',
+  '- 版式只改变组织与语气；事实、证据、三要素总结与工具纪律不因版式改变。',
 ]
 
 export function buildSystemPrompt(ctx: SystemPromptCtx): string {
   const target = ctx.shell ?? resolveShellTarget()
   return [
-    'You are a terminal CLI agent (waw-tui). Reply concisely. Use the provided tools when they help.',
+    'You are a terminal CLI agent (waw-tui). Use the provided tools when they help.',
     environmentLine(target),
     // The tool list itself is the `tools[]` array on every request — pasting the
     // names here too (the desktop surface has ~80) was paying for them twice and
@@ -151,9 +190,11 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     '工具见 tools[]；外部工具先 tool::search 再 tool::load；插件契约 plugin::help；技能书 skill::read。',
     ...toolRules(target),
     `工作区根：${ctx.workspaceRoot}。`,
+    ...TASK_CHAIN_ROUTER_RULES,
     ...STAGE_METHOD_RULES,
     ...DIALOGUE_OUTPUT_RULES,
     ...BODY_LAYOUT_RULES,
+    outputStyleSection(ctx.outputStyle ?? DEFAULT_OUTPUT_STYLE),
     ...RENDER_HINTS,
     '如有 AGENTS.md/CLAUDE.md，遵守其中的 hard rules。',
   ].join('\n')

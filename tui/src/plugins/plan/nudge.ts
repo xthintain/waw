@@ -1,10 +1,11 @@
 /**
  * The one-line reminder that fires when a file changes without an active plan.
  *
- * The method says "plan first"; a prompt rule alone is advice. This is the
- * cheapest way to make the omission VISIBLE at the exact moment it matters —
- * without turning the rule into a gate, which would block work the user asked
- * for because the model forgot a bookkeeping step.
+ * The method asks the model to JUDGE whether a task needs a plan; a one-shot
+ * edit may legitimately have none. This hint is the cheapest way to make the
+ * omission visible if the work turns out to be multi-step — without turning
+ * planning into a gate, which would block work the user asked for because the
+ * model forgot a bookkeeping step.
  *
  * Non-blocking by construction: the call has already run, its result is only
  * annotated, `isError` is never set, and the hint fires at most ONCE per session
@@ -33,7 +34,8 @@ const MUTATING_FILE_TOOLS: ReadonlySet<string> = new Set([
   'fs::create_file',
 ])
 
-export const NO_PLAN_HINT = '[建议] 本次修改尚未建立计划任务；按方法先 cmd::plan::create。'
+export const NO_PLAN_HINT =
+  '[建议] 这次文件改动没有建计划；如果后续还要多步推进或需要回滚，可用 cmd::plan::create 记录进度。'
 
 export interface PlanNudge {
   stage: ChainStage<ToolCall, Promise<CallToolResult>>

@@ -55,9 +55,37 @@ describe('buildSystemPrompt', () => {
     expect(p.match(/Markdown 表格/g) ?? []).toHaveLength(1)
   })
 
-  it('states the plan-first method and names exactly one book per stage', () => {
+  it('injects the configured reply style and a catalogue of the others', () => {
+    const concise = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(concise).toContain('正文版式（当前：简洁）')
+    expect(concise).toContain('专业：')
+    expect(concise).toContain('可爱：')
+    // Naming a style in the turn overrides the configured default.
+    expect(concise).toContain('用户本轮明确点名版式')
+
+    const pro = buildSystemPrompt({ workspaceRoot: '/ws', outputStyle: 'professional' })
+    expect(pro).toContain('正文版式（当前：专业）')
+    expect(pro).toContain('可归档')
+
+    const cute = buildSystemPrompt({ workspaceRoot: '/ws', outputStyle: 'cute' })
+    expect(cute).toContain('正文版式（当前：可爱）')
+    expect(cute).toContain('表情')
+
+    // Shared invariants survive every style.
+    for (const p of [concise, pro, cute]) {
+      expect(p).toContain('结论先行')
+      expect(p).toContain('三要素')
+    }
+  })
+
+  it('lets the model decide whether a plan is warranted, and names one book per stage', () => {
     const p = buildSystemPrompt({ workspaceRoot: '/ws' })
     expect(p).toContain('cmd::plan::create')
+    // Planning is a judgement, not an entrance fee: simple work must be allowed
+    // to run without one, and the old unconditional rule must be gone.
+    expect(p).toContain('不是每个任务都要计划')
+    expect(p).toContain('直接做')
+    expect(p).not.toContain('任何目标或修改，先 cmd::plan::create')
     expect(p).toContain('只做 currentTodo')
     expect(p).toContain('waw-stage-locate')
     expect(p).toContain('waw-stage-implement')
@@ -72,6 +100,33 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('立刻 cmd::plan::update_todo')
     // The method must survive a composition with the plan module switched off.
     expect(p).toContain('若本轮没有 cmd::plan::* 工具')
+  })
+
+  it('routes the turn to a task chain before the plan method', () => {
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(p).toContain('任务链路选择')
+    // The router is only useful if it names the book to read; a vague pointer
+    // leaves the model to invent the steps.
+    for (const id of [
+      'waw-playbook-onboard',
+      'waw-playbook-diagnose',
+      'waw-playbook-deliver',
+      'waw-playbook-deep-change',
+      'waw-playbook-build-spec',
+      'waw-playbook-verify-release',
+      'waw-playbook-observe',
+      'waw-playbook-orchestrate',
+    ]) {
+      expect(p, id).toContain(id)
+    }
+    // Router first, method second: choosing the chain is what decides the plan
+    // kind/weight the method then executes.
+    expect(p.indexOf('任务链路选择')).toBeLessThan(p.indexOf('方法与阶段'))
+    // The four common shapes must be reachable without opening a book.
+    expect(p).toContain('problem/standard')
+    expect(p).toContain('feature/standard')
+    expect(p).toContain('quick')
+    expect(p).toContain('deep')
   })
 
   it('points at the plugin and skill entry points without pasting their catalogues', () => {
@@ -148,6 +203,8 @@ describe('render hints ↔ annotate contract', () => {
     expect(text).toContain('一次回答最多一个提醒块')
     expect(text).toContain('一次最多一根')
     expect(text).toContain('不要嵌套')
-    expect(text).toContain('不要用 emoji 做装饰')
+    expect(text).toContain('默认不用 emoji 做装饰')
+    // The one exception is scoped to the cute layout, not a free pass.
+    expect(text).toContain('可爱版式允许每节最多一个')
   })
 })

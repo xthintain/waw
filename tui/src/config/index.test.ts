@@ -18,6 +18,22 @@ describe('loadConfig', () => {
     expect(cfg.toolBlacklist).toEqual([])
   })
 
+  it('defaults the reply style to concise and reads file / env overrides', () => {
+    expect(loadConfig({}, tmpdir()).outputStyle).toBe('concise')
+
+    const dir = join(tmpdir(), `tui-style-${Date.now()}`)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ outputStyle: 'cute' }))
+    expect(loadConfig({}, dir).outputStyle).toBe('cute')
+    // A valid env value wins over the file.
+    expect(loadConfig({ WAW_OUTPUT_STYLE: 'professional' }, dir).outputStyle).toBe('professional')
+
+    // Unknown words fall through instead of breaking boot.
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ outputStyle: 'nonsense' }))
+    expect(loadConfig({}, dir).outputStyle).toBe('concise')
+    expect(loadConfig({ WAW_OUTPUT_STYLE: 'nonsense' }, dir).outputStyle).toBe('concise')
+  })
+
   it('puts skill books beside plugins.json unless WAW_TUI_SKILLS_DIR says otherwise', () => {
     const dir = tmpdir()
     expect(loadConfig({}, dir).skillsDir).toBe(join(dir, 'skills'))

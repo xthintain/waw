@@ -534,6 +534,7 @@ export function createComposition(
       const basePrompt = buildSystemPrompt({
         workspaceRoot,
         shell: resolveShellTarget(),
+        outputStyle: config.outputStyle,
       })
       const systemPrompt = input.system?.trim()
         ? `${basePrompt}\n\n${input.system.trim()}`
@@ -695,10 +696,11 @@ export function createComposition(
   // The shell is resolved once, here, and handed to both the prompt and the tool
   // description — the two places the model learns what syntax to write. Reading it
   // separately in each is how they came to disagree with the shell that actually ran.
-  const systemPrompt = buildSystemPrompt({
-    workspaceRoot: config.workspaceRoot,
-    shell: resolveShellTarget(),
-  })
+  //
+  // The BASE prompt itself is built per run in `composePrompt`, not cached here:
+  // `outputStyle` can change through `/reconfigure`, and a cached string would
+  // keep sending the old layout until the kernel was rebuilt.
+
   // Through the PROMPT PIPELINE, so a plugin can add or drop sections and the
   // `prompt` module's switch still means something: with it off the project block
   // (AGENTS.md / CLAUDE.md) is not injected and the model sees only the base
@@ -739,13 +741,11 @@ export function createComposition(
     // The base prompt carries the workspace and shell the model should assume.
     // Building it with the LOCAL config root while tools run remotely — or in
     // another project — made the model pass paths that its own tools rejected.
-    const basePrompt =
-      effectiveRoot === config.workspaceRoot
-        ? systemPrompt
-        : buildSystemPrompt({
-            workspaceRoot: effectiveRoot,
-            shell: resolveShellTarget(),
-          })
+    const basePrompt = buildSystemPrompt({
+      workspaceRoot: effectiveRoot,
+      shell: resolveShellTarget(),
+      outputStyle: config.outputStyle,
+    })
     // Skills are local resources: `skill::read` runs here even when the shell
     // and filesystem tools execute on a remote host, so the index stays.
     const skills = remote ? formatSkillPromptSection(plugins.status()) : ''
