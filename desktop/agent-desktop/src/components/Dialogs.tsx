@@ -2,8 +2,6 @@ import { useState } from 'react'
 import { tuiUpsertProject } from '../agent/tui-bridge'
 import { emptySession, makeProject } from '../fixtures'
 import { ModelPickerDialog } from '../main/ModelPicker'
-import { ScheduledTasks } from '../main/ScheduledTasks'
-import { TasksPanel } from '../main/TasksPanel'
 import { setLastBrowseDir } from '../shell/pick-directory'
 import { useDesktop } from '../store'
 import { UiSlot } from '../plugin/UiSlot'
@@ -18,7 +16,6 @@ export function Dialogs() {
   const wide = state.dialog === 'settings'
   const modelWide = state.dialog === 'model'
   const remoteWide = state.dialog === 'remote'
-  const tasksWide = state.dialog === 'tasks'
 
   return (
     <UiSlot id="dialogs">
@@ -36,11 +33,9 @@ export function Dialogs() {
               className={
                 wide
                   ? 'settings-wrap'
-                  : tasksWide
-                    ? 'modal tasks-modal'
-                    : modelWide || remoteWide
-                      ? 'modal model-modal remote-modal'
-                      : 'modal'
+                  : modelWide || remoteWide
+                    ? 'modal model-modal remote-modal'
+                    : 'modal'
               }
               role="dialog"
               aria-modal="true"
@@ -66,12 +61,6 @@ export function Dialogs() {
               {state.dialog === 'remote' ? (
                 <UiSlot id="dialog.remote">
                   <RemoteProjectDialog />
-                </UiSlot>
-              ) : null}
-              {state.dialog === 'tasks' ? (
-                <UiSlot id="dialog.tasks">
-                  <TasksPanel />
-                  <ScheduledTasks />
                 </UiSlot>
               ) : null}
             </div>

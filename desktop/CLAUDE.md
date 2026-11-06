@@ -43,7 +43,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## desktop/agent-desktop
 
-纯 UI 壳：无 host 时走 `src/fixtures.ts` + `src/play.ts` demo 回放；**运行时后端 = TUI `kernelFeed`**（`tui/src/host/http-host.ts` :5191，Vite 代理 `/tui-host`），不连 gateway chat。两种模式——标准：工作区 + 会话列表 + 工具卡；专注：左 1/6 聊天 + 右侧「代码更改 / 控制台」两块（补丁由 TUI 宿主随 apply-patch 工具块带来；控制台列本会话工具调用。浏览器 / 模型设计页签无数据源，已连同组件与 `stage.browser` `stage.model` 槽位删除）。计划见 `docs/plans/agent-desktop-tui-backend.md`。
+纯 UI 壳：无 host 时走 `src/fixtures.ts` + `src/play.ts` demo 回放；**运行时后端 = TUI `kernelFeed`**（`tui/src/host/http-host.ts` :5191，Vite 代理 `/tui-host`），不连 gateway chat。两种模式——标准：工作区 + 会话列表 + 工具卡；聊天卡片内是 `.chat-body` 一行：正文列（`.chat-column`，内部 container，输入框按列宽换行）+ 右侧面板，汇报窗格（`.report-pane`）在前、任务面板（`.tasks-dock`，`--tasks-dock-width`，可开关）在后，两者并存时任务栏自动收窄；专注：左 1/6 聊天 + 右侧「代码更改 / 控制台 / 任务」三页（补丁由 TUI 宿主随 apply-patch 工具块带来；控制台列本会话工具调用。浏览器 / 模型设计页签无数据源，已连同组件与 `stage.browser` `stage.model` 槽位删除）。计划见 `docs/plans/agent-desktop-tui-backend.md`。
 
 **插件双运行时（对齐 TUI）**：同一 `*.plugin.mjs` 在 **tui-host**（`tools`/`modules`/`servers`）与 **浏览器**（`ui`/`extras`：mount + backgrounds/command/settingsSection）各 eval 一次，用 `api.capabilities` 分支。Host：`tui/src/host/session.ts` `loadPlugins` + `GET /plugin-files` `/plugin-source/:name` `POST /plugins/control`。FE：`src/plugin/backend/`（DOM UI kit + host 源优先）。安装目录 `~/.waw/tui/plugins/` 或 bundled `src/plugins/`；演示 `remote-agent.plugin.mjs`。契约见 `design/plugin-interfaces.md`。
 
@@ -68,7 +68,7 @@ pnpm test                         # vitest run（src/**/*.test.ts，node 环境�
 
 `design/` 存界面稿与 `design/live-vs-design.md`（设计 vs 实现核对报告，含几何越界检查方法）；改 UI 后按该报告方法复核。
 
-**样式按布局拆分**：`src/styles.css` / `src/overlays.css` 只是 `@import` 入口，规则分别在 `src/styles/`（主壳：`base` `app-shell` `sidebar` `chat` `composer` `dialogs` …）与 `src/overlays/`（浮层：`command-palette` `settings-*` `model-hub` `hitl` `remote` …），一个界面区块一个文件。入口只负责顺序（主壳 → 浮层 → `sidebar/focus.css` → `shell/shell.css`）；搬迁/拆分不得改选择器、类名、CSS 变量和先后顺序 —— 插件 CSS 覆盖与壁纸主题依赖这些。分类与命名的总规则见根 `CLAUDE.md`「文件命名与目录分类」。
+**样式按布局拆分**：`src/styles.css` / `src/overlays.css` 只是 `@import` 入口，规则分别在 `src/styles/`（主壳：`base` `app-shell` `sidebar` `chat` `composer` `dialogs` …）与 `src/overlays/`（浮层：`command-palette` `settings-*` `model-hub` `hitl` `remote` …），一个界面区块一个文件。入口只负责顺序（主壳 → 浮层 → `sidebar/focus.css` → `shell/shell.css`）；搬迁/拆分不得改选择器、类名、CSS 变量和先后顺序 —— 插件 CSS 覆盖与壁纸主题依赖这些。任务面板属于主壳区块（`src/styles/tasks-panel.css`、`scheduled-tasks.css`），标准模式是聊天卡片的右侧分栏、专注模式是 Stage 的 `tasks` 页，不放进 `overlays/`；新增 UI 的颜色一律用 `styles/base.css` 的公开变量，便于壁纸主题与插件直接覆盖。分类与命名的总规则见根 `CLAUDE.md`「文件命名与目录分类」。
 
 **状态按职责拆分**：`src/store.tsx` 只做导出面，实现在 `src/store/`——`actions`（Action 联合）、`reducer`（纯 reducer）、`state`（初始值/派生查询）、`usage`（用量记账）、`session-mutations`（会话变更与注记）、`provider`（React 上下文）、`api`（宿主调用）。新增状态逻辑先想清归属，不要回填成 `store/helpers.ts` 这类无主文件。模型目录与设置面板的纯逻辑同理放在 `src/llm/`（`model-auto` `format` `defaults`）与 `src/settings/`（`panel-geometry` `panel-rect-store` `app-settings`），各自带同目录单测。
 

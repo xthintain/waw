@@ -13,6 +13,12 @@
   padding-right: 60px;
 }
 
+/* 任务面板占住右列（挂在 .chat-body 里）时，子会话方块栏退到分隔线左侧，
+   不压在面板上。 */
+.chat-page:has(.tasks-dock) .parallel-rail {
+  right: calc(var(--tasks-dock-width) + var(--chat-pad-inline, 18px) + 8px);
+}
+
 .parallel-rail {
   position: absolute;
   top: 118px;

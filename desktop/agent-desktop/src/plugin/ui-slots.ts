@@ -52,6 +52,8 @@ export const UI_SLOT_IDS = [
   'chat.goal',
   'chat.plan',
   'chat.tasks',
+  // 标准模式右侧的任务分栏（打开时才有内容）
+  'chat.tasks-panel',
   'chat.log',
   'chat.jump',
   'chat.run-status',
@@ -84,6 +86,7 @@ export const UI_SLOT_IDS = [
   'stage.surface',
   'stage.diff',
   'stage.console',
+  'stage.tasks',
 
   // Modals and overlays
   'dialogs',
@@ -92,7 +95,6 @@ export const UI_SLOT_IDS = [
   'dialog.create',
   'dialog.model',
   'dialog.remote',
-  'dialog.tasks',
   'dialog.folder-browser',
   'background-tasks',
   'settings',

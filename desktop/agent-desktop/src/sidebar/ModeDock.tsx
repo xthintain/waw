@@ -3,7 +3,7 @@ import { useDesktop } from '../store'
 import type { Mode } from '../types'
 
 export function ModeDock() {
-  const { state, setMode, dispatch } = useDesktop()
+  const { state, session, setMode, dispatch } = useDesktop()
   return (
     <div className="mode-dock">
       <div className="dock-row">
@@ -15,7 +15,16 @@ export function ModeDock() {
           type="button"
           className="dock-tasks"
           title="探索任务与后台 Run"
-          onClick={() => dispatch({ type: 'dialog', dialog: 'tasks' })}
+          aria-pressed={state.mode === 'standard' ? state.tasksPanelOpen : undefined}
+          onClick={() => {
+            // Standard mode docks the panel beside the conversation; focus
+            // mode has no chat card, so it opens as a stage tab instead.
+            if (state.mode === 'focus') {
+              dispatch({ type: 'active-surface', sessionId: session.id, surface: 'tasks' })
+              return
+            }
+            dispatch({ type: 'tasks-panel', open: !state.tasksPanelOpen })
+          }}
         >
           任务
         </button>

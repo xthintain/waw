@@ -101,7 +101,7 @@ export const TUI_SLASH_COMMANDS: SlashCommandDef[] = [
   {
     name: 'explore',
     prefix: '/',
-    description: '代码探索：打开任务面板（可预填主题）',
+    description: '代码探索：让模型用 workflow::explore 起后台任务，并打开任务面板',
     usage: '/explore [主题]',
     category: 'builtin',
     implemented: true,
@@ -217,7 +217,7 @@ export type TuiSlashResult =
       objective: string
       kindHint?: 'project' | 'feature' | 'problem'
     }
-  /** Open the task panel; `topic` prefills the explore run's title. */
+  /** Open the task panel; a non-empty `topic` also asks the model to start the run. */
   | { kind: 'explore'; topic: string }
   | { kind: 'error'; message: string }
   | null

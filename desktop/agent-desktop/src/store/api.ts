@@ -638,8 +638,22 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             return
           }
           if (tui.kind === 'explore') {
+            // The task panel is a read-only view: the model owns the run, so a
+            // topic becomes a turn that calls workflow::explore. No topic just
+            // opens the panel.
             dispatch({ type: 'draft', sessionId: session.id, draft: '' })
-            dispatch({ type: 'dialog', dialog: 'tasks', topic: tui.topic })
+            dispatch({ type: 'tasks-panel', open: true })
+            // Focus mode has no chat dock: bring the stage to its task tab.
+            if (state.mode === 'focus') {
+              dispatch({ type: 'active-surface', sessionId: session.id, surface: 'tasks' })
+            }
+            if (!tui.topic) return
+            const prompt = [
+              `用 workflow::explore 深入探索：${tui.topic}`,
+              '深度用 deep；完成后把报告要点整理给我，不确定的地方用 code::map / rg 核实到 file:line。',
+            ].join('\n')
+            if (tuiLiveRef.current) startTui(session.id, prompt, staged)
+            else startDemo(session.id, stepsForDraft(prompt))
             return
           }
           if (tui.kind === 'open_settings') {

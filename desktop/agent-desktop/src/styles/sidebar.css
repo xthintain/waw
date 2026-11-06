@@ -397,6 +397,11 @@ html.kbd-nav .row:focus-within .item-acts {
   font-size: 12px;
 }
 
+/* 插件面板渲染崩溃：颜色走公开变量，主题/插件可覆盖。 */
+.empty-hint.error {
+  color: var(--danger);
+}
+
 .project-block.archived .group-name,
 .row.archived .row-title {
   opacity: 0.72;

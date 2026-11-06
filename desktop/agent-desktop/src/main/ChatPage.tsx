@@ -7,11 +7,13 @@ import { Composer } from './Composer'
 import { ParallelRail } from './ParallelRail'
 import { ReportPane } from './ReportPane'
 import { RunStatus } from './RunStatus'
+import { ScheduledTasks } from './ScheduledTasks'
 import { TaskStrip } from './TaskStrip'
+import { TasksPanel } from './TasksPanel'
 import { Transcript } from './Transcript'
 
 export function ChatPage() {
-  const { state, images } = useDesktop()
+  const { state, images, dispatch } = useDesktop()
   const image = resolveBackground(state.background, images)
   const scrim = state.background?.scrim ?? 'mid'
   const effective = image ? effectiveBackground(state.background, image) : null
@@ -69,6 +71,16 @@ export function ChatPage() {
             <Composer />
           </div>
           <ReportPane />
+          {/* Right-hand panels share the chat-body row: report pane first, then
+              the task dock, so the conversation column keeps the left edge. */}
+          {state.tasksPanelOpen ? (
+            <UiSlot id="chat.tasks-panel">
+              <aside className="tasks-dock" data-panel="tasks" aria-label="任务">
+                <TasksPanel onClose={() => dispatch({ type: 'tasks-panel', open: false })} />
+                <ScheduledTasks />
+              </aside>
+            </UiSlot>
+          ) : null}
         </div>
         <ParallelRail />
       </section>

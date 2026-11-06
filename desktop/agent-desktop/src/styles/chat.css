@@ -1,11 +1,17 @@
 .chat-page {
+  /* 布局：正文列 + 右侧面板都在 .chat-body 这一行里（见 report-pane.css /
+     tasks-panel.css）；卡片本身仍是纵向 flex，保证正文列占满剩余高度。 */
   display: flex;
   flex-direction: column;
+  --tasks-dock-width: clamp(300px, 26vw, 420px);
+  /* 绝对定位子项（.parallel-rail）的 right 以 padding box 为准，避让右侧面板
+     时要把这段内边距算进去，所以两边共用一个变量。 */
+  --chat-pad-inline: 18px;
   margin: 0 12px 12px 0;
   border-radius: 18px;
   background: #f5f6f8;
   /* 工作面：左右内边距收在页面上，正文不再居中窄栏 */
-  padding-inline: 18px;
+  padding-inline: var(--chat-pad-inline);
   box-sizing: border-box;
 }
 

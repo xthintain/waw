@@ -207,8 +207,14 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       dispatch({ type: 'add-project', project, session: created })
     }
     const onDialog = (event: Event) => {
-      const detail = (event as CustomEvent<{ dialog?: DialogKind }>).detail
+      const detail = (event as CustomEvent<{ dialog?: DialogKind | 'tasks' }>).detail
       if (!detail?.dialog) return
+      // The task panel stopped being a dialog; keep the old event working for
+      // plugins that still send `{ dialog: 'tasks' }`.
+      if (detail.dialog === 'tasks') {
+        dispatch({ type: 'tasks-panel', open: true })
+        return
+      }
       dispatch({ type: 'dialog', dialog: detail.dialog })
     }
     window.addEventListener('waw-desktop-project', onProject)
@@ -593,6 +599,10 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         }
         if (state.dialog) {
           dispatch({ type: 'dialog', dialog: null })
+          return
+        }
+        if (state.mode === 'standard' && state.tasksPanelOpen) {
+          dispatch({ type: 'tasks-panel', open: false })
           return
         }
       }

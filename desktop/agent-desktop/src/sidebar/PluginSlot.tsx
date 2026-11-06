@@ -147,11 +147,7 @@ class PluginPanelBoundary extends Component<
 
   render() {
     if (this.state.error) {
-      return (
-        <p className="empty-hint" style={{ color: '#9b3b3b' }}>
-          插件面板出错：{this.state.error.message}
-        </p>
-      )
+      return <p className="empty-hint error">插件面板出错：{this.state.error.message}</p>
     }
     return this.props.children
   }

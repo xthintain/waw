@@ -49,12 +49,12 @@ describe('desktop TUI slash commands', () => {
     })
   })
 
-  it('opens the task panel for explore, carrying the topic', () => {
+  it('carries the explore topic as a model instruction', () => {
     expect(dispatchTuiSlash('explore', '登录链路')).toMatchObject({
       kind: 'explore',
       topic: '登录链路',
     })
-    // Bare `/explore` opens the panel with an empty prefill.
+    // Bare `/explore` only opens the panel (nothing to ask the model yet).
     expect(dispatchTuiSlash('explore', '  ')).toMatchObject({ kind: 'explore', topic: '' })
   })
 

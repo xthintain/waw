@@ -35,6 +35,12 @@
 /* 汇报窗格：聊天右侧的块列表；.chat-body/.chat-column 包裹层 + .report-* 类名，
    无汇报时不挂载，既有 .thread/.composer 规则不变 */
 @import './styles/report-pane.css';
+/* 任务面板：对话卡片右侧分栏（.tasks-dock，挂在 .chat-body 里汇报窗格之后）
+   与专注模式 Stage 页（.stage-tasks）；排在 report-pane 之后，因为它读
+   --tasks-dock-width 并定义 dock 自身 */
+@import './styles/tasks-panel.css';
+/* 定时任务：任务面板下半部分，类名独立（.sched-*）；窄栏下覆盖自己的表单排版 */
+@import './styles/scheduled-tasks.css';
 @import './styles/tool-cards.css';
 /* 展开块（思考 / 工具）末尾的收起键：排在两类卡片之后，只新增类名、不改既有选择器 */
 @import './styles/block-tail.css';

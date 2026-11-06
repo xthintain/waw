@@ -32,10 +32,10 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         dialog: action.dialog,
         ...(action.dialog === 'settings' ? { settingsSection: action.section ?? '通用' } : {}),
-        // A topic is meaningful only while that dialog is open; keeping the
-        // last one would prefill the next unrelated panel.
-        dialogTopic: action.dialog ? (action.topic ?? '') : '',
       }
+    case 'tasks-panel':
+      // The dock is not a dialog: it can stay open while the conversation runs.
+      return { ...state, tasksPanelOpen: action.open }
     case 'palette':
       return { ...state, palette: action.open }
     case 'background':

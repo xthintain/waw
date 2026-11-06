@@ -3,17 +3,18 @@ import type { BackgroundSelection, Scrim } from './plugin/types'
 
 export type Mode = 'standard' | 'focus'
 
-export type DialogKind = 'open' | 'create' | 'settings' | 'model' | 'remote' | 'tasks' | null
+export type DialogKind = 'open' | 'create' | 'settings' | 'model' | 'remote' | null
 
 export type { BackgroundSelection, Scrim }
 
 /**
  * The focus-mode stage's panes. Only surfaces the host can actually fill:
- * code changes (from an apply-patch call) and console (every tool call).
+ * code changes (from an apply-patch call), console (every tool call), and the
+ * task panel (workflow runs + scheduled tasks).
  * A browser/model pane had no data source at all and was deleted rather than
  * shown with a fixture.
  */
-export type Surface = 'diff' | 'console'
+export type Surface = 'diff' | 'console' | 'tasks'
 
 export type Project = {
   id: string
@@ -239,8 +240,8 @@ export type AppState = {
   dialog: DialogKind
   /** Section the settings dialog opens on (`/tools`, `/plugins`, …). */
   settingsSection?: string
-  /** Prefill for `/explore <topic>` / `/init <part>`; cleared when the dialog closes. */
-  dialogTopic?: string
+  /** The right-side task dock (standard mode). */
+  tasksPanelOpen: boolean
   palette: boolean
   background: BackgroundSelection | null
   projects: Project[]

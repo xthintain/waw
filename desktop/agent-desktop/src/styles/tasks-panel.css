@@ -1,11 +1,43 @@
-/* --- 任务面板：把工作流 Run 当后台任务（explore / explore-quick） --- */
+/* --- 任务面板：把工作流 Run 当后台任务（explore / explore-quick） ---
+   主壳区块：标准模式下是聊天卡片右侧的分栏（.tasks-dock），专注模式下是
+   Stage 的「任务」页（.stage-tasks）。类名与样式只在本文件，颜色全部走
+   base.css 的公开变量，插件（壁纸主题）可在应用样式之后直接覆盖。 */
 
-.modal.tasks-modal {
-  width: min(860px, calc(100vw - 32px));
-  max-height: calc(100vh - 48px);
-  overflow: auto;
+.tasks-dock {
+  flex: 0 0 var(--tasks-dock-width);
   display: flex;
   flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  /* 与汇报窗格同一套外边距节奏：顶部与正文对齐，底部留出卡片内边距。 */
+  margin: 8px 0 12px 14px;
+  padding: 10px 0 6px 16px;
+  border-left: 1px solid var(--border);
+  /* 透明底：面板与对话卡共用同一层背景，壁纸主题能直接透过来；分栏感由
+     左侧分隔线和卡片自身的 var(--surface) 提供。 */
+  overflow-y: auto;
+}
+
+/* 分栏自己滚动，两块内容都保持自然高度——否则 flex 子项会被压扁、内容
+   溢出到下一块上面。 */
+.tasks-dock > * {
+  flex: none;
+}
+
+/* 并行栏避让：汇报窗格自己有一条规则（report-pane.css），两者同时打开时
+   要把两块宽度都让开；本文件排在 report-pane.css 之后，同特异度下这条生效。 */
+.chat-page:has(.tasks-dock):has(.report-pane) .parallel-rail {
+  right: calc(var(--report-pane-w) + var(--tasks-dock-width) + 40px);
+}
+
+/* 汇报窗格也在时右侧已经占了三百多像素，任务分栏收窄一档，把宽度留给正文。 */
+.chat-page:has(.report-pane) {
+  --tasks-dock-width: clamp(280px, 22vw, 340px);
+}
+
+.stage-tasks {
+  max-width: 900px;
+  padding: 8px 20px 24px;
 }
 
 .tasks-panel {
@@ -22,10 +54,34 @@
   gap: 12px;
 }
 
+.tasks-head-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .tasks-head h2 {
   margin: 0 0 4px;
   font-size: 16px;
   font-weight: 700;
+}
+
+.tasks-close {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.tasks-close:hover {
+  background: var(--surface-muted);
+  color: inherit;
 }
 
 .tasks-note {
@@ -36,86 +92,9 @@
   line-height: 1.45;
 }
 
-.tasks-form {
-  display: flex;
-  align-items: flex-end;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-muted);
-}
-
-.tasks-field {
-  display: grid;
-  gap: 4px;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-
-.tasks-field-grow {
-  flex: 1 1 260px;
-  min-width: 200px;
-}
-
-.tasks-field input {
-  width: 100%;
-  padding: 7px 9px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: #fff;
-  color: inherit;
-  font-size: 13px;
-  outline: none;
-}
-
-.tasks-field input:focus {
-  border-color: var(--accent);
-}
-
-.tasks-segmented {
-  display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: #fff;
-}
-
-.tasks-segmented button {
-  padding: 5px 12px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-
-.tasks-segmented button.on {
-  background: var(--accent);
-  color: #fff;
-}
-
-.tasks-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding-bottom: 6px;
-  color: var(--muted);
-  font-size: 12.5px;
-  white-space: nowrap;
-}
-
 .tasks-error {
   margin: 0;
-  color: #b4232c;
-  font-size: 12.5px;
-}
-
-.tasks-info {
-  margin: 0;
-  color: #2b6b3f;
+  color: var(--danger);
   font-size: 12.5px;
 }
 
@@ -144,7 +123,7 @@
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .task-card[data-status='running'] {
@@ -173,13 +152,13 @@
 }
 
 .task-status[data-status='completed'] {
-  background: #e7f4ea;
-  color: #2b6b3f;
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
 }
 
 .task-status[data-status='failed'] {
-  background: #fbeaea;
-  color: #b4232c;
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
 }
 
 .task-title {
@@ -197,7 +176,14 @@
   font-size: 11.5px;
 }
 
+.task-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .task-progress {
+  flex: 1;
   position: relative;
   height: 6px;
   border-radius: 999px;
@@ -207,23 +193,22 @@
 
 .task-progress > span {
   display: block;
+  width: var(--task-progress, 0%);
   height: 100%;
   background: var(--accent);
   transition: width 240ms ease;
 }
 
-.task-progress > i {
-  position: absolute;
-  right: 3px;
-  top: -1px;
+.task-progress-count {
+  flex: none;
   color: var(--faint);
-  font-size: 9px;
-  font-style: normal;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .task-error {
   margin: 0;
-  color: #b4232c;
+  color: var(--danger);
   font-size: 12px;
 }
 
@@ -256,3 +241,4 @@
 .task-actions .btn {
   font-size: 12px;
 }
+
