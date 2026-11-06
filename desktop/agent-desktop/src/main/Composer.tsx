@@ -107,10 +107,14 @@ export const Composer = memo(function Composer() {
   // Only THIS conversation's own run blocks another send. The host runs each
   // conversation independently, so a chat elsewhere must not silence this one.
   const ownsRun = sessionOwnsRun(state, session.id)
+  // `/btw` opens a temporary conversation of its own, so a running main turn
+  // must not swallow it: it is the one line that bypasses the busy controls.
+  const isBtwText = (text: string) => /^\/btw(?:\s|$)/i.test(text.trim())
   const doSend = () => {
-    if (composingRef.current || ownsRun || uploading > 0) return
+    if (composingRef.current || uploading > 0) return
     const next = read()
     if (!next.trim()) return
+    if (ownsRun && !isBtwText(next)) return
     flush(next)
     // Clear DOM immediately; store draft='' arrives async and must not fight IME.
     if (taRef.current) {
@@ -137,6 +141,12 @@ export const Composer = memo(function Composer() {
     if (composingRef.current || uploading > 0) return
     const next = read()
     if (!next.trim()) return
+    // `/btw` never waits behind the run — that is what makes it an aside.
+    if (isBtwText(next)) {
+      clearComposer()
+      send(next)
+      return
+    }
     clearComposer()
     queue(next)
   }
@@ -146,6 +156,12 @@ export const Composer = memo(function Composer() {
     if (composingRef.current || uploading > 0) return
     const next = read()
     if (!next.trim()) return
+    // A typed `/btw` already says which kind of child it wants.
+    if (isBtwText(next)) {
+      clearComposer()
+      send(next)
+      return
+    }
     if (staged.length > 0) {
       setParallelError('并行任务暂不支持附件：请先移除附件，或用「排队」发送')
       return

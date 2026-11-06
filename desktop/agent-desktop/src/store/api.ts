@@ -287,6 +287,40 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
     dispatch({ type: 'assistant-text', sessionId, text: message })
   }
 
+  /**
+   * `/btw` — a temporary conversation beside the current turn.
+   *
+   * The host runs conversations concurrently, so the question gets its own
+   * child session (`mode=aside`): it starts NOW instead of being refused while
+   * this chat is busy, queued behind its run, or answered in this chat's
+   * context. The child is hidden from the sidebar, never injects its answer
+   * into the main model context, and reports back as a card in the transcript.
+   */
+  const startAsideTurn = (sessionId: string, prompt: string, echo: string, title: string) => {
+    dispatch({ type: 'draft', sessionId, draft: '' })
+    dispatch({ type: 'user', sessionId, id: crypto.randomUUID(), text: echo })
+    const fail = (message: string) => {
+      dispatch({ type: 'assistant', sessionId, id: crypto.randomUUID() })
+      dispatch({ type: 'assistant-text', sessionId, text: message })
+    }
+    void tuiCreateParallel({
+      parentId: sessionId,
+      prompt,
+      aside: true,
+      // The card is named by the question, not by the expansion's first line.
+      ...(title.trim() ? { title: title.trim() } : {}),
+      // Same endpoint as the main conversation: its run names one per request,
+      // and a child that only inherited the model NAME would lose the key.
+      target: runTargetFor(sessionId),
+    })
+      .then((res) => {
+        if (!res.ok) fail(`旁路对话启动失败：${res.message ?? '宿主拒绝'}`)
+      })
+      .catch((err: unknown) => {
+        fail(`旁路对话启动失败：${err instanceof Error ? err.message : String(err)}`)
+      })
+  }
+
   return {
     state,
     dispatch,
@@ -399,12 +433,17 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
     loadingOlder: olderBusySession === session.id,
     send: (override) => {
       let text = (override ?? session.draft).trim()
+      if (!text) return
+      const inv = parseInvocation(text)
+      // `/btw` opens a temporary conversation of its own, so it runs BESIDE
+      // the current turn: the busy guard must not refuse it, and the run must
+      // not be queued behind the active one.
+      const aside = inv?.prefix === '/' && inv.command.toLowerCase() === 'btw'
       // Another conversation's run must not block this one: the host keys
       // runs by sessionId and runs them concurrently.
-      if (!text || sessionOwnsRun(state, session.id)) return
+      if (!aside && sessionOwnsRun(state, session.id)) return
       const staged = state.attachmentsBySession[session.id] ?? []
 
-      const inv = parseInvocation(text)
       if (inv && inv.prefix === '/') {
         const pluginSlash = findPluginSlash(plugins, inv.command)
         const live = tuiLiveRef.current
@@ -440,6 +479,11 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             // like the person had pasted the program's own prompt back.
             const echo = inv.raw.trim()
             if (tuiLiveRef.current) {
+              // A temporary conversation, not a turn in this one.
+              if (tui.command === 'btw') {
+                startAsideTurn(session.id, prompt, echo, inv.args)
+                return
+              }
               // A goal has to exist before the clarify turn starts, or the
               // capsule has nothing to draw until the model reaches
               // `cmd::goal::update`. Best-effort: the turn runs either way.
@@ -763,7 +807,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
               return
             }
             if (result.kind === 'btw') {
-              startTui(session.id, result.expanded, staged, echo)
+              // Same temporary-conversation rule as `/btw` itself.
+              startAsideTurn(session.id, result.expanded, echo, inv.args)
               return
             }
             if (result.kind === 'open_panel') {

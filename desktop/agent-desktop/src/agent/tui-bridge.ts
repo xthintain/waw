@@ -528,8 +528,23 @@ export async function tuiCreateParallel(input: {
   prompt: string
   modelId?: string
   reasoningEffort?: string
+  /** A `/btw` temporary conversation rather than a delegated task. */
+  aside?: boolean
+  /** The card's name (the command the person typed), not the hidden prompt. */
+  title?: string
+  /**
+   * The endpoint the child must use. The parent's run names its own target, so
+   * a host whose config has no provider for that model would otherwise answer
+   * the child with the stub.
+   */
+  target?: TuiRunTarget
 }): Promise<{ ok: boolean; id?: string; message?: string }> {
-  const r = await post<{ ok: boolean; id?: string; message?: string }>('/parallel', input)
+  const { aside, target, ...rest } = input
+  const r = await post<{ ok: boolean; id?: string; message?: string }>('/parallel', {
+    ...rest,
+    ...(target ?? {}),
+    ...(aside ? { mode: 'aside' } : {}),
+  })
   return { ok: r.ok, ...(r.id ? { id: r.id } : {}), ...(r.message ? { message: r.message } : {}) }
 }
 

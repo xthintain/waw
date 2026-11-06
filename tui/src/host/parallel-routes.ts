@@ -55,6 +55,13 @@ export async function handleParallelRoutes(
       modelId?: string
       model?: string
       reasoningEffort?: string
+      baseUrl?: string
+      apiKey?: string
+      wireFormat?: string
+      /** `aside` = a temporary `/btw` conversation, not a delegated task. */
+      mode?: string
+      /** The card's name, when the client knows it (the typed command). */
+      title?: string
     }
     const parentId = typeof body.parentId === 'string' ? body.parentId : ''
     const prompt = typeof body.prompt === 'string' ? body.prompt : ''
@@ -66,6 +73,17 @@ export async function handleParallelRoutes(
       ...(body.modelId ? { modelId: body.modelId } : {}),
       ...(body.model ? { model: body.model } : {}),
       ...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort } : {}),
+      // The endpoint travels with the child for the same reason it travels with
+      // a run: the process-wide pointer may belong to another client.
+      ...(body.baseUrl ? { baseUrl: body.baseUrl } : {}),
+      ...(typeof body.apiKey === 'string' ? { apiKey: body.apiKey } : {}),
+      ...(body.wireFormat === 'openai_chat' ||
+      body.wireFormat === 'openai_responses' ||
+      body.wireFormat === 'anthropic_messages'
+        ? { wireFormat: body.wireFormat }
+        : {}),
+      ...(body.mode === 'aside' ? { aside: true } : {}),
+      ...(typeof body.title === 'string' && body.title.trim() ? { title: body.title.trim() } : {}),
     })) ?? { ok: false, message: 'parallel sessions unavailable' }
     sendJson(res, result.ok ? 200 : 409, result)
     return true

@@ -4,6 +4,7 @@ import type { StreamBlock } from '../../agent/types.js'
 import { createSessionState, type SessionState } from '../session-state.js'
 import { getParallelBridge } from '../../agent/parallel-bridge.js'
 import { ParallelCoordinator } from './coordinator.js'
+import type { RunOptions } from '../types.js'
 import {
   clearSessionWorkspaces,
   getSessionWorkspace,
@@ -20,6 +21,7 @@ type Harness = {
   notices: string[]
   persisted: string[]
   resolvers: Map<string, () => void>
+  runs: Array<{ prompt: string; opts: RunOptions }>
 }
 
 function harness(): Harness {
@@ -31,10 +33,12 @@ function harness(): Harness {
   const notices: string[] = []
   const persisted: string[] = []
   const resolvers = new Map<string, () => void>()
+  const runs: Array<{ prompt: string; opts: RunOptions }> = []
   const coordinator = new ParallelCoordinator({
     states,
     emit: (event) => events.push(event),
-    run: (_prompt, opts) => {
+    run: (prompt, opts) => {
+      runs.push({ prompt, opts })
       const child = states.get(opts.sessionId ?? '')
       if (!child) return
       child.done = new Promise<void>((resolve) => {
@@ -55,7 +59,7 @@ function harness(): Harness {
     },
     now: () => 1000,
   })
-  return { states, parent, coordinator, events, blocks, notices, persisted, resolvers }
+  return { states, parent, coordinator, events, blocks, notices, persisted, resolvers, runs }
 }
 
 let current: Harness | null = null
@@ -145,6 +149,49 @@ describe('ParallelCoordinator', () => {
     expect(task?.summary).toBeUndefined()
     expect(h.notices.join('\n')).toContain('失败')
     expect(h.notices.join('\n')).not.toContain('这是被截断的半截输出')
+  })
+
+  it('runs /btw as an aside: own conversation, no coordinator, no notice', async () => {
+    // `/btw` must not queue behind the main turn, but it also must not turn
+    // into a work order (coordinator prompt + parallel::* tools) or push its
+    // answer into the main model's context.
+    const h = harness()
+    current = h
+    const created = await h.coordinator.create('main-1', '这个函数为什么这么写', {
+      aside: true,
+      model: 'gpt-4o-mini',
+      baseUrl: 'http://relay/v1',
+      apiKey: 'sk-test',
+      wireFormat: 'openai_chat',
+      title: '你好',
+    })
+    const childId = created.id ?? ''
+    const child = h.states.get(childId)!
+
+    expect(child.parallel?.aside).toBe(true)
+    // The card is named by what the person asked, not the hidden expansion.
+    expect(child.parallel?.title).toBe('旁路 · 你好')
+    expect(h.runs.at(-1)).toMatchObject({ prompt: '这个函数为什么这么写' })
+    expect(h.runs.at(-1)?.opts.parallel).toBeUndefined()
+    // The endpoint travels with the child; inheriting only the model NAME
+    // would leave it without the key on a host that has no provider row.
+    expect(h.runs.at(-1)?.opts).toMatchObject({
+      baseUrl: 'http://relay/v1',
+      apiKey: 'sk-test',
+      wireFormat: 'openai_chat',
+    })
+
+    child.history.push({ role: 'assistant', content: '因为它要兼容旧缓存。' })
+    h.resolvers.get(childId)?.()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(h.coordinator.one(childId)?.summary).toBe('因为它要兼容旧缓存。')
+    // The reader still gets the card…
+    expect(h.blocks).toHaveLength(1)
+    // …but the main conversation's model never sees the answer.
+    expect(h.notices).toEqual([])
+    expect(h.parent.history).toHaveLength(0)
   })
 
   it('blocks a child from writing a file another child claimed', async () => {

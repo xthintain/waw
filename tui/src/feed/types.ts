@@ -353,7 +353,16 @@ export interface Feed {
   parallelCreate?(
     parentId: string,
     prompt: string,
-    opts?: { modelId?: string; model?: string; reasoningEffort?: string },
+    opts?: {
+      modelId?: string
+      model?: string
+      reasoningEffort?: string
+      baseUrl?: string
+      apiKey?: string
+      wireFormat?: RunOptions['wireFormat']
+      aside?: boolean
+      title?: string
+    },
   ): Promise<{ ok: boolean; id?: string; message?: string }>
   parallelList?(parentId: string): ParallelTask[]
   parallelOne?(childId: string): ParallelTask | null

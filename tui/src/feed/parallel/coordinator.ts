@@ -116,13 +116,25 @@ export class ParallelCoordinator {
   async create(
     parentId: string,
     prompt: string,
-    opts: { modelId?: string; model?: string; reasoningEffort?: string } = {},
+    opts: {
+      modelId?: string
+      model?: string
+      reasoningEffort?: string
+      baseUrl?: string
+      apiKey?: string
+      wireFormat?: RunOptions['wireFormat']
+      /** `/btw`: a temporary conversation, not a delegated task. */
+      aside?: boolean
+      /** What the card should be called; defaults to the prompt's first line. */
+      title?: string
+    } = {},
   ): Promise<{ ok: boolean; id?: string; message?: string }> {
     const parent = this.states.get(parentId)
     if (!parent) return { ok: false, message: `unknown parent session: ${parentId}` }
     const text = prompt.trim()
     if (!text) return { ok: false, message: 'prompt required' }
     const at = this.now()
+    const aside = opts.aside === true
     const child = createSessionState()
     child.parentId = parentId
     // A child works in its parent's workspace: it is the same project's work,
@@ -135,7 +147,7 @@ export class ParallelCoordinator {
     const task: ParallelTask = {
       id: child.id,
       parentId,
-      title: `并行 · ${titleFrom(text)}`,
+      title: `${aside ? '旁路' : '并行'} · ${(opts.title ?? '').trim() || titleFrom(text)}`,
       prompt: text,
       status: 'starting',
       ...(child.model ? { model: child.model } : {}),
@@ -146,26 +158,34 @@ export class ParallelCoordinator {
       conflicts: [],
       locks: [],
       summarySource: 'none',
+      ...(aside ? { aside: true } : {}),
     }
     child.parallel = task
     this.states.set(child.id, child)
     this.deps.emit({ type: 'parallel_started', task: { ...task } }, parentId)
 
     const parentObjective = clip(lastUserText(parent), 400) || '(主会话当前没有可见的用户请求)'
-    const parallel: ParallelRunContext = {
-      parentId,
-      childId: child.id,
-      parentObjective,
-      taskPrompt: text,
-    }
+    const parallel: ParallelRunContext | undefined = aside
+      ? undefined
+      : {
+          parentId,
+          childId: child.id,
+          parentObjective,
+          taskPrompt: text,
+        }
     this.deps.run(text, {
       sessionId: child.id,
-      parallel,
+      // An aside is a conversation, not a delegated task: the coordinator
+      // prompt and `parallel::*` would turn a question into a work order.
+      ...(parallel ? { parallel } : {}),
       ...(opts.modelId ? { modelId: opts.modelId } : {}),
       ...(opts.model ? { model: opts.model } : {}),
       ...(opts.reasoningEffort
         ? { reasoningEffort: opts.reasoningEffort as RunOptions['reasoningEffort'] }
         : {}),
+      ...(opts.baseUrl ? { baseUrl: opts.baseUrl } : {}),
+      ...(typeof opts.apiKey === 'string' ? { apiKey: opts.apiKey } : {}),
+      ...(opts.wireFormat ? { wireFormat: opts.wireFormat } : {}),
     })
     const done = child.done
     if (done) void done.then(() => this.finalize(child.id)).catch(() => this.finalize(child.id))
@@ -620,7 +640,10 @@ export class ParallelCoordinator {
     if (!parent) return
     const block = resultBlock(task)
     this.deps.appendBlock(parent, block)
-    const notice = mergeNotice(task)
+    // The card is for the reader. A task's notice is also for the MAIN MODEL
+    // (it must know what a child changed); an aside's answer is not — pushing
+    // it into the main context is exactly the interruption `/btw` avoids.
+    const notice = task.aside ? null : mergeNotice(task)
     if (notice) this.deps.notify(parent, notice)
     this.deps.emit({ type: 'parallel_merged', parentId: parent.id, childId, block }, parent.id)
   }

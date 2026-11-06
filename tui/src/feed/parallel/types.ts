@@ -54,6 +54,13 @@ export interface ParallelTask {
   mergedAt?: number
   seen?: boolean
   error?: string
+  /**
+   * A temporary conversation (`/btw`) rather than a delegated task: it runs in
+   * its own child session so it is never queued behind the main turn, but it
+   * gets no coordinator prompt, no `parallel::*` tools, and its answer is not
+   * injected back into the main conversation's context.
+   */
+  aside?: boolean
 }
 
 /** The UI-only block appended to the parent transcript when a child settles. */
