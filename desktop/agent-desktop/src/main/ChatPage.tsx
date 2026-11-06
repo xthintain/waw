@@ -5,6 +5,7 @@ import { resolveBackground } from '../plugin/registry'
 import { useDesktop } from '../store'
 import { Composer } from './Composer'
 import { ParallelRail } from './ParallelRail'
+import { ReportPane } from './ReportPane'
 import { RunStatus } from './RunStatus'
 import { TaskStrip } from './TaskStrip'
 import { Transcript } from './Transcript'
@@ -57,11 +58,19 @@ export function ChatPage() {
             </>
           ) : null}
         </UiSlot>
-        <Transcript />
+        {/* The chat column and the report pane share one row; the pane is
+            absent (and the column full width) when a conversation has no
+            reports, so the layout is unchanged for a plain chat. */}
+        <div className="chat-body">
+          <div className="chat-column">
+            <Transcript />
+            <TaskStrip />
+            <RunStatus />
+            <Composer />
+          </div>
+          <ReportPane />
+        </div>
         <ParallelRail />
-        <TaskStrip />
-        <RunStatus />
-        <Composer />
       </section>
     </UiSlot>
   )

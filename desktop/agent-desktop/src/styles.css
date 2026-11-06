@@ -32,6 +32,9 @@
 @import './styles/task-strip.css';
 /* 并行子会话：右侧方块栏、合并卡片、侧栏嵌套行（类名均以 .parallel- 开头） */
 @import './styles/parallel.css';
+/* 汇报窗格：聊天右侧的块列表；.chat-body/.chat-column 包裹层 + .report-* 类名，
+   无汇报时不挂载，既有 .thread/.composer 规则不变 */
+@import './styles/report-pane.css';
 @import './styles/tool-cards.css';
 /* 展开块（思考 / 工具）末尾的收起键：排在两类卡片之后，只新增类名、不改既有选择器 */
 @import './styles/block-tail.css';

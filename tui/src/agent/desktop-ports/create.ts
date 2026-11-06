@@ -4,6 +4,8 @@ import type { ShellPolicyInput } from '../shell-policy.js'
 import type { TaskRegistry } from '../task-registry.js'
 import { localRootFor } from '../session-workspace.js'
 import type { DesktopToolPorts } from './types.js'
+import type { AgentEvent } from '../../feed/events.js'
+import { createReportService } from '../../report/service.js'
 
 export function createDesktopToolPorts(input: {
   config: AppConfig
@@ -14,6 +16,8 @@ export function createDesktopToolPorts(input: {
   onTitle?: (title: string) => void
   /** Background tasks, when the host runs shell jobs that can outlive a turn. */
   tasks?: TaskRegistry
+  /** Live-feed sink for built-in tools; without it report frames go nowhere. */
+  onEvent?: (event: AgentEvent, sessionId?: string) => void
 }): DesktopToolPorts {
   const sessionId = input.sessionId ?? null
   let title = '新会话'
@@ -21,6 +25,9 @@ export function createDesktopToolPorts(input: {
   let noProxy: string | null = null
   const disabled = new Set<string>()
   const commands = new Map<string, string>()
+  const report = createReportService(input.config.workspaceRoot, (event, sessionId) =>
+    input.onEvent?.(event, sessionId),
+  )
 
   return {
     config: input.config,
@@ -61,6 +68,7 @@ export function createDesktopToolPorts(input: {
       },
     },
     ...(input.tasks ? { tasks: input.tasks } : {}),
+    report,
     models: {
       list: () => {
         const llm = input.config.llm

@@ -87,6 +87,7 @@ export const DESKTOP_TOOL_NAMES = [
   'bdy::search',
   'browser_use',
   'ui::present',
+  'ui::report',
   'misc::ask_human',
   'misc::calc',
   'misc::echo',

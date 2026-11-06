@@ -3,6 +3,7 @@ import type { ParallelTask } from './parallel/types.js'
 import type { PluginLifecycle, MountRequest, ServerRow, ServerState } from '../plugin/model.js'
 import type { Goal, Plan } from '../plugins/plan-goal/store.js'
 import type { TaskSummary } from '../agent/task-registry.js'
+import type { Report } from '../report/types.js'
 
 /**
  * Authoritative context accounting, mirroring the web agent's `context_stats`.
@@ -143,6 +144,14 @@ export type AgentEvent = SessionScoped &
     | { type: 'goal_updated'; goal: Goal | null }
     /** The session plan changed. */
     | { type: 'plan_updated'; plan: Plan | null }
+    /**
+     * A report block in the desktop's right pane changed.
+     *
+     * TUI-only for now: the web agent has no report pane, so there is no
+     * `WEB_EVENT_CARRIERS` row to mirror. The whole block is carried because the
+     * pane renders one block per event and never merges fields.
+     */
+    | { type: 'report_updated'; report: Report }
     /** The pursuit loop advanced one goal iteration. */
     | { type: 'goal_iteration'; iteration: number }
     /** The plugin/tool set changed; a client can refetch rather than poll. */

@@ -90,6 +90,7 @@ import { handleParallelRoutes } from './parallel-routes.js'
 import { handleTaskRoutes } from './task-routes.js'
 import { handleSchedulerRoutes } from './scheduler-routes.js'
 import { handleSpecRoutes } from './spec-routes.js'
+import { handleReportRoutes } from './report-routes.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
 import type { Scheduler } from '../agent/scheduler.js'
 import type { SpecService } from '../plugins/spec/service.js'
@@ -239,6 +240,13 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       loopback: isLoopback(req),
     })
   ) {
+    return
+  }
+
+  // ---- report pane -------------------------------------------------------
+  // Read-only: the pane is written by the BUILT-IN `ui::report` tool. No
+  // module gate, because no plugin is involved.
+  if (await handleReportRoutes(req, res, url, { loopback: isLoopback(req) }, workspaceRoot)) {
     return
   }
 

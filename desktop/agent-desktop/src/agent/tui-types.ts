@@ -74,6 +74,44 @@ export type TuiStreamBlock =
   /** A merged parallel child's result; persisted in the parent, UI-only. */
   | ParallelResultBlock
 
+export type TuiReportStatus = 'running' | 'done' | 'failed' | 'partial' | 'cancelled'
+export type TuiReportStepState = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
+
+export type TuiReportStep = {
+  key: string
+  label: string
+  state: TuiReportStepState
+  detail?: string
+}
+
+export type TuiReportFact = {
+  label: string
+  value: string
+  tone?: 'ok' | 'warn' | 'bad'
+}
+
+export type TuiReportArtifact = {
+  label: string
+  path?: string
+  url?: string
+  note?: string
+}
+
+/** One block of the report pane, as the host's built-in `ui::report` writes it. */
+export type TuiReport = {
+  id: string
+  sessionId: string
+  title: string
+  status: TuiReportStatus
+  note?: string
+  steps?: TuiReportStep[]
+  summary?: string
+  facts?: TuiReportFact[]
+  artifacts?: TuiReportArtifact[]
+  createdAt: number
+  updatedAt: number
+}
+
 export type TuiContextStats = {
   usedTokens: number
   limitTokens: number
@@ -158,6 +196,11 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
   | { type: 'queued'; seq: number; text: string }
   | { type: 'goal_updated'; goal: unknown }
   | { type: 'plan_updated'; plan: unknown }
+  /**
+   * One report block changed (built-in `ui::report`). The host also sends one
+   * per existing block when `/events` connects, so a late client is complete.
+   */
+  | { type: 'report_updated'; report: TuiReport }
   | { type: 'goal_iteration'; iteration: number }
   | { type: 'plugins_updated'; ts: number; reason?: string }
   | {

@@ -10,6 +10,7 @@ import { parseEditNote } from '../lib/file-edits'
 import { notifyPluginsUpdated } from './host-events'
 import { applyWorkflowRunUpdate } from './workflow-run-store'
 import { applyTaskUpdate } from './task-store'
+import { applyReportUpdate } from './report-store'
 import {
   applyParallelChildBlock,
   applyParallelMerged,
@@ -246,6 +247,12 @@ export function dispatchTuiAgentEvent(
     }
     case 'plan_updated': {
       syncPlanFromServer(sid, event.plan as SessionPlan | null)
+      return
+    }
+    case 'report_updated': {
+      // Not a transcript event and not gated by `isActive`: a report belongs to
+      // its own session and keeps updating while the user reads another one.
+      applyReportUpdate(event.report)
       return
     }
     case 'goal_iteration': {

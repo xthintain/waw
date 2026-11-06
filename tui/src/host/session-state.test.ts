@@ -81,6 +81,35 @@ describe('sessionStateFrames', () => {
     expect(frames[0]?.type).toBe('plan_updated')
   })
 
+  it('sends one frame per persisted report block', async () => {
+    const { root } = workspace()
+    const reports = join(root, '.waw', 'reports')
+    mkdirSync(reports, { recursive: true })
+    writeJson(reports, 's3.json', {
+      version: 1,
+      sessionId: 's3',
+      reports: [
+        {
+          id: 'build',
+          sessionId: 's3',
+          title: 'Build',
+          status: 'running',
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      ],
+    })
+
+    const frames = await sessionStateFrames(root)
+
+    expect(frames).toHaveLength(1)
+    expect(frames[0]).toMatchObject({
+      type: 'report_updated',
+      sessionId: 's3',
+      report: { id: 'build', status: 'running' },
+    })
+  })
+
   it('is empty when the workspace has no state directories', async () => {
     const root = mkdtempSync(join(tmpdir(), 'waw-session-state-empty-'))
     roots.push(root)

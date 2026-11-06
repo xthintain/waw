@@ -235,6 +235,14 @@ export interface RuntimeConfig {
    */
   onSessionTitle?: (title: string) => void
   /**
+   * Sink for events a BUILT-IN tool publishes on the live feed.
+   *
+   * Plugins have `host.emit`; a built-in tool has no host, so the owner of the
+   * feed injects this instead of the tool reaching for a transport it does not
+   * own. The report pane (`ui::report`) is the only user so far.
+   */
+  onEvent?: (event: AgentEvent, sessionId?: string) => void
+  /**
    * The conversation's file ledger. A parallel child needs its own (its run
    * writes are not the parent's), so the owner passes it per run.
    */
@@ -652,6 +660,7 @@ export function createComposition(
       plugins,
       shellPolicy: config.shellPolicy,
       ...(opts.runtime?.onSessionTitle ? { onTitle: opts.runtime.onSessionTitle } : {}),
+      ...(opts.runtime?.onEvent ? { onEvent: opts.runtime.onEvent } : {}),
       ...(tasks ? { tasks } : {}),
     })
     registerDesktopBuiltinTools(registry, ports)

@@ -10,22 +10,36 @@
  * model still had its plan, the UI had never heard of it.
  *
  * The host already answers a fresh connection with `metrics` and
- * `context_stats` snapshots; plans and goals belong in the same place. Frames
+ * `context_stats` snapshots; plans, goals and report blocks belong in the same
+ * place. Frames
  * are written to the connecting client only (not into the replay buffer): they
  * are a snapshot, not something that happened.
  */
 import type { AgentEvent } from '../feed/events.js'
 import { listGoals, listPlans } from '../plugins/plan-goal/store.js'
+import { listReportFiles } from '../report/store.js'
+import { displayOrder } from '../report/service.js'
 
-/** One frame per persisted plan and goal, addressed to its own session. */
+/** One frame per persisted plan, goal and report block, addressed to its session. */
 export async function sessionStateFrames(workspaceRoot: string): Promise<AgentEvent[]> {
-  const [plans, goals] = await Promise.all([listPlans(workspaceRoot), listGoals(workspaceRoot)])
+  const [plans, goals, reports] = await Promise.all([
+    listPlans(workspaceRoot),
+    listGoals(workspaceRoot),
+    listReportFiles(workspaceRoot),
+  ])
   const frames: AgentEvent[] = []
   for (const plan of plans) {
     frames.push({ type: 'plan_updated', sessionId: plan.sessionId, plan })
   }
   for (const row of goals) {
     frames.push({ type: 'goal_updated', sessionId: row.sessionId, goal: row.goal })
+  }
+  // One frame per block: the pane upserts by id, so a reconnect and a live
+  // update take the same path.
+  for (const row of reports) {
+    for (const report of displayOrder(row.reports)) {
+      frames.push({ type: 'report_updated', sessionId: row.sessionId, report })
+    }
   }
   return frames
 }

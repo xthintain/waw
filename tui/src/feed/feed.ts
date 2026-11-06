@@ -411,6 +411,12 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
       const state = activeState()
       if (state) setSessionTitle(state, title)
     },
+    // The same tagging `kernel.bundled.setEmit` gives a mechanism's event: the
+    // conversation it names, plus the run currently open on it.
+    onEvent: (event, sessionId) => {
+      const sid = sessionId ?? activeId
+      emit(event, sid, sid ? states.get(sid)?.checkpoint?.requestId : undefined)
+    },
   }
   const kernel = createComposition(cfg, {
     mode: opts.mode ?? 'cli',

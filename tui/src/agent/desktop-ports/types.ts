@@ -2,6 +2,7 @@ import type { PluginHub } from '../../plugin-hub/hub.js'
 import type { AppConfig } from '../../config/index.js'
 import type { ShellPolicyInput } from '../shell-policy.js'
 import type { TaskRegistry } from '../task-registry.js'
+import type { ReportService } from '../../report/service.js'
 
 /** Desktop-only ports — never import Nest / agent-service ports. */
 export type DesktopToolPorts = {
@@ -52,4 +53,10 @@ export type DesktopToolPorts = {
    * keeps its old blocking behaviour rather than pretending to detach.
    */
   tasks?: TaskRegistry
+  /**
+   * Report blocks for the desktop pane. Always present in desktop mode: the
+   * pane's host route reads the same `.waw/reports` files this service writes,
+   * so the two ends cannot drift.
+   */
+  report: ReportService
 }
