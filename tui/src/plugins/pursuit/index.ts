@@ -30,7 +30,7 @@ export const pursuitPlugin: BundledPlugin = {
     api.modules.declare({
       id: PURSUIT_MODULE_ID,
       summary:
-        'Pursuit：回合结束后读会话 goal/plan，active 时自动续跑（goal 审计↔继续交替，plan 只推当前 must-do，上限 30/40 轮）。关掉则模型停就不再自动继续。',
+        'Pursuit：回合结束后读会话 goal/plan，active 时自动续跑（goal 审计↔继续交替，不限轮数直到完成或用户暂停；plan 只推当前 must-do，上限 40 轮）。关掉则模型停就不再自动继续。',
       owns: { pipelines: ['continuation'] },
     })
     const workspaceRoot = host.paths.workspaceRoot
@@ -65,8 +65,8 @@ export const pursuitPlugin: BundledPlugin = {
           // would otherwise replay the same phase with a stale counter.
           await writeGoal(workspaceRoot, step.goal, input.sessionId)
           host.emit({ type: 'goal_updated', goal: step.goal }, input.sessionId)
-          // Web reports the persisted count, and that is the one the ceiling
-          // is measured against; a per-run nudge index would reset on resume.
+          // The persisted count survives a resume; the per-run nudge index
+          // would restart at zero and make the capsule look reset.
           host.emit(
             { type: 'goal_iteration', iteration: step.goal.iterationCount },
             input.sessionId,
@@ -74,10 +74,6 @@ export const pursuitPlugin: BundledPlugin = {
           return { continue: true, inject: step.prompt }
         }
         if (step.kind === 'plan') return { continue: true, inject: step.prompt }
-        if (step.pausedGoal) {
-          await writeGoal(workspaceRoot, step.pausedGoal, input.sessionId)
-          host.emit({ type: 'goal_updated', goal: step.pausedGoal }, input.sessionId)
-        }
         // No pursuit: let the rest of the chain keep its ordinary stop rule
         // (queued interjections and tool work still continue the run).
         return next(input)

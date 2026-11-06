@@ -18,7 +18,10 @@
 import type { Goal, GoalPursuitPhase, Plan, PlanTodo } from '../plan-goal/store.js'
 import { SPEC_TOOL_BY_SCAFFOLD, stageOfTodo, stageSkillId } from '../plan/stages.js'
 
-export const MAX_GOAL_ITERATIONS = 30
+// A goal has no round ceiling: it is one objective that runs until the model
+// marks it complete or the user pauses/clears it. Tool rounds were never the
+// unit here — and capping continuation prompts would pause a goal that is still
+// making progress, which is exactly the “异常暂停” the loop must not produce.
 export const MAX_PLAN_ITERATIONS = 40
 
 export const GOAL_CONTINUE_NUDGE =
@@ -134,8 +137,7 @@ export function buildPlanContinuationPrompt(plan: Plan): string {
 export type PursuitStep =
   | { kind: 'goal'; prompt: string; goal: Goal }
   | { kind: 'plan'; prompt: string; plan: Plan }
-  /** `pausedGoal` is set when the loop hit its ceiling and the goal must stop. */
-  | { kind: 'stop'; pausedGoal?: Goal }
+  | { kind: 'stop' }
 
 export function decidePursuit(opts: {
   goal: Goal | null
@@ -148,12 +150,11 @@ export function decidePursuit(opts: {
   const { goal, plan, iteration, roundToolCalls } = opts
 
   if (goal?.status === 'active') {
-    if (iteration >= MAX_GOAL_ITERATIONS) {
-      return {
-        kind: 'stop',
-        pausedGoal: { ...goal, status: 'paused', pauseReason: 'max_iterations' },
-      }
-    }
+    // No ceiling on the goal loop: every completed audit/continue cycle means
+    // the model is still working towards the objective, and a long-running goal
+    // must not be paused just because it took many rounds. Only `complete`,
+    // `paused`, `clear` or the user's interrupt end it.
+    //
     // The audit/continue alternation is the web loop's cadence: never two
     // consecutive nudges of the same kind, so a goal cannot be marked complete
     // by the same prompt that asked it to keep going.

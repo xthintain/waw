@@ -5,7 +5,6 @@ import {
   currentMustTodo,
   decidePursuit,
   GOAL_CONTINUE_NUDGE,
-  MAX_GOAL_ITERATIONS,
   MAX_PLAN_ITERATIONS,
   mustCompleteAllDone,
 } from './decide.js'
@@ -92,17 +91,19 @@ describe('goal pursuit', () => {
     expect(second.prompt).toBe(GOAL_CONTINUE_NUDGE)
   })
 
-  it('stops and pauses the goal at the iteration ceiling', () => {
-    const step = decidePursuit({
-      goal: goal({ iterationCount: MAX_GOAL_ITERATIONS }),
-      plan: null,
-      iteration: MAX_GOAL_ITERATIONS,
-      roundToolCalls: 0,
-    })
-    expect(step.kind).toBe('stop')
-    if (step.kind !== 'stop') return
-    expect(step.pausedGoal?.status).toBe('paused')
-    expect(step.pausedGoal?.pauseReason).toBe('max_iterations')
+  it('never pauses an active goal for taking too many rounds', () => {
+    // The goal is one objective: it runs until complete, or until the person
+    // pauses/clears it. A long task must not turn into “异常暂停” because of an
+    // arbitrary iteration count.
+    for (const iteration of [0, 30, 500, 5000]) {
+      const step = decidePursuit({
+        goal: goal({ iterationCount: iteration }),
+        plan: null,
+        iteration,
+        roundToolCalls: 0,
+      })
+      expect(step.kind).toBe('goal')
+    }
   })
 
   it('does not pursue a goal that is not active', () => {
