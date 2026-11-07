@@ -39,7 +39,7 @@ export function initialState(): AppState {
   return {
     mode: 'standard',
     dialog: null,
-    tasksPanelOpen: false,
+    sidePaneOpen: false,
     palette: false,
     background: readStoredBackground(),
     projects: PROJECTS,

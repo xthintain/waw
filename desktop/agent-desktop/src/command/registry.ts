@@ -1,6 +1,7 @@
 import type { Dispatch } from 'react'
 import type { RegisteredBackground, PluginCommand } from '../plugin/registry'
 import { bumpUiZoom, resetUiZoom } from '../settings/app-settings'
+import { toggleSidebar } from '../shell/layout-prefs'
 import { UI_ZOOM_STEP } from '../settings/typography'
 import { openTaskPanel } from '../agent/task-panel-store'
 import type { Action } from '../store'
@@ -21,6 +22,8 @@ export type CommandHost = {
   mode: Mode
   dialog: DialogKind
   running: boolean
+  /** Standard mode's right column (reports / tasks / schedules). */
+  sidePaneOpen: boolean
   session: Session
   background: BackgroundSelection | null
   images: RegisteredBackground[]
@@ -160,6 +163,26 @@ export function buildCommands(
       enabled: host.mode !== 'focus',
       source: 'builtin',
       run: () => host.dispatch({ type: 'mode', mode: 'focus' }),
+    },
+    {
+      id: 'view.toggle-sidebar',
+      label: '折叠 / 展开侧栏',
+      group: '视图',
+      keys: 'Ctrl+B',
+      enabled: host.mode === 'standard',
+      source: 'builtin',
+      run: () => {
+        toggleSidebar()
+      },
+    },
+    {
+      id: 'tasks.side-pane',
+      label: '任务与汇报栏',
+      group: '视图',
+      keys: null,
+      enabled: host.mode === 'standard',
+      source: 'builtin',
+      run: () => host.dispatch({ type: 'side-pane', open: !host.sidePaneOpen }),
     },
     {
       id: 'tasks.open',

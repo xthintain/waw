@@ -1,39 +1,7 @@
-/* --- 任务面板：把工作流 Run 当后台任务（explore / explore-quick） ---
-   主壳区块：标准模式下是聊天卡片右侧的分栏（.tasks-dock），专注模式下是
-   Stage 的「任务」页（.stage-tasks）。类名与样式只在本文件，颜色全部走
+/* --- 任务列表：把工作流 Run 当后台任务（explore / explore-quick） ---
+   标准模式的右栏由 side-pane.css 负责（同一套块，含汇报与定时）；本文件只剩
+   专注模式 Stage 的「任务」页（.stage-tasks）与它的卡片排版。颜色全部走
    base.css 的公开变量，插件（壁纸主题）可在应用样式之后直接覆盖。 */
-
-.tasks-dock {
-  flex: 0 0 var(--tasks-dock-width);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-height: 0;
-  /* 与汇报窗格同一套外边距节奏：顶部与正文对齐，底部留出卡片内边距。 */
-  margin: 8px 0 12px 14px;
-  padding: 10px 0 6px 16px;
-  border-left: 1px solid var(--border);
-  /* 透明底：面板与对话卡共用同一层背景，壁纸主题能直接透过来；分栏感由
-     左侧分隔线和卡片自身的 var(--surface) 提供。 */
-  overflow-y: auto;
-}
-
-/* 分栏自己滚动，两块内容都保持自然高度——否则 flex 子项会被压扁、内容
-   溢出到下一块上面。 */
-.tasks-dock > * {
-  flex: none;
-}
-
-/* 并行栏避让：汇报窗格自己有一条规则（report-pane.css），两者同时打开时
-   要把两块宽度都让开；本文件排在 report-pane.css 之后，同特异度下这条生效。 */
-.chat-page:has(.tasks-dock):has(.report-pane) .parallel-rail {
-  right: calc(var(--report-pane-w) + var(--tasks-dock-width) + 40px);
-}
-
-/* 汇报窗格也在时右侧已经占了三百多像素，任务分栏收窄一档，把宽度留给正文。 */
-.chat-page:has(.report-pane) {
-  --tasks-dock-width: clamp(280px, 22vw, 340px);
-}
 
 .stage-tasks {
   max-width: 900px;

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useSyncExternalStore, type CSSProperties } from 'react'
 import { CommandPalette } from './command/CommandPalette'
 import { BackgroundTaskPanel } from './components/BackgroundTaskPanel'
 import { Dialogs } from './components/Dialogs'
@@ -6,7 +6,20 @@ import { ParallelPanel } from './overlays/ParallelPanel'
 import { ChatPage } from './main/ChatPage'
 import { Stage } from './main/Stage'
 import { startAppearanceSync } from './settings/apply-appearance'
+import { ColumnResizer } from './shell/ColumnResizer'
+import {
+  fitSidebarWidth,
+  getLayoutPrefs,
+  setLayoutPrefs,
+  setSidebarCollapsed,
+  SIDEBAR_COLLAPSE_AT,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  subscribeLayoutPrefs,
+} from './shell/layout-prefs'
 import { TitleBar } from './shell/TitleBar'
+import { useViewportWidth } from './shell/use-viewport-width'
 import { FocusSidebar } from './sidebar/FocusSidebar'
 import { PluginOverlays } from './sidebar/PluginSlot'
 import { StandardSidebar } from './sidebar/StandardSidebar'
@@ -16,6 +29,13 @@ import { UiSlot } from './plugin/UiSlot'
 export function App() {
   const { state } = useDesktop()
   useEffect(() => startAppearanceSync(), [])
+
+  const layout = useSyncExternalStore(subscribeLayoutPrefs, getLayoutPrefs, getLayoutPrefs)
+  const viewport = useViewportWidth()
+  const sidebarWidth = fitSidebarWidth(layout.sidebarWidth, viewport)
+  const collapsed = layout.sidebarCollapsed
+  const style = { '--sidebar-w': `${sidebarWidth}px` } as CSSProperties
+
   const body =
     state.mode === 'focus' ? (
       <div className="focus-body">
@@ -23,8 +43,46 @@ export function App() {
         <Stage />
       </div>
     ) : (
-      <div className="standard">
-        <StandardSidebar />
+      <div className="standard" data-sidebar={collapsed ? 'collapsed' : 'open'} style={style}>
+        {collapsed ? null : (
+          <>
+            <StandardSidebar />
+            <ColumnResizer
+              label="调整侧栏宽度"
+              width={sidebarWidth}
+              min={SIDEBAR_MIN_WIDTH}
+              max={SIDEBAR_MAX_WIDTH}
+              defaultValue={SIDEBAR_DEFAULT_WIDTH}
+              collapseAt={SIDEBAR_COLLAPSE_AT}
+              onCollapse={() => setSidebarCollapsed(true)}
+              onChange={(width) => setLayoutPrefs({ sidebarWidth: width })}
+              onCommit={(width) => setLayoutPrefs({ sidebarWidth: width })}
+            />
+          </>
+        )}
+        {collapsed ? (
+          <button
+            type="button"
+            className="sidebar-expand"
+            aria-label="展开侧栏"
+            title="展开侧栏（Ctrl+B）"
+            onClick={() => setSidebarCollapsed(false)}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              width="13"
+              height="13"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M6 3.5 10.5 8 6 12.5" />
+            </svg>
+          </button>
+        ) : null}
         <ChatPage />
       </div>
     )

@@ -212,7 +212,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       // The task panel stopped being a dialog; keep the old event working for
       // plugins that still send `{ dialog: 'tasks' }`.
       if (detail.dialog === 'tasks') {
-        dispatch({ type: 'tasks-panel', open: true })
+        dispatch({ type: 'side-pane', open: true })
         return
       }
       dispatch({ type: 'dialog', dialog: detail.dialog })
@@ -531,6 +531,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         {
           mode: state.mode,
           dialog: state.dialog,
+          sidePaneOpen: state.sidePaneOpen,
           running: Boolean(state.runsBySession[session.id]),
           session,
           background: state.background,
@@ -546,6 +547,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       images,
       state.mode,
       state.dialog,
+      state.sidePaneOpen,
       state.runsBySession,
       state.background,
       session,
@@ -601,8 +603,8 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           dispatch({ type: 'dialog', dialog: null })
           return
         }
-        if (state.mode === 'standard' && state.tasksPanelOpen) {
-          dispatch({ type: 'tasks-panel', open: false })
+        if (state.mode === 'standard' && state.sidePaneOpen) {
+          dispatch({ type: 'side-pane', open: false })
           return
         }
       }

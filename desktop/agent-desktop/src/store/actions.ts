@@ -19,7 +19,7 @@ import type {
 export type Action =
   | { type: 'mode'; mode: Mode }
   | { type: 'dialog'; dialog: DialogKind; section?: string }
-  | { type: 'tasks-panel'; open: boolean }
+  | { type: 'side-pane'; open: boolean }
   | { type: 'palette'; open: boolean }
   | { type: 'background'; background: BackgroundSelection | null }
   | { type: 'add-session'; session: Session }

@@ -1,9 +1,15 @@
+import { useSyncExternalStore } from 'react'
+import { getSidePaneVersion, sidePaneUnread, subscribeSidePane } from '../agent/side-pane-store'
 import { GearIcon } from './GearIcon'
 import { useDesktop } from '../store'
 import type { Mode } from '../types'
 
 export function ModeDock() {
   const { state, session, setMode, dispatch } = useDesktop()
+  // Closed, not blind: count what landed while the pane was shut. Open, the
+  // pane marks everything seen, so the badge clears on its own.
+  useSyncExternalStore(subscribeSidePane, getSidePaneVersion, getSidePaneVersion)
+  const unread = state.mode === 'standard' ? sidePaneUnread(session.id) : 0
   return (
     <div className="mode-dock">
       <div className="dock-row">
@@ -14,8 +20,9 @@ export function ModeDock() {
         <button
           type="button"
           className="dock-tasks"
-          title="探索任务与后台 Run"
-          aria-pressed={state.mode === 'standard' ? state.tasksPanelOpen : undefined}
+          data-unread={unread > 0 ? '1' : undefined}
+          title={unread > 0 ? `任务与汇报（${unread} 条新内容）` : '任务与汇报'}
+          aria-pressed={state.mode === 'standard' ? state.sidePaneOpen : undefined}
           onClick={() => {
             // Standard mode docks the panel beside the conversation; focus
             // mode has no chat card, so it opens as a stage tab instead.
@@ -23,10 +30,15 @@ export function ModeDock() {
               dispatch({ type: 'active-surface', sessionId: session.id, surface: 'tasks' })
               return
             }
-            dispatch({ type: 'tasks-panel', open: !state.tasksPanelOpen })
+            dispatch({ type: 'side-pane', open: !state.sidePaneOpen })
           }}
         >
           任务
+          {unread > 0 ? (
+            <span className="dock-badge" aria-label={`${unread} 条新内容`}>
+              {unread > 99 ? '99+' : unread}
+            </span>
+          ) : null}
         </button>
         <button
           type="button"

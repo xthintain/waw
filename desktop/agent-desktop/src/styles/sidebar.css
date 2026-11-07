@@ -6,6 +6,8 @@
 }
 
 .nav {
+  /* 折叠按钮的定位锚点 */
+  position: relative;
   padding: 14px 10px;
 }
 
@@ -14,6 +16,71 @@
   height: 59px;
   margin: 8px auto 0;
   color: #1c212b;
+}
+
+/* 收起侧栏：压在 logo 行右上角，静止时很淡，悬停/键盘聚焦才实心化。 */
+.nav-collapse {
+  position: absolute;
+  top: 10px;
+  right: 6px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--faint);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.8;
+  transition:
+    opacity 0.16s ease,
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.nav:hover .nav-collapse,
+.nav-collapse:focus-visible {
+  opacity: 1;
+}
+
+.nav-collapse:hover {
+  background: var(--surface-muted);
+  color: var(--accent);
+}
+
+/* 折叠态：贴在窗口左缘中线的窄条，点开恢复侧栏。 */
+.sidebar-expand {
+  position: absolute;
+  z-index: 6;
+  left: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 52px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.sidebar-expand:hover,
+.sidebar-expand:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--accent);
 }
 
 .plugin-slot {

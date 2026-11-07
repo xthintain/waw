@@ -16,6 +16,7 @@ import {
   type Viewport,
 } from '../../settings/panel-geometry'
 import { loadPanelRect, savePanelRect } from '../../settings/panel-rect-store'
+import { uiZoom } from '../../lib/zoom'
 
 export type PanelRectOptions = {
   /** Storage slot to remember geometry in; panels do not share one rect. */
@@ -31,11 +32,7 @@ type Gesture = { mode: 'move' } | { mode: 'resize'; edge: PanelEdge }
  * a fixed-position element's coordinates. Pointer deltas arrive in device-ish
  * screen pixels, so dividing by it keeps the panel under the cursor at any zoom.
  */
-function zoomFactor(): number {
-  if (typeof document === 'undefined') return 1
-  const value = Number.parseFloat(getComputedStyle(document.documentElement).zoom)
-  return Number.isFinite(value) && value > 0 ? value : 1
-}
+const zoomFactor = uiZoom
 
 /**
  * The space the panel lives in is the viewport divided by that same zoom: the

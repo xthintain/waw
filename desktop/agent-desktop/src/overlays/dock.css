@@ -14,6 +14,10 @@
 }
 
 .dock-tasks {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   border: 0;
   padding: 6px 10px;
   border-radius: 8px;
@@ -25,6 +29,23 @@
 .dock-tasks:hover {
   background: #f0f2f5;
   color: #1c212b;
+}
+
+.dock-tasks[aria-pressed='true'] {
+  color: var(--accent);
+}
+
+/* 收起右栏后到来的条数：只提示，不自动展开。 */
+.dock-badge {
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+  text-align: center;
 }
 
 .dock-gear {

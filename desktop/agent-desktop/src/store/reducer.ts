@@ -33,9 +33,9 @@ export function reducer(state: AppState, action: Action): AppState {
         dialog: action.dialog,
         ...(action.dialog === 'settings' ? { settingsSection: action.section ?? '通用' } : {}),
       }
-    case 'tasks-panel':
+    case 'side-pane':
       // The dock is not a dialog: it can stay open while the conversation runs.
-      return { ...state, tasksPanelOpen: action.open }
+      return { ...state, sidePaneOpen: action.open }
     case 'palette':
       return { ...state, palette: action.open }
     case 'background':

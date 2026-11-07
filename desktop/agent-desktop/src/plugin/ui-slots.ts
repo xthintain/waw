@@ -53,7 +53,7 @@ export const UI_SLOT_IDS = [
   'chat.plan',
   'chat.tasks',
   // 标准模式右侧的任务分栏（打开时才有内容）
-  'chat.tasks-panel',
+  'chat.side-pane',
   'chat.log',
   'chat.jump',
   'chat.run-status',

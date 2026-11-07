@@ -241,7 +241,7 @@ export type AppState = {
   /** Section the settings dialog opens on (`/tools`, `/plugins`, …). */
   settingsSection?: string
   /** The right-side task dock (standard mode). */
-  tasksPanelOpen: boolean
+  sidePaneOpen: boolean
   palette: boolean
   background: BackgroundSelection | null
   projects: Project[]

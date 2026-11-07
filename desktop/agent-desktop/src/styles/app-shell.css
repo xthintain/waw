@@ -6,15 +6,53 @@
 }
 
 .standard {
+  position: relative;
   height: 100%;
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
+  /* 侧栏 | 分隔条 | 对话卡；侧栏宽度由 layout-prefs 写进 --sidebar-w。 */
+  grid-template-columns: var(--sidebar-w, 260px) auto minmax(0, 1fr);
 }
 
+/* 折叠后侧栏与分隔条都不渲染，只剩对话卡。 */
+.standard[data-sidebar='collapsed'],
 /* A plugin can hide a column (api.ui.hide('sidebar') / focus panes). Without
    this the remaining pane would stay stuck in the now-empty first track. */
 .standard:not(:has(> .nav)) {
   grid-template-columns: minmax(0, 1fr);
+}
+
+/* 折叠时给左缘的展开窄条留出位置，卡片不再贴边压住它。 */
+.standard[data-sidebar='collapsed'] {
+  padding-left: 26px;
+}
+
+/* 列分隔条：6px 命中区，静止时透明，悬停/拖动时露出 accent 细线。 */
+.column-resizer {
+  position: relative;
+  z-index: 5;
+  align-self: stretch;
+  width: 6px;
+  margin-inline: -3px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.column-resizer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: 0 auto;
+  width: 2px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background 120ms ease;
+}
+
+.column-resizer:hover::after,
+.column-resizer:focus-visible::after,
+.column-resizer[data-dragging='1']::after {
+  background: var(--accent);
 }
 
 .focus-body:not(:has(> .focus-chat)),

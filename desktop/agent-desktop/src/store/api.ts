@@ -642,7 +642,7 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
             // topic becomes a turn that calls workflow::explore. No topic just
             // opens the panel.
             dispatch({ type: 'draft', sessionId: session.id, draft: '' })
-            dispatch({ type: 'tasks-panel', open: true })
+            dispatch({ type: 'side-pane', open: true })
             // Focus mode has no chat dock: bring the stage to its task tab.
             if (state.mode === 'focus') {
               dispatch({ type: 'active-surface', sessionId: session.id, surface: 'tasks' })

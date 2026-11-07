@@ -1,0 +1,553 @@
+/*
+ * Side pane — the chat's right column: reports, tasks and schedules in one list.
+ *
+ * Only `.chat-body` / `.chat-column` / `.side-*` classes: the existing
+ * `.thread`, `.composer` and `.parallel-rail` rules keep their meaning. The
+ * pane is absent (and the column full width) while it is closed, so a plain
+ * chat is laid out exactly as before.
+ *
+ * The width lives in `--side-pane-width` on `.chat-page` (set inline by
+ * ChatPage from the dragged value): the parallel rail sits to the LEFT of the
+ * pane when both are present, so one value moves both.
+ */
+
+/* Wallpaper contract (background.css): wallpaper 0, scrim 1, content 2.
+   The wrapper is the content now, so it carries the same z-index. */
+.chat-page > .chat-body {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.chat-body > .chat-column {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  /* 这一列的宽度会随右侧面板出现而变窄，所以让输入框按容器宽度而不是视口宽度
+     决定是否换行（规则见 composer.css）。 */
+  container-type: inline-size;
+}
+
+.side-pane {
+  display: flex;
+  flex: 0 0 var(--side-pane-width, 312px);
+  flex-direction: column;
+  min-height: 0;
+  margin: 8px 0 12px 14px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 14px;
+  background: var(--surface, #fff);
+  overflow: hidden;
+}
+
+.side-pane-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 12px 9px;
+  border-bottom: 1px solid var(--border, #e2e8f0);
+}
+
+.side-pane-head strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.side-pane-meta {
+  flex: 1;
+  color: var(--faint, #8a929e);
+  font-size: 10.5px;
+}
+
+.side-pane-close {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: -2px -4px -2px 0;
+  padding: 0 0 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--faint, #8a929e);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.side-pane-close:hover,
+.side-pane-close:focus-visible {
+  background: var(--surface-muted, #f5f6f8);
+  color: var(--ink, #1c212b);
+}
+
+.side-pane-error {
+  margin: 0;
+  padding: 8px 12px 0;
+  color: var(--danger, #b42318);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.side-pane-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 8px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* ---- one block ---------------------------------------------------------- */
+
+.side-block {
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+}
+
+.side-block[data-tone='running'],
+.side-block[data-tone='waiting'] {
+  border-color: color-mix(in srgb, var(--accent, #2c5f97) 34%, var(--border, #e2e8f0));
+}
+
+.side-block-head {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto auto 12px;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.side-block-head:hover .side-title {
+  color: var(--accent, #2c5f97);
+}
+
+.side-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint, #8a929e);
+}
+
+.side-block[data-tone='running'] .side-dot {
+  background: var(--accent, #2c5f97);
+  animation: side-pulse 1.6s ease-in-out infinite;
+}
+
+.side-block[data-tone='waiting'] .side-dot {
+  background: var(--accent, #2c5f97);
+}
+
+.side-block[data-tone='ok'] .side-dot {
+  background: var(--ok, #22724e);
+}
+
+.side-block[data-tone='warn'] .side-dot {
+  background: #d97706;
+}
+
+.side-block[data-tone='bad'] .side-dot {
+  background: var(--danger, #b42318);
+}
+
+@keyframes side-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.side-title {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Kind badge: the only thing distinguishing the three kinds at a glance. */
+.side-kind {
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--surface-muted, #f5f6f8);
+  color: var(--faint, #8a929e);
+  font-size: 9.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.side-count {
+  color: var(--faint, #8a929e);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.side-chevron {
+  color: var(--faint, #8a929e);
+  font-size: 10px;
+  text-align: center;
+}
+
+.side-block-peek {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 10px 9px 25px;
+  font-size: 10.5px;
+  color: var(--muted, #5c6572);
+}
+
+.side-peek-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-age {
+  color: var(--faint, #8a929e);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.side-block-peek .side-age,
+.side-block-line .side-age {
+  margin-left: auto;
+}
+
+.side-block-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 0 10px 10px;
+}
+
+.side-block-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+}
+
+.side-status {
+  font-weight: 600;
+}
+
+.side-block[data-tone='running'] .side-status,
+.side-block[data-tone='waiting'] .side-status {
+  color: var(--accent, #2c5f97);
+}
+
+.side-block[data-tone='ok'] .side-status {
+  color: var(--ok, #22724e);
+}
+
+.side-block[data-tone='warn'] .side-status {
+  color: #b45309;
+}
+
+.side-block[data-tone='bad'] .side-status {
+  color: var(--danger, #b42318);
+}
+
+.side-block[data-tone='idle'] .side-status {
+  color: var(--faint, #8a929e);
+}
+
+.side-note {
+  margin: 0;
+  color: var(--muted, #5c6572);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.side-note.error {
+  color: var(--danger, #b42318);
+}
+
+.side-meta {
+  margin: 0;
+  color: var(--faint, #8a929e);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.side-progress {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-muted, #f5f6f8);
+}
+
+.side-progress > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent, #2c5f97);
+  transition: width 0.35s ease;
+}
+
+.side-block[data-tone='ok'] .side-progress > i {
+  background: var(--ok, #22724e);
+}
+
+.side-block[data-tone='bad'] .side-progress > i {
+  background: var(--danger, #b42318);
+}
+
+.side-task-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.side-task-progress-row .side-progress {
+  flex: 1;
+}
+
+.side-task-progress-count {
+  flex: none;
+  color: var(--faint, #8a929e);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Task output: the run's own report, no markdown pass — it is host text. */
+.side-output {
+  max-height: 220px;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--surface-muted, #f5f6f8);
+  color: var(--muted, #5c6572);
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.side-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.side-action {
+  padding: 3px 9px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted, #5c6572);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.side-action:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent, #2c5f97) 40%, var(--border, #e2e8f0));
+  color: var(--accent, #2c5f97);
+}
+
+.side-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.side-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.side-step {
+  display: grid;
+  grid-template-columns: 13px minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+}
+
+.side-step-glyph {
+  color: var(--faint, #8a929e);
+  font-size: 9.5px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.side-step[data-state='done'] .side-step-glyph {
+  color: var(--ok, #22724e);
+}
+
+.side-step[data-state='running'] .side-step-glyph {
+  color: var(--accent, #2c5f97);
+  animation: side-pulse 1.6s ease-in-out infinite;
+}
+
+.side-step[data-state='failed'] .side-step-glyph {
+  color: var(--danger, #b42318);
+}
+
+.side-step-text {
+  min-width: 0;
+}
+
+.side-step-label {
+  display: block;
+  color: var(--muted, #5c6572);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.side-step[data-state='running'] .side-step-label {
+  color: var(--accent, #2c5f97);
+  font-weight: 600;
+}
+
+.side-step[data-state='pending'] .side-step-label,
+.side-step[data-state='skipped'] .side-step-label {
+  color: var(--faint, #8a929e);
+}
+
+.side-step-detail {
+  display: block;
+  color: var(--faint, #8a929e);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.side-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
+  gap: 8px;
+  padding: 8px 0 2px;
+  border-top: 1px solid var(--border, #e2e8f0);
+}
+
+.side-fact {
+  min-width: 0;
+}
+
+.side-fact-value {
+  display: block;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.side-fact[data-tone='ok'] .side-fact-value {
+  color: var(--ok, #22724e);
+}
+
+.side-fact[data-tone='warn'] .side-fact-value {
+  color: #b45309;
+}
+
+.side-fact[data-tone='bad'] .side-fact-value {
+  color: var(--danger, #b42318);
+}
+
+.side-fact-label {
+  display: block;
+  color: var(--faint, #8a929e);
+  font-size: 10px;
+}
+
+.side-summary {
+  padding-top: 8px;
+  border-top: 1px solid var(--border, #e2e8f0);
+}
+
+.side-summary .markdown-body {
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.side-summary .markdown-body > :first-child {
+  margin-top: 0;
+}
+
+.side-summary .markdown-body > :last-child {
+  margin-bottom: 0;
+}
+
+.side-artifacts {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border, #e2e8f0);
+}
+
+.side-section-label {
+  color: var(--faint, #8a929e);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+}
+
+.side-artifact {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 8px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 8px;
+  background: var(--surface-muted, #f5f6f8);
+}
+
+.side-artifact-label {
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-artifact-path {
+  overflow: hidden;
+  color: var(--faint, #8a929e);
+  font-size: 10px;
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-empty {
+  margin: 0;
+  color: var(--faint, #8a929e);
+  font-size: 11px;
+}
+
+/* The rail keeps its distance from the chat's right edge; with a pane mounted
+   that edge moved left by the pane's width (plus the chat's 18px padding). */
+.chat-page:has(.side-pane) .parallel-rail {
+  right: calc(var(--side-pane-width, 312px) + 26px);
+}

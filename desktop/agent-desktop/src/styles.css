@@ -32,12 +32,11 @@
 @import './styles/task-strip.css';
 /* 并行子会话：右侧方块栏、合并卡片、侧栏嵌套行（类名均以 .parallel- 开头） */
 @import './styles/parallel.css';
-/* 汇报窗格：聊天右侧的块列表；.chat-body/.chat-column 包裹层 + .report-* 类名，
-   无汇报时不挂载，既有 .thread/.composer 规则不变 */
-@import './styles/report-pane.css';
-/* 任务面板：对话卡片右侧分栏（.tasks-dock，挂在 .chat-body 里汇报窗格之后）
-   与专注模式 Stage 页（.stage-tasks）；排在 report-pane 之后，因为它读
-   --tasks-dock-width 并定义 dock 自身 */
+/* 右栏（任务与汇报）：聊天右侧的块列表；.chat-body/.chat-column 包裹层 +
+   .side-* 类名，关闭时不挂载，既有 .thread/.composer 规则不变 */
+@import './styles/side-pane.css';
+/* 任务块与定时块在专注模式 Stage 页（.stage-tasks）里的排版；标准模式的右栏
+   走 side-pane.css，本文件只剩 Stage 用得到的 .tasks-* / .task-* 规则 */
 @import './styles/tasks-panel.css';
 /* 定时任务：任务面板下半部分，类名独立（.sched-*）；窄栏下覆盖自己的表单排版 */
 @import './styles/scheduled-tasks.css';

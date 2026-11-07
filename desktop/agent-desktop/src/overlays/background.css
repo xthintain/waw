@@ -100,7 +100,7 @@
 
 /* Explicit stacking contract: wallpaper 0, scrim 1, everything interactive 2.
    Relying on DOM order alone let a future static sibling paint under the scrim.
-   The chat's content is one wrapper now (.chat-body: 正文列 + 右侧汇报/任务面板). */
+   The chat's content is one wrapper now (.chat-body: 正文列 + 右栏). */
 .chat-page > .chat-body {
   position: relative;
   z-index: 2;

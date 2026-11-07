@@ -1,4 +1,5 @@
 import { UiSlot } from '../plugin/UiSlot'
+import { setSidebarCollapsed } from '../shell/layout-prefs'
 import { Mark } from './Mark'
 import { ModeDock } from './ModeDock'
 import { PluginSlot } from './PluginSlot'
@@ -9,6 +10,27 @@ export function StandardSidebar() {
   return (
     <UiSlot id="sidebar">
       <aside className="nav" aria-label="工作区">
+        <button
+          type="button"
+          className="nav-collapse"
+          aria-label="收起侧栏"
+          title="收起侧栏（Ctrl+B）"
+          onClick={() => setSidebarCollapsed(true)}
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M10 3.5 5.5 8 10 12.5" />
+          </svg>
+        </button>{' '}
         <UiSlot id="sidebar.mark">
           <Mark />
         </UiSlot>

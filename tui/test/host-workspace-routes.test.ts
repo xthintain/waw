@@ -7,7 +7,7 @@
  * directory binds THAT conversation, and that a location the host cannot use is
  * refused rather than silently ignored.
  */
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, stat } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -97,9 +97,24 @@ describe('POST /workspace', () => {
     expect(getSessionWorkspace('b')).toEqual({ kind: 'local', root })
   })
 
-  it('refuses a relative path instead of guessing a root', async () => {
+  it('creates a relative project under ~/projects and binds it', async () => {
     const base = await harness()
-    const res = await post(base, { sessionId: 'conv', location: 'some/project' })
+    const home = await mkdtemp(join(tmpdir(), 'waw-home-'))
+    vi.stubEnv('HOME', home)
+    try {
+      const res = await post(base, { sessionId: 'conv', location: 'some/project' })
+      expect(res.status).toBe(200)
+      const root = join(home, 'projects', 'some', 'project')
+      expect(getSessionWorkspace('conv')).toEqual({ kind: 'local', root })
+      expect((await stat(root)).isDirectory()).toBe(true)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('refuses a relative path that climbs out of ~/projects', async () => {
+    const base = await harness()
+    const res = await post(base, { sessionId: 'conv', location: '../elsewhere' })
     expect(res.status).toBe(400)
     expect(getSessionWorkspace('conv')).toBeNull()
   })

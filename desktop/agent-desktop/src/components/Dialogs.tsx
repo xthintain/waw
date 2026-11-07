@@ -164,20 +164,24 @@ function OpenDialog() {
 
 function CreateDialog() {
   const { dispatch } = useDesktop()
-  const [name, setName] = useState('')
+  const [path, setPath] = useState('')
   const [error, setError] = useState('')
 
   return (
     <>
       <h2 id="desk-dialog-title">创建项目</h2>
       <label>
-        名称
+        路径
         <input
-          value={name}
-          onChange={(event) => setName(event.target.value)}
+          value={path}
+          onChange={(event) => setPath(event.target.value)}
           placeholder="my-app"
         />
       </label>
+      <p className="form-hint">
+        相对 ~/projects 的路径，可写 cli/tool
+        建多级目录。目录在第一次发消息时创建；已有目录请用「打开」。
+      </p>
       {error ? <p className="form-error">{error}</p> : null}
       <div className="modal-actions">
         <button
@@ -191,15 +195,27 @@ function CreateDialog() {
           type="button"
           className="btn solid"
           onClick={() => {
-            const trimmed = name.trim()
-            if (!trimmed || /[\\/]|\.\./.test(trimmed)) {
-              setError('只写一层目录名')
+            // A project is named, not pathed: the value is relative to
+            // ~/projects and the host creates the folder when a turn binds it.
+            const rel = path
+              .trim()
+              .replace(/^\.\/+/, '')
+              .replace(/\/+$/, '')
+            const segments = rel.split('/')
+            if (!rel || rel.startsWith('/') || /^[A-Za-z]:/.test(rel)) {
+              setError('写相对路径；绝对路径请用「打开」')
+              return
+            }
+            if (
+              segments.some((part) => !part || part === '.' || part === '..' || part.includes('\\'))
+            ) {
+              setError('路径里不能有空段、.. 或反斜杠')
               return
             }
             const project = makeProject({
-              name: trimmed,
+              name: segments[segments.length - 1]!,
               kind: 'local',
-              location: `~/projects/${trimmed}`,
+              location: `~/projects/${rel}`,
             })
             void tuiUpsertProject(project)
             dispatch({ type: 'add-project', project, session: emptySession(project.id) })

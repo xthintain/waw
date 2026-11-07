@@ -1,8 +1,8 @@
 import { type IncomingMessage, type ServerResponse } from 'node:http'
-import { stat } from 'node:fs/promises'
-import { isAbsolute, resolve } from 'node:path'
+import { mkdir, stat } from 'node:fs/promises'
 
 import { readJson, sendJson } from './http-io.js'
+import { resolveLocalLocation } from './workspace-path.js'
 
 import {
   localWorkspace,
@@ -81,22 +81,24 @@ export async function handleWorkspaceRoutes(
       // A local project names its directory outright. Binding it here is what
       // makes the sidebar's project selection reach the conversation's tools:
       // without it every conversation ran in the host's own cwd.
-      if (!isAbsolute(location)) {
+      const local = resolveLocalLocation(location)
+      if (!local) {
         sendJson(res, 400, {
           ok: false,
-          message: '工作区须为 ssh://主机别名/绝对路径，或本机目录的绝对路径',
+          message:
+            '工作区须为 ssh://主机别名/绝对路径、本机绝对路径，或相对 ~/projects 的路径（如 my-app）',
         })
         return true
       }
-      const root = resolve(location)
-      const st = await stat(root).catch(() => null)
+      if (local.create) await mkdir(local.root, { recursive: true })
+      const st = await stat(local.root).catch(() => null)
       if (!st?.isDirectory()) {
-        sendJson(res, 400, { ok: false, message: `目录不可用：${root}` })
+        sendJson(res, 400, { ok: false, message: `目录不可用：${local.root}` })
         return true
       }
-      const local = localWorkspace(root)
-      setSessionWorkspace(sessionId, local)
-      sendJson(res, 200, { ok: true, workspace: local })
+      const bound = localWorkspace(local.root)
+      setSessionWorkspace(sessionId, bound)
+      sendJson(res, 200, { ok: true, workspace: bound })
       return true
     }
     setSessionWorkspace(sessionId, workspace)
