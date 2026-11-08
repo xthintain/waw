@@ -2,14 +2,14 @@ import type { CompactReport } from '../agent/context.js'
 import type { HitlOption, ParallelRunContext } from '../agent/types.js'
 import type { ParallelTask } from './parallel/types.js'
 import type { PresentRequestWire } from '../plugin/present-contract.js'
-import type { SessionMeta } from '../local/history.js'
+import type { SessionFile, SessionMeta } from '../local/history.js'
 import type { AgentEvent, ContextStats } from './events.js'
 
 import { type Reasoning, type StreamBlock, type TopMetrics } from '../ui-state/model.js'
 
 import type { SessionConfig } from '../config/session-config.js'
 
-import type { LlmWireFormat } from '@waw/llm-compat'
+import type { LlmMessage, LlmWireFormat } from '@waw/llm-compat'
 
 import type { ServerRow } from '../plugin/model.js'
 
@@ -279,6 +279,33 @@ export interface Feed {
     title: string
     contextStats?: ContextStats
   } | null>
+  /**
+   * The whole conversation body, for a caller that STORES it (the desktop
+   * timeline keeps one inside each snapshot).
+   *
+   * `running: true` means the transcript is still being written — a copy taken
+   * then would freeze half a turn — so the caller refuses instead of saving it.
+   * `title`/`createdAt`/`workspaceRoot` ride along because the caller has to
+   * rebuild a header for the copy; without them a restored conversation would
+   * lose its name and surface under the wrong project.
+   */
+  sessionSnapshot?(id: string): Promise<{
+    running: boolean
+    title: string
+    createdAt: number
+    workspaceRoot: string
+    messages: LlmMessage[]
+    blocks: StreamBlock[]
+  } | null>
+  /**
+   * Overwrite a session file through the feed's serialised save chain.
+   *
+   * A caller that writes the JSONL itself (restore) races the saves already
+   * queued for that conversation, and a late one would put the old transcript
+   * back. Sharing the chain orders the two, and the meta cache is refreshed
+   * exactly as a normal save does.
+   */
+  writeSessionFile?(file: SessionFile): Promise<void>
   /**
    * What a conversation's run looks like to a client that just joined.
    *

@@ -3,7 +3,17 @@ import type { BackgroundSelection, Scrim } from './plugin/types'
 
 export type Mode = 'standard' | 'focus'
 
-export type DialogKind = 'open' | 'create' | 'settings' | 'model' | 'remote' | null
+export type DialogKind =
+  | 'open'
+  | 'create'
+  | 'settings'
+  | 'model'
+  | 'remote'
+  /** Project timeline: capture the current files + conversation. */
+  | 'snapshot'
+  /** Project timeline: replace the working tree with an older node. */
+  | 'restore'
+  | null
 
 export type { BackgroundSelection, Scrim }
 

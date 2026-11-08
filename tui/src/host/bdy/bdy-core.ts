@@ -1,0 +1,156 @@
+// Lifecycle for the native/bdy-core child process used by the desktop's
+// project timeline. One process per host, spawned lazily; every call is queued
+// because the Go side already serialises tree operations behind one mutex.
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { existsSync, mkdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
+import { BdyRpcClient } from './bdy-rpc.js'
+
+/** stderr fields worth keeping when go reports progress; everything else is noise. */
+const LOG_FIELDS = [
+  'op',
+  'outcome',
+  'phase',
+  'errorKind',
+  'errorCode',
+  'httpStatus',
+  'attempt',
+  'size',
+  'ms',
+] as const
+
+function binaryName(): string {
+  return process.platform === 'win32' ? 'bdy-core.exe' : 'bdy-core'
+}
+
+/**
+ * Where the Go binary lives. The Tauri shell starts the host with its cwd set
+ * to <repo>/tui, so the repository-relative candidate climbs one level; the
+ * others cover `pnpm --filter @waw/tui host` from the repo root and a built
+ * `dist/host` copy.
+ */
+export function resolveBdyBinary(cwd: string = process.cwd()): string | null {
+  const fromEnv = process.env.BDY_CORE_BIN
+  if (fromEnv && existsSync(fromEnv)) return fromEnv
+  const name = binaryName()
+  const candidates = [
+    resolve(cwd, '..', 'native', 'bdy-core', 'dist', name),
+    resolve(cwd, 'native', 'bdy-core', 'dist', name),
+    resolve(cwd, '..', '..', 'native', 'bdy-core', 'dist', name),
+    resolve(cwd, 'native', 'bdy-core', name),
+  ]
+  return candidates.find((candidate) => existsSync(candidate)) ?? null
+}
+
+/** A compact, non-spammy rendering of one Go stderr line. */
+export function summarizeBdyLog(line: string): string | null {
+  const text = line.trim()
+  if (!text) return null
+  let parsed: Record<string, unknown> | null = null
+  try {
+    const value = JSON.parse(text) as unknown
+    if (value && typeof value === 'object') parsed = value as Record<string, unknown>
+  } catch {
+    parsed = null
+  }
+  if (!parsed) return `bdy-core: ${text.slice(0, 300)}`
+  const kept: string[] = []
+  for (const field of LOG_FIELDS) {
+    const value = parsed[field]
+    if (value !== undefined && value !== null && value !== '')
+      kept.push(`${field}=${String(value)}`)
+  }
+  const message = typeof parsed['msg'] === 'string' ? parsed['msg'] : ''
+  const body = [kept.join(' '), message].filter(Boolean).join(' ')
+  return body ? `bdy-core: ${body.slice(0, 300)}` : null
+}
+
+export class BdyCore {
+  private child: ChildProcessWithoutNullStreams | null = null
+  private rpc: BdyRpcClient | null = null
+  /** Tail of the shared queue; every call runs after the previous one settles. */
+  private queue: Promise<unknown> = Promise.resolve()
+  private lastError = ''
+
+  constructor(private readonly configDir: string) {}
+
+  available(): boolean {
+    return resolveBdyBinary() !== null
+  }
+
+  /** Why the last spawn failed, for the route to surface instead of a bare timeout. */
+  unavailableReason(): string {
+    if (this.available()) return this.lastError
+    const how = process.platform === 'win32' ? 'pnpm build:bdy-core:win' : 'pnpm build:bdy-core'
+    return `bdy-core 未构建，先跑 ${how}（或设置 BDY_CORE_BIN）`
+  }
+
+  async call<T>(method: string, params?: unknown, opts?: { timeoutMs?: number }): Promise<T> {
+    const run = (): Promise<T> => this.callNow<T>(method, params, opts)
+    const next = this.queue.then(run, run)
+    this.queue = next.catch(() => undefined)
+    return next
+  }
+
+  stop(): void {
+    this.rpc?.close()
+    this.rpc = null
+    if (this.child && !this.child.killed) this.child.kill('SIGTERM')
+    this.child = null
+  }
+
+  private async callNow<T>(
+    method: string,
+    params: unknown,
+    opts?: { timeoutMs?: number },
+  ): Promise<T> {
+    this.ensureStarted()
+    if (!this.rpc) throw new Error(this.unavailableReason())
+    return (await this.rpc.call(method, params, opts)) as T
+  }
+
+  private ensureStarted(): void {
+    if (this.rpc && this.child && !this.child.killed) return
+    const bin = resolveBdyBinary()
+    if (!bin) throw new Error(this.unavailableReason())
+    const configHome = join(this.configDir, 'bdy')
+    mkdirSync(configHome, { recursive: true })
+    const child = spawn(bin, [], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, BDY_CONFIG_HOME: configHome },
+      windowsHide: true,
+    })
+    // stdout is protocol-only; diagnostics arrive on stderr as pino JSON.
+    createInterface({ input: child.stderr }).on('line', (line) => {
+      const summary = summarizeBdyLog(line)
+      if (summary) process.stderr.write(`${summary}\n`)
+    })
+    child.on('exit', () => {
+      this.lastError = 'bdy-core 进程已退出，下一次操作会重新拉起'
+      this.rpc?.close()
+      this.rpc = null
+      this.child = null
+    })
+    child.on('error', (error) => {
+      this.lastError = `bdy-core 启动失败：${error.message}`
+      this.rpc?.close()
+      this.rpc = null
+      this.child = null
+    })
+    this.child = child
+    this.rpc = new BdyRpcClient(child.stdin, child.stdout, 'bdy-core-token')
+  }
+}
+
+const clients = new Map<string, BdyCore>()
+
+/** One child per host process, keyed by config dir (the host has exactly one). */
+export function bdyCoreFor(configDir: string): BdyCore {
+  let client = clients.get(configDir)
+  if (!client) {
+    client = new BdyCore(configDir)
+    clients.set(configDir, client)
+  }
+  return client
+}

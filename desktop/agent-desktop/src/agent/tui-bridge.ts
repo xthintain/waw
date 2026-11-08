@@ -20,6 +20,9 @@ import type {
   TuiSkillMarketResult,
   TuiSkillResolveRequest,
   TuiSkillResolveResult,
+  TuiTimelineList,
+  TuiTimelineRestore,
+  TuiTimelineSnapshot,
   TuiSpecFeature,
   TuiSpecReadResult,
   TuiSpecWorkspaceIndex,
@@ -939,6 +942,42 @@ export async function tuiDeleteProject(
 export async function tuiSyncMeta(): Promise<boolean> {
   const r = await post('/meta/sync')
   return r.ok
+}
+
+/**
+ * Project timeline (`/tree/*` on the TUI host).
+ *
+ * `location` is the project's own location — the relative name the user typed
+ * for a created project, or an absolute path — and the host resolves it. A
+ * reply with `available: false` means the Go side (`native/bdy-core`) has not
+ * been built; the sidebar hides the entry rather than offering a dead button.
+ */
+export async function tuiTreeNodes(location: string): Promise<TuiTimelineList> {
+  try {
+    const res = await fetch(`${BASE}/tree/nodes?location=${encodeURIComponent(location)}`, {
+      cache: 'no-store',
+    })
+    const data = (await res.json().catch(() => ({}))) as Partial<TuiTimelineList>
+    return { ...data, ok: data.ok ?? res.ok, available: data.available ?? true }
+  } catch {
+    return { ok: false, available: false, message: '宿主未连接' }
+  }
+}
+
+export async function tuiTreeSnapshot(body: {
+  location: string
+  sessionId: string
+  message: string
+}): Promise<TuiTimelineSnapshot> {
+  return post<TuiTimelineSnapshot>('/tree/snapshot', body)
+}
+
+export async function tuiTreeRestore(body: {
+  location: string
+  commitId: string
+  projectId?: string
+}): Promise<TuiTimelineRestore> {
+  return post<TuiTimelineRestore>('/tree/restore', body)
 }
 
 export async function tuiResume(id: string): Promise<{

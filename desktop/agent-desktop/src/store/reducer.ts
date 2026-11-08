@@ -357,6 +357,13 @@ export function reducer(state: AppState, action: Action): AppState {
         runTrailBySession,
       }
     }
+    case 'reload-session':
+      // Keep the messages on screen until the new body lands; only the flag
+      // changes, which is what wakes the provider's body loader.
+      return updateSession(state, action.sessionId, (session) => ({
+        ...session,
+        bodyLoaded: false,
+      }))
     case 'user':
       return updateSession(state, action.sessionId, (session) =>
         touchSession({

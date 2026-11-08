@@ -27,6 +27,8 @@ export const UI_SLOT_IDS = [
   'sidebar.arrange',
   'sidebar.project',
   'sidebar.session',
+  'sidebar.timeline',
+  'sidebar.timeline.node',
   'sidebar.item-actions',
   'sidebar.mode-dock',
 
@@ -95,6 +97,8 @@ export const UI_SLOT_IDS = [
   'dialog.create',
   'dialog.model',
   'dialog.remote',
+  'dialog.snapshot',
+  'dialog.restore',
   'dialog.folder-browser',
   'background-tasks',
   'settings',

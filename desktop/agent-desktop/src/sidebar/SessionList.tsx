@@ -22,6 +22,7 @@ import { getSidebarPrefs, setProjectExpanded, subscribeSidebarPrefs } from './pr
 import { ProjectIcon } from './ProjectIcon'
 import { RemoteProjectMark } from './RemoteProjectMark'
 import { SidebarArrange } from './SidebarArrange'
+import { TreeTimeline } from './TreeTimeline'
 
 /** Path / host under the project name (last two path segments, or remote host).
  *
@@ -204,6 +205,7 @@ export function SessionList() {
                     />
                   </UiSlot>
                 </div>
+                {open ? <TreeTimeline project={project} /> : null}
                 <div className="project-sessions" hidden={!open} aria-hidden={!open}>
                   {sessions.map((session) => (
                     <UiSlot key={session.id} id="sidebar.session">

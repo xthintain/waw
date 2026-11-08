@@ -1,0 +1,196 @@
+/*
+ * 项目时间线（侧栏项目行下）。类名统一 .tree-*，只新增选择器。
+ *
+ * 几何跟会话列表同一条栏线：margin-left 21px + padding-left 16px 的左边框，
+ * 所以「项目 → 时间线 → 会话」读起来是同一棵树。节点缩进用内联 padding-left
+ * （分叉层级），这里只管行高与截断。
+ * 颜色只取 base.css 的公开变量，壁纸主题与插件可整体覆盖。
+ */
+.tree-timeline {
+  position: relative;
+  margin: 0 4px 2px 21px;
+  padding-left: 16px;
+  border-left: 1px solid var(--border);
+  font-size: 12px;
+}
+
+/* 当前对话所在项目：栏线跟着加重，与会话列表一致。 */
+.project-block.active > .tree-timeline {
+  padding-left: 15px;
+  border-left-width: 2px;
+  border-left-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.tree-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tree-toggle {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  text-align: left;
+}
+
+.tree-toggle:hover {
+  background: var(--surface-muted);
+}
+
+.tree-caret {
+  flex: none;
+  color: var(--faint);
+  font-size: 10px;
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+
+.tree-timeline.open .tree-caret {
+  transform: rotate(90deg);
+}
+
+.tree-title {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.tree-count {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tree-loading {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: tree-pulse 1s ease-in-out infinite;
+}
+
+@keyframes tree-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.tree-add {
+  flex: none;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--accent);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.tree-add:hover {
+  background: var(--surface-muted);
+}
+
+.tree-body {
+  padding: 2px 0 2px 4px;
+}
+
+.tree-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 4px;
+  border-radius: 6px;
+}
+
+.tree-node:hover {
+  background: var(--surface-muted);
+}
+
+.tree-node-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.tree-node.head .tree-node-main {
+  color: var(--accent);
+}
+
+.tree-node-seq {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tree-node-message {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tree-node-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+
+.tree-node-when {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.tree-empty,
+.tree-error {
+  margin: 2px 0 4px;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.tree-error {
+  color: var(--danger);
+}
+
+/* 回溯确认框里的事实表（节点 / 时间 / 分支）。 */
+.tree-restore-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  margin: 8px 0 10px;
+  font-size: 13px;
+}
+
+.tree-restore-facts dt {
+  color: var(--faint);
+}
+
+.tree-restore-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

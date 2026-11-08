@@ -9,7 +9,9 @@ import { FolderBrowser } from './FolderBrowser'
 import { HitlDialog } from './HitlDialog'
 import { RemoteProjectDialog } from './RemoteProjectDialog'
 import { RequestDialog } from './RequestDialog'
+import { RestoreDialog } from './RestoreDialog'
 import { Settings } from './Settings'
+import { SnapshotDialog } from './SnapshotDialog'
 
 export function Dialogs() {
   const { state, dispatch } = useDesktop()
@@ -61,6 +63,16 @@ export function Dialogs() {
               {state.dialog === 'remote' ? (
                 <UiSlot id="dialog.remote">
                   <RemoteProjectDialog />
+                </UiSlot>
+              ) : null}
+              {state.dialog === 'snapshot' ? (
+                <UiSlot id="dialog.snapshot">
+                  <SnapshotDialog />
+                </UiSlot>
+              ) : null}
+              {state.dialog === 'restore' ? (
+                <UiSlot id="dialog.restore">
+                  <RestoreDialog />
                 </UiSlot>
               ) : null}
             </div>

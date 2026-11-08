@@ -129,6 +129,7 @@ pnpm --filter @waw/tui test:pty   # PTY 集成测试（先 build；依赖 node-p
 pnpm --dir desktop/agent-desktop install --ignore-workspace   # 必须带 --ignore-workspace
 pnpm --dir desktop/agent-desktop dev    # 浏览器 UI http://127.0.0.1:5190/；tauri:dev 出原生窗口
 pnpm --dir desktop/agent-desktop build  # 前端产物（tsc --noEmit + vite build）
+pnpm build:bdy-core                     # 桌面项目时间线的原生内核；tauri:build 缺它直接报错
 ```
 
 Workspace 包名：`@waw/gateway` `@waw/agent-service` `@waw/auth-service` `@waw/workspace-service` `@waw/web` `@waw/tui` `@waw/shared-types` `@waw/llm-compat` `@waw/dev-runtime` `@waw/logger`（waw = webui-agent-workspace）。

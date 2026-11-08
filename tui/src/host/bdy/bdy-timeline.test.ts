@@ -1,0 +1,306 @@
+/**
+ * The timeline is the only layer allowed to move files and transcripts
+ * together. These tests pin the parts that are dangerous to get wrong: the
+ * snapshot must not inherit a stale parent (that forks silently), a restore
+ * must move both stores in the order the journal expects, and a failed restore
+ * must put the previous transcript back.
+ */
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { Feed } from '../../feed/types.js'
+import type { SessionFile } from '../../local/history.js'
+import {
+  clearSessionWorkspaces,
+  setSessionWorkspace,
+  localWorkspace,
+} from '../../agent/session-workspace.js'
+import { bindNode, bindingFor } from './bdy-bindings.js'
+import { readSaga } from './bdy-saga.js'
+import type { BdyService, BdySnapshot } from './bdy-service.js'
+import { TimelineConflict, TimelineService } from './bdy-timeline.js'
+
+const SESSION = 'session-aaaaaaaa'
+const OTHER_SESSION = 'session-bbbbbbbb'
+
+type SnapshotInput = {
+  root: string
+  message: string
+  parentId?: string
+  conversation: unknown
+}
+
+function fakeFeed(
+  overrides: Partial<Feed> = {},
+  storedRoot = '',
+): {
+  feed: Feed
+  files: Map<string, SessionFile>
+  written: SessionFile[]
+} {
+  const files = new Map<string, SessionFile>()
+  const written: SessionFile[] = []
+  const feed = {
+    sessionSnapshot: async () => ({
+      running: false,
+      title: 'chat',
+      createdAt: 10,
+      workspaceRoot: storedRoot,
+      messages: [{ role: 'user', content: 'hi' }],
+      blocks: [],
+    }),
+    writeSessionFile: async (file: SessionFile) => {
+      written.push(file)
+      files.set(file.meta.id, file)
+    },
+    sessions: async () => [],
+    runState: async () => null,
+    ...overrides,
+  } as unknown as Feed
+  return { feed, files, written }
+}
+
+function fakeService(
+  overrides: {
+    nodes?: Awaited<ReturnType<BdyService['listNodes']>>
+    prepared?: Record<string, unknown>
+    snapshotImpl?: (input: SnapshotInput) => Promise<BdySnapshot>
+    commitError?: Error
+  } = {},
+): { service: BdyService; calls: string[]; snapshots: SnapshotInput[] } {
+  const calls: string[] = []
+  const snapshots: SnapshotInput[] = []
+  const service = {
+    available: () => true,
+    unavailableReason: () => '',
+    listNodes: async () =>
+      overrides.nodes ?? [
+        {
+          commitId: 'c1',
+          branch: 'main',
+          seq: 1,
+          message: 'first',
+          timeMs: 1,
+          manifestOid: 'm1',
+          kind: 'native',
+        },
+        {
+          commitId: 'git:abc',
+          branch: 'main',
+          seq: 2,
+          message: 'imported',
+          timeMs: 2,
+          kind: 'git_commit',
+        },
+      ],
+    checkout: async () => 'c1',
+    snapshot: async (input: SnapshotInput) => {
+      calls.push('snapshot')
+      snapshots.push(input)
+      if (overrides.snapshotImpl) return overrides.snapshotImpl(input)
+      return { commitId: 'c-new', seq: 3, branch: 'main', message: input.message, forked: false }
+    },
+    restorePrepare: async (_root: string, commitId: string) => {
+      calls.push('prepare')
+      return {
+        txId: 'tx-1',
+        commitId,
+        conversation: {
+          version: 1,
+          source: 'tui',
+          sessionId: SESSION,
+          title: 'node chat',
+          createdAt: 5,
+          workspaceRoot: '/tmp/p',
+          llmMessages: [{ role: 'user', content: 'restored' }],
+          blocks: [],
+        },
+        ...(overrides.prepared ?? {}),
+      }
+    },
+    restoreCommit: async () => {
+      calls.push('commit')
+      if (overrides.commitError) throw overrides.commitError
+      return { commitId: 'c1' }
+    },
+    restoreRecover: async () => {
+      calls.push('recover')
+      return 'none' as const
+    },
+    restoreAbort: async () => {
+      calls.push('abort')
+    },
+  }
+  return { service: service as unknown as BdyService, calls, snapshots }
+}
+
+async function tempRoot(): Promise<string> {
+  return mkdtemp(join(tmpdir(), 'waw-tree-'))
+}
+
+beforeEach(() => {
+  clearSessionWorkspaces()
+})
+
+describe('TimelineService.snapshot', () => {
+  it('stores the conversation and binds the node to it, without inventing a parent', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const { feed } = fakeFeed()
+    const { service, snapshots } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    const result = await timeline.snapshot({
+      location: root,
+      sessionId: SESSION,
+      message: '  first node  ',
+    })
+
+    expect(result.sessionId).toBe(SESSION)
+    expect(snapshots).toHaveLength(1)
+    const first = snapshots[0]
+    expect(first?.message).toBe('first node')
+    // A stale sidebar selection would fork the timeline; leaving it out lets
+    // bdy-core use the in-place HEAD.
+    expect(first?.parentId).toBeUndefined()
+    expect(first?.conversation).toMatchObject({ source: 'tui', sessionId: SESSION })
+    expect(await bindingFor(configDir, root, 'c-new')).toBe(SESSION)
+  })
+
+  it('refuses a conversation that is still writing', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const { feed } = fakeFeed({
+      sessionSnapshot: async () => ({
+        running: true,
+        title: '',
+        createdAt: 0,
+        workspaceRoot: root,
+        messages: [],
+        blocks: [],
+      }),
+    })
+    const { service, calls } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    await expect(
+      timeline.snapshot({ location: root, sessionId: SESSION, message: 'x' }),
+    ).rejects.toBeInstanceOf(TimelineConflict)
+    expect(calls).not.toContain('snapshot')
+  })
+
+  it('refuses a conversation bound to another project', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    setSessionWorkspace(SESSION, localWorkspace('/tmp/other-project'))
+    const { feed } = fakeFeed()
+    const { service } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    await expect(
+      timeline.snapshot({ location: root, sessionId: SESSION, message: 'x' }),
+    ).rejects.toThrow(/另一个项目/)
+  })
+})
+
+describe('TimelineService.list', () => {
+  it('hides git-history nodes and shows the bound conversation', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    await bindNode(configDir, root, 'c1', SESSION)
+    const { feed } = fakeFeed()
+    const { service } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    const list = await timeline.list(root)
+
+    expect(list.nodes.map((node) => node.id)).toEqual(['c1'])
+    expect(list.nodes[0]?.sessionId).toBe(SESSION)
+    expect(list.nodes[0]?.restorable).toBe(true)
+    expect(list.checkoutId).toBe('c1')
+  })
+})
+
+describe('TimelineService.restore', () => {
+  it('writes the conversation, commits files, then cleans the journal', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const { feed, files } = fakeFeed()
+    const { service, calls } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    const result = await timeline.restore({ location: root, commitId: 'c1' })
+
+    expect(calls).toEqual(['recover', 'prepare', 'commit', 'recover'])
+    expect(files.get(result.sessionId)?.messages).toEqual([{ role: 'user', content: 'restored' }])
+    expect(await bindingFor(configDir, root, 'c1')).toBe(result.sessionId)
+    expect(await readSaga(root)).toBeNull()
+  })
+
+  it('puts the previous transcript back when the file commit fails', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    await bindNode(configDir, root, 'c1', OTHER_SESSION)
+    const previous: SessionFile = {
+      meta: {
+        id: OTHER_SESSION,
+        title: 'mine',
+        createdAt: 1,
+        updatedAt: 2,
+        workspaceRoot: root,
+      },
+      messages: [{ role: 'user', content: 'mine' }],
+      blocks: [],
+    }
+    const { feed, files } = fakeFeed()
+    const { service, calls } = fakeService({ commitError: new Error('swap failed') })
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+    // Seed the previous file through the same API the restore reads it with.
+    const { saveSession } = await import('../../local/history.js')
+    await saveSession(configDir, previous)
+
+    await expect(timeline.restore({ location: root, commitId: 'c1' })).rejects.toThrow(
+      /swap failed/,
+    )
+
+    expect(calls).toContain('abort')
+    expect(files.get(OTHER_SESSION)?.messages).toEqual(previous.messages)
+    expect(await readSaga(root)).toBeNull()
+  })
+
+  it('refuses a git-history node and aborts the transaction', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const { feed } = fakeFeed()
+    const { service, calls } = fakeService({
+      prepared: { kind: 'git_commit', worktreePath: '/tmp/wt' },
+    })
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    await expect(timeline.restore({ location: root, commitId: 'git:abc' })).rejects.toThrow(
+      /Git 历史/,
+    )
+    expect(calls).toContain('abort')
+    expect(calls).not.toContain('commit')
+  })
+
+  it('refuses a node whose own conversation is running', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const { feed } = fakeFeed({
+      sessions: async () => [
+        { id: SESSION, title: 't', createdAt: 0, updatedAt: 0, workspaceRoot: root },
+      ],
+      runState: async (id?: string) =>
+        id === SESSION ? { live: true, status: 'running' as const } : null,
+    })
+    const { service, calls } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    await expect(timeline.restore({ location: root, commitId: 'c1' })).rejects.toBeInstanceOf(
+      TimelineConflict,
+    )
+    expect(calls).not.toContain('prepare')
+  })
+})

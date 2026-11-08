@@ -101,6 +101,7 @@ export default tseslint.config(
       'tools/**/*.mjs',
       'tui/scripts/**/*.mjs',
       'desktop/backend/scripts/**/*.mjs',
+      'desktop/agent-desktop/scripts/**/*.mjs',
     ],
     languageOptions: {
       globals: {

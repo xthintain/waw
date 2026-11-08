@@ -19,6 +19,8 @@
 @import './styles/base.css';
 @import './styles/app-shell.css';
 @import './styles/sidebar.css';
+/* 项目时间线：侧栏项目行下的快照列表，接在会话栏之后沿用同一条栏线（.tree-*） */
+@import './styles/tree-timeline.css';
 @import './styles/chat.css';
 /* 规格索引（spec-kit）：Plan 面板下半部分，类名均以 .spec- 开头，不覆盖既有选择器 */
 @import './styles/spec-index.css';

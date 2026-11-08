@@ -1,0 +1,261 @@
+/**
+ * The sidebar timeline: a project's snapshots, newest first.
+ *
+ * Every snapshot is a pair the HOST keeps together — the files at that moment
+ * and the conversation they were captured with — so this store never merges or
+ * rebuilds either half. It only mirrors the list, remembers which node the
+ * working tree currently matches, and drives the two mutations (snapshot,
+ * restore).
+ *
+ * State is per project, because the same host serves every project and a slow
+ * list for one must not blank another.
+ */
+import { tuiTreeNodes, tuiTreeRestore, tuiTreeSnapshot } from './tui-bridge'
+import type { TuiTimelineNode } from './tui-types'
+
+export type TreeState = {
+  /** False when `native/bdy-core` is missing; the timeline entry then hides. */
+  available: boolean
+  loaded: boolean
+  loading: boolean
+  /** A snapshot or restore is running for this project. */
+  busy: boolean
+  error: string | null
+  nodes: TuiTimelineNode[]
+  /** The node whose files the working tree currently matches. */
+  checkoutId: string
+}
+
+export type TreeRow = {
+  node: TuiTimelineNode
+  /** 0 on the trunk, +1 for each branch level (a fork of a fork is 2). */
+  depth: number
+  isHead: boolean
+}
+
+export type TreeActionReply = {
+  ok: boolean
+  message?: string
+  sessionId?: string
+  commitId?: string
+  forked?: boolean
+  foreignConversation?: boolean
+  emptyConversation?: boolean
+}
+
+const EMPTY: TreeState = {
+  available: true,
+  loaded: false,
+  loading: false,
+  busy: false,
+  error: null,
+  nodes: [],
+  checkoutId: '',
+}
+
+/**
+ * What the snapshot/restore dialog is about.
+ *
+ * The dialog kind lives in the store (`state.dialog`), which carries no
+ * payload; the project and node it names live here. It is set immediately
+ * before the dialog is opened and read once by the dialog body.
+ */
+export type TreeDialogTarget =
+  | { kind: 'snapshot'; projectId: string; location: string }
+  | { kind: 'restore'; projectId: string; location: string; node: TuiTimelineNode }
+
+let dialogTarget: TreeDialogTarget | null = null
+
+export function getTreeDialogTarget(): TreeDialogTarget | null {
+  return dialogTarget
+}
+
+export function setTreeDialogTarget(next: TreeDialogTarget | null): void {
+  dialogTarget = next
+}
+
+const byProject = new Map<string, TreeState>()
+const openProjects = new Set<string>()
+/** Bumped per project, so a slow reply cannot overwrite a newer one. */
+const generations = new Map<string, number>()
+const listeners = new Set<() => void>()
+let version = 0
+
+function emit(): void {
+  version += 1
+  for (const listener of listeners) listener()
+}
+
+export function getTreeVersion(): number {
+  return version
+}
+
+export function subscribeTree(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+export function treeState(projectId: string): TreeState {
+  return byProject.get(projectId) ?? EMPTY
+}
+
+export function isTreeOpen(projectId: string): boolean {
+  return openProjects.has(projectId)
+}
+
+export function setTreeOpen(projectId: string, open: boolean): void {
+  if (open === openProjects.has(projectId)) return
+  if (open) openProjects.add(projectId)
+  else openProjects.delete(projectId)
+  emit()
+}
+
+function patch(projectId: string, next: Partial<TreeState>): void {
+  byProject.set(projectId, { ...treeState(projectId), ...next })
+  emit()
+}
+
+function nextGeneration(projectId: string): number {
+  const value = (generations.get(projectId) ?? 0) + 1
+  generations.set(projectId, value)
+  return value
+}
+
+/**
+ * Order the nodes for the sidebar: newest first, with branch rows indented
+ * under the point they forked from.
+ *
+ * Depth comes from the parent chain rather than the branch name: a branch name
+ * is free-form, while "my parent is on another branch" is exactly what a fork
+ * is. It is capped so a long history of forks cannot push rows off the rail.
+ */
+export function treeRows(nodes: TuiTimelineNode[], checkoutId: string, maxDepth = 3): TreeRow[] {
+  const byId = new Map(nodes.map((node) => [node.id, node]))
+  const depths = new Map<string, number>()
+  const depthOf = (node: TuiTimelineNode, seen: Set<string>): number => {
+    const known = depths.get(node.id)
+    if (known !== undefined) return known
+    if (!node.parentId || seen.has(node.id)) return 0
+    const parent = byId.get(node.parentId)
+    if (!parent) return 0
+    seen.add(node.id)
+    const parentDepth = depthOf(parent, seen)
+    const depth = parent.branch === node.branch ? parentDepth : parentDepth + 1
+    const capped = Math.min(depth, maxDepth)
+    depths.set(node.id, capped)
+    return capped
+  }
+  return [...nodes]
+    .sort((a, b) => b.timeMs - a.timeMs)
+    .map((node) => ({
+      node,
+      depth: depthOf(node, new Set()),
+      isHead: node.id === checkoutId,
+    }))
+}
+
+/** Load (or refresh) a project's timeline. An empty location is "no timeline". */
+export async function loadTree(projectId: string, location: string): Promise<void> {
+  if (!location.trim()) {
+    byProject.set(projectId, { ...EMPTY, loaded: true, available: false })
+    emit()
+    return
+  }
+  const generation = nextGeneration(projectId)
+  patch(projectId, { loading: true })
+  const reply = await tuiTreeNodes(location)
+  if (generations.get(projectId) !== generation) return
+  if (!reply.ok) {
+    patch(projectId, {
+      loading: false,
+      loaded: true,
+      available: reply.available !== false,
+      error: reply.message ?? '时间线读取失败',
+    })
+    return
+  }
+  patch(projectId, {
+    loading: false,
+    loaded: true,
+    available: reply.available !== false,
+    error: null,
+    nodes: reply.nodes ?? [],
+    checkoutId: reply.checkoutId ?? '',
+  })
+}
+
+/** Apply the list a mutation returned, so the sidebar updates without a refetch. */
+function applyList(
+  projectId: string,
+  reply: { nodes?: TuiTimelineNode[]; checkoutId?: string; root?: string },
+): void {
+  if (!reply.nodes) return
+  patch(projectId, {
+    nodes: reply.nodes,
+    checkoutId: reply.checkoutId ?? '',
+    loaded: true,
+    error: null,
+  })
+}
+
+/**
+ * Store `message` + the session's conversation as a node.
+ *
+ * No parent is sent: the host snapshots onto the in-place HEAD, which is the
+ * node whose files are checked out. Picking the node the sidebar highlights
+ * would fork whenever that highlight is stale.
+ */
+export async function snapshotTree(
+  projectId: string,
+  location: string,
+  sessionId: string,
+  message: string,
+): Promise<TreeActionReply> {
+  if (treeState(projectId).busy) return { ok: false, message: '已有操作在进行' }
+  patch(projectId, { busy: true, error: null })
+  try {
+    const reply = await tuiTreeSnapshot({ location, sessionId, message })
+    if (!reply.ok) {
+      patch(projectId, { busy: false, error: reply.message ?? '快照失败' })
+      return { ok: false, message: reply.message }
+    }
+    applyList(projectId, reply)
+    return { ok: true, sessionId: reply.sessionId, commitId: reply.commitId, forked: reply.forked }
+  } finally {
+    patch(projectId, { busy: false })
+  }
+}
+
+/**
+ * Put the node's files and conversation back.
+ *
+ * The host returns the conversation id that now owns the node; the caller opens
+ * it (the transcript on screen may be the pre-restore copy of the same chat).
+ */
+export async function restoreTree(
+  projectId: string,
+  location: string,
+  commitId: string,
+): Promise<TreeActionReply> {
+  if (treeState(projectId).busy) return { ok: false, message: '已有操作在进行' }
+  patch(projectId, { busy: true, error: null })
+  try {
+    const reply = await tuiTreeRestore({ location, commitId, projectId })
+    if (!reply.ok) {
+      patch(projectId, { busy: false, error: reply.message ?? '回溯失败' })
+      return { ok: false, message: reply.message }
+    }
+    applyList(projectId, reply)
+    return {
+      ok: true,
+      sessionId: reply.sessionId,
+      commitId: reply.commitId,
+      foreignConversation: reply.foreignConversation,
+      emptyConversation: reply.emptyConversation,
+    }
+  } finally {
+    patch(projectId, { busy: false })
+  }
+}

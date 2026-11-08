@@ -5,7 +5,9 @@ import {
   trimToLastUserTurn,
   userText,
 } from './session-turn.js'
-import { listSessions, loadSession, repairedTranscript } from '../local/history.js'
+import { listSessions, loadSession, repairedTranscript, saveSession } from '../local/history.js'
+
+import { boundRootFor } from '../agent/session-workspace.js'
 
 import { createSessionState, stateFor, type SessionState } from './session-state.js'
 
@@ -23,6 +25,8 @@ export function sessionApi(
   Feed,
   | 'sessions'
   | 'session'
+  | 'sessionSnapshot'
+  | 'writeSessionFile'
   | 'newSession'
   | 'compact'
   | 'compactOutcome'
@@ -135,6 +139,60 @@ export function sessionApi(
       } catch {
         return null
       }
+    },
+    async sessionSnapshot(id) {
+      const live = ctx.states.get(id)
+      if (live) {
+        // A conversation named from the sidebar keeps that name in meta.sqlite,
+        // not in the in-memory state; without this fallback every snapshot of
+        // it would store an untitled conversation and the restored copy would
+        // come back under a generic name.
+        let title = live.manualTitle ?? live.parallel?.title ?? ''
+        if (!title) {
+          try {
+            const { listMetaSessions } = await import('../local/meta-db.js')
+            title = listMetaSessions(ctx.cfg.configDir).find((row) => row.id === id)?.title ?? ''
+          } catch {
+            /* meta cache best-effort */
+          }
+        }
+        // Read the in-memory copy: it is the only place a completed turn that
+        // has not been flushed yet is visible in full.
+        return {
+          running: Boolean(live.controller),
+          title,
+          createdAt: live.startedAt,
+          workspaceRoot: boundRootFor(live.id, ctx.cfg.workspaceRoot),
+          messages: live.history,
+          blocks: live.blocks,
+        }
+      }
+      const file = await loadSession(ctx.cfg.configDir, id)
+      if (!file) return null
+      return {
+        // Nothing in memory means nothing is writing this file in this process.
+        running: false,
+        title: file.meta.title,
+        createdAt: file.meta.createdAt,
+        workspaceRoot: file.meta.workspaceRoot,
+        messages: file.messages,
+        blocks: file.blocks,
+      }
+    },
+    async writeSessionFile(file) {
+      // Same chain the connector's sink appends to. A save already queued for
+      // this id must land BEFORE the restored file, never after it.
+      const write = ctx.sessionSaveChain.then(async () => {
+        await saveSession(ctx.cfg.configDir, file)
+        try {
+          const { upsertMetaSession } = await import('../local/meta-db.js')
+          upsertMetaSession(ctx.cfg.configDir, file.meta)
+        } catch {
+          /* meta cache best-effort */
+        }
+      })
+      ctx.sessionSaveChain = write.catch(() => undefined)
+      await write
     },
     newSession(opts = {}) {
       // Forget the conversation as well as the transcript, or the next run would

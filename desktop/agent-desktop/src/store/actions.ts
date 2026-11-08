@@ -45,6 +45,13 @@ export type Action =
    */
   | { type: 'host-restart' }
   | { type: 'clear-transcript'; sessionId: string }
+  /**
+   * Re-read a conversation's body from the host (after a timeline restore
+   * rewrote its JSONL). The body loader only runs while `bodyLoaded` is false,
+   * and `replace-messages` refuses to overwrite a rendered transcript — this
+   * is the one action allowed to say "what is on screen is stale".
+   */
+  | { type: 'reload-session'; sessionId: string }
   | { type: 'user'; sessionId: string; id: string; text: string; attachments?: MessageAttachment[] }
   /**
    * A message the runtime injected (a settled background task's notice).

@@ -91,6 +91,10 @@ import { handleTaskRoutes } from './task-routes.js'
 import { handleSchedulerRoutes } from './scheduler-routes.js'
 import { handleSpecRoutes } from './spec-routes.js'
 import { handleReportRoutes } from './report-routes.js'
+import { handleTreeRoutes } from './bdy/bdy-routes.js'
+import { TimelineService } from './bdy/bdy-timeline.js'
+import { BdyService } from './bdy/bdy-service.js'
+import { bdyCoreFor } from './bdy/bdy-core.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
 import type { Scheduler } from '../agent/scheduler.js'
 import type { SpecModuleApi } from '../plugins/spec/index.js'
@@ -116,6 +120,17 @@ const workspaceRoot = hostConfig.workspaceRoot
 const INSTANCE = `${process.pid}-${Date.now()}`
 
 const session = createHostSession()
+/**
+ * Project timeline: snapshots of a project's files paired with the
+ * conversation they were taken from. It drives `native/bdy-core` through a
+ * stdio child of this host — no gateway, no agent-service.
+ */
+const timeline = new TimelineService({
+  configDir,
+  feed: session.feed,
+  service: new BdyService(bdyCoreFor(configDir)),
+  defaultRoot: workspaceRoot,
+})
 const sseClients = new Set<ServerResponse>()
 /**
  * Sequence numbers + replay + delta coalescing. The desktop reconnects with
@@ -157,6 +172,11 @@ pingTimer.unref()
 void loadRemoteBridge()
   .then((bridge) => bindRemoteStatusBroadcast(bridge, broadcastPing))
   .catch(() => undefined)
+
+// A restore interrupted by the previous host dying leaves files and transcript
+// split until this runs. It only stat's journal files, and failures are
+// contained per project, so it never delays the port coming up.
+void timeline.recoverPending().catch(() => undefined)
 
 /** A request from this machine: the only peer the control plane admits untokened. */
 function isLoopback(req: IncomingMessage): boolean {
@@ -257,6 +277,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   // Read-only: the pane is written by the BUILT-IN `ui::report` tool. No
   // module gate, because no plugin is involved.
   if (await handleReportRoutes(req, res, url, { loopback: isLoopback(req) }, workspaceRoot)) {
+    return
+  }
+
+  // ---- project timeline (bdy-core) --------------------------------------
+  // Loopback only: a restore replaces the project's working tree.
+  if (await handleTreeRoutes(req, res, url, { timeline, loopback: isLoopback(req) })) {
     return
   }
 

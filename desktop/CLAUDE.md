@@ -68,6 +68,8 @@ pnpm test                         # vitest run（src/**/*.test.ts，node 环境�
 
 `design/` 存界面稿与 `design/live-vs-design.md`（设计 vs 实现核对报告，含几何越界检查方法）；改 UI 后按该报告方法复核。
 
+**项目时间线（bdy-core）**：侧栏项目行下的「时间线」（`src/sidebar/TreeTimeline.tsx` + 状态在 `src/agent/tree-store.ts`）列该项目的本地快照：`+ 快照` 打开 `dialog.snapshot`，点节点打开 `dialog.restore`（`SnapshotDialog` / `RestoreDialog`）。数据来自 TUI host 的 `/tree/*`（`tui/src/host/bdy/`，宿主直接 spawn `native/bdy-core`，**需先 `pnpm build:bdy-core`**，二进制缺失时整块隐藏）。快照同时存当前文件与这段对话；回溯是整组替换文件并切到节点自己的会话（没有对话的节点开空会话），在旧节点上继续后再快照会自动分叉、行按父链缩进。命令面板有 `tree.snapshot` / `tree.refresh`。只在本地项目（有 location）下出现，远端与默认项目不显示。
+
 **样式按布局拆分**：`src/styles.css` / `src/overlays.css` 只是 `@import` 入口，规则分别在 `src/styles/`（主壳：`base` `app-shell` `sidebar` `chat` `composer` `dialogs` …）与 `src/overlays/`（浮层：`command-palette` `settings-*` `model-hub` `hitl` `remote` …），一个界面区块一个文件。入口只负责顺序（主壳 → 浮层 → `sidebar/focus.css` → `shell/shell.css`）；搬迁/拆分不得改选择器、类名、CSS 变量和先后顺序 —— 插件 CSS 覆盖与壁纸主题依赖这些。右栏与任务块属于主壳区块：标准模式的合并右栏是 `src/styles/side-pane.css`（`--side-pane-width` 由 `ChatPage` 内联写入），专注模式 Stage 的 `tasks` 页仍用 `tasks-panel.css` / `scheduled-tasks.css`，都不放进 `overlays/`；新增 UI 的颜色一律用 `styles/base.css` 的公开变量，便于壁纸主题与插件直接覆盖。分类与命名的总规则见根 `CLAUDE.md`「文件命名与目录分类」。
 
 **状态按职责拆分**：`src/store.tsx` 只做导出面，实现在 `src/store/`——`actions`（Action 联合）、`reducer`（纯 reducer）、`state`（初始值/派生查询）、`usage`（用量记账）、`session-mutations`（会话变更与注记）、`provider`（React 上下文）、`api`（宿主调用）。新增状态逻辑先想清归属，不要回填成 `store/helpers.ts` 这类无主文件。模型目录与设置面板的纯逻辑同理放在 `src/llm/`（`model-auto` `format` `defaults`）与 `src/settings/`（`panel-geometry` `panel-rect-store` `app-settings`），各自带同目录单测。

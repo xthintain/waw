@@ -410,6 +410,51 @@ export type TuiSessionMeta = {
   avgTokPerSec?: number | null
 }
 
+/**
+ * One checkpoint of a project: the files at that moment plus the conversation
+ * they were captured with (the host keeps the pairing).
+ *
+ * `kind` is always `native` here — the host filters git-history nodes out of
+ * the list, because a git node can only be opened in a worktree, not restored
+ * in place. `restorable` says whether the node has a manifest to put back.
+ */
+export type TuiTimelineNode = {
+  id: string
+  parentId?: string
+  branch: string
+  seq: number
+  message: string
+  timeMs: number
+  kind: 'native' | 'git'
+  restorable: boolean
+  /** The conversation this node owns; null until one is bound to it. */
+  sessionId: string | null
+}
+
+/** The host's answer to every timeline call: the list travels back with it. */
+export type TuiTimelineList = {
+  ok: boolean
+  available: boolean
+  message?: string
+  root?: string
+  nodes?: TuiTimelineNode[]
+  checkoutId?: string
+  recovered?: 'none' | 'finalized' | 'rolled_back'
+}
+
+export type TuiTimelineSnapshot = TuiTimelineList & {
+  sessionId?: string
+  commitId?: string
+  forked?: boolean
+}
+
+export type TuiTimelineRestore = TuiTimelineList & {
+  sessionId?: string
+  commitId?: string
+  foreignConversation?: boolean
+  emptyConversation?: boolean
+}
+
 export type TuiProjectMeta = {
   id: string
   name: string

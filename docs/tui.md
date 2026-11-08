@@ -479,6 +479,41 @@ CLI 保持旧行为（30s 杀死、无任务），预算只由桌面注册处注
   `ParallelPanel`（总结/文件/冲突/完整子会话）、左栏嵌套行 `ParallelSessionRows`；输入框 run 中显示
   `排队 / 并行`。完整设计见 `docs/plans/2026-11-05-parallel-sessions.md`。
 
+## 项目时间线（bdy-core 快照 / 回溯 / 分叉）
+
+桌面端把「工作区文件 + 当时那段对话」存成同一个节点，项目行下给出一条可折叠的时间线。宿主
+（`tui/src/host/bdy/`）**直接 spawn** `native/bdy-core`，不经 gateway / agent-service，语义与
+web 工程树一致。
+
+- **构建**：`pnpm build:bdy-core`（产物 `native/bdy-core/dist/bdy-core`，`BDY_CORE_BIN` 可覆盖）；
+  宿主 cwd 是 `<repo>/tui`，默认候选 `../native/bdy-core/dist/bdy-core[.exe]`。缺失时 `/tree/*`
+  统一 503 `{available:false}`，桌面隐藏入口，不弹错误。
+- **路由**（`host/bdy/bdy-routes.ts`，**只接受 loopback**——回溯会改用户文件）：
+
+| 端点                                                         | 用途                                               |
+| ------------------------------------------------------------ | -------------------------------------------------- |
+| `GET /tree/nodes?location=`                                  | 节点列表 + `checkoutId`（HEAD 指向的节点）         |
+| `POST /tree/snapshot {location,sessionId,message,parentId?}` | 存一个节点；**不带 `parentId` 即以当前 HEAD 为父** |
+| `POST /tree/restore {location,commitId,projectId?}`          | 文件与对话一起回到该节点                           |
+
+- **不调 `tree.init` / `tree.switch`**：`tree.init` 会导入 git 历史并在 `.git/hooks` 装 post-commit
+  钩子；首版只要本地快照，`tree.snapshot` 自己惰性建 `.bdynd/`。回溯走
+  `restore.prepare → 写会话 → restore.commit → restore.recover`，与 web 同一套 saga。列表只展示
+  native 节点（git 历史节点被过滤）。
+- **一个节点一份对话**：快照把会话 blob 写进节点，同时在 `<configDir>/tree-sessions.json` 记
+  `root|commitId → sessionId`（侧文件权威，blob 可能来自网页端）。回溯打开该节点自己的会话；
+  节点没有对话（或 blob 是 web 形状）时开一个**空会话**，绝不借用别的节点；会话标题沿用原会话名，
+  没有则回落节点信息。
+- **分叉**：在旧节点上继续对话后再快照，因为父节点是 HEAD，就会自动分叉（`forked:true`，新分支
+  `branch-from-<node>`）；侧栏按父链缩进，最深 3 级。
+- **并发与配额**：对话 blob 上限 8 MiB（16 MiB 整帧留给外层 JSON，超限提示先 `/compact`）；同一
+  root 同时只允许一个回溯；该 root 下有会话在跑、或网页端留着 `agent-restore-saga.json` 时 409。
+- **崩溃恢复**：`.bdynd/tui-restore-saga.json` 记 `prepared → conversation_committed →
+native_committed`；宿主启动时扫有 journal 的项目，补完或把两侧一起回滚（备份在
+  `<configDir>/sessions/<id>.jsonl.tui-restore-backup`）。
+- **副作用**：首次快照在项目里建 `.bdynd/`；回溯是**整组替换**（快照之后新建的文件会消失），
+  不做合并。默认项目没有独立目录、仓库根自身都会被拒绝（同 web 的原地恢复保护）。
+
 ## 环境变量
 
 | 变量                         | 说明                                                                             | 默认                 |

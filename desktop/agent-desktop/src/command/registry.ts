@@ -5,7 +5,8 @@ import { toggleSidebar } from '../shell/layout-prefs'
 import { UI_ZOOM_STEP } from '../settings/typography'
 import { openTaskPanel } from '../agent/task-panel-store'
 import type { Action } from '../store'
-import type { BackgroundSelection, DialogKind, Mode, Session } from '../types'
+import type { BackgroundSelection, DialogKind, Mode, Project, Session } from '../types'
+import { loadTree, setTreeDialogTarget } from '../agent/tree-store'
 
 export type ResolvedCommand = {
   id: string
@@ -27,6 +28,8 @@ export type CommandHost = {
   session: Session
   background: BackgroundSelection | null
   images: RegisteredBackground[]
+  /** The project the open conversation belongs to; null for a stray session. */
+  project: Project | null
   dispatch: Dispatch<Action>
   abort: () => void
   newSession: () => void
@@ -100,6 +103,10 @@ export function buildCommands(
   host: CommandHost,
   pluginCommands: PluginCommand[],
 ): ResolvedCommand[] {
+  // The timeline only exists for a local project with a real directory; the
+  // default project and remote ones have no working tree to snapshot.
+  const treeProject =
+    host.project?.kind === 'local' && host.project.location.trim() ? host.project : null
   const builtin: ResolvedCommand[] = [
     {
       id: 'command.new-session',
@@ -145,6 +152,34 @@ export function buildCommands(
       enabled: true,
       source: 'builtin',
       run: () => host.dispatch({ type: 'dialog', dialog: 'remote' }),
+    },
+    {
+      id: 'tree.snapshot',
+      label: '为当前项目创建快照…',
+      group: '项目',
+      keys: null,
+      enabled: host.mode === 'standard' && treeProject !== null,
+      source: 'builtin',
+      run: () => {
+        if (!treeProject) return
+        setTreeDialogTarget({
+          kind: 'snapshot',
+          projectId: treeProject.id,
+          location: treeProject.location,
+        })
+        host.dispatch({ type: 'dialog', dialog: 'snapshot' })
+      },
+    },
+    {
+      id: 'tree.refresh',
+      label: '刷新项目时间线',
+      group: '项目',
+      keys: null,
+      enabled: treeProject !== null,
+      source: 'builtin',
+      run: () => {
+        if (treeProject) void loadTree(treeProject.id, treeProject.location)
+      },
     },
     {
       id: 'view.standard',
