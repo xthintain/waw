@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -211,11 +212,16 @@ func TestSyncFailurePersistsStructuredBaiduDiagnostic(t *testing.T) {
 type diagnosticXfer struct {
 	files       map[string][]byte
 	uploadCalls int
+	failed      bool
 }
 
 func (m *diagnosticXfer) UploadFile(_ context.Context, localPath, remotePath string) error {
 	m.uploadCalls++
-	if m.uploadCalls == 2 {
+	// Fail the first content object, not a fixed call index: publishing the
+	// project identity and branch index adds uploads that must not change which
+	// stage the diagnostic reports.
+	if !m.failed && strings.Contains(remotePath, "/objects/") {
+		m.failed = true
 		return &baidu.APIError{Code: -9, Kind: "errno", Message: "permission denied", RequestID: "req-safe", HTTPStatus: 200}
 	}
 	data, err := os.ReadFile(localPath)

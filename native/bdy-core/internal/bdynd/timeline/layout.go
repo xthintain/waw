@@ -72,15 +72,30 @@ func (r RemoteLayout) CheckpointsDir() string {
 func (r RemoteLayout) ArchivesDir() string { return r.Root + "/archives" }
 
 func (r RemoteLayout) RefPath(branch string) string {
-	return fmt.Sprintf("%s/heads/%s.json", r.RefsDir(), branch)
+	return fmt.Sprintf("%s/heads/%s.json", r.RefsDir(), BranchFileName(branch))
 }
 
 func (r RemoteLayout) TimelinePath(branch string) string {
-	return fmt.Sprintf("%s/%s.index.json", r.TimelinesDir(), branch)
+	return fmt.Sprintf("%s/%s%s.json", r.TimelinesDir(), branchIndexPrefix, BranchFileName(branch))
+}
+
+// BranchesListPath is the project-level branch tip list.
+func (r RemoteLayout) BranchesListPath() string {
+	return fmt.Sprintf("%s/%s", r.TimelinesDir(), BranchesIndexName)
+}
+
+// ProjectPath is the remote project identity file.
+func (r RemoteLayout) ProjectPath() string {
+	return r.Root + "/project.json"
 }
 
 func (r RemoteLayout) ArchivePackPath(id string) string {
 	return fmt.Sprintf("%s/%s.pack.zst", r.ArchivesDir(), id)
+}
+
+// NodeBlockPath is where a node's standalone block lives on the remote.
+func (r RemoteLayout) NodeBlockPath(nodeID string) string {
+	return fmt.Sprintf("%s/%s.block", r.ArchivesDir(), remoteFileName("node-"+nodeID))
 }
 
 func (r RemoteLayout) ArchiveIndexPath(id string) string {

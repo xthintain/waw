@@ -19,6 +19,7 @@ type DB struct {
 	stmtSetBlockState *sql.Stmt
 	stmtBlockState    *sql.Stmt
 	stmtRecordNode    *sql.Stmt
+	stmtImportNode    *sql.Stmt
 	stmtUpdateRef     *sql.Stmt
 	stmtRecordObject  *sql.Stmt
 	stmtNodesByBranch *sql.Stmt
@@ -91,6 +92,15 @@ func (db *DB) prepare() error {
 	if err != nil {
 		return fmt.Errorf("prepare RecordNode: %w", err)
 	}
+	// Pull imports remote nodes without ever overwriting a local row: local
+	// metadata is authoritative for nodes this machine already knows.
+	db.stmtImportNode, err = db.sql.Prepare(
+		`INSERT INTO nodes (node_id, parent_id, branch, seq, block_id, message, author, timestamp_ms, git_sha, git_parent_sha, manifest_oid, format_version, kind)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(node_id) DO NOTHING`)
+	if err != nil {
+		return fmt.Errorf("prepare ImportNode: %w", err)
+	}
 	db.stmtUpdateRef, err = db.sql.Prepare(
 		`INSERT INTO refs (name, node_id, updated_at) VALUES (?, ?, ?)
 		 ON CONFLICT(name) DO UPDATE SET node_id=excluded.node_id, updated_at=excluded.updated_at`)
@@ -137,6 +147,12 @@ func (db *DB) BlockState(id string) (BlockState, error) {
 
 func (db *DB) RecordNode(n NodeMeta, blockID string) error {
 	_, err := db.stmtRecordNode.Exec(n.CommitID, n.ParentID, n.Branch, n.Seq, blockID, n.Message, n.Author, n.TimestampMs, n.GitSHA, n.GitParentSHA, n.ManifestOID, n.FormatVersion, n.Kind)
+	return err
+}
+
+// ImportNode inserts a node only if this machine does not know it yet.
+func (db *DB) ImportNode(n NodeMeta, blockID string) error {
+	_, err := db.stmtImportNode.Exec(n.CommitID, n.ParentID, n.Branch, n.Seq, blockID, n.Message, n.Author, n.TimestampMs, n.GitSHA, n.GitParentSHA, n.ManifestOID, n.FormatVersion, n.Kind)
 	return err
 }
 func (db *DB) UpdateRef(name, nodeID string, nowMs int64) error {

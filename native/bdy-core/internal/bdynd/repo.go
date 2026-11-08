@@ -88,6 +88,34 @@ func (r Repo) HeadPath() string {
 	return filepath.Join(r.Dir, "HEAD")
 }
 
+// SaveConfig writes the repository config atomically (temp file + rename) so a
+// crash mid-write can never leave a half-written config.json behind.
+func SaveConfig(r Repo, cfg Config) error {
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := r.ConfigPath() + ".tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, r.ConfigPath())
+}
+
+// BindRemote records which remote project this repository belongs to.
+func (r *Repo) BindRemote(remoteName, remoteRoot, projectID, projectName string) error {
+	if r.Config.Remotes == nil {
+		r.Config.Remotes = map[string]string{}
+	}
+	if remoteName == "" {
+		remoteName = DefaultRemote
+	}
+	r.Config.Remotes[remoteName] = remoteRoot
+	r.Config.ProjectID = projectID
+	r.Config.ProjectName = projectName
+	return SaveConfig(*r, r.Config)
+}
+
 func writeJSON(path string, v any) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {

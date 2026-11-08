@@ -55,11 +55,24 @@ afterEach(async () => {
   )
 })
 
-type Calls = { status: number; begin: number; poll: Array<string | undefined> }
+type Calls = {
+  status: number
+  begin: number
+  poll: Array<string | undefined>
+  projects: Array<string | undefined>
+  bind: Array<Record<string, unknown>>
+  pull: Array<{ root: string; dryRun: boolean }>
+  verify: string[]
+  sync: string[]
+}
+
+function newCalls(): Calls {
+  return { status: 0, begin: 0, poll: [], projects: [], bind: [], pull: [], verify: [], sync: [] }
+}
 
 function service(
   overrides: Partial<NetdiskRouteService> = {},
-  calls: Calls = { status: 0, begin: 0, poll: [] },
+  calls: Calls = newCalls(),
 ): NetdiskRouteService {
   return {
     available: () => true,
@@ -95,6 +108,76 @@ function service(
       if (deviceCode === 'denied') throw new Error('oauth error access_denied: no')
       if (deviceCode === 'broken') throw new Error('oauth http status 502')
       return { imported: true }
+    },
+    netdiskProjects: async (root?: string) => {
+      calls.projects.push(root)
+      return [
+        {
+          remoteRoot: '/apps/baiduyunStorage/nd/repos/demo',
+          dirName: 'demo',
+          name: '演示项目',
+          projectId: 'pid-demo',
+          hasProjectFile: true,
+          branches: [{ ref: 'main', branch: 'main', tip: 'sha256:n1', nodeCount: 1 }],
+          bound: false,
+        },
+      ]
+    },
+    netdiskBind: async (input) => {
+      calls.bind.push(input as unknown as Record<string, unknown>)
+      if (input.projectId === 'missing') throw new Error('远端项目不存在')
+      return {
+        projectId: input.projectId ?? 'pid-demo',
+        name: '演示项目',
+        remoteRoot: input.remoteRoot ?? '/apps/baiduyunStorage/nd/repos/demo',
+        created: false,
+        adopted: false,
+        branches: [],
+      }
+    },
+    netdiskPull: async (root: string, dryRun = false) => {
+      calls.pull.push({ root, dryRun })
+      return {
+        projectId: 'pid-demo',
+        projectName: '演示项目',
+        remoteRoot: '/apps/baiduyunStorage/nd/repos/demo',
+        branches: [
+          {
+            ref: 'main',
+            branch: 'main',
+            action: 'new' as const,
+            remoteTip: 'sha256:n1',
+            importedNodes: 1,
+          },
+        ],
+        nodesImported: 1,
+        blocksDownloaded: 1,
+        warnings: [],
+      }
+    },
+    netdiskVerify: async (root: string) => {
+      calls.verify.push(root)
+      return {
+        bound: true,
+        remoteRoot: '/apps/baiduyunStorage/nd/repos/demo',
+        branches: [{ ref: 'main', state: 'synced' as const }],
+        synced: 1,
+        ahead: 0,
+        behind: 0,
+        diverged: 0,
+        localOnly: 0,
+        remoteOnly: 0,
+        pending: 0,
+      }
+    },
+    netdiskSync: async (root: string) => {
+      calls.sync.push(root)
+      return {
+        synced: 1,
+        pending: 0,
+        remoteRoot: '/apps/baiduyunStorage/nd/repos/demo',
+        state: 'synced',
+      }
     },
     ...overrides,
   }
@@ -165,7 +248,7 @@ describe('netdisk routes', () => {
 
   it('reports credentials without a project and without calling Go', async () => {
     await saveAppKeys()
-    const calls: Calls = { status: 0, begin: 0, poll: [] }
+    const calls = newCalls()
     const base = await harness({ svc: service({}, calls) })
     const res = await fetch(`${base}/tree/netdisk/status`)
     const body = (await res.json()) as Record<string, unknown>
@@ -182,7 +265,7 @@ describe('netdisk routes', () => {
 
   it('adds project sync status when the location resolves', async () => {
     await saveAppKeys()
-    const calls: Calls = { status: 0, begin: 0, poll: [] }
+    const calls = newCalls()
     const base = await harness({ svc: service({}, calls) })
     const res = await fetch(
       `${base}/tree/netdisk/status?location=${encodeURIComponent(projectDir)}`,
@@ -212,7 +295,7 @@ describe('netdisk routes', () => {
   })
 
   it('refuses to start a login without app credentials', async () => {
-    const calls: Calls = { status: 0, begin: 0, poll: [] }
+    const calls = newCalls()
     const base = await harness({ svc: service({}, calls) })
     const res = await post(base, '/tree/netdisk/auth/begin', {})
     expect(res.status).toBe(400)
@@ -235,7 +318,7 @@ describe('netdisk routes', () => {
 
   it('reports pending / denied as states, and a real failure as an error', async () => {
     await saveAppKeys()
-    const calls: Calls = { status: 0, begin: 0, poll: [] }
+    const calls = newCalls()
     const base = await harness({ svc: service({}, calls) })
 
     const pending = await post(base, '/tree/netdisk/auth/poll', { deviceCode: 'pending' })
@@ -256,7 +339,7 @@ describe('netdisk routes', () => {
 
   it('passes the project root so a fresh login can flush the queue', async () => {
     await saveAppKeys()
-    const calls: Calls = { status: 0, begin: 0, poll: [] }
+    const calls = newCalls()
     const base = await harness({ svc: service({}, calls) })
     const res = await post(base, '/tree/netdisk/auth/poll', {
       deviceCode: 'done',
@@ -265,5 +348,119 @@ describe('netdisk routes', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ ok: true, state: 'done' })
     expect(await realpath(projectDir)).toBe(calls.poll[0])
+  })
+
+  it('lists remote projects even when no local project is open', async () => {
+    await saveAppKeys()
+    const calls = newCalls()
+    const base = await harness({ svc: service({}, calls) })
+    const res = await fetch(`${base}/tree/netdisk/projects`)
+    const body = (await res.json()) as Record<string, unknown>
+    expect(res.status).toBe(200)
+    expect(body).toMatchObject({ ok: true, available: true })
+    expect(body['repos']).toEqual([expect.objectContaining({ projectId: 'pid-demo' })])
+    expect(calls.projects).toEqual([undefined])
+  })
+
+  it('resolves the location before listing remote projects', async () => {
+    await saveAppKeys()
+    const calls = newCalls()
+    const base = await harness({ svc: service({}, calls) })
+    await fetch(`${base}/tree/netdisk/projects?location=${encodeURIComponent(projectDir)}`)
+    expect(calls.projects).toEqual([await realpath(projectDir)])
+  })
+
+  it('refuses to bind without a project location', async () => {
+    const calls = newCalls()
+    const base = await harness({ svc: service({}, calls) })
+    const res = await post(base, '/tree/netdisk/bind', { projectId: 'pid-demo' })
+    expect(res.status).toBe(400)
+    expect(calls.bind).toHaveLength(0)
+  })
+
+  it('binds the open project to a remote project id', async () => {
+    const calls = newCalls()
+    const base = await harness({ svc: service({}, calls) })
+    const res = await post(base, '/tree/netdisk/bind', {
+      location: projectDir,
+      projectId: 'pid-demo',
+      name: '演示项目',
+    })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ ok: true, projectId: 'pid-demo' })
+    expect(calls.bind[0]).toMatchObject({
+      root: await realpath(projectDir),
+      projectId: 'pid-demo',
+      name: '演示项目',
+    })
+  })
+
+  it('reports a refused bind as an error, not a success', async () => {
+    const base = await harness()
+    const res = await post(base, '/tree/netdisk/bind', {
+      location: projectDir,
+      projectId: 'missing',
+    })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('不存在'),
+    })
+  })
+
+  it('pulls only when asked to write', async () => {
+    const calls = newCalls()
+    const base = await harness({ svc: service({}, calls) })
+    const dry = await post(base, '/tree/netdisk/pull', { location: projectDir, dryRun: true })
+    expect(dry.status).toBe(200)
+    expect(await dry.json()).toMatchObject({ ok: true, nodesImported: 1 })
+    const real = await post(base, '/tree/netdisk/pull', { location: projectDir })
+    expect(real.status).toBe(200)
+    expect(calls.pull).toEqual([
+      { root: await realpath(projectDir), dryRun: true },
+      { root: await realpath(projectDir), dryRun: false },
+    ])
+  })
+
+  it('maps a pull refusal to 400 so the panel can show it', async () => {
+    const base = await harness({
+      svc: service({
+        netdiskPull: async () => {
+          throw new Error('本地项目还没有绑定远端项目，请先在设置里选择')
+        },
+      }),
+    })
+    const res = await post(base, '/tree/netdisk/pull', { location: projectDir })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('绑定'),
+    })
+  })
+
+  it('verifies the open project', async () => {
+    const calls = newCalls()
+    const base = await harness({ svc: service({}, calls) })
+    const res = await post(base, '/tree/netdisk/verify', { location: projectDir })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ ok: true, synced: 1, diverged: 0 })
+    expect(calls.verify).toEqual([await realpath(projectDir)])
+  })
+
+  it('flushes the queue on demand', async () => {
+    const calls = newCalls()
+    const base = await harness({ svc: service({}, calls) })
+    const res = await post(base, '/tree/netdisk/sync', { location: projectDir })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ ok: true, synced: 1, pending: 0 })
+    expect(calls.sync).toEqual([await realpath(projectDir)])
+  })
+
+  it('answers 405 for the wrong method on the sync routes', async () => {
+    const calls = newCalls()
+    const base = await harness({ svc: service({}, calls) })
+    expect((await fetch(`${base}/tree/netdisk/pull`)).status).toBe(405)
+    expect((await post(base, '/tree/netdisk/projects', {})).status).toBe(405)
+    expect(calls.pull).toHaveLength(0)
   })
 })

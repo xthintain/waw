@@ -60,8 +60,17 @@ func TestLayoutDirsAndRemotePaths(t *testing.T) {
 	if got := remote.RefPath("main"); got != "/apps/baiduyunStorage/nd/repos/demo/refs/heads/main.json" {
 		t.Fatalf("remote ref path=%q", got)
 	}
-	if got := remote.TimelinePath("main"); got != "/apps/baiduyunStorage/nd/repos/demo/timelines/main.index.json" {
+	if got := remote.TimelinePath("main"); got != "/apps/baiduyunStorage/nd/repos/demo/timelines/b-main.json" {
 		t.Fatalf("remote timeline path=%q", got)
+	}
+	if got := remote.BranchesListPath(); got != "/apps/baiduyunStorage/nd/repos/demo/timelines/branches.json" {
+		t.Fatalf("remote branch list path=%q", got)
+	}
+	if got := remote.RefPath("git/main"); got != "/apps/baiduyunStorage/nd/repos/demo/refs/heads/git%2Fmain.json" {
+		t.Fatalf("remote slash ref path=%q", got)
+	}
+	if got := remote.ProjectPath(); got != "/apps/baiduyunStorage/nd/repos/demo/project.json" {
+		t.Fatalf("remote project path=%q", got)
 	}
 }
 

@@ -36,6 +36,12 @@ export type BdyRestorePrepared = {
 /** Journal phase reported by `tree.restore.recover`. */
 export type BdyRestorePhase = 'none' | 'prepared' | 'applied' | 'committed'
 
+export type BdyNetdiskProject = {
+  projectId: string
+  name: string
+  bound: boolean
+}
+
 export type BdyNetdiskStatus = {
   appRoot: string
   userVisibleRoot: string
@@ -47,10 +53,85 @@ export type BdyNetdiskStatus = {
   reason: string
   pending: number
   waitMessage?: string
+  project?: BdyNetdiskProject
   syncDiagnostic?: Record<string, unknown>
   syncAttempt?: number
   syncNextRetryMs?: number
   syncCommitId?: string
+}
+
+export type BdyBranchTip = {
+  ref: string
+  branch: string
+  tip?: string
+  updatedAtMs?: number
+  nodeCount: number
+}
+
+export type BdyRemoteProject = {
+  remoteRoot: string
+  dirName: string
+  name: string
+  projectId?: string
+  createdAtMs?: number
+  defaultBranch?: string
+  hasProjectFile: boolean
+  branches: BdyBranchTip[]
+  bound: boolean
+}
+
+export type BdyPullBranch = {
+  ref: string
+  branch: string
+  action: 'new' | 'fast_forward' | 'up_to_date' | 'diverged'
+  localTip?: string
+  remoteTip?: string
+  importedNodes: number
+  keptAs?: string
+}
+
+export type BdyPullReport = {
+  projectId?: string
+  projectName?: string
+  adopted?: boolean
+  remoteRoot: string
+  branches: BdyPullBranch[]
+  nodesImported: number
+  blocksDownloaded: number
+  dryRun?: boolean
+  warnings: string[]
+}
+
+export type BdyBindResult = {
+  projectId: string
+  name: string
+  remoteRoot: string
+  created: boolean
+  adopted: boolean
+  branches: BdyBranchTip[]
+}
+
+export type BdyVerifyBranch = {
+  ref: string
+  localTip?: string
+  remoteTip?: string
+  state: 'synced' | 'ahead' | 'behind' | 'diverged' | 'local_only' | 'remote_only'
+  nodeCount?: number
+}
+
+export type BdyVerifyReport = {
+  projectId?: string
+  projectName?: string
+  bound: boolean
+  remoteRoot: string
+  branches: BdyVerifyBranch[]
+  synced: number
+  ahead: number
+  behind: number
+  diverged: number
+  localOnly: number
+  remoteOnly: number
+  pending: number
 }
 
 export type BdyNetdiskDevice = {
@@ -84,6 +165,13 @@ const RECOVER_TIMEOUT_MS = 2 * 60_000
 // so this budget is also the point where the child gets recycled.
 const NETDISK_READ_TIMEOUT_MS = 20_000
 const NETDISK_AUTH_TIMEOUT_MS = 30_000
+const NETDISK_PROJECTS_TIMEOUT_MS = 30_000
+const NETDISK_BIND_TIMEOUT_MS = 60_000
+const NETDISK_VERIFY_TIMEOUT_MS = 60_000
+// A pull downloads every missing node block of every remote branch; it is
+// idempotent, so a timeout must not recycle the child mid-import.
+const NETDISK_PULL_TIMEOUT_MS = 10 * 60_000
+const NETDISK_SYNC_TIMEOUT_MS = 10 * 60_000
 
 export class BdyService {
   constructor(private readonly core: BdyCore) {}
@@ -177,6 +265,59 @@ export class BdyService {
       'netdisk.auth.poll',
       { deviceCode, ...(root ? { root } : {}) },
       { timeoutMs: NETDISK_AUTH_TIMEOUT_MS, recycleOnTimeout: true },
+    )
+  }
+
+  /** Lists remote project roots under the app sandbox. */
+  async netdiskProjects(root?: string): Promise<BdyRemoteProject[]> {
+    const result = await this.core.call<{ repos?: BdyRemoteProject[] }>(
+      'netdisk.projects',
+      root ? { root } : {},
+      { timeoutMs: NETDISK_PROJECTS_TIMEOUT_MS, recycleOnTimeout: true },
+    )
+    return Array.isArray(result?.repos) ? result.repos : []
+  }
+
+  /** Aligns a local project with one remote project identity. */
+  async netdiskBind(input: {
+    root: string
+    projectId?: string
+    remoteRoot?: string
+    name?: string
+  }): Promise<BdyBindResult> {
+    return this.core.call<BdyBindResult>('netdisk.bind', input, {
+      timeoutMs: NETDISK_BIND_TIMEOUT_MS,
+      recycleOnTimeout: true,
+    })
+  }
+
+  /** Pulls remote branches into the local timeline (never overwrites). */
+  async netdiskPull(root: string, dryRun = false): Promise<BdyPullReport> {
+    return this.core.call<BdyPullReport>('netdisk.pull', dryRun ? { root, dryRun } : { root }, {
+      timeoutMs: NETDISK_PULL_TIMEOUT_MS,
+    })
+  }
+
+  /** Read-only comparison of local refs with the remote index. */
+  async netdiskVerify(root: string): Promise<BdyVerifyReport> {
+    return this.core.call<BdyVerifyReport>(
+      'netdisk.verify',
+      { root },
+      {
+        timeoutMs: NETDISK_VERIFY_TIMEOUT_MS,
+        recycleOnTimeout: true,
+      },
+    )
+  }
+
+  /** Flushes the queued snapshots now (the retry loop does it on its own). */
+  async netdiskSync(root: string): Promise<BdyNetdiskFlush> {
+    return this.core.call<BdyNetdiskFlush>(
+      'netdisk.sync.flush',
+      { root },
+      {
+        timeoutMs: NETDISK_SYNC_TIMEOUT_MS,
+      },
     )
   }
 

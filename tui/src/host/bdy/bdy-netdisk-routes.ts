@@ -22,7 +22,16 @@ import type { BdyService } from './bdy-service.js'
 /** The slice of `BdyService` these routes use, so tests need no child process. */
 export type NetdiskRouteService = Pick<
   BdyService,
-  'available' | 'unavailableReason' | 'netdiskStatus' | 'netdiskAuthBegin' | 'netdiskAuthPoll'
+  | 'available'
+  | 'unavailableReason'
+  | 'netdiskStatus'
+  | 'netdiskAuthBegin'
+  | 'netdiskAuthPoll'
+  | 'netdiskProjects'
+  | 'netdiskBind'
+  | 'netdiskPull'
+  | 'netdiskVerify'
+  | 'netdiskSync'
 >
 
 export interface NetdiskRouteDeps {
@@ -141,7 +150,103 @@ export async function handleNetdiskRoutes(
     return true
   }
 
+  if (path === '/tree/netdisk/projects') {
+    if (req.method !== 'GET') return methodNotAllowed(res)
+    const root = await rootOf(url.searchParams.get('location') ?? '')
+    try {
+      const repos = await deps.service.netdiskProjects(root || undefined)
+      sendJson(res, 200, { ok: true, available: true, repos })
+    } catch (error) {
+      fail(res, messageOf(error))
+    }
+    return true
+  }
+
+  if (path === '/tree/netdisk/bind') {
+    if (req.method !== 'POST') return methodNotAllowed(res)
+    const body = (await readJson(req)) as {
+      location?: unknown
+      projectId?: unknown
+      remoteRoot?: unknown
+      name?: unknown
+    }
+    const root = await rootForLocation(res, typeof body.location === 'string' ? body.location : '')
+    if (!root) return true
+    try {
+      const result = await deps.service.netdiskBind({
+        root,
+        ...(typeof body.projectId === 'string' && body.projectId
+          ? { projectId: body.projectId }
+          : {}),
+        ...(typeof body.remoteRoot === 'string' && body.remoteRoot
+          ? { remoteRoot: body.remoteRoot }
+          : {}),
+        ...(typeof body.name === 'string' && body.name ? { name: body.name } : {}),
+      })
+      sendJson(res, 200, { ok: true, available: true, ...result })
+    } catch (error) {
+      fail(res, messageOf(error))
+    }
+    return true
+  }
+
+  if (path === '/tree/netdisk/pull') {
+    if (req.method !== 'POST') return methodNotAllowed(res)
+    const body = (await readJson(req)) as { location?: unknown; dryRun?: unknown }
+    const root = await rootForLocation(res, typeof body.location === 'string' ? body.location : '')
+    if (!root) return true
+    try {
+      const report = await deps.service.netdiskPull(root, body.dryRun === true)
+      sendJson(res, 200, { ok: true, available: true, ...report })
+    } catch (error) {
+      fail(res, messageOf(error))
+    }
+    return true
+  }
+
+  if (path === '/tree/netdisk/verify') {
+    if (req.method !== 'POST') return methodNotAllowed(res)
+    const body = (await readJson(req)) as { location?: unknown }
+    const root = await rootForLocation(res, typeof body.location === 'string' ? body.location : '')
+    if (!root) return true
+    try {
+      const report = await deps.service.netdiskVerify(root)
+      sendJson(res, 200, { ok: true, available: true, ...report })
+    } catch (error) {
+      fail(res, messageOf(error))
+    }
+    return true
+  }
+
+  if (path === '/tree/netdisk/sync') {
+    if (req.method !== 'POST') return methodNotAllowed(res)
+    const body = (await readJson(req)) as { location?: unknown }
+    const root = await rootForLocation(res, typeof body.location === 'string' ? body.location : '')
+    if (!root) return true
+    try {
+      const flush = await deps.service.netdiskSync(root)
+      sendJson(res, 200, { ok: true, available: true, ...flush })
+    } catch (error) {
+      fail(res, messageOf(error))
+    }
+    return true
+  }
+
   return false
+}
+
+/** Resolves a body-supplied location; answers 400 itself when it cannot. */
+async function rootForLocation(res: ServerResponse, location: string): Promise<string | null> {
+  if (!location.trim()) {
+    fail(res, '缺少项目位置：请先在侧栏打开一个本地项目')
+    return null
+  }
+  const resolved = await resolveTreeRoot(location)
+  if ('error' in resolved) {
+    fail(res, resolved.error)
+    return null
+  }
+  return resolved.root
 }
 
 async function answerStatus(

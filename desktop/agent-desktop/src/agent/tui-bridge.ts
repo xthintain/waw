@@ -10,10 +10,14 @@ import type {
   TuiContextStats,
   TuiLlmSnapshot,
   TuiModulesView,
+  TuiNetdiskBindReply,
   TuiNetdiskDevice,
+  TuiNetdiskFlush,
   TuiNetdiskPoll,
+  TuiNetdiskProjectsReply,
   TuiNetdiskStatus,
   TuiProjectMeta,
+  TuiPullReport,
   TuiRunTarget,
   TuiSchedulerJob,
   TuiServerRow,
@@ -34,6 +38,7 @@ import type {
   TuiTaskOutput,
   TuiTaskSummary,
   TuiToolEntry,
+  TuiVerifyReport,
   TuiWorkflowRun,
   TuiWorkflowTemplate,
 } from './tui-types'
@@ -1030,6 +1035,55 @@ export async function tuiNetdiskAuthPoll(body: {
   location?: string
 }): Promise<TuiNetdiskPoll> {
   return post<TuiNetdiskPoll>('/tree/netdisk/auth/poll', body)
+}
+
+/**
+ * Every project root under the app sandbox. Works without a local project —
+ * the picker must list remotes before anything is bound.
+ */
+export async function tuiNetdiskProjects(location: string): Promise<TuiNetdiskProjectsReply> {
+  const empty: TuiNetdiskProjectsReply = { ok: false, available: true, repos: [] }
+  try {
+    const query = location.trim() ? `?location=${encodeURIComponent(location)}` : ''
+    const res = await fetch(`${BASE}/tree/netdisk/projects${query}`, { cache: 'no-store' })
+    const data = (await res.json().catch(() => ({}))) as Partial<TuiNetdiskProjectsReply>
+    return {
+      ...empty,
+      ...data,
+      ok: res.ok && data.ok !== false,
+      available: data.available ?? true,
+      repos: Array.isArray(data.repos) ? data.repos : [],
+    }
+  } catch {
+    return { ...empty, ok: false, available: false, message: '宿主未连接' }
+  }
+}
+
+export async function tuiNetdiskBind(body: {
+  location: string
+  projectId?: string
+  remoteRoot?: string
+  name?: string
+}): Promise<TuiNetdiskBindReply> {
+  return post<TuiNetdiskBindReply>('/tree/netdisk/bind', body)
+}
+
+/** Imports what the remote has and the local timeline does not; never rewrites. */
+export async function tuiNetdiskPull(body: {
+  location: string
+  dryRun?: boolean
+}): Promise<TuiPullReport> {
+  return post<TuiPullReport>('/tree/netdisk/pull', body)
+}
+
+export async function tuiNetdiskVerify(location: string): Promise<TuiVerifyReport> {
+  return post<TuiVerifyReport>('/tree/netdisk/verify', { location })
+}
+
+export async function tuiNetdiskSync(
+  location: string,
+): Promise<TuiNetdiskFlush & { ok: boolean; message?: string }> {
+  return post<TuiNetdiskFlush>('/tree/netdisk/sync', { location })
 }
 
 export async function tuiResume(id: string): Promise<{

@@ -32,7 +32,9 @@ func (c *core) ensureRepo(root string) (*bdynd.Repo, error) {
 	if err != nil {
 		return nil, err
 	}
+	unlock := c.lockRepos()
 	c.repos[root] = &created
+	unlock()
 	return &created, nil
 }
 

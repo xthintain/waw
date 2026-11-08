@@ -344,7 +344,7 @@ func (c *core) writeAudit(ctx context.Context, store *timeline.Store, event time
 	}
 }
 
-func (c *core) uploadPendingItem(ctx context.Context, store *timeline.Store, xfer timeline.RemoteTransfer, item *timeline.PendingSync) error {
+func (c *core) uploadPendingItem(ctx context.Context, store *timeline.Store, xfer timeline.RemoteTransfer, item *timeline.PendingSync, projectID string) error {
 	audit := func(stage, outcome, objectID string, err error) {
 		event := timeline.SyncAuditEvent{
 			CommitID: item.CommitID, BlockID: item.BlockID, ObjectID: objectID,
@@ -419,6 +419,26 @@ func (c *core) uploadPendingItem(ctx context.Context, store *timeline.Store, xfe
 		}
 	}
 	if item.Branch != "" {
+		// Describe the whole branch before publishing its tip: a reader that
+		// sees the ref can then rebuild the branch from the index and blocks.
+		if err := run("branch_index_update", "", func() error {
+			idx, err := store.BuildBranchIndex(item.Branch, projectID)
+			if err != nil {
+				return err
+			}
+			return store.PublishBranchIndex(ctx, idx)
+		}); err != nil {
+			return err
+		}
+		if err := run("branch_list_update", "", func() error {
+			list, err := store.BuildBranchList(projectID)
+			if err != nil {
+				return err
+			}
+			return store.PublishBranchList(ctx, list)
+		}); err != nil {
+			return err
+		}
 		if err := run("branch_ref_update", "", func() error { return store.UpdateRef(ctx, item.Branch, item.CommitID) }); err != nil {
 			return err
 		}
@@ -478,6 +498,12 @@ func (c *core) netdiskStatus(root string) (map[string]interface{}, error) {
 		"reason":          reason,
 		"pending":         len(w.Pending),
 		"waitMessage":     w.Message,
+		// Local binding only: status must stay a network-free read.
+		"project": map[string]interface{}{
+			"projectId": r.Config.ProjectID,
+			"name":      r.Config.ProjectName,
+			"bound":     r.Config.ProjectID != "",
+		},
 	}
 	if reason == "" && len(w.Pending) > 0 {
 		out["reason"] = "pending_flush"
@@ -593,6 +619,11 @@ func (c *core) flushNetdisk(ctx context.Context, root string) (map[string]interf
 	unlockTransfer := c.lockTransfer()
 	defer unlockTransfer()
 
+	project, err := c.ensureRemoteProject(ctx, xfer, r)
+	if err != nil {
+		return nil, err
+	}
+
 	w, err := store.LoadSyncWait()
 	if err != nil {
 		return nil, err
@@ -609,7 +640,7 @@ func (c *core) flushNetdisk(ctx context.Context, root string) (map[string]interf
 		if store.Log != nil {
 			store.Log.Log(itemCtx, timeline.LogEvent{Op: "sync.item.start", BlockID: item.BlockID, Message: "processing queued snapshot"})
 		}
-		if err := c.uploadPendingItem(itemCtx, store, xfer, &item); err != nil {
+		if err := c.uploadPendingItem(itemCtx, store, xfer, &item, project.ProjectID); err != nil {
 			item.Attempts++
 			item.NextRetryMs = time.Now().Add(retryDelay(item.Attempts)).UnixMilli()
 			item.Diagnostic = syncDiagnostic("sync_upload", err)

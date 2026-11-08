@@ -533,6 +533,11 @@ native_committed`；宿主启动时扫有 journal 的项目，补完或把两侧
 | `POST /tree/netdisk/credentials`     | `{appKey,secretKey}` → 保存 → 回脱敏状态                                                                          |
 | `POST /tree/netdisk/auth/begin`      | 预检凭据后向百度申请设备码，返回二维码字段                                                                        |
 | `POST /tree/netdisk/auth/poll`       | `{deviceCode,location?}` → `state: pending/slow_down/expired/denied/done`                                         |
+| `GET /tree/netdisk/projects`         | `{location?}` → 网盘里的项目列表（名称、`projectId` 短号、分支、是否已绑定），无本地项目也能用                    |
+| `POST /tree/netdisk/bind`            | `{location,projectId?/remoteRoot?,name?}` → 绑定项目身份（旧仓库补建 `project.json`）                             |
+| `POST /tree/netdisk/pull`            | `{location,dryRun?}` → 下拉：每分支 `new/fast_forward/up_to_date/diverged` + 新增节点数                           |
+| `POST /tree/netdisk/verify`          | `{location}` → 只读对比，逐分支 `synced/ahead/behind/diverged/local_only/remote_only`                             |
+| `POST /tree/netdisk/sync`            | `{location}` → 立刻补传待上传队列（与重试调度器同一条路径）                                                       |
 
 - **等待不是错误**：百度把「还没确认」放在 RPC 错误串里（`oauth error
 authorization_pending`）。宿主把 pending / slow_down / expired / denied 映射成 200 +
@@ -545,6 +550,64 @@ authorization_pending`）。宿主把 pending / slow_down / expired / denied 映
 - **登录不需要项目**：`status` 在没有本地项目时回 `needsProject:true`，只展示账号状态；
   poll 不带 `root` 时只保存 token，带 `root` 时顺带重放该项目的暂存上传队列。
 - 二维码图片只接受 `https` 的 `qrcodeUrl`；加载失败时面板退回「打开授权页 + 授权码」。
+
+## 网盘项目同步（项目对齐 / 分支存储 / 下拉）
+
+网盘不只是本地仓库的副本出口：每个项目根带一份**稳定身份**，分支以索引完整发布，换机器
+后可以绑定同一项目并拉回全部节点。入口集中在「设置 → 百度网盘 → 项目同步」。
+
+### 远端布局
+
+`<AppRoot>/nd/repos/<目录名>/`（`AppRoot` 默认 `/apps/baiduyunStorage`；用户在网盘里看到的是
+`/我的应用数据/baiduyunStorage`）：
+
+| 路径                            | 内容                                                                                                                           |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `project.json`                  | 项目身份：`projectId`（uuid）、显示名、创建时间、默认分支、`minReader`。目录名只作展示，不承担身份。                           |
+| `archives/node-<id>.block`      | 快照块。块头带节点/父/分支/序号/作者/时间；`.bdynd/meta/node` op 携带提交说明与 kind，`.bdynd/meta/git-anchor` 携带 Git 锚点。 |
+| `objects/sha256/<xx>/<id>`      | 内容寻址对象；恢复时按需下载，下拉不预取。                                                                                     |
+| `timelines/b-<branchFile>.json` | 单分支完整索引：该 ref 的全部节点、父链、说明、块 SHA/大小。                                                                   |
+| `timelines/branches.json`       | 项目级分支 tip 列表；项目列表用它显示分支数与更新时间。                                                                        |
+| `refs/heads/<branchFile>.json`  | 分支发布点（最后写入）。兼容旧读者的 `refs/HEAD` 仍会上传，但下拉不依赖它。                                                    |
+
+`branchFile` 把分支名编码成一个扁平文件名：保留 `[A-Za-z0-9._-]`，其余字节写成 `%XX`
+（`git/main` → `git%2Fmain`），超过 160 字符改用 `h-<sha256 前 16 位>`。这修掉了旧实现里
+`git/<branch>` 的 ref 因父目录不存在而永远上传失败的问题。索引文件带 `schema` 与
+`sha256:` 校验和；ref 兼容旧的 `{node_id, updated_at_ms}`。
+
+### 项目对齐（安全优先）
+
+- 首次上传时远端无任何数据 → 生成 `project.json`，并把 `projectId` / `projectName` 写进本地
+  `.bdynd/config.json`。
+- 两边 `projectId` 一致 → 正常同步。
+- 远端已有数据但本地未绑定（或 ID 不同）→ **拒绝上传**，提示在设置里显式绑定，绝不自动吞并
+  别人的历史。
+- 远端有历史数据但没有 `project.json` → 只有显式绑定才补建身份（报告 `adopted:true`）。
+- 绑定后目录改名也不会脱钩；同名目录也不再互相串仓。
+
+### 上传顺序与重试
+
+一个待上传项按 `node block → content objects → 分支索引 → 分支 ref → HEAD` 发布：ref 是
+发布点，索引先于 ref，保证「看得到 ref 就能重建整条分支」。失败写
+`sync_pending.next_retry_ms`，bdy-core 进程内的重试调度器（`BDY_SYNC_RETRY_MS`，默认 30s，
+`0` 关闭）串行补传；设置里的「立即同步」走同一路径。多设备不再因全局 HEAD 互相覆盖：分支
+以 `refs/heads/*` 为准。
+
+### 下拉（补齐并保留双方）
+
+`netdisk.pull` 只改本地 `refs` 与时间线索引，不动工作区文件：
+
+- 本地没有该分支 → 导入缺失节点并建 ref（`new`）。
+- 本地 tip 是远端祖先 → 导入并前移（`fast_forward`）；相等 → `up_to_date`。
+- 双方分叉 → **不动原分支**，远端独有节点导入到 `pull/<branch>-<hash8>`（重名加 `-2`…），
+  报告 `diverged` + `keptAs`。
+- 本地独有分支 → 忽略，绝不删除。
+- 导入按 `node_id` 幂等（`INSERT OR IGNORE`）；块先下到 `pending/`、校验 SHA 后 rename。
+  旧块没有说明 op 时用索引条目补齐。
+
+RPC 在 `cmd/bdy-core/main.go` 的 switch 里：`netdisk.projects / bind / pull / verify`。
+`netdisk.status` 额外返回 `project:{projectId,name,bound}`（只读本地 config，不走网络）。
+`netdisk.pull` 幂等，超时不回收子进程（10 分钟预算）；其余读调用超时会回收子进程。
 
 ## 环境变量
 

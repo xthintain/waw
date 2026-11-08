@@ -110,6 +110,41 @@ func (db *DB) NodeByGitSHA(sha string) (NodeMeta, error) {
 	return n, err
 }
 
+// RefEntry is one row of the local refs table.
+type RefEntry struct {
+	Name        string
+	NodeID      string
+	UpdatedAtMs int64
+}
+
+// RefsAll returns every local ref, including HEAD and "git/<branch>" refs.
+func (db *DB) RefsAll() ([]RefEntry, error) {
+	rows, err := db.sql.Query(`SELECT name, node_id, updated_at FROM refs ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RefEntry
+	for rows.Next() {
+		var r RefEntry
+		if err := rows.Scan(&r.Name, &r.NodeID, &r.UpdatedAtMs); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// NodeByID returns one node row, or an empty NodeMeta when it is unknown.
+func (db *DB) NodeByID(nodeID string) (NodeMeta, error) {
+	row := db.sql.QueryRow(`SELECT node_id, parent_id, branch, seq, message, author, timestamp_ms, git_sha, git_parent_sha, manifest_oid, format_version, kind FROM nodes WHERE node_id=?`, nodeID)
+	n, err := scanNode(row)
+	if err == sql.ErrNoRows {
+		return NodeMeta{}, nil
+	}
+	return n, err
+}
+
 // Ref returns the node id a named ref points at.
 func (db *DB) Ref(name string) (string, error) {
 	var nodeID string

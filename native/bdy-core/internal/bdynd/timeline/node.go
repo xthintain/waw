@@ -32,6 +32,23 @@ func decodeNodeBlock(data []byte) (NodeBlockHeader, []DeltaOp, []ObjectRef, erro
 	return hdr, ops, refs, nil
 }
 
+// NodeBlockInfo is the exported shape of a decoded node block, used by pull to
+// reconstruct timeline rows from remote blocks.
+type NodeBlockInfo struct {
+	Header NodeBlockHeader
+	Ops    []DeltaOp
+	Refs   []ObjectRef
+}
+
+// ReadNodeBlock decodes a wrapped NodeBlock.
+func ReadNodeBlock(data []byte) (NodeBlockInfo, error) {
+	header, ops, refs, err := decodeNodeBlock(data)
+	if err != nil {
+		return NodeBlockInfo{}, err
+	}
+	return NodeBlockInfo{Header: header, Ops: ops, Refs: refs}, nil
+}
+
 // unmarshalDeltaOps parses delta operations from data.
 func unmarshalDeltaOps(data []byte) ([]DeltaOp, []byte, error) {
 	var off int

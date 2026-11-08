@@ -7,13 +7,25 @@
  * abandon a login the user already started (and may be scanning right now).
  * The panel only renders what this store says.
  */
+import { loadTree } from './tree-store'
 import {
   tuiFetchNetdiskStatus,
   tuiNetdiskAuthBegin,
   tuiNetdiskAuthPoll,
+  tuiNetdiskBind,
+  tuiNetdiskProjects,
+  tuiNetdiskPull,
   tuiNetdiskSaveCredentials,
+  tuiNetdiskSync,
+  tuiNetdiskVerify,
 } from './tui-bridge'
-import type { TuiNetdiskPoll, TuiNetdiskStatus } from './tui-types'
+import type {
+  TuiNetdiskPoll,
+  TuiNetdiskStatus,
+  TuiPullReport,
+  TuiRemoteProject,
+  TuiVerifyReport,
+} from './tui-types'
 
 export type NetdiskDevice = {
   deviceCode: string
@@ -29,6 +41,15 @@ export type NetdiskDevice = {
 
 export type NetdiskPollState = 'idle' | 'waiting' | 'done' | 'expired' | 'denied'
 
+/** Which project-sync operation is running, so the panel can disable its buttons. */
+export type NetdiskBusy = 'sync' | 'pull' | 'bind' | 'verify' | null
+
+/** The project a sync action runs against; `treeProjectId` refreshes its timeline. */
+export type NetdiskTarget = {
+  location: string
+  treeProjectId?: string
+}
+
 export type NetdiskState = {
   status: TuiNetdiskStatus | null
   loading: boolean
@@ -38,6 +59,14 @@ export type NetdiskState = {
   pollState: NetdiskPollState
   /** The one line under the QR card (waiting / success / expiry). */
   message: string
+  /** Remote projects under the app sandbox, for the inline picker. */
+  remoteProjects: TuiRemoteProject[]
+  projectsLoading: boolean
+  busy: NetdiskBusy
+  pullReport: TuiPullReport | null
+  verifyReport: TuiVerifyReport | null
+  /** Binding failures stay next to the picker instead of replacing the row. */
+  bindError: string | null
 }
 
 const EMPTY: NetdiskState = {
@@ -48,6 +77,12 @@ const EMPTY: NetdiskState = {
   device: null,
   pollState: 'idle',
   message: '',
+  remoteProjects: [],
+  projectsLoading: false,
+  busy: null,
+  pullReport: null,
+  verifyReport: null,
+  bindError: null,
 }
 
 let state = EMPTY
@@ -102,7 +137,12 @@ function schedule(gen: number, delayMs: number): void {
 
 /** Read the account state (and, with a local project, its sync status). */
 export async function refreshNetdisk(nextLocation?: string): Promise<void> {
-  if (nextLocation !== undefined) location = nextLocation
+  if (nextLocation !== undefined && nextLocation !== location) {
+    // Reports belong to one project: keeping them across a project switch
+    // would show another project's branches under this project's name.
+    location = nextLocation
+    patch({ pullReport: null, verifyReport: null, bindError: null, remoteProjects: [] })
+  }
   const gen = ++refreshGeneration
   patch({ loading: true })
   const status = await tuiFetchNetdiskStatus(location)
@@ -233,4 +273,115 @@ function completeLogin(reply: TuiNetdiskPoll): void {
     : `登录成功${synced}${pending}`
   finishDevice('done', message)
   void refreshNetdisk()
+}
+
+// ---- 项目同步：远端列表、绑定、下拉、上传、校验 ----
+
+/** Lists remote projects for the inline picker (no local project required). */
+export async function loadProjects(nextLocation?: string): Promise<void> {
+  if (nextLocation !== undefined) location = nextLocation
+  patch({ projectsLoading: true, bindError: null })
+  const reply = await tuiNetdiskProjects(location)
+  patch({
+    projectsLoading: false,
+    remoteProjects: reply.repos,
+    ...(reply.ok ? {} : { bindError: reply.message ?? '读取远端项目失败' }),
+  })
+}
+
+/**
+ * Aligns this project with one remote identity. A legacy remote (no
+ * `project.json`) is bound by its directory and gets an identity created.
+ */
+export async function bindProject(input: {
+  location: string
+  treeProjectId?: string
+  projectId?: string
+  remoteRoot?: string
+  name?: string
+}): Promise<boolean> {
+  patch({ busy: 'bind', bindError: null })
+  const reply = await tuiNetdiskBind({
+    location: input.location,
+    ...(input.projectId ? { projectId: input.projectId } : {}),
+    ...(input.remoteRoot ? { remoteRoot: input.remoteRoot } : {}),
+    ...(input.name ? { name: input.name } : {}),
+  })
+  if (!reply.ok) {
+    patch({ busy: null, bindError: reply.message ?? '绑定远端项目失败' })
+    return false
+  }
+  patch({
+    busy: null,
+    bindError: null,
+    pullReport: null,
+    verifyReport: null,
+    message: `已绑定「${reply.name || '远端项目'}」`,
+  })
+  await refreshNetdisk(input.location)
+  await loadProjects(input.location)
+  await reloadTimeline(input.treeProjectId, input.location)
+  return true
+}
+
+/** Pulls what the remote has and this machine does not; never moves a branch. */
+export async function pullFromRemote(target: NetdiskTarget): Promise<void> {
+  patch({ busy: 'pull', error: null, pullReport: null })
+  const report = await tuiNetdiskPull({ location: target.location })
+  if (!report.ok) {
+    patch({ busy: null, error: report.message ?? '从网盘拉取失败' })
+    return
+  }
+  // Remember the project before refreshing: a refresh for the SAME project must
+  // not be mistaken for a project switch and wipe the report just set.
+  location = target.location
+  patch({ busy: null, error: null, pullReport: report, message: pullSummary(report) })
+  await refreshNetdisk(target.location)
+  await reloadTimeline(target.treeProjectId, target.location)
+}
+
+/** Flushes the queued snapshots now instead of waiting for the retry clock. */
+export async function syncNow(target: NetdiskTarget): Promise<void> {
+  patch({ busy: 'sync', error: null })
+  const flush = await tuiNetdiskSync(target.location)
+  if (!flush.ok) {
+    patch({ busy: null, error: flush.message ?? '同步到网盘失败' })
+    return
+  }
+  const pending = flush.pending > 0 ? `，还有 ${flush.pending} 个待重试` : ''
+  location = target.location
+  patch({
+    busy: null,
+    error: null,
+    message:
+      flush.synced > 0 ? `已上传 ${flush.synced} 个快照${pending}` : `没有待上传的快照${pending}`,
+  })
+  await refreshNetdisk(target.location)
+  await reloadTimeline(target.treeProjectId, target.location)
+}
+
+/** Read-only comparison: which branches are synced, ahead, behind or diverged. */
+export async function verifyRemote(target: NetdiskTarget): Promise<void> {
+  patch({ busy: 'verify', error: null, verifyReport: null })
+  const report = await tuiNetdiskVerify(target.location)
+  if (!report.ok) {
+    patch({ busy: null, error: report.message ?? '校验网盘状态失败' })
+    return
+  }
+  patch({ busy: null, error: null, verifyReport: report })
+}
+
+function pullSummary(report: TuiPullReport): string {
+  if (report.nodesImported === 0) return '已是最新，网盘没有新的快照'
+  const diverged = report.branches.filter((branch) => branch.action === 'diverged').length
+  const kept = diverged > 0 ? `，${diverged} 个分叉分支已另存为 pull/…` : ''
+  return `已拉取 ${report.nodesImported} 个快照${kept}`
+}
+
+async function reloadTimeline(
+  treeProjectId: string | undefined,
+  nextLocation: string,
+): Promise<void> {
+  if (!treeProjectId) return
+  await loadTree(treeProjectId, nextLocation)
 }

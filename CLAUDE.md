@@ -69,7 +69,8 @@ agent-service（`services/agent-service/src`）按 `api / business / shared / co
 **工程树**给工作区目录做原地快照，并可在快照节点间切换 checkout（前端 `/trees` 全屏页）。
 
 - 链路：`web/src/components/engineering-tree/` + `stores/engineering-tree.store.ts` + `services/tree-api.ts` → gateway（`agent-proxy.controller.ts` 把 `/api/tree/*` 转发为 `/tree/*`）→ agent-service `@Controller('tree')`（`api/bdy.controller.ts`）→ `business/bdy/bdy-core.service.ts` → Go 子进程。
-- **RPC 方法族**：`ping`；`tree.init/status/add/snapshot/list/switch/checkout`；事务式恢复 `tree.restore.prepare/commit/recover/abort`；`timeline.status`；`netdisk.status/auth.begin/auth.poll/auth.import/sync.flush/audit` 与文件操作 `netdisk.ls/search/mkdir/rm/cp/mv`。分发是 `cmd/bdy-core/main.go` 的单个 `switch req.Method`，**每个分支取进程级互斥锁，整个服务按进程串行化**。
+- **RPC 方法族**：`ping`；`tree.init/status/add/snapshot/list/switch/checkout`；事务式恢复 `tree.restore.prepare/commit/recover/abort`；`timeline.status`；`netdisk.status/auth.begin/auth.poll/auth.import/sync.flush/audit`、项目同步 `netdisk.projects/bind/pull/verify` 与文件操作 `netdisk.ls/search/mkdir/rm/cp/mv`。分发是 `cmd/bdy-core/main.go` 的单个 `switch req.Method`，**每个分支取进程级互斥锁，整个服务按进程串行化**。
+- **网盘即权威存储**：远端项目根有 `project.json`（稳定 `projectId`，本地 `.bdynd/config.json` 绑定，同名目录不串仓）；分支以 `timelines/b-<branchFile>.json` 全量索引 + `timelines/branches.json` tip 列表发布，ref 最后写；分支名编码成扁平文件名（`git%2Fmain`）。上传顺序为块 → 内容对象 → 索引 → ref，失败由进程内重试调度器（`BDY_SYNC_RETRY_MS`，默认 30s）补传；`netdisk.pull` 只补不覆盖，分叉的远端 tip 另存为 `pull/<branch>-<hash8>`。
 - 模型工具 `bdy::ls|search|mkdir|rm|cp|mv` 走同一 RPC（`business/tools/bdy-netdisk.tools.ts`）。
 - 工作副本即工作区 `primaryRoot`（其下 `.bdynd/`：`objects/` `refs/` `index.json` `timeline/index.sqlite`）；配置 `.waw/bdy/config.json`（`BDY_CONFIG_HOME` 指定，Node 侧 `bdy-config.ts` 权威解析，可用 `BDY_APP_KEY`/`BDY_SECRET_KEY` 覆盖）。
 - **stdout 专用于 RPC 帧**，Go 侧只能在 stderr 打 pino 形 JSON 日志（`service=bdy-core`），Node 侧按白名单过滤后才转存。

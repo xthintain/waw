@@ -116,6 +116,7 @@ type timelineStatusParams struct {
 // core 持有按 root 缓存的 bdynd.Repo，避免每次调用重复 Open。
 type core struct {
 	mu           chan struct{}
+	repoMu       chan struct{}
 	storeMu      chan struct{}
 	transferMu   chan struct{}
 	repos        map[string]*bdynd.Repo
@@ -123,11 +124,15 @@ type core struct {
 	transferFor  func() timeline.RemoteTransfer
 	panClientFor func() (baidu.Client, error)
 	restoreTx    map[string]*restorePrepared
+	// retryEvery is set only by main(); zero disables the background retry
+	// scheduler so tests stay deterministic.
+	retryEvery time.Duration
 }
 
 func newCore() *core {
 	c := &core{
 		mu:         make(chan struct{}, 1),
+		repoMu:     make(chan struct{}, 1),
 		storeMu:    make(chan struct{}, 1),
 		transferMu: make(chan struct{}, 1),
 		repos:      make(map[string]*bdynd.Repo),
@@ -138,6 +143,8 @@ func newCore() *core {
 }
 
 func (c *core) repo(root string) (*bdynd.Repo, error) {
+	unlock := c.lockRepos()
+	defer unlock()
 	if r, ok := c.repos[root]; ok {
 		return r, nil
 	}
@@ -147,6 +154,11 @@ func (c *core) repo(root string) (*bdynd.Repo, error) {
 	}
 	c.repos[root] = &r
 	return &r, nil
+}
+
+func (c *core) lockRepos() func() {
+	c.repoMu <- struct{}{}
+	return func() { <-c.repoMu }
 }
 
 func (c *core) lock() func() {
@@ -192,7 +204,9 @@ func (c *core) handle(ctx context.Context, req request) response {
 		if err != nil {
 			return fail(ctx, resp, err)
 		}
+		unlockRepos := c.lockRepos()
 		c.repos[root] = &r
+		unlockRepos()
 		store, err := c.localStore(r)
 		if err != nil {
 			return fail(ctx, resp, err)
@@ -427,6 +441,66 @@ func (c *core) handle(ctx context.Context, req request) response {
 		resp.Result = out
 		return resp
 
+	case "netdisk.projects":
+		var p netdiskProjectsParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.netdiskProjects(ctx, p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "netdisk.bind":
+		var p netdiskBindParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.netdiskBind(ctx, p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "netdisk.pull":
+		var p netdiskPullParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.netdiskPull(ctx, p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
+	case "netdisk.verify":
+		var p netdiskVerifyParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		out, err := c.netdiskVerify(ctx, p)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		resp.OK = true
+		resp.Result = out
+		return resp
+
 	case "netdisk.auth.begin":
 		unlock := c.lock()
 		defer unlock()
@@ -548,6 +622,9 @@ func readFrame(r io.Reader) ([]byte, error) {
 
 func serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	c := newCore()
+	stopRetry := make(chan struct{})
+	defer close(stopRetry)
+	c.startSyncRetry(retryIntervalFromEnv(), stopRetry)
 	for {
 		body, err := readFrame(in)
 		if err != nil {

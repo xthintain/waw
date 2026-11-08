@@ -103,6 +103,11 @@ func (s *Store) FlushNode(ctx context.Context, n NodeMeta, ops []DeltaOp, refs [
 	if anchor, ok := gitAnchorOp(n); ok {
 		ops = append([]DeltaOp{anchor}, ops...)
 	}
+	// The header has no room for message/kind; without them a node block on the
+	// netdisk cannot be turned back into a timeline row on another machine.
+	if metaOp, ok := nodeMetaOp(n); ok {
+		ops = append([]DeltaOp{metaOp}, ops...)
+	}
 	encoded, err := encodeNodeBlockForTest(h, ops, refs)
 	if err != nil {
 		return "", err
@@ -320,20 +325,68 @@ func (s *Store) remotePathFor(id string, state BlockState) string {
 	return ""
 }
 
+// ImportNodeBlock makes one remote node block available locally: it downloads
+// into the pending directory (verifying the index's SHA-256 when given), then
+// records it as an active block. An already-known block is read from disk.
+func (s *Store) ImportNodeBlock(ctx context.Context, nodeID, remotePath, expectedSHA string) ([]byte, error) {
+	blockID := "node-" + nodeID
+	if local := s.findLocalBlock(blockID); local != "" {
+		return os.ReadFile(local)
+	}
+	if s.Transfer == nil {
+		return nil, fmt.Errorf("ImportNodeBlock: no remote transfer configured")
+	}
+	if err := os.MkdirAll(s.Layout.PendingDir(), 0o755); err != nil {
+		return nil, err
+	}
+	tmp := filepath.Join(s.Layout.PendingDir(), blockID+".block.download")
+	defer os.Remove(tmp)
+	if err := s.Transfer.DownloadFile(ctx, remotePath, tmp); err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(tmp)
+	if err != nil {
+		return nil, err
+	}
+	sum := HashBytes(data)
+	if expectedSHA != "" && expectedSHA != sum {
+		return nil, fmt.Errorf("ImportNodeBlock: %s checksum mismatch", nodeID)
+	}
+	final := filepath.Join(s.Layout.PendingDir(), blockID+".block")
+	if err := os.Rename(tmp, final); err != nil {
+		return nil, err
+	}
+	meta := NewBlockMeta(blockID, KindNode)
+	meta.State = StateActive
+	meta.Size = int64(len(data))
+	meta.SHA256 = sum
+	meta.RemotePath = remotePath
+	if err := s.DB.RecordBlock(meta); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
 // UpdateRef points the remote branch ref file at a node, uploading it last.
+// The ref name is encoded into one flat file name so refs like "git/main" no
+// longer need a subdirectory that nothing creates.
 func (s *Store) UpdateRef(ctx context.Context, branch, nodeID string) error {
-	if err := s.DB.UpdateRef(branch, nodeID, time.Now().UnixMilli()); err != nil {
+	now := time.Now().UnixMilli()
+	if err := s.DB.UpdateRef(branch, nodeID, now); err != nil {
 		return err
 	}
 	if s.Transfer == nil {
 		return nil
 	}
-	refJSON := fmt.Sprintf("{\"node_id\":%q,\"updated_at_ms\":%d}\n", nodeID, time.Now().UnixMilli())
-	localPath := filepath.Join(s.Layout.RefsDir(), branch+".json")
+	refJSON, err := MarshalRefFile(RefFile{Ref: branch, NodeID: nodeID, UpdatedAtMs: now})
+	if err != nil {
+		return err
+	}
+	localPath := filepath.Join(s.Layout.RefsDir(), BranchFileName(branch)+".json")
 	if err := os.MkdirAll(s.Layout.RefsDir(), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(localPath, []byte(refJSON), 0o644); err != nil {
+	if err := os.WriteFile(localPath, append(refJSON, '\n'), 0o644); err != nil {
 		return err
 	}
 	remotePath := s.Remote.RefPath(branch)

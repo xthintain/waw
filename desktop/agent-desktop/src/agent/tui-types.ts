@@ -463,6 +463,13 @@ export type TuiNetdiskToken = {
   source: 'env' | 'temporary' | 'file' | 'none'
 }
 
+/** The local half of a project's remote identity (`.bdynd/config.json`). */
+export type TuiNetdiskProject = {
+  projectId: string
+  name: string
+  bound: boolean
+}
+
 /** The project half of the status: what the pending queue and remote path are. */
 export type TuiNetdiskSync = {
   appRoot: string
@@ -475,6 +482,13 @@ export type TuiNetdiskSync = {
   reason: string
   pending: number
   waitMessage?: string
+  /** Local binding only; the status read never touches the network. */
+  project?: TuiNetdiskProject
+  /** Why the last upload attempt failed, and when it will be retried. */
+  syncDiagnostic?: Record<string, unknown>
+  syncAttempt?: number
+  syncNextRetryMs?: number
+  syncCommitId?: string
 }
 
 export type TuiNetdiskStatus = {
@@ -506,12 +520,122 @@ export type TuiNetdiskDevice = {
   interval?: number
 }
 
+export type TuiNetdiskFlush = {
+  synced: number
+  pending: number
+  remoteRoot: string
+  state: string
+}
+
 export type TuiNetdiskPoll = {
   ok: boolean
   message?: string
   state?: 'pending' | 'slow_down' | 'expired' | 'denied' | 'done'
-  flush?: { synced: number; pending: number; remoteRoot: string; state: string }
+  flush?: TuiNetdiskFlush
   flushError?: string
+}
+
+/** One branch tip of a remote project, from `timelines/branches.json`. */
+export type TuiNetdiskBranchTip = {
+  ref: string
+  branch: string
+  tip?: string
+  updatedAtMs?: number
+  nodeCount: number
+}
+
+/** A project root under the app sandbox, as listed by `netdisk.projects`. */
+export type TuiRemoteProject = {
+  remoteRoot: string
+  dirName: string
+  name: string
+  projectId?: string
+  createdAtMs?: number
+  defaultBranch?: string
+  /** False for repositories written before project identities existed. */
+  hasProjectFile: boolean
+  branches: TuiNetdiskBranchTip[]
+  /** The open local project already points at this remote. */
+  bound: boolean
+}
+
+export type TuiNetdiskProjectsReply = {
+  ok: boolean
+  available: boolean
+  message?: string
+  repos: TuiRemoteProject[]
+}
+
+export type TuiNetdiskBindReply = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  projectId: string
+  name: string
+  remoteRoot: string
+  created: boolean
+  adopted: boolean
+  branches: TuiNetdiskBranchTip[]
+}
+
+/**
+ * What a pull did per branch. `diverged` never moves the local branch: the
+ * remote tip is imported under `keptAs` (`pull/<branch>-<hash8>`) instead.
+ */
+export type TuiPullBranchAction = 'new' | 'fast_forward' | 'up_to_date' | 'diverged'
+
+export type TuiPullBranch = {
+  ref: string
+  branch: string
+  action: TuiPullBranchAction
+  localTip?: string
+  remoteTip?: string
+  importedNodes: number
+  keptAs?: string
+}
+
+export type TuiPullReport = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  projectId?: string
+  projectName?: string
+  adopted?: boolean
+  remoteRoot: string
+  branches: TuiPullBranch[]
+  nodesImported: number
+  blocksDownloaded: number
+  dryRun?: boolean
+  warnings: string[]
+}
+
+export type TuiVerifyBranchState =
+  'synced' | 'ahead' | 'behind' | 'diverged' | 'local_only' | 'remote_only'
+
+export type TuiVerifyBranch = {
+  ref: string
+  localTip?: string
+  remoteTip?: string
+  state: TuiVerifyBranchState
+  nodeCount?: number
+}
+
+export type TuiVerifyReport = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  projectId?: string
+  projectName?: string
+  bound: boolean
+  remoteRoot: string
+  branches: TuiVerifyBranch[]
+  synced: number
+  ahead: number
+  behind: number
+  diverged: number
+  localOnly: number
+  remoteOnly: number
+  pending: number
 }
 
 export type TuiProjectMeta = {
