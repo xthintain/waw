@@ -10,6 +10,9 @@ import type {
   TuiContextStats,
   TuiLlmSnapshot,
   TuiModulesView,
+  TuiNetdiskDevice,
+  TuiNetdiskPoll,
+  TuiNetdiskStatus,
   TuiProjectMeta,
   TuiRunTarget,
   TuiSchedulerJob,
@@ -978,6 +981,55 @@ export async function tuiTreeRestore(body: {
   projectId?: string
 }): Promise<TuiTimelineRestore> {
   return post<TuiTimelineRestore>('/tree/restore', body)
+}
+
+/**
+ * The netdisk login's account state, plus (when a project location resolves)
+ * that project's sync status. `needsProject` is a normal state, not an error:
+ * logging in works without a project.
+ */
+export async function tuiFetchNetdiskStatus(location: string): Promise<TuiNetdiskStatus> {
+  const empty: TuiNetdiskStatus = {
+    ok: false,
+    available: true,
+    hasApp: false,
+    appSource: 'missing',
+    appKeyHint: '',
+    secretKeyHint: '',
+    token: { present: false, valid: false, expiresAt: '', source: 'none' },
+    needsProject: true,
+  }
+  try {
+    const query = location.trim() ? `?location=${encodeURIComponent(location)}` : ''
+    const res = await fetch(`${BASE}/tree/netdisk/status${query}`, { cache: 'no-store' })
+    const data = (await res.json().catch(() => ({}))) as Partial<TuiNetdiskStatus>
+    return {
+      ...empty,
+      ...data,
+      ok: res.ok && data.ok !== false,
+      available: data.available ?? true,
+    }
+  } catch {
+    return { ...empty, ok: false, available: false, message: '宿主未连接' }
+  }
+}
+
+export async function tuiNetdiskSaveCredentials(body: {
+  appKey: string
+  secretKey: string
+}): Promise<TuiNetdiskStatus> {
+  return post<TuiNetdiskStatus>('/tree/netdisk/credentials', body)
+}
+
+export async function tuiNetdiskAuthBegin(): Promise<TuiNetdiskDevice> {
+  return post<TuiNetdiskDevice>('/tree/netdisk/auth/begin', {})
+}
+
+export async function tuiNetdiskAuthPoll(body: {
+  deviceCode: string
+  location?: string
+}): Promise<TuiNetdiskPoll> {
+  return post<TuiNetdiskPoll>('/tree/netdisk/auth/poll', body)
 }
 
 export async function tuiResume(id: string): Promise<{

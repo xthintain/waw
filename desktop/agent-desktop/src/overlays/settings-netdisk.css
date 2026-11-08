@@ -1,0 +1,136 @@
+/**
+ * 设置 → 百度网盘：凭据表单、二维码卡、同步事实表。
+ *
+ * 只新增 .netdisk-* 类名，颜色全部取 base.css 的公开变量（壁纸主题与插件可覆盖）。
+ * 二维码卡固定 176px，设置面板最窄 420px 时与右侧授权码并排，窄到放不下时换行。
+ */
+.netdisk-panel .settings-hint {
+  margin: 6px 0 10px;
+}
+
+.netdisk-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-top: 10px;
+}
+
+.netdisk-fields label {
+  display: flex;
+  flex: 1 1 220px;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.netdisk-fields label > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.netdisk-fields .theme-field {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.netdisk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.netdisk-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 8px;
+}
+
+.netdisk-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.netdisk-clock {
+  color: var(--faint);
+}
+
+.netdisk-saved {
+  color: var(--muted);
+}
+
+.netdisk-login {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 18px;
+  margin-top: 10px;
+}
+
+.netdisk-qr {
+  display: grid;
+  width: 176px;
+  height: 176px;
+  flex: 0 0 auto;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.netdisk-qr img {
+  display: block;
+  width: 160px;
+  height: 160px;
+}
+
+.netdisk-code {
+  display: flex;
+  flex: 1 1 220px;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.netdisk-code-value {
+  margin: 0;
+  color: inherit;
+  font:
+    600 26px/1.1 ui-monospace,
+    'SFMono-Regular',
+    Menlo,
+    monospace;
+  letter-spacing: 3px;
+}
+
+.netdisk-link {
+  color: var(--accent);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.netdisk-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+.netdisk-facts dt {
+  color: var(--faint);
+}
+
+.netdisk-facts dd {
+  margin: 0;
+  color: var(--muted);
+  word-break: break-all;
+}

@@ -92,6 +92,7 @@ import { handleSchedulerRoutes } from './scheduler-routes.js'
 import { handleSpecRoutes } from './spec-routes.js'
 import { handleReportRoutes } from './report-routes.js'
 import { handleTreeRoutes } from './bdy/bdy-routes.js'
+import { handleNetdiskRoutes } from './bdy/bdy-netdisk-routes.js'
 import { TimelineService } from './bdy/bdy-timeline.js'
 import { BdyService } from './bdy/bdy-service.js'
 import { bdyCoreFor } from './bdy/bdy-core.js'
@@ -121,6 +122,13 @@ const INSTANCE = `${process.pid}-${Date.now()}`
 
 const session = createHostSession()
 /**
+ * One bdy-core child serves both the project timeline and the netdisk login:
+ * the Go side serialises calls process-wide, so a second child would only add
+ * a second lock (and a second copy of the credential file's in-memory state).
+ */
+const bdyCore = bdyCoreFor(configDir)
+const bdyService = new BdyService(bdyCore)
+/**
  * Project timeline: snapshots of a project's files paired with the
  * conversation they were taken from. It drives `native/bdy-core` through a
  * stdio child of this host — no gateway, no agent-service.
@@ -128,7 +136,7 @@ const session = createHostSession()
 const timeline = new TimelineService({
   configDir,
   feed: session.feed,
-  service: new BdyService(bdyCoreFor(configDir)),
+  service: bdyService,
   defaultRoot: workspaceRoot,
 })
 const sseClients = new Set<ServerResponse>()
@@ -283,6 +291,19 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   // ---- project timeline (bdy-core) --------------------------------------
   // Loopback only: a restore replaces the project's working tree.
   if (await handleTreeRoutes(req, res, url, { timeline, loopback: isLoopback(req) })) {
+    return
+  }
+
+  // ---- Baidu Netdisk login (settings) -----------------------------------
+  // Loopback only: it writes the credential file and starts a device login.
+  if (
+    await handleNetdiskRoutes(req, res, url, {
+      service: bdyService,
+      core: bdyCore,
+      configDir,
+      loopback: isLoopback(req),
+    })
+  ) {
     return
   }
 

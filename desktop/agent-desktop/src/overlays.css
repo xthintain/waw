@@ -13,6 +13,8 @@
 @import './overlays/settings-ssh.css';
 @import './overlays/settings-controls.css';
 @import './overlays/settings-skills.css';
+/* 设置 → 百度网盘：凭据表单与登录二维码卡（只新增 .netdisk-* 类名） */
+@import './overlays/settings-netdisk.css';
 @import './overlays/model-hub.css';
 @import './overlays/background.css';
 @import './overlays/hitl.css';

@@ -21,6 +21,20 @@ export const MAX_FRAME = 16 << 20
 
 export const DEFAULT_TIMEOUT_MS = 60_000
 
+/**
+ * The request outlived its budget. Typed so the core can tell "this one may
+ * still be running inside Go" (and recycle the child) from a Go-side error.
+ */
+export class BdyTimeoutError extends Error {
+  constructor(
+    readonly method: string,
+    readonly timeoutMs: number,
+  ) {
+    super(`${method} timed out after ${timeoutMs}ms`)
+    this.name = 'BdyTimeoutError'
+  }
+}
+
 export type BdyResponse = {
   id: string
   ok: boolean
@@ -74,7 +88,7 @@ export class BdyRpcClient {
     const response = await new Promise<BdyResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new Error(`${method} timed out after ${timeoutMs}ms`))
+        reject(new BdyTimeoutError(method, timeoutMs))
       }, timeoutMs)
       this.pending.set(id, { resolve, reject, timer })
       try {

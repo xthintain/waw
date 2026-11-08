@@ -455,6 +455,65 @@ export type TuiTimelineRestore = TuiTimelineList & {
   emptyConversation?: boolean
 }
 
+export type TuiNetdiskToken = {
+  present: boolean
+  valid: boolean
+  /** RFC3339, or '' when the source cannot say (an env token). */
+  expiresAt: string
+  source: 'env' | 'temporary' | 'file' | 'none'
+}
+
+/** The project half of the status: what the pending queue and remote path are. */
+export type TuiNetdiskSync = {
+  appRoot: string
+  userVisibleRoot: string
+  remoteRoot: string
+  tokenValid: boolean
+  expiresAt: string
+  hasApp: boolean
+  exception: boolean
+  reason: string
+  pending: number
+  waitMessage?: string
+}
+
+export type TuiNetdiskStatus = {
+  ok: boolean
+  available: boolean
+  message?: string
+  hasApp: boolean
+  appSource: 'env' | 'file' | 'missing'
+  /** Masked tails from the host; the values never leave the machine. */
+  appKeyHint: string
+  secretKeyHint: string
+  token: TuiNetdiskToken
+  /** True when no local project is selected (or its directory is refused). */
+  needsProject: boolean
+  note?: string
+  sync?: TuiNetdiskSync
+}
+
+export type TuiNetdiskDevice = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  deviceCode?: string
+  userCode?: string
+  verificationUrl?: string
+  /** Baidu-hosted QR image URL; may be empty. */
+  qrcodeUrl?: string
+  expiresIn?: number
+  interval?: number
+}
+
+export type TuiNetdiskPoll = {
+  ok: boolean
+  message?: string
+  state?: 'pending' | 'slow_down' | 'expired' | 'denied' | 'done'
+  flush?: { synced: number; pending: number; remoteRoot: string; state: string }
+  flushError?: string
+}
+
 export type TuiProjectMeta = {
   id: string
   name: string

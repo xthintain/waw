@@ -20,6 +20,7 @@ import { HistoryPanel } from './settings/HistoryPanel'
 import { GraphicsRow } from './settings/GraphicsRow'
 import { ModelsPanel } from './settings/models/ModelsPanel'
 import { ModulesPanel } from './settings/ModulesPanel'
+import { NetdiskPanel } from './settings/NetdiskPanel'
 import { WorkflowsPanel } from './settings/WorkflowsPanel'
 import { ThemeSelect } from './settings/ThemeSelect'
 import { PermissionPanel } from './settings/PermissionPanel'
@@ -93,6 +94,7 @@ type NavIconName =
   | 'flow'
   | 'shield'
   | 'chat'
+  | 'cloud'
   | 'plug'
   | 'info'
 
@@ -120,6 +122,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     title: '其他',
     items: [
       { key: '会话', label: '会话', icon: 'chat' },
+      { key: '百度网盘', label: '百度网盘', icon: 'cloud' },
       { key: '插件', label: '插件', icon: 'plug' },
       { key: '关于', label: '关于', icon: 'info' },
     ],
@@ -148,6 +151,7 @@ function NavIcon({ name }: { name: NavIconName }) {
     flow: <path d="M4 2.5h4v3H4zM8 10.5h4v3H8zM6 5.5v3a2 2 0 0 0 2 2h0" />,
     shield: <path d="M8 1.8 13 4v4c0 3-2.2 5.4-5 6.2C5.2 13.4 3 11 3 8V4z" />,
     chat: <path d="M2 3h12v7H7l-3 3v-3H2z" />,
+    cloud: <path d="M4.5 12.5a3 3 0 0 1-.3-6 3.6 3.6 0 0 1 7 0 2.6 2.6 0 0 1-.2 6z" />,
     plug: <path d="M6 1.8v3M10 1.8v3M4 4.8h8v3a4 4 0 0 1-8 0zM8 11.8v2.4" />,
     info: (
       <>
@@ -350,6 +354,11 @@ export function Settings() {
             {section === '会话' ? (
               <UiSlot id="settings.history">
                 <HistoryPanel />
+              </UiSlot>
+            ) : null}
+            {section === '百度网盘' ? (
+              <UiSlot id="settings.netdisk">
+                <NetdiskPanel />
               </UiSlot>
             ) : null}
             {section === '快捷键' ? (

@@ -514,6 +514,38 @@ native_committed`；宿主启动时扫有 journal 的项目，补完或把两侧
 - **副作用**：首次快照在项目里建 `.bdynd/`；回溯是**整组替换**（快照之后新建的文件会消失），
   不做合并。默认项目没有独立目录、仓库根自身都会被拒绝（同 web 的原地恢复保护）。
 
+## 网盘认证（设置 → 百度网盘）
+
+桌面设置里可以扫码登录百度网盘，让时间线的快照在后台同步。登录走百度的设备码流程：
+`auth.begin` 拿 `qrcodeUrl`（百度托管的二维码图片）+ `userCode`，宿主按 `interval`
+轮询 `auth.poll`，成功后 token 落进 bdy-core 的配置文件。
+
+- **应用凭据**在设置里填写（AppKey / SecretKey），写入 `<configDir>/bdy/config.json`
+  （`BDY_CONFIG_HOME`，目录 0700、文件 0600），界面只显示脱敏尾四位。`BDY_APP_KEY` /
+  `BDY_SECRET_KEY` 环境变量优先，此时设置里的输入不生效、保存会被拒绝。写文件前会
+  `stopAndWait()` 停掉子进程并等它退出——后台 flush 持有旧配置副本，重启后不会把新
+  app_key 覆盖回去。
+- **路由**（`host/bdy/bdy-netdisk-routes.ts`，仅 loopback）：
+
+| 端点                                 | 行为                                                                                                              |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `GET /tree/netdisk/status?location=` | 账号状态读配置文件（**不调 RPC**，避免为无项目的设置页创建 `.bdynd/`）；有项目时附带 `sync`（远端路径、待上传数） |
+| `POST /tree/netdisk/credentials`     | `{appKey,secretKey}` → 保存 → 回脱敏状态                                                                          |
+| `POST /tree/netdisk/auth/begin`      | 预检凭据后向百度申请设备码，返回二维码字段                                                                        |
+| `POST /tree/netdisk/auth/poll`       | `{deviceCode,location?}` → `state: pending/slow_down/expired/denied/done`                                         |
+
+- **等待不是错误**：百度把「还没确认」放在 RPC 错误串里（`oauth error
+authorization_pending`）。宿主把 pending / slow_down / expired / denied 映射成 200 +
+  `state`，只有真正的失败（HTTP 5xx、凭据缺失）才 400——web 端把所有错误都当 pending
+  的写法在这里被纠正。
+- **`slow_down`** 会把轮询间隔再放宽 5 秒；到期（`expiresIn`）或拒绝后 store 停止计时。
+- **超时自愈**：Go 侧没有 HTTP 客户端超时，且每个 RPC 持进程级互斥锁。netdisk 调用
+  超时会让宿主 `stopAndWait()` 杀掉卡住的子进程并重拉（下一次调用自动恢复），时间线
+  不受影响，只会在同一瞬间的树操作上短暂失败。
+- **登录不需要项目**：`status` 在没有本地项目时回 `needsProject:true`，只展示账号状态；
+  poll 不带 `root` 时只保存 token，带 `root` 时顺带重放该项目的暂存上传队列。
+- 二维码图片只接受 `https` 的 `qrcodeUrl`；加载失败时面板退回「打开授权页 + 授权码」。
+
 ## 环境变量
 
 | 变量                         | 说明                                                                             | 默认                 |

@@ -36,11 +36,54 @@ export type BdyRestorePrepared = {
 /** Journal phase reported by `tree.restore.recover`. */
 export type BdyRestorePhase = 'none' | 'prepared' | 'applied' | 'committed'
 
+export type BdyNetdiskStatus = {
+  appRoot: string
+  userVisibleRoot: string
+  remoteRoot: string
+  tokenValid: boolean
+  expiresAt: string
+  hasApp: boolean
+  exception: boolean
+  reason: string
+  pending: number
+  waitMessage?: string
+  syncDiagnostic?: Record<string, unknown>
+  syncAttempt?: number
+  syncNextRetryMs?: number
+  syncCommitId?: string
+}
+
+export type BdyNetdiskDevice = {
+  deviceCode: string
+  userCode: string
+  verificationUrl: string
+  qrcodeUrl: string
+  expiresIn: number
+  interval: number
+}
+
+export type BdyNetdiskFlush = {
+  synced: number
+  pending: number
+  remoteRoot: string
+  state: string
+}
+
+export type BdyNetdiskPollResult = {
+  imported: boolean
+  flush?: BdyNetdiskFlush
+  flushError?: string
+}
+
 // Snapshots walk the whole working tree and restores rewrite it; both can run
 // for minutes on a real project, while a status call should fail fast.
 const LIST_TIMEOUT_MS = 30_000
 const MUTATE_TIMEOUT_MS = 10 * 60_000
 const RECOVER_TIMEOUT_MS = 2 * 60_000
+// Baidu's endpoint is on the far side of the network; Go has no client timeout,
+// so this budget is also the point where the child gets recycled.
+const NETDISK_READ_TIMEOUT_MS = 20_000
+const NETDISK_AUTH_TIMEOUT_MS = 30_000
 
 export class BdyService {
   constructor(private readonly core: BdyCore) {}
@@ -107,6 +150,34 @@ export class BdyService {
 
   async restoreAbort(root: string, txId: string): Promise<void> {
     await this.core.call('tree.restore.abort', { root, txId }, { timeoutMs: MUTATE_TIMEOUT_MS })
+  }
+
+  async netdiskStatus(root: string): Promise<BdyNetdiskStatus> {
+    return this.core.call<BdyNetdiskStatus>(
+      'netdisk.status',
+      { root },
+      { timeoutMs: NETDISK_READ_TIMEOUT_MS, recycleOnTimeout: true },
+    )
+  }
+
+  /** Starts the device flow. Needs app credentials in bdy-core's config. */
+  async netdiskAuthBegin(): Promise<BdyNetdiskDevice> {
+    return this.core.call<BdyNetdiskDevice>('netdisk.auth.begin', undefined, {
+      timeoutMs: NETDISK_AUTH_TIMEOUT_MS,
+      recycleOnTimeout: true,
+    })
+  }
+
+  /**
+   * One poll tick. With a root, a successful login also replays the pending
+   * upload queue; without one it only stores the token.
+   */
+  async netdiskAuthPoll(deviceCode: string, root?: string): Promise<BdyNetdiskPollResult> {
+    return this.core.call<BdyNetdiskPollResult>(
+      'netdisk.auth.poll',
+      { deviceCode, ...(root ? { root } : {}) },
+      { timeoutMs: NETDISK_AUTH_TIMEOUT_MS, recycleOnTimeout: true },
+    )
   }
 
   async restoreRecover(root: string): Promise<BdyRestorePhase> {

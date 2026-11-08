@@ -5,7 +5,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
-import { BdyRpcClient } from './bdy-rpc.js'
+import { BdyRpcClient, BdyTimeoutError } from './bdy-rpc.js'
 
 /** stderr fields worth keeping when go reports progress; everything else is noise. */
 const LOG_FIELDS = [
@@ -86,18 +86,69 @@ export class BdyCore {
     return `bdy-core 未构建，先跑 ${how}（或设置 BDY_CORE_BIN）`
   }
 
-  async call<T>(method: string, params?: unknown, opts?: { timeoutMs?: number }): Promise<T> {
-    const run = (): Promise<T> => this.callNow<T>(method, params, opts)
+  async call<T>(
+    method: string,
+    params?: unknown,
+    opts?: { timeoutMs?: number; recycleOnTimeout?: boolean },
+  ): Promise<T> {
+    const run = async (): Promise<T> => {
+      try {
+        return await this.callNow<T>(method, params, opts)
+      } catch (error) {
+        // Go blocks the whole process on one in-flight request (and has no HTTP
+        // timeout of its own), so a timed-out call may still be holding the
+        // mutex. Only a fresh child clears it. Recycling happens inside the
+        // queue, before the next call can reach the wedged process.
+        if (opts?.recycleOnTimeout && error instanceof BdyTimeoutError) {
+          await this.stopAndWait()
+          throw new Error('百度网盘请求超时，已重启同步进程；项目时间线未受影响，请重试。')
+        }
+        throw error
+      }
+    }
     const next = this.queue.then(run, run)
     this.queue = next.catch(() => undefined)
     return next
   }
 
-  stop(): void {
+  /**
+   * Kill the child and wait for it to be gone.
+   *
+   * Writing the credential file must not race a background flush that loaded
+   * the old config and would `Save()` it back over the app keys, so callers
+   * await this before touching the file. The next `call` spawns a new child.
+   */
+  async stopAndWait(): Promise<void> {
     this.rpc?.close()
     this.rpc = null
-    if (this.child && !this.child.killed) this.child.kill('SIGTERM')
+    const child = this.child
     this.child = null
+    if (!child || child.exitCode !== null || child.signalCode !== null) return
+    await new Promise<void>((resolve) => {
+      let settled = false
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL')
+        } catch {
+          /* already gone */
+        }
+        // Normally the exit event wins; this is only a floor for a child that
+        // ignores SIGKILL (e.g. stuck in uninterruptible I/O).
+        setTimeout(finish, 500)
+      }, 2_000)
+      child.once('exit', finish)
+      try {
+        child.kill('SIGTERM')
+      } catch {
+        finish()
+      }
+    })
   }
 
   private async callNow<T>(
@@ -127,12 +178,16 @@ export class BdyCore {
       if (summary) process.stderr.write(`${summary}\n`)
     })
     child.on('exit', () => {
+      // A deliberate `stopAndWait` already detached this child; reporting its
+      // exit as a failure would show a stale error on the next call.
+      if (this.child !== child) return
       this.lastError = 'bdy-core 进程已退出，下一次操作会重新拉起'
       this.rpc?.close()
       this.rpc = null
       this.child = null
     })
     child.on('error', (error) => {
+      if (this.child !== child) return
       this.lastError = `bdy-core 启动失败：${error.message}`
       this.rpc?.close()
       this.rpc = null
