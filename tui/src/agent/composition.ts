@@ -886,6 +886,7 @@ export function createComposition(
           toolApproval: pipelines.toolApproval,
           compactionPolicy: pipelines.compactionPolicy,
           turnEnd: pipelines.turnEnd,
+          runEnd: pipelines.runEnd,
           continuation: pipelines.continuation,
           eventOut: pipelines.eventOut,
         },

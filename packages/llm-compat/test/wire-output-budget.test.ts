@@ -58,6 +58,9 @@ describe('output budget', () => {
       '',
     ]
     const items = await collect(parseAnthropicSse(sseStream(sse), new AbortController().signal))
-    expect(items).toEqual([{ type: 'text', text: 'done' }])
+    expect(items).toEqual([
+      { type: 'text', text: 'done' },
+      { type: 'finish', end: 'message_stop', stopReason: 'end_turn' },
+    ])
   })
 })

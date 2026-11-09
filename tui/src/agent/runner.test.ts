@@ -22,7 +22,12 @@ import { MISSING_CALL_DESCRIPTION } from './tool-note.js'
 import type { RunnerDeps } from './runner.js'
 import type { TurnSnapshot } from './types.js'
 import { createChain } from '../core/chain.js'
-import type { ContinuationDecision, ContinuationInput } from './pipelines.js'
+import type {
+  ContinuationDecision,
+  ContinuationInput,
+  RunEndInput,
+  TurnEndInput,
+} from './pipelines.js'
 
 type AssistantMsg = Extract<LlmMessage, { role: 'assistant' }>
 
@@ -73,6 +78,45 @@ describe('runAgent', () => {
     expect(types[events.length - 1]).toBe('state')
     const last = events[events.length - 1]
     expect(last).toEqual({ type: 'state', state: 'done' })
+  })
+
+  it('journals the terminal no-tool round and the run outcome', async () => {
+    const deps = buildDeps()
+    const turns: unknown[] = []
+    const runs: unknown[] = []
+    await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      {
+        ...deps,
+        turnEnd: createChain<TurnEndInput, void>((i) => {
+          turns.push(i)
+        }),
+        runEnd: createChain<RunEndInput, void>((i) => {
+          runs.push(i)
+        }),
+      },
+    )
+    // The stub does one echo round and then answers in prose. The terminal round
+    // used to be skipped entirely: the loop broke before the seam ran, so the
+    // ledger ended on the tool round and a stop looked like a crash right after
+    // work.
+    expect(turns).toHaveLength(2)
+    expect(turns[0]).toMatchObject({ round: 1, toolCalls: 1, reason: 'tool_calls' })
+    expect(turns[1]).toMatchObject({
+      round: 2,
+      toolCalls: 0,
+      reason: 'no_tool_calls',
+      continuation: 'stop',
+    })
+    expect(runs).toHaveLength(1)
+    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 2, reason: 'no_tool_calls' })
   })
 
   it('checkpoints the user turn before the model finishes (crash-safe)', async () => {

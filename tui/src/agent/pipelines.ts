@@ -98,6 +98,16 @@ export interface CompactionInput {
 export type CompactionDecision = 'skip' | 'soft' | 'hard'
 
 /** `turnEnd` — one model turn (plus its tools) is done. Observational only. */
+/**
+ * Why a model round ended. The terminal value is the one that explains a run
+ * going quiet: `no_tool_calls` means the model produced prose and the loop had
+ * nothing left to continue.
+ */
+export type TurnEndReason = 'tool_calls' | 'queued' | 'continuation' | 'continue' | 'no_tool_calls'
+
+/** What the continuation seam decided, when it ran. */
+export type ContinuationSource = 'goal' | 'plan' | 'continue' | 'stop'
+
 export interface TurnEndInput {
   round: number
   messages: LlmMessage[]
@@ -107,6 +117,26 @@ export interface TurnEndInput {
   toolCalls: number
   /** The conversation this round belongs to (per-session observability). */
   sessionId?: string
+  /** Why this round ended, and therefore what the loop does next. */
+  reason?: TurnEndReason
+  /** The continuation seam's answer (goal/plan drove it, or nothing did). */
+  continuation?: ContinuationSource
+  /** Provider accounting for this round, when the endpoint reported it. */
+  usage?: { promptTokens?: number; completionTokens?: number }
+  /** How the wire ended — `eof` means its terminator never arrived. */
+  finish?: { stopReason?: string; end: 'message_stop' | 'done' | 'completed' | 'eof' }
+}
+
+/** `runEnd` — the whole run is over, normally or not. Observational only. */
+export interface RunEndInput {
+  sessionId?: string
+  rounds: number
+  toolCalls: number
+  durationMs: number
+  outcome: 'done' | 'aborted' | 'error'
+  /** The terminal reason, for a run that completed normally. */
+  reason?: string
+  error?: string
 }
 
 /** `continuation` — the loop's stop/continue decision. */
@@ -145,6 +175,8 @@ export interface ContinuationDecision {
    * loop keeps its old rule (continue only if there is tool work or a queue).
    */
   inject?: string
+  /** Which mechanism made the call — pursuit annotates its own nudges. */
+  source?: 'goal' | 'plan'
 }
 
 /** `wakeInject` — before the run starts. */
@@ -163,6 +195,7 @@ export interface AgentPipelines {
   toolApproval: Chain<ToolApprovalInput, ToolApprovalDecision>
   compactionPolicy: Chain<CompactionInput, CompactionDecision>
   turnEnd: Chain<TurnEndInput, void>
+  runEnd: Chain<RunEndInput, void>
   continuation: Chain<ContinuationInput, ContinuationDecision | Promise<ContinuationDecision>>
   wakeInject: Chain<WakeInject, WakeInject>
   eventOut: Chain<AgentEvent, AgentEvent | null>
@@ -207,6 +240,7 @@ export function createAgentPipelines(deps: AgentPipelineDeps): AgentPipelines {
     toolApproval: createChain<ToolApprovalInput, ToolApprovalDecision>(DEFAULT_APPROVAL),
     compactionPolicy: createChain<CompactionInput, CompactionDecision>(DEFAULT_COMPACTION),
     turnEnd: createChain<TurnEndInput, void>(() => undefined),
+    runEnd: createChain<RunEndInput, void>(() => undefined),
     continuation: createChain<
       ContinuationInput,
       ContinuationDecision | Promise<ContinuationDecision>

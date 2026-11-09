@@ -156,6 +156,37 @@ export async function* parseOpenAiSse(
   const mixer = new ReasoningStreamMixer(streamContent)
   let buffer = ''
   let sawToolCalls = false
+  /** The provider's stop reason, carried on the ledger's `finish` item. */
+  let stopReason: string | undefined
+
+  /**
+   * Emit accumulated tool calls, refusing a half-received one.
+   *
+   * The old code skipped entries without an id/name, which turned a cut stream
+   * (or a malformed chunk) into "the model asked for nothing" — the same silent
+   * stop this ledger exists to explain. A call whose arguments did not parse is
+   * just as unsafe to execute.
+   */
+  const emitToolCalls = function* (end: 'done' | 'eof'): Generator<LlmStreamItem> {
+    for (const a of acc.values()) {
+      if (!a.id || !a.name) {
+        throw new Error(
+          `LLM 流在 ${end === 'eof' ? '[DONE] 前' : '[DONE] 时'}结束时工具调用不完整` +
+            `（${a.name || a.id || 'unknown'} 缺少 id 或名称），本轮不会执行残缺的工具调用`,
+        )
+      }
+      try {
+        JSON.parse(a.args || '{}')
+      } catch {
+        throw new Error(
+          `LLM 流在 ${end === 'eof' ? '[DONE] 前' : '[DONE] 时'}结束时工具调用参数没有收全` +
+            `（${a.name}），本轮不会执行残缺的工具调用`,
+        )
+      }
+      yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
+    }
+    acc.clear()
+  }
 
   const emitParts = function* (
     parts: ThinkStreamPart[],
@@ -188,8 +219,11 @@ export async function* parseOpenAiSse(
         const data = trimmed.slice(5).trim()
         if (data === '[DONE]') {
           yield* flushPending(sawToolCalls ? 'thinking' : 'text')
-          for (const a of acc.values()) {
-            yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
+          yield* emitToolCalls('done')
+          yield {
+            type: 'finish',
+            end: 'done',
+            ...(stopReason ? { stopReason } : {}),
           }
           return
         }
@@ -212,6 +246,7 @@ export async function* parseOpenAiSse(
         if (delta?.usage) {
           yield { type: 'usage', ...delta.usage }
         }
+        if (delta?.finishReason) stopReason = delta.finishReason
         if (delta?.reasoning || delta?.content) {
           yield* emitParts(mixer.push(delta.reasoning, delta.content))
         }
@@ -233,10 +268,11 @@ export async function* parseOpenAiSse(
     }
     yield* flushPending(sawToolCalls ? 'thinking' : 'text')
     if (signal.aborted) return
-    for (const a of acc.values()) {
-      if (a.id && a.name) {
-        yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
-      }
+    yield* emitToolCalls('eof')
+    yield {
+      type: 'finish',
+      end: 'eof',
+      ...(stopReason ? { stopReason } : {}),
     }
   } finally {
     releaseReader(reader)

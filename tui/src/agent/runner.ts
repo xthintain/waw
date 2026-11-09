@@ -19,7 +19,12 @@ import { coalesceBlocks } from './snapshot.js'
 
 import { FileEditLedger } from './file-edit-ledger.js'
 
-import type { ContinuationDecision, ToolApprovalDecision } from './pipelines.js'
+import type {
+  ContinuationDecision,
+  ContinuationSource,
+  ToolApprovalDecision,
+  TurnEndReason,
+} from './pipelines.js'
 
 import {
   QUEUED_PRIORITY_REMINDER,
@@ -55,6 +60,11 @@ async function* runAgentInner(
   let llmMs = 0
   let toolMs = 0
   let toolCount = 0
+  const runStartedAt = Date.now()
+  /** The terminal round's reason, for the run-level ledger line. */
+  let endReason: string | undefined
+  // Declared outside the try so the catch can report it in the ledger.
+  let rounds = 0
   const fileEdits = deps.fileEdits ?? new FileEditLedger()
   const runDeps: RunnerDeps = { ...deps, fileEdits }
   const compactAcc: { current: CompactReport | null } = { current: null }
@@ -133,7 +143,6 @@ async function* runAgentInner(
       typeof params.maxRounds === 'number' && params.maxRounds > 0
         ? Math.floor(params.maxRounds)
         : undefined
-    let rounds = 0
     // Pursuit's web counterpart decides once per completed RUN, when the model
     // has stopped: `iteration` counts the nudges it has injected, and
     // `roundToolCalls` accumulates work since the last nudge. This loop asks the
@@ -230,6 +239,20 @@ async function* runAgentInner(
             ...(params.sessionId ? { sessionId: params.sessionId } : {}),
           })
         : { continue: calls.length > 0 || queued }
+      const continuationSource: ContinuationSource =
+        continuation.source ?? (continuation.continue ? 'continue' : 'stop')
+      // Why this round ended. `no_tool_calls` is the one that explains a run
+      // going quiet: the model produced prose, and no goal/plan asked for more.
+      const roundReason: TurnEndReason =
+        calls.length > 0
+          ? 'tool_calls'
+          : continuation.inject
+            ? 'continuation'
+            : queued
+              ? 'queued'
+              : continuation.continue
+                ? 'continue'
+                : 'no_tool_calls'
 
       for (const tc of calls) {
         toolCount++
@@ -429,23 +452,35 @@ async function* runAgentInner(
         toolCallsSinceIteration = 0
         checkpoint(true)
       }
-      // Stop only when the model produced nothing to execute, nothing was queued
-      // mid-turn, and no stage asked for another turn.
-      if (calls.length === 0 && !continuation.continue && !continuation.inject) break
-
       // One model turn is over, tools and all. Observational by contract: the
       // seam cannot change the transcript (that is `turnStart`'s and
       // `continuation`'s job), so memory/plan/title/observability stages can
       // hook here without a way to corrupt the run.
+      //
+      // The TERMINAL round is journaled too. It used to be skipped because the
+      // break ran first, which made the ledger look like the run died after its
+      // last tool call — the opposite of what happened.
       runDeps.turnEnd?.run({
         round: rounds,
         messages,
         text: turn.text,
         toolCalls: calls.length,
         ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+        reason: roundReason,
+        continuation: continuationSource,
+        ...(turn.usage ? { usage: turn.usage } : {}),
+        ...(turn.finish ? { finish: turn.finish } : {}),
       })
 
+      // Stop only when the model produced nothing to execute, nothing was queued
+      // mid-turn, and no stage asked for another turn.
+      if (calls.length === 0 && !continuation.continue && !continuation.inject) {
+        endReason = roundReason
+        break
+      }
+
       if (maxRounds !== undefined && rounds >= maxRounds) {
+        endReason = 'max_rounds'
         yield {
           type: 'block',
           block: {
@@ -456,6 +491,15 @@ async function* runAgentInner(
         break
       }
     }
+
+    runDeps.runEnd?.run({
+      ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+      rounds,
+      toolCalls: toolCount,
+      durationMs: Date.now() - runStartedAt,
+      outcome: 'done',
+      ...(endReason ? { reason: endReason } : {}),
+    })
 
     // Safety net: a run that never reached a final (no-tool) turn still owes
     // the folded compact notice (e.g. abort right after tools).
@@ -473,6 +517,14 @@ async function* runAgentInner(
     // Keep a generous ceiling only as a guard against a pathological multi-MB
     // response, and mark it when it actually applies.
     const reason = err instanceof Error ? err.message : String(err)
+    runDeps.runEnd?.run({
+      ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+      rounds,
+      toolCalls: toolCount,
+      durationMs: Date.now() - runStartedAt,
+      outcome: params.signal.aborted ? 'aborted' : 'error',
+      error: reason,
+    })
     const ERROR_TEXT_LIMIT = 8_000
     const detail =
       reason.length > ERROR_TEXT_LIMIT

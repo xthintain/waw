@@ -40,6 +40,7 @@ import type {
   ContinuationInput,
   ToolApprovalDecision,
   ToolApprovalInput,
+  RunEndInput,
   TurnEndInput,
   TurnStartInput,
 } from './pipelines.js'
@@ -168,6 +169,8 @@ export interface RunnerDeps {
   compactionPolicy?: Chain<CompactionInput, 'skip' | 'soft' | 'hard'>
   /** Observational turn-end hook (memory, plan progress, title, telemetry). */
   turnEnd?: Chain<TurnEndInput, void>
+  /** Observational run-end hook: outcome, totals and the terminal reason. */
+  runEnd?: Chain<RunEndInput, void>
   /**
    * Whether the loop continues after a turn, and what it injects to do so.
    * A stage may return a Promise (pursuit reads the session's goal/plan from
@@ -229,7 +232,15 @@ export async function* llmTurn(
   checkpoint: (force?: boolean) => void,
 ): AsyncGenerator<
   AgentEvent,
-  { calls: PendingToolCall[]; text: string; thinking: string; thinkingMs?: number }
+  {
+    calls: PendingToolCall[]
+    text: string
+    thinking: string
+    thinkingMs?: number
+    /** How the wire ended, for the run ledger. Absent when it was aborted. */
+    finish?: { stopReason?: string; end: 'message_stop' | 'done' | 'completed' | 'eof' }
+    usage?: { promptTokens?: number; completionTokens?: number }
+  }
 > {
   const limit = deps.contextTokens
   const threshold = deps.compactThreshold ?? 0.85
@@ -349,6 +360,12 @@ export async function* llmTurn(
   // Provider-reported accounting for THIS LLM call. Endpoints that never send a
   // usage frame leave it null and the estimate stays the only source.
   let measuredUsage: { promptTokens?: number; completionTokens?: number } | null = null
+  // How the wire terminated. A `finish` item is accounting, not content: it is
+  // captured for the ledger and never shown as a block.
+  let finishInfo: {
+    stopReason?: string
+    end: 'message_stop' | 'done' | 'completed' | 'eof'
+  } | null = null
   let textAcc = ''
   // The turn's displayed reasoning, handed to the caller so each tool block
   // can carry the "why" of its call (see `StreamBlock.kind: 'tool'.thinking`).
@@ -379,6 +396,13 @@ export async function* llmTurn(
         ...(typeof item.completionTokens === 'number'
           ? { completionTokens: item.completionTokens }
           : {}),
+      }
+      continue
+    }
+    if (item.type === 'finish') {
+      finishInfo = {
+        end: item.end,
+        ...(item.stopReason ? { stopReason: item.stopReason } : {}),
       }
       continue
     }
@@ -516,6 +540,8 @@ export async function* llmTurn(
     text: textAcc.trim(),
     thinking: thinkAcc.trim(),
     ...(thinkStart !== null ? { thinkingMs: Math.max(0, Date.now() - thinkStart) } : {}),
+    ...(finishInfo ? { finish: finishInfo } : {}),
+    ...(measuredUsage ? { usage: measuredUsage } : {}),
   }
 }
 

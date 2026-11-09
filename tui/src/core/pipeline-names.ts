@@ -25,6 +25,7 @@ export const PIPELINE_NAMES = {
   toolApproval: 'toolApproval',
   compactionPolicy: 'compactionPolicy',
   turnEnd: 'turnEnd',
+  runEnd: 'runEnd',
   continuation: 'continuation',
   wakeInject: 'wakeInject',
   eventOut: 'eventOut',
@@ -71,6 +72,10 @@ export const PIPELINE_DOCS: readonly PipelineDoc[] = [
   {
     name: PIPELINE_NAMES.turnEnd,
     note: '回合结束通知（记忆写入、计划推进、标题、可观测性）',
+  },
+  {
+    name: PIPELINE_NAMES.runEnd,
+    note: '整次运行结束通知（轮数、工具数、耗时、结束原因或错误）',
   },
   {
     name: PIPELINE_NAMES.continuation,

@@ -95,6 +95,8 @@ export async function* parseResponsesSse(
   let streamedThinking = false
   /** Set when the upstream stops because the output budget ran out. */
   let truncation: Error | null = null
+  /** The protocol's own completion event, for the ledger's `finish` item. */
+  let sawTerminal = false
 
   const emitTool = function* (acc: ToolCallAcc): Generator<LlmStreamItem> {
     if (!acc.callId || !acc.name || emitted.has(acc.callId)) return
@@ -223,6 +225,7 @@ export async function* parseResponsesSse(
     }
 
     if (type === 'response.completed' || type === 'response.done') {
+      sawTerminal = true
       const response = json.response as Record<string, unknown> | undefined
       const output = (response?.output ?? json.output) as unknown[] | undefined
       if (!Array.isArray(output)) return
@@ -294,6 +297,7 @@ export async function* parseResponsesSse(
     for (const acc of tools.values()) {
       yield* emitTool(acc)
     }
+    yield { type: 'finish', end: sawTerminal ? 'completed' : 'eof' }
   } finally {
     releaseReader(reader)
   }

@@ -19,8 +19,14 @@
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BundledPlugin } from '../../plugin/bundled.js'
-import type { TurnEndInput, TurnStartInput } from '../../agent/pipelines.js'
-import { sessionKey } from '../plan-goal/store.js'
+import type {
+  RunEndInput,
+  TurnEndInput,
+  TurnEndReason,
+  TurnStartInput,
+  ContinuationSource,
+} from '../../agent/pipelines.js'
+import { sessionKey } from '../session-file.js'
 
 const OBSERVABILITY_MODULE_ID = 'observability'
 
@@ -29,22 +35,76 @@ interface RoundStart {
   at: number
 }
 
-/** The ledger line. Exported for tests; the shape is the whole contract. */
-export interface RunLine {
+/**
+ * The ledger is three kinds of line:
+ *
+ * - `run_start` — a run began (the first round of a user turn);
+ * - `turn` — one model round finished, with WHICH tools and WHY it ended;
+ * - `run_end` — the run is over, including the failing/aborted cases.
+ *
+ * The terminal round is recorded like any other. It used to be missing because
+ * the loop broke before the turnEnd seam ran, which made a stopped run look
+ * like it died right after its last tool call.
+ */
+export interface RunStartLine {
+  type: 'run_start'
+  at: string
+  round: number
+  sessionId?: string
+}
+
+export interface TurnLine {
+  type: 'turn'
   at: string
   round: number
   durationMs: number
   toolCalls: number
   textChars: number
+  reason?: TurnEndReason
+  continuation?: ContinuationSource
+  usage?: { promptTokens?: number; completionTokens?: number }
+  finish?: { stopReason?: string; end: 'message_stop' | 'done' | 'completed' | 'eof' }
 }
 
-export function buildRunLine(input: TurnEndInput, startedAt: number, endedAt: number): RunLine {
+export interface RunEndLine {
+  type: 'run_end'
+  at: string
+  rounds: number
+  toolCalls: number
+  durationMs: number
+  outcome: 'done' | 'aborted' | 'error'
+  reason?: string
+  error?: string
+}
+
+export type RunLine = RunStartLine | TurnLine | RunEndLine
+
+/** The per-round line. Exported for tests; the shape is the whole contract. */
+export function buildRunLine(input: TurnEndInput, startedAt: number, endedAt: number): TurnLine {
   return {
+    type: 'turn',
     at: new Date(endedAt).toISOString(),
     round: input.round,
     durationMs: Math.max(0, endedAt - startedAt),
     toolCalls: input.toolCalls,
     textChars: input.text.length,
+    ...(input.reason ? { reason: input.reason } : {}),
+    ...(input.continuation ? { continuation: input.continuation } : {}),
+    ...(input.usage ? { usage: input.usage } : {}),
+    ...(input.finish ? { finish: input.finish } : {}),
+  }
+}
+
+export function buildRunEndLine(input: RunEndInput, endedAt: number): RunEndLine {
+  return {
+    type: 'run_end',
+    at: new Date(endedAt).toISOString(),
+    rounds: input.rounds,
+    toolCalls: input.toolCalls,
+    durationMs: input.durationMs,
+    outcome: input.outcome,
+    ...(input.reason ? { reason: input.reason } : {}),
+    ...(input.error ? { error: input.error } : {}),
   }
 }
 
@@ -64,24 +124,28 @@ export const observabilityPlugin: BundledPlugin = {
       id: OBSERVABILITY_MODULE_ID,
       summary:
         'Observability：每个模型回合结束后往 <configDir>/runs/<session>.jsonl 追加一行（轮次、耗时、工具数、文本长度）。关掉则不写。',
-      owns: { pipelines: ['turnStart', 'turnEnd'] },
+      owns: { pipelines: ['turnStart', 'turnEnd', 'runEnd'] },
     })
     const started = new Map<string, RoundStart>()
     const key = (input: TurnStartInput | TurnEndInput): string =>
       `${sessionKey(input.sessionId)}:${input.round}`
     const ledger = (id?: string): string => runLedgerPath(host.paths.configDir, id)
 
+    // Writes are queued: run_start / turn / run_end are separate async appends
+    // to one file, and letting them race can reorder the ledger (a run_end
+    // before its final turn) exactly when someone is reading it to diagnose a
+    // stop. The queue keeps order at the cost of one promise hop per line.
+    let queue: Promise<void> = Promise.resolve()
     const write = (line: RunLine, id?: string): void => {
       const file = ledger(id)
-      // Fire-and-forget on purpose: a ledger write must never stall or fail a
-      // turn. The bridge only guards SYNCHRONOUS throws, so the rejection is
-      // handled here.
-      void (async () => {
-        await mkdir(runsDir(host.paths.configDir), { recursive: true })
-        await appendFile(file, `${JSON.stringify(line)}\n`, 'utf8')
-      })().catch(() => {
-        /* a missing ledger is not a run failure */
-      })
+      queue = queue
+        .then(async () => {
+          await mkdir(runsDir(host.paths.configDir), { recursive: true })
+          await appendFile(file, `${JSON.stringify(line)}\n`, 'utf8')
+        })
+        .catch(() => {
+          /* a missing ledger is not a run failure */
+        })
     }
 
     const startStage = api.modules.insertStage('turnStart', {
@@ -91,6 +155,20 @@ export const observabilityPlugin: BundledPlugin = {
           // A long-lived process accumulates aborted rounds; bound the map.
           if (started.size > 200) started.clear()
           started.set(key(input), { at: Date.now() })
+          // Round 1 is a new run (a user turn). Recording it separately means a
+          // ledger reader never has to infer where one run ends and the next
+          // begins — the confusion that made this session's stop look sudden.
+          if (input.round === 1) {
+            write(
+              {
+                type: 'run_start',
+                at: new Date().toISOString(),
+                round: 1,
+                ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+              },
+              input.sessionId,
+            )
+          }
         }
         return next(input)
       },
@@ -111,6 +189,18 @@ export const observabilityPlugin: BundledPlugin = {
     })
     if (!endStage.ok) {
       throw new Error(`observability turnEnd could not be installed: ${endStage.reason}`)
+    }
+    const runEndStage = api.modules.insertStage('runEnd', {
+      id: OBSERVABILITY_MODULE_ID,
+      stage: (input: RunEndInput, next: (i: RunEndInput) => void) => {
+        if (api.modules.isEnabled(OBSERVABILITY_MODULE_ID)) {
+          write(buildRunEndLine(input, Date.now()), input.sessionId)
+        }
+        return next(input)
+      },
+    })
+    if (!runEndStage.ok) {
+      throw new Error(`observability runEnd could not be installed: ${runEndStage.reason}`)
     }
   },
 }

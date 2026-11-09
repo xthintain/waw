@@ -17,13 +17,14 @@ const DOCUMENTED = [
   'toolApproval',
   'compactionPolicy',
   'turnEnd',
+  'runEnd',
   'continuation',
   'wakeInject',
   'eventOut',
 ] as const
 
 describe('the declared pipeline names', () => {
-  it('are exactly the eleven the plan documents, in order', () => {
+  it('are exactly the twelve the plan documents, in order', () => {
     expect([...PIPELINE_LIST]).toEqual([...DOCUMENTED])
   })
 
