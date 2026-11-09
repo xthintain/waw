@@ -7,6 +7,7 @@ import type { CallToolResult } from './tools.js'
 import type {
   PlanHitlAction,
   PlanTodoStatus,
+  PlanWeight,
   SessionAssistantBlock,
   SessionGoal,
   SessionMessage,
@@ -261,6 +262,8 @@ export type AgentControlMessage =
       objective?: string
       /** create 时可选：project | feature | problem */
       kind?: SessionPlanKind
+      /** create 时可选：quick | standard | deep（缺省 standard） */
+      weight?: PlanWeight
       title?: string
       /** update_todo / delete_todo */
       todoId?: string

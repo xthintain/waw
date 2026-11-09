@@ -73,6 +73,15 @@ export interface SessionGoal {
 /** Plan 模式：建项目 / 做功能 / 解问题 */
 export type SessionPlanKind = 'project' | 'feature' | 'problem'
 export type SessionPlanStatus = 'active' | 'paused' | 'done' | 'cleared'
+
+/**
+ * 计划规模：决定这套模板这次要做到多细。
+ *
+ * 与 `kind` 正交——`kind` 选走哪条流程，`weight` 选走到多深。可选字段：
+ * 本字段加入前写下的计划没有它，读取方一律按 `standard` 处理。
+ */
+export type PlanWeight = 'quick' | 'standard' | 'deep'
+export const PLAN_WEIGHTS: readonly PlanWeight[] = ['quick', 'standard', 'deep']
 export type PlanTodoStatus = 'pending' | 'in_progress' | 'completed' | 'skipped'
 /** 计划三阶段：定位 → 实现 → 复核；每阶段对应一本随包技能书。 */
 export type PlanStage = 'locate' | 'implement' | 'verify'
@@ -112,6 +121,8 @@ export interface SessionPlan {
   id: string
   sessionId: string
   kind: SessionPlanKind
+  /** 缺省 = `standard`（旧计划与未升级的写入方都没有这个字段）。 */
+  weight?: PlanWeight
   title: string
   objective: string
   status: SessionPlanStatus

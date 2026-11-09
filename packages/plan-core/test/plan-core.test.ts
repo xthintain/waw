@@ -1,0 +1,152 @@
+/**
+ * The shared plan rules, checked against the two shapes they must accept.
+ *
+ * web writes `todos.json` without `weight`, `stage` or nesting; the TUI writes
+ * the same file with all three. Both must normalize to one answer for "which
+ * todo is current" and "is this item closeable", or the same plan behaves
+ * differently depending on which surface touched it last.
+ */
+import { describe, expect, it } from 'vitest'
+import {
+  PLAYBOOK_IDS,
+  addTodo,
+  buildTemplateTodos,
+  currentTodo,
+  deleteTodo,
+  mustTodos,
+  nextMustTodo,
+  normalizePlan,
+  playbookForPlan,
+  stageOfTodo,
+  updateTodo,
+  type Plan,
+  type PlanTodo,
+} from '../src/index.js'
+
+const NOW = '2026-11-09T00:00:00.000Z'
+
+function plan(todos: PlanTodo[], patch: Partial<Plan> = {}): Plan {
+  return {
+    id: 'p1',
+    sessionId: 's1',
+    kind: 'feature',
+    title: 'sample',
+    objective: 'sample objective',
+    status: 'active',
+    todos,
+    planDir: '.waw/plans/p1',
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...patch,
+  }
+}
+
+function todo(
+  id: string,
+  order: number,
+  status: PlanTodo['status'] = 'pending',
+  patch: Partial<PlanTodo> = {},
+): PlanTodo {
+  return {
+    id,
+    order,
+    title: `todo ${id}`,
+    mustComplete: true,
+    status,
+    scaffoldStep: 'spec-plan',
+    detailAnchor: `anchor-${id}`,
+    ...patch,
+  }
+}
+
+describe('the two stored shapes normalize to one answer', () => {
+  // What the web runtime currently writes: no weight, no stage, no nesting.
+  const webShape = plan([
+    todo('a', 1, 'completed', { scaffoldStep: 'clarify-scope', detailAnchor: 'a' }),
+    todo('b', 2, 'pending', { scaffoldStep: 'write-plan', detailAnchor: 'b' }),
+  ])
+  // What the TUI writes for the same work: explicit stages and a weight.
+  const tuiShape = plan(
+    [
+      todo('a', 1, 'completed', {
+        scaffoldStep: 'clarify-scope',
+        detailAnchor: 'a',
+        stage: 'locate',
+      }),
+      todo('b', 2, 'pending', {
+        scaffoldStep: 'write-plan',
+        detailAnchor: 'b',
+        stage: 'locate',
+      }),
+    ],
+    { weight: 'standard' },
+  )
+
+  it('assigns the same single current todo', () => {
+    expect(currentTodo(normalizePlan(webShape).todos)?.id).toBe('b')
+    expect(currentTodo(normalizePlan(tuiShape).todos)?.id).toBe('b')
+  })
+
+  it('derives the same stage from the scaffold step', () => {
+    expect(stageOfTodo(webShape.todos[0]!)).toBe('locate')
+    expect(stageOfTodo(tuiShape.todos[0]!)).toBe('locate')
+  })
+})
+
+describe('nested plans keep one leaf current', () => {
+  const nested = plan([
+    todo('group', 1, 'pending', { kind: 'group', scaffoldStep: 'manual' }),
+    todo('a', 2, 'completed', { parentId: 'group' }),
+    todo('b', 3, 'pending', { parentId: 'group' }),
+    todo('c', 4, 'pending'),
+  ])
+
+  it('never treats a group as a must-do leaf', () => {
+    // `a` is a completed leaf and still counts as a must-do; the group does not.
+    expect(mustTodos(nested.todos).map((t) => t.id)).toEqual(['a', 'b', 'c'])
+    expect(nextMustTodo(normalizePlan(nested).todos)?.id).toBe('b')
+  })
+
+  it('refuses to close a group before its children', () => {
+    expect(updateTodo(nested, { todoId: 'group', status: 'completed' })).toEqual({
+      ok: false,
+      error: 'close the child todos first',
+    })
+  })
+
+  it('cascades a group delete and renumbers what remains', () => {
+    const result = deleteTodo(nested, 'group')
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.deleted).toBe(3)
+    expect(result.plan.todos.map((t) => t.id)).toEqual(['c'])
+    expect(result.plan.todos[0]!.order).toBe(1)
+  })
+
+  it('turns a task into a group when it gains a child', () => {
+    const result = addTodo(nested, { title: 'child', parentId: 'c' })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const parent = result.plan.todos.find((t) => t.id === 'c')!
+    expect(parent.kind).toBe('group')
+    // The new child inherits the parent's stage.
+    const child = result.plan.todos.find((t) => t.parentId === 'c')!
+    expect(child.stage).toBe(parent.stage)
+  })
+})
+
+describe('templates and route', () => {
+  it('starts a quick plan with exactly one current todo', () => {
+    const todos = buildTemplateTodos('feature', 'quick', true)
+    expect(todos.map((t) => t.scaffoldStep)).toEqual(['frame', 'change', 'verify'])
+    expect(todos.map((t) => t.status)).toEqual(['in_progress', 'pending', 'pending'])
+  })
+
+  it('routes by kind and weight', () => {
+    expect(playbookForPlan('feature', 'quick')).toBe(PLAYBOOK_IDS.deliver)
+    expect(playbookForPlan('problem', 'deep')).toBe(PLAYBOOK_IDS.diagnose)
+    expect(playbookForPlan('feature', 'deep')).toBe(PLAYBOOK_IDS.deepChange)
+    expect(playbookForPlan('project', 'standard')).toBe(PLAYBOOK_IDS.buildSpec)
+    expect(playbookForPlan('feature', 'standard')).toBe(PLAYBOOK_IDS.deliver)
+  })
+})

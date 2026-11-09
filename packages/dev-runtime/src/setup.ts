@@ -3,7 +3,7 @@ import { preferredPostgresPort } from './ensure-database.js'
 import { ensureWawDir, rootEnvPath } from './paths.js'
 import { startEmbeddedPostgres } from './postgres.js'
 import { pushPrismaSchemas } from './prisma.js'
-import { buildLlmCompat, buildSharedTypes } from './processes.js'
+import { buildLlmCompat, buildPlanCore, buildSharedTypes } from './processes.js'
 
 export async function runSetup(): Promise<void> {
   ensureWawDir()
@@ -23,6 +23,7 @@ export async function runSetup(): Promise<void> {
 
   console.log('[setup] building shared packages...')
   await buildSharedTypes()
+  await buildPlanCore()
   await buildLlmCompat()
 
   const forceEmbedded = process.env.WAW_FORCE_EMBEDDED_PG === '1'

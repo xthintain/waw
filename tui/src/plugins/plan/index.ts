@@ -26,14 +26,19 @@ export const planPlugin: BundledPlugin = {
     // The module's `api` is the same service the model tools use. The host's
     // `/plan/*` routes reach it through `feed.moduleApi('plan')`, so a UI edit
     // and a model edit share one set of invariants and one `plan_updated` emit.
-    const service = createPlanService(host.paths.workspaceRoot, (plan, sessionId) =>
-      host.emit({ type: 'plan_updated', plan }, sessionId),
+    const service = createPlanService(
+      host.paths.workspaceRoot,
+      (plan, sessionId) => host.emit({ type: 'plan_updated', plan }, sessionId),
+      // A feature plan's rows name spec::* tools and waw-spec-* books. With the
+      // spec module off those do not exist, so new feature plans fall back to
+      // the plain six-step template instead of pointing at missing tools.
+      { specEnabled: () => api.modules.isEnabled('spec') },
     )
     api.modules.declare({
       id: 'plan',
       summary:
         '计划模式：有序 must-complete TODO，只推进 currentTodo（cmd::plan::*）。关掉只是不再向模型提供这些工具；已有计划文件保留。',
-      owns: { tools: [...PLAN_TOOL_NAMES], pipelines: ['plan'] },
+      owns: { tools: [...PLAN_TOOL_NAMES], pipelines: ['toolCall'] },
       api: service,
     })
     // Non-blocking nudge when a file changes with no active plan. Installed under

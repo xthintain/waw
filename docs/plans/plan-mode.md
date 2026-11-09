@@ -22,13 +22,16 @@
 
 ## 权威存储
 
-| 层     | 路径                                  | 内容                                 |
-| ------ | ------------------------------------- | ------------------------------------ |
-| 工作区 | `{workspace}/.waw/plans/<id>/plan.md` | 详情                                 |
-| 工作区 | `…/todos.json`                        | 有序 must-do + 状态                  |
-| 工作区 | `…/meta.json`                         | 元数据                               |
-| 会话   | memory / Prisma                       | 活跃 plan 索引                       |
-| WS     | `plan_updated` / `memory_sync.plan`   | 推前端；**不**回灌 LLM messages 全文 |
+| 层     | 路径                                      | 内容                                             |
+| ------ | ----------------------------------------- | ------------------------------------------------ |
+| 工作区 | `{workspace}/.waw/plans/<sessionId>.json` | **权威**：完整 SessionPlan（web / TUI 共用）     |
+| 工作区 | `{workspace}/.waw/plans/<id>/plan.md`     | 详情（创建时生成；当前作为展示/迁移镜像）        |
+| 工作区 | `…/<id>/todos.json`、`…/<id>/meta.json`   | 旧布局镜像（迁移期内继续写）                     |
+| 工作区 | `…/.waw/plans/sessions/<sessionId>.json`  | 旧 `activePlanId` 指针；读到旧布局时补写会话文件 |
+| 会话   | memory / Prisma                           | 活跃 plan 索引                                   |
+| WS     | `plan_updated` / `memory_sync.plan`       | 推前端；**不**回灌 LLM messages 全文             |
+
+读取顺序：会话文件 → 旧指针 + `<id>/`。写盘以会话文件为准，旧布局仅作迁移期镜像；坏文件改名为 `.corrupt-<ts>` 后按“无计划”继续。
 
 ## 串行推进
 
@@ -36,7 +39,8 @@
 2. 模型可见摘要只有 `currentTodo` + 进度（`plan_get` / `summaryForModel`）；`currentTodo` 带 `stage`（locate / implement / verify）与对应技能书 `skill`。阶段书是 `waw-stage-*`；spec-kit 步骤是 `waw-spec-*`（由对应 `spec::*` 工具自动附带）；quick 计划的第一步是 `waw-plan-frame`。模型按 `skill` 读当前那一本。
    旧 todo 没有 `stage` 时按 `scaffoldStep` 回退（`business/plans/plan-stages.ts`），旧数据无需迁移。
    计划规模由创建时的 `weight` 决定（`quick` 3 步 / `standard` kind 模板 / `deep` 模板 + 影响面、观测、回滚）；构建方法见 [`plan-authoring.md`](./plan-authoring.md)。
-3. `plan_update_todo` 可改正文标题与/或状态；完成当前项后自动下一项 `in_progress`。
+   `weight` 缺省为 `standard`；`feature` 在 spec 模块可用时走 spec-kit 七步，不可用时（当前 agent-service 没有 `spec::*` 工具与 `waw-spec-*` 书）回退普通六步。
+3. `cmd::plan::update_todo` 可改正文标题、状态与/或阶段；完成当前项后自动下一项 `in_progress`。
 4. Run 结束时：若 **Goal 不续跑** 且 Plan 仍为 TODO 态 → 注入 continuation（仅当前项）再跑。
 
 ## Goal vs Plan
@@ -47,14 +51,14 @@ Goal 绑在会话 ID 上：设定后先 `clarifying`（subagent 澄清，可问�
 
 ## HITL
 
-| 入口                                                                   | HITL             |
-| ---------------------------------------------------------------------- | ---------------- |
-| `/plan`、`plan_control`、Plan 面板                                     | 否（用户已同意） |
-| `plan_create` / `plan_update_todo` / `plan_delete_todo` / `plan_clear` | 是；30s 默认同意 |
+| 入口                                                                                           | HITL             |
+| ---------------------------------------------------------------------------------------------- | ---------------- |
+| `/plan`、`plan_control`、Plan 面板                                                             | 否（用户已同意） |
+| `cmd::plan::create` / `cmd::plan::update_todo` / `cmd::plan::delete_todo` / `cmd::plan::clear` | 是；30s 默认同意 |
 
 ## 工具面
 
-- `plan_create`（`kind` + `weight`）/ `plan_update_todo`（含 edit）/ `plan_delete_todo` / `plan_clear` / `plan_get`
+- `cmd::plan::create`（`kind` + `weight`）/ `cmd::plan::update_todo`（title/status/stage）/ `cmd::plan::delete_todo` / `cmd::plan::clear` / `cmd::plan::get`
 
 ## 发送前确认
 

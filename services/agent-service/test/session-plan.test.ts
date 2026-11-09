@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -52,6 +52,13 @@ describe('SessionPlanService', () => {
     expect(existsSync(join(abs, 'plan.md'))).toBe(true)
     expect(existsSync(join(abs, 'todos.json'))).toBe(true)
     expect(existsSync(join(abs, 'meta.json'))).toBe(true)
+    // 会话文件是与 TUI 共用的权威副本。
+    const canonical = join(dir, '.waw', 'plans', 's1.json')
+    expect(existsSync(canonical)).toBe(true)
+    expect(JSON.parse(readFileSync(canonical, 'utf8'))).toMatchObject({
+      id: plan.id,
+      weight: 'standard',
+    })
 
     const todosOnDisk = JSON.parse(readFileSync(join(abs, 'todos.json'), 'utf8')) as unknown[]
     expect(todosOnDisk).toHaveLength(plan.todos.length)
@@ -62,12 +69,77 @@ describe('SessionPlanService', () => {
     expect(dumped).not.toMatch(/"todos"\s*:/)
     expect(summary.plan).toMatchObject({
       kind: 'project',
+      weight: 'standard',
       title: '仪表盘',
       mustCompleteProgress: `0/${plan.todos.length}`,
       currentTodo: { id: plan.todos[0]!.id, scaffoldStep: 'gather-requirements' },
     })
     // 摘要不含后续项全文 dump
     expect(dumped).not.toContain(plan.todos[1]!.title)
+  })
+
+  it('weight 选模板规模：quick 三步', async () => {
+    const memory = new InMemoryConversationMemory()
+    const workspace = new WorkspaceSettingsService()
+    await workspace.update({ workspaceRoot: dir })
+    const plans = new SessionPlanService(memory, workspace)
+
+    const plan = plans.create({
+      sessionId: 's1',
+      userId: 'u1',
+      objective: '改一处文案',
+      kind: 'feature',
+      weight: 'quick',
+    })
+
+    expect(plan.weight).toBe('quick')
+    expect(plan.todos.map((t) => t.scaffoldStep)).toEqual(['frame', 'change', 'verify'])
+    expect(plan.todos[0]?.status).toBe('in_progress')
+  })
+
+  it('旧指针布局可读，并补写会话文件', async () => {
+    const planDir = join(dir, '.waw', 'plans', 'old1')
+    mkdirSync(planDir, { recursive: true })
+    writeFileSync(
+      join(planDir, 'meta.json'),
+      JSON.stringify({
+        id: 'old1',
+        sessionId: 's1',
+        kind: 'feature',
+        title: '旧计划',
+        objective: '旧计划',
+        status: 'active',
+        createdAt: 't',
+        updatedAt: 't',
+      }),
+    )
+    writeFileSync(
+      join(planDir, 'todos.json'),
+      JSON.stringify([
+        {
+          id: 't1',
+          order: 1,
+          title: '第一步',
+          mustComplete: true,
+          status: 'in_progress',
+          scaffoldStep: 'clarify-scope',
+          detailAnchor: '1-第一步',
+        },
+      ]),
+    )
+    mkdirSync(join(dir, '.waw', 'plans', 'sessions'), { recursive: true })
+    writeFileSync(
+      join(dir, '.waw', 'plans', 'sessions', 's1.json'),
+      JSON.stringify({ activePlanId: 'old1' }),
+    )
+
+    const memory = new InMemoryConversationMemory()
+    const workspace = new WorkspaceSettingsService()
+    await workspace.update({ workspaceRoot: dir })
+    const plans = new SessionPlanService(memory, workspace)
+
+    expect(plans.get('s1', 'u1')?.id).toBe('old1')
+    expect(existsSync(join(dir, '.waw', 'plans', 's1.json'))).toBe(true)
   })
 
   it('updateTodo 只改单条状态', async () => {

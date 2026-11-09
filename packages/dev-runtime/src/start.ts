@@ -13,6 +13,7 @@ import { startEmbeddedPostgres, type ManagedPostgres } from './postgres.js'
 import { pushPrismaSchemas } from './prisma.js'
 import {
   buildLlmCompat,
+  buildPlanCore,
   buildSharedTypes,
   spawnBackendServices,
   spawnWeb,
@@ -34,6 +35,7 @@ export async function runStart(): Promise<void> {
 
   console.log('[start] building shared packages...')
   await buildSharedTypes()
+  await buildPlanCore()
   await buildLlmCompat()
 
   const forceEmbedded = process.env.WAW_FORCE_EMBEDDED_PG === '1'

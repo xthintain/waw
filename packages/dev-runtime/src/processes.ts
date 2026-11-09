@@ -185,3 +185,14 @@ export function buildLlmCompat(): Promise<void> {
     child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error('llm-compat build'))))
   })
 }
+
+export function buildPlanCore(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(pnpmBin(), ['--filter', '@waw/plan-core', 'build'], {
+      cwd: repoRoot(),
+      stdio: 'inherit',
+      shell: process.platform === 'win32',
+    })
+    child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error('plan-core build'))))
+  })
+}

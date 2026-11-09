@@ -4,7 +4,7 @@
   "private": true,
   "description": "agent 运行时：WebSocket 流式 + agent 执行",
   "scripts": {
-    "dev": "pnpm --filter @waw/llm-compat build && PORT=3001 nest start --watch",
+    "dev": "pnpm --filter @waw/llm-compat build && pnpm --filter @waw/plan-core build && PORT=3001 nest start --watch",
     "build": "prisma generate && nest build",
     "start": "PORT=3001 node dist/main.js",
     "test": "vitest run",
@@ -24,6 +24,7 @@
     "@repomix/tree-sitter-wasms": "0.1.17",
     "@waw/llm-compat": "workspace:*",
     "@waw/logger": "workspace:*",
+    "@waw/plan-core": "workspace:*",
     "@waw/shared-types": "workspace:*",
     "dockerode": "^5.0.1",
     "e2b": "^2.40.0",

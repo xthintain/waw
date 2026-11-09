@@ -158,6 +158,9 @@ weight: deep / kind: feature
 ## 5. 与 spec-kit 的关系
 
 - `feature` + `standard/deep` 才走 spec-kit；`quick` 永远不建 spec。
+- spec 模块关闭时，新建的 `feature` 计划回退为普通六步模板
+  （clarify-scope → blast-radius → write-plan → implement → test-verify → docs-sync），
+  不再命令模型调用不存在的 `spec::*` 工具。
 - spec-kit 的每个 todo 用对应能力工具（`spec::specify` / `spec::plan` / …），
   工具结果顶部自动带 `waw-spec-*` 方法书，不需要另行 `skill::read`。
 - `deep` 只是在 spec-kit 计划里补三条工程风险项，不替换 spec-kit，也不要求额外文档。

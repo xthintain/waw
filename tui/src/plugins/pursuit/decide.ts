@@ -16,6 +16,7 @@
  * the round itself had no tool calls.
  */
 import type { Goal, GoalPursuitPhase, Plan, PlanTodo } from '../plan-goal/store.js'
+import { mustTodos, nextMustTodo } from '../plan/mutations.js'
 import { SPEC_TOOL_BY_SCAFFOLD, stageOfTodo, stageSkillId } from '../plan/stages.js'
 
 // A goal has no round ceiling: it is one objective that runs until the model
@@ -32,16 +33,24 @@ export function goalWorkingObjective(goal: Goal): string {
   return clarified || goal.objective
 }
 
-/** The item the model must close before moving on (web's rule, verbatim). */
+/**
+ * The item the model must close before moving on.
+ *
+ * Delegated to the plan module's leaf-aware rule: pursuit used to filter
+ * `mustComplete` alone, so a group could be named as the current item while the
+ * plan module (and its tools) refused to advance it.
+ */
 export function currentMustTodo(plan: Plan): PlanTodo | null {
-  const must = [...plan.todos].filter((t) => t.mustComplete).sort((a, b) => a.order - b.order)
-  return (
-    must.find((t) => t.status === 'in_progress') ?? must.find((t) => t.status === 'pending') ?? null
-  )
+  return nextMustTodo(plan.todos)
 }
 
+/**
+ * "Nothing left to do" — vacuously true for a plan with no must items, unlike
+ * the plan module's `allMustDone`, which answers "did this plan complete?". A
+ * plan with nothing to do must not keep the run alive.
+ */
 export function mustCompleteAllDone(todos: PlanTodo[]): boolean {
-  const must = todos.filter((t) => t.mustComplete)
+  const must = mustTodos(todos)
   if (must.length === 0) return true
   return must.every((t) => t.status === 'completed' || t.status === 'skipped')
 }
@@ -100,7 +109,7 @@ export function buildGoalClarifyPrompt(objective: string): string {
 
 export function buildPlanContinuationPrompt(plan: Plan): string {
   const current = currentMustTodo(plan)
-  const must = plan.todos.filter((t) => t.mustComplete)
+  const must = mustTodos(plan.todos)
   const done = must.filter((t) => t.status === 'completed' || t.status === 'skipped').length
   const lines = [
     'Continue the active Plan mode. Work on exactly ONE current todo, then stop or mark it done.',
