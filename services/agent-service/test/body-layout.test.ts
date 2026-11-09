@@ -24,6 +24,15 @@ describe('body layout contract', () => {
     }
   })
 
+  // The layout is for the closing note only. A model that starts reporting
+  // findings between tool calls is not "following the layout early" — it is
+  // breaking the dialogue contract, and both rules have to say so.
+  it('scopes the layout to the final summary', () => {
+    expect(BODY_LAYOUT_RULES).toContain('只作用于最终总结')
+    expect(AGENT_SYSTEM_PROMPT).toContain('只含 tool call、不含正文')
+    expect(AGENT_SYSTEM_PROMPT).toContain('刚发现的根因')
+  })
+
   it('keeps the spec out of the always-on prompt', () => {
     expect(AGENT_SYSTEM_PROMPT).not.toContain('## 版式规格')
     expect(BODY_LAYOUT_SPEC).toContain('H2 标题')

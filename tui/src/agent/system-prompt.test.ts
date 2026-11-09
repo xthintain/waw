@@ -71,10 +71,12 @@ describe('buildSystemPrompt', () => {
     expect(cute).toContain('正文版式（当前：可爱）')
     expect(cute).toContain('表情')
 
-    // Shared invariants survive every style.
+    // Shared invariants survive every style, including the scope: a layout
+    // describes the final summary, not text emitted between tool calls.
     for (const p of [concise, pro, cute]) {
       expect(p).toContain('结论先行')
       expect(p).toContain('三要素')
+      expect(p).toContain('版式只作用于最终总结')
     }
   })
 
@@ -143,7 +145,15 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('用户要求')
     expect(p).toContain('干了什么')
     expect(p).toContain('对话总结')
-    expect(p).toContain('不要输出正文')
+    // One assistant message is either tools-only or the final summary, never
+    // both — the rule a live "status report" between tool calls violates.
+    expect(p).toContain('只含 tool call、不含正文')
+    expect(p).toContain('最终总结、不含 tool call')
+    expect(p).toContain('不得两者同时出现')
+    // Findings count as mid-run narration too: discovering the root cause is
+    // not a license to start reporting before the work is done.
+    expect(p).toContain('刚发现的根因')
+    expect(p).toContain('下文「正文结构」「正文版式」只作用于这一段')
     expect(p).toContain('改动文件清单由系统')
   })
 })
