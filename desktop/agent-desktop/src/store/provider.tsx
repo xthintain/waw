@@ -278,7 +278,9 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       // app that will never hydrate.
       while (!cancelled) {
         attempt += 1
-        setHostStatus({ phase: 'starting', attempt })
+        // The first attempt is "connecting"; after a failure the banner keeps
+        // saying what is wrong instead of flashing back to "connecting".
+        if (attempt === 1) setHostStatus({ phase: 'starting', attempt })
         if (await probeTuiHost()) break
         if (cancelled) return
         setHostStatus({
@@ -287,11 +289,16 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           message: 'TUI 宿主未响应，正在重试',
         })
         // Two misses is not a blip. Ask the shell to restart it; in browser
-        // mode this is a no-op and the loop keeps watching.
+        // mode this is a no-op (it returns false) and the loop keeps watching.
         if (attempt === 2 || attempt % 6 === 0) {
-          setHostStatus({ phase: 'restarting', attempt, message: '正在重启 TUI 宿主…' })
-          await restartTuiHost()
+          if (await restartTuiHost()) {
+            setHostStatus({ phase: 'restarting', attempt, message: '已请求外壳重启宿主' })
+          }
           if (cancelled) return
+          // A restart needs time to boot; a 400ms retry would only stack
+          // requests on a host that is not listening yet.
+          await new Promise((resolve) => setTimeout(resolve, 3_000))
+          continue
         }
         await new Promise((resolve) => setTimeout(resolve, Math.min(4_000, 400 * attempt)))
       }

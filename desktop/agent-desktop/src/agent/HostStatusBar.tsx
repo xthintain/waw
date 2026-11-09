@@ -22,11 +22,15 @@ export function HostStatusBar() {
   if (status.phase === 'starting' && status.attempt < 2) return null
 
   const text = PHASE_TEXT[status.phase] || status.message || 'TUI 宿主不可用'
+  const detail =
+    status.message && status.message !== text && status.phase !== 'unavailable'
+      ? ` · ${status.message}`
+      : ''
   return (
     <div className="host-status" role="status" aria-live="polite" data-phase={status.phase}>
       <span className="host-status-text">
         {text}
-        {status.message && status.phase !== 'unavailable' ? ` · ${status.message}` : ''}
+        {detail}
       </span>
       <span className="host-status-base" title="宿主地址">
         {status.base}
