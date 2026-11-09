@@ -49,10 +49,10 @@ export {
 } from './templates.js'
 export type { TemplateRow } from './templates.js'
 
-export { PLAYBOOK_IDS, playbookForPlan } from './route.js'
-export type { PlaybookId } from './route.js'
+export { PLAYBOOK_IDS, TASK_ROUTES, planRoute, routeShape } from './route.js'
+export type { PlaybookId, TaskRoute } from './route.js'
 
-export { STAGE_BY_SCAFFOLD, isPlanStage, stageOfTodo } from './stages.js'
+export { PLAN_STAGE_ORDER, STAGE_BY_SCAFFOLD, isPlanStage, stageOfTodo } from './stages.js'
 
 export { MAX_PLAN_ITERATIONS, decidePlanPursuit } from './pursuit.js'
 export type { PlanPursuitDecision, PlanPursuitInput, PlanPursuitReason } from './pursuit.js'

@@ -22,7 +22,7 @@ import { SKILL_FILES_MAX } from './types.js'
  * exactly when the model is told to read it.
  *
  * The `waw-playbook-*` chain books go LAST on purpose. The index lists 25 books
- * (`skill-book/read.ts`), so appending keeps all 21 handbooks visible; the
+ * (`skill-book/read.ts`), so appending keeps all 20 handbooks visible; the
  * playbooks are read by id from the system prompt's chain router rather than
  * discovered through the index.
  */
@@ -30,7 +30,6 @@ export const BUILTIN_SKILL_IDS = [
   'waw-tools',
   'waw-plugins',
   'waw-plan-frame',
-  'waw-plan-decompose',
   'waw-spec-constitution',
   'waw-spec-specify',
   'waw-spec-clarify',
@@ -70,7 +69,7 @@ export const BUILTIN_SKILL_ID_SET: ReadonlySet<string> = new Set(BUILTIN_SKILL_I
  * source tree, and the version is not bumped between edits, so a version-keyed
  * marker would never refresh a book the user already has on disk.
  */
-export const BUILTIN_SKILLS_VERSION = 5
+export const BUILTIN_SKILLS_VERSION = 6
 
 /** One shipped book, already read and parsed. */
 export interface BuiltinBook {

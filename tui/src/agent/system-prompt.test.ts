@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { TASK_ROUTES } from '@waw/plan-core'
 import { buildSystemPrompt, RENDER_HINTS } from './system-prompt.js'
 import { annotate } from '../stream/annotate.js'
 import { shellTarget } from './shell-target.js'
@@ -109,7 +110,6 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('weight')
     expect(p).toContain('quick')
     expect(p).toContain('waw-plan-frame')
-    expect(p).toContain('waw-plan-decompose')
     // Immediate advancement, not a batch at the end of the work.
     expect(p).toContain('立刻 cmd::plan::update_todo')
     // The method must survive a composition with the plan module switched off.
@@ -141,6 +141,13 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('feature/standard')
     expect(p).toContain('quick')
     expect(p).toContain('deep')
+    // Rendered from the core table, not maintained beside it: every route row
+    // reaches the prompt. A hand-written copy is how the router and
+    // `playbookForPlan` came to disagree.
+    for (const route of TASK_ROUTES) {
+      expect(p, route.id).toContain(route.intent)
+      expect(p, route.id).toContain(route.playbook)
+    }
   })
 
   it('points at the plugin and skill entry points without pasting their catalogues', () => {

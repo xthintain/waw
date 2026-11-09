@@ -2,6 +2,7 @@
 import { DEFAULT_OUTPUT_STYLE, type OutputStyleId } from '../config/output-style.js'
 import { outputStyleSection } from './output-styles.js'
 import { platformName, resolveShellTarget, shellHint, type ShellTarget } from './shell-target.js'
+import { renderTaskChainRouter } from './task-chain-router.js'
 
 export interface SystemPromptCtx {
   workspaceRoot: string
@@ -77,31 +78,16 @@ export const RENDER_HINTS = [
 /**
  * Which chain this turn belongs to, and what to do first.
  *
- * A ROUTER, not the chains themselves: a dozen lines that name the plan shape,
- * the opening tool and the one book with the steps. The books are read on demand
- * (`waw-playbook-*`), so the prompt pays for a table instead of eight
- * documents — and a model that has read the chain can still be told "only this
- * todo" by the stage books.
+ * A ROUTER, not the chains themselves: a dozen lines that name the intent, the
+ * plan shape, the opening tool and the one book with the steps. The rows come
+ * from `@waw/plan-core`'s `TASK_ROUTES`, so there is one table instead of a
+ * hand-written copy beside `playbookForPlan` (which is why the two used to
+ * disagree about onboard/verify-release/observe/orchestrate).
  *
  * Static for the same reason as `STAGE_METHOD_RULES`: a composition that
  * rebuilds the prompt must not lose the thing that decides what the plan is.
  */
-export const TASK_CHAIN_ROUTER_RULES = [
-  '## 任务链路选择（先判定，再建计划）',
-  '先判断用户这句话属于哪条链路，再决定 cmd::plan::create 的 kind/weight 与第一步；链路细节读对应 playbook，不要把全部步骤写进推理。',
-  '- 接手/了解现有项目 → feature/standard → code::map structure + waw-stage-locate → waw-playbook-onboard',
-  '- 改这里会影响谁 / 协议能不能动 → feature/deep → code::map importers + waw-stage-locate → waw-playbook-onboard',
-  '- 排障/修 bug/报错 → problem/standard（数据或发布用 deep）→ 稳定复现 + waw-stage-locate → waw-playbook-diagnose',
-  '- 小改/单点 → quick → waw-plan-frame → waw-playbook-deliver',
-  '- 新功能/需求 → feature/standard → spec::new → waw-playbook-deliver',
-  '- 新项目/从零建 → project/standard（跨层用 deep）→ 必问项 + waw-spec-constitution → waw-playbook-build-spec',
-  '- 协议/数据/发布/不可逆 → deep → blast-radius/observability/rollback → waw-playbook-deep-change',
-  '- 调研/选型 → quick 或 feature/locate → web::search + waw-spec-research → waw-playbook-build-spec',
-  '- 审验/验收/上线 → quick（带修复用 feature/standard，发布用 deep）→ git diff + 真实运行 → waw-playbook-verify-release',
-  '- 复盘/文档/记忆/汇报 → quick → session::search_context / mem::* / ui::report → waw-playbook-observe',
-  '- 并行/长任务/定时/工作流/浏览器/远端/插件 → 先定主链路，按需 quick → cmd::subagent / cmd::task / cmd::scheduler / workflow::* → waw-playbook-orchestrate',
-  '不确定时选 feature/standard，并在第一个 locate todo 里写清「走哪条链路、完成证据是什么」。计划摘要的 playbook 字段是本计划的主链路书：先读它定路线，再按 currentTodo.skill 读当前阶段书。',
-]
+export const TASK_CHAIN_ROUTER_RULES = renderTaskChainRouter()
 
 /**
  * The working method: assess the task, decide whether it needs a plan at all,
@@ -125,10 +111,10 @@ export const STAGE_METHOD_RULES = [
   '- 不是每个任务都要计划：问答、解释、查询/查看、一次工具调用能完成、不需要跨轮追踪的工作，直接做；不要为了形式建计划。',
   '- 需要计划时才建（cmd::plan::create）：工作要跨多步、需要记录进度与证据、可能中断后续跑。按强度选 weight：',
   '  quick：1–2 处文件、可逆、一条命令可验收；standard：多文件或需要验收场景；deep：跨层/协议/数据/发布/不可逆。',
-  '- 规模不确定时读 waw-plan-frame；建了计划后按 waw-plan-decompose 把模板裁成可独立验收的 todo。',
+  '- 规模不确定、或建了计划要裁剪模板时读 waw-plan-frame：定级、定形与拆分成可独立验收的 todo 都在这一本里。',
   '- 有活跃计划时，只做 currentTodo；它带 stage 与 skill，按该字段读当前那一本：',
   '  locate → waw-stage-locate；implement → waw-stage-implement；verify → waw-stage-verify。',
-  '  spec-kit 步骤由对应 spec::* 工具自动附带 waw-spec-* 书，不需要另行 skill::read。',
+  '  若 todo 点名某项能力工具（例如 spec 步骤），方法由该工具附带，不需要另行 skill::read。',
   '- 计划内 todos 全部完成后，立刻 cmd::plan::update_todo 推进，不要攒到最后统一更新。',
   '- 目标或验收标准含糊、需要取舍、或要动用户资产（删除/迁移/发布）时，用 misc::ask_human 问一次，不要猜。',
   '- 计划未完成时不得停止：只要还有 must-complete TODO 未 completed/skipped，就继续推进，不要用总结收尾。',

@@ -36,12 +36,24 @@
 ## 串行推进
 
 1. 创建后仅第 1 个 must-do 为 `in_progress`。
-2. 模型可见摘要只有 `currentTodo` + 进度（`plan_get` / `summaryForModel`）；`currentTodo` 带 `stage`（locate / implement / verify）与对应技能书 `skill`。阶段书是 `waw-stage-*`；spec-kit 步骤是 `waw-spec-*`（由对应 `spec::*` 工具自动附带）；quick 计划的第一步是 `waw-plan-frame`。模型按 `skill` 读当前那一本。
+2. 模型可见摘要只有 `currentTodo` + 进度（`plan_get` / `summaryForModel`）；`currentTodo` 带 `stage`（locate / implement / verify）与对应技能书 `skill`。阶段书是 `waw-stage-*`；spec-kit 步骤是 `waw-spec-*`（由对应 `spec::*` 工具自动附带）；quick 计划的第一步是 `waw-plan-frame`。模型按 `skill` 读当前那一本。链路书（`waw-playbook-*`）只由 system prompt 的 router 选择，不进入摘要（见「链路路由」）。
    旧 todo 没有 `stage` 时按 `scaffoldStep` 回退（`business/plans/plan-stages.ts`），旧数据无需迁移。
    计划规模由创建时的 `weight` 决定（`quick` 3 步 / `standard` kind 模板 / `deep` 模板 + 影响面、观测、回滚）；构建方法见 [`plan-authoring.md`](./plan-authoring.md)。
    `weight` 缺省为 `standard`；`feature` 在 spec 模块可用时走 spec-kit 七步，不可用时（当前 agent-service 没有 `spec::*` 工具与 `waw-spec-*` 书）回退普通六步。
 3. `cmd::plan::update_todo` 可改正文标题、状态与/或阶段；完成当前项后自动下一项 `in_progress`。
 4. Run 结束时：若 **Goal 不续跑** 且 Plan 仍为 TODO 态 → 注入 continuation（仅当前项）再跑。
+
+## 链路路由
+
+`kind`/`weight` 只描述计划形状（几步、多深），不决定「这是哪条工作链路」：同一
+`feature/standard` 可能对应新增功能、接手项目或审验 diff。链路因此按意图选择，唯一
+来源是 `@waw/plan-core` 的 `TASK_ROUTES`（`planRoute(id)` 查询；`tui/src/agent/task-chain-router.ts`
+逐行渲染进 system prompt）。8 本 `waw-playbook-*` 由 router 按 id 点名，按需 `skill::read`。
+
+摘要（`summaryForModel` / `plan_get`）**不再携带 `playbook` 字段**：`kind`+`weight` 推不出
+链路（P1 的 `playbookForPlan` 对 onboard / verify-release / observe / orchestrate 给不出
+正确结果），而一个与实际选择矛盾的字段比没有字段更糟。模型在选择链路时读一次 playbook，
+之后每轮只看 `currentTodo.stage` / `currentTodo.skill`。
 
 ## Goal vs Plan
 

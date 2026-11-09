@@ -201,7 +201,8 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 | 件         | 在哪                                                                               | 管什么                                                                                  |
 | ---------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | 计划任务   | `cmd::plan::create`（`plugins/plan/`），落 `<workspace>/.waw/plans/<session>.json` | `kind` 定走向、`weight` 定量级；每项 todo 带 `stage`：`locate` → `implement` → `verify` |
-| 构建技能书 | `tui/skills/waw-plan-{frame,decompose}/SKILL.md`                                   | 创建前定级定形；创建后把模板裁成可独立验收的 todo                                       |
+| 构建技能书 | `tui/skills/waw-plan-frame/SKILL.md`                                               | 创建前定级定形；创建后把模板裁成可独立验收的 todo                                       |
+| 链路路由   | `packages/plan-core/src/route.ts` 的 `TASK_ROUTES`                                 | 意图 → 链路书；prompt router 逐行渲染，摘要不重复链路                                   |
 | 阶段技能书 | `tui/skills/waw-stage-{locate,implement,verify}/SKILL.md`                          | 该阶段做什么、产出什么、何时问用户、出口条件                                            |
 | 即时推进   | `cmd::plan::update_todo` 的返回摘要 + pursuit 续跑提示                             | 每次返回都带 `currentTodo.stage` 与 `currentTodo.skill`                                 |
 
@@ -237,8 +238,7 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `waw-tools`           | 工具怎么找、怎么选、怎么调用：内置 vs 外部 vs 技能书的分工                                                                |
 | `waw-plugins`         | 怎么写一个插件或技能书，怎么装、怎么验证（先 `plugin::help` 拿契约）                                                      |
-| `waw-plan-frame`      | 计划构建一：按可逆性与改动面定 `quick/standard/deep`，写清目标、验收证据、落点                                            |
-| `waw-plan-decompose`  | 计划构建二：把模板裁成有序、可独立验收的 todo，按量级控制条数，补齐影响面/观测/回滚                                       |
+| `waw-plan-frame`      | 计划构建（一本）：定级、定形，创建后把模板裁成有序、可独立验收的 todo                                                     |
 | `waw-stage-locate`    | 定位：目标/非目标、验收标准、影响面、证据；本阶段不改实现代码                                                             |
 | `waw-stage-implement` | 实现：入口条件、方案取舍、最小改动、每步可验证                                                                            |
 | `waw-stage-verify`    | 复核：代码审验（diff/边界/分层/lint+test）+ 真实 run 复核                                                                 |
@@ -260,7 +260,9 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 
 阶段书回答「当前 todo 怎么做」，但不回答更前置的问题：**用户这句话属于哪条链路、先做什么、什么算完成**。这一层由 `TASK_CHAIN_ROUTER_RULES`（`agent/system-prompt.ts`，插在 `STAGE_METHOD_RULES` 之前）负责：先判定意图，再决定 `cmd::plan::create` 的 kind/weight 与第一步，并把链路细节交给对应 playbook。
 
-路由器只放约 12 行映射，不抄步骤；8 本 `waw-playbook-*` 按需读取：
+路由表本身在 `@waw/plan-core` 的 `TASK_ROUTES`（`packages/plan-core/src/route.ts`），`tui/src/agent/task-chain-router.ts` 只负责把它渲染成 prompt 行。P4 之前这里是一份手写映射，与 `playbookForPlan(kind, weight)` 并存，两条规则对 onboard / verify-release / observe / orchestrate 给不出同一个答案；现在链路按意图选择，`planRoute(id)` 是唯一查询入口。
+
+路由器只放一行一条映射，不抄步骤；8 本 `waw-playbook-*` 按需读取：
 
 | id                            | 覆盖                                               |
 | ----------------------------- | -------------------------------------------------- |
@@ -274,18 +276,7 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 | `waw-playbook-orchestrate`    | 子代理、后台任务、定时、工作流、浏览器/远端/插件   |
 
 - 8 本追加在 `BUILTIN_SKILL_IDS` **末尾**（阶段书之后），因此不挤占 prompt 索引的 25 本上限；它们由路由器按 id 点名，`skill::read` 仍可读，索引尾部显示「另有 N 个已安装 skill 未列出」。
-- `summaryForModel` 的计划摘要新增 `playbook` 字段（`plugins/plan/playbooks.ts` 按 kind/weight 派生，不落盘、不改协议）：
-
-  | kind/weight      | playbook                   |
-  | ---------------- | -------------------------- |
-  | 任意 quick       | `waw-playbook-deliver`     |
-  | problem/*        | `waw-playbook-diagnose`    |
-  | project/deep     | `waw-playbook-deep-change` |
-  | project/standard | `waw-playbook-build-spec`  |
-  | feature/deep     | `waw-playbook-deep-change` |
-  | feature/standard | `waw-playbook-deliver`     |
-
-  模型在每次 `cmd::plan::*` 返回时都能看到本计划的主链路书，不必记忆映射表；先读 playbook 定路线，再按 `currentTodo.skill` 读当前阶段书。
+- 计划摘要**不带 `playbook` 字段**。`kind`+`weight` 推不出链路（同一 `feature/standard` 可以是新增功能、接手项目或审验），P1 的 `playbookForPlan` 因此与 router 矛盾；摘要改为只给 `kind`/`weight`/`currentTodo.stage`/`currentTodo.skill`，链路在选择时由 router 读一次。这样 TUI 与 agent-service 的摘要字段也完全一致。
 
 ## 规格工作流（spec-kit 移植）
 

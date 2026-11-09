@@ -1,6 +1,6 @@
 # Plan 子系统审计与重构方案
 
-> 2026-11-09 · 状态：**P0–P3 已实施；P4–P5 待确认（Q74：计划 → 确认 → 执行 → 验证）**
+> 2026-11-09 · 状态：**P0–P5 已实施（Q74：计划 → 确认 → 执行 → 验证）**
 > 范围：`tui/src/plugins/{plan,plan-goal,pursuit,spec}`、`services/agent-service/src/business/{plans,tools/plan.tools.ts,pursuit}`、`packages/shared-types`、desktop / web 的 Plan 面板。  
 > 不涉及：工程计划文档（`docs/plans/*.md`）与产品 Plan 模式之外的调度/工作流。
 
@@ -205,6 +205,25 @@ packages/shared-types（或 packages/plan-core，纯函数，无 I/O）
   2. `@waw/plan-core` 的 `STAGE_BY_SCAFFOLD` 保留 spec 步骤映射：模板已不产出这些行，但磁盘上的旧计划仍在读，删掉会把它们重新判成 locate。
   3. P2 记录中的第 1 条偏差（web 用普通六步）在 P3 后不再是“临时标志”：`buildTemplateTodos(kind, weight)` 的默认就是普通模板，agent-service 没有可贡献的模块，语义自洽。
 - 验证：plan-core 10 用例、tui 203 文件 / 1978 用例、agent-service 114 文件 / 651 用例、web 55 文件 / 346 用例全过；`pnpm typecheck` 全 workspace 通过。
+
+### P4 — 已完成（2026-11-09）
+
+- **路由单表**：`packages/plan-core/src/route.ts` 改为 `TASK_ROUTES`（11 行：意图 → `kind?`/`weight`/`opening`/`playbook`）+ `planRoute(id)` + `routeShape(row)`。删除 `playbookForPlan(kind, weight)`：`kind`+`weight` 只描述计划形状，推不出链路——同一 `feature/standard` 可以是新增功能（deliver）、接手项目（onboard）、审验（verify-release），这也是旧 router 与旧派生函数对 onboard / verify-release / observe / orchestrate / research 给出不同答案的根因。
+- **prompt router 生成**：新增 `tui/src/agent/task-chain-router.ts`，逐行渲染 `TASK_ROUTES`；`TASK_CHAIN_ROUTER_RULES = renderTaskChainRouter()`。router 行不再硬编码 `spec::*` / `waw-spec-*`（P3 之后 plan 不能假设 spec 存在）；测试断言每个 route 的意图与 book 都出现在 prompt 里。
+- **摘要与结果去重**：`summaryForModel` 删除 `playbook`（TUI 与 agent-service 字段集因此完全一致，P2 记录的偏差 2 以“删字段”收口）；`cmd::plan::create` 结果删除 `construction.books`，构建方法只在工具描述与 router 各出现一次。
+- **书收敛**：`waw-plan-decompose` 合并进 `waw-plan-frame`（一本覆盖定级、定形、拆分与开工检查），`BUILTIN_SKILLS_VERSION` 5 → 6，内置书 29 → 28（20 本 handbook 仍在 25 本索引内，8 本 playbook 仍追加在末尾按 id 读取）；`waw-playbook-deliver` 的选档判据表改为指向 `waw-plan-frame` 的步骤映射，不再复制定级表；`STAGE_METHOD_RULES` 的 spec 句子改为“能力工具自带方法”，不再点名某个模块。
+- 文档：`plan-mode.md` 新增「链路路由」；`plan-authoring.md` 的构建流程、create 结果、机制落点改为单书单表；`docs/tui.md` 的书表与 router 段同步；`docs/architecture.md` §3.2 记录 core 单一规则源。
+
+### P5 — 已完成（2026-11-09）
+
+- **共享 stage 表**：`packages/shared-types` 新增契约数据 `PLAN_STAGE_ORDER` 与 `STAGE_BY_SCAFFOLD`（含 spec 行）；`@waw/plan-core` 的规则函数改为引用它并继续 re-export。desktop 不在 pnpm workspace 内、不能依赖 plan-core（`invariants` 引 `node:crypto`），此前保留了自己的旧表，P3 之后 spec 行会漂到 locate；现在 `plan-tree.ts` 直接用 shared-types 的表与顺序。
+- **面板**：desktop `PlanPanel` 头部显示 `kind/weight`（如 `feature/standard`），`.plan-sub` 加省略号防止长标题换行；web `PlanPanel` 同样显示，缺省 weight 按 `standard`。web 测试与 desktop 测试各补一条断言。
+- **并发**：TUI `createPlanService` 为每个会话加 read→write 串行队列（`create`/`addTodo`/`updateTodo`/`deleteTodo`/`setStatus`/`clear` 全部入队），宿主路由与模型工具并发时不再互相覆盖；回归测试覆盖“并发新增 + 完成”与“不同会话不互相阻塞”。agent-service 的 `SessionPlanService` 全程同步 fs 调用，同一事件循环内没有可插入的 await，无需改动。
+- **验证矩阵**：
+  - 测试：plan-core 12、tui 202 文件 / 1975 用例、agent-service 114 文件 / 651 用例、web 55 文件 / 346 用例、desktop 62 文件 / 427 用例全过；坏文件隔离、spec off、并发三个回归用例均在列。
+  - `pnpm typecheck`：workspace 其余包通过；tui 唯一错误在 `src/host/bdy/bdy-timeline.ts`，来自另一并发会话未提交的改动，未触碰。`pnpm --dir desktop/agent-desktop build` 通过。
+  - 浏览器（独立进程，不碰 :5191 / :3000）：`TUI_CONFIG_DIR=/tmp/... WAW_WS_ROOT=/tmp/... WAW_TUI_HOST_PORT=5300 pnpm --filter @waw/tui host` + `WAW_TUI_HOST_PORT=5300 pnpm --dir desktop/agent-desktop dev`；执行 `/plan` 创建后，面板显示 `进度 0/7 · feature/standard`，stage 分组为 理解 5 项 / 修改 1 项（`spec-implement`）/ 验证 1 项（`spec-verify`）；重启 host 后 `GET /plan?sessionId=…` 仍返回同一 7 项计划（重启持久化）。
+  - **未做**：web 的 8787 浏览器验证。`pnpm start:local` 会与 systemd `waw-postgres` 共用 `.waw/pg` 与 :15432，违反“不得影响正在使用的进程”；web 面板改动（一行文本 + 缺省 weight 回退）由 jsdom 测试覆盖，未在真实浏览器复核几何。
 
 ## 6. 待确认事项
 

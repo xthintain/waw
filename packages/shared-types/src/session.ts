@@ -89,6 +89,59 @@ export type PlanStage = 'locate' | 'implement' | 'verify'
 /** Plan TODO 的两种角色：可执行任务，或承载子项的子计划分组。 */
 export type PlanTodoKind = 'task' | 'group'
 
+/**
+ * 三阶段的固定顺序——所有画计划的面板都按这个顺序分组。
+ *
+ * 放在契约包里，是因为 desktop 不在 pnpm workspace 内、无法依赖 `@waw/plan-core`
+ * （core 的 `invariants` 引 `node:crypto`，打进浏览器会失败），而它必须和 TUI 用
+ * 同一张表；否则 spec 行的阶段会各自漂移。
+ */
+export const PLAN_STAGE_ORDER: readonly PlanStage[] = ['locate', 'implement', 'verify']
+
+/**
+ * scaffold 步骤 → 阶段。
+ *
+ * 契约级数据，不是规则实现：todo 的 `stage` 是可选的，每个读数/绘制它的表面
+ * 都要用同一份回退表。规则函数（`stageOfTodo`）仍只在 `@waw/plan-core`。
+ * spec-kit 行保留，因为 P3 之前创建的计划仍在磁盘上、且会被长期读取。
+ */
+export const STAGE_BY_SCAFFOLD: Readonly<Record<string, PlanStage>> = {
+  // project
+  'gather-requirements': 'locate',
+  'freeze-decisions': 'locate',
+  'write-principles': 'implement',
+  'scaffold-dirs': 'implement',
+  'logging-baseline': 'implement',
+  verify: 'verify',
+  // quick plan
+  frame: 'locate',
+  change: 'implement',
+  // feature
+  'clarify-scope': 'locate',
+  'blast-radius': 'locate',
+  'write-plan': 'locate',
+  implement: 'implement',
+  observability: 'implement',
+  'test-verify': 'verify',
+  'docs-sync': 'verify',
+  rollback: 'verify',
+  // feature, spec-kit workflow (plans written before the step contribution)
+  specify: 'locate',
+  clarify: 'locate',
+  'spec-plan': 'locate',
+  'spec-tasks': 'locate',
+  'spec-analyze': 'locate',
+  'spec-implement': 'implement',
+  'spec-verify': 'verify',
+  // problem
+  reproduce: 'locate',
+  hypothesize: 'locate',
+  evidence: 'locate',
+  fix: 'implement',
+  regression: 'verify',
+  postmortem: 'verify',
+}
+
 /** 有序必须完成项（权威在 .waw/plans，不进模型上下文） */
 export interface PlanTodoItem {
   id: string

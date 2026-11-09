@@ -5,9 +5,14 @@
  * 加子项」是同一批问题，散进 JSX 后就没有单测能覆盖。数据本身仍以 host 的
  * `plan_updated` / `/plan` 响应为准，这里不缓存、不写回。
  */
-import type { PlanStage, PlanTodoItem } from '@waw/shared-types'
+import {
+  PLAN_STAGE_ORDER,
+  STAGE_BY_SCAFFOLD,
+  type PlanStage,
+  type PlanTodoItem,
+} from '@waw/shared-types'
 
-export const PLAN_STAGE_ORDER: readonly PlanStage[] = ['locate', 'implement', 'verify']
+export { PLAN_STAGE_ORDER, STAGE_BY_SCAFFOLD }
 
 export const PLAN_STAGE_LABELS: Record<PlanStage, string> = {
   locate: '理解',
@@ -15,29 +20,12 @@ export const PLAN_STAGE_LABELS: Record<PlanStage, string> = {
   verify: '验证',
 }
 
+/**
+ * The host enforces nesting depth in `@waw/plan-core`; this only decides whether
+ * the "+ 子项" button is offered. The two must agree (2), but the host rejects a
+ * deeper add even if this drifts.
+ */
 export const MAX_PLAN_DEPTH = 2
-
-/** Old plans predate `stage`; mirror the TUI's scaffold fallback. */
-const STAGE_BY_SCAFFOLD: Record<string, PlanStage> = {
-  'gather-requirements': 'locate',
-  'freeze-decisions': 'locate',
-  'write-principles': 'implement',
-  'scaffold-dirs': 'implement',
-  'logging-baseline': 'implement',
-  verify: 'verify',
-  'clarify-scope': 'locate',
-  'blast-radius': 'locate',
-  'write-plan': 'locate',
-  implement: 'implement',
-  'test-verify': 'verify',
-  'docs-sync': 'verify',
-  reproduce: 'locate',
-  hypothesize: 'locate',
-  evidence: 'locate',
-  fix: 'implement',
-  regression: 'verify',
-  postmortem: 'verify',
-}
 
 export interface PlanNode {
   todo: PlanTodoItem
@@ -104,10 +92,7 @@ export function subtreeLeaves(todos: PlanTodoItem[], id: string): PlanTodoItem[]
   return out
 }
 
-export function progressOf(
-  todos: PlanTodoItem[],
-  id: string,
-): { done: number; total: number } {
+export function progressOf(todos: PlanTodoItem[], id: string): { done: number; total: number } {
   const leaves = subtreeLeaves(todos, id).filter((todo) => todo.mustComplete)
   const done = leaves.filter(
     (todo) => todo.status === 'completed' || todo.status === 'skipped',

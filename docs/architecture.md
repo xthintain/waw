@@ -137,6 +137,7 @@
 产品 Plan / TODO 状态机、存储与 HITL 见 [`docs/plans/plan-mode.md`](../plans/plan-mode.md)。摘要：
 
 - TODO 权威在工作区 `.waw/plans/` + UI；模型只见 `currentTodo`。
+- 规则唯一来源是 `@waw/plan-core`：`normalizePlan`/`currentTodo`/`mustTodos`、模板、续跑判定，以及意图 → 链路书的 `TASK_ROUTES`（`planRoute(id)`）。TUI system prompt 的 router 由该表逐行渲染；摘要不给 `playbook` 字段，因为 `kind`+`weight` 推不出链路。
 - Run 结束续跑：**Goal 优先**，否则 Plan（仅 `active` 且有未完成 must-do）。
 - 工程向 Q74 计划文档仍写在 `docs/plans/` 或 `docs/superpowers/plans/`，与产品 Plan 目录命名空间分离（产品落盘在 workspace `.waw/plans`）。
 

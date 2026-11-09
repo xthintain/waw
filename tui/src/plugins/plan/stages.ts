@@ -25,15 +25,15 @@ export const STAGE_SKILL_IDS: Record<PlanStage, string> = {
 }
 
 /**
- * The two books for BUILDING a plan, not for executing one.
+ * The book for BUILDING a plan, not for executing one.
  *
- * `frame` is also the first todo of a quick plan, so it is looked up like a
- * stage book; `decompose` is a construction-time read named in the create
- * result, not a todo — there is no step called "decompose" to execute.
+ * It used to be two (`frame` + `decompose`); they now live in one book because
+ * both answered the same question — what the plan should look like before work
+ * starts — and the model had to read two methods to create one plan. `frame` is
+ * also the first todo of a quick plan, so it is looked up like a stage book.
  */
 export const PLAN_CONSTRUCTION_SKILL_IDS = {
   frame: 'waw-plan-frame',
-  decompose: 'waw-plan-decompose',
 } as const
 
 export const PLAN_SKILL_BY_SCAFFOLD: Record<string, string> = {

@@ -118,6 +118,11 @@ describe('plan stages', () => {
       }),
     ) as { plan: { weight: string; currentTodo: Current } }
     expect(res.plan.weight).toBe('quick')
+    // The summary no longer repeats a chain book derived from kind/weight (the
+    // prompt router owns that choice), and the create result no longer names a
+    // second construction book: one route + one stage is the whole contract.
+    expect(res.plan).not.toHaveProperty('playbook')
+    expect(res).not.toHaveProperty('construction')
     expect(res.plan.currentTodo.scaffoldStep).toBe('frame')
     expect(res.plan.currentTodo.stage).toBe('locate')
     expect(res.plan.currentTodo.skill).toBe('waw-plan-frame')

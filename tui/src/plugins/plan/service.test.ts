@@ -130,3 +130,40 @@ describe('plan templates and capabilities', () => {
     expect(await steps(SPEC_PLAN_STEPS, 'quick')).toEqual(['frame', 'change', 'verify'])
   })
 })
+
+describe('concurrent edits', () => {
+  it('keeps both changes when the desktop route and a model tool call overlap', async () => {
+    // Both callers read the plan, await the disk, then write. Without the
+    // per-session queue the second write starts from the pre-first base and
+    // silently drops the other change — a completed todo flipping back is the
+    // visible symptom.
+    const service = createPlanService(workspace())
+    const created = await service.create({ objective: '并发写', kind: 'feature' }, 's1')
+    if (!created.ok || !created.plan) throw new Error('plan missing')
+    const first = created.plan.todos[0]!.id
+
+    const [added, closed] = await Promise.all([
+      service.addTodo({ title: '模型补的一项' }, 's1'),
+      service.updateTodo({ todoId: first, status: 'completed' }, 's1'),
+    ])
+    expect(added.ok).toBe(true)
+    expect(closed.ok).toBe(true)
+
+    const after = await service.read('s1')
+    expect(after!.todos.some((todo) => todo.title === '模型补的一项')).toBe(true)
+    expect(after!.todos.find((todo) => todo.id === first)!.status).toBe('completed')
+  })
+
+  it('does not serialize different sessions against each other', async () => {
+    const service = createPlanService(workspace())
+    await service.create({ objective: 'a', kind: 'feature' }, 'a')
+    await service.create({ objective: 'b', kind: 'feature' }, 'b')
+    const [a, b] = await Promise.all([
+      service.addTodo({ title: 'a-1' }, 'a'),
+      service.addTodo({ title: 'b-1' }, 'b'),
+    ])
+    expect(a.ok && b.ok).toBe(true)
+    expect((await service.read('a'))!.todos.some((todo) => todo.title === 'a-1')).toBe(true)
+    expect((await service.read('b'))!.todos.some((todo) => todo.title === 'b-1')).toBe(true)
+  })
+})

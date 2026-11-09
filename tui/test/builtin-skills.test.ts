@@ -170,7 +170,7 @@ describe('ensureBuiltinSkillBooks', () => {
     ensureBuiltinSkillBooks({ skillsDir, storePath, sourceDir })
     const section = formatSkillPromptSection(statusFromStore(new PluginStore(storePath)))
     // The index caps at 25 books. Playbooks are appended last on purpose, so
-    // every handbook (the 21 that existed before them) stays visible.
+    // every handbook (the 20 that existed before them) stays visible.
     const indexed = BUILTIN_SKILL_IDS.slice(0, 25)
     for (const id of indexed) expect(section, id).toContain(`id: ${id}`)
     const listed = indexed.map((id) =>

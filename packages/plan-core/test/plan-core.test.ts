@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   PLAYBOOK_IDS,
+  TASK_ROUTES,
   addTodo,
   buildTemplateTodos,
   currentTodo,
@@ -16,7 +17,8 @@ import {
   mustTodos,
   nextMustTodo,
   normalizePlan,
-  playbookForPlan,
+  planRoute,
+  routeShape,
   stageOfTodo,
   updateTodo,
   type Plan,
@@ -176,11 +178,24 @@ describe('templates and route', () => {
     ).toEqual(['reproduce', 'hypothesize', 'evidence', 'fix', 'regression', 'postmortem'])
   })
 
-  it('routes by kind and weight', () => {
-    expect(playbookForPlan('feature', 'quick')).toBe(PLAYBOOK_IDS.deliver)
-    expect(playbookForPlan('problem', 'deep')).toBe(PLAYBOOK_IDS.diagnose)
-    expect(playbookForPlan('feature', 'deep')).toBe(PLAYBOOK_IDS.deepChange)
-    expect(playbookForPlan('project', 'standard')).toBe(PLAYBOOK_IDS.buildSpec)
-    expect(playbookForPlan('feature', 'standard')).toBe(PLAYBOOK_IDS.deliver)
+  it('offers a route for every shipped chain book', () => {
+    // The router is the only place a chain is chosen. A book with no route is
+    // unreachable; a route naming a missing book points at nothing.
+    const covered = new Set(TASK_ROUTES.map((route) => route.playbook))
+    expect([...covered].sort()).toEqual([...Object.values(PLAYBOOK_IDS)].sort())
+  })
+
+  it('looks a route up by its stable id', () => {
+    expect(planRoute('diagnose')?.playbook).toBe(PLAYBOOK_IDS.diagnose)
+    expect(planRoute('diagnose')?.kind).toBe('problem')
+    expect(planRoute('verify')?.playbook).toBe(PLAYBOOK_IDS.verifyRelease)
+    expect(planRoute('nope')).toBeUndefined()
+    // Ids are the lookup key, so they must be unique.
+    expect(new Set(TASK_ROUTES.map((route) => route.id)).size).toBe(TASK_ROUTES.length)
+  })
+
+  it('leaves the kind to the turn when the chain does not depend on it', () => {
+    expect(routeShape(planRoute('verify')!)).toEqual({ weight: 'quick' })
+    expect(routeShape(planRoute('diagnose')!)).toEqual({ kind: 'problem', weight: 'standard' })
   })
 })

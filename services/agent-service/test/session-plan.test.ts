@@ -74,6 +74,9 @@ describe('SessionPlanService', () => {
       mustCompleteProgress: `0/${plan.todos.length}`,
       currentTodo: { id: plan.todos[0]!.id, scaffoldStep: 'gather-requirements' },
     })
+    // Same field set as the TUI: the chain is chosen by the prompt router, so
+    // kind+weight must not pretend to derive a playbook here either.
+    expect(summary.plan).not.toHaveProperty('playbook')
     // 摘要不含后续项全文 dump
     expect(dumped).not.toContain(plan.todos[1]!.title)
   })

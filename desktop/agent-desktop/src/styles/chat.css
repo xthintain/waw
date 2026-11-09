@@ -204,8 +204,11 @@
 }
 
 .plan-sub {
+  overflow: hidden;
   color: var(--muted);
   font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .plan-todos {

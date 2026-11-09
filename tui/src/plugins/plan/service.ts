@@ -88,6 +88,29 @@ export function createPlanService(
 ): PlanService {
   const read = (sessionId?: string): Promise<Plan | null> => readPlan(workspaceRoot, sessionId)
 
+  /**
+   * Mutations read, then await the disk, then write. Two callers in that window
+   * (the desktop route and a model tool call in the same run) both start from
+   * the same plan and the later write erases the earlier one — a completed todo
+   * silently flips back. One queue per session keeps the whole read→write span
+   * exclusive without making different sessions wait on each other.
+   */
+  const queues = new Map<string, Promise<void>>()
+  function serialized<T>(sessionId: string | undefined, run: () => Promise<T>): Promise<T> {
+    const key = sessionKey(sessionId)
+    const previous = queues.get(key) ?? Promise.resolve()
+    const next = previous.then(run, run)
+    const tail = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    queues.set(key, tail)
+    void tail.then(() => {
+      if (queues.get(key) === tail) queues.delete(key)
+    })
+    return next
+  }
+
   const commit = async (plan: Plan, sessionId?: string): Promise<PlanServiceResult> => {
     await writePlan(workspaceRoot, plan)
     onChange?.(plan, sessionId)
@@ -110,46 +133,54 @@ export function createPlanService(
 
   return {
     read,
-    async create(input, sessionId) {
-      const objective = input.objective.trim()
-      if (!objective) return { ok: false, error: 'plan objective must not be empty' }
-      if (objective.length > PLAN_OBJECTIVE_MAX) {
-        return {
-          ok: false,
-          error: `plan objective must be at most ${PLAN_OBJECTIVE_MAX} characters`,
+    create(input, sessionId) {
+      return serialized(sessionId, async (): Promise<PlanServiceResult> => {
+        const objective = input.objective.trim()
+        if (!objective) return { ok: false, error: 'plan objective must not be empty' }
+        if (objective.length > PLAN_OBJECTIVE_MAX) {
+          return {
+            ok: false,
+            error: `plan objective must be at most ${PLAN_OBJECTIVE_MAX} characters`,
+          }
         }
-      }
-      const kind = input.kind ?? inferPlanKind(objective)
-      const weight = input.weight ?? 'standard'
-      const title = input.title?.trim() || objective.slice(0, 80)
-      const id = randomUUID().replace(/-/g, '').slice(0, 16)
-      const now = new Date().toISOString()
-      const plan: Plan = {
-        id,
-        sessionId: sessionKey(sessionId),
-        kind,
-        weight,
-        title,
-        objective,
-        status: 'active',
-        todos: buildTemplateTodos(kind, weight, options.featureSteps?.(sessionId)),
-        planDir: join('.waw', 'plans', id),
-        createdAt: now,
-        updatedAt: now,
-      }
-      return commit(plan, sessionId)
+        const kind = input.kind ?? inferPlanKind(objective)
+        const weight = input.weight ?? 'standard'
+        const title = input.title?.trim() || objective.slice(0, 80)
+        const id = randomUUID().replace(/-/g, '').slice(0, 16)
+        const now = new Date().toISOString()
+        const plan: Plan = {
+          id,
+          sessionId: sessionKey(sessionId),
+          kind,
+          weight,
+          title,
+          objective,
+          status: 'active',
+          todos: buildTemplateTodos(kind, weight, options.featureSteps?.(sessionId)),
+          planDir: join('.waw', 'plans', id),
+          createdAt: now,
+          updatedAt: now,
+        }
+        return commit(plan, sessionId)
+      })
     },
-    addTodo: (input, sessionId) => mutate((plan) => addTodo(plan, input), sessionId),
-    updateTodo: (input, sessionId) => mutate((plan) => updateTodo(plan, input), sessionId),
-    deleteTodo: (todoId, sessionId) => mutate((plan) => deleteTodo(plan, todoId), sessionId),
-    setStatus: (status, sessionId) => mutate((plan) => setPlanStatus(plan, status), sessionId),
-    async clear(sessionId) {
-      const plan = await read(sessionId)
-      if (!plan) return { ok: true, plan: null }
-      const cleared = { ...plan, status: 'cleared' as PlanStatus }
-      await writePlan(workspaceRoot, cleared)
-      onChange?.(null, sessionId)
-      return { ok: true, plan: null }
+    addTodo: (input, sessionId) =>
+      serialized(sessionId, () => mutate((plan) => addTodo(plan, input), sessionId)),
+    updateTodo: (input, sessionId) =>
+      serialized(sessionId, () => mutate((plan) => updateTodo(plan, input), sessionId)),
+    deleteTodo: (todoId, sessionId) =>
+      serialized(sessionId, () => mutate((plan) => deleteTodo(plan, todoId), sessionId)),
+    setStatus: (status, sessionId) =>
+      serialized(sessionId, () => mutate((plan) => setPlanStatus(plan, status), sessionId)),
+    clear(sessionId) {
+      return serialized(sessionId, async (): Promise<PlanServiceResult> => {
+        const plan = await read(sessionId)
+        if (!plan) return { ok: true, plan: null }
+        const cleared = { ...plan, status: 'cleared' as PlanStatus }
+        await writePlan(workspaceRoot, cleared)
+        onChange?.(null, sessionId)
+        return { ok: true, plan: null }
+      })
     },
   }
 }
