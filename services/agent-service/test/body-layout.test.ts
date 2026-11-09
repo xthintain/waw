@@ -19,7 +19,16 @@ describe('body layout contract', () => {
   })
 
   it('requires the parts the layout depends on', () => {
-    for (const rule of ['结论先行', '标题最多三级', '一段一意', '表格', 'mermaid', '来源']) {
+    for (const rule of [
+      '结论先行',
+      '证据',
+      '风险',
+      '标题最多三级',
+      '一段一意',
+      '表格',
+      'mermaid',
+      '来源',
+    ]) {
       expect(BODY_LAYOUT_RULES).toContain(rule)
     }
   })

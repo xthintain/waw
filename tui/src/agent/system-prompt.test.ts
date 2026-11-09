@@ -46,9 +46,12 @@ describe('buildSystemPrompt', () => {
     const p = buildSystemPrompt({ workspaceRoot: '/ws' })
     expect(p).toContain('正文结构')
     expect(p).toContain('结论先行')
-    expect(p).toContain('标题最多两级')
-    expect(p).toContain('一段一意')
-    expect(p).toContain('不要用 ASCII 箭头')
+    expect(p).toContain('只用两级标题')
+    expect(p).toContain('段落之间空一行')
+    expect(p).toContain('不要用 ASCII 箭头画图')
+    // Actionable and checkable, not aesthetic: claims carry evidence, risks are
+    // never dropped for brevity.
+    expect(p).toContain('风险、假设与未验证项单独写')
     // The terminal cannot draw tables, so the contract says so — ONCE. It used to
     // appear in both the render hints and the layout rules, which is two lines of
     // prompt saying one thing.
@@ -77,6 +80,7 @@ describe('buildSystemPrompt', () => {
       expect(p).toContain('结论先行')
       expect(p).toContain('三要素')
       expect(p).toContain('版式只作用于最终总结')
+      expect(p).toContain('版式只管语气与篇幅')
     }
   })
 
@@ -154,6 +158,10 @@ describe('buildSystemPrompt', () => {
     // not a license to start reporting before the work is done.
     expect(p).toContain('刚发现的根因')
     expect(p).toContain('下文「正文结构」「正文版式」只作用于这一段')
+    // A claim without a command/file:line/log is a hypothesis, and must be
+    // labelled as such rather than smoothed into the summary.
+    expect(p).toContain('结论要能核对')
+    expect(p).toContain('「未验证」')
     expect(p).toContain('改动文件清单由系统')
   })
 })
