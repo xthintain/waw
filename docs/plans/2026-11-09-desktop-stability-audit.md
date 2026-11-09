@@ -381,6 +381,10 @@
 - **插件**：E-02 冷启动等待宿主后再解析插件源；E-03 boot 失败有提示；E-04 启用/禁用跨两半失败时回滚。
 - **安全/构建**：F-03 `/health` 带协议版本，前端不一致时提示；G-01/G-02 Origin 白名单（Tauri origin + 任意 loopback 端口，可用 `WAW_TUI_ALLOWED_ORIGINS` 扩展）；G-04 非附件 JSON body 上限 1 MiB。
 
+### 稳定性测试中新发现并修复
+
+- **内置照片壁纸被白名单吞掉**：`isAllowedBackgroundUrl` 只接受 `https:` / `blob:` / `data:image/*`，而两张随包照片（`/wallpapers/gothic-rose.jpg`、`n.jpg`）是站内相对路径，注册时被丢弃，画廊里有名字没有图，控制台反复报错。现允许站内相对路径，仍拒绝协议相对 `//host` 与 `/\host`；`src/plugin/backgrounds.test.ts` 增加对应用例。
+
 ### 未改（原因）
 
 - **A-03 自包含产物**：需要把宿主与 node_modules 一起打包/定位，属于发布形态改造，不是单点修补。
@@ -391,5 +395,5 @@
 
 ### 验证
 
-- `pnpm --filter @waw/tui typecheck`、`pnpm --filter @waw/tui test`（202 文件，1966 通过）；`pnpm --dir desktop/agent-desktop exec tsc --noEmit`、`pnpm --dir desktop/agent-desktop test`（425 通过）、`pnpm --dir desktop/agent-desktop build`；`mbx test --lib`（13 通过）。
-- 冒烟（临时端口 5299 与 5290/5291 预览）：`/health` 返回 `service/protocol/pid`；非白名单 Origin 403；白名单 Origin 反射 ACAO；OPTIONS 204；1.2 MB body 413；宿主后启动时页面自动从“TUI 宿主未响应”切到已连接，无需刷新。
+- `pnpm --filter @waw/tui typecheck`、`pnpm --filter @waw/tui test`（203 文件，1980 通过 / 4 跳过）；`pnpm --dir desktop/agent-desktop exec tsc --noEmit`、`pnpm --dir desktop/agent-desktop test`（426 通过）、`pnpm --dir desktop/agent-desktop build`；`mbx test --lib`（13 通过）。
+- 冒烟（临时端口 5299 与 5290/5291 预览）：`/health` 返回 `service/protocol/pid`；非白名单 Origin 403；白名单 Origin 反射 ACAO；OPTIONS 204；1.2 MB body 413；宿主后启动时页面自动从“TUI 宿主未响应”切到已连接，无需刷新（不刷新即可继续用，模型目录与侧栏数据随宿主就绪补上）；壁纸画廊的「哥特蔷薇」缩略图恢复显示。
