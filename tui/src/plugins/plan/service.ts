@@ -67,14 +67,18 @@ export interface PlanService {
 
 export interface PlanServiceOptions {
   /**
-   * Whether the spec module is enabled for this plan. Read at CREATE time: the
+   * Whether the spec workflow applies to this plan. Read at CREATE time: the
    * rows are part of the plan, so switching spec later does not rewrite an
    * existing plan — it only changes what new plans are built from.
+   *
+   * It receives the conversation: the spec tools only work on a local
+   * workspace, so a remote-bound session must get the plain template even when
+   * the module is on.
    *
    * Absent means `true`, the behaviour every caller had before capabilities
    * were consulted.
    */
-  specEnabled?: () => boolean
+  specEnabled?: (sessionId?: string) => boolean
 }
 
 export function createPlanService(
@@ -128,7 +132,7 @@ export function createPlanService(
         title,
         objective,
         status: 'active',
-        todos: buildTemplateTodos(kind, weight, options.specEnabled?.() ?? true),
+        todos: buildTemplateTodos(kind, weight, options.specEnabled?.(sessionId) ?? true),
         planDir: join('.waw', 'plans', id),
         createdAt: now,
         updatedAt: now,

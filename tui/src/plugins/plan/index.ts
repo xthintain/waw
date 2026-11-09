@@ -18,6 +18,7 @@ import { PLAN_TOOL_NAMES, planTools } from './tools.js'
 import { createPlanNudgeStage } from './nudge.js'
 import { createPlanService } from './service.js'
 import { registerTools } from '../register-tools.js'
+import { getRemoteWorkspace } from '../../agent/session-workspace.js'
 
 export const planPlugin: BundledPlugin = {
   name: 'plan',
@@ -30,9 +31,12 @@ export const planPlugin: BundledPlugin = {
       host.paths.workspaceRoot,
       (plan, sessionId) => host.emit({ type: 'plan_updated', plan }, sessionId),
       // A feature plan's rows name spec::* tools and waw-spec-* books. With the
-      // spec module off those do not exist, so new feature plans fall back to
-      // the plain six-step template instead of pointing at missing tools.
-      { specEnabled: () => api.modules.isEnabled('spec') },
+      // spec module off those do not exist; and on a remote workspace `spec::*`
+      // refuses every call. Both cases get the plain six-step template instead
+      // of a plan whose every row is a dead end.
+      {
+        specEnabled: (sessionId) => api.modules.isEnabled('spec') && !getRemoteWorkspace(sessionId),
+      },
     )
     api.modules.declare({
       id: 'plan',

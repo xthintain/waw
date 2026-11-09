@@ -53,6 +53,20 @@ describe('plan templates and capabilities', () => {
     expect(rows.some((row) => row.startsWith('spec'))).toBe(false)
   })
 
+  it('tells specEnabled which conversation the plan belongs to', async () => {
+    // The plugin answers "spec on?" with a remote-workspace check, so the
+    // callback must receive the session rather than assume the active one.
+    const seen: Array<string | undefined> = []
+    const service = createPlanService(workspace(), undefined, {
+      specEnabled: (sessionId) => {
+        seen.push(sessionId)
+        return false
+      },
+    })
+    await service.create({ objective: '远端任务', kind: 'feature' }, 's-remote')
+    expect(seen).toEqual(['s-remote'])
+  })
+
   it('never inserts a deep row the template already carries', async () => {
     const rows = await steps(false, 'deep')
     expect(rows.filter((row) => row === 'blast-radius')).toHaveLength(1)
