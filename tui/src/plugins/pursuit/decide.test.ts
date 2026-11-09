@@ -8,7 +8,8 @@ import {
   MAX_PLAN_ITERATIONS,
   mustCompleteAllDone,
 } from './decide.js'
-import type { Goal, Plan, PlanTodo } from '../plan-goal/store.js'
+import type { Goal } from '../goal/store.js'
+import type { Plan, PlanTodo } from '../plan/store.js'
 import { PLAN_TOOL_NAMES } from '../plan/tools.js'
 
 const NOW = '2026-10-27T00:00:00.000Z'

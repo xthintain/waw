@@ -130,6 +130,11 @@ export const PLUGIN_API_SURFACE: ApiGroup[] = [
         keys: ['modules.isEnabled'],
       },
       {
+        sig: 'api.modules.get<T>(id)',
+        note: 'a module’s `api`, or undefined. Still resolves after it is switched off — check `isEnabled` before acting',
+        keys: ['modules.get'],
+      },
+      {
         sig: 'api.modules.insertStage(pipeline, spec)',
         note: 'place a stage: { id, at?, stage }. Returns a refusal, and the host REMEMBERS it so `/plugins` shows it',
         keys: ['modules.insertStage'],
@@ -319,6 +324,10 @@ export const PLUGIN_PIPELINES: { name: string; note: string }[] = [
   {
     name: 'turnEnd',
     note: 'one turn is over — memory writes, plan advance, titles, observability (observational: cannot change the transcript)',
+  },
+  {
+    name: 'runEnd',
+    note: 'the whole run is over — rounds, tool calls, duration, and why it stopped or failed',
   },
   {
     name: 'continuation',

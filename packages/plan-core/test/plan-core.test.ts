@@ -21,6 +21,7 @@ import {
   updateTodo,
   type Plan,
   type PlanTodo,
+  type TemplateRow,
 } from '../src/index.js'
 
 const NOW = '2026-11-09T00:00:00.000Z'
@@ -137,9 +138,42 @@ describe('nested plans keep one leaf current', () => {
 
 describe('templates and route', () => {
   it('starts a quick plan with exactly one current todo', () => {
-    const todos = buildTemplateTodos('feature', 'quick', true)
+    const todos = buildTemplateTodos('feature', 'quick')
     expect(todos.map((t) => t.scaffoldStep)).toEqual(['frame', 'change', 'verify'])
     expect(todos.map((t) => t.status)).toEqual(['in_progress', 'pending', 'pending'])
+  })
+
+  it('uses the plain feature template when no capability contributes', () => {
+    const steps = (featureSteps?: readonly TemplateRow[] | null) =>
+      buildTemplateTodos('feature', 'standard', featureSteps).map((t) => t.scaffoldStep)
+    expect(steps()).toEqual([
+      'clarify-scope',
+      'blast-radius',
+      'write-plan',
+      'implement',
+      'test-verify',
+      'docs-sync',
+    ])
+    // A contributor that answers "nothing" gets the same template, whether it
+    // says so with an empty list or with null.
+    expect(steps([])).toEqual(steps())
+    expect(steps(null)).toEqual(steps())
+  })
+
+  it('takes a capability’s rows for a feature plan and nothing else', () => {
+    const contributed: TemplateRow[] = [
+      { scaffoldStep: 'ask', title: '问清楚', stage: 'locate' },
+      { scaffoldStep: 'build', title: '实现', stage: 'implement' },
+      { scaffoldStep: 'prove', title: '验收', stage: 'verify' },
+    ]
+    expect(
+      buildTemplateTodos('feature', 'standard', contributed).map((t) => t.scaffoldStep),
+    ).toEqual(['ask', 'build', 'prove'])
+    // A contribution is for FEATURE plans: a problem plan keeps its own shape
+    // rather than inheriting rows written for another workflow.
+    expect(
+      buildTemplateTodos('problem', 'standard', contributed).map((t) => t.scaffoldStep),
+    ).toEqual(['reproduce', 'hypothesize', 'evidence', 'fix', 'regression', 'postmortem'])
   })
 
   it('routes by kind and weight', () => {

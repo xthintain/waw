@@ -53,3 +53,6 @@ export { PLAYBOOK_IDS, playbookForPlan } from './route.js'
 export type { PlaybookId } from './route.js'
 
 export { STAGE_BY_SCAFFOLD, isPlanStage, stageOfTodo } from './stages.js'
+
+export { MAX_PLAN_ITERATIONS, decidePlanPursuit } from './pursuit.js'
+export type { PlanPursuitDecision, PlanPursuitInput, PlanPursuitReason } from './pursuit.js'

@@ -12,7 +12,7 @@
  */
 import type { BundledPlugin } from '../../plugin/bundled.js'
 import { GOAL_TOOL_NAMES, goalTools } from './tools.js'
-import { readGoal, writeGoal, type Goal } from '../plan-goal/store.js'
+import { readGoal, writeGoal, type Goal } from './store.js'
 import { registerTools } from '../register-tools.js'
 
 /** What the goal capsule's buttons and other surfaces reach through `feed.moduleApi('goal')`. */

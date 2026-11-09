@@ -13,7 +13,7 @@
  * since locate is the one stage that is never wrong to start with.
  */
 import { stageOfTodo } from '@waw/plan-core'
-import type { PlanStage, PlanTodo } from '../plan-goal/store.js'
+import type { PlanStage, PlanTodo } from './store.js'
 
 export { STAGE_BY_SCAFFOLD, isPlanStage, stageOfTodo } from '@waw/plan-core'
 

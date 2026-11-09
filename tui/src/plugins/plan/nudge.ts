@@ -18,7 +18,7 @@
 import type { CallToolResult } from '../../agent/types.js'
 import type { ToolCall } from '../../agent/tool-executor.js'
 import type { ChainStage } from '../../plugin/module-handle.js'
-import { readPlan } from '../plan-goal/store.js'
+import { readPlan } from './store.js'
 
 /**
  * Tools that change files. Mirrors the executor's own write/patch sets, which it

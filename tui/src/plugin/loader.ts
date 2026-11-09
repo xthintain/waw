@@ -523,6 +523,7 @@ export async function loadPlugins(deps: LoadPluginsDeps): Promise<LoadPluginsRes
 export const EMPTY_MODULE_HANDLE: ModuleHandle = {
   modules: () => [],
   isEnabled: () => false,
+  get: () => undefined,
   insertStage: (_pipeline, spec) => ({
     ok: false,
     reason: `this session has no module system, so stage ${spec.id} was not installed`,

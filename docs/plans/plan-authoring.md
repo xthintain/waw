@@ -181,8 +181,9 @@ weight: deep / kind: feature
 
 | 内容                                 | 位置                                                                                        |
 | ------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `PlanWeight` 类型与计划字段          | `tui/src/plugins/plan-goal/store.ts`                                                        |
-| 模板、`templateFor`、`buildTodos`    | `tui/src/plugins/plan/service.ts`                                                           |
+| `PlanWeight` 类型与计划字段          | `packages/plan-core/src/types.ts`（TUI 落盘在 `tui/src/plugins/plan/store.ts`）             |
+| 模板、`templateFor`、`buildTodos`    | `packages/plan-core/src/templates.ts`（`tui/src/plugins/plan/service.ts` 只做适配）         |
+| feature 的 spec 步骤                 | `tui/src/plugins/spec/plan-steps.ts`（spec 模块的 `planSteps()` 贡献，关闭时回退普通模板）  |
 | `cmd::plan::create` 的 `weight` 参数 | `tui/src/plugins/plan/tools.ts`                                                             |
 | 构建书与阶段书的映射                 | `tui/src/plugins/plan/stages.ts`（`PLAN_CONSTRUCTION_SKILL_IDS`、`PLAN_SKILL_BY_SCAFFOLD`） |
 | 内置书清单与版本                     | `tui/src/plugin-hub/skill-book/builtin.ts`                                                  |

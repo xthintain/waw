@@ -6,13 +6,9 @@
  */
 import { jsonResult, textResult } from '../../agent/tools/_result.js'
 import type { ToolDefinition, ToolHandler } from '../../agent/types.js'
-import {
-  PLAN_OBJECTIVE_MAX,
-  readGoal,
-  sessionKey,
-  writeGoal,
-  type Goal,
-} from '../plan-goal/store.js'
+import { PLAN_OBJECTIVE_MAX } from '@waw/plan-core'
+import { sessionKey } from '../session-file.js'
+import { readGoal, writeGoal, type Goal } from './store.js'
 
 export const GOAL_TOOL_NAMES: readonly string[] = [
   'cmd::goal::get',

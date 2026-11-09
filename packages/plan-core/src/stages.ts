@@ -12,6 +12,11 @@ import type { PlanStage, PlanTodo } from './types.js'
  * Scaffold step → stage. Covers the templates row for row; a step not listed
  * here (a template edit that forgot this table, or a todo renamed by the model)
  * reads as locate.
+ *
+ * The spec-kit rows are listed even though the spec module now CONTRIBUTES its
+ * own rows: plans written before that split are still on disk, and a plan is
+ * read long after it was created. Removing these would re-stage every existing
+ * spec plan as locate.
  */
 export const STAGE_BY_SCAFFOLD: Record<string, PlanStage> = {
   // project

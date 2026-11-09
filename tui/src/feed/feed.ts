@@ -22,7 +22,7 @@ import { ParallelCoordinator } from './parallel/coordinator.js'
 import { registerParallelTools } from './parallel/tools.js'
 import type { ParallelTask } from './parallel/types.js'
 import { lastUserText } from './parallel/context-snapshot.js'
-import { readPlan } from '../plugins/plan-goal/store.js'
+import { readPlan } from '../plugins/plan/store.js'
 import { resolveContentType } from '../local/attachments.js'
 import { toServerRow } from '../plugin/server-row.js'
 import {

@@ -20,6 +20,11 @@ export interface TemplateRow {
  * The stage is carried on the row, not inferred at read time, because a row's
  * title may be rewritten (`update_todo` takes a title) while the step it stands
  * for stays the same.
+ *
+ * `feature` is the plain six-step shape. The spec module contributes its own
+ * seven spec-kit rows through `planSteps()`; core does not name `spec::*` tools
+ * or `waw-spec-*` books, so a runtime without the module gets a plan that can
+ * actually be executed.
  */
 export const PLAN_TEMPLATES: Record<PlanKind, TemplateRow[]> = {
   project: [
@@ -34,17 +39,13 @@ export const PLAN_TEMPLATES: Record<PlanKind, TemplateRow[]> = {
     { scaffoldStep: 'logging-baseline', title: '日志 / request id 骨架就位', stage: 'implement' },
     { scaffoldStep: 'verify', title: '跑通最小闭环并记录验证', stage: 'verify' },
   ],
-  // spec-kit driven: each step names an artifact to write and the book that
-  // explains the step. `stageSkillId` maps the scaffold step to that book, so the
-  // model reads one method at a time instead of a wall of planning rules.
   feature: [
-    { scaffoldStep: 'specify', title: '写规格：用户故事、FR/SC、验收场景', stage: 'locate' },
-    { scaffoldStep: 'clarify', title: '消歧：≤3 个问题一次问全并记录', stage: 'locate' },
-    { scaffoldStep: 'spec-plan', title: '技术计划：上下文、原则检查、影响面', stage: 'locate' },
-    { scaffoldStep: 'spec-tasks', title: '任务拆分：T###、[P]、按用户故事', stage: 'locate' },
-    { scaffoldStep: 'spec-analyze', title: '一致性分析：覆盖、重复、歧义', stage: 'locate' },
-    { scaffoldStep: 'spec-implement', title: '按 tasks.md 逐项实现并勾选', stage: 'implement' },
-    { scaffoldStep: 'spec-verify', title: '验收对照 SC + 勾 checklist', stage: 'verify' },
+    { scaffoldStep: 'clarify-scope', title: '明确目标、非目标、验收标准', stage: 'locate' },
+    { scaffoldStep: 'blast-radius', title: '影响面（谁依赖、改哪些层）', stage: 'locate' },
+    { scaffoldStep: 'write-plan', title: '分步实现计划（每步可验证）', stage: 'locate' },
+    { scaffoldStep: 'implement', title: '按计划实现', stage: 'implement' },
+    { scaffoldStep: 'test-verify', title: '测试与手动验收', stage: 'verify' },
+    { scaffoldStep: 'docs-sync', title: '同步规范/README（若决策变更）', stage: 'verify' },
   ],
   problem: [
     { scaffoldStep: 'reproduce', title: '稳定复现与现象记录', stage: 'locate' },
@@ -57,22 +58,10 @@ export const PLAN_TEMPLATES: Record<PlanKind, TemplateRow[]> = {
 }
 
 /**
- * The feature template when the spec module is switched off.
- *
- * `PLAN_TEMPLATES.feature` is the spec-kit workflow: its rows name `spec::*`
- * tools and `waw-spec-*` books. With the module off those do not exist, so a
- * plan built from it would tell the model to call missing tools and read missing
- * books. This is the pre-spec six-step shape, with the same stages, so the
- * summary, stage books and pursuit rules need no special case.
+ * The plain feature shape, named for callers that need to say "no spec rows"
+ * explicitly. Same array as `PLAN_TEMPLATES.feature`.
  */
-export const PLAIN_FEATURE_TEMPLATE: TemplateRow[] = [
-  { scaffoldStep: 'clarify-scope', title: '明确目标、非目标、验收标准', stage: 'locate' },
-  { scaffoldStep: 'blast-radius', title: '影响面（谁依赖、改哪些层）', stage: 'locate' },
-  { scaffoldStep: 'write-plan', title: '分步实现计划（每步可验证）', stage: 'locate' },
-  { scaffoldStep: 'implement', title: '按计划实现', stage: 'implement' },
-  { scaffoldStep: 'test-verify', title: '测试与手动验收', stage: 'verify' },
-  { scaffoldStep: 'docs-sync', title: '同步规范/README（若决策变更）', stage: 'verify' },
-]
+export const PLAIN_FEATURE_TEMPLATE: TemplateRow[] = PLAN_TEMPLATES.feature
 
 export function inferPlanKind(objective: string): PlanKind {
   const o = objective.toLowerCase()
@@ -121,10 +110,12 @@ export const DEEP_ROWS = {
 export function templateFor(
   kind: PlanKind,
   weight: PlanWeight,
-  specEnabled: boolean,
+  /** Rows a capability module contributes for a feature plan (spec-kit). */
+  featureSteps?: readonly TemplateRow[] | null,
 ): TemplateRow[] {
   if (weight === 'quick') return QUICK_TEMPLATE.map((row) => ({ ...row }))
-  const base = kind === 'feature' && !specEnabled ? PLAIN_FEATURE_TEMPLATE : PLAN_TEMPLATES[kind]
+  const contributed = kind === 'feature' && featureSteps?.length ? featureSteps : null
+  const base = contributed ?? PLAN_TEMPLATES[kind]
   const rows = base.map((row) => ({ ...row }))
   if (weight !== 'deep') return rows
   // A template may already carry a deep row (the plain feature template has
@@ -151,9 +142,9 @@ export function templateFor(
 export function buildTemplateTodos(
   kind: PlanKind,
   weight: PlanWeight,
-  specEnabled: boolean,
+  featureSteps?: readonly TemplateRow[] | null,
 ): PlanTodo[] {
-  return templateFor(kind, weight, specEnabled).map((row, index) => {
+  return templateFor(kind, weight, featureSteps).map((row, index) => {
     const order = index + 1
     return {
       id: `t${order}`,

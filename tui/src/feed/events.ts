@@ -1,7 +1,8 @@
 import type { StreamBlock, AgentState, TopMetrics, HitlData } from '../ui-state/model.js'
 import type { ParallelTask } from './parallel/types.js'
 import type { PluginLifecycle, MountRequest, ServerRow, ServerState } from '../plugin/model.js'
-import type { Goal, Plan } from '../plugins/plan-goal/store.js'
+import type { Goal } from '../plugins/goal/store.js'
+import type { Plan } from '../plugins/plan/store.js'
 import type { TaskSummary } from '../agent/task-registry.js'
 import type { Report } from '../report/types.js'
 

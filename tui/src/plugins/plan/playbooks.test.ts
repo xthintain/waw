@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Plan } from '../plan-goal/store.js'
+import type { Plan } from './store.js'
 import { playbookForPlan, PLAYBOOK_IDS } from './playbooks.js'
 import { summaryForModel } from './tools.js'
 

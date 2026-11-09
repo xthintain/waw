@@ -16,7 +16,8 @@
  * are a snapshot, not something that happened.
  */
 import type { AgentEvent } from '../feed/events.js'
-import { listGoals, listPlans } from '../plugins/plan-goal/store.js'
+import { listGoals } from '../plugins/goal/store.js'
+import { listPlans } from '../plugins/plan/store.js'
 import { listReportFiles } from '../report/store.js'
 import { displayOrder } from '../report/service.js'
 

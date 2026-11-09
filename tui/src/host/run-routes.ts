@@ -17,7 +17,7 @@ import {
   buildGoalClarifyPrompt,
   buildGoalPursueAfterConfirmPrompt,
 } from '../plugins/pursuit/decide.js'
-import type { Goal } from '../plugins/plan-goal/store.js'
+import type { Goal } from '../plugins/goal/store.js'
 
 /** A run may name the wire it speaks; an unknown spelling is ignored, not guessed. */
 function isWireFormat(value: string | undefined): value is LlmWireFormat {

@@ -7,7 +7,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { buildTemplateTodos, inferPlanKind } from '@waw/plan-core'
+import { buildTemplateTodos, inferPlanKind, type TemplateRow } from '@waw/plan-core'
 
 /**
  * Templates and the kind inference now live in `@waw/plan-core`; re-exported so
@@ -24,13 +24,13 @@ export {
 import {
   PLAN_OBJECTIVE_MAX,
   readPlan,
-  sessionKey,
   writePlan,
   type Plan,
   type PlanKind,
   type PlanStatus,
   type PlanWeight,
-} from '../plan-goal/store.js'
+} from './store.js'
+import { sessionKey } from '../session-file.js'
 import {
   addTodo,
   deleteTodo,
@@ -67,18 +67,18 @@ export interface PlanService {
 
 export interface PlanServiceOptions {
   /**
-   * Whether the spec workflow applies to this plan. Read at CREATE time: the
-   * rows are part of the plan, so switching spec later does not rewrite an
-   * existing plan — it only changes what new plans are built from.
+   * Rows a capability module contributes for a FEATURE plan, or `null` for the
+   * plain template. Read at CREATE time: the rows become part of the plan, so
+   * switching the capability later changes only what NEW plans are built from.
    *
-   * It receives the conversation: the spec tools only work on a local
-   * workspace, so a remote-bound session must get the plain template even when
-   * the module is on.
+   * It receives the conversation because the contributor's answer is per
+   * session — the spec tools only work on a local workspace, so a remote-bound
+   * session gets the plain template even while the module is on.
    *
-   * Absent means `true`, the behaviour every caller had before capabilities
-   * were consulted.
+   * Absent means `null`: plan mode must not name a capability's tools unless
+   * that capability says it is here.
    */
-  specEnabled?: (sessionId?: string) => boolean
+  featureSteps?: (sessionId?: string) => readonly TemplateRow[] | null | undefined
 }
 
 export function createPlanService(
@@ -132,7 +132,7 @@ export function createPlanService(
         title,
         objective,
         status: 'active',
-        todos: buildTemplateTodos(kind, weight, options.specEnabled?.(sessionId) ?? true),
+        todos: buildTemplateTodos(kind, weight, options.featureSteps?.(sessionId)),
         planDir: join('.waw', 'plans', id),
         createdAt: now,
         updatedAt: now,

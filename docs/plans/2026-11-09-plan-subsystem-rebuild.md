@@ -1,6 +1,6 @@
 # Plan 子系统审计与重构方案
 
-> 2026-11-09 · 状态：**P0–P2 已实施；P3–P5 待确认（Q74：计划 → 确认 → 执行 → 验证）**
+> 2026-11-09 · 状态：**P0–P3 已实施；P4–P5 待确认（Q74：计划 → 确认 → 执行 → 验证）**
 > 范围：`tui/src/plugins/{plan,plan-goal,pursuit,spec}`、`services/agent-service/src/business/{plans,tools/plan.tools.ts,pursuit}`、`packages/shared-types`、desktop / web 的 Plan 面板。  
 > 不涉及：工程计划文档（`docs/plans/*.md`）与产品 Plan 模式之外的调度/工作流。
 
@@ -192,6 +192,19 @@ packages/shared-types（或 packages/plan-core，纯函数，无 I/O）
   2. **摘要暂不含 `playbook`**：agent-service 没有 8 本 `waw-playbook-*`。字段先留给 P4 决定“移植书”还是“删字段”，避免摘要指向不可读的书。
   3. **TUI 的 create HITL 未在 P2 落地**：TUI runner 是「先执行工具、再从结果识别审批」的模型；要在副作用前拦截 `cmd::plan::create`，需要两阶段工具 + 新的 approval payload + retry ctx + 30s 超时钩子，属于独立行为变更。P2 先保持现状（TUI 无 plan HITL），在 P3/P4 前单独处理。
 - 测试：新增 `weight` / quick 模板 / 会话文件 / 旧指针迁移断言；`pnpm --filter @waw/agent-service test` 114 文件 / 651 用例通过（15 skipped），`pnpm typecheck` 全 workspace 通过。
+
+### P3 — 已完成（2026-11-09）
+
+- **存储拆分**：`tui/src/plugins/plan-goal/` 删除，拆为 `plugins/session-file.ts`（`sessionKey` / `sessionFilePath` / `writeJsonAtomic` / `readJsonQuarantining`）、`plugins/plan/store.ts`、`plugins/goal/store.ts`。plan 与 goal 各自一个文件布局，pursuit 分别 import 两侧；plan 镜像 `meta.json` 现在带上 `weight`（P2 审计的 P2 条）。全部调用点（feed、host 路由、observability、工具、测试）已迁移，无残留 `plan-goal` 引用。
+- **spec 贡献接口**：`packages/plan-core` 的 `templateFor` / `buildTemplateTodos` 第三个参数由 `specEnabled: boolean` 改为 `featureSteps?: readonly TemplateRow[] | null`；`PLAN_TEMPLATES.feature` 回到普通六步，core 不再写死 `spec::*` 工具名或 `waw-spec-*` 书名。新增 `tui/src/plugins/spec/plan-steps.ts`（七行 spec 步骤），`SpecModuleApi.planSteps()` 暴露它；plan 插件通过 `api.modules.get<PlanStepsProvider>('spec')?.planSteps()` 合并，且仍保留远端会话检查（`spec::*` 在远端一律拒绝，故远端退回普通模板）。
+- **模块句柄补 `get<T>(id)`**：`ModuleHandle.get` / bridge / `EMPTY_MODULE_HANDLE` / `help.ts` 同步；契约明确 `get` 回答“是什么”、`isEnabled` 回答“能不能用”，关闭后 `get` 仍可解析——这正是 plan 读 spec 贡献时需要的两问。bridge 测试覆盖关闭后仍可读。
+- **pursuit 改 work-source 注册表**：新增 `plugins/pursuit/work-sources.ts`（`goalSource` 先、`planSource` 后），`decidePursuit` 只遍历注册表；plan 的叶子/空闲/40 轮条件移入 `packages/plan-core/src/pursuit.ts` 的 `decidePlanPursuit`，web 的 `shouldContinuePlanPursuit` 与 TUI 共用它。web 的 `MAX_PLAN_ITERATIONS` 改为 re-export，删除本地常量与分支。
+- **声明与实际一致 + 卸载测试**：`runner.test.ts` 新增断言——plan 的 `owns.tools` 等于 `PLAN_TOOL_NAMES`、`owns.pipelines` 为 `['toolCall']` 且该 stage 确实在链上；plan / spec / pursuit 卸载后工具、prompt 段、nudge stage、continuation stage 与模块全部消失；plan 在 spec 开启时从 `specify` 起步、关闭时从 `clarify-scope` 起步。
+- 偏差与说明：
+  1. `plan/tools.ts` 的 create 描述不再硬编码 “feature 计划走 spec-kit”。是否走 spec 由计划行的实际内容决定，工具描述不能假设某个模块存在——否则关掉 spec 后描述本身就在误导模型。
+  2. `@waw/plan-core` 的 `STAGE_BY_SCAFFOLD` 保留 spec 步骤映射：模板已不产出这些行，但磁盘上的旧计划仍在读，删掉会把它们重新判成 locate。
+  3. P2 记录中的第 1 条偏差（web 用普通六步）在 P3 后不再是“临时标志”：`buildTemplateTodos(kind, weight)` 的默认就是普通模板，agent-service 没有可贡献的模块，语义自洽。
+- 验证：plan-core 10 用例、tui 203 文件 / 1978 用例、agent-service 114 文件 / 651 用例、web 55 文件 / 346 用例全过；`pnpm typecheck` 全 workspace 通过。
 
 ## 6. 待确认事项
 

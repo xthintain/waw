@@ -41,7 +41,7 @@ function json(res: CallToolResult): Record<string, unknown> {
 describe('goal control', () => {
   it('activates an awaiting_confirm goal and pauses/resumes an active one', async () => {
     const { api, ctx, dir } = await setup()
-    const { writeGoal, readGoal } = await import('../plan-goal/store.js')
+    const { writeGoal, readGoal } = await import('./store.js')
     await writeGoal(
       dir,
       {
@@ -83,7 +83,7 @@ describe('goal control', () => {
 
   it('refuses to resume a complete goal and to pause a finished one', async () => {
     const { api, dir } = await setup()
-    const { writeGoal } = await import('../plan-goal/store.js')
+    const { writeGoal } = await import('./store.js')
     await writeGoal(
       dir,
       {
@@ -110,7 +110,7 @@ describe('goal control', () => {
 
   it('the model-side tool applies the same state machine', async () => {
     const { c, ctx, dir } = await setup()
-    const { writeGoal, readGoal } = await import('../plan-goal/store.js')
+    const { writeGoal, readGoal } = await import('./store.js')
     await writeGoal(
       dir,
       {
@@ -141,7 +141,7 @@ describe('goal control', () => {
 describe('goal lifecycle from the shell', () => {
   it('seeds a clarifying goal for every /goal objective', async () => {
     const { api, dir } = await setup()
-    const { readGoal } = await import('../plan-goal/store.js')
+    const { readGoal } = await import('./store.js')
 
     const seeded = await api.set('  把对齐做完  ', 's1')
     expect(seeded).toMatchObject({ objective: '把对齐做完', status: 'clarifying' })
@@ -157,7 +157,7 @@ describe('goal lifecycle from the shell', () => {
 
   it('marks a stalled active goal interrupted, and only that one', async () => {
     const { api, dir } = await setup()
-    const { writeGoal, readGoal } = await import('../plan-goal/store.js')
+    const { writeGoal, readGoal } = await import('./store.js')
     await writeGoal(
       dir,
       {
@@ -188,7 +188,7 @@ describe('goal lifecycle from the shell', () => {
 
   it('resumes a clarifying goal without confirming it', async () => {
     const { api, dir } = await setup()
-    const { writeGoal } = await import('../plan-goal/store.js')
+    const { writeGoal } = await import('./store.js')
     await writeGoal(
       dir,
       {

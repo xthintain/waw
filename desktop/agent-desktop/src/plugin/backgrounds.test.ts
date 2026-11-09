@@ -86,6 +86,20 @@ describe('background contribution', () => {
     expect(spy).toHaveBeenCalled()
   })
 
+  it('keeps app-relative assets but not protocol-relative ones', () => {
+    // The built-in photo wallpapers ship in `public/` and are registered as
+    // `/wallpapers/x.jpg`; a scheme-only check dropped them from the gallery.
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const extras = createDesktopExtras(PLUGIN, makeHost())
+    extras.backgrounds.add([
+      { id: 'local', label: 'Local', url: '/wallpapers/gothic-rose.jpg' },
+      { id: 'proto', label: 'Proto', url: '//evil.example/a.png' },
+      { id: 'backslash', label: 'Backslash', url: '/\\evil.example/a.png' },
+    ])
+    expect(getBackgroundImages().map((image) => image.id)).toEqual(['local'])
+    expect(spy).toHaveBeenCalledTimes(2)
+  })
+
   it('takes every contribution back when the plugin is removed', () => {
     const extras = createDesktopExtras(PLUGIN, makeHost())
     extras.backgrounds.add([{ id: 'a', label: 'A', url: IMAGE }])

@@ -19,7 +19,8 @@
 import type { BundledPlugin } from '../../plugin/bundled.js'
 import type { ContinuationDecision, ContinuationInput } from '../../agent/pipelines.js'
 import { decidePursuit } from './decide.js'
-import { readGoal, readPlan, writeGoal } from '../plan-goal/store.js'
+import { readGoal, writeGoal } from '../goal/store.js'
+import { readPlan } from '../plan/store.js'
 
 const PURSUIT_MODULE_ID = 'pursuit'
 
@@ -71,9 +72,9 @@ export const pursuitPlugin: BundledPlugin = {
             { type: 'goal_iteration', iteration: step.goal.iterationCount },
             input.sessionId,
           )
-          return { continue: true, inject: step.prompt }
+          return { continue: true, inject: step.prompt, source: 'goal' }
         }
-        if (step.kind === 'plan') return { continue: true, inject: step.prompt }
+        if (step.kind === 'plan') return { continue: true, inject: step.prompt, source: 'plan' }
         // No pursuit: let the rest of the chain keep its ordinary stop rule
         // (queued interjections and tool work still continue the run).
         return next(input)

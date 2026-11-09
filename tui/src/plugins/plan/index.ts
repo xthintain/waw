@@ -13,12 +13,23 @@
  * are — the Plan UI still reads them — and switching back on re-offers the tools
  * against the same plan.
  */
+import type { TemplateRow } from '@waw/plan-core'
 import type { BundledPlugin } from '../../plugin/bundled.js'
 import { PLAN_TOOL_NAMES, planTools } from './tools.js'
 import { createPlanNudgeStage } from './nudge.js'
 import { createPlanService } from './service.js'
 import { registerTools } from '../register-tools.js'
 import { getRemoteWorkspace } from '../../agent/session-workspace.js'
+
+/**
+ * The one thing plan mode wants from the spec module — declared here rather
+ * than imported from it, so the two plugins stay independent: either can be
+ * unloaded without the other failing to compile, and the shape they share is
+ * plan-core's `TemplateRow`.
+ */
+interface PlanStepsProvider {
+  planSteps(): readonly TemplateRow[]
+}
 
 export const planPlugin: BundledPlugin = {
   name: 'plan',
@@ -30,12 +41,15 @@ export const planPlugin: BundledPlugin = {
     const service = createPlanService(
       host.paths.workspaceRoot,
       (plan, sessionId) => host.emit({ type: 'plan_updated', plan }, sessionId),
-      // A feature plan's rows name spec::* tools and waw-spec-* books. With the
-      // spec module off those do not exist; and on a remote workspace `spec::*`
-      // refuses every call. Both cases get the plain six-step template instead
-      // of a plan whose every row is a dead end.
+      // A feature plan's rows name spec::* tools and waw-spec-* books, which
+      // only exist while the spec module is on — and `spec::*` refuses every
+      // call on a remote workspace. Both cases fall back to plan-core's plain
+      // six-step template instead of a plan whose every row is a dead end.
       {
-        specEnabled: (sessionId) => api.modules.isEnabled('spec') && !getRemoteWorkspace(sessionId),
+        featureSteps: (sessionId) =>
+          api.modules.isEnabled('spec') && !getRemoteWorkspace(sessionId)
+            ? (api.modules.get<PlanStepsProvider>('spec')?.planSteps() ?? null)
+            : null,
       },
     )
     api.modules.declare({

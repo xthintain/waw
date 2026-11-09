@@ -19,7 +19,7 @@ import {
   type PlanStage,
   type PlanTodoStatus,
   type PlanWeight,
-} from '../plan-goal/store.js'
+} from './store.js'
 import { currentTodo, mustTodos } from './mutations.js'
 import { playbookForPlan } from './playbooks.js'
 import type { PlanService } from './service.js'
@@ -73,7 +73,7 @@ export function planTools(service: PlanService): Array<[ToolDefinition, ToolHand
       {
         name: 'cmd::plan::create',
         description:
-          'Enter plan mode only when the work needs multi-step tracking (several dependent steps, progress/evidence to keep across turns, or a run that may be interrupted and resumed). For a question, a lookup, or a one-step change, do not create a plan. kind picks the template (project|feature|problem); weight picks its size — quick = 3 steps for one small reversible change, standard = the kind template, deep = standard + 影响面 / 观测 / 回滚 for protocol, data, release or irreversible work. If the size is not obvious, read waw-plan-frame first. After creating, read waw-plan-decompose and trim/rename/extend the template so every todo is independently verifiable. Only currentTodo advances; read the stage book named in its `skill` field. The plan summary `playbook` field names the task-chain book for this plan (read it once to fix the route, then follow the stage books). TODOs live on disk/UI — not in model context. feature 计划走 spec-kit：先 spec::new 建 specs/<NNN>-<slug>，之后每个 todo 用对应的 spec 能力工具（spec::specify / spec::plan / spec::tasks …），工具调用会自动带上 waw-spec-* 方法书，不需要另行 skill::read。',
+          'Enter plan mode only when the work needs multi-step tracking (several dependent steps, progress/evidence to keep across turns, or a run that may be interrupted and resumed). For a question, a lookup, or a one-step change, do not create a plan. kind picks the template (project|feature|problem); weight picks its size — quick = 3 steps for one small reversible change, standard = the kind template, deep = standard + 影响面 / 观测 / 回滚 for protocol, data, release or irreversible work. If the size is not obvious, read waw-plan-frame first. After creating, read waw-plan-decompose and trim/rename/extend the template so every todo is independently verifiable. Only currentTodo advances; read the stage book named in its `skill` field. The plan summary `playbook` field names the task-chain book for this plan (read it once to fix the route, then follow the stage books). TODOs live on disk/UI — not in model context. The template’s rows are authoritative for which tools and books apply — a row that names a capability tool (for example a spec step) carries its own method, so follow the row instead of assuming a workflow.',
         inputSchema: {
           type: 'object',
           properties: {

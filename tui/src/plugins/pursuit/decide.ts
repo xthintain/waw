@@ -15,15 +15,17 @@
  * plan stop after a prose-only round, because `round - 1` was already > 0 and
  * the round itself had no tool calls.
  */
-import type { Goal, GoalPursuitPhase, Plan, PlanTodo } from '../plan-goal/store.js'
+import type { Goal } from '../goal/store.js'
+import type { Plan, PlanTodo } from '../plan/store.js'
 import { mustTodos, nextMustTodo } from '../plan/mutations.js'
 import { SPEC_TOOL_BY_SCAFFOLD, stageOfTodo, stageSkillId } from '../plan/stages.js'
+import { PURSUIT_WORK_SOURCES } from './work-sources.js'
 
 // A goal has no round ceiling: it is one objective that runs until the model
 // marks it complete or the user pauses/clears it. Tool rounds were never the
 // unit here — and capping continuation prompts would pause a goal that is still
 // making progress, which is exactly the “异常暂停” the loop must not produce.
-export const MAX_PLAN_ITERATIONS = 40
+export { MAX_PLAN_ITERATIONS } from '@waw/plan-core'
 
 export const GOAL_CONTINUE_NUDGE =
   '继续，如果征求用户意见请按照最佳选项继续，最佳选项可以参考项目规范，停止轮询用户'
@@ -156,39 +158,23 @@ export function decidePursuit(opts: {
   /** Tool calls the round that just finished executed. */
   roundToolCalls: number
 }): PursuitStep {
-  const { goal, plan, iteration, roundToolCalls } = opts
-
-  if (goal?.status === 'active') {
-    // No ceiling on the goal loop: every completed audit/continue cycle means
-    // the model is still working towards the objective, and a long-running goal
-    // must not be paused just because it took many rounds. Only `complete`,
-    // `paused`, `clear` or the user's interrupt end it.
-    //
-    // The audit/continue alternation is the web loop's cadence: never two
-    // consecutive nudges of the same kind, so a goal cannot be marked complete
-    // by the same prompt that asked it to keep going.
-    const nextPhase: GoalPursuitPhase = goal.pursuitPhase === 'audit' ? 'continue' : 'audit'
-    const updated: Goal = {
-      ...goal,
-      iterationCount: (goal.iterationCount ?? 0) + 1,
-      pursuitPhase: nextPhase,
+  // Goal first, plan second: the registry states the order once. A goal has no
+  // round ceiling (only `complete`, `paused`, `clear` or an interrupt end it);
+  // the plan's leaf/idle/40-round rules live in `@waw/plan-core`.
+  for (const source of PURSUIT_WORK_SOURCES) {
+    const work = source.next(opts)
+    if (!work) continue
+    if (work.kind === 'goal') {
+      return {
+        kind: 'goal',
+        goal: work.goal,
+        prompt:
+          work.goal.pursuitPhase === 'audit'
+            ? buildGoalAuditPrompt(work.goal)
+            : buildGoalContinuePrompt(),
+      }
     }
-    return {
-      kind: 'goal',
-      goal: updated,
-      prompt: nextPhase === 'audit' ? buildGoalAuditPrompt(updated) : buildGoalContinuePrompt(),
-    }
-  }
-
-  if (plan?.status === 'active') {
-    const open = !mustCompleteAllDone(plan.todos) && currentMustTodo(plan) !== null
-    const ceiling = iteration < MAX_PLAN_ITERATIONS
-    // A model that produced no tool calls after the first round has stopped
-    // moving; nudging it again would loop on text alone. Web has the same guard.
-    const idle = iteration > 0 && roundToolCalls === 0
-    if (open && ceiling && !idle) {
-      return { kind: 'plan', plan, prompt: buildPlanContinuationPrompt(plan) }
-    }
+    return { kind: 'plan', plan: work.plan, prompt: buildPlanContinuationPrompt(work.plan) }
   }
 
   return { kind: 'stop' }

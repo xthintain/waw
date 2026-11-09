@@ -13,7 +13,8 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { loadConfig } from '../../config/index.js'
 import { createComposition } from '../../agent/composition.js'
-import { writeGoal, writePlan, type Plan } from '../plan-goal/store.js'
+import { writeGoal } from '../goal/store.js'
+import { writePlan, type Plan } from '../plan/store.js'
 
 async function setup(status: 'active' | 'paused' = 'active') {
   const dir = await mkdtemp(join(tmpdir(), 'waw-pursuit-'))

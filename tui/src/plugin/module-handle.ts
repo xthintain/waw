@@ -102,6 +102,18 @@ export interface ModuleHandle {
   /** Is this module present AND enabled? */
   isEnabled(id: string): boolean
   /**
+   * What a module's `api` offers, or `undefined`.
+   *
+   * The capability keeps resolving after a module is switched OFF, so a caller
+   * that must not ACT on a disabled module asks `isEnabled` first — this answers
+   * "what is it", not "may I use it".
+   *
+   * `T` is the caller's own structural view: the plugin layer does not know any
+   * module's api type, and naming it here would make every module's shape part
+   * of this file.
+   */
+  get<T>(id: string): T | undefined
+  /**
    * Insert a stage into a named pipeline.
    *
    * Returns a refusal rather than throwing: a plugin that cannot take its place

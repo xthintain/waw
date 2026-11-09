@@ -13,11 +13,13 @@
  * different (or remote) repository. A remote binding is refused rather than
  * silently written to the wrong machine.
  */
+import type { TemplateRow } from '@waw/plan-core'
 import { getRemoteWorkspace, localRootFor } from '../../agent/session-workspace.js'
 import type { ToolContext } from '../../agent/types.js'
 import type { BundledPlugin } from '../../plugin/bundled.js'
 import { readSkillFile } from '../../plugin-hub/skill-book/read.js'
 import { registerTools } from '../register-tools.js'
+import { SPEC_PLAN_STEPS } from './plan-steps.js'
 import { createSpecService, type SpecService } from './service.js'
 import { SPEC_TOOL_NAMES, specTools } from './tools.js'
 
@@ -28,6 +30,14 @@ const PROMPT_SECTION = `## 规格（spec-kit）
 /** The module API the host's read-only /spec/* routes use. */
 export interface SpecModuleApi {
   forRoot(root: string): SpecService
+  /**
+   * The feature plan this module contributes to Plan mode.
+   *
+   * Plan mode asks for these rows at create time instead of hard-coding spec
+   * steps itself; when this module is off, plan-core's plain feature template
+   * is used and nothing in the plan names `spec::*` or `waw-spec-*`.
+   */
+  planSteps(): readonly TemplateRow[]
 }
 
 export const specPlugin: BundledPlugin = {
@@ -72,7 +82,10 @@ export const specPlugin: BundledPlugin = {
       summary:
         '规格工作流：specs/<NNN>-<slug>/ 产物与索引，按能力分工具并自动带方法书。关掉只隐藏工具与提示；已有文件保留。',
       owns: { tools: [...SPEC_TOOL_NAMES], promptSections: ['spec'] },
-      api: { forRoot: serviceForRoot } satisfies SpecModuleApi,
+      api: {
+        forRoot: serviceForRoot,
+        planSteps: () => SPEC_PLAN_STEPS,
+      } satisfies SpecModuleApi,
     })
     const prompt = api.prompt.section('spec', PROMPT_SECTION)
     if (!prompt.ok) {

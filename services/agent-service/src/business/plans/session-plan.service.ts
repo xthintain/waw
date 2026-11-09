@@ -20,6 +20,7 @@ import {
   allMustDone,
   buildTemplateTodos,
   currentTodo,
+  decidePlanPursuit,
   deleteTodo as deleteTodoInPlan,
   inferPlanKind,
   mustTodos,
@@ -193,9 +194,10 @@ export class SessionPlanService {
     const planDirRel = join('.waw', 'plans', id)
 
     // agent-service ships no spec tools and no `waw-spec-*` books, so a plan
-    // must not name them: specEnabled=false selects the plain six-step feature
-    // template. The TUI passes its own capability flag here.
-    const todos = buildTemplateTodos(kind, weight, false)
+    // must not name them: no capability contributes rows here, and plan-core
+    // falls back to its plain six-step feature template. The TUI passes its
+    // spec module's rows instead.
+    const todos = buildTemplateTodos(kind, weight)
 
     const now = new Date().toISOString()
     const plan: SessionPlan = {
@@ -402,14 +404,14 @@ export function mustCompleteAllDone(todos: PlanTodoItem[]): boolean {
   return must.length === 0 || allMustDone(todos)
 }
 
-export const MAX_PLAN_ITERATIONS = 40
+export { MAX_PLAN_ITERATIONS } from '@waw/plan-core'
 
 export interface PlanContinueDecision {
   continue: boolean
   reason?: string
 }
 
-/** Plan 活跃且仍有未完成 must-do 时续跑；一次只推进 currentTodo */
+/** Plan 活跃且仍有未完成 must-do 时续跑；条件本身在 plan-core。 */
 export function shouldContinuePlanPursuit(opts: {
   plan: SessionPlan | null
   iteration: number
@@ -417,22 +419,12 @@ export function shouldContinuePlanPursuit(opts: {
   aborted: boolean
 }): PlanContinueDecision {
   if (opts.aborted) return { continue: false, reason: 'aborted' }
-  if (!opts.plan || opts.plan.status !== 'active') {
-    return { continue: false, reason: 'inactive' }
-  }
-  if (mustCompleteAllDone(opts.plan.todos)) {
-    return { continue: false, reason: 'all_done' }
-  }
-  if (!nextMustTodo(opts.plan.todos)) {
-    return { continue: false, reason: 'no_current' }
-  }
-  if (opts.iteration >= MAX_PLAN_ITERATIONS) {
-    return { continue: false, reason: 'max_iterations' }
-  }
-  if (opts.iteration > 0 && opts.roundToolCalls === 0) {
-    return { continue: false, reason: 'no_tool_calls' }
-  }
-  return { continue: true }
+  const decision = decidePlanPursuit({
+    plan: opts.plan,
+    iteration: opts.iteration,
+    roundToolCalls: opts.roundToolCalls,
+  })
+  return decision.pursue ? { continue: true } : { continue: false, reason: decision.reason }
 }
 
 export function buildPlanContinuationPrompt(plan: SessionPlan): string {

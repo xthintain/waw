@@ -22,7 +22,8 @@ import {
 } from './stages.js'
 import { planTools } from './tools.js'
 import { DEEP_ROWS, PLAN_TEMPLATES, QUICK_TEMPLATE, createPlanService } from './service.js'
-import { readPlan, type Plan } from '../plan-goal/store.js'
+import { readPlan, type Plan } from './store.js'
+import { SPEC_PLAN_STEPS } from '../spec/plan-steps.js'
 import { existsSync } from 'node:fs'
 import { resolveBuiltinSkillsSource } from '../../plugin-hub/skill-book/builtin.js'
 import type { CallToolResult, ToolContext } from '../../agent/types.js'
@@ -42,14 +43,17 @@ function json(res: CallToolResult): Record<string, unknown> {
   return JSON.parse(text(res)) as Record<string, unknown>
 }
 
-async function setup(): Promise<{
+async function setup(opts: { spec?: boolean } = {}): Promise<{
   dir: string
   call: (name: string, args: Record<string, unknown>) => Promise<CallToolResult>
 }> {
   const dir = mkdtempSync(join(tmpdir(), 'waw-stages-'))
-  const tools = new Map(
-    planTools(createPlanService(dir)).map(([def, handler]) => [def.name, handler]),
-  )
+  // Plan mode names no capability by default; these tests opt into the spec
+  // contribution when they are about its books, exactly as the plugin does.
+  const service = createPlanService(dir, undefined, {
+    featureSteps: () => (opts.spec ? SPEC_PLAN_STEPS : null),
+  })
+  const tools = new Map(planTools(service).map(([def, handler]) => [def.name, handler]))
   return {
     dir,
     call: (name, args) => {
@@ -80,14 +84,16 @@ describe('plan stages', () => {
     const rank = { locate: 0, implement: 1, verify: 2 } as const
     for (const weight of ['quick', 'standard', 'deep'] as const) {
       for (const kind of ['project', 'feature', 'problem'] as const) {
-        const { dir, call } = await setup()
+        // With the spec contribution on, a feature plan starts from seven rows
+        // that carry no deep row, so all three are inserted. The plain template
+        // already has `blast-radius`; service.test.ts pins that case.
+        const { dir, call } = await setup({ spec: true })
         await call('cmd::plan::create', { objective: 'x', kind, weight })
         const plan = (await readPlan(dir)) as Plan
         expect(plan.weight).toBe(weight)
+        const base = kind === 'feature' ? SPEC_PLAN_STEPS.length : PLAN_TEMPLATES[kind].length
         expect(plan.todos.length).toBe(
-          weight === 'quick'
-            ? QUICK_TEMPLATE.length
-            : PLAN_TEMPLATES[kind].length + (weight === 'deep' ? 3 : 0),
+          weight === 'quick' ? QUICK_TEMPLATE.length : base + (weight === 'deep' ? 3 : 0),
         )
         let previous = -1
         for (const todo of plan.todos) {
@@ -123,7 +129,7 @@ describe('plan stages', () => {
 
   it('inserts the deep rows inside their own stages', async () => {
     for (const kind of ['project', 'feature', 'problem'] as const) {
-      const { dir, call } = await setup()
+      const { dir, call } = await setup({ spec: true })
       await call('cmd::plan::create', { objective: 'x', kind, weight: 'deep' })
       const plan = (await readPlan(dir)) as Plan
       const index = (step: string) => plan.todos.findIndex((t) => t.scaffoldStep === step)
@@ -149,7 +155,7 @@ describe('plan stages', () => {
   })
 
   it('starts a feature plan on the spec book the model receives', async () => {
-    const { call } = await setup()
+    const { call } = await setup({ spec: true })
     const res = json(await call('cmd::plan::create', { objective: 'x' })) as {
       plan: { currentTodo: Current }
     }
@@ -159,7 +165,7 @@ describe('plan stages', () => {
   })
 
   it('moves to the next stage when the current one is closed', async () => {
-    const { dir, call } = await setup()
+    const { dir, call } = await setup({ spec: true })
     await call('cmd::plan::create', { objective: 'x', kind: 'feature' })
     const plan = (await readPlan(dir)) as Plan
     const locate = plan.todos.filter((t) => t.stage === 'locate').map((t) => t.id)

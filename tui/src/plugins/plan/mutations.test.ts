@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Plan, PlanTodo } from '../plan-goal/store.js'
+import type { Plan, PlanTodo } from './store.js'
 import {
   MAX_PLAN_DEPTH,
   addTodo,
@@ -43,10 +43,7 @@ function planWith(todos: PlanTodo[], over: Partial<Plan> = {}): Plan {
 
 describe('plan nesting', () => {
   it('adding a child turns the parent task into a group and moves current', () => {
-    const plan = planWith([
-      todo('a', 1, { status: 'in_progress' }),
-      todo('b', 2),
-    ])
+    const plan = planWith([todo('a', 1, { status: 'in_progress' }), todo('b', 2)])
     const result = addTodo(plan, { title: 'child', parentId: 'a' })
     expect(result.ok).toBe(true)
     if (!result.ok) return
@@ -70,7 +67,12 @@ describe('plan nesting', () => {
     expect(grandchild.ok).toBe(true)
     if (!grandchild.ok) return
     const grandchildId = grandchild.plan.todos.find((row) => row.parentId === childId)!.id
-    expect(todoDepth(grandchild.plan.todos, grandchild.plan.todos.find((r) => r.id === grandchildId)!)).toBe(2)
+    expect(
+      todoDepth(
+        grandchild.plan.todos,
+        grandchild.plan.todos.find((r) => r.id === grandchildId)!,
+      ),
+    ).toBe(2)
 
     const tooDeep = addTodo(grandchild.plan, { title: 'great', parentId: grandchildId })
     expect(tooDeep.ok).toBe(false)
@@ -106,10 +108,7 @@ describe('group progress', () => {
   })
 
   it('refuses to mark a group current or complete directly', () => {
-    const plan = planWith([
-      todo('g', 1, { kind: 'group' }),
-      todo('c', 2, { parentId: 'g' }),
-    ])
+    const plan = planWith([todo('g', 1, { kind: 'group' }), todo('c', 2, { parentId: 'g' })])
     const current = updateTodo(plan, { todoId: 'g', status: 'in_progress' })
     expect(current.ok).toBe(false)
     const completed = updateTodo(plan, { todoId: 'g', status: 'completed' })
