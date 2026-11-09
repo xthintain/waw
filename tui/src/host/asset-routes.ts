@@ -15,6 +15,7 @@ import {
 } from '../local/attachments.js'
 
 import type { HostDeps } from './host-deps.js'
+import { HOST_PROTOCOL, HOST_SERVICE } from './host-identity.js'
 import { sessionStateFrames } from './session-state.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
 
@@ -34,7 +35,19 @@ export async function handleAssetRoutes(
   const path = url.pathname.replace(/\/+$/, '') || '/'
   const feed = session.feed
   if (req.method === 'GET' && path === '/health') {
-    sendJson(res, 200, { ok: true, ready: true, instance: INSTANCE }, { Connection: 'close' })
+    sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        ready: true,
+        instance: INSTANCE,
+        service: HOST_SERVICE,
+        protocol: HOST_PROTOCOL,
+        pid: process.pid,
+      },
+      { Connection: 'close' },
+    )
     return true
   }
 

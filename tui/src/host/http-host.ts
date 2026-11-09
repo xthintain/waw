@@ -71,12 +71,15 @@
  *
  * Default listen: 127.0.0.1:5191 (WAW_TUI_HOST_PORT).
  */
+// Must stay first: `node:sqlite` (via session.js) throws on import before Node
+// 22.13, and only a module evaluated ahead of it can report why.
+import './preflight.js'
 import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createHostSession } from './session.js'
 import { EventHub, type HostFrame } from './event-hub.js'
-import { cors, readJson, sendJson } from './http-io.js'
+import { BodyTooLargeError, applyCors, isAllowedOrigin, readJson, sendJson } from './http-io.js'
 import { handleRemoteRoutes } from './remote-routes.js'
 import { handleWorkflowRoutes, type WorkflowModuleApi } from './workflow-routes.js'
 import { handlePlanRoutes } from './plan-routes.js'
@@ -196,8 +199,15 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   const url = new URL(req.url || '/', `http://${HOST}:${PORT}`)
   const path = url.pathname.replace(/\/+$/, '') || '/'
 
+  // Applied to every answer, including the refusal: the caller needs to be able
+  // to read why it was refused.
+  applyCors(req, res)
+  if (!isAllowedOrigin(req.headers.origin)) {
+    sendJson(res, 403, { ok: false, message: 'origin not allowed' })
+    return
+  }
+
   if (req.method === 'OPTIONS') {
-    cors(res)
     res.writeHead(204)
     res.end()
     return
@@ -360,6 +370,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 
 const server = createServer((req, res) => {
   void handle(req, res).catch((err) => {
+    // A body over the limit is the client's fault, and it is the one error a
+    // route cannot catch itself: `readJson` throws before the route body runs.
+    if (err instanceof BodyTooLargeError) {
+      sendJson(res, 413, { ok: false, message: err.message })
+      return
+    }
     sendJson(res, 500, {
       ok: false,
       message: err instanceof Error ? err.message : String(err),

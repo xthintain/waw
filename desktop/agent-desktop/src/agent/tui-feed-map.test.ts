@@ -714,6 +714,36 @@ describe('dispatchTuiAgentEvent — host restart', () => {
     expect(actions).toEqual([{ type: 'host-restart' }])
   })
 
+  it('pairs overlapping calls of one tool by callId, not by name', () => {
+    const actions: Action[] = []
+    const ctx: TuiFeedCtx = { sessionId: 's1', pendingTools: [] }
+    const send = (event: Parameters<typeof dispatchTuiAgentEvent>[0]) =>
+      dispatchTuiAgentEvent(event, (a) => actions.push(a), ctx)
+    send({
+      type: 'block',
+      block: { kind: 'tool', name: 'shell::exec', status: 'run', callId: 'c1' },
+    })
+    send({
+      type: 'block',
+      block: { kind: 'tool', name: 'shell::exec', status: 'run', callId: 'c2' },
+    })
+    const runs = actions.filter((a) => a.type === 'tool')
+    expect(runs).toHaveLength(2)
+    const [firstId, secondId] = runs.map((a) => (a.type === 'tool' ? a.tool.id : ''))
+
+    send({
+      type: 'block',
+      block: { kind: 'tool', name: 'shell::exec', status: 'done', callId: 'c2', output: 'two' },
+    })
+    send({
+      type: 'block',
+      block: { kind: 'tool', name: 'shell::exec', status: 'done', callId: 'c1', output: 'one' },
+    })
+    const results = actions.filter((a) => a.type === 'tool-result')
+    expect(results.map((a) => (a.type === 'tool-result' ? a.id : ''))).toEqual([secondId, firstId])
+    expect(ctx.pendingTools).toHaveLength(0)
+  })
+
   it('is handled even while a parallel child is in view', () => {
     applyParallelTask({
       id: 'child-1',

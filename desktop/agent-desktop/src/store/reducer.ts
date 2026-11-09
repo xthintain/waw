@@ -201,6 +201,13 @@ export function reducer(state: AppState, action: Action): AppState {
           }
         : next
     }
+    case 'stream-gap': {
+      // Same process, missing frames. Only an idle conversation can be
+      // reloaded from its body without losing newer in-memory text.
+      const id = state.activeSessionId
+      if (!id || state.runsBySession[id]) return state
+      return updateSession(state, id, (session) => ({ ...session, bodyLoaded: false }))
+    }
     case 'running': {
       if (action.running) {
         const owner = action.sessionId ?? state.runningSessionId ?? state.activeSessionId

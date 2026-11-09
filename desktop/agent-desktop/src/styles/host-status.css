@@ -1,0 +1,54 @@
+/* 宿主连接条：title bar 与工作区之间的一行提示，连上后不渲染。 */
+.host-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  flex: none;
+}
+
+.host-status[data-phase='unavailable'],
+.host-status[data-phase='restarting'] {
+  color: inherit;
+}
+
+.host-status-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host-status-base {
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  flex: none;
+}
+
+.host-status-retry {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.host-status-retry:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.host-status-retry:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

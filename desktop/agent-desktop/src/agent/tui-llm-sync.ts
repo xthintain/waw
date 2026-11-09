@@ -283,8 +283,10 @@ export async function syncActiveReasoningToHost(
   const desired = effort ?? (sid ? reasoningForSession(sid) : desiredReasoning())
   const key = reasoningPushKey(sid, desired)
   if (key === lastPushedReasoning) return
-  lastPushedReasoning = key
-  await tuiSetReasoning(desired, sid ?? undefined)
+  // Record the stamp only once the host accepted it. Marking it first meant a
+  // failed push (host restarting, a 409) silenced every retry until the user
+  // touched the picker again.
+  if (await tuiSetReasoning(desired, sid ?? undefined)) lastPushedReasoning = key
 }
 
 /** True when the active conversation pinned a different model than the host's. */

@@ -20,7 +20,27 @@ fn restart_app(app: tauri::AppHandle) {
   // never takes effect.
   #[cfg(target_os = "linux")]
   prefs::release_graphics_env();
+  // The restarted process starts a host of its own; leaving this one running
+  // would make it adopt (and later kill) a host it did not spawn.
+  tui_host::stop(&app);
   app.restart()
+}
+
+/** The port the webview should use; `desktop.json` may move it off 5191. */
+#[tauri::command]
+fn tui_host_port() -> u16 {
+  tui_host::port()
+}
+
+/**
+ * Stop and start the host after the frontend's health probe keeps failing.
+ * Returns immediately: the caller keeps polling rather than blocking IPC for
+ * however long the host takes to answer.
+ */
+#[tauri::command]
+fn restart_tui_host(app: tauri::AppHandle) -> bool {
+  tui_host::restart(&app);
+  true
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -34,6 +54,11 @@ pub fn run() {
         let _ = window.unminimize();
         let _ = window.set_focus();
       }
+      // The host may have died while the window was hidden; a second launch is
+      // a good moment to notice, and `ensure_running` is cheap when it already
+      // answers.
+      let handle = app.clone();
+      std::thread::spawn(move || tui_host::ensure_running(&handle));
     }))
     .manage(tui_host::TuiHostState::default())
     .invoke_handler(tauri::generate_handler![
@@ -42,13 +67,16 @@ pub fn run() {
       ssh_discover::ssh_discover,
       desktop_graphics_prefs,
       set_webkit_dmabuf,
-      restart_app
+      restart_app,
+      tui_host_port,
+      restart_tui_host
     ])
     .setup(|app| {
-      // Start the TUI runtime before the window paints: the sidebar hydrates
-      // from its meta.sqlite on first mount, so a late host would leave the
-      // fixture "示例项目" on screen until the next manual refresh.
-      tui_host::ensure_running(app.handle());
+      // Start the host off the UI thread. Waiting up to 12s here kept the
+      // window invisible on a cold tsx boot; the webview now paints, probes
+      // `/health`, and retries while `ensure_running` works in the background.
+      let handle = app.handle().clone();
+      std::thread::spawn(move || tui_host::ensure_running(&handle));
 
       // Once the webview has been up for a while it has proved the graphics
       // path works: mark the launch record confirmed so a later death is not

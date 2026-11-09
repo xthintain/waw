@@ -56,7 +56,7 @@ export function resetTuiFeedMapSeq(): void {
   toolSeq = 0
 }
 
-export type PendingTool = { id: string; name: string }
+export type PendingTool = { id: string; name: string; callId?: string }
 
 /** TUI open labels → 对齐 web 的阶段文案 */
 function phaseLabel(raw: string | undefined, fallback: string): string {
@@ -166,6 +166,15 @@ export function dispatchTuiAgentEvent(
     // The question was parked on the dead process; it can never be answered.
     clearPendingHitl()
     dispatch({ type: 'host-restart' })
+    return
+  }
+  if (event.type === 'stream_gap') {
+    // The ring dropped frames between our cursor and the replay, so what is on
+    // screen may be missing whole blocks. Reloading an idle conversation is
+    // safe; a live run's in-memory tail is newer than its saved body, so
+    // replacing it now would lose more than the gap did. A live session stays
+    // as it is and reconciles on its next load.
+    dispatch({ type: 'stream-gap' })
     return
   }
   // A child's stream never enters the main transcript. Its blocks feed the
@@ -378,7 +387,20 @@ export function dispatchTuiAgentEvent(
   }
 }
 
-function findPendingIndex(pending: PendingTool[], name: string): number {
+/**
+ * Which in-flight card a finished block belongs to.
+ *
+ * Two calls to the same tool can overlap (parallel fan-out, or a retried name),
+ * and pairing by name then closes the wrong card and leaves one spinner forever.
+ * `callId` is emitted on both the run and the done block, so it is the primary
+ * key; the name stays as the fallback for older kernels.
+ */
+function findPendingIndex(pending: PendingTool[], name: string, callId?: string): number {
+  if (callId) {
+    for (let i = pending.length - 1; i >= 0; i -= 1) {
+      if (pending[i]!.callId === callId) return i
+    }
+  }
   for (let i = pending.length - 1; i >= 0; i -= 1) {
     if (pending[i]!.name === name) return i
   }
@@ -481,7 +503,11 @@ function applyBlock(
 
       if (block.status === 'run') {
         const id = toolId(block.name)
-        pendingTools.push({ id, name: block.name })
+        pendingTools.push({
+          id,
+          name: block.name,
+          ...(block.callId ? { callId: block.callId } : {}),
+        })
         dispatch({
           type: 'tool',
           sessionId: sid,
@@ -504,7 +530,7 @@ function applyBlock(
       // Kernel historically emitted only done/err (no run) — each must become its own
       // ToolCard. Using a single lastToolId would overwrite every later tool into one row.
       const finished: 'done' | 'error' = failed ? 'error' : 'done'
-      const idx = findPendingIndex(pendingTools, block.name)
+      const idx = findPendingIndex(pendingTools, block.name, block.callId)
       if (idx >= 0) {
         const [pending] = pendingTools.splice(idx, 1)
         dispatch({

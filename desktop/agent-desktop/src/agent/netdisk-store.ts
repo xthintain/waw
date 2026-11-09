@@ -60,7 +60,6 @@ let timer: ReturnType<typeof setTimeout> | null = null
 /** Bumped by begin/cancel, so a late reply from an old login cannot land. */
 let generation = 0
 let refreshGeneration = 0
-let polling = false
 
 function emit(): void {
   version += 1
@@ -168,19 +167,20 @@ export function cancelNetdiskLogin(): void {
 }
 
 async function pollOnce(gen: number): Promise<void> {
-  if (gen !== generation || polling) return
+  // Only the generation guard decides staleness. A global "already polling"
+  // flag made the first poll of a NEW login (started while the previous one
+  // was in flight) return without scheduling, so polling stopped for good.
+  if (gen !== generation) return
   const device = state.device
   if (!device) return
   if (Date.now() >= device.expiresAt) {
     finishDevice('expired', '二维码已过期，请刷新')
     return
   }
-  polling = true
   const reply = await tuiNetdiskAuthPoll({
     deviceCode: device.deviceCode,
     ...(location ? { location } : {}),
   })
-  polling = false
   if (gen !== generation) return
 
   if (!reply.ok) {

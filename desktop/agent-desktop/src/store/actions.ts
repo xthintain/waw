@@ -44,6 +44,7 @@ export type Action =
    * the session, so the client has to retire all of them at once.
    */
   | { type: 'host-restart' }
+  | { type: 'stream-gap' }
   | { type: 'clear-transcript'; sessionId: string }
   /**
    * Re-read a conversation's body from the host (after a timeline restore

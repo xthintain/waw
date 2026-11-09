@@ -12,8 +12,10 @@ import {
   type ReactNode,
 } from 'react'
 import {
+  configureTuiHost,
   connectTuiHost,
   probeTuiHost,
+  restartTuiHost,
   subscribeTuiHost,
   tuiCancel,
   tuiFetchProjects,
@@ -24,6 +26,8 @@ import {
   tuiPatchSessionMeta,
   tuiResume,
 } from '../agent/tui-bridge'
+import { setHostStatus } from '../agent/host-status'
+import { pushNotice } from '../lib/app-notice'
 import { dispatchTuiAgentEvent } from '../agent/tui-feed-map'
 import { applyHostRunState } from '../agent/tui-run-sync'
 import type { TuiSessionRunState } from '../agent/tui-types'
@@ -194,7 +198,16 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         dispatch({ type: 'background', background })
       },
     })
-    void bootPlugins()
+    // Wait a little for a packaged host: resolving the plugin source before it
+    // answers loads bundled plugins only, and drop-ins stay invisible until a
+    // manual reload. Demo mode has no host to wait for.
+    const waitForHostMs = isDesktopDemoMode() ? 0 : 5_000
+    void bootPlugins({ waitForHostMs }).catch((err) => {
+      pushNotice(
+        'plugins',
+        `插件加载失败：${err instanceof Error ? err.message : String(err)}。可在设置 → 插件里重试。`,
+      )
+    })
   }, [])
 
   useEffect(() => {
@@ -229,14 +242,59 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
     let unsubTui = () => {}
     let stopSync = () => {}
     let cancelled = false
+    let recoveryTimer: ReturnType<typeof setTimeout> | null = null
+
+    /**
+     * The stream can drop long after boot. EventSource retries on its own, but
+     * a dead host has nothing to reconnect to, so ask the shell once — with a
+     * delay, because a transient drop heals by itself.
+     */
+    const scheduleRecovery = () => {
+      if (recoveryTimer || cancelled) return
+      recoveryTimer = setTimeout(() => {
+        recoveryTimer = null
+        void (async () => {
+          if (cancelled || (await probeTuiHost())) return
+          setHostStatus({ phase: 'restarting', message: '正在重启 TUI 宿主…' })
+          await restartTuiHost()
+        })()
+      }, 6_000)
+    }
 
     void (async () => {
-      if (isDesktopDemoMode()) return
+      if (isDesktopDemoMode()) {
+        setHostStatus({ phase: 'connected' })
+        return
+      }
 
       // Runtime = TUI host. Model catalog stays in this browser.
-      const tuiOk = await probeTuiHost()
+      await configureTuiHost()
+      setHostStatus({ phase: 'starting' })
+      let attempt = 0
+      // The shell spawns the host in the background now, so the first probes
+      // legitimately fail while tsx boots. Keep trying instead of painting an
+      // app that will never hydrate.
+      while (!cancelled) {
+        attempt += 1
+        setHostStatus({ phase: 'starting', attempt })
+        if (await probeTuiHost()) break
+        if (cancelled) return
+        setHostStatus({
+          phase: 'unavailable',
+          attempt,
+          message: 'TUI 宿主未响应，正在重试',
+        })
+        // Two misses is not a blip. Ask the shell to restart it; in browser
+        // mode this is a no-op and the loop keeps watching.
+        if (attempt === 2 || attempt % 6 === 0) {
+          setHostStatus({ phase: 'restarting', attempt, message: '正在重启 TUI 宿主…' })
+          await restartTuiHost()
+          if (cancelled) return
+        }
+        await new Promise((resolve) => setTimeout(resolve, Math.min(4_000, 400 * attempt)))
+      }
       if (cancelled) return
-      if (!tuiOk) return
+      setHostStatus({ phase: 'connected', attempt, message: undefined })
 
       tuiLiveRef.current = true
       connectTuiHost()
@@ -300,6 +358,11 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         },
         onStatus: (connected) => {
           if (connected) {
+            if (recoveryTimer) {
+              clearTimeout(recoveryTimer)
+              recoveryTimer = null
+            }
+            setHostStatus({ phase: 'connected', message: undefined })
             // A reconnect may have skipped the connect-time snapshot (the host
             // restarted, or the stream re-opened after a drop): ask once more
             // so running work is on screen before its next state change.
@@ -307,6 +370,8 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
             syncHostRun(activeSessionRef.current)
             return
           }
+          setHostStatus({ phase: 'unavailable', message: '与 TUI 宿主的连接已断开，正在重连' })
+          scheduleRecovery()
           // The host went away: no conversation's run survives it.
           for (const id of Object.keys(stateRef.current.runsBySession)) {
             dispatch({ type: 'running', running: false, sessionId: id })
@@ -380,6 +445,7 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
 
     return () => {
       cancelled = true
+      if (recoveryTimer) clearTimeout(recoveryTimer)
       unsubTui()
       stopSync()
       setSessionModelResolver(null)

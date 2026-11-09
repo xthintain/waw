@@ -413,6 +413,7 @@ export function sessionApi(
     dispose() {
       // Cancel first: a run in flight would otherwise be left holding a tool call
       // into a server we are about to kill.
+      const settling: Promise<void>[] = []
       for (const state of ctx.states.values()) {
         ctx.abortSummary(state)
         for (const { reject } of state.pending.values()) reject(new Error('aborted'))
@@ -421,6 +422,10 @@ export function sessionApi(
         // teardown reports `disconnect` rather than a bogus interrupt.
         state.abortReason ??= 'disconnect'
         state.controller?.abort()
+        // The abort only starts the unwind. Its finally block writes the
+        // transcript; returning before that loses the last turn of every
+        // conversation the host was holding.
+        if (state.done) settling.push(state.done.catch(() => undefined))
       }
       ctx.subs.clear()
       // The bridge is process-global; a disposed feed must stop being the
@@ -433,7 +438,20 @@ export function sessionApi(
       // The hub owns any plugin child processes. It is idempotent, and it must be
       // AWAITED — the SDK ends stdin and then signals, so exiting as soon as this
       // returns would race the reap and orphan the servers it was closing.
-      return ctx.kernel.plugins.dispose()
+      //
+      // Runs and saves get a bounded grace period: a wedged provider request
+      // must not hold shutdown forever just because its abort is not honoured.
+      const settledAndSaved = Promise.allSettled(settling)
+        .then(() => ctx.sessionSaveChain)
+        .then(() => undefined)
+      const flush = Promise.race([
+        settledAndSaved,
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 2_500)
+          timer.unref?.()
+        }),
+      ])
+      return Promise.all([ctx.kernel.plugins.dispose(), flush]).then(() => undefined)
     },
     currentSessionId() {
       return ctx.activeId

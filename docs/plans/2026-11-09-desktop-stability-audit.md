@@ -2,7 +2,7 @@
 
 > 范围：`desktop/agent-desktop`（Tauri 2 壳 + React 前端）及其运行时后端 `tui/src/host/http-host.ts`（以下简称“宿主”）。
 > 不在范围：`desktop/vscode`（上游 VS Code + webAgent 子树）、`desktop/backend`（尚不可运行的拆分快照）。
-> 结论：**本次只记录，不修改任何代码。** 条目按“触发 → 现象 → 证据 → 等级”书写。
+> 结论：**本审查只记录，不修改任何代码**（整改结果见第十节）。条目按“触发 → 现象 → 证据 → 等级”书写。
 >
 > 等级：**P0** 数据丢失或静默给出错误结果；**P1** 功能不可用且无提示；**P2** 可恢复的不一致、卡顿或竞态；**P3** 健壮性/维护风险。
 
@@ -369,3 +369,28 @@
 3. **然后 B-04/B-01**：工具卡错配和无限等待，是日常使用中最容易被注意到的错误。
 4. **安全项 G-01/G-02 应单独排期**（Origin 白名单或一次性 token，配合收紧 CORS）。
 5. 其余按 P2/P3 逐项排；每项都应带一个可复现的验收方式。
+
+## 十、整改状态（2026-11-09 实施）
+
+### 已修复
+
+- **进程与宿主**：A-01 Node 版本预检（`tui/src/host/preflight.ts` + `node-version.ts`，engines `>=22.13`）；A-02 `tsx` 移入 dependencies；A-04 端口由 `WAW_TUI_HOST_PORT` / `desktop.json` 的 `tuiHostPort` 统一到 Rust 与前端（Vite 代理同步）；A-06 前端改为重试循环；A-07 新增 `restart_tui_host` 命令 + 断线后延迟重启；A-08 `/health` 增加 `service`/`protocol`，非 Linux 也能识别宿主；A-09 Windows 用 `taskkill /T /F`；A-11 退出时等待 run settle 与保存链（2.5s 上限）；A-12 宿主异步启动，窗口先绘制；A-13 二次启动会 `ensure_running`；A-14 `restart_app` 先停宿主。A-05 仍不换端口，但界面现在明确显示“TUI 宿主未响应”与地址。
+- **通信**：B-01 控制请求 30s / 健康检查 2.5s 超时，发送链补 catch；B-02/B-06 `gap` 进入类型并在空闲会话触发正文重载；B-03 会话忙时 `/run` 返回 409（`code: busy`），前端显示“上一轮仍在运行”；B-04 工具 run→done 优先按 `callId` 配对。
+- **本地状态**：C-02 存储写失败显示提示条；C-03 损坏的模型目录先备份再重置；C-04 passphrase 只进 sessionStorage（旧值自动迁移并删除）；C-05 plan/goal 无会话时按 `updatedAt` 取最新；C-07 推理强度推送成功后才记账；C-09 网盘轮询去掉全局 `polling` 标志。
+- **工作区/远端**：D-01/D-02 绑定失败不再静默跑在宿主 cwd，而是中止本轮并说明原因；D-05 两处 SSH config 解析都支持 `Include`、跳过 `Match`、展开多别名。
+- **插件**：E-02 冷启动等待宿主后再解析插件源；E-03 boot 失败有提示；E-04 启用/禁用跨两半失败时回滚。
+- **安全/构建**：F-03 `/health` 带协议版本，前端不一致时提示；G-01/G-02 Origin 白名单（Tauri origin + 任意 loopback 端口，可用 `WAW_TUI_ALLOWED_ORIGINS` 扩展）；G-04 非附件 JSON body 上限 1 MiB。
+
+### 未改（原因）
+
+- **A-03 自包含产物**：需要把宿主与 node_modules 一起打包/定位，属于发布形态改造，不是单点修补。
+- **A-10 接管的宿主不是进程组组长**：无法可靠取得其子进程集合；现在先 TERM 整进程，宿主自己的 `dispose` 负责回收子进程。
+- **C-01/C-06 模型目录与会话绑定留在 webview**：迁到宿主需要新的持久化与接口，单独排期。
+- **D-03 spec-kit 远端拒绝**：需要修改正在另一会话中未提交的 `tui/src/plugins/plan/*`，避免交叉覆盖。
+- **E-01/E-05/G-03 插件协议握手与 CSP**：drop-in 插件走动态 `import(http://…)`，收紧 CSP 前需要能力授权/白名单设计。
+- **B-05/B-07/B-08、C-08、D-04/D-06、F-01/F-02/F-04**：P2/P3 或设计取舍，留待后续。
+
+### 验证
+
+- `pnpm --filter @waw/tui typecheck`、`pnpm --filter @waw/tui test`（202 文件，1966 通过）；`pnpm --dir desktop/agent-desktop exec tsc --noEmit`、`pnpm --dir desktop/agent-desktop test`（425 通过）、`pnpm --dir desktop/agent-desktop build`；`mbx test --lib`（13 通过）。
+- 冒烟（临时端口 5299 与 5290/5291 预览）：`/health` 返回 `service/protocol/pid`；非白名单 Origin 403；白名单 Origin 反射 ACAO；OPTIONS 204；1.2 MB body 413；宿主后启动时页面自动从“TUI 宿主未响应”切到已连接，无需刷新。

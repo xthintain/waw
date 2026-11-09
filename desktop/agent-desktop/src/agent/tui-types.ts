@@ -251,7 +251,12 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
   | { type: 'pluginStatus'; uiId: string; lifecycle: string }
   | { type: 'pluginUnmount'; uiId: string }
   | { type: 'pluginServers'; servers: unknown[] }
-  | { type: 'host'; state: string; instance?: string }
+  /**
+   * Liveness/ping frame. `gap` means the requested cursor was older than the
+   * ring's oldest frame, so the replay is not continuous with what the page
+   * already applied.
+   */
+  | { type: 'host'; state: string; instance?: string; gap?: boolean; oldest?: number }
   /**
    * The host process this client was talking to is gone.
    *
@@ -260,6 +265,8 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
    * for the turns it owned, so the store must drop those run states itself.
    */
   | { type: 'host_restarted'; previous?: string }
+  /** Synthesised by the bridge when the host reports a replay gap. */
+  | { type: 'stream_gap' }
 )
 
 /**

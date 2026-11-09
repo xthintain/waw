@@ -599,6 +599,15 @@ export interface Feed {
    * process's only run. Subscribers stay subscribed.
    */
   cancel(sessionId?: string): void
+  /**
+   * Is a run holding this conversation's slot right now?
+   *
+   * `run()` silently ignores a second call, which is right for a terminal that
+   * cannot produce one — but an HTTP caller used to get `{ok:true}` for a
+   * message that was never started. The host route asks this first and answers
+   * 409 instead.
+   */
+  isRunning(sessionId?: string): boolean
 }
 
 /**

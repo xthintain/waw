@@ -8,18 +8,89 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-export function cors(res: ServerResponse): void {
-  res.setHeader('Access-Control-Allow-Origin', '*')
+/**
+ * Origins this host serves besides plain non-browser clients.
+ *
+ * The desktop webview reports `tauri://localhost` (Linux/macOS) or an
+ * `http(s)://tauri.localhost` URL (Windows); Vite dev serves the UI from 5190
+ * and proxies `/tui-host`, and a page that talks to 5191 directly is the same
+ * machine. Anything else gets a 403 — a host with no auth must not be readable
+ * by an arbitrary page that happens to reach loopback.
+ */
+const DEFAULT_ALLOWED_ORIGINS = [
+  'tauri://localhost',
+  'http://tauri.localhost',
+  'https://tauri.localhost',
+  'http://127.0.0.1:5190',
+  'http://localhost:5190',
+  'http://127.0.0.1:5191',
+  'http://localhost:5191',
+]
+
+function allowedOrigins(): string[] {
+  const extra = (process.env.WAW_TUI_ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+  return [...DEFAULT_ALLOWED_ORIGINS, ...extra]
+}
+
+/**
+ * A browser request carries `Origin`; a CLI/Node client does not.
+ *
+ * Loopback pages are allowed on any port: the dev server's port can move (and
+ * the packaged app is reached through a proxy in browser mode), while a remote
+ * site — or a DNS-rebinding hostname — still fails. A process that can serve a
+ * page on this machine already has local access.
+ */
+export function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true
+  if (allowedOrigins().includes(origin)) return true
+  try {
+    const { hostname } = new URL(origin)
+    return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Reflect the caller's origin once per request. Route modules also call
+ * `cors()`; it must not overwrite this with `*` (a wildcard would let the
+ * browser hand the answer to the page whose origin we just refused).
+ */
+export function applyCors(req: IncomingMessage, res: ServerResponse): void {
+  const origin = req.headers.origin
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin)
+    res.setHeader('Vary', 'Origin')
+  } else {
+    res.setHeader('Access-Control-Allow-Origin', '*')
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
 }
 
-export async function readJson(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = []
-  for await (const chunk of req) chunks.push(Buffer.from(chunk))
-  if (chunks.length === 0) return {}
+export function cors(res: ServerResponse): void {
+  if (!res.getHeader('Access-Control-Allow-Origin')) {
+    res.setHeader('Access-Control-Allow-Origin', '*')
+  }
+  if (!res.getHeader('Access-Control-Allow-Methods')) {
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
+  }
+  if (!res.getHeader('Access-Control-Allow-Headers')) {
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+  }
+}
+
+/** The largest control body the host accepts; attachments use `readBody`. */
+export const JSON_BODY_LIMIT = 1024 * 1024
+
+export async function readJson(req: IncomingMessage, limit = JSON_BODY_LIMIT): Promise<unknown> {
+  const raw = await readBody(req, limit)
+  if (raw.length === 0) return {}
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
+    return JSON.parse(raw.toString('utf8')) as unknown
   } catch {
     return {}
   }

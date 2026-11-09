@@ -23,12 +23,16 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager};
 
-const HOST_PORT: u16 = 5191;
+const DEFAULT_HOST_PORT: u16 = 5191;
+/** Must match `tui/src/host/host-identity.ts`. */
+const HOST_SERVICE: &str = "tui-host";
+const HOST_PROTOCOL: u32 = 1;
 const START_TIMEOUT: Duration = Duration::from_secs(12);
 const TERM_GRACE: Duration = Duration::from_millis(1200);
 
@@ -38,28 +42,87 @@ pub enum HostHandle {
   Pid(u32),
 }
 
-pub struct TuiHostState(pub Mutex<Option<HostHandle>>);
+pub struct TuiHostState {
+  pub handle: Mutex<Option<HostHandle>>,
+  /**
+   * One start at a time. The window no longer waits for the host before it
+   * paints, so the frontend's retry loop, the single-instance callback and the
+   * tray can all ask for a start at once.
+   */
+  starting: AtomicBool,
+}
 
 impl Default for TuiHostState {
   fn default() -> Self {
-    Self(Mutex::new(None))
+    Self {
+      handle: Mutex::new(None),
+      starting: AtomicBool::new(false),
+    }
   }
 }
 
+impl TuiHostState {
+  fn begin_start(&self) -> bool {
+    !self.starting.swap(true, Ordering::SeqCst)
+  }
+
+  fn end_start(&self) {
+    self.starting.store(false, Ordering::SeqCst);
+  }
+}
+
+/** `~/.config/waw/desktop.json` is read for both the repo root and the port. */
+fn desktop_config() -> Option<serde_json::Value> {
+  let raw = fs::read_to_string(dirs::config_dir()?.join("waw/desktop.json")).ok()?;
+  serde_json::from_str(&raw).ok()
+}
+
+/**
+ * The port the shell and the frontend must agree on. `WAW_TUI_HOST_PORT` wins
+ * (the browser-dev workflow sets it), then `tuiHostPort` in desktop.json, then
+ * the historical 5191.
+ */
+fn host_port() -> u16 {
+  std::env::var("WAW_TUI_HOST_PORT")
+    .ok()
+    .and_then(|raw| raw.trim().parse::<u16>().ok())
+    .filter(|port| *port > 0)
+    .or_else(|| {
+      desktop_config()?
+        .get("tuiHostPort")?
+        .as_u64()
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|port| *port > 0)
+    })
+    .unwrap_or(DEFAULT_HOST_PORT)
+}
+
 fn addr() -> SocketAddr {
-  SocketAddr::from(([127, 0, 0, 1], HOST_PORT))
+  SocketAddr::from(([127, 0, 0, 1], host_port()))
+}
+
+/** The port the frontend should talk to (exposed as the `tui_host_port` command). */
+pub fn port() -> u16 {
+  host_port()
 }
 
 fn listening() -> bool {
   TcpStream::connect_timeout(&addr(), Duration::from_millis(150)).is_ok()
 }
 
+struct Health {
+  pid: u32,
+  service: Option<String>,
+  protocol: Option<u32>,
+}
+
 /**
- * `/health` answers `{"ok":true,"ready":true,"instance":"<pid>-<ts>"}`. The
- * pid inside `instance` is the host itself (the spawn path keeps it to a
- * single Node process), which is what we need to adopt it.
+ * `/health` answers `{"ok":true,"ready":true,"instance":"<pid>-<ts>",
+ * "service":"tui-host","protocol":1,"pid":…}`. The pid inside `instance` is the
+ * host itself (the spawn path keeps it to a single Node process), which is what
+ * we need to adopt it.
  */
-fn health_pid_at(port: u16) -> Option<u32> {
+fn health_at(port: u16) -> Option<Health> {
   let timeout = Duration::from_millis(400);
   let mut stream =
     TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), timeout).ok()?;
@@ -78,16 +141,37 @@ fn health_pid_at(port: u16) -> Option<u32> {
   if value.get("ok")?.as_bool() != Some(true) {
     return None;
   }
-  let instance = value.get("instance")?.as_str()?;
-  let pid = instance.split('-').next()?.parse::<u32>().ok()?;
-  (pid > 1).then_some(pid)
+  let instance_pid = value
+    .get("instance")
+    .and_then(|instance| instance.as_str())
+    .and_then(|instance| instance.split('-').next())
+    .and_then(|pid| pid.parse::<u32>().ok());
+  let pid = value
+    .get("pid")
+    .and_then(|pid| pid.as_u64())
+    .and_then(|pid| u32::try_from(pid).ok())
+    .or(instance_pid)?;
+  if pid <= 1 {
+    return None;
+  }
+  Some(Health {
+    pid,
+    service: value
+      .get("service")
+      .and_then(|service| service.as_str())
+      .map(str::to_owned),
+    protocol: value
+      .get("protocol")
+      .and_then(|protocol| protocol.as_u64())
+      .and_then(|protocol| u32::try_from(protocol).ok()),
+  })
 }
 
-fn health_pid() -> Option<u32> {
-  health_pid_at(HOST_PORT)
+fn health() -> Option<Health> {
+  health_at(host_port())
 }
 
-/** Only a process running the TUI host is ours to kill. */
+/** Only a process running the TUI host is ours to kill (extra gate on Linux). */
 #[cfg(target_os = "linux")]
 fn is_host_process(pid: u32) -> bool {
   fs::read(format!("/proc/{pid}/cmdline"))
@@ -97,9 +181,9 @@ fn is_host_process(pid: u32) -> bool {
 
 #[cfg(not(target_os = "linux"))]
 fn is_host_process(_pid: u32) -> bool {
-  // Adopting by pid cannot be verified on these targets; leave the process be
-  // and only manage children we spawned ourselves.
-  false
+  // Without /proc the service name in /health is the identity check; an older
+  // host that predates it is adopted only on Linux (cmdline gate above).
+  true
 }
 
 fn is_repo(path: &Path) -> bool {
@@ -107,9 +191,7 @@ fn is_repo(path: &Path) -> bool {
 }
 
 fn config_repo_root() -> Option<PathBuf> {
-  let raw = fs::read_to_string(dirs::config_dir()?.join("waw/desktop.json")).ok()?;
-  let json: serde_json::Value = serde_json::from_str(&raw).ok()?;
-  let root = json.get("repoRoot")?.as_str()?;
+  let root = desktop_config()?.get("repoRoot")?.as_str()?.to_owned();
   let path = PathBuf::from(root);
   is_repo(&path).then_some(path)
 }
@@ -241,6 +323,10 @@ fn spawn_host(root: &Path) -> std::io::Result<Child> {
     use std::os::unix::process::CommandExt;
     command.process_group(0);
   }
+  // Pass the port explicitly: the shell may have picked it from desktop.json,
+  // and the host would otherwise fall back to 5191 and listen somewhere the
+  // shell never checks.
+  command.env("WAW_TUI_HOST_PORT", host_port().to_string());
   command
     .stdin(Stdio::null())
     .stdout(Stdio::null())
@@ -255,35 +341,60 @@ fn spawn_host(root: &Path) -> std::io::Result<Child> {
 
 fn store(app: &AppHandle, handle: HostHandle) {
   if let Some(state) = app.try_state::<TuiHostState>() {
-    if let Ok(mut slot) = state.0.lock() {
+    if let Ok(mut slot) = state.handle.lock() {
       *slot = Some(handle);
     }
   }
 }
 
 /**
- * Take ownership of a host that is already listening. It is ours by
- * construction (the port is this app's runtime), but verify the pid first so
- * a recycled pid is never killed.
+ * Take ownership of a host that is already listening. The service name in
+ * `/health` is checked on every target; on Linux the process cmdline must also
+ * name the host, so a recycled pid or a look-alike service is never killed.
  */
 fn adopt(app: &AppHandle) -> bool {
-  let Some(pid) = health_pid() else {
+  let Some(health) = health() else {
     note("a process holds the port but /health is not ours; leaving it alone");
     return false;
   };
-  if !is_host_process(pid) {
+  let named_ours = health.service.as_deref() == Some(HOST_SERVICE);
+  if !named_ours {
     note(&format!(
-      "port held by pid {pid}, not a TUI host; leaving it alone"
+      "port held by pid {}, /health does not name a TUI host; leaving it alone",
+      health.pid
     ));
     return false;
   }
-  note(&format!("adopted running host pid {pid}"));
-  store(app, HostHandle::Pid(pid));
+  if !is_host_process(health.pid) {
+    note(&format!(
+      "port held by pid {}, not a TUI host process; leaving it alone",
+      health.pid
+    ));
+    return false;
+  }
+  if health.protocol != Some(HOST_PROTOCOL) {
+    note(&format!(
+      "adopting host pid {} with protocol {:?} (this shell speaks {HOST_PROTOCOL})",
+      health.pid, health.protocol
+    ));
+  }
+  note(&format!("adopted running host pid {}", health.pid));
+  store(app, HostHandle::Pid(health.pid));
   true
 }
 
 /** Spawn the host if needed and wait until it answers on its port (bounded). */
 pub fn ensure_running(app: &AppHandle) {
+  let Some(state) = app.try_state::<TuiHostState>() else {
+    return;
+  };
+  // Overlapping starts would race to store a handle; the loser's child could
+  // be the one holding the port while the winner records a dead one.
+  if !state.begin_start() {
+    return;
+  }
+  let _guard = StartGuard(&state);
+
   if listening() {
     adopt(app);
     return;
@@ -308,7 +419,7 @@ pub fn ensure_running(app: &AppHandle) {
       store(app, HostHandle::Child(child));
       return;
     }
-    // A missing tsx/Node exits immediately; don't make the window wait the
+    // A missing tsx/Node exits immediately; don't make the caller wait the
     // full timeout for a process that is already gone.
     if let Ok(Some(status)) = child.try_wait() {
       note(&format!("exited before listening: {status}"));
@@ -321,6 +432,24 @@ pub fn ensure_running(app: &AppHandle) {
   if child.try_wait().ok().flatten().is_none() {
     store(app, HostHandle::Child(child));
   }
+}
+
+struct StartGuard<'a>(&'a TuiHostState);
+
+impl Drop for StartGuard<'_> {
+  fn drop(&mut self) {
+    self.0.end_start();
+  }
+}
+
+/**
+ * Stop what we own, then start again — the frontend calls this when its health
+ * probe keeps failing. Returns at once; the retry loop watches `/health`.
+ */
+pub fn restart(app: &AppHandle) {
+  stop(app);
+  let handle = app.clone();
+  std::thread::spawn(move || ensure_running(&handle));
 }
 
 #[cfg(unix)]
@@ -384,6 +513,15 @@ fn terminate_child(mut child: Child) {
   {
     signal(pid as i32, libc::SIGTERM);
   }
+  // `Child::kill` only signals the process it spawned. On Windows the host can
+  // be a pnpm/node wrapper whose own children (bdy-core, remote workers) would
+  // survive it, so ask taskkill for the whole tree first.
+  #[cfg(not(unix))]
+  {
+    let mut cmd = Command::new("taskkill");
+    cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+    let _ = cmd.status();
+  }
   let _ = child.kill();
   let deadline = Instant::now() + TERM_GRACE;
   while Instant::now() < deadline {
@@ -405,7 +543,7 @@ pub fn stop(app: &AppHandle) {
   let Some(state) = app.try_state::<TuiHostState>() else {
     return;
   };
-  let Ok(mut slot) = state.0.lock() else {
+  let Ok(mut slot) = state.handle.lock() else {
     return;
   };
   match slot.take() {
@@ -439,18 +577,33 @@ mod tests {
   }
 
   #[test]
-  fn health_pid_reads_the_instance_field() {
+  fn health_reads_identity_and_pid() {
     let port = serve_once(
       "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n\
-       {\"ok\":true,\"ready\":true,\"instance\":\"4242-1793794344315\"}",
+       {\"ok\":true,\"ready\":true,\"instance\":\"4242-1793794344315\",\
+       \"service\":\"tui-host\",\"protocol\":1,\"pid\":4242}",
     );
-    assert_eq!(health_pid_at(port), Some(4242));
+    let health = health_at(port).expect("health");
+    assert_eq!(health.pid, 4242);
+    assert_eq!(health.service.as_deref(), Some("tui-host"));
+    assert_eq!(health.protocol, Some(1));
   }
 
   #[test]
-  fn health_pid_ignores_a_foreign_service() {
+  fn health_falls_back_to_the_instance_pid() {
+    let port = serve_once(
+      "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n\
+       {\"ok\":true,\"ready\":true,\"instance\":\"4243-1793794344315\"}",
+    );
+    let health = health_at(port).expect("health");
+    assert_eq!(health.pid, 4243);
+    assert_eq!(health.service, None);
+  }
+
+  #[test]
+  fn health_ignores_a_foreign_service() {
     let port = serve_once("HTTP/1.1 200 OK\r\n\r\n{\"ok\":false}");
-    assert_eq!(health_pid_at(port), None);
+    assert!(health_at(port).is_none());
   }
 
   #[test]

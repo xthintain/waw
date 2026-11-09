@@ -39,8 +39,12 @@ function ownsHitl(checkpoint: SessionState['checkpoint'], id: string): boolean {
 
 export function runApi(
   ctx: FeedCtx,
-): Pick<Feed, 'run' | 'queue' | 'respond' | 'setReasoning' | 'cancel'> {
+): Pick<Feed, 'run' | 'queue' | 'respond' | 'setReasoning' | 'cancel' | 'isRunning'> {
   return {
+    isRunning(sessionId) {
+      const state = sessionId ? ctx.states.get(sessionId) : ctx.activeState()
+      return Boolean(state?.controller)
+    },
     run(prompt, runOpts = {}) {
       const state = ctx.stateForCall(runOpts.sessionId)
       // One run per conversation. A different conversation may run concurrently —

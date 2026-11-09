@@ -16,6 +16,7 @@ import type {
   UpdateProviderInput,
 } from './types'
 import { DEFAULT_MODEL_CAPABILITIES } from './types'
+import { pushNotice } from '../lib/app-notice'
 
 const STORAGE_KEY = 'waw:desktop:llm-hub'
 const listeners = new Set<() => void>()
@@ -120,21 +121,39 @@ function normalizeHub(parsed: DesktopLlmHub): DesktopLlmHub {
 }
 
 function readRaw(): DesktopLlmHub {
+  let raw: string | null = null
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return emptyHub()
+    raw = localStorage.getItem(STORAGE_KEY)
+  } catch {
+    return emptyHub()
+  }
+  if (!raw) return emptyHub()
+  try {
     const parsed = JSON.parse(raw) as DesktopLlmHub
     if (
       parsed?.version !== 1 ||
       !Array.isArray(parsed.providers) ||
       !Array.isArray(parsed.models)
     ) {
+      backupCorrupt(raw)
       return emptyHub()
     }
     return normalizeHub(parsed)
   } catch {
+    // Keep the bytes under a side key before the first write replaces them:
+    // a provider list with API keys is not recoverable by hand from a notice.
+    backupCorrupt(raw)
     return emptyHub()
   }
+}
+
+function backupCorrupt(raw: string): void {
+  try {
+    localStorage.setItem(`${STORAGE_KEY}.corrupt.${Date.now()}`, raw)
+  } catch {
+    /* nothing else we can do */
+  }
+  pushNotice('storage-corrupt', '模型目录数据损坏，已备份旧数据并重置为空目录。')
 }
 
 let hub = typeof localStorage === 'undefined' ? emptyHub() : readRaw()
@@ -144,7 +163,10 @@ function write(next: DesktopLlmHub) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
   } catch {
-    // quota / private mode — keep in-memory
+    // Quota or private mode: the in-memory value still works for this session,
+    // but the user must know their keys/model catalog will not survive a
+    // restart. Silently keeping it made "saved" settings disappear later.
+    pushNotice('storage', '本地存储写入失败：设置可能不会保留，请检查磁盘空间或隐私模式。')
   }
   emit()
 }

@@ -18,6 +18,10 @@
  */
 @import './styles/base.css';
 @import './styles/app-shell.css';
+/* 宿主连接条：主壳顶部一行状态，连上后不渲染；只新增 .host-status-* 类名 */
+@import './styles/host-status.css';
+/* 全局提示条（存储写入失败等）：紧接宿主状态条，只新增 .app-notice* 类名 */
+@import './styles/app-notice.css';
 @import './styles/sidebar.css';
 /* 项目时间线：侧栏项目行下的快照列表，接在会话栏之后沿用同一条栏线（.tree-*） */
 @import './styles/tree-timeline.css';

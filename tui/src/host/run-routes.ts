@@ -78,6 +78,16 @@ export async function handleRunRoutes(
     if (sessionId && !(feed.hasSession?.(sessionId) ?? false)) {
       await feed.session?.(sessionId)
     }
+    // `run` is a no-op while the conversation already has one. Saying `ok` here
+    // made the desktop clear its composer for a message the host dropped.
+    if (feed.isRunning?.(sessionId || undefined) ?? false) {
+      sendJson(res, 409, {
+        ok: false,
+        code: 'busy',
+        message: 'this conversation already has a run in progress',
+      })
+      return true
+    }
     feed.run(prompt, {
       ...(sessionId ? { sessionId } : {}),
       ...(body.modelId ? { modelId: body.modelId } : {}),

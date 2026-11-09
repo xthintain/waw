@@ -8,6 +8,7 @@ import {
   type SshDiscoverResult,
   type SshPrivateKey,
 } from '../shell/ssh-discover'
+import { pushNotice } from '../lib/app-notice'
 
 export type SshAuthKind = 'sshConfig' | 'privateKey'
 
@@ -64,21 +65,34 @@ function readLocalProfile(): SshRemoteProfile {
 
 function readLocalPassphrase(): string {
   try {
-    return localStorage.getItem(PASS_KEY) ?? sessionStorage.getItem(PASS_KEY) ?? ''
+    // Older builds stored the unlock secret in localStorage (plaintext, on
+    // disk, forever). Move it into this window's sessionStorage and delete the
+    // persistent copy.
+    const legacy = localStorage.getItem(PASS_KEY)
+    if (legacy) {
+      sessionStorage.setItem(PASS_KEY, legacy)
+      localStorage.removeItem(PASS_KEY)
+    }
+    return sessionStorage.getItem(PASS_KEY) ?? ''
   } catch {
     return ''
   }
 }
 
-/** Local cache mirrors DB so UI stays snappy when host is briefly down. */
+/**
+ * Local cache mirrors DB so UI stays snappy when host is briefly down.
+ *
+ * The passphrase goes to sessionStorage only: the authoritative copy is the
+ * host's meta.sqlite, and a webview localStorage entry is plaintext on disk.
+ */
 function writeLocalCache(nextProfile: SshRemoteProfile, nextPass: string) {
   try {
     localStorage.setItem(PROFILE_KEY, JSON.stringify(nextProfile))
-    sessionStorage.removeItem(PASS_KEY)
-    if (nextPass) localStorage.setItem(PASS_KEY, nextPass)
-    else localStorage.removeItem(PASS_KEY)
+    localStorage.removeItem(PASS_KEY)
+    if (nextPass) sessionStorage.setItem(PASS_KEY, nextPass)
+    else sessionStorage.removeItem(PASS_KEY)
   } catch {
-    /* ignore */
+    pushNotice('storage', '本地存储写入失败：SSH 配置可能不会保留，请检查磁盘空间或隐私模式。')
   }
 }
 
