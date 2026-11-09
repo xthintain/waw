@@ -47,11 +47,15 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('正文结构')
     expect(p).toContain('结论先行')
     expect(p).toContain('只用两级标题')
+    expect(p).toContain('一层列表')
     expect(p).toContain('段落之间空一行')
     expect(p).toContain('不要用 ASCII 箭头画图')
     // Actionable and checkable, not aesthetic: claims carry evidence, risks are
     // never dropped for brevity.
     expect(p).toContain('风险、假设与未验证项单独写')
+    // The old prose rules were replaced, not layered over: none may survive.
+    expect(p).not.toContain('一段一意')
+    expect(p).not.toContain('骨架：')
     // The terminal cannot draw tables, so the contract says so — ONCE. It used to
     // appear in both the render hints and the layout rules, which is two lines of
     // prompt saying one thing.
@@ -81,6 +85,10 @@ describe('buildSystemPrompt', () => {
       expect(p).toContain('三要素')
       expect(p).toContain('版式只作用于最终总结')
       expect(p).toContain('版式只管语气与篇幅')
+      // Emoji policy is shared: off by default, the cute style is the scoped
+      // exception — it used to be duplicated in RENDER_HINTS.
+      expect(p).toContain('不用 emoji 做装饰')
+      expect(p).toContain('可爱：每节最多一个')
     }
   })
 
@@ -220,9 +228,8 @@ describe('render hints ↔ annotate contract', () => {
     // The limits are what stop the decoration from burying the answer.
     expect(text).toContain('一次回答最多一个提醒块')
     expect(text).toContain('一次最多一根')
-    expect(text).toContain('不要嵌套')
-    expect(text).toContain('默认不用 emoji 做装饰')
-    // The one exception is scoped to the cute layout, not a free pass.
-    expect(text).toContain('可爱版式允许每节最多一个')
+    // Structure/emoji limits live in BODY_LAYOUT_RULES and the style layer;
+    // keeping a second copy here was the duplication this test used to pin.
+    expect(text).toContain('工具行图标由界面按工具类别自动生成')
   })
 })

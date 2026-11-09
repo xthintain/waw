@@ -24,13 +24,23 @@ describe('body layout contract', () => {
       '证据',
       '风险',
       '标题最多三级',
-      '一段一意',
+      '段间空一行',
       '表格',
       'mermaid',
       '来源',
     ]) {
       expect(BODY_LAYOUT_RULES).toContain(rule)
     }
+  })
+
+  it('replaced the legacy prose rules instead of stacking new ones', () => {
+    // The old prompt carried a paragraph-rhythm rule, a fixed chapter order and
+    // a written-out list example; the actionable rewrite must not leave them
+    // behind as a second, conflicting set.
+    expect(BODY_LAYOUT_RULES).not.toContain('一段一意')
+    expect(BODY_LAYOUT_RULES).not.toContain('章节顺序固定')
+    expect(BODY_LAYOUT_RULES).not.toContain('导语')
+    expect(AGENT_SYSTEM_PROMPT).not.toContain('我具备以下能力')
   })
 
   // The layout is for the closing note only. A model that starts reporting

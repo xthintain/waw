@@ -36,6 +36,10 @@ describe('buildAgentSystemPrompt', () => {
     // base 里就有，因此工作流绑定模板 / 子 agent / 远端走同一份 base 时都不会丢。
     expect(AGENT_SYSTEM_PROMPT).toContain(STAGE_METHOD_RULES)
     expect(prompt).toContain('## 方法与阶段（必须遵守）')
+    // Planning is a judgement here too: the old unconditional "plan first for
+    // any goal or edit" contradicts the TUI rule and must be gone.
+    expect(AGENT_SYSTEM_PROMPT).toContain('问答、查询或一步改动直接做')
+    expect(AGENT_SYSTEM_PROMPT).not.toContain('任何目标或修改，先')
     expect(prompt).toContain('`skill::read { id }`')
     expect(prompt).toContain('## 技能书（skill::read）')
     expect(prompt).toContain('`waw-stage-locate`')
