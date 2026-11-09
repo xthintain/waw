@@ -189,7 +189,14 @@ export class TimelineService {
       await this.assertNoLiveRuns(root)
 
       const commitId = input.commitId
-      const sessionId = (await bindingFor(this.deps.configDir, root, commitId)) ?? newSessionId()
+      // The caller's `location` alone was trusted, so a request that named one
+      // project could restore (i.e. overwrite the files of) another. Tie both
+      // the project id and the node's bound conversation to the resolved root
+      // before the working tree is touched.
+      await this.assertRestoreTarget(root, input.projectId)
+      const boundSession = await bindingFor(this.deps.configDir, root, commitId)
+      if (boundSession) this.assertSessionBelongs(boundSession, root)
+      const sessionId = boundSession ?? newSessionId()
 
       // The floor to fall back to: the whole session as it is now, or nothing
       // if this node has never had a conversation file.
@@ -344,6 +351,41 @@ export class TimelineService {
     }
     if (webSagaPresent(root)) {
       throw new TimelineConflict('网页端正在回溯这个项目，等它完成后再用桌面时间线')
+    }
+  }
+
+  /**
+   * A restore may only target the project the caller named.
+   *
+   * `location` is a plain path from the request, and a stale sidebar selection
+   * (or a confused client) could name one project while restoring another.
+   * The project id is the durable statement of where its files live, so the two
+   * must resolve to the same root before the working tree is touched.
+   */
+  private async assertRestoreTarget(root: string, projectId?: string): Promise<void> {
+    if (!projectId) return
+    const { listMetaProjects } = await import('../../local/meta-db.js')
+    const project = listMetaProjects(this.deps.configDir).find((row) => row.id === projectId)
+    if (!project) throw new Error('项目不存在')
+    if (project.kind === 'remote') throw new Error('远端项目没有本机时间线')
+    // The default project has no location: its sessions live at the host cwd,
+    // which `rootOf` already resolved.
+    if (!project.location) return
+    const resolved = await resolveTreeRoot(project.location)
+    if ('error' in resolved) throw new Error(resolved.error)
+    if (!samePath(resolved.root, root)) throw new Error('项目位置与时间线不一致')
+  }
+
+  /**
+   * A node's conversation must not be pulled into another project: restore
+   * replaces files AND the transcript, so a conversation bound elsewhere would
+   * send every later tool call into the wrong directory.
+   */
+  private assertSessionBelongs(sessionId: string, root: string): void {
+    const bound = getSessionWorkspace(sessionId)
+    if (bound?.kind === 'remote') throw new Error('这个节点绑定的是远端会话')
+    if (bound?.kind === 'local' && !samePath(bound.root, root)) {
+      throw new Error('这个节点绑定的会话属于另一个项目')
     }
   }
 

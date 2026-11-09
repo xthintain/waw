@@ -76,6 +76,53 @@ StartupNotify=true
 StartupWMClass=${APP_NAME}
 EOF
 
+# ---- self-contained host bundle (A-03) ------------------------------------
+# The binary alone is a shell: it needs the TUI host. Install a compiled bundle
+# next to it (plain node + production node_modules) so moving the repo, clearing
+# node_modules or copying the binary to another machine still works.
+HOST_BUNDLE="${WAW_HOST_BUNDLE_DIR:-$HOME/.local/share/waw/host}"
+if [[ "${WAW_SKIP_HOST_BUNDLE:-0}" != "1" ]]; then
+  if command -v node >/dev/null 2>&1 && command -v pnpm >/dev/null 2>&1; then
+    if ! node "$ROOT/scripts/pack-tui-host.mjs" "$HOST_BUNDLE"; then
+      echo "warning: host bundle failed; the installed binary will fall back to the source tree" >&2
+    fi
+  else
+    echo "warning: node/pnpm not found; skipping host bundle (binary falls back to the source tree)" >&2
+  fi
+fi
+
+# bdy-core is checked at packaging time by `tauri:build`; say it here too, so a
+# missing Go binary is a visible warning rather than a half-empty app later.
+BDY_CORE="$ROOT/../../native/bdy-core/dist/bdy-core"
+if [[ ! -x "$BDY_CORE" ]]; then
+  if [[ "${OS:-}" == "Windows_NT" ]]; then
+    echo "warning: bdy-core not built; project timeline stays hidden (pnpm build:bdy-core:win)" >&2
+  else
+    echo "warning: bdy-core not built; project timeline stays hidden (pnpm build:bdy-core)" >&2
+  fi
+fi
+
+# Install manifest (F-02): what was installed, from which commit, and the hash
+# to compare against when a later bug report says "I already reinstalled".
+VERSION="$(node -e "process.stdout.write(require('$ROOT/src-tauri/tauri.conf.json').version)" 2>/dev/null || echo unknown)"
+COMMIT="$(git -C "$ROOT/../.." rev-parse --short HEAD 2>/dev/null || echo unknown)"
+SHA="$(sha256sum "$HOME/.local/bin/${APP_NAME}" | cut -d' ' -f1)"
+BUNDLE_STAMP="$(cat "$HOST_BUNDLE/host-bundle.json" 2>/dev/null || echo '{}')"
+mkdir -p "$HOME/.local/share/waw"
+node - "$VERSION" "$COMMIT" "$SHA" "$BUNDLE_STAMP" >"$HOME/.local/share/waw/install.json" <<'NODE'
+const [version, commit, sha256, bundleJson] = process.argv.slice(2)
+const bundle = (() => {
+  try { return JSON.parse(bundleJson) } catch { return null }
+})()
+process.stdout.write(
+  JSON.stringify(
+    { version, commit, sha256, installedAt: new Date().toISOString(), hostBundle: bundle },
+    null,
+    2,
+  ) + '\n',
+)
+NODE
+
 # Refresh icon / desktop caches when tools exist
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
@@ -85,5 +132,8 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 
 echo "installed: $HOME/.local/bin/${APP_NAME}"
+echo "version:   ${VERSION} (${COMMIT}) sha256 ${SHA:0:12}"
+echo "host:      ${HOST_BUNDLE} $( [[ -f "$HOST_BUNDLE/host-bundle.json" ]] && echo '(bundled)' || echo '(source tree fallback)')"
+echo "manifest:  $HOME/.local/share/waw/install.json"
 echo "desktop:   $DESKTOP_FILE"
 echo "icons:     hicolor/*/apps/{${APP_NAME},${APP_ID}}.png"

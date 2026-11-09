@@ -9,7 +9,12 @@
  * `null`/absent = follow the global pointer. Keeping that distinction lets old
  * sessions (and new ones before the user picks anything) inherit the current
  * selection instead of freezing on a stale model.
+ *
+ * The host's `meta.sqlite` is the durable copy; localStorage is only the cache
+ * for the browser-only workflow (see `lib/host-state.ts`).
  */
+import { readHostState, writeHostState } from '../lib/host-state'
+
 const STORAGE_KEY = 'waw:desktop:session-models'
 
 type ModelMap = Record<string, string>
@@ -33,6 +38,36 @@ function read(): ModelMap {
   }
 }
 
+function normalize(raw: unknown): ModelMap {
+  const map: ModelMap = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return map
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === 'string' && value.trim()) map[id] = value
+  }
+  return map
+}
+
+/**
+ * Adopt the host's per-session bindings (and push this browser's on first run
+ * after the migration — the host has no copy yet).
+ */
+export async function hydrateSessionModelsFromHost(): Promise<void> {
+  const fromHost = await readHostState<ModelMap>(STORAGE_KEY)
+  if (fromHost && typeof fromHost === 'object' && !Array.isArray(fromHost)) {
+    cache = normalize(fromHost)
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(cache))
+      }
+    } catch {
+      /* the host is now the durable copy */
+    }
+    return
+  }
+  const current = read()
+  if (Object.keys(current).length > 0) void writeHostState(STORAGE_KEY, current)
+}
+
 function write(map: ModelMap): void {
   cache = map
   try {
@@ -42,6 +77,7 @@ function write(map: ModelMap): void {
   } catch {
     // Storage unavailable: the in-memory map still keeps this session consistent.
   }
+  void writeHostState(STORAGE_KEY, map)
 }
 
 export function getSessionModel(sessionId: string): string | null {

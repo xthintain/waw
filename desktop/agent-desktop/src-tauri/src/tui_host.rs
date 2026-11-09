@@ -1,22 +1,27 @@
 /**
  * TUI-host supervisor for the desktop shell.
  *
- * The host is a Node process (`pnpm --filter @waw/tui host`) rather than a
- * bundled sidecar, so the desktop can only start it when it can find this
- * repository. Resolution order:
+ * The host is a Node process rather than a bundled sidecar. A self-contained
+ * bundle (compiled `dist` + production `node_modules`, installed by
+ * `scripts/install-local.sh`) is preferred, so an installed binary keeps
+ * working after the repository moves. The source tree is the build-time
+ * fallback. Resolution order:
  *
- *   1. `WAW_REPO_ROOT`
- *   2. `~/.config/waw/desktop.json` → `{ "repoRoot": "/path/to/web-agent" }`
- *   3. the compile-time repository path (the local build tree)
- *   4. walking up from the executable (dev build under `target/release`)
+ *   1. `WAW_HOST_BUNDLE`
+ *   2. `~/.local/share/waw/host` (the installed bundle)
+ *   3. `WAW_REPO_ROOT`
+ *   4. `~/.config/waw/desktop.json` → `{ "repoRoot": "/path/to/web-agent" }`
+ *   5. the compile-time repository path (the local build tree)
+ *   6. walking up from the executable (dev build under `target/release`)
  *
  * Lifecycle is owned by the app:
  *   - launch: spawn it if :5191 is quiet, otherwise ADOPT the host that is
  *     already there (a leftover from a previous instance, not someone else's
  *     service — the port belongs to this app);
- *   - quit: terminate whatever we own. Adopted hosts are killed by pid,
- *     spawned ones by process group, so a wrapper (pnpm → node) cannot leave
- *     the real host behind.
+ *   - quit: ask the host to dispose in-process (POST /shutdown), then, if it is
+ *     still alive, terminate whatever we own: adopted hosts by pid, spawned
+ *     ones by process group, so a wrapper (pnpm → node) cannot leave the real
+ *     host behind.
  */
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -222,6 +227,30 @@ fn repo_root() -> Option<PathBuf> {
     .or_else(executable_repo_root)
 }
 
+/**
+ * A self-contained host: compiled entry + production `node_modules` + the
+ * workspace packages it imports, produced by
+ * `desktop/agent-desktop/scripts/pack-tui-host.mjs` and installed by
+ * `scripts/install-local.sh`. It is preferred over the source tree so a copied
+ * `WAW` binary keeps working after the repo moves or node_modules is cleaned.
+ */
+fn is_host_bundle(path: &Path) -> bool {
+  path.join("package.json").is_file()
+    && path.join("dist/host/http-host-entry.js").is_file()
+    && path.join("node_modules").is_dir()
+}
+
+fn host_bundle() -> Option<PathBuf> {
+  if let Some(raw) = std::env::var_os("WAW_HOST_BUNDLE") {
+    let path = PathBuf::from(raw);
+    if is_host_bundle(&path) {
+      return Some(path);
+    }
+  }
+  let path = dirs::data_dir()?.join("waw/host");
+  is_host_bundle(&path).then_some(path)
+}
+
 fn log_file() -> Option<File> {
   let dir = dirs::state_dir().or_else(dirs::data_local_dir)?.join("waw");
   fs::create_dir_all(&dir).ok()?;
@@ -277,13 +306,65 @@ fn find_node() -> PathBuf {
   PathBuf::from(if cfg!(windows) { "node.exe" } else { "node" })
 }
 
-fn spawn_host(root: &Path) -> std::io::Result<Child> {
+/** The single Node process we own: process group, port, stdio and log. */
+fn finish_command(mut command: Command) -> std::io::Result<Child> {
+  // Its own process group: killing -pid also reaches anything Node spawns,
+  // and a wrapper can no longer survive the app.
+  #[cfg(unix)]
+  {
+    use std::os::unix::process::CommandExt;
+    command.process_group(0);
+  }
+  // Pass the port explicitly: the shell may have picked it from desktop.json,
+  // and the host would otherwise fall back to 5191 and listen somewhere the
+  // shell never checks.
+  command.env("WAW_TUI_HOST_PORT", host_port().to_string());
+  command
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+  if let Some(file) = log_file() {
+    if let Ok(err) = file.try_clone() {
+      command.stdout(Stdio::from(file)).stderr(Stdio::from(err));
+    }
+  }
+  command.spawn()
+}
+
+fn spawn_bundle(bundle: &Path) -> std::io::Result<Child> {
+  // Compiled output + real node_modules: plain Node, no tsx, no source tree.
+  let mut command = Command::new(find_node());
+  command
+    .arg("dist/host/http-host-entry.js")
+    .current_dir(bundle);
+  finish_command(command)
+}
+
+fn spawn_host(root: Option<&Path>) -> std::io::Result<Child> {
+  if let Some(bundle) = host_bundle() {
+    return spawn_bundle(&bundle);
+  }
+  let Some(root) = root else {
+    return Err(std::io::Error::new(
+      std::io::ErrorKind::NotFound,
+      "host bundle and repo root are both missing",
+    ));
+  };
+  let compiled = root.join("tui/dist/host/http-host-entry.js");
+  // A debug build is a developer's checkout: run the sources so an edit takes
+  // effect without a rebuild. A release build prefers compiled output, which
+  // is what makes a checkout usable without the tsx devDependency.
+  if !cfg!(debug_assertions) && compiled.is_file() {
+    let mut command = Command::new(find_node());
+    command.arg("dist/host/http-host-entry.js").current_dir(root.join("tui"));
+    return finish_command(command);
+  }
   // Run the host as a SINGLE Node process. The tsx CLI re-spawns a child
   // node process, so killing the CLI leaves the real host orphaned. Using
   // tsx's preflight/loader hooks keeps the host in the process we own.
   let preflight = root.join("tui/node_modules/tsx/dist/preflight.cjs");
   let loader = root.join("tui/node_modules/tsx/dist/loader.mjs");
-  let mut command = if preflight.is_file() && loader.is_file() {
+  let command = if preflight.is_file() && loader.is_file() {
     let loader_path = loader.to_string_lossy().replace('\\', "/");
     let loader_url = if loader_path.starts_with('/') {
       format!("file://{loader_path}")
@@ -316,27 +397,7 @@ fn spawn_host(root: &Path) -> std::io::Result<Child> {
       command
     }
   };
-  // Its own process group: killing -pid also reaches anything Node spawns,
-  // and a wrapper can no longer survive the app.
-  #[cfg(unix)]
-  {
-    use std::os::unix::process::CommandExt;
-    command.process_group(0);
-  }
-  // Pass the port explicitly: the shell may have picked it from desktop.json,
-  // and the host would otherwise fall back to 5191 and listen somewhere the
-  // shell never checks.
-  command.env("WAW_TUI_HOST_PORT", host_port().to_string());
-  command
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-  if let Some(file) = log_file() {
-    if let Ok(err) = file.try_clone() {
-      command.stdout(Stdio::from(file)).stderr(Stdio::from(err));
-    }
-  }
-  command.spawn()
+  finish_command(command)
 }
 
 fn store(app: &AppHandle, handle: HostHandle) {
@@ -399,12 +460,15 @@ pub fn ensure_running(app: &AppHandle) {
     adopt(app);
     return;
   }
-  let Some(root) = repo_root() else {
-    note("repo root not found; set WAW_REPO_ROOT");
+  // A bundle (installed by scripts/install-local.sh) is enough on its own; the
+  // repo is only the build-time fallback.
+  let root = repo_root();
+  if host_bundle().is_none() && root.is_none() {
+    note("no host bundle and no repo root; run desktop/agent-desktop/scripts/install-local.sh (or set WAW_REPO_ROOT)");
     return;
-  };
+  }
 
-  let mut child = match spawn_host(&root) {
+  let mut child = match spawn_host(root.as_deref()) {
     Ok(child) => child,
     Err(err) => {
       note(&format!("spawn failed: {err}"));
@@ -490,7 +554,38 @@ fn wait_dead(pid: u32, timeout: Duration) -> bool {
   !process_alive(pid)
 }
 
+/**
+ * Ask the host to stop itself (and dispose its children in process order).
+ *
+ * An adopted host may not lead its own process group (started by hand with
+ * `pnpm --filter @waw/tui host`), so a group signal cannot reach bdy-core, MCP
+ * servers or detached jobs. Only the host can reap them. A host that predates
+ * this route answers 404; the caller then falls back to signals.
+ */
+fn request_shutdown(pid: u32) {
+  if health().map(|h| h.pid) != Some(pid) {
+    return;
+  }
+  let Ok(mut stream) =
+    TcpStream::connect_timeout(&addr(), Duration::from_millis(400))
+  else {
+    return;
+  };
+  let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
+  let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+  let request = "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+  if stream.write_all(request.as_bytes()).is_err() {
+    return;
+  }
+  let mut buf = [0u8; 64];
+  let _ = stream.read(&mut buf);
+}
+
 fn terminate_pid(pid: u32) {
+  request_shutdown(pid);
+  if wait_dead(pid, TERM_GRACE) {
+    return;
+  }
   #[cfg(unix)]
   {
     signal(pid as i32, libc::SIGTERM);
@@ -509,6 +604,16 @@ fn terminate_pid(pid: u32) {
 
 fn terminate_child(mut child: Child) {
   let pid = child.id();
+  request_shutdown(pid);
+  // Give the graceful path the same budget the signal path gets. `Child` must
+  // reap (a zombie still answers kill(pid, 0), so `wait_dead` cannot be used).
+  let graceful = Instant::now() + TERM_GRACE;
+  while Instant::now() < graceful {
+    if let Ok(Some(_)) = child.try_wait() {
+      return;
+    }
+    std::thread::sleep(Duration::from_millis(40));
+  }
   #[cfg(unix)]
   {
     signal(pid as i32, libc::SIGTERM);

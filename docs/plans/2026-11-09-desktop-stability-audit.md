@@ -387,13 +387,27 @@
 
 ### 未改（原因）
 
-- **A-03 自包含产物**：需要把宿主与 node_modules 一起打包/定位，属于发布形态改造，不是单点修补。
-- **A-10 接管的宿主不是进程组组长**：无法可靠取得其子进程集合；现在先 TERM 整进程，宿主自己的 `dispose` 负责回收子进程。
-- **C-01/C-06 模型目录与会话绑定留在 webview**：迁到宿主需要新的持久化与接口，单独排期。
-- **E-01/E-05/G-03 插件协议握手与 CSP**：drop-in 插件走动态 `import(http://…)`，收紧 CSP 前需要能力授权/白名单设计。
-- **B-05/B-07/B-08、C-08、D-04/D-06、F-01/F-02/F-04**：P2/P3 或设计取舍，留待后续。
+无。第二批补齐了首轮留下的全部条目（见下）。
+
+### 第二批整改（2026-11-09，补齐首轮“未改”项）
+
+- **A-03 自包含产物**：新增 `desktop/agent-desktop/scripts/pack-tui-host.mjs`，产出 `~/.local/share/waw/host`（编译后的 `dist` + 生产 `node_modules` + 本地 workspace 包 + `host-bundle.json` 版本戳），并在打包内做一次真实 `/health` 冒烟和依赖解析检查。`tui_host.rs` 先找 `WAW_HOST_BUNDLE`，再找 `~/.local/share/waw/host`，最后才回退源码树；release 构建优先跑 `tui/dist/host/http-host-entry.js`（普通 `node`，不再依赖 tsx）。`install-local.sh` 默认安装该 bundle，失败只告警（仍可回退源码树）。
+- **A-10 接管的宿主子进程**：宿主新增 `POST /shutdown`（仅 loopback），按「会话 settle → bdy-core `stopAndWait` → 关闭 SSE → 退出」顺序收尾；supervisor 在发信号前先请求它，等 1.2s 再回退进程组信号。这样由 `pnpm --filter @waw/tui host` 手动启动、没有自己进程组的宿主也能回收 bdy-core/MCP/后台任务。
+- **B-05 `uncaughtException`**：仍然写 `host-errors.log`，随后走同一条受控退出（2.5s 上限，失败再强杀），由外壳的重试循环拉起干净进程；`unhandledRejection` 仅记录（多为 fire-and-forget 探测）。
+- **B-07 实例切换**：宿主 `/events` 支持 `after=-1`（只从现在开始）；前端在实例变化时用 `?after=-1` 重连，正文只由 `host_restarted` 的磁盘重载写入，消除两条通道同时改 transcript 的竞态。
+- **B-08 首屏顺序**：`/events` 先 await 全部快照（plan/goal/report、任务、metrics、context_stats），再按固定顺序一次性写出，并以 `{type:'host', bootstrap:'start'|'done'}` 包住这段快照；客户端类型同步补齐 `cursor`/`oldest`/`gap`/`bootstrap`。
+- **C-01/C-06 模型目录与会话绑定**：新增宿主 `GET/POST/DELETE /state`（loopback、key 白名单、值 ≤512 KiB），落在 `meta.sqlite` 的 `app_state` 表；模型目录和 `session-models` 启动时从宿主取（宿主优先），首次运行把 localStorage 的旧值推上去，之后每次写入都镜像到宿主。清站点数据/换 origin/重装壳不再丢 API Key。
+- **C-08 tok/s**：同一未提交缓冲内的 delta 间隔现在全部计入生成时间，只有 >30s 的停顿视为新 burst（工具/HITL 本来就会提交缓冲并重置计时）。旧 1.5s 截断会把慢模型的合法间隔丢掉，读数偏高。
+- **D-04 工作区绑定**：新增 `session_workspace` 表；宿主启动时 hydrate（日志 `hydrated N workspace binding(s)`），`setSessionWorkspace` 通过单一 persister 写入/删除，宿主重启后会话仍指向原项目。
+- **D-06 时间线校验**：`tree.restore` 现在要求 `projectId` 对应的项目目录与解析出的 root 一致，并拒绝“节点绑定的会话属于另一个项目/远端”的恢复；不匹配时在 `restorePrepare` 之前失败。
+- **E-01 插件握手**：两个运行时都暴露 `api.contract`（`waw-plugin/1`），宿主 `/plugin-files` 返回 `contract`；桌面发现不一致时跳过宿主插件文件并提示，而不是把文件当兼容版本执行。
+- **E-05/G-03 CSP**：`tauri.conf.json` 设置生产 CSP（`default/script/style/img/media/font/connect/worker/frame`），允许 `http://127.0.0.1:*` 以加载宿主插件与附件，`style-src 'unsafe-inline'` 供 React/插件主题；`devCsp` 另给 Vite/HMR 放宽。内联启动错误提示由 Tauri 构建期自动加 hash，无需 `'unsafe-inline'` 脚本。
+- **F-01/F-02/F-04**：新增 `tauri:build:bin`（`tauri build --no-bundle`）与 `pack:tui-host` 脚本；`install-local.sh` 写 `~/.local/share/waw/install.json`（版本、commit、二进制 sha256、宿主 bundle 版本戳）并打印；bdy-core 缺失时安装阶段即告警（时间线隐藏/网盘提示沿用运行时 503 说明）。
 
 ### 验证
 
-- `pnpm --filter @waw/tui typecheck`、`pnpm --filter @waw/tui test`（203 文件，1980 通过 / 4 跳过）；`pnpm --dir desktop/agent-desktop exec tsc --noEmit`、`pnpm --dir desktop/agent-desktop test`（426 通过）、`pnpm --dir desktop/agent-desktop build`；`mbx test --lib`（13 通过）。
-- 冒烟（临时端口 5299 与 5290/5291 预览）：`/health` 返回 `service/protocol/pid`；非白名单 Origin 403；白名单 Origin 反射 ACAO；OPTIONS 204；1.2 MB body 413；宿主后启动时页面自动从“TUI 宿主未响应”切到已连接，无需刷新（不刷新即可继续用，模型目录与侧栏数据随宿主就绪补上）；壁纸画廊的「哥特蔷薇」缩略图恢复显示。
+- `pnpm --filter @waw/tui typecheck`、`pnpm --filter @waw/tui test`（204 文件，1983 通过 / 4 跳过）；`pnpm --dir desktop/agent-desktop exec tsc --noEmit`、`pnpm --dir desktop/agent-desktop test`（430 通过）、`pnpm --dir desktop/agent-desktop build`；`mbx test --lib`（13 通过）。
+- 宿主 bundle：`node scripts/pack-tui-host.mjs /tmp/…` 产出 80 MB 目录并通过内置冒烟；用 `cd /tmp && TUI_CONFIG_DIR=… node dist/host/http-host-entry.js` 独立启动，`/health` 正常；`/plugin-files` 返回 `contract`；`/state` 写入后重启宿主仍可读；`POST /workspace` 后 `meta.sqlite` 出现 `session_workspace` 行，重启日志出现 `hydrated 1 workspace binding(s)`；`/events?after=-1` 返回 `bootstrap:start/done` 且无回放；`POST /shutdown` 后进程自行退出。
+- 桌面冒烟（临时宿主 5299 + Vite 5190）：宿主 `llm-hub` 被页面采纳并回写（`Host Model` 出现在模型选择器），清空 localStorage 再刷新仍从宿主恢复；`session-models` 写入宿主且清理失效会话。
+- CSP：用构建后的 `dist` + 与 Tauri 配置相同的 CSP 头（加 Tauri 构建期会计算的内联脚本 hash）在浏览器中加载，新标签页控制台零错误，页面正常渲染并连上宿主。
+- 前一批冒烟结论仍然成立（Origin 白名单、1.2 MB body 413、晚启动宿主自动接上、壁纸缩略图）。

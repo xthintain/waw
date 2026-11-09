@@ -91,6 +91,7 @@ import { handleTaskRoutes } from './task-routes.js'
 import { handleSchedulerRoutes } from './scheduler-routes.js'
 import { handleSpecRoutes } from './spec-routes.js'
 import { handleReportRoutes } from './report-routes.js'
+import { handleStateRoutes } from './state-routes.js'
 import { handleTreeRoutes } from './bdy/bdy-routes.js'
 import { handleNetdiskRoutes } from './bdy/bdy-netdisk-routes.js'
 import { TimelineService } from './bdy/bdy-timeline.js'
@@ -99,13 +100,24 @@ import { bdyCoreFor } from './bdy/bdy-core.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
 import type { Scheduler } from '../agent/scheduler.js'
 import type { SpecModuleApi } from '../plugins/spec/index.js'
-import { getRemoteWorkspace, localRootFor } from '../agent/session-workspace.js'
+import {
+  getRemoteWorkspace,
+  hydrateSessionWorkspaces,
+  localRootFor,
+  localWorkspace,
+  setWorkspacePersister,
+} from '../agent/session-workspace.js'
 import { bindRemoteStatusBroadcast, handleRemoteStatusRoutes } from './remote-status-routes.js'
 import { hydrateBridgePassphrase, loadRemoteBridge } from './bridge.js'
 import type { HostDeps } from './host-deps.js'
 import type { RemoteAgentHub } from '../remote/hub.js'
 import { loadConfig, repairPersistedProviders, type ConfigPatch } from '../config/index.js'
-import { syncMetaSessionsFromJsonl } from '../local/meta-db.js'
+import {
+  deleteWorkspaceBinding,
+  listWorkspaceBindings,
+  putWorkspaceBinding,
+  syncMetaSessionsFromJsonl,
+} from '../local/meta-db.js'
 import { repairStaleRuns } from '../local/history.js'
 
 const PORT = Number(process.env.WAW_TUI_HOST_PORT || 5191)
@@ -146,6 +158,55 @@ const sseClients = new Set<ServerResponse>()
  * it missed instead of starting from "now".
  */
 const hub = new EventHub()
+
+/**
+ * Workspace bindings must outlive a host restart. They used to live only in
+ * process memory, so re-opening a conversation after the shell restarted sent
+ * its tools back to the host's cwd — the files looked like they had vanished.
+ */
+function hydrateBindings(): void {
+  try {
+    const rows = listWorkspaceBindings(configDir).filter(
+      (row) => row.root && (row.kind === 'local' || Boolean(row.sshHost)),
+    )
+    const loaded = hydrateSessionWorkspaces(
+      rows.map((row) => ({
+        sessionId: row.sessionId,
+        binding:
+          row.kind === 'remote'
+            ? { kind: 'remote' as const, sshHost: String(row.sshHost), root: row.root }
+            : localWorkspace(row.root),
+      })),
+    )
+    if (loaded > 0) {
+      process.stderr.write(`[tui-host] hydrated ${loaded} workspace binding(s)\n`)
+    }
+  } catch (err) {
+    process.stderr.write(
+      `[tui-host] workspace bindings skipped: ${err instanceof Error ? err.message : String(err)}\n`,
+    )
+  }
+  setWorkspacePersister((sessionId, next) => {
+    try {
+      if (!next) {
+        deleteWorkspaceBinding(configDir, sessionId)
+        return
+      }
+      putWorkspaceBinding(configDir, {
+        sessionId,
+        kind: next.kind,
+        root: next.root,
+        sshHost: next.kind === 'remote' ? next.sshHost : null,
+        updatedAt: Date.now(),
+      })
+    } catch (err) {
+      process.stderr.write(
+        `[tui-host] workspace binding not saved: ${err instanceof Error ? err.message : String(err)}\n`,
+      )
+    }
+  })
+}
+hydrateBindings()
 
 function writeSse(res: ServerResponse, event: unknown, seq?: number): void {
   res.write(`${seq === undefined ? '' : `id: ${seq}\n`}data: ${JSON.stringify(event)}\n\n`)
@@ -207,6 +268,26 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (req.method === 'OPTIONS') {
     res.writeHead(204)
     res.end()
+    return
+  }
+
+  // Desktop-owned durable state (model catalog, session model bindings) does
+  // not depend on the kernel or plugins booting, so it answers before
+  // `session.ready`: a slow plugin start must not hide the user's models.
+  if (await handleStateRoutes(req, res, url, { configDir, loopback: isLoopback(req) })) {
+    return
+  }
+
+  // A supervised stop request. The shell asks for this before sending signals
+  // so the host can dispose children (bdy-core, MCP servers, shell jobs) in
+  // process order instead of leaving them to a process-group kill.
+  if (req.method === 'POST' && path === '/shutdown') {
+    if (!isLoopback(req)) {
+      sendJson(res, 403, { ok: false, message: 'loopback only' })
+      return
+    }
+    sendJson(res, 202, { ok: true, stopping: true })
+    setTimeout(() => void shutdown('requested'), 20)
     return
   }
 
@@ -417,22 +498,55 @@ server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EADDRINUSE') process.exit(1)
 })
 
-const shutdown = () => {
-  void session.dispose().finally(() => {
-    server.close(() => process.exit(0))
-  })
-}
-process.on('SIGINT', shutdown)
-process.on('SIGTERM', shutdown)
+/** How long a stop may spend flushing a turn to disk before we exit anyway. */
+const EXIT_FLUSH_MS = 2_500
+
+let shuttingDown = false
 
 /**
- * Keep the host serving when an error escapes its owner.
- *
- * One event loop serves every conversation: Node's default "uncaught" exit
- * would kill runs that were healthy, and the desktop would keep their
- * `Running` indicator because no terminal event can arrive from a dead
- * process. Record the fault and carry on — a stream/plugin failure leaves the
- * rest of the host usable, and the next run starts on a working process.
+ * Ordered stop: conversations first (their 400ms debounce must flush), then
+ * the Go child, then the sockets. The old version only disposed the session,
+ * so an adopted host left bdy-core and MCP children behind for the shell to
+ * kill from the outside — which a process-group signal cannot always reach.
+ */
+function shutdown(reason: string, code = 0): void {
+  if (shuttingDown) return
+  shuttingDown = true
+  process.stderr.write(`[tui-host] shutting down (${reason})\n`)
+  const force = setTimeout(() => process.exit(code), EXIT_FLUSH_MS)
+  force.unref()
+  void (async () => {
+    try {
+      await session.dispose()
+    } catch (err) {
+      recordHostFault('dispose', err)
+    }
+    try {
+      await bdyCore.stopAndWait()
+    } catch {
+      /* never started, or already gone */
+    }
+  })().finally(() => {
+    // SSE responses are active connections: server.close() waits for them, so
+    // end them or a quit with the window's event stream open would hang until
+    // the shell's SIGKILL.
+    for (const client of sseClients) {
+      try {
+        client.end()
+      } catch {
+        /* already gone */
+      }
+    }
+    sseClients.clear()
+    server.close(() => process.exit(code))
+  })
+}
+process.on('SIGINT', () => shutdown('SIGINT'))
+process.on('SIGTERM', () => shutdown('SIGTERM'))
+
+/**
+ * Record a fault in `host-errors.log` (the desktop surfaces the file, but a
+ * user should not have to read it to notice a bad process).
  */
 function recordHostFault(kind: string, err: unknown): void {
   const detail = err instanceof Error ? (err.stack ?? err.message) : String(err)
@@ -443,5 +557,20 @@ function recordHostFault(kind: string, err: unknown): void {
     'utf8',
   ).catch(() => undefined)
 }
-process.on('uncaughtException', (err) => recordHostFault('uncaughtException', err))
+
+/**
+ * An escaped exception leaves the process half-broken: a run's `finally` may
+ * not have run, a lock or a partial write may be left behind, and the desktop
+ * cannot tell "still working" from "wedged" because no terminal event can
+ * arrive. The shell retries a dead host, so exit cleanly: a fresh process is
+ * strictly better than one serving corrupted state. (Unhandled rejections are
+ * only recorded — they routinely come from fire-and-forget probes.)
+ */
+function fatal(kind: string, err: unknown): void {
+  recordHostFault(kind, err)
+  shutdown(kind, 1)
+  const hardStop = setTimeout(() => process.exit(1), EXIT_FLUSH_MS + 500)
+  hardStop.unref()
+}
+process.on('uncaughtException', (err) => fatal('uncaughtException', err))
 process.on('unhandledRejection', (reason) => recordHostFault('unhandledRejection', reason))

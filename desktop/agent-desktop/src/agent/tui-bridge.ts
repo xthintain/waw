@@ -317,7 +317,14 @@ export function connectTuiHost(): boolean {
   // Resume from the last frame applied (`?after=`), so a reconnect heals the
   // transcript instead of replaying the whole ring: the replay re-appends blocks
   // the shell already has.
-  const url = cursor > 0 ? `${base}/events?after=${cursor}` : `${base}/events`
+  // `-1` is the instance-switch case: subscribe from now, no replay, because
+  // the body reload is the sole writer of the transcript at that moment.
+  const url =
+    cursor === -1
+      ? `${base}/events?after=-1`
+      : cursor > 0
+        ? `${base}/events?after=${cursor}`
+        : `${base}/events`
   const es = new EventSource(url)
   source = es
   streamInstance = null
@@ -342,12 +349,15 @@ export function connectTuiHost(): boolean {
         for (const l of listeners) l.onEvent?.({ type: 'stream_gap' })
       }
       if (event.type === 'host' && event.instance) {
-        // Another process numbers its frames from 1 again. Keeping this cursor
-        // would ask it for frames above a sequence it will never reach, i.e.
-        // silence; drop it and take the full replay once.
+        // Another process numbers its frames from 1 again. Replaying its whole
+        // buffer would race the `host_restarted` body reload: both would write
+        // the same turn into the transcript, and the React commit order decides
+        // whether it doubles or disappears. Ask the new process for frames from
+        // now on and let disk be the only source of history (`after=-1`).
         if (cursorInstance && cursorInstance !== event.instance && cursor > 0) {
-          cursor = 0
+          cursor = -1
           cursorInstance = event.instance
+          streamInstance = event.instance
           forceReconnect()
           return
         }

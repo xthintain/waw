@@ -254,9 +254,20 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
   /**
    * Liveness/ping frame. `gap` means the requested cursor was older than the
    * ring's oldest frame, so the replay is not continuous with what the page
-   * already applied.
+   * already applied. `cursor` is the sequence to resume from. `bootstrap`
+   * brackets the first screen the host sends on a new connection: `start`
+   * precedes metrics/plan/goal/tasks snapshots, `done` follows them, so the
+   * client never has to guess whether the snapshot is complete.
    */
-  | { type: 'host'; state: string; instance?: string; gap?: boolean; oldest?: number }
+  | {
+      type: 'host'
+      state: string
+      instance?: string
+      gap?: boolean
+      oldest?: number
+      cursor?: number
+      bootstrap?: 'start' | 'done'
+    }
   /**
    * The host process this client was talking to is gone.
    *

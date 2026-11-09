@@ -43,9 +43,14 @@ import {
   syncActiveReasoningToHost,
 } from '../agent/tui-llm-sync'
 
-import { getSessionModel, pruneSessionModels, setSessionModel } from '../llm/session-models'
+import {
+  getSessionModel,
+  hydrateSessionModelsFromHost,
+  pruneSessionModels,
+  setSessionModel,
+} from '../llm/session-models'
 import { getSessionReasoning } from '../llm/session-reasoning'
-import { activateModel, getLlmHub } from '../llm/store'
+import { activateModel, getLlmHub, hydrateLlmHubFromHost } from '../llm/store'
 import { buildCommands, isBareKey, matchesEvent } from '../command/registry'
 import { emptySession } from '../fixtures'
 
@@ -304,6 +309,12 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       }
       if (cancelled) return
       setHostStatus({ phase: 'connected', attempt, message: undefined })
+
+      // The catalog and per-session model bindings are durable on the host now;
+      // adopt them before the stream starts so restored runs resolve the same
+      // model the user picked (localStorage remains the browser-mode cache).
+      await Promise.all([hydrateLlmHubFromHost(), hydrateSessionModelsFromHost()])
+      if (cancelled) return
 
       tuiLiveRef.current = true
       connectTuiHost()

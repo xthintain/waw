@@ -8,7 +8,27 @@
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+// `node:sqlite` is a builtin Vite cannot load here. The restore-target check
+// only reads the project list, so a small in-memory stand-in is enough.
+const { metaProjects } = vi.hoisted(() => ({
+  metaProjects: [] as Array<{
+    id: string
+    name: string
+    kind: 'local' | 'remote'
+    location: string
+    pinned: boolean
+    archived: boolean
+    createdAt: number
+  }>,
+}))
+vi.mock('../../local/meta-db.js', () => ({
+  listMetaProjects: () => metaProjects,
+  patchMetaSession: () => undefined,
+  upsertMetaProject: (project: (typeof metaProjects)[number]) => {
+    metaProjects.push(project)
+  },
+}))
 import type { Feed } from '../../feed/types.js'
 import type { SessionFile } from '../../local/history.js'
 import {
@@ -141,6 +161,7 @@ async function tempRoot(): Promise<string> {
 
 beforeEach(() => {
   clearSessionWorkspaces()
+  metaProjects.length = 0
 })
 
 describe('TimelineService.snapshot', () => {
@@ -283,6 +304,46 @@ describe('TimelineService.restore', () => {
     )
     expect(calls).toContain('abort')
     expect(calls).not.toContain('commit')
+  })
+
+  it('refuses a project id whose directory is not the restore target', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const elsewhere = await tempRoot()
+    metaProjects.push({
+      id: 'p-other',
+      name: 'other',
+      kind: 'local',
+      location: elsewhere,
+      pinned: false,
+      archived: false,
+      createdAt: 1,
+    })
+    const { feed } = fakeFeed()
+    const { service, calls } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    // `location` alone used to be trusted, so a stale selection could restore
+    // one project's files under another's claim.
+    await expect(
+      timeline.restore({ location: root, commitId: 'c1', projectId: 'p-other' }),
+    ).rejects.toThrow(/项目位置与时间线不一致/)
+    expect(calls).not.toContain('prepare')
+  })
+
+  it('refuses a node whose conversation is bound to another project', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    await bindNode(configDir, root, 'c1', SESSION)
+    setSessionWorkspace(SESSION, localWorkspace('/tmp/another-project'))
+    const { feed } = fakeFeed()
+    const { service, calls } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    await expect(timeline.restore({ location: root, commitId: 'c1' })).rejects.toThrow(
+      /属于另一个项目/,
+    )
+    expect(calls).not.toContain('prepare')
   })
 
   it('refuses a node whose own conversation is running', async () => {

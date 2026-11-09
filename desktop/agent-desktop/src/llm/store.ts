@@ -17,6 +17,7 @@ import type {
 } from './types'
 import { DEFAULT_MODEL_CAPABILITIES } from './types'
 import { pushNotice } from '../lib/app-notice'
+import { readHostState, writeHostState } from '../lib/host-state'
 
 const STORAGE_KEY = 'waw:desktop:llm-hub'
 const listeners = new Set<() => void>()
@@ -158,6 +159,36 @@ function backupCorrupt(raw: string): void {
 
 let hub = typeof localStorage === 'undefined' ? emptyHub() : readRaw()
 
+/**
+ * Adopt the host's copy of the catalog.
+ *
+ * The host's `meta.sqlite` is the durable source of truth (it survives clearing
+ * site data, an origin change or a shell reinstall). On the first run after
+ * this migration the host has nothing, so push what localStorage holds. When
+ * neither exists, do nothing — an empty hub is a valid new install.
+ */
+export async function hydrateLlmHubFromHost(): Promise<void> {
+  const fromHost = await readHostState<DesktopLlmHub>(STORAGE_KEY)
+  if (
+    fromHost &&
+    fromHost.version === 1 &&
+    Array.isArray(fromHost.providers) &&
+    Array.isArray(fromHost.models)
+  ) {
+    hub = normalizeHub(fromHost)
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(hub))
+    } catch {
+      /* the host is now the durable copy */
+    }
+    emit()
+    return
+  }
+  if (hub.providers.length > 0 || hub.models.length > 0) {
+    void writeHostState(STORAGE_KEY, hub)
+  }
+}
+
 function write(next: DesktopLlmHub) {
   hub = next
   try {
@@ -168,6 +199,8 @@ function write(next: DesktopLlmHub) {
     // restart. Silently keeping it made "saved" settings disappear later.
     pushNotice('storage', '本地存储写入失败：设置可能不会保留，请检查磁盘空间或隐私模式。')
   }
+  // Mirror to the host as well: localStorage is a cache, not the record.
+  void writeHostState(STORAGE_KEY, next)
   emit()
 }
 

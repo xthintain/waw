@@ -55,9 +55,16 @@ pnpm --filter @waw/tui host       # 仅浏览器调试时需要：另开终端�
 pnpm dev                          # http://127.0.0.1:5190/（strictPort）；send 优先走 tui-host
 pnpm build                        # tsc --noEmit && vite build
 pnpm test                         # vitest run（src/**/*.test.ts，node 环境）
+pnpm tauri:build                  # 正式安装包（deb/rpm/appimage，check-bdy-core 先行）
+pnpm tauri:build:bin              # 只出本机二进制（--no-bundle），配合 install-local.sh
+pnpm pack:tui-host                # 重建自包含宿主 bundle → ~/.local/share/waw/host（可传目录）
 ```
 
-**TUI 宿主的生命周期归 Tauri 壳**（`src-tauri/src/tui_host.rs`）：启动时若 :5191 已在监听就**接管**该进程（先 `/health` 取 `instance` 里的 pid，再核 `/proc/<pid>/cmdline` 含 `http-host`，避免误杀复用 pid 的其他服务），否则自己 spawn 一个单 Node 进程（tsx preflight/loader，不走会被二次 spawn 的 tsx CLI）并等它就绪；退出（`RunEvent::Exit`）时按进程组 TERM → 1.2s → KILL，接管的宿主按 pid 同样处理。仓库根解析顺序：`WAW_REPO_ROOT` → `~/.config/waw/desktop.json` 的 `repoRoot` → 编译期路径 → 从可执行文件向上找；生命周期决策追加到 `~/.local/state/waw/tui-host.log`（`[supervisor]` 行）。因此**不要再为原生窗口手动起 host**；只有 `pnpm dev` 的浏览器模式没有壳来管进程。
+**TUI 宿主的生命周期归 Tauri 壳**（`src-tauri/src/tui_host.rs`）：启动时若 :5191 已在监听就**接管**该进程（先 `/health` 取 `instance` 里的 pid，再核 `/proc/<pid>/cmdline` 含 `http-host`，避免误杀复用 pid 的其他服务），否则自己 spawn 一个单 Node 进程并等它就绪；退出（`RunEvent::Exit`）时先 `POST /shutdown` 让宿主自己 dispose 会话与 bdy-core/MCP 子进程，1.2s 后再按进程组 TERM → KILL，接管的宿主按 pid 同样处理。仓库根解析顺序：`WAW_HOST_BUNDLE` → `~/.local/share/waw/host`（自包含 bundle）→ `WAW_REPO_ROOT` → `~/.config/waw/desktop.json` 的 `repoRoot` → 编译期路径 → 从可执行文件向上找；release 构建优先跑 `tui/dist/host/http-host-entry.js`，debug 构建才走 tsx 源码。生命周期决策追加到 `~/.local/state/waw/tui-host.log`（`[supervisor]` 行）。因此**不要再为原生窗口手动起 host**；只有 `pnpm dev` 的浏览器模式没有壳来管进程。
+
+**自包含宿主 bundle**：`scripts/pack-tui-host.mjs` 把编译后的 `tui/dist`、生产 `node_modules` 和本地 workspace 包（`shared-types`/`plan-core`/`llm-compat`）装进 `~/.local/share/waw/host`，附 `host-bundle.json` 版本戳，并在打包内实际启动一次 `/health` + 依赖解析检查。`scripts/install-local.sh` 默认调用它（`WAW_SKIP_HOST_BUNDLE=1` 可跳过），并写 `~/.local/share/waw/install.json`（版本/commit/二进制 sha256/bundle 版本）。因此 `~/.local/bin/WAW` 不再依赖仓库树；仓库搬家后重跑安装即可。仅本机调试二进制时用 `pnpm tauri:build:bin`（`tauri build --no-bundle`），正式安装包仍走 `pnpm tauri:build`。
+
+**桌面持久状态**：模型目录（含 API Key）与会话级模型绑定存在宿主 `meta.sqlite` 的 `app_state` 表（`GET/POST/DELETE /state`，loopback only），localStorage 只是浏览器模式的缓存；工作区绑定存 `session_workspace` 表，宿主启动时 hydrate。清站点数据/换 origin/重装壳不会丢这些值。插件两半通过 `api.contract = 'waw-plugin/1'` 与 `/plugin-files` 的 `contract` 字段握手，不一致时前端跳过宿主插件并提示。`tauri.conf.json` 已配置生产 CSP（允许 `http://127.0.0.1:*` 的宿主插件/附件与 `'unsafe-inline'` 样式），`devCsp` 另给 Vite 放宽；内联启动错误提示的 hash 由 Tauri 构建期自动注入。
 
 **图形兼容守卫**（`src-tauri/src/prefs.rs`）：WebKitGTK 2.54 的 DMABUF 渲染器在 NVIDIA + Wayland 上提交的 buffer 不带 acquire point，合成器回 `wp_linux_drm_syncobj_surface_v1 ... Missing acquire timeline`，GDK 随即以 `Error 71` abort（WebKit #324551，已在 main 修复、尚未进发行版；同现象 stemdeck#780）。**主要解法是 NVIDIA 官方的 `__NV_DISABLE_EXPLICIT_SYNC=1`**——上游确认它保留 DMA-BUF 渲染与 WebGL，只关掉显式同步；`main()` 在 NVIDIA + Wayland 且要开 DMABUF 时自动设置它（WebKit 升级到含 322671@main 的版本后可去掉）。`main()` 在创建 webview 前读 `desktop.json` 的 `webkitDmabuf`，其余守卫作为补充：
 

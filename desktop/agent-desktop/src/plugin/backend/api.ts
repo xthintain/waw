@@ -85,7 +85,16 @@ export interface PluginSettingsHandle {
   subscribe(listener: (values: Record<string, unknown>) => void): () => void
 }
 
+/**
+ * Must match `PLUGIN_API_CONTRACT` in `tui/src/plugin/api.ts`. The same
+ * `.plugin.mjs` runs in both runtimes; a mismatch is shown instead of silently
+ * loading a file the other half cannot honor.
+ */
+export const PLUGIN_API_CONTRACT = 'waw-plugin/1'
+
 export interface PluginApi {
+  /** The API identity, so a plugin can tell which runtime it is talking to. */
+  readonly contract: string
   /** The name this plugin was loaded from (its file, without the extension). */
   readonly name: string
   /** Which halves of the contract this process wires for real. */
@@ -225,6 +234,7 @@ export function createPluginApi(deps: {
   settings?: PluginSettingsHandle
 }): PluginApi {
   return {
+    contract: PLUGIN_API_CONTRACT,
     name: deps.name,
     capabilities: { ...DEFAULT_CAPS, ...deps.capabilities },
     ui: { ...ui, ...(deps.uiControl ?? EMPTY_UI_CONTROL) },

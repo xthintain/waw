@@ -1,6 +1,8 @@
 import type { PluginFactory, PluginSource } from './loader'
 import { PLUGIN_SUFFIX } from './loader'
+import { PLUGIN_API_CONTRACT } from './api'
 import { getTuiHostBase } from '../../agent/tui-bridge'
+import { pushNotice } from '../../lib/app-notice'
 
 /**
  * Plugin discovery for the desktop UI half.
@@ -43,7 +45,20 @@ async function fetchHostPluginNames(base: string): Promise<string[] | null> {
   try {
     const res = await fetch(`${base}/plugin-files`)
     if (!res.ok) return null
-    const data = (await res.json()) as { files?: Array<{ name: string }> }
+    const data = (await res.json()) as {
+      files?: Array<{ name: string }>
+      contract?: string
+    }
+    // The host half runs the same file with a different API surface. Loading
+    // its files against an incompatible contract would fail at import time with
+    // an unrelated error, or worse, half-work; name the real reason instead.
+    if (typeof data.contract === 'string' && data.contract !== PLUGIN_API_CONTRACT) {
+      pushNotice(
+        'plugin-contract',
+        `插件协议不一致：宿主 ${data.contract}，桌面 ${PLUGIN_API_CONTRACT}。已跳过宿主插件文件。`,
+      )
+      return null
+    }
     return (data.files ?? []).map((f) => f.name).sort()
   } catch {
     return null

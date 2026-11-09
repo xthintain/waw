@@ -14,7 +14,7 @@ class FakeEventSource {
   readyState = FakeEventSource.OPEN
   onopen: (() => void) | null = null
   onerror: (() => void) | null = null
-  onmessage: ((msg: { data: string }) => void) | null = null
+  onmessage: ((msg: { data: string; lastEventId?: string }) => void) | null = null
 
   constructor(public readonly url: string) {
     FakeEventSource.instances.push(this)
@@ -25,7 +25,15 @@ class FakeEventSource {
   }
 
   ping(instance: string): void {
-    this.onmessage?.({ data: JSON.stringify({ type: 'host', state: 'ready', instance }) })
+    this.send({ type: 'host', state: 'ready', instance })
+  }
+
+  /** One delivered frame; `seq` becomes the EventSource's lastEventId. */
+  send(event: unknown, seq?: number): void {
+    this.onmessage?.({
+      data: JSON.stringify(event),
+      ...(seq === undefined ? {} : { lastEventId: String(seq) }),
+    })
   }
 }
 
@@ -62,5 +70,19 @@ describe('tui-bridge — host instance changes', () => {
       { type: 'host_restarted', previous: '100-1' },
     ])
     off()
+  })
+
+  it('does not replay the new host after an instance switch', () => {
+    connectTuiHost()
+    const source = FakeEventSource.instances[0]
+    source?.ping('100-1')
+    // A sequenced frame establishes the resume cursor for the old process.
+    source?.send({ type: 'block', blocks: [] }, 42)
+
+    source?.ping('200-2')
+
+    // `after=-1` = "from now on": the transcript is reloaded from disk, so a
+    // replay of the new buffer would write the same turn twice.
+    expect(FakeEventSource.instances[1]?.url).toBe('/tui-host/events?after=-1')
   })
 })
