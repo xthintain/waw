@@ -84,7 +84,10 @@ export function configureTuiHost(): Promise<string> {
         base = `http://127.0.0.1:${port}`
       }
     } catch {
-      // Older shell without the command, or IPC not ready: the default stands.
+      // Older shell without the command, or IPC not ready yet: keep the default
+      // for this caller but let a later call ask again (the page may be probing
+      // before the shell finishes wiring commands).
+      configurePromise = null
     }
     return base
   })()
