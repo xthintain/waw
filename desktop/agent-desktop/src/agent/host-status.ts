@@ -51,3 +51,28 @@ export function subscribeHostStatus(listener: () => void): () => void {
     listeners.delete(listener)
   }
 }
+
+/**
+ * Resolve once the host has answered, or after `timeoutMs`.
+ *
+ * The plugin source is resolved over HTTP: doing it before the host answers
+ * silently yields the bundled list only, and drop-ins installed in
+ * `~/.waw/tui/plugins` stay invisible until a reload.
+ */
+export function whenHostReady(timeoutMs: number): Promise<boolean> {
+  if (snapshot.phase === 'connected') return Promise.resolve(true)
+  return new Promise((resolve) => {
+    let done = false
+    const finish = (ready: boolean) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      unsubscribe()
+      resolve(ready)
+    }
+    const unsubscribe = subscribeHostStatus(() => {
+      if (snapshot.phase === 'connected') finish(true)
+    })
+    const timer = setTimeout(() => finish(snapshot.phase === 'connected'), timeoutMs)
+  })
+}

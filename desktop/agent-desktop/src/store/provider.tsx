@@ -26,7 +26,7 @@ import {
   tuiPatchSessionMeta,
   tuiResume,
 } from '../agent/tui-bridge'
-import { setHostStatus } from '../agent/host-status'
+import { setHostStatus, whenHostReady } from '../agent/host-status'
 import { pushNotice } from '../lib/app-notice'
 import { dispatchTuiAgentEvent } from '../agent/tui-feed-map'
 import { applyHostRunState } from '../agent/tui-run-sync'
@@ -198,16 +198,18 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
         dispatch({ type: 'background', background })
       },
     })
-    // Wait a little for a packaged host: resolving the plugin source before it
-    // answers loads bundled plugins only, and drop-ins stay invisible until a
-    // manual reload. Demo mode has no host to wait for.
-    const waitForHostMs = isDesktopDemoMode() ? 0 : 5_000
-    void bootPlugins({ waitForHostMs }).catch((err) => {
-      pushNotice(
-        'plugins',
-        `插件加载失败：${err instanceof Error ? err.message : String(err)}。可在设置 → 插件里重试。`,
-      )
-    })
+    // Wait for the host before resolving the plugin source: doing it first
+    // loads bundled plugins only, and drop-ins stay invisible until a reload.
+    // Demo mode has no host to wait for; browser-only mode gives up after 10s.
+    const wait = isDesktopDemoMode() ? Promise.resolve(false) : whenHostReady(10_000)
+    void wait
+      .then(() => bootPlugins())
+      .catch((err) => {
+        pushNotice(
+          'plugins',
+          `插件加载失败：${err instanceof Error ? err.message : String(err)}。可在设置 → 插件里重试。`,
+        )
+      })
   }, [])
 
   useEffect(() => {
