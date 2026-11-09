@@ -296,7 +296,7 @@ fn spawn_host(root: &Path) -> std::io::Result<Child> {
       .arg(preflight)
       .arg("--import")
       .arg(loader_url)
-      .arg("src/host/http-host.ts")
+      .arg("src/host/http-host-entry.ts")
       .current_dir(root.join("tui"));
     command
   } else {
@@ -305,7 +305,7 @@ fn spawn_host(root: &Path) -> std::io::Result<Child> {
       let mut command = Command::new(find_node());
       command
         .arg(tsx)
-        .arg("src/host/http-host.ts")
+        .arg("src/host/http-host-entry.ts")
         .current_dir(root.join("tui"));
       command
     } else {

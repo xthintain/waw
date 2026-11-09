@@ -71,9 +71,6 @@
  *
  * Default listen: 127.0.0.1:5191 (WAW_TUI_HOST_PORT).
  */
-// Must stay first: `node:sqlite` (via session.js) throws on import before Node
-// 22.13, and only a module evaluated ahead of it can report why.
-import './preflight.js'
 import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'

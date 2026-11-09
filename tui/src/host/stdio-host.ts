@@ -2,7 +2,6 @@
  * Stdio JSON-line host (one JSON object per line on stdin/stdout).
  * Same kernel as http-host; for Tauri/sidecar spawn later.
  */
-import './preflight.js'
 import { createInterface } from 'node:readline'
 import { createHostSession } from './session.js'
 import type { HostInbound, HostOutbound } from './protocol.js'
