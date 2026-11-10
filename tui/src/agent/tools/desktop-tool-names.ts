@@ -101,6 +101,7 @@ export const DESKTOP_TOOL_NAMES = [
   'browser_use',
   'ui::present',
   'ui::report',
+  'ui::suggest',
   'misc::ask_human',
   'misc::calc',
   'misc::echo',

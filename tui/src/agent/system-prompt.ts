@@ -10,6 +10,12 @@ export interface SystemPromptCtx {
   shell?: ShellTarget
   /** Default reply layout. Defaults to `concise`. */
   outputStyle?: OutputStyleId
+  /**
+   * True when the composition exposes the desktop tool surface (`ui::suggest`
+   * among it). The rule below names a tool, so advertising it to the CLI's
+   * slim set would be an instruction the model cannot carry out.
+   */
+  desktop?: boolean
 }
 
 /**
@@ -144,6 +150,14 @@ export const DIALOGUE_OUTPUT_RULES = [
 ]
 
 /**
+ * End-of-turn choices. Desktop-only because the rule names `ui::suggest`,
+ * which the slim CLI surface does not offer; the difference from ask_human is
+ * the point — one waits, the other does not.
+ */
+export const SUGGEST_RULE =
+  '- 本轮已收尾、而下一步通常只有少数几种选择时，在最终答复末尾调用一次 ui::suggest（2–4 个选项，label 要能直接当作下一句用户消息）；它不阻塞本轮，选项显示在答复下方，正文不要重复这些选项。还需要用户先回答才能继续时，仍用 misc::ask_human。'
+
+/**
  * Body structure, terminal edition.
  *
  * These are the invariants every reply layout shares. What changes between
@@ -181,6 +195,7 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     ...TASK_CHAIN_ROUTER_RULES,
     ...STAGE_METHOD_RULES,
     ...DIALOGUE_OUTPUT_RULES,
+    ...(ctx.desktop ? [SUGGEST_RULE] : []),
     ...BODY_LAYOUT_RULES,
     outputStyleSection(ctx.outputStyle ?? DEFAULT_OUTPUT_STYLE),
     ...RENDER_HINTS,

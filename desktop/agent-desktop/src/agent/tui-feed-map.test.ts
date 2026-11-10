@@ -18,6 +18,7 @@ import { resetWorkflowRuns, workflowRunStatus } from './workflow-run-store'
 import { applyParallelTask, resetParallelStore } from './parallel-store'
 import { readGoal } from '../slash/goal-store'
 import { readPlan } from '../slash/plan-store'
+import { resetSuggestions, suggestionFor } from './suggest-store'
 
 describe('dispatchTuiAgentEvent — parallel tools', () => {
   beforeEach(() => {
@@ -763,5 +764,50 @@ describe('dispatchTuiAgentEvent — host restart', () => {
     dispatchTuiAgentEvent({ type: 'host_restarted' }, (a) => actions.push(a), ctx)
     expect(actions).toEqual([{ type: 'host-restart' }])
     resetParallelStore()
+  })
+})
+
+describe('dispatchTuiAgentEvent — end-of-turn suggestions', () => {
+  beforeEach(() => {
+    resetTuiFeedMapSeq()
+    resetTuiRequestBindings()
+    resetStreamBuffers()
+    resetSuggestions()
+  })
+
+  function collect(events: Parameters<typeof dispatchTuiAgentEvent>[0][], sessionId = 's1') {
+    const actions: Action[] = []
+    const ctx: TuiFeedCtx = { sessionId, pendingTools: [] }
+    for (const event of events) {
+      dispatchTuiAgentEvent(event, (a) => actions.push(a), ctx)
+    }
+    return actions
+  }
+
+  const options = [
+    { value: '发布', label: '发布' },
+    { value: '不发布', label: '不发布' },
+  ]
+
+  it('stores the frame for its own conversation, even while another is open', () => {
+    collect([{ type: 'suggestions', sessionId: 's2', suggestion: { options, updatedAt: 1 } }])
+    expect(suggestionFor('s2')?.options[0]?.value).toBe('发布')
+    expect(suggestionFor('s1')).toBeNull()
+  })
+
+  it('clears the slot when the host says it is stale', () => {
+    collect([{ type: 'suggestions', sessionId: 's1', suggestion: { options, updatedAt: 1 } }])
+    expect(suggestionFor('s1')).not.toBeNull()
+    collect([{ type: 'suggestions', sessionId: 's1', suggestion: null }])
+    expect(suggestionFor('s1')).toBeNull()
+  })
+
+  it('leaves the slot alone on run_started (a fresh client replays old ones)', () => {
+    // A client that connects without a cursor replays the ring from the start,
+    // so an old run_started lands AFTER the connect snapshot restored the
+    // options. Only the host's explicit null may retire them.
+    collect([{ type: 'suggestions', sessionId: 's1', suggestion: { options, updatedAt: 1 } }])
+    collect([{ type: 'run_started', sessionId: 's1', startedAt: '2026-01-01T00:00:00.000Z' }])
+    expect(suggestionFor('s1')).not.toBeNull()
   })
 })

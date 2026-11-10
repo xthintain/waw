@@ -745,6 +745,7 @@ export function createComposition(
       workspaceRoot: effectiveRoot,
       shell: resolveShellTarget(),
       outputStyle: config.outputStyle,
+      ...(mode === 'desktop' ? { desktop: true } : {}),
     })
     // Skills are local resources: `skill::read` runs here even when the shell
     // and filesystem tools execute on a remote host, so the index stays.

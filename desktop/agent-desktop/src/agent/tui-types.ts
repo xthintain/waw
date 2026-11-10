@@ -112,6 +112,20 @@ export type TuiReport = {
   updatedAt: number
 }
 
+/**
+ * The clickable next steps offered at the end of the last turn (`ui::suggest`).
+ *
+ * A suggestion replaces the previous one per conversation; `sessionId` is the
+ * storage key the host stamps, and `updatedAt` lets a late snapshot lose to a
+ * live frame instead of flickering the other way.
+ */
+export type TuiSuggestion = {
+  sessionId?: string
+  prompt?: string
+  options: HitlOption[]
+  updatedAt: number
+}
+
 export type TuiContextStats = {
   usedTokens: number
   limitTokens: number
@@ -201,6 +215,11 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
    * per existing block when `/events` connects, so a late client is complete.
    */
   | { type: 'report_updated'; report: TuiReport }
+  /**
+   * The end-of-turn choices changed (built-in `ui::suggest`); null clears them
+   * when a new turn starts. The host also sends the persisted one on connect.
+   */
+  | { type: 'suggestions'; suggestion: TuiSuggestion | null }
   | { type: 'goal_iteration'; iteration: number }
   | { type: 'plugins_updated'; ts: number; reason?: string }
   | {

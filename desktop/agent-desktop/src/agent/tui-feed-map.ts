@@ -11,6 +11,7 @@ import { notifyPluginsUpdated } from './host-events'
 import { applyWorkflowRunUpdate } from './workflow-run-store'
 import { applyTaskUpdate } from './task-store'
 import { applyReportUpdate } from './report-store'
+import { applySuggestion, clearAllSuggestions } from './suggest-store'
 import {
   applyParallelChildBlock,
   applyParallelMerged,
@@ -165,6 +166,8 @@ export function dispatchTuiAgentEvent(
   if (event.type === 'host_restarted') {
     // The question was parked on the dead process; it can never be answered.
     clearPendingHitl()
+    // The connect snapshot of the new host refills only what it still has.
+    clearAllSuggestions()
     dispatch({ type: 'host-restart' })
     return
   }
@@ -207,6 +210,12 @@ export function dispatchTuiAgentEvent(
     case 'run_started': {
       // The host says when the run actually began. Honouring it keeps a
       // reconnect's elapsed display honest instead of restarting the clock.
+      //
+      // Deliberately does NOT clear the suggestions slot here: a client that
+      // connects with a fresh cursor replays the ring from the start, so an
+      // OLD run_started arrives after the connect snapshot and would wipe the
+      // options the snapshot just restored. The host's own `suggestions:null`
+      // (emitted at the real run start) is the authority.
       takeStream(sid)
       const startedAt = Date.parse(event.startedAt)
       dispatch({
@@ -262,6 +271,12 @@ export function dispatchTuiAgentEvent(
       // Not a transcript event and not gated by `isActive`: a report belongs to
       // its own session and keeps updating while the user reads another one.
       applyReportUpdate(event.report)
+      return
+    }
+    case 'suggestions': {
+      // Same rule as a report: the slot belongs to its conversation, so it is
+      // applied even while another one is on screen.
+      applySuggestion(sid, event.suggestion)
       return
     }
     case 'goal_iteration': {

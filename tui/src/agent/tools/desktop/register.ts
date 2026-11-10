@@ -13,6 +13,7 @@ import { registerDesktopSkillTools } from './skill.js'
 import { registerDesktopSandboxBdyTools } from './sandbox-bdy.js'
 import { registerDesktopBrowserUiLlmTools } from './browser-ui-llm.js'
 import { registerDesktopReportTools } from './report.js'
+import { registerDesktopSuggestTools } from './suggest.js'
 
 /** Register the full desktop-native tool surface (deduped names). */
 export function registerDesktopBuiltinTools(registry: ToolRegistry, ports: DesktopToolPorts): void {
@@ -34,6 +35,7 @@ export function registerDesktopBuiltinTools(registry: ToolRegistry, ports: Deskt
   registerDesktopSandboxBdyTools(registry, (sessionId) => ports.rootFor(sessionId))
   registerDesktopBrowserUiLlmTools(registry, ports)
   registerDesktopReportTools(registry, ports.report)
+  registerDesktopSuggestTools(registry, ports.suggest)
 
   const have = new Set(registry.list().map((t) => t.name))
   const missing = DESKTOP_TOOL_NAMES.filter((n) => !have.has(n))

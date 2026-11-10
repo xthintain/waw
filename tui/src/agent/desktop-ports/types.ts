@@ -3,6 +3,7 @@ import type { AppConfig } from '../../config/index.js'
 import type { ShellPolicyInput } from '../shell-policy.js'
 import type { TaskRegistry } from '../task-registry.js'
 import type { ReportService } from '../../report/service.js'
+import type { SuggestService } from '../../suggest/service.js'
 
 /** Desktop-only ports — never import Nest / agent-service ports. */
 export type DesktopToolPorts = {
@@ -59,4 +60,10 @@ export type DesktopToolPorts = {
    * so the two ends cannot drift.
    */
   report: ReportService
+  /**
+   * Clickable next steps at the end of a turn. Always present in desktop mode:
+   * the chips are a desktop surface, and the same service persists them for a
+   * webview reload through the host snapshot.
+   */
+  suggest: SuggestService
 }

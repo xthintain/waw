@@ -23,6 +23,7 @@ import type { Feed } from './types.js'
 import type { FeedCtx } from './api-context.js'
 import type { SessionState } from './session-state.js'
 import { boundRootFor } from '../agent/session-workspace.js'
+import { removeSuggestion } from '../suggest/store.js'
 
 /**
  * Does this conversation's checkpoint describe question `id`?
@@ -108,6 +109,12 @@ export function runApi(
       // Say what this run will use, not what the header guesses: a run can pick a
       // different model from the process default, and a client needs the moment
       // it began to keep its elapsed-time display honest across a reconnect.
+      // A new turn answers whatever the previous one offered: options left
+      // under the last reply would otherwise sit below a fresh answer, and a
+      // reload would bring them back from the snapshot. Clear before announcing
+      // the run so every client drops them at the same moment.
+      void removeSuggestion(ctx.cfg.workspaceRoot, runSessionId).catch(() => undefined)
+      ctx.emit({ type: 'suggestions', suggestion: null }, runSessionId)
       ctx.emit(
         {
           type: 'run_started',

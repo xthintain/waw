@@ -5,6 +5,7 @@ import type { Goal } from '../plugins/goal/store.js'
 import type { Plan } from '../plugins/plan/store.js'
 import type { TaskSummary } from '../agent/task-registry.js'
 import type { Report } from '../report/types.js'
+import type { Suggestion } from '../suggest/types.js'
 
 /**
  * Authoritative context accounting, mirroring the web agent's `context_stats`.
@@ -153,6 +154,16 @@ export type AgentEvent = SessionScoped &
      * pane renders one block per event and never merges fields.
      */
     | { type: 'report_updated'; report: Report }
+    /**
+     * The clickable next steps at the end of the last turn (`ui::suggest`), or
+     * null when they became stale.
+     *
+     * TUI-only like `report_updated`: the web agent has no end-of-reply chips,
+     * so there is no `WEB_EVENT_CARRIERS` row to mirror. The whole suggestion
+     * is carried because the reader either replaces it or clears it; nothing
+     * merges field by field.
+     */
+    | { type: 'suggestions'; suggestion: Suggestion | null }
     /** The pursuit loop advanced one goal iteration. */
     | { type: 'goal_iteration'; iteration: number }
     /** The plugin/tool set changed; a client can refetch rather than poll. */

@@ -19,6 +19,7 @@ import { UserMessage } from './UserMessage'
 import { GoalStatusBar } from './GoalStatusBar'
 import { splitSlashEcho } from '../slash/echo'
 import { PlanPanel } from './PlanPanel'
+import { QuickReplies } from './QuickReplies'
 import { ResponseCard } from './ResponseCard'
 import { TaskNoticeCard } from './TaskNoticeCard'
 
@@ -196,6 +197,7 @@ export function Transcript() {
                 )
               })}
               <ParallelCards />
+              <QuickReplies sessionId={session.id} running={running} />
               {canRegenerate ? (
                 <div className="regenerate-row">
                   <button
