@@ -14,14 +14,18 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('mem::delete_observations')
   })
 
-  it('treats waiting for an external result as a tool call, not a final answer', () => {
+  it('hands waiting to the task mechanism instead of ending with prose', () => {
     // A text-only “继续等待终态” round ends the run; nothing will re-open it.
-    // Polling has to happen with tools inside the same turn.
+    // Waiting belongs to a task: start it and get woken, wait inside the tool,
+    // or — where background tasks are unavailable — poll inside one shell call.
     const p = buildSystemPrompt({ workspaceRoot: '/ws' })
     expect(p).toContain('等待外部结果不是收尾')
     expect(p).toContain('不会触发下一轮')
+    expect(p).toContain('cmd::task action=start')
+    expect(p).toContain('cmd::task action=wait')
+    expect(p).toContain('自动通知并唤醒本会话')
+    expect(p).toContain('settled:false')
     expect(p).toContain('sleep')
-    expect(p).toContain('wait/output')
   })
 
   it('never asks the model for a self-reported end marker', () => {
