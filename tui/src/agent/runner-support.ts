@@ -28,6 +28,8 @@ import type { QueuedUserInput } from './action-queue.js'
 
 import { fmtMs } from '../lib/format.js'
 
+import { isRetryableLlmError, resolveLlmRetry, type LlmRetryPolicy } from './llm-retry.js'
+
 import { createChain, type Chain } from '../core/chain.js'
 
 import type { CompactionConnector, HitlConnector } from '../core/connectors.js'
@@ -179,6 +181,13 @@ export interface RunnerDeps {
   continuation?: Chain<ContinuationInput, ContinuationDecision | Promise<ContinuationDecision>>
   /** The event outlet: a stage may rewrite or drop a frame on its way out. */
   eventOut?: Chain<AgentEvent, AgentEvent | null>
+  /**
+   * Re-issue a model request the provider dropped (transport cut, 5xx, an
+   * upstream timeout reported as `api_error`). Default: five retries, waiting
+   * 3s then doubling up to 30s. See `llm-retry.ts` for why this sits here
+   * rather than in the wire parser.
+   */
+  llmRetry?: LlmRetryPolicy
 }
 
 interface PendingToolCall {
@@ -386,50 +395,83 @@ export async function* llmTurn(
   // still gets one holding exactly `itemBlock`, so there is no second code path
   // for "no plugins".
   const itemToBlock = deps.itemToBlock ?? defaultItemChain()
-  for await (const item of deps.llm.stream(messages, params.signal, params.tools(), {
-    systemPrompt: deps.systemPrompt,
-  })) {
-    // Accounting is not content: never a block, never chained, never shown.
-    if (item.type === 'usage') {
-      measuredUsage = {
-        ...(typeof item.promptTokens === 'number' ? { promptTokens: item.promptTokens } : {}),
-        ...(typeof item.completionTokens === 'number'
-          ? { completionTokens: item.completionTokens }
-          : {}),
-      }
-      continue
-    }
-    if (item.type === 'finish') {
-      finishInfo = {
-        end: item.end,
-        ...(item.stopReason ? { stopReason: item.stopReason } : {}),
-      }
-      continue
-    }
-    const b = itemToBlock.run(item)
-    if (b) {
-      if (b.kind === 'text') held.push(b)
-      else {
-        if (b.kind === 'thinking') {
-          thinkAcc += b.text
-          thinkStart ??= Date.now()
+  const retry = resolveLlmRetry(deps.llmRetry)
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      for await (const item of deps.llm.stream(messages, params.signal, params.tools(), {
+        systemPrompt: deps.systemPrompt,
+      })) {
+        // Accounting is not content: never a block, never chained, never shown.
+        if (item.type === 'usage') {
+          measuredUsage = {
+            ...(typeof item.promptTokens === 'number' ? { promptTokens: item.promptTokens } : {}),
+            ...(typeof item.completionTokens === 'number'
+              ? { completionTokens: item.completionTokens }
+              : {}),
+          }
+          continue
         }
-        blocks.push(b)
-        yield { type: 'block', block: b }
+        if (item.type === 'finish') {
+          finishInfo = {
+            end: item.end,
+            ...(item.stopReason ? { stopReason: item.stopReason } : {}),
+          }
+          continue
+        }
+        const b = itemToBlock.run(item)
+        if (b) {
+          if (b.kind === 'text') held.push(b)
+          else {
+            if (b.kind === 'thinking') {
+              thinkAcc += b.text
+              thinkStart ??= Date.now()
+            }
+            blocks.push(b)
+            yield { type: 'block', block: b }
+          }
+        }
+        if (item.type === 'tool_call') {
+          calls.push({ tool: item.tool, args: item.args, callId: item.callId })
+        } else if (item.type === 'text') {
+          textFrames += 1
+          textAcc += item.text
+        } else if (item.type === 'thinking' && item.text.trim()) {
+          // Reasoning counts as output: a model that only thought still answered
+          // something, and calling that "nothing returned" would be wrong.
+          sawThinking = true
+        }
+        // Long reasoning turns produce no tool boundary to hang a save on.
+        checkpoint()
       }
+      break
+    } catch (err) {
+      const retryNo = attempt + 1
+      if (params.signal.aborted || retryNo > retry.attempts || !isRetryableLlmError(err)) {
+        throw err
+      }
+      // This attempt did not commit: text blocks are still held, and no tool
+      // call has run yet. Discard them so the re-issued request cannot show the
+      // same paragraph twice or execute a call the model never finished.
+      held.length = 0
+      calls.length = 0
+      textAcc = ''
+      textFrames = 0
+      thinkAcc = ''
+      thinkStart = null
+      sawThinking = false
+      finishInfo = null
+      measuredUsage = null
+      const delay = retry.delayMs(retryNo)
+      const reasonText = (err instanceof Error ? err.message : String(err)).slice(0, 300)
+      const notice: StreamBlock = {
+        kind: 'meta',
+        text: `模型请求中断（${reasonText}），${Math.round(delay / 1000)}s 后进行第 ${retryNo}/${retry.attempts} 次重试`,
+      }
+      blocks.push(notice)
+      yield { type: 'block', block: notice }
+      await retry.wait(delay, params.signal)
+      if (params.signal.aborted) throw err
     }
-    if (item.type === 'tool_call') {
-      calls.push({ tool: item.tool, args: item.args, callId: item.callId })
-    } else if (item.type === 'text') {
-      textFrames += 1
-      textAcc += item.text
-    } else if (item.type === 'thinking' && item.text.trim()) {
-      // Reasoning counts as output: a model that only thought still answered
-      // something, and calling that "nothing returned" would be wrong.
-      sawThinking = true
-    }
-    // Long reasoning turns produce no tool boundary to hang a save on.
-    checkpoint()
   }
 
   // The endpoint's own count for the request just made. `promptTokens` covers

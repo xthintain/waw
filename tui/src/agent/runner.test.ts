@@ -673,6 +673,103 @@ describe('runAgent', () => {
   })
 })
 
+describe('a dropped LLM request is retried', () => {
+  const params = () => ({
+    prompt: 'hello',
+    signal: new AbortController().signal,
+    messages: [],
+    tools: () => [],
+    workspaceRoot: process.cwd(),
+    onHtl: async () => 'no',
+  })
+
+  const metaTexts = (events: AgentEvent[]): string[] =>
+    events
+      .filter((e) => e.type === 'block' && e.block.kind === 'meta')
+      .map((e) => (e as { block: { text: string } }).block.text)
+
+  const textBlocks = (events: AgentEvent[]): string[] =>
+    events
+      .filter((e) => e.type === 'block' && e.block.kind === 'text')
+      .map((e) => (e as { block: { text: string } }).block.text)
+
+  it('re-issues the request and discards the failed attempt’s partial text', async () => {
+    const waits: number[] = []
+    let attempts = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        attempts += 1
+        if (attempts < 3) {
+          yield { type: 'text', text: 'partial answer' }
+          throw new Error(
+            'LLM stream error: 商汤小浣熊: connection lost mid-reply (The operation timed out.) (api_error)',
+          )
+        }
+        yield { type: 'text', text: 'final answer' }
+        yield { type: 'finish', end: 'message_stop', stopReason: 'end_turn' }
+      },
+    }
+    const deps = {
+      ...buildDeps(),
+      llm,
+      llmRetry: {
+        wait: async (ms: number) => {
+          waits.push(ms)
+        },
+      },
+    }
+    const events = await collect(params(), deps)
+    expect(attempts).toBe(3)
+    // 3s then 6s: first wait 3s, doubling, capped at 30s.
+    expect(waits).toEqual([3000, 6000])
+    const notes = metaTexts(events).filter((t) => t.includes('次重试'))
+    expect(notes).toHaveLength(2)
+    expect(notes[0]).toContain('第 1/5 次重试')
+    expect(notes[1]).toContain('第 2/5 次重试')
+    expect(textBlocks(events)).toEqual(['final answer'])
+  })
+
+  it('gives up after five retries and fails the run', async () => {
+    let attempts = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        attempts += 1
+        yield { type: 'text', text: 'never shown' }
+        throw new Error('LLM stream error: upstream: api_error')
+      },
+    }
+    const deps = {
+      ...buildDeps(),
+      llm,
+      llmRetry: { wait: async () => {} },
+    }
+    const events = await collect(params(), deps)
+    expect(attempts).toBe(6)
+    expect(textBlocks(events).some((t) => t.startsWith('run failed'))).toBe(true)
+    expect(textBlocks(events)).not.toContain('never shown')
+  })
+
+  it('does not retry an auth failure', async () => {
+    let attempts = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        attempts += 1
+        if (attempts > 0) {
+          throw new Error('LLM request failed: 401 Unauthorized (https://api.example) · bad key')
+        }
+        yield { type: 'text', text: 'unreachable' }
+      },
+    }
+    const deps = {
+      ...buildDeps(),
+      llm,
+      llmRetry: { wait: async () => {} },
+    }
+    await collect(params(), deps)
+    expect(attempts).toBe(1)
+  })
+})
+
 describe('a non-streaming upstream is called out, once', () => {
   // A gateway that buffers the completion and replays it as a single delta looks
   // exactly like a TUI that cannot stream. Say which one it is — but only in the

@@ -263,6 +263,9 @@ export const WEB_EVENT_CARRIERS = {
   context_stats: 'context_stats',
   run_timing: 'run_timing',
   run_ended: 'run_ended',
+  // A run's own explanation for stopping (web appends a system bubble). The TUI
+  // carries the same fact as a meta block inside the stream.
+  notice: 'block',
   queued: 'queued',
   plugins_updated: 'plugins_updated',
   session_updated: 'session_updated',
