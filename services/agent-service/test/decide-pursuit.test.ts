@@ -106,6 +106,37 @@ describe('decidePursuitContinuation', () => {
     if (d.kind === 'plan') expect(d.prompt).toContain('一步')
   })
 
+  it('Plan 续跑遇到只说不做：先纠正一次，再停', () => {
+    const first = decidePursuitContinuation({
+      goal: null,
+      plan,
+      iteration: 1,
+      roundToolCalls: 0,
+      goalCompleted: false,
+      aborted: false,
+      recordGoalIteration: () => null,
+      setGoalPursuitPhase: () => null,
+    })
+    expect(first.kind).toBe('plan')
+    if (first.kind === 'plan') {
+      expect(first.retry).toBe(true)
+      expect(first.prompt).toContain('MUST emit a tool call')
+    }
+
+    const second = decidePursuitContinuation({
+      goal: null,
+      plan,
+      iteration: 2,
+      roundToolCalls: 0,
+      idleRetries: 1,
+      goalCompleted: false,
+      aborted: false,
+      recordGoalIteration: () => null,
+      setGoalPursuitPhase: () => null,
+    })
+    expect(second.kind).toBe('stop')
+  })
+
   it('Plan 全部完成但未结束：注入结束提醒而不是继续文案', () => {
     const allDone: SessionPlan = {
       ...plan,

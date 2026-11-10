@@ -41,6 +41,7 @@ import {
 } from '../business/workspaces/resolve-execution-roots'
 import { parseUpdateGoalComplete } from '../business/goals/session-goal.service'
 import { buildPlanContinuationPrompt } from '../business/plans/session-plan.service'
+import { buildPlanIdleRetryPrompt } from '@waw/plan-core'
 import { schedulePlanApprovalTimeout } from '../business/plans/plan-approval-policy'
 import { decidePursuitContinuation } from '../business/pursuit/decide-pursuit-continuation'
 import {
@@ -276,6 +277,8 @@ export async function executeRun(
     let pursuitInput: string | undefined = opts.resumeMessages ? undefined : opts.input
     let pursuitHistory: LlmMessage[] | undefined = opts.resumeMessages ? undefined : opts.history
     let pursuitIteration = 0
+    // Plan's prose-only corrections per run. Work resets it; a retry spends it.
+    let planIdleRetries = 0
     let goalCompleted = false
     let tokensAtIterationStart = estimateMessageTokens(run.messages)
 
@@ -482,11 +485,15 @@ export async function executeRun(
 
           const activeGoal = goals.get(opts.sessionId, opts.userId)
           const activePlan = svc.plans().get(opts.sessionId, opts.userId)
+          // A turn that did work ends any prose-only streak; the decision below
+          // spends the correction budget only when it repeats that streak.
+          if (roundToolCalls > 0) planIdleRetries = 0
           const decision = decidePursuitContinuation({
             goal: activeGoal,
             plan: activePlan,
             iteration: pursuitIteration,
             roundToolCalls,
+            idleRetries: planIdleRetries,
             goalCompleted,
             aborted: ac.signal.aborted,
             recordGoalIteration: () => goals.recordIteration(opts.sessionId, opts.userId),
@@ -509,6 +516,7 @@ export async function executeRun(
               })
             }
             pursuitIteration++
+            planIdleRetries = 0
             pursuitMessages = [...run.messages, { role: 'user', content: decision.prompt }]
             pursuitInput = undefined
             pursuitHistory = undefined
@@ -524,6 +532,8 @@ export async function executeRun(
               plan: latestPlan,
             })
             pursuitIteration++
+            if (decision.kind === 'plan' && decision.retry) planIdleRetries++
+            else planIdleRetries = 0
             pursuitMessages = [
               ...run.messages,
               {
@@ -531,7 +541,9 @@ export async function executeRun(
                 content:
                   decision.kind === 'plan_close'
                     ? decision.prompt
-                    : buildPlanContinuationPrompt(latestPlan),
+                    : decision.retry
+                      ? `${buildPlanIdleRetryPrompt(latestPlan)}\n\n${buildPlanContinuationPrompt(latestPlan)}`
+                      : buildPlanContinuationPrompt(latestPlan),
               },
             ]
             pursuitInput = undefined

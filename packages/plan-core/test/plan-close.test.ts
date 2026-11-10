@@ -10,7 +10,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   MAX_CLOSE_REMINDERS,
+  MAX_IDLE_RETRIES,
   buildPlanClosePrompt,
+  buildPlanIdleRetryPrompt,
   decidePlanPursuit,
   normalizePlan,
   type Plan,
@@ -96,6 +98,47 @@ describe('pursuit asks for the explicit close', () => {
       pursue: false,
       reason: 'all_done',
     })
+  })
+})
+
+describe('a prose-only round gets one correction, then counts as idle', () => {
+  const open = plan([todo('t1', 1, 'completed'), todo('t2', 2, 'pending')])
+
+  it('retries once with an explicit "emit a tool call" prompt', () => {
+    expect(decidePlanPursuit({ plan: open, iteration: 1, roundToolCalls: 0 })).toEqual({
+      pursue: true,
+      reason: 'idle_retry',
+      retry: true,
+    })
+  })
+
+  it('stops when the corrected round is prose again', () => {
+    expect(
+      decidePlanPursuit({
+        plan: open,
+        iteration: 2,
+        roundToolCalls: 0,
+        idleRetries: MAX_IDLE_RETRIES,
+      }),
+    ).toEqual({ pursue: false, reason: 'idle' })
+  })
+
+  it('does retry after work, only after a nudge', () => {
+    expect(decidePlanPursuit({ plan: open, iteration: 0, roundToolCalls: 0 })).toEqual({
+      pursue: true,
+      reason: 'pursue',
+    })
+    expect(decidePlanPursuit({ plan: open, iteration: 1, roundToolCalls: 2 })).toEqual({
+      pursue: true,
+      reason: 'pursue',
+    })
+  })
+
+  it('the retry prompt forbids announcing intent', () => {
+    const prompt = buildPlanIdleRetryPrompt(open)
+    expect(prompt).toContain('MUST emit a tool call')
+    expect(prompt).toContain('Do not describe what you are about to do')
+    expect(prompt).toContain('t2')
   })
 })
 

@@ -1,6 +1,6 @@
 // Run 结束后续跑决策：Goal 优先（仅 active），否则 Plan（仅 active + 未完成 must-do）。
 import type { SessionGoal, SessionPlan } from '@waw/shared-types'
-import { buildPlanClosePrompt } from '@waw/plan-core'
+import { buildPlanClosePrompt, buildPlanIdleRetryPrompt } from '@waw/plan-core'
 import { layerLogger } from '../../shared/logger'
 import {
   buildGoalAuditPrompt,
@@ -16,7 +16,7 @@ const log = layerLogger('decide-pursuit-continuation', 'run', 'basic')
 
 export type PursuitContinue =
   | { kind: 'goal'; prompt: string; updatedGoal: SessionGoal | null }
-  | { kind: 'plan'; prompt: string; plan: SessionPlan }
+  | { kind: 'plan'; prompt: string; plan: SessionPlan; retry?: boolean }
   /**
    * Every must todo is closed but the plan is still active: the only work left
    * is the explicit close (`cmd::plan::update status=done`).
@@ -30,6 +30,8 @@ export function decidePursuitContinuation(opts: {
   iteration: number
   /** 仅 Plan 续跑使用；Goal 不限轮数，也不因 0 tool 停轮询 */
   roundToolCalls: number
+  /** Plan 已花掉的「只说不做」纠正次数（见 MAX_IDLE_RETRIES） */
+  idleRetries?: number
   goalCompleted: boolean
   aborted: boolean
   recordGoalIteration: () => SessionGoal | null
@@ -73,6 +75,7 @@ export function decidePursuitContinuation(opts: {
     plan: opts.plan,
     iteration: opts.iteration,
     roundToolCalls: opts.roundToolCalls,
+    idleRetries: opts.idleRetries,
     aborted: opts.aborted,
   })
 
@@ -85,11 +88,17 @@ export function decidePursuitContinuation(opts: {
         plan: opts.plan,
       }
     }
-    log.debug({ kind: 'plan', event: 'pursuit.decide.done' }, 'pursuit continue via plan')
+    log.debug(
+      { kind: 'plan', retry: planDecision.retry === true, event: 'pursuit.decide.done' },
+      'pursuit continue via plan',
+    )
     return {
       kind: 'plan',
-      prompt: buildPlanContinuationPrompt(opts.plan),
+      prompt: planDecision.retry
+        ? `${buildPlanIdleRetryPrompt(opts.plan)}\n\n${buildPlanContinuationPrompt(opts.plan)}`
+        : buildPlanContinuationPrompt(opts.plan),
       plan: opts.plan,
+      ...(planDecision.retry ? { retry: true } : {}),
     }
   }
 

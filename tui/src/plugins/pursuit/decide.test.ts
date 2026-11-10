@@ -222,12 +222,24 @@ describe('plan pursuit', () => {
     }
   })
 
-  it('keeps nudging a working model, but not an idle one after the first round', () => {
+  it('corrects one prose-only round, then stops on a second', () => {
     const p = plan([todo('a', 1)])
     const working = decidePursuit({ goal: null, plan: p, iteration: 3, roundToolCalls: 2 })
     expect(working.kind).toBe('plan')
-    const idle = decidePursuit({ goal: null, plan: p, iteration: 3, roundToolCalls: 0 })
+    const retry = decidePursuit({ goal: null, plan: p, iteration: 3, roundToolCalls: 0 })
+    expect(retry.kind).toBe('plan')
+    expect(retry.kind === 'plan' && retry.retry).toBe(true)
+    expect(retry.kind === 'plan' && retry.prompt).toContain('MUST emit a tool call')
+    const idle = decidePursuit({
+      goal: null,
+      plan: p,
+      iteration: 3,
+      roundToolCalls: 0,
+      idleRetries: 1,
+    })
     expect(idle.kind).toBe('stop')
+    // A silent stop with the plan still open is indistinguishable from a crash.
+    expect(idle.kind === 'stop' && idle.notice).toContain('仍在进行')
   })
 
   it('stops at the iteration ceiling', () => {

@@ -15,7 +15,7 @@
  * plan stop after a prose-only round, because `round - 1` was already > 0 and
  * the round itself had no tool calls.
  */
-import { buildPlanClosePrompt } from '@waw/plan-core'
+import { buildPlanClosePrompt, buildPlanIdleRetryPrompt, decidePlanPursuit } from '@waw/plan-core'
 import type { Goal } from '../goal/store.js'
 import type { Plan, PlanTodo } from '../plan/store.js'
 import { mustTodos, nextMustTodo } from '../plan/mutations.js'
@@ -148,10 +148,12 @@ export function buildPlanContinuationPrompt(plan: Plan): string {
 /** What the continuation stage should do with this round. */
 export type PursuitStep =
   | { kind: 'goal'; prompt: string; goal: Goal }
-  | { kind: 'plan'; prompt: string; plan: Plan }
+  /** `retry` marks the prose-only correction round (see MAX_IDLE_RETRIES). */
+  | { kind: 'plan'; prompt: string; plan: Plan; retry?: boolean }
   /** Every must todo is closed; the only step left is the plan's explicit end. */
   | { kind: 'plan_close'; prompt: string; plan: Plan }
-  | { kind: 'stop' }
+  /** `notice` explains an active plan that pursuit deliberately stopped on. */
+  | { kind: 'stop'; notice?: string }
 
 export function decidePursuit(opts: {
   goal: Goal | null
@@ -160,6 +162,8 @@ export function decidePursuit(opts: {
   iteration: number
   /** Tool calls the round that just finished executed. */
   roundToolCalls: number
+  /** Prose-only corrections already spent this run (see MAX_IDLE_RETRIES). */
+  idleRetries?: number
 }): PursuitStep {
   // Goal first, plan second: the registry states the order once. A goal has no
   // round ceiling (only `complete`, `paused`, `clear` or an interrupt end it);
@@ -177,10 +181,36 @@ export function decidePursuit(opts: {
             : buildGoalContinuePrompt(),
       }
     }
-    return work.close
-      ? { kind: 'plan_close', plan: work.plan, prompt: buildPlanClosePrompt(work.plan) }
-      : { kind: 'plan', plan: work.plan, prompt: buildPlanContinuationPrompt(work.plan) }
+    if (work.close) {
+      return { kind: 'plan_close', plan: work.plan, prompt: buildPlanClosePrompt(work.plan) }
+    }
+    return {
+      kind: 'plan',
+      plan: work.plan,
+      ...(work.retry ? { retry: true } : {}),
+      prompt: work.retry
+        ? `${buildPlanIdleRetryPrompt(work.plan)}\n\n${buildPlanContinuationPrompt(work.plan)}`
+        : buildPlanContinuationPrompt(work.plan),
+    }
   }
 
+  // Nothing to pursue. If a plan is still open, say why it stopped: the run
+  // ending with the capsule at 0/N and no word looks exactly like a crash.
+  if (opts.plan?.status === 'active') {
+    const decision = decidePlanPursuit({
+      plan: opts.plan,
+      iteration: opts.iteration,
+      roundToolCalls: opts.roundToolCalls,
+      idleRetries: opts.idleRetries,
+    })
+    if (decision.reason === 'idle') {
+      const must = mustTodos(opts.plan.todos)
+      const done = must.filter((t) => t.status === 'completed' || t.status === 'skipped').length
+      return {
+        kind: 'stop',
+        notice: `计划「${opts.plan.title}」仍在进行（${done}/${must.length}）。模型连续两轮只输出文字、没有调用工具，运行已停止以免空转。发送「继续」恢复执行。`,
+      }
+    }
+  }
   return { kind: 'stop' }
 }

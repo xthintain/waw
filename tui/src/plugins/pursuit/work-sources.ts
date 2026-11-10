@@ -21,12 +21,14 @@ export interface WorkSourceContext {
   iteration: number
   /** Tool calls the round that just finished executed. */
   roundToolCalls: number
+  /** Prose-only corrections already spent this run (see MAX_IDLE_RETRIES). */
+  idleRetries?: number
 }
 
 export type WorkSourceResult =
   | { kind: 'goal'; goal: Goal }
   /** `close` means every must todo is done and the plan owes its explicit end. */
-  | { kind: 'plan'; plan: Plan; close?: boolean }
+  | { kind: 'plan'; plan: Plan; close?: boolean; retry?: boolean }
   | null
 
 export interface WorkSource {
@@ -59,11 +61,16 @@ const goalSource: WorkSource = {
 /** The plan's leaf/idle/ceiling rules live in `@waw/plan-core`. */
 const planSource: WorkSource = {
   id: 'plan',
-  next({ plan, iteration, roundToolCalls }) {
+  next({ plan, iteration, roundToolCalls, idleRetries }) {
     if (!plan) return null
-    const decision = decidePlanPursuit({ plan, iteration, roundToolCalls })
+    const decision = decidePlanPursuit({ plan, iteration, roundToolCalls, idleRetries })
     if (!decision.pursue) return null
-    return { kind: 'plan', plan, ...(decision.close ? { close: true } : {}) }
+    return {
+      kind: 'plan',
+      plan,
+      ...(decision.close ? { close: true } : {}),
+      ...(decision.retry ? { retry: true } : {}),
+    }
   },
 }
 

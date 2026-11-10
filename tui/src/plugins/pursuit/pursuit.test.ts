@@ -108,8 +108,10 @@ describe('pursuit continuation', () => {
     expect(afterWork.continue).toBe(true)
     expect(afterWork.inject).toContain('跑冒烟测试')
 
-    // A nudge answered with text alone is a stalled model: stop nudging it.
-    const stalled = await c.pipelines.continuation.run({
+    // A nudge answered with text alone gets one blunt correction, not an
+    // immediate stop: announcing the next step is not the same as being out of
+    // work, and ending there looked like a crash.
+    const corrected = await c.pipelines.continuation.run({
       round: 13,
       toolCalls: 0,
       queued: false,
@@ -117,7 +119,20 @@ describe('pursuit continuation', () => {
       iterationToolCalls: 0,
       sessionId: 's1',
     })
-    expect(stalled).toEqual({ continue: false })
+    expect(corrected.continue).toBe(true)
+    expect(corrected.inject).toContain('MUST emit a tool call')
+
+    // Prose again after the correction is a genuine stall: stop, and say why.
+    const stalled = await c.pipelines.continuation.run({
+      round: 14,
+      toolCalls: 0,
+      queued: false,
+      iteration: 2,
+      iterationToolCalls: 0,
+      sessionId: 's1',
+    })
+    expect(stalled.continue).toBe(false)
+    expect(stalled.notice).toContain('仍在进行')
   })
 
   it('leaves a paused goal alone', async () => {

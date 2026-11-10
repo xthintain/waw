@@ -91,6 +91,26 @@ describe('plan serial pursuit', () => {
     expect(allDone.status).toBe('active')
   })
 
+  it('只说不做的 Plan 续跑先纠正一次', () => {
+    expect(
+      shouldContinuePlanPursuit({
+        plan: samplePlan(),
+        iteration: 1,
+        roundToolCalls: 0,
+        aborted: false,
+      }),
+    ).toMatchObject({ continue: true, retry: true })
+    expect(
+      shouldContinuePlanPursuit({
+        plan: samplePlan(),
+        iteration: 2,
+        roundToolCalls: 0,
+        idleRetries: 1,
+        aborted: false,
+      }).continue,
+    ).toBe(false)
+  })
+
   it(`结束提醒最多 ${MAX_CLOSE_REMINDERS} 次后停止，避免无限空转`, () => {
     const allDone = samplePlan({
       todos: samplePlan().todos.map((t) => ({ ...t, status: 'completed' as const })),

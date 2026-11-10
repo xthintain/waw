@@ -197,6 +197,12 @@ export interface ContinuationDecision {
   inject?: string
   /** Which mechanism made the call — pursuit annotates its own nudges. */
   source?: 'goal' | 'plan'
+  /**
+   * Shown to the user when the run stops. A mechanism that declines to continue
+   * an active task has to say so: a silent stop with the plan still open reads
+   * like a crash.
+   */
+  notice?: string
 }
 
 /** `wakeInject` — before the run starts. */

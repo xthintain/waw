@@ -546,6 +546,15 @@ async function* runAgentInner(
       // Stop only when the model produced nothing to execute, nothing was queued
       // mid-turn, and no stage asked for another turn.
       if (calls.length === 0 && !continuation.continue && !continuation.inject) {
+        // A mechanism may have declined to continue a task that is still open.
+        // Say so before closing: "plan still active, run ended" with no word
+        // reads as a crash. Persisted like any other block, so a reload keeps it.
+        if (continuation.notice) {
+          const notice: StreamBlock = { kind: 'meta', text: continuation.notice }
+          blocks.push(notice)
+          checkpoint(true)
+          yield { type: 'block', block: notice }
+        }
         endReason = roundReason
         break
       }

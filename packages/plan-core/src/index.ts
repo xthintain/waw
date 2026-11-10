@@ -56,8 +56,10 @@ export { PLAN_STAGE_ORDER, STAGE_BY_SCAFFOLD, isPlanStage, stageOfTodo } from '.
 
 export {
   MAX_CLOSE_REMINDERS,
+  MAX_IDLE_RETRIES,
   MAX_PLAN_ITERATIONS,
   buildPlanClosePrompt,
+  buildPlanIdleRetryPrompt,
   decidePlanPursuit,
 } from './pursuit.js'
 export type { PlanPursuitDecision, PlanPursuitInput, PlanPursuitReason } from './pursuit.js'

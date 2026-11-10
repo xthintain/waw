@@ -411,6 +411,8 @@ export interface PlanContinueDecision {
   reason?: string
   /** The only work left is the plan's explicit end (every must todo is closed). */
   close?: boolean
+  /** The last round only talked; inject the prose-only correction prompt. */
+  retry?: boolean
 }
 
 /** Plan 活跃且仍有未完成 must-do 时续跑；条件本身在 plan-core。 */
@@ -418,6 +420,8 @@ export function shouldContinuePlanPursuit(opts: {
   plan: SessionPlan | null
   iteration: number
   roundToolCalls: number
+  /** Prose-only corrections already spent this run (see MAX_IDLE_RETRIES). */
+  idleRetries?: number
   aborted: boolean
 }): PlanContinueDecision {
   if (opts.aborted) return { continue: false, reason: 'aborted' }
@@ -425,9 +429,14 @@ export function shouldContinuePlanPursuit(opts: {
     plan: opts.plan,
     iteration: opts.iteration,
     roundToolCalls: opts.roundToolCalls,
+    idleRetries: opts.idleRetries,
   })
   return decision.pursue
-    ? { continue: true, ...(decision.close ? { close: true } : {}) }
+    ? {
+        continue: true,
+        ...(decision.close ? { close: true } : {}),
+        ...(decision.retry ? { retry: true } : {}),
+      }
     : { continue: false, reason: decision.reason }
 }
 
