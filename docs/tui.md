@@ -21,6 +21,7 @@
 - 提示词（`TURN_END_PROTOCOL_SECTION`，由 `buildSystemPrompt({ desktop: true })` 注入）要求本轮全部工作结束时输出 `{"$waw":"turn_end","v":1,"sig":"e7b0c4a19d2f"}` 或 `<waw:turn_end sig="e7b0c4a19d2f"/>`；契约是唯一终止信号，**没有契约系统不会结束本轮**。
 - runner 在流结束时才检查（正文块先 hold，不直接推给渲染层）：`inspectTurnEnd` 命中即剥离标记、丢弃同一响应里还没执行的 tool calls，这一轮就是完整回合——标记不会闪进转写，也不会落进会话 JSONL。
 - 没命中且本轮没有任何工具调用 → 注入 `TURN_END_NUDGE` 再跑一轮，最多 `MAX_TURN_END_NUDGES = 6` 次；运行日志里这几轮的 `reason` 记为 `missing_turn_end`，排查「又停了」时先看它。
+- 正常收尾的回合记为 `turn_end`（`run_end.reason` 同值），与旧行为「盘外无工具调用就停」的 `no_tool_calls` 区分开——后者出现在 nudge 用尽或 CLI 模式。
 - CLI 不启用（`requireTurnEnd` 仅桌面为 true）：终端里一句正文回答就是自然收尾，强制契约只会让交互变重。
 
 ## 快速开始

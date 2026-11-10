@@ -1489,7 +1489,9 @@ describe('the desktop end-of-run contract', () => {
           m.content.startsWith('<waw:protocol>'),
       ),
     ).toBe(false)
-    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 1 })
+    // A run the model ended on purpose must not look like the old quiet stop
+    // in the ledger: `turn_end`, not `no_tool_calls`.
+    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 1, reason: 'turn_end' })
     const assistant = messages.find((m) => m.role === 'assistant')
     expect(assistant && 'content' in assistant ? assistant.content : '').toBe('都完成了。')
   })

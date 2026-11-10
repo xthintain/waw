@@ -109,6 +109,8 @@ export type TurnEndReason =
   | 'continuation'
   | 'continue'
   | 'no_tool_calls'
+  /** Desktop round carried the end-of-run contract: the run ended on purpose. */
+  | 'turn_end'
   /** Desktop round ended in prose without the end-of-run contract: nudged. */
   | 'missing_turn_end'
 

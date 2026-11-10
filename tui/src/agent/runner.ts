@@ -263,17 +263,21 @@ async function* runAgentInner(
         continuation.source ?? (continuation.continue ? 'continue' : 'stop')
       // Why this round ended. `no_tool_calls` is the one that explains a run
       // going quiet: the model produced prose, and no goal/plan asked for more.
+      // `turn_end` is its healthy counterpart — the model said the work is over,
+      // which the ledger must not confuse with the old mid-task stop.
       const roundReason: TurnEndReason = contractNudge
         ? 'missing_turn_end'
-        : calls.length > 0
-          ? 'tool_calls'
-          : continuation.inject
-            ? 'continuation'
-            : queued
-              ? 'queued'
-              : continuation.continue
-                ? 'continue'
-                : 'no_tool_calls'
+        : turn.turnEnded
+          ? 'turn_end'
+          : calls.length > 0
+            ? 'tool_calls'
+            : continuation.inject
+              ? 'continuation'
+              : queued
+                ? 'queued'
+                : continuation.continue
+                  ? 'continue'
+                  : 'no_tool_calls'
 
       for (const tc of calls) {
         toolCount++
