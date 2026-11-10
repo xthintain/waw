@@ -91,14 +91,19 @@ if [[ "${WAW_SKIP_HOST_BUNDLE:-0}" != "1" ]]; then
   fi
 fi
 
-# bdy-core is checked at packaging time by `tauri:build`; say it here too, so a
-# missing Go binary is a visible warning rather than a half-empty app later.
-BDY_CORE="$ROOT/../../native/bdy-core/dist/bdy-core"
-if [[ ! -x "$BDY_CORE" ]]; then
-  if [[ "${OS:-}" == "Windows_NT" ]]; then
-    echo "warning: bdy-core not built; project timeline stays hidden (pnpm build:bdy-core:win)" >&2
+# ---- out-of-bundle runtime artifacts --------------------------------------
+# The desktop plugins, bdy-core and waw-remote-agent are deliberately NOT part
+# of the app bundle: they are built here and installed beside it, so a rebuilt
+# binary never requires repackaging the app. Resolution in the host is checkout
+# first, then $WAW_EXTRAS_DIR.
+EXTRAS_DIR="${WAW_EXTRAS_DIR:-$HOME/.local/share/waw/extras}"
+if [[ "${WAW_SKIP_EXTRAS:-0}" != "1" ]]; then
+  if command -v node >/dev/null 2>&1 && command -v pnpm >/dev/null 2>&1; then
+    if ! node "$ROOT/scripts/install-extras.mjs"; then
+      echo "warning: extras install failed; remote workspaces and the project timeline stay unavailable" >&2
+    fi
   else
-    echo "warning: bdy-core not built; project timeline stays hidden (pnpm build:bdy-core)" >&2
+    echo "warning: node/pnpm not found; skipping extras (the binary falls back to the source tree)" >&2
   fi
 fi
 
@@ -108,15 +113,23 @@ VERSION="$(node -e "process.stdout.write(require('$ROOT/src-tauri/tauri.conf.jso
 COMMIT="$(git -C "$ROOT/../.." rev-parse --short HEAD 2>/dev/null || echo unknown)"
 SHA="$(sha256sum "$HOME/.local/bin/${APP_NAME}" | cut -d' ' -f1)"
 BUNDLE_STAMP="$(cat "$HOST_BUNDLE/host-bundle.json" 2>/dev/null || echo '{}')"
+EXTRAS_STAMP="$(cat "$EXTRAS_DIR/extras.json" 2>/dev/null || echo '{}')"
 mkdir -p "$HOME/.local/share/waw"
-node - "$VERSION" "$COMMIT" "$SHA" "$BUNDLE_STAMP" >"$HOME/.local/share/waw/install.json" <<'NODE'
-const [version, commit, sha256, bundleJson] = process.argv.slice(2)
-const bundle = (() => {
-  try { return JSON.parse(bundleJson) } catch { return null }
-})()
+node - "$VERSION" "$COMMIT" "$SHA" "$BUNDLE_STAMP" "$EXTRAS_STAMP" >"$HOME/.local/share/waw/install.json" <<'NODE'
+const [version, commit, sha256, bundleJson, extrasJson] = process.argv.slice(2)
+const parse = (value) => {
+  try { return JSON.parse(value) } catch { return null }
+}
 process.stdout.write(
   JSON.stringify(
-    { version, commit, sha256, installedAt: new Date().toISOString(), hostBundle: bundle },
+    {
+      version,
+      commit,
+      sha256,
+      installedAt: new Date().toISOString(),
+      hostBundle: parse(bundleJson),
+      extras: parse(extrasJson),
+    },
     null,
     2,
   ) + '\n',
@@ -134,6 +147,7 @@ fi
 echo "installed: $HOME/.local/bin/${APP_NAME}"
 echo "version:   ${VERSION} (${COMMIT}) sha256 ${SHA:0:12}"
 echo "host:      ${HOST_BUNDLE} $( [[ -f "$HOST_BUNDLE/host-bundle.json" ]] && echo '(bundled)' || echo '(source tree fallback)')"
+echo "extras:    ${EXTRAS_DIR} $( [[ -f "$EXTRAS_DIR/extras.json" ]] && echo '(plugins + native binaries)' || echo '(missing)')"
 echo "manifest:  $HOME/.local/share/waw/install.json"
 echo "desktop:   $DESKTOP_FILE"
 echo "icons:     hicolor/*/apps/{${APP_NAME},${APP_ID}}.png"

@@ -5,8 +5,7 @@
  * process owns tools / modules / MCP (`api.capabilities.tools|modules|servers`).
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { basename, join, resolve } from 'node:path'
 import { bootstrap } from '../core/bootstrap.js'
 import { loadCoreManager } from '../core/manager-loader.js'
 import { loadConfig, saveConfig, type AppConfig } from '../config/index.js'
@@ -23,14 +22,7 @@ import { EMPTY_MODULE_HANDLE } from '../plugin/loader.js'
 import { EMPTY_TOOL_HANDLE } from '../plugin/tool-handle.js'
 import { setSlashScanner } from '../plugin/slash-scan-bridge.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
-
-/** Repo-shipped desktop demos: `desktop/agent-desktop/src/plugins/*.plugin.mjs`. */
-function bundledDesktopPluginsDir(): string | null {
-  const here = dirname(fileURLToPath(import.meta.url))
-  // tui/src/host → repo root
-  const candidate = resolve(here, '../../../desktop/agent-desktop/src/plugins')
-  return existsSync(candidate) ? candidate : null
-}
+import { existingDesktopPluginDirs } from './desktop-plugins.js'
 
 export type HostSession = {
   feed: Feed
@@ -86,11 +78,12 @@ export function createHostSession(config?: AppConfig): HostSession {
       groups: boot.groups,
     })
 
-    const bundled = bundledDesktopPluginsDir()
+    // Checkout first, then the installed extras copy (see desktop-plugins.ts).
+    const bundled = existingDesktopPluginDirs()
     const host = createHeadlessPluginHost()
     const res = await loadPlugins({
       dir,
-      ...(bundled ? { extraDirs: [bundled] } : {}),
+      ...(bundled.length > 0 ? { extraDirs: bundled } : {}),
       host,
       disabled: cfg.plugins.disabledPlugins,
       servers: () => feed.pluginServers?.() ?? [],
@@ -186,9 +179,7 @@ export function createHostSession(config?: AppConfig): HostSession {
       if (!/\.(mjs|js|cjs|json)$/i.test(base)) {
         return { ok: false, reason: 'only .mjs/.js/.cjs/.json allowed' }
       }
-      const dirs = [join(cfg.configDir, 'plugins'), bundledDesktopPluginsDir()].filter(
-        (d): d is string => Boolean(d),
-      )
+      const dirs = [join(cfg.configDir, 'plugins'), ...existingDesktopPluginDirs()]
       for (const dir of dirs) {
         const full = resolve(dir, base)
         const root = resolve(dir)

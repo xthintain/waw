@@ -150,21 +150,33 @@ function scpBaseArgs() {
   return args
 }
 
+/**
+ * Directories installed beside the app bundle (`scripts/install-extras.mjs`).
+ * This file is copied there too, so the checkout-relative candidates below do
+ * not exist in an installed app.
+ */
+function extrasDirs() {
+  const dataHome = process.env.XDG_DATA_HOME?.trim() || join(homedir(), '.local', 'share')
+  return [process.env.WAW_EXTRAS_DIR?.trim(), join(dataHome, 'waw', 'extras')].filter(Boolean)
+}
+
 function localBinary() {
   const env = process.env.WAW_REMOTE_AGENT_BIN?.trim()
   if (env && existsSync(env)) return env
+  const exe = process.platform === 'win32' ? 'waw-remote-agent.exe' : 'waw-remote-agent'
   const here = dirname(fileURLToPath(import.meta.url))
-  // plugins → agent-desktop → desktop → repo
+  // plugins → agent-desktop → desktop → repo; then the installed extras copy
   const candidates = [
     resolve(here, '../../../../native/waw-remote-agent/dist/waw-remote-agent'),
     resolve(process.cwd(), 'native/waw-remote-agent/dist/waw-remote-agent'),
     resolve(process.cwd(), '../native/waw-remote-agent/dist/waw-remote-agent'),
+    ...extrasDirs().map((dir) => join(dir, 'bin', exe)),
   ]
   for (const path of candidates) {
     if (existsSync(path)) return path
   }
   throw new Error(
-    `waw-remote-agent binary missing (set WAW_REMOTE_AGENT_BIN or run native/waw-remote-agent/build.sh). Tried: ${candidates.join(', ')}`,
+    `waw-remote-agent binary missing (set WAW_REMOTE_AGENT_BIN or run scripts/install-extras.mjs). Tried: ${candidates.join(', ')}`,
   )
 }
 

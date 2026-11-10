@@ -5,6 +5,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import { wawExtrasDir } from '../desktop-plugins.js'
 import { BdyRpcClient, BdyTimeoutError } from './bdy-rpc.js'
 
 /** stderr fields worth keeping when go reports progress; everything else is noise. */
@@ -26,9 +27,9 @@ function binaryName(): string {
 
 /**
  * Where the Go binary lives. The Tauri shell starts the host with its cwd set
- * to <repo>/tui, so the repository-relative candidate climbs one level; the
- * others cover `pnpm --filter @waw/tui host` from the repo root and a built
- * `dist/host` copy.
+ * to <repo>/tui, so the repository-relative candidates cover the checkout; the
+ * installed app has no checkout, and `scripts/install-extras.mjs` drops the
+ * binary in `$WAW_EXTRAS_DIR/bin` instead of inside the app bundle.
  */
 export function resolveBdyBinary(cwd: string = process.cwd()): string | null {
   const fromEnv = process.env.BDY_CORE_BIN
@@ -39,6 +40,7 @@ export function resolveBdyBinary(cwd: string = process.cwd()): string | null {
     resolve(cwd, 'native', 'bdy-core', 'dist', name),
     resolve(cwd, '..', '..', 'native', 'bdy-core', 'dist', name),
     resolve(cwd, 'native', 'bdy-core', name),
+    join(wawExtrasDir(), 'bin', name),
   ]
   return candidates.find((candidate) => existsSync(candidate)) ?? null
 }

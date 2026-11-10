@@ -1,0 +1,97 @@
+/**
+ * Where the installed app finds the desktop plugins and the Go binaries.
+ *
+ * The bundle at `~/.local/share/waw/host` has no repository above it, so a
+ * checkout-relative path silently pointed at `~/.local/share/waw/desktop/...`
+ * and every remote feature failed with "remote-bridge missing". These tests pin
+ * the order: explicit override → checkout (fresh sources in `pnpm dev`) →
+ * installed extras (`scripts/install-extras.mjs`).
+ */
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { resolveBdyBinary } from '../src/host/bdy/bdy-core.js'
+import {
+  desktopPluginDirs,
+  desktopPluginFile,
+  desktopPluginsDir,
+  existingDesktopPluginDirs,
+  wawExtrasDir,
+} from '../src/host/desktop-plugins.js'
+
+const CHECKOUT = resolve('/data/waw/host/dist/host', '../../../desktop/agent-desktop/src/plugins')
+const EXTRAS = join('/data/waw/extras', 'plugins')
+
+const noExists = () => false
+
+function options(extra: Record<string, unknown> = {}) {
+  return {
+    here: '/data/waw/host/dist/host',
+    env: { XDG_DATA_HOME: '/data' } as NodeJS.ProcessEnv,
+    home: '/home/user',
+    exists: noExists,
+    ...extra,
+  }
+}
+
+describe('desktop plugin directories', () => {
+  it('looks at the checkout before the installed extras copy', () => {
+    expect(desktopPluginDirs(options())).toEqual([CHECKOUT, EXTRAS])
+  })
+
+  it('lets WAW_DESKTOP_PLUGINS_DIR win', () => {
+    const env = { XDG_DATA_HOME: '/data', WAW_DESKTOP_PLUGINS_DIR: '/opt/plugins' }
+    expect(desktopPluginDirs(options({ env }))[0]).toBe('/opt/plugins')
+  })
+
+  it('honours WAW_EXTRAS_DIR and XDG_DATA_HOME', () => {
+    expect(wawExtrasDir(options())).toBe('/data/waw/extras')
+    expect(wawExtrasDir(options({ env: { WAW_EXTRAS_DIR: '/srv/waw-extras' } }))).toBe(
+      '/srv/waw-extras',
+    )
+    expect(wawExtrasDir(options({ env: {}, home: '/home/user' }))).toBe(
+      '/home/user/.local/share/waw/extras',
+    )
+  })
+
+  it('finds the installed extras when the checkout is gone', () => {
+    const exists = (path: string) => path === EXTRAS || path === join(EXTRAS, 'remote-bridge.mjs')
+    const opts = options({ exists })
+    expect(existingDesktopPluginDirs(opts)).toEqual([EXTRAS])
+    expect(desktopPluginsDir(opts)).toBe(EXTRAS)
+    expect(desktopPluginFile('remote-bridge.mjs', opts)).toBe(join(EXTRAS, 'remote-bridge.mjs'))
+  })
+
+  it('prefers the checkout when both exist', () => {
+    const exists = (path: string) => path === CHECKOUT || path === EXTRAS
+    expect(desktopPluginsDir(options({ exists }))).toBe(CHECKOUT)
+  })
+
+  it('reports null when neither install has plugins', () => {
+    expect(desktopPluginsDir(options())).toBeNull()
+    expect(desktopPluginFile('remote-bridge.mjs', options())).toBeNull()
+  })
+})
+
+describe('resolveBdyBinary', () => {
+  const previous = process.env.WAW_EXTRAS_DIR
+
+  afterEach(() => {
+    if (previous === undefined) delete process.env.WAW_EXTRAS_DIR
+    else process.env.WAW_EXTRAS_DIR = previous
+  })
+
+  it('falls back to the installed extras bin when there is no checkout', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'waw-extras-bdy-'))
+    const extras = join(dir, 'extras')
+    const cwd = join(dir, 'host')
+    await mkdir(join(extras, 'bin'), { recursive: true })
+    await mkdir(cwd, { recursive: true })
+    const name = process.platform === 'win32' ? 'bdy-core.exe' : 'bdy-core'
+    await writeFile(join(extras, 'bin', name), '')
+    process.env.WAW_EXTRAS_DIR = extras
+
+    expect(resolveBdyBinary(cwd)).toBe(join(extras, 'bin', name))
+  })
+})
