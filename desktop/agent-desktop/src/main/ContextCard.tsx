@@ -78,7 +78,6 @@ function snapshot(
       ? usage.ctxUsed + generated
       : estimateMessages(messages)
   const threshold = stats?.thresholdTokens ?? (cap > 0 ? Math.floor(cap * 0.85) : 0)
-  const compressed = stats?.compressed ?? usage.compressed ?? false
   const compressing = stats?.compressing ?? usage.compressing ?? false
   const over = cap > 0 && used > cap
   const high = threshold > 0 && used >= threshold
@@ -96,15 +95,10 @@ function snapshot(
     capLabel: cap > 0 ? formatTok(cap) : '—',
     thresholdLabel: threshold > 0 ? formatTok(threshold) : '—',
     breakdown: [parts, source].filter(Boolean).join(' · '),
-    status: compressing
-      ? '压缩中…'
-      : compressed
-        ? '已压缩'
-        : over
-          ? '超窗口'
-          : high
-            ? '接近阈值'
-            : '',
+    // "已压缩" used to sit here permanently after the first compaction. The
+    // reading itself (used / cap) already tells the user where they stand, and
+    // the note is not actionable, so only the transient/over-limit states stay.
+    status: compressing ? '压缩中…' : over ? '超窗口' : high ? '接近阈值' : '',
     rateLabel: formatRate(rate),
     high,
   }
