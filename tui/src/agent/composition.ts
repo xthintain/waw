@@ -908,9 +908,6 @@ export function createComposition(
           runEnd: pipelines.runEnd,
           continuation: pipelines.continuation,
           eventOut: pipelines.eventOut,
-          // Desktop runs end only when the model emits the contract; the CLI
-          // ends on a prose answer as it always has.
-          requireTurnEnd: mode === 'desktop',
         },
       )
     },

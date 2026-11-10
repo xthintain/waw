@@ -21,8 +21,10 @@ describe('buildAgentSystemPrompt', () => {
     expect(prompt).toContain('`session::search_context`')
     expect(prompt).toContain('`cmd::plan::create`')
     expect(prompt).toContain('Plan 模式')
-    expect(prompt).toContain('## 本轮结束契约（必须遵守）')
-    expect(prompt).toContain('"$waw"')
+    // Turn completion is the wire's own `finish` item; the prompt must not ask
+    // the model for a self-reported marker.
+    expect(prompt).not.toContain('本轮结束契约')
+    expect(prompt).not.toContain('"$waw"')
     expect(prompt).toContain('## 扩展工具目录')
     expect(prompt.split('## 内置工具（每轮 system 注入）').length).toBe(2)
   })

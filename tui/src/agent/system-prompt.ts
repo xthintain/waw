@@ -3,7 +3,6 @@ import { DEFAULT_OUTPUT_STYLE, type OutputStyleId } from '../config/output-style
 import { outputStyleSection } from './output-styles.js'
 import { platformName, resolveShellTarget, shellHint, type ShellTarget } from './shell-target.js'
 import { renderTaskChainRouter } from './task-chain-router.js'
-import { TURN_END_PROTOCOL_SECTION } from '../lib/turn-end.js'
 
 export interface SystemPromptCtx {
   workspaceRoot: string
@@ -241,10 +240,7 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     ...MEMORY_RULES,
     ...PROJECT_RULES,
     ...DIALOGUE_OUTPUT_RULES,
-    // The end-of-run contract is desktop-only: the CLI is interactive (a prose
-    // answer is the natural end of a turn), while the desktop runs a task to
-    // completion and must not stop at "接下来做…".
-    ...(ctx.desktop ? [ON_DEMAND_RULE, SUGGEST_RULE, TURN_END_PROTOCOL_SECTION] : []),
+    ...(ctx.desktop ? [ON_DEMAND_RULE, SUGGEST_RULE] : []),
     ...BODY_LAYOUT_RULES,
     outputStyleSection(ctx.outputStyle ?? DEFAULT_OUTPUT_STYLE),
     ...RENDER_HINTS,

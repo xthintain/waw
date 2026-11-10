@@ -55,7 +55,7 @@ pnpm workspace（`pnpm-workspace.yaml`：`services/*` `web` `tui` `packages/*`�
 
 agent-service（`services/agent-service/src`）按 `api / business / shared / config` 分层（200+ 文件，**业务集中在 `business/`**）：
 
-- `agents/`：runner（可中断 async generator 主循环）、system prompt 构建、`tool-approval-hitl`、turn-end 契约
+- `agents/`：runner（可中断 async generator 主循环）、system prompt 构建、`tool-approval-hitl`、按 wire 的 `finish`（stopReason/end）终止或续跑
 - `api/`：HTTP controller + 两个 WS gateway（`agent.gateway.ts` 对话、`remote-agent.gateway.ts` 远端逆连）；只做入参/鉴权/转发，业务在 `business/`
 - `business/tools/`：**内置工具族**（`shell-exec` `web-search` `http-fetch` `plan` `goal` `memory` `e2b-sandbox` `envd-manage` `browser-use` `read-image` `subagent` `present` `workflow.*` `remote-agent-daemon` `workspace-fs` 等 40+）+ `tool-registry`/`tool-executor`（MCP 标准 `ToolDefinition`）
 - `business/plugin-hub/`：外部插件（MCP stdio / skill / hook）市场注册与激活（`search_tools` / `load_tools` 广告解耦）

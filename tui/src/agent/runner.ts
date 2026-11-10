@@ -18,7 +18,7 @@ import { readableModelText } from './text-unescape.js'
 import { coalesceBlocks } from './snapshot.js'
 
 import { FileEditLedger } from './file-edit-ledger.js'
-import { MAX_TURN_END_NUDGES, TURN_END_NUDGE } from '../lib/turn-end.js'
+import { classifyLlmFinish } from '@waw/llm-compat'
 
 import type {
   ContinuationDecision,
@@ -39,6 +39,27 @@ import {
 
 export { defaultItemChain, itemBlock } from './runner-support.js'
 export type { RunnerDeps } from './runner-support.js'
+
+/**
+ * How many times one run may resume a stream the provider did not finish.
+ *
+ * These are cases the wire itself marks as unfinished (output budget, socket
+ * cut, `pause_turn`), not a model choosing to stop; a small ceiling keeps a
+ * persistently failing gateway from looping forever.
+ */
+export const MAX_STREAM_RESUMES = 3
+
+/**
+ * What each resumable wire ending asks the model next.
+ *
+ * Plain user text, not a protocol marker: the provider already told us the
+ * turn did not finish, so the model only needs to know where it stopped.
+ */
+const STREAM_RESUME_PROMPTS = {
+  truncated: '上一次输出因达到长度上限被截断。请从中断处继续，不要重复已经写出的内容。',
+  paused: '服务端暂停了本轮（pause_turn）。请继续完成当前任务。',
+  broken: '上一次流式响应在协议结束标记前中断了。请从中断处继续；如果任务已完成，直接给出结论。',
+} as const
 
 export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncIterable<AgentEvent> {
   for await (const event of runAgentInner(params, deps)) {
@@ -64,8 +85,8 @@ async function* runAgentInner(
   const runStartedAt = Date.now()
   /** The terminal round's reason, for the run-level ledger line. */
   let endReason: string | undefined
-  /** Nudges already spent asking for the end-of-run contract in this run. */
-  let turnEndNudges = 0
+  /** Resumes already spent on a cut/short/paused stream in this run. */
+  let streamResumes = 0
   // Declared outside the try so the catch can report it in the ledger.
   let rounds = 0
   const fileEdits = deps.fileEdits ?? new FileEditLedger()
@@ -225,15 +246,17 @@ async function* runAgentInner(
       // The model turn (text/thinking) is complete: persist before tool work.
       checkpoint(true)
 
-      // A desktop run is not over until the model says so. A text-only round
-      // with no end contract is the "最后做浏览器端确认。" stop: prose that
-      // announces work instead of doing it, which used to end the conversation
-      // mid-task. The nudge below takes another round; the cap keeps a model
-      // that never emits the contract from looping.
-      const missingContract =
-        runDeps.requireTurnEnd === true && calls.length === 0 && !turn.turnEnded
-      const contractNudge = missingContract && turnEndNudges < MAX_TURN_END_NUDGES
-      if (contractNudge) turnEndNudges += 1
+      // What the provider's own terminator says. Each wire reports its stop
+      // reason (Anthropic `stop_reason`, chat `finish_reason`, Responses
+      // `status`), and `end: 'eof'` means the socket closed before the
+      // protocol's terminator. No marker is involved: the SDK contract is the
+      // contract. A cut or budget-short answer is RESUMED; a normal end is not.
+      const finishClass = classifyLlmFinish(turn.finish, { sawToolCalls: calls.length > 0 })
+      const resumable =
+        calls.length === 0 &&
+        (finishClass === 'truncated' || finishClass === 'paused' || finishClass === 'broken')
+      const streamResume = resumable && streamResumes < MAX_STREAM_RESUMES
+      if (streamResume) streamResumes += 1
 
       // The continuation seam decides what happens after this round. It runs on
       // EVERY round (pursuit injects its nudge after a working round too), but a
@@ -242,11 +265,19 @@ async function* runAgentInner(
       // tool results, which the wire protocol rejects. The default terminal is
       // the pre-module rule — keep going when there is tool work or a queue.
       const queued = params.actionQueue?.hasMore() ?? false
-      // The contract nudge answers a model that has not finished its turn, so
-      // the goal/plan decision is not consulted for that round — there is
-      // nothing to pursue yet. The ordinary stop rule still applies at the cap.
-      const continuation: ContinuationDecision = contractNudge
-        ? { continue: true, inject: TURN_END_NUDGE }
+      // A resumable wire ending takes precedence over goal/plan: the turn never
+      // finished, so there is nothing to pursue yet. The ordinary stop rule
+      // still applies once the resume budget is spent.
+      const continuation: ContinuationDecision = streamResume
+        ? {
+            continue: true,
+            inject:
+              finishClass === 'truncated'
+                ? STREAM_RESUME_PROMPTS.truncated
+                : finishClass === 'paused'
+                  ? STREAM_RESUME_PROMPTS.paused
+                  : STREAM_RESUME_PROMPTS.broken,
+          }
         : runDeps.continuation
           ? await runDeps.continuation.run({
               round: rounds,
@@ -261,23 +292,35 @@ async function* runAgentInner(
           : { continue: calls.length > 0 || queued }
       const continuationSource: ContinuationSource =
         continuation.source ?? (continuation.continue ? 'continue' : 'stop')
-      // Why this round ended. `no_tool_calls` is the one that explains a run
-      // going quiet: the model produced prose, and no goal/plan asked for more.
-      // `turn_end` is its healthy counterpart — the model said the work is over,
-      // which the ledger must not confuse with the old mid-task stop.
-      const roundReason: TurnEndReason = contractNudge
-        ? 'missing_turn_end'
-        : turn.turnEnded
-          ? 'turn_end'
-          : calls.length > 0
-            ? 'tool_calls'
+      // Why this round ended. A wire-level interruption keeps its own name so a
+      // later "the agent went quiet" is diagnosable from the ledger; a normal
+      // provider end (`end_turn` / `stop` / `completed`) is `end_turn`, and
+      // `no_tool_calls` remains the fallback for a gateway that sent no finish
+      // item at all.
+      const wireReason: TurnEndReason | undefined =
+        finishClass === 'truncated'
+          ? 'truncated'
+          : finishClass === 'paused'
+            ? 'paused'
+            : finishClass === 'broken'
+              ? 'stream_broken'
+              : finishClass === 'blocked'
+                ? 'blocked'
+                : undefined
+      const roundReason: TurnEndReason =
+        calls.length > 0
+          ? 'tool_calls'
+          : wireReason
+            ? wireReason
             : continuation.inject
               ? 'continuation'
               : queued
                 ? 'queued'
                 : continuation.continue
                   ? 'continue'
-                  : 'no_tool_calls'
+                  : turn.finish
+                    ? 'end_turn'
+                    : 'no_tool_calls'
 
       for (const tc of calls) {
         toolCount++
@@ -465,6 +508,9 @@ async function* runAgentInner(
 
       // The tools above are now part of the work the next continuation sees.
       toolCallsSinceIteration += calls.length
+      // A working round ends the interruption streak: the resume budget bounds
+      // consecutive cut streams, not the whole life of a long run.
+      if (calls.length > 0) streamResumes = 0
 
       // Injection happens AFTER tool results are in the history: a user message
       // between an assistant `tool_calls` message and its results would break

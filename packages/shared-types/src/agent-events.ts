@@ -57,7 +57,12 @@ export type AgentStreamEvent =
       sessionId: string
       requestId?: string
     }
-  | { type: 'done'; requestId: string }
+  /**
+   * The run ended. `reason` is the wire's own stop reason (`end_turn`, `stop`,
+   * `completed`, `max_tokens`, `eof`, …) when the provider sent one — the UI can
+   * show why without parsing logs.
+   */
+  | { type: 'done'; requestId: string; reason?: string }
   | { type: 'error'; message: string; requestId: string }
   | {
       type: 'interrupted'

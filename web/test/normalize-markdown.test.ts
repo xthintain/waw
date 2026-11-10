@@ -215,11 +215,6 @@ agent-service TypeScript 检查；- git diff --check。真实百度目录创建�
     expect(out).not.toMatch(/如何运行：\n\n-/)
   })
 
-  it('剥除本轮结束契约行', () => {
-    const raw = `分析完毕。\n{"$waw":"turn_end","v":1,"sig":"e7b0c4a19d2f"}`
-    expect(normalizeAssistantMarkdown(raw)).toBe('分析完毕。')
-  })
-
   it('does not split prose at a second colon', () => {
     const line =
       '结论：我上次判断有误：这台机器上确实有 kaggle CLI，只是它没有放进 `PATH`，所以 `which kaggle` 找不到它。'

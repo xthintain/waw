@@ -5,13 +5,14 @@ import { Inject, Injectable, Optional } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import type { AgentStreamEvent, CallToolResult, PendingHitl } from '@waw/shared-types'
 import { SHELL_HITL_APPROVE, SHELL_HITL_DENY } from '@waw/shared-types'
+import { classifyLlmFinish, stripLegacyTurnEndPrompts } from '@waw/llm-compat'
+import type { LlmStreamFinish } from '@waw/llm-compat'
 import type { LlmMessage, LlmProvider, LlmUserContentPart } from '../business/llm-provider'
 import type { OpenAiTool } from '../business/tools/tool-registry'
 import { ToolExecutor } from '../business/tools/tool-executor'
 import type { ToolContext } from '../business/tools/tool-registry'
 import { sanitizeToolCallArgs } from '../business/tools/repair-shell-json-escape'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
-import { DEFAULT_MAX_TURN_NUDGES, TURN_END_NUDGE, TurnEndTokenGate } from './turn-end-protocol'
 import { ActionQueue, type QueuedAction } from '../shared/action-queue'
 import { PRESENT_TOOL } from '../business/tools/present.tool'
 import { normalizeAskHumanOptions } from '../business/tools/human-input.tool'
@@ -28,18 +29,19 @@ import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('agent-runner', 'run', 'basic')
 
-function dropTurnEndNudges(messages: LlmMessage[]): void {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]!
-    if (
-      m.role === 'user' &&
-      typeof m.content === 'string' &&
-      m.content.startsWith('<waw:protocol>')
-    ) {
-      messages.splice(i, 1)
-    }
-  }
-}
+/**
+ * How many consecutive resumes one run may spend on a stream the provider did
+ * not finish (output budget, socket cut, `pause_turn`). Reset by a round that
+ * executes tools, so a long run is not killed by cumulative interruptions.
+ */
+const MAX_STREAM_RESUMES = 3
+
+/** What each resumable wire ending asks the model next. */
+const STREAM_RESUME_PROMPTS = {
+  truncated: '上一次输出因达到长度上限被截断。请从中断处继续，不要重复已经写出的内容。',
+  paused: '服务端暂停了本轮（pause_turn）。请继续完成当前任务。',
+  broken: '上一次流式响应在协议结束标记前中断了。请从中断处继续；如果任务已完成，直接给出结论。',
+} as const
 
 /** HITL 回调：runner 产 human_in_the_loop 后，gateway 收到 hitl_response 调此回调解锁。 */
 export type HitlCallback = (req: PendingHitl) => Promise<string>
@@ -61,8 +63,6 @@ export interface RunParams {
   onHtl?: HitlCallback
   /** 可选安全上限（仅测试/运维显式传入）；默认不限制 tool 循环轮次。 */
   maxRounds?: number
-  /** 未输出结束契约时的催促次数上限；默认 DEFAULT_MAX_TURN_NUDGES。 */
-  maxTurnNudges?: number
   /** 每轮消息变更后回调（gateway 落 memory / checkpoint） */
   onMessagesUpdate?: (messages: LlmMessage[]) => void
   /** 中断原因回调前的半截 assistant 文本 */
@@ -220,8 +220,11 @@ export class AgentRunner {
 
     // run 级 Plan 审批状态：plan_create 一次批准后，本次 run 内后续 plan 写操作不再逐个 HITL。
     const runPlanApproved = { value: false }
-    const maxTurnNudges = params.maxTurnNudges ?? DEFAULT_MAX_TURN_NUDGES
-    let turnNudges = 0
+    /** Consecutive resumes spent on wire endings that did not finish the turn. */
+    let streamResumes = 0
+    // Old sessions recorded under the retired marker contract carry protocol
+    // nudges in their history; drop them before they reach the model.
+    if (stripLegacyTurnEndPrompts(messages) > 0) notify()
     const toolCtxBase = {
       requestId,
       signal,
@@ -263,9 +266,8 @@ export class AgentRunner {
         const tools = resolveTools()
         const toolCalls: Array<{ tool: string; args: unknown; callId: string }> = []
         const textParts: string[] = []
-        const turnGate = new TurnEndTokenGate()
-        const thinkingTurnGate = new TurnEndTokenGate()
-        let responseEnded = false
+        /** The wire's own terminator, when it sent one. */
+        let finish: LlmStreamFinish | undefined
         let sawLlmItem = false
         const llmOptions = {
           ...params.llmOptions,
@@ -279,65 +281,26 @@ export class AgentRunner {
             return
           }
           if (item.type === 'text') {
-            const { emit, ended } = turnGate.push(item.text)
-            if (emit) {
-              textParts.push(emit)
-              yield { type: 'token', text: emit, requestId }
-            }
-            if (ended) {
-              params.onPartialText?.(textParts.join(''))
-              responseEnded = true
-              break
-            }
+            textParts.push(item.text)
+            yield { type: 'token', text: item.text, requestId }
           } else if (item.type === 'thinking') {
-            const { emit, ended } = thinkingTurnGate.push(item.text)
-            if (emit) yield { type: 'thinking', text: emit, requestId }
-            if (ended) {
-              responseEnded = true
-              break
-            }
+            yield { type: 'thinking', text: item.text, requestId }
           } else if (item.type === 'tool_call') {
             const args = sanitizeToolCallArgs(item.tool, item.args)
             const call = { ...item, args }
             toolCalls.push(call)
+          } else if (item.type === 'finish') {
+            finish = item
           }
         }
-        const flushedText = turnGate.flush()
-        if (flushedText.emit) {
-          textParts.push(flushedText.emit)
-          yield { type: 'token', text: flushedText.emit, requestId }
-        }
-        const flushedThinking = thinkingTurnGate.flush()
-        if (flushedThinking.emit) {
-          yield { type: 'thinking', text: flushedThinking.emit, requestId }
-        }
-        responseEnded = responseEnded || flushedText.ended || flushedThinking.ended
         const visibleText = textParts.join('')
-
-        // 结束契约终止整个 agent run，优先于同一响应中的任何工具调用。
-        // tool_call 在确认本次响应不含契约前不会转发，因此也不会留下虚假的运行中工具卡。
-        if (responseEnded) {
-          if (visibleText) {
-            messages.push({ role: 'assistant', content: visibleText })
-            notify()
-          }
-          dropTurnEndNudges(messages)
-          notify()
-          log.info(
-            {
-              requestId,
-              sessionId,
-              type: 'agent.run.done',
-              ms: Date.now() - startedAt,
-              rounds: round,
-              via: 'turn_end',
-              discardedToolCalls: toolCalls.length,
-            },
-            'agent run done',
-          )
-          yield { type: 'done', requestId }
-          return
-        }
+        // 三家 wire 各自报告这一轮为何结束（Anthropic stop_reason / chat
+        // finish_reason / Responses status）；eof 表示连接在协议终止符前断开。
+        // 不依赖模型写任何标记：SDK 的契约就是契约。
+        const finishClass = classifyLlmFinish(finish, {
+          sawToolCalls: toolCalls.length > 0,
+        })
+        const terminalReason = finish ? (finish.stopReason ?? finish.end) : undefined
 
         for (const call of toolCalls) {
           yield {
@@ -376,32 +339,54 @@ export class AgentRunner {
             }
             return
           }
-          turnNudges += 1
-          if (turnNudges > maxTurnNudges) {
-            dropTurnEndNudges(messages)
-            notify()
-            log.warn(
+          // 协议说这一轮没写完（长度上限、断流、pause_turn）才续跑；正常
+          // end_turn / stop / completed 到此结束。次数上限只防坏网关死循环。
+          const resumable =
+            finishClass === 'truncated' || finishClass === 'paused' || finishClass === 'broken'
+          if (resumable && streamResumes < MAX_STREAM_RESUMES) {
+            streamResumes += 1
+            const prompt =
+              finishClass === 'truncated'
+                ? STREAM_RESUME_PROMPTS.truncated
+                : finishClass === 'paused'
+                  ? STREAM_RESUME_PROMPTS.paused
+                  : STREAM_RESUME_PROMPTS.broken
+            log.info(
               {
                 requestId,
                 sessionId,
-                type: 'agent.run.done',
-                ms: Date.now() - startedAt,
-                rounds: round,
-                via: 'turn_end_nudge_cap',
-                turnNudges,
+                type: 'agent.run.resume',
+                streamResumes,
+                finish: finishClass,
+                stopReason: finish?.stopReason,
+                end: finish?.end,
               },
-              'agent run done (turn-end nudge cap)',
+              'stream did not finish, resume',
             )
-            yield { type: 'done', requestId }
-            return
+            messages.push({ role: 'user', content: prompt })
+            notify()
+            continue
           }
           log.info(
-            { requestId, sessionId, turnNudges, empty: visibleText.length === 0 },
-            'turn-end contract missing, nudge continue',
+            {
+              requestId,
+              sessionId,
+              type: 'agent.run.done',
+              ms: Date.now() - startedAt,
+              rounds: round,
+              via: 'finish',
+              finish: finishClass,
+              stopReason: finish?.stopReason,
+              end: finish?.end,
+            },
+            'agent run done',
           )
-          messages.push({ role: 'user', content: TURN_END_NUDGE })
-          notify()
-          continue
+          yield {
+            type: 'done',
+            requestId,
+            ...(terminalReason ? { reason: terminalReason } : {}),
+          }
+          return
         }
 
         messages.push({
@@ -626,7 +611,7 @@ export class AgentRunner {
           if (params.onContextLimit) params.onContextLimit()
         }
         round++
-        turnNudges = 0
+        streamResumes = 0
       }
       if (params.maxRounds != null) {
         if (!signal.aborted) {

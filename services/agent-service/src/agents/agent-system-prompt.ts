@@ -79,7 +79,6 @@ ${MEMORY_AND_PROJECT_RULES}
 - 仅在需要时调用工具；详见 system 中「内置工具」与「扩展工具目录」章节。
 - 调用必须走 API function-call（结构化 tool_calls）；禁止在正文写 \`<invoke>\`、XML 标签或伪代码假装 tool call。
 - 旁路提问（/btw）用一两句话直接回答，不展开成长任务。
-- 本轮结束须在正文末行单独输出结束契约（见「本轮结束契约」）；没有该行系统不会结束本轮。
 
 ## 工作流（ComfyUI 风格图）
 - 建图/改模板一律走工具 function-call（\`workflow::list_nodes\` / \`workflow::get_node_info\` 等），禁止在正文输出“占位/假调用”文本。

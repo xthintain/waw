@@ -123,7 +123,7 @@ describe('createStubLlm', () => {
     for await (const item of p.stream([{ role: 'user', content: 'hello' }], ac.signal)) {
       first.push(item.type)
     }
-    expect(first).toEqual(['thinking', 'text', 'tool_call'])
+    expect(first).toEqual(['thinking', 'text', 'tool_call', 'finish'])
 
     const second: string[] = []
     for await (const item of p.stream(
@@ -136,6 +136,6 @@ describe('createStubLlm', () => {
     )) {
       second.push(item.type)
     }
-    expect(second).toEqual(['text'])
+    expect(second).toEqual(['text', 'finish'])
   })
 })

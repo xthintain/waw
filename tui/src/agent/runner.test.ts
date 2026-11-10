@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { runAgent, defaultItemChain, itemBlock } from './runner.js'
+import { MAX_STREAM_RESUMES, runAgent, defaultItemChain, itemBlock } from './runner.js'
 import { createStubLlm } from './stub-llm.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
@@ -19,7 +19,6 @@ import { createConnectors } from '../core/connectors.js'
 import { compactToTarget, tokenCount } from './context.js'
 import { SHELL_APPROVAL_REQUIRED } from './shell-policy.js'
 import { MISSING_CALL_DESCRIPTION } from './tool-note.js'
-import { MAX_TURN_END_NUDGES, WAW_TURN_END_JSON, WAW_TURN_END_TAG } from '../lib/turn-end.js'
 import type { RunnerDeps } from './runner.js'
 import type { TurnSnapshot } from './types.js'
 import { createChain } from '../core/chain.js'
@@ -113,11 +112,13 @@ describe('runAgent', () => {
     expect(turns[1]).toMatchObject({
       round: 2,
       toolCalls: 0,
-      reason: 'no_tool_calls',
+      // The stub ends its stream with `stop`; that is the provider's own
+      // terminator, so the round is a normal end, not a silent stop.
+      reason: 'end_turn',
       continuation: 'stop',
     })
     expect(runs).toHaveLength(1)
-    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 2, reason: 'no_tool_calls' })
+    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 2, reason: 'end_turn' })
   })
 
   it('checkpoints the user turn before the model finishes (crash-safe)', async () => {
@@ -1419,114 +1420,154 @@ describe('the edit tally', () => {
   })
 })
 
-describe('the desktop end-of-run contract', () => {
+describe('the stream finish drives the end of a run', () => {
   const ctx = () => ({
     signal: new AbortController().signal,
     workspaceRoot: process.cwd(),
     onHtl: async () => 'no' as const,
   })
 
-  it('nudges a prose-only round that announces work without ending, up to the cap', async () => {
-    // The reported pause: the model writes "最后做浏览器端确认。" and stops. A
-    // text-only round without the contract is an unfinished turn, so the runner
-    // asks for one instead of ending the conversation there.
-    const messages: LlmMessage[] = []
-    const runs: RunEndInput[] = []
-    await collect(
-      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
-      {
-        ...buildDeps(),
-        requireTurnEnd: true,
-        runEnd: createChain<RunEndInput, void>((i) => {
-          runs.push(i)
-        }),
-      },
-    )
-    const nudges = messages.filter(
-      (m) =>
-        m.role === 'user' &&
-        typeof m.content === 'string' &&
-        m.content.startsWith('<waw:protocol>'),
-    )
-    expect(nudges).toHaveLength(MAX_TURN_END_NUDGES)
-    // echo round + the prose round + one round per nudge.
-    expect(runs[0]).toMatchObject({
-      outcome: 'done',
-      rounds: 1 + 1 + MAX_TURN_END_NUDGES,
-      reason: 'no_tool_calls',
-    })
+  const finish = (end: 'message_stop' | 'done' | 'completed' | 'eof', stopReason?: string) => ({
+    type: 'finish' as const,
+    end,
+    ...(stopReason ? { stopReason } : {}),
   })
 
-  it('ends and strips the contract, with no nudge and no visible marker', async () => {
+  const runEnd = (runs: RunEndInput[]) =>
+    createChain<RunEndInput, void>((i) => {
+      runs.push(i)
+    })
+
+  it('ends a turn the provider says is finished, without any marker', async () => {
     const messages: LlmMessage[] = []
     const runs: RunEndInput[] = []
     const llm: LlmProvider = {
       async *stream() {
-        yield { type: 'text', text: `都完成了。\n${WAW_TURN_END_JSON}` }
+        yield { type: 'text', text: '都完成了。' }
+        yield finish('done', 'stop')
       },
     }
-    const events = await collect(
+    await collect(
       { prompt: 'hello', ...ctx(), messages, tools: () => [] },
-      {
-        ...buildDeps(),
-        llm,
-        requireTurnEnd: true,
-        runEnd: createChain<RunEndInput, void>((i) => {
-          runs.push(i)
-        }),
-      },
+      { ...buildDeps(), llm, runEnd: runEnd(runs) },
     )
-    const text = events
-      .filter((e) => e.type === 'block' && e.block.kind === 'text')
-      .map((e) => (e.type === 'block' && e.block.kind === 'text' ? e.block.text : ''))
-      .join('')
-    expect(text).toBe('都完成了。')
+    // The provider's own `stop` is the terminal signal; the ledger says so.
+    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 1, reason: 'end_turn' })
+    expect(messages.some((m) => m.role === 'user' && m.content !== 'hello')).toBe(false)
+  })
+
+  it('resumes an answer the output budget cut short', async () => {
+    // Anthropic `max_tokens` / chat `length` / Responses `max_output_tokens`:
+    // the protocol says the turn did not finish, so the loop continues it.
+    const messages: LlmMessage[] = []
+    const runs: RunEndInput[] = []
+    let calls = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        calls += 1
+        if (calls === 1) {
+          yield { type: 'text', text: '前半段' }
+          yield finish('message_stop', 'max_tokens')
+          return
+        }
+        yield { type: 'text', text: '后半段' }
+        yield finish('message_stop', 'end_turn')
+      },
+    }
+    await collect(
+      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
+      { ...buildDeps(), llm, runEnd: runEnd(runs) },
+    )
+    expect(calls).toBe(2)
     expect(
       messages.some(
-        (m) =>
-          m.role === 'user' &&
-          typeof m.content === 'string' &&
-          m.content.startsWith('<waw:protocol>'),
+        (m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('被截断'),
       ),
-    ).toBe(false)
-    // A run the model ended on purpose must not look like the old quiet stop
-    // in the ledger: `turn_end`, not `no_tool_calls`.
-    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 1, reason: 'turn_end' })
-    const assistant = messages.find((m) => m.role === 'assistant')
-    expect(assistant && 'content' in assistant ? assistant.content : '').toBe('都完成了。')
+    ).toBe(true)
+    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 2, reason: 'end_turn' })
+    const assistantText = messages
+      .filter((m) => m.role === 'assistant')
+      .map((m) => ('content' in m && typeof m.content === 'string' ? m.content : ''))
+    expect(assistantText).toEqual(['前半段', '后半段'])
   })
 
-  it('drops tool calls that arrive after the contract', async () => {
+  it('resumes a stream that closed before its terminator', async () => {
     const messages: LlmMessage[] = []
+    const runs: RunEndInput[] = []
+    let calls = 0
     const llm: LlmProvider = {
       async *stream() {
-        yield { type: 'text', text: `收工。\n${WAW_TURN_END_TAG}` }
-        yield { type: 'tool_call', tool: 'misc::echo', args: { text: 'x' }, callId: 'late-1' }
+        calls += 1
+        if (calls === 1) {
+          yield { type: 'text', text: '写到一半' }
+          yield finish('eof')
+          return
+        }
+        yield { type: 'text', text: '收尾。' }
+        yield finish('message_stop', 'end_turn')
+      },
+    }
+    await collect(
+      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
+      { ...buildDeps(), llm, runEnd: runEnd(runs) },
+    )
+    expect(calls).toBe(2)
+    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 2, reason: 'end_turn' })
+  })
+
+  it('stops after the resume budget instead of looping on a broken gateway', async () => {
+    const messages: LlmMessage[] = []
+    const runs: RunEndInput[] = []
+    let calls = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        calls += 1
+        yield { type: 'text', text: '永远截断' }
+        yield finish('eof')
+      },
+    }
+    await collect(
+      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
+      { ...buildDeps(), llm, runEnd: runEnd(runs) },
+    )
+    expect(calls).toBe(1 + MAX_STREAM_RESUMES)
+    expect(runs[0]).toMatchObject({ outcome: 'done', reason: 'stream_broken' })
+  })
+
+  it('keeps the old prose-only rule when a gateway sends no finish item', async () => {
+    const messages: LlmMessage[] = []
+    const runs: RunEndInput[] = []
+    const llm: LlmProvider = {
+      async *stream() {
+        yield { type: 'text', text: '讲完了。' }
+      },
+    }
+    await collect(
+      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
+      { ...buildDeps(), llm, runEnd: runEnd(runs) },
+    )
+    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 1, reason: 'no_tool_calls' })
+  })
+
+  it('executes complete tool calls from a stream that was then cut', async () => {
+    const messages: LlmMessage[] = []
+    let calls = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        calls += 1
+        if (calls === 1) {
+          yield { type: 'tool_call', tool: 'misc::echo', args: { text: 'x' }, callId: 'cut-1' }
+          yield finish('eof', 'tool_calls')
+          return
+        }
+        yield { type: 'text', text: '完成。' }
+        yield finish('message_stop', 'end_turn')
       },
     }
     const events = await collect(
       { prompt: 'hello', ...ctx(), messages, tools: () => [] },
-      { ...buildDeps(), llm, requireTurnEnd: true },
+      { ...buildDeps(), llm },
     )
-    expect(events.some((e) => e.type === 'block' && e.block.kind === 'tool')).toBe(false)
-    const assistant = messages.find((m) => m.role === 'assistant')
-    expect(
-      assistant && 'tool_calls' in assistant ? assistant.tool_calls : undefined,
-    ).toBeUndefined()
-  })
-
-  it('leaves the CLI rule alone when the contract is not required', async () => {
-    const messages: LlmMessage[] = []
-    const runs: RunEndInput[] = []
-    await collect(
-      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
-      {
-        ...buildDeps(),
-        runEnd: createChain<RunEndInput, void>((i) => {
-          runs.push(i)
-        }),
-      },
-    )
-    expect(runs[0]).toMatchObject({ rounds: 2, reason: 'no_tool_calls' })
+    expect(events.some((e) => e.type === 'block' && e.block.kind === 'tool')).toBe(true)
   })
 })

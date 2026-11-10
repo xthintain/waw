@@ -202,7 +202,6 @@ export async function* parseAnthropicSse(
   const decoder = new TextDecoder()
   let buffer = ''
   const toolAcc = new Map<number, ToolAcc>()
-  let truncated = false
   // Anthropic splits accounting across events: `message_start` carries the input
   // side (with cache reads itemized separately — they still occupy the window),
   // `message_delta` carries the cumulative output count.
@@ -346,11 +345,10 @@ export async function* parseAnthropicSse(
     }
     if (event === 'message_delta') {
       const delta = json.delta as { stop_reason?: string } | undefined
+      // `stop_reason` is carried on the finish item instead of being turned
+      // into an error here: whether a truncated answer is resumed is the run
+      // loop's decision (`classifyLlmFinish`), not the wire parser's.
       if (delta?.stop_reason) stopReason = delta.stop_reason
-      // The turn ended because the output budget ran out (thinking counts
-      // toward it). Surface it: silently finishing makes the agent look
-      // like it paused mid-answer.
-      if (delta?.stop_reason === 'max_tokens') truncated = true
       const usage = json.usage as Record<string, unknown> | undefined
       if (usage) {
         const out = usage.output_tokens
@@ -366,9 +364,6 @@ export async function* parseAnthropicSse(
       yield* usageItem()
       yield* flushToolCalls('message_stop')
       yield finishItem()
-    }
-    if (truncated) {
-      throw new Error(`模型输出达到 max_tokens 上限（${MAX_OUTPUT_TOKENS}），本轮回答被截断`)
     }
   }
 

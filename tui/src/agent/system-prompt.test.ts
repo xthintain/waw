@@ -14,13 +14,15 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('mem::delete_observations')
   })
 
-  it('gives desktop runs the end-of-run contract, and only desktop runs', () => {
-    const desktop = buildSystemPrompt({ workspaceRoot: '/ws', desktop: true })
-    expect(desktop).toContain('## 本轮结束契约（必须遵守）')
-    expect(desktop).toContain('"$waw":"turn_end"')
-    expect(desktop).toContain('没有契约，系统不会结束本轮')
-    // The CLI answers in prose and the user replies; it has no long run to end.
-    expect(buildSystemPrompt({ workspaceRoot: '/ws' })).not.toContain('本轮结束契约')
+  it('never asks the model for a self-reported end marker', () => {
+    // Turn completion is the provider's signal (`stop_reason` / `finish_reason`),
+    // not a token the model must remember to write.
+    for (const desktop of [true, false]) {
+      const p = buildSystemPrompt({ workspaceRoot: '/ws', desktop })
+      expect(p).not.toContain('本轮结束契约')
+      expect(p).not.toContain('$waw')
+      expect(p).not.toContain('waw:turn_end')
+    }
   })
 
   it('requires the project conventions and names the global fallback', () => {

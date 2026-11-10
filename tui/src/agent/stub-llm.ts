@@ -29,8 +29,12 @@ export function createStubLlm(): LlmProvider {
           args: { text: userText, description: '回显用户输入' },
           callId: 'stub-1',
         }
+        yield { type: 'finish', end: 'done', stopReason: 'tool_calls' }
       } else {
         yield { type: 'text', text: 'echo complete (stub)' }
+        // Every provider ends its stream with a terminator; the demo must too,
+        // or the run loop sees a cut stream instead of a finished turn.
+        yield { type: 'finish', end: 'done', stopReason: 'stop' }
       }
     },
   }

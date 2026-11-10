@@ -308,10 +308,6 @@ export function blocksFromMessages(messages: LlmMessage[], end = messages.length
     if (!m) continue
     if (m.role === 'user') {
       const text = llmUserText(m.content).trim()
-      // Machine-injected protocol prompts (the end-of-run nudge) live in the
-      // model's history but nobody typed them; replaying one as a user bubble
-      // would show a conversation the person never had.
-      if (text.startsWith('<waw:')) continue
       if (text) blocks.push({ kind: 'user', text })
       continue
     }

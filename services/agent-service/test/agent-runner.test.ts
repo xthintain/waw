@@ -3,10 +3,13 @@ import { describe, expect, it } from 'vitest'
 import { AgentRunner } from '../src/agents/agent-runner'
 import type { LlmMessage, LlmProvider, LlmStreamItem } from '../src/business/llm-provider'
 import type { OpenAiTool } from '../src/business/tools/tool-registry'
-import { WAW_TURN_END_JSON } from '@waw/shared-types'
 
-function endedText(s: string): LlmStreamItem {
-  return { type: 'text', text: `${s}\n${WAW_TURN_END_JSON}` }
+function reply(s: string): LlmStreamItem {
+  return { type: 'text', text: s }
+}
+
+function finish(end: 'message_stop' | 'done' | 'eof', stopReason?: string): LlmStreamItem {
+  return { type: 'finish', end, ...(stopReason ? { stopReason } : {}) }
 }
 
 class FakeLlm implements LlmProvider {
@@ -49,7 +52,7 @@ class AbortingLlm implements LlmProvider {
 
 describe('AgentRunner', () => {
   it('token → done 事件流', async () => {
-    const runner = new AgentRunner(new FakeLlm([text('hello'), text(' '), endedText('world')]))
+    const runner = new AgentRunner(new FakeLlm([text('hello'), text(' '), reply('world')]))
     const events = []
     for await (const e of runner.run({ input: 'hi', signal: new AbortController().signal })) {
       events.push(e)
@@ -94,7 +97,7 @@ describe('AgentRunner', () => {
     class CaptureLlm implements LlmProvider {
       async *stream(messages: LlmMessage[], _signal: AbortSignal): AsyncIterable<LlmStreamItem> {
         seen.push([...messages])
-        yield endedText('ok')
+        yield reply('ok')
       }
     }
     const runner = new AgentRunner(new CaptureLlm())
@@ -129,7 +132,7 @@ describe('AgentRunner', () => {
   })
 
   it('requestId 贯穿事件', async () => {
-    const runner = new AgentRunner(new FakeLlm([endedText('x')]))
+    const runner = new AgentRunner(new FakeLlm([reply('x')]))
     const events = []
     for await (const e of runner.run({
       input: 'hi',
@@ -161,7 +164,7 @@ describe('AgentRunner', () => {
           }
           return
         }
-        yield endedText('done')
+        yield reply('done')
       }
     }
     const toolsList: OpenAiTool[] = []
@@ -186,38 +189,42 @@ describe('AgentRunner', () => {
     expect(seenLengths[1]).toBeGreaterThan(seenLengths[0]!)
   })
 
-  it('无结束契约则催促续跑，写出契约后 done', async () => {
+  it('输出预算截断的流会续跑，end_turn 才 done', async () => {
+    // Anthropic `max_tokens`（/ chat `length` / Responses `max_output_tokens`）
+    // 是协议在说「这一轮没写完」，不是模型主动结束。
     let n = 0
-    class TwoShotLlm implements LlmProvider {
+    class TruncatedThenDoneLlm implements LlmProvider {
       async *stream(messages: LlmMessage[]): AsyncIterable<LlmStreamItem> {
         n += 1
         if (n === 1) {
           yield text('还在做')
+          yield finish('message_stop', 'max_tokens')
           return
         }
         expect(
-          messages.some((m) => m.role === 'user' && String(m.content).includes('waw:protocol')),
+          messages.some((m) => m.role === 'user' && String(m.content).includes('被截断')),
         ).toBe(true)
-        yield endedText('做完了')
+        yield reply('做完了')
+        yield finish('message_stop', 'end_turn')
       }
     }
-    const runner = new AgentRunner(new TwoShotLlm())
+    const runner = new AgentRunner(new TruncatedThenDoneLlm())
     const events = []
     for await (const e of runner.run({ input: 'hi', signal: new AbortController().signal })) {
       events.push(e)
     }
     expect(n).toBe(2)
     expect(events.filter((e) => e.type === 'done')).toHaveLength(1)
+    expect(events.at(-1)).toMatchObject({ type: 'done', reason: 'end_turn' })
     const body = events
       .filter((e): e is { type: 'token'; text: string } => e.type === 'token')
       .map((e) => e.text)
       .join('')
     expect(body).toContain('还在做')
     expect(body).toContain('做完了')
-    expect(body).not.toContain('$waw')
   })
 
-  it('空流（无 token）立即 error，不静默 nudge 后 done', async () => {
+  it('空流（无 token）立即 error', async () => {
     const runner = new AgentRunner(new FakeLlm([]))
     const events = []
     for await (const e of runner.run({ input: 'hi', signal: new AbortController().signal })) {
@@ -228,22 +235,22 @@ describe('AgentRunner', () => {
     expect(events[0] && events[0].type === 'error' && events[0].message).toMatch(/empty stream/i)
   })
 
-  it('催促次数用尽后强制 done', async () => {
-    class NeverEndLlm implements LlmProvider {
+  it('连续断流的续跑次数用尽后 done，不无限循环', async () => {
+    let n = 0
+    class BrokenLlm implements LlmProvider {
       async *stream(): AsyncIterable<LlmStreamItem> {
+        n += 1
         yield text('嗯')
+        yield finish('eof')
       }
     }
-    const runner = new AgentRunner(new NeverEndLlm())
+    const runner = new AgentRunner(new BrokenLlm())
     const events = []
-    for await (const e of runner.run({
-      input: 'hi',
-      signal: new AbortController().signal,
-      maxTurnNudges: 2,
-    })) {
+    for await (const e of runner.run({ input: 'hi', signal: new AbortController().signal })) {
       events.push(e)
     }
-    expect(events.at(-1)).toMatchObject({ type: 'done' })
+    expect(n).toBe(4) // 1 + MAX_STREAM_RESUMES (3)
+    expect(events.at(-1)).toMatchObject({ type: 'done', reason: 'eof' })
     expect(events.filter((e) => e.type === 'token').length).toBeGreaterThanOrEqual(2)
   })
 })

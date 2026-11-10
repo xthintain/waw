@@ -48,7 +48,7 @@ export function goalInstruction(objective: string): string {
     '1. 必须先调用 cmd::subagent，让子 agent 把目标澄清为可验收口径（范围、成功标准、歧义）。',
     '2. 子 agent 可用 misc::ask_human 询问用户。',
     '3. 拿到澄清稿后调用 cmd::goal::update，status 为 awaiting_confirm，并传入 clarifiedObjective。',
-    '4. 然后结束本轮（写出结束契约），等待用户在界面点「同意并开始」或输入 /goal resume。',
+    '4. 然后结束本轮，等待用户在界面点「同意并开始」或输入 /goal resume。',
   ].join('\n')
 }
 

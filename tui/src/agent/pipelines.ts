@@ -99,20 +99,31 @@ export type CompactionDecision = 'skip' | 'soft' | 'hard'
 
 /** `turnEnd` — one model turn (plus its tools) is done. Observational only. */
 /**
- * Why a model round ended. The terminal value is the one that explains a run
- * going quiet: `no_tool_calls` means the model produced prose and the loop had
- * nothing left to continue.
+ * Why a model round ended.
+ *
+ * The wire's own terminator decides: `end_turn` means the model finished its
+ * turn, `truncated` / `paused` / `stream_broken` mean the turn did not finish
+ * and was resumed, `blocked` means the provider refused. `no_tool_calls` is the
+ * fallback for a gateway that sent no finish item, where the old prose-only
+ * rule still applies.
  */
 export type TurnEndReason =
   | 'tool_calls'
   | 'queued'
   | 'continuation'
   | 'continue'
+  /** The provider's own terminator said the turn ended (`end_turn` / `stop`). */
+  | 'end_turn'
+  /** No finish item at all: the old "prose and nothing else" stop. */
   | 'no_tool_calls'
-  /** Desktop round carried the end-of-run contract: the run ended on purpose. */
-  | 'turn_end'
-  /** Desktop round ended in prose without the end-of-run contract: nudged. */
-  | 'missing_turn_end'
+  /** The output budget ended the answer; the loop resumed it. */
+  | 'truncated'
+  /** Anthropic `pause_turn`; the loop resumed it. */
+  | 'paused'
+  /** The stream closed before its protocol terminator; the loop resumed it. */
+  | 'stream_broken'
+  /** The provider refused or filtered the answer. */
+  | 'blocked'
 
 /** What the continuation seam decided, when it ran. */
 export type ContinuationSource = 'goal' | 'plan' | 'continue' | 'stop'

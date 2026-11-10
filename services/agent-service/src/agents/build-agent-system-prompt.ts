@@ -7,7 +7,6 @@ import {
   formatBuiltinToolsCatalog,
   formatBuiltinToolsUsage,
 } from './builtin-tools-prompt'
-import { TURN_END_PROTOCOL_SECTION } from './turn-end-protocol'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
 import { formatSkillBooksSection } from './skill-books'
 import { buildSystemPromptForSession } from '../business/tools/workflow-session-tools'
@@ -86,7 +85,6 @@ export async function buildAgentSystemPrompt(opts: BuildAgentSystemPromptOpts): 
 
   const parts = [
     base.trim(),
-    TURN_END_PROTOCOL_SECTION,
     BUILTIN_TOOLS_USAGE_SECTION,
     formatBuiltinToolsUsage(opts.registry),
     formatBuiltinToolsCatalog(opts.registry, opts.toolSurface),
