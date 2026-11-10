@@ -5,7 +5,7 @@ import { TaskRegistry } from './task-registry.js'
 import { resolveLlm } from './llm.js'
 import type { LlmProvider } from './llm.js'
 import { ToolRegistry } from './tool-registry.js'
-import { RunToolSurface } from './tool-surface.js'
+import { RunToolSurface, type ToolDisclosure } from './tool-surface.js'
 import { ToolExecutor } from './tool-executor.js'
 import { registerShellExecTool } from './tools/shell-exec.js'
 import { registerFsReadFileTool } from './tools/fs-read-file.js'
@@ -17,6 +17,7 @@ import { registerPluginHelpTool } from './tools/plugin-help.js'
 import { registerSkillReadTool } from './tools/skill-read.js'
 import { createDesktopToolPorts } from './desktop-ports/create.js'
 import { registerDesktopBuiltinTools } from './tools/desktop/register.js'
+import { isOnDemandDesktopTool } from './tools/desktop/on-demand-policy.js'
 import { buildSystemPrompt } from './system-prompt.js'
 import { parallelPromptSection } from '../feed/parallel/prompt.js'
 import { resolveShellTarget } from './shell-target.js'
@@ -432,8 +433,12 @@ export function createComposition(
     },
   }
 
-  const surface = new RunToolSurface(registry, connectors.extern, toolGate)
+  // Desktop packs (spec / workflow / memory / …) leave tools[] and wait for
+  // tool::search + tool::load; the CLI's slim surface has nothing to hide.
   const mode: CompositionMode = opts.mode ?? 'cli'
+  const disclosure: ToolDisclosure | undefined =
+    mode === 'desktop' ? { isOnDemand: isOnDemandDesktopTool } : undefined
+  const surface = new RunToolSurface(registry, connectors.extern, toolGate, disclosure)
   const executor = new ToolExecutor(
     registry,
     surface,
@@ -509,7 +514,10 @@ export function createComposition(
         }
       }
       const workspaceRoot = boundRootFor(input.sessionId, config.workspaceRoot)
-      const nested = new RunToolSurface(registry, connectors.extern, toolGate)
+      const nested = new RunToolSurface(registry, connectors.extern, toolGate, disclosure)
+      // A child sees the packs the parent already loaded — re-searching them
+      // inside a subagent would burn rounds for a decision already made.
+      nested.advertise(surface.admittedNames())
       for (const name of [
         'cmd::subagent',
         'cmd::scheduler',
@@ -668,7 +676,7 @@ export function createComposition(
       ...(opts.runtime?.onEvent ? { onEvent: opts.runtime.onEvent } : {}),
       ...(tasks ? { tasks } : {}),
     })
-    registerDesktopBuiltinTools(registry, ports)
+    registerDesktopBuiltinTools(registry, ports, surface)
   } else {
     // Slim CLI surface. Offering is decided by the GATE (`offers`) at advertise time.
     registerShellExecTool(registry, config.shellPolicy)

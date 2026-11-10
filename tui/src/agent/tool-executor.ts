@@ -155,6 +155,20 @@ export class ToolExecutor {
     if (this.surface.isDisabled(runName)) {
       return { content: [{ type: 'text', text: `tool disabled: ${runName}` }], isError: true }
     }
+    // A registered-but-on-demand tool is refused until this conversation has
+    // loaded it. Without this check a guessed name would run, and the
+    // search/load budget would be advisory rather than real.
+    if (this.surface.isOnDemandUnloaded(runName)) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `tool not loaded: ${runName} — 这是按需内置工具；先 tool::search 找到它，再 tool::load 加载后调用。`,
+          },
+        ],
+        isError: true,
+      }
+    }
     if (!ctx.bypassToolBlacklist) {
       const matchedRule = (this.toolBlacklist?.() ?? []).find((rule) =>
         matchShellGlob(rule, runName),

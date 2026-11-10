@@ -218,6 +218,10 @@ describe('the scheduler as a bundled plugin', () => {
   it('hides its tool when the module is switched off, and offers it again when on', async () => {
     const c = await composition()
     const names = (): string[] => c.toolsOpenAi().map((t) => t.function.name)
+    // On-demand: registered, but not offered until this conversation loads it.
+    expect(c.registry.get('cmd::scheduler')).toBeDefined()
+    expect(names()).not.toContain('cmd::scheduler')
+    c.surface.advertise(['cmd::scheduler'])
     expect(names()).toContain('cmd::scheduler')
 
     expect(c.modules.setEnabled('scheduler', false)).toEqual({ ok: true })
@@ -292,6 +296,14 @@ describe('the memory as a bundled plugin', () => {
   it('hides every mem tool when switched off', async () => {
     const c = await composition()
     const names = (): string[] => c.toolsOpenAi().map((t) => t.function.name)
+    // Memory rides the on-demand pack: admit it first, then prove the switch
+    // still hides the WHOLE family once it is in tools[].
+    c.surface.advertise(
+      c.registry
+        .list()
+        .filter((d) => d.name.startsWith('mem::'))
+        .map((d) => d.name),
+    )
     expect(names().some((n) => n.startsWith('mem::'))).toBe(true)
     expect(c.modules.setEnabled('memory', false)).toEqual({ ok: true })
     // The whole family goes: a module that owns nine tools and hides seven would
@@ -309,6 +321,7 @@ describe('the memory as a bundled plugin', () => {
       workspaceRoot: dir,
       sessionId: 's1',
     }
+    c.surface.advertise(['mem::create_entities', 'mem::read_graph'])
     await c.executor.call(
       'mem::create_entities',
       { entities: [{ name: 'alpha', entityType: 'thing', observations: ['one'] }] },
@@ -362,14 +375,16 @@ describe('plan and goal as bundled plugins', () => {
 })
 
 describe('what a mechanism declares is what it installs', () => {
-  it('plan owns the tools and the one pipeline it actually inserts into', async () => {
+  it('plan owns the tools and the pipelines it actually inserts into', async () => {
     const c = await composition()
     const meta = c.modules.meta('plan')
     expect(meta?.owns?.tools).toEqual([...PLAN_TOOL_NAMES])
-    // The nudge lives on `toolCall`; a declaration naming a pipeline that does
-    // not exist (or omitting the one it uses) made the switch a guess.
-    expect(meta?.owns?.pipelines).toEqual(['toolCall'])
+    // `toolCall` carries the nudge; `turnStart` carries the plan snapshot and the
+    // end reminder. A declaration naming a pipeline that does not exist (or
+    // omitting one it uses) made the switch a guess.
+    expect(meta?.owns?.pipelines).toEqual(['toolCall', 'turnStart'])
     expect(c.pipelines.toolCall.ids()).toContain('plan')
+    expect(c.pipelines.turnStart.ids()).toContain('plan')
     for (const name of PLAN_TOOL_NAMES) expect(c.modules.ownerOfTool(name)).toBe('plan')
     c.bundled.dispose()
   })

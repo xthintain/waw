@@ -158,6 +158,16 @@ export const SUGGEST_RULE =
   '- 本轮已收尾、而下一步通常只有少数几种选择时，在最终答复末尾调用一次 ui::suggest（2–4 个选项，label 要能直接当作下一句用户消息）；它不阻塞本轮，选项显示在答复下方，正文不要重复这些选项。还需要用户先回答才能继续时，仍用 misc::ask_human。'
 
 /**
+ * The desktop packs that are registered but not advertised.
+ *
+ * Without this line the model reads `tools[]` as the whole world and concludes
+ * "there is no spec/workflow/memory tool" instead of searching. Names only: the
+ * schema is exactly what the search/load split is protecting.
+ */
+export const ON_DEMAND_RULE =
+  '- 需要的能力不在 tools[] 时，先 tool::search 用关键词找（内置扩展包：spec::* 规格流程、workflow::* 工作流图、mem::* 记忆图谱、bdy::* 网盘、sandbox::* 沙箱、plugin::* 插件/MCP 管理、code::* 代码结构、session::search_context 会话检索、cmd::scheduler 定时任务），再用 tool::load 加载；加载后与常驻工具一样直接调用，不要因为 tools[] 里没看到就放弃。'
+
+/**
  * Body structure, terminal edition.
  *
  * These are the invariants every reply layout shares. What changes between
@@ -189,13 +199,13 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     // The tool list itself is the `tools[]` array on every request — pasting the
     // names here too (the desktop surface has ~80) was paying for them twice and
     // going stale whenever a module was switched off.
-    '工具见 tools[]；外部工具先 tool::search 再 tool::load；插件契约 plugin::help；技能书 skill::read。',
+    '工具见 tools[]；不在 tools[] 里的工具（内置扩展包与插件/MCP）先 tool::search 再 tool::load；插件契约 plugin::help；技能书 skill::read。',
     ...toolRules(target),
     `工作区根：${ctx.workspaceRoot}。`,
     ...TASK_CHAIN_ROUTER_RULES,
     ...STAGE_METHOD_RULES,
     ...DIALOGUE_OUTPUT_RULES,
-    ...(ctx.desktop ? [SUGGEST_RULE] : []),
+    ...(ctx.desktop ? [ON_DEMAND_RULE, SUGGEST_RULE] : []),
     ...BODY_LAYOUT_RULES,
     outputStyleSection(ctx.outputStyle ?? DEFAULT_OUTPUT_STYLE),
     ...RENDER_HINTS,

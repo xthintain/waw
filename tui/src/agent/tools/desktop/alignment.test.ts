@@ -29,6 +29,10 @@ async function setup(): Promise<{
   const base = loadConfig()
   const cfg = { ...base, workspaceRoot: dir, configDir: cfgDir }
   const c = createComposition(cfg, { mode: 'desktop' })
+  // These tests exercise HANDLERS, not the disclosure policy: admit every
+  // registered name so an on-demand pack can be called directly, exactly as it
+  // would be after tool::load.
+  c.surface.advertise(c.registry.list().map((t) => t.name))
   return {
     dir,
     cfgDir,

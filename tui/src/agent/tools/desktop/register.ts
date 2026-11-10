@@ -1,5 +1,6 @@
 import type { ToolRegistry } from '../../tool-registry.js'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
+import type { OnDemandCatalog } from '../tool-search-load.js'
 import { DESKTOP_TOOL_NAMES } from '../desktop-tool-names.js'
 import { registerDesktopMiscTools } from './misc.js'
 import { registerDesktopFsTools } from './fs.js'
@@ -15,8 +16,17 @@ import { registerDesktopBrowserUiLlmTools } from './browser-ui-llm.js'
 import { registerDesktopReportTools } from './report.js'
 import { registerDesktopSuggestTools } from './suggest.js'
 
-/** Register the full desktop-native tool surface (deduped names). */
-export function registerDesktopBuiltinTools(registry: ToolRegistry, ports: DesktopToolPorts): void {
+/**
+ * Register the full desktop-native tool surface (deduped names).
+ *
+ * `onDemand` is the run surface: the two discovery tools use it so the packs
+ * that are registered here but not advertised can still be found and loaded.
+ */
+export function registerDesktopBuiltinTools(
+  registry: ToolRegistry,
+  ports: DesktopToolPorts,
+  onDemand?: OnDemandCatalog,
+): void {
   registerDesktopMiscTools(registry)
   // Root is read per call (not captured), keyed by the calling conversation: a
   // project is bound per session, so two chats must not share one directory —
@@ -27,7 +37,7 @@ export function registerDesktopBuiltinTools(registry: ToolRegistry, ports: Deskt
   registerDesktopCodeTools(registry, (sessionId) => ports.rootFor(sessionId))
   registerDesktopWorkspaceTools(registry, ports)
   registerDesktopSessionTools(registry, ports)
-  registerDesktopPluginTools(registry, ports)
+  registerDesktopPluginTools(registry, ports, onDemand)
   registerDesktopSkillTools(registry, ports)
   // `workflow::*` is registered by the bundled `workflow` plugin (loaded before
   // this function runs), not here: the graph engine is a mechanism with its own

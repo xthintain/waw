@@ -46,6 +46,9 @@ async function setup(model = 'gpt-4o-mini'): Promise<{
     },
   }
   const c = createComposition(cfg, { mode: 'desktop' })
+  // Scheduler is an on-demand pack tool; these tests are about the runtime, so
+  // load it the way a conversation would.
+  c.surface.advertise(['cmd::scheduler'])
   return {
     c,
     dir,
