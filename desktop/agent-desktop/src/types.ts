@@ -9,6 +9,8 @@ export type DialogKind =
   | 'settings'
   | 'model'
   | 'remote'
+  /** The slash-command list; `/help` opens this instead of writing into chat. */
+  | 'help'
   /** Project timeline: capture the current files + conversation. */
   | 'snapshot'
   /** Project timeline: replace the working tree with an older node. */

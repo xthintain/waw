@@ -6,6 +6,7 @@ import { setLastBrowseDir } from '../shell/pick-directory'
 import { useDesktop } from '../store'
 import { UiSlot } from '../plugin/UiSlot'
 import { FolderBrowser } from './FolderBrowser'
+import { HelpPanel } from './HelpPanel'
 import { HitlDialog } from './HitlDialog'
 import { RemoteProjectDialog } from './RemoteProjectDialog'
 import { RequestDialog } from './RequestDialog'
@@ -18,6 +19,7 @@ export function Dialogs() {
   const wide = state.dialog === 'settings'
   const modelWide = state.dialog === 'model'
   const remoteWide = state.dialog === 'remote'
+  const helpWide = state.dialog === 'help'
 
   return (
     <UiSlot id="dialogs">
@@ -37,7 +39,9 @@ export function Dialogs() {
                   ? 'settings-wrap'
                   : modelWide || remoteWide
                     ? 'modal model-modal remote-modal'
-                    : 'modal'
+                    : helpWide
+                      ? 'modal help-modal'
+                      : 'modal'
               }
               role="dialog"
               aria-modal="true"
@@ -68,6 +72,11 @@ export function Dialogs() {
               {state.dialog === 'snapshot' ? (
                 <UiSlot id="dialog.snapshot">
                   <SnapshotDialog />
+                </UiSlot>
+              ) : null}
+              {state.dialog === 'help' ? (
+                <UiSlot id="dialog.help">
+                  <HelpPanel />
                 </UiSlot>
               ) : null}
               {state.dialog === 'restore' ? (

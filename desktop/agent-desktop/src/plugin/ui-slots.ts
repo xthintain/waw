@@ -79,6 +79,8 @@ export const UI_SLOT_IDS = [
   'response.markdown',
   'tool.batch',
   'tool.row',
+  /* 子代理卡（cmd::subagent）：一次派发 N 个子 agent 的结构化结果 */
+  'tool.subagent',
   'thinking.block',
   'thinking.batch',
 
@@ -100,6 +102,8 @@ export const UI_SLOT_IDS = [
   'dialog.snapshot',
   'dialog.restore',
   'dialog.folder-browser',
+  /* 斜杠命令帮助面板（/help） */
+  'dialog.help',
   'background-tasks',
   'settings',
   'settings.head',

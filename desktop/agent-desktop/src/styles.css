@@ -47,6 +47,8 @@
 /* 定时任务：任务面板下半部分，类名独立（.sched-*）；窄栏下覆盖自己的表单排版 */
 @import './styles/scheduled-tasks.css';
 @import './styles/tool-cards.css';
+/* 子代理卡（cmd::subagent）：沿用两拍卡骨架，只新增 .subagent-* 类名 */
+@import './styles/subagent-card.css';
 /* 展开块（思考 / 工具）末尾的收起键：排在两类卡片之后，只新增类名、不改既有选择器 */
 @import './styles/block-tail.css';
 @import './styles/composer.css';

@@ -204,7 +204,8 @@ export type TuiSlashResult =
   | { kind: 'compact' }
   | { kind: 'reasoning'; effort: string }
   | { kind: 'resume'; id: string | null }
-  | { kind: 'help'; message: string }
+  /** The shell draws the command list in a panel; nothing goes into the chat. */
+  | { kind: 'help' }
   /** Run a prompt in the conversation (the web dispatcher's `expand`). */
   | { kind: 'expand'; command: string; prompt: string }
   /** Goal capsule controls; the shell posts them to the host's `/goal`. */
@@ -291,10 +292,8 @@ export function dispatchTuiSlash(
   }
   switch (n) {
     case 'help':
-      return {
-        kind: 'help',
-        message: TUI_SLASH_COMMANDS.map((c) => `/${c.name} — ${c.description}`).join('\n'),
-      }
+      // The list is a panel, not prose: the transcript keeps `/help` only.
+      return { kind: 'help' }
     case 'new':
       return { kind: 'new_session' }
     case 'clear':

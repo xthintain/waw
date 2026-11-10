@@ -512,7 +512,14 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
         }
         const tui = dispatchTuiSlash(inv.command, inv.args, { live })
         if (tui) {
-          if (tui.kind === 'error' || tui.kind === 'help' || tui.kind === 'handled') {
+          if (tui.kind === 'help') {
+            // The list is a panel: the transcript keeps `/help` and nothing else.
+            dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+            dispatch({ type: 'user', sessionId: session.id, id: crypto.randomUUID(), text })
+            dispatch({ type: 'dialog', dialog: 'help' })
+            return
+          }
+          if (tui.kind === 'error' || tui.kind === 'handled') {
             replyLocal(session.id, text, tui.message)
             return
           }
