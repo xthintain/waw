@@ -15,6 +15,7 @@
  * plan stop after a prose-only round, because `round - 1` was already > 0 and
  * the round itself had no tool calls.
  */
+import { buildPlanClosePrompt } from '@waw/plan-core'
 import type { Goal } from '../goal/store.js'
 import type { Plan, PlanTodo } from '../plan/store.js'
 import { mustTodos, nextMustTodo } from '../plan/mutations.js'
@@ -148,6 +149,8 @@ export function buildPlanContinuationPrompt(plan: Plan): string {
 export type PursuitStep =
   | { kind: 'goal'; prompt: string; goal: Goal }
   | { kind: 'plan'; prompt: string; plan: Plan }
+  /** Every must todo is closed; the only step left is the plan's explicit end. */
+  | { kind: 'plan_close'; prompt: string; plan: Plan }
   | { kind: 'stop' }
 
 export function decidePursuit(opts: {
@@ -174,7 +177,9 @@ export function decidePursuit(opts: {
             : buildGoalContinuePrompt(),
       }
     }
-    return { kind: 'plan', plan: work.plan, prompt: buildPlanContinuationPrompt(work.plan) }
+    return work.close
+      ? { kind: 'plan_close', plan: work.plan, prompt: buildPlanClosePrompt(work.plan) }
+      : { kind: 'plan', plan: work.plan, prompt: buildPlanContinuationPrompt(work.plan) }
   }
 
   return { kind: 'stop' }

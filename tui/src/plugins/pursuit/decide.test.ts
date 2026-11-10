@@ -8,6 +8,7 @@ import {
   MAX_PLAN_ITERATIONS,
   mustCompleteAllDone,
 } from './decide.js'
+import { MAX_CLOSE_REMINDERS } from '@waw/plan-core'
 import type { Goal } from '../goal/store.js'
 import type { Plan, PlanTodo } from '../plan/store.js'
 import { PLAN_TOOL_NAMES } from '../plan/tools.js'
@@ -175,12 +176,36 @@ describe('plan pursuit', () => {
     for (const name of named) expect(PLAN_TOOL_NAMES).toContain(name)
   })
 
-  it('stops when every must-complete item is closed', () => {
+  it('asks for the explicit close when every must-complete item is closed', () => {
+    // Closing the last item does not end the plan: the plan stays active until
+    // `cmd::plan::update status=done`, so the loop's remaining step is to say so.
     const step = decidePursuit({
       goal: null,
       plan: plan([todo('a', 1, 'completed')]),
       iteration: 0,
-      roundToolCalls: 1,
+      roundToolCalls: 0,
+    })
+    expect(step.kind).toBe('plan_close')
+    if (step.kind !== 'plan_close') return
+    expect(step.prompt).toContain('cmd::plan::update')
+    expect(step.prompt).toContain('Progress: 1/1')
+  })
+
+  it('stops reminding once the close reminder cap is spent', () => {
+    for (let iteration = 0; iteration < MAX_CLOSE_REMINDERS; iteration++) {
+      const step = decidePursuit({
+        goal: null,
+        plan: plan([todo('a', 1, 'completed')]),
+        iteration,
+        roundToolCalls: 0,
+      })
+      expect(step.kind).toBe('plan_close')
+    }
+    const step = decidePursuit({
+      goal: null,
+      plan: plan([todo('a', 1, 'completed')]),
+      iteration: MAX_CLOSE_REMINDERS,
+      roundToolCalls: 0,
     })
     expect(step.kind).toBe('stop')
   })

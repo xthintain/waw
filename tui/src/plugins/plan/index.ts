@@ -9,7 +9,7 @@
  *
  * WHAT THE SWITCH MEANS
  *
- * Off hides the five `cmd::plan::*` tools. Existing plan files stay where they
+ * Off hides the `cmd::plan::*` tools. Existing plan files stay where they
  * are — the Plan UI still reads them — and switching back on re-offers the tools
  * against the same plan.
  */
@@ -17,6 +17,8 @@ import type { TemplateRow } from '@waw/plan-core'
 import type { BundledPlugin } from '../../plugin/bundled.js'
 import { PLAN_TOOL_NAMES, planTools } from './tools.js'
 import { createPlanNudgeStage } from './nudge.js'
+import { createPlanSnapshotStore } from './snapshot.js'
+import { createPlanTurnStart } from './turn-start.js'
 import { createPlanService } from './service.js'
 import { registerTools } from '../register-tools.js'
 import { getRemoteWorkspace } from '../../agent/session-workspace.js'
@@ -38,9 +40,17 @@ export const planPlugin: BundledPlugin = {
     // The module's `api` is the same service the model tools use. The host's
     // `/plan/*` routes reach it through `feed.moduleApi('plan')`, so a UI edit
     // and a model edit share one set of invariants and one `plan_updated` emit.
+    // The conversation's own copy of the plan, keyed by session id and kept in
+    // configDir (stable across workspace-root choices). Written on every change;
+    // a failed snapshot write must not fail the plan change itself — the plan
+    // file under the workspace root stays authoritative.
+    const snapshots = createPlanSnapshotStore(host.paths.configDir)
     const service = createPlanService(
       host.paths.workspaceRoot,
-      (plan, sessionId) => host.emit({ type: 'plan_updated', plan }, sessionId),
+      (plan, sessionId) => {
+        host.emit({ type: 'plan_updated', plan }, sessionId)
+        void snapshots.save(plan, sessionId).catch(() => {})
+      },
       // A feature plan's rows name spec::* tools and waw-spec-* books, which
       // only exist while the spec module is on — and `spec::*` refuses every
       // call on a remote workspace. Both cases fall back to plan-core's plain
@@ -56,7 +66,7 @@ export const planPlugin: BundledPlugin = {
       id: 'plan',
       summary:
         '计划模式：有序 must-complete TODO，只推进 currentTodo（cmd::plan::*）。关掉只是不再向模型提供这些工具；已有计划文件保留。',
-      owns: { tools: [...PLAN_TOOL_NAMES], pipelines: ['toolCall'] },
+      owns: { tools: [...PLAN_TOOL_NAMES], pipelines: ['toolCall', 'turnStart'] },
       api: service,
     })
     // Non-blocking nudge when a file changes with no active plan. Installed under
@@ -66,6 +76,18 @@ export const planPlugin: BundledPlugin = {
     const inserted = api.modules.insertStage('toolCall', { id: 'plan', stage: nudge.stage })
     if (!inserted.ok) {
       throw new Error(`plan toolCall stage could not be installed: ${inserted.reason ?? 'unknown'}`)
+    }
+    // Before every model turn: the todo snapshot (refreshed when the plan
+    // changes) and, while a finished plan is still active, the end reminder.
+    // Owned by this module so switching plan off takes the injections with it.
+    const turnStart = createPlanTurnStart(host.paths.workspaceRoot, () =>
+      api.modules.isEnabled('plan'),
+    )
+    const startStage = api.modules.insertStage('turnStart', { id: 'plan', stage: turnStart.stage })
+    if (!startStage.ok) {
+      throw new Error(
+        `plan turnStart stage could not be installed: ${startStage.reason ?? 'unknown'}`,
+      )
     }
     const registered = registerTools(host, planTools(service))
     if (!registered.ok) {

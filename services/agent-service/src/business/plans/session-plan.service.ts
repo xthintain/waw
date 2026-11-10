@@ -409,6 +409,8 @@ export { MAX_PLAN_ITERATIONS } from '@waw/plan-core'
 export interface PlanContinueDecision {
   continue: boolean
   reason?: string
+  /** The only work left is the plan's explicit end (every must todo is closed). */
+  close?: boolean
 }
 
 /** Plan 活跃且仍有未完成 must-do 时续跑；条件本身在 plan-core。 */
@@ -424,7 +426,9 @@ export function shouldContinuePlanPursuit(opts: {
     iteration: opts.iteration,
     roundToolCalls: opts.roundToolCalls,
   })
-  return decision.pursue ? { continue: true } : { continue: false, reason: decision.reason }
+  return decision.pursue
+    ? { continue: true, ...(decision.close ? { close: true } : {}) }
+    : { continue: false, reason: decision.reason }
 }
 
 export function buildPlanContinuationPrompt(plan: SessionPlan): string {

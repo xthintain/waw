@@ -221,8 +221,14 @@ export async function saveSession(configDir: string, session: SessionFile): Prom
  * CALL ONLY after this process owns the host port: a second host repairing
  * while the first one runs would overwrite a live run's state.
  */
-export async function repairStaleRuns(configDir: string): Promise<number> {
-  let repaired = 0
+export interface RepairedRun {
+  sessionId: string
+  /** What the header said before the repair. `running` died mid-turn. */
+  status: 'running' | 'awaiting_hitl'
+}
+
+export async function repairStaleRuns(configDir: string): Promise<RepairedRun[]> {
+  const repaired: RepairedRun[] = []
   for (const meta of await listSessions(configDir)) {
     const status = meta.run?.status
     const staleRun = status === 'running' || status === 'awaiting_hitl'
@@ -252,7 +258,12 @@ export async function repairStaleRuns(configDir: string): Promise<number> {
       meta: { ...file.meta, ...(run ? { run } : {}) },
       blocks,
     })
-    repaired += 1
+    // Only a run the CRASH left behind is a resume candidate. A header that
+    // already said `interrupted` was a deliberate stop (the user's or a
+    // previous repair) and must not be restarted by the next boot.
+    if (status === 'running' || status === 'awaiting_hitl') {
+      repaired.push({ sessionId: meta.id, status })
+    }
   }
   return repaired
 }

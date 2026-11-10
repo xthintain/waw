@@ -1,5 +1,6 @@
 // Run 结束后续跑决策：Goal 优先（仅 active），否则 Plan（仅 active + 未完成 must-do）。
 import type { SessionGoal, SessionPlan } from '@waw/shared-types'
+import { buildPlanClosePrompt } from '@waw/plan-core'
 import { layerLogger } from '../../shared/logger'
 import {
   buildGoalAuditPrompt,
@@ -16,6 +17,11 @@ const log = layerLogger('decide-pursuit-continuation', 'run', 'basic')
 export type PursuitContinue =
   | { kind: 'goal'; prompt: string; updatedGoal: SessionGoal | null }
   | { kind: 'plan'; prompt: string; plan: SessionPlan }
+  /**
+   * Every must todo is closed but the plan is still active: the only work left
+   * is the explicit close (`cmd::plan::update status=done`).
+   */
+  | { kind: 'plan_close'; prompt: string; plan: SessionPlan }
   | { kind: 'stop' }
 
 export function decidePursuitContinuation(opts: {
@@ -71,6 +77,14 @@ export function decidePursuitContinuation(opts: {
   })
 
   if (planDecision.continue && opts.plan) {
+    if (planDecision.close) {
+      log.debug({ kind: 'plan_close', event: 'pursuit.decide.done' }, 'pursuit asks to close plan')
+      return {
+        kind: 'plan_close',
+        prompt: buildPlanClosePrompt(opts.plan),
+        plan: opts.plan,
+      }
+    }
     log.debug({ kind: 'plan', event: 'pursuit.decide.done' }, 'pursuit continue via plan')
     return {
       kind: 'plan',

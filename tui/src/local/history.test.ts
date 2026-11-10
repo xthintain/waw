@@ -136,7 +136,7 @@ describe('history', () => {
         { kind: 'tool', name: 'shell::exec', status: 'run', callId: 'c1' },
       ],
     })
-    expect(await repairStaleRuns(cfgDir)).toBe(1)
+    expect(await repairStaleRuns(cfgDir)).toEqual([{ sessionId: 'stale-run', status: 'running' }])
     const loaded = await loadSession(cfgDir, 'stale-run')
     expect(loaded?.meta.run?.status).toBe('interrupted')
     const tool = loaded?.blocks.find((block) => block.kind === 'tool')
@@ -152,7 +152,8 @@ describe('history', () => {
       messages: [],
       blocks: [{ kind: 'tool', name: 'misc::ask_human', status: 'run', callId: 'c9' }],
     })
-    expect(await repairStaleRuns(cfgDir)).toBe(1)
+    // Card settled, but there was no run to resume: not a candidate.
+    expect(await repairStaleRuns(cfgDir)).toEqual([])
     const loaded = await loadSession(cfgDir, 'no-run-header')
     // No `run` existed, so none is invented: only the card is settled.
     expect(loaded?.meta.run).toBeUndefined()
@@ -194,7 +195,7 @@ describe('history', () => {
       messages: [],
       blocks: [],
     })
-    expect(await repairStaleRuns(cfgDir)).toBe(0)
+    expect(await repairStaleRuns(cfgDir)).toEqual([])
     const loaded = await loadSession(cfgDir, 'finished')
     expect(loaded?.meta.run?.status).toBe('done')
   })

@@ -118,7 +118,9 @@ import {
   putWorkspaceBinding,
   syncMetaSessionsFromJsonl,
 } from '../local/meta-db.js'
-import { repairStaleRuns } from '../local/history.js'
+import { repairStaleRuns, type RepairedRun } from '../local/history.js'
+import { readPlan } from '../plugins/plan/store.js'
+import { restorePlanSnapshots } from '../plugins/plan/snapshot.js'
 
 const PORT = Number(process.env.WAW_TUI_HOST_PORT || 5191)
 const HOST = process.env.WAW_TUI_HOST_BIND || '127.0.0.1'
@@ -461,6 +463,36 @@ const server = createServer((req, res) => {
   })
 })
 
+/**
+ * Restart the runs a host crash interrupted, when their plan is still live.
+ *
+ * `repairStaleRuns` is the only place that can tell a crash from a deliberate
+ * stop: a header that still said `running` at boot belonged to a dead process,
+ * while `interrupted` was written by a stop. So only the former is resumed, and
+ * only with an ACTIVE plan behind it — a finished, paused or cleared plan is a
+ * conversation that ended on purpose. A parked question is left to the client:
+ * resuming it here would ask the same question twice.
+ */
+async function resumeInterruptedPlans(repaired: RepairedRun[]): Promise<void> {
+  const feed = session.feed
+  if (typeof feed.resume !== 'function') return
+  for (const run of repaired) {
+    if (run.status !== 'running') continue
+    const plan = await readPlan(workspaceRoot, run.sessionId).catch(() => null)
+    if (!plan || plan.status !== 'active') continue
+    try {
+      const outcome = await feed.resume(run.sessionId)
+      if (outcome === 'started') {
+        process.stderr.write(`[tui-host] resumed interrupted run for plan ${run.sessionId}\n`)
+      }
+    } catch (err) {
+      process.stderr.write(
+        `[tui-host] resume ${run.sessionId} skipped: ${err instanceof Error ? err.message : String(err)}\n`,
+      )
+    }
+  }
+}
+
 void session.ready.then(async () => {
   try {
     const n = await syncMetaSessionsFromJsonl(configDir)
@@ -475,9 +507,27 @@ void session.ready.then(async () => {
   // BEFORE listening — a client that connects the moment the port opens would
   // otherwise read the stale header and draw a dead turn as Running, and the
   // repair would arrive after it had already built its transcript.
+  // A plan and its todos are conversation state, but they used to live only
+  // under the workspace root — a launch-time choice the installer replaced on
+  // every update. The per-session snapshot in configDir is the durable copy;
+  // a missing plan file is put back BEFORE the repair, because the resume below
+  // decides on the plan it finds here.
   try {
-    const n = await repairStaleRuns(configDir)
-    if (n > 0) process.stderr.write(`[tui-host] marked ${n} stale run(s) interrupted\n`)
+    const restored = await restorePlanSnapshots(workspaceRoot, configDir)
+    if (restored.length > 0) {
+      process.stderr.write(`[tui-host] restored ${restored.length} plan snapshot(s)\n`)
+    }
+  } catch (err) {
+    process.stderr.write(
+      `[tui-host] plan snapshot restore skipped: ${err instanceof Error ? err.message : String(err)}\n`,
+    )
+  }
+  let repaired: RepairedRun[] = []
+  try {
+    repaired = await repairStaleRuns(configDir)
+    if (repaired.length > 0) {
+      process.stderr.write(`[tui-host] marked ${repaired.length} stale run(s) interrupted\n`)
+    }
   } catch (err) {
     process.stderr.write(
       `[tui-host] stale-run repair skipped: ${err instanceof Error ? err.message : String(err)}\n`,
@@ -486,6 +536,7 @@ void session.ready.then(async () => {
   server.listen(PORT, HOST, () => {
     void hydrateBridgePassphrase(configDir)
     process.stderr.write(`[tui-host] listening http://${HOST}:${PORT}\n`)
+    void resumeInterruptedPlans(repaired)
   })
 })
 

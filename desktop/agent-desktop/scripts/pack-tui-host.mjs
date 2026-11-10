@@ -22,7 +22,17 @@
  * Usage: node scripts/pack-tui-host.mjs [out-dir]
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -159,8 +169,44 @@ const stamp = {
 }
 writeFileSync(join(stagingDir, 'host-bundle.json'), `${JSON.stringify(stamp, null, 2)}\n`)
 
+// Session state written by a host that ran FROM the bundle.
+//
+// The bundle used to be the kernel's workspace root, so `.waw/plans` and
+// `.waw/goals` accumulated inside it — and every repack deleted them with the
+// directory. The host now keeps that state in `<configDir>/workspace`; whatever
+// the previous bundle still holds is moved there before the old directory is
+// replaced. Existing files win (they are the newer state), so re-running is safe.
+const movedState = migrateBundleState(outDir)
+if (movedState > 0) {
+  process.stdout.write(`[pack-tui-host] migrated ${movedState} session-state file(s) out of the bundle\n`)
+}
 rmSync(outDir, { recursive: true, force: true })
 renameSync(stagingDir, outDir)
+
+function migrateBundleState(bundleDir) {
+  const from = join(bundleDir, '.waw')
+  if (!existsSync(from)) return 0
+  const configDir = process.env.TUI_CONFIG_DIR || join(homedir(), '.waw', 'tui')
+  const to = join(configDir, 'workspace', '.waw')
+  let moved = 0
+  const walk = (src, dst) => {
+    for (const entry of readdirSync(src, { withFileTypes: true })) {
+      const a = join(src, entry.name)
+      const b = join(dst, entry.name)
+      if (entry.isDirectory()) {
+        mkdirSync(b, { recursive: true })
+        walk(a, b)
+        continue
+      }
+      if (existsSync(b)) continue
+      mkdirSync(dirname(b), { recursive: true })
+      copyFileSync(a, b)
+      moved += 1
+    }
+  }
+  walk(from, to)
+  return moved
+}
 process.stdout.write(`[pack-tui-host] wrote ${outDir}\n`)
 
 async function smoke(dir, port, configDir) {

@@ -74,7 +74,9 @@ export const pursuitPlugin: BundledPlugin = {
           )
           return { continue: true, inject: step.prompt, source: 'goal' }
         }
-        if (step.kind === 'plan') return { continue: true, inject: step.prompt, source: 'plan' }
+        if (step.kind === 'plan' || step.kind === 'plan_close') {
+          return { continue: true, inject: step.prompt, source: 'plan' }
+        }
         // No pursuit: let the rest of the chain keep its ordinary stop rule
         // (queued interjections and tool work still continue the run).
         return next(input)

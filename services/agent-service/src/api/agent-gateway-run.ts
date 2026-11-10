@@ -515,7 +515,7 @@ export async function executeRun(
             continue pursuitLoop
           }
 
-          if (decision.kind === 'plan') {
+          if (decision.kind === 'plan' || decision.kind === 'plan_close') {
             forwardEvent(event, true)
             const latestPlan = svc.plans().get(opts.sessionId, opts.userId) ?? decision.plan
             sendToDelivery(svc, run, {
@@ -526,7 +526,13 @@ export async function executeRun(
             pursuitIteration++
             pursuitMessages = [
               ...run.messages,
-              { role: 'user', content: buildPlanContinuationPrompt(latestPlan) },
+              {
+                role: 'user',
+                content:
+                  decision.kind === 'plan_close'
+                    ? decision.prompt
+                    : buildPlanContinuationPrompt(latestPlan),
+              },
             ]
             pursuitInput = undefined
             pursuitHistory = undefined

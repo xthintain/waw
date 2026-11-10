@@ -54,5 +54,10 @@ export type { PlaybookId, TaskRoute } from './route.js'
 
 export { PLAN_STAGE_ORDER, STAGE_BY_SCAFFOLD, isPlanStage, stageOfTodo } from './stages.js'
 
-export { MAX_PLAN_ITERATIONS, decidePlanPursuit } from './pursuit.js'
+export {
+  MAX_CLOSE_REMINDERS,
+  MAX_PLAN_ITERATIONS,
+  buildPlanClosePrompt,
+  decidePlanPursuit,
+} from './pursuit.js'
 export type { PlanPursuitDecision, PlanPursuitInput, PlanPursuitReason } from './pursuit.js'

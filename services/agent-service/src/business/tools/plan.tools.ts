@@ -8,6 +8,7 @@ import type {
   ToolDefinition,
 } from '@waw/shared-types'
 import { PLAN_WEIGHTS } from '@waw/shared-types'
+import { mustTodos } from '@waw/plan-core'
 import type { ConversationMemory } from '../conversation-memory'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
 import { SessionPlanService } from '../plans/session-plan.service'
@@ -29,6 +30,7 @@ export const PLAN_MUTATING_TOOL_NAMES = [
   'cmd::plan::create',
   'cmd::plan::update_todo',
   'cmd::plan::delete_todo',
+  'cmd::plan::update',
   'cmd::plan::clear',
 ] as const
 
@@ -88,6 +90,21 @@ export const planDeleteTodoTool: ToolDefinition = {
     required: ['todoId'],
   },
   usage: '删除一个计划 TODO。',
+  source: 'builtin',
+}
+
+export const planUpdateStatusTool: ToolDefinition = {
+  name: 'cmd::plan::update',
+  description:
+    'End or reopen the active plan. status "done" is the explicit close and requires every must-complete TODO to be closed (call update_todo for the remaining ones first). status "active" reopens a finished plan. A plan left active keeps the conversation running.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      status: { type: 'string', enum: ['done', 'active'], description: 'done ends the plan' },
+    },
+    required: ['status'],
+  },
+  usage: '结束或重新打开计划：done=显式结束（要求 must todo 全部关闭）；active=重新打开。',
   source: 'builtin',
 }
 
@@ -271,6 +288,46 @@ export function registerPlanTools(
       'cmd::plan::delete_todo done',
     )
     return textResult({ ok: true, ...plans.summaryForModel(plan) })
+  })
+
+  wrap(planUpdateStatusTool, async (args, ctx) => {
+    const requestId = ctx.requestId
+    const status = String(args.status ?? '')
+    log.info({ requestId, event: 'plan.update_status.start', status }, 'cmd::plan::update start')
+    const t0 = Date.now()
+    const err = requireSession(ctx)
+    if (err) return err
+    if (status !== 'done' && status !== 'active') {
+      return textResult({ error: 'status must be "done" or "active"' }, true)
+    }
+    const current = plans.get(ctx.sessionId!, ctx.userId!)
+    if (!current) return textResult({ error: 'no active plan' }, true)
+    // 结束前必须没有遗留项：模型不能靠「宣布完成」把计划关掉。
+    if (status === 'done') {
+      const open = mustTodos(current.todos).filter(
+        (todo) => todo.status !== 'completed' && todo.status !== 'skipped',
+      )
+      if (open.length > 0) {
+        return textResult(
+          {
+            error: `${open.length} must-complete todo(s) are still open; close or skip them before ending the plan`,
+            openTodos: open.map((todo) => ({
+              id: todo.id,
+              title: todo.title,
+              status: todo.status,
+            })),
+          },
+          true,
+        )
+      }
+    }
+    const plan = plans.patchStatus(ctx.sessionId!, ctx.userId!, status)
+    if (!plan) return textResult({ error: 'no active plan' }, true)
+    log.info(
+      { requestId, event: 'plan.update_status.done', ms: Date.now() - t0, status },
+      'cmd::plan::update done',
+    )
+    return textResult({ ok: true, ...plans.summaryForModel(plan), ended: status === 'done' })
   })
 
   wrap(planClearTool, async (_args, ctx) => {

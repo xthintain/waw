@@ -166,17 +166,16 @@ function ensureCurrent(todos: PlanTodo[]): PlanTodo[] {
   return next
 }
 
-/** 所有 must-complete 叶子完成后把活跃计划标为 done；从 done 回到 active 由调用方决定。 */
-function closeIfDone(plan: Plan): Plan {
-  if (plan.status !== 'active') return plan
-  if (!allMustDone(plan.todos)) return plan
-  return { ...plan, status: 'done' }
-}
-
-/** 每次写回前的统一收口：分组状态、current 归属、计划完成态。 */
+/**
+ * 每次写回前的统一收口：分组状态与 current 归属。
+ *
+ * 计划**不会**在最后一项完成时自动结束。结束是显式动作（`cmd::plan::update
+ * status=done` 或用户从 UI 结束）——自动置 done 会让模型没有机会复核、向用户
+ * 播报，也让「全部完成但状态仍是 active」无法被提醒。状态一律由调用方给出。
+ */
 export function normalizePlan(plan: Plan): Plan {
   const todos = ensureCurrent(rollupGroups(plan.todos))
-  return closeIfDone({ ...plan, todos })
+  return { ...plan, todos }
 }
 
 function newTodoId(todos: PlanTodo[]): string {

@@ -182,7 +182,9 @@ async function* runAgentInner(
       // feed, the checkpoint and the caller all hold that same array.
       if (runDeps.turnStart) {
         const before = messages.length
-        const start = runDeps.turnStart.run({
+        // A stage may read durable state (the plan snapshot) before deciding
+        // what to inject; the chain is awaited so those reads can finish.
+        const start = await runDeps.turnStart.run({
           round: rounds,
           messages,
           ...(runDeps.systemPrompt ? { systemPrompt: runDeps.systemPrompt } : {}),

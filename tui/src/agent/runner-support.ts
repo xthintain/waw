@@ -158,7 +158,7 @@ export interface RunnerDeps {
    * with nothing inserted; omitting one means "no policy of this kind", which the
    * loop resolves to exactly the behaviour it had.
    */
-  turnStart?: Chain<TurnStartInput, TurnStartInput>
+  turnStart?: Chain<TurnStartInput, TurnStartInput | Promise<TurnStartInput>>
   /**
    * Approval policy. `detect` (the default) keeps the executor's own marker
    * rule; `allow` / `deny` / `ask` overrule it. A stage may therefore approve a

@@ -104,7 +104,9 @@ describe('group progress', () => {
     expect(done.ok).toBe(true)
     if (!done.ok) return
     expect(done.plan.todos.find((row) => row.id === 'g')?.status).toBe('completed')
-    expect(done.plan.status).toBe('done')
+    // Closing the last item does not end the plan: `cmd::plan::update status=done`
+    // (or the UI switch) is the explicit close.
+    expect(done.plan.status).toBe('active')
   })
 
   it('refuses to mark a group current or complete directly', () => {

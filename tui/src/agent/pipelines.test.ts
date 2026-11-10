@@ -215,8 +215,11 @@ describe('a chain that throws', () => {
 
   it('does not stop a later stage from being reached after removal', () => {
     const p = build()
-    const first = vi.fn((input: TurnStartInput, next: (i: TurnStartInput) => TurnStartInput) =>
-      next(input),
+    const first = vi.fn(
+      (
+        input: TurnStartInput,
+        next: (i: TurnStartInput) => TurnStartInput | Promise<TurnStartInput>,
+      ) => next(input),
     )
     p.turnStart.insert({ id: 'first', stage: first })
     p.turnStart.insert({ id: 'second', stage: (i, next) => next(i) })

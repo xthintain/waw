@@ -23,7 +23,11 @@ export interface WorkSourceContext {
   roundToolCalls: number
 }
 
-export type WorkSourceResult = { kind: 'goal'; goal: Goal } | { kind: 'plan'; plan: Plan } | null
+export type WorkSourceResult =
+  | { kind: 'goal'; goal: Goal }
+  /** `close` means every must todo is done and the plan owes its explicit end. */
+  | { kind: 'plan'; plan: Plan; close?: boolean }
+  | null
 
 export interface WorkSource {
   id: 'goal' | 'plan'
@@ -57,9 +61,9 @@ const planSource: WorkSource = {
   id: 'plan',
   next({ plan, iteration, roundToolCalls }) {
     if (!plan) return null
-    return decidePlanPursuit({ plan, iteration, roundToolCalls }).pursue
-      ? { kind: 'plan', plan }
-      : null
+    const decision = decidePlanPursuit({ plan, iteration, roundToolCalls })
+    if (!decision.pursue) return null
+    return { kind: 'plan', plan, ...(decision.close ? { close: true } : {}) }
   },
 }
 

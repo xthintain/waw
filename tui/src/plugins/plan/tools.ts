@@ -237,6 +237,59 @@ export function planTools(service: PlanService): Array<[ToolDefinition, ToolHand
     ],
     [
       {
+        name: 'cmd::plan::update',
+        description:
+          'End or reopen the active plan. status "done" is the explicit close: it requires every must-complete TODO to be closed already (call update_todo for the remaining ones first). status "active" reopens a finished plan. Closing is a required step — a plan left active keeps the conversation running.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            status: {
+              type: 'string',
+              enum: ['done', 'active'],
+              description: 'done ends the plan; active reopens it',
+            },
+          },
+          required: ['status'],
+        },
+        usage: '结束或重新打开计划：done=显式结束（要求 must todo 全部关闭）；active=重新打开。',
+        source: 'builtin',
+        category: 'cmd',
+      },
+      async (args, ctx) => {
+        const status = String(args.status ?? '')
+        if (status !== 'done' && status !== 'active') {
+          return jsonResult({ error: 'status must be "done" or "active"' }, true)
+        }
+        const plan = await read(ctx.sessionId)
+        if (!plan || plan.status === 'cleared') return jsonResult({ error: 'no active plan' }, true)
+        // Ending is only honest when nothing is left open. The check lives here,
+        // on the model's path, so a model that wants to "wrap up" cannot leave
+        // unfinished items behind; the user's own /plan done is not gated.
+        if (status === 'done') {
+          const open = mustTodos(plan.todos).filter(
+            (todo) => todo.status !== 'completed' && todo.status !== 'skipped',
+          )
+          if (open.length > 0) {
+            return jsonResult(
+              {
+                error: `${open.length} must-complete todo(s) are still open; close or skip them before ending the plan`,
+                openTodos: open.map((todo) => ({
+                  id: todo.id,
+                  title: todo.title,
+                  status: todo.status,
+                })),
+              },
+              true,
+            )
+          }
+        }
+        const result = await service.setStatus(status, ctx.sessionId)
+        if (!result.ok) return jsonResult({ error: result.error }, true)
+        return jsonResult({ ok: true, ...summaryForModel(result.plan), ended: status === 'done' })
+      },
+    ],
+    [
+      {
         name: 'cmd::plan::clear',
         description: 'Clear the active plan and exit plan mode.',
         inputSchema: { type: 'object', properties: {} },
@@ -272,6 +325,7 @@ export const PLAN_TOOL_NAMES: readonly string[] = [
   'cmd::plan::add_todo',
   'cmd::plan::update_todo',
   'cmd::plan::delete_todo',
+  'cmd::plan::update',
   'cmd::plan::clear',
   'cmd::plan::get',
 ]

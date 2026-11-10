@@ -106,6 +106,28 @@ describe('decidePursuitContinuation', () => {
     if (d.kind === 'plan') expect(d.prompt).toContain('一步')
   })
 
+  it('Plan 全部完成但未结束：注入结束提醒而不是继续文案', () => {
+    const allDone: SessionPlan = {
+      ...plan,
+      todos: plan.todos.map((t) => ({ ...t, status: 'completed' as const })),
+    }
+    const d = decidePursuitContinuation({
+      goal: null,
+      plan: allDone,
+      iteration: 1,
+      roundToolCalls: 1,
+      goalCompleted: false,
+      aborted: false,
+      recordGoalIteration: () => null,
+      setGoalPursuitPhase: () => null,
+    })
+    expect(d.kind).toBe('plan_close')
+    if (d.kind === 'plan_close') {
+      expect(d.prompt).toContain('cmd::plan::update')
+      expect(d.prompt).toContain('1/1')
+    }
+  })
+
   it('paused Plan 不续跑', () => {
     const d = decidePursuitContinuation({
       goal: null,

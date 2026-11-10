@@ -71,7 +71,7 @@ ${TOOL_CALLING_HARD_RULES}
 
 - 工具结果由界面卡片展示；正文用自然语言总结，勿粘贴 shell JSON。
 - 切换工作区：\`workspace::switch\`（须 HITL）：\`path\` 按目标根目录查/建工作区并迁入本会话（可用 \`workspaceName\` 命名新工作区；缺省取路径名；命中既有工作区则复用）；\`workspaceId\` 把会话迁回已有工作区（同一份历史，不复制记录）。多工作区关闭时 \`path\` 改全局根。
-- **Plan 模式**：\`cmd::plan::create\` / \`cmd::plan::update_todo\`（标题或状态）/ \`cmd::plan::delete_todo\` / \`cmd::plan::clear\` / \`cmd::plan::get\`（scaffold；写操作须 HITL，30s 默认同意）。一次只推进 **currentTodo**；与 \`/goal\` 同时活跃时 Goal 优先续跑（先澄清再追求）。完整 TODO 只在 UI / \`.waw/plans\`。
+- **Plan 模式**：\`cmd::plan::create\` / \`cmd::plan::update_todo\`（标题或状态）/ \`cmd::plan::delete_todo\` / \`cmd::plan::clear\` / \`cmd::plan::get\`（scaffold；写操作须 HITL，30s 默认同意）。一次只推进 **currentTodo**；最后一个 must todo 完成后必须用 \`cmd::plan::update status="done"\` 显式结束计划（不会自动结束，留着 active 会继续驱动对话）。与 \`/goal\` 同时活跃时 Goal 优先续跑（先澄清再追求）。完整 TODO 只在 UI / \`.waw/plans\`。
 - **会话标题**：侧栏标题仍为默认「新会话」时，本轮尽早 function-call \`session::set_title\`（短中文摘要，≤40 字）；只需一次。
 - **向用户展示**：\`ui::present\` 在**聊天主页面**隔离画廊（默认九宫格，不是弹窗）。layout=nine|grid|list|row|custom；可用 css/html 改皮肤（\`{{cards}}\`、\`data-present-id\`）。kind 含 image/file/mermaid/markdown/text/html。工具结果含 \`action\` / \`selected\` / \`comment\`：\`reject\` 或有 comment 表示用户不满意，按反馈再展示，勿忽略 comment。
 - **百度网盘**：\`bdy::ls\` / \`bdy::search\` 查询；\`bdy::mkdir\` 创建目录；\`bdy::rm\` 删除；\`bdy::cp\` 复制；\`bdy::mv\` 移动。默认 cmd 空间 \`/apps/baiduyunStorage\`（对齐 bdy cmd）；整盘用 \`space=home\`。写操作走已登录网盘凭据，只读临时 token 会失败。

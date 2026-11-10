@@ -124,6 +124,7 @@ export const STAGE_METHOD_RULES = [
   '- 计划内 todos 全部完成后，立刻 cmd::plan::update_todo 推进，不要攒到最后统一更新。',
   '- 目标或验收标准含糊、需要取舍、或要动用户资产（删除/迁移/发布）时，用 misc::ask_human 问一次，不要猜。',
   '- 计划未完成时不得停止：只要还有 must-complete TODO 未 completed/skipped，就继续推进，不要用总结收尾。',
+  '- must-complete 全部完成不等于计划结束：必须调用 cmd::plan::update 且 status="done" 显式收尾；不要只在正文里宣布完成，留下 active 计划会继续驱动对话。发现遗漏就用 cmd::plan::update_todo 改回 pending/in_progress。',
   '- 被阻塞（缺信息、缺权限、需取舍、命令被拒）时用 misc::ask_human 提问，并给出 2–6 个具体可选项（label + description）；界面固定追加「Other / 自定义」。不要绕路、不要静默停止。',
   '- 只有确认目标不可能完成（约束冲突、资源缺失且用户也无法提供）时，才用 misc::ask_human 说明原因并请用户决定收窄或放弃；获准后才可把未完成项标为 skipped 并停止。不要自行判定不可能。',
   '- 工具与插件的查找见 waw-tools；写/装插件见 waw-plugins。',

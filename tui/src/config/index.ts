@@ -1,5 +1,5 @@
 // config/index.ts — resolve AppConfig from env + config.json. Single responsibility.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { LlmReasoningEffort, LlmWireFormat } from '@waw/llm-compat'
@@ -83,6 +83,28 @@ export interface AppConfig {
 
 export function resolveConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.TUI_CONFIG_DIR?.trim() || join(homedir(), '.waw', 'tui')
+}
+
+/**
+ * The kernel's workspace: where `.waw/plans`, `.waw/goals` and the rest of the
+ * session-scoped mechanism state live.
+ *
+ * `WAW_WS_ROOT` and `process.cwd()` are right for a terminal or the repo's
+ * `tui/`, but an INSTALLED desktop host runs from the host bundle — a directory
+ * the installer replaces wholesale. Using it as the state root scattered plans
+ * across installs and deleted them on every update: a plan written before an
+ * update vanished, and pursuit then saw a session with no plan and stopped.
+ * A bundle is recognisable by its manifest; its state belongs beside the config,
+ * which `TUI_CONFIG_DIR` already relocates as one unit.
+ */
+export function resolveWorkspaceRoot(
+  env: NodeJS.ProcessEnv = process.env,
+  configDir: string = resolveConfigDir(env),
+): string {
+  const override = env.WAW_WS_ROOT?.trim()
+  if (override) return override
+  if (existsSync(join(process.cwd(), 'host-bundle.json'))) return join(configDir, 'workspace')
+  return process.cwd()
 }
 
 /** Skill-book root: `WAW_TUI_SKILLS_DIR`, else `<configDir>/skills`. */
@@ -391,7 +413,7 @@ export function loadConfig(
 
   return {
     stub: !apiKey,
-    workspaceRoot: env.WAW_WS_ROOT?.trim() || process.cwd(),
+    workspaceRoot: resolveWorkspaceRoot(env, configDir),
     configDir,
     // One relocation rule for the whole ecosystem: TUI_CONFIG_DIR moves the
     // session files, plugins.json and skills together. WAW_TUI_SKILLS_DIR is the

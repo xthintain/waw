@@ -35,6 +35,7 @@ export const DESKTOP_TOOL_NAMES = [
   'cmd::plan::add_todo',
   'cmd::plan::delete_todo',
   'cmd::plan::get',
+  'cmd::plan::update',
   'cmd::plan::update_todo',
   'cmd::scheduler',
   'cmd::subagent',

@@ -191,7 +191,12 @@ export interface AgentPipelines {
   toolCall: ToolCallChain
   inputEnrich: Chain<InputEnrich, InputEnrich | Promise<InputEnrich>>
   promptBuild: Chain<PromptBuildInput, PromptBuildOutput>
-  turnStart: Chain<TurnStartInput, TurnStartInput>
+  /**
+   * The stage may return a promise: a mechanism that reads its state from disk
+   * (the plan snapshot) must be able to inject before the model turn, and the
+   * runner awaits the chain. Synchronous stages keep working unchanged.
+   */
+  turnStart: Chain<TurnStartInput, TurnStartInput | Promise<TurnStartInput>>
   toolApproval: Chain<ToolApprovalInput, ToolApprovalDecision>
   compactionPolicy: Chain<CompactionInput, CompactionDecision>
   turnEnd: Chain<TurnEndInput, void>
@@ -236,7 +241,9 @@ export function createAgentPipelines(deps: AgentPipelineDeps): AgentPipelines {
       prompt: deps.assemblePrompt(input.base, input.sections),
       sections: input.sections,
     })),
-    turnStart: createChain<TurnStartInput, TurnStartInput>((input) => input),
+    turnStart: createChain<TurnStartInput, TurnStartInput | Promise<TurnStartInput>>(
+      (input) => input,
+    ),
     toolApproval: createChain<ToolApprovalInput, ToolApprovalDecision>(DEFAULT_APPROVAL),
     compactionPolicy: createChain<CompactionInput, CompactionDecision>(DEFAULT_COMPACTION),
     turnEnd: createChain<TurnEndInput, void>(() => undefined),
