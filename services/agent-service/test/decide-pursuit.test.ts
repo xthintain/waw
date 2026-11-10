@@ -135,6 +135,7 @@ describe('decidePursuitContinuation', () => {
       setGoalPursuitPhase: () => null,
     })
     expect(second.kind).toBe('stop')
+    if (second.kind === 'stop') expect(second.notice).toContain('仍在进行')
   })
 
   it('Plan 全部完成但未结束：注入结束提醒而不是继续文案', () => {

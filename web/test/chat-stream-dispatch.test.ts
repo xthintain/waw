@@ -770,3 +770,45 @@ describe('HITL sync / resolved', () => {
     })
   })
 })
+
+describe('chat-stream-dispatch notice', () => {
+  beforeEach(() => {
+    resetLiveRunRegistry()
+    resetLiveRunsStore()
+  })
+
+  it('把机制主动停止的说明作为 system 气泡追加到当前会话', () => {
+    const messages: ChatUiMessage[] = []
+    const ctx = createCtx(messages)
+
+    dispatchChatStreamEvent(
+      {
+        type: 'notice',
+        sessionId: 's-current',
+        requestId: 'r-notice',
+        message: '计划「T」仍在进行（0/6）。模型连续两轮只输出文字、没有调用工具。',
+      },
+      ctx,
+    )
+
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({
+      role: 'system',
+      text: '计划「T」仍在进行（0/6）。模型连续两轮只输出文字、没有调用工具。',
+      streaming: false,
+      requestId: null,
+    })
+  })
+
+  it('不把后台会话的提示塞进当前画布', () => {
+    const messages: ChatUiMessage[] = []
+    const ctx = createCtx(messages)
+
+    dispatchChatStreamEvent(
+      { type: 'notice', sessionId: 's-other', message: '后台计划已停止' },
+      ctx,
+    )
+
+    expect(messages).toHaveLength(0)
+  })
+})

@@ -473,6 +473,25 @@ const handlers: HandlerMap = {
     // 排队已确认（本地已回显「已加入运行队列」）；无需额外 UI
   },
 
+  notice: (event, ctx) => {
+    // 机制主动停下的说明（如计划未完成但模型连续只输出文字）。用 system 气泡
+    // 承载，和「已加入运行队列」同一视觉层级；不是模型输出，也不进持久化。
+    const message: ChatUiMessage = {
+      id: `notice:${event.requestId ?? event.sessionId}:${Date.now()}`,
+      role: 'system',
+      text: event.message,
+      requestId: null,
+      streaming: false,
+    }
+    if (event.sessionId === ctx.sessionIdRef.current) {
+      ctx.setMessages((prev) => [...prev, message])
+      return
+    }
+    // 用户停在空白/新会话时不要污染当前画布；后台会话则写回缓存，切回可见。
+    if (!ctx.sessionIdRef.current || ctx.sessionIdRef.current === 'new') return
+    updateCachedMessages(event.sessionId, (prev) => [...prev, message])
+  },
+
   run_ended: (event, ctx) => {
     // 服务端主动广播（对话主动触发）：带 sessionId，无条件转换该会话运行态并收尾
     const store = useLiveRunsStore.getState()

@@ -560,6 +560,18 @@ export async function executeRun(
             })
           }
 
+          // Why a live plan stopped, before the run closes: the client shows it
+          // as a system note, so "plan at 0/N, run ended" is not mistaken for a
+          // crash. Same text as the TUI host's meta block.
+          if (decision.kind === 'stop' && decision.notice) {
+            sendToDelivery(svc, run, {
+              type: 'notice',
+              sessionId: opts.sessionId,
+              requestId,
+              message: decision.notice,
+            })
+          }
+
           // 最终 done 已经 run-stream-effects 落 outcome=done；标记后 finally 不再补落
           hadDone = true
           forwardEvent(event, false)

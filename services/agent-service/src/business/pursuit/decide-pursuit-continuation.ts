@@ -1,6 +1,6 @@
 // Run 结束后续跑决策：Goal 优先（仅 active），否则 Plan（仅 active + 未完成 must-do）。
 import type { SessionGoal, SessionPlan } from '@waw/shared-types'
-import { buildPlanClosePrompt, buildPlanIdleRetryPrompt } from '@waw/plan-core'
+import { buildPlanClosePrompt, buildPlanIdleRetryPrompt, mustTodos } from '@waw/plan-core'
 import { layerLogger } from '../../shared/logger'
 import {
   buildGoalAuditPrompt,
@@ -22,7 +22,8 @@ export type PursuitContinue =
    * is the explicit close (`cmd::plan::update status=done`).
    */
   | { kind: 'plan_close'; prompt: string; plan: SessionPlan }
-  | { kind: 'stop' }
+  /** `notice` explains a deliberate stop while the plan is still open. */
+  | { kind: 'stop'; notice?: string }
 
 export function decidePursuitContinuation(opts: {
   goal: SessionGoal | null
@@ -103,5 +104,15 @@ export function decidePursuitContinuation(opts: {
   }
 
   log.debug({ kind: 'stop', event: 'pursuit.decide.done' }, 'pursuit stops')
+  // An idle stop with the plan still open must not look like a crash. The
+  // caller turns this into a visible notice; the text mirrors the TUI's.
+  if (planDecision.reason === 'idle' && opts.plan) {
+    const must = mustTodos(opts.plan.todos)
+    const done = must.filter((t) => t.status === 'completed' || t.status === 'skipped').length
+    return {
+      kind: 'stop',
+      notice: `计划「${opts.plan.title}」仍在进行（${done}/${must.length}）。模型连续两轮只输出文字、没有调用工具，运行已停止以免空转。发送「继续」恢复执行。`,
+    }
+  }
   return { kind: 'stop' }
 }

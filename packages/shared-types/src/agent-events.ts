@@ -70,6 +70,11 @@ export type AgentStreamEvent =
       sessionId: string
       reason: 'user_interrupt' | 'disconnect' | 'client_abort' | 'regenerate'
     }
+  /**
+   * 运行期提示：机制主动停下、用户需要知道的状况（例如计划未完成但模型连续
+   * 只输出文字）。不是模型输出，前端按 system 气泡展示，不进入会话持久化。
+   */
+  | { type: 'notice'; sessionId: string; requestId?: string; message: string }
   | {
       type: 'memory_sync'
       sessionId: string
