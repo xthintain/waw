@@ -14,6 +14,16 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('mem::delete_observations')
   })
 
+  it('treats waiting for an external result as a tool call, not a final answer', () => {
+    // A text-only “继续等待终态” round ends the run; nothing will re-open it.
+    // Polling has to happen with tools inside the same turn.
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(p).toContain('等待外部结果不是收尾')
+    expect(p).toContain('不会触发下一轮')
+    expect(p).toContain('sleep')
+    expect(p).toContain('wait/output')
+  })
+
   it('never asks the model for a self-reported end marker', () => {
     // Turn completion is the provider's signal (`stop_reason` / `finish_reason`),
     // not a token the model must remember to write.
