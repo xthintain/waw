@@ -140,6 +140,8 @@ export async function handleRun(
   payload: Extract<AgentControlMessage, { type: 'run' }>,
 ): Promise<void> {
   const { sessionId: sessionIdRaw, input, attachments, modelId, reasoningEffort } = payload
+  // What the person typed, not the instruction the shell expanded it into.
+  const displayText = payload.displayText?.trim() || input
   const userId = client.userId!
   const existed = await svc.deps.sessions.get(userId, sessionIdRaw)
   const session = existed ?? (await svc.deps.sessions.create(userId))
@@ -209,7 +211,7 @@ export async function handleRun(
   const enriched = await svc.enrichForSession(session.id, input, attachments, client.accessToken)
   svc.deps.memory.appendUiMessage(session.id, userId, {
     role: 'user',
-    text: input || (attachments?.map((a) => a.filename).join(', ') ?? '(附件)'),
+    text: displayText || (attachments?.map((a) => a.filename).join(', ') ?? '(附件)'),
     attachments,
   })
   svc.deps.memory.clearCheckpoint(session.id, userId)

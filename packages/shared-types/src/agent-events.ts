@@ -194,6 +194,14 @@ export type AgentControlMessage =
       type: 'run'
       agentId: string
       input: string
+      /**
+       * 用户实际输入的一行（斜杠命令展开前）。
+       *
+       * `input` 可能是程序展开的整页指令（`/init`、`/btw` 等）；落 UI 消息与
+       * 历史时必须用这一行，否则重连后聊天里会出现用户从未写过的长文。
+       * 省略时与 `input` 相同。
+       */
+      displayText?: string
       sessionId: string
       /** Hub 模型条目 id；省略则用当前 active 模型 */
       modelId?: string

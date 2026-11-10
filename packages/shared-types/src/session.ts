@@ -43,6 +43,24 @@ export interface SessionMessage {
   blocks?: SessionAssistantBlock[]
 }
 
+/**
+ * 一条 `/loop` 定时任务（`cmd::scheduler` 的内存登记项）。
+ *
+ * 时间用 ISO 字符串：它跨 WS/HTTP 下发，和 SessionMessage.createdAt 同一口径；
+ * 服务端内部仍是 epoch 毫秒。定时器本身不落库，agent-service 重启即清空。
+ */
+export interface SessionSchedule {
+  id: string
+  sessionId: string
+  /** 到点后交给对话执行的任务文本 */
+  task: string
+  /** 下次触发时间 */
+  runAt: string
+  /** 重复间隔毫秒；缺省为一次性任务 */
+  intervalMs?: number
+  createdAt: string
+}
+
 /** /goal 持久目标状态（对齐 Codex CLI Goals 生命周期） */
 export type SessionGoalStatus =
   'clarifying' | 'awaiting_confirm' | 'active' | 'paused' | 'interrupted' | 'complete' | 'cleared'

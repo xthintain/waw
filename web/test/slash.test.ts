@@ -51,9 +51,14 @@ describe('slash dispatch', () => {
     }
   })
 
-  it('/loop 无参数返回用法', () => {
+  it('/loop 无参数打开定时任务面板', () => {
     const r = dispatchSlash({ prefix: '/', command: 'loop', args: '', raw: '/loop' })
-    expect(r.kind).toBe('error')
+    expect(r.kind).toBe('schedules')
+  })
+
+  it('/loop list 同样只打开面板，不发起 run', () => {
+    const r = dispatchSlash({ prefix: '/', command: 'loop', args: 'list', raw: '/loop list' })
+    expect(r.kind).toBe('schedules')
   })
 
   it('/workflow 无参打开工作流', () => {

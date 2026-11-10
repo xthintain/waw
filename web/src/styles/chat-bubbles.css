@@ -97,4 +97,38 @@
     letter-spacing: 0;
     color: rgb(69 42 16 / 0.9);
   }
+
+  /* `/btw` 旁路提问：虚线圈出，与主线用户气泡区分 */
+  .chat-btw-card {
+    display: inline-block;
+    max-width: 85%;
+    border: 1px dashed rgb(168 74 28 / 0.45);
+    border-radius: 0.85rem;
+    background: rgb(255 250 245 / 0.92);
+    padding: 0.55rem 0.9rem;
+    text-align: left;
+    color: var(--color-ink);
+    box-shadow: var(--shadow-field);
+  }
+
+  .chat-btw-card__head {
+    display: flex;
+    align-items: baseline;
+    gap: 0.45rem;
+    font-size: 0.6875rem;
+    color: var(--color-ink-muted);
+  }
+
+  .chat-btw-card__cmd {
+    font-family: var(--font-mono);
+    color: #a84a1c;
+  }
+
+  .chat-btw-card__question {
+    margin-top: 0.3rem;
+    font-size: 0.875rem;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+  }
 }

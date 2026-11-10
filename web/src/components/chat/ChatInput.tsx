@@ -40,6 +40,8 @@ export interface ChatInputProps {
   activeRequestId: string | null
   onSlashPanel?: (panel: 'plugins' | 'workflows', tab?: 'skill' | 'mcp' | 'plugin') => void
   onSystemNotice?: (text: string) => void
+  /** 裸 `/loop`：打开本会话的定时任务面板 */
+  onOpenSchedules?: () => void
   onGoalControl?: (payload: {
     action: 'set' | 'pause' | 'resume' | 'clear' | 'get' | 'confirm'
     objective?: string
@@ -79,6 +81,7 @@ export function ChatInput({
   onInterrupt,
   onSlashPanel,
   onSystemNotice,
+  onOpenSchedules,
   onGoalControl,
   onPlanControl,
   onConfirmPlanBeforeSend,
@@ -160,6 +163,12 @@ export function ChatInput({
         todoStatus: resolved.todoStatus,
         message: resolved.message,
       })
+      setInput('')
+      return
+    }
+    if (resolved.kind === 'schedules') {
+      // A panel, not a run: the list is state the server already holds.
+      onOpenSchedules?.()
       setInput('')
       return
     }
@@ -250,6 +259,7 @@ export function ChatInput({
     onSubmit,
     onSystemNotice,
     onSlashPanel,
+    onOpenSchedules,
     onGoalControl,
     onPlanControl,
     onConfirmPlanBeforeSend,

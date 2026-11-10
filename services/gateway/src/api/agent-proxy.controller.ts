@@ -52,6 +52,28 @@ export class AgentProxyController {
     return this.forward(req, `/sessions/${encodeURIComponent(id)}/context`, 'GET')
   }
 
+  /** `/loop` 面板：本会话的定时任务（`cmd::scheduler` 的内存登记表）。 */
+  @Get('sessions/:id/schedules')
+  sessionSchedules(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(req, `/sessions/${encodeURIComponent(id)}/schedules`, 'GET')
+  }
+
+  @Delete('sessions/:id/schedules/:jobId')
+  cancelSessionSchedule(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Param('jobId') jobId: string,
+  ): Promise<{ status: number; body: unknown }> {
+    return this.forward(
+      req,
+      `/sessions/${encodeURIComponent(id)}/schedules/${encodeURIComponent(jobId)}`,
+      'DELETE',
+    )
+  }
+
   @Get('sessions')
   listSessions(
     @Req() req: FastifyRequest,

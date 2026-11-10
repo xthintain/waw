@@ -262,6 +262,15 @@ export const sessionsApi = {
     apiPatch<import('@waw/shared-types').Session>(`/sessions/${encodeURIComponent(id)}`, body),
   getContext: (id: string) =>
     apiGet<SessionContextStats>(`/sessions/${encodeURIComponent(id)}/context`),
+  /** `/loop` 面板：本会话登记的定时任务（进程内，重启即空） */
+  listSchedules: (id: string) =>
+    apiGet<{ schedules: import('@waw/shared-types').SessionSchedule[] }>(
+      `/sessions/${encodeURIComponent(id)}/schedules`,
+    ),
+  cancelSchedule: (id: string, jobId: string) =>
+    apiDelete<{ ok: true }>(
+      `/sessions/${encodeURIComponent(id)}/schedules/${encodeURIComponent(jobId)}`,
+    ),
 }
 
 export const pluginHubApi = {

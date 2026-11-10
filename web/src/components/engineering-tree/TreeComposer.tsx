@@ -39,6 +39,8 @@ export interface TreeComposerProps {
   onInterrupt: () => void
   onSlashPanel?: (panel: 'plugins' | 'workflows', tab?: 'skill' | 'mcp' | 'plugin') => void
   onSystemNotice?: (text: string) => void
+  /** 裸 `/loop`：打开本会话的定时任务面板 */
+  onOpenSchedules?: () => void
   onGoalControl?: (payload: {
     action: 'set' | 'pause' | 'resume' | 'clear' | 'get' | 'confirm'
     objective?: string
@@ -81,6 +83,7 @@ export function TreeComposer({
   onInterrupt,
   onSlashPanel,
   onSystemNotice,
+  onOpenSchedules,
   onGoalControl,
   onPlanControl,
   onConfirmPlanBeforeSend,
@@ -175,6 +178,12 @@ export function TreeComposer({
       setInput('')
       return
     }
+    if (resolved.kind === 'schedules') {
+      // 面板而非 run：任务列表是服务端已有的状态。
+      onOpenSchedules?.()
+      setInput('')
+      return
+    }
     if (resolved.kind === 'workflow') {
       setInput('')
       void (async () => {
@@ -262,6 +271,7 @@ export function TreeComposer({
     onSubmit,
     onSystemNotice,
     onSlashPanel,
+    onOpenSchedules,
     onGoalControl,
     onPlanControl,
     onConfirmPlanBeforeSend,

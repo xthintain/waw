@@ -6,6 +6,7 @@ import { ChatCanvas } from '../chat/ChatCanvas'
 import { ChatMainStage } from '../chat/PresentPanel'
 import { GoalStatusBar } from '../chat/GoalStatusBar'
 import { PlanSendConfirmModal } from '../chat/PlanSendConfirmModal'
+import { SchedulesPanel } from '../chat/SchedulesPanel'
 import { useAgentChatSession } from '../../hooks/use-agent-chat-session'
 import { isPlanActiveForSendConfirm } from '../../lib/slash/plan-store'
 import { TreeChatMoreSheet } from './TreeChatMoreSheet'
@@ -13,6 +14,7 @@ import { TreeComposer } from './TreeComposer'
 
 export function TreeConversationChat() {
   const [moreOpen, setMoreOpen] = useState(false)
+  const [schedulesOpen, setSchedulesOpen] = useState(false)
   const moreButtonRef = useRef<HTMLButtonElement>(null)
   const closeMore = useCallback(() => setMoreOpen(false), [])
   const openMore = useCallback(() => setMoreOpen(true), [])
@@ -152,6 +154,7 @@ export function TreeConversationChat() {
             if (panel === 'plugins') setMoreOpen(true)
           }}
           onSystemNotice={onSystemNotice}
+          onOpenSchedules={() => setSchedulesOpen(true)}
           onGoalControl={onGoalControl}
           onPlanControl={onPlanControl}
           onConfirmPlanBeforeSend={confirmPlanBeforeSend}
@@ -194,6 +197,10 @@ export function TreeConversationChat() {
         disabled={busy}
         anchorRef={moreButtonRef}
       />
+
+      {schedulesOpen ? (
+        <SchedulesPanel sessionId={sessionId} onClose={() => setSchedulesOpen(false)} />
+      ) : null}
     </div>
   )
 }
