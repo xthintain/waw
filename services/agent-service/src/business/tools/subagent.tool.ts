@@ -52,6 +52,9 @@ export interface SubagentResult {
   ok: boolean
   text?: string
   error?: string
+  /** The child finished without text; `text` says how far it got. */
+  empty?: boolean
+  toolCalls?: number
 }
 
 /** 后台任务记录 */
@@ -133,6 +136,8 @@ async function runOne(
     hubModelId = task.modelId?.trim() || inheritedHubModelId
   }
   let text = ''
+  let toolCalls = 0
+  let endReason: string | undefined
   let lastMessages: LlmMessage[] = []
   try {
     for await (const ev of deps.runner.run({
@@ -157,10 +162,16 @@ async function runOne(
       },
     })) {
       if (ev.type === 'token') text += (ev as { text: string }).text
+      else if (ev.type === 'tool_call') toolCalls++
+      else if (ev.type === 'done') endReason = (ev as { reason?: string }).reason
       else if (ev.type === 'error') throw new Error((ev as { message: string }).message)
     }
     const fallback = lastAssistantText(lastMessages)
-    const out = text.trim() || fallback || '(空回复)'
+    const trimmed = text.trim() || fallback
+    // An empty child must say how far it got: the parent otherwise only sees
+    // "ok, no text" and retries the same dispatch.
+    const out =
+      trimmed || `(空回复: ${toolCalls} 次工具调用${endReason ? `, 结束原因 ${endReason}` : ''})`
     log.info({
       event: 'subagent.run_one.done',
       taskId: id,
@@ -168,8 +179,16 @@ async function runOne(
       ok: true,
       hubModelId,
       textLen: out.length,
+      toolCalls,
+      ...(trimmed ? {} : { empty: true, endReason }),
     })
-    return { id, ok: true, text: out }
+    return {
+      id,
+      ok: true,
+      text: out,
+      toolCalls,
+      ...(trimmed ? {} : { empty: true }),
+    }
   } catch (err) {
     log.warn(
       {

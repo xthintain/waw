@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildGoalAuditPrompt,
+  buildGoalClarifyPrompt,
   buildPlanContinuationPrompt,
   currentMustTodo,
   decidePursuit,
@@ -106,6 +107,14 @@ describe('goal pursuit', () => {
       })
       expect(step.kind).toBe('goal')
     }
+  })
+
+  it('keeps the human channel in the parent, never the subagent', () => {
+    const prompt = buildGoalClarifyPrompt('把事情做完')
+    // misc::ask_human is disabled in a nested run, so ordering the subagent to
+    // ask the user made the delegated clarify step impossible.
+    expect(prompt).toContain('misc::ask_human 在子代理中不可用')
+    expect(prompt).toContain('由你在主对话调用 misc::ask_human')
   })
 
   it('does not pursue a goal that is not active', () => {

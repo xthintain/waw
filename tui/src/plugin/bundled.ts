@@ -123,6 +123,14 @@ export interface BundledNestedResult {
   ok: boolean
   text?: string
   error?: string
+  /**
+   * The child finished but produced no text. Kept as `ok` because a side-effect
+   * task may legitimately answer with nothing — but the caller must be able to
+   * tell that apart from a child that burned its rounds and never answered.
+   */
+  empty?: boolean
+  /** Tool calls the child executed; 0 with `empty` usually means it stalled. */
+  toolCalls?: number
 }
 
 /**

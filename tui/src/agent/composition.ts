@@ -548,6 +548,11 @@ export function createComposition(
         ? `${basePrompt}\n\n${input.system.trim()}`
         : basePrompt
       let text = ''
+      let toolCalls = 0
+      // Mechanism notes the child produced (max rounds, empty answer, stream
+      // cut). They explain an empty final text; without them the caller only
+      // saw "(empty response)" and could do nothing but retry blindly.
+      const notes: string[] = []
       try {
         for await (const ev of runAgent(
           {
@@ -582,9 +587,20 @@ export function createComposition(
             itemToBlock,
           },
         )) {
-          if (ev.type === 'block' && ev.block.kind === 'text') text += ev.block.text
+          if (ev.type !== 'block') continue
+          if (ev.block.kind === 'text') text += ev.block.text
+          else if (ev.block.kind === 'tool') toolCalls += 1
+          else if (ev.block.kind === 'meta' && ev.block.text) notes.push(ev.block.text)
         }
-        return { ok: true, text: text.trim() || '(empty response)' }
+        const trimmed = text.trim()
+        if (trimmed) return { ok: true, text: trimmed, toolCalls }
+        const why = notes.length > 0 ? `; ${notes.join(' | ')}` : ''
+        return {
+          ok: true,
+          text: `(empty response: ${toolCalls} tool call(s)${why})`,
+          empty: true,
+          toolCalls,
+        }
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }

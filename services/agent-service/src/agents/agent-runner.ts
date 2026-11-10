@@ -625,7 +625,7 @@ export class AgentRunner {
             },
             'agent run done (maxRounds reached)',
           )
-          yield { type: 'done', requestId }
+          yield { type: 'done', requestId, reason: 'max_rounds' }
         } else {
           yield* this.interrupted(params, requestId, sessionId, messages, notify)
         }

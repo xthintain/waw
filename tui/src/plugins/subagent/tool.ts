@@ -35,6 +35,9 @@ export type SubagentResult = {
   ok: boolean
   text?: string
   error?: string
+  /** The child finished without text; `text` says how many rounds it burned. */
+  empty?: boolean
+  toolCalls?: number
 }
 
 type BackgroundRun = {
@@ -118,6 +121,8 @@ async function runTasks(
         ok: out.ok,
         ...(out.text ? { text: out.text } : {}),
         ...(out.error ? { error: out.error } : {}),
+        ...(out.empty ? { empty: true } : {}),
+        ...(out.toolCalls !== undefined ? { toolCalls: out.toolCalls } : {}),
       }
     }
   }

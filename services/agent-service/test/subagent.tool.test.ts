@@ -23,17 +23,21 @@ function makeDeps(
     run?: (input: string) => AsyncIterable<unknown>
     capture?: { params?: Record<string, unknown> }
     llmHub?: LlmHubService
+    /** Leave the child's message history empty (no assistant fallback text). */
+    noMessages?: boolean
   } = {},
 ): SubagentToolDeps {
   const registry = new RealToolRegistry()
   const runner = {
     run: vi.fn((params: Record<string, unknown>) => {
       if (opts.capture) opts.capture.params = params
-      const onMessagesUpdate = params.onMessagesUpdate as ((msgs: unknown[]) => void) | undefined
-      onMessagesUpdate?.([
-        { role: 'user', content: String(params.input ?? '') },
-        { role: 'assistant', content: 'from-messages' },
-      ])
+      if (!opts.noMessages) {
+        const onMessagesUpdate = params.onMessagesUpdate as ((msgs: unknown[]) => void) | undefined
+        onMessagesUpdate?.([
+          { role: 'user', content: String(params.input ?? '') },
+          { role: 'assistant', content: 'from-messages' },
+        ])
+      }
       const out = opts.run
         ? opts.run(String(params.input ?? ''))
         : fakeRunOutput(`sub result for: ${String(params.input ?? '').slice(0, 20)}`)
@@ -126,6 +130,34 @@ describe('subagent 工具', () => {
     await handler({ task: { prompt: 'x', modelId: 'gpt-5.5' } }, ctx)
     expect(capture.params?.sessionId).toMatch(/^subagent:/)
     expect((capture.params?.llmOptions as { hubModelId?: string }).hubModelId).toBe('hub-uuid')
+  })
+
+  it('无文本时返回诊断：工具调用数与结束原因', async () => {
+    const deps = makeDeps({
+      noMessages: true,
+      run: () =>
+        (async function* () {
+          yield { type: 'tool_call' as const, requestId: 'x', tool: 'shell::exec', args: {} }
+          yield { type: 'tool_call' as const, requestId: 'x', tool: 'fs::read', args: {} }
+          yield { type: 'done' as const, requestId: 'x', reason: 'max_rounds' }
+        })(),
+    })
+    const handler = createSubagentHandler(deps)
+    const res = await handler({ task: { prompt: 'silent' } }, ctx)
+    const t = JSON.parse(String(res.content[0]?.text))
+    expect(t.results[0].ok).toBe(true)
+    expect(t.results[0].empty).toBe(true)
+    expect(t.results[0].toolCalls).toBe(2)
+    expect(t.results[0].text).toContain('2 次工具调用')
+    expect(t.results[0].text).toContain('max_rounds')
+  })
+
+  it('有文本时不标记 empty', async () => {
+    const deps = makeDeps()
+    const handler = createSubagentHandler(deps)
+    const res = await handler({ task: { prompt: 'ok' } }, ctx)
+    const t = JSON.parse(String(res.content[0]?.text))
+    expect(t.results[0].empty).toBeUndefined()
   })
 
   it('无 token 时回退 assistant.content', async () => {
