@@ -11,6 +11,7 @@
 // The plugin side arrives as a structural interface, so this file never imports
 // the plugin ecosystem — the built-in layer must not depend on it.
 import type { ToolRegistry } from './tool-registry.js'
+import { toolDescription } from './tool-guidance.js'
 import { withCallDescription } from './tool-note.js'
 import { resolveToolName } from './tool-name-match.js'
 import type { OpenAiTool, ToolDefinition } from './types.js'
@@ -342,7 +343,7 @@ function toWire(d: ToolDefinition): OpenAiTool {
     type: 'function',
     function: {
       name: d.name,
-      description: d.description,
+      description: toolDescription(d),
       parameters: withCallDescription(d.inputSchema),
     },
   }

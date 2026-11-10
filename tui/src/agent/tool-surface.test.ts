@@ -31,6 +31,15 @@ describe('RunToolSurface', () => {
     expect(s.toOpenAiTools().map((t) => t.function.name)).toContain('plugin::x')
   })
 
+  it('carries the usage note on the wire alongside the description', () => {
+    const reg = new ToolRegistry()
+    reg.register({ ...builtin, description: 'what it is', usage: 'when to use it' }, handler)
+    const shell = new RunToolSurface(reg)
+      .toOpenAiTools()
+      .find((t) => t.function.name === 'shell::exec')
+    expect(shell?.function.description).toBe('what it is\n\n用法：when to use it')
+  })
+
   it('disables and re-enables tools', () => {
     const reg = new ToolRegistry()
     reg.register(builtin, handler)

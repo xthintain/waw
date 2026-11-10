@@ -105,6 +105,8 @@ function collectNames(args: Record<string, unknown>): string[] {
 interface LoadedRow {
   name: string
   description?: string
+  /** The built-in's own "when to use it" note; external tools do not carry one. */
+  usage?: string
   inputSchema: ToolDefinition['inputSchema']
   serverName: string
 }
@@ -171,6 +173,7 @@ export function createToolLoadHandler(hub: PluginHub, onDemand?: OnDemandCatalog
           ...own.loaded.map((d) => ({
             name: d.name,
             description: d.description,
+            ...(d.usage ? { usage: d.usage } : {}),
             inputSchema: d.inputSchema,
             serverName: 'builtin',
           })),

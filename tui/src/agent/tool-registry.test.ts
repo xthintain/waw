@@ -31,4 +31,10 @@ describe('ToolRegistry', () => {
     expect(r.unregister('misc::echo')).toBe(true)
     expect(r.list()).toHaveLength(0)
   })
+
+  it('offers the usage note with the description, not instead of it', () => {
+    const r = new ToolRegistry()
+    r.register({ ...defs, description: 'what it is', usage: 'when to use it' }, handler)
+    expect(r.toOpenAiTools()[0]?.function.description).toBe('what it is\n\n用法：when to use it')
+  })
 })

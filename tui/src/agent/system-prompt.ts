@@ -238,7 +238,7 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     // The tool list itself is the `tools[]` array on every request — pasting the
     // names here too (the desktop surface has ~80) was paying for them twice and
     // going stale whenever a module was switched off.
-    '工具见 tools[]；不在 tools[] 里的工具（内置扩展包与插件/MCP）先 tool::search 再 tool::load；插件契约 plugin::help；技能书 skill::read。',
+    '工具见 tools[]；每一项描述末尾的「用法：」是该工具自己的使用规范（何时该用、何时不该用、要注意什么），调用前照它执行，不要只看名字猜用途。不在 tools[] 里的工具（内置扩展包与插件/MCP）先 tool::search 再 tool::load（加载结果同样带「用法：」）；插件契约 plugin::help；技能书 skill::read。',
     ...toolRules(target),
     `工作区根：${ctx.workspaceRoot}。`,
     ...TASK_CHAIN_ROUTER_RULES,

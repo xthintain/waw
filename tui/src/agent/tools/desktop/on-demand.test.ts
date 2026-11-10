@@ -73,15 +73,25 @@ describe('desktop on-demand packs', () => {
     expect(hits).toContainEqual(expect.objectContaining({ name: 'misc::calc', source: 'builtin' }))
 
     const load = json(await c.executor.call('tool::load', { names: ['misc::calc'] }, ctx))
-    const loaded = load.loaded as Array<{ name: string; inputSchema: unknown; serverName: string }>
+    const loaded = load.loaded as Array<{
+      name: string
+      inputSchema: unknown
+      serverName: string
+      usage?: string
+    }>
     expect(loaded).toHaveLength(1)
     expect(loaded[0]?.name).toBe('misc::calc')
     expect(loaded[0]?.serverName).toBe('builtin')
     expect(loaded[0]?.inputSchema).toMatchObject({ properties: { a: { type: 'number' } } })
+    // The load result is the model's manual for the tool: it must include the
+    // "when to use it" half, which tools[] alone used not to carry.
+    expect(loaded[0]?.usage).toContain('不要在正文手算')
     expect(load.advertisedNow).toEqual(['misc::calc'])
 
     // The next request advertises it, and the call now runs.
-    expect(c.toolsOpenAi().map((t) => t.function.name)).toContain('misc::calc')
+    const wire = c.toolsOpenAi().find((t) => t.function.name === 'misc::calc')
+    expect(wire?.function.description).toContain('用法：')
+    expect(wire?.function.description).toContain('不要在正文手算')
     expect(text(await c.executor.call('misc::calc', { a: 2, op: 'mul', b: 3 }, ctx))).toBe('6')
     c.bundled.dispose()
   })

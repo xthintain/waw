@@ -53,6 +53,9 @@ describe('buildSystemPrompt', () => {
     // The tool list is the request's own `tools[]`; the prompt points at it
     // rather than printing a second copy that goes stale per composition.
     expect(p).toContain('tools[]')
+    // Every tool's `usage` reaches the wire appended as 「用法：」; the prompt has
+    // to say so, or the model reads it as prose about the tool.
+    expect(p).toContain('用法：')
     expect(p).not.toContain('可用工具：')
   })
 
