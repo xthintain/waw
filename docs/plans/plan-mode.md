@@ -41,7 +41,7 @@
    计划规模由创建时的 `weight` 决定（`quick` 3 步 / `standard` kind 模板 / `deep` 模板 + 影响面、观测、回滚）；构建方法见 [`plan-authoring.md`](./plan-authoring.md)。
    `weight` 缺省为 `standard`；`feature` 在 spec 模块可用时走 spec-kit 七步，不可用时（当前 agent-service 没有 `spec::*` 工具与 `waw-spec-*` 书）回退普通六步。
 3. `cmd::plan::update_todo` 可改正文标题、状态与/或阶段；完成当前项后自动下一项 `in_progress`。
-4. Run 结束时：若 **Goal 不续跑** 且 Plan 仍为 TODO 态 → 注入 continuation（仅当前项）再跑。
+4. Run 结束时：若 **Goal 不续跑** 且 Plan 仍为 TODO 态 → 注入 continuation（仅当前项）再跑；若 must-do 已全部关闭但计划仍 `active` → 注入「结束计划」提醒（最多 `MAX_CLOSE_REMINDERS` 次），要求模型调用 `cmd::plan::update status="done"`。最后一项完成**不会**自动结束计划；`cmd::plan::update` 也接受 `active` 重新打开，`done` 会拒绝仍有未关闭 must todo 的计划。TUI 另在每轮前注入紧凑 TODO 快照（仅在计划变化时刷新），并在宿主重启时从 `<configDir>/plan-snapshots/` 补回当前 workspace root 缺失的 active 计划。
 
 ## 链路路由
 
