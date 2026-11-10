@@ -26,6 +26,7 @@
 }
 
 .run-status-label {
+  flex: none;
   font-weight: 550;
   color: #2a313c;
   white-space: nowrap;

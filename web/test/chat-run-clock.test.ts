@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   bindRunClock,
   elapsedMsFromStartedAt,
+  formatRunDuration,
   mergeContextGetIntoStatus,
   resolveContextLimit,
 } from '../src/lib/chat-run-clock'
@@ -11,6 +12,31 @@ describe('resolveContextLimit', () => {
     expect(resolveContextLimit(1_000_000, 128000)).toBe(1_000_000)
     expect(resolveContextLimit(undefined, 128000)).toBe(128000)
     expect(resolveContextLimit(undefined, undefined)).toBe(128000)
+  })
+})
+
+describe('formatRunDuration', () => {
+  it('一分钟内用两位小数的秒', () => {
+    expect(formatRunDuration(0)).toBe('0.00 s')
+    expect(formatRunDuration(120)).toBe('0.12 s')
+    expect(formatRunDuration(1_000)).toBe('1.00 s')
+    expect(formatRunDuration(59_999)).toBe('59.99 s')
+  })
+
+  it('一小时内用分:秒，秒补零', () => {
+    expect(formatRunDuration(60_000)).toBe('1:00')
+    expect(formatRunDuration(92_000)).toBe('1:32')
+    expect(formatRunDuration(3_599_999)).toBe('59:59')
+  })
+
+  it('超过一小时用小时+分钟', () => {
+    expect(formatRunDuration(3_600_000)).toBe('1h0min')
+    expect(formatRunDuration(3_900_000)).toBe('1h5min')
+    expect(formatRunDuration(7_320_000)).toBe('2h2min')
+  })
+
+  it('负数按 0 处理，不出现负号', () => {
+    expect(formatRunDuration(-500)).toBe('0.00 s')
   })
 })
 

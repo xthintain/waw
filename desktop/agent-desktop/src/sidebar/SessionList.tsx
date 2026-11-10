@@ -11,7 +11,8 @@ import { emptySession } from '../fixtures'
 import { confirmRequest, promptRequest } from '../lib/dialog-request'
 import { getLlmHub } from '../llm/store'
 import { forgetSessionModel, setSessionModel } from '../llm/session-models'
-import { formatDuration, stepFromPhase } from '../main/RunStatus'
+import { formatRunDuration } from '../lib/run-clock-format'
+import { stepFromPhase } from '../main/RunStatus'
 import { UiSlot } from '../plugin/UiSlot'
 import { sessionRun, useDesktop } from '../store'
 import { useNow } from '../lib/use-now'
@@ -321,7 +322,7 @@ function SessionRunStatus({
       <i className="run-status-spin" aria-hidden />
       <span className="row-run-label">{label}</span>
       {startedAt != null ? (
-        <span className="row-run-time">{formatDuration(Math.max(0, now - startedAt))}</span>
+        <span className="row-run-time">{formatRunDuration(Math.max(0, now - startedAt))}</span>
       ) : null}
     </span>
   )

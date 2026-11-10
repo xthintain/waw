@@ -1,4 +1,5 @@
 import type { LlmReasoningEffort } from '@waw/shared-types'
+import { formatRunDuration } from '../../lib/chat-run-clock'
 import { REASONING_OPTIONS } from '../models/modelHubConstants'
 
 export interface ChatRunStatus {
@@ -25,15 +26,6 @@ export function formatTokenCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
   if (n >= 1000) return `${Math.round(n / 1000)}k`
   return String(n)
-}
-
-export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`
-  const s = ms / 1000
-  if (s < 60) return `${s.toFixed(1)}s`
-  const m = Math.floor(s / 60)
-  const rest = Math.round(s % 60)
-  return `${m}:${String(rest).padStart(2, '0')}`
 }
 
 export function ChatStatusBar({ status }: { status: ChatRunStatus | null }) {
@@ -79,8 +71,8 @@ export function ChatStatusBar({ status }: { status: ChatRunStatus | null }) {
           <span>本轮</span>
           <span className="text-[var(--color-ink)]">
             {status.running
-              ? `${formatDuration(status.elapsedMs)}…`
-              : formatDuration(status.elapsedMs)}
+              ? `${formatRunDuration(status.elapsedMs)}…`
+              : formatRunDuration(status.elapsedMs)}
           </span>
         </div>
       )}
