@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { rm } from 'node:fs/promises'
 import {
+  blocksFromMessages,
   deleteSessionFile,
   saveSession,
   listSessions,
@@ -17,6 +18,23 @@ describe('history', () => {
   it('titleFrom trims to 40 chars', () => {
     expect(titleFrom('  部署当前服务到生产环境  ')).toBe('部署当前服务到生产环境')
     expect(titleFrom('a'.repeat(60)).length).toBe(40)
+  })
+
+  it('replays a transcript without the machine-injected protocol prompts', () => {
+    const blocks = blocksFromMessages([
+      { role: 'user', content: '修一下并发上限' },
+      { role: 'assistant', content: '查完了。' },
+      {
+        role: 'user',
+        content: '<waw:protocol>本轮尚未输出结束契约 {"$waw":"turn_end"}。</waw:protocol>',
+      },
+      { role: 'assistant', content: '收尾。' },
+    ])
+    expect(blocks).toEqual([
+      { kind: 'user', text: '修一下并发上限' },
+      { kind: 'text', text: '查完了。' },
+      { kind: 'text', text: '收尾。' },
+    ])
   })
 
   it('saves and loads a session', async () => {
