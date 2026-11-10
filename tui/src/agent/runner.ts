@@ -579,7 +579,7 @@ async function* runAgentInner(
       type: 'block',
       block: { kind: 'close', stats: closeStats(llmMs, toolMs, toolCount) },
     }
-    yield { type: 'state', state: 'done' }
+    yield { type: 'state', state: 'done', ...(endReason ? { reason: endReason } : {}) }
   } catch (err) {
     // Never swallow the reason: "run failed" alone hides protocol/endpoint
     // problems (e.g. a gateway answering in the wrong wire protocol looks like an

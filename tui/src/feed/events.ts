@@ -87,7 +87,12 @@ type SessionScoped = { sessionId?: string; requestId?: string }
 export type AgentEvent = SessionScoped &
   (
     | { type: 'block'; block: StreamBlock }
-    | { type: 'state'; state: AgentState }
+    /**
+     * `reason` on the terminal `done` state is the wire's own stop reason
+     * (`end_turn`, `stop`, `max_tokens`, `eof`, …), forwarded so the SSE
+     * `run_ended` frame says why the run finished.
+     */
+    | { type: 'state'; state: AgentState; reason?: string }
     | { type: 'metrics'; metrics: Partial<TopMetrics> }
     | ({ type: 'context_stats' } & ContextStats)
     /**
@@ -115,7 +120,7 @@ export type AgentEvent = SessionScoped &
      * failure to retry. The web agent only has done/interrupted because its
      * errors arrive as a separate `error` event; both are emitted here.
      */
-    | { type: 'run_ended'; outcome: 'done' | 'interrupted' }
+    | { type: 'run_ended'; outcome: 'done' | 'interrupted'; reason?: string }
     /** A run was stopped by someone, and why. */
     | {
         type: 'interrupted'

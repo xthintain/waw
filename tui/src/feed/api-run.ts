@@ -136,6 +136,8 @@ export function runApi(
        * the guard keeps a client from seeing two terminal events for one run.
        */
       let runSettled = false
+      /** The provider's terminal reason, from the runner's closing state event. */
+      let runReason: string | undefined
       const finishRun = (outcome: 'done' | 'interrupted', message?: string): void => {
         if (runSettled) return
         runSettled = true
@@ -150,7 +152,11 @@ export function runApi(
           )
         }
         if (message) ctx.emit({ type: 'error', message }, runSessionId, runRequestId)
-        ctx.emit({ type: 'run_ended', outcome }, runSessionId, runRequestId)
+        ctx.emit(
+          { type: 'run_ended', outcome, ...(runReason ? { reason: runReason } : {}) },
+          runSessionId,
+          runRequestId,
+        )
       }
 
       const runPromise = (async () => {
@@ -354,6 +360,10 @@ export function runApi(
           if (e.type === 'block' && e.block.kind === 'close' && e.block.label === 'failed') {
             state.runError ??= 'run failed'
           }
+          // The runner reports why it stopped (wire stop reason) on its closing
+          // state frame; carry it into the SSE `run_ended` so a client does not
+          // have to parse the run ledger.
+          if (e.type === 'state' && e.state === 'done' && e.reason) runReason = e.reason
           ctx.emit(e, runSessionId, runRequestId)
           // The ctx.kernel's closing block is where a run's own timing appears.
           // Reported as `run_timing` so a client that reconnects mid-run can

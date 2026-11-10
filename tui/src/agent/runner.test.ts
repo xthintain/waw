@@ -77,7 +77,8 @@ describe('runAgent', () => {
     expect(types[0]).toBe('state')
     expect(types[events.length - 1]).toBe('state')
     const last = events[events.length - 1]
-    expect(last).toEqual({ type: 'state', state: 'done' })
+    // The closing state carries the wire's stop reason for the SSE run_ended.
+    expect(last).toEqual({ type: 'state', state: 'done', reason: 'end_turn' })
   })
 
   it('journals the terminal no-tool round and the run outcome', async () => {
