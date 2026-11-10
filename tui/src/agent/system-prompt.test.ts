@@ -5,6 +5,23 @@ import { annotate } from '../stream/annotate.js'
 import { shellTarget } from './shell-target.js'
 
 describe('buildSystemPrompt', () => {
+  it('tells the model to write standing preferences and lessons to memory', () => {
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(p).toContain('## 记忆（mem::*，必须使用）')
+    expect(p).toContain('mem::add_observations')
+    expect(p).toContain('用户明确强调')
+    expect(p).toContain('不要存密钥')
+    expect(p).toContain('mem::delete_observations')
+  })
+
+  it('requires the project conventions and names the global fallback', () => {
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(p).toContain('## 项目约定（必须遵守）')
+    expect(p).toContain('AGENTS.md / CLAUDE.md')
+    expect(p).toContain('~/.claude/CLAUDE.md')
+    expect(p).toContain('更深目录 > 项目根 > 全局')
+  })
+
   it('mentions the workspace root and tool rules', () => {
     const p = buildSystemPrompt({ workspaceRoot: 'D:/ws' })
     expect(p).toContain('D:/ws')

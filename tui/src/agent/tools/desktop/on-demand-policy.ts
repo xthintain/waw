@@ -15,11 +15,14 @@
  *   - plan / goal / subagent, which the system prompt and pursuit playbooks
  *     name by hand (hiding them would make those rules read "the tool does not
  *     exist" and silently drop planning)
+ *   - memory, which carries the user's standing preferences and the lessons of
+ *     past runs: a turn that has to discover how to remember before it can do
+ *     so forgets at exactly the wrong moment
  *   - the chat surfaces and a background task slot
  *
- * Everything else loads on demand: spec, workflow, memory, netdisk, sandbox,
- * plugin management, code intelligence, session search, the remaining
- * fs/shell helpers, and scheduler. Keep the pack names in the system prompt
+ * Everything else loads on demand: spec, workflow, netdisk, sandbox, plugin
+ * management, code intelligence, session search, the remaining fs/shell
+ * helpers, and scheduler. Keep the pack names in the system prompt
  * (`ON_DEMAND_RULE`) in step with this file.
  */
 export const ALWAYS_ADVERTISED_DESKTOP_TOOLS = [
@@ -41,6 +44,16 @@ export const ALWAYS_ADVERTISED_DESKTOP_TOOLS = [
   'tool::search',
   'tool::load',
   'skill::read',
+  // Memory: standing preferences and reusable lessons.
+  'mem::create_entities',
+  'mem::create_relations',
+  'mem::add_observations',
+  'mem::delete_entities',
+  'mem::delete_observations',
+  'mem::delete_relations',
+  'mem::read_graph',
+  'mem::search_nodes',
+  'mem::open_nodes',
   // Prompt-driven planning and dispatch.
   'cmd::plan::clear',
   'cmd::plan::create',

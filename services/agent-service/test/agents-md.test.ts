@@ -51,9 +51,40 @@ describe('agents-md', () => {
     expect(text).toContain('</system-reminder>')
   })
 
-  it('无文件返回 null', () => {
+  it('无文件返回 null（显式关闭全局回退）', () => {
     const dir = mkdtempSync(join(tmpdir(), 'waw-agents-empty-'))
-    expect(buildAgentsMdReminderForWorkspace(dir)).toBeNull()
+    expect(buildAgentsMdReminderForWorkspace(dir, [])).toBeNull()
     expect(formatAgentsMdReminder([])).toBeNull()
+  })
+
+  it('项目（含父链）没有约定时回退到用户全局文件', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'waw-agents-fallback-'))
+    mkdirSync(join(dir, '.git'))
+    const globalDir = mkdtempSync(join(tmpdir(), 'waw-global-'))
+    const globalAgents = join(globalDir, 'AGENTS.md')
+    const globalClaude = join(globalDir, 'CLAUDE.md')
+    writeFileSync(globalAgents, 'global agents rules')
+    writeFileSync(globalClaude, 'global claude rules')
+
+    const files = loadAgentsMdFiles(dir, [globalAgents, globalClaude])
+    expect(files.map((f) => f.content)).toEqual(['global agents rules', 'global claude rules'])
+    expect(files.every((f) => f.global)).toBe(true)
+
+    const text = formatAgentsMdReminder(files)
+    expect(text).toContain('全局回退')
+    expect(text).toContain('global agents rules')
+  })
+
+  it('项目已有约定时不混入全局文件', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'waw-agents-own-'))
+    mkdirSync(join(dir, '.git'))
+    writeFileSync(join(dir, 'AGENTS.md'), 'project rules')
+    const globalDir = mkdtempSync(join(tmpdir(), 'waw-global2-'))
+    const globalAgents = join(globalDir, 'AGENTS.md')
+    writeFileSync(globalAgents, 'global rules')
+
+    const files = loadAgentsMdFiles(dir, [globalAgents])
+    expect(files.map((f) => f.content)).toEqual(['project rules'])
+    expect(files.some((f) => f.global)).toBe(false)
   })
 })

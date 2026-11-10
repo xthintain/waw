@@ -105,9 +105,9 @@ export async function buildAgentSystemPrompt(opts: BuildAgentSystemPromptOpts): 
     )
   }
 
-  // 每轮注入全局规则（AGENTS.md/CLAUDE.md），保证规则新鲜且始终可见
+  // 每轮注入项目约定（AGENTS.md/CLAUDE.md；项目内没有时是全局回退），保证规则新鲜且始终可见
   if (opts.agentsMdReminder?.trim()) {
-    parts.push('## 全局规则（工作区 AGENTS.md / CLAUDE.md）', opts.agentsMdReminder.trim())
+    parts.push('## 项目约定（AGENTS.md / CLAUDE.md）', opts.agentsMdReminder.trim())
   }
 
   if (opts.contextCompressed) {

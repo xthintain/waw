@@ -695,10 +695,20 @@ export function createComposition(
     })
   }
 
-  /** The project block of ONE root: AGENTS.md / CLAUDE.md up to its git top. */
+  /**
+   * The project block of ONE root: AGENTS.md / CLAUDE.md up to its git top,
+   * falling back to the user's machine-wide files when the project has none.
+   * The fallback is labelled so the model does not mistake a global rule for
+   * this repository's own.
+   */
   const agentsBlockFor = (root: string): string => {
     const md = collectAgentsMd(root)
-    return md.map((d) => `### ${d.path}\n${d.content}`).join('\n\n')
+    return md
+      .map(
+        (d) =>
+          `### ${d.path}${d.global ? '（全局约定：项目内没有 AGENTS.md / CLAUDE.md）' : ''}\n${d.content}`,
+      )
+      .join('\n\n')
   }
   const mdBlock = agentsBlockFor(config.workspaceRoot)
   // The shell is resolved once, here, and handed to both the prompt and the tool

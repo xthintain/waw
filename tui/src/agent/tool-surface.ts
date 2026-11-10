@@ -208,12 +208,15 @@ export class RunToolSurface {
         skipped.push({ name: requested, reason: `not found: no built-in tool "${requested}"` })
         continue
       }
-      if (!this.disclosure.isOnDemand(name)) {
-        skipped.push({ name, reason: 'already available: 常驻工具无需加载' })
-        continue
-      }
+      // The gate first: a core tool whose module is switched off is not
+      // "already available" — telling the model that would hide the real reason
+      // it cannot be called.
       if (this.gate && !this.gate.offers(name)) {
         skipped.push({ name, reason: 'module is switched off' })
+        continue
+      }
+      if (!this.disclosure.isOnDemand(name)) {
+        skipped.push({ name, reason: 'already available: 常驻工具无需加载' })
         continue
       }
       this.advertised.add(name)

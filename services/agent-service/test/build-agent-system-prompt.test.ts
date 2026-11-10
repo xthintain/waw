@@ -45,7 +45,7 @@ describe('buildAgentSystemPrompt', () => {
     expect(prompt).toContain('`waw-stage-locate`')
   })
 
-  it('agentsMdReminder 非空时注入全局规则段', async () => {
+  it('agentsMdReminder 非空时注入项目约定段', async () => {
     const registry = new ToolRegistry()
     registerBuiltinTools(registry)
     const surface = new RunToolSurface(registry)
@@ -56,8 +56,19 @@ describe('buildAgentSystemPrompt', () => {
       agentsMdReminder: '<system-reminder>MY GLOBAL RULE</system-reminder>',
     })
     expect(plain).not.toContain('MY GLOBAL RULE')
-    expect(withRule).toContain('## 全局规则（工作区 AGENTS.md / CLAUDE.md）')
+    expect(withRule).toContain('## 项目约定（AGENTS.md / CLAUDE.md）')
     expect(withRule).toContain('MY GLOBAL RULE')
+  })
+
+  it('base prompt 要求把用户强调与经验写入 memory', async () => {
+    expect(AGENT_SYSTEM_PROMPT).toContain('## 记忆（mem::*，必须使用）')
+    expect(AGENT_SYSTEM_PROMPT).toContain('`mem::add_observations`')
+    expect(AGENT_SYSTEM_PROMPT).toContain('用户明确强调')
+    expect(AGENT_SYSTEM_PROMPT).toContain('不要存密钥')
+    // 项目约定：注入即遵守，子目录要自己查，冲突按作用域取舍。
+    expect(AGENT_SYSTEM_PROMPT).toContain('## 项目约定（必须遵守）')
+    expect(AGENT_SYSTEM_PROMPT).toContain('更深目录 > 项目根 > 全局')
+    expect(AGENT_SYSTEM_PROMPT).toContain('`~/.claude/CLAUDE.md`')
   })
 
   it('contextCompressed 仅追加一行提醒，不重复完整内置章节', async () => {

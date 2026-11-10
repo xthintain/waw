@@ -46,10 +46,14 @@ describe('desktop on-demand packs', () => {
     expect(names).not.toContain('misc::calc')
     expect(names).not.toContain('spec::new')
     expect(names).not.toContain('workflow::run')
-    expect(names).not.toContain('mem::read_graph')
     expect(names).not.toContain('bdy::ls')
+    // Memory is core: the prompt tells the model to record preferences and
+    // lessons, so those calls cannot need a discovery round first.
+    expect(names).toContain('mem::read_graph')
+    expect(names).toContain('mem::create_entities')
+    expect(names).toContain('mem::add_observations')
     // A guard against the surface quietly growing back to the whole catalogue.
-    expect(names.length).toBeLessThan(40)
+    expect(names.length).toBeLessThan(45)
     c.bundled.dispose()
   })
 

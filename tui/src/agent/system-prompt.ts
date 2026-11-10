@@ -166,7 +166,39 @@ export const SUGGEST_RULE =
  * schema is exactly what the search/load split is protecting.
  */
 export const ON_DEMAND_RULE =
-  '- 需要的能力不在 tools[] 时，先 tool::search 用关键词找（内置扩展包：spec::* 规格流程、workflow::* 工作流图、mem::* 记忆图谱、bdy::* 网盘、sandbox::* 沙箱、plugin::* 插件/MCP 管理、code::* 代码结构、session::search_context 会话检索、cmd::scheduler 定时任务），再用 tool::load 加载；加载后与常驻工具一样直接调用，不要因为 tools[] 里没看到就放弃。'
+  '- 需要的能力不在 tools[] 时，先 tool::search 用关键词找（内置扩展包：spec::* 规格流程、workflow::* 工作流图、bdy::* 网盘、sandbox::* 沙箱、plugin::* 插件/MCP 管理、code::* 代码结构、session::search_context 会话检索、cmd::scheduler 定时任务），再用 tool::load 加载；加载后与常驻工具一样直接调用，不要因为 tools[] 里没看到就放弃。'
+
+/**
+ * Memory is a CORE tool, not an extension pack: the user's standing
+ * preferences and what a run learned are the state that makes a later
+ * conversation start ahead instead of from zero. The rule therefore says when
+ * to write, not merely that the tools exist — a memory nobody records is dead
+ * weight, and a memory full of secrets or one-off details is worse.
+ */
+export const MEMORY_RULES = [
+  '## 记忆（mem::*，必须使用）',
+  '- 下列内容要写进 memory，不要只留在当前对话：用户明确强调的要求或偏好（“以后都…”“记住…”“不要再…”）、本次查到且以后可复用的经验（根因、命令、环境差异、踩过的坑）、跨会话仍需成立的约定。',
+  '- 写之前先查：mem::search_nodes 或 mem::read_graph；已有同类实体就用 mem::add_observations 追加，不要重复建实体。',
+  '- 实体名用稳定的主题名（项目 / 模块 / 工具）；observations 一条一个结论，写清条件与日期。不要存密钥、token、密码、一次性任务细节，也不要存能从代码或 git 直接读到的事实。',
+  '- 用户改口或结论被推翻时，用 mem::delete_observations / mem::delete_entities 修正旧内容，保留错误记忆比没有记忆更糟。',
+  '- 若本轮没有 mem::* 工具（模块被关），把该记住的信息写进最终总结或相关项目文档。',
+]
+
+/**
+ * Project instructions. Both runtimes inject the project's AGENTS.md /
+ * CLAUDE.md into the prompt (falling back to the person's global files when the
+ * project has none), so this rule is about what the model must do when they
+ * are, are not, or only partially present — plus the subdirectory case, which
+ * no injector can enumerate in advance.
+ */
+export const PROJECT_RULES = [
+  '## 项目约定（必须遵守）',
+  '- 项目内的 AGENTS.md / CLAUDE.md 是硬规则：本轮若已注入（见「AGENTS.md / CLAUDE.md」段），逐条遵守；未注入时，第一次读/改这个项目前先确认并读取（本地用 fs::read_file / fs::list_dir，远端用远端文件工具）。',
+  '- 项目内没有这两个文件时，宿主会把全局约定（~/.claude/CLAUDE.md、~/AGENTS.md）作为回退注入；若本轮仍未见任何约定内容，说明两者都不存在，按通用规范工作，不要凭记忆编造。',
+  '- 进入未列出的子目录工作时，检查该目录及其父链是否另有 AGENTS.md / CLAUDE.md，一并遵守。',
+  '- 冲突时按作用域取舍：更深目录 > 项目根 > 全局。',
+  '- 同一会话读过一次即可复用；文件被改动过就重读。',
+]
 
 /**
  * Body structure, terminal edition.
@@ -205,11 +237,12 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     `工作区根：${ctx.workspaceRoot}。`,
     ...TASK_CHAIN_ROUTER_RULES,
     ...STAGE_METHOD_RULES,
+    ...MEMORY_RULES,
+    ...PROJECT_RULES,
     ...DIALOGUE_OUTPUT_RULES,
     ...(ctx.desktop ? [ON_DEMAND_RULE, SUGGEST_RULE] : []),
     ...BODY_LAYOUT_RULES,
     outputStyleSection(ctx.outputStyle ?? DEFAULT_OUTPUT_STYLE),
     ...RENDER_HINTS,
-    '如有 AGENTS.md/CLAUDE.md，遵守其中的 hard rules。',
   ].join('\n')
 }

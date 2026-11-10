@@ -30,6 +30,25 @@ export const STAGE_METHOD_RULES = [
   '- 若本轮没有 `cmd::plan::*` 工具（被禁用），仍按三阶段推进，并在总结里说明未建计划。',
 ].join('\n')
 
+/**
+ * 记忆与项目约定：两类「模型必须主动维护的上下文」。
+ *
+ * 记忆放这里而不是某个模块的附加段：`mem::*` 是常驻内置工具，任何组合下都存在；
+ * 项目约定由 `buildAgentSystemPrompt` 每轮注入（项目内没有时回退到用户全局文件），
+ * 这段负责说明「注入了什么、没注入时怎么办、子目录怎么查」。
+ */
+export const MEMORY_AND_PROJECT_RULES = `## 记忆（mem::*，必须使用）
+- 下列内容要写进 memory，不要只留在当前对话：用户明确强调的要求或偏好（“以后都…”“记住…”“不要再…”）、本次查到且以后可复用的经验（根因、命令、环境差异、踩过的坑）、跨会话仍需成立的约定。
+- 写之前先查：\`mem::search_nodes\` 或 \`mem::read_graph\`；已有同类实体就用 \`mem::add_observations\` 追加，不要重复建实体。
+- 实体名用稳定的主题名（项目 / 模块 / 工具）；observations 一条一个结论，写清条件与日期。不要存密钥、token、密码、一次性任务细节，也不要存能从代码或 git 直接读到的事实。
+- 用户改口或结论被推翻时，用 \`mem::delete_observations\` / \`mem::delete_entities\` 修正旧内容，保留错误记忆比没有记忆更糟。
+
+## 项目约定（必须遵守）
+- 本轮注入的 AGENTS.md / CLAUDE.md 是硬规则（见下文「项目约定」段），逐条遵守；项目内没有时宿主会回退到全局约定（\`~/.claude/CLAUDE.md\`、\`~/AGENTS.md\`）。
+- 进入未列出的子目录工作时，用 \`fs::list_dir\` / \`fs::read_file\` 检查该目录及其父链是否另有 AGENTS.md / CLAUDE.md，一并遵守。
+- 冲突时按作用域取舍：更深目录 > 项目根 > 全局。
+- 同一会话读过一次即可复用；文件被改动过就重读。`
+
 /** 注入上游 LLM 的系统提示：格式约定 + 工具使用边界（不写入会话 memory） */
 export const AGENT_SYSTEM_PROMPT = `你是 WebUI Agent 工作区的 AI 助手，可以使用工具完成用户任务。
 
@@ -53,6 +72,8 @@ export const AGENT_SYSTEM_PROMPT = `你是 WebUI Agent 工作区的 AI 助手，
 ${BODY_LAYOUT_RULES}
 
 ${STAGE_METHOD_RULES}
+
+${MEMORY_AND_PROJECT_RULES}
 
 ## 工具
 - 仅在需要时调用工具；详见 system 中「内置工具」与「扩展工具目录」章节。
