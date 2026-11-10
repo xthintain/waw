@@ -231,7 +231,7 @@ export const BUILTIN_TOOLS: BuiltinToolEntry[] = [
     category: 'cmd',
     summary: '更新线程目标状态',
     description:
-      'Update the thread goal: awaiting_confirm with a clarified objective, or complete after an audit. Cannot pause or clear.',
+      'Update the thread goal: active to declare multi-round work, awaiting_confirm with a clarified objective, or complete after an audit. Cannot pause or clear.',
   },
   {
     name: 'cmd::goal::control',

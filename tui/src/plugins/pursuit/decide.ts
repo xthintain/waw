@@ -16,18 +16,19 @@
  * the round itself had no tool calls.
  */
 import { buildPlanClosePrompt } from '@waw/plan-core'
+import { MAX_GOAL_ITERATIONS } from '../goal/limits.js'
 import type { Goal } from '../goal/store.js'
 import type { Plan, PlanTodo } from '../plan/store.js'
 import { mustTodos, nextMustTodo } from '../plan/mutations.js'
 import { SPEC_TOOL_BY_SCAFFOLD, stageOfTodo, stageSkillId } from '../plan/stages.js'
 import { PURSUIT_WORK_SOURCES } from './work-sources.js'
 
-// A goal has no round ceiling: it is one objective that runs until the model
-// marks it complete or the user pauses/clears it. Tool rounds were never the
-// unit here — and capping continuation prompts would pause a goal that is still
-// making progress, which is exactly the “异常暂停” the loop must not produce.
 export { MAX_PLAN_ITERATIONS } from '@waw/plan-core'
 
+// Goals are capped at `MAX_GOAL_ITERATIONS` (see `goal/limits.ts`): a runaway
+// guard borrowed from DeepSeek Harness, not a progress score. The work source
+// reports exhaustion and `decidePursuit` turns it into a persisted
+// `max_iterations` pause that the person can resume with a fresh budget.
 export const GOAL_CONTINUE_NUDGE =
   '继续，如果征求用户意见请按照最佳选项继续，最佳选项可以参考项目规范，停止轮询用户'
 
@@ -66,6 +67,7 @@ export function buildGoalAuditPrompt(goal: Goal): string {
     goalWorkingObjective(goal),
     '</untrusted_objective>',
     '',
+    '以当前工作区、工具结果与持久状态为准，不要只凭此前叙述判断。',
     '对照验收标准判断是否已经完成。不确定视为未完成。',
     '已完成则调用 cmd::goal::update status=complete。',
     '未完成则不要标 complete，等待系统下一条继续指令。',
@@ -73,8 +75,28 @@ export function buildGoalAuditPrompt(goal: Goal): string {
   ].join('\n')
 }
 
-export function buildGoalContinuePrompt(): string {
-  return GOAL_CONTINUE_NUDGE
+/**
+ * One automatic goal round, shaped like DeepSeek Harness's `<goal_round>`
+ * block: the exact objective (JSON-quoted so it cannot be read as markup), the
+ * round number against the cap, and the working instruction. The block is
+ * injected as the next user turn, so it has to stand on its own.
+ */
+export function buildGoalContinuePrompt(
+  goal: Goal,
+  round = goal.iterationCount ?? 0,
+  maxRounds = MAX_GOAL_ITERATIONS,
+): string {
+  return [
+    '<goal_round>',
+    `Objective: ${JSON.stringify(goalWorkingObjective(goal))}`,
+    `Round: ${round}/${maxRounds}`,
+    '',
+    '继续在本会话推进这个目标。以当前工作区、工具结果与持久状态为准；需要确认现状就调用 cmd::goal::get 或直接查看工作区，不要假定此前的叙述仍然成立。',
+    '本轮做出具体推进并验证结果。',
+    `${GOAL_CONTINUE_NUDGE}。`,
+    '收尾前先取证：目标整体达成才调用 cmd::goal::update status="complete"；还有工作就保持 active，让系统进入下一轮。',
+    '</goal_round>',
+  ].join('\n')
 }
 
 /**
@@ -148,6 +170,8 @@ export function buildPlanContinuationPrompt(plan: Plan): string {
 /** What the continuation stage should do with this round. */
 export type PursuitStep =
   | { kind: 'goal'; prompt: string; goal: Goal }
+  /** The goal spent its round budget; persist the pause and stop. */
+  | { kind: 'goal_paused'; goal: Goal }
   | { kind: 'plan'; prompt: string; plan: Plan }
   /** Every must todo is closed; the only step left is the plan's explicit end. */
   | { kind: 'plan_close'; prompt: string; plan: Plan }
@@ -161,12 +185,18 @@ export function decidePursuit(opts: {
   /** Tool calls the round that just finished executed. */
   roundToolCalls: number
 }): PursuitStep {
-  // Goal first, plan second: the registry states the order once. A goal has no
-  // round ceiling (only `complete`, `paused`, `clear` or an interrupt end it);
-  // the plan's leaf/idle/40-round rules live in `@waw/plan-core`.
+  // Goal first, plan second: the registry states the order once. The goal's
+  // round cap lives in the source (`MAX_GOAL_ITERATIONS`); the plan's
+  // leaf/idle/40-round rules live in `@waw/plan-core`.
   for (const source of PURSUIT_WORK_SOURCES) {
     const work = source.next(opts)
     if (!work) continue
+    if (work.kind === 'goal_exhausted') {
+      return {
+        kind: 'goal_paused',
+        goal: { ...work.goal, status: 'paused', pauseReason: 'max_iterations' },
+      }
+    }
     if (work.kind === 'goal') {
       return {
         kind: 'goal',
@@ -174,7 +204,7 @@ export function decidePursuit(opts: {
         prompt:
           work.goal.pursuitPhase === 'audit'
             ? buildGoalAuditPrompt(work.goal)
-            : buildGoalContinuePrompt(),
+            : buildGoalContinuePrompt(work.goal),
       }
     }
     return work.close

@@ -87,6 +87,10 @@ export const goalPlugin: BundledPlugin = {
             // clarify phase so the first continuation is an audit, not a
             // second "keep going" on top of the pursue prompt.
             pursuitPhase: current.status === 'awaiting_confirm' ? 'clarify' : current.pursuitPhase,
+            // An explicit resume is the person giving the goal another budget.
+            // Keeping the spent count would pause it again on the very next
+            // text-only round, which looks like the resume did nothing.
+            ...(current.pauseReason === 'max_iterations' ? { iterationCount: 0 } : {}),
           }
           delete resumed.pauseReason
           await writeGoal(root, resumed, sessionId)

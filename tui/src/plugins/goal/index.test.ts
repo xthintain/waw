@@ -136,6 +136,64 @@ describe('goal control', () => {
     const bad = await c.executor.call('cmd::goal::control', { action: 'nope' }, ctx)
     expect(bad.isError).toBe(true)
   })
+
+  it('lets the model declare an active goal for multi-round work, once', async () => {
+    const { c, ctx, dir } = await setup()
+    const { readGoal } = await import('./store.js')
+
+    const created = await c.executor.call(
+      'cmd::goal::update',
+      { status: 'active', objective: '轮询构建直到通过' },
+      ctx,
+    )
+    expect(created.isError).toBeFalsy()
+    expect(json(created).goal).toMatchObject({ status: 'active', iterationCount: 0 })
+    expect((await readGoal(dir, 's1'))?.status).toBe('active')
+
+    // One live goal per session; a second declaration is refused rather than
+    // silently replacing work the person is already running.
+    const second = await c.executor.call(
+      'cmd::goal::update',
+      { status: 'active', objective: '另一个目标' },
+      ctx,
+    )
+    expect(second.isError).toBe(true)
+
+    const done = await c.executor.call('cmd::goal::update', { status: 'complete' }, ctx)
+    expect(json(done).goal).toMatchObject({ status: 'complete' })
+
+    // A completed goal may be replaced.
+    const next = await c.executor.call(
+      'cmd::goal::update',
+      { status: 'active', objective: '新的目标' },
+      ctx,
+    )
+    expect(json(next).goal).toMatchObject({ status: 'active', objective: '新的目标' })
+  })
+})
+
+describe('goal round budget', () => {
+  it('an explicit resume after the cap grants a fresh budget', async () => {
+    const { api, dir } = await setup()
+    const { writeGoal } = await import('./store.js')
+    await writeGoal(
+      dir,
+      {
+        objective: '长目标',
+        status: 'paused',
+        pauseReason: 'max_iterations',
+        startedAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        tokensUsed: 0,
+        timeUsedSeconds: 0,
+        iterationCount: 256,
+      },
+      's1',
+    )
+    const resumed = await api.control('resume', 's1')
+    expect(resumed).toMatchObject({ status: 'active', iterationCount: 0 })
+    expect(resumed?.pauseReason).toBeUndefined()
+  })
 })
 
 describe('goal lifecycle from the shell', () => {

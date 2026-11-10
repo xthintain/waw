@@ -265,9 +265,12 @@ describe('desktop tool contracts match web-agent', () => {
       required: ['todoId'],
       properties: { status: { enum: ['pending', 'in_progress', 'completed', 'skipped'] } },
     })
+    // `active` is a desktop extension, like the `objective` field: web creates
+    // goals only through `/goal`, while desktop has no service-side creation
+    // path and the model must be able to declare multi-round work itself.
     expect(def('cmd::goal::update').inputSchema).toMatchObject({
       required: ['status'],
-      properties: { status: { enum: ['awaiting_confirm', 'complete'] } },
+      properties: { status: { enum: ['active', 'awaiting_confirm', 'complete'] } },
     })
 
     const plan = json(

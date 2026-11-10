@@ -132,6 +132,34 @@ export const STAGE_METHOD_RULES = [
 ]
 
 /**
+ * The session goal: the contract that turns “this needs several unattended
+ * rounds” from a promise into a lifecycle the runtime can drive.
+ *
+ * Borrowed from DeepSeek Harness's goal policy. The harness never infers
+ * “unfinished” from an empty tool round; the model declares the objective, and
+ * while it is active a round driver keeps admitting `<goal_round>` turns. Our
+ * pursuit plugin does the same once a goal is `active` — so without this
+ * section a task that has to poll a build or a batch to its terminal state ends
+ * with prose (“继续等待…”), and only the person typing 继续 restarts it.
+ *
+ * STATIC for the same reason as STAGE_METHOD_RULES: a remote composition
+ * rebuilds the prompt and must not lose the rule that decides whether a run
+ * continues by itself. The last line is the counterpart — the goal module can
+ * be switched off, and the method must still make sense without its tools.
+ */
+export const GOAL_RULES = [
+  '## 会话目标（cmd::goal::*，长任务必须使用）',
+  '- 这条用户消息是否要跨多轮无人值守推进：轮询外部任务到终态（构建/部署/训练/长命令）、批量处理、反复验证与修复直到全部通过、“一直做到/直到…为止”。需要时在本轮立即调用 cmd::goal::update，status="active"，objective 写一句可验收的目标，然后继续用工具推进，不要停下来等用户说“继续”。',
+  '- 不建 goal：问答、解释、查询、一次性改动、能在本轮做完的事。建 goal 是承诺系统会在你停下的文本轮之后自动续轮，不是进度记录。',
+  '- 开始前先 cmd::goal::get：已有未完成 goal 时不新建第二个，围绕它继续工作，完成后按实际结果更新。',
+  '- 已有 active 计划时不要为同一件事另建 goal（pursuit 会先跑 goal、计划暂停）；计划内的等待就在计划轮次里用工具轮询。',
+  '- 活跃 goal 未完成时不得用正文收尾，也不要写“继续等待/稍后查看/请告知结果”这类等用户回话的句子：要么发出推进或验证的工具调用，要么结束本轮（系统会自动注入 <goal_round> 续轮）。',
+  '- 收尾前先取证：只有目标整体达成、且已按当前工作区与工具结果核对过，才调用 cmd::goal::update status="complete"；没验证就标 complete 会让循环提前结束。',
+  '- 确实被阻塞（缺权限/凭据、需要用户取舍、外部状态无法推进）时用 misc::ask_human 提问，不要标 complete，也不要静默停止。',
+  '- 若本轮没有 cmd::goal::* 工具（模块被关），按同样的强度分步做完并在最终总结交代进度；需要等待时写清复查方法，不要假装目标已经完成。',
+]
+
+/**
  * Dialogue contract: mid-run is tools-only; the only body text is the final
  * three-part note. File-change deltas are injected by the runtime before that
  * note — the model must not invent them.
@@ -237,6 +265,7 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     `工作区根：${ctx.workspaceRoot}。`,
     ...TASK_CHAIN_ROUTER_RULES,
     ...STAGE_METHOD_RULES,
+    ...GOAL_RULES,
     ...MEMORY_RULES,
     ...PROJECT_RULES,
     ...DIALOGUE_OUTPUT_RULES,

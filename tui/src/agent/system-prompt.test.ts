@@ -14,6 +14,19 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('mem::delete_observations')
   })
 
+  it('tells the model when to declare a goal instead of ending with waiting prose', () => {
+    // Borrowed from DeepSeek Harness: multi-round unattended work is declared
+    // as a goal, and the goal loop — not the person typing 继续 — keeps it going.
+    for (const desktop of [true, false]) {
+      const p = buildSystemPrompt({ workspaceRoot: '/ws', desktop })
+      expect(p).toContain('## 会话目标（cmd::goal::*，长任务必须使用）')
+      expect(p).toContain('status="active"')
+      expect(p).toContain('继续等待')
+      expect(p).toContain('<goal_round>')
+      expect(p).toContain('cmd::goal::update status="complete"')
+    }
+  })
+
   it('never asks the model for a self-reported end marker', () => {
     // Turn completion is the provider's signal (`stop_reason` / `finish_reason`),
     // not a token the model must remember to write.
