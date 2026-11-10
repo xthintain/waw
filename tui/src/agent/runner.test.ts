@@ -19,6 +19,7 @@ import { createConnectors } from '../core/connectors.js'
 import { compactToTarget, tokenCount } from './context.js'
 import { SHELL_APPROVAL_REQUIRED } from './shell-policy.js'
 import { MISSING_CALL_DESCRIPTION } from './tool-note.js'
+import { MAX_TURN_END_NUDGES, WAW_TURN_END_JSON, WAW_TURN_END_TAG } from '../lib/turn-end.js'
 import type { RunnerDeps } from './runner.js'
 import type { TurnSnapshot } from './types.js'
 import { createChain } from '../core/chain.js'
@@ -1415,5 +1416,115 @@ describe('the edit tally', () => {
     ])
     expect(meta.block.text).toContain('改动文件')
     expect(fileEdits.isEmpty()).toBe(true)
+  })
+})
+
+describe('the desktop end-of-run contract', () => {
+  const ctx = () => ({
+    signal: new AbortController().signal,
+    workspaceRoot: process.cwd(),
+    onHtl: async () => 'no' as const,
+  })
+
+  it('nudges a prose-only round that announces work without ending, up to the cap', async () => {
+    // The reported pause: the model writes "最后做浏览器端确认。" and stops. A
+    // text-only round without the contract is an unfinished turn, so the runner
+    // asks for one instead of ending the conversation there.
+    const messages: LlmMessage[] = []
+    const runs: RunEndInput[] = []
+    await collect(
+      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
+      {
+        ...buildDeps(),
+        requireTurnEnd: true,
+        runEnd: createChain<RunEndInput, void>((i) => {
+          runs.push(i)
+        }),
+      },
+    )
+    const nudges = messages.filter(
+      (m) =>
+        m.role === 'user' &&
+        typeof m.content === 'string' &&
+        m.content.startsWith('<waw:protocol>'),
+    )
+    expect(nudges).toHaveLength(MAX_TURN_END_NUDGES)
+    // echo round + the prose round + one round per nudge.
+    expect(runs[0]).toMatchObject({
+      outcome: 'done',
+      rounds: 1 + 1 + MAX_TURN_END_NUDGES,
+      reason: 'no_tool_calls',
+    })
+  })
+
+  it('ends and strips the contract, with no nudge and no visible marker', async () => {
+    const messages: LlmMessage[] = []
+    const runs: RunEndInput[] = []
+    const llm: LlmProvider = {
+      async *stream() {
+        yield { type: 'text', text: `都完成了。\n${WAW_TURN_END_JSON}` }
+      },
+    }
+    const events = await collect(
+      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
+      {
+        ...buildDeps(),
+        llm,
+        requireTurnEnd: true,
+        runEnd: createChain<RunEndInput, void>((i) => {
+          runs.push(i)
+        }),
+      },
+    )
+    const text = events
+      .filter((e) => e.type === 'block' && e.block.kind === 'text')
+      .map((e) => (e.type === 'block' && e.block.kind === 'text' ? e.block.text : ''))
+      .join('')
+    expect(text).toBe('都完成了。')
+    expect(
+      messages.some(
+        (m) =>
+          m.role === 'user' &&
+          typeof m.content === 'string' &&
+          m.content.startsWith('<waw:protocol>'),
+      ),
+    ).toBe(false)
+    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 1 })
+    const assistant = messages.find((m) => m.role === 'assistant')
+    expect(assistant && 'content' in assistant ? assistant.content : '').toBe('都完成了。')
+  })
+
+  it('drops tool calls that arrive after the contract', async () => {
+    const messages: LlmMessage[] = []
+    const llm: LlmProvider = {
+      async *stream() {
+        yield { type: 'text', text: `收工。\n${WAW_TURN_END_TAG}` }
+        yield { type: 'tool_call', tool: 'misc::echo', args: { text: 'x' }, callId: 'late-1' }
+      },
+    }
+    const events = await collect(
+      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
+      { ...buildDeps(), llm, requireTurnEnd: true },
+    )
+    expect(events.some((e) => e.type === 'block' && e.block.kind === 'tool')).toBe(false)
+    const assistant = messages.find((m) => m.role === 'assistant')
+    expect(
+      assistant && 'tool_calls' in assistant ? assistant.tool_calls : undefined,
+    ).toBeUndefined()
+  })
+
+  it('leaves the CLI rule alone when the contract is not required', async () => {
+    const messages: LlmMessage[] = []
+    const runs: RunEndInput[] = []
+    await collect(
+      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
+      {
+        ...buildDeps(),
+        runEnd: createChain<RunEndInput, void>((i) => {
+          runs.push(i)
+        }),
+      },
+    )
+    expect(runs[0]).toMatchObject({ rounds: 2, reason: 'no_tool_calls' })
   })
 })

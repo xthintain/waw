@@ -103,7 +103,14 @@ export type CompactionDecision = 'skip' | 'soft' | 'hard'
  * going quiet: `no_tool_calls` means the model produced prose and the loop had
  * nothing left to continue.
  */
-export type TurnEndReason = 'tool_calls' | 'queued' | 'continuation' | 'continue' | 'no_tool_calls'
+export type TurnEndReason =
+  | 'tool_calls'
+  | 'queued'
+  | 'continuation'
+  | 'continue'
+  | 'no_tool_calls'
+  /** Desktop round ended in prose without the end-of-run contract: nudged. */
+  | 'missing_turn_end'
 
 /** What the continuation seam decided, when it ran. */
 export type ContinuationSource = 'goal' | 'plan' | 'continue' | 'stop'

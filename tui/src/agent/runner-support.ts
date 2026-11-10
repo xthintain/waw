@@ -1,4 +1,5 @@
 import type { AgentEvent } from '../feed/events.js'
+import { inspectTurnEnd } from '../lib/turn-end.js'
 
 import type { RunParams, CallToolResult, StreamBlock, ToolSurfaceView } from './types.js'
 
@@ -179,6 +180,15 @@ export interface RunnerDeps {
   continuation?: Chain<ContinuationInput, ContinuationDecision | Promise<ContinuationDecision>>
   /** The event outlet: a stage may rewrite or drop a frame on its way out. */
   eventOut?: Chain<AgentEvent, AgentEvent | null>
+  /**
+   * Require the end-of-run contract in a text-only round (desktop runs).
+   *
+   * Off for the CLI: an interactive user reads a prose answer and replies; there
+   * is no "run" to keep alive. On, a text-only round that does not carry the
+   * contract is treated as an unfinished turn and nudged, so a model that stops
+   * at "最后做浏览器端确认" no longer ends the conversation there.
+   */
+  requireTurnEnd?: boolean
 }
 
 interface PendingToolCall {
@@ -235,6 +245,8 @@ export async function* llmTurn(
   {
     calls: PendingToolCall[]
     text: string
+    /** The round carried the end-of-run contract (desktop runs only). */
+    turnEnded: boolean
     thinking: string
     thinkingMs?: number
     /** How the wire ended, for the run ledger. Absent when it was aborted. */
@@ -517,6 +529,21 @@ export async function* llmTurn(
       ledger.clear()
     }
   }
+  // The end-of-run contract, when the run requires one. Text blocks stay held
+  // until the stream is over, so the marker can be stripped in full instead of
+  // streaming to the transcript. A round that prints the contract is a COMPLETE
+  // turn; its pending tool calls are ignored, exactly as the contract states.
+  let turnEnded = false
+  if (deps.requireTurnEnd) {
+    const contract = inspectTurnEnd(held.map((b) => (b.kind === 'text' ? b.text : '')).join(''))
+    turnEnded = contract.ended
+    const visible = contract.visible
+    held.length = 0
+    if (visible.trim()) held.push({ kind: 'text', text: visible })
+    textAcc = visible
+    if (turnEnded) calls.length = 0
+  }
+
   for (const b of held) {
     blocks.push(b)
     yield { type: 'block', block: b }
@@ -538,6 +565,7 @@ export async function* llmTurn(
   return {
     calls,
     text: textAcc.trim(),
+    turnEnded,
     thinking: thinkAcc.trim(),
     ...(thinkStart !== null ? { thinkingMs: Math.max(0, Date.now() - thinkStart) } : {}),
     ...(finishInfo ? { finish: finishInfo } : {}),

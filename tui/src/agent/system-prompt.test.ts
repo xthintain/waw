@@ -14,6 +14,15 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('mem::delete_observations')
   })
 
+  it('gives desktop runs the end-of-run contract, and only desktop runs', () => {
+    const desktop = buildSystemPrompt({ workspaceRoot: '/ws', desktop: true })
+    expect(desktop).toContain('## 本轮结束契约（必须遵守）')
+    expect(desktop).toContain('"$waw":"turn_end"')
+    expect(desktop).toContain('没有契约，系统不会结束本轮')
+    // The CLI answers in prose and the user replies; it has no long run to end.
+    expect(buildSystemPrompt({ workspaceRoot: '/ws' })).not.toContain('本轮结束契约')
+  })
+
   it('requires the project conventions and names the global fallback', () => {
     const p = buildSystemPrompt({ workspaceRoot: '/ws' })
     expect(p).toContain('## 项目约定（必须遵守）')

@@ -12,6 +12,17 @@
 
 `App`（`tui/src/app.tsx`）只订阅一次 `feed.subscribe(e => mapAgentEvent(e, dispatch, host))`；纯映射器 `mapAgentEvent`（`tui/src/feed/mapper.ts`）把每个事件转为 reducer 动作或 `PluginHost` 调用，因此**插件生态由内核事件驱动**（`defect` 经 `pluginMount` 挂载为顶栏小部件 / 右 dock 面板 / overlay，无硬编码 `registerDefect` 路径）。HITL 亦经事件接线：`hitl` → reducer `setHitl` → 渲染 `HitlPrompt`；提交栏拦截 pending HITL，经 `feed.respond(id, answer)` 回传，`hitlDone` 清空。
 
+## 回合结束契约（桌面模式）
+
+桌面宿主跑的是一次「做到完成」的任务，不是一问一答：模型在工具之间写一句「最后做浏览器端确认」然后停住，看起来和正常收尾一模一样——run 却在中途结束了。这正是用户反复报的「对话异常暂停」。
+
+所以桌面模式（`createComposition(…, { mode: 'desktop' })`）给模型一条显式终止信号（与 web 运行时同一契约，常量在 `tui/src/lib/turn-end.ts`，sig 必须逐字节一致）：
+
+- 提示词（`TURN_END_PROTOCOL_SECTION`，由 `buildSystemPrompt({ desktop: true })` 注入）要求本轮全部工作结束时输出 `{"$waw":"turn_end","v":1,"sig":"e7b0c4a19d2f"}` 或 `<waw:turn_end sig="e7b0c4a19d2f"/>`；契约是唯一终止信号，**没有契约系统不会结束本轮**。
+- runner 在流结束时才检查（正文块先 hold，不直接推给渲染层）：`inspectTurnEnd` 命中即剥离标记、丢弃同一响应里还没执行的 tool calls，这一轮就是完整回合——标记不会闪进转写，也不会落进会话 JSONL。
+- 没命中且本轮没有任何工具调用 → 注入 `TURN_END_NUDGE` 再跑一轮，最多 `MAX_TURN_END_NUDGES = 6` 次；运行日志里这几轮的 `reason` 记为 `missing_turn_end`，排查「又停了」时先看它。
+- CLI 不启用（`requireTurnEnd` 仅桌面为 true）：终端里一句正文回答就是自然收尾，强制契约只会让交互变重。
+
 ## 快速开始
 
 ```bash
@@ -554,7 +565,7 @@ authorization_pending`）。宿主把 pending / slow_down / expired / denied 映
 | `WAW_TUI_HOST_PORT`          | `pnpm --filter @waw/tui host` 的端口                                             | `5191`               |
 | `WAW_SHELL_EXECUTABLE`       | 指定 shell：名字（`pwsh`/`cmd`/`bash`/`sh`/`zsh`）或绝对路径；**两个平台都生效** | 平台默认             |
 | `WAW_PWSH_PATH`              | 仅 Windows：指定 pwsh 可执行路径（排空 PATH 依赖场景）                           | PATH 解析            |
-| `WAW_TURN_END_*`             | 结束契约标记（`_TAG`/`_JSON`/`_SIG`），由 `lib/turn-end.ts` 读取                 | 内置默认             |
+| —                            | 结束契约标记（`_TAG`/`_JSON`/`_SIG`）编译进 `lib/turn-end.ts`，**不读环境变量**  | 固定值               |
 | `WAW_TUI_REMOTE_HUB_TOKEN`   | 远端控制面的 bearer token；未设置时 `/remote/agents/*` 只接受 loopback           | —                    |
 | `WAW_TASK_FOREGROUND_MS`     | `shell::exec` 的前台预算毫秒（`config.json` 的 `tasks.foregroundMs` 次之）       | `120000`             |
 | `WAW_TASK_MAX_MS`            | 单个后台任务的最长生命（超过即杀，记 `failed(timeout)`）                         | `1800000`            |

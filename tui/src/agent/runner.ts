@@ -18,6 +18,7 @@ import { readableModelText } from './text-unescape.js'
 import { coalesceBlocks } from './snapshot.js'
 
 import { FileEditLedger } from './file-edit-ledger.js'
+import { MAX_TURN_END_NUDGES, TURN_END_NUDGE } from '../lib/turn-end.js'
 
 import type {
   ContinuationDecision,
@@ -63,6 +64,8 @@ async function* runAgentInner(
   const runStartedAt = Date.now()
   /** The terminal round's reason, for the run-level ledger line. */
   let endReason: string | undefined
+  /** Nudges already spent asking for the end-of-run contract in this run. */
+  let turnEndNudges = 0
   // Declared outside the try so the catch can report it in the ledger.
   let rounds = 0
   const fileEdits = deps.fileEdits ?? new FileEditLedger()
@@ -222,6 +225,16 @@ async function* runAgentInner(
       // The model turn (text/thinking) is complete: persist before tool work.
       checkpoint(true)
 
+      // A desktop run is not over until the model says so. A text-only round
+      // with no end contract is the "最后做浏览器端确认。" stop: prose that
+      // announces work instead of doing it, which used to end the conversation
+      // mid-task. The nudge below takes another round; the cap keeps a model
+      // that never emits the contract from looping.
+      const missingContract =
+        runDeps.requireTurnEnd === true && calls.length === 0 && !turn.turnEnded
+      const contractNudge = missingContract && turnEndNudges < MAX_TURN_END_NUDGES
+      if (contractNudge) turnEndNudges += 1
+
       // The continuation seam decides what happens after this round. It runs on
       // EVERY round (pursuit injects its nudge after a working round too), but a
       // "stop" only takes effect on a round with no tool calls: stopping with
@@ -229,24 +242,30 @@ async function* runAgentInner(
       // tool results, which the wire protocol rejects. The default terminal is
       // the pre-module rule — keep going when there is tool work or a queue.
       const queued = params.actionQueue?.hasMore() ?? false
-      const continuation: ContinuationDecision = runDeps.continuation
-        ? await runDeps.continuation.run({
-            round: rounds,
-            toolCalls: calls.length,
-            queued,
-            iteration: pursuitIteration,
-            // The tools this round asked for have not run yet, but they are the
-            // work the next decision looks back on.
-            iterationToolCalls: toolCallsSinceIteration + calls.length,
-            ...(params.sessionId ? { sessionId: params.sessionId } : {}),
-          })
-        : { continue: calls.length > 0 || queued }
+      // The contract nudge answers a model that has not finished its turn, so
+      // the goal/plan decision is not consulted for that round — there is
+      // nothing to pursue yet. The ordinary stop rule still applies at the cap.
+      const continuation: ContinuationDecision = contractNudge
+        ? { continue: true, inject: TURN_END_NUDGE }
+        : runDeps.continuation
+          ? await runDeps.continuation.run({
+              round: rounds,
+              toolCalls: calls.length,
+              queued,
+              iteration: pursuitIteration,
+              // The tools this round asked for have not run yet, but they are the
+              // work the next decision looks back on.
+              iterationToolCalls: toolCallsSinceIteration + calls.length,
+              ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+            })
+          : { continue: calls.length > 0 || queued }
       const continuationSource: ContinuationSource =
         continuation.source ?? (continuation.continue ? 'continue' : 'stop')
       // Why this round ended. `no_tool_calls` is the one that explains a run
       // going quiet: the model produced prose, and no goal/plan asked for more.
-      const roundReason: TurnEndReason =
-        calls.length > 0
+      const roundReason: TurnEndReason = contractNudge
+        ? 'missing_turn_end'
+        : calls.length > 0
           ? 'tool_calls'
           : continuation.inject
             ? 'continuation'
