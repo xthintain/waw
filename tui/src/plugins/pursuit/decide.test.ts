@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildGoalAuditPrompt,
-  buildGoalContinuePrompt,
   buildPlanContinuationPrompt,
   currentMustTodo,
   decidePursuit,
@@ -9,7 +8,6 @@ import {
   MAX_PLAN_ITERATIONS,
   mustCompleteAllDone,
 } from './decide.js'
-import { MAX_GOAL_ITERATIONS } from '../goal/limits.js'
 import { MAX_CLOSE_REMINDERS } from '@waw/plan-core'
 import type { Goal } from '../goal/store.js'
 import type { Plan, PlanTodo } from '../plan/store.js'
@@ -92,16 +90,14 @@ describe('goal pursuit', () => {
     expect(second.kind).toBe('goal')
     if (second.kind !== 'goal') return
     expect(second.goal.pursuitPhase).toBe('continue')
-    expect(second.prompt).toBe(buildGoalContinuePrompt(second.goal))
-    expect(second.prompt).toContain('<goal_round>')
-    expect(second.prompt).toContain(`Round: 2/${MAX_GOAL_ITERATIONS}`)
-    expect(second.prompt).toContain(GOAL_CONTINUE_NUDGE)
+    expect(second.prompt).toBe(GOAL_CONTINUE_NUDGE)
   })
 
-  it('runs a goal up to the round cap, then persists a max_iterations pause', () => {
-    // Borrowed from DeepSeek Harness's defaultMaxGoalRounds: the cap is a
-    // runaway guard, not a progress score. Below it the goal keeps going.
-    for (const iteration of [0, 30, MAX_GOAL_ITERATIONS - 2]) {
+  it('never pauses an active goal for taking too many rounds', () => {
+    // The goal is one objective: it runs until complete, or until the person
+    // pauses/clears it. A long task must not turn into “异常暂停” because of an
+    // arbitrary iteration count.
+    for (const iteration of [0, 30, 500, 5000]) {
       const step = decidePursuit({
         goal: goal({ iterationCount: iteration }),
         plan: null,
@@ -109,19 +105,6 @@ describe('goal pursuit', () => {
         roundToolCalls: 0,
       })
       expect(step.kind).toBe('goal')
-    }
-
-    for (const iteration of [MAX_GOAL_ITERATIONS, MAX_GOAL_ITERATIONS + 4444]) {
-      const step = decidePursuit({
-        goal: goal({ iterationCount: iteration }),
-        plan: null,
-        iteration,
-        roundToolCalls: 0,
-      })
-      expect(step.kind).toBe('goal_paused')
-      if (step.kind !== 'goal_paused') return
-      expect(step.goal.status).toBe('paused')
-      expect(step.goal.pauseReason).toBe('max_iterations')
     }
   })
 

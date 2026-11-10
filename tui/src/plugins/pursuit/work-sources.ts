@@ -11,7 +11,6 @@
  * Pure: no disk, no events. The caller reads the files and persists the result.
  */
 import { decidePlanPursuit } from '@waw/plan-core'
-import { MAX_GOAL_ITERATIONS } from '../goal/limits.js'
 import type { Goal, GoalPursuitPhase } from '../goal/store.js'
 import type { Plan } from '../plan/store.js'
 
@@ -26,8 +25,6 @@ export interface WorkSourceContext {
 
 export type WorkSourceResult =
   | { kind: 'goal'; goal: Goal }
-  /** The goal is still active but has spent its automatic-round budget. */
-  | { kind: 'goal_exhausted'; goal: Goal }
   /** `close` means every must todo is done and the plan owes its explicit end. */
   | { kind: 'plan'; plan: Plan; close?: boolean }
   | null
@@ -47,12 +44,6 @@ const goalSource: WorkSource = {
   id: 'goal',
   next({ goal }) {
     if (goal?.status !== 'active') return null
-    // Admit at most MAX_GOAL_ITERATIONS rounds. The caller persists the pause;
-    // this source only reports that the budget is gone, so the decision stays
-    // pure and the exhausted branch is visible in `decidePursuit`.
-    if ((goal.iterationCount ?? 0) >= MAX_GOAL_ITERATIONS) {
-      return { kind: 'goal_exhausted', goal }
-    }
     const nextPhase: GoalPursuitPhase = goal.pursuitPhase === 'audit' ? 'continue' : 'audit'
     return {
       kind: 'goal',

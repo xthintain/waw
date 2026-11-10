@@ -63,10 +63,7 @@ export function goalWorkingObjective(goal: SessionGoal): string {
 
 export function formatGoalStatusLabel(goal: SessionGoal): string {
   if (goal.status === 'complete') return '已达成'
-  if (goal.status === 'paused') {
-    // Goal rounds are capped; say why the loop stopped so 「恢复」 is not a mystery.
-    return goal.pauseReason === 'max_iterations' ? '已达轮数上限' : '已暂停'
-  }
+  if (goal.status === 'paused') return '已暂停'
   if (goal.status === 'interrupted') return '异常暂停'
   if (goal.status === 'cleared') return '已清除'
   if (goal.status === 'clarifying') return '澄清中'

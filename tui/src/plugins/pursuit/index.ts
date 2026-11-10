@@ -31,7 +31,7 @@ export const pursuitPlugin: BundledPlugin = {
     api.modules.declare({
       id: PURSUIT_MODULE_ID,
       summary:
-        'Pursuit：回合结束后读会话 goal/plan，active 时自动续跑（goal 审计↔继续交替，上限 256 轮后暂停；plan 只推当前 must-do，上限 40 轮）。关掉则模型停就不再自动继续。',
+        'Pursuit：回合结束后读会话 goal/plan，active 时自动续跑（goal 审计↔继续交替，不限轮数直到完成或用户暂停；plan 只推当前 must-do，上限 40 轮）。关掉则模型停就不再自动继续。',
       owns: { pipelines: ['continuation'] },
     })
     const workspaceRoot = host.paths.workspaceRoot
@@ -73,15 +73,6 @@ export const pursuitPlugin: BundledPlugin = {
             input.sessionId,
           )
           return { continue: true, inject: step.prompt, source: 'goal' }
-        }
-        if (step.kind === 'goal_paused') {
-          // Round budget gone. Persist the pause so the capsule says so and a
-          // later resume starts from a real state; then let the ordinary stop
-          // rule decide (this branch only runs on a text-only round, and the
-          // user's own message is not waiting).
-          await writeGoal(workspaceRoot, step.goal, input.sessionId)
-          host.emit({ type: 'goal_updated', goal: step.goal }, input.sessionId)
-          return next(input)
         }
         if (step.kind === 'plan' || step.kind === 'plan_close') {
           return { continue: true, inject: step.prompt, source: 'plan' }

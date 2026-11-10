@@ -51,15 +51,15 @@ export function goalTools(
       {
         name: 'cmd::goal::update',
         description:
-          'Update the thread goal: active to declare multi-round work, awaiting_confirm with a clarified objective, or complete after an audit. Cannot pause or clear.',
+          'Update the thread goal: awaiting_confirm with a clarified objective, or complete after an audit. Cannot pause or clear.',
         inputSchema: {
           type: 'object',
           properties: {
             status: {
               type: 'string',
-              enum: ['active', 'awaiting_confirm', 'complete'],
+              enum: ['awaiting_confirm', 'complete'],
               description:
-                'active to create a goal for unattended multi-round work; awaiting_confirm after clarify; complete after a real completion audit.',
+                'awaiting_confirm after clarify; complete after a real completion audit.',
             },
             clarifiedObjective: {
               type: 'string',
@@ -69,14 +69,13 @@ export function goalTools(
             // caller may seed the objective on first update. Web has no such field.
             objective: {
               type: 'string',
-              description:
-                '目标描述：status=active 时必填（创建目标），awaiting_confirm 时可作澄清来源',
+              description: 'desktop 扩展：首次创建 goal 时的目标描述',
             },
           },
           required: ['status'],
         },
         usage:
-          '需要跨轮无人值守推进时用 status=active + objective 建目标；澄清后标 awaiting_confirm（含 clarifiedObjective）；审计通过后标 complete。不可 pause/clear。',
+          '澄清后标 awaiting_confirm（含 clarifiedObjective）；审计通过后标 complete。不可 pause/clear。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -85,43 +84,6 @@ export function goalTools(
         const stored = await read(ctx.sessionId)
         const current = stored && stored.status !== 'cleared' ? stored : null
         const now = new Date().toISOString()
-        if (status === 'active') {
-          const objective = String(args.objective ?? '').trim()
-          if (!objective) return textResult('active requires objective', true)
-          if (objective.length > PLAN_OBJECTIVE_MAX) {
-            return textResult(`objective must be at most ${PLAN_OBJECTIVE_MAX} characters`, true)
-          }
-          // One live goal per session. A direct human request is the authority
-          // to start one; replacing a goal the person is already running (or
-          // confirming) is not the model's call.
-          if (current && (current.status === 'active' || current.status === 'clarifying')) {
-            return textResult(
-              'a live goal already exists; continue it or let the user clear it first',
-              true,
-            )
-          }
-          if (current && current.status === 'awaiting_confirm') {
-            return textResult(
-              'a clarified goal is awaiting user confirmation; do not activate it yourself',
-              true,
-            )
-          }
-          const next: Goal = {
-            objective,
-            status: 'active',
-            startedAt: now,
-            updatedAt: now,
-            tokensUsed: 0,
-            timeUsedSeconds: 0,
-            iterationCount: 0,
-            // Deliberately no pursuitPhase: the first continuation should be a
-            // `<goal_round>` nudge (the model is already working), not an audit
-            // of a round it has not run yet.
-          }
-          await write(next, sessionKey(ctx.sessionId))
-          changed(next, ctx)
-          return jsonResult({ goal: next })
-        }
         if (status === 'awaiting_confirm') {
           const clarified = String(args.clarifiedObjective ?? args.objective ?? '').trim()
           if (!clarified) return textResult('awaiting_confirm requires clarifiedObjective', true)
@@ -163,10 +125,7 @@ export function goalTools(
           return jsonResult({ goal: next })
         }
         if (status !== 'complete') {
-          return textResult(
-            `invalid status: ${status} (use active|awaiting_confirm|complete)`,
-            true,
-          )
+          return textResult(`invalid status: ${status} (use awaiting_confirm|complete)`, true)
         }
         if (!current || current.status !== 'active') {
           return textResult('no active goal to complete', true)
