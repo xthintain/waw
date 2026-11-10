@@ -14,6 +14,7 @@ import {
   saveAttachment,
 } from '../local/attachments.js'
 
+import type { AgentEvent } from '../feed/events.js'
 import type { HostDeps } from './host-deps.js'
 import { HOST_PROTOCOL, HOST_SERVICE } from './host-identity.js'
 import { sessionStateFrames } from './session-state.js'
@@ -200,6 +201,33 @@ export async function handleAssetRoutes(
       sessionId: task.sessionId,
       task,
     }))
+    // Runs in flight, for EVERY conversation. The desktop keeps several chats
+    // open and each one draws its own run indicator, but the stream only
+    // reports changes: a client that re-subscribes (a transient socket error, a
+    // webview reload) learns nothing about turns it was not looking at — they
+    // read "paused" while the host is still working in them. The client's own
+    // `/run-state` sync only repairs the conversation on screen, so the host
+    // publishes the rest here. A parked run travels with its question attached,
+    // or the dialog would have no options to offer.
+    const liveRunFrames: AgentEvent[] = []
+    for (const { sessionId, run } of (await feed.liveRuns?.()) ?? []) {
+      liveRunFrames.push({
+        type: 'state',
+        state: 'run',
+        sessionId,
+        ...(run.requestId ? { requestId: run.requestId } : {}),
+      })
+      if (!run.hitl) continue
+      liveRunFrames.push({
+        type: 'hitl',
+        id: run.hitl.id,
+        prompt: run.hitl.prompt,
+        ...(run.hitl.callId ? { callId: run.hitl.callId } : {}),
+        ...(run.hitl.options?.length ? { options: run.hitl.options } : {}),
+        ...(run.hitl.present ? { present: run.hitl.present } : {}),
+        sessionId,
+      })
+    }
     const snap = feed.metrics?.()
     const stats = feed.contextStats?.()
 
@@ -224,6 +252,9 @@ export async function handleAssetRoutes(
     // while one is still going must see it now rather than at its next state
     // change — and a settled row is how it learns about work it never watched.
     for (const frame of taskFrames) writeSse(res, frame)
+    // The run snapshot goes after the plans/goals and tasks it belongs to and
+    // before `bootstrap: done`: anything published live from here on is newer.
+    for (const frame of liveRunFrames) writeSse(res, frame)
     writeSse(res, { type: 'host', state: 'ready', instance: INSTANCE, bootstrap: 'done' })
     let off = (): void => {}
     off = hub.subscribe(after, (frame) => {

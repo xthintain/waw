@@ -322,6 +322,20 @@ export interface Feed {
    */
   runState?(id?: string): Promise<SessionRunView | null>
   /**
+   * Every run this process is holding, for a client's connect snapshot.
+   *
+   * The desktop keeps several conversations open and shows each one's run
+   * indicator, but the event stream only reports CHANGES. A client that
+   * (re)connects — a page reload, a webview restart, a transient socket error
+   * that makes the shell re-subscribe — therefore knows nothing about the
+   * turns already in flight, and only the conversation it happens to have on
+   * screen gets repaired by its own `/run-state` query. Every other one keeps
+   * reading "paused" (no spinner, a regenerate button) while the host is still
+   * working in it. Publishing this list with the first screen lets the client
+   * draw every live turn, without guessing which conversations to ask about.
+   */
+  liveRuns?(): Promise<Array<{ sessionId: string; run: SessionRunView }>>
+  /**
    * Change configuration for the session. Settings read per call (shell, leading,
    * theme) take effect immediately; settings the kernel holds (provider, context
    * budget, compaction policy) land on the NEXT run, because rebuilding the kernel to

@@ -32,6 +32,7 @@ export function sessionApi(
   | 'compactOutcome'
   | 'resume'
   | 'runState'
+  | 'liveRuns'
   | 'regenerate'
   | 'dispose'
   | 'currentSessionId'
@@ -44,6 +45,22 @@ export function sessionApi(
     title: state.manualTitle ?? '',
     contextStats: ctx.statsSnapshot(state),
   })
+  /**
+   * The run view of a conversation THIS process is holding.
+   *
+   * One construction for `/run-state` and the connect snapshot: two writers of
+   * the same fact must not describe a parked question differently, or one of
+   * them will hand the client a question with no options to answer.
+   */
+  const liveRunView = (state: SessionState) => {
+    const cp = state.checkpoint
+    return {
+      live: true,
+      status: cp?.status ?? ('running' as const),
+      ...(cp?.requestId ? { requestId: cp.requestId } : {}),
+      ...(cp?.hitl ? { hitl: cp.hitl } : {}),
+    }
+  }
   return {
     async sessions() {
       // Prefer metadata SQLite (no body). Fall back to JSONL headers.
@@ -346,14 +363,7 @@ export function sessionApi(
         // `controller` is the only proof that this process is working on the
         // conversation. A parked run keeps it (the loop is waiting on the
         // answer); a turn left behind by a dead process does not.
-        if (state.controller) {
-          return {
-            live: true,
-            status: cp?.status ?? 'running',
-            ...(cp?.requestId ? { requestId: cp.requestId } : {}),
-            ...(cp?.hitl ? { hitl: cp.hitl } : {}),
-          }
-        }
+        if (state.controller) return liveRunView(state)
         if (!cp) return null
         return {
           live: false,
@@ -373,6 +383,17 @@ export function sessionApi(
         status: stored.status,
         ...(stored.hitl ? { hitl: stored.hitl } : {}),
       }
+    },
+    async liveRuns() {
+      // Only runs this process is executing: a stored `running` header belongs
+      // to a dead process, and publishing it would paint a spinner over a turn
+      // nobody can finish.
+      const runs: Array<{ sessionId: string; run: ReturnType<typeof liveRunView> }> = []
+      for (const state of ctx.states.values()) {
+        if (!state.controller) continue
+        runs.push({ sessionId: state.id, run: liveRunView(state) })
+      }
+      return runs
     },
     async regenerate(sessionId, runOpts = {}) {
       const id = sessionId ?? ctx.activeId ?? undefined

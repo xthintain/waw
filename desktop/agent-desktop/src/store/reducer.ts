@@ -202,11 +202,19 @@ export function reducer(state: AppState, action: Action): AppState {
         : next
     }
     case 'stream-gap': {
-      // Same process, missing frames. Only an idle conversation can be
-      // reloaded from its body without losing newer in-memory text.
-      const id = state.activeSessionId
-      if (!id || state.runsBySession[id]) return state
-      return updateSession(state, id, (session) => ({ ...session, bodyLoaded: false }))
+      // Same process, missing frames — and the gap is not tied to one
+      // conversation: the replay buffer is shared, so any chat that was busy
+      // while the client was away may be short a chunk. Flag EVERY idle
+      // conversation whose body was loaded so its next open reloads from the
+      // host's file. A live one is skipped: its in-memory tail is newer than
+      // the checkpoint on disk, and replacing it now would lose more than the
+      // gap did (it is repaired by the run's own blocks and the next reload).
+      let next = state
+      for (const session of state.sessions) {
+        if (state.runsBySession[session.id] || !session.bodyLoaded) continue
+        next = updateSession(next, session.id, (current) => ({ ...current, bodyLoaded: false }))
+      }
+      return next
     }
     case 'running': {
       if (action.running) {
