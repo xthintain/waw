@@ -5,6 +5,7 @@
 import { Injectable } from '@nestjs/common'
 import type { ToolDefinition } from '@waw/shared-types'
 import { withActionDescription } from './tool-action-description'
+import { toolDescription } from './tool-guidance'
 import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('tool-registry', 'tool', 'basic')
@@ -144,7 +145,7 @@ export class ToolRegistry {
       type: 'function',
       function: {
         name: d.name,
-        description: d.description,
+        description: toolDescription(d),
         parameters: withActionDescription(d.inputSchema),
       },
     }))

@@ -11,6 +11,7 @@ describe('RunToolSurface', () => {
       {
         name: 'misc::echo',
         description: '内置回显',
+        usage: '回显一段文本，用于自检。',
         inputSchema: { type: 'object', properties: {} },
         source: 'builtin',
         pluginId: BUILTIN_PLUGIN_ID,
@@ -22,6 +23,7 @@ describe('RunToolSurface', () => {
       {
         name: 'ext_read',
         description: '读取外部资源的长说明文字用于测试截断行为是否正常工作',
+        usage: '读取前先确认路径存在。',
         inputSchema: { type: 'object', properties: { path: { type: 'string' } } },
         source: 'mcp',
         pluginId: 'p-ext',
@@ -59,6 +61,15 @@ describe('RunToolSurface', () => {
     const { surface } = setup()
     const names = surface.toOpenAiTools().map((t) => t.function.name)
     expect(names).toEqual(['misc::echo'])
+  })
+
+  it('tools[] 与 load 详情都带上工具自己的 usage', () => {
+    const { surface } = setup()
+    const echo = surface.toOpenAiTools().find((t) => t.function.name === 'misc::echo')
+    expect(echo?.function.description).toBe('内置回显\n\n用法：回显一段文本，用于自检。')
+
+    surface.advertise(['ext_read'])
+    expect(surface.detailFor('ext_read')?.usage).toBe('读取前先确认路径存在。')
   })
 
   it('briefCatalog 不含 builtin 且按 usage', () => {

@@ -66,6 +66,13 @@ describe('ToolRegistry', () => {
     })
   })
 
+  it('tools[] 的 description 带上工具自己的 usage（用法：…）', () => {
+    const { registry } = setup()
+    const calc = registry.toOpenAiTools().find((t) => t.function.name === 'misc::calc')
+    expect(calc?.function.description).toContain('用法：')
+    expect(calc?.function.description).toContain('不要在正文手算')
+  })
+
   it('toOpenAiTools 注入的 description 执行前会被剥离', async () => {
     const { executor } = setup()
     const r = await executor.call('misc::echo', { description: '测链路', text: 'hi' }, ctx)
