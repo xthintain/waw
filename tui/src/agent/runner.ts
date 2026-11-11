@@ -37,6 +37,8 @@ import {
   type RunnerDeps,
 } from './runner-support.js'
 
+import { SUBAGENT_CLOSING_PROMPT, SUBAGENT_ROUNDS_NUDGE } from './subagent-limits.js'
+
 export { defaultItemChain, itemBlock } from './runner-support.js'
 export type { RunnerDeps } from './runner-support.js'
 
@@ -177,10 +179,23 @@ async function* runAgentInner(
     // look like an idle model and ended active plans mid-todo.
     let pursuitIteration = 0
     let toolCallsSinceIteration = 0
+    // A capped run is cut mid-work, not finished by the model. Warn once before
+    // the cap, and at the cap ask again with the tools removed — otherwise the
+    // "no prose on a tool-calling turn" contract leaves the caller with nothing
+    // (see subagent-limits.ts).
+    let roundsNudged = false
 
     for (;;) {
       if (params.signal.aborted) throw new Error('aborted')
       rounds += 1
+      // Two rounds left, counting this one: the child can still do a final
+      // check and then write its summary, instead of discovering the cap when
+      // the tools are already gone.
+      if (!roundsNudged && maxRounds !== undefined && rounds > 1 && maxRounds - rounds === 1) {
+        roundsNudged = true
+        messages.push({ role: 'user', content: SUBAGENT_ROUNDS_NUDGE })
+        checkpoint(true)
+      }
       // Drain queued interjections: batch consecutive user messages and inject
       // them (plus a priority reminder) into the conversation so the model
       // answers them within this run. Blocks are recorded for persistence but
@@ -568,12 +583,29 @@ async function* runAgentInner(
 
       if (maxRounds !== undefined && rounds >= maxRounds) {
         endReason = 'max_rounds'
-        yield {
-          type: 'block',
-          block: {
-            kind: 'meta',
-            text: `已达到本次运行的最大模型轮数（${maxRounds}），提前结束`,
-          },
+        const notice: StreamBlock = {
+          kind: 'meta',
+          text: `已达到本次运行的最大模型轮数（${maxRounds}）：工具已关闭，正在用已有信息收尾`,
+        }
+        blocks.push(notice)
+        checkpoint(true)
+        yield { type: 'block', block: notice }
+        // The contract says a tool-calling turn carries no prose, so every
+        // round up to here produced none. Ask once more with no tools at all:
+        // with them gone the only thing left to produce is the answer, which
+        // is what the caller was missing when the cap was a hard stop.
+        if (!params.signal.aborted) {
+          messages.push({ role: 'user', content: SUBAGENT_CLOSING_PROMPT })
+          checkpoint(true)
+          yield* llmTurn(
+            runDeps,
+            messages,
+            { ...params, tools: () => [] },
+            blocks,
+            compactAcc,
+            hardLimit,
+            checkpoint,
+          )
         }
         break
       }

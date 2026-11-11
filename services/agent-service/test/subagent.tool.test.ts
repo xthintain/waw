@@ -7,6 +7,7 @@ import type { PluginHubService } from '../src/business/plugin-hub/plugin-hub.ser
 import type { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
 import type { LlmHubService } from '../src/business/llm-hub/llm-hub.service'
 import { ToolRegistry as RealToolRegistry } from '../src/business/tools/tool-registry'
+import { SUBAGENT_MAX_ROUNDS } from '../src/agents/subagent-limits'
 
 const ctx = { requestId: 'req', signal: new AbortController().signal }
 
@@ -172,5 +173,15 @@ describe('subagent 工具', () => {
     const t = JSON.parse(String(res.content[0]?.text))
     expect(t.results[0].ok).toBe(true)
     expect(t.results[0].text).toBe('from-messages')
+  })
+})
+
+describe('subagent 轮数预算', () => {
+  it('固定平台上限 100 轮，不接受调用方传入的 maxRounds', async () => {
+    const capture: { params?: Record<string, unknown> } = {}
+    const handler = createSubagentHandler(makeDeps({ capture }))
+    await handler({ task: { prompt: 'x', maxRounds: 20 } }, ctx)
+    expect(capture.params?.maxRounds).toBe(SUBAGENT_MAX_ROUNDS)
+    expect(SUBAGENT_MAX_ROUNDS).toBe(100)
   })
 })

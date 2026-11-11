@@ -2,9 +2,9 @@
 // result. The child run itself is the host's `nested` primitive, so a stub is
 // enough here — what matters is that its diagnostics reach the parent intact.
 import { describe, expect, it } from 'vitest'
-import type { BundledNested } from '../../plugin/bundled.js'
+import type { BundledNested, BundledNestedInput } from '../../plugin/bundled.js'
 import type { ToolContext } from '../../agent/types.js'
-import { subagentHandler } from './tool.js'
+import { subagentDefinition, subagentHandler } from './tool.js'
 
 const ctx = { requestId: 'req', signal: new AbortController().signal } as ToolContext
 
@@ -39,5 +39,29 @@ describe('cmd::subagent handler', () => {
     const body = bodyOf(res)
     expect(body.results[0]).toMatchObject({ ok: true, text: 'done', toolCalls: 1 })
     expect(body.results[0]!.empty).toBeUndefined()
+  })
+})
+
+describe('cmd::subagent round budget', () => {
+  it('no longer advertises maxRounds: the platform limit is the only cap', () => {
+    const schema = subagentDefinition().inputSchema as unknown as {
+      properties: {
+        task: { properties: Record<string, unknown> }
+        tasks: { items: { properties: Record<string, unknown> } }
+      }
+    }
+    expect(schema.properties.task.properties.maxRounds).toBeUndefined()
+    expect(schema.properties.tasks.items.properties.maxRounds).toBeUndefined()
+    expect(subagentDefinition().description).toContain('100 轮')
+  })
+
+  it('does not forward a maxRounds the model still writes by habit', async () => {
+    const seen: BundledNestedInput[] = []
+    const nested: BundledNested = async (input) => {
+      seen.push(input)
+      return { ok: true, text: 'done' }
+    }
+    await subagentHandler(nested)({ task: { prompt: 'x', maxRounds: 20 } }, ctx)
+    expect(seen[0]?.maxRounds).toBeUndefined()
   })
 })

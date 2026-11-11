@@ -19,6 +19,7 @@ import type { ToolContext } from '../business/tools/tool-registry'
 import { sanitizeToolCallArgs } from '../business/tools/repair-shell-json-escape'
 import { stripToolJsonArtifacts } from '../business/tool-output-sanitize'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
+import { SUBAGENT_CLOSING_PROMPT, SUBAGENT_ROUNDS_NUDGE } from './subagent-limits'
 import { ActionQueue, type QueuedAction } from '../shared/action-queue'
 import { PRESENT_TOOL } from '../business/tools/present.tool'
 import { normalizeAskHumanOptions } from '../business/tools/human-input.tool'
@@ -257,12 +258,44 @@ export class AgentRunner {
       },
     }
 
+    // A capped run is cut mid-work, not finished by the model. Warn once before
+    // the cap, and at the cap ask again with the tools removed — otherwise the
+    // "no prose on a tool-calling turn" contract leaves the caller with nothing
+    // (see subagent-limits.ts).
+    let closingTurn = false
+    let roundsNudged = false
+
     try {
       for (;;) {
-        if (params.maxRounds != null && round >= params.maxRounds) break
+        if (params.maxRounds != null && round >= params.maxRounds) {
+          if (closingTurn || signal.aborted) break
+          closingTurn = true
+          messages.push({ role: 'user', content: SUBAGENT_CLOSING_PROMPT })
+          notify()
+          yield {
+            type: 'notice',
+            sessionId,
+            requestId,
+            message: `已达到本次运行的最大模型轮数（${params.maxRounds}）：工具已关闭，正在用已有信息收尾`,
+          }
+        }
         if (signal.aborted) {
           yield* this.interrupted(params, requestId, sessionId, messages, notify)
           return
+        }
+        // Two rounds left, counting this one: the child can still do a final
+        // check and then write its summary, instead of discovering the cap when
+        // the tools are already gone.
+        if (
+          !roundsNudged &&
+          !closingTurn &&
+          params.maxRounds != null &&
+          round > 0 &&
+          params.maxRounds - round === 2
+        ) {
+          roundsNudged = true
+          messages.push({ role: 'user', content: SUBAGENT_ROUNDS_NUDGE })
+          notify()
         }
         // —— 运行动作队列：消费排队中的用户消息，合并重发（真正插队，不检查工具调用）——
         if (params.actionQueue) {
@@ -276,7 +309,9 @@ export class AgentRunner {
           }
         }
 
-        const tools = resolveTools()
+        // The closing round advertises nothing: with the tools gone the only
+        // thing the model can produce is the answer the caller needs.
+        const tools = closingTurn ? [] : resolveTools()
         const toolCalls: Array<{ tool: string; args: unknown; callId: string }> = []
         const textParts: string[] = []
         const thinkingParts: string[] = []
@@ -379,6 +414,19 @@ export class AgentRunner {
             sessionId,
             requestId,
             message: '工具调用参数没有接收完整，本轮工具调用已整轮丢弃、未执行；正在请模型重发。',
+          }
+        }
+
+        // No tools were advertised in the closing round; a call here is the
+        // model ignoring that. Drop it rather than execute a tool the request
+        // never offered, and keep waiting for the summary text.
+        if (closingTurn && toolCalls.length > 0) {
+          toolCalls.length = 0
+          yield {
+            type: 'notice',
+            sessionId,
+            requestId,
+            message: '收尾轮不应调用工具，已忽略本轮的 tool call。',
           }
         }
 

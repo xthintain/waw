@@ -362,3 +362,52 @@ describe('LLM 请求被上游掐断', () => {
     expect(events.at(-1)).toMatchObject({ type: 'error' })
   })
 })
+
+describe('轮数上限处的收尾', () => {
+  it('工具先摘掉再问一轮，把工作变成答复而不是空结果', async () => {
+    const seen: Array<{ tools: number; users: string[] }> = []
+    class CapLlm implements LlmProvider {
+      async *stream(
+        messages: LlmMessage[],
+        _signal: AbortSignal,
+        tools?: OpenAiTool[],
+      ): AsyncIterable<LlmStreamItem> {
+        seen.push({
+          tools: tools?.length ?? 0,
+          users: messages.filter((m) => m.role === 'user').map((m) => String(m.content)),
+        })
+        if (tools && tools.length > 0) {
+          yield { type: 'tool_call', tool: 'noop', args: {}, callId: `c${seen.length}` }
+          yield finish('message_stop', 'tool_use')
+          return
+        }
+        yield { type: 'text', text: '收尾结论：已查清原因。' }
+        yield finish('message_stop', 'end_turn')
+      }
+    }
+    const runner = new AgentRunner(new CapLlm(), {
+      call: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    } as never)
+    const events: AgentStreamEvent[] = []
+    for await (const e of runner.run({
+      input: 'hi',
+      signal: new AbortController().signal,
+      tools: [{ type: 'function', function: { name: 'noop', parameters: { type: 'object' } } }],
+      maxRounds: 3,
+    })) {
+      events.push(e)
+    }
+
+    // 3 轮工具 + 1 轮收尾（工具广告为空）。
+    expect(seen.map((s) => s.tools)).toEqual([1, 1, 1, 0])
+    // 上限前两轮提醒，到上限换成收尾指令。
+    expect(seen[1]!.users.some((u) => u.includes('只剩 2 轮'))).toBe(true)
+    expect(seen[3]!.users.some((u) => u.includes('工具已关闭'))).toBe(true)
+    const text = events
+      .filter((e): e is Extract<AgentStreamEvent, { type: 'token' }> => e.type === 'token')
+      .map((e) => e.text)
+      .join('')
+    expect(text).toContain('收尾结论')
+    expect(events.some((e) => e.type === 'notice' && e.message.includes('最大模型轮数'))).toBe(true)
+  })
+})

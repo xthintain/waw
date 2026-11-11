@@ -1712,3 +1712,77 @@ describe('the stream finish drives the end of a run', () => {
     expect(events.some((e) => e.type === 'block' && e.block.kind === 'tool')).toBe(true)
   })
 })
+
+describe('the round cap closes with a summary instead of an empty run', () => {
+  const ctx = () => ({
+    signal: new AbortController().signal,
+    workspaceRoot: process.cwd(),
+    onHtl: async () => 'no' as const,
+  })
+
+  const finish = (end: 'message_stop' | 'done' | 'completed' | 'eof', stopReason?: string) => ({
+    type: 'finish' as const,
+    end,
+    ...(stopReason ? { stopReason } : {}),
+  })
+
+  const echoTool = {
+    type: 'function' as const,
+    function: {
+      name: 'misc::echo',
+      description: 'echo',
+      parameters: { type: 'object', properties: {} },
+    },
+  }
+
+  it('warns two rounds ahead, then asks once with the tools gone', async () => {
+    const seen: Array<{ tools: number; users: string[] }> = []
+    const llm: LlmProvider = {
+      async *stream(messages, _signal, tools) {
+        seen.push({
+          tools: tools?.length ?? 0,
+          users: messages.filter((m) => m.role === 'user').map((m) => String(m.content)),
+        })
+        if (tools && tools.length > 0) {
+          yield {
+            type: 'tool_call',
+            tool: 'misc::echo',
+            args: { text: 'x', description: 'echo' },
+            callId: `c${seen.length}`,
+          }
+          yield finish('done', 'tool_calls')
+          return
+        }
+        yield { type: 'text', text: '收尾结论：已查清原因。' }
+        yield finish('done', 'stop')
+      },
+    }
+    const events = await collect(
+      {
+        prompt: 'hello',
+        ...ctx(),
+        messages: [],
+        tools: () => [echoTool],
+        maxRounds: 3,
+      },
+      { ...buildDeps(), llm },
+    )
+    // Three working rounds, then one closing round with nothing advertised.
+    expect(seen.map((s) => s.tools)).toEqual([1, 1, 1, 0])
+    // The nudge arrives with two rounds left; the closing prompt at the cap.
+    expect(seen[1]!.users.some((u) => u.includes('只剩 2 轮'))).toBe(true)
+    expect(seen[3]!.users.some((u) => u.includes('工具已关闭'))).toBe(true)
+    const text = events
+      .filter((e): e is Extract<AgentEvent, { type: 'block' }> => e.type === 'block')
+      .map((e) => (e.block.kind === 'text' ? e.block.text : ''))
+      .join('')
+    // The work cut at the cap still returns the answer the caller needed.
+    expect(text).toContain('收尾结论')
+    expect(
+      events.some(
+        (e) =>
+          e.type === 'block' && e.block.kind === 'meta' && e.block.text.includes('最大模型轮数'),
+      ),
+    ).toBe(true)
+  })
+})

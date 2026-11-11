@@ -26,6 +26,7 @@ import { formatSkillPromptSection } from '../plugin-hub/skill-book/index.js'
 import { boundRootFor, getRemoteWorkspace } from './session-workspace.js'
 import { COMPOSED_REMOTE_TOOLS, remoteToolRouting } from './remote/routing.js'
 import { runAgent, defaultItemChain } from './runner.js'
+import { SUBAGENT_MAX_ROUNDS, SUBAGENT_SYSTEM_NOTE } from './subagent-limits.js'
 import { createAgentPipelines, type AgentPipelines } from './pipelines.js'
 import { PluginStore } from '../plugin-hub/store.js'
 import { PluginHub } from '../plugin-hub/hub.js'
@@ -590,9 +591,11 @@ export function createComposition(
         shell: resolveShellTarget(),
         outputStyle: config.outputStyle,
       })
+      // Every child gets the note: the parent's own prompt may still tell it to
+      // ask a human, and the cap contract is invisible until the tools vanish.
       const systemPrompt = input.system?.trim()
-        ? `${basePrompt}\n\n${input.system.trim()}`
-        : basePrompt
+        ? `${basePrompt}\n\n${input.system.trim()}\n\n${SUBAGENT_SYSTEM_NOTE}`
+        : `${basePrompt}\n\n${SUBAGENT_SYSTEM_NOTE}`
       let text = ''
       let toolCalls = 0
       // Mechanism notes the child produced (max rounds, empty answer, stream
@@ -613,9 +616,12 @@ export function createComposition(
             tools: () => nested.toOpenAiTools(),
             workspaceRoot,
             systemPrompt,
-            ...(typeof input.maxRounds === 'number' && input.maxRounds > 0
-              ? { maxRounds: Math.floor(input.maxRounds) }
-              : {}),
+            // The platform limit, not a per-call guess. `input.maxRounds` is an
+            // internal override (tests, embedding); the tool no longer offers it.
+            maxRounds:
+              typeof input.maxRounds === 'number' && input.maxRounds > 0
+                ? Math.floor(input.maxRounds)
+                : SUBAGENT_MAX_ROUNDS,
             // No human is attached to a subagent: approvals resolve to "deny"
             // rather than leaving the nested run blocked forever.
             onHtl: async () => 'no',
