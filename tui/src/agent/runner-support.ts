@@ -290,6 +290,20 @@ export async function* llmTurn(
   // extractive one) and keep going. The array is mutated in place so the feed's
   // `history` reference stays valid.
   if (hardEligible && policy === 'hard') {
+    // The pass itself is synchronous, but the composer's strip still opens on
+    // this frame: the run is held here until the fold is done, and the UI should
+    // say why instead of looking stuck between two rounds.
+    yield {
+      type: 'context_stats',
+      usedTokens: used,
+      limitTokens: limit,
+      thresholdTokens,
+      compressed: false,
+      compressing: true,
+      blocking: true,
+      enabled,
+      reason: 'hard-limit',
+    }
     const before = used
     const taken = deps.contextSummary?.take()
     let report: CompactReport | null = taken
@@ -325,6 +339,7 @@ export async function* llmTurn(
         thresholdTokens,
         compressed: true,
         compressing: false,
+        blocking: false,
         enabled,
         reason: 'hard-limit',
       }
@@ -366,6 +381,7 @@ export async function* llmTurn(
     thresholdTokens,
     compressed: Boolean(deps.compressedAtStart || compressedThisTurn),
     compressing: false,
+    blocking: false,
     enabled,
     reason: compressedThisTurn ? 'hard-limit' : 'run',
   }

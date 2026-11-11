@@ -229,6 +229,7 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
       thresholdTokens: thresholdTokens(),
       compressed: state.compressed,
       compressing: summaryActive(state),
+      blocking: false,
       enabled: compactionEnabled(),
       promptTokens,
       toolTokens,
@@ -318,25 +319,37 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
   }
 
   /**
-   * Wait for a pending summary (bounded), apply it, or fall back to the
-   * synchronous extractive pass. Called at the start of the next run only.
+   * Wait for a pending summary, apply it, or fall back to the synchronous
+   * extractive pass. Called at the start of the next run only.
+   *
+   * Blocks until the summary resolves: the run cannot send a history that is
+   * still being folded. The wait ends early only when the run itself is
+   * aborted (`signal`) — the task is cancelled and nothing is applied. No
+   * timeout: a summary that takes two minutes still beats sending a context
+   * that is about to overflow, and the composer shows the wait meanwhile.
    */
-  async function consumeSummary(state: SessionState): Promise<void> {
+  async function consumeSummary(state: SessionState, signal?: AbortSignal): Promise<void> {
     const task = state.summaryTask
     if (!task) return
-    emitStats(state, { compressing: !task.failed, reason: 'threshold' })
-    let timedOut = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const timeout = new Promise<null>((resolve) => {
-      timer = setTimeout(() => {
-        timedOut = true
-        resolve(null)
-      }, 20_000)
+    emitStats(state, { compressing: !task.failed, blocking: !task.failed, reason: 'threshold' })
+    let onAbort: (() => void) | undefined
+    const cancelled = new Promise<null>((resolve) => {
+      if (!signal) return
+      if (signal.aborted) resolve(null)
+      else {
+        onAbort = () => resolve(null)
+        signal.addEventListener('abort', onAbort, { once: true })
+      }
     })
-    const result = await Promise.race([task.promise, timeout])
-    if (timer) clearTimeout(timer)
+    const result = await Promise.race([task.promise, cancelled])
+    if (onAbort) signal?.removeEventListener('abort', onAbort)
+    if (signal?.aborted) {
+      task.abort.abort()
+      if (state.summaryTask === task) state.summaryTask = null
+      emitStats(state, { compressing: false, blocking: false })
+      return
+    }
     if (state.summaryTask === task) state.summaryTask = null
-    if (timedOut) task.abort.abort()
 
     if (result && task.version === state.historyVersion) {
       const report = applyModelSummary(state.history, result.summary, {
@@ -352,6 +365,7 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
         emitStats(state, {
           compressed: true,
           compressing: false,
+          blocking: false,
           reason: 'summary-ready',
         })
         return
@@ -374,10 +388,11 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
       emitStats(state, {
         compressed: true,
         compressing: false,
+        blocking: false,
         reason: 'fallback',
       })
     } else {
-      emitStats(state, { compressing: false })
+      emitStats(state, { compressing: false, blocking: false })
     }
   }
 

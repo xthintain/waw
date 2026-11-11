@@ -190,6 +190,45 @@ describe('AgentRunner', () => {
     expect(seenLengths[1]).toBeGreaterThan(seenLengths[0]!)
   })
 
+  it('onContextLimit 被 await，压缩后的消息直接进入本轮下一轮调用', async () => {
+    // 硬上限改为 run 内阻塞压缩：回调返回前不得开始下一轮，且它就地替换的
+    // messages 就是下一轮要发的上下文（不再中断 run 再续跑）。
+    let n = 0
+    const seen: LlmMessage[][] = []
+    class ToolThenReplyLlm implements LlmProvider {
+      async *stream(messages: LlmMessage[]): AsyncIterable<LlmStreamItem> {
+        seen.push([...messages])
+        n += 1
+        if (n === 1) {
+          yield { type: 'tool_call', tool: 'noop', args: {}, callId: 'c1' }
+          return
+        }
+        yield reply('continued')
+      }
+    }
+    let callbackDone = false
+    const runner = new AgentRunner(new ToolThenReplyLlm(), {
+      call: async () => ({ content: [{ type: 'text', text: 'tool out' }] }),
+    } as never)
+    const events: AgentStreamEvent[] = []
+    for await (const e of runner.run({
+      input: 'hi',
+      signal: new AbortController().signal,
+      onContextLimit: async (messages) => {
+        expect(seen.length).toBe(1)
+        await new Promise((r) => setTimeout(r, 5))
+        messages.splice(0, messages.length, { role: 'user', content: '[压缩摘要]' })
+        callbackDone = true
+        return true
+      },
+    })) {
+      events.push(e)
+    }
+    expect(callbackDone).toBe(true)
+    expect(seen[1]).toEqual([{ role: 'user', content: '[压缩摘要]' }])
+    expect(events.some((e) => e.type === 'token')).toBe(true)
+  })
+
   it('输出预算截断的流会续跑，end_turn 才 done', async () => {
     // Anthropic `max_tokens`（/ chat `length` / Responses `max_output_tokens`）
     // 是协议在说「这一轮没写完」，不是模型主动结束。

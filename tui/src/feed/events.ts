@@ -18,6 +18,12 @@ export interface ContextStats {
   thresholdTokens: number
   compressed: boolean
   compressing?: boolean
+  /**
+   * The conversation is held ON this compaction and resumes by itself when it
+   * finishes. Distinct from `compressing`: a background summary started during
+   * a reply is compressing without anyone waiting on it.
+   */
+  blocking?: boolean
   /** Whether the compaction module is live (an off switch is visible, not inferred). */
   enabled?: boolean
   /**

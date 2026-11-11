@@ -7,6 +7,7 @@ import { ChatInput } from '../components/chat/ChatInput'
 import { ChatModelControls } from '../components/chat/ChatModelControls'
 import { ChatMainStage } from '../components/chat/PresentPanel'
 import { ChatStatusBar } from '../components/chat/ChatStatusBar'
+import { ContextCompactingStrip } from '../components/chat/ContextCompactingStrip'
 import { GoalStatusBar } from '../components/chat/GoalStatusBar'
 import { PlanPanel } from '../components/chat/PlanPanel'
 import { PlanSendConfirmModal } from '../components/chat/PlanSendConfirmModal'
@@ -225,6 +226,7 @@ export function ChatPage() {
 
       <div className="chat-composer">
         <div className="chat-composer-inner">
+          <ContextCompactingStrip status={runStatus} />
           {(pendingFiles.length > 0 || uploadProg) && (
             <div className="mb-2 rounded-lg border border-[var(--color-line)] bg-[var(--color-panel)] px-2.5 py-2 text-sm">
               {uploadProg && (

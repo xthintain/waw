@@ -161,8 +161,9 @@ export function runApi(
 
       const runPromise = (async () => {
         // A summary started by the previous run belongs to the history this run
-        // is about to send. Wait for it (bounded) before taking the snapshot.
-        await ctx.consumeSummary(state)
+        // is about to send. Wait for it to finish (abortable) before taking the
+        // snapshot — the conversation continues once compaction is done.
+        await ctx.consumeSummary(state, runController.signal)
         if (runController.signal.aborted) return
         ctx.startSummary(state, prompt)
         // No `usedTokens` override: the snapshot adds prompt, tool schemas and
@@ -340,7 +341,11 @@ export function runApi(
               state,
               {
                 compressed: e.compressed,
-                compressing: ctx.summaryActive(state),
+                // The frame's own flag wins: a hard-limit pass in progress must
+                // not be reported as idle just because no background summary is
+                // running (and vice versa).
+                compressing: e.compressing ?? ctx.summaryActive(state),
+                blocking: e.blocking ?? false,
                 ...(e.reason ? { reason: e.reason } : {}),
                 ...(trusted && e.estimatedTokens
                   ? { measured: true, estimatedTokens: e.estimatedTokens }

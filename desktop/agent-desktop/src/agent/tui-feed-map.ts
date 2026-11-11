@@ -382,6 +382,7 @@ export function dispatchTuiAgentEvent(
           thresholdTokens: event.thresholdTokens,
           compressed: event.compressed,
           compressing: event.compressing,
+          blocking: event.blocking,
           enabled: event.enabled,
           ...(event.measured ? { measured: true } : {}),
           ...(typeof event.promptTokens === 'number' ? { promptTokens: event.promptTokens } : {}),

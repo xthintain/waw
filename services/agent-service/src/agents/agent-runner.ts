@@ -77,11 +77,13 @@ export interface RunParams {
   /** 中断原因回调前的半截 assistant 文本 */
   onPartialText?: (text: string) => void
   /**
-   * 上下文硬上限回调（run 内保护）：本轮（含已完成的 tool 轮次）累积消息
-   * 超过 contextTokens 的 90% 时触发。gateway 据此：终止当前 run 循环 → 落
-   * interrupted checkpoint（保留全量 memory）→ 压缩上下文 → 以同一会话自动续跑。
+   * 上下文硬上限回调（run 内阻塞保护）：本轮（含已完成的 tool 轮次）累积消息
+   * 超过 contextTokens 的 90% 时触发，runner 会 await 它。gateway 在这里就地把
+   * messages 压成摘要（splice 同一个数组 + 落 memory/checkpoint），返回是否真的
+   * 压缩了。压缩完成后本轮循环在原 run 里继续，不中断、不 rollover。
+   * 抛错时按普通运行错误处理（不再有「先断再续」这条路径）。
    */
-  onContextLimit?: () => void
+  onContextLimit?: (messages: LlmMessage[]) => Promise<boolean> | boolean
   /** 中断原因（供 interrupted 事件） */
   interruptReason?: 'user_interrupt' | 'disconnect' | 'client_abort' | 'regenerate'
   /** 单次 run 的 LLM 选项（模型 / 推理强度） */
@@ -740,8 +742,8 @@ export class AgentRunner {
             }
           }
           notify()
-          // run 内硬上限：已累积上下文超模型窗口 90%，立即终止本轮循环（不投 done/error）。
-          if (params.onContextLimit) params.onContextLimit()
+          // run 内硬上限：已累积上下文超模型窗口 90%，就地压缩后本轮继续（阻塞等待压缩完成）。
+          if (params.onContextLimit) await params.onContextLimit(messages)
         }
         round++
         streamResumes = 0

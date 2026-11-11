@@ -9,6 +9,8 @@ export interface ChatRunStatus {
   compressed: boolean
   /** 异步上下文压缩进行中 */
   compressing?: boolean
+  /** 本轮对话正停在压缩上等它完成（压缩结束即自动继续） */
+  blocking?: boolean
   /** 下次对话需等待压缩完成 */
   compressionPending?: boolean
   elapsedMs: number

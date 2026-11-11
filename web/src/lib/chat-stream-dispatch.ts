@@ -319,6 +319,8 @@ const handlers: HandlerMap = {
           thresholdTokens,
           compressed: meta?.compressed ?? s?.compressed ?? false,
           compressing: meta?.compressing ?? s?.compressing ?? false,
+          // 重连后没有正在等待的压缩可观察：阻塞是服务端同步等待，事件投完之后才续。
+          blocking: false,
           elapsedMs: live?.requestId
             ? startedMs != null
               ? Math.max(0, Date.now() - startedMs)
@@ -429,6 +431,7 @@ const handlers: HandlerMap = {
           thresholdTokens: event.thresholdTokens,
           compressed: event.compressed,
           compressing: event.compressing ?? false,
+          blocking: event.blocking ?? false,
           elapsedMs: 0,
           running: true,
         }
@@ -442,6 +445,7 @@ const handlers: HandlerMap = {
         thresholdTokens: firstPositive(s.thresholdTokens) ?? event.thresholdTokens,
         compressed: s.compressed ?? event.compressed,
         compressing: event.compressing ?? s.compressing ?? false,
+        blocking: event.blocking ?? s.blocking ?? false,
         running: s.running ?? true,
       }
     }

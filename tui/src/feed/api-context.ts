@@ -46,7 +46,7 @@ export interface FeedCtx {
   readonly abortSummary: (state: SessionState) => void
   readonly stopRun: (state: SessionState) => void
   readonly startSummary: (state: SessionState, prompt: string) => void
-  readonly consumeSummary: (state: SessionState) => Promise<void>
+  readonly consumeSummary: (state: SessionState, signal?: AbortSignal) => Promise<void>
   readonly setSessionTitle: (state: SessionState, title: string) => void
   readonly runtime: RuntimeConfig
   readonly kernel: ReturnType<typeof createComposition>

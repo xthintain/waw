@@ -247,6 +247,49 @@ describe('feed background summary', () => {
     }
   })
 
+  it('holds the next run until the pending summary finishes', async () => {
+    const dir = configDir()
+    seedSession(dir)
+    let summaryCalls = 0
+    let mainCalls = 0
+    let releaseSummary: (() => void) | null = null
+    const summaryGate = new Promise<void>((resolve) => {
+      releaseSummary = resolve
+    })
+    const server = await startServer((body, res) => {
+      if (body.includes('上下文压缩器')) {
+        summaryCalls += 1
+        void summaryGate.then(() => sseAnswer(res, 'COMPRESSED-OLDER'))
+        return
+      }
+      mainCalls += 1
+      sseAnswer(res, 'done')
+    })
+    try {
+      const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
+      feed.run('next')
+      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+      await waitFor(() => summaryCalls === 1)
+
+      events.length = 0
+      feed.run('again')
+      // The summary is still held: the conversation parks on it instead of
+      // sending the history it was about to compact.
+      await waitFor(() => events.some((e) => e.type === 'context_stats' && e.blocking === true))
+      expect(mainCalls).toBe(1)
+
+      releaseSummary?.()
+      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+      expect(mainCalls).toBe(2)
+      expect(events.some((e) => e.type === 'context_stats' && e.reason === 'summary-ready')).toBe(
+        true,
+      )
+    } finally {
+      releaseSummary?.()
+      await server.close()
+    }
+  })
+
   it('reports a manual compaction as busy while a run is active', async () => {
     const dir = configDir()
     seedSession(dir)

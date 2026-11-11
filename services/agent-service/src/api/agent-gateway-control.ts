@@ -231,6 +231,7 @@ export async function handleRun(
         thresholdTokens: modelEntry.compressThresholdTokens,
         compressed: false,
         compressing: true,
+        blocking: true,
       })
       const merged = await pendingTask.promise
       svc.compressionTasks.delete(session.id)
@@ -247,7 +248,19 @@ export async function handleRun(
         ]
         compressed = true
       }
-      // 合并后 context 未压缩成功时，用原完整上下文继续
+      // 合并后 context 未压缩成功时，用原完整上下文继续。
+      // 显式收尾「压缩中/等待」：客户端按增量更新状态，缺省字段不会清掉旧值。
+      svc.send(client, {
+        type: 'context_stats',
+        requestId: '',
+        sessionId: session.id,
+        usedTokens: estimateMessageTokens(runMessages),
+        limitTokens: modelEntry.contextTokens,
+        thresholdTokens: modelEntry.compressThresholdTokens,
+        compressed,
+        compressing: false,
+        blocking: false,
+      })
     } else {
       // 达阈值：启动异步模型压缩（取完整阈值 older 段），当前对话不阻塞，用未压缩上下文继续
       const totalTokens = estimateMessageTokens(runMessages)

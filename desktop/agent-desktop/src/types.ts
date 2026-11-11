@@ -192,6 +192,8 @@ export type ContextStats = {
   thresholdTokens: number
   compressed: boolean
   compressing?: boolean
+  /** 对话正停在这一步等压缩完成（后台摘要开始跑时不算）。 */
+  blocking?: boolean
   enabled?: boolean
   /** The host's endpoint reported the count instead of estimating it. */
   measured?: boolean

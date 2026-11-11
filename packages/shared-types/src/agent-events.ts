@@ -146,6 +146,10 @@ export type AgentStreamEvent =
       compressed: boolean
       /** 异步上下文压缩进行中（模型压缩尚未完成） */
       compressing?: boolean
+      /** 本轮对话正停在压缩上等它完成（阻塞式：压缩完成即自动继续） */
+      blocking?: boolean
+      /** 本次刷新的触发源：软阈值（下一轮消息前）/ 硬上限（run 内阻塞压缩） */
+      reason?: 'threshold' | 'hard-limit'
     }
   | {
       type: 'run_timing'

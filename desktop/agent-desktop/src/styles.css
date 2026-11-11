@@ -52,6 +52,8 @@
 /* 展开块（思考 / 工具）末尾的收起键：排在两类卡片之后，只新增类名、不改既有选择器 */
 @import './styles/block-tail.css';
 @import './styles/composer.css';
+/* 压缩中提示条：输入框正上方一行状态，类名均以 .ctx-compacting-* 开头 */
+@import './styles/context-compacting.css';
 @import './styles/model-dialog.css';
 @import './styles/stage.css';
 @import './styles/dialogs.css';
