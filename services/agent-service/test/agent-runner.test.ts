@@ -304,6 +304,40 @@ describe('LLM 请求被上游掐断', () => {
     expect(body.endsWith('最终答案')).toBe(true)
   })
 
+  it('工具调用参数未收全：整轮丢弃并让模型重发', async () => {
+    let attempts = 0
+    class CutToolLlm implements LlmProvider {
+      async *stream(): AsyncIterable<LlmStreamItem> {
+        attempts += 1
+        if (attempts === 1) {
+          yield {
+            type: 'tool_call',
+            tool: 'misc::echo',
+            args: { text: 'never' },
+            callId: 'c1',
+          }
+          yield finish('message_stop', 'incomplete_tool_call')
+          return
+        }
+        yield text('重发完成')
+        yield finish('message_stop', 'end_turn')
+      }
+    }
+    const runner = new AgentRunner(new CutToolLlm())
+    const events: AgentStreamEvent[] = []
+    for await (const e of runner.run({ input: 'hi', signal: new AbortController().signal })) {
+      events.push(e)
+    }
+
+    // The round was replayed instead of failing the run.
+    expect(attempts).toBe(2)
+    // The complete call that preceded the cut is dropped with the round.
+    expect(events.filter((e) => e.type === 'tool_call')).toEqual([])
+    const notices = events.filter((e) => e.type === 'notice')
+    expect(notices[0]).toMatchObject({ message: expect.stringContaining('已整轮丢弃') })
+    expect(events.at(-1)).toMatchObject({ type: 'done' })
+  })
+
   it('401 不重试，直接 error', async () => {
     let attempts = 0
     class UnauthorizedLlm implements LlmProvider {

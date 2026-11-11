@@ -45,6 +45,21 @@ describe('classifyLlmFinish', () => {
     expect(classifyLlmFinish(undefined)).toBe('end')
   })
 
+  it('treats a cut tool call as its own class, whatever else arrived', () => {
+    // The run loop must drop the whole round and ask again — even when complete
+    // calls preceded the cut one, and even when the wire ended cleanly.
+    expect(classifyLlmFinish({ end: 'message_stop', stopReason: 'incomplete_tool_call' })).toBe(
+      'incomplete',
+    )
+    expect(
+      classifyLlmFinish(
+        { end: 'message_stop', stopReason: 'incomplete_tool_call' },
+        { sawToolCalls: true },
+      ),
+    ).toBe('incomplete')
+    expect(classifyLlmFinish({ end: 'eof', stopReason: 'incomplete_tool_call' })).toBe('incomplete')
+  })
+
   it('executes complete tool calls even when the stream closed early', () => {
     // The wire only emits a tool call whose arguments parsed in full; running it
     // is what the model asked for. A `tool_use` claim with no surviving call is

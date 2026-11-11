@@ -3,6 +3,7 @@ import type { AgentEvent } from '../feed/events.js'
 import type { RunParams, CallToolResult, StreamBlock, ToolSurfaceView } from './types.js'
 
 import {
+  classifyLlmFinish,
   isRetryableLlmError,
   resolveLlmRetry,
   type LlmMessage,
@@ -566,6 +567,24 @@ export async function* llmTurn(
   for (const b of held) {
     blocks.push(b)
     yield { type: 'block', block: b }
+  }
+
+  // A tool call still being written when the stream ended spoils the round: a
+  // batch that refers to a call the model never finished is not safe to run.
+  // Drop them all (before the assistant message is recorded, or the next
+  // request would carry tool_calls with no matching results) and let the runner
+  // ask the model to re-issue them.
+  const turnFinishClass = classifyLlmFinish(finishInfo ?? undefined, {
+    sawToolCalls: calls.length > 0,
+  })
+  if (turnFinishClass === 'incomplete') {
+    calls.length = 0
+    const notice: StreamBlock = {
+      kind: 'meta',
+      text: '工具调用参数没有接收完整，本轮工具调用已整轮丢弃、未执行；正在请模型重发。',
+    }
+    blocks.push(notice)
+    yield { type: 'block', block: notice }
   }
 
   if (calls.length > 0 || textAcc.trim()) {

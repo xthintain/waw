@@ -59,6 +59,8 @@ const STREAM_RESUME_PROMPTS = {
   truncated: '上一次输出因达到长度上限被截断。请从中断处继续，不要重复已经写出的内容。',
   paused: '服务端暂停了本轮（pause_turn）。请继续完成当前任务。',
   broken: '上一次流式响应在协议结束标记前中断了。请从中断处继续；如果任务已完成，直接给出结论。',
+  incomplete:
+    '上一轮的工具调用参数没有接收完整，本轮全部工具调用已丢弃、未执行。请重新发起你需要的工具调用，并确保参数是完整的 JSON。',
 } as const
 
 export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncIterable<AgentEvent> {
@@ -254,7 +256,10 @@ async function* runAgentInner(
       const finishClass = classifyLlmFinish(turn.finish, { sawToolCalls: calls.length > 0 })
       const resumable =
         calls.length === 0 &&
-        (finishClass === 'truncated' || finishClass === 'paused' || finishClass === 'broken')
+        (finishClass === 'truncated' ||
+          finishClass === 'paused' ||
+          finishClass === 'broken' ||
+          finishClass === 'incomplete')
       const streamResume = resumable && streamResumes < MAX_STREAM_RESUMES
       if (streamResume) streamResumes += 1
 
@@ -276,7 +281,9 @@ async function* runAgentInner(
                 ? STREAM_RESUME_PROMPTS.truncated
                 : finishClass === 'paused'
                   ? STREAM_RESUME_PROMPTS.paused
-                  : STREAM_RESUME_PROMPTS.broken,
+                  : finishClass === 'incomplete'
+                    ? STREAM_RESUME_PROMPTS.incomplete
+                    : STREAM_RESUME_PROMPTS.broken,
           }
         : runDeps.continuation
           ? await runDeps.continuation.run({

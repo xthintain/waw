@@ -1,6 +1,7 @@
 import { buildAuthHeaders } from '../auth'
 import { prepareMessagesForWire } from '../flatten-tool-history'
 import { buildUpstreamUrl, WireFormatMismatchError } from '../endpoint'
+import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { captureFailedLlmRequest, captureSseResponse } from '../debug/sse-capture'
 import { httpErrorBodyText } from '../limits'
 import { applyReasoningToBody, isLocalOrPrivateLlmHost, isSelfHostedChatPreset } from '../reasoning'
@@ -160,32 +161,31 @@ export async function* parseOpenAiSse(
   let stopReason: string | undefined
 
   /**
-   * Emit accumulated tool calls, refusing a half-received one.
+   * Emit accumulated tool calls, skipping a half-received one.
    *
-   * The old code skipped entries without an id/name, which turned a cut stream
-   * (or a malformed chunk) into "the model asked for nothing" — the same silent
-   * stop this ledger exists to explain. A call whose arguments did not parse is
-   * just as unsafe to execute.
+   * A call whose arguments did not parse must never reach an executor. It is
+   * reported on the finish item instead of thrown: the run loop then discards
+   * the round's calls and asks the model to re-send them, which is recoverable.
    */
-  const emitToolCalls = function* (end: 'done' | 'eof'): Generator<LlmStreamItem> {
+  const emitToolCalls = function* (): Generator<LlmStreamItem, boolean> {
+    let dropped = false
     for (const a of acc.values()) {
-      if (!a.id || !a.name) {
-        throw new Error(
-          `LLM 流在 ${end === 'eof' ? '[DONE] 前' : '[DONE] 时'}结束时工具调用不完整` +
-            `（${a.name || a.id || 'unknown'} 缺少 id 或名称），本轮不会执行残缺的工具调用`,
-        )
+      let parseable = Boolean(a.id && a.name)
+      if (parseable) {
+        try {
+          JSON.parse(a.args || '{}')
+        } catch {
+          parseable = false
+        }
       }
-      try {
-        JSON.parse(a.args || '{}')
-      } catch {
-        throw new Error(
-          `LLM 流在 ${end === 'eof' ? '[DONE] 前' : '[DONE] 时'}结束时工具调用参数没有收全` +
-            `（${a.name}），本轮不会执行残缺的工具调用`,
-        )
+      if (!parseable) {
+        dropped = true
+        continue
       }
       yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
     }
     acc.clear()
+    return dropped
   }
 
   const emitParts = function* (
@@ -219,12 +219,9 @@ export async function* parseOpenAiSse(
         const data = trimmed.slice(5).trim()
         if (data === '[DONE]') {
           yield* flushPending(sawToolCalls ? 'thinking' : 'text')
-          yield* emitToolCalls('done')
-          yield {
-            type: 'finish',
-            end: 'done',
-            ...(stopReason ? { stopReason } : {}),
-          }
+          const dropped = yield* emitToolCalls()
+          const reason = dropped ? INCOMPLETE_TOOL_CALL_REASON : stopReason
+          yield { type: 'finish', end: 'done', ...(reason ? { stopReason: reason } : {}) }
           return
         }
         // Protocol guard: a gateway may answer a chat.completions request with
@@ -268,12 +265,9 @@ export async function* parseOpenAiSse(
     }
     yield* flushPending(sawToolCalls ? 'thinking' : 'text')
     if (signal.aborted) return
-    yield* emitToolCalls('eof')
-    yield {
-      type: 'finish',
-      end: 'eof',
-      ...(stopReason ? { stopReason } : {}),
-    }
+    const dropped = yield* emitToolCalls()
+    const reason = dropped ? INCOMPLETE_TOOL_CALL_REASON : stopReason
+    yield { type: 'finish', end: 'eof', ...(reason ? { stopReason: reason } : {}) }
   } finally {
     releaseReader(reader)
   }

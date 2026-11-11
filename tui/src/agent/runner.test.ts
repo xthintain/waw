@@ -770,6 +770,49 @@ describe('a dropped LLM request is retried', () => {
   })
 })
 
+describe('a tool call cut mid-arguments', () => {
+  it('drops the whole round and asks the model to re-send', async () => {
+    let streams = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        streams += 1
+        if (streams === 1) {
+          yield { type: 'tool_call', tool: 'misc::echo', args: { text: 'never' }, callId: 'c1' }
+          yield { type: 'finish', end: 'message_stop', stopReason: 'incomplete_tool_call' }
+          return
+        }
+        yield { type: 'text', text: '重发完成' }
+        yield { type: 'finish', end: 'message_stop', stopReason: 'end_turn' }
+      },
+    }
+    const deps = { ...buildDeps(), llm }
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+
+    // The model was asked again instead of the run failing.
+    expect(streams).toBe(2)
+    // Nothing was executed: the complete call before the cut went with the round.
+    expect(events.filter((e) => e.type === 'block' && e.block.kind === 'tool')).toEqual([])
+    const meta = events
+      .filter((e) => e.type === 'block' && e.block.kind === 'meta')
+      .map((e) => (e as { block: { text: string } }).block.text)
+    expect(meta.some((t) => t.includes('已整轮丢弃'))).toBe(true)
+    const texts = events
+      .filter((e) => e.type === 'block' && e.block.kind === 'text')
+      .map((e) => (e as { block: { text: string } }).block.text)
+    expect(texts).toContain('重发完成')
+  })
+})
+
 describe('a non-streaming upstream is called out, once', () => {
   // A gateway that buffers the completion and replays it as a single delta looks
   // exactly like a TUI that cannot stream. Say which one it is — but only in the

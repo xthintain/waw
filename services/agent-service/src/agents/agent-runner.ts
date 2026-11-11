@@ -47,6 +47,8 @@ const STREAM_RESUME_PROMPTS = {
   truncated: '上一次输出因达到长度上限被截断。请从中断处继续，不要重复已经写出的内容。',
   paused: '服务端暂停了本轮（pause_turn）。请继续完成当前任务。',
   broken: '上一次流式响应在协议结束标记前中断了。请从中断处继续；如果任务已完成，直接给出结论。',
+  incomplete:
+    '上一轮的工具调用参数没有接收完整，本轮全部工具调用已丢弃、未执行。请重新发起你需要的工具调用，并确保参数是完整的 JSON。',
 } as const
 
 /** HITL 回调：runner 产 human_in_the_loop 后，gateway 收到 hitl_response 调此回调解锁。 */
@@ -368,6 +370,18 @@ export class AgentRunner {
         })
         const terminalReason = finish ? (finish.stopReason ?? finish.end) : undefined
 
+        // 工具调用参数没收全时，整轮调用都不可信（批次里可能互相依赖）：全部丢弃、
+        // 不执行，并请模型重发。留着它们会生成没有 tool_result 的 assistant 消息。
+        if (finishClass === 'incomplete') {
+          toolCalls.length = 0
+          yield {
+            type: 'notice',
+            sessionId,
+            requestId,
+            message: '工具调用参数没有接收完整，本轮工具调用已整轮丢弃、未执行；正在请模型重发。',
+          }
+        }
+
         for (const call of toolCalls) {
           yield {
             type: 'tool_call',
@@ -408,7 +422,10 @@ export class AgentRunner {
           // 协议说这一轮没写完（长度上限、断流、pause_turn）才续跑；正常
           // end_turn / stop / completed 到此结束。次数上限只防坏网关死循环。
           const resumable =
-            finishClass === 'truncated' || finishClass === 'paused' || finishClass === 'broken'
+            finishClass === 'truncated' ||
+            finishClass === 'paused' ||
+            finishClass === 'broken' ||
+            finishClass === 'incomplete'
           if (resumable && streamResumes < MAX_STREAM_RESUMES) {
             streamResumes += 1
             const prompt =
@@ -416,7 +433,9 @@ export class AgentRunner {
                 ? STREAM_RESUME_PROMPTS.truncated
                 : finishClass === 'paused'
                   ? STREAM_RESUME_PROMPTS.paused
-                  : STREAM_RESUME_PROMPTS.broken
+                  : finishClass === 'incomplete'
+                    ? STREAM_RESUME_PROMPTS.incomplete
+                    : STREAM_RESUME_PROMPTS.broken
             log.info(
               {
                 requestId,

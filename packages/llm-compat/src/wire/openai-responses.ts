@@ -1,5 +1,6 @@
 import { buildAuthHeaders } from '../auth'
 import { buildUpstreamUrl } from '../endpoint'
+import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { captureSseResponse } from '../debug/sse-capture'
 import { httpErrorBodyText } from '../limits'
 import { applyReasoningToBody } from '../reasoning'
@@ -308,17 +309,35 @@ export async function* parseResponsesSse(
       }
     }
 
-    // An incomplete response still terminates the protocol, but its tool calls
-    // may be half-written: drop them and let the run loop resume the answer.
+    // A half-written call must never reach an executor. Dropping it (rather
+    // than throwing) is recoverable: the finish item says the round is
+    // incomplete, and the run loop discards its calls and asks again.
+    let droppedIncomplete = false
     if (!incompleteReason) {
       for (const acc of tools.values()) {
+        if (emitted.has(acc.callId)) continue
+        let complete = Boolean(acc.callId && acc.name)
+        if (complete) {
+          try {
+            JSON.parse(acc.args || '{}')
+          } catch {
+            complete = false
+          }
+        }
+        if (!complete) {
+          droppedIncomplete = true
+          continue
+        }
         yield* emitTool(acc)
       }
     }
+    const reason = droppedIncomplete
+      ? INCOMPLETE_TOOL_CALL_REASON
+      : (incompleteReason ?? stopReason)
     yield {
       type: 'finish',
       end: sawTerminal ? 'completed' : 'eof',
-      ...(incompleteReason ? { stopReason: incompleteReason } : stopReason ? { stopReason } : {}),
+      ...(reason ? { stopReason: reason } : {}),
     }
   } finally {
     releaseReader(reader)

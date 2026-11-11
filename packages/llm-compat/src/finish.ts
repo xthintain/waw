@@ -29,6 +29,22 @@ export type LlmFinishClass =
   | 'blocked'
   /** The stream closed before its protocol terminator (cut socket, proxy timeout). */
   | 'broken'
+  /**
+   * A tool call's arguments were still being written when the stream ended.
+   *
+   * The wires report this as a finish marker rather than an error: the run loop
+   * drops the WHOLE round's tool calls (a batch that references a call the model
+   * never finished is not safe to run) and asks the model to re-issue them.
+   */
+  | 'incomplete'
+
+/**
+ * `stopReason` the wires put on a finish item whose tool call was cut.
+ *
+ * A value no provider uses, so it cannot be confused with `max_tokens` or
+ * `tool_calls`; the run loops look for it before anything else.
+ */
+export const INCOMPLETE_TOOL_CALL_REASON = 'incomplete_tool_call'
 
 /** Normalized stop reasons that mean the output budget, not the model, ended the turn. */
 const TRUNCATED = new Set([
@@ -65,10 +81,13 @@ export function classifyLlmFinish(
   finish: Pick<LlmStreamFinish, 'end' | 'stopReason'> | undefined,
   opts: { sawToolCalls?: boolean } = {},
 ): LlmFinishClass {
+  const reason = finish?.stopReason?.trim().toLowerCase()
+  // An incomplete call spoils the round even if other complete calls arrived:
+  // the model was still writing arguments when the stream ended.
+  if (reason === INCOMPLETE_TOOL_CALL_REASON) return 'incomplete'
   if (opts.sawToolCalls) return 'tool_use'
   if (!finish) return 'end'
   if (finish.end === 'eof') return 'broken'
-  const reason = finish.stopReason?.trim().toLowerCase()
   if (!reason) return 'end'
   if (TRUNCATED.has(reason)) return 'truncated'
   if (PAUSED.has(reason)) return 'paused'

@@ -1,6 +1,7 @@
 import { buildAuthHeaders } from '../auth'
 import { prepareMessagesForWire } from '../flatten-tool-history'
 import { buildUpstreamUrl } from '../endpoint'
+import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { captureSseResponse } from '../debug/sse-capture'
 import { MAX_OUTPUT_TOKENS, httpErrorBodyText } from '../limits'
 import { applyReasoningToBody } from '../reasoning'
@@ -226,10 +227,12 @@ export async function* parseAnthropicSse(
   /**
    * Tool calls are only valid once their input JSON is complete.
    *
-   * Flushing a half-received `input_json_delta` would execute a tool with made-up
-   * arguments — worse than failing — so an incomplete accumulator is surfaced as
-   * a truncation error instead of being silently dropped. Dropping was the old
-   * behaviour, and it made a cut stream look exactly like a model that stopped.
+   * A half-received `input_json_delta` must never reach a tool executor. The
+   * old parser threw, which failed the whole run over something the model can
+   * simply be asked to re-send; the other old behaviour (silently dropping it)
+   * made a cut stream look like a model that stopped. So: skip the incomplete
+   * call, report it on the finish item, and let the run loop discard what is
+   * left of the round and ask again.
    */
   const completeTool = (a: ToolAcc): boolean => {
     if (!a.id || !a.name) return false
@@ -241,13 +244,12 @@ export async function* parseAnthropicSse(
     }
   }
 
-  const flushToolCalls = function* (end: 'message_stop' | 'eof'): Generator<LlmStreamItem> {
+  const flushToolCalls = function* (): Generator<LlmStreamItem, boolean> {
+    let dropped = false
     for (const a of toolAcc.values()) {
       if (!completeTool(a)) {
-        throw new Error(
-          `LLM 流在 ${end === 'eof' ? 'message_stop 前' : 'message_stop 时'}结束时工具调用不完整` +
-            `（${a.name || a.id || 'unknown'} 的参数没有收全），本轮不会执行残缺的工具调用`,
-        )
+        dropped = true
+        continue
       }
       yield {
         type: 'tool_call',
@@ -257,13 +259,17 @@ export async function* parseAnthropicSse(
       }
     }
     toolAcc.clear()
+    return dropped
   }
 
-  const finishItem = (): LlmStreamItem => ({
-    type: 'finish',
-    end: sawMessageStop ? 'message_stop' : 'eof',
-    ...(stopReason ? { stopReason } : {}),
-  })
+  const finishItem = (overrideReason?: string): LlmStreamItem => {
+    const reason = overrideReason ?? stopReason
+    return {
+      type: 'finish',
+      end: sawMessageStop ? 'message_stop' : 'eof',
+      ...(reason ? { stopReason: reason } : {}),
+    }
+  }
 
   /**
    * Parse one complete SSE block.
@@ -362,8 +368,8 @@ export async function* parseAnthropicSse(
     if (event === 'message_stop') {
       sawMessageStop = true
       yield* usageItem()
-      yield* flushToolCalls('message_stop')
-      yield finishItem()
+      const dropped = yield* flushToolCalls()
+      yield finishItem(dropped ? INCOMPLETE_TOOL_CALL_REASON : undefined)
     }
   }
 
@@ -389,8 +395,8 @@ export async function* parseAnthropicSse(
     // is usable — so report both instead of dropping them. A half-received call
     // throws above rather than being executed with invented arguments.
     if (!signal.aborted && !sawMessageStop) {
-      yield* flushToolCalls('eof')
-      yield finishItem()
+      const dropped = yield* flushToolCalls()
+      yield finishItem(dropped ? INCOMPLETE_TOOL_CALL_REASON : undefined)
     }
     yield* usageItem()
   } finally {
