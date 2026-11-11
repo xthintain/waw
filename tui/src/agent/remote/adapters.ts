@@ -190,17 +190,30 @@ const applyPatch: Adapter = async (provider, ws, rawArgs, ctx) => {
     const patchPath = `${root.replace(/\/+$/, '') || '/'}/.waw-remote-patch-${id}.patch`
     await provider.writeFile(patchPath, patch, { mkdir: false })
     try {
-      let applied = await provider.exec(
-        `git -C ${shQuote(root)} apply --whitespace=nowarn ${shQuote(patchPath)}`,
-        { cwd: root, signal: ctx.signal },
-      )
-      if (applied.exitCode !== 0) {
-        applied = await provider.exec(
-          `git -C ${shQuote(root)} apply --whitespace=nowarn -p0 ${shQuote(patchPath)}`,
+      const runApply = (extra: string[] = []) =>
+        provider.exec(
+          `git -C ${shQuote(root)} apply --whitespace=nowarn ${extra.join(' ')} ${shQuote(patchPath)}`,
           { cwd: root, signal: ctx.signal },
         )
+      const first = await runApply()
+      let applied = first
+      let output = [first.stdout.trim(), first.stderr.trim()].filter(Boolean).join('\n')
+      // A patch that names files without the `a/` / `b/` prefix is parsed by
+      // `-p1` as a path with no name; retry at `-p0` for exactly that failure.
+      // A patch that simply does not apply is not a level problem — retrying it
+      // would replace the useful reason ("patch does not apply") with a
+      // misleading "b/file: No such file or directory".
+      if (first.exitCode !== 0 && /no such file or directory/i.test(output)) {
+        const retry = await runApply(['-p0'])
+        applied = retry
+        output = [
+          first.stderr.trim() || first.stdout.trim(),
+          retry.stdout.trim(),
+          retry.stderr.trim(),
+        ]
+          .filter(Boolean)
+          .join('\n')
       }
-      const output = [applied.stdout.trim(), applied.stderr.trim()].filter(Boolean).join('\n')
       if (applied.exitCode !== 0) {
         if (/no valid patches in input/i.test(output) && /^\*\*\*/m.test(patch)) {
           return await applyCodex()
