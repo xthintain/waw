@@ -25,7 +25,7 @@ export function taskDefinition(): ToolDefinition {
     category: 'cmd',
     description:
       '后台任务管理。桌面端 shell 调用有前台等待预算（默认 2 分钟）：到点进程不杀，自动转入后台任务并立即返回 taskId，结束后自动通知本会话（空闲则唤醒一轮，正忙则排队）。' +
-      'action=start 直接把长命令挂到后台（不等待）；list 列出本会话任务；status 查状态；output 读输出尾部；wait 等待结束（上限 50s）并返回输出；kill 终止。' +
+      'action=start 直接把长命令挂到后台（不等待）；list 列出本会话任务；status 查状态；output 读输出尾部；wait 等待结束（单次上限 50s，且一轮内累计等待有限，用完立即返回——不要轮询）；kill 终止。' +
       '宿主进程退出会一并终止这些任务；重启后旧任务记为 lost，不会复活。',
     inputSchema: {
       type: 'object',
@@ -50,7 +50,8 @@ export function taskDefinition(): ToolDefinition {
       required: [],
     },
     usage:
-      '后台任务：构建/测试/安装/部署/巡检等长命令用 action=start 挂起后继续别的工作，结束会自动通知；用 output/wait 取结果，kill 终止。' +
+      '后台任务：构建/测试/安装/部署/巡检等长命令用 action=start 挂起后继续别的工作，结束会自动通知；用 output 看进度、kill 终止。' +
+      'wait 只用于几秒内会结束的任务；长任务不要用 wait 连续轮询占住本轮——结束会自动唤醒，到时再读 output。' +
       '不要用 shell::exec 的大 timeoutMs 在前台等——timeoutMs 只是等待上限，超过前台预算照样转后台。' +
       'shell::exec 超预算也会自动转后台并给出 taskId。远端会话里任务在远端主机上运行。',
     source: 'builtin',
@@ -70,7 +71,47 @@ type CallTool = (
   },
 ) => Promise<CallToolResult>
 
-export function taskHandler(tasks: TaskRegistry, callTool: CallTool): ToolHandler {
+export interface TaskToolOptions {
+  /**
+   * How long one run may spend blocked in `wait`, across all its calls.
+   *
+   * Background tasks exist so a conversation can keep moving. `wait` is only
+   * for a task expected to settle within seconds; observed sessions turned it
+   * into a polling loop (four 50 s waits in a row) that held the turn for the
+   * whole life of the task — the blocking the foreground budget removed, just
+   * through another tool. Once this budget is spent, `wait` answers at once and
+   * the run ends; the task's own wake brings the result back.
+   */
+  waitTotalMs?: number
+}
+
+export function taskHandler(
+  tasks: TaskRegistry,
+  callTool: CallTool,
+  options: TaskToolOptions = {},
+): ToolHandler {
+  const waitTotalMs = Math.max(0, options.waitTotalMs ?? MAX_WAIT_MS)
+  // Spent per run, not per task: three tasks waited one after another block the
+  // conversation exactly as much as three waits on the same task.
+  const waitedByRun = new Map<string, number>()
+
+  function runKey(ctx: ToolContext): string {
+    return ctx.requestId || ctx.sessionId || 'anonymous'
+  }
+
+  function spendWait(ctx: ToolContext, ms: number): number {
+    const key = runKey(ctx)
+    const total = (waitedByRun.get(key) ?? 0) + ms
+    waitedByRun.set(key, total)
+    // A run leaves its entry behind; bound the map rather than leaking one
+    // entry per run for the lifetime of the host process.
+    if (waitedByRun.size > 500) {
+      const oldest = waitedByRun.keys().next().value
+      if (oldest !== undefined && oldest !== key) waitedByRun.delete(oldest)
+    }
+    return total
+  }
+
   return async (args: Record<string, unknown>, ctx: ToolContext): Promise<CallToolResult> => {
     const action = String(args.action ?? 'list').trim() || 'list'
     switch (action) {
@@ -96,12 +137,30 @@ export function taskHandler(tasks: TaskRegistry, callTool: CallTool): ToolHandle
         )
       case 'wait':
         return withTask(tasks, args, async (task) => {
-          const budget = waitBudget(args.waitMs)
-          const settled = await waitForSettle(task.id, tasks, budget, ctx.signal)
+          const spent = waitedByRun.get(runKey(ctx)) ?? 0
+          const remaining = Math.max(0, waitTotalMs - spent)
+          // An exhausted run still gets an answer, immediately: the task's own
+          // wake delivers the result once the assistant yields the turn.
+          const budget = remaining > 0 ? Math.min(waitBudget(args.waitMs), remaining) : 0
+          // A task that settled between calls is reported as settled even when
+          // this run has no wait budget left; only an unfinished one can be
+          // "still running".
+          const running = (tasks.get(task.id)?.status ?? task.status) === 'running'
+          const settled = running
+            ? remaining > 0 && budget > 0
+              ? await waitForSettle(task.id, tasks, budget, ctx.signal)
+              : false
+            : true
+          spendWait(ctx, budget)
           const current = tasks.get(task.id) ?? task
           if (current.status !== 'running') tasks.markDelivered(current.id)
           const tail = await readOutput(tasks, current, 'wait', byteBudget(args.maxBytes))
-          return jsonResult({ ...parseJson(tail), settled, waitMs: budget })
+          return jsonResult({
+            ...parseJson(tail),
+            settled,
+            waitMs: budget,
+            ...(settled ? {} : { hint: waitHint(remaining - budget <= 0) }),
+          })
         })
       case 'kill': {
         const id = String(args.taskId ?? '').trim()
@@ -228,6 +287,18 @@ function summarize(task: TaskSummary) {
     logTruncated: task.logTruncated,
     ...(task.error ? { error: task.error } : {}),
   }
+}
+
+/**
+ * What the model should do after a wait that did not settle.
+ *
+ * An exhausted budget is a hard stop, not advice: further waits return at once,
+ * so the only useful move is to finish the turn and let the wake resume it.
+ */
+function waitHint(exhausted: boolean): string {
+  return exhausted
+    ? '本轮等待额度已用完：之后再 wait 会立即返回，不要继续轮询。结束本轮，任务结束会自动唤醒本会话。'
+    : '任务仍在运行，不要连续 wait 占住本轮；结束本轮等自动唤醒，或用 cmd::task action=output 查看进度。'
 }
 
 function byteBudget(value: unknown): number {
