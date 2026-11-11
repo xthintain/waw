@@ -51,6 +51,7 @@ export const shellExecDefinition: ToolDefinition = {
   },
   source: 'builtin',
   scope: 'workspace',
+  remoteHandler: true,
   category: 'shell',
   backgroundable: true,
   usage:

@@ -7,18 +7,19 @@
  * prompt pointer; the files stay where they are.
  *
  * ROOT: spec files are project content, so every call resolves the conversation's
- * own LOCAL root (`localRootFor`). The host's start directory is only the fallback
- * for a conversation that never bound a project — it used to be the only root,
- * which wrote specs into the program's own checkout while the model worked in a
- * different (or remote) repository. A remote binding is refused rather than
- * silently written to the wrong machine.
+ * own root — `localRootFor` locally, the bound remote workspace when there is
+ * one. The host's start directory is only the fallback for a conversation that
+ * never bound a project; it used to be the only root, which wrote specs into the
+ * program's own checkout while the model worked in a different repository.
  */
 import type { TemplateRow } from '@waw/plan-core'
 import { getRemoteWorkspace, localRootFor } from '../../agent/session-workspace.js'
+import { remoteToolRouting } from '../../agent/remote/routing.js'
 import type { ToolContext, ToolDefinition, ToolHandler } from '../../agent/types.js'
 import type { BundledPlugin } from '../../plugin/bundled.js'
 import { readSkillFile } from '../../plugin-hub/skill-book/read.js'
 import { registerTools } from '../register-tools.js'
+import { remoteSpecIo, type SpecIo } from './io.js'
 import { SPEC_PLAN_STEPS } from './plan-steps.js'
 import { createSpecService, type SpecService } from './service.js'
 import { SPEC_TOOL_NAMES, specTools } from './tools.js'
@@ -45,11 +46,12 @@ export const specPlugin: BundledPlugin = {
   summary: '规格工作流（spec-kit）：一能力一工具，自带方法书',
   factory(api, host) {
     const services = new Map<string, SpecService>()
-    const serviceForRoot = (root: string): SpecService => {
-      const cached = services.get(root)
+    const serviceForRoot = (root: string, io: SpecIo | undefined, kind: string): SpecService => {
+      const key = `${kind}:${root}`
+      const cached = services.get(key)
       if (cached) return cached
-      const created = createSpecService(root)
-      services.set(root, created)
+      const created = io ? createSpecService(root, io) : createSpecService(root)
+      services.set(key, created)
       return created
     }
 
@@ -58,14 +60,25 @@ export const specPlugin: BundledPlugin = {
     ): { ok: true; service: SpecService } | { ok: false; error: string } {
       const remote = getRemoteWorkspace(ctx.sessionId)
       if (remote) {
+        const primitives = remoteToolRouting.workspacePort(ctx.sessionId)
+        if (!primitives) {
+          return {
+            ok: false,
+            error: `当前会话绑定 ssh://${remote.sshHost}${remote.root}，但远端传输没有安装（remote-bridge 插件缺失）。spec 文件没有读写；不要改用本机目录。`,
+          }
+        }
         return {
-          ok: false,
-          error: `spec 只作用于本地工作区；当前会话绑定 ssh://${remote.sshHost}${remote.root}。请在本地工作区操作，或由用户解除远端绑定。`,
+          ok: true,
+          service: serviceForRoot(remote.root, remoteSpecIo(primitives, remote.root), 'remote'),
         }
       }
       return {
         ok: true,
-        service: serviceForRoot(localRootFor(ctx.sessionId, host.paths.workspaceRoot)),
+        service: serviceForRoot(
+          localRootFor(ctx.sessionId, host.paths.workspaceRoot),
+          undefined,
+          'local',
+        ),
       }
     }
 
@@ -83,7 +96,7 @@ export const specPlugin: BundledPlugin = {
         '规格工作流：specs/<NNN>-<slug>/ 产物与索引，按能力分工具并自动带方法书。关掉只隐藏工具与提示；已有文件保留。',
       owns: { tools: [...SPEC_TOOL_NAMES], promptSections: ['spec'] },
       api: {
-        forRoot: serviceForRoot,
+        forRoot: (root: string) => serviceForRoot(root, undefined, 'local'),
         planSteps: () => SPEC_PLAN_STEPS,
       } satisfies SpecModuleApi,
     })
@@ -92,11 +105,15 @@ export const specPlugin: BundledPlugin = {
       throw new Error(`spec prompt section could not be installed: ${prompt.reason ?? 'unknown'}`)
     }
     // Spec artifacts live in the conversation's workspace, so the tools are
-    // workspace-scoped: a remote-bound session gets them hidden (there is no
-    // remote implementation) instead of them writing into a local lookalike.
+    // workspace-scoped. The service reads and writes through `remoteSpecIo` when
+    // the conversation is bound to a remote host, so a remote session gets the
+    // same capability instead of writing into a local lookalike.
     const tools = specTools({ serviceFor, method }).map(
       ([definition, handler]) =>
-        [{ ...definition, scope: 'workspace' as const }, handler] as [ToolDefinition, ToolHandler],
+        [{ ...definition, scope: 'workspace' as const, remoteHandler: true as const }, handler] as [
+          ToolDefinition,
+          ToolHandler,
+        ],
     )
     const registered = registerTools(host, tools)
     if (!registered.ok) {

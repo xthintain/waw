@@ -55,6 +55,7 @@ export function taskDefinition(): ToolDefinition {
       'shell::exec 超预算也会自动转后台并给出 taskId。远端会话里任务在远端主机上运行。',
     source: 'builtin',
     scope: 'workspace',
+    remoteHandler: true,
   }
 }
 

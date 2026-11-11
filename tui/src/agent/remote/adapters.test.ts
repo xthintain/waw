@@ -100,4 +100,26 @@ describe('remote cmd::apply_patch', () => {
     expect(applies).toHaveLength(2)
     expect(applies[1]).toContain('-p0')
   })
+
+  it('keeps workspace::read_image available on a remote host', async () => {
+    const { primitives } = provider([])
+    primitives.stat = async (path) => ({
+      path,
+      size: 2048,
+      isDir: false,
+      mode: '-rw-r--r--',
+      modTime: '2026-01-01T00:00:00Z',
+    })
+    setSessionWorkspace('remote-session', { kind: 'remote', sshHost: 'h', root: '/data/ws' })
+    remoteToolRouting.install({ bind: () => primitives })
+
+    const result = await remoteToolRouting.call('workspace::read_image', { path: 'a.png' }, ctx())
+    // Desktop has no OCR model locally either: both sides inspect the file and
+    // say so. The point is the tool is not silently missing from the surface.
+    expect(result.isError).toBe(true)
+    const text = textOf(result)
+    expect(text).toContain('no vision OCR service')
+    expect(text).toContain('"bytes": 2048')
+    expect(text).toContain('image/png')
+  })
 })

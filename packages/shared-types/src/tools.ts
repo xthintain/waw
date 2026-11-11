@@ -21,6 +21,11 @@ export interface ToolDefinition {
    * 必须经 remote agent 执行，不能在本机回落）；缺省 `host`。
    */
   scope?: 'host' | 'workspace'
+  /**
+   * `scope: 'workspace'` 且由工具自己的 handler 完成远端路由（shell 策略/审批、
+   * 委托 shell 的任务、spec 文件 IO）；内核路由器不拦截该调用。
+   */
+  remoteHandler?: true
 }
 
 /** 工具目录条目（GET /tools/catalog）：前端按此建字典，避免硬编码工具名/分类。 */

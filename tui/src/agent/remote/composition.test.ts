@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { AppConfig } from '../../config/index.js'
 import { createComposition } from '../composition.js'
 import { clearSessionWorkspaces, setSessionWorkspace } from '../session-workspace.js'
+import { isOnDemandDesktopTool } from '../tools/desktop/on-demand-policy.js'
 import { remoteToolRouting, type RemotePrimitives } from './routing.js'
 
 function cfg(): AppConfig {
@@ -63,6 +64,10 @@ function primitives(): RemotePrimitives {
   }
 }
 
+function text(value: string) {
+  return { content: [{ type: 'text' as const, text: value }] }
+}
+
 function advertised(
   composition: ReturnType<typeof createComposition>,
   sessionId?: string,
@@ -85,10 +90,9 @@ describe('remote advertise filter', () => {
     // Adapter-backed: offered, and the router sends it to the remote host.
     expect(remote).toContain('fs::read_file')
     expect(remote).toContain('cmd::apply_patch')
-    // A workspace tool with no adapter (OCR runs through a local model) is not
-    // offered: it would only ever refuse, costing a turn.
-    expect(remote).not.toContain('workspace::read_image')
-
+    // read_image inspects the remote file through `stat` even though desktop has
+    // no OCR model; hiding it would make the surface differ for no benefit.
+    expect(remote).toContain('workspace::read_image')
     // A local conversation keeps the full surface…
     expect(advertised(composition, 's-local')).toContain('workspace::read_image')
     // …and the registry itself is untouched, so `/tools` still lists it.
@@ -116,5 +120,50 @@ describe('remote advertise filter', () => {
     expect(remote).toContain('misc::echo')
     // Still registered: the refusal comes from the router, not from absence.
     expect(composition.registry.get('fs::read_file')).toBeDefined()
+  })
+
+  it('offers exactly the local tool set once the same packs are loaded', () => {
+    // The promise to the user is not "most tools": a remote conversation must
+    // advertise the same names as a local one. Anything that fails this test
+    // needs a remote adapter or `remoteHandler` before it may be workspace-scoped.
+    const composition = createComposition(cfg(), { mode: 'desktop' })
+    setSessionWorkspace('s-remote', { kind: 'remote', sshHost: 'h', root: '/data/ws' })
+    remoteToolRouting.install({
+      bind: () => primitives(),
+      extras: { names: ['code::map', 'code::syntax'], call: async () => text('ok') },
+    })
+
+    const packs = composition.registry
+      .list()
+      .filter((definition) => isOnDemandDesktopTool(definition.name))
+      .map((definition) => definition.name)
+    composition.surface.advertise(packs)
+
+    expect(advertised(composition, 's-remote')).toEqual(advertised(composition, 's-local'))
+    expect(advertised(composition, 's-remote').length).toBe(composition.registry.list().length)
+  })
+
+  it('keeps MCP/plugin tools in the remote list — their server is not the workspace', async () => {
+    const composition = createComposition(cfg(), { mode: 'desktop' })
+    const registered = composition.plugins.registerLocalTool(
+      'mcp-demo',
+      'demo',
+      { name: 'demo::echo', description: 'demo tool' },
+      async () => text('ok'),
+    )
+    expect(registered.ok).toBe(true)
+    const loaded = await composition.plugins.load(['demo::echo'])
+    expect(loaded.loaded.map((tool) => tool.name)).toEqual(['demo::echo'])
+
+    setSessionWorkspace('s-remote', { kind: 'remote', sshHost: 'h', root: '/data/ws' })
+    remoteToolRouting.install({
+      bind: () => primitives(),
+      extras: { names: ['code::map', 'code::syntax'], call: async () => text('ok') },
+    })
+
+    // An external tool has no `scope`: the host runs the server, so the tool is
+    // available on both sides of the binding, exactly as it is before loading.
+    expect(advertised(composition, 's-remote')).toContain('demo::echo')
+    expect(advertised(composition, 's-local')).toContain('demo::echo')
   })
 })

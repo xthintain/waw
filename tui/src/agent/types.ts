@@ -39,6 +39,15 @@ export interface ToolDefinition {
    * ran on the WRONG MACHINE without anyone noticing.
    */
   scope?: 'host' | 'workspace'
+  /**
+   * The handler itself knows how to reach a bound remote workspace.
+   *
+   * `scope: 'workspace'` normally means "the router executes this through an
+   * adapter". A handler that owns that routing (shell policy/approval, a task
+   * that delegates to shell, spec IO) declares this instead, so the router
+   * leaves the call alone while availability still follows the transport.
+   */
+  remoteHandler?: true
 }
 
 /** One file this run wrote: display path plus counted line delta. */

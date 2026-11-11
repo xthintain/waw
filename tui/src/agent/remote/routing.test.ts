@@ -71,8 +71,10 @@ describe('remote tool routing', () => {
     // shell::exec keeps its own handler (policy + approval) but is remote-capable.
     expect(remoteToolRouting.supports('shell::exec')).toBe(true)
     expect(remoteToolRouting.supports('cmd::task')).toBe(true)
-    // No adapter, no provider extra: it must not be offered remotely.
-    expect(remoteToolRouting.supports('workspace::read_image')).toBe(false)
+    // Adapter-backed too: it inspects the file through `stat` even without OCR.
+    expect(remoteToolRouting.supports('workspace::read_image')).toBe(true)
+    // spec::* declare `remoteHandler`: their own handler builds a remote SpecIo,
+    // so the router must not claim them even though they are remote-capable.
     expect(remoteToolRouting.supports('spec::index')).toBe(false)
   })
 
@@ -119,10 +121,14 @@ describe('remote tool routing', () => {
   })
 
   it('says which tool has no remote implementation', async () => {
+    // Every registered workspace tool now has an adapter or its own remote
+    // handler, so the refusal path is exercised with an unadapted name: this is
+    // the guard against a new workspace tool silently running against a local
+    // lookalike.
     setSessionWorkspace('remote-session', { kind: 'remote', sshHost: 'h', root: '/data/ws' })
     remoteToolRouting.install({ bind: () => primitives() })
-    const result = await remoteToolRouting.call('workspace::read_image', { path: 'a.png' }, ctx())
+    const result = await remoteToolRouting.call('workspace::unadapted', {}, ctx())
     expect(result.isError).toBe(true)
-    expect(textOf(result)).toContain('workspace::read_image')
+    expect(textOf(result)).toContain('该工具没有远端实现')
   })
 })

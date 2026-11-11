@@ -236,6 +236,44 @@ const applyPatch: Adapter = async (provider, ws, rawArgs, ctx) => {
   }
 }
 
+function mimeOf(path: string): string {
+  const ext = path.split('.').pop()?.toLowerCase() ?? 'png'
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg'
+  if (ext === 'gif') return 'image/gif'
+  if (ext === 'webp') return 'image/webp'
+  return 'image/png'
+}
+
+/**
+ * `workspace::read_image` on a remote host.
+ *
+ * Desktop OCR is a host service with no model wired in, so the local handler
+ * only inspects the file and explains that. Remotely we can still report the
+ * real path, size and mime instead of hiding the tool from the conversation.
+ */
+const readImage: Adapter = async (provider, ws, args) => {
+  const target = String(args.path ?? '')
+  if (!target) return jsonResult({ error: 'path required' }, true)
+  const resolved = resolve(ws, target)
+  if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
+  try {
+    const st = await provider.stat(resolved.path)
+    if (st.isDir) return jsonResult({ error: `不是文件：${resolved.path}` }, true)
+    return jsonResult(
+      {
+        error: 'desktop has no vision OCR service',
+        path: resolved.path,
+        bytes: st.size,
+        mime: mimeOf(resolved.path),
+        hint: 'desktop 未内嵌 OCR 模型；请直接查看图片，或在本机用可用 OCR 工具处理后写入文本文件。',
+      },
+      true,
+    )
+  } catch (err) {
+    return jsonResult({ error: errText(err), path: resolved.path }, true)
+  }
+}
+
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
@@ -250,4 +288,5 @@ export const remoteAdapters: Record<string, Adapter> = {
   'fs::remove': remove,
   'fs::move': move,
   'cmd::apply_patch': applyPatch,
+  'workspace::read_image': readImage,
 }

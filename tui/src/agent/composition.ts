@@ -467,9 +467,9 @@ export function createComposition(
       if (!getRemoteWorkspace(call.ctx.sessionId)) return next(call)
       const definition = call.definition
       if (definition?.scope !== 'workspace') return next(call)
-      // shell::exec must keep the shell policy/HITL, and cmd::task delegates to
-      // it; both are remote-aware in their own handlers.
-      if (COMPOSED_REMOTE_TOOLS.has(definition.name)) return next(call)
+      // shell::exec must keep the shell policy/HITL, cmd::task delegates to it,
+      // and spec tools do their own file IO; all declare `remoteHandler`.
+      if (definition.remoteHandler || COMPOSED_REMOTE_TOOLS.has(definition.name)) return next(call)
       return remoteToolRouting.call(definition.name, call.args, call.ctx)
     },
   })
@@ -486,7 +486,9 @@ export function createComposition(
     if (!getRemoteWorkspace(sessionId)) return true
     const definition = registry.get(name)?.definition
     if (definition?.scope !== 'workspace') return true
-    if (COMPOSED_REMOTE_TOOLS.has(name)) return remoteToolRouting.current() !== null
+    if (definition.remoteHandler || COMPOSED_REMOTE_TOOLS.has(name)) {
+      return remoteToolRouting.current() !== null
+    }
     return remoteToolRouting.supports(name)
   }
 
