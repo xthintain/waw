@@ -9,6 +9,9 @@ import { platformName, resolveShellTarget, shellHint, type ShellTarget } from '.
 import type { CallToolResult, ToolContext, ToolHandler, ToolDefinition } from '../types.js'
 import type { ToolRegistry } from '../tool-registry.js'
 import { execShellWithBudget, type ShellTaskRuntime } from './shell-budget.js'
+import { getRemoteWorkspace } from '../session-workspace.js'
+import { remoteToolRouting } from '../remote/routing.js'
+import { remoteRoots, resolveRemotePath } from '../remote/paths.js'
 
 export const SHELL_EXEC_TOOL = 'shell::exec'
 
@@ -47,6 +50,7 @@ export const shellExecDefinition: ToolDefinition = {
     required: ['command'],
   },
   source: 'builtin',
+  scope: 'workspace',
   category: 'shell',
   backgroundable: true,
   usage:
@@ -92,13 +96,35 @@ export function createShellExecHandler(
       return { content: [{ type: 'text', text: decision.reason }], isError: true }
     }
 
+    // A remote-bound conversation runs this command on the OTHER host. The
+    // router does not intercept shell::exec (that would bypass the policy and
+    // approval above), so the handler hands the provider in itself.
+    const bound = getRemoteWorkspace(ctx.sessionId)
+    const remote = bound ? remoteToolRouting.workspacePort(ctx.sessionId) : null
+    if (bound && !remote) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `当前会话绑定远端工作区 ssh://${bound.sshHost}${bound.root}，但远端传输没有安装（桌面桥接插件缺失）。命令没有执行；不要改用本机 shell。`,
+          },
+        ],
+        isError: true,
+      }
+    }
+
     // A cwd the caller asked for but did not get is an ERROR, not a fallback. Silently
     // running in the workspace root instead is the kind of wrong that reads as right:
     // the command succeeds, the model believes it ran where it asked, and every path
     // it derives from that is now off by one directory.
     let cwd = ctx.workspaceRoot
     if (args.cwd) {
-      const resolved = resolvePathAgainstRoots(ctx.workspaceRoot, String(args.cwd))
+      // Remote paths are POSIX on the other host; resolving them with the local
+      // platform's path module would turn /data/ws into C:\data\ws on Windows.
+      const resolved =
+        bound && remote
+          ? resolveRemotePath(remoteRoots(bound.root), String(args.cwd))
+          : resolvePathAgainstRoots(ctx.workspaceRoot, String(args.cwd))
       if (!resolved.ok) {
         return {
           content: [
@@ -122,6 +148,7 @@ export function createShellExecHandler(
         signal: ctx.signal,
         ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
         shell: target,
+        ...(remote ? { remote } : {}),
       },
       runtime,
     )

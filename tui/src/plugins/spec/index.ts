@@ -15,7 +15,7 @@
  */
 import type { TemplateRow } from '@waw/plan-core'
 import { getRemoteWorkspace, localRootFor } from '../../agent/session-workspace.js'
-import type { ToolContext } from '../../agent/types.js'
+import type { ToolContext, ToolDefinition, ToolHandler } from '../../agent/types.js'
 import type { BundledPlugin } from '../../plugin/bundled.js'
 import { readSkillFile } from '../../plugin-hub/skill-book/read.js'
 import { registerTools } from '../register-tools.js'
@@ -91,7 +91,14 @@ export const specPlugin: BundledPlugin = {
     if (!prompt.ok) {
       throw new Error(`spec prompt section could not be installed: ${prompt.reason ?? 'unknown'}`)
     }
-    const registered = registerTools(host, specTools({ serviceFor, method }))
+    // Spec artifacts live in the conversation's workspace, so the tools are
+    // workspace-scoped: a remote-bound session gets them hidden (there is no
+    // remote implementation) instead of them writing into a local lookalike.
+    const tools = specTools({ serviceFor, method }).map(
+      ([definition, handler]) =>
+        [{ ...definition, scope: 'workspace' as const }, handler] as [ToolDefinition, ToolHandler],
+    )
+    const registered = registerTools(host, tools)
     if (!registered.ok) {
       throw new Error(`spec tools could not be registered: ${registered.reason ?? 'unknown'}`)
     }

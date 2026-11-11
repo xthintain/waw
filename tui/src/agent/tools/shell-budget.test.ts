@@ -156,6 +156,62 @@ describe('execShellWithBudget', () => {
   )
 
   posix(
+    'a background command on a remote host becomes a task, not a local process',
+    async () => {
+      // The user's long build lives on the remote machine; the task panel,
+      // wake notice and cmd::task must treat it exactly like a local one.
+      const rt = await runtime(60_000)
+      let polls = 0
+      const remote = {
+        startJob: async () => ({ jobId: 'job-1', pid: 99 }),
+        jobOutput: async () => {
+          polls += 1
+          return polls === 1
+            ? {
+                stdout: 'building\n',
+                stderr: '',
+                outNext: 9,
+                errNext: 0,
+                state: 'running' as const,
+                exitCode: 0,
+              }
+            : {
+                stdout: 'done\n',
+                stderr: '',
+                outNext: 14,
+                errNext: 0,
+                state: 'done' as const,
+                exitCode: 0,
+              }
+        },
+        jobKill: async () => {},
+      }
+      const { execution, isError } = await execShellWithBudget(
+        {
+          command: 'npm run build',
+          cwd: '/data/ws',
+          signal: new AbortController().signal,
+          sessionId: 's1',
+          background: true,
+          remote,
+        },
+        rt,
+      )
+      expect(isError).toBe(false)
+      expect(execution.task?.status).toBe('running')
+      expect(execution.foregroundMs).toBe(0)
+      const id = execution.task!.id
+      expect(rt.tasks.get(id)?.command).toBe('npm run build')
+      await until(() => rt.tasks.get(id)?.status === 'done')
+      expect(rt.tasks.get(id)?.exitCode).toBe(0)
+      const out = await rt.tasks.output(id)
+      expect(out?.stdout).toContain('building')
+      expect(out?.stdout).toContain('done')
+    },
+    20_000,
+  )
+
+  posix(
     'without a runtime the timeout still kills',
     async () => {
       const { execution, isError } = await execShellWithBudget({

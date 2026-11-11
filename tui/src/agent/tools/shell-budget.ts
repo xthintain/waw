@@ -4,10 +4,17 @@
 // shell::exec implementations (the plain built-in and the desktop one that wraps
 // it to inject a proxy). Giving only one of them a budget is how a proxy-enabled
 // session would quietly go back to blocking a conversation for twenty minutes.
-import { spawnShellJob, runShell, isWatchCommand, DEFAULT_MAX_OUTPUT } from '../run-shell.js'
+import {
+  spawnShellJob,
+  runShell,
+  isWatchCommand,
+  DEFAULT_MAX_OUTPUT,
+  type ShellJob,
+} from '../run-shell.js'
 import { resolveShellTarget, type ShellTarget } from '../shell-target.js'
 import type { TaskRegistry, TaskStatus } from '../task-registry.js'
 import { getParallelBridge } from '../parallel-bridge.js'
+import { RemoteShellJob, type RemoteJobPort } from '../remote/remote-job.js'
 
 /** A command that never exits still has to hand back its startup output. */
 const WATCH_FOREGROUND_MS = 5_000
@@ -31,6 +38,17 @@ export interface ShellBudgetRequest {
   notify?: boolean
   env?: Record<string, string>
   shell?: ShellTarget
+  /**
+   * Run this command on the remote host instead of here.
+   *
+   * The job is the remote agent's detached command; everything downstream —
+   * budget race, adoption, wake, kill — stays the local task machinery.
+   */
+  remote?: RemoteShellRuntime
+}
+
+export interface RemoteShellRuntime extends RemoteJobPort {
+  startJob(command: string, opts: { cwd: string }): Promise<{ jobId: string; pid?: number }>
 }
 
 export interface ShellTaskMark {
@@ -116,17 +134,37 @@ async function execShellLocked(
   }
 
   const budget = foregroundBudget(request, target, runtime.foregroundMs)
-  const job = spawnShellJob({
-    command: request.command,
-    cwd: request.cwd,
-    signal: request.signal,
-    // The budget belongs to this function: a second timer inside the job would
-    // be a second, differently-worded answer to "what happens at the deadline".
-    onDeadline: 'none',
-    maxOutputBytes: DEFAULT_MAX_OUTPUT,
-    ...(env ? { env } : {}),
-    shell: target,
-  })
+  let job: ShellJob
+  if (request.remote) {
+    try {
+      const started = await request.remote.startJob(request.command, { cwd: request.cwd })
+      job = new RemoteShellJob(request.remote, started, { signal: request.signal })
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      return {
+        execution: {
+          exitCode: null,
+          timedOut: false,
+          truncated: false,
+          stdout: '',
+          stderr: `远端命令没有启动：${message}`,
+        },
+        isError: true,
+      }
+    }
+  } else {
+    job = spawnShellJob({
+      command: request.command,
+      cwd: request.cwd,
+      signal: request.signal,
+      // The budget belongs to this function: a second timer inside the job would
+      // be a second, differently-worded answer to "what happens at the deadline".
+      onDeadline: 'none',
+      maxOutputBytes: DEFAULT_MAX_OUTPUT,
+      ...(env ? { env } : {}),
+      shell: target,
+    })
+  }
 
   // An explicit background call must not be killable by the run's interrupt:
   // the user asked for it to survive the turn. Detaching before the race also
@@ -190,7 +228,7 @@ function foregroundBudget(
 async function adoptTask(
   request: ShellBudgetRequest,
   runtime: ShellTaskRuntime,
-  job: ReturnType<typeof spawnShellJob>,
+  job: ShellJob,
   command: string,
   cwd: string,
   budget: number,

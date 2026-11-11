@@ -26,6 +26,19 @@ export interface ToolDefinition {
    * today; the field exists so the next one does not need a protocol change.
    */
   backgroundable?: boolean
+  /**
+   * Which machine this tool's effects belong on.
+   *
+   * `workspace` means "the machine that holds the conversation's workspace": a
+   * remote-bound session must execute it through the remote agent, never here.
+   * The default is `host` — a tool that touches session state, the LLM hub, the
+   * plugin store or the user's own browser is not made remote-safe by accident.
+   *
+   * This is the declaration the router reads. Before it existed, remote support
+   * was a hardcoded name set inside one desktop plugin, so a new fs-like tool
+   * ran on the WRONG MACHINE without anyone noticing.
+   */
+  scope?: 'host' | 'workspace'
 }
 
 /** One file this run wrote: display path plus counted line delta. */

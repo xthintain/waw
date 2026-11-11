@@ -25,8 +25,10 @@ const REMOTE_BIN_REL =
  * Minimum worker protocol. Older remotes are reinstalled on first use.
  * 4: daemon lifecycle (no worker while the control plane is down; 30m idle
  * reclaim) — bumping also refreshes the binary that hosts the daemon.
+ * 5: background jobs (`job_*`) + capability list in `ping`; `mkdir`/`move`
+ * removed in favour of `exec`.
  */
-export const REQUIRED_PROTOCOL_VERSION = 4
+export const REQUIRED_PROTOCOL_VERSION = 5
 
 /** @type {Map<string, { key: string, child: import('node:child_process').ChildProcess, rpc: RemoteRpcClient, workspace: string, sshHost: string }>} */
 const pool = new Map()

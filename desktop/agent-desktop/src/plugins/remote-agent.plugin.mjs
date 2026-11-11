@@ -218,8 +218,16 @@ export default async function remoteAgent(api) {
 
   if (caps.modules) {
     const href = new URL('./remote-exec.mjs', import.meta.url).href
-    const { installRemoteExec } = await import(/* @vite-ignore */ href)
-    teardowns.push(installRemoteExec(api))
+    const { createRemoteProvider, disposeRemoteExec } = await import(/* @vite-ignore */ href)
+    // The router and the adapter table live in the kernel now; this plugin only
+    // supplies the SSH transport. Installing it through the `remote` module
+    // keeps the two halves of "remote" switchable together.
+    const remoteModule = api.modules.get('remote')
+    if (!remoteModule?.routing) {
+      throw new Error('remote module is not loaded; cannot install the SSH transport')
+    }
+    teardowns.push(remoteModule.routing.install(createRemoteProvider()))
+    teardowns.push(disposeRemoteExec)
   }
 
   // ── UI / extras half (browser) ────────────────────────────────────────────
@@ -262,9 +270,7 @@ export default async function remoteAgent(api) {
     // Prefer the desktop React dialog (DSH-style host → workspace → create).
     // Fall back to the in-plugin overlay only if the host shell is missing.
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('waw-desktop-dialog', { detail: { dialog: 'remote' } }),
-      )
+      window.dispatchEvent(new CustomEvent('waw-desktop-dialog', { detail: { dialog: 'remote' } }))
       return
     }
     api.mount({
@@ -471,10 +477,7 @@ export default async function remoteAgent(api) {
           setErr(pathCheck.error)
           return
         }
-        if (
-          (authKind === 'privateKey' || authKind === 'sshConfig') &&
-          !host.trim()
-        ) {
+        if ((authKind === 'privateKey' || authKind === 'sshConfig') && !host.trim()) {
           setErr(
             authKind === 'sshConfig'
               ? '请填写 SSH config 里的 Host 名'
@@ -625,7 +628,11 @@ export default async function remoteAgent(api) {
           '×',
         ),
       ),
-      h(Text, { color: COLORS.dim }, '同一插件：host 注册 remote::ping / remote::daemon，此处是 UI 半'),
+      h(
+        Text,
+        { color: COLORS.dim },
+        '同一插件：host 注册 remote::ping / remote::daemon，此处是 UI 半',
+      ),
       h(Box, { marginTop: 8 }, h(Text, { color: COLORS.ink, bold: true }, '本进程 capabilities')),
       h(
         Text,
@@ -723,7 +730,11 @@ export default async function remoteAgent(api) {
         : null,
       btn('添加', addTarget, { primary: true, disabled: busy }),
 
-      h(Box, { marginTop: 14 }, h(Text, { color: COLORS.ink, bold: true }, `目标 (${targets.length})`)),
+      h(
+        Box,
+        { marginTop: 14 },
+        h(Text, { color: COLORS.ink, bold: true }, `目标 (${targets.length})`),
+      ),
       targets.length === 0 ? h(Text, { color: COLORS.dim }, '还没有目标') : null,
       ...targets.map((row) =>
         h(

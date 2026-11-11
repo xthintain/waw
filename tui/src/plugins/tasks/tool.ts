@@ -8,7 +8,6 @@
  */
 import type { TaskRegistry, TaskSummary } from '../../agent/task-registry.js'
 import { formatTaskLine } from '../../agent/task-notice.js'
-import { getRemoteWorkspace } from '../../agent/session-workspace.js'
 import { jsonResult, textResult } from '../../agent/tools/_result.js'
 import type { CallToolResult, ToolContext, ToolDefinition, ToolHandler } from '../../agent/types.js'
 
@@ -53,8 +52,9 @@ export function taskDefinition(): ToolDefinition {
     usage:
       '后台任务：构建/测试/安装/部署/巡检等长命令用 action=start 挂起后继续别的工作，结束会自动通知；用 output/wait 取结果，kill 终止。' +
       '不要用 shell::exec 的大 timeoutMs 在前台等——timeoutMs 只是等待上限，超过前台预算照样转后台。' +
-      'shell::exec 超预算也会自动转后台并给出 taskId。',
+      'shell::exec 超预算也会自动转后台并给出 taskId。远端会话里任务在远端主机上运行。',
     source: 'builtin',
+    scope: 'workspace',
   }
 }
 
@@ -131,15 +131,9 @@ async function start(
 ): Promise<CallToolResult> {
   const command = String(args.command ?? '').trim()
   if (!command) return textResult('cmd::task start: command required', true)
-  // A detached process lives on THIS machine. In a remote-bound session the
-  // shell runs on the other side of the RPC, and a task id here would be a lie.
-  // A LOCAL binding is still this machine, so it keeps background tasks.
-  if (getRemoteWorkspace(ctx.sessionId)) {
-    return textResult(
-      'cmd::task start 仅支持本机 shell：当前会话绑定远程工作区，远端工具调用不会产生本地后台任务。请直接运行命令，或改用远端自己的长时间方式。',
-      true,
-    )
-  }
+  // A remote-bound session starts the command as a JOB on the other host; the
+  // shell handler returns the same `task` shape, and TaskRegistry adopts the
+  // remote job like a local one. One task surface, two process locations.
   const inner = await callTool(
     'shell::exec',
     {

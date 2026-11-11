@@ -158,13 +158,19 @@ func (h *rpcHarness) call(id, method string, params interface{}) response {
 	return resp
 }
 
-func TestFsRPC_ListMkdirMoveRemove(t *testing.T) {
+// `mkdir` and `move` are gone in protocol 5: exec expresses both exactly and a
+// second implementation would be a second set of semantics. This pins that the
+// remaining surface still covers the same work.
+func TestFsRPC_ListExecRemove(t *testing.T) {
 	dir := t.TempDir()
 	h := startRPC(t, dir)
 
-	resp := h.call("1", "mkdir", map[string]string{"path": "nested/dir"})
+	resp := h.call("1", "exec", map[string]interface{}{
+		"command": "mkdir -p nested/dir",
+		"cwd":     dir,
+	})
 	if !resp.OK {
-		t.Fatalf("mkdir: %+v", resp)
+		t.Fatalf("exec mkdir: %+v", resp)
 	}
 
 	writePath := filepath.Join(dir, "nested", "dir", "a.txt")
@@ -185,12 +191,12 @@ func TestFsRPC_ListMkdirMoveRemove(t *testing.T) {
 		t.Fatalf("entries=%v", entries)
 	}
 
-	resp = h.call("3", "move", map[string]string{
-		"from": "nested/dir/a.txt",
-		"to":   "nested/dir/b.txt",
+	resp = h.call("3", "exec", map[string]interface{}{
+		"command": "mv -- nested/dir/a.txt nested/dir/b.txt",
+		"cwd":     dir,
 	})
 	if !resp.OK {
-		t.Fatalf("move: %+v", resp)
+		t.Fatalf("exec move: %+v", resp)
 	}
 
 	resp = h.call("4", "remove", map[string]interface{}{
@@ -219,12 +225,12 @@ func TestFsRPC_JailAndRemoveRoot(t *testing.T) {
 		t.Fatalf("expected jail error, got %+v", resp)
 	}
 
-	resp = h.call("2", "move", map[string]string{
-		"from": "x",
-		"to":   filepath.Join(dir, "..", "outside"),
+	resp = h.call("2", "exec", map[string]interface{}{
+		"command": "pwd",
+		"cwd":     filepath.Join(dir, ".."),
 	})
 	if resp.OK {
-		t.Fatalf("expected move jail error, got %+v", resp)
+		t.Fatalf("expected exec cwd jail error, got %+v", resp)
 	}
 
 	resp = h.call("3", "remove", map[string]interface{}{"path": dir, "recursive": true})

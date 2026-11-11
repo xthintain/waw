@@ -121,6 +121,7 @@ export function registerDesktopWorkspaceTools(
       usage:
         '读取图片文字（vision OCR）；用于工作区图片或 browser_use 截图。每次识别为全新对话、固定关 thinking。',
       source: 'builtin',
+      scope: 'workspace',
       category: 'workspace',
     },
     async (args, ctx) => {

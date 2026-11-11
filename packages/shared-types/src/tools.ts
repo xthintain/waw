@@ -16,6 +16,11 @@ export interface ToolDefinition {
   category?: string
   /** 内置工具使用规范（自动注入 system prompt 帮助段）；未填则不生成独立帮助条目 */
   usage?: string
+  /**
+   * 该工具的效果属于哪台机器：`workspace` = 会话工作区所在机器（远端绑定时
+   * 必须经 remote agent 执行，不能在本机回落）；缺省 `host`。
+   */
+  scope?: 'host' | 'workspace'
 }
 
 /** 工具目录条目（GET /tools/catalog）：前端按此建字典，避免硬编码工具名/分类。 */
