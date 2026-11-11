@@ -160,22 +160,31 @@ async function execShellLocked(
   return adoptTask(request, runtime, job, request.command, request.cwd, budget)
 }
 
-/** The wait in force: model override > watch floor > default budget. */
+/**
+ * The wait in force: a ceiling, not a suggestion.
+ *
+ * The model may ask for LESS than `foregroundMs` (a query it knows is quick),
+ * but never for more. Observed sessions passed `timeoutMs` values of five to
+ * thirty minutes to "give the build time", which is precisely the blocking the
+ * budget exists to remove — the number was being read as the command's
+ * lifetime. Anything above the configured budget now detaches on schedule; the
+ * process keeps running either way, so nothing is lost.
+ */
 function foregroundBudget(
   request: ShellBudgetRequest,
   target: ShellTarget,
   foregroundMs: number,
 ): number {
   if (request.background) return 0
+  const ceiling = Math.max(0, foregroundMs)
   const override = request.timeoutMs
-  const base =
-    typeof override === 'number' && Number.isFinite(override) && override >= 0
-      ? Math.floor(override)
-      : Math.max(0, foregroundMs)
-  if (override == null && isWatchCommand(request.command, target.flavor)) {
-    return Math.min(base, WATCH_FOREGROUND_MS)
+  if (typeof override === 'number' && Number.isFinite(override) && override >= 0) {
+    return Math.min(Math.floor(override), ceiling)
   }
-  return base
+  if (isWatchCommand(request.command, target.flavor)) {
+    return Math.min(ceiling, WATCH_FOREGROUND_MS)
+  }
+  return ceiling
 }
 
 async function adoptTask(

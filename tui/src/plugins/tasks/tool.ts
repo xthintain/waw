@@ -51,7 +51,8 @@ export function taskDefinition(): ToolDefinition {
       required: [],
     },
     usage:
-      '后台任务：长构建/测试用 action=start 挂起后继续别的工作，结束会自动通知；用 output/wait 取结果，kill 终止。' +
+      '后台任务：构建/测试/安装/部署/巡检等长命令用 action=start 挂起后继续别的工作，结束会自动通知；用 output/wait 取结果，kill 终止。' +
+      '不要用 shell::exec 的大 timeoutMs 在前台等——timeoutMs 只是等待上限，超过前台预算照样转后台。' +
       'shell::exec 超预算也会自动转后台并给出 taskId。',
     source: 'builtin',
   }

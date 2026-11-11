@@ -47,10 +47,12 @@ export interface AppConfig {
   /**
    * Background tasks.
    *
-   * `foregroundMs` is how long a tool call WAITS — not how long the process may
-   * live. On expiry the command is detached into a task, so a long build stops
-   * costing a conversation turn. `maxMs` is the separate, much larger ceiling
-   * after which a detached process is killed, so nothing hangs around forever.
+   * `foregroundMs` is the longest a tool call may WAIT — not how long the
+   * process may live, and not merely a default: a model-supplied `timeoutMs`
+   * can shorten this, never extend it. On expiry the command is detached into a
+   * task, so a long build stops costing a conversation turn. `maxMs` is the
+   * separate, much larger ceiling after which a detached process is killed, so
+   * nothing hangs around forever.
    */
   tasks: {
     foregroundMs: number

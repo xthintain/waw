@@ -56,13 +56,14 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
   const existing = registry.get('shell::exec')
   if (existing) {
     const inner = existing.handler
+    // Append to the tool's own description instead of replacing it. The earlier
+    // copy restated the shell rules by hand and silently dropped the
+    // foreground-budget/background paragraph — so every desktop session was
+    // told about proxies and not about the 2-minute detach.
     const definition = {
       ...existing.definition,
-      description:
-        '在工作区默认 cwd 下执行 shell。command 写原样 shell（按平台解释语法）；不要把 JSON 的 \\" 写进命令。' +
-        '受 Shell 黑白名单约束；命中黑名单会弹窗审批。已设置 shell 代理时自动注入 HTTP(S)_PROXY/NO_PROXY 环境变量。',
-      usage:
-        '执行 shell 命令。command 写原样 shell（勿把 JSON 的 " 写进命令、勿自写 \\n 转义）；默认 cwd 已在该目录，禁止再 cd 到根目录；可进子目录（相对路径或 cwd 参数）。绑定远程目标时在远端执行。已设置 shell 代理（shell::set_proxy）时自动走代理。',
+      description: `${existing.definition.description ?? ''} 已设置 shell 代理时自动注入 HTTP(S)_PROXY/NO_PROXY 环境变量。`,
+      usage: `${existing.definition.usage ?? ''} 绑定远程目标时在远端执行。已设置 shell 代理（shell::set_proxy）时自动走代理。`,
     }
     registry.upsert(definition, async (args, ctx) => {
       const proxy = ports.shellProxy.get()

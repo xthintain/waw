@@ -28,6 +28,17 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('sleep')
   })
 
+  it('says long jobs belong in the background, not behind a big timeout', () => {
+    // The observed failure: 1791 shell calls, 2 backgrounded, models passing
+    // timeoutMs up to 30 minutes and calling it "giving the build time".
+    const p = buildSystemPrompt({ workspaceRoot: '/ws', desktop: true })
+    expect(p).toContain('长任务一律挂后台')
+    expect(p).toContain('background:true')
+    expect(p).toContain('timeoutMs 是前台等待上限')
+    expect(p).toContain('不要把 timeoutMs 当成给命令留的时间')
+    expect(p).toContain('不要连续 wait')
+  })
+
   it('never asks the model for a self-reported end marker', () => {
     // Turn completion is the provider's signal (`stop_reason` / `finish_reason`),
     // not a token the model must remember to write.
