@@ -95,6 +95,14 @@ describe('remote advertise filter', () => {
     expect(composition.toolsOpenAi().map((t) => t.function.name)).toContain('workspace::read_image')
   })
 
+  it('exposes the router through the remote module, which is how the SSH transport installs', () => {
+    const composition = createComposition(cfg(), { mode: 'desktop' })
+    const api = composition.modules.get<{ routing?: unknown }>('remote')
+    // The desktop bridge plugin throws at load time when this seam is missing,
+    // so the module handle is part of the contract, not an implementation detail.
+    expect(api?.routing).toBe(remoteToolRouting)
+  })
+
   it('hides every workspace tool while no transport is installed, and leaves host tools alone', () => {
     const composition = createComposition(cfg(), { mode: 'desktop' })
     setSessionWorkspace('s-remote', { kind: 'remote', sshHost: 'h', root: '/data/ws' })
