@@ -418,7 +418,13 @@ export async function tuiRun(
 export async function tuiUploadAttachment(
   file: Blob,
   filename: string,
-): Promise<{ ok: boolean; attachment?: TuiStoredAttachment; message?: string }> {
+): Promise<{
+  ok: boolean
+  attachment?: TuiStoredAttachment
+  /** Host error code (`bad_type`, `too_large`, …) — the UI turns it into a sentence. */
+  code?: string
+  message?: string
+}> {
   try {
     const res = await fetch(`${base}/attachments?filename=${encodeURIComponent(filename)}`, {
       method: 'POST',
@@ -428,11 +434,13 @@ export async function tuiUploadAttachment(
     const data = (await res.json()) as {
       ok?: boolean
       attachment?: TuiStoredAttachment
+      code?: string
       message?: string
     }
     return {
       ok: Boolean(data.ok ?? res.ok),
       attachment: data.attachment,
+      code: data.code,
       message: data.message ?? (res.ok ? undefined : res.statusText),
     }
   } catch (error) {

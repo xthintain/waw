@@ -87,7 +87,68 @@ const EXT_MIME: Record<string, string> = {
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   '.xls': 'application/vnd.ms-excel',
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  // Source and config files are the main thing a coding agent is handed. The
+  // browser often knows no type for them (WebKitGTK reports none at all, and
+  // Chromium calls `.ts` "video/mp2t"), so map the common ones explicitly
+  // rather than depending on the client's guess.
+  '.ts': 'text/plain',
+  '.tsx': 'text/plain',
+  '.mts': 'text/plain',
+  '.cts': 'text/plain',
+  '.js': 'text/plain',
+  '.jsx': 'text/plain',
+  '.mjs': 'text/plain',
+  '.cjs': 'text/plain',
+  '.py': 'text/plain',
+  '.rb': 'text/plain',
+  '.go': 'text/plain',
+  '.rs': 'text/plain',
+  '.java': 'text/plain',
+  '.kt': 'text/plain',
+  '.c': 'text/plain',
+  '.h': 'text/plain',
+  '.cpp': 'text/plain',
+  '.hpp': 'text/plain',
+  '.cs': 'text/plain',
+  '.php': 'text/plain',
+  '.swift': 'text/plain',
+  '.lua': 'text/plain',
+  '.sh': 'text/plain',
+  '.bash': 'text/plain',
+  '.zsh': 'text/plain',
+  '.ps1': 'text/plain',
+  '.bat': 'text/plain',
+  '.sql': 'text/plain',
+  '.yaml': 'text/plain',
+  '.yml': 'text/plain',
+  '.toml': 'text/plain',
+  '.ini': 'text/plain',
+  '.cfg': 'text/plain',
+  '.conf': 'text/plain',
+  '.xml': 'text/plain',
+  '.html': 'text/plain',
+  '.htm': 'text/plain',
+  '.css': 'text/plain',
+  '.scss': 'text/plain',
+  '.less': 'text/plain',
+  '.vue': 'text/plain',
+  '.svelte': 'text/plain',
+  '.tex': 'text/plain',
+  '.gradle': 'text/plain',
+  '.properties': 'text/plain',
+  '.env': 'text/plain',
+  '.gitignore': 'text/plain',
+  '.dockerignore': 'text/plain',
 }
+
+/**
+ * Declared types that say nothing about the bytes.
+ *
+ * `application/octet-stream` is the client giving up, and `video/mp2t` is
+ * Chromium's famous guess for a `.ts` source file. In both cases the extension
+ * is the better signal; an explicit type such as `image/png` still wins.
+ */
+const UNRELIABLE_DECLARED = new Set(['application/octet-stream', 'video/mp2t'])
 
 /** A name safe to keep (and to show): no path, no control characters, bounded. */
 export function safeFilename(raw: string, fallback = 'attachment'): string {
@@ -101,8 +162,28 @@ export function safeFilename(raw: string, fallback = 'attachment'): string {
 /** The declared type, or one inferred from the extension. Never empty. */
 export function resolveContentType(contentType: string | undefined, filename: string): string {
   const declared = (contentType ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
-  if (declared && declared !== 'application/octet-stream') return declared
-  return EXT_MIME[extname(filename).toLowerCase()] ?? 'application/octet-stream'
+  const byExt = EXT_MIME[extname(filename).toLowerCase()]
+  if (declared && !UNRELIABLE_DECLARED.has(declared)) return declared
+  return byExt ?? 'application/octet-stream'
+}
+
+/**
+ * Does this look like text a person wrote?
+ *
+ * The last line of defence for a file whose name tells us nothing: a README
+ * without an extension, a config with a project-specific suffix. NUL bytes and
+ * a high share of control characters are what separate binaries from source;
+ * checking only the head keeps a 50 MB upload cheap.
+ */
+function looksLikeText(data: Buffer): boolean {
+  const sample = data.subarray(0, 8 * 1024)
+  if (sample.length === 0) return true
+  let control = 0
+  for (const byte of sample) {
+    if (byte === 0) return false
+    if (byte < 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0d && byte !== 0x0c) control++
+  }
+  return control / sample.length < 0.02
 }
 
 export function isAllowedMime(contentType: string): boolean {
@@ -196,9 +277,17 @@ export async function saveAttachment(
 ): Promise<{ attachment: StoredAttachment; deduped: boolean }> {
   const filename = safeFilename(input.filename)
   if (!filename) throw new AttachmentError('bad_name', 'filename required')
-  const contentType = resolveContentType(input.contentType, filename)
+  let contentType = resolveContentType(input.contentType, filename)
   if (!isAllowedMime(contentType)) {
-    throw new AttachmentError('bad_type', `unsupported content type: ${contentType}`)
+    // Unknown name + no declared type is the normal case for a source file.
+    // The bytes are local and only their path reaches the model, so text-like
+    // content is safe to keep even when the extension is unfamiliar; a real
+    // binary (NUL bytes) is still refused.
+    if (contentType === 'application/octet-stream' && looksLikeText(input.data)) {
+      contentType = 'text/plain'
+    } else {
+      throw new AttachmentError('bad_type', `unsupported file type: ${filename} (${contentType})`)
+    }
   }
   if (input.data.length > ATTACHMENT_POLICY.maxFileBytes) {
     throw new AttachmentError('too_large', `file exceeds ${ATTACHMENT_POLICY.maxFileBytes} bytes`)

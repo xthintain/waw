@@ -42,6 +42,7 @@ import { emptySession, stepsForDraft } from '../fixtures'
 import { playSteps } from '../play'
 import { dispatchSlash } from '../slash/dispatch'
 import { formatGoalStatusMessage, readGoal } from '../slash/goal-store'
+import { attachErrorMessage } from '../lib/attach-error'
 import { hostSlashResources } from '../slash/live-resources'
 import { parseInvocation } from '../slash/parse'
 import { formatPlanStatusMessage, readPlan } from '../slash/plan-store'
@@ -424,7 +425,7 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
       const sessionId = session.id
       const uploaded = await tuiUploadAttachment(file, file.name)
       if (!uploaded.ok || !uploaded.attachment) {
-        return { ok: false, message: uploaded.message ?? '上传失败' }
+        return { ok: false, message: attachErrorMessage(file, uploaded) }
       }
       const stored = uploaded.attachment
       dispatch({
