@@ -28,6 +28,65 @@ const hydrated = new Set<string>()
 const hydrating = new Set<string>()
 let selectedChildId: string | null = null
 
+/**
+ * Merged cards the reader closed. Kept beside the task (not on it) because it
+ * is a view preference: the child stays in the rail and the drawer, only its
+ * transcript card disappears. Persisted so a reload does not bring back a card
+ * that was already read.
+ */
+const DISMISSED_KEY = 'waw.desktop.parallel.dismissed-cards'
+const MAX_DISMISSED = 200
+const dismissedCards = new Set<string>()
+let dismissedLoaded = false
+
+function dismissedStorage(): Storage | null {
+  // `window` first: Node 22 exposes a `localStorage` global that warns when
+  // touched without --localstorage-file, and tests run in the node environment.
+  if (typeof window === 'undefined') return null
+  try {
+    return window.localStorage
+  } catch {
+    // Blocked storage throws on property access, not just on read.
+    return null
+  }
+}
+
+function loadDismissed(): void {
+  if (dismissedLoaded) return
+  dismissedLoaded = true
+  const raw = dismissedStorage()?.getItem(DISMISSED_KEY)
+  if (!raw) return
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      for (const id of parsed) if (typeof id === 'string') dismissedCards.add(id)
+    }
+  } catch {
+    // A corrupt list must not keep the transcript from rendering.
+  }
+}
+
+export function isParallelCardDismissed(childId: string): boolean {
+  loadDismissed()
+  return dismissedCards.has(childId)
+}
+
+export function dismissParallelCard(childId: string): void {
+  loadDismissed()
+  if (dismissedCards.has(childId)) return
+  dismissedCards.add(childId)
+  // Bounded: an old id never matters again, and the value lives in localStorage.
+  const ids = [...dismissedCards].slice(-MAX_DISMISSED)
+  dismissedCards.clear()
+  for (const id of ids) dismissedCards.add(id)
+  try {
+    dismissedStorage()?.setItem(DISMISSED_KEY, JSON.stringify(ids))
+  } catch {
+    // Private mode / full quota: the in-memory set still works this session.
+  }
+  emit()
+}
+
 function emit(): void {
   snapshot = { version: snapshot.version + 1 }
   for (const listener of listeners) listener()
@@ -182,5 +241,7 @@ export function resetParallelStore(): void {
   hydrated.clear()
   hydrating.clear()
   selectedChildId = null
+  dismissedCards.clear()
+  dismissedLoaded = false
   snapshot = { version: 0 }
 }

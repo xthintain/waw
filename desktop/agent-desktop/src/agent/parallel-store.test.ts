@@ -6,8 +6,10 @@ import {
   applyParallelMerged,
   applyParallelRemoved,
   applyParallelTask,
+  dismissParallelCard,
   getParallelChildBlocks,
   getParallelTasks,
+  isParallelCardDismissed,
   isParallelChild,
   resetParallelStore,
 } from './parallel-store'
@@ -61,6 +63,22 @@ describe('parallel store', () => {
     applyParallelRemoved('child-1')
     expect(getParallelTasks('main-1')).toEqual([])
     expect(getParallelChildBlocks('child-1')).toEqual([])
+  })
+
+  it('dismisses only the transcript card, leaving the child in the rail', () => {
+    applyParallelTask(task({ status: 'done' }))
+    applyParallelMerged('main-1', 'child-1')
+    expect(isParallelCardDismissed('child-1')).toBe(false)
+
+    dismissParallelCard('child-1')
+    dismissParallelCard('child-1') // double click is harmless
+    expect(isParallelCardDismissed('child-1')).toBe(true)
+    // Closing the card is not deleting the record: the drawer still has it.
+    expect(getParallelTasks('main-1').map((t) => t.id)).toEqual(['child-1'])
+
+    // Reset models a fresh process; node has no localStorage, so the view is clean.
+    resetParallelStore()
+    expect(isParallelCardDismissed('child-1')).toBe(false)
   })
 
   it('routes a child run into its own store, not the main transcript', () => {
