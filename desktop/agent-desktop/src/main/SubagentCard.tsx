@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { firstLine, parseSubagentResult } from '../lib/subagent-result'
 import { UiSlot } from '../plugin/UiSlot'
 import type { ToolCard } from '../types'
-import { CollapseTail } from './CollapseTail'
 import { formatDuration } from './RunStatus'
 
 /**
@@ -123,8 +122,6 @@ export function SubagentCard({ tool }: { tool: ToolCard }) {
             <i className="tool-spin" aria-hidden /> 子代理执行中…
           </p>
         ) : null}
-
-        {open ? <CollapseTail onClick={() => setOpen(false)} /> : null}
       </div>
     </UiSlot>
   )
