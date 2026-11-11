@@ -5,7 +5,7 @@
  * must move both stores in the order the journal expects, and a failed restore
  * must put the previous transcript back.
  */
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,7 +15,7 @@ const { metaProjects } = vi.hoisted(() => ({
   metaProjects: [] as Array<{
     id: string
     name: string
-    kind: 'local' | 'remote'
+    kind: 'local' | 'remote' | 'tree'
     location: string
     pinned: boolean
     archived: boolean
@@ -37,7 +37,7 @@ import {
   localWorkspace,
 } from '../../agent/session-workspace.js'
 import { bindNode, bindingFor } from './bdy-bindings.js'
-import { readSaga } from './bdy-saga.js'
+import { readSaga, writeSaga } from './bdy-saga.js'
 import type { BdyService, BdySnapshot } from './bdy-service.js'
 import { TimelineConflict, TimelineService } from './bdy-timeline.js'
 
@@ -88,9 +88,15 @@ function fakeService(
     snapshotImpl?: (input: SnapshotInput) => Promise<BdySnapshot>
     commitError?: Error
   } = {},
-): { service: BdyService; calls: string[]; snapshots: SnapshotInput[] } {
+): {
+  service: BdyService
+  calls: string[]
+  snapshots: SnapshotInput[]
+  recovered: string[]
+} {
   const calls: string[] = []
   const snapshots: SnapshotInput[] = []
+  const recovered: string[] = []
   const service = {
     available: () => true,
     unavailableReason: () => '',
@@ -115,6 +121,10 @@ function fakeService(
         },
       ],
     checkout: async () => 'c1',
+    init: async (root: string) => {
+      calls.push('init')
+      return { dir: join(root, '.bdynd'), origin: 'fresh_init', backupOnce: true, imported: 0 }
+    },
     snapshot: async (input: SnapshotInput) => {
       calls.push('snapshot')
       snapshots.push(input)
@@ -144,15 +154,16 @@ function fakeService(
       if (overrides.commitError) throw overrides.commitError
       return { commitId: 'c1' }
     },
-    restoreRecover: async () => {
+    restoreRecover: async (root: string) => {
       calls.push('recover')
+      recovered.push(root)
       return 'none' as const
     },
     restoreAbort: async () => {
       calls.push('abort')
     },
   }
-  return { service: service as unknown as BdyService, calls, snapshots }
+  return { service: service as unknown as BdyService, calls, snapshots, recovered }
 }
 
 async function tempRoot(): Promise<string> {
@@ -363,5 +374,69 @@ describe('TimelineService.restore', () => {
       TimelineConflict,
     )
     expect(calls).not.toContain('prepare')
+  })
+})
+
+describe('TimelineService.initProject', () => {
+  it('resolves the project location before asking bdy-core to mount the tree', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const { feed } = fakeFeed()
+    const { service, calls } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    const result = await timeline.initProject(root)
+    expect(result).toMatchObject({
+      root: await realpath(root),
+      dir: join(await realpath(root), '.bdynd'),
+      origin: 'fresh_init',
+      backupOnce: true,
+    })
+    expect(calls).toEqual(['init'])
+  })
+})
+
+describe('TimelineService.recoverPending', () => {
+  it('recovers a 工程树 project and skips remote ones', async () => {
+    const configDir = await tempRoot()
+    const treeRoot = await tempRoot()
+    const remoteRoot = await tempRoot()
+    metaProjects.push(
+      {
+        id: 'p-tree',
+        name: 'tree',
+        kind: 'tree',
+        location: treeRoot,
+        pinned: false,
+        archived: false,
+        createdAt: 1,
+      },
+      {
+        id: 'p-remote',
+        name: 'remote',
+        kind: 'remote',
+        location: `ssh://host${remoteRoot}`,
+        pinned: false,
+        archived: false,
+        createdAt: 2,
+      },
+    )
+    // A journal is what makes recoverPending look at the project at all.
+    for (const root of [treeRoot, remoteRoot]) {
+      await writeSaga(root, {
+        version: 1,
+        phase: 'prepared',
+        txId: 'tx-1',
+        commitId: 'c1',
+        sessionId: SESSION,
+        previousExisted: false,
+      })
+    }
+    const { feed } = fakeFeed()
+    const { service, recovered } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: treeRoot })
+
+    await timeline.recoverPending()
+    expect(recovered).toEqual([treeRoot])
   })
 })

@@ -29,7 +29,7 @@ import {
   writeSaga,
   type TuiRestoreSaga,
 } from './bdy-saga.js'
-import type { BdyNode, BdyService, BdySnapshot } from './bdy-service.js'
+import type { BdyNode, BdyService, BdySnapshot, BdyTreeInit } from './bdy-service.js'
 import type { SessionFile } from '../../local/history.js'
 import { resolve } from 'node:path'
 
@@ -104,6 +104,21 @@ export class TimelineService {
 
   unavailableReason(): string {
     return this.deps.service.unavailableReason()
+  }
+
+  /**
+   * Create or resume an engineering tree at a project location.
+   *
+   * `rootOf` is the same resolver every timeline call uses: it creates a
+   * `~/projects/...` folder on demand, canonicalises symlinks and refuses
+   * home, the repo and the filesystem root. The mount itself belongs to
+   * bdy-core, which may walk Git history for a long time.
+   */
+  async initProject(location: string): Promise<BdyTreeInit & { root: string }> {
+    const root = await this.rootOf(location)
+    this.assertUsable(root)
+    const result = await this.deps.service.init(root)
+    return { ...result, root }
   }
 
   async list(location: string): Promise<TimelineList> {
@@ -328,7 +343,11 @@ export class TimelineService {
     if (!this.deps.service.available()) return
     const { listMetaProjects } = await import('../../local/meta-db.js')
     for (const project of listMetaProjects(this.deps.configDir)) {
-      if (project.kind !== 'local' || !project.location) continue
+      // `tree` is a local working tree with an engineering timeline; its
+      // restored saga must be recovered on the next start too.
+      if ((project.kind !== 'local' && project.kind !== 'tree') || !project.location) {
+        continue
+      }
       try {
         const resolved = await resolveTreeRoot(project.location)
         if ('error' in resolved) continue

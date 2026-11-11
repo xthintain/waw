@@ -97,6 +97,7 @@ export const UI_SLOT_IDS = [
   'dialog.hitl',
   'dialog.open',
   'dialog.create',
+  'dialog.tree',
   'dialog.model',
   'dialog.remote',
   'dialog.snapshot',

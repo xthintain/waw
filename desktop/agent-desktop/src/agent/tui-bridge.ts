@@ -26,6 +26,7 @@ import type {
   TuiTimelineList,
   TuiTimelineRestore,
   TuiTimelineSnapshot,
+  TuiTreeInit,
   TuiSpecFeature,
   TuiSpecReadResult,
   TuiSpecWorkspaceIndex,
@@ -162,13 +163,16 @@ function notifyStatus(next: boolean): void {
 async function post<T extends Record<string, unknown> = { ok: boolean }>(
   path: string,
   body?: unknown,
+  options: { timeoutMs?: number } = {},
 ): Promise<T & { ok: boolean; message?: string }> {
   try {
     const res = await fetch(`${base}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: timeoutSignal(CONTROL_TIMEOUT_MS),
+      // Most calls are control-plane requests; the create-project flow mounts
+      // Git history and needs its own budget.
+      signal: timeoutSignal(options.timeoutMs ?? CONTROL_TIMEOUT_MS),
     })
     try {
       const data = (await res.json()) as T & { ok?: boolean; message?: string }
@@ -1016,9 +1020,11 @@ export async function tuiSetWorkspace(
   return { ok: r.ok, message: r.message }
 }
 
-export async function tuiUpsertProject(project: TuiProjectMeta): Promise<boolean> {
+export async function tuiUpsertProject(
+  project: TuiProjectMeta,
+): Promise<{ ok: boolean; message?: string }> {
   const r = await post('/projects', project)
-  return r.ok
+  return { ok: r.ok, ...(r.message ? { message: r.message } : {}) }
 }
 
 export async function tuiPatchSessionMeta(
@@ -1092,6 +1098,15 @@ export async function tuiTreeRestore(body: {
   projectId?: string
 }): Promise<TuiTimelineRestore> {
   return post<TuiTimelineRestore>('/tree/restore', body)
+}
+
+/**
+ * Mount an engineering tree: `.bdynd/`, Git init/import, post-commit hook and
+ * the first local backup. Importing a large repository can take minutes, so
+ * this call gets a budget well beyond the control-plane 30 s.
+ */
+export async function tuiTreeInit(body: { location: string }): Promise<TuiTreeInit> {
+  return post<TuiTreeInit>('/tree/init', body, { timeoutMs: 11 * 60_000 })
 }
 
 /**

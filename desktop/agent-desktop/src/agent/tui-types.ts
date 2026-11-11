@@ -554,11 +554,24 @@ export type TuiNetdiskPoll = {
 export type TuiProjectMeta = {
   id: string
   name: string
-  kind: 'local' | 'remote'
+  kind: 'local' | 'remote' | 'tree'
   location: string
   pinned: boolean
   archived: boolean
   createdAt: number
+}
+
+/** `POST /tree/init`: create or resume an engineering tree at a project root. */
+export type TuiTreeInit = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  root?: string
+  dir?: string
+  origin?: string
+  imported?: number
+  backupOnce?: boolean
+  backupManifestOid?: string
 }
 
 export type TuiLlmSnapshot = {

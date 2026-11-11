@@ -14,7 +14,7 @@ import { mkdir, realpath, stat } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { homedir } from 'node:os'
 import { parseRemoteLocation } from '../../agent/session-workspace.js'
-import { resolveLocalLocation } from '../workspace-path.js'
+import { projectsBase, resolveLocalLocation } from '../workspace-path.js'
 
 export type TreeRootResult = { root: string } | { error: string }
 
@@ -61,9 +61,19 @@ export async function resolveTreeRoot(location: string): Promise<TreeRootResult>
   const root = await realpath(local.root).catch(() => null)
   if (!root) return { error: `目录不可用：${local.root}` }
 
+  // The filesystem root is an ancestor of everything, so a snapshot there
+  // would try to capture the whole disk; the projects container would mix
+  // every project into one timeline. Both are refused before any git work.
+  if (dirname(root) === root) {
+    return { error: '不能用文件系统根目录做项目时间线，请选一个具体的项目目录' }
+  }
   const home = await realpath(homedir()).catch(() => homedir())
   if (root === home) {
     return { error: '不能用主目录做项目时间线，请选一个具体的项目目录' }
+  }
+  const projects = await realpath(projectsBase(home)).catch(() => projectsBase(home))
+  if (root === projects) {
+    return { error: '不能用 ~/projects 本身做项目时间线，请选它下面的具体项目' }
   }
   const repo = findRepoRoot()
   if (repo) {

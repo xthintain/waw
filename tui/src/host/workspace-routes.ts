@@ -13,6 +13,7 @@ import {
 import { discoverLocalSsh } from './ssh-discover.js'
 
 import { deleteSessionFile } from '../local/history.js'
+import { parseProjectKind } from '../local/project-kind.js'
 
 import {
   deleteMetaProject,
@@ -270,7 +271,7 @@ export async function handleWorkspaceRoutes(
     const project: MetaProject = {
       id: body.id,
       name: body.name,
-      kind: body.kind === 'remote' ? 'remote' : 'local',
+      kind: parseProjectKind(body.kind),
       location: body.location ?? '',
       pinned: Boolean(body.pinned),
       archived: Boolean(body.archived),

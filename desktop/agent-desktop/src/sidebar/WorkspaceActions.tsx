@@ -3,6 +3,7 @@ import { renderOf, getSurfaces, subscribeSurfaces } from '../plugin/backend/surf
 import { useDesktop } from '../store'
 import { CreateIcon } from './CreateIcon'
 import { OpenIcon } from './OpenIcon'
+import { TreeIcon } from './TreeIcon'
 
 export function WorkspaceActions() {
   const { dispatch } = useDesktop()
@@ -25,6 +26,14 @@ export function WorkspaceActions() {
         onClick={() => dispatch({ type: 'dialog', dialog: 'create' })}
       >
         <CreateIcon />
+      </button>
+      <button
+        type="button"
+        aria-label="工程树项目"
+        title="工程树项目（.bdynd + Git + 网盘同步）"
+        onClick={() => dispatch({ type: 'dialog', dialog: 'tree' })}
+      >
+        <TreeIcon />
       </button>
       {actions.map((surface) => {
         const render = renderOf(surface.uiId)

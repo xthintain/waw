@@ -152,7 +152,8 @@ export function RemoteProjectDialog() {
         user: manual ? manualUser : selected?.user || '',
         remoteWorkspaceRoot: workspace,
       })
-      await tuiUpsertProject(project)
+      const saved = await tuiUpsertProject(project)
+      if (!saved.ok) throw new Error(saved.message ?? '无法保存项目')
       const bound = await tuiSetWorkspace(state.activeSessionId, location)
       if (!bound.ok) throw new Error(bound.message ?? '无法绑定远程工作区')
       window.dispatchEvent(new CustomEvent('waw-desktop-project', { detail: project }))

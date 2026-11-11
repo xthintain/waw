@@ -1,7 +1,7 @@
 // Typed wrappers over the bdy-core `tree.*` RPCs the desktop timeline needs.
-// `tree.init` is deliberately absent: it mounts Git history and can `git init`
-// a fresh folder. Snapshots/list/restore work on a plain `.bdynd` store, which
-// is what a local-only timeline wants.
+// `tree.init` is only used by the explicit 工程树 project creation flow: it
+// mounts Git history and can `git init` a fresh folder, so ordinary local
+// projects never trigger it. Snapshots/list/restore work on a plain `.bdynd`.
 import type { BdyCore } from './bdy-core.js'
 
 export type BdyNode = {
@@ -35,6 +35,15 @@ export type BdyRestorePrepared = {
 
 /** Journal phase reported by `tree.restore.recover`. */
 export type BdyRestorePhase = 'none' | 'prepared' | 'applied' | 'committed'
+
+/** Result of `tree.init`: `.bdynd` created, Git mounted, first backup queued. */
+export type BdyTreeInit = {
+  dir: string
+  origin?: string
+  backupOnce?: boolean
+  backupManifestOid?: string
+  imported?: number
+}
 
 export type BdyNetdiskStatus = {
   appRoot: string
@@ -94,6 +103,22 @@ export class BdyService {
 
   unavailableReason(): string {
     return this.core.unavailableReason()
+  }
+
+  /**
+   * Mount an engineering tree at `root`.
+   *
+   * Creates `.bdynd/`, imports or initialises Git, installs the post-commit
+   * hook and captures the one-time branch-tip backup. This can walk years of
+   * history, so it gets the mutate budget; killing the child mid-import would
+   * leave a half-written index, hence no `recycleOnTimeout`.
+   */
+  async init(root: string, remoteRoot?: string): Promise<BdyTreeInit> {
+    return this.core.call<BdyTreeInit>(
+      'tree.init',
+      { root, ...(remoteRoot ? { remoteRoot } : {}) },
+      { timeoutMs: MUTATE_TIMEOUT_MS },
+    )
   }
 
   async listNodes(root: string): Promise<BdyNode[]> {

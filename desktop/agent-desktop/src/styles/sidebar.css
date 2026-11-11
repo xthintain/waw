@@ -287,6 +287,12 @@
   color: var(--danger);
 }
 
+/* 工程树 projects keep their own colour even when the row is active: the mark
+   says what kind of project this is, not where the user is looking. */
+.project-mark.tree {
+  color: var(--ok);
+}
+
 .project-mark .live {
   position: absolute;
   right: -3px;
@@ -382,6 +388,11 @@
   border-radius: 50%;
   background: var(--accent);
   flex: none;
+}
+
+.tag.tree-tag {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
 }
 
 .tag {

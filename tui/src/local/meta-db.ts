@@ -8,11 +8,12 @@ import { DatabaseSync } from 'node:sqlite'
 import type { SessionMeta } from './history.js'
 import type { ParallelTask } from '../feed/parallel/types.js'
 import { listSessions as listSessionsFromJsonl } from './history.js'
+import { parseProjectKind, type ProjectKind } from './project-kind.js'
 
 export type MetaProject = {
   id: string
   name: string
-  kind: 'local' | 'remote'
+  kind: ProjectKind
   location: string
   pinned: boolean
   archived: boolean
@@ -148,7 +149,7 @@ function mapProject(row: Record<string, unknown>): MetaProject {
   return {
     id: String(row.id),
     name: String(row.name ?? ''),
-    kind: row.kind === 'remote' ? 'remote' : 'local',
+    kind: parseProjectKind(row.kind),
     location: String(row.location ?? ''),
     pinned: Number(row.pinned) === 1,
     archived: Number(row.archived) === 1,

@@ -496,14 +496,17 @@ web 工程树一致。
   统一 503 `{available:false}`，桌面隐藏入口，不弹错误。
 - **路由**（`host/bdy/bdy-routes.ts`，**只接受 loopback**——回溯会改用户文件）：
 
-| 端点                                                         | 用途                                               |
-| ------------------------------------------------------------ | -------------------------------------------------- |
-| `GET /tree/nodes?location=`                                  | 节点列表 + `checkoutId`（HEAD 指向的节点）         |
-| `POST /tree/snapshot {location,sessionId,message,parentId?}` | 存一个节点；**不带 `parentId` 即以当前 HEAD 为父** |
-| `POST /tree/restore {location,commitId,projectId?}`          | 文件与对话一起回到该节点                           |
+| 端点                                                         | 用途                                                               |
+| ------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `GET /tree/nodes?location=`                                  | 节点列表 + `checkoutId`（HEAD 指向的节点）                         |
+| `POST /tree/init {location}`                                 | 工程树项目创建：建 `.bdynd/`、git init/导入历史、装 hook、首份备份 |
+| `POST /tree/snapshot {location,sessionId,message,parentId?}` | 存一个节点；**不带 `parentId` 即以当前 HEAD 为父**                 |
+| `POST /tree/restore {location,commitId,projectId?}`          | 文件与对话一起回到该节点                                           |
 
-- **不调 `tree.init` / `tree.switch`**：`tree.init` 会导入 git 历史并在 `.git/hooks` 装 post-commit
-  钩子；首版只要本地快照，`tree.snapshot` 自己惰性建 `.bdynd/`。回溯走
+- **`tree.init` 只由「工程树项目」创建流程调用**（`POST /tree/init`）：普通本地项目仍不碰
+  `tree.init` / `tree.switch`，`tree.snapshot` 自己惰性建 `.bdynd/`。工程树创建会导入已有 Git
+  历史、在 `.git/hooks` 装 post-commit 钩子，并把首份 branch-tip 备份排进网盘待传队列（未登录时
+  留在本地，登录后续传）；重复 init 是 resume，不会二次整备。回溯走
   `restore.prepare → 写会话 → restore.commit → restore.recover`，与 web 同一套 saga。列表只展示
   native 节点（git 历史节点被过滤）。
 - **一个节点一份对话**：快照把会话 blob 写进节点，同时在 `<configDir>/tree-sessions.json` 记

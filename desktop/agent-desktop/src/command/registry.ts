@@ -7,6 +7,7 @@ import { openTaskPanel } from '../agent/task-panel-store'
 import type { Action } from '../store'
 import type { BackgroundSelection, DialogKind, Mode, Project, Session } from '../types'
 import { loadTree, setTreeDialogTarget } from '../agent/tree-store'
+import { hasLocalWorkspace } from '../lib/project-kind'
 
 export type ResolvedCommand = {
   id: string
@@ -105,8 +106,7 @@ export function buildCommands(
 ): ResolvedCommand[] {
   // The timeline only exists for a local project with a real directory; the
   // default project and remote ones have no working tree to snapshot.
-  const treeProject =
-    host.project?.kind === 'local' && host.project.location.trim() ? host.project : null
+  const treeProject = hasLocalWorkspace(host.project) ? host.project : null
   const builtin: ResolvedCommand[] = [
     {
       id: 'command.new-session',
@@ -143,6 +143,15 @@ export function buildCommands(
       enabled: true,
       source: 'builtin',
       run: () => host.dispatch({ type: 'dialog', dialog: 'create' }),
+    },
+    {
+      id: 'project.tree',
+      label: '工程树项目…',
+      group: '项目',
+      keys: null,
+      enabled: true,
+      source: 'builtin',
+      run: () => host.dispatch({ type: 'dialog', dialog: 'tree' }),
     },
     {
       id: 'remote.connect',

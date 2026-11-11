@@ -22,6 +22,7 @@ import {
 } from '../agent/tree-store'
 import { useNow } from '../lib/use-now'
 import { UiSlot } from '../plugin/UiSlot'
+import { hasLocalWorkspace } from '../lib/project-kind'
 import { useDesktop } from '../store'
 import type { Project } from '../types'
 import { formatWhen } from './arrange'
@@ -34,8 +35,9 @@ export function TreeTimeline({ project }: { project: Project }) {
   const open = isTreeOpen(project.id)
 
   // Remote projects have no local files to snapshot, and the default project
-  // has no directory at all; the host refuses both, so the UI does not offer them.
-  const eligible = project.kind === 'local' && Boolean(project.location.trim())
+  // has no directory at all; the host refuses both, so the UI does not offer
+  // them. A 工程树 project is local and its whole point is this timeline.
+  const eligible = hasLocalWorkspace(project)
 
   useEffect(() => {
     if (!eligible || !open || tree.loaded || tree.loading) return

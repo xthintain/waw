@@ -23,6 +23,7 @@ import { getSidebarPrefs, setProjectExpanded, subscribeSidebarPrefs } from './pr
 import { ProjectIcon } from './ProjectIcon'
 import { RemoteProjectMark } from './RemoteProjectMark'
 import { SidebarArrange } from './SidebarArrange'
+import { TreeProjectMark } from './TreeProjectMark'
 import { TreeTimeline } from './TreeTimeline'
 
 /** Path / host under the project name (last two path segments, or remote host).
@@ -33,9 +34,9 @@ import { TreeTimeline } from './TreeTimeline'
  */
 function projectWhereParts(
   location: string,
-  kind: 'local' | 'remote',
+  kind: 'local' | 'remote' | 'tree',
 ): { parents: string | null; leaf: string } {
-  const fallback = kind === 'remote' ? '远程工作区' : '本地工作区'
+  const fallback = kind === 'remote' ? '远程工作区' : kind === 'tree' ? '工程树项目' : '本地工作区'
   const raw = location.trim()
   if (!raw) return { parents: null, leaf: fallback }
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
@@ -109,9 +110,13 @@ export function SessionList() {
                   .join(' ')}
               >
                 <div
-                  className={`group project-head${project.kind === 'remote' ? ' remote-kind' : ''}${
-                    open ? ' open' : ''
-                  }`}
+                  className={`group project-head${
+                    project.kind === 'remote'
+                      ? ' remote-kind'
+                      : project.kind === 'tree'
+                        ? ' tree-kind'
+                        : ''
+                  }${open ? ' open' : ''}`}
                 >
                   <button
                     type="button"
@@ -131,6 +136,8 @@ export function SessionList() {
                   >
                     {project.kind === 'remote' ? (
                       <RemoteProjectMark location={project.location} open={open} />
+                    ) : project.kind === 'tree' ? (
+                      <TreeProjectMark />
                     ) : (
                       <span className="project-mark" title="本地工作区">
                         <ProjectIcon open={open} />
@@ -142,6 +149,11 @@ export function SessionList() {
                         <span className="group-name-text" title={project.name}>
                           {project.name}
                         </span>
+                        {project.kind === 'tree' ? (
+                          <span className="tag tree-tag" title=".bdynd + Git + 网盘快照">
+                            工程树
+                          </span>
+                        ) : null}
                         {project.archived ? <span className="tag">已归档</span> : null}
                       </span>
                       <span className="group-sub">

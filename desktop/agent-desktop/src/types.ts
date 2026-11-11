@@ -6,6 +6,8 @@ export type Mode = 'standard' | 'focus'
 export type DialogKind =
   | 'open'
   | 'create'
+  /** Create an engineering-tree project (`.bdynd` + Git + netdisk sync). */
+  | 'tree'
   | 'settings'
   | 'model'
   | 'remote'
@@ -31,7 +33,7 @@ export type Surface = 'diff' | 'console' | 'tasks'
 export type Project = {
   id: string
   name: string
-  kind: 'local' | 'remote'
+  kind: 'local' | 'remote' | 'tree'
   location: string
   pinned: boolean
   archived: boolean

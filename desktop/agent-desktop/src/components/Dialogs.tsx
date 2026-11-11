@@ -13,6 +13,7 @@ import { RequestDialog } from './RequestDialog'
 import { RestoreDialog } from './RestoreDialog'
 import { Settings } from './Settings'
 import { SnapshotDialog } from './SnapshotDialog'
+import { TreeProjectDialog } from './TreeProjectDialog'
 
 export function Dialogs() {
   const { state, dispatch } = useDesktop()
@@ -57,6 +58,11 @@ export function Dialogs() {
               {state.dialog === 'create' ? (
                 <UiSlot id="dialog.create">
                   <CreateDialog />
+                </UiSlot>
+              ) : null}
+              {state.dialog === 'tree' ? (
+                <UiSlot id="dialog.tree">
+                  <TreeProjectDialog />
                 </UiSlot>
               ) : null}
               {state.dialog === 'model' ? (
