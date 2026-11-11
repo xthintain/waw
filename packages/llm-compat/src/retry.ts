@@ -6,14 +6,15 @@
  * now any such error ended the whole run, even when the request had produced
  * nothing the user could see.
  *
- * The retry lives at the RUNNER's model turn (not inside the wire parser),
- * because only the runner knows what has already been committed: text blocks are
- * held until the turn ends, so a failed attempt can be discarded and re-issued
- * without duplicating anything on screen. Only non-retryable errors (auth,
- * malformed request, context length, protocol mismatch) skip the retry.
+ * This module owns only the POLICY (what is worth retrying, how long to wait).
+ * Each runtime decides where to apply it, because each commits output at a
+ * different moment: the TUI holds text until the turn ends, while the web agent
+ * streams tokens immediately and therefore has to retract what the failed
+ * attempt sent before re-issuing.
  */
+import { WireFormatMismatchError } from './endpoint'
 
-/** Retries AFTER the first failure. Five reconnects, matching the UI contract. */
+/** Retries AFTER the first failure. Five reconnects. */
 export const LLM_RETRY_ATTEMPTS = 5
 
 /** First wait before a retry. */
@@ -44,6 +45,8 @@ const HTTP_STATUS = /(?:failed|error)[^0-9]{0,16}(\d{3})\b/i
 export function isRetryableLlmError(err: unknown): boolean {
   if (!(err instanceof Error)) return false
   if (err.name === 'AbortError') return false
+  // The caller switches wire format for this one; retrying as-is cannot help.
+  if (err instanceof WireFormatMismatchError || err.name === 'WireFormatMismatchError') return false
   const message = err.message
   if (NON_RETRYABLE.test(message)) return false
   const status = Number(HTTP_STATUS.exec(message)?.[1])
@@ -51,7 +54,7 @@ export function isRetryableLlmError(err: unknown): boolean {
   return RETRYABLE.test(message)
 }
 
-/** A policy the runner honours; tests inject `wait` to skip real sleeping. */
+/** A policy the runtimes honour; tests inject `wait` to skip real sleeping. */
 export interface LlmRetryPolicy {
   /** Retries after the first failure (default `LLM_RETRY_ATTEMPTS`). */
   attempts?: number

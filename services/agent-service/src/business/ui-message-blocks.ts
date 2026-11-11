@@ -143,6 +143,41 @@ export function appendUiToken(
   return sanitizeUiBlocks(next)
 }
 
+/**
+ * 撤掉失败那次模型请求已经推送的内容（重试前）。按字符数从末尾回撤，正文与思考
+ * 各自独立：它们可能交错到达，但失败尝试的输出一定是同类型的最后一段。
+ */
+export function retractUiBlocks(
+  blocks: SessionAssistantBlock[],
+  drop: { text?: number; thinking?: number },
+): SessionAssistantBlock[] {
+  let textLeft = Math.max(0, drop.text ?? 0)
+  let thinkLeft = Math.max(0, drop.thinking ?? 0)
+  if (textLeft === 0 && thinkLeft === 0) return blocks
+  const out = [...blocks]
+  for (let i = out.length - 1; i >= 0 && (textLeft > 0 || thinkLeft > 0); i -= 1) {
+    const b = out[i]!
+    if (b.kind === 'text' && textLeft > 0) {
+      if (b.text.length <= textLeft) {
+        textLeft -= b.text.length
+        out.splice(i, 1)
+      } else {
+        out[i] = { kind: 'text' as const, text: b.text.slice(0, b.text.length - textLeft) }
+        textLeft = 0
+      }
+    } else if (b.kind === 'thinking' && thinkLeft > 0) {
+      if (b.text.length <= thinkLeft) {
+        thinkLeft -= b.text.length
+        out.splice(i, 1)
+      } else {
+        out[i] = { ...b, text: b.text.slice(0, b.text.length - thinkLeft) }
+        thinkLeft = 0
+      }
+    }
+  }
+  return sanitizeUiBlocks(out)
+}
+
 function createUiToolRun(callId: string, tool: string, args: unknown): SessionToolRun {
   return { callId, tool, args, status: 'running', startedAt: Date.now() }
 }

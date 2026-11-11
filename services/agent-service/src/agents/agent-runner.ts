@@ -5,13 +5,19 @@ import { Inject, Injectable, Optional } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import type { AgentStreamEvent, CallToolResult, PendingHitl } from '@waw/shared-types'
 import { SHELL_HITL_APPROVE, SHELL_HITL_DENY } from '@waw/shared-types'
-import { classifyLlmFinish, stripLegacyTurnEndPrompts } from '@waw/llm-compat'
-import type { LlmStreamFinish } from '@waw/llm-compat'
+import {
+  classifyLlmFinish,
+  isRetryableLlmError,
+  resolveLlmRetry,
+  stripLegacyTurnEndPrompts,
+} from '@waw/llm-compat'
+import type { LlmRetryPolicy, LlmStreamFinish } from '@waw/llm-compat'
 import type { LlmMessage, LlmProvider, LlmUserContentPart } from '../business/llm-provider'
 import type { OpenAiTool } from '../business/tools/tool-registry'
 import { ToolExecutor } from '../business/tools/tool-executor'
 import type { ToolContext } from '../business/tools/tool-registry'
 import { sanitizeToolCallArgs } from '../business/tools/repair-shell-json-escape'
+import { stripToolJsonArtifacts } from '../business/tool-output-sanitize'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
 import { ActionQueue, type QueuedAction } from '../shared/action-queue'
 import { PRESENT_TOOL } from '../business/tools/present.tool'
@@ -92,6 +98,11 @@ export interface RunParams {
   writableRoots?: string[]
   /** 当前 shell 代理设置（透传给工具上下文，shell::exec 据此注入代理 env） */
   shellProxy?: { url?: string; noProxy?: string }
+  /**
+   * 模型请求被上游掐断（传输中断 / 5xx / 超时 api_error）时的重试策略。
+   * 默认 5 次、3s 起翻倍封顶 30s；见 `@waw/llm-compat` 的 retry 模块。
+   */
+  llmRetry?: LlmRetryPolicy
 }
 
 const HITL_TOOL = 'misc::ask_human'
@@ -266,6 +277,7 @@ export class AgentRunner {
         const tools = resolveTools()
         const toolCalls: Array<{ tool: string; args: unknown; callId: string }> = []
         const textParts: string[] = []
+        const thinkingParts: string[] = []
         /** The wire's own terminator, when it sent one. */
         let finish: LlmStreamFinish | undefined
         let sawLlmItem = false
@@ -273,24 +285,78 @@ export class AgentRunner {
           ...params.llmOptions,
           systemPrompt: params.llmOptions?.systemPrompt ?? AGENT_SYSTEM_PROMPT,
         }
-        for await (const item of this.llm.stream(messages, signal, tools, llmOptions)) {
-          sawLlmItem = true
-          if (signal.aborted) {
-            params.onPartialText?.(textParts.join(''))
-            yield* this.interrupted(params, requestId, sessionId, messages, notify)
-            return
-          }
-          if (item.type === 'text') {
-            textParts.push(item.text)
-            yield { type: 'token', text: item.text, requestId }
-          } else if (item.type === 'thinking') {
-            yield { type: 'thinking', text: item.text, requestId }
-          } else if (item.type === 'tool_call') {
-            const args = sanitizeToolCallArgs(item.tool, item.args)
-            const call = { ...item, args }
-            toolCalls.push(call)
-          } else if (item.type === 'finish') {
-            finish = item
+        // 一次模型请求被上游掐断就整轮失败，代价太大；重发前把失败那次已经推给
+        // 前端的输出撤回（retract），否则重试的内容会接在半截答案后面。
+        const retry = resolveLlmRetry(params.llmRetry)
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            for await (const item of this.llm.stream(messages, signal, tools, llmOptions)) {
+              sawLlmItem = true
+              if (signal.aborted) {
+                params.onPartialText?.(textParts.join(''))
+                yield* this.interrupted(params, requestId, sessionId, messages, notify)
+                return
+              }
+              if (item.type === 'text') {
+                textParts.push(item.text)
+                yield { type: 'token', text: item.text, requestId }
+              } else if (item.type === 'thinking') {
+                thinkingParts.push(item.text)
+                yield { type: 'thinking', text: item.text, requestId }
+              } else if (item.type === 'tool_call') {
+                const args = sanitizeToolCallArgs(item.tool, item.args)
+                const call = { ...item, args }
+                toolCalls.push(call)
+              } else if (item.type === 'finish') {
+                finish = item
+              }
+            }
+            break
+          } catch (err) {
+            const retryNo = attempt + 1
+            if (signal.aborted || retryNo > retry.attempts || !isRetryableLlmError(err)) throw err
+            // 客户端块里的正文是 sanitize 过的（去工具 JSON、裁空白），所以回撤量也按
+            // sanitize 后的长度算；宁可少撤一点尾随空白，也不要多撤吃掉上一轮的正文。
+            const droppedText = stripToolJsonArtifacts(textParts.join('')).length
+            const droppedThinking = thinkingParts.join('').length
+
+            if (droppedText || droppedThinking) {
+              yield {
+                type: 'retract',
+                requestId,
+                sessionId,
+                ...(droppedText ? { dropTextChars: droppedText } : {}),
+                ...(droppedThinking ? { dropThinkingChars: droppedThinking } : {}),
+              }
+            }
+            // 这一轮没有任何内容提交：清掉半截状态再把同一请求原样重发。
+            textParts.length = 0
+            thinkingParts.length = 0
+            toolCalls.length = 0
+            finish = undefined
+            sawLlmItem = false
+            const reasonText = (err instanceof Error ? err.message : String(err)).slice(0, 300)
+            const delay = retry.delayMs(retryNo)
+            log.warn(
+              {
+                requestId,
+                sessionId,
+                type: 'agent.run.llm_retry',
+                retry: retryNo,
+                attempts: retry.attempts,
+                delayMs: delay,
+                err: reasonText,
+              },
+              'llm request interrupted, retrying',
+            )
+            yield {
+              type: 'notice',
+              sessionId,
+              requestId,
+              message: `模型请求中断（${reasonText}），${Math.round(delay / 1000)}s 后进行第 ${retryNo}/${retry.attempts} 次重试`,
+            }
+            await retry.wait(delay, signal)
+            if (signal.aborted) throw err
           }
         }
         const visibleText = textParts.join('')

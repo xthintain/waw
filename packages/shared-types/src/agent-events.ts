@@ -75,6 +75,20 @@ export type AgentStreamEvent =
    * 只输出文字）。不是模型输出，前端按 system 气泡展示，不进入会话持久化。
    */
   | { type: 'notice'; sessionId: string; requestId?: string; message: string }
+  /**
+   * 本轮模型请求失败、即将原样重发：客户端要撤掉失败那次已经流出去的内容，
+   * 否则重试的输出会接在半截答案后面。按字符数回撤，因为 token 已逐字推送、
+   * 服务端无法替客户端重画整条消息。
+   */
+  | {
+      type: 'retract'
+      requestId: string
+      sessionId?: string
+      /** 本轮到目前已推送的正文长度（撤掉末尾这些字符）。 */
+      dropTextChars?: number
+      /** 本轮到目前已推送的思考长度。 */
+      dropThinkingChars?: number
+    }
   | {
       type: 'memory_sync'
       sessionId: string

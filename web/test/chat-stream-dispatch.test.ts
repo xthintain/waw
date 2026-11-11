@@ -477,6 +477,28 @@ describe('memory_sync activeRun 重连还原半截回复', () => {
     expect(messages[0]?.streaming).toBe(true)
   })
 
+  it('retract 撤掉失败请求已经流出的内容', () => {
+    const messages: ChatUiMessage[] = []
+    const ctx = ctxWithSessionApply(messages)
+    dispatchChatStreamEvent(
+      {
+        type: 'memory_sync',
+        sessionId: 's-current',
+        messages: [],
+        checkpoint: null,
+        activeRun: {
+          requestId: 'r-live',
+          text: '半截答案',
+          blocks: [{ kind: 'text', text: '半截答案' }],
+        },
+      },
+      ctx,
+    )
+    dispatchChatStreamEvent({ type: 'retract', requestId: 'r-live', dropTextChars: 2 }, ctx)
+    expect(messages[0]?.text).toBe('半截')
+    expect(messages[0]?.streaming).toBe(true)
+  })
+
   it('本地已有流式气泡时仍恢复 activeRequestId / busy，否则无法点中断', () => {
     const messages: ChatUiMessage[] = [
       { id: 'a', role: 'assistant', text: '半截', requestId: 'r-live', streaming: true },

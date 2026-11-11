@@ -266,6 +266,10 @@ export const WEB_EVENT_CARRIERS = {
   // A run's own explanation for stopping (web appends a system bubble). The TUI
   // carries the same fact as a meta block inside the stream.
   notice: 'block',
+  // The web agent retracts what a failed attempt streamed before re-issuing it.
+  // The TUI never commits that text (it is held until the turn ends), so the
+  // retry is explained by a meta block instead.
+  retract: 'block',
   queued: 'queued',
   plugins_updated: 'plugins_updated',
   session_updated: 'session_updated',

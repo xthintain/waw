@@ -1,5 +1,6 @@
 // AgentRunner 单测：token → done、tool_call 透传、中断静默结束、异常转 error 事件。
 import { describe, expect, it } from 'vitest'
+import type { AgentStreamEvent } from '@waw/shared-types'
 import { AgentRunner } from '../src/agents/agent-runner'
 import type { LlmMessage, LlmProvider, LlmStreamItem } from '../src/business/llm-provider'
 import type { OpenAiTool } from '../src/business/tools/tool-registry'
@@ -252,5 +253,78 @@ describe('AgentRunner', () => {
     expect(n).toBe(4) // 1 + MAX_STREAM_RESUMES (3)
     expect(events.at(-1)).toMatchObject({ type: 'done', reason: 'eof' })
     expect(events.filter((e) => e.type === 'token').length).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe('LLM 请求被上游掐断', () => {
+  it('原样重发：先 retract 半截输出，再继续同一轮', async () => {
+    const waits: number[] = []
+    let attempts = 0
+    class FlakyLlm implements LlmProvider {
+      async *stream(): AsyncIterable<LlmStreamItem> {
+        attempts += 1
+        if (attempts < 3) {
+          yield text('半截答案 ')
+          throw new Error(
+            'LLM stream error: 商汤小浣熊: connection lost mid-reply (The operation timed out.) (api_error)',
+          )
+        }
+        yield text('最终答案')
+        yield finish('message_stop', 'end_turn')
+      }
+    }
+    const runner = new AgentRunner(new FlakyLlm())
+    const events: AgentStreamEvent[] = []
+    for await (const e of runner.run({
+      input: 'hi',
+      signal: new AbortController().signal,
+      llmRetry: {
+        wait: async (ms: number) => {
+          waits.push(ms)
+        },
+      },
+    })) {
+      events.push(e)
+    }
+
+    expect(attempts).toBe(3)
+    // 3s then 6s: first wait 3s, doubling, capped at 30s.
+    expect(waits).toEqual([3000, 6000])
+    const retracts = events.filter((e) => e.type === 'retract')
+    expect(retracts).toHaveLength(2)
+    // The rendered block drops the trailing space sanitization trimmed.
+    expect(retracts[0]).toMatchObject({ type: 'retract', dropTextChars: 4 })
+    const notices = events.filter((e) => e.type === 'notice')
+    expect(notices[0]).toMatchObject({ message: expect.stringContaining('第 1/5 次重试') })
+    // 失败那次的 token 已经推给客户端，靠 retract 撤回；最终一轮接在后面。
+    const body = events
+      .filter((e): e is Extract<AgentStreamEvent, { type: 'token' }> => e.type === 'token')
+      .map((e) => e.text)
+      .join('')
+    expect(body.endsWith('最终答案')).toBe(true)
+  })
+
+  it('401 不重试，直接 error', async () => {
+    let attempts = 0
+    class UnauthorizedLlm implements LlmProvider {
+      async *stream(): AsyncIterable<LlmStreamItem> {
+        attempts += 1
+        if (attempts > 0) {
+          throw new Error('LLM request failed: 401 Unauthorized (https://api.example)')
+        }
+        yield text('unreachable')
+      }
+    }
+    const runner = new AgentRunner(new UnauthorizedLlm())
+    const events: AgentStreamEvent[] = []
+    for await (const e of runner.run({
+      input: 'hi',
+      signal: new AbortController().signal,
+      llmRetry: { wait: async () => {} },
+    })) {
+      events.push(e)
+    }
+    expect(attempts).toBe(1)
+    expect(events.at(-1)).toMatchObject({ type: 'error' })
   })
 })

@@ -18,6 +18,7 @@ import {
   ensureBlocks,
   finishAssistantTool,
   finalizeTurnBlocks,
+  retractAssistantOutput,
   textFromBlocks,
   type AssistantBlock,
 } from './assistant-blocks'
@@ -584,6 +585,22 @@ const handlers: HandlerMap = {
         if (!m.streaming) return m
         const base = ensureBlocks(m.blocks, m.text)
         const blocks = appendAssistantToken(base, event.text)
+        return { ...m, blocks, text: textFromBlocks(blocks) }
+      }),
+    )
+  },
+
+  retract: (event, ctx) => {
+    // 服务端要重发这次模型请求：先把失败那次已经流到气泡里的内容撤掉，重试的
+    // token 才不会接在半截答案后面。
+    applyMessagesForRequest(ctx, event.requestId, (prev) =>
+      patchStreamingMessage(prev, event.requestId, (m) => {
+        if (!m.streaming) return m
+        const base = ensureBlocks(m.blocks, m.text)
+        const blocks = retractAssistantOutput(base, {
+          ...(event.dropTextChars ? { text: event.dropTextChars } : {}),
+          ...(event.dropThinkingChars ? { thinking: event.dropThinkingChars } : {}),
+        })
         return { ...m, blocks, text: textFromBlocks(blocks) }
       }),
     )

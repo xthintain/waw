@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { WireFormatMismatchError } from './endpoint'
 import {
   isRetryableLlmError,
   LLM_RETRY_ATTEMPTS,
@@ -6,7 +7,7 @@ import {
   LLM_RETRY_MAX_MS,
   llmRetryDelayMs,
   resolveLlmRetry,
-} from './llm-retry.js'
+} from './retry'
 
 describe('llm retry policy', () => {
   it('waits 3s, then doubles, never past 30s', () => {
@@ -36,10 +37,13 @@ describe('llm retry policy', () => {
     expect(isRetryableLlmError(new Error('read ECONNRESET'))).toBe(true)
   })
 
-  it('leaves auth, bad requests and aborts alone', () => {
+  it('leaves auth, bad requests, protocol mismatches and aborts alone', () => {
     expect(isRetryableLlmError(new Error('LLM request failed: 401 Unauthorized'))).toBe(false)
     expect(isRetryableLlmError(new Error('LLM request failed: 400 Bad Request'))).toBe(false)
     expect(isRetryableLlmError(new Error('context_length_exceeded'))).toBe(false)
+    expect(
+      isRetryableLlmError(new WireFormatMismatchError('openai_chat', 'openai_responses', 'x')),
+    ).toBe(false)
     const abort = new Error('aborted')
     abort.name = 'AbortError'
     expect(isRetryableLlmError(abort)).toBe(false)

@@ -6,6 +6,7 @@ import {
   appendUiToolCall,
   finalizeUiBlocks,
   finishUiTool,
+  retractUiBlocks,
   textFromUiBlocks,
 } from '../business/ui-message-blocks'
 import { estimateMessageTokens } from '../business/context/context-compressor'
@@ -59,6 +60,21 @@ const effects: EffectMap = {
 
   thinking: (event, state) => {
     state.uiBlocks = appendUiThinking(state.uiBlocks, event.text)
+    return { action: 'forward', event }
+  },
+
+  retract: (event, state) => {
+    const dropText = event.dropTextChars ?? 0
+    if (dropText > 0) {
+      state.assistantUi = state.assistantUi.slice(
+        0,
+        Math.max(0, state.assistantUi.length - dropText),
+      )
+    }
+    state.uiBlocks = retractUiBlocks(state.uiBlocks, {
+      ...(event.dropTextChars ? { text: event.dropTextChars } : {}),
+      ...(event.dropThinkingChars ? { thinking: event.dropThinkingChars } : {}),
+    })
     return { action: 'forward', event }
   },
 
