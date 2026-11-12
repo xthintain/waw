@@ -42,13 +42,15 @@ const CHUNK_IDX = (text) => {
 }
 function readSession(id) {
   const lines = readFileSync(sessionFile(id), 'utf8').trim().split('\n')
-  const out = { lines, messages: [], blocks: [], meta: null, bad: [] }
+  const out = { lines, messages: [], blocks: [], meta: null, draft: null, bad: [] }
   for (const [i, line] of lines.entries()) {
     try {
       const rec = JSON.parse(line)
       if (rec.meta) out.meta = rec.meta
       else if (rec.m) out.messages.push(rec.m)
       else if (rec.b) out.blocks.push(rec.b)
+      // Text a live run has streamed but not committed (crash protection).
+      else if (typeof rec.draft === 'string') out.draft = rec.draft
     } catch {
       out.bad.push(i)
     }
@@ -401,6 +403,13 @@ async function restart() {
     .split('\n')
     .filter((l) => /repair|interrupted/i.test(l))
     .slice(-3)
+  // The answer the killed run had written must survive the restart: promoted
+  // into the transcript (and the model's history) by the boot repair, with the
+  // draft itself gone so it cannot be promoted twice.
+  const recovered = readSession(sid)
+  // Only the crashed turn used [[SLOW]], so its marker identifies the partial.
+  const partial = (text) => typeof text === 'string' && text.includes('SLOW-START#')
+  const resumedAfterCrash = await post('/resume', { id: sid })
   const events4 = await createEvents(0)
   const afterCrash = await runTurn(events4, sid, '[[T:5]] [[CHECK]] after crash')
   const finalFile = readSession(sid)
@@ -424,9 +433,36 @@ async function restart() {
       jsonlParseErrors: crashed.bad,
       linesAfterCrash: crashed.lines.length,
       staleRunStatus: crashed.meta?.run,
+      // What the kill left: the text streamed so far, kept as a draft — and
+      // NOT yet a transcript line, which is what keeps a client that reloads
+      // mid-run from drawing it twice.
+      draftCharsAtCrash: crashed.draft?.length ?? 0,
+      draftHeadAtCrash: crashed.draft?.slice(0, 36) ?? null,
+      partialBlockBeforeRepair: crashed.blocks.some((b) => b.kind === 'text' && partial(b.text)),
       repairLog: repaired,
+      // After the boot repair: promoted to a transcript line + assistant message.
+      draftAfterRepair: recovered.draft,
+      partialBlockRecovered: recovered.blocks.some((b) => b.kind === 'text' && partial(b.text)),
+      partialNoteRecovered: recovered.blocks.some(
+        (b) => b.kind === 'meta' && typeof b.text === 'string' && b.text.includes('部分回答'),
+      ),
+      partialInHistory: recovered.messages.some(
+        (m) => m.role === 'assistant' && partial(m.content),
+      ),
+      resumeServesPartial: (resumedAfterCrash.body?.blocks ?? []).some(
+        (b) => b.kind === 'text' && partial(b.text),
+      ),
       nextTurnOutcome: afterCrash.outcome,
       finalTurns: finalFile.messages.filter((m) => m.role === 'user').length,
+      finalDraft: finalFile.draft,
+      // The turns that finished normally must each appear exactly once: a draft
+      // that stayed behind (or a promotion that ran twice) would double them.
+      answerCopies: finalFile.blocks.filter(
+        (b) => b.kind === 'text' && (b.text ?? '').includes('ACK#1'),
+      ).length,
+      crashTurnCopies: finalFile.blocks.filter(
+        (b) => b.kind === 'text' && (b.text ?? '').includes('SLOW-START#'),
+      ).length,
     },
   }
 }

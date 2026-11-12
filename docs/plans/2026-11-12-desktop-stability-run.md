@@ -10,8 +10,8 @@
 ## 结论摘要
 
 - 7 个场景 + 1 次浏览器真机走查全部通过：**没有数据丢失、没有卡死、没有重复转写**。
-- 3 条值得记录的观察（1 条显示类、1 条丢尾类、1 条设计取舍），无 P0/P1；其中显示类那条已修复
-  （见「新发现 1」，另两条仍待决策）。
+- 3 条值得记录的观察（1 条显示类、1 条丢尾类、1 条设计取舍），无 P0/P1；前两条已修复
+  （见「新发现 1、2」），第 3 条仍待决策。
 - 内存没有无界增长的证据，但只有小时级长跑才能定论（见 S7）。
 
 ## 环境与方法
@@ -95,7 +95,7 @@ toolTokens:11726}`。界面复核（Vite:5300 → 5301）：整页加载 `37k`�
 值恒为 `37k`（旧代码在这里翻成另一个空会话的数字）；两条会话来回切换分别显示 `0` 与 `37k`，
 无串台。
 
-### 2. 单轮正文被持有到回合结束，崩溃会丢"这一轮已生成的正文"（P2，设计取舍，与 B-03 同源）
+### 2. 单轮正文被持有到回合结束，崩溃会丢"这一轮已生成的正文"（P2，设计取舍，与 B-03 同源）— 已修复（正文可恢复）
 
 `tui/src/agent/runner-support.ts` 把一轮内的 text 块放在 `held` 里，等该轮结束才 `yield`。后果：
 
@@ -106,6 +106,16 @@ toolTokens:11726}`。界面复核（Vite:5300 → 5301）：整页加载 `37k`�
 
 干净 `/shutdown` 不受影响（A-11 会等 settle）。若要保住崩溃前的正文，需要回合内流式落盘或
 正文 checkpoint；是否值得做取决于产品对"半截回答"的取舍。
+
+**修复记录（2026-11-12）**：保住正文，不改"正文最后才提交"的展示顺序（文件修改/压缩提示排在正文前是有意的）。
+
+- 会话文件多一条末行 `{draft}`：`SessionFile.draft` 与 `encodeLines` / `loadSession`（`tui/src/local/history.ts`）。流式时 `llmTurn` 把已生成正文写进 run 级的 `pending.text`，`runner.ts` 的进度检查点在有待提交正文时把间隔从 3s 缩到 1s 并带上 `TurnSnapshot.pendingText`，`api-run.ts` 的 `persistRun` 把它落成 `draft`。回合提交/中断的最终保存不带 draft，所以正常结束的会话里不会留草稿。
+- 草稿**不进 `blocks`**：运行中重载的客户端（桌面正文加载走 `tuiFetchHistory` 读磁盘）否则会先画出草稿、回合提交后再看到同一段文字一遍；它只在崩溃**之后**才变成可见正文。
+- 恢复走 `recoverDraft()`（`local/history.ts`）：把草稿提升为正文块 + `(宿主中断：以上为已生成的部分回答)` 提示 + assistant 消息——下一轮从它接着写，与 web 端 `partialAssistantText` 同一语义。启动的 `repairStaleRuns` 会写回并清掉草稿（之后所有读取方、包括桌面的分页历史都能看到）；`feed.session()` 加载时也会在内存里提升（Ink CLI 没有启动 repair）。
+- 实测（隔离实例 5311/5312，`scenarios.mjs restart`）：慢流 2.5s 时 `SIGKILL`——磁盘上有 `{draft}`（170 字符，`blocks` 里没有正文块，`partialBlockBeforeRepair=false`）；重启后 `draftAfterRepair=null`、正文块/提示/assistant 消息都在（`partialBlockRecovered` / `partialNoteRecovered` / `partialInHistory`）、`/resume` 能取到、补跑一轮 `done`；正常完成的回合各只出现一次（`answerCopies=1`、`crashTurnCopies=1`）。界面复核：桌面打开该会话看到 `SLOW-START#4 chunk0…chunk20` + `（提示）(宿主中断：以上为已生成的部分回答)`，下一轮 `CHECK users=5` 证明模型历史里带着这段。
+- 测试：`tui/src/local/history.test.ts`（草稿往返、提升、repair 清理）、`tui/src/agent/runner.test.ts`（检查点带草稿、终态无草稿、草稿不在 `blocks`）、`tui/test/feed-resume.test.ts`（打开崩溃会话的转写与历史）。
+
+仍保留的取舍：正文依旧不逐 token 直播（要直播就得让提示块排到正文之后）。主动 `cancel` 的语义不变——它本来就会把已生成的正文当普通回答提交（S3 实测 122 字落盘），这次只是让**崩溃**也得同样结果。
 
 ### 3. 回合一开始就超过 90% 硬上限时，后台摘要会被丢弃而不是被等待（观察）
 

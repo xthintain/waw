@@ -14,6 +14,7 @@ import {
   deleteSessionFile,
   listSessions,
   loadSession,
+  recoverDraft,
   repairedTranscript,
   saveSession,
   titleFrom,
@@ -909,8 +910,11 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     const metas = await listSessions(cfg.configDir).catch(() => [])
     for (const meta of metas) {
       if (meta.kind !== 'parallel' || !meta.parentId || states.has(meta.id)) continue
-      const file = await loadSession(cfg.configDir, meta.id).catch(() => null)
-      if (!file) continue
+      const loaded = await loadSession(cfg.configDir, meta.id).catch(() => null)
+      if (!loaded) continue
+      // A child killed mid-answer keeps the text it had written (same rule as a
+      // parent conversation: the draft becomes the answer so far).
+      const file = recoverDraft(loaded)
       const child = stateFor(states, meta.id, meta.createdAt)
       child.parentId = meta.parentId
       child.history = file.messages

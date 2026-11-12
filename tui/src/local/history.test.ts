@@ -1,12 +1,13 @@
 import { describe, expect, it, afterAll } from 'vitest'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import {
   deleteSessionFile,
   saveSession,
   listSessions,
   loadSession,
+  recoverDraft,
   repairStaleRuns,
   titleFrom,
 } from './history.js'
@@ -144,6 +145,76 @@ describe('history', () => {
     expect(tool && tool.kind === 'tool' ? tool.output : '').toMatch(/宿主重启/)
     // The repair must not reshuffle the sidebar.
     expect(loaded?.meta.updatedAt).toBe(10)
+  })
+
+  it('keeps an in-flight draft beside the transcript, never inside it', async () => {
+    await saveSession(cfgDir, {
+      meta: { id: 'drafting', title: 'drafting', createdAt: 1, updatedAt: 2, workspaceRoot: '.' },
+      messages: [{ role: 'user', content: 'go' }],
+      blocks: [{ kind: 'user', text: 'go' }],
+      draft: '正在写的第一段',
+    })
+    const loaded = await loadSession(cfgDir, 'drafting')
+    expect(loaded?.draft).toBe('正在写的第一段')
+    // A transcript must only hold confirmed lines: a client that reloads mid-run
+    // would otherwise draw the draft and then the same text when the turn commits.
+    expect(loaded?.blocks).toHaveLength(1)
+    expect(loaded?.messages).toHaveLength(1)
+    // The header stays small: listing sessions reads only the first line.
+    const firstLine = (await readFile(join(cfgDir, 'sessions', 'drafting.jsonl'), 'utf8')).split(
+      '\n',
+    )[0]
+    expect(firstLine).not.toContain('正在写的第一段')
+  })
+
+  it('promotes a crashed draft into the answer so far, notes where it ends', async () => {
+    const recovered = recoverDraft({
+      meta: { id: 'x', title: 'x', createdAt: 1, updatedAt: 2, workspaceRoot: '.' },
+      messages: [{ role: 'user', content: 'go' }],
+      blocks: [{ kind: 'user', text: 'go' }],
+      draft: '第一段。\n第二段写到一半',
+    })
+    expect(recovered.draft).toBeUndefined()
+    expect(recovered.messages.at(-1)).toEqual({
+      role: 'assistant',
+      content: '第一段。\n第二段写到一半',
+    })
+    expect(recovered.blocks.slice(1)).toEqual([
+      { kind: 'text', text: '第一段。\n第二段写到一半' },
+      { kind: 'meta', text: '(宿主中断：以上为已生成的部分回答)' },
+    ])
+    // No draft, nothing to promote: the same object comes back untouched.
+    const untouched = {
+      meta: { id: 'y', title: 'y', createdAt: 1, updatedAt: 2, workspaceRoot: '.' },
+      messages: [],
+      blocks: [],
+    }
+    expect(recoverDraft(untouched)).toBe(untouched)
+  })
+
+  it('a killed run keeps the text it had written, and the file loses the draft', async () => {
+    await saveSession(cfgDir, {
+      meta: {
+        id: 'killed',
+        title: 'killed',
+        createdAt: 1,
+        updatedAt: 10,
+        workspaceRoot: '.',
+        run: { status: 'running' },
+      },
+      messages: [{ role: 'user', content: 'go' }],
+      blocks: [{ kind: 'user', text: 'go' }],
+      draft: '半截正文',
+    })
+    expect(await repairStaleRuns(cfgDir)).toEqual([{ sessionId: 'killed', status: 'running' }])
+    const loaded = await loadSession(cfgDir, 'killed')
+    // Promoted into the transcript (so every reader, paged or not, sees it) …
+    expect(loaded?.blocks.some((b) => b.kind === 'text' && b.text === '半截正文')).toBe(true)
+    // … and into the model's history, so a continued turn builds on it.
+    expect(loaded?.messages.at(-1)).toEqual({ role: 'assistant', content: '半截正文' })
+    // … while the draft itself is gone: a promoted answer must not be promoted twice.
+    expect(loaded?.draft).toBeUndefined()
+    expect(loaded?.meta.run?.status).toBe('interrupted')
   })
 
   it('closes an open tool card even when the header has no run record', async () => {

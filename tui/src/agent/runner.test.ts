@@ -144,6 +144,45 @@ describe('runAgent', () => {
     expect(snapshots[0]!.messages.some((m) => m.role === 'user')).toBe(true)
   })
 
+  it('checkpoints the answer being written as a draft, never as a transcript line', async () => {
+    // Body text is held until the round commits, so a checkpoint mid-answer used
+    // to carry none of it and a killed host lost everything the model had
+    // written. The draft rides the snapshot instead — outside `blocks`, or a
+    // client that reloads mid-run would draw it and then the answer again.
+    const deps = {
+      ...buildDeps(),
+      llm: {
+        async *stream() {
+          yield { type: 'text' as const, text: '第一段。' }
+          await new Promise((r) => setTimeout(r, 1_050))
+          yield { type: 'text' as const, text: '第二段。' }
+          yield { type: 'finish' as const, end: 'done' as const, stopReason: 'stop' }
+        },
+      } satisfies LlmProvider,
+    }
+    const snapshots: TurnSnapshot[] = []
+    await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+        onProgress: (snap) => snapshots.push(snap),
+      },
+      deps,
+    )
+    const drafting = snapshots.filter((snap) => snap.pendingText)
+    expect(drafting.length).toBeGreaterThan(0)
+    expect(drafting[0]!.pendingText).toContain('第一段')
+    // Not a transcript line: the turn has not committed.
+    expect(drafting[0]!.blocks.some((b) => b.kind === 'text')).toBe(false)
+    expect(drafting[0]!.messages.some((m) => m.role === 'assistant')).toBe(false)
+    // The turn's own save clears it, so a finished run leaves no draft behind.
+    expect(snapshots.at(-1)!.pendingText).toBeUndefined()
+  })
+
   it('hands each tool the conversation root, not the run-start copy', async () => {
     // A project-bound conversation must run its tools in that project even when
     // the host itself was started somewhere else. `workspace::switch` relies on

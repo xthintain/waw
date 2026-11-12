@@ -253,6 +253,9 @@ export function runApi(
             },
             messages: snap.messages,
             blocks,
+            // Only a mid-answer checkpoint carries one; every later save omits it,
+            // which is what clears the draft off the file.
+            ...(snap.pendingText ? { draft: snap.pendingText } : {}),
           })
         }
         // Resolved here rather than in the host: a run started from the TUI UI

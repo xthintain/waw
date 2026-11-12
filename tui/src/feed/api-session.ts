@@ -5,7 +5,13 @@ import {
   trimToLastUserTurn,
   userText,
 } from './session-turn.js'
-import { listSessions, loadSession, repairedTranscript, saveSession } from '../local/history.js'
+import {
+  listSessions,
+  loadSession,
+  recoverDraft,
+  repairedTranscript,
+  saveSession,
+} from '../local/history.js'
 
 import { boundRootFor } from '../agent/session-workspace.js'
 
@@ -103,8 +109,13 @@ export function sessionApi(
         // answer from memory and leave the run alone.
         const live = ctx.states.get(id)
         if (live?.controller) return liveView(live)
-        const file = await loadSession(ctx.cfg.configDir, id)
-        if (!file) return null
+        const loaded = await loadSession(ctx.cfg.configDir, id)
+        if (!loaded) return null
+        // A run this process does not hold cannot be writing the file: whatever
+        // draft is on it came from a killed process. Promote it here as well as at
+        // boot repair, so a client that never repairs (the Ink CLI) still opens a
+        // conversation that shows what was written before the crash.
+        const file = recoverDraft(loaded)
         // Adopt it: the next run continues THIS conversation (messages included), and
         // further turns append to the same session file. Restoring only the visible
         // transcript would bring the picture back without the memory of it.
@@ -184,8 +195,11 @@ export function sessionApi(
           blocks: live.blocks,
         }
       }
-      const file = await loadSession(ctx.cfg.configDir, id)
-      if (!file) return null
+      const loaded = await loadSession(ctx.cfg.configDir, id)
+      if (!loaded) return null
+      // Same rule as `session()`: a draft on a file nobody is writing came from a
+      // killed run, and the stored copy should carry what it had written.
+      const file = recoverDraft(loaded)
       return {
         // Nothing in memory means nothing is writing this file in this process.
         running: false,

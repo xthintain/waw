@@ -156,6 +156,15 @@ export interface TurnSnapshot {
   messages: LlmMessage[]
   blocks: StreamBlock[]
   title: string
+  /**
+   * Text the current round has streamed but not yet committed.
+   *
+   * The runner holds body text until the round's tool-call set is known, so a
+   * checkpoint taken mid-answer had none of it and a killed host lost everything
+   * written so far. Carried here (never inside `blocks`: a transcript must only
+   * hold confirmed lines) so the session file can keep it as a draft.
+   */
+  pendingText?: string
 }
 
 /** Per-run active-work accounting, measured by the runner and folded into the

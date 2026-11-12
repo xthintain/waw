@@ -104,16 +104,28 @@ async function* runAgentInner(
   // whole turn, and a conversation whose first turn never finished had no file
   // at all (it vanished from the sidebar after a restart).
   const CHECKPOINT_MS = 3000
+  // The answer being written is not in `blocks` yet (the round holds it until its
+  // tool-call set is known), so it travels as the snapshot's draft. That draft is
+  // the only thing a kill can still lose, and losing up to 3s of it — or all of a
+  // short answer — is what made the old crash report look like "nothing was
+  // generated". While there is text to protect the checkpoint runs on a shorter
+  // clock; an idle stream keeps the cheaper cadence.
+  const DRAFT_CHECKPOINT_MS = 1000
+  /** Text `llmTurn` has streamed and not committed; read at checkpoint time. */
+  const pending = { text: '' }
   let lastCheckpoint = 0
   const checkpoint = (force = false): void => {
     if (!params.onProgress) return
     const now = Date.now()
-    if (!force && now - lastCheckpoint < CHECKPOINT_MS) return
+    const interval = pending.text.trim() ? DRAFT_CHECKPOINT_MS : CHECKPOINT_MS
+    if (!force && now - lastCheckpoint < interval) return
     lastCheckpoint = now
+    const draft = pending.text.trim()
     params.onProgress({
       messages: [...messages],
       blocks: coalesceBlocks(blocks),
       title: params.prompt.slice(0, 40),
+      ...(draft ? { pendingText: draft } : {}),
     })
   }
 
@@ -249,6 +261,7 @@ async function* runAgentInner(
         compactAcc,
         hardLimit,
         checkpoint,
+        pending,
       )
       const calls = turn.calls
       // The reasoning behind this turn's calls rides on each tool block — the
@@ -605,6 +618,7 @@ async function* runAgentInner(
             compactAcc,
             hardLimit,
             checkpoint,
+            pending,
           )
         }
         break

@@ -244,6 +244,11 @@ export async function* llmTurn(
   hardLimit: { passes: number; stalled: boolean; warned: boolean },
   /** Throttled persistence checkpoint (time-based inside the stream loop). */
   checkpoint: (force?: boolean) => void,
+  /**
+   * This run's uncommitted text, read by the checkpoint so a kill mid-answer
+   * keeps what the model has written (see `TurnSnapshot.pendingText`).
+   */
+  pending: { text: string },
 ): AsyncGenerator<
   AgentEvent,
   {
@@ -456,6 +461,10 @@ export async function* llmTurn(
         } else if (item.type === 'text') {
           textFrames += 1
           textAcc += item.text
+          // The body is held, not committed: the checkpoint can only keep it as
+          // the run's draft. Updated here (not after the loop) so the text being
+          // written is what a kill leaves behind.
+          pending.text = textAcc
         } else if (item.type === 'thinking' && item.text.trim()) {
           // Reasoning counts as output: a model that only thought still answered
           // something, and calling that "nothing returned" would be wrong.
@@ -476,6 +485,7 @@ export async function* llmTurn(
       held.length = 0
       calls.length = 0
       textAcc = ''
+      pending.text = ''
       textFrames = 0
       thinkAcc = ''
       thinkStart = null
@@ -616,6 +626,9 @@ export async function* llmTurn(
     }
     messages.push(assistant)
   }
+  // The text is committed now (block in `blocks`, message in `messages`): a
+  // draft of it would be saved beside the real thing and replayed twice.
+  pending.text = ''
   return {
     calls,
     text: textAcc.trim(),

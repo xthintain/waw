@@ -24,15 +24,15 @@ observable.
 
 ## Scenarios
 
-| name        | what it proves                                                                                                                                                                                               |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `soak`      | 25 turns in one session: every turn ends `done`, no lost user/assistant message in the JSONL, /health stays responsive, RSS recorded                                                                         |
-| `compact`   | soft threshold (85%) — the next turn blocks on the background summary (`blocking: true`), then continues in the same turn; the UI transcript keeps every turn while the model history folds into one summary |
-| `interrupt` | a streaming turn is cancelled in ~10 ms with its partial text persisted; a turn **blocked on compaction** is cancelled too, and the summary request is aborted with it                                       |
-| `reconnect` | the SSE stream is dropped mid-run, the run survives, `?after=<seq>` replays exactly the missed frames (no gap, no duplicate), `?after=-1` replays nothing                                                    |
-| `parallel`  | two conversations at once; a busy session answers 409 `busy`; cancelling one leaves the other alone; each JSONL holds only its own turns                                                                     |
-| `memory`    | 60 turns + 30 one-turn sessions, RSS sampled; used to spot unbounded growth                                                                                                                                  |
-| `restart`   | clean `/shutdown` → start (app_state, session list, transcript survive) and a `SIGKILL` mid-run (JSONL stays parseable, the stale run is repaired on boot, the conversation continues)                       |
+| name        | what it proves                                                                                                                                                                                                                                        |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `soak`      | 25 turns in one session: every turn ends `done`, no lost user/assistant message in the JSONL, /health stays responsive, RSS recorded                                                                                                                  |
+| `compact`   | soft threshold (85%) — the next turn blocks on the background summary (`blocking: true`), then continues in the same turn; the UI transcript keeps every turn while the model history folds into one summary                                          |
+| `interrupt` | a streaming turn is cancelled in ~10 ms with its partial text persisted; a turn **blocked on compaction** is cancelled too, and the summary request is aborted with it                                                                                |
+| `reconnect` | the SSE stream is dropped mid-run, the run survives, `?after=<seq>` replays exactly the missed frames (no gap, no duplicate), `?after=-1` replays nothing                                                                                             |
+| `parallel`  | two conversations at once; a busy session answers 409 `busy`; cancelling one leaves the other alone; each JSONL holds only its own turns                                                                                                              |
+| `memory`    | 60 turns + 30 one-turn sessions, RSS sampled; used to spot unbounded growth                                                                                                                                                                           |
+| `restart`   | clean `/shutdown` → start (app_state, session list, transcript survive) and a `SIGKILL` mid-run (JSONL stays parseable, the stale run is repaired on boot, the text streamed so far is recovered from its `{draft}` line, the conversation continues) |
 
 ## Run
 
