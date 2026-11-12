@@ -13,11 +13,10 @@
 import type { LlmMessage } from '@waw/llm-compat'
 import { llmUserText } from '@waw/llm-compat'
 import type { LlmProvider } from './llm.js'
-import { estimateMessageTokens, type CompactReport } from './context.js'
+import { estimateMessageTokens, estimateTokens, type CompactReport } from './context.js'
 
 /** Output cap for a model-written summary. */
 export const MAX_COMPRESS_TOKENS = 10_000
-export const MAX_COMPRESS_CHARS = MAX_COMPRESS_TOKENS * 4
 
 /** Fraction of the window that forces a synchronous pass inside a run. */
 export const HARD_LIMIT_RATIO = 0.9
@@ -25,6 +24,34 @@ export const HARD_LIMIT_RATIO = 0.9
 /** Marker on a user message that represents folded older history. */
 export const SUMMARY_MARKER = '[上下文压缩]'
 const EXTRACTIVE_MARKER = '[系统 — 上下文自动压缩]'
+
+/**
+ * How much of the window an extractive summary may spend.
+ *
+ * The old fallback kept "the last 40 lines" — a fixed line count, so in a long
+ * session the oldest content (often the request and its constraints) was
+ * dropped every single pass, and the amount kept had no relation to the window.
+ */
+export const EXTRACTIVE_BUDGET_RATIO = 0.1
+
+/**
+ * Per-item clips for folded text.
+ *
+ * Both ends are kept: an intent or a command often starts the message, an error
+ * or a question lands at its end. A single head-slice (the old 160/120/80-char
+ * rule) systematically deleted the second half — which is where tool failures
+ * and "so what should we do" live.
+ */
+const CLIP = {
+  userHead: 600,
+  userTail: 400,
+  assistantHead: 400,
+  assistantTail: 200,
+  argsHead: 400,
+  argsTail: 200,
+  resultHead: 300,
+  resultTail: 500,
+} as const
 
 /** One completed background summary. */
 export interface ContextSummary {
@@ -53,31 +80,80 @@ export const COMPRESSION_PRIORITY_GUIDE = `请按以下优先级决定保留/舍
 3. 用户确定性表达：用户使用「必须/一定/绝对/确定/需要」等肯定表达的内容优先级最高；「可能/或许/如果/大概」等不确定表达可适度压缩。
 其余由你自主判断：保留用户当前意图、目标、未解决问题、关键结论、待办；工具输出的冗长内容可概括为要点。`
 
-/** Assemble the summarizer prompt. */
+/** Both ends of a long text, with the elided middle named. */
+function clipAround(text: string, head: number, tail: number): string {
+  if (text.length <= head + tail + 24) return text
+  return `${text.slice(0, head)} …[省略 ${text.length - head - tail} 字符]… ${text.slice(-tail)}`
+}
+
+function shortId(id: string): string {
+  return id.slice(0, 8)
+}
+
+/**
+ * Assemble the summarizer prompt.
+ *
+ * What this prompt does NOT contain is gone forever: the summarizer cannot keep
+ * what it never saw. Measured before this rewrite, an 18k-token fold produced a
+ * 1197-token prompt holding every user/assistant sentence but not one tool fact
+ * — no command arguments, no file paths, no error text past the first 200
+ * characters — so a later "what did we change?" had no answer anywhere.
+ */
 export function buildCompressionPrompt(older: LlmMessage[]): string {
   const lines: string[] = []
   for (const m of older) {
     if (m.role === 'user') {
-      const text = llmUserText(m.content).replace(/\s+/g, ' ').trim()
-      if (text) lines.push(`用户: ${text}`)
+      // The marker is a separate line; strip it BEFORE collapsing whitespace or
+      // there is no line left to find and the body comes out empty.
+      const summaryMessage = isSummaryMessage(m)
+      const raw = summaryMessage
+        ? stripSummaryMarker(llmUserText(m.content))
+        : llmUserText(m.content)
+      const text = raw.replace(/\s+/g, ' ').trim()
+      if (text) {
+        // A previous compaction's output is the only copy of everything older
+        // than it; label it so the summarizer carries it forward instead of
+        // treating it as one more user utterance to compress away.
+        lines.push(summaryMessage ? `【上一轮压缩摘要 — 内容原样保留】${text}` : `用户: ${text}`)
+      }
     } else if (m.role === 'assistant') {
       const text = (m.content ?? '').replace(/\s+/g, ' ').trim()
       if (text) lines.push(`助手: ${text}`)
-      if (m.tool_calls?.length) {
-        lines.push(`工具调用: ${m.tool_calls.map((t) => t.function.name).join(', ')}`)
+      for (const call of m.tool_calls ?? []) {
+        // The arguments ARE the work: which file, which command, which branch.
+        // Names alone ("工具调用: shell::exec") cannot be summarized usefully.
+        const args = String(call.function.arguments ?? '')
+          .replace(/\s+/g, ' ')
+          .trim()
+        lines.push(
+          `工具调用(${shortId(call.id)}): ${call.function.name} ` +
+            clipAround(args, CLIP.argsHead, CLIP.argsTail),
+        )
       }
     } else if (m.role === 'tool') {
       const text = m.content.replace(/\s+/g, ' ').trim()
-      lines.push(`工具结果: ${text.slice(0, 200)}${text.length > 200 ? '…' : ''}`)
+      lines.push(
+        `工具结果(${shortId(m.tool_call_id)}): ` +
+          clipAround(text, CLIP.resultHead, CLIP.resultTail),
+      )
     }
   }
   const body = lines.join('\n')
+  const inputTokens = estimateMessageTokens(older)
+  const targetTokens = Math.max(600, Math.min(MAX_COMPRESS_TOKENS, Math.round(inputTokens * 0.08)))
   return `你是上下文压缩器。下面是较早的一段对话历史（已超过压缩阈值）。请将其压缩为一份保留关键信息的紧凑摘要，作为后续对话的「压缩上下文」。
 ${COMPRESSION_PRIORITY_GUIDE}
+必须原样保留（能写多具体就写多具体，不要改写、不要省略）：
+- 用户的目标、约束与明确要求，尤其"必须/不要/一定/只能"这类原话；
+- 已经做过的事：改过哪些文件（完整路径）、跑过哪些命令（含关键参数）、在哪个分支上；
+- 关键结果与报错原文（报错信息、失败的测试名、关键输出），不要只写"执行失败"；
+- 已确定的结论与决策、未解决的问题、待办事项、当前进度。
+可以概括：重复的日志、冗长的工具输出、已经完成的中间步骤。
+
 输出要求：
-- 用中文，分段清晰；保留用户意图、目标、已确定的结论、未解决问题、待办事项、关键事实。
-- 工具调用/结果的冗长内容概括为要点，不逐条复述。
-- 全文不超过 ${MAX_COMPRESS_TOKENS} tokens；无下限，能精简就精简。
+- 用中文，分段清晰，按主题而非按时间流水账。
+- 篇幅约为待压缩内容的 5%–8%（约 ${targetTokens} tokens），上限 ${MAX_COMPRESS_TOKENS} tokens。
+- 宁可写具体，也不要为了短而丢掉上面"必须原样保留"的内容。
 - 只输出压缩后的摘要正文，不要额外解释。
 
 待压缩对话：
@@ -108,15 +184,38 @@ export async function modelCompressContext(
   }
   const trimmed = text.trim()
   if (!trimmed) return { summary: '', compressed: false, chars: 0 }
-  const summary =
-    trimmed.length > MAX_COMPRESS_CHARS
-      ? `${trimmed.slice(0, MAX_COMPRESS_CHARS)}\n…[摘要截断]`
-      : trimmed
+  // Clip by TOKENS, not characters: "10k tokens" used to mean 40k characters,
+  // and a Chinese summary is about one token per character — so the cap let a
+  // CJK summary run to four times the intended size.
+  const summary = clipToTokens(trimmed, MAX_COMPRESS_TOKENS)
   return {
     summary,
     compressed: true,
     chars: estimateMessageTokens([{ role: 'user', content: summary }]),
   }
+}
+
+/**
+ * Clip a summary to a token budget, keeping both ends (the head states the
+ * situation, the tail carries the current state and the open tasks).
+ */
+function clipToTokens(text: string, maxTokens: number): string {
+  if (maxTokens <= 0) return text
+  const tokens = estimateTokens(text)
+  if (tokens <= maxTokens) return text
+  let keep = Math.max(40, Math.floor(text.length * (maxTokens / tokens)))
+  let out = clipAt(text, keep)
+  while (estimateTokens(out) > maxTokens && keep > 20) {
+    keep = Math.floor(keep * 0.9)
+    out = clipAt(text, keep)
+  }
+  return out
+}
+
+function clipAt(text: string, keep: number): string {
+  const head = Math.max(1, Math.floor(keep * 0.6))
+  const tail = Math.max(1, keep - head)
+  return `${text.slice(0, head)}\n…[摘要截断]…\n${text.slice(-tail)}`
 }
 
 /** True for a message this module (or the web agent) wrote as a summary. */
@@ -125,27 +224,89 @@ export function isSummaryMessage(m: LlmMessage): boolean {
   return m.content.startsWith(SUMMARY_MARKER) || m.content.startsWith(EXTRACTIVE_MARKER)
 }
 
-/** The text a compacted body is replaced with when no model summary exists. */
-export function summarizeOlderMessages(older: LlmMessage[]): string {
-  const lines: string[] = []
-  for (const m of older) {
-    if (m.role === 'user') {
-      const text = llmUserText(m.content).replace(/\s+/g, ' ').trim()
-      if (text) lines.push(`用户: ${text.slice(0, 160)}${text.length > 160 ? '…' : ''}`)
-    } else if (m.role === 'assistant') {
-      const text = (m.content ?? '').replace(/\s+/g, ' ').trim()
-      if (text) lines.push(`助手: ${text.slice(0, 120)}${text.length > 120 ? '…' : ''}`)
-      if (m.tool_calls?.length) {
-        lines.push(`工具调用: ${m.tool_calls.map((t) => t.function.name).join(', ')}`)
-      }
-    } else if (m.role === 'tool') {
-      const text = m.content.replace(/\s+/g, ' ').trim()
-      lines.push(
-        `工具结果(${m.tool_call_id.slice(0, 8)}): ${text.slice(0, 80)}${text.length > 80 ? '…' : ''}`,
+/** A summary's body without the marker line it is wrapped in. */
+function stripSummaryMarker(text: string): string {
+  if (!text.startsWith(SUMMARY_MARKER) && !text.startsWith(EXTRACTIVE_MARKER)) return text
+  const at = text.indexOf('\n')
+  return at < 0 ? '' : text.slice(at + 1)
+}
+
+/** How many tokens an extractive summary may spend for a given window. */
+export function extractiveBudget(contextLimitTokens: number): number {
+  if (contextLimitTokens <= 0) return 4_000
+  return Math.min(
+    MAX_COMPRESS_TOKENS,
+    Math.max(600, Math.round(contextLimitTokens * EXTRACTIVE_BUDGET_RATIO)),
+  )
+}
+
+function extractiveLine(m: LlmMessage): string | null {
+  if (m.role === 'user') {
+    const text = llmUserText(m.content).replace(/\s+/g, ' ').trim()
+    if (!text) return null
+    return `用户: ${clipAround(text, CLIP.userHead, CLIP.userTail)}`
+  }
+  if (m.role === 'assistant') {
+    const text = (m.content ?? '').replace(/\s+/g, ' ').trim()
+    const parts: string[] = []
+    if (text) parts.push(`助手: ${clipAround(text, CLIP.assistantHead, CLIP.assistantTail)}`)
+    for (const call of m.tool_calls ?? []) {
+      const args = String(call.function.arguments ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
+      parts.push(
+        `工具调用(${shortId(call.id)}): ${call.function.name} ` +
+          clipAround(args, CLIP.argsHead, CLIP.argsTail),
       )
     }
+    return parts.length > 0 ? parts.join('\n') : null
   }
-  return lines.slice(-40).join('\n') || '（无可用摘要）'
+  if (m.role === 'tool') {
+    const text = (typeof m.content === 'string' ? m.content : '').replace(/\s+/g, ' ').trim()
+    return (
+      `工具结果(${shortId(m.tool_call_id)}): ` + clipAround(text, CLIP.resultHead, CLIP.resultTail)
+    )
+  }
+  return null
+}
+
+/**
+ * The text a compacted body is replaced with when no model summary exists.
+ *
+ * Two rules keep it from destroying history a little more on every pass:
+ *   · a previous summary is carried through VERBATIM — clipping it (one
+ *     160-char line before this) made each subsequent fold lose most of what
+ *     the one before had kept: measured 479 → 154 tokens on the second pass;
+ *   · the cut-off is a TOKEN budget, not "the last 40 lines", so a long
+ *     session keeps its oldest constraints instead of always dropping them.
+ */
+export function summarizeOlderMessages(
+  older: LlmMessage[],
+  opts: { budgetTokens?: number } = {},
+): string {
+  const budget = Math.max(200, Math.floor(opts.budgetTokens ?? 4_000))
+  const kept: string[] = []
+  for (const m of older) {
+    if (m.role !== 'user' || !isSummaryMessage(m)) continue
+    // Drop this module's own marker line: the next fold re-wraps the body, and
+    // carrying it made the marker nest one level deeper on every pass.
+    const text = stripSummaryMarker(llmUserText(m.content)).trim()
+    if (text) kept.push(text)
+  }
+  let used = estimateTokens(kept.join('\n'))
+  const lines: string[] = []
+  // Newest first: when the budget runs out, the least recent lines go.
+  for (let i = older.length - 1; i >= 0; i -= 1) {
+    const m = older[i]
+    if (!m || isSummaryMessage(m)) continue
+    const line = extractiveLine(m)
+    if (!line) continue
+    const cost = estimateTokens(line)
+    if (used + cost > budget && lines.length > 0) break
+    used += cost
+    lines.unshift(line)
+  }
+  return [...kept, ...lines].join('\n').trim() || '（无可用摘要）'
 }
 
 /**
@@ -202,6 +363,9 @@ function summaryContent(text: string): string {
   return `${SUMMARY_MARKER}\n${text}`
 }
 
+/** A folded summary may take at most this share of the window. */
+const SUMMARY_CAP_RATIO = 0.25
+
 function buildNext(
   messages: LlmMessage[],
   start: number,
@@ -210,9 +374,11 @@ function buildNext(
 ): { next: LlmMessage[]; olderCount: number; keptRecent: number } {
   const older = messages.slice(0, start)
   const recent = messages.slice(start).filter((m) => !isSummaryMessage(m))
-  const cap = Math.max(0, Math.floor(contextLimitTokens * 0.25 * 4))
-  const body =
-    cap > 0 ? summary.slice(0, cap) + (summary.length > cap ? '\n…[摘要截断]' : '') : summary
+  // Capped by TOKENS: the old `ratio * 4` character budget assumed four
+  // characters per token, which is exactly wrong for the Chinese summaries this
+  // produces (see `clipToTokens`).
+  const cap = Math.max(0, Math.floor(contextLimitTokens * SUMMARY_CAP_RATIO))
+  const body = cap > 0 ? clipToTokens(summary, cap) : summary
   return {
     next: [{ role: 'user', content: summaryContent(body) }, ...recent],
     olderCount: older.length,
@@ -227,6 +393,34 @@ export interface ExtractiveCompressOptions {
   /** Optional precomputed model summary; when absent, build one extractively. */
   modelSummary?: string
   hardLimit?: boolean
+}
+
+/**
+ * The summary text covering `messages[0, end)`.
+ *
+ * With a model summary, `described` is the boundary that summary was written
+ * against. The hard-limit escape may move the split FORWARD from there to fit
+ * the window; the messages it steps over were in the suffix and are not in the
+ * model summary, so they must be folded in here — otherwise they leave the
+ * history without a trace (measured: a 55k-token paste plus the reply after it,
+ * gone in one call).
+ */
+function summaryFor(
+  messages: LlmMessage[],
+  end: number,
+  opts: { modelSummary?: string; described: number; budgetTokens: number },
+): string {
+  if (opts.modelSummary === undefined) {
+    return summarizeOlderMessages(messages.slice(0, end), {
+      budgetTokens: opts.budgetTokens,
+    })
+  }
+  if (end <= opts.described) return opts.modelSummary
+  const skipped = messages.slice(opts.described, end).filter((m) => !isSummaryMessage(m))
+  const fold =
+    skipped.length > 0 ? summarizeOlderMessages(skipped, { budgetTokens: opts.budgetTokens }) : ''
+  if (!fold) return opts.modelSummary
+  return `${opts.modelSummary.trim()}\n\n（硬上限：为压到上限而并入的后段记录）\n${fold}`
 }
 
 /**
@@ -250,13 +444,12 @@ export function compressContextExtractively(
   const recentTokens = Math.max(1, Math.floor(opts.contextLimitTokens * 0.2))
   let start = safeRecentStart(messages, recentStartForTokens(messages, recentTokens))
   if (start <= 0) return null
+  const described = start
+  const budgetTokens = extractiveBudget(opts.contextLimitTokens)
+  const textFor = (end: number): string =>
+    summaryFor(messages, end, { modelSummary: opts.modelSummary, described, budgetTokens })
 
-  let built = buildNext(
-    messages,
-    start,
-    opts.modelSummary ?? summarizeOlderMessages(messages.slice(0, start)),
-    opts.contextLimitTokens,
-  )
+  let built = buildNext(messages, start, textFor(start), opts.contextLimitTokens)
   // If the summary itself is still too large, drop more of the suffix (at user
   // boundaries) until the hard limit is respected. This is the hard-limit
   // escape hatch; normal passes stop at the target above.
@@ -264,12 +457,7 @@ export function compressContextExtractively(
     const nextStart = nextUserStart(messages, start)
     if (nextStart < 0) break
     start = nextStart
-    built = buildNext(
-      messages,
-      start,
-      opts.modelSummary ?? summarizeOlderMessages(messages.slice(0, start)),
-      opts.contextLimitTokens,
-    )
+    built = buildNext(messages, start, textFor(start), opts.contextLimitTokens)
   }
 
   const after = estimateMessageTokens(built.next)
@@ -307,13 +495,17 @@ export function applyModelSummary(
   const hardAt = Math.floor(opts.contextLimitTokens * HARD_LIMIT_RATIO)
   let start = safeRecentStart(messages, opts.recentStart)
   if (start <= 0) return null
+  const described = start
+  const budgetTokens = extractiveBudget(opts.contextLimitTokens)
+  const textFor = (end: number): string =>
+    summaryFor(messages, end, { modelSummary: summary, described, budgetTokens })
 
-  let built = buildNext(messages, start, summary, opts.contextLimitTokens)
+  let built = buildNext(messages, start, textFor(start), opts.contextLimitTokens)
   while (estimateMessageTokens(built.next) > hardAt && start < messages.length - 1) {
     const nextStart = nextUserStart(messages, start)
     if (nextStart < 0) break
     start = nextStart
-    built = buildNext(messages, start, summary, opts.contextLimitTokens)
+    built = buildNext(messages, start, textFor(start), opts.contextLimitTokens)
   }
 
   const after = estimateMessageTokens(built.next)

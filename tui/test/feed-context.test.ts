@@ -251,6 +251,74 @@ describe('feed background summary', () => {
     }
   })
 
+  it('asks the summarizer about the tool calls, with both ends of their output', async () => {
+    const dir = configDir()
+    // A session whose substance is in tool calls: a branch name in the
+    // arguments and an error at the END of a long result. The old prompt only
+    // carried tool names and the first 200 characters, so neither could survive
+    // a compaction no matter what the summarizer did.
+    const meta = {
+      id: SESSION_ID,
+      title: 'tool-heavy',
+      createdAt: 1,
+      updatedAt: 1,
+      workspaceRoot: process.cwd(),
+    }
+    const messages = [
+      { role: 'user', content: '起始约束：必须用 pnpm，不要改 public API。' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          {
+            id: 'call-1',
+            function: {
+              name: 'shell::exec',
+              arguments: '{"command":"git checkout -b feature/ctx-quality"}',
+            },
+          },
+          {
+            id: 'call-2',
+            function: { name: 'fs::read', arguments: '{"path":"src/compaction-quality.ts"}' },
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'call-1',
+        content: 'x'.repeat(140_000) + '\nRESULT-TAIL: 端口 8787 已被占用',
+      },
+      { role: 'tool', tool_call_id: 'call-2', content: 'y'.repeat(40_000) },
+      { role: 'user', content: '继续' },
+      { role: 'assistant', content: 'ok' },
+    ]
+    writeFileSync(
+      join(dir, 'sessions', `${SESSION_ID}.jsonl`),
+      [JSON.stringify({ meta }), ...messages.map((m) => JSON.stringify({ m }))].join('\n'),
+    )
+
+    let summaryBody = ''
+    const server = await startServer((body, res) => {
+      if (body.includes('上下文压缩器')) {
+        summaryBody = body
+        sseAnswer(res, 'COMPRESSED-OLDER')
+        return
+      }
+      sseAnswer(res, 'done')
+    })
+    try {
+      const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
+      feed.run('next')
+      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+      await waitFor(() => summaryBody !== '')
+      expect(summaryBody).toContain('feature/ctx-quality')
+      expect(summaryBody).toContain('src/compaction-quality.ts')
+      expect(summaryBody).toContain('RESULT-TAIL: 端口 8787 已被占用')
+    } finally {
+      await server.close()
+    }
+  })
+
   it('falls back to extractive compression when the summary request fails', async () => {
     const dir = configDir()
     seedSession(dir)
