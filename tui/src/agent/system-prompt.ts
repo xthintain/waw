@@ -174,7 +174,7 @@ export const SUGGEST_RULE =
  * schema is exactly what the search/load split is protecting.
  */
 export const ON_DEMAND_RULE =
-  '- 需要的能力不在 tools[] 时，先 tool::search 用关键词找（内置扩展包：spec::* 规格流程、workflow::* 工作流图、bdy::* 网盘、sandbox::* 沙箱、plugin::* 插件/MCP 管理、code::* 代码结构、session::search_context 会话检索、cmd::scheduler 定时任务），再用 tool::load 加载；加载后与常驻工具一样直接调用，不要因为 tools[] 里没看到就放弃。'
+  '- 需要的能力不在 tools[] 时，先 tool::search 用关键词找（内置扩展包：spec::* 规格流程、workflow::* 工作流图、bdy::* 网盘、sandbox::* 沙箱、plugin::* 插件/MCP 管理、code::* 代码结构、cmd::scheduler 定时任务），再用 tool::load 加载；加载后与常驻工具一样直接调用，不要因为 tools[] 里没看到就放弃。'
 
 /**
  * Memory is a CORE tool, not an extension pack: the user's standing

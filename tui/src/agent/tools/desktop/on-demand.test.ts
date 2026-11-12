@@ -52,8 +52,19 @@ describe('desktop on-demand packs', () => {
     expect(names).toContain('mem::read_graph')
     expect(names).toContain('mem::create_entities')
     expect(names).toContain('mem::add_observations')
+    // Conversation-context search is core too: the playbooks name it directly,
+    // and "what did an earlier session decide" is a first-round question.
+    expect(names).toContain('session::search_context')
     // A guard against the surface quietly growing back to the whole catalogue.
     expect(names.length).toBeLessThan(45)
+    c.bundled.dispose()
+  })
+
+  it('offers conversation-context search without a load round', async () => {
+    const { c, ctx } = await setup()
+    const res = await c.executor.call('session::search_context', { query: 'anything' }, ctx)
+    expect(res.isError).toBeFalsy()
+    expect(json(res).count).toBe(0)
     c.bundled.dispose()
   })
 

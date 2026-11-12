@@ -18,11 +18,15 @@
  *   - memory, which carries the user's standing preferences and the lessons of
  *     past runs: a turn that has to discover how to remember before it can do
  *     so forgets at exactly the wrong moment
+ *   - conversation-context search, which the playbooks and the memory rule
+ *     name by hand: "what did we already decide" is the first question of many
+ *     turns, and a retrieval tool that itself needs a retrieval round cannot
+ *     answer it
  *   - the chat surfaces and a background task slot
  *
  * Everything else loads on demand: spec, workflow, netdisk, sandbox, plugin
- * management, code intelligence, session search, the remaining fs/shell
- * helpers, and scheduler. Keep the pack names in the system prompt
+ * management, code intelligence, the remaining fs/shell helpers, and
+ * scheduler. Keep the pack names in the system prompt
  * (`ON_DEMAND_RULE`) in step with this file.
  */
 export const ALWAYS_ADVERTISED_DESKTOP_TOOLS = [
@@ -54,6 +58,9 @@ export const ALWAYS_ADVERTISED_DESKTOP_TOOLS = [
   'mem::read_graph',
   'mem::search_nodes',
   'mem::open_nodes',
+  // Conversation context: cross-session history search. Named directly by the
+  // playbooks and the memory rule, so it cannot wait behind tool::load.
+  'session::search_context',
   // Prompt-driven planning and dispatch.
   'cmd::plan::clear',
   'cmd::plan::create',
