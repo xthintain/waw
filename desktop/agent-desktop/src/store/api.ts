@@ -54,6 +54,7 @@ import type { DesktopPlugin } from '../plugin/types'
 import type { AppState, MessageAttachment, Mode, Project, Session, Step } from '../types'
 import type { Action } from './actions'
 import { HISTORY_PAGE, HISTORY_PREWARM_PAGES, sessionOwnsRun } from './state'
+import { contextStatsAction } from './context-stats'
 
 export type DesktopApi = {
   state: AppState
@@ -221,20 +222,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
         ok: boolean
         contextStats: TuiContextStats | null
       } = existing?.bodyLoaded ? { ok: true, contextStats: null } : await tuiResumePeek(sessionId)
-      if (resumed.contextStats) {
-        dispatch({
-          type: 'context-stats',
-          sessionId,
-          stats: {
-            usedTokens: resumed.contextStats.usedTokens,
-            limitTokens: resumed.contextStats.limitTokens,
-            thresholdTokens: resumed.contextStats.thresholdTokens,
-            compressed: resumed.contextStats.compressed,
-            compressing: resumed.contextStats.compressing,
-            enabled: resumed.contextStats.enabled,
-          },
-        })
-      }
+      const peekedStats = contextStatsAction(sessionId, resumed.contextStats)
+      if (peekedStats) dispatch(peekedStats)
       if (!resumed.ok) {
         const projectId =
           state.sessions.find((item) => item.id === sessionId)?.projectId ?? session.projectId
@@ -755,20 +744,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
               return
             }
             void tuiResume(resumeId).then((loaded) => {
-              if (loaded.contextStats) {
-                dispatch({
-                  type: 'context-stats',
-                  sessionId: resumeId,
-                  stats: {
-                    usedTokens: loaded.contextStats.usedTokens,
-                    limitTokens: loaded.contextStats.limitTokens,
-                    thresholdTokens: loaded.contextStats.thresholdTokens,
-                    compressed: loaded.contextStats.compressed,
-                    compressing: loaded.contextStats.compressing,
-                    enabled: loaded.contextStats.enabled,
-                  },
-                })
-              }
+              const resumedStats = contextStatsAction(resumeId, loaded.contextStats)
+              if (resumedStats) dispatch(resumedStats)
               if (!loaded.ok || !loaded.blocks) {
                 replyLocal(session.id, text, loaded.message || `未找到会话 ${resumeId}`)
                 return

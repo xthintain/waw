@@ -69,6 +69,7 @@ import { DialogKind, Project, Session } from '../types'
 import { anotherSessionRunning, BACKGROUND_KEY, HISTORY_PAGE, initialState } from './state'
 import { reducer } from './reducer'
 import { createDesktopApi, type DesktopApi } from './api'
+import { contextStatsAction } from './context-stats'
 
 const DesktopContext = createContext<DesktopApi | null>(null)
 
@@ -510,6 +511,12 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           return
         }
         fallback = messagesFromTuiBlocks(loaded.blocks)
+        // The host computed this conversation's context fill while loading it.
+        // Dropping it made the meter fall back to whatever the stream last said
+        // about the conversation the HOST held active — after a host restart a
+        // different, empty chat's fill, shown under this one until it ran a turn.
+        const statsAction = contextStatsAction(id, loaded.contextStats)
+        if (statsAction) dispatch(statsAction)
         // The stream only reports changes, so opening a body says nothing about
         // a turn that is still in flight (or parked on a question). The host
         // answers both questions in this same response — the web agent's

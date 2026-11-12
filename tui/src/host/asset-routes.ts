@@ -228,8 +228,14 @@ export async function handleAssetRoutes(
         sessionId,
       })
     }
+    // The usage frames describe the conversation THIS process holds active, not
+    // "whatever the client has on screen". A fresh host has none: sending the
+    // empty placeholder's numbers into the bootstrap let the desktop file them
+    // under the conversation it had opened, so the meter showed another (empty)
+    // chat's fill until that conversation ran a turn.
+    const activeSid = feed.currentSessionId?.() ?? null
     const snap = feed.metrics?.()
-    const stats = feed.contextStats?.()
+    const stats = activeSid ? (feed.contextStats?.() ?? null) : null
 
     writeSse(res, {
       type: 'host',
@@ -242,8 +248,17 @@ export async function handleAssetRoutes(
       bootstrap: 'start',
       ...(hub.hasGap(after) ? { gap: true } : {}),
     })
-    if (snap) writeSse(res, { type: 'metrics', metrics: snap })
-    if (stats) writeSse(res, { type: 'context_stats', ...stats })
+    if (snap) {
+      // Config values are global; `ctxUsed` is not. Without an active
+      // conversation the frame says nothing about any transcript.
+      const metrics = activeSid ? snap : { ...snap, ctxUsed: undefined }
+      writeSse(res, {
+        type: 'metrics',
+        ...(activeSid ? { sessionId: activeSid } : {}),
+        metrics,
+      })
+    }
+    if (stats) writeSse(res, { type: 'context_stats', sessionId: activeSid, ...stats })
     // Plans and goals outlive the socket: a restart empties the client's caches
     // while the model still holds its plan. Sent BEFORE subscribing, so any
     // replayed or live update that follows is the newer word on the subject.

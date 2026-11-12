@@ -2,14 +2,16 @@
 
 对象：`desktop/agent-desktop` + TUI 宿主（`tui/src/host/`）。这是对
 [`2026-11-09-desktop-stability-audit.md`](2026-11-09-desktop-stability-audit.md)
-整改后的第一次复测，**只测不改**（本轮未改任何产品代码）。
+整改后的第一次复测，**测的阶段只测不改**（测试本身未改产品代码）；跑完后依命单独修了
+下面「新发现 1」（见该节的修复记录）。
 
 脚本与用法：[`scripts/desktop-stability/README.md`](../../scripts/desktop-stability/README.md)。
 
 ## 结论摘要
 
 - 7 个场景 + 1 次浏览器真机走查全部通过：**没有数据丢失、没有卡死、没有重复转写**。
-- 3 条值得记录的观察（1 条显示类、1 条丢尾类、1 条设计取舍），无 P0/P1。
+- 3 条值得记录的观察（1 条显示类、1 条丢尾类、1 条设计取舍），无 P0/P1；其中显示类那条已修复
+  （见「新发现 1」，另两条仍待决策）。
 - 内存没有无界增长的证据，但只有小时级长跑才能定论（见 S7）。
 
 ## 环境与方法
@@ -56,7 +58,7 @@
 
 ## 新发现
 
-### 1. 宿主重启后，上下文计量条会短暂描述"另一个会话"（P3，显示）
+### 1. 宿主重启后，上下文计量条会短暂描述"另一个会话"（P3，显示）— 已修复
 
 宿主 bootstrap 的 `context_stats` 帧不带 `sessionId`，桌面端用 `ctx.sessionId`（当前打开的
 会话）兜底（`desktop/agent-desktop/src/agent/tui-feed-map.ts` 的 `context_stats` 分支），于是
@@ -69,6 +71,29 @@
 影响：仅误导显示，不影响发送；重启后到该会话再跑一轮之间会有一段时间的数字对不上。
 建议：宿主 bootstrap 按会话补一份 stats，或前端对"不属于当前会话"的 stats 先标记未知而不是
 当作当前会话的值。
+
+**修复记录（2026-11-12）**：查证时又发现第二条归因路径——桌面端打开会话正文时，把 `/resume`
+**已经算好的** `contextStats` 直接丢掉了，计量条于是退回"流上最后一条"值（页面上量到的
+`17k` 是转写估算，宿主的真值是 `37328`）。两处一起修，并把归属讲清楚：
+
+- 宿主 `tui/src/feed/api-core.ts`：`contextStats()` 在没有活动会话时返回 `null`（不再把占位会话的
+  数字当答案），`subscribe` 发出的 `metrics` / `context_stats` 都带 `sessionId`；
+  `tui/src/host/asset-routes.ts` 的 `/events` bootstrap 按 `currentSessionId()` 给这两帧定归属——
+  没有活动会话就只发全局配置（无 `sessionId`、无 `ctxUsed`），`context_stats` 一帧不发。
+- 桌面端 `desktop/agent-desktop/src/store/provider.tsx`：正文加载后把 `/resume` 的 `contextStats`
+  落进**这条**会话。映射抽到 `desktop/agent-desktop/src/store/context-stats.ts`，三条打开正文的
+  入口（页面启动的懒加载、`/resume` 命令、发消息前的 peek）共用一份，顺带补齐了原先只有一处
+  带上的 `blocking` 与 prompt/tool/history 拆分。
+- 测试：`tui/test/host-events-bootstrap.test.ts` 两个用例锁住两个方向（有活动会话→两帧带
+  `sessionId`；无活动会话→不发 `context_stats`、`metrics` 不带 `ctxUsed`）；
+  `desktop/agent-desktop/src/store/context-stats.test.ts` 锁住映射本身。
+
+线路证据（隔离实例，宿主 5301）：空宿主 bootstrap 只有
+`{"metrics":{"model","reasoning","ctxCap","compactAt"}}`；`/resume` 采纳那条 20 轮会话后变成
+`metrics.sessionId + context_stats{usedTokens:37328, historyTokens:18122, promptTokens:7480,
+toolTokens:11726}`。界面复核（Vite:5300 → 5301）：整页加载 `37k`；宿主重启后 14s 内采样 117 次、
+值恒为 `37k`（旧代码在这里翻成另一个空会话的数字）；两条会话来回切换分别显示 `0` 与 `37k`，
+无串台。
 
 ### 2. 单轮正文被持有到回合结束，崩溃会丢"这一轮已生成的正文"（P2，设计取舍，与 B-03 同源）
 

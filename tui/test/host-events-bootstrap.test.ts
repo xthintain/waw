@@ -155,4 +155,48 @@ describe('/events bootstrap', () => {
     expect(frames.some((f) => f.type === 'state')).toBe(false)
     expect(frames.some((f) => f.type === 'hitl')).toBe(false)
   })
+
+  it('scopes usage frames to the conversation the host holds active', async () => {
+    const base = await connect({
+      currentSessionId: () => 'session-a',
+      metrics: () => ({ model: 'fake', ctxUsed: 1234, ctxCap: 60000 }),
+      contextStats: () => ({
+        usedTokens: 1234,
+        limitTokens: 60000,
+        thresholdTokens: 51000,
+        compressed: false,
+        compressing: false,
+        blocking: false,
+        enabled: true,
+      }),
+    })
+    const frames = await bootstrap(base)
+    // The client files an unscoped frame under whatever it is showing. After a
+    // host restart that is a different conversation, and its meter showed the
+    // other (empty) one's fill until it ran a turn.
+    expect(frames.find((f) => f.type === 'context_stats')).toMatchObject({
+      sessionId: 'session-a',
+      usedTokens: 1234,
+      limitTokens: 60000,
+    })
+    expect(frames.find((f) => f.type === 'metrics')).toMatchObject({
+      sessionId: 'session-a',
+      metrics: { ctxUsed: 1234, ctxCap: 60000 },
+    })
+  })
+
+  it('claims no usage fill when no conversation is open', async () => {
+    const base = await connect({
+      currentSessionId: () => null,
+      metrics: () => ({ model: 'fake', ctxUsed: 0, ctxCap: 60000 }),
+      contextStats: () => null,
+    })
+    const frames = await bootstrap(base)
+    expect(frames.some((f) => f.type === 'context_stats')).toBe(false)
+    const metrics = frames.find((f) => f.type === 'metrics')
+    // Global config still travels; the per-conversation fill does not.
+    expect(metrics).toMatchObject({ metrics: { ctxCap: 60000 } })
+    expect(metrics).not.toHaveProperty('sessionId')
+    expect((metrics as { metrics: Record<string, unknown> }).metrics).not.toHaveProperty('ctxUsed')
+  })
 })
