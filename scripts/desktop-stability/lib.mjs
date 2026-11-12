@@ -139,7 +139,12 @@ export async function createEvents(after = 0) {
       ctl.abort()
     },
     waitFor(pred, timeoutMs = 180000, fromIndex = 0) {
-      for (let i = fromIndex; i < frames.length; i += 1) {
+      // Callers say "look only at the last N frames" as `length - N`, which goes
+      // negative on a young stream (a scenario run on a freshly started host,
+      // where there is no earlier scenario's replay behind it). Clamp instead of
+      // handing `pred` an undefined frame.
+      const start = Math.max(0, fromIndex)
+      for (let i = start; i < frames.length; i += 1) {
         if (pred(frames[i])) return Promise.resolve(frames[i])
       }
       return new Promise((resolve, reject) => {
