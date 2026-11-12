@@ -1,12 +1,13 @@
-import { IN_PROGRESS_PERSIST_MS } from './agent.gateway'
-import { OPEN } from './agent.gateway'
+import { IN_PROGRESS_PERSIST_MS } from './agent-gateway-shared'
+import { OPEN } from './agent-gateway-shared'
 import type { WebSocket } from 'ws'
 // 推送与落盘：投递 socket、HITL 通知、进行中草稿与中断 checkpoint。
 import { type AgentStreamEvent } from '@waw/shared-types'
 import { presentArtifactStore } from '../business/tools/present-artifact.store'
 import type { LlmMessage } from '../business/llm-provider'
 import { RunToolSurface } from '../business/tools/run-tool-surface'
-import { log, type ActiveRun, type AgentGateway, type AuthedSocket } from './agent.gateway'
+import { log, type ActiveRun, type AuthedSocket } from './agent-gateway-shared'
+import type { AgentGateway } from './agent.gateway'
 
 export function findActiveRun(
   svc: AgentGateway,

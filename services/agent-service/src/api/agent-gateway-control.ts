@@ -1,4 +1,4 @@
-import { OPEN } from './agent.gateway'
+import { OPEN } from './agent-gateway-shared'
 import type { WebSocket } from 'ws'
 import { executeRun } from './agent-gateway-run'
 import { toolSurfaceForSession } from './agent-gateway-delivery'
@@ -19,7 +19,8 @@ import {
 } from '../business/session/slim-ui-messages'
 import type { LlmMessage } from '../business/llm-provider'
 import { toUserLlmMessage } from '../business/ocr/enrich-input-for-llm'
-import { log, type ActiveRun, type AgentGateway, type AuthedSocket } from './agent.gateway'
+import { log, type ActiveRun, type AuthedSocket } from './agent-gateway-shared'
+import type { AgentGateway } from './agent.gateway'
 
 export async function handleSync(
   svc: AgentGateway,

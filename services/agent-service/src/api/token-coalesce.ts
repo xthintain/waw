@@ -57,16 +57,3 @@ export class StreamTextCoalescer {
     return this.buffer.length > 0
   }
 }
-
-/** 兼容旧测试/调用：固定 kind=token */
-export function createTokenCoalescer(
-  windowMs: number,
-  emit: (event: Extract<AgentStreamEvent, { type: 'token' }>) => void,
-): StreamTextCoalescer {
-  return new StreamTextCoalescer('token', windowMs, (e) => {
-    if (e.type === 'token') emit(e)
-  })
-}
-
-/** @deprecated 使用 createTokenCoalescer / StreamTextCoalescer */
-export const TokenCoalescer = createTokenCoalescer

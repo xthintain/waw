@@ -48,9 +48,9 @@ import {
   CONTEXT_HARD_LIMIT_RATIO,
   log,
   type ActiveRun,
-  type AgentGateway,
   type AuthedSocket,
-} from './agent.gateway'
+} from './agent-gateway-shared'
+import type { AgentGateway } from './agent.gateway'
 
 export async function executeRun(
   svc: AgentGateway,

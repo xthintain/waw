@@ -18,24 +18,3 @@ export async function connectMcpServer(
   await conn.registerTo(registry, pluginId, cfg.name)
   return conn
 }
-
-export async function registerMcpServers(
-  registry: ToolRegistry,
-  configs: McpServerConfig[],
-  log: Logger,
-  pluginIdFor: (cfg: McpServerConfig) => string = (cfg) => `env:${cfg.name}`,
-): Promise<McpConnection[]> {
-  const conns: McpConnection[] = []
-  for (const cfg of configs) {
-    try {
-      const conn = await connectMcpServer(registry, cfg, pluginIdFor(cfg), log)
-      conns.push(conn)
-    } catch (err) {
-      log.error(
-        { server: cfg.name, err: err instanceof Error ? err.message : String(err) },
-        'mcp connect failed',
-      )
-    }
-  }
-  return conns
-}
