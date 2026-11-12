@@ -1,4 +1,9 @@
-import type { LlmReasoningEffort } from '@desktop/shared-types'
+import {
+  DEFAULT_LLM_MODEL_CAPABILITIES,
+  parseLlmReasoningEffort,
+  type LlmModelCapabilities,
+  type LlmReasoningEffort,
+} from '@desktop/shared-types'
 import type { PrismaService } from '@desktop/host/db/prisma.service'
 import type {
   LlmHubData,
@@ -15,8 +20,28 @@ function toIso(d: Date): string {
 }
 
 function reasoning(raw: string): LlmReasoningEffort {
-  if (raw === 'low' || raw === 'medium' || raw === 'high' || raw === 'off') return raw
-  return 'off'
+  return parseLlmReasoningEffort(raw)
+}
+
+function mapJson(raw: unknown): Partial<Record<string, string>> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out: Partial<Record<string, string>> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === 'string') out[key] = value
+  }
+  return out
+}
+
+function capabilitiesJson(raw: unknown): LlmModelCapabilities {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_LLM_MODEL_CAPABILITIES }
+  }
+  const o = raw as Record<string, unknown>
+  return {
+    chat: o.chat !== false,
+    vision: o.vision !== false,
+    imageGeneration: o.imageGeneration !== false,
+  }
 }
 
 export class PrismaLlmHubRepository implements LlmHubRepository {
@@ -61,10 +86,16 @@ export class PrismaLlmHubRepository implements LlmHubRepository {
         providerId: m.providerId,
         modelId: m.modelId,
         label: m.label ?? undefined,
+        enabled: m.enabled !== false,
+        capabilities: capabilitiesJson(m.capabilities),
         contextTokens: m.contextTokens,
         compressThresholdTokens: m.compressThresholdTokens,
-        supportedReasoningEfforts: m.supportedReasoningEfforts.map(reasoning),
+        maxOutputTokens: m.maxOutputTokens ?? 65536,
+        reasoningEnabled: m.reasoningEnabled !== false,
+        reasoningDialect: m.reasoningDialect || 'auto',
+        supportedReasoningEfforts: [...new Set(m.supportedReasoningEfforts.map(reasoning))],
         defaultReasoningEffort: reasoning(m.defaultReasoningEffort),
+        reasoningEffortMap: mapJson(m.reasoningEffortMap),
         createdAt: toIso(m.createdAt),
         updatedAt: toIso(m.updatedAt),
       })),
@@ -117,20 +148,32 @@ export class PrismaLlmHubRepository implements LlmHubRepository {
         providerId: model.providerId,
         modelId: model.modelId,
         label: model.label,
+        enabled: model.enabled,
+        capabilities: { ...model.capabilities },
         contextTokens: model.contextTokens,
         compressThresholdTokens: model.compressThresholdTokens,
+        maxOutputTokens: model.maxOutputTokens,
+        reasoningEnabled: model.reasoningEnabled,
+        reasoningDialect: model.reasoningDialect,
         supportedReasoningEfforts: [...model.supportedReasoningEfforts],
         defaultReasoningEffort: model.defaultReasoningEffort,
+        reasoningEffortMap: model.reasoningEffortMap ?? undefined,
         createdAt: new Date(model.createdAt),
         updatedAt: new Date(model.updatedAt),
       },
       update: {
         modelId: model.modelId,
         label: model.label,
+        enabled: model.enabled,
+        capabilities: { ...model.capabilities },
         contextTokens: model.contextTokens,
         compressThresholdTokens: model.compressThresholdTokens,
+        maxOutputTokens: model.maxOutputTokens,
+        reasoningEnabled: model.reasoningEnabled,
+        reasoningDialect: model.reasoningDialect,
         supportedReasoningEfforts: [...model.supportedReasoningEfforts],
         defaultReasoningEffort: model.defaultReasoningEffort,
+        reasoningEffortMap: model.reasoningEffortMap ?? undefined,
         updatedAt: new Date(model.updatedAt),
       },
     })

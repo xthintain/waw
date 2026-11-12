@@ -89,7 +89,7 @@ pnpm pack:tui-host                # 重建自包含宿主 bundle → ~/.local/sh
 
 ## desktop/backend
 
-从 `services/agent-service` + `packages/{llm-compat,shared-types,logger}` **拷贝拆分**出的能力包（23 模块 / 233 文件），跨模块引用改写为 `@desktop/<id>/...`；`contracts/` 是插件要实现的接口（现有代码尚未只依赖它）。`host` 是组合根（Nest 启动，`PORT` 默认 3001），不是插件。
+从 `services/agent-service` + `packages/{llm-compat,shared-types,logger}` **拷贝拆分**出的能力包（23 模块 / 290 文件），跨模块引用改写为 `@desktop/<id>/...`；`contracts/` 是插件要实现的接口（现有代码尚未只依赖它）。`host` 是组合根（Nest 启动，`PORT` 默认 3001），不是插件。归属例外写在脚本的 `reassign`：工具契约（ToolRegistry / 内置包 id / 描述拼装）下沉 `shared/tools`，`session` 自带 `session::*` 工具（`session/tools`），因此 `session` 不依赖 `@desktop/tool`。
 
 ```bash
 node desktop/backend/scripts/split-from-agent.mjs   # 重新从源拷贝；先 rm -rf modules/ 再重建

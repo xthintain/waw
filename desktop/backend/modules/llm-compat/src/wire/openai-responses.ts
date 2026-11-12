@@ -1,6 +1,8 @@
 import { buildAuthHeaders } from '../auth'
 import { buildUpstreamUrl } from '../endpoint'
+import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { captureSseResponse } from '../debug/sse-capture'
+import { httpErrorBodyText } from '../limits'
 import { applyReasoningToBody } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
 import type { LlmStreamItem, LlmWireAdapter, LlmWireContext } from '../types'
@@ -57,7 +59,7 @@ export class OpenAiResponsesWire implements LlmWireAdapter {
     if (!res.ok || !res.body) {
       const errText = await res.text().catch(() => '')
       throw new Error(
-        `Responses LLM failed: ${res.status} ${res.statusText}${errText ? ` · ${errText.slice(0, 200)}` : ''}`,
+        `Responses LLM failed: ${res.status} ${res.statusText}${errText ? ` · ${httpErrorBodyText(errText)}` : ''}`,
       )
     }
 
@@ -92,6 +94,12 @@ export async function* parseResponsesSse(
   const emitted = new Set<string>()
   let streamedText = false
   let streamedThinking = false
+  /** Set when `response.incomplete` says why the response was cut. */
+  let incompleteReason: string | undefined
+  /** The provider's own status / incomplete reason, for the ledger's `finish` item. */
+  let stopReason: string | undefined
+  /** The protocol's own completion event, for the ledger's `finish` item. */
+  let sawTerminal = false
 
   const emitTool = function* (acc: ToolCallAcc): Generator<LlmStreamItem> {
     if (!acc.callId || !acc.name || emitted.has(acc.callId)) return
@@ -109,6 +117,16 @@ export async function* parseResponsesSse(
     event: string,
   ): Generator<LlmStreamItem> {
     const type = (json.type as string | undefined) ?? event
+
+    // Terminal events carry the request's real token accounting.
+    if (
+      type === 'response.completed' ||
+      type === 'response.done' ||
+      type === 'response.incomplete'
+    ) {
+      const usage = responsesUsage(json)
+      if (usage) yield { type: 'usage', ...usage }
+    }
 
     // vLLM / OpenAI Responses：只有 *.delta 是增量；*.done / completed 是整段快照，不能再拼进正文。
     if (type === 'response.output_text.delta') {
@@ -197,8 +215,38 @@ export async function* parseResponsesSse(
       return
     }
 
+    if (type === 'response.incomplete') {
+      // The protocol did terminate — it just says the answer was cut. Carrying
+      // the reason on the finish item lets the run loop decide whether to
+      // resume; throwing here made a resumable truncation look like a failure.
+      const response = (json.response ?? json) as Record<string, unknown>
+      const details = (response.incomplete_details ?? json.incomplete_details) as
+        { reason?: string } | undefined
+      const reason = details?.reason ?? 'incomplete'
+      incompleteReason = reason === 'max_output_tokens' ? 'max_tokens' : reason
+      sawTerminal = true
+      return
+    }
+
     if (type === 'response.completed' || type === 'response.done') {
+      sawTerminal = true
       const response = json.response as Record<string, unknown> | undefined
+      // Some gateways report an incomplete response only here (`status:
+      // "incomplete"` + `incomplete_details`), never emitting `response.incomplete`.
+      const status =
+        typeof response?.status === 'string'
+          ? response.status
+          : typeof json.status === 'string'
+            ? json.status
+            : undefined
+      const details = (response?.incomplete_details ?? json.incomplete_details) as
+        { reason?: string } | undefined
+      if (status === 'incomplete') {
+        const reason = details?.reason ?? 'incomplete'
+        incompleteReason = reason === 'max_output_tokens' ? 'max_tokens' : reason
+      } else if (status && status !== 'completed') {
+        stopReason = status
+      }
       const output = (response?.output ?? json.output) as unknown[] | undefined
       if (!Array.isArray(output)) return
       for (const item of output) {
@@ -261,11 +309,56 @@ export async function* parseResponsesSse(
       }
     }
 
-    for (const acc of tools.values()) {
-      yield* emitTool(acc)
+    // A half-written call must never reach an executor. Dropping it (rather
+    // than throwing) is recoverable: the finish item says the round is
+    // incomplete, and the run loop discards its calls and asks again.
+    let droppedIncomplete = false
+    if (!incompleteReason) {
+      for (const acc of tools.values()) {
+        if (emitted.has(acc.callId)) continue
+        let complete = Boolean(acc.callId && acc.name)
+        if (complete) {
+          try {
+            JSON.parse(acc.args || '{}')
+          } catch {
+            complete = false
+          }
+        }
+        if (!complete) {
+          droppedIncomplete = true
+          continue
+        }
+        yield* emitTool(acc)
+      }
+    }
+    const reason = droppedIncomplete
+      ? INCOMPLETE_TOOL_CALL_REASON
+      : (incompleteReason ?? stopReason)
+    yield {
+      type: 'finish',
+      end: sawTerminal ? 'completed' : 'eof',
+      ...(reason ? { stopReason: reason } : {}),
     }
   } finally {
     releaseReader(reader)
+  }
+}
+
+/** `response.usage` (or a top-level `usage`) in either naming convention. */
+function responsesUsage(
+  json: Record<string, unknown>,
+): { promptTokens?: number; completionTokens?: number } | undefined {
+  const response = (json.response ?? json) as Record<string, unknown>
+  const raw = (response.usage ?? json.usage) as Record<string, unknown> | undefined
+  if (!raw || typeof raw !== 'object') return undefined
+  const num = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
+  const promptTokens = num(raw.input_tokens) ?? num(raw.prompt_tokens)
+  const completionTokens = num(raw.output_tokens) ?? num(raw.completion_tokens)
+  if (promptTokens == null && completionTokens == null) return undefined
+  return {
+    ...(promptTokens != null ? { promptTokens } : {}),
+    ...(completionTokens != null ? { completionTokens } : {}),
   }
 }
 

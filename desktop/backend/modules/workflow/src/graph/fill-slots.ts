@@ -41,22 +41,50 @@ export async function applyFills(
   prompt: WorkflowPrompt,
   fills: Record<string, unknown>,
 ): Promise<WorkflowPrompt> {
+  return (await applyFillsReport(prompt, fills)).prompt
+}
+
+/**
+ * 同 applyFills，但把「哪些填参真的写进去了」一并返回。
+ *
+ * 未知 nodeId、不可填的 class、指向边的字段都是**静默跳过**的；调用方（
+ * workflow::fill_run）如果把入参原样回显成 appliedFills，模型会以为全都生效了。
+ */
+export async function applyFillsReport(
+  prompt: WorkflowPrompt,
+  fills: Record<string, unknown>,
+): Promise<{ prompt: WorkflowPrompt; applied: string[]; skipped: string[] }> {
   const next: WorkflowPrompt = structuredClone(prompt)
   const fillableTypes = await fillableClassTypes()
+  const applied: string[] = []
+  const skipped: string[] = []
+  const skip = (key: string): void => {
+    skipped.push(key)
+  }
   for (const [key, value] of Object.entries(fills)) {
     const dot = key.indexOf('.')
-    if (dot <= 0) continue
+    if (dot <= 0) {
+      skip(key)
+      continue
+    }
     const nodeId = key.slice(0, dot)
     const field = key.slice(dot + 1)
     const node = next[nodeId]
-    if (!node || !fillableTypes.has(node.class_type)) continue
-    if (isWorkflowLink(node.inputs?.[field])) continue
+    if (!node || !fillableTypes.has(node.class_type)) {
+      skip(key)
+      continue
+    }
+    if (isWorkflowLink(node.inputs?.[field])) {
+      skip(key)
+      continue
+    }
     node.inputs = {
       ...(node.inputs ?? {}),
       [field]: value as WorkflowInputValue,
     }
+    applied.push(key)
   }
-  return next
+  return { prompt: next, applied, skipped }
 }
 
 /** 把 fillSlots 收成给模型看的 JSON Schema properties（fills 对象内）。 */

@@ -2,7 +2,7 @@
 // 把工具注册到 ToolRegistry。单服务连接失败不阻塞其它（记日志后继续）。
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import type { Logger } from 'pino'
-import type { ToolRegistry } from '@desktop/tool/tool-registry'
+import type { ToolRegistry } from '@desktop/shared/tools/tool-registry'
 import { McpConnection, type McpServerConfig } from './mcp-client'
 
 export async function connectMcpServer(

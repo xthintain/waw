@@ -16,7 +16,15 @@ import type {
   InstallPluginRequest,
   ImportPluginsRequest,
   ImportPluginsResult,
+  InstallClawhubRequest,
+  InstallGithubRequest,
+  MarketSearchRequest,
+  MarketSearchResult,
   PluginHubEntry,
+  ResolveClawhubRefRequest,
+  ResolveClawhubRefResult,
+  ResolveGithubRefRequest,
+  ResolveGithubRefResult,
   ResolvePluginRefResult,
   SearchPluginRefRequest,
   SearchPluginRefResult,
@@ -48,6 +56,41 @@ export class PluginHubController {
   @Post('search-ref')
   searchRef(@Body() body: SearchPluginRefRequest): Promise<SearchPluginRefResult> {
     return this.wrap(() => this.hub.searchRef(body.q, body.limit))
+  }
+
+  /**
+   * 市场聚合搜索：npm / GitHub / 官方 MCP Registry / ClawHub。
+   * 单源失败不影响其它源，错误随 errors 返回。
+   */
+  @Post('market/search')
+  searchMarket(@Body() body: MarketSearchRequest): Promise<MarketSearchResult> {
+    return this.wrap(() => this.hub.searchMarket(body))
+  }
+
+  /** GitHub 书安装预览（仓库元数据 / SKILL.md 候选 / 子目录） */
+  @Post('resolve-github')
+  resolveGithub(@Body() body: ResolveGithubRefRequest): Promise<ResolveGithubRefResult> {
+    return this.wrap(() => this.hub.resolveGithub(body))
+  }
+
+  /** GitHub tarball 一键安装（skill / plugin 书） */
+  @Post('install-github')
+  installGithub(@Body() body: InstallGithubRequest): Promise<PluginHubEntry> {
+    log.info({ ref: body.ref, subdir: body.subdir }, 'plugin hub install-github')
+    return this.wrap(() => this.hub.installGithub(body))
+  }
+
+  /** ClawHub skill 安装预览（ZIP 文件清单 / SKILL.md 摘要 / 官方元数据） */
+  @Post('resolve-clawhub')
+  resolveClawhub(@Body() body: ResolveClawhubRefRequest): Promise<ResolveClawhubRefResult> {
+    return this.wrap(() => this.hub.resolveClawhub(body))
+  }
+
+  /** ClawHub ZIP 一键安装（skill 书） */
+  @Post('install-clawhub')
+  installClawhub(@Body() body: InstallClawhubRequest): Promise<PluginHubEntry> {
+    log.info({ ref: body.ref, version: body.version }, 'plugin hub install-clawhub')
+    return this.wrap(() => this.hub.installClawhub(body))
   }
 
   /** UI：npm 包名一键安装 */

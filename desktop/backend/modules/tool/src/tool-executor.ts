@@ -1,13 +1,14 @@
 import type { CallToolResult } from '@desktop/shared-types'
 import type { Logger } from 'pino'
 import type { PluginHubService } from '@desktop/plugin/hub/plugin-hub.service'
-import { stripActionDescription } from './tool-action-description'
-import type { ToolContext, ToolRegistry } from './tool-registry'
+import { stripActionDescription } from '@desktop/shared/tools/tool-action-description'
+import type { ToolContext, ToolRegistry } from '@desktop/shared/tools/tool-registry'
 import {
   applyHookReports,
   CODE_GUARD_HOOKS,
   runCodeGuardHooks,
 } from '@desktop/hooks/code-guard-hooks'
+import { isReadImageToolName } from '@desktop/session/tools/session-tool-disables'
 
 /**
  * 与 AbortSignal 竞速：signal 触发时立即以中断错误返回，
@@ -47,7 +48,7 @@ export class ToolExecutor {
   ) {}
 
   async call(name: string, args: unknown, ctx: ToolContext): Promise<CallToolResult> {
-    if (ctx.toolSurface?.isDisabled(name)) {
+    if (ctx.toolSurface?.isDisabled(name) && !isReadImageToolName(name)) {
       return {
         content: [{ type: 'text', text: `tool disabled for this run: ${name}` }],
         isError: true,

@@ -3,8 +3,8 @@
 // 连接：经 E2bSandboxConnector 连接自托管 E2B（按需连接 + 休眠 resume），配置读 env。
 // 连接器可注入（单测 mock）。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
 import type { WorkspaceSettingsService } from '@desktop/settings/workspace-settings.service'
 import { SHELL_APPROVAL_REQUIRED } from '@desktop/settings/shell-policy'
 import {

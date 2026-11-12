@@ -16,6 +16,8 @@ import type {
 } from '@desktop/shared-types'
 import type { LlmMessage } from '@desktop/llm-hub/llm-provider'
 import { llmUserText } from '@desktop/llm-hub/llm-provider'
+import { stripHistoricalImages } from './strip-historical-images'
+import { finalizeStaleInProgress } from './ui-message-blocks'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('conversation-memory', 'db', 'basic')
@@ -67,6 +69,8 @@ export interface ConversationMemory {
   ): void
   /** done / 中断定稿前去掉半截草稿，避免与最终气泡重复 */
   removeInProgressAssistant(sessionId: string, userId: string, requestId: string): void
+  /** 无活跃 run 时收敛残留 in-progress 草稿（关闭 streaming thinking / running 工具块） */
+  finalizeStaleInProgress(sessionId: string, userId: string): boolean
   saveCheckpoint(cp: RunCheckpoint): void
   getCheckpoint(sessionId: string, userId: string): RunCheckpoint | undefined
   clearCheckpoint(sessionId: string, userId: string): void
@@ -124,8 +128,9 @@ export class InMemoryConversationMemory implements ConversationMemory {
   }
 
   setLlmMessages(sessionId: string, userId: string, messages: LlmMessage[]): void {
-    log.info({ userId, sessionId, count: messages.length }, 'memory.setLlmMessages')
-    this.bucket(sessionId, userId).llmMessages = messages
+    const pruned = stripHistoricalImages(messages)
+    log.info({ userId, sessionId, count: pruned.length }, 'memory.setLlmMessages')
+    this.bucket(sessionId, userId).llmMessages = pruned
   }
 
   getLlmMessages(sessionId: string, userId: string): LlmMessage[] {
@@ -198,6 +203,15 @@ export class InMemoryConversationMemory implements ConversationMemory {
     const b = this.bucket(sessionId, userId)
     b.uiMessages = b.uiMessages.filter((m) => m.id !== id)
     log.debug({ userId, sessionId, requestId }, 'memory.removeInProgressAssistant')
+  }
+
+  finalizeStaleInProgress(sessionId: string, userId: string): boolean {
+    const b = this.bucket(sessionId, userId)
+    const next = finalizeStaleInProgress(b.uiMessages)
+    if (next === b.uiMessages) return false
+    b.uiMessages = next
+    log.info({ userId, sessionId }, 'memory.finalizeStaleInProgress')
+    return true
   }
 
   saveCheckpoint(cp: RunCheckpoint): void {

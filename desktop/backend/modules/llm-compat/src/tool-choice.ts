@@ -72,13 +72,27 @@ export function withStrictParameters(parameters: Record<string, unknown>): Recor
  * - parameters 满足 OpenAI structured outputs（required 全键 + additionalProperties:false）
  */
 export function prepareStrictOpenAiTools(tools: LlmOpenAiTool[]): LlmOpenAiTool[] {
+  return prepareOpenAiTools(tools, { strict: true })
+}
+
+/**
+ * OpenAI Chat Completions tools。
+ * `strict: true` 会让部分自托管 vLLM（DeepSeek-V4 等）在 HTTP 200 的 SSE 里回 `server_error`。
+ */
+export function prepareOpenAiTools(
+  tools: LlmOpenAiTool[],
+  opts?: { strict?: boolean },
+): LlmOpenAiTool[] {
+  const strict = opts?.strict !== false
   return tools.map((t) => ({
     type: 'function' as const,
     function: {
       name: t.function.name,
       description: t.function.description,
-      strict: true,
-      parameters: withStrictParameters(t.function.parameters ?? { type: 'object', properties: {} }),
+      ...(strict ? { strict: true as const } : {}),
+      parameters: strict
+        ? withStrictParameters(t.function.parameters ?? { type: 'object', properties: {} })
+        : (t.function.parameters ?? { type: 'object', properties: {} }),
     },
   }))
 }

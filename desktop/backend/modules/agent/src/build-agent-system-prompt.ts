@@ -1,16 +1,16 @@
 // 统一构建每轮 LLM system 提示：基础规范 + 内置工具规范 + 扩展目录 + 全局规则（各一段，不重复拼接）。
 import type { WorkflowTemplate } from '@desktop/shared-types'
-import type { ToolRegistry } from '@desktop/tool/tool-registry'
+import type { ToolRegistry } from '@desktop/shared/tools/tool-registry'
 import type { RunToolSurface } from '@desktop/tool/run-tool-surface'
 import {
   BUILTIN_TOOLS_USAGE_SECTION,
   formatBuiltinToolsCatalog,
   formatBuiltinToolsUsage,
 } from './builtin-tools-prompt'
-import { TURN_END_PROTOCOL_SECTION } from './turn-end-protocol'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
+import { formatSkillBooksSection } from './skill-books'
 import { buildSystemPromptForSession } from '@desktop/tool/workflow-session-tools'
-import { buildSessionTitleNudge } from '@desktop/tool/set-session-title.tool'
+import { buildSessionTitleNudge } from '@desktop/session/tools/set-session-title.tool'
 import type { WorkflowFillSlot } from '@desktop/workflow/graph/fill-slots'
 import { layerLogger } from '@desktop/shared/logger'
 
@@ -85,10 +85,10 @@ export async function buildAgentSystemPrompt(opts: BuildAgentSystemPromptOpts): 
 
   const parts = [
     base.trim(),
-    TURN_END_PROTOCOL_SECTION,
     BUILTIN_TOOLS_USAGE_SECTION,
     formatBuiltinToolsUsage(opts.registry),
     formatBuiltinToolsCatalog(opts.registry, opts.toolSurface),
+    formatSkillBooksSection(),
     opts.toolSurface.formatCatalogForPrompt().trim(),
   ]
 
@@ -103,9 +103,9 @@ export async function buildAgentSystemPrompt(opts: BuildAgentSystemPromptOpts): 
     )
   }
 
-  // 每轮注入全局规则（AGENTS.md/CLAUDE.md），保证规则新鲜且始终可见
+  // 每轮注入项目约定（AGENTS.md/CLAUDE.md；项目内没有时是全局回退），保证规则新鲜且始终可见
   if (opts.agentsMdReminder?.trim()) {
-    parts.push('## 全局规则（工作区 AGENTS.md / CLAUDE.md）', opts.agentsMdReminder.trim())
+    parts.push('## 项目约定（AGENTS.md / CLAUDE.md）', opts.agentsMdReminder.trim())
   }
 
   if (opts.contextCompressed) {

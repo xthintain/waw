@@ -1,10 +1,12 @@
 import { buildAuthHeaders } from '../auth'
 import { prepareMessagesForWire } from '../flatten-tool-history'
 import { buildUpstreamUrl, WireFormatMismatchError } from '../endpoint'
-import { captureSseResponse } from '../debug/sse-capture'
-import { applyReasoningToBody } from '../reasoning'
+import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
+import { captureFailedLlmRequest, captureSseResponse } from '../debug/sse-capture'
+import { httpErrorBodyText } from '../limits'
+import { applyReasoningToBody, isLocalOrPrivateLlmHost, isSelfHostedChatPreset } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
-import { inferToolChoice, prepareStrictOpenAiTools, type LlmToolChoice } from '../tool-choice'
+import { inferToolChoice, prepareOpenAiTools, type LlmToolChoice } from '../tool-choice'
 import type {
   LlmMessage,
   LlmOpenAiTool,
@@ -43,10 +45,15 @@ export function buildOpenAiChatRequestBody(opts: {
   const body: Record<string, unknown> = {
     model: opts.model,
     stream: true,
+    // The final `usage` frame is the only exact token count the endpoint sends.
+    // Without asking for it the context meter can only estimate from characters.
+    stream_options: { include_usage: true },
     messages: opts.messages,
   }
   if (opts.tools?.length) {
-    const prepared = prepareStrictOpenAiTools(opts.tools)
+    const selfHosted =
+      isSelfHostedChatPreset(opts.presetId) || isLocalOrPrivateLlmHost(opts.baseUrl)
+    const prepared = prepareOpenAiTools(opts.tools, { strict: !selfHosted })
     body.tools = prepared
     const forInfer = opts.inferMessages ?? (opts.messages as LlmMessage[])
     body.tool_choice = opts.toolChoice ?? inferToolChoice(forInfer, prepared)
@@ -102,8 +109,20 @@ export class OpenAiChatWire implements LlmWireAdapter {
     })
     if (!res.ok || !res.body) {
       const errText = await res.text().catch(() => '')
+      void captureFailedLlmRequest(
+        {
+          url,
+          wireFormat: 'openai_chat',
+          model: profile.model,
+          presetId: profile.presetId,
+          reasoningEffort: ctx.reasoningEffort,
+          status: res.status,
+        },
+        body,
+        errText,
+      )
       throw new Error(
-        `LLM request failed: ${res.status} ${res.statusText} (${url})${errText ? ` · ${errText.slice(0, 200)}` : ''}`,
+        `LLM request failed: ${res.status} ${res.statusText} (${url})${errText ? ` · ${httpErrorBodyText(errText)}` : ''}`,
       )
     }
 
@@ -138,6 +157,36 @@ export async function* parseOpenAiSse(
   const mixer = new ReasoningStreamMixer(streamContent)
   let buffer = ''
   let sawToolCalls = false
+  /** The provider's stop reason, carried on the ledger's `finish` item. */
+  let stopReason: string | undefined
+
+  /**
+   * Emit accumulated tool calls, skipping a half-received one.
+   *
+   * A call whose arguments did not parse must never reach an executor. It is
+   * reported on the finish item instead of thrown: the run loop then discards
+   * the round's calls and asks the model to re-send them, which is recoverable.
+   */
+  const emitToolCalls = function* (): Generator<LlmStreamItem, boolean> {
+    let dropped = false
+    for (const a of acc.values()) {
+      let parseable = Boolean(a.id && a.name)
+      if (parseable) {
+        try {
+          JSON.parse(a.args || '{}')
+        } catch {
+          parseable = false
+        }
+      }
+      if (!parseable) {
+        dropped = true
+        continue
+      }
+      yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
+    }
+    acc.clear()
+    return dropped
+  }
 
   const emitParts = function* (
     parts: ThinkStreamPart[],
@@ -170,9 +219,9 @@ export async function* parseOpenAiSse(
         const data = trimmed.slice(5).trim()
         if (data === '[DONE]') {
           yield* flushPending(sawToolCalls ? 'thinking' : 'text')
-          for (const a of acc.values()) {
-            yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
-          }
+          const dropped = yield* emitToolCalls()
+          const reason = dropped ? INCOMPLETE_TOOL_CALL_REASON : stopReason
+          yield { type: 'finish', end: 'done', ...(reason ? { stopReason: reason } : {}) }
           return
         }
         // Protocol guard: a gateway may answer a chat.completions request with
@@ -188,6 +237,13 @@ export async function* parseOpenAiSse(
           )
         }
         const delta = extractOpenAiDelta(data)
+        if (delta?.error) {
+          throw new Error(`LLM stream error: ${delta.error}`)
+        }
+        if (delta?.usage) {
+          yield { type: 'usage', ...delta.usage }
+        }
+        if (delta?.finishReason) stopReason = delta.finishReason
         if (delta?.reasoning || delta?.content) {
           yield* emitParts(mixer.push(delta.reasoning, delta.content))
         }
@@ -209,21 +265,38 @@ export async function* parseOpenAiSse(
     }
     yield* flushPending(sawToolCalls ? 'thinking' : 'text')
     if (signal.aborted) return
-    for (const a of acc.values()) {
-      if (a.id && a.name) {
-        yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
-      }
-    }
+    const dropped = yield* emitToolCalls()
+    const reason = dropped ? INCOMPLETE_TOOL_CALL_REASON : stopReason
+    yield { type: 'finish', end: 'eof', ...(reason ? { stopReason: reason } : {}) }
   } finally {
     releaseReader(reader)
   }
 }
 
+/** Accept both the OpenAI `*_tokens` names and the Responses-style `input/output`. */
+function openAiUsage(
+  raw: unknown,
+): { promptTokens?: number; completionTokens?: number } | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const u = raw as Record<string, unknown>
+  const num = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
+  const promptTokens = num(u.prompt_tokens) ?? num(u.input_tokens)
+  const completionTokens = num(u.completion_tokens) ?? num(u.output_tokens)
+  if (promptTokens == null && completionTokens == null) return undefined
+  return {
+    ...(promptTokens != null ? { promptTokens } : {}),
+    ...(completionTokens != null ? { completionTokens } : {}),
+  }
+}
+
 function extractOpenAiDelta(data: string):
   | {
+      error?: string
       content?: string
       reasoning?: string
       finishReason?: string
+      usage?: { promptTokens?: number; completionTokens?: number }
       toolCalls?: Array<{
         index?: number
         id?: string
@@ -233,6 +306,8 @@ function extractOpenAiDelta(data: string):
   | undefined {
   try {
     const json = JSON.parse(data) as {
+      error?: unknown
+      usage?: unknown
       choices?: Array<{
         delta?: {
           content?: unknown
@@ -257,6 +332,8 @@ function extractOpenAiDelta(data: string):
         finish_reason?: string | null
       }>
     }
+    const streamError = openaiStreamErrorMessage(json.error)
+    if (streamError) return { error: streamError }
     const choice = json.choices?.[0]
     const d = choice?.delta
     const m = choice?.message
@@ -279,11 +356,23 @@ function extractOpenAiDelta(data: string):
       content: content || undefined,
       reasoning: reasoning || undefined,
       finishReason,
+      usage: openAiUsage(json.usage),
       toolCalls: d?.tool_calls ?? m?.tool_calls,
     }
   } catch {
     return undefined
   }
+}
+
+function openaiStreamErrorMessage(error: unknown): string | undefined {
+  if (error == null) return undefined
+  if (typeof error === 'string' && error.trim()) return error.trim()
+  if (typeof error !== 'object') return 'server_error'
+  const rec = error as { message?: unknown; type?: unknown; code?: unknown }
+  const message = typeof rec.message === 'string' ? rec.message.trim() : ''
+  const type = typeof rec.type === 'string' ? rec.type : ''
+  const code = typeof rec.code === 'string' ? rec.code : ''
+  return message || type || code || 'server_error'
 }
 
 function reasoningFromUnknown(v: unknown): string | undefined {
@@ -321,7 +410,7 @@ function safeParseArgs(args: string): unknown {
   }
 }
 
-/** @deprecated 使用 prepareStrictOpenAiTools；保留别名避免外部 import 断裂 */
+/** @deprecated 使用 prepareOpenAiTools；保留别名避免外部 import 断裂 */
 export function toOpenAiTools(tools: LlmOpenAiTool[] | undefined): LlmOpenAiTool[] | undefined {
-  return tools?.length ? prepareStrictOpenAiTools(tools) : tools
+  return tools?.length ? prepareOpenAiTools(tools) : tools
 }

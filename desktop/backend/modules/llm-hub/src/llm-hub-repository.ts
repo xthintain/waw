@@ -1,4 +1,9 @@
-import type { LlmAuthStrategy, LlmReasoningEffort, LlmWireFormat } from '@desktop/shared-types'
+import type {
+  LlmAuthStrategy,
+  LlmModelCapabilities,
+  LlmReasoningEffort,
+  LlmWireFormat,
+} from '@desktop/shared-types'
 
 export interface StoredLlmProvider {
   id: string
@@ -20,10 +25,16 @@ export interface StoredLlmModel {
   providerId: string
   modelId: string
   label?: string
+  enabled: boolean
+  capabilities: LlmModelCapabilities
   contextTokens: number
   compressThresholdTokens: number
+  maxOutputTokens: number
+  reasoningEnabled: boolean
+  reasoningDialect: string
   supportedReasoningEfforts: LlmReasoningEffort[]
   defaultReasoningEffort: LlmReasoningEffort
+  reasoningEffortMap?: Partial<Record<string, string>>
   createdAt: string
   updatedAt: string
 }

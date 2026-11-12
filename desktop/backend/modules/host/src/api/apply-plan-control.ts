@@ -44,6 +44,7 @@ function applyPlanControlInner(
         userId,
         objective,
         kind: payload.kind,
+        weight: payload.weight,
         title: payload.title,
       })
     }

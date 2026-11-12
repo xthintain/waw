@@ -3,7 +3,17 @@ export type LlmWireFormat =
   'openai_chat' | 'anthropic_messages' | 'openai_responses' | 'gemini_native'
 
 /** 推理强度（与 shared-types LlmReasoningEffort 对齐） */
-export type LlmReasoningEffort = 'off' | 'low' | 'medium' | 'high'
+export const LLM_REASONING_EFFORTS = [
+  'off',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const
+export type LlmReasoningEffort = (typeof LLM_REASONING_EFFORTS)[number]
 
 /** 认证策略（移植自 cc-switch AuthStrategy） */
 export type LlmAuthStrategy = 'anthropic' | 'bearer' | 'claude_auth' | 'google' | 'google_oauth'
@@ -63,7 +73,40 @@ export interface LlmStreamToolCall {
   callId: string
 }
 
-export type LlmStreamItem = LlmStreamText | LlmStreamThinking | LlmStreamToolCall
+/**
+ * Provider-reported accounting for ONE request.
+ *
+ * Emitted at the end of a stream when the endpoint reports it; wire formats that
+ * were never asked for usage simply never yield this item. `promptTokens` is the
+ * real size of what the request carried — system prompt, tool schemas and
+ * history together — which makes it the authoritative value for a context meter
+ * and the calibration source for the char-based estimate.
+ */
+export interface LlmStreamUsage {
+  type: 'usage'
+  /** Input tokens, including cached input when the provider itemizes it. */
+  promptTokens?: number
+  /** Tokens generated for this turn (thinking included where the provider counts it). */
+  completionTokens?: number
+}
+
+/**
+ * How the stream ended.
+ *
+ * An `eof` finish means the wire never saw its protocol terminator: the socket
+ * closed (a gateway cut, a proxy timeout, a truncated relay). That is not the
+ * same as a model choosing to stop, and the distinction is what the run ledger
+ * records so "the agent went quiet" can be diagnosed from data.
+ */
+export interface LlmStreamFinish {
+  type: 'finish'
+  /** The provider's own stop reason, when it sent one (`end_turn`, `tool_use`, `stop`, …). */
+  stopReason?: string
+  end: 'message_stop' | 'done' | 'completed' | 'eof'
+}
+
+export type LlmStreamItem =
+  LlmStreamText | LlmStreamThinking | LlmStreamToolCall | LlmStreamUsage | LlmStreamFinish
 
 /** OpenAI / vLLM Chat Completions 的 user content 块。Vision 走 image_url.url（data URL 或 http）。 */
 export type LlmUserContentPart =

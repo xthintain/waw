@@ -1,6 +1,6 @@
 // echo 工具：原样返回输入文本。最小验证工具，确认 harness 注册→执行→结果链路通畅。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
-import type { ToolHandler } from './tool-registry'
+import type { ToolHandler } from '@desktop/shared/tools/tool-registry'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('echo', 'tool', 'basic')

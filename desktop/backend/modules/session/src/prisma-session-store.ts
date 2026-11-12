@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { LlmReasoningEffort } from '@desktop/shared-types'
+import { parseLlmReasoningEffort } from '@desktop/shared-types'
 import type { PrismaService } from '@desktop/host/db/prisma.service'
 import type { GitInfoService } from '@desktop/git/git-info.service'
 import type { SessionMetaPatch, SessionRecord, SessionStore } from './session-store'
@@ -32,7 +32,7 @@ function toRecord(row: {
     title: row.title,
     archived: row.archived,
     activeModelId: row.activeModelId ?? undefined,
-    reasoningEffort: (row.reasoningEffort as LlmReasoningEffort | null) ?? undefined,
+    reasoningEffort: parseLlmReasoningEffort(row.reasoningEffort) || undefined,
     gitBranch: row.gitBranch ?? undefined,
     gitRemote: row.gitRemote ?? undefined,
     boundWorkflowTemplateId: row.boundWorkflowTemplateId ?? undefined,

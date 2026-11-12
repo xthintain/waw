@@ -1,5 +1,5 @@
 {
   "id": "plugin",
   "kind": "capability",
-  "dependsOn": ["hooks", "host", "shared", "shared-types", "tool"]
+  "dependsOn": ["hooks", "host", "shared", "shared-types"]
 }

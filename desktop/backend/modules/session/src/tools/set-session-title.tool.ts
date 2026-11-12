@@ -1,9 +1,9 @@
 // 会话标题：默认占位 + 模型通过 session::set_title 设定。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
-import type { SessionStore } from '@desktop/session/session-store'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
-import { emitSessionUpdated } from '@desktop/session/session-event-bus'
+import type { SessionStore } from '../session-store'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
+import { emitSessionUpdated } from '../session-event-bus'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('set-session-title', 'tool', 'basic')

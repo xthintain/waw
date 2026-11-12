@@ -1,5 +1,5 @@
 /** 内置工具包在 Plugin Hub 中的固定 id（叶子常量，避免 tools ↔ plugin-hub 环依赖） */
-import { layerLogger } from '@desktop/shared/logger'
+import { layerLogger } from '../logger'
 
 const log = layerLogger('builtin-ids', 'tool', 'basic')
 

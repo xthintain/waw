@@ -5,12 +5,12 @@ import {
   type ConversationMatchMode,
   type ConversationSearchScope,
   type ConversationSearchSource,
-} from '@desktop/session/conversation-context-search.service'
-import type { ConversationMemory } from '@desktop/session/conversation-memory'
+} from '../conversation-context-search.service'
+import type { ConversationMemory } from '../conversation-memory'
 import type { PrismaService } from '@desktop/host/db/prisma.service'
-import type { SessionStore } from '@desktop/session/session-store'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import type { SessionStore } from '../session-store'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('search-context', 'tool', 'basic')

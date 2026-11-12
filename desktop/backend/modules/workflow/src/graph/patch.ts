@@ -76,6 +76,12 @@ export type PatchOp =
 export interface PatchTemplateRequest {
   prompt: WorkflowPrompt
   ops: PatchOp[]
+  /**
+   * Validate the graph after applying. Default true; `false` lets a caller stage
+   * several coherent edits and validate once, and it is the switch the
+   * `validateAfter:false` tool argument promises.
+   */
+  validate?: boolean
 }
 
 export interface PatchTemplateResult {
@@ -106,7 +112,7 @@ export function applyWorkflowPatch(req: PatchTemplateRequest): PatchTemplateResu
     }
   }
 
-  const validation = validateWorkflowPrompt(next)
+  const validation = req.validate === false ? undefined : validateWorkflowPrompt(next)
   log.debug(
     {
       applied,

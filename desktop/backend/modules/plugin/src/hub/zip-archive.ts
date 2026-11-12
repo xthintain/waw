@@ -1,0 +1,143 @@
+// 最小 ZIP 读取器：只支持 store / deflate 的普通文件。
+// 拒绝加密条目、符号链接、路径穿越与 ZIP64；解压前后都受体积/条目数上限约束。
+import { inflateRawSync } from 'node:zlib'
+
+export interface ZipLimits {
+  /** 最多条目数 */
+  maxEntries?: number
+  /** 单条目解压后上限 */
+  maxEntryBytes?: number
+  /** 全部条目解压后总上限 */
+  maxTotalBytes?: number
+}
+
+export interface ZipEntry {
+  /** 归一化后的相对路径（/ 分隔，无 ./ 与 ..） */
+  path: string
+  isDir: boolean
+  data: Buffer
+}
+
+const DEFAULT_MAX_ENTRIES = 500
+const DEFAULT_MAX_ENTRY_BYTES = 10 * 1024 * 1024
+const DEFAULT_MAX_TOTAL_BYTES = 50 * 1024 * 1024
+
+const EOCD_SIG = 0x06054b50
+const CEN_SIG = 0x02014b50
+const LOC_SIG = 0x04034b50
+const S_IFMT = 0o170000
+const S_IFLNK = 0o120000
+const EOCD_MIN_SIZE = 22
+const MAX_COMMENT = 0xffff
+
+export function readZip(buf: Buffer, limits: ZipLimits = {}): ZipEntry[] {
+  const maxEntries = limits.maxEntries ?? DEFAULT_MAX_ENTRIES
+  const maxEntryBytes = limits.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES
+  const maxTotalBytes = limits.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES
+
+  const eocd = findEocd(buf)
+  const entryCount = buf.readUInt16LE(eocd + 10)
+  const cdOffset = buf.readUInt32LE(eocd + 16)
+  const cdSize = buf.readUInt32LE(eocd + 12)
+  if (entryCount === 0xffff || cdOffset === 0xffffffff) {
+    throw new Error('不支持 ZIP64 压缩包')
+  }
+  if (entryCount > maxEntries) {
+    throw new Error(`压缩包条目过多（${entryCount} > ${maxEntries}）`)
+  }
+  if (cdOffset + cdSize > buf.length) throw new Error('ZIP 中央目录越界')
+
+  const entries: ZipEntry[] = []
+  const seen = new Set<string>()
+  let totalBytes = 0
+  let cursor = cdOffset
+
+  for (let i = 0; i < entryCount; i += 1) {
+    if (cursor + 46 > buf.length || buf.readUInt32LE(cursor) !== CEN_SIG) {
+      throw new Error('ZIP 中央目录损坏')
+    }
+    const flags = buf.readUInt16LE(cursor + 8)
+    const method = buf.readUInt16LE(cursor + 10)
+    const compressedSize = buf.readUInt32LE(cursor + 20)
+    const uncompressedSize = buf.readUInt32LE(cursor + 24)
+    const nameLen = buf.readUInt16LE(cursor + 28)
+    const extraLen = buf.readUInt16LE(cursor + 30)
+    const commentLen = buf.readUInt16LE(cursor + 32)
+    const externalAttrs = buf.readUInt32LE(cursor + 38)
+    const localOffset = buf.readUInt32LE(cursor + 42)
+    const nameEnd = cursor + 46 + nameLen
+    if (nameEnd > buf.length) throw new Error('ZIP 条目名越界')
+    const rawName = buf.subarray(cursor + 46, nameEnd).toString('utf8')
+
+    if ((flags & 0x1) !== 0) throw new Error(`压缩包包含加密条目：${rawName}`)
+    const mode = externalAttrs >>> 16
+    if ((mode & S_IFMT) === S_IFLNK) throw new Error(`压缩包包含符号链接：${rawName}`)
+
+    const path = normalizeEntryPath(rawName)
+    const isDir = rawName.endsWith('/')
+    if (path) {
+      if (seen.has(path)) throw new Error(`压缩包包含重复路径：${path}`)
+      seen.add(path)
+      if (!isDir) {
+        if (method !== 0 && method !== 8) {
+          throw new Error(`不支持的 ZIP 压缩方式 ${method}：${path}`)
+        }
+        if (uncompressedSize > maxEntryBytes) {
+          throw new Error(`压缩包条目过大（${path}）`)
+        }
+        totalBytes += uncompressedSize
+        if (totalBytes > maxTotalBytes) throw new Error('压缩包解压后体积超过上限')
+        const data = readEntryData(buf, localOffset, compressedSize, uncompressedSize, method)
+        entries.push({ path, isDir: false, data })
+      } else {
+        entries.push({ path, isDir: true, data: Buffer.alloc(0) })
+      }
+    }
+    cursor = nameEnd + extraLen + commentLen
+  }
+
+  return entries
+}
+
+function findEocd(buf: Buffer): number {
+  if (buf.length < EOCD_MIN_SIZE) throw new Error('不是有效的 ZIP 压缩包')
+  const floor = Math.max(0, buf.length - EOCD_MIN_SIZE - MAX_COMMENT)
+  for (let i = buf.length - EOCD_MIN_SIZE; i >= floor; i -= 1) {
+    if (buf.readUInt32LE(i) === EOCD_SIG) return i
+  }
+  throw new Error('不是有效的 ZIP 压缩包')
+}
+
+function normalizeEntryPath(raw: string): string | null {
+  const unified = raw.replace(/\\/g, '/')
+  if (unified.startsWith('/') || /^[A-Za-z]:/.test(unified)) {
+    throw new Error(`压缩包包含绝对路径：${raw}`)
+  }
+  const parts = unified.split('/').filter((part) => part !== '' && part !== '.')
+  if (parts.includes('..')) throw new Error(`压缩包包含路径穿越：${raw}`)
+  return parts.length > 0 ? parts.join('/') : null
+}
+
+function readEntryData(
+  buf: Buffer,
+  localOffset: number,
+  compressedSize: number,
+  uncompressedSize: number,
+  method: number,
+): Buffer {
+  if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== LOC_SIG) {
+    throw new Error('ZIP 本地文件头损坏')
+  }
+  const nameLen = buf.readUInt16LE(localOffset + 26)
+  const extraLen = buf.readUInt16LE(localOffset + 28)
+  const dataStart = localOffset + 30 + nameLen + extraLen
+  const dataEnd = dataStart + compressedSize
+  if (dataEnd > buf.length) throw new Error('ZIP 文件数据越界')
+  const raw = buf.subarray(dataStart, dataEnd)
+  const data =
+    method === 0
+      ? Buffer.from(raw)
+      : inflateRawSync(raw, { maxOutputLength: Math.max(uncompressedSize, 1) })
+  if (data.length !== uncompressedSize) throw new Error('ZIP 条目大小校验失败')
+  return data
+}

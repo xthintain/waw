@@ -1,6 +1,7 @@
 // OpenAI-compatible vision OCR：每次新对话；固定关闭 thinking。
 import { readFileSync } from 'node:fs'
 import { extname } from 'node:path'
+import { cachedEncodeImageAsDataUrl } from './image-b64-cache'
 import { resolveOcrMaxTokens } from './ocr-max-tokens'
 import type { OcrSettings } from './ocr-settings'
 import { layerLogger } from '@desktop/shared/logger'
@@ -52,10 +53,35 @@ export function mimeForImagePath(path: string): string {
   return MIME_BY_EXT[extname(path).toLowerCase()] ?? 'application/octet-stream'
 }
 
-export function encodeImageAsDataUrl(imagePath: string): string {
+/** 按文件头识别；扩展名不可信。无法识别则返回 null。 */
+export function sniffImageMime(buf: Buffer): string | null {
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return 'image/png'
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
+  if (buf.length >= 6 && buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) return 'image/gif'
+  if (
+    buf.length >= 12 &&
+    buf.slice(0, 4).toString('ascii') === 'RIFF' &&
+    buf.slice(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp'
+  }
+  if (buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) return 'image/bmp'
+  return null
+}
+
+export function encodeImageAsDataUrlUncached(imagePath: string): string {
   const buf = readFileSync(imagePath)
-  const mime = mimeForImagePath(imagePath)
-  return `data:${mime};base64,${buf.toString('base64')}`
+  const sniffed = sniffImageMime(buf)
+  if (!sniffed) {
+    throw new Error(`not a recognizable image: ${imagePath}`)
+  }
+  return `data:${sniffed};base64,${buf.toString('base64')}`
+}
+
+export function encodeImageAsDataUrl(imagePath: string): string {
+  return cachedEncodeImageAsDataUrl(imagePath, encodeImageAsDataUrlUncached)
 }
 
 /** 构建单轮 OCR 请求体：无历史；强制 enable_thinking=false；max_tokens=模型上下文。 */

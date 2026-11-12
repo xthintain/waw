@@ -1,7 +1,7 @@
 // web_search：内置工具。调用本地 searxng（JSON API）联网搜索，返回结构化结果。
 // searxng 元搜索聚合多家引擎；本项目以 Docker 运行（127.0.0.1:8888）。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
-import type { ToolHandler } from './tool-registry'
+import type { ToolHandler } from '@desktop/shared/tools/tool-registry'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('web-search', 'tool', 'basic')

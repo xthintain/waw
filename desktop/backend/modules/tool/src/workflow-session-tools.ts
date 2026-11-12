@@ -5,7 +5,7 @@ import {
   fillSlotsToJsonSchemaProperties,
   type WorkflowFillSlot,
 } from '@desktop/workflow/graph/fill-slots'
-import type { OpenAiTool } from './tool-registry'
+import type { OpenAiTool } from '@desktop/shared/tools/tool-registry'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('workflow-session-tools', 'tool', 'basic')

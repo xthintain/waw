@@ -20,7 +20,7 @@ import {
 import { runShell } from '@desktop/shared/run-shell'
 import { buildProxyEnv } from '@desktop/tool/run-command-in-context'
 import { sanitizeShellToolArgs } from '@desktop/tool/repair-shell-json-escape'
-import type { ToolContext, ToolHandler } from '@desktop/tool/tool-registry'
+import type { ToolContext, ToolHandler } from '@desktop/shared/tools/tool-registry'
 
 export type ChildShellPolicy = 'ask' | 'allowCustomCwd' | 'whitelist'
 

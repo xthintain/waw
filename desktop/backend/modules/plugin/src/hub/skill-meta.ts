@@ -22,15 +22,8 @@ export function readSkillFrontmatter(pathOrDir: string): SkillMeta | undefined {
     const mdPath = findMarkdown(resolved)
     if (!mdPath) return undefined
     const text = readFileSync(mdPath, 'utf8')
-    const front = parseFrontmatter(text)
-    if (!front) return undefined
-    const meta: SkillMeta = {}
-    if (typeof front.name === 'string' && front.name.trim()) {
-      meta.name = front.name.trim()
-    }
-    if (typeof front.description === 'string' && front.description.trim()) {
-      meta.description = front.description.trim()
-    }
+    const meta = parseSkillFrontmatterText(text)
+    if (!meta) return undefined
     log.debug({ path: mdPath, name: meta.name, event: 'skill_meta.read' }, 'skill frontmatter read')
     return meta
   } catch {
@@ -60,21 +53,35 @@ function findMarkdown(p: string): string | null {
   return null
 }
 
-function parseFrontmatter(text: string): Record<string, unknown> | null {
+/**
+ * 解析 SKILL.md frontmatter 的 name / description（纯文本，供本地文件与 GitHub 原文共用）。
+ * 支持 YAML 折叠/字面块（`description: >` / `|`），至少不会把 `>` 当成描述。
+ */
+export function parseSkillFrontmatterText(text: string): SkillMeta | null {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)
-  if (!m || !m[1]) return null
-  const body = m[1]
-  const out: Record<string, unknown> = {}
-  for (const line of body.split(/\r?\n/)) {
+  if (!m?.[1]) return null
+  const lines = m[1].split(/\r?\n/)
+  const values: Record<string, string> = {}
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+    if (/^\s/.test(line)) continue // 属于上一块的缩进行
     const idx = line.indexOf(':')
     if (idx <= 0) continue
     const key = line.slice(0, idx).trim()
-    let val: unknown = line.slice(idx + 1).trim()
-    // 字符串值去掉引号
-    if (val === '') continue
-    const quoted = /^["'](.+)["']$/.exec(String(val))
-    if (quoted) val = quoted[1]
-    if (key) out[key] = val
+    let val = line.slice(idx + 1).trim()
+    if (/^[>|][+-]?$/.test(val)) {
+      const block: string[] = []
+      while (i + 1 < lines.length && (lines[i + 1]!.trim() === '' || /^\s/.test(lines[i + 1]!))) {
+        block.push(lines[++i]!.trim())
+      }
+      val = block.join(val.startsWith('|') ? '\n' : ' ').trim()
+    }
+    const quoted = /^["'](.*)["']$/.exec(val)
+    if (quoted) val = quoted[1]!
+    if (val) values[key] = val
   }
-  return Object.keys(out).length ? out : null
+  const meta: SkillMeta = {}
+  if (values.name) meta.name = values.name
+  if (values.description) meta.description = values.description
+  return meta
 }

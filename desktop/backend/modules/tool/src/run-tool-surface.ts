@@ -1,8 +1,10 @@
 // 单次 Agent run 的工具广告面：内置始终完整 schema；扩展工具需 advertise 后才进 tools[]。
 import type { ToolDefinition } from '@desktop/shared-types'
-import { BUILTIN_PLUGIN_ID } from './builtin-ids'
-import { withActionDescription } from './tool-action-description'
-import type { OpenAiTool, ToolRegistry } from './tool-registry'
+import { BUILTIN_PLUGIN_ID } from '@desktop/shared/tools/builtin-ids'
+import { withActionDescription } from '@desktop/shared/tools/tool-action-description'
+import { toolDescription } from '@desktop/shared/tools/tool-guidance'
+import type { OpenAiTool, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { isReadImageToolName } from '@desktop/session/tools/session-tool-disables'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('run-tool-surface', 'tool', 'basic')
@@ -31,7 +33,7 @@ export function definitionToOpenAiTool(d: ToolDefinition): OpenAiTool {
     type: 'function',
     function: {
       name: d.name,
-      description: d.description,
+      description: toolDescription(d),
       parameters: withActionDescription(d.inputSchema),
     },
   }
@@ -78,7 +80,7 @@ export class RunToolSurface {
   isAdvertised(name: string): boolean {
     const tool = this.registry.get(name)
     if (!tool) return false
-    if (this.disabled.has(name)) return false
+    if (this.disabled.has(name) && !isReadImageToolName(name)) return false
     if (isBuiltinToolDef(tool.definition)) return true
     return this.advertised.has(name)
   }
@@ -124,7 +126,7 @@ export class RunToolSurface {
   toOpenAiTools(): OpenAiTool[] {
     const out: OpenAiTool[] = []
     for (const d of this.registry.list()) {
-      if (this.disabled.has(d.name)) continue
+      if (this.disabled.has(d.name) && !isReadImageToolName(d.name)) continue
       if (isBuiltinToolDef(d) || this.advertised.has(d.name)) {
         out.push(definitionToOpenAiTool(d))
       }
@@ -220,6 +222,8 @@ export class RunToolSurface {
   detailFor(name: string): {
     name: string
     description?: string
+    /** 工具自带的使用规范；load_tools 的结果就是模型刚发现它时唯一的手册。 */
+    usage?: string
     pluginId?: string
     pluginName?: string
     inputSchema: ToolDefinition['inputSchema']
@@ -231,6 +235,7 @@ export class RunToolSurface {
     return {
       name: d.name,
       description: d.description,
+      ...(d.usage ? { usage: d.usage } : {}),
       pluginId: d.pluginId,
       pluginName: d.pluginName,
       inputSchema: d.inputSchema,

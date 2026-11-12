@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { dirname } from 'node:path'
-import type { LlmReasoningEffort } from '@desktop/shared-types'
+import { parseLlmReasoningEffort, type LlmReasoningEffort } from '@desktop/shared-types'
 import { inferModelConfigDefaults } from '@desktop/llm-compat'
 import type {
   LlmHubData,
@@ -31,8 +31,7 @@ interface LegacyStoreFile {
 }
 
 function normalizeReasoning(raw: unknown): LlmReasoningEffort {
-  if (raw === 'low' || raw === 'medium' || raw === 'high' || raw === 'off') return raw
-  return 'off'
+  return parseLlmReasoningEffort(raw)
 }
 
 function normalizeModel(
@@ -45,17 +44,30 @@ function normalizeModel(
     wireFormat: provider?.wireFormat,
   })
   const now = new Date().toISOString()
+  const caps = m.capabilities
   return {
     id: m.id,
     providerId: m.providerId,
     modelId: m.modelId,
     label: m.label,
+    enabled: m.enabled !== false,
+    capabilities: {
+      chat: caps?.chat !== false,
+      vision: caps?.vision !== false,
+      imageGeneration: caps?.imageGeneration !== false,
+    },
     contextTokens: m.contextTokens ?? defaults.contextTokens,
     compressThresholdTokens: m.compressThresholdTokens ?? defaults.compressThresholdTokens,
-    supportedReasoningEfforts: m.supportedReasoningEfforts ?? defaults.supportedReasoningEfforts,
+    maxOutputTokens: m.maxOutputTokens ?? 65536,
+    reasoningEnabled: m.reasoningEnabled !== false,
+    reasoningDialect: m.reasoningDialect?.trim() || 'auto',
+    supportedReasoningEfforts: m.supportedReasoningEfforts
+      ? [...new Set(m.supportedReasoningEfforts.map(normalizeReasoning))]
+      : defaults.supportedReasoningEfforts,
     defaultReasoningEffort: normalizeReasoning(
       m.defaultReasoningEffort ?? defaults.defaultReasoningEffort,
     ),
+    reasoningEffortMap: m.reasoningEffortMap,
     createdAt: m.createdAt ?? now,
     updatedAt: m.updatedAt ?? now,
   }

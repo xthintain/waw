@@ -2,7 +2,7 @@
 import { runShell, type RunShellResult } from '@desktop/shared/run-shell'
 import { layerLogger } from '@desktop/shared/logger'
 import type { SshRemoteService } from '@desktop/remote/ssh-remote.service'
-import type { ToolContext } from './tool-registry'
+import type { ToolContext } from '@desktop/shared/tools/tool-registry'
 
 const log = layerLogger('run-command-in-context', 'tool', 'basic')
 

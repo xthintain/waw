@@ -34,34 +34,41 @@ const SWEEP_INTERVAL_MS = 60 * 1000
 const SWEEP_IDLE_TTL_MS = Number(process.env.MEMORY_IDLE_TTL_MS ?? MEMORY_IDLE_TTL_MS)
 
 /** PG checkpoint 列兼作 goal/plan 持久化载体（无 schema 迁移） */
-const GOAL_STORE_KEY = '_wawGoalStore'
-const PLAN_STORE_KEY = '_wawPlanStore'
+export const GOAL_STORE_KEY = '_wawGoalStore'
+export const PLAN_STORE_KEY = '_wawPlanStore'
 
-function encodeCheckpointForPg(
+export function encodeCheckpointForPg(
   checkpoint: RunCheckpoint | null,
   goal: SessionGoal | null | undefined,
   plan: SessionPlan | null | undefined,
 ): RunCheckpoint | Record<string, unknown> | null {
-  if (checkpoint) return checkpoint
-  const side: Record<string, unknown> = {}
+  const side: Record<string, unknown> = checkpoint ? { ...checkpoint } : {}
   if (goal) side[GOAL_STORE_KEY] = goal
   if (plan) side[PLAN_STORE_KEY] = plan
   return Object.keys(side).length ? side : null
 }
 
-function decodeCheckpointFromPg(raw: RunCheckpoint | null): {
+export function decodeCheckpointFromPg(raw: RunCheckpoint | null): {
   checkpoint: RunCheckpoint | null
   goal: SessionGoal | null
   plan: SessionPlan | null
 } {
   if (!raw) return { checkpoint: null, goal: null, plan: null }
   const rec = raw as unknown as Record<string, unknown>
-  if (GOAL_STORE_KEY in rec || PLAN_STORE_KEY in rec) {
-    return {
-      checkpoint: null,
-      goal: (rec[GOAL_STORE_KEY] as SessionGoal) ?? null,
-      plan: (rec[PLAN_STORE_KEY] as SessionPlan) ?? null,
-    }
+  const goal = (rec[GOAL_STORE_KEY] as SessionGoal) ?? null
+  const plan = (rec[PLAN_STORE_KEY] as SessionPlan) ?? null
+  const rest = { ...rec }
+  delete rest[GOAL_STORE_KEY]
+  delete rest[PLAN_STORE_KEY]
+  const hasRun =
+    typeof rest.requestId === 'string' &&
+    typeof rest.sessionId === 'string' &&
+    typeof rest.status === 'string'
+  if (hasRun) {
+    return { checkpoint: rest as unknown as RunCheckpoint, goal, plan }
+  }
+  if (goal || plan) {
+    return { checkpoint: null, goal, plan }
   }
   return { checkpoint: raw, goal: null, plan: null }
 }
@@ -167,6 +174,14 @@ export class PrismaConversationMemory implements ConversationMemory {
     this.mem.removeInProgressAssistant(sessionId, userId, requestId)
     this.enqueueRedisWrite(sessionId, userId)
     this.schedulePgFlush(sessionId, userId)
+  }
+
+  finalizeStaleInProgress(sessionId: string, userId: string): boolean {
+    if (!this.mem.finalizeStaleInProgress(sessionId, userId)) return false
+    // 收敛结果必须回写：否则 PG/Redis 里的旧草稿仍是 streaming，下次 hydrate 又把它读回来。
+    this.enqueueRedisWrite(sessionId, userId)
+    this.schedulePgFlush(sessionId, userId)
+    return true
   }
 
   saveCheckpoint(cp: RunCheckpoint): void {

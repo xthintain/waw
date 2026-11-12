@@ -1,13 +1,16 @@
 // 本轮工具管理：register_tool（动态 shell 工具）/ disable_tools / enable_tools。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
 import { isBuiltinToolDef } from './run-tool-surface'
 import type { WorkspaceSettingsService } from '@desktop/settings/workspace-settings.service'
 import type { SshRemoteService } from '@desktop/remote/ssh-remote.service'
 import { buildProxyEnv, runCommandInToolContext } from './run-command-in-context'
-import type { SessionToolDisableStore } from './session-tool-disables'
-import { isReadImageToolName, READ_IMAGE_TOOL_NAME } from './session-tool-disables'
+import type { SessionToolDisableStore } from '@desktop/session/tools/session-tool-disables'
+import {
+  isReadImageToolName,
+  READ_IMAGE_TOOL_NAME,
+} from '@desktop/session/tools/session-tool-disables'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('tool-management', 'tool', 'basic')
@@ -81,7 +84,7 @@ export const registerToolTool: ToolDefinition = {
 export const disableToolsTool: ToolDefinition = {
   name: 'shell::disable',
   description:
-    '临时禁用本会话 tools 广告中的工具（仍注册但不出现在 tools[]，调用会失败）。禁用 workspace::read_image 时用户发图不再 OCR，改为直送聊天模型。不可禁用 register_tool/disable_tools/enable_tools/human_input 等元工具。',
+    '临时禁用本会话 tools 广告中的工具（仍注册但不出现在 tools[]，调用会失败）。不可禁用 register_tool/disable_tools/enable_tools/human_input 等元工具。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -89,14 +92,13 @@ export const disableToolsTool: ToolDefinition = {
       name: { type: 'string' },
     },
   },
-  usage: '禁用本会话工具广告。关掉 workspace::read_image 时 OCR 一并关闭。不可禁用元工具。',
+  usage: '禁用本会话工具广告。不可禁用元工具。',
   source: 'builtin',
 }
 
 export const enableToolsTool: ToolDefinition = {
   name: 'shell::enable',
-  description:
-    '重新启用此前 disable_tools 禁用的工具。传 names 或 name；空则启用全部已禁用项。启用 read_image 后用户发图恢复自动 OCR。',
+  description: '重新启用此前 disable_tools 禁用的工具。传 names 或 name；空则启用全部已禁用项。',
   inputSchema: {
     type: 'object',
     properties: {

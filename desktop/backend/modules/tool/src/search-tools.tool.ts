@@ -1,7 +1,7 @@
 // search_tools：搜索已拥有的扩展工具（简要信息）；不含内置工具。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
 import { isBuiltinToolDef } from './run-tool-surface'
 import { layerLogger } from '@desktop/shared/logger'
 

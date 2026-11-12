@@ -1,7 +1,7 @@
 // 工具调用 UI 用操作简述：LLM 在 args.description 填说明，执行前从参数剥离。
 // 描述本身不设字数硬上限；过长的是「命令」展示侧由前端省略。
 import type { ToolDefinition } from '@desktop/shared-types'
-import { layerLogger } from '@desktop/shared/logger'
+import { layerLogger } from '../logger'
 
 const log = layerLogger('tool-action-description', 'tool', 'basic')
 

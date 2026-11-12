@@ -1,5 +1,17 @@
 {
   "id": "agent",
   "kind": "capability",
-  "dependsOn": ["llm-hub", "plans", "settings", "shared", "shared-types", "tool", "workflow"]
+  "dependsOn": [
+    "llm-compat",
+    "llm-hub",
+    "ocr",
+    "plans",
+    "plugin",
+    "session",
+    "settings",
+    "shared",
+    "shared-types",
+    "tool",
+    "workflow"
+  ]
 }

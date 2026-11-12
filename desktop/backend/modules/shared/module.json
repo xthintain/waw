@@ -1,5 +1,5 @@
 {
   "id": "shared",
   "kind": "foundation",
-  "dependsOn": ["host", "llm-hub", "logger", "shared-types"]
+  "dependsOn": ["host", "llm-hub", "logger", "ocr", "shared-types"]
 }

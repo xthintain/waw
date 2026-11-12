@@ -1,6 +1,6 @@
 // 项目本地 npm 安装：把 MCP 包落到 data/plugins/<id>，可按元数据恢复，避免依赖全局 npx 缓存。
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { homedir } from 'node:os'
 import type { McpHubConfig } from '@desktop/shared-types'
 import { runShell, shellQuote } from '@desktop/shared/run-shell'
@@ -193,9 +193,16 @@ export async function installNpmPackage(opts: {
 
 export async function removeLocalInstall(installPath: string | undefined): Promise<void> {
   if (!installPath) return
-  if (!existsSync(installPath)) return
-  rmSync(installPath, { recursive: true, force: true })
-  log.info({ installPath }, 'removed local plugin install')
+  // 只删插件安装根内的目录：手动配置的 skill 可能把 path 指向用户自己的仓库。
+  const root = resolve(getPluginInstallRoot())
+  const target = resolve(installPath)
+  if (target === root || !target.startsWith(`${root}${sep}`)) {
+    log.warn({ installPath, root, event: 'plugin_install.remove_skipped' }, 'outside install root')
+    return
+  }
+  if (!existsSync(target)) return
+  rmSync(target, { recursive: true, force: true })
+  log.info({ installPath: target }, 'removed local plugin install')
 }
 
 /**

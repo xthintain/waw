@@ -3,8 +3,8 @@
 // action: schedule（默认）/ cancel / list。
 // 到点若目标会话已有活跃 run → 入队 ActionQueue 排队插队（绝不覆盖），等当前 run 轮次消费。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
 import type { SchedulerService } from '@desktop/scheduler/scheduler.service'
 import { layerLogger } from '@desktop/shared/logger'
 

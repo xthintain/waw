@@ -1,7 +1,7 @@
 import type { AgentRunner } from '@desktop/agent/agent-runner'
 import type { ConversationMemory } from '@desktop/session/conversation-memory'
 import type { ToolExecutor } from '@desktop/tool/tool-executor'
-import type { ToolRegistry } from '@desktop/tool/tool-registry'
+import type { ToolRegistry } from '@desktop/shared/tools/tool-registry'
 import type { NodeOutputs } from '../graph/types'
 
 /** 节点执行上下文（与 registry 解耦，避免节点文件循环依赖） */

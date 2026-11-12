@@ -7,8 +7,8 @@ import {
   SHELL_APPROVAL_REQUIRED,
   type ShellApprovalRequiredPayload,
 } from '@desktop/settings/shell-policy'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
 import { runCommandInToolContext } from './run-command-in-context'
 import { buildProxyEnv } from './run-command-in-context'
 import { sanitizeShellToolArgs } from './repair-shell-json-escape'
