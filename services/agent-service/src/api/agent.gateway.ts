@@ -132,7 +132,12 @@ export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, O
   /** sessionId → 异步上下文压缩任务（模型压缩未完成时下次 run 等待） */
   readonly compressionTasks = new Map<
     string,
-    { promise: Promise<{ summary: string; compressed: boolean } | null>; startedAt: number }
+    {
+      promise: Promise<{ summary: string; compressed: boolean } | null>
+      startedAt: number
+      /** 摘要覆盖边界：任务启动时 runMessages[0, described) 被交给模型摘要 */
+      described: number
+    }
   >()
 
   /** 拆分到 api/agent-gateway-*.ts 的方法通过这里访问构造注入的依赖。 */
