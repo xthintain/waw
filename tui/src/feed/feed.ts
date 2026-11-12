@@ -39,6 +39,7 @@ import { estimateMessageTokens, estimateTokens } from '../agent/context.js'
 import {
   applyModelSummary,
   compressContextExtractively,
+  HARD_LIMIT_RATIO,
   modelCompressContext,
   recentStartForTokens,
   safeRecentStart,
@@ -268,6 +269,29 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
   }
 
   /**
+   * Is the request the run about to send already over the hard limit?
+   *
+   * Mirrors the runner's own guard (`tokenCount(messages) + overheadTokens`
+   * against `limit * hardLimitThreshold`) rather than the meter: the runner
+   * compares RAW estimates, so a calibrated number here would let a run fold a
+   * history this side still believed was summarizable. `state.history` does not
+   * carry the prompt yet — it is appended inside the run.
+   */
+  function overHardLimit(state: SessionState, prompt: string): boolean {
+    if (runtime.contextTokens <= 0) return false
+    const parts = overheadPartsFor(state)
+    const used =
+      parts.promptTokens +
+      parts.toolTokens +
+      estimateMessageTokens(state.history) +
+      estimateTokens(prompt)
+    const hardAt = Math.floor(
+      runtime.contextTokens * (runtime.hardLimitThreshold ?? HARD_LIMIT_RATIO),
+    )
+    return used > hardAt
+  }
+
+  /**
    * Start a background summary when the next prompt would cross the soft
    * threshold. Deliberately does NOT await: the current run keeps the full
    * history, and the next `run()` consumes the result.
@@ -277,6 +301,13 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     if (state.summaryTask || runtime.contextTokens <= 0) return
     const used = statsSnapshot(state).usedTokens + estimateTokens(prompt)
     if (used <= thresholdTokens()) return
+    // Over the soft threshold, but already over the HARD limit: that run folds
+    // its history synchronously before its first model call, and the fold
+    // invalidates whatever this call would start. Starting one anyway lit the
+    // "compressing" strip for a summary that could never land, and on a wire it
+    // was a request the same run killed milliseconds later. The hard limit's own
+    // escape hatch is the answer for that turn, not a summary it cannot use.
+    if (overHardLimit(state, prompt)) return
     const recentTokens = Math.max(1, Math.floor(thresholdTokens() * 0.2))
     const recentStart = safeRecentStart(
       state.history,

@@ -213,6 +213,44 @@ describe('feed background summary', () => {
     }
   })
 
+  it('does not start a summary the run that starts over the hard limit would fold away', async () => {
+    const dir = configDir()
+    seedSession(dir)
+    let summaryCalls = 0
+    const server = await startServer((body, res) => {
+      if (body.includes('上下文压缩器')) {
+        summaryCalls += 1
+        sseAnswer(res, 'COMPRESSED-OLDER')
+        return
+      }
+      sseAnswer(res, 'done')
+    })
+    try {
+      const cfg = makeCfg(dir, server.baseUrl)
+      // A window the fixed overhead alone overflows its 90% line: every run
+      // starts over the hard limit, so the synchronous fold is the only fold
+      // that turn can use, and a summary started for it is dead on arrival.
+      cfg.llm.contextTokens = 12_000
+      const { feed, events } = await readyFeed(cfg)
+
+      feed.run('next')
+      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+
+      // The run really was in that regime (otherwise this test proves nothing).
+      expect(
+        events.some(
+          (e) => e.type === 'context_stats' && e.reason === 'hard-limit' && e.blocking === true,
+        ),
+      ).toBe(true)
+      // …and the summary it could never use was never requested, nor announced.
+      expect(summaryCalls).toBe(0)
+      expect(events.some((e) => e.type === 'context_stats' && e.reason === 'threshold')).toBe(false)
+      await waitForSessionFile(dir, () => true)
+    } finally {
+      await server.close()
+    }
+  })
+
   it('falls back to extractive compression when the summary request fails', async () => {
     const dir = configDir()
     seedSession(dir)
