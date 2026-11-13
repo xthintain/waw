@@ -31,6 +31,7 @@ describe('normalizeAppSettings', () => {
       'fontFamily',
       'fontSize',
       'reasoning',
+      'toolCardStyle',
       'uiZoom',
     ])
     expect(next.appearance).toBe('dark')
@@ -43,6 +44,7 @@ describe('normalizeAppSettings', () => {
       fontSize: 'huge',
       fontFamily: 'comic',
       uiZoom: Number.NaN,
+      toolCardStyle: 'poster',
     })
     expect(next).toEqual(DEFAULT_APP_SETTINGS)
   })
@@ -54,6 +56,7 @@ describe('normalizeAppSettings', () => {
       fontSize: 'lg',
       fontFamily: 'mono',
       uiZoom: 99,
+      toolCardStyle: 'web',
     })
     expect(next.appearance).toBe('system')
     expect(next.reasoning).toBe('high')
@@ -61,5 +64,6 @@ describe('normalizeAppSettings', () => {
     expect(next.fontFamily).toBe('mono')
     expect(next.uiZoom).toBeLessThan(99)
     expect(next.uiZoom).toBeGreaterThan(1)
+    expect(next.toolCardStyle).toBe('web')
   })
 })

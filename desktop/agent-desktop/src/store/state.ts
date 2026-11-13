@@ -40,6 +40,8 @@ export function initialState(): AppState {
     mode: 'standard',
     dialog: null,
     sidePaneOpen: false,
+    sidePaneDismissed: [],
+    reportRevealPending: [],
     palette: false,
     background: readStoredBackground(),
     projects: PROJECTS,

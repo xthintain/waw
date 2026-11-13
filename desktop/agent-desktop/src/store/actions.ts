@@ -20,6 +20,14 @@ export type Action =
   | { type: 'mode'; mode: Mode }
   | { type: 'dialog'; dialog: DialogKind; section?: string }
   | { type: 'side-pane'; open: boolean }
+  /**
+   * A progress block arrived for `sessionId`.
+   *
+   * Opens the dock when that conversation is on screen and its owner has not
+   * closed the dock by hand. Emitted by the event map, not by a click, so the
+   * model's `ui::report` is visible without the reader knowing the pane exists.
+   */
+  | { type: 'report-open'; sessionId: string }
   | { type: 'palette'; open: boolean }
   | { type: 'background'; background: BackgroundSelection | null }
   | { type: 'add-session'; session: Session }

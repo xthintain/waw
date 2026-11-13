@@ -41,7 +41,14 @@ export async function sessionStateFrames(workspaceRoot: string): Promise<AgentEv
   // update take the same path.
   for (const row of reports) {
     for (const report of displayOrder(row.reports)) {
-      frames.push({ type: 'report_updated', sessionId: row.sessionId, report })
+      // The block is stored per file, so the row (not the block) knows the
+      // conversation. Stamp it on the block too: a client parsing frames on
+      // their own terms must not have to remember where one frame's id lives.
+      frames.push({
+        type: 'report_updated',
+        sessionId: row.sessionId,
+        report: { ...report, sessionId: row.sessionId },
+      })
     }
   }
   // The end-of-turn choices are one slot per conversation, replaced on every

@@ -60,6 +60,18 @@ const GENERAL_FIELDS: SettingsField[] = [
     options: REASONING_OPTIONS.map((item) => ({ value: item.value, label: item.label })),
     default: 'medium',
   },
+  {
+    kind: 'segmented',
+    id: 'toolCardStyle',
+    label: '工具卡样式',
+    description: '聊天里工具调用的画法：两拍卡（想/调）/ 网页版单行 / 极简单行',
+    options: [
+      { value: 'beats', label: '两拍卡' },
+      { value: 'web', label: '网页版' },
+      { value: 'line', label: '单行' },
+    ],
+    default: 'beats',
+  },
 ]
 
 const TYPOGRAPHY_FIELDS: SettingsField[] = [

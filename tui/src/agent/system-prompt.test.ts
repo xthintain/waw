@@ -39,6 +39,19 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('不要连续 wait')
   })
 
+  it('sends progress to the report pane and visual choices to the gallery', () => {
+    const desktop = buildSystemPrompt({ workspaceRoot: '/ws', desktop: true })
+    expect(desktop).toContain('ui::report op=open')
+    expect(desktop).toContain('右侧「汇报」窗格')
+    expect(desktop).toContain('不要用正文刷步骤流水')
+    expect(desktop).toContain('ui::present')
+    expect(desktop).toContain('不要用正文罗列选项')
+    // The slim CLI surface has neither pane nor gallery: no dangling rules.
+    const cli = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(cli).not.toContain('ui::report op=open')
+    expect(cli).not.toContain('ui::present')
+  })
+
   it('never asks the model for a self-reported end marker', () => {
     // Turn completion is the provider's signal (`stop_reason` / `finish_reason`),
     // not a token the model must remember to write.

@@ -401,6 +401,7 @@ waw-remote-agent --daemon --workspace /srv/app --token secret --agent-id pod-a \
 - 模型侧工具 `misc::remote_agent_daemon{agentId, action(status|stop|start|restart)}` 由 `remote`
   模块提供，经 hub 发到 `<agentId>:daemon`（30s 超时）。**desktop 模式注册该工具；CLI 没有
   接入面，只声明模块**（`/modules` 里能看到它，但不会给模型一个必然失败的入口）。
+- **连接快照**：`GET /events` 对每个新连接**只发一次**状态快照（`tui/src/host/session-state.ts`：metrics/context_stats 之后是 plan/goal/report/suggestions），只写给这条连接，不进 replay ring。客户端必须**先订阅再连接**，否则这唯一一份快照无人接收（桌面的 `provider` 即按此顺序）。report 块按会话文件存储，块本身可能没有 `sessionId`，宿主组装帧时才补上；客户端也要接受帧级 `sessionId` 作为回落。
 - **工作区按会话绑定**：`POST /workspace { sessionId, location }` 只改该会话的根（`tui/src/agent/session-workspace.ts` 的 map）。`location` 是 `ssh://主机别名/绝对路径`（远程）、本机绝对路径（「打开」已有目录，必须存在），或相对 `~/projects` 的路径（「创建项目」，可多级，如 `cli/tool`，宿主按需 `mkdir -p`；`~/` 会展开成真实 home，`../` 越界一律 400）；空 location 只清自己的绑定，回到宿主配置的默认根（宿主进程的 cwd）。run 的 prompt 取本会话的根；**每次工具调用都重新解析**（`ToolContext.workspaceRoot` 由 `buildToolContext` 现取，桌面工具经 `DesktopToolPorts.rootFor(sessionId)`），所以 `workspace::switch` 中途换根对下一次调用立即生效，并发对话也不会共享/覆盖同一个全局工作区。并行子会话继承父会话的绑定，删除时一并清除。远程绑定的根在另一台机器上，因此只进 prompt 与远端路由，本机工具仍以默认根为准。plan/goal 仍落在程序启动根（会话状态、按 sessionId 存，不随项目迁移）。
 - **一个 agent 可服务多个根**：`--workspace` 永远是默认根与相对路径基准，`--root <abs>`（可重复）追加允许根；请求里的 `cwd`/路径必须落在任一允许根内，否则返回 `path outside allowed roots`。
 - **shell 回退**：`exec` 优先 `bash -lc`，镜像里没有 bash（Alpine 等）时自动用 `sh -lc`。

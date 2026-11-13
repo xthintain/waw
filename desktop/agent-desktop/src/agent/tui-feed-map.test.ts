@@ -19,6 +19,7 @@ import { applyParallelTask, resetParallelStore } from './parallel-store'
 import { readGoal } from '../slash/goal-store'
 import { readPlan } from '../slash/plan-store'
 import { resetSuggestions, suggestionFor } from './suggest-store'
+import { resetReports, sessionReports } from './report-store'
 
 describe('dispatchTuiAgentEvent — parallel tools', () => {
   beforeEach(() => {
@@ -764,6 +765,48 @@ describe('dispatchTuiAgentEvent — host restart', () => {
     dispatchTuiAgentEvent({ type: 'host_restarted' }, (a) => actions.push(a), ctx)
     expect(actions).toEqual([{ type: 'host-restart' }])
     resetParallelStore()
+  })
+})
+
+describe('dispatchTuiAgentEvent — progress blocks', () => {
+  beforeEach(() => {
+    resetTuiFeedMapSeq()
+    resetTuiRequestBindings()
+    resetStreamBuffers()
+    resetReports()
+  })
+
+  function collect(events: Parameters<typeof dispatchTuiAgentEvent>[0][], sessionId = 's1') {
+    const actions: Action[] = []
+    const ctx: TuiFeedCtx = { sessionId, pendingTools: [] }
+    for (const event of events) {
+      dispatchTuiAgentEvent(event, (a) => actions.push(a), ctx)
+    }
+    return actions
+  }
+
+  const block = {
+    id: 'build',
+    title: '构建',
+    status: 'running' as const,
+    createdAt: 1,
+    updatedAt: 2,
+  }
+
+  it('takes the conversation from the frame when the block has none', () => {
+    // The connect snapshot reads blocks out of a per-session file, so the block
+    // itself is anonymous; the frame says whose it is.
+    const actions = collect([{ type: 'report_updated', sessionId: 's2', report: block }])
+    expect(sessionReports('s2').map((report) => report.id)).toEqual(['build'])
+    expect(actions).toContainEqual({ type: 'report-open', sessionId: 's2' })
+  })
+
+  it('keeps a live block addressed to its own conversation', () => {
+    const actions = collect([
+      { type: 'report_updated', sessionId: 's2', report: { ...block, sessionId: 's2' } },
+    ])
+    expect(sessionReports('s2')).toHaveLength(1)
+    expect(actions).toContainEqual({ type: 'report-open', sessionId: 's2' })
   })
 })
 

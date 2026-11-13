@@ -97,6 +97,15 @@ export type TuiReportArtifact = {
   note?: string
 }
 
+/**
+ * A block on the wire.
+ *
+ * The host persists blocks in a per-session file, so the stored block is
+ * anonymous and the frame carries the conversation; a live `ui::report` update
+ * stamps the block itself. Both shapes arrive here.
+ */
+export type TuiStoredReport = Omit<TuiReport, 'sessionId'> & { sessionId?: string }
+
 /** One block of the report pane, as the host's built-in `ui::report` writes it. */
 export type TuiReport = {
   id: string
@@ -216,7 +225,12 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
    * One report block changed (built-in `ui::report`). The host also sends one
    * per existing block when `/events` connects, so a late client is complete.
    */
-  | { type: 'report_updated'; report: TuiReport }
+  | {
+      type: 'report_updated'
+      /** Frame-level conversation id; the block may be anonymous (see `TuiStoredReport`). */
+      sessionId?: string
+      report: TuiStoredReport
+    }
   /**
    * The end-of-turn choices changed (built-in `ui::suggest`); null clears them
    * when a new turn starts. The host also sends the persisted one on connect.
@@ -779,6 +793,16 @@ export type TuiRunTarget = {
 
 export type TuiWorkflowRunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 
+/** One node of a run, as the host's progress snapshot reports it. */
+export type TuiWorkflowNodeProgress = {
+  id: string
+  classType: string
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'skipped'
+  startedAt?: string
+  endedAt?: string
+  error?: string
+}
+
 /**
  * The run summary the workflow module keeps in memory. `sandboxMode` is
  * `'in-process'` here: unlike web, a TUI run shares the host process, and the
@@ -798,6 +822,8 @@ export type TuiWorkflowRun = {
   outputs?: Record<string, unknown>
   currentNodeId?: string
   progress?: { done: number; total: number }
+  /** Per-node status in topological order; what the in-chat card steps through. */
+  nodes?: TuiWorkflowNodeProgress[]
   /** The run's report was handed to the session (possibly queued). */
   notified?: boolean
   /** Why the wake-up was refused; the run still finished. */

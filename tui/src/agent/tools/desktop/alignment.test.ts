@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { loadConfig } from '../../../config/index.js'
+import { PRESENT_RULE, REPORT_RULE } from '../../system-prompt.js'
 import { createComposition } from '../../composition.js'
 import { clearSessionWorkspaces, setSessionWorkspace } from '../../session-workspace.js'
 import type { CallToolResult, ToolContext, ToolDefinition } from '../../types.js'
@@ -459,6 +460,17 @@ describe('desktop tool contracts match web-agent', () => {
     ) as { disabled: string[]; skipped: Array<{ name: string; reason: string }> }
     expect(res.disabled).toContain('misc::echo')
     expect(res.skipped.some((s) => s.name === 'shell::enable')).toBe(true)
+  })
+
+  it('every tool the progress/visual rules name is registered', async () => {
+    // A rule that names a tool the surface does not have teaches the model to
+    // call something that will fail; this is the cheapest place to catch it.
+    const { c } = await setup()
+    const registered = new Set(c.registry.list().map((tool) => tool.name))
+    const named = `${REPORT_RULE} ${PRESENT_RULE}`.match(/[a-z]+::[a-z_]+/g) ?? []
+    expect(named.length).toBeGreaterThan(0)
+    const missing = [...new Set(named)].filter((name) => !registered.has(name))
+    expect(missing).toEqual([])
   })
 
   it('stub tools keep the web contract even when desktop cannot run them', async () => {

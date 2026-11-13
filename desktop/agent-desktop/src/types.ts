@@ -258,6 +258,23 @@ export type AppState = {
   settingsSection?: string
   /** The right-side task dock (standard mode). */
   sidePaneOpen: boolean
+  /**
+   * Conversations whose owner closed the dock by hand.
+   *
+   * A progress block (`ui::report`) opens the dock on its own the first time it
+   * arrives — otherwise the model writes progress nobody can see. Closings are
+   * remembered per conversation so that courtesy never turns into a pane that
+   * keeps reopening after the reader pushed it away.
+   */
+  sidePaneDismissed: string[]
+  /**
+   * Conversations whose progress block arrived while they were off screen.
+   *
+   * The host's connect-time snapshot often lands before the sidebar knows
+   * which conversation it holds, so a reveal is parked here and applied when
+   * that conversation comes on screen — never by popping a pane over another.
+   */
+  reportRevealPending: string[]
   palette: boolean
   background: BackgroundSelection | null
   projects: Project[]

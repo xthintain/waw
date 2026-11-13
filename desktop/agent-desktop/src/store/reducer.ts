@@ -20,6 +20,25 @@ import { averageTokPerSec, noteStreamOutput, resetRunUsage } from './usage'
 import { sessionOwnsRun, sessionUsage, withUsage } from './state'
 import { noteSurface, surfaceOfTool, withHistorySurfaces, withPrependedSurfaces } from './surfaces'
 
+/**
+ * Show the dock for the conversation now on screen when a report has already
+ * spoken for it.
+ *
+ * `report-open` cannot always act on arrival: the host's connect snapshot is
+ * sent before the sidebar has hydrated the conversation list, so the report
+ * names an id that is not on screen yet. Parking the reveal there and applying
+ * it here keeps the promise (progress becomes visible) without popping a pane
+ * over somebody else's conversation.
+ */
+function revealReportPane(state: AppState): AppState {
+  const id = state.activeSessionId
+  if (state.mode !== 'standard' || state.sidePaneOpen) return state
+  if (!state.reportRevealPending.includes(id)) return state
+  const reportRevealPending = state.reportRevealPending.filter((item) => item !== id)
+  if (state.sidePaneDismissed.includes(id)) return { ...state, reportRevealPending }
+  return { ...state, sidePaneOpen: true, reportRevealPending }
+}
+
 export function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'mode':
@@ -33,9 +52,44 @@ export function reducer(state: AppState, action: Action): AppState {
         dialog: action.dialog,
         ...(action.dialog === 'settings' ? { settingsSection: action.section ?? '通用' } : {}),
       }
-    case 'side-pane':
+    case 'side-pane': {
       // The dock is not a dialog: it can stay open while the conversation runs.
-      return { ...state, sidePaneOpen: action.open }
+      // A closing is a standing "not now" for this conversation; opening it
+      // again (by hand) clears that, so a later report may open it once more.
+      const sid = state.activeSessionId
+      const dismissed = state.sidePaneDismissed.filter((id) => id !== sid)
+      return {
+        ...state,
+        sidePaneOpen: action.open,
+        sidePaneDismissed: action.open ? dismissed : [...dismissed, sid],
+        // A parked reveal for this conversation is exactly what the reader
+        // just declined — drop it rather than honour it on the next switch.
+        reportRevealPending: action.open
+          ? state.reportRevealPending
+          : state.reportRevealPending.filter((id) => id !== sid),
+      }
+    }
+    case 'report-open': {
+      // Progress is shown where the report is: another conversation's block
+      // must not pop a pane that would render empty. Focus mode has no dock.
+      if (state.mode !== 'standard') return state
+      if (state.sidePaneDismissed.includes(action.sessionId)) return state
+      if (action.sessionId === state.activeSessionId) {
+        if (state.sidePaneOpen) return state
+        return {
+          ...state,
+          sidePaneOpen: true,
+          reportRevealPending: state.reportRevealPending.filter((id) => id !== action.sessionId),
+        }
+      }
+      // Off screen right now — the connect snapshot normally is. Park the
+      // reveal; `revealReportPane` applies it when this conversation opens.
+      if (state.reportRevealPending.includes(action.sessionId)) return state
+      return {
+        ...state,
+        reportRevealPending: [...state.reportRevealPending, action.sessionId],
+      }
+    }
     case 'palette':
       return { ...state, palette: action.open }
     case 'background':
@@ -66,20 +120,20 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'select-session': {
       if (!state.sessions.some((session) => session.id === action.id)) return state
       // Usage and stats are read per conversation; switching only moves focus.
-      return {
+      return revealReportPane({
         ...state,
         activeSessionId: action.id,
         dialog: null,
-      }
+      })
     }
     case 'select-project': {
       const session = state.sessions.find((item) => item.projectId === action.id)
       if (!session) return { ...state, dialog: null }
-      return {
+      return revealReportPane({
         ...state,
         activeSessionId: session.id,
         dialog: null,
-      }
+      })
     }
     case 'add-project':
       return {
@@ -110,6 +164,7 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         sessions,
         runTrailBySession,
+        reportRevealPending: state.reportRevealPending.filter((id) => id !== action.id),
         activeSessionId: pickActiveSessionId(
           sessions,
           target.projectId,
@@ -655,14 +710,14 @@ export function reducer(state: AppState, action: Action): AppState {
       if (keepFocus) {
         // Meta list arrived but active chat is a local/new session not yet in SQLite.
         const merged = [...action.sessions.filter((s) => s.id !== current.id), current]
-        return {
+        return revealReportPane({
           ...state,
           projects: action.projects.length > 0 ? action.projects : state.projects,
           sessions: merged,
           activeSessionId: current.id,
-        }
+        })
       }
-      return {
+      return revealReportPane({
         ...state,
         projects: action.projects,
         sessions: action.sessions.map((incoming) => {
@@ -686,7 +741,7 @@ export function reducer(state: AppState, action: Action): AppState {
         activeSessionId: action.sessions.some((s) => s.id === state.activeSessionId)
           ? state.activeSessionId
           : action.activeSessionId,
-      }
+      })
     }
     case 'rebase-session-id': {
       if (action.fromId === action.toId) return state

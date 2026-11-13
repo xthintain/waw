@@ -167,6 +167,23 @@ export const SUGGEST_RULE =
   '- 本轮已收尾、而下一步通常只有少数几种选择时，在最终答复末尾调用一次 ui::suggest（2–4 个选项，label 要能直接当作下一句用户消息）；它不阻塞本轮，选项显示在答复下方，正文不要重复这些选项。还需要用户先回答才能继续时，仍用 misc::ask_human。'
 
 /**
+ * Progress has a surface of its own. Without this rule the model narrates a
+ * long job into the transcript (banned by the output rules) or says nothing at
+ * all; `ui::report` is what the desktop turns into the right-hand pane, and
+ * the pane opening on its own is only useful if something lands in it.
+ */
+export const REPORT_RULE =
+  '- 预计超过约 1 分钟、或要分多阶段推进的任务（构建、测试、安装、部署、批量处理、多个后台进程），先用 ui::report op=open 开一块（title + note），之后每阶段用 op=step 原地推进；结束时 op=update 改成终态并写 summary。它显示在右侧「汇报」窗格：进度、步骤和值得留存的结论放那里，正文只写结论，不要用正文刷步骤流水。'
+
+/**
+ * A choice between pictures is a picture, not a sentence. `ui::suggest` is
+ * the near neighbour and must not be confused with it: suggest offers the
+ * next message, present waits for a selection.
+ */
+export const PRESENT_RULE =
+  '- 需要在几张图 / 几个文件 / 几种 HTML 效果之间让用户挑选，或要直接展示视觉结果时，用 ui::present（items 带 kind 与 path/url，mode 选 pick_one / pick_many / confirm）；它会在画廊里等用户点选，不要用正文罗列选项，也不要用它替代只是给下一句提示的 ui::suggest。'
+
+/**
  * The desktop packs that are registered but not advertised.
  *
  * Without this line the model reads `tools[]` as the whole world and concludes
@@ -248,7 +265,7 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     ...MEMORY_RULES,
     ...PROJECT_RULES,
     ...DIALOGUE_OUTPUT_RULES,
-    ...(ctx.desktop ? [ON_DEMAND_RULE, SUGGEST_RULE] : []),
+    ...(ctx.desktop ? [ON_DEMAND_RULE, SUGGEST_RULE, REPORT_RULE, PRESENT_RULE] : []),
     ...BODY_LAYOUT_RULES,
     outputStyleSection(ctx.outputStyle ?? DEFAULT_OUTPUT_STYLE),
     ...RENDER_HINTS,

@@ -81,6 +81,8 @@ export const UI_SLOT_IDS = [
   'tool.row',
   /* 子代理卡（cmd::subagent）：一次派发 N 个子 agent 的结构化结果 */
   'tool.subagent',
+  /* 工作流进度卡（workflow::run / explore）：聊天内跟随 run 的 done/total */
+  'tool.workflow-run',
   'thinking.block',
   'thinking.batch',
 

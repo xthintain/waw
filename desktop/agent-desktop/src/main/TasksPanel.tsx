@@ -6,7 +6,8 @@ import {
   tuiFetchWorkflowRuns,
   tuiFetchWorkflowTemplates,
 } from '../agent/tui-bridge'
-import type { TuiWorkflowRun, TuiWorkflowRunStatus, TuiWorkflowTemplate } from '../agent/tui-types'
+import type { TuiWorkflowRun, TuiWorkflowTemplate } from '../agent/tui-types'
+import { WORKFLOW_STATUS_LABEL as STATUS_LABEL } from '../lib/workflow-format'
 import {
   getWorkflowRunsVersion,
   isTerminalWorkflowStatus,
@@ -14,14 +15,6 @@ import {
   workflowRunStatus,
 } from '../agent/workflow-run-store'
 import { useDesktop } from '../store'
-
-const STATUS_LABEL: Record<TuiWorkflowRunStatus, string> = {
-  queued: '排队中',
-  running: '运行中',
-  completed: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-}
 
 function outputText(run: TuiWorkflowRun): string {
   const outputs = run.outputs ?? {}

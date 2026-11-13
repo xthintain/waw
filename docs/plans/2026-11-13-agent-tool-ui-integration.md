@@ -207,3 +207,30 @@ web 的专属渲染更少：`ToolExecutionCard` 只有 4 个能力分支（`isSh
 2. D1 并行工具默认常驻还是按需？是否需要 HITL/额度上限？
 3. C1 的 capability 字典是否抽到 `@waw/shared-types`（跨端共享）还是两端各一份 + 对照测试？
 4. web 端是否同步 Phase 0（report 是 desktop 独有工具，web 可先做 workflow 进度卡）。
+
+## 10. 落地记录（2026-11-13，Phase 0 + 工具卡形态）
+
+### 10.1 已完成
+
+| 项               | 实现                                                                                                                                                                                                                                             | 验证                                                                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| A1 自动开右栏    | `report-open` reducer：本会话首条 `report_updated` 打开右栏；`sidePaneDismissed` 记住手动关闭，重新手动打开才清除                                                                                                                                | `store-side-pane.test.ts`（7 例）+ 浏览器：连接快照即开、关闭后不再弹                                    |
+| A1′ 连接快照可达 | ① `provider` 先 `subscribeTuiHost` 再 `connectTuiHost`——宿主的连接快照只发一次，订阅晚于连接就全部丢失；② 快照块本身不带 `sessionId`（按会话文件存储），`tui-feed-map` 回落到帧级 `sessionId`；③ `session-state` 组装帧时把 `sessionId` 盖到块上 | 桌面 + TUI 两侧单测；浏览器实测右栏出现「工具卡验证」块                                                  |
+| A1″ 迟到快照     | 会话尚未上屏时先挂起（`reportRevealPending`），切到该会话 / 侧栏 hydrate 命名它时再打开，不跨会话弹窗                                                                                                                                            | reducer 单测（挂起 / 切换揭示 / 关闭丢弃）                                                               |
+| A2 工作流卡      | `main/WorkflowRunCard.tsx`（状态、`done/total`、进度条、当前节点、终态首行摘要、可展开节点/错误/输出）；`agent/workflow-run-cards.ts` 合并刷新；宿主重启后退回工具结果里的提交摘要；折叠栏恒显 `排队中 0/2` 进度 chip                            | `WorkflowRunCard.test.ts`、`workflow-run-cards.test.ts`、`workflow-format.test.ts`；浏览器 1440/960 几何 |
+| A2′ 折叠栏可见   | 含 `workflow::run                                                                                                                                                                                                                                | fill_run                                                                                                 | explore` 的批次默认展开，折叠后 chip 仍显示状态与进度 | 浏览器实测 |
+| B1/B2 提示词     | `system-prompt.ts` 的 `REPORT_RULE` / `PRESENT_RULE`，仅 desktop 注入；`alignment.test.ts` 校验规则提到的工具均已注册                                                                                                                            | TUI 单测                                                                                                 |
+| 工具卡形态       | 设置 → 通用 →「工具卡样式」：`beats` 两拍卡（原样）/ `web` 网页版单行 / `line` 极简单行；三态共用 `useCardFacts`，只改排版                                                                                                                       | `app-settings.test.ts`；浏览器三种形态 + 展开                                                            |
+
+### 10.2 语义决定
+
+- 自动开右栏**只对本会话**且只对「未手动关闭」生效；迟到快照挂起到该会话上屏为止，绝不跨会话弹窗。
+- 工作流卡的数据优先级：宿主 `/workflow/runs` 的最新 run → 工具结果里的提交摘要（宿主重启后）。
+- 工具卡形态只影响排版；状态、耗时、args、hooks、结果的来源完全一致。
+
+### 10.3 待决项结论
+
+1. A1：采用「自动打开 + 记住关闭」。
+2. D1：本轮不做模型侧并行工具，等并行 UI（A4）与观测数据（F1）就绪再评估。
+3. C1 capability 字典仍按「两端各一份 + 对照测试」推进，未抽包。
+4. web 端本轮不同步（report 是 desktop 专属）；C2 结构化工具卡可作为下一步复用点。

@@ -9,6 +9,7 @@ import { estimateTokens } from '../lib/token-estimate'
 import { parseEditNote } from '../lib/file-edits'
 import { notifyPluginsUpdated } from './host-events'
 import { applyWorkflowRunUpdate } from './workflow-run-store'
+import { clearWorkflowRunCards, requestWorkflowRunsRefresh } from './workflow-run-cards'
 import { applyTaskUpdate } from './task-store'
 import { applyReportUpdate } from './report-store'
 import { applySuggestion, clearAllSuggestions } from './suggest-store'
@@ -168,6 +169,8 @@ export function dispatchTuiAgentEvent(
     clearPendingHitl()
     // The connect snapshot of the new host refills only what it still has.
     clearAllSuggestions()
+    // Runs live in the old process's memory; the new host has none of them.
+    clearWorkflowRunCards()
     dispatch({ type: 'host-restart' })
     return
   }
@@ -270,7 +273,18 @@ export function dispatchTuiAgentEvent(
     case 'report_updated': {
       // Not a transcript event and not gated by `isActive`: a report belongs to
       // its own session and keeps updating while the user reads another one.
-      applyReportUpdate(event.report)
+      // The first block of a conversation reveals the pane it lives in — a
+      // progress surface nobody knows to open is the same as no progress.
+      // A live block carries its conversation; the connect snapshot names it
+      // at the frame level only (the block is stored per file). Normalise once
+      // so the store and the reveal always agree on whose block this is.
+      const reportSessionId = event.report.sessionId || sid
+      if (reportSessionId) {
+        dispatch({ type: 'report-open', sessionId: reportSessionId })
+      }
+      applyReportUpdate(
+        reportSessionId ? { ...event.report, sessionId: reportSessionId } : event.report,
+      )
       return
     }
     case 'suggestions': {
@@ -293,6 +307,10 @@ export function dispatchTuiAgentEvent(
     }
     case 'workflow_run_updated': {
       applyWorkflowRunUpdate(event.runId, event.status)
+      // The frame carries only the status; the card's `done/total` and current
+      // node come from the run record, so re-read it (coalesced — a fan-out
+      // emits one frame per node).
+      requestWorkflowRunsRefresh(sid)
       return
     }
     case 'task_notice': {

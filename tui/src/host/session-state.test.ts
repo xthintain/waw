@@ -85,13 +85,14 @@ describe('sessionStateFrames', () => {
     const { root } = workspace()
     const reports = join(root, '.waw', 'reports')
     mkdirSync(reports, { recursive: true })
+    // Blocks are stored per file, so the block itself has no session id — the
+    // snapshot has to lend it one, or a client drops the block as unattached.
     writeJson(reports, 's3.json', {
       version: 1,
       sessionId: 's3',
       reports: [
         {
           id: 'build',
-          sessionId: 's3',
           title: 'Build',
           status: 'running',
           createdAt: 1,
@@ -106,7 +107,7 @@ describe('sessionStateFrames', () => {
     expect(frames[0]).toMatchObject({
       type: 'report_updated',
       sessionId: 's3',
-      report: { id: 'build', status: 'running' },
+      report: { id: 'build', sessionId: 's3', status: 'running' },
     })
   })
 

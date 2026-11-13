@@ -86,3 +86,27 @@
 .tool-batch-body .tool-card {
   box-shadow: none;
 }
+
+/* 闭合栏上的工作流进度：不看卡片也能知道「跑到哪了」。 */
+.tool-batch-wf {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-batch-wf[data-tone='run'] {
+  color: var(--accent);
+}
+
+.tool-batch-wf[data-tone='ok'] {
+  color: var(--ok);
+}
+
+.tool-batch-wf[data-tone='err'] {
+  color: var(--danger);
+}

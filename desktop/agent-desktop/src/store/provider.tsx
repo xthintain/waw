@@ -318,7 +318,6 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
       if (cancelled) return
 
       tuiLiveRef.current = true
-      connectTuiHost()
       // Re-push SSH key passphrase after host (re)connect — bridge memory is process-local.
       void import('../settings/ssh-remote').then(({ getSshPassphrase }) => {
         const pass = getSshPassphrase()
@@ -400,6 +399,10 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           }
         },
       })
+      // Connect only once the listener is attached: the host answers a new
+      // connection with its state snapshot (plans, goals, reports) exactly
+      // once, and those frames are otherwise handed to nobody.
+      connectTuiHost()
 
       // Hydrate sidebar from meta.sqlite only (no JSONL bodies).
       try {
