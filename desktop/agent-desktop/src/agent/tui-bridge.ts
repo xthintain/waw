@@ -1171,7 +1171,7 @@ export async function tuiNetdiskProjects(location: string): Promise<TuiNetdiskPr
   const empty: TuiNetdiskProjectsReply = { ok: false, available: true, repos: [] }
   try {
     const query = location.trim() ? `?location=${encodeURIComponent(location)}` : ''
-    const res = await fetch(`${BASE}/tree/netdisk/projects${query}`, { cache: 'no-store' })
+    const res = await fetch(`${base}/tree/netdisk/projects${query}`, { cache: 'no-store' })
     const data = (await res.json().catch(() => ({}))) as Partial<TuiNetdiskProjectsReply>
     return {
       ...empty,
