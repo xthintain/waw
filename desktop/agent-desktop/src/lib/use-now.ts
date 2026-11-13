@@ -12,6 +12,9 @@ export function useNow(intervalMs = 30_000): number {
 
   useEffect(() => {
     setNow(Date.now())
+    // `0` reads the clock once and never ticks: a settled workflow run's
+    // elapsed time comes from its `endedAt`, so a timer would only re-render.
+    if (intervalMs <= 0) return
     const id = window.setInterval(() => setNow(Date.now()), intervalMs)
     return () => window.clearInterval(id)
   }, [intervalMs])

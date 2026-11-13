@@ -35,13 +35,22 @@ export function ToolBatchList({ tools }: { tools: ToolCard[] }) {
   )
 }
 
+const NO_WORKFLOW_VERSION = 0
+const noWorkflowSubscribe = () => () => {}
+const noWorkflowVersion = () => NO_WORKFLOW_VERSION
+
 /** The first workflow run in a batch, for the closed bar's progress chip. */
 function useBatchWorkflow(tools: ToolCard[]) {
+  // Only a batch that holds a run reads this store: a workflow frame arrives
+  // once per node, and every other batch in the transcript has nothing to
+  // learn from it.
+  const hasWorkflow = tools.some((tool) => isWorkflowRunTool(tool.name))
   useSyncExternalStore(
-    subscribeWorkflowRunCards,
-    getWorkflowRunCardsVersion,
-    getWorkflowRunCardsVersion,
+    hasWorkflow ? subscribeWorkflowRunCards : noWorkflowSubscribe,
+    hasWorkflow ? getWorkflowRunCardsVersion : noWorkflowVersion,
+    hasWorkflow ? getWorkflowRunCardsVersion : noWorkflowVersion,
   )
+  if (!hasWorkflow) return undefined
   for (const tool of tools) {
     if (!isWorkflowRunTool(tool.name)) continue
     // Same rule as the card: a host restart forgets the run, the submitted

@@ -35,6 +35,23 @@ describe('workflow run presentation', () => {
     expect(workflowProgress(run({ nodes }))).toEqual({ done: 2, total: 3 })
   })
 
+  it('clamps a malformed progress count instead of dividing by it', () => {
+    expect(workflowProgress(run({ progress: { done: 9, total: 4 } }))).toEqual({
+      done: 4,
+      total: 4,
+    })
+    expect(workflowProgress(run({ progress: { done: -2, total: 4 } }))).toEqual({
+      done: 0,
+      total: 4,
+    })
+    // A total of zero falls back to the node list rather than producing NaN%.
+    const nodes = [{ id: '1', classType: 'input', status: 'completed' as const }]
+    expect(workflowProgress(run({ progress: { done: 1, total: 0 }, nodes }))).toEqual({
+      done: 1,
+      total: 1,
+    })
+  })
+
   it('names the running node by class type, not by bare id', () => {
     const nodes = [
       { id: '1', classType: 'input', status: 'completed' as const },

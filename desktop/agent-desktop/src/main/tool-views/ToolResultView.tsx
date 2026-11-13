@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import type { ToolCard } from '../../types'
 import { buildToolResultView, failureNextStep, failureReason } from '../../lib/tool-result-view'
 import { DiagnosticsResult } from './DiagnosticsResult'
@@ -19,7 +20,9 @@ import { ShellResult } from './ShellResult'
  * 显示半个解析结果。
  */
 export function ToolResultView({ tool, variant }: { tool: ToolCard; variant: 'beats' | 'plain' }) {
-  const view = buildToolResultView(tool)
+  // Parsing the result is the only work here; the tool card re-renders on
+  // unrelated store ticks (task updates), so key the parse on its input.
+  const view = useMemo(() => buildToolResultView(tool), [tool.name, tool.status, tool.result])
 
   switch (view.kind) {
     case 'shell':

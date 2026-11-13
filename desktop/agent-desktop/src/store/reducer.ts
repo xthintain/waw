@@ -165,6 +165,8 @@ export function reducer(state: AppState, action: Action): AppState {
         sessions,
         runTrailBySession,
         reportRevealPending: state.reportRevealPending.filter((id) => id !== action.id),
+        // Both lists are keyed by conversation; a deleted id must not linger.
+        sidePaneDismissed: state.sidePaneDismissed.filter((id) => id !== action.id),
         activeSessionId: pickActiveSessionId(
           sessions,
           target.projectId,

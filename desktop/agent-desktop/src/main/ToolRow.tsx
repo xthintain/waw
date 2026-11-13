@@ -24,11 +24,23 @@ function cardCopy(tool: ToolCard): { summary: string; command: string } {
 
 type Beat = 'think' | 'tool'
 
+/** Stable no-op subscription for cards that have no background task. */
+const NO_TASK_VERSION = 0
+const noTaskSubscribe = () => () => {}
+const noTaskVersion = () => NO_TASK_VERSION
+
 /** Facts every style of the same call reads the same way. */
 function useCardFacts(tool: ToolCard) {
   // A detached call keeps updating after the turn ended: the card follows the
   // task store rather than the result it returned when the budget expired.
-  useSyncExternalStore(subscribeTasks, getTasksVersion, getTasksVersion)
+  // Only those cards subscribe — otherwise every task frame re-renders every
+  // tool card in the transcript for a fact they do not read.
+  const hasTask = Boolean(tool.taskId)
+  useSyncExternalStore(
+    hasTask ? subscribeTasks : noTaskSubscribe,
+    hasTask ? getTasksVersion : noTaskVersion,
+    hasTask ? getTasksVersion : noTaskVersion,
+  )
   const task = tool.taskId ? taskById(tool.taskId) : undefined
   const running = tool.status === 'running'
   const failed = tool.status === 'error'
@@ -217,26 +229,31 @@ function WebCard({ tool }: { tool: ToolCard }) {
 
   return (
     <div className="tool-card card-web" data-tone={tone}>
-      <button
-        type="button"
-        className="tw-head"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span className="tw-dot" data-tone={tone} aria-hidden />
-        <span className="tw-desc">{summary || command || displayName}</span>
-        {summary ? <code className="tw-name">{displayName}</code> : null}
+      {/* The task chip is a button of its own: nesting it inside the toggle
+          (as this used to) made a click on it toggle the card as well, and
+          interactive content inside a button is invalid markup. */}
+      <div className="tw-head">
+        <button
+          type="button"
+          className="tw-head-toggle"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <span className="tw-dot" data-tone={tone} aria-hidden />
+          <span className="tw-desc">{summary || command || displayName}</span>
+          {summary ? <code className="tw-name">{displayName}</code> : null}
+          <span className="tw-meta">
+            <span className="tw-state" data-tone={tone}>
+              {state}
+            </span>
+            {spent ? <span className="tw-time">{spent}</span> : null}
+            <span className="tw-caret" data-open={open ? '1' : '0'} aria-hidden>
+              ▾
+            </span>
+          </span>
+        </button>
         {task ? <TaskChip taskId={task.id} status={task.status} /> : null}
-        <span className="tw-meta">
-          <span className="tw-state" data-tone={tone}>
-            {state}
-          </span>
-          {spent ? <span className="tw-time">{spent}</span> : null}
-          <span className="tw-caret" data-open={open ? '1' : '0'} aria-hidden>
-            ▾
-          </span>
-        </span>
-      </button>
+      </div>
 
       {open ? (
         <div className="tw-body">

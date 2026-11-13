@@ -61,7 +61,11 @@ try {
 } catch (err) {
   // eslint-disable-next-line no-console -- boot failure must reach the console
   console.error('[desktop boot]', err)
-  root.innerHTML = `<pre style="padding:24px;white-space:pre-wrap;color:#9b3b3b;font:13px/1.45 ui-monospace,monospace">${String(
-    err instanceof Error ? err.stack || err.message : err,
-  )}</pre>`
+  // Build the node instead of interpolating into HTML: a boot error can carry
+  // a message from plugin code, and this screen must not execute it.
+  const pre = document.createElement('pre')
+  pre.style.cssText =
+    'padding:24px;white-space:pre-wrap;color:#9b3b3b;font:13px/1.45 ui-monospace,monospace'
+  pre.textContent = String(err instanceof Error ? err.stack || err.message : err)
+  root.replaceChildren(pre)
 }

@@ -204,8 +204,12 @@ function diagnosticsView(obj: Record<string, unknown>): DiagnosticsResultView | 
     })
   }
   const missing = listField(obj.missingCheckers)
+  // An older host may omit `ok`. Deriving it from the diagnostics keeps the
+  // card honest: a payload that listed nothing did not fail, and calling it
+  // "有问题" would send the reader to fix a problem that was never reported.
+  const ok = typeof obj.ok === 'boolean' ? obj.ok : items.length === 0 && !error
   return {
-    ok: obj.ok === true,
+    ok,
     filesChecked: numberField(obj, 'filesChecked'),
     truncated: obj.truncated === true,
     items,
@@ -249,7 +253,10 @@ export function fileDate(value: unknown): string {
   }
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
     const ms = value < 1e12 ? value * 1000 : value
-    return new Date(ms).toISOString().slice(0, 10)
+    // Out-of-range numbers (a corrupt mtime) make `toISOString` throw; the
+    // card must render the rest of the listing instead of dying on one row.
+    const date = new Date(ms)
+    return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10)
   }
   return ''
 }

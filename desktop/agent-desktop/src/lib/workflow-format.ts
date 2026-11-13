@@ -37,9 +37,19 @@ export function workflowElapsedMs(run: TuiWorkflowRun, now = Date.now()): number
   return Math.max(0, (Number.isFinite(end) ? end : now) - start)
 }
 
-/** `done/total` as the host reports it; nodes are the fallback. */
+/**
+ * `done/total` as the host reports it; nodes are the fallback.
+ *
+ * Values come off the wire, so they are clamped here rather than at each
+ * place that divides them: a total of 0, a negative or a non-finite count
+ * from an older host must not become a `NaN%` bar width or a bad aria value.
+ */
 export function workflowProgress(run: TuiWorkflowRun): { done: number; total: number } {
-  if (run.progress) return run.progress
+  const raw = run.progress
+  if (raw && Number.isFinite(raw.total) && raw.total > 0) {
+    const done = Number.isFinite(raw.done) ? Math.min(Math.max(raw.done, 0), raw.total) : 0
+    return { done, total: raw.total }
+  }
   const nodes = run.nodes ?? []
   return {
     done: nodes.filter((node) => node.status === 'completed' || node.status === 'skipped').length,

@@ -10,10 +10,10 @@
  * Collapsed by default: the head is the status line, the body is the audit
  * trail (node list, error, output) for when the reader wants it.
  */
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import {
   getWorkflowRunCardsVersion,
-  refreshWorkflowRuns,
+  requestWorkflowRunsRefresh,
   subscribeWorkflowRunCards,
   workflowRunById,
 } from '../agent/workflow-run-cards'
@@ -49,6 +49,26 @@ export function workflowRunIdFromResult(result: string): string {
 }
 
 /**
+ * Parsed summaries keyed by the result text.
+ *
+ * The card re-renders on every workflow frame and on its own clock tick, and
+ * it asks for the same immutable result string each time; parsing a run
+ * summary (a few nodes, at most a host-truncated 4000 chars) belongs to the
+ * first ask only. The bound keeps a long session from holding every result
+ * it has ever shown.
+ */
+const SUMMARY_CACHE_LIMIT = 64
+const summaryCache = new Map<string, TuiWorkflowRun | null>()
+
+export function runSummaryFromResult(result: string): TuiWorkflowRun | null {
+  if (summaryCache.has(result)) return summaryCache.get(result) ?? null
+  const parsed = parseRunSummary(result)
+  if (summaryCache.size >= SUMMARY_CACHE_LIMIT) summaryCache.clear()
+  summaryCache.set(result, parsed)
+  return parsed
+}
+
+/**
  * The submitted summary as a run record.
  *
  * The host keeps runs only in memory, so after a restart the transcript still
@@ -56,7 +76,7 @@ export function workflowRunIdFromResult(result: string): string {
  * tool returned is enough to draw the same head and progress instead of an
  * empty shell.
  */
-export function runSummaryFromResult(result: string): TuiWorkflowRun | null {
+function parseRunSummary(result: string): TuiWorkflowRun | null {
   if (!result.trim().startsWith('{')) return null
   try {
     const value: unknown = JSON.parse(result)
@@ -148,12 +168,15 @@ export function WorkflowRunCard({ tool, sessionId }: { tool: ToolCard; sessionId
   // While the call itself is still in flight the card has no id yet; the poll
   // is what supplies one when the result lands.
   const live = tool.status === 'running' || (run ? !isTerminalRun(run.status) : false)
-  // A settled run's clock never moves again; a slow tick is enough there.
-  const now = useNow(live ? 1_000 : 60_000)
+  // A settled run's clock never moves again (its elapsed comes from
+  // `endedAt`), so it gets no ticker at all — only live runs need one.
+  const now = useNow(live ? 1_000 : 0)
 
   useEffect(() => {
     if (liveRun) return
-    void refreshWorkflowRuns(sessionId)
+    // Coalesced: a transcript can hold several run cards for one conversation,
+    // and they all want the same list.
+    requestWorkflowRunsRefresh(sessionId)
   }, [liveRun, runId, sessionId])
 
   const status =
@@ -162,7 +185,12 @@ export function WorkflowRunCard({ tool, sessionId }: { tool: ToolCard; sessionId
   const progress = run ? workflowProgress(run) : { done: 0, total: 0 }
   const node = run ? currentWorkflowNode(run) : undefined
   const elapsed = run ? workflowElapsedMs(run, now) : 0
-  const output = run && isTerminalRun(status) ? workflowOutputText(run) : ''
+  // Serialising the outputs is the expensive part of a settled card; it only
+  // changes when the run record does.
+  const output = useMemo(
+    () => (run && isTerminalRun(status) ? workflowOutputText(run) : ''),
+    [run, status],
+  )
   const error = run?.error ?? (tool.status === 'error' ? tool.result.trim() : '')
 
   return (

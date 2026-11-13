@@ -716,11 +716,22 @@
   box-shadow: none;
 }
 
+/* The head row holds the toggle button and, when the call was detached, the
+   task chip beside it — two buttons, never one inside the other. */
 .tw-head {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-width: 0;
+}
+
+.tw-head-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
   padding: 7px 10px;
   border: 0;
   background: transparent;
@@ -731,8 +742,13 @@
   cursor: pointer;
 }
 
-.tw-head:hover {
+.tw-head-toggle:hover {
   background: rgb(20 28 40 / 0.03);
+}
+
+/* Keep the head's right inset when the chip is present. */
+.tw-head .bgt-chip {
+  margin-right: 10px;
 }
 
 .tw-dot,

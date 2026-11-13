@@ -157,6 +157,17 @@ describe('diagnostics result view', () => {
     })
   })
 
+  it('derives the verdict when an older host omits ok', () => {
+    // Nothing listed, nothing failed: the card must not claim a problem.
+    expect(view('code::syntax', { filesChecked: 2, diagnostics: [] })).toMatchObject({
+      kind: 'diagnostics',
+      view: { ok: true, items: [] },
+    })
+    expect(
+      view('code::syntax', { diagnostics: [{ file: 'a.ts', line: 1, message: 'bad' }] }),
+    ).toMatchObject({ kind: 'diagnostics', view: { ok: false } })
+  })
+
   it('keeps a structured failure (no supported files) structured', () => {
     const out = view(
       'code::syntax',
@@ -387,5 +398,7 @@ describe('formatting helpers', () => {
     expect(fileDate('2026-11-13T07:00:00.000Z')).toBe('2026-11-13')
     expect(fileDate(undefined)).toBe('')
     expect(fileDate('not a date')).toBe('')
+    // Out-of-range numbers must not reach `toISOString` (it throws).
+    expect(fileDate(1e300)).toBe('')
   })
 })
