@@ -90,7 +90,159 @@ const DEMO_PATCH = `--- a/web/src/sidebar/session-list.tsx
    }
 `
 
+const json = (value: unknown): string => JSON.stringify(value, null, 2)
+
+/**
+ * Demo replay for the six structured result views (Phase 1/C2).
+ *
+ * No host means no real tool output, so the cards would otherwise only be
+ * verified against hand-written unit fixtures. Sending「结果视图」in the demo
+ * session replays one call per family (plus a raw failure), which is what the
+ * geometry check at 1440×860 / 960×600 drives.
+ */
+const RESULT_SHAPE_STEPS: Step[] = [
+  {
+    type: 'tool',
+    name: 'shell::exec',
+    description: '跑一遍侧栏相关测试',
+    args: 'pnpm -C web test -- sidebar',
+    result: json({
+      command: 'pnpm -C web test -- sidebar',
+      exitCode: 0,
+      stdout:
+        '✓ test/session-list.test.tsx (24 tests)\n  ✓ sorts by updatedAt (12 ms)\n  ✓ falls back to title (3 ms)\n\nTest Files  1 passed (1)\n     Tests  24 passed (24)\n',
+      stderr: '(node:12345) ExperimentalWarning: Type Stripping is an experimental feature\n',
+    }),
+  },
+  {
+    type: 'tool',
+    name: 'web::search',
+    description: '查一下 litegraph 的节点契约',
+    args: 'query: litegraph INPUT_TYPES',
+    result: json({
+      query: 'litegraph INPUT_TYPES',
+      count: 2,
+      results: [
+        {
+          title: 'ComfyUI node definitions',
+          url: 'https://docs.comfy.org/custom-nodes/backend/overview',
+          content: 'INPUT_TYPES / RETURN_TYPES 描述节点入参与返回值，object_info 暴露整图。',
+        },
+        {
+          title: 'litegraph.js API',
+          url: 'https://github.com/jagenjo/litegraph.js',
+          content: 'A graph node engine and editor for the browser.',
+        },
+      ],
+    }),
+  },
+  {
+    type: 'tool',
+    name: 'code::syntax',
+    description: '检查刚改的两个文件',
+    args: 'path: tui/src/agent',
+    result: json({
+      ok: false,
+      filesChecked: 12,
+      diagnostics: [
+        {
+          file: 'tui/src/agent/runner.ts',
+          line: 128,
+          column: 7,
+          severity: 'error',
+          message: "Expected ';' but found '}'",
+        },
+        {
+          file: 'tui/src/agent/runner.ts',
+          line: 204,
+          column: 1,
+          severity: 'warning',
+          message: 'Unreachable statement',
+        },
+      ],
+    }),
+  },
+  {
+    type: 'tool',
+    name: 'plugin::install',
+    description: '装一个 skill 书',
+    args: 'ref: x/waw-docs',
+    result: json({
+      ok: true,
+      id: 'waw-docs',
+      name: 'waw-docs',
+      kind: 'skill',
+      status: 'active',
+      installPath: '/home/demo/.waw/tui/skills/waw-docs',
+      source: 'github',
+      ref: 'x/waw-docs',
+      files: ['SKILL.md', 'references/style.md'],
+      description: '项目文档与风格的速查手册。',
+    }),
+  },
+  {
+    type: 'tool',
+    name: 'fs::list_dir',
+    description: '看一眼工作区根目录',
+    args: 'path: .',
+    result: json({
+      path: '/home/demo/projects/web-agent',
+      entries: [
+        { name: 'src', isDir: true, size: 4096, modTime: '2026-11-13T07:00:00.000Z' },
+        { name: 'docs', isDir: true, size: 4096, modTime: '2026-11-12T09:30:00.000Z' },
+        { name: 'README.md', isDir: false, size: 1536, modTime: '2026-11-10T00:00:00.000Z' },
+        {
+          name: 'pnpm-lock.yaml',
+          isDir: false,
+          size: 546 * 1024,
+          modTime: '2026-11-13T06:12:00.000Z',
+        },
+      ],
+    }),
+  },
+  {
+    type: 'tool',
+    name: 'mem::read_graph',
+    description: '回忆一下这个项目的约定',
+    args: '(无参数)',
+    result: json({
+      entities: [
+        { name: 'web-agent', entityType: 'project', observations: ['monorepo'] },
+        { name: 'agent-desktop', entityType: 'project', observations: ['Tauri 壳'] },
+        { name: 'xthintain', entityType: 'person', observations: ['维护者'] },
+      ],
+      relations: [
+        { from: 'xthintain', to: 'web-agent', relationType: 'maintains' },
+        { from: 'agent-desktop', to: 'web-agent', relationType: 'part-of' },
+      ],
+    }),
+  },
+  {
+    type: 'tool',
+    name: 'plugin::install',
+    description: '装一个不存在的包（失败态）',
+    args: 'ref: no-such-plugin',
+    result: 'skill 目录已存在：/home/demo/.waw/tui/skills/no-such-plugin',
+    status: 'error',
+  },
+  {
+    type: 'tool',
+    name: 'web::search',
+    description: '搜一个不存在的关键词（空态）',
+    args: 'query: zzzz-not-a-thing',
+    result: json({
+      query: 'zzzz-not-a-thing',
+      count: 0,
+      notice: '无结果，可尝试换关键词或英文',
+    }),
+  },
+]
+
 export function stepsForDraft(text: string): Step[] {
+  // Demo-only affordance: one prompt replays every structured result view.
+  if (text.includes('结果视图')) {
+    return [{ type: 'user', text }, ...RESULT_SHAPE_STEPS]
+  }
   return [
     { type: 'user', text },
     { type: 'task', text: '先确认要改的位置，再把结果摊到主画面。' },

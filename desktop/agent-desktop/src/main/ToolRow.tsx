@@ -9,6 +9,7 @@ import { useAppSettings } from '../settings/app-settings'
 import { UiSlot } from '../plugin/UiSlot'
 import type { ToolCard } from '../types'
 import { formatDuration } from './RunStatus'
+import { ToolResultView } from './tool-views/ToolResultView'
 
 /** Headline is the model's description. A missing one is an error, never a fixed sentence. */
 function cardCopy(tool: ToolCard): { summary: string; command: string } {
@@ -178,7 +179,7 @@ function BeatsCard({ tool }: { tool: ToolCard }) {
             <div className="b-call">
               <div className="b-desc">{summary || command || displayName}</div>
               {command ? <div className="b-target">{command}</div> : null}
-              {open && done ? <pre className="b-out">{tool.result || '—'}</pre> : null}
+              {open && done ? <ToolResultView tool={tool} variant="beats" /> : null}
               {open && running ? (
                 <p className="tool-running-hint">
                   <i className="tool-spin" aria-hidden /> 执行中…
@@ -258,7 +259,7 @@ function WebCard({ tool }: { tool: ToolCard }) {
           ) : (
             <div className="tool-block">
               <div className="tool-block-label">结果</div>
-              <pre className="tool-pre">{tool.result || '—'}</pre>
+              <ToolResultView tool={tool} variant="plain" />
             </div>
           )}
         </div>
@@ -277,7 +278,7 @@ function WebCard({ tool }: { tool: ToolCard }) {
 function LineCard({ tool }: { tool: ToolCard }) {
   const facts = useCardFacts(tool)
   const [open, setOpen] = useState(false)
-  const { running, failed, summary, command, displayName, state, tone, spent } = facts
+  const { running, summary, command, displayName, state, tone, spent } = facts
   const hooks = tool.hooks ?? []
 
   return (
@@ -302,9 +303,7 @@ function LineCard({ tool }: { tool: ToolCard }) {
               <i className="tool-spin" aria-hidden /> 执行中…
             </p>
           ) : (
-            <pre className={failed ? 'tool-pre tool-pre-error' : 'tool-pre'}>
-              {tool.result || '—'}
-            </pre>
+            <ToolResultView tool={tool} variant="plain" />
           )}
         </div>
       ) : null}

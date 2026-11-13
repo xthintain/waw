@@ -1,0 +1,305 @@
+/* —— 工具结果专属视图（Phase 1/C2） ——
+   只新增 .tv-* 类名，不覆盖 tool-cards.css 的既有选择器；三种卡形态共用同一份
+   排版，颜色全部取 base.css 的公开变量（壁纸主题与插件可覆盖）。 */
+.tv {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tv-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tv-chip {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tv-chip[data-tone='ok'] {
+  color: var(--ok);
+}
+
+.tv-chip[data-tone='err'] {
+  color: var(--danger);
+}
+
+.tv-chip[data-tone='warn'] {
+  color: var(--accent);
+}
+
+.tv-hint,
+.tv-empty,
+.tv-next,
+.tv-names,
+.tv-install-desc {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.tv-hint[data-tone='err'],
+.tv-fail-reason {
+  color: var(--danger);
+}
+
+.tv-next {
+  color: var(--faint);
+}
+
+.tv-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tv-label {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.tv-pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: inherit;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.tv-block[data-tone='err'] .tv-pre {
+  border-left: 2px solid var(--danger);
+}
+
+.tv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tv-results,
+.tv-diags {
+  gap: 4px;
+}
+
+.tv-result {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 4px 0;
+}
+
+.tv-result + .tv-result {
+  border-top: 1px dashed var(--border);
+}
+
+.tv-result-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+a.tv-result-title {
+  text-decoration: none;
+}
+
+a.tv-result-title:hover {
+  text-decoration: underline;
+}
+
+.tv-result-url,
+.tv-path {
+  min-width: 0;
+  overflow: hidden;
+  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+  font-size: 11px;
+  color: var(--faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tv-result-snippet {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.tv-query {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.tv-diag-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 8px;
+  min-width: 0;
+  padding: 4px 0;
+  border-left: 2px solid var(--faint);
+  padding-left: 8px;
+}
+
+.tv-diag-row + .tv-diag-row {
+  border-top: 1px dashed var(--border);
+}
+
+.tv-diag-row[data-tone='err'] {
+  border-left-color: var(--danger);
+}
+
+.tv-diag-row[data-tone='warn'] {
+  border-left-color: var(--accent);
+}
+
+.tv-diag-loc {
+  min-width: 0;
+  overflow: hidden;
+  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+  font-size: 11px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tv-diag-sev {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.tv-diag-row[data-tone='err'] .tv-diag-sev {
+  color: var(--danger);
+}
+
+.tv-diag-msg {
+  grid-column: 1 / -1;
+  font-size: 11.5px;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.tv-notes {
+  gap: 2px;
+  padding-left: 14px;
+  list-style: disc;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.tv-install-name {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.tv-typelist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tv-type {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.tv-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  padding: 2px 0;
+  font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
+  font-size: 11.5px;
+}
+
+.tv-entry-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tv-entry[data-kind='dir'] .tv-entry-name {
+  color: var(--accent);
+}
+
+.tv-entry-size,
+.tv-entry-date {
+  flex: none;
+  font-size: 11px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.tv-fail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-left: 8px;
+  border-left: 2px solid var(--danger);
+}
+
+.tv-fail-reason {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.tv-fail-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.tv-raw {
+  min-width: 0;
+}
+
+.tv-raw summary {
+  font-size: 11px;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.tv-raw .tv-pre {
+  margin-top: 4px;
+}

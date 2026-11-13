@@ -658,6 +658,88 @@ export const BUILTIN_TOOLS: BuiltinToolEntry[] = [
   },
 ]
 
+/**
+ * 能力特征标记：渲染分支不靠工具名，而靠这些语义标记。
+ *
+ * 前四项与 web 的 `web/src/lib/tool-catalog.ts` 语义一致，两端各一份、对照测试守着
+ * （见 `catalog.test.ts`）；后四项只服务 desktop 的结构化结果视图（Phase 1/C2），
+ * web 尚未消费。
+ */
+export interface ToolCapability {
+  /** 属 shell 类：结果解析为 {stdout,stderr,exitCode} */
+  isShell: boolean
+  /** apply_patch：patch 用原文展示，避免 JSON.stringify 把真换行显示成 \n */
+  isPatch: boolean
+  /** workflow run/fill_run：tool_result 需挂进度轨 */
+  isWorkflowRun: boolean
+  /** plugin install：结果 JSON 需结构化展示 */
+  isInstall: boolean
+  /** web 搜索：结果 JSON 含 results[]（标题/URL/摘要） */
+  isSearchResults: boolean
+  /** 语法检查：结果 JSON 含 diagnostics（文件/行/列/消息） */
+  isDiagnostics: boolean
+  /** fs::list_dir / bdy::ls：结果 JSON 含 entries[] */
+  isFileList: boolean
+  /** mem::read_graph：结果 JSON 含 entities[]/relations[] */
+  isMemoryGraph: boolean
+}
+
+const EMPTY_CAP: ToolCapability = {
+  isShell: false,
+  isPatch: false,
+  isWorkflowRun: false,
+  isInstall: false,
+  isSearchResults: false,
+  isDiagnostics: false,
+  isFileList: false,
+  isMemoryGraph: false,
+}
+
+function capability(over: Partial<ToolCapability>): ToolCapability {
+  return { ...EMPTY_CAP, ...over }
+}
+
+/** 名称前缀与目录分类不一致的别名：`mem::*` 属于 memory 域。 */
+const PREFIX_CATEGORY: Record<string, string> = { mem: 'memory' }
+
+/**
+ * 从工具名 + 分类推断能力特征。规则以「分类 + 名称末段」表达并集中在此字典：
+ * 新增工具只改这里，不改业务组件。分类缺省取工具名 `::` 前缀（`mem` 归 memory），
+ * 与 web 的判定规则同义；名称末段让显式传分类、不带前缀的调用也能命中
+ * （如 `toolCapability('ls', 'bdy')`）。
+ */
+export function toolCapability(name: string, category?: string): ToolCapability {
+  const n = name || ''
+  const prefix = n.includes('::') ? n.slice(0, n.indexOf('::')) : ''
+  const base = n.includes('::') ? n.slice(n.lastIndexOf('::') + 2) : n
+  const cat = category || PREFIX_CATEGORY[prefix] || prefix || ''
+  if (cat === 'shell' || base === 'bash' || base === 'run_command') {
+    return capability({ isShell: true })
+  }
+  if (base === 'apply_patch') {
+    return capability({ isPatch: true })
+  }
+  if (cat === 'workflow' && (base === 'run' || base === 'fill_run')) {
+    return capability({ isWorkflowRun: true })
+  }
+  if (cat === 'plugin' && base === 'install') {
+    return capability({ isInstall: true })
+  }
+  if (cat === 'web' && base === 'search') {
+    return capability({ isSearchResults: true })
+  }
+  if (cat === 'code' && base === 'syntax') {
+    return capability({ isDiagnostics: true })
+  }
+  if ((cat === 'fs' && base === 'list_dir') || (cat === 'bdy' && base === 'ls')) {
+    return capability({ isFileList: true })
+  }
+  if (cat === 'memory' && base === 'read_graph') {
+    return capability({ isMemoryGraph: true })
+  }
+  return EMPTY_CAP
+}
+
 export function toolDisplayName(name: string): string {
   return name.startsWith('cmd::') ? name.slice(5) : name
 }

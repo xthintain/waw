@@ -115,6 +115,17 @@ export async function playSteps(
     })
     await sleep(720, signal)
     if (signal.aborted) return
-    dispatch({ type: 'tool-done', sessionId, id })
+    if (step.status === 'error') {
+      dispatch({
+        type: 'tool-result',
+        sessionId,
+        id,
+        name: step.name,
+        result: step.result,
+        status: 'error',
+      })
+    } else {
+      dispatch({ type: 'tool-done', sessionId, id })
+    }
   }
 }

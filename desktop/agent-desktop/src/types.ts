@@ -147,6 +147,8 @@ export type Step =
       diffTruncated?: boolean
       /** Demo only: the reasoning beat the two-beat card shows beside the call. */
       thinking?: string
+      /** Demo only: replay the call as failed, so error cards can be checked. */
+      status?: 'done' | 'error'
     }
 
 export type Session = {

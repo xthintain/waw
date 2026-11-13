@@ -234,3 +234,24 @@ web 的专属渲染更少：`ToolExecutionCard` 只有 4 个能力分支（`isSh
 2. D1：本轮不做模型侧并行工具，等并行 UI（A4）与观测数据（F1）就绪再评估。
 3. C1 capability 字典仍按「两端各一份 + 对照测试」推进，未抽包。
 4. web 端本轮不同步（report 是 desktop 专属）；C2 结构化工具卡可作为下一步复用点。
+
+## 11. 落地记录（2026-11-13，Phase 1 = C1 + C2 + 空/错态）
+
+### 11.1 已完成
+
+| 项          | 实现                                                                                                                                                                                                                                     | 验证                                                                                          |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| C1 能力字典 | `tools/catalog.ts` 新增 `ToolCapability` + `toolCapability()`：与 web 同义的 `isShell/isPatch/isWorkflowRun/isInstall`，另加 `isSearchResults/isDiagnostics/isFileList/isMemoryGraph`；规则按「分类 + 名称末段」匹配，`mem::*` 归 memory | `catalog.test.ts`（4 例），其中对照 web `tool-catalog.ts` 逐名比较四个共同能力                |
+| C2 结果模型 | 新增纯函数 `lib/tool-result-view.ts`：`buildToolResultView()` 只解析**形状确实匹配**的结果，六类之外一律 `raw`；时间/大小归一（ISO / Unix 秒、字节单位）也在此                                                                           | `tool-result-view.test.ts`（33 例）：每类形状、空态、错误 payload、截断 JSON、缺字段          |
+| C2 视图组件 | `main/tool-views/`：`ToolResultView` 分发 + `ShellResult`（stdout/stderr 分栏）/`SearchResults`/`DiagnosticsResult`（文件:行:列）/`InstallResult`/`FileListResult`/`MemoryGraphResult`/`ResultFailure`                                   | 组件只排版；分支由上面的纯函数单测覆盖（desktop vitest 为 node 环境，无 jsdom，沿用既有先例） |
+| C2 三态共用 | `ToolRow` 的三种卡（beats/web/line）只把「结果」区域换成 `<ToolResultView>`；beats 兜底仍 `.b-out`，web/line 仍 `.tool-pre`，其余排版与事实不变                                                                                          | 浏览器三种形态各渲染 8 张结果卡，事实文本一致                                                 |
+| C3 空/错态  | 每类都有空态（无输出 / 0 条结果 / 目录为空 / 空图谱）与「下一步」；工具失败给原因（`failureReason`）+ 按工具族的下一步（`failureNextStep`），原文收进 `<details>`，不渲染空折叠块                                                        | 失败安装卡与 0 结果搜索卡浏览器实测                                                           |
+| 样式        | 新增 `styles/tool-views.css`（只 `.tv-*` 类名、颜色全用 `base.css` 公开变量），按既有顺序插在 `tool-cards.css` 之后                                                                                                                      | 1440×860 / 960×600 三种卡形态均无横向溢出、结果块不越出父容器                                 |
+| Demo 回放   | 无宿主时输入「结果视图」回放八条工具结果（六类 + 失败 + 0 结果）；`Step` 增 `status:'error'`，`play.ts` 走 `tool-result` 以复现错误卡                                                                                                    | `pnpm build` + 真浏览器                                                                       |
+
+### 11.2 语义决定与边界
+
+- **capability 决定「问哪种形状」，形状不匹配退回原文**：`shell::list` 属 shell 族但返回广告快照，长输出被宿主截到 4000 字符时 JSON 也不完整——两者都显示原文，绝不显示半个解析结果。
+- `mem::read_graph` 是 web 尚未消费的能力（`isMemoryGraph`），因此对照测试只比四个共同字段；C1 的待决项 3 维持「两端各一份 + 对照测试」。
+- `bdy::ls` 已具备文件列表能力，但 desktop 的 bdy 工具目前仍是占位错误（未接 bdy-core），所以桌面端看到的是失败卡；接上 RPC 后无需再改 UI。
+- 未做：搜索结果分页/展开全文、诊断点击跳文件、shell 输出 ANSI 着色（都不影响「6 类结果不再以 JSON 为主视图」的验收）。
