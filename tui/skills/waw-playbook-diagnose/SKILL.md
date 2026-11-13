@@ -74,7 +74,7 @@ description: 排障链路：先稳定复现、再列假设与证据、最后做�
 
 ## 八、切换点
 
-- 问题其实是需求不清 → 回 `waw-plan-frame` 或 `waw-spec-clarify`，先定验收口径。
+- 问题其实是需求不清 → 回 `waw-plan-frame`（第 1–2 步）或 `waw-spec-clarify`，先定验收口径。
 - 修复需要改协议/数据/发布 → `waw-playbook-deep-change`。
 - 需要多路并行排查或长任务 → `waw-playbook-orchestrate`。
 - 故障结束要复盘 → `waw-playbook-observe`。

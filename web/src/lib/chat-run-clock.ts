@@ -27,6 +27,28 @@ export function elapsedMsFromStartedAt(startedAt: string | undefined, now = Date
   return Math.max(0, now - startedMs)
 }
 
+/**
+ * 状态栏「本轮」时长的显示格式，按量级换单位：
+ * 一分钟内保留两位小数的秒（`0.12 s`），一小时内 `分:秒`（`1:32`），
+ * 再长只到小时+分钟（`1h5min`）。
+ *
+ * 秒级向下取整到百分位：既不让 59.9s 显示成 `60.00 s`（跨档位），
+ * 也让 100ms 一次的计时不会来回跳字。负数按 0 处理。
+ */
+export function formatRunDuration(ms: number): string {
+  const v = Math.max(0, ms)
+  if (v < 60_000) return `${(Math.floor(v / 10) / 100).toFixed(2)} s`
+  const totalSec = Math.floor(v / 1000)
+  if (totalSec < 3600) {
+    const m = Math.floor(totalSec / 60)
+    const s = totalSec % 60
+    return `${m}:${String(s).padStart(2, '0')}`
+  }
+  const h = Math.floor(totalSec / 3600)
+  const m = Math.floor((totalSec % 3600) / 60)
+  return `${h}h${m}min`
+}
+
 /** 把本轮墙钟起点写入 ref；无 startedAt 则清空，避免切会话后接着上一个会话的表。 */
 export function bindRunClock(
   runStartedAt: { current: number | null },

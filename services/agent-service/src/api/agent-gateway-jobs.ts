@@ -1,7 +1,8 @@
 import { runDirect } from './agent-gateway-control'
 import { findActiveRun } from './agent-gateway-delivery'
 // 后台唤醒：subagent 与调度器触发的 run。
-import { log, type AgentGateway } from './agent.gateway'
+import { log } from './agent-gateway-shared'
+import type { AgentGateway } from './agent.gateway'
 
 export async function handleSubagentWake(
   svc: AgentGateway,

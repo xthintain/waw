@@ -1,15 +1,19 @@
 // agent/tool-surface.ts — the advertise surface for one agent run.
 //
-// Two catalogues feed it. Built-ins are always advertised: they cannot fail to
-// be available, and gating them would only add a step that never refuses.
-// External tools (from the plugin hub) are advertised ONLY once `tool::load` has
-// admitted them, which is what makes the search/load split a real context budget
-// rather than ceremony.
+// Two catalogues feed it. EXTERNAL tools (from the plugin hub) are advertised
+// only once `tool::load` has admitted them. REGISTERED tools are normally always
+// advertised — but a caller may hand in a disclosure policy that marks some of
+// them on-demand: those behave exactly like external tools (hidden until
+// admitted, refused if called early) while keeping their in-process handler and
+// full ToolContext. That is how the desktop packs (spec, workflow, memory, …)
+// leave `tools[]` without losing a capability.
 //
 // The plugin side arrives as a structural interface, so this file never imports
 // the plugin ecosystem — the built-in layer must not depend on it.
 import type { ToolRegistry } from './tool-registry.js'
+import { toolDescription } from './tool-guidance.js'
 import { withCallDescription } from './tool-note.js'
+import { resolveToolName } from './tool-name-match.js'
 import type { OpenAiTool, ToolDefinition } from './types.js'
 
 /**
@@ -60,6 +64,23 @@ export interface ToolGate {
   offers(name: string): boolean
 }
 
+/**
+ * Which registered tools are on-demand for this surface (desktop packs).
+ *
+ * Structural and name-based, deliberately: the policy lives with the tool set
+ * that owns it, and the kernel only asks the question. A surface without a
+ * disclosure keeps the historical rule — every registered tool is advertised.
+ */
+export interface ToolDisclosure {
+  isOnDemand(name: string): boolean
+}
+
+/** One on-demand hit, in the brief shape `tool::search` already returns. */
+export interface OnDemandBrief {
+  name: string
+  brief: string
+}
+
 export class RunToolSurface {
   private readonly advertised = new Set<string>()
   private readonly disabled = new Set<string>()
@@ -68,6 +89,7 @@ export class RunToolSurface {
     private readonly registry: ToolRegistry,
     private readonly extern?: ExternSurface,
     private readonly gate?: ToolGate,
+    private readonly disclosure?: ToolDisclosure,
   ) {}
 
   /** Legacy surface-level advertise; the plugin hub owns admission of external tools. */
@@ -86,6 +108,122 @@ export class RunToolSurface {
     if (this.disabled.has(name)) return false
     if (this.advertised.has(name)) return true
     return this.extern?.isLoaded(name) === true
+  }
+
+  /**
+   * Is this a registered tool that still needs `tool::load`?
+   *
+   * The executor asks this BEFORE running a name resolved through the registry:
+   * without that check the model could guess an on-demand name and call it,
+   * which would make search/load pure ceremony.
+   */
+  isOnDemandUnloaded(name: string): boolean {
+    if (!this.isBuiltinOnDemand(name)) return false
+    if (this.advertised.has(name)) return false
+    // A disabled or module-gated tool has its own, more precise refusal.
+    if (this.disabled.has(name)) return false
+    if (this.gate && !this.gate.offers(name)) return false
+    return true
+  }
+
+  /**
+   * The policy is about BUILT-IN packs. A dynamically registered tool
+   * (`source: 'plugin'`, e.g. `shell::register`) keeps its own rule: it is in
+   * the wire list only once its registration advertised it, and it is not a
+   * pack to be discovered by search.
+   */
+  private isBuiltinOnDemand(name: string): boolean {
+    if (!this.disclosure?.isOnDemand(name)) return false
+    const definition = this.registry.get(name)?.definition
+    return definition !== undefined && definition.source !== 'plugin'
+  }
+
+  /** What this conversation has admitted so far (nested runs inherit it). */
+  admittedNames(): string[] {
+    return [...this.advertised]
+  }
+
+  /**
+   * Does this name belong to the in-process catalogue?
+   *
+   * `tool::load` uses it to decide which catalogue a requested name goes to.
+   * Loose spellings resolve here exactly as they do at call time, so the wire
+   * form (`cmd-plan-create`) and the registered form land on the same side.
+   */
+  hasRegistered(name: string): boolean {
+    if (!this.disclosure) return false
+    const resolved = resolveToolName(
+      name,
+      this.registry.list().map((d) => d.name),
+      (n) => this.registry.get(n),
+    )
+    return resolved !== undefined
+  }
+
+  /**
+   * The on-demand half of `tool::search`: briefs only, never schemas, and only
+   * for tools the gate would actually offer. Already-loaded names are omitted —
+   * the model can see those in `tools[]`.
+   */
+  onDemandBriefs(q: string, limit = 20): OnDemandBrief[] {
+    const needle = q.trim().toLowerCase()
+    if (!this.disclosure) return []
+    const out: OnDemandBrief[] = []
+    for (const d of this.registry.list()) {
+      if (out.length >= limit) break
+      if (!this.isBuiltinOnDemand(d.name)) continue
+      if (this.advertised.has(d.name) || this.disabled.has(d.name)) continue
+      if (this.gate && !this.gate.offers(d.name)) continue
+      if (
+        needle &&
+        !d.name.toLowerCase().includes(needle) &&
+        !d.description?.toLowerCase().includes(needle)
+      ) {
+        continue
+      }
+      out.push({ name: d.name, brief: briefOf(d) })
+    }
+    return out
+  }
+
+  /**
+   * The on-demand half of `tool::load`: return full definitions AND admit them
+   * to this conversation. A loose spelling is resolved the same way the executor
+   * resolves a call, so a wire-rewritten name still loads.
+   */
+  onDemandDefinitions(names: string[]): {
+    loaded: ToolDefinition[]
+    skipped: Array<{ name: string; reason: string }>
+  } {
+    const loaded: ToolDefinition[] = []
+    const skipped: Array<{ name: string; reason: string }> = []
+    if (!this.disclosure) return { loaded, skipped }
+
+    const registered = this.registry.list()
+    const allNames = registered.map((d) => d.name)
+    for (const requested of [...new Set(names.map((n) => n.trim()).filter(Boolean))]) {
+      const resolved = resolveToolName(requested, allNames, (n) => this.registry.get(n))
+      const name = resolved?.name ?? requested
+      const definition = resolved?.tool.definition
+      if (!definition) {
+        skipped.push({ name: requested, reason: `not found: no built-in tool "${requested}"` })
+        continue
+      }
+      // The gate first: a core tool whose module is switched off is not
+      // "already available" — telling the model that would hide the real reason
+      // it cannot be called.
+      if (this.gate && !this.gate.offers(name)) {
+        skipped.push({ name, reason: 'module is switched off' })
+        continue
+      }
+      if (!this.disclosure.isOnDemand(name)) {
+        skipped.push({ name, reason: 'already available: 常驻工具无需加载' })
+        continue
+      }
+      this.advertised.add(name)
+      loaded.push(definition)
+    }
+    return { loaded, skipped }
   }
 
   isDisabled(name: string): boolean {
@@ -150,6 +288,9 @@ export class RunToolSurface {
       // A module that is OFF is not offered. The gate is asked HERE, per
       // advertise, so a switch flipped mid-session lands on the next turn.
       if (this.gate && !this.gate.offers(d.name)) continue
+      // An on-demand built-in waits for tool::load, exactly like an external
+      // one. Dynamic tools keep the `source === 'plugin'` rule below.
+      if (this.isBuiltinOnDemand(d.name) && !this.advertised.has(d.name)) continue
       if (d.source === 'plugin' && !this.advertised.has(d.name)) continue
       out.push(toWire(d))
       seen.add(d.name)
@@ -189,13 +330,20 @@ export class RunToolSurface {
   }
 }
 
+/** One-line description, bounded like the plugin hub's briefs. */
+function briefOf(d: ToolDefinition): string {
+  const one = (d.description ?? '').replace(/\s+/g, ' ').trim()
+  if (!one) return '(no description)'
+  return one.length > 60 ? `${one.slice(0, 59)}…` : one
+}
+
 /** One registry definition as the provider's wire shape. */
 function toWire(d: ToolDefinition): OpenAiTool {
   return {
     type: 'function',
     function: {
       name: d.name,
-      description: d.description,
+      description: toolDescription(d),
       parameters: withCallDescription(d.inputSchema),
     },
   }

@@ -1,8 +1,8 @@
 // envd_manage：管理本地自托管 E2B 的 envd Docker 容器（拉起/停止/重启/状态/日志）。
 // 直接经 dockerode 调 Docker Engine API（unix socket /var/run/docker.sock），不经 shell 拼 docker 命令。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('envd-manage', 'tool', 'basic')

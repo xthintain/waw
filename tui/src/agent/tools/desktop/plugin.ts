@@ -10,6 +10,7 @@ import {
 } from '../../../plugin-hub/skill-book/index.js'
 import type { SkillMarketSearchResult } from '../../../plugin-hub/skill-book/index.js'
 import { registerToolSearchLoadTools } from '../tool-search-load.js'
+import type { OnDemandCatalog } from '../tool-search-load.js'
 import { registerPluginHelpTool } from '../plugin-help.js'
 import { jsonResult, textResult } from '../_result.js'
 import { runSlashScan } from '../../../plugin/slash-scan-bridge.js'
@@ -112,9 +113,13 @@ function addNpxServer(ports: DesktopToolPorts, ref: string, name?: string): stri
   return id
 }
 
-export function registerDesktopPluginTools(registry: ToolRegistry, ports: DesktopToolPorts): void {
+export function registerDesktopPluginTools(
+  registry: ToolRegistry,
+  ports: DesktopToolPorts,
+  onDemand?: OnDemandCatalog,
+): void {
   const hub = ports.plugins
-  registerToolSearchLoadTools((def, handler) => registry.upsert(def, handler), hub)
+  registerToolSearchLoadTools((def, handler) => registry.upsert(def, handler), hub, onDemand)
   registerPluginHelpTool((def, handler) => registry.upsert(def, handler), hub)
 
   registry.upsert(

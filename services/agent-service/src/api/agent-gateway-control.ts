@@ -1,4 +1,4 @@
-import { OPEN } from './agent.gateway'
+import { OPEN } from './agent-gateway-shared'
 import type { WebSocket } from 'ws'
 import { executeRun } from './agent-gateway-run'
 import { toolSurfaceForSession } from './agent-gateway-delivery'
@@ -7,7 +7,7 @@ import { validateGoalObjective } from '../business/goals/session-goal.service'
 import { attachRunDelivery, findActiveRun } from './agent-gateway-delivery'
 // 连接控制面：同步、历史分页、run 入口与中断。
 import { type AgentControlMessage } from '@waw/shared-types'
-import { estimateMessageTokens } from '../business/context/context-compressor'
+import { applyModelSummary, estimateMessageTokens } from '../business/context/context-compressor'
 import { modelCompressContext } from '../business/context/model-context-compressor'
 import { PrismaConversationMemory } from '../business/session/prisma-conversation-memory'
 import {
@@ -19,7 +19,8 @@ import {
 } from '../business/session/slim-ui-messages'
 import type { LlmMessage } from '../business/llm-provider'
 import { toUserLlmMessage } from '../business/ocr/enrich-input-for-llm'
-import { log, type ActiveRun, type AgentGateway, type AuthedSocket } from './agent.gateway'
+import { log, type ActiveRun, type AuthedSocket } from './agent-gateway-shared'
+import type { AgentGateway } from './agent.gateway'
 
 export async function handleSync(
   svc: AgentGateway,
@@ -140,6 +141,8 @@ export async function handleRun(
   payload: Extract<AgentControlMessage, { type: 'run' }>,
 ): Promise<void> {
   const { sessionId: sessionIdRaw, input, attachments, modelId, reasoningEffort } = payload
+  // What the person typed, not the instruction the shell expanded it into.
+  const displayText = payload.displayText?.trim() || input
   const userId = client.userId!
   const existed = await svc.deps.sessions.get(userId, sessionIdRaw)
   const session = existed ?? (await svc.deps.sessions.create(userId))
@@ -209,7 +212,7 @@ export async function handleRun(
   const enriched = await svc.enrichForSession(session.id, input, attachments, client.accessToken)
   svc.deps.memory.appendUiMessage(session.id, userId, {
     role: 'user',
-    text: input || (attachments?.map((a) => a.filename).join(', ') ?? '(附件)'),
+    text: displayText || (attachments?.map((a) => a.filename).join(', ') ?? '(附件)'),
     attachments,
   })
   svc.deps.memory.clearCheckpoint(session.id, userId)
@@ -229,23 +232,40 @@ export async function handleRun(
         thresholdTokens: modelEntry.compressThresholdTokens,
         compressed: false,
         compressing: true,
+        blocking: true,
       })
       const merged = await pendingTask.promise
       svc.compressionTasks.delete(session.id)
       if (merged && merged.compressed && merged.summary) {
-        // 压缩后上下文 = 压缩摘要 + system prompt + 最新用户输入（超出阈值完整上下文）
+        // 摘要替换 [0, described)，之后的消息保持原文；超窗口时推进切分并把
+        // 跨过的消息折进摘要（旧实现只留最后一条，其余静默消失）。
         const reminder = buildPostCompactSystemReminder({
           registry: svc.deps.registry,
           toolSurface: toolSurfaceForSession(svc, session.id),
         })
-        runMessages = [
-          { role: 'user', content: `[上下文压缩]\n${merged.summary}` },
-          { role: 'user', content: reminder },
-          ...runMessages.slice(-1), // 保留最新一条（当前用户输入/超出阈值完整上下文）
-        ]
-        compressed = true
+        const applied = applyModelSummary(runMessages, merged.summary, {
+          described: pendingTask.described,
+          contextLimitTokens: modelEntry.contextTokens,
+          systemReminder: reminder,
+        })
+        if (applied) {
+          runMessages = applied.messages
+          compressed = true
+        }
       }
-      // 合并后 context 未压缩成功时，用原完整上下文继续
+      // 合并后 context 未压缩成功时，用原完整上下文继续。
+      // 显式收尾「压缩中/等待」：客户端按增量更新状态，缺省字段不会清掉旧值。
+      svc.send(client, {
+        type: 'context_stats',
+        requestId: '',
+        sessionId: session.id,
+        usedTokens: estimateMessageTokens(runMessages),
+        limitTokens: modelEntry.contextTokens,
+        thresholdTokens: modelEntry.compressThresholdTokens,
+        compressed,
+        compressing: false,
+        blocking: false,
+      })
     } else {
       // 达阈值：启动异步模型压缩（取完整阈值 older 段），当前对话不阻塞，用未压缩上下文继续
       const totalTokens = estimateMessageTokens(runMessages)
@@ -282,7 +302,11 @@ export async function handleRun(
             (r) => (r.compressed ? { summary: r.summary, compressed: true } : null),
             () => null,
           )
-          svc.compressionTasks.set(session.id, { promise, startedAt: Date.now() })
+          svc.compressionTasks.set(session.id, {
+            promise,
+            startedAt: Date.now(),
+            described: recentStart,
+          })
         }
       }
     }

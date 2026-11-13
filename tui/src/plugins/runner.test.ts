@@ -21,7 +21,9 @@ import type { PluginHub } from '../plugin-hub/hub.js'
 import type { CallToolResult } from '../agent/types.js'
 import { createComposition } from '../agent/composition.js'
 import { runBundledPlugins } from './runner.js'
-import { writeGoal, writePlan, type Goal, type Plan } from './plan-goal/store.js'
+import { writeGoal, type Goal } from './goal/store.js'
+import { writePlan, type Plan } from './plan/store.js'
+import { PLAN_TOOL_NAMES } from './plan/tools.js'
 
 /** The hub is only READ here (one status list); nothing is started in these tests. */
 const HUB = {} as unknown as PluginHub
@@ -216,6 +218,10 @@ describe('the scheduler as a bundled plugin', () => {
   it('hides its tool when the module is switched off, and offers it again when on', async () => {
     const c = await composition()
     const names = (): string[] => c.toolsOpenAi().map((t) => t.function.name)
+    // On-demand: registered, but not offered until this conversation loads it.
+    expect(c.registry.get('cmd::scheduler')).toBeDefined()
+    expect(names()).not.toContain('cmd::scheduler')
+    c.surface.advertise(['cmd::scheduler'])
     expect(names()).toContain('cmd::scheduler')
 
     expect(c.modules.setEnabled('scheduler', false)).toEqual({ ok: true })
@@ -290,6 +296,14 @@ describe('the memory as a bundled plugin', () => {
   it('hides every mem tool when switched off', async () => {
     const c = await composition()
     const names = (): string[] => c.toolsOpenAi().map((t) => t.function.name)
+    // Memory rides the on-demand pack: admit it first, then prove the switch
+    // still hides the WHOLE family once it is in tools[].
+    c.surface.advertise(
+      c.registry
+        .list()
+        .filter((d) => d.name.startsWith('mem::'))
+        .map((d) => d.name),
+    )
     expect(names().some((n) => n.startsWith('mem::'))).toBe(true)
     expect(c.modules.setEnabled('memory', false)).toEqual({ ok: true })
     // The whole family goes: a module that owns nine tools and hides seven would
@@ -307,6 +321,7 @@ describe('the memory as a bundled plugin', () => {
       workspaceRoot: dir,
       sessionId: 's1',
     }
+    c.surface.advertise(['mem::create_entities', 'mem::read_graph'])
     await c.executor.call(
       'mem::create_entities',
       { entities: [{ name: 'alpha', entityType: 'thing', observations: ['one'] }] },
@@ -355,6 +370,79 @@ describe('plan and goal as bundled plugins', () => {
     expect(JSON.parse(otherText)).toEqual({ plan: null })
     const raw = await readFile(join(dir, '.waw', 'plans', 's1.json'), 'utf8')
     expect(JSON.parse(raw)).toMatchObject({ sessionId: 's1', kind: 'problem' })
+    c.bundled.dispose()
+  })
+})
+
+describe('what a mechanism declares is what it installs', () => {
+  it('plan owns the tools and the pipelines it actually inserts into', async () => {
+    const c = await composition()
+    const meta = c.modules.meta('plan')
+    expect(meta?.owns?.tools).toEqual([...PLAN_TOOL_NAMES])
+    // `toolCall` carries the nudge; `turnStart` carries the plan snapshot and the
+    // end reminder. A declaration naming a pipeline that does not exist (or
+    // omitting one it uses) made the switch a guess.
+    expect(meta?.owns?.pipelines).toEqual(['toolCall', 'turnStart'])
+    expect(c.pipelines.toolCall.ids()).toContain('plan')
+    expect(c.pipelines.turnStart.ids()).toContain('plan')
+    for (const name of PLAN_TOOL_NAMES) expect(c.modules.ownerOfTool(name)).toBe('plan')
+    c.bundled.dispose()
+  })
+
+  it('takes plan’s tools, nudge stage and module back on unload', async () => {
+    const c = await composition()
+    c.bundled.dispose()
+    expect(c.pipelines.toolCall.ids()).not.toContain('plan')
+    for (const name of PLAN_TOOL_NAMES) expect(c.registry.get(name)).toBeUndefined()
+    expect(c.modules.has('plan')).toBe(false)
+  })
+
+  it('takes spec’s tools, prompt section and module back on unload', async () => {
+    const c = await composition()
+    expect(c.pluginPromptSections.get('spec')).toBeTruthy()
+    expect(c.modules.get('spec')).toBeDefined()
+    c.bundled.dispose()
+    expect(c.pluginPromptSections.get('spec')).toBeUndefined()
+    expect(c.registry.get('spec::specify')).toBeUndefined()
+    expect(c.modules.has('spec')).toBe(false)
+  })
+
+  it('takes pursuit’s continuation stage back on unload', async () => {
+    const c = await composition()
+    expect(c.pipelines.continuation.ids()).toContain('pursuit')
+    c.bundled.dispose()
+    expect(c.pipelines.continuation.ids()).not.toContain('pursuit')
+    expect(c.modules.has('pursuit')).toBe(false)
+  })
+})
+
+describe('plan takes the spec rows only while spec is on', () => {
+  const stepsOf = async (
+    c: ReturnType<typeof createComposition>,
+    dir: string,
+  ): Promise<string[]> => {
+    const res = await c.executor.call(
+      'cmd::plan::create',
+      { objective: '加一个接口', kind: 'feature' },
+      { requestId: 't', signal: new AbortController().signal, workspaceRoot: dir, sessionId: 's1' },
+    )
+    const text = res.content[0]?.type === 'text' ? res.content[0].text : ''
+    const body = JSON.parse(text) as { plan: { currentTodo: { scaffoldStep: string } } }
+    return [body.plan.currentTodo.scaffoldStep]
+  }
+
+  it('starts on the spec workflow while the module is on', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'waw-plan-spec-'))
+    const c = await compositionAt(dir)
+    expect(await stepsOf(c, dir)).toEqual(['specify'])
+    c.bundled.dispose()
+  })
+
+  it('falls back to the plain template when the module is switched off', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'waw-plan-spec-'))
+    const c = await compositionAt(dir)
+    expect(c.modules.setEnabled('spec', false)).toEqual({ ok: true })
+    expect(await stepsOf(c, dir)).toEqual(['clarify-scope'])
     c.bundled.dispose()
   })
 })
@@ -522,7 +610,7 @@ describe('pursuit as a bundled plugin', () => {
 })
 
 describe('observability as a bundled plugin', () => {
-  async function eventually(read: () => Promise<string>): Promise<string> {
+  async function eventually<T>(read: () => Promise<T>): Promise<T> {
     let last: unknown
     for (let i = 0; i < 100; i += 1) {
       try {
@@ -535,10 +623,11 @@ describe('observability as a bundled plugin', () => {
     throw last
   }
 
-  it('appends one line per finished turn, per session', async () => {
+  it('appends run_start, every turn (terminal one included) and run_end', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'waw-obs-'))
     const c = await compositionAt(dir)
     expect(c.modules.ownerOfPipeline('turnEnd')).toBe('observability')
+    expect(c.modules.ownerOfPipeline('runEnd')).toBe('observability')
 
     c.pipelines.turnStart.run({ round: 1, messages: [], sessionId: 's1' })
     c.pipelines.turnEnd.run({
@@ -547,12 +636,54 @@ describe('observability as a bundled plugin', () => {
       text: 'hello',
       toolCalls: 2,
       sessionId: 's1',
+      reason: 'tool_calls',
+      continuation: 'continue',
+      usage: { promptTokens: 100, completionTokens: 8 },
+      finish: { end: 'message_stop', stopReason: 'tool_use' },
+    })
+    c.pipelines.turnStart.run({ round: 2, messages: [], sessionId: 's1' })
+    c.pipelines.turnEnd.run({
+      round: 2,
+      messages: [],
+      text: 'SQL 返回空',
+      toolCalls: 0,
+      sessionId: 's1',
+      reason: 'no_tool_calls',
+      continuation: 'stop',
+      finish: { end: 'message_stop', stopReason: 'end_turn' },
+    })
+    c.pipelines.runEnd.run({
+      sessionId: 's1',
+      rounds: 2,
+      toolCalls: 2,
+      durationMs: 1200,
+      outcome: 'done',
+      reason: 'no_tool_calls',
     })
 
-    const raw = await eventually(() => readFile(join(dir, '.waw', 'runs', 's1.jsonl'), 'utf8'))
-    const line = JSON.parse(raw.trim())
-    expect(line).toMatchObject({ round: 1, toolCalls: 2, textChars: 5 })
-    expect(typeof line.durationMs).toBe('number')
+    const lines = await eventually(async () => {
+      const raw = await readFile(join(dir, '.waw', 'runs', 's1.jsonl'), 'utf8')
+      const parsed = raw
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l) as Record<string, unknown>)
+      if (parsed.length < 4) throw new Error(`only ${parsed.length} lines`)
+      return parsed
+    })
+    expect(lines.map((l) => l['type'])).toEqual(['run_start', 'turn', 'turn', 'run_end'])
+    expect(lines[1]).toMatchObject({
+      round: 1,
+      toolCalls: 2,
+      textChars: 5,
+      reason: 'tool_calls',
+      continuation: 'continue',
+      usage: { promptTokens: 100, completionTokens: 8 },
+      finish: { end: 'message_stop', stopReason: 'tool_use' },
+    })
+    expect(typeof lines[1]!['durationMs']).toBe('number')
+    // The terminal round is the one that used to vanish from the ledger.
+    expect(lines[2]).toMatchObject({ round: 2, toolCalls: 0, reason: 'no_tool_calls' })
+    expect(lines[3]).toMatchObject({ outcome: 'done', reason: 'no_tool_calls', rounds: 2 })
     // A second conversation gets its own ledger, not this one.
     const other = join(dir, '.waw', 'runs', 's2.jsonl')
     await expect(readFile(other, 'utf8')).rejects.toThrow()

@@ -17,6 +17,7 @@ export const fsWriteDefinition: ToolDefinition = {
   },
   source: 'builtin',
   category: 'fs',
+  scope: 'workspace',
 }
 
 export function createFsWriteFileHandler(workspaceRoot: string): ToolHandler {

@@ -76,6 +76,66 @@ StartupNotify=true
 StartupWMClass=${APP_NAME}
 EOF
 
+# ---- self-contained host bundle (A-03) ------------------------------------
+# The binary alone is a shell: it needs the TUI host. Install a compiled bundle
+# next to it (plain node + production node_modules) so moving the repo, clearing
+# node_modules or copying the binary to another machine still works.
+HOST_BUNDLE="${WAW_HOST_BUNDLE_DIR:-$HOME/.local/share/waw/host}"
+if [[ "${WAW_SKIP_HOST_BUNDLE:-0}" != "1" ]]; then
+  if command -v node >/dev/null 2>&1 && command -v pnpm >/dev/null 2>&1; then
+    if ! node "$ROOT/scripts/pack-tui-host.mjs" "$HOST_BUNDLE"; then
+      echo "warning: host bundle failed; the installed binary will fall back to the source tree" >&2
+    fi
+  else
+    echo "warning: node/pnpm not found; skipping host bundle (binary falls back to the source tree)" >&2
+  fi
+fi
+
+# ---- out-of-bundle runtime artifacts --------------------------------------
+# The desktop plugins, bdy-core and waw-remote-agent are deliberately NOT part
+# of the app bundle: they are built here and installed beside it, so a rebuilt
+# binary never requires repackaging the app. Resolution in the host is checkout
+# first, then $WAW_EXTRAS_DIR.
+EXTRAS_DIR="${WAW_EXTRAS_DIR:-$HOME/.local/share/waw/extras}"
+if [[ "${WAW_SKIP_EXTRAS:-0}" != "1" ]]; then
+  if command -v node >/dev/null 2>&1 && command -v pnpm >/dev/null 2>&1; then
+    if ! node "$ROOT/scripts/install-extras.mjs"; then
+      echo "warning: extras install failed; remote workspaces and the project timeline stay unavailable" >&2
+    fi
+  else
+    echo "warning: node/pnpm not found; skipping extras (the binary falls back to the source tree)" >&2
+  fi
+fi
+
+# Install manifest (F-02): what was installed, from which commit, and the hash
+# to compare against when a later bug report says "I already reinstalled".
+VERSION="$(node -e "process.stdout.write(require('$ROOT/src-tauri/tauri.conf.json').version)" 2>/dev/null || echo unknown)"
+COMMIT="$(git -C "$ROOT/../.." rev-parse --short HEAD 2>/dev/null || echo unknown)"
+SHA="$(sha256sum "$HOME/.local/bin/${APP_NAME}" | cut -d' ' -f1)"
+BUNDLE_STAMP="$(cat "$HOST_BUNDLE/host-bundle.json" 2>/dev/null || echo '{}')"
+EXTRAS_STAMP="$(cat "$EXTRAS_DIR/extras.json" 2>/dev/null || echo '{}')"
+mkdir -p "$HOME/.local/share/waw"
+node - "$VERSION" "$COMMIT" "$SHA" "$BUNDLE_STAMP" "$EXTRAS_STAMP" >"$HOME/.local/share/waw/install.json" <<'NODE'
+const [version, commit, sha256, bundleJson, extrasJson] = process.argv.slice(2)
+const parse = (value) => {
+  try { return JSON.parse(value) } catch { return null }
+}
+process.stdout.write(
+  JSON.stringify(
+    {
+      version,
+      commit,
+      sha256,
+      installedAt: new Date().toISOString(),
+      hostBundle: parse(bundleJson),
+      extras: parse(extrasJson),
+    },
+    null,
+    2,
+  ) + '\n',
+)
+NODE
+
 # Refresh icon / desktop caches when tools exist
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
@@ -85,5 +145,9 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 
 echo "installed: $HOME/.local/bin/${APP_NAME}"
+echo "version:   ${VERSION} (${COMMIT}) sha256 ${SHA:0:12}"
+echo "host:      ${HOST_BUNDLE} $( [[ -f "$HOST_BUNDLE/host-bundle.json" ]] && echo '(bundled)' || echo '(source tree fallback)')"
+echo "extras:    ${EXTRAS_DIR} $( [[ -f "$EXTRAS_DIR/extras.json" ]] && echo '(plugins + native binaries)' || echo '(missing)')"
+echo "manifest:  $HOME/.local/share/waw/install.json"
 echo "desktop:   $DESKTOP_FILE"
 echo "icons:     hicolor/*/apps/{${APP_NAME},${APP_ID}}.png"

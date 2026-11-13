@@ -27,6 +27,10 @@ export type RegisteredBackground = BackgroundImage & {
  * must be an image (a `data:text/html` URL has no business on a background
  * layer), and control characters are rejected because they can terminate or
  * mangle the CSS token instead of being displayed.
+ *
+ * A site-relative path (`/wallpapers/x.jpg`) is allowed because the built-in
+ * photo wallpapers ship in `public/`: rejecting it silently dropped them from
+ * the gallery. Protocol-relative `//host/x` is NOT — that names another origin.
  */
 function isAllowedBackgroundUrl(url: string): boolean {
   if (!url || url !== url.trim()) return false
@@ -35,6 +39,7 @@ function isAllowedBackgroundUrl(url: string): boolean {
     if (code < 0x20 || code === 0x7f) return false
   }
   if (/^data:/i.test(url)) return /^data:image\//i.test(url)
+  if (url.startsWith('/')) return !url.startsWith('//') && !url.startsWith('/\\')
   return /^(https:|blob:)/i.test(url)
 }
 
@@ -114,7 +119,7 @@ export function getBackgroundImages(list: DesktopPlugin[] = plugins): Registered
         if (isAllowedBackgroundUrl(image.url)) return true
         // eslint-disable-next-line no-console -- 契约：dev 下 console.error 提示插件作者
         console.error(
-          `[plugin] 背景 url 不在白名单（https/blob 或 data:image/*）：${image.url.slice(0, 80)}`,
+          `[plugin] 背景 url 不在白名单（https/blob/data:image 或站内相对路径）：${image.url.slice(0, 80)}`,
         )
         return false
       })

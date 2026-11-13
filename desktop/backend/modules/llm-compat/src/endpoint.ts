@@ -89,3 +89,21 @@ export function inferWireFormatFromBaseUrl(
   if (explicit?.trim()) return normalizeWireFormat(explicit)
   return 'openai_chat'
 }
+
+/**
+ * cc-switch 的 `ccs-claude-*` 别名只在 Anthropic Messages 上存在。
+ * 存成 openai_chat 会去打 `/v1/chat/completions`，代理把那条路径当 Codex，别名必然 404。
+ * URL 推断不变；只在模型名强制协议时改写。没有 `ccs-codex` 映射，不要猜。
+ */
+const CCS_CLAUDE_ALIAS = /^ccs-claude-/
+
+export function wireForModel(
+  model: string | undefined | null,
+  wire: LlmWireFormat | string | undefined | null,
+): LlmWireFormat {
+  const normalized = normalizeWireFormat(wire)
+  if (model && CCS_CLAUDE_ALIAS.test(model.trim()) && normalized !== 'anthropic_messages') {
+    return 'anthropic_messages'
+  }
+  return normalized
+}

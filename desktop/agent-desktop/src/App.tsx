@@ -1,6 +1,8 @@
 import { useEffect, useSyncExternalStore, type CSSProperties } from 'react'
 import { CommandPalette } from './command/CommandPalette'
+import { HostStatusBar } from './agent/HostStatusBar'
 import { BackgroundTaskPanel } from './components/BackgroundTaskPanel'
+import { NoticeBar } from './components/NoticeBar'
 import { Dialogs } from './components/Dialogs'
 import { ParallelPanel } from './overlays/ParallelPanel'
 import { ChatPage } from './main/ChatPage'
@@ -91,6 +93,8 @@ export function App() {
     <UiSlot id="app">
       <div className="desk">
         <TitleBar />
+        <HostStatusBar />
+        <NoticeBar />
         <UiSlot id="app.body">
           <div className="desk-body">{body}</div>
         </UiSlot>

@@ -6,9 +6,13 @@ export type Mode = 'standard' | 'focus'
 export type DialogKind =
   | 'open'
   | 'create'
+  /** Create an engineering-tree project (`.bdynd` + Git + netdisk sync). */
+  | 'tree'
   | 'settings'
   | 'model'
   | 'remote'
+  /** The slash-command list; `/help` opens this instead of writing into chat. */
+  | 'help'
   /** Project timeline: capture the current files + conversation. */
   | 'snapshot'
   /** Project timeline: replace the working tree with an older node. */
@@ -29,7 +33,7 @@ export type Surface = 'diff' | 'console' | 'tasks'
 export type Project = {
   id: string
   name: string
-  kind: 'local' | 'remote'
+  kind: 'local' | 'remote' | 'tree'
   location: string
   pinned: boolean
   archived: boolean
@@ -188,6 +192,8 @@ export type ContextStats = {
   thresholdTokens: number
   compressed: boolean
   compressing?: boolean
+  /** 对话正停在这一步等压缩完成（后台摘要开始跑时不算）。 */
+  blocking?: boolean
   enabled?: boolean
   /** The host's endpoint reported the count instead of estimating it. */
   measured?: boolean

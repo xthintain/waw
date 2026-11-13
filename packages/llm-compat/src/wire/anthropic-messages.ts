@@ -1,6 +1,7 @@
 import { buildAuthHeaders } from '../auth'
 import { prepareMessagesForWire } from '../flatten-tool-history'
 import { buildUpstreamUrl } from '../endpoint'
+import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { captureSseResponse } from '../debug/sse-capture'
 import { MAX_OUTPUT_TOKENS, httpErrorBodyText } from '../limits'
 import { applyReasoningToBody } from '../reasoning'
@@ -202,13 +203,16 @@ export async function* parseAnthropicSse(
   const decoder = new TextDecoder()
   let buffer = ''
   const toolAcc = new Map<number, ToolAcc>()
-  let truncated = false
   // Anthropic splits accounting across events: `message_start` carries the input
   // side (with cache reads itemized separately — they still occupy the window),
   // `message_delta` carries the cumulative output count.
   let promptTokens: number | undefined
   let completionTokens: number | undefined
   let usageSent = false
+  /** The provider's stop reason from `message_delta`, for the ledger. */
+  let stopReason: string | undefined
+  /** The protocol's own terminator. Absent means the stream was cut. */
+  let sawMessageStop = false
 
   const usageItem = function* (): Generator<LlmStreamItem> {
     if (usageSent || (promptTokens == null && completionTokens == null)) return
@@ -220,6 +224,155 @@ export async function* parseAnthropicSse(
     }
   }
 
+  /**
+   * Tool calls are only valid once their input JSON is complete.
+   *
+   * A half-received `input_json_delta` must never reach a tool executor. The
+   * old parser threw, which failed the whole run over something the model can
+   * simply be asked to re-send; the other old behaviour (silently dropping it)
+   * made a cut stream look like a model that stopped. So: skip the incomplete
+   * call, report it on the finish item, and let the run loop discard what is
+   * left of the round and ask again.
+   */
+  const completeTool = (a: ToolAcc): boolean => {
+    if (!a.id || !a.name) return false
+    try {
+      JSON.parse(a.args || '{}')
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const flushToolCalls = function* (): Generator<LlmStreamItem, boolean> {
+    let dropped = false
+    for (const a of toolAcc.values()) {
+      if (!completeTool(a)) {
+        dropped = true
+        continue
+      }
+      yield {
+        type: 'tool_call',
+        tool: decodeName(a.name),
+        args: safeParseArgs(a.args),
+        callId: a.id,
+      }
+    }
+    toolAcc.clear()
+    return dropped
+  }
+
+  const finishItem = (overrideReason?: string): LlmStreamItem => {
+    const reason = overrideReason ?? stopReason
+    return {
+      type: 'finish',
+      end: sawMessageStop ? 'message_stop' : 'eof',
+      ...(reason ? { stopReason: reason } : {}),
+    }
+  }
+
+  /**
+   * Parse one complete SSE block.
+   *
+   * Pulled out of the read loop so the leftover buffer can be parsed at EOF too:
+   * a stream whose last event is followed by a single newline (not the usual
+   * blank line) left that event unread, so a final `message_stop` — or a provider
+   * `error` — vanished while the run reported a quiet EOF.
+   */
+  const handleBlock = function* (block: string): Generator<LlmStreamItem> {
+    const lines = block.split('\n')
+    let event = ''
+    let data = ''
+    for (const line of lines) {
+      if (line.startsWith('event:')) event = line.slice(6).trim()
+      if (line.startsWith('data:')) data = line.slice(5).trim()
+    }
+    if (!data) return
+    let json: Record<string, unknown>
+    try {
+      json = JSON.parse(data) as Record<string, unknown>
+    } catch {
+      // ignore malformed SSE chunk
+      return
+    }
+    // A provider error is an event of its own, not a malformed chunk.
+    // Swallowing it made the run end as if the model had stopped talking.
+    if (event === 'error' || json.type === 'error') {
+      const err = json.error as { message?: string; type?: string } | undefined
+      throw new Error(
+        `LLM stream error: ${err?.message ?? JSON.stringify(json).slice(0, 200)}` +
+          (err?.type ? ` (${err.type})` : ''),
+      )
+    }
+    if (event === 'content_block_delta') {
+      const delta = json.delta as {
+        type?: string
+        text?: string
+        thinking?: string
+        partial_json?: string
+      }
+      if (delta?.type === 'text_delta' && delta.text) {
+        yield { type: 'text', text: delta.text }
+      }
+      if (
+        (delta?.type === 'thinking_delta' || delta?.type === 'reasoning_delta') &&
+        typeof delta.thinking === 'string' &&
+        delta.thinking
+      ) {
+        yield { type: 'thinking', text: delta.thinking }
+      }
+      if (delta?.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
+        const idx = json.index as number
+        const cur = toolAcc.get(idx) ?? { id: '', name: '', args: '' }
+        cur.args += delta.partial_json
+        toolAcc.set(idx, cur)
+      }
+    }
+    if (event === 'content_block_start') {
+      const contentBlock = json.content_block as { type?: string; id?: string; name?: string }
+      if (contentBlock?.type === 'tool_use') {
+        const idx = json.index as number
+        toolAcc.set(idx, { id: contentBlock.id ?? '', name: contentBlock.name ?? '', args: '' })
+      }
+    }
+    if (event === 'message_start') {
+      const message = json.message as { usage?: Record<string, unknown> } | undefined
+      const usage = message?.usage
+      if (usage) {
+        const num = (v: unknown): number => (typeof v === 'number' && v > 0 ? v : 0)
+        // Cached input is billed differently but still fills the window.
+        const input =
+          num(usage.input_tokens) +
+          num(usage.cache_creation_input_tokens) +
+          num(usage.cache_read_input_tokens)
+        if (input > 0) promptTokens = input
+        if (num(usage.output_tokens) > 0) completionTokens = num(usage.output_tokens)
+      }
+    }
+    if (event === 'message_delta') {
+      const delta = json.delta as { stop_reason?: string } | undefined
+      // `stop_reason` is carried on the finish item instead of being turned
+      // into an error here: whether a truncated answer is resumed is the run
+      // loop's decision (`classifyLlmFinish`), not the wire parser's.
+      if (delta?.stop_reason) stopReason = delta.stop_reason
+      const usage = json.usage as Record<string, unknown> | undefined
+      if (usage) {
+        const out = usage.output_tokens
+        if (typeof out === 'number' && out >= 0) completionTokens = out
+        const input = usage.input_tokens
+        if (typeof input === 'number' && input > 0 && promptTokens == null) {
+          promptTokens = input
+        }
+      }
+    }
+    if (event === 'message_stop') {
+      sawMessageStop = true
+      yield* usageItem()
+      const dropped = yield* flushToolCalls()
+      yield finishItem(dropped ? INCOMPLETE_TOOL_CALL_REASON : undefined)
+    }
+  }
+
   try {
     for (;;) {
       if (signal.aborted) break
@@ -228,102 +381,23 @@ export async function* parseAnthropicSse(
       buffer += decoder.decode(value, { stream: true })
       const blocks = buffer.split('\n\n')
       buffer = blocks.pop() ?? ''
-      for (const block of blocks) {
-        const lines = block.split('\n')
-        let event = ''
-        let data = ''
-        for (const line of lines) {
-          if (line.startsWith('event:')) event = line.slice(6).trim()
-          if (line.startsWith('data:')) data = line.slice(5).trim()
-        }
-        if (!data) continue
-        try {
-          const json = JSON.parse(data) as Record<string, unknown>
-          if (event === 'content_block_delta') {
-            const delta = json.delta as {
-              type?: string
-              text?: string
-              thinking?: string
-              partial_json?: string
-            }
-            if (delta?.type === 'text_delta' && delta.text) {
-              yield { type: 'text', text: delta.text }
-            }
-            if (
-              (delta?.type === 'thinking_delta' || delta?.type === 'reasoning_delta') &&
-              typeof delta.thinking === 'string' &&
-              delta.thinking
-            ) {
-              yield { type: 'thinking', text: delta.thinking }
-            }
-            if (delta?.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
-              const idx = json.index as number
-              const cur = toolAcc.get(idx) ?? { id: '', name: '', args: '' }
-              cur.args += delta.partial_json
-              toolAcc.set(idx, cur)
-            }
-          }
-          if (event === 'content_block_start') {
-            const block = json.content_block as { type?: string; id?: string; name?: string }
-            if (block?.type === 'tool_use') {
-              const idx = json.index as number
-              toolAcc.set(idx, { id: block.id ?? '', name: block.name ?? '', args: '' })
-            }
-          }
-          if (event === 'message_start') {
-            const message = json.message as { usage?: Record<string, unknown> } | undefined
-            const usage = message?.usage
-            if (usage) {
-              const num = (v: unknown): number => (typeof v === 'number' && v > 0 ? v : 0)
-              // Cached input is billed differently but still fills the window.
-              const input =
-                num(usage.input_tokens) +
-                num(usage.cache_creation_input_tokens) +
-                num(usage.cache_read_input_tokens)
-              if (input > 0) promptTokens = input
-              if (num(usage.output_tokens) > 0) completionTokens = num(usage.output_tokens)
-            }
-          }
-          if (event === 'message_delta') {
-            const delta = json.delta as { stop_reason?: string } | undefined
-            // The turn ended because the output budget ran out (thinking counts
-            // toward it). Surface it: silently finishing makes the agent look
-            // like it paused mid-answer.
-            if (delta?.stop_reason === 'max_tokens') truncated = true
-            const usage = json.usage as Record<string, unknown> | undefined
-            if (usage) {
-              const out = usage.output_tokens
-              if (typeof out === 'number' && out >= 0) completionTokens = out
-              const input = usage.input_tokens
-              if (typeof input === 'number' && input > 0 && promptTokens == null) {
-                promptTokens = input
-              }
-            }
-          }
-          if (event === 'message_stop') {
-            yield* usageItem()
-            for (const a of toolAcc.values()) {
-              if (a.id && a.name) {
-                yield {
-                  type: 'tool_call',
-                  tool: decodeName(a.name),
-                  args: safeParseArgs(a.args),
-                  callId: a.id,
-                }
-              }
-            }
-            toolAcc.clear()
-          }
-        } catch {
-          // ignore malformed SSE chunk
-        }
-        if (truncated) {
-          throw new Error(`模型输出达到 max_tokens 上限（${MAX_OUTPUT_TOKENS}），本轮回答被截断`)
-        }
-      }
+      for (const block of blocks) yield* handleBlock(block)
     }
-    // A gateway may close the stream without `message_stop`; the counts it did
-    // send are still exact, so report them instead of dropping them.
+    // The last event may be followed by one newline instead of the usual blank
+    // line. Deciding the stream was cut without parsing it dropped exactly the
+    // terminal `message_stop` (or provider `error`) we are trying to see.
+    if (!signal.aborted && buffer.trim()) {
+      yield* handleBlock(buffer)
+      buffer = ''
+    }
+    // A gateway may close the stream without `message_stop`. The counts it did
+    // send are still exact, and any tool call whose input JSON arrived in full
+    // is usable — so report both instead of dropping them. A half-received call
+    // throws above rather than being executed with invented arguments.
+    if (!signal.aborted && !sawMessageStop) {
+      const dropped = yield* flushToolCalls()
+      yield finishItem(dropped ? INCOMPLETE_TOOL_CALL_REASON : undefined)
+    }
     yield* usageItem()
   } finally {
     releaseReader(reader)

@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { runAgent, defaultItemChain, itemBlock } from './runner.js'
+import { MAX_STREAM_RESUMES, runAgent, defaultItemChain, itemBlock } from './runner.js'
 import { createStubLlm } from './stub-llm.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface } from './tool-surface.js'
@@ -22,7 +22,12 @@ import { MISSING_CALL_DESCRIPTION } from './tool-note.js'
 import type { RunnerDeps } from './runner.js'
 import type { TurnSnapshot } from './types.js'
 import { createChain } from '../core/chain.js'
-import type { ContinuationDecision, ContinuationInput } from './pipelines.js'
+import type {
+  ContinuationDecision,
+  ContinuationInput,
+  RunEndInput,
+  TurnEndInput,
+} from './pipelines.js'
 
 type AssistantMsg = Extract<LlmMessage, { role: 'assistant' }>
 
@@ -72,7 +77,49 @@ describe('runAgent', () => {
     expect(types[0]).toBe('state')
     expect(types[events.length - 1]).toBe('state')
     const last = events[events.length - 1]
-    expect(last).toEqual({ type: 'state', state: 'done' })
+    // The closing state carries the wire's stop reason for the SSE run_ended.
+    expect(last).toEqual({ type: 'state', state: 'done', reason: 'end_turn' })
+  })
+
+  it('journals the terminal no-tool round and the run outcome', async () => {
+    const deps = buildDeps()
+    const turns: unknown[] = []
+    const runs: unknown[] = []
+    await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      {
+        ...deps,
+        turnEnd: createChain<TurnEndInput, void>((i) => {
+          turns.push(i)
+        }),
+        runEnd: createChain<RunEndInput, void>((i) => {
+          runs.push(i)
+        }),
+      },
+    )
+    // The stub does one echo round and then answers in prose. The terminal round
+    // used to be skipped entirely: the loop broke before the seam ran, so the
+    // ledger ended on the tool round and a stop looked like a crash right after
+    // work.
+    expect(turns).toHaveLength(2)
+    expect(turns[0]).toMatchObject({ round: 1, toolCalls: 1, reason: 'tool_calls' })
+    expect(turns[1]).toMatchObject({
+      round: 2,
+      toolCalls: 0,
+      // The stub ends its stream with `stop`; that is the provider's own
+      // terminator, so the round is a normal end, not a silent stop.
+      reason: 'end_turn',
+      continuation: 'stop',
+    })
+    expect(runs).toHaveLength(1)
+    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 2, reason: 'end_turn' })
   })
 
   it('checkpoints the user turn before the model finishes (crash-safe)', async () => {
@@ -95,6 +142,45 @@ describe('runAgent', () => {
     // before any model output: a host killed from here on still has the turn.
     expect(snapshots[0]!.blocks.some((b) => b.kind === 'user' && b.text === 'hello')).toBe(true)
     expect(snapshots[0]!.messages.some((m) => m.role === 'user')).toBe(true)
+  })
+
+  it('checkpoints the answer being written as a draft, never as a transcript line', async () => {
+    // Body text is held until the round commits, so a checkpoint mid-answer used
+    // to carry none of it and a killed host lost everything the model had
+    // written. The draft rides the snapshot instead — outside `blocks`, or a
+    // client that reloads mid-run would draw it and then the answer again.
+    const deps = {
+      ...buildDeps(),
+      llm: {
+        async *stream() {
+          yield { type: 'text' as const, text: '第一段。' }
+          await new Promise((r) => setTimeout(r, 1_050))
+          yield { type: 'text' as const, text: '第二段。' }
+          yield { type: 'finish' as const, end: 'done' as const, stopReason: 'stop' }
+        },
+      } satisfies LlmProvider,
+    }
+    const snapshots: TurnSnapshot[] = []
+    await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+        onProgress: (snap) => snapshots.push(snap),
+      },
+      deps,
+    )
+    const drafting = snapshots.filter((snap) => snap.pendingText)
+    expect(drafting.length).toBeGreaterThan(0)
+    expect(drafting[0]!.pendingText).toContain('第一段')
+    // Not a transcript line: the turn has not committed.
+    expect(drafting[0]!.blocks.some((b) => b.kind === 'text')).toBe(false)
+    expect(drafting[0]!.messages.some((m) => m.role === 'assistant')).toBe(false)
+    // The turn's own save clears it, so a finished run leaves no draft behind.
+    expect(snapshots.at(-1)!.pendingText).toBeUndefined()
   })
 
   it('hands each tool the conversation root, not the run-start copy', async () => {
@@ -623,6 +709,146 @@ describe('runAgent', () => {
     // so the counters say "nudged, no work" and the loop may stop for good.
     expect(seen[2]).toMatchObject({ toolCalls: 0, iteration: 1, iterationToolCalls: 0 })
     expect(messages.filter((m) => m.role === 'user' && m.content === 'KEEP GOING')).toHaveLength(1)
+  })
+})
+
+describe('a dropped LLM request is retried', () => {
+  const params = () => ({
+    prompt: 'hello',
+    signal: new AbortController().signal,
+    messages: [],
+    tools: () => [],
+    workspaceRoot: process.cwd(),
+    onHtl: async () => 'no',
+  })
+
+  const metaTexts = (events: AgentEvent[]): string[] =>
+    events
+      .filter((e) => e.type === 'block' && e.block.kind === 'meta')
+      .map((e) => (e as { block: { text: string } }).block.text)
+
+  const textBlocks = (events: AgentEvent[]): string[] =>
+    events
+      .filter((e) => e.type === 'block' && e.block.kind === 'text')
+      .map((e) => (e as { block: { text: string } }).block.text)
+
+  it('re-issues the request and discards the failed attempt’s partial text', async () => {
+    const waits: number[] = []
+    let attempts = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        attempts += 1
+        if (attempts < 3) {
+          yield { type: 'text', text: 'partial answer' }
+          throw new Error(
+            'LLM stream error: 商汤小浣熊: connection lost mid-reply (The operation timed out.) (api_error)',
+          )
+        }
+        yield { type: 'text', text: 'final answer' }
+        yield { type: 'finish', end: 'message_stop', stopReason: 'end_turn' }
+      },
+    }
+    const deps = {
+      ...buildDeps(),
+      llm,
+      llmRetry: {
+        wait: async (ms: number) => {
+          waits.push(ms)
+        },
+      },
+    }
+    const events = await collect(params(), deps)
+    expect(attempts).toBe(3)
+    // 3s then 6s: first wait 3s, doubling, capped at 30s.
+    expect(waits).toEqual([3000, 6000])
+    const notes = metaTexts(events).filter((t) => t.includes('次重试'))
+    expect(notes).toHaveLength(2)
+    expect(notes[0]).toContain('第 1/5 次重试')
+    expect(notes[1]).toContain('第 2/5 次重试')
+    expect(textBlocks(events)).toEqual(['final answer'])
+  })
+
+  it('gives up after five retries and fails the run', async () => {
+    let attempts = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        attempts += 1
+        yield { type: 'text', text: 'never shown' }
+        throw new Error('LLM stream error: upstream: api_error')
+      },
+    }
+    const deps = {
+      ...buildDeps(),
+      llm,
+      llmRetry: { wait: async () => {} },
+    }
+    const events = await collect(params(), deps)
+    expect(attempts).toBe(6)
+    expect(textBlocks(events).some((t) => t.startsWith('run failed'))).toBe(true)
+    expect(textBlocks(events)).not.toContain('never shown')
+  })
+
+  it('does not retry an auth failure', async () => {
+    let attempts = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        attempts += 1
+        if (attempts > 0) {
+          throw new Error('LLM request failed: 401 Unauthorized (https://api.example) · bad key')
+        }
+        yield { type: 'text', text: 'unreachable' }
+      },
+    }
+    const deps = {
+      ...buildDeps(),
+      llm,
+      llmRetry: { wait: async () => {} },
+    }
+    await collect(params(), deps)
+    expect(attempts).toBe(1)
+  })
+})
+
+describe('a tool call cut mid-arguments', () => {
+  it('drops the whole round and asks the model to re-send', async () => {
+    let streams = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        streams += 1
+        if (streams === 1) {
+          yield { type: 'tool_call', tool: 'misc::echo', args: { text: 'never' }, callId: 'c1' }
+          yield { type: 'finish', end: 'message_stop', stopReason: 'incomplete_tool_call' }
+          return
+        }
+        yield { type: 'text', text: '重发完成' }
+        yield { type: 'finish', end: 'message_stop', stopReason: 'end_turn' }
+      },
+    }
+    const deps = { ...buildDeps(), llm }
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+
+    // The model was asked again instead of the run failing.
+    expect(streams).toBe(2)
+    // Nothing was executed: the complete call before the cut went with the round.
+    expect(events.filter((e) => e.type === 'block' && e.block.kind === 'tool')).toEqual([])
+    const meta = events
+      .filter((e) => e.type === 'block' && e.block.kind === 'meta')
+      .map((e) => (e as { block: { text: string } }).block.text)
+    expect(meta.some((t) => t.includes('已整轮丢弃'))).toBe(true)
+    const texts = events
+      .filter((e) => e.type === 'block' && e.block.kind === 'text')
+      .map((e) => (e as { block: { text: string } }).block.text)
+    expect(texts).toContain('重发完成')
   })
 })
 
@@ -1371,5 +1597,231 @@ describe('the edit tally', () => {
     ])
     expect(meta.block.text).toContain('改动文件')
     expect(fileEdits.isEmpty()).toBe(true)
+  })
+})
+
+describe('the stream finish drives the end of a run', () => {
+  const ctx = () => ({
+    signal: new AbortController().signal,
+    workspaceRoot: process.cwd(),
+    onHtl: async () => 'no' as const,
+  })
+
+  const finish = (end: 'message_stop' | 'done' | 'completed' | 'eof', stopReason?: string) => ({
+    type: 'finish' as const,
+    end,
+    ...(stopReason ? { stopReason } : {}),
+  })
+
+  const runEnd = (runs: RunEndInput[]) =>
+    createChain<RunEndInput, void>((i) => {
+      runs.push(i)
+    })
+
+  it('ends a turn the provider says is finished, without any marker', async () => {
+    const messages: LlmMessage[] = []
+    const runs: RunEndInput[] = []
+    const llm: LlmProvider = {
+      async *stream() {
+        yield { type: 'text', text: '都完成了。' }
+        yield finish('done', 'stop')
+      },
+    }
+    await collect(
+      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
+      { ...buildDeps(), llm, runEnd: runEnd(runs) },
+    )
+    // The provider's own `stop` is the terminal signal; the ledger says so.
+    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 1, reason: 'end_turn' })
+    expect(messages.some((m) => m.role === 'user' && m.content !== 'hello')).toBe(false)
+  })
+
+  it('resumes an answer the output budget cut short', async () => {
+    // Anthropic `max_tokens` / chat `length` / Responses `max_output_tokens`:
+    // the protocol says the turn did not finish, so the loop continues it.
+    const messages: LlmMessage[] = []
+    const runs: RunEndInput[] = []
+    let calls = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        calls += 1
+        if (calls === 1) {
+          yield { type: 'text', text: '前半段' }
+          yield finish('message_stop', 'max_tokens')
+          return
+        }
+        yield { type: 'text', text: '后半段' }
+        yield finish('message_stop', 'end_turn')
+      },
+    }
+    await collect(
+      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
+      { ...buildDeps(), llm, runEnd: runEnd(runs) },
+    )
+    expect(calls).toBe(2)
+    expect(
+      messages.some(
+        (m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('被截断'),
+      ),
+    ).toBe(true)
+    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 2, reason: 'end_turn' })
+    const assistantText = messages
+      .filter((m) => m.role === 'assistant')
+      .map((m) => ('content' in m && typeof m.content === 'string' ? m.content : ''))
+    expect(assistantText).toEqual(['前半段', '后半段'])
+  })
+
+  it('resumes a stream that closed before its terminator', async () => {
+    const messages: LlmMessage[] = []
+    const runs: RunEndInput[] = []
+    let calls = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        calls += 1
+        if (calls === 1) {
+          yield { type: 'text', text: '写到一半' }
+          yield finish('eof')
+          return
+        }
+        yield { type: 'text', text: '收尾。' }
+        yield finish('message_stop', 'end_turn')
+      },
+    }
+    await collect(
+      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
+      { ...buildDeps(), llm, runEnd: runEnd(runs) },
+    )
+    expect(calls).toBe(2)
+    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 2, reason: 'end_turn' })
+  })
+
+  it('stops after the resume budget instead of looping on a broken gateway', async () => {
+    const messages: LlmMessage[] = []
+    const runs: RunEndInput[] = []
+    let calls = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        calls += 1
+        yield { type: 'text', text: '永远截断' }
+        yield finish('eof')
+      },
+    }
+    await collect(
+      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
+      { ...buildDeps(), llm, runEnd: runEnd(runs) },
+    )
+    expect(calls).toBe(1 + MAX_STREAM_RESUMES)
+    expect(runs[0]).toMatchObject({ outcome: 'done', reason: 'stream_broken' })
+  })
+
+  it('keeps the old prose-only rule when a gateway sends no finish item', async () => {
+    const messages: LlmMessage[] = []
+    const runs: RunEndInput[] = []
+    const llm: LlmProvider = {
+      async *stream() {
+        yield { type: 'text', text: '讲完了。' }
+      },
+    }
+    await collect(
+      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
+      { ...buildDeps(), llm, runEnd: runEnd(runs) },
+    )
+    expect(runs[0]).toMatchObject({ outcome: 'done', rounds: 1, reason: 'no_tool_calls' })
+  })
+
+  it('executes complete tool calls from a stream that was then cut', async () => {
+    const messages: LlmMessage[] = []
+    let calls = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        calls += 1
+        if (calls === 1) {
+          yield { type: 'tool_call', tool: 'misc::echo', args: { text: 'x' }, callId: 'cut-1' }
+          yield finish('eof', 'tool_calls')
+          return
+        }
+        yield { type: 'text', text: '完成。' }
+        yield finish('message_stop', 'end_turn')
+      },
+    }
+    const events = await collect(
+      { prompt: 'hello', ...ctx(), messages, tools: () => [] },
+      { ...buildDeps(), llm },
+    )
+    expect(events.some((e) => e.type === 'block' && e.block.kind === 'tool')).toBe(true)
+  })
+})
+
+describe('the round cap closes with a summary instead of an empty run', () => {
+  const ctx = () => ({
+    signal: new AbortController().signal,
+    workspaceRoot: process.cwd(),
+    onHtl: async () => 'no' as const,
+  })
+
+  const finish = (end: 'message_stop' | 'done' | 'completed' | 'eof', stopReason?: string) => ({
+    type: 'finish' as const,
+    end,
+    ...(stopReason ? { stopReason } : {}),
+  })
+
+  const echoTool = {
+    type: 'function' as const,
+    function: {
+      name: 'misc::echo',
+      description: 'echo',
+      parameters: { type: 'object', properties: {} },
+    },
+  }
+
+  it('warns two rounds ahead, then asks once with the tools gone', async () => {
+    const seen: Array<{ tools: number; users: string[] }> = []
+    const llm: LlmProvider = {
+      async *stream(messages, _signal, tools) {
+        seen.push({
+          tools: tools?.length ?? 0,
+          users: messages.filter((m) => m.role === 'user').map((m) => String(m.content)),
+        })
+        if (tools && tools.length > 0) {
+          yield {
+            type: 'tool_call',
+            tool: 'misc::echo',
+            args: { text: 'x', description: 'echo' },
+            callId: `c${seen.length}`,
+          }
+          yield finish('done', 'tool_calls')
+          return
+        }
+        yield { type: 'text', text: '收尾结论：已查清原因。' }
+        yield finish('done', 'stop')
+      },
+    }
+    const events = await collect(
+      {
+        prompt: 'hello',
+        ...ctx(),
+        messages: [],
+        tools: () => [echoTool],
+        maxRounds: 3,
+      },
+      { ...buildDeps(), llm },
+    )
+    // Three working rounds, then one closing round with nothing advertised.
+    expect(seen.map((s) => s.tools)).toEqual([1, 1, 1, 0])
+    // The nudge arrives with two rounds left; the closing prompt at the cap.
+    expect(seen[1]!.users.some((u) => u.includes('只剩 2 轮'))).toBe(true)
+    expect(seen[3]!.users.some((u) => u.includes('工具已关闭'))).toBe(true)
+    const text = events
+      .filter((e): e is Extract<AgentEvent, { type: 'block' }> => e.type === 'block')
+      .map((e) => (e.block.kind === 'text' ? e.block.text : ''))
+      .join('')
+    // The work cut at the cap still returns the answer the caller needed.
+    expect(text).toContain('收尾结论')
+    expect(
+      events.some(
+        (e) =>
+          e.type === 'block' && e.block.kind === 'meta' && e.block.text.includes('最大模型轮数'),
+      ),
+    ).toBe(true)
   })
 })

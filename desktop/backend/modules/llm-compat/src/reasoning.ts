@@ -1,7 +1,7 @@
 /**
  * 统一推理强度 → 各 LLM wire / 供应商方言请求字段。
  *
- * UI 侧统一用 LlmReasoningEffort: off | low | medium | high
+ * UI：off | low | medium | high | xhigh | max
  * 上游字段因接口而异，见 inferReasoningDialect / applyReasoningToBody。
  */
 import type { LlmReasoningEffort, LlmWireFormat } from './types'
@@ -27,10 +27,13 @@ export interface ReasoningApplyContext {
   presetId?: string
 }
 
-const BUDGET: Record<Exclude<LlmReasoningEffort, 'off'>, number> = {
+const BUDGET: Partial<Record<LlmReasoningEffort, number>> = {
+  minimal: 512,
   low: 1024,
   medium: 8192,
   high: 32768,
+  xhigh: 65536,
+  max: 128000,
 }
 
 function hostOf(baseUrl?: string): string {
@@ -78,7 +81,6 @@ export function inferReasoningDialect(ctx: ReasoningApplyContext): ReasoningDial
     case 'openai_responses':
       return 'openai_responses'
     case 'openai_chat':
-      // 预设优先：即使用户填了公网域名的自托管入口，也走 chat_template_kwargs
       if (isSelfHostedChatPreset(ctx.presetId) || isLocalOrPrivateLlmHost(ctx.baseUrl)) {
         return 'openai_chat_sglang'
       }
@@ -93,15 +95,53 @@ export function inferReasoningDialect(ctx: ReasoningApplyContext): ReasoningDial
   }
 }
 
-/** DeepSeek effort：medium→high，high→max；off→null */
+function openaiModelId(model?: string): string {
+  return (model ?? '').toLowerCase()
+}
+
+/** GPT-5.5 / 5.6 家族 API 顶档是 max。 */
+function openaiAcceptsMax(model?: string): boolean {
+  const id = openaiModelId(model)
+  return /gpt-5\.6|5\.6-sol|\bsol\b|terra|luna|gpt-5\.[2-9]|gpt-5\.5/.test(id)
+}
+
+/** GPT-5.1+ / Codex / Grok 4.6 支持 xhigh。 */
+function openaiAcceptsXhigh(model?: string): boolean {
+  if (openaiAcceptsMax(model)) return true
+  const id = openaiModelId(model)
+  return /gpt-5\.[1-9]|codex-max|gpt-5\.5|grok-4\.6|grok-4\.20/.test(id)
+}
+
+function isGrokModel(model?: string): boolean {
+  return openaiModelId(model).includes('grok')
+}
+
+/**
+ * OpenAI Chat / Responses：`none|minimal|low|medium|high|xhigh|max`（按模型）。
+ * off → 关闭（Chat 省略字段；Responses 用 none）。
+ */
+export function mapOpenAiEffort(
+  effort: LlmReasoningEffort,
+  model?: string,
+): 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null {
+  if (effort === 'off') return isGrokModel(model) ? 'low' : null
+  if (effort === 'max') {
+    if (openaiAcceptsMax(model)) return 'max'
+    return openaiAcceptsXhigh(model) ? 'xhigh' : 'high'
+  }
+  if (effort === 'xhigh') return openaiAcceptsXhigh(model) ? 'xhigh' : 'high'
+  return effort
+}
+
+/** DeepSeek effort：none/off→null；minimal/low→low；medium/high→high；xhigh/max→max */
 export function mapDeepSeekEffort(effort: LlmReasoningEffort): 'low' | 'high' | 'max' | null {
-  if (effort === 'off') return null
-  if (effort === 'low') return 'low'
-  if (effort === 'high') return 'max'
+  if (effort === 'off' || effort === 'none') return null
+  if (effort === 'low' || effort === 'minimal') return 'low'
+  if (effort === 'max' || effort === 'xhigh') return 'max'
   return 'high'
 }
 
-/** Gemini thinkingLevel / thinkingBudget */
+/** Gemini thinkingLevel：low/medium/high；更高档落到 high。 */
 export function mapGeminiThinking(effort: LlmReasoningEffort): {
   thinkingBudget?: number
   thinkingLevel?: string
@@ -109,7 +149,7 @@ export function mapGeminiThinking(effort: LlmReasoningEffort): {
   if (effort === 'off') return { thinkingBudget: 0 }
   if (effort === 'low') return { thinkingLevel: 'low', thinkingBudget: BUDGET.low }
   if (effort === 'medium') return { thinkingLevel: 'medium', thinkingBudget: BUDGET.medium }
-  return { thinkingLevel: 'high', thinkingBudget: BUDGET.high }
+  return { thinkingLevel: 'high', thinkingBudget: BUDGET[effort] ?? BUDGET.high }
 }
 
 /**
@@ -147,7 +187,7 @@ export function applyReasoningDialect(
 ): void {
   switch (dialect) {
     case 'openai_chat':
-      applyOpenAiChat(body, effort)
+      applyOpenAiChat(body, effort, model)
       break
     case 'openai_chat_deepseek':
       applyOpenAiChatDeepSeek(body, effort)
@@ -156,7 +196,7 @@ export function applyReasoningDialect(
       applyOpenAiChatSglang(body, effort, model ?? String(body.model ?? ''))
       break
     case 'openai_responses':
-      applyOpenAiResponses(body, effort)
+      applyOpenAiResponses(body, effort, model)
       break
     case 'anthropic_claude':
       applyAnthropicClaude(body, effort)
@@ -172,22 +212,22 @@ export function applyReasoningDialect(
   }
 }
 
-/** OpenAI Chat Completions（o-series / gpt-5）：仅 reasoning_effort */
-function applyOpenAiChat(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
-  if (effort === 'off') {
+function applyOpenAiChat(
+  body: Record<string, unknown>,
+  effort: LlmReasoningEffort,
+  model?: string,
+): void {
+  const mapped = mapOpenAiEffort(effort, model)
+  if (!mapped || mapped === 'none') {
     delete body.reasoning_effort
     delete body.thinking
     return
   }
-  body.reasoning_effort = effort
+  body.reasoning_effort = mapped
 }
 
-/**
- * 官方 DeepSeek OpenAI 兼容口：
- * thinking.enabled + reasoning_effort（medium 映射 high）
- */
 function applyOpenAiChatDeepSeek(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
-  if (effort === 'off') {
+  if (effort === 'off' || effort === 'none') {
     body.thinking = { type: 'disabled' }
     delete body.reasoning_effort
     return
@@ -196,18 +236,12 @@ function applyOpenAiChatDeepSeek(body: Record<string, unknown>, effort: LlmReaso
   body.reasoning_effort = mapDeepSeekEffort(effort) ?? 'high'
 }
 
-/**
- * SGLang / vLLM / 自托管 OpenAI 兼容：
- * - DeepSeek：只写 chat_template_kwargs.thinking
- * - Qwen：只写 chat_template_kwargs.enable_thinking
- * 禁止同时写两个字段：DeepSeek-V4 + tools 时 TTFT 会飙到数十秒甚至无响应。
- */
 function applyOpenAiChatSglang(
   body: Record<string, unknown>,
   effort: LlmReasoningEffort,
   model: string,
 ): void {
-  const enabled = effort !== 'off'
+  const enabled = effort !== 'off' && effort !== 'none'
   const prev = (body.chat_template_kwargs as Record<string, unknown> | undefined) ?? {}
   const id = model.toLowerCase()
   const kwargs: Record<string, unknown> = { ...prev }
@@ -223,32 +257,38 @@ function applyOpenAiChatSglang(
   delete body.reasoning_effort
 }
 
-/** OpenAI Responses：reasoning.effort + summary（否则无流式思考摘要） */
-function applyOpenAiResponses(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
-  if (effort === 'off') {
+function applyOpenAiResponses(
+  body: Record<string, unknown>,
+  effort: LlmReasoningEffort,
+  model?: string,
+): void {
+  const mapped = mapOpenAiEffort(effort, model)
+  if (!mapped) {
     body.reasoning = { effort: 'none' }
     return
   }
-  body.reasoning = { effort, summary: 'auto' }
+  body.reasoning = { effort: mapped, summary: 'auto' }
 }
 
-/** Claude Messages：thinking.budget_tokens；开启时去掉 temperature（上游要求） */
 function applyAnthropicClaude(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
-  if (effort === 'off') {
+  if (effort === 'off' || effort === 'none') {
     delete body.thinking
+    delete body.output_config
     return
   }
   body.thinking = {
     type: 'enabled',
-    budget_tokens: BUDGET[effort],
+    budget_tokens: BUDGET[effort] ?? BUDGET.medium,
+  }
+  if (effort === 'xhigh' || effort === 'max') {
+    body.output_config = {
+      ...((body.output_config as Record<string, unknown> | undefined) ?? {}),
+      effort,
+    }
   }
   delete body.temperature
 }
 
-/**
- * DeepSeek Anthropic 兼容口：
- * output_config.effort + thinking（budget 作兜底）
- */
 function applyAnthropicDeepSeek(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
   const mapped = mapDeepSeekEffort(effort)
   if (!mapped) {
@@ -256,7 +296,7 @@ function applyAnthropicDeepSeek(body: Record<string, unknown>, effort: LlmReason
     delete body.output_config
     return
   }
-  const budget = mapped === 'low' ? BUDGET.low : mapped === 'high' ? BUDGET.medium : BUDGET.high
+  const budget = mapped === 'low' ? BUDGET.low : mapped === 'high' ? BUDGET.medium : BUDGET.max
   body.thinking = { type: 'enabled', budget_tokens: budget }
   body.output_config = {
     ...((body.output_config as Record<string, unknown> | undefined) ?? {}),
@@ -264,7 +304,6 @@ function applyAnthropicDeepSeek(body: Record<string, unknown>, effort: LlmReason
   }
 }
 
-/** Gemini generateContent：thinkingConfig + includeThoughts */
 function applyGemini(body: Record<string, unknown>, effort: LlmReasoningEffort): void {
   const mapped = mapGeminiThinking(effort)
   const generationConfig = {
@@ -287,17 +326,17 @@ export const REASONING_PARAM_MATRIX: Record<
   openai_chat: {
     enable: '(implicit)',
     effortField: 'reasoning_effort',
-    notes: 'OpenAI o-series / gpt-5 Chat Completions',
+    notes: 'OpenAI API：none/low/medium/high/xhigh/max（按模型）；off 省略字段',
   },
   openai_chat_deepseek: {
     enable: 'thinking.type=enabled|disabled',
     effortField: 'reasoning_effort (low|high|max)',
-    notes: '仅 deepseek.com / siliconflow host；medium→high，high→max',
+    notes: '仅 deepseek.com / siliconflow；medium/xhigh→high',
   },
   openai_chat_sglang: {
     enable: 'chat_template_kwargs.thinking | enable_thinking（按模型二选一）',
     effortField: 'chat_template_kwargs (bool)',
-    notes: 'DeepSeek→thinking；Qwen→enable_thinking；勿同时写两字段；勿写 thinking.type',
+    notes: 'DeepSeek→thinking；Qwen→enable_thinking；档位只区分 off / 开',
   },
   openai_responses: {
     enable: 'reasoning.effort=none 关闭',
@@ -306,8 +345,8 @@ export const REASONING_PARAM_MATRIX: Record<
   },
   anthropic_claude: {
     enable: 'thinking.type=enabled',
-    effortField: 'thinking.budget_tokens',
-    notes: '开启后删除 temperature',
+    effortField: 'thinking.budget_tokens + 高档 output_config.effort',
+    notes: 'low–high 用 budget；xhigh/max 另写 effort（Claude 5 / 4.6+）',
   },
   anthropic_deepseek: {
     enable: 'thinking.type=enabled|disabled',
@@ -317,7 +356,7 @@ export const REASONING_PARAM_MATRIX: Record<
   gemini_native: {
     enable: 'thinkingConfig.includeThoughts',
     effortField: 'thinkingLevel / thinkingBudget',
-    notes: '写在 generationConfig.thinkingConfig',
+    notes: 'Gemini 3：low/medium/high；更高档落到 high',
   },
   noop: {
     enable: '-',

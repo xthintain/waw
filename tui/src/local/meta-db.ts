@@ -8,11 +8,12 @@ import { DatabaseSync } from 'node:sqlite'
 import type { SessionMeta } from './history.js'
 import type { ParallelTask } from '../feed/parallel/types.js'
 import { listSessions as listSessionsFromJsonl } from './history.js'
+import { parseProjectKind, type ProjectKind } from './project-kind.js'
 
 export type MetaProject = {
   id: string
   name: string
-  kind: 'local' | 'remote'
+  kind: ProjectKind
   location: string
   pinned: boolean
   archived: boolean
@@ -87,6 +88,24 @@ export function openMetaDb(configDir: string): DatabaseSync {
       last_ok_at INTEGER
     );
     CREATE INDEX IF NOT EXISTS idx_ssh_hosts_verified ON ssh_hosts(verified DESC, last_seen_at DESC);
+    -- Desktop-owned state that must survive the webview (model catalog, per-
+    -- session model bindings). It lives here, not in localStorage, so clearing
+    -- site data or reinstalling the shell no longer loses the user's API keys.
+    CREATE TABLE IF NOT EXISTS app_state (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    -- Workspace binding per conversation. In-memory bindings reset on every
+    -- host restart; this table is what the host hydrates from at boot so a
+    -- conversation keeps pointing at its project after a reload.
+    CREATE TABLE IF NOT EXISTS session_workspace (
+      session_id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      root TEXT NOT NULL,
+      ssh_host TEXT,
+      updated_at INTEGER NOT NULL
+    );
   `)
   ensureDefaultProject(db)
   ensureSessionColumns(db)
@@ -130,7 +149,7 @@ function mapProject(row: Record<string, unknown>): MetaProject {
   return {
     id: String(row.id),
     name: String(row.name ?? ''),
-    kind: row.kind === 'remote' ? 'remote' : 'local',
+    kind: parseProjectKind(row.kind),
     location: String(row.location ?? ''),
     pinned: Number(row.pinned) === 1,
     archived: Number(row.archived) === 1,
@@ -504,6 +523,78 @@ export function markSshHostVerified(configDir: string, alias: string): void {
          last_seen_at = excluded.last_seen_at`,
     )
     .run(name, now, now)
+}
+
+/**
+ * Small durable values owned by the desktop (`llm-hub`, `session-models`, …).
+ * The value is an opaque string: the writer decides how to encode it.
+ */
+export function getAppState(configDir: string, key: string): string | null {
+  const database = openMetaDb(configDir)
+  const row = database.prepare(`SELECT value FROM app_state WHERE key = ?`).get(key) as
+    { value?: unknown } | undefined
+  return row?.value === undefined ? null : String(row.value)
+}
+
+export function putAppState(configDir: string, key: string, value: string): void {
+  const database = openMetaDb(configDir)
+  database
+    .prepare(
+      `INSERT INTO app_state (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    )
+    .run(key, value, Date.now())
+}
+
+export function deleteAppState(configDir: string, key: string): void {
+  const database = openMetaDb(configDir)
+  database.prepare(`DELETE FROM app_state WHERE key = ?`).run(key)
+}
+
+export type WorkspaceBindingRow = {
+  sessionId: string
+  kind: 'local' | 'remote'
+  root: string
+  sshHost: string | null
+  updatedAt: number
+}
+
+/** Every persisted binding, newest first. The host hydrates its in-memory map from this. */
+export function listWorkspaceBindings(configDir: string): WorkspaceBindingRow[] {
+  const database = openMetaDb(configDir)
+  const rows = database
+    .prepare(
+      `SELECT session_id, kind, root, ssh_host, updated_at
+       FROM session_workspace ORDER BY updated_at DESC`,
+    )
+    .all() as Record<string, unknown>[]
+  return rows.map((row) => ({
+    sessionId: String(row.session_id),
+    kind: row.kind === 'remote' ? 'remote' : 'local',
+    root: String(row.root ?? ''),
+    sshHost: row.ssh_host === null || row.ssh_host === undefined ? null : String(row.ssh_host),
+    updatedAt: Number(row.updated_at) || 0,
+  }))
+}
+
+export function putWorkspaceBinding(configDir: string, row: WorkspaceBindingRow): void {
+  const database = openMetaDb(configDir)
+  database
+    .prepare(
+      `INSERT INTO session_workspace (session_id, kind, root, ssh_host, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(session_id) DO UPDATE SET
+         kind = excluded.kind,
+         root = excluded.root,
+         ssh_host = excluded.ssh_host,
+         updated_at = excluded.updated_at`,
+    )
+    .run(row.sessionId, row.kind, row.root, row.sshHost, row.updatedAt || Date.now())
+}
+
+export function deleteWorkspaceBinding(configDir: string, sessionId: string): void {
+  const database = openMetaDb(configDir)
+  database.prepare(`DELETE FROM session_workspace WHERE session_id = ?`).run(sessionId)
 }
 
 export function closeMetaDb(): void {

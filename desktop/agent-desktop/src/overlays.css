@@ -21,5 +21,7 @@
 @import './overlays/remote.css';
 /* 并行子会话抽屉：右侧而非居中，主对话保持可见（类名 .parallel-*） */
 @import './overlays/parallel.css';
+/* 斜杠命令帮助：居中浮层，只新增 .help-* 类名与 .help-modal 宽度 */
+@import './overlays/help.css';
 /* 后台 shell 任务面板：与上面的工作流「任务」面板并存，类名独立（.bgt-*） */
 @import './overlays/background-tasks.css';

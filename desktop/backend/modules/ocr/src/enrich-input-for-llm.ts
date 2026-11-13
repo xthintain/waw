@@ -74,7 +74,9 @@ export async function enrichInputForLlm(opts: EnrichInputForLlmOpts): Promise<En
   const ocrEnabled = opts.ocrEnabled !== false
   log.info(
     { sessionId: opts.sessionId, attachmentCount: attachments.length, ocrEnabled },
-    'enrich input for llm start',
+    ocrEnabled
+      ? 'enrich input for llm start'
+      : 'enrich input for llm start (OCR off, native image_url)',
   )
   const parts: string[] = []
   const imageParts: Extract<LlmUserContentPart, { type: 'image_url' }>[] = []
@@ -114,9 +116,6 @@ export async function enrichInputForLlm(opts: EnrichInputForLlmOpts): Promise<En
         try {
           const url = encodeImageAsDataUrl(got.path)
           imageParts.push({ type: 'image_url', image_url: { url, detail: 'auto' } })
-          parts.push(
-            `[用户图片直送模型 filename=${JSON.stringify(img.filename)} attachment_id=${JSON.stringify(img.id)} path=${JSON.stringify(got.path)}]`,
-          )
         } catch (err) {
           parts.push(
             formatImageOcrBlock({

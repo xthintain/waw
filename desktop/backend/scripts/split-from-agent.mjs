@@ -27,6 +27,7 @@ const sources = [
   { id: 'session', kind: 'capability', from: `${biz}/session-store.ts` },
   { id: 'session', kind: 'capability', from: `${biz}/knowledge-graph.store.ts` },
   { id: 'session', kind: 'capability', from: `${biz}/ui-message-blocks.ts` },
+  { id: 'session', kind: 'capability', from: `${biz}/strip-historical-images.ts` },
   { id: 'workflow', kind: 'capability', from: `${agent}/workflow` },
   { id: 'workflow', kind: 'capability', from: `${biz}/workflow-run-bus.ts` },
   { id: 'remote', kind: 'capability', from: `${biz}/remote` },
@@ -56,6 +57,30 @@ const sources = [
 ]
 
 const kinds = new Map(sources.map((s) => [s.id, s.kind]))
+
+/**
+ * Files that do NOT belong to the module their directory maps to.
+ *
+ * Applied AFTER the directory walk, so the more specific file wins:
+ *   - the tool contract (registry, guidance, action description, builtin ids)
+ *     sinks into the foundation module, so a capability package can own tools
+ *     without depending on `@desktop/tool` (which depends on every capability);
+ *   - the session capability owns its own tools and the per-session tool
+ *     disables, instead of leaving them in the generic `tool` pile.
+ *
+ * Keep this list in step with the imports: nothing else should need editing.
+ * Rewritten import lines can exceed the print width, so a few files come out
+ * unformatted; pre-commit (lint-staged) reflows them.
+ */
+const reassign = [
+  { from: `${biz}/tools/tool-registry.ts`, id: 'shared', into: 'tools' },
+  { from: `${biz}/tools/tool-guidance.ts`, id: 'shared', into: 'tools' },
+  { from: `${biz}/tools/tool-action-description.ts`, id: 'shared', into: 'tools' },
+  { from: `${biz}/tools/builtin-ids.ts`, id: 'shared', into: 'tools' },
+  { from: `${biz}/tools/set-session-title.tool.ts`, id: 'session', into: 'tools' },
+  { from: `${biz}/tools/search-conversation-context.tool.ts`, id: 'session', into: 'tools' },
+  { from: `${biz}/tools/session-tool-disables.ts`, id: 'session', into: 'tools' },
+]
 
 /** @type {{ id: string, srcRoot: string, destRoot: string, isFile: boolean }[]} */
 const roots = sources.map((s) => {
@@ -101,6 +126,16 @@ for (const root of roots) {
     fileMap.set(abs, { id: root.id, dest })
     copied.push(abs)
   }
+}
+
+for (const r of reassign) {
+  const srcAbs = path.join(repo, r.from)
+  if (!fileMap.has(srcAbs)) {
+    console.error('reassign target missing', r.from)
+    continue
+  }
+  const dest = path.join(modulesRoot, r.id, 'src', r.into ?? '', path.basename(srcAbs))
+  fileMap.set(srcAbs, { id: r.id, dest })
 }
 
 function resolveTs(specAbs) {

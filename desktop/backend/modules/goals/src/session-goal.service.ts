@@ -12,7 +12,10 @@ import { layerLogger } from '@desktop/shared/logger'
 const log = layerLogger('session-goal', 'run', 'basic')
 
 export const GOAL_OBJECTIVE_MAX_LEN = 4000
-export const MAX_GOAL_ITERATIONS = 30
+// A goal is one objective, not a bounded batch: it runs until the model marks
+// it complete or the user pauses/clears it. There is no iteration ceiling —
+// tool rounds inside an iteration were never counted, and capping pursuit
+// prompts paused goals that were still making progress (surfaced as 异常暂停).
 
 export const GOAL_CONTINUE_NUDGE =
   '继续，如果征求用户意见请按照最佳选项继续，最佳选项可以参考项目规范，停止轮询用户'
@@ -93,8 +96,8 @@ export function buildGoalClarifyPrompt(objective: string): string {
     `用户原始目标：${objective}`,
     '',
     '当前处于澄清阶段。在用户同意澄清稿之前：禁止开始实现、禁止 cmd::goal::update complete。',
-    '1. 必须先调用 cmd::subagent，让子 agent 把目标澄清为可验收口径（范围、成功标准、歧义）。',
-    '2. 子 agent 可用 misc::ask_human 询问用户。',
+    '1. 必须先调用 cmd::subagent，让子 agent 把目标澄清为可验收口径（范围、成功标准、歧义）。子 agent 只起草澄清稿，不要让它向用户提问。',
+    '2. 子 agent 没有人工通道（misc::ask_human 在子代理中不可用），它只列剩余歧义与建议默认值。需要用户拍板时，由你在主对话调用 misc::ask_human 一次问清（2–6 个具体选项）。',
     '3. 拿到澄清稿后调用 cmd::goal::update，status 为 awaiting_confirm，并传入 clarifiedObjective。',
     '4. 然后结束本轮，等待用户在界面点「同意并开始」或 /goal resume。',
   ].join('\n')
@@ -121,7 +124,6 @@ export interface GoalContinueDecision {
 
 export function shouldContinueGoalPursuit(opts: {
   goal: SessionGoal | null
-  iteration: number
   goalCompleted: boolean
   aborted: boolean
 }): GoalContinueDecision {
@@ -129,9 +131,6 @@ export function shouldContinueGoalPursuit(opts: {
   if (opts.goalCompleted) return { continue: false, reason: 'complete' }
   if (!opts.goal || opts.goal.status !== 'active') {
     return { continue: false, reason: 'inactive' }
-  }
-  if (opts.iteration >= MAX_GOAL_ITERATIONS) {
-    return { continue: false, reason: 'max_iterations' }
   }
   return { continue: true }
 }

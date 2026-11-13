@@ -5,8 +5,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
 import type { Logger } from 'pino'
-import { stripActionDescription } from '@desktop/tool/tool-action-description'
-import type { ToolHandler, ToolRegistry } from '@desktop/tool/tool-registry'
+import { stripActionDescription } from '@desktop/shared/tools/tool-action-description'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
 
 export interface McpServerConfig {
   /** 配置中心/日志里标识此 MCP server 的名字（唯一） */

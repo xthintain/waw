@@ -26,6 +26,7 @@ describe('parseOpenAiSse', () => {
     }
     expect(items).toEqual([
       { type: 'tool_call', tool: 'echo', args: { text: 'hi' }, callId: 'call_1' },
+      { type: 'finish', end: 'done' },
     ])
   })
 
@@ -60,7 +61,10 @@ describe('parseOpenAiSse', () => {
     for await (const item of parseOpenAiSse(sseStream(sse), new AbortController().signal)) {
       items.push(item)
     }
-    expect(items).toEqual([{ type: 'tool_call', tool: 'echo', args: {}, callId: 'call_2' }])
+    expect(items).toEqual([
+      { type: 'tool_call', tool: 'echo', args: {}, callId: 'call_2' },
+      { type: 'finish', end: 'eof' },
+    ])
   })
 
   it('abort 时 cancel reader，不卡在 read()', async () => {
@@ -101,6 +105,7 @@ describe('parseOpenAiSse', () => {
       { type: 'thinking', text: 'a' },
       { type: 'thinking', text: 'b' },
       { type: 'text', text: 'helloworld' },
+      { type: 'finish', end: 'done' },
     ])
   })
 
@@ -125,6 +130,7 @@ describe('parseOpenAiSse', () => {
       { type: 'thinking', text: 'a' },
       { type: 'thinking', text: 'b' },
       { type: 'text', text: 'helloworld' },
+      { type: 'finish', end: 'done' },
     ])
   })
 
@@ -151,6 +157,7 @@ describe('parseOpenAiSse', () => {
     expect(items).toEqual([
       { type: 'thinking', text: 'plan' },
       { type: 'text', text: 'ans' },
+      { type: 'finish', end: 'done' },
     ])
   })
 
@@ -207,6 +214,7 @@ describe('parseOpenAiSse', () => {
       { type: 'thinking', text: 'a' },
       { type: 'text', text: 'hello' },
       { type: 'text', text: ' world' },
+      { type: 'finish', end: 'done' },
     ])
   })
 
@@ -286,6 +294,9 @@ describe('parseOpenAiSse — protocol guard', () => {
     for await (const item of parseOpenAiSse(sseStream(sse), new AbortController().signal)) {
       items.push(item)
     }
-    expect(items).toEqual([{ type: 'text', text: '你好' }])
+    expect(items).toEqual([
+      { type: 'text', text: '你好' },
+      { type: 'finish', end: 'done', stopReason: 'stop' },
+    ])
   })
 })

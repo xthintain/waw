@@ -14,6 +14,7 @@ import {
   deleteSessionFile,
   listSessions,
   loadSession,
+  recoverDraft,
   repairedTranscript,
   saveSession,
   titleFrom,
@@ -22,7 +23,7 @@ import { ParallelCoordinator } from './parallel/coordinator.js'
 import { registerParallelTools } from './parallel/tools.js'
 import type { ParallelTask } from './parallel/types.js'
 import { lastUserText } from './parallel/context-snapshot.js'
-import { readPlan } from '../plugins/plan-goal/store.js'
+import { readPlan } from '../plugins/plan/store.js'
 import { resolveContentType } from '../local/attachments.js'
 import { toServerRow } from '../plugin/server-row.js'
 import {
@@ -38,6 +39,7 @@ import { estimateMessageTokens, estimateTokens } from '../agent/context.js'
 import {
   applyModelSummary,
   compressContextExtractively,
+  HARD_LIMIT_RATIO,
   modelCompressContext,
   recentStartForTokens,
   safeRecentStart,
@@ -229,6 +231,7 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
       thresholdTokens: thresholdTokens(),
       compressed: state.compressed,
       compressing: summaryActive(state),
+      blocking: false,
       enabled: compactionEnabled(),
       promptTokens,
       toolTokens,
@@ -266,6 +269,29 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
   }
 
   /**
+   * Is the request the run about to send already over the hard limit?
+   *
+   * Mirrors the runner's own guard (`tokenCount(messages) + overheadTokens`
+   * against `limit * hardLimitThreshold`) rather than the meter: the runner
+   * compares RAW estimates, so a calibrated number here would let a run fold a
+   * history this side still believed was summarizable. `state.history` does not
+   * carry the prompt yet — it is appended inside the run.
+   */
+  function overHardLimit(state: SessionState, prompt: string): boolean {
+    if (runtime.contextTokens <= 0) return false
+    const parts = overheadPartsFor(state)
+    const used =
+      parts.promptTokens +
+      parts.toolTokens +
+      estimateMessageTokens(state.history) +
+      estimateTokens(prompt)
+    const hardAt = Math.floor(
+      runtime.contextTokens * (runtime.hardLimitThreshold ?? HARD_LIMIT_RATIO),
+    )
+    return used > hardAt
+  }
+
+  /**
    * Start a background summary when the next prompt would cross the soft
    * threshold. Deliberately does NOT await: the current run keeps the full
    * history, and the next `run()` consumes the result.
@@ -275,6 +301,13 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     if (state.summaryTask || runtime.contextTokens <= 0) return
     const used = statsSnapshot(state).usedTokens + estimateTokens(prompt)
     if (used <= thresholdTokens()) return
+    // Over the soft threshold, but already over the HARD limit: that run folds
+    // its history synchronously before its first model call, and the fold
+    // invalidates whatever this call would start. Starting one anyway lit the
+    // "compressing" strip for a summary that could never land, and on a wire it
+    // was a request the same run killed milliseconds later. The hard limit's own
+    // escape hatch is the answer for that turn, not a summary it cannot use.
+    if (overHardLimit(state, prompt)) return
     const recentTokens = Math.max(1, Math.floor(thresholdTokens() * 0.2))
     const recentStart = safeRecentStart(
       state.history,
@@ -318,25 +351,37 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
   }
 
   /**
-   * Wait for a pending summary (bounded), apply it, or fall back to the
-   * synchronous extractive pass. Called at the start of the next run only.
+   * Wait for a pending summary, apply it, or fall back to the synchronous
+   * extractive pass. Called at the start of the next run only.
+   *
+   * Blocks until the summary resolves: the run cannot send a history that is
+   * still being folded. The wait ends early only when the run itself is
+   * aborted (`signal`) — the task is cancelled and nothing is applied. No
+   * timeout: a summary that takes two minutes still beats sending a context
+   * that is about to overflow, and the composer shows the wait meanwhile.
    */
-  async function consumeSummary(state: SessionState): Promise<void> {
+  async function consumeSummary(state: SessionState, signal?: AbortSignal): Promise<void> {
     const task = state.summaryTask
     if (!task) return
-    emitStats(state, { compressing: !task.failed, reason: 'threshold' })
-    let timedOut = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const timeout = new Promise<null>((resolve) => {
-      timer = setTimeout(() => {
-        timedOut = true
-        resolve(null)
-      }, 20_000)
+    emitStats(state, { compressing: !task.failed, blocking: !task.failed, reason: 'threshold' })
+    let onAbort: (() => void) | undefined
+    const cancelled = new Promise<null>((resolve) => {
+      if (!signal) return
+      if (signal.aborted) resolve(null)
+      else {
+        onAbort = () => resolve(null)
+        signal.addEventListener('abort', onAbort, { once: true })
+      }
     })
-    const result = await Promise.race([task.promise, timeout])
-    if (timer) clearTimeout(timer)
+    const result = await Promise.race([task.promise, cancelled])
+    if (onAbort) signal?.removeEventListener('abort', onAbort)
+    if (signal?.aborted) {
+      task.abort.abort()
+      if (state.summaryTask === task) state.summaryTask = null
+      emitStats(state, { compressing: false, blocking: false })
+      return
+    }
     if (state.summaryTask === task) state.summaryTask = null
-    if (timedOut) task.abort.abort()
 
     if (result && task.version === state.historyVersion) {
       const report = applyModelSummary(state.history, result.summary, {
@@ -352,6 +397,7 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
         emitStats(state, {
           compressed: true,
           compressing: false,
+          blocking: false,
           reason: 'summary-ready',
         })
         return
@@ -374,10 +420,11 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
       emitStats(state, {
         compressed: true,
         compressing: false,
+        blocking: false,
         reason: 'fallback',
       })
     } else {
-      emitStats(state, { compressing: false })
+      emitStats(state, { compressing: false, blocking: false })
     }
   }
 
@@ -894,8 +941,11 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     const metas = await listSessions(cfg.configDir).catch(() => [])
     for (const meta of metas) {
       if (meta.kind !== 'parallel' || !meta.parentId || states.has(meta.id)) continue
-      const file = await loadSession(cfg.configDir, meta.id).catch(() => null)
-      if (!file) continue
+      const loaded = await loadSession(cfg.configDir, meta.id).catch(() => null)
+      if (!loaded) continue
+      // A child killed mid-answer keeps the text it had written (same rule as a
+      // parent conversation: the draft becomes the answer so far).
+      const file = recoverDraft(loaded)
       const child = stateFor(states, meta.id, meta.createdAt)
       child.parentId = meta.parentId
       child.history = file.messages

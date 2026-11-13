@@ -2,6 +2,7 @@
 import type { ToolDefinition } from '@waw/shared-types'
 import { BUILTIN_PLUGIN_ID } from './builtin-ids'
 import { withActionDescription } from './tool-action-description'
+import { toolDescription } from './tool-guidance'
 import type { OpenAiTool, ToolRegistry } from './tool-registry'
 import { isReadImageToolName } from './session-tool-disables'
 import { layerLogger } from '../../shared/logger'
@@ -32,7 +33,7 @@ export function definitionToOpenAiTool(d: ToolDefinition): OpenAiTool {
     type: 'function',
     function: {
       name: d.name,
-      description: d.description,
+      description: toolDescription(d),
       parameters: withActionDescription(d.inputSchema),
     },
   }
@@ -221,6 +222,8 @@ export class RunToolSurface {
   detailFor(name: string): {
     name: string
     description?: string
+    /** 工具自带的使用规范；load_tools 的结果就是模型刚发现它时唯一的手册。 */
+    usage?: string
     pluginId?: string
     pluginName?: string
     inputSchema: ToolDefinition['inputSchema']
@@ -232,6 +235,7 @@ export class RunToolSurface {
     return {
       name: d.name,
       description: d.description,
+      ...(d.usage ? { usage: d.usage } : {}),
       pluginId: d.pluginId,
       pluginName: d.pluginName,
       inputSchema: d.inputSchema,

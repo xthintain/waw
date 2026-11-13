@@ -1,15 +1,72 @@
 import { describe, expect, it } from 'vitest'
+import { TASK_ROUTES } from '@waw/plan-core'
 import { buildSystemPrompt, RENDER_HINTS } from './system-prompt.js'
 import { annotate } from '../stream/annotate.js'
 import { shellTarget } from './shell-target.js'
 
 describe('buildSystemPrompt', () => {
+  it('tells the model to write standing preferences and lessons to memory', () => {
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(p).toContain('## 记忆（mem::*，必须使用）')
+    expect(p).toContain('mem::add_observations')
+    expect(p).toContain('用户明确强调')
+    expect(p).toContain('不要存密钥')
+    expect(p).toContain('mem::delete_observations')
+  })
+
+  it('hands waiting to the task mechanism instead of ending with prose', () => {
+    // A text-only “继续等待终态” round ends the run; nothing will re-open it.
+    // Waiting belongs to a task: start it and get woken, wait inside the tool,
+    // or — where background tasks are unavailable — poll inside one shell call.
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(p).toContain('等待外部结果不是收尾')
+    expect(p).toContain('不会触发下一轮')
+    expect(p).toContain('cmd::task action=start')
+    expect(p).toContain('cmd::task action=wait')
+    expect(p).toContain('自动通知并唤醒本会话')
+    expect(p).toContain('settled:false')
+    expect(p).toContain('sleep')
+  })
+
+  it('says long jobs belong in the background, not behind a big timeout', () => {
+    // The observed failure: 1791 shell calls, 2 backgrounded, models passing
+    // timeoutMs up to 30 minutes and calling it "giving the build time".
+    const p = buildSystemPrompt({ workspaceRoot: '/ws', desktop: true })
+    expect(p).toContain('长任务一律挂后台')
+    expect(p).toContain('background:true')
+    expect(p).toContain('timeoutMs 是前台等待上限')
+    expect(p).toContain('不要把 timeoutMs 当成给命令留的时间')
+    expect(p).toContain('不要连续 wait')
+  })
+
+  it('never asks the model for a self-reported end marker', () => {
+    // Turn completion is the provider's signal (`stop_reason` / `finish_reason`),
+    // not a token the model must remember to write.
+    for (const desktop of [true, false]) {
+      const p = buildSystemPrompt({ workspaceRoot: '/ws', desktop })
+      expect(p).not.toContain('本轮结束契约')
+      expect(p).not.toContain('$waw')
+      expect(p).not.toContain('waw:turn_end')
+    }
+  })
+
+  it('requires the project conventions and names the global fallback', () => {
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(p).toContain('## 项目约定（必须遵守）')
+    expect(p).toContain('AGENTS.md / CLAUDE.md')
+    expect(p).toContain('~/.claude/CLAUDE.md')
+    expect(p).toContain('更深目录 > 项目根 > 全局')
+  })
+
   it('mentions the workspace root and tool rules', () => {
     const p = buildSystemPrompt({ workspaceRoot: 'D:/ws' })
     expect(p).toContain('D:/ws')
     // The tool list is the request's own `tools[]`; the prompt points at it
     // rather than printing a second copy that goes stale per composition.
     expect(p).toContain('tools[]')
+    // Every tool's `usage` reaches the wire appended as 「用法：」; the prompt has
+    // to say so, or the model reads it as prose about the tool.
+    expect(p).toContain('用法：')
     expect(p).not.toContain('可用工具：')
   })
 
@@ -46,9 +103,16 @@ describe('buildSystemPrompt', () => {
     const p = buildSystemPrompt({ workspaceRoot: '/ws' })
     expect(p).toContain('正文结构')
     expect(p).toContain('结论先行')
-    expect(p).toContain('标题最多两级')
-    expect(p).toContain('一段一意')
-    expect(p).toContain('不要用 ASCII 箭头')
+    expect(p).toContain('只用两级标题')
+    expect(p).toContain('一层列表')
+    expect(p).toContain('段落之间空一行')
+    expect(p).toContain('不要用 ASCII 箭头画图')
+    // Actionable and checkable, not aesthetic: claims carry evidence, risks are
+    // never dropped for brevity.
+    expect(p).toContain('风险、假设与未验证项单独写')
+    // The old prose rules were replaced, not layered over: none may survive.
+    expect(p).not.toContain('一段一意')
+    expect(p).not.toContain('骨架：')
     // The terminal cannot draw tables, so the contract says so — ONCE. It used to
     // appear in both the render hints and the layout rules, which is two lines of
     // prompt saying one thing.
@@ -71,10 +135,17 @@ describe('buildSystemPrompt', () => {
     expect(cute).toContain('正文版式（当前：可爱）')
     expect(cute).toContain('表情')
 
-    // Shared invariants survive every style.
+    // Shared invariants survive every style, including the scope: a layout
+    // describes the final summary, not text emitted between tool calls.
     for (const p of [concise, pro, cute]) {
       expect(p).toContain('结论先行')
       expect(p).toContain('三要素')
+      expect(p).toContain('版式只作用于最终总结')
+      expect(p).toContain('版式只管语气与篇幅')
+      // Emoji policy is shared: off by default, the cute style is the scoped
+      // exception — it used to be duplicated in RENDER_HINTS.
+      expect(p).toContain('不用 emoji 做装饰')
+      expect(p).toContain('可爱：每节最多一个')
     }
   })
 
@@ -95,7 +166,6 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('weight')
     expect(p).toContain('quick')
     expect(p).toContain('waw-plan-frame')
-    expect(p).toContain('waw-plan-decompose')
     // Immediate advancement, not a batch at the end of the work.
     expect(p).toContain('立刻 cmd::plan::update_todo')
     // The method must survive a composition with the plan module switched off.
@@ -127,6 +197,13 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('feature/standard')
     expect(p).toContain('quick')
     expect(p).toContain('deep')
+    // Rendered from the core table, not maintained beside it: every route row
+    // reaches the prompt. A hand-written copy is how the router and
+    // `playbookForPlan` came to disagree.
+    for (const route of TASK_ROUTES) {
+      expect(p, route.id).toContain(route.intent)
+      expect(p, route.id).toContain(route.playbook)
+    }
   })
 
   it('points at the plugin and skill entry points without pasting their catalogues', () => {
@@ -143,7 +220,19 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('用户要求')
     expect(p).toContain('干了什么')
     expect(p).toContain('对话总结')
-    expect(p).toContain('不要输出正文')
+    // One assistant message is either tools-only or the final summary, never
+    // both — the rule a live "status report" between tool calls violates.
+    expect(p).toContain('只含 tool call、不含正文')
+    expect(p).toContain('最终总结、不含 tool call')
+    expect(p).toContain('不得两者同时出现')
+    // Findings count as mid-run narration too: discovering the root cause is
+    // not a license to start reporting before the work is done.
+    expect(p).toContain('刚发现的根因')
+    expect(p).toContain('下文「正文结构」「正文版式」只作用于这一段')
+    // A claim without a command/file:line/log is a hypothesis, and must be
+    // labelled as such rather than smoothed into the summary.
+    expect(p).toContain('结论要能核对')
+    expect(p).toContain('「未验证」')
     expect(p).toContain('改动文件清单由系统')
   })
 })
@@ -202,9 +291,8 @@ describe('render hints ↔ annotate contract', () => {
     // The limits are what stop the decoration from burying the answer.
     expect(text).toContain('一次回答最多一个提醒块')
     expect(text).toContain('一次最多一根')
-    expect(text).toContain('不要嵌套')
-    expect(text).toContain('默认不用 emoji 做装饰')
-    // The one exception is scoped to the cute layout, not a free pass.
-    expect(text).toContain('可爱版式允许每节最多一个')
+    // Structure/emoji limits live in BODY_LAYOUT_RULES and the style layer;
+    // keeping a second copy here was the duplication this test used to pin.
+    expect(text).toContain('工具行图标由界面按工具类别自动生成')
   })
 })

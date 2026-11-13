@@ -15,7 +15,8 @@ import {
 import { buildAgentsMdReminderForWorkspace } from '../agents/agents-md'
 import { presentArtifactStore } from '../business/tools/present-artifact.store'
 import type { LlmMessage } from '../business/llm-provider'
-import { log, type AgentGateway, type AuthedSocket } from './agent.gateway'
+import { log, type AuthedSocket } from './agent-gateway-shared'
+import type { AgentGateway } from './agent.gateway'
 
 export async function handleResume(
   svc: AgentGateway,

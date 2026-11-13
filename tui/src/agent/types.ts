@@ -26,6 +26,28 @@ export interface ToolDefinition {
    * today; the field exists so the next one does not need a protocol change.
    */
   backgroundable?: boolean
+  /**
+   * Which machine this tool's effects belong on.
+   *
+   * `workspace` means "the machine that holds the conversation's workspace": a
+   * remote-bound session must execute it through the remote agent, never here.
+   * The default is `host` — a tool that touches session state, the LLM hub, the
+   * plugin store or the user's own browser is not made remote-safe by accident.
+   *
+   * This is the declaration the router reads. Before it existed, remote support
+   * was a hardcoded name set inside one desktop plugin, so a new fs-like tool
+   * ran on the WRONG MACHINE without anyone noticing.
+   */
+  scope?: 'host' | 'workspace'
+  /**
+   * The handler itself knows how to reach a bound remote workspace.
+   *
+   * `scope: 'workspace'` normally means "the router executes this through an
+   * adapter". A handler that owns that routing (shell policy/approval, a task
+   * that delegates to shell, spec IO) declares this instead, so the router
+   * leaves the call alone while availability still follows the transport.
+   */
+  remoteHandler?: true
 }
 
 /** One file this run wrote: display path plus counted line delta. */
@@ -134,6 +156,15 @@ export interface TurnSnapshot {
   messages: LlmMessage[]
   blocks: StreamBlock[]
   title: string
+  /**
+   * Text the current round has streamed but not yet committed.
+   *
+   * The runner holds body text until the round's tool-call set is known, so a
+   * checkpoint taken mid-answer had none of it and a killed host lost everything
+   * written so far. Carried here (never inside `blocks`: a transcript must only
+   * hold confirmed lines) so the session file can keep it as a draft.
+   */
+  pendingText?: string
 }
 
 /** Per-run active-work accounting, measured by the runner and folded into the

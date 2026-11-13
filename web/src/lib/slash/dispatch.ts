@@ -3,7 +3,6 @@ import {
   btwExpanded,
   goalInstruction,
   loopScheduleInstruction,
-  loopUsageMessage,
   mcpInvokeInstruction,
   pluginInvokeInstruction,
   skillInvokeInstruction,
@@ -243,8 +242,9 @@ function dispatchPlan(args: string, ctx: DispatchContext): SlashDispatchResult {
 
 function dispatchLoop(args: string): SlashDispatchResult {
   const trimmed = args.trim()
-  if (!trimmed) {
-    return { kind: 'error', message: loopUsageMessage() }
+  // 裸 `/loop` 和 `/loop list` 是「看任务」：任务列表有自己的面板，不占一轮模型。
+  if (!trimmed || trimmed.toLowerCase() === 'list') {
+    return { kind: 'schedules' }
   }
   log.info('loop expand', { args: trimmed.slice(0, 80) })
   return {

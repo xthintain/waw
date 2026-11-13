@@ -19,7 +19,8 @@
 import type { BundledPlugin } from '../../plugin/bundled.js'
 import type { ContinuationDecision, ContinuationInput } from '../../agent/pipelines.js'
 import { decidePursuit } from './decide.js'
-import { readGoal, readPlan, writeGoal } from '../plan-goal/store.js'
+import { readGoal, writeGoal } from '../goal/store.js'
+import { readPlan } from '../plan/store.js'
 
 const PURSUIT_MODULE_ID = 'pursuit'
 
@@ -34,6 +35,10 @@ export const pursuitPlugin: BundledPlugin = {
       owns: { pipelines: ['continuation'] },
     })
     const workspaceRoot = host.paths.workspaceRoot
+    // Prose-only corrections per session. Pursuit-specific state, so it lives
+    // here rather than on the generic runner: the runner counts nudges and work,
+    // not "how many times this plan was told to stop narrating".
+    const idleRetries = new Map<string, number>()
     const inserted = api.modules.insertStage('continuation', {
       id: PURSUIT_MODULE_ID,
       stage: async (
@@ -41,12 +46,17 @@ export const pursuitPlugin: BundledPlugin = {
         next: (i: ContinuationInput) => ContinuationDecision | Promise<ContinuationDecision>,
       ): Promise<ContinuationDecision> => {
         if (!api.modules.isEnabled(PURSUIT_MODULE_ID)) return next(input)
+        const sessionKey = input.sessionId ?? ''
         // The nudge answers a model that STOPPED. A round that ran tools (or has
         // interjections waiting) is still working, and the runner continues it on
         // its own — web makes the same decision once per completed turn. Doing it
         // every round injected 49 nudges into one goal session, burned the
         // 30-round ceiling in minutes and left the capsule reading "异常暂停".
-        if (input.toolCalls > 0 || input.queued) return next(input)
+        if (input.toolCalls > 0 || input.queued) {
+          // Work happened (or the user spoke): the prose-only streak is over.
+          idleRetries.delete(sessionKey)
+          return next(input)
+        }
         const [goal, plan] = await Promise.all([
           readGoal(workspaceRoot, input.sessionId),
           readPlan(workspaceRoot, input.sessionId),
@@ -59,6 +69,7 @@ export const pursuitPlugin: BundledPlugin = {
           plan,
           iteration,
           roundToolCalls: input.iterationToolCalls ?? input.toolCalls,
+          idleRetries: idleRetries.get(sessionKey) ?? 0,
         })
         if (step.kind === 'goal') {
           // Persist BEFORE asking for another round: a crash between the two
@@ -71,12 +82,24 @@ export const pursuitPlugin: BundledPlugin = {
             { type: 'goal_iteration', iteration: step.goal.iterationCount },
             input.sessionId,
           )
-          return { continue: true, inject: step.prompt }
+          return { continue: true, inject: step.prompt, source: 'goal' }
         }
-        if (step.kind === 'plan') return { continue: true, inject: step.prompt }
+        if (step.kind === 'plan' || step.kind === 'plan_close') {
+          if (step.kind === 'plan' && step.retry) {
+            idleRetries.set(sessionKey, (idleRetries.get(sessionKey) ?? 0) + 1)
+          } else {
+            idleRetries.delete(sessionKey)
+          }
+          return { continue: true, inject: step.prompt, source: 'plan' }
+        }
         // No pursuit: let the rest of the chain keep its ordinary stop rule
-        // (queued interjections and tool work still continue the run).
-        return next(input)
+        // (queued interjections and tool work still continue the run). Only when
+        // it too says stop do we attach the reason a live plan went quiet.
+        const downstream = await next(input)
+        if (step.notice && !downstream.continue && !downstream.inject) {
+          return { ...downstream, notice: step.notice }
+        }
+        return downstream
       },
     })
     if (!inserted.ok) {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { InMemoryConversationMemory } from '../src/business/conversation-memory'
 import {
   buildGoalAuditPrompt,
+  buildGoalClarifyPrompt,
   buildGoalContinuePrompt,
   GOAL_CONTINUE_NUDGE,
   SessionGoalService,
@@ -69,6 +70,14 @@ describe('session-goal', () => {
         aborted: false,
       }).continue,
     ).toBe(true)
+  })
+
+  it('澄清 prompt 不指派子 agent 向用户提问', () => {
+    const prompt = buildGoalClarifyPrompt('ship feature')
+    // A nested run has no human channel (ask_human is denied), so the parent
+    // must own the question instead of delegating it.
+    expect(prompt).toContain('misc::ask_human 在子代理中不可用')
+    expect(prompt).toContain('由你在主对话调用 misc::ask_human')
   })
 
   it('clarifying 不走追求轮询', () => {

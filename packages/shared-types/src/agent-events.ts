@@ -7,6 +7,7 @@ import type { CallToolResult } from './tools.js'
 import type {
   PlanHitlAction,
   PlanTodoStatus,
+  PlanWeight,
   SessionAssistantBlock,
   SessionGoal,
   SessionMessage,
@@ -56,13 +57,37 @@ export type AgentStreamEvent =
       sessionId: string
       requestId?: string
     }
-  | { type: 'done'; requestId: string }
+  /**
+   * The run ended. `reason` is the wire's own stop reason (`end_turn`, `stop`,
+   * `completed`, `max_tokens`, `eof`, …) when the provider sent one — the UI can
+   * show why without parsing logs.
+   */
+  | { type: 'done'; requestId: string; reason?: string }
   | { type: 'error'; message: string; requestId: string }
   | {
       type: 'interrupted'
       requestId: string
       sessionId: string
       reason: 'user_interrupt' | 'disconnect' | 'client_abort' | 'regenerate'
+    }
+  /**
+   * 运行期提示：机制主动停下、用户需要知道的状况（例如计划未完成但模型连续
+   * 只输出文字）。不是模型输出，前端按 system 气泡展示，不进入会话持久化。
+   */
+  | { type: 'notice'; sessionId: string; requestId?: string; message: string }
+  /**
+   * 本轮模型请求失败、即将原样重发：客户端要撤掉失败那次已经流出去的内容，
+   * 否则重试的输出会接在半截答案后面。按字符数回撤，因为 token 已逐字推送、
+   * 服务端无法替客户端重画整条消息。
+   */
+  | {
+      type: 'retract'
+      requestId: string
+      sessionId?: string
+      /** 本轮到目前已推送的正文长度（撤掉末尾这些字符）。 */
+      dropTextChars?: number
+      /** 本轮到目前已推送的思考长度。 */
+      dropThinkingChars?: number
     }
   | {
       type: 'memory_sync'
@@ -121,6 +146,10 @@ export type AgentStreamEvent =
       compressed: boolean
       /** 异步上下文压缩进行中（模型压缩尚未完成） */
       compressing?: boolean
+      /** 本轮对话正停在压缩上等它完成（阻塞式：压缩完成即自动继续） */
+      blocking?: boolean
+      /** 本次刷新的触发源：软阈值（下一轮消息前）/ 硬上限（run 内阻塞压缩） */
+      reason?: 'threshold' | 'hard-limit'
     }
   | {
       type: 'run_timing'
@@ -193,6 +222,14 @@ export type AgentControlMessage =
       type: 'run'
       agentId: string
       input: string
+      /**
+       * 用户实际输入的一行（斜杠命令展开前）。
+       *
+       * `input` 可能是程序展开的整页指令（`/init`、`/btw` 等）；落 UI 消息与
+       * 历史时必须用这一行，否则重连后聊天里会出现用户从未写过的长文。
+       * 省略时与 `input` 相同。
+       */
+      displayText?: string
       sessionId: string
       /** Hub 模型条目 id；省略则用当前 active 模型 */
       modelId?: string
@@ -261,6 +298,8 @@ export type AgentControlMessage =
       objective?: string
       /** create 时可选：project | feature | problem */
       kind?: SessionPlanKind
+      /** create 时可选：quick | standard | deep（缺省 standard） */
+      weight?: PlanWeight
       title?: string
       /** update_todo / delete_todo */
       todoId?: string

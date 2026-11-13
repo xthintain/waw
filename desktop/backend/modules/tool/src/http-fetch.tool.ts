@@ -1,7 +1,7 @@
 // http_fetch：统一经 runShell 调用 curl（与 shell_exec / browser_use 同执行底层）。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
 import { runShell, shellQuote } from '@desktop/shared/run-shell'
-import type { ToolHandler } from './tool-registry'
+import type { ToolHandler } from '@desktop/shared/tools/tool-registry'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('http-fetch', 'tool', 'basic')

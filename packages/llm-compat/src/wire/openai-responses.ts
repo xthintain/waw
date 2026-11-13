@@ -1,7 +1,8 @@
 import { buildAuthHeaders } from '../auth'
 import { buildUpstreamUrl } from '../endpoint'
+import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { captureSseResponse } from '../debug/sse-capture'
-import { MAX_OUTPUT_TOKENS, httpErrorBodyText } from '../limits'
+import { httpErrorBodyText } from '../limits'
 import { applyReasoningToBody } from '../reasoning'
 import { applySamplingToBody } from '../sampling'
 import type { LlmStreamItem, LlmWireAdapter, LlmWireContext } from '../types'
@@ -93,8 +94,12 @@ export async function* parseResponsesSse(
   const emitted = new Set<string>()
   let streamedText = false
   let streamedThinking = false
-  /** Set when the upstream stops because the output budget ran out. */
-  let truncation: Error | null = null
+  /** Set when `response.incomplete` says why the response was cut. */
+  let incompleteReason: string | undefined
+  /** The provider's own status / incomplete reason, for the ledger's `finish` item. */
+  let stopReason: string | undefined
+  /** The protocol's own completion event, for the ledger's `finish` item. */
+  let sawTerminal = false
 
   const emitTool = function* (acc: ToolCallAcc): Generator<LlmStreamItem> {
     if (!acc.callId || !acc.name || emitted.has(acc.callId)) return
@@ -211,19 +216,37 @@ export async function* parseResponsesSse(
     }
 
     if (type === 'response.incomplete') {
+      // The protocol did terminate — it just says the answer was cut. Carrying
+      // the reason on the finish item lets the run loop decide whether to
+      // resume; throwing here made a resumable truncation look like a failure.
       const response = (json.response ?? json) as Record<string, unknown>
       const details = (response.incomplete_details ?? json.incomplete_details) as
         { reason?: string } | undefined
-      const reason = details?.reason ?? 'unknown'
-      truncation =
-        reason === 'max_output_tokens'
-          ? new Error(`模型输出达到 max_output_tokens 上限（${MAX_OUTPUT_TOKENS}），本轮回答被截断`)
-          : new Error(`模型响应不完整（${reason}）`)
+      const reason = details?.reason ?? 'incomplete'
+      incompleteReason = reason === 'max_output_tokens' ? 'max_tokens' : reason
+      sawTerminal = true
       return
     }
 
     if (type === 'response.completed' || type === 'response.done') {
+      sawTerminal = true
       const response = json.response as Record<string, unknown> | undefined
+      // Some gateways report an incomplete response only here (`status:
+      // "incomplete"` + `incomplete_details`), never emitting `response.incomplete`.
+      const status =
+        typeof response?.status === 'string'
+          ? response.status
+          : typeof json.status === 'string'
+            ? json.status
+            : undefined
+      const details = (response?.incomplete_details ?? json.incomplete_details) as
+        { reason?: string } | undefined
+      if (status === 'incomplete') {
+        const reason = details?.reason ?? 'incomplete'
+        incompleteReason = reason === 'max_output_tokens' ? 'max_tokens' : reason
+      } else if (status && status !== 'completed') {
+        stopReason = status
+      }
       const output = (response?.output ?? json.output) as unknown[] | undefined
       if (!Array.isArray(output)) return
       for (const item of output) {
@@ -286,13 +309,35 @@ export async function* parseResponsesSse(
       }
     }
 
-    // The upstream flagged an incomplete response: do not flush partially
-    // accumulated tool calls, and do not let the caller mistake this for a
-    // normal end-of-turn (that is what looked like a silent pause).
-    if (truncation) throw truncation
-
-    for (const acc of tools.values()) {
-      yield* emitTool(acc)
+    // A half-written call must never reach an executor. Dropping it (rather
+    // than throwing) is recoverable: the finish item says the round is
+    // incomplete, and the run loop discards its calls and asks again.
+    let droppedIncomplete = false
+    if (!incompleteReason) {
+      for (const acc of tools.values()) {
+        if (emitted.has(acc.callId)) continue
+        let complete = Boolean(acc.callId && acc.name)
+        if (complete) {
+          try {
+            JSON.parse(acc.args || '{}')
+          } catch {
+            complete = false
+          }
+        }
+        if (!complete) {
+          droppedIncomplete = true
+          continue
+        }
+        yield* emitTool(acc)
+      }
+    }
+    const reason = droppedIncomplete
+      ? INCOMPLETE_TOOL_CALL_REASON
+      : (incompleteReason ?? stopReason)
+    yield {
+      type: 'finish',
+      end: sawTerminal ? 'completed' : 'eof',
+      ...(reason ? { stopReason: reason } : {}),
     }
   } finally {
     releaseReader(reader)

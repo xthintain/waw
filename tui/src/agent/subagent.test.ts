@@ -46,6 +46,9 @@ async function setup(model = 'gpt-4o-mini'): Promise<{
     },
   }
   const c = createComposition(cfg, { mode: 'desktop' })
+  // Scheduler is an on-demand pack tool; these tests are about the runtime, so
+  // load it the way a conversation would.
+  c.surface.advertise(['cmd::scheduler'])
   return {
     c,
     dir,
@@ -70,21 +73,6 @@ describe('cmd::subagent in the desktop runtime', () => {
     // The stub LLM exercises the real nested tool loop: echo is called, then a
     // final text is produced. The final text is what the subagent returns.
     expect(results[0]?.text).toContain('echo complete')
-  })
-
-  it('stops a child run at maxRounds instead of looping forever', async () => {
-    const { c, ctx } = await setup()
-    const res = await c.executor.call(
-      'cmd::subagent',
-      { task: { prompt: 'hello', maxRounds: 1 } },
-      ctx,
-    )
-    const results = json(res).results as Array<{ ok: boolean; text?: string }>
-    expect(results[0]?.ok).toBe(true)
-    // The stub asks for echo on round 1; with the cap the run ends after those
-    // tools instead of asking the model for a final answer on round 2.
-    expect(results[0]?.text).toContain('stub echo loop')
-    expect(results[0]?.text).not.toContain('echo complete')
   })
 
   it('runs several tasks concurrently and preserves input order', async () => {

@@ -1,8 +1,8 @@
 // shell::set_proxy：设置/清除工作区级 shell 代理。设置后所有 shell::exec / shell::register 命令自动注入代理环境变量；传空 url 清除。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
 import type { WorkspaceSettingsService } from '@desktop/settings/workspace-settings.service'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('shell-proxy', 'tool', 'basic')

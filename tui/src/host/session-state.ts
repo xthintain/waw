@@ -16,16 +16,19 @@
  * are a snapshot, not something that happened.
  */
 import type { AgentEvent } from '../feed/events.js'
-import { listGoals, listPlans } from '../plugins/plan-goal/store.js'
+import { listGoals } from '../plugins/goal/store.js'
+import { listPlans } from '../plugins/plan/store.js'
 import { listReportFiles } from '../report/store.js'
 import { displayOrder } from '../report/service.js'
+import { listSuggestions } from '../suggest/store.js'
 
 /** One frame per persisted plan, goal and report block, addressed to its session. */
 export async function sessionStateFrames(workspaceRoot: string): Promise<AgentEvent[]> {
-  const [plans, goals, reports] = await Promise.all([
+  const [plans, goals, reports, suggestions] = await Promise.all([
     listPlans(workspaceRoot),
     listGoals(workspaceRoot),
     listReportFiles(workspaceRoot),
+    listSuggestions(workspaceRoot),
   ])
   const frames: AgentEvent[] = []
   for (const plan of plans) {
@@ -40,6 +43,12 @@ export async function sessionStateFrames(workspaceRoot: string): Promise<AgentEv
     for (const report of displayOrder(row.reports)) {
       frames.push({ type: 'report_updated', sessionId: row.sessionId, report })
     }
+  }
+  // The end-of-turn choices are one slot per conversation, replaced on every
+  // new turn and cleared when the user replies — so a snapshot carries at most
+  // one frame each, and the client keeps the last one it saw.
+  for (const row of suggestions) {
+    frames.push({ type: 'suggestions', sessionId: row.sessionId, suggestion: row.suggestion })
   }
   return frames
 }

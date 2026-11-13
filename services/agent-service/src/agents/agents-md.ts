@@ -1,5 +1,6 @@
 // 工作区 AGENTS.md / CLAUDE.md 发现与 Grok 式 post-compact 重注入格式。
 import { existsSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { layerLogger } from '../shared/logger'
 
@@ -9,6 +10,18 @@ export interface AgentConfigFile {
   fileName: string
   filePath: string
   content: string
+  /** 项目内没有约定文件时读到的用户全局规则（`~/AGENTS.md`、`~/.claude/CLAUDE.md`）。 */
+  global?: boolean
+}
+
+/**
+ * 用户全局约定文件：只有项目（含父链）一个都没有时才作为回退。
+ *
+ * `~/AGENTS.md` 是跨 agent 的约定位置，`~/.claude/CLAUDE.md` 是本机 Claude Code
+ * 的规则。项目自己的文件永远优先——全局规则可能是为另一个仓库写的。
+ */
+export function globalAgentFiles(): string[] {
+  return [join(homedir(), 'AGENTS.md'), join(homedir(), '.claude', 'CLAUDE.md')]
 }
 
 /** 对齐 grok CompatConfig::agent_filenames（常用项；不含全量 vendor 扫描）。 */
@@ -49,14 +62,42 @@ function collectNamedFilesInDir(dir: string): AgentConfigFile[] {
   return out
 }
 
+function readGlobalFiles(paths: readonly string[]): AgentConfigFile[] {
+  const out: AgentConfigFile[] = []
+  for (const filePath of paths) {
+    if (!existsSync(filePath)) continue
+    try {
+      if (!statSync(filePath).isFile()) continue
+      let content = readFileSync(filePath, 'utf8')
+      if (content.length > MAX_FILE_CHARS) {
+        content = `${content.slice(0, MAX_FILE_CHARS)}\n…[截断]`
+      }
+      out.push({
+        fileName: filePath.split(/[\\/]/).pop() ?? filePath,
+        filePath: resolve(filePath),
+        content,
+        global: true,
+      })
+    } catch {
+      /* ignore unreadable */
+    }
+  }
+  return out
+}
+
 /**
  * 从 workspaceRoot 向上收集项目指令文件，再按「根 → 当前目录」排序
  *（更深路径排在后面，冲突时更深优先 —— 对齐 Grok 文案）。
  */
-export function loadAgentsMdFiles(workspaceRoot: string): AgentConfigFile[] {
+export function loadAgentsMdFiles(
+  workspaceRoot: string,
+  globalFiles: readonly string[] = globalAgentFiles(),
+): AgentConfigFile[] {
   log.debug({ workspaceRoot }, 'load agents md start')
   const root = resolve(workspaceRoot)
-  if (!existsSync(root)) return []
+  if (!existsSync(root)) {
+    return readGlobalFiles(globalFiles)
+  }
 
   const chain: string[] = []
   let cur = root
@@ -93,6 +134,15 @@ export function loadAgentsMdFiles(workspaceRoot: string): AgentConfigFile[] {
       files.push(f)
     }
   }
+  if (files.length === 0) {
+    // 「项目里没有就读全局」是一条规则：项目（含父链）一个约定文件都没有时，
+    // 回退到用户全局约定，而不是让模型在无规则状态下开工。
+    const global = readGlobalFiles(globalFiles)
+    if (global.length > 0) {
+      log.debug({ workspaceRoot, count: global.length }, 'agents md fell back to global files')
+      return global
+    }
+  }
   log.debug({ workspaceRoot, count: files.length, totalChars: total }, 'load agents md done')
   return files
 }
@@ -110,7 +160,8 @@ export function formatAgentsMdReminder(configs: AgentConfigFile[]): string | nul
   ]
 
   for (const config of configs) {
-    parts.push(`\n## From: ${neutralizeReminderTags(config.filePath)}`)
+    const origin = config.global ? '（全局回退：项目内没有 AGENTS.md / CLAUDE.md）' : ''
+    parts.push(`\n## From: ${neutralizeReminderTags(config.filePath)}${origin}`)
     parts.push(neutralizeReminderTags(config.content))
   }
 
@@ -122,6 +173,9 @@ export function formatAgentsMdReminder(configs: AgentConfigFile[]): string | nul
 }
 
 /** workspaceRoot → 可注入的 project_instructions 文本（或 null） */
-export function buildAgentsMdReminderForWorkspace(workspaceRoot: string): string | null {
-  return formatAgentsMdReminder(loadAgentsMdFiles(workspaceRoot))
+export function buildAgentsMdReminderForWorkspace(
+  workspaceRoot: string,
+  globalFiles: readonly string[] = globalAgentFiles(),
+): string | null {
+  return formatAgentsMdReminder(loadAgentsMdFiles(workspaceRoot, globalFiles))
 }

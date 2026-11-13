@@ -42,6 +42,7 @@ import { emptySession, stepsForDraft } from '../fixtures'
 import { playSteps } from '../play'
 import { dispatchSlash } from '../slash/dispatch'
 import { formatGoalStatusMessage, readGoal } from '../slash/goal-store'
+import { attachErrorMessage } from '../lib/attach-error'
 import { hostSlashResources } from '../slash/live-resources'
 import { parseInvocation } from '../slash/parse'
 import { formatPlanStatusMessage, readPlan } from '../slash/plan-store'
@@ -53,6 +54,7 @@ import type { DesktopPlugin } from '../plugin/types'
 import type { AppState, MessageAttachment, Mode, Project, Session, Step } from '../types'
 import type { Action } from './actions'
 import { HISTORY_PAGE, HISTORY_PREWARM_PAGES, sessionOwnsRun } from './state'
+import { contextStatsAction } from './context-stats'
 
 export type DesktopApi = {
   state: AppState
@@ -149,7 +151,10 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
    * none, and a turn started without one would run in the host's start
    * directory — another project.
    */
-  const bindWorkspace = async (liveId: string, sourceId: string): Promise<void> => {
+  const bindWorkspace = async (
+    liveId: string,
+    sourceId: string,
+  ): Promise<{ ok: true } | { ok: false; message: string }> => {
     const projectIdForWs =
       state.sessions.find((item) => item.id === liveId)?.projectId ??
       state.sessions.find((item) => item.id === sourceId)?.projectId
@@ -158,11 +163,22 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
     // included. A project with no location (the default one) means "whatever
     // the host is configured for" and clears this conversation's binding.
     const location = bound?.location?.trim() || null
-    if (location && !(await tuiSetWorkspace(liveId, location))) {
-      // The directory is gone or unreachable. Falling back to the default is
-      // the only honest option left, but leaving the previous project's root
-      // bound would run the turn in a third, unrelated directory.
+    if (!location) {
       await tuiSetWorkspace(liveId, null)
+      return { ok: true }
+    }
+    const result = await tuiSetWorkspace(liveId, location)
+    if (result.ok) return { ok: true }
+    // The directory is gone or unreachable. Clear the binding (running in the
+    // host's cwd is bad, but running in a *third* project's root is worse) and
+    // refuse the turn: silently sending it somewhere else is not recoverable
+    // from the transcript.
+    await tuiSetWorkspace(liveId, null)
+    return {
+      ok: false,
+      message: result.message
+        ? `无法绑定工作区 ${location}：${result.message}`
+        : `无法绑定工作区 ${location}（目录不存在或不可访问）`,
     }
   }
 
@@ -206,20 +222,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
         ok: boolean
         contextStats: TuiContextStats | null
       } = existing?.bodyLoaded ? { ok: true, contextStats: null } : await tuiResumePeek(sessionId)
-      if (resumed.contextStats) {
-        dispatch({
-          type: 'context-stats',
-          sessionId,
-          stats: {
-            usedTokens: resumed.contextStats.usedTokens,
-            limitTokens: resumed.contextStats.limitTokens,
-            thresholdTokens: resumed.contextStats.thresholdTokens,
-            compressed: resumed.contextStats.compressed,
-            compressing: resumed.contextStats.compressing,
-            enabled: resumed.contextStats.enabled,
-          },
-        })
-      }
+      const peekedStats = contextStatsAction(sessionId, resumed.contextStats)
+      if (peekedStats) dispatch(peekedStats)
       if (!resumed.ok) {
         const projectId =
           state.sessions.find((item) => item.id === sessionId)?.projectId ?? session.projectId
@@ -235,7 +239,17 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
           }
         }
       }
-      await bindWorkspace(liveId, sessionId)
+      const boundWorkspace = await bindWorkspace(liveId, sessionId)
+      if (!boundWorkspace.ok) {
+        dispatch({ type: 'running', running: false, sessionId: liveId })
+        dispatch({ type: 'run-phase', phase: null, sessionId: liveId })
+        dispatch({
+          type: 'assistant-text-append',
+          sessionId: liveId,
+          text: `\n\n（${boundWorkspace.message}。本轮未发送）`,
+        })
+        return
+      }
       // The conversation's model must reach the host before the run starts:
       // the automatic push is fire-and-forget and would race the request.
       const boundModel =
@@ -274,10 +288,23 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
         dispatch({
           type: 'assistant-text-append',
           sessionId: liveId,
-          text: '\n\n（TUI host 未响应，请确认 `pnpm --filter @waw/tui host` 已启动）',
+          text: ran.busy
+            ? '\n\n（该会话还有上一轮在运行，消息未发送）'
+            : '\n\n（TUI host 未响应，请确认 `pnpm --filter @waw/tui host` 已启动）',
         })
       }
-    })()
+    })().catch((err) => {
+      // Anything thrown between the optimistic bubbles and the run (a model
+      // sync, a host that answers oddly) used to leave the chat "生成中" for
+      // good, because nothing settled it.
+      dispatch({ type: 'running', running: false, sessionId })
+      dispatch({ type: 'run-phase', phase: null, sessionId })
+      dispatch({
+        type: 'assistant-text-append',
+        sessionId,
+        text: `\n\n（发送失败：${err instanceof Error ? err.message : String(err)}）`,
+      })
+    })
   }
 
   const replyLocal = (sessionId: string, userText: string, message: string) => {
@@ -356,7 +383,17 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
         await syncActiveReasoningToHost(reasoningForSession(sessionId), sessionId)
         // A regenerate starts a fresh run on the host, which needs the project
         // binding just as much as a typed turn does.
-        await bindWorkspace(sessionId, sessionId)
+        const boundWorkspace = await bindWorkspace(sessionId, sessionId)
+        if (!boundWorkspace.ok) {
+          dispatch({ type: 'running', running: false, sessionId })
+          dispatch({ type: 'run-phase', phase: null, sessionId })
+          dispatch({
+            type: 'assistant-text-append',
+            sessionId,
+            text: `\n\n（${boundWorkspace.message}。本轮未发送）`,
+          })
+          return
+        }
         const res = await tuiRegenerate(sessionId, runTargetFor(sessionId))
         if (!res.ok) {
           // Scoped to THIS conversation: an unscoped `running: false` clears
@@ -377,7 +414,7 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
       const sessionId = session.id
       const uploaded = await tuiUploadAttachment(file, file.name)
       if (!uploaded.ok || !uploaded.attachment) {
-        return { ok: false, message: uploaded.message ?? '上传失败' }
+        return { ok: false, message: attachErrorMessage(file, uploaded) }
       }
       const stored = uploaded.attachment
       dispatch({
@@ -465,7 +502,14 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
         }
         const tui = dispatchTuiSlash(inv.command, inv.args, { live })
         if (tui) {
-          if (tui.kind === 'error' || tui.kind === 'help' || tui.kind === 'handled') {
+          if (tui.kind === 'help') {
+            // The list is a panel: the transcript keeps `/help` and nothing else.
+            dispatch({ type: 'draft', sessionId: session.id, draft: '' })
+            dispatch({ type: 'user', sessionId: session.id, id: crypto.randomUUID(), text })
+            dispatch({ type: 'dialog', dialog: 'help' })
+            return
+          }
+          if (tui.kind === 'error' || tui.kind === 'handled') {
             replyLocal(session.id, text, tui.message)
             return
           }
@@ -700,20 +744,8 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
               return
             }
             void tuiResume(resumeId).then((loaded) => {
-              if (loaded.contextStats) {
-                dispatch({
-                  type: 'context-stats',
-                  sessionId: resumeId,
-                  stats: {
-                    usedTokens: loaded.contextStats.usedTokens,
-                    limitTokens: loaded.contextStats.limitTokens,
-                    thresholdTokens: loaded.contextStats.thresholdTokens,
-                    compressed: loaded.contextStats.compressed,
-                    compressing: loaded.contextStats.compressing,
-                    enabled: loaded.contextStats.enabled,
-                  },
-                })
-              }
+              const resumedStats = contextStatsAction(resumeId, loaded.contextStats)
+              if (resumedStats) dispatch(resumedStats)
               if (!loaded.ok || !loaded.blocks) {
                 replyLocal(session.id, text, loaded.message || `未找到会话 ${resumeId}`)
                 return

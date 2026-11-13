@@ -1,8 +1,10 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { detectActiveTrigger } from '../slash/parse'
+import { takePickedFiles } from '../lib/picked-files'
 import { UiSlot } from '../plugin/UiSlot'
 import { sessionOwnsRun, useDesktop } from '../store'
 import { AttachmentChips } from './AttachmentChips'
+import { ContextCompactingStrip } from './ContextCompactingStrip'
 import { ModelPicker } from './ModelPicker'
 import { ReasoningPicker } from './ReasoningPicker'
 import { SlashSuggest } from './SlashSuggest'
@@ -203,11 +205,12 @@ export const Composer = memo(function Composer() {
           multiple
           hidden
           onChange={(event) => {
-            const files = event.currentTarget.files
-            event.currentTarget.value = ''
-            if (files && files.length > 0) void uploadFiles(files)
+            // Copy first, then reset: `files` is live and `value = ''` empties it.
+            const files = takePickedFiles(event.currentTarget)
+            if (files.length > 0) void uploadFiles(files)
           }}
         />
+        <ContextCompactingStrip />
         <UiSlot id="chat.composer.ask">
           <div className="ask-wrap">
             <UiSlot id="chat.slash-suggest">

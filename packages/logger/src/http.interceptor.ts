@@ -8,7 +8,8 @@ import {
 } from '@nestjs/common'
 import { type FastifyReply, type FastifyRequest } from 'fastify'
 import { Observable, tap } from 'rxjs'
-import { createLogger, isLayerEnabled, detailFor } from '@waw/logger'
+// 从核心模块直接取（不经包入口），避免 index ↔ interceptor 的循环依赖。
+import { createLogger, isLayerEnabled, detailFor } from './logger-core.js'
 
 @Injectable()
 export class LoggingInterceptor implements NestInterceptor {

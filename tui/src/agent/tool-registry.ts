@@ -1,5 +1,6 @@
 // agent/tool-registry.ts — tool registration center. Registers + looks up tools, no execution.
 import type { RegisteredTool, ToolDefinition, ToolHandler, OpenAiTool } from './types.js'
+import { toolDescription } from './tool-guidance.js'
 import { withCallDescription } from './tool-note.js'
 
 export class ToolRegistry {
@@ -38,7 +39,7 @@ export class ToolRegistry {
       type: 'function',
       function: {
         name: d.name,
-        description: d.description,
+        description: toolDescription(d),
         parameters: withCallDescription(d.inputSchema),
       },
     }))

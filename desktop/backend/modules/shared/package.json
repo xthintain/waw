@@ -9,6 +9,7 @@
     "@desktop/host": "workspace:*",
     "@desktop/llm-hub": "workspace:*",
     "@desktop/logger": "workspace:*",
+    "@desktop/ocr": "workspace:*",
     "@desktop/shared-types": "workspace:*"
   }
 }

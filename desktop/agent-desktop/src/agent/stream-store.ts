@@ -10,7 +10,7 @@
  * sees state change only at real boundaries — a tool card, a run end — when the
  * buffer is committed back into the reducer as one action.
  */
-import { GEN_BURST_GAP_MS } from '../lib/gen-timing'
+import { GEN_IDLE_GAP_MS } from '../lib/gen-timing'
 import { estimateTokens } from '../lib/token-estimate'
 import type { ThinkingPart } from '../types'
 
@@ -64,14 +64,16 @@ function bufferFor(sessionId: string): StreamBuffer {
 /**
  * Charge the time since the previous delta to this burst.
  *
- * Only deltas of one uninterrupted burst count: a delta that arrives after a
- * tool call or a HITL answer starts a new burst, and the wait before it is not
- * generation time.
+ * A tool call, HITL answer or run end commits this buffer and resets `lastDeltaAt`,
+ * so within one buffer every positive gap IS generation time — including the
+ * multi-second gaps of a slow model, which the old 1.5s cutoff discarded (the
+ * meter then divided a few tokens by the 400ms floor and read absurdly high).
+ * Only a real stall (sleep, debugger, frozen host) is treated as a new burst.
  */
 function noteDelta(buffer: StreamBuffer, now: number): void {
   if (buffer.lastDeltaAt != null) {
     const gap = now - buffer.lastDeltaAt
-    if (gap > 0 && gap <= GEN_BURST_GAP_MS) buffer.activeMs += gap
+    if (gap > 0 && gap <= GEN_IDLE_GAP_MS) buffer.activeMs += gap
   }
   buffer.lastDeltaAt = now
 }

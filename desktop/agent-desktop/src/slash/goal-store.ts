@@ -26,9 +26,13 @@ export function getGoalStoreVersion(): number {
 }
 
 export function readGoal(sessionId?: string | null): SessionGoal | null {
+  // Same rule as the plan cache: Map insertion order is not update order.
   if (!sessionId || sessionId === 'new') {
-    const last = [...cachedGoals.values()].pop()
-    return last ? { ...last } : null
+    let latest: SessionGoal | null = null
+    for (const goal of cachedGoals.values()) {
+      if (!latest || isOlderUpdate(latest.updatedAt, goal.updatedAt)) latest = goal
+    }
+    return latest ? { ...latest } : null
   }
   const goal = cachedGoals.get(sessionId)
   return goal ? { ...goal } : null

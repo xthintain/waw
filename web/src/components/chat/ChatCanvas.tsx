@@ -8,7 +8,9 @@ import type { AttachmentRef } from '@waw/shared-types'
 import { AuthImage } from '../AuthImage'
 import { useChatMessages } from '../../stores/chat-messages.store'
 import { AssistantMessageBody } from './AssistantMessageBody'
+import { BtwCard } from './BtwCard'
 import { ensureBlocks } from '../../lib/assistant-blocks'
+import { parseBtwMessage } from '../../lib/btw'
 import { captureAnchorTopInView, scrollDeltaToRestoreAnchor } from '../../lib/scroll-anchor'
 import { useStickToBottom } from '../../lib/use-stick-to-bottom'
 
@@ -135,9 +137,13 @@ export function ChatCanvas({
       m.role === 'assistant' && m.blocks?.length === 1 && m.blocks[0]?.kind === 'workflow_result'
     const hasToolBlock =
       m.role === 'assistant' && (m.blocks?.some((b) => b.kind === 'tool') ?? false)
+    // `/btw <问题>` 的旁路提问：渲染成旁路卡，而不是普通右侧用户气泡。
+    const btw = m.role === 'user' ? parseBtwMessage(m.text) : null
     const body =
       m.role === 'assistant' ? (
         <AssistantMessageBody blocks={ensureBlocks(m.blocks, m.text)} streaming={m.streaming} />
+      ) : btw ? (
+        <BtwCard question={btw.question} />
       ) : (
         <span className="whitespace-pre-wrap text-sm">{m.text}</span>
       )
@@ -156,30 +162,34 @@ export function ChatCanvas({
         className={
           onlyWorkflowResult
             ? 'block max-w-full'
-            : m.role === 'user'
-              ? 'text-right'
-              : m.role === 'system'
-                ? 'text-center'
-                : ''
+            : btw
+              ? 'block max-w-full'
+              : m.role === 'user'
+                ? 'text-right'
+                : m.role === 'system'
+                  ? 'text-center'
+                  : ''
         }
       >
         <div
           className={
             onlyWorkflowResult
               ? 'block max-w-full'
-              : m.role === 'user'
-                ? 'chat-bubble-user'
-                : m.role === 'system'
-                  ? 'chat-bubble-system'
-                  : hasToolBlock
-                    ? 'chat-bubble-assistant chat-bubble-assistant--tools'
-                    : 'chat-bubble-assistant'
+              : btw
+                ? 'block max-w-full'
+                : m.role === 'user'
+                  ? 'chat-bubble-user'
+                  : m.role === 'system'
+                    ? 'chat-bubble-system'
+                    : hasToolBlock
+                      ? 'chat-bubble-assistant chat-bubble-assistant--tools'
+                      : 'chat-bubble-assistant'
           }
         >
           {m.attachments && m.attachments.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-2">
               {m.attachments.map((a) => (
-                <AttachmentChip key={a.id} a={a} dark={m.role === 'user'} />
+                <AttachmentChip key={a.id} a={a} dark={m.role === 'user' && !btw} />
               ))}
             </div>
           )}

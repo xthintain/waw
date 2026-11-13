@@ -1,7 +1,7 @@
 // llm::list_models：列出 LLM Hub 全部模型条目 id，供 cmd::subagent.task.modelId 指派。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
 import type { LlmHubService } from '@desktop/llm-hub/llm-hub.service'
 import { layerLogger } from '@desktop/shared/logger'
 

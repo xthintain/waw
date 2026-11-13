@@ -72,6 +72,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       },
       usage: '读取文件全文；相对路径相对工作区根。',
       source: 'builtin',
+      scope: 'workspace',
       category: 'fs',
     },
     async (args, ctx) => {
@@ -103,6 +104,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       },
       usage: '写入文件（默认创建父目录）。内容给原始文本（真实换行/引号），勿自写转义序列。',
       source: 'builtin',
+      scope: 'workspace',
       category: 'fs',
     },
     async (args, ctx) => {
@@ -132,6 +134,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       },
       usage: '对路径做 stat（size/isDir/mode/modTime）。',
       source: 'builtin',
+      scope: 'workspace',
       category: 'fs',
     },
     async (args, ctx) => {
@@ -164,6 +167,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       },
       usage: '列出目录条目（name/isDir/size/modTime）。',
       source: 'builtin',
+      scope: 'workspace',
       category: 'fs',
     },
     async (args, ctx) => {
@@ -206,6 +210,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       },
       usage: '创建目录（递归）。',
       source: 'builtin',
+      scope: 'workspace',
       category: 'fs',
     },
     async (args, ctx) => {
@@ -236,6 +241,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       },
       usage: '删除文件或目录。',
       source: 'builtin',
+      scope: 'workspace',
       category: 'fs',
     },
     async (args, ctx) => {
@@ -274,6 +280,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       },
       usage: '移动或重命名文件/目录。',
       source: 'builtin',
+      scope: 'workspace',
       category: 'fs',
     },
     async (args, ctx) => {
@@ -314,6 +321,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
       usage:
         '唯一参数 patch。写标准 unified diff（---/+++ /@@）或 Codex（*** Begin Patch / *** Update File:）。JSON 协议会编码换行，不要在补丁里手打 \\n 两个字符。没有 --allow-empty 或其他 git 参数；空补丁会失败。先读目标文件再打补丁。',
       source: 'builtin',
+      scope: 'workspace',
       category: 'cmd',
     },
     async (rawArgs, ctx): Promise<CallToolResult> => {

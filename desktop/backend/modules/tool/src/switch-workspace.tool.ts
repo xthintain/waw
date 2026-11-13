@@ -12,8 +12,8 @@ import {
 import type { SessionStore } from '@desktop/session/session-store'
 import type { WorkspaceProjectsStore } from '@desktop/workspace/workspace-projects.store'
 import { multiWorkspaceEnabled } from '@desktop/workspace/resolve-execution-roots'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('workspace-switch', 'tool', 'basic')

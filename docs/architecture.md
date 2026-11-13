@@ -137,6 +137,10 @@
 产品 Plan / TODO 状态机、存储与 HITL 见 [`docs/plans/plan-mode.md`](../plans/plan-mode.md)。摘要：
 
 - TODO 权威在工作区 `.waw/plans/` + UI；模型只见 `currentTodo`。
+- **结束是显式动作**：最后一项完成不会自动把计划置为 `done`；模型须调用 `cmd::plan::update`（`done` 要求所有 must todo 已 completed/skipped，可由 `active` 重新打开）。must todo 全关但计划仍 `active` 时，续跑与 TUI 每轮注入「结束计划」提醒（`MAX_CLOSE_REMINDERS` 上限），而不是普通续跑提示。
+- **计划随对话保存**：TUI 每轮前把紧凑 TODO 快照注入对话（仅在计划变化时刷新），并按会话存 `<configDir>/plan-snapshots/<sessionId>.json`；宿主启动时把当前 workspace root 缺失的 `active` 计划补回（`done`/`paused`/`cleared` 不复活），崩溃遗留的 `running` run 在其计划仍活跃时自动续跑。
+- 规则唯一来源是 `@waw/plan-core`：`normalizePlan`/`currentTodo`/`mustTodos`、模板、续跑判定（含 `buildPlanClosePrompt`），以及意图 → 链路书的 `TASK_ROUTES`（`planRoute(id)`）。TUI system prompt 的 router 由该表逐行渲染；摘要不给 `playbook` 字段，因为 `kind`+`weight` 推不出链路。
+- **状态根不是安装目录**：自包含宿主 bundle 以 `host-bundle.json` 自识别，`.waw` 落在 `$TUI_CONFIG_DIR/workspace`（`WAW_WS_ROOT` 优先）。此前用进程 cwd（即 bundle 目录）做根，每次重打包都会删掉计划文件。
 - Run 结束续跑：**Goal 优先**，否则 Plan（仅 `active` 且有未完成 must-do）。
 - 工程向 Q74 计划文档仍写在 `docs/plans/` 或 `docs/superpowers/plans/`，与产品 Plan 目录命名空间分离（产品落盘在 workspace `.waw/plans`）。
 

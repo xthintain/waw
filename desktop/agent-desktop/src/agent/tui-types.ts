@@ -112,12 +112,28 @@ export type TuiReport = {
   updatedAt: number
 }
 
+/**
+ * The clickable next steps offered at the end of the last turn (`ui::suggest`).
+ *
+ * A suggestion replaces the previous one per conversation; `sessionId` is the
+ * storage key the host stamps, and `updatedAt` lets a late snapshot lose to a
+ * live frame instead of flickering the other way.
+ */
+export type TuiSuggestion = {
+  sessionId?: string
+  prompt?: string
+  options: HitlOption[]
+  updatedAt: number
+}
+
 export type TuiContextStats = {
   usedTokens: number
   limitTokens: number
   thresholdTokens: number
   compressed: boolean
   compressing?: boolean
+  /** 对话正停在这一步等压缩完成（后台摘要开始跑时不算）。 */
+  blocking?: boolean
   enabled?: boolean
   reason?: string
   /** The endpoint reported the count (provider usage), not an estimate. */
@@ -201,6 +217,11 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
    * per existing block when `/events` connects, so a late client is complete.
    */
   | { type: 'report_updated'; report: TuiReport }
+  /**
+   * The end-of-turn choices changed (built-in `ui::suggest`); null clears them
+   * when a new turn starts. The host also sends the persisted one on connect.
+   */
+  | { type: 'suggestions'; suggestion: TuiSuggestion | null }
   | { type: 'goal_iteration'; iteration: number }
   | { type: 'plugins_updated'; ts: number; reason?: string }
   | {
@@ -251,7 +272,23 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
   | { type: 'pluginStatus'; uiId: string; lifecycle: string }
   | { type: 'pluginUnmount'; uiId: string }
   | { type: 'pluginServers'; servers: unknown[] }
-  | { type: 'host'; state: string; instance?: string }
+  /**
+   * Liveness/ping frame. `gap` means the requested cursor was older than the
+   * ring's oldest frame, so the replay is not continuous with what the page
+   * already applied. `cursor` is the sequence to resume from. `bootstrap`
+   * brackets the first screen the host sends on a new connection: `start`
+   * precedes metrics/plan/goal/tasks snapshots, `done` follows them, so the
+   * client never has to guess whether the snapshot is complete.
+   */
+  | {
+      type: 'host'
+      state: string
+      instance?: string
+      gap?: boolean
+      oldest?: number
+      cursor?: number
+      bootstrap?: 'start' | 'done'
+    }
   /**
    * The host process this client was talking to is gone.
    *
@@ -260,6 +297,8 @@ export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
    * for the turns it owned, so the store must drop those run states itself.
    */
   | { type: 'host_restarted'; previous?: string }
+  /** Synthesised by the bridge when the host reports a replay gap. */
+  | { type: 'stream_gap' }
 )
 
 /**
@@ -641,11 +680,24 @@ export type TuiVerifyReport = {
 export type TuiProjectMeta = {
   id: string
   name: string
-  kind: 'local' | 'remote'
+  kind: 'local' | 'remote' | 'tree'
   location: string
   pinned: boolean
   archived: boolean
   createdAt: number
+}
+
+/** `POST /tree/init`: create or resume an engineering tree at a project root. */
+export type TuiTreeInit = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  root?: string
+  dir?: string
+  origin?: string
+  imported?: number
+  backupOnce?: boolean
+  backupManifestOid?: string
 }
 
 export type TuiLlmSnapshot = {

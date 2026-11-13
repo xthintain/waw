@@ -1,9 +1,11 @@
 import type { StreamBlock, AgentState, TopMetrics, HitlData } from '../ui-state/model.js'
 import type { ParallelTask } from './parallel/types.js'
 import type { PluginLifecycle, MountRequest, ServerRow, ServerState } from '../plugin/model.js'
-import type { Goal, Plan } from '../plugins/plan-goal/store.js'
+import type { Goal } from '../plugins/goal/store.js'
+import type { Plan } from '../plugins/plan/store.js'
 import type { TaskSummary } from '../agent/task-registry.js'
 import type { Report } from '../report/types.js'
+import type { Suggestion } from '../suggest/types.js'
 
 /**
  * Authoritative context accounting, mirroring the web agent's `context_stats`.
@@ -16,6 +18,12 @@ export interface ContextStats {
   thresholdTokens: number
   compressed: boolean
   compressing?: boolean
+  /**
+   * The conversation is held ON this compaction and resumes by itself when it
+   * finishes. Distinct from `compressing`: a background summary started during
+   * a reply is compressing without anyone waiting on it.
+   */
+  blocking?: boolean
   /** Whether the compaction module is live (an off switch is visible, not inferred). */
   enabled?: boolean
   /**
@@ -85,7 +93,12 @@ type SessionScoped = { sessionId?: string; requestId?: string }
 export type AgentEvent = SessionScoped &
   (
     | { type: 'block'; block: StreamBlock }
-    | { type: 'state'; state: AgentState }
+    /**
+     * `reason` on the terminal `done` state is the wire's own stop reason
+     * (`end_turn`, `stop`, `max_tokens`, `eof`, …), forwarded so the SSE
+     * `run_ended` frame says why the run finished.
+     */
+    | { type: 'state'; state: AgentState; reason?: string }
     | { type: 'metrics'; metrics: Partial<TopMetrics> }
     | ({ type: 'context_stats' } & ContextStats)
     /**
@@ -113,7 +126,7 @@ export type AgentEvent = SessionScoped &
      * failure to retry. The web agent only has done/interrupted because its
      * errors arrive as a separate `error` event; both are emitted here.
      */
-    | { type: 'run_ended'; outcome: 'done' | 'interrupted' }
+    | { type: 'run_ended'; outcome: 'done' | 'interrupted'; reason?: string }
     /** A run was stopped by someone, and why. */
     | {
         type: 'interrupted'
@@ -152,6 +165,16 @@ export type AgentEvent = SessionScoped &
      * pane renders one block per event and never merges fields.
      */
     | { type: 'report_updated'; report: Report }
+    /**
+     * The clickable next steps at the end of the last turn (`ui::suggest`), or
+     * null when they became stale.
+     *
+     * TUI-only like `report_updated`: the web agent has no end-of-reply chips,
+     * so there is no `WEB_EVENT_CARRIERS` row to mirror. The whole suggestion
+     * is carried because the reader either replaces it or clears it; nothing
+     * merges field by field.
+     */
+    | { type: 'suggestions'; suggestion: Suggestion | null }
     /** The pursuit loop advanced one goal iteration. */
     | { type: 'goal_iteration'; iteration: number }
     /** The plugin/tool set changed; a client can refetch rather than poll. */
@@ -246,6 +269,13 @@ export const WEB_EVENT_CARRIERS = {
   context_stats: 'context_stats',
   run_timing: 'run_timing',
   run_ended: 'run_ended',
+  // A run's own explanation for stopping (web appends a system bubble). The TUI
+  // carries the same fact as a meta block inside the stream.
+  notice: 'block',
+  // The web agent retracts what a failed attempt streamed before re-issuing it.
+  // The TUI never commits that text (it is held until the turn ends), so the
+  // retry is explained by a meta block instead.
+  retract: 'block',
   queued: 'queued',
   plugins_updated: 'plugins_updated',
   session_updated: 'session_updated',

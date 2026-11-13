@@ -14,9 +14,14 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // The route module pulls in the meta database, whose `node:sqlite` import the
-// test runner cannot load. These cases only exercise POST /workspace, which
-// never touches metadata.
-vi.mock('../src/local/meta-db.js', () => ({}))
+// test runner cannot load. Only the project upsert is captured: these cases
+// pin path handling and the project kind that gets written.
+const { upserted } = vi.hoisted(() => ({ upserted: [] as Array<Record<string, unknown>> }))
+vi.mock('../src/local/meta-db.js', () => ({
+  upsertMetaProject: (_dir: string, project: Record<string, unknown>) => {
+    upserted.push(project)
+  },
+}))
 
 import { handleWorkspaceRoutes } from '../src/host/workspace-routes.js'
 import { sendJson } from '../src/host/http-io.js'
@@ -56,6 +61,7 @@ const post = (base: string, body: unknown) =>
 
 afterEach(async () => {
   clearSessionWorkspaces()
+  upserted.length = 0
   await Promise.all(
     servers.splice(0).map((s) => new Promise<void>((resolve) => s.close(() => resolve()))),
   )
@@ -127,5 +133,26 @@ describe('POST /workspace', () => {
     })
     expect(res.status).toBe(400)
     expect(getSessionWorkspace('conv')).toBeNull()
+  })
+
+  it('stores a 工程树 project as kind tree instead of collapsing it to local', async () => {
+    const base = await harness()
+    const res = await fetch(`${base}/projects`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        id: 'p-tree',
+        name: 'tree',
+        kind: 'tree',
+        location: '~/projects/eng/demo',
+        pinned: false,
+        archived: false,
+        createdAt: 1,
+      }),
+    })
+    expect(res.status).toBe(200)
+    expect(upserted).toEqual([
+      expect.objectContaining({ id: 'p-tree', kind: 'tree', location: '~/projects/eng/demo' }),
+    ])
   })
 })

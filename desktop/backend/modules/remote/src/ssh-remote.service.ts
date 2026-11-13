@@ -410,16 +410,37 @@ export class SshRemoteService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * `mkdir` and `move` are not worker methods: `exec` expresses both exactly
+   * (`mkdir -p`, `mv`), so the worker stopped carrying a second implementation
+   * with its own semantics. The jail they used to add was never a real boundary
+   * — `exec` is arbitrary shell on the same account — and callers already
+   * resolve paths inside the remote root before they get here.
+   */
   async mkdir(targetId: string, path: string): Promise<{ path: string }> {
-    return (await this.callFs(targetId, 'mkdir', { path })) as { path: string }
+    await this.execChecked(targetId, `mkdir -p -- ${shellQuote(path)}`, 'mkdir')
+    return { path }
   }
 
   async remove(targetId: string, path: string, recursive = false): Promise<{ path: string }> {
+    // Kept as its own worker method: the "cannot remove a configured root"
+    // guard has no shell equivalent, and `rm -rf .` is exactly the mistake it
+    // exists to stop.
     return (await this.callFs(targetId, 'remove', { path, recursive })) as { path: string }
   }
 
   async move(targetId: string, from: string, to: string): Promise<{ from: string; to: string }> {
-    return (await this.callFs(targetId, 'move', { from, to })) as { from: string; to: string }
+    await this.execChecked(targetId, `mv -- ${shellQuote(from)} ${shellQuote(to)}`, 'move')
+    return { from, to }
+  }
+
+  /** exec, but a non-zero exit is an error — `exec` itself reports it as data. */
+  private async execChecked(targetId: string, command: string, what: string): Promise<void> {
+    const result = await this.exec(targetId, command)
+    if (result.exitCode !== 0) {
+      const detail = (result.stderr || result.stdout).trim().slice(0, 400)
+      throw new Error(`${what} failed (${result.exitCode})${detail ? `: ${detail}` : ''}`)
+    }
   }
 
   async onModuleDestroy(): Promise<void> {

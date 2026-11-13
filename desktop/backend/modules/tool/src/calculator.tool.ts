@@ -1,6 +1,6 @@
 // calculator 工具：四则运算。显式分支求值，禁止 eval（安全）。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
-import type { ToolHandler } from './tool-registry'
+import type { ToolHandler } from '@desktop/shared/tools/tool-registry'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('calculator', 'tool', 'basic')

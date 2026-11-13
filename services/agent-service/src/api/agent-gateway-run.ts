@@ -41,15 +41,16 @@ import {
 } from '../business/workspaces/resolve-execution-roots'
 import { parseUpdateGoalComplete } from '../business/goals/session-goal.service'
 import { buildPlanContinuationPrompt } from '../business/plans/session-plan.service'
+import { buildPlanIdleRetryPrompt } from '@waw/plan-core'
 import { schedulePlanApprovalTimeout } from '../business/plans/plan-approval-policy'
 import { decidePursuitContinuation } from '../business/pursuit/decide-pursuit-continuation'
 import {
   CONTEXT_HARD_LIMIT_RATIO,
   log,
   type ActiveRun,
-  type AgentGateway,
   type AuthedSocket,
-} from './agent.gateway'
+} from './agent-gateway-shared'
+import type { AgentGateway } from './agent.gateway'
 
 export async function executeRun(
   svc: AgentGateway,
@@ -135,8 +136,8 @@ export async function executeRun(
   const pendingCallIds = new Set<string>()
   /** done 事件是否已到达（到达时 run-stream-effects 已落 outcome=done，finally 不再补落） */
   let hadDone = false
-  /** run 内硬上限（上下文超窗口 90%）触发标记：finally 据此走压缩续跑 */
-  let contextHardLimited = false
+  /** run 内硬上限压缩是否已经尝试过（一次 run 只压一次，避免无效时每轮重复） */
+  let compactionAttempted = false
   log.info(
     {
       requestId,
@@ -276,6 +277,8 @@ export async function executeRun(
     let pursuitInput: string | undefined = opts.resumeMessages ? undefined : opts.input
     let pursuitHistory: LlmMessage[] | undefined = opts.resumeMessages ? undefined : opts.history
     let pursuitIteration = 0
+    // Plan's prose-only corrections per run. Work resets it; a retry spends it.
+    let planIdleRetries = 0
     let goalCompleted = false
     let tokensAtIterationStart = estimateMessageTokens(run.messages)
 
@@ -338,11 +341,91 @@ export async function executeRun(
       }
     }
 
-    /** run 内硬上限触发：终止本轮循环（runner 不再投 done/error），在 finally 走正常中断收尾 → 压缩 → 同会话自动续跑 */
-    const triggerContextHardLimit = (): void => {
-      contextHardLimited = true
-      run.reason = 'client_abort'
-      ac.abort()
+    /**
+     * run 内硬上限：超过窗口 90% 时就地压缩上下文，runner 阻塞等到压缩完成，然后
+     * 用压缩后的消息继续本轮。不中断 run、不 rollover —— 前端看到的是一段停顿后
+     * 同一个气泡继续输出。
+     */
+    const compactContextInRun = async (messages: LlmMessage[]): Promise<boolean> => {
+      if (!contextSnapshot || contextSnapshot.compressed || compactionAttempted) return false
+      const used = estimateMessageTokens(messages)
+      if (used <= contextSnapshot.limitTokens * CONTEXT_HARD_LIMIT_RATIO) return false
+      compactionAttempted = true
+      const limitTokens = contextSnapshot.limitTokens
+      const thresholdTokens = contextSnapshot.thresholdTokens
+      sendToDelivery(svc, run, {
+        type: 'context_stats',
+        requestId,
+        sessionId: opts.sessionId,
+        usedTokens: used,
+        limitTokens,
+        thresholdTokens,
+        compressed: false,
+        compressing: true,
+        blocking: true,
+        reason: 'hard-limit',
+      })
+      // 压缩 recent 保留下限：随窗口线性放大，避免窗口大时只留 8 条导致上下文过短
+      const keepRecent = Math.max(8, Math.min(64, Math.floor(limitTokens * 0.01)))
+      const result = compressContextIfNeeded(messages, {
+        thresholdTokens,
+        contextLimitTokens: limitTokens,
+        keepRecentMessages: keepRecent,
+        agentsMdReminder: agentsMdReminder ?? undefined,
+        systemReminder: buildPostCompactSystemReminder({
+          registry: svc.deps.registry,
+          toolSurface,
+        }),
+      })
+      let after = used
+      if (result.compressed) {
+        messages.splice(0, messages.length, ...result.messages)
+        after = estimateMessageTokens(messages)
+        run.messages = messages
+        contextSnapshot.compressed = true
+        svc.deps.memory.setLlmMessages(opts.sessionId, opts.userId, messages)
+        svc.saveCheckpoint({
+          requestId,
+          sessionId: opts.sessionId,
+          userId: opts.userId,
+          status: 'running',
+          messages,
+          updatedAt: new Date().toISOString(),
+        })
+      }
+      log.info(
+        {
+          sessionId: opts.sessionId,
+          userId: opts.userId,
+          requestId,
+          before: used,
+          after,
+          compressed: result.compressed,
+          event: 'context.hardlimit.compacted',
+        },
+        'context hard limit compacted in run',
+      )
+      sendToDelivery(svc, run, {
+        type: 'context_stats',
+        requestId,
+        sessionId: opts.sessionId,
+        usedTokens: after,
+        limitTokens,
+        thresholdTokens,
+        compressed: result.compressed,
+        compressing: false,
+        blocking: false,
+        reason: 'hard-limit',
+      })
+      sendToDelivery(svc, run, {
+        type: 'notice',
+        sessionId: opts.sessionId,
+        requestId,
+        message: result.compressed
+          ? `上下文已达窗口 90%，已压缩（${used} → ${after} tokens），本轮继续。`
+          : '上下文已达窗口 90%，但没有可再压缩的内容；本轮继续。',
+      })
+      return result.compressed
     }
 
     pursuitLoop: while (true) {
@@ -378,18 +461,8 @@ export async function executeRun(
         onPartialText: (text) => {
           run.partialAssistantText = text
         },
-        onContextLimit: () => {
-          // 超过模型窗口 90%：强行终止后端发送，走中断收尾（不抛错、不投 error/done）。
-          // 压缩后（contextSnapshot.compressed=true）不再触发，避免压缩无效时无限递归。
-          if (
-            contextSnapshot &&
-            !contextSnapshot.compressed &&
-            estimateMessageTokens(run.messages) >
-              contextSnapshot.limitTokens * CONTEXT_HARD_LIMIT_RATIO
-          ) {
-            triggerContextHardLimit()
-          }
-        },
+        // 超过模型窗口 90%：就地压缩后本轮继续（阻塞）。压缩后 compressed=true 不再触发。
+        onContextLimit: compactContextInRun,
         onHtl: (hitl) => {
           const hitlWithSession: PendingHitl = {
             ...hitl,
@@ -444,8 +517,6 @@ export async function executeRun(
           })
         },
       })) {
-        // 硬上限续跑：忽略 interrupted 事件（不 forward），保持前端原 streaming 气泡继续
-        if (contextHardLimited && event.type === 'interrupted') continue
         if (event.type === 'tool_call' && event.tool !== 'session') roundToolCalls++
         if (event.type === 'tool_result') {
           goalCompleted = goalCompleted || parseUpdateGoalComplete(event.result)
@@ -482,11 +553,15 @@ export async function executeRun(
 
           const activeGoal = goals.get(opts.sessionId, opts.userId)
           const activePlan = svc.plans().get(opts.sessionId, opts.userId)
+          // A turn that did work ends any prose-only streak; the decision below
+          // spends the correction budget only when it repeats that streak.
+          if (roundToolCalls > 0) planIdleRetries = 0
           const decision = decidePursuitContinuation({
             goal: activeGoal,
             plan: activePlan,
             iteration: pursuitIteration,
             roundToolCalls,
+            idleRetries: planIdleRetries,
             goalCompleted,
             aborted: ac.signal.aborted,
             recordGoalIteration: () => goals.recordIteration(opts.sessionId, opts.userId),
@@ -509,13 +584,14 @@ export async function executeRun(
               })
             }
             pursuitIteration++
+            planIdleRetries = 0
             pursuitMessages = [...run.messages, { role: 'user', content: decision.prompt }]
             pursuitInput = undefined
             pursuitHistory = undefined
             continue pursuitLoop
           }
 
-          if (decision.kind === 'plan') {
+          if (decision.kind === 'plan' || decision.kind === 'plan_close') {
             forwardEvent(event, true)
             const latestPlan = svc.plans().get(opts.sessionId, opts.userId) ?? decision.plan
             sendToDelivery(svc, run, {
@@ -524,9 +600,19 @@ export async function executeRun(
               plan: latestPlan,
             })
             pursuitIteration++
+            if (decision.kind === 'plan' && decision.retry) planIdleRetries++
+            else planIdleRetries = 0
             pursuitMessages = [
               ...run.messages,
-              { role: 'user', content: buildPlanContinuationPrompt(latestPlan) },
+              {
+                role: 'user',
+                content:
+                  decision.kind === 'plan_close'
+                    ? decision.prompt
+                    : decision.retry
+                      ? `${buildPlanIdleRetryPrompt(latestPlan)}\n\n${buildPlanContinuationPrompt(latestPlan)}`
+                      : buildPlanContinuationPrompt(latestPlan),
+              },
             ]
             pursuitInput = undefined
             pursuitHistory = undefined
@@ -539,6 +625,18 @@ export async function executeRun(
               type: 'goal_updated',
               sessionId: opts.sessionId,
               goal: completedGoal,
+            })
+          }
+
+          // Why a live plan stopped, before the run closes: the client shows it
+          // as a system note, so "plan at 0/N, run ended" is not mistaken for a
+          // crash. Same text as the TUI host's meta block.
+          if (decision.kind === 'stop' && decision.notice) {
+            sendToDelivery(svc, run, {
+              type: 'notice',
+              sessionId: opts.sessionId,
+              requestId,
+              message: decision.notice,
             })
           }
 
@@ -556,7 +654,10 @@ export async function executeRun(
     }
     thinkingCoalescer.flush()
     coalescer.flush()
-    log.info({ requestId, completed, contextHardLimited }, 'run finished')
+    log.info(
+      { requestId, completed, contextCompacted: contextSnapshot?.compressed ?? false },
+      'run finished',
+    )
   } catch (err) {
     thinkingCoalescer.flush()
     coalescer.flush()
@@ -581,22 +682,18 @@ export async function executeRun(
         outcome: runOutcome,
       })
     }
-    if (!contextHardLimited) {
-      broadcastToUser(svc, run.userId, {
-        type: 'run_ended',
-        sessionId: run.sessionId,
-        requestId,
-        outcome: runOutcome,
-      })
-    }
-    if (!contextHardLimited) {
-      publishStalledGoal(
-        svc,
-        run.sessionId,
-        run.userId,
-        run.reason === 'disconnect' ? 'disconnect' : 'interrupt',
-      )
-    }
+    broadcastToUser(svc, run.userId, {
+      type: 'run_ended',
+      sessionId: run.sessionId,
+      requestId,
+      outcome: runOutcome,
+    })
+    publishStalledGoal(
+      svc,
+      run.sessionId,
+      run.userId,
+      run.reason === 'disconnect' ? 'disconnect' : 'interrupt',
+    )
     // 对话结束：清空运行动作队列
     run.actionQueue?.clear()
     svc.activeRuns.delete(requestId)
@@ -606,119 +703,5 @@ export async function executeRun(
     for (const cid of pendingCallIds) {
       svc.pendingHtl.delete(cid)
     }
-    // 硬上限触发：同一会话自动续跑 —— 压缩全量 memory → 落 checkpoint → 复用原 requestId/delivery
-    // 继续执行。压缩上下文与「断开的上下文」一起作为下一段输入的 LLM 上下文，前端对话无缝继续。
-    if (contextHardLimited) {
-      await rolloverAfterContextLimit(svc, client ?? run.delivery, opts, requestId, run)
-    }
   }
-}
-
-export async function rolloverAfterContextLimit(
-  svc: AgentGateway,
-
-  client: AuthedSocket | null,
-  opts: Parameters<typeof executeRun>[2],
-  requestId: string,
-  run: ActiveRun,
-): Promise<void> {
-  const userId = opts.userId
-  const sessionId = opts.sessionId
-  const modelEntry = opts.llmOptions?.hubModelId
-    ? await svc.deps.llmHub.getModelEntry(opts.llmOptions.hubModelId)
-    : null
-  const limitTokens = modelEntry?.contextTokens ?? contextSnapshotLimitTokens(opts)
-  const thresholdTokens = modelEntry?.compressThresholdTokens ?? Math.floor(limitTokens * 0.8)
-  log.info(
-    {
-      sessionId,
-      userId,
-      requestId,
-      limitTokens,
-      contextTokensUsed: estimateMessageTokens(run.messages),
-      event: 'context.hardlimit.rollover.start',
-    },
-    'context hard limit reached; compressing and continuing',
-  )
-  sendToDelivery(svc, run, {
-    type: 'context_stats',
-    requestId,
-    sessionId,
-    usedTokens: estimateMessageTokens(run.messages),
-    limitTokens,
-    thresholdTokens,
-    compressed: false,
-    compressing: true,
-  })
-
-  const fullMessages = svc.deps.memory.getLlmMessages(sessionId, userId)
-  // 压缩 recent 保留下限：随窗口线性放大，避免窗口大时只留 8 条导致上下文过短
-  const keepRecent = Math.max(8, Math.min(64, Math.floor(limitTokens * 0.01)))
-  const sessRec = await svc.deps.sessions.get(userId, sessionId)
-  const compressRoot =
-    multiWorkspaceEnabled() && sessRec?.workspaceId
-      ? ((await svc.deps.workspaces.get(userId, sessRec.workspaceId))?.primaryRoot ??
-        svc.deps.workspaceSettings.peekWorkspaceRoot())
-      : svc.deps.workspaceSettings.peekWorkspaceRoot()
-  const result = compressContextIfNeeded(fullMessages, {
-    thresholdTokens,
-    contextLimitTokens: limitTokens,
-    keepRecentMessages: keepRecent,
-    agentsMdReminder: buildAgentsMdReminderForWorkspace(compressRoot) ?? undefined,
-    systemReminder: buildPostCompactSystemReminder({
-      registry: svc.deps.registry,
-      toolSurface: toolSurfaceForSession(svc, sessionId),
-    }),
-  })
-
-  // 压缩后上下文：摘要（含断点提示）→ 工具规范 reminder
-  const rolloverMessages: LlmMessage[] = result.messages
-  // 清掉 finally 可能写入的半截草稿（interrupted 未 forward 时草稿未被 run-stream-effects 移除）
-  svc.deps.memory.removeInProgressAssistant(sessionId, userId, requestId)
-  svc.deps.memory.setLlmMessages(sessionId, userId, rolloverMessages)
-  svc.deps.memory.appendUiMessage(sessionId, userId, {
-    role: 'assistant',
-    text: '*上下文已自动压缩，对话继续。*\n（此前工具输出已被折叠为摘要，任务未中断）',
-  })
-  svc.saveCheckpoint({
-    requestId,
-    sessionId,
-    userId,
-    status: 'interrupted',
-    messages: rolloverMessages,
-    updatedAt: new Date().toISOString(),
-  })
-
-  log.info(
-    {
-      sessionId,
-      userId,
-      requestId,
-      before: estimateMessageTokens(fullMessages),
-      after: estimateMessageTokens(rolloverMessages),
-      compressed: result.compressed,
-      event: 'context.hardlimit.rollover.done',
-    },
-    'context hard limit rollover prepared',
-  )
-
-  // 复用原 run 的 requestId / delivery 续跑：前端请求绑定、busy、气泡全部延续。
-  // 续跑段 done 事件到达时 run-stream-effects 会按 requestId 补落 outcome=done，无需此处再落。
-  const delivery = run.delivery ?? client
-  await executeRun(svc, delivery, {
-    ...opts,
-    resumeMessages: rolloverMessages,
-    requestId,
-    contextStats: {
-      usedTokens: estimateMessageTokens(rolloverMessages),
-      limitTokens,
-      thresholdTokens,
-      compressed: true,
-    },
-  })
-}
-
-/** 从 executeRun 入参回退出 limitTokens（contextStats 携带时优先）。 */
-export function contextSnapshotLimitTokens(opts: Parameters<typeof executeRun>[2]): number {
-  return opts.contextStats?.limitTokens ?? 128000
 }

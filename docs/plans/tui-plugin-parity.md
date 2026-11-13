@@ -45,21 +45,22 @@
 **允许的差异**：SSE vs WS；存储引擎（sqlite/JSONL vs PG）；单进程 vs 微服务；
 无多租户 / JWT / 部署形态对齐。
 
-## 十一条管线
+## 十二条管线
 
-| 管线               | 形态                             | 现状 |
-| ------------------ | -------------------------------- | ---- |
-| `itemToBlock`      | LLM 流项 → 渲染块                | 已有 |
-| `toolCall`         | 工具名 + 参数 → 结果             | 已有 |
-| `inputEnrich`      | 用户输入 → 补齐后的输入          | 新增 |
-| `promptBuild`      | 基础 prompt + 段落 → 最终 prompt | 新增 |
-| `turnStart`        | 回合开始，可注入消息             | 新增 |
-| `toolApproval`     | 工具调用 → detect/allow/deny/ask | 新增 |
-| `compactionPolicy` | 用量 + 上限 → skip/soft/hard     | 新增 |
-| `turnEnd`          | 回合结束通知                     | 新增 |
-| `continuation`     | 无工具回合后是否续跑、注入什么   | 新增 |
-| `wakeInject`       | 运行前注入后台唤醒消息           | 新增 |
-| `eventOut`         | 事件出口过滤/改写                | 新增 |
+| 管线               | 形态                               | 现状 |
+| ------------------ | ---------------------------------- | ---- |
+| `itemToBlock`      | LLM 流项 → 渲染块                  | 已有 |
+| `toolCall`         | 工具名 + 参数 → 结果               | 已有 |
+| `inputEnrich`      | 用户输入 → 补齐后的输入            | 新增 |
+| `promptBuild`      | 基础 prompt + 段落 → 最终 prompt   | 新增 |
+| `turnStart`        | 回合开始，可注入消息               | 新增 |
+| `toolApproval`     | 工具调用 → detect/allow/deny/ask   | 新增 |
+| `compactionPolicy` | 用量 + 上限 → skip/soft/hard       | 新增 |
+| `turnEnd`          | 回合结束通知                       | 新增 |
+| `runEnd`           | 整次运行结束通知（轮数/耗时/结果） | 新增 |
+| `continuation`     | 无工具回合后是否续跑、注入什么     | 新增 |
+| `wakeInject`       | 运行前注入后台唤醒消息             | 新增 |
+| `eventOut`         | 事件出口过滤/改写                  | 新增 |
 
 约定：
 
@@ -73,8 +74,8 @@
 
 - `ModuleMeta.owns`：模块声明自己拥有的工具 / 管线 / prompt 段 / UI。
 - 通用工具闸门：按 `owns.tools` + 模块开关决定工具是否可见、可调用；删除 `shell::exec` 硬编码。
-- `core/pipeline-names.ts` + `agent/pipelines.ts`：11 条链，空链 identity。
-- runner 接入 `turnStart` / `toolApproval` / `compactionPolicy` / `turnEnd` / `continuation` / `eventOut`。
+- `core/pipeline-names.ts` + `agent/pipelines.ts`：12 条链，空链 identity。
+- runner 接入 `turnStart` / `toolApproval` / `compactionPolicy` / `turnEnd` / `runEnd` / `continuation` / `eventOut`。
 - composition 接入 `inputEnrich` / `promptBuild` / `wakeInject`。
 - `PluginApi` 扩展：`modules.declare` / `prompt.section` / `store` / `timers` / `events` /
   `llm` / `session`；全部有真实 host 实现。

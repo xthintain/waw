@@ -7,7 +7,9 @@
  */
 import { useSyncExternalStore } from 'react'
 import {
+  dismissParallelCard,
   getParallelTasks,
+  isParallelCardDismissed,
   openParallel,
   parallelSnapshot,
   subscribeParallel,
@@ -29,39 +31,51 @@ export function ParallelCards() {
   const { session } = useDesktop()
   useSyncExternalStore(subscribeParallel, parallelSnapshot, parallelSnapshot)
   // Inline cards are only for settled children; running ones live in the rail.
-  const merged = getParallelTasks(session.id).filter((task) => task.mergedAt)
+  // Closing one hides the card only: the child stays in the rail and the drawer.
+  const merged = getParallelTasks(session.id).filter(
+    (task) => task.mergedAt && !isParallelCardDismissed(task.id),
+  )
   if (merged.length === 0) return null
   return (
     <div className="parallel-inline">
       {merged.map((task) => (
-        <button
-          key={task.id}
-          type="button"
-          className="parallel-inline-card"
-          data-status={task.status}
-          onClick={() => openParallel(task.id)}
-        >
-          <span className="parallel-inline-head">
-            <span className="parallel-inline-mark" aria-hidden>
-              ∥
+        <div key={task.id} className="parallel-inline-card" data-status={task.status}>
+          <button
+            type="button"
+            className="parallel-inline-main"
+            onClick={() => openParallel(task.id)}
+          >
+            <span className="parallel-inline-head">
+              <span className="parallel-inline-mark" aria-hidden>
+                ∥
+              </span>
+              <span className="parallel-inline-title">{task.title}</span>
+              <span className="parallel-inline-status">{STATUS_LABEL[task.status]}</span>
             </span>
-            <span className="parallel-inline-title">{task.title}</span>
-            <span className="parallel-inline-status">{STATUS_LABEL[task.status]}</span>
-          </span>
-          {task.summary ? <span className="parallel-inline-summary">{task.summary}</span> : null}
-          {task.files.length > 0 ? (
-            <span className="parallel-inline-files">
-              {task.files.slice(0, 6).map((file) => (
-                <span key={file.path} className="parallel-inline-file">
-                  {file.path}
-                </span>
-              ))}
-              {task.files.length > 6 ? (
-                <span className="parallel-inline-file">+{task.files.length - 6}</span>
-              ) : null}
-            </span>
-          ) : null}
-        </button>
+            {task.summary ? <span className="parallel-inline-summary">{task.summary}</span> : null}
+            {task.files.length > 0 ? (
+              <span className="parallel-inline-files">
+                {task.files.slice(0, 6).map((file) => (
+                  <span key={file.path} className="parallel-inline-file">
+                    {file.path}
+                  </span>
+                ))}
+                {task.files.length > 6 ? (
+                  <span className="parallel-inline-file">+{task.files.length - 6}</span>
+                ) : null}
+              </span>
+            ) : null}
+          </button>
+          <button
+            type="button"
+            className="parallel-inline-close"
+            title="关闭"
+            aria-label={`关闭「${task.title}」`}
+            onClick={() => dismissParallelCard(task.id)}
+          >
+            ×
+          </button>
+        </div>
       ))}
     </div>
   )

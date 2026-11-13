@@ -22,6 +22,18 @@ export interface SpawnWorkflowWorkerResult {
   stderr: string
 }
 
+/**
+ * Transient units do NOT inherit the caller's environment. `--setenv=NAME`
+ * forwards the calling process's value over D-Bus without putting secrets in
+ * systemd-run's argv.
+ */
+export function systemdEnvArgs(env: NodeJS.ProcessEnv): string[] {
+  // Process environments can carry names systemd rejects (e.g. `SENTRY-TRACE`).
+  return Object.keys(env)
+    .filter((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
+    .map((name) => `--setenv=${name}`)
+}
+
 function resolveWorkerScript(): string {
   const candidates = [
     join(__dirname, 'worker-main.js'),
@@ -57,6 +69,7 @@ export function spawnWorkflowWorker(
           '--pipe',
           '--wait',
           '--collect',
+          ...systemdEnvArgs(env),
           `--slice=${options.systemdSlice}`,
           // 必须在 agent-service 根目录，否则 workspace 包解析失败
           `--working-directory=${process.cwd()}`,

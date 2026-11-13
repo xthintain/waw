@@ -75,6 +75,7 @@ export function registerDesktopCodeTools(registry: ToolRegistry, root: DesktopRo
       usage:
         '查仓库结构/依赖/影响面时用 code::map，不要用 shell 跑 codemap。structure 看目录；deps 看 import 流；改某文件前 importers+file；大改前 diff。',
       source: 'builtin',
+      scope: 'workspace',
       category: 'code',
     },
     async (args, ctx) => {
@@ -163,6 +164,7 @@ export function registerDesktopCodeTools(registry: ToolRegistry, root: DesktopRo
       usage:
         '改完代码后用 code::syntax 查语法。解析器内嵌在 TUI 中（tree-sitter），不依赖本机 rustc/tsc。path 给文件或目录；返回 JSON：ok + diagnostics（backend=parser）。',
       source: 'builtin',
+      scope: 'workspace',
       category: 'code',
     },
     async (args, ctx) => {

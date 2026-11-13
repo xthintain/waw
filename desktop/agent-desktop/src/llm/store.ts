@@ -16,6 +16,8 @@ import type {
   UpdateProviderInput,
 } from './types'
 import { DEFAULT_MODEL_CAPABILITIES } from './types'
+import { pushNotice } from '../lib/app-notice'
+import { readHostState, writeHostState } from '../lib/host-state'
 
 const STORAGE_KEY = 'waw:desktop:llm-hub'
 const listeners = new Set<() => void>()
@@ -120,32 +122,85 @@ function normalizeHub(parsed: DesktopLlmHub): DesktopLlmHub {
 }
 
 function readRaw(): DesktopLlmHub {
+  let raw: string | null = null
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return emptyHub()
+    raw = localStorage.getItem(STORAGE_KEY)
+  } catch {
+    return emptyHub()
+  }
+  if (!raw) return emptyHub()
+  try {
     const parsed = JSON.parse(raw) as DesktopLlmHub
     if (
       parsed?.version !== 1 ||
       !Array.isArray(parsed.providers) ||
       !Array.isArray(parsed.models)
     ) {
+      backupCorrupt(raw)
       return emptyHub()
     }
     return normalizeHub(parsed)
   } catch {
+    // Keep the bytes under a side key before the first write replaces them:
+    // a provider list with API keys is not recoverable by hand from a notice.
+    backupCorrupt(raw)
     return emptyHub()
   }
 }
 
+function backupCorrupt(raw: string): void {
+  try {
+    localStorage.setItem(`${STORAGE_KEY}.corrupt.${Date.now()}`, raw)
+  } catch {
+    /* nothing else we can do */
+  }
+  pushNotice('storage-corrupt', '模型目录数据损坏，已备份旧数据并重置为空目录。')
+}
+
 let hub = typeof localStorage === 'undefined' ? emptyHub() : readRaw()
+
+/**
+ * Adopt the host's copy of the catalog.
+ *
+ * The host's `meta.sqlite` is the durable source of truth (it survives clearing
+ * site data, an origin change or a shell reinstall). On the first run after
+ * this migration the host has nothing, so push what localStorage holds. When
+ * neither exists, do nothing — an empty hub is a valid new install.
+ */
+export async function hydrateLlmHubFromHost(): Promise<void> {
+  const fromHost = await readHostState<DesktopLlmHub>(STORAGE_KEY)
+  if (
+    fromHost &&
+    fromHost.version === 1 &&
+    Array.isArray(fromHost.providers) &&
+    Array.isArray(fromHost.models)
+  ) {
+    hub = normalizeHub(fromHost)
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(hub))
+    } catch {
+      /* the host is now the durable copy */
+    }
+    emit()
+    return
+  }
+  if (hub.providers.length > 0 || hub.models.length > 0) {
+    void writeHostState(STORAGE_KEY, hub)
+  }
+}
 
 function write(next: DesktopLlmHub) {
   hub = next
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
   } catch {
-    // quota / private mode — keep in-memory
+    // Quota or private mode: the in-memory value still works for this session,
+    // but the user must know their keys/model catalog will not survive a
+    // restart. Silently keeping it made "saved" settings disappear later.
+    pushNotice('storage', '本地存储写入失败：设置可能不会保留，请检查磁盘空间或隐私模式。')
   }
+  // Mirror to the host as well: localStorage is a cache, not the record.
+  void writeHostState(STORAGE_KEY, next)
   emit()
 }
 

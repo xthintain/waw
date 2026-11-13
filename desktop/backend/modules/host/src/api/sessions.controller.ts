@@ -14,7 +14,8 @@ import {
   Req,
 } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
-import type { Session, UpdateSessionRequest } from '@desktop/shared-types'
+import type { Session, SessionSchedule, UpdateSessionRequest } from '@desktop/shared-types'
+import { SchedulerService, type SchedulerJob } from '@desktop/scheduler/scheduler.service'
 import type { ConversationMemory } from '@desktop/session/conversation-memory'
 import type { SessionRecord, SessionStore } from '@desktop/session/session-store'
 import { computeContextDisplayStats } from '@desktop/context/context-compressor'
@@ -40,6 +41,7 @@ export class SessionsController {
     @Inject(AgentGateway) private readonly agentGateway: AgentGateway,
     @Inject(LlmHubService) private readonly llmHub: LlmHubService,
     @Inject(SessionRunService) private readonly runs: SessionRunService,
+    @Inject(SchedulerService) private readonly scheduler: SchedulerService,
   ) {}
 
   private async ensureWorkspaceBootstrap(userId: string): Promise<void> {
@@ -155,6 +157,48 @@ export class SessionsController {
     }
   }
 
+  /**
+   * 本会话的定时任务（`/loop` 面板）。
+   *
+   * `cmd::scheduler` 的登记表是进程内内存，这里只读不新增；id 与会话一起校验，
+   * 不能让一个用户按 id 看到或取消别人的任务。
+   */
+  @Get(':id/schedules')
+  async schedules(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ schedules: SessionSchedule[] }> {
+    const userId = req.user!.sub
+    const session = await this.sessions.get(userId, id)
+    if (!session) throw new NotFoundException('session not found')
+    const schedules = this.scheduler
+      .list()
+      .filter((job) => job.userId === userId && job.sessionId === id)
+      .sort((a, b) => a.runAt - b.runAt)
+      .map(toSessionSchedule)
+    log.debug({ userId, sessionId: id, count: schedules.length }, 'session schedules listed')
+    return { schedules }
+  }
+
+  @Delete(':id/schedules/:jobId')
+  @HttpCode(200)
+  async cancelSchedule(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Param('jobId') jobId: string,
+  ): Promise<{ ok: true }> {
+    const userId = req.user!.sub
+    const session = await this.sessions.get(userId, id)
+    if (!session) throw new NotFoundException('session not found')
+    const job = this.scheduler
+      .list()
+      .find((item) => item.id === jobId && item.userId === userId && item.sessionId === id)
+    if (!job) throw new NotFoundException('schedule not found')
+    this.scheduler.cancel(job.id)
+    log.debug({ userId, sessionId: id, jobId }, 'session schedule cancelled')
+    return { ok: true }
+  }
+
   @Post()
   async create(@Req() req: FastifyRequest, @Body() body: { title?: string }): Promise<Session> {
     const userId = req.user!.sub
@@ -229,6 +273,17 @@ export class SessionsController {
     }
     log.debug({ userId, count: ids.length }, 'active sessions cleared')
     return { deleted: ids }
+  }
+}
+
+function toSessionSchedule(job: SchedulerJob): SessionSchedule {
+  return {
+    id: job.id,
+    sessionId: job.sessionId,
+    task: job.task,
+    runAt: new Date(job.runAt).toISOString(),
+    ...(job.intervalMs ? { intervalMs: job.intervalMs } : {}),
+    createdAt: new Date(job.createdAt).toISOString(),
   }
 }
 

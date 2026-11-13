@@ -7,7 +7,10 @@ import react from '@vitejs/plugin-react'
 
 const host = process.env.TAURI_DEV_HOST
 const here = path.dirname(fileURLToPath(import.meta.url))
-const tuiHostTarget = process.env.VITE_TUI_HOST_PROXY || 'http://127.0.0.1:5191'
+// Match the host's own override: `WAW_TUI_HOST_PORT=5300 pnpm dev` must proxy
+// to 5300, not to a hardcoded 5191.
+const tuiHostTarget =
+  process.env.VITE_TUI_HOST_PROXY || `http://127.0.0.1:${process.env.WAW_TUI_HOST_PORT || 5191}`
 // The About panel must not carry a version that drifts from package.json.
 const pkg = JSON.parse(readFileSync(path.resolve(here, 'package.json'), 'utf8')) as {
   version?: string

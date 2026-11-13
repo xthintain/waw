@@ -43,6 +43,24 @@ export interface SessionMessage {
   blocks?: SessionAssistantBlock[]
 }
 
+/**
+ * 一条 `/loop` 定时任务（`cmd::scheduler` 的内存登记项）。
+ *
+ * 时间用 ISO 字符串：它跨 WS/HTTP 下发，和 SessionMessage.createdAt 同一口径；
+ * 服务端内部仍是 epoch 毫秒。定时器本身不落库，agent-service 重启即清空。
+ */
+export interface SessionSchedule {
+  id: string
+  sessionId: string
+  /** 到点后交给对话执行的任务文本 */
+  task: string
+  /** 下次触发时间 */
+  runAt: string
+  /** 重复间隔毫秒；缺省为一次性任务 */
+  intervalMs?: number
+  createdAt: string
+}
+
 /** /goal 持久目标状态（对齐 Codex CLI Goals 生命周期） */
 export type SessionGoalStatus =
   'clarifying' | 'awaiting_confirm' | 'active' | 'paused' | 'interrupted' | 'complete' | 'cleared'
@@ -73,12 +91,74 @@ export interface SessionGoal {
 /** Plan 模式：建项目 / 做功能 / 解问题 */
 export type SessionPlanKind = 'project' | 'feature' | 'problem'
 export type SessionPlanStatus = 'active' | 'paused' | 'done' | 'cleared'
+
+/**
+ * 计划规模：决定这套模板这次要做到多细。
+ *
+ * 与 `kind` 正交——`kind` 选走哪条流程，`weight` 选走到多深。可选字段：
+ * 本字段加入前写下的计划没有它，读取方一律按 `standard` 处理。
+ */
+export type PlanWeight = 'quick' | 'standard' | 'deep'
+export const PLAN_WEIGHTS: readonly PlanWeight[] = ['quick', 'standard', 'deep']
 export type PlanTodoStatus = 'pending' | 'in_progress' | 'completed' | 'skipped'
 /** 计划三阶段：定位 → 实现 → 复核；每阶段对应一本随包技能书。 */
 export type PlanStage = 'locate' | 'implement' | 'verify'
 
 /** Plan TODO 的两种角色：可执行任务，或承载子项的子计划分组。 */
 export type PlanTodoKind = 'task' | 'group'
+
+/**
+ * 三阶段的固定顺序——所有画计划的面板都按这个顺序分组。
+ *
+ * 放在契约包里，是因为 desktop 不在 pnpm workspace 内、无法依赖 `@waw/plan-core`
+ * （core 的 `invariants` 引 `node:crypto`，打进浏览器会失败），而它必须和 TUI 用
+ * 同一张表；否则 spec 行的阶段会各自漂移。
+ */
+export const PLAN_STAGE_ORDER: readonly PlanStage[] = ['locate', 'implement', 'verify']
+
+/**
+ * scaffold 步骤 → 阶段。
+ *
+ * 契约级数据，不是规则实现：todo 的 `stage` 是可选的，每个读数/绘制它的表面
+ * 都要用同一份回退表。规则函数（`stageOfTodo`）仍只在 `@waw/plan-core`。
+ * spec-kit 行保留，因为 P3 之前创建的计划仍在磁盘上、且会被长期读取。
+ */
+export const STAGE_BY_SCAFFOLD: Readonly<Record<string, PlanStage>> = {
+  // project
+  'gather-requirements': 'locate',
+  'freeze-decisions': 'locate',
+  'write-principles': 'implement',
+  'scaffold-dirs': 'implement',
+  'logging-baseline': 'implement',
+  verify: 'verify',
+  // quick plan
+  frame: 'locate',
+  change: 'implement',
+  // feature
+  'clarify-scope': 'locate',
+  'blast-radius': 'locate',
+  'write-plan': 'locate',
+  implement: 'implement',
+  observability: 'implement',
+  'test-verify': 'verify',
+  'docs-sync': 'verify',
+  rollback: 'verify',
+  // feature, spec-kit workflow (plans written before the step contribution)
+  specify: 'locate',
+  clarify: 'locate',
+  'spec-plan': 'locate',
+  'spec-tasks': 'locate',
+  'spec-analyze': 'locate',
+  'spec-implement': 'implement',
+  'spec-verify': 'verify',
+  // problem
+  reproduce: 'locate',
+  hypothesize: 'locate',
+  evidence: 'locate',
+  fix: 'implement',
+  regression: 'verify',
+  postmortem: 'verify',
+}
 
 /** 有序必须完成项（权威在 .waw/plans，不进模型上下文） */
 export interface PlanTodoItem {
@@ -112,6 +192,8 @@ export interface SessionPlan {
   id: string
   sessionId: string
   kind: SessionPlanKind
+  /** 缺省 = `standard`（旧计划与未升级的写入方都没有这个字段）。 */
+  weight?: PlanWeight
   title: string
   objective: string
   status: SessionPlanStatus

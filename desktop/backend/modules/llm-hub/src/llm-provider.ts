@@ -1,5 +1,6 @@
 // LLM Provider 抽象：agent 运行时与具体模型解耦。
-import type { OpenAiTool } from '@desktop/tool/tool-registry'
+import type { OpenAiTool } from '@desktop/shared/tools/tool-registry'
+import type { LlmStreamItem } from '@desktop/llm-compat'
 import { createLogger } from '@desktop/shared/logger'
 
 // 模块层 logger（layer=llm）：本文件为纯类型/接口定义，仅保留一条 debug 接入点，
@@ -7,11 +8,13 @@ import { createLogger } from '@desktop/shared/logger'
 const log = createLogger('llm-provider')
 log.debug({ layer: 'llm', event: 'llm.provider.module.init' }, 'llm provider module loaded')
 
-/** LLM 流式产出项：思考 / 文本 token / 工具调用。 */
-export type LlmStreamItem =
-  | { type: 'text'; text: string }
-  | { type: 'thinking'; text: string }
-  | { type: 'tool_call'; tool: string; args: unknown; callId: string }
+/**
+ * LLM 流式产出项：思考 / 文本 token / 工具调用 / 用量。
+ *
+ * 直接复用 `@waw/llm-compat` 的定义而不是本地复制：wire 层新增事件（如
+ * `usage`）时，agent-service 不该因为一处重复声明就构建失败。
+ */
+export type { LlmStreamItem }
 
 /** OpenAI / vLLM user content：字符串或 text + image_url 块。 */
 export type LlmUserContentPart =

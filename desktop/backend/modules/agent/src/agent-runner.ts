@@ -5,34 +5,52 @@ import { Inject, Injectable, Optional } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import type { AgentStreamEvent, CallToolResult, PendingHitl } from '@desktop/shared-types'
 import { SHELL_HITL_APPROVE, SHELL_HITL_DENY } from '@desktop/shared-types'
+import {
+  classifyLlmFinish,
+  isRetryableLlmError,
+  resolveLlmRetry,
+  stripLegacyTurnEndPrompts,
+} from '@desktop/llm-compat'
+import type { LlmRetryPolicy, LlmStreamFinish } from '@desktop/llm-compat'
 import type { LlmMessage, LlmProvider, LlmUserContentPart } from '@desktop/llm-hub/llm-provider'
-import type { OpenAiTool } from '@desktop/tool/tool-registry'
+import type { OpenAiTool } from '@desktop/shared/tools/tool-registry'
 import { ToolExecutor } from '@desktop/tool/tool-executor'
-import type { ToolContext } from '@desktop/tool/tool-registry'
+import type { ToolContext } from '@desktop/shared/tools/tool-registry'
 import { sanitizeToolCallArgs } from '@desktop/tool/repair-shell-json-escape'
+import { stripToolJsonArtifacts } from './tool-output-sanitize'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
-import { DEFAULT_MAX_TURN_NUDGES, TURN_END_NUDGE, TurnEndTokenGate } from './turn-end-protocol'
+import { SUBAGENT_CLOSING_PROMPT, SUBAGENT_ROUNDS_NUDGE } from './subagent-limits'
 import { ActionQueue, type QueuedAction } from '@desktop/shared/action-queue'
 import { PRESENT_TOOL } from '@desktop/tool/present.tool'
+import { normalizeAskHumanOptions } from '@desktop/tool/human-input.tool'
 import { buildPresentHitl } from '@desktop/tool/present-hitl'
-import { logPresentAudit, parsePresentSelection } from '@desktop/tool/present-audit'
+import {
+  formatPresentToolResult,
+  logPresentAudit,
+  parsePresentSelection,
+} from '@desktop/tool/present-audit'
 import { deniedApprovalResult, detectToolApproval } from './tool-approval-hitl'
+import { parseReadImageNativeVision } from '@desktop/tool/read-image.tool'
+import { encodeImageAsDataUrl } from '@desktop/ocr/ocr-client'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('agent-runner', 'run', 'basic')
 
-function dropTurnEndNudges(messages: LlmMessage[]): void {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]!
-    if (
-      m.role === 'user' &&
-      typeof m.content === 'string' &&
-      m.content.startsWith('<waw:protocol>')
-    ) {
-      messages.splice(i, 1)
-    }
-  }
-}
+/**
+ * How many consecutive resumes one run may spend on a stream the provider did
+ * not finish (output budget, socket cut, `pause_turn`). Reset by a round that
+ * executes tools, so a long run is not killed by cumulative interruptions.
+ */
+const MAX_STREAM_RESUMES = 3
+
+/** What each resumable wire ending asks the model next. */
+const STREAM_RESUME_PROMPTS = {
+  truncated: '上一次输出因达到长度上限被截断。请从中断处继续，不要重复已经写出的内容。',
+  paused: '服务端暂停了本轮（pause_turn）。请继续完成当前任务。',
+  broken: '上一次流式响应在协议结束标记前中断了。请从中断处继续；如果任务已完成，直接给出结论。',
+  incomplete:
+    '上一轮的工具调用参数没有接收完整，本轮全部工具调用已丢弃、未执行。请重新发起你需要的工具调用，并确保参数是完整的 JSON。',
+} as const
 
 /** HITL 回调：runner 产 human_in_the_loop 后，gateway 收到 hitl_response 调此回调解锁。 */
 export type HitlCallback = (req: PendingHitl) => Promise<string>
@@ -54,18 +72,18 @@ export interface RunParams {
   onHtl?: HitlCallback
   /** 可选安全上限（仅测试/运维显式传入）；默认不限制 tool 循环轮次。 */
   maxRounds?: number
-  /** 未输出结束契约时的催促次数上限；默认 DEFAULT_MAX_TURN_NUDGES。 */
-  maxTurnNudges?: number
   /** 每轮消息变更后回调（gateway 落 memory / checkpoint） */
   onMessagesUpdate?: (messages: LlmMessage[]) => void
   /** 中断原因回调前的半截 assistant 文本 */
   onPartialText?: (text: string) => void
   /**
-   * 上下文硬上限回调（run 内保护）：本轮（含已完成的 tool 轮次）累积消息
-   * 超过 contextTokens 的 90% 时触发。gateway 据此：终止当前 run 循环 → 落
-   * interrupted checkpoint（保留全量 memory）→ 压缩上下文 → 以同一会话自动续跑。
+   * 上下文硬上限回调（run 内阻塞保护）：本轮（含已完成的 tool 轮次）累积消息
+   * 超过 contextTokens 的 90% 时触发，runner 会 await 它。gateway 在这里就地把
+   * messages 压成摘要（splice 同一个数组 + 落 memory/checkpoint），返回是否真的
+   * 压缩了。压缩完成后本轮循环在原 run 里继续，不中断、不 rollover。
+   * 抛错时按普通运行错误处理（不再有「先断再续」这条路径）。
    */
-  onContextLimit?: () => void
+  onContextLimit?: (messages: LlmMessage[]) => Promise<boolean> | boolean
   /** 中断原因（供 interrupted 事件） */
   interruptReason?: 'user_interrupt' | 'disconnect' | 'client_abort' | 'regenerate'
   /** 单次 run 的 LLM 选项（模型 / 推理强度） */
@@ -85,6 +103,11 @@ export interface RunParams {
   writableRoots?: string[]
   /** 当前 shell 代理设置（透传给工具上下文，shell::exec 据此注入代理 env） */
   shellProxy?: { url?: string; noProxy?: string }
+  /**
+   * 模型请求被上游掐断（传输中断 / 5xx / 超时 api_error）时的重试策略。
+   * 默认 5 次、3s 起翻倍封顶 30s；见 `@waw/llm-compat` 的 retry 模块。
+   */
+  llmRetry?: LlmRetryPolicy
 }
 
 const HITL_TOOL = 'misc::ask_human'
@@ -213,8 +236,11 @@ export class AgentRunner {
 
     // run 级 Plan 审批状态：plan_create 一次批准后，本次 run 内后续 plan 写操作不再逐个 HITL。
     const runPlanApproved = { value: false }
-    const maxTurnNudges = params.maxTurnNudges ?? DEFAULT_MAX_TURN_NUDGES
-    let turnNudges = 0
+    /** Consecutive resumes spent on wire endings that did not finish the turn. */
+    let streamResumes = 0
+    // Old sessions recorded under the retired marker contract carry protocol
+    // nudges in their history; drop them before they reach the model.
+    if (stripLegacyTurnEndPrompts(messages) > 0) notify()
     const toolCtxBase = {
       requestId,
       signal,
@@ -234,12 +260,44 @@ export class AgentRunner {
       },
     }
 
+    // A capped run is cut mid-work, not finished by the model. Warn once before
+    // the cap, and at the cap ask again with the tools removed — otherwise the
+    // "no prose on a tool-calling turn" contract leaves the caller with nothing
+    // (see subagent-limits.ts).
+    let closingTurn = false
+    let roundsNudged = false
+
     try {
       for (;;) {
-        if (params.maxRounds != null && round >= params.maxRounds) break
+        if (params.maxRounds != null && round >= params.maxRounds) {
+          if (closingTurn || signal.aborted) break
+          closingTurn = true
+          messages.push({ role: 'user', content: SUBAGENT_CLOSING_PROMPT })
+          notify()
+          yield {
+            type: 'notice',
+            sessionId,
+            requestId,
+            message: `已达到本次运行的最大模型轮数（${params.maxRounds}）：工具已关闭，正在用已有信息收尾`,
+          }
+        }
         if (signal.aborted) {
           yield* this.interrupted(params, requestId, sessionId, messages, notify)
           return
+        }
+        // Two rounds left, counting this one: the child can still do a final
+        // check and then write its summary, instead of discovering the cap when
+        // the tools are already gone.
+        if (
+          !roundsNudged &&
+          !closingTurn &&
+          params.maxRounds != null &&
+          round > 0 &&
+          params.maxRounds - round === 2
+        ) {
+          roundsNudged = true
+          messages.push({ role: 'user', content: SUBAGENT_ROUNDS_NUDGE })
+          notify()
         }
         // —— 运行动作队列：消费排队中的用户消息，合并重发（真正插队，不检查工具调用）——
         if (params.actionQueue) {
@@ -253,81 +311,125 @@ export class AgentRunner {
           }
         }
 
-        const tools = resolveTools()
+        // The closing round advertises nothing: with the tools gone the only
+        // thing the model can produce is the answer the caller needs.
+        const tools = closingTurn ? [] : resolveTools()
         const toolCalls: Array<{ tool: string; args: unknown; callId: string }> = []
         const textParts: string[] = []
-        const turnGate = new TurnEndTokenGate()
-        const thinkingTurnGate = new TurnEndTokenGate()
-        let responseEnded = false
+        const thinkingParts: string[] = []
+        /** The wire's own terminator, when it sent one. */
+        let finish: LlmStreamFinish | undefined
+        let sawLlmItem = false
         const llmOptions = {
           ...params.llmOptions,
           systemPrompt: params.llmOptions?.systemPrompt ?? AGENT_SYSTEM_PROMPT,
         }
-        for await (const item of this.llm.stream(messages, signal, tools, llmOptions)) {
-          if (signal.aborted) {
-            params.onPartialText?.(textParts.join(''))
-            yield* this.interrupted(params, requestId, sessionId, messages, notify)
-            return
-          }
-          if (item.type === 'text') {
-            const { emit, ended } = turnGate.push(item.text)
-            if (emit) {
-              textParts.push(emit)
-              yield { type: 'token', text: emit, requestId }
+        // 一次模型请求被上游掐断就整轮失败，代价太大；重发前把失败那次已经推给
+        // 前端的输出撤回（retract），否则重试的内容会接在半截答案后面。
+        const retry = resolveLlmRetry(params.llmRetry)
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            for await (const item of this.llm.stream(messages, signal, tools, llmOptions)) {
+              sawLlmItem = true
+              if (signal.aborted) {
+                params.onPartialText?.(textParts.join(''))
+                yield* this.interrupted(params, requestId, sessionId, messages, notify)
+                return
+              }
+              if (item.type === 'text') {
+                textParts.push(item.text)
+                yield { type: 'token', text: item.text, requestId }
+              } else if (item.type === 'thinking') {
+                thinkingParts.push(item.text)
+                yield { type: 'thinking', text: item.text, requestId }
+              } else if (item.type === 'tool_call') {
+                const args = sanitizeToolCallArgs(item.tool, item.args)
+                const call = { ...item, args }
+                toolCalls.push(call)
+              } else if (item.type === 'finish') {
+                finish = item
+              }
             }
-            if (ended) {
-              params.onPartialText?.(textParts.join(''))
-              responseEnded = true
-              break
-            }
-          } else if (item.type === 'thinking') {
-            const { emit, ended } = thinkingTurnGate.push(item.text)
-            if (emit) yield { type: 'thinking', text: emit, requestId }
-            if (ended) {
-              responseEnded = true
-              break
-            }
-          } else if (item.type === 'tool_call') {
-            const args = sanitizeToolCallArgs(item.tool, item.args)
-            const call = { ...item, args }
-            toolCalls.push(call)
-          }
-        }
-        const flushedText = turnGate.flush()
-        if (flushedText.emit) {
-          textParts.push(flushedText.emit)
-          yield { type: 'token', text: flushedText.emit, requestId }
-        }
-        const flushedThinking = thinkingTurnGate.flush()
-        if (flushedThinking.emit) {
-          yield { type: 'thinking', text: flushedThinking.emit, requestId }
-        }
-        responseEnded = responseEnded || flushedText.ended || flushedThinking.ended
-        const visibleText = textParts.join('')
+            break
+          } catch (err) {
+            const retryNo = attempt + 1
+            if (signal.aborted || retryNo > retry.attempts || !isRetryableLlmError(err)) throw err
+            // 客户端块里的正文是 sanitize 过的（去工具 JSON、裁空白），所以回撤量也按
+            // sanitize 后的长度算；宁可少撤一点尾随空白，也不要多撤吃掉上一轮的正文。
+            const droppedText = stripToolJsonArtifacts(textParts.join('')).length
+            const droppedThinking = thinkingParts.join('').length
 
-        // 结束契约终止整个 agent run，优先于同一响应中的任何工具调用。
-        // tool_call 在确认本次响应不含契约前不会转发，因此也不会留下虚假的运行中工具卡。
-        if (responseEnded) {
-          if (visibleText) {
-            messages.push({ role: 'assistant', content: visibleText })
-            notify()
-          }
-          dropTurnEndNudges(messages)
-          notify()
-          log.info(
-            {
-              requestId,
+            if (droppedText || droppedThinking) {
+              yield {
+                type: 'retract',
+                requestId,
+                sessionId,
+                ...(droppedText ? { dropTextChars: droppedText } : {}),
+                ...(droppedThinking ? { dropThinkingChars: droppedThinking } : {}),
+              }
+            }
+            // 这一轮没有任何内容提交：清掉半截状态再把同一请求原样重发。
+            textParts.length = 0
+            thinkingParts.length = 0
+            toolCalls.length = 0
+            finish = undefined
+            sawLlmItem = false
+            const reasonText = (err instanceof Error ? err.message : String(err)).slice(0, 300)
+            const delay = retry.delayMs(retryNo)
+            log.warn(
+              {
+                requestId,
+                sessionId,
+                type: 'agent.run.llm_retry',
+                retry: retryNo,
+                attempts: retry.attempts,
+                delayMs: delay,
+                err: reasonText,
+              },
+              'llm request interrupted, retrying',
+            )
+            yield {
+              type: 'notice',
               sessionId,
-              type: 'agent.run.done',
-              ms: Date.now() - startedAt,
-              rounds: round,
-              via: 'turn_end',
-              discardedToolCalls: toolCalls.length,
-            },
-            'agent run done',
-          )
-          yield { type: 'done', requestId }
-          return
+              requestId,
+              message: `模型请求中断（${reasonText}），${Math.round(delay / 1000)}s 后进行第 ${retryNo}/${retry.attempts} 次重试`,
+            }
+            await retry.wait(delay, signal)
+            if (signal.aborted) throw err
+          }
+        }
+        const visibleText = textParts.join('')
+        // 三家 wire 各自报告这一轮为何结束（Anthropic stop_reason / chat
+        // finish_reason / Responses status）；eof 表示连接在协议终止符前断开。
+        // 不依赖模型写任何标记：SDK 的契约就是契约。
+        const finishClass = classifyLlmFinish(finish, {
+          sawToolCalls: toolCalls.length > 0,
+        })
+        const terminalReason = finish ? (finish.stopReason ?? finish.end) : undefined
+
+        // 工具调用参数没收全时，整轮调用都不可信（批次里可能互相依赖）：全部丢弃、
+        // 不执行，并请模型重发。留着它们会生成没有 tool_result 的 assistant 消息。
+        if (finishClass === 'incomplete') {
+          toolCalls.length = 0
+          yield {
+            type: 'notice',
+            sessionId,
+            requestId,
+            message: '工具调用参数没有接收完整，本轮工具调用已整轮丢弃、未执行；正在请模型重发。',
+          }
+        }
+
+        // No tools were advertised in the closing round; a call here is the
+        // model ignoring that. Drop it rather than execute a tool the request
+        // never offered, and keep waiting for the summary text.
+        if (closingTurn && toolCalls.length > 0) {
+          toolCalls.length = 0
+          yield {
+            type: 'notice',
+            sessionId,
+            requestId,
+            message: '收尾轮不应调用工具，已忽略本轮的 tool call。',
+          }
         }
 
         for (const call of toolCalls) {
@@ -349,32 +451,77 @@ export class AgentRunner {
             yield* this.interrupted(params, requestId, sessionId, messages, notify)
             return
           }
-          turnNudges += 1
-          if (turnNudges > maxTurnNudges) {
-            dropTurnEndNudges(messages)
-            notify()
-            log.warn(
+          if (!sawLlmItem) {
+            log.error(
               {
                 requestId,
                 sessionId,
-                type: 'agent.run.done',
-                ms: Date.now() - startedAt,
+                type: 'agent.run.failed',
                 rounds: round,
-                via: 'turn_end_nudge_cap',
-                turnNudges,
               },
-              'agent run done (turn-end nudge cap)',
+              'LLM returned an empty stream',
             )
-            yield { type: 'done', requestId }
+            yield {
+              type: 'error',
+              message:
+                'LLM returned an empty stream (no tokens). The provider may have sent an in-band SSE error.',
+              requestId,
+            }
             return
           }
+          // 协议说这一轮没写完（长度上限、断流、pause_turn）才续跑；正常
+          // end_turn / stop / completed 到此结束。次数上限只防坏网关死循环。
+          const resumable =
+            finishClass === 'truncated' ||
+            finishClass === 'paused' ||
+            finishClass === 'broken' ||
+            finishClass === 'incomplete'
+          if (resumable && streamResumes < MAX_STREAM_RESUMES) {
+            streamResumes += 1
+            const prompt =
+              finishClass === 'truncated'
+                ? STREAM_RESUME_PROMPTS.truncated
+                : finishClass === 'paused'
+                  ? STREAM_RESUME_PROMPTS.paused
+                  : finishClass === 'incomplete'
+                    ? STREAM_RESUME_PROMPTS.incomplete
+                    : STREAM_RESUME_PROMPTS.broken
+            log.info(
+              {
+                requestId,
+                sessionId,
+                type: 'agent.run.resume',
+                streamResumes,
+                finish: finishClass,
+                stopReason: finish?.stopReason,
+                end: finish?.end,
+              },
+              'stream did not finish, resume',
+            )
+            messages.push({ role: 'user', content: prompt })
+            notify()
+            continue
+          }
           log.info(
-            { requestId, sessionId, turnNudges, empty: visibleText.length === 0 },
-            'turn-end contract missing, nudge continue',
+            {
+              requestId,
+              sessionId,
+              type: 'agent.run.done',
+              ms: Date.now() - startedAt,
+              rounds: round,
+              via: 'finish',
+              finish: finishClass,
+              stopReason: finish?.stopReason,
+              end: finish?.end,
+            },
+            'agent run done',
           )
-          messages.push({ role: 'user', content: TURN_END_NUDGE })
-          notify()
-          continue
+          yield {
+            type: 'done',
+            requestId,
+            ...(terminalReason ? { reason: terminalReason } : {}),
+          }
+          return
         }
 
         messages.push({
@@ -394,6 +541,7 @@ export class AgentRunner {
             return
           }
           let toolResultText: string
+          let executedResult: CallToolResult | undefined
           if (tc.tool === HITL_TOOL || tc.tool === PRESENT_TOOL) {
             let hitl: PendingHitl
             if (tc.tool === PRESENT_TOOL) {
@@ -424,8 +572,14 @@ export class AgentRunner {
               }
               hitl = built.hitl
             } else {
-              const prompt = (tc.args as { prompt?: string }).prompt ?? ''
-              hitl = { callId: tc.callId, prompt, kind: 'prompt' }
+              const askArgs = tc.args as { prompt?: string; options?: unknown }
+              const options = normalizeAskHumanOptions(askArgs.options)
+              hitl = {
+                callId: tc.callId,
+                prompt: askArgs.prompt ?? '',
+                kind: 'prompt',
+                ...(options.length ? { options } : {}),
+              }
             }
             yield {
               type: 'human_in_the_loop',
@@ -433,6 +587,7 @@ export class AgentRunner {
               callId: tc.callId,
               requestId,
               kind: hitl.kind,
+              ...(hitl.options?.length ? { options: hitl.options } : {}),
               present: hitl.present,
             }
             if (hitl.kind === 'present' && hitl.present) {
@@ -479,18 +634,7 @@ export class AgentRunner {
                   selected: sel.selected,
                 })
                 if (hitl.present) {
-                  toolResultText = JSON.stringify({
-                    action: sel.action,
-                    selected: sel.selected,
-                    items: hitl.present.items.map((i) => ({
-                      id: i.id,
-                      kind: i.kind,
-                      title: i.title,
-                      previewUrl: i.previewUrl,
-                      mime: i.mime,
-                      filename: i.filename,
-                    })),
-                  })
+                  toolResultText = formatPresentToolResult(response, hitl.present.items)
                 }
               }
             } else {
@@ -566,6 +710,7 @@ export class AgentRunner {
             }
             yield { type: 'tool_result', callId: tc.callId, result, requestId }
             toolResultText = JSON.stringify(result.content)
+            executedResult = result
           } else {
             toolResultText = '[tool executor unavailable]'
             yield {
@@ -576,12 +721,32 @@ export class AgentRunner {
             }
           }
           messages.push({ role: 'tool', tool_call_id: tc.callId, content: toolResultText })
+          const native = executedResult ? parseReadImageNativeVision(executedResult) : null
+          if (native) {
+            try {
+              const url = encodeImageAsDataUrl(native.path)
+              messages.push({
+                role: 'user',
+                content: [{ type: 'image_url', image_url: { url, detail: 'auto' } }],
+              })
+            } catch (err) {
+              log.warn(
+                {
+                  requestId,
+                  sessionId,
+                  path: native.path,
+                  err: err instanceof Error ? err.message : String(err),
+                },
+                'read_image native vision encode failed',
+              )
+            }
+          }
           notify()
-          // run 内硬上限：已累积上下文超模型窗口 90%，立即终止本轮循环（不投 done/error）。
-          if (params.onContextLimit) params.onContextLimit()
+          // run 内硬上限：已累积上下文超模型窗口 90%，就地压缩后本轮继续（阻塞等待压缩完成）。
+          if (params.onContextLimit) await params.onContextLimit(messages)
         }
         round++
-        turnNudges = 0
+        streamResumes = 0
       }
       if (params.maxRounds != null) {
         if (!signal.aborted) {
@@ -595,7 +760,7 @@ export class AgentRunner {
             },
             'agent run done (maxRounds reached)',
           )
-          yield { type: 'done', requestId }
+          yield { type: 'done', requestId, reason: 'max_rounds' }
         } else {
           yield* this.interrupted(params, requestId, sessionId, messages, notify)
         }

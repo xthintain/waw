@@ -7,7 +7,6 @@ import {
   formatBuiltinToolsCatalog,
   formatBuiltinToolsUsage,
 } from './builtin-tools-prompt'
-import { TURN_END_PROTOCOL_SECTION } from './turn-end-protocol'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
 import { formatSkillBooksSection } from './skill-books'
 import { buildSystemPromptForSession } from '../business/tools/workflow-session-tools'
@@ -86,7 +85,6 @@ export async function buildAgentSystemPrompt(opts: BuildAgentSystemPromptOpts): 
 
   const parts = [
     base.trim(),
-    TURN_END_PROTOCOL_SECTION,
     BUILTIN_TOOLS_USAGE_SECTION,
     formatBuiltinToolsUsage(opts.registry),
     formatBuiltinToolsCatalog(opts.registry, opts.toolSurface),
@@ -105,9 +103,9 @@ export async function buildAgentSystemPrompt(opts: BuildAgentSystemPromptOpts): 
     )
   }
 
-  // 每轮注入全局规则（AGENTS.md/CLAUDE.md），保证规则新鲜且始终可见
+  // 每轮注入项目约定（AGENTS.md/CLAUDE.md；项目内没有时是全局回退），保证规则新鲜且始终可见
   if (opts.agentsMdReminder?.trim()) {
-    parts.push('## 全局规则（工作区 AGENTS.md / CLAUDE.md）', opts.agentsMdReminder.trim())
+    parts.push('## 项目约定（AGENTS.md / CLAUDE.md）', opts.agentsMdReminder.trim())
   }
 
   if (opts.contextCompressed) {

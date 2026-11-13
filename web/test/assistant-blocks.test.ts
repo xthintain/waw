@@ -9,6 +9,7 @@ import {
   finalizeTurnBlocks,
   finishRunningTools,
   parseLegacyAssistantText,
+  retractAssistantOutput,
   sanitizeAssistantBlocks,
   textFromBlocks,
 } from '../src/lib/assistant-blocks'
@@ -20,6 +21,17 @@ describe('assistant-blocks', () => {
     blocks = appendAssistantToken(blocks, '后文')
     expect(blocks.map((b) => b.kind)).toEqual(['text', 'tool', 'text'])
     expect(textFromBlocks(blocks)).toBe('前文后文')
+  })
+
+  it('retract 从末尾撤掉正文与思考，保留更早内容', () => {
+    let blocks = appendAssistantToken([], '前文')
+    blocks = appendAssistantThinking(blocks, '想法')
+    blocks = appendAssistantToken(blocks, '半截')
+    const out = retractAssistantOutput(blocks, { text: 2, thinking: 1 })
+    expect(textFromBlocks(out)).toBe('前文')
+    expect(
+      out.filter((b) => b.kind === 'thinking').map((b) => (b.kind === 'thinking' ? b.text : '')),
+    ).toEqual(['想'])
   })
 
   it('thinking 与正文交错；streaming 可识别', () => {

@@ -154,6 +154,69 @@ export function applyCodexPatch(root: string, text: string): string[] {
   return done
 }
 
+/** The I/O a patch application needs, when the files live on another host. */
+export interface AsyncPatchIo {
+  read(path: string): Promise<string>
+  write(path: string, content: string): Promise<void>
+  remove(path: string): Promise<void>
+}
+
+/**
+ * The Codex-patch path, over an arbitrary I/O port.
+ *
+ * The sync `applyCodexPatch` reads and writes locally; a remote-bound session
+ * needs exactly the same parsing and hunk semantics against the remote agent's
+ * primitives. Duplicating the loop would be two patch implementations that drift,
+ * so this version keeps the shared `parseCodexOps` / `applyHunk` logic and only
+ * swaps the three file operations.
+ */
+export async function applyCodexPatchWith(
+  root: string,
+  text: string,
+  io: AsyncPatchIo,
+): Promise<string[]> {
+  const ops = parseCodexOps(text)
+  if (ops.length === 0) throw new Error('no valid patches in input')
+  const done: string[] = []
+  for (const op of ops) {
+    const abs = assertInsideRoot(root, op.path)
+    if (op.kind === 'delete') {
+      await io.remove(abs)
+      done.push(`deleted ${op.path}`)
+      continue
+    }
+    if (op.kind === 'add') {
+      const content = op.lines
+        .filter((l) => l.startsWith('+') || l.startsWith(' '))
+        .map((l) => l.slice(1))
+        .join('\n')
+      await io.write(abs, content.endsWith('\n') ? content : `${content}\n`)
+      done.push(`added ${op.path}`)
+      continue
+    }
+    let content = await io.read(abs)
+    const hunks: string[][] = []
+    let buf: string[] = []
+    for (const line of op.lines) {
+      if (line.startsWith('@@')) {
+        if (buf.length) hunks.push(buf)
+        buf = []
+        continue
+      }
+      buf.push(line)
+    }
+    if (buf.length) hunks.push(buf)
+    if (hunks.length === 0) hunks.push(op.lines)
+    for (const h of hunks) {
+      if (h.every((l) => !l.trim())) continue
+      content = applyHunk(content, h)
+    }
+    await io.write(abs, content)
+    done.push(`updated ${op.path}`)
+  }
+  return done
+}
+
 export function sanitizeApplyPatchArgs(args: unknown): unknown {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return args
   const record = { ...(args as Record<string, unknown>) }

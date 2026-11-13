@@ -5,7 +5,13 @@ import {
   trimToLastUserTurn,
   userText,
 } from './session-turn.js'
-import { listSessions, loadSession, repairedTranscript, saveSession } from '../local/history.js'
+import {
+  listSessions,
+  loadSession,
+  recoverDraft,
+  repairedTranscript,
+  saveSession,
+} from '../local/history.js'
 
 import { boundRootFor } from '../agent/session-workspace.js'
 
@@ -32,6 +38,7 @@ export function sessionApi(
   | 'compactOutcome'
   | 'resume'
   | 'runState'
+  | 'liveRuns'
   | 'regenerate'
   | 'dispose'
   | 'currentSessionId'
@@ -44,6 +51,22 @@ export function sessionApi(
     title: state.manualTitle ?? '',
     contextStats: ctx.statsSnapshot(state),
   })
+  /**
+   * The run view of a conversation THIS process is holding.
+   *
+   * One construction for `/run-state` and the connect snapshot: two writers of
+   * the same fact must not describe a parked question differently, or one of
+   * them will hand the client a question with no options to answer.
+   */
+  const liveRunView = (state: SessionState) => {
+    const cp = state.checkpoint
+    return {
+      live: true,
+      status: cp?.status ?? ('running' as const),
+      ...(cp?.requestId ? { requestId: cp.requestId } : {}),
+      ...(cp?.hitl ? { hitl: cp.hitl } : {}),
+    }
+  }
   return {
     async sessions() {
       // Prefer metadata SQLite (no body). Fall back to JSONL headers.
@@ -86,8 +109,13 @@ export function sessionApi(
         // answer from memory and leave the run alone.
         const live = ctx.states.get(id)
         if (live?.controller) return liveView(live)
-        const file = await loadSession(ctx.cfg.configDir, id)
-        if (!file) return null
+        const loaded = await loadSession(ctx.cfg.configDir, id)
+        if (!loaded) return null
+        // A run this process does not hold cannot be writing the file: whatever
+        // draft is on it came from a killed process. Promote it here as well as at
+        // boot repair, so a client that never repairs (the Ink CLI) still opens a
+        // conversation that shows what was written before the crash.
+        const file = recoverDraft(loaded)
         // Adopt it: the next run continues THIS conversation (messages included), and
         // further turns append to the same session file. Restoring only the visible
         // transcript would bring the picture back without the memory of it.
@@ -167,8 +195,11 @@ export function sessionApi(
           blocks: live.blocks,
         }
       }
-      const file = await loadSession(ctx.cfg.configDir, id)
-      if (!file) return null
+      const loaded = await loadSession(ctx.cfg.configDir, id)
+      if (!loaded) return null
+      // Same rule as `session()`: a draft on a file nobody is writing came from a
+      // killed run, and the stored copy should carry what it had written.
+      const file = recoverDraft(loaded)
       return {
         // Nothing in memory means nothing is writing this file in this process.
         running: false,
@@ -346,14 +377,7 @@ export function sessionApi(
         // `controller` is the only proof that this process is working on the
         // conversation. A parked run keeps it (the loop is waiting on the
         // answer); a turn left behind by a dead process does not.
-        if (state.controller) {
-          return {
-            live: true,
-            status: cp?.status ?? 'running',
-            ...(cp?.requestId ? { requestId: cp.requestId } : {}),
-            ...(cp?.hitl ? { hitl: cp.hitl } : {}),
-          }
-        }
+        if (state.controller) return liveRunView(state)
         if (!cp) return null
         return {
           live: false,
@@ -373,6 +397,17 @@ export function sessionApi(
         status: stored.status,
         ...(stored.hitl ? { hitl: stored.hitl } : {}),
       }
+    },
+    async liveRuns() {
+      // Only runs this process is executing: a stored `running` header belongs
+      // to a dead process, and publishing it would paint a spinner over a turn
+      // nobody can finish.
+      const runs: Array<{ sessionId: string; run: ReturnType<typeof liveRunView> }> = []
+      for (const state of ctx.states.values()) {
+        if (!state.controller) continue
+        runs.push({ sessionId: state.id, run: liveRunView(state) })
+      }
+      return runs
     },
     async regenerate(sessionId, runOpts = {}) {
       const id = sessionId ?? ctx.activeId ?? undefined
@@ -413,6 +448,7 @@ export function sessionApi(
     dispose() {
       // Cancel first: a run in flight would otherwise be left holding a tool call
       // into a server we are about to kill.
+      const settling: Promise<void>[] = []
       for (const state of ctx.states.values()) {
         ctx.abortSummary(state)
         for (const { reject } of state.pending.values()) reject(new Error('aborted'))
@@ -421,6 +457,10 @@ export function sessionApi(
         // teardown reports `disconnect` rather than a bogus interrupt.
         state.abortReason ??= 'disconnect'
         state.controller?.abort()
+        // The abort only starts the unwind. Its finally block writes the
+        // transcript; returning before that loses the last turn of every
+        // conversation the host was holding.
+        if (state.done) settling.push(state.done.catch(() => undefined))
       }
       ctx.subs.clear()
       // The bridge is process-global; a disposed feed must stop being the
@@ -433,7 +473,20 @@ export function sessionApi(
       // The hub owns any plugin child processes. It is idempotent, and it must be
       // AWAITED — the SDK ends stdin and then signals, so exiting as soon as this
       // returns would race the reap and orphan the servers it was closing.
-      return ctx.kernel.plugins.dispose()
+      //
+      // Runs and saves get a bounded grace period: a wedged provider request
+      // must not hold shutdown forever just because its abort is not honoured.
+      const settledAndSaved = Promise.allSettled(settling)
+        .then(() => ctx.sessionSaveChain)
+        .then(() => undefined)
+      const flush = Promise.race([
+        settledAndSaved,
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 2_500)
+          timer.unref?.()
+        }),
+      ])
+      return Promise.all([ctx.kernel.plugins.dispose(), flush]).then(() => undefined)
     },
     currentSessionId() {
       return ctx.activeId

@@ -5,13 +5,14 @@
 // gateway 决定：该会话有活跃 run → 入队插队合并；无活跃 run → 直接起新 run 续跑（自动唤醒主对话）。
 import { randomUUID } from 'node:crypto'
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
 import type { AgentRunner } from '@desktop/agent/agent-runner'
 import type { PluginHubService } from '@desktop/plugin/hub/plugin-hub.service'
 import type { WorkspaceSettingsService } from '@desktop/settings/workspace-settings.service'
 import { RunToolSurface } from './run-tool-surface'
 import { buildAgentSystemPrompt } from '@desktop/agent/build-agent-system-prompt'
+import { SUBAGENT_MAX_ROUNDS, SUBAGENT_SYSTEM_NOTE } from '@desktop/agent/subagent-limits'
 import { layerLogger } from '@desktop/shared/logger'
 import type { SubagentWakePayload } from '@desktop/agent/subagent-wake-bus'
 import type { LlmHubService } from '@desktop/llm-hub/llm-hub.service'
@@ -24,7 +25,6 @@ export interface SubagentTask {
   prompt: string
   system?: string
   modelId?: string
-  maxRounds?: number
 }
 
 export interface SubagentToolDeps {
@@ -52,6 +52,9 @@ export interface SubagentResult {
   ok: boolean
   text?: string
   error?: string
+  /** The child finished without text; `text` says how far it got. */
+  empty?: boolean
+  toolCalls?: number
 }
 
 /** 后台任务记录 */
@@ -114,10 +117,16 @@ async function runOne(
   const t0 = Date.now()
   const surface = new RunToolSurface(deps.tools)
   surface.disable('session::set_title')
+  // No human is attached to a child: ask_human would wait for an answer that
+  // never comes — the caller only consumes token/tool_call/done — and burn the
+  // child's rounds. Same rule as the TUI runtime.
+  surface.disable('misc::ask_human')
   const baseSystem = await buildAgentSystemPrompt({
     registry: deps.tools,
     toolSurface: surface,
-    extraSystem: task.system?.trim() || undefined,
+    // The parent's own system prompt may still tell the child to ask a human,
+    // and the cap contract is invisible until the tools vanish.
+    extraSystem: [task.system?.trim(), SUBAGENT_SYSTEM_NOTE].filter(Boolean).join('\n\n'),
   })
   const isolatedSessionId = `subagent:${id}:${randomUUID()}`
   let hubModelId: string | undefined
@@ -133,6 +142,8 @@ async function runOne(
     hubModelId = task.modelId?.trim() || inheritedHubModelId
   }
   let text = ''
+  let toolCalls = 0
+  let endReason: string | undefined
   let lastMessages: LlmMessage[] = []
   try {
     for await (const ev of deps.runner.run({
@@ -147,7 +158,7 @@ async function runOne(
       sandboxRoot: deps.resources?.cgroupPath,
       cgroupPath: deps.resources?.cgroupPath,
       systemdSlice: deps.resources?.systemdSlice,
-      maxRounds: task.maxRounds,
+      maxRounds: SUBAGENT_MAX_ROUNDS,
       onMessagesUpdate: (msgs) => {
         lastMessages = msgs
       },
@@ -157,10 +168,16 @@ async function runOne(
       },
     })) {
       if (ev.type === 'token') text += (ev as { text: string }).text
+      else if (ev.type === 'tool_call') toolCalls++
+      else if (ev.type === 'done') endReason = (ev as { reason?: string }).reason
       else if (ev.type === 'error') throw new Error((ev as { message: string }).message)
     }
     const fallback = lastAssistantText(lastMessages)
-    const out = text.trim() || fallback || '(空回复)'
+    const trimmed = text.trim() || fallback
+    // An empty child must say how far it got: the parent otherwise only sees
+    // "ok, no text" and retries the same dispatch.
+    const out =
+      trimmed || `(空回复: ${toolCalls} 次工具调用${endReason ? `, 结束原因 ${endReason}` : ''})`
     log.info({
       event: 'subagent.run_one.done',
       taskId: id,
@@ -168,8 +185,16 @@ async function runOne(
       ok: true,
       hubModelId,
       textLen: out.length,
+      toolCalls,
+      ...(trimmed ? {} : { empty: true, endReason }),
     })
-    return { id, ok: true, text: out }
+    return {
+      id,
+      ok: true,
+      text: out,
+      toolCalls,
+      ...(trimmed ? {} : { empty: true }),
+    }
   } catch (err) {
     log.warn(
       {
@@ -217,7 +242,7 @@ export const subagentTool: ToolDefinition = {
   name: 'cmd::subagent',
   category: 'cmd',
   description:
-    '派发一个或多个隔离子 agent 执行子任务（复用 AgentRunner，子 agent 可用工具）。task.modelId 填 llm::list_models 返回的 Hub id（或上游模型名）。支持并发：传 tasks 数组并行执行；单个用 task。子 agent 隔离运行，不入主会话。background:true 后台派发（立即返回 runId，稍后用 action=status/wait 查询）；action=status|wait + runId 读后台结果。后台任务完成后会自动唤醒主对话续跑（无需手动轮询）。',
+    '派发一个或多个隔离子 agent 执行子任务（复用 AgentRunner，子 agent 可用工具）。task.modelId 填 llm::list_models 返回的 Hub id（或上游模型名）。支持并发：传 tasks 数组并行执行；单个用 task。子 agent 隔离运行，不入主会话。子 agent 轮数上限固定 100 轮（到上限时工具会关闭，会再要求它用已有信息输出总结）；子 agent 没有人工通道（misc::ask_human 不可用），需要用户确认的问题让它写进总结。background:true 后台派发（立即返回 runId，稍后用 action=status/wait 查询）；action=status|wait + runId 读后台结果。后台任务完成后会自动唤醒主对话续跑（无需手动轮询）。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -236,7 +261,6 @@ export const subagentTool: ToolDefinition = {
             description:
               'LLM Hub 模型条目 id（llm::list_models 的 id）。也可用上游 model 名。省略则继承主对话模型。',
           },
-          maxRounds: { type: 'number' },
         },
         required: ['prompt'],
       },
@@ -253,7 +277,6 @@ export const subagentTool: ToolDefinition = {
               description:
                 'LLM Hub 模型条目 id（llm::list_models 的 id）。也可用上游 model 名。省略则继承主对话模型。',
             },
-            maxRounds: { type: 'number' },
           },
           required: ['prompt'],
         },
@@ -286,7 +309,6 @@ export function createSubagentHandler(
             prompt,
             system: t?.system ? String(t.system) : undefined,
             modelId: t?.modelId ? String(t.modelId) : undefined,
-            maxRounds: typeof t?.maxRounds === 'number' ? t.maxRounds : undefined,
           })
         }
       }
@@ -300,7 +322,6 @@ export function createSubagentHandler(
           prompt,
           system: t?.system ? String(t.system) : undefined,
           modelId: t?.modelId ? String(t.modelId) : undefined,
-          maxRounds: typeof t?.maxRounds === 'number' ? t.maxRounds : undefined,
         })
       }
     }

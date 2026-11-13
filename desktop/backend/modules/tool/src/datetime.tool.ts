@@ -1,6 +1,6 @@
 // current_time 工具：返回当前 UTC 时间（ISO 8601）。agent 常用工具，无外部依赖。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
-import type { ToolHandler } from './tool-registry'
+import type { ToolHandler } from '@desktop/shared/tools/tool-registry'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('datetime', 'tool', 'basic')

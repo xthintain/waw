@@ -11,6 +11,7 @@ import { notifyPluginsUpdated } from './host-events'
 import { applyWorkflowRunUpdate } from './workflow-run-store'
 import { applyTaskUpdate } from './task-store'
 import { applyReportUpdate } from './report-store'
+import { applySuggestion, clearAllSuggestions } from './suggest-store'
 import {
   applyParallelChildBlock,
   applyParallelMerged,
@@ -56,7 +57,7 @@ export function resetTuiFeedMapSeq(): void {
   toolSeq = 0
 }
 
-export type PendingTool = { id: string; name: string }
+export type PendingTool = { id: string; name: string; callId?: string }
 
 /** TUI open labels → 对齐 web 的阶段文案 */
 function phaseLabel(raw: string | undefined, fallback: string): string {
@@ -165,7 +166,18 @@ export function dispatchTuiAgentEvent(
   if (event.type === 'host_restarted') {
     // The question was parked on the dead process; it can never be answered.
     clearPendingHitl()
+    // The connect snapshot of the new host refills only what it still has.
+    clearAllSuggestions()
     dispatch({ type: 'host-restart' })
+    return
+  }
+  if (event.type === 'stream_gap') {
+    // The ring dropped frames between our cursor and the replay, so what is on
+    // screen may be missing whole blocks. Reloading an idle conversation is
+    // safe; a live run's in-memory tail is newer than its saved body, so
+    // replacing it now would lose more than the gap did. A live session stays
+    // as it is and reconciles on its next load.
+    dispatch({ type: 'stream-gap' })
     return
   }
   // A child's stream never enters the main transcript. Its blocks feed the
@@ -198,6 +210,12 @@ export function dispatchTuiAgentEvent(
     case 'run_started': {
       // The host says when the run actually began. Honouring it keeps a
       // reconnect's elapsed display honest instead of restarting the clock.
+      //
+      // Deliberately does NOT clear the suggestions slot here: a client that
+      // connects with a fresh cursor replays the ring from the start, so an
+      // OLD run_started arrives after the connect snapshot and would wipe the
+      // options the snapshot just restored. The host's own `suggestions:null`
+      // (emitted at the real run start) is the authority.
       takeStream(sid)
       const startedAt = Date.parse(event.startedAt)
       dispatch({
@@ -253,6 +271,12 @@ export function dispatchTuiAgentEvent(
       // Not a transcript event and not gated by `isActive`: a report belongs to
       // its own session and keeps updating while the user reads another one.
       applyReportUpdate(event.report)
+      return
+    }
+    case 'suggestions': {
+      // Same rule as a report: the slot belongs to its conversation, so it is
+      // applied even while another one is on screen.
+      applySuggestion(sid, event.suggestion)
       return
     }
     case 'goal_iteration': {
@@ -358,6 +382,7 @@ export function dispatchTuiAgentEvent(
           thresholdTokens: event.thresholdTokens,
           compressed: event.compressed,
           compressing: event.compressing,
+          blocking: event.blocking,
           enabled: event.enabled,
           ...(event.measured ? { measured: true } : {}),
           ...(typeof event.promptTokens === 'number' ? { promptTokens: event.promptTokens } : {}),
@@ -378,7 +403,20 @@ export function dispatchTuiAgentEvent(
   }
 }
 
-function findPendingIndex(pending: PendingTool[], name: string): number {
+/**
+ * Which in-flight card a finished block belongs to.
+ *
+ * Two calls to the same tool can overlap (parallel fan-out, or a retried name),
+ * and pairing by name then closes the wrong card and leaves one spinner forever.
+ * `callId` is emitted on both the run and the done block, so it is the primary
+ * key; the name stays as the fallback for older kernels.
+ */
+function findPendingIndex(pending: PendingTool[], name: string, callId?: string): number {
+  if (callId) {
+    for (let i = pending.length - 1; i >= 0; i -= 1) {
+      if (pending[i]!.callId === callId) return i
+    }
+  }
   for (let i = pending.length - 1; i >= 0; i -= 1) {
     if (pending[i]!.name === name) return i
   }
@@ -481,7 +519,11 @@ function applyBlock(
 
       if (block.status === 'run') {
         const id = toolId(block.name)
-        pendingTools.push({ id, name: block.name })
+        pendingTools.push({
+          id,
+          name: block.name,
+          ...(block.callId ? { callId: block.callId } : {}),
+        })
         dispatch({
           type: 'tool',
           sessionId: sid,
@@ -504,7 +546,7 @@ function applyBlock(
       // Kernel historically emitted only done/err (no run) — each must become its own
       // ToolCard. Using a single lastToolId would overwrite every later tool into one row.
       const finished: 'done' | 'error' = failed ? 'error' : 'done'
-      const idx = findPendingIndex(pendingTools, block.name)
+      const idx = findPendingIndex(pendingTools, block.name, block.callId)
       if (idx >= 0) {
         const [pending] = pendingTools.splice(idx, 1)
         dispatch({

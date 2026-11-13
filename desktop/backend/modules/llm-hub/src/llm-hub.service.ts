@@ -1,38 +1,44 @@
 // LlmHubService：供应商与模型分表，PostgreSQL 持久化（JSON 仅测试/迁移）。
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { Injectable, Optional } from '@nestjs/common'
+import { Optional } from '@nestjs/common'
 import {
   LLM_PROVIDER_PRESETS,
   getPresetById,
-  inferAuthStrategy,
   inferModelConfigDefaults,
-  inferWireFormatFromBaseUrl,
-  maskApiKey,
   prepareMessagesForWire,
-  probeProviderHealth,
-  probeRemoteModels,
   streamWithProfile,
   wireFormatSupported,
   type LlmProviderProfile,
   type ProbeHealthResult,
   type ProbeModelsResult,
 } from '@desktop/llm-compat'
-import type {
-  AddLlmModelRequest,
-  InstallLlmFromPresetRequest,
-  InstallLlmFromPresetResult,
-  InstallLlmProviderRequest,
-  LlmHubSnapshot,
-  LlmModelEntry,
-  LlmProviderEntry,
-  LlmProviderPresetDto,
-  LlmReasoningEffort,
-  UpdateLlmModelRequest,
-  UpdateLlmProviderRequest,
+import {
+  DEFAULT_LLM_MODEL_CAPABILITIES,
+  type AddLlmModelRequest,
+  type InstallLlmFromPresetRequest,
+  type InstallLlmFromPresetResult,
+  type InstallLlmProviderRequest,
+  type LlmHubSnapshot,
+  type LlmModelEntry,
+  type LlmProbeChatBatchResult,
+  type LlmProbeChatResult,
+  type LlmProviderEntry,
+  type LlmProviderPresetDto,
+  type LlmReasoningEffort,
+  type UpdateLlmModelRequest,
+  type UpdateLlmProviderRequest,
 } from '@desktop/shared-types'
 import type { AgentConfig } from '@desktop/host/config/config'
-import { rootLogger } from '@desktop/shared/logger'
+import { log, resolve } from './llm-hub-utils'
+import {
+  modelDefaults,
+  modelEntries,
+  normalizeCapabilities,
+  normalizeStoredProvider,
+  toModelEntry,
+  toProviderEntry,
+} from './llm-hub-mappers'
 import type { PrismaService } from '@desktop/host/db/prisma.service'
 import { FileLlmHubRepository } from './llm-hub-file-repository'
 import { PrismaLlmHubRepository } from './llm-hub-prisma-repository'
@@ -43,74 +49,25 @@ import type {
   StoredLlmProvider,
 } from './llm-hub-repository'
 import type { LlmMessage, LlmProvider } from './llm-provider'
-import type { OpenAiTool } from '@desktop/tool/tool-registry'
+import type { OpenAiTool } from '@desktop/shared/tools/tool-registry'
 import { StubLlm } from './stub-llm'
 import { DEFAULT_OCR_BASE_URL, DEFAULT_OCR_MODEL } from '@desktop/ocr/ocr-settings'
 import { resolveOcrMaxTokens } from '@desktop/ocr/ocr-max-tokens'
 
-const log = rootLogger.child({ module: 'llm-hub' })
+import {
+  probeAllModelsChat,
+  probeConnection,
+  probeModelChat,
+  probeProviderHealthCheck,
+  probeProviderModels,
+} from './llm-hub-probe'
 
 /** LLM Hub 中 OCR vision 供应商 category；与聊天模型同仓，供 read_image 使用。 */
 export const OCR_HUB_CATEGORY = 'ocr'
 export const OCR_HUB_PROVIDER_NAME = 'OCR Vision'
 
-function normalizeStoredProvider(stored: StoredLlmProvider): StoredLlmProvider {
-  const wireFormat = inferWireFormatFromBaseUrl(stored.baseUrl, stored.wireFormat)
-  const authStrategy = inferAuthStrategy({ wireFormat, baseUrl: stored.baseUrl })
-  if (wireFormat === stored.wireFormat && authStrategy === stored.authStrategy) {
-    return stored
-  }
-  log.info(
-    { id: stored.id, name: stored.name, from: stored.wireFormat, to: wireFormat },
-    'normalized provider wire format',
-  )
-  return {
-    ...stored,
-    wireFormat,
-    authStrategy,
-    updatedAt: new Date().toISOString(),
-  }
-}
-
-function modelDefaults(
-  provider: StoredLlmProvider,
-  modelId: string,
-  overrides?: Partial<
-    Pick<
-      StoredLlmModel,
-      | 'contextTokens'
-      | 'compressThresholdTokens'
-      | 'supportedReasoningEfforts'
-      | 'defaultReasoningEffort'
-    >
-  >,
-): Pick<
-  StoredLlmModel,
-  | 'contextTokens'
-  | 'compressThresholdTokens'
-  | 'supportedReasoningEfforts'
-  | 'defaultReasoningEffort'
-> {
-  const d = inferModelConfigDefaults({
-    presetId: provider.presetId,
-    modelId,
-    wireFormat: provider.wireFormat,
-  })
-  return {
-    contextTokens: overrides?.contextTokens ?? d.contextTokens,
-    compressThresholdTokens: overrides?.compressThresholdTokens ?? d.compressThresholdTokens,
-    supportedReasoningEfforts: overrides?.supportedReasoningEfforts ?? d.supportedReasoningEfforts,
-    defaultReasoningEffort: overrides?.defaultReasoningEffort ?? d.defaultReasoningEffort,
-  }
-}
-
-async function resolve<T>(v: T | Promise<T>): Promise<T> {
-  return v
-}
-
-@Injectable()
 export class LlmHubService implements LlmProvider {
-  private readonly repo: LlmHubRepository
+  readonly repo: LlmHubRepository
   private readonly stub = new StubLlm()
   private bootstrapped = false
 
@@ -169,7 +126,7 @@ export class LlmHubService implements LlmProvider {
       log.info({ id: m.id, modelId: m.modelId }, 'backfilled model config defaults')
     }
 
-    // 仅补齐 supportedReasoningEfforts（过窄时聊天页无法切换）；绝不覆盖用户已保存的 defaultReasoningEffort
+    // 补齐 supportedReasoningEfforts：过窄时整表替换；已有旧四档时并入新档，不改 default。
     for (const m of data.models) {
       const provider = providerMap.get(m.providerId)
       if (!provider) continue
@@ -178,28 +135,35 @@ export class LlmHubService implements LlmProvider {
         modelId: m.modelId,
         wireFormat: provider.wireFormat,
       })
+      const stored = m.supportedReasoningEfforts ?? []
+      const inferredList = inferred.supportedReasoningEfforts
+      const inferredSet = new Set(inferredList)
       const id = m.modelId.toLowerCase()
       const isSelfHost =
         provider.presetId === 'sglang' ||
         provider.presetId === 'vllm' ||
         (provider.presetId ?? '').toLowerCase().includes('sglang') ||
         (provider.presetId ?? '').toLowerCase().includes('vllm')
-      const supportedTooNarrow =
+      const tooNarrow =
         inferred.supportedReasoningEfforts.length > 1 &&
-        (m.supportedReasoningEfforts?.length ?? 0) <= 1 &&
+        stored.length <= 1 &&
         (isSelfHost ||
           id.includes('deepseek') ||
           id.includes('flash') ||
           inferred.supportedReasoningEfforts.includes('high'))
-      if (!supportedTooNarrow) continue
+      const missingTiers = inferredList.some((e) => !stored.includes(e))
+      const staleTiers = stored.some((e) => !inferredSet.has(e))
+      if (!tooNarrow && !missingTiers && !staleTiers) continue
+      const next = inferredList
+      if (next.length === stored.length && next.every((e, i) => e === stored[i])) continue
       const fixed: StoredLlmModel = {
         ...m,
-        supportedReasoningEfforts: inferred.supportedReasoningEfforts,
+        supportedReasoningEfforts: next,
         updatedAt: new Date().toISOString(),
       }
       await resolve(this.repo.upsertModel(fixed))
       log.info(
-        { id: m.id, modelId: m.modelId, supportedTooNarrow: true },
+        { id: m.id, modelId: m.modelId, supportedTooNarrow: tooNarrow, missingTiers },
         'expanded model supportedReasoningEfforts',
       )
     }
@@ -529,8 +493,16 @@ export class LlmHubService implements LlmProvider {
     const cfg = modelDefaults(provider, modelId, {
       contextTokens: body.contextTokens,
       compressThresholdTokens: body.compressThresholdTokens,
+      maxOutputTokens: body.maxOutputTokens,
+      enabled: body.enabled,
+      capabilities: body.capabilities
+        ? normalizeCapabilities(body.capabilities)
+        : DEFAULT_LLM_MODEL_CAPABILITIES,
+      reasoningEnabled: body.reasoningEnabled,
+      reasoningDialect: body.reasoningDialect,
       supportedReasoningEfforts: body.supportedReasoningEfforts,
       defaultReasoningEffort: body.defaultReasoningEffort,
+      reasoningEffortMap: body.reasoningEffortMap,
     })
     const stored: StoredLlmModel = {
       id: randomUUID(),
@@ -553,14 +525,34 @@ export class LlmHubService implements LlmProvider {
     if (!existing) throw new Error('model not found')
     const provider = await resolve(this.repo.findProviderById(existing.providerId))
     if (!provider) throw new Error('provider not found')
+    const nextModelId = body.modelId?.trim() || existing.modelId
+    if (nextModelId !== existing.modelId) {
+      const dup = (await resolve(this.repo.modelsForProvider(existing.providerId))).find(
+        (m) => m.id !== id && m.modelId === nextModelId,
+      )
+      if (dup) throw new Error(`model already exists: ${nextModelId}`)
+    }
     const updated: StoredLlmModel = {
       ...existing,
+      modelId: nextModelId,
       label: body.label !== undefined ? body.label?.trim() || undefined : existing.label,
+      enabled: body.enabled ?? existing.enabled,
+      capabilities:
+        body.capabilities !== undefined
+          ? normalizeCapabilities({ ...existing.capabilities, ...body.capabilities })
+          : normalizeCapabilities(existing.capabilities),
       contextTokens: body.contextTokens ?? existing.contextTokens,
       compressThresholdTokens: body.compressThresholdTokens ?? existing.compressThresholdTokens,
+      maxOutputTokens: body.maxOutputTokens ?? existing.maxOutputTokens,
+      reasoningEnabled: body.reasoningEnabled ?? existing.reasoningEnabled,
+      reasoningDialect: body.reasoningDialect ?? existing.reasoningDialect,
       supportedReasoningEfforts:
         body.supportedReasoningEfforts ?? existing.supportedReasoningEfforts,
       defaultReasoningEffort: body.defaultReasoningEffort ?? existing.defaultReasoningEffort,
+      reasoningEffortMap:
+        body.reasoningEffortMap !== undefined
+          ? body.reasoningEffortMap
+          : existing.reasoningEffortMap,
       updatedAt: new Date().toISOString(),
     }
     await resolve(this.repo.upsertModel(updated))
@@ -726,28 +718,25 @@ export class LlmHubService implements LlmProvider {
     }
   }
 
+  /**
+   * 单模型 mini-chat 探活：发一句极短对话，不写会话/消息库。
+   * 失败时自动将该模型 enabled=false。
+   */
+  async probeModelChat(hubModelId: string): Promise<LlmProbeChatResult> {
+    return probeModelChat(this, hubModelId)
+  }
+
+  /** 批量探活全部已配置模型；失败者禁用。 */
+  async probeAllModelsChat(): Promise<LlmProbeChatBatchResult> {
+    return probeAllModelsChat(this)
+  }
+
   async probeProviderModels(providerId: string): Promise<ProbeModelsResult> {
-    await this.bootstrap()
-    const provider = await resolve(this.repo.findProviderById(providerId))
-    if (!provider) throw new Error(`provider not found: ${providerId}`)
-    return probeRemoteModels({
-      baseUrl: provider.baseUrl,
-      apiKey: provider.apiKey,
-      authStrategy: provider.authStrategy,
-      wireFormat: provider.wireFormat,
-    })
+    return probeProviderModels(this, providerId)
   }
 
   async probeProviderHealthCheck(providerId: string): Promise<ProbeHealthResult> {
-    await this.bootstrap()
-    const provider = await resolve(this.repo.findProviderById(providerId))
-    if (!provider) throw new Error(`provider not found: ${providerId}`)
-    return probeProviderHealth({
-      baseUrl: provider.baseUrl,
-      apiKey: provider.apiKey,
-      authStrategy: provider.authStrategy,
-      wireFormat: provider.wireFormat,
-    })
+    return probeProviderHealthCheck(this, providerId)
   }
 
   /** 未入库探测（添加供应商前用自定义 baseUrl） */
@@ -757,17 +746,10 @@ export class LlmHubService implements LlmProvider {
     authStrategy?: import('@desktop/shared-types').LlmAuthStrategy
     wireFormat?: import('@desktop/shared-types').LlmWireFormat
   }): Promise<{ models: ProbeModelsResult; health: ProbeHealthResult }> {
-    const base = {
-      baseUrl: input.baseUrl,
-      apiKey: input.apiKey,
-      authStrategy: input.authStrategy ?? 'bearer',
-      wireFormat: input.wireFormat ?? 'openai_chat',
-    }
-    const [models, health] = await Promise.all([probeRemoteModels(base), probeProviderHealth(base)])
-    return { models, health }
+    return probeConnection(this, input)
   }
 
-  private toProfile(stored: StoredLlmProvider, modelId: string): LlmProviderProfile {
+  toProfile(stored: StoredLlmProvider, modelId: string): LlmProviderProfile {
     const normalized = normalizeStoredProvider(stored)
     return {
       id: normalized.id,
@@ -787,28 +769,11 @@ export class LlmHubService implements LlmProvider {
   }
 
   private toProviderEntry(stored: StoredLlmProvider): LlmProviderEntry {
-    return {
-      id: stored.id,
-      name: stored.name,
-      presetId: stored.presetId,
-      baseUrl: stored.baseUrl,
-      wireFormat: stored.wireFormat,
-      authStrategy: stored.authStrategy,
-      temperature: stored.temperature,
-      websiteUrl: stored.websiteUrl,
-      category: stored.category,
-      hasApiKey: Boolean(stored.apiKey?.trim()),
-      apiKeyMasked: maskApiKey(stored.apiKey),
-      createdAt: stored.createdAt,
-      updatedAt: stored.updatedAt,
-    }
+    return toProviderEntry(stored)
   }
 
   private modelEntries(data: LlmHubData, activeModelId: string | null): LlmModelEntry[] {
-    const providerMap = new Map(data.providers.map((p) => [p.id, p]))
-    return data.models.map((m) =>
-      this.toModelEntry(m, m.id === activeModelId, providerMap.get(m.providerId)),
-    )
+    return modelEntries(data, activeModelId)
   }
 
   private toModelEntry(
@@ -816,33 +781,6 @@ export class LlmHubService implements LlmProvider {
     active: boolean,
     provider?: StoredLlmProvider,
   ): LlmModelEntry {
-    const overrides = {
-      contextTokens: stored.contextTokens,
-      compressThresholdTokens: stored.compressThresholdTokens,
-      supportedReasoningEfforts: stored.supportedReasoningEfforts,
-      defaultReasoningEffort: stored.defaultReasoningEffort,
-    }
-    const cfg = provider
-      ? modelDefaults(provider, stored.modelId, overrides)
-      : (() => {
-          const d = inferModelConfigDefaults({ modelId: stored.modelId })
-          return {
-            contextTokens: overrides.contextTokens ?? d.contextTokens,
-            compressThresholdTokens: overrides.compressThresholdTokens ?? d.compressThresholdTokens,
-            supportedReasoningEfforts:
-              overrides.supportedReasoningEfforts ?? d.supportedReasoningEfforts,
-            defaultReasoningEffort: overrides.defaultReasoningEffort ?? d.defaultReasoningEffort,
-          }
-        })()
-    return {
-      id: stored.id,
-      providerId: stored.providerId,
-      modelId: stored.modelId,
-      label: stored.label,
-      active,
-      ...cfg,
-      createdAt: stored.createdAt,
-      updatedAt: stored.updatedAt,
-    }
+    return toModelEntry(stored, active, provider)
   }
 }

@@ -5,6 +5,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, type WheelEvent } from 'react'
 import { toolLabel } from '../fixtures'
+import { formatRunDuration } from '../lib/run-clock-format'
 import { UiSlot } from '../plugin/UiSlot'
 import { sessionOwnsRun, sessionRun, useDesktop } from '../store'
 import type { LastRunSummary, RunTrailStep, ToolCard } from '../types'
@@ -84,8 +85,11 @@ export function RunStatus() {
       if (el) el.textContent = ''
       return
     }
+    // Hundredths only change the label under a minute; past that the 100ms tick
+    // would rewrite the same string nine times out of ten. Compare first.
     const tick = () => {
-      el.textContent = formatDuration(Math.max(0, Date.now() - runStartedAt))
+      const next = formatRunDuration(Math.max(0, Date.now() - runStartedAt))
+      if (el.textContent !== next) el.textContent = next
     }
     tick()
     if (!ownsRun) return
@@ -126,6 +130,11 @@ export function RunStatus() {
   if (!ownsRun && !runPhase && trail.length === 0 && !lastRun)
     return <UiSlot id="chat.run-status" />
 
+  // A finished run keeps its trail so the conversation can still be read, but
+  // the trail is history: the outcome has to be stated even when steps fill the
+  // strip. Without this the bar read like a live run that froze at its clock.
+  const terminal = !ownsRun ? lastRun : null
+
   return (
     <UiSlot id="chat.run-status">
       <div
@@ -133,23 +142,25 @@ export function RunStatus() {
         role="status"
         aria-live="polite"
         data-tool={tool ? '1' : undefined}
-        data-outcome={!ownsRun && lastRun ? lastRun.outcome : undefined}
+        data-outcome={terminal?.outcome}
       >
         {ownsRun ? <i className="run-status-spin" aria-hidden /> : null}
+        {terminal ? (
+          <span className="run-status-label" data-outcome={terminal.outcome}>
+            {lastRunLabel(terminal)}
+          </span>
+        ) : null}
         <div className="run-status-trail" ref={trailRef} onWheel={onTrailWheel}>
           {trail.length === 0 ? (
-            <span
-              className="run-status-label"
-              data-outcome={!ownsRun && lastRun ? lastRun.outcome : undefined}
-            >
-              {!ownsRun && lastRun
-                ? lastRunLabel(lastRun)
-                : ownsRun
+            terminal ? null : (
+              <span className="run-status-label">
+                {ownsRun
                   ? isBodyPhase(runPhase)
                     ? '运行中'
                     : runPhase || '运行中'
                   : runPhase || '已完成'}
-            </span>
+              </span>
+            )
           ) : (
             trail.map((step, i) => (
               <span key={step.id} className="run-status-step-wrap">
@@ -172,7 +183,7 @@ export function RunStatus() {
         {runStartedAt != null ? (
           <span className="run-status-time" ref={timeRef} />
         ) : lastRun?.elapsedMs != null ? (
-          <span className="run-status-time">{formatDuration(lastRun.elapsedMs)}</span>
+          <span className="run-status-time">{formatRunDuration(lastRun.elapsedMs)}</span>
         ) : null}
       </div>
     </UiSlot>

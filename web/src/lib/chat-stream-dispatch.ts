@@ -18,6 +18,7 @@ import {
   ensureBlocks,
   finishAssistantTool,
   finalizeTurnBlocks,
+  retractAssistantOutput,
   textFromBlocks,
   type AssistantBlock,
 } from './assistant-blocks'
@@ -318,6 +319,8 @@ const handlers: HandlerMap = {
           thresholdTokens,
           compressed: meta?.compressed ?? s?.compressed ?? false,
           compressing: meta?.compressing ?? s?.compressing ?? false,
+          // 重连后没有正在等待的压缩可观察：阻塞是服务端同步等待，事件投完之后才续。
+          blocking: false,
           elapsedMs: live?.requestId
             ? startedMs != null
               ? Math.max(0, Date.now() - startedMs)
@@ -428,6 +431,7 @@ const handlers: HandlerMap = {
           thresholdTokens: event.thresholdTokens,
           compressed: event.compressed,
           compressing: event.compressing ?? false,
+          blocking: event.blocking ?? false,
           elapsedMs: 0,
           running: true,
         }
@@ -441,6 +445,7 @@ const handlers: HandlerMap = {
         thresholdTokens: firstPositive(s.thresholdTokens) ?? event.thresholdTokens,
         compressed: s.compressed ?? event.compressed,
         compressing: event.compressing ?? s.compressing ?? false,
+        blocking: event.blocking ?? s.blocking ?? false,
         running: s.running ?? true,
       }
     }
@@ -471,6 +476,25 @@ const handlers: HandlerMap = {
 
   queued: (_event) => {
     // 排队已确认（本地已回显「已加入运行队列」）；无需额外 UI
+  },
+
+  notice: (event, ctx) => {
+    // 机制主动停下的说明（如计划未完成但模型连续只输出文字）。用 system 气泡
+    // 承载，和「已加入运行队列」同一视觉层级；不是模型输出，也不进持久化。
+    const message: ChatUiMessage = {
+      id: `notice:${event.requestId ?? event.sessionId}:${Date.now()}`,
+      role: 'system',
+      text: event.message,
+      requestId: null,
+      streaming: false,
+    }
+    if (event.sessionId === ctx.sessionIdRef.current) {
+      ctx.setMessages((prev) => [...prev, message])
+      return
+    }
+    // 用户停在空白/新会话时不要污染当前画布；后台会话则写回缓存，切回可见。
+    if (!ctx.sessionIdRef.current || ctx.sessionIdRef.current === 'new') return
+    updateCachedMessages(event.sessionId, (prev) => [...prev, message])
   },
 
   run_ended: (event, ctx) => {
@@ -565,6 +589,22 @@ const handlers: HandlerMap = {
         if (!m.streaming) return m
         const base = ensureBlocks(m.blocks, m.text)
         const blocks = appendAssistantToken(base, event.text)
+        return { ...m, blocks, text: textFromBlocks(blocks) }
+      }),
+    )
+  },
+
+  retract: (event, ctx) => {
+    // 服务端要重发这次模型请求：先把失败那次已经流到气泡里的内容撤掉，重试的
+    // token 才不会接在半截答案后面。
+    applyMessagesForRequest(ctx, event.requestId, (prev) =>
+      patchStreamingMessage(prev, event.requestId, (m) => {
+        if (!m.streaming) return m
+        const base = ensureBlocks(m.blocks, m.text)
+        const blocks = retractAssistantOutput(base, {
+          ...(event.dropTextChars ? { text: event.dropTextChars } : {}),
+          ...(event.dropThinkingChars ? { thinking: event.dropThinkingChars } : {}),
+        })
         return { ...m, blocks, text: textFromBlocks(blocks) }
       }),
     )

@@ -125,7 +125,18 @@ export interface PluginServices {
   session?: () => PluginSessionInfo | null
 }
 
+/**
+ * Identity of the plugin API. The same `.plugin.mjs` is evaluated by two
+ * runtimes (this host and the desktop webview); they are built separately, so
+ * both advertise this value and refuse to treat the other half's file as
+ * compatible when it differs. Bump it when a member changes meaning — adding an
+ * optional member does not qualify.
+ */
+export const PLUGIN_API_CONTRACT = 'waw-plugin/1'
+
 export interface PluginApi {
+  /** The API identity, so a plugin can tell which runtime it is talking to. */
+  readonly contract: string
   /** The name this plugin was loaded from (its file, without the extension). */
   readonly name: string
   /** Which halves of the contract this process wires for real. */
@@ -243,6 +254,7 @@ export function createPluginApi(deps: {
 }): PluginApi {
   const services = deps.services ?? {}
   return {
+    contract: PLUGIN_API_CONTRACT,
     name: deps.name,
     capabilities: { ...DEFAULT_CAPS, ...deps.capabilities },
     ui: { Box, Text, h: createElement, useState, useEffect, useRef },

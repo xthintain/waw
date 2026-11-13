@@ -551,6 +551,8 @@ export function useAgentChatSession() {
       type: 'run',
       agentId: selectedAgentId,
       input: payload.prompt,
+      // 展开前的原话（`/init` 等）：服务端用它落 UI 消息，重连后不显示整页指令。
+      displayText: payload.displayText.trim() || undefined,
       sessionId: sessionIdRef.current ?? 'new',
       attachmentIds: refs.map((r) => r.id),
       attachments: refs,

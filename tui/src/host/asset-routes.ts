@@ -14,7 +14,9 @@ import {
   saveAttachment,
 } from '../local/attachments.js'
 
+import type { AgentEvent } from '../feed/events.js'
 import type { HostDeps } from './host-deps.js'
+import { HOST_PROTOCOL, HOST_SERVICE } from './host-identity.js'
 import { sessionStateFrames } from './session-state.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
 
@@ -34,7 +36,19 @@ export async function handleAssetRoutes(
   const path = url.pathname.replace(/\/+$/, '') || '/'
   const feed = session.feed
   if (req.method === 'GET' && path === '/health') {
-    sendJson(res, 200, { ok: true, ready: true, instance: INSTANCE }, { Connection: 'close' })
+    sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        ready: true,
+        instance: INSTANCE,
+        service: HOST_SERVICE,
+        protocol: HOST_PROTOCOL,
+        pid: process.pid,
+      },
+      { Connection: 'close' },
+    )
     return true
   }
 
@@ -165,7 +179,64 @@ export async function handleAssetRoutes(
     const rawAfter =
       (Array.isArray(headerId) ? headerId[0] : headerId) ?? url.searchParams.get('after')
     const parsedAfter = Number(Array.isArray(rawAfter) ? rawAfter[0] : rawAfter)
-    const after = Number.isFinite(parsedAfter) && parsedAfter > 0 ? Math.floor(parsedAfter) : 0
+    // `after=-1` means "only frames published from now on". The client asks for
+    // it after an instance switch: the transcript is reloaded from disk, so
+    // replaying the new process's buffer as well would apply the same turn
+    // twice (two writers, either order).
+    const after =
+      parsedAfter === -1
+        ? hub.latestSeq
+        : Number.isFinite(parsedAfter) && parsedAfter > 0
+          ? Math.floor(parsedAfter)
+          : 0
+
+    // BUILD the whole first screen before writing it. Each piece used to be
+    // awaited/computed inline, which made the order depend on which one yielded
+    // — a plugin or a task appearing mid-loop could split the snapshot. All
+    // frames are computed here, then written in one ordered run, and
+    // `bootstrap: 'done'` marks the end for the client.
+    const stateFrames = await sessionStateFrames(deps.workspaceRoot)
+    const taskFrames = (feed.moduleApi<TaskRegistry>('tasks')?.list() ?? []).map((task) => ({
+      type: 'task_updated' as const,
+      sessionId: task.sessionId,
+      task,
+    }))
+    // Runs in flight, for EVERY conversation. The desktop keeps several chats
+    // open and each one draws its own run indicator, but the stream only
+    // reports changes: a client that re-subscribes (a transient socket error, a
+    // webview reload) learns nothing about turns it was not looking at — they
+    // read "paused" while the host is still working in them. The client's own
+    // `/run-state` sync only repairs the conversation on screen, so the host
+    // publishes the rest here. A parked run travels with its question attached,
+    // or the dialog would have no options to offer.
+    const liveRunFrames: AgentEvent[] = []
+    for (const { sessionId, run } of (await feed.liveRuns?.()) ?? []) {
+      liveRunFrames.push({
+        type: 'state',
+        state: 'run',
+        sessionId,
+        ...(run.requestId ? { requestId: run.requestId } : {}),
+      })
+      if (!run.hitl) continue
+      liveRunFrames.push({
+        type: 'hitl',
+        id: run.hitl.id,
+        prompt: run.hitl.prompt,
+        ...(run.hitl.callId ? { callId: run.hitl.callId } : {}),
+        ...(run.hitl.options?.length ? { options: run.hitl.options } : {}),
+        ...(run.hitl.present ? { present: run.hitl.present } : {}),
+        sessionId,
+      })
+    }
+    // The usage frames describe the conversation THIS process holds active, not
+    // "whatever the client has on screen". A fresh host has none: sending the
+    // empty placeholder's numbers into the bootstrap let the desktop file them
+    // under the conversation it had opened, so the meter showed another (empty)
+    // chat's fill until that conversation ran a turn.
+    const activeSid = feed.currentSessionId?.() ?? null
+    const snap = feed.metrics?.()
+    const stats = activeSid ? (feed.contextStats?.() ?? null) : null
+
     writeSse(res, {
       type: 'host',
       state: 'ready',
@@ -174,22 +245,32 @@ export async function handleAssetRoutes(
       // complete. `gap: true` means events were dropped — refresh, don't guess.
       cursor: hub.latestSeq,
       oldest: hub.oldestSeq,
+      bootstrap: 'start',
       ...(hub.hasGap(after) ? { gap: true } : {}),
     })
-    const snap = feed.metrics?.()
-    if (snap) writeSse(res, { type: 'metrics', metrics: snap })
-    const stats = feed.contextStats?.()
-    if (stats) writeSse(res, { type: 'context_stats', ...stats })
+    if (snap) {
+      // Config values are global; `ctxUsed` is not. Without an active
+      // conversation the frame says nothing about any transcript.
+      const metrics = activeSid ? snap : { ...snap, ctxUsed: undefined }
+      writeSse(res, {
+        type: 'metrics',
+        ...(activeSid ? { sessionId: activeSid } : {}),
+        metrics,
+      })
+    }
+    if (stats) writeSse(res, { type: 'context_stats', sessionId: activeSid, ...stats })
     // Plans and goals outlive the socket: a restart empties the client's caches
     // while the model still holds its plan. Sent BEFORE subscribing, so any
     // replayed or live update that follows is the newer word on the subject.
-    for (const frame of await sessionStateFrames(deps.workspaceRoot)) writeSse(res, frame)
+    for (const frame of stateFrames) writeSse(res, frame)
     // Running tasks outlive a socket, not the process. A client that connects
     // while one is still going must see it now rather than at its next state
     // change — and a settled row is how it learns about work it never watched.
-    for (const task of feed.moduleApi<TaskRegistry>('tasks')?.list() ?? []) {
-      writeSse(res, { type: 'task_updated', sessionId: task.sessionId, task })
-    }
+    for (const frame of taskFrames) writeSse(res, frame)
+    // The run snapshot goes after the plans/goals and tasks it belongs to and
+    // before `bootstrap: done`: anything published live from here on is newer.
+    for (const frame of liveRunFrames) writeSse(res, frame)
+    writeSse(res, { type: 'host', state: 'ready', instance: INSTANCE, bootstrap: 'done' })
     let off = (): void => {}
     off = hub.subscribe(after, (frame) => {
       try {

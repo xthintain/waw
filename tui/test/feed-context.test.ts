@@ -213,6 +213,112 @@ describe('feed background summary', () => {
     }
   })
 
+  it('does not start a summary the run that starts over the hard limit would fold away', async () => {
+    const dir = configDir()
+    seedSession(dir)
+    let summaryCalls = 0
+    const server = await startServer((body, res) => {
+      if (body.includes('上下文压缩器')) {
+        summaryCalls += 1
+        sseAnswer(res, 'COMPRESSED-OLDER')
+        return
+      }
+      sseAnswer(res, 'done')
+    })
+    try {
+      const cfg = makeCfg(dir, server.baseUrl)
+      // A window the fixed overhead alone overflows its 90% line: every run
+      // starts over the hard limit, so the synchronous fold is the only fold
+      // that turn can use, and a summary started for it is dead on arrival.
+      cfg.llm.contextTokens = 12_000
+      const { feed, events } = await readyFeed(cfg)
+
+      feed.run('next')
+      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+
+      // The run really was in that regime (otherwise this test proves nothing).
+      expect(
+        events.some(
+          (e) => e.type === 'context_stats' && e.reason === 'hard-limit' && e.blocking === true,
+        ),
+      ).toBe(true)
+      // …and the summary it could never use was never requested, nor announced.
+      expect(summaryCalls).toBe(0)
+      expect(events.some((e) => e.type === 'context_stats' && e.reason === 'threshold')).toBe(false)
+      await waitForSessionFile(dir, () => true)
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('asks the summarizer about the tool calls, with both ends of their output', async () => {
+    const dir = configDir()
+    // A session whose substance is in tool calls: a branch name in the
+    // arguments and an error at the END of a long result. The old prompt only
+    // carried tool names and the first 200 characters, so neither could survive
+    // a compaction no matter what the summarizer did.
+    const meta = {
+      id: SESSION_ID,
+      title: 'tool-heavy',
+      createdAt: 1,
+      updatedAt: 1,
+      workspaceRoot: process.cwd(),
+    }
+    const messages = [
+      { role: 'user', content: '起始约束：必须用 pnpm，不要改 public API。' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          {
+            id: 'call-1',
+            function: {
+              name: 'shell::exec',
+              arguments: '{"command":"git checkout -b feature/ctx-quality"}',
+            },
+          },
+          {
+            id: 'call-2',
+            function: { name: 'fs::read', arguments: '{"path":"src/compaction-quality.ts"}' },
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'call-1',
+        content: 'x'.repeat(140_000) + '\nRESULT-TAIL: 端口 8787 已被占用',
+      },
+      { role: 'tool', tool_call_id: 'call-2', content: 'y'.repeat(40_000) },
+      { role: 'user', content: '继续' },
+      { role: 'assistant', content: 'ok' },
+    ]
+    writeFileSync(
+      join(dir, 'sessions', `${SESSION_ID}.jsonl`),
+      [JSON.stringify({ meta }), ...messages.map((m) => JSON.stringify({ m }))].join('\n'),
+    )
+
+    let summaryBody = ''
+    const server = await startServer((body, res) => {
+      if (body.includes('上下文压缩器')) {
+        summaryBody = body
+        sseAnswer(res, 'COMPRESSED-OLDER')
+        return
+      }
+      sseAnswer(res, 'done')
+    })
+    try {
+      const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
+      feed.run('next')
+      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+      await waitFor(() => summaryBody !== '')
+      expect(summaryBody).toContain('feature/ctx-quality')
+      expect(summaryBody).toContain('src/compaction-quality.ts')
+      expect(summaryBody).toContain('RESULT-TAIL: 端口 8787 已被占用')
+    } finally {
+      await server.close()
+    }
+  })
+
   it('falls back to extractive compression when the summary request fails', async () => {
     const dir = configDir()
     seedSession(dir)
@@ -243,6 +349,49 @@ describe('feed background summary', () => {
       const file = await waitForSessionFile(dir, (text) => text.includes('[上下文压缩]'))
       expect(file).toContain('[上下文压缩]')
     } finally {
+      await server.close()
+    }
+  })
+
+  it('holds the next run until the pending summary finishes', async () => {
+    const dir = configDir()
+    seedSession(dir)
+    let summaryCalls = 0
+    let mainCalls = 0
+    let releaseSummary: (() => void) | null = null
+    const summaryGate = new Promise<void>((resolve) => {
+      releaseSummary = resolve
+    })
+    const server = await startServer((body, res) => {
+      if (body.includes('上下文压缩器')) {
+        summaryCalls += 1
+        void summaryGate.then(() => sseAnswer(res, 'COMPRESSED-OLDER'))
+        return
+      }
+      mainCalls += 1
+      sseAnswer(res, 'done')
+    })
+    try {
+      const { feed, events } = await readyFeed(makeCfg(dir, server.baseUrl))
+      feed.run('next')
+      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+      await waitFor(() => summaryCalls === 1)
+
+      events.length = 0
+      feed.run('again')
+      // The summary is still held: the conversation parks on it instead of
+      // sending the history it was about to compact.
+      await waitFor(() => events.some((e) => e.type === 'context_stats' && e.blocking === true))
+      expect(mainCalls).toBe(1)
+
+      releaseSummary?.()
+      await waitFor(() => events.some((e) => e.type === 'state' && e.state === 'done'))
+      expect(mainCalls).toBe(2)
+      expect(events.some((e) => e.type === 'context_stats' && e.reason === 'summary-ready')).toBe(
+        true,
+      )
+    } finally {
+      releaseSummary?.()
       await server.close()
     }
   })

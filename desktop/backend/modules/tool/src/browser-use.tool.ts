@@ -1,7 +1,7 @@
 // browser_use：通过 browser-use CLI 驱动本机 Chrome（CDP）。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
 import { runShell } from '@desktop/shared/run-shell'
-import type { ToolHandler } from './tool-registry'
+import type { ToolHandler } from '@desktop/shared/tools/tool-registry'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('browser-use', 'tool', 'basic')
@@ -12,7 +12,7 @@ export const browserUseTool: ToolDefinition = {
   name: 'browser_use',
   description:
     '使用 browser-use CLI 自动化浏览器。传入 browser-use Python 脚本；可选 url 会先 new_tab。' +
-    '截图请保存到工作区路径后，用 read_image 阅读图中文字。需本机已安装 browser-use 且 Chrome 开启远程调试。',
+    '截图请保存到工作区路径后用 read_image 查看。需本机已安装 browser-use 且 Chrome 开启远程调试。',
   inputSchema: {
     type: 'object',
     properties: {

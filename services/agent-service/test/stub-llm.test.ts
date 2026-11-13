@@ -44,8 +44,8 @@ describe('StubLlm', () => {
     const items = await collect(
       stub.stream(userMsg('hello'), new AbortController().signal, [echoTool]),
     )
-    expect(items.length).toBe(1)
-    expect(items[0].type).toBe('tool_call')
+    // 工具调用之后是协议终止项：真实 provider 都会这样结束流。
+    expect(items.map((i) => i.type)).toEqual(['tool_call', 'finish'])
     const tc = items[0] as {
       type: 'tool_call'
       tool: string

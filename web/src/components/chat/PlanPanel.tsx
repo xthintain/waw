@@ -95,7 +95,7 @@ export function PlanPanel({
             TODO 清单 · {plan.title}
           </p>
           <p className="text-xs text-slate-500">
-            进度 {doneCount}/{must.length}
+            进度 {doneCount}/{must.length} · {plan.kind}/{plan.weight ?? 'standard'}
             {foldHeadline ? (
               <span className="ml-1 text-slate-400">· 当前：{foldHeadline}</span>
             ) : null}

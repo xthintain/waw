@@ -23,6 +23,7 @@ import type { Feed } from './types.js'
 import type { FeedCtx } from './api-context.js'
 import type { SessionState } from './session-state.js'
 import { boundRootFor } from '../agent/session-workspace.js'
+import { removeSuggestion } from '../suggest/store.js'
 
 /**
  * Does this conversation's checkpoint describe question `id`?
@@ -39,8 +40,12 @@ function ownsHitl(checkpoint: SessionState['checkpoint'], id: string): boolean {
 
 export function runApi(
   ctx: FeedCtx,
-): Pick<Feed, 'run' | 'queue' | 'respond' | 'setReasoning' | 'cancel'> {
+): Pick<Feed, 'run' | 'queue' | 'respond' | 'setReasoning' | 'cancel' | 'isRunning'> {
   return {
+    isRunning(sessionId) {
+      const state = sessionId ? ctx.states.get(sessionId) : ctx.activeState()
+      return Boolean(state?.controller)
+    },
     run(prompt, runOpts = {}) {
       const state = ctx.stateForCall(runOpts.sessionId)
       // One run per conversation. A different conversation may run concurrently —
@@ -104,6 +109,12 @@ export function runApi(
       // Say what this run will use, not what the header guesses: a run can pick a
       // different model from the process default, and a client needs the moment
       // it began to keep its elapsed-time display honest across a reconnect.
+      // A new turn answers whatever the previous one offered: options left
+      // under the last reply would otherwise sit below a fresh answer, and a
+      // reload would bring them back from the snapshot. Clear before announcing
+      // the run so every client drops them at the same moment.
+      void removeSuggestion(ctx.cfg.workspaceRoot, runSessionId).catch(() => undefined)
+      ctx.emit({ type: 'suggestions', suggestion: null }, runSessionId)
       ctx.emit(
         {
           type: 'run_started',
@@ -125,6 +136,8 @@ export function runApi(
        * the guard keeps a client from seeing two terminal events for one run.
        */
       let runSettled = false
+      /** The provider's terminal reason, from the runner's closing state event. */
+      let runReason: string | undefined
       const finishRun = (outcome: 'done' | 'interrupted', message?: string): void => {
         if (runSettled) return
         runSettled = true
@@ -139,13 +152,18 @@ export function runApi(
           )
         }
         if (message) ctx.emit({ type: 'error', message }, runSessionId, runRequestId)
-        ctx.emit({ type: 'run_ended', outcome }, runSessionId, runRequestId)
+        ctx.emit(
+          { type: 'run_ended', outcome, ...(runReason ? { reason: runReason } : {}) },
+          runSessionId,
+          runRequestId,
+        )
       }
 
       const runPromise = (async () => {
         // A summary started by the previous run belongs to the history this run
-        // is about to send. Wait for it (bounded) before taking the snapshot.
-        await ctx.consumeSummary(state)
+        // is about to send. Wait for it to finish (abortable) before taking the
+        // snapshot — the conversation continues once compaction is done.
+        await ctx.consumeSummary(state, runController.signal)
         if (runController.signal.aborted) return
         ctx.startSummary(state, prompt)
         // No `usedTokens` override: the snapshot adds prompt, tool schemas and
@@ -235,6 +253,9 @@ export function runApi(
             },
             messages: snap.messages,
             blocks,
+            // Only a mid-answer checkpoint carries one; every later save omits it,
+            // which is what clears the draft off the file.
+            ...(snap.pendingText ? { draft: snap.pendingText } : {}),
           })
         }
         // Resolved here rather than in the host: a run started from the TUI UI
@@ -323,7 +344,11 @@ export function runApi(
               state,
               {
                 compressed: e.compressed,
-                compressing: ctx.summaryActive(state),
+                // The frame's own flag wins: a hard-limit pass in progress must
+                // not be reported as idle just because no background summary is
+                // running (and vice versa).
+                compressing: e.compressing ?? ctx.summaryActive(state),
+                blocking: e.blocking ?? false,
                 ...(e.reason ? { reason: e.reason } : {}),
                 ...(trusted && e.estimatedTokens
                   ? { measured: true, estimatedTokens: e.estimatedTokens }
@@ -343,6 +368,10 @@ export function runApi(
           if (e.type === 'block' && e.block.kind === 'close' && e.block.label === 'failed') {
             state.runError ??= 'run failed'
           }
+          // The runner reports why it stopped (wire stop reason) on its closing
+          // state frame; carry it into the SSE `run_ended` so a client does not
+          // have to parse the run ledger.
+          if (e.type === 'state' && e.state === 'done' && e.reason) runReason = e.reason
           ctx.emit(e, runSessionId, runRequestId)
           // The ctx.kernel's closing block is where a run's own timing appears.
           // Reported as `run_timing` so a client that reconnects mid-run can

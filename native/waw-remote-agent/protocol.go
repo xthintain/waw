@@ -22,6 +22,39 @@ import (
 const maxFrameBytes = 16 << 20
 const maxOutputBytes = 512 << 10
 
+/**
+ * The worker protocol this binary speaks.
+ *
+ * 5: background jobs (`job_*`) and a capability list in `ping`. Bump it whenever
+ * the host must refuse an older binary — an added method alone does not, because
+ * `ping.methods` already lets the host route around it.
+ *
+ * `mkdir` and `move` were removed in 5: `exec` expresses both exactly, and two
+ * implementations of the same operation meant two sets of semantics to keep in
+ * step. `remove` keeps its handler because the "cannot remove a configured root"
+ * guard has no shell equivalent; `stat` keeps its because parsing `ls` output is
+ * not portable.
+ */
+const protocolVersion = 5
+
+var workerMethods = []string{
+	"ping",
+	"exec",
+	"read_file",
+	"write_file",
+	"stat",
+	"list_dir",
+	"remove",
+	"job_start",
+	"job_status",
+	"job_output",
+	"job_kill",
+	"cancel",
+	"shutdown",
+}
+
+var workerFeatures = []string{"jobs"}
+
 type request struct {
 	ID     string          `json:"id"`
 	Method string          `json:"method"`
@@ -61,9 +94,20 @@ type removeParams struct {
 	Recursive bool   `json:"recursive"`
 }
 
-type moveParams struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+type jobStartParams struct {
+	Command string `json:"command"`
+	Cwd     string `json:"cwd"`
+}
+
+type jobIDParams struct {
+	JobID string `json:"jobId"`
+}
+
+type jobOutputParams struct {
+	JobID     string `json:"jobId"`
+	OutOffset int64  `json:"outOffset"`
+	ErrOffset int64  `json:"errOffset"`
+	MaxBytes  int    `json:"maxBytes"`
 }
 
 type cancelParams struct {
@@ -86,6 +130,12 @@ type agent struct {
 	cancels   map[string]context.CancelFunc
 	outMu     sync.Mutex
 	writer    frameWriter
+
+	/** Background jobs (job_start family). Guarded by jobMu. */
+	jobMu    sync.Mutex
+	jobs     map[string]*job
+	jobDir   string
+	jobLimit int
 }
 
 type stdioWriter struct {
@@ -117,6 +167,8 @@ func newAgent(workspace, token, agentID string, writer frameWriter, roots ...str
 		agentID:   agentID,
 		cancels:   make(map[string]context.CancelFunc),
 		writer:    writer,
+		jobs:      make(map[string]*job),
+		jobLimit:  64,
 	}
 }
 
@@ -184,7 +236,12 @@ func (a *agent) handle(req request) {
 			"workspace":       a.workspace,
 			"agentId":         a.agentID,
 			"roots":           a.roots,
-			"protocolVersion": 4,
+			"protocolVersion": protocolVersion,
+			// The tool surface, advertised so the host routes only what this
+			// binary can actually do — a host-side hardcoded list went stale
+			// every time a method was added or removed.
+			"methods":  workerMethods,
+			"features": workerFeatures,
 		}})
 	case "exec":
 		a.handleExec(req)
@@ -196,12 +253,16 @@ func (a *agent) handle(req request) {
 		a.handleStat(req)
 	case "list_dir":
 		a.handleListDir(req)
-	case "mkdir":
-		a.handleMkdir(req)
 	case "remove":
 		a.handleRemove(req)
-	case "move":
-		a.handleMove(req)
+	case "job_start":
+		a.handleJobStart(req)
+	case "job_status":
+		a.handleJobStatus(req)
+	case "job_output":
+		a.handleJobOutput(req)
+	case "job_kill":
+		a.handleJobKill(req)
 	case "cancel":
 		var p cancelParams
 		_ = json.Unmarshal(req.Params, &p)
@@ -213,6 +274,7 @@ func (a *agent) handle(req request) {
 		}
 		_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]bool{"cancelled": cancel != nil}})
 	case "shutdown":
+		a.killAllJobs()
 		_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]string{"bye": "ok"}})
 		os.Exit(0)
 	default:
@@ -389,24 +451,6 @@ func (a *agent) handleListDir(req request) {
 	}})
 }
 
-func (a *agent) handleMkdir(req request) {
-	var p pathParams
-	if err := json.Unmarshal(req.Params, &p); err != nil {
-		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "bad params"})
-		return
-	}
-	path, err := a.resolveInside(p.Path)
-	if err != nil {
-		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
-		return
-	}
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
-		return
-	}
-	_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]string{"path": path}})
-}
-
 func (a *agent) handleRemove(req request) {
 	var p removeParams
 	if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -439,29 +483,6 @@ func (a *agent) handleRemove(req request) {
 		return
 	}
 	_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]string{"path": path}})
-}
-
-func (a *agent) handleMove(req request) {
-	var p moveParams
-	if err := json.Unmarshal(req.Params, &p); err != nil {
-		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: "bad params"})
-		return
-	}
-	from, err := a.resolveInside(p.From)
-	if err != nil {
-		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
-		return
-	}
-	to, err := a.resolveInside(p.To)
-	if err != nil {
-		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
-		return
-	}
-	if err := os.Rename(from, to); err != nil {
-		_ = a.writeResponse(response{ID: req.ID, OK: false, Error: err.Error()})
-		return
-	}
-	_ = a.writeResponse(response{ID: req.ID, OK: true, Result: map[string]string{"from": from, "to": to}})
 }
 
 // normalizeRoots 把 --workspace 与若干 --root 归一成去重后的绝对路径集合。

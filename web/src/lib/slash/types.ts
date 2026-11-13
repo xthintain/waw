@@ -65,6 +65,8 @@ export type SlashDispatchResult =
       message: string
     }
   | { kind: 'passthrough'; text: string }
+  /** 裸 `/loop`：打开本会话的定时任务面板，不发起模型回合 */
+  | { kind: 'schedules' }
   | { kind: 'error'; message: string }
 
 export interface SlashSuggestItem {

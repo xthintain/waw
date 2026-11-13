@@ -104,6 +104,44 @@ describe('attachment store', () => {
     ).rejects.toMatchObject({ code: 'bad_type' })
   })
 
+  it('accepts source files the browser cannot type', async () => {
+    const dir = await setup()
+    // WebKitGTK reports no type at all for a .ts file; Chromium calls it
+    // "video/mp2t". Both must land as text, not as an unsupported upload.
+    const ts = await saveAttachment(dir, {
+      filename: 'runner.ts',
+      contentType: '',
+      data: text('export const run = () => 1\n'),
+    })
+    expect(ts.attachment.contentType).toBe('text/plain')
+
+    const windows = await saveAttachment(dir, {
+      filename: 'store.ts',
+      contentType: 'video/mp2t',
+      data: text('export const store = {}\n'),
+    })
+    expect(windows.attachment.contentType).toBe('text/plain')
+
+    // No extension at all: the bytes decide, so a plain README is still usable.
+    const readme = await saveAttachment(dir, {
+      filename: 'README',
+      contentType: 'application/octet-stream',
+      data: text('# notes\n'),
+    })
+    expect(readme.attachment.contentType).toBe('text/plain')
+  })
+
+  it('still refuses unknown binaries regardless of their name', async () => {
+    const dir = await setup()
+    await expect(
+      saveAttachment(dir, {
+        filename: 'blob.dat',
+        contentType: 'application/octet-stream',
+        data: Buffer.from([0x00, 0x01, 0x02, 0x03]),
+      }),
+    ).rejects.toMatchObject({ code: 'bad_type' })
+  })
+
   it('keeps the filename inside the display, never a path', async () => {
     expect(safeFilename('../../etc/passwd')).toBe('passwd')
     expect(safeFilename('C:\\Users\\me\\a.txt')).toBe('a.txt')

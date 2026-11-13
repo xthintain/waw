@@ -1,5 +1,4 @@
 /** 助手 Markdown 展示前归一化：修复模型输出的字面量转义、行内列表与段落粘连 */
-import { stripTurnEndContract } from '@waw/shared-types'
 import { stripToolJsonArtifacts } from './tool-output-sanitize'
 
 const LABEL_LINE = /^([\u4e00-\u9fffA-Za-z][\u4e00-\u9fffA-Za-z0-9]{0,15})[：:](.+)$/
@@ -408,7 +407,6 @@ export function normalizeAssistantMarkdown(text: string): string {
   s = s.replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\r/g, '').replace(/\r\n/g, '\n')
   s = fixInlineMarkdownLayout(s)
   s = repairOverMatchedInlineCode(s)
-  s = stripTurnEndContract(s)
   s = s.replace(/\n{3,}/g, '\n\n')
   return s.trimEnd()
 }

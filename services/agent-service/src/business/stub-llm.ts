@@ -5,7 +5,6 @@
 import { randomUUID } from 'node:crypto'
 import type { LlmMessage, LlmProvider, LlmStreamItem } from './llm-provider'
 import { llmUserText } from './llm-provider'
-import { WAW_TURN_END_JSON } from '@waw/shared-types'
 import type { OpenAiTool } from './tools/tool-registry'
 import { layerLogger } from '../shared/logger'
 
@@ -36,9 +35,10 @@ export class StubLlm implements LlmProvider {
         return
       }
       yield { type: 'tool_call', tool: 'misc::echo', args: { text: prompt }, callId: randomUUID() }
+      yield { type: 'finish', end: 'done', stopReason: 'tool_calls' }
       return
     }
-    const reply = `${buildReply(prompt)}\n${WAW_TURN_END_JSON}`
+    const reply = buildReply(prompt)
     const slow = prompt.includes('__SLOW__')
     for (const tok of reply.split(' ')) {
       if (signal.aborted) {
@@ -47,6 +47,9 @@ export class StubLlm implements LlmProvider {
       yield { type: 'text', text: `${tok} ` }
       await new Promise((resolve) => (slow ? setTimeout(resolve, 200) : setImmediate(resolve)))
     }
+    // 每个真实 provider 都会以协议终止符结束流；stub 也必须如此，否则 runner
+    // 会把「流被截断」当成未完成的一轮。
+    yield { type: 'finish', end: 'done', stopReason: 'stop' }
   }
 }
 

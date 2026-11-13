@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SshConfigHost {
-  /// `Host` 别名（可能含空格分隔的多别名，取第一个）
+  /// `Host` 别名；多别名行会为每个别名各生成一条
   pub alias: String,
   pub host_name: Option<String>,
   pub user: Option<String>,
@@ -53,11 +53,20 @@ fn expand_tilde(raw: &str, home: &Path) -> PathBuf {
 fn parse_ssh_config(text: &str, home: &Path) -> Vec<SshConfigHost> {
   let mut hosts: Vec<SshConfigHost> = Vec::new();
   let mut current: Option<SshConfigHost> = None;
+  let mut aliases: Vec<String> = Vec::new();
+  let mut in_match = false;
 
-  let flush = |current: &mut Option<SshConfigHost>, hosts: &mut Vec<SshConfigHost>| {
+  // `Host a b` defines both names; `Match` settings are conditional and cannot
+  // be evaluated here, so they are skipped rather than attached to the previous
+  // Host.
+  let flush = |current: &mut Option<SshConfigHost>,
+               aliases: &mut Vec<String>,
+               hosts: &mut Vec<SshConfigHost>| {
     if let Some(h) = current.take() {
-      if h.alias != "*" && !h.alias.is_empty() {
-        hosts.push(h);
+      for alias in aliases.drain(..) {
+        let mut copy = h.clone();
+        copy.alias = alias;
+        hosts.push(copy);
       }
     }
   };
@@ -73,23 +82,26 @@ fn parse_ssh_config(text: &str, home: &Path) -> Vec<SshConfigHost> {
       None => continue,
     };
     let value = parts.collect::<Vec<_>>().join(" ");
-    if value.is_empty() && !key.eq_ignore_ascii_case("Host") {
+
+    if key.eq_ignore_ascii_case("Match") {
+      flush(&mut current, &mut aliases, &mut hosts);
+      in_match = true;
       continue;
     }
 
     if key.eq_ignore_ascii_case("Host") {
-      flush(&mut current, &mut hosts);
-      let alias = value
+      flush(&mut current, &mut aliases, &mut hosts);
+      in_match = false;
+      aliases = value
         .split_whitespace()
-        .find(|a| *a != "*")
-        .unwrap_or("")
-        .to_string();
-      if alias.is_empty() {
-        current = None;
+        .filter(|a| *a != "*")
+        .map(str::to_owned)
+        .collect();
+      if aliases.is_empty() {
         continue;
       }
       current = Some(SshConfigHost {
-        alias,
+        alias: aliases[0].clone(),
         host_name: None,
         user: None,
         port: None,
@@ -98,6 +110,9 @@ fn parse_ssh_config(text: &str, home: &Path) -> Vec<SshConfigHost> {
       continue;
     }
 
+    if in_match {
+      continue;
+    }
     let Some(ref mut h) = current else { continue };
     if key.eq_ignore_ascii_case("HostName") {
       h.host_name = Some(value);
@@ -111,8 +126,120 @@ fn parse_ssh_config(text: &str, home: &Path) -> Vec<SshConfigHost> {
       h.identity_file = Some(expand_tilde(&value, home).to_string_lossy().into_owned());
     }
   }
-  flush(&mut current, &mut hosts);
+  flush(&mut current, &mut aliases, &mut hosts);
   hosts
+}
+
+/// `*`-only wildcard match, enough for `Include config.d/*`.
+fn wildcard_match(pattern: &str, name: &str) -> bool {
+  let parts: Vec<&str> = pattern.split('*').collect();
+  if parts.len() == 1 {
+    return pattern == name;
+  }
+  let mut rest = name;
+  let first = parts[0];
+  if !rest.starts_with(first) {
+    return false;
+  }
+  rest = &rest[first.len()..];
+  for part in &parts[1..parts.len() - 1] {
+    if part.is_empty() {
+      continue;
+    }
+    match rest.find(part) {
+      Some(at) => rest = &rest[at + part.len()..],
+      None => return false,
+    }
+  }
+  let last = parts[parts.len() - 1];
+  last.is_empty() || rest.ends_with(last)
+}
+
+fn expand_include(pattern: &str, home: &Path, ssh_dir: &Path) -> Vec<PathBuf> {
+  let expanded = expand_tilde(pattern, home);
+  let full = if expanded.is_absolute() {
+    expanded
+  } else {
+    ssh_dir.join(expanded)
+  };
+  if !full.to_string_lossy().contains('*') {
+    return if full.is_file() { vec![full] } else { Vec::new() };
+  }
+  let dir = full
+    .parent()
+    .map(Path::to_path_buf)
+    .unwrap_or_else(|| PathBuf::from("/"));
+  let base = full
+    .file_name()
+    .map(|name| name.to_string_lossy().into_owned())
+    .unwrap_or_default();
+  let mut out = Vec::new();
+  if let Ok(read) = fs::read_dir(&dir) {
+    for item in read.flatten() {
+      if wildcard_match(&base, &item.file_name().to_string_lossy()) {
+        out.push(item.path());
+      }
+    }
+  }
+  out.sort();
+  out
+}
+
+/// Read a config with its `Include` directives spliced in, the way OpenSSH
+/// does; hosts defined in `~/.ssh/config.d/*` were otherwise invisible.
+fn read_config_tree(
+  path: &Path,
+  home: &Path,
+  ssh_dir: &Path,
+  warnings: &mut Vec<String>,
+  seen: &mut Vec<PathBuf>,
+  depth: usize,
+) -> String {
+  if depth > 8 || seen.iter().any(|p| p == path) {
+    warnings.push(format!(
+      "SSH config Include 循环或层级过深：{}",
+      path.display()
+    ));
+    return String::new();
+  }
+  seen.push(path.to_path_buf());
+  let text = match fs::read_to_string(path) {
+    Ok(text) => text,
+    Err(err) => {
+      warnings.push(format!("无法读取 {}：{err}", path.display()));
+      return String::new();
+    }
+  };
+  let mut out = String::new();
+  for line in text.lines() {
+    let bare = line.split('#').next().unwrap_or("").trim();
+    let mut parts = bare.split_whitespace();
+    let is_include = parts
+      .next()
+      .map(|key| key.eq_ignore_ascii_case("Include"))
+      .unwrap_or(false);
+    if !is_include {
+      out.push_str(line);
+      out.push('\n');
+      continue;
+    }
+    let patterns: Vec<&str> = parts.collect();
+    if patterns.is_empty() {
+      out.push_str(line);
+      out.push('\n');
+      continue;
+    }
+    for pattern in patterns {
+      let files = expand_include(pattern, home, ssh_dir);
+      if files.is_empty() {
+        warnings.push(format!("SSH config Include 未匹配到文件：{pattern}"));
+      }
+      for file in files {
+        out.push_str(&read_config_tree(&file, home, ssh_dir, warnings, seen, depth + 1));
+      }
+    }
+  }
+  out
 }
 
 fn looks_like_private_key(path: &Path) -> Option<(bool, String)> {
@@ -180,16 +307,12 @@ pub fn ssh_discover() -> Result<SshDiscoverResult, String> {
 
   let config_path = dir.join("config");
   let (hosts, config_path_str) = if config_path.is_file() {
-    match fs::read_to_string(&config_path) {
-      Ok(text) => (
-        parse_ssh_config(&text, &home),
-        Some(config_path.to_string_lossy().into_owned()),
-      ),
-      Err(e) => {
-        warnings.push(format!("无法读取 SSH config：{e}"));
-        (Vec::new(), Some(config_path.to_string_lossy().into_owned()))
-      }
-    }
+    let mut seen = Vec::new();
+    let text = read_config_tree(&config_path, &home, &dir, &mut warnings, &mut seen, 0);
+    (
+      parse_ssh_config(&text, &home),
+      Some(config_path.to_string_lossy().into_owned()),
+    )
   } else {
     warnings.push("未找到 ~/.ssh/config".into());
     (Vec::new(), None)
@@ -237,5 +360,31 @@ Host *
       .as_ref()
       .unwrap()
       .ends_with("/.ssh/id_ed25519"));
+  }
+
+  #[test]
+  fn emits_every_alias_and_skips_match_settings() {
+    let text = r#"
+Host a b
+  HostName 10.0.0.2
+  User deploy
+Match host 10.0.0.2
+  User root
+  Port 2222
+"#;
+    let hosts = parse_ssh_config(text, Path::new("/home/me"));
+    assert_eq!(
+      hosts.iter().map(|h| h.alias.as_str()).collect::<Vec<_>>(),
+      ["a", "b"]
+    );
+    assert!(hosts.iter().all(|h| h.user.as_deref() == Some("deploy")));
+    assert!(hosts.iter().all(|h| h.port.is_none()));
+  }
+
+  #[test]
+  fn wildcard_match_handles_include_patterns() {
+    assert!(wildcard_match("*.conf", "extra.conf"));
+    assert!(wildcard_match("config.d/*", "config.d/a"));
+    assert!(!wildcard_match("*.conf", "extra.txt"));
   }
 }

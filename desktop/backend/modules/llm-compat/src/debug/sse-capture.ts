@@ -77,8 +77,18 @@ export class SseDebugStore {
     const file = join(capDir, 'response.sse')
     const pending: Uint8Array[] = []
     let writer: ReturnType<typeof createWriteStream> | undefined
+    // A debug tap must never take the process down. An `error` event on a
+    // Writable with no listener is an uncaughtException, and the events that
+    // fire it — ENOSPC, a /tmp quota, permissions changing after open — are
+    // exactly the conditions a capture is most likely to meet. Once broken we
+    // keep parsing and drop the bytes.
+    let broken = false
 
     const drain = (): void => {
+      if (broken) {
+        pending.length = 0
+        return
+      }
       if (!writer) return
       for (const c of pending) writer.write(c)
       pending.length = 0
@@ -92,6 +102,10 @@ export class SseDebugStore {
     const boot = this.bootCapture(capDir, id, startedAt, meta, requestBody)
       .then(() => {
         writer = createWriteStream(file)
+        writer.on('error', () => {
+          broken = true
+          pending.length = 0
+        })
         drain()
       })
       .catch(() => undefined)
@@ -102,7 +116,7 @@ export class SseDebugStore {
       void boot.then(async () => {
         drain()
         await new Promise<void>((resolve) => {
-          if (!writer) {
+          if (!writer || broken) {
             resolve()
             return
           }
@@ -125,7 +139,18 @@ export class SseDebugStore {
     const reader = body.getReader()
     return new ReadableStream<Uint8Array>({
       pull: async (controller) => {
-        const { done, value } = await reader.read()
+        let done = false
+        let value: Uint8Array | undefined
+        try {
+          ;({ done, value } = await reader.read())
+        } catch (err) {
+          // The upstream stream failed MID-ANSWER. Without this the tap never
+          // finalised: the tail was lost, the fd stayed open and meta.json kept
+          // its initial `bytes: 0` with no `endedAt`.
+          finish()
+          controller.error(err)
+          return
+        }
         if (done) {
           finish()
           controller.close()
@@ -173,16 +198,22 @@ export class SseDebugStore {
     for (const name of names) {
       const capDir = join(this.dir, name)
       const rec = await this.readMeta(capDir)
-      const started = rec ? Date.parse(rec.startedAt) : NaN
-      let t = started
-      if (!Number.isFinite(t)) {
+      // Age the capture by its recorded startedAt ONLY. Falling back to the
+      // directory's wall-clock mtime mixed two clocks: with an injected fake
+      // clock (tests, or a store constructed with a custom `now`) the real
+      // mtime always sits after the cutoff, so an expired capture randomly
+      // survived its prune depending on whether meta.json had flushed yet.
+      let started = rec ? Date.parse(rec.startedAt) : NaN
+      if (!Number.isFinite(started)) {
+        // A capture whose meta.json never landed (crash during boot) still takes
+        // disk. Age it by the directory itself so it cannot live forever.
         try {
-          t = (await stat(capDir)).mtimeMs
+          started = (await stat(capDir)).mtimeMs
         } catch {
           continue
         }
       }
-      if (t < cutoff) {
+      if (started < cutoff) {
         await rm(capDir, { recursive: true, force: true }).catch(() => undefined)
         removed++
       }
@@ -213,6 +244,23 @@ export class SseDebugStore {
         JSON.stringify(redactForDebug(requestBody), null, 2),
       )
     }
+  }
+
+  async captureError(meta: SseCaptureMeta, requestBody: unknown, errorText: string): Promise<void> {
+    const startedAt = this.now()
+    const id = `${new Date(startedAt).toISOString().replace(/[:.]/g, '-')}_${Math.random().toString(36).slice(2, 8)}`
+    const capDir = join(this.dir, id)
+    await this.bootCapture(capDir, id, startedAt, meta, requestBody)
+    await writeFile(join(capDir, 'error.txt'), errorText.slice(0, 8_000)).catch(() => undefined)
+    const rec: SseCaptureRecord = {
+      id,
+      startedAt: new Date(startedAt).toISOString(),
+      endedAt: new Date(this.now()).toISOString(),
+      bytes: 0,
+      dir: capDir,
+      meta,
+    }
+    await writeFile(join(capDir, 'meta.json'), JSON.stringify(rec, null, 2)).catch(() => undefined)
   }
 
   private async readMeta(capDir: string): Promise<SseCaptureRecord | undefined> {
@@ -249,4 +297,16 @@ export function captureSseResponse(
   } catch {
     return body
   }
+}
+
+/** HTTP 非 2xx 时仍落盘 request.json，便于排查 vision 400。 */
+export function captureFailedLlmRequest(
+  meta: SseCaptureMeta,
+  requestBody: unknown,
+  errorText: string,
+): void {
+  if (!sseDebugEnabled()) return
+  void getSseDebugStore()
+    .captureError(meta, requestBody, errorText)
+    .catch(() => undefined)
 }

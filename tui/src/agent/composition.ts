@@ -5,7 +5,7 @@ import { TaskRegistry } from './task-registry.js'
 import { resolveLlm } from './llm.js'
 import type { LlmProvider } from './llm.js'
 import { ToolRegistry } from './tool-registry.js'
-import { RunToolSurface } from './tool-surface.js'
+import { RunToolSurface, type ToolDisclosure } from './tool-surface.js'
 import { ToolExecutor } from './tool-executor.js'
 import { registerShellExecTool } from './tools/shell-exec.js'
 import { registerFsReadFileTool } from './tools/fs-read-file.js'
@@ -17,13 +17,16 @@ import { registerPluginHelpTool } from './tools/plugin-help.js'
 import { registerSkillReadTool } from './tools/skill-read.js'
 import { createDesktopToolPorts } from './desktop-ports/create.js'
 import { registerDesktopBuiltinTools } from './tools/desktop/register.js'
+import { isOnDemandDesktopTool } from './tools/desktop/on-demand-policy.js'
 import { buildSystemPrompt } from './system-prompt.js'
 import { parallelPromptSection } from '../feed/parallel/prompt.js'
 import { resolveShellTarget } from './shell-target.js'
 import { collectAgentsMd } from './agents-md.js'
 import { formatSkillPromptSection } from '../plugin-hub/skill-book/index.js'
 import { boundRootFor, getRemoteWorkspace } from './session-workspace.js'
+import { COMPOSED_REMOTE_TOOLS, remoteToolRouting } from './remote/routing.js'
 import { runAgent, defaultItemChain } from './runner.js'
+import { SUBAGENT_MAX_ROUNDS, SUBAGENT_SYSTEM_NOTE } from './subagent-limits.js'
 import { createAgentPipelines, type AgentPipelines } from './pipelines.js'
 import { PluginStore } from '../plugin-hub/store.js'
 import { PluginHub } from '../plugin-hub/hub.js'
@@ -114,6 +117,12 @@ export interface KernelComposition {
    */
   tasks: TaskRegistry | null
   toolsOpenAi(): OpenAiTool[]
+  /**
+   * The tools one conversation may call, with the ones a remote binding cannot
+   * serve removed. The schema a request advertises and the router that executes
+   * it must agree, or the model is offered a tool that fails on use.
+   */
+  toolsFor(sessionId?: string): OpenAiTool[]
   /**
    * Tokens a request carries besides the transcript for one conversation: the
    * system prompt (skills index included) and the advertised tool schemas.
@@ -432,14 +441,57 @@ export function createComposition(
     },
   }
 
-  const surface = new RunToolSurface(registry, connectors.extern, toolGate)
+  // Desktop packs (spec / workflow / memory / …) leave tools[] and wait for
+  // tool::search + tool::load; the CLI's slim surface has nothing to hide.
   const mode: CompositionMode = opts.mode ?? 'cli'
+  const disclosure: ToolDisclosure | undefined =
+    mode === 'desktop' ? { isOnDemand: isOnDemandDesktopTool } : undefined
+  const surface = new RunToolSurface(registry, connectors.extern, toolGate, disclosure)
   const executor = new ToolExecutor(
     registry,
     surface,
     connectors.extern,
     mode === 'desktop' ? () => config.toolBlacklist : undefined,
   )
+
+  /**
+   * The single remote router for workspace-scoped tools.
+   *
+   * Installed in the kernel, not in a desktop plugin: the plugin used to hold a
+   * hardcoded name set, so a tool added to the kernel silently ran HERE with the
+   * remote path as cwd. The declaration (`scope`) and the adapter table decide
+   * now; the plugin supplies only the transport.
+   */
+  executor.toolCall.insert({
+    id: 'remote-routing',
+    stage: async (call, next) => {
+      if (!getRemoteWorkspace(call.ctx.sessionId)) return next(call)
+      const definition = call.definition
+      if (definition?.scope !== 'workspace') return next(call)
+      // shell::exec must keep the shell policy/HITL, cmd::task delegates to it,
+      // and spec tools do their own file IO; all declare `remoteHandler`.
+      if (definition.remoteHandler || COMPOSED_REMOTE_TOOLS.has(definition.name)) return next(call)
+      return remoteToolRouting.call(definition.name, call.args, call.ctx)
+    },
+  })
+
+  /**
+   * May this tool be offered in THIS conversation?
+   *
+   * A workspace tool with no remote implementation is not advertised in a
+   * remote-bound session: a tool that only ever refuses costs a turn and makes
+   * the model retry. The router refuses it as well, which covers a history that
+   * predates the binding.
+   */
+  const remotelyAvailable = (name: string, sessionId?: string): boolean => {
+    if (!getRemoteWorkspace(sessionId)) return true
+    const definition = registry.get(name)?.definition
+    if (definition?.scope !== 'workspace') return true
+    if (definition.remoteHandler || COMPOSED_REMOTE_TOOLS.has(name)) {
+      return remoteToolRouting.current() !== null
+    }
+    return remoteToolRouting.supports(name)
+  }
 
   /**
    * Assemble a prompt from its base and the sections that may contribute.
@@ -509,7 +561,10 @@ export function createComposition(
         }
       }
       const workspaceRoot = boundRootFor(input.sessionId, config.workspaceRoot)
-      const nested = new RunToolSurface(registry, connectors.extern, toolGate)
+      const nested = new RunToolSurface(registry, connectors.extern, toolGate, disclosure)
+      // A child sees the packs the parent already loaded — re-searching them
+      // inside a subagent would burn rounds for a decision already made.
+      nested.advertise(surface.admittedNames())
       for (const name of [
         'cmd::subagent',
         'cmd::scheduler',
@@ -536,10 +591,17 @@ export function createComposition(
         shell: resolveShellTarget(),
         outputStyle: config.outputStyle,
       })
+      // Every child gets the note: the parent's own prompt may still tell it to
+      // ask a human, and the cap contract is invisible until the tools vanish.
       const systemPrompt = input.system?.trim()
-        ? `${basePrompt}\n\n${input.system.trim()}`
-        : basePrompt
+        ? `${basePrompt}\n\n${input.system.trim()}\n\n${SUBAGENT_SYSTEM_NOTE}`
+        : `${basePrompt}\n\n${SUBAGENT_SYSTEM_NOTE}`
       let text = ''
+      let toolCalls = 0
+      // Mechanism notes the child produced (max rounds, empty answer, stream
+      // cut). They explain an empty final text; without them the caller only
+      // saw "(empty response)" and could do nothing but retry blindly.
+      const notes: string[] = []
       try {
         for await (const ev of runAgent(
           {
@@ -554,9 +616,12 @@ export function createComposition(
             tools: () => nested.toOpenAiTools(),
             workspaceRoot,
             systemPrompt,
-            ...(typeof input.maxRounds === 'number' && input.maxRounds > 0
-              ? { maxRounds: Math.floor(input.maxRounds) }
-              : {}),
+            // The platform limit, not a per-call guess. `input.maxRounds` is an
+            // internal override (tests, embedding); the tool no longer offers it.
+            maxRounds:
+              typeof input.maxRounds === 'number' && input.maxRounds > 0
+                ? Math.floor(input.maxRounds)
+                : SUBAGENT_MAX_ROUNDS,
             // No human is attached to a subagent: approvals resolve to "deny"
             // rather than leaving the nested run blocked forever.
             onHtl: async () => 'no',
@@ -574,9 +639,20 @@ export function createComposition(
             itemToBlock,
           },
         )) {
-          if (ev.type === 'block' && ev.block.kind === 'text') text += ev.block.text
+          if (ev.type !== 'block') continue
+          if (ev.block.kind === 'text') text += ev.block.text
+          else if (ev.block.kind === 'tool') toolCalls += 1
+          else if (ev.block.kind === 'meta' && ev.block.text) notes.push(ev.block.text)
         }
-        return { ok: true, text: text.trim() || '(empty response)' }
+        const trimmed = text.trim()
+        if (trimmed) return { ok: true, text: trimmed, toolCalls }
+        const why = notes.length > 0 ? `; ${notes.join(' | ')}` : ''
+        return {
+          ok: true,
+          text: `(empty response: ${toolCalls} tool call(s)${why})`,
+          empty: true,
+          toolCalls,
+        }
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
@@ -668,7 +744,7 @@ export function createComposition(
       ...(opts.runtime?.onEvent ? { onEvent: opts.runtime.onEvent } : {}),
       ...(tasks ? { tasks } : {}),
     })
-    registerDesktopBuiltinTools(registry, ports)
+    registerDesktopBuiltinTools(registry, ports, surface)
   } else {
     // Slim CLI surface. Offering is decided by the GATE (`offers`) at advertise time.
     registerShellExecTool(registry, config.shellPolicy)
@@ -687,10 +763,20 @@ export function createComposition(
     })
   }
 
-  /** The project block of ONE root: AGENTS.md / CLAUDE.md up to its git top. */
+  /**
+   * The project block of ONE root: AGENTS.md / CLAUDE.md up to its git top,
+   * falling back to the user's machine-wide files when the project has none.
+   * The fallback is labelled so the model does not mistake a global rule for
+   * this repository's own.
+   */
   const agentsBlockFor = (root: string): string => {
     const md = collectAgentsMd(root)
-    return md.map((d) => `### ${d.path}\n${d.content}`).join('\n\n')
+    return md
+      .map(
+        (d) =>
+          `### ${d.path}${d.global ? '（全局约定：项目内没有 AGENTS.md / CLAUDE.md）' : ''}\n${d.content}`,
+      )
+      .join('\n\n')
   }
   const mdBlock = agentsBlockFor(config.workspaceRoot)
   // The shell is resolved once, here, and handed to both the prompt and the tool
@@ -745,6 +831,7 @@ export function createComposition(
       workspaceRoot: effectiveRoot,
       shell: resolveShellTarget(),
       outputStyle: config.outputStyle,
+      ...(mode === 'desktop' ? { desktop: true } : {}),
     })
     // Skills are local resources: `skill::read` runs here even when the shell
     // and filesystem tools execute on a remote host, so the index stays.
@@ -755,7 +842,17 @@ export function createComposition(
       sections: remote ? (skills ? { skills } : {}) : promptSections(effectiveRoot),
     })
     if (!remote) return builtPrompt.prompt
-    return `${builtPrompt.prompt}\n\n## 远程工作区\n本会话绑定远程目标 \`${remote.sshHost}\`，工作区 \`${remote.root}\`。shell / 文件 / code 工具经 waw-remote-agent **RPC** 在远端执行（不是本机 ssh 拼命令）。安装/刷新远端 agent 是内部引导，与用户命令无关；若工具报 remote agent unavailable，只重试或换工作区，不要诊断 scp/上传/远端 bin 路径，也不要让用户手动 mkdir 安装。不要改用本机目录，也不要把本机绝对路径传给工具。`
+    // Name what is NOT available here, so the model does not spend a turn on a
+    // tool that was hidden for this session. Silent absence reads as "the tool
+    // does not exist" and sends it searching.
+    const unavailable = registry
+      .list()
+      .filter((d) => d.scope === 'workspace' && !remotelyAvailable(d.name, sessionId))
+      .map((d) => d.name)
+    const note = unavailable.length
+      ? `\n远端不提供这些只有本机实现的工具：${unavailable.join('、')}；需要它们的效果时，用 shell::exec / fs::* 在远端完成。`
+      : ''
+    return `${builtPrompt.prompt}\n\n## 远程工作区\n本会话绑定远程目标 \`${remote.sshHost}\`，工作区 \`${remote.root}\`。shell / 文件 / code 工具经 waw-remote-agent **RPC** 在远端执行（不是本机 ssh 拼命令）。长命令用 cmd::task / shell::exec background:true，它们会在远端作为后台任务运行并在结束时唤醒本会话。安装/刷新远端 agent 是内部引导，与用户命令无关；若工具报 remote agent unavailable，只重试或换工作区，不要诊断 scp/上传/远端 bin 路径，也不要让用户手动 mkdir 安装。不要改用本机目录，也不要把本机绝对路径传给工具。${note}`
   }
 
   /**
@@ -765,13 +862,23 @@ export function createComposition(
    * tools it is forbidden to call. The handlers re-check caller identity anyway,
    * so a resumed history cannot smuggle one in.
    */
-  const toolsForRun = (parallel: unknown): ReturnType<typeof surface.toOpenAiTools> => {
-    const all = surface.toOpenAiTools()
+  const toolsForRun = (
+    parallel: unknown,
+    sessionId?: string,
+  ): ReturnType<typeof surface.toOpenAiTools> => {
+    const all = surface
+      .toOpenAiTools()
+      .filter((tool) => remotelyAvailable(tool.function.name, sessionId))
     if (parallel) return all
     return all.filter((tool) => !tool.function.name.startsWith('parallel::'))
   }
   /** The tool schemas a request advertises, measured once per use. */
-  const toolSchemaTokens = (): number => estimateTokens(JSON.stringify(surface.toOpenAiTools()))
+  const toolSchemaTokens = (sessionId?: string): number =>
+    estimateTokens(
+      JSON.stringify(
+        surface.toOpenAiTools().filter((tool) => remotelyAvailable(tool.function.name, sessionId)),
+      ),
+    )
 
   return {
     registry,
@@ -788,6 +895,8 @@ export function createComposition(
     bundled,
     tasks,
     toolsOpenAi: () => surface.toOpenAiTools(),
+    /** What the model may call in ONE conversation: remote-hidden tools removed. */
+    toolsFor: (sessionId?: string) => toolsForRun(false, sessionId),
     /**
      * Tokens every request carries besides the transcript: the system prompt
      * (with the skills index) and the advertised tool schemas.
@@ -799,10 +908,10 @@ export function createComposition(
      */
     contextOverheadParts: (sessionId?: string) => ({
       promptTokens: estimateTokens(composePrompt(sessionId)),
-      toolTokens: toolSchemaTokens(),
+      toolTokens: toolSchemaTokens(sessionId),
     }),
     contextOverheadTokens: (sessionId?: string): number =>
-      estimateTokens(composePrompt(sessionId)) + toolSchemaTokens(),
+      estimateTokens(composePrompt(sessionId)) + toolSchemaTokens(sessionId),
     async *run(runParams) {
       // Read the swappable settings HERE, not at composition time: this is what lets
       // /config change the provider or the compaction policy without a reboot.
@@ -819,7 +928,7 @@ export function createComposition(
         : base
       // What this request costs before the transcript: the runner folds it into
       // the same `used` the meter and the compaction guards read.
-      const overheadTokens = estimateTokens(remotePrompt) + toolSchemaTokens()
+      const overheadTokens = estimateTokens(remotePrompt) + toolSchemaTokens(runParams.sessionId)
       // The two entry seams. `inputEnrich` may add attachments/memory to the
       // prompt or the history; `wakeInject` may add a message the run should see
       // before its first turn (a finished subagent, a due schedule). Both replace
@@ -851,7 +960,7 @@ export function createComposition(
           ...(enriched.content ? { userContent: enriched.content } : {}),
           workspaceRoot: effectiveRoot,
           systemPrompt: remotePrompt,
-          tools: () => toolsForRun(runParams.parallel),
+          tools: () => toolsForRun(runParams.parallel, runParams.sessionId),
         },
         {
           llm: rt?.llm ?? llm,
@@ -886,6 +995,7 @@ export function createComposition(
           toolApproval: pipelines.toolApproval,
           compactionPolicy: pipelines.compactionPolicy,
           turnEnd: pipelines.turnEnd,
+          runEnd: pipelines.runEnd,
           continuation: pipelines.continuation,
           eventOut: pipelines.eventOut,
         },

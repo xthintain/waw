@@ -6,8 +6,8 @@ import type {
   ToolDefinition,
 } from '@desktop/shared-types'
 import type { PluginHubService } from '@desktop/plugin/hub/plugin-hub.service'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('plugin-lifecycle', 'tool', 'basic')

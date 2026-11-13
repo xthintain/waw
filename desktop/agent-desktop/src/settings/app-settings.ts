@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { isReasoningEffort } from '../llm/reasoning'
+import { pushNotice } from '../lib/app-notice'
 import type { ReasoningEffort } from '../llm/types'
 import {
   clampUiZoom,
@@ -122,7 +123,7 @@ export function patchAppSettings(patch: Partial<AppSettings>): AppSettings {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
   } catch {
-    // ignore
+    pushNotice('storage', '本地存储写入失败：设置可能不会保留，请检查磁盘空间或隐私模式。')
   }
   emit()
   return settings

@@ -98,6 +98,36 @@ export interface CompactionInput {
 export type CompactionDecision = 'skip' | 'soft' | 'hard'
 
 /** `turnEnd` — one model turn (plus its tools) is done. Observational only. */
+/**
+ * Why a model round ended.
+ *
+ * The wire's own terminator decides: `end_turn` means the model finished its
+ * turn, `truncated` / `paused` / `stream_broken` mean the turn did not finish
+ * and was resumed, `blocked` means the provider refused. `no_tool_calls` is the
+ * fallback for a gateway that sent no finish item, where the old prose-only
+ * rule still applies.
+ */
+export type TurnEndReason =
+  | 'tool_calls'
+  | 'queued'
+  | 'continuation'
+  | 'continue'
+  /** The provider's own terminator said the turn ended (`end_turn` / `stop`). */
+  | 'end_turn'
+  /** No finish item at all: the old "prose and nothing else" stop. */
+  | 'no_tool_calls'
+  /** The output budget ended the answer; the loop resumed it. */
+  | 'truncated'
+  /** Anthropic `pause_turn`; the loop resumed it. */
+  | 'paused'
+  /** The stream closed before its protocol terminator; the loop resumed it. */
+  | 'stream_broken'
+  /** The provider refused or filtered the answer. */
+  | 'blocked'
+
+/** What the continuation seam decided, when it ran. */
+export type ContinuationSource = 'goal' | 'plan' | 'continue' | 'stop'
+
 export interface TurnEndInput {
   round: number
   messages: LlmMessage[]
@@ -107,6 +137,26 @@ export interface TurnEndInput {
   toolCalls: number
   /** The conversation this round belongs to (per-session observability). */
   sessionId?: string
+  /** Why this round ended, and therefore what the loop does next. */
+  reason?: TurnEndReason
+  /** The continuation seam's answer (goal/plan drove it, or nothing did). */
+  continuation?: ContinuationSource
+  /** Provider accounting for this round, when the endpoint reported it. */
+  usage?: { promptTokens?: number; completionTokens?: number }
+  /** How the wire ended — `eof` means its terminator never arrived. */
+  finish?: { stopReason?: string; end: 'message_stop' | 'done' | 'completed' | 'eof' }
+}
+
+/** `runEnd` — the whole run is over, normally or not. Observational only. */
+export interface RunEndInput {
+  sessionId?: string
+  rounds: number
+  toolCalls: number
+  durationMs: number
+  outcome: 'done' | 'aborted' | 'error'
+  /** The terminal reason, for a run that completed normally. */
+  reason?: string
+  error?: string
 }
 
 /** `continuation` — the loop's stop/continue decision. */
@@ -145,6 +195,14 @@ export interface ContinuationDecision {
    * loop keeps its old rule (continue only if there is tool work or a queue).
    */
   inject?: string
+  /** Which mechanism made the call — pursuit annotates its own nudges. */
+  source?: 'goal' | 'plan'
+  /**
+   * Shown to the user when the run stops. A mechanism that declines to continue
+   * an active task has to say so: a silent stop with the plan still open reads
+   * like a crash.
+   */
+  notice?: string
 }
 
 /** `wakeInject` — before the run starts. */
@@ -159,10 +217,16 @@ export interface AgentPipelines {
   toolCall: ToolCallChain
   inputEnrich: Chain<InputEnrich, InputEnrich | Promise<InputEnrich>>
   promptBuild: Chain<PromptBuildInput, PromptBuildOutput>
-  turnStart: Chain<TurnStartInput, TurnStartInput>
+  /**
+   * The stage may return a promise: a mechanism that reads its state from disk
+   * (the plan snapshot) must be able to inject before the model turn, and the
+   * runner awaits the chain. Synchronous stages keep working unchanged.
+   */
+  turnStart: Chain<TurnStartInput, TurnStartInput | Promise<TurnStartInput>>
   toolApproval: Chain<ToolApprovalInput, ToolApprovalDecision>
   compactionPolicy: Chain<CompactionInput, CompactionDecision>
   turnEnd: Chain<TurnEndInput, void>
+  runEnd: Chain<RunEndInput, void>
   continuation: Chain<ContinuationInput, ContinuationDecision | Promise<ContinuationDecision>>
   wakeInject: Chain<WakeInject, WakeInject>
   eventOut: Chain<AgentEvent, AgentEvent | null>
@@ -203,10 +267,13 @@ export function createAgentPipelines(deps: AgentPipelineDeps): AgentPipelines {
       prompt: deps.assemblePrompt(input.base, input.sections),
       sections: input.sections,
     })),
-    turnStart: createChain<TurnStartInput, TurnStartInput>((input) => input),
+    turnStart: createChain<TurnStartInput, TurnStartInput | Promise<TurnStartInput>>(
+      (input) => input,
+    ),
     toolApproval: createChain<ToolApprovalInput, ToolApprovalDecision>(DEFAULT_APPROVAL),
     compactionPolicy: createChain<CompactionInput, CompactionDecision>(DEFAULT_COMPACTION),
     turnEnd: createChain<TurnEndInput, void>(() => undefined),
+    runEnd: createChain<RunEndInput, void>(() => undefined),
     continuation: createChain<
       ContinuationInput,
       ContinuationDecision | Promise<ContinuationDecision>

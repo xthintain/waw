@@ -1,9 +1,11 @@
 import { memo } from 'react'
 import { MarkdownBody } from '../MarkdownBody'
 import { ToolExecutionCard } from '../ToolExecutionCard'
+import { SubagentCard } from './SubagentCard'
 import { ThinkingBlock } from './ThinkingBlock'
 import { WorkflowResultCard } from './WorkflowResultCard'
 import type { AssistantBlock } from '../../lib/assistant-blocks'
+import { isSubagentTool, parseSubagentResult } from '../../lib/subagent-result'
 
 function lastTextIndex(blocks: AssistantBlock[]): number {
   for (let i = blocks.length - 1; i >= 0; i--) {
@@ -39,6 +41,20 @@ export const AssistantMessageBody = memo(function AssistantMessageBody({
     <div className="w-fit max-w-full min-w-0 space-y-1.5">
       {blocks.map((block, index) => {
         if (block.kind === 'tool') {
+          // 子 agent 结果有固定 JSON 形态：能解析就给它专属卡，解析不了回落通用工具卡。
+          const outcome = isSubagentTool(block.run.tool)
+            ? parseSubagentResult(block.run.result)
+            : null
+          if (outcome) {
+            return (
+              <SubagentCard
+                key={block.run.callId}
+                run={block.run}
+                outcome={outcome}
+                streaming={streaming}
+              />
+            )
+          }
           return <ToolExecutionCard key={block.run.callId} run={block.run} streaming={streaming} />
         }
         if (block.kind === 'thinking') {

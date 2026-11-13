@@ -275,7 +275,7 @@ export function PlanPanel() {
         <span className="plan-head-text">
           <span className="plan-title">TODO 清单 · {plan.title}</span>
           <span className="plan-sub">
-            进度 {done.length}/{leaves.length}
+            进度 {done.length}/{leaves.length} · {plan.kind}/{plan.weight ?? 'standard'}
             {headline ? ` · 当前：${headline}` : ''}
           </span>
         </span>

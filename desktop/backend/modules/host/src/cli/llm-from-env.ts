@@ -19,7 +19,7 @@ import {
   type LlmWireFormat,
 } from '@desktop/llm-compat'
 import type { LlmMessage, LlmProvider, LlmStreamItem } from '@desktop/llm-hub/llm-provider'
-import type { OpenAiTool } from '@desktop/tool/tool-registry'
+import type { OpenAiTool } from '@desktop/shared/tools/tool-registry'
 
 export const WAW_LLM_ENV = {
   apiKey: 'WAW_LLM_API_KEY',

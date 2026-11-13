@@ -64,6 +64,24 @@ describe('reading the module set', () => {
     expect(handle.isEnabled('compaction')).toBe(false)
     expect(handle.isEnabled('nope')).toBe(false)
   })
+
+  it('hands out a module’s api, and says so when there is none', () => {
+    const r = registryWith(['llm'])
+    const handle = bridge({}, r).handle('p')
+    expect(handle.get<string>('llm')).toBe('llm')
+    expect(handle.get('nope')).toBeUndefined()
+  })
+
+  it('keeps resolving the api after the module is switched off', () => {
+    // `get` answers "what is it", `isEnabled` answers "may I act on it". A
+    // consumer that needs both must be able to ask both — collapsing them made
+    // the plan module read a disabled spec module's rows.
+    const r = registryWith(['llm'])
+    const handle = bridge({}, r).handle('p')
+    r.setEnabled('llm', false)
+    expect(handle.isEnabled('llm')).toBe(false)
+    expect(handle.get('llm')).toBe('llm')
+  })
 })
 
 describe('inserting a stage', () => {

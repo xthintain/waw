@@ -7,6 +7,7 @@
  * only parses the request, maps failures to status codes, and shapes the reply.
  *
  * `GET  /tree/nodes?location=`     list nodes + which one HEAD points at
+ * `POST /tree/init`                { location } — create/resume an engineering tree
  * `POST /tree/snapshot`            { location, sessionId, message, parentId? }
  * `POST /tree/restore`             { location, commitId, projectId? }
  */
@@ -14,8 +15,18 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readJson, sendJson } from '../http-io.js'
 import { TimelineConflict, type TimelineService } from './bdy-timeline.js'
 
+/**
+ * Only the calls these routes make. The narrow shape lets the route tests
+ * stand in a fake timeline without spawning bdy-core (same pattern as the
+ * netdisk routes' `Pick<BdyService, ...>`).
+ */
+export type TreeRouteTimeline = Pick<
+  TimelineService,
+  'available' | 'unavailableReason' | 'list' | 'snapshot' | 'restore' | 'initProject'
+>
+
 export interface TreeRouteDeps {
-  timeline: TimelineService
+  timeline: TreeRouteTimeline
   loopback: boolean
 }
 
@@ -87,6 +98,23 @@ export async function handleTreeRoutes(
       })
       const list = await deps.timeline.list(location)
       sendJson(res, 200, { ok: true, node, forked: Boolean(node.forked), ...list })
+    } catch (error) {
+      fail(res, messageOf(error), statusOf(error))
+    }
+    return true
+  }
+
+  if (path === '/tree/init') {
+    if (req.method !== 'POST') return methodNotAllowed(res)
+    const body = (await readJson(req)) as { location?: unknown }
+    const location = typeof body.location === 'string' ? body.location.trim() : ''
+    if (!location) {
+      fail(res, 'location is required')
+      return true
+    }
+    try {
+      const result = await deps.timeline.initProject(location)
+      sendJson(res, 200, { ok: true, available: true, ...result })
     } catch (error) {
       fail(res, messageOf(error), statusOf(error))
     }

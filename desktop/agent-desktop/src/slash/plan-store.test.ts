@@ -58,6 +58,13 @@ describe('plan cache', () => {
     syncPlanFromServer('s-first', plan('s-first', '2026-01-01T00:00:00.000Z', 'first'))
     expect(readPlan('s-first')?.title).toBe('first')
   })
+
+  it('without a session returns the newest plan, not the last one inserted', () => {
+    // Map order is insertion order; the older plan arrived last here.
+    syncPlanFromServer('s-newest', plan('s-newest', '2026-01-03T00:00:00.000Z', 'newest'))
+    syncPlanFromServer('s-stale', plan('s-stale', '2026-01-01T00:00:00.000Z', 'older'))
+    expect(readPlan()?.title).toBe('newest')
+  })
 })
 
 describe('goal cache', () => {
@@ -71,5 +78,11 @@ describe('goal cache', () => {
     syncGoalFromServer('g-clear', goal('2026-01-02T00:00:00.000Z'))
     syncGoalFromServer('g-clear', null)
     expect(readGoal('g-clear')).toBeNull()
+  })
+
+  it('without a session returns the newest goal, not the last one inserted', () => {
+    syncGoalFromServer('g-newest', goal('2026-01-03T00:00:00.000Z', 'newest'))
+    syncGoalFromServer('g-stale', goal('2026-01-01T00:00:00.000Z', 'older'))
+    expect(readGoal()?.objective).toBe('newest')
   })
 })

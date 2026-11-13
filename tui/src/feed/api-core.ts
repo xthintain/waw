@@ -18,7 +18,11 @@ export function coreApi(ctx: FeedCtx): Pick<Feed, 'metrics' | 'contextStats' | '
       }
     },
     contextStats() {
-      const state = ctx.activeState() ?? ctx.EMPTY_STATE
+      const state = ctx.activeState()
+      // A snapshot describes a conversation. With none open there is nothing to
+      // describe; returning the empty placeholder's numbers let a client file
+      // them under whatever conversation it happened to be showing.
+      if (!state) return null
       return state.lastStats ?? ctx.statsSnapshot(state)
     },
     subscribe(cb) {
@@ -27,20 +31,25 @@ export function coreApi(ctx: FeedCtx): Pick<Feed, 'metrics' | 'contextStats' | '
       // real config values; the App already seeded its first frame via `metrics()`.
       // Regression: the chip used to show a hard-coded `reasoning: medium`, which
       // hid the fact that config defaulted to `off`.
-      const state = ctx.activeState() ?? ctx.EMPTY_STATE
+      const state = ctx.activeState()
+      const sid = state ? (ctx.activeId ?? undefined) : undefined
       cb({
         type: 'metrics',
+        ...(sid ? { sessionId: sid } : {}),
         metrics: {
-          model: state.model ?? ctx.cfg.llm.model,
-          reasoning: state.reasoning ?? ctx.effort,
+          model: state?.model ?? ctx.cfg.llm.model,
+          reasoning: state?.reasoning ?? ctx.effort,
           ctxCap: ctx.cfg.llm.contextTokens,
-          ctxUsed: estimateMessageTokens(state.history),
+          // The fill level belongs to a conversation. Without one open the
+          // frame still carries the global config, but no usage.
+          ...(state ? { ctxUsed: estimateMessageTokens(state.history) } : {}),
           compactAt: Math.round(ctx.runtime.compactThreshold * 100),
         },
       })
+      if (!state) return () => ctx.subs.delete(cb)
       const stats = ctx.statsSnapshot(state)
       state.lastStats = stats
-      cb({ type: 'context_stats', sessionId: ctx.activeId ?? undefined, ...stats })
+      cb({ type: 'context_stats', sessionId: sid, ...stats })
       return () => ctx.subs.delete(cb)
     },
   }

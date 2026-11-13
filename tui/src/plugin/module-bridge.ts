@@ -104,6 +104,8 @@ export class PluginModuleBridge {
 
       isEnabled: (id) => this.deps.registry.isEnabled(id),
 
+      get: <T>(id: string) => this.deps.registry.get<T>(id),
+
       insertStage: (pipeline, spec) => this.insert(plugin, pipeline, spec),
 
       removeStage: (pipeline, id) => this.remove(plugin, pipeline, id),

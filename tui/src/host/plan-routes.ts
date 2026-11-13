@@ -13,7 +13,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { BodyTooLargeError, readJsonObject, sendJson } from './http-io.js'
-import type { PlanStage, PlanStatus, PlanTodoStatus } from '../plugins/plan-goal/store.js'
+import type { PlanStage, PlanStatus, PlanTodoStatus } from '../plugins/plan/store.js'
 import type { PlanService } from '../plugins/plan/service.js'
 
 const MAX_BODY = 1 << 20
@@ -23,12 +23,7 @@ export interface PlanRouteDeps {
   currentSessionId: () => string | undefined
 }
 
-const TODO_STATUSES: readonly PlanTodoStatus[] = [
-  'pending',
-  'in_progress',
-  'completed',
-  'skipped',
-]
+const TODO_STATUSES: readonly PlanTodoStatus[] = ['pending', 'in_progress', 'completed', 'skipped']
 const STAGES: readonly PlanStage[] = ['locate', 'implement', 'verify']
 const PLAN_STATUSES: readonly PlanStatus[] = ['active', 'paused', 'done', 'cleared']
 
@@ -37,9 +32,7 @@ function fail(res: ServerResponse, message: string, status = 400): void {
 }
 
 function asStatus(value: unknown): PlanTodoStatus | undefined {
-  return TODO_STATUSES.includes(value as PlanTodoStatus)
-    ? (value as PlanTodoStatus)
-    : undefined
+  return TODO_STATUSES.includes(value as PlanTodoStatus) ? (value as PlanTodoStatus) : undefined
 }
 
 function asStage(value: unknown): PlanStage | undefined {
@@ -173,9 +166,7 @@ export async function handlePlanRoutes(
             ...(parentId ? { parentId } : {}),
             ...(kind ? { kind } : {}),
             ...(asStage(body.stage) ? { stage: asStage(body.stage) } : {}),
-            ...(typeof body.mustComplete === 'boolean'
-              ? { mustComplete: body.mustComplete }
-              : {}),
+            ...(typeof body.mustComplete === 'boolean' ? { mustComplete: body.mustComplete } : {}),
           },
           sessionId,
         )

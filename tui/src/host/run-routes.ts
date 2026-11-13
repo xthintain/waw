@@ -17,7 +17,7 @@ import {
   buildGoalClarifyPrompt,
   buildGoalPursueAfterConfirmPrompt,
 } from '../plugins/pursuit/decide.js'
-import type { Goal } from '../plugins/plan-goal/store.js'
+import type { Goal } from '../plugins/goal/store.js'
 
 /** A run may name the wire it speaks; an unknown spelling is ignored, not guessed. */
 function isWireFormat(value: string | undefined): value is LlmWireFormat {
@@ -77,6 +77,16 @@ export async function handleRunRoutes(
     // history (including a turn in flight) with the older file.
     if (sessionId && !(feed.hasSession?.(sessionId) ?? false)) {
       await feed.session?.(sessionId)
+    }
+    // `run` is a no-op while the conversation already has one. Saying `ok` here
+    // made the desktop clear its composer for a message the host dropped.
+    if (feed.isRunning?.(sessionId || undefined) ?? false) {
+      sendJson(res, 409, {
+        ok: false,
+        code: 'busy',
+        message: 'this conversation already has a run in progress',
+      })
+      return true
     }
     feed.run(prompt, {
       ...(sessionId ? { sessionId } : {}),

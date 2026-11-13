@@ -3,8 +3,8 @@
 > 产品行为（状态机、存储、续跑）见 [`plan-mode.md`](./plan-mode.md)；本文只回答
 > **什么时候该用多重的计划、以及怎么把模板裁成能执行的 todo**。
 >
-> 对应的两份构建期方法书：`waw-plan-frame`（定级定形）与 `waw-plan-decompose`
-> （拆解裁剪），随程序发布在 `tui/skills/`，启动时种入用户 skills 目录。
+> 对应的构建期方法书：`waw-plan-frame`（定级、定形与拆解裁剪，P4 起两本合一），
+> 随程序发布在 `tui/skills/`，启动时种入用户 skills 目录。
 
 ## 1. 问题
 
@@ -27,6 +27,12 @@ Plan 原来只有 `kind` 一个维度：`project` 6 步、`feature` 7 步（spec
 | `weight` | `quick` / `standard` / `deep`     | 这类工作这次要做到多细、多深 |
 
 `weight` 省略时是 `standard`，与旧行为一致；旧计划文件没有这个字段也照常加载。
+
+**kind/weight 不等于链路**。同一 `feature/standard` 可以是「新增功能」「接手项目」
+「审验 diff」，对应的链路书不同，所以链路由意图决定，唯一来源是 `@waw/plan-core` 的
+`TASK_ROUTES`（`planRoute(id)` 查询），system prompt 的 router 由它渲染。计划摘要只带
+`kind`/`weight` 与当前 todo 的 `stage`/`skill`，不再重复一个 `playbook` 字段——那是
+P1 的 `playbookForPlan(kind, weight)` 做不到的事，也是 router 与摘要互相矛盾的来源。
 
 ### 量级判据
 
@@ -81,9 +87,10 @@ Plan 原来只有 `kind` 一个维度：`project` 6 步、`feature` 7 步（spec
 可能中断后续跑的工作才进入下面的流程。需要计划时再按量级选深度。
 
 ```text
-定级定形（waw-plan-frame）
+从 router 选链路（TASK_ROUTES → waw-playbook-*）
+   → 定级定形（waw-plan-frame 第 1–4 步）
    → cmd::plan::create { objective, kind, weight }
-   → 裁剪拆解（waw-plan-decompose）
+   → 裁剪拆解（waw-plan-frame 第 5 步）
    → 按 currentTodo.skill 读阶段书执行
 ```
 
@@ -96,8 +103,9 @@ Plan 原来只有 `kind` 一个维度：`project` 6 步、`feature` 7 步（spec
 cmd::plan::create { objective: "…", kind: "feature", weight: "quick" }
 ```
 
-创建结果会返回 `weight`、`currentTodo` 及其 `skill`（要读的阶段书），以及
-`construction.books`（`waw-plan-frame` / `waw-plan-decompose`）。
+创建结果只返回计划本身：`kind`/`weight`、`currentTodo` 及其 `skill`（要读的阶段书）。
+不再附带 `construction.books`——构建方法只需要一本 `waw-plan-frame`，prompt 与工具描述
+已经点名，结果里再列一次只是第三个入口。
 
 ### 3.2 裁剪拆解
 
@@ -111,7 +119,7 @@ cmd::plan::create { objective: "…", kind: "feature", weight: "quick" }
 | 分组 | `cmd::plan::add_todo { kind: "group", title }` + `parentId` | 超过 15 条或一份交付物下步骤过多时，最多 3 层     |
 
 一条好 todo 同时有：动作、落点、证据、阶段、一轮可完成。反例与改法见
-`waw-plan-decompose`。
+`waw-plan-frame` 第 5 步。
 
 ## 4. 三个实例
 
@@ -158,6 +166,9 @@ weight: deep / kind: feature
 ## 5. 与 spec-kit 的关系
 
 - `feature` + `standard/deep` 才走 spec-kit；`quick` 永远不建 spec。
+- spec 模块关闭时，新建的 `feature` 计划回退为普通六步模板
+  （clarify-scope → blast-radius → write-plan → implement → test-verify → docs-sync），
+  不再命令模型调用不存在的 `spec::*` 工具。
 - spec-kit 的每个 todo 用对应能力工具（`spec::specify` / `spec::plan` / …），
   工具结果顶部自动带 `waw-spec-*` 方法书，不需要另行 `skill::read`。
 - `deep` 只是在 spec-kit 计划里补三条工程风险项，不替换 spec-kit，也不要求额外文档。
@@ -178,12 +189,14 @@ weight: deep / kind: feature
 
 | 内容                                 | 位置                                                                                        |
 | ------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `PlanWeight` 类型与计划字段          | `tui/src/plugins/plan-goal/store.ts`                                                        |
-| 模板、`templateFor`、`buildTodos`    | `tui/src/plugins/plan/service.ts`                                                           |
+| `PlanWeight` 类型与计划字段          | `packages/plan-core/src/types.ts`（TUI 落盘在 `tui/src/plugins/plan/store.ts`）             |
+| 模板、`templateFor`、`buildTodos`    | `packages/plan-core/src/templates.ts`（`tui/src/plugins/plan/service.ts` 只做适配）         |
+| feature 的 spec 步骤                 | `tui/src/plugins/spec/plan-steps.ts`（spec 模块的 `planSteps()` 贡献，关闭时回退普通模板）  |
 | `cmd::plan::create` 的 `weight` 参数 | `tui/src/plugins/plan/tools.ts`                                                             |
 | 构建书与阶段书的映射                 | `tui/src/plugins/plan/stages.ts`（`PLAN_CONSTRUCTION_SKILL_IDS`、`PLAN_SKILL_BY_SCAFFOLD`） |
 | 内置书清单与版本                     | `tui/src/plugin-hub/skill-book/builtin.ts`                                                  |
-| 方法书正文                           | `tui/skills/waw-plan-frame/SKILL.md`、`waw-plan-decompose/SKILL.md`                         |
+| 链路路由表                           | `packages/plan-core/src/route.ts`（`TASK_ROUTES`，prompt router 与 `skill` 指向同一份）     |
+| 方法书正文                           | `tui/skills/waw-plan-frame/SKILL.md`、`tui/skills/waw-playbook-*/SKILL.md`                  |
 | 回归测试                             | `tui/src/plugins/plan/stages.test.ts`                                                       |
 
 改模板或权重时同步更新本文件与 `plan-mode.md` 的「串行推进」一节。

@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { kernelFeed } from '../src/feed/feed.js'
+import { saveSession } from '../src/local/history.js'
 import type { AgentEvent } from '../src/feed/events.js'
 import type { AppConfig } from '../src/config/index.js'
 
@@ -130,6 +131,39 @@ describe('kernelFeed — resume', () => {
   it('says nothing for an unknown conversation', async () => {
     const { feed } = await setup()
     expect(await feed.resume?.('never-seen')).toBe('nothing')
+    await feed.dispose?.()
+  })
+
+  it('opens a conversation a dead process left mid-answer', async () => {
+    const { feed, dir } = await setup()
+    // What a SIGKILL leaves behind: the user turn, no assistant block, and the
+    // text the run had streamed so far as a draft.
+    await saveSession(dir, {
+      meta: {
+        id: 'crashed',
+        title: 'crashed',
+        createdAt: 1,
+        updatedAt: 2,
+        workspaceRoot: dir,
+        run: { status: 'running' },
+      },
+      messages: [{ role: 'user', content: '写一段' }],
+      blocks: [{ kind: 'user', text: '写一段' }],
+      draft: '第一段。第二段写到一半',
+    })
+    const opened = await feed.session?.('crashed')
+    const texts = (opened?.blocks ?? []).filter((b) => b.kind === 'text')
+    expect(texts.map((b) => (b.kind === 'text' ? b.text : ''))).toEqual(['第一段。第二段写到一半'])
+    // Say where the answer stops, or the transcript reads as a finished one.
+    expect(
+      (opened?.blocks ?? []).some((b) => b.kind === 'meta' && String(b.text).includes('部分回答')),
+    ).toBe(true)
+    // The next turn continues from what was written, not from the question.
+    const snapshot = await feed.sessionSnapshot?.('crashed')
+    expect(snapshot?.messages.at(-1)).toEqual({
+      role: 'assistant',
+      content: '第一段。第二段写到一半',
+    })
     await feed.dispose?.()
   })
 })

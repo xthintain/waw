@@ -6,10 +6,8 @@
  * index lie. The JSON indexes are written for consumers that cannot parse
  * Markdown (the desktop panel); nothing reads them as truth.
  */
-import { existsSync, statSync } from 'node:fs'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
 import { estimateTokens } from '../../agent/context.js'
+import { localSpecIo, type SpecIo } from './io.js'
 import { findSection, sectionText, splitSections, type DocSection } from './sections.js'
 import {
   ARTIFACT_ID,
@@ -158,39 +156,39 @@ function fillSpecTemplate(template: string, id: string, name: string, descriptio
 }
 
 /** Prefer the project's editable copy in `.specify/templates`, else the shipped one. */
-async function loadTemplate(paths: SpecPaths, name: TemplateName): Promise<string> {
-  const local = join(paths.specifyDir, 'templates', `${name}-template.md`)
-  if (existsSync(local)) return readFile(local, 'utf8')
+async function loadTemplate(paths: SpecPaths, name: TemplateName, io: SpecIo): Promise<string> {
+  const local = io.join(paths.specifyDir, 'templates', `${name}-template.md`)
+  if (await io.stat(local)) return io.read(local)
   return readTemplate(name) ?? ''
 }
 
-async function seedTemplates(paths: SpecPaths): Promise<void> {
-  const dir = join(paths.specifyDir, 'templates')
-  await mkdir(dir, { recursive: true })
+async function seedTemplates(paths: SpecPaths, io: SpecIo): Promise<void> {
+  const dir = io.join(paths.specifyDir, 'templates')
+  await io.mkdir(dir)
   for (const name of ['spec', 'plan', 'tasks', 'checklist', 'constitution'] as TemplateName[]) {
-    const target = join(dir, `${name}-template.md`)
-    if (existsSync(target)) continue
+    const target = io.join(dir, `${name}-template.md`)
+    if (await io.stat(target)) continue
     const text = readTemplate(name)
-    if (text !== null) await writeFile(target, text, 'utf8')
+    if (text !== null) await io.write(target, text)
   }
 }
 
-async function seedConstitution(paths: SpecPaths): Promise<void> {
-  if (existsSync(paths.constitution)) return
-  const text = await loadTemplate(paths, 'constitution')
-  await mkdir(dirname(paths.constitution), { recursive: true })
-  await writeFile(paths.constitution, text, 'utf8')
+async function seedConstitution(paths: SpecPaths, io: SpecIo): Promise<void> {
+  if (await io.stat(paths.constitution)) return
+  const text = await loadTemplate(paths, 'constitution', io)
+  await io.mkdir(io.dirname(paths.constitution))
+  await io.write(paths.constitution, text)
 }
 
-export function createSpecService(workspaceRoot: string): SpecService {
-  const paths = specPaths(workspaceRoot)
+export function createSpecService(workspaceRoot: string, io: SpecIo = localSpecIo): SpecService {
+  const paths = specPaths(workspaceRoot, io.join)
 
   async function featureDir(raw: unknown): Promise<SpecResult<{ id: string; dir: string }>> {
     const id = requireFeature(raw)
     if (!id.ok) return id
-    const dir = join(paths.specsDir, id.id)
-    if (!existsSync(dir)) {
-      const known = await listFeatureIds(paths.specsDir)
+    const dir = io.join(paths.specsDir, id.id)
+    if (!(await io.stat(dir))) {
+      const known = await listFeatureIds(paths.specsDir, io)
       return {
         ok: false,
         error: `feature 不存在：${id.id}${known.length ? `（已有：${known.join(', ')}）` : ''}`,
@@ -205,11 +203,11 @@ export function createSpecService(workspaceRoot: string): SpecService {
     if (feature !== undefined && feature !== '') {
       const found = await featureDir(feature)
       if (!found.ok) return found
-      const entry = await scanFeatureEntry(paths.specsDir, found.id)
+      const entry = await scanFeatureEntry(paths.specsDir, found.id, io)
       if (!entry) return { ok: false, error: `feature 索引失败：${found.id}` }
       return { ok: true, index: entry }
     }
-    return { ok: true, index: await scanWorkspace(workspaceRoot) }
+    return { ok: true, index: await scanWorkspace(workspaceRoot, io) }
   }
 
   async function read(input: SpecReadInput): Promise<SpecResult<SpecReadResult>> {
@@ -217,20 +215,20 @@ export function createSpecService(workspaceRoot: string): SpecService {
     if (!artifact.ok) return artifact
 
     if (artifact.id === 'constitution') {
-      await seedConstitution(paths)
+      await seedConstitution(paths, io)
       return readFileAt(paths.constitution, 'constitution', input, undefined)
     }
 
     if (artifact.id === 'contracts') {
       const found = await featureDir(input.feature)
       if (!found.ok) return found
-      const dir = join(found.dir, 'contracts')
-      if (!existsSync(dir)) {
+      const dir = io.join(found.dir, 'contracts')
+      if (!(await io.stat(dir))) {
         return { ok: false, error: 'contracts 目录不存在（先用 spec::contracts 写一个契约）' }
       }
       const file = String(input.file ?? '').trim()
       if (!file) {
-        const files = (await readdir(dir)).sort()
+        const files = (await io.readdir(dir)).sort()
         const text = files.length ? files.map((name) => `- ${name}`).join('\n') : '(空目录)'
         return {
           ok: true,
@@ -246,9 +244,9 @@ export function createSpecService(workspaceRoot: string): SpecService {
       if (!CONTRACT_FILE.test(file)) {
         return { ok: false, error: `非法的契约文件：${file}（形如 <name>.md）` }
       }
-      const target = join(dir, file)
-      if (!existsSync(target)) {
-        const files = (await readdir(dir)).sort()
+      const target = io.join(dir, file)
+      if (!(await io.stat(target))) {
+        const files = (await io.readdir(dir)).sort()
         return {
           ok: false,
           error: `契约不存在：${file}（该 feature 已有：${files.join(', ') || '无'}）`,
@@ -259,9 +257,9 @@ export function createSpecService(workspaceRoot: string): SpecService {
 
     const found = await featureDir(input.feature)
     if (!found.ok) return found
-    const file = join(found.dir, `${artifact.id}.md`)
-    if (!existsSync(file)) {
-      const dirFiles = (await readdir(found.dir)).filter((name) => name.endsWith('.md'))
+    const file = io.join(found.dir, `${artifact.id}.md`)
+    if (!(await io.stat(file))) {
+      const dirFiles = (await io.readdir(found.dir)).filter((name) => name.endsWith('.md'))
       return {
         ok: false,
         error: `artifact 不存在：${artifact.id}.md（该 feature 已有：${dirFiles.join(', ') || '无'}）`,
@@ -276,7 +274,7 @@ export function createSpecService(workspaceRoot: string): SpecService {
     input: SpecReadInput,
     feature: string | undefined,
   ): Promise<SpecResult<SpecReadResult>> {
-    const text = await readFile(file, 'utf8')
+    const text = await io.read(file)
     const sections = splitSections(text)
     const wanted = typeof input.section === 'string' ? input.section.trim() : ''
     const section = wanted ? findSection(sections, wanted) : null
@@ -318,9 +316,9 @@ export function createSpecService(workspaceRoot: string): SpecService {
     }
 
     if (artifact.id === 'constitution') {
-      await mkdir(dirname(paths.constitution), { recursive: true })
-      await writeFile(paths.constitution, content, 'utf8')
-      const text = await readFile(paths.constitution, 'utf8')
+      await io.mkdir(io.dirname(paths.constitution))
+      await io.write(paths.constitution, content)
+      const text = await io.read(paths.constitution)
       return {
         ok: true,
         artifact: 'constitution',
@@ -333,9 +331,10 @@ export function createSpecService(workspaceRoot: string): SpecService {
 
     const found = await featureDir(input.feature)
     if (!found.ok) return found
-    const file = join(found.dir, `${artifact.id}.md`)
-    const mode = input.mode ?? (existsSync(file) ? 'replace' : 'overwrite')
-    const before = existsSync(file) ? await readFile(file, 'utf8') : ''
+    const file = io.join(found.dir, `${artifact.id}.md`)
+    const exists = Boolean(await io.stat(file))
+    const mode = input.mode ?? (exists ? 'replace' : 'overwrite')
+    const before = exists ? await io.read(file) : ''
     let next = content
 
     if (mode === 'append') {
@@ -365,11 +364,11 @@ export function createSpecService(workspaceRoot: string): SpecService {
       next = [...lines.slice(0, section.start - 1), body, ...lines.slice(section.end)].join('\n')
     }
 
-    await mkdir(found.dir, { recursive: true })
+    await io.mkdir(found.dir)
     const normalized = next.endsWith('\n') ? next : `${next}\n`
-    await writeFile(file, normalized, 'utf8')
-    if (stage) await advanceStage(paths.specsDir, found.id, stage)
-    await scanWorkspace(workspaceRoot)
+    await io.write(file, normalized)
+    if (stage) await advanceStage(paths.specsDir, found.id, stage, io)
+    await scanWorkspace(workspaceRoot, io)
 
     return {
       ok: true,
@@ -385,19 +384,19 @@ export function createSpecService(workspaceRoot: string): SpecService {
   async function create(input: SpecCreateInput): Promise<SpecResult<{ feature: FeatureEntry }>> {
     const name = String(input.name ?? '').trim()
     if (!name) return { ok: false, error: 'name required（feature 的简短名称）' }
-    await seedTemplates(paths)
-    await seedConstitution(paths)
+    await seedTemplates(paths, io)
+    await seedConstitution(paths, io)
 
-    const existing = await listFeatureIds(paths.specsDir)
+    const existing = await listFeatureIds(paths.specsDir, io)
     const id = `${nextFeatureId(existing)}-${featureSlug(name)}`
-    const dir = join(paths.specsDir, id)
-    await mkdir(dir, { recursive: true })
-    const specFile = join(dir, 'spec.md')
-    if (existsSync(specFile)) return { ok: false, error: `feature 已存在：${id}` }
+    const dir = io.join(paths.specsDir, id)
+    await io.mkdir(dir)
+    const specFile = io.join(dir, 'spec.md')
+    if (await io.stat(specFile)) return { ok: false, error: `feature 已存在：${id}` }
 
-    const template = await loadTemplate(paths, 'spec')
+    const template = await loadTemplate(paths, 'spec', io)
     const description = String(input.description ?? name).trim() || name
-    await writeFile(specFile, fillSpecTemplate(template, id, name, description), 'utf8')
+    await io.write(specFile, fillSpecTemplate(template, id, name, description))
 
     const stage: SpecStage = isSpecStage(input.stage) ? input.stage : 'specify'
     const entry: FeatureEntry = {
@@ -405,11 +404,11 @@ export function createSpecService(workspaceRoot: string): SpecService {
       title: name,
       stage,
       dir: `specs/${id}`,
-      updatedAt: statSync(dir).mtimeMs,
-      artifacts: await scanFeature(dir),
+      updatedAt: (await io.stat(dir))?.mtimeMs ?? Date.now(),
+      artifacts: await scanFeature(dir, io),
     }
-    await writeFeatureIndex(paths.specsDir, entry)
-    await scanWorkspace(workspaceRoot)
+    await writeFeatureIndex(paths.specsDir, entry, io)
+    await scanWorkspace(workspaceRoot, io)
     return { ok: true, feature: entry }
   }
 
@@ -422,10 +421,10 @@ export function createSpecService(workspaceRoot: string): SpecService {
     if (!content.trim()) return { ok: false, error: 'content required' }
     const found = await featureDir(input.feature)
     if (!found.ok) return found
-    const dir = join(found.dir, 'contracts')
-    await mkdir(dir, { recursive: true })
-    const target = join(dir, file)
-    const before = existsSync(target) ? await readFile(target, 'utf8') : ''
+    const dir = io.join(found.dir, 'contracts')
+    await io.mkdir(dir)
+    const target = io.join(dir, file)
+    const before = (await io.stat(target)) ? await io.read(target) : ''
     const mode = input.mode ?? 'overwrite'
     const next =
       mode === 'append'
@@ -434,9 +433,9 @@ export function createSpecService(workspaceRoot: string): SpecService {
           : `${content.trim()}\n`
         : content
     const normalized = next.endsWith('\n') ? next : `${next}\n`
-    await writeFile(target, normalized, 'utf8')
-    await advanceStage(paths.specsDir, found.id, 'plan')
-    await scanWorkspace(workspaceRoot)
+    await io.write(target, normalized)
+    await advanceStage(paths.specsDir, found.id, 'plan', io)
+    await scanWorkspace(workspaceRoot, io)
     return {
       ok: true,
       feature: found.id,
@@ -465,11 +464,11 @@ export function createSpecService(workspaceRoot: string): SpecService {
     }
     const found = await featureDir(input.feature)
     if (!found.ok) return found
-    const file = join(found.dir, 'tasks.md')
-    if (!existsSync(file)) {
+    const file = io.join(found.dir, 'tasks.md')
+    if (!(await io.stat(file))) {
       return { ok: false, error: 'tasks.md 不存在（先用 spec::tasks 写任务清单）' }
     }
-    const text = await readFile(file, 'utf8')
+    const text = await io.read(file)
     const lines = text.split('\n')
     const row = new RegExp(`^\\s*- \\[( |x|X)\\]\\s+${taskId}\\b`)
     const at = lines.findIndex((line) => row.test(line))
@@ -483,9 +482,9 @@ export function createSpecService(workspaceRoot: string): SpecService {
     const done = input.done !== false
     lines[at] = lines[at]!.replace(/\[( |x|X)\]/, done ? '[x]' : '[ ]')
     const next = lines.join('\n')
-    await writeFile(file, next, 'utf8')
-    await advanceStage(paths.specsDir, found.id, 'implement')
-    await scanWorkspace(workspaceRoot)
+    await io.write(file, next)
+    await advanceStage(paths.specsDir, found.id, 'implement', io)
+    await scanWorkspace(workspaceRoot, io)
     const total = next.match(/^\s*- \[(?: |x|X)\]\s+T\d+\b/gm)?.length ?? 0
     const remaining = next.match(/^\s*- \[ \]\s+T\d+\b/gm)?.length ?? 0
     return { ok: true, feature: found.id, taskId, done, total, remaining }
@@ -494,11 +493,11 @@ export function createSpecService(workspaceRoot: string): SpecService {
   async function analyze(feature?: string): Promise<SpecResult<SpecAnalysisResult>> {
     const found = await featureDir(feature)
     if (!found.ok) return found
-    const entry = await scanFeatureEntry(paths.specsDir, found.id)
+    const entry = await scanFeatureEntry(paths.specsDir, found.id, io)
     if (!entry) return { ok: false, error: `feature 索引失败：${found.id}` }
     const readIf = async (name: string): Promise<string> => {
-      const file = join(found.dir, name)
-      return existsSync(file) ? readFile(file, 'utf8') : ''
+      const file = io.join(found.dir, name)
+      return (await io.stat(file)) ? io.read(file) : ''
     }
     const spec = await readIf('spec.md')
     const plan = await readIf('plan.md')

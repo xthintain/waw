@@ -2,7 +2,14 @@ import type { AgentEvent } from '../feed/events.js'
 
 import type { RunParams, CallToolResult, StreamBlock, ToolSurfaceView } from './types.js'
 
-import type { LlmStreamItem, LlmMessage } from '@waw/llm-compat'
+import {
+  classifyLlmFinish,
+  isRetryableLlmError,
+  resolveLlmRetry,
+  type LlmMessage,
+  type LlmRetryPolicy,
+  type LlmStreamItem,
+} from '@waw/llm-compat'
 
 import type { LlmProvider } from './llm.js'
 
@@ -40,6 +47,7 @@ import type {
   ContinuationInput,
   ToolApprovalDecision,
   ToolApprovalInput,
+  RunEndInput,
   TurnEndInput,
   TurnStartInput,
 } from './pipelines.js'
@@ -157,7 +165,7 @@ export interface RunnerDeps {
    * with nothing inserted; omitting one means "no policy of this kind", which the
    * loop resolves to exactly the behaviour it had.
    */
-  turnStart?: Chain<TurnStartInput, TurnStartInput>
+  turnStart?: Chain<TurnStartInput, TurnStartInput | Promise<TurnStartInput>>
   /**
    * Approval policy. `detect` (the default) keeps the executor's own marker
    * rule; `allow` / `deny` / `ask` overrule it. A stage may therefore approve a
@@ -168,6 +176,8 @@ export interface RunnerDeps {
   compactionPolicy?: Chain<CompactionInput, 'skip' | 'soft' | 'hard'>
   /** Observational turn-end hook (memory, plan progress, title, telemetry). */
   turnEnd?: Chain<TurnEndInput, void>
+  /** Observational run-end hook: outcome, totals and the terminal reason. */
+  runEnd?: Chain<RunEndInput, void>
   /**
    * Whether the loop continues after a turn, and what it injects to do so.
    * A stage may return a Promise (pursuit reads the session's goal/plan from
@@ -176,6 +186,13 @@ export interface RunnerDeps {
   continuation?: Chain<ContinuationInput, ContinuationDecision | Promise<ContinuationDecision>>
   /** The event outlet: a stage may rewrite or drop a frame on its way out. */
   eventOut?: Chain<AgentEvent, AgentEvent | null>
+  /**
+   * Re-issue a model request the provider dropped (transport cut, 5xx, an
+   * upstream timeout reported as `api_error`). Default: five retries, waiting
+   * 3s then doubling up to 30s. See `llm-retry.ts` for why this sits here
+   * rather than in the wire parser.
+   */
+  llmRetry?: LlmRetryPolicy
 }
 
 interface PendingToolCall {
@@ -227,9 +244,22 @@ export async function* llmTurn(
   hardLimit: { passes: number; stalled: boolean; warned: boolean },
   /** Throttled persistence checkpoint (time-based inside the stream loop). */
   checkpoint: (force?: boolean) => void,
+  /**
+   * This run's uncommitted text, read by the checkpoint so a kill mid-answer
+   * keeps what the model has written (see `TurnSnapshot.pendingText`).
+   */
+  pending: { text: string },
 ): AsyncGenerator<
   AgentEvent,
-  { calls: PendingToolCall[]; text: string; thinking: string; thinkingMs?: number }
+  {
+    calls: PendingToolCall[]
+    text: string
+    thinking: string
+    thinkingMs?: number
+    /** How the wire ended, for the run ledger. Absent when it was aborted. */
+    finish?: { stopReason?: string; end: 'message_stop' | 'done' | 'completed' | 'eof' }
+    usage?: { promptTokens?: number; completionTokens?: number }
+  }
 > {
   const limit = deps.contextTokens
   const threshold = deps.compactThreshold ?? 0.85
@@ -265,6 +295,20 @@ export async function* llmTurn(
   // extractive one) and keep going. The array is mutated in place so the feed's
   // `history` reference stays valid.
   if (hardEligible && policy === 'hard') {
+    // The pass itself is synchronous, but the composer's strip still opens on
+    // this frame: the run is held here until the fold is done, and the UI should
+    // say why instead of looking stuck between two rounds.
+    yield {
+      type: 'context_stats',
+      usedTokens: used,
+      limitTokens: limit,
+      thresholdTokens,
+      compressed: false,
+      compressing: true,
+      blocking: true,
+      enabled,
+      reason: 'hard-limit',
+    }
     const before = used
     const taken = deps.contextSummary?.take()
     let report: CompactReport | null = taken
@@ -300,6 +344,7 @@ export async function* llmTurn(
         thresholdTokens,
         compressed: true,
         compressing: false,
+        blocking: false,
         enabled,
         reason: 'hard-limit',
       }
@@ -341,6 +386,7 @@ export async function* llmTurn(
     thresholdTokens,
     compressed: Boolean(deps.compressedAtStart || compressedThisTurn),
     compressing: false,
+    blocking: false,
     enabled,
     reason: compressedThisTurn ? 'hard-limit' : 'run',
   }
@@ -349,6 +395,12 @@ export async function* llmTurn(
   // Provider-reported accounting for THIS LLM call. Endpoints that never send a
   // usage frame leave it null and the estimate stays the only source.
   let measuredUsage: { promptTokens?: number; completionTokens?: number } | null = null
+  // How the wire terminated. A `finish` item is accounting, not content: it is
+  // captured for the ledger and never shown as a block.
+  let finishInfo: {
+    stopReason?: string
+    end: 'message_stop' | 'done' | 'completed' | 'eof'
+  } | null = null
   let textAcc = ''
   // The turn's displayed reasoning, handed to the caller so each tool block
   // can carry the "why" of its call (see `StreamBlock.kind: 'tool'.thinking`).
@@ -369,43 +421,88 @@ export async function* llmTurn(
   // still gets one holding exactly `itemBlock`, so there is no second code path
   // for "no plugins".
   const itemToBlock = deps.itemToBlock ?? defaultItemChain()
-  for await (const item of deps.llm.stream(messages, params.signal, params.tools(), {
-    systemPrompt: deps.systemPrompt,
-  })) {
-    // Accounting is not content: never a block, never chained, never shown.
-    if (item.type === 'usage') {
-      measuredUsage = {
-        ...(typeof item.promptTokens === 'number' ? { promptTokens: item.promptTokens } : {}),
-        ...(typeof item.completionTokens === 'number'
-          ? { completionTokens: item.completionTokens }
-          : {}),
-      }
-      continue
-    }
-    const b = itemToBlock.run(item)
-    if (b) {
-      if (b.kind === 'text') held.push(b)
-      else {
-        if (b.kind === 'thinking') {
-          thinkAcc += b.text
-          thinkStart ??= Date.now()
+  const retry = resolveLlmRetry(deps.llmRetry)
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      for await (const item of deps.llm.stream(messages, params.signal, params.tools(), {
+        systemPrompt: deps.systemPrompt,
+      })) {
+        // Accounting is not content: never a block, never chained, never shown.
+        if (item.type === 'usage') {
+          measuredUsage = {
+            ...(typeof item.promptTokens === 'number' ? { promptTokens: item.promptTokens } : {}),
+            ...(typeof item.completionTokens === 'number'
+              ? { completionTokens: item.completionTokens }
+              : {}),
+          }
+          continue
         }
-        blocks.push(b)
-        yield { type: 'block', block: b }
+        if (item.type === 'finish') {
+          finishInfo = {
+            end: item.end,
+            ...(item.stopReason ? { stopReason: item.stopReason } : {}),
+          }
+          continue
+        }
+        const b = itemToBlock.run(item)
+        if (b) {
+          if (b.kind === 'text') held.push(b)
+          else {
+            if (b.kind === 'thinking') {
+              thinkAcc += b.text
+              thinkStart ??= Date.now()
+            }
+            blocks.push(b)
+            yield { type: 'block', block: b }
+          }
+        }
+        if (item.type === 'tool_call') {
+          calls.push({ tool: item.tool, args: item.args, callId: item.callId })
+        } else if (item.type === 'text') {
+          textFrames += 1
+          textAcc += item.text
+          // The body is held, not committed: the checkpoint can only keep it as
+          // the run's draft. Updated here (not after the loop) so the text being
+          // written is what a kill leaves behind.
+          pending.text = textAcc
+        } else if (item.type === 'thinking' && item.text.trim()) {
+          // Reasoning counts as output: a model that only thought still answered
+          // something, and calling that "nothing returned" would be wrong.
+          sawThinking = true
+        }
+        // Long reasoning turns produce no tool boundary to hang a save on.
+        checkpoint()
       }
+      break
+    } catch (err) {
+      const retryNo = attempt + 1
+      if (params.signal.aborted || retryNo > retry.attempts || !isRetryableLlmError(err)) {
+        throw err
+      }
+      // This attempt did not commit: text blocks are still held, and no tool
+      // call has run yet. Discard them so the re-issued request cannot show the
+      // same paragraph twice or execute a call the model never finished.
+      held.length = 0
+      calls.length = 0
+      textAcc = ''
+      pending.text = ''
+      textFrames = 0
+      thinkAcc = ''
+      thinkStart = null
+      sawThinking = false
+      finishInfo = null
+      measuredUsage = null
+      const delay = retry.delayMs(retryNo)
+      const reasonText = (err instanceof Error ? err.message : String(err)).slice(0, 300)
+      const notice: StreamBlock = {
+        kind: 'meta',
+        text: `模型请求中断（${reasonText}），${Math.round(delay / 1000)}s 后进行第 ${retryNo}/${retry.attempts} 次重试`,
+      }
+      blocks.push(notice)
+      yield { type: 'block', block: notice }
+      await retry.wait(delay, params.signal)
+      if (params.signal.aborted) throw err
     }
-    if (item.type === 'tool_call') {
-      calls.push({ tool: item.tool, args: item.args, callId: item.callId })
-    } else if (item.type === 'text') {
-      textFrames += 1
-      textAcc += item.text
-    } else if (item.type === 'thinking' && item.text.trim()) {
-      // Reasoning counts as output: a model that only thought still answered
-      // something, and calling that "nothing returned" would be wrong.
-      sawThinking = true
-    }
-    // Long reasoning turns produce no tool boundary to hang a save on.
-    checkpoint()
   }
 
   // The endpoint's own count for the request just made. `promptTokens` covers
@@ -498,6 +595,24 @@ export async function* llmTurn(
     yield { type: 'block', block: b }
   }
 
+  // A tool call still being written when the stream ended spoils the round: a
+  // batch that refers to a call the model never finished is not safe to run.
+  // Drop them all (before the assistant message is recorded, or the next
+  // request would carry tool_calls with no matching results) and let the runner
+  // ask the model to re-issue them.
+  const turnFinishClass = classifyLlmFinish(finishInfo ?? undefined, {
+    sawToolCalls: calls.length > 0,
+  })
+  if (turnFinishClass === 'incomplete') {
+    calls.length = 0
+    const notice: StreamBlock = {
+      kind: 'meta',
+      text: '工具调用参数没有接收完整，本轮工具调用已整轮丢弃、未执行；正在请模型重发。',
+    }
+    blocks.push(notice)
+    yield { type: 'block', block: notice }
+  }
+
   if (calls.length > 0 || textAcc.trim()) {
     const content = textAcc.trim()
     const assistant: LlmMessage = { role: 'assistant' }
@@ -511,11 +626,16 @@ export async function* llmTurn(
     }
     messages.push(assistant)
   }
+  // The text is committed now (block in `blocks`, message in `messages`): a
+  // draft of it would be saved beside the real thing and replayed twice.
+  pending.text = ''
   return {
     calls,
     text: textAcc.trim(),
     thinking: thinkAcc.trim(),
     ...(thinkStart !== null ? { thinkingMs: Math.max(0, Date.now() - thinkStart) } : {}),
+    ...(finishInfo ? { finish: finishInfo } : {}),
+    ...(measuredUsage ? { usage: measuredUsage } : {}),
   }
 }
 

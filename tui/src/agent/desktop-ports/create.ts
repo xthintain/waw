@@ -6,6 +6,7 @@ import { localRootFor } from '../session-workspace.js'
 import type { DesktopToolPorts } from './types.js'
 import type { AgentEvent } from '../../feed/events.js'
 import { createReportService } from '../../report/service.js'
+import { createSuggestService } from '../../suggest/service.js'
 
 export function createDesktopToolPorts(input: {
   config: AppConfig
@@ -26,6 +27,9 @@ export function createDesktopToolPorts(input: {
   const disabled = new Set<string>()
   const commands = new Map<string, string>()
   const report = createReportService(input.config.workspaceRoot, (event, sessionId) =>
+    input.onEvent?.(event, sessionId),
+  )
+  const suggest = createSuggestService(input.config.workspaceRoot, (event, sessionId) =>
     input.onEvent?.(event, sessionId),
   )
 
@@ -69,6 +73,7 @@ export function createDesktopToolPorts(input: {
     },
     ...(input.tasks ? { tasks: input.tasks } : {}),
     report,
+    suggest,
     models: {
       list: () => {
         const llm = input.config.llm

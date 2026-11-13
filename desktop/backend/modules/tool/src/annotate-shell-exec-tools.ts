@@ -1,6 +1,6 @@
 /** 把本轮真实默认 cwd 写进 shell_exec 的 tools[] 描述，避免模型看不见具体路径仍乱 cd。 */
 import { layerLogger } from '@desktop/shared/logger'
-import type { OpenAiTool } from './tool-registry'
+import type { OpenAiTool } from '@desktop/shared/tools/tool-registry'
 
 const log = layerLogger('annotate-shell-exec-tools', 'tool', 'basic')
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { MAX_CLOSE_REMINDERS } from '@waw/plan-core'
 import type { SessionPlan } from '@waw/shared-types'
 import {
   buildPlanContinuationPrompt,
@@ -64,7 +65,7 @@ describe('plan serial pursuit', () => {
     ).toBe(true)
   })
 
-  it('清除或全部完成后停止', () => {
+  it('清除后停止', () => {
     expect(
       shouldContinuePlanPursuit({
         plan: samplePlan({ status: 'cleared' }),
@@ -73,13 +74,60 @@ describe('plan serial pursuit', () => {
         aborted: false,
       }).continue,
     ).toBe(false)
+  })
+
+  it('全部完成但未显式结束：继续跑一次「结束计划」提醒，不自动完成', () => {
+    const allDone = samplePlan({
+      todos: samplePlan().todos.map((t) => ({ ...t, status: 'completed' as const })),
+    })
+    const d = shouldContinuePlanPursuit({
+      plan: allDone,
+      iteration: 1,
+      roundToolCalls: 1,
+      aborted: false,
+    })
+    expect(d.continue).toBe(true)
+    expect(d.close).toBe(true)
+    expect(allDone.status).toBe('active')
+  })
+
+  it('只说不做的 Plan 续跑先纠正一次', () => {
     expect(
       shouldContinuePlanPursuit({
-        plan: samplePlan({
-          todos: samplePlan().todos.map((t) => ({ ...t, status: 'completed' as const })),
-        }),
+        plan: samplePlan(),
         iteration: 1,
-        roundToolCalls: 1,
+        roundToolCalls: 0,
+        aborted: false,
+      }),
+    ).toMatchObject({ continue: true, retry: true })
+    expect(
+      shouldContinuePlanPursuit({
+        plan: samplePlan(),
+        iteration: 2,
+        roundToolCalls: 0,
+        idleRetries: 1,
+        aborted: false,
+      }).continue,
+    ).toBe(false)
+  })
+
+  it(`结束提醒最多 ${MAX_CLOSE_REMINDERS} 次后停止，避免无限空转`, () => {
+    const allDone = samplePlan({
+      todos: samplePlan().todos.map((t) => ({ ...t, status: 'completed' as const })),
+    })
+    expect(
+      shouldContinuePlanPursuit({
+        plan: allDone,
+        iteration: MAX_CLOSE_REMINDERS - 1,
+        roundToolCalls: 0,
+        aborted: false,
+      }).continue,
+    ).toBe(true)
+    expect(
+      shouldContinuePlanPursuit({
+        plan: allDone,
+        iteration: MAX_CLOSE_REMINDERS,
+        roundToolCalls: 0,
         aborted: false,
       }).continue,
     ).toBe(false)

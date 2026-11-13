@@ -19,9 +19,37 @@ describe('body layout contract', () => {
   })
 
   it('requires the parts the layout depends on', () => {
-    for (const rule of ['结论先行', '标题最多三级', '一段一意', '表格', 'mermaid', '来源']) {
+    for (const rule of [
+      '结论先行',
+      '证据',
+      '风险',
+      '标题最多三级',
+      '段间空一行',
+      '表格',
+      'mermaid',
+      '来源',
+    ]) {
       expect(BODY_LAYOUT_RULES).toContain(rule)
     }
+  })
+
+  it('replaced the legacy prose rules instead of stacking new ones', () => {
+    // The old prompt carried a paragraph-rhythm rule, a fixed chapter order and
+    // a written-out list example; the actionable rewrite must not leave them
+    // behind as a second, conflicting set.
+    expect(BODY_LAYOUT_RULES).not.toContain('一段一意')
+    expect(BODY_LAYOUT_RULES).not.toContain('章节顺序固定')
+    expect(BODY_LAYOUT_RULES).not.toContain('导语')
+    expect(AGENT_SYSTEM_PROMPT).not.toContain('我具备以下能力')
+  })
+
+  // The layout is for the closing note only. A model that starts reporting
+  // findings between tool calls is not "following the layout early" — it is
+  // breaking the dialogue contract, and both rules have to say so.
+  it('scopes the layout to the final summary', () => {
+    expect(BODY_LAYOUT_RULES).toContain('只作用于最终总结')
+    expect(AGENT_SYSTEM_PROMPT).toContain('只含 tool call、不含正文')
+    expect(AGENT_SYSTEM_PROMPT).toContain('刚发现的根因')
   })
 
   it('keeps the spec out of the always-on prompt', () => {

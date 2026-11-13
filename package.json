@@ -23,7 +23,7 @@
     "status:local": "pnpm --filter @waw/dev-runtime start -- status",
     "dev": "pnpm -r --parallel --filter @waw/gateway --filter @waw/agent-service --filter @waw/auth-service --filter @waw/web dev",
     "dev:backend": "pnpm -r --parallel --filter @waw/gateway --filter @waw/agent-service --filter @waw/auth-service start",
-    "build:backend": "pnpm --filter @waw/shared-types build && pnpm --filter @waw/auth-service --filter @waw/agent-service --filter @waw/gateway build",
+    "build:backend": "pnpm --filter @waw/shared-types build && pnpm --filter @waw/plan-core build && pnpm --filter @waw/auth-service --filter @waw/agent-service --filter @waw/gateway build",
     "restart:backend": "bash scripts/restart-backend.sh",
     "deploy:domain": "bash scripts/deploy-local-domain.sh",
     "build:remote-agent": "bash native/waw-remote-agent/build.sh",

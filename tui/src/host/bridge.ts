@@ -1,8 +1,7 @@
 // remote-bridge 动态加载：desktop 插件目录下的 .mjs，不存在时按需失败。
-import { existsSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { getSshProfile } from '../local/meta-db.js'
+import { desktopPluginDirs, desktopPluginFile, type PluginPathOptions } from './desktop-plugins.js'
 
 /** Health of one remote workspace's agent, as the bridge observed it. */
 export type RemoteAgentHealth = { state: 'ok' | 'error'; error?: string; at: number }
@@ -34,12 +33,21 @@ export type RemoteBridge = {
 
 let remoteBridgePromise: Promise<RemoteBridge> | null = null
 
+/** Absolute path of `remote-bridge.mjs`, or null when neither install has it. */
+export function remoteBridgePath(opts: PluginPathOptions = {}): string | null {
+  return desktopPluginFile('remote-bridge.mjs', opts)
+}
+
+/** Why the bridge could not load, naming every directory that was searched. */
+export function remoteBridgeMissingMessage(opts: PluginPathOptions = {}): string {
+  return `remote-bridge missing; looked in: ${desktopPluginDirs(opts).join(', ')}`
+}
+
 export function loadRemoteBridge(): Promise<RemoteBridge> {
   if (!remoteBridgePromise) {
-    const here = dirname(fileURLToPath(import.meta.url))
-    const bridge = resolve(here, '../../../desktop/agent-desktop/src/plugins/remote-bridge.mjs')
-    if (!existsSync(bridge)) {
-      remoteBridgePromise = Promise.reject(new Error(`remote-bridge missing: ${bridge}`))
+    const bridge = remoteBridgePath()
+    if (!bridge) {
+      remoteBridgePromise = Promise.reject(new Error(remoteBridgeMissingMessage()))
     } else {
       remoteBridgePromise = import(pathToFileURL(bridge).href) as Promise<RemoteBridge>
     }

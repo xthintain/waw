@@ -15,14 +15,18 @@
  * plan stop after a prose-only round, because `round - 1` was already > 0 and
  * the round itself had no tool calls.
  */
-import type { Goal, GoalPursuitPhase, Plan, PlanTodo } from '../plan-goal/store.js'
+import { buildPlanClosePrompt, buildPlanIdleRetryPrompt, decidePlanPursuit } from '@waw/plan-core'
+import type { Goal } from '../goal/store.js'
+import type { Plan, PlanTodo } from '../plan/store.js'
+import { mustTodos, nextMustTodo } from '../plan/mutations.js'
 import { SPEC_TOOL_BY_SCAFFOLD, stageOfTodo, stageSkillId } from '../plan/stages.js'
+import { PURSUIT_WORK_SOURCES } from './work-sources.js'
 
 // A goal has no round ceiling: it is one objective that runs until the model
 // marks it complete or the user pauses/clears it. Tool rounds were never the
 // unit here — and capping continuation prompts would pause a goal that is still
 // making progress, which is exactly the “异常暂停” the loop must not produce.
-export const MAX_PLAN_ITERATIONS = 40
+export { MAX_PLAN_ITERATIONS } from '@waw/plan-core'
 
 export const GOAL_CONTINUE_NUDGE =
   '继续，如果征求用户意见请按照最佳选项继续，最佳选项可以参考项目规范，停止轮询用户'
@@ -32,16 +36,24 @@ export function goalWorkingObjective(goal: Goal): string {
   return clarified || goal.objective
 }
 
-/** The item the model must close before moving on (web's rule, verbatim). */
+/**
+ * The item the model must close before moving on.
+ *
+ * Delegated to the plan module's leaf-aware rule: pursuit used to filter
+ * `mustComplete` alone, so a group could be named as the current item while the
+ * plan module (and its tools) refused to advance it.
+ */
 export function currentMustTodo(plan: Plan): PlanTodo | null {
-  const must = [...plan.todos].filter((t) => t.mustComplete).sort((a, b) => a.order - b.order)
-  return (
-    must.find((t) => t.status === 'in_progress') ?? must.find((t) => t.status === 'pending') ?? null
-  )
+  return nextMustTodo(plan.todos)
 }
 
+/**
+ * "Nothing left to do" — vacuously true for a plan with no must items, unlike
+ * the plan module's `allMustDone`, which answers "did this plan complete?". A
+ * plan with nothing to do must not keep the run alive.
+ */
 export function mustCompleteAllDone(todos: PlanTodo[]): boolean {
-  const must = todos.filter((t) => t.mustComplete)
+  const must = mustTodos(todos)
   if (must.length === 0) return true
   return must.every((t) => t.status === 'completed' || t.status === 'skipped')
 }
@@ -91,8 +103,8 @@ export function buildGoalClarifyPrompt(objective: string): string {
     `用户原始目标：${objective}`,
     '',
     '当前处于澄清阶段。在用户同意澄清稿之前：禁止开始实现、禁止 cmd::goal::update complete。',
-    '1. 必须先调用 cmd::subagent，让子 agent 把目标澄清为可验收口径（范围、成功标准、歧义）。',
-    '2. 子 agent 可用 misc::ask_human 询问用户。',
+    '1. 必须先调用 cmd::subagent，让子 agent 把目标澄清为可验收口径（范围、成功标准、歧义）。子 agent 只起草澄清稿，不要让它向用户提问。',
+    '2. 子 agent 没有人工通道（misc::ask_human 在子代理中不可用），它只列剩余歧义与建议默认值。需要用户拍板时，由你在主对话调用 misc::ask_human 一次问清（2–6 个具体选项）。',
     '3. 拿到澄清稿后调用 cmd::goal::update，status 为 awaiting_confirm，并传入 clarifiedObjective。',
     '4. 然后结束本轮，等待用户在界面点「同意并开始」或 /goal resume。',
   ].join('\n')
@@ -100,7 +112,7 @@ export function buildGoalClarifyPrompt(objective: string): string {
 
 export function buildPlanContinuationPrompt(plan: Plan): string {
   const current = currentMustTodo(plan)
-  const must = plan.todos.filter((t) => t.mustComplete)
+  const must = mustTodos(plan.todos)
   const done = must.filter((t) => t.status === 'completed' || t.status === 'skipped').length
   const lines = [
     'Continue the active Plan mode. Work on exactly ONE current todo, then stop or mark it done.',
@@ -136,8 +148,12 @@ export function buildPlanContinuationPrompt(plan: Plan): string {
 /** What the continuation stage should do with this round. */
 export type PursuitStep =
   | { kind: 'goal'; prompt: string; goal: Goal }
-  | { kind: 'plan'; prompt: string; plan: Plan }
-  | { kind: 'stop' }
+  /** `retry` marks the prose-only correction round (see MAX_IDLE_RETRIES). */
+  | { kind: 'plan'; prompt: string; plan: Plan; retry?: boolean }
+  /** Every must todo is closed; the only step left is the plan's explicit end. */
+  | { kind: 'plan_close'; prompt: string; plan: Plan }
+  /** `notice` explains an active plan that pursuit deliberately stopped on. */
+  | { kind: 'stop'; notice?: string }
 
 export function decidePursuit(opts: {
   goal: Goal | null
@@ -146,41 +162,55 @@ export function decidePursuit(opts: {
   iteration: number
   /** Tool calls the round that just finished executed. */
   roundToolCalls: number
+  /** Prose-only corrections already spent this run (see MAX_IDLE_RETRIES). */
+  idleRetries?: number
 }): PursuitStep {
-  const { goal, plan, iteration, roundToolCalls } = opts
-
-  if (goal?.status === 'active') {
-    // No ceiling on the goal loop: every completed audit/continue cycle means
-    // the model is still working towards the objective, and a long-running goal
-    // must not be paused just because it took many rounds. Only `complete`,
-    // `paused`, `clear` or the user's interrupt end it.
-    //
-    // The audit/continue alternation is the web loop's cadence: never two
-    // consecutive nudges of the same kind, so a goal cannot be marked complete
-    // by the same prompt that asked it to keep going.
-    const nextPhase: GoalPursuitPhase = goal.pursuitPhase === 'audit' ? 'continue' : 'audit'
-    const updated: Goal = {
-      ...goal,
-      iterationCount: (goal.iterationCount ?? 0) + 1,
-      pursuitPhase: nextPhase,
+  // Goal first, plan second: the registry states the order once. A goal has no
+  // round ceiling (only `complete`, `paused`, `clear` or an interrupt end it);
+  // the plan's leaf/idle/40-round rules live in `@waw/plan-core`.
+  for (const source of PURSUIT_WORK_SOURCES) {
+    const work = source.next(opts)
+    if (!work) continue
+    if (work.kind === 'goal') {
+      return {
+        kind: 'goal',
+        goal: work.goal,
+        prompt:
+          work.goal.pursuitPhase === 'audit'
+            ? buildGoalAuditPrompt(work.goal)
+            : buildGoalContinuePrompt(),
+      }
+    }
+    if (work.close) {
+      return { kind: 'plan_close', plan: work.plan, prompt: buildPlanClosePrompt(work.plan) }
     }
     return {
-      kind: 'goal',
-      goal: updated,
-      prompt: nextPhase === 'audit' ? buildGoalAuditPrompt(updated) : buildGoalContinuePrompt(),
+      kind: 'plan',
+      plan: work.plan,
+      ...(work.retry ? { retry: true } : {}),
+      prompt: work.retry
+        ? `${buildPlanIdleRetryPrompt(work.plan)}\n\n${buildPlanContinuationPrompt(work.plan)}`
+        : buildPlanContinuationPrompt(work.plan),
     }
   }
 
-  if (plan?.status === 'active') {
-    const open = !mustCompleteAllDone(plan.todos) && currentMustTodo(plan) !== null
-    const ceiling = iteration < MAX_PLAN_ITERATIONS
-    // A model that produced no tool calls after the first round has stopped
-    // moving; nudging it again would loop on text alone. Web has the same guard.
-    const idle = iteration > 0 && roundToolCalls === 0
-    if (open && ceiling && !idle) {
-      return { kind: 'plan', plan, prompt: buildPlanContinuationPrompt(plan) }
+  // Nothing to pursue. If a plan is still open, say why it stopped: the run
+  // ending with the capsule at 0/N and no word looks exactly like a crash.
+  if (opts.plan?.status === 'active') {
+    const decision = decidePlanPursuit({
+      plan: opts.plan,
+      iteration: opts.iteration,
+      roundToolCalls: opts.roundToolCalls,
+      idleRetries: opts.idleRetries,
+    })
+    if (decision.reason === 'idle') {
+      const must = mustTodos(opts.plan.todos)
+      const done = must.filter((t) => t.status === 'completed' || t.status === 'skipped').length
+      return {
+        kind: 'stop',
+        notice: `计划「${opts.plan.title}」仍在进行（${done}/${must.length}）。模型连续两轮只输出文字、没有调用工具，运行已停止以免空转。发送「继续」恢复执行。`,
+      }
     }
   }
-
   return { kind: 'stop' }
 }

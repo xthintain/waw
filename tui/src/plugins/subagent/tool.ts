@@ -27,7 +27,6 @@ export type SubagentTask = {
   prompt: string
   system?: string
   modelId?: string
-  maxRounds?: number
 }
 
 export type SubagentResult = {
@@ -35,6 +34,9 @@ export type SubagentResult = {
   ok: boolean
   text?: string
   error?: string
+  /** The child finished without text; `text` says how many rounds it burned. */
+  empty?: boolean
+  toolCalls?: number
 }
 
 type BackgroundRun = {
@@ -64,7 +66,6 @@ function parseSubagentTasks(args: Record<string, unknown>): SubagentTask[] {
         prompt,
         ...(one.system ? { system: String(one.system) } : {}),
         ...(one.modelId ? { modelId: String(one.modelId) } : {}),
-        ...(typeof one.maxRounds === 'number' ? { maxRounds: one.maxRounds } : {}),
       })
     }
   }
@@ -78,7 +79,6 @@ function parseSubagentTasks(args: Record<string, unknown>): SubagentTask[] {
         prompt,
         ...(t.system ? { system: String(t.system) } : {}),
         ...(t.modelId ? { modelId: String(t.modelId) } : {}),
-        ...(typeof t.maxRounds === 'number' ? { maxRounds: t.maxRounds } : {}),
       })
     }
   }
@@ -109,7 +109,6 @@ async function runTasks(
           ...(sessionId ? { sessionId } : {}),
           system: task.system,
           modelId: task.modelId,
-          maxRounds: task.maxRounds,
         },
         signal,
       )
@@ -118,6 +117,8 @@ async function runTasks(
         ok: out.ok,
         ...(out.text ? { text: out.text } : {}),
         ...(out.error ? { error: out.error } : {}),
+        ...(out.empty ? { empty: true } : {}),
+        ...(out.toolCalls !== undefined ? { toolCalls: out.toolCalls } : {}),
       }
     }
   }
@@ -131,7 +132,7 @@ export function subagentDefinition(): ToolDefinition {
     name: SUBAGENT_TOOL_NAME,
     category: 'cmd',
     description:
-      '派发一个或多个隔离子 agent 执行子任务（子 agent 使用与主对话相同的工具，独立历史）。task.modelId 仅支持当前 active 模型。支持并发：传 tasks 数组并行执行；单个用 task。子 agent 隔离运行，不入主会话、不写会话文件。background:true 后台派发（立即返回 runId，稍后用 action=status/wait 查询）；action=status|wait + runId 读后台结果。desktop 后台任务不自动唤醒主对话，请主动查询。desktop 在进程内运行，不提供 memoryMb/timeoutSec 资源配额；用 task.maxRounds 限制子 agent 轮数。',
+      '派发一个或多个隔离子 agent 执行子任务（子 agent 使用与主对话相同的工具，独立历史）。task.modelId 仅支持当前 active 模型。支持并发：传 tasks 数组并行执行；单个用 task。子 agent 隔离运行，不入主会话、不写会话文件。background:true 后台派发（立即返回 runId，稍后用 action=status/wait 查询）；action=status|wait + runId 读后台结果。desktop 后台任务不自动唤醒主对话，请主动查询。desktop 在进程内运行，不提供 memoryMb/timeoutSec 资源配额。子 agent 轮数上限固定 100 轮（到上限时工具会关闭，会再要求它用已有信息输出总结）；子 agent 没有人工通道（misc::ask_human 不可用），需要用户确认的问题让它写进总结。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -150,7 +151,6 @@ export function subagentDefinition(): ToolDefinition {
               description:
                 'LLM Hub 模型条目 id（llm::list_models 的 id）。也可用上游 model 名。省略则继承主对话模型。',
             },
-            maxRounds: { type: 'number' },
           },
           required: ['prompt'],
         },
@@ -167,7 +167,6 @@ export function subagentDefinition(): ToolDefinition {
                 description:
                   'LLM Hub 模型条目 id（llm::list_models 的 id）。也可用上游 model 名。省略则继承主对话模型。',
               },
-              maxRounds: { type: 'number' },
             },
             required: ['prompt'],
           },

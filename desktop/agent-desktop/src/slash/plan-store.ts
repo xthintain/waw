@@ -26,10 +26,15 @@ export function getPlanStoreVersion(): number {
 }
 
 export function readPlan(sessionId?: string | null): SessionPlan | null {
-  // 无指定会话（slash get 等历史调用）：返回最近一次同步的任一会话 plan（面板不受影响，以 plan_updated 权威纠正）
+  // 无指定会话（slash get 等历史调用）：返回最近一次同步的任一会话 plan。
+  // Map 的插入顺序不是更新时间——切换过的会话可能最后写入却是旧 plan；按
+  // updatedAt 取最新，缺时间戳时以插入顺序兜底（面板还会被 plan_updated 纠正）。
   if (!sessionId || sessionId === 'new') {
-    const last = [...cachedPlans.values()].pop()
-    return last ? structuredClone(last) : null
+    let latest: SessionPlan | null = null
+    for (const plan of cachedPlans.values()) {
+      if (!latest || isOlderUpdate(latest.updatedAt, plan.updatedAt)) latest = plan
+    }
+    return latest ? structuredClone(latest) : null
   }
   const plan = cachedPlans.get(sessionId)
   return plan ? structuredClone(plan) : null

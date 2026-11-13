@@ -3,7 +3,7 @@
 // GET /tools/catalog → ToolCatalogEntry[]（精简，供前端建字典，displayName 已裁剪 cmd::）
 import { Controller, Get, Inject } from '@nestjs/common'
 import type { ToolCatalogEntry, ToolDefinition } from '@desktop/shared-types'
-import { ToolRegistry } from '@desktop/tool/tool-registry'
+import { ToolRegistry } from '@desktop/shared/tools/tool-registry'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('tools.controller', 'tool', 'basic')

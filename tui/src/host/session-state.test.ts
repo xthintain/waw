@@ -110,6 +110,28 @@ describe('sessionStateFrames', () => {
     })
   })
 
+  it('sends the end-of-turn choices for their conversation', async () => {
+    const { root } = workspace()
+    const suggestions = join(root, '.waw', 'suggestions')
+    mkdirSync(suggestions, { recursive: true })
+    writeJson(suggestions, 's5.json', {
+      version: 1,
+      sessionId: 's5',
+      prompt: '发布吗？',
+      options: [{ label: '发布' }, { label: '不发布' }],
+      updatedAt: 5,
+    })
+
+    const frames = await sessionStateFrames(root)
+
+    expect(frames).toHaveLength(1)
+    expect(frames[0]).toMatchObject({
+      type: 'suggestions',
+      sessionId: 's5',
+      suggestion: { prompt: '发布吗？', updatedAt: 5 },
+    })
+  })
+
   it('is empty when the workspace has no state directories', async () => {
     const root = mkdtempSync(join(tmpdir(), 'waw-session-state-empty-'))
     roots.push(root)

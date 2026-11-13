@@ -13,7 +13,7 @@ import { matchShellGlob } from './shell-policy.js'
 import { getParallelBridge, isWriteTool } from './parallel-bridge.js'
 import { resolvePathAgainstRoots } from './tools/resolve-path.js'
 import { nearToolNames, resolveToolName, unknownToolText } from './tool-name-match.js'
-import type { CallToolResult, ToolContext } from './types.js'
+import type { CallToolResult, ToolContext, ToolDefinition } from './types.js'
 import type { ToolRegistry } from './tool-registry.js'
 import type { RunToolSurface } from './tool-surface.js'
 
@@ -25,6 +25,14 @@ export interface ToolCall {
   name: string
   args: Record<string, unknown>
   ctx: ToolContext
+  /**
+   * The registry entry the name resolves to, attached before the chain runs.
+   *
+   * Stages act on the CALL, and a stage that decides by declaration (the remote
+   * router's `scope`) cannot do so from a name alone: plugins may spell the same
+   * tool `cmd-plan-x`, and a name set would go stale the moment a tool is added.
+   */
+  definition?: ToolDefinition
 }
 
 /**
@@ -124,7 +132,15 @@ export class ToolExecutor {
     ctx: ToolContext,
   ): Promise<CallToolResult> {
     try {
-      return await this.toolCall.run({ name, args, ctx })
+      // Attached HERE so every stage sees the declaration, before any stage has
+      // a chance to decline or rewrite the call.
+      const resolved = resolveToolName(
+        name,
+        this.registry.list().map((t) => t.name),
+        (n) => this.registry.get(n),
+      )
+      const definition = resolved ? this.registry.get(resolved.name)?.definition : undefined
+      return await this.toolCall.run({ name, args, ctx, ...(definition ? { definition } : {}) })
     } catch (err) {
       // A STAGE that throws is the pipeline's failure, not the tool's — the tool
       // may never have run. Returning a result rather than rejecting keeps the
@@ -154,6 +170,20 @@ export class ToolExecutor {
     const runName = resolved?.name ?? name
     if (this.surface.isDisabled(runName)) {
       return { content: [{ type: 'text', text: `tool disabled: ${runName}` }], isError: true }
+    }
+    // A registered-but-on-demand tool is refused until this conversation has
+    // loaded it. Without this check a guessed name would run, and the
+    // search/load budget would be advisory rather than real.
+    if (this.surface.isOnDemandUnloaded(runName)) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `tool not loaded: ${runName} — 这是按需内置工具；先 tool::search 找到它，再 tool::load 加载后调用。`,
+          },
+        ],
+        isError: true,
+      }
     }
     if (!ctx.bypassToolBlacklist) {
       const matchedRule = (this.toolBlacklist?.() ?? []).find((rule) =>

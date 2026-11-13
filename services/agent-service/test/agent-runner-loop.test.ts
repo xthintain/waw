@@ -8,10 +8,10 @@ import { ToolExecutor } from '../src/business/tools/tool-executor'
 import { ToolRegistry } from '../src/business/tools/tool-registry'
 import { registerBuiltinTools } from '../src/business/tools'
 import pino from 'pino'
-import { WAW_TURN_END_JSON, type AgentStreamEvent } from '@waw/shared-types'
+import type { AgentStreamEvent } from '@waw/shared-types'
 
-function endedText(s: string): LlmStreamItem {
-  return { type: 'text', text: `${s}\n${WAW_TURN_END_JSON}` }
+function reply(s: string): LlmStreamItem {
+  return { type: 'text', text: s }
 }
 
 const silent = pino({ level: 'silent' })
@@ -36,7 +36,7 @@ class LoopLlm implements LlmProvider {
     if (!hasToolResult) {
       yield { type: 'tool_call', tool: 'misc::echo', args: { text: 'hello' }, callId: 'c1' }
     } else {
-      yield endedText('完成')
+      yield reply('完成')
     }
   }
 }
@@ -78,70 +78,6 @@ describe('AgentRunner 工具循环 (P4)', () => {
     expect(evs[2]).toMatchObject({ type: 'token', text: '完成' })
   })
 
-  it('正文结束契约优先终止整个 run，不执行同一响应中的 tool_call', async () => {
-    class ContractThenToolLlm implements LlmProvider {
-      async *stream(): AsyncIterable<LlmStreamItem> {
-        yield endedText('已经完成')
-        yield { type: 'tool_call', tool: 'misc::echo', args: { text: '不应执行' }, callId: 'late' }
-      }
-    }
-    const executor = { call: vi.fn() }
-    const runner = new AgentRunner(new ContractThenToolLlm(), executor as unknown as ToolExecutor)
-    const evs = await events(runner, {
-      input: 'hi',
-      signal: new AbortController().signal,
-      tools: [echoTool],
-    })
-
-    expect(evs.map((e) => e.type)).toEqual(['token', 'done'])
-    expect(executor.call).not.toHaveBeenCalled()
-  })
-
-  it('thinking 中的结束契约也终止整个 run，并丢弃此前缓存的 tool_call', async () => {
-    class ToolThenThinkingContractLlm implements LlmProvider {
-      async *stream(): AsyncIterable<LlmStreamItem> {
-        yield { type: 'tool_call', tool: 'misc::echo', args: { text: '不应执行' }, callId: 'early' }
-        yield { type: 'thinking', text: `思考完成\n${WAW_TURN_END_JSON}` }
-      }
-    }
-    const executor = { call: vi.fn() }
-    const runner = new AgentRunner(
-      new ToolThenThinkingContractLlm(),
-      executor as unknown as ToolExecutor,
-    )
-    const evs = await events(runner, {
-      input: 'hi',
-      signal: new AbortController().signal,
-      tools: [echoTool],
-    })
-
-    expect(evs.map((e) => e.type)).toEqual(['thinking', 'done'])
-    expect(evs[0]).toMatchObject({ type: 'thinking', text: '思考完成' })
-    expect(executor.call).not.toHaveBeenCalled()
-  })
-
-  it('命中结束契约后关闭当前上游生成器', async () => {
-    const closed = vi.fn()
-    class CloseAwareLlm implements LlmProvider {
-      async *stream(): AsyncIterable<LlmStreamItem> {
-        try {
-          yield { type: 'thinking', text: WAW_TURN_END_JSON }
-          yield { type: 'thinking', text: '不应继续消费' }
-        } finally {
-          closed()
-        }
-      }
-    }
-    const runner = new AgentRunner(new CloseAwareLlm())
-    const evs = await events(runner, {
-      input: 'hi',
-      signal: new AbortController().signal,
-    })
-
-    expect(evs.map((e) => e.type)).toEqual(['done'])
-    expect(closed).toHaveBeenCalledTimes(1)
-  })
-
   it('HITL：human_input 产 human_in_the_loop，onHtl 返回后回喂继续', async () => {
     const htlTool: OpenAiTool = {
       type: 'function',
@@ -167,7 +103,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
             callId: 'h1',
           }
         } else {
-          yield endedText('ok')
+          yield reply('ok')
         }
       }
     }
@@ -217,7 +153,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
             callId: 'p1',
           }
         } else {
-          yield endedText('ok')
+          yield reply('ok')
         }
       }
     }
@@ -303,7 +239,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
             callId: 's1',
           }
         } else {
-          yield endedText('done')
+          yield reply('done')
         }
       }
     }
@@ -386,7 +322,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
             callId: 's2',
           }
         } else {
-          yield endedText('denied-handled')
+          yield reply('denied-handled')
         }
       }
     }
@@ -444,7 +380,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
             callId: 'w1',
           }
         } else {
-          yield endedText('switched')
+          yield reply('switched')
         }
       }
     }
@@ -531,7 +467,7 @@ describe('AgentRunner 工具循环 (P4)', () => {
             callId: 'w2',
           }
         } else {
-          yield endedText('denied-handled')
+          yield reply('denied-handled')
         }
       }
     }

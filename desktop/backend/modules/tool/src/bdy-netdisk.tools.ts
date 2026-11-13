@@ -1,8 +1,8 @@
 // 百度网盘简单命令族：对齐 baiduyunStorage `bdy cmd`（ls/mkdir/rm）+ filemanager copy/move。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
 import type { BdyCoreService } from '@desktop/bdy/bdy-core.service'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
 import { layerLogger } from '@desktop/shared/logger'
 
 const log = layerLogger('bdy-netdisk', 'tool', 'basic')

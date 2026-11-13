@@ -2,8 +2,8 @@
 // - 关闭/重启远程 agent 的 worker 子进程，保留 daemon 常驻。
 // - 命令经控制面 RemoteAgentHub 转发到目标 agent 的 daemon（agentId:daemon 连接）。
 import type { CallToolResult, ToolDefinition } from '@desktop/shared-types'
-import type { ToolHandler, ToolRegistry } from './tool-registry'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
+import type { ToolHandler, ToolRegistry } from '@desktop/shared/tools/tool-registry'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '@desktop/shared/tools/builtin-ids'
 import type { RemoteAgentHub } from '@desktop/remote/remote-agent-hub'
 import { layerLogger } from '@desktop/shared/logger'
 

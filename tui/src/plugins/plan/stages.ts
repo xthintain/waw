@@ -12,7 +12,10 @@
  * scaffold step and, failing that, to the first stage — the conservative answer,
  * since locate is the one stage that is never wrong to start with.
  */
-import type { PlanStage, PlanTodo } from '../plan-goal/store.js'
+import { stageOfTodo } from '@waw/plan-core'
+import type { PlanStage, PlanTodo } from './store.js'
+
+export { STAGE_BY_SCAFFOLD, isPlanStage, stageOfTodo } from '@waw/plan-core'
 
 /** The books that teach each stage, in `tui/skills/`. */
 export const STAGE_SKILL_IDS: Record<PlanStage, string> = {
@@ -22,15 +25,15 @@ export const STAGE_SKILL_IDS: Record<PlanStage, string> = {
 }
 
 /**
- * The two books for BUILDING a plan, not for executing one.
+ * The book for BUILDING a plan, not for executing one.
  *
- * `frame` is also the first todo of a quick plan, so it is looked up like a
- * stage book; `decompose` is a construction-time read named in the create
- * result, not a todo — there is no step called "decompose" to execute.
+ * It used to be two (`frame` + `decompose`); they now live in one book because
+ * both answered the same question — what the plan should look like before work
+ * starts — and the model had to read two methods to create one plan. `frame` is
+ * also the first todo of a quick plan, so it is looked up like a stage book.
  */
 export const PLAN_CONSTRUCTION_SKILL_IDS = {
   frame: 'waw-plan-frame',
-  decompose: 'waw-plan-decompose',
 } as const
 
 export const PLAN_SKILL_BY_SCAFFOLD: Record<string, string> = {
@@ -70,58 +73,6 @@ export const SPEC_TOOL_BY_SCAFFOLD: Record<string, string> = {
   'spec-analyze': 'spec::analyze',
   'spec-implement': 'spec::implement',
   'spec-verify': 'spec::verify',
-}
-
-/**
- * Scaffold step → stage. Covers `TEMPLATES` in `tools.ts` row for row; a step
- * not listed here (a template edit that forgot this table, or a todo renamed by
- * the model) reads as locate.
- */
-export const STAGE_BY_SCAFFOLD: Record<string, PlanStage> = {
-  // project
-  'gather-requirements': 'locate',
-  'freeze-decisions': 'locate',
-  'write-principles': 'implement',
-  'scaffold-dirs': 'implement',
-  'logging-baseline': 'implement',
-  verify: 'verify',
-  // quick plan
-  frame: 'locate',
-  change: 'implement',
-  // feature
-  'clarify-scope': 'locate',
-  'blast-radius': 'locate',
-  'write-plan': 'locate',
-  implement: 'implement',
-  observability: 'implement',
-  'test-verify': 'verify',
-  'docs-sync': 'verify',
-  rollback: 'verify',
-  // feature, spec-kit workflow
-  specify: 'locate',
-  clarify: 'locate',
-  'spec-plan': 'locate',
-  'spec-tasks': 'locate',
-  'spec-analyze': 'locate',
-  'spec-implement': 'implement',
-  'spec-verify': 'verify',
-  // problem
-  reproduce: 'locate',
-  hypothesize: 'locate',
-  evidence: 'locate',
-  fix: 'implement',
-  regression: 'verify',
-  postmortem: 'verify',
-}
-
-export function isPlanStage(value: unknown): value is PlanStage {
-  return value === 'locate' || value === 'implement' || value === 'verify'
-}
-
-/** The stage of a todo, derived from its scaffold step when it has none. */
-export function stageOfTodo(todo: Pick<PlanTodo, 'stage' | 'scaffoldStep'>): PlanStage {
-  if (isPlanStage(todo.stage)) return todo.stage
-  return STAGE_BY_SCAFFOLD[todo.scaffoldStep] ?? 'locate'
 }
 
 /** The skill book id to read when entering this stage. */

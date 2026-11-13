@@ -5,6 +5,7 @@ import {
   appendUiToolCall,
   finalizeUiBlocks,
   finishUiTool,
+  retractUiBlocks,
   textFromUiBlocks,
 } from '../src/business/ui-message-blocks'
 import { sanitizeUiBlocks } from '../src/business/tool-output-sanitize'
@@ -34,6 +35,26 @@ describe('ui-message-blocks', () => {
     expect(blocks.map((b) => b.kind)).toEqual(['thinking', 'text'])
     expect(blocks[0]).toMatchObject({ kind: 'thinking', status: 'done', text: '先想一下' })
     expect(textFromUiBlocks(blocks)).toBe('回答')
+  })
+})
+
+describe('retractUiBlocks 撤掉重试前的半截输出', () => {
+  it('按字符数从末尾回撤正文与思考，保留更早的内容', () => {
+    let blocks = appendUiToken([], '上一轮')
+    blocks = appendUiThinking(blocks, '先想')
+    blocks = appendUiToken(blocks, '半截答案')
+    const out = retractUiBlocks(blocks, { text: 2, thinking: 1 })
+    expect(textFromUiBlocks(out)).toBe('上一轮半截')
+    expect(out.filter((b) => b.kind === 'thinking')).toEqual([
+      expect.objectContaining({ kind: 'thinking', text: '先' }),
+    ])
+  })
+
+  it('整块撤完时移除该块', () => {
+    let blocks = appendUiToken([], '完成')
+    blocks = appendUiToken(blocks, '失败')
+    const out = retractUiBlocks(blocks, { text: 2 })
+    expect(textFromUiBlocks(out)).toBe('完成')
   })
 })
 

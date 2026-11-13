@@ -3,6 +3,7 @@ import { type IncomingMessage, type ServerResponse } from 'node:http'
 import { cors, readJson, sendJson } from './http-io.js'
 
 import type { HostDeps } from './host-deps.js'
+import { PLUGIN_API_CONTRACT } from '../plugin/api.js'
 
 export async function handlePluginRoutes(
   req: IncomingMessage,
@@ -33,7 +34,9 @@ export async function handlePluginRoutes(
   }
 
   if (req.method === 'GET' && path === '/plugin-files') {
-    sendJson(res, 200, { files: session.pluginFiles() })
+    // `contract` lets the webview refuse files from a host built against a
+    // different plugin API instead of evaluating them against the wrong one.
+    sendJson(res, 200, { files: session.pluginFiles(), contract: PLUGIN_API_CONTRACT })
     return true
   }
 

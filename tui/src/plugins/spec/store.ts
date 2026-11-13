@@ -20,10 +20,9 @@
  * the desktop UI and for anything else that wants the map without parsing
  * Markdown.
  */
-import { existsSync, statSync } from 'node:fs'
-import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { estimateTokens } from '../../agent/context.js'
+import { localSpecIo, type SpecIo } from './io.js'
 import { splitSections, type DocSection } from './sections.js'
 
 export const SPECIFY_DIR = '.specify'
@@ -79,12 +78,12 @@ export interface SpecPaths {
   constitution: string
 }
 
-export function specPaths(workspaceRoot: string): SpecPaths {
+export function specPaths(workspaceRoot: string, joinFn: SpecIo['join'] = join): SpecPaths {
   return {
     workspaceRoot,
-    specsDir: join(workspaceRoot, SPECS_DIR),
-    specifyDir: join(workspaceRoot, SPECIFY_DIR),
-    constitution: join(workspaceRoot, CONSTITUTION_PATH),
+    specsDir: joinFn(workspaceRoot, SPECS_DIR),
+    specifyDir: joinFn(workspaceRoot, SPECIFY_DIR),
+    constitution: joinFn(workspaceRoot, CONSTITUTION_PATH),
   }
 }
 
@@ -110,19 +109,20 @@ function firstHeading(text: string): string | null {
   return match?.[1]?.trim() ?? null
 }
 
-async function readArtifact(dir: string, file: string, id: string): Promise<ArtifactEntry | null> {
-  const abs = join(dir, file)
-  let stat
-  try {
-    stat = statSync(abs)
-  } catch {
-    return null
-  }
-  if (stat.isDirectory()) {
-    const files = (await readdir(abs)).sort()
+async function readArtifact(
+  dir: string,
+  file: string,
+  id: string,
+  io: SpecIo,
+): Promise<ArtifactEntry | null> {
+  const abs = io.join(dir, file)
+  const st = await io.stat(abs)
+  if (!st) return null
+  if (st.isDirectory) {
+    const files = (await io.readdir(abs)).sort()
     return { id, file: `${file}/`, title: id, chars: 0, tokens: 0, sections: null, files }
   }
-  const text = await readFile(abs, 'utf8')
+  const text = await io.read(abs)
   return {
     id,
     file,
@@ -134,35 +134,32 @@ async function readArtifact(dir: string, file: string, id: string): Promise<Arti
 }
 
 /** Every artifact the directory actually has, in workflow order. */
-export async function scanFeature(dir: string): Promise<ArtifactEntry[]> {
+export async function scanFeature(dir: string, io: SpecIo = localSpecIo): Promise<ArtifactEntry[]> {
   const entries: ArtifactEntry[] = []
   for (const id of KNOWN_ARTIFACT_ORDER) {
-    const found = await readArtifact(dir, `${id}.md`, id)
+    const found = await readArtifact(dir, `${id}.md`, id, io)
     if (found) entries.push(found)
   }
-  try {
-    if (statSync(join(dir, 'contracts')).isDirectory()) {
-      const found = await readArtifact(dir, 'contracts', 'contracts')
-      if (found) entries.push(found)
-    }
-  } catch {
-    /* no contracts directory is the normal case */
+  const contracts = await io.stat(io.join(dir, 'contracts'))
+  if (contracts?.isDirectory) {
+    const found = await readArtifact(dir, 'contracts', 'contracts', io)
+    if (found) entries.push(found)
   }
   // Anything else the workflow wrote (a custom checklist, a migration note)
   // still belongs in the index — an unlisted file is invisible to the model.
-  for (const name of (await readdir(dir)).sort()) {
+  for (const name of (await io.readdir(dir)).sort()) {
     if (!name.endsWith('.md')) continue
     const id = name.slice(0, -3)
     if (KNOWN_ARTIFACT_ORDER.includes(id)) continue
-    const found = await readArtifact(dir, name, id)
+    const found = await readArtifact(dir, name, id, io)
     if (found) entries.push(found)
   }
   return entries
 }
 
-async function readStage(dir: string): Promise<SpecStage> {
+async function readStage(dir: string, io: SpecIo): Promise<SpecStage> {
   try {
-    const raw = JSON.parse(await readFile(join(dir, 'index.json'), 'utf8')) as { stage?: unknown }
+    const raw = JSON.parse(await io.read(io.join(dir, 'index.json'))) as { stage?: unknown }
     if (isSpecStage(raw.stage)) return raw.stage
   } catch {
     /* no cache yet */
@@ -170,41 +167,51 @@ async function readStage(dir: string): Promise<SpecStage> {
   return 'specify'
 }
 
-export async function scanFeatureEntry(specsDir: string, id: string): Promise<FeatureEntry | null> {
+export async function scanFeatureEntry(
+  specsDir: string,
+  id: string,
+  io: SpecIo = localSpecIo,
+): Promise<FeatureEntry | null> {
   if (!FEATURE_ID.test(id)) return null
-  const dir = join(specsDir, id)
-  if (!existsSync(dir)) return null
-  const artifacts = await scanFeature(dir)
+  const dir = io.join(specsDir, id)
+  const st = await io.stat(dir)
+  if (!st) return null
+  const artifacts = await scanFeature(dir, io)
   const spec = artifacts.find((artifact) => artifact.id === 'spec')
-  const stat = statSync(dir)
   const entry: FeatureEntry = {
     id,
     title: spec?.title ?? id,
-    stage: await readStage(dir),
+    stage: await readStage(dir, io),
     dir: `${SPECS_DIR}/${id}`,
-    updatedAt: stat.mtimeMs,
+    updatedAt: st.mtimeMs,
     artifacts,
   }
-  await writeFeatureIndex(specsDir, entry)
+  await writeFeatureIndex(specsDir, entry, io)
   return entry
 }
 
 /** All `NNN-slug` directories, newest last-write first. */
-export async function listFeatureIds(specsDir: string): Promise<string[]> {
-  if (!existsSync(specsDir)) return []
-  const ids = (await readdir(specsDir)).filter((name) => FEATURE_ID.test(name))
+export async function listFeatureIds(
+  specsDir: string,
+  io: SpecIo = localSpecIo,
+): Promise<string[]> {
+  if (!(await io.stat(specsDir))) return []
+  const ids = (await io.readdir(specsDir)).filter((name) => FEATURE_ID.test(name))
   const stamped = await Promise.all(
-    ids.map(async (id) => ({ id, at: statSync(join(specsDir, id)).mtimeMs })),
+    ids.map(async (id) => ({ id, at: (await io.stat(io.join(specsDir, id)))?.mtimeMs ?? 0 })),
   )
   return stamped.sort((a, b) => b.at - a.at).map((row) => row.id)
 }
 
-export async function scanWorkspace(workspaceRoot: string): Promise<WorkspaceIndex> {
-  const paths = specPaths(workspaceRoot)
-  const ids = await listFeatureIds(paths.specsDir)
+export async function scanWorkspace(
+  workspaceRoot: string,
+  io: SpecIo = localSpecIo,
+): Promise<WorkspaceIndex> {
+  const paths = specPaths(workspaceRoot, io.join)
+  const ids = await listFeatureIds(paths.specsDir, io)
   const features: WorkspaceIndex['features'] = []
   for (const id of ids) {
-    const entry = await scanFeatureEntry(paths.specsDir, id)
+    const entry = await scanFeatureEntry(paths.specsDir, id, io)
     if (!entry) continue
     features.push({
       id: entry.id,
@@ -217,11 +224,15 @@ export async function scanWorkspace(workspaceRoot: string): Promise<WorkspaceInd
     })
   }
   const index: WorkspaceIndex = { version: 1, updatedAt: Date.now(), features }
-  await writeWorkspaceIndex(paths, index)
+  await writeWorkspaceIndex(paths, index, io)
   return index
 }
 
-export async function writeFeatureIndex(specsDir: string, entry: FeatureEntry): Promise<void> {
+export async function writeFeatureIndex(
+  specsDir: string,
+  entry: FeatureEntry,
+  io: SpecIo = localSpecIo,
+): Promise<void> {
   const body = {
     version: 1,
     id: entry.id,
@@ -230,28 +241,29 @@ export async function writeFeatureIndex(specsDir: string, entry: FeatureEntry): 
     updatedAt: Math.round(entry.updatedAt),
     artifacts: entry.artifacts,
   }
-  await writeFile(
-    join(specsDir, entry.id, 'index.json'),
-    `${JSON.stringify(body, null, 2)}\n`,
-    'utf8',
-  )
+  await io.write(io.join(specsDir, entry.id, 'index.json'), `${JSON.stringify(body, null, 2)}\n`)
 }
 
-export async function writeWorkspaceIndex(paths: SpecPaths, index: WorkspaceIndex): Promise<void> {
-  await mkdir(paths.specifyDir, { recursive: true })
-  await writeFile(
-    join(paths.specifyDir, 'index.json'),
-    `${JSON.stringify(index, null, 2)}\n`,
-    'utf8',
-  )
+export async function writeWorkspaceIndex(
+  paths: SpecPaths,
+  index: WorkspaceIndex,
+  io: SpecIo = localSpecIo,
+): Promise<void> {
+  await io.mkdir(paths.specifyDir)
+  await io.write(io.join(paths.specifyDir, 'index.json'), `${JSON.stringify(index, null, 2)}\n`)
 }
 
 /** Persist the stage a feature has reached; the artifacts themselves are truth for everything else. */
-export async function writeStage(specsDir: string, id: string, stage: SpecStage): Promise<void> {
-  const entry = await scanFeatureEntry(specsDir, id)
+export async function writeStage(
+  specsDir: string,
+  id: string,
+  stage: SpecStage,
+  io: SpecIo = localSpecIo,
+): Promise<void> {
+  const entry = await scanFeatureEntry(specsDir, id, io)
   if (!entry) return
   entry.stage = stage
-  await writeFeatureIndex(specsDir, entry)
+  await writeFeatureIndex(specsDir, entry, io)
 }
 
 /**
@@ -261,12 +273,17 @@ export async function writeStage(specsDir: string, id: string, stage: SpecStage)
  * implement (a correction, a later clarify answer) must not drag the feature
  * back to `specify` and make the panel/plan believe the work restarted.
  */
-export async function advanceStage(specsDir: string, id: string, stage: SpecStage): Promise<void> {
-  const entry = await scanFeatureEntry(specsDir, id)
+export async function advanceStage(
+  specsDir: string,
+  id: string,
+  stage: SpecStage,
+  io: SpecIo = localSpecIo,
+): Promise<void> {
+  const entry = await scanFeatureEntry(specsDir, id, io)
   if (!entry) return
   if (SPEC_STAGES.indexOf(stage) <= SPEC_STAGES.indexOf(entry.stage)) return
   entry.stage = stage
-  await writeFeatureIndex(specsDir, entry)
+  await writeFeatureIndex(specsDir, entry, io)
 }
 
 export function nextFeatureId(existing: string[]): string {

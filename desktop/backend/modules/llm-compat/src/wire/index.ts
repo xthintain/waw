@@ -31,5 +31,7 @@ export {
   WIRE_TOOL_NAME_PATTERN,
   collectCanonicalToolNames,
   createWireToolNameMap,
+  looseToolName,
+  sanitizeWireToolName,
   wireToolNameMapFromContext,
 } from './tool-name'

@@ -30,6 +30,7 @@ import type {
   TuiTimelineList,
   TuiTimelineRestore,
   TuiTimelineSnapshot,
+  TuiTreeInit,
   TuiSpecFeature,
   TuiSpecReadResult,
   TuiSpecWorkspaceIndex,
@@ -43,6 +44,14 @@ import type {
   TuiWorkflowTemplate,
 } from './tui-types'
 import type { ParallelTask as TuiParallelTask } from './parallel-types'
+import { pushNotice } from '../lib/app-notice'
+
+/**
+ * Mirrors `tui/src/host/host-identity.ts`. The host and the shell are built
+ * from the same repo but can be rebuilt independently; `/health` names the
+ * protocol so a mismatch is visible instead of a puzzling half-broken UI.
+ */
+const TUI_HOST_PROTOCOL = 1
 
 /**
  * Vite dev uses relative `/tui-host` (proxy). Packaged Tauri has no proxy —
@@ -56,7 +65,54 @@ export function resolveTuiHostBase(): string {
   return '/tui-host'
 }
 
-const BASE = resolveTuiHostBase()
+/**
+ * Where requests go. Fixed in the browser (Vite proxy) and in dev when
+ * `VITE_TUI_HOST_URL` is set; the packaged shell asks the Rust side which port
+ * it actually uses (`tuiHostPort` in desktop.json may move it off 5191).
+ */
+let base = resolveTuiHostBase()
+
+let configurePromise: Promise<string> | null = null
+
+/**
+ * Ask the shell for the port before the first probe. Safe to call more than
+ * once: a failed call leaves the default in place. In the browser this is a
+ * no-op and the Vite proxy keeps working.
+ */
+export function configureTuiHost(): Promise<string> {
+  configurePromise ??= (async () => {
+    const fromEnv = (import.meta.env.VITE_TUI_HOST_URL as string | undefined)?.replace(/\/+$/, '')
+    if (fromEnv || !isTauriRuntime()) return base
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      const port = await invoke<number>('tui_host_port')
+      if (Number.isInteger(port) && port > 0 && port < 65_536) {
+        base = `http://127.0.0.1:${port}`
+      }
+    } catch {
+      // Older shell without the command, or IPC not ready yet: keep the default
+      // for this caller but let a later call ask again (the page may be probing
+      // before the shell finishes wiring commands).
+      configurePromise = null
+    }
+    return base
+  })()
+  return configurePromise
+}
+
+/**
+ * Stop and start the host. Only the packaged app can do this; the browser
+ * workflow expects a host started by hand.
+ */
+export async function restartTuiHost(): Promise<boolean> {
+  if (!isTauriRuntime()) return false
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    return (await invoke<boolean>('restart_tui_host')) === true
+  } catch {
+    return false
+  }
+}
 
 type Listener = {
   onEvent?: (event: TuiAgentEvent) => void
@@ -86,6 +142,21 @@ let watchTimer: ReturnType<typeof setInterval> | null = null
  * goal kept its 进行中 capsule because no frame ever arrived again.
  */
 const STREAM_MUTE_MS = 12_000
+
+/**
+ * A host can accept a connection and then wedged (a blocked child, a full
+ * disk). Without a deadline the fetch, and the chat send behind it, never
+ * settle. Health probes need a much shorter budget: they run on a timer.
+ */
+const CONTROL_TIMEOUT_MS = 30_000
+const HEALTH_TIMEOUT_MS = 2_500
+
+function timeoutSignal(ms: number): AbortSignal | undefined {
+  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(ms)
+    : undefined
+}
+
 const listeners = new Set<Listener>()
 
 function notifyStatus(next: boolean): void {
@@ -97,12 +168,16 @@ function notifyStatus(next: boolean): void {
 async function post<T extends Record<string, unknown> = { ok: boolean }>(
   path: string,
   body?: unknown,
+  options: { timeoutMs?: number } = {},
 ): Promise<T & { ok: boolean; message?: string }> {
   try {
-    const res = await fetch(`${BASE}${path}`, {
+    const res = await fetch(`${base}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
+      // Most calls are control-plane requests; the create-project flow mounts
+      // Git history and needs its own budget.
+      signal: timeoutSignal(options.timeoutMs ?? CONTROL_TIMEOUT_MS),
     })
     try {
       const data = (await res.json()) as T & { ok?: boolean; message?: string }
@@ -121,7 +196,7 @@ async function post<T extends Record<string, unknown> = { ok: boolean }>(
 }
 
 export function getTuiHostBase(): string {
-  return BASE
+  return base
 }
 
 export function isTuiHostConnected(): boolean {
@@ -130,9 +205,18 @@ export function isTuiHostConnected(): boolean {
 
 export async function probeTuiHost(): Promise<boolean> {
   try {
-    const res = await fetch(`${BASE}/health`, { method: 'GET' })
+    const res = await fetch(`${base}/health`, {
+      method: 'GET',
+      signal: timeoutSignal(HEALTH_TIMEOUT_MS),
+    })
     if (!res.ok) return false
-    const data = (await res.json()) as { ok?: boolean }
+    const data = (await res.json()) as { ok?: boolean; protocol?: unknown }
+    if (typeof data.protocol === 'number' && data.protocol !== TUI_HOST_PROTOCOL) {
+      pushNotice(
+        'host-protocol',
+        `TUI 宿主协议 v${data.protocol} 与桌面 v${TUI_HOST_PROTOCOL} 不一致，部分功能可能不可用。`,
+      )
+    }
     return data.ok === true
   } catch {
     return false
@@ -182,7 +266,10 @@ let healthFailStreak = 0
 async function checkHostInstance(): Promise<void> {
   let instance = ''
   try {
-    const res = await fetch(`${BASE}/health`, { cache: 'no-store' })
+    const res = await fetch(`${base}/health`, {
+      cache: 'no-store',
+      signal: timeoutSignal(HEALTH_TIMEOUT_MS),
+    })
     if (!res.ok) throw new Error(`health ${res.status}`)
     const data = (await res.json()) as { instance?: unknown }
     instance = typeof data.instance === 'string' ? data.instance : ''
@@ -239,7 +326,14 @@ export function connectTuiHost(): boolean {
   // Resume from the last frame applied (`?after=`), so a reconnect heals the
   // transcript instead of replaying the whole ring: the replay re-appends blocks
   // the shell already has.
-  const url = cursor > 0 ? `${BASE}/events?after=${cursor}` : `${BASE}/events`
+  // `-1` is the instance-switch case: subscribe from now, no replay, because
+  // the body reload is the sole writer of the transcript at that moment.
+  const url =
+    cursor === -1
+      ? `${base}/events?after=-1`
+      : cursor > 0
+        ? `${base}/events?after=${cursor}`
+        : `${base}/events`
   const es = new EventSource(url)
   source = es
   streamInstance = null
@@ -258,13 +352,21 @@ export function connectTuiHost(): boolean {
     if (Number.isFinite(seq) && seq > 0) cursor = seq
     try {
       const event = JSON.parse(msg.data) as TuiAgentEvent
+      if (event.type === 'host' && event.gap) {
+        // Tell the shell before replaying: what it already drew is not
+        // continuous with the frames that follow.
+        for (const l of listeners) l.onEvent?.({ type: 'stream_gap' })
+      }
       if (event.type === 'host' && event.instance) {
-        // Another process numbers its frames from 1 again. Keeping this cursor
-        // would ask it for frames above a sequence it will never reach, i.e.
-        // silence; drop it and take the full replay once.
+        // Another process numbers its frames from 1 again. Replaying its whole
+        // buffer would race the `host_restarted` body reload: both would write
+        // the same turn into the transcript, and the React commit order decides
+        // whether it doubles or disappears. Ask the new process for frames from
+        // now on and let disk be the only source of history (`after=-1`).
         if (cursorInstance && cursorInstance !== event.instance && cursor > 0) {
-          cursor = 0
+          cursor = -1
           cursorInstance = event.instance
+          streamInstance = event.instance
           forceReconnect()
           return
         }
@@ -298,8 +400,8 @@ export async function tuiRun(
   target?: TuiRunTarget,
   /** The transcript line for an expanded slash command (the host stores it). */
   display?: string,
-): Promise<{ ok: boolean; id?: string; message?: string }> {
-  const r = await post<{ ok: boolean; id?: string; message?: string }>('/run', {
+): Promise<{ ok: boolean; id?: string; message?: string; busy?: boolean }> {
+  const r = await post<{ ok: boolean; id?: string; message?: string; code?: string }>('/run', {
     prompt,
     ...(display ? { display } : {}),
     // ALWAYS name the conversation. Without it the host targets whatever session
@@ -310,7 +412,12 @@ export async function tuiRun(
     // client can move it between this client's push and this request.
     ...target,
   })
-  return { ok: r.ok, id: typeof r.id === 'string' ? r.id : undefined, message: r.message }
+  return {
+    ok: r.ok,
+    id: typeof r.id === 'string' ? r.id : undefined,
+    message: r.message,
+    busy: r.code === 'busy',
+  }
 }
 
 /**
@@ -320,9 +427,15 @@ export async function tuiRun(
 export async function tuiUploadAttachment(
   file: Blob,
   filename: string,
-): Promise<{ ok: boolean; attachment?: TuiStoredAttachment; message?: string }> {
+): Promise<{
+  ok: boolean
+  attachment?: TuiStoredAttachment
+  /** Host error code (`bad_type`, `too_large`, …) — the UI turns it into a sentence. */
+  code?: string
+  message?: string
+}> {
   try {
-    const res = await fetch(`${BASE}/attachments?filename=${encodeURIComponent(filename)}`, {
+    const res = await fetch(`${base}/attachments?filename=${encodeURIComponent(filename)}`, {
       method: 'POST',
       headers: { 'Content-Type': file.type || 'application/octet-stream' },
       body: file,
@@ -330,11 +443,13 @@ export async function tuiUploadAttachment(
     const data = (await res.json()) as {
       ok?: boolean
       attachment?: TuiStoredAttachment
+      code?: string
       message?: string
     }
     return {
       ok: Boolean(data.ok ?? res.ok),
       attachment: data.attachment,
+      code: data.code,
       message: data.message ?? (res.ok ? undefined : res.statusText),
     }
   } catch (error) {
@@ -377,7 +492,7 @@ export type TuiHistoryPage = {
  */
 export async function tuiResumePeek(id: string): Promise<{ ok: boolean; contextStats: null }> {
   try {
-    const res = await fetch(`${BASE}/sessions/history?id=${encodeURIComponent(id)}&limit=1`, {
+    const res = await fetch(`${base}/sessions/history?id=${encodeURIComponent(id)}&limit=1`, {
       cache: 'no-store',
     })
     if (!res.ok) return { ok: false, contextStats: null }
@@ -396,7 +511,7 @@ export async function tuiFetchHistory(
   if (opts?.limit) query.set('limit', String(opts.limit))
   if (opts?.before != null) query.set('before', String(opts.before))
   try {
-    const res = await fetch(`${BASE}/sessions/history?${query.toString()}`)
+    const res = await fetch(`${base}/sessions/history?${query.toString()}`)
     if (!res.ok) return null
     const data = (await res.json()) as { ok?: boolean } & Partial<TuiHistoryPage>
     if (!data.ok || !Array.isArray(data.blocks)) return null
@@ -415,7 +530,7 @@ export async function tuiFetchHistory(
 
 export async function tuiFetchWorkflowTemplates(): Promise<TuiWorkflowTemplate[] | null> {
   try {
-    const res = await fetch(`${BASE}/workflow/templates`)
+    const res = await fetch(`${base}/workflow/templates`)
     if (!res.ok) return null
     const data = (await res.json()) as { ok?: boolean; templates?: unknown }
     if (!data.ok || !Array.isArray(data.templates)) return null
@@ -438,7 +553,7 @@ export async function tuiSaveWorkflowTemplate(input: {
 export async function tuiFetchWorkflowRuns(sessionId?: string): Promise<TuiWorkflowRun[] | null> {
   const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''
   try {
-    const res = await fetch(`${BASE}/workflow/runs${query}`)
+    const res = await fetch(`${base}/workflow/runs${query}`)
     if (!res.ok) return null
     const data = (await res.json()) as { ok?: boolean; runs?: unknown }
     if (!data.ok || !Array.isArray(data.runs)) return null
@@ -473,7 +588,7 @@ export async function tuiCancelWorkflowRun(
 /** The active plan, or null when there is none / the module is off (503). */
 export async function tuiPlanRead(sessionId: string): Promise<SessionPlan | null> {
   try {
-    const res = await fetch(`${BASE}/plan?sessionId=${encodeURIComponent(sessionId)}`)
+    const res = await fetch(`${base}/plan?sessionId=${encodeURIComponent(sessionId)}`)
     if (!res.ok) return null
     const data = (await res.json()) as { ok?: boolean; plan?: SessionPlan | null }
     return data.ok ? (data.plan ?? null) : null
@@ -561,7 +676,7 @@ export async function tuiCreateParallel(input: {
 
 export async function tuiFetchParallel(parentId: string): Promise<TuiParallelTask[]> {
   try {
-    const res = await fetch(`${BASE}/parallel?${new URLSearchParams({ parentId }).toString()}`)
+    const res = await fetch(`${base}/parallel?${new URLSearchParams({ parentId }).toString()}`)
     if (!res.ok) return []
     const data = (await res.json()) as { tasks?: TuiParallelTask[] }
     return Array.isArray(data.tasks) ? data.tasks : []
@@ -572,7 +687,7 @@ export async function tuiFetchParallel(parentId: string): Promise<TuiParallelTas
 
 export async function tuiFetchParallelOne(childId: string): Promise<TuiParallelTask | null> {
   try {
-    const res = await fetch(`${BASE}/parallel/one?${new URLSearchParams({ childId }).toString()}`)
+    const res = await fetch(`${base}/parallel/one?${new URLSearchParams({ childId }).toString()}`)
     if (!res.ok) return null
     const data = (await res.json()) as { task?: TuiParallelTask }
     return data.task ?? null
@@ -711,7 +826,7 @@ export async function tuiPlanCreate(
 
 export async function tuiFetchModules(): Promise<TuiModulesView | null> {
   try {
-    const res = await fetch(`${BASE}/modules`)
+    const res = await fetch(`${base}/modules`)
     if (!res.ok) return null
     return (await res.json()) as TuiModulesView
   } catch {
@@ -729,7 +844,7 @@ export async function tuiFetchPermissions(): Promise<{
   toolBlacklist: string[]
 } | null> {
   try {
-    const res = await fetch(`${BASE}/permissions`)
+    const res = await fetch(`${base}/permissions`)
     if (!res.ok) return null
     const data = (await res.json()) as {
       shellBlacklist?: string[]
@@ -754,7 +869,7 @@ export async function tuiSavePermissions(body: {
 
 export async function tuiFetchTools(): Promise<TuiToolEntry[]> {
   try {
-    const res = await fetch(`${BASE}/tools`)
+    const res = await fetch(`${base}/tools`)
     if (!res.ok) return []
     const data = (await res.json()) as { tools?: TuiToolEntry[] }
     return data.tools ?? []
@@ -765,7 +880,7 @@ export async function tuiFetchTools(): Promise<TuiToolEntry[]> {
 
 export async function tuiFetchPlugins(): Promise<TuiServerRow[]> {
   try {
-    const res = await fetch(`${BASE}/plugins`)
+    const res = await fetch(`${base}/plugins`)
     if (!res.ok) return []
     const data = (await res.json()) as { servers?: TuiServerRow[] }
     return data.servers ?? []
@@ -784,7 +899,7 @@ export type TuiPluginFileRow = {
 
 export async function tuiFetchPluginFiles(): Promise<TuiPluginFileRow[]> {
   try {
-    const res = await fetch(`${BASE}/plugin-files`)
+    const res = await fetch(`${base}/plugin-files`)
     if (!res.ok) return []
     const data = (await res.json()) as { files?: TuiPluginFileRow[] }
     return data.files ?? []
@@ -797,7 +912,7 @@ export async function tuiFetchPluginSource(
   name: string,
 ): Promise<{ ok: boolean; source?: string; reason?: string }> {
   try {
-    const res = await fetch(`${BASE}/plugin-source/${encodeURIComponent(name)}`)
+    const res = await fetch(`${base}/plugin-source/${encodeURIComponent(name)}`)
     const data = (await res.json()) as { ok?: boolean; source?: string; reason?: string }
     return {
       ok: Boolean(data.ok && data.source),
@@ -840,7 +955,7 @@ export async function tuiSearchSkillMarket(
   const params = new URLSearchParams({ q, limit: String(limit) })
   if (sources.length > 0) params.set('sources', sources.join(','))
   try {
-    const res = await fetch(`${BASE}/plugin-market/search?${params.toString()}`)
+    const res = await fetch(`${base}/plugin-market/search?${params.toString()}`)
     const data = (await res.json()) as TuiSkillMarketResult & { message?: string }
     if (!res.ok) return { ok: false, message: data.message ?? res.statusText }
     return { ok: true, value: data }
@@ -867,7 +982,7 @@ export async function tuiInstallSkill(
 
 export async function tuiFetchSessions(): Promise<TuiSessionMeta[]> {
   try {
-    const res = await fetch(`${BASE}/sessions`)
+    const res = await fetch(`${base}/sessions`)
     if (!res.ok) return []
     const data = (await res.json()) as { sessions?: TuiSessionMeta[] }
     return data.sessions ?? []
@@ -878,7 +993,7 @@ export async function tuiFetchSessions(): Promise<TuiSessionMeta[]> {
 
 export async function tuiFetchProjects(): Promise<TuiProjectMeta[]> {
   try {
-    const res = await fetch(`${BASE}/projects`)
+    const res = await fetch(`${base}/projects`)
     if (!res.ok) return []
     const data = (await res.json()) as { projects?: TuiProjectMeta[] }
     return data.projects ?? []
@@ -894,7 +1009,7 @@ export async function tuiFetchProjects(): Promise<TuiProjectMeta[]> {
 export async function tuiSetWorkspace(
   sessionId: string,
   location: string | null,
-): Promise<boolean> {
+): Promise<{ ok: boolean; message?: string }> {
   if (location?.startsWith('ssh://')) {
     try {
       const { getSshPassphrase } = await import('../settings/ssh-remote')
@@ -907,12 +1022,14 @@ export async function tuiSetWorkspace(
   }
   // 工作区按会话绑定：不带 sessionId 会把别的对话的远程根一起改掉。
   const r = await post('/workspace', { sessionId, location })
-  return r.ok
+  return { ok: r.ok, message: r.message }
 }
 
-export async function tuiUpsertProject(project: TuiProjectMeta): Promise<boolean> {
+export async function tuiUpsertProject(
+  project: TuiProjectMeta,
+): Promise<{ ok: boolean; message?: string }> {
   const r = await post('/projects', project)
-  return r.ok
+  return { ok: r.ok, ...(r.message ? { message: r.message } : {}) }
 }
 
 export async function tuiPatchSessionMeta(
@@ -962,7 +1079,7 @@ export async function tuiSyncMeta(): Promise<boolean> {
  */
 export async function tuiTreeNodes(location: string): Promise<TuiTimelineList> {
   try {
-    const res = await fetch(`${BASE}/tree/nodes?location=${encodeURIComponent(location)}`, {
+    const res = await fetch(`${base}/tree/nodes?location=${encodeURIComponent(location)}`, {
       cache: 'no-store',
     })
     const data = (await res.json().catch(() => ({}))) as Partial<TuiTimelineList>
@@ -989,6 +1106,15 @@ export async function tuiTreeRestore(body: {
 }
 
 /**
+ * Mount an engineering tree: `.bdynd/`, Git init/import, post-commit hook and
+ * the first local backup. Importing a large repository can take minutes, so
+ * this call gets a budget well beyond the control-plane 30 s.
+ */
+export async function tuiTreeInit(body: { location: string }): Promise<TuiTreeInit> {
+  return post<TuiTreeInit>('/tree/init', body, { timeoutMs: 11 * 60_000 })
+}
+
+/**
  * The netdisk login's account state, plus (when a project location resolves)
  * that project's sync status. `needsProject` is a normal state, not an error:
  * logging in works without a project.
@@ -1006,7 +1132,7 @@ export async function tuiFetchNetdiskStatus(location: string): Promise<TuiNetdis
   }
   try {
     const query = location.trim() ? `?location=${encodeURIComponent(location)}` : ''
-    const res = await fetch(`${BASE}/tree/netdisk/status${query}`, { cache: 'no-store' })
+    const res = await fetch(`${base}/tree/netdisk/status${query}`, { cache: 'no-store' })
     const data = (await res.json().catch(() => ({}))) as Partial<TuiNetdiskStatus>
     return {
       ...empty,
@@ -1117,7 +1243,7 @@ export async function tuiFetchRunState(
   sessionId: string,
 ): Promise<TuiSessionRunState | null | undefined> {
   try {
-    const res = await fetch(`${BASE}/run-state?sessionId=${encodeURIComponent(sessionId)}`, {
+    const res = await fetch(`${base}/run-state?sessionId=${encodeURIComponent(sessionId)}`, {
       cache: 'no-store',
     })
     if (!res.ok) return undefined
@@ -1159,7 +1285,7 @@ export async function tuiProbeModels(body: {
 
 export async function tuiFetchLlm(): Promise<TuiLlmSnapshot | null> {
   try {
-    const res = await fetch(`${BASE}/llm`)
+    const res = await fetch(`${base}/llm`)
     if (!res.ok) return null
     return (await res.json()) as TuiLlmSnapshot
   } catch {
@@ -1182,7 +1308,7 @@ export async function tuiApplyLlm(
 export async function tuiFetchTasks(sessionId?: string): Promise<TuiTaskSummary[] | null> {
   const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''
   try {
-    const res = await fetch(`${BASE}/tasks${query}`)
+    const res = await fetch(`${base}/tasks${query}`)
     if (!res.ok) return null
     const data = (await res.json()) as { ok?: boolean; tasks?: unknown }
     if (!data.ok || !Array.isArray(data.tasks)) return null
@@ -1199,7 +1325,7 @@ export async function tuiFetchTaskOutput(
   const query = new URLSearchParams({ taskId })
   if (maxBytes) query.set('maxBytes', String(maxBytes))
   try {
-    const res = await fetch(`${BASE}/tasks/output?${query.toString()}`)
+    const res = await fetch(`${base}/tasks/output?${query.toString()}`)
     if (!res.ok) return null
     const data = (await res.json()) as { ok?: boolean; output?: TuiTaskOutput }
     return data.ok && data.output ? data.output : null
@@ -1223,7 +1349,7 @@ export async function tuiKillTask(
 export async function tuiFetchSchedules(sessionId?: string): Promise<TuiSchedulerJob[] | null> {
   const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''
   try {
-    const res = await fetch(`${BASE}/schedules${query}`)
+    const res = await fetch(`${base}/schedules${query}`)
     if (!res.ok) return null
     const data = (await res.json()) as { ok?: boolean; jobs?: unknown }
     if (!data.ok || !Array.isArray(data.jobs)) return null
@@ -1263,7 +1389,7 @@ export async function tuiFetchSpecIndex(
   if (sessionId) params.set('sessionId', sessionId)
   const query = params.size > 0 ? `?${params.toString()}` : ''
   try {
-    const res = await fetch(`${BASE}/spec/index${query}`)
+    const res = await fetch(`${base}/spec/index${query}`)
     if (!res.ok) return null
     const data = (await res.json()) as { ok?: boolean; index?: unknown }
     if (!data.ok || !data.index || typeof data.index !== 'object') return null
@@ -1290,7 +1416,7 @@ export async function tuiReadSpec(input: {
   if (input.offset != null) query.set('offset', String(input.offset))
   if (input.maxChars != null) query.set('maxChars', String(input.maxChars))
   try {
-    const res = await fetch(`${BASE}/spec/read?${query.toString()}`)
+    const res = await fetch(`${base}/spec/read?${query.toString()}`)
     if (!res.ok) return null
     const data = (await res.json()) as { ok?: boolean } & Partial<TuiSpecReadResult>
     if (!data.ok || typeof data.text !== 'string' || !data.artifact) return null

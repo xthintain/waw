@@ -12,6 +12,7 @@ export const fsReadDefinition: ToolDefinition = {
   inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
   source: 'builtin',
   category: 'fs',
+  scope: 'workspace',
 }
 
 export function createFsReadFileHandler(workspaceRoot: string): ToolHandler {

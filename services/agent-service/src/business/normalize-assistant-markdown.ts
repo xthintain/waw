@@ -1,5 +1,4 @@
 /** 与 web/src/lib/normalize-markdown.ts 保持同步：落盘 UI 文本前归一化 */
-import { inspectTurnEnd } from '@waw/shared-types'
 import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('normalize-assistant-markdown', 'run', 'basic')
@@ -124,5 +123,5 @@ export function normalizeAssistantMarkdown(text: string): string {
     .replace(/\r\n/g, '\n')
   s = fixInlineMarkdownLayout(s)
   s = s.replace(/\n{3,}/g, '\n\n')
-  return inspectTurnEnd(s).visible.trimEnd()
+  return s.trimEnd()
 }

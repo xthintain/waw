@@ -1,6 +1,7 @@
 import { buildAuthHeaders } from '../auth'
 import { prepareMessagesForWire } from '../flatten-tool-history'
 import { buildUpstreamUrl, WireFormatMismatchError } from '../endpoint'
+import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
 import { captureFailedLlmRequest, captureSseResponse } from '../debug/sse-capture'
 import { httpErrorBodyText } from '../limits'
 import { applyReasoningToBody, isLocalOrPrivateLlmHost, isSelfHostedChatPreset } from '../reasoning'
@@ -156,6 +157,36 @@ export async function* parseOpenAiSse(
   const mixer = new ReasoningStreamMixer(streamContent)
   let buffer = ''
   let sawToolCalls = false
+  /** The provider's stop reason, carried on the ledger's `finish` item. */
+  let stopReason: string | undefined
+
+  /**
+   * Emit accumulated tool calls, skipping a half-received one.
+   *
+   * A call whose arguments did not parse must never reach an executor. It is
+   * reported on the finish item instead of thrown: the run loop then discards
+   * the round's calls and asks the model to re-send them, which is recoverable.
+   */
+  const emitToolCalls = function* (): Generator<LlmStreamItem, boolean> {
+    let dropped = false
+    for (const a of acc.values()) {
+      let parseable = Boolean(a.id && a.name)
+      if (parseable) {
+        try {
+          JSON.parse(a.args || '{}')
+        } catch {
+          parseable = false
+        }
+      }
+      if (!parseable) {
+        dropped = true
+        continue
+      }
+      yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
+    }
+    acc.clear()
+    return dropped
+  }
 
   const emitParts = function* (
     parts: ThinkStreamPart[],
@@ -188,9 +219,9 @@ export async function* parseOpenAiSse(
         const data = trimmed.slice(5).trim()
         if (data === '[DONE]') {
           yield* flushPending(sawToolCalls ? 'thinking' : 'text')
-          for (const a of acc.values()) {
-            yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
-          }
+          const dropped = yield* emitToolCalls()
+          const reason = dropped ? INCOMPLETE_TOOL_CALL_REASON : stopReason
+          yield { type: 'finish', end: 'done', ...(reason ? { stopReason: reason } : {}) }
           return
         }
         // Protocol guard: a gateway may answer a chat.completions request with
@@ -212,6 +243,7 @@ export async function* parseOpenAiSse(
         if (delta?.usage) {
           yield { type: 'usage', ...delta.usage }
         }
+        if (delta?.finishReason) stopReason = delta.finishReason
         if (delta?.reasoning || delta?.content) {
           yield* emitParts(mixer.push(delta.reasoning, delta.content))
         }
@@ -233,11 +265,9 @@ export async function* parseOpenAiSse(
     }
     yield* flushPending(sawToolCalls ? 'thinking' : 'text')
     if (signal.aborted) return
-    for (const a of acc.values()) {
-      if (a.id && a.name) {
-        yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
-      }
-    }
+    const dropped = yield* emitToolCalls()
+    const reason = dropped ? INCOMPLETE_TOOL_CALL_REASON : stopReason
+    yield { type: 'finish', end: 'eof', ...(reason ? { stopReason: reason } : {}) }
   } finally {
     releaseReader(reader)
   }

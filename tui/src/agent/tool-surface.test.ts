@@ -31,6 +31,15 @@ describe('RunToolSurface', () => {
     expect(s.toOpenAiTools().map((t) => t.function.name)).toContain('plugin::x')
   })
 
+  it('carries the usage note on the wire alongside the description', () => {
+    const reg = new ToolRegistry()
+    reg.register({ ...builtin, description: 'what it is', usage: 'when to use it' }, handler)
+    const shell = new RunToolSurface(reg)
+      .toOpenAiTools()
+      .find((t) => t.function.name === 'shell::exec')
+    expect(shell?.function.description).toBe('what it is\n\n用法：when to use it')
+  })
+
   it('disables and re-enables tools', () => {
     const reg = new ToolRegistry()
     reg.register(builtin, handler)
@@ -50,6 +59,73 @@ describe('RunToolSurface', () => {
     expect(s.statusSnapshot().builtins).toContain('shell::exec')
     expect(s.detailFor('shell::exec')?.name).toBe('shell::exec')
     expect(s.searchBriefs('shell')[0]?.name).toBe('shell::exec')
+  })
+})
+
+describe('on-demand built-ins (desktop packs)', () => {
+  /** Everything except the loop primitive is on demand in this fixture. */
+  const onlyShellAlways = { isOnDemand: (name: string) => name !== 'shell::exec' }
+  const calc: ToolDefinition = {
+    name: 'misc::calc',
+    description: '两个数的四则运算：a op b',
+    inputSchema: { type: 'object', properties: { a: { type: 'number' } } },
+    source: 'builtin',
+    category: 'misc',
+  }
+
+  function surfaceWithCalc(): RunToolSurface {
+    const reg = new ToolRegistry()
+    reg.register(builtin, handler)
+    reg.register(calc, handler)
+    return new RunToolSurface(reg, undefined, undefined, onlyShellAlways)
+  }
+
+  it('keeps an on-demand tool out of tools[] until it is loaded', () => {
+    const s = surfaceWithCalc()
+    expect(s.toOpenAiTools().map((t) => t.function.name)).toContain('shell::exec')
+    expect(s.toOpenAiTools().map((t) => t.function.name)).not.toContain('misc::calc')
+    expect(s.isOnDemandUnloaded('misc::calc')).toBe(true)
+  })
+
+  it('searches briefs, loads the schema, and then offers it like a built-in', () => {
+    const s = surfaceWithCalc()
+    const briefs = s.onDemandBriefs('calc')
+    expect(briefs).toEqual([{ name: 'misc::calc', brief: expect.stringContaining('四则') }])
+    // Already-admitted tools are not search results: the model can see them.
+    expect(s.onDemandBriefs('shell')).toEqual([])
+
+    const { loaded, skipped } = s.onDemandDefinitions(['misc-calc'])
+    expect(skipped).toEqual([])
+    expect(loaded.map((d) => d.name)).toEqual(['misc::calc'])
+    expect(s.toOpenAiTools().map((t) => t.function.name)).toContain('misc::calc')
+    expect(s.isOnDemandUnloaded('misc::calc')).toBe(false)
+    expect(s.admittedNames()).toContain('misc::calc')
+  })
+
+  it('explains a core tool instead of "loading" it', () => {
+    const s = surfaceWithCalc()
+    const { loaded, skipped } = s.onDemandDefinitions(['shell::exec', 'nope::x'])
+    expect(loaded).toEqual([])
+    expect(skipped.map((x) => x.name)).toEqual(['shell::exec', 'nope::x'])
+    expect(skipped[0]?.reason).toContain('already available')
+  })
+
+  it('resolves the same loose spellings the executor resolves', () => {
+    const s = surfaceWithCalc()
+    expect(s.hasRegistered('misc-calc')).toBe(true)
+    expect(s.hasRegistered('misc::calc')).toBe(true)
+    expect(s.hasRegistered('other::tool')).toBe(false)
+  })
+
+  it('keeps a disabled or module-gated tool out of both search and load', () => {
+    const reg = new ToolRegistry()
+    reg.register(calc, handler)
+    const gatedOff = { offers: () => false }
+    const s = new RunToolSurface(reg, undefined, gatedOff, onlyShellAlways)
+    expect(s.onDemandBriefs('calc')).toEqual([])
+    expect(s.onDemandDefinitions(['misc::calc']).skipped[0]?.reason).toContain(
+      'module is switched off',
+    )
   })
 })
 

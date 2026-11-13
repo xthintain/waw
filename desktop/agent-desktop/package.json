@@ -12,7 +12,10 @@
     "tui-host": "pnpm --dir ../../tui host",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "node scripts/check-bdy-core.mjs && tauri build"
+    "tauri:build": "node scripts/check-bdy-core.mjs && tauri build",
+    "tauri:build:bin": "node scripts/check-bdy-core.mjs && tauri build --no-bundle",
+    "pack:tui-host": "node scripts/pack-tui-host.mjs",
+    "install:extras": "node scripts/install-extras.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.3",

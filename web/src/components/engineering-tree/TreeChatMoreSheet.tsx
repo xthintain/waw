@@ -18,6 +18,7 @@ import {
   settingsApi,
 } from '../../services/api'
 import type { ChatRunStatus } from '../../components/chat/ChatStatusBar'
+import { formatRunDuration } from '../../lib/chat-run-clock'
 import { ModelsHub } from '../models/ModelsHub'
 import { SelectMenu } from '../ui/SelectMenu'
 
@@ -27,15 +28,6 @@ function formatTokenCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
   if (n >= 1000) return `${Math.round(n / 1000)}k`
   return String(n)
-}
-
-function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`
-  const s = ms / 1000
-  if (s < 60) return `${s.toFixed(1)}s`
-  const m = Math.floor(s / 60)
-  const rest = Math.round(s % 60)
-  return `${m}:${String(rest).padStart(2, '0')}`
 }
 
 export function TreeChatMoreSheet({
@@ -252,7 +244,7 @@ export function TreeChatMoreSheet({
                       {formatTokenCount(runStatus.limitTokens)}
                       {runStatus.compressed ? ' · 已压缩' : ''}
                       {runStatus.compressing ? ' · 压缩中' : ''}
-                      {runStatus.running ? ` · 本轮 ${formatDuration(runStatus.elapsedMs)}` : ''}
+                      {runStatus.running ? ` · 本轮 ${formatRunDuration(runStatus.elapsedMs)}` : ''}
                     </p>
                   </>
                 ) : (

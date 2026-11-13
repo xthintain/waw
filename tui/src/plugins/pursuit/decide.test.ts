@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildGoalAuditPrompt,
+  buildGoalClarifyPrompt,
   buildPlanContinuationPrompt,
   currentMustTodo,
   decidePursuit,
@@ -8,7 +9,9 @@ import {
   MAX_PLAN_ITERATIONS,
   mustCompleteAllDone,
 } from './decide.js'
-import type { Goal, Plan, PlanTodo } from '../plan-goal/store.js'
+import { MAX_CLOSE_REMINDERS } from '@waw/plan-core'
+import type { Goal } from '../goal/store.js'
+import type { Plan, PlanTodo } from '../plan/store.js'
 import { PLAN_TOOL_NAMES } from '../plan/tools.js'
 
 const NOW = '2026-10-27T00:00:00.000Z'
@@ -106,6 +109,14 @@ describe('goal pursuit', () => {
     }
   })
 
+  it('keeps the human channel in the parent, never the subagent', () => {
+    const prompt = buildGoalClarifyPrompt('把事情做完')
+    // misc::ask_human is disabled in a nested run, so ordering the subagent to
+    // ask the user made the delegated clarify step impossible.
+    expect(prompt).toContain('misc::ask_human 在子代理中不可用')
+    expect(prompt).toContain('由你在主对话调用 misc::ask_human')
+  })
+
   it('does not pursue a goal that is not active', () => {
     for (const status of ['clarifying', 'awaiting_confirm', 'paused', 'complete'] as const) {
       const step = decidePursuit({
@@ -174,12 +185,36 @@ describe('plan pursuit', () => {
     for (const name of named) expect(PLAN_TOOL_NAMES).toContain(name)
   })
 
-  it('stops when every must-complete item is closed', () => {
+  it('asks for the explicit close when every must-complete item is closed', () => {
+    // Closing the last item does not end the plan: the plan stays active until
+    // `cmd::plan::update status=done`, so the loop's remaining step is to say so.
     const step = decidePursuit({
       goal: null,
       plan: plan([todo('a', 1, 'completed')]),
       iteration: 0,
-      roundToolCalls: 1,
+      roundToolCalls: 0,
+    })
+    expect(step.kind).toBe('plan_close')
+    if (step.kind !== 'plan_close') return
+    expect(step.prompt).toContain('cmd::plan::update')
+    expect(step.prompt).toContain('Progress: 1/1')
+  })
+
+  it('stops reminding once the close reminder cap is spent', () => {
+    for (let iteration = 0; iteration < MAX_CLOSE_REMINDERS; iteration++) {
+      const step = decidePursuit({
+        goal: null,
+        plan: plan([todo('a', 1, 'completed')]),
+        iteration,
+        roundToolCalls: 0,
+      })
+      expect(step.kind).toBe('plan_close')
+    }
+    const step = decidePursuit({
+      goal: null,
+      plan: plan([todo('a', 1, 'completed')]),
+      iteration: MAX_CLOSE_REMINDERS,
+      roundToolCalls: 0,
     })
     expect(step.kind).toBe('stop')
   })
@@ -196,12 +231,24 @@ describe('plan pursuit', () => {
     }
   })
 
-  it('keeps nudging a working model, but not an idle one after the first round', () => {
+  it('corrects one prose-only round, then stops on a second', () => {
     const p = plan([todo('a', 1)])
     const working = decidePursuit({ goal: null, plan: p, iteration: 3, roundToolCalls: 2 })
     expect(working.kind).toBe('plan')
-    const idle = decidePursuit({ goal: null, plan: p, iteration: 3, roundToolCalls: 0 })
+    const retry = decidePursuit({ goal: null, plan: p, iteration: 3, roundToolCalls: 0 })
+    expect(retry.kind).toBe('plan')
+    expect(retry.kind === 'plan' && retry.retry).toBe(true)
+    expect(retry.kind === 'plan' && retry.prompt).toContain('MUST emit a tool call')
+    const idle = decidePursuit({
+      goal: null,
+      plan: p,
+      iteration: 3,
+      roundToolCalls: 0,
+      idleRetries: 1,
+    })
     expect(idle.kind).toBe('stop')
+    // A silent stop with the plan still open is indistinguishable from a crash.
+    expect(idle.kind === 'stop' && idle.notice).toContain('仍在进行')
   })
 
   it('stops at the iteration ceiling', () => {

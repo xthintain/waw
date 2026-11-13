@@ -35,6 +35,7 @@ import type { BundledPlugin } from '../../plugin/bundled.js'
 import type { ToolDefinition } from '../../agent/types.js'
 import { jsonResult } from '../../agent/tools/_result.js'
 import { RemoteAgentHub, type RemoteResponse } from '../../remote/hub.js'
+import { remoteToolRouting, type RemoteToolRouting } from '../../agent/remote/routing.js'
 
 const REMOTE_MODULE_ID = 'remote'
 const DAEMON_TOOL = 'misc::remote_agent_daemon'
@@ -64,6 +65,15 @@ const daemonTool: ToolDefinition = {
 
 export interface RemoteModuleApi {
   hub: RemoteAgentHub
+  /**
+   * Where workspace-scoped tools go when the conversation is remote-bound.
+   *
+   * The desktop shell's bridge plugin installs the SSH transport here. Exposing
+   * it through the module (rather than a new global) means switching the remote
+   * module off also takes the transport away, and the kernel can tell the model
+   * which tools are actually available instead of advertising dead ones.
+   */
+  routing: RemoteToolRouting
 }
 
 export const remotePlugin: BundledPlugin = {
@@ -80,7 +90,7 @@ export const remotePlugin: BundledPlugin = {
         : '远端 Go agent 控制面的 hub 实现；终端模式没有 HTTP 接入面，因此不向模型提供 misc::remote_agent_daemon。',
       ...(desktop ? { owns: { tools: [DAEMON_TOOL] } } : {}),
       // The desktop host's `/remote/agents/*` routes read the hub from here.
-      api: { hub } satisfies RemoteModuleApi,
+      api: { hub, routing: remoteToolRouting } satisfies RemoteModuleApi,
     })
 
     if (desktop) {
@@ -122,6 +132,10 @@ export const remotePlugin: BundledPlugin = {
 
     return () => {
       host.tools.unregister(DAEMON_TOOL)
+      // The SSH transport is installed by the desktop bridge plugin into this
+      // module; switching the module off must take it away too, or a disabled
+      // remote module would keep routing tools.
+      remoteToolRouting.install(null)
       hub.dispose()
     }
   },

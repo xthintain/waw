@@ -142,22 +142,68 @@
 }
 
 .parallel-inline-card {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+  position: relative;
   width: 100%;
-  padding: 10px 12px 10px 14px;
   border: 1px solid var(--border, #e3e3ea);
   border-left: 3px solid var(--accent, #5b6cff);
   border-radius: 10px;
   background: var(--surface, #fff);
-  text-align: left;
-  cursor: pointer;
   box-sizing: border-box;
 }
 
 .parallel-inline-card:hover {
   border-color: color-mix(in srgb, var(--accent, #5b6cff) 40%, var(--border, #e3e3ea));
+}
+
+.parallel-inline-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  /* Right padding leaves room for the close button over the head row. */
+  padding: 10px 32px 10px 14px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.parallel-inline-main:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent, #5b6cff) 55%, transparent);
+  outline-offset: -2px;
+}
+
+.parallel-inline-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted, #6b6b76);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.parallel-inline-close:hover {
+  background: var(--surface-muted, #f1f1f6);
+  color: var(--fg, #23232b);
+}
+
+.parallel-inline-close:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent, #5b6cff) 55%, transparent);
+  outline-offset: 1px;
 }
 
 .parallel-inline-card[data-status='failed'],

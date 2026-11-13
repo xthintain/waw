@@ -7,23 +7,34 @@
  */
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { buildTemplateTodos, inferPlanKind, type TemplateRow } from '@waw/plan-core'
+
+/**
+ * Templates and the kind inference now live in `@waw/plan-core`; re-exported so
+ * the service remains the one import site callers already use.
+ */
+export {
+  DEEP_ROWS,
+  PLAIN_FEATURE_TEMPLATE,
+  PLAN_TEMPLATES,
+  QUICK_TEMPLATE,
+  inferPlanKind,
+  templateFor,
+} from '@waw/plan-core'
 import {
   PLAN_OBJECTIVE_MAX,
   readPlan,
-  sessionKey,
   writePlan,
   type Plan,
   type PlanKind,
-  type PlanStage,
   type PlanStatus,
-  type PlanTodo,
   type PlanWeight,
-} from '../plan-goal/store.js'
+} from './store.js'
+import { sessionKey } from '../session-file.js'
 import {
   addTodo,
   deleteTodo,
   setPlanStatus,
-  slugify,
   updateTodo,
   type AddTodoInput,
   type PlanMutation,
@@ -54,133 +65,51 @@ export interface PlanService {
   clear(sessionId?: string): Promise<PlanServiceResult>
 }
 
-/**
- * The starting plan for each kind, ordered locate → implement → verify.
- *
- * The stage is carried on the row, not inferred at read time, because a row's
- * title may be rewritten (`update_todo` takes a title) while the step it stands
- * for stays the same. `STAGE_BY_SCAFFOLD` in `stages.ts` is the fallback for
- * todos that have no stage at all.
- */
-export const PLAN_TEMPLATES: Record<
-  PlanKind,
-  Array<{ scaffoldStep: string; title: string; stage: PlanStage }>
-> = {
-  project: [
-    { scaffoldStep: 'gather-requirements', title: '采集主题与必须询问项', stage: 'locate' },
-    { scaffoldStep: 'freeze-decisions', title: '固化技术决策（门槛 Q71–Q74）', stage: 'locate' },
-    {
-      scaffoldStep: 'write-principles',
-      title: '写 docs/project-principles.md',
-      stage: 'implement',
-    },
-    { scaffoldStep: 'scaffold-dirs', title: '初始化目录与工程配置', stage: 'implement' },
-    { scaffoldStep: 'logging-baseline', title: '日志 / request id 骨架就位', stage: 'implement' },
-    { scaffoldStep: 'verify', title: '跑通最小闭环并记录验证', stage: 'verify' },
-  ],
-  // spec-kit driven: each step names an artifact to write and the book that
-  // explains the step. `stages.ts` maps the scaffold step to that book, so the
-  // model reads one method at a time instead of a wall of planning rules.
-  feature: [
-    { scaffoldStep: 'specify', title: '写规格：用户故事、FR/SC、验收场景', stage: 'locate' },
-    { scaffoldStep: 'clarify', title: '消歧：≤3 个问题一次问全并记录', stage: 'locate' },
-    { scaffoldStep: 'spec-plan', title: '技术计划：上下文、原则检查、影响面', stage: 'locate' },
-    { scaffoldStep: 'spec-tasks', title: '任务拆分：T###、[P]、按用户故事', stage: 'locate' },
-    { scaffoldStep: 'spec-analyze', title: '一致性分析：覆盖、重复、歧义', stage: 'locate' },
-    { scaffoldStep: 'spec-implement', title: '按 tasks.md 逐项实现并勾选', stage: 'implement' },
-    { scaffoldStep: 'spec-verify', title: '验收对照 SC + 勾 checklist', stage: 'verify' },
-  ],
-  problem: [
-    { scaffoldStep: 'reproduce', title: '稳定复现与现象记录', stage: 'locate' },
-    { scaffoldStep: 'hypothesize', title: '假设与排除顺序', stage: 'locate' },
-    { scaffoldStep: 'evidence', title: '收集证据（日志/代码路径）', stage: 'locate' },
-    { scaffoldStep: 'fix', title: '最小修复', stage: 'implement' },
-    { scaffoldStep: 'regression', title: '回归验证', stage: 'verify' },
-    { scaffoldStep: 'postmortem', title: '简要复盘', stage: 'verify' },
-  ],
+export interface PlanServiceOptions {
+  /**
+   * Rows a capability module contributes for a FEATURE plan, or `null` for the
+   * plain template. Read at CREATE time: the rows become part of the plan, so
+   * switching the capability later changes only what NEW plans are built from.
+   *
+   * It receives the conversation because the contributor's answer is per
+   * session — the spec tools only work on a local workspace, so a remote-bound
+   * session gets the plain template even while the module is on.
+   *
+   * Absent means `null`: plan mode must not name a capability's tools unless
+   * that capability says it is here.
+   */
+  featureSteps?: (sessionId?: string) => readonly TemplateRow[] | null | undefined
 }
 
-export function inferPlanKind(objective: string): PlanKind {
-  const o = objective.toLowerCase()
-  if (/bug|fix|报错|故障|排障|reproduce|error/.test(o)) return 'problem'
-  if (/新项目|从零|scaffold|初始化项目|create project|新建/.test(o)) return 'project'
-  return 'feature'
-}
-
-type TemplateRow = { scaffoldStep: string; title: string; stage: PlanStage }
-
-/**
- * The whole plan for a small, reversible change: decide what "done" means, make
- * the change, prove it. No spec-kit, no artifact documents, no template rows
- * that do not apply.
- */
-export const QUICK_TEMPLATE: TemplateRow[] = [
-  { scaffoldStep: 'frame', title: '定形：范围、落点与验收证据', stage: 'locate' },
-  { scaffoldStep: 'change', title: '实施最小改动，改完立刻验证', stage: 'implement' },
-  { scaffoldStep: 'verify', title: '用真实入口复核并留下证据', stage: 'verify' },
-]
-
-/**
- * Rows a deep plan adds to the kind template.
- *
- * `blast-radius` goes after the last locate row (impact is decided before any
- * code); observability goes after the last implement row; rollback goes just
- * before the last verify row. Each stays inside its stage, so the plan still
- * moves strictly locate → implement → verify.
- */
-export const DEEP_ROWS = {
-  blastRadius: {
-    scaffoldStep: 'blast-radius',
-    title: '影响面：调用方、协议、数据与发布路径',
-    stage: 'locate',
-  },
-  observability: {
-    scaffoldStep: 'observability',
-    title: '观测：上线后看哪些日志/指标，怎样算成功',
-    stage: 'implement',
-  },
-  rollback: {
-    scaffoldStep: 'rollback',
-    title: '回滚/降级：触发条件、步骤与验证',
-    stage: 'verify',
-  },
-} satisfies Record<string, TemplateRow>
-
-function templateFor(kind: PlanKind, weight: PlanWeight): TemplateRow[] {
-  if (weight === 'quick') return QUICK_TEMPLATE.map((row) => ({ ...row }))
-  const rows = PLAN_TEMPLATES[kind].map((row) => ({ ...row }))
-  if (weight !== 'deep') return rows
-  const lastLocate = rows.map((row) => row.stage).lastIndexOf('locate')
-  rows.splice(lastLocate + 1, 0, { ...DEEP_ROWS.blastRadius })
-  // Observability is implementation work: decide what proves it works in the
-  // real environment before verification starts. Rollback is the last thing
-  // before final acceptance. Keeping each insert inside its stage means the
-  // plan still moves strictly locate → implement → verify.
-  const lastImplement = rows.map((row) => row.stage).lastIndexOf('implement')
-  rows.splice(lastImplement + 1, 0, { ...DEEP_ROWS.observability })
-  const lastVerify = rows.map((row) => row.stage).lastIndexOf('verify')
-  rows.splice(lastVerify, 0, { ...DEEP_ROWS.rollback })
-  return rows
-}
-
-function buildTodos(kind: PlanKind, weight: PlanWeight): PlanTodo[] {
-  return templateFor(kind, weight).map((row, index) => {
-    const order = index + 1
-    return {
-      id: `t${order}`,
-      order,
-      title: row.title,
-      mustComplete: true,
-      status: index === 0 ? 'in_progress' : 'pending',
-      scaffoldStep: row.scaffoldStep,
-      detailAnchor: slugify(`${order}-${row.title}`),
-      stage: row.stage,
-    }
-  })
-}
-
-export function createPlanService(workspaceRoot: string, onChange?: PlanChange): PlanService {
+export function createPlanService(
+  workspaceRoot: string,
+  onChange?: PlanChange,
+  options: PlanServiceOptions = {},
+): PlanService {
   const read = (sessionId?: string): Promise<Plan | null> => readPlan(workspaceRoot, sessionId)
+
+  /**
+   * Mutations read, then await the disk, then write. Two callers in that window
+   * (the desktop route and a model tool call in the same run) both start from
+   * the same plan and the later write erases the earlier one — a completed todo
+   * silently flips back. One queue per session keeps the whole read→write span
+   * exclusive without making different sessions wait on each other.
+   */
+  const queues = new Map<string, Promise<void>>()
+  function serialized<T>(sessionId: string | undefined, run: () => Promise<T>): Promise<T> {
+    const key = sessionKey(sessionId)
+    const previous = queues.get(key) ?? Promise.resolve()
+    const next = previous.then(run, run)
+    const tail = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    queues.set(key, tail)
+    void tail.then(() => {
+      if (queues.get(key) === tail) queues.delete(key)
+    })
+    return next
+  }
 
   const commit = async (plan: Plan, sessionId?: string): Promise<PlanServiceResult> => {
     await writePlan(workspaceRoot, plan)
@@ -204,46 +133,54 @@ export function createPlanService(workspaceRoot: string, onChange?: PlanChange):
 
   return {
     read,
-    async create(input, sessionId) {
-      const objective = input.objective.trim()
-      if (!objective) return { ok: false, error: 'plan objective must not be empty' }
-      if (objective.length > PLAN_OBJECTIVE_MAX) {
-        return {
-          ok: false,
-          error: `plan objective must be at most ${PLAN_OBJECTIVE_MAX} characters`,
+    create(input, sessionId) {
+      return serialized(sessionId, async (): Promise<PlanServiceResult> => {
+        const objective = input.objective.trim()
+        if (!objective) return { ok: false, error: 'plan objective must not be empty' }
+        if (objective.length > PLAN_OBJECTIVE_MAX) {
+          return {
+            ok: false,
+            error: `plan objective must be at most ${PLAN_OBJECTIVE_MAX} characters`,
+          }
         }
-      }
-      const kind = input.kind ?? inferPlanKind(objective)
-      const weight = input.weight ?? 'standard'
-      const title = input.title?.trim() || objective.slice(0, 80)
-      const id = randomUUID().replace(/-/g, '').slice(0, 16)
-      const now = new Date().toISOString()
-      const plan: Plan = {
-        id,
-        sessionId: sessionKey(sessionId),
-        kind,
-        weight,
-        title,
-        objective,
-        status: 'active',
-        todos: buildTodos(kind, weight),
-        planDir: join('.waw', 'plans', id),
-        createdAt: now,
-        updatedAt: now,
-      }
-      return commit(plan, sessionId)
+        const kind = input.kind ?? inferPlanKind(objective)
+        const weight = input.weight ?? 'standard'
+        const title = input.title?.trim() || objective.slice(0, 80)
+        const id = randomUUID().replace(/-/g, '').slice(0, 16)
+        const now = new Date().toISOString()
+        const plan: Plan = {
+          id,
+          sessionId: sessionKey(sessionId),
+          kind,
+          weight,
+          title,
+          objective,
+          status: 'active',
+          todos: buildTemplateTodos(kind, weight, options.featureSteps?.(sessionId)),
+          planDir: join('.waw', 'plans', id),
+          createdAt: now,
+          updatedAt: now,
+        }
+        return commit(plan, sessionId)
+      })
     },
-    addTodo: (input, sessionId) => mutate((plan) => addTodo(plan, input), sessionId),
-    updateTodo: (input, sessionId) => mutate((plan) => updateTodo(plan, input), sessionId),
-    deleteTodo: (todoId, sessionId) => mutate((plan) => deleteTodo(plan, todoId), sessionId),
-    setStatus: (status, sessionId) => mutate((plan) => setPlanStatus(plan, status), sessionId),
-    async clear(sessionId) {
-      const plan = await read(sessionId)
-      if (!plan) return { ok: true, plan: null }
-      const cleared = { ...plan, status: 'cleared' as PlanStatus }
-      await writePlan(workspaceRoot, cleared)
-      onChange?.(null, sessionId)
-      return { ok: true, plan: null }
+    addTodo: (input, sessionId) =>
+      serialized(sessionId, () => mutate((plan) => addTodo(plan, input), sessionId)),
+    updateTodo: (input, sessionId) =>
+      serialized(sessionId, () => mutate((plan) => updateTodo(plan, input), sessionId)),
+    deleteTodo: (todoId, sessionId) =>
+      serialized(sessionId, () => mutate((plan) => deleteTodo(plan, todoId), sessionId)),
+    setStatus: (status, sessionId) =>
+      serialized(sessionId, () => mutate((plan) => setPlanStatus(plan, status), sessionId)),
+    clear(sessionId) {
+      return serialized(sessionId, async (): Promise<PlanServiceResult> => {
+        const plan = await read(sessionId)
+        if (!plan) return { ok: true, plan: null }
+        const cleared = { ...plan, status: 'cleared' as PlanStatus }
+        await writePlan(workspaceRoot, cleared)
+        onChange?.(null, sessionId)
+        return { ok: true, plan: null }
+      })
     },
   }
 }

@@ -60,6 +60,8 @@ describe('PlanPanel', () => {
     // 默认折叠态：标题为「TODO 清单」，进度一行可见
     expect(screen.getByText(/TODO 清单 · 加 Plan 面板/)).toBeTruthy()
     expect(screen.getByText(/进度 0\/1/)).toBeTruthy()
+    // 旧计划没有 weight：按 standard 展示，与 TUI 的缺省一致。
+    expect(screen.getByText(/feature\/standard/)).toBeTruthy()
     // 点击标题展开
     fireEvent.click(screen.getByText(/TODO 清单 · 加 Plan 面板/))
     expect(screen.getByText(/1\. 明确范围/)).toBeTruthy()

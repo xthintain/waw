@@ -53,6 +53,33 @@ export function localWorkspace(root: string): LocalWorkspace {
   return { kind: 'local', root }
 }
 
+/**
+ * A host uses this to mirror the map into durable storage. It is installed by
+ * the HTTP host (meta.sqlite) and absent in the CLI/tests, where the map is
+ * process-local by design.
+ */
+type PersistBinding = (sessionId: string, next: ActiveWorkspace | null) => void
+let persistBinding: PersistBinding | null = null
+
+export function setWorkspacePersister(handler: PersistBinding | null): void {
+  persistBinding = handler
+}
+
+/** Replace the whole map (host boot: bindings outlive a host restart). */
+export function hydrateSessionWorkspaces(
+  rows: Iterable<{ sessionId: string; binding: ActiveWorkspace }>,
+): number {
+  const map = store()
+  let loaded = 0
+  for (const row of rows) {
+    const binding = valid(row.binding)
+    if (!binding || !row.sessionId) continue
+    map[row.sessionId] = binding
+    loaded += 1
+  }
+  return loaded
+}
+
 /** Bind (or clear) the workspace of ONE conversation. */
 export function setSessionWorkspace(
   sessionId: string | null | undefined,
@@ -62,9 +89,12 @@ export function setSessionWorkspace(
   const key = sessionWorkspaceKey(sessionId)
   if (!next) {
     delete map[key]
-    return
+  } else {
+    map[key] = next
   }
-  map[key] = next
+  // The process-default bucket ('') is not a conversation, so there is nothing
+  // in the meta table for it.
+  if (key) persistBinding?.(key, next)
 }
 
 function valid(value: unknown): ActiveWorkspace | null {

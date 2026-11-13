@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { loadConfig, resolveConfigDir } from './index.js'
+import { loadConfig, resolveConfigDir, resolveWorkspaceRoot } from './index.js'
 import { tmpdir } from 'node:os'
-import { writeFileSync, mkdirSync } from 'node:fs'
+import { writeFileSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 
 describe('loadConfig', () => {
@@ -91,5 +91,39 @@ describe('loadConfig', () => {
   it('resolves configDir from TUI_CONFIG_DIR', () => {
     expect(resolveConfigDir({ TUI_CONFIG_DIR: 'D:/cfg' })).toBe('D:/cfg')
     expect(resolveConfigDir({})).toContain('.waw')
+  })
+})
+
+describe('workspace root', () => {
+  it('honours WAW_WS_ROOT above everything', () => {
+    expect(resolveWorkspaceRoot({ WAW_WS_ROOT: '/srv/ws' }, '/cfg')).toBe('/srv/ws')
+  })
+
+  it('keeps an installed bundle’s state beside the config, not inside the bundle', () => {
+    // The bundle is replaced wholesale on every update; its `.waw` died with it,
+    // which is why a plan written before an update vanished. A bundle announces
+    // itself with `host-bundle.json`; anything else (a checkout, the repo's tui/)
+    // still uses cwd.
+    const original = process.cwd()
+    const built = mkdtempSync(join(tmpdir(), 'waw-bundle-'))
+    try {
+      process.chdir(built)
+      writeFileSync(join(built, 'host-bundle.json'), '{}')
+      expect(resolveWorkspaceRoot({}, '/cfg')).toBe('/cfg/workspace')
+      expect(resolveWorkspaceRoot({ WAW_WS_ROOT: '/srv/ws' }, '/cfg')).toBe('/srv/ws')
+    } finally {
+      process.chdir(original)
+    }
+  })
+
+  it('uses cwd outside a bundle', () => {
+    const original = process.cwd()
+    const plain = mkdtempSync(join(tmpdir(), 'waw-plain-'))
+    try {
+      process.chdir(plain)
+      expect(resolveWorkspaceRoot({}, '/cfg')).toBe(plain)
+    } finally {
+      process.chdir(original)
+    }
   })
 })

@@ -2,7 +2,7 @@ import type { WorkflowPrompt, WorkflowRunStatus, WorkflowSandboxMode } from '@de
 import type { AgentRunner } from '@desktop/agent/agent-runner'
 import type { ConversationMemory } from '@desktop/session/conversation-memory'
 import type { ToolExecutor } from '@desktop/tool/tool-executor'
-import type { ToolRegistry } from '@desktop/tool/tool-registry'
+import type { ToolRegistry } from '@desktop/shared/tools/tool-registry'
 import { rootLogger } from '@desktop/shared/logger'
 import { resolveNodeInputs, collectUpstreamIds, type NodeOutputs } from '../graph/types'
 import { getNodeExecutor } from '../nodes/registry'

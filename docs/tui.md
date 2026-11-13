@@ -12,6 +12,16 @@
 
 `App`（`tui/src/app.tsx`）只订阅一次 `feed.subscribe(e => mapAgentEvent(e, dispatch, host))`；纯映射器 `mapAgentEvent`（`tui/src/feed/mapper.ts`）把每个事件转为 reducer 动作或 `PluginHost` 调用，因此**插件生态由内核事件驱动**（`defect` 经 `pluginMount` 挂载为顶栏小部件 / 右 dock 面板 / overlay，无硬编码 `registerDefect` 路径）。HITL 亦经事件接线：`hitl` → reducer `setHitl` → 渲染 `HitlPrompt`；提交栏拦截 pending HITL，经 `feed.respond(id, answer)` 回传，`hitlDone` 清空。
 
+## 回合结束语义（原生流终止信号）
+
+run 何时结束只看 provider 自己的协议终止符，**不让模型输出任何自报标记**（2026-11 起撤销旧 `{"$waw":"turn_end"}` 契约，见 `docs/project-principles.md` 四之十一）：
+
+- 三家 wire 都在流末尾产出一个 `finish` item（`@waw/llm-compat`）：Anthropic `message_stop` + `stop_reason`、OpenAI chat `[DONE]` + `finish_reason`、OpenAI Responses `response.completed/incomplete` + `status`。连接在终止符前断掉时 `end: 'eof'`。
+- `classifyLlmFinish(finish, { sawToolCalls })` 把方言归一成四种动作：`end`（模型主动结束）、`tool_use`（执行工具）、`truncated`（`max_tokens`/`length`/`max_output_tokens`）、`paused`（Anthropic `pause_turn`）、`blocked`（拒答/内容过滤）、`broken`（`eof`）。
+- runner 策略：`end`/`blocked` → 结束；`tool_use` → 执行工具；`truncated`/`paused`/`broken` → 注入一条普通「从中断处继续」的 user 消息再跑一轮，连续上限 `MAX_STREAM_RESUMES = 3`（工具轮后归零）。没有 `finish` item 的网关按 `end` 处理，避免重试风暴。
+- 运行日志 `turn.reason` 相应记为 `end_turn` / `truncated` / `paused` / `stream_broken` / `blocked` / `no_tool_calls`（最后者是网关未发终止项时的兜底）。**`end_turn` 一律表示模型自己结束了这一轮**：它不区分「任务完成」和「做到一半停手」，后者只能靠计划/目标是否活跃（pursuit）继续推进。
+- 旧会话里残留的 `<waw:protocol>` 催促消息在加载时由 `stripLegacyTurnEndPrompts` 清掉，避免模型读到旧协议后重新写出标记。
+
 ## 快速开始
 
 ```bash
@@ -135,8 +145,9 @@ waw-tui
 
 ## 会话历史（本地 JSONL）
 
-- 落盘位置 `<configDir>/sessions/<id>.jsonl`（`configDir` 默认 `~/.waw/tui`）：首行 meta（标题/时间/工作区根/会话配置），其后 `{m}` 消息行与 `{b}` 块行。
+- 落盘位置 `<configDir>/sessions/<id>.jsonl`（`configDir` 默认 `~/.waw/tui`）：首行 meta（标题/时间/工作区根/会话配置），其后 `{m}` 消息行与 `{b}` 块行；流式中可能多一条末行 `{draft}`（见下）。
 - **崩溃安全**：不只在回合结束写文件——run 一开始先写用户回合（新会话因此立即产生可恢复文件），流式过程中每 3s 与每个工具完成各写一次进度快照；会话写入串行化，避免旧快照晚于新快照落盘把内容截回去。
+- **本轮正文的草稿**：正文块要等本轮的 tool_call 集合确定才提交（文件修改提示/压缩提示要排在正文之前），所以流式中的正文**不在 `blocks` 里**。它作为 `{draft}` 行单独落盘（有正文时检查点缩到 1s），回合提交时清除；进程被杀则留下这条草稿，下次打开（启动 `repairStaleRuns` 或 `feed.session()` 加载）时提升为「已生成的部分回答」正文块 + 一条 `(宿主中断…)` 提示，并作为 assistant 消息进入模型历史（与 web 端 `partialAssistantText` 一致），续跑从断点接着写。草稿刻意不进 `blocks`：运行中重载会话的客户端否则会先画出草稿、回合提交后再看到同一段文字一遍。
 - **每次 LLM 轮次结束全量重写整个文件**（`saveSession`，`encodeLines` 重新编码所有行），中断/退出不丢已完成的轮次。
 - **落盘的是合并后的块，不是原始 delta**：内核的 `blocks` 是**逐 delta 一条**（实时渲染需要，reducer 边画边合并），但快照经 `agent/snapshot.ts` 的 `coalesceBlocks()` 合并后再写盘——否则一次回答会写成几十条块行（实测：764 字曾写成 56 条）。
 - **启动是全新对话**——**刻意不自动恢复**。打开旧转写是主动行为（`/resume`），绝不能是启动副作用：否则 CLI 一开就顶着上一条对话，旧内容会被误当成当前会话。`feed.sessions()` / `feed.session()` 只为 `/resume` 这条路径存在。（注：推倒重建前的旧实现曾 `bootstrap()` 自动恢复最近会话，2026-09-16 按产品决定改为不恢复。）
@@ -201,7 +212,8 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 | 件         | 在哪                                                                               | 管什么                                                                                  |
 | ---------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | 计划任务   | `cmd::plan::create`（`plugins/plan/`），落 `<workspace>/.waw/plans/<session>.json` | `kind` 定走向、`weight` 定量级；每项 todo 带 `stage`：`locate` → `implement` → `verify` |
-| 构建技能书 | `tui/skills/waw-plan-{frame,decompose}/SKILL.md`                                   | 创建前定级定形；创建后把模板裁成可独立验收的 todo                                       |
+| 构建技能书 | `tui/skills/waw-plan-frame/SKILL.md`                                               | 创建前定级定形；创建后把模板裁成可独立验收的 todo                                       |
+| 链路路由   | `packages/plan-core/src/route.ts` 的 `TASK_ROUTES`                                 | 意图 → 链路书；prompt router 逐行渲染，摘要不重复链路                                   |
 | 阶段技能书 | `tui/skills/waw-stage-{locate,implement,verify}/SKILL.md`                          | 该阶段做什么、产出什么、何时问用户、出口条件                                            |
 | 即时推进   | `cmd::plan::update_todo` 的返回摘要 + pursuit 续跑提示                             | 每次返回都带 `currentTodo.stage` 与 `currentTodo.skill`                                 |
 
@@ -218,13 +230,18 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 
 ### 正文版式
 
-正文的组织与语气由 system prompt 里的版式段决定，渲染层不做按风格改写（不碰代码块、路径与日志原文）。
+正文规则分两层，思路是「能判定的动作写进提示词，审美交给版式行」：
 
-- `concise`（默认）：结论先行、3–5 条要点、尽量 ≤15 行。
-- `professional`：结论 / 依据 / 做法 / 风险分层，结论带 `file:line`、命令或指标。
-- `cute`：温和短句、少量语气词，每节最多一个表情；代码与路径保持原样。
+- **结构与证据（固定，不随版式变）**：只作用于最终总结（工具调用之间没有正文）；结论先行；只用两级标题与一层列表；风险、假设与未验证项单列；结论要能被核对——给 `file:line`、命令、日志原文或指标，没验证就写「未验证」。终端不渲染的表格与 ASCII 图由渲染约定禁止。
+- **版式（只管语气与篇幅）**：渲染层不做按风格改写，也不碰代码块、路径与日志原文。
 
-默认值取 `config.json` 的 `outputStyle`（`WAW_OUTPUT_STYLE` 优先；非法值回落到 `concise`）；用户在对话里明确点名版式时覆盖默认值。版式只改变组织与语气，三要素总结、工具纪律与事实准确性不变。
+| 版式              | 规则                                                       |
+| ----------------- | ---------------------------------------------------------- |
+| `concise`（默认） | 第一行给结论、通常不分节、尽量 ≤15 行                      |
+| `professional`    | 结论 / 依据 / 做法 / 风险分层，结论带证据，语气可归档      |
+| `cute`            | 温和短句、少量语气词，每节最多一个表情；代码与路径保持原样 |
+
+默认值取 `config.json` 的 `outputStyle`（`WAW_OUTPUT_STYLE` 优先；非法值回落到 `concise`）；用户在对话里明确点名版式时覆盖默认值。三要素总结、证据要求、工具纪律与事实准确性不因版式改变。
 
 ### 内置技能书
 
@@ -232,8 +249,7 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `waw-tools`           | 工具怎么找、怎么选、怎么调用：内置 vs 外部 vs 技能书的分工                                                                |
 | `waw-plugins`         | 怎么写一个插件或技能书，怎么装、怎么验证（先 `plugin::help` 拿契约）                                                      |
-| `waw-plan-frame`      | 计划构建一：按可逆性与改动面定 `quick/standard/deep`，写清目标、验收证据、落点                                            |
-| `waw-plan-decompose`  | 计划构建二：把模板裁成有序、可独立验收的 todo，按量级控制条数，补齐影响面/观测/回滚                                       |
+| `waw-plan-frame`      | 计划构建（一本）：定级、定形，创建后把模板裁成有序、可独立验收的 todo                                                     |
 | `waw-stage-locate`    | 定位：目标/非目标、验收标准、影响面、证据；本阶段不改实现代码                                                             |
 | `waw-stage-implement` | 实现：入口条件、方案取舍、最小改动、每步可验证                                                                            |
 | `waw-stage-verify`    | 复核：代码审验（diff/边界/分层/lint+test）+ 真实 run 复核                                                                 |
@@ -255,7 +271,9 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 
 阶段书回答「当前 todo 怎么做」，但不回答更前置的问题：**用户这句话属于哪条链路、先做什么、什么算完成**。这一层由 `TASK_CHAIN_ROUTER_RULES`（`agent/system-prompt.ts`，插在 `STAGE_METHOD_RULES` 之前）负责：先判定意图，再决定 `cmd::plan::create` 的 kind/weight 与第一步，并把链路细节交给对应 playbook。
 
-路由器只放约 12 行映射，不抄步骤；8 本 `waw-playbook-*` 按需读取：
+路由表本身在 `@waw/plan-core` 的 `TASK_ROUTES`（`packages/plan-core/src/route.ts`），`tui/src/agent/task-chain-router.ts` 只负责把它渲染成 prompt 行。P4 之前这里是一份手写映射，与 `playbookForPlan(kind, weight)` 并存，两条规则对 onboard / verify-release / observe / orchestrate 给不出同一个答案；现在链路按意图选择，`planRoute(id)` 是唯一查询入口。
+
+路由器只放一行一条映射，不抄步骤；8 本 `waw-playbook-*` 按需读取：
 
 | id                            | 覆盖                                               |
 | ----------------------------- | -------------------------------------------------- |
@@ -269,18 +287,7 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 | `waw-playbook-orchestrate`    | 子代理、后台任务、定时、工作流、浏览器/远端/插件   |
 
 - 8 本追加在 `BUILTIN_SKILL_IDS` **末尾**（阶段书之后），因此不挤占 prompt 索引的 25 本上限；它们由路由器按 id 点名，`skill::read` 仍可读，索引尾部显示「另有 N 个已安装 skill 未列出」。
-- `summaryForModel` 的计划摘要新增 `playbook` 字段（`plugins/plan/playbooks.ts` 按 kind/weight 派生，不落盘、不改协议）：
-
-  | kind/weight      | playbook                   |
-  | ---------------- | -------------------------- |
-  | 任意 quick       | `waw-playbook-deliver`     |
-  | problem/*        | `waw-playbook-diagnose`    |
-  | project/deep     | `waw-playbook-deep-change` |
-  | project/standard | `waw-playbook-build-spec`  |
-  | feature/deep     | `waw-playbook-deep-change` |
-  | feature/standard | `waw-playbook-deliver`     |
-
-  模型在每次 `cmd::plan::*` 返回时都能看到本计划的主链路书，不必记忆映射表；先读 playbook 定路线，再按 `currentTodo.skill` 读当前阶段书。
+- 计划摘要**不带 `playbook` 字段**。`kind`+`weight` 推不出链路（同一 `feature/standard` 可以是新增功能、接手项目或审验），P1 的 `playbookForPlan` 因此与 router 矛盾；摘要改为只给 `kind`/`weight`/`currentTodo.stage`/`currentTodo.skill`，链路在选择时由 router 读一次。这样 TUI 与 agent-service 的摘要字段也完全一致。
 
 ## 规格工作流（spec-kit 移植）
 
@@ -490,14 +497,17 @@ web 工程树一致。
   统一 503 `{available:false}`，桌面隐藏入口，不弹错误。
 - **路由**（`host/bdy/bdy-routes.ts`，**只接受 loopback**——回溯会改用户文件）：
 
-| 端点                                                         | 用途                                               |
-| ------------------------------------------------------------ | -------------------------------------------------- |
-| `GET /tree/nodes?location=`                                  | 节点列表 + `checkoutId`（HEAD 指向的节点）         |
-| `POST /tree/snapshot {location,sessionId,message,parentId?}` | 存一个节点；**不带 `parentId` 即以当前 HEAD 为父** |
-| `POST /tree/restore {location,commitId,projectId?}`          | 文件与对话一起回到该节点                           |
+| 端点                                                         | 用途                                                               |
+| ------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `GET /tree/nodes?location=`                                  | 节点列表 + `checkoutId`（HEAD 指向的节点）                         |
+| `POST /tree/init {location}`                                 | 工程树项目创建：建 `.bdynd/`、git init/导入历史、装 hook、首份备份 |
+| `POST /tree/snapshot {location,sessionId,message,parentId?}` | 存一个节点；**不带 `parentId` 即以当前 HEAD 为父**                 |
+| `POST /tree/restore {location,commitId,projectId?}`          | 文件与对话一起回到该节点                                           |
 
-- **不调 `tree.init` / `tree.switch`**：`tree.init` 会导入 git 历史并在 `.git/hooks` 装 post-commit
-  钩子；首版只要本地快照，`tree.snapshot` 自己惰性建 `.bdynd/`。回溯走
+- **`tree.init` 只由「工程树项目」创建流程调用**（`POST /tree/init`）：普通本地项目仍不碰
+  `tree.init` / `tree.switch`，`tree.snapshot` 自己惰性建 `.bdynd/`。工程树创建会导入已有 Git
+  历史、在 `.git/hooks` 装 post-commit 钩子，并把首份 branch-tip 备份排进网盘待传队列（未登录时
+  留在本地，登录后续传）；重复 init 是 resume，不会二次整备。回溯走
   `restore.prepare → 写会话 → restore.commit → restore.recover`，与 web 同一套 saga。列表只展示
   native 节点（git 历史节点被过滤）。
 - **一个节点一份对话**：快照把会话 blob 写进节点，同时在 `<configDir>/tree-sessions.json` 记
@@ -621,7 +631,6 @@ RPC 在 `cmd/bdy-core/main.go` 的 switch 里：`netdisk.projects / bind / pull 
 | `WAW_TUI_HOST_PORT`          | `pnpm --filter @waw/tui host` 的端口                                             | `5191`               |
 | `WAW_SHELL_EXECUTABLE`       | 指定 shell：名字（`pwsh`/`cmd`/`bash`/`sh`/`zsh`）或绝对路径；**两个平台都生效** | 平台默认             |
 | `WAW_PWSH_PATH`              | 仅 Windows：指定 pwsh 可执行路径（排空 PATH 依赖场景）                           | PATH 解析            |
-| `WAW_TURN_END_*`             | 结束契约标记（`_TAG`/`_JSON`/`_SIG`），由 `lib/turn-end.ts` 读取                 | 内置默认             |
 | `WAW_TUI_REMOTE_HUB_TOKEN`   | 远端控制面的 bearer token；未设置时 `/remote/agents/*` 只接受 loopback           | —                    |
 | `WAW_TASK_FOREGROUND_MS`     | `shell::exec` 的前台预算毫秒（`config.json` 的 `tasks.foregroundMs` 次之）       | `120000`             |
 | `WAW_TASK_MAX_MS`            | 单个后台任务的最长生命（超过即杀，记 `failed(timeout)`）                         | `1800000`            |
@@ -639,7 +648,7 @@ tui/src/
   config/       env + config.json → AppConfig（单职责：解析+默认值）；session-config.ts
   agent/        agent 内核（fork 自 agent-service@8cce5c34，独立演进）：
     composition.ts  createComposition：registry + 5 内置工具注册 + LLM 解析 + runner 装配
-    runner.ts       runAgent 主循环：LLM 流 → 工具调用 → HITL → 回喂 → 结束契约（async generator）
+    runner.ts       runAgent 主循环：LLM 流 → 工具调用 → HITL → 回喂 → 按 finish 终止或续跑（async generator）
     action-queue.ts 每 run 排队：每轮起始 dequeue 连续消息合并 + 注入 P1/P2/P3 优先级指引
     llm.ts          resolveLlm（config.json + WAW_LLM_* env）→ @waw/llm-compat 透传
     stub-llm.ts     无 apiKey 降级：echo 工具循环演示（可完整体验工具循环）
@@ -692,7 +701,7 @@ tui/src/
   local/        history.ts：会话 JSONL 存取（save/list/load）+ 标题派生（纯逻辑）
   lib/          terminal-size.ts（useTerminalSize，择 getWindowSize）、mouse.ts（SGR 滚轮）、
                 ea-width.ts（CJK 宽度）、format.ts、build-info.ts、useClock.ts、
-                normalize-markdown.ts / tool-output-sanitize.ts / turn-end.ts（自包含拷贝，见 CLAUDE.md）
+                normalize-markdown.ts / tool-output-sanitize.ts（自包含拷贝，见 CLAUDE.md）
   theme.ts      颜色/符号常量（ghost 灰阶 / ember / ctx 水位 / 用户消息隔离区底色）
 tui/test/       渲染与集成测试（app.render / components / stream / hitl-prompt / mapper …）
 tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / config/*）
@@ -711,6 +720,8 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 | `tool::load`      | 载入某个外部工具的完整 schema 并准入本次运行                               |
 | `plugin::help`    | 插件生态的接入契约与最小骨架（与 `/plugins` 的 `h` 同一份文本）            |
 | `skill::read`     | 读已安装技能书（内置 / GitHub / ClawHub），默认读 `SKILL.md`               |
+
+**desktop 模式的两档工具面**：上表是 CLI 的 slim 面（全部常驻）。desktop 的 100+ 内置工具分两档——常驻核心（执行/文件/HITL/工作区/网络/search+load/skill/plan/goal/subagent/memory/会话上下文检索 `session::search_context`/ui 表面）与按需包（spec/workflow/bdy/sandbox/plugin/code/scheduler 等）。按需包只注册不广告，走与插件/MCP **同一条** `tool::search` → `tool::load` 流程：search 只给 brief，load 返回完整 schema 并按会话准入，加载后与核心工具同权；广告期（`toOpenAiTools`）与执行期（`ToolExecutor`）都会拒绝未加载的按需工具。策略在 `tui/src/agent/tools/desktop/on-demand-policy.ts`，新增内置工具默认按需。
 
 **插件/扩展接口**：两条路。① **工具**：`composition.registry.register(def, handler)`（`ToolRegistry` 即扩展点），对模型可见的广告面由 `RunToolSurface` 控制（内置工具始终完整 schema）；外部的走 `plugin-hub/`，模型经 `tool::search` → `tool::load` 取用。② **UI**：`tui/src/plugin/`，插件模块经 `api.mount()` 挂 `panel`/`topbar`/`overlay` 并自报生命周期，宿主只按报告渲染；加载器与 API 见「插件」一节。
 
@@ -784,7 +795,7 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 - 内置工具面 9 个（5 个执行面 + `tool::search` / `tool::load` / `plugin::help` / `skill::read` 四个元工具）；`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输，`file` 传输即技能书（`SKILL.md`，只读不提供工具）。其余工具族（web-search、e2b、browser-use、workflow…）、npm 市场安装、以及从 claude mcpServers / codex TOML 的**导入器**（`origin: 'import'` 目前只是类型）仍不支持。
 - UI 插件的界面只出现在停靠面板 / 顶栏挂件 / overlay 三种槽位里，**不进对话正文**（StreamBlock 没有 plugin 类型）；插件输出的正文只有加载失败提示（meta 块）。
 - MCP 服务器的 `pids` 列恒为空：SDK 把子进程句柄藏在 transport 私有字段里，hub 报 `pids: []` 而不是去戳私有 API。UI 插件自己 spawn 的子进程可以自己上报。
-- **上下文压缩**（`agent/context-summary.ts` + `feed/feed.ts` + runner）已与 web agent 对齐：超过 `contextTokens × 阈值`（默认 85%）时，后台用当前模型生成 ≤10k tokens 摘要，**不阻塞本轮**；下一轮以「`[上下文压缩]` 摘要 + 最近消息」继续。摘要失败/20s 超时回落抽取式摘要；上下文到窗口 **90%** 时 runner 在 run 内同步压缩并继续本轮（每 run 最多 3 次，降幅 <5% 停手）。`compaction` 模块关闭时全部停用；无 key / stub 会话只走同步抽取式。压缩提示带 `metaKind:'compaction'` 并写出前后 token 数（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。
+- **上下文压缩**（`agent/context-summary.ts` + `feed/feed.ts` + runner）已与 web agent 对齐：超过 `contextTokens × 阈值`（默认 85%）时，后台用当前模型生成 ≤10k tokens 摘要，**不阻塞本轮**；下一轮以「`[上下文压缩]` 摘要 + 最近消息」继续。摘要失败/20s 超时回落抽取式摘要；上下文到窗口 **90%** 时 runner 在 run 内同步压缩并继续本轮（每 run 最多 3 次，降幅 <5% 停手）。**开轮即超硬上限的回合不启动后台摘要**（`startSummary` 用与 runner 同源的原始估计判定）：那一轮的同步折叠必然把刚启动的摘要作废，启动它只会点亮一个永远落不了地的 `compressing` 并发出一个毫秒级被掐的请求。**保留规则**（2026-11-12 起，见 [`docs/plans/2026-11-12-tui-compaction-quality.md`](plans/2026-11-12-tui-compaction-quality.md)）：两条路径都保留工具调用参数与工具结果的**头尾两端**（命令、路径、报错原文都在这里），抽取兜底按 **token 预算**（窗口 10%）而不是固定 40 行，**上一轮摘要原文透传**（不再截成一行 160 字符），所有预算按 `estimateTokens` 折算（中文 1 字符 ≈ 1 token，按字符算会放大 4 倍），硬上限推进切分时把跨过的那段折进摘要而不是静默丢弃。`compaction` 模块关闭时全部停用；无 key / stub 会话只走同步抽取式。压缩提示带 `metaKind:'compaction'` 并写出前后 token 数（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。
 - **跨提交无对话记忆**：每次提交都会新建空的 messages 数组（`feed.run`），模型看不到上一次提交的内容；会话 JSONL 里存了完整 messages，但从不读回。多轮只发生在单次 run 内（工具循环 / 排队插话）。
 - 无附件上传。
 - **复制/选区**：滚轮走 SGR 鼠标上报（1000+1006），**上报期间终端不再自行拖选**——需按住 **Shift** 选择复制（Windows Terminal 等通行做法）；退出时 `disableMouse()` 恢复。会话内容留在主屏 scrollback（非 alt 缓冲），全量历史另存 `~/.waw/tui/sessions/*.jsonl`（`/resume` 可回看）。

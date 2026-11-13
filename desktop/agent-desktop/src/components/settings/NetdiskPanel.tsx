@@ -24,6 +24,7 @@ import {
   verifyRemote,
 } from '../../agent/netdisk-store'
 import type { TuiPullBranchAction, TuiPullReport, TuiRemoteProject } from '../../agent/tui-types'
+import { hasLocalWorkspace } from '../../lib/project-kind'
 import { useNow } from '../../lib/use-now'
 import { formatExactWhen } from '../../sidebar/arrange'
 import { useDesktop } from '../../store'
@@ -97,7 +98,7 @@ export function NetdiskPanel() {
 
   const session = state.sessions.find((item) => item.id === state.activeSessionId)
   const project = state.projects.find((item) => item.id === session?.projectId) ?? null
-  const location = project?.kind === 'local' ? project.location : ''
+  const location = project && hasLocalWorkspace(project) ? project.location : ''
 
   const [appKey, setAppKey] = useState('')
   const [secretKey, setSecretKey] = useState('')

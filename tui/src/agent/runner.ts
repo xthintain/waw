@@ -18,8 +18,14 @@ import { readableModelText } from './text-unescape.js'
 import { coalesceBlocks } from './snapshot.js'
 
 import { FileEditLedger } from './file-edit-ledger.js'
+import { classifyLlmFinish } from '@waw/llm-compat'
 
-import type { ContinuationDecision, ToolApprovalDecision } from './pipelines.js'
+import type {
+  ContinuationDecision,
+  ContinuationSource,
+  ToolApprovalDecision,
+  TurnEndReason,
+} from './pipelines.js'
 
 import {
   QUEUED_PRIORITY_REMINDER,
@@ -31,8 +37,33 @@ import {
   type RunnerDeps,
 } from './runner-support.js'
 
+import { SUBAGENT_CLOSING_PROMPT, SUBAGENT_ROUNDS_NUDGE } from './subagent-limits.js'
+
 export { defaultItemChain, itemBlock } from './runner-support.js'
 export type { RunnerDeps } from './runner-support.js'
+
+/**
+ * How many times one run may resume a stream the provider did not finish.
+ *
+ * These are cases the wire itself marks as unfinished (output budget, socket
+ * cut, `pause_turn`), not a model choosing to stop; a small ceiling keeps a
+ * persistently failing gateway from looping forever.
+ */
+export const MAX_STREAM_RESUMES = 3
+
+/**
+ * What each resumable wire ending asks the model next.
+ *
+ * Plain user text, not a protocol marker: the provider already told us the
+ * turn did not finish, so the model only needs to know where it stopped.
+ */
+const STREAM_RESUME_PROMPTS = {
+  truncated: '上一次输出因达到长度上限被截断。请从中断处继续，不要重复已经写出的内容。',
+  paused: '服务端暂停了本轮（pause_turn）。请继续完成当前任务。',
+  broken: '上一次流式响应在协议结束标记前中断了。请从中断处继续；如果任务已完成，直接给出结论。',
+  incomplete:
+    '上一轮的工具调用参数没有接收完整，本轮全部工具调用已丢弃、未执行。请重新发起你需要的工具调用，并确保参数是完整的 JSON。',
+} as const
 
 export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncIterable<AgentEvent> {
   for await (const event of runAgentInner(params, deps)) {
@@ -55,6 +86,13 @@ async function* runAgentInner(
   let llmMs = 0
   let toolMs = 0
   let toolCount = 0
+  const runStartedAt = Date.now()
+  /** The terminal round's reason, for the run-level ledger line. */
+  let endReason: string | undefined
+  /** Resumes already spent on a cut/short/paused stream in this run. */
+  let streamResumes = 0
+  // Declared outside the try so the catch can report it in the ledger.
+  let rounds = 0
   const fileEdits = deps.fileEdits ?? new FileEditLedger()
   const runDeps: RunnerDeps = { ...deps, fileEdits }
   const compactAcc: { current: CompactReport | null } = { current: null }
@@ -66,16 +104,28 @@ async function* runAgentInner(
   // whole turn, and a conversation whose first turn never finished had no file
   // at all (it vanished from the sidebar after a restart).
   const CHECKPOINT_MS = 3000
+  // The answer being written is not in `blocks` yet (the round holds it until its
+  // tool-call set is known), so it travels as the snapshot's draft. That draft is
+  // the only thing a kill can still lose, and losing up to 3s of it — or all of a
+  // short answer — is what made the old crash report look like "nothing was
+  // generated". While there is text to protect the checkpoint runs on a shorter
+  // clock; an idle stream keeps the cheaper cadence.
+  const DRAFT_CHECKPOINT_MS = 1000
+  /** Text `llmTurn` has streamed and not committed; read at checkpoint time. */
+  const pending = { text: '' }
   let lastCheckpoint = 0
   const checkpoint = (force = false): void => {
     if (!params.onProgress) return
     const now = Date.now()
-    if (!force && now - lastCheckpoint < CHECKPOINT_MS) return
+    const interval = pending.text.trim() ? DRAFT_CHECKPOINT_MS : CHECKPOINT_MS
+    if (!force && now - lastCheckpoint < interval) return
     lastCheckpoint = now
+    const draft = pending.text.trim()
     params.onProgress({
       messages: [...messages],
       blocks: coalesceBlocks(blocks),
       title: params.prompt.slice(0, 40),
+      ...(draft ? { pendingText: draft } : {}),
     })
   }
 
@@ -133,7 +183,6 @@ async function* runAgentInner(
       typeof params.maxRounds === 'number' && params.maxRounds > 0
         ? Math.floor(params.maxRounds)
         : undefined
-    let rounds = 0
     // Pursuit's web counterpart decides once per completed RUN, when the model
     // has stopped: `iteration` counts the nudges it has injected, and
     // `roundToolCalls` accumulates work since the last nudge. This loop asks the
@@ -142,10 +191,23 @@ async function* runAgentInner(
     // look like an idle model and ended active plans mid-todo.
     let pursuitIteration = 0
     let toolCallsSinceIteration = 0
+    // A capped run is cut mid-work, not finished by the model. Warn once before
+    // the cap, and at the cap ask again with the tools removed — otherwise the
+    // "no prose on a tool-calling turn" contract leaves the caller with nothing
+    // (see subagent-limits.ts).
+    let roundsNudged = false
 
     for (;;) {
       if (params.signal.aborted) throw new Error('aborted')
       rounds += 1
+      // Two rounds left, counting this one: the child can still do a final
+      // check and then write its summary, instead of discovering the cap when
+      // the tools are already gone.
+      if (!roundsNudged && maxRounds !== undefined && rounds > 1 && maxRounds - rounds === 1) {
+        roundsNudged = true
+        messages.push({ role: 'user', content: SUBAGENT_ROUNDS_NUDGE })
+        checkpoint(true)
+      }
       // Drain queued interjections: batch consecutive user messages and inject
       // them (plus a priority reminder) into the conversation so the model
       // answers them within this run. Blocks are recorded for persistence but
@@ -173,7 +235,9 @@ async function* runAgentInner(
       // feed, the checkpoint and the caller all hold that same array.
       if (runDeps.turnStart) {
         const before = messages.length
-        const start = runDeps.turnStart.run({
+        // A stage may read durable state (the plan snapshot) before deciding
+        // what to inject; the chain is awaited so those reads can finish.
+        const start = await runDeps.turnStart.run({
           round: rounds,
           messages,
           ...(runDeps.systemPrompt ? { systemPrompt: runDeps.systemPrompt } : {}),
@@ -197,6 +261,7 @@ async function* runAgentInner(
         compactAcc,
         hardLimit,
         checkpoint,
+        pending,
       )
       const calls = turn.calls
       // The reasoning behind this turn's calls rides on each tool block — the
@@ -211,6 +276,21 @@ async function* runAgentInner(
       // The model turn (text/thinking) is complete: persist before tool work.
       checkpoint(true)
 
+      // What the provider's own terminator says. Each wire reports its stop
+      // reason (Anthropic `stop_reason`, chat `finish_reason`, Responses
+      // `status`), and `end: 'eof'` means the socket closed before the
+      // protocol's terminator. No marker is involved: the SDK contract is the
+      // contract. A cut or budget-short answer is RESUMED; a normal end is not.
+      const finishClass = classifyLlmFinish(turn.finish, { sawToolCalls: calls.length > 0 })
+      const resumable =
+        calls.length === 0 &&
+        (finishClass === 'truncated' ||
+          finishClass === 'paused' ||
+          finishClass === 'broken' ||
+          finishClass === 'incomplete')
+      const streamResume = resumable && streamResumes < MAX_STREAM_RESUMES
+      if (streamResume) streamResumes += 1
+
       // The continuation seam decides what happens after this round. It runs on
       // EVERY round (pursuit injects its nudge after a working round too), but a
       // "stop" only takes effect on a round with no tool calls: stopping with
@@ -218,18 +298,64 @@ async function* runAgentInner(
       // tool results, which the wire protocol rejects. The default terminal is
       // the pre-module rule — keep going when there is tool work or a queue.
       const queued = params.actionQueue?.hasMore() ?? false
-      const continuation: ContinuationDecision = runDeps.continuation
-        ? await runDeps.continuation.run({
-            round: rounds,
-            toolCalls: calls.length,
-            queued,
-            iteration: pursuitIteration,
-            // The tools this round asked for have not run yet, but they are the
-            // work the next decision looks back on.
-            iterationToolCalls: toolCallsSinceIteration + calls.length,
-            ...(params.sessionId ? { sessionId: params.sessionId } : {}),
-          })
-        : { continue: calls.length > 0 || queued }
+      // A resumable wire ending takes precedence over goal/plan: the turn never
+      // finished, so there is nothing to pursue yet. The ordinary stop rule
+      // still applies once the resume budget is spent.
+      const continuation: ContinuationDecision = streamResume
+        ? {
+            continue: true,
+            inject:
+              finishClass === 'truncated'
+                ? STREAM_RESUME_PROMPTS.truncated
+                : finishClass === 'paused'
+                  ? STREAM_RESUME_PROMPTS.paused
+                  : finishClass === 'incomplete'
+                    ? STREAM_RESUME_PROMPTS.incomplete
+                    : STREAM_RESUME_PROMPTS.broken,
+          }
+        : runDeps.continuation
+          ? await runDeps.continuation.run({
+              round: rounds,
+              toolCalls: calls.length,
+              queued,
+              iteration: pursuitIteration,
+              // The tools this round asked for have not run yet, but they are the
+              // work the next decision looks back on.
+              iterationToolCalls: toolCallsSinceIteration + calls.length,
+              ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+            })
+          : { continue: calls.length > 0 || queued }
+      const continuationSource: ContinuationSource =
+        continuation.source ?? (continuation.continue ? 'continue' : 'stop')
+      // Why this round ended. A wire-level interruption keeps its own name so a
+      // later "the agent went quiet" is diagnosable from the ledger; a normal
+      // provider end (`end_turn` / `stop` / `completed`) is `end_turn`, and
+      // `no_tool_calls` remains the fallback for a gateway that sent no finish
+      // item at all.
+      const wireReason: TurnEndReason | undefined =
+        finishClass === 'truncated'
+          ? 'truncated'
+          : finishClass === 'paused'
+            ? 'paused'
+            : finishClass === 'broken'
+              ? 'stream_broken'
+              : finishClass === 'blocked'
+                ? 'blocked'
+                : undefined
+      const roundReason: TurnEndReason =
+        calls.length > 0
+          ? 'tool_calls'
+          : wireReason
+            ? wireReason
+            : continuation.inject
+              ? 'continuation'
+              : queued
+                ? 'queued'
+                : continuation.continue
+                  ? 'continue'
+                  : turn.finish
+                    ? 'end_turn'
+                    : 'no_tool_calls'
 
       for (const tc of calls) {
         toolCount++
@@ -417,6 +543,9 @@ async function* runAgentInner(
 
       // The tools above are now part of the work the next continuation sees.
       toolCallsSinceIteration += calls.length
+      // A working round ends the interruption streak: the resume budget bounds
+      // consecutive cut streams, not the whole life of a long run.
+      if (calls.length > 0) streamResumes = 0
 
       // Injection happens AFTER tool results are in the history: a user message
       // between an assistant `tool_calls` message and its results would break
@@ -429,33 +558,81 @@ async function* runAgentInner(
         toolCallsSinceIteration = 0
         checkpoint(true)
       }
-      // Stop only when the model produced nothing to execute, nothing was queued
-      // mid-turn, and no stage asked for another turn.
-      if (calls.length === 0 && !continuation.continue && !continuation.inject) break
-
       // One model turn is over, tools and all. Observational by contract: the
       // seam cannot change the transcript (that is `turnStart`'s and
       // `continuation`'s job), so memory/plan/title/observability stages can
       // hook here without a way to corrupt the run.
+      //
+      // The TERMINAL round is journaled too. It used to be skipped because the
+      // break ran first, which made the ledger look like the run died after its
+      // last tool call — the opposite of what happened.
       runDeps.turnEnd?.run({
         round: rounds,
         messages,
         text: turn.text,
         toolCalls: calls.length,
         ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+        reason: roundReason,
+        continuation: continuationSource,
+        ...(turn.usage ? { usage: turn.usage } : {}),
+        ...(turn.finish ? { finish: turn.finish } : {}),
       })
 
+      // Stop only when the model produced nothing to execute, nothing was queued
+      // mid-turn, and no stage asked for another turn.
+      if (calls.length === 0 && !continuation.continue && !continuation.inject) {
+        // A mechanism may have declined to continue a task that is still open.
+        // Say so before closing: "plan still active, run ended" with no word
+        // reads as a crash. Persisted like any other block, so a reload keeps it.
+        if (continuation.notice) {
+          const notice: StreamBlock = { kind: 'meta', text: continuation.notice }
+          blocks.push(notice)
+          checkpoint(true)
+          yield { type: 'block', block: notice }
+        }
+        endReason = roundReason
+        break
+      }
+
       if (maxRounds !== undefined && rounds >= maxRounds) {
-        yield {
-          type: 'block',
-          block: {
-            kind: 'meta',
-            text: `已达到本次运行的最大模型轮数（${maxRounds}），提前结束`,
-          },
+        endReason = 'max_rounds'
+        const notice: StreamBlock = {
+          kind: 'meta',
+          text: `已达到本次运行的最大模型轮数（${maxRounds}）：工具已关闭，正在用已有信息收尾`,
+        }
+        blocks.push(notice)
+        checkpoint(true)
+        yield { type: 'block', block: notice }
+        // The contract says a tool-calling turn carries no prose, so every
+        // round up to here produced none. Ask once more with no tools at all:
+        // with them gone the only thing left to produce is the answer, which
+        // is what the caller was missing when the cap was a hard stop.
+        if (!params.signal.aborted) {
+          messages.push({ role: 'user', content: SUBAGENT_CLOSING_PROMPT })
+          checkpoint(true)
+          yield* llmTurn(
+            runDeps,
+            messages,
+            { ...params, tools: () => [] },
+            blocks,
+            compactAcc,
+            hardLimit,
+            checkpoint,
+            pending,
+          )
         }
         break
       }
     }
+
+    runDeps.runEnd?.run({
+      ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+      rounds,
+      toolCalls: toolCount,
+      durationMs: Date.now() - runStartedAt,
+      outcome: 'done',
+      ...(endReason ? { reason: endReason } : {}),
+    })
 
     // Safety net: a run that never reached a final (no-tool) turn still owes
     // the folded compact notice (e.g. abort right after tools).
@@ -464,7 +641,7 @@ async function* runAgentInner(
       type: 'block',
       block: { kind: 'close', stats: closeStats(llmMs, toolMs, toolCount) },
     }
-    yield { type: 'state', state: 'done' }
+    yield { type: 'state', state: 'done', ...(endReason ? { reason: endReason } : {}) }
   } catch (err) {
     // Never swallow the reason: "run failed" alone hides protocol/endpoint
     // problems (e.g. a gateway answering in the wrong wire protocol looks like an
@@ -473,6 +650,14 @@ async function* runAgentInner(
     // Keep a generous ceiling only as a guard against a pathological multi-MB
     // response, and mark it when it actually applies.
     const reason = err instanceof Error ? err.message : String(err)
+    runDeps.runEnd?.run({
+      ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+      rounds,
+      toolCalls: toolCount,
+      durationMs: Date.now() - runStartedAt,
+      outcome: params.signal.aborted ? 'aborted' : 'error',
+      error: reason,
+    })
     const ERROR_TEXT_LIMIT = 8_000
     const detail =
       reason.length > ERROR_TEXT_LIMIT

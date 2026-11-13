@@ -36,6 +36,22 @@ describe('stream store', () => {
     expect(seen).toEqual(['abc'])
   })
 
+  it('counts slow deltas as generation time (not just fast bursts)', () => {
+    // A slow model writes every 2s. The old 1.5s cutoff discarded those gaps,
+    // so tok/s divided a few tokens by the 400ms floor and read absurdly high.
+    appendStreamText('s1', 'a')
+    vi.advanceTimersByTime(2_000)
+    appendStreamText('s1', 'b')
+    expect(getStreamStats('s1').activeMs).toBe(2_000)
+  })
+
+  it('treats a long stall as a new burst, not as generation', () => {
+    appendStreamText('s1', 'a')
+    vi.advanceTimersByTime(45_000)
+    appendStreamText('s1', 'b')
+    expect(getStreamStats('s1').activeMs).toBe(0)
+  })
+
   it('keeps the snapshot identity while nothing is buffered', () => {
     const first = getStreamSnapshot('s1')
     appendStreamText('s1', 'hello')

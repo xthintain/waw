@@ -38,14 +38,29 @@ function expandTilde(raw: string, home: string): string {
   return trimmed
 }
 
-/** Parse OpenSSH config Host blocks (skips Host *; first alias wins on multi-alias lines). */
+/**
+ * Parse OpenSSH config Host blocks.
+ *
+ * - `Host a b` defines both aliases; each is a connectable name, so both are
+ *   emitted (the UI used to show only `a`).
+ * - `Host *` is a default block, not a destination.
+ * - Settings inside a `Match` block are conditional and cannot be evaluated
+ *   here, so they are skipped rather than applied to the preceding Host.
+ */
 export function parseSshConfig(text: string, home: string): SshConfigHost[] {
   const hosts: SshConfigHost[] = []
   let current: SshConfigHost | null = null
+  let aliases: string[] = []
+  let inMatch = false
 
   const flush = () => {
-    if (current && current.alias && current.alias !== '*') hosts.push(current)
+    if (current) {
+      for (const alias of aliases) {
+        hosts.push(alias === current.alias ? current : { ...current, alias })
+      }
+    }
     current = null
+    aliases = []
   }
 
   for (const rawLine of text.split(/\r?\n/)) {
@@ -56,15 +71,21 @@ export function parseSshConfig(text: string, home: string): SshConfigHost[] {
     const value = parts.slice(1).join(' ')
     if (!key) continue
 
+    if (/^Match$/i.test(key)) {
+      // A Match block ends the Host block it follows; its settings are
+      // conditional, so nothing after this line belongs to `current`.
+      flush()
+      inMatch = true
+      continue
+    }
+
     if (/^Host$/i.test(key)) {
       flush()
-      const alias = value.split(/\s+/).find((a) => a && a !== '*') ?? ''
-      if (!alias) {
-        current = null
-        continue
-      }
+      inMatch = false
+      aliases = value.split(/\s+/).filter((alias) => alias && alias !== '*')
+      if (aliases.length === 0) continue
       current = {
-        alias,
+        alias: aliases[0]!,
         hostName: null,
         user: null,
         port: null,
@@ -73,7 +94,7 @@ export function parseSshConfig(text: string, home: string): SshConfigHost[] {
       continue
     }
 
-    if (!current) continue
+    if (inMatch || !current) continue
     if (/^HostName$/i.test(key)) current.hostName = value
     else if (/^User$/i.test(key)) current.user = value
     else if (/^Port$/i.test(key)) {
@@ -85,6 +106,73 @@ export function parseSshConfig(text: string, home: string): SshConfigHost[] {
   }
   flush()
   return hosts
+}
+
+/** The potentially-wildcarded file list `Include` names, relative to ~/.ssh. */
+function expandInclude(pattern: string, home: string, sshDir: string): string[] {
+  const expanded = expandTilde(pattern, home)
+  const full = isAbsolute(expanded) ? expanded : join(sshDir, expanded)
+  if (!full.includes('*')) return existsSync(full) ? [full] : []
+  const dir = full.slice(0, full.lastIndexOf('/')) || '/'
+  const base = full.slice(full.lastIndexOf('/') + 1)
+  const patternRe = new RegExp(
+    `^${base
+      .split('*')
+      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+      .join('.*')}$`,
+  )
+  try {
+    return readdirSync(dir)
+      .filter((name) => patternRe.test(name))
+      .sort()
+      .map((name) => join(dir, name))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Read a config file with its `Include` directives spliced in, the way
+ * OpenSSH does. Without this, hosts defined in `~/.ssh/config.d/*` are simply
+ * invisible. Depth and a visited set keep a cyclic include from looping.
+ */
+export function readSshConfigTree(
+  path: string,
+  home: string,
+  sshDir: string,
+  warnings: string[],
+  seen = new Set<string>(),
+  depth = 0,
+): string {
+  if (depth > 8 || seen.has(path)) {
+    warnings.push(`SSH config Include 循环或层级过深：${path}`)
+    return ''
+  }
+  seen.add(path)
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (err) {
+    warnings.push(`无法读取 ${path}：${err instanceof Error ? err.message : String(err)}`)
+    return ''
+  }
+  const out: string[] = []
+  for (const line of text.split(/\r?\n/)) {
+    const bare = (line.split('#')[0] ?? '').trim()
+    const match = /^Include\s+(.+)$/i.exec(bare)
+    if (!match) {
+      out.push(line)
+      continue
+    }
+    for (const pattern of (match[1] ?? '').split(/\s+/).filter(Boolean)) {
+      const files = expandInclude(pattern, home, sshDir)
+      if (files.length === 0) warnings.push(`SSH config Include 未匹配到文件：${pattern}`)
+      for (const file of files) {
+        out.push(readSshConfigTree(file, home, sshDir, warnings, seen, depth + 1))
+      }
+    }
+  }
+  return out.join('\n')
 }
 
 function looksLikePrivateKey(path: string): SshPrivateKey | null {
@@ -144,7 +232,7 @@ export function discoverLocalSsh(): SshDiscoverResult {
   if (existsSync(configPath)) {
     configPathOut = configPath
     try {
-      hosts = parseSshConfig(readFileSync(configPath, 'utf8'), home)
+      hosts = parseSshConfig(readSshConfigTree(configPath, home, sshDir, warnings), home)
     } catch (err) {
       warnings.push(`无法读取 SSH config：${err instanceof Error ? err.message : String(err)}`)
     }

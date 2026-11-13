@@ -3,6 +3,7 @@ import { batchHookBadge } from '../lib/tool-hooks'
 import type { ToolCard } from '../types'
 import { UiSlot } from '../plugin/UiSlot'
 import { CollapseTail } from './CollapseTail'
+import { SubagentCard } from './SubagentCard'
 import { ToolRow } from './ToolRow'
 
 /**
@@ -24,7 +25,9 @@ export function ToolBatchList({ tools }: { tools: ToolCard[] }) {
 function ToolBatch({ tools }: { tools: ToolCard[] }) {
   const running = tools.some((tool) => tool.status === 'running')
   const failed = tools.some((tool) => tool.status === 'error')
-  const [open, setOpen] = useState(false)
+  // A fan-out is the point of the turn, not a detail behind "ran N tools":
+  // open the batch so the subagent card is visible without a click.
+  const [open, setOpen] = useState(() => tools.some((tool) => tool.name === 'cmd::subagent'))
 
   const count = tools.length
   const label = count === 1 ? 'ran 1 tool' : `ran ${count} tools`
@@ -73,9 +76,16 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
       </button>
       {open ? (
         <div className="tool-batch-body">
-          {tools.map((tool) => (
-            <ToolRow key={tool.id} tool={tool} />
-          ))}
+          {tools.map((tool) =>
+            // A subagent fan-out gets its own card: the generic row can only
+            // dump the JSON answer, and that is the one thing the reader needs
+            // broken into children.
+            tool.name === 'cmd::subagent' ? (
+              <SubagentCard key={tool.id} tool={tool} />
+            ) : (
+              <ToolRow key={tool.id} tool={tool} />
+            ),
+          )}
         </div>
       ) : null}
       {open ? <CollapseTail onClick={() => setOpen(false)} /> : null}

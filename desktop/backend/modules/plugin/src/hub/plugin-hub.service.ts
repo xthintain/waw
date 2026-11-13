@@ -1,9 +1,7 @@
+import { BUILTIN_PLUGIN_ID } from '@desktop/shared/tools/builtin-ids'
 // PluginHubService：MCP / Skill / Plugin 聚合 Hub —— 安装目录 + 进程生命周期。
 // 启动只检查不拉起；tool::load / 实际调用才启用 stdio；闲置 15 分钟关进程。
 // 对模型广告面仍由 RunToolSurface + search_tools / load_tools 负责。
-import { randomUUID } from 'node:crypto'
-import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
-import { join } from 'node:path'
 import { Injectable, Optional } from '@nestjs/common'
 import type {
   AgentInstallPluginRequest,
@@ -11,12 +9,20 @@ import type {
   InstallPluginRequest,
   ImportPluginsRequest,
   ImportPluginsResult,
+  InstallClawhubRequest,
+  InstallGithubRequest,
+  MarketSearchRequest,
+  MarketSearchResult,
   McpHubConfig,
   PluginHubConfig,
   PluginHubEntry,
   PluginHubStatus,
   PluginKind,
   PluginPackageConfig,
+  ResolveClawhubRefRequest,
+  ResolveClawhubRefResult,
+  ResolveGithubRefRequest,
+  ResolveGithubRefResult,
   ResolvePluginRefResult,
   SearchPluginRefResult,
   SkillHubConfig,
@@ -24,29 +30,17 @@ import type {
 } from '@desktop/shared-types'
 import type { McpServerConfig } from '../mcp/mcp-client'
 import { McpConnection } from '../mcp/mcp-client'
-import { connectMcpServer } from '../mcp/register-mcp'
-import { ToolRegistry } from '@desktop/tool/tool-registry'
-import { BUILTIN_PLUGIN_ID } from '@desktop/tool/builtin-ids'
-import { HOOK_LINE_COUNT_GUARD_ID, HOOK_SYNTAX_GUARD_ID } from '@desktop/hooks/code-guard-hooks'
+import { ToolRegistry } from '@desktop/shared/tools/tool-registry'
 import { PluginHubStore, type StoredPluginHubEntry } from './plugin-hub-store'
-import { LOCAL_INSTALL_PENDING_COMMAND, mergeMcpEnv, resolvePluginRef } from './plugin-ref-resolver'
-import {
-  ensureLocalInstallConfig,
-  getPluginInstallRoot,
-  installNpmPackage,
-  removeLocalInstall,
-} from './plugin-local-install'
-import { searchNpmPackages } from './npm-search'
+import { LOCAL_INSTALL_PENDING_COMMAND } from './plugin-ref-resolver'
+import { installNpmPackage, removeLocalInstall } from './plugin-local-install'
 import {
   bumpUsage,
   emptySlotState,
   PluginSlotStore,
   type PluginSlotState,
 } from './plugin-load-slots'
-import { parsePluginImportContent } from './import/parse-plugin-import'
 import { emitPluginsUpdated } from './plugin-event-bus'
-import { readSkillFrontmatter } from './skill-meta'
-import { classifyPackage } from './classify-package'
 import {
   inspectCommand,
   inspectStoredPlugin,
@@ -54,37 +48,44 @@ import {
   pluginIdleTtlMs,
   readDiscoveredTools,
   shouldIdleUnload,
-  withDiscoveredTools,
 } from './plugin-runtime-lifecycle'
 import { PrismaService } from '@desktop/host/db/prisma.service'
-import { rootLogger } from '@desktop/shared/logger'
+import { log } from './plugin-hub-log'
+import {
+  onModuleDestroy,
+  refreshNonMcpMeta,
+  reloadAll,
+  reloadEntry,
+  reloadOne,
+} from './plugin-hub-lifecycle'
 
-const log = rootLogger.child({ module: 'plugin-hub' })
+import { searchMarket as runMarketSearch } from './market-search'
+import { installGithub, resolveGithub } from './github-install'
+import { installClawhub, resolveClawhub } from './clawhub-install'
+import {
+  agentInstall,
+  discoverPlugins,
+  importFromConfig,
+  install,
+  installFromRef,
+  installHostDir,
+  resolveRef,
+  searchRef,
+} from './plugin-hub-install'
+import {
+  buildBuiltinEntry,
+  buildHookEntries,
+  connectEnvMcp,
+  connectStoredMcp,
+  disconnectMcp,
+  envOnlyEntry,
+  toHubEntry,
+} from './plugin-hub-entries'
 
 /**
  * 读取宿主目录 plugin manifest（.claude-plugin/plugin.json / plugin.json / plugins.json）。
  * 命中则视为 plugin（聚合多个子 skill 为一本书）。
  */
-function readPluginManifest(dir: string): { name?: string; description?: string } | null {
-  const candidates = [
-    join(dir, '.claude-plugin', 'plugin.json'),
-    join(dir, 'plugin.json'),
-    join(dir, 'plugins.json'),
-  ]
-  for (const p of candidates) {
-    if (!existsSync(p)) continue
-    try {
-      const d = JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>
-      return {
-        name: typeof d.name === 'string' ? d.name : undefined,
-        description: typeof d.description === 'string' ? d.description : undefined,
-      }
-    } catch {
-      return null
-    }
-  }
-  return null
-}
 
 export interface PluginHubRuntimeState {
   status: PluginHubStatus
@@ -95,12 +96,18 @@ export interface PluginHubRuntimeState {
 }
 
 export interface PluginDiscoveryHit {
-  source: 'installed' | 'npm'
+  source: 'installed' | 'npm' | 'github' | 'clawhub'
   id?: string
   name: string
   kind?: PluginKind
   description?: string
   packageRef?: string
+  /** npm 包名 / GitHub owner/repo / ClawHub owner/slug */
+  installRef?: string
+  repoUrl?: string
+  /** 条目页（ClawHub） */
+  url?: string
+  stars?: number
   version?: string
   loaded?: boolean
   useCount?: number
@@ -109,22 +116,22 @@ export interface PluginDiscoveryHit {
 
 @Injectable()
 export class PluginHubService {
-  private readonly store: PluginHubStore
-  private readonly slotStore: PluginSlotStore
-  private readonly runtime = new Map<string, PluginHubRuntimeState>()
-  private slots: PluginSlotState
+  readonly store: PluginHubStore
+  readonly slotStore: PluginSlotStore
+  readonly runtime = new Map<string, PluginHubRuntimeState>()
+  slots: PluginSlotState
   private bootstrapped = false
-  private refreshTimer: ReturnType<typeof setInterval> | null = null
-  private loadRetryTimer: ReturnType<typeof setInterval> | null = null
+  refreshTimer: ReturnType<typeof setInterval> | null = null
+  loadRetryTimer: ReturnType<typeof setInterval> | null = null
   /** env MCP 配置缓存，供失败重连 */
-  private readonly envConfigs = new Map<string, McpServerConfig>()
+  readonly envConfigs = new Map<string, McpServerConfig>()
   /** env MCP 最近一次列出的工具（配置本身不落盘 discoveredTools） */
-  private readonly envToolIndex = new Map<string, Array<{ name: string; description?: string }>>()
+  readonly envToolIndex = new Map<string, Array<{ name: string; description?: string }>>()
   /** 串行化槽位刷新 / 重连，避免并发 disconnect 留下幽灵态 */
   private lifecycleChain: Promise<void> = Promise.resolve()
 
   constructor(
-    private readonly registry: ToolRegistry,
+    readonly registry: ToolRegistry,
     @Optional() prisma?: PrismaService,
   ) {
     const path = process.env.PLUGIN_HUB_STORE_PATH ?? 'data/plugin-hub.json'
@@ -357,7 +364,7 @@ export class PluginHubService {
     return this.isProcessLive(id)
   }
 
-  private isProcessLive(id: string): boolean {
+  isProcessLive(id: string): boolean {
     const rt = this.runtime.get(id)
     if (id.startsWith('env:')) return Boolean(rt?.connection && rt.status === 'connected')
     if (this.slots.queue.includes(id) && rt?.status === 'connected' && rt.connection) return true
@@ -514,383 +521,79 @@ export class PluginHubService {
     emitPluginsUpdated('unload')
   }
 
-  /** 搜索已安装 + npm；可 loadId / loadRef 主动加载（npm 未安装则先本地安装） */
+  /** 搜索已安装 + npm（source=github 时改为已安装 + GitHub 仓库）；可 loadId / loadRef 主动加载 */
   async discoverPlugins(opts: {
     q: string
     limit?: number
     loadId?: string
     loadRef?: string
     version?: string
+    source?: 'auto' | 'npm' | 'github' | 'clawhub'
   }): Promise<{
     query: string
     hits: PluginDiscoveryHit[]
     loaded?: PluginHubEntry
     evicted?: string
+    rateLimited?: boolean
   }> {
-    const query = opts.q.trim()
-    if (!query) throw new Error('q is required')
-    const limit = Math.min(Math.max(1, opts.limit ?? 12), 30)
-    const qLower = query.toLowerCase()
-
-    const installedHits: PluginDiscoveryHit[] = this.store
-      .load()
-      .filter((e) => {
-        const cfg = e.config as McpHubConfig & { path?: string; packageRef?: string }
-        const hay = [e.name, e.description, cfg.packageRef, cfg.path, e.kind]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase()
-        return hay.includes(qLower)
-      })
-      .map((e) => ({
-        source: 'installed' as const,
-        id: e.id,
-        name: e.name,
-        kind: e.kind,
-        description: e.description,
-        packageRef: (e.config as { packageRef?: string }).packageRef,
-        loaded: this.isLoaded(e.id),
-        useCount: this.getUseCount(e.id),
-        score: 1,
-      }))
-
-    const npmHits: PluginDiscoveryHit[] = (await searchNpmPackages(query, limit)).map((h) => ({
-      source: 'npm' as const,
-      name: h.name,
-      packageRef: h.name,
-      version: h.version,
-      description: h.description,
-      score: h.score,
-      loaded: this.store.load().some((e) => {
-        const ref = (e.config as McpHubConfig).packageRef
-        return ref === h.name && this.isLoaded(e.id)
-      }),
-    }))
-
-    const hits = [...installedHits, ...npmHits].slice(0, limit)
-
-    let loaded: PluginHubEntry | undefined
-    let evicted: string | undefined
-    if (opts.loadId) {
-      const r = await this.loadPlugin(opts.loadId)
-      loaded = r.entry
-      evicted = r.evicted
-    } else if (opts.loadRef) {
-      const ref = opts.loadRef.trim()
-      const existing = this.store.load().find((e) => {
-        const cfg = e.config as McpHubConfig
-        return cfg.packageRef === ref || e.name === ref
-      })
-      if (existing) {
-        const r = await this.loadPlugin(existing.id)
-        loaded = r.entry
-        evicted = r.evicted
-      } else {
-        const installed = await this.installFromRef({
-          ref,
-          version: opts.version,
-        })
-        loaded = installed
-        evicted = undefined
-      }
-    }
-
-    return { query, hits, loaded, evicted }
+    return discoverPlugins(this, opts)
   }
 
   async install(body: InstallPluginRequest): Promise<PluginHubEntry> {
-    this.assertConfig(body.kind, body.config)
-    if (this.store.findByName(body.name)) {
-      throw new Error(`plugin name already exists: ${body.name}`)
-    }
-    if (
-      body.name === '内置工具' ||
-      body.name === 'SyntaxGuard（语法自动检查）' ||
-      body.name === 'LineCountGuard（行数守卫）'
-    ) {
-      throw new Error('reserved plugin name')
-    }
-
-    const now = new Date().toISOString()
-    let config = body.config
-    const id = randomUUID()
-
-    if (body.kind === 'mcp') {
-      const mcp = body.config as McpHubConfig
-      if (mcp.installSource === 'npm' && mcp.packageRef) {
-        const installed = await installNpmPackage({
-          entryId: id,
-          packageName: mcp.packageRef,
-          version: mcp.version,
-        })
-        config = {
-          ...mcp,
-          installPath: installed.installPath,
-          resolvedVersion: installed.resolvedVersion,
-          command: installed.command,
-          args: installed.args,
-        }
-      }
-    }
-
-    const stored: StoredPluginHubEntry = {
-      id,
-      kind: body.kind,
-      name: body.name,
-      description: body.description,
-      config,
-      installedAt: now,
-      updatedAt: now,
-    }
-    this.store.upsert(stored)
-
-    if (body.kind !== 'mcp') {
-      const inspected = inspectStoredPlugin(stored)
-      this.runtime.set(stored.id, {
-        status: inspected.ok ? 'installed' : 'error',
-        statusMessage: inspected.message,
-      })
-    } else {
-      const inspected = inspectStoredPlugin(stored)
-      this.runtime.set(stored.id, {
-        status: inspected.ok ? 'installed' : 'error',
-        statusMessage: inspected.message,
-      })
-    }
-
-    emitPluginsUpdated('install')
-    return this.toHubEntry(this.store.findById(id) ?? stored)
+    return install(this, body)
   }
 
-  /**
-   * 以宿主目录为单位整体复制为"书"条目：cp -r <sourcePath> → data/plugins/<name>，
-   * 扫描 skills/ 子目录收集子 skill 元数据，登记为一个 kind=skill 的书籍条目。
-   */
   async installHostDir(body: {
     name: string
     sourcePath: string
     description?: string
   }): Promise<PluginHubEntry> {
-    const name = body.name.trim()
-    if (!name) throw new Error('name is required')
-    if (!body.sourcePath.trim()) throw new Error('sourcePath is required')
-    if (this.store.findByName(name)) {
-      throw new Error(`plugin name already exists: ${name}`)
-    }
-    if (name === '内置工具') throw new Error('reserved plugin name')
-
-    const source = body.sourcePath.trim()
-    if (!existsSync(source)) throw new Error(`source path not found: ${source}`)
-    if (!statSync(source).isDirectory()) throw new Error(`source is not a directory: ${source}`)
-
-    const root = getPluginInstallRoot()
-    const installPath = join(root, name)
-    // 删除已存在目标（幂等），再整体复制
-    if (existsSync(installPath)) rmSync(installPath, { recursive: true, force: true })
-    cpSync(source, installPath, { recursive: true })
-
-    // 收集 skills/ 子目录元数据
-    const skillsDir = join(installPath, 'skills')
-    const skills: NonNullable<SkillHubConfig['skills']> = []
-    if (existsSync(skillsDir)) {
-      for (const e of readdirSync(skillsDir)) {
-        if (e.startsWith('_') || e.startsWith('.')) continue // 忽略 _archived 等
-        const p = join(skillsDir, e)
-        if (!statSync(p).isDirectory()) continue
-        const meta = readSkillFrontmatter(join(p, 'SKILL.md'))
-        skills.push({ name: e, path: join('skills', e), description: meta?.description })
-      }
-    }
-
-    // 检测 plugin manifest（.claude-plugin/plugin.json 或 plugin.json / plugins.json）→ 归类 plugin
-    const manifest = readPluginManifest(installPath)
-    const kind: PluginKind = manifest ? 'plugin' : 'skill'
-    const displayName = manifest?.name?.trim() || name
-    const displayDesc =
-      manifest?.description?.trim() || body.description || `skill 宿主目录（${source}）`
-
-    const now = new Date().toISOString()
-    const id = randomUUID()
-    const config: SkillHubConfig = {
-      path: installPath,
-      host: 'claude',
-      root: source,
-      installPath,
-      skills,
-    }
-    const stored: StoredPluginHubEntry = {
-      id,
-      kind,
-      name: displayName,
-      description: displayDesc,
-      config,
-      installedAt: now,
-      updatedAt: now,
-    }
-    this.store.upsert(stored)
-    const inspected = inspectStoredPlugin(stored)
-    this.runtime.set(stored.id, {
-      status: inspected.ok ? 'installed' : 'error',
-      statusMessage: inspected.message,
-    })
-    emitPluginsUpdated('install')
-    log.info(
-      { id, name: displayName, kind, source, installPath, skillCount: skills.length },
-      'skill host dir installed',
-    )
-    return this.toHubEntry(stored)
-  }
-
-  resolveRef(ref: string, version?: string): ResolvePluginRefResult {
-    return resolvePluginRef(ref, version)
-  }
-
-  async searchRef(q: string, limit?: number): Promise<SearchPluginRefResult> {
-    const query = q.trim()
-    if (!query) throw new Error('q is required')
-    const hits = await searchNpmPackages(query, limit)
-    log.info({ query, count: hits.length }, 'plugin hub npm search')
-    return { query, hits }
+    return installHostDir(this, body)
   }
 
   async installFromRef(body: InstallPluginRefRequest): Promise<PluginHubEntry> {
-    const resolved = resolvePluginRef(body.ref, body.version)
-    const name = body.name?.trim() || resolved.suggestedName
-    if (this.store.findByName(name)) {
-      throw new Error(`plugin name already exists: ${name}`)
-    }
-    // 预生成 id，先本地安装 npm 包，再按目录结构自动分类（skill / mcp / plugin）
-    const id = randomUUID()
-    const description =
-      body.description ??
-      `从 npm 本地安装：${resolved.packageName}${resolved.version ? `@${resolved.version}` : ''}`
-    const mcpConfig = mergeMcpEnv(resolved.mcpConfig, body.env)
-    // mcp 走原安装；非 mcp 的 skill/plugin 先装包看结构
-    if (mcpConfig.installSource === 'npm' && mcpConfig.packageRef) {
-      const installed = await installNpmPackage({
-        entryId: id,
-        packageName: mcpConfig.packageRef,
-        version: mcpConfig.version,
-      })
-      const classified = classifyPackage(installed.installPath)
-      if (classified.kind === 'skill') {
-        // 装成 skill：登记目录 + 绑定多 md
-        return this.install({
-          kind: 'skill',
-          name,
-          description,
-          config: {
-            path: installed.installPath,
-            files: classified.skillFiles,
-          } as SkillHubConfig,
-        })
-      }
-      if (classified.kind === 'plugin') {
-        return this.install({
-          kind: 'plugin',
-          name,
-          description,
-          config: {
-            packageRef: mcpConfig.packageRef,
-            version: mcpConfig.version,
-            source: 'npm',
-          } as PluginPackageConfig,
-        })
-      }
-      // mcp：沿用原安装
-      return this.install({
-        kind: 'mcp',
-        name,
-        description,
-        config: {
-          ...mcpConfig,
-          installPath: installed.installPath,
-          resolvedVersion: installed.resolvedVersion,
-          command: installed.command,
-          args: installed.args,
-        },
-      })
-    }
-    // 非 npm 来源（如手动）维持 mcp
-    return this.install({
-      kind: 'mcp',
-      name,
-      description,
-      config: mcpConfig,
-    })
+    return installFromRef(this, body)
   }
 
   async agentInstall(body: AgentInstallPluginRequest): Promise<PluginHubEntry> {
-    log.info(
-      { ref: body.ref, requestedBy: body.requestedBy ?? 'agent' },
-      'plugin hub agent install',
-    )
-    return this.installFromRef(body)
+    return agentInstall(this, body)
   }
 
-  /**
-   * 从 Claude (.mcp.json / mcpServers) 或 Codex ([mcp_servers.*]) 配置导入 stdio MCP。
-   * HTTP/SSE 等写入 skipped；同名策略由 onExists 控制。
-   */
   async importFromConfig(body: ImportPluginsRequest): Promise<ImportPluginsResult> {
-    const { detectedSource, candidates } = parsePluginImportContent(
-      body.content,
-      body.source ?? 'auto',
-    )
-    const onExists = body.onExists ?? 'skip'
-    const installed: PluginHubEntry[] = []
-    const skipped: ImportPluginsResult['skipped'] = []
-    const errors: ImportPluginsResult['errors'] = []
+    return importFromConfig(this, body)
+  }
 
-    for (const c of candidates) {
-      if (!c.ok) {
-        skipped.push({ name: c.name, reason: c.reason })
-        continue
-      }
-      const existing = this.store.findByName(c.request.name)
-      if (existing) {
-        if (onExists === 'skip') {
-          skipped.push({ name: c.request.name, reason: 'already installed' })
-          continue
-        }
-        if (onExists === 'error') {
-          errors.push({ name: c.request.name, message: 'plugin name already exists' })
-          continue
-        }
-        try {
-          await this.remove(existing.id)
-        } catch (err) {
-          errors.push({
-            name: c.request.name,
-            message: err instanceof Error ? err.message : String(err),
-          })
-          continue
-        }
-      }
-      try {
-        const entry = await this.install(c.request)
-        installed.push(entry)
-      } catch (err) {
-        errors.push({
-          name: c.request.name,
-          message: err instanceof Error ? err.message : String(err),
-        })
-      }
-    }
+  resolveRef(ref: string, version?: string): ResolvePluginRefResult {
+    return resolveRef(this, ref, version)
+  }
 
-    log.info(
-      {
-        source: detectedSource,
-        installed: installed.length,
-        skipped: skipped.length,
-        errors: errors.length,
-      },
-      'plugin hub import from config',
-    )
-    if (installed.length > 0 || skipped.length > 0 || errors.length > 0) {
-      emitPluginsUpdated('import')
-    }
-    return { detectedSource, installed, skipped, errors }
+  async searchRef(q: string, limit?: number): Promise<SearchPluginRefResult> {
+    return searchRef(this, q, limit)
+  }
+
+  /** 市场聚合搜索：npm / GitHub / 官方 MCP Registry / ClawHub */
+  async searchMarket(body: MarketSearchRequest): Promise<MarketSearchResult> {
+    return runMarketSearch(body)
+  }
+
+  /** GitHub 书安装预览：仓库树、SKILL.md 候选、子目录。 */
+  async resolveGithub(body: ResolveGithubRefRequest): Promise<ResolveGithubRefResult> {
+    return resolveGithub(body)
+  }
+
+  /** GitHub tarball 安装：只接受 skill / plugin 书，纯 MCP 仓库引导走 npm。 */
+  async installGithub(body: InstallGithubRequest): Promise<PluginHubEntry> {
+    return installGithub(this, body)
+  }
+
+  /** ClawHub skill 预览：ZIP 文件清单 + SKILL.md 摘要 + 官方元数据。 */
+  async resolveClawhub(body: ResolveClawhubRefRequest): Promise<ResolveClawhubRefResult> {
+    return resolveClawhub(body)
+  }
+
+  /** ClawHub ZIP 安装：只接受含 SKILL.md 的 skill 包。 */
+  async installClawhub(body: InstallClawhubRequest): Promise<PluginHubEntry> {
+    return installClawhub(this, body)
   }
 
   async update(id: string, body: UpdatePluginRequest): Promise<PluginHubEntry> {
@@ -963,9 +666,8 @@ export class PluginHubService {
     } else if (stored.kind === 'mcp') {
       await this.disconnectMcp(id)
     }
-    if (stored.kind === 'mcp') {
-      await removeLocalInstall((stored.config as McpHubConfig).installPath)
-    }
+    // MCP 的 npm 安装与 GitHub/webui 安装的 skill 书都落在 data/plugins/<id>，统一清理。
+    await removeLocalInstall((stored.config as { installPath?: string }).installPath)
     this.registry.unregisterByPluginId(id)
     this.runtime.delete(id)
     this.store.remove(id)
@@ -976,120 +678,26 @@ export class PluginHubService {
 
   /** 重新检查全部已安装项；仅对当前已拉起的 MCP 进程重连。 */
   async reloadAll(): Promise<PluginHubEntry[]> {
-    await this.withLifecycleLock(async () => {
-      const installed = this.store.load()
-      for (const stored of installed) {
-        await this.reloadEntry(stored, this.isProcessLive(stored.id))
-      }
-      for (const [id, cfg] of this.envConfigs) {
-        if (this.isProcessLive(id)) {
-          await this.disconnectMcp(id)
-          await this.connectEnvMcp(id, cfg)
-        }
-      }
-      this.persistSlots()
-      log.info(
-        { count: installed.length, loaded: this.slots.queue.length },
-        'plugin hub reload inspected',
-      )
-    })
-    emitPluginsUpdated('reload_all')
-    return this.list()
+    return reloadAll(this)
   }
 
-  /** start=true 时拉起 MCP；否则只刷新元数据/检查。 */
-  private async reloadEntry(stored: StoredPluginHubEntry, start: boolean): Promise<void> {
-    if (stored.kind === 'mcp') {
-      if (start || this.isProcessLive(stored.id)) {
-        await this.deactivatePlugin(stored.id)
-        await this.activatePlugin(stored.id)
-        return
-      }
-      const inspected = inspectStoredPlugin(stored)
-      this.runtime.set(stored.id, {
-        status: inspected.ok ? 'installed' : 'error',
-        statusMessage: inspected.message,
-      })
-      return
-    }
-    this.registry.unregisterByPluginId(stored.id)
-    const inspected = inspectStoredPlugin(stored)
-    this.runtime.set(stored.id, {
-      status: inspected.ok ? 'installed' : 'error',
-      statusMessage: inspected.message,
-    })
-    const refreshed = this.refreshNonMcpMeta(stored)
-    if (refreshed) {
-      this.store.upsert(refreshed)
-    }
+  async reloadEntry(stored: StoredPluginHubEntry, start: boolean): Promise<void> {
+    return reloadEntry(this, stored, start)
   }
 
-  /** skill/plugin 重新读取元数据（SKILL.md frontmatter / package 描述），返回更新后的条目（无变化返回 undefined）。 */
-  private refreshNonMcpMeta(stored: StoredPluginHubEntry): StoredPluginHubEntry | undefined {
-    try {
-      let nextName = stored.name
-      let nextDesc = stored.description
-      if (stored.kind === 'skill') {
-        const c = stored.config as SkillHubConfig
-        const meta = readSkillFrontmatter(c.path)
-        if (meta) {
-          if (meta.name) nextName = meta.name
-          if (meta.description) nextDesc = meta.description
-        }
-      }
-      if (nextName !== stored.name || (nextDesc ?? '') !== (stored.description ?? '')) {
-        return {
-          ...stored,
-          name: nextName,
-          description: nextDesc,
-          updatedAt: new Date().toISOString(),
-        }
-      }
-      return undefined
-    } catch {
-      return undefined
-    }
+  refreshNonMcpMeta(stored: StoredPluginHubEntry): StoredPluginHubEntry | undefined {
+    return refreshNonMcpMeta(this, stored)
   }
 
   async reloadOne(id: string): Promise<PluginHubEntry> {
-    if (id === BUILTIN_PLUGIN_ID) return this.buildBuiltinEntry()
-    if (id.startsWith('env:')) {
-      const cfg = this.envConfigs.get(id)
-      if (!cfg) throw new Error(`plugin not found: ${id}`)
-      await this.disconnectMcp(id)
-      await this.connectEnvMcp(id, cfg)
-      emitPluginsUpdated(`reload_one:${id}`)
-      const name = id.slice('env:'.length)
-      const rt = this.runtime.get(id)
-      return this.envOnlyEntry(id, name, rt ?? { status: 'error' })
-    }
-    const stored = this.store.findById(id)
-    if (!stored) throw new Error(`plugin not found: ${id}`)
-    await this.reloadEntry(stored, true)
-    this.persistSlots()
-    log.info({ pluginId: id, kind: stored.kind }, 'plugin hub reload one')
-    emitPluginsUpdated(`reload_one:${id}`)
-    return this.toHubEntry(this.store.findById(id) ?? stored)
+    return reloadOne(this, id)
   }
 
   async onModuleDestroy(): Promise<void> {
-    if (this.refreshTimer) {
-      clearInterval(this.refreshTimer)
-      this.refreshTimer = null
-    }
-    if (this.loadRetryTimer) {
-      clearInterval(this.loadRetryTimer)
-      this.loadRetryTimer = null
-    }
-    for (const [id, rt] of this.runtime) {
-      if (rt.connection) {
-        await rt.connection.close().catch(() => undefined)
-        this.runtime.delete(id)
-      }
-    }
+    return onModuleDestroy(this)
   }
 
-  private async activatePlugin(id: string): Promise<void> {
+  async activatePlugin(id: string): Promise<void> {
     if (this.isProcessLive(id)) {
       this.touchRuntime(id)
       return
@@ -1110,7 +718,7 @@ export class PluginHubService {
     }
   }
 
-  private async deactivatePlugin(id: string): Promise<void> {
+  async deactivatePlugin(id: string): Promise<void> {
     this.slots.queue = this.slots.queue.filter((x) => x !== id)
     const stored = this.store.findById(id)
     if (stored?.kind === 'mcp') {
@@ -1132,7 +740,7 @@ export class PluginHubService {
     return false
   }
 
-  private async withLifecycleLock<T>(fn: () => Promise<T>): Promise<T> {
+  async withLifecycleLock<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.lifecycleChain.then(fn, fn)
     this.lifecycleChain = run.then(
       () => undefined,
@@ -1141,218 +749,39 @@ export class PluginHubService {
     return run
   }
 
-  private persistSlots(): void {
+  persistSlots(): void {
     this.slotStore.save(this.slots)
   }
 
-  private buildBuiltinEntry(): PluginHubEntry {
-    const tools = this.registry.listByPluginId(BUILTIN_PLUGIN_ID)
-    return {
-      id: BUILTIN_PLUGIN_ID,
-      kind: 'plugin',
-      name: '内置工具',
-      description:
-        '系统预置（含 read_image / search_tools / load_tools / search_plugins / install/list/configure/reload/uninstall）；始终完整可用',
-      config: { packageRef: '@waw/builtin-tools' },
-      status: 'connected',
-      toolCount: tools.length,
-      tools,
-      readonly: true,
-      loaded: true,
-      useCount: 0,
-      installedAt: '1970-01-01T00:00:00.000Z',
-      updatedAt: new Date().toISOString(),
-    }
+  buildBuiltinEntry(): PluginHubEntry {
+    return buildBuiltinEntry(this)
   }
 
-  /** 内置 hook 插件（SyntaxGuard / LineCountGuard）：无工具、仅执行后钩子，只读展示。 */
   private buildHookEntries(): PluginHubEntry[] {
-    const now = new Date().toISOString()
-    const base = {
-      config: { packageRef: '@waw/builtin-hooks' } as PluginHubConfig,
-      status: 'connected' as const,
-      statusMessage: '始终启用 · 仅问题注入模型上下文',
-      toolCount: 0,
-      tools: [],
-      readonly: true,
-      loaded: true,
-      useCount: 0,
-      installedAt: '1970-01-01T00:00:00.000Z',
-      updatedAt: now,
-    }
-    return [
-      {
-        ...base,
-        id: HOOK_SYNTAX_GUARD_ID,
-        kind: 'hook',
-        name: 'SyntaxGuard（语法自动检查）',
-        description:
-          '始终启用。编辑或创建代码文件后自动语法检查，并在聊天工具卡展示结果；仅发现语法错误时才把 callback 注入模型上下文。',
-      },
-      {
-        ...base,
-        id: HOOK_LINE_COUNT_GUARD_ID,
-        kind: 'hook',
-        name: 'LineCountGuard（行数守卫）',
-        description:
-          '始终启用。编辑或创建代码文件后统计行数，并在聊天工具卡展示；仅超过 1000 行时才把 callback 注入模型上下文。',
-      },
-    ]
+    return buildHookEntries(this)
   }
 
-  private toHubEntry(stored: StoredPluginHubEntry): PluginHubEntry {
-    const loaded = this.isLoaded(stored.id)
-    const rt = this.runtime.get(stored.id)
-    const liveTools = this.registry.listByPluginId(stored.id)
-    const cached = readDiscoveredTools(stored.config)
-    const tools =
-      liveTools.length > 0
-        ? liveTools
-        : cached.map((t) => ({
-            name: t.name,
-            description: t.description,
-            inputSchema: { type: 'object' as const, properties: {} },
-            source: 'mcp' as const,
-            pluginId: stored.id,
-            pluginName: stored.name,
-          }))
-    let status: PluginHubStatus
-    if (loaded) {
-      status = rt?.status ?? (stored.kind === 'mcp' ? 'error' : 'installed')
-    } else {
-      status = rt?.status === 'error' ? 'error' : 'installed'
-    }
-    return {
-      id: stored.id,
-      kind: stored.kind,
-      name: stored.name,
-      description: stored.description,
-      config: stored.config,
-      status,
-      statusMessage: loaded
-        ? (rt?.statusMessage ??
-          (stored.kind === 'mcp' && !rt?.connection ? '进程未连接' : undefined))
-        : (rt?.statusMessage ?? '未启用进程；search/load 后才会拉起'),
-      toolCount: tools.length,
-      tools,
-      readonly: false,
-      loaded,
-      useCount: this.getUseCount(stored.id),
-      installedAt: stored.installedAt,
-      updatedAt: stored.updatedAt,
-    }
+  toHubEntry(stored: StoredPluginHubEntry): PluginHubEntry {
+    return toHubEntry(this, stored)
   }
 
-  private envOnlyEntry(id: string, name: string, rt: PluginHubRuntimeState): PluginHubEntry {
-    const tools = this.registry.listByPluginId(id)
-    return {
-      id,
-      kind: 'mcp',
-      name,
-      description: '来自 MCP_SERVERS 环境变量（只读；启动时只检查，load 后才拉起）',
-      config: { command: '(env)', args: [] },
-      status: rt.status,
-      statusMessage: rt.statusMessage,
-      toolCount: tools.length,
-      tools,
-      readonly: true,
-      loaded: true,
-      useCount: 0,
-      installedAt: '1970-01-01T00:00:00.000Z',
-      updatedAt: new Date().toISOString(),
-    }
+  envOnlyEntry(id: string, name: string, rt: PluginHubRuntimeState): PluginHubEntry {
+    return envOnlyEntry(this, id, name, rt)
   }
 
   private async connectStoredMcp(stored: StoredPluginHubEntry): Promise<void> {
-    let working = stored
-    const cfg0 = stored.config as McpHubConfig
-    if (cfg0.installSource === 'npm' && cfg0.packageRef) {
-      try {
-        const ensured = await ensureLocalInstallConfig(stored.id, cfg0)
-        if (
-          ensured.command !== cfg0.command ||
-          ensured.installPath !== cfg0.installPath ||
-          ensured.resolvedVersion !== cfg0.resolvedVersion ||
-          JSON.stringify(ensured.args) !== JSON.stringify(cfg0.args)
-        ) {
-          working = {
-            ...stored,
-            config: ensured,
-            updatedAt: new Date().toISOString(),
-          }
-          this.store.upsert(working)
-        } else {
-          working = { ...stored, config: ensured }
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        this.runtime.set(stored.id, { status: 'error', statusMessage: msg })
-        log.error({ pluginId: stored.id, err: msg }, 'plugin hub local install/restore failed')
-        return
-      }
-    }
-
-    const cfg = working.config as McpHubConfig
-    const mcpCfg: McpServerConfig = {
-      name: working.name,
-      command: cfg.command,
-      args: cfg.args,
-      env: cfg.env,
-    }
-    try {
-      this.registry.unregisterByPluginId(working.id)
-      const conn = await connectMcpServer(this.registry, mcpCfg, working.id, log)
-      const tools = this.registry.listByPluginId(working.id)
-      const nextConfig = withDiscoveredTools(cfg, tools)
-      this.store.upsert({
-        ...working,
-        config: nextConfig,
-        updatedAt: new Date().toISOString(),
-      })
-      this.runtime.set(working.id, {
-        status: 'connected',
-        connection: conn,
-        lastUsedAt: Date.now(),
-        inFlight: 0,
-      })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      this.runtime.set(working.id, { status: 'error', statusMessage: msg })
-      log.error({ pluginId: working.id, err: msg }, 'plugin hub mcp connect failed')
-    }
+    return connectStoredMcp(this, stored)
   }
 
-  private async connectEnvMcp(id: string, cfg: McpServerConfig): Promise<void> {
-    this.envConfigs.set(id, cfg)
-    try {
-      const conn = await connectMcpServer(this.registry, cfg, id, log)
-      const tools = this.registry.listByPluginId(id).map((t) => ({
-        name: t.name,
-        description: t.description,
-      }))
-      this.envToolIndex.set(id, tools)
-      this.runtime.set(id, {
-        status: 'connected',
-        connection: conn,
-        lastUsedAt: Date.now(),
-        inFlight: 0,
-      })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      this.runtime.set(id, { status: 'error', statusMessage: msg })
-    }
+  async connectEnvMcp(id: string, cfg: McpServerConfig): Promise<void> {
+    return connectEnvMcp(this, id, cfg)
   }
 
-  private async disconnectMcp(id: string): Promise<void> {
-    const rt = this.runtime.get(id)
-    if (rt?.connection) {
-      await rt.connection.close().catch(() => undefined)
-    }
-    this.registry.unregisterByPluginId(id)
-    this.runtime.delete(id)
+  async disconnectMcp(id: string): Promise<void> {
+    return disconnectMcp(this, id)
   }
 
-  private assertConfig(kind: PluginKind, config: PluginHubConfig): void {
+  assertConfig(kind: PluginKind, config: PluginHubConfig): void {
     if (kind === 'mcp') {
       const c = config as McpHubConfig
       const npmPending =

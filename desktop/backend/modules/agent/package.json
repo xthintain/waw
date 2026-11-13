@@ -6,8 +6,12 @@
     "./*": "./src/*"
   },
   "dependencies": {
+    "@desktop/llm-compat": "workspace:*",
     "@desktop/llm-hub": "workspace:*",
+    "@desktop/ocr": "workspace:*",
     "@desktop/plans": "workspace:*",
+    "@desktop/plugin": "workspace:*",
+    "@desktop/session": "workspace:*",
     "@desktop/settings": "workspace:*",
     "@desktop/shared": "workspace:*",
     "@desktop/shared-types": "workspace:*",

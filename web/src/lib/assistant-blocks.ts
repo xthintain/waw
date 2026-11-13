@@ -211,6 +211,43 @@ export function appendAssistantToken(blocks: AssistantBlock[], chunk: string): A
   return sanitizeAssistantBlocks(next)
 }
 
+/**
+ * 撤掉一次失败模型请求已经渲染的内容（服务端重试前发 retract）。
+ *
+ * 按字符数从末尾回撤，正文与思考各自独立：失败尝试的输出一定是同类型里最后
+ * 的一段。客户端块是 sanitize 过的，所以服务端按同样 sanitize 后的长度计数。
+ */
+export function retractAssistantOutput(
+  blocks: AssistantBlock[],
+  drop: { text?: number; thinking?: number },
+): AssistantBlock[] {
+  let textLeft = Math.max(0, drop.text ?? 0)
+  let thinkLeft = Math.max(0, drop.thinking ?? 0)
+  if (textLeft === 0 && thinkLeft === 0) return blocks
+  const out = [...blocks]
+  for (let i = out.length - 1; i >= 0 && (textLeft > 0 || thinkLeft > 0); i -= 1) {
+    const b = out[i]!
+    if (b.kind === 'text' && textLeft > 0) {
+      if (b.text.length <= textLeft) {
+        textLeft -= b.text.length
+        out.splice(i, 1)
+      } else {
+        out[i] = { kind: 'text', text: b.text.slice(0, b.text.length - textLeft) }
+        textLeft = 0
+      }
+    } else if (b.kind === 'thinking' && thinkLeft > 0) {
+      if (b.text.length <= thinkLeft) {
+        thinkLeft -= b.text.length
+        out.splice(i, 1)
+      } else {
+        out[i] = { ...b, text: b.text.slice(0, b.text.length - thinkLeft) }
+        thinkLeft = 0
+      }
+    }
+  }
+  return sanitizeAssistantBlocks(out)
+}
+
 export function appendAssistantToolCall(
   blocks: AssistantBlock[],
   callId: string,

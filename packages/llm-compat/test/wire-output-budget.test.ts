@@ -28,7 +28,9 @@ describe('output budget', () => {
     expect(responses.max_output_tokens).toBe(MAX_OUTPUT_TOKENS)
   })
 
-  it('throws when Anthropic stops because max_tokens ran out', async () => {
+  it('reports a max_tokens stop as a finish reason, not a failed stream', async () => {
+    // The protocol terminated normally; the budget is the reason. The run loop
+    // decides whether to resume (classifyLlmFinish), so the wire must not throw.
     const sse = [
       'event: content_block_delta',
       'data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"still thinking"}}',
@@ -40,9 +42,12 @@ describe('output budget', () => {
       'data: {"type":"message_stop"}',
       '',
     ]
-    await expect(
-      collect(parseAnthropicSse(sseStream(sse), new AbortController().signal)),
-    ).rejects.toThrow(/max_tokens/)
+    const items = await collect(parseAnthropicSse(sseStream(sse), new AbortController().signal))
+    expect(items).toContainEqual({
+      type: 'finish',
+      end: 'message_stop',
+      stopReason: 'max_tokens',
+    })
   })
 
   it('keeps a normal Anthropic end_turn quiet', async () => {
@@ -58,6 +63,9 @@ describe('output budget', () => {
       '',
     ]
     const items = await collect(parseAnthropicSse(sseStream(sse), new AbortController().signal))
-    expect(items).toEqual([{ type: 'text', text: 'done' }])
+    expect(items).toEqual([
+      { type: 'text', text: 'done' },
+      { type: 'finish', end: 'message_stop', stopReason: 'end_turn' },
+    ])
   })
 })

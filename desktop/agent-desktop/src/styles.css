@@ -18,6 +18,10 @@
  */
 @import './styles/base.css';
 @import './styles/app-shell.css';
+/* 宿主连接条：主壳顶部一行状态，连上后不渲染；只新增 .host-status-* 类名 */
+@import './styles/host-status.css';
+/* 全局提示条（存储写入失败等）：紧接宿主状态条，只新增 .app-notice* 类名 */
+@import './styles/app-notice.css';
 @import './styles/sidebar.css';
 /* 项目时间线：侧栏项目行下的快照列表，接在会话栏之后沿用同一条栏线（.tree-*） */
 @import './styles/tree-timeline.css';
@@ -43,9 +47,13 @@
 /* 定时任务：任务面板下半部分，类名独立（.sched-*）；窄栏下覆盖自己的表单排版 */
 @import './styles/scheduled-tasks.css';
 @import './styles/tool-cards.css';
+/* 子代理卡（cmd::subagent）：沿用两拍卡骨架，只新增 .subagent-* 类名 */
+@import './styles/subagent-card.css';
 /* 展开块（思考 / 工具）末尾的收起键：排在两类卡片之后，只新增类名、不改既有选择器 */
 @import './styles/block-tail.css';
 @import './styles/composer.css';
+/* 压缩中提示条：输入框正上方一行状态，类名均以 .ctx-compacting-* 开头 */
+@import './styles/context-compacting.css';
 @import './styles/model-dialog.css';
 @import './styles/stage.css';
 @import './styles/dialogs.css';

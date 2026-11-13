@@ -54,6 +54,21 @@ export interface SessionFile {
   meta: SessionMeta
   messages: LlmMessage[]
   blocks: SessionBlock[]
+  /**
+   * Text a run had streamed but not yet committed into the turn.
+   *
+   * The runner holds body text until the round's tool-call set is known (so the
+   * file-edit/compaction notes land before it), which meant a killed host lost
+   * everything the model had written so far. The draft is that held text, kept
+   * OUTSIDE `blocks` on purpose: a transcript must never contain unconfirmed
+   * lines, and a client that reloads mid-run would otherwise draw the draft and
+   * then the same text again when the turn commits.
+   *
+   * A run clears it on the turn's final save; only a crash leaves one behind,
+   * and `recoverDraft` turns it into the answer-so-far when the session is next
+   * opened.
+   */
+  draft?: string
 }
 
 export function newSessionId(): string {
@@ -162,11 +177,19 @@ function pathFor(configDir: string, id: string): string {
   return join(sessionsDir(configDir), `${id}.jsonl`)
 }
 
-function encodeLines(meta: SessionMeta, messages: LlmMessage[], blocks: SessionBlock[]): string {
+function encodeLines(
+  meta: SessionMeta,
+  messages: LlmMessage[],
+  blocks: SessionBlock[],
+  draft?: string,
+): string {
   const lines = [
     JSON.stringify({ meta }),
     ...messages.map((m) => JSON.stringify({ m })),
     ...blocks.map((b) => JSON.stringify({ b })),
+    // Last line, never in the header: `listSessions` reads only the first line,
+    // and a draft can be as long as an answer.
+    ...(draft?.trim() ? [JSON.stringify({ draft })] : []),
   ]
   return lines.join('\n')
 }
@@ -202,7 +225,11 @@ export async function saveSession(configDir: string, session: SessionFile): Prom
   await mkdir(dir, { recursive: true })
   const target = pathFor(configDir, session.meta.id)
   const tmp = `${target}.tmp`
-  await writeFile(tmp, encodeLines(session.meta, session.messages, session.blocks), 'utf8')
+  await writeFile(
+    tmp,
+    encodeLines(session.meta, session.messages, session.blocks, session.draft),
+    'utf8',
+  )
   await rename(tmp, target)
 }
 
@@ -216,24 +243,37 @@ export async function saveSession(configDir: string, session: SessionFile): Prom
  * so an interrupted HITL can still be re-asked; only the status changes.
  *
  * Open tool cards are closed too: a `run` block persisted without its result
- * would otherwise come back as a tool that is still running.
+ * would otherwise come back as a tool that is still running. A draft (the text
+ * a killed run had streamed but not committed) is promoted to the answer so far
+ * — see `recoverDraft`.
  *
  * CALL ONLY after this process owns the host port: a second host repairing
  * while the first one runs would overwrite a live run's state.
  */
-export async function repairStaleRuns(configDir: string): Promise<number> {
-  let repaired = 0
+export interface RepairedRun {
+  sessionId: string
+  /** What the header said before the repair. `running` died mid-turn. */
+  status: 'running' | 'awaiting_hitl'
+}
+
+export async function repairStaleRuns(configDir: string): Promise<RepairedRun[]> {
+  const repaired: RepairedRun[] = []
   for (const meta of await listSessions(configDir)) {
     const status = meta.run?.status
     const staleRun = status === 'running' || status === 'awaiting_hitl'
-    const file = await loadSession(configDir, meta.id).catch(() => null)
-    if (!file) continue
+    const loaded = await loadSession(configDir, meta.id).catch(() => null)
+    if (!loaded) continue
     // An open tool block is stale by the same argument whether or not the header
     // recorded a run: older files (and a header written before the first
     // checkpoint of a turn) can carry one with no `run` record at all, and a
     // client would render it as a tool that is still running.
-    const hasOpenTool = file.blocks.some((block) => block.kind === 'tool' && block.status === 'run')
-    if (!staleRun && !hasOpenTool) continue
+    const hasOpenTool = loaded.blocks.some(
+      (block) => block.kind === 'tool' && block.status === 'run',
+    )
+    if (!staleRun && !hasOpenTool && !loaded.draft?.trim()) continue
+    // The draft is the answer-so-far. Promote it before the header rewrite, so
+    // the file that gets saved no longer carries it.
+    const file = recoverDraft(loaded)
     // Only a stale STATUS is rewritten. A header that genuinely recorded `done`
     // keeps it, so `resume` still knows the turn finished.
     const run: SessionRunInfo | undefined =
@@ -252,7 +292,12 @@ export async function repairStaleRuns(configDir: string): Promise<number> {
       meta: { ...file.meta, ...(run ? { run } : {}) },
       blocks,
     })
-    repaired += 1
+    // Only a run the CRASH left behind is a resume candidate. A header that
+    // already said `interrupted` was a deliberate stop (the user's or a
+    // previous repair) and must not be restarted by the next boot.
+    if (status === 'running' || status === 'awaiting_hitl') {
+      repaired.push({ sessionId: meta.id, status })
+    }
   }
   return repaired
 }
@@ -347,6 +392,34 @@ function parseToolArgs(raw: string | undefined): Record<string, unknown> {
 }
 
 /**
+ * Turn a crashed run's draft into the answer so far.
+ *
+ * The runner holds body text out of `blocks` until the round's tool-call set is
+ * known (see `SessionFile.draft`), so a kill mid-answer left the conversation
+ * with the user's turn and nothing else. Promoting the draft appends the text to
+ * the transcript AND to the model's history: the web agent does the same with
+ * its `partialAssistantText`, so a continued turn builds on what was written
+ * instead of starting the answer again.
+ *
+ * The note after the text says where it ends: the transcript is otherwise
+ * indistinguishable from a finished answer. A session without a draft comes back
+ * untouched, so this is safe on every load path; `repairStaleRuns` saves the
+ * result (which is what clears the draft), while `session()` only serves the
+ * promoted view.
+ */
+export function recoverDraft(file: SessionFile): SessionFile {
+  const text = file.draft?.trim()
+  if (!text) return file.draft === undefined ? file : { ...file, draft: undefined }
+  const note: SessionBlock = { kind: 'meta', text: '(宿主中断：以上为已生成的部分回答)' }
+  return {
+    ...file,
+    messages: [...file.messages, { role: 'assistant', content: text }],
+    blocks: [...file.blocks, { kind: 'text', text }, note],
+    draft: undefined,
+  }
+}
+
+/**
  * Fill in the turns a truncated block log is missing.
  *
  * Saved blocks start at a user turn (each run appends its own user block). Find
@@ -393,13 +466,21 @@ export async function loadSession(configDir: string, id: string): Promise<Sessio
   let meta: SessionMeta | null = null
   const messages: LlmMessage[] = []
   const blocks: SessionBlock[] = []
+  let draft: string | undefined
   for (const line of text.split('\n')) {
     if (!line) continue
     try {
-      const parsed = JSON.parse(line) as { meta?: SessionMeta; m?: LlmMessage; b?: SessionBlock }
+      const parsed = JSON.parse(line) as {
+        meta?: SessionMeta
+        m?: LlmMessage
+        b?: SessionBlock
+        draft?: string
+      }
       if (parsed.meta && !meta) meta = parsed.meta
       if (parsed.m) messages.push(parsed.m)
       if (parsed.b) blocks.push(parsed.b)
+      // Last write wins: a file holds at most one in-flight draft.
+      if (typeof parsed.draft === 'string') draft = parsed.draft
     } catch {
       // skip bad line
     }
@@ -410,6 +491,7 @@ export async function loadSession(configDir: string, id: string): Promise<Sessio
       : { id, title: '', createdAt: 0, updatedAt: 0, workspaceRoot: '' },
     messages,
     blocks,
+    ...(draft ? { draft } : {}),
   }
 }
 

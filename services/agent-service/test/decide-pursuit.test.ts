@@ -106,6 +106,60 @@ describe('decidePursuitContinuation', () => {
     if (d.kind === 'plan') expect(d.prompt).toContain('一步')
   })
 
+  it('Plan 续跑遇到只说不做：先纠正一次，再停', () => {
+    const first = decidePursuitContinuation({
+      goal: null,
+      plan,
+      iteration: 1,
+      roundToolCalls: 0,
+      goalCompleted: false,
+      aborted: false,
+      recordGoalIteration: () => null,
+      setGoalPursuitPhase: () => null,
+    })
+    expect(first.kind).toBe('plan')
+    if (first.kind === 'plan') {
+      expect(first.retry).toBe(true)
+      expect(first.prompt).toContain('MUST emit a tool call')
+    }
+
+    const second = decidePursuitContinuation({
+      goal: null,
+      plan,
+      iteration: 2,
+      roundToolCalls: 0,
+      idleRetries: 1,
+      goalCompleted: false,
+      aborted: false,
+      recordGoalIteration: () => null,
+      setGoalPursuitPhase: () => null,
+    })
+    expect(second.kind).toBe('stop')
+    if (second.kind === 'stop') expect(second.notice).toContain('仍在进行')
+  })
+
+  it('Plan 全部完成但未结束：注入结束提醒而不是继续文案', () => {
+    const allDone: SessionPlan = {
+      ...plan,
+      todos: plan.todos.map((t) => ({ ...t, status: 'completed' as const })),
+    }
+    const d = decidePursuitContinuation({
+      goal: null,
+      plan: allDone,
+      iteration: 1,
+      roundToolCalls: 1,
+      goalCompleted: false,
+      aborted: false,
+      recordGoalIteration: () => null,
+      setGoalPursuitPhase: () => null,
+    })
+    expect(d.kind).toBe('plan_close')
+    if (d.kind === 'plan_close') {
+      expect(d.prompt).toContain('cmd::plan::update')
+      expect(d.prompt).toContain('1/1')
+    }
+  })
+
   it('paused Plan 不续跑', () => {
     const d = decidePursuitContinuation({
       goal: null,

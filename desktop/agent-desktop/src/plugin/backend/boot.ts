@@ -26,6 +26,8 @@ import { removePluginCss } from '../css-registry'
 import { resolvePluginSource } from './sources'
 import { bindSlashSource, detectPluginSlash, markSlashDisabled } from '../slash-scan'
 import {
+  isTuiHostConnected,
+  probeTuiHost,
   tuiFetchPluginFiles,
   tuiPluginControl,
   type TuiPluginFileRow,
@@ -58,6 +60,10 @@ export function setExtrasHost(host: ExtrasHost) {
 /**
  * Load every UI-half plugin. Idempotent — the second call is a no-op, so both
  * React's StrictMode double-invoke and a stray manual call stay safe.
+ *
+ * The caller decides whether the host is up yet: resolving the source before
+ * it answers falls back to bundled plugins only, and drop-in ones installed in
+ * `~/.waw/tui/plugins` then stay invisible until the next reload.
  */
 export async function bootPlugins(): Promise<PluginControl> {
   if (control) return control
@@ -129,22 +135,34 @@ export function subscribePluginEntries(listener: () => void): () => void {
 
 /**
  * Enable / disable: prefer host control (kernel + persistence), then mirror UI half.
+ *
+ * The two halves must not diverge. When a host is reachable, a failed kernel
+ * toggle stops here; when it is not (browser-only mode), the UI half is the
+ * whole plugin and still gets toggled.
  */
 export async function setPluginEnabled(
   name: string,
   enabled: boolean,
 ): Promise<{ ok: boolean; reason?: string }> {
-  const hostResult = await tuiPluginControl(name, enabled ? 'enable' : 'disable')
+  const reachable = isTuiHostConnected() || (await probeTuiHost())
+  const hostResult = reachable
+    ? await tuiPluginControl(name, enabled ? 'enable' : 'disable')
+    : { ok: true }
+  if (!hostResult.ok) return { ok: false, reason: hostResult.reason }
   const ui = await bootPlugins()
-  const uiResult = enabled ? await ui.enable(name) : await ui.disable(name)
+  const entry = ui.list().find((row) => row.name === name)
+  const already = enabled ? entry?.state === 'loaded' : entry?.state === 'disabled'
+  const uiResult = already ? { ok: true } : await (enabled ? ui.enable(name) : ui.disable(name))
+  if (!uiResult.ok) {
+    // Put the kernel back the way it was, so the next host start does not
+    // resurrect a plugin the user just switched off (or hide one they enabled).
+    if (reachable) await tuiPluginControl(name, enabled ? 'disable' : 'enable')
+    return { ok: false, reason: uiResult.reason ?? 'failed to toggle plugin UI' }
+  }
   markSlashDisabled(name, !enabled)
   hostFiles = await tuiFetchPluginFiles()
   refreshEntries()
-  if (hostResult.ok || uiResult.ok) return { ok: true }
-  return {
-    ok: false,
-    reason: hostResult.reason ?? uiResult.reason ?? 'failed to toggle plugin',
-  }
+  return { ok: true }
 }
 
 /** Reload both halves when possible. */

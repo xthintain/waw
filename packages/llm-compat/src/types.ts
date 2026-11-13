@@ -90,7 +90,23 @@ export interface LlmStreamUsage {
   completionTokens?: number
 }
 
-export type LlmStreamItem = LlmStreamText | LlmStreamThinking | LlmStreamToolCall | LlmStreamUsage
+/**
+ * How the stream ended.
+ *
+ * An `eof` finish means the wire never saw its protocol terminator: the socket
+ * closed (a gateway cut, a proxy timeout, a truncated relay). That is not the
+ * same as a model choosing to stop, and the distinction is what the run ledger
+ * records so "the agent went quiet" can be diagnosed from data.
+ */
+export interface LlmStreamFinish {
+  type: 'finish'
+  /** The provider's own stop reason, when it sent one (`end_turn`, `tool_use`, `stop`, …). */
+  stopReason?: string
+  end: 'message_stop' | 'done' | 'completed' | 'eof'
+}
+
+export type LlmStreamItem =
+  LlmStreamText | LlmStreamThinking | LlmStreamToolCall | LlmStreamUsage | LlmStreamFinish
 
 /** OpenAI / vLLM Chat Completions 的 user content 块。Vision 走 image_url.url（data URL 或 http）。 */
 export type LlmUserContentPart =
