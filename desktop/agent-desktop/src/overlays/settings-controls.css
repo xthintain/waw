@@ -329,6 +329,54 @@
   color: #1c212b;
 }
 
+/* 内置指导 Skill：每个工具 definition 的 usage，缺指导的排在前面 */
+
+.guide-list {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-row {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-muted);
+}
+
+.guide-row.missing {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 32%, transparent);
+}
+
+.guide-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.guide-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  /* Inherit the theme's foreground: the row sits on --surface-muted, which is
+     dark in the dark theme (the tool cards' fixed #fff is their own island). */
+  color: inherit;
+}
+
+.guide-text {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.guide-actions {
+  margin-top: 10px;
+}
+
 /* 快捷键表 */
 
 .key-table {
@@ -437,4 +485,3 @@
 .plugin-row .settings-row-label {
   font-weight: 600;
 }
-

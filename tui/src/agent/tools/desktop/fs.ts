@@ -239,7 +239,8 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
         },
         required: ['path'],
       },
-      usage: '删除文件或目录。',
+      usage:
+        '清理工作区里的文件或目录；删目录时默认要求它为空，确需连内容一起删才传 recursive=true。',
       source: 'builtin',
       scope: 'workspace',
       category: 'fs',

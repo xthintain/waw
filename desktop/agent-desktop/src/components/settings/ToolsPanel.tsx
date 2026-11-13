@@ -3,6 +3,7 @@ import { isTuiHostConnected, probeTuiHost, tuiFetchTools } from '../../agent/tui
 import type { TuiToolEntry } from '../../agent/tui-types'
 import { BUILTIN_TOOLS, TOOL_CATEGORY_ORDER, categoryLabel } from '../../tools/catalog'
 import type { BuiltinToolEntry } from '../../tools/types'
+import { guidanceCoverage, orderGuidance, type ToolGuidanceRow } from '../../settings/tool-guidance'
 import { ThemeSelect } from './ThemeSelect'
 
 const PAGE_SIZE = 12
@@ -16,6 +17,10 @@ type CatalogRow = BuiltinToolEntry & {
   kind: string
   state: string
   liveDesc: string
+  /** The definition's usage note, empty when it has none. */
+  usage: string
+  /** `builtin` / `plugin` / `mcp`; empty when the definition did not say. */
+  source: string
 }
 
 function inferCategory(name: string): string {
@@ -51,6 +56,8 @@ function toCatalogRow(live: TuiToolEntry, meta?: BuiltinToolEntry): CatalogRow {
     kind: live.kind,
     state: live.state,
     liveDesc: live.desc ?? '',
+    usage: live.usage?.trim() ?? '',
+    source: live.source ?? '',
   }
 }
 
@@ -61,6 +68,8 @@ export function ToolsPanel({ policy }: Props) {
   const [expanded, setExpanded] = useState<string | null>(null)
   const [liveTools, setLiveTools] = useState<TuiToolEntry[]>([])
   const [liveNote, setLiveNote] = useState('')
+  /** The guidance audit opens on the gaps; the full list is one click away. */
+  const [showAllGuide, setShowAllGuide] = useState(false)
 
   useEffect(() => {
     void (async () => {
@@ -113,6 +122,27 @@ export function ToolsPanel({ policy }: Props) {
   const safePage = Math.min(page, pageCount - 1)
   const pageTools = flat.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE)
   const pageGroups = useMemo(() => groupByCategory(pageTools), [pageTools])
+
+  // The guidance audit follows the same search and category filters as the
+  // catalog above it — one query box, one answer. Only built-in tools are
+  // counted: MCP servers, skill books and plugin tools are not definitions of
+  // ours, and their "missing" usage note is not something this program can fix.
+  const guidanceRows = useMemo<ToolGuidanceRow[]>(
+    () =>
+      orderGuidance(
+        flat
+          .filter((tool) => tool.kind === 'tool' && (!tool.source || tool.source === 'builtin'))
+          .map((tool) => ({
+            name: tool.name,
+            category: tool.category,
+            summary: tool.summary,
+            usage: tool.usage,
+          })),
+      ),
+    [flat],
+  )
+  const coverage = useMemo(() => guidanceCoverage(guidanceRows), [guidanceRows])
+  const guideRows = showAllGuide ? guidanceRows : coverage.missing
 
   const categoryOptions = [
     { value: 'all', label: `全部 · ${catalog.length}` },
@@ -303,6 +333,64 @@ export function ToolsPanel({ policy }: Props) {
             </button>
           </div>
         ) : null}
+      </div>
+
+      <div className="models-box">
+        <div className="models-box-head">
+          <strong>内置指导 Skill</strong>
+          <span className="settings-row-note">
+            {liveNote
+              ? '等待 TUI host'
+              : `${coverage.withGuidance}/${coverage.total} 有指导${
+                  coverage.missing.length > 0 ? ` · 缺 ${coverage.missing.length}` : ''
+                }`}
+          </span>
+        </div>
+        <p className="settings-row-note">
+          每个内置工具 definition 里的「用法」——模型据此决定何时调用。缺指导的工具只剩
+          description，选工具时只能靠猜。
+        </p>
+
+        {liveNote ? (
+          <p className="settings-row-note models-empty">{liveNote}</p>
+        ) : guidanceRows.length === 0 ? (
+          <p className="settings-row-note models-empty">
+            {catalog.length === 0 ? '宿主没有返回任何工具。' : '没有匹配的工具。'}
+          </p>
+        ) : (
+          <>
+            {guideRows.length > 0 ? (
+              <ul className="guide-list">
+                {guideRows.map((tool) => (
+                  <li key={tool.name} className={tool.usage ? 'guide-row' : 'guide-row missing'}>
+                    <div className="guide-head">
+                      <code className="guide-name">{tool.name}</code>
+                      <i className="chip">{categoryLabel(tool.category)}</i>
+                      {tool.usage ? null : <i className="chip warn">缺指导</i>}
+                    </div>
+                    <p className="guide-text">
+                      {tool.usage || `没有 usage；模型只能看到 description：${tool.summary || '—'}`}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="settings-row-note">全部工具都有指导。</p>
+            )}
+            <div className="guide-actions">
+              <button
+                type="button"
+                className="btn ghost"
+                aria-pressed={showAllGuide}
+                onClick={() => setShowAllGuide((value) => !value)}
+              >
+                {showAllGuide
+                  ? `只看缺指导${coverage.missing.length ? ` · ${coverage.missing.length}` : ''}`
+                  : `显示全部指导 · ${guidanceRows.length}`}
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       <p className="settings-row-note">

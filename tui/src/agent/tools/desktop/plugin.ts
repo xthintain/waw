@@ -286,6 +286,7 @@ export function registerDesktopPluginTools(
       description:
         '重新检测已加载插件是否导出 slash 命令，并返回可注册的名字。桌面启动时已检测一次；改了插件文件后再调这个。',
       inputSchema: { type: 'object', properties: {} },
+      usage: '插件文件改动后重新检测 slash 命令；平时不必调（桌面启动已扫过一次）。',
       source: 'builtin',
       category: 'plugin',
     },

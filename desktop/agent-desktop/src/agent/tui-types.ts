@@ -448,6 +448,10 @@ export type TuiToolEntry = {
   name: string
   desc: string
   state: string
+  /** The definition's usage note (host `/tools`), absent when the tool has none. */
+  usage?: string
+  /** `builtin` / `plugin` / `mcp` / `skill`, when the definition declared one. */
+  source?: string
 }
 
 export type TuiSessionMeta = {

@@ -24,6 +24,14 @@ export interface ToolEntry {
   name: string
   desc: string
   state: ToolState
+  /**
+   * The tool's own "when to use it" note, exactly as the run wires it.
+   * `desc` is only what the tool is; the guidance is what the model needs in
+   * order to pick it, and the settings screen audits both separately.
+   */
+  usage?: string
+  /** `builtin` / `plugin` / `mcp` / `skill`; absent means the definition did not say. */
+  source?: string
 }
 
 /** What the inventory is built from: the registry's tools and the hub's servers. */
@@ -32,7 +40,13 @@ export interface InventorySources {
    * The tools the run advertises — `ToolRegistry.list()`. Registered IS loaded:
    * the model has been given the schema, so the tool is callable right now.
    */
-  tools: readonly { name: string; description?: string; source?: string }[]
+  tools: readonly {
+    name: string
+    description?: string
+    /** The definition's usage note; absent means this tool has none. */
+    usage?: string
+    source?: string
+  }[]
   /** The ecosystem's servers, exactly as the registry draws them. */
   servers: readonly ServerRow[]
 }
@@ -46,6 +60,8 @@ export function buildToolInventory({ tools, servers }: InventorySources): ToolEn
     name: t.name,
     desc: t.description ?? '',
     state: 'loaded',
+    ...(t.usage?.trim() ? { usage: t.usage.trim() } : {}),
+    ...(t.source ? { source: t.source } : {}),
   }))
   for (const s of servers) {
     // A skill book is a document, not a tool server: it belongs in the `skill`

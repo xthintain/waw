@@ -722,7 +722,7 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 | `plugin::help`    | 插件生态的接入契约与最小骨架（与 `/plugins` 的 `h` 同一份文本）            |
 | `skill::read`     | 读已安装技能书（内置 / GitHub / ClawHub），默认读 `SKILL.md`               |
 
-**desktop 模式的两档工具面**：上表是 CLI 的 slim 面（全部常驻）。desktop 的 100+ 内置工具分两档——常驻核心（执行/文件/HITL/工作区/网络/search+load/skill/plan/goal/subagent/memory/会话上下文检索 `session::search_context`/ui 表面）与按需包（spec/workflow/bdy/sandbox/plugin/code/scheduler 等）。按需包只注册不广告，走与插件/MCP **同一条** `tool::search` → `tool::load` 流程：search 只给 brief，load 返回完整 schema 并按会话准入，加载后与核心工具同权；广告期（`toOpenAiTools`）与执行期（`ToolExecutor`）都会拒绝未加载的按需工具。策略在 `tui/src/agent/tools/desktop/on-demand-policy.ts`，新增内置工具默认按需。
+**desktop 模式的两档工具面**：上表是 CLI 的 slim 面（全部常驻）。desktop 的 100+ 内置工具分两档——常驻核心（执行/文件/HITL/工作区/网络/search+load/skill/plan/goal/subagent/memory/会话上下文检索 `session::search_context`/ui 表面）与按需包（spec/workflow/bdy/sandbox/plugin/code/scheduler 等）。按需包只注册不广告，走与插件/MCP **同一条** `tool::search` → `tool::load` 流程：search 只给 brief，load 返回完整 schema 并按会话准入，加载后与核心工具同权；广告期（`toOpenAiTools`）与执行期（`ToolExecutor`）都会拒绝未加载的按需工具。策略在 `tui/src/agent/tools/desktop/on-demand-policy.ts`，新增内置工具默认按需。宿主 `GET /tools` 的每条 inventory 除 `desc` 外还带 `usage`（definition 里「用法」的原文，没有就不带）；桌面设置「工具与权限」用它做「内置指导 Skill」的缺漏审计。
 
 **插件/扩展接口**：两条路。① **工具**：`composition.registry.register(def, handler)`（`ToolRegistry` 即扩展点），对模型可见的广告面由 `RunToolSurface` 控制（内置工具始终完整 schema）；外部的走 `plugin-hub/`，模型经 `tool::search` → `tool::load` 取用。② **UI**：`tui/src/plugin/`，插件模块经 `api.mount()` 挂 `panel`/`topbar`/`overlay` 并自报生命周期，宿主只按报告渲染；加载器与 API 见「插件」一节。
 
