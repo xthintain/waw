@@ -70,7 +70,8 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
         },
         required: ['path'],
       },
-      usage: '读取文件全文；相对路径相对工作区根。',
+      usage:
+        '改文件前先读一次确认现状，别凭记忆改写；整文件一次性回传，超大日志先用 shell::exec 截取相关片段再读。',
       source: 'builtin',
       scope: 'workspace',
       category: 'fs',
@@ -132,7 +133,8 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
         properties: { path: { type: 'string' } },
         required: ['path'],
       },
-      usage: '对路径做 stat（size/isDir/mode/modTime）。',
+      usage:
+        '读、改或删之前确认路径存在、是文件还是目录、多大；只想看目录里有什么就用 fs::list_dir。',
       source: 'builtin',
       scope: 'workspace',
       category: 'fs',
@@ -165,7 +167,7 @@ export function registerDesktopFsTools(registry: ToolRegistry, root: DesktopRoot
         type: 'object',
         properties: { path: { type: 'string', description: '目录路径，默认 .' } },
       },
-      usage: '列出目录条目（name/isDir/size/modTime）。',
+      usage: '先摸清目录结构再决定读或写哪个文件；只确认单个路径的存在与类型用 fs::stat_path。',
       source: 'builtin',
       scope: 'workspace',
       category: 'fs',

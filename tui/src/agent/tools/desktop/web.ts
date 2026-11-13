@@ -22,7 +22,8 @@ export function registerDesktopWebTools(registry: ToolRegistry, root: DesktopRoo
         properties: { url: { type: 'string', description: '要请求的完整 URL' } },
         required: ['url'],
       },
-      usage: 'GET 请求一个 URL，返回 HTTP 状态码与响应体文本（截断到 2000 字符）。',
+      usage:
+        '已是完整 URL、只想把那一页/接口的文本取回来时用（GET 一条就走，自动跟随跳转）；要找资料先 web::search，正文超 2000 字符会被截断，长文用 shell::exec 里的 curl 分段取。',
       source: 'builtin',
       category: 'web',
     },
@@ -68,8 +69,7 @@ export function registerDesktopWebTools(registry: ToolRegistry, root: DesktopRoo
         },
         required: ['query'],
       },
-      usage:
-        '联网搜索（经 searxng），返回结构化结果（标题/URL/摘要）。查询外部信息、调研规范/文档、获取最新资料时使用。',
+      usage: '还没有具体 URL、要先找资料时用；拿到链接再用 web::fetch 取正文。',
       source: 'builtin',
       category: 'web',
     },

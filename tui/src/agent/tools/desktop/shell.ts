@@ -184,7 +184,7 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
         required: ['name', 'description', 'commandTemplate'],
       },
       usage:
-        '向本进程注册临时扩展工具（shell 模板，commandTemplate 中用 {{arg}} 插值）。不可覆盖内置名。',
+        '同一个外部命令这轮要反复跑、参数可模板化时注册成工具；一次性的命令直接用 shell::exec。',
       source: 'builtin',
       category: 'shell',
     },
@@ -269,7 +269,8 @@ export function registerDesktopShellTools(registry: ToolRegistry, ports: Desktop
       name: 'shell::list',
       description: '列出本轮工具广告状态：enabled / disabled / advertised 扩展工具。',
       inputSchema: { type: 'object', properties: {} },
-      usage: '列出本轮工具广告状态：enabled/disabled/advertised 扩展工具。',
+      usage:
+        '某个扩展工具明明注册了却调不到时先查这里：看它是被 shell::disable 了，还是本轮没进 advertised（externa 才是实际可用的外部工具）；内置工具不走广告面。',
       source: 'builtin',
       category: 'shell',
     },

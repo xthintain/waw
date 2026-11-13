@@ -12,7 +12,8 @@ export const echoDefinition: ToolDefinition = {
     properties: { text: { type: 'string', description: '要原样返回的文本' } },
     required: ['text'],
   },
-  usage: '原样返回输入文本，用于验证工具链路是否通畅。',
+  usage:
+    '怀疑工具链路本身有问题（参数没送达、结果没回传）时做一次无副作用往返；不要拿它代替真实读写或计算。',
   source: 'builtin',
   category: 'misc',
 }

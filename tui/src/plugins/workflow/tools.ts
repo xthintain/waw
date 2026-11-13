@@ -70,7 +70,7 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
     def({
       name: 'workflow::list_nodes',
       usage:
-        '列出工作流可用节点类型（ComfyUI 风格 class_type/输入输出类型/分类）。创建图之前先调用。',
+        '建图时用 category / q 缩小到候选节点；已知道节点名就直接 workflow::get_node_info 取完整 schema，不必整表列。',
       description:
         '列出工作流可用节点类型（ComfyUI 风格 class_type / 输入输出类型 / 分类）。创建图之前先调用以了解可连线类型。',
       inputSchema: {
@@ -114,7 +114,7 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
   register(
     def({
       name: 'workflow::get_node_info',
-      usage: '获取单个节点的完整 INPUT_TYPES/RETURN_TYPES。',
+      usage: '拼或改图时确认某个节点的必填输入与输出槽位；class_type 从 workflow::list_nodes 拿。',
       description: '获取单个节点的完整 INPUT_TYPES / RETURN_TYPES（对齐 ComfyUI object_info）。',
       inputSchema: {
         type: 'object',
@@ -205,7 +205,8 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
   register(
     def({
       name: 'workflow::save_template',
-      usage: '将合法 prompt 图保存为用户工作流模板。',
+      usage:
+        '把已经 workflow::validate 通过的图存成新模板供以后复用；要改现有模板用 workflow::patch_template / update_template，不要另存一份。',
       description: '将合法 prompt 图保存为用户工作流模板（出现在「工作流」页）。',
       inputSchema: {
         type: 'object',
@@ -234,7 +235,8 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
   register(
     def({
       name: 'workflow::list_templates',
-      usage: '列出当前用户已保存的工作流模板。',
+      usage:
+        '要改或要跑某个现有模板、但手上没有 templateId 时先列一遍（q 可过滤名称/说明/id）；拿到 id 再 workflow::get_template 取整图。',
       description:
         '列出当前用户已保存的工作流模板（id / 名称 / 说明 / 更新时间）。修改模板前先调用以确认 templateId。',
       inputSchema: {
@@ -273,7 +275,8 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
   register(
     def({
       name: 'workflow::get_template',
-      usage: '读取单个工作流模板的完整内容，用于在原文上修改。',
+      usage:
+        '要改某个模板时先取回整图再 patch / update；只想跑它可直接 workflow::run 传 templateId，不必取图。',
       description: '读取单个工作流模板的完整内容（含 prompt 图），用于在原模板上修改。',
       inputSchema: {
         type: 'object',
@@ -294,7 +297,8 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
   register(
     def({
       name: 'workflow::update_template',
-      usage: '直接修改已有工作流模板（名称/说明/prompt 图）。',
+      usage:
+        '整体替换名称、说明或整张图时用；只动几个节点改用 workflow::patch_template，别重写整图。',
       description:
         '直接修改已有工作流模板（名称 / 说明 / prompt 图）。改图前建议先 workflow_get_template，再 workflow::validate，最后调用本工具写回。属于内置工具。',
       inputSchema: {
@@ -513,8 +517,7 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
       if (!sessionId) {
         return textResult('workflow::explore: no current session in tool context', true)
       }
-      const templateId =
-        args.depth === 'quick' ? EXPLORE_QUICK_TEMPLATE_ID : EXPLORE_TEMPLATE_ID
+      const templateId = args.depth === 'quick' ? EXPLORE_QUICK_TEMPLATE_ID : EXPLORE_TEMPLATE_ID
       const template = await templates.get(templateId)
       if (!template) {
         return textResult(
@@ -612,7 +615,8 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
   register(
     def({
       name: 'workflow::build_link',
-      usage: '构造 ComfyUI 风格边引用 [srcNodeId, outputSlot]，用于组装 prompt.inputs。',
+      usage:
+        '手工拼 prompt.inputs 时把两条边连起来；能改模板就别手工拼图，用 workflow::patch_template 的 setLink。',
       description:
         '构造一条 ComfyUI 风格边引用 [srcNodeId, outputSlot]。用于组装 prompt.inputs 字段。',
       inputSchema: {

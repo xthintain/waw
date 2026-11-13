@@ -126,9 +126,9 @@ export function registerDesktopPluginTools(
     {
       name: 'plugin::list',
       description:
-        '列出插件 Hub：含 loaded（进程已激活）/useCount。扩展工具对模型完整可调用需 load_tools；请用 search_tools 搜工具名。',
+        '列出插件 Hub：含 loaded（进程已激活）/useCount。扩展工具对模型完整可调用需 tool::load；请用 tool::search 搜工具名。',
       inputSchema: { type: 'object', properties: {} },
-      usage: '列出插件 Hub：含 loaded/useCount。扩展工具对模型完整可调用需 load_tools。',
+      usage: '想确认装了哪些插件、进程里哪些已激活时看这个；要找可调用的工具名用 tool::search。',
       source: 'builtin',
       category: 'plugin',
     },

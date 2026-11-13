@@ -57,7 +57,8 @@ export function registerDesktopMiscTools(registry: ToolRegistry): void {
       name: 'misc::now',
       description: '返回当前 UTC 时间，ISO 8601 格式',
       inputSchema: { type: 'object', properties: {} },
-      usage: '返回当前 UTC 时间（ISO 8601）。',
+      usage:
+        '需要「现在」当基准做时间戳或相对时间计算时取一次；返回 UTC，换算本地时间得自己处理时区。',
       source: 'builtin',
       category: 'misc',
     },
