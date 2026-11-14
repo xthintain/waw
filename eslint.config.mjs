@@ -3,6 +3,52 @@ import eslint from '@eslint/js'
 import tseslint from 'typescript-eslint'
 import prettier from 'eslint-config-prettier'
 
+// 所有目录共用：禁绝对路径与路径别名。flat config 的 `no-restricted-imports`
+// 后出现的块会整条替换前面的配置，所以每个按目录的块都要带上这段基线。
+const BASE_IMPORT_BANS = [
+  { group: ['/'], message: '禁止绝对路径 import；请用相对路径或包名。' },
+  { group: ['@/*', '~/*'], message: '禁止路径别名 import；请用相对路径或包名。' },
+  { group: ['[A-Za-z]:/**'], message: '禁止 Windows 绝对路径 import；请用相对路径。' },
+]
+
+function restrictedImports(level, patterns) {
+  return [level, { patterns: [...BASE_IMPORT_BANS, ...patterns] }]
+}
+
+const SERVICE_PACKAGES = [
+  '@waw/gateway',
+  '@waw/gateway/*',
+  '@waw/agent-service',
+  '@waw/agent-service/*',
+  '@waw/auth-service',
+  '@waw/auth-service/*',
+  '@waw/workspace-service',
+  '@waw/workspace-service/*',
+]
+
+/** Service packages except the named one and its subpaths. */
+function otherServices(...own) {
+  return SERVICE_PACKAGES.filter(
+    (pattern) => !own.some((name) => pattern === name || pattern === `${name}/*`),
+  )
+}
+
+const WEB_APP_BANS = [
+  ...SERVICE_PACKAGES,
+  '@waw/tui',
+  '@waw/tui/*',
+  '@waw/agent-desktop',
+  '@waw/agent-desktop/*',
+]
+const TUI_APP_BANS = [
+  ...SERVICE_PACKAGES,
+  '@waw/web',
+  '@waw/web/*',
+  '@waw/agent-desktop',
+  '@waw/agent-desktop/*',
+]
+const DESKTOP_APP_BANS = [...SERVICE_PACKAGES, '@waw/web', '@waw/web/*', '@waw/tui', '@waw/tui/*']
+
 export default tseslint.config(
   {
     ignores: [
@@ -17,6 +63,11 @@ export default tseslint.config(
       '**/generated/**',
       '**/.waw/**',
       '**/.bdynd/**',
+      // Agent worktrees / local Claude state live inside the repo; they are
+      // full copies and must not be linted or counted as boundary violations.
+      '.claude/**',
+      '**/.claude/**',
+      '**/.remember/**',
       '**/logs/**',
       '**/tmp/**',
       // 根级工具配置文件（CommonJS/ESM 混合，不参与业务 Lint）
@@ -65,16 +116,7 @@ export default tseslint.config(
       ],
       // 模块间依赖一律用相对路径或包名（含 @waw/* workspace 包），
       // 禁止绝对路径与路径别名（@/ ~/），避免跨环境解析失败。
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            { group: ['/'], message: '禁止绝对路径 import；请用相对路径或包名。' },
-            { group: ['@/*', '~/*'], message: '禁止路径别名 import；请用相对路径或包名。' },
-            { group: ['[A-Za-z]:/**'], message: '禁止 Windows 绝对路径 import；请用相对路径。' },
-          ],
-        },
-      ],
+      'no-restricted-imports': restrictedImports('error', []),
     },
   },
   {
@@ -164,6 +206,282 @@ export default tseslint.config(
       },
     },
     rules: { 'no-console': 'off' },
+  },
+  // —— 模块边界（docs/architecture.md §2.1）——
+  // 这里只放“目录 → 目录”的静态方向；解析后的路径判定与基线走
+  // scripts/check-boundaries.mjs。现状已干净的规则直接 error，存量债务先 warn，
+  // 对应整理阶段修完后翻成 error。
+  {
+    files: ['packages/shared-types/**/*.ts'],
+    rules: {
+      'no-restricted-imports': restrictedImports('error', [
+        { group: ['@waw/*'], message: 'shared-types 是契约叶子，不能依赖其他 @waw 包。' },
+      ]),
+    },
+  },
+  {
+    files: ['services/*/src/business/**/*.ts'],
+    rules: {
+      'no-restricted-imports': restrictedImports('error', [
+        {
+          group: otherServices('@waw/agent-service'),
+          message: '服务之间不共享源码，经 HTTP/WS 协议调用。',
+        },
+        { group: ['**/api/**'], message: 'business 层不能依赖 api 层。' },
+      ]),
+    },
+  },
+  {
+    files: ['services/agent-service/src/api/**/*.ts'],
+    rules: {
+      'no-restricted-imports': restrictedImports('error', [
+        {
+          group: otherServices('@waw/agent-service'),
+          message: '服务之间不共享源码，经 HTTP/WS 协议调用。',
+        },
+        {
+          group: ['**/db/**', '**/prisma.service*'],
+          message: 'api 层不直接访问 Prisma；业务逻辑放 business。',
+        },
+      ]),
+    },
+  },
+  {
+    // Rest of agent-service/src that has no more specific block below. The
+    // graph block follows and overrides this one for graph files.
+    files: [
+      'services/agent-service/src/agents/**/*.ts',
+      'services/agent-service/src/shared/**/*.ts',
+      'services/agent-service/src/config/**/*.ts',
+      'services/agent-service/src/workflow/**/*.ts',
+      'services/agent-service/src/cli/**/*.ts',
+      'services/agent-service/src/db/**/*.ts',
+      'services/agent-service/src/main.ts',
+    ],
+    rules: {
+      'no-restricted-imports': restrictedImports('error', [
+        {
+          group: otherServices('@waw/agent-service'),
+          message: '服务之间不共享源码，经 HTTP/WS 协议调用。',
+        },
+      ]),
+    },
+  },
+  {
+    files: ['services/agent-service/src/workflow/graph/**/*.ts'],
+    rules: {
+      'no-restricted-imports': restrictedImports('error', [
+        {
+          group: otherServices('@waw/agent-service'),
+          message: '服务之间不共享源码，经 HTTP/WS 协议调用。',
+        },
+        {
+          group: [
+            'node:fs',
+            'node:fs/*',
+            'node:child_process',
+            'node:net',
+            'node:http',
+            'node:https',
+            '@nestjs/*',
+            'prisma',
+          ],
+          message: 'workflow/graph 是纯函数层：不做 I/O、不依赖 Nest/Prisma。',
+        },
+      ]),
+    },
+  },
+  {
+    files: ['services/gateway/**/*.ts'],
+    rules: {
+      'no-restricted-imports': restrictedImports('error', [
+        {
+          group: [
+            '@waw/agent-service',
+            '@waw/agent-service/*',
+            '@waw/auth-service',
+            '@waw/auth-service/*',
+            '@waw/workspace-service',
+            '@waw/workspace-service/*',
+          ],
+          message: '服务之间不共享源码，经 HTTP/WS 协议调用。',
+        },
+      ]),
+    },
+  },
+  {
+    files: ['services/auth-service/**/*.ts'],
+    rules: {
+      'no-restricted-imports': restrictedImports('error', [
+        {
+          group: [
+            '@waw/gateway',
+            '@waw/gateway/*',
+            '@waw/agent-service',
+            '@waw/agent-service/*',
+            '@waw/workspace-service',
+            '@waw/workspace-service/*',
+          ],
+          message: '服务之间不共享源码，经 HTTP/WS 协议调用。',
+        },
+      ]),
+    },
+  },
+  {
+    files: ['services/workspace-service/**/*.ts'],
+    rules: {
+      'no-restricted-imports': restrictedImports('error', [
+        {
+          group: [
+            '@waw/gateway',
+            '@waw/agent-service',
+            '@waw/auth-service',
+            '@waw/agent-service/*',
+          ],
+          message: '服务之间不共享源码，经 HTTP/WS 协议调用。',
+        },
+      ]),
+    },
+  },
+  {
+    files: ['web/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': restrictedImports('error', [
+        {
+          group: [
+            '@waw/gateway',
+            '@waw/gateway/*',
+            '@waw/agent-service',
+            '@waw/agent-service/*',
+            '@waw/auth-service',
+            '@waw/auth-service/*',
+            '@waw/workspace-service',
+            '@waw/workspace-service/*',
+            '@waw/tui',
+            '@waw/tui/*',
+            '@waw/agent-desktop',
+            '@waw/agent-desktop/*',
+          ],
+          message: '前端只经 /api 与 /agent 访问后端，不依赖服务源码包。',
+        },
+      ]),
+    },
+  },
+  {
+    files: ['tui/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': restrictedImports('error', [
+        {
+          group: [
+            '@waw/gateway',
+            '@waw/gateway/*',
+            '@waw/agent-service',
+            '@waw/agent-service/*',
+            '@waw/auth-service',
+            '@waw/auth-service/*',
+            '@waw/workspace-service',
+            '@waw/workspace-service/*',
+            '@waw/web',
+            '@waw/web/*',
+            '@waw/agent-desktop',
+            '@waw/agent-desktop/*',
+          ],
+          message: 'TUI 是独立客户端，不依赖服务或前端源码包。',
+        },
+      ]),
+    },
+  },
+  {
+    files: ['desktop/agent-desktop/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': restrictedImports('error', [
+        {
+          group: [
+            '@waw/gateway',
+            '@waw/gateway/*',
+            '@waw/agent-service',
+            '@waw/agent-service/*',
+            '@waw/auth-service',
+            '@waw/auth-service/*',
+            '@waw/workspace-service',
+            '@waw/workspace-service/*',
+            '@waw/web',
+            '@waw/web/*',
+            '@waw/tui',
+            '@waw/tui/*',
+          ],
+          message: '桌面壳只经 TUI host 协议访问运行时。',
+        },
+      ]),
+    },
+  },
+  {
+    files: [
+      'web/src/stores/**/*.{ts,tsx}',
+      'web/src/lib/**/*.{ts,tsx}',
+      'web/src/hooks/**/*.{ts,tsx}',
+    ],
+    rules: {
+      'no-restricted-imports': restrictedImports('warn', [
+        {
+          group: WEB_APP_BANS,
+          message: '前端只经 /api 与 /agent 访问后端，不依赖服务源码包。',
+        },
+        {
+          group: ['**/components/chat/**'],
+          message: '状态/工具层不能依赖聊天组件；共享类型放 lib/。',
+        },
+      ]),
+    },
+  },
+  {
+    files: ['web/src/components/engineering-tree/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': restrictedImports('warn', [
+        {
+          group: WEB_APP_BANS,
+          message: '前端只经 /api 与 /agent 访问后端，不依赖服务源码包。',
+        },
+        {
+          group: ['../chat/**', '../../components/chat/**'],
+          message: '工程树只允许从聊天公共入口取组件（P5 统一出口）。',
+        },
+      ]),
+    },
+  },
+  {
+    files: ['web/src/components/ui/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': restrictedImports('warn', [
+        {
+          group: WEB_APP_BANS,
+          message: '前端只经 /api 与 /agent 访问后端，不依赖服务源码包。',
+        },
+        {
+          group: ['../models/**', '../../components/models/**'],
+          message: '通用 UI 不能依赖模型业务组件。',
+        },
+      ]),
+    },
+  },
+  {
+    files: [
+      'desktop/agent-desktop/src/components/**/*.{ts,tsx}',
+      'desktop/agent-desktop/src/main/**/*.{ts,tsx}',
+      'desktop/agent-desktop/src/sidebar/**/*.{ts,tsx}',
+    ],
+    rules: {
+      'no-restricted-imports': restrictedImports('warn', [
+        {
+          group: DESKTOP_APP_BANS,
+          message: '桌面壳只经 TUI host 协议访问运行时。',
+        },
+        {
+          group: ['**/agent/tui-bridge', '**/agent/tui-bridge/*'],
+          message: '组件层用 tui-host-api 的分组入口，不直接依赖 bridge 全量模块（P6）。',
+        },
+      ]),
+    },
   },
   prettier,
 )

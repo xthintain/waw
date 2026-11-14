@@ -47,6 +47,35 @@
 
 > 预留原则：workspace-service 骨架阶段只留目录 + README，不实现，避免提前堆代码。
 
+### 2.1 模块边界与依赖方向（可执行门禁）
+
+边界由 `scripts/check-boundaries.mjs` + 根 ESLint 按目录规则共同约束；`scripts/boundaries-baseline.json` 只记录存量债务，**只减不增**。
+
+| 区域                               | 允许依赖                           | 禁止依赖                                                      |
+| ---------------------------------- | ---------------------------------- | ------------------------------------------------------------- |
+| `packages/shared-types`            | 无（契约叶子）                     | 任何 `@waw/*` 包、services/web/tui/desktop                    |
+| 其他 `packages/*`                  | 其他 packages、第三方库            | services / web / tui / desktop                                |
+| `services/*`                       | packages、共享基础设施             | web / tui / desktop；其他服务的源码包                         |
+| `web` / `tui`                      | packages、自己的 `src`             | services / desktop / 对方源码                                 |
+| `desktop/agent-desktop`            | packages、自己的 `src`             | services / web / tui 源码                                     |
+| agent-service `api/`               | business、shared、config、workflow | 直接使用 Prisma（`db/`）                                      |
+| agent-service `business/`          | business、shared、config、workflow | `api/`、`agents/`（逆向依赖）                                 |
+| agent-service `shared/`、`config/` | 同层、packages                     | `business/`、`api/`、`agents/`                                |
+| `workflow/graph/`                  | 自身、shared-types、同域纯函数     | `node:fs`、`@nestjs/*`、`prisma`、runner/worker               |
+| `web/src/{stores,lib,hooks}`       | services、lib、types               | `components/chat/*`（公共入口 `components/chat/public` 除外） |
+| `web/src/components/ui`            | 通用组件                           | `components/models/*`                                         |
+
+门禁命令：
+
+```bash
+node scripts/check-boundaries.mjs            # 新增违规即失败（对比基线）
+node scripts/check-boundaries.mjs --report   # 按规则统计
+node scripts/check-boundaries.mjs --cycles   # 循环依赖报告（仅报告）
+pnpm lint                                    # ESLint + 边界检查
+```
+
+新增依赖方向前先改本表与脚本规则；基线中出现新条目视为失败。
+
 ## 3. 关键数据流
 
 ### 3.1 agent 流式运行
@@ -78,7 +107,7 @@
 ## 4. 跨切关注点
 
 - **日志（Q72）**：pino 结构化日志，request id 由 gateway 生成、向下游透传；错误响应带 request id。
-- **配置（Q73→Nacos）**：服务启动从 Nacos 拉取配置，.env 仅放引导 Nacos 地址与密钥。
+- **配置**：核心本地路径走 `.env`（各服务启动即读）；Nacos 是**可选容器**，仅在显式启用的部署里承担配置/发现，不作为启动前提。
 - **Feature Flags（Unleash）**：gateway 侧评估，agent-service 侧按 flag 切换行为。
 - **可调试性**：开发环境 docker-compose 一键复现生产同款日志格式。
 
@@ -88,10 +117,10 @@
 - ~~聊天 Markdown + 附件上传~~：已落地（见 §8）；agent 侧暂为文本 enrichment，后续可接多模态/读文件工具。
 - ~~侧栏 Agents / 会话 / 工具~~：已落地目录 HTTP（agent-service `/agents` `/sessions` `/tools`，经 gateway `/api/*` 代理）+ 前端导航页；会话仍为进程内 SessionStore，workspace-service + PostgreSQL 为持久化升级路径。
 - 会话列表持久化：当前 SessionStore 仍为内存元数据；workspace-service + PostgreSQL 承载多端会话目录。
-- 多步编排：引入 LangGraph.js（durable checkpoint 与本自研 memory 对齐），替代自研 runner。
+- 多步编排：**自研图引擎**（`workflow/`，见下条的 node kinds + per-run worker）是唯一路径；LangGraph.js 只是早期参考，不是升级目标。
 - **工作流图引擎（一期）**：运行入口保留在工具 Hub；「工作流」页管理模板，并提供 LiteGraph 画布用于新建/编辑模板、自动排布缺少 `_meta.ui` 的图、画布内校验、选择会话后直接 Run/取消与节点状态着色。节点目录对齐 ComfyUI（`INPUT_TYPES`/`RETURN_TYPES`/槽位类型校验 + `GET /api/workflows/object_info`）。内置工具 `workflow_list_nodes` / `workflow_get_node_info` / `workflow_validate` / `workflow_save_template` / `workflow_run` / `workflow_build_link` 供模型直接建图；画布 Run 与工具 Hub Run 共用 `workflowsApi` + `useWorkflowRunStore`，Chat 输入区上方挂载默认折叠的本会话 Run 进度轨。**Run 隔离**：每 Run 独立目录 + Abort 管道；Linux 优先直接 cgroup，否则 `systemd-run --user` 瞬时 slice（`MemoryMax`/`CPUQuota`/`TasksMax`）。**默认 per-run worker**：父进程只编排，经 `systemd-run --slice=…`（或退化直 spawn）拉起 `workflow/worker/worker-main`，worker 内 Nest ApplicationContext 自举 LLM/工具/DB 后执行整图（含 Agent）；`result.json` 回传。单测可用 `WORKFLOW_INLINE=1`。shell 子进程仍继承同一 slice。内置节点以 `workflow/nodes/kinds` 的 `NodeKind`（`def` + `execute`）为唯一源；`object_info` 与 executor 均由其派生。
 - 数据库 ER 图（auth-service 用户表已含 `refreshTokenHash`、workspace-service 会话/项目表）。
-- 分布式追踪接入（Nacos 服务发现后考虑 OpenTelemetry）。
+- 分布式追踪：待出现跨服务追踪需求时评估 OpenTelemetry；当前不依赖 Nacos 服务发现。
 
 ## 6. 工具/harness 补全计划（P0–P6，按 Q74 分阶段闭环）
 
