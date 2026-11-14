@@ -1,6 +1,9 @@
 // StreamTextCoalescer：合并连续 token / thinking 帧。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TOKEN_COALESCE_MS, StreamTextCoalescer } from '../src/api/token-coalesce'
+import {
+  TOKEN_COALESCE_MS,
+  StreamTextCoalescer,
+} from '../src/business/agent-gateway/token-coalesce'
 
 describe('StreamTextCoalescer', () => {
   beforeEach(() => {

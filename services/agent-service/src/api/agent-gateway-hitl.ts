@@ -1,4 +1,4 @@
-import { executeRun } from './agent-gateway-run'
+import { executeRun } from '../business/agent-gateway/run-loop'
 import { PrismaConversationMemory } from '../business/session/prisma-conversation-memory'
 import {
   buildGoalAuditPrompt,
@@ -6,11 +6,11 @@ import {
   buildGoalPursueAfterConfirmPrompt,
   validateGoalObjective,
 } from '../business/goals/session-goal.service'
-import { findActiveRun } from './agent-gateway-delivery'
+import { findActiveRun } from '../business/agent-gateway/delivery'
 // HITL 控制面：Goal 与 Plan 的批准/暂停/继续/放弃。
 import { type AgentControlMessage } from '@waw/shared-types'
 import { applyPlanControl } from './apply-plan-control'
-import { log, type AuthedSocket } from './agent-gateway-shared'
+import { log, type AuthedSocket } from '../business/agent-gateway/shared'
 import type { AgentGateway } from './agent.gateway'
 
 export async function handleGoalControl(

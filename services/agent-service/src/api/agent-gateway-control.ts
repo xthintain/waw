@@ -1,10 +1,10 @@
-import { OPEN } from './agent-gateway-shared'
+import { OPEN } from '../business/agent-gateway/shared'
 import type { WebSocket } from 'ws'
-import { executeRun } from './agent-gateway-run'
-import { toolSurfaceForSession } from './agent-gateway-delivery'
+import { executeRun } from '../business/agent-gateway/run-loop'
+import { toolSurfaceForSession } from '../business/agent-gateway/delivery'
 import { buildPostCompactSystemReminder } from '../business/prompts/builtin-tools-prompt'
 import { validateGoalObjective } from '../business/goals/session-goal.service'
-import { attachRunDelivery, findActiveRun } from './agent-gateway-delivery'
+import { attachRunDelivery, findActiveRun } from '../business/agent-gateway/delivery'
 // 连接控制面：同步、历史分页、run 入口与中断。
 import { type AgentControlMessage } from '@waw/shared-types'
 import { applyModelSummary, estimateMessageTokens } from '../business/context/context-compressor'
@@ -19,7 +19,7 @@ import {
 } from '../business/session/slim-ui-messages'
 import type { LlmMessage } from '../business/llm-provider'
 import { toUserLlmMessage } from '../business/ocr/enrich-input-for-llm'
-import { log, type ActiveRun, type AuthedSocket } from './agent-gateway-shared'
+import { log, type ActiveRun, type AuthedSocket } from '../business/agent-gateway/shared'
 import type { AgentGateway } from './agent.gateway'
 
 export async function handleSync(

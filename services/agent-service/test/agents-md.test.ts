@@ -7,7 +7,7 @@ import {
   formatAgentsMdReminder,
   loadAgentsMdFiles,
   neutralizeReminderTags,
-} from '../src/agents/agents-md'
+} from '../src/business/prompts/agents-md'
 
 describe('agents-md', () => {
   it('neutralizeReminderTags 转义伪造标签', () => {

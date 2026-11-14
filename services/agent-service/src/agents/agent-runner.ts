@@ -11,7 +11,7 @@ import {
   resolveLlmRetry,
   stripLegacyTurnEndPrompts,
 } from '@waw/llm-compat'
-import type { LlmRetryPolicy, LlmStreamFinish } from '@waw/llm-compat'
+import type { LlmStreamFinish } from '@waw/llm-compat'
 import type { LlmMessage, LlmProvider, LlmUserContentPart } from '../business/llm-provider'
 import type { OpenAiTool } from '../business/tools/tool-registry'
 import { ToolExecutor } from '../business/tools/tool-executor'
@@ -20,7 +20,7 @@ import { sanitizeToolCallArgs } from '../business/tools/repair-shell-json-escape
 import { stripToolJsonArtifacts } from '../business/tool-output-sanitize'
 import { AGENT_SYSTEM_PROMPT } from '../business/prompts/agent-system-prompt'
 import { SUBAGENT_CLOSING_PROMPT, SUBAGENT_ROUNDS_NUDGE } from '../business/prompts/subagent-limits'
-import { ActionQueue, type QueuedAction } from '../shared/action-queue'
+import type { QueuedAction } from '../shared/action-queue'
 import { PRESENT_TOOL } from '../business/tools/present.tool'
 import { normalizeAskHumanOptions } from '../business/tools/human-input.tool'
 import { buildPresentHitl } from '../business/tools/present-hitl'
@@ -33,6 +33,7 @@ import { deniedApprovalResult, detectToolApproval } from './tool-approval-hitl'
 import { parseReadImageNativeVision } from '../business/tools/read-image.tool'
 import { encodeImageAsDataUrl } from '../business/ocr/ocr-client'
 import { layerLogger } from '../shared/logger'
+import type { RunParams } from '../business/agent-gateway/ports'
 
 const log = layerLogger('agent-runner', 'run', 'basic')
 
@@ -55,60 +56,11 @@ const STREAM_RESUME_PROMPTS = {
 /** HITL 回调：runner 产 human_in_the_loop 后，gateway 收到 hitl_response 调此回调解锁。 */
 export type HitlCallback = (req: PendingHitl) => Promise<string>
 
-export interface RunParams {
-  /** 本轮用户输入；resume 且已有完整 messages 时可省略 */
-  input?: string
-  /** 会话历史（不含本轮 input）；与 messages 二选一优先 messages */
-  history?: LlmMessage[]
-  /** 直接指定完整初始 messages（resume：含历史 + 可选半截处理前状态） */
-  messages?: LlmMessage[]
-  requestId?: string
-  sessionId?: string
-  signal: AbortSignal
-  /** 固定 tools，或每轮重取（load_tools 后需刷新） */
-  tools?: OpenAiTool[] | (() => OpenAiTool[])
-  /** 本轮工具广告面，透传给 load_tools / search_tools */
-  toolSurface?: import('../business/tools/run-tool-surface').RunToolSurface
-  onHtl?: HitlCallback
-  /** 可选安全上限（仅测试/运维显式传入）；默认不限制 tool 循环轮次。 */
-  maxRounds?: number
-  /** 每轮消息变更后回调（gateway 落 memory / checkpoint） */
-  onMessagesUpdate?: (messages: LlmMessage[]) => void
-  /** 中断原因回调前的半截 assistant 文本 */
-  onPartialText?: (text: string) => void
-  /**
-   * 上下文硬上限回调（run 内阻塞保护）：本轮（含已完成的 tool 轮次）累积消息
-   * 超过 contextTokens 的 90% 时触发，runner 会 await 它。gateway 在这里就地把
-   * messages 压成摘要（splice 同一个数组 + 落 memory/checkpoint），返回是否真的
-   * 压缩了。压缩完成后本轮循环在原 run 里继续，不中断、不 rollover。
-   * 抛错时按普通运行错误处理（不再有「先断再续」这条路径）。
-   */
-  onContextLimit?: (messages: LlmMessage[]) => Promise<boolean> | boolean
-  /** 中断原因（供 interrupted 事件） */
-  interruptReason?: 'user_interrupt' | 'disconnect' | 'client_abort' | 'regenerate'
-  /** 单次 run 的 LLM 选项（模型 / 推理强度） */
-  llmOptions?: import('../business/llm-provider').LlmStreamOptions
-  /** 当前用户（工具上下文透传） */
-  userId?: string
-  /** 运行动作队列（模型工具调用 + 用户插队消息共用）。传入时，每轮循环开头消费队列里的用户消息并合并重发。 */
-  actionQueue?: ActionQueue
-  /** 工作流沙箱：Agent 内工具调用继承 */
-  sandboxRoot?: string
-  cgroupPath?: string
-  systemdSlice?: string
-  /** SSH 远程目标（工具面） */
-  remoteTargetId?: string
-  remoteWorkspaceRoot?: string
-  /** 多工作区可写根 */
-  writableRoots?: string[]
-  /** 当前 shell 代理设置（透传给工具上下文，shell::exec 据此注入代理 env） */
-  shellProxy?: { url?: string; noProxy?: string }
-  /**
-   * 模型请求被上游掐断（传输中断 / 5xx / 超时 api_error）时的重试策略。
-   * 默认 5 次、3s 起翻倍封顶 30s；见 `@waw/llm-compat` 的 retry 模块。
-   */
-  llmRetry?: LlmRetryPolicy
-}
+/**
+ * 单次 run 的参数由消费方（business/agent-gateway）定义，runner 实现该端口；
+ * 这里 re-export 保持 agents 侧原有导入路径可用。
+ */
+export type { RunParams }
 
 const HITL_TOOL = 'misc::ask_human'
 const INTERRUPTED_TOOL_CONTENT = '{"interrupted":true}'

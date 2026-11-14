@@ -3,9 +3,9 @@
 // 这些符号原先住在 agent.gateway.ts：各 handler 文件 import 它，gateway 又 import 各
 // handler，形成 7 文件运行时环。把共享部分下沉到这里后，handler 只从本模块取值、
 // 从 agent.gateway 取类型（`import type`，运行时擦除），环即消失。
-import { rootLogger } from '../shared/logger'
-import type { ActionQueue } from '../shared/action-queue'
-import type { LlmMessage } from '../business/llm-provider'
+import { rootLogger } from '../../shared/logger'
+import type { ActionQueue } from '../../shared/action-queue'
+import type { LlmMessage } from '../llm-provider'
 import type { PendingHitl, SessionAssistantBlock } from '@waw/shared-types'
 import type { WebSocket } from 'ws'
 import type { StreamTextCoalescer } from './token-coalesce'

@@ -24,11 +24,8 @@ import type {
   WorkspaceProject,
 } from '@waw/shared-types'
 import type { FastifyRequest } from 'fastify'
-import { createHash } from 'node:crypto'
-import { promises as fsp } from 'node:fs'
-import { isAbsolute, normalize, resolve, sep } from 'node:path'
 import { WorkspaceProjectsStore } from '../business/workspaces/workspace-projects.store'
-import { initializeWorkspaceGit } from '../business/workspaces/workspace-git-init'
+import { WorkspaceFsError, WorkspaceFsService } from '../business/workspaces/workspace-fs.service'
 import { bootstrapDefaultWorkspace } from '../business/workspaces/bootstrap-default-workspace'
 import { multiWorkspaceEnabled } from '../business/workspaces/resolve-execution-roots'
 import { WorkspaceSettingsService } from '../business/settings/workspace-settings.service'
@@ -43,6 +40,7 @@ export class WorkspacesController {
     @Inject(WorkspaceProjectsStore) private readonly projects: WorkspaceProjectsStore,
     @Inject('SessionStore') private readonly sessions: SessionStore,
     @Inject(WorkspaceSettingsService) private readonly settings: WorkspaceSettingsService,
+    @Inject(WorkspaceFsService) private readonly fs: WorkspaceFsService,
   ) {}
 
   @Get()
@@ -69,40 +67,8 @@ export class WorkspacesController {
 
   /** 目录浏览：只读列出指定路径下的子目录（新建/编辑工作区选绝对路径用）。全盘可浏览。 */
   @Get('browse')
-  async browse(@Query('path') path?: string): Promise<BrowseDirectoryResult> {
-    let p = typeof path === 'string' && path.trim() ? path.trim() : '/'
-    if (!isAbsolute(p)) p = '/' + p.replace(/^[\\/]+/, '')
-    p = normalize(resolve(p))
-    log.debug({ path: p }, 'workspace browse start')
-    try {
-      const st = await fsp.stat(p)
-      if (!st.isDirectory()) {
-        return {
-          path: p,
-          parent: dirnameOrNull(p),
-          directories: [],
-          ok: false,
-          error: 'not a directory',
-        }
-      }
-      const dirents = await fsp.readdir(p, { withFileTypes: true })
-      const directories = dirents
-        .filter((d) => d.isDirectory())
-        .filter((d) => d.name !== '.' && d.name !== '..')
-        .map((d) => ({ path: resolve(p, d.name), name: d.name }))
-        .sort((a, b) => a.name.localeCompare(b.name))
-      return { path: p, parent: dirnameOrNull(p), directories, ok: true }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      log.debug({ path: p, err: msg }, 'workspace browse failed')
-      return {
-        path: p,
-        parent: dirnameOrNull(p),
-        directories: [],
-        ok: false,
-        error: msg,
-      }
-    }
+  browse(@Query('path') path?: string): Promise<BrowseDirectoryResult> {
+    return this.fs.browse(path)
   }
 
   /** 在已有父目录中创建单层工作区根；禁止路径穿越、递归创建和覆盖。 */
@@ -110,46 +76,11 @@ export class WorkspacesController {
   async createDirectory(
     @Body() body: CreateWorkspaceDirectoryRequest,
   ): Promise<CreateWorkspaceDirectoryResult> {
-    const parentPath = typeof body?.parentPath === 'string' ? body.parentPath.trim() : ''
-    const name = typeof body?.name === 'string' ? body.name.trim() : ''
-    if (!parentPath || !isAbsolute(parentPath)) {
-      throw new BadRequestException('parentPath must be an absolute directory')
-    }
-    if (!isSingleDirectoryName(name)) {
-      throw new BadRequestException('name must be a single directory name')
-    }
-
-    const parent = normalize(resolve(parentPath))
     try {
-      const stat = await fsp.stat(parent)
-      if (!stat.isDirectory()) {
-        throw new BadRequestException('parentPath is not a directory')
-      }
-      const path = resolve(parent, name)
-      if (!isDirectChildPath(parent, path)) {
-        throw new BadRequestException('invalid directory path')
-      }
-      await fsp.mkdir(path)
-      try {
-        await initializeWorkspaceGit(path)
-      } catch (err) {
-        await fsp.rm(path, { recursive: true, force: true }).catch(() => undefined)
-        throw new BadRequestException(
-          `failed to initialize Git repository: ${err instanceof Error ? err.message : String(err)}`,
-        )
-      }
-      log.info(
-        {
-          parentId: rootLogId(parent),
-          rootId: rootLogId(path),
-          event: 'workspace.directory.created',
-        },
-        'workspace directory created with Git initialized',
-      )
-      return { path }
+      return await this.fs.createDirectory(body?.parentPath, body?.name)
     } catch (err) {
-      if (err instanceof BadRequestException) throw err
-      throw new BadRequestException(err instanceof Error ? err.message : String(err))
+      if (err instanceof WorkspaceFsError) throw new BadRequestException(err.message)
+      throw err
     }
   }
 
@@ -239,23 +170,4 @@ function toSession(rec: SessionRecord): Session {
     remoteTargetId: rec.remoteTargetId,
     workspaceId: rec.workspaceId,
   }
-}
-
-function rootLogId(root: string): string {
-  return createHash('sha256').update(root).digest('hex').slice(0, 12)
-}
-
-function isSingleDirectoryName(name: string): boolean {
-  return Boolean(name) && name !== '.' && name !== '..' && !/[\\/]/.test(name)
-}
-
-function isDirectChildPath(parent: string, child: string): boolean {
-  if (parent === sep) return child !== parent && child.startsWith(sep)
-  return child.startsWith(parent + sep)
-}
-
-function dirnameOrNull(p: string): string | null {
-  if (p === '/' || p === sep) return null
-  const parent = p.split(sep).filter(Boolean).slice(0, -1).join(sep)
-  return parent ? sep + parent : '/'
 }

@@ -1,16 +1,16 @@
-import { IN_PROGRESS_PERSIST_MS } from './agent-gateway-shared'
-import { OPEN } from './agent-gateway-shared'
+import { IN_PROGRESS_PERSIST_MS } from './shared'
+import { OPEN } from './shared'
 import type { WebSocket } from 'ws'
 // 推送与落盘：投递 socket、HITL 通知、进行中草稿与中断 checkpoint。
 import { type AgentStreamEvent } from '@waw/shared-types'
-import { presentArtifactStore } from '../business/tools/present-artifact.store'
-import type { LlmMessage } from '../business/llm-provider'
-import { RunToolSurface } from '../business/tools/run-tool-surface'
-import { log, type ActiveRun, type AuthedSocket } from './agent-gateway-shared'
-import type { AgentGateway } from './agent.gateway'
+import { presentArtifactStore } from '../tools/present-artifact.store'
+import type { LlmMessage } from '../llm-provider'
+import { RunToolSurface } from '../tools/run-tool-surface'
+import { log, type ActiveRun, type AuthedSocket } from './shared'
+import type { RunLoopHost } from './ports'
 
 export function findActiveRun(
-  svc: AgentGateway,
+  svc: RunLoopHost,
 
   userId: string,
   sessionId: string,
@@ -24,7 +24,7 @@ export function findActiveRun(
 }
 
 export function attachRunDelivery(
-  svc: AgentGateway,
+  svc: RunLoopHost,
   requestId: string,
   run: ActiveRun,
   client: AuthedSocket,
@@ -44,19 +44,19 @@ export function attachRunDelivery(
   log.info({ requestId, sessionId: run.sessionId, userId: run.userId }, 'run delivery reattached')
 }
 
-export function liveDelivery(_svc: AgentGateway, run: ActiveRun): AuthedSocket | null {
+export function liveDelivery(_svc: RunLoopHost, run: ActiveRun): AuthedSocket | null {
   const sock = run.delivery
   if (sock && sock.readyState === OPEN) return sock
   return null
 }
 
-export function sendToDelivery(svc: AgentGateway, run: ActiveRun, event: AgentStreamEvent): void {
+export function sendToDelivery(svc: RunLoopHost, run: ActiveRun, event: AgentStreamEvent): void {
   const sock = liveDelivery(svc, run)
   if (sock) svc.send(sock, event)
 }
 
 export function publishStalledGoal(
-  svc: AgentGateway,
+  svc: RunLoopHost,
 
   sessionId: string,
   userId: string,
@@ -68,7 +68,7 @@ export function publishStalledGoal(
   log.info({ sessionId, userId, reason }, 'goal stalled after run stop')
 }
 
-export function broadcastToUser(svc: AgentGateway, userId: string, event: AgentStreamEvent): void {
+export function broadcastToUser(svc: RunLoopHost, userId: string, event: AgentStreamEvent): void {
   if (!svc.server) return
   for (const client of svc.server.clients as Iterable<WebSocket>) {
     const sock = client as AuthedSocket
@@ -82,7 +82,7 @@ export function broadcastToUser(svc: AgentGateway, userId: string, event: AgentS
 }
 
 export function notifyHitlResolved(
-  svc: AgentGateway,
+  svc: RunLoopHost,
   opts: {
     userId: string
     sessionId: string
@@ -109,14 +109,14 @@ export function notifyHitlResolved(
   presentArtifactStore.scheduleDrop(opts.callId)
 }
 
-export function clearInProgressTimer(_svc: AgentGateway, run: ActiveRun): void {
+export function clearInProgressTimer(_svc: RunLoopHost, run: ActiveRun): void {
   if (!run.persistTimer) return
   clearTimeout(run.persistTimer)
   run.persistTimer = undefined
 }
 
 export function scheduleInProgressPersist(
-  svc: AgentGateway,
+  svc: RunLoopHost,
   requestId: string,
   run: ActiveRun,
 ): void {
@@ -127,7 +127,7 @@ export function scheduleInProgressPersist(
   }, IN_PROGRESS_PERSIST_MS)
 }
 
-export function persistInProgressNow(svc: AgentGateway, requestId: string, run: ActiveRun): void {
+export function persistInProgressNow(svc: RunLoopHost, requestId: string, run: ActiveRun): void {
   clearInProgressTimer(svc, run)
   if (!run.liveDraft) return
   if (!run.partialUiText && !run.partialAssistantText && run.uiBlocks.length === 0) return
@@ -139,7 +139,7 @@ export function persistInProgressNow(svc: AgentGateway, requestId: string, run: 
 }
 
 export function persistInterruptedCheckpoint(
-  svc: AgentGateway,
+  svc: RunLoopHost,
   requestId: string,
   run: ActiveRun,
 ): void {
@@ -164,7 +164,7 @@ export function persistInterruptedCheckpoint(
   )
 }
 
-export function toolSurfaceForSession(svc: AgentGateway, sessionId: string): RunToolSurface {
+export function toolSurfaceForSession(svc: RunLoopHost, sessionId: string): RunToolSurface {
   const surface = new RunToolSurface(svc.deps.registry, svc.deps.pluginHub)
   svc.applySessionToolDisables(sessionId, surface)
   return surface

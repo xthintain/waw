@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { layerLogger } from '../shared/logger'
+import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('agents-md', 'run', 'basic')
 

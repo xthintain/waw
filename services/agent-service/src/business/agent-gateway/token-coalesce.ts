@@ -1,6 +1,6 @@
 // WS 文本流合并：连续 token / thinking 按时间窗拼成一条再下发，降帧率不改协议语义。
 import type { AgentStreamEvent } from '@waw/shared-types'
-import { layerLogger } from '../shared/logger'
+import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('token-coalesce', 'ws', 'basic')
 

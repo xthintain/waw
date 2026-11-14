@@ -1,9 +1,9 @@
-import { toolSurfaceForSession } from './agent-gateway-delivery'
+import { toolSurfaceForSession } from '../business/agent-gateway/delivery'
 import { multiWorkspaceEnabled } from '../business/workspaces/resolve-execution-roots'
 import { buildPostCompactSystemReminder } from '../business/prompts/builtin-tools-prompt'
-import { executeRun } from './agent-gateway-run'
+import { executeRun } from '../business/agent-gateway/run-loop'
 import { abortSessionRun } from './agent-gateway-control'
-import { broadcastToUser } from './agent-gateway-delivery'
+import { broadcastToUser } from '../business/agent-gateway/delivery'
 import { PrismaConversationMemory } from '../business/session/prisma-conversation-memory'
 // 续跑与重生成：从 checkpoint / 上一轮用户输入重新起一轮 run。
 import { type AgentControlMessage } from '@waw/shared-types'
@@ -12,10 +12,10 @@ import {
   compressContextIfNeeded,
   estimateMessageTokens,
 } from '../business/context/context-compressor'
-import { buildAgentsMdReminderForWorkspace } from '../agents/agents-md'
+import { buildAgentsMdReminderForWorkspace } from '../business/prompts/agents-md'
 import { presentArtifactStore } from '../business/tools/present-artifact.store'
 import type { LlmMessage } from '../business/llm-provider'
-import { log, type AuthedSocket } from './agent-gateway-shared'
+import { log, type AuthedSocket } from '../business/agent-gateway/shared'
 import type { AgentGateway } from './agent.gateway'
 
 export async function handleResume(

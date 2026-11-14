@@ -16,12 +16,14 @@ import { WorkflowsController } from './api/workflows.controller'
 import { BdyController } from './api/bdy.controller'
 import { PresentController } from './api/present.controller'
 import { BdyCoreService } from './business/bdy/bdy-core.service'
+import { BdyRestoreService } from './business/bdy/bdy-restore.service'
 import { AgentRunner } from './agents/agent-runner'
 import { PluginHubService } from './business/plugin-hub/plugin-hub.service'
 import { LlmHubService } from './business/llm-hub/llm-hub.service'
 import { WorkspaceSettingsService } from './business/settings/workspace-settings.service'
 import { SshRemoteService } from './business/remote/ssh-remote.service'
 import { WorkspaceProjectsStore } from './business/workspaces/workspace-projects.store'
+import { WorkspaceFsService } from './business/workspaces/workspace-fs.service'
 import { RemoteAgentHub } from './business/remote/remote-agent-hub'
 import { RemoteAgentTokenService } from './business/remote/remote-agent-token.service'
 import { RemoteAgentGateway } from './api/remote-agent.gateway'
@@ -81,6 +83,8 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
     RemoteAgentHub,
     RemoteAgentTokenService,
     BdyCoreService,
+    BdyRestoreService,
+    WorkspaceFsService,
     SshRemoteService,
     RemoteAgentGateway,
     GitInfoService,

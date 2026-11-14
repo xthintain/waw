@@ -4,7 +4,15 @@ import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core'
 import { join } from 'node:path'
 import { HealthController } from './api/health.controller'
 import { AuthProxyController } from './api/auth-proxy.controller'
-import { AgentProxyController } from './api/agent-proxy.controller'
+import { SessionsProxyController } from './api/agent-proxy/sessions-proxy.controller'
+import { ToolsProxyController } from './api/agent-proxy/tools-proxy.controller'
+import { PluginsProxyController } from './api/agent-proxy/plugins-proxy.controller'
+import { LlmProxyController } from './api/agent-proxy/llm-proxy.controller'
+import { SettingsProxyController } from './api/agent-proxy/settings-proxy.controller'
+import { BdyProxyController } from './api/agent-proxy/bdy-proxy.controller'
+import { WorkspacesProxyController } from './api/agent-proxy/workspaces-proxy.controller'
+import { RemoteProxyController } from './api/agent-proxy/remote-proxy.controller'
+import { WorkflowsProxyController } from './api/agent-proxy/workflows-proxy.controller'
 import { PresentProxyController } from './api/present-proxy.controller'
 import { ClientLogController } from './api/client-log.controller'
 import { UploadController } from './api/upload.controller'
@@ -26,7 +34,15 @@ const UPLOAD_CACHE_FILE =
   controllers: [
     HealthController,
     AuthProxyController,
-    AgentProxyController,
+    SessionsProxyController,
+    ToolsProxyController,
+    PluginsProxyController,
+    LlmProxyController,
+    SettingsProxyController,
+    BdyProxyController,
+    WorkspacesProxyController,
+    RemoteProxyController,
+    WorkflowsProxyController,
     PresentProxyController,
     ClientLogController,
     UploadController,

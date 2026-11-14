@@ -8,11 +8,11 @@ import {
   finishUiTool,
   retractUiBlocks,
   textFromUiBlocks,
-} from '../business/ui-message-blocks'
-import { estimateMessageTokens } from '../business/context/context-compressor'
-import type { LlmMessage } from '../business/llm-provider'
-import type { ConversationMemory, RunCheckpoint } from '../business/conversation-memory'
-import type { SessionRunService } from '../business/session/session-run.service'
+} from '../ui-message-blocks'
+import { estimateMessageTokens } from '../context/context-compressor'
+import type { LlmMessage } from '../llm-provider'
+import type { ConversationMemory, RunCheckpoint } from '../conversation-memory'
+import type { SessionRunService } from '../session/session-run.service'
 
 export interface RunStreamState {
   assistantUi: string

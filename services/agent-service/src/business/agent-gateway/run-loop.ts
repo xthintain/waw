@@ -1,4 +1,4 @@
-import { buildPostCompactSystemReminder } from '../business/prompts/builtin-tools-prompt'
+import { buildPostCompactSystemReminder } from '../prompts/builtin-tools-prompt'
 import {
   clearInProgressTimer,
   notifyHitlResolved,
@@ -8,10 +8,10 @@ import {
   scheduleInProgressPersist,
   toolSurfaceForSession,
   broadcastToUser,
-} from './agent-gateway-delivery'
-import { PLAN_TOOL_NAMES } from '../business/tools/plan.tools'
-import { liveDelivery, sendToDelivery } from './agent-gateway-delivery'
-import { ActionQueue } from '../shared/action-queue'
+} from './delivery'
+import { PLAN_TOOL_NAMES } from '../tools/plan.tools'
+import { liveDelivery, sendToDelivery } from './delivery'
+import { ActionQueue } from '../../shared/action-queue'
 // 单次 run 的执行体：工具循环、HITL、中断、落盘与上下文超限滚动。
 import {
   PLAN_HITL_TIMEOUT_MS,
@@ -19,41 +19,26 @@ import {
   type PendingHitl,
   type SessionAssistantBlock,
 } from '@waw/shared-types'
-import {
-  compressContextIfNeeded,
-  estimateMessageTokens,
-} from '../business/context/context-compressor'
-import { buildAgentSystemPrompt } from '../business/prompts/build-agent-system-prompt'
-import { buildAgentsMdReminderForWorkspace } from '../agents/agents-md'
-import type { LlmMessage } from '../business/llm-provider'
-import { annotateShellExecTools } from '../business/tools/annotate-shell-exec-tools'
-import { filterToolsForSession } from '../business/tools/workflow-session-tools'
-import {
-  applyRunStreamEvent,
-  failedCheckpointPayload,
-  type RunStreamState,
-} from './run-stream-effects'
+import { compressContextIfNeeded, estimateMessageTokens } from '../context/context-compressor'
+import { buildAgentSystemPrompt } from '../prompts/build-agent-system-prompt'
+import { buildAgentsMdReminderForWorkspace } from '../prompts/agents-md'
+import type { LlmMessage } from '../llm-provider'
+import { annotateShellExecTools } from '../tools/annotate-shell-exec-tools'
+import { filterToolsForSession } from '../tools/workflow-session-tools'
+import { applyRunStreamEvent, failedCheckpointPayload, type RunStreamState } from './stream-effects'
 import { TOKEN_COALESCE_MS, StreamTextCoalescer } from './token-coalesce'
-import { extractFillSlots } from '../workflow/graph/fill-slots'
-import {
-  multiWorkspaceEnabled,
-  resolveExecutionRoots,
-} from '../business/workspaces/resolve-execution-roots'
-import { parseUpdateGoalComplete } from '../business/goals/session-goal.service'
-import { buildPlanContinuationPrompt } from '../business/plans/session-plan.service'
+import { extractFillSlots } from '../../workflow/graph/fill-slots'
+import { multiWorkspaceEnabled, resolveExecutionRoots } from '../workspaces/resolve-execution-roots'
+import { parseUpdateGoalComplete } from '../goals/session-goal.service'
+import { buildPlanContinuationPrompt } from '../plans/session-plan.service'
 import { buildPlanIdleRetryPrompt } from '@waw/plan-core'
-import { schedulePlanApprovalTimeout } from '../business/plans/plan-approval-policy'
-import { decidePursuitContinuation } from '../business/pursuit/decide-pursuit-continuation'
-import {
-  CONTEXT_HARD_LIMIT_RATIO,
-  log,
-  type ActiveRun,
-  type AuthedSocket,
-} from './agent-gateway-shared'
-import type { AgentGateway } from './agent.gateway'
+import { schedulePlanApprovalTimeout } from '../plans/plan-approval-policy'
+import { decidePursuitContinuation } from '../pursuit/decide-pursuit-continuation'
+import { CONTEXT_HARD_LIMIT_RATIO, log, type ActiveRun, type AuthedSocket } from './shared'
+import type { RunLoopHost } from './ports'
 
 export async function executeRun(
-  svc: AgentGateway,
+  svc: RunLoopHost,
 
   client: AuthedSocket | null,
   opts: {
@@ -63,7 +48,7 @@ export async function executeRun(
     input?: string
     resumeMessages?: LlmMessage[]
     requestId?: string
-    llmOptions?: import('../business/llm-provider').LlmStreamOptions
+    llmOptions?: import('../llm-provider').LlmStreamOptions
     contextStats?: {
       usedTokens: number
       limitTokens: number

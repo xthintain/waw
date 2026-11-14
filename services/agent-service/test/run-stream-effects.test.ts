@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ConversationMemory } from '../src/business/conversation-memory'
 import type { SessionRunService } from '../src/business/session/session-run.service'
-import { applyRunStreamEvent, type RunStreamDeps } from '../src/api/run-stream-effects'
+import {
+  applyRunStreamEvent,
+  type RunStreamDeps,
+} from '../src/business/agent-gateway/stream-effects'
 
 describe('run-stream-effects', () => {
   it('done 会关闭仅有的 streaming thinking、删除草稿并落最终消息', () => {

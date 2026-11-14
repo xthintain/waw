@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { BdyController } from '../src/api/bdy.controller'
+import { BdyRestoreService } from '../src/business/bdy/bdy-restore.service'
 
 const root = '/tmp/restore-project'
 const target = {
@@ -37,7 +38,7 @@ function build(coreCall: ReturnType<typeof vi.fn>, importMemorySnapshot: ReturnT
     exportMemorySnapshot: vi.fn(() => previous),
     importMemorySnapshot,
   }
-  return new BdyController({ call: coreCall } as never, memory as never)
+  return new BdyController({ call: coreCall } as never, new BdyRestoreService(memory as never))
 }
 
 describe('BdyController restore compensation transaction', () => {

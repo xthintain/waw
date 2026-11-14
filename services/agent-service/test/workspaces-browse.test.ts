@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WorkspacesController } from '../src/api/workspaces.controller'
+import { WorkspaceFsService } from '../src/business/workspaces/workspace-fs.service'
 
 // 需要最小注入（browse / createDirectory 不读 req.user / store），用 never 简化
 function makeController() {
@@ -12,6 +13,7 @@ function makeController() {
     {} as never, // WorkspaceProjectsStore
     {} as never, // SessionStore
     {} as never, // WorkspaceSettingsService
+    new WorkspaceFsService(),
   )
 }
 
