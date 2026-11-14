@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentStreamEvent } from '@waw/shared-types'
 import { AgentRunner } from '../src/agents/agent-runner'
 import type { LlmMessage, LlmProvider, LlmStreamItem } from '../src/business/llm-provider'
-import type { OpenAiTool } from '../src/business/tools/tool-registry'
+import type { OpenAiTool } from '../src/business/tools/surface/tool-registry'
 
 function reply(s: string): LlmStreamItem {
   return { type: 'text', text: s }

@@ -9,7 +9,7 @@ import {
   toolSurfaceForSession,
   broadcastToUser,
 } from './delivery'
-import { PLAN_TOOL_NAMES } from '../tools/plan.tools'
+import { PLAN_TOOL_NAMES } from '../tools/builtin/plan.tools'
 import { liveDelivery, sendToDelivery } from './delivery'
 import { ActionQueue } from '../../shared/action-queue'
 // 单次 run 的执行体：工具循环、HITL、中断、落盘与上下文超限滚动。
@@ -23,8 +23,8 @@ import { compressContextIfNeeded, estimateMessageTokens } from '../context/conte
 import { buildAgentSystemPrompt } from '../prompts/build-agent-system-prompt'
 import { buildAgentsMdReminderForWorkspace } from '../prompts/agents-md'
 import type { LlmMessage } from '../llm-provider'
-import { annotateShellExecTools } from '../tools/annotate-shell-exec-tools'
-import { filterToolsForSession } from '../tools/workflow-session-tools'
+import { annotateShellExecTools } from '../tools/host/annotate-shell-exec-tools'
+import { filterToolsForSession } from '../tools/workflow/workflow-session-tools'
 import { applyRunStreamEvent, failedCheckpointPayload, type RunStreamState } from './stream-effects'
 import { TOKEN_COALESCE_MS, StreamTextCoalescer } from './token-coalesce'
 import { extractFillSlots } from '../../workflow/graph/fill-slots'

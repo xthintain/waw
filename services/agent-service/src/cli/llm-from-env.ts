@@ -19,7 +19,7 @@ import {
   type LlmWireFormat,
 } from '@waw/llm-compat'
 import type { LlmMessage, LlmProvider, LlmStreamItem } from '../business/llm-provider'
-import type { OpenAiTool } from '../business/tools/tool-registry'
+import type { OpenAiTool } from '../business/tools/surface/tool-registry'
 
 export const WAW_LLM_ENV = {
   apiKey: 'WAW_LLM_API_KEY',
@@ -29,7 +29,11 @@ export const WAW_LLM_ENV = {
   temperature: 'WAW_LLM_TEMPERATURE',
 } as const
 
-const SUPPORTED_WIRE_FORMATS: ReadonlySet<string> = new Set(['openai_chat', 'anthropic_messages', 'openai_responses'])
+const SUPPORTED_WIRE_FORMATS: ReadonlySet<string> = new Set([
+  'openai_chat',
+  'anthropic_messages',
+  'openai_responses',
+])
 
 function defaultAuthStrategy(wireFormat: LlmWireFormat): LlmAuthStrategy {
   // 与 llm-compat preset 对齐：openai* 走 bearer；anthropic 走 anthropic 请求头
@@ -47,7 +51,9 @@ export function createLlmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmProvi
   }
   const rawFormat = env[WAW_LLM_ENV.wireFormat]?.trim().toLowerCase()
   const wireFormat: LlmWireFormat =
-    rawFormat && SUPPORTED_WIRE_FORMATS.has(rawFormat) ? (rawFormat as LlmWireFormat) : 'openai_chat'
+    rawFormat && SUPPORTED_WIRE_FORMATS.has(rawFormat)
+      ? (rawFormat as LlmWireFormat)
+      : 'openai_chat'
   const temperature = Number(env[WAW_LLM_ENV.temperature] ?? '0.7')
   const profile: LlmProviderProfile = {
     id: randomUUID(),
@@ -75,7 +81,11 @@ class LlmFromEnv implements LlmProvider {
     messages: LlmMessage[],
     signal: AbortSignal,
     tools?: OpenAiTool[],
-    options?: { hubModelId?: string; reasoningEffort?: 'off' | 'low' | 'medium' | 'high'; systemPrompt?: string },
+    options?: {
+      hubModelId?: string
+      reasoningEffort?: 'off' | 'low' | 'medium' | 'high'
+      systemPrompt?: string
+    },
   ): AsyncIterable<LlmStreamItem> {
     const ctx: LlmWireContext = {
       profile: this.profile,

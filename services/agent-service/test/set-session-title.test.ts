@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
 import { InMemorySessionStore } from '../src/business/session-store'
 import {
   DEFAULT_SESSION_TITLE,
@@ -7,7 +7,7 @@ import {
   isDefaultSessionTitle,
   normalizeSessionTitle,
   registerSetSessionTitleTool,
-} from '../src/business/tools/set-session-title.tool'
+} from '../src/business/tools/builtin/set-session-title.tool'
 import { setSessionUpdatedBroadcast } from '../src/business/session/session-event-bus'
 
 describe('session::set_title', () => {

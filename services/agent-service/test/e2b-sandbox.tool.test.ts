@@ -7,11 +7,11 @@ import {
   createE2bSandboxHandler,
   registerE2bSandboxTool,
   E2bSandboxConnector,
-} from '../src/business/tools/e2b-sandbox.tool'
-import type { SandboxFactory } from '../src/business/tools/e2b-sandbox.connector'
-import type { SandboxLike } from '../src/business/tools/e2b-sandbox.tool'
-import type { ToolContext } from '../src/business/tools/tool-registry'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
+} from '../src/business/tools/host/e2b-sandbox.tool'
+import type { SandboxFactory } from '../src/business/tools/host/e2b-sandbox.connector'
+import type { SandboxLike } from '../src/business/tools/host/e2b-sandbox.tool'
+import type { ToolContext } from '../src/business/tools/surface/tool-registry'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
 import { registerBuiltinTools } from '../src/business/tools'
 import { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
 import { SHELL_APPROVAL_REQUIRED } from '../src/business/settings/shell-policy'

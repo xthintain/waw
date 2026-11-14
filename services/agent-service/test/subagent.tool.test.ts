@@ -1,12 +1,15 @@
 // subagent 工具单测：mock AgentRunner，覆盖单任务、多任务并发、错误聚合。
 import { describe, expect, it, vi } from 'vitest'
-import { createSubagentHandler, type SubagentToolDeps } from '../src/business/tools/subagent.tool'
+import {
+  createSubagentHandler,
+  type SubagentToolDeps,
+} from '../src/business/tools/builtin/subagent.tool'
 import type { AgentRunner } from '../src/agents/agent-runner'
-import type { ToolRegistry } from '../src/business/tools/tool-registry'
+import type { ToolRegistry } from '../src/business/tools/surface/tool-registry'
 import type { PluginHubService } from '../src/business/plugin-hub/plugin-hub.service'
 import type { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
 import type { LlmHubService } from '../src/business/llm-hub/llm-hub.service'
-import { ToolRegistry as RealToolRegistry } from '../src/business/tools/tool-registry'
+import { ToolRegistry as RealToolRegistry } from '../src/business/tools/surface/tool-registry'
 import { SUBAGENT_MAX_ROUNDS } from '../src/business/prompts/subagent-limits'
 
 const ctx = { requestId: 'req', signal: new AbortController().signal }

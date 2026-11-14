@@ -15,7 +15,7 @@ import {
   isCodeEditCall,
   runCodeGuardHooks,
 } from '../src/business/hooks/code-guard-hooks'
-import type { ToolContext } from '../src/business/tools/tool-registry'
+import type { ToolContext } from '../src/business/tools/surface/tool-registry'
 
 function makeCtx(root: string): ToolContext {
   return {
@@ -222,7 +222,7 @@ describe('内置 hook 插件条目（PluginHubService.list）', () => {
     const { tmpdir } = await import('node:os')
     const { join } = await import('node:path')
     const { PluginHubService } = await import('../src/business/plugin-hub/plugin-hub.service')
-    const { ToolRegistry } = await import('../src/business/tools/tool-registry')
+    const { ToolRegistry } = await import('../src/business/tools/surface/tool-registry')
     const dir = mkdtempSync(join(tmpdir(), 'waw-hub-list-'))
     process.env.PLUGIN_HUB_STORE_PATH = join(dir, 'hub.json')
     process.env.PLUGIN_INSTALL_ROOT = join(dir, 'plugins')

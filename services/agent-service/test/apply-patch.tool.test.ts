@@ -6,8 +6,8 @@ import {
   applyPatchTool,
   createApplyPatchHandler,
   registerApplyPatchTool,
-} from '../src/business/tools/apply-patch.tool'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
+} from '../src/business/tools/host/apply-patch.tool'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
 
 function settings(root: string): { peekWorkspaceRoot: () => string } {
   return { peekWorkspaceRoot: () => root }

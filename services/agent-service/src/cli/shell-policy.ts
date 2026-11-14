@@ -18,9 +18,9 @@ import {
   evaluateShellPolicy,
 } from '../business/settings/shell-policy'
 import { runShell } from '../shared/run-shell'
-import { buildProxyEnv } from '../business/tools/run-command-in-context'
-import { sanitizeShellToolArgs } from '../business/tools/repair-shell-json-escape'
-import type { ToolContext, ToolHandler } from '../business/tools/tool-registry'
+import { buildProxyEnv } from '../business/tools/host/run-command-in-context'
+import { sanitizeShellToolArgs } from '../business/tools/host/repair-shell-json-escape'
+import type { ToolContext, ToolHandler } from '../business/tools/surface/tool-registry'
 
 export type ChildShellPolicy = 'ask' | 'allowCustomCwd' | 'whitelist'
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createListModelsHandler } from '../src/business/tools/list-models.tool'
+import { createListModelsHandler } from '../src/business/tools/surface/list-models.tool'
 import type { LlmHubService } from '../src/business/llm-hub/llm-hub.service'
 
 const ctx = { requestId: 'req', signal: new AbortController().signal }

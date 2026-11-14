@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { formatPresentToolResult, parsePresentSelection } from '../src/business/tools/present-audit'
+import {
+  formatPresentToolResult,
+  parsePresentSelection,
+} from '../src/business/tools/builtin/present-audit'
 
 describe('parsePresentSelection', () => {
   it('解析 select 与 selected ids', () => {

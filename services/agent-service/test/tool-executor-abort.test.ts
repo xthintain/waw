@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import pino from 'pino'
-import { ToolExecutor, raceWithAbort } from '../src/business/tools/tool-executor'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
-import type { ToolHandler } from '../src/business/tools/tool-registry'
+import { ToolExecutor, raceWithAbort } from '../src/business/tools/surface/tool-executor'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
+import type { ToolHandler } from '../src/business/tools/surface/tool-registry'
 
 const silentLogger = pino({ level: 'silent' })
 

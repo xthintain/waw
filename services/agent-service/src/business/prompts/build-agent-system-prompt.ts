@@ -1,7 +1,7 @@
 // 统一构建每轮 LLM system 提示：基础规范 + 内置工具规范 + 扩展目录 + 全局规则（各一段，不重复拼接）。
 import type { WorkflowTemplate } from '@waw/shared-types'
-import type { ToolRegistry } from '../tools/tool-registry'
-import type { RunToolSurface } from '../tools/run-tool-surface'
+import type { ToolRegistry } from '../tools/surface/tool-registry'
+import type { RunToolSurface } from '../tools/surface/run-tool-surface'
 import {
   BUILTIN_TOOLS_USAGE_SECTION,
   formatBuiltinToolsCatalog,
@@ -9,8 +9,8 @@ import {
 } from './builtin-tools-prompt'
 import { AGENT_SYSTEM_PROMPT } from './agent-system-prompt'
 import { formatSkillBooksSection } from './skill-books'
-import { buildSystemPromptForSession } from '../tools/workflow-session-tools'
-import { buildSessionTitleNudge } from '../tools/set-session-title.tool'
+import { buildSystemPromptForSession } from '../tools/workflow/workflow-session-tools'
+import { buildSessionTitleNudge } from '../tools/builtin/set-session-title.tool'
 import type { WorkflowFillSlot } from '../../workflow/graph/fill-slots'
 import { layerLogger } from '../../shared/logger'
 

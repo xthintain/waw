@@ -1,7 +1,7 @@
 // 插件生命周期工具单测。
 import { describe, expect, it, vi } from 'vitest'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
-import { registerPluginLifecycleTools } from '../src/business/tools/plugin-lifecycle.tools'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
+import { registerPluginLifecycleTools } from '../src/business/tools/surface/plugin-lifecycle.tools'
 import type { PluginHubService } from '../src/business/plugin-hub/plugin-hub.service'
 
 describe('plugin lifecycle tools', () => {

@@ -9,8 +9,8 @@ import {
   ENVD_CONTAINER,
   registerEnvdManageTool,
   type EnvdDockerLike,
-} from '../src/business/tools/envd-manage.tool'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
+} from '../src/business/tools/host/envd-manage.tool'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
 import { registerBuiltinTools } from '../src/business/tools'
 import { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
 

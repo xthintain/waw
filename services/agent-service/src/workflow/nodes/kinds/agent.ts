@@ -1,5 +1,5 @@
 import type { AgentStreamEvent } from '@waw/shared-types'
-import { RunToolSurface } from '../../../business/tools/run-tool-surface'
+import { RunToolSurface } from '../../../business/tools/surface/run-tool-surface'
 import { defineNode } from '../kind'
 
 /**

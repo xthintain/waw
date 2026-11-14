@@ -1,5 +1,5 @@
 // LLM Provider 抽象：agent 运行时与具体模型解耦。
-import type { OpenAiTool } from './tools/tool-registry'
+import type { OpenAiTool } from './tools/surface/tool-registry'
 import type { LlmStreamItem } from '@waw/llm-compat'
 import { createLogger } from '../shared/logger'
 

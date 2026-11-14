@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { StubLlm } from '../src/business/stub-llm'
 import type { LlmMessage, LlmStreamItem } from '../src/business/llm-provider'
-import type { OpenAiTool } from '../src/business/tools/tool-registry'
+import type { OpenAiTool } from '../src/business/tools/surface/tool-registry'
 
 const echoTool: OpenAiTool = {
   type: 'function',

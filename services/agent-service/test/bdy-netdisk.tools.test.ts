@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
-import { registerBdyNetdiskTools } from '../src/business/tools/bdy-netdisk.tools'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
+import { registerBdyNetdiskTools } from '../src/business/tools/builtin/bdy-netdisk.tools'
 import type { BdyCoreService } from '../src/business/bdy/bdy-core.service'
 
 const ctx = { requestId: 'r1', signal: new AbortController().signal }

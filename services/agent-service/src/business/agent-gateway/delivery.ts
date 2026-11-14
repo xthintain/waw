@@ -3,9 +3,9 @@ import { OPEN } from './shared'
 import type { WebSocket } from 'ws'
 // 推送与落盘：投递 socket、HITL 通知、进行中草稿与中断 checkpoint。
 import { type AgentStreamEvent } from '@waw/shared-types'
-import { presentArtifactStore } from '../tools/present-artifact.store'
+import { presentArtifactStore } from '../tools/builtin/present-artifact.store'
 import type { LlmMessage } from '../llm-provider'
-import { RunToolSurface } from '../tools/run-tool-surface'
+import { RunToolSurface } from '../tools/surface/run-tool-surface'
 import { log, type ActiveRun, type AuthedSocket } from './shared'
 import type { RunLoopHost } from './ports'
 

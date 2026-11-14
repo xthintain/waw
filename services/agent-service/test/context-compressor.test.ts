@@ -12,7 +12,7 @@ import {
   summarizeOlderMessages,
 } from '../src/business/context/context-compressor'
 import { registerBuiltinTools, ToolRegistry } from '../src/business/tools'
-import { RunToolSurface } from '../src/business/tools/run-tool-surface'
+import { RunToolSurface } from '../src/business/tools/surface/run-tool-surface'
 import { buildPostCompactSystemReminder } from '../src/business/prompts/builtin-tools-prompt'
 import type { LlmMessage } from '../src/business/llm-provider'
 

@@ -13,7 +13,7 @@ import {
   estimateMessageTokens,
 } from '../business/context/context-compressor'
 import { buildAgentsMdReminderForWorkspace } from '../business/prompts/agents-md'
-import { presentArtifactStore } from '../business/tools/present-artifact.store'
+import { presentArtifactStore } from '../business/tools/builtin/present-artifact.store'
 import type { LlmMessage } from '../business/llm-provider'
 import { log, type AuthedSocket } from '../business/agent-gateway/shared'
 import type { AgentGateway } from './agent.gateway'

@@ -1,7 +1,7 @@
 // scheduler 工具 + SchedulerService 单测：覆盖 schedule / cancel / list / 到点触发。
 import { describe, expect, it, vi } from 'vitest'
 import { SchedulerService } from '../src/business/scheduler/scheduler.service'
-import { createSchedulerHandler } from '../src/business/tools/scheduler.tool'
+import { createSchedulerHandler } from '../src/business/tools/builtin/scheduler.tool'
 
 const ctx = { requestId: 'req', signal: new AbortController().signal }
 

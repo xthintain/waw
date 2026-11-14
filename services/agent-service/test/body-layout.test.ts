@@ -15,7 +15,7 @@ import {
   LAYOUT_SPEC_TOOL,
   layoutSpecHandler,
   layoutSpecTool,
-} from '../src/business/tools/layout-spec.tool'
+} from '../src/business/tools/builtin/layout-spec.tool'
 
 describe('body layout contract', () => {
   it('is injected into the agent system prompt', () => {

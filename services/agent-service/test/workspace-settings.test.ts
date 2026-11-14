@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
-import { createShellExecHandler } from '../src/business/tools/shell-exec.tool'
+import { createShellExecHandler } from '../src/business/tools/host/shell-exec.tool'
 import * as runShellMod from '../src/shared/run-shell'
 
 const ctx = { requestId: 'req-test', signal: new AbortController().signal }

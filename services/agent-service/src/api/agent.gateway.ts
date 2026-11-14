@@ -37,7 +37,7 @@ import type { IncomingMessage } from 'node:http'
 import { AgentRunner } from '../agents/agent-runner'
 import { computeContextDisplayStats } from '../business/context/context-compressor'
 import { type ConversationMemory, type RunCheckpoint } from '../business/conversation-memory'
-import { presentArtifactStore } from '../business/tools/present-artifact.store'
+import { presentArtifactStore } from '../business/tools/builtin/present-artifact.store'
 import { LlmHubService } from '../business/llm-hub/llm-hub.service'
 import { SessionRunService } from '../business/session/session-run.service'
 import type { LlmMessage } from '../business/llm-provider'
@@ -48,8 +48,8 @@ import { setWorkflowRunBroadcast } from '../business/workflow-run-bus'
 import { setPlanUpdatedBroadcast } from '../business/plan-event-bus'
 import { setSubagentWakeBroadcast } from '../business/subagent-wake-bus'
 import { WorkspaceSettingsService } from '../business/settings/workspace-settings.service'
-import { RunToolSurface } from '../business/tools/run-tool-surface'
-import { ToolRegistry } from '../business/tools/tool-registry'
+import { RunToolSurface } from '../business/tools/surface/run-tool-surface'
+import { ToolRegistry } from '../business/tools/surface/tool-registry'
 import { type SessionStore } from '../business/session-store'
 import { type AgentConfig } from '../config/config'
 import { OPEN, log, type ActiveRun, type AuthedSocket } from '../business/agent-gateway/shared'
@@ -70,7 +70,7 @@ import { FORCE_OCR_OFF } from '../business/ocr/ocr-mode'
 import {
   READ_IMAGE_TOOL_NAME,
   SessionToolDisableStore,
-} from '../business/tools/session-tool-disables'
+} from '../business/tools/surface/session-tool-disables'
 
 @WebSocketGateway({ path: '/agent' })
 export class AgentGateway implements OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit {

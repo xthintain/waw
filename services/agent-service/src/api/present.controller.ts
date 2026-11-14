@@ -2,8 +2,8 @@
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { Controller, Get, NotFoundException, Param, Req, Res } from '@nestjs/common'
 import type { FastifyReply, FastifyRequest } from 'fastify'
-import { presentArtifactStore } from '../business/tools/present-artifact.store'
-import { logPresentAudit } from '../business/tools/present-audit'
+import { presentArtifactStore } from '../business/tools/builtin/present-artifact.store'
+import { logPresentAudit } from '../business/tools/builtin/present-audit'
 import { isPathInsideAnyRoot } from '../business/workspaces/resolve-execution-roots'
 import { layerLogger } from '../shared/logger'
 

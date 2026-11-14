@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
 import { InMemorySessionStore } from '../src/business/session-store'
 import { WorkspaceProjectsStore } from '../src/business/workspaces/workspace-projects.store'
-import { createSwitchWorkspaceHandler } from '../src/business/tools/switch-workspace.tool'
+import { createSwitchWorkspaceHandler } from '../src/business/tools/host/switch-workspace.tool'
 
 const baseCtx = { requestId: 'req-test', signal: new AbortController().signal }
 

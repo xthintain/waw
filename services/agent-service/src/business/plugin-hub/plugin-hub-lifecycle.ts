@@ -1,4 +1,4 @@
-import { BUILTIN_PLUGIN_ID } from '../tools/builtin-ids'
+import { BUILTIN_PLUGIN_ID } from '../tools/surface/builtin-ids'
 import { log } from './plugin-hub-log'
 import { emitPluginsUpdated } from './plugin-event-bus'
 import { inspectStoredPlugin } from './plugin-runtime-lifecycle'

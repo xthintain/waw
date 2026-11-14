@@ -5,11 +5,11 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, isAbsolute } from 'node:path'
 import type { CallToolResult, ToolHookReport } from '@waw/shared-types'
-import type { ToolContext } from '../tools/tool-registry'
+import type { ToolContext } from '../tools/surface/tool-registry'
 import { resolvePathAgainstRoots } from '../workspaces/resolve-execution-roots'
-import { detectSyntaxLang, type SyntaxLang } from '../tools/syntax-check-languages'
-import { parseSourceInProcess } from '../tools/syntax-check-engine'
-import { hasErrorDiagnostic } from '../tools/syntax-check-parse'
+import { detectSyntaxLang, type SyntaxLang } from '../tools/host/syntax-check-languages'
+import { parseSourceInProcess } from '../tools/host/syntax-check-engine'
+import { hasErrorDiagnostic } from '../tools/host/syntax-check-parse'
 import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('code-guard-hooks', 'tool', 'basic')

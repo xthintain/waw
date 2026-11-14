@@ -1,8 +1,8 @@
 // RunToolSurface：内置始终可见；扩展需 advertise；catalog/search 不含 builtin。
 import { describe, expect, it } from 'vitest'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
-import { RunToolSurface, isBuiltinToolDef } from '../src/business/tools/run-tool-surface'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '../src/business/tools/builtin-ids'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
+import { RunToolSurface, isBuiltinToolDef } from '../src/business/tools/surface/run-tool-surface'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '../src/business/tools/surface/builtin-ids'
 
 describe('RunToolSurface', () => {
   function setup() {

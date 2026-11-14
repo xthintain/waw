@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SessionToolDisableStore } from '../src/business/tools/session-tool-disables'
+import { SessionToolDisableStore } from '../src/business/tools/surface/session-tool-disables'
 
 describe('SessionToolDisableStore', () => {
   it('禁用 read_image 别名后 isReadImageDisabled 为 true', () => {

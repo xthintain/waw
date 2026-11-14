@@ -13,8 +13,8 @@ import type {
   WorkflowTemplate,
 } from '@waw/shared-types'
 import type { LlmMessage, LlmStreamOptions } from '../llm-provider'
-import type { OpenAiTool } from './tool-registry'
-import type { RunToolSurface } from './run-tool-surface'
+import type { OpenAiTool } from './surface/tool-registry'
+import type { RunToolSurface } from './surface/run-tool-surface'
 
 /** One isolated child run, as `cmd::subagent` asks for it. */
 export interface SubagentRunParams {

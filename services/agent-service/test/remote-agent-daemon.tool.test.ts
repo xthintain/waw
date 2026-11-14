@@ -1,7 +1,7 @@
 // 内置工具 remote_agent_daemon 单测：验证转发到 <agentId>:daemon 的 method/参数与响应解析。
 import { describe, expect, it, vi } from 'vitest'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
-import { registerRemoteAgentDaemonTool } from '../src/business/tools/remote-agent-daemon.tool'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
+import { registerRemoteAgentDaemonTool } from '../src/business/tools/host/remote-agent-daemon.tool'
 import type { RemoteAgentHub } from '../src/business/remote/remote-agent-hub'
 
 function ctx() {

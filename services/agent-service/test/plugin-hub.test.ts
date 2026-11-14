@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PluginHubStore } from '../src/business/plugin-hub/plugin-hub-store'
 import { PluginHubService } from '../src/business/plugin-hub/plugin-hub.service'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
 import { registerBuiltinTools, BUILTIN_PLUGIN_ID } from '../src/business/tools'
 import * as localInstall from '../src/business/plugin-hub/plugin-local-install'
 

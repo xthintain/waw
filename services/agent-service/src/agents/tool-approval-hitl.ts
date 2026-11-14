@@ -14,7 +14,7 @@ import {
   isPlanApprovalRequiredPayload,
   type PlanApprovalRequiredPayload,
 } from '../business/plans/plan-approval-policy'
-import type { ToolContext } from '../business/tools/tool-registry'
+import type { ToolContext } from '../business/tools/surface/tool-registry'
 import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('tool-approval-hitl', 'run', 'basic')

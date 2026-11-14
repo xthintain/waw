@@ -1,7 +1,7 @@
 import type { AgentRunner } from '../../agents/agent-runner'
 import type { ConversationMemory } from '../../business/conversation-memory'
-import type { ToolExecutor } from '../../business/tools/tool-executor'
-import type { ToolRegistry } from '../../business/tools/tool-registry'
+import type { ToolExecutor } from '../../business/tools/surface/tool-executor'
+import type { ToolRegistry } from '../../business/tools/surface/tool-registry'
 import type { NodeOutputs } from '../graph/types'
 
 /** 节点执行上下文（与 registry 解耦，避免节点文件循环依赖） */
@@ -27,7 +27,7 @@ export interface NodeExecContext {
    */
   buildSystemPrompt?: (opts: {
     registry: ToolRegistry
-    toolSurface: import('../../business/tools/run-tool-surface').RunToolSurface
+    toolSurface: import('../../business/tools/surface/run-tool-surface').RunToolSurface
     extraSystem?: string
   }) => Promise<string>
 }

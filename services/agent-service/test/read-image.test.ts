@@ -12,7 +12,7 @@ import {
   toUserLlmMessage,
 } from '../src/business/ocr/enrich-input-for-llm'
 import { findLocalUploadByAttachmentId } from '../src/business/ocr/materialize-attachment-image'
-import { createReadImageHandler } from '../src/business/tools/read-image.tool'
+import { createReadImageHandler } from '../src/business/tools/builtin/read-image.tool'
 import { registerBuiltinTools, ToolRegistry, BUILTIN_PLUGIN_ID } from '../src/business/tools'
 import { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
 import { LlmHubService, OCR_HUB_CATEGORY } from '../src/business/llm-hub/llm-hub.service'

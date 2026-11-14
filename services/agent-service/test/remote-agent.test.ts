@@ -3,7 +3,7 @@ import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { encodeFrame, RemoteRpcClient } from '../src/business/remote/remote-rpc.client'
 import { RemoteTargetsStore } from '../src/business/remote/remote-targets.store'
-import { createShellExecHandler } from '../src/business/tools/shell-exec.tool'
+import { createShellExecHandler } from '../src/business/tools/host/shell-exec.tool'
 import type { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
 import type { SshRemoteService } from '../src/business/remote/ssh-remote.service'
 import { Readable, Writable } from 'node:stream'
@@ -90,8 +90,9 @@ describe('shell_exec remote 分流', () => {
 
 describe('workspace fs tools remote 分流', () => {
   it('read/write/stat/list/mkdir/remove/move 走 remote', async () => {
-    const { registerWorkspaceFsTools } = await import('../src/business/tools/workspace-fs.tools')
-    const { ToolRegistry } = await import('../src/business/tools/tool-registry')
+    const { registerWorkspaceFsTools } =
+      await import('../src/business/tools/host/workspace-fs.tools')
+    const { ToolRegistry } = await import('../src/business/tools/surface/tool-registry')
     const registry = new ToolRegistry()
     const settings = {
       peekWorkspaceRoot: () => '/tmp/ws',

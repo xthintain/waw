@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { PresentArtifactStore } from '../src/business/tools/present-artifact.store'
+import { PresentArtifactStore } from '../src/business/tools/builtin/present-artifact.store'
 
 function bytesArt(userId = 'u1') {
   return {

@@ -1,10 +1,10 @@
 // search_plugins 工具单测。
 import { describe, expect, it, vi } from 'vitest'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
 import {
   createSearchPluginsHandler,
   registerSearchPluginsTool,
-} from '../src/business/tools/search-plugins.tool'
+} from '../src/business/tools/surface/search-plugins.tool'
 import type { PluginHubService } from '../src/business/plugin-hub/plugin-hub.service'
 
 describe('search_plugins tool', () => {

@@ -5,8 +5,8 @@ import {
   readSkillBook,
   resetSkillBooksDirCache,
 } from '../src/business/prompts/skill-books'
-import { skillReadHandler } from '../src/business/tools/skill-book.tool'
-import type { ToolContext } from '../src/business/tools/tool-registry'
+import { skillReadHandler } from '../src/business/tools/builtin/skill-book.tool'
+import type { ToolContext } from '../src/business/tools/surface/tool-registry'
 
 const ctx: ToolContext = {
   requestId: 'test',

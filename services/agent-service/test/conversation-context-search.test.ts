@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { InMemoryConversationMemory } from '../src/business/conversation-memory'
 import { ConversationContextSearchService } from '../src/business/session/conversation-context-search.service'
 import { InMemorySessionStore } from '../src/business/session-store'
-import { createSearchConversationContextHandler } from '../src/business/tools/search-conversation-context.tool'
+import { createSearchConversationContextHandler } from '../src/business/tools/builtin/search-conversation-context.tool'
 
 describe('ConversationContextSearchService', () => {
   it('跨会话关键词检索 UI 消息', async () => {

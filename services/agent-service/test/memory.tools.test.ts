@@ -8,8 +8,8 @@ import {
   registerMemoryTools,
   readGraphTool,
   searchNodesTool,
-} from '../src/business/tools/memory.tools'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
+} from '../src/business/tools/builtin/memory.tools'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
 
 describe('KnowledgeGraphStore', () => {
   let dir: string

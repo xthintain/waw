@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AgentRunner } from '../src/agents/agent-runner'
 import type { LlmMessage, LlmProvider, LlmStreamItem } from '../src/business/llm-provider'
-import type { OpenAiTool } from '../src/business/tools/tool-registry'
+import type { OpenAiTool } from '../src/business/tools/surface/tool-registry'
 import { planApprovalRequired } from '../src/business/plans/plan-approval-policy'
 
 function reply(s: string): LlmStreamItem {

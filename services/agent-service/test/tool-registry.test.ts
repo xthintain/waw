@@ -1,8 +1,8 @@
 // harness 单测：ToolRegistry 注册/查找/toOpenAiTools + ToolExecutor 执行/错误包装/日志。
 import { describe, expect, it } from 'vitest'
 import pino from 'pino'
-import { ToolExecutor } from '../src/business/tools/tool-executor'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
+import { ToolExecutor } from '../src/business/tools/surface/tool-executor'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
 import { registerBuiltinTools } from '../src/business/tools'
 
 const ctx = { requestId: 'req-test', signal: new AbortController().signal }

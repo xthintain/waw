@@ -3,7 +3,7 @@ import { Controller, Get, Inject } from '@nestjs/common'
 import type { Agent } from '@waw/shared-types'
 import type { AgentConfig } from '../config/config'
 import { LlmHubService } from '../business/llm-hub/llm-hub.service'
-import { ToolRegistry } from '../business/tools/tool-registry'
+import { ToolRegistry } from '../business/tools/surface/tool-registry'
 import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('agents-controller', 'sys', 'basic')

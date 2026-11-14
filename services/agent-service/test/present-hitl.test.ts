@@ -2,8 +2,8 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildPresentHitl } from '../src/business/tools/present-hitl'
-import { presentArtifactStore } from '../src/business/tools/present-artifact.store'
+import { buildPresentHitl } from '../src/business/tools/builtin/present-hitl'
+import { presentArtifactStore } from '../src/business/tools/builtin/present-artifact.store'
 
 describe('buildPresentHitl', () => {
   afterEach(() => {

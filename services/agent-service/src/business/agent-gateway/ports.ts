@@ -18,8 +18,8 @@ import type { SessionStore } from '../session-store'
 import type { ConversationMemory, RunCheckpoint } from '../conversation-memory'
 import type { WorkspaceProjectsStore } from '../workspaces/workspace-projects.store'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
-import type { OpenAiTool, ToolRegistry } from '../tools/tool-registry'
-import type { RunToolSurface } from '../tools/run-tool-surface'
+import type { OpenAiTool, ToolRegistry } from '../tools/surface/tool-registry'
+import type { RunToolSurface } from '../tools/surface/run-tool-surface'
 import type { ActiveRun, AuthedSocket } from './shared'
 
 /** 单次 agent run 的参数（agents/agent-runner 实现，run-loop 消费）。 */

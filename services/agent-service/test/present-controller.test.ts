@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { NotFoundException } from '@nestjs/common'
 import { afterEach, describe, expect, it } from 'vitest'
 import { PresentController } from '../src/api/present.controller'
-import { presentArtifactStore } from '../src/business/tools/present-artifact.store'
+import { presentArtifactStore } from '../src/business/tools/builtin/present-artifact.store'
 
 function mockReply() {
   const headers: Record<string, string> = {}

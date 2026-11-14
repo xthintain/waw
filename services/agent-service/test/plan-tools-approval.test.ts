@@ -1,12 +1,12 @@
 // plan.tools 语义回归：仅 plan_create 需用户确认（返回 approval payload），
 // plan_update_todo / plan_delete_todo / plan_clear 在无 planApproved 时也直接执行（不返回 approval）。
 import { describe, expect, it, vi } from 'vitest'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
-import { registerPlanTools } from '../src/business/tools/plan.tools'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
+import { registerPlanTools } from '../src/business/tools/builtin/plan.tools'
 import { PLAN_APPROVAL_REQUIRED } from '../src/business/plans/plan-approval-policy'
 import type { ConversationMemory } from '../src/business/conversation-memory'
 import type { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
-import { BUILTIN_PLUGIN_ID } from '../src/business/tools/builtin-ids'
+import { BUILTIN_PLUGIN_ID } from '../src/business/tools/surface/builtin-ids'
 
 // 最小 stub：plan.tools 的 SessionPlanService 需要 memory + workspace settings。
 // 这里给出极简 fake，使 plans.create/editTodo/deleteTodo/clear 可用。

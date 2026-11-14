@@ -7,7 +7,7 @@ import { buildAgentSystemPrompt } from '../../business/prompts/build-agent-syste
 import { PluginHubService } from '../../business/plugin-hub/plugin-hub.service'
 import { LlmHubService } from '../../business/llm-hub/llm-hub.service'
 import { WorkspaceSettingsService } from '../../business/settings/workspace-settings.service'
-import { ToolExecutor } from '../../business/tools/tool-executor'
+import { ToolExecutor } from '../../business/tools/surface/tool-executor'
 import { ToolRegistry, registerBuiltinTools, registerAgentTools } from '../../business/tools'
 import { InMemoryConversationMemory } from '../../business/conversation-memory'
 import { InMemorySessionStore } from '../../business/session-store'
@@ -86,7 +86,7 @@ export interface WorkflowWorkerRuntime {
   getToolUseCount?: (pluginId: string) => number
   buildSystemPrompt: (opts: {
     registry: ToolRegistry
-    toolSurface: import('../../business/tools/run-tool-surface').RunToolSurface
+    toolSurface: import('../../business/tools/surface/run-tool-surface').RunToolSurface
     extraSystem?: string
   }) => Promise<string>
 }

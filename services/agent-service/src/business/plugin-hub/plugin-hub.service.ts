@@ -1,4 +1,4 @@
-import { BUILTIN_PLUGIN_ID } from '../tools/builtin-ids'
+import { BUILTIN_PLUGIN_ID } from '../tools/surface/builtin-ids'
 // PluginHubService：MCP / Skill / Plugin 聚合 Hub —— 安装目录 + 进程生命周期。
 // 启动只检查不拉起；tool::load / 实际调用才启用 stdio；闲置 15 分钟关进程。
 // 对模型广告面仍由 RunToolSurface + search_tools / load_tools 负责。
@@ -30,7 +30,7 @@ import type {
 } from '@waw/shared-types'
 import type { McpServerConfig } from '../mcp/mcp-client'
 import { McpConnection } from '../mcp/mcp-client'
-import { ToolRegistry } from '../tools/tool-registry'
+import { ToolRegistry } from '../tools/surface/tool-registry'
 import { PluginHubStore, type StoredPluginHubEntry } from './plugin-hub-store'
 import { LOCAL_INSTALL_PENDING_COMMAND } from './plugin-ref-resolver'
 import { installNpmPackage, removeLocalInstall } from './plugin-local-install'

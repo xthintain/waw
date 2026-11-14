@@ -1,10 +1,10 @@
 // search_tools / load_tools 单测。
 import { describe, expect, it } from 'vitest'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
-import { RunToolSurface } from '../src/business/tools/run-tool-surface'
-import { registerSearchToolsTool } from '../src/business/tools/search-tools.tool'
-import { registerLoadToolsTool } from '../src/business/tools/load-tools.tool'
-import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '../src/business/tools/builtin-ids'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
+import { RunToolSurface } from '../src/business/tools/surface/run-tool-surface'
+import { registerSearchToolsTool } from '../src/business/tools/surface/search-tools.tool'
+import { registerLoadToolsTool } from '../src/business/tools/surface/load-tools.tool'
+import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '../src/business/tools/surface/builtin-ids'
 
 describe('search_tools / load_tools', () => {
   function setup() {

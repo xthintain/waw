@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import type { LlmMessage, LlmProvider, LlmStreamItem } from './llm-provider'
 import { llmUserText } from './llm-provider'
-import type { OpenAiTool } from './tools/tool-registry'
+import type { OpenAiTool } from './tools/surface/tool-registry'
 import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('stub-llm', 'llm', 'basic')

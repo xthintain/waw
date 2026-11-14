@@ -5,8 +5,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import pino from 'pino'
 import { McpConnection } from '../src/business/mcp/mcp-client'
-import { ToolExecutor } from '../src/business/tools/tool-executor'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
+import { ToolExecutor } from '../src/business/tools/surface/tool-executor'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
 
 const silent = pino({ level: 'silent' })
 

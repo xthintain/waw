@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
 import { registerBuiltinTools } from '../src/business/tools'
 import {
   createInstallPluginHandler,
   installPluginTool,
   registerInstallPluginTool,
-} from '../src/business/tools/install-plugin.tool'
+} from '../src/business/tools/surface/install-plugin.tool'
 import type { PluginHubService } from '../src/business/plugin-hub/plugin-hub.service'
 
 describe('install_plugin tool', () => {

@@ -5,8 +5,8 @@ import {
   buildSystemPromptForSession,
   filterToolsForSession,
   WORKFLOW_FILL_TOOL_NAME,
-} from '../src/business/tools/workflow-session-tools'
-import type { OpenAiTool } from '../src/business/tools/tool-registry'
+} from '../src/business/tools/workflow/workflow-session-tools'
+import type { OpenAiTool } from '../src/business/tools/surface/tool-registry'
 
 const sample: WorkflowPrompt = {
   '1': { class_type: 'InputText', inputs: { text: '默认标题' } },

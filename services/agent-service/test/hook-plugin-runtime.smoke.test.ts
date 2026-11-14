@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { PluginHubService } from '../src/business/plugin-hub/plugin-hub.service'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
 import {
   HOOK_LINE_COUNT_GUARD_ID,
   HOOK_SYNTAX_GUARD_ID,

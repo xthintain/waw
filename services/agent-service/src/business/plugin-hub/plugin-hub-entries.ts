@@ -13,7 +13,7 @@ import type { McpServerConfig } from '../mcp/mcp-client'
 
 import { connectMcpServer } from '../mcp/register-mcp'
 
-import { BUILTIN_PLUGIN_ID } from '../tools/builtin-ids'
+import { BUILTIN_PLUGIN_ID } from '../tools/surface/builtin-ids'
 
 import { HOOK_LINE_COUNT_GUARD_ID, HOOK_SYNTAX_GUARD_ID } from '../hooks/code-guard-hooks'
 

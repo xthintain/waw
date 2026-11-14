@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
 import { registerBuiltinTools } from '../src/business/tools'
 import {
   buildCodemapArgv,
   createCodemapHandler,
   mergeExclude,
   registerCodemapTool,
-} from '../src/business/tools/codemap.tool'
+} from '../src/business/tools/host/codemap.tool'
 
 const ctx = { requestId: 'r1', signal: new AbortController().signal }
 

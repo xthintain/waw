@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { registerBuiltinTools, ToolRegistry } from '../src/business/tools'
-import { RunToolSurface } from '../src/business/tools/run-tool-surface'
+import { RunToolSurface } from '../src/business/tools/surface/run-tool-surface'
 import {
   MCP_TOOL_USAGE_RULES,
   buildPostCompactSystemReminder,

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { ToolRegistry } from '../src/business/tools/tool-registry'
+import { ToolRegistry } from '../src/business/tools/surface/tool-registry'
 import { registerBuiltinTools } from '../src/business/tools'
 import {
   buildCheckerArgv,
@@ -12,25 +12,25 @@ import {
   formatMissingCompilerError,
   pathDirs,
   resolveChecker,
-} from '../src/business/tools/syntax-check-languages'
+} from '../src/business/tools/host/syntax-check-languages'
 import {
   parseCheckerOutput,
   parseGccJson,
   parseParenDiagnostics,
   parseRustcJson,
-} from '../src/business/tools/syntax-check-parse'
+} from '../src/business/tools/host/syntax-check-parse'
 import {
   collectSourceFiles,
   createSyntaxCheckHandler,
   registerSyntaxCheckTool,
-} from '../src/business/tools/syntax-check.tool'
+} from '../src/business/tools/host/syntax-check.tool'
 import {
   decodeLspFrames,
   diagnosticsFromLspPublish,
   encodeLspMessage,
   LSP_SPECS,
   lspLanguageId,
-} from '../src/business/tools/syntax-check-lsp'
+} from '../src/business/tools/host/syntax-check-lsp'
 
 const ctx = {
   requestId: 'r1',

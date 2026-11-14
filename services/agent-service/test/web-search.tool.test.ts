@@ -1,6 +1,6 @@
 // web_search 工具单测：mock fetch（searxng JSON 返回），覆盖正常/空/错误。
 import { describe, expect, it } from 'vitest'
-import { searchSearxng, webSearchHandler } from '../src/business/tools/web-search.tool'
+import { searchSearxng, webSearchHandler } from '../src/business/tools/builtin/web-search.tool'
 
 const ctx = { requestId: 'r', signal: new AbortController().signal }
 

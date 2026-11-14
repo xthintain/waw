@@ -49,7 +49,7 @@ import type {
   StoredLlmProvider,
 } from './llm-hub-repository'
 import type { LlmMessage, LlmProvider } from '../llm-provider'
-import type { OpenAiTool } from '../tools/tool-registry'
+import type { OpenAiTool } from '../tools/surface/tool-registry'
 import { StubLlm } from '../stub-llm'
 import { DEFAULT_OCR_BASE_URL, DEFAULT_OCR_MODEL } from '../ocr/ocr-settings'
 import { resolveOcrMaxTokens } from '../ocr/ocr-max-tokens'

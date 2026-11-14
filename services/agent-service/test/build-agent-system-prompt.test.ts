@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { registerBuiltinTools, ToolRegistry } from '../src/business/tools'
-import { RunToolSurface } from '../src/business/tools/run-tool-surface'
+import { RunToolSurface } from '../src/business/tools/surface/run-tool-surface'
 import { BUILTIN_TOOLS_USAGE_SECTION } from '../src/business/prompts/builtin-tools-prompt'
 import { buildAgentSystemPrompt } from '../src/business/prompts/build-agent-system-prompt'
 import {

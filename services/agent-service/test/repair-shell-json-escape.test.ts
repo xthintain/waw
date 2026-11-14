@@ -3,9 +3,9 @@ import {
   repairShellJsonOverEscape,
   sanitizeShellToolArgs,
   sanitizeToolCallArgs,
-} from '../src/business/tools/repair-shell-json-escape'
-import { annotateShellExecTools } from '../src/business/tools/annotate-shell-exec-tools'
-import type { OpenAiTool } from '../src/business/tools/tool-registry'
+} from '../src/business/tools/host/repair-shell-json-escape'
+import { annotateShellExecTools } from '../src/business/tools/host/annotate-shell-exec-tools'
+import type { OpenAiTool } from '../src/business/tools/surface/tool-registry'
 
 describe('repairShellJsonOverEscape', () => {
   it('剥掉 command 正文里的 JSON 过转义引号', () => {
