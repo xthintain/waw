@@ -30,6 +30,8 @@
  *   GET  /modules
  *   POST /modules         { id, enabled }
  *   GET  /tools
+ *   POST /tool-guidance        { name, usage } — built-in tool's usage note ("" clears)
+ *   POST /tool-guidance/polish { name?, text } — rewrite the draft with the default model
  *   GET  /plugins
  *   GET  /plugin-files
  *   GET  /plugin-source/:name
@@ -83,6 +85,7 @@ import { handlePlanRoutes } from './plan-routes.js'
 import type { PlanService } from '../plugins/plan/service.js'
 import { handleAssetRoutes } from './asset-routes.js'
 import { handlePluginRoutes } from './plugin-routes.js'
+import { handleGuidanceRoutes } from './guidance-routes.js'
 import { handleSkillRoutes } from './skill-routes.js'
 import { handleWorkspaceRoutes } from './workspace-routes.js'
 import { handleRunRoutes } from './run-routes.js'
@@ -112,6 +115,7 @@ import { hydrateBridgePassphrase, loadRemoteBridge } from './bridge.js'
 import type { HostDeps } from './host-deps.js'
 import type { RemoteAgentHub } from '../remote/hub.js'
 import { loadConfig, repairPersistedProviders, type ConfigPatch } from '../config/index.js'
+import { resolveLlm } from '../agent/llm.js'
 import {
   deleteWorkspaceBinding,
   listWorkspaceBindings,
@@ -309,6 +313,30 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   if (await handleAssetRoutes(req, res, url, deps)) return
   if (await handlePluginRoutes(req, res, url, deps)) return
+  // ---- tool guidance (settings → 工具与权限) -----------------------------
+  // The note is model-facing text; polishing it with the default model is the
+  // only outbound copy, and a missing key is a refusal, never the stub's echo.
+  if (
+    await handleGuidanceRoutes(req, res, url, {
+      configDir,
+      loopback: isLoopback(req),
+      inventory: () => feed.toolInventory?.() ?? [],
+      provider: () => {
+        const cfg = loadConfig(process.env, configDir)
+        if (cfg.stub || !cfg.llm.apiKey) {
+          return { ok: false as const, reason: '未配置默认模型的 API Key，无法润色' }
+        }
+        // A note is a paragraph, not a brainstorm: low temperature keeps the
+        // rewrite close to the draft instead of inventing a new voice.
+        return {
+          ok: true as const,
+          provider: resolveLlm({ ...cfg, llm: { ...cfg.llm, temperature: 0.2 } }),
+        }
+      },
+    })
+  ) {
+    return
+  }
   if (await handleSkillRoutes(req, res, url, deps)) return
   if (await handleWorkspaceRoutes(req, res, url, deps)) return
   if (

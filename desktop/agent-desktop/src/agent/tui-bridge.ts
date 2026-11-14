@@ -878,6 +878,45 @@ export async function tuiFetchTools(): Promise<TuiToolEntry[]> {
   }
 }
 
+/**
+ * The host's own polish budget is 25s; ours is longer so its timeout wins and
+ * the panel reports the reason instead of giving up first.
+ */
+const POLISH_TIMEOUT_MS = 35_000
+
+export type TuiToolGuidanceSave = {
+  name?: string
+  usage?: string
+  usageDefault?: string
+  overridden?: boolean
+}
+
+/**
+ * Store the user's "when to use me" note for a built-in tool. The note reaches
+ * the provider on the NEXT run, not the one already streaming; `usage: ''`
+ * restores the definition's own note.
+ */
+export async function tuiSaveToolGuidance(
+  name: string,
+  usage: string,
+): Promise<TuiToolGuidanceSave & { ok: boolean; code?: string; message?: string }> {
+  return post('/tool-guidance', { name, usage })
+}
+
+export type TuiToolGuidancePolish = {
+  name?: string
+  text?: string
+  truncated?: boolean
+}
+
+/** Rewrite the draft with the default model. Sends the text to the provider. */
+export async function tuiPolishToolGuidance(input: {
+  name?: string
+  text: string
+}): Promise<TuiToolGuidancePolish & { ok: boolean; code?: string; message?: string }> {
+  return post('/tool-guidance/polish', input, { timeoutMs: POLISH_TIMEOUT_MS })
+}
+
 export async function tuiFetchPlugins(): Promise<TuiServerRow[]> {
   try {
     const res = await fetch(`${base}/plugins`)

@@ -448,8 +448,15 @@ export type TuiToolEntry = {
   name: string
   desc: string
   state: string
-  /** The definition's usage note (host `/tools`), absent when the tool has none. */
+  /** The effective usage note (host `/tools`), absent when the tool has none. */
   usage?: string
+  /**
+   * The definition's own note, present only when `usage` is the user's edit —
+   * this is what 「恢复默认」 puts back.
+   */
+  usageDefault?: string
+  /** True when the note comes from `<configDir>/tool-guidance.json`. */
+  overridden?: boolean
   /** `builtin` / `plugin` / `mcp` / `skill`, when the definition declared one. */
   source?: string
 }

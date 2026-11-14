@@ -13,6 +13,7 @@
  * non-existent browser plugin as `loaded`.
  */
 import type { ServerRow } from '../plugin/model.js'
+import { effectiveUsage, hasGuidanceOverride } from '../agent/tool-guidance-store.js'
 
 export type ToolKind = 'tool' | 'mcp' | 'skill'
 
@@ -30,6 +31,13 @@ export interface ToolEntry {
    * order to pick it, and the settings screen audits both separately.
    */
   usage?: string
+  /**
+   * The definition's own note, present only when `usage` above is the user's
+   * edit — that is what "restore" puts back.
+   */
+  usageDefault?: string
+  /** True when the note above comes from `<configDir>/tool-guidance.json`. */
+  overridden?: boolean
   /** `builtin` / `plugin` / `mcp` / `skill`; absent means the definition did not say. */
   source?: string
 }
@@ -53,16 +61,23 @@ export interface InventorySources {
 
 /** Build the `/tools` rows from what the session really has. */
 export function buildToolInventory({ tools, servers }: InventorySources): ToolEntry[] {
-  const entries: ToolEntry[] = tools.map((t) => ({
-    // A registry entry that declares itself a skill keeps its own group; every
-    // other registered tool is a built-in.
-    kind: t.source === 'skill' ? 'skill' : 'tool',
-    name: t.name,
-    desc: t.description ?? '',
-    state: 'loaded',
-    ...(t.usage?.trim() ? { usage: t.usage.trim() } : {}),
-    ...(t.source ? { source: t.source } : {}),
-  }))
+  const entries: ToolEntry[] = tools.map((t) => {
+    const usage = effectiveUsage(t.name, t.usage, t.source)
+    // An override on an external name is inert (the store ignores it too), so
+    // the row must not claim to be customized either.
+    const overridden = hasGuidanceOverride(t.name) && (!t.source || t.source === 'builtin')
+    return {
+      // A registry entry that declares itself a skill keeps its own group; every
+      // other registered tool is a built-in.
+      kind: t.source === 'skill' ? 'skill' : 'tool',
+      name: t.name,
+      desc: t.description ?? '',
+      state: 'loaded',
+      ...(usage ? { usage } : {}),
+      ...(overridden ? { usageDefault: t.usage?.trim() ?? '', overridden: true } : {}),
+      ...(t.source ? { source: t.source } : {}),
+    }
+  })
   for (const s of servers) {
     // A skill book is a document, not a tool server: it belongs in the `skill`
     // group it was always meant for, and its "readiness" is availability.

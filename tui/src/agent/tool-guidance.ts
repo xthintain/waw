@@ -13,12 +13,20 @@
  * use it".
  */
 import type { ToolDefinition } from './types.js'
+import { effectiveUsage } from './tool-guidance-store.js'
 
+/**
+ * The one place a definition becomes provider text.
+ *
+ * The usage half is resolved here rather than at the call sites so the two
+ * serializers (the registry's and the run surface's) cannot disagree about
+ * whether the user's edit applies, and so `/tools` can read the same value.
+ */
 export function toolDescription(
-  definition: Pick<ToolDefinition, 'description' | 'usage'>,
+  definition: Pick<ToolDefinition, 'name' | 'description' | 'usage' | 'source'>,
 ): string | undefined {
   const description = definition.description?.trim()
-  const usage = definition.usage?.trim()
+  const usage = effectiveUsage(definition.name, definition.usage, definition.source)
   if (!usage) return description
   if (!description) return usage
   return `${description}\n\n用法：${usage}`

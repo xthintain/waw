@@ -46,6 +46,7 @@ import {
   type ContextSummaryPort,
 } from '../agent/context-summary.js'
 import { resolveLlm, type LlmProvider } from '../agent/llm.js'
+import { configureGuidanceStore } from '../agent/tool-guidance-store.js'
 import { readProviders } from '../config/provider-choices.js'
 import type { CompositionMode, RuntimeConfig } from '../agent/composition.js'
 import { resolvePathAgainstRoots } from '../agent/tools/resolve-path.js'
@@ -61,6 +62,10 @@ import { boundRootFor, localRootFor } from '../agent/session-workspace.js'
 export type { CompactOutcome, RunOptions, ResumeOutcome, RegenerateOutcome, Feed } from './types.js'
 export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } = {}): Feed {
   const cfg = config ?? loadConfig()
+  // The user's edits to built-in tool notes live beside the config, and must be
+  // in memory before the first definition is serialized — both the CLI and the
+  // desktop host come through here, so `/tools` and the wire agree.
+  configureGuidanceStore(cfg.configDir)
   // The shipped skill books have to be on disk BEFORE the composition builds the
   // plugin hub: the hub reads its declarations, and the prompt index advertises
   // whatever it finds there. Seeding later would advertise next boot's books.

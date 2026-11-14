@@ -12,8 +12,12 @@ export type ToolGuidanceRow = {
   category: string
   /** One-line summary, shown when the tool has no guidance to show instead. */
   summary: string
-  /** Empty when the definition carries no usage note. */
+  /** The note the model will see — the user's edit when there is one. */
   usage: string
+  /** The definition's own note, present only while `usage` is a user edit. */
+  usageDefault?: string
+  /** True when `usage` comes from the host's `tool-guidance.json`. */
+  overridden?: boolean
 }
 
 export type GuidanceCoverage = {
@@ -45,4 +49,32 @@ export function orderGuidance(rows: readonly ToolGuidanceRow[]): ToolGuidanceRow
     if (gapA !== gapB) return gapA - gapB
     return a.name.localeCompare(b.name)
   })
+}
+
+/** True when the draft says something the saved note does not. */
+export function draftDirty(draft: string, saved: string): boolean {
+  // The host trims on save, so trailing whitespace is not a change worth saving.
+  return draft.trim() !== saved.trim()
+}
+
+/** Polish needs words to work on. */
+export function canPolish(draft: string): boolean {
+  return draft.trim().length > 0
+}
+
+/**
+ * Whether the row being edited survived the panel's filters.
+ *
+ * Saving a gap note takes that row out of the gaps-only list, so the panel
+ * asks this instead of assuming the editor is on screen — a draft must never
+ * disappear silently.
+ */
+export function isEditingVisible(name: string | null, rows: readonly { name: string }[]): boolean {
+  if (!name) return true
+  return rows.some((row) => row.name === name)
+}
+
+/** How many built-in tools carry a user-written note (the panel's header count). */
+export function guidanceOverrideCount(rows: readonly { overridden?: boolean }[]): number {
+  return rows.filter((row) => row.overridden === true).length
 }
