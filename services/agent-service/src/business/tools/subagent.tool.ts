@@ -7,12 +7,12 @@ import { randomUUID } from 'node:crypto'
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler, ToolRegistry } from './tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from './builtin-ids'
-import type { AgentRunner } from '../../agents/agent-runner'
+import type { SubagentRunnerPort } from './ports'
 import type { PluginHubService } from '../plugin-hub/plugin-hub.service'
 import type { WorkspaceSettingsService } from '../settings/workspace-settings.service'
 import { RunToolSurface } from './run-tool-surface'
-import { buildAgentSystemPrompt } from '../../agents/build-agent-system-prompt'
-import { SUBAGENT_MAX_ROUNDS, SUBAGENT_SYSTEM_NOTE } from '../../agents/subagent-limits'
+import { buildAgentSystemPrompt } from '../prompts/build-agent-system-prompt'
+import { SUBAGENT_MAX_ROUNDS, SUBAGENT_SYSTEM_NOTE } from '../prompts/subagent-limits'
 import { layerLogger } from '../../shared/logger'
 import type { SubagentWakePayload } from '../subagent-wake-bus'
 import type { LlmHubService } from '../llm-hub/llm-hub.service'
@@ -28,7 +28,7 @@ export interface SubagentTask {
 }
 
 export interface SubagentToolDeps {
-  runner: AgentRunner
+  runner: SubagentRunnerPort
   tools: ToolRegistry
   pluginHub: PluginHubService
   settings: WorkspaceSettingsService

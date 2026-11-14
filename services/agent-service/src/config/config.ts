@@ -1,5 +1,5 @@
 // agent-service 配置加载：从环境变量；生产从 Nacos 拉取。
-import type { McpServerConfig } from '../business/mcp/mcp-client'
+import type { McpServerConfig } from './mcp-config'
 import { layerLogger } from '../shared/logger'
 
 const log = layerLogger('config', 'sys', 'basic')

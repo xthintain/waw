@@ -23,9 +23,7 @@ import { registerSchedulerTool } from './tools/scheduler.tool'
 import { emitSubagentWake } from './subagent-wake-bus'
 import type { ConversationMemory } from './conversation-memory'
 import { PrismaService } from '../db/prisma.service'
-import { AgentRunner } from '../agents/agent-runner'
-import { WorkflowRunnerService } from '../workflow/runner/workflow-runner.service'
-import { WorkflowTemplateService } from '../workflow/templates/workflow-template.service'
+import type { SubagentRunnerPort, WorkflowRunnerPort, WorkflowTemplatePort } from './tools/ports'
 import type { SessionStore } from './session-store'
 import { WorkspaceProjectsStore } from './workspaces/workspace-projects.store'
 import { LlmHubService } from './llm-hub/llm-hub.service'
@@ -44,9 +42,9 @@ export class ToolBootstrap implements OnModuleInit, OnModuleDestroy {
     @Inject(WorkspaceSettingsService) private readonly workspaceSettings: WorkspaceSettingsService,
     @Inject(SshRemoteService) private readonly remote: SshRemoteService,
     @Inject(RemoteAgentHub) private readonly remoteAgents: RemoteAgentHub,
-    @Inject(WorkflowRunnerService) private readonly workflowRunner: WorkflowRunnerService,
-    @Inject(AgentRunner) private readonly agentRunner: AgentRunner,
-    @Inject(WorkflowTemplateService) private readonly workflowTemplates: WorkflowTemplateService,
+    @Inject('WorkflowRunnerPort') private readonly workflowRunner: WorkflowRunnerPort,
+    @Inject('AgentRunnerPort') private readonly agentRunner: SubagentRunnerPort,
+    @Inject('WorkflowTemplatePort') private readonly workflowTemplates: WorkflowTemplatePort,
     @Inject('SessionStore') private readonly sessions: SessionStore,
     @Inject('ConversationMemory') private readonly memory: ConversationMemory,
     @Inject(WorkspaceProjectsStore) private readonly workspaces: WorkspaceProjectsStore,

@@ -1,5 +1,5 @@
 import type { WorkflowTemplate } from '@waw/shared-types'
-import { AGENT_SYSTEM_PROMPT } from '../../agents/agent-system-prompt'
+import { AGENT_SYSTEM_PROMPT } from '../prompts/agent-system-prompt'
 import {
   extractFillSlots,
   fillSlotsToJsonSchemaProperties,

@@ -4,7 +4,7 @@ import { RunToolSurface } from '../src/business/tools/run-tool-surface'
 import {
   MCP_TOOL_USAGE_RULES,
   buildPostCompactSystemReminder,
-} from '../src/agents/builtin-tools-prompt'
+} from '../src/business/prompts/builtin-tools-prompt'
 
 describe('buildPostCompactSystemReminder', () => {
   it('对齐 Grok：Available Skills + MCP 规则，包在 system-reminder 里', () => {

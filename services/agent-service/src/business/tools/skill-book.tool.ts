@@ -1,7 +1,7 @@
 // skill_read：读随包技能书正文（知识，不是工具）。书随服务发布，只读、不登记进 plugin-hub。
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler } from './tool-registry'
-import { readSkillBook } from '../../agents/skill-books'
+import { readSkillBook } from '../prompts/skill-books'
 import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('skill-book', 'tool', 'basic')

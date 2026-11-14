@@ -4,7 +4,7 @@ import {
   listSkillBooks,
   readSkillBook,
   resetSkillBooksDirCache,
-} from '../src/agents/skill-books'
+} from '../src/business/prompts/skill-books'
 import { skillReadHandler } from '../src/business/tools/skill-book.tool'
 import type { ToolContext } from '../src/business/tools/tool-registry'
 

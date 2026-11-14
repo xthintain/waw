@@ -1,6 +1,6 @@
 // 正文版式契约：模型该怎么组织一段回答（规则），以及渲染端认哪些元素（规格）。
 // 规则随 system 每轮注入；规格由 ui::layout_spec 按需返回，避免常驻 token。
-import { layerLogger } from '../shared/logger'
+import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('body-layout', 'run', 'basic')
 

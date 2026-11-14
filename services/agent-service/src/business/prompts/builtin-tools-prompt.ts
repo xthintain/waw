@@ -1,9 +1,9 @@
 // 内置工具使用规范：每轮经 system 注入上游；压缩后再以 Grok 式 system_reminder 重注入。
 // 内置工具名目录与使用帮助均由 registry + ToolDefinition.usage 自动生成，避免手写遗漏/漂移。
-import type { ToolRegistry } from '../business/tools/tool-registry'
-import { isBuiltinToolDef, type RunToolSurface } from '../business/tools/run-tool-surface'
-import { isReadImageToolName } from '../business/tools/session-tool-disables'
-import { layerLogger } from '../shared/logger'
+import type { ToolRegistry } from '../tools/tool-registry'
+import { isBuiltinToolDef, type RunToolSurface } from '../tools/run-tool-surface'
+import { isReadImageToolName } from '../tools/session-tool-disables'
+import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('builtin-tools-prompt', 'run', 'basic')
 

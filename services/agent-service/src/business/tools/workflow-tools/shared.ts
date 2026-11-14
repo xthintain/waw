@@ -3,15 +3,14 @@ import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler, ToolRegistry } from '../tool-registry'
 import { BUILTIN_PLUGIN_ID, BUILTIN_PLUGIN_NAME } from '../builtin-ids'
 import { layerLogger } from '../../../shared/logger'
-import type { WorkflowRunnerService } from '../../../workflow/runner/workflow-runner.service'
-import type { WorkflowTemplateService } from '../../../workflow/templates/workflow-template.service'
 import type { SessionStore } from '../../session-store'
+import type { WorkflowRunnerPort, WorkflowTemplatePort } from '../ports'
 
 export const log = layerLogger('workflow-tools', 'tool', 'basic')
 
 export interface WorkflowToolDeps {
-  runner: WorkflowRunnerService
-  templates: WorkflowTemplateService
+  runner: WorkflowRunnerPort
+  templates: WorkflowTemplatePort
   sessions: SessionStore
 }
 

@@ -7,14 +7,9 @@ import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { Logger } from 'pino'
 import { stripActionDescription } from '../tools/tool-action-description'
 import type { ToolHandler, ToolRegistry } from '../tools/tool-registry'
+import type { McpServerConfig } from '../../config/mcp-config'
 
-export interface McpServerConfig {
-  /** 配置中心/日志里标识此 MCP server 的名字（唯一） */
-  name: string
-  command: string
-  args?: string[]
-  env?: Record<string, string>
-}
+export type { McpServerConfig } from '../../config/mcp-config'
 
 export function mcpRequestTimeoutMs(): number {
   const raw = process.env.MCP_CONNECT_TIMEOUT_MS

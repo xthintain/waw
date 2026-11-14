@@ -17,9 +17,9 @@ log.debug({ layer: 'llm', event: 'llm.provider.module.init' }, 'llm provider mod
 export type { LlmStreamItem }
 
 /** OpenAI / vLLM user content：字符串或 text + image_url 块。 */
-export type LlmUserContentPart =
-  | { type: 'text'; text: string }
-  | { type: 'image_url'; image_url: { url: string; detail?: string } }
+import type { LlmUserContentPart } from '../shared/llm-content'
+
+export type { LlmUserContentPart } from '../shared/llm-content'
 
 export type LlmUserContent = string | LlmUserContentPart[]
 

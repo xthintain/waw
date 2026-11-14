@@ -2,7 +2,7 @@ import { OPEN } from './agent-gateway-shared'
 import type { WebSocket } from 'ws'
 import { executeRun } from './agent-gateway-run'
 import { toolSurfaceForSession } from './agent-gateway-delivery'
-import { buildPostCompactSystemReminder } from '../agents/builtin-tools-prompt'
+import { buildPostCompactSystemReminder } from '../business/prompts/builtin-tools-prompt'
 import { validateGoalObjective } from '../business/goals/session-goal.service'
 import { attachRunDelivery, findActiveRun } from './agent-gateway-delivery'
 // 连接控制面：同步、历史分页、run 入口与中断。

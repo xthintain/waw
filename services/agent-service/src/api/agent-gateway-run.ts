@@ -1,4 +1,4 @@
-import { buildPostCompactSystemReminder } from '../agents/builtin-tools-prompt'
+import { buildPostCompactSystemReminder } from '../business/prompts/builtin-tools-prompt'
 import {
   clearInProgressTimer,
   notifyHitlResolved,
@@ -23,7 +23,7 @@ import {
   compressContextIfNeeded,
   estimateMessageTokens,
 } from '../business/context/context-compressor'
-import { buildAgentSystemPrompt } from '../agents/build-agent-system-prompt'
+import { buildAgentSystemPrompt } from '../business/prompts/build-agent-system-prompt'
 import { buildAgentsMdReminderForWorkspace } from '../agents/agents-md'
 import type { LlmMessage } from '../business/llm-provider'
 import { annotateShellExecTools } from '../business/tools/annotate-shell-exec-tools'

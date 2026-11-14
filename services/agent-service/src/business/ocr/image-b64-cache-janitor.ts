@@ -4,8 +4,8 @@ import {
   DEFAULT_IMAGE_B64_CACHE_SWEEP_MS,
   loadImageB64CacheSettings,
   sweepExpiredImageB64Cache,
-} from '../business/ocr/image-b64-cache'
-import { layerLogger } from './logger'
+} from './image-b64-cache'
+import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('image-b64-cache', 'sys', 'basic')
 

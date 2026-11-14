@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { registerBuiltinTools, ToolRegistry } from '../src/business/tools'
 import { RunToolSurface } from '../src/business/tools/run-tool-surface'
-import { BUILTIN_TOOLS_USAGE_SECTION } from '../src/agents/builtin-tools-prompt'
-import { buildAgentSystemPrompt } from '../src/agents/build-agent-system-prompt'
-import { AGENT_SYSTEM_PROMPT, STAGE_METHOD_RULES } from '../src/agents/agent-system-prompt'
+import { BUILTIN_TOOLS_USAGE_SECTION } from '../src/business/prompts/builtin-tools-prompt'
+import { buildAgentSystemPrompt } from '../src/business/prompts/build-agent-system-prompt'
+import {
+  AGENT_SYSTEM_PROMPT,
+  STAGE_METHOD_RULES,
+} from '../src/business/prompts/agent-system-prompt'
 
 describe('buildAgentSystemPrompt', () => {
   it('包含基础规范、内置工具规范与扩展目录各一段', async () => {

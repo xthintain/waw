@@ -22,7 +22,7 @@ import {
   stageSkillId,
 } from '../src/business/plans/plan-stages'
 import { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
-import { readSkillBook, resetSkillBooksDirCache } from '../src/agents/skill-books'
+import { readSkillBook, resetSkillBooksDirCache } from '../src/business/prompts/skill-books'
 
 const KINDS: SessionPlanKind[] = ['project', 'feature', 'problem']
 

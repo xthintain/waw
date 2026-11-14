@@ -2,7 +2,7 @@
 // 常驻 system 里只有规则；完整规格体积大、只在写长回答/文档时才需要。
 import type { CallToolResult, ToolDefinition } from '@waw/shared-types'
 import type { ToolHandler } from './tool-registry'
-import { BODY_LAYOUT_GUIDE } from '../../agents/body-layout'
+import { BODY_LAYOUT_GUIDE } from '../prompts/body-layout'
 import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('layout-spec-tool', 'tool', 'basic')

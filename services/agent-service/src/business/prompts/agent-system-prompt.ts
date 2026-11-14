@@ -1,4 +1,4 @@
-import { layerLogger } from '../shared/logger'
+import { layerLogger } from '../../shared/logger'
 import { BODY_LAYOUT_RULES } from './body-layout'
 
 const log = layerLogger('agent-system-prompt', 'run', 'basic')

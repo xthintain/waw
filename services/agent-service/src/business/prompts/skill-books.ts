@@ -10,8 +10,8 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
-import { parseSkillFrontmatterText } from '../business/plugin-hub/skill-meta'
-import { layerLogger } from '../shared/logger'
+import { parseSkillFrontmatterText } from '../plugin-hub/skill-meta'
+import { layerLogger } from '../../shared/logger'
 
 const log = layerLogger('skill-books', 'run', 'basic')
 

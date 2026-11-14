@@ -7,7 +7,7 @@ import type { PluginHubService } from '../src/business/plugin-hub/plugin-hub.ser
 import type { WorkspaceSettingsService } from '../src/business/settings/workspace-settings.service'
 import type { LlmHubService } from '../src/business/llm-hub/llm-hub.service'
 import { ToolRegistry as RealToolRegistry } from '../src/business/tools/tool-registry'
-import { SUBAGENT_MAX_ROUNDS } from '../src/agents/subagent-limits'
+import { SUBAGENT_MAX_ROUNDS } from '../src/business/prompts/subagent-limits'
 
 const ctx = { requestId: 'req', signal: new AbortController().signal }
 

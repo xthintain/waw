@@ -28,7 +28,7 @@ import { RemoteAgentGateway } from './api/remote-agent.gateway'
 import { ToolBootstrap } from './business/tools-bootstrap'
 import { SchedulerService } from './business/scheduler/scheduler.service'
 import { PerformanceProbeService } from './shared/performance-probe.service'
-import { ImageB64CacheJanitor } from './shared/image-b64-cache-janitor'
+import { ImageB64CacheJanitor } from './business/ocr/image-b64-cache-janitor'
 import { ToolExecutor } from './business/tools/tool-executor'
 import { ToolRegistry } from './business/tools/tool-registry'
 import { SessionToolDisableStore } from './business/tools/session-tool-disables'
@@ -107,11 +107,13 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
       inject: [ToolRegistry, PluginHubService],
     },
     AgentRunner,
+    { provide: 'AgentRunnerPort', useExisting: AgentRunner },
     {
       provide: WorkflowTemplateService,
       useFactory: (prisma?: PrismaService) => new WorkflowTemplateService(prisma),
       inject: useDb ? [PrismaService] : [],
     },
+    { provide: 'WorkflowTemplatePort', useExisting: WorkflowTemplateService },
     {
       provide: WorkflowRunnerService,
       useFactory: (
@@ -151,6 +153,7 @@ const useDb = Boolean(process.env.DATABASE_URL) && !process.env.LLM_HUB_STORE_PA
             PluginHubService,
           ],
     },
+    { provide: 'WorkflowRunnerPort', useExisting: WorkflowRunnerService },
     ToolBootstrap,
     PerformanceProbeService,
     ImageB64CacheJanitor,

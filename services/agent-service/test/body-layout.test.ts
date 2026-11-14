@@ -5,8 +5,12 @@
  * 时有用；常驻 system 会让每轮都付这份 token。
  */
 import { describe, expect, it } from 'vitest'
-import { AGENT_SYSTEM_PROMPT } from '../src/agents/agent-system-prompt'
-import { BODY_LAYOUT_GUIDE, BODY_LAYOUT_RULES, BODY_LAYOUT_SPEC } from '../src/agents/body-layout'
+import { AGENT_SYSTEM_PROMPT } from '../src/business/prompts/agent-system-prompt'
+import {
+  BODY_LAYOUT_GUIDE,
+  BODY_LAYOUT_RULES,
+  BODY_LAYOUT_SPEC,
+} from '../src/business/prompts/body-layout'
 import {
   LAYOUT_SPEC_TOOL,
   layoutSpecHandler,

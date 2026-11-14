@@ -1,6 +1,6 @@
 import { toolSurfaceForSession } from './agent-gateway-delivery'
 import { multiWorkspaceEnabled } from '../business/workspaces/resolve-execution-roots'
-import { buildPostCompactSystemReminder } from '../agents/builtin-tools-prompt'
+import { buildPostCompactSystemReminder } from '../business/prompts/builtin-tools-prompt'
 import { executeRun } from './agent-gateway-run'
 import { abortSessionRun } from './agent-gateway-control'
 import { broadcastToUser } from './agent-gateway-delivery'
