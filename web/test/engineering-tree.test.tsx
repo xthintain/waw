@@ -88,7 +88,7 @@ beforeEach(async () => {
 
 describe('EngineeringTreePage decorateNodes', () => {
   it('归一化 parentId 与时间标签', async () => {
-    const { decorateNodes } = await import('../src/components/engineering-tree/EngineeringTreePage')
+    const { decorateNodes } = await import('../src/components/engineering-tree/tree-display')
     const now = Date.now()
     const out = decorateNodes([
       { commitId: 'sha256:aaaa', branch: 'main', seq: 1, message: 'first', timeMs: now },

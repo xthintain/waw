@@ -2,11 +2,13 @@
 import { useCallback, useRef, useState } from 'react'
 import type { Attachment } from '@waw/shared-types'
 import { AuthImage } from '../AuthImage'
-import { ChatCanvas } from '../chat/ChatCanvas'
-import { ChatMainStage } from '../chat/PresentPanel'
-import { GoalStatusBar } from '../chat/GoalStatusBar'
-import { PlanSendConfirmModal } from '../chat/PlanSendConfirmModal'
-import { SchedulesPanel } from '../chat/SchedulesPanel'
+import {
+  ChatCanvas,
+  ChatMainStage,
+  GoalStatusBar,
+  PlanSendConfirmModal,
+  SchedulesPanel,
+} from '../chat/public'
 import { useAgentChatSession } from '../../hooks/use-agent-chat-session'
 import { isPlanActiveForSendConfirm } from '../../lib/slash/plan-store'
 import { TreeChatMoreSheet } from './TreeChatMoreSheet'

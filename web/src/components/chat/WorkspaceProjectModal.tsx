@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { WorkspaceProject } from '@waw/shared-types'
-import { Modal } from '../models/ModelHubUi'
+import { Modal } from '../ui/Modal'
 import { DirectoryPicker } from '../DirectoryPicker'
 
 export type WorkspaceProjectFormValues = {

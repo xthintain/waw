@@ -1,5 +1,5 @@
 import type { SessionPlan } from '@waw/shared-types'
-import { Modal } from '../models/ModelHubUi'
+import { Modal } from '../ui/Modal'
 
 /** 有活跃 Plan 时，发送普通消息前确认 TODO 状态（仅 plan 已创建时出现） */
 export function PlanSendConfirmModal({

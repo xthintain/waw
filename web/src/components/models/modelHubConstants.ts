@@ -1,9 +1,5 @@
-import type {
-  LlmModelEntry,
-  LlmProviderPresetDto,
-  LlmReasoningEffort,
-  LlmWireFormat,
-} from '@waw/shared-types'
+import type { LlmModelEntry, LlmProviderPresetDto, LlmWireFormat } from '@waw/shared-types'
+import { REASONING_OPTIONS } from '../../lib/chat-llm-options'
 
 export const WIRE_OPTIONS: { value: LlmWireFormat; label: string }[] = [
   { value: 'openai_chat', label: 'OpenAI Chat' },
@@ -18,15 +14,6 @@ export const WIRE_BADGE: Record<string, string> = {
   openai_responses: 'Responses',
   gemini_native: 'Gemini',
 }
-
-export const REASONING_OPTIONS: { value: LlmReasoningEffort; label: string }[] = [
-  { value: 'off', label: 'off' },
-  { value: 'low', label: 'low' },
-  { value: 'medium', label: 'medium' },
-  { value: 'high', label: 'high' },
-  { value: 'xhigh', label: 'xhigh' },
-  { value: 'max', label: 'max' },
-]
 
 export function presetVisual(
   presets: LlmProviderPresetDto[],

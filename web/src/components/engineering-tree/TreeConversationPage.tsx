@@ -8,7 +8,7 @@ import { useUiStore } from '../../stores/ui.store'
 import { createLogger } from '../../shared/logger'
 import '../../styles/gemini-tree.css'
 import '../../styles/gemini-tree-widgets.css'
-import { decorateNodes } from './EngineeringTreePage'
+import { decorateNodes } from './tree-display'
 import { RecentCommitRail } from './RecentCommitRail'
 import { TreeConversationChat } from './TreeConversationChat'
 

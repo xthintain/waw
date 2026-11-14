@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Ref } from 'react'
 import type { Attachment, LlmReasoningEffort } from '@waw/shared-types'
-import type { ChatModelOption } from '../chat/ChatModelControls'
+import type { ChatModelOption } from '../../lib/chat-llm-options'
 import { ProviderIcon } from '../models/ProviderIcon'
 import { SelectMenu } from '../ui/SelectMenu'
 import { createLogger } from '../../shared/logger'

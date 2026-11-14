@@ -1,4 +1,4 @@
-import { Modal } from '../models/ModelHubUi'
+import { Modal } from '../ui/Modal'
 import { WORKSPACE_HITL_APPROVE, WORKSPACE_HITL_DENY, type PendingHitl } from '@waw/shared-types'
 
 function titleForMode(mode: string | undefined): string {

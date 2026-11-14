@@ -4,7 +4,7 @@
 // 状态转换由「对话主动触发」驱动（服务端 run_ended 广播 + run_started/context_stats 事件带 sessionId），
 // 不依赖请求绑定反查、不依赖切换对话、不轮询。
 import { create } from 'zustand'
-import type { ChatRunStatus } from '../components/chat/ChatStatusBar'
+import type { ChatRunStatus } from '../lib/chat-run-status'
 
 export type SessionRunState = 'running' | 'done' | 'interrupted'
 

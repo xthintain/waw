@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Modal } from '../models/ModelHubUi'
+import { Modal } from '../ui/Modal'
 import {
   PLAN_HITL_APPROVE,
   PLAN_HITL_DENY,

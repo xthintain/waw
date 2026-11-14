@@ -31,20 +31,6 @@
     "desktop-components-no-bridge|desktop/agent-desktop/src/sidebar/SessionList.tsx|desktop/agent-desktop/src/agent/tui-bridge.ts",
     "desktop-components-no-bridge|desktop/agent-desktop/src/sidebar/remote-status.ts|desktop/agent-desktop/src/agent/tui-bridge.ts",
     "desktop-no-apps|desktop/agent-desktop/src/tools/catalog.test.ts|web/src/lib/tool-catalog.ts",
-    "engineering-tree-no-chat-deep|web/src/components/engineering-tree/EngineeringTreePage.tsx|web/src/components/chat/WorkspaceProjectModal.tsx",
-    "engineering-tree-no-chat-deep|web/src/components/engineering-tree/TreeChatMoreSheet.tsx|web/src/components/chat/ChatStatusBar.tsx",
-    "engineering-tree-no-chat-deep|web/src/components/engineering-tree/TreeComposer.tsx|web/src/components/chat/ChatModelControls.tsx",
-    "engineering-tree-no-chat-deep|web/src/components/engineering-tree/TreeConversationChat.tsx|web/src/components/chat/ChatCanvas.tsx",
-    "engineering-tree-no-chat-deep|web/src/components/engineering-tree/TreeConversationChat.tsx|web/src/components/chat/GoalStatusBar.tsx",
-    "engineering-tree-no-chat-deep|web/src/components/engineering-tree/TreeConversationChat.tsx|web/src/components/chat/PlanSendConfirmModal.tsx",
-    "engineering-tree-no-chat-deep|web/src/components/engineering-tree/TreeConversationChat.tsx|web/src/components/chat/PresentPanel.tsx",
-    "engineering-tree-no-chat-deep|web/src/components/engineering-tree/TreeConversationChat.tsx|web/src/components/chat/SchedulesPanel.tsx",
-    "web-layers-no-chat|web/src/hooks/use-agent-chat-session.ts|web/src/components/chat/ChatInput.tsx",
-    "web-layers-no-chat|web/src/hooks/use-agent-chat-session.ts|web/src/components/chat/ChatModelControls.tsx",
-    "web-layers-no-chat|web/src/hooks/use-agent-chat-session.ts|web/src/components/chat/ChatStatusBar.tsx",
-    "web-layers-no-chat|web/src/lib/chat-run-clock.ts|web/src/components/chat/ChatStatusBar.tsx",
-    "web-layers-no-chat|web/src/lib/chat-stream-dispatch.ts|web/src/components/chat/ChatStatusBar.tsx",
-    "web-layers-no-chat|web/src/stores/live-runs.store.ts|web/src/components/chat/ChatStatusBar.tsx",
-    "web-ui-no-models|web/src/components/ui/ConfirmDialog.tsx|web/src/components/models/ModelHubUi.tsx"
+    "web-layers-no-chat|web/src/hooks/use-agent-chat-session.ts|web/src/components/chat/ChatInput.tsx"
   ]
 }

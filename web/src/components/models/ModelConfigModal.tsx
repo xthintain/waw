@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { LlmModelEntry, LlmReasoningEffort, UpdateLlmModelRequest } from '@waw/shared-types'
 import { ActionRow, Field, inputClass, Modal, selectClass } from './ModelHubUi'
-import { REASONING_OPTIONS } from './modelHubConstants'
+import { REASONING_OPTIONS } from '../../lib/chat-llm-options'
 
 export function ModelConfigModal({
   model,

@@ -1,9 +1,8 @@
 import { workspacesApi } from '../services/api'
 import { useUiStore } from '../stores/ui.store'
 import { treeApi } from '../services/tree-api'
+import { PARK_KEY, readPersistedSessionId } from './ui-storage'
 
-const PARK_KEY = 'waw.parkedWorkspaceSessionId'
-const SESSION_KEY = 'waw.sessionId'
 const treeSessionKey = (workspaceId: string, nodeId?: string): string =>
   nodeId ? `waw.treeSession.${workspaceId}.${nodeId}` : `waw.treeSession.${workspaceId}`
 
@@ -12,8 +11,7 @@ let hydratedKey = ''
 export function parkWorkspaceChatSession(): void {
   try {
     if (sessionStorage.getItem(PARK_KEY) != null) return
-    const current =
-      sessionStorage.getItem(SESSION_KEY) || useUiStore.getState().activeSessionId || ''
+    const current = readPersistedSessionId() || useUiStore.getState().activeSessionId || ''
     sessionStorage.setItem(PARK_KEY, current)
   } catch {
     // ignore
@@ -24,7 +22,7 @@ export function unparkWorkspaceChatSession(): string | null {
   try {
     const parked = sessionStorage.getItem(PARK_KEY)
     if (parked == null) {
-      return sessionStorage.getItem(SESSION_KEY)
+      return readPersistedSessionId()
     }
     sessionStorage.removeItem(PARK_KEY)
     return parked || null

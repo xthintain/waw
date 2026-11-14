@@ -443,7 +443,13 @@ export default tseslint.config(
           message: '前端只经 /api 与 /agent 访问后端，不依赖服务源码包。',
         },
         {
-          group: ['../chat/**', '../../components/chat/**'],
+          // chat/public 是唯一允许的入口（见 components/chat/public.ts）
+          group: [
+            '../chat/**',
+            '../../components/chat/**',
+            '!../chat/public',
+            '!../../components/chat/public',
+          ],
           message: '工程树只允许从聊天公共入口取组件（P5 统一出口）。',
         },
       ]),

@@ -1,5 +1,5 @@
 // 状态栏「本轮」墙钟 + 上下文窗口取值：与流事件分发解耦，供 ChatPage / dispatch 共用。
-import type { ChatRunStatus } from '../components/chat/ChatStatusBar'
+import type { ChatRunStatus } from './chat-run-status'
 
 /** 仅在服务端/Hub 都没给出窗口时使用；不得压过 run_started / sessionMeta 的权威值。 */
 const FALLBACK_CONTEXT_LIMIT = 128000

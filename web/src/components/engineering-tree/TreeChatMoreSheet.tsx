@@ -17,7 +17,7 @@ import {
   sessionsApi,
   settingsApi,
 } from '../../services/api'
-import type { ChatRunStatus } from '../../components/chat/ChatStatusBar'
+import type { ChatRunStatus } from '../../lib/chat-run-status'
 import { formatRunDuration } from '../../lib/chat-run-clock'
 import { ModelsHub } from '../models/ModelsHub'
 import { SelectMenu } from '../ui/SelectMenu'

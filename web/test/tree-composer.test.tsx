@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { ChatModelOption } from '../src/components/chat/ChatModelControls'
+import type { ChatModelOption } from '../src/lib/chat-llm-options'
 import { TreeComposer } from '../src/components/engineering-tree/TreeComposer'
 
 const option = {

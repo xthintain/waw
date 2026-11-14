@@ -1,28 +1,5 @@
-import type { LlmReasoningEffort } from '@waw/shared-types'
 import { formatRunDuration } from '../../lib/chat-run-clock'
-import { REASONING_OPTIONS } from '../models/modelHubConstants'
-
-export interface ChatRunStatus {
-  usedTokens: number
-  limitTokens: number
-  thresholdTokens: number
-  compressed: boolean
-  /** 异步上下文压缩进行中 */
-  compressing?: boolean
-  /** 本轮对话正停在压缩上等它完成（压缩结束即自动继续） */
-  blocking?: boolean
-  /** 下次对话需等待压缩完成 */
-  compressionPending?: boolean
-  elapsedMs: number
-  running: boolean
-  gitBranch?: string
-  gitRemote?: string
-  remoteLabel?: string
-  remoteStatus?: string
-  workspaceName?: string
-  primaryRoot?: string
-  writableRoots?: string[]
-}
+import type { ChatRunStatus } from '../../lib/chat-run-status'
 
 export function formatTokenCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
@@ -120,11 +97,4 @@ export function ChatStatusBar({ status }: { status: ChatRunStatus | null }) {
       </div>
     </div>
   )
-}
-
-export function reasoningOptionsForModel(
-  supported?: LlmReasoningEffort[],
-): { value: LlmReasoningEffort; label: string }[] {
-  if (!supported?.length) return REASONING_OPTIONS
-  return REASONING_OPTIONS.filter((o) => supported.includes(o.value))
 }

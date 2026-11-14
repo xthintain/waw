@@ -2,390 +2,74 @@
 // 图形 UI：GitKraken 风格 commit 树（SVG lane + 节点 + 右侧信息卡）。
 // 左侧只画图形树（圆点/分支线），commit 文字全部在右侧详情卡；树在容器内垂直+水平居中，
 // 工程树：工作区 primaryRoot 上的 bdy-core 节点库；快照绑对话，非最新点提交必分叉。
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { WorkspaceProject } from '@waw/shared-types'
-import { formatApiError, workspacesApi } from '../../services/api'
-import { treeApi, type NetdiskAuditEvent, type NetdiskStatus } from '../../services/tree-api'
+// 项目/快照/网盘等调用在 use-tree-project；本文件只保留选中、搜索与渲染。
+import { useEffect, useMemo, useState } from 'react'
 import { useEngineeringTreeStore } from '../../stores/engineering-tree.store'
 import type { TreeSnapshotNode } from '../../stores/tree-types'
-import { bindTreeNodeConversation, readTreeSessionId } from '../../lib/tree-chat-session'
 import { useUiStore } from '../../stores/ui.store'
 import { CommitGraph } from './CommitGraph'
 import { TreeSearchBar } from './TreeSearchBar'
 import { searchTree, type TreeWalkMode } from '../../lib/tree-search'
-import { createLogger } from '../../shared/logger'
-
-const log = createLogger('EngineeringTreePage')
-const remote = { layer: 'remote' as const, detail: 'basic' as const }
-import {
-  WorkspaceProjectModal,
-  type WorkspaceProjectFormValues,
-} from '../chat/WorkspaceProjectModal'
+import { type WorkspaceProjectFormValues, WorkspaceProjectModal } from '../chat/public'
 import { SelectMenu } from '../ui/SelectMenu'
 import { DirectoryPicker } from '../DirectoryPicker'
 import { TreeLogPanel } from './TreeLogPanel'
 import '../../styles/gemini-tree.css'
 import '../../styles/gemini-tree-widgets.css'
 
-import { decorateNodes, projectNameFromRoot, sameRoot, shortHash } from './tree-display'
-export { decorateNodes } from './tree-display'
+import { shortHash } from './tree-display'
 import { TreeRightPanel } from './TreeRightPanel'
+import { useTreeProject } from './use-tree-project'
 
 export function EngineeringTreePage() {
   const setView = useUiStore((s) => s.setView)
-  const activeWorkspaceId = useUiStore((s) => s.activeWorkspaceId)
-  const setActiveWorkspaceId = useUiStore((s) => s.setActiveWorkspaceId)
 
   const nodes = useEngineeringTreeStore((s) => s.nodes)
-  const setNodes = useEngineeringTreeStore((s) => s.setNodes)
   const selectedNodeId = useEngineeringTreeStore((s) => s.selectedNodeId)
   const setSelectedNodeId = useEngineeringTreeStore((s) => s.setSelectedNodeId)
   const currentCheckoutId = useEngineeringTreeStore((s) => s.currentCheckoutId)
-  const setCurrentCheckoutId = useEngineeringTreeStore((s) => s.setCurrentCheckoutId)
   const busy = useEngineeringTreeStore((s) => s.busy)
-  const setBusy = useEngineeringTreeStore((s) => s.setBusy)
   const operationPhase = useEngineeringTreeStore((s) => s.operationPhase)
-  const setOperationPhase = useEngineeringTreeStore((s) => s.setOperationPhase)
-  const setError = useEngineeringTreeStore((s) => s.setError)
   const error = useEngineeringTreeStore((s) => s.error)
-  const setWorkspace = useEngineeringTreeStore((s) => s.setWorkspace)
-  const workspaceRoot = useEngineeringTreeStore((s) => s.workspaceRoot)
 
-  const [status, setStatus] = useState<{ branch: string; remoteRoot: string } | null>(null)
-  const [projects, setProjects] = useState<WorkspaceProject[]>([])
+  const {
+    projects,
+    activeProject,
+    status,
+    projectBusy,
+    projectError,
+    setProjectError,
+    netdisk,
+    auditEvents,
+    auditBusy,
+    netdiskBusy,
+    device,
+    tokenDraft,
+    setTokenDraft,
+    reload,
+    selectProject,
+    createProject,
+    openExistingRoot,
+    snapshot,
+    loginNetdisk,
+    confirmNetdisk,
+    flushNetdisk,
+    loadSyncAudit,
+    enterConversation,
+  } = useTreeProject()
+
   const [projectModalOpen, setProjectModalOpen] = useState(false)
   const [openPickerOpen, setOpenPickerOpen] = useState(false)
-  const [projectBusy, setProjectBusy] = useState(false)
-  const [projectError, setProjectError] = useState<string | null>(null)
-  const preferredRootRef = useRef<string | null>(null)
-  const treeLoadGen = useRef(0)
   const [message, setMessage] = useState('')
   const [query, setQuery] = useState('')
   const [walkMode, setWalkMode] = useState<TreeWalkMode>('dfs')
   const [hitIndex, setHitIndex] = useState(0)
-  const [netdisk, setNetdisk] = useState<NetdiskStatus | null>(null)
-  const [auditEvents, setAuditEvents] = useState<NetdiskAuditEvent[] | null>(null)
-  const [auditBusy, setAuditBusy] = useState(false)
-  const [tokenDraft, setTokenDraft] = useState('')
-  const [netdiskBusy, setNetdiskBusy] = useState(false)
-  const [device, setDevice] = useState<{
-    deviceCode: string
-    userCode: string
-    verificationUrl: string
-    qrcodeUrl?: string
-  } | null>(null)
-
-  const selectedNodeIdRef = useRef<string | null>(selectedNodeId)
-  useEffect(() => {
-    selectedNodeIdRef.current = selectedNodeId
-  }, [selectedNodeId])
 
   const hits = useMemo(() => searchTree(nodes, query, walkMode), [nodes, query, walkMode])
   const restoring = operationPhase === 'restoring'
-  const activeProject = useMemo(
-    () => projects.find((p) => p.id === activeWorkspaceId) ?? null,
-    [projects, activeWorkspaceId],
-  )
-
-  const loadProjects = useCallback(async (): Promise<WorkspaceProject[]> => {
-    const list = await workspacesApi.list()
-    setProjects(list)
-    return list
-  }, [])
-
-  const loadTree = useCallback(
-    async (root: string, opts?: { selectCheckout?: boolean }): Promise<void> => {
-      const gen = treeLoadGen.current
-      preferredRootRef.current = root
-      const init = await treeApi.init({ root })
-      if (gen !== treeLoadGen.current) return
-      log.info('tree.mount.ui', {
-        ...remote,
-        event: 'tree.mount.ui',
-        origin: init.origin,
-        imported: init.imported ?? 0,
-        backupOnce: Boolean(init.backupOnce),
-        project: projectNameFromRoot(root),
-      })
-      const st = await treeApi.status(root)
-      if (gen !== treeLoadGen.current) return
-      setStatus({ branch: st.branch, remoteRoot: st.remoteRoot ?? '' })
-      const list = await treeApi.list(root)
-      if (gen !== treeLoadGen.current) return
-      const decorated = decorateNodes(list.nodes)
-      setNodes(decorated)
-      const saved = await treeApi.currentCheckout(root)
-      if (gen !== treeLoadGen.current) return
-      const checkoutId = saved ?? list.nodes[list.nodes.length - 1]?.commitId ?? null
-      setCurrentCheckoutId(checkoutId)
-      if ((opts?.selectCheckout || !selectedNodeIdRef.current) && checkoutId) {
-        setSelectedNodeId(checkoutId)
-      }
-      const nd = await treeApi.netdiskStatus(root).catch(() => null)
-      if (gen !== treeLoadGen.current) return
-      setNetdisk(nd)
-    },
-    [setCurrentCheckoutId, setNodes, setSelectedNodeId],
-  )
-
-  const resolveRoot = useCallback(
-    async (knownProjects?: WorkspaceProject[]): Promise<string> => {
-      const list = knownProjects ?? (projects.length > 0 ? projects : await loadProjects())
-      const picked =
-        (activeWorkspaceId ? list.find((p) => p.id === activeWorkspaceId) : undefined) ??
-        (workspaceRoot ? list.find((p) => p.primaryRoot === workspaceRoot) : undefined) ??
-        list[0]
-      if (!picked?.primaryRoot) {
-        throw new Error('没有可用工程树项目，请先打开或创建项目')
-      }
-      setWorkspace(picked.id, picked.primaryRoot)
-      if (picked.id && picked.id !== activeWorkspaceId) setActiveWorkspaceId(picked.id)
-      return picked.primaryRoot
-    },
-    [workspaceRoot, projects, activeWorkspaceId, loadProjects, setWorkspace, setActiveWorkspaceId],
-  )
-
-  const reload = useCallback(async () => {
-    const gen = treeLoadGen.current
-    setBusy(true)
-    setError(null)
-    try {
-      const list = await loadProjects()
-      if (gen !== treeLoadGen.current) return
-      const preferred = preferredRootRef.current
-      if (preferred) {
-        const match = list.find((p) => sameRoot(p.primaryRoot, preferred))
-        if (!match) return
-        setActiveWorkspaceId(match.id)
-        setWorkspace(match.id, match.primaryRoot)
-        await loadTree(match.primaryRoot)
-        return
-      }
-      if (list.length === 0) {
-        setNodes([])
-        setCurrentCheckoutId(null)
-        setSelectedNodeId(null)
-        setStatus(null)
-        setNetdisk(null)
-        return
-      }
-      const root = await resolveRoot(list)
-      if (gen !== treeLoadGen.current) return
-      await loadTree(root)
-    } catch (e) {
-      if (gen !== treeLoadGen.current) return
-      setError(formatApiError(e))
-    } finally {
-      if (gen === treeLoadGen.current) setBusy(false)
-    }
-  }, [
-    loadProjects,
-    resolveRoot,
-    loadTree,
-    setBusy,
-    setError,
-    setActiveWorkspaceId,
-    setWorkspace,
-    setNodes,
-    setCurrentCheckoutId,
-    setSelectedNodeId,
-  ])
-
-  const didInitialLoadRef = useRef(false)
-  useEffect(() => {
-    if (didInitialLoadRef.current) return
-    didInitialLoadRef.current = true
-    void reload()
-  }, [reload])
 
   async function onSnapshot(): Promise<void> {
-    if (!message.trim()) return
-    setBusy(true)
-    setOperationPhase('snapshotting')
-    setError(null)
-    try {
-      const root = await resolveRoot()
-      const res = await treeApi.snapshot(root, message.trim(), {
-        archive: true,
-        sessionId: selectedNodeId
-          ? (readTreeSessionId(activeWorkspaceId, selectedNodeId) ?? undefined)
-          : undefined,
-        parentId: selectedNodeId ?? undefined,
-      })
-      log.info('tree.snapshot.ui', { ...remote, event: 'tree.snapshot.ui', forked: res.forked })
-      setMessage('')
-      const list = await treeApi.list(root)
-      setNodes(decorateNodes(list.nodes))
-      setCurrentCheckoutId(res.commitId)
-      setSelectedNodeId(res.commitId)
-    } catch (e) {
-      setError(formatApiError(e))
-    } finally {
-      setBusy(false)
-      setOperationPhase('idle')
-    }
-  }
-
-  async function activateProject(project: WorkspaceProject): Promise<void> {
-    treeLoadGen.current += 1
-    preferredRootRef.current = project.primaryRoot
-    setActiveWorkspaceId(project.id)
-    setWorkspace(project.id, project.primaryRoot)
-    setSelectedNodeId(null)
-    selectedNodeIdRef.current = null
-    setCurrentCheckoutId(null)
-    setStatus(null)
-    setNetdisk(null)
-    setAuditEvents(null)
-    setBusy(true)
-    setError(null)
-    try {
-      await loadTree(project.primaryRoot, { selectCheckout: true })
-    } catch (e) {
-      setError(formatApiError(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function onSelectProject(projectId: string): Promise<void> {
-    const project = projects.find((p) => p.id === projectId)
-    if (!project) return
-    await activateProject(project)
-  }
-
-  async function onOpenExistingRoot(path: string): Promise<void> {
-    setOpenPickerOpen(false)
-    treeLoadGen.current += 1
-    preferredRootRef.current = path
-    setProjectBusy(true)
-    setProjectError(null)
-    setError(null)
-    try {
-      const list = await loadProjects()
-      const existing = list.find((p) => sameRoot(p.primaryRoot, path))
-      if (existing) {
-        log.info('tree.open.ui', {
-          ...remote,
-          event: 'tree.open.ui',
-          reused: true,
-          project: existing.name,
-        })
-        await activateProject(existing)
-        return
-      }
-      await onCreateProject({
-        name: projectNameFromRoot(path),
-        primaryRoot: path,
-        extraRoots: [],
-      })
-    } catch (e) {
-      preferredRootRef.current = null
-      setError(formatApiError(e))
-    } finally {
-      setProjectBusy(false)
-    }
-  }
-
-  async function onCreateProject(values: WorkspaceProjectFormValues): Promise<void> {
-    treeLoadGen.current += 1
-    preferredRootRef.current = values.primaryRoot
-    setProjectBusy(true)
-    setProjectError(null)
-    setError(null)
-    try {
-      const project = await workspacesApi.create(values)
-      preferredRootRef.current = project.primaryRoot
-      const next = await loadProjects()
-      setProjects(next.some((p) => p.id === project.id) ? next : [project, ...next])
-      setProjectModalOpen(false)
-      setActiveWorkspaceId(project.id)
-      setWorkspace(project.id, project.primaryRoot)
-      setSelectedNodeId(null)
-      selectedNodeIdRef.current = null
-      setCurrentCheckoutId(null)
-      setStatus(null)
-      setNetdisk(null)
-      setBusy(true)
-      try {
-        await loadTree(project.primaryRoot, { selectCheckout: true })
-      } finally {
-        setBusy(false)
-      }
-    } catch (e) {
-      preferredRootRef.current = null
-      setProjectError(formatApiError(e))
-    } finally {
-      setProjectBusy(false)
-    }
-  }
-
-  async function onLoginNetdisk(): Promise<void> {
-    setNetdiskBusy(true)
-    setError(null)
-    try {
-      const d = await treeApi.netdiskBegin()
-      log.info('tree.netdisk.begin.ui', { ...remote, event: 'tree.netdisk.begin.ui' })
-      setDevice({
-        deviceCode: d.deviceCode,
-        userCode: d.userCode,
-        verificationUrl: d.verificationUrl,
-        qrcodeUrl: d.qrcodeUrl,
-      })
-      const root = await resolveRoot()
-      const deadline = Date.now() + 5 * 60_000
-      const step = Math.max(3, d.interval || 5) * 1000
-      while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, step))
-        try {
-          await treeApi.netdiskPoll(d.deviceCode, root)
-          setDevice(null)
-          setNetdisk(await treeApi.netdiskStatus(root))
-          return
-        } catch {
-          // authorization_pending
-        }
-      }
-      throw new Error('登录超时，请重试')
-    } catch (e) {
-      setError(formatApiError(e))
-    } finally {
-      setNetdiskBusy(false)
-    }
-  }
-
-  async function onConfirmNetdisk(): Promise<void> {
-    if (!tokenDraft.trim()) return
-    setNetdiskBusy(true)
-    setError(null)
-    try {
-      const root = await resolveRoot()
-      await treeApi.netdiskImport(root, tokenDraft.trim())
-      log.info('tree.netdisk.import.ui', { ...remote, event: 'tree.netdisk.import.ui' })
-      setTokenDraft('')
-      setNetdisk(await treeApi.netdiskStatus(root))
-    } catch (e) {
-      setError(formatApiError(e))
-    } finally {
-      setNetdiskBusy(false)
-    }
-  }
-
-  async function onFlushNetdisk(): Promise<void> {
-    setNetdiskBusy(true)
-    setOperationPhase('syncing')
-    setError(null)
-    try {
-      const root = await resolveRoot()
-      await treeApi.netdiskSync(root)
-      log.info('tree.netdisk.sync.ui', { ...remote, event: 'tree.netdisk.sync.ui' })
-      setNetdisk(await treeApi.netdiskStatus(root))
-    } catch (e) {
-      setError(formatApiError(e))
-    } finally {
-      setNetdiskBusy(false)
-      setOperationPhase('idle')
-    }
+    if (await snapshot(message)) setMessage('')
   }
 
   function onPickNode(id: string): void {
@@ -394,55 +78,14 @@ export function EngineeringTreePage() {
     setSelectedNodeId(id)
   }
 
-  async function onEnterConversation(): Promise<void> {
-    if (!selectedNodeId || restoring) return
-    const workspaceId = activeWorkspaceId
-    if (!workspaceId) {
-      setError('没有可用工程树项目')
-      return
-    }
-    setBusy(true)
-    setOperationPhase('restoring')
-    setError(null)
-    try {
-      const root = await resolveRoot()
-      await bindTreeNodeConversation({ workspaceId, root, commitId: selectedNodeId })
-      log.info('tree.switch.ui', { ...remote, event: 'tree.switch.ui' })
-      setCurrentCheckoutId(selectedNodeId)
-      setView('treeChat')
-    } catch (e) {
-      setError(formatApiError(e))
-    } finally {
-      setBusy(false)
-      setOperationPhase('idle')
-    }
+  function onOpenExistingRoot(path: string): void {
+    setOpenPickerOpen(false)
+    void openExistingRoot(path)
   }
 
-  const onLoadSyncAudit = useCallback(
-    async (commitId: string): Promise<void> => {
-      setAuditBusy(true)
-      try {
-        const root = await resolveRoot()
-        const result = await treeApi.netdiskAudit(root, commitId)
-        if (selectedNodeIdRef.current !== commitId) return
-        setAuditEvents(result.events)
-      } catch (e) {
-        if (selectedNodeIdRef.current === commitId) {
-          setAuditEvents(null)
-          setError(formatApiError(e))
-        }
-      } finally {
-        setAuditBusy(false)
-      }
-    },
-    [resolveRoot, setError],
-  )
-
-  useEffect(() => {
-    setAuditEvents(null)
-    if (!selectedNodeId) return
-    void onLoadSyncAudit(selectedNodeId)
-  }, [selectedNodeId, onLoadSyncAudit])
+  async function onCreateProject(values: WorkspaceProjectFormValues): Promise<void> {
+    await createProject(values, { onCreated: () => setProjectModalOpen(false) })
+  }
 
   // 默认选中当前 HEAD，保证右侧详情卡初始有内容。
   useEffect(() => {
@@ -507,7 +150,7 @@ export function EngineeringTreePage() {
           open
           title="打开工程树项目"
           allowCreate={false}
-          onConfirm={(path) => void onOpenExistingRoot(path)}
+          onConfirm={onOpenExistingRoot}
           onClose={() => setOpenPickerOpen(false)}
         />
       ) : null}
@@ -542,7 +185,7 @@ export function EngineeringTreePage() {
             disabled={busy || restoring || projects.length === 0}
             placeholder={projects.length === 0 ? '暂无工程树项目' : '选择项目'}
             options={projectOptions}
-            onChange={(id) => void onSelectProject(id)}
+            onChange={(id) => void selectProject(id)}
           />
           <button
             type="button"
@@ -680,7 +323,7 @@ export function EngineeringTreePage() {
                 type="button"
                 className="ui-btn-primary text-sm"
                 disabled={netdiskBusy || restoring}
-                onClick={() => void onLoginNetdisk()}
+                onClick={() => void loginNetdisk()}
               >
                 登录百度网盘
               </button>
@@ -697,7 +340,7 @@ export function EngineeringTreePage() {
                   type="button"
                   className="ui-btn-primary text-sm"
                   disabled={netdiskBusy || restoring || !tokenDraft.trim()}
-                  onClick={() => void onConfirmNetdisk()}
+                  onClick={() => void confirmNetdisk()}
                 >
                   确认凭据并同步
                 </button>
@@ -708,7 +351,7 @@ export function EngineeringTreePage() {
                 type="button"
                 className="ui-btn-ghost text-sm"
                 disabled={netdiskBusy || restoring}
-                onClick={() => void onFlushNetdisk()}
+                onClick={() => void flushNetdisk()}
               >
                 同步暂存快照
               </button>
@@ -771,10 +414,10 @@ export function EngineeringTreePage() {
           onSnapshot={onSnapshot}
           selected={selected}
           auditBusy={auditBusy}
-          onLoadSyncAudit={onLoadSyncAudit}
+          onLoadSyncAudit={loadSyncAudit}
           auditEvents={auditEvents}
           currentCheckoutId={currentCheckoutId}
-          onEnterConversation={onEnterConversation}
+          onEnterConversation={enterConversation}
         />
       </div>
     </div>

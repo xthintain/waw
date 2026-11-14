@@ -24,7 +24,7 @@ import {
 } from './assistant-blocks'
 import { syncGoalFromServer } from './slash/goal-store'
 import { syncPlanFromServer } from './slash/plan-store'
-import type { ChatRunStatus } from '../components/chat/ChatStatusBar'
+import type { ChatRunStatus } from './chat-run-status'
 import type { ChatUiMessage } from './chat-ui-message'
 export type { ChatUiMessage } from './chat-ui-message'
 

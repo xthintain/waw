@@ -2,7 +2,7 @@
 // 通过后端 /workspaces/browse 浏览目录；可在当前目录创建一个单层子目录。
 import { useEffect, useState } from 'react'
 import { formatApiError, workspacesApi } from '../services/api'
-import { Modal } from './models/ModelHubUi'
+import { Modal } from './ui/Modal'
 
 interface DirectoryPickerProps {
   open: boolean

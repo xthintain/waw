@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { ChatRunStatus } from './ChatStatusBar'
+import type { ChatRunStatus } from '../../lib/chat-run-status'
 
 /**
  * 压缩进行中提示条：只有压缩真的在跑时才出现，挂在输入区最上方。

@@ -1,4 +1,4 @@
-import { Modal } from '../models/ModelHubUi'
+import { Modal } from '../ui/Modal'
 import { SHELL_HITL_APPROVE, SHELL_HITL_DENY, type PendingHitl } from '@waw/shared-types'
 
 export function ShellApprovalModal({

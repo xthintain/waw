@@ -9,9 +9,9 @@ import type {
   SessionPlan,
   WorkflowRunSummary,
 } from '@waw/shared-types'
-import { useChatLlmControls } from '../components/chat/ChatModelControls'
+import { useChatLlmControls } from './use-chat-llm-controls'
 import type { ChatSubmitPayload } from '../components/chat/ChatInput'
-import type { ChatRunStatus } from '../components/chat/ChatStatusBar'
+import type { ChatRunStatus } from '../lib/chat-run-status'
 import { pluginHubApi, sessionsApi } from '../services/api'
 import { getAgentWs, type AgentWsClient } from '../services/agent-ws'
 import { randomUUID } from '../shared/random-id'

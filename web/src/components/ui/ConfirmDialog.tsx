@@ -1,4 +1,4 @@
-import { Modal } from '../models/ModelHubUi'
+import { Modal } from './Modal'
 
 /** 应用内确认框，替代 window.confirm / alert */
 export function ConfirmDialog({

@@ -2,7 +2,7 @@
 // 只读列表 + 取消；新增任务仍由模型经 cmd::scheduler 写入。
 import { useCallback, useEffect, useState } from 'react'
 import type { SessionSchedule } from '@waw/shared-types'
-import { Modal } from '../models/ModelHubUi'
+import { Modal } from '../ui/Modal'
 import { sessionsApi, formatApiError } from '../../services/api'
 import { createLogger } from '../../shared/logger'
 import { describeRunAt, formatInterval } from '../../lib/schedule-format'
