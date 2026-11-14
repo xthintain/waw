@@ -122,6 +122,7 @@ export const UI_SLOT_IDS = [
   'settings.history',
   'settings.keybindings',
   'settings.tools',
+  'settings.builtin-skills',
   'settings.permissions',
   'settings.plugins',
   'settings.plugin-section',

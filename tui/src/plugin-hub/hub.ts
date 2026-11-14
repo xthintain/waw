@@ -431,9 +431,24 @@ export class PluginHub {
     this.autoStarts.set(server.id, started)
   }
 
-  /** Hand the current declarations to whoever persists them. */
+  /**
+   * Hand the current declarations to whoever persists them.
+   *
+   * Every entry carries the user's off-decision as `enabled: false`. The
+   * declarations themselves never store the flag (it lives in `this.off`), and a
+   * store that is handed a list without it treats each server as switched ON —
+   * so writing the list as-is would quietly re-enable every parked plugin
+   * whenever ANY declaration changed (`addServer` does exactly that).
+   *
+   * `enabled: true` is never written: an absent flag already means "on", and the
+   * store routes the flag onto its own decision set rather than into the file.
+   */
   private persist(): void {
-    this.deps.onChange?.(this.listServers())
+    const list = this.servers.map((server) => {
+      const { enabled: _enabled, ...declaration } = server
+      return this.off.has(server.id) ? { ...declaration, enabled: false } : declaration
+    })
+    this.deps.onChange?.(list)
   }
 
   /**

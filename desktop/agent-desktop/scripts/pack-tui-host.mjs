@@ -11,6 +11,7 @@
  *
  *   <out>/package.json                 rewritten manifest (compiled entry)
  *   <out>/dist/                        `tsc` output of `tui`
+ *   <out>/skills/                      the shipped skill books (`tui/skills`)
  *   <out>/node_modules/                production dependencies (real files)
  *   <out>/vendor/{shared-types,plan-core,llm-compat}/  built workspace packages
  *   <out>/host-bundle.json             version stamp used by install-local.sh
@@ -113,6 +114,15 @@ for (const pkg of VENDORED) {
 const tuiDir = join(repo, 'tui')
 const tuiManifest = manifestOf(tuiDir)
 cpSync(join(tuiDir, 'dist'), join(stagingDir, 'dist'), { recursive: true })
+// `tsc` copies no assets, and the shipped skill books ARE assets. Without them a
+// fresh install has no builtin skills, the "内置 Skill" page is empty, and
+// "恢复默认" has no shipped copy to fall back to. `resolveBuiltinSkillsSource()`
+// finds this directory by walking up to the package root.
+const skillsSrc = join(tuiDir, 'skills')
+if (!existsSync(skillsSrc)) {
+  throw new Error('tui/skills is missing — the bundle would ship no builtin skill books')
+}
+cpSync(skillsSrc, join(stagingDir, 'skills'), { recursive: true })
 const hostManifest = {
   name: tuiManifest.name,
   version: tuiManifest.version,

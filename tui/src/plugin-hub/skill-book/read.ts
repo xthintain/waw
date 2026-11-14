@@ -6,12 +6,15 @@
  * realpath and must stay inside the book's own directory; a book that contains
  * a symlink out of itself is unreadable rather than leaking.
  */
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import type { ServerStatus } from '../types.js'
 
 /** A book file larger than this is refused rather than truncated. */
 export const SKILL_FILE_MAX_BYTES = 256 * 1024
+
+/** Book-local directory holding a user's edited copy of `SKILL.md`. */
+export const SKILL_EDIT_DIR = '.edited'
 
 export const SKILL_READ_DEFAULT_CHARS = 32_000
 export const SKILL_READ_MAX_CHARS = 64_000
@@ -31,6 +34,42 @@ export interface SkillReadResult {
   /** Output hit `maxChars`; read the rest with a larger maxChars or another file. */
   truncated: boolean
   bytes: number
+  /** `content` is the user's override (`.edited/SKILL.md`), not the shipped file. */
+  edited: boolean
+}
+
+export interface SkillTextRequest {
+  skillsDir: string
+  id: string
+  /** Read the shipped `SKILL.md` even when an edit exists. */
+  base?: boolean
+}
+
+export interface SkillTextResult {
+  text: string
+  /** The text came from `<book>/.edited/SKILL.md`. */
+  edited: boolean
+  bytes: number
+  mtimeMs: number
+}
+
+/**
+ * The whole `SKILL.md`, untruncated — the counterpart of `readSkillFile` for an
+ * editor, which must not be handed a 64k slice of a 200 KiB book. Same id and
+ * realpath fences; the same size ceiling still applies.
+ *
+ * An edit wins over the shipped file, which is why `skill::read` and the spec
+ * tools pick up a save without any of them knowing the override exists.
+ */
+export function readSkillText(req: SkillTextRequest): SkillTextResult {
+  const id = req.id.trim()
+  if (!isPlainId(id)) throw new Error(`非法的 skill id：${req.id}`)
+  const bookDir = realpathSync(join(req.skillsDir, id))
+  if (!req.base) {
+    const edited = tryReadBookFile(bookDir, [SKILL_EDIT_DIR, 'SKILL.md'])
+    if (edited) return { ...edited, edited: true }
+  }
+  return { ...readBookFile(bookDir, ['SKILL.md']), edited: false }
 }
 
 export function readSkillFile(req: SkillReadRequest): SkillReadResult {
@@ -40,6 +79,31 @@ export function readSkillFile(req: SkillReadRequest): SkillReadResult {
   const segments = splitRelativePath(file)
 
   const bookDir = realpathSync(join(req.skillsDir, id))
+  // Asking for `SKILL.md` means "the book", so it resolves through the override.
+  const requestedMain = segments.length === 1 && segments[0] === 'SKILL.md'
+  const override = requestedMain ? tryReadBookFile(bookDir, [SKILL_EDIT_DIR, 'SKILL.md']) : null
+  const source = override ?? readBookFile(bookDir, segments)
+
+  const maxChars = clampChars(req.maxChars)
+  const truncated = source.text.length > maxChars
+  return {
+    id,
+    file: segments.join('/'),
+    content: truncated ? source.text.slice(0, maxChars) : source.text,
+    truncated,
+    bytes: source.bytes,
+    edited: override !== null,
+  }
+}
+
+/** The override, when it exists; an absent override is not an error. */
+function tryReadBookFile(bookDir: string, segments: string[]): SkillTextResult | null {
+  return existsSync(join(bookDir, ...segments)) ? readBookFile(bookDir, segments) : null
+}
+
+/** One fenced, size-checked read. */
+function readBookFile(bookDir: string, segments: string[]): SkillTextResult {
+  const file = segments.join('/')
   const target = realpathSync(join(bookDir, ...segments))
   if (target === bookDir || !target.startsWith(`${bookDir}${sep}`)) {
     throw new Error(`拒绝读取 skill 目录之外的路径：${file}`)
@@ -53,15 +117,11 @@ export function readSkillFile(req: SkillReadRequest): SkillReadResult {
     )
   }
 
-  const text = readFileSync(target, 'utf8')
-  const maxChars = clampChars(req.maxChars)
-  const truncated = text.length > maxChars
   return {
-    id,
-    file: segments.join('/'),
-    content: truncated ? text.slice(0, maxChars) : text,
-    truncated,
+    text: readFileSync(target, 'utf8'),
+    edited: false,
     bytes: stat.size,
+    mtimeMs: stat.mtimeMs,
   }
 }
 
@@ -111,7 +171,7 @@ function oneLine(text: string): string {
   return text.replace(/\s+/g, ' ').slice(0, 200)
 }
 
-function isPlainId(id: string): boolean {
+export function isPlainId(id: string): boolean {
   return Boolean(id) && id !== '.' && id !== '..' && !/[/\\\0]/.test(id)
 }
 

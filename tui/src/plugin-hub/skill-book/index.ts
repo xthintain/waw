@@ -39,10 +39,33 @@ export { ensureBuiltinSkillBooks } from './seed.js'
 export type { SeedBuiltinDeps, SeedBuiltinResult } from './seed.js'
 export {
   formatSkillPromptSection,
+  isPlainId,
   readSkillFile,
+  readSkillText,
+  SKILL_EDIT_DIR,
   SKILL_FILE_MAX_BYTES,
   SKILL_READ_DEFAULT_CHARS,
   SKILL_READ_MAX_CHARS,
 } from './read.js'
-export type { SkillReadRequest, SkillReadResult } from './read.js'
+export type {
+  SkillReadRequest,
+  SkillReadResult,
+  SkillTextRequest,
+  SkillTextResult,
+} from './read.js'
+export {
+  clearSkillEdit,
+  effectiveBookMeta,
+  hasSkillEdit,
+  readSkillEdit,
+  saveSkillEdit,
+  SkillEditTooLarge,
+} from './edits.js'
+export type {
+  EffectiveBookMeta,
+  SaveSkillEditRequest,
+  SaveSkillEditResult,
+  SkillEdit,
+  SkillEditMeta,
+} from './edits.js'
 export { MarketRateLimitError } from './http.js'

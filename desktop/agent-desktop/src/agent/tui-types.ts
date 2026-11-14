@@ -364,10 +364,34 @@ export type TuiServerRow = {
   files?: number
 }
 
-export type TuiSkillSource = 'github' | 'clawhub'
+export type TuiSkillSource = 'github' | 'clawhub' | 'builtin'
+
+/** What the market can search and install: a builtin book is never either. */
+export type TuiMarketSource = 'github' | 'clawhub'
+
+/** One shipped skill book, as `GET /skills/builtin` lists it. */
+export type TuiBuiltinSkillRow = {
+  id: string
+  name: string
+  description?: string
+  descriptionDefault?: string
+  edited: boolean
+  enabled: boolean
+  files: string[]
+  bytes: number
+  metaWarning: boolean
+  baseChanged: boolean
+}
+
+/** The full document, for the editor. `baseText` is the shipped version. */
+export type TuiBuiltinSkillDetail = TuiBuiltinSkillRow & {
+  text: string
+  baseText: string
+  mtimeMs: number
+}
 
 export type TuiSkillMarketHit = {
-  source: TuiSkillSource
+  source: TuiMarketSource
   /** What install accepts: `owner/repo[/subdir][@ref]` or `owner/slug`. */
   installRef: string
   name: string
@@ -381,7 +405,7 @@ export type TuiSkillMarketHit = {
 export type TuiSkillMarketResult = {
   query: string
   hits: TuiSkillMarketHit[]
-  errors?: Array<{ source: TuiSkillSource; message: string }>
+  errors?: Array<{ source: TuiMarketSource; message: string }>
   rateLimited?: boolean
 }
 
@@ -422,7 +446,7 @@ export type TuiSkillResolveRequest =
   | { source: 'clawhub'; ref: string; version?: string }
 
 export type TuiSkillResolveResult = {
-  source: TuiSkillSource
+  source: TuiMarketSource
   ref: string
   installRef: string
   subdir?: string
@@ -436,7 +460,7 @@ export type TuiSkillInstallResult = {
   kind: 'skill'
   status: string
   installPath: string
-  source: TuiSkillSource
+  source: TuiMarketSource
   ref: string
   version?: string
   files: string[]

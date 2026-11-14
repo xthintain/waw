@@ -29,6 +29,7 @@ import {
   resolveBuiltinSkillsSource,
   type BuiltinBook,
 } from './builtin.js'
+import { effectiveBookMeta } from './edits.js'
 
 const MARKER = '.builtin.json'
 
@@ -93,7 +94,9 @@ export function ensureBuiltinSkillBooks(deps: SeedBuiltinDeps): SeedBuiltinResul
         overwrite(book, target, version)
         seeded.push(book.id)
       }
-      if (store) store.ensureDeclaration(declarationFor(book, store.get(book.id), version))
+      if (store) {
+        store.ensureDeclaration(declarationFor(book, store.get(book.id), version, deps.skillsDir))
+      }
     } catch {
       skipped.push(book.id)
     }
@@ -178,21 +181,28 @@ function declarationFor(
   book: BuiltinBook,
   current: PluginServer | undefined,
   version: number,
+  skillsDir: string,
 ): PluginServer {
+  // The prompt index reads the declaration, not the file, so an edited
+  // frontmatter has to be reflected here to reach the model.
+  const meta = effectiveBookMeta(skillsDir, book.id, {
+    name: book.name,
+    ...(book.description ? { description: book.description } : {}),
+  })
   // Reuse the original install time so an unchanged book yields an IDENTICAL
   // declaration; otherwise `ensureDeclaration` would rewrite plugins.json on
   // every boot.
   const installedAt = current?.skill?.installedAt ?? new Date().toISOString()
   return {
     id: book.id,
-    name: book.name,
+    name: meta.name ?? book.name,
     transport: 'file',
     origin: 'skill',
     skill: {
       source: 'builtin',
       ref: 'waw-tui/builtin',
       version: String(version),
-      ...(book.description ? { description: book.description } : {}),
+      ...(meta.description ? { description: meta.description } : {}),
       files: book.files.length > 0 ? book.files : ['SKILL.md'],
       installedAt,
     },

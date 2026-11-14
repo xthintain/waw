@@ -9,7 +9,7 @@ import type {
   TuiGithubSkillPreview,
   TuiSkillMarketHit,
   TuiSkillPreview,
-  TuiSkillSource,
+  TuiMarketSource,
 } from '../agent/tui-types'
 
 export const MARKET_LIMIT_DEFAULT = 10
@@ -96,7 +96,7 @@ export function subdirOptions(
  * `owner/slug`) needs no search: it can be previewed directly. Saves GitHub's
  * small anonymous quota and lands on the exact book the user named.
  */
-export function directRef(query: string, source: TuiSkillSource): TuiSkillMarketHit | null {
+export function directRef(query: string, source: TuiMarketSource): TuiSkillMarketHit | null {
   const q = query.trim()
   if (!q || /\s/.test(q)) return null
   const parts = q.split('/')

@@ -155,6 +155,41 @@ export type SessionRunView = {
 }
 
 /**
+ * One shipped skill book, as the settings page lists it.
+ *
+ * Only the BUILTIN books are listed: a user-installed book of the same id has no
+ * `.builtin.json`, so it is never editable here and never gets an override.
+ */
+export interface BuiltinSkillRow {
+  id: string
+  /** Effective name — the edit's frontmatter when it has one. */
+  name: string
+  /** Effective description, which is what the prompt index advertises. */
+  description?: string
+  /** The shipped description, shown as "default" next to an edit. */
+  descriptionDefault?: string
+  /** An override exists at `<book>/.edited/SKILL.md`. */
+  edited: boolean
+  /** The user parked it in /plugins; it stays listed and editable. */
+  enabled: boolean
+  files: string[]
+  bytes: number
+  /** The edit has no usable description, so the shipped one is still advertised. */
+  metaWarning: boolean
+  /** The shipped book changed since the edit was saved (a program upgrade). */
+  baseChanged: boolean
+}
+
+/** The full document, for the editor. Both halves are untruncated. */
+export interface BuiltinSkillDetail extends BuiltinSkillRow {
+  /** What `skill::read` returns now: the edit when present, else the shipped text. */
+  text: string
+  /** The shipped `SKILL.md`, for "恢复默认" and for "saved an exact copy" checks. */
+  baseText: string
+  mtimeMs: number
+}
+
+/**
  * The agent event feed — the frontend consumes `AgentEvent`s from here. The
  * agent's generated token/tool content is the BACKEND SERVICE's job (or, later,
  * the plugin/kernel ecosystem); this interface is the seam where that stream
@@ -597,6 +632,26 @@ export interface Feed {
   pluginMarketSearch?(req: SkillMarketSearchRequest): Promise<SkillMarketSearchResult>
   pluginResolveSkill?(req: SkillResolveRequest): Promise<SkillResolveResult>
   pluginInstallSkill?(req: SkillInstallRequest): Promise<SkillInstallResult>
+  /**
+   * The shipped skill books, for the settings page.
+   *
+   * Builtin only, in manifest order. The desktop edits a book's whole `SKILL.md`
+   * through the two methods below; a book the user installed from a market is
+   * not in this list and its id is refused, so the override layer can never be
+   * pointed at content the program does not own.
+   */
+  builtinSkills?(): BuiltinSkillRow[]
+  /** One book in full. `null` for an id that is not a declared builtin book. */
+  readBuiltinSkill?(id: string): BuiltinSkillDetail | null
+  /**
+   * Write the override (`.edited/SKILL.md`) and refresh the declaration, so the
+   * prompt index advertises the new description from the next run.
+   *
+   * Empty text means "restore the shipped book". Saves for one id are
+   * serialised: two windows writing the same book must not interleave a write
+   * with a meta update from the other.
+   */
+  saveBuiltinSkill?(id: string, text: string): Promise<BuiltinSkillDetail | null>
   /**
    * Release everything the feed owns. The kernel's plugin hub may hold CHILD
    * PROCESSES (a stdio MCP server); leaving without this orphans every one of

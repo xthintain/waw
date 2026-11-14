@@ -13,7 +13,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSkillFrontmatterText } from './frontmatter.js'
-import { SKILL_FILE_MAX_BYTES } from './read.js'
+import { SKILL_EDIT_DIR, SKILL_FILE_MAX_BYTES } from './read.js'
 import { SKILL_FILES_MAX } from './types.js'
 
 /**
@@ -164,6 +164,8 @@ function listBookFiles(dir: string): string[] {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       if (out.length >= SKILL_FILES_MAX) return
       const full = join(current, entry.name)
+      // `.edited/` is the user's override, not a shipped book file.
+      if (entry.isDirectory() && entry.name === SKILL_EDIT_DIR) continue
       if (entry.isDirectory()) walk(full)
       else if (entry.isFile()) out.push(relative(dir, full).split(sep).join('/'))
     }

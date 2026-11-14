@@ -6,6 +6,8 @@ import { isTauriRuntime } from '../shell/isTauri'
 import type {
   TuiAgentEvent,
   TuiApplyLlmPatch,
+  TuiBuiltinSkillDetail,
+  TuiBuiltinSkillRow,
   TuiCompactResult,
   TuiContextStats,
   TuiLlmSnapshot,
@@ -915,6 +917,78 @@ export async function tuiPolishToolGuidance(input: {
   text: string
 }): Promise<TuiToolGuidancePolish & { ok: boolean; code?: string; message?: string }> {
   return post('/tool-guidance/polish', input, { timeoutMs: POLISH_TIMEOUT_MS })
+}
+
+/**
+ * The host's own polish budget is 60s for a book (longer than the guidance
+ * note's); ours is longer again so its timeout wins and the panel reports the
+ * reason instead of giving up first.
+ */
+const SKILL_POLISH_TIMEOUT_MS = 75_000
+
+export async function tuiFetchBuiltinSkills(): Promise<TuiBuiltinSkillRow[]> {
+  try {
+    const res = await fetch(`${base}/skills/builtin`)
+    if (!res.ok) return []
+    const data = (await res.json()) as { skills?: TuiBuiltinSkillRow[] }
+    return data.skills ?? []
+  } catch {
+    return []
+  }
+}
+
+/** One book in full, or null when the id is not a builtin book. */
+export async function tuiFetchBuiltinSkill(id: string): Promise<TuiBuiltinSkillDetail | null> {
+  try {
+    const res = await fetch(`${base}/skills/builtin/${encodeURIComponent(id)}`)
+    if (!res.ok) return null
+    const data = (await res.json()) as { skill?: TuiBuiltinSkillDetail }
+    return data.skill ?? null
+  } catch {
+    return null
+  }
+}
+
+type SkillSaveResponse = {
+  ok: boolean
+  code?: string
+  message?: string
+  skill?: TuiBuiltinSkillDetail
+}
+
+/** Save the whole document; empty text restores the shipped book. */
+export async function tuiSaveBuiltinSkill(id: string, text: string): Promise<SkillSaveResponse> {
+  return post<{ skill?: TuiBuiltinSkillDetail }>(
+    `/skills/builtin/${encodeURIComponent(id)}`,
+    { text },
+    { timeoutMs: 30_000 },
+  )
+}
+
+export async function tuiRestoreBuiltinSkill(id: string): Promise<SkillSaveResponse> {
+  return post<{ skill?: TuiBuiltinSkillDetail }>(
+    `/skills/builtin/${encodeURIComponent(id)}/restore`,
+    {},
+    { timeoutMs: 30_000 },
+  )
+}
+
+export type TuiSkillPolishResult = {
+  ok: boolean
+  code?: string
+  message?: string
+  text?: string
+  truncated?: boolean
+  hasFrontmatter?: boolean
+  strippedFrontmatter?: boolean
+}
+
+/** Rewrite the body with the default model. Sends the book's body to the provider. */
+export async function tuiPolishBuiltinSkill(input: {
+  id?: string
+  text: string
+}): Promise<TuiSkillPolishResult> {
+  return post('/skills/builtin/polish', input, { timeoutMs: SKILL_POLISH_TIMEOUT_MS })
 }
 
 export async function tuiFetchPlugins(): Promise<TuiServerRow[]> {

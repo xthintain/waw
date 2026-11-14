@@ -32,6 +32,11 @@
  *   GET  /tools
  *   POST /tool-guidance        { name, usage } — built-in tool's usage note ("" clears)
  *   POST /tool-guidance/polish { name?, text } — rewrite the draft with the default model
+ *   GET  /skills/builtin                 shipped skill books, editable rows
+ *   GET  /skills/builtin/:id             one book in full (edit + shipped text)
+ *   POST /skills/builtin/:id             { text } — save the edit; "" restores
+ *   POST /skills/builtin/:id/restore     drop the edit
+ *   POST /skills/builtin/polish          { id?, text } — rewrite the body, keep frontmatter
  *   GET  /plugins
  *   GET  /plugin-files
  *   GET  /plugin-source/:name
@@ -85,6 +90,7 @@ import { handlePlanRoutes } from './plan-routes.js'
 import type { PlanService } from '../plugins/plan/service.js'
 import { handleAssetRoutes } from './asset-routes.js'
 import { handlePluginRoutes } from './plugin-routes.js'
+import { handleBuiltinSkillRoutes } from './builtin-skill-routes.js'
 import { handleGuidanceRoutes } from './guidance-routes.js'
 import { handleSkillRoutes } from './skill-routes.js'
 import { handleWorkspaceRoutes } from './workspace-routes.js'
@@ -328,6 +334,32 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         }
         // A note is a paragraph, not a brainstorm: low temperature keeps the
         // rewrite close to the draft instead of inventing a new voice.
+        return {
+          ok: true as const,
+          provider: resolveLlm({ ...cfg, llm: { ...cfg.llm, temperature: 0.2 } }),
+        }
+      },
+    })
+  ) {
+    return
+  }
+  // ---- builtin skill books (settings → 内置 Skill) -----------------------
+  // Both the read and the write are loopback-only: the payload is the whole
+  // SKILL.md, not the one-line row `/plugins` already serves. The save lands in
+  // `.edited/`, so the shipped file survives the next upgrade.
+  if (
+    await handleBuiltinSkillRoutes(req, res, url, {
+      loopback: isLoopback(req),
+      list: () => feed.builtinSkills?.() ?? [],
+      read: (id) => feed.readBuiltinSkill?.(id) ?? null,
+      save: async (id, text) => (await feed.saveBuiltinSkill?.(id, text)) ?? null,
+      provider: () => {
+        const cfg = loadConfig(process.env, configDir)
+        if (cfg.stub || !cfg.llm.apiKey) {
+          return { ok: false as const, reason: '未配置默认模型的 API Key，无法润色' }
+        }
+        // Prose editing, not brainstorming: a low temperature keeps the rewrite
+        // faithful to steps and commands the book already contains.
         return {
           ok: true as const,
           provider: resolveLlm({ ...cfg, llm: { ...cfg.llm, temperature: 0.2 } }),

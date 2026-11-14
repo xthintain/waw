@@ -267,6 +267,32 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 
 播种失败（源目录缺失、技能目录不可写）只跳过那一本，不阻断启动。
 
+### 编辑内置书（`.edited/` 覆盖层）
+
+发布副本是升级会重写的资产，所以用户的修改**不写进 `SKILL.md`**，而是写
+`<skillsDir>/<id>/.edited/SKILL.md`（原子 tmp + rename，`meta.json` 记下保存时的
+`baseSha256` / `baseVersion`）。播种器只写发布文件名，因此升级永远不碰 `.edited/`；
+删掉该目录就是完整回滚，「恢复默认」执行的正是这一删除。
+
+- **读取**：`readSkillText({ skillsDir, id })` 与 `readSkillFile({ …, file: 'SKILL.md' })` 都先解析
+  `.edited/SKILL.md`（结果带 `edited`），所以 `skill::read`、`spec::*` 与桌面编辑器看到的是同一份；
+  `readSkillText({ base: true })` 才读发布副本，编辑器用它做「等同发布即清除」比较与默认值展示。
+- **保存**：`saveSkillEdit()` 把空白或与发布本完全相同的内容视为**清除**；单本上限仍是
+  `SKILL_FILE_MAX_BYTES`（256 KiB），超限抛 `SkillEditTooLarge`。
+- **提示索引**：索引读的是 hub 的 **declaration**（`plugins.json`），不是文件。保存后经
+  `PluginHub.addServer` 重声明（保留关/开决定、不拉起任何进程），下一轮 `composePrompt` 才读到新的
+  frontmatter `description`；正文本身对 `skill::read` 立即生效。启动时 `ensureDeclaration` 用
+  `effectiveBookMeta()` 写入覆盖后的 name/description，多窗口由 `plugins_updated{reason:'skill-edit'}` 刷新。
+- **路由**（`host/builtin-skill-routes.ts`，全部 loopback-only）：
+  `GET /skills/builtin`、`GET /skills/builtin/:id`（两份全文）、`POST /skills/builtin/:id`（`text:''` = 恢复）、
+  `POST /skills/builtin/:id/restore`、`POST /skills/builtin/polish`（只回填草稿，不保存）。
+  body 上限 512 KiB，润色超时 60s；错误码 `403 / 404 unknown_skill / 413 too_large /
+409 no_api_key / 502 provider_failed / 504 timeout / 499 aborted / 500 write_failed`。
+- **润色**（`agent/skill-book-polish.ts`）：只把正文发给默认模型（输入上限 48k 字符，输出 64k 按段落截断），
+  system prompt 禁止新增能力/删限制/改命令；草稿的 frontmatter 原样回贴，模型回贴的 frontmatter 与整段外层围栏会被剥掉。
+- **边界**：只有 `skill.source === 'builtin'` 且带 `.builtin.json` 的书可编辑；用户装的同名书
+  没有标记，路由 404，绝不会在它旁边创建 `.edited/`。关闭的书仍列出、可编辑，只是不进索引、`skill::read` 拒绝。
+
 ### 任务链路与 playbook
 
 阶段书回答「当前 todo 怎么做」，但不回答更前置的问题：**用户这句话属于哪条链路、先做什么、什么算完成**。这一层由 `TASK_CHAIN_ROUTER_RULES`（`agent/system-prompt.ts`，插在 `STAGE_METHOD_RULES` 之前）负责：先判定意图，再决定 `cmd::plan::create` 的 kind/weight 与第一步，并把链路细节交给对应 playbook。
@@ -795,7 +821,7 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 
 ## 已知边界（v1）
 
-- 内置工具面 9 个（5 个执行面 + `tool::search` / `tool::load` / `plugin::help` / `skill::read` 四个元工具）；`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输，`file` 传输即技能书（`SKILL.md`，只读不提供工具）。其余工具族（web-search、e2b、browser-use、workflow…）、npm 市场安装、以及从 claude mcpServers / codex TOML 的**导入器**（`origin: 'import'` 目前只是类型）仍不支持。
+- 内置工具面 9 个（5 个执行面 + `tool::search` / `tool::load` / `plugin::help` / `skill::read` 四个元工具）；`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输，`file` 传输即技能书（`SKILL.md`，只读不提供工具，用户改过的正文从 `.edited/` 读）。其余工具族（web-search、e2b、browser-use、workflow…）、npm 市场安装、以及从 claude mcpServers / codex TOML 的**导入器**（`origin: 'import'` 目前只是类型）仍不支持。
 - UI 插件的界面只出现在停靠面板 / 顶栏挂件 / overlay 三种槽位里，**不进对话正文**（StreamBlock 没有 plugin 类型）；插件输出的正文只有加载失败提示（meta 块）。
 - MCP 服务器的 `pids` 列恒为空：SDK 把子进程句柄藏在 transport 私有字段里，hub 报 `pids: []` 而不是去戳私有 API。UI 插件自己 spawn 的子进程可以自己上报。
 - **上下文压缩**（`agent/context-summary.ts` + `feed/feed.ts` + runner）已与 web agent 对齐：超过 `contextTokens × 阈值`（默认 85%）时，后台用当前模型生成 ≤10k tokens 摘要，**不阻塞本轮**；下一轮以「`[上下文压缩]` 摘要 + 最近消息」继续。摘要失败/20s 超时回落抽取式摘要；上下文到窗口 **90%** 时 runner 在 run 内同步压缩并继续本轮（每 run 最多 3 次，降幅 <5% 停手）。**开轮即超硬上限的回合不启动后台摘要**（`startSummary` 用与 runner 同源的原始估计判定）：那一轮的同步折叠必然把刚启动的摘要作废，启动它只会点亮一个永远落不了地的 `compressing` 并发出一个毫秒级被掐的请求。**保留规则**（2026-11-12 起，见 [`docs/plans/2026-11-12-tui-compaction-quality.md`](plans/2026-11-12-tui-compaction-quality.md)）：两条路径都保留工具调用参数与工具结果的**头尾两端**（命令、路径、报错原文都在这里），抽取兜底按 **token 预算**（窗口 10%）而不是固定 40 行，**上一轮摘要原文透传**（不再截成一行 160 字符），所有预算按 `estimateTokens` 折算（中文 1 字符 ≈ 1 token，按字符算会放大 4 倍），硬上限推进切分时把跨过的那段折进摘要而不是静默丢弃。`compaction` 模块关闭时全部停用；无 key / stub 会话只走同步抽取式。压缩提示带 `metaKind:'compaction'` 并写出前后 token 数（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。

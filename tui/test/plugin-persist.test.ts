@@ -224,3 +224,45 @@ describe('the store tolerates a corrupt file without losing the session', () => 
     expect(new PluginStore(storePath()).list().map((s) => s.id)).toEqual(['good', 'also-good'])
   })
 })
+
+describe('persisting one change keeps every other off-decision', () => {
+  /**
+   * `persist()` hands the store the WHOLE list on every mutation, and a
+   * declaration never carries `enabled` (the decision lives in the store's own
+   * set). So a list written without the flag reads as "switched on" and one
+   * `addServer` — installing a plugin, saving a skill book — would silently
+   * re-enable every plugin the user had parked.
+   */
+  it('adding a server does not re-enable a parked one', () => {
+    const hub = createPluginHub(cfg())
+    hub.addServer(srv('parked'))
+    hub.setEnabled('parked', false)
+    hub.addServer(srv('newcomer'))
+
+    expect(
+      createPluginHub(cfg())
+        .status()
+        .map((s) => [s.id, s.enabled]),
+    ).toEqual([
+      ['parked', false],
+      ['newcomer', true],
+    ])
+  })
+
+  it('re-declaring a plugin server does not re-enable the others', () => {
+    const hub = createPluginHub(cfg())
+    hub.addServer({ ...srv('a', { declaredBy: 'p' }) })
+    hub.addServer(srv('b'))
+    hub.setEnabled('b', false)
+    // The same id with a new declaration is what a plugin reload and a skill
+    // save both do.
+    hub.addServer({ ...srv('a', { declaredBy: 'p' }), name: 'a renamed' })
+
+    const next = createPluginHub(cfg())
+    expect(next.status().map((s) => [s.id, s.enabled])).toEqual([
+      ['a', true],
+      ['b', false],
+    ])
+    expect(next.listServers().find((s) => s.id === 'a')?.name).toBe('a renamed')
+  })
+})

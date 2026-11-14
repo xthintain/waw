@@ -118,6 +118,15 @@ export const TUI_SLASH_COMMANDS: SlashCommandDef[] = [
     argsRequired: false,
   },
   {
+    name: 'skills',
+    prefix: '/',
+    description: '打开内置 Skill 设置（查看 / 编辑 / 润色随包发布的技能书）',
+    usage: '/skills',
+    category: 'builtin',
+    implemented: true,
+    argsRequired: false,
+  },
+  {
     name: 'plugins',
     prefix: '/',
     description: '打开插件设置',
@@ -312,6 +321,8 @@ export function dispatchTuiSlash(
     }
     case 'tools':
       return { kind: 'open_settings', section: '工具与权限' }
+    case 'skills':
+      return { kind: 'open_settings', section: '内置 Skill' }
     case 'plugins':
       return { kind: 'open_settings', section: '插件' }
     case 'modules':

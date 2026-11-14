@@ -39,7 +39,7 @@ const SECTIONS: Array<{ id: string; title: string; names: string[] }> = [
   {
     id: 'config',
     title: '项目与配置',
-    names: ['init', 'model', 'reasoning', 'config', 'tools', 'plugins', 'modules'],
+    names: ['init', 'model', 'reasoning', 'config', 'tools', 'skills', 'plugins', 'modules'],
   },
   { id: 'help', title: '帮助', names: ['help'] },
 ]

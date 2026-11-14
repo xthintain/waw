@@ -8,7 +8,7 @@
  */
 import { useEffect, useState } from 'react'
 import { tuiInstallSkill, tuiResolveSkill, tuiSearchSkillMarket } from '../../agent/tui-bridge'
-import type { TuiSkillMarketHit, TuiSkillPreview, TuiSkillSource } from '../../agent/tui-types'
+import type { TuiMarketSource, TuiSkillMarketHit, TuiSkillPreview } from '../../agent/tui-types'
 import {
   canInstall,
   clampLimit,
@@ -22,13 +22,13 @@ import {
 } from '../../settings/skill-market'
 import { ThemeSelect } from './ThemeSelect'
 
-const SOURCES: Array<{ id: TuiSkillSource; label: string }> = [
+const SOURCES: Array<{ id: TuiMarketSource; label: string }> = [
   { id: 'github', label: 'GitHub' },
   { id: 'clawhub', label: 'ClawHub' },
 ]
 
 export function SkillMarketPanel({ onInstalled }: { onInstalled?: () => void }) {
-  const [source, setSource] = useState<TuiSkillSource>('github')
+  const [source, setSource] = useState<TuiMarketSource>('github')
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<TuiSkillMarketHit[]>([])
   const [searching, setSearching] = useState(false)

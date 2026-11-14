@@ -5,6 +5,7 @@ import { runApi } from './api-run.js'
 import { sessionApi } from './api-session.js'
 import { llmApi } from './api-llm.js'
 import { pluginsApi } from './api-plugins.js'
+import { builtinSkillsApi } from './api-builtin-skills.js'
 import type { AgentEvent, ContextStats } from './events.js'
 import { randomUUID } from 'node:crypto'
 import { loadConfig } from '../config/index.js'
@@ -841,6 +842,7 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     ...sessionApi(ctx),
     ...llmApi(ctx),
     ...pluginsApi(ctx),
+    ...builtinSkillsApi(ctx),
     askPresent,
   }
   apiRef = api
