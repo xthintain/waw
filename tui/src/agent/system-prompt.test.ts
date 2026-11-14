@@ -174,6 +174,8 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('waw-stage-locate')
     expect(p).toContain('waw-stage-implement')
     expect(p).toContain('waw-stage-verify')
+    // Testing order is named up front: module first, long tests stop on the fix.
+    expect(p).toContain('waw-priority-test')
     // Small tasks must be allowed to stay small; the static rule is what makes
     // the weight choice reachable before the model has read any book.
     expect(p).toContain('weight')

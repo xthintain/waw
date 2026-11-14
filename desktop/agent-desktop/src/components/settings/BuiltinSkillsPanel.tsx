@@ -71,7 +71,7 @@ export function BuiltinSkillsPanel() {
   const filtered = useMemo(() => filterSkillRows(rows, query), [rows, query])
   const editedCount = useMemo(() => editedSkillCount(rows), [rows])
 
-  // A book can be 28 rows down the list; opening it must not leave the editor
+  // A book can be dozens of rows down the list; opening it must not leave the editor
   // (and its save row) below the fold. Keyed on the id, so typing does not yank
   // the panel on every keystroke.
   const editingId = draft?.id
