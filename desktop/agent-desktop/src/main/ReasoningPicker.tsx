@@ -27,7 +27,7 @@ function optionsForModel(supported: ReasoningEffort[] | undefined): ReasoningEff
 }
 
 export function ReasoningPicker() {
-  const { state, session } = useDesktop()
+  const { state, session, dispatch } = useDesktop()
   const hub = useLlmHub()
   const [open, setOpen] = useState(false)
   // The tier THIS conversation intends. The host holds one effort for the whole
@@ -108,7 +108,10 @@ export function ReasoningPicker() {
     if (!anotherSessionRunning(state, session.id)) void syncActiveReasoningToHost(next, session.id)
   }
 
-  const disabled = active != null && active.reasoningEnabled === false
+  // A model with reasoning switched off used to disable the trigger, so a click
+  // did nothing at all — the one place the user looks first gave no answer and
+  // no route to the switch. Open the menu instead and say where the switch is.
+  const reasoningOff = active != null && active.reasoningEnabled === false
 
   return (
     <div className="reasoning-picker" ref={rootRef}>
@@ -118,8 +121,11 @@ export function ReasoningPicker() {
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label="推理强度"
-        title={disabled ? '当前模型已关闭推理' : `推理强度 · ${REASONING_EFFORT_LABELS[effort]}`}
-        disabled={disabled}
+        title={
+          reasoningOff
+            ? '当前模型未开启推理 · 点开查看如何开启'
+            : `推理强度 · ${REASONING_EFFORT_LABELS[effort]}`
+        }
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => setOpen((value) => !value)}
       >
@@ -131,22 +137,43 @@ export function ReasoningPicker() {
       </button>
 
       {open ? (
-        <div className="reasoning-picker-menu" role="listbox" aria-label="推理强度">
-          {options.map((level) => (
-            <button
-              key={level}
-              type="button"
-              role="option"
-              aria-selected={effort === level}
-              className={
-                effort === level ? 'reasoning-picker-option on' : 'reasoning-picker-option'
-              }
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => pick(level)}
-            >
-              {reasoningEffortLabel(level)}
-            </button>
-          ))}
+        <div
+          className="reasoning-picker-menu"
+          role={reasoningOff ? 'dialog' : 'listbox'}
+          aria-label="推理强度"
+        >
+          {reasoningOff ? (
+            <div className="reasoning-picker-note">
+              <span>当前模型未开启推理，暂无可选强度。</span>
+              <button
+                type="button"
+                className="reasoning-picker-enable"
+                onClick={() => {
+                  setOpen(false)
+                  dispatch({ type: 'dialog', dialog: 'settings', section: '模型' })
+                }}
+              >
+                在模型设置中开启
+              </button>
+            </div>
+          ) : null}
+          {reasoningOff
+            ? null
+            : options.map((level) => (
+                <button
+                  key={level}
+                  type="button"
+                  role="option"
+                  aria-selected={effort === level}
+                  className={
+                    effort === level ? 'reasoning-picker-option on' : 'reasoning-picker-option'
+                  }
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => pick(level)}
+                >
+                  {reasoningEffortLabel(level)}
+                </button>
+              ))}
         </div>
       ) : null}
     </div>

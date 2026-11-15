@@ -163,3 +163,47 @@ export function reasoningEffortLabel(effort: string | undefined | null): string 
   if (!effort) return REASONING_EFFORT_LABELS.medium
   return REASONING_EFFORT_LABELS[effort as ReasoningEffort] ?? effort
 }
+
+/** The three model-config fields a strength click can change. */
+export type EffortChoiceState = {
+  reasoningEnabled: boolean
+  supported: ReasoningEffort[]
+  defaultEffort: ReasoningEffort
+}
+
+/**
+ * Toggle one level in a model's supported set.
+ *
+ * Clicking a real level is also a statement that this model can reason, so it
+ * switches the flag on: a model whose name the shell does not recognise is
+ * derived as non-reasoning, and the group would otherwise be a wall of dead
+ * buttons whose escape hatch (推理开关) sits fields above. Turning the flag on
+ * must leave a default the picker can land on, so the clicked level wins while
+ * the current default is `off` or no longer supported.
+ *
+ * Clicking `off` never turns reasoning on by itself; every other level does.
+ */
+export function toggleSupportedEffort(
+  state: EffortChoiceState,
+  effort: ReasoningEffort,
+): EffortChoiceState {
+  const had = state.supported.includes(effort)
+  let supported: ReasoningEffort[]
+  if (had) {
+    const next = state.supported.filter((item) => item !== effort)
+    supported = next.length === 0 ? ['off'] : next
+  } else {
+    supported = [...state.supported, effort]
+  }
+  const reasoningEnabled = state.reasoningEnabled || effort !== 'off'
+  // A default that is no longer in the set would make the select show a value
+  // it does not offer. Fall back to the clicked level when it survived, else to
+  // whatever remains — and when the model was `off` until now, the level that
+  // just switched reasoning on is the only sensible default.
+  let defaultEffort = state.defaultEffort
+  if (!supported.includes(defaultEffort)) {
+    defaultEffort = supported.includes(effort) ? effort : (supported[0] ?? 'off')
+  }
+  if (!had && effort !== 'off' && state.defaultEffort === 'off') defaultEffort = effort
+  return { reasoningEnabled, supported, defaultEffort }
+}

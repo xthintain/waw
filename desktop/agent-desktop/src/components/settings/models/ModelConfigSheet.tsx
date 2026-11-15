@@ -8,6 +8,7 @@ import {
   REASONING_OPTIONS,
   defaultEffortWireValues,
   resolveEffortWireValue,
+  toggleSupportedEffort,
   type MappableEffort,
 } from '../../../llm/reasoning'
 import { removeModel, updateModel, updateProvider } from '../../../llm/store'
@@ -104,13 +105,10 @@ export function ModelConfigSheet({
 
   const toggleSupported = (effort: ReasoningEffort) => {
     setAutoView(false)
-    setSupported((current) => {
-      if (current.includes(effort)) {
-        const next = current.filter((item) => item !== effort)
-        return next.length === 0 ? ['off'] : next
-      }
-      return [...current, effort]
-    })
+    const next = toggleSupportedEffort({ reasoningEnabled, supported, defaultEffort }, effort)
+    setReasoningEnabled(next.reasoningEnabled)
+    setSupported(next.supported)
+    setDefaultEffort(next.defaultEffort)
   }
 
   const changeContext = (raw: string) => {
@@ -401,7 +399,10 @@ export function ModelConfigSheet({
                 }}
               />
             </Field>
-            <Field label="支持的推理强度">
+            <Field
+              label="支持的推理强度"
+              note={reasoningEnabled ? undefined : '模型未开启推理；选择任一强度会自动打开推理开关'}
+            >
               <div className="segmented" role="group" aria-label="支持的推理强度">
                 {REASONING_OPTIONS.map((option) => (
                   <button
@@ -409,7 +410,6 @@ export function ModelConfigSheet({
                     type="button"
                     className={supported.includes(option.value) ? 'on' : undefined}
                     aria-pressed={supported.includes(option.value)}
-                    disabled={!reasoningEnabled && option.value !== 'off'}
                     onClick={() => toggleSupported(option.value)}
                   >
                     {option.label}
