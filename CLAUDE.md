@@ -226,6 +226,31 @@ Agent 执行任务时，工具调用必须走**真正的 function-call / tool-ca
 
 定位时不要写死版本：`find ~/.claude/plugins -path '*nova-assistant*/reference/00-index.md'`。遇到新决策点：先 Grep 母本定位条目（`Grep "Q55" path=<reference 目录>`），按条目类型（固定默认 / 必须询问 / 用户输入 / 门槛）处理；母本未覆盖按 M3 泛化原则网络研究后补全。
 
+## 模块与方法隔离（必须遵守）
+
+适用于此后**所有改动与重构**：先定边界，再写代码。边界不是文档约定——`pnpm lint` 会执行（ESLint 按目录规则 + `scripts/check-boundaries.mjs`），`scripts/boundaries-baseline.json` 必须保持为空。
+
+**一、模块隔离（谁可以依赖谁）**
+
+1. 依赖方向单向：`packages/*` ← app（services / web / tui / desktop）。`packages/shared-types` 是叶子，不 import 任何 `@waw/*`；业务服务之间不互相 import 源码；web / tui / desktop 之间不互相 import 源码。
+2. 分层只向下：`api → business → shared/config`。`business` 不 import `api`、`agents`；`shared` / `config` 不 import `business`；`workflow/graph` 只依赖 shared-types 与同域纯函数（禁 `node:fs`、`@nestjs/*`、`prisma`）。
+3. 跨模块只走公开入口：目录对外用 `index.ts`（或区块的 `public.ts`），禁止绕过入口 import 深层文件；新接缝用 `ports.ts` / `contracts.ts`——依赖接口而非实现，真实实现在组合根绑定。
+4. 一个业务域一个目录，域内按职责拆。禁止 god-domain（一个目录背多个域）与 god-file（>800 行，或同时处理 I/O、协议、UI）；拆分按职责，不按行数切。
+5. 契约唯一来源：跨服务/跨端类型一律 `@waw/shared-types`，同一类型不在两端各写一份。确因构建链必须留副本时，必须有字节/结构一致性测试，并把原因写进 `docs/architecture.md` §2.1。
+6. 新增依赖方向 = 改设计，不是改基线：先改 `docs/architecture.md` §2.1 与脚本规则，再提交；给基线新增条目视为该改动失败。
+7. 前端另守：`stores` / `lib` / `hooks` 不依赖 `components/*`（共享类型下沉 `lib/`）；组件只经统一 public 入口取其他区块的组件；通用 UI 不 import 业务组件。
+
+**二、方法隔离（函数/类做什么）**
+
+1. 一个函数一件事，名字说清输入→输出；不把「取数 + 转换 + 渲染 + 落盘」塞进一个函数。副作用（I/O、网络、时钟、随机、全局状态）集中在边界（service / tool / controller），纯逻辑放 `lib/` 或同域纯函数模块，便于单测。
+2. 跨模块调用经参数/端口注入依赖，不在函数内部直接 `new` 别的业务实现或 import 其单例；单例只允许已登记的接缝（如事件总线 setter）。
+3. 参数超过 3 个或需要布尔开关时改传对象/上下文；不要用一个布尔参数切换两套行为，拆成两个函数。
+4. 一个方法只操作自己拥有的状态：不改别的 store / service 的内部字段，只调其公开方法；React 侧同理，不跨 store 直接改 state。
+5. 提炼而不是复制：同一逻辑出现第二次就抽到所属域；确因构建链不能共享时，加一致性测试（参照 `web/test/shared-frontend-utils.test.ts`）。
+6. 拆分/搬迁只做移动：导出名、路由、事件名、action 形状、selector 与 CSS 顺序逐字保持；行为变化另起提交。
+
+**执行**：提交前 `pnpm lint`（含边界）必过；跨目录改动先跑 `node scripts/check-boundaries.mjs --report`。大重构按阶段提交、每阶段独立验证（参照 `docs/plans/architecture-cleanup.md`）。
+
 ## 分层职责（Q9）
 
 | 层                                | 做                                | 不做                       |
