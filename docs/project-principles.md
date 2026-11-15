@@ -341,3 +341,19 @@ skill 不再外链 `~/.claude/skills/<name>`，改为**整体复制到项目本�
 | 日志       | 落盘默认改为 `<configDir>/logs/tui.log`（不再挂仓库 `.waw/`）；`LOG_*` 契约不变                                                                                               | Q72 + 独立形态（用户目录自治）               |
 
 **fork 剪除面**（相对 agent-service 源）：Nest 装饰器、present 卡片、plan/workspace 审批 gate、plugin-hub 广告面、code-guard-hooks、远端 RPC、cgroup/systemd-run 沙箱、apply-patch 修复分支、上下文压缩回调；`AgentStreamEvent` 平台事件（run_started/queued/memory_sync 等）由 run-controller 的 store action 直驱替代。
+
+## 四之十四、模块与方法隔离（2026-11-15 新增，用户要求）
+
+**决策**：把 P1–P7 架构整理中形成的边界规则固化为全仓硬规则，此后所有改动与重构必须遵守；完整条文见根 `CLAUDE.md`「模块与方法隔离」，`AGENTS.md` 有同文摘要，可执行门禁与契约归属见 `docs/architecture.md` §2.1。
+
+| 决策点   | 结论                                                                                                                   | 来源                                        |
+| -------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| 门禁方式 | 自研只读 `scripts/check-boundaries.mjs`（zone 表 + 基线 ratchet + `--cycles`）+ 按目录 ESLint；不引 dependency-cruiser | Q71 构建轻量 + 用户设定（不新增第三方依赖） |
+| 基线策略 | `scripts/boundaries-baseline.json` 只减不增，P7 起为 0；新增违规必须改设计                                             | 用户设定（计划确认）                        |
+| 契约归属 | 跨端类型唯一来源 `@waw/shared-types`（含 `auth` / `llm-wire` / `tui-wire`），副本必须有一致性测试                      | 审计四类问题之一：契约复制                  |
+| 模块隔离 | 依赖单向 + 公开入口 + `ports`/`contracts` 接缝；禁 god-domain / god-file                                               | 审计问题：层次倒挂、域级成环                |
+| 方法隔离 | 一个函数一件事、副作用集中边界、依赖注入、状态归属、搬迁只做移动                                                       | 用户要求（2026-11-15）                      |
+
+**理由**：P1–P7 审计发现的问题集中在契约复制、层次倒挂、god-domain 与缺少可执行边界四类；仅靠文档约定会随时间失效，因此把边界做成 ESLint 规则 + 只读脚本，并把「模块隔离 / 方法隔离」作为改动时的默认动作。执行记录（基线 30 → 0、各阶段验证）见 `docs/plans/architecture-cleanup.md`。
+
+**偏离记录**：tui 仍保留 `agent/types.ts` 的内核契约（fork 自 agent-service，独立演进），但纯 wire 叶子类型改由 shared-types 提供；`normalize-markdown.ts` 等已漂移副本暂不合并，已在 `docs/architecture.md` 记录。

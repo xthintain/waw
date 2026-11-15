@@ -94,6 +94,8 @@ pnpm lint                                    # ESLint + 边界检查
 - `normalize-markdown.ts`：web / tui / desktop 三份已漂移，未合并；`slash/parse.ts` 与 `tool-output-sanitize.ts` 目前逐字节一致，由 `web/test/shared-frontend-utils.test.ts` 守住。
 - 工具能力字典 `tool-catalog.ts`：web 与 desktop 各一份 + 可比性测试（`desktop/agent-desktop/src/tools/catalog.test.ts`）。
 
+**改动规则（必须遵守）**：所有后续改动与重构按根 `CLAUDE.md`「模块与方法隔离」执行（`AGENTS.md` 有同文摘要）。落到本节的约束是：依赖方向单向且只走公开入口；跨端契约只在 `@waw/shared-types`，副本必须有一致性测试；纯逻辑与副作用分离，跨模块依赖经端口注入；拆分/搬迁只做移动，行为变化另起提交。门禁为 `pnpm lint`（ESLint + `check-boundaries`），基线保持为空——新增依赖方向要先改本节与脚本规则，不得加基线。
+
 ## 3. 关键数据流
 
 ### 3.1 agent 流式运行

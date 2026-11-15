@@ -1,6 +1,7 @@
 # 全仓架构整理执行记录（P1–P7）
 
 计划原文：`.claude/plans/velvety-leaping-breeze.md`（本文件只记录落地结果与偏差）。
+规则固化：P1–P7 形成的边界经验已成为全仓硬规则，见根 `CLAUDE.md`「模块与方法隔离」、`AGENTS.md` 同文摘要与 `docs/project-principles.md` 四之十四；门禁与契约归属见 `docs/architecture.md` §2.1。
 分支：`refactor/architecture-cleanup`；每阶段一个 commit，行为不变（协议/路由/DB/事件名/UI 不变）。
 
 ## 阶段结果

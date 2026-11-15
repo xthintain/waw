@@ -86,6 +86,30 @@
 - **运维**：base `laya-decision-center/run.sh`，ft `laya-decision-center/spec_center/run.sh`（镜像已烘焙规范库与决策记忆，
   只挂模型权重）。服务不可用（`decide.py` 返回 `unreachable`）时**跳过它继续工作**，不要阻塞、不要自动启动/重装（需用户同意）。
 
+## 模块与方法隔离（必须遵守）
+
+此后**所有改动与重构**都必须遵守本节的隔离规则；完整表述与示例见根 `CLAUDE.md` 同名章节，门禁与契约归属见 `docs/architecture.md` §2.1。
+
+**模块隔离**
+
+- 依赖单向：`packages/*` ← app（services / web / tui / desktop）；`packages/shared-types` 是叶子，不 import 任何 `@waw/*`；服务之间、web / tui / desktop 之间不互相 import 源码。
+- 分层只向下：`api → business → shared/config`；`business` 不 import `api`、`agents`；`shared` / `config` 不 import `business`；`workflow/graph` 只依赖 shared-types 与同域纯函数（禁 `node:fs`、`@nestjs/*`、`prisma`）。
+- 跨模块只走公开入口：目录对外用 `index.ts`（或区块的 `public.ts`），不绕过入口 import 深层文件；新接缝用 `ports.ts` / `contracts.ts`，真实实现在组合根绑定。
+- 禁止 god-domain（一个目录背多个域）与 god-file（>800 行，或同时处理 I/O、协议、UI）；拆分按职责，不按行数切。
+- 跨端契约只在 `@waw/shared-types`；确因构建链保留副本时，必须有一致性测试并写进 `docs/architecture.md` §2.1。
+- 前端另守：`stores` / `lib` / `hooks` 不依赖 `components/*`（共享类型下沉 `lib/`）；组件只经统一 public 入口取其他区块的组件。
+
+**方法隔离**
+
+- 一个函数一件事；副作用（I/O、网络、时钟、随机、全局状态）集中在 service / tool / controller 边界，纯逻辑放 `lib/` 或同域纯函数模块。
+- 依赖经参数/端口注入，不在函数里直接 `new` 别的业务实现或 import 其单例；单例只允许已登记的接缝（如事件总线 setter）。
+- 参数超过 3 个或需要布尔开关时改传对象/上下文，不用一个布尔参数切换两套行为。
+- 只操作自己拥有的状态：不改别的 store / service 内部字段，只调其公开方法；React 侧不跨 store 直接改 state。
+- 同一逻辑出现第二次就抽到所属域；确因构建链不能共享时，加一致性测试。
+- 拆分/搬迁只做移动：导出名、路由、事件名、action 形状、selector 与 CSS 顺序逐字保持；行为变化另起提交。
+
+**执行**：`pnpm lint` 已包含 `node scripts/check-boundaries.mjs`；`scripts/boundaries-baseline.json` 必须保持为空，新增依赖方向要先改设计与 `docs/architecture.md` §2.1，不得加基线。
+
 ## 其他约定
 
 - 工具调用、文件读写、部署纪律、计划先行等见 `CLAUDE.md`；与本文件冲突时以更严格者为准。
