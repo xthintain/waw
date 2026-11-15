@@ -16,9 +16,9 @@ export type AppearanceMode = 'light' | 'dark' | 'system'
 /**
  * How a tool call is drawn in the transcript.
  *
- * - `beats` 两拍卡：折叠时在「思考」与「调用」之间切换，展开看两拍与结果。
- * - `web` 网页版：单行头（描述 + 工具名 + 状态 + 耗时），展开看参数与结果。
- * - `line` 单行流：只有状态点与一行描述，展开看参数与结果，像日志。
+ * - `beats` 两拍卡：折叠时在「思考」与「调用」之间切换，展开后执行与输出直接铺开。
+ * - `web` 网页版：单行头（描述 + 工具名 + 状态 + 耗时），展开看执行与输出。
+ * - `line` 单行流：只有状态点与一行描述，展开看执行与输出，像日志。
  */
 export type ToolCardStyle = 'beats' | 'web' | 'line'
 

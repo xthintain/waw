@@ -1,11 +1,12 @@
-/* —— 工具卡：两拍卡（想 / 调）+ 批次栏 + hook 印章 —— */
+/* —— 工具卡：两拍卡（想 / 调）+ 批次栏 + hook 印章 ——
+   线条化：一像素边框、无阴影、扁平面；颜色全部取 base.css 的公开变量，
+   壁纸主题与插件可覆盖（新增规则请沿用同一组变量）。 */
 .tool-card {
   max-width: 100%;
   overflow: hidden;
-  border-radius: 12px;
-  border: 1px solid #e3e8ef;
-  background: #f7f9fc;
-  box-shadow: 0 1px 2px rgb(20 28 40 / 0.04);
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
   text-align: left;
 }
 
@@ -13,7 +14,7 @@
   flex: none;
   font-size: 11px;
   line-height: 1.2;
-  color: #8b95a1;
+  color: var(--faint);
 }
 
 .tool-badge {
@@ -26,25 +27,25 @@
 }
 
 .tool-badge.run {
-  background: #fef3c7;
-  color: #92400e;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
 }
 
 .tool-badge.ok {
-  background: #dcfce7;
-  color: #166534;
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
 }
 
 .tool-badge.err {
-  background: #fee2e2;
-  color: #991b1b;
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
 }
 
 .tool-spin {
   display: inline-block;
   width: 10px;
   height: 10px;
-  border: 2px solid #f59e0b;
+  border: 2px solid var(--accent);
   border-top-color: transparent;
   border-radius: 50%;
   animation: tool-spin 0.7s linear infinite;
@@ -62,8 +63,8 @@
   height: 22px;
   place-items: center;
   border-radius: 6px;
-  background: rgb(20 28 40 / 0.06);
-  color: #5c6570;
+  background: var(--surface-muted);
+  color: var(--muted);
   font-size: 11px;
   line-height: 1;
   transition:
@@ -72,8 +73,8 @@
 }
 
 .tool-batch-head:hover .tool-chevron {
-  background: rgb(20 28 40 / 0.12);
-  color: #2a313c;
+  background: var(--border);
+  color: inherit;
 }
 
 .tool-chevron[data-open='1'] {
@@ -90,7 +91,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px 6px 8px;
+  padding: 5px 10px 5px 8px;
 }
 
 .b-toggle {
@@ -109,7 +110,7 @@
 
 .b-caret {
   align-self: center;
-  color: #8a929e;
+  color: var(--faint);
   font-size: 10px;
   line-height: 1;
   transform: rotate(-90deg);
@@ -125,19 +126,19 @@
   font-size: 12px;
   font-weight: 600;
   line-height: 1.3;
-  color: #1c212b;
+  color: inherit;
 }
 
 .b-state[data-tone='run'] {
-  color: #92400e;
+  color: var(--accent);
 }
 
 .b-state[data-tone='ok'] {
-  color: #22724e;
+  color: var(--ok);
 }
 
 .b-state[data-tone='err'] {
-  color: #991b1b;
+  color: var(--danger);
 }
 
 .b-name {
@@ -148,14 +149,14 @@
   font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
   font-size: 11px;
   line-height: 1.2;
-  color: #5c6570;
+  color: var(--muted);
 }
 
 .b-time {
   flex: none;
   font-size: 11px;
   line-height: 1.2;
-  color: #8a929e;
+  color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
 
@@ -164,7 +165,7 @@
   display: inline-flex;
   padding: 2px;
   border-radius: 999px;
-  background: rgb(20 28 40 / 0.06);
+  background: var(--surface-muted);
 }
 
 .b-switch button {
@@ -175,29 +176,29 @@
   font: inherit;
   font-size: 11px;
   line-height: 1.3;
-  color: #5c6570;
+  color: var(--muted);
   cursor: pointer;
 }
 
 .b-switch button.on {
-  background: #fff;
-  color: #1c212b;
-  box-shadow: 0 1px 2px rgb(20 28 40 / 0.14);
+  background: var(--surface);
+  color: inherit;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
 }
 
 .b-toggle:hover .b-name {
-  color: #2a313c;
+  color: inherit;
 }
 
 .b-toggle:focus-visible,
 .b-switch button:focus-visible {
-  outline: 2px solid #2c5f97;
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
   outline-offset: 2px;
 }
 
 .b-body {
   display: grid;
-  padding: 0 12px 8px 10px;
+  padding: 0 10px 8px 8px;
 }
 
 .b-stop {
@@ -215,7 +216,7 @@
   top: 16px;
   bottom: 0;
   width: 1px;
-  background: #e3e8ef;
+  background: var(--border);
 }
 
 .b-stop:last-of-type::before {
@@ -226,57 +227,57 @@
   width: 11px;
   height: 11px;
   margin-top: 3px;
-  border: 2px solid #cbd5e1;
+  border: 2px solid var(--border);
   border-radius: 50%;
-  background: #fff;
+  background: var(--surface);
 }
 
 /* 环说这一拍的结局，实心说「当前露出的就是它」：另一拍没被选中，环也还带着成败。 */
 .b-stop[data-tone='run'] .b-dot {
-  border-color: #f59e0b;
+  border-color: var(--accent);
 }
 
 .b-stop[data-tone='ok'] .b-dot {
-  border-color: #22724e;
+  border-color: var(--ok);
 }
 
 .b-stop[data-tone='err'] .b-dot {
-  border-color: #dc2626;
+  border-color: var(--danger);
 }
 
 .b-stop[data-on='1'] .b-dot {
-  border-color: #2c5f97;
-  background: #2c5f97;
+  border-color: var(--accent);
+  background: var(--accent);
 }
 
 .b-stop[data-tone='run'][data-on='1'] .b-dot {
-  border-color: #f59e0b;
-  background: #f59e0b;
+  border-color: var(--accent);
+  background: var(--accent);
 }
 
 .b-stop[data-tone='ok'][data-on='1'] .b-dot {
-  border-color: #22724e;
-  background: #22724e;
+  border-color: var(--ok);
+  background: var(--ok);
 }
 
 .b-stop[data-tone='err'][data-on='1'] .b-dot {
-  border-color: #dc2626;
-  background: #dc2626;
+  border-color: var(--danger);
+  background: var(--danger);
 }
 
 .b-stop-label {
   margin-bottom: 2px;
   font-size: 11px;
   line-height: 1.3;
-  color: #8a929e;
+  color: var(--faint);
 }
 
 .b-think {
   padding: 4px 8px 4px 10px;
-  border-left: 2px solid #c9d7e8;
+  border-left: 2px solid var(--think-border);
   border-radius: 0 6px 6px 0;
-  background: #f2f6fb;
-  color: #2a4a6e;
+  background: var(--think-bg);
+  color: var(--think-fg);
   font-size: 12.5px;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -284,26 +285,30 @@
 }
 
 .b-call {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
   padding: 2px 0 2px 10px;
-  border-left: 2px solid #e3e8ef;
+  border-left: 2px solid var(--border);
   font-size: 12.5px;
   line-height: 1.6;
 }
 
 .b-stop[data-tone='run'] .b-call {
-  border-left-color: #f59e0b;
+  border-left-color: var(--accent);
 }
 
 .b-stop[data-tone='ok'] .b-call {
-  border-left-color: #22724e;
+  border-left-color: var(--ok);
 }
 
 .b-stop[data-tone='err'] .b-call {
-  border-left-color: #dc2626;
+  border-left-color: var(--danger);
 }
 
 .b-desc {
-  color: #1c212b;
+  color: inherit;
 }
 
 .b-target {
@@ -311,30 +316,24 @@
   font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
   font-size: 11.5px;
   line-height: 1.45;
-  color: #5c6570;
+  color: var(--muted);
   white-space: pre-wrap;
   word-break: break-all;
 }
 
 .b-out {
-  margin: 6px 0 0;
-  max-height: 160px;
+  margin: 0;
+  max-height: 320px;
   overflow: auto;
-  padding: 6px 8px;
+  padding: 7px 9px;
   border-radius: 6px;
-  background: rgb(20 28 40 / 0.05);
+  background: var(--surface-muted);
   font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
   font-size: 11.5px;
-  line-height: 1.5;
-  color: #5c6570;
+  line-height: 1.55;
+  color: inherit;
   white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.b-detail {
-  display: grid;
-  gap: 6px;
-  padding: 2px 0 0 22px;
+  word-break: break-word;
 }
 
 /* 折叠态：只留当前那一拍，正文最多两行 */
@@ -370,16 +369,31 @@
   }
 }
 
+/* 执行 / 输出共用的一列：标签在上，内容贴齐卡片内边距。 */
+.tool-block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+/* 块内已有自己的上下留白（`.tv` 自带 margin-top），在容器里消化掉。 */
+.tool-block > .tv,
+.tool-block > .tool-pre,
+.tool-block > .b-out {
+  margin-top: 0;
+}
+
 .tool-block-toggle {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 6px 0 2px;
+  padding: 4px 0 2px;
   border: 0;
   background: transparent;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
-  color: #5c6570;
+  color: var(--muted);
   cursor: pointer;
 }
 
@@ -394,25 +408,37 @@
 
 .tool-pre {
   margin: 0;
-  max-height: 160px;
+  max-height: 320px;
   overflow: auto;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: rgb(255 255 255 / 0.75);
+  padding: 7px 9px;
+  /* 一像素描边用 inset 阴影而不是 border：壁纸主题也用 box-shadow 画这圈
+     `codeRing`，同一属性才能被整条替换，不会叠出双线。 */
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--border);
+  background: var(--surface-muted);
   font-family: 'Cascadia Mono', 'Noto Sans CJK SC', monospace;
-  font-size: 12px;
-  color: #2a313c;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: inherit;
   white-space: pre-wrap;
-  word-break: break-all;
+  word-break: break-word;
+}
+
+/* 美化后的 JSON：保留缩进与换行，超宽横向滚动而不是把卡片撑开。 */
+.tool-json {
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+  tab-size: 2;
 }
 
 .tool-running-hint {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 4px 0 0;
+  margin: 2px 0 0;
   font-size: 12px;
-  color: #6b7380;
+  color: var(--muted);
 }
 
 /* —— 工具卡后的 hook 印章（对齐 web HookStatusChip） —— */
@@ -435,18 +461,18 @@
 }
 
 .hook-chip.pass {
-  background: #dcfce7;
-  color: #166534;
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
 }
 
 .hook-chip.fail {
-  background: #fee2e2;
-  color: #991b1b;
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
 }
 
 .hook-chip.skip {
-  background: #eef1f5;
-  color: #5c6570;
+  background: var(--surface-muted);
+  color: var(--muted);
 }
 
 .hook-chip-name {
@@ -474,246 +500,14 @@
   color: var(--accent);
 }
 
-/* —— 工作流进度卡：跟随 run 的聊天内卡片（A2） ——
-   头行是状态线（状态 / done-total / 耗时），条与「当前节点」一行常显；
-   节点清单、错误与输出折叠在正文里。颜色全部取 base.css 的公开变量。 */
-.wf-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 9px 11px 10px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--faint);
-  border-radius: 12px;
-  background: var(--surface);
-  text-align: left;
-}
-
-.wf-card[data-tone='run'] {
-  border-left-color: var(--accent);
-}
-
-.wf-card[data-tone='ok'] {
-  border-left-color: var(--ok);
-}
-
-.wf-card[data-tone='err'] {
-  border-left-color: var(--danger);
-}
-
-.wf-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.wf-caret {
-  flex: none;
-  font-size: 10px;
-  color: var(--faint);
-  transition: transform 0.15s ease;
-}
-
-.wf-caret[data-open='1'] {
-  transform: rotate(90deg);
-}
-
-.wf-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-}
-
-.wf-state {
-  flex: none;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--surface-muted);
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.wf-state[data-tone='run'] {
-  color: var(--accent);
-}
-
-.wf-state[data-tone='ok'] {
-  color: var(--ok);
-}
-
-.wf-state[data-tone='err'] {
-  color: var(--danger);
-}
-
-.wf-count,
-.wf-time {
-  flex: none;
-  margin-left: auto;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-}
-
-.wf-count + .wf-time {
-  margin-left: 0;
-}
-
-.wf-bar {
-  height: 4px;
-  border-radius: 999px;
-  background: var(--surface-muted);
-  overflow: hidden;
-}
-
-.wf-bar-fill {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--faint);
-  transition: width 0.25s ease;
-}
-
-.wf-bar-fill[data-tone='run'] {
-  background: var(--accent);
-}
-
-.wf-bar-fill[data-tone='ok'] {
-  background: var(--ok);
-}
-
-.wf-bar-fill[data-tone='err'] {
-  background: var(--danger);
-}
-
-.wf-now,
-.wf-summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.wf-summary {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wf-body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 6px;
-  border-top: 1px dashed var(--border);
-}
-
-.wf-nodes {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  max-height: 190px;
-  overflow: auto;
-}
-
-.wf-nodes li {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.wf-node-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--border);
-}
-
-.wf-nodes li[data-status='running'] .wf-node-dot {
-  background: var(--accent);
-}
-
-.wf-nodes li[data-status='completed'] .wf-node-dot,
-.wf-nodes li[data-status='skipped'] .wf-node-dot {
-  background: var(--ok);
-}
-
-.wf-nodes li[data-status='failed'] .wf-node-dot {
-  background: var(--danger);
-}
-
-.wf-node-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wf-node-state {
-  margin-left: auto;
-  font-size: 10px;
-  color: var(--faint);
-  font-variant-numeric: tabular-nums;
-}
-
-.wf-node-error {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--danger);
-}
-
-.wf-out,
-.wf-error {
-  margin: 0;
-  max-height: 220px;
-  overflow: auto;
-  padding: 7px 8px;
-  border-radius: 8px;
-  background: var(--surface-muted);
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.wf-error {
-  color: var(--danger);
-}
-
-.wf-empty {
-  margin: 0;
-  font-size: 11px;
-  color: var(--faint);
-}
 
 /* —— 工具卡另外两种形态（设置 → 通用 → 工具卡样式） ——
    web：网页版单行头 + 展开正文；line：无外壳的日志行。
    两者与两拍卡共用状态、文案与结果，只换排版。 */
 .card-web {
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
-  box-shadow: none;
 }
 
 /* The head row holds the toggle button and, when the call was detached, the
@@ -743,7 +537,7 @@
 }
 
 .tw-head-toggle:hover {
-  background: rgb(20 28 40 / 0.03);
+  background: var(--surface-muted);
 }
 
 /* Keep the head's right inset when the chip is present. */
@@ -781,7 +575,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 500;
-  color: var(--ink, #2a313c);
+  color: inherit;
 }
 
 .tw-name {
@@ -830,8 +624,8 @@
 .tl-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 2px 10px 9px;
+  gap: 8px;
+  padding: 6px 10px 9px;
   border-top: 1px solid var(--border);
 }
 
@@ -844,7 +638,13 @@
   word-break: break-all;
 }
 
-.tool-block-label,
+.tool-block-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--faint);
+}
+
 .tool-think-label {
   padding: 6px 0 2px;
   font-size: 11px;
@@ -876,7 +676,8 @@
 }
 
 .tool-pre-error {
-  background: rgb(180 35 24 / 0.08);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface-muted));
   color: var(--danger);
 }
 
@@ -892,7 +693,6 @@
   border-bottom: 1px solid var(--border);
   border-radius: 0;
   background: transparent;
-  box-shadow: none;
 }
 
 .tl-head {
@@ -911,7 +711,7 @@
 }
 
 .tl-head:hover {
-  background: rgb(20 28 40 / 0.03);
+  background: var(--surface-muted);
 }
 
 .tl-name {
@@ -925,7 +725,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ink, #2a313c);
+  color: inherit;
 }
 
 .tl-time {

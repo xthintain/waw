@@ -1,8 +1,9 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
 import type { ToolHookReport } from '@waw/shared-types'
 import { getTasksVersion, subscribeTasks, taskById } from '../agent/task-store'
 import { openTaskPanel } from '../agent/task-panel-store'
 import { TASK_STATUS_LABEL, taskTone } from '../lib/task-format'
+import { formatToolArgs } from '../lib/tool-args-format'
 import { toolLabel } from '../fixtures'
 import type { TuiTaskStatus } from '../agent/tui-types'
 import { useAppSettings } from '../settings/app-settings'
@@ -96,25 +97,15 @@ export function ToolRow({ tool }: { tool: ToolCard }) {
  *
  * 折叠时只显示当前那一拍（调用动手做了什么，或有思考时切成「想」的那一拍），
  * 最多两行；展开时两拍沿一条竖轨排开，点和线就是这次动作的时间线。默认停在
- * 调用：卡片先回答「做了什么」，想转到「为什么」是一次点击的事。
+ * 调用：卡片先回答「做了什么」，想转到「为什么」是一次点击的事。展开后「执行」
+ * 与「输出」直接排在调用这一拍下面，没有第二层折叠条。
  */
 function BeatsCard({ tool }: { tool: ToolCard }) {
   const facts = useCardFacts(tool)
   const [open, setOpen] = useState(false)
   const [face, setFace] = useState<Beat>('tool')
-  const {
-    task,
-    running,
-    failed,
-    done,
-    summary,
-    command,
-    displayName,
-    reasoning,
-    state,
-    tone,
-    spent,
-  } = facts
+  const { task, running, failed, summary, command, displayName, reasoning, state, tone, spent } =
+    facts
   const hooks = tool.hooks ?? []
   const hookDetails = hooks.filter((h) => h.detail)
   const thinkLabel = `思考${tool.thinkingMs !== undefined ? ` · ${formatDuration(tool.thinkingMs)}` : ''}`
@@ -189,24 +180,20 @@ function BeatsCard({ tool }: { tool: ToolCard }) {
               {running ? '调用中' : failed ? '调用 · 失败' : '调用 · 完成'}
             </div>
             <div className="b-call">
-              <div className="b-desc">{summary || command || displayName}</div>
-              {command ? <div className="b-target">{command}</div> : null}
-              {open && done ? <ToolResultView tool={tool} variant="beats" /> : null}
-              {open && running ? (
-                <p className="tool-running-hint">
-                  <i className="tool-spin" aria-hidden /> 执行中…
-                </p>
+              {/* 展开时参数块本身就是「做了什么」：有 summary 才再衬一行描述。 */}
+              {summary || !open || !command ? (
+                <div className="b-desc">{summary || command || displayName}</div>
+              ) : null}
+              {open ? (
+                <>
+                  <ArgsView args={tool.args} />
+                  <ResultSection tool={tool} variant="beats" />
+                  <HooksDetailBlock hooks={hookDetails} />
+                </>
               ) : null}
             </div>
           </div>
         </div>
-
-        {open ? (
-          <div className="b-detail">
-            <ArgsBlock args={tool.args} />
-            <HooksDetailBlock hooks={hookDetails} />
-          </div>
-        ) : null}
       </div>
 
       {hooks.length > 0 ? <HookChips hooks={hooks} /> : null}
@@ -216,14 +203,13 @@ function BeatsCard({ tool }: { tool: ToolCard }) {
 
 /**
  * 网页版：和 web agent 的 `ToolExecutionCard` 同一语义——一行头（描述为主，
- * 工具名次之，右侧状态与耗时），点开看参数、思考与结果。没有「哪一拍」的
+ * 工具名次之，右侧状态与耗时），点开看思考、执行与输出。没有「哪一拍」的
  * 切换：思考是展开内容的一部分，不是另一种展示状态。
  */
 function WebCard({ tool }: { tool: ToolCard }) {
   const facts = useCardFacts(tool)
   const [open, setOpen] = useState(false)
-  const { task, running, failed, summary, command, displayName, reasoning, state, tone, spent } =
-    facts
+  const { task, failed, summary, command, displayName, reasoning, state, tone, spent } = facts
   const hooks = tool.hooks ?? []
   const hookDetails = hooks.filter((h) => h.detail)
 
@@ -266,19 +252,9 @@ function WebCard({ tool }: { tool: ToolCard }) {
               <div className="tool-think-text">{reasoning}</div>
             </div>
           ) : null}
-          {command ? <p className="tw-target">{command}</p> : null}
-          <ArgsBlock args={tool.args} />
+          <ArgsView args={tool.args} />
+          <ResultSection tool={tool} variant="plain" />
           <HooksDetailBlock hooks={hookDetails} />
-          {running ? (
-            <p className="tool-running-hint">
-              <i className="tool-spin" aria-hidden /> 执行中…
-            </p>
-          ) : (
-            <div className="tool-block">
-              <div className="tool-block-label">结果</div>
-              <ToolResultView tool={tool} variant="plain" />
-            </div>
-          )}
         </div>
       ) : null}
 
@@ -295,7 +271,7 @@ function WebCard({ tool }: { tool: ToolCard }) {
 function LineCard({ tool }: { tool: ToolCard }) {
   const facts = useCardFacts(tool)
   const [open, setOpen] = useState(false)
-  const { running, summary, command, displayName, state, tone, spent } = facts
+  const { summary, command, displayName, state, tone, spent } = facts
   const hooks = tool.hooks ?? []
 
   return (
@@ -313,15 +289,8 @@ function LineCard({ tool }: { tool: ToolCard }) {
       </button>
       {open ? (
         <div className="tl-body">
-          {command ? <p className="tw-target">{command}</p> : null}
-          <ArgsBlock args={tool.args} />
-          {running ? (
-            <p className="tool-running-hint">
-              <i className="tool-spin" aria-hidden /> 执行中…
-            </p>
-          ) : (
-            <ToolResultView tool={tool} variant="plain" />
-          )}
+          <ArgsView args={tool.args} />
+          <ResultSection tool={tool} variant="plain" />
         </div>
       ) : null}
       {hooks.length > 0 ? <HookChips hooks={hooks} /> : null}
@@ -344,21 +313,35 @@ function TaskChip({ taskId, status }: { taskId: string; status: TuiTaskStatus })
   )
 }
 
-/** 参数块：默认收起。三种卡共用，展开行为与文案一致。 */
-function ArgsBlock({ args }: { args: string }) {
-  const [open, setOpen] = useState(false)
+/**
+ * 执行块：宿主给的一行 note（命令 / 路径 / 查询），JSON 形态美化后等宽显示。
+ * 展开即全部可见，不再有第二层折叠条；空 note 不占位。三种卡共用。
+ */
+function ArgsView({ args }: { args: string }) {
+  const text = useMemo(() => formatToolArgs(args), [args])
+  if (!text) return null
+  // 美化后的 JSON 保留换行与缩进（横向滚动）；单行命令按宽度折行。
+  const json = text.includes('\n')
   return (
     <div className="tool-block">
-      <button
-        type="button"
-        className="tool-block-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span data-open={open ? '1' : '0'}>▸</span>
-        参数
-      </button>
-      {open ? <pre className="tool-pre">{args || '—'}</pre> : null}
+      <div className="tool-block-label">执行</div>
+      <pre className={json ? 'tool-pre tool-json' : 'tool-pre'}>{text}</pre>
+    </div>
+  )
+}
+
+/** 输出块：运行中给过程提示，结束（成功或失败）直接铺开结构化结果。 */
+function ResultSection({ tool, variant }: { tool: ToolCard; variant: 'beats' | 'plain' }) {
+  return (
+    <div className="tool-block tool-result">
+      <div className="tool-block-label">输出</div>
+      {tool.status === 'running' ? (
+        <p className="tool-running-hint">
+          <i className="tool-spin" aria-hidden /> 执行中…
+        </p>
+      ) : (
+        <ToolResultView tool={tool} variant={variant} />
+      )}
     </div>
   )
 }

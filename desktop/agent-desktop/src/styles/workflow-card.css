@@ -1,0 +1,231 @@
+/* —— 工作流进度卡：跟随 run 的聊天内卡片（A2） ——
+   头行是状态线（状态 / done-total / 耗时），条与「当前节点」一行常显；
+   节点清单、错误与输出折叠在正文里。颜色全部取 base.css 的公开变量。 */
+.wf-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--faint);
+  border-radius: 12px;
+  background: var(--surface);
+  text-align: left;
+}
+
+.wf-card[data-tone='run'] {
+  border-left-color: var(--accent);
+}
+
+.wf-card[data-tone='ok'] {
+  border-left-color: var(--ok);
+}
+
+.wf-card[data-tone='err'] {
+  border-left-color: var(--danger);
+}
+
+.wf-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wf-caret {
+  flex: none;
+  font-size: 10px;
+  color: var(--faint);
+  transition: transform 0.15s ease;
+}
+
+.wf-caret[data-open='1'] {
+  transform: rotate(90deg);
+}
+
+.wf-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.wf-state {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.wf-state[data-tone='run'] {
+  color: var(--accent);
+}
+
+.wf-state[data-tone='ok'] {
+  color: var(--ok);
+}
+
+.wf-state[data-tone='err'] {
+  color: var(--danger);
+}
+
+.wf-count,
+.wf-time {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.wf-count + .wf-time {
+  margin-left: 0;
+}
+
+.wf-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.wf-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--faint);
+  transition: width 0.25s ease;
+}
+
+.wf-bar-fill[data-tone='run'] {
+  background: var(--accent);
+}
+
+.wf-bar-fill[data-tone='ok'] {
+  background: var(--ok);
+}
+
+.wf-bar-fill[data-tone='err'] {
+  background: var(--danger);
+}
+
+.wf-now,
+.wf-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.wf-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wf-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.wf-nodes {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 190px;
+  overflow: auto;
+}
+
+.wf-nodes li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.wf-node-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--border);
+}
+
+.wf-nodes li[data-status='running'] .wf-node-dot {
+  background: var(--accent);
+}
+
+.wf-nodes li[data-status='completed'] .wf-node-dot,
+.wf-nodes li[data-status='skipped'] .wf-node-dot {
+  background: var(--ok);
+}
+
+.wf-nodes li[data-status='failed'] .wf-node-dot {
+  background: var(--danger);
+}
+
+.wf-node-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wf-node-state {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.wf-node-error {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--danger);
+}
+
+.wf-out,
+.wf-error {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.wf-error {
+  color: var(--danger);
+}
+
+.wf-empty {
+  margin: 0;
+  font-size: 11px;
+  color: var(--faint);
+}

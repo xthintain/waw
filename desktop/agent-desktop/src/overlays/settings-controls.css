@@ -248,18 +248,18 @@
   font-weight: 500;
 }
 
-.tool-card {
+.tools-panel .tool-card {
   border-radius: 12px;
   background: #fff;
   box-shadow: inset 0 0 0 1px #e7ebf0;
 }
 
-.tool-card.on {
+.tools-panel .tool-card.on {
   box-shadow: inset 0 0 0 1px #c9d7eb;
   background: #f7faff;
 }
 
-.tool-card-main {
+.tools-panel .tool-card-main {
   display: grid;
   gap: 4px;
   width: 100%;
@@ -270,46 +270,46 @@
   color: #1c212b;
 }
 
-.tool-card-title {
+.tools-panel .tool-card-title {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
 
-.tool-card-name {
+.tools-panel .tool-card-name {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 13px;
   font-weight: 600;
 }
 
-.tool-card-summary {
+.tools-panel .tool-card-summary {
   margin: 0;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.45;
 }
 
-.tool-card-canonical {
+.tools-panel .tool-card-canonical {
   margin: 0;
   color: var(--faint);
   font-size: 11px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-.tool-card-detail {
+.tools-panel .tool-card-detail {
   padding: 0 12px 12px;
   border-top: 1px solid #f0f2f5;
 }
 
-.tool-card-detail > p {
+.tools-panel .tool-card-detail > p {
   margin: 10px 0 0;
   color: #1c212b;
   font-size: 12px;
   line-height: 1.55;
 }
 
-.tool-card-meta {
+.tools-panel .tool-card-meta {
   list-style: none;
   margin: 10px 0 0;
   padding: 0;
@@ -317,7 +317,7 @@
   gap: 4px;
 }
 
-.tool-card-meta li {
+.tools-panel .tool-card-meta li {
   display: flex;
   justify-content: space-between;
   gap: 12px;
@@ -325,7 +325,7 @@
   font-size: 12px;
 }
 
-.tool-card-meta li span:last-child {
+.tools-panel .tool-card-meta li span:last-child {
   color: #1c212b;
 }
 

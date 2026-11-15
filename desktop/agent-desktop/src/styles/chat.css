@@ -8,7 +8,9 @@
   --chat-pad-inline: 18px;
   margin: 0 12px 12px 0;
   border-radius: 18px;
-  background: #f5f6f8;
+  /* 与浅色主题的 #f5f6f8 同一个值；深色主题下随 --surface-muted 变深，
+     工具卡（--surface）、输入框与右栏才不会浮在浅色底上。 */
+  background: var(--surface-muted);
   /* 工作面：左右内边距收在页面上，正文不再居中窄栏 */
   padding-inline: var(--chat-pad-inline);
   box-sizing: border-box;

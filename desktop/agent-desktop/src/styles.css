@@ -47,6 +47,8 @@
 /* 定时任务：任务面板下半部分，类名独立（.sched-*）；窄栏下覆盖自己的表单排版 */
 @import './styles/scheduled-tasks.css';
 @import './styles/tool-cards.css';
+/* 工作流进度卡（.wf-*）：从 tool-cards.css 原样搬出，紧随其后保持级联位置不变 */
+@import './styles/workflow-card.css';
 /* 工具结果的专属视图（shell/搜索/诊断/安装/文件列表/记忆图谱）：只替换卡片里的
    「结果」区域，只新增 .tv-* 类名，不覆盖 tool-cards.css 的既有选择器 */
 @import './styles/tool-views.css';
