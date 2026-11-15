@@ -7,41 +7,16 @@
  * gallery — so the shared shape lives here, not in the plugin that happens to
  * declare the tool today.
  *
- * This module has no imports on purpose: the feed's event contract and the
- * plugin host both need these types, and neither should pull in the other.
+ * The card/request shape itself lives in `@waw/shared-types` (`tui-wire.ts`),
+ * because the desktop shell draws the same payload; this module keeps the
+ * plugin-facing names and the sink signature.
  */
+import type { TuiPresentItem, TuiPresentRequest } from '@waw/shared-types'
 
 /** One card. Mirrors web `PresentItem` (the parts the model can supply). */
-export interface PresentItemWire {
-  id?: string
-  kind: 'image' | 'file' | 'mermaid' | 'markdown' | 'text' | 'html'
-  title?: string
-  caption?: string
-  /** Workspace-relative (or workspace-absolute) path for an image/file preview. */
-  path?: string
-  /** `https:` image source. */
-  url?: string
-  /** Inline `data:image/…;base64,…` source. */
-  dataUrl?: string
-  mermaid?: string
-  markdown?: string
-  text?: string
-  /** `kind: 'html'` card body — sanitized by the shell before it is drawn. */
-  html?: string
-  filename?: string
-}
+export type PresentItemWire = TuiPresentItem
 
-export interface PresentRequestWire {
-  prompt?: string
-  mode?: 'pick_one' | 'pick_many' | 'confirm'
-  allowSkip?: boolean
-  layout?: 'nine' | 'grid' | 'list' | 'row' | 'custom'
-  /** Extra CSS for the sandboxed gallery; no `url()` / `@import`. */
-  css?: string
-  /** Replacement gallery markup; `{{cards}}` embeds the default cards. */
-  html?: string
-  items: PresentItemWire[]
-}
+export type PresentRequestWire = TuiPresentRequest
 
 /**
  * Draw a request and wait for the human's answer.

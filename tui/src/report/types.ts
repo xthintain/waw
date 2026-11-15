@@ -9,49 +9,22 @@
  * optional parts of one block, so "progress" and "result" are the same object
  * with different fields filled in.
  */
+import type {
+  TuiReport,
+  TuiReportArtifact,
+  TuiReportFact,
+  TuiReportStatus,
+  TuiReportStep,
+  TuiReportStepState,
+} from '@waw/shared-types'
 
-export type ReportStatus = 'running' | 'done' | 'failed' | 'partial' | 'cancelled'
-
-export type ReportStepState = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
-
-export interface ReportStep {
-  /** Stable within the report; a later `step` with the same key updates it. */
-  key: string
-  label: string
-  state: ReportStepState
-  /** One line under the label — the "12,480 / 31,000 rows" kind of detail. */
-  detail?: string
-}
-
-export interface ReportFact {
-  label: string
-  value: string
-  tone?: 'ok' | 'warn' | 'bad'
-}
-
-export interface ReportArtifact {
-  label: string
-  /** A workspace-relative path, a URL, or both. */
-  path?: string
-  url?: string
-  note?: string
-}
-
-export interface Report {
-  id: string
-  sessionId: string
-  title: string
-  status: ReportStatus
-  /** The one-line "what is happening right now". */
-  note?: string
-  steps?: ReportStep[]
-  /** Free-form markdown for a result block (and a closing note for a run). */
-  summary?: string
-  facts?: ReportFact[]
-  artifacts?: ReportArtifact[]
-  createdAt: number
-  updatedAt: number
-}
+// 形状唯一来源：`@waw/shared-types` 的 `tui-wire.ts`（与 desktop 壳逐字一致）。
+export type ReportStatus = TuiReportStatus
+export type ReportStepState = TuiReportStepState
+export type ReportStep = TuiReportStep
+export type ReportFact = TuiReportFact
+export type ReportArtifact = TuiReportArtifact
+export type Report = TuiReport
 
 /**
  * Caps are part of the contract: a block is rendered in a 340px rail, and the

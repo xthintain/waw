@@ -1,8 +1,5 @@
 {
   "version": 1,
   "note": "Existing boundary debt. This list may only shrink; fix the import instead of adding entries.",
-  "violations": [
-    "desktop-no-apps|desktop/agent-desktop/src/tools/catalog.test.ts|web/src/lib/tool-catalog.ts",
-    "web-layers-no-chat|web/src/hooks/use-agent-chat-session.ts|web/src/components/chat/ChatInput.tsx"
-  ]
+  "violations": []
 }

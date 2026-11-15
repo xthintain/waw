@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Attachment } from '@waw/shared-types'
 import { createLogger } from '../../shared/logger'
+import type { ChatSubmitPayload } from '../../lib/chat-submit'
 import { dispatchSlash, enrichWithAtRefs } from '../../lib/slash/dispatch'
 import { parseInvocation } from '../../lib/slash/parse'
 import { useSlashInput } from '../../lib/slash/useSlashInput'
@@ -17,15 +18,8 @@ import {
 
 const log = createLogger('ChatInput')
 
-export interface ChatSubmitPayload {
-  /** 发给 LLM 的展开后文本 */
-  prompt: string
-  /** 输入框原始文本（UI 展示用） */
-  displayText: string
-  slashMeta?: Record<string, unknown>
-  /** /goal 设定：与 run 同发，由 agent-service 写入会话 goal */
-  goalObjective?: string
-}
+// 载荷形状在 lib 里（hook 也要用，不能反过来依赖组件）；这里保留导出面。
+export type { ChatSubmitPayload }
 
 export interface ChatInputProps {
   busy: boolean

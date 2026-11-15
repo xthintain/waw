@@ -18,7 +18,7 @@ export type QueuedAction =
       kind: 'user'
       text: string
       attachments?: import('@waw/shared-types').AttachmentRef[]
-      imageParts?: import('./llm-content').LlmUserContentPart[]
+      imageParts?: import('@waw/shared-types').LlmUserContentPart[]
     }
 
 export class ActionQueue {
@@ -40,7 +40,7 @@ export class ActionQueue {
   pushUser(
     text: string,
     attachments?: import('@waw/shared-types').AttachmentRef[],
-    imageParts?: import('./llm-content').LlmUserContentPart[],
+    imageParts?: import('@waw/shared-types').LlmUserContentPart[],
   ): number {
     this.seq += 1
     this.items.push({ kind: 'user', text, attachments, imageParts })

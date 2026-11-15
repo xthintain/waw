@@ -17,10 +17,17 @@ import { createWriteStream, mkdirSync, writeFileSync, type WriteStream } from 'n
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { finished } from 'node:stream/promises'
+import type {
+  TuiTaskOutput,
+  TuiTaskStatus,
+  TuiTaskSummary,
+  TuiTaskWakeState,
+} from '@waw/shared-types'
 import type { ShellJob } from './run-shell.js'
 import { formatWakeText } from './task-notice.js'
 
-export type TaskStatus = 'running' | 'done' | 'failed' | 'killed' | 'lost'
+// 任务行的形状唯一来源：`@waw/shared-types` 的 `tui-wire.ts`（desktop 壳同形）。
+export type TaskStatus = TuiTaskStatus
 
 /**
  * Where the completion notice went.
@@ -29,47 +36,11 @@ export type TaskStatus = 'running' | 'done' | 'failed' | 'killed' | 'lost'
  * one wake), `skipped` is a wake the host refused — the session was not loaded,
  * or the model had already read the result.
  */
-export type TaskWakeState = 'none' | 'pending' | 'queued' | 'woken' | 'skipped'
+export type TaskWakeState = TuiTaskWakeState
 
-export interface TaskSummary {
-  id: string
-  kind: 'shell'
-  /** The conversation that owns the task. Absent means it cannot be woken. */
-  sessionId?: string
-  command: string
-  cwd: string
-  pid?: number
-  status: TaskStatus
-  startedAt: string
-  detachedAt?: string
-  endedAt?: string
-  durationMs?: number
-  exitCode: number | null
-  /** The foreground budget expired before the process finished. */
-  timedOut: boolean
-  /** Whether the completion should be delivered to the conversation. */
-  notify: boolean
-  wake: TaskWakeState
-  wakeReason?: string
-  /** The model (or the user, through the panel) has seen the result. */
-  delivered: boolean
-  bytesOut: number
-  bytesErr: number
-  logTruncated: boolean
-  /** Last 2 KiB of output, so the event and the panel need no extra fetch. */
-  tailPreview?: string
-  error?: string
-}
+export type TaskSummary = TuiTaskSummary
 
-export interface TaskOutput {
-  taskId: string
-  stdout: string
-  stderr: string
-  truncated: boolean
-  bytesOut: number
-  bytesErr: number
-  logTruncated: boolean
-}
+export type TaskOutput = TuiTaskOutput
 
 export interface TaskWakeResult {
   ok: boolean
@@ -563,11 +534,13 @@ export class TaskRegistry {
 /** Last `cap` characters, with a marker telling the reader the head was cut. */
 function tailChars(text: string, cap: number): { text: string; cut: boolean } {
   if (text.length <= cap) return { text, cut: false }
-  return { text: `… [${text.length - cap} chars dropped] …\n` + text.slice(text.length - cap), cut: true }
+  return {
+    text: `… [${text.length - cap} chars dropped] …\n` + text.slice(text.length - cap),
+    cut: true,
+  }
 }
 
 function preview(stdout: string, stderr: string): string {
   const joined = [stdout, stderr].filter(Boolean).join('\n')
   return joined.length <= PREVIEW_CHARS ? joined : joined.slice(joined.length - PREVIEW_CHARS)
 }
-

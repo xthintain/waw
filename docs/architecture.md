@@ -49,21 +49,22 @@
 
 ### 2.1 模块边界与依赖方向（可执行门禁）
 
-边界由 `scripts/check-boundaries.mjs` + 根 ESLint 按目录规则共同约束；`scripts/boundaries-baseline.json` 只记录存量债务，**只减不增**。
+边界由 `scripts/check-boundaries.mjs` + 根 ESLint 按目录规则共同约束；`scripts/boundaries-baseline.json` 是**存量债务**清单，**只减不增**（P7 起为 0 条）。
 
-| 区域                               | 允许依赖                           | 禁止依赖                                                      |
-| ---------------------------------- | ---------------------------------- | ------------------------------------------------------------- |
-| `packages/shared-types`            | 无（契约叶子）                     | 任何 `@waw/*` 包、services/web/tui/desktop                    |
-| 其他 `packages/*`                  | 其他 packages、第三方库            | services / web / tui / desktop                                |
-| `services/*`                       | packages、共享基础设施             | web / tui / desktop；其他服务的源码包                         |
-| `web` / `tui`                      | packages、自己的 `src`             | services / desktop / 对方源码                                 |
-| `desktop/agent-desktop`            | packages、自己的 `src`             | services / web / tui 源码                                     |
-| agent-service `api/`               | business、shared、config、workflow | 直接使用 Prisma（`db/`）                                      |
-| agent-service `business/`          | business、shared、config、workflow | `api/`、`agents/`（逆向依赖）                                 |
-| agent-service `shared/`、`config/` | 同层、packages                     | `business/`、`api/`、`agents/`                                |
-| `workflow/graph/`                  | 自身、shared-types、同域纯函数     | `node:fs`、`@nestjs/*`、`prisma`、runner/worker               |
-| `web/src/{stores,lib,hooks}`       | services、lib、types               | `components/chat/*`（公共入口 `components/chat/public` 除外） |
-| `web/src/components/ui`            | 通用组件                           | `components/models/*`                                         |
+| 区域                                     | 允许依赖                           | 禁止依赖                                                        |
+| ---------------------------------------- | ---------------------------------- | --------------------------------------------------------------- |
+| `packages/shared-types`                  | 无（契约叶子）                     | 任何 `@waw/*` 包、services/web/tui/desktop                      |
+| 其他 `packages/*`                        | 其他 packages、第三方库            | services / web / tui / desktop                                  |
+| `services/*`                             | packages、共享基础设施             | web / tui / desktop；其他服务的源码包                           |
+| `web` / `tui`                            | packages、自己的 `src`             | services / desktop / 对方源码                                   |
+| `desktop/agent-desktop`                  | packages、自己的 `src`             | services / web / tui 源码（唯一例外：工具能力字典的可比性测试） |
+| desktop `components/` `main/` `sidebar/` | `agent/tui-host-api`（分组入口）   | `agent/tui-host-transport`、单个 `tui-host-api/*` 域模块        |
+| agent-service `api/`                     | business、shared、config、workflow | 直接使用 Prisma（`db/`）                                        |
+| agent-service `business/`                | business、shared、config、workflow | `api/`、`agents/`（逆向依赖）                                   |
+| agent-service `shared/`、`config/`       | 同层、packages                     | `business/`、`api/`、`agents/`                                  |
+| `workflow/graph/`                        | 自身、shared-types、同域纯函数     | `node:fs`、`@nestjs/*`、`prisma`、runner/worker                 |
+| `web/src/{stores,lib,hooks}`             | services、lib、types               | `components/chat/*`（公共入口 `components/chat/public` 除外）   |
+| `web/src/components/ui`                  | 通用组件                           | `components/models/*`                                           |
 
 门禁命令：
 
@@ -75,6 +76,23 @@ pnpm lint                                    # ESLint + 边界检查
 ```
 
 新增依赖方向前先改本表与脚本规则；基线中出现新条目视为失败。
+
+**契约归属（P7 收口）**
+
+| 契约                                                                           | 唯一来源                                      | 使用方                                                             |
+| ------------------------------------------------------------------------------ | --------------------------------------------- | ------------------------------------------------------------------ |
+| `AuthResult`                                                                   | `packages/shared-types/src/auth.ts`           | auth-service（签发）、web（消费）                                  |
+| `LlmWireFormat` / `LlmAuthStrategy` / `LlmMessage` / user content 块           | `packages/shared-types/src/{llm,llm-wire}.ts` | `@waw/llm-compat`、agent-service                                   |
+| TUI 宿主 wire 叶子类型（工具状态、附件元信息、文件改动、汇报、画廊、后台任务） | `packages/shared-types/src/tui-wire.ts`       | tui（别名 re-export）、desktop 壳                                  |
+| web 事件名                                                                     | `packages/shared-types/src/agent-events.ts`   | tui 的 `WEB_EVENT_CARRIERS`（`tui/test/web-event-parity.test.ts`） |
+
+**已知重复、刻意暂不合并**（改一处要同步另一处，测试会提醒）：
+
+- `StreamBlock`：TUI 内核块带 `callId`/`taskId`/`stats`，TUI 渲染块另有 `expanded`/`live`，desktop 只取渲染所需字段；合并属于协议变更。
+- `AgentEvent` vs `TuiAgentEvent`：desktop 是子集，另有桥接层合成的 `host`/`host_restarted`/`stream_gap`；由 `desktop/agent-desktop/src/agent/tui-types.test.ts` 断言"桌面不发明宿主没有的事件"。
+- `ContextStats`（`reason` 字面量联合 vs string）、`Suggestion`（`sessionId` 必填 vs 可选）、`ParallelTask`（desktop 少 `aside`）：差异见 `tui-wire.ts` 头注释，不强行合并。
+- `normalize-markdown.ts`：web / tui / desktop 三份已漂移，未合并；`slash/parse.ts` 与 `tool-output-sanitize.ts` 目前逐字节一致，由 `web/test/shared-frontend-utils.test.ts` 守住。
+- 工具能力字典 `tool-catalog.ts`：web 与 desktop 各一份 + 可比性测试（`desktop/agent-desktop/src/tools/catalog.test.ts`）。
 
 ## 3. 关键数据流
 

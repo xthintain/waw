@@ -1,5 +1,9 @@
-// agent/types.ts — kernel-wide contracts. Self-contained ToolDefinition/CallToolResult:
-// the TUI forks standalone and does not depend on @waw/shared-types.
+// agent/types.ts — kernel-wide contracts.
+//
+// ToolDefinition/CallToolResult stay self-contained (the kernel forks from
+// agent-service), but pure wire leaves shared with the desktop shell come from
+// `@waw/shared-types` (see tui-wire.ts there).
+import type { TuiFileEdit } from '@waw/shared-types'
 import type { LlmMessage, LlmOpenAiTool, LlmStreamItem, LlmUserContent } from '@waw/llm-compat'
 import type { ActionQueue } from './action-queue.js'
 import type { ContextSummaryPort } from './context-summary.js'
@@ -50,12 +54,8 @@ export interface ToolDefinition {
   remoteHandler?: true
 }
 
-/** One file this run wrote: display path plus counted line delta. */
-export interface FileEditSummary {
-  path: string
-  added: number
-  removed: number
-}
+/** One file this run wrote: display path plus counted line delta（见 `TuiFileEdit`）。 */
+export type FileEditSummary = TuiFileEdit
 
 /** Post-tool hook report (SyntaxGuard / LineCountGuard); always for UI, inject=true also appended into content for the model. */
 export interface ToolHookReport {

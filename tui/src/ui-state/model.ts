@@ -1,9 +1,10 @@
 /** UI data model — the shape the frontend renders. Service feed is deferred; a stub fills this. */
+import type { TuiAttachmentMeta, TuiToolStatus } from '@waw/shared-types'
 import type { PresentRequestWire } from '../plugin/present-contract.js'
 import type { FileEditSummary, HitlOption, ToolHookReport } from '../agent/types.js'
 import type { ParallelResultBlock } from '../feed/parallel/types.js'
 
-export type ToolStatus = 'run' | 'done' | 'err'
+export type ToolStatus = TuiToolStatus
 
 /** Active-work accounting carried by a run's closing block (see agent CloseStats). */
 export interface CloseStats {
@@ -36,7 +37,7 @@ export type StreamBlock =
        * typed; the attachment list is separate so a renderer can show chips
        * without parsing the prompt.
        */
-      attachments?: Array<{ name: string; size: number; contentType: string }>
+      attachments?: TuiAttachmentMeta[]
     }
   // `── label ────` — the turn's top edge, threading through the label.
   | { kind: 'open'; label: string }

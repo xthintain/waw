@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type Ref } from 'react'
 import type { Attachment, LlmReasoningEffort } from '@waw/shared-types'
 import type { ChatModelOption } from '../../lib/chat-llm-options'
+import type { ChatSubmitPayload } from '../../lib/chat-submit'
 import { ProviderIcon } from '../models/ProviderIcon'
 import { SelectMenu } from '../ui/SelectMenu'
 import { createLogger } from '../../shared/logger'
@@ -19,15 +20,8 @@ import {
 
 const log = createLogger('TreeComposer')
 
-export interface ChatSubmitPayload {
-  /** 发给 LLM 的展开后文本 */
-  prompt: string
-  /** 输入框原始文本（UI 展示用） */
-  displayText: string
-  slashMeta?: Record<string, unknown>
-  /** /goal 设定：与 run 同发，由 agent-service 写入会话 goal */
-  goalObjective?: string
-}
+// 载荷形状与聊天输入框共用一份，见 lib/chat-submit。
+export type { ChatSubmitPayload }
 
 export interface TreeComposerProps {
   busy: boolean

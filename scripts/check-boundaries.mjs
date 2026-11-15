@@ -116,7 +116,12 @@ const RULES = [
     from: ['desktop/agent-desktop/'],
     forbid: [
       { path: 'services/' },
-      { path: 'web/' },
+      {
+        path: 'web/',
+        // 唯一例外：桌面与 web 各自维护一份工具能力字典（见 P1 决策：两份 + 可比性测试，
+        // 而不是公共包）；该文件是纯字典、无 web 依赖，只有它的可比性测试读它。
+        allow: ['web/src/lib/tool-catalog.ts'],
+      },
       { path: 'tui/' },
       { spec: /^@waw\/(?:gateway|agent-service|auth-service|workspace-service|web|tui)(?:\/|$)/ },
     ],
@@ -171,13 +176,13 @@ const RULES = [
         message: '状态/工具层不能依赖聊天组件；共享类型放 lib/',
       },
     ],
-    severity: 'warn',
+    severity: 'error',
   },
   {
     id: 'web-ui-no-models',
     from: ['web/src/components/ui/'],
     forbid: [{ path: 'web/src/components/models/', message: '通用 UI 不能依赖模型业务组件' }],
-    severity: 'warn',
+    severity: 'error',
   },
   {
     id: 'engineering-tree-no-chat-deep',
@@ -189,7 +194,7 @@ const RULES = [
         message: '工程树只允许从聊天公共入口取组件',
       },
     ],
-    severity: 'warn',
+    severity: 'error',
   },
   {
     id: 'desktop-components-no-bridge',
@@ -209,7 +214,7 @@ const RULES = [
         message: '组件层用 tui-host-api 的分组入口，不直接依赖单个域模块',
       },
     ],
-    severity: 'warn',
+    severity: 'error',
   },
 ]
 

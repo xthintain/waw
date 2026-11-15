@@ -1,17 +1,14 @@
 // API 客户端封装（走 gateway /api 代理）。单一职责：HTTP 调用 + 鉴权头注入 + 日志。
+import type { AuthResult } from '@waw/shared-types'
 import { createLogger } from '../shared/logger'
 import { randomUUID } from '../shared/random-id'
+
+// 契约的唯一来源是 `@waw/shared-types`；这里 re-export 保留 `../services/api` 的导入路径。
+export type { AuthResult }
 
 const log = createLogger('api')
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '/api'
-
-export interface AuthResult {
-  userId: string
-  email: string
-  accessToken: string
-  refreshToken: string
-}
 
 // 模块级 token 持有：auth.store 登录后写入，鉴权请求读取（避免 api ↔ store 循环依赖）。
 let authToken: string | null = null

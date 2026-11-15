@@ -2,6 +2,7 @@
 // 依赖 UserRepository 接口（数据层），不直接依赖 Prisma。构造函数可注入，便于单测。
 import { Inject, Injectable } from '@nestjs/common'
 import type { Logger } from 'pino'
+import type { AuthResult } from '@waw/shared-types'
 import { type AuthConfig } from '../config/config'
 import { rootLogger } from '../shared/logger'
 import { type UserRepository } from '../data/user.repository'
@@ -9,12 +10,8 @@ import { hashPassword, validatePasswordPolicy, verifyPassword } from './password
 import { hashRefreshToken, verifyRefreshToken } from './token-hash'
 import { JwtError, signToken, verifyToken } from './jwt'
 
-export interface AuthResult {
-  userId: string
-  email: string
-  accessToken: string
-  refreshToken: string
-}
+// 契约的唯一来源是 `@waw/shared-types`；这里 re-export 保留本服务内的导入路径。
+export type { AuthResult }
 
 export class AuthError extends Error {
   constructor(

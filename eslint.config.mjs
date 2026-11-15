@@ -422,7 +422,7 @@ export default tseslint.config(
       'web/src/hooks/**/*.{ts,tsx}',
     ],
     rules: {
-      'no-restricted-imports': restrictedImports('warn', [
+      'no-restricted-imports': restrictedImports('error', [
         {
           group: WEB_APP_BANS,
           message: '前端只经 /api 与 /agent 访问后端，不依赖服务源码包。',
@@ -437,7 +437,7 @@ export default tseslint.config(
   {
     files: ['web/src/components/engineering-tree/**/*.{ts,tsx}'],
     rules: {
-      'no-restricted-imports': restrictedImports('warn', [
+      'no-restricted-imports': restrictedImports('error', [
         {
           group: WEB_APP_BANS,
           message: '前端只经 /api 与 /agent 访问后端，不依赖服务源码包。',
@@ -458,7 +458,7 @@ export default tseslint.config(
   {
     files: ['web/src/components/ui/**/*.{ts,tsx}'],
     rules: {
-      'no-restricted-imports': restrictedImports('warn', [
+      'no-restricted-imports': restrictedImports('error', [
         {
           group: WEB_APP_BANS,
           message: '前端只经 /api 与 /agent 访问后端，不依赖服务源码包。',
@@ -477,7 +477,7 @@ export default tseslint.config(
       'desktop/agent-desktop/src/sidebar/**/*.{ts,tsx}',
     ],
     rules: {
-      'no-restricted-imports': restrictedImports('warn', [
+      'no-restricted-imports': restrictedImports('error', [
         {
           group: DESKTOP_APP_BANS,
           message: '桌面壳只经 TUI host 协议访问运行时。',

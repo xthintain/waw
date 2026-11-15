@@ -68,6 +68,10 @@ importers:
         version: 5.9.3
 
   packages/llm-compat:
+    dependencies:
+      '@waw/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
     devDependencies:
       '@types/node':
         specifier: ^22.7.0
@@ -255,6 +259,9 @@ importers:
       '@waw/logger':
         specifier: workspace:*
         version: link:../../packages/logger
+      '@waw/shared-types':
+        specifier: workspace:*
+        version: link:../../packages/shared-types
       bcrypt:
         specifier: ^5.1.1
         version: 5.1.1(supports-color@8.1.1)
@@ -377,6 +384,9 @@ importers:
       '@waw/plan-core':
         specifier: workspace:*
         version: link:../packages/plan-core
+      '@waw/shared-types':
+        specifier: workspace:*
+        version: link:../packages/shared-types
       ink:
         specifier: ^7.1.1
         version: 7.1.1(@types/react@19.2.18)(react@19.3.0)

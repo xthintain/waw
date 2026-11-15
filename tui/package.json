@@ -26,6 +26,7 @@
     "@repomix/tree-sitter-wasms": "0.1.17",
     "@waw/llm-compat": "workspace:*",
     "@waw/plan-core": "workspace:*",
+    "@waw/shared-types": "workspace:*",
     "ink": "^7.1.1",
     "luaparse": "^0.3.1",
     "react": "^19.3.0",

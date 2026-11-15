@@ -10,7 +10,7 @@ import type {
   WorkflowRunSummary,
 } from '@waw/shared-types'
 import { useChatLlmControls } from './use-chat-llm-controls'
-import type { ChatSubmitPayload } from '../components/chat/ChatInput'
+import type { ChatSubmitPayload } from '../lib/chat-submit'
 import type { ChatRunStatus } from '../lib/chat-run-status'
 import { pluginHubApi, sessionsApi } from '../services/api'
 import { getAgentWs, type AgentWsClient } from '../services/agent-ws'

@@ -1,6 +1,6 @@
 // LLM Provider 抽象：agent 运行时与具体模型解耦。
 import type { OpenAiTool } from './tools/surface/tool-registry'
-import type { LlmStreamItem } from '@waw/llm-compat'
+import type { LlmMessage, LlmStreamItem, LlmUserContent, LlmUserContentPart } from '@waw/llm-compat'
 import { createLogger } from '../shared/logger'
 
 // 模块层 logger（layer=llm）：本文件为纯类型/接口定义，仅保留一条 debug 接入点，
@@ -16,12 +16,8 @@ log.debug({ layer: 'llm', event: 'llm.provider.module.init' }, 'llm provider mod
  */
 export type { LlmStreamItem }
 
-/** OpenAI / vLLM user content：字符串或 text + image_url 块。 */
-import type { LlmUserContentPart } from '../shared/llm-content'
-
-export type { LlmUserContentPart } from '../shared/llm-content'
-
-export type LlmUserContent = string | LlmUserContentPart[]
+/** 消息形状与 user content 块：唯一来源 `@waw/shared-types`，经 `@waw/llm-compat` 转出。 */
+export type { LlmMessage, LlmUserContent, LlmUserContentPart }
 
 export function llmUserText(content: LlmUserContent): string {
   if (typeof content === 'string') return content
@@ -30,20 +26,6 @@ export function llmUserText(content: LlmUserContent): string {
     .map((p) => p.text)
     .join('\n')
 }
-
-/** OpenAI tool_use 消息格式（user / assistant 含 tool_calls / tool 结果回喂）。 */
-export type LlmMessage =
-  | { role: 'user'; content: LlmUserContent }
-  | {
-      role: 'assistant'
-      content?: string
-      tool_calls?: Array<{
-        id: string
-        type?: 'function'
-        function: { name: string; arguments: string }
-      }>
-    }
-  | { role: 'tool'; tool_call_id: string; content: string }
 
 export interface LlmConfig {
   /** 可为空：部分上游 API 不需要鉴权 */

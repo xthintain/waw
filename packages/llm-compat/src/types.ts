@@ -1,8 +1,22 @@
-/** cc-switch apiFormat → agent wire 协议 */
-export type LlmWireFormat =
-  'openai_chat' | 'anthropic_messages' | 'openai_responses' | 'gemini_native'
+import type {
+  LlmAuthStrategy,
+  LlmMessage,
+  LlmUserContent,
+  LlmUserContentPart,
+  LlmWireFormat,
+} from '@waw/shared-types'
 
-/** 推理强度（与 shared-types LlmReasoningEffort 对齐） */
+// wire 协议、认证策略与消息形状的唯一来源是 `@waw/shared-types`；
+// 这里 re-export，调用方继续从 `@waw/llm-compat` 取（历史导入路径不变）。
+export type { LlmAuthStrategy, LlmMessage, LlmUserContent, LlmUserContentPart, LlmWireFormat }
+
+/**
+ * 推理强度（与 shared-types 的 LlmReasoningEffort 取值逐项一致）。
+ *
+ * 此处保留本地常量而不是从 shared-types 取值：llm-compat 编译为 CommonJS，
+ * 从 ESM 包取运行时值会引入 require(esm) 依赖；两边取值由
+ * `test/reasoning-parity.test.ts` 守住。
+ */
 export const LLM_REASONING_EFFORTS = [
   'off',
   'none',
@@ -14,9 +28,6 @@ export const LLM_REASONING_EFFORTS = [
   'max',
 ] as const
 export type LlmReasoningEffort = (typeof LLM_REASONING_EFFORTS)[number]
-
-/** 认证策略（移植自 cc-switch AuthStrategy） */
-export type LlmAuthStrategy = 'anthropic' | 'bearer' | 'claude_auth' | 'google' | 'google_oauth'
 
 export interface LlmProviderPreset {
   id: string
@@ -107,26 +118,6 @@ export interface LlmStreamFinish {
 
 export type LlmStreamItem =
   LlmStreamText | LlmStreamThinking | LlmStreamToolCall | LlmStreamUsage | LlmStreamFinish
-
-/** OpenAI / vLLM Chat Completions 的 user content 块。Vision 走 image_url.url（data URL 或 http）。 */
-export type LlmUserContentPart =
-  | { type: 'text'; text: string }
-  | { type: 'image_url'; image_url: { url: string; detail?: string } }
-
-export type LlmUserContent = string | LlmUserContentPart[]
-
-export type LlmMessage =
-  | { role: 'user'; content: LlmUserContent }
-  | {
-      role: 'assistant'
-      content?: string
-      tool_calls?: Array<{
-        id: string
-        type?: 'function'
-        function: { name: string; arguments: string }
-      }>
-    }
-  | { role: 'tool'; tool_call_id: string; content: string }
 
 export interface LlmOpenAiTool {
   type: 'function'

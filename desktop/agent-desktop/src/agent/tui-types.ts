@@ -1,22 +1,36 @@
 /** Subset of TUI AgentEvent / StreamBlock shapes the desktop mapper needs. */
 
-import type { HitlOption, ToolHookReport } from '@waw/shared-types'
+import type {
+  HitlOption,
+  ToolHookReport,
+  TuiAttachmentMeta,
+  TuiFileEdit,
+  TuiPresentRequest,
+  TuiReport,
+  TuiTaskSummary,
+  TuiToolStatus,
+} from '@waw/shared-types'
 import type { ParallelResultBlock, ParallelTask } from './parallel-types'
 
-export type TuiToolStatus = 'run' | 'done' | 'err'
-
-export type TuiAttachmentMeta = {
-  name: string
-  size: number
-  contentType: string
-}
-
-/** One row of the run's edit tally, as the host reports it. */
-export type TuiFileEdit = {
-  path: string
-  added: number
-  removed: number
-}
+// 逐字一致的宿主类型收在 `@waw/shared-types` 的 tui-wire 里；这里 re-export，
+// 组件继续从 `./tui-types` 取（导入路径不变）。
+export type {
+  TuiAttachmentMeta,
+  TuiFileEdit,
+  TuiPresentItem,
+  TuiPresentRequest,
+  TuiReport,
+  TuiReportArtifact,
+  TuiReportFact,
+  TuiReportStatus,
+  TuiReportStep,
+  TuiReportStepState,
+  TuiTaskOutput,
+  TuiTaskStatus,
+  TuiTaskSummary,
+  TuiTaskWakeState,
+  TuiToolStatus,
+} from '@waw/shared-types'
 
 export type TuiStoredAttachment = {
   /** SHA-256 hex — the host's content-addressed id. */
@@ -74,29 +88,6 @@ export type TuiStreamBlock =
   /** A merged parallel child's result; persisted in the parent, UI-only. */
   | ParallelResultBlock
 
-export type TuiReportStatus = 'running' | 'done' | 'failed' | 'partial' | 'cancelled'
-export type TuiReportStepState = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
-
-export type TuiReportStep = {
-  key: string
-  label: string
-  state: TuiReportStepState
-  detail?: string
-}
-
-export type TuiReportFact = {
-  label: string
-  value: string
-  tone?: 'ok' | 'warn' | 'bad'
-}
-
-export type TuiReportArtifact = {
-  label: string
-  path?: string
-  url?: string
-  note?: string
-}
-
 /**
  * A block on the wire.
  *
@@ -105,21 +96,6 @@ export type TuiReportArtifact = {
  * stamps the block itself. Both shapes arrive here.
  */
 export type TuiStoredReport = Omit<TuiReport, 'sessionId'> & { sessionId?: string }
-
-/** One block of the report pane, as the host's built-in `ui::report` writes it. */
-export type TuiReport = {
-  id: string
-  sessionId: string
-  title: string
-  status: TuiReportStatus
-  note?: string
-  steps?: TuiReportStep[]
-  summary?: string
-  facts?: TuiReportFact[]
-  artifacts?: TuiReportArtifact[]
-  createdAt: number
-  updatedAt: number
-}
 
 /**
  * The clickable next steps offered at the end of the last turn (`ui::suggest`).
@@ -165,32 +141,8 @@ export type TuiContextStats = {
  *
  * `path` is a workspace file the host serves for the lifetime of the request
  * (`GET /present/:hitlId/:itemId`); `url`/`dataUrl` are used as-is.
+ * 形状见 `@waw/shared-types` 的 `TuiPresentItem`（上面已 re-export）。
  */
-export type TuiPresentItem = {
-  id?: string
-  kind: 'image' | 'file' | 'mermaid' | 'markdown' | 'text' | 'html'
-  title?: string
-  caption?: string
-  path?: string
-  url?: string
-  dataUrl?: string
-  mermaid?: string
-  markdown?: string
-  text?: string
-  html?: string
-  filename?: string
-}
-
-export type TuiPresentRequest = {
-  prompt?: string
-  mode?: 'pick_one' | 'pick_many' | 'confirm'
-  allowSkip?: boolean
-  layout?: 'nine' | 'grid' | 'list' | 'row' | 'custom'
-  css?: string
-  html?: string
-  items: TuiPresentItem[]
-}
-
 export type TuiAgentEvent = { sessionId?: string; requestId?: string } & (
   | { type: 'block'; block: TuiStreamBlock }
   | { type: 'state'; state: 'idle' | 'run' | 'done' | 'err' }
@@ -876,56 +828,6 @@ export type TuiWorkflowTemplate = {
   updatedAt: string
   /** Merged from the program's built-ins, not stored in the user's directory. */
   builtin?: boolean
-}
-
-/**
- * A detached shell job, as the host's `TaskRegistry` reports it.
- *
- * Mirrors `tui/src/agent/task-registry.ts` field for field: the panel renders
- * host truth verbatim rather than deriving a parallel story. `sessionId` is
- * absent when the task has no conversation to wake; `wake` records what the
- * host did with the completion (`pending` until the 750 ms batch fires).
- */
-export type TuiTaskStatus = 'running' | 'done' | 'failed' | 'killed' | 'lost'
-
-export type TuiTaskWakeState = 'none' | 'pending' | 'queued' | 'woken' | 'skipped'
-
-export type TuiTaskSummary = {
-  id: string
-  kind: 'shell'
-  sessionId?: string
-  command: string
-  cwd: string
-  pid?: number
-  status: TuiTaskStatus
-  startedAt: string
-  detachedAt?: string
-  endedAt?: string
-  durationMs?: number
-  exitCode: number | null
-  /** The foreground budget expired before the process finished. */
-  timedOut: boolean
-  notify: boolean
-  wake: TuiTaskWakeState
-  wakeReason?: string
-  /** The model (or the user, through the panel) has seen the result. */
-  delivered: boolean
-  bytesOut: number
-  bytesErr: number
-  logTruncated: boolean
-  /** Last 2 KiB of output; enough for a chip, never a substitute for the log. */
-  tailPreview?: string
-  error?: string
-}
-
-export type TuiTaskOutput = {
-  taskId: string
-  stdout: string
-  stderr: string
-  truncated: boolean
-  bytesOut: number
-  bytesErr: number
-  logTruncated: boolean
 }
 
 /**
