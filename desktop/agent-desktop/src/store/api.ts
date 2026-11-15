@@ -23,7 +23,7 @@ import {
   tuiRun,
   tuiSetWorkspace,
   tuiUploadAttachment,
-} from '../agent/tui-bridge'
+} from '../agent/tui-host-api'
 import type { TuiContextStats } from '../agent/tui-types'
 import { messagesFromTuiBlocks } from '../agent/tui-history'
 import { applyHostRunState } from '../agent/tui-run-sync'

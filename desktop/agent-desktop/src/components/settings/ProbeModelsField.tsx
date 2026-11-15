@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { tuiProbeModels } from '../../agent/tui-bridge'
+import { tuiProbeModels } from '../../agent/tui-host-api'
 import type { AuthStrategy, WireFormat } from '../../llm/types'
 
 export function ProbeModelsField({

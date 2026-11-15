@@ -6,13 +6,13 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('./tui-bridge', () => ({
+vi.mock('./tui-host-api', () => ({
   tuiTreeNodes: vi.fn(),
   tuiTreeSnapshot: vi.fn(),
   tuiTreeRestore: vi.fn(),
 }))
 
-import { tuiTreeNodes, tuiTreeSnapshot } from './tui-bridge'
+import { tuiTreeNodes, tuiTreeSnapshot } from './tui-host-api'
 import { loadTree, snapshotTree, treeRows, treeState } from './tree-store'
 import type { TuiTimelineNode } from './tui-types'
 

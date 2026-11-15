@@ -200,8 +200,13 @@ const RULES = [
     ],
     forbid: [
       {
-        path: 'desktop/agent-desktop/src/agent/tui-bridge',
-        message: '组件层用 tui-host-api 的分组入口，不直接依赖 bridge 全量模块',
+        path: 'desktop/agent-desktop/src/agent/tui-host-transport',
+        message: '组件层用 tui-host-api 的分组入口，不直接依赖 transport',
+      },
+      {
+        path: 'desktop/agent-desktop/src/agent/tui-host-api/',
+        allow: ['desktop/agent-desktop/src/agent/tui-host-api/index.ts'],
+        message: '组件层用 tui-host-api 的分组入口，不直接依赖单个域模块',
       },
     ],
     severity: 'warn',

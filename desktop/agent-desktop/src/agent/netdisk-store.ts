@@ -18,7 +18,7 @@ import {
   tuiNetdiskSaveCredentials,
   tuiNetdiskSync,
   tuiNetdiskVerify,
-} from './tui-bridge'
+} from './tui-host-api'
 import type {
   TuiNetdiskPoll,
   TuiNetdiskStatus,

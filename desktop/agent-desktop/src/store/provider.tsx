@@ -25,7 +25,7 @@ import {
   tuiNewSession,
   tuiPatchSessionMeta,
   tuiResume,
-} from '../agent/tui-bridge'
+} from '../agent/tui-host-api'
 import { setHostStatus, whenHostReady } from '../agent/host-status'
 import { pushNotice } from '../lib/app-notice'
 import { dispatchTuiAgentEvent } from '../agent/tui-feed-map'

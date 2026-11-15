@@ -5,7 +5,7 @@ import {
   tuiFetchTools,
   tuiPolishToolGuidance,
   tuiSaveToolGuidance,
-} from '../../agent/tui-bridge'
+} from '../../agent/tui-host-api'
 import type { TuiToolEntry } from '../../agent/tui-types'
 import { BUILTIN_TOOLS, TOOL_CATEGORY_ORDER, categoryLabel } from '../../tools/catalog'
 import type { BuiltinToolEntry } from '../../tools/types'

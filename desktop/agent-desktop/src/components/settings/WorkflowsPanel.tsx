@@ -6,7 +6,7 @@ import {
   tuiFetchWorkflowRuns,
   tuiFetchWorkflowTemplates,
   tuiStartWorkflowRun,
-} from '../../agent/tui-bridge'
+} from '../../agent/tui-host-api'
 import type {
   TuiWorkflowRun,
   TuiWorkflowRunStatus,

@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('./tui-bridge', () => ({
+vi.mock('./tui-host-api', () => ({
   tuiFetchNetdiskStatus: vi.fn(),
   tuiNetdiskSaveCredentials: vi.fn(),
   tuiNetdiskAuthBegin: vi.fn(),
@@ -31,7 +31,7 @@ import {
   tuiNetdiskSaveCredentials,
   tuiNetdiskSync,
   tuiNetdiskVerify,
-} from './tui-bridge'
+} from './tui-host-api'
 import {
   beginNetdiskLogin,
   bindProject,

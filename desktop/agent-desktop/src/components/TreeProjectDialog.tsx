@@ -14,7 +14,7 @@ import {
   tuiSetWorkspace,
   tuiTreeInit,
   tuiUpsertProject,
-} from '../agent/tui-bridge'
+} from '../agent/tui-host-api'
 import { emptySession, makeProject } from '../fixtures'
 import { parseTreeProjectLocation } from '../lib/tree-project'
 import { setLastBrowseDir } from '../shell/pick-directory'

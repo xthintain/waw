@@ -1,4 +1,4 @@
-import { resolveTuiHostBase } from '../agent/tui-bridge'
+import { resolveTuiHostBase } from '../agent/tui-host-transport'
 import { isTauriRuntime } from './isTauri'
 import type { FsEntry } from './fs'
 

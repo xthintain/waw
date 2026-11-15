@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { getHostStatus, subscribeHostStatus } from './host-status'
-import { restartTuiHost } from './tui-bridge'
+import { restartTuiHost } from './tui-host-api'
 import { isTauriRuntime } from '../shell/isTauri'
 
 const PHASE_TEXT = {

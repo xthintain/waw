@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { tuiUpsertProject } from '../agent/tui-bridge'
+import { tuiUpsertProject } from '../agent/tui-host-api'
 import { emptySession, makeProject } from '../fixtures'
 import { ModelPickerDialog } from '../main/ModelPicker'
 import { setLastBrowseDir } from '../shell/pick-directory'

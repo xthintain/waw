@@ -6,7 +6,7 @@ import {
   tuiNewSession,
   tuiPatchSessionMeta,
   tuiUpsertProject,
-} from '../agent/tui-bridge'
+} from '../agent/tui-host-api'
 import { emptySession } from '../fixtures'
 import { confirmRequest, promptRequest } from '../lib/dialog-request'
 import { getLlmHub } from '../llm/store'

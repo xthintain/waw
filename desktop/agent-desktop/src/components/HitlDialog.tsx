@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { tuiRespond } from '../agent/tui-bridge'
+import { tuiRespond } from '../agent/tui-host-api'
 import { clearPendingHitl, getPendingHitl, subscribeHitl } from '../agent/hitl-store'
 import { MarkdownBody } from '../main/MarkdownBody'
 import { PresentGallery } from './PresentGallery'

@@ -8,7 +8,7 @@ import {
   subscribeGoals,
 } from '../slash/goal-store'
 import { sessionOwnsRun, useDesktop } from '../store'
-import { tuiGoalControl, type TuiGoalAction } from '../agent/tui-bridge'
+import { tuiGoalControl, type TuiGoalAction } from '../agent/tui-host-api'
 
 /**
  * Web's GoalStatusBar, plus the capsule buttons the TUI host can act on.

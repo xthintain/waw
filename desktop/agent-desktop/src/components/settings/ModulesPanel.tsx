@@ -4,7 +4,7 @@ import {
   probeTuiHost,
   tuiFetchModules,
   tuiSetModule,
-} from '../../agent/tui-bridge'
+} from '../../agent/tui-host-api'
 import type { TuiModuleRow, TuiModulesView } from '../../agent/tui-types'
 
 export function ModulesPanel() {

@@ -21,7 +21,7 @@ import {
   tuiCancelParallel,
   tuiFetchHistory,
   tuiRemoveParallel,
-} from '../agent/tui-bridge'
+} from '../agent/tui-host-api'
 import { messagesFromTuiBlocks } from '../agent/tui-history'
 import type { ChatMessage } from '../types'
 

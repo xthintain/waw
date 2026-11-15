@@ -26,7 +26,7 @@ import {
   subscribeSidePane,
   type SidePaneItem,
 } from '../agent/side-pane-store'
-import { isTuiHostConnected, tuiCancelWorkflowRun } from '../agent/tui-bridge'
+import { isTuiHostConnected, tuiCancelWorkflowRun } from '../agent/tui-host-api'
 import type {
   TuiReport,
   TuiReportStepState,

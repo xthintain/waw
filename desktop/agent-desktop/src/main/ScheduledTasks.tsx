@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { isTuiHostConnected, probeTuiHost, tuiFetchSchedules } from '../agent/tui-bridge'
+import { isTuiHostConnected, probeTuiHost, tuiFetchSchedules } from '../agent/tui-host-api'
 import type { TuiSchedulerJob } from '../agent/tui-types'
 import { formatCountdown, formatScheduleAt, repeatLabel } from '../lib/schedule-format'
 import { useDesktop } from '../store'

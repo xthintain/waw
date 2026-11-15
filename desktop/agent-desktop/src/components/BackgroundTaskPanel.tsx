@@ -17,7 +17,7 @@ import {
   taskPanelScope,
   taskPanelSelected,
 } from '../agent/task-panel-store'
-import { tuiFetchTaskOutput, tuiKillTask } from '../agent/tui-bridge'
+import { tuiFetchTaskOutput, tuiKillTask } from '../agent/tui-host-api'
 import type { TuiTaskOutput, TuiTaskSummary } from '../agent/tui-types'
 import {
   commandLine,

@@ -6,7 +6,7 @@
  * empty (or fixture-filled) app with no explanation, and a host that never
  * comes up leaves it that way indefinitely.
  */
-import { getTuiHostBase } from './tui-bridge'
+import { getTuiHostBase } from './tui-host-api'
 
 export type HostPhase = 'starting' | 'connected' | 'unavailable' | 'restarting'
 

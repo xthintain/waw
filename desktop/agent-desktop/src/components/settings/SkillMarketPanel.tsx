@@ -7,7 +7,7 @@
  * subdirectory will be installed — `plugin::install` alone would guess.
  */
 import { useEffect, useState } from 'react'
-import { tuiInstallSkill, tuiResolveSkill, tuiSearchSkillMarket } from '../../agent/tui-bridge'
+import { tuiInstallSkill, tuiResolveSkill, tuiSearchSkillMarket } from '../../agent/tui-host-api'
 import type { TuiMarketSource, TuiSkillMarketHit, TuiSkillPreview } from '../../agent/tui-types'
 import {
   canInstall,

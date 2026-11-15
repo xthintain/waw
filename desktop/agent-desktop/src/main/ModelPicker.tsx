@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { tuiFetchLlm } from '../agent/tui-bridge'
+import { tuiFetchLlm } from '../agent/tui-host-api'
 import { getHostLlm, subscribeHostLlm } from '../agent/tui-llm-sync'
 import { activateModel, useLlmHub } from '../llm/store'
 import { setSessionModel } from '../llm/session-models'

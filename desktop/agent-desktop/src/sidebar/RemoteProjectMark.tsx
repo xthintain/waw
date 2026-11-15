@@ -8,7 +8,7 @@
  * row is what asks; a collapsed row never contacts the remote host.
  */
 import { useEffect } from 'react'
-import { isTuiHostConnected } from '../agent/tui-bridge'
+import { isTuiHostConnected } from '../agent/tui-host-api'
 import { RemoteIcon } from './RemoteIcon'
 import { remoteMarkTitle } from './remote-status-core'
 import { ensureRemoteStatusSync, requestRemoteProbe, useRemoteDot } from './remote-status'

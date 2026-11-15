@@ -450,7 +450,7 @@ export default async function remoteAgent(api) {
       }
       // 只登记项目。工作区在每个会话发送时按 sessionId 绑定（store/api.ts），
       // 这里再写一次全局会越过会话边界。
-      const [{ tuiUpsertProject }] = await Promise.all([import('../agent/tui-bridge')])
+      const [{ tuiUpsertProject }] = await Promise.all([import('../agent/tui-host-api')])
       await tuiUpsertProject(project)
       window.dispatchEvent(new CustomEvent('waw-desktop-project', { detail: project }))
     }

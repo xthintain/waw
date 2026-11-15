@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { tuiSetWorkspace, tuiUpsertProject } from '../agent/tui-bridge'
+import { tuiSetWorkspace, tuiUpsertProject } from '../agent/tui-host-api'
 import {
   applyHostToProfile,
   ensureSshDiscover,

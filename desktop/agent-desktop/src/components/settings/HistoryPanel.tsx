@@ -5,7 +5,7 @@ import {
   probeTuiHost,
   tuiFetchSessions,
   tuiResume,
-} from '../../agent/tui-bridge'
+} from '../../agent/tui-host-api'
 import type { TuiSessionMeta } from '../../agent/tui-types'
 import { emptySession } from '../../fixtures'
 import { useDesktop } from '../../store'

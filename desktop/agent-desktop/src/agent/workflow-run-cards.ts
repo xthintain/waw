@@ -11,7 +11,7 @@
  * The tool's result JSON is the fallback: it is the run summary as submitted,
  * which is enough for a card opened by a client that joined late.
  */
-import { tuiFetchWorkflowRuns } from './tui-bridge'
+import { tuiFetchWorkflowRuns } from './tui-host-api'
 import type { TuiWorkflowRun } from './tui-types'
 
 /** A burst of node frames becomes one request; the first one is the schedule. */

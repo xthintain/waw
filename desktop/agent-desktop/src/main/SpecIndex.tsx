@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { tuiFetchSpecIndex, tuiReadSpec } from '../agent/tui-bridge'
+import { tuiFetchSpecIndex, tuiReadSpec } from '../agent/tui-host-api'
 import type { TuiSpecArtifact, TuiSpecFeature, TuiSpecSummary } from '../agent/tui-types'
 import { useDesktop } from '../store'
 

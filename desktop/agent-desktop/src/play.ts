@@ -1,5 +1,5 @@
 import type { Dispatch } from 'react'
-import type { Action } from './store'
+import type { Action } from './store/actions'
 import type { Step } from './types'
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

@@ -7,7 +7,7 @@ import {
   tuiPolishBuiltinSkill,
   tuiRestoreBuiltinSkill,
   tuiSaveBuiltinSkill,
-} from '../../agent/tui-bridge'
+} from '../../agent/tui-host-api'
 import type { TuiBuiltinSkillDetail, TuiBuiltinSkillRow } from '../../agent/tui-types'
 import {
   canPolishSkill,

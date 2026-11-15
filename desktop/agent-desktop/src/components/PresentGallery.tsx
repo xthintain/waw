@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildPresentAnswer, presentItemId, type PresentAction } from '../agent/present-answer'
 import { buildPresentSrcdoc, type TuiPresentCardView } from '../agent/present-sandbox'
 import { clearPendingHitl, type PendingHitl } from '../agent/hitl-store'
-import { resolveTuiHostBase, tuiRespond } from '../agent/tui-bridge'
+import { resolveTuiHostBase, tuiRespond } from '../agent/tui-host-api'
 
 export function PresentGallery({ pending }: { pending: PendingHitl }) {
   const request = pending.present

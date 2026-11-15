@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TuiWorkflowRun } from './tui-types'
 
-vi.mock('./tui-bridge', () => ({ tuiFetchWorkflowRuns: vi.fn() }))
+vi.mock('./tui-host-api', () => ({ tuiFetchWorkflowRuns: vi.fn() }))
 
-import { tuiFetchWorkflowRuns } from './tui-bridge'
+import { tuiFetchWorkflowRuns } from './tui-host-api'
 import {
   clearWorkflowRunCards,
   getWorkflowRunCardsVersion,

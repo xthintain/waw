@@ -31,7 +31,7 @@ import {
   tuiFetchPluginFiles,
   tuiPluginControl,
   type TuiPluginFileRow,
-} from '../../agent/tui-bridge'
+} from '../../agent/tui-host-api'
 
 let control: PluginControl | null = null
 let entries: PluginEntry[] = []

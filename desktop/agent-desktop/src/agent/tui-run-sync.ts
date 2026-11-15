@@ -12,9 +12,10 @@
  * disagree about what "Running" means.
  */
 import type { Dispatch } from 'react'
-import type { Action } from '../store'
+import type { Action } from '../store/actions'
 import type { TuiSessionRunState } from './tui-types'
-import { dispatchTuiAgentEvent, type TuiFeedCtx } from './tui-feed-map'
+import type { TuiFeedCtx } from './feed-types'
+import { dispatchTuiAgentEvent } from './tui-feed-map'
 
 /**
  * Apply the host's view of a conversation's run.

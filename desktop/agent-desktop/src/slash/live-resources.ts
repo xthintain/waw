@@ -10,7 +10,7 @@
  * A skill book is keyed by its ID, not its display name: the prompt index and
  * `skill::read { id }` both speak the id, so that is what `$` must match too.
  */
-import type { TuiPluginFileRow } from '../agent/tui-bridge'
+import type { TuiPluginFileRow } from '../agent/tui-host-api'
 import type { TuiServerRow } from '../agent/tui-types'
 import type { SlashResourceItem } from './types'
 

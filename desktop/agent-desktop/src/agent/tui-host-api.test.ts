@@ -5,7 +5,7 @@ import {
   subscribeTuiHost,
   tuiTreeInit,
   tuiUpsertProject,
-} from './tui-bridge'
+} from './tui-host-api'
 import type { TuiAgentEvent } from './tui-types'
 
 /**
@@ -55,7 +55,7 @@ afterEach(() => {
   ;(globalThis as { EventSource?: unknown }).EventSource = realEventSource
 })
 
-describe('tui-bridge — host instance changes', () => {
+describe('tui-host transport — host instance changes', () => {
   it('announces a new host once, so the store can retire dead runs', () => {
     const seen: TuiAgentEvent[] = []
     const off = subscribeTuiHost({ onEvent: (event) => seen.push(event) })
@@ -93,7 +93,7 @@ describe('tui-bridge — host instance changes', () => {
   })
 })
 
-describe('tui-bridge — engineering tree init', () => {
+describe('tui-host api — engineering tree init', () => {
   const realFetch = globalThis.fetch
 
   function capture(response: unknown, status = 200) {

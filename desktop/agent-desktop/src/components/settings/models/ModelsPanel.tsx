@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { tuiProbeModels } from '../../../agent/tui-bridge'
+import { tuiProbeModels } from '../../../agent/tui-host-api'
 import { confirmRequest } from '../../../lib/dialog-request'
 import { formatTokens } from '../../../llm/format'
 import { PROVIDER_PRESETS, sortPresetsForCatalog, wireLabel } from '../../../llm/presets'

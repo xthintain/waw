@@ -11,7 +11,7 @@
  * Failures are deliberately quiet: no host means browser mode, and the cached
  * copy still works. Callers decide whether a miss matters.
  */
-import { getTuiHostBase } from '../agent/tui-bridge'
+import { getTuiHostBase } from '../agent/tui-host-api'
 
 const STATE_TIMEOUT_MS = 4_000
 

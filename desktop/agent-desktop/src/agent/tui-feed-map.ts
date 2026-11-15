@@ -1,7 +1,8 @@
 import type { Dispatch } from 'react'
 import type { SessionGoal, SessionPlan } from '@waw/shared-types'
-import type { Action } from '../store'
+import type { Action } from '../store/actions'
 import type { TuiAgentEvent, TuiStreamBlock } from './tui-types'
+import type { PendingTool, TuiFeedCtx } from './feed-types'
 import { isSwitchNote } from './meta-notes'
 import { clearPendingHitl, setPendingHitl } from './hitl-store'
 import { appendStreamText, appendStreamThinking, takeStream } from './stream-store'
@@ -58,7 +59,8 @@ export function resetTuiFeedMapSeq(): void {
   toolSeq = 0
 }
 
-export type PendingTool = { id: string; name: string; callId?: string }
+/** Feed 纯类型移到了 ./feed-types（解环）；这里保留原导出面。 */
+export type { PendingTool, TuiFeedCtx } from './feed-types'
 
 /** TUI open labels → 对齐 web 的阶段文案 */
 function phaseLabel(raw: string | undefined, fallback: string): string {
@@ -67,19 +69,6 @@ function phaseLabel(raw: string | undefined, fallback: string): string {
   if (s === 'think' || s === 'thinking' || s === 'reason') return '思考中'
   if (s === 'tool' || s === 'tools') return '调用工具'
   return raw!.trim()
-}
-
-export type TuiFeedCtx = {
-  /** The session the user is looking at right now. */
-  sessionId: string
-  /** In-flight tools for the active session (tests and single-session callers). */
-  pendingTools: PendingTool[]
-  /**
-   * Per-session in-flight tools. A run keeps emitting after the user switches
-   * conversations; pairing run→done must happen inside the run's own session,
-   * never against whatever session happens to be active.
-   */
-  pendingBySession?: Map<string, PendingTool[]>
 }
 
 function pendingFor(ctx: TuiFeedCtx, sessionId: string): PendingTool[] {

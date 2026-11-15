@@ -1,7 +1,7 @@
 import type { PluginFactory, PluginSource } from './loader'
 import { PLUGIN_SUFFIX } from './loader'
 import { PLUGIN_API_CONTRACT } from './api'
-import { getTuiHostBase } from '../../agent/tui-bridge'
+import { getTuiHostBase } from '../../agent/tui-host-api'
 import { pushNotice } from '../../lib/app-notice'
 
 /**

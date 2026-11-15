@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { tuiFetchPermissions, tuiSavePermissions } from '../../agent/tui-bridge'
+import { tuiFetchPermissions, tuiSavePermissions } from '../../agent/tui-host-api'
 
 function linesOf(text: string): string[] {
   return text

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { subscribeTuiHost } from '../agent/tui-bridge'
+import { subscribeTuiHost } from '../agent/tui-host-api'
 import { syncActiveReasoningToHost } from '../agent/tui-llm-sync'
 import {
   REASONING_EFFORT_LABELS,

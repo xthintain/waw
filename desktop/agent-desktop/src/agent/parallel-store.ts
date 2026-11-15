@@ -12,7 +12,7 @@
  */
 import type { TuiStreamBlock } from './tui-types'
 import type { ParallelTask } from './parallel-types'
-import { tuiFetchParallel } from './tui-bridge'
+import { tuiFetchParallel } from './tui-host-api'
 
 type Snapshot = {
   /** Version counter; components subscribe to this and read the getters. */

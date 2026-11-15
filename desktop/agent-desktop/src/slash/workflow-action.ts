@@ -17,7 +17,7 @@ import {
   tuiFetchWorkflowTemplates,
   tuiSaveWorkflowTemplate,
   tuiStartWorkflowRun,
-} from '../agent/tui-bridge'
+} from '../agent/tui-host-api'
 import type { TuiWorkflowRun, TuiWorkflowRunStatus } from '../agent/tui-types'
 import { isTerminalWorkflowStatus } from '../agent/workflow-run-store'
 import { workflowUsageMessage } from './instructions'

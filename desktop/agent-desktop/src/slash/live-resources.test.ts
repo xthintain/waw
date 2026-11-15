@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { hostSlashResources } from './live-resources'
-import type { TuiPluginFileRow } from '../agent/tui-bridge'
+import type { TuiPluginFileRow } from '../agent/tui-host-api'
 import type { TuiServerRow } from '../agent/tui-types'
 
 function server(over: Partial<TuiServerRow>): TuiServerRow {

@@ -15,7 +15,7 @@ import {
   tuiApplyLlm,
   tuiFetchLlm,
   tuiSetReasoning,
-} from './tui-bridge'
+} from './tui-host-api'
 import type { TuiRunTarget } from './tui-types'
 
 /** cc-switch serves this prefix only on Anthropic Messages. Desktop cannot import llm-compat. */

@@ -15,7 +15,7 @@
  * host (`GET /tasks/output`), fetched when a panel actually shows it.
  */
 import type { TuiTaskStatus, TuiTaskSummary } from './tui-types'
-import { tuiFetchTasks } from './tui-bridge'
+import { tuiFetchTasks } from './tui-host-api'
 
 const TERMINAL: ReadonlySet<TuiTaskStatus> = new Set<TuiTaskStatus>([
   'done',
@@ -131,7 +131,8 @@ export function allTasks(): TuiTaskSummary[] {
 
 export function runningTasks(sessionId?: string): TuiTaskSummary[] {
   return allTasks().filter(
-    (task) => task.status === 'running' && (sessionId === undefined || task.sessionId === sessionId),
+    (task) =>
+      task.status === 'running' && (sessionId === undefined || task.sessionId === sessionId),
   )
 }
 

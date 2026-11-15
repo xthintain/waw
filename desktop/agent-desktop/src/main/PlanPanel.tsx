@@ -6,7 +6,7 @@ import {
   tuiPlanSetStatus,
   tuiPlanUpdateTodo,
   type TuiPlanMutationResult,
-} from '../agent/tui-bridge'
+} from '../agent/tui-host-api'
 import {
   canAddChild,
   isClosed,

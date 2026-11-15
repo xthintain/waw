@@ -14,7 +14,7 @@ import {
   parallelSnapshot,
   subscribeParallel,
 } from '../agent/parallel-store'
-import { isTuiHostConnected, tuiSeenParallel } from '../agent/tui-bridge'
+import { isTuiHostConnected, tuiSeenParallel } from '../agent/tui-host-api'
 import { useDesktop } from '../store'
 
 const STATUS_LABEL: Record<string, string> = {

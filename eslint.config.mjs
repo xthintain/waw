@@ -483,8 +483,12 @@ export default tseslint.config(
           message: '桌面壳只经 TUI host 协议访问运行时。',
         },
         {
-          group: ['**/agent/tui-bridge', '**/agent/tui-bridge/*'],
-          message: '组件层用 tui-host-api 的分组入口，不直接依赖 bridge 全量模块（P6）。',
+          group: [
+            '**/agent/tui-host-transport',
+            '**/agent/tui-host-api/*',
+            '!**/agent/tui-host-api/index',
+          ],
+          message: '组件层用 tui-host-api 的分组入口，不直接依赖 transport 或单个域模块（P6）。',
         },
       ]),
     },

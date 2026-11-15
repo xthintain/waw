@@ -10,7 +10,7 @@
  * compares by identity.
  */
 import { useSyncExternalStore } from 'react'
-import { getTuiHostBase, isTuiHostConnected, subscribeTuiHost } from '../agent/tui-bridge'
+import { getTuiHostBase, isTuiHostConnected, subscribeTuiHost } from '../agent/tui-host-api'
 import {
   canonicalRemoteLocation,
   parseRemoteAgentEvent,

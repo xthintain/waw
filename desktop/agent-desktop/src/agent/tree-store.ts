@@ -10,7 +10,7 @@
  * State is per project, because the same host serves every project and a slow
  * list for one must not blank another.
  */
-import { tuiTreeNodes, tuiTreeRestore, tuiTreeSnapshot } from './tui-bridge'
+import { tuiTreeNodes, tuiTreeRestore, tuiTreeSnapshot } from './tui-host-api'
 import type { TuiTimelineNode } from './tui-types'
 
 export type TreeState = {

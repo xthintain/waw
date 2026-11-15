@@ -5,7 +5,7 @@ import {
   tuiCancelWorkflowRun,
   tuiFetchWorkflowRuns,
   tuiFetchWorkflowTemplates,
-} from '../agent/tui-bridge'
+} from '../agent/tui-host-api'
 import type { TuiWorkflowRun, TuiWorkflowTemplate } from '../agent/tui-types'
 import { WORKFLOW_STATUS_LABEL as STATUS_LABEL } from '../lib/workflow-format'
 import {

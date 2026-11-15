@@ -18,7 +18,7 @@ import {
   tuiFetchSchedules,
   tuiFetchWorkflowRuns,
   tuiFetchWorkflowTemplates,
-} from './tui-bridge'
+} from './tui-host-api'
 import type { TuiReport, TuiSchedulerJob, TuiWorkflowRun } from './tui-types'
 import { sessionReports } from './report-store'
 import { subscribeWorkflowRuns } from './workflow-run-store'
