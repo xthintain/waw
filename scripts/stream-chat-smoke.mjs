@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 /**
- * 流式对话冒烟：WS run → 校验 run_started / 多段 token / done / run_timing
- * 用法: node scripts/stream-chat-smoke.mjs
+ * 流式对话冒烟：WS run → 校验 run_started / token / done / run_timing
+ *
+ * agent-service 默认不直播正文（`streamContent` opt-in 关闭）：一轮的最终正文
+ * 会挂起到回合结束再作为一条 token 帧下发，工具轮前的规划句则收进 thinking。
+ * 因此「分片数 > 1」不是本链路的契约，这里只要求至少一帧正文并完整收尾；
+ * 分片数、TTFT 与跨度仍作为指标打印，用于观察上游是否真的逐块产出。
  */
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -182,8 +186,8 @@ async function main() {
   console.log(`   总字符: ${r.text.length}`)
   console.log(`   事件序列: ${r.eventTypes.join(' → ')}`)
 
-  if (r.chunkCount < 2) {
-    throw new Error(`流式分片过少 (${r.chunkCount})，可能未走 stream`)
+  if (r.chunkCount < 1) {
+    throw new Error('没有收到任何 token 帧（正文未下发）')
   }
   if (!r.text.trim()) {
     throw new Error('回复为空')

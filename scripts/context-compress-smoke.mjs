@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 /**
  * 上下文自动压缩冒烟：调低 DeepSeek compressThreshold → 灌入长历史 → WS run → 校验 context_stats.compressed
+ *
+ * 模型压缩是异步的：达阈值的那一轮只看到 `compressing=true`，摘要要到下一次 run
+ * 开头才套用。没压缩过的会话需要两轮，脚本按需自动补第二轮。
  * 用法: node scripts/context-compress-smoke.mjs
  */
 import { readFileSync } from 'node:fs'
@@ -133,6 +136,7 @@ function runWithCompressionCheck(token, modelId) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`${WS_BASE}?token=${encodeURIComponent(token)}`)
     let contextStats = null
+    let sawCompressing = false
     let done = false
     const timer = setTimeout(() => {
       ws.close()
@@ -163,13 +167,14 @@ function runWithCompressionCheck(token, modelId) {
       }
       if (event.type === 'context_stats') {
         contextStats = event
+        if (event.compressing) sawCompressing = true
         console.log('   context_stats:', JSON.stringify(event))
       }
       if (event.type === 'done') {
         done = true
         clearTimeout(timer)
         ws.close()
-        resolve({ contextStats, done })
+        resolve({ contextStats, sawCompressing, done })
       }
       if (event.type === 'error') {
         clearTimeout(timer)
@@ -202,13 +207,27 @@ async function main() {
     throw new Error(`seed too small: ${est} <= threshold ${TEST_COMPRESS_THRESHOLD}`)
   }
 
-  console.log('4. WS run，等待 context_stats…')
-  const { contextStats } = await runWithCompressionCheck(token, MODEL_ID)
-  if (!contextStats) throw new Error('no context_stats event received')
+  console.log('4. 第一轮 WS run（达阈值时启动后台摘要）…')
+  const first = await runWithCompressionCheck(token, MODEL_ID)
+  if (!first.contextStats) throw new Error('no context_stats event received')
+  let contextStats = first.contextStats
   if (!contextStats.compressed) {
-    throw new Error(
-      `compression NOT triggered (used=${contextStats.usedTokens} threshold=${contextStats.thresholdTokens})`,
-    )
+    if (!first.sawCompressing) {
+      throw new Error(
+        `compression NOT triggered (used=${contextStats.usedTokens} threshold=${contextStats.thresholdTokens})`,
+      )
+    }
+    // 摘要由后台任务生成，下一次 run 开始时才套用到 history（异步压缩的设计）。
+    console.log('   已看到 compressing=true，摘要将在下一轮应用')
+    console.log('5. 第二轮 WS run（校验摘要生效）…')
+    const second = await runWithCompressionCheck(token, MODEL_ID)
+    if (!second.contextStats) throw new Error('no context_stats event in second run')
+    contextStats = second.contextStats
+    if (!contextStats.compressed) {
+      throw new Error(
+        `summary NOT applied on next run (used=${contextStats.usedTokens} threshold=${contextStats.thresholdTokens})`,
+      )
+    }
   }
 
   console.log('PASS: 自动压缩已触发')

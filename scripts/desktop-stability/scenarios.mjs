@@ -199,6 +199,9 @@ async function interrupt() {
     15000,
     fromA,
   )
+  // Measure the cancel latency at the moment the frame lands — reading the clock
+  // in the returned object would also count the sleep and the next turn below.
+  const cancelToEndA = Date.now() - cancelA
   const framesA = events.frames.slice(fromA)
   await sleep(900)
   const fileA = readSession(sidA)
@@ -221,13 +224,14 @@ async function interrupt() {
     15000,
     fromB,
   )
+  const cancelToEndB = Date.now() - cancelB
   const framesB = events.frames.slice(fromB)
   const afterB = await runTurn(events, sidB, '[[T:7]] after abort', { timeoutMs: 30000 })
   events.close()
   return {
     stream: {
       runningBeforeCancel: runningA.body?.run?.status,
-      cancelToEndMs: Date.now() - cancelA,
+      cancelToEndMs: cancelToEndA,
       outcome: endA.event.outcome,
       interrupted: framesA.find((f) => f.event.type === 'interrupted')?.event?.reason,
       partialChars: textOf(framesA).length,
@@ -239,7 +243,7 @@ async function interrupt() {
     blocked: {
       runningBeforeCancel: runningB.body?.run?.status,
       blockingSeen: framesB.some((f) => f.event.type === 'context_stats' && f.event.blocking),
-      cancelToEndMs: Date.now() - cancelB,
+      cancelToEndMs: cancelToEndB,
       outcome: endB.event.outcome,
       interrupted: framesB.find((f) => f.event.type === 'interrupted')?.event?.reason,
       blockingCleared: framesB.some(
