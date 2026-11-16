@@ -155,12 +155,7 @@ function requireCleanTree() {
 function tagCurrent() {
   const version = readJson('desktop/agent-desktop/package.json').version
   const name = `v${version}`
-  try {
-    git(['rev-parse', '--verify', `refs/tags/${name}`])
-    throw new Error(`tag ${name} already exists`)
-  } catch (err) {
-    if (!String(err.message ?? err).includes('Needed a single revision')) throw err
-  }
+  if (git(['tag', '--list', name])) throw new Error(`tag ${name} already exists`)
   git(['tag', '-a', name, '-m', `WAW ${version}`])
   return name
 }
