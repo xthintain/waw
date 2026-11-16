@@ -64,6 +64,7 @@ cmd::scheduler { action: 'list' }
 
 - 先校验再运行；校验失败不要强行 run。
 - 模板是可复用资产：命名与说明写清输入/输出，避免下次重猜。
+- **`run` / `explore` / `fill_run` 返回的是提交快照（`status: queued`），执行在宿主后台继续**——不要据此判断成败，也不要去找 `runs/*.jsonl`（run 只在宿主内存）。用 `workflow::get_run`（runId 省略=本会话最新）读终态、节点进度与 outputs，或 `workflow::list_runs` 先列 id。
 - run 的状态与产物是验收证据；失败时读节点级错误，不要只看总状态。
 
 ## 六、浏览器与图像（G1）

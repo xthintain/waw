@@ -32,8 +32,31 @@ export const WORKFLOW_TOOL_NAMES = [
   'workflow::run',
   'workflow::explore',
   'workflow::fill_run',
+  'workflow::get_run',
+  'workflow::list_runs',
   'workflow::build_link',
 ] as const
+
+/**
+ * What `workflow::run` returns is the SUBMISSION snapshot (`status: queued`),
+ * not the run's current state — execution continues in the background. Say so
+ * in the result, because a model that reads `queued` as final will conclude the
+ * engine never started.
+ */
+const RUN_FOLLOW_UP =
+  '已提交，执行在宿主后台继续；status=queued 只是提交快照。用 workflow::get_run 查状态/进度/outputs（runId 省略=本会话最新；未加载时先 tool::load）。'
+
+/** Keep a long report from flooding one tool result. */
+function clipOutputs(outputs: Record<string, unknown>, max = 8_000): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(outputs)) {
+    out[key] =
+      typeof value === 'string' && value.length > max
+        ? `${value.slice(0, max)}\n…[已截断 ${value.length - max} 字符]`
+        : value
+  }
+  return out
+}
 
 export interface WorkflowToolDeps {
   host: BundledHost
@@ -476,7 +499,7 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
         // workflow page to click from yet, so this is the only honest moment
         // `fill_run` can rely on.
         if (templateId) bindings.set(sessionId, templateId)
-        return jsonResult(summary)
+        return jsonResult({ ...summary, hint: RUN_FOLLOW_UP })
       } catch (e) {
         return textResult(e instanceof Error ? e.message : String(e), true)
       }
@@ -545,7 +568,7 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
           },
         })
         bindings.set(sessionId, templateId)
-        return jsonResult({ ok: true, templateId, run: summary })
+        return jsonResult({ ok: true, templateId, run: { ...summary, hint: RUN_FOLLOW_UP } })
       } catch (e) {
         return textResult(e instanceof Error ? e.message : String(e), true)
       }
@@ -604,10 +627,104 @@ export function registerWorkflowTools(deps: WorkflowToolDeps): void {
           templateName: template.name,
           appliedFills: fills,
           availableSlots: slots.map((s) => s.key),
+          hint: RUN_FOLLOW_UP,
         })
       } catch (e) {
         return textResult(e instanceof Error ? e.message : String(e), true)
       }
+    },
+  )
+
+  // Runs are the one thing a caller cannot observe from the submission result:
+  // `workflow::run` deliberately returns the queued snapshot, so these two read
+  // the live record back. Without them the only status surface is the desktop
+  // pane, which the model cannot see.
+  register(
+    def({
+      name: 'workflow::get_run',
+      usage:
+        'workflow::run 返回的是提交快照（status=queued），执行在后台继续；用它查终态、进度、节点与 outputs。runId 省略=本会话最新 Run。',
+      description:
+        '读取本会话某个工作流 Run 的当前状态、进度、节点与输出。runId 省略时返回本会话最新一次 Run；run 只存在宿主内存，宿主重启后不再可查。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          runId: { type: 'string', description: '可选：Run id；省略=本会话最新一次' },
+          includeOutputs: {
+            type: 'boolean',
+            description: '默认 true；false 时只返回状态与进度（outputs 正文可能很长）',
+          },
+        },
+      },
+    }),
+    async (args, ctx) => {
+      const sessionId = String(ctx.sessionId ?? '').trim()
+      if (!sessionId) {
+        return textResult('workflow::get_run requires sessionId in tool context', true)
+      }
+      const runId = String(args.runId ?? '').trim()
+      const run = runId ? runs.get(runId) : runs.list(sessionId)[0]
+      if (!run) {
+        return textResult(
+          runId
+            ? `run not found: ${runId}（run 只存在宿主内存，重启后不可查）`
+            : '本会话还没有工作流 Run',
+          true,
+        )
+      }
+      // A run belongs to one conversation; another session's id must not leak
+      // its outputs just because the caller guessed a valid runId.
+      if (run.sessionId !== sessionId) {
+        return textResult(`run ${run.id} belongs to another session`, true)
+      }
+      const includeOutputs = args.includeOutputs !== false
+      const { outputs, ...rest } = run
+      return jsonResult({
+        ...rest,
+        ...(includeOutputs && outputs ? { outputs: clipOutputs(outputs) } : {}),
+        hint:
+          run.status === 'queued' || run.status === 'running'
+            ? '仍在执行，稍后再查。'
+            : '已到终态。',
+      })
+    },
+  )
+
+  register(
+    def({
+      name: 'workflow::list_runs',
+      usage:
+        '不确定 runId 时先列本会话的 Run（新的在前），再用 workflow::get_run 取详情；outputs 不在这里返回。',
+      description:
+        '列出本会话的工作流 Run：id、label/templateId、状态、进度、创建/结束时间与错误。新的在前。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          limit: { type: 'number', description: '最多返回几条，默认 10，上限 50' },
+        },
+      },
+    }),
+    async (args, ctx) => {
+      const sessionId = String(ctx.sessionId ?? '').trim()
+      if (!sessionId) {
+        return textResult('workflow::list_runs requires sessionId in tool context', true)
+      }
+      const limit = Math.min(50, Math.max(1, Math.floor(Number(args.limit) || 10)))
+      const all = runs.list(sessionId)
+      return jsonResult({
+        total: all.length,
+        runs: all.slice(0, limit).map((run) => ({
+          id: run.id,
+          status: run.status,
+          ...(run.label ? { label: run.label } : {}),
+          ...(run.templateId ? { templateId: run.templateId } : {}),
+          ...(run.progress ? { progress: run.progress } : {}),
+          createdAt: run.createdAt,
+          ...(run.endedAt ? { endedAt: run.endedAt } : {}),
+          ...(run.error ? { error: run.error } : {}),
+        })),
+        hint: '用 workflow::get_run 取某条 run 的节点与 outputs。',
+      })
     },
   )
 

@@ -278,4 +278,113 @@ describe('workflow tools', () => {
     expect(noSession.isError).toBe(true)
     expect(noSession.content[0]!.text).toContain('sessionId')
   })
+
+  // The submission snapshot says `queued` forever; these two are the only way
+  // a caller learns the run finished (and the only fix for a model concluding
+  // the engine never started).
+  it('tells the caller that run returned a submission snapshot', async () => {
+    const summary = json(await h.call('workflow::run', { prompt: graph }, 's1')) as {
+      id: string
+      hint: string
+    }
+    expect(summary.hint).toContain('workflow::get_run')
+    await settled(h, summary.id)
+  })
+
+  it('reads a settled run back, with outputs', async () => {
+    const summary = json(await h.call('workflow::run', { prompt: graph }, 's1')) as { id: string }
+    await settled(h, summary.id)
+
+    const run = json(await h.call('workflow::get_run', { runId: summary.id }, 's1')) as {
+      id: string
+      status: string
+      outputs: Record<string, unknown>
+      progress: { done: number; total: number }
+      nodes: { id: string; status: string }[]
+      hint: string
+    }
+    expect(run.id).toBe(summary.id)
+    expect(run.status).toBe('completed')
+    expect(run.outputs).toEqual({ out: 'hello' })
+    expect(run.progress).toEqual({ done: 2, total: 2 })
+    expect(run.nodes.every((n) => n.status === 'completed')).toBe(true)
+    expect(run.hint).toContain('终态')
+  })
+
+  it('defaults get_run to the session’s latest run and scopes by session', async () => {
+    const first = json(await h.call('workflow::run', { prompt: graph }, 's1')) as { id: string }
+    await settled(h, first.id)
+    const second = json(await h.call('workflow::run', { prompt: graph }, 's1')) as { id: string }
+    await settled(h, second.id)
+
+    const latest = json(await h.call('workflow::get_run', {}, 's1')) as { id: string }
+    expect(latest.id).toBe(second.id)
+
+    const other = (await h.call('workflow::get_run', { runId: first.id }, 's2')) as ToolText
+    expect(other.isError).toBe(true)
+    expect(other.content[0]!.text).toContain('another session')
+
+    const none = (await h.call('workflow::get_run', {}, 's2')) as ToolText
+    expect(none.isError).toBe(true)
+    expect(none.content[0]!.text).toContain('还没有工作流 Run')
+  })
+
+  it('errors on an unknown runId', async () => {
+    const missing = (await h.call('workflow::get_run', { runId: 'nope' }, 's1')) as ToolText
+    expect(missing.isError).toBe(true)
+    expect(missing.content[0]!.text).toContain('run not found')
+  })
+
+  it('omits outputs when includeOutputs is false', async () => {
+    const summary = json(await h.call('workflow::run', { prompt: graph }, 's1')) as { id: string }
+    await settled(h, summary.id)
+    const run = json(
+      await h.call('workflow::get_run', { runId: summary.id, includeOutputs: false }, 's1'),
+    ) as { outputs?: unknown; status: string }
+    expect(run.status).toBe('completed')
+    expect(run.outputs).toBeUndefined()
+  })
+
+  it('lists the session’s runs newest first, without outputs', async () => {
+    const saved = json(await h.call('workflow::save_template', { name: 'T', prompt: graph })) as {
+      id: string
+    }
+    const first = json(await h.call('workflow::run', { templateId: saved.id }, 's1')) as {
+      id: string
+    }
+    await settled(h, first.id)
+    const second = json(await h.call('workflow::run', { prompt: graph }, 's1')) as { id: string }
+    await settled(h, second.id)
+    const elsewhere = json(await h.call('workflow::run', { prompt: graph }, 's2')) as {
+      id: string
+    }
+    await settled(h, elsewhere.id)
+
+    const list = json(await h.call('workflow::list_runs', {}, 's1')) as {
+      total: number
+      runs: {
+        id: string
+        templateId?: string
+        status: string
+        outputs?: unknown
+        nodes?: unknown
+        createdAt: string
+      }[]
+    }
+    expect(list.total).toBe(2)
+    expect(list.runs.map((r) => r.id)).toEqual([second.id, first.id])
+    expect(list.runs[1]!.templateId).toBe(saved.id)
+    expect(list.runs.every((r) => r.status === 'completed')).toBe(true)
+    // Compact rows: the list is for picking an id, not for reading a run.
+    expect(list.runs.every((r) => r.outputs === undefined)).toBe(true)
+    expect(list.runs.every((r) => r.nodes === undefined)).toBe(true)
+
+    const limited = json(await h.call('workflow::list_runs', { limit: 1 }, 's1')) as {
+      total: number
+      runs: { id: string }[]
+    }
+    expect(limited.total).toBe(2)
+    expect(limited.runs).toHaveLength(1)
+    expect(limited.runs[0]!.id).toBe(second.id)
+  })
 })
