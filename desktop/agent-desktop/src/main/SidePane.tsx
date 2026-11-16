@@ -31,9 +31,17 @@ import type {
   TuiReport,
   TuiReportStepState,
   TuiSchedulerJob,
+  TuiWorkflowNodeProgress,
   TuiWorkflowRun,
 } from '../agent/tui-types'
 import { formatCountdown, formatScheduleAt, repeatLabel } from '../lib/schedule-format'
+import {
+  currentWorkflowNode,
+  workflowElapsedMs,
+  workflowNodeLabel,
+  workflowProgress,
+} from '../lib/workflow-format'
+import { stageDurationMs, stageView } from '../lib/workflow-stages'
 import { useDesktop } from '../store'
 import { MarkdownBody } from './MarkdownBody'
 
@@ -68,6 +76,34 @@ const STEP_GLYPH: Record<TuiReportStepState, string> = {
   done: '✓',
   failed: '✕',
   skipped: '–',
+}
+
+const NODE_GLYPH: Record<TuiWorkflowNodeProgress['status'], string> = {
+  pending: '○',
+  running: '●',
+  completed: '✓',
+  failed: '✕',
+  skipped: '–',
+}
+
+/** The right edge of a stage row: nothing for an unstarted node. */
+function stageSide(node: TuiWorkflowNodeProgress): string {
+  if (node.status === 'running') return '运行中'
+  if (node.status === 'failed') return '失败'
+  if (node.status === 'skipped') return '跳过'
+  if (node.status !== 'completed') return ''
+  const ms = stageDurationMs(node)
+  // Sub-second stages are noise in a 280px column; the count already says
+  // they finished.
+  return ms === null || ms < 1_000 ? '' : duration(ms)
+}
+
+/** One line for everything the compact window folded away. */
+function stageSummary(view: ReturnType<typeof stageView>): string {
+  const parts: string[] = []
+  if (view.hiddenDone > 0) parts.push(`更早完成 ${view.hiddenDone} 个`)
+  if (view.hiddenPending > 0) parts.push(`待运行 ${view.hiddenPending} 个节点`)
+  return parts.length > 0 ? `… ${parts.join(' · ')}` : ''
 }
 
 type Tone = 'running' | 'waiting' | 'ok' | 'warn' | 'bad' | 'idle'
@@ -309,9 +345,12 @@ function peek(item: SidePaneItem, now: number): string {
   }
   if (item.kind === 'task') {
     if (item.run.error) return item.run.error
-    const progress = item.run.progress
-    if (progress) return `节点 ${progress.done}/${progress.total}`
-    return item.name
+    const current = currentWorkflowNode(item.run)
+    const progress = workflowProgress(item.run)
+    const parts: string[] = []
+    if (current && item.run.status === 'running') parts.push(workflowNodeLabel(current))
+    if (progress.total > 0) parts.push(`节点 ${progress.done}/${progress.total}`)
+    return parts.join(' · ') || item.name
   }
   const job = item.job
   return job.status === 'scheduled'
@@ -331,8 +370,7 @@ function SideBlockBody({
   onStop: () => void
 }) {
   if (item.kind === 'report') return <ReportBody report={item.report} now={now} />
-  if (item.kind === 'task')
-    return <TaskBody run={item.run} name={item.name} busy={busy} onStop={onStop} />
+  if (item.kind === 'task') return <TaskBody run={item.run} busy={busy} onStop={onStop} now={now} />
   return <ScheduleBody job={item.job} now={now} />
 }
 
@@ -354,7 +392,7 @@ function ReportBody({ report, now }: { report: TuiReport; now: number }) {
         <span className="side-status">{REPORT_STATUS[report.status]}</span>
         <span className="side-age">
           {report.status === 'running'
-            ? `运行 ${duration(now - report.createdAt)}`
+            ? duration(now - report.createdAt)
             : elapsed(now - report.updatedAt)}
         </span>
       </div>
@@ -424,30 +462,37 @@ function ReportBody({ report, now }: { report: TuiReport; now: number }) {
 
 function TaskBody({
   run,
-  name,
   busy,
   onStop,
+  now,
 }: {
   run: TuiWorkflowRun
-  name: string
   busy: string | null
   onStop: () => void
+  now: number
 }) {
-  const progress = run.progress
+  const [allStages, setAllStages] = useState(false)
+  const progress = workflowProgress(run)
+  const current = currentWorkflowNode(run)
+  const stages = stageView(run.nodes ?? [], { expanded: allStages })
   const output = outputText(run)
   const terminal =
     run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled'
   return (
     <>
       <div className="side-block-line">
-        <span className="side-status">{RUN_STATUS[run.status]}</span>
+        <span className="side-status">
+          {RUN_STATUS[run.status]}
+          {current && !terminal ? ` · ${workflowNodeLabel(current)}` : ''}
+        </span>
         <span className="side-age">
-          {name} · {clock(run.createdAt)}
-          {run.endedAt ? ` → ${clock(run.endedAt)}` : ''}
+          {terminal
+            ? `${clock(run.createdAt)}${run.endedAt ? ` → ${clock(run.endedAt)}` : ''}`
+            : `${run.status === 'queued' ? '排队' : '运行'} ${duration(workflowElapsedMs(run, now))}`}
         </span>
       </div>
 
-      {progress ? (
+      {progress.total > 0 ? (
         <div className="side-task-progress-row">
           <div className="side-progress" aria-label={`节点 ${progress.done}/${progress.total}`}>
             <i
@@ -458,6 +503,40 @@ function TaskBody({
             {progress.done}/{progress.total}
           </span>
         </div>
+      ) : null}
+
+      {stages.rows.length > 0 ? (
+        <ol className="side-steps side-stages" aria-label="阶段进度">
+          {stages.rows.map((node) => (
+            <li
+              key={node.id}
+              className="side-step"
+              data-state={node.status === 'completed' ? 'done' : node.status}
+            >
+              <span className="side-step-glyph" aria-hidden="true">
+                {NODE_GLYPH[node.status]}
+              </span>
+              <span className="side-step-text">
+                <span className="side-step-label">{workflowNodeLabel(node)}</span>
+              </span>
+              <span className="side-step-side">{stageSide(node)}</span>
+            </li>
+          ))}
+          {stages.truncated || allStages ? (
+            <li className="side-stage-more">
+              {allStages ? null : (
+                <span className="side-stage-more-text">{stageSummary(stages)}</span>
+              )}
+              <button
+                type="button"
+                className="side-stage-toggle"
+                onClick={() => setAllStages((value) => !value)}
+              >
+                {allStages ? '收起' : '全部展开'}
+              </button>
+            </li>
+          ) : null}
+        </ol>
       ) : null}
 
       {run.error ? <p className="side-note error">{run.error}</p> : null}
