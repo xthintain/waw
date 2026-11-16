@@ -1,6 +1,6 @@
 {
   "name": "webui-agent-workspace",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "WebUI AI Agent 工作区 —— 多用户/团队 agent 工作台（NestJS 微服务 + React dashboard）",
   "packageManager": "pnpm@11.15.1",
@@ -9,6 +9,11 @@
     "pnpm": ">=10.0.0"
   },
   "scripts": {
+    "version:show": "node scripts/version.mjs show",
+    "version:next": "node scripts/version.mjs next",
+    "version:bump": "node scripts/version.mjs bump",
+    "version:tag": "node scripts/version.mjs tag",
+    "release": "node scripts/version.mjs release",
     "lint": "eslint . && node scripts/check-boundaries.mjs",
     "lint:eslint": "eslint .",
     "lint:boundaries": "node scripts/check-boundaries.mjs",
