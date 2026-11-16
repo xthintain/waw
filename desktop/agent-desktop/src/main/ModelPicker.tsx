@@ -6,6 +6,7 @@ import { setSessionModel } from '../llm/session-models'
 import { useDesktop } from '../store'
 import type { DesktopModel, DesktopProvider } from '../llm/types'
 import { formatTokens } from '../llm/format'
+import { enabledFirst } from '../llm/model-order'
 
 type Group = {
   provider: DesktopProvider
@@ -17,7 +18,10 @@ function useModelGroups(): Group[] {
   return useMemo(() => {
     const list: Group[] = []
     for (const provider of hub.providers) {
-      const models = hub.models.filter((item) => item.providerId === provider.id)
+      // Enabled models first, catalog order kept inside each group: a picker
+      // is read top-down, and a disabled row between two live ones buries
+      // what the user can actually choose.
+      const models = enabledFirst(hub.models.filter((item) => item.providerId === provider.id))
       if (models.length === 0) continue
       list.push({ provider, models })
     }
