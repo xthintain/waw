@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "WAW",
   "mainBinaryName": "WAW",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "com.waw.agent-desktop",
   "build": {
     "frontendDist": "../dist",

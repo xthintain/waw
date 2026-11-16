@@ -1,6 +1,6 @@
 {
   "name": "@waw/plan-core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Plan 纯规则：类型、不变量、模板与路由（无 I/O、无 UI、无 spec/goal 依赖）",
