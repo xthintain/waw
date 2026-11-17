@@ -751,6 +751,7 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
     get activeState() {
       return activeState
     },
+    adoptSeq: 0,
     get stateForCall() {
       return stateForCall
     },

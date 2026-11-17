@@ -20,19 +20,30 @@
  * it is "this file does not say" — legacies, hand-written files, and the stub
  * rows the HTTP host writes. Those are reported as `unknown` and shown as their
  * own group rather than being silently attributed to wherever the user happens
- * to stand.
+ * to stand. A RELATIVE root is the same kind of answer: it was written against
+ * a directory the header does not record, so it cannot be compared honestly.
+ *
+ * WHAT IT COMPARES AGAINST. The directory this process was STARTED in
+ * (`WAW_WS_ROOT` or the cwd) — not the active session's binding. The question
+ * the picker answers is "what did I work on in this project", and the project
+ * is where the user opened the program.
  */
 import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { resolve, sep } from 'node:path'
+import { isAbsolute, parse, resolve } from 'node:path'
 
 /** Where a stored root sits relative to the directory waw was started in. */
 export type SessionScope = 'current' | 'other' | 'unknown'
 
+/** `~`, `~/x`, `~\x` — anchored at home, so comparable from any cwd. */
+function isHomePath(raw: string): boolean {
+  return raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\')
+}
+
 /** Expand a leading `~`, then hand the rest to the platform resolver. */
 function expandHome(raw: string): string {
   if (raw === '~') return homedir()
-  if (raw.startsWith('~/') || raw.startsWith('~\\')) return resolve(homedir(), raw.slice(2))
+  if (isHomePath(raw)) return resolve(homedir(), raw.slice(2))
   return raw
 }
 
@@ -55,15 +66,25 @@ export function canonicalRoot(root: string, cwd: string = process.cwd()): string
     // A permission error or a race with a delete: the resolved path is still
     // the best answer, and a filter that throws would break the whole list.
   }
-  const trimmed = real.length > sep.length ? real.replace(/[\\/]+$/, '') : real
+  // Protect the root itself: `C:\` stripped of its separator is `C:`, which
+  // means "the current directory on drive C" — a different path entirely.
+  const fsRoot = parse(real).root
+  const trimmed = real === fsRoot ? real : real.replace(/[\\/]+$/, '')
   // Windows paths are case-insensitive: `C:\Repo` and `c:\repo` are one place.
   return process.platform === 'win32' ? trimmed.toLowerCase() : trimmed
 }
 
 /** Classify a stored root against the directory this process is working in. */
 export function scopeOf(storedRoot: string, currentRoot: string): SessionScope {
-  if (!String(storedRoot ?? '').trim()) return 'unknown'
+  const raw = String(storedRoot ?? '').trim()
+  if (!raw) return 'unknown'
+  // A RELATIVE root was written against a directory we cannot know now (the
+  // header only stores the string). Resolving it against the reader's cwd would
+  // attribute one project's session to whichever directory the user happens to
+  // stand in — the exact failure this module exists to prevent. `~` is
+  // anchored, so it is still comparable.
+  if (!isAbsolute(raw) && !isHomePath(raw)) return 'unknown'
   const current = canonicalRoot(currentRoot)
   if (!current) return 'unknown'
-  return canonicalRoot(storedRoot) === current ? 'current' : 'other'
+  return canonicalRoot(raw) === current ? 'current' : 'other'
 }

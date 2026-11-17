@@ -58,6 +58,8 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     const seeded = feed.metrics?.()
     return seeded ? { ...base, metrics: { ...base.metrics, ...seeded } } : base
   })
+  /** Which resume/new intent is current (see the `/resume` effect). */
+  const resumeSeq = useRef(0)
   const stateRef = useRef(state)
   stateRef.current = state
 
@@ -274,11 +276,35 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   useEffect(() => {
     const req = state.resumeRequested
     if (!req) return
+    // Every request gets a number; only the newest one may dispatch its result.
+    // Without it a slow file read from an abandoned `/resume` would restore over
+    // whatever the user asked for afterwards (`/new`, or another id).
+    const seq = ++resumeSeq.current
     // Clear first: the request must fire exactly once, not on every re-render.
     dispatch({ type: 'resumeHandled' })
     void (async () => {
+      // Ask the FEED what is running, not the view: `agentState` is rewritten
+      // by `/help` or `/tools` typed mid-turn, and feed events carry no session
+      // id, so adopting a transcript under a live run would let that run's
+      // tokens land in it.
+      const live = feed.liveRuns ? await feed.liveRuns().catch(() => []) : []
+      if (seq !== resumeSeq.current) return
+      if (live.length > 0) {
+        dispatch({ type: 'sessionsClose' })
+        dispatch({
+          type: 'append',
+          block: {
+            kind: 'meta',
+            text: 'resume is unavailable while a turn is running — wait for it to finish',
+          },
+        })
+        return
+      }
       if (typeof req === 'string') {
         const saved = await feed.session?.(req)
+        // Superseded while the file was being read: the newer intent owns the
+        // screen, and the feed has already refused to adopt this one.
+        if (seq !== resumeSeq.current) return
         if (saved) {
           dispatch({ type: 'restore', blocks: saved.blocks, title: saved.title })
           return
@@ -292,6 +318,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
       // A failed read still has to ANSWER: the picker is on screen in its
       // loading state, and leaving it there forever reads as a hung app.
       const list = (await feed.sessions?.().catch(() => [])) ?? []
+      if (seq !== resumeSeq.current) return
       const root = canonicalRoot(resolveWorkspaceRoot())
       dispatch({
         type: 'sessionsLoaded',
@@ -310,6 +337,9 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   // feed's job, because the feed owns the message array the model sees.
   useEffect(() => {
     if (!state.newSessionRequested) return
+    // A pending `/resume` read must not undo this: bump the token so its result
+    // is ignored when it lands (the feed bumps its own adopt sequence too).
+    resumeSeq.current += 1
     feed.newSession?.()
     dispatch({ type: 'newSessionHandled' })
   }, [feed, state.newSessionRequested])

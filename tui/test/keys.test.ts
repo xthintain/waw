@@ -3,7 +3,7 @@ import { chunkToKeyEvents, keyToActions, toKeyEvent } from '../src/input/keys.js
 import type { KeyEvent } from '../src/input/keys.js'
 import { appReducer, initialState } from '../src/ui-state/reducer.js'
 import { THINK_PAGE_LINES } from '../src/ui-state/model.js'
-import { PLUGIN_REGISTRY_UI } from '../src/plugin/model.js'
+import { PLUGIN_REGISTRY_UI, SESSIONS_UI } from '../src/plugin/model.js'
 
 const ev = (p: Partial<KeyEvent>): KeyEvent => ({
   input: '',
@@ -310,6 +310,46 @@ describe('keyToActions — mouse wheel scrolls the transcript', () => {
     // `toKeyEvent` is the guard that keeps a report out of the text buffer; a
     // click therefore reaches the router as "nothing happened".
     expect(keyToActions(toKeyEvent('[<0;10;5M', inkKey()), initialState())).toEqual([])
+  })
+
+  it('moves the resume picker cursor instead of the transcript hidden behind it', () => {
+    const picker = {
+      ...initialState(),
+      overlay: SESSIONS_UI,
+      sessionPicker: { rows: [], cursor: 0, showAll: false, loading: false },
+    }
+    expect(keyToActions(ev({ wheel: -1 }), picker)).toEqual([{ type: 'sessionCursor', dir: -1 }])
+    expect(keyToActions(ev({ wheel: 1 }), picker)).toEqual([{ type: 'sessionCursor', dir: 1 }])
+  })
+})
+
+describe('keyToActions — the resume picker owns its keys', () => {
+  const picker = () => ({
+    ...initialState(),
+    overlay: SESSIONS_UI,
+    sessionPicker: { rows: [], cursor: 0, showAll: false, loading: false },
+  })
+
+  it('maps ↑↓/enter/esc/`a` and nothing else', () => {
+    expect(keyToActions(ev({ upArrow: true }), picker())).toEqual([
+      { type: 'sessionCursor', dir: -1 },
+    ])
+    expect(keyToActions(ev({ downArrow: true }), picker())).toEqual([
+      { type: 'sessionCursor', dir: 1 },
+    ])
+    expect(keyToActions(ev({ return: true }), picker())).toEqual([{ type: 'sessionPick' }])
+    expect(keyToActions(ev({ escape: true }), picker())).toEqual([{ type: 'sessionsClose' }])
+    expect(keyToActions(ev({ input: 'a', text: 'a' }), picker())).toEqual([
+      { type: 'sessionsToggleAll' },
+    ])
+  })
+
+  it('swallows every other key so nothing lands in the prompt behind it', () => {
+    // A digit typed here used to reach `inputChar` and would submit as a
+    // message the moment the list closed.
+    for (const k of ['1', '/', 'x', ' ']) {
+      expect(keyToActions(ev({ input: k, text: k }), picker()), k).toEqual([])
+    }
   })
 })
 

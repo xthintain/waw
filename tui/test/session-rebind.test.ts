@@ -39,9 +39,21 @@ afterEach(() => {
   for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
-async function saved(cfgDir: string, id: string, workspaceRoot: string): Promise<void> {
+async function saved(
+  cfgDir: string,
+  id: string,
+  workspaceRoot: string,
+  workspaceKind?: 'local' | 'remote',
+): Promise<void> {
   const file: SessionFile = {
-    meta: { id, title: id, createdAt: 1, updatedAt: 2, workspaceRoot },
+    meta: {
+      id,
+      title: id,
+      createdAt: 1,
+      updatedAt: 2,
+      workspaceRoot,
+      ...(workspaceKind ? { workspaceKind } : {}),
+    },
     messages: [{ role: 'user', content: `hello from ${id}` }],
     blocks: [{ kind: 'user', text: `hello from ${id}` }],
   }
@@ -80,6 +92,23 @@ describe('opening a session adopts its recorded directory', () => {
     // No binding means the next run falls back to the process root — better
     // than pointing every tool at a path that does not exist.
     expect(getSessionWorkspace('rebind-2')).toBeNull()
+  })
+
+  it('does not rebind a header that says its root is REMOTE', async () => {
+    // Two Linux machines share path spellings, so "the directory exists here"
+    // is not evidence the session is local. The header now says which kind it
+    // is; a remote one is left for the host's persisted binding.
+    const cfg = scratch()
+    const project = scratch()
+    process.env.TUI_CONFIG_DIR = cfg
+    await saved(cfg, 'rebind-remote', project, 'remote')
+
+    const feed = kernelFeed()
+    const opened = await feed.session?.('rebind-remote')
+    feed.cancel()
+
+    expect(opened).not.toBeNull()
+    expect(getSessionWorkspace('rebind-remote')).toBeNull()
   })
 
   it('does not overwrite a binding the session already has', async () => {

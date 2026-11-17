@@ -613,6 +613,33 @@ describe('appReducer — commands', () => {
     expect(s.resumeRequested).toBe(true)
   })
 
+  it('enter while the list is still loading does nothing', () => {
+    // Closing here would drop the read the user asked for and open nothing;
+    // Esc is the way out.
+    const s = appReducer(initialState(), { type: 'runCommand', name: 'resume' })
+    expect(appReducer(s, { type: 'sessionPick' })).toBe(s)
+  })
+
+  it('enter is refused while a turn is running, even with a row under the cursor', () => {
+    const rows: SessionRow[] = [
+      { id: 'c1', title: 'mine', updatedAt: 2, workspaceRoot: '/a', scope: 'current' },
+    ]
+    let s = appReducer(initialState(), { type: 'runCommand', name: 'resume' })
+    s = appReducer(s, { type: 'sessionsLoaded', rows })
+    s = appReducer(s, { type: 'setAgentState', state: 'run' })
+    const picked = appReducer(s, { type: 'sessionPick' })
+    expect(picked).toBe(s)
+  })
+
+  it('restore closes BOTH halves of the picker', () => {
+    // Clearing only `sessionPicker` left `overlay === '__sessions__'` with no
+    // body to draw: a blank fullscreen surface whose keys all no-op.
+    let s = appReducer(initialState(), { type: 'runCommand', name: 'resume' })
+    s = appReducer(s, { type: 'restore', blocks: [] })
+    expect(s.overlay).toBeNull()
+    expect(s.sessionPicker).toBeNull()
+  })
+
   it('/tools opens the inventory overlay and leaves the layout alone', () => {
     // It used to dock a right pane, which persisted to layout.json — so the next
     // launch opened on a tool list instead of the welcome card. A slash command

@@ -156,6 +156,12 @@ export function keyToActions(k: KeyEvent, s: AppState): AppAction[] {
   // on screen. Positive delta = older content (`fitStream` counts up from the
   // live tail), so wheel-UP is +N.
   if (k.wheel !== undefined) {
+    // The picker is a fullscreen LIST: a wheel over it moves the row under the
+    // cursor. Scrolling the transcript hidden behind it would move nothing the
+    // user can see and lose their place when the surface closes.
+    if (s.overlay === SESSIONS_UI) {
+      return [{ type: 'sessionCursor', dir: k.wheel === -1 ? -1 : 1 }]
+    }
     return [{ type: 'scroll', delta: k.wheel === -1 ? WHEEL_STEP : -WHEEL_STEP }]
   }
 

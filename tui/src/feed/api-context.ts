@@ -22,6 +22,17 @@ export interface FeedCtx {
   readonly subs: Set<(e: AgentEvent) => void>
   readonly states: Map<string, SessionState>
   activeId: string | null
+  /**
+   * Which "open a conversation" intent is current.
+   *
+   * `session()` is async (it reads the file), so two opens can be in flight —
+   * a `/resume` whose read is slow and a `/new`, or two `/resume <id>`s. Each
+   * open bumps this at its START; after its await it checks the number again
+   * and backs out if a newer intent has arrived. Without it the file that
+   * happens to finish LAST wins, and a stale adoption moves `activeId` back to
+   * a conversation the user already left — the next turn is then saved there.
+   */
+  adoptSeq: number
   readonly activeState: () => SessionState | null
   readonly stateForCall: (id?: string) => SessionState
   sessionSaveChain: Promise<unknown>

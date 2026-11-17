@@ -594,14 +594,23 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'sessionPick': {
       const p = state.sessionPicker
       if (!p) return state
+      // Enter while the list is still loading (or with nothing under the
+      // cursor) is a NO-OP: closing here would silently drop the read the user
+      // asked for, and there is nothing to open. Esc is the way out.
+      if (p.loading) return state
       const row = pickedSession(p)
+      if (!row) return state
+      // Enter must re-check the busy state, not only the command path: a
+      // background wake can start a run while the list is on screen, and
+      // `restore` would then claim 'done' under a live turn.
+      if (state.agentState === 'run') return state
       // The picker closes and the ID goes out as the SAME intent `/resume <id>`
       // records, so the App has one restore path, not two.
       return {
         ...state,
         overlay: state.overlay === SESSIONS_UI ? null : state.overlay,
         sessionPicker: null,
-        resumeRequested: row?.id ?? null,
+        resumeRequested: row.id,
       }
     }
     case 'sessionsClose':
@@ -622,7 +631,10 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         blocks: action.blocks,
-        agentState: 'done',
+        // A restored transcript is settled — unless something is actually
+        // running: a background wake can start a turn while a resume read is in
+        // flight, and claiming 'done' would let its tokens through the guard.
+        agentState: state.agentState === 'run' ? 'run' : 'done',
         // A restored transcript is settled: the turn frame closes, nothing is
         // streaming, so `fitStream` treats every block as finished.
         thinkView: null,
@@ -634,8 +646,10 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         cursor: 0,
         hitl: null,
         // The picker's list describes the conversation set, not this
-        // transcript; a restore means a pick already happened. Kept here so a
-        // programmatic restore (the host) cannot leave it orphaned.
+        // transcript; a restore means a pick already happened. BOTH halves go:
+        // clearing only the picker left `overlay === '__sessions__'` with
+        // nothing to draw — a fullscreen blank surface whose keys all no-op.
+        overlay: state.overlay === SESSIONS_UI ? null : state.overlay,
         sessionPicker: null,
       }
     }

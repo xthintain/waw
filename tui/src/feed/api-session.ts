@@ -118,6 +118,12 @@ export function sessionApi(
         // answer from memory and leave the run alone.
         const live = ctx.states.get(id)
         if (live?.controller) return liveView(live)
+        // Claim this open. `loadSession` yields, so a `/new` or another
+        // `/resume <id>` can land while the file is being read; the one that
+        // arrived LAST is the intent, and this one must not adopt anything
+        // (`activeId` included — a stale adoption would save the next turn into
+        // a conversation the user already left).
+        const adopt = ++ctx.adoptSeq
         const loaded = await loadSession(ctx.cfg.configDir, id)
         if (!loaded) return null
         // A run this process does not hold cannot be writing the file: whatever
@@ -125,15 +131,25 @@ export function sessionApi(
         // boot repair, so a client that never repairs (the Ink CLI) still opens a
         // conversation that shows what was written before the crash.
         const file = recoverDraft(loaded)
+        if (ctx.adoptSeq !== adopt) {
+          // A newer intent (another `/resume`, or `/new`) arrived while this
+          // file was being read. Answer the request — an HTTP client still gets
+          // its transcript — but do NOT adopt it: moving `activeId` here would
+          // undo the newer intent and route the next turn into this session.
+          // No workspace rebind either: nothing is being opened.
+          return { blocks: repairedTranscript(file.messages, file.blocks), title: file.meta.title }
+        }
         // A resumed conversation keeps the directory it was recorded in. Without
         // this, opening a session from A while waw runs in B lets its next turn
         // write into B: the transcript says one project and the tools touch
-        // another. Only when no binding exists already (the desktop hydrates
-        // remote ones from meta.sqlite) and only when the path exists HERE — a
-        // remote session's header carries a path on the other host, and binding
-        // that locally would point every tool at a directory that is not there.
+        // another. Three conditions, each earned: no binding exists already (an
+        // explicit workspace::switch or the desktop's hydrated one wins), the
+        // header says the root is LOCAL (a remote path can exist here too — two
+        // Linux homes look alike), and the directory exists on THIS machine (a
+        // moved project must not point every tool at nothing).
         const savedRoot = file.meta.workspaceRoot?.trim()
-        if (savedRoot && !getSessionWorkspace(file.meta.id)) {
+        const savedLocal = (file.meta.workspaceKind ?? 'local') === 'local'
+        if (savedLocal && savedRoot && !getSessionWorkspace(file.meta.id)) {
           const root = canonicalRoot(savedRoot)
           try {
             if (root && statSync(root).isDirectory()) {
@@ -267,6 +283,8 @@ export function sessionApi(
         ctx.abortSummary(previous)
         ctx.stopRun(previous)
       }
+      // A new conversation supersedes any open still waiting on a file read.
+      ctx.adoptSeq += 1
       const state = createSessionState()
       ctx.states.set(state.id, state)
       ctx.activeId = state.id

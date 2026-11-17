@@ -77,4 +77,12 @@ describe('scopeOf', () => {
     expect(scopeOf('', '/home/me/project')).toBe('unknown')
     expect(scopeOf('   ', '/home/me/project')).toBe('unknown')
   })
+
+  it('calls a RELATIVE root unknown instead of resolving it against the reader', () => {
+    // The header stores a string, not the directory it was written from. Two
+    // sessions recorded as `project` from different parents are different
+    // places, and the reader's cwd is not evidence of either.
+    expect(scopeOf('project', process.cwd())).toBe('unknown')
+    expect(scopeOf('./project', process.cwd())).toBe('unknown')
+  })
 })

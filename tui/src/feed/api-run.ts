@@ -22,7 +22,7 @@ import type { Feed } from './types.js'
 
 import type { FeedCtx } from './api-context.js'
 import type { SessionState } from './session-state.js'
-import { boundRootFor } from '../agent/session-workspace.js'
+import { boundRootFor, getSessionWorkspace } from '../agent/session-workspace.js'
 import { removeSuggestion } from '../suggest/store.js'
 
 /**
@@ -244,6 +244,11 @@ export function runApi(
               createdAt: runStartedAt,
               updatedAt: Date.now(),
               workspaceRoot: boundRootFor(runSessionId, ctx.cfg.workspaceRoot),
+              // WHICH KIND of root that is. The header otherwise carries a bare
+              // path, so reopening a remote session on a machine where the same
+              // path exists (both sides are Linux homes) would bind it locally
+              // and quietly run its tools on the wrong host.
+              workspaceKind: getSessionWorkspace(runSessionId)?.kind ?? 'local',
               run: runInfo,
               ...(state.parentId ? { kind: 'parallel' as const, parentId: state.parentId } : {}),
               // The whole record: the drawer/rail need the id, title, claims and

@@ -2,9 +2,10 @@
  * The App's resume wiring — the part that was missing.
  *
  * `loadSession` could read a transcript and the reducer could accept one, but
- * nothing connected them, so both auto-restore and `/resume` were unreachable.
- * These pin the connection: a boot opens the newest session, `/resume` lists,
- * `/resume <id>` opens, and an unknown id says so instead of failing silently.
+ * nothing connected them, so `/resume` was unreachable. These pin the
+ * connection: boot stays a NEW conversation, `/resume` opens a picker you can
+ * drive with the keys, `/resume <id>` opens directly, and an unknown id says so
+ * instead of failing silently.
  *
  * The feed is the seam — a stub stands in for the kernel so the test drives the
  * App alone, with no filesystem and no model.
@@ -113,11 +114,15 @@ describe('App — /resume opens a picker you can operate', () => {
     await wait(150)
     await submit(stdin, '/resume')
     await until(lastFrame, 'older')
-    const rows = (lastFrame() ?? '').split('\n')
+    const frame = lastFrame() ?? ''
+    const rows = frame.split('\n')
     unmount()
     const listRows = rows.filter((l) => l.includes('s-new') || l.includes('s-old'))
     expect(listRows).toHaveLength(2)
     expect(listRows.filter((l) => l.includes('s-new') && l.includes('s-old'))).toHaveLength(0)
+    // Only the picker produces these; the old transcript list had neither.
+    expect(frame).toContain('this directory')
+    expect(frame).not.toContain('recent sessions')
   })
 
   it('opens the row under the cursor with ↓ and enter — no id typing', async () => {
@@ -153,12 +158,17 @@ describe('App — /resume opens a picker you can operate', () => {
     await wait(150)
     await submit(stdin, '/resume')
     await until(lastFrame, 'older')
+    // Assert the picker is actually UP before Esc: a test that only checks for
+    // its absence afterwards passes even if the surface never opened.
+    expect(lastFrame()).toContain('this directory')
     await key(stdin, '\u001B') // esc
     await wait(150)
     const f = lastFrame()
     unmount()
     expect(f).not.toContain('this directory')
     expect(f).not.toContain('RESTORED-ANSWER')
+    // Back to the normal frame, not merely "not the picker".
+    expect(f).toContain('enter send')
     expect(opened).toEqual([])
   })
 
@@ -224,5 +234,75 @@ describe('App — /resume opens a picker you can operate', () => {
     const ok = await until(lastFrame, 'no session')
     unmount()
     expect(ok).toBe(true)
+  })
+
+  it('says there is nothing to resume instead of showing an empty frame', async () => {
+    const feed = stubFeed({ sessions: async () => [] })
+    const { lastFrame, stdin, unmount } = render(<App feed={feed} />)
+    await wait(150)
+    await submit(stdin, '/resume')
+    const ok = await until(lastFrame, 'no saved sessions')
+    unmount()
+    expect(ok).toBe(true)
+  })
+
+  it('explains that this directory is empty when every session is elsewhere', async () => {
+    // The list is not empty — the SCOPE is. Saying "no saved sessions" would be
+    // a lie, and the user would not know the `a` key existed.
+    const feed = stubFeed({
+      sessions: async () => [
+        {
+          id: 's-far',
+          title: 'ELSEWHERE',
+          createdAt: 1,
+          updatedAt: 1000,
+          workspaceRoot: '/some/other/project',
+        },
+      ],
+    })
+    const { lastFrame, stdin, unmount } = render(<App feed={feed} />)
+    await wait(150)
+    await submit(stdin, '/resume')
+    const hint = await until(lastFrame, 'press a for all directories')
+    expect(hint).toBe(true)
+    await key(stdin, 'a')
+    const shown = await until(lastFrame, 'ELSEWHERE')
+    unmount()
+    expect(shown).toBe(true)
+  })
+
+  it('answers a failed list read instead of hanging on “reading sessions…”', async () => {
+    const feed = stubFeed({
+      sessions: async () => {
+        throw new Error('meta.sqlite is locked')
+      },
+    })
+    const { lastFrame, stdin, unmount } = render(<App feed={feed} />)
+    await wait(150)
+    await submit(stdin, '/resume')
+    const ok = await until(lastFrame, 'no saved sessions')
+    const f = lastFrame() ?? ''
+    unmount()
+    expect(ok).toBe(true)
+    expect(f).not.toContain('reading sessions')
+  })
+
+  it('refuses to resume while the feed reports a live run, whichever view state says', async () => {
+    // `agentState` is a VIEW: `/help` or `/tools` typed during a turn rewrites
+    // it to 'done'. The feed knows what is actually running, so the guard asks
+    // it rather than the banner.
+    const feed = stubFeed({
+      liveRuns: async () => [
+        { sessionId: 's-live', run: { live: true, status: 'running' as const } },
+      ],
+    })
+    const { lastFrame, stdin, unmount } = render(<App feed={feed} />)
+    await wait(150)
+    await submit(stdin, '/resume')
+    const ok = await until(lastFrame, 'unavailable while a turn is running')
+    const f = lastFrame() ?? ''
+    unmount()
+    expect(ok).toBe(true)
+    expect(f).not.toContain('this directory')
   })
 })

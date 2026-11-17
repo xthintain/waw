@@ -8,7 +8,7 @@ export interface Command {
 
 export const commands: Command[] = [
   { name: 'new', desc: 'start a fresh session', kb: 'Ctrl+N' },
-  { name: 'resume', desc: 'resume a past session by id', kb: '' },
+  { name: 'resume', desc: 'resume a past session (in this directory)', kb: '' },
   { name: 'clear', desc: 'clear the viewport', kb: '' },
   { name: 'compact', desc: 'compact the conversation context now', kb: '' },
   {

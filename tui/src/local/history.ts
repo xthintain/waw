@@ -32,6 +32,15 @@ export interface SessionMeta {
   updatedAt: number
   workspaceRoot: string
   /**
+   * Whether that root is a local path or a path on a remote host.
+   *
+   * Absent in files written before this existed (treated as local, which is
+   * what every CLI session is). Without it the rebind on resume has to GUESS
+   * from the path, and two Linux machines share enough path spellings that a
+   * remote session could be adopted as local.
+   */
+  workspaceKind?: 'local' | 'remote'
+  /**
    * How the conversation was configured (model, reasoning effort, chip order,
    * panes). It rides in the header line, so listing sessions gets every
    * conversation's configuration without reading the whole transcript.
@@ -163,6 +172,9 @@ function parseMeta(meta: SessionMeta, fallbackId: string): SessionMeta {
     createdAt: typeof meta.createdAt === 'number' ? meta.createdAt : 0,
     updatedAt: typeof meta.updatedAt === 'number' ? meta.updatedAt : 0,
     workspaceRoot: typeof meta.workspaceRoot === 'string' ? meta.workspaceRoot : '',
+    ...(meta.workspaceKind === 'local' || meta.workspaceKind === 'remote'
+      ? { workspaceKind: meta.workspaceKind }
+      : {}),
     ...(meta.kind === 'parallel' || meta.kind === 'main' ? { kind: meta.kind } : {}),
     ...(typeof meta.parentId === 'string' && meta.parentId ? { parentId: meta.parentId } : {}),
     ...(meta.parallel && typeof meta.parallel === 'object'

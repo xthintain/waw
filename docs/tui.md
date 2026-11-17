@@ -185,12 +185,13 @@ TUI **不画自己的底色**，它画在终端底色上。因此配色不是「
 - **启动是全新对话**——**刻意不自动恢复**。打开旧转写是主动行为（`/resume`），绝不能是启动副作用：否则 CLI 一开就顶着上一条对话，旧内容会被误当成当前会话。`feed.sessions()` / `feed.session()` 只为 `/resume` 这条路径存在。（注：推倒重建前的旧实现曾 `bootstrap()` 自动恢复最近会话，2026-09-16 按产品决定改为不恢复。）
 - **`/resume` 打开全屏选择器**（覆盖层 `__sessions__`，`app/SessionPicker.tsx`）：`↑↓` 移动、`Enter` 打开、`Esc` 取消、`a` 显示全部目录。行 = 8 位短 id + 标题 + 相对时间（非当前目录时补目录名）。旧行为是把 10 行 UUID 打印进正文、再让用户把 id 打回来——那不是选择，因为列表上没有任何东西能被按键选中。**`/resume <id>` 仍可直接打开**（显式 id 是越过目录隔离的出口），id 不存在时报 `no session "<id>"` 而非静默失败。
 - **按目录隔离**（`local/session-scope.ts`）：每行按会话头部的 `workspaceRoot` 与启动目录比较，规范化（展开 `~` → `resolve` → 尽力 `realpath` → 去尾分隔符 → win32 折叠大小写）后相等才算同一目录。默认只显示 `current` 与 `unknown`；`other` 分组藏在 `a` 后面而不是删除。空 root（旧文件 / HTTP 新建行）归入「unknown directory」，绝不默认算作当前目录。**恢复会话会重新绑定它记录的目录**（`feed.session()` 里 `setSessionWorkspace`，且仅当该路径在本机存在）——否则「看着 A 的对话、改 B 的文件」。
-- 这两个字段分工明确：`resumeRequested` 是「去读列表」的意图（App 一执行即清），`sessionPicker` 是那个留在屏幕上的界面（选完或 Esc 才消失）；列表在 reducer 里只按纯函数 `visibleSessions()` 排序/过滤，所以高亮行与 Enter 打开的行永远一致。
-- **运行中拒绝 resume**：`feed/mapper.ts` 的事件不带 sessionId，边跑边换会话会让旧 run 的 token 灌进新恢复的转写；所以 `agentState === 'run'` 时 `/resume`（含带 id 形式）打印一行提示而不是打开选择器。
+- 这两个字段分工明确：`resumeRequested` 是「去读列表」的意图（App 一执行即清），`sessionPicker` 是那个留在屏幕上的界面（选完或 Esc 才消失）。行的排序由纯函数 `orderSessions()`、可见性由 `visibleSessions()` 决定，**reducer 与渲染器调同一对函数**，所以高亮行与 Enter 打开的行永远一致。
+- **运行中拒绝 resume**：`feed/mapper.ts` 的事件不带 sessionId，边跑边换会话会让旧 run 的 token 灌进新恢复的转写。守卫在 App 的 effect 里查 `feed.liveRuns()`（真实的 controller），而不是查 `agentState`——后者是视图值，`/help`、`/tools` 在 turn 进行中会把它改写成 `done`；`sessionPick` 与 `restore` 里各有一道兜底。
+- **打开会话的竞态**：`feed.session()` 要读文件，所以「读取中又 /new 或又 /resume」是可能的。两边各有一个序号：Feed 的 `adoptSeq` 让迟到的读取放弃接管（不改 `activeId`），App 的 `resumeSeq` 让迟到的结果不 dispatch；否则最后读完的那个文件会覆盖用户最新一次的意图。
 - **HITL 的归属**：`respond(id, answer, sessionId?)` 按「谁持有这个问题」路由——先找 `pending` 里有该 id 的会话，再找 checkpoint 里记着该问题的会话，最后才回落到 active。省略 sessionId 不会再把答案送到前台会话。
 - **取消不吞问题**：取消一个停在提问上的回合会保留 `hitl`（checkpoint 状态记为 `interrupted`）。`resume` 遇到带 `hitl` 的 checkpoint 会重新提问而不是继续跑，稍后 `respond` 仍接受这个答案；旧行为是两者都丢掉，history 尾部留下悬空 `tool_calls`。
 - **`newSession({ stopActive:false })`**：HTTP 的 `POST /new-session` 用它，新建对话不会停掉别的会话正在跑的回合；终端 `/new` 仍默认停止当前会话（`stopActive` 默认 true）。
-- reducer 只记录 `resumeRequested`（读文件是 I/O，由 App 执行——与 `quitRequested` 同一分工）；文件存取经 `Feed.sessions()` / `Feed.session()` 这条缝，App 不直接碰文件系统。
+- reducer 只记录 `resumeRequested`（读文件是 I/O，由 App 执行——与 `quitRequested` 同一分工）；会话文件的读写经 `Feed.sessions()` / `Feed.session()` 这条缝。唯一的例外是目录归属判定：`canonicalRoot()` 会对路径做 `realpath`（只读元数据，不读会话内容），因为「两个拼写是不是同一个目录」必须在分类那一刻回答。
 - `restore` 会清掉旧会话的视图态（scroll / palette / 待答 HITL / turn 时钟），保留 layout 与 metrics（它们描述工作区与模型，没变）。
 - 标题 = 首条用户消息前 40 字符（取**首个非空行**，空标题回落 `(untitled)`——标题占一行列表项，内嵌换行会把行折断）。
 

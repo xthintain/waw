@@ -35,9 +35,19 @@ describe('restore — opening a saved conversation', () => {
   })
 
   it('settles the run state so the frame closes cleanly', () => {
+    // A restored transcript is settled: nothing is streaming into it.
+    const idle = appReducer(initialState(), { type: 'setAgentState', state: 'done' })
+    const restored = appReducer(idle, { type: 'restore', blocks: [] })
+    expect(restored.agentState).toBe('done')
+  })
+
+  it('does not claim a LIVE run is over just because a transcript was replaced', () => {
+    // A background wake can start a turn while a resume read is in flight. The
+    // run still exists in the feed, so marking the UI 'done' would both lie and
+    // let its tokens through the mid-run guard for the rest of the turn.
     const running = appReducer(initialState(), { type: 'setAgentState', state: 'run' })
     const restored = appReducer(running, { type: 'restore', blocks: [] })
-    expect(restored.agentState).not.toBe('run')
+    expect(restored.agentState).toBe('run')
   })
 
   it('clears view state that belongs to the old conversation', () => {
