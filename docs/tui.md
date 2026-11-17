@@ -2,6 +2,9 @@
 
 终端里的**独立 AI agent**（claude CLI / grok-build 形态）：不依赖任何后端服务，进程内自带 agent 运行时（fork 自 agent-service 最小闭环）——直连 LLM API、本机 pwsh 工具执行、HITL 审批、会话 JSONL 落盘与恢复。设计风格仿 grok-build（工具调用块 + 分割线 + 折叠截断）；界面为**主屏 + 定高帧**（`app.tsx` 的 `<Box column height={rows}>`，`rows` 取可见窗口行数）：顶栏/底栏钉在帧的两端，中间视口承载全部历史并按当前列宽折行，滚轮与 PgUp/PgDn 内部滚动。
 
+> 按子系统的代码实现（含 `file:line`、隐性契约与本文的漂移清单）见
+> [`tui-implementation-map.md`](./tui-implementation-map.md)。
+
 > 形态变更：此前 TUI 是连接 gateway/agent-service 的「平台瘦客户端」（登录 + WS 转发）。2026-09 起改为纯独立 CLI，登录/WS/ApiClient 全部移除，agent 内核 fork 进 `tui/src/agent/` 独立演进。
 
 > **本次修正记录**：2026-09-10 的「推倒重建」（`35844083`，删除旧 tui 包）废弃了早期 alt-screen 形态。本文档的「界面与操作 / 滚动模型与尺寸跟随 / 按键 / 斜杠命令 / 环境变量 / 模块边界 / 已知边界」几节原描述该旧形态，已于 2026-09-16 按当前实现逐节重写（界面为**主屏定高帧**而非 alt-screen；滚轮走 SGR 上报而非 DECSET 1007；模块树按 `tui/src/` 实际目录重列）。保留下方几处 ⚠️ 摘记为**已删除的旧设计**，供检索历史用，不代表当前实现。
