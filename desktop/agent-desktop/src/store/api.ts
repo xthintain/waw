@@ -240,6 +240,18 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
           }
         }
       }
+      // The host learns a conversation's project from this turn, not from the
+      // sidebar. A chat created in the desktop (a fresh one at boot included)
+      // has no host row yet, and `/run` creates it — with 默认项目 unless told
+      // otherwise. Settle the project FIRST: a turn whose project is not stored
+      // loses its workspace binding on the next start, and the conversation
+      // quietly switches to the host's own directory.
+      const projectId =
+        state.sessions.find((item) => item.id === liveId)?.projectId ??
+        state.sessions.find((item) => item.id === sessionId)?.projectId ??
+        session.projectId
+      if (projectId) void tuiPatchSessionMeta(liveId, { projectId })
+
       const boundWorkspace = await bindWorkspace(liveId, sessionId)
       if (!boundWorkspace.ok) {
         dispatch({ type: 'running', running: false, sessionId: liveId })
