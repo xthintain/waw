@@ -200,7 +200,7 @@ export function createPluginHub(
     disabled: store.disabledIds(),
     connect: (server) =>
       new McpConnection(server, {
-        client: new Client({ name: 'waw-tui', version: '1.0.0' }),
+        client: new Client({ name: 'waw', version: '1.0.0' }),
         transport: buildTransport(server, sdkTransports),
       }),
   })

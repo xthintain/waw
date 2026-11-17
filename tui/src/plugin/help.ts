@@ -495,7 +495,7 @@ export function formatPluginHelp(live: {
   servers: { id: string; state: string; toolCount: number }[]
 }): string {
   const lines: string[] = []
-  lines.push('plugin::help — how to write a waw-tui plugin')
+  lines.push('plugin::help — how to write a waw plugin')
   lines.push('')
   lines.push('where plugins load from RIGHT NOW:')
   lines.push(`  ${live.configDir}`)

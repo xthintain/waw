@@ -1,6 +1,6 @@
 ---
 name: waw-plugins
-description: 写一个 waw-tui 插件或技能书，并安装、验证的完整流程；动手前先调用 plugin::help 拿权威契约。
+description: 写一个 waw 插件或技能书，并安装、验证的完整流程；动手前先调用 plugin::help 拿权威契约。
 ---
 
 # 写插件与安装插件

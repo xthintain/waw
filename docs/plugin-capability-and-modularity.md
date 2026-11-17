@@ -8,7 +8,7 @@
 
 ## 0. 先纠正一个前提
 
-截图里的 `web_search: 联网搜索` **不是 waw-tui 的工具**。
+截图里的 `web_search: 联网搜索` **不是 waw 的工具**。
 
 TUI 的内置工具只有 6 个（`tui/src/agent/composition.ts:149-156`）：
 
@@ -23,7 +23,7 @@ TUI 的内置工具只有 6 个（`tui/src/agent/composition.ts:149-156`）：
 
 全仓库 grep `web_search` 只命中 `.claude/worktrees/` 下 **vendor 的 VS Code/Copilot 源码**，
 与产品无关。截图那行是 **Claude Code 自己 harness 的工具列表**（也就是我这边），
-不是 waw-tui 渲染的。
+不是 waw 渲染的。
 
 ---
 

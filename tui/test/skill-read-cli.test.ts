@@ -2,7 +2,7 @@
  * `skill::read` in the DEFAULT (CLI) composition.
  *
  * It used to be registered only for the desktop surface, while the prompt index
- * advertised installed books in every mode — so a plain `waw-tui` told the model
+ * advertised installed books in every mode — so a plain `waw` told the model
  * to read a book and then had no tool to read it with. This pins the fix, and
  * with it the end-to-end path a stage book takes: seeded at boot, listed in the
  * index, opened by id.

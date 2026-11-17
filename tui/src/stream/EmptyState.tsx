@@ -7,7 +7,7 @@ const commands: [string, string][] = [
   ['/new /resume', 'start or restore a session'],
   ['/clear', 'clear the viewport'],
   ['/tools /plugins', 'tool inventory · plugin registry'],
-  ['/quit', 'quit waw-tui · or ctrl+c'],
+  ['/quit', 'quit waw · or ctrl+c'],
   ['ctrl+shift+l', 'layout mode'],
 ]
 
@@ -19,7 +19,7 @@ const changelog: [string, string, string][] = [
 
 /**
  * New-conversation template (board T0), designed off the app's token palette:
- * one hero (the `waw-tui` wordmark in the single accent), a plain mission
+ * one hero (the `waw` wordmark in the single accent), a plain mission
  * line, a hairline, then two quiet lists — Commands and What's new — in clean
  * aligned columns. Rendered only while the viewport is empty; the moment the
  * first block of a conversation lands it is replaced by the stream.
@@ -51,7 +51,7 @@ export function EmptyState({ columns }: { columns?: number }) {
           <Box flexDirection="column" paddingTop={1}>
             <Text>
               <Text bold color={theme.accent}>
-                waw-tui
+                waw
               </Text>
               <Text color={theme.dim}> v0.1.99</Text>
               {/* When this build was produced — the running process can outlive

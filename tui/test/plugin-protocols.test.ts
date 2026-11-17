@@ -63,7 +63,7 @@ function realHub(servers: PluginServer[]): PluginHub {
     servers,
     connect: (server) =>
       new McpConnection(server, {
-        client: new Client({ name: 'waw-tui-smoke', version: '1.0.0' }),
+        client: new Client({ name: 'waw-smoke', version: '1.0.0' }),
         transport: buildTransport(server, sdkTransports),
         timeoutMs: 15_000,
       }),

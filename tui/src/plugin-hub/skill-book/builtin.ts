@@ -70,7 +70,7 @@ export const BUILTIN_SKILL_ID_SET: ReadonlySet<string> = new Set(BUILTIN_SKILL_I
  * source tree, and the version is not bumped between edits, so a version-keyed
  * marker would never refresh a book the user already has on disk.
  */
-export const BUILTIN_SKILLS_VERSION = 7
+export const BUILTIN_SKILLS_VERSION = 8
 
 /** One shipped book, already read and parsed. */
 export interface BuiltinBook {

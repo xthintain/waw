@@ -1,5 +1,5 @@
 /**
- * A real PTY session running the real `waw-tui`, driven by keys and read back
+ * A real PTY session running the real `waw`, driven by keys and read back
  * through `Screen`.
  *
  * WHY A REAL PTY. The in-process tests (`ink-testing-library`) render the React

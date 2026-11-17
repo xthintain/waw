@@ -53,7 +53,7 @@ function realHub() {
     // SERVER first, then its client/transport.
     connect: (server) =>
       new McpConnection(server, {
-        client: new Client({ name: 'waw-tui-test', version: '1.0.0' }),
+        client: new Client({ name: 'waw-test', version: '1.0.0' }),
         transport: buildTransport(server, sdkTransports),
       }),
   })

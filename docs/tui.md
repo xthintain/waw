@@ -34,7 +34,7 @@ pnpm --filter @waw/tui build
 pnpm --filter @waw/tui start        # 交互式启动（需真实终端，不支持重定向）
 
 # 已装机入口（本机）
-waw-tui
+waw
 ```
 
 无任何后端依赖；在哪个目录启动，工作区根就是哪里（AGENTS.md 自动向上收集）。
@@ -75,7 +75,7 @@ waw-tui
 │                          │   Commands                                                     │                          │
 │                          │   /new /resume    start or restore a session                   │                          │
 │                          │   /tools /plugins tool inventory · plugin registry             │                          │
-│                          │   /quit           quit waw-tui · or ctrl+c                     │                          │
+│                          │   /quit           quit waw · or ctrl+c                        │                          │
 │                          │   ctrl+shift+l    layout mode                                  │                          │
 │                          │   Changelog                                                    │                          │
 │                          │   v0.1.99  09-10  stream viewport · frame budget · IME         │                          │
@@ -86,7 +86,7 @@ waw-tui
  ❯ ▊
 ```
 
-空会话时视口中央是 `EmptyState` 的居中卡片（`waw-tui` 词标 + 版本 + 使命句 + hairline + Commands 速查 + Changelog）；有内容时该位置换成 `Stream` 的块列表。
+空会话时视口中央是 `EmptyState` 的居中卡片（`waw` 词标 + 版本 + 使命句 + hairline + Commands 速查 + Changelog）；有内容时该位置换成 `Stream` 的块列表。
 
 - **顶栏（1–2 行，宽度自适应）**：单行表格状状态行 `a │ b │ c …`，分左组（固定 `clock` `runtime` `branch`）与右组（`state.chipOrder` 驱动的可变 chips：`model` `reasoning` `ctx` `compact` `mm` 等），agent 状态药丸（`○ idle` / `▮▮▮ running` / `✓ done` / `✗ error`）钉最右。**降级策略是「从右往左丢」**：终端变窄先丢最后一个 chip，依次类推直到整行消失——没有最小宽度报错态，UI 变薄而非拒绝绘制。实测（`planTopbar` + `initialState`）：135 列 8 个 chip → 120 列 6 个 → 90 列 4 个 → 80 列 3 个 → 50 列 2 个 → 40 列以下**整行消失**（`HEADER_MIN_COLUMNS = 40`，连状态药丸也不画）。菜单标签不在其中（`ctrl+m` 聚焦菜单栏或子菜单展开时才渲染，其余时候由斜杠命令覆盖）。宽度计划由 `shell/topbar-layout.ts` 的 `planTopbar()` 唯一产出（返回 `{ cells: TopbarCell[]; state: string | null; rows }`，`TopbarCell.text` 即渲染文本、`strWidth(text)` 即预算真值），**TopBar（画什么）与 App（预留几行）读同一份**，因此两者永不至于对帧高产生分歧。`chipOrder` 由 `store/layout-store.ts` 持久化，可被 `hydrateLayout` 恢复。
 - **视口（中间边框区）**：`stream/Stream.tsx` 渲染，行预算 `tail = rows - reserved`，其中 `reserved = pinnedRows + 2`、`pinnedRows = planTopbar(...).rows + 2（状态栏 + 输入行）+ (palette ? 9 : 0) + hitlRows`，`hitlRows = max(1, prompt 行数) + 1`（提示行 + 键位行），最后的 `+2` 是正文外框——`layout/frame-budget.ts` 是这套算术的唯一来源，HITL 门必须计入，否则审批弹层会把输入行挤出帧。**列宽不是终端宽度**：视口与停靠面板共用一行，`layout/plan-panes.ts` 的 `planPanes()` 把这一行分给两边（`centerColumns` 给视口/行预算/欢迎卡，`paneColumns` 给各面板），是两者宽度的唯一来源——把终端宽度交给视口内容，正是正文右对齐行与欢迎卡画到面板上的原因。折行是 CJK 宽字符感知的（`lib/ea-width.ts` 的 `strWidth`）；`fitStream()` 按**渲染后行数**（折行后的视觉行，非逻辑块数）裁剪，最新内容锚在底部，`scroll` 向上浏览。块样式：用户消息（涂底色，与输入行视觉隔离）、正文 agent、`✻` 思考、`●` 工具块（`⎿` 递进输出）、`⚑` HITL 记录、`·`/`✗` 系统行；`stream/annotate.ts` 把 markdown 结构（标题/引用/列表）转成带颜色的前缀+片段，`stream/leading.ts` 决定正文行距（终端行是垂直空间的原子单位，行距只能是插入整行空行）。
@@ -97,7 +97,7 @@ waw-tui
 >
 > - 交换（exchange）的**置顶 / 完成折叠为两行存根 / `Ctrl+E` 展开交换 / 上滚分块懒加载 12 页**——当前**无交换折叠逻辑**；`Ctrl+E` 现在的语义是「折叠↔展开思考窗口」（`keys.ts:122`，`thinkToggle`）。
 > - **右侧标尺（minimap）3 列**——不存在（`mm` 只是一个可选的 chip，显示开关值）。
-> - **`W · A · W` 虚影词标**在顶栏——不存在；词标是 `EmptyState` 里的小写 `waw-tui` + 版本号。
+> - **`W · A · W` 虚影词标**在顶栏——不存在；词标是 `EmptyState` 里的小写 `waw` + 版本号。
 > - 固定的**宽度断点 78/64/56**——当前是 `planTopbar` 的「逐 chip 从右丢」算法。
 
 ### 滚动模型与尺寸跟随
@@ -143,7 +143,7 @@ waw-tui
 | `/tools`            | 打开工具清单（全屏 overlay，`esc` 关闭；不改布局） |
 | `/plugins`          | 打开插件注册表                                     |
 | `/help`             | 显示帮助                                           |
-| `/quit`             | 退出 waw-tui（`Ctrl+C`）                           |
+| `/quit`             | 退出 waw（`Ctrl+C`）                               |
 
 运行中发送的普通消息**不丢弃**：进入运行队列（`tui/src/agent/action-queue.ts`），当前 run 下一轮 LLM 调用前 dequeue 合并重发并注入 P1/P2/P3 优先级指引（真正的插队，非排队等下一 run）。
 

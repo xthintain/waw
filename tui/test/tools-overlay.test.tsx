@@ -58,7 +58,7 @@ describe('/tools opens an overlay and leaves the layout alone', () => {
     const t = await mountInWindow(COLS, ROWS, createElement(App, { feed: feed() }))
     try {
       // The home screen before anything is typed: the welcome card, no pane.
-      const home = await waitFor(t.rows, 'waw-tui')
+      const home = await waitFor(t.rows, 'Changelog')
       expect(home).not.toContain('▐ tools')
 
       await t.send('/tools')
@@ -71,7 +71,7 @@ describe('/tools opens an overlay and leaves the layout alone', () => {
       expect(overlay).toContain('weather')
       // Fullscreen: the welcome card is gone, and no PANE header was drawn — the
       // inventory replaces the frame rather than sharing the row with it.
-      expect(overlay).not.toContain('waw-tui')
+      expect(overlay).not.toContain('Changelog')
       expect(overlay).not.toContain('▐ tools')
       // A read-only list has no cursor, so the footer must not advertise arrows.
       expect(overlay).not.toContain('navigate')
@@ -85,7 +85,7 @@ describe('/tools opens an overlay and leaves the layout alone', () => {
 
       // esc leaves, and the home screen comes back.
       await t.send('\u001B')
-      const back = await waitFor(t.rows, 'waw-tui')
+      const back = await waitFor(t.rows, 'Changelog')
       expect(back).not.toContain('[loaded]')
     } finally {
       t.unmount()

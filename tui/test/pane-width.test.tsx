@@ -21,6 +21,8 @@ import type { ToolEntry } from '../src/input/toolIndex.js'
 
 const COLS = 124
 const ROWS = 34
+/** The card's copy line — unique to the welcome card, unlike the short wordmark. */
+const HERO_COPY = 'a terminal AI agent'
 /**
  * The shell draws its own frame around everything (columns 0 and COLS−1), so the
  * row the panes and the center divide is the INNER `COLS − 2`, and display
@@ -121,9 +123,8 @@ describe('a docked pane and the center divide the row', () => {
     const rightCorner = colOf(top!, '╮')
     expect(rightCorner).toBeGreaterThan(1)
     expect(rightCorner).toBeLessThan(PANE_START)
-    // The hero row (the one line of copy) is likewise left of the pane.
-    const hero = rows.find((r) => r.includes('waw-tui'))
-    if (hero) expect(colOf(hero, 'waw-tui')).toBeLessThan(PANE_START)
+    const hero = rows.find((r) => r.includes(HERO_COPY))
+    if (hero) expect(colOf(hero, HERO_COPY)).toBeLessThan(PANE_START)
   })
 
   it('sheds the pane, and the card takes the width, when the row cannot hold both', async () => {

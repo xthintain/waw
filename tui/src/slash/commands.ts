@@ -22,7 +22,7 @@ export const commands: Command[] = [
   { name: 'config', desc: 'open the config panel', kb: '' },
   { name: 'model', desc: 'choose the model of the active provider', kb: '' },
   { name: 'help', desc: 'show help', kb: '' },
-  { name: 'quit', desc: 'quit waw-tui', kb: 'Ctrl+C' },
+  { name: 'quit', desc: 'quit waw', kb: 'Ctrl+C' },
 ]
 
 /** Filter the registry by a command-name prefix or a description substring. */

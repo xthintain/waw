@@ -12,7 +12,7 @@
 # 全拷（必须带上 echo-mcp-server.mjs —— echo-tools 靠它自己的位置找服务器）
 New-Item -ItemType Directory -Force "$env:USERPROFILE\.waw\tui\plugins" | Out-Null
 Copy-Item tui\plugins-examples\*.mjs "$env:USERPROFILE\.waw\tui\plugins\"
-waw-tui          # 重启 CLI，面板会自动停靠在右侧
+waw              # 重启 CLI，面板会自动停靠在右侧
 ```
 
 ```bash

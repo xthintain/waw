@@ -253,7 +253,7 @@ export const BODY_LAYOUT_RULES = [
 export function buildSystemPrompt(ctx: SystemPromptCtx): string {
   const target = ctx.shell ?? resolveShellTarget()
   return [
-    'You are a terminal CLI agent (waw-tui). Use the provided tools when they help.',
+    'You are a terminal CLI agent (waw). Use the provided tools when they help.',
     environmentLine(target),
     // The tool list itself is the `tools[]` array on every request — pasting the
     // names here too (the desktop surface has ~80) was paying for them twice and

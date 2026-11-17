@@ -30,7 +30,7 @@ async function main(): Promise<void> {
     case 'help':
     case '--help':
     case '-h':
-      console.log(`Usage: waw <setup|start|stop|status|db-init|db-serve>
+      console.log(`Usage: waw-runtime <setup|start|stop|status|db-init|db-serve>
 
   setup     Create .env if missing, prepare embedded PG, prisma db push
   start     Start PG (if needed) + services + single entry proxy

@@ -1,7 +1,7 @@
 // Give the built CLI its executable bit back.
 //
 // `tsc` writes files 644, so every build strips the bit — and a CLI on `PATH`
-// (`/usr/bin/waw-tui` → `dist/cli.js`) then fails with `execvp(3) failed.:
+// (`/usr/bin/waw` → `dist/cli.js`) then fails with `execvp(3) failed.:
 // Permission denied`, which reads like a broken install rather than a missing
 // mode. Run after `tsc` so a rebuild is always runnable.
 import { chmodSync } from 'node:fs'
