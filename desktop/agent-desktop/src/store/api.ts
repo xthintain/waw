@@ -43,6 +43,7 @@ import { playSteps } from '../play'
 import { dispatchSlash } from '../slash/dispatch'
 import { formatGoalStatusMessage, readGoal } from '../slash/goal-store'
 import { attachErrorMessage } from '../lib/attach-error'
+import { workspaceBindingPlan } from '../lib/workspace-binding'
 import { hostSlashResources } from '../slash/live-resources'
 import { parseInvocation } from '../slash/parse'
 import { formatPlanStatusMessage, readPlan } from '../slash/plan-store'
@@ -155,18 +156,18 @@ export function createDesktopApi(deps: DesktopApiDeps): DesktopApi {
     liveId: string,
     sourceId: string,
   ): Promise<{ ok: true } | { ok: false; message: string }> => {
-    const projectIdForWs =
-      state.sessions.find((item) => item.id === liveId)?.projectId ??
-      state.sessions.find((item) => item.id === sourceId)?.projectId
-    const bound = state.projects.find((item) => item.id === projectIdForWs)
+    const plan = workspaceBindingPlan(state.sessions, state.projects, liveId, sourceId)
+    // An unknown session/project is not the default project: clearing here would
+    // silently drop a remote binding and send the turn to the host's own cwd.
+    if (plan.action === 'keep') return { ok: true }
     // The project's own location is the conversation's root — local projects
-    // included. A project with no location (the default one) means "whatever
-    // the host is configured for" and clears this conversation's binding.
-    const location = bound?.location?.trim() || null
-    if (!location) {
+    // included. The default project has none: "whatever the host is configured
+    // for", which clears this conversation's binding.
+    if (plan.action === 'clear') {
       await tuiSetWorkspace(liveId, null)
       return { ok: true }
     }
+    const location = plan.location
     const result = await tuiSetWorkspace(liveId, location)
     if (result.ok) return { ok: true }
     // The directory is gone or unreachable. Clear the binding (running in the

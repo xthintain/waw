@@ -33,6 +33,8 @@ export type Action =
   | { type: 'add-session'; session: Session }
   | { type: 'rename-session'; id: string; title: string }
   | { type: 'session-model'; sessionId: string; modelId: string | null }
+  /** Move a conversation into another project (remote project creation). */
+  | { type: 'session-project'; sessionId: string; projectId: string }
   | { type: 'draft'; sessionId: string; draft: string }
   | { type: 'select-session'; id: string }
   | { type: 'select-project'; id: string }

@@ -23,6 +23,7 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'draft':
     case 'rename-session':
     case 'session-model':
+    case 'session-project':
     case 'select-session':
     case 'select-project':
     case 'add-project':

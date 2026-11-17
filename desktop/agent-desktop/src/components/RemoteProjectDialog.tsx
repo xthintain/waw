@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { tuiSetWorkspace, tuiUpsertProject } from '../agent/tui-host-api'
+import {
+  tuiFetchSessions,
+  tuiPatchSessionMeta,
+  tuiSetWorkspace,
+  tuiUpsertProject,
+} from '../agent/tui-host-api'
 import {
   applyHostToProfile,
   ensureSshDiscover,
@@ -154,8 +159,21 @@ export function RemoteProjectDialog() {
       })
       const saved = await tuiUpsertProject(project)
       if (!saved.ok) throw new Error(saved.message ?? '无法保存项目')
-      const bound = await tuiSetWorkspace(state.activeSessionId, location)
+      const activeId = state.activeSessionId
+      const bound = await tuiSetWorkspace(activeId, location)
       if (!bound.ok) throw new Error(bound.message ?? '无法绑定远程工作区')
+      // The conversation must ALSO join the project. The host binding alone is
+      // not enough: every later turn re-derives the workspace from the session's
+      // project, so a bound-but-unassigned chat would see 默认项目 (no location)
+      // and clear the remote root on its next message — the chat then silently
+      // runs on this machine instead of the one the user just picked.
+      dispatch({ type: 'session-project', sessionId: activeId, projectId: project.id })
+      // Only a session that already exists on the host can carry the assignment
+      // there; a brand-new chat gets it when /new-session allocates its id.
+      const onHost = await tuiFetchSessions()
+      if (onHost.some((row) => row.id === activeId)) {
+        await tuiPatchSessionMeta(activeId, { projectId: project.id })
+      }
       window.dispatchEvent(new CustomEvent('waw-desktop-project', { detail: project }))
       dispatch({ type: 'dialog', dialog: null })
     } catch (err) {

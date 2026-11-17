@@ -12,6 +12,7 @@ type SessionsAction = Extract<
       | 'draft'
       | 'rename-session'
       | 'session-model'
+      | 'session-project'
       | 'select-session'
       | 'select-project'
       | 'add-project'
@@ -49,6 +50,12 @@ export function reduceSessions(state: AppState, action: SessionsAction): AppStat
     case 'session-model':
       return updateSession(state, action.sessionId, (session) =>
         session.modelId === action.modelId ? session : { ...session, modelId: action.modelId },
+      )
+    case 'session-project':
+      return updateSession(state, action.sessionId, (session) =>
+        session.projectId === action.projectId
+          ? session
+          : { ...session, projectId: action.projectId },
       )
     case 'select-session': {
       if (!state.sessions.some((session) => session.id === action.id)) return state
