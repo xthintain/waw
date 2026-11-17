@@ -1,6 +1,6 @@
 {
   "name": "webui-agent-workspace",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "WebUI AI Agent 工作区 —— 多用户/团队 agent 工作台（NestJS 微服务 + React dashboard）",
   "packageManager": "pnpm@11.15.1",
