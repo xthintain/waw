@@ -8,7 +8,14 @@ import { completeSlash } from '../slash/index.js'
 
 import { menus } from '../shell/menu.js'
 
-import { PLUGIN_HELP_UI, PLUGIN_REGISTRY_UI } from '../plugin/model.js'
+import { PLUGIN_HELP_UI, PLUGIN_REGISTRY_UI, SESSIONS_UI } from '../plugin/model.js'
+
+import {
+  clampSessionCursor,
+  orderSessions,
+  pickedSession,
+  visibleSessions,
+} from './session-picker.js'
 
 import { panelKey } from '../config/panel-keys.js'
 
@@ -555,6 +562,54 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
     case 'resumeHandled':
       return { ...state, resumeRequested: null }
+    case 'sessionsLoaded': {
+      const p = state.sessionPicker
+      if (!p) return state
+      // Order ONCE, here: the cursor indexes this array for the rest of the
+      // picker's life, and a render-time sort would let the highlight drift
+      // from what Enter opens.
+      const next = {
+        rows: orderSessions(action.rows),
+        cursor: 0,
+        showAll: p.showAll,
+        loading: false,
+      }
+      return { ...state, sessionPicker: { ...next, cursor: clampSessionCursor(next) } }
+    }
+    case 'sessionCursor': {
+      const p = state.sessionPicker
+      if (!p) return state
+      const last = Math.max(visibleSessions(p).length - 1, 0)
+      const cursor = Math.min(Math.max(p.cursor + action.dir, 0), last)
+      return cursor === p.cursor ? state : { ...state, sessionPicker: { ...p, cursor } }
+    }
+    case 'sessionsToggleAll': {
+      const p = state.sessionPicker
+      if (!p) return state
+      const next = { ...p, showAll: !p.showAll }
+      // Turning `other` OFF can leave the cursor past the new end; turning it on
+      // never invalidates an index.
+      return { ...state, sessionPicker: { ...next, cursor: clampSessionCursor(next) } }
+    }
+    case 'sessionPick': {
+      const p = state.sessionPicker
+      if (!p) return state
+      const row = pickedSession(p)
+      // The picker closes and the ID goes out as the SAME intent `/resume <id>`
+      // records, so the App has one restore path, not two.
+      return {
+        ...state,
+        overlay: state.overlay === SESSIONS_UI ? null : state.overlay,
+        sessionPicker: null,
+        resumeRequested: row?.id ?? null,
+      }
+    }
+    case 'sessionsClose':
+      return {
+        ...state,
+        overlay: state.overlay === SESSIONS_UI ? null : state.overlay,
+        sessionPicker: null,
+      }
     case 'newSessionHandled':
       return { ...state, newSessionRequested: false }
     case 'compactHandled':
@@ -578,6 +633,10 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         input: '',
         cursor: 0,
         hitl: null,
+        // The picker's list describes the conversation set, not this
+        // transcript; a restore means a pick already happened. Kept here so a
+        // programmatic restore (the host) cannot leave it orphaned.
+        sessionPicker: null,
       }
     }
     case 'toolToggle': {

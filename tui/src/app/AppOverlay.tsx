@@ -23,8 +23,11 @@ import {
   MODULES_UI,
   PLUGIN_HELP_UI,
   PLUGIN_REGISTRY_UI,
+  SESSIONS_UI,
   TOOLS_UI,
 } from '../plugin/model.js'
+
+import { SessionPicker } from './SessionPicker.js'
 
 import { ConfigPanel } from '../config/ConfigPanel.js'
 
@@ -42,17 +45,42 @@ export function buildOverlayNode({
   ctxFor,
   toolInventory,
   columns,
+  termRows,
 }: {
   state: AppState
   feed: Feed
   ctxFor: (uiId: string) => PluginUICtx
   toolInventory: ReturnType<NonNullable<Feed['toolInventory']>>
   columns: number | undefined
+  /** Terminal height, for surfaces that paint a list (the resume picker). */
+  termRows?: number
 }): ReactNode {
   // Overlay: a fullscreen surface replaces the whole frame (Ink can't layer).
   let overlayNode = null
   if (state.overlay) {
-    if (state.overlay === CONFIG_UI && state.config) {
+    if (state.overlay === SESSIONS_UI) {
+      // The picker fullscreen: the list is the question, and it needs rows.
+      // Height budget = frame − overlay header/footer − the body's padding, so
+      // the list scrolls inside the frame instead of pushing the footer off.
+      overlayNode = (
+        <Overlay
+          title="resume"
+          plugin="builtin"
+          lifecycle="active"
+          pids={[]}
+          hints={[
+            { keys: 'enter', label: 'open' },
+            { keys: 'a', label: 'all directories' },
+          ]}
+        >
+          <SessionPicker
+            picker={state.sessionPicker}
+            width={columns}
+            maxRows={Math.max(3, (termRows ?? 24) - 8)}
+          />
+        </Overlay>
+      )
+    } else if (state.overlay === CONFIG_UI && state.config) {
       overlayNode = (
         <Overlay title="config" plugin="builtin" lifecycle="active" pids={[]}>
           <ConfigPanel state={state.config} />

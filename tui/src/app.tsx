@@ -37,6 +37,8 @@ import { compactNote } from './agent/context.js'
 import { defaultQuit, readLlmFileBlockSafe, saveConfigPatch } from './app/shell-actions.js'
 import { usePluginBoot } from './app/use-plugin-boot.js'
 import { buildOverlayNode } from './app/AppOverlay.js'
+import { resolveWorkspaceRoot } from './config/index.js'
+import { canonicalRoot, scopeOf } from './local/session-scope.js'
 
 /**
  * The TUI root — the wiring hub. Owns the reducer (dispatch!), the feed
@@ -262,16 +264,21 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   // `/resume` effect below.
 
   // `/resume` — the reducer records only the request (it must stay pure); the
-  // I/O lives here. `/resume` lists what can be opened, `/resume <id>` opens it.
+  // I/O lives here. A bare `/resume` opens the picker (the reducer has already
+  // put it on screen in its loading state); `/resume <id>` opens that one.
+  //
+  // The list is read WHOLE and every row is classified against the directory
+  // this process was started in. The picker hides the `other` rows by default
+  // but keeps them for the `a` toggle — so isolation is a presentation rule the
+  // user can lift, not a filter that destroys the answer.
   useEffect(() => {
     const req = state.resumeRequested
-    if (!req || !feed.sessions || !feed.session) return
+    if (!req) return
     // Clear first: the request must fire exactly once, not on every re-render.
     dispatch({ type: 'resumeHandled' })
     void (async () => {
-      const list = await feed.sessions!()
       if (typeof req === 'string') {
-        const saved = await feed.session!(req)
+        const saved = await feed.session?.(req)
         if (saved) {
           dispatch({ type: 'restore', blocks: saved.blocks, title: saved.title })
           return
@@ -282,23 +289,19 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
         })
         return
       }
-      // Bare `/resume`: show the list, most recent first.
-      if (list.length === 0) {
-        dispatch({ type: 'append', block: { kind: 'meta', text: 'no saved sessions' } })
-        return
-      }
-      // ONE block, newline-joined. Consecutive `text` blocks coalesce (right for
-      // streaming deltas), so dispatching one block per session would run every
-      // entry together on a single line.
-      const rows = list
-        .slice(0, 10)
-        .map((s) => `${s.id}  ${s.title}`)
-        .join('\n')
-      dispatch({ type: 'append', block: { kind: 'meta', text: 'recent sessions' } })
-      dispatch({ type: 'append', block: { kind: 'text', text: rows } })
+      // A failed read still has to ANSWER: the picker is on screen in its
+      // loading state, and leaving it there forever reads as a hung app.
+      const list = (await feed.sessions?.().catch(() => [])) ?? []
+      const root = canonicalRoot(resolveWorkspaceRoot())
       dispatch({
-        type: 'append',
-        block: { kind: 'meta', text: 'resume one with  /resume <id>' },
+        type: 'sessionsLoaded',
+        rows: list.map((s) => ({
+          id: s.id,
+          title: s.title,
+          updatedAt: s.updatedAt,
+          workspaceRoot: s.workspaceRoot,
+          scope: scopeOf(s.workspaceRoot, root),
+        })),
       })
     })()
   }, [state.resumeRequested, feed])
@@ -636,7 +639,14 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   // overlay gets — it replaces the frame, so unlike the center it is not a slice
   // of it. (It is not in the chain above because it needs that width, which is
   // only known past this point.)
-  const overlayNode = buildOverlayNode({ state, feed, ctxFor, toolInventory, columns })
+  const overlayNode = buildOverlayNode({
+    state,
+    feed,
+    ctxFor,
+    toolInventory,
+    columns,
+    termRows: rows,
+  })
   if (overlayNode) return overlayNode
 
   return (

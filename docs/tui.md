@@ -183,7 +183,10 @@ TUI **不画自己的底色**，它画在终端底色上。因此配色不是「
 - **每次 LLM 轮次结束全量重写整个文件**（`saveSession`，`encodeLines` 重新编码所有行），中断/退出不丢已完成的轮次。
 - **落盘的是合并后的块，不是原始 delta**：内核的 `blocks` 是**逐 delta 一条**（实时渲染需要，reducer 边画边合并），但快照经 `agent/snapshot.ts` 的 `coalesceBlocks()` 合并后再写盘——否则一次回答会写成几十条块行（实测：764 字曾写成 56 条）。
 - **启动是全新对话**——**刻意不自动恢复**。打开旧转写是主动行为（`/resume`），绝不能是启动副作用：否则 CLI 一开就顶着上一条对话，旧内容会被误当成当前会话。`feed.sessions()` / `feed.session()` 只为 `/resume` 这条路径存在。（注：推倒重建前的旧实现曾 `bootstrap()` 自动恢复最近会话，2026-09-16 按产品决定改为不恢复。）
-- **`/resume` 列出**可恢复会话（一 session 一行，按 `updatedAt` 倒序，最多 10 条）；**`/resume <id>` 直接打开**，id 不存在时报 `no session "<id>"` 而非静默失败。
+- **`/resume` 打开全屏选择器**（覆盖层 `__sessions__`，`app/SessionPicker.tsx`）：`↑↓` 移动、`Enter` 打开、`Esc` 取消、`a` 显示全部目录。行 = 8 位短 id + 标题 + 相对时间（非当前目录时补目录名）。旧行为是把 10 行 UUID 打印进正文、再让用户把 id 打回来——那不是选择，因为列表上没有任何东西能被按键选中。**`/resume <id>` 仍可直接打开**（显式 id 是越过目录隔离的出口），id 不存在时报 `no session "<id>"` 而非静默失败。
+- **按目录隔离**（`local/session-scope.ts`）：每行按会话头部的 `workspaceRoot` 与启动目录比较，规范化（展开 `~` → `resolve` → 尽力 `realpath` → 去尾分隔符 → win32 折叠大小写）后相等才算同一目录。默认只显示 `current` 与 `unknown`；`other` 分组藏在 `a` 后面而不是删除。空 root（旧文件 / HTTP 新建行）归入「unknown directory」，绝不默认算作当前目录。**恢复会话会重新绑定它记录的目录**（`feed.session()` 里 `setSessionWorkspace`，且仅当该路径在本机存在）——否则「看着 A 的对话、改 B 的文件」。
+- 这两个字段分工明确：`resumeRequested` 是「去读列表」的意图（App 一执行即清），`sessionPicker` 是那个留在屏幕上的界面（选完或 Esc 才消失）；列表在 reducer 里只按纯函数 `visibleSessions()` 排序/过滤，所以高亮行与 Enter 打开的行永远一致。
+- **运行中拒绝 resume**：`feed/mapper.ts` 的事件不带 sessionId，边跑边换会话会让旧 run 的 token 灌进新恢复的转写；所以 `agentState === 'run'` 时 `/resume`（含带 id 形式）打印一行提示而不是打开选择器。
 - **HITL 的归属**：`respond(id, answer, sessionId?)` 按「谁持有这个问题」路由——先找 `pending` 里有该 id 的会话，再找 checkpoint 里记着该问题的会话，最后才回落到 active。省略 sessionId 不会再把答案送到前台会话。
 - **取消不吞问题**：取消一个停在提问上的回合会保留 `hitl`（checkpoint 状态记为 `interrupted`）。`resume` 遇到带 `hitl` 的 checkpoint 会重新提问而不是继续跑，稍后 `respond` 仍接受这个答案；旧行为是两者都丢掉，history 尾部留下悬空 `tool_calls`。
 - **`newSession({ stopActive:false })`**：HTTP 的 `POST /new-session` 用它，新建对话不会停掉别的会话正在跑的回合；终端 `/new` 仍默认停止当前会话（`stopActive` 默认 true）。
@@ -748,6 +751,8 @@ tui/src/
   shell/        TopBar / StatusBar / menu.ts / topbar-layout.ts
                 （planTopbar 是顶栏宽度与预留行数的唯一来源）/ fit-left.ts
   panes/        panes.tsx（中心容器）、ToolsShelf.tsx
+  app/          AppOverlay.tsx（全屏覆盖层的组合根）、SessionPicker.tsx（`/resume` 列表）、
+                shell-actions.ts、use-plugin-boot.ts
   core/         模块系统（pipeline-names / chain / registry / connectors / bootstrap / module）
   plugin/       插件宿主：host.ts（插件运行时接口）、api.ts（插件拿到的那份 API）、
                 loader.ts（启动时扫 <configDir>/plugins/*.plugin.mjs）、registry.ts（uiId→render）、
@@ -764,6 +769,7 @@ tui/src/
   isolated/     layout-model.ts（布局引擎纯状态机，无 Ink 依赖，可独立单测）
   store/        layout-store.ts（布局持久化）
   local/        history.ts：会话 JSONL 存取（save/list/load）+ 标题派生（纯逻辑）
+                session-scope.ts：workspaceRoot 规范化与「当前目录/其他/未知」判定
   lib/          terminal-size.ts（useTerminalSize，择 getWindowSize）、mouse.ts（SGR 滚轮）、
                 ea-width.ts（CJK 宽度）、format.ts、build-info.ts、useClock.ts、
                 normalize-markdown.ts / tool-output-sanitize.ts（自包含拷贝，见 CLAUDE.md）

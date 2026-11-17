@@ -1,3 +1,5 @@
+import { statSync } from 'node:fs'
+
 import {
   CONTINUE_HINT,
   resumableStatus,
@@ -13,7 +15,14 @@ import {
   saveSession,
 } from '../local/history.js'
 
-import { boundRootFor } from '../agent/session-workspace.js'
+import {
+  boundRootFor,
+  getSessionWorkspace,
+  localWorkspace,
+  setSessionWorkspace,
+} from '../agent/session-workspace.js'
+
+import { canonicalRoot } from '../local/session-scope.js'
 
 import { createSessionState, stateFor, type SessionState } from './session-state.js'
 
@@ -116,6 +125,25 @@ export function sessionApi(
         // boot repair, so a client that never repairs (the Ink CLI) still opens a
         // conversation that shows what was written before the crash.
         const file = recoverDraft(loaded)
+        // A resumed conversation keeps the directory it was recorded in. Without
+        // this, opening a session from A while waw runs in B lets its next turn
+        // write into B: the transcript says one project and the tools touch
+        // another. Only when no binding exists already (the desktop hydrates
+        // remote ones from meta.sqlite) and only when the path exists HERE — a
+        // remote session's header carries a path on the other host, and binding
+        // that locally would point every tool at a directory that is not there.
+        const savedRoot = file.meta.workspaceRoot?.trim()
+        if (savedRoot && !getSessionWorkspace(file.meta.id)) {
+          const root = canonicalRoot(savedRoot)
+          try {
+            if (root && statSync(root).isDirectory()) {
+              setSessionWorkspace(file.meta.id, localWorkspace(root))
+            }
+          } catch {
+            // Moved or unreadable: keep the process root rather than bind a path
+            // that does not exist.
+          }
+        }
         // Adopt it: the next run continues THIS conversation (messages included), and
         // further turns append to the same session file. Restoring only the visible
         // transcript would bring the picture back without the memory of it.

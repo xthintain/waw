@@ -8,6 +8,8 @@ import type {
   HitlData,
   ThinkView,
   Reasoning,
+  SessionPickerState,
+  SessionRow,
 } from './model.js'
 
 import type { LayoutAction, LayoutState, PaneMeta } from '../isolated/layout-model.js'
@@ -97,6 +99,15 @@ export interface AppState {
   registryAdd: string | null
   /** The open fullscreen overlay's uiId, or null. */
   overlay: string | null
+  /**
+   * The `/resume` picker, or null when it is closed.
+   *
+   * Separate from `resumeRequested`: that field is the INTENT to read the
+   * session list (cleared as soon as the App acted), while this one is the
+   * surface that survives until the user picks or dismisses — the list has to
+   * outlive the request that produced it.
+   */
+  sessionPicker: SessionPickerState | null
   /** Whether each topbar plugin widget is shown. */
   topbarOn: Record<string, boolean>
   /**
@@ -307,6 +318,16 @@ export type AppAction =
   | { type: 'restore'; blocks: StreamBlock[]; title?: string }
   /** The App has acted on `resumeRequested`; clear it so it fires once. */
   | { type: 'resumeHandled' }
+  /** The App finished reading the session list (with each row's directory scope). */
+  | { type: 'sessionsLoaded'; rows: SessionRow[] }
+  /** Move the picker's cursor (it may not leave the visible list). */
+  | { type: 'sessionCursor'; dir: -1 | 1 }
+  /** `a` — include sessions recorded in other directories. */
+  | { type: 'sessionsToggleAll' }
+  /** Enter: open the row under the cursor (records the id, the App does the I/O). */
+  | { type: 'sessionPick' }
+  /** Esc: dismiss the picker without opening anything. */
+  | { type: 'sessionsClose' }
   /** The App has forgotten the conversation; clear the request so it fires once. */
   | { type: 'newSessionHandled' }
   /** The App has compacted; clear the request so it fires once. */

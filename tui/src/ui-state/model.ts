@@ -3,6 +3,9 @@ import type { TuiAttachmentMeta, TuiToolStatus } from '@waw/shared-types'
 import type { PresentRequestWire } from '../plugin/present-contract.js'
 import type { FileEditSummary, HitlOption, ToolHookReport } from '../agent/types.js'
 import type { ParallelResultBlock } from '../feed/parallel/types.js'
+// Type-only: the classifier itself does filesystem work and lives with the
+// session store; the UI only carries its answer.
+import type { SessionScope } from '../local/session-scope.js'
 
 export type ToolStatus = TuiToolStatus
 
@@ -188,6 +191,39 @@ export type PaletteKind = '/' | '@'
 export interface PaletteState {
   kind: PaletteKind
   cursor: number
+}
+
+/**
+ * One row of the `/resume` picker.
+ *
+ * `scope` is computed by the App (the only side that can do filesystem work)
+ * from the session header's `workspaceRoot`; the reducer only ever moves a
+ * cursor over these rows, so it stays pure.
+ */
+export interface SessionRow {
+  id: string
+  title: string
+  updatedAt: number
+  /** The directory recorded in the session header. May be ''. */
+  workspaceRoot: string
+  scope: SessionScope
+}
+
+/**
+ * The `/resume` picker, or null when it is closed.
+ *
+ * `rows` is the WHOLE list, not the visible one: `showAll` decides whether the
+ * `other` rows are drawn, and the visible list is derived by the same pure
+ * helper the reducer and the renderer both call, so the key that moves the
+ * cursor and the row it lands on can never disagree.
+ */
+export interface SessionPickerState {
+  rows: SessionRow[]
+  cursor: number
+  /** Show sessions recorded in OTHER directories too (the `a` toggle). */
+  showAll: boolean
+  /** The App is still reading the list. */
+  loading: boolean
 }
 
 /** The active top-level menu (index into the menu bar) + submenu open state + cursor. */

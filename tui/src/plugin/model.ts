@@ -81,6 +81,18 @@ export const MODULES_UI = '__modules__'
 export const TOOLS_UI = '__tools__'
 
 /**
+ * Reserved uiId for the built-in `/resume` picker.
+ *
+ * An OVERLAY like its siblings, not a pane and not a line in the transcript.
+ * The transcript version could be read but never operated: nothing on it owned
+ * a cursor, so its only affordance was typing the UUID back. A transient
+ * surface answers a question without rearranging the layout (docs/tui.md), and
+ * it has the whole frame's height for titles, ages and directories rather than
+ * the palette's fixed six rows.
+ */
+export const SESSIONS_UI = '__sessions__'
+
+/**
  * Reserved uiId for the plugin-authoring help, opened from `/plugins` with `h`.
  *
  * Reserved rather than a plugin's own surface because it is help ABOUT plugins:

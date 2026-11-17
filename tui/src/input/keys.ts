@@ -1,6 +1,6 @@
 import type { Key } from 'ink'
 import type { AppAction, AppState } from '../ui-state/reducer.js'
-import { MODULES_UI, PLUGIN_REGISTRY_UI } from '../plugin/model.js'
+import { MODULES_UI, PLUGIN_REGISTRY_UI, SESSIONS_UI } from '../plugin/model.js'
 import { THINK_PAGE_LINES } from '../ui-state/model.js'
 import type { PaletteKind } from '../ui-state/model.js'
 import { slashKeyActions } from '../slash/index.js'
@@ -253,6 +253,23 @@ function addLineKeys(k: KeyEvent): AppAction[] {
 }
 
 function overlayKeys(k: KeyEvent, s: AppState): AppAction[] {
+  // The session picker owns its keys completely: every unbound key is SWALLOWED
+  // rather than falling through to `typed`, because a digit (or a `/`) typed
+  // here would otherwise land in the prompt behind a fullscreen list and
+  // submit as a message when the list closes.
+  //
+  // Matched on `input`, not `text`, for the reason the registry records below:
+  // `text` is blanked for a bare keypress, so `a` would bind to ctrl+a and the
+  // advertised letter would do nothing.
+  if (s.overlay === SESSIONS_UI) {
+    if (k.escape) return [{ type: 'sessionsClose' }]
+    if (k.upArrow) return [{ type: 'sessionCursor', dir: -1 }]
+    if (k.downArrow) return [{ type: 'sessionCursor', dir: 1 }]
+    if (k.return) return [{ type: 'sessionPick' }]
+    if (k.input === 'a') return [{ type: 'sessionsToggleAll' }]
+    return []
+  }
+
   // The declaration line comes FIRST, escape included: with it open, escape means
   // "never mind this line", and letting it fall through would close the whole
   // registry and silently discard what was being typed.

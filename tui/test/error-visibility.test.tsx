@@ -50,10 +50,11 @@ describe('a failed plugin load reads as a failure', () => {
   })
 
   it('leaves an ordinary hint as a hint', () => {
-    // `/resume` tips and error reports used to be the same grey line.
-    expect(metaLine({ kind: 'meta', text: 'resume one with  /resume <id>' })).toBe(
-      'resume one with  /resume <id>',
-    )
+    // `/resume` tips and error reports used to be the same grey line. (The bare
+    // `/resume` tip is gone — it opens a picker now — so this pins the rule on
+    // the message that remains.)
+    const hint = 'no session "nope" — /resume lists them'
+    expect(metaLine({ kind: 'meta', text: hint })).toBe(hint)
   })
 })
 

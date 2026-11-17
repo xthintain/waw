@@ -46,6 +46,7 @@ export function initialState(_now = Date.now()): AppState {
     pluginNotice: null,
     registryAdd: null,
     overlay: null,
+    sessionPicker: null,
     topbarOn: {},
     configEffect: null,
     modelEffect: null,

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { appReducer, initialState } from '../src/ui-state/reducer.js'
-import { MODEL_UI, PLUGIN_REGISTRY_UI, TOOLS_UI } from '../src/plugin/model.js'
+import { MODEL_UI, PLUGIN_REGISTRY_UI, SESSIONS_UI, TOOLS_UI } from '../src/plugin/model.js'
 import { THINK_EXPAND_LINES, THINK_PAGE_LINES } from '../src/ui-state/model.js'
-import type { StreamBlock } from '../src/ui-state/model.js'
+import type { SessionRow, StreamBlock } from '../src/ui-state/model.js'
 import type { MountedUI } from '../src/plugin/model.js'
 import { openModelPanel } from '../src/config/model-panel.js'
 import type { ProviderEntry } from '../src/config/provider-choices.js'
@@ -538,6 +538,79 @@ describe('appReducer — commands', () => {
     const asked = appReducer(initialState(), { type: 'runCommand', name: 'resume' })
     const done = appReducer(asked, { type: 'resumeHandled' })
     expect(done.resumeRequested).toBeNull()
+  })
+
+  it('bare /resume opens the picker instead of printing ids into the transcript', () => {
+    // The old shape appended a `recent sessions` block whose only affordance was
+    // typing a UUID back. The picker is a surface with a cursor.
+    const s = appReducer(initialState(), { type: 'runCommand', name: 'resume' })
+    expect(s.overlay).toBe(SESSIONS_UI)
+    expect(s.sessionPicker).toEqual({ rows: [], cursor: 0, showAll: false, loading: true })
+    expect(s.blocks).toEqual([])
+    expect(s.input).toBe('')
+  })
+
+  it('refuses to resume mid-turn, because events carry no session id', () => {
+    // Feed events are not tagged with their conversation, so adopting another
+    // transcript while one run streams would let its tokens land in the new one.
+    let s = appReducer(initialState(), { type: 'setAgentState', state: 'run' })
+    s = appReducer(s, { type: 'runCommand', name: 'resume' })
+    expect(s.overlay).toBeNull()
+    expect(s.sessionPicker).toBeNull()
+    expect(s.blocks.at(-1)).toMatchObject({ kind: 'meta' })
+    expect(JSON.stringify(s.blocks.at(-1))).toContain('unavailable while a turn is running')
+  })
+
+  it('the picker orders current → unknown → other, newest first inside a group', () => {
+    const rows: SessionRow[] = [
+      { id: 'o1', title: 'other', updatedAt: 9000, workspaceRoot: '/b', scope: 'other' },
+      { id: 'u1', title: 'unknown', updatedAt: 100, workspaceRoot: '', scope: 'unknown' },
+      { id: 'c1', title: 'old-current', updatedAt: 10, workspaceRoot: '/a', scope: 'current' },
+      { id: 'c2', title: 'new-current', updatedAt: 20, workspaceRoot: '/a', scope: 'current' },
+    ]
+    let s = appReducer(initialState(), { type: 'runCommand', name: 'resume' })
+    s = appReducer(s, { type: 'sessionsLoaded', rows })
+    expect(s.sessionPicker?.rows.map((r) => r.id)).toEqual(['c2', 'c1', 'u1', 'o1'])
+    expect(s.sessionPicker?.loading).toBe(false)
+  })
+
+  it('the cursor cannot leave the visible list, and `a` reveals the rest', () => {
+    const rows: SessionRow[] = [
+      { id: 'c1', title: 'mine', updatedAt: 2, workspaceRoot: '/a', scope: 'current' },
+      { id: 'o1', title: 'theirs', updatedAt: 1, workspaceRoot: '/b', scope: 'other' },
+    ]
+    let s = appReducer(initialState(), { type: 'runCommand', name: 'resume' })
+    s = appReducer(s, { type: 'sessionsLoaded', rows })
+    // `other` is hidden, so down has nowhere to go.
+    s = appReducer(s, { type: 'sessionCursor', dir: 1 })
+    expect(s.sessionPicker?.cursor).toBe(0)
+    s = appReducer(s, { type: 'sessionsToggleAll' })
+    expect(s.sessionPicker?.showAll).toBe(true)
+    s = appReducer(s, { type: 'sessionCursor', dir: 1 })
+    expect(s.sessionPicker?.cursor).toBe(1)
+    // Toggling back off must not leave the cursor past the end.
+    s = appReducer(s, { type: 'sessionsToggleAll' })
+    expect(s.sessionPicker?.cursor).toBe(0)
+  })
+
+  it('enter records the picked id and closes the picker', () => {
+    const rows: SessionRow[] = [
+      { id: 'c1', title: 'mine', updatedAt: 2, workspaceRoot: '/a', scope: 'current' },
+    ]
+    let s = appReducer(initialState(), { type: 'runCommand', name: 'resume' })
+    s = appReducer(s, { type: 'sessionsLoaded', rows })
+    s = appReducer(s, { type: 'sessionPick' })
+    expect(s.resumeRequested).toBe('c1')
+    expect(s.overlay).toBeNull()
+    expect(s.sessionPicker).toBeNull()
+  })
+
+  it('esc closes the picker without opening anything', () => {
+    let s = appReducer(initialState(), { type: 'runCommand', name: 'resume' })
+    s = appReducer(s, { type: 'sessionsClose' })
+    expect(s.overlay).toBeNull()
+    expect(s.sessionPicker).toBeNull()
+    expect(s.resumeRequested).toBe(true)
   })
 
   it('/tools opens the inventory overlay and leaves the layout alone', () => {

@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest'
 import { render } from 'ink-testing-library'
 import { App } from '../src/app.js'
+import { resolveWorkspaceRoot } from '../src/config/index.js'
 import type { Feed } from '../src/feed/feed.js'
 import type { StreamBlock } from '../src/ui-state/model.js'
 
@@ -22,6 +23,9 @@ const SAVED: StreamBlock[] = [
   { kind: 'text', text: 'RESTORED-ANSWER' },
 ]
 
+/** The directory the picker will compare every row against. */
+const ROOT = resolveWorkspaceRoot()
+
 function stubFeed(over: Partial<Feed> = {}): Feed {
   return {
     subscribe: () => () => {},
@@ -30,8 +34,8 @@ function stubFeed(over: Partial<Feed> = {}): Feed {
     respond() {},
     cancel() {},
     sessions: async () => [
-      { id: 's-new', title: 'newest', createdAt: 2, updatedAt: 2000, workspaceRoot: '/w' },
-      { id: 's-old', title: 'older', createdAt: 1, updatedAt: 1000, workspaceRoot: '/w' },
+      { id: 's-new', title: 'newest', createdAt: 2, updatedAt: 2000, workspaceRoot: ROOT },
+      { id: 's-old', title: 'older', createdAt: 1, updatedAt: 1000, workspaceRoot: ROOT },
     ],
     session: async (id) => (id === 's-new' ? { blocks: SAVED, title: 'newest' } : null),
     ...over,
@@ -75,41 +79,131 @@ describe('App — boot starts a NEW conversation', () => {
   })
 })
 
-describe('App — /resume', () => {
+describe('App — /resume opens a picker you can operate', () => {
   const submit = async (stdin: { write: (s: string) => void }, text: string) => {
     stdin.write(text)
     await wait(40)
     stdin.write('\r')
     await wait(80)
   }
+  const key = async (stdin: { write: (s: string) => void }, seq: string) => {
+    stdin.write(seq)
+    await wait(60)
+  }
 
-  it('lists the saved sessions when given no id', async () => {
+  it('lists the saved sessions of this directory', async () => {
     const { lastFrame, stdin, unmount } = render(<App feed={stubFeed()} />)
-    await until(lastFrame, 'RESTORED-ANSWER')
+    await wait(150)
     await submit(stdin, '/resume')
-    const ok = await until(lastFrame, 's-old')
+    const ok = await until(lastFrame, 'older')
     const f = lastFrame()
     unmount()
     expect(ok).toBe(true)
-    expect(f).toContain('s-new')
-    expect(f).toContain('older')
+    // The fullscreen picker, grouped by directory — not transcript lines that
+    // only looked like a list.
+    expect(f).toContain('resume')
+    expect(f).toContain('this directory')
+    expect(f).toContain('newest')
   })
 
   it('keeps each session on its own row', async () => {
-    // The entries must not fuse. Consecutive `text` blocks coalesce (right for
-    // streaming deltas), so dispatching one block per session would run every id
-    // and title together on a single line. Asserted on the ROW COUNT: a fused
-    // list renders fewer rows than there are sessions, whatever it says.
+    // The entries must not fuse into one line: that was the reason the old
+    // transcript list was one block, and the picker must not regress it.
     const { lastFrame, stdin, unmount } = render(<App feed={stubFeed()} />)
-    await until(lastFrame, 'RESTORED-ANSWER')
+    await wait(150)
     await submit(stdin, '/resume')
-    await until(lastFrame, 's-old')
+    await until(lastFrame, 'older')
     const rows = (lastFrame() ?? '').split('\n')
     unmount()
     const listRows = rows.filter((l) => l.includes('s-new') || l.includes('s-old'))
     expect(listRows).toHaveLength(2)
-    // Each row holds exactly one session — neither carries both ids.
     expect(listRows.filter((l) => l.includes('s-new') && l.includes('s-old'))).toHaveLength(0)
+  })
+
+  it('opens the row under the cursor with ↓ and enter — no id typing', async () => {
+    // The row order is newest first, so ↓ moves from `s-new` to `s-old`.
+    const opened: string[] = []
+    const feed = stubFeed({
+      session: async (id) => {
+        opened.push(id)
+        return { blocks: SAVED, title: id }
+      },
+    })
+    const { lastFrame, stdin, unmount } = render(<App feed={feed} />)
+    await wait(150)
+    await submit(stdin, '/resume')
+    await until(lastFrame, 'older')
+    await key(stdin, '\u001B[B') // down
+    stdin.write('\r')
+    const ok = await until(lastFrame, 'RESTORED-ANSWER')
+    unmount()
+    expect(ok).toBe(true)
+    expect(opened).toEqual(['s-old'])
+  })
+
+  it('closes on esc and opens nothing', async () => {
+    const opened: string[] = []
+    const feed = stubFeed({
+      session: async (id) => {
+        opened.push(id)
+        return { blocks: SAVED, title: id }
+      },
+    })
+    const { lastFrame, stdin, unmount } = render(<App feed={feed} />)
+    await wait(150)
+    await submit(stdin, '/resume')
+    await until(lastFrame, 'older')
+    await key(stdin, '\u001B') // esc
+    await wait(150)
+    const f = lastFrame()
+    unmount()
+    expect(f).not.toContain('this directory')
+    expect(f).not.toContain('RESTORED-ANSWER')
+    expect(opened).toEqual([])
+  })
+
+  it('hides other directories until `a`, then lists them under their own heading', async () => {
+    const feed = stubFeed({
+      sessions: async () => [
+        { id: 's-new', title: 'newest', createdAt: 2, updatedAt: 2000, workspaceRoot: ROOT },
+        {
+          id: 's-far',
+          title: 'ANOTHER-PROJECT',
+          createdAt: 1,
+          updatedAt: 1000,
+          workspaceRoot: '/some/other/project',
+        },
+      ],
+    })
+    const { lastFrame, stdin, unmount } = render(<App feed={feed} />)
+    await wait(150)
+    await submit(stdin, '/resume')
+    await until(lastFrame, 'newest')
+    const before = lastFrame() ?? ''
+    await key(stdin, 'a')
+    const shown = await until(lastFrame, 'ANOTHER-PROJECT')
+    const after = lastFrame()
+    unmount()
+    expect(before).not.toContain('ANOTHER-PROJECT')
+    expect(shown).toBe(true)
+    expect(after).toContain('other directories')
+  })
+
+  it('gives sessions with no recorded directory their own group, not this one', async () => {
+    const feed = stubFeed({
+      sessions: async () => [
+        { id: 's-new', title: 'newest', createdAt: 2, updatedAt: 2000, workspaceRoot: ROOT },
+        { id: 's-void', title: 'LEGACY', createdAt: 1, updatedAt: 1000, workspaceRoot: '' },
+      ],
+    })
+    const { lastFrame, stdin, unmount } = render(<App feed={feed} />)
+    await wait(150)
+    await submit(stdin, '/resume')
+    const ok = await until(lastFrame, 'LEGACY')
+    const f = lastFrame()
+    unmount()
+    expect(ok).toBe(true)
+    expect(f).toContain('unknown directory')
   })
 
   it('opens the session named by an id', async () => {

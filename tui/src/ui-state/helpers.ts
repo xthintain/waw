@@ -17,6 +17,7 @@ import {
   MODEL_UI,
   MODULES_UI,
   PLUGIN_REGISTRY_UI,
+  SESSIONS_UI,
   TOOLS_UI,
   registryRows,
 } from '../plugin/model.js'
@@ -333,11 +334,45 @@ export function runCommand(state: AppState, name: string, arg?: string): AppStat
         input: '',
         cursor: 0,
       }
-    case 'resume':
+    case 'resume': {
       // Reading the session files is I/O, so the pure reducer only records the
-      // INTENT — the App owns the effect, exactly like `quitRequested`. It also
-      // carries an id when one was given (`/resume <id>`).
-      return { ...state, resumeRequested: arg?.trim() || true }
+      // INTENT — the App owns the effect, exactly like `quitRequested`.
+      //
+      // With an id the intent is "open this one" (`/resume <id>`), and the CLI
+      // has no list to show. WITHOUT one it opens the picker, because the old
+      // behaviour — printing UUIDs into the transcript and asking the user to
+      // type one back — is not a selection at all: nothing on that list was
+      // reachable by a key.
+      //
+      // REFUSED mid-turn. Events carry no session id (`feed/mapper.ts`), so a
+      // conversation adopted while another run streams would receive that run's
+      // tokens: the restored transcript would flicker with somebody else's
+      // answer. Refusing is cheaper than tagging every event, and the user can
+      // stop the turn first.
+      if (state.agentState === 'run') {
+        return {
+          ...state,
+          palette: null,
+          input: '',
+          cursor: 0,
+          blocks: [
+            ...state.blocks,
+            { kind: 'meta', text: 'resume is unavailable while a turn is running — stop it first' },
+          ],
+        }
+      }
+      const id = arg?.trim()
+      if (id) return { ...state, resumeRequested: id }
+      return {
+        ...state,
+        overlay: SESSIONS_UI,
+        sessionPicker: { rows: [], cursor: 0, showAll: false, loading: true },
+        resumeRequested: true,
+        palette: null,
+        input: '',
+        cursor: 0,
+      }
+    }
     case 'config':
       // Opening the panel needs the CATALOGUE, which lives in the config file — reading
       // it is I/O, so the App does it and hands the panel in (`configOpen`). This case
