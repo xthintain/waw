@@ -522,24 +522,26 @@ registry 还是空的。`owns.pipelines` 本身不产生运行时效果，stage 
 
 ---
 
-## 11. 文档漂移
+## 11. 文档漂移（已于 2026-11-17 回写）
 
-以下说法在 [`tui.md`](./tui.md) 中仍存在，但已被当前代码推翻：
+以下说法曾在 [`tui.md`](./tui.md) 中存在，现已按代码修正；保留为变更记录与回归检查清单：
 
-| 文档说法                                                    | 代码事实                                                                                                        |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `Esc` 中断当前运行                                          | `keys.ts` 里没有任何 `cancel` 绑定；Esc 只关思考/overlay/menu/palette。CLI 里只有退出、HTTP `/interrupt` 能中断 |
-| `Ctrl+D` 退出（运行中先中断）                               | 无此绑定；退出只有 Ctrl+C / `/quit` / 菜单                                                                      |
-| 内存回收：200 块窗口外释放输出                              | 不存在；`grep released` 只命中资源锁的"释放"语义                                                                |
-| thinking 块不落盘                                           | 实际会落盘（`encodeLines` 一视同仁，实测 JSONL 中大量 `kind:"thinking"`），resume 后可见                        |
-| 跨提交无对话记忆                                            | 实际 `state.history` 跨提交复用，resume 后模型看到完整历史                                                      |
-| 无附件上传                                                  | 有 `attachmentIds` → `local/attachments.ts` + host `/attachments` 路由                                          |
-| 摘要失败 20s 超时回落                                       | `consumeSummary` **显式没有超时**（注释：宁可等两分钟也不要发一个即将溢出的上下文）                             |
-| 旧会话 `<waw:protocol>` 由 `stripLegacyTurnEndPrompts` 清掉 | TUI 内核没接这个函数（只在 agent-service / desktop backend 调用）                                               |
-| 流水线 11 条                                                | 实际 12 条（多 `inputEnrich`）；`pipelines.ts`/`composition.ts` 的注释也还是 "eleven"                           |
-| `reserved = topbar + 2 + 2 + palette`                       | 漏了 HITL 门（`prompt 行数 + 1`），而 `frame-budget` 正是为修"审批门被顶出屏幕"而建                             |
-| 顶栏 90 列 5 chip / 30 列仅 clock                           | 实测 90 列 4 个；40 列以下整行消失（不是只留 clock）                                                            |
-| 模块树含 `plugin/demo/`、"SDK 只在 mcp-client 一个文件"     | `plugin/demo/` 不存在；SDK 被 `transports.ts`/`sdk-transports.ts`/`mcp-client.ts`/`composition.ts` 四处引用     |
+| 文档说法                                                    | 代码事实                                                                                                                                    |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Esc` 中断当前运行                                          | `keys.ts` 里没有任何 `cancel` 绑定；Esc 只关思考/overlay/menu/palette。CLI 里只有退出、HTTP `/interrupt` 能中断                             |
+| `Ctrl+D` 退出（运行中先中断）                               | 无此绑定；退出只有 Ctrl+C / `/quit` / 菜单                                                                                                  |
+| 内存回收：200 块窗口外释放输出                              | 不存在；`grep released` 只命中资源锁的"释放"语义                                                                                            |
+| thinking 块不落盘                                           | 实际会落盘（`encodeLines` 一视同仁，实测 JSONL 中大量 `kind:"thinking"`），resume 后可见                                                    |
+| 跨提交无对话记忆                                            | 实际 `state.history` 跨提交复用，resume 后模型看到完整历史                                                                                  |
+| 无附件上传                                                  | 有 `attachmentIds` → `local/attachments.ts` + host `/attachments` 路由                                                                      |
+| 摘要失败 20s 超时回落                                       | `consumeSummary` **显式没有超时**（注释：宁可等两分钟也不要发一个即将溢出的上下文）                                                         |
+| 旧会话 `<waw:protocol>` 由 `stripLegacyTurnEndPrompts` 清掉 | TUI 内核没接这个函数（只在 agent-service / desktop backend 调用）                                                                           |
+| 流水线 11 条                                                | 实际 12 条（多 `inputEnrich`）；`pipelines.ts`/`composition.ts` 的注释也还是 "eleven"                                                       |
+| `reserved = topbar + 2 + 2 + palette`                       | 漏了 HITL 门（`prompt 行数 + 1`），而 `frame-budget` 正是为修"审批门被顶出屏幕"而建                                                         |
+| 顶栏 90 列 5 chip / 30 列仅 clock                           | 实测 90 列 4 个；40 列以下整行消失（不是只留 clock）                                                                                        |
+| 模块树含 `plugin/demo/`、"SDK 只在 mcp-client 一个文件"     | `plugin/demo/` 不存在；SDK `Client` 在 `agent/composition.ts` 创建，传输与工具枚举在 `plugin-hub/{mcp-client,transports,sdk-transports}.ts` |
+| `classifyLlmFinish` 归一出"四种动作"（同句却列了六种）      | 实际七种，含 `incomplete`（工具参数没写完）；`sawToolCalls` 优先于 stop reason                                                              |
+| 输入 v1 仅尾部追加 + Backspace 删尾                         | 支持光标处插入/删除、左右箭头移动光标；仅缺 Delete/Home/End/历史/多行/undo                                                                  |
 
 文档完全没写、但实现中存在的部分：多会话并发 + `superseded` 保护、`meta.sqlite` 索引层、
 `report`/`suggest` 子系统、附件链路、regenerate / `GET /run-state` / `POST /interrupt`、

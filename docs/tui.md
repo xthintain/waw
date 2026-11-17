@@ -9,6 +9,8 @@
 
 > **本次修正记录**：2026-09-10 的「推倒重建」（`35844083`，删除旧 tui 包）废弃了早期 alt-screen 形态。本文档的「界面与操作 / 滚动模型与尺寸跟随 / 按键 / 斜杠命令 / 环境变量 / 模块边界 / 已知边界」几节原描述该旧形态，已于 2026-09-16 按当前实现逐节重写（界面为**主屏定高帧**而非 alt-screen；滚轮走 SGR 上报而非 DECSET 1007；模块树按 `tui/src/` 实际目录重列）。保留下方几处 ⚠️ 摘记为**已删除的旧设计**，供检索历史用，不代表当前实现。
 
+> **2026-11-17 第二批回写**：按代码修正了「回合结束语义 / 顶栏降级 / 行预算 / 按键 / 流水线数量 / 模块树 / 已知边界」中的漂移项——`Esc`/`Ctrl+D` 并无中断/退出绑定、thinking 实际落盘、对话记忆跨提交、附件已支持、摘要等待无超时、流水线为 12 条、`reserved` 需计入 HITL 门、顶栏 40 列以下整行消失、输入支持光标编辑。逐条变更记录见 [`tui-implementation-map.md`](./tui-implementation-map.md) §11。
+
 ## Agent 内核 → UI 事件契约（AgentEvent）
 
 前端渲染层由**类型化事件流**驱动，而非硬编码路径。`tui/src/feed/events.ts` 定义判别联合 `AgentEvent`：`block` / `state` / `metrics` / `hitl` / `hitlDone` / `pluginMount` / `pluginStatus` / `pluginUnmount`。`Feed` 接口（`tui/src/feed/feed.ts`）只暴露 `subscribe` / `run(prompt)` / `respond(id, answer)` / `cancel`；`kernelFeed(config?)` 是 **真实内核工厂**——内部 `createComposition(config)` 装配 registry + 5 内置工具 + LLM + runner，`run` 经 `kernel.run(params)` 驱动 `AgentEvent` 流，`onTurnEnd` 把快照落盘会话 JSONL（默认 `config` 取 `loadConfig()`）；运行中另有进度检查点（run 开始、每 3s、每个工具完成），进程被杀也能恢复到最近快照。`subscribe` 仍先回推 `pluginMount`（挂载 `defect` 三槽位）+ `metrics` 基线，`run` 由真实 runner 发射 `state/block/hitl/…`。`localFeed()` 已删除（原 stub 内核不再存在）。
@@ -20,10 +22,10 @@
 run 何时结束只看 provider 自己的协议终止符，**不让模型输出任何自报标记**（2026-11 起撤销旧 `{"$waw":"turn_end"}` 契约，见 `docs/project-principles.md` 四之十一）：
 
 - 三家 wire 都在流末尾产出一个 `finish` item（`@waw/llm-compat`）：Anthropic `message_stop` + `stop_reason`、OpenAI chat `[DONE]` + `finish_reason`、OpenAI Responses `response.completed/incomplete` + `status`。连接在终止符前断掉时 `end: 'eof'`。
-- `classifyLlmFinish(finish, { sawToolCalls })` 把方言归一成四种动作：`end`（模型主动结束）、`tool_use`（执行工具）、`truncated`（`max_tokens`/`length`/`max_output_tokens`）、`paused`（Anthropic `pause_turn`）、`blocked`（拒答/内容过滤）、`broken`（`eof`）。
-- runner 策略：`end`/`blocked` → 结束；`tool_use` → 执行工具；`truncated`/`paused`/`broken` → 注入一条普通「从中断处继续」的 user 消息再跑一轮，连续上限 `MAX_STREAM_RESUMES = 3`（工具轮后归零）。没有 `finish` item 的网关按 `end` 处理，避免重试风暴。
+- `classifyLlmFinish(finish, { sawToolCalls })` 把方言归一成七种动作：`end`（模型主动结束）、`tool_use`（执行工具）、`truncated`（`max_tokens`/`length`/`max_output_tokens`）、`paused`（Anthropic `pause_turn`）、`blocked`（拒答/内容过滤）、`broken`（`eof`）、`incomplete`（工具参数没写完）。`sawToolCalls` 优先于 stop reason：只要已收到完整工具调用，就按 `tool_use` 处理。
+- runner 策略：`end`/`blocked` → 结束；`tool_use` → 执行工具；`truncated`/`paused`/`broken`/`incomplete` → 注入一条普通「从中断处继续」的 user 消息再跑一轮，连续上限 `MAX_STREAM_RESUMES = 3`（工具轮后归零）。`incomplete` 的回合**整轮 tool_calls 全部丢弃**，一个都不执行，请模型重发。没有 `finish` item 的网关按 `end` 处理，避免重试风暴。
 - 运行日志 `turn.reason` 相应记为 `end_turn` / `truncated` / `paused` / `stream_broken` / `blocked` / `no_tool_calls`（最后者是网关未发终止项时的兜底）。**`end_turn` 一律表示模型自己结束了这一轮**：它不区分「任务完成」和「做到一半停手」，后者只能靠计划/目标是否活跃（pursuit）继续推进。
-- 旧会话里残留的 `<waw:protocol>` 催促消息在加载时由 `stripLegacyTurnEndPrompts` 清掉，避免模型读到旧协议后重新写出标记。
+- **TUI 不清理旧协议消息**：`stripLegacyTurnEndPrompts` 只被 agent-service 与 desktop backend 调用，TUI fork 的内核没有接它。旧会话里残留的 `<waw:protocol>` 催促消息会原样进入模型上下文。
 
 ## 快速开始
 
@@ -86,8 +88,8 @@ waw-tui
 
 空会话时视口中央是 `EmptyState` 的居中卡片（`waw-tui` 词标 + 版本 + 使命句 + hairline + Commands 速查 + Changelog）；有内容时该位置换成 `Stream` 的块列表。
 
-- **顶栏（1–2 行，宽度自适应）**：单行表格状状态行 `a │ b │ c …`，分左组（固定 `clock` `runtime` `branch`）与右组（`state.chipOrder` 驱动的可变 chips：`model` `reasoning` `ctx` `compact` `mm` 等），agent 状态药丸（`○ idle` / `▮▮▮ running` / `✓ done` / `✗ error`）钉最右。**降级策略是「从右往左丢」**：终端变窄先丢最后一个 chip，依次类推直到整行消失——没有最小宽度报错态，UI 变薄而非拒绝绘制。实测（`planTopbar` + `initialState`）：135 列 8 个 chip → 120 列 6 个 → 90 列 5 个 → 80 列 3 个 → 50 列 2 个 → 30 列仅 `clock`。菜单标签不在其中（`ctrl+m` 聚焦菜单栏或子菜单展开时才渲染，其余时候由斜杠命令覆盖）。宽度计划由 `shell/topbar-layout.ts` 的 `planTopbar()` 唯一产出（返回 `{ cells: TopbarCell[]; state: string | null; rows }`，`TopbarCell.text` 即渲染文本、`strWidth(text)` 即预算真值），**TopBar（画什么）与 App（预留几行）读同一份**，因此两者永不至于对帧高产生分歧。`chipOrder` 由 `store/layout-store.ts` 持久化，可被 `hydrateLayout` 恢复。
-- **视口（中间边框区）**：`stream/Stream.tsx` 渲染，行预算 `tail = rows - reserved`（`reserved = planTopbar(...).rows + 2 + 2 + (palette ? 9 : 0)`——顶栏行数 + 边框 2 + 输入 1 + 状态栏 1 + 调色板展开时的 9）。**列宽不是终端宽度**：视口与停靠面板共用一行，`layout/plan-panes.ts` 的 `planPanes()` 把这一行分给两边（`centerColumns` 给视口/行预算/欢迎卡，`paneColumns` 给各面板），是两者宽度的唯一来源——把终端宽度交给视口内容，正是正文右对齐行与欢迎卡画到面板上的原因。折行是 CJK 宽字符感知的（`lib/ea-width.ts` 的 `strWidth`）；`fitStream()` 按**渲染后行数**（折行后的视觉行，非逻辑块数）裁剪，最新内容锚在底部，`scroll` 向上浏览。块样式：用户消息（涂底色，与输入行视觉隔离）、正文 agent、`✻` 思考、`●` 工具块（`⎿` 递进输出）、`⚑` HITL 记录、`·`/`✗` 系统行；`stream/annotate.ts` 把 markdown 结构（标题/引用/列表）转成带颜色的前缀+片段，`stream/leading.ts` 决定正文行距（终端行是垂直空间的原子单位，行距只能是插入整行空行）。
+- **顶栏（1–2 行，宽度自适应）**：单行表格状状态行 `a │ b │ c …`，分左组（固定 `clock` `runtime` `branch`）与右组（`state.chipOrder` 驱动的可变 chips：`model` `reasoning` `ctx` `compact` `mm` 等），agent 状态药丸（`○ idle` / `▮▮▮ running` / `✓ done` / `✗ error`）钉最右。**降级策略是「从右往左丢」**：终端变窄先丢最后一个 chip，依次类推直到整行消失——没有最小宽度报错态，UI 变薄而非拒绝绘制。实测（`planTopbar` + `initialState`）：135 列 8 个 chip → 120 列 6 个 → 90 列 4 个 → 80 列 3 个 → 50 列 2 个 → 40 列以下**整行消失**（`HEADER_MIN_COLUMNS = 40`，连状态药丸也不画）。菜单标签不在其中（`ctrl+m` 聚焦菜单栏或子菜单展开时才渲染，其余时候由斜杠命令覆盖）。宽度计划由 `shell/topbar-layout.ts` 的 `planTopbar()` 唯一产出（返回 `{ cells: TopbarCell[]; state: string | null; rows }`，`TopbarCell.text` 即渲染文本、`strWidth(text)` 即预算真值），**TopBar（画什么）与 App（预留几行）读同一份**，因此两者永不至于对帧高产生分歧。`chipOrder` 由 `store/layout-store.ts` 持久化，可被 `hydrateLayout` 恢复。
+- **视口（中间边框区）**：`stream/Stream.tsx` 渲染，行预算 `tail = rows - reserved`，其中 `reserved = pinnedRows + 2`、`pinnedRows = planTopbar(...).rows + 2（状态栏 + 输入行）+ (palette ? 9 : 0) + hitlRows`，`hitlRows = max(1, prompt 行数) + 1`（提示行 + 键位行），最后的 `+2` 是正文外框——`layout/frame-budget.ts` 是这套算术的唯一来源，HITL 门必须计入，否则审批弹层会把输入行挤出帧。**列宽不是终端宽度**：视口与停靠面板共用一行，`layout/plan-panes.ts` 的 `planPanes()` 把这一行分给两边（`centerColumns` 给视口/行预算/欢迎卡，`paneColumns` 给各面板），是两者宽度的唯一来源——把终端宽度交给视口内容，正是正文右对齐行与欢迎卡画到面板上的原因。折行是 CJK 宽字符感知的（`lib/ea-width.ts` 的 `strWidth`）；`fitStream()` 按**渲染后行数**（折行后的视觉行，非逻辑块数）裁剪，最新内容锚在底部，`scroll` 向上浏览。块样式：用户消息（涂底色，与输入行视觉隔离）、正文 agent、`✻` 思考、`●` 工具块（`⎿` 递进输出）、`⚑` HITL 记录、`·`/`✗` 系统行；`stream/annotate.ts` 把 markdown 结构（标题/引用/列表）转成带颜色的前缀+片段，`stream/leading.ts` 决定正文行距（终端行是垂直空间的原子单位，行距只能是插入整行空行）。
 - **钉固区（底段）**：运行中的工具行 + HITL 弹层 + 输入行 + 状态栏。运行中（turn 未闭合）追加一个合成 `working` 底边块，交给 `fitStream` 一并预算，因此底部边缘始终反映实况。输入行渲染一个**合成的闪烁光标** `▊`（`input/TextInput.tsx`），窄宽度下缓冲区围绕光标开窗以保整行只有一行高。
 - **状态栏（底）**：`enter send` + 斜杠命令名册（`/new /resume /clear /reasoning /tools /plugins /help /quit`）+ agent 状态 + 右侧键位提示（`ctrl+r reasoning` `ctrl+shift+l layout`）。与顶栏同样右→左降级。
 
@@ -112,9 +114,8 @@ waw-tui
 | 按键                  | 作用                                                                      |
 | --------------------- | ------------------------------------------------------------------------- |
 | `Enter`               | 发送消息                                                                  |
-| `Esc`                 | 中断当前运行（AbortController，工具内竞速生效）                           |
+| `Esc`                 | 关闭当前浮层/思考窗口/菜单/调色板（**CLI 中不中断运行**）                 |
 | `Ctrl+C`              | **任何模式下都是退出**（优先级最高，含 overlay/菜单/布局模式/调色板）     |
-| `Ctrl+D`              | 退出（运行中先中断再退出）                                                |
 | `Ctrl+E`              | 折叠 ↔ 展开**思考窗口**（`thinkToggle`；不是交换折叠）                    |
 | `Ctrl+O`              | 折叠 ↔ 展开**最近一条工具输出**（`toolToggle`；默认 6 行 + `⋯ N more`）   |
 | `Ctrl+R`              | 循环推理强度 off → low → medium → high → off                              |
@@ -126,6 +127,8 @@ waw-tui
 | 审批弹层 `y` / `n`    | shell 黑名单命令批准 / 拒绝（输入后 Enter 提交）                          |
 
 > 退出语义：**退出即中断**——运行中的 run 先 abort，不留后台任务；已落盘进度不丢。退出统一恢复终端（光标 + 关闭鼠标上报）。
+>
+> **CLI 没有「中断但保留会话」的按键**：`Esc` 不绑 cancel，`Ctrl+D` 也没有绑定。要停只能退出（`Ctrl+C` / `/quit`，退出即中断）；桌面端走 HTTP 的 `/interrupt`（或 `/cancel`）控制面。
 
 ## 斜杠命令
 
@@ -174,7 +177,7 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 | 生命周期 | **插件自己上报**（boot/active/done/error，可带子进程 pid）；host 只渲染上报                 | hub 按连接状态报（idle/active/done/error）                               |
 | 起点     | `api.mount()`（`tui/src/plugin/loader.ts` 启动时扫目录加载）                                | `tool::load` 按需启动；`autoLoad: true` 则在声明后立刻启动               |
 
-**插件契约**（`src/plugin/api.ts`）：默认导出 `(api) => cleanup?`，`api` 给 `ui`（ink 的 `Box`/`Text` + React 的 `h`/hooks —— 单文件插件因此**不需要任何 import**，它所在目录没有 `node_modules`）、`mount`/`status`/`unmount`、只读的 `servers()`、`addServer(draft)`（自带工具服务器，`autoLoad` 时这个 Promise 在服务器真的起来后才 resolve）、`tools`（**本进程工具**，`register(spec, handler)` —— 不用第二个文件、不用子进程、不用协议，注册出来的工具走同一套 search → load → call）、`modules`（模块集与**流水线插入点**：11 条链，名单以 `src/core/pipeline-names.ts` 为唯一来源；`declare(meta)` 声明自己的模块与 `owns`）、`prompt.section(id, text | null)`、`store`（插件目录内 `.state/<name>.json`）、`timers`（卸载时自动清除）、`events.on(type | '*')`、`llm.info()`、`session.info()`。
+**插件契约**（`src/plugin/api.ts`）：默认导出 `(api) => cleanup?`，`api` 给 `ui`（ink 的 `Box`/`Text` + React 的 `h`/hooks —— 单文件插件因此**不需要任何 import**，它所在目录没有 `node_modules`）、`mount`/`status`/`unmount`、只读的 `servers()`、`addServer(draft)`（自带工具服务器，`autoLoad` 时这个 Promise 在服务器真的起来后才 resolve）、`tools`（**本进程工具**，`register(spec, handler)` —— 不用第二个文件、不用子进程、不用协议，注册出来的工具走同一套 search → load → call）、`modules`（模块集与**流水线插入点**：12 条链——`itemToBlock` / `toolCall` / `inputEnrich` / `promptBuild` / `turnStart` / `toolApproval` / `compactionPolicy` / `turnEnd` / `runEnd` / `continuation` / `wakeInject` / `eventOut`，名单以 `src/core/pipeline-names.ts` 为唯一来源；`declare(meta)` 声明自己的模块与 `owns`）、`prompt.section(id, text | null)`、`store`（插件目录内 `.state/<name>.json`）、`timers`（卸载时自动清除）、`events.on(type | '*')`、`llm.info()`、`session.info()`。
 
 插件包写法：目录内 `plugin.json` 写 `{ "entry": "./index.mjs" }`，目录名即插件名，entry 可以 import 同目录的辅助文件（entry 不得指向包外）。同名的 `<name>.plugin.mjs` 优先于目录。
 
@@ -718,13 +721,17 @@ tui/src/
   shell/        TopBar / StatusBar / menu.ts / topbar-layout.ts
                 （planTopbar 是顶栏宽度与预留行数的唯一来源）/ fit-left.ts
   panes/        panes.tsx（中心容器）、ToolsShelf.tsx
+  core/         模块系统（pipeline-names / chain / registry / connectors / bootstrap / module）
   plugin/       插件宿主：host.ts（插件运行时接口）、api.ts（插件拿到的那份 API）、
                 loader.ts（启动时扫 <configDir>/plugins/*.plugin.mjs）、registry.ts（uiId→render）、
-                model.ts、server-draft.ts（`a` 的一行式声明语法）、
-                Overlay.tsx、PluginRegistry.tsx、Lifecycle.tsx、demo/
+                model.ts、server-draft.ts（`a` 的一行式声明语法）、help.ts（插件契约文本）、
+                Overlay.tsx、PluginRegistry.tsx、Lifecycle.tsx
+  plugins/      bundled 机制（plan / goal / pursuit / spec / workflow / memory / hooks /
+                tasks / scheduler / remote / title / present / attachment / observability）
   plugin-hub/   插件生态本体（自包含，不 import agent/）：hub.ts（唯一门面：search/load/call
-                + 增删改查 + startAutoLoad）、mcp-client.ts（SDK 只在这一个文件里）、
-                transports.ts / sdk-transports.ts、registry.ts（工具目录）、store.ts（plugins.json）、types.ts
+                + 增删改查 + startAutoLoad）、mcp-client.ts / transports.ts / sdk-transports.ts
+                （MCP 的传输与工具枚举；SDK `Client` 在 `agent/composition.ts` 创建）、
+                registry.ts（工具目录）、store.ts（plugins.json）、types.ts
   layout/       frame-budget.ts（固定区行数预算：顶栏/状态栏/输入/调色板/审批弹层）
                 plan-panes.ts（行宽预算：中间列 vs 停靠面板，窄终端下先压缩再撤掉面板）
   isolated/     layout-model.ts（布局引擎纯状态机，无 Ink 依赖，可独立单测）
@@ -828,11 +835,11 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 - 内置工具面 9 个（5 个执行面 + `tool::search` / `tool::load` / `plugin::help` / `skill::read` 四个元工具）；`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输，`file` 传输即技能书（`SKILL.md`，只读不提供工具，用户改过的正文从 `.edited/` 读）。其余工具族（web-search、e2b、browser-use、workflow…）、npm 市场安装、以及从 claude mcpServers / codex TOML 的**导入器**（`origin: 'import'` 目前只是类型）仍不支持。
 - UI 插件的界面只出现在停靠面板 / 顶栏挂件 / overlay 三种槽位里，**不进对话正文**（StreamBlock 没有 plugin 类型）；插件输出的正文只有加载失败提示（meta 块）。
 - MCP 服务器的 `pids` 列恒为空：SDK 把子进程句柄藏在 transport 私有字段里，hub 报 `pids: []` 而不是去戳私有 API。UI 插件自己 spawn 的子进程可以自己上报。
-- **上下文压缩**（`agent/context-summary.ts` + `feed/feed.ts` + runner）已与 web agent 对齐：超过 `contextTokens × 阈值`（默认 85%）时，后台用当前模型生成 ≤10k tokens 摘要，**不阻塞本轮**；下一轮以「`[上下文压缩]` 摘要 + 最近消息」继续。摘要失败/20s 超时回落抽取式摘要；上下文到窗口 **90%** 时 runner 在 run 内同步压缩并继续本轮（每 run 最多 3 次，降幅 <5% 停手）。**开轮即超硬上限的回合不启动后台摘要**（`startSummary` 用与 runner 同源的原始估计判定）：那一轮的同步折叠必然把刚启动的摘要作废，启动它只会点亮一个永远落不了地的 `compressing` 并发出一个毫秒级被掐的请求。**保留规则**（2026-11-12 起，见 [`docs/plans/2026-11-12-tui-compaction-quality.md`](plans/2026-11-12-tui-compaction-quality.md)）：两条路径都保留工具调用参数与工具结果的**头尾两端**（命令、路径、报错原文都在这里），抽取兜底按 **token 预算**（窗口 10%）而不是固定 40 行，**上一轮摘要原文透传**（不再截成一行 160 字符），所有预算按 `estimateTokens` 折算（中文 1 字符 ≈ 1 token，按字符算会放大 4 倍），硬上限推进切分时把跨过的那段折进摘要而不是静默丢弃。`compaction` 模块关闭时全部停用；无 key / stub 会话只走同步抽取式。压缩提示带 `metaKind:'compaction'` 并写出前后 token 数（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。
-- **跨提交无对话记忆**：每次提交都会新建空的 messages 数组（`feed.run`），模型看不到上一次提交的内容；会话 JSONL 里存了完整 messages，但从不读回。多轮只发生在单次 run 内（工具循环 / 排队插话）。
-- 无附件上传。
+- **上下文压缩**（`agent/context-summary.ts` + `feed/feed.ts` + runner）已与 web agent 对齐：超过 `contextTokens × 阈值`（默认 85%）时，后台用当前模型生成 ≤10k tokens 摘要，**不阻塞本轮**；下一轮以「`[上下文压缩]` 摘要 + 最近消息」继续。摘要失败回落抽取式摘要（**没有超时**：`consumeSummary` 会等摘要落地或 run 被 abort，宁可多等也不发一个即将溢出的上下文）；上下文到窗口 **90%** 时 runner 在 run 内同步压缩并继续本轮（每 run 最多 3 次，降幅 <5% 停手）。**开轮即超硬上限的回合不启动后台摘要**（`startSummary` 用与 runner 同源的原始估计判定）：那一轮的同步折叠必然把刚启动的摘要作废，启动它只会点亮一个永远落不了地的 `compressing` 并发出一个毫秒级被掐的请求。**保留规则**（2026-11-12 起，见 [`docs/plans/2026-11-12-tui-compaction-quality.md`](plans/2026-11-12-tui-compaction-quality.md)）：两条路径都保留工具调用参数与工具结果的**头尾两端**（命令、路径、报错原文都在这里），抽取兜底按 **token 预算**（窗口 10%）而不是固定 40 行，**上一轮摘要原文透传**（不再截成一行 160 字符），所有预算按 `estimateTokens` 折算（中文 1 字符 ≈ 1 token，按字符算会放大 4 倍），硬上限推进切分时把跨过的那段折进摘要而不是静默丢弃。`compaction` 模块关闭时全部停用；无 key / stub 会话只走同步抽取式。压缩提示带 `metaKind:'compaction'` 并写出前后 token 数（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。
+- **跨提交有对话记忆**：`state.history` 在同一会话内跨提交复用（`feed/api-run.ts` 的 `messages = state.history`），`/resume` 后模型也能看到完整历史；多轮对话因此不限于单次 run。并行子会话与主会话的上下文互相隔离，只通过有界总结归并。
+- **有附件上传**：`RunOptions.attachmentIds` → `local/attachments.ts`（内容寻址存储、按哈希去重），host 提供 `POST/GET /attachments`，`StreamBlock.user.attachments` 负责渲染；`inputEnrich` 阶段可把附件内容并入本轮输入。
 - **复制/选区**：滚轮走 SGR 鼠标上报（1000+1006），**上报期间终端不再自行拖选**——需按住 **Shift** 选择复制（Windows Terminal 等通行做法）；退出时 `disableMouse()` 恢复。会话内容留在主屏 scrollback（非 alt 缓冲），全量历史另存 `~/.waw/tui/sessions/*.jsonl`（`/resume` 可回看）。
-- **内存回收**：200 块窗口外的旧工具块释放输出正文（视口上滚可见 released 标记，全量在会话 JSONL）。
-- thinking 块不落盘，resume 后不可回看；工具输出折叠视图内不做独立 pager（Ctrl+O 展开或调宽终端）。
-- 输入 v1 仅尾部追加 + Backspace 删尾（无中途编辑/历史输入）；极窄终端（<20 列）下顶栏右段/副标自动隐藏。
+- **视口只保留 `fitStream` 裁剪范围内的块**：没有「200 块窗口外释放工具输出」的机制，也没有 `released` 标记（旧文档此条不成立）。完整历史在会话 JSONL，回看靠 `/resume`；内存里的旧块不会自动释放正文，长会话的内存随块数增长。
+- thinking 块**会**落盘（`coalesceBlocks` 合并后写入 `{b}` 行），resume 后以折叠窗口呈现、`Ctrl+E` 展开；工具输出折叠视图内不做独立 pager（`Ctrl+O` 展开或调宽终端）。
+- 输入支持在光标处插入/删除（左右箭头移动光标、Backspace 删前一个字符），但没有 `Delete` 键、Home/End、输入历史、多行与 undo；极窄终端（<20 列）下顶栏右段/副标自动隐藏。
 - stub 演示模式仅验证 UI 与工具循环，不产出真实推理。
