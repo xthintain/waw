@@ -16,6 +16,7 @@ import { PANE_DEFAULT_COLS, planPanes } from '../src/layout/plan-panes.js'
 import { strWidth } from '../src/lib/ea-width.js'
 import { mountInWindow } from './render-real.js'
 import type { Feed } from '../src/feed/feed.js'
+import type { AgentEvent } from '../src/feed/events.js'
 import type { LayoutState } from '../src/isolated/layout-model.js'
 import type { ToolEntry } from '../src/input/toolIndex.js'
 
@@ -44,6 +45,39 @@ const inventory = (): ToolEntry[] => [
   { kind: 'tool', name: 'shell::exec', desc: '执行 pwsh 命令并返回 stdout', state: 'loaded' },
   { kind: 'tool', name: 'fs::read_file', desc: '读取文件内容', state: 'loaded' },
 ]
+
+/**
+ * A feed the test can push blocks into — the transcript has to GROW for the
+ * "the panes do not move" assertions to mean anything.
+ */
+function liveFeed(): { feed: Feed; emit: (e: AgentEvent) => void } {
+  let cb: (e: AgentEvent) => void = () => {}
+  return {
+    feed: {
+      subscribe(f) {
+        cb = f
+        return () => {}
+      },
+      run() {},
+      queue() {},
+      respond() {},
+      cancel() {},
+      pluginServers: () => [],
+      toolInventory: () => inventory(),
+    },
+    emit: (e) => cb(e),
+  }
+}
+
+/** Row and display column of a pane's header, or null when it is not drawn. */
+function paneSpot(rows: string[], title: string): { row: number; col: number } | null {
+  const needle = `▐ ${title}`
+  for (const [row, r] of rows.entries()) {
+    const col = colOf(r, needle)
+    if (col >= 0) return { row, col }
+  }
+  return null
+}
 
 function feed(): Feed {
   return {
@@ -87,6 +121,41 @@ async function frameWithPane(width: number): Promise<{ rows: string[]; unmount: 
   }
   return { rows: t.rows(), unmount: t.unmount }
 }
+
+describe('a docked pane stays put while the transcript grows', () => {
+  it('keeps the pane at the same row and column as blocks stream in', async () => {
+    saveLayout({ chipOrder: [], panes: panes.panes })
+    const { feed: live, emit } = liveFeed()
+    const t = await mountInWindow(COLS, ROWS, createElement(App, { feed: live }))
+    try {
+      // Wait for the docked inventory to paint before sampling its spot.
+      const t0 = Date.now()
+      while (Date.now() - t0 < 2000) {
+        if (paneSpot(t.rows(), 'tools')) break
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      const before = paneSpot(t.rows(), 'tools')
+      expect(before, `no pane at boot:\n${t.rows().join('\n')}`).not.toBeNull()
+
+      emit({ type: 'state', state: 'run' })
+      emit({ type: 'block', block: { kind: 'open', label: 'agent' } })
+      for (let i = 0; i < 30; i++) {
+        // Long enough to wrap: the pane used to be pushed right by any line
+        // wider than the column the plan had given the center.
+        emit({ type: 'block', block: { kind: 'text', text: `word${i} `.repeat(6) } })
+        await new Promise((r) => setTimeout(r, 8))
+        const now = paneSpot(t.rows(), 'tools')
+        expect(now, `pane vanished after ${i + 1} blocks:\n${t.rows().join('\n')}`).not.toBeNull()
+        expect(now, `pane moved after ${i + 1} blocks`).toEqual(before)
+        // The frame must also stay inside the terminal — the old bug pushed rows
+        // to 121 columns in a 120-column window.
+        for (const r of t.rows()) expect(strWidth(r), r).toBeLessThanOrEqual(COLS)
+      }
+    } finally {
+      t.unmount()
+    }
+  })
+})
 
 describe('a docked pane and the center divide the row', () => {
   it('puts the pane exactly where the plan says, with its rows inside it', async () => {

@@ -83,7 +83,7 @@ function Pane({
     // takes the room from the center, and the center's content — which is laid out
     // at a width it was told, not one it measured — then paints over the pane.
     // Fixing the box and clipping inside it is what makes the two coexist.
-    <Box flexDirection="column" flexGrow={0} width={width}>
+    <Box flexDirection="column" flexGrow={0} flexShrink={0} width={width}>
       <Text color="#5B6B80" bold>
         ▐ {p.title}
       </Text>
@@ -156,8 +156,16 @@ export function Panes({
         ))}
         {/* Center is a column so its child (stream / welcome card) stretches to
             the full width via the default `align-items: stretch`; a row wrapper
-            would only give a content-width child, left-aligning a centered card. */}
-        <Box flexGrow={1} flexDirection="column">
+            would only give a content-width child, left-aligning a centered card.
+
+            `flexBasis={0}` is load-bearing: with the default basis (`auto`) the
+            center is measured at its CONTENT width — the longest unwrapped line
+            — so every new, longer block of prose pushed the docked panes to the
+            right (and eventually past the terminal edge). A row's share has to
+            come from what is LEFT, not from what this column happens to hold.
+            `minWidth={0}` stops Yoga from refusing to shrink below that content
+            width for the same reason. */}
+        <Box flexGrow={1} flexShrink={1} flexBasis={0} minWidth={0} flexDirection="column">
           {center}
         </Box>
         {right.map((p) => (
