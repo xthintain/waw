@@ -157,17 +157,20 @@ describe('annotate — body leading (行距)', () => {
 })
 
 describe('tool icons mirror the web catalog', () => {
-  it('gives every category a 2-column icon (FE0F would break the budget)', () => {
+  it('gives every category a 1-column icon (the row budget assumes it)', () => {
     expect(assertIconWidths()).toEqual([])
   })
 
   it('maps names by category prefix, with aliases for legacy names', () => {
-    expect(toolStyle('shell::exec').icon).toBe('💻')
-    expect(toolStyle('fs::apply_patch').icon).toBe('🗂')
-    expect(toolStyle('bash').icon).toBe('💻') // legacy alias
-    expect(toolStyle('websearch').icon).toBe('🌐')
+    // Icons are monospaced symbols now, not emoji: an emoji the font lacks is
+    // drawn by a fallback face at a different weight and height, which is what
+    // made rows hard to read. `glyphs.test.ts` pins their existence in the font.
+    expect(toolStyle('shell::exec').icon).toBe('§')
+    expect(toolStyle('fs::apply_patch').icon).toBe('◆')
+    expect(toolStyle('bash').icon).toBe('§') // legacy alias
+    expect(toolStyle('websearch').icon).toBe('→')
     expect(toolStyle('mcp-browser::open')).toEqual(toolStyle('unknown::thing'))
     // Unknown categories fall back rather than throwing.
-    expect(toolStyle('').icon).toBe('🔧')
+    expect(toolStyle('').icon).toBe('·')
   })
 })

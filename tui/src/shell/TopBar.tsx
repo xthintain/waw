@@ -3,7 +3,7 @@ import { Box, Text } from 'ink'
 import type { AppState } from '../ui-state/reducer.js'
 import { fmtClock, fmtRuntime } from '../lib/format.js'
 import { useClock } from '../lib/useClock.js'
-import { theme } from '../theme.js'
+import { glyph, theme } from '../theme.js'
 import { getUI } from '../plugin/registry.js'
 import { menus } from './menu.js'
 import { CELL_SEP, planTopbar } from './topbar-layout.js'
@@ -11,7 +11,7 @@ import { CELL_SEP, planTopbar } from './topbar-layout.js'
 /**
  * The header, compressed to ONE table-like status row:
  *
- *   ◷ 12:52:27 │ ◔ runtime 00:00:07 │ ⑂ branch … │ ◇ model │ ⚡ off │ …   ✓ done
+ *   ◔ 12:52:27 │ ◕ runtime 00:00:07 │ ◆ branch … │ ◇ model │ ◎ off │ …   ✓ done
  *
  * The menu labels are not part of it — at rest they are noise — so they render
  * only while the menu bar is focused (ctrl+m) or a submenu is open, replacing
@@ -63,7 +63,7 @@ export function TopBar({
           {menus.map((menu, i) => (
             <Text
               key={menu.label}
-              color={i === state.menu.active ? '#45E0C0' : '#5B6B80'}
+              color={i === state.menu.active ? theme.accent : theme.dim}
               bold={i === state.menu.active}
               wrap="truncate"
             >
@@ -75,7 +75,7 @@ export function TopBar({
           ? (menus[state.menu.active]?.items ?? []).map((it, j) => (
               <Text
                 key={it.label}
-                color={j === state.menu.cursor ? '#45E0C0' : '#D8E0EE'}
+                color={j === state.menu.cursor ? theme.accent : theme.ink}
                 bold={j === state.menu.cursor}
                 wrap="truncate"
               >
@@ -117,9 +117,9 @@ export function TopBar({
       case 'clock':
         return frame(
           key,
-          <Text color="#7FA9F0">
-            ◷{' '}
-            <Text bold color="#D8E0EE">
+          <Text color={theme.tool}>
+            {glyph.clock}{' '}
+            <Text bold color={theme.ink}>
               {text.slice(2)}
             </Text>
           </Text>,
@@ -127,9 +127,9 @@ export function TopBar({
       case 'runtime':
         return frame(
           key,
-          <Text color="#7FA9F0">
-            ◔{' '}
-            <Text bold color="#D8E0EE">
+          <Text color={theme.tool}>
+            {glyph.runtime}{' '}
+            <Text bold color={theme.ink}>
               {text.slice(2)}
             </Text>
           </Text>,
@@ -138,30 +138,36 @@ export function TopBar({
         return frame(
           key,
           <Text>
-            <Text color="#7FA9F0">⑂ </Text>
-            <Text bold color="#D8E0EE">
+            <Text color={theme.tool}>{glyph.branch} </Text>
+            <Text bold color={theme.ink}>
               {m.branch}
             </Text>
-            <Text color={m.dirty ? '#F5B942' : '#4ADE80'}> {m.dirty ? '●' : '○'}</Text>
+            <Text color={m.dirty ? theme.warn : theme.ok}>
+              {' '}
+              {m.dirty ? glyph.done : glyph.idle}
+            </Text>
           </Text>,
         )
       case 'reasoning':
         // Live request level: highlighted whenever it is not off.
-        return frame(key, <Text color={m.reasoning !== 'off' ? '#45E0C0' : '#7FA9F0'}>{text}</Text>)
+        return frame(
+          key,
+          <Text color={m.reasoning !== 'off' ? theme.accent : theme.tool}>{text}</Text>,
+        )
       case 'model':
         return frame(
           key,
           <Text>
-            <Text color="#7FA9F0">◇ </Text>
-            <Text bold color="#D8E0EE">
+            <Text color={theme.tool}>◇ </Text>
+            <Text bold color={theme.ink}>
               {text.slice(2)}
             </Text>
           </Text>,
         )
       case 'mm':
-        return frame(key, <Text color={m.mm ? '#45E0C0' : '#7FA9F0'}>{text}</Text>)
+        return frame(key, <Text color={m.mm ? theme.accent : theme.tool}>{text}</Text>)
       default:
-        return frame(key, <Text color="#7FA9F0">{text}</Text>)
+        return frame(key, <Text color={theme.tool}>{text}</Text>)
     }
   }
 
@@ -185,12 +191,12 @@ export function TopBar({
               bold
               color={
                 state.agentState === 'run'
-                  ? '#4ADE80'
+                  ? theme.ok
                   : state.agentState === 'err'
-                    ? '#FA6B6B'
+                    ? theme.err
                     : state.agentState === 'done'
-                      ? '#45E0C0'
-                      : '#5B6B80'
+                      ? theme.accent
+                      : theme.dim
               }
             >
               {plan.state}

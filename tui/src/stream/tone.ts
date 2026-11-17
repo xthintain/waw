@@ -75,7 +75,7 @@ export function toneColor(t: Tone): string {
       return theme.kw
     case 'hl':
       // Drawn reversed (accent background), so it wants dark ink.
-      return '#04140F'
+      return theme.onAccent
     default:
       return theme.ink
   }

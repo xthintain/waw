@@ -405,6 +405,8 @@ export interface Feed {
   panelSettings?(): {
     shell: string
     leading: string
+    /** 'auto' | 'dark' | 'light' — what the panel shows and the user cycles. */
+    theme: string
     autoCompact: string
     threshold: string
   }

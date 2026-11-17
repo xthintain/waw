@@ -68,6 +68,8 @@ export interface PanelContext {
   shellFromEnv: boolean
   apiKeyFromEnv: boolean
   leading: string
+  /** 'auto' | 'dark' | 'light' — the palette in force. */
+  theme: string
   autoCompact: string
   threshold: string
 }
@@ -142,7 +144,7 @@ export function openPanel(llm: Parameters<typeof readProviders>[0], ctx: PanelCo
     {
       id: 'theme',
       label: 'palette',
-      value: 'each label is drawn in the colour it sets',
+      value: ctx.theme,
       when: 'now',
     },
     // The kernel holds these and reads them at the start of a run.

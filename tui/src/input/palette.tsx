@@ -4,6 +4,7 @@ import { filterSlash } from '../slash/index.js'
 import type { Command } from '../slash/index.js'
 import { filterFiles } from './fileIndex.js'
 import type { FileEntry } from './fileIndex.js'
+import { theme } from '../theme.js'
 
 const MAX_ROWS = 6
 
@@ -32,15 +33,15 @@ export function Palette({
   const view = items.slice(start, start + MAX_ROWS)
   return (
     <Box flexDirection="column" paddingX={1}>
-      <Box borderStyle="round" borderColor="#1B2536" flexDirection="column" paddingX={1}>
+      <Box borderStyle="round" borderColor={theme.line} flexDirection="column" paddingX={1}>
         <Text>
-          <Text color="#45E0C0">
+          <Text color={theme.accent}>
             {kind} {head}
           </Text>
-          <Text color="#5B6B80"> type to filter · ↑↓ · enter</Text>
+          <Text color={theme.dim}> type to filter · ↑↓ · enter</Text>
         </Text>
         {view.length === 0 ? (
-          <Text color="#5B6B80"> (no matches)</Text>
+          <Text color={theme.dim}> (no matches)</Text>
         ) : (
           view.map((it, i) => {
             const idx = start + i
@@ -49,11 +50,11 @@ export function Palette({
             const desc = kind === '/' ? (it as Command).desc : (it as FileEntry).desc
             return (
               <Box key={label}>
-                <Text color={isSel ? '#45E0C0' : '#5B6B80'}>{isSel ? '›' : ' '} </Text>
-                <Text color={isSel ? '#45E0C0' : '#D8E0EE'} bold={isSel}>
+                <Text color={isSel ? theme.accent : theme.dim}>{isSel ? '›' : ' '} </Text>
+                <Text color={isSel ? theme.accent : theme.ink} bold={isSel}>
                   {label}
                 </Text>
-                <Text color="#5B6B80"> {desc}</Text>
+                <Text color={theme.dim}> {desc}</Text>
               </Box>
             )
           })

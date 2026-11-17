@@ -15,6 +15,7 @@ import {
   writeProviders,
 } from './provider-choices.js'
 import { DEFAULT_OUTPUT_STYLE, isOutputStyle, type OutputStyleId } from './output-style.js'
+import type { ThemeMode } from '../theme.js'
 
 export interface AppConfig {
   stub: boolean
@@ -30,6 +31,11 @@ export interface AppConfig {
    * fills it in, and prompt assembly falls back to the same default.
    */
   outputStyle?: OutputStyleId
+  /**
+   * Palette to draw with. `auto` asks the terminal for its background (OSC 11)
+   * at boot and falls back to dark when it does not answer.
+   */
+  theme?: ThemeMode | 'auto'
   llm: {
     apiKey?: string
     baseUrl?: string
@@ -167,6 +173,8 @@ interface TasksFileShape {
 
 interface FileShape {
   outputStyle?: string
+  /** 'dark' | 'light' | 'auto' — which palette to draw with. */
+  theme?: string
   llm?: LlmFileShape
   shellPolicy?: ShellPolicyFileShape
   permissions?: PermissionsFileShape
@@ -194,6 +202,8 @@ export interface ConfigPatch {
   shell?: string
   leading?: 1 | 1.5 | 2
   theme?: Record<string, string>
+  /** Which palette variant to draw with ('auto' = detect, fall back to dark). */
+  themeMode?: ThemeMode | 'auto'
   /**
    * Default reply layout. Read at prompt assembly time, so a switch applies to
    * the next run without rebuilding the kernel.
@@ -255,6 +265,11 @@ function stringList(value: unknown): string[] {
 }
 
 /** A known output style, or undefined so the caller can fall through. */
+/** Narrow a config/env value to a theme mode ('auto' allowed). */
+function themeMode(value: unknown): ThemeMode | 'auto' | undefined {
+  return value === 'dark' || value === 'light' || value === 'auto' ? value : undefined
+}
+
 function outputStyle(value: unknown): OutputStyleId | undefined {
   return isOutputStyle(value) ? value : undefined
 }
@@ -423,6 +438,7 @@ export function loadConfig(
     skillsDir: resolveSkillsDir(env, configDir),
     // Valid env wins over a valid file value, which wins over the default. An
     // unknown word in either place falls through rather than breaking boot.
+    theme: themeMode(env.WAW_TUI_THEME?.trim()) ?? themeMode(file.theme) ?? 'auto',
     outputStyle:
       outputStyle(env.WAW_OUTPUT_STYLE?.trim()) ??
       outputStyle(file.outputStyle) ??

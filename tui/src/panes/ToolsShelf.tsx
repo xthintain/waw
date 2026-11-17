@@ -2,14 +2,22 @@ import { Box, Text } from 'ink'
 import { filterTools } from '../input/toolIndex.js'
 import type { ToolEntry, ToolKind, ToolState } from '../input/toolIndex.js'
 import { strWidth } from '../lib/ea-width.js'
+import { theme, type Theme } from '../theme.js'
 
-const kindColor: Record<ToolKind, string> = { tool: '#7FA9F0', mcp: '#45E0C0', skill: '#9D8CFF' }
-const stateColor: Record<ToolState, string> = {
-  loaded: '#45E0C0',
-  idle: '#5B6B80',
-  running: '#F5B942',
-  done: '#4ADE80',
-  error: '#FA6B6B',
+/**
+ * Kind/state → palette TOKEN, resolved when the row is drawn.
+ *
+ * Reading `theme.x` into a module-level table would freeze the colours to the
+ * variant that happened to be live at import time — the light palette then drew
+ * tool rows in the dark one's greens.
+ */
+const kindToken: Record<ToolKind, keyof Theme> = { tool: 'tool', mcp: 'accent', skill: 'think' }
+const stateToken: Record<ToolState, keyof Theme> = {
+  loaded: 'accent',
+  idle: 'dim',
+  running: 'warn',
+  done: 'ok',
+  error: 'err',
 }
 const groupOrder: ToolKind[] = ['mcp', 'tool', 'skill']
 const groupLabel: Record<ToolKind, string> = { mcp: 'plugins', tool: 'tools', skill: 'skills' }
@@ -61,12 +69,12 @@ function Row({ t, width }: { t: ToolEntry; width?: number }) {
     descMax >= MIN_DESC_COLS ? clip(t.desc, width === undefined ? Infinity : descMax) : ''
   return (
     <Box>
-      <Text color={kindColor[t.kind]}>● </Text>
-      <Text color="#D8E0EE" bold>
+      <Text color={theme[kindToken[t.kind]]}>● </Text>
+      <Text color={theme.ink} bold>
         {clip(t.name, width === undefined ? Infinity : width - MARKER_COLS)}
       </Text>
-      {desc ? <Text color="#5B6B80"> {desc}</Text> : null}
-      <Text color={stateColor[t.state]}>{pill}</Text>
+      {desc ? <Text color={theme.dim}> {desc}</Text> : null}
+      <Text color={theme[stateToken[t.state]]}>{pill}</Text>
     </Box>
   )
 }
@@ -97,9 +105,9 @@ export function ToolsShelf({
   return (
     <Box flexDirection="column" paddingY={1}>
       <Box>
-        <Text color="#45E0C0">❯ </Text>
-        <Text color="#5B6B80">{query}</Text>
-        <Text color="#5B6B80">
+        <Text color={theme.accent}>❯ </Text>
+        <Text color={theme.dim}>{query}</Text>
+        <Text color={theme.dim}>
           {' '}
           · {shown.length} of {items.length}
         </Text>
@@ -109,7 +117,7 @@ export function ToolsShelf({
         if (rows.length === 0) return null
         return (
           <Box key={g} flexDirection="column" paddingY={1}>
-            <Text color="#5B6B80" bold>
+            <Text color={theme.dim} bold>
               {groupLabel[g]} ({rows.length})
             </Text>
             {rows.map((t) => (
@@ -118,7 +126,7 @@ export function ToolsShelf({
           </Box>
         )
       })}
-      {shown.length === 0 ? <Text color="#5B6B80"> (no matches)</Text> : null}
+      {shown.length === 0 ? <Text color={theme.dim}> (no matches)</Text> : null}
     </Box>
   )
 }

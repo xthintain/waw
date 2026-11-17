@@ -14,7 +14,7 @@ import { chunkToKeyEvents, keyToActions } from './input/keys.js'
 import { loadLayout, saveLayout } from './store/layout-store.js'
 import { captureSessionConfig } from './config/session-config.js'
 import { useTerminalSize } from './lib/terminal-size.js'
-import { theme } from './theme.js'
+import { theme, type ThemeMode } from './theme.js'
 import { TopBar } from './shell/TopBar.js'
 import { planTopbar } from './shell/topbar-layout.js'
 import { styledPinnedRows } from './layout/frame-budget.js'
@@ -387,6 +387,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
         shellFromEnv: !!process.env.WAW_SHELL_EXECUTABLE?.trim(),
         apiKeyFromEnv: !!process.env.WAW_LLM_API_KEY?.trim(),
         leading: live?.leading ?? String(STREAM_LEADING),
+        theme: live?.theme ?? 'auto',
         autoCompact: live?.autoCompact ?? 'on',
         threshold: live?.threshold ?? '85%',
       }),
@@ -410,11 +411,13 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
           ? { shell: effect.value }
           : effect.id === 'leading'
             ? { leading: value as 1 | 1.5 | 2 }
-            : effect.id === 'autoCompact'
-              ? { autoCompact: effect.value === 'on' }
-              : effect.id === 'threshold'
-                ? { compactThreshold: Number(effect.value.replace('%', '')) / 100 }
-                : {}
+            : effect.id === 'theme'
+              ? { themeMode: effect.value as ThemeMode | 'auto' }
+              : effect.id === 'autoCompact'
+                ? { autoCompact: effect.value === 'on' }
+                : effect.id === 'threshold'
+                  ? { compactThreshold: Number(effect.value.replace('%', '')) / 100 }
+                  : {}
       if (Object.keys(patch).length > 0) feed.reconfigure?.(patch)
       dispatch({ type: 'configDone' })
       return

@@ -65,31 +65,42 @@ waw
 以下为 **120×30 窗口下的真实渲染**（由 `tui/test/render-real.tsx` 的 `mountInWindow()` 实测，非手绘）：
 
 ```
-◷ 13:26:09 │ ◔ 00:00:00 │ ⑂ desktop-vscode ● │ ◇ DeepSeek-V4-Flash-0731 │ ⚡ off │ ▤ 128k ░░░░░░░░░░            ○ idle
+ ◔ 08:10:03 │ ◕ 00:00:00 │ ◆ desktop-vscode ● │ ◇ gpt-4o-mini │ ◎ off │ ≡ 128k ░░░░░░░░░░ │ ↓ @85%               ○ idle
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                                      │
+│                                                                                                                      │
 │                          ╭────────────────────────────────────────────────────────────────╮                          │
-│                          │   a terminal AI agent that plans, runs pwsh tools, and         │                          │
+│                          │                                                                │                          │
+│                          │                                                                │                          │
+│                          │   a terminal AI agent that plans, runs sh tools, and           │                          │
 │                          │   streams.                                                     │                          │
+│                          │                                                                │                          │
 │                          │   ──────────────────────────────────────────────────────────   │                          │
+│                          │                                                                │                          │
 │                          │   Commands                                                     │                          │
+│                          │                                                                │                          │
 │                          │   /new /resume    start or restore a session                   │                          │
 │                          │   /tools /plugins tool inventory · plugin registry             │                          │
-│                          │   /quit           quit waw · or ctrl+c                        │                          │
+│                          │   /quit           quit waw · or ctrl+c                         │                          │
 │                          │   ctrl+shift+l    layout mode                                  │                          │
 │                          │   Changelog                                                    │                          │
+│                          │                                                                │                          │
 │                          │   v0.1.99  09-10  stream viewport · frame budget · IME         │                          │
 │                          │   v0.1.97  09-08  standalone CLI hub                           │                          │
+│                          │                                                                │                          │
+│                          │                                                                │                          │
 │                          ╰────────────────────────────────────────────────────────────────╯                          │
+│                                                                                                                      │
+│                                                                                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- enter send  /new /resume /clear /reasoning /tools /plugins /help /quit     idle  ctrl+r reasoning  ctrl+shift+l layout
+ enter send  /new /resume /clear /compact /reasoning /tools /plugins /mod…  idle  ctrl+r reasoning  ctrl+shift+l layout
  ❯ ▊
 ```
 
 空会话时视口中央是 `EmptyState` 的居中卡片（`waw` 词标 + 版本 + 使命句 + hairline + Commands 速查 + Changelog）；有内容时该位置换成 `Stream` 的块列表。
 
-- **顶栏（1–2 行，宽度自适应）**：单行表格状状态行 `a │ b │ c …`，分左组（固定 `clock` `runtime` `branch`）与右组（`state.chipOrder` 驱动的可变 chips：`model` `reasoning` `ctx` `compact` `mm` 等），agent 状态药丸（`○ idle` / `▮▮▮ running` / `✓ done` / `✗ error`）钉最右。**降级策略是「从右往左丢」**：终端变窄先丢最后一个 chip，依次类推直到整行消失——没有最小宽度报错态，UI 变薄而非拒绝绘制。实测（`planTopbar` + `initialState`）：135 列 8 个 chip → 120 列 6 个 → 90 列 4 个 → 80 列 3 个 → 50 列 2 个 → 40 列以下**整行消失**（`HEADER_MIN_COLUMNS = 40`，连状态药丸也不画）。菜单标签不在其中（`ctrl+m` 聚焦菜单栏或子菜单展开时才渲染，其余时候由斜杠命令覆盖）。宽度计划由 `shell/topbar-layout.ts` 的 `planTopbar()` 唯一产出（返回 `{ cells: TopbarCell[]; state: string | null; rows }`，`TopbarCell.text` 即渲染文本、`strWidth(text)` 即预算真值），**TopBar（画什么）与 App（预留几行）读同一份**，因此两者永不至于对帧高产生分歧。`chipOrder` 由 `store/layout-store.ts` 持久化，可被 `hydrateLayout` 恢复。
-- **视口（中间边框区）**：`stream/Stream.tsx` 渲染，行预算 `tail = rows - reserved`，其中 `reserved = pinnedRows + 2`、`pinnedRows = planTopbar(...).rows + 2（状态栏 + 输入行）+ (palette ? 9 : 0) + hitlRows`，`hitlRows = max(1, prompt 行数) + 1`（提示行 + 键位行），最后的 `+2` 是正文外框——`layout/frame-budget.ts` 是这套算术的唯一来源，HITL 门必须计入，否则审批弹层会把输入行挤出帧。**列宽不是终端宽度**：视口与停靠面板共用一行，`layout/plan-panes.ts` 的 `planPanes()` 把这一行分给两边（`centerColumns` 给视口/行预算/欢迎卡，`paneColumns` 给各面板），是两者宽度的唯一来源——把终端宽度交给视口内容，正是正文右对齐行与欢迎卡画到面板上的原因。折行是 CJK 宽字符感知的（`lib/ea-width.ts` 的 `strWidth`）；`fitStream()` 按**渲染后行数**（折行后的视觉行，非逻辑块数）裁剪，最新内容锚在底部，`scroll` 向上浏览。块样式：用户消息（涂底色，与输入行视觉隔离）、正文 agent、`✻` 思考、`●` 工具块（`⎿` 递进输出）、`⚑` HITL 记录、`·`/`✗` 系统行；`stream/annotate.ts` 把 markdown 结构（标题/引用/列表）转成带颜色的前缀+片段，`stream/leading.ts` 决定正文行距（终端行是垂直空间的原子单位，行距只能是插入整行空行）。
+- **顶栏（1–2 行，宽度自适应）**：单行表格状状态行 `a │ b │ c …`，分左组（固定 `clock` `runtime` `branch`）与右组（`state.chipOrder` 驱动的可变 chips：`model` `reasoning` `ctx` `compact` `mm` 等），agent 状态药丸（`○ idle` / `███ running` / `✓ done` / `✗ error`）钉最右。**降级策略是「从右往左丢」**：终端变窄先丢最后一个 chip，依次类推直到整行消失——没有最小宽度报错态，UI 变薄而非拒绝绘制。实测（`planTopbar` + `initialState`）：135 列 8 个 chip → 120 列 6 个 → 90 列 4 个 → 80 列 3 个 → 50 列 2 个 → 40 列以下**整行消失**（`HEADER_MIN_COLUMNS = 40`，连状态药丸也不画）。菜单标签不在其中（`ctrl+m` 聚焦菜单栏或子菜单展开时才渲染，其余时候由斜杠命令覆盖）。宽度计划由 `shell/topbar-layout.ts` 的 `planTopbar()` 唯一产出（返回 `{ cells: TopbarCell[]; state: string | null; rows }`，`TopbarCell.text` 即渲染文本、`strWidth(text)` 即预算真值），**TopBar（画什么）与 App（预留几行）读同一份**，因此两者永不至于对帧高产生分歧。`chipOrder` 由 `store/layout-store.ts` 持久化，可被 `hydrateLayout` 恢复。
+- **视口（中间边框区）**：`stream/Stream.tsx` 渲染，行预算 `tail = rows - reserved`，其中 `reserved = pinnedRows + 2`、`pinnedRows = planTopbar(...).rows + 2（状态栏 + 输入行）+ (palette ? 9 : 0) + hitlRows`，`hitlRows = max(1, prompt 行数) + 1`（提示行 + 键位行），最后的 `+2` 是正文外框——`layout/frame-budget.ts` 是这套算术的唯一来源，HITL 门必须计入，否则审批弹层会把输入行挤出帧。**列宽不是终端宽度**：视口与停靠面板共用一行，`layout/plan-panes.ts` 的 `planPanes()` 把这一行分给两边（`centerColumns` 给视口/行预算/欢迎卡，`paneColumns` 给各面板），是两者宽度的唯一来源——把终端宽度交给视口内容，正是正文右对齐行与欢迎卡画到面板上的原因。折行是 CJK 宽字符感知的（`lib/ea-width.ts` 的 `strWidth`）；`fitStream()` 按**渲染后行数**（折行后的视觉行，非逻辑块数）裁剪，最新内容锚在底部，`scroll` 向上浏览。块样式：用户消息（涂底色，与输入行视觉隔离）、正文 agent、`✶` 思考、`●` 工具块（`│` 递进输出）、`·`/`✗` 系统行（HITL 不是转写块，而是钉固区的提问门，见 `feed/HitlPrompt.tsx`）；`stream/annotate.ts` 把 markdown 结构（标题/引用/列表）转成带颜色的前缀+片段，`stream/leading.ts` 决定正文行距（终端行是垂直空间的原子单位，行距只能是插入整行空行）。
 - **钉固区（底段）**：运行中的工具行 + HITL 弹层 + 输入行 + 状态栏。运行中（turn 未闭合）追加一个合成 `working` 底边块，交给 `fitStream` 一并预算，因此底部边缘始终反映实况。输入行渲染一个**合成的闪烁光标** `▊`（`input/TextInput.tsx`），窄宽度下缓冲区围绕光标开窗以保整行只有一行高。
 - **状态栏（底）**：`enter send` + 斜杠命令名册（`/new /resume /clear /reasoning /tools /plugins /help /quit`）+ agent 状态 + 右侧键位提示（`ctrl+r reasoning` `ctrl+shift+l layout`）。与顶栏同样右→左降级。
 
@@ -129,6 +140,21 @@ waw
 > 退出语义：**退出即中断**——运行中的 run 先 abort，不留后台任务；已落盘进度不丢。退出统一恢复终端（光标 + 关闭鼠标上报）。
 >
 > **CLI 没有「中断但保留会话」的按键**：`Esc` 不绑 cancel，`Ctrl+D` 也没有绑定。要停只能退出（`Ctrl+C` / `/quit`，退出即中断）；桌面端走 HTTP 的 `/interrupt`（或 `/cancel`）控制面。
+
+### 配色与字形（终端自适应）
+
+TUI **不画自己的底色**，它画在终端底色上。因此配色不是「一套好看的颜色」，而是「两套能在各自底色上读清的颜色」——同一份近黑底调色板落在浅色 kitty 上，正文对比度只有 1.16:1（WCAG AA 要求 4.5:1）。
+
+- **两套变体**：`theme.ts` 导出 `THEME_VARIANTS.dark`（原设计板数值）与 `THEME_VARIANTS.light`（浅色底专用）。组件里**没有硬编码 hex**，一律写 `theme.<token>`；`theme` 是活绑定，`setThemeMode()` 替换它，下一次重绘即生效（无需重启）。
+- **启动判定**（`cli.tsx` → `lib/terminal-theme.ts`）：显式配置优先——`WAW_TUI_THEME=dark|light` 或 `~/.waw/tui/config.json` 的 `theme`；否则向终端发 **OSC 11** 查询背景色，按 WCAG 相对亮度 > 0.18 判浅/深。查询有 120ms 上限、**先开 raw mode 再发**（否则终端会把回复回显成 `^[]11;rgb:…^G` 糊在首帧上），回复从 stdin 摘除并把同批用户按键 `unshift` 回去；**终端不答就回落深色**，绝不挂起。
+- **`/config` 的 palette 行**在 `auto → dark → light` 间循环（`config/panel-keys.ts`），改运行中变体；`auto` 不会重新查询，只表示「下次启动再判断」。
+- **底色的另一半：字形**。全部界面符号收进 `theme.ts` 的 `glyph`（按角色命名，不按形状）与 `stream/tool-icon.ts` 的工具图标表。三条硬门槛（`test/glyphs.test.ts` 用真实字体 cmap 断言，不是 `fc-match` 猜）：
+  1. **等宽一列**——否则行预算与实画宽度不一致，右侧会错位；
+  2. **字体里真有这个字形**——缺字会被 fallback 字体（衬线/emoji/CJK）接管，字重和高度都不对。曾经画着 `⑂ ▤ ▮ ⎿ ⚑ ✻ ◷` 等 16 个字体里没有的符号；
+  3. **没有 emoji presentation**——`⚡` 在 cmap 里有、宽度也算一列，但终端按 emoji 画成两格彩色，整行基线被它带偏（现为 `◎`）。这条用 Unicode `Extended_Pictographic` 属性判定，不是维护黑名单。
+- **对比度是测试项，不是审美判断**：两套变体的 13 个承载文字的 token 都必须 ≥ 4.5:1（`dim` 因此从 `#5B6B80`（3.55:1）调到 `#74849C`）；`accent` 与正文的区分度用**彩度差**衡量而非对比度——青绿在近黑上 11.7:1、正文 14.6:1，比值只有 1.25，但一个是饱和色、一个是中性色，视觉上毫不含糊。
+- **两处已知陷阱**：模块级表**不能在 import 时读 `theme.x`**（会在切到浅色后继续发深色 hex，`test/theme-swap.test.ts` 钉住三个曾经这样写的表面）；颜色终端里 Ink 对非 TTY stdout 会降级成无色，所以配色测试断言的是**解析函数**，不是渲染帧。
+- 真实 PTY 帧对照见 `docs/theme-preview.html`（浅/深两块，各自只出现本变体的颜色）。
 
 ## 斜杠命令
 
@@ -663,6 +689,7 @@ RPC 在 `cmd/bdy-core/main.go` 的 switch 里：`netdisk.projects / bind / pull 
 | `WAW_TUI_SKILLS_DIR`         | 技能书目录（`skill::read` / prompt 索引都读它）                                  | `<configDir>/skills` |
 | `WAW_TUI_BUILTIN_SKILLS_DIR` | 内置书的**源**目录（测试 / 打包时覆盖包内 `tui/skills`）                         | 包根 `skills/`       |
 | `WAW_TUI_HOST_PORT`          | `pnpm --filter @waw/tui host` 的端口                                             | `5191`               |
+| `WAW_TUI_THEME`              | 配色变体 `dark`/`light`；`auto`（或不设）启动时查 OSC 11 判定                    | `auto`               |
 | `WAW_SHELL_EXECUTABLE`       | 指定 shell：名字（`pwsh`/`cmd`/`bash`/`sh`/`zsh`）或绝对路径；**两个平台都生效** | 平台默认             |
 | `WAW_PWSH_PATH`              | 仅 Windows：指定 pwsh 可执行路径（排空 PATH 依赖场景）                           | PATH 解析            |
 | `WAW_TUI_REMOTE_HUB_TOKEN`   | 远端控制面的 bearer token；未设置时 `/remote/agents/*` 只接受 loopback           | —                    |
@@ -740,7 +767,8 @@ tui/src/
   lib/          terminal-size.ts（useTerminalSize，择 getWindowSize）、mouse.ts（SGR 滚轮）、
                 ea-width.ts（CJK 宽度）、format.ts、build-info.ts、useClock.ts、
                 normalize-markdown.ts / tool-output-sanitize.ts（自包含拷贝，见 CLAUDE.md）
-  theme.ts      颜色/符号常量（ghost 灰阶 / ember / ctx 水位 / 用户消息隔离区底色）
+  theme.ts      两套配色（dark / light，活绑定 + setThemeMode）+ 等宽字形表 glyph
+  lib/terminal-theme.ts  OSC 11 背景查询与亮度判定（命令行参数/配置优先）
 tui/test/       渲染与集成测试（app.render / components / stream / hitl-prompt / mapper …）
 tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / config/*）
 ```

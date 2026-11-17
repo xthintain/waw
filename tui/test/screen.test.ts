@@ -37,7 +37,7 @@ describe('wide glyphs', () => {
   it('does not treat the app’s ambiguous-width glyphs as wide', () => {
     // If these measured 2 here the frames would stop lining up with reality,
     // because the terminal this app targets renders them in one cell.
-    for (const g of ['●', '│', '─', '░', '◷', '⇲', '⑂', '◔', '▤']) {
+    for (const g of ['●', '│', '─', '░', '◔', '↓', '◆', '≡', '✶', '§', '■']) {
       expect(isWide(g.codePointAt(0) ?? 0), `${g} must be narrow`).toBe(false)
     }
     expect(isWide('默'.codePointAt(0) ?? 0)).toBe(true)

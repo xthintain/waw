@@ -214,6 +214,6 @@ describe('smoke — the frame holds on a small terminal', () => {
     const rows = m.rows()
     m.unmount()
     expect(rows.length).toBeLessThanOrEqual(20)
-    expect(rows.join('\n')).toContain('⑂')
+    expect(rows.join('\n')).toContain('◆')
   })
 })

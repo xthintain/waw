@@ -2,6 +2,37 @@
 import { render } from 'ink'
 import { App } from './app.js'
 import { disableMouse, enableMouse } from './lib/mouse.js'
+import { modeForBackground, queryBackground } from './lib/terminal-theme.js'
+import { loadConfig } from './config/index.js'
+import { setThemeMode, type ThemeMode } from './theme.js'
+
+/**
+ * Pick the palette BEFORE the first frame.
+ *
+ * The app draws over the terminal's own background, so which variant reads is a
+ * property of the terminal, not of a preference default. `auto` asks it (OSC 11,
+ * at most 120 ms); an explicit `theme: 'dark' | 'light'` in config.json or
+ * `WAW_TUI_THEME` skips the round trip. Every failure path — no TTY, no answer,
+ * a config that will not load — leaves the dark variant, which is what the app
+ * had before this existed.
+ */
+async function resolveThemeMode(): Promise<void> {
+  let configured: ThemeMode | 'auto' = 'auto'
+  try {
+    configured = loadConfig().theme ?? 'auto'
+  } catch {
+    // A broken config is the config layer's problem to report, not a reason to
+    // fail to start; detection still gives a usable palette.
+  }
+  if (configured !== 'auto') {
+    setThemeMode(configured)
+    return
+  }
+  const bg = await queryBackground({ stdin: process.stdin, stdout: process.stdout })
+  setThemeMode(modeForBackground(bg))
+}
+
+await resolveThemeMode()
 
 // `exitOnCtrlC: false` so the app controls quit explicitly (ctrl+c is routed in
 // the App's key handler). The process-level handlers are a final safety net.

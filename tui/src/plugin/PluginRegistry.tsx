@@ -2,12 +2,13 @@ import { Box, Text } from 'ink'
 import { registryRows } from './model.js'
 import type { MountedUI, PluginFileRow, ServerRow } from './model.js'
 import { LifecyclePill } from './Lifecycle.js'
+import { theme } from '../theme.js'
 
 /** State → pill colour. A failed server must not read like a healthy one. */
 function stateColor(state: string): string {
-  if (state === 'error') return '#F5B942'
-  if (state === 'active') return '#45E0C0'
-  return '#5B6B80'
+  if (state === 'error') return theme.warn
+  if (state === 'active') return theme.accent
+  return theme.dim
 }
 
 /**
@@ -22,28 +23,28 @@ function ServerRowView({ s, selected }: { s: ServerRow; selected: boolean }) {
   return (
     <Box flexDirection="column">
       <Box>
-        <Text color={selected ? '#45E0C0' : '#5B6B80'}>{selected ? '› ' : '  '}</Text>
-        <Text color={selected ? '#45E0C0' : '#D8E0EE'} bold={selected}>
+        <Text color={selected ? theme.accent : theme.dim}>{selected ? '› ' : '  '}</Text>
+        <Text color={selected ? theme.accent : theme.ink} bold={selected}>
           {s.name}
         </Text>
-        <Text color="#5B6B80"> {'—'} </Text>
+        <Text color={theme.dim}> {'—'} </Text>
         <Text color={stateColor(s.state)}>{s.enabled ? s.state : 'off'}</Text>
-        <Text color="#5B6B80"> {s.transport}</Text>
-        {s.toolCount > 0 ? <Text color="#5B6B80"> · {s.toolCount} tools</Text> : null}
+        <Text color={theme.dim}> {s.transport}</Text>
+        {s.toolCount > 0 ? <Text color={theme.dim}> · {s.toolCount} tools</Text> : null}
         {/* A config-declared server cannot be deleted from here, so it must not
             look like the others: the registry refuses, and the row says why. */}
-        {s.origin === 'config' ? <Text color="#5B6B80"> · config</Text> : null}
+        {s.origin === 'config' ? <Text color={theme.dim}> · config</Text> : null}
         {s.pids.length > 0 ? (
-          <Text color="#5B6B80">
+          <Text color={theme.dim}>
             {' '}
-            pid <Text color="#D8E0EE">{s.pids.join(',')}</Text>
+            pid <Text color={theme.ink}>{s.pids.join(',')}</Text>
           </Text>
         ) : null}
       </Box>
       {s.error ? (
         <Box>
-          <Text color="#5B6B80"> </Text>
-          <Text color="#F5B942">{s.error}</Text>
+          <Text color={theme.dim}> </Text>
+          <Text color={theme.warn}>{s.error}</Text>
         </Box>
       ) : null}
     </Box>
@@ -91,23 +92,25 @@ export function PluginRegistry({
   const offFiles = files.filter((f) => f.state !== 'loaded')
   return (
     <Box flexDirection="column">
-      <Text color="#5B6B80">plugins — the host renders what each plugin reports</Text>
+      <Text color={theme.dim}>plugins — the host renders what each plugin reports</Text>
       {none ? (
-        <Text color="#5B6B80"> (no plugins)</Text>
+        <Text color={theme.dim}> (no plugins)</Text>
       ) : (
         rows.map((row, i) =>
           row.kind === 'ui' ? (
             <UIRowView key={row.ui.uiId} m={row.ui} selected={i === cursor} />
           ) : row.kind === 'file' ? (
             <Box key={`off:${row.file.name}`} flexDirection="column">
-              {offFiles[0] === row.file ? <Text color="#5B6B80">switched off / broken</Text> : null}
+              {offFiles[0] === row.file ? (
+                <Text color={theme.dim}>switched off / broken</Text>
+              ) : null}
               <FileRowView f={row.file} selected={i === cursor} />
             </Box>
           ) : (
             // The section label rides on the FIRST server row, so the sections
             // stay legible without a second pass over the list.
             <Box key={row.server.id} flexDirection="column">
-              {servers[0] === row.server ? <Text color="#5B6B80">tool servers</Text> : null}
+              {servers[0] === row.server ? <Text color={theme.dim}>tool servers</Text> : null}
               <ServerRowView s={row.server} selected={i === cursor} />
             </Box>
           ),
@@ -117,15 +120,15 @@ export function PluginRegistry({
         // The grammar is shown NEXT TO the line, not only in the docs: this is the
         // one prompt where the user has to know the shape before they can type it.
         <Box marginTop={1}>
-          <Text color="#45E0C0">add </Text>
-          <Text color="#5B6B80">id command [args…]</Text>
-          <Text color="#D8E0EE"> ❯ {add}</Text>
-          <Text color="#45E0C0">▊</Text>
+          <Text color={theme.accent}>add </Text>
+          <Text color={theme.dim}>id command [args…]</Text>
+          <Text color={theme.ink}> ❯ {add}</Text>
+          <Text color={theme.accent}>▊</Text>
         </Box>
       ) : null}
       {notice ? (
         <Box marginTop={1}>
-          <Text color="#F5B942">{notice}</Text>
+          <Text color={theme.warn}>{notice}</Text>
         </Box>
       ) : null}
     </Box>
@@ -137,19 +140,19 @@ function UIRowView({ m, selected }: { m: MountedUI; selected: boolean }) {
   return (
     <Box flexDirection="column">
       <Box>
-        <Text color={selected ? '#45E0C0' : '#5B6B80'}>{selected ? '› ' : '  '}</Text>
-        <Text color={selected ? '#45E0C0' : '#D8E0EE'} bold={selected}>
+        <Text color={selected ? theme.accent : theme.dim}>{selected ? '› ' : '  '}</Text>
+        <Text color={selected ? theme.accent : theme.ink} bold={selected}>
           {m.plugin}
         </Text>
-        <Text color="#5B6B80">
+        <Text color={theme.dim}>
           {' '}
           {m.title} [{m.slot}]
         </Text>
         <LifecyclePill lifecycle={m.lifecycle} />
         {m.pids.length > 0 ? (
-          <Text color="#5B6B80">
+          <Text color={theme.dim}>
             {' '}
-            pid <Text color="#D8E0EE">{m.pids.join(',')}</Text>
+            pid <Text color={theme.ink}>{m.pids.join(',')}</Text>
           </Text>
         ) : null}
       </Box>
@@ -170,20 +173,20 @@ function FileRowView({ f, selected }: { f: PluginFileRow; selected: boolean }) {
   return (
     <Box flexDirection="column">
       <Box>
-        <Text color={selected ? '#45E0C0' : '#5B6B80'}>{selected ? '› ' : '  '}</Text>
-        <Text color={selected ? '#45E0C0' : '#D8E0EE'} bold={selected}>
+        <Text color={selected ? theme.accent : theme.dim}>{selected ? '› ' : '  '}</Text>
+        <Text color={selected ? theme.accent : theme.ink} bold={selected}>
           {f.name}
         </Text>
-        <Text color={f.state === 'failed' ? '#F5B942' : '#5B6B80'}>
+        <Text color={f.state === 'failed' ? theme.warn : theme.dim}>
           {' '}
           {f.state === 'failed' ? 'failed' : 'off'}
         </Text>
-        <Text color="#5B6B80"> · d {f.state === 'failed' ? 'retries' : 'loads it'}</Text>
+        <Text color={theme.dim}> · d {f.state === 'failed' ? 'retries' : 'loads it'}</Text>
       </Box>
       {f.reason ? (
         <Box>
-          <Text color="#5B6B80"> </Text>
-          <Text color="#F5B942">{f.reason}</Text>
+          <Text color={theme.dim}> </Text>
+          <Text color={theme.warn}>{f.reason}</Text>
         </Box>
       ) : null}
     </Box>

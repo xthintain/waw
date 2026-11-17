@@ -35,7 +35,7 @@ describe('TopBar — one merged status row', () => {
     const rows = await renderAt(135)
     expect(rows).toHaveLength(1)
     // Left group starts at the margin, agent-state pill reaches the right one.
-    expect(rows[0]!.trimStart().startsWith('◷')).toBe(true)
+    expect(rows[0]!.trimStart().startsWith('◔')).toBe(true)
     expect(endOf(rows[0]!)).toBeGreaterThanOrEqual(135 - 3)
     // Table lines between the cells, and no menu words at rest.
     expect(rows[0]).toContain('│')
@@ -50,7 +50,7 @@ describe('TopBar — one merged status row', () => {
 
     const w100 = await renderAt(100)
     expect(w100).toHaveLength(1)
-    expect(w100[0]).toContain('⚡ off')
+    expect(w100[0]).toContain('◎ off')
     expect(w100[0]).not.toContain('◉ mm')
   })
 

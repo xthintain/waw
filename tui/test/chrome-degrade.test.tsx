@@ -50,7 +50,7 @@ describe('chrome degrades right-to-left on a narrow terminal', () => {
     // No menu words at rest — the header is the merged status row only.
     expect(header).not.toContain('File')
     expect(header).toContain('◔')
-    expect(header).toContain('⑂')
+    expect(header).toContain('◆')
     expect(header).toContain('✓ done')
     expect(header).toContain('◉ mm') // the last chip
     expect(f.status).toContain('ctrl+shift+l')
@@ -59,7 +59,7 @@ describe('chrome degrades right-to-left on a narrow terminal', () => {
   it('drops the header cells from the right as the width shrinks', async () => {
     expect((await frameAt(90)).header.join('\n')).not.toContain('◉ mm') // last chip gone
     expect((await frameAt(80)).header.join('\n')).not.toContain('◇') // model gone
-    expect((await frameAt(60)).header.join('\n')).not.toContain('⚡') // reasoning gone
+    expect((await frameAt(60)).header.join('\n')).not.toContain('◎') // reasoning gone
     // No menu fallback any more: ctrl+m shows it, the resting header stays thin.
     expect((await frameAt(60)).header.join('\n')).not.toContain('File')
   })
@@ -69,7 +69,7 @@ describe('chrome degrades right-to-left on a narrow terminal', () => {
     const mid = (await frameAt(100)).header.join('\n')
     expect(wide).toContain('◉ mm')
     expect(mid).not.toContain('◉ mm')
-    expect(mid).toContain('⚡ off')
+    expect(mid).toContain('◎ off')
   })
 
   it('drops the status-bar hints from the right, keeping `enter send`', async () => {

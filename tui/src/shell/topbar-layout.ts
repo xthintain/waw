@@ -19,6 +19,7 @@
  * the UI thins out instead of refusing to draw.
  */
 import { strWidth } from '../lib/ea-width.js'
+import { glyph } from '../theme.js'
 import { fitFromLeft } from './fit-left.js'
 import { shortModel } from '../lib/format.js'
 import { menus } from './menu.js'
@@ -52,7 +53,7 @@ export interface TopbarPlan {
 
 const PILL_TEXT: Record<AgentState, string> = {
   idle: '○ idle',
-  run: '▮▮▮ running',
+  run: '███ running',
   done: '✓ done',
   err: '✗ error',
 }
@@ -74,19 +75,19 @@ function cellText(key: CellKey, s: AppState): string {
   const m = s.metrics
   switch (key) {
     case 'clock':
-      return '◷ 00:00:00'
+      return `${glyph.clock} 00:00:00`
     case 'runtime':
-      return '◔ 00:00:00'
+      return `${glyph.runtime} 00:00:00`
     case 'branch':
-      return `⑂ ${m.branch} ${m.dirty ? '●' : '○'}`
+      return `${glyph.branch} ${m.branch} ${m.dirty ? glyph.done : glyph.idle}`
     case 'model':
       return `◇ ${shortModel(m.model)}`
     case 'reasoning':
-      return `⚡ ${m.reasoning}`
+      return `${glyph.reason} ${m.reasoning}`
     case 'ctx':
-      return `▤ ${(m.ctxCap / 1000).toFixed(0)}k ${'░'.repeat(GAUGE_CELLS)}`
+      return `≡ ${(m.ctxCap / 1000).toFixed(0)}k ${'░'.repeat(GAUGE_CELLS)}`
     case 'compact':
-      return `⇲ @${m.compactAt}%`
+      return `↓ @${m.compactAt}%`
     case 'mm':
       return `◉ mm ${m.mm ? 'yes' : 'no'}`
     default:

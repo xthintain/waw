@@ -3,6 +3,7 @@ import type { AgentState } from '../ui-state/model.js'
 import { commands } from '../slash/index.js'
 import { fitFromLeft, usedWidth } from './fit-left.js'
 import { strWidth } from '../lib/ea-width.js'
+import { theme } from '../theme.js'
 
 /** `enter send` never shrinks — it is the one hint needed before typing. */
 const ENTER_HINT = 'enter send'
@@ -54,34 +55,34 @@ export function StatusBar({
   let right = null
   if (layoutMode) {
     left = (
-      <Text color="#45E0C0">
+      <Text color={theme.accent}>
         layout{grabbing ? ' · dragging' : ''} ←→ move · enter grab · esc exit
       </Text>
     )
     right = (
       <Text>
-        <Text color="#45E0C0">esc</Text> exit
+        <Text color={theme.accent}>esc</Text> exit
       </Text>
     )
   } else if (palette) {
     // Slash mode advertises tab-completion (the slash module's contract).
     left = (
-      <Text color="#45E0C0">
+      <Text color={theme.accent}>
         {palette} palette ↑↓ filter · enter pick
         {palette === '/' ? ' · tab complete' : ''} · esc close
       </Text>
     )
     right = (
       <Text>
-        <Text color="#45E0C0">esc</Text> close
+        <Text color={theme.accent}>esc</Text> close
       </Text>
     )
   } else if (thinkFocus) {
     // The pager owns the navigation keys: the bar says so, like layout/palette.
-    left = <Text color="#45E0C0">thinking ↑↓ line · pgup/pgdn page · hm/end jump</Text>
+    left = <Text color={theme.accent}>thinking ↑↓ line · pgup/pgdn page · hm/end jump</Text>
     right = (
       <Text>
-        <Text color="#45E0C0">esc</Text> collapse
+        <Text color={theme.accent}>esc</Text> collapse
       </Text>
     )
   } else {
@@ -118,7 +119,7 @@ export function StatusBar({
             needs before typing, so it never shrinks. */}
         <Box flexShrink={0}>
           <Text>
-            <Text color="#45E0C0">enter</Text> send
+            <Text color={theme.accent}>enter</Text> send
           </Text>
         </Box>
         {/* The command roster is a discovery aid, never a layout liability. It
@@ -132,12 +133,12 @@ export function StatusBar({
           // While browsing history the roster gives way to the one hint that
           // matters: where you are and how to get back. Scrolling with no
           // feedback is what made the old paging feel broken.
-          <Text color="#F5B942" wrap="truncate">
-            ↑ history · {scrollRows} rows · <Text color="#45E0C0">end</Text> back to live
+          <Text color={theme.warn} wrap="truncate">
+            ↑ history · {scrollRows} rows · <Text color={theme.accent}>end</Text> back to live
           </Text>
         ) : rosterRoom - ROSTER_OVERHEAD >= ROSTER_MIN ? (
           <Box flexShrink={1} paddingRight={2}>
-            <Text color="#5B6B80" wrap="truncate">
+            <Text color={theme.dim} wrap="truncate">
               {commands.map((c) => `/${c.name}`).join(' ')}
             </Text>
           </Box>
@@ -148,20 +149,20 @@ export function StatusBar({
       <Box gap={2} flexShrink={0}>
         {kept.map((k) =>
           k === 'state' ? (
-            <Text key={k} color="#5B6B80">
+            <Text key={k} color={theme.dim}>
               {agentState}
             </Text>
           ) : k === 'thinking' ? (
             <Text key={k}>
-              <Text color="#45E0C0">ctrl+e</Text> thinking
+              <Text color={theme.accent}>ctrl+e</Text> thinking
             </Text>
           ) : k === 'reasoning' ? (
             <Text key={k}>
-              <Text color="#45E0C0">ctrl+r</Text> reasoning
+              <Text color={theme.accent}>ctrl+r</Text> reasoning
             </Text>
           ) : (
             <Text key={k}>
-              <Text color="#45E0C0">ctrl+shift+l</Text> layout
+              <Text color={theme.accent}>ctrl+shift+l</Text> layout
             </Text>
           ),
         )}

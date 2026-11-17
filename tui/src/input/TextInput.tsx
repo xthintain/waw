@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Box, Text } from 'ink'
 import { strWidth } from '../lib/ea-width.js'
+import { theme } from '../theme.js'
 
 /** A blinking caret. Timers only run in a real TTY; tests see a steady caret. */
 function useBlink(): boolean {
@@ -77,16 +78,16 @@ export function TextInput({
   return (
     <Box paddingX={1}>
       <Box flexShrink={0}>
-        <Text color="#45E0C0">❯ </Text>
+        <Text color={theme.accent}>❯ </Text>
       </Box>
       <Text wrap="truncate">{shownBefore}</Text>
       <Box flexShrink={0}>
-        <Text color="#45E0C0">{blink ? '▊' : ' '}</Text>
+        <Text color={theme.accent}>{blink ? '▊' : ' '}</Text>
       </Box>
       <Text wrap="truncate">{shownAfter}</Text>
       {palette ? (
         <Box flexShrink={0}>
-          <Text color="#5B6B80">{hint}</Text>
+          <Text color={theme.dim}>{hint}</Text>
         </Box>
       ) : null}
     </Box>

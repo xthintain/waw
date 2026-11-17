@@ -21,7 +21,7 @@ describe('App renders (design board chrome + stream)', () => {
     const frame = t.rows().join('\n')
     t.unmount()
     // The shell chrome still frames the idle state.
-    expect(frame).toContain('⑂')
+    expect(frame).toContain('◆')
     expect(frame).toContain('desktop-vscode')
     // A fresh session opens with the real new-conversation template (program
     // info + changelog), not the demo splash.
@@ -307,11 +307,11 @@ describe('App renders (reasoning effort switch)', () => {
     // A REAL window (120 columns): the merged header drops chips it cannot fit,
     // and the reasoning chip must survive at this width for the assertion.
     const t = await mountInWindow(120, 20, createElement(App, { feed: spyFeed(pushed) }))
-    expect(t.rows().join('\n')).toContain('⚡ off')
+    expect(t.rows().join('\n')).toContain('◎ off')
     await t.send('\x12') // ctrl+r
     const frame = t.rows().join('\n')
     t.unmount()
-    expect(frame).toContain('⚡ low')
+    expect(frame).toContain('◎ low')
     expect(pushed).toEqual(['low'])
   })
 
@@ -327,7 +327,7 @@ describe('App renders (reasoning effort switch)', () => {
     t.unmount()
     // The FIRST frame already shows config, and the UI default ('off') was
     // never pushed back to the kernel.
-    expect(frame).toContain('⚡ high')
+    expect(frame).toContain('◎ high')
     expect(pushed).toEqual([])
   })
 })

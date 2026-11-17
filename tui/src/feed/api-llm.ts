@@ -17,7 +17,7 @@ import { readLlmFileBlock } from '../config/index.js'
 
 import { setLeading, STREAM_LEADING } from '../stream/leading.js'
 
-import { applyTheme } from '../theme.js'
+import { applyTheme, setThemeMode } from '../theme.js'
 
 import { isOutputStyle } from '../config/output-style.js'
 
@@ -175,6 +175,13 @@ export function llmApi(
       if (patch.theme) {
         if (applyTheme(patch.theme).length > 0) applied.push('theme')
       }
+      if (patch.themeMode) {
+        // 'auto' cannot be resolved synchronously (it is a round trip to the
+        // terminal), so a panel switch to it keeps the current variant and lets
+        // the boot-time detector own it. The explicit modes apply here.
+        if (patch.themeMode !== 'auto' && setThemeMode(patch.themeMode)) applied.push('theme')
+        ctx.cfg.theme = patch.themeMode
+      }
       if (patch.outputStyle !== undefined && isOutputStyle(patch.outputStyle)) {
         // The system prompt is assembled per run from ctx.cfg, so the new layout
         // reaches the next run without rebuilding the kernel — and the run that is
@@ -241,6 +248,9 @@ export function llmApi(
         // setting it was not using.
         shell: resolveShellTarget().name,
         leading: String(STREAM_LEADING),
+        // What the panel should show: the configured intent, not the resolved
+        // variant — 'auto' stays 'auto' even though a variant is in force.
+        theme: ctx.cfg.theme ?? 'auto',
         autoCompact: ctx.runtime.autoCompact ? 'on' : 'off',
         threshold: Math.round(ctx.runtime.compactThreshold * 100) + '%',
       }

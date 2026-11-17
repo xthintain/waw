@@ -142,7 +142,7 @@ export function shimmerColor(line: number, phase: number): string {
 
 /** Header colour: a slower breath between the deep and bright violets. */
 export function breatheColor(phase: number): string {
-  return lerpColor('#5E539E', theme.think, 0.35 + 0.65 * wave(phase, 22))
+  return lerpColor(theme.thinkTrough, theme.think, 0.35 + 0.65 * wave(phase, 22))
 }
 
 /**

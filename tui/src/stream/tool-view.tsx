@@ -1,6 +1,6 @@
 import { Box, Text } from 'ink'
 
-import { theme } from '../theme.js'
+import { theme, type Theme } from '../theme.js'
 
 import { toneColor } from './tone.js'
 
@@ -22,14 +22,22 @@ import type { StreamBlock, ToolStatus } from '../ui-state/model.js'
  * value, so it cannot shift one side without the other.
  */
 
-export const toolColor: Record<ToolStatus, string> = {
-  run: theme.warn,
-  done: theme.ok,
-  err: theme.err,
+/**
+ * Status → palette token. Token, not hex: the palette is swapped at runtime, and
+ * a table of resolved colours would keep drawing the boot variant's greens.
+ */
+const toolStatusToken: Record<ToolStatus, keyof Theme> = {
+  run: 'warn',
+  done: 'ok',
+  err: 'err',
+}
+
+export function toolColor(status: ToolStatus): string {
+  return theme[toolStatusToken[status]]
 }
 
 export function Tool({ b }: { b: Extract<StreamBlock, { kind: 'tool' }> }) {
-  const c = toolColor[b.status]
+  const c = toolColor(b.status)
   // Category icon + category colour, mirroring the web app's tool cards. The
   // status still owns the badge, so "what ran" and "how it went" stay separable.
   const style = toolStyle(b.name)
@@ -65,13 +73,13 @@ export function Tool({ b }: { b: Extract<StreamBlock, { kind: 'tool' }> }) {
           the error rather than reading six lines to find it. */}
       {out.lines.map((line, i) => (
         <Text key={i} wrap="truncate">
-          <Text color={theme.dim}>{'   ⎿ '}</Text>
+          <Text color={theme.dim}>{'   │ '}</Text>
           <Text color={b.status === 'err' ? theme.err : toneColor('out')}>{line}</Text>
         </Text>
       ))}
       {out.hidden > 0 ? (
         <Text wrap="truncate">
-          <Text color={theme.dim}>{'   ⎿ '}</Text>
+          <Text color={theme.dim}>{'   │ '}</Text>
           <Text
             color={theme.dim}
           >{`⋯ ${out.hidden} ${out.where === 'tail' ? 'earlier' : 'more'} · ctrl+o expand`}</Text>
@@ -81,7 +89,7 @@ export function Tool({ b }: { b: Extract<StreamBlock, { kind: 'tool' }> }) {
           otherwise be invisible: only a failure injects text into the output. */}
       {b.hooks?.length ? (
         <Text wrap="truncate">
-          <Text color={theme.dim}>{'   ⎿ '}</Text>
+          <Text color={theme.dim}>{'   │ '}</Text>
           {b.hooks.map((h, i) => (
             <Text
               key={h.pluginId}
@@ -95,7 +103,7 @@ export function Tool({ b }: { b: Extract<StreamBlock, { kind: 'tool' }> }) {
       ) : null}
       {b.expanded && b.output ? (
         <Text wrap="truncate">
-          <Text color={theme.dim}>{'   ⎿ '}</Text>
+          <Text color={theme.dim}>{'   │ '}</Text>
           <Text color={theme.dim}>{'ctrl+o collapse'}</Text>
         </Text>
       ) : null}

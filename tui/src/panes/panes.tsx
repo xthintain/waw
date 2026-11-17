@@ -5,14 +5,15 @@ import { getUI } from '../plugin/registry.js'
 import type { MountedUI } from '../plugin/model.js'
 import { ToolsShelf } from './ToolsShelf.js'
 import type { ToolEntry } from '../input/toolIndex.js'
+import { theme } from '../theme.js'
 
 /** The slim icon rail on the far left (design board L3 activity bar). */
 function ActivityBar() {
-  const icons = ['◈', '▤', '◉', '✦']
+  const icons = ['◈', '≡', '◉', '✶']
   return (
     <Box flexDirection="column" paddingX={0}>
       {icons.map((ic, i) => (
-        <Text key={ic} color={i === 0 ? '#45E0C0' : '#5B6B80'}>
+        <Text key={ic} color={i === 0 ? theme.accent : theme.dim}>
           {ic}
         </Text>
       ))}
@@ -34,8 +35,8 @@ function paneBody(p: PaneMeta, tools: readonly ToolEntry[], width?: number): Rea
   // A real newline, not JSX text: `<Text>a\nb</Text>` renders the two characters
   // `\` and `n` — JSX text is not a string literal, so escapes are not processed
   // and the placeholder showed its own escape to the user.
-  if (p.id === 'workflow') return <Text color="#5B6B80">{'workflow graph\n(placeholder)'}</Text>
-  return <Text color="#5B6B80">{`${p.title}\n— placeholder —`}</Text>
+  if (p.id === 'workflow') return <Text color={theme.dim}>{'workflow graph\n(placeholder)'}</Text>
+  return <Text color={theme.dim}>{`${p.title}\n— placeholder —`}</Text>
 }
 
 /** Body of a docked pane: a plugin panel UI, or the built-in fallback. */
@@ -84,7 +85,7 @@ function Pane({
     // at a width it was told, not one it measured — then paints over the pane.
     // Fixing the box and clipping inside it is what makes the two coexist.
     <Box flexDirection="column" flexGrow={0} flexShrink={0} width={width}>
-      <Text color="#5B6B80" bold>
+      <Text color={theme.dim} bold>
         ▐ {p.title}
       </Text>
       <PaneBody p={p} plugins={plugins} tools={tools} closePlugin={closePlugin} width={width} />

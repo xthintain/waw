@@ -255,7 +255,7 @@ function Line({
               justifyContent="flex-end"
             >
               <Text color={theme.dim}>
-                {'↳ '}
+                {'→ '}
                 {b.attachments.map((a) => a.name).join(', ')}
               </Text>
             </Box>
@@ -638,15 +638,15 @@ function rowSample(b: StreamBlock): string {
       ]
       if (b.note) lines.push(`   ${b.note}`)
       const out = toolDrawLines(b)
-      // Carry the actual TEXT, not a bare `⎿` marker: the width is what decides
+      // Carry the actual TEXT, not a bare marker: the width is what decides
       // how many rows a line wraps into, so measuring a marker instead of the
       // content under-counts every line long enough to fold.
-      for (const line of out.lines) lines.push(`   ⎿ ${line}`)
+      for (const line of out.lines) lines.push(`   │ ${line}`)
       if (out.hidden > 0)
         lines.push(
-          `   ⎿ ⋯ ${out.hidden} ${out.where === 'tail' ? 'earlier' : 'more'} · ctrl+o expand`,
+          `   │ ⋯ ${out.hidden} ${out.where === 'tail' ? 'earlier' : 'more'} · ctrl+o expand`,
         )
-      if (b.expanded && b.output) lines.push('   ⎿ ctrl+o collapse')
+      if (b.expanded && b.output) lines.push('   │ ctrl+o collapse')
       return lines.join('\n')
     }
     case 'meta':

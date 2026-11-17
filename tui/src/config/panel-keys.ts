@@ -46,7 +46,10 @@ function cycle(values: readonly string[], current: string): string {
   return values[(i + 1) % values.length] ?? values[0]!
 }
 
-const LEADINGS = ['1', '1.5', '2'] as const
+const LEADINGS = ['1', '1.5', '2']
+
+/** Palette variants the panel cycles through; `auto` detects at boot. */
+const THEMES = ['auto', 'dark', 'light'] as const
 const TOGGLES = ['on', 'off'] as const
 const THRESHOLDS = ['70%', '85%', '90%'] as const
 
@@ -67,6 +70,8 @@ export function nextSettingValue(
       return cycle(shells, current)
     case 'leading':
       return cycle(LEADINGS, current)
+    case 'theme':
+      return cycle(THEMES, current)
     case 'autoCompact':
       return cycle(TOGGLES, current)
     case 'threshold':
