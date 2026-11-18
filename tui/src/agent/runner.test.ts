@@ -854,6 +854,51 @@ describe('a tool call cut mid-arguments', () => {
       .map((e) => (e as { block: { text: string } }).block.text)
     expect(texts).toContain('重发完成')
   })
+
+  it('stops with a clear error once the resume budget is spent', async () => {
+    // The real incident: the provider kept ending the same tool call inside a
+    // JSON string, so every retry re-sent an identical malformed call. After
+    // the budget the run must SAY that, not let the plan watchdog report it as
+    // a model that went quiet.
+    let streams = 0
+    const llm: LlmProvider = {
+      async *stream() {
+        streams += 1
+        yield { type: 'thinking', text: 'still working' }
+        yield {
+          type: 'finish',
+          end: 'message_stop',
+          stopReason: 'incomplete_tool_call',
+          incompleteTool: 'cmd::plan::update_todo',
+        }
+      },
+    }
+    const deps = { ...buildDeps(), llm }
+    const events = await collect(
+      {
+        prompt: 'hello',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: deps.workspaceRoot,
+        onHtl: async () => 'no',
+      },
+      deps,
+    )
+
+    // The first round plus the resume budget, then no more.
+    expect(streams).toBe(MAX_STREAM_RESUMES + 1)
+    const meta = events.flatMap((e) =>
+      e.type === 'block' && e.block.kind === 'meta' ? [e.block] : [],
+    )
+    const error = meta.find((b) => (b as { err?: boolean }).err === true)
+    expect(error).toBeDefined()
+    const text = (error as { text: string }).text
+    expect(text).toContain('不完整的工具调用')
+    expect(text).toContain('cmd::plan::update_todo')
+    // Nothing was executed and nothing is left waiting to continue.
+    expect(events.filter((e) => e.type === 'block' && e.block.kind === 'tool')).toEqual([])
+  })
 })
 
 describe('a non-streaming upstream is called out, once', () => {

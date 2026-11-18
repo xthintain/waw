@@ -122,6 +122,8 @@ export type TurnEndReason =
   | 'paused'
   /** The stream closed before its protocol terminator; the loop resumed it. */
   | 'stream_broken'
+  /** A tool call's arguments were cut; the round was dropped and re-asked. */
+  | 'incomplete_tool_call'
   /** The provider refused or filtered the answer. */
   | 'blocked'
 

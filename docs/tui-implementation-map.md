@@ -145,15 +145,17 @@ feed（`:168`），每帧交给纯函数 `mapAgentEvent`。reducer 只记录"意
      tool_call 收集进 `calls`；
    - 收尾写 assistant message（含 `tool_calls`），清 `pending.text`；
    - **`incomplete`（工具参数没写完）整轮 tool_calls 全部丢弃**，不执行任何一个
-     （`runner-support.ts:603-614`）。
+     （`runner-support.ts:603-614`）；例外：`agent/tools/repair-policy.ts` 白名单里的
+     无副作用工具（`cmd::plan::*`）在参数**停在字符串中间**时由 wire 补齐后执行
+     （`packages/llm-compat/src/wire/truncated-args.ts`）。
 3. **finish 分类**（`packages/llm-compat/src/finish.ts:80-97` + `runner.ts:284`）：
 
-| 分类                                             | 行为                                                                                                                                      |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `end` / `blocked`                                | 结束本轮                                                                                                                                  |
-| `tool_use`                                       | 执行工具                                                                                                                                  |
-| `truncated` / `paused` / `broken` / `incomplete` | 注入"从中断处继续"的**普通 user 消息**再跑；连续上限 `MAX_STREAM_RESUMES=3`（`runner.ts:52`），任何带工具调用的回合把计数器清零（`:548`） |
-| 没有 finish item                                 | 按 `end` 处理，避免网关不守协议时重试风暴                                                                                                 |
+| 分类                                             | 行为                                                                                                                                                                                                                         |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `end` / `blocked`                                | 结束本轮                                                                                                                                                                                                                     |
+| `tool_use`                                       | 执行工具                                                                                                                                                                                                                     |
+| `truncated` / `paused` / `broken` / `incomplete` | 注入"从中断处继续"的**普通 user 消息**再跑；连续上限 `MAX_STREAM_RESUMES=3`（`runner.ts:52`），任何带工具调用的回合把计数器清零（`:548`）。`incomplete` 的消息点名被截断的工具；预算耗尽直接产出错误块停跑，不交给计划看门狗 |
+| 没有 finish item                                 | 按 `end` 处理，避免网关不守协议时重试风暴                                                                                                                                                                                    |
 
 4. **工具执行**（`runner.ts:360-541`）：父代理串行 `await` 每个 call，没有 turn 内并发。
    `misc::ask_human` 在 executor 之前按**原始名字**拦截；其他走 `executor.call`。

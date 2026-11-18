@@ -114,6 +114,14 @@ export interface LlmStreamFinish {
   /** The provider's own stop reason, when it sent one (`end_turn`, `tool_use`, `stop`, …). */
   stopReason?: string
   end: 'message_stop' | 'done' | 'completed' | 'eof'
+  /**
+   * The tool whose arguments were cut, when a call had to be dropped.
+   *
+   * Carried so the run loop can say WHICH call was malformed when it asks the
+   * model to re-issue it — "your tool call was incomplete" alone was ignored by
+   * the model that kept truncating the same one.
+   */
+  incompleteTool?: string
 }
 
 export type LlmStreamItem =
@@ -148,6 +156,16 @@ export interface LlmWireContext {
    * 终端/实时 UI 设为 true 时，最终正文逐 chunk 产出。
    */
   streamContent?: boolean
+  /**
+   * May a tool call whose arguments stopped inside an open string be CLOSED
+   * rather than dropped? Called with the decoded tool name.
+   *
+   * Absent means "never": the safe default is to discard the round. The agent
+   * passes an explicit allowlist of side-effect-free tools (plan metadata);
+   * opening a half-written `shell::exec` command would run something the model
+   * never finished writing.
+   */
+  repairTruncatedToolArgs?: (toolName: string) => boolean
 }
 
 export interface LlmWireAdapter {

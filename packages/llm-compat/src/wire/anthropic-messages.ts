@@ -2,6 +2,7 @@ import { buildAuthHeaders } from '../auth'
 import { prepareMessagesForWire } from '../flatten-tool-history'
 import { buildUpstreamUrl } from '../endpoint'
 import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
+import { closeTruncatedJson } from './truncated-args'
 import { captureSseResponse } from '../debug/sse-capture'
 import { MAX_OUTPUT_TOKENS, httpErrorBodyText } from '../limits'
 import { applyReasoningToBody } from '../reasoning'
@@ -91,6 +92,7 @@ export class AnthropicMessagesWire implements LlmWireAdapter {
       ),
       signal,
       names.decode,
+      { repairTool: ctx.repairTruncatedToolArgs },
     )
   }
 }
@@ -198,6 +200,7 @@ export async function* parseAnthropicSse(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
   decodeName: (wire: string) => string = (n) => n,
+  opts: { repairTool?: (toolName: string) => boolean } = {},
 ): AsyncIterable<LlmStreamItem> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
@@ -234,27 +237,47 @@ export async function* parseAnthropicSse(
    * call, report it on the finish item, and let the run loop discard what is
    * left of the round and ask again.
    */
-  const completeTool = (a: ToolAcc): boolean => {
-    if (!a.id || !a.name) return false
+  /** The first call a round had to drop, for the retry prompt. */
+  let droppedTool: string | undefined
+
+  /**
+   * Args for a finished call, or null when the call must be dropped.
+   *
+   * A payload cut INSIDE a string value may be closed when the caller allows it
+   * for this tool (see `truncated-args.ts` for why that is unambiguous, and why
+   * it is opt-in per tool). Everything else is a drop.
+   */
+  const finalizeTool = (a: ToolAcc): { tool: string; args: unknown } | null => {
+    if (!a.id || !a.name) return null
+    const tool = decodeName(a.name)
+    const raw = a.args || '{}'
     try {
-      JSON.parse(a.args || '{}')
-      return true
+      return { tool, args: JSON.parse(raw) }
     } catch {
-      return false
+      if (!opts.repairTool?.(tool)) return null
+      const closed = closeTruncatedJson(raw)
+      if (!closed) return null
+      try {
+        return { tool, args: JSON.parse(closed) }
+      } catch {
+        return null
+      }
     }
   }
 
   const flushToolCalls = function* (): Generator<LlmStreamItem, boolean> {
     let dropped = false
     for (const a of toolAcc.values()) {
-      if (!completeTool(a)) {
+      const done = finalizeTool(a)
+      if (!done) {
         dropped = true
+        if (!droppedTool && a.name) droppedTool = decodeName(a.name)
         continue
       }
       yield {
         type: 'tool_call',
-        tool: decodeName(a.name),
-        args: safeParseArgs(a.args),
+        tool: done.tool,
+        args: done.args,
         callId: a.id,
       }
     }
@@ -268,6 +291,7 @@ export async function* parseAnthropicSse(
       type: 'finish',
       end: sawMessageStop ? 'message_stop' : 'eof',
       ...(reason ? { stopReason: reason } : {}),
+      ...(droppedTool ? { incompleteTool: droppedTool } : {}),
     }
   }
 

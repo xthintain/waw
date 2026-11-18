@@ -13,6 +13,7 @@ import {
 } from '@waw/llm-compat'
 import type { AppConfig } from '../config/index.js'
 import { createStubLlm } from './stub-llm.js'
+import { repairableTruncatedToolArgs } from './tools/repair-policy.js'
 
 export interface LlmStreamOptions {
   reasoningEffort?: AppConfig['llm']['reasoningEffort']
@@ -109,6 +110,9 @@ export function resolveLlm(
             // 正文逐 chunk 直播（llm-compat 默认挂起到回合结束，那是给 agent-service
             // 隐藏工具轮规划句用的）；TUI 需要实时滚动。
             streamContent: true,
+            // A tool call cut inside a string may be closed for PLAN metadata
+            // only; everything with side effects keeps the drop-and-retry path.
+            repairTruncatedToolArgs: repairableTruncatedToolArgs,
           })) {
             produced += 1
             yield item

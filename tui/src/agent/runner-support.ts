@@ -257,7 +257,12 @@ export async function* llmTurn(
     thinking: string
     thinkingMs?: number
     /** How the wire ended, for the run ledger. Absent when it was aborted. */
-    finish?: { stopReason?: string; end: 'message_stop' | 'done' | 'completed' | 'eof' }
+    finish?: {
+      stopReason?: string
+      end: 'message_stop' | 'done' | 'completed' | 'eof'
+      /** The tool whose arguments were cut, when a call had to be dropped. */
+      incompleteTool?: string
+    }
     usage?: { promptTokens?: number; completionTokens?: number }
   }
 > {
@@ -400,6 +405,7 @@ export async function* llmTurn(
   let finishInfo: {
     stopReason?: string
     end: 'message_stop' | 'done' | 'completed' | 'eof'
+    incompleteTool?: string
   } | null = null
   let textAcc = ''
   // The turn's displayed reasoning, handed to the caller so each tool block
@@ -441,6 +447,7 @@ export async function* llmTurn(
           finishInfo = {
             end: item.end,
             ...(item.stopReason ? { stopReason: item.stopReason } : {}),
+            ...(item.incompleteTool ? { incompleteTool: item.incompleteTool } : {}),
           }
           continue
         }

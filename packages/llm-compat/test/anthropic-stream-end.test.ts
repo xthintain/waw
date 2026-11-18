@@ -96,6 +96,8 @@ describe('anthropic stream end', () => {
       type: 'finish',
       end: 'eof',
       stopReason: 'incomplete_tool_call',
+      // Named so the retry prompt can say WHICH call was malformed.
+      incompleteTool: 'shell::exec',
     })
   })
 
@@ -113,6 +115,7 @@ describe('anthropic stream end', () => {
       type: 'finish',
       end: 'message_stop',
       stopReason: 'incomplete_tool_call',
+      incompleteTool: 'shell::exec',
     })
   })
 

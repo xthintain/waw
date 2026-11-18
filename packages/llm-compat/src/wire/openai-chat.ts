@@ -2,6 +2,7 @@ import { buildAuthHeaders } from '../auth'
 import { prepareMessagesForWire } from '../flatten-tool-history'
 import { buildUpstreamUrl, WireFormatMismatchError } from '../endpoint'
 import { INCOMPLETE_TOOL_CALL_REASON } from '../finish'
+import { closeTruncatedJson } from './truncated-args'
 import { captureFailedLlmRequest, captureSseResponse } from '../debug/sse-capture'
 import { httpErrorBodyText } from '../limits'
 import { applyReasoningToBody, isLocalOrPrivateLlmHost, isSelfHostedChatPreset } from '../reasoning'
@@ -141,6 +142,7 @@ export class OpenAiChatWire implements LlmWireAdapter {
       ),
       signal,
       ctx.streamContent,
+      { repairTool: ctx.repairTruncatedToolArgs },
     )
   }
 }
@@ -150,6 +152,7 @@ export async function* parseOpenAiSse(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
   streamContent = false,
+  opts: { repairTool?: (toolName: string) => boolean } = {},
 ): AsyncIterable<LlmStreamItem> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
@@ -159,6 +162,27 @@ export async function* parseOpenAiSse(
   let sawToolCalls = false
   /** The provider's stop reason, carried on the ledger's `finish` item. */
   let stopReason: string | undefined
+
+  /** The first call a round had to drop, for the retry prompt. */
+  let droppedTool: string | undefined
+
+  /** Args for a finished call, or null when it must be dropped (see anthropic). */
+  const finalizeTool = (a: ToolCallAcc): { args: unknown } | null => {
+    if (!a.id || !a.name) return null
+    const raw = a.args || '{}'
+    try {
+      return { args: JSON.parse(raw) }
+    } catch {
+      if (!opts.repairTool?.(a.name)) return null
+      const closed = closeTruncatedJson(raw)
+      if (!closed) return null
+      try {
+        return { args: JSON.parse(closed) }
+      } catch {
+        return null
+      }
+    }
+  }
 
   /**
    * Emit accumulated tool calls, skipping a half-received one.
@@ -170,19 +194,13 @@ export async function* parseOpenAiSse(
   const emitToolCalls = function* (): Generator<LlmStreamItem, boolean> {
     let dropped = false
     for (const a of acc.values()) {
-      let parseable = Boolean(a.id && a.name)
-      if (parseable) {
-        try {
-          JSON.parse(a.args || '{}')
-        } catch {
-          parseable = false
-        }
-      }
-      if (!parseable) {
+      const done = finalizeTool(a)
+      if (!done) {
         dropped = true
+        if (!droppedTool && a.name) droppedTool = a.name
         continue
       }
-      yield { type: 'tool_call', tool: a.name, args: safeParseArgs(a.args), callId: a.id }
+      yield { type: 'tool_call', tool: a.name, args: done.args, callId: a.id }
     }
     acc.clear()
     return dropped
@@ -221,7 +239,12 @@ export async function* parseOpenAiSse(
           yield* flushPending(sawToolCalls ? 'thinking' : 'text')
           const dropped = yield* emitToolCalls()
           const reason = dropped ? INCOMPLETE_TOOL_CALL_REASON : stopReason
-          yield { type: 'finish', end: 'done', ...(reason ? { stopReason: reason } : {}) }
+          yield {
+            type: 'finish',
+            end: 'done',
+            ...(reason ? { stopReason: reason } : {}),
+            ...(droppedTool ? { incompleteTool: droppedTool } : {}),
+          }
           return
         }
         // Protocol guard: a gateway may answer a chat.completions request with
@@ -267,7 +290,12 @@ export async function* parseOpenAiSse(
     if (signal.aborted) return
     const dropped = yield* emitToolCalls()
     const reason = dropped ? INCOMPLETE_TOOL_CALL_REASON : stopReason
-    yield { type: 'finish', end: 'eof', ...(reason ? { stopReason: reason } : {}) }
+    yield {
+      type: 'finish',
+      end: 'eof',
+      ...(reason ? { stopReason: reason } : {}),
+      ...(droppedTool ? { incompleteTool: droppedTool } : {}),
+    }
   } finally {
     releaseReader(reader)
   }
@@ -399,15 +427,6 @@ function splitContentField(v: unknown): { reasoning: string; content: string } {
     else content += text
   }
   return { reasoning, content }
-}
-
-function safeParseArgs(args: string): unknown {
-  if (!args) return {}
-  try {
-    return JSON.parse(args)
-  } catch {
-    return { _raw: args }
-  }
 }
 
 /** @deprecated 使用 prepareOpenAiTools；保留别名避免外部 import 断裂 */

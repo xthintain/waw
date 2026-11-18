@@ -23,7 +23,8 @@ run 何时结束只看 provider 自己的协议终止符，**不让模型输出�
 
 - 三家 wire 都在流末尾产出一个 `finish` item（`@waw/llm-compat`）：Anthropic `message_stop` + `stop_reason`、OpenAI chat `[DONE]` + `finish_reason`、OpenAI Responses `response.completed/incomplete` + `status`。连接在终止符前断掉时 `end: 'eof'`。
 - `classifyLlmFinish(finish, { sawToolCalls })` 把方言归一成七种动作：`end`（模型主动结束）、`tool_use`（执行工具）、`truncated`（`max_tokens`/`length`/`max_output_tokens`）、`paused`（Anthropic `pause_turn`）、`blocked`（拒答/内容过滤）、`broken`（`eof`）、`incomplete`（工具参数没写完）。`sawToolCalls` 优先于 stop reason：只要已收到完整工具调用，就按 `tool_use` 处理。
-- runner 策略：`end`/`blocked` → 结束；`tool_use` → 执行工具；`truncated`/`paused`/`broken`/`incomplete` → 注入一条普通「从中断处继续」的 user 消息再跑一轮，连续上限 `MAX_STREAM_RESUMES = 3`（工具轮后归零）。`incomplete` 的回合**整轮 tool_calls 全部丢弃**，一个都不执行，请模型重发。没有 `finish` item 的网关按 `end` 处理，避免重试风暴。
+- runner 策略：`end`/`blocked` → 结束；`tool_use` → 执行工具；`truncated`/`paused`/`broken`/`incomplete` → 注入一条普通「从中断处继续」的 user 消息再跑一轮，连续上限 `MAX_STREAM_RESUMES = 3`（工具轮后归零）。`incomplete` 的回合**整轮 tool_calls 全部丢弃**，一个都不执行；重试消息会**点名**被截断的工具并禁止 schema 之外的字段。没有 `finish` item 的网关按 `end` 处理，避免重试风暴。
+- **两个例外，都是为了不让上游缺陷变成死循环**：①白名单里的**无副作用工具**（`agent/tools/repair-policy.ts`，目前只有 `cmd::plan::*`）在参数**停在字符串中间**时由 wire 层补齐 `"`/`}` 后执行——只接受这一种可判定的形状，`{`/`:`/`,` 之后截断一律拒绝；`shell`/`fs`/`http` 永不补齐（半条 `rm -rf` 不能变成完整命令）。②重试预算耗尽时 runner 直接产出错误块并停跑，写明工具名与「上游返回不完整工具调用」，不再让计划看门狗以「模型没调工具」收场。
 - 运行日志 `turn.reason` 相应记为 `end_turn` / `truncated` / `paused` / `stream_broken` / `blocked` / `no_tool_calls`（最后者是网关未发终止项时的兜底）。**`end_turn` 一律表示模型自己结束了这一轮**：它不区分「任务完成」和「做到一半停手」，后者只能靠计划/目标是否活跃（pursuit）继续推进。
 - **TUI 不清理旧协议消息**：`stripLegacyTurnEndPrompts` 只被 agent-service 与 desktop backend 调用，TUI fork 的内核没有接它。旧会话里残留的 `<waw:protocol>` 催促消息会原样进入模型上下文。
 

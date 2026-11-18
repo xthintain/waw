@@ -61,8 +61,18 @@ const STREAM_RESUME_PROMPTS = {
   truncated: '上一次输出因达到长度上限被截断。请从中断处继续，不要重复已经写出的内容。',
   paused: '服务端暂停了本轮（pause_turn）。请继续完成当前任务。',
   broken: '上一次流式响应在协议结束标记前中断了。请从中断处继续；如果任务已完成，直接给出结论。',
-  incomplete:
-    '上一轮的工具调用参数没有接收完整，本轮全部工具调用已丢弃、未执行。请重新发起你需要的工具调用，并确保参数是完整的 JSON。',
+  /**
+   * The model cut a tool call's arguments. Naming the tool and the shape of the
+   * failure matters: the generic version of this prompt was sent four times in
+   * a row to a model that kept truncating the SAME call, because nothing told
+   * it which call or what was wrong (`description` is not even in that tool's
+   * schema). See the /resume incident report: 13/13 dropped calls were
+   * `cmd::plan::update_todo` with a long invented `description`.
+   */
+  incomplete: (tool?: string): string =>
+    `上一轮的工具调用${tool ? `（${tool}）` : ''}参数 JSON 在字符串中间被截断，` +
+    '本轮全部工具调用已丢弃、未执行。请重新发起：参数必须是完整的 JSON 对象，' +
+    '只用该工具 schema 里声明的字段（不要添加 schema 之外的字段），字符串值保持简短。',
 } as const
 
 export async function* runAgent(params: RunParams, deps: RunnerDeps): AsyncIterable<AgentEvent> {
@@ -290,6 +300,12 @@ async function* runAgentInner(
           finishClass === 'incomplete')
       const streamResume = resumable && streamResumes < MAX_STREAM_RESUMES
       if (streamResume) streamResumes += 1
+      // The budget is spent and the provider STILL has not produced a usable
+      // tool call. Without this the plan/goal continuation gets another turn of
+      // "the model only wrote text" and stops with its own polite nudge, which
+      // reads as a plan problem. Say what actually happened instead.
+      const incompleteExhausted =
+        finishClass === 'incomplete' && calls.length === 0 && !streamResume
 
       // The continuation seam decides what happens after this round. It runs on
       // EVERY round (pursuit injects its nudge after a working round too), but a
@@ -301,7 +317,21 @@ async function* runAgentInner(
       // A resumable wire ending takes precedence over goal/plan: the turn never
       // finished, so there is nothing to pursue yet. The ordinary stop rule
       // still applies once the resume budget is spent.
-      const continuation: ContinuationDecision = streamResume
+      if (incompleteExhausted) {
+        const note: StreamBlock = {
+          kind: 'meta',
+          err: true,
+          text:
+            `上游连续 ${MAX_STREAM_RESUMES + 1} 次返回了不完整的工具调用` +
+            (turn.finish?.incompleteTool ? `（${turn.finish.incompleteTool}）` : '') +
+            '，已停止本轮。这不是计划状态的问题：请检查模型/provider，或换一个模型再试。',
+        }
+        blocks.push(note)
+        yield { type: 'block', block: note }
+        checkpoint(true)
+      }
+
+      let continuation: ContinuationDecision = streamResume
         ? {
             continue: true,
             inject:
@@ -310,7 +340,7 @@ async function* runAgentInner(
                 : finishClass === 'paused'
                   ? STREAM_RESUME_PROMPTS.paused
                   : finishClass === 'incomplete'
-                    ? STREAM_RESUME_PROMPTS.incomplete
+                    ? STREAM_RESUME_PROMPTS.incomplete(turn.finish?.incompleteTool)
                     : STREAM_RESUME_PROMPTS.broken,
           }
         : runDeps.continuation
@@ -325,6 +355,9 @@ async function* runAgentInner(
               ...(params.sessionId ? { sessionId: params.sessionId } : {}),
             })
           : { continue: calls.length > 0 || queued }
+      // The run has already said why it is stopping; no mechanism may talk it
+      // into another round of the same malformed call.
+      if (incompleteExhausted) continuation = { continue: false }
       const continuationSource: ContinuationSource =
         continuation.source ?? (continuation.continue ? 'continue' : 'stop')
       // Why this round ended. A wire-level interruption keeps its own name so a
@@ -341,7 +374,9 @@ async function* runAgentInner(
               ? 'stream_broken'
               : finishClass === 'blocked'
                 ? 'blocked'
-                : undefined
+                : finishClass === 'incomplete'
+                  ? 'incomplete_tool_call'
+                  : undefined
       const roundReason: TurnEndReason =
         calls.length > 0
           ? 'tool_calls'
