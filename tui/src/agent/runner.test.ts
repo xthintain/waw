@@ -844,7 +844,11 @@ describe('a tool call cut mid-arguments', () => {
     const meta = events
       .filter((e) => e.type === 'block' && e.block.kind === 'meta')
       .map((e) => (e as { block: { text: string } }).block.text)
-    expect(meta.some((t) => t.includes('已整轮丢弃'))).toBe(true)
+    // ...and the retry stays OUT of the transcript: one notice per attempt
+    // filled the screen with identical "discarded, resending" lines. The model
+    // is nudged; the user is not told about the plumbing.
+    expect(meta.some((t) => t.includes('已整轮丢弃'))).toBe(false)
+    expect(meta).toEqual([])
     const texts = events
       .filter((e) => e.type === 'block' && e.block.kind === 'text')
       .map((e) => (e as { block: { text: string } }).block.text)

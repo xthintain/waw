@@ -605,12 +605,11 @@ export async function* llmTurn(
   })
   if (turnFinishClass === 'incomplete') {
     calls.length = 0
-    const notice: StreamBlock = {
-      kind: 'meta',
-      text: '工具调用参数没有接收完整，本轮工具调用已整轮丢弃、未执行；正在请模型重发。',
-    }
-    blocks.push(notice)
-    yield { type: 'block', block: notice }
+    // NO transcript notice. Asking the model to re-issue a cut-off call is the
+    // system working as designed, not something the user has to act on — and a
+    // retry loop printed one per attempt, so a slow upstream filled the screen
+    // with identical "discarded, resending" lines. The model is still told what
+    // happened (runner.ts, INCOMPLETE_TOOL_CALL_NUDGE); the user is not.
   }
 
   if (calls.length > 0 || textAcc.trim()) {
