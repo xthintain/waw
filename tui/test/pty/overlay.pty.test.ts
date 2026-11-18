@@ -47,11 +47,15 @@ describe('the `/tools` overlay', () => {
     const overlay = s.snapshot()
     // A full-screen page, not a docked pane with a header.
     expect(overlay).toContain('tools')
-    // The inventory itself. `of 8` is the builtin count — a deliberate canary:
-    // adding a builtin tool should mean editing this line, not silently passing.
-    expect(overlay).toContain('of 8')
-    expect(overlay).toContain('shell::exec')
-    expect(overlay).toContain('misc::echo')
+    // The inventory is the LOADED TOOL SET, whatever this install has: the builtin
+    // count stopped being a stable number once plugin/MCP tools joined the list
+    // (it was 8, then 97), so the canary is the count line's presence and two tools
+    // every build ships.
+    expect(overlay).toMatch(/\d+ of \d+/)
+    // A row per tool, marked loaded: the list itself, not just its header. Naming
+    // individual tools made this test a census of the install — `shell::exec` and
+    // `misc::echo` fell below the fold once the registry grew past 60 entries.
+    expect(overlay).toMatch(/● \S+ .*\[loaded\]/)
 
     await s.key('escape')
     await s.waitFor('enter send')

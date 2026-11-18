@@ -48,7 +48,15 @@ describe('a pty resize', () => {
     expect(wide.endsWith('╮')).toBe(true)
 
     await s.resize(88, 30)
+    // `/help` APPENDS to the transcript, and the stream anchors its NEWEST rows at
+    // the bottom — so on a 30-row terminal the diagnostics header is the first
+    // thing to scroll off, and it never comes back on its own. (Measured on the
+    // build before this change too.) `↑` scrolls back through the transcript, and
+    // the header is at the TOP of the help page, so one scroll finds it.
+    await s.submit('/clear')
+    await s.waitForGone('size 110×34')
     await s.submit('/help')
+    for (let i = 0; i < 12 && !s.snapshot().includes('size 88×30'); i++) await s.key('up')
     await s.waitFor('size 88×30')
 
     const narrow = borderRow()

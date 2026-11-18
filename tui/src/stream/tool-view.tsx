@@ -1,4 +1,5 @@
 import { Box, Text } from 'ink'
+import type { ReactNode } from 'react'
 
 import { theme, type Theme } from '../theme.js'
 
@@ -36,79 +37,125 @@ export function toolColor(status: ToolStatus): string {
   return theme[toolStatusToken[status]]
 }
 
-export function Tool({ b }: { b: Extract<StreamBlock, { kind: 'tool' }> }) {
+/**
+ * The card's rendered rows, unclipped — one entry per terminal row.
+ *
+ * `rowSample` in Stream.tsx measures this card one entry per row, so the array
+ * order IS the budget's order; the clip below slices it by index and the two can
+ * never disagree about which row is which.
+ *
+ * Exported so the stream can tell whether the card has any rows left BEFORE it
+ * draws the rail beside it — calling the component as a plain function to find
+ * out would break its identity (and any hook it ever gains).
+ */
+export function toolCardRows(b: Extract<StreamBlock, { kind: 'tool' }>): ReactNode[] {
   const c = toolColor(b.status)
   // Category icon + category colour, mirroring the web app's tool cards. The
   // status still owns the badge, so "what ran" and "how it went" stay separable.
   const style = toolStyle(b.name)
   const out = toolDrawLines(b)
-  return (
-    <Box flexDirection="column">
-      {/* One <Text>, nested spans — see the text branch: sibling <Text>s in a
-          <Box> are flex items that shrink and chop when the row runs out of room. */}
-      <Text wrap="truncate">
-        <Text>{style.icon} </Text>
-        <Text color={style.color} bold>
-          {b.name}
-        </Text>
-        <Text color={c}> {b.status === 'run' ? '●' : b.status === 'done' ? '✓' : '✗'}</Text>
-        <Text color={theme.dim}>
-          {' '}
-          {b.status === 'run' ? 'running' : b.status}
-          {b.durationMs !== undefined ? ` · ${fmtMs(b.durationMs)}` : ''}
-        </Text>
+  const rows: ReactNode[] = [
+    // One <Text>, nested spans — see the text branch: sibling <Text>s in a
+    // <Box> are flex items that shrink and chop when the row runs out of room.
+    <Text key="head" wrap="truncate">
+      <Text>{style.icon} </Text>
+      <Text color={style.color} bold>
+        {b.name}
       </Text>
-      {/* The command that ran: verb, switches, quoted argument. */}
-      {b.note ? (
-        <Text wrap="truncate">
-          <Text color={theme.dim}>{'   '}</Text>
-          {toolCommandSegs(b.note).map((s, i) => (
-            <Text key={i} color={toneColor(s.tone)} bold={s.tone === 'name'}>
-              {s.text}
-            </Text>
-          ))}
-        </Text>
-      ) : null}
-      {/* What came back. A failure tones the whole block, so the eye lands on
-          the error rather than reading six lines to find it. */}
-      {out.lines.map((line, i) => (
-        <Text key={i} wrap="truncate">
-          <Text color={theme.dim}>{'   │ '}</Text>
-          <Text color={b.status === 'err' ? theme.err : toneColor('out')}>{line}</Text>
-        </Text>
-      ))}
-      {out.hidden > 0 ? (
-        <Text wrap="truncate">
-          <Text color={theme.dim}>{'   │ '}</Text>
+      <Text color={c}> {b.status === 'run' ? '●' : b.status === 'done' ? '✓' : '✗'}</Text>
+      <Text color={theme.dim}>
+        {' '}
+        {b.status === 'run' ? 'running' : b.status}
+        {b.durationMs !== undefined ? ` · ${fmtMs(b.durationMs)}` : ''}
+      </Text>
+    </Text>,
+  ]
+  // The command that ran: verb, switches, quoted argument.
+  if (b.note) {
+    rows.push(
+      <Text key="note" wrap="truncate">
+        <Text color={theme.dim}>{'   '}</Text>
+        {toolCommandSegs(b.note).map((s, i) => (
+          <Text key={i} color={toneColor(s.tone)} bold={s.tone === 'name'}>
+            {s.text}
+          </Text>
+        ))}
+      </Text>,
+    )
+  }
+  // What came back. A failure tones the whole block, so the eye lands on the
+  // error rather than reading six lines to find it.
+  for (const [i, line] of out.lines.entries()) {
+    rows.push(
+      <Text key={`out${i}`} wrap="truncate">
+        <Text color={theme.dim}>{'   │ '}</Text>
+        <Text color={b.status === 'err' ? theme.err : toneColor('out')}>{line}</Text>
+      </Text>,
+    )
+  }
+  if (out.hidden > 0) {
+    rows.push(
+      <Text key="hidden" wrap="truncate">
+        <Text color={theme.dim}>{'   │ '}</Text>
+        <Text
+          color={theme.dim}
+        >{`⋯ ${out.hidden} ${out.where === 'tail' ? 'earlier' : 'more'} · ctrl+o expand`}</Text>
+      </Text>,
+    )
+  }
+  // Post-tool guards (SyntaxGuard / LineCountGuard). Passing checks would
+  // otherwise be invisible: only a failure injects text into the output.
+  if (b.hooks?.length) {
+    rows.push(
+      <Text key="hooks" wrap="truncate">
+        <Text color={theme.dim}>{'   │ '}</Text>
+        {b.hooks.map((h, i) => (
           <Text
-            color={theme.dim}
-          >{`⋯ ${out.hidden} ${out.where === 'tail' ? 'earlier' : 'more'} · ctrl+o expand`}</Text>
-        </Text>
-      ) : null}
-      {/* Post-tool guards (SyntaxGuard / LineCountGuard). Passing checks would
-          otherwise be invisible: only a failure injects text into the output. */}
-      {b.hooks?.length ? (
-        <Text wrap="truncate">
-          <Text color={theme.dim}>{'   │ '}</Text>
-          {b.hooks.map((h, i) => (
-            <Text
-              key={h.pluginId}
-              color={h.status === 'fail' ? theme.err : h.status === 'skip' ? theme.dim : theme.ok}
-            >
-              {i > 0 ? ' · ' : ''}
-              {h.name} {h.status}
-            </Text>
-          ))}
-        </Text>
-      ) : null}
-      {b.expanded && b.output ? (
-        <Text wrap="truncate">
-          <Text color={theme.dim}>{'   │ '}</Text>
-          <Text color={theme.dim}>{'ctrl+o collapse'}</Text>
-        </Text>
-      ) : null}
-    </Box>
-  )
+            key={h.pluginId}
+            color={h.status === 'fail' ? theme.err : h.status === 'skip' ? theme.dim : theme.ok}
+          >
+            {i > 0 ? ' · ' : ''}
+            {h.name} {h.status}
+          </Text>
+        ))}
+      </Text>,
+    )
+  }
+  if (b.expanded && b.output) {
+    rows.push(
+      <Text key="collapse" wrap="truncate">
+        <Text color={theme.dim}>{'   │ '}</Text>
+        <Text color={theme.dim}>{'ctrl+o collapse'}</Text>
+      </Text>,
+    )
+  }
+  return rows
+}
+
+/** The rows of a card that fit the window, after `fitStream`'s cut. */
+export function clipCardRows(rows: ReactNode[], clipTop: number, clipBottom: number): ReactNode[] {
+  if (clipTop <= 0 && clipBottom <= 0) return rows
+  return rows.slice(clipTop, Math.max(clipTop, rows.length - Math.max(0, clipBottom)))
+}
+
+/**
+ * A tool card. `clipTop`/`clipBottom` are ROW counts from `fitStream`: a card
+ * straddling the window's edge used to draw whole regardless, and the body band
+ * went over its box (the extra rows printed on the frame's bottom border and the
+ * terminal kept whatever had been there).
+ */
+export function Tool({
+  b,
+  clipTop = 0,
+  clipBottom = 0,
+}: {
+  b: Extract<StreamBlock, { kind: 'tool' }>
+  clipTop?: number
+  clipBottom?: number
+}) {
+  const kept = clipCardRows(toolCardRows(b), clipTop, clipBottom)
+  if (!kept.length) return null
+  return <Box flexDirection="column">{kept}</Box>
 }
 
 /** Linear interpolation between two `#rrggbb` colors. */

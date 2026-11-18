@@ -14,6 +14,7 @@
  * text, so the arguments and the result are both predictable from the prompt.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { glyph } from '../../src/theme.js'
 import { PtySession } from './session.js'
 
 let s: PtySession
@@ -45,8 +46,11 @@ describe('a tool call rendered in the transcript', () => {
     const screen = s.screen.text()
     // The stub passes the user's text straight through as the argument…
     expect(screen).toContain('probe the tool row')
-    // …and the echo tool returns it unchanged, drawn under a `⎿` result marker.
-    expect(s.screen.rowHas('probe the tool row', '⎿')).toBe(true)
+    // …and the echo tool returns it unchanged, drawn under the output marker.
+    // `glyph.toolOut` is `│` (theme.ts): `⎿` was dropped when the glyph set was
+    // cut down to symbols the terminal font really has, and this assertion kept
+    // looking for the old one — passing on a build that was already gone.
+    expect(s.screen.rowHas('probe the tool row', glyph.toolOut)).toBe(true)
   })
 
   it('closes the turn with a footer that accounts for the tool time', () => {

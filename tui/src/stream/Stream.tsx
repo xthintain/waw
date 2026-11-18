@@ -1,4 +1,4 @@
-import { Tool } from './tool-view.js'
+import { clipCardRows, toolCardRows } from './tool-view.js'
 import { gradientText } from './gradient.js'
 import {
   thinkChars,
@@ -49,6 +49,24 @@ const RAIL = '┃'
 /** Width of a rail prefix, used to indent the lines after the first. */
 const RAIL_INDENT = '  '
 
+/**
+ * Keep the rows of a block inside the window's cut, the way `clipLines` does for
+ * annotated bodies.
+ *
+ * `clipTop`/`clipBottom` are LOGICAL-line counts, which is exactly what
+ * `blockRowHeights` produces one entry per — so slicing by index cannot drift
+ * from what the budget charged. Before this, only the text and thinking branches
+ * honoured the clip at all: a user message, a turn rail, a tool card or a system
+ * line sitting at the window's edge was drawn whole no matter what the cut said,
+ * and the band overflowed its box (the extra rows printed on the frame's bottom
+ * border, and the terminal kept whatever had been drawn there before).
+ */
+function sliceRows(rows: ReactNode[], clipTop: number, clipBottom: number): ReactNode[] {
+  if (clipTop <= 0 && clipBottom <= 0) return rows
+  const end = Math.max(clipTop, rows.length - Math.max(0, clipBottom))
+  return rows.slice(clipTop, end)
+}
+
 /** Per-block turn-frame info computed by one scan in `Stream`. */
 function ThinkBlock({
   b,
@@ -74,6 +92,10 @@ function ThinkBlock({
   const rail = <Text color={railColor}>{RAIL} </Text>
 
   if (mode === 'collapsed') {
+    // One row: either it is inside the window or it is not. The window branch
+    // below slices its rows; this one used to ignore the cut, so a collapsed
+    // segment at the window's edge drew a row the budget had already dropped.
+    if (clipTop > 0 || clipBottom > 0) return null
     const meta = [b.ms !== undefined ? fmtMs(b.ms) : undefined, `${fmtCount(chars)} chars`]
       .filter(Boolean)
       .join(' · ')
@@ -223,7 +245,7 @@ function Line({
   columns?: number
 }) {
   switch (b.kind) {
-    case 'user':
+    case 'user': {
       // Your own message sits on the RIGHT, like the echo of what you typed.
       // Each source line is right-aligned separately (a multi-line paste stays a
       // block). The air above it is NOT drawn here: it is a property of the turn
@@ -233,34 +255,38 @@ function Line({
       // The row width is EXPLICIT: `width="100%"` resolves against a chain of
       // non-stretching boxes (Ink defaults to align-items: flex-start), so the
       // percentage buys nothing and the row would stay left-aligned.
-      return (
-        <Box flexDirection="column">
-          {b.text.split('\n').map((line, i) => (
-            <Box
-              key={i}
-              width={columns === undefined ? undefined : Math.max(8, columns - BARE_CHROME_COLS)}
-              justifyContent="flex-end"
-            >
-              <Text bold color={theme.ink}>
-                <Text color={theme.accent}>❯ </Text>
-                <Text backgroundColor={theme.userband}>{' ' + line + ' '}</Text>
-              </Text>
-            </Box>
-          ))}
-          {b.attachments?.length ? (
-            <Box
-              width={columns === undefined ? undefined : Math.max(8, columns - BARE_CHROME_COLS)}
-              justifyContent="flex-end"
-            >
-              <Text color={theme.dim}>
-                {'→ '}
-                {b.attachments.map((a) => a.name).join(', ')}
-              </Text>
-            </Box>
-          ) : null}
+      const rows: ReactNode[] = b.text.split('\n').map((line, i) => (
+        <Box
+          key={`u${i}`}
+          width={columns === undefined ? undefined : Math.max(8, columns - BARE_CHROME_COLS)}
+          justifyContent="flex-end"
+        >
+          <Text bold color={theme.ink}>
+            <Text color={theme.accent}>❯ </Text>
+            <Text backgroundColor={theme.userband}>{' ' + line + ' '}</Text>
+          </Text>
         </Box>
-      )
+      ))
+      if (b.attachments?.length) {
+        rows.push(
+          <Box
+            key="att"
+            width={columns === undefined ? undefined : Math.max(8, columns - BARE_CHROME_COLS)}
+            justifyContent="flex-end"
+          >
+            <Text color={theme.dim}>
+              {'→ '}
+              {b.attachments.map((a) => a.name).join(', ')}
+            </Text>
+          </Box>,
+        )
+      }
+      const kept = sliceRows(rows, clipTop, clipBottom)
+      if (!kept.length) return null
+      return <Box flexDirection="column">{kept}</Box>
+    }
     case 'open':
+      if (clipTop > 0 || clipBottom > 0) return null
       return (
         <TurnLine
           side="open"
@@ -271,7 +297,21 @@ function Line({
         />
       )
     case 'thinking':
-      return <ThinkBlock b={b} index={index} ctx={think} phase={phase} mark={mark} />
+      // The cut has to travel WITH the block: `ThinkBlock` slices its rows for the
+      // streaming/expanded window, and a collapsed segment is one row that either
+      // fits or does not. It used to receive neither number, so a segment at the
+      // window's edge always drew — one row the budget had already dropped.
+      return (
+        <ThinkBlock
+          b={b}
+          index={index}
+          ctx={think}
+          phase={phase}
+          mark={mark}
+          clipTop={clipTop}
+          clipBottom={clipBottom}
+        />
+      )
     case 'text': {
       // Annotated, not flattened: the same `annotate()` the row budget uses, so
       // what is drawn and what was reserved can never diverge. Line 0 keeps the
@@ -320,7 +360,12 @@ function Line({
         </Box>
       )
     }
-    case 'tool':
+    case 'tool': {
+      // The rail must live INSIDE the card's clip decision: a card clipped to
+      // nothing still renders one row if a prefix box sits beside it, and that
+      // row is one the budget already dropped.
+      const kept = clipCardRows(toolCardRows(b), clipTop, clipBottom)
+      if (!kept.length) return null
       return (
         <Box>
           {/* The rail is a fixed-width marker: pin it so a long tool name can
@@ -328,12 +373,15 @@ function Line({
           <Box flexShrink={0}>
             <RailPrefix mark={mark} />
           </Box>
-          <Tool b={b} />
+          <Box flexDirection="column">{kept}</Box>
         </Box>
       )
+    }
     case 'close': {
       // A live close is the synthetic "working" bottom edge of an open turn;
       // the feed's own close settles the run on `done` (or `failed`) + stats.
+      // One row: either it is inside the window or it is not.
+      if (clipTop > 0 || clipBottom > 0) return null
       const label = b.live ? 'working' : (b.label ?? 'done')
       const stats =
         !b.live && b.stats
@@ -353,6 +401,7 @@ function Line({
       )
     }
     case 'meta':
+      if (clipTop > 0 || clipBottom > 0) return null
       return <Text color={b.err ? theme.err : theme.dim}>{metaLine(b)}</Text>
     default:
       // Render nothing for a kind this build does not know.
@@ -525,7 +574,11 @@ function blockLineRows(
       // The air above the turn is charged by `fitStream` (rhythm.ts), so it is
       // not part of this block's own height.
       const w = columns ? columns - BARE_CHROME_COLS : undefined
-      return b.text.split('\n').map((line) => lineRows(`❯  ${line} `, w))
+      const rows = b.text.split('\n').map((line) => lineRows(`❯  ${line} `, w))
+      // The attachment row is drawn (see the `user` branch), so it is measured:
+      // a row the renderer draws and the budget never charges is an overflow.
+      if (b.attachments?.length) rows.push(1)
+      return rows
     }
     default: {
       // Unknown kinds take no rows and must not throw: the feed can be newer
@@ -663,6 +716,9 @@ function rowSample(b: StreamBlock): string {
         lines.push(
           `   │ ⋯ ${out.hidden} ${out.where === 'tail' ? 'earlier' : 'more'} · ctrl+o expand`,
         )
+      if (b.hooks?.length) {
+        lines.push(`   │ ${b.hooks.map((h) => `${h.name} ${h.status}`).join(' · ')}`)
+      }
       if (b.expanded && b.output) lines.push('   │ ctrl+o collapse')
       return lines.join('\n')
     }
