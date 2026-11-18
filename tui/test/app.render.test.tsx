@@ -266,7 +266,9 @@ describe('App renders (thinking segment lifecycle)', () => {
     const frame = stripAnsi(lastFrame())
     unmount()
     expect(ok).toBe(true)
-    expect(frame).toContain('ctrl+e expand')
+    // The hint names the key AND the pointer — and only the segment `ctrl+e`
+    // actually targets says so (a page can show several reasoning segments).
+    expect(frame).toContain('ctrl+e or click')
     // One summary row, not one row per streamed delta.
     expect(frame.split('thought ·').length - 1).toBe(1)
     expect(frame).not.toContain('thinking ·')

@@ -48,7 +48,19 @@ export function toolColor(status: ToolStatus): string {
  * draws the rail beside it — calling the component as a plain function to find
  * out would break its identity (and any hook it ever gains).
  */
-export function toolCardRows(b: Extract<StreamBlock, { kind: 'tool' }>): ReactNode[] {
+export function toolCardRows(
+  b: Extract<StreamBlock, { kind: 'tool' }>,
+  /**
+   * This card is the one `ctrl+o` acts on (the last tool row the band draws).
+   *
+   * Only that card may advertise the key. Every truncated card used to print
+   * `ctrl+o expand`, and on a page with four of them three were lies: the key
+   * always went to the last row in the transcript, not the row under the hint.
+   * The others say `click` instead, which is a control that really does reach
+   * THEM (see `blockClick`).
+   */
+  hot = false,
+): ReactNode[] {
   const c = toolColor(b.status)
   // Category icon + category colour, mirroring the web app's tool cards. The
   // status still owns the badge, so "what ran" and "how it went" stay separable.
@@ -97,9 +109,9 @@ export function toolCardRows(b: Extract<StreamBlock, { kind: 'tool' }>): ReactNo
     rows.push(
       <Text key="hidden" wrap="truncate">
         <Text color={theme.dim}>{'   │ '}</Text>
-        <Text
-          color={theme.dim}
-        >{`⋯ ${out.hidden} ${out.where === 'tail' ? 'earlier' : 'more'} · ctrl+o expand`}</Text>
+        <Text color={theme.dim}>{`⋯ ${out.hidden} ${out.where === 'tail' ? 'earlier' : 'more'} · ${
+          hot ? 'ctrl+o expand · or click' : 'click to expand'
+        }`}</Text>
       </Text>,
     )
   }
@@ -125,7 +137,7 @@ export function toolCardRows(b: Extract<StreamBlock, { kind: 'tool' }>): ReactNo
     rows.push(
       <Text key="collapse" wrap="truncate">
         <Text color={theme.dim}>{'   │ '}</Text>
-        <Text color={theme.dim}>{'ctrl+o collapse'}</Text>
+        <Text color={theme.dim}>{hot ? 'ctrl+o collapse · or click' : 'click to collapse'}</Text>
       </Text>,
     )
   }
@@ -148,12 +160,15 @@ export function Tool({
   b,
   clipTop = 0,
   clipBottom = 0,
+  hot = false,
 }: {
   b: Extract<StreamBlock, { kind: 'tool' }>
   clipTop?: number
   clipBottom?: number
+  /** `ctrl+o` targets this card (see `toolCardRows`). */
+  hot?: boolean
 }) {
-  const kept = clipCardRows(toolCardRows(b), clipTop, clipBottom)
+  const kept = clipCardRows(toolCardRows(b, hot), clipTop, clipBottom)
   if (!kept.length) return null
   return <Box flexDirection="column">{kept}</Box>
 }

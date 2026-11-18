@@ -45,6 +45,34 @@ describe('reducer — ctrl+o toggles the last tool row', () => {
     expect(expandedOf(s)).toEqual([true, null])
   })
 
+  it('targets the last row the BAND draws, not the last in the transcript', () => {
+    const base = withBlocks([tool('a', 'x'), tool('b', 'y'), tool('c', 'z')])
+    // Only blocks 0..1 are on screen (the window is scrolled below block 2).
+    const s = appReducer(base, { type: 'setVisibleLast', index: 1 })
+    expect(expandedOf(appReducer(s, { type: 'toolToggle' }))).toEqual([false, true, false])
+  })
+
+  it('an explicit index wins - that is what a click sends', () => {
+    const base = withBlocks([tool('a', 'x'), tool('b', 'y'), tool('c', 'z')])
+    const s = appReducer(base, { type: 'toolToggle', index: 0 })
+    expect(expandedOf(s)).toEqual([true, false, false])
+  })
+
+  it('a click on a card toggles THAT card, and a system line does nothing', () => {
+    let s = withBlocks([tool('a', 'x'), { kind: 'meta', text: 'n' }, tool('b', 'y')])
+    s = appReducer(s, { type: 'blockClick', index: 0 })
+    expect(expandedOf(s)).toEqual([true, null, false])
+    expect(appReducer(s, { type: 'blockClick', index: 1 })).toBe(s)
+  })
+
+  it('a click on reasoning opens it, and tapping inside does not close it', () => {
+    let s = withBlocks([{ kind: 'thinking', text: 'a\nb', ms: 10 }])
+    s = appReducer(s, { type: 'blockClick', index: 0 })
+    expect(s.thinkView).toMatchObject({ index: 0, focus: true })
+    // Tapping while reading must not dismiss the pager under the pointer.
+    expect(appReducer(s, { type: 'blockClick', index: 0 })).toBe(s)
+  })
+
   it('is a no-op when there is no tool row', () => {
     const s = appReducer(withBlocks([{ kind: 'meta', text: 'note' }]), { type: 'toolToggle' })
     expect(s.blocks).toHaveLength(1)

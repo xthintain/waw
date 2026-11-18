@@ -114,13 +114,16 @@ describe('row budget is wrap-aware (CJK folds consume budget)', () => {
     expect(rows({ kind: 'text', text: `a\n${wide}\nb` }, cols)).toBe(4)
     // No usable width (test/pipe) → legacy one-row-per-line.
     expect(rows({ kind: 'text', text: wide }, undefined)).toBe(1)
-    // The stats-heavy close line wrap-counts too.
+    // A stats-heavy close line is NOT wrap-counted: the turn rail draws with
+    // `wrap="truncate"`, so it takes one row however long its label is. Charging
+    // the folded count reserved a row the screen never got (measured against a
+    // real frame), which left a blank strip under the last block.
     expect(
       rows(
         { kind: 'close', stats: { durationMs: 2100, llmMs: 1400, toolMs: 700, toolCount: 1 } },
         40,
       ),
-    ).toBe(2)
+    ).toBe(1)
   })
 
   it('fitStream keeps the suffix within budget when lines fold', () => {
@@ -209,7 +212,10 @@ describe('thinking segment (limit · follow · collapse · expand)', () => {
     unmount()
     expect(f).toContain('thought · 4.2s')
     expect(f).toContain('chars')
-    expect(f).toContain('ctrl+e expand')
+    // The hint names the key AND the pointer. Only the segment `ctrl+e` would
+    // actually act on says `ctrl+e`; a page with several used to print it on all
+    // of them while the key always went to the newest.
+    expect(f).toContain('ctrl+e or click')
     // Collapsed means ONE row: no body, no markers.
     expect(f).not.toContain('⋮')
     expect(f).not.toContain('t29')

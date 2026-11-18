@@ -39,6 +39,7 @@ import { usePluginBoot } from './app/use-plugin-boot.js'
 import { buildOverlayNode } from './app/AppOverlay.js'
 import { resolveWorkspaceRoot } from './config/index.js'
 import { canonicalRoot, scopeOf } from './local/session-scope.js'
+import { bandGeometry, blockAtClick } from './input/click-target.js'
 
 /**
  * The TUI root — the wiring hub. Owns the reducer (dispatch!), the feed
@@ -62,6 +63,17 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   const resumeSeq = useRef(0)
   const stateRef = useRef(state)
   stateRef.current = state
+
+  // ── Click targeting ──
+  // The input handler runs on Ink's own listener, outside the render that just
+  // produced the frame, so the numbers a click resolves against are read through
+  // refs: the band's geometry, the per-row block owners `fitStream` produced, and
+  // where that window starts in the transcript. Kept in refs rather than closed
+  // over so a click always meets the CURRENT frame, not the one when it was bound.
+  const headerRowsRef = useRef(0)
+  const bandRef = useRef({ railCols: 0, leftPaneCols: 0, centerColumns: 80, rows: 0 })
+  const rowOwnersRef = useRef<readonly number[]>([])
+  const firstIndexRef = useRef(0)
 
   // Agent-turn frame ticker: drives the rolling gradient on the `agent` label
   // (and the live `working` bottom marker) while a turn is running. Killed the
@@ -549,6 +561,25 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
       shadow = appReducer(shadow, a)
     }
     for (const ev of chunkToKeyEvents(input, key)) {
+      // A click is resolved HERE, not in the key router: only the App knows where
+      // the body band sits (header height, docked panes) and which rows it drew.
+      // Everything else about the window has to be closed first — a fullscreen
+      // surface means the transcript is not on screen to be pointed at.
+      if (ev.click) {
+        if (!shadow.overlay && !shadow.menu.open && !shadow.layoutMode) {
+          const idx = blockAtClick(
+            ev.click,
+            bandGeometry({
+              headerRows: headerRowsRef.current,
+              ...bandRef.current,
+            }),
+            rowOwnersRef.current,
+            firstIndexRef.current,
+          )
+          if (idx !== null) step({ type: 'blockClick', index: idx })
+        }
+        continue
+      }
       for (const a of keyToActions(ev, shadow)) {
         if (a.type !== 'submit') {
           step(a)
@@ -640,6 +671,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     clipTop,
     clipBottom,
     firstIndex,
+    rowOwners,
     maxScroll,
   } = fitStream(sourceBlocks, tail, state.scroll, plan.centerColumns, thinkCtx)
   // The renderer is the only thing that knows how many rows the content occupies,
@@ -649,6 +681,35 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   useEffect(() => {
     dispatch({ type: 'setScrollLimit', max: maxScroll })
   }, [maxScroll])
+  // Which block the band ends at. The keyboard toggles read this (`visibleLast`),
+  // so `ctrl+o` hits the card on screen rather than the newest one in a
+  // transcript that is three screens tall.
+  const visibleLast = visibleBlocks.length ? firstIndex + visibleBlocks.length - 1 : -1
+  useEffect(() => {
+    dispatch({ type: 'setVisibleLast', index: visibleLast })
+  }, [visibleLast])
+  // Publish the frame's geometry for click targeting. `rowOwners` is already the
+  // same measurement that produced the rows above, so a click cannot drift from
+  // what was drawn.
+  headerRowsRef.current = topbarRows
+  rowOwnersRef.current = rowOwners
+  firstIndexRef.current = firstIndex
+  {
+    const side = state.layout.panes.filter((p) => p.edge === 'left' || p.edge === 'right')
+    const hasPanes = side.length > 0 || state.layout.panes.some((p) => p.edge === 'bottom')
+    const planned = state.layout.panes.filter(
+      (p) => p.edge === 'left' && plan.paneColumns[p.id] !== undefined,
+    )
+    // Same sum `Panes` lays out: the activity bar and its gap (only when anything
+    // is docked), then each left pane plus its 1-column gap.
+    bandRef.current = {
+      railCols: hasPanes ? 2 : 0,
+      leftPaneCols: planned.reduce((a, p) => a + (plan.paneColumns[p.id] ?? 0) + 1, 0),
+      centerColumns: plan.centerColumns,
+      rows: tail,
+    }
+  }
+
   const center =
     state.blocks.length > 0 ? (
       <Stream

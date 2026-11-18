@@ -46,6 +46,12 @@ function bodyTextWidth(columns?: number): number | undefined {
 }
 
 const RAIL = '┃'
+
+/** Last block of `kind` in this (already sliced) list, or -1. */
+function lastIndexOfKind(blocks: StreamBlock[], kind: StreamBlock['kind']): number {
+  for (let i = blocks.length - 1; i >= 0; i--) if (blocks[i]!.kind === kind) return i
+  return -1
+}
 /** Width of a rail prefix, used to indent the lines after the first. */
 const RAIL_INDENT = '  '
 
@@ -76,6 +82,7 @@ function ThinkBlock({
   mark,
   clipTop = 0,
   clipBottom = 0,
+  hot = false,
 }: {
   b: Extract<StreamBlock, { kind: 'thinking' }>
   index: number
@@ -84,6 +91,8 @@ function ThinkBlock({
   mark: RailMark
   clipTop?: number
   clipBottom?: number
+  /** `ctrl+e` targets this segment (the last one the band draws). */
+  hot?: boolean
 }) {
   const railColor = mark.active ? theme.accent : theme.line2
   const mode = thinkModeFor(index, b, ctx)
@@ -104,7 +113,9 @@ function ThinkBlock({
         {rail}
         <Text color={theme.dim}>{'┊ '}</Text>
         <Text color={theme.dim}>{`thought · ${meta}`}</Text>
-        {total > 1 ? <Text color={theme.dim}>{'   ctrl+e expand'}</Text> : null}
+        {total > 1 ? (
+          <Text color={theme.dim}>{hot ? '   ctrl+e or click' : '   click'}</Text>
+        ) : null}
       </Text>
     )
   }
@@ -229,6 +240,7 @@ function Line({
   clipBottom = 0,
   phase = 0,
   animateOpen = false,
+  hot = false,
   mark = { rail: false, active: false },
   think = thinkCtxDefault,
   columns,
@@ -237,6 +249,8 @@ function Line({
   index: number
   clipTop?: number
   clipBottom?: number
+  /** This block is what `ctrl+o` / `ctrl+e` would act on right now. */
+  hot?: boolean
   phase?: number
   animateOpen?: boolean
   mark?: RailMark
@@ -310,6 +324,7 @@ function Line({
           mark={mark}
           clipTop={clipTop}
           clipBottom={clipBottom}
+          hot={hot}
         />
       )
     case 'text': {
@@ -364,7 +379,7 @@ function Line({
       // The rail must live INSIDE the card's clip decision: a card clipped to
       // nothing still renders one row if a prefix box sits beside it, and that
       // row is one the budget already dropped.
-      const kept = clipCardRows(toolCardRows(b), clipTop, clipBottom)
+      const kept = clipCardRows(toolCardRows(b, hot), clipTop, clipBottom)
       if (!kept.length) return null
       return (
         <Box>
@@ -497,6 +512,12 @@ export function Stream({
   columns?: number
 }) {
   const marks = scanRails(blocks, running)
+  // Which block the global keys act on: the LAST tool card / reasoning segment
+  // the band draws. That is the rule the reducer uses (`toolIndexUpTo`), so the
+  // hint is the answer to "what happens if I press it". Everything else gets
+  // `click`, which reaches THAT block instead of the newest one.
+  const hotTool = lastIndexOfKind(blocks, 'tool')
+  const hotThink = lastIndexOfKind(blocks, 'thinking')
   return (
     <Box flexDirection="column">
       {blocks.map((b, i) => {
@@ -522,6 +543,9 @@ export function Stream({
                 clipBottom={i === blocks.length - 1 ? clipBottom : 0}
                 phase={phase}
                 animateOpen={marks[i]!.active}
+                hot={
+                  (b.kind === 'tool' && i === hotTool) || (b.kind === 'thinking' && i === hotThink)
+                }
                 mark={marks[i]!}
                 think={think}
                 columns={columns}
@@ -590,8 +614,20 @@ function blockLineRows(
       // (a tool row is header + command + output). Passing the joined string to
       // `lineRows` would count it as ONE logical line and charge a single row —
       // the stream then overflows its band by however many rows were dropped.
-      const w = columns ? columns - BARE_CHROME_COLS : undefined
-      return sample.split('\n').map((line) => lineRows(line, w))
+      //
+      // TRUNCATED blocks take exactly one row per line; a system line wraps.
+      // That is how each one DRAWS (`wrap="truncate"` on the tool card, the turn
+      // rails and the user row; a plain `<Text>` on `meta`), and the budget has to
+      // agree or rows get reserved that the screen never fills — measured against
+      // a real frame: at 60 columns a tool card was charged 6 rows and drew 4, so
+      // a blank strip sat under the last block and click targeting was off by the
+      // same amount. Truncating is the block's own business; how many ROWS it
+      // occupies is the budget's, and for a truncated block that is its line count.
+      if (b.kind === 'meta') {
+        const w = columns ? columns - BARE_CHROME_COLS : undefined
+        return sample.split('\n').map((line) => lineRows(line, w))
+      }
+      return sample.split('\n').map(() => 1)
     }
   }
 }
@@ -756,6 +792,16 @@ export interface FitResult {
   /** The ORIGINAL index of `blocks[0]`, for callers that need full-list position. */
   firstIndex: number
   /**
+   * One entry per DRAWN row: the index (in `blocks`) of the block that owns it.
+   *
+   * This is the click map. It has to be produced HERE, from the same heights the
+   * budget just used, because a map derived separately would drift from the
+   * drawing by a row and a click would hit the block above the one pointed at —
+   * worse than having no click support. Rows the window has nothing for are not
+   * in it: a click past the end does nothing rather than hitting the last block.
+   */
+  rowOwners: number[]
+  /**
    * The largest useful offset: rows of content beyond the window. The renderer
    * clamps to it, and callers hand it to whoever owns the offset so the stored
    * value cannot drift past it (see AppState.scrollLimit).
@@ -782,7 +828,15 @@ export function fitStream(
 ): FitResult {
   const n = blocks.length
   if (n === 0 || budget <= 0)
-    return { blocks: [], air: [], clipTop: 0, clipBottom: 0, firstIndex: 0, maxScroll: 0 }
+    return {
+      blocks: [],
+      air: [],
+      clipTop: 0,
+      clipBottom: 0,
+      firstIndex: 0,
+      rowOwners: [],
+      maxScroll: 0,
+    }
   // Air belongs to the block BELOW it and is measured here — from the full
   // list, before slicing — so the renderer never has to guess from an index and
   // the scroll window can neither invent nor lose a turn break.
@@ -829,12 +883,32 @@ export function fitStream(
     }
   }
 
+  // The click map: one label per DRAWN row, holding the local index of the block
+  // that owns it.
+  //
+  // `lineHeights[i]` already INCLUDES that block's air (it is prepended above),
+  // which is also what `clipTop` counts into — so slicing these arrays is exactly
+  // what the renderer does: it hides the first `min(gap, clipTop)` air rows and
+  // passes `clipTop - hidden` to the body, and the two together are just
+  // `lineHeights[start].slice(clipTop)`. Slicing here keeps the map and the frame
+  // on one arithmetic by construction.
+  const rowOwners: number[] = []
+  for (let i = start; i <= end; i++) {
+    const local = i - start
+    const ls = lineHeights[i]!
+    const top = i === start ? clipTop : 0
+    const bottom = i === end ? clipBottom : 0
+    const stop = Math.max(top, ls.length - bottom)
+    for (let r = top; r < stop; r++) rowOwners.push(local)
+  }
+
   return {
     blocks: blocks.slice(start, end + 1),
     air: air.slice(start, end + 1),
     clipTop,
     clipBottom,
     firstIndex: start,
+    rowOwners,
     maxScroll,
   }
 }

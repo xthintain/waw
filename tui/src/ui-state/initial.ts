@@ -39,6 +39,9 @@ export function initialState(_now = Date.now()): AppState {
     chipOrder: defaultChipOrder,
     scroll: 0,
     scrollLimit: Number.MAX_SAFE_INTEGER,
+    // Nothing drawn yet: "no block on screen" is -1, so a toggle before the first
+    // frame is a no-op rather than acting on block 0.
+    visibleLast: -1,
     plugins: {},
     pluginServers: [],
     pluginFiles: [],

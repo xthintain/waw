@@ -59,6 +59,35 @@ function mouseButtonCode(input: string): number | null {
   return m ? Number(m[1]) : null
 }
 
+/** A left-button press at a cell, in terminal coordinates (1-based). */
+export interface Click {
+  /** Column, 1-based — what the SGR report says. */
+  x: number
+  /** Row, 1-based — what the SGR report says. */
+  y: number
+}
+
+/**
+ * A left-button PRESS as a click, or `null`.
+ *
+ * Only the press (`M`) counts. The release (`m`) follows every click and would
+ * turn one tap into two toggles, and the motion bit (32) reports drags, which
+ * would expand whatever the pointer passed over. Ctrl/shift/alt and the wheel
+ * are excluded for the same reason — this is the plain "tap this row" gesture.
+ */
+export function clickFromInput(input: string): Click | null {
+  const m = /^\[<(\d+);(\d+);(\d+)([Mm])$/.exec(input)
+  if (!m || m[4] === 'm') return null
+  const code = Number(m[1])
+  // Wheel (bit 6), motion (bit 5), or a non-left button: not a click.
+  if ((code & 64) !== 0 || (code & 32) !== 0) return null
+  if ((code & 3) !== 0) return null
+  // Modifiers make it a different gesture (shift-click is the terminal's own
+  // drag-select escape hatch), so it is not ours to consume as a tap.
+  if ((code & 28) !== 0) return null
+  return { x: Number(m[2]), y: Number(m[3]) }
+}
+
 /**
  * Rows one wheel notch scrolls. SIX, not three: at the body's 1.5 leading every
  * other visual row is a gap, so 3 visual rows moves barely one line of text —

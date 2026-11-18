@@ -55,10 +55,15 @@ describe('blockLines — a tool row declares what it draws', () => {
     expect(blockLines(toolRow({ output: many, expanded: true }), COLS)).toBe(1 + 1 + 10 + 1)
   })
 
-  it('charges extra rows when a line wraps', () => {
+  it('charges ONE row for a long line — the card truncates instead of wrapping', () => {
     const wide = 'x'.repeat(200)
-    const n = blockLines(toolRow({ note: undefined, output: wide }), COLS)
-    // The single output line wraps into several rows — must be more than 2.
-    expect(n).toBeGreaterThan(2)
+    // This used to assert the opposite (>2). The card DRAWS with `wrap="truncate"`,
+    // so a 200-column output line is still one row on screen; charging the folded
+    // count reserved rows that were never painted, which showed up as a blank
+    // strip under the last block (measured in a real PTY frame) and threw off
+    // click targeting by the same rows.
+    expect(blockLines(toolRow({ note: undefined, output: wide }), COLS)).toBe(2)
+    // A long COMMAND line is truncated the same way.
+    expect(blockLines(toolRow({ note: 'y'.repeat(200), output: undefined }), COLS)).toBe(2)
   })
 })

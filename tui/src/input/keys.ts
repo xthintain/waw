@@ -4,7 +4,13 @@ import { MODULES_UI, PLUGIN_REGISTRY_UI, SESSIONS_UI } from '../plugin/model.js'
 import { THINK_PAGE_LINES } from '../ui-state/model.js'
 import type { PaletteKind } from '../ui-state/model.js'
 import { slashKeyActions } from '../slash/index.js'
-import { WHEEL_STEP, isMouseSequence, wheelFromInput } from '../lib/mouse.js'
+import {
+  WHEEL_STEP,
+  clickFromInput,
+  isMouseSequence,
+  wheelFromInput,
+  type Click,
+} from '../lib/mouse.js'
 
 /** A normalized key event (decoupled from Ink's InputKey so it is trivially testable). */
 export interface KeyEvent {
@@ -32,9 +38,19 @@ export interface KeyEvent {
   /**
    * Mouse wheel: -1 = up (older content), 1 = down (towards the live tail).
    * Ink's `Key` has no mouse field, so this is decoded from the raw SGR
-   * sequence in `toKeyEvent`. Clicks and releases are deliberately unmapped.
+   * sequence in `toKeyEvent`. Releases and motion are deliberately unmapped.
    */
   wheel?: -1 | 1
+  /**
+   * A left-button press, in terminal cells (1-based).
+   *
+   * Decoded here like the wheel, but NOT routed here: only the App knows where
+   * the body band sits on screen (`bandGeometry`), so `keyToActions` passes it
+   * through untouched and the App resolves it to a block. Keeping the decode in
+   * this seam is what stops the report from being typed into the prompt as
+   * literal `[<0;12;8M`.
+   */
+  click?: Click
 }
 
 /**
@@ -48,6 +64,7 @@ export interface KeyEvent {
  */
 export function toKeyEvent(input: string, key: Key): KeyEvent {
   const wheel = wheelFromInput(input)
+  const click = clickFromInput(input)
   // A mouse report is never text: clicks, releases and horizontal wheel turns
   // are dropped here rather than typed into the prompt as `[<0;10;5M`.
   const mouse = isMouseSequence(input)
@@ -71,6 +88,7 @@ export function toKeyEvent(input: string, key: Key): KeyEvent {
     shift: key.shift,
     meta: key.meta,
     ...(wheel === null ? {} : { wheel }),
+    ...(click === null ? {} : { click }),
   }
 }
 

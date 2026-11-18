@@ -29,7 +29,9 @@ import { initialState } from './initial.js'
 
 import {
   applyReasoning,
-  lastThinkingIndex,
+  thinkingIndexUpTo,
+  toggleTool,
+  toolIndexUpTo,
   closeUI,
   defaultThinkView,
   moveChip,
@@ -551,14 +553,40 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'clearHitl':
       return state.hitl?.id === action.id ? { ...state, hitl: null } : state
     case 'thinkToggle': {
-      // Always targets the LAST thinking segment ("最近一段"), so ctrl+e is a
-      // single-keystroke affordance with no row-focus concept needed.
-      const idx = lastThinkingIndex(state.blocks)
-      if (idx < 0) return state
+      // The last segment the BAND DRAWS, not the last in the transcript: on a
+      // long conversation the newest one may be below the fold, and expanding it
+      // would move nothing the user can see while the hint on screen sat there
+      // doing nothing. (`visibleLast` is reported by the App from `fitStream`;
+      // -1 means nothing is drawn, so `thinkingIndexUpTo` walks from the top and
+      // the toggle degrades to the old behaviour.)
       if (state.thinkView?.focus)
         return { ...state, thinkView: { ...state.thinkView, focus: false } }
+      const idx = thinkingIndexUpTo(state.blocks, state.visibleLast)
+      if (idx < 0) return state
       const running = state.agentState === 'run'
       return { ...state, thinkView: { index: idx, focus: true, offset: 0, follow: running } }
+    }
+    case 'blockClick': {
+      const row = state.blocks[action.index]
+      if (!row) return state
+      // A click on a tool card means what `ctrl+o` means on that card. Reasoning
+      // windows are a PAGER (it owns the navigation keys), so a click opens one
+      // only when it is not already open — tapping inside it must not close the
+      // surface the user is reading.
+      if (row.kind === 'tool') return { ...state, ...toggleTool(state, action.index) }
+      if (row.kind === 'thinking') {
+        if (state.thinkView?.index === action.index && state.thinkView.focus) return state
+        const running = state.agentState === 'run'
+        return {
+          ...state,
+          thinkView: { index: action.index, focus: true, offset: 0, follow: running },
+        }
+      }
+      return state
+    }
+    case 'setVisibleLast': {
+      if (state.visibleLast === action.index) return state
+      return { ...state, visibleLast: action.index }
     }
     case 'resumeHandled':
       return { ...state, resumeRequested: null }
@@ -654,23 +682,13 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       }
     }
     case 'toolToggle': {
-      // Always the LAST tool row, mirroring ctrl+e on the thinking segment: the
-      // row the user is looking at is the one they just watched finish.
-      let idx = -1
-      for (let i = state.blocks.length - 1; i >= 0; i--) {
-        if (state.blocks[i]!.kind === 'tool') {
-          idx = i
-          break
-        }
-      }
+      // An explicit index wins (a click); otherwise the last tool row the band
+      // DRAWS. "Last in the transcript" was the old rule, and it silently acted on
+      // a card below the fold — the row under the cursor ignored ctrl+o while an
+      // off-screen one opened.
+      const idx = action.index ?? toolIndexUpTo(state.blocks, state.visibleLast)
       if (idx < 0) return state
-      const row = state.blocks[idx]!
-      if (row.kind !== 'tool') return state
-      const next: StreamBlock = { ...row, expanded: !(row.expanded ?? false) }
-      return {
-        ...state,
-        blocks: [...state.blocks.slice(0, idx), next, ...state.blocks.slice(idx + 1)],
-      }
+      return { ...state, ...toggleTool(state, idx) }
     }
     case 'thinkScroll': {
       const v = state.thinkView ?? defaultThinkView(state)

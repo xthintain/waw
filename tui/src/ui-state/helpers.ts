@@ -66,6 +66,59 @@ export function lastThinkingIndex(blocks: StreamBlock[]): number {
   return -1
 }
 
+/**
+ * Last tool block AT OR BEFORE `at` (inclusive), or -1.
+ *
+ * `at` is the index of the last block the band actually DRAWS. That is what
+ * makes the keyboard agree with the screen: on a long transcript the newest tool
+ * call can be below the fold, and a `ctrl+o` that always jumped to the last row
+ * in the transcript expanded a card the user could not see, while the one under
+ * their eyes ignored the key.
+ */
+export function toolIndexUpTo(blocks: StreamBlock[], at: number): number {
+  for (let i = lastDrawnIndex(blocks, at); i >= 0; i--) {
+    if (blocks[i]!.kind === 'tool') return i
+  }
+  return -1
+}
+
+/** Same rule as `toolIndexUpTo`, for reasoning segments. */
+export function thinkingIndexUpTo(blocks: StreamBlock[], at: number): number {
+  for (let i = lastDrawnIndex(blocks, at); i >= 0; i--) {
+    if (blocks[i]!.kind === 'thinking') return i
+  }
+  return -1
+}
+
+/**
+ * The newest index the band draws, with "not known yet" treated as "the whole
+ * transcript".
+ *
+ * `visibleLast` is -1 until the App's first frame reports it, and in tests that
+ * never render. Reading that literally would make every toggle a no-op BEFORE the
+ * first frame — so the unknown case falls back to the pre-existing behaviour
+ * ("the last one in the transcript") rather than to nothing.
+ */
+function lastDrawnIndex(blocks: StreamBlock[], at: number): number {
+  return at < 0 ? blocks.length - 1 : Math.min(at, blocks.length - 1)
+}
+
+/**
+ * Flip one tool card's output window. Returns the fields to merge, so both the
+ * key (`toolToggle`) and a click (`blockClick`) go through one rule.
+ */
+export function toggleTool(
+  state: AppState,
+  index: number,
+): { blocks: StreamBlock[] } | Record<string, never> {
+  const row = state.blocks[index]
+  if (!row || row.kind !== 'tool') return {}
+  const next: StreamBlock = { ...row, expanded: !(row.expanded ?? false) }
+  return {
+    blocks: [...state.blocks.slice(0, index), next, ...state.blocks.slice(index + 1)],
+  }
+}
+
 /** Logical line count of a thinking segment — its pager's content size. */
 export function thinkLines(b: StreamBlock | undefined): number {
   return b?.kind === 'thinking' && b.text ? b.text.split('\n').length : 0

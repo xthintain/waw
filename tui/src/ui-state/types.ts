@@ -63,6 +63,17 @@ export interface AppState {
    * until the first report, which is "unbounded, we do not know yet".
    */
   scrollLimit: number
+  /**
+   * Index (in `blocks`) of the last block the band DRAWS right now.
+   *
+   * The keyboard toggles used to act on the LAST block in the transcript, which
+   * is not the same thing as soon as the transcript is taller than the window:
+   * `ctrl+o` expanded a tool card the user could not see while the one on screen
+   * ignored the key — and on a page with four `ctrl+o expand` hints, three of them
+   * were lies. Reported by the App from `fitStream`, the only place that knows
+   * which blocks survived the budget.
+   */
+  visibleLast: number
   /** Mounted plugin UIs keyed by uiId (serializable slot descriptors only). */
   plugins: Record<string, MountedUI>
   /**
@@ -309,8 +320,13 @@ export type AppAction =
   | { type: 'setHitl'; hitl: HitlData }
   | { type: 'clearHitl'; id: string }
   | { type: 'thinkToggle' }
-  /** ctrl+o — show the last tool row's full output, or cap it again. */
-  | { type: 'toolToggle' }
+  /** ctrl+o — show a tool row's full output, or cap it again. No `index` means
+   *  "the last one the band draws". */
+  | { type: 'toolToggle'; index?: number }
+  /** A click on a block: the App resolved the cell to a block index. */
+  | { type: 'blockClick'; index: number }
+  /** The App reports which block the band ends at (see `AppState.visibleLast`). */
+  | { type: 'setVisibleLast'; index: number }
   /**
    * Open a saved conversation: REPLACE the transcript with `blocks`. Not an
    * append — the blocks on screen belong to the conversation being left.
