@@ -1,6 +1,6 @@
 {
   "name": "@waw/llm-compat",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "LLM 多供应商兼容层（借鉴 cc-switch，OpenAI Chat / Anthropic Messages 等 wire 适配）",
   "main": "./dist/index.js",
