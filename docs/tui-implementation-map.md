@@ -307,6 +307,7 @@ fitStream(blocks, tail, scroll, centerColumns, thinkCtx)
 delta → reducer 合并 → bodyText(整块归一化，只能整块一次)
       → annotate(markdown 结构 → 带 tone 的行；围栏分支最先，内部走 syntax)
       → leading 行距（1/1.5/2；终端行是原子，行距只能插整行空行）
+      → rhythm 块间距（0/1/3 空行，按关系分配；空行归后块所有并计入块高）
       → Ink 折行（CJK 宽字符感知）→ fitStream 裁剪
 ```
 

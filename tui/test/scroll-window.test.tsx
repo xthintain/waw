@@ -20,7 +20,8 @@
  *     while forbidding overflow.
  */
 import { describe, expect, it } from 'vitest'
-import { USER_GAP, blockRowHeights, fitStream, thinkCtxDefault } from '../src/stream/Stream.js'
+import { blockRowHeights, fitStream, thinkCtxDefault } from '../src/stream/Stream.js'
+import { STREAM_AIR, airBefore } from '../src/stream/rhythm.js'
 import { appReducer, initialState } from '../src/ui-state/reducer.js'
 import { WHEEL_STEP } from '../src/lib/mouse.js'
 import type { StreamBlock } from '../src/ui-state/model.js'
@@ -35,12 +36,16 @@ const blocks: StreamBlock[] = Array.from({ length: 16 }, (_, i) =>
   i % 4 === 1 ? wrap(i) : para(i),
 )
 const H = blocks.map((b, i) => blockRowHeights(b, i, C, thinkCtxDefault))
-const TOTAL = H.reduce((a, ls) => a + ls.reduce((x, y) => x + y, 0), 0)
+/** Air above each block, as `fitStream` charges it (rhythm.ts). */
+const AIR = blocks.map((b, i) => airBefore(blocks[i - 1], b))
+/** Per-block heights INCLUDING their air: the rows the budget actually counts. */
+const FULL = H.map((ls, i) => [...Array.from({ length: AIR[i] ?? 0 }, () => 1), ...ls])
+const TOTAL = FULL.reduce((a, ls) => a + ls.reduce((x, y) => x + y, 0), 0)
 const rows = (ls: number[]) => ls.reduce((a, c) => a + c, 0)
 /** Absolute row where each block starts. */
-const START_ROW = H.map((_, i) => H.slice(0, i).reduce((a, ls) => a + rows(ls), 0))
+const START_ROW = FULL.map((_, i) => FULL.slice(0, i).reduce((a, ls) => a + rows(ls), 0))
 /** The tallest thing a clip can be forced to drop whole. */
-const MAX_LINE = Math.max(...H.map((ls) => Math.max(...ls)))
+const MAX_LINE = Math.max(...FULL.map((ls) => Math.max(...ls)))
 
 /** What the window would DRAW, in rows, at a given scroll offset. */
 function draw(budget: number, scroll: number) {
@@ -48,9 +53,9 @@ function draw(budget: number, scroll: number) {
   const first = blocks.indexOf(vis[0]!)
   const last = first + vis.length - 1
   const drawn =
-    rows(H[first]!.slice(clipTop)) +
-    H.slice(first + 1, last).reduce((a, ls) => a + rows(ls), 0) +
-    (last > first ? rows(H[last]!.slice(0, H[last]!.length - clipBottom)) : 0)
+    rows(FULL[first]!.slice(clipTop)) +
+    FULL.slice(first + 1, last).reduce((a, ls) => a + rows(ls), 0) +
+    (last > first ? rows(FULL[last]!.slice(0, FULL[last]!.length - clipBottom)) : 0)
   return { drawn, topRow: START_ROW[first]! }
 }
 
@@ -101,7 +106,10 @@ describe('a step back from the top responds immediately', () => {
   // clamps what it draws, so calling it with a huge number proves nothing.
   const budget = 8
   const short = blocks.slice(0, 12)
-  const total = short.reduce((a, b, i) => a + rows(blockRowHeights(b, i, C, thinkCtxDefault)), 0)
+  const total = short.reduce(
+    (a, b, i) => a + AIR[i]! + rows(blockRowHeights(b, i, C, thinkCtxDefault)),
+    0,
+  )
   const maxScroll = total - budget
 
   const limited = () => appReducer(initialState(), { type: 'setScrollLimit', max: maxScroll })
@@ -144,62 +152,49 @@ describe('a step back from the top responds immediately', () => {
   })
 })
 
-describe('the turn gap does not depend on where the window starts', () => {
-  // Defect 4, reported from a real terminal as "the first scroll changes the line
-  // spacing": a user turn measures USER_GAP blank rows above it when it is not the
-  // first block, and the RENDERER decides that from its position in the array it is
-  // handed — which `fitStream` has already SLICED. So a scroll that brings a user
-  // turn to the top of the window drops the two rows the budget charged for it, and
-  // everything below jumps up by two. The measurement uses original indices; the
-  // drawing must use the same ones.
+describe('the turn break belongs to the window, not the renderer', () => {
+  // The defect this shape removed: the renderer used to derive the gap from a
+  // block's index in the SLICED array, so scrolling a user line to the top made
+  // it look like the first block and the two rows the budget charged vanished.
+  // Now `fitStream` returns the numbers with the slice; nothing is guessed.
   const convo: StreamBlock[] = [
-    { kind: 'text', text: 'answer zero '.repeat(10) },
+    { kind: 'text', text: 'answer zero ' },
     { kind: 'user', text: 'first question' },
-    { kind: 'text', text: 'answer one '.repeat(10) },
+    { kind: 'text', text: 'answer one ' },
     { kind: 'user', text: 'second question' },
-    { kind: 'text', text: 'answer two '.repeat(10) },
+    { kind: 'text', text: 'answer two ' },
     { kind: 'user', text: 'third question' },
     { kind: 'text', text: 'answer three' },
   ]
 
-  /** The gap rows the BUDGET charged, using each block's ORIGINAL index. */
-  const chargedGap = (vis: StreamBlock[]) =>
-    vis.reduce((a, b) => a + (b.kind === 'user' && convo.indexOf(b) > 0 ? USER_GAP : 0), 0)
-
-  /** The gap rows a window would DRAW, using the ORIGINAL index fitStream reports. */
-  const drawnGap = (vis: StreamBlock[], firstIndex: number) =>
-    vis.reduce((a, b, i) => a + (b.kind === 'user' && firstIndex + i > 0 ? USER_GAP : 0), 0)
-
-  it('a user turn the window tops out on still gets its gap', () => {
-    // Sweep every offset: at each one the gap the renderer draws (from firstIndex,
-    // the position the MEASUREMENT used) must match the gap the budget charged. Before
-    // firstIndex existed the renderer used the sliced index, so a user turn at the top
-    // of the window lost its two rows and the spacing changed under a single scroll.
-    const budget = 8
-    const mismatches: number[] = []
-    for (let scroll = 0; scroll <= 24; scroll++) {
-      const r = fitStream(convo, budget, scroll, C, thinkCtxDefault)
-      if (drawnGap(r.blocks, r.firstIndex) !== chargedGap(r.blocks)) mismatches.push(scroll)
-    }
-    expect(mismatches).toEqual([])
+  it('charges three rows above each user turn, and none above the first block', () => {
+    const r = fitStream(convo, 999, 0, C, thinkCtxDefault)
+    expect(r.air[0]).toBe(0)
+    convo.forEach((b, i) => {
+      if (b.kind === 'user') expect(r.air[i], `block ${i}`).toBe(STREAM_AIR.turn)
+    })
   })
 
-  it('the row count the window draws does not lurch as the offset moves by one', () => {
-    // The user-visible symptom: two adjacent offsets whose drawn row counts differ
-    // by more than the step, because the gap appeared or vanished.
-    const budget = 8
-    const counts: number[] = []
+  it('keeps the full break when a user turn tops the window', () => {
+    let saw = false
     for (let scroll = 0; scroll <= 24; scroll++) {
-      const r = fitStream(convo, budget, scroll, C, thinkCtxDefault)
-      counts.push(r.blocks.length + drawnGap(r.blocks, r.firstIndex))
+      const r = fitStream(convo, 8, scroll, C, thinkCtxDefault)
+      if (r.blocks[0]?.kind === 'user' && r.firstIndex > 0) {
+        saw = true
+        expect(r.air[0], `scroll=${scroll}`).toBe(STREAM_AIR.turn)
+      }
     }
-    const lurches = counts.filter((c, i) => i > 0 && Math.abs(c - counts[i - 1]!) > 2)
-    expect(lurches).toEqual([])
+    expect(saw).toBe(true)
+  })
+
+  it('returns one air count per visible block, in order', () => {
+    for (let scroll = 0; scroll <= 24; scroll++) {
+      const r = fitStream(convo, 8, scroll, C, thinkCtxDefault)
+      expect(r.air).toHaveLength(r.blocks.length)
+    }
   })
 
   it('reports the original index of the first visible block', () => {
-    // The contract the renderer depends on: `firstIndex` is a position in the FULL
-    // array, and it tracks the slice as the offset moves.
     const budget = 8
     for (let scroll = 0; scroll <= 24; scroll++) {
       const r = fitStream(convo, budget, scroll, C, thinkCtxDefault)

@@ -84,8 +84,13 @@ export function thinkModeFor(index: number, b: StreamBlock, ctx: ThinkCtx): Thin
   // Mid-transition the body is drawn even though the segment has settled.
   if (ctx.anim?.index === index) return 'window'
   if (ctx.focusIndex === index) return 'window'
-  // A settled segment carries its span; anything without one is still streaming
-  // (and therefore shows the capped follow window).
+  // A window is for LIVE reasoning only. Once the run is over every segment is
+  // history — including the last one, which never gets an `ms` because nothing
+  // follows it to trigger the settle. Before this, a finished turn kept ten rows
+  // of grey reasoning above a two-line answer (and a reloaded session kept them
+  // forever), which was the densest thing on screen.
+  if (!ctx.running) return 'collapsed'
+  // During a run, a segment with no span is the one still streaming.
   return b.ms === undefined && b.text ? 'window' : 'collapsed'
 }
 

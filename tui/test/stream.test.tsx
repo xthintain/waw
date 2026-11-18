@@ -131,17 +131,25 @@ describe('row budget is wrap-aware (CJK folds consume budget)', () => {
       { kind: 'text', text },
       { kind: 'close' },
     ]
-    // total = open(1) + text(6·1 + 6·2) + close(1) = 20 rows; budget 12 → the
-    // head (open + 7 text lines) is clipped, the newest rows stay anchored.
-    const { blocks: visible, clipTop, clipBottom } = fitStream(blocks, 12, 0, cols, undefined, 1)
+    // total = open(1) + [air 1 + text(6·1 + 6·2)] + [air 1 + close 1] = 22 rows;
+    // budget 12 → the head (open + the text's air + 7 text lines) is clipped and
+    // the newest rows stay anchored.
+    const {
+      blocks: visible,
+      air,
+      clipTop,
+      clipBottom,
+    } = fitStream(blocks, 12, 0, cols, undefined, 1)
     expect(visible).toHaveLength(2)
     expect(visible[0]).toMatchObject({ kind: 'text' })
     expect(visible[1]).toMatchObject({ kind: 'close' })
-    expect(clipTop).toBe(7)
+    expect(air).toEqual([1, 1])
+    expect(clipTop).toBe(8)
     expect(clipBottom).toBe(0)
-    // Exact kept-visual-rows arithmetic from the known per-line fold heights:
-    // kept text rows (heights[clipTop .. 12-clipBottom)) + the close line (1 row).
-    const heights = [1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2]
+    // Exact kept-visual-rows arithmetic from the known per-line fold heights,
+    // with the air row that now heads the text block:
+    // kept text rows (heights[clipTop .. end)) + the close line (1 row).
+    const heights = [1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2]
     const keptText = heights.slice(clipTop, heights.length - clipBottom).reduce((a, b) => a + b, 0)
     expect(keptText + 1).toBeLessThanOrEqual(12)
   })

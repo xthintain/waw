@@ -24,6 +24,7 @@ import { bodyText } from './body-text.js'
 import { annotate, clipLines, lineWidthText } from './annotate.js'
 import { toneColor } from './tone.js'
 import { STREAM_LEADING, type Leading } from './leading.js'
+import { airBefore } from './rhythm.js'
 
 export { normalizeMarkdown }
 import { toolDrawLines } from './tool-row.js'
@@ -45,8 +46,6 @@ function bodyTextWidth(columns?: number): number | undefined {
 }
 
 const RAIL = '┃'
-/** Blank rows between the previous answer and your next message. */
-export const USER_GAP = 2
 /** Width of a rail prefix, used to indent the lines after the first. */
 const RAIL_INDENT = '  '
 
@@ -227,16 +226,15 @@ function Line({
     case 'user':
       // Your own message sits on the RIGHT, like the echo of what you typed.
       // Each source line is right-aligned separately (a multi-line paste stays a
-      // block), and only later turns get USER_GAP blank rows above them.
+      // block). The air above it is NOT drawn here: it is a property of the turn
+      // break, computed once from the full block list (`rhythm.ts`) and charged
+      // to the budget, so a sliced window cannot lose it.
       //
       // The row width is EXPLICIT: `width="100%"` resolves against a chain of
       // non-stretching boxes (Ink defaults to align-items: flex-start), so the
       // percentage buys nothing and the row would stay left-aligned.
       return (
         <Box flexDirection="column">
-          {Array.from({ length: index > 0 ? USER_GAP : 0 }, (_, i) => (
-            <Text key={`gap${i}`}> </Text>
-          ))}
           {b.text.split('\n').map((line, i) => (
             <Box
               key={i}
@@ -423,6 +421,7 @@ export function scanRails(blocks: StreamBlock[], running: boolean): RailMark[] {
  */
 export function Stream({
   blocks,
+  air,
   clipTop = 0,
   clipBottom = 0,
   firstIndex = 0,
@@ -432,13 +431,16 @@ export function Stream({
   columns,
 }: {
   blocks: StreamBlock[]
+  /**
+   * Blank rows above each block, from `FitResult.air`. Optional: a caller that
+   * renders a whole transcript (tests, previews) can omit it and the rhythm is
+   * recomputed from `blocks` — the first block then gets none, which is right
+   * for an unsliced list.
+   */
+  air?: number[]
   clipTop?: number
   clipBottom?: number
-  /**
-   * The original index of `blocks[0]` in the FULL array (`FitResult.firstIndex`).
-   * Rows whose height depends on a block's position among all blocks — the user
-   * turn's gap — must be decided from this, not from the sliced index.
-   */
+  /** The original index of `blocks[0]` in the FULL array (`FitResult.firstIndex`). */
   firstIndex?: number
   running?: boolean
   phase?: number
@@ -448,21 +450,37 @@ export function Stream({
   const marks = scanRails(blocks, running)
   return (
     <Box flexDirection="column">
-      {blocks.map((b, i) => (
-        <Box key={i} paddingX={1} width="100%">
-          <Line
-            b={b}
-            index={firstIndex + i}
-            clipTop={i === 0 ? clipTop : 0}
-            clipBottom={i === blocks.length - 1 ? clipBottom : 0}
-            phase={phase}
-            animateOpen={marks[i]!.active}
-            mark={marks[i]!}
-            think={think}
-            columns={columns}
-          />
-        </Box>
-      ))}
+      {blocks.map((b, i) => {
+        const gap = air?.[i] ?? (i > 0 ? airBefore(blocks[i - 1], b) : 0)
+        // At the top edge the budget may have cut INTO this block's air. Those
+        // rows are height-1 entries at the head of its measurement, so drawing
+        // fewer of them and passing the rest of the cut to the body is exactly
+        // what `headClip` assumed.
+        const hidden = i === 0 ? Math.min(gap, clipTop) : 0
+        const drawn = gap - hidden
+        return (
+          <Box key={i} flexDirection="column" width="100%">
+            {Array.from({ length: drawn }, (_, g) => (
+              // A space, not an empty Text: an empty Text measures zero height
+              // and would collapse a row the budget already reserved.
+              <Text key={`air${g}`}> </Text>
+            ))}
+            <Box paddingX={1} width="100%">
+              <Line
+                b={b}
+                index={firstIndex + i}
+                clipTop={i === 0 ? clipTop - hidden : 0}
+                clipBottom={i === blocks.length - 1 ? clipBottom : 0}
+                phase={phase}
+                animateOpen={marks[i]!.active}
+                mark={marks[i]!}
+                think={think}
+                columns={columns}
+              />
+            </Box>
+          </Box>
+        )
+      })}
     </Box>
   )
 }
@@ -482,7 +500,7 @@ export const BARE_CHROME_COLS = 4
 function blockLineRows(
   b: StreamBlock,
   columns?: number,
-  index = -1,
+  _index = -1,
   leading: Leading = STREAM_LEADING,
 ): number[] {
   switch (b.kind) {
@@ -503,12 +521,11 @@ function blockLineRows(
       return annotate(src, w, blockLeading).map((l) => lineRows(lineWidthText(l), w))
     }
     case 'user': {
-      // One row per source line, right-aligned with the `❯ ` marker and padding,
-      // plus the blank rows that separate this turn from the previous answer.
+      // One row per source line, right-aligned with the `❯ ` marker and padding.
+      // The air above the turn is charged by `fitStream` (rhythm.ts), so it is
+      // not part of this block's own height.
       const w = columns ? columns - BARE_CHROME_COLS : undefined
-      const gap = Array.from({ length: index > 0 ? USER_GAP : 0 }, () => 1)
-      const body = b.text.split('\n').map((line) => lineRows(`❯  ${line} `, w))
-      return [...gap, ...body]
+      return b.text.split('\n').map((line) => lineRows(`❯  ${line} `, w))
     }
     default: {
       // Unknown kinds take no rows and must not throw: the feed can be newer
@@ -668,18 +685,19 @@ function rowSample(b: StreamBlock): string {
 
 export interface FitResult {
   blocks: StreamBlock[]
+  /**
+   * Blank rows to draw ABOVE each visible block (same order as `blocks`).
+   *
+   * Computed by `fitStream` from the full list and sliced with the window: the
+   * old renderer derived the turn gap from a block's index in the SLICED array,
+   * so scrolling a user line to the top made it look like the first block and
+   * lost the two rows the budget had charged. Passing the numbers removes the
+   * guess. The first entry may be partly consumed by `clipTop`.
+   */
+  air: number[]
   clipTop: number
   clipBottom: number
-  /**
-   * The ORIGINAL index of `blocks[0]` — the window's start in the full array.
-   *
-   * The renderer needs it because some rows depend on a block's position among ALL
-   * blocks, not among the visible ones: a user turn carries USER_GAP blank rows above
-   * it unless it is the very first block. `blocks` is already SLICED, so its own
-   * indices restart at 0 and a user turn scrolled to the top would look like the first
-   * block and lose two rows the budget had charged for it — the spacing lurched as the
-   * window moved. This lets the renderer ask the position the MEASUREMENT used.
-   */
+  /** The ORIGINAL index of `blocks[0]`, for callers that need full-list position. */
   firstIndex: number
   /**
    * The largest useful offset: rows of content beyond the window. The renderer
@@ -708,8 +726,16 @@ export function fitStream(
 ): FitResult {
   const n = blocks.length
   if (n === 0 || budget <= 0)
-    return { blocks: [], clipTop: 0, clipBottom: 0, firstIndex: 0, maxScroll: 0 }
-  const lineHeights = blocks.map((b, i) => blockRowHeights(b, i, columns, ctx, leading))
+    return { blocks: [], air: [], clipTop: 0, clipBottom: 0, firstIndex: 0, maxScroll: 0 }
+  // Air belongs to the block BELOW it and is measured here — from the full
+  // list, before slicing — so the renderer never has to guess from an index and
+  // the scroll window can neither invent nor lose a turn break.
+  const air = blocks.map((b, i) => airBefore(blocks[i - 1], b))
+  const lineHeights = blocks.map((b, i) => {
+    const own = blockRowHeights(b, i, columns, ctx, leading)
+    const gap = air[i] ?? 0
+    return gap > 0 ? [...Array.from({ length: gap }, () => 1), ...own] : own
+  })
   const heights = lineHeights.map((ls) => ls.reduce((a, c) => a + c, 0))
   const total = heights.reduce((a, b) => a + b, 0)
   const maxScroll = Math.max(0, total - budget)
@@ -747,5 +773,12 @@ export function fitStream(
     }
   }
 
-  return { blocks: blocks.slice(start, end + 1), clipTop, clipBottom, firstIndex: start, maxScroll }
+  return {
+    blocks: blocks.slice(start, end + 1),
+    air: air.slice(start, end + 1),
+    clipTop,
+    clipBottom,
+    firstIndex: start,
+    maxScroll,
+  }
 }

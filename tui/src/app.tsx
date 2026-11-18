@@ -636,6 +636,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
   const sourceBlocks = live ? [...state.blocks, live] : state.blocks
   const {
     blocks: visibleBlocks,
+    air,
     clipTop,
     clipBottom,
     firstIndex,
@@ -652,6 +653,7 @@ export function App({ feed: feedProp, onQuit }: { feed?: Feed; onQuit?: () => vo
     state.blocks.length > 0 ? (
       <Stream
         blocks={visibleBlocks}
+        air={air}
         clipTop={clipTop}
         clipBottom={clipBottom}
         firstIndex={firstIndex}
