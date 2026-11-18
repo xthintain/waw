@@ -26,6 +26,11 @@ const NEAR_BOTTOM_PX = 72
  * the way until the wheel/trackpad goes quiet restores full-rate scrolling.
  */
 const JUMP_IDLE_MS = 280
+/**
+ * How long a queued follow frame may go unexecuted before it is treated as
+ * dropped (occluded webview) and replaced. Normal frames run in ~16ms.
+ */
+const RAF_STALE_MS = 250
 
 function distanceFromBottom(el: HTMLElement): number {
   return el.scrollHeight - el.scrollTop - el.clientHeight
@@ -62,6 +67,8 @@ export function useStickToBottom(
   const ignoreScrollRef = useRef(false)
   const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const scrollRafRef = useRef<number | null>(null)
+  const rafScheduledAtRef = useRef(0)
+  const rafWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const contentKey = deps[0]
   const [showJump, setShowJump] = useState(false)
 
@@ -104,14 +111,53 @@ export function useStickToBottom(
    * MutationObserver want to follow at the same instant; without coalescing
    * each forced `scrollHeight` layout ran twice per frame — twice the reflow
    * cost in a software-painted webview, for the same position.
+   *
+   * A frame that never runs must not own the follow. WebKitGTK suspends
+   * animation frames for an occluded window (the user switched workspace or
+   * another window covers WAW), and a callback dropped that way leaves the id
+   * pending forever — every later follow call would see a pending frame and
+   * return, so the transcript stopped following for the rest of the session.
+   * Normal bursts are still settled within one frame; a frame older than
+   * RAF_STALE_MS is treated as dropped and replaced.
    */
+  const clearWatchdog = useCallback(() => {
+    if (rafWatchdogRef.current == null) return
+    clearTimeout(rafWatchdogRef.current)
+    rafWatchdogRef.current = null
+  }, [])
+
   const scrollToEnd = useCallback(() => {
-    if (scrollRafRef.current != null) return
+    if (scrollRafRef.current != null) {
+      if (performance.now() - rafScheduledAtRef.current < RAF_STALE_MS) return
+      cancelAnimationFrame(scrollRafRef.current)
+      scrollRafRef.current = null
+      // The frame is not coming. If the page counts as visible (WebKitGTK
+      // throttles frames for an occluded window without changing visibility),
+      // position now rather than waiting for a paint that may never come.
+      if (document.visibilityState === 'visible') {
+        doScrollToEnd()
+        return
+      }
+    }
+    rafScheduledAtRef.current = performance.now()
     scrollRafRef.current = requestAnimationFrame(() => {
       scrollRafRef.current = null
+      clearWatchdog()
       doScrollToEnd()
     })
-  }, [doScrollToEnd])
+    // Timers keep running when frames do not. One growth event while the
+    // window is hidden would otherwise leave the follow waiting forever.
+    clearWatchdog()
+    rafWatchdogRef.current = setTimeout(() => {
+      rafWatchdogRef.current = null
+      if (scrollRafRef.current == null) return
+      cancelAnimationFrame(scrollRafRef.current)
+      scrollRafRef.current = null
+      // The user may have scrolled away while the frame was stuck; a late
+      // catch-up must not pull them back down.
+      if (followRef.current) doScrollToEnd()
+    }, RAF_STALE_MS)
+  }, [doScrollToEnd, clearWatchdog])
 
   const jumpToBottom = useCallback(() => {
     userDetachedRef.current = false
@@ -187,10 +233,15 @@ export function useStickToBottom(
       typeof MutationObserver !== 'undefined' ? new MutationObserver(() => maybeFollow()) : null
     mo?.observe(el, { childList: true, subtree: true, characterData: true })
 
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') maybeFollow()
+    // Catch up WITHOUT a frame: the webview was hidden, so any frame queued
+    // while it was hidden may be the one that was dropped.
+    const catchUp = () => {
+      if (followRef.current) doScrollToEnd()
     }
-    const onFocus = () => maybeFollow()
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') catchUp()
+    }
+    const onFocus = () => catchUp()
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('focus', onFocus)
 
@@ -200,19 +251,20 @@ export function useStickToBottom(
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onFocus)
     }
-  }, [scrollToEnd, contentKey, resetKey])
+  }, [scrollToEnd, doScrollToEnd, contentKey, resetKey])
 
   // A pending timer must not outlive the transcript (session switch/unmount),
   // and neither may a pending follow frame.
   useEffect(
     () => () => {
       clearJumpTimer()
+      clearWatchdog()
       if (scrollRafRef.current != null) {
         cancelAnimationFrame(scrollRafRef.current)
         scrollRafRef.current = null
       }
     },
-    [clearJumpTimer],
+    [clearJumpTimer, clearWatchdog],
   )
 
   return { listRef, onScroll, showJump, jumpToBottom }
