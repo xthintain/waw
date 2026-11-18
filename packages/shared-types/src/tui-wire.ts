@@ -26,6 +26,12 @@ export type TuiFileEdit = {
   path: string
   added: number
   removed: number
+  /**
+   * The file was written, but its line delta could not be counted — a remote
+   * workspace's files are not on this machine, and a shell redirect has no
+   * patch to measure. `added`/`removed` are then meaningless, not zero.
+   */
+  unknown?: boolean
 }
 
 // ── 汇报面板（ui::report） ─────────────────────────────────────────────

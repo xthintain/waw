@@ -80,6 +80,12 @@
   color: var(--danger);
 }
 
+/* A file the run wrote but could not measure (remote workspace, shell
+   redirect): a dash, not +0 −0, so the card never claims "no lines changed". */
+.fc-unknown {
+  color: var(--faint, #8a929e);
+}
+
 .file-changes-meter,
 .file-change-meter {
   display: flex;

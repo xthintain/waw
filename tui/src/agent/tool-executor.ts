@@ -9,6 +9,7 @@ import {
   displayPathFor,
   type FileEditLedger,
 } from './file-edit-ledger.js'
+import { getRemoteWorkspace } from './session-workspace.js'
 import { matchShellGlob } from './shell-policy.js'
 import { getParallelBridge, isWriteTool } from './parallel-bridge.js'
 import { resolvePathAgainstRoots } from './tools/resolve-path.js'
@@ -268,6 +269,9 @@ export class ToolExecutor {
   ): number | null {
     if (!this.editLedger) return null
     if (PATCH_TOOLS.has(name)) return null
+    // A remote workspace's files are not on this machine: reading the same
+    // path locally finds nothing and the delta would read as a new file.
+    if (getRemoteWorkspace(ctx.sessionId)) return null
     if (!WRITE_PATH_TOOLS.has(name) && name !== 'shell::exec' && name !== 'shell::run_command') {
       return null
     }
@@ -296,6 +300,12 @@ export class ToolExecutor {
     }
     const raw = extractWrittenPath(name, args, ctx.workspaceRoot)
     if (!raw) return
+    // The write happened on the remote host; this process never saw the file.
+    // Record the path, but do not invent a line delta for it.
+    if (getRemoteWorkspace(ctx.sessionId)) {
+      ledger.recordUnknown(displayPathFor(ctx.workspaceRoot, raw))
+      return
+    }
     const resolved = resolvePathAgainstRoots(ctx.workspaceRoot, raw)
     if (!resolved.ok) return
     const after = countFileLines(resolved.path)

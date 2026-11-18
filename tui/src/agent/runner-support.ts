@@ -590,7 +590,12 @@ export async function* llmTurn(
         text: editNote,
         // The same rows in a form a structured client can draw: `text` is the
         // CLI's list, and parsing it back would re-break on paths with spaces.
-        files: ledger.entries().map(({ path, added, removed }) => ({ path, added, removed })),
+        files: ledger.entries().map(({ path, added, removed, unknown }) => ({
+          path,
+          added,
+          removed,
+          ...(unknown ? { unknown: true } : {}),
+        })),
       }
       blocks.push(meta)
       yield { type: 'block', block: meta }

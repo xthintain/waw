@@ -19,6 +19,15 @@ describe('parseEditNote', () => {
     expect(parseEditNote('已压缩 3 条历史')).toBeNull()
     expect(parseEditNote('改动文件：')).toBeNull()
   })
+
+  it('reads a path-only row as an unknown delta, not +0 -0', () => {
+    expect(parseEditNote('改动文件：\n  src/a.ts  +12 -3\n  switch-inventory/neigh90.txt')).toEqual(
+      [
+        { path: 'src/a.ts', added: 12, removed: 3 },
+        { path: 'switch-inventory/neigh90.txt', added: 0, removed: 0, unknown: true },
+      ],
+    )
+  })
 })
 
 describe('mergeChanges', () => {
@@ -40,6 +49,15 @@ describe('mergeChanges', () => {
       { path: 'c', added: 0, removed: 4 },
     ])
   })
+
+  it('stays unknown when either side of a path is unknown', () => {
+    expect(
+      mergeChanges(
+        [{ path: 'x', added: 0, removed: 0, unknown: true }],
+        [{ path: 'x', added: 4, removed: 1 }],
+      ),
+    ).toEqual([{ path: 'x', added: 0, removed: 0, unknown: true }])
+  })
 })
 
 describe('change totals and bars', () => {
@@ -49,7 +67,16 @@ describe('change totals and bars', () => {
   ]
 
   it('counts files and both sides of the delta', () => {
-    expect(changeTotals(rows)).toEqual({ files: 2, added: 30, removed: 20 })
+    expect(changeTotals(rows)).toEqual({ files: 2, added: 30, removed: 20, unknownFiles: 0 })
+  })
+
+  it('keeps uncounted rows out of the sums', () => {
+    const mixed = [
+      ...rows,
+      { path: 'remote/x.txt', added: 0, removed: 0, unknown: true },
+      { path: 'remote/y.txt', added: 0, removed: 0, unknown: true },
+    ]
+    expect(changeTotals(mixed)).toEqual({ files: 4, added: 30, removed: 20, unknownFiles: 2 })
   })
 
   it('scales every row against the largest change', () => {

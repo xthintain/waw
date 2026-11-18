@@ -109,6 +109,11 @@ export type FileChange = {
   path: string
   added: number
   removed: number
+  /**
+   * Written, but the line delta is not known (remote workspace, shell
+   * redirect). `added`/`removed` are placeholders, never a real +0 −0.
+   */
+  unknown?: boolean
 }
 
 export type ChatMessage = {

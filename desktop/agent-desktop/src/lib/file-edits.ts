@@ -23,9 +23,16 @@ export function parseEditNote(text: string): FileChange[] | null {
   if (!HEADER.test(lines[0]?.trim() ?? '')) return null
   const changes: FileChange[] = []
   for (const line of lines.slice(1)) {
-    const match = line.match(/^\s+(.+?)\s+\+(\d+)\s+-(\d+)\s*$/)
-    if (!match) continue
-    changes.push({ path: match[1]!, added: Number(match[2]), removed: Number(match[3]) })
+    if (!line.trim()) continue
+    const counted = line.match(/^\s+(.+?)\s+\+(\d+)\s+-(\d+)\s*$/)
+    if (counted) {
+      changes.push({ path: counted[1]!, added: Number(counted[2]), removed: Number(counted[3]) })
+      continue
+    }
+    // A row with no counts: the host wrote the file but could not measure it
+    // (remote workspace / shell redirect). Path-only, not "+0 -0".
+    const bare = line.match(/^\s+(.+?)\s*$/)
+    if (bare) changes.push({ path: bare[1]!, added: 0, removed: 0, unknown: true })
   }
   return changes.length > 0 ? changes : null
 }
@@ -43,10 +50,12 @@ export function mergeChanges(
       continue
     }
     const prev = merged[index]!
+    const unknown = Boolean(prev.unknown || change.unknown)
     merged[index] = {
       path: prev.path,
-      added: prev.added + change.added,
-      removed: prev.removed + change.removed,
+      added: unknown ? 0 : prev.added + change.added,
+      removed: unknown ? 0 : prev.removed + change.removed,
+      ...(unknown ? { unknown: true } : {}),
     }
   }
   return merged
@@ -56,16 +65,22 @@ export type FileChangeTotals = {
   files: number
   added: number
   removed: number
+  /** Rows whose delta is unknown; the sums above cover only the known ones. */
+  unknownFiles: number
 }
 
 export function changeTotals(changes: FileChange[]): FileChangeTotals {
   return changes.reduce(
-    (total, change) => ({
-      files: total.files + 1,
-      added: total.added + change.added,
-      removed: total.removed + change.removed,
-    }),
-    { files: 0, added: 0, removed: 0 },
+    (total, change) =>
+      change.unknown
+        ? { ...total, files: total.files + 1, unknownFiles: total.unknownFiles + 1 }
+        : {
+            ...total,
+            files: total.files + 1,
+            added: total.added + change.added,
+            removed: total.removed + change.removed,
+          },
+    { files: 0, added: 0, removed: 0, unknownFiles: 0 },
   )
 }
 

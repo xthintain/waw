@@ -21,6 +21,33 @@ describe('FileEditLedger', () => {
   it('returns null when empty', () => {
     expect(new FileEditLedger().formatMeta()).toBeNull()
   })
+
+  it('lists an unknown-delta write without inventing +0 -0', () => {
+    const ledger = new FileEditLedger()
+    ledger.record('src/a.ts', 12, 3)
+    ledger.recordUnknown('switch-inventory/neigh90.txt')
+    expect(ledger.formatMeta()).toBe(
+      ['改动文件：', '  src/a.ts  +12 -3', '  switch-inventory/neigh90.txt'].join('\n'),
+    )
+    expect(ledger.entries()).toEqual([
+      { path: 'src/a.ts', added: 12, removed: 3, updatedAt: expect.any(Number) },
+      {
+        path: 'switch-inventory/neigh90.txt',
+        added: 0,
+        removed: 0,
+        unknown: true,
+        updatedAt: expect.any(Number),
+      },
+    ])
+  })
+
+  it('keeps a path unknown once any of its writes was unmeasurable', () => {
+    const ledger = new FileEditLedger()
+    ledger.recordUnknown('x.sh')
+    ledger.record('x.sh', 5, 1)
+    expect(ledger.entries()[0]?.unknown).toBe(true)
+    expect(ledger.formatMeta()).toBe(['改动文件：', '  x.sh'].join('\n'))
+  })
 })
 
 describe('countPatchLineDelta', () => {

@@ -25,6 +25,11 @@ export function FileChangesCard({ changes }: { changes: FileChange[] }) {
   )
   const changed = totals.added + totals.removed
   const addedShare = changed > 0 ? (totals.added / changed) * 100 : 0
+  // Nothing counted at all: a +0 −0 would claim "no lines changed" when the
+  // truth is "this machine cannot measure the write" (remote workspace).
+  const noCounts = changed === 0 && totals.unknownFiles > 0
+  const statTitle =
+    totals.unknownFiles > 0 ? `${totals.unknownFiles} 个文件在远端修改，行数未统计` : undefined
 
   return (
     <section className="file-changes" aria-label="本轮改动文件">
@@ -43,9 +48,16 @@ export function FileChangesCard({ changes }: { changes: FileChange[] }) {
         <span className="file-changes-title">
           变更 <strong>{totals.files}</strong> 个文件
         </span>
-        <span className="file-changes-stat">
-          <span className="fc-plus">+{totals.added}</span>
-          <span className="fc-minus">−{totals.removed}</span>
+        <span className="file-changes-stat" title={statTitle}>
+          {noCounts ? (
+            <span className="fc-unknown">—</span>
+          ) : (
+            <>
+              <span className="fc-plus">+{totals.added}</span>
+              <span className="fc-minus">−{totals.removed}</span>
+              {totals.unknownFiles > 0 ? <span className="fc-unknown">?</span> : null}
+            </>
+          )}
         </span>
         <span className="file-changes-meter" aria-hidden>
           <i className="fc-bar-add" style={{ width: `${addedShare}%` }} />
@@ -68,7 +80,7 @@ function FileChangeRow({ change, max }: { change: FileChange; max: number }) {
   const bar = changeBar(change, max)
   const style = (share: number): CSSProperties => ({ width: `${(share * 100).toFixed(1)}%` })
   return (
-    <li className="file-change">
+    <li className="file-change" data-unknown={change.unknown ? '1' : undefined}>
       <UiSlot id="transcript.file-change">
         <span className="file-change-path" title={change.path}>
           {dir ? <span className="file-change-dir">{dir}</span> : null}
@@ -79,10 +91,16 @@ function FileChangeRow({ change, max }: { change: FileChange; max: number }) {
         <i className="fc-bar-add" style={style(bar.added)} />
         <i className="fc-bar-del" style={style(bar.removed)} />
       </span>
-      <span className="file-change-stat">
-        <span className="fc-plus">+{change.added}</span>
-        <span className="fc-minus">−{change.removed}</span>
-      </span>
+      {change.unknown ? (
+        <span className="file-change-stat" title="远端修改，行数未统计">
+          <span className="fc-unknown">—</span>
+        </span>
+      ) : (
+        <span className="file-change-stat">
+          <span className="fc-plus">+{change.added}</span>
+          <span className="fc-minus">−{change.removed}</span>
+        </span>
+      )}
     </li>
   )
 }

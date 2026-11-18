@@ -9,6 +9,12 @@ export interface FileEditDelta {
   path: string
   added: number
   removed: number
+  /**
+   * The file was written but the line delta is unknowable here: a remote
+   * workspace's files are not on this machine, and a shell redirect writes
+   * content this process never sees. The row must not read as +0 -0.
+   */
+  unknown?: boolean
   /** Last time this run wrote the file; parallel conflict checks use it. */
   updatedAt?: number
 }
@@ -26,6 +32,29 @@ export class FileEditLedger {
     }
     prev.added += added
     prev.removed += removed
+    prev.updatedAt = Date.now()
+  }
+
+  /**
+   * Remember that a path was written, without claiming a line delta.
+   *
+   * Once a path is unknown the run's total for it stays unknown: a later
+   * counted edit cannot recover the lines the earlier one wrote.
+   */
+  recordUnknown(displayPath: string): void {
+    const key = displayPath.replace(/\\/g, '/')
+    const prev = this.byPath.get(key)
+    if (!prev) {
+      this.byPath.set(key, {
+        path: key,
+        added: 0,
+        removed: 0,
+        unknown: true,
+        updatedAt: Date.now(),
+      })
+      return
+    }
+    prev.unknown = true
     prev.updatedAt = Date.now()
   }
 
@@ -56,13 +85,14 @@ export class FileEditLedger {
    *   改动文件：
    *     src/a.ts  +12 -3
    *     src/b.ts  +5 -0
+   *     remote/c.txt          ← written, delta unknown
    */
   formatMeta(): string | null {
     const rows = this.entries()
     if (rows.length === 0) return null
     const lines = ['改动文件：']
     for (const r of rows) {
-      lines.push(`  ${r.path}  +${r.added} -${r.removed}`)
+      lines.push(r.unknown ? `  ${r.path}` : `  ${r.path}  +${r.added} -${r.removed}`)
     }
     return lines.join('\n')
   }
