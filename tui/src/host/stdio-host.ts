@@ -11,6 +11,9 @@ function write(msg: HostOutbound): void {
   process.stdout.write(`${JSON.stringify(msg)}\n`)
 }
 
+// No `bdy` port here: this host does not create a bdy-core child (nothing in
+// the stdio protocol manages its lifetime), so `bdy::*` answers that the host is
+// unwired rather than starting a process nobody would stop.
 const session = createHostSession()
 session.subscribe((event) => write({ type: 'event', event }))
 

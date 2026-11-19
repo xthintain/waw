@@ -3,7 +3,7 @@ import type { AppConfig } from '../../config/index.js'
 import type { ShellPolicyInput } from '../shell-policy.js'
 import type { TaskRegistry } from '../task-registry.js'
 import { localRootFor } from '../session-workspace.js'
-import type { DesktopToolPorts } from './types.js'
+import type { BdyNetdiskPort, DesktopToolPorts } from './types.js'
 import type { AgentEvent } from '../../feed/events.js'
 import { createReportService } from '../../report/service.js'
 import { createSuggestService } from '../../suggest/service.js'
@@ -26,6 +26,8 @@ export function createDesktopToolPorts(input: {
    * register its tool at all — see `DesktopToolPorts.report`.
    */
   surfaces?: { report?: boolean; suggest?: boolean }
+  /** The host's bdy-core view, when it has one. See `DesktopToolPorts.bdy`. */
+  bdy?: BdyNetdiskPort
 }): DesktopToolPorts {
   const sessionId = input.sessionId ?? null
   let title = '新会话'
@@ -84,6 +86,7 @@ export function createDesktopToolPorts(input: {
     ...(input.tasks ? { tasks: input.tasks } : {}),
     ...(report ? { report } : {}),
     ...(suggest ? { suggest } : {}),
+    ...(input.bdy ? { bdy: input.bdy } : {}),
     models: {
       list: () => {
         const llm = input.config.llm

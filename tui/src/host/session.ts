@@ -22,6 +22,7 @@ import { EMPTY_MODULE_HANDLE } from '../plugin/loader.js'
 import { EMPTY_TOOL_HANDLE } from '../plugin/tool-handle.js'
 import { setSlashScanner } from '../plugin/slash-scan-bridge.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
+import type { BdyNetdiskPort } from '../agent/desktop-ports/types.js'
 import { existingDesktopPluginDirs } from './desktop-plugins.js'
 
 export type HostSession = {
@@ -59,10 +60,20 @@ export function loadDesktopConfig(env: NodeJS.ProcessEnv = process.env): AppConf
   return cfg
 }
 
-export function createHostSession(config?: AppConfig): HostSession {
+export function createHostSession(
+  config?: AppConfig,
+  ports: {
+    /**
+     * The host's bdy-core view. Passed in rather than built here because the
+     * child is created by the host entry — one child per host, shared by the
+     * netdisk tools, the timeline and the settings routes.
+     */
+    bdy?: BdyNetdiskPort
+  } = {},
+): HostSession {
   const cfg = config ?? loadDesktopConfig()
   // agent-desktop / http-host always uses the full desktop-native tool surface
-  const feed = kernelFeed(cfg, { mode: 'desktop' })
+  const feed = kernelFeed(cfg, { mode: 'desktop', ...(ports.bdy ? { bdy: ports.bdy } : {}) })
   let pluginControl: PluginControl | null = null
   let pluginsDispose: (() => void) | null = null
 

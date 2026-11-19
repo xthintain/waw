@@ -8,6 +8,7 @@ import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface, type ToolDisclosure } from './tool-surface.js'
 import { ToolExecutor } from './tool-executor.js'
 import { createDesktopToolPorts } from './desktop-ports/create.js'
+import type { BdyNetdiskPort } from './desktop-ports/types.js'
 import { registerDesktopBuiltinTools } from './tools/desktop/register.js'
 import { isOnDemandDesktopTool } from './tools/desktop/on-demand-policy.js'
 import { buildSystemPrompt } from './system-prompt.js'
@@ -319,6 +320,14 @@ export function createComposition(
      * surface later needs no change here or in the plugin.
      */
     present?: BundledPresent
+    /**
+     * The host's bdy-core view, for the `bdy::*` tools.
+     *
+     * Injected rather than built here: the kernel may not import `host/`, and the
+     * child's lifetime belongs to the host that also shuts it down. A host that
+     * passes nothing still gets the tools — they answer that they are unwired.
+     */
+    bdy?: BdyNetdiskPort
   } = {},
 ): KernelComposition {
   const registry = new ToolRegistry()
@@ -747,6 +756,7 @@ export function createComposition(
     ...(opts.runtime?.onEvent ? { onEvent: opts.runtime.onEvent } : {}),
     ...(tasks ? { tasks } : {}),
     ...(mode === 'desktop' ? {} : { surfaces: { report: false, suggest: false } }),
+    ...(opts.bdy ? { bdy: opts.bdy } : {}),
   })
   registerDesktopBuiltinTools(registry, ports, surface)
 

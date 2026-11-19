@@ -6,6 +6,75 @@ import type { ReportService } from '../../report/service.js'
 import type { SuggestService } from '../../suggest/service.js'
 
 /**
+ * The netdisk half of `bdy-core`, as the `bdy::*` tools need it.
+ *
+ * Declared HERE, in the agent layer, and implemented by the host: the kernel may
+ * not import `host/`, and the child process's lifetime belongs to whoever also
+ * shuts it down. One child per host serves the tools, the timeline and the
+ * settings panel, so the port is a view of that child rather than a client that
+ * can be created on its own.
+ *
+ * Absent means "this host has no bdy-core": the tools then say so, which is a
+ * different fact from a binary that was not built or a netdisk login that has
+ * expired. The tools stay registered either way — a name that disappears from
+ * the catalogue teaches the model the capability does not exist.
+ */
+export interface BdyNetdiskPort {
+  /** Is the bdy-core child resolvable (built) on this machine? */
+  available(): boolean
+  /** Why not, in words the user can act on. */
+  unavailableReason(): string
+  ls(input: { path?: string; space?: BdySpace }): Promise<BdyNetdiskListing>
+  search(input: { key: string; path?: string; space?: BdySpace }): Promise<BdyNetdiskListing>
+  mkdir(input: { path: string; parents?: boolean; space?: BdySpace }): Promise<BdyNetdiskMkdir>
+  rm(input: { path?: string; paths?: string[]; space?: BdySpace }): Promise<BdyNetdiskRemoved>
+  cp(input: BdyNetdiskTransfer): Promise<BdyNetdiskTransferResult>
+  mv(input: BdyNetdiskTransfer): Promise<BdyNetdiskTransferResult>
+}
+
+/** `cmd` = the app sandbox root, `home` = the whole drive. Resolved by bdy-core. */
+export type BdySpace = 'cmd' | 'home'
+
+/** One remote entry, exactly as bdy-core reports it. */
+export interface BdyNetdiskEntry {
+  path: string
+  name: string
+  size: number
+  isDir: boolean
+  /** Unix seconds, when bdy-core reported one. */
+  mtime?: number
+  md5?: string
+}
+
+export interface BdyNetdiskListing {
+  path: string
+  entries: BdyNetdiskEntry[]
+  key?: string
+}
+
+export interface BdyNetdiskMkdir {
+  created: string
+}
+
+export interface BdyNetdiskRemoved {
+  deleted: string[]
+}
+
+export interface BdyNetdiskTransfer {
+  from: string
+  to: string
+  space?: BdySpace
+}
+
+export interface BdyNetdiskTransferResult {
+  from: string
+  to: string
+  opera: 'copy' | 'move'
+  destDir: string
+  newName: string
+}
+
+/**
  * The builtin tool pack's host ports.
  *
  * Used by BOTH hosts — the desktop (agent-desktop / http-host) and the CLI. The
@@ -82,4 +151,14 @@ export type DesktopToolPorts = {
    * webview reload through the host snapshot.
    */
   suggest?: SuggestService
+  /**
+   * The netdisk commands, when this host owns a bdy-core child.
+   *
+   * UNLIKE `report` / `suggest`, absence does NOT remove the tools: `bdy::*` is
+   * part of the catalogue either way, and a call without a port says the host is
+   * not wired. Removing the names would make the tool set depend on whether a Go
+   * binary had been built, which is not something the model should have to
+   * discover.
+   */
+  bdy?: BdyNetdiskPort
 }

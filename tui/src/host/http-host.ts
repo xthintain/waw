@@ -119,6 +119,7 @@ import { handleTreeRoutes } from './bdy/bdy-routes.js'
 import { handleNetdiskRoutes } from './bdy/bdy-netdisk-routes.js'
 import { TimelineService } from './bdy/bdy-timeline.js'
 import { BdyService } from './bdy/bdy-service.js'
+import { bdyNetdiskPort } from './bdy/bdy-netdisk-port.js'
 import { bdyCoreFor } from './bdy/bdy-core.js'
 import type { TaskRegistry } from '../agent/task-registry.js'
 import type { Scheduler } from '../agent/scheduler.js'
@@ -158,14 +159,17 @@ const workspaceRoot = hostConfig.workspaceRoot
 /** Identifies this process. A desktop event stream from an older process will not match. */
 const INSTANCE = `${process.pid}-${Date.now()}`
 
-const session = createHostSession()
 /**
- * One bdy-core child serves both the project timeline and the netdisk login:
- * the Go side serialises calls process-wide, so a second child would only add
- * a second lock (and a second copy of the credential file's in-memory state).
+ * One bdy-core child serves the project timeline, the netdisk login AND the
+ * `bdy::*` tools: the Go side serialises calls process-wide, so a second child
+ * would only add a second lock (and a second copy of the credential file's
+ * in-memory state).
+ *
+ * Created BEFORE the session, because the session hands the kernel a view of it.
  */
 const bdyCore = bdyCoreFor(configDir)
 const bdyService = new BdyService(bdyCore)
+const session = createHostSession(undefined, { bdy: bdyNetdiskPort(bdyService) })
 /**
  * Project timeline: snapshots of a project's files paired with the
  * conversation they were taken from. It drives `native/bdy-core` through a

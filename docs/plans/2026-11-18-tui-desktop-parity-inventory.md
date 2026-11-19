@@ -72,7 +72,7 @@
 | 定时任务                                     | △ 内存态                           | ✅ 持久化                                   | `plugins/scheduler/index.ts:84-106`                           |
 | 远端 agent 控制面                            | ❌                                 | ✅                                          | 桌面注册 `misc::remote_agent_daemon`；host `/remote/agents/*` |
 | 远端工作区（SSH 执行）                       | ❌                                 | ✅                                          | `agent/remote/*`；host `/ssh/*`                               |
-| 工程树 / 网盘                                | ❌                                 | △ host 完整，模型工具是空壳                 | `host/bdy/*` 可用；`bdy::*` 返回 unsupported                  |
+| 工程树 / 网盘                                | ❌                                 | ✅ host 与工具均已接线                      | 已修：`bdy::*` 经 `BdyNetdiskPort` 走同一 bdy-core 子进程     |
 | 沙箱（e2b / envd）                           | ❌                                 | △ `sandbox::envd` 可用，`sandbox::e2b` 空壳 | `tools/desktop/sandbox-bdy.ts`                                |
 | 浏览器自动化（browser_use）                  | ❌                                 | ✅                                          | 依赖本机 browser-use CLI                                      |
 | 代码智能（codemap / syntax）                 | ❌                                 | △ map 可用，syntax 只接 tree-sitter         | `tools/desktop/code.ts`                                       |
@@ -214,14 +214,14 @@ workflow 图编辑/删除、spec 写操作、task 创建、provider 目录编辑
 
 ### 6.4 桌面独有工具里的空壳（同步前必须先定性）
 
-| 工具                      | 现状                                                             | 证据                                                                     |
-| ------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `sandbox::e2b`            | 声明了，执行恒返回 unsupported（即使有 `E2B_API_KEY`）           | `tui/src/agent/tools/desktop/sandbox-bdy.ts:243-251`                     |
-| `bdy::*`（6 个）          | 检测到 `bdy-core/bdy` 后仍返回"desktop 未接线 bdy-core JSON-RPC" | `sandbox-bdy.ts:268-286`                                                 |
-| `workspace::read_image`   | 无 OCR 后端，恒返回错误对象；远端适配器同样                      | `tools/desktop/workspace.ts:132-143`、`agent/remote/adapters.ts:262-269` |
-| `code::syntax`            | 只接了进程内 tree-sitter/Lua；LSP/编译器回退未接                 | `tools/desktop/code.ts:145-168`                                          |
-| `cmd::subagent` 后台模式  | 不自动唤醒父会话，只能轮询 status/wait                           | `tui/src/plugins/subagent/tool.ts:227-257`                               |
-| `session::search_context` | 接受 `includeArchived` 但恒报 `archived:false`、不过滤归档       | `tools/desktop/session.ts:131-134,240-243`                               |
+| 工具                      | 现状                                                                                    | 证据                                                                     |
+| ------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `sandbox::e2b`            | 声明了，执行恒返回 unsupported（即使有 `E2B_API_KEY`）                                  | `tui/src/agent/tools/desktop/sandbox-bdy.ts:243-251`                     |
+| ~~`bdy::*`（6 个）~~      | **已修**：经 `BdyNetdiskPort` 调用 bdy-core，三种降级（未接线 / 未构建 / 未登录）分开报 | `tools/desktop/bdy.ts`、`host/bdy/bdy-netdisk-port.ts`                   |
+| `workspace::read_image`   | 无 OCR 后端，恒返回错误对象；远端适配器同样                                             | `tools/desktop/workspace.ts:132-143`、`agent/remote/adapters.ts:262-269` |
+| `code::syntax`            | 只接了进程内 tree-sitter/Lua；LSP/编译器回退未接                                        | `tools/desktop/code.ts:145-168`                                          |
+| `cmd::subagent` 后台模式  | 不自动唤醒父会话，只能轮询 status/wait                                                  | `tui/src/plugins/subagent/tool.ts:227-257`                               |
+| `session::search_context` | 接受 `includeArchived` 但恒报 `archived:false`、不过滤归档                              | `tools/desktop/session.ts:131-134,240-243`                               |
 
 另有两条非工具差异：`gemini_native` 只有类型没有 wire 适配器（`packages/llm-compat/src/wire/index.ts:10-16`）；
 CLI 的 `toolBlacklist` 配置**不生效**——只有 desktop 把黑名单传给 executor（`composition.ts:450-455`）。
@@ -264,14 +264,14 @@ CLI 的 `toolBlacklist` 配置**不生效**——只有 desktop 把黑名单传�
 
 按 §6.4 / §6.5 的优先级：
 
-| 项            | 内容                                                                                                                | 估算   |
-| ------------- | ------------------------------------------------------------------------------------------------------------------- | ------ |
-| bdy 工具接线  | `bdy::*` 走 host 已有的 `bdy-core` JSON-RPC 服务，而不是恒 unsupported                                              | 3–5 天 |
-| OCR           | 移植 `desktop/backend/modules/ocr` 到 `tui/src`（OCR_* 配置 + 附件 enrichment + read_image）                        | 1 周   |
-| Git 信息      | 新增 `git-info` 服务（分支/脏状态/最近提交），供提示与 UI                                                           | 2 天   |
-| E2B           | 移植 connector + 历史库；无 key 时保持诚实的 unsupported                                                            | 3–5 天 |
-| 远端          | 补 enrollment token 与目标库；传输仍走 HTTP 长轮询                                                                  | 3 天   |
-| host 缺口路由 | `providerModels`、`panelSettings`、`addPlugin(draft)`、`parallelAll`、goal 读、task 创建、workflow 图 CRUD、spec 写 | 1 周   |
+| 项               | 内容                                                                                                                | 估算   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------- | ------ |
+| ~~bdy 工具接线~~ | **已完成**：`bdy::*` 走 host 已有的 `bdy-core` JSON-RPC 服务（`scope: host`，不参与 workspace 路由）                | 完成   |
+| OCR              | 移植 `desktop/backend/modules/ocr` 到 `tui/src`（OCR_* 配置 + 附件 enrichment + read_image）                        | 1 周   |
+| Git 信息         | 新增 `git-info` 服务（分支/脏状态/最近提交），供提示与 UI                                                           | 2 天   |
+| E2B              | 移植 connector + 历史库；无 key 时保持诚实的 unsupported                                                            | 3–5 天 |
+| 远端             | 补 enrollment token 与目标库；传输仍走 HTTP 长轮询                                                                  | 3 天   |
+| host 缺口路由    | `providerModels`、`panelSettings`、`addPlugin(draft)`、`parallelAll`、goal 读、task 创建、workflow 图 CRUD、spec 写 | 1 周   |
 
 ### 方案 C：抽出 `packages/agent-kernel`（2–3 周）
 

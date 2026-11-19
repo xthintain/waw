@@ -50,6 +50,7 @@ import { resolveLlm, type LlmProvider } from '../agent/llm.js'
 import { configureGuidanceStore } from '../agent/tool-guidance-store.js'
 import { readProviders } from '../config/provider-choices.js'
 import type { CompositionMode, RuntimeConfig } from '../agent/composition.js'
+import type { BdyNetdiskPort } from '../agent/desktop-ports/types.js'
 import { resolvePathAgainstRoots } from '../agent/tools/resolve-path.js'
 import type { PresentRequestWire } from '../plugin/present-contract.js'
 import { ensureBuiltinSkillBooks } from '../plugin-hub/skill-book/seed.js'
@@ -61,7 +62,17 @@ import { boundRootFor, localRootFor } from '../agent/session-workspace.js'
  * "a run owns the history right now".
  */
 export type { CompactOutcome, RunOptions, ResumeOutcome, RegenerateOutcome, Feed } from './types.js'
-export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } = {}): Feed {
+export function kernelFeed(
+  config?: AppConfig,
+  opts: {
+    mode?: CompositionMode
+    /**
+     * The host's bdy-core view. Forwarded to the composition untouched; the feed
+     * has no opinion about it, and the CLI passes nothing (it has no child).
+     */
+    bdy?: BdyNetdiskPort
+  } = {},
+): Feed {
   const cfg = config ?? loadConfig()
   // The user's edits to built-in tool notes live beside the config, and must be
   // in memory before the first definition is serialized — both the CLI and the
@@ -474,6 +485,7 @@ export function kernelFeed(config?: AppConfig, opts: { mode?: CompositionMode } 
   const kernel = createComposition(cfg, {
     mode: opts.mode ?? 'cli',
     reasoningEffort: () => effort,
+    ...(opts.bdy ? { bdy: opts.bdy } : {}),
     // The status is passed through VERBATIM — no translating `idle` into `boot`.
     // The row is what the registry draws, and the lifecycle word is only read by
     // mounted-UI consumers, so an idle server is reported as idle rather than

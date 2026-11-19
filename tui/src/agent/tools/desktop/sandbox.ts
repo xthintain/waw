@@ -20,86 +20,7 @@ const E2B_ACTIONS = [
   'connect_from_history',
 ] as const
 
-const SPACE = {
-  type: 'string' as const,
-  description:
-    'cmd=应用沙箱 /apps/baiduyunStorage（默认，对齐 bdy cmd）；home=整盘（对齐 bdy home）',
-  enum: ['cmd', 'home'],
-}
-
-const BDY_TOOLS: Array<{
-  name: string
-  description: string
-  usage: string
-  properties: Record<string, unknown>
-  required?: string[]
-}> = [
-  {
-    name: 'bdy::ls',
-    description: '列出百度网盘目录。默认 cmd 空间（/apps/baiduyunStorage）；相对路径相对该根。',
-    usage: '列网盘目录。默认 /apps/baiduyunStorage；整盘用 space=home。',
-    properties: {
-      path: { type: 'string', description: '目录路径，缺省为空间根' },
-      space: SPACE,
-    },
-  },
-  {
-    name: 'bdy::search',
-    description: '按文件名关键字搜索百度网盘（远程 search，递归）。默认 cmd 空间。',
-    usage: '网盘文件名搜索；key 必填，path 为起始目录。',
-    properties: {
-      key: { type: 'string', description: '搜索关键字' },
-      path: { type: 'string', description: '搜索起始目录，缺省为空间根' },
-      space: SPACE,
-    },
-    required: ['key'],
-  },
-  {
-    name: 'bdy::mkdir',
-    description: '在百度网盘创建目录（默认 -p 创建父目录）。对齐 bdy cmd mkdir。',
-    usage: '创建网盘目录；默认递归创建父目录。',
-    properties: {
-      path: { type: 'string', description: '要创建的远程目录' },
-      parents: { type: 'boolean', description: '是否创建父目录，默认 true' },
-      space: SPACE,
-    },
-    required: ['path'],
-  },
-  {
-    name: 'bdy::rm',
-    description: '删除百度网盘文件或目录。对齐 bdy cmd rm/delete（filemanager delete）。',
-    usage: '删除网盘路径；给 path 或 paths。不可恢复，路径必须明确。',
-    properties: {
-      path: { type: 'string', description: '单个路径' },
-      paths: { type: 'array', items: { type: 'string' }, description: '多个路径' },
-      space: SPACE,
-    },
-  },
-  {
-    name: 'bdy::cp',
-    description: '复制百度网盘文件/目录（filemanager copy）。to 以 / 结尾视为目标目录。',
-    usage: '复制网盘对象；to 以 / 结尾则放到该目录并保留原名。',
-    properties: {
-      from: { type: 'string', description: '源路径' },
-      to: { type: 'string', description: '目标路径或目录（目录请以 / 结尾）' },
-      space: SPACE,
-    },
-    required: ['from', 'to'],
-  },
-  {
-    name: 'bdy::mv',
-    description: '移动/重命名百度网盘文件/目录（filemanager move）。to 以 / 结尾视为目标目录。',
-    usage: '移动或重命名网盘对象；to 以 / 结尾则移入该目录。',
-    properties: {
-      from: { type: 'string', description: '源路径' },
-      to: { type: 'string', description: '目标路径或目录（目录请以 / 结尾）' },
-      space: SPACE,
-    },
-    required: ['from', 'to'],
-  },
-]
-
-export function registerDesktopSandboxBdyTools(registry: ToolRegistry, root: DesktopRoot): void {
+export function registerDesktopSandboxTools(registry: ToolRegistry, root: DesktopRoot): void {
   const resolveRoot = (sessionId?: string | null) => resolveDesktopRoot(root, sessionId)
 
   registry.upsert(
@@ -250,40 +171,4 @@ export function registerDesktopSandboxBdyTools(registry: ToolRegistry, root: Des
       )
     },
   )
-
-  for (const def of BDY_TOOLS) {
-    registry.upsert(
-      {
-        name: def.name,
-        description: def.description,
-        inputSchema: {
-          type: 'object',
-          properties: def.properties,
-          ...(def.required ? { required: def.required } : {}),
-        },
-        usage: def.usage,
-        source: 'builtin',
-        category: 'bdy',
-      },
-      async (_args, ctx) => {
-        const probeCommand =
-          process.platform === 'win32'
-            ? 'Get-Command bdy-core,bdy -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source'
-            : 'command -v bdy-core || command -v bdy || true'
-        const probe = await runShell({
-          command: probeCommand,
-          cwd: resolveRoot(ctx.sessionId),
-          signal: ctx.signal,
-          timeoutMs: 5_000,
-        })
-        if (!probe.stdout.trim()) {
-          return textResult(`${def.name}：未找到 bdy-core/bdy 二进制。`, true)
-        }
-        return unsupported(
-          def.name,
-          `检测到 ${probe.stdout.trim()}，但 desktop 未接线 bdy-core JSON-RPC。请用 web 端网盘工具。`,
-        )
-      },
-    )
-  }
 }

@@ -3,6 +3,14 @@
 // mounts Git history and can `git init` a fresh folder, so ordinary local
 // projects never trigger it. Snapshots/list/restore work on a plain `.bdynd`.
 import type { BdyCore } from './bdy-core.js'
+import type {
+  BdyNetdiskListing,
+  BdyNetdiskMkdir,
+  BdyNetdiskRemoved,
+  BdyNetdiskTransfer,
+  BdyNetdiskTransferResult,
+  BdySpace as BdyNetdiskSpace,
+} from '../../agent/desktop-ports/types.js'
 
 export type BdyNode = {
   commitId: string
@@ -173,6 +181,9 @@ const RECOVER_TIMEOUT_MS = 2 * 60_000
 // Baidu's endpoint is on the far side of the network; Go has no client timeout,
 // so this budget is also the point where the child gets recycled.
 const NETDISK_READ_TIMEOUT_MS = 20_000
+// A mkdir/rm/cp/mv round trip waits on Baidu's API, not on us; 60s is the same
+// budget the web tool uses. Bounded, because the child also serves the timeline.
+const NETDISK_MUTATE_TIMEOUT_MS = 60_000
 const NETDISK_AUTH_TIMEOUT_MS = 30_000
 const NETDISK_PROJECTS_TIMEOUT_MS = 30_000
 const NETDISK_BIND_TIMEOUT_MS = 60_000
@@ -346,6 +357,79 @@ export class BdyService {
     )
   }
 
+  // ---- netdisk commands (the `bdy::*` tools) -------------------------------
+  //
+  // These share the child with the timeline and the settings routes, and that
+  // child serves one request at a time. A 20s read budget therefore also delays a
+  // concurrent `tree.snapshot` — which is why reads stay short and mutations are
+  // the only long ones. NONE of them recycles the child on timeout: the timeline's
+  // restore path is explicitly unsafe to interrupt, and a tool call is not a
+  // reason to kill a snapshot in flight.
+  //
+  // `space` / path semantics live in Go (`netdisk_cmd.go`): a relative path is
+  // resolved against the space root there. Rewriting paths here would be a second
+  // implementation of the one rule that decides where a delete lands.
+
+  async netdiskLs(params: { path?: string; space?: BdyNetdiskSpace }): Promise<BdyNetdiskListing> {
+    return this.core.call<BdyNetdiskListing>(
+      'netdisk.ls',
+      compact({ space: params.space, path: params.path }),
+      { timeoutMs: NETDISK_READ_TIMEOUT_MS },
+    )
+  }
+
+  async netdiskSearch(params: {
+    key: string
+    path?: string
+    space?: BdyNetdiskSpace
+  }): Promise<BdyNetdiskListing> {
+    return this.core.call<BdyNetdiskListing>(
+      'netdisk.search',
+      compact({ space: params.space, path: params.path, key: params.key }),
+      { timeoutMs: NETDISK_READ_TIMEOUT_MS },
+    )
+  }
+
+  async netdiskMkdir(params: {
+    path: string
+    parents?: boolean
+    space?: BdyNetdiskSpace
+  }): Promise<BdyNetdiskMkdir> {
+    return this.core.call<BdyNetdiskMkdir>(
+      'netdisk.mkdir',
+      compact({ space: params.space, path: params.path, parents: params.parents }),
+      { timeoutMs: NETDISK_MUTATE_TIMEOUT_MS },
+    )
+  }
+
+  async netdiskRm(params: {
+    path?: string
+    paths?: string[]
+    space?: BdyNetdiskSpace
+  }): Promise<BdyNetdiskRemoved> {
+    return this.core.call<BdyNetdiskRemoved>(
+      'netdisk.rm',
+      compact({ space: params.space, path: params.path, paths: params.paths }),
+      { timeoutMs: NETDISK_MUTATE_TIMEOUT_MS },
+    )
+  }
+
+  async netdiskCp(params: BdyNetdiskTransfer): Promise<BdyNetdiskTransferResult> {
+    return this.core.call<BdyNetdiskTransferResult>(
+      'netdisk.cp',
+      compact({ space: params.space, from: params.from, to: params.to }),
+      { timeoutMs: NETDISK_MUTATE_TIMEOUT_MS },
+    )
+  }
+
+  async netdiskMv(params: BdyNetdiskTransfer): Promise<BdyNetdiskTransferResult> {
+    return this.core.call<BdyNetdiskTransferResult>(
+      'netdisk.mv',
+      compact({ space: params.space, from: params.from, to: params.to }),
+      { timeoutMs: NETDISK_MUTATE_TIMEOUT_MS },
+    )
+  }
+
   async restoreRecover(root: string): Promise<BdyRestorePhase> {
     const result = await this.core.call<{ phase?: string }>(
       'tree.restore.recover',
@@ -358,4 +442,19 @@ export class BdyService {
     }
     return 'none'
   }
+}
+
+/**
+ * Drop keys whose value is `undefined` / `null`.
+ *
+ * bdy-core reads its params through `omitempty`, so an explicit `"path": null`
+ * would fail to unmarshal into a string rather than mean "not given".
+ */
+function compact(input: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(input)) {
+    if (value === undefined || value === null) continue
+    out[key] = value
+  }
+  return out
 }

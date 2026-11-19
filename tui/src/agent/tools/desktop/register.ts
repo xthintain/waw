@@ -11,7 +11,8 @@ import { registerDesktopWorkspaceTools } from './workspace.js'
 import { registerDesktopSessionTools } from './session.js'
 import { registerDesktopPluginTools } from './plugin.js'
 import { registerDesktopSkillTools } from './skill.js'
-import { registerDesktopSandboxBdyTools } from './sandbox-bdy.js'
+import { registerDesktopSandboxTools } from './sandbox.js'
+import { registerDesktopBdyTools } from './bdy.js'
 import { registerDesktopBrowserUiLlmTools } from './browser-ui-llm.js'
 import { registerDesktopReportTools } from './report.js'
 import { registerDesktopSuggestTools } from './suggest.js'
@@ -42,7 +43,10 @@ export function registerDesktopBuiltinTools(
   // `workflow::*` is registered by the bundled `workflow` plugin (loaded before
   // this function runs), not here: the graph engine is a mechanism with its own
   // switch, not a desktop tool family.
-  registerDesktopSandboxBdyTools(registry, (sessionId) => ports.rootFor(sessionId))
+  registerDesktopSandboxTools(registry, (sessionId) => ports.rootFor(sessionId))
+  // The netdisk tools answer honestly without a port (`bdy::*` stays in the
+  // catalogue); only a host that owns a bdy-core child can actually run them.
+  registerDesktopBdyTools(registry, ports.bdy)
   registerDesktopBrowserUiLlmTools(registry, ports)
   // The two drawable surfaces are registered ONLY where their port exists:
   // `ui::report` writes blocks a pane renders and `ui::suggest` draws chips under
