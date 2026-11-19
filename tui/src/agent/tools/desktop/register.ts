@@ -1,7 +1,7 @@
 import type { ToolRegistry } from '../../tool-registry.js'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
 import type { OnDemandCatalog } from '../tool-search-load.js'
-import { DESKTOP_TOOL_NAMES } from '../desktop-tool-names.js'
+import { DESKTOP_TOOL_NAMES, HOST_SURFACE_TOOLS } from '../desktop-tool-names.js'
 import { registerDesktopMiscTools } from './misc.js'
 import { registerDesktopFsTools } from './fs.js'
 import { registerDesktopShellTools } from './shell.js'
@@ -44,11 +44,18 @@ export function registerDesktopBuiltinTools(
   // switch, not a desktop tool family.
   registerDesktopSandboxBdyTools(registry, (sessionId) => ports.rootFor(sessionId))
   registerDesktopBrowserUiLlmTools(registry, ports)
-  registerDesktopReportTools(registry, ports.report)
-  registerDesktopSuggestTools(registry, ports.suggest)
+  // The two drawable surfaces are registered ONLY where their port exists:
+  // `ui::report` writes blocks a pane renders and `ui::suggest` draws chips under
+  // the last message. A host with neither (the terminal) omits the port, and the
+  // tool is then absent from the catalogue instead of failing on first use.
+  if (ports.report) registerDesktopReportTools(registry, ports.report)
+  if (ports.suggest) registerDesktopSuggestTools(registry, ports.suggest)
 
+  // The assertion is about the CORE pack: every name that is not a host surface
+  // must be registered, so a renamed tool or a dropped registrar fails loudly at
+  // boot rather than disappearing from the surface the model is given.
   const have = new Set(registry.list().map((t) => t.name))
-  const missing = DESKTOP_TOOL_NAMES.filter((n) => !have.has(n))
+  const missing = DESKTOP_TOOL_NAMES.filter((n) => !HOST_SURFACE_TOOLS.has(n) && !have.has(n))
   if (missing.length > 0) {
     throw new Error(`desktop tools missing registration: ${missing.join(', ')}`)
   }

@@ -11,11 +11,42 @@ export interface SystemPromptCtx {
   /** Default reply layout. Defaults to `concise`. */
   outputStyle?: OutputStyleId
   /**
-   * True when the composition exposes the desktop tool surface (`ui::suggest`
-   * among it). The rule below names a tool, so advertising it to the CLI's
-   * slim set would be an instruction the model cannot carry out.
+   * The host surfaces this composition actually has.
+   *
+   * Each flag gates a rule that NAMES a tool, and that is the whole reason for
+   * the flags: a rule for a surface the host lacks teaches the model to call a
+   * tool that is not registered, and the model then spends the turn explaining
+   * a failure that was ours. Derived by the composition from the ports it built,
+   * never guessed from a mode string.
+   */
+  surfaces?: {
+    /** `ui::report` — a side pane that holds blocks. */
+    report?: boolean
+    /** `ui::present` — a gallery that waits for a click. */
+    present?: boolean
+    /** `ui::suggest` — clickable chips under the reply. */
+    suggest?: boolean
+    /** `cmd::task` — jobs that outlive the turn and wake the conversation. */
+    tasks?: boolean
+  }
+  /**
+   * Shorthand for a host that has every surface above (the desktop).
+   *
+   * Tests and the desktop path use it; the CLI omits it and passes nothing,
+   * which is the honest description of a terminal.
    */
   desktop?: boolean
+}
+
+/** Which surfaces are on, with `desktop` expanded. */
+function surfacesOf(ctx: SystemPromptCtx): Required<NonNullable<SystemPromptCtx['surfaces']>> {
+  const all = ctx.desktop === true
+  return {
+    report: all || ctx.surfaces?.report === true,
+    present: all || ctx.surfaces?.present === true,
+    suggest: all || ctx.surfaces?.suggest === true,
+    tasks: all || ctx.surfaces?.tasks === true,
+  }
 }
 
 /**
@@ -148,15 +179,40 @@ export const DIALOGUE_OUTPUT_RULES = [
   '- 结论要能核对：给文件:行、命令、日志原文或指标；没验证就明确写「未验证」。',
   '- 不要在总结里罗列「改了哪些文件 / +N -M」：改动文件清单由系统在总结之前自动插入。',
   '- 需要继续做事时只发 tool call；不要用正文代替工具，也不要先写半段总结再继续调用工具。',
-  '- 等待外部结果不是收尾，但也不要用正文等：写「继续等待 / 稍后查看 / 请稍候」不会触发下一轮。把等待交给任务机制：',
+  '- 等待外部结果不是收尾，但也不要用正文等：写「继续等待 / 稍后查看 / 请稍候」不会触发下一轮。把等待交给工具机制（见下）。',
+  '- 只有需要用户决策时才停下。',
+  '- 计划未完成（还有 must-complete TODO 未关闭）时不得输出收尾总结；阻塞就 ask_human 求助，继续推进。',
+]
+
+/**
+ * The waiting rules that require background tasks (`cmd::task`).
+ *
+ * Split out of DIALOGUE_OUTPUT_RULES because they name a host surface: the
+ * desktop keeps the conversation alive across a detached build, so it can say
+ * "detach and get woken"; a one-process CLI cannot, and telling it to would be
+ * advice it has no way to take.
+ */
+export const TASK_WAITING_RULES = [
+  '- 需要等外部结果时：',
   '  - **长任务一律挂后台**：构建、测试、安装、部署、巡检、批量脚本，以及任何预计超过约 1 分钟的命令，直接 cmd::task action=start（等价于 shell::exec background:true）拿 taskId，然后继续别的工作或结束本轮等唤醒。任务结束会自动通知并唤醒本会话（空闲则开新轮，正忙则排队）；不要先用 shell::exec 在前台试跑。',
   '  - shell::exec 的 timeoutMs 是前台等待上限，不是命令超时，也不能延长命令寿命；它只能比宿主预算更短（桌面默认 2 分钟），调大只会让对话多阻塞一会儿，到点照样转后台。不要把 timeoutMs 当成给命令留的时间。',
   '  - 几秒内结束的查询、读文件、git status 等短命令正常前台执行，不必挂后台。',
   '  - 只有预计 50 秒内会结束时才用 cmd::task action=wait（单次上限 50 秒；未结束返回 settled:false）；未结束就去看 action=output、继续别的工作或结束本轮，不要连续 wait 把本轮占住。不要重复执行同一条命令。',
   '  - 挂到后台且没有别的活可做时，可以结束本轮等唤醒，但要在最终总结里写清 taskId、当前进度和任务结束后要做什么。',
   '  - 远端工作区不支持本地后台任务（cmd::task start 会拒绝）时，退回在一次 shell 调用里串起 sleep 与复查（如 `for i in $(seq 1 20); do …; sleep 30; done`），把等待留在工具里。',
-  '  - 只有需要用户决策时才停下。',
-  '- 计划未完成（还有 must-complete TODO 未关闭）时不得输出收尾总结；阻塞就 ask_human 求助，继续推进。',
+]
+
+/**
+ * The same contract for a host with no background tasks (the terminal CLI).
+ *
+ * One process per invocation has nothing left to wake, so waiting has to happen
+ * INSIDE a tool call — which is the same fallback the desktop rule already gives
+ * for remote work, rather than a different promise.
+ */
+export const BLOCKING_WAITING_RULES = [
+  '- 需要等外部结果时：',
+  '  - 本机没有后台任务：等待必须留在一次 shell 调用里，用轮询串起来（如 `for i in $(seq 1 20); do …; sleep 30; done`），不要用正文等。',
+  '  - shell::exec 的 timeoutMs 在这里是命令超时：到点终止该命令并返回已经收集到的输出。长任务就给足够的 timeoutMs 一次跑完，不要拆成多次调用重复执行同一条命令。',
 ]
 
 /**
@@ -252,11 +308,12 @@ export const BODY_LAYOUT_RULES = [
 
 export function buildSystemPrompt(ctx: SystemPromptCtx): string {
   const target = ctx.shell ?? resolveShellTarget()
+  const surfaces = surfacesOf(ctx)
   return [
     'You are a terminal CLI agent (waw). Use the provided tools when they help.',
     environmentLine(target),
     // The tool list itself is the `tools[]` array on every request — pasting the
-    // names here too (the desktop surface has ~80) was paying for them twice and
+    // names here too (the surface has ~80) was paying for them twice and
     // going stale whenever a module was switched off.
     '工具见 tools[]；每一项描述末尾的「用法：」是该工具自己的使用规范（何时该用、何时不该用、要注意什么），调用前照它执行，不要只看名字猜用途。不在 tools[] 里的工具（内置扩展包与插件/MCP）先 tool::search 再 tool::load（加载结果同样带「用法：」）；插件契约 plugin::help；技能书 skill::read。',
     ...toolRules(target),
@@ -266,7 +323,13 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     ...MEMORY_RULES,
     ...PROJECT_RULES,
     ...DIALOGUE_OUTPUT_RULES,
-    ...(ctx.desktop ? [ON_DEMAND_RULE, SUGGEST_RULE, REPORT_RULE, PRESENT_RULE] : []),
+    // Every rule below names a tool, so each is gated by the surface that owns it
+    // rather than by the host's name.
+    ON_DEMAND_RULE,
+    ...(surfaces.tasks ? TASK_WAITING_RULES : BLOCKING_WAITING_RULES),
+    ...(surfaces.suggest ? [SUGGEST_RULE] : []),
+    ...(surfaces.report ? [REPORT_RULE] : []),
+    ...(surfaces.present ? [PRESENT_RULE] : []),
     ...BODY_LAYOUT_RULES,
     outputStyleSection(ctx.outputStyle ?? DEFAULT_OUTPUT_STYLE),
     ...RENDER_HINTS,

@@ -19,6 +19,13 @@ export function createDesktopToolPorts(input: {
   tasks?: TaskRegistry
   /** Live-feed sink for built-in tools; without it report frames go nowhere. */
   onEvent?: (event: AgentEvent, sessionId?: string) => void
+  /**
+   * Which drawable surfaces this host has. Default: both, the desktop's answer.
+   *
+   * A surface that is off omits its port, and the registrar then does not
+   * register its tool at all — see `DesktopToolPorts.report`.
+   */
+  surfaces?: { report?: boolean; suggest?: boolean }
 }): DesktopToolPorts {
   const sessionId = input.sessionId ?? null
   let title = '新会话'
@@ -26,12 +33,15 @@ export function createDesktopToolPorts(input: {
   let noProxy: string | null = null
   const disabled = new Set<string>()
   const commands = new Map<string, string>()
-  const report = createReportService(input.config.workspaceRoot, (event, sessionId) =>
-    input.onEvent?.(event, sessionId),
-  )
-  const suggest = createSuggestService(input.config.workspaceRoot, (event, sessionId) =>
-    input.onEvent?.(event, sessionId),
-  )
+  const sink = (event: AgentEvent, sessionId?: string) => input.onEvent?.(event, sessionId)
+  const report =
+    input.surfaces?.report === false
+      ? undefined
+      : createReportService(input.config.workspaceRoot, sink)
+  const suggest =
+    input.surfaces?.suggest === false
+      ? undefined
+      : createSuggestService(input.config.workspaceRoot, sink)
 
   return {
     config: input.config,
@@ -72,8 +82,8 @@ export function createDesktopToolPorts(input: {
       },
     },
     ...(input.tasks ? { tasks: input.tasks } : {}),
-    report,
-    suggest,
+    ...(report ? { report } : {}),
+    ...(suggest ? { suggest } : {}),
     models: {
       list: () => {
         const llm = input.config.llm

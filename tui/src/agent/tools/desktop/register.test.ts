@@ -30,19 +30,45 @@ describe('desktop tool registration', () => {
     expect(description).toContain('工作区默认 cwd')
   })
 
-  it('keeps slim cli surface', () => {
+  it('registers the same pack in CLI mode, minus the host surfaces', () => {
     const cfg = loadConfig()
-    const c = createComposition(cfg, { mode: 'cli' })
-    const names = new Set(c.registry.list().map((t) => t.name))
-    expect(names.has('shell::exec')).toBe(true)
-    expect(names.has('fs::read_file')).toBe(true)
-    expect(names.has('plugin::help')).toBe(true)
-    // The mechanisms (plan/goal/memory/scheduler/subagent/workflow) are
-    // program-level and are offered in both modes, so absence — not a magic
-    // count — is what makes the CLI surface slim: none of the desktop families
-    // below are here.
-    for (const desktopOnly of ['bdy::ls', 'llm::list_models', 'ui::present', 'web::search']) {
-      expect(names.has(desktopOnly), desktopOnly).toBe(false)
+    const cli = createComposition(cfg, { mode: 'cli' })
+    const names = new Set(cli.registry.list().map((t) => t.name))
+    // The shell, the fenced file ops and the discovery gates are the floor of
+    // every session.
+    for (const n of ['shell::exec', 'fs::read_file', 'plugin::help', 'tool::search']) {
+      expect(names.has(n), n).toBe(true)
     }
+    // The rest of the pack — the desktop families that used to be desktop-only —
+    // is registered here too. One pack, two hosts: the difference is surfaces.
+    for (const shared of [
+      'bdy::ls',
+      'llm::list_models',
+      'web::search',
+      'code::map',
+      'misc::calc',
+    ]) {
+      expect(names.has(shared), shared).toBe(true)
+    }
+    // And the surfaces a terminal does not have are ABSENT, not merely refusing:
+    // a registered tool that can only say "no surface" costs a turn every time.
+    for (const surfaceOnly of ['ui::present', 'ui::report', 'ui::suggest', 'cmd::task']) {
+      expect(names.has(surfaceOnly), surfaceOnly).toBe(false)
+    }
+  })
+
+  it('enforces the tool blacklist in CLI mode too', async () => {
+    // It used to be read, shown by `/config`, and never consulted in the CLI —
+    // only the desktop executor received it.
+    const cfg = { ...loadConfig(), toolBlacklist: ['misc::calc'] }
+    const c = createComposition(cfg, { mode: 'cli' })
+    const ctx = { requestId: 't', signal: new AbortController().signal, workspaceRoot: '/tmp' }
+    c.surface.advertise(['misc::calc'])
+    const res = await c.executor.call('misc::calc', { a: 2, op: 'mul', b: 3 }, ctx)
+    expect(res.isError).toBeFalsy()
+    expect(res.content[0]?.type === 'text' ? res.content[0].text : '').toContain(
+      '__waw_tool_approval_required__',
+    )
+    c.bundled.dispose()
   })
 })

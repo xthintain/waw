@@ -1,8 +1,11 @@
 /**
- * Authoritative desktop-mode builtin tool names (deduped vs agent-service catalog)
- * plus TUI-only `plugin::help`.
+ * Authoritative builtin tool names of the shared pack (deduped vs agent-service
+ * catalog) plus TUI-only `plugin::help`.
  *
- * http-host / agent-desktop use this list; CLI mode keeps the slim 8-tool set.
+ * ONE pack, two hosts: the CLI and the desktop both register everything here, and
+ * the differences are which HOST SURFACES exist (see `HOST_SURFACE_TOOLS`), not a
+ * smaller tool set. The name list is the assertion the registrar checks, so a
+ * renamed tool fails at boot instead of quietly vanishing.
  */
 export const DESKTOP_TOOL_NAMES = [
   'fs::read_file',
@@ -115,3 +118,23 @@ export const DESKTOP_TOOL_NAMES = [
 export type DesktopToolName = (typeof DESKTOP_TOOL_NAMES)[number]
 
 export const DESKTOP_TOOL_NAME_SET = new Set<string>(DESKTOP_TOOL_NAMES)
+
+/**
+ * The tools that belong to a DRAWABLE host surface rather than to the pack.
+ *
+ * `ui::present` waits for a click in a gallery, `ui::report` writes into a side
+ * pane, `ui::suggest` draws chips under the reply, `cmd::task` hands a job to a
+ * conversation that will still exist when the job ends, and
+ * `misc::remote_agent_daemon` supervises a long-lived HTTP hub. A host without
+ * the surface omits the tool entirely: a tool that can only refuse costs a turn
+ * and teaches the model that the capability does not exist, in the worst way.
+ *
+ * Everything else is the pack, and both hosts register it.
+ */
+export const HOST_SURFACE_TOOLS = new Set<string>([
+  'ui::present',
+  'ui::report',
+  'ui::suggest',
+  'cmd::task',
+  'misc::remote_agent_daemon',
+])

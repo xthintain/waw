@@ -18,7 +18,7 @@ describe('buildSystemPrompt', () => {
     // A text-only “继续等待终态” round ends the run; nothing will re-open it.
     // Waiting belongs to a task: start it and get woken, wait inside the tool,
     // or — where background tasks are unavailable — poll inside one shell call.
-    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    const p = buildSystemPrompt({ workspaceRoot: '/ws', desktop: true })
     expect(p).toContain('等待外部结果不是收尾')
     expect(p).toContain('不会触发下一轮')
     expect(p).toContain('cmd::task action=start')
@@ -26,6 +26,19 @@ describe('buildSystemPrompt', () => {
     expect(p).toContain('自动通知并唤醒本会话')
     expect(p).toContain('settled:false')
     expect(p).toContain('sleep')
+  })
+
+  it('gives a host without background tasks the waiting rule it can follow', () => {
+    // The CLI has no task registry — one process per invocation has nothing to
+    // wake — so telling it to detach would be advice it cannot take. It gets the
+    // polling form instead, which is the same fallback the desktop rule already
+    // gives for remote work.
+    const p = buildSystemPrompt({ workspaceRoot: '/ws' })
+    expect(p).toContain('等待外部结果不是收尾')
+    expect(p).toContain('本机没有后台任务')
+    expect(p).toContain('for i in $(seq 1 20)')
+    expect(p).not.toContain('cmd::task action=start')
+    expect(p).not.toContain('cmd::task action=wait')
   })
 
   it('says long jobs belong in the background, not behind a big timeout', () => {
@@ -46,10 +59,42 @@ describe('buildSystemPrompt', () => {
     expect(desktop).toContain('不要用正文刷步骤流水')
     expect(desktop).toContain('ui::present')
     expect(desktop).toContain('不要用正文罗列选项')
-    // The slim CLI surface has neither pane nor gallery: no dangling rules.
+    // A host with neither pane nor gallery gets no dangling rules — and that is
+    // now a property of the SURFACES, not of the host's name: the discovery rule
+    // still applies, because the packs it names are registered in both hosts.
     const cli = buildSystemPrompt({ workspaceRoot: '/ws' })
     expect(cli).not.toContain('ui::report op=open')
     expect(cli).not.toContain('ui::present')
+    expect(cli).toContain('tool::search')
+  })
+
+  it('gates every tool-naming rule on the surface that owns it', () => {
+    // A rule naming a tool the host does not have is an instruction the model
+    // cannot carry out; this is the cheapest place to catch a new one.
+    const bare = buildSystemPrompt({ workspaceRoot: '/ws' })
+    for (const name of ['ui::report', 'ui::present', 'ui::suggest']) {
+      expect(bare, name).not.toContain(name)
+    }
+    // `cmd::task` gets a narrower check: the task-chain router (rendered from
+    // plan-core's route table, shared with the web runtime) names it once as a
+    // route's opening move, which is a routing hint rather than an instruction to
+    // run a command. What must NOT appear without a task registry is the waiting
+    // CONTRACT built on it.
+    expect(bare).not.toContain('cmd::task action=')
+    const full = buildSystemPrompt({
+      workspaceRoot: '/ws',
+      surfaces: { report: true, present: true, suggest: true, tasks: true },
+    })
+    for (const name of ['ui::report', 'ui::present', 'ui::suggest']) {
+      expect(full, name).toContain(name)
+    }
+    expect(full).toContain('cmd::task action=start')
+    // Surfaces are independent: a host with a report pane and no gallery must not
+    // be told about `ui::present`.
+    const partial = buildSystemPrompt({ workspaceRoot: '/ws', surfaces: { report: true } })
+    expect(partial).toContain('ui::report')
+    expect(partial).not.toContain('ui::present')
+    expect(partial).not.toContain('ui::suggest')
   })
 
   it('never asks the model for a self-reported end marker', () => {

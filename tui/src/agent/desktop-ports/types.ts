@@ -5,7 +5,17 @@ import type { TaskRegistry } from '../task-registry.js'
 import type { ReportService } from '../../report/service.js'
 import type { SuggestService } from '../../suggest/service.js'
 
-/** Desktop-only ports — never import Nest / agent-service ports. */
+/**
+ * The builtin tool pack's host ports.
+ *
+ * Used by BOTH hosts — the desktop (agent-desktop / http-host) and the CLI. The
+ * "desktop" in the directory name is historical: what varies between hosts is
+ * not the pack but which SURFACES exist, and a surface is expressed by the
+ * presence of its port (see `report` / `suggest` below) rather than by a mode
+ * flag the pack would have to branch on.
+ *
+ * Never import Nest / agent-service ports here.
+ */
 export type DesktopToolPorts = {
   config: AppConfig
   /** The process default root: the configured workspace, used by unbound sessions. */
@@ -55,15 +65,21 @@ export type DesktopToolPorts = {
    */
   tasks?: TaskRegistry
   /**
-   * Report blocks for the desktop pane. Always present in desktop mode: the
-   * pane's host route reads the same `.waw/reports` files this service writes,
-   * so the two ends cannot drift.
+   * Report blocks for a host with a "汇报" pane.
+   *
+   * PRESENT ⟺ `ui::report` IS REGISTERED. The terminal has no pane, so a CLI port
+   * set omits this and the tool is not registered at all — better than offering a
+   * pen with no paper, which the model would call and then have to explain away.
+   * When present, the pane's host route reads the same `.waw/reports` files this
+   * service writes, so the two ends cannot drift.
    */
-  report: ReportService
+  report?: ReportService
   /**
-   * Clickable next steps at the end of a turn. Always present in desktop mode:
-   * the chips are a desktop surface, and the same service persists them for a
+   * Clickable next steps at the end of a turn.
+   *
+   * PRESENT ⟺ `ui::suggest` IS REGISTERED, on the same rule as `report`: the
+   * chips are drawn by a client, and the desktop client persists them for a
    * webview reload through the host snapshot.
    */
-  suggest: SuggestService
+  suggest?: SuggestService
 }

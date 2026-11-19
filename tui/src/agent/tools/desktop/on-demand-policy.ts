@@ -47,6 +47,9 @@ export const ALWAYS_ADVERTISED_DESKTOP_TOOLS = [
   'web::search',
   'tool::search',
   'tool::load',
+  // The ecosystem's own help. It is the call made when something is already
+  // wrong, so it must not itself depend on a discovery round succeeding.
+  'plugin::help',
   'skill::read',
   // Memory: standing preferences and reusable lessons.
   'mem::create_entities',

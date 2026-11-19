@@ -357,10 +357,15 @@ describe('plugin ecosystem — tools a plugin implements in process', () => {
 
     hub.setEnabled('plugin:probe', false)
     // Withdrawn from the catalogue AND the gate: search finds nothing, the call fails.
+    // The assertion is about the PLUGIN half of the catalogue: `tool::search` also
+    // searches the in-process on-demand packs, and a hit from those says nothing
+    // about whether the parked server is gone.
     const afterOff = JSON.parse(
       textOf(await c.executor.call('tool::search', { q: 'count' }, ctx())),
     )
-    expect(afterOff.count).toBe(0)
+    expect(
+      (afterOff.hits as Array<{ source: string }>).filter((h) => h.source === 'plugin'),
+    ).toEqual([])
     expect(c.toolsOpenAi().map((t) => t.function.name)).not.toContain('count_letters')
 
     hub.setEnabled('plugin:probe', true)
@@ -381,10 +386,10 @@ describe('plugin ecosystem — tools a plugin implements in process', () => {
     expect(removed).toEqual(['plugin:probe'])
     expect(hub.status()).toHaveLength(0)
     expect(c.toolsOpenAi().map((t) => t.function.name)).not.toContain('count_letters')
-    // The catalogue is empty again, so a search is not merely empty of hits — it
-    // is empty of the tool, which is the difference between parked and removed.
+    // The plugin catalogue is empty again, so a search is not merely empty of hits
+    // — it is empty of the tool, which is the difference between parked and removed.
     const found = JSON.parse(textOf(await c.executor.call('tool::search', { q: 'count' }, ctx())))
-    expect(found.count).toBe(0)
+    expect(found.hits.filter((h: { source: string }) => h.source === 'plugin')).toEqual([])
   })
 
   it('leaves another plugin’s tools alone when one is unloaded', async () => {

@@ -7,14 +7,6 @@ import type { LlmProvider } from './llm.js'
 import { ToolRegistry } from './tool-registry.js'
 import { RunToolSurface, type ToolDisclosure } from './tool-surface.js'
 import { ToolExecutor } from './tool-executor.js'
-import { registerShellExecTool } from './tools/shell-exec.js'
-import { registerFsReadFileTool } from './tools/fs-read-file.js'
-import { registerFsWriteFileTool } from './tools/fs-write-file.js'
-import { registerEchoTool } from './tools/echo.js'
-import { registerAskHumanTool } from './tools/ask-human.js'
-import { registerToolSearchLoadTools } from './tools/tool-search-load.js'
-import { registerPluginHelpTool } from './tools/plugin-help.js'
-import { registerSkillReadTool } from './tools/skill-read.js'
 import { createDesktopToolPorts } from './desktop-ports/create.js'
 import { registerDesktopBuiltinTools } from './tools/desktop/register.js'
 import { isOnDemandDesktopTool } from './tools/desktop/on-demand-policy.js'
@@ -441,17 +433,23 @@ export function createComposition(
     },
   }
 
-  // Desktop packs (spec / workflow / memory / …) leave tools[] and wait for
-  // tool::search + tool::load; the CLI's slim surface has nothing to hide.
+  // Extension packs (spec / workflow / memory / netdisk / sandbox / …) leave
+  // tools[] and wait for tool::search + tool::load. That is a CONTEXT BUDGET, and
+  // both hosts pay it: the CLI used to advertise nothing on demand only because
+  // it registered almost nothing. Now that it carries the same pack, hiding the
+  // packs behind one discovery round is what keeps the per-request schema cost
+  // where it was instead of multiplying it by six.
   const mode: CompositionMode = opts.mode ?? 'cli'
-  const disclosure: ToolDisclosure | undefined =
-    mode === 'desktop' ? { isOnDemand: isOnDemandDesktopTool } : undefined
+  const disclosure: ToolDisclosure = { isOnDemand: isOnDemandDesktopTool }
   const surface = new RunToolSurface(registry, connectors.extern, toolGate, disclosure)
+  // The user's tool blacklist applies wherever a tool can be called. Passing it
+  // in desktop mode only was a real defect: a CLI user's `permissions.toolBlacklist`
+  // was read, displayed by `/config`, and never consulted.
   const executor = new ToolExecutor(
     registry,
     surface,
     connectors.extern,
-    mode === 'desktop' ? () => config.toolBlacklist : undefined,
+    () => config.toolBlacklist,
   )
 
   /**
@@ -579,7 +577,7 @@ export function createComposition(
         registry,
         nested,
         connectors.extern,
-        mode === 'desktop' ? () => config.toolBlacklist : undefined,
+        () => config.toolBlacklist,
       )
       // The nested run gets its own tail (isolated ledger) but must keep the
       // stages plugins put on the tool call — above all the remote agent's
@@ -735,33 +733,22 @@ export function createComposition(
     ...(opts.present ? { present: opts.present } : {}),
   })
 
-  if (mode === 'desktop') {
-    const ports = createDesktopToolPorts({
-      config,
-      plugins,
-      shellPolicy: config.shellPolicy,
-      ...(opts.runtime?.onSessionTitle ? { onTitle: opts.runtime.onSessionTitle } : {}),
-      ...(opts.runtime?.onEvent ? { onEvent: opts.runtime.onEvent } : {}),
-      ...(tasks ? { tasks } : {}),
-    })
-    registerDesktopBuiltinTools(registry, ports, surface)
-  } else {
-    // Slim CLI surface. Offering is decided by the GATE (`offers`) at advertise time.
-    registerShellExecTool(registry, config.shellPolicy)
-    registerFsReadFileTool(registry, config.workspaceRoot)
-    registerFsWriteFileTool(registry, config.workspaceRoot)
-    registerEchoTool(registry)
-    registerAskHumanTool(registry)
-    registerToolSearchLoadTools((def, handler) => registry.register(def, handler), plugins)
-    registerPluginHelpTool((def, handler) => registry.register(def, handler), plugins)
-    // The prompt index advertises skill books in every mode, so the tool that
-    // opens them has to exist in every mode. Reading is local even when the
-    // shell/fs tools run remotely.
-    registerSkillReadTool((def, handler) => registry.register(def, handler), {
-      skillsDir: config.skillsDir,
-      hub: plugins,
-    })
-  }
+  // ONE pack, two hosts. What a host lacks is a SURFACE, not a capability, so the
+  // surface is declared by which port exists: `report` / `suggest` are the two
+  // tools that only make sense where a client can draw them. Everything else —
+  // fs, shell, code, web, session, plugin, skill, sandbox/bdy, workflow, spec,
+  // memory, plan, goal, subagent — is registered identically in both, and offering
+  // it is still decided per tool by the GATE at advertise time.
+  const ports = createDesktopToolPorts({
+    config,
+    plugins,
+    shellPolicy: config.shellPolicy,
+    ...(opts.runtime?.onSessionTitle ? { onTitle: opts.runtime.onSessionTitle } : {}),
+    ...(opts.runtime?.onEvent ? { onEvent: opts.runtime.onEvent } : {}),
+    ...(tasks ? { tasks } : {}),
+    ...(mode === 'desktop' ? {} : { surfaces: { report: false, suggest: false } }),
+  })
+  registerDesktopBuiltinTools(registry, ports, surface)
 
   /**
    * The project block of ONE root: AGENTS.md / CLAUDE.md up to its git top,
@@ -831,7 +818,14 @@ export function createComposition(
       workspaceRoot: effectiveRoot,
       shell: resolveShellTarget(),
       outputStyle: config.outputStyle,
-      ...(mode === 'desktop' ? { desktop: true } : {}),
+      // Read off the ports that were actually built: a rule that names a tool the
+      // host does not have is an instruction the model cannot carry out.
+      surfaces: {
+        report: ports.report !== undefined,
+        suggest: ports.suggest !== undefined,
+        present: opts.present !== undefined,
+        tasks: tasks !== null,
+      },
     })
     // Skills are local resources: `skill::read` runs here even when the shell
     // and filesystem tools execute on a remote host, so the index stays.

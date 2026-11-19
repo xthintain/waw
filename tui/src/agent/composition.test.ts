@@ -64,17 +64,19 @@ describe('createComposition', () => {
     // …and the ecosystem's own help, built-in for the same reason: a plugin that
     // failed to load cannot explain why it failed.
     expect(names).toContain('plugin::help')
-    // The scheduler, subagent, memory and workflow are bundled MECHANISMS now:
-    // registered by their plugins before this surface is built, so they are
-    // offered in both modes. `mode: 'desktop'` adds the rest of the desktop
-    // family on top.
-    expect(names).toContain('cmd::scheduler')
+    // The scheduler, subagent, memory and workflow are bundled MECHANISMS:
+    // registered by their plugins before this surface is built. Their schemas are
+    // on-demand (that is the context budget), so the assertion for those is
+    // REGISTRATION, not advertisement — and `cmd::scheduler` is one of the packs
+    // the discovery rule names by hand.
+    const registered = new Set(c.registry.list().map((t) => t.name))
+    expect(registered.has('cmd::scheduler')).toBe(true)
     expect(names).toContain('cmd::subagent')
     expect(names).toContain('cmd::plan::create')
     expect(names).toContain('cmd::goal::get')
     expect(names).toContain('mem::search_nodes')
     expect(names).toContain('session::set_title')
-    expect(names).toContain('workflow::run')
+    expect(registered.has('workflow::run')).toBe(true)
     // Unique names, not a fixed count: a magic number here would have to be
     // edited by every new mechanism, which is exactly the churn it was meant to
     // prevent.
