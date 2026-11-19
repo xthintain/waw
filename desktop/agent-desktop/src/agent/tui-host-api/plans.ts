@@ -126,6 +126,48 @@ export async function tuiRemoveParallel(childId: string): Promise<boolean> {
   const r = await post('/parallel/remove', { childId })
   return r.ok
 }
+
+/**
+ * Every child this host holds, across parents.
+ *
+ * The per-parent listing is what the tray uses once a conversation is open; this
+ * is what a client needs right after connecting, when it does not yet know which
+ * parents have children. Loaded states only: a child that was never hydrated is
+ * still reachable through its parent.
+ */
+export async function tuiFetchAllParallel(): Promise<TuiParallelTask[]> {
+  try {
+    const res = await fetch(`${base()}/parallel/all`)
+    if (!res.ok) return []
+    const data = (await res.json()) as { ok?: boolean; tasks?: unknown }
+    return data.ok && Array.isArray(data.tasks) ? (data.tasks as TuiParallelTask[]) : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * The goal of one conversation, read on demand.
+ *
+ * The host pushes a snapshot to a new connection, but a client that reconnects
+ * later (or missed the frame) has no way to ask otherwise — the control routes
+ * all mutate.
+ */
+export async function tuiGoalRead(
+  sessionId: string,
+): Promise<{ ok: boolean; goal?: unknown; message?: string }> {
+  try {
+    const res = await fetch(`${base()}/goal?sessionId=${encodeURIComponent(sessionId)}`)
+    const data = (await res.json()) as { ok?: boolean; goal?: unknown; message?: string }
+    return {
+      ok: data.ok === true,
+      ...(data.goal !== undefined ? { goal: data.goal } : {}),
+      ...(data.message ? { message: data.message } : {}),
+    }
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : '本机 host 未响应' }
+  }
+}
 export type TuiGoalAction = 'pause' | 'resume' | 'activate' | 'clear'
 
 /**

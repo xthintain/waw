@@ -75,12 +75,10 @@ describe('buildSystemPrompt', () => {
     for (const name of ['ui::report', 'ui::present', 'ui::suggest']) {
       expect(bare, name).not.toContain(name)
     }
-    // `cmd::task` gets a narrower check: the task-chain router (rendered from
-    // plan-core's route table, shared with the web runtime) names it once as a
-    // route's opening move, which is a routing hint rather than an instruction to
-    // run a command. What must NOT appear without a task registry is the waiting
-    // CONTRACT built on it.
-    expect(bare).not.toContain('cmd::task action=')
+    // The task-chain router is rendered from plan-core's shared route table and
+    // names `cmd::task` as one route's opening move, so a host without a task
+    // registry must not be told about it in either form.
+    expect(bare).not.toContain('cmd::task')
     const full = buildSystemPrompt({
       workspaceRoot: '/ws',
       surfaces: { report: true, present: true, suggest: true, tasks: true },

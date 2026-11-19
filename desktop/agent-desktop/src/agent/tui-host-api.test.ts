@@ -3,8 +3,19 @@ import {
   connectTuiHost,
   disconnectTuiHost,
   subscribeTuiHost,
+  tuiAddPluginServer,
+  tuiCreateSpecFeature,
+  tuiDeleteWorkflowTemplate,
+  tuiFetchAllParallel,
+  tuiFetchPanelSettings,
+  tuiFetchProviderModels,
+  tuiGoalRead,
+  tuiToggleSpecTask,
   tuiTreeInit,
+  tuiUpdateWorkflowTemplate,
   tuiUpsertProject,
+  tuiWriteSpec,
+  tuiWriteSpecContract,
 } from './tui-host-api'
 import type { TuiAgentEvent } from './tui-types'
 
@@ -151,5 +162,136 @@ describe('tui-host api — engineering tree init', () => {
         createdAt: 1,
       }),
     ).resolves.toEqual({ ok: false, message: 'projects table is locked' })
+  })
+})
+
+/**
+ * The routes the kernel already had but the host never exposed.
+ *
+ * Each of these reaches a capability the model has had all along while the
+ * desktop could not: the active provider's model list, the runtime's own panel
+ * settings, declaring a server, a cross-parent snapshot of child sessions, and
+ * editing spec/workflow documents. The assertions are the wire contract — URL,
+ * method, body — because that is the only thing this layer adds.
+ */
+describe('tui-host api — parity routes', () => {
+  const realFetch = globalThis.fetch
+
+  function capture(response: unknown, status = 200) {
+    const calls: Array<{ url: string; init?: RequestInit }> = []
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init })
+      return new Response(JSON.stringify(response), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      })
+    }) as typeof fetch
+    return calls
+  }
+
+  afterEach(() => {
+    globalThis.fetch = realFetch
+  })
+
+  it('reads the active provider models and keeps a failed probe distinct', async () => {
+    let calls = capture({ ok: true, models: ['a', 'b'] })
+    await expect(tuiFetchProviderModels()).resolves.toEqual({ ok: true, models: ['a', 'b'] })
+    expect(calls[0]?.url).toBe('/tui-host/llm/models')
+
+    calls = capture({ ok: false, models: [], reason: 'connection refused' })
+    await expect(tuiFetchProviderModels()).resolves.toEqual({
+      ok: false,
+      models: [],
+      reason: 'connection refused',
+    })
+  })
+
+  it('reads the runtime panel settings', async () => {
+    const calls = capture({
+      ok: true,
+      shell: 'bash',
+      leading: 'system',
+      theme: 'dark',
+      autoCompact: 'on',
+      threshold: '0.85',
+    })
+    await expect(tuiFetchPanelSettings()).resolves.toMatchObject({ ok: true, shell: 'bash' })
+    expect(calls[0]?.url).toBe('/tui-host/panel-settings')
+  })
+
+  it('declares a server with the draft it was given', async () => {
+    const calls = capture({ ok: true })
+    await expect(
+      tuiAddPluginServer({
+        id: 'pdf',
+        name: 'PDF',
+        transport: 'stdio',
+        command: 'npx',
+        args: ['-y', 'pdf-mcp'],
+        autoLoad: true,
+      }),
+    ).resolves.toEqual({ ok: true })
+    expect(calls[0]?.url).toBe('/tui-host/plugin-servers')
+    expect(calls[0]?.init?.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]?.init?.body))).toMatchObject({
+      id: 'pdf',
+      transport: 'stdio',
+      autoLoad: true,
+    })
+  })
+
+  it('passes a refusal reason through so the panel can show it', async () => {
+    capture({ ok: false, reason: 'id "pdf" is already declared' }, 400)
+    await expect(
+      tuiAddPluginServer({ id: 'pdf', name: 'PDF', transport: 'stdio', command: 'npx' }),
+    ).resolves.toEqual({ ok: false, reason: 'id "pdf" is already declared' })
+  })
+
+  it('reads every parallel child across parents', async () => {
+    const tasks = [{ id: 'c1', parentId: 'p1' }]
+    const calls = capture({ ok: true, tasks })
+    await expect(tuiFetchAllParallel()).resolves.toEqual(tasks)
+    expect(calls[0]?.url).toBe('/tui-host/parallel/all')
+  })
+
+  it('reads one conversation goal by id', async () => {
+    const calls = capture({ ok: true, goal: { objective: 'ship' } })
+    await expect(tuiGoalRead('s 1')).resolves.toEqual({ ok: true, goal: { objective: 'ship' } })
+    expect(calls[0]?.url).toBe('/tui-host/goal?sessionId=s%201')
+  })
+
+  it('updates and deletes a workflow template', async () => {
+    let calls = capture({ ok: true, template: { id: 'tpl-1' } })
+    await tuiUpdateWorkflowTemplate({ id: 'tpl-1', name: 'Renamed' })
+    expect(calls[0]?.url).toBe('/tui-host/workflow/templates/update')
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ id: 'tpl-1', name: 'Renamed' })
+
+    calls = capture({ ok: true, deleted: true, restoredBuiltin: false })
+    await expect(tuiDeleteWorkflowTemplate('tpl-1')).resolves.toMatchObject({ ok: true })
+    expect(calls[0]?.url).toBe('/tui-host/workflow/templates/delete')
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ id: 'tpl-1' })
+  })
+
+  it('writes spec documents through the four routes', async () => {
+    let calls = capture({ ok: true })
+    await tuiCreateSpecFeature({ sessionId: 's1', name: 'digest' })
+    expect(calls[0]?.url).toBe('/tui-host/spec/create')
+    expect(JSON.parse(String(calls[0]?.init?.body))).toMatchObject({ sessionId: 's1' })
+
+    calls = capture({ ok: true })
+    await tuiWriteSpec({ sessionId: 's1', feature: '001-digest', content: 'x', mode: 'append' })
+    expect(calls[0]?.url).toBe('/tui-host/spec/write')
+
+    calls = capture({ ok: true })
+    await tuiWriteSpecContract({ sessionId: 's1', file: 'http-api.md', content: 'x' })
+    expect(calls[0]?.url).toBe('/tui-host/spec/contract')
+
+    calls = capture({ ok: true, done: true, remaining: 1 })
+    await expect(tuiToggleSpecTask({ sessionId: 's1', taskId: 'T001' })).resolves.toMatchObject({
+      ok: true,
+      done: true,
+      remaining: 1,
+    })
+    expect(calls[0]?.url).toBe('/tui-host/spec/task')
   })
 })

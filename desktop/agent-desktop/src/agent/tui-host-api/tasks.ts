@@ -111,6 +111,66 @@ export async function tuiFetchSpecIndex(
   }
 }
 
+// ---- spec writes ------------------------------------------------------------
+// The desktop edits a section the same way the model does; the host delegates to
+// the module's service, so the two paths cannot produce different files. Every
+// write must name its conversation: the host refuses one that does not, because
+// the fallback root is where the process happens to run rather than the user's
+// project. A remote-bound conversation has no local root and the host answers 400.
+
+export async function tuiWriteSpec(input: {
+  sessionId: string
+  feature?: string
+  artifact?: string
+  section?: string
+  content: string
+  mode?: 'replace' | 'append' | 'overwrite'
+  stage?: string
+}): Promise<{ ok: boolean; message?: string }> {
+  const r = await post('/spec/write', input)
+  return { ok: r.ok, ...(r.message ? { message: r.message } : {}) }
+}
+
+export async function tuiCreateSpecFeature(input: {
+  sessionId: string
+  name: string
+  description?: string
+  stage?: string
+}): Promise<{ ok: boolean; feature?: TuiSpecFeature; message?: string }> {
+  const r = await post<{ feature?: TuiSpecFeature }>('/spec/create', input)
+  return {
+    ok: r.ok,
+    ...(r.feature ? { feature: r.feature } : {}),
+    ...(r.message ? { message: r.message } : {}),
+  }
+}
+
+export async function tuiWriteSpecContract(input: {
+  sessionId: string
+  feature?: string
+  file: string
+  content: string
+  mode?: 'append' | 'overwrite'
+}): Promise<{ ok: boolean; message?: string }> {
+  const r = await post('/spec/contract', input)
+  return { ok: r.ok, ...(r.message ? { message: r.message } : {}) }
+}
+
+export async function tuiToggleSpecTask(input: {
+  sessionId: string
+  feature?: string
+  taskId: string
+  done?: boolean
+}): Promise<{ ok: boolean; done?: boolean; remaining?: number; message?: string }> {
+  const r = await post<{ done?: boolean; remaining?: number }>('/spec/task', input)
+  return {
+    ok: r.ok,
+    ...(r.done !== undefined ? { done: r.done } : {}),
+    ...(r.remaining !== undefined ? { remaining: r.remaining } : {}),
+    ...(r.message ? { message: r.message } : {}),
+  }
+}
+
 export async function tuiReadSpec(input: {
   feature?: string
   artifact: string

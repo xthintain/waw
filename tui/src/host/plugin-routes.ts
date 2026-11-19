@@ -5,11 +5,15 @@ import { cors, readJson, sendJson } from './http-io.js'
 import type { HostDeps } from './host-deps.js'
 import { PLUGIN_API_CONTRACT } from '../plugin/api.js'
 
+/** A server id a client may name: no path separators, no spaces, no surprises. */
+const SERVER_ID = /^[A-Za-z0-9._:-]{1,64}$/
+
 export async function handlePluginRoutes(
   req: IncomingMessage,
   res: ServerResponse,
   url: URL,
   deps: HostDeps,
+  opts: { loopback?: boolean } = {},
 ): Promise<boolean> {
   const { session } = deps
   const path = url.pathname.replace(/\/+$/, '') || '/'
@@ -88,6 +92,81 @@ export async function handlePluginRoutes(
       return true
     }
     const result = await feed.managePlugin(op as 'toggle' | 'remove' | 'reload', id)
+    sendJson(res, result.ok ? 200 : 400, result)
+    return true
+  }
+
+  // ---- POST /plugin-servers { id, name, transport, command?, args?, url?, autoLoad? }
+  // Declare an MCP server nobody wrote into config.json. This is the one plugin
+  // route that can SPAWN a process, so it is loopback-only: the host binds
+  // 127.0.0.1 by default, but `WAW_TUI_HOST_BIND` can widen that, and an open
+  // "start this command" endpoint on a LAN is not a feature.
+  if (req.method === 'POST' && path === '/plugin-servers') {
+    if (opts.loopback === false) {
+      sendJson(res, 403, { ok: false, reason: 'servers are declared from this machine only' })
+      return true
+    }
+    const body = (await readJson(req)) as {
+      id?: string
+      name?: string
+      transport?: string
+      command?: string
+      args?: unknown
+      url?: string
+      autoLoad?: boolean
+    }
+    const id = (body.id ?? '').trim()
+    const name = (body.name ?? '').trim() || id
+    const transport = (body.transport ?? '').trim()
+    if (!SERVER_ID.test(id)) {
+      sendJson(res, 400, {
+        ok: false,
+        reason: 'id must match [A-Za-z0-9._:-] and be 1-64 chars',
+      })
+      return true
+    }
+    if (transport !== 'stdio' && transport !== 'http' && transport !== 'sse') {
+      sendJson(res, 400, { ok: false, reason: 'transport must be stdio|http|sse' })
+      return true
+    }
+    const command = (body.command ?? '').trim()
+    const urlValue = (body.url ?? '').trim()
+    if (transport === 'stdio' && !command) {
+      sendJson(res, 400, { ok: false, reason: 'command required for a stdio server' })
+      return true
+    }
+    if (transport !== 'stdio') {
+      let parsed: URL
+      try {
+        parsed = new URL(urlValue)
+      } catch {
+        sendJson(res, 400, { ok: false, reason: 'url must be a valid absolute URL' })
+        return true
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        sendJson(res, 400, { ok: false, reason: 'url must be http or https' })
+        return true
+      }
+    }
+    if (!feed.addPlugin) {
+      sendJson(res, 503, { ok: false, reason: 'plugin hub unavailable in this host mode' })
+      return true
+    }
+    const args = Array.isArray(body.args)
+      ? body.args.filter((a): a is string => typeof a === 'string')
+      : undefined
+    // `declaredBy` is deliberately NOT forwarded: ownership decides what an
+    // unload takes back, and a client must not be able to claim another
+    // plugin's server.
+    const result = await feed.addPlugin({
+      id,
+      name,
+      transport,
+      ...(command ? { command } : {}),
+      ...(args ? { args } : {}),
+      ...(urlValue ? { url: urlValue } : {}),
+      ...(body.autoLoad === true ? { autoLoad: true } : {}),
+    })
     sendJson(res, result.ok ? 200 : 400, result)
     return true
   }

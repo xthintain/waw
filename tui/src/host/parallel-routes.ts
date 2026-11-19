@@ -89,6 +89,21 @@ export async function handleParallelRoutes(
     return true
   }
 
+  // ---- GET /parallel/all --------------------------------------------------
+  // Every child this process holds, across parents. A reconnecting client
+  // restored its children parent by parent only because it had to name the
+  // parent; this is the snapshot that does not need one.
+  //
+  // Loaded states only: a child that was never hydrated is still discoverable by
+  // its parent through `GET /parallel?parentId=`, which merges the cold meta
+  // rows. Answering from one place and claiming completeness would silently
+  // drop those.
+  if (req.method === 'GET' && path === '/parallel/all') {
+    await feed.parallelHydrate?.()
+    sendJson(res, 200, { ok: true, tasks: feed.parallelAll?.() ?? [] })
+    return true
+  }
+
   if (req.method === 'GET' && path === '/parallel') {
     const parentId = url.searchParams.get('parentId') ?? ''
     if (!parentId) {

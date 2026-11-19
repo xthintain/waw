@@ -20,6 +20,32 @@ export async function tuiSetModule(id: string, enabled: boolean): Promise<boolea
   return r.ok
 }
 
+/**
+ * Declare an MCP server the user typed, rather than one already in the store.
+ *
+ * `autoLoad` is passed through: a server the user asked to start should be
+ * running when the call returns. The host refuses this route from a non-loopback
+ * peer because it spawns a process, so the caller must be on the machine.
+ *
+ * The hub does not broadcast a catalogue change, so the caller should re-read
+ * `tuiFetchPlugins()` afterwards.
+ */
+export async function tuiAddPluginServer(draft: {
+  id: string
+  name: string
+  transport: 'stdio' | 'http' | 'sse'
+  command?: string
+  args?: string[]
+  url?: string
+  autoLoad?: boolean
+}): Promise<{ ok: boolean; reason?: string }> {
+  // The hub's refusals travel as `reason` (the same word its control route uses);
+  // the transport only fills `message` for a failure it made itself.
+  const r = await post<{ reason?: string }>('/plugin-servers', draft)
+  const reason = r.reason ?? r.message
+  return { ok: r.ok, ...(reason ? { reason } : {}) }
+}
+
 export async function tuiFetchPermissions(): Promise<{
   shellBlacklist: string[]
   toolBlacklist: string[]

@@ -37,6 +37,18 @@ function fakeApi(overrides: Partial<WorkflowModuleApi> = {}): WorkflowModuleApi 
       list: async () => [template],
       get: async (id: string) => (id === template.id ? template : null),
       create: async (input: { name: string }) => ({ ...template, ...input, id: 'tpl-2' }),
+      update: async (id: string, patch: { name?: string }) => {
+        calls.push({ method: 'update', args: [id, patch] })
+        return id === template.id ? { ...template, ...patch } : null
+      },
+      delete: async (id: string) => {
+        calls.push({ method: 'delete', args: [id] })
+        // The fake mirrors the store: an unknown id is nothing, and `tpl-builtin`
+        // stands in for a pristine built-in (no user file to remove).
+        if (id === template.id) return { deleted: true, builtin: false }
+        if (id === 'tpl-builtin') return { deleted: false, builtin: true }
+        return { deleted: false, builtin: false }
+      },
     },
     runs: {
       list: (sessionId?: string) => (sessionId === 'other' ? [] : [run]),
@@ -56,14 +68,14 @@ function fakeApi(overrides: Partial<WorkflowModuleApi> = {}): WorkflowModuleApi 
   } as unknown as WorkflowModuleApi
 }
 
-async function listen(api: WorkflowModuleApi | null): Promise<string> {
+async function listen(api: WorkflowModuleApi | null, enabled = true): Promise<string> {
   calls.length = 0
   server = createServer((req, res) => {
     void handleWorkflowRoutes(
       req,
       res,
       new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`),
-      { api: () => api ?? undefined, currentSessionId: () => 's-current' },
+      { api: () => api ?? undefined, currentSessionId: () => 's-current', enabled: () => enabled },
     )
   })
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
@@ -165,5 +177,76 @@ describe('workflow routes', () => {
     const base = await listen(null)
     const res = await fetch(`${base}/workflow/templates`)
     expect(res.status).toBe(503)
+  })
+
+  it('updates a template, validating a prompt it is given', async () => {
+    const base = await listen(fakeApi())
+    const ok = await fetch(`${base}/workflow/templates/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'tpl-1', name: 'Renamed' }),
+    })
+    expect(ok.status).toBe(200)
+    expect(calls.find((c) => c.method === 'update')?.args).toEqual(['tpl-1', { name: 'Renamed' }])
+
+    // An edit that would store a graph the runner rejects is refused up front.
+    calls.length = 0
+    const bad = await fetch(`${base}/workflow/templates/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'tpl-1', prompt: { nodeA: { class_type: 'Input' } } }),
+    })
+    expect(bad.status).toBe(400)
+    expect(calls.find((c) => c.method === 'update')).toBeUndefined()
+
+    const unknown = await fetch(`${base}/workflow/templates/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'ghost', name: 'x' }),
+    })
+    expect(unknown.status).toBe(404)
+  })
+
+  it('deletes a user template and reports a built-in as undeletable', async () => {
+    const base = await listen(fakeApi())
+    const removed = await fetch(`${base}/workflow/templates/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'tpl-1' }),
+    })
+    expect(removed.status).toBe(200)
+    expect((await removed.json()) as { restoredBuiltin: boolean }).toMatchObject({
+      ok: true,
+      deleted: true,
+      restoredBuiltin: false,
+    })
+
+    const builtin = await fetch(`${base}/workflow/templates/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'tpl-builtin' }),
+    })
+    expect(builtin.status).toBe(409)
+    expect((await builtin.json()) as { builtin: boolean }).toMatchObject({ builtin: true })
+
+    const ghost = await fetch(`${base}/workflow/templates/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'ghost' }),
+    })
+    expect(ghost.status).toBe(404)
+  })
+
+  it('refuses writes while the module is switched off', async () => {
+    // `api()` stays resolvable with the module off, so the switch has to be
+    // consulted explicitly or a write would land in a module the user disabled.
+    const base = await listen(fakeApi(), false)
+    const res = await fetch(`${base}/workflow/templates/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'tpl-1', name: 'x' }),
+    })
+    expect(res.status).toBe(503)
+    expect(calls.find((c) => c.method === 'update')).toBeUndefined()
   })
 })

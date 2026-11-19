@@ -14,13 +14,16 @@ import type { HostDeps } from '../src/host/host-deps.js'
 
 const servers: Server[] = []
 
-async function harness(feed: Record<string, unknown>): Promise<string> {
+async function harness(
+  feed: Record<string, unknown>,
+  opts: { loopback?: boolean } = {},
+): Promise<string> {
   const deps = { session: { feed } } as unknown as HostDeps
   const server = createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://localhost')
     void (async () => {
       if (await handleSkillRoutes(req, res, url, deps)) return
-      if (await handlePluginRoutes(req, res, url, deps)) return
+      if (await handlePluginRoutes(req, res, url, deps, opts)) return
       sendJson(res, 404, { ok: false, message: 'not found' })
     })().catch((err: unknown) => {
       sendJson(res, 500, { message: err instanceof Error ? err.message : String(err) })
@@ -131,5 +134,78 @@ describe('POST /plugin-servers/control', () => {
     })
     expect(res.status).toBe(400)
     expect(managePlugin).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /plugin-servers (declare a server)', () => {
+  const post = (base: string, body: unknown) =>
+    fetch(`${base}/plugin-servers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+
+  it('declares a stdio server and never forwards declaredBy', async () => {
+    const addPlugin = vi.fn(async () => ({ ok: true }))
+    const base = await harness({ addPlugin })
+    const res = await post(base, {
+      id: 'pdf',
+      name: 'PDF',
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', 'pdf-mcp'],
+      autoLoad: true,
+      // Ownership decides what an unload takes back; a client must not claim it.
+      declaredBy: 'someone-else',
+    })
+    expect(res.status).toBe(200)
+    expect(addPlugin).toHaveBeenCalledWith({
+      id: 'pdf',
+      name: 'PDF',
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', 'pdf-mcp'],
+      autoLoad: true,
+    })
+  })
+
+  it('refuses a malformed id, an unknown transport and a stdio server with no command', async () => {
+    const addPlugin = vi.fn(async () => ({ ok: true }))
+    const base = await harness({ addPlugin })
+    for (const body of [
+      { id: '../etc', name: 'x', transport: 'stdio', command: 'x' },
+      { id: 'ok', name: 'x', transport: 'smtp', command: 'x' },
+      { id: 'ok', name: 'x', transport: 'stdio' },
+      { id: 'ok', name: 'x', transport: 'http', url: 'ftp://x' },
+    ]) {
+      const res = await post(base, body)
+      expect(res.status, JSON.stringify(body)).toBe(400)
+    }
+    expect(addPlugin).not.toHaveBeenCalled()
+  })
+
+  it('is loopback only, because it spawns a process', async () => {
+    const addPlugin = vi.fn(async () => ({ ok: true }))
+    const base = await harness({ addPlugin }, { loopback: false })
+    const res = await post(base, { id: 'pdf', name: 'PDF', transport: 'stdio', command: 'npx' })
+    expect(res.status).toBe(403)
+    expect(addPlugin).not.toHaveBeenCalled()
+  })
+
+  it('passes a hub refusal through as the reason the panel can show', async () => {
+    const base = await harness({
+      addPlugin: async () => ({ ok: false, reason: 'id "pdf" is already declared' }),
+    })
+    const res = await post(base, { id: 'pdf', name: 'PDF', transport: 'stdio', command: 'npx' })
+    expect(res.status).toBe(400)
+    expect((await res.json()) as { reason: string }).toMatchObject({
+      reason: 'id "pdf" is already declared',
+    })
+  })
+
+  it('answers 503 when the feed has no hub', async () => {
+    const base = await harness({})
+    const res = await post(base, { id: 'pdf', name: 'PDF', transport: 'stdio', command: 'npx' })
+    expect(res.status).toBe(503)
   })
 })

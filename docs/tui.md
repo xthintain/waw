@@ -222,6 +222,13 @@ TUI 有两种插件，都归 `/plugins` 注册表管，但**面向不同的东�
 
 `h` 与模型侧的 `plugin::help` 工具读的是**同一份文本**（`tui/src/plugin/help.ts` 的 `pluginContractText()`）——写插件的人和写插件的模型看一个契约，不是两个。为什么它必须是**内置**工具：插件加载失败时，唯一能解释「为什么失败」的东西不能是插件本身（同 `tool::search`/`tool::load` 的理由）。那份 api 清单以**数据**形式存放（每条带机器可校验的点分 key path），`src/plugin/help.test.ts` 拿真实的 `createPluginApi(...)` 逐条走一遍——文档漏掉一个能力比没有更糟，因为作者会据此断定它不存在。
 
+**从浏览器/桌面声明服务器**：`POST /plugin-servers { id, name, transport, command?, args?, url?, autoLoad? }`
+（`host/plugin-routes.ts`）。这是唯一能把用户刚输入的一行声明变成 hub 服务器的 HTTP 入口，也是唯一**能
+spawn 任意进程**的插件路由，所以它**只接受 loopback**；`id` 必须匹配 `[A-Za-z0-9._:-]{1,64}`，`stdio` 必填
+`command`，`http`/`sse` 必填合法的 `http(s)` URL。`declaredBy` **不透传**——归属决定卸载时回收谁，客户端不
+能声明别人的服务器。`feed.addPlugin` 会 `await hub.startAutoLoad()`，慢服务器会表现为请求超时（30s）而不是
+失败；调用方成功后应重拉 `GET /plugins`，因为 hub 不广播清单变化。
+
 **报错必须真实展示**（贯穿所有工具与插件，不是某一条路径的补丁）：
 
 | 失败                                             | 展示成                                                                                                                                                                                                                                                               |
@@ -430,9 +437,25 @@ specs/<NNN>-<slug>/
 ### host 路由与 UI
 
 `GET /spec/index?feature=&sessionId=`、`GET /spec/read?feature=&artifact=&file=&section=&offset=&maxChars=&sessionId=`
-（`host/spec-routes.ts`）：只读、仅 loopback、模块关闭时 503；根按 `sessionId` 的本地绑定解析，
+（`host/spec-routes.ts`）：仅 loopback、模块关闭时 503；根按 `sessionId` 的本地绑定解析，
 远端绑定返回 400。桌面端 Plan 面板下半部分
 「规格索引」（`main/SpecIndex.tsx`）用它们渲染 feature → 产物 → 分节，点一节才取该节正文。
+
+写路径是同一文件里的四个 POST，与读共用根解析与模块开关（写还要额外问 `isModuleEnabled`，因为模块
+关掉后 `moduleApi` 仍返回 api）：
+
+| 端点             | 内容                                                                    |
+| ---------------- | ----------------------------------------------------------------------- |
+| `/spec/write`    | `{ sessionId, feature?, artifact?, section?, content, mode? }`          |
+| `/spec/create`   | `{ sessionId, name, description?, stage? }`                             |
+| `/spec/contract` | `{ sessionId, feature?, file, content, mode? }`（`append`/`overwrite`） |
+| `/spec/task`     | `{ sessionId, feature?, taskId, done? }`                                |
+
+四条都**必须带 `sessionId`**：缺省根是进程所在目录，写进去就是一份用户没要的文件。路由只做参数
+校验与委托（`api.forRoot(root)` 的既有方法），不拼 markdown、不解析小节——否则桌面与模型会从同一
+请求产出不同文件。远端绑定的会话在这里一律 400（没有本地根），此时模型侧的 `remoteSpecIo` 仍是
+唯一写入路径；这是已知的能力不对称，不是路由 bug。写是文件级 last-write-wins，与正在跑的模型 run
+可能互相覆盖，路由层没有锁。
 
 ## 远端 agent（TUI host 作为控制面）
 
@@ -537,6 +560,9 @@ CLI 保持旧行为（30s 杀死、无任务），预算只由桌面注册处注
 
 - 入口：`POST /parallel {parentId, prompt}`；`GET /parallel?parentId=`、`GET /parallel/one`、
   `POST /parallel/{cancel,seen,remove}`。子会话不会出现在 `GET /sessions`。
+- `GET /parallel/all`：跨 parent 的全部子会话快照，给刚连上、还不知道哪些 parent 有子会话的客户端。
+  它只包含**已加载**的 state（先 `parallelHydrate`），所以重启后仍要按 parentId 调 `GET /parallel`
+  （那里才是唯一会补上 cold meta 行的地方）。
 - 子会话工具（只在子 run 注入）：`parallel::context`（主会话快照）、`parallel::conflict_check`、
   `parallel::claim` / `release`（文件/资源声明）、`parallel::finish`（结构化总结）、
   `parallel::status`。主 run 的工具列表会过滤掉这些。
@@ -798,7 +824,29 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 | `plugin::help`    | 插件生态的接入契约与最小骨架（与 `/plugins` 的 `h` 同一份文本）            |
 | `skill::read`     | 读已安装技能书（内置 / GitHub / ClawHub），默认读 `SKILL.md`               |
 
-**desktop 模式的两档工具面**：上表是 CLI 的 slim 面（全部常驻）。desktop 的 100+ 内置工具分两档——常驻核心（执行/文件/HITL/工作区/网络/search+load/skill/plan/goal/subagent/memory/会话上下文检索 `session::search_context`/ui 表面）与按需包（spec/workflow/bdy/sandbox/plugin/code/scheduler 等）。按需包只注册不广告，走与插件/MCP **同一条** `tool::search` → `tool::load` 流程：search 只给 brief，load 返回完整 schema 并按会话准入，加载后与核心工具同权；广告期（`toOpenAiTools`）与执行期（`ToolExecutor`）都会拒绝未加载的按需工具。策略在 `tui/src/agent/tools/desktop/on-demand-policy.ts`，新增内置工具默认按需。宿主 `GET /tools` 的每条 inventory 除 `desc` 外还带 `usage`（definition 里「用法」的原文，没有就不带）；桌面设置「工具与权限」用它做「内置指导 Skill」的缺漏审计。
+**一个包，两个宿主**：CLI 与 desktop 注册**同一份**内置工具包（`tui/src/agent/tools/desktop/register.ts`），
+只差宿主能不能承载某个**表面**。表面由端口是否存在表达（`DesktopToolPorts.report/suggest` 可选），而不是
+一个让工具包分支的 mode 字符串：
+
+| 宿主    | 注册 | `tools[]` | 缺席                                                                             |
+| ------- | ---- | --------- | -------------------------------------------------------------------------------- |
+| CLI     | 100  | 37        | `ui::present` `ui::report` `ui::suggest` `cmd::task` `misc::remote_agent_daemon` |
+| desktop | 105  | 41        | —                                                                                |
+
+两个宿主都启用**按需广告**（`ToolDisclosure`）：常驻核心是执行/文件/HITL/工作区/网络/search+load/skill/
+plan/goal/subagent/memory/会话上下文检索 `session::search_context`/标题；其余包（spec/workflow/bdy/sandbox/
+plugin/code/scheduler）只注册不广告，走与插件/MCP **同一条** `tool::search` → `tool::load` 流程：search 只给
+brief，load 返回完整 schema 并按会话准入，加载后与核心工具同权；广告期（`toOpenAiTools`）与执行期
+（`ToolExecutor`）都会拒绝未加载的按需工具。策略在 `tui/src/agent/tools/desktop/on-demand-policy.ts`，新增内置
+工具默认按需。**五个宿主表面工具**列在 `desktop-tool-names.ts` 的 `HOST_SURFACE_TOOLS`，注册断言会跳过它们。
+
+系统提示的规则按**表面**注入而不是按 mode（`system-prompt.ts` 的 `surfacesOf`）：没有任务注册表的宿主拿到
+「把等待留在一次 shell 调用里」而不是「挂后台用 `cmd::task`」；`TASK_CHAIN_ROUTER_RULES` 同样按
+`renderTaskChainRouter({tasks})` 渲染，从 orchestrate 行里去掉 `cmd::task`。`toolBlacklist` 两个宿主都生效
+（以前只有 desktop 把黑名单给 executor，CLI 配了不生效）。
+
+宿主 `GET /tools` 的每条 inventory 除 `desc` 外还带 `usage`（definition 里「用法」的原文，没有就不带）；桌面设置
+「工具与权限」用它做「内置指导 Skill」的缺漏审计。
 
 **工具指导可在设置里就地改写**：`description + "\n\n用法：" + usage` 只在 `tui/src/agent/tool-guidance.ts` 的 `toolDescription()` 一处拼装，`ToolRegistry.toOpenAiTools` 与 `RunToolSurface.toWire` 都经过它——所以覆盖层不需要第二个落点。用户的改写存 `<configDir>/tool-guidance.json`（默认 `~/.waw/tui/`，形状 `{version:1, usage:{[name]:text}}`，整文件 tmp+rename，解析失败先隔离成 `.corrupt-<ts>` 再回默认），由 `tool-guidance-store.ts` 在 `kernelFeed` 初始化时同步读入；只对内置工具（`!source || source==='builtin'`）生效，同名 MCP/插件工具不会继承。覆盖后 `GET /tools` 的行额外带 `usageDefault`（definition 原值）与 `overridden:true`，编辑面板据此显示「已改 / 恢复默认」。写接口仅 loopback：`POST /tool-guidance {name,usage}`（`usage` 空白 = 删除覆盖，>4000 字符 400）与 `POST /tool-guidance/polish {name?,text}`（**把草稿发给当前默认模型**重写，只回填草稿不保存；无 Key 409 `no_api_key`，上游失败 502，25s 超时 504）。保存后**下一轮** run 的 `tools[].function.description` 才变，本轮已广告的 schema 不变。
 
@@ -871,7 +919,14 @@ tui/src/**/*.test.ts  逻辑共址单测（reducer / keys / feed / agent/* / con
 
 ## 已知边界（v1）
 
-- 内置工具面 9 个（5 个执行面 + `tool::search` / `tool::load` / `plugin::help` / `skill::read` 四个元工具）；`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输，`file` 传输即技能书（`SKILL.md`，只读不提供工具，用户改过的正文从 `.edited/` 读）。其余工具族（web-search、e2b、browser-use、workflow…）、npm 市场安装、以及从 claude mcpServers / codex TOML 的**导入器**（`origin: 'import'` 目前只是类型）仍不支持。
+- 内置工具面：CLI 注册 100 个（= 共享包的 105 减去 5 个宿主表面工具），其中 37 个常驻在 `tools[]`，
+  其余走 `tool::search` → `tool::load`。`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输，`file` 传输即技能书
+  （`SKILL.md`，只读不提供工具，用户改过的正文从 `.edited/` 读）。npm 市场安装与从 claude mcpServers /
+  codex TOML 的**导入器**（`origin: 'import'`）已有客户端入口，但没有独立的 npm registry 搜索。
+- 包里仍有**空壳**（可用但总是诚实拒绝，不会假成功）：`sandbox::e2b`（有 `E2B_API_KEY` 也不执行，
+  需内嵌 SDK）、`bdy::*` 六个网盘工具（宿主的 `bdy-core` JSON-RPC 已存在，但工具层还没接上）、
+  `workspace::read_image`（无 vision OCR 后端）。详见
+  [`docs/plans/2026-11-18-tui-desktop-parity-inventory.md`](plans/2026-11-18-tui-desktop-parity-inventory.md) §6.4。
 - UI 插件的界面只出现在停靠面板 / 顶栏挂件 / overlay 三种槽位里，**不进对话正文**（StreamBlock 没有 plugin 类型）；插件输出的正文只有加载失败提示（meta 块）。
 - MCP 服务器的 `pids` 列恒为空：SDK 把子进程句柄藏在 transport 私有字段里，hub 报 `pids: []` 而不是去戳私有 API。UI 插件自己 spawn 的子进程可以自己上报。
 - **上下文压缩**（`agent/context-summary.ts` + `feed/feed.ts` + runner）已与 web agent 对齐：超过 `contextTokens × 阈值`（默认 85%）时，后台用当前模型生成 ≤10k tokens 摘要，**不阻塞本轮**；下一轮以「`[上下文压缩]` 摘要 + 最近消息」继续。摘要失败回落抽取式摘要（**没有超时**：`consumeSummary` 会等摘要落地或 run 被 abort，宁可多等也不发一个即将溢出的上下文）；上下文到窗口 **90%** 时 runner 在 run 内同步压缩并继续本轮（每 run 最多 3 次，降幅 <5% 停手）。**开轮即超硬上限的回合不启动后台摘要**（`startSummary` 用与 runner 同源的原始估计判定）：那一轮的同步折叠必然把刚启动的摘要作废，启动它只会点亮一个永远落不了地的 `compressing` 并发出一个毫秒级被掐的请求。**保留规则**（2026-11-12 起，见 [`docs/plans/2026-11-12-tui-compaction-quality.md`](plans/2026-11-12-tui-compaction-quality.md)）：两条路径都保留工具调用参数与工具结果的**头尾两端**（命令、路径、报错原文都在这里），抽取兜底按 **token 预算**（窗口 10%）而不是固定 40 行，**上一轮摘要原文透传**（不再截成一行 160 字符），所有预算按 `estimateTokens` 折算（中文 1 字符 ≈ 1 token，按字符算会放大 4 倍），硬上限推进切分时把跨过的那段折进摘要而不是静默丢弃。`compaction` 模块关闭时全部停用；无 key / stub 会话只走同步抽取式。压缩提示带 `metaKind:'compaction'` 并写出前后 token 数（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。

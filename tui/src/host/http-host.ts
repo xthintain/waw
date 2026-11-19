@@ -17,12 +17,21 @@
  *   POST /compact         { sessionId? }
  *   POST /reasoning       { effort, sessionId? }
  *   POST /goal            { action: pause|resume|activate|clear, sessionId? }
+ *   GET  /goal            ?sessionId= — the current goal (`null` when none/cleared)
  *   GET  /sessions/history  { id, limit?, before? } — backwards pagination
  *   GET  /workflow/templates     stored graphs
  *   POST /workflow/templates     { name, description?, prompt, resources? } — save
+ *   POST /workflow/templates/update { id, name?, description?, prompt?, resources? }
+ *   POST /workflow/templates/delete { id } — a pristine built-in answers 409
  *   GET  /workflow/runs          ?sessionId= (in-memory, newest first)
  *   POST /workflow/run           { templateId | prompt, sessionId?, resources? }
  *   POST /workflow/runs/cancel   { runId }
+ *   GET  /spec/index      ?feature=&sessionId= — spec map or one feature
+ *   GET  /spec/read       ?feature=&artifact=&file=&section=&offset=&maxChars=
+ *   POST /spec/write      { sessionId, feature?, artifact?, section?, content, mode?, stage? }
+ *   POST /spec/create     { sessionId, name, description?, stage? }
+ *   POST /spec/contract   { sessionId, feature?, file, content, mode? }
+ *   POST /spec/task       { sessionId, feature?, taskId, done? }
  *   GET  /plan                   ?sessionId=
  *   POST /plan/create            { objective, kind?, title?, sessionId? }
  *   POST /plan/todo              { op: add|update|delete, … }
@@ -43,6 +52,8 @@
  *   GET  /plugin-modules/:file   raw ESM (plugin + sibling helpers)
  *   POST /plugins/control   { name, op: enable|disable|reload }   (plugin files)
  *   POST /plugin-servers/control { id, op: toggle|remove|reload } (hub servers)
+ *   POST /plugin-servers  { id, name, transport, command?, args?, url?, autoLoad? }
+ *                         declare a server; loopback only (it spawns a process)
  *   GET  /plugin-market/search?q=&sources=github,clawhub&limit=
  *   POST /plugin-market/resolve  { source, ref, version?, subdir? }
  *   POST /plugin-market/install  { source, ref, version?, subdir?, name?, description? }
@@ -72,8 +83,11 @@
  *   POST /regenerate      { sessionId?, model?, modelId?, baseUrl?, apiKey?, wireFormat?,
  *                           reasoningEffort? } — re-run the last user turn
  *   GET  /llm
+ *   GET  /llm/models      what the ACTIVE provider offers (live probe)
+ *   GET  /panel-settings  the runtime's shell/leading/theme/compaction settings
  *   POST /llm             applyLlm patch
  *   POST /llm/probe-models  { baseUrl, apiKey?, wireFormat?, authStrategy? }
+ *   GET  /parallel/all    every child session across parents (loaded states)
  *   POST /reconfigure     ConfigPatch
  *
  * Default listen: 127.0.0.1:5191 (WAW_TUI_HOST_PORT).
@@ -318,7 +332,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     loadRemoteBridge,
   }
   if (await handleAssetRoutes(req, res, url, deps)) return
-  if (await handlePluginRoutes(req, res, url, deps)) return
+  if (await handlePluginRoutes(req, res, url, deps, { loopback: isLoopback(req) })) return
   // ---- tool guidance (settings → 工具与权限) -----------------------------
   // The note is model-facing text; polishing it with the default model is the
   // only outbound copy, and a missing key is a refusal, never the stub's echo.
@@ -425,6 +439,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         }
         return { root: localRootFor(sessionId, workspaceRoot) }
       },
+      enabled: () => feed.isModuleEnabled?.('spec') !== false,
       loopback: isLoopback(req),
     })
   ) {
@@ -477,6 +492,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     await handleWorkflowRoutes(req, res, url, {
       api: () => feed.moduleApi<WorkflowModuleApi>('workflow'),
       currentSessionId: () => feed.currentSessionId?.() ?? undefined,
+      enabled: () => feed.isModuleEnabled?.('workflow') !== false,
     })
   ) {
     return

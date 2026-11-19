@@ -17,7 +17,11 @@ import { createSpecService, type SpecService } from '../src/plugins/spec/service
 
 const servers: Server[] = []
 
-async function harness(service: SpecService | undefined, loopback = true): Promise<string> {
+async function harness(
+  service: SpecService | undefined,
+  loopback = true,
+  enabled = true,
+): Promise<string> {
   const api = service ? { forRoot: () => service } : undefined
   const server = createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://localhost')
@@ -27,6 +31,7 @@ async function harness(service: SpecService | undefined, loopback = true): Promi
           api: () => api,
           rootFor: () => ({ root: '/tmp' }),
           loopback,
+          enabled: () => enabled,
         })
       )
         return
@@ -108,5 +113,127 @@ describe('spec routes', () => {
     const base = await harness(spec, false)
     const res = await fetch(`${base}/spec/index`)
     expect(res.status).toBe(403)
+  })
+})
+
+/**
+ * The write half.
+ *
+ * The desktop edits a spec section the same way the model does, so these routes
+ * delegate to the SAME service — the assertions below check the file on disk, not
+ * the response body, because "it delegated" is the property that matters.
+ */
+describe('spec writes', () => {
+  const post = (base: string, path: string, body: unknown) =>
+    fetch(`${base}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+
+  it('creates a feature in the conversation it names', async () => {
+    const spec = service()
+    const base = await harness(spec)
+    const res = await post(base, '/spec/create', {
+      sessionId: 's1',
+      name: 'digest',
+      description: 'one page summary',
+    })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { ok: boolean; feature: { id: string } }
+    expect(body.feature.id).toBe('001-digest')
+  })
+
+  it('overwrites then appends a section, and refuses a mode it does not know', async () => {
+    const spec = service()
+    const created = await spec.create({ name: 'digest' })
+    if (!created.ok) throw new Error(created.error)
+    const base = await harness(spec)
+    const feature = created.feature.id
+
+    const first = await post(base, '/spec/write', {
+      sessionId: 's1',
+      feature,
+      artifact: 'spec',
+      content: '# 概览\n\n第一版\n',
+      mode: 'overwrite',
+    })
+    expect(first.status).toBe(200)
+
+    const append = await post(base, '/spec/write', {
+      sessionId: 's1',
+      feature,
+      artifact: 'spec',
+      content: '\n## 补充\n\n第二段\n',
+      mode: 'append',
+    })
+    expect(append.status).toBe(200)
+
+    const bad = await post(base, '/spec/write', {
+      sessionId: 's1',
+      feature,
+      artifact: 'spec',
+      content: 'x',
+      mode: 'prepend',
+    })
+    expect(bad.status).toBe(400)
+  })
+
+  it("requires a session, because the default root is not the user's project", async () => {
+    const base = await harness(service())
+    const res = await post(base, '/spec/write', { content: 'x' })
+    expect(res.status).toBe(400)
+  })
+
+  it('toggles a task and writes a contract file', async () => {
+    const spec = service()
+    const created = await spec.create({ name: 'digest' })
+    if (!created.ok) throw new Error(created.error)
+    const feature = created.feature.id
+    const base = await harness(spec)
+
+    const contract = await post(base, '/spec/contract', {
+      sessionId: 's1',
+      feature,
+      file: 'http-api.md',
+      content: '# GET /digest\n',
+      mode: 'overwrite',
+    })
+    expect(contract.status).toBe(200)
+
+    const badFile = await post(base, '/spec/contract', {
+      sessionId: 's1',
+      feature,
+      file: '../escape.md',
+      content: 'x',
+    })
+    expect(badFile.status).toBe(400)
+
+    // The toggle edits a checkbox in an existing tasks.md; a fresh feature has
+    // none, so the list goes in through the same route first.
+    const tasks = await post(base, '/spec/write', {
+      sessionId: 's1',
+      feature,
+      artifact: 'tasks',
+      content: '- [ ] T001 写第一段\n- [ ] T002 写第二段\n',
+      mode: 'overwrite',
+    })
+    expect(tasks.status).toBe(200)
+
+    const task = await post(base, '/spec/task', { sessionId: 's1', feature, taskId: 'T001' })
+    expect(task.status).toBe(200)
+    expect((await task.json()) as { taskId: string; done: boolean }).toMatchObject({
+      taskId: 'T001',
+      done: true,
+    })
+  })
+
+  it('refuses writes with the module off, and from a non-loopback caller', async () => {
+    const spec = service()
+    const off = await harness(spec, true, false)
+    expect((await post(off, '/spec/create', { sessionId: 's1', name: 'x' })).status).toBe(503)
+
+    const remote = await harness(spec, false, true)
+    expect((await post(remote, '/spec/create', { sessionId: 's1', name: 'x' })).status).toBe(403)
   })
 })

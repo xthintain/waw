@@ -26,6 +26,7 @@ import type { WorkflowRuns } from '../plugins/workflow/runs.js'
 import type { WorkflowTemplateStore } from '../plugins/workflow/templates.js'
 import type { WorkflowPrompt, WorkflowResources } from '../plugins/workflow/types.js'
 import { validateWorkflowPrompt } from '../plugins/workflow/validate.js'
+import { isTemplateId } from '../plugins/workflow/templates.js'
 
 /** The shape the plugin declares as its module api. */
 export interface WorkflowModuleApi {
@@ -38,6 +39,13 @@ export interface WorkflowRouteDeps {
   api: () => WorkflowModuleApi | undefined
   /** Used when a run is started without an explicit `sessionId`. */
   currentSessionId: () => string | undefined
+  /**
+   * Is the module switched ON? The switch is the authority for WRITES: the api
+   * object stays resolvable after a module is turned off, so "it answered" is
+   * not "it is enabled" — a write accepted there would change files the user
+   * just switched off.
+   */
+  enabled?: () => boolean
 }
 
 /** A graph is small JSON; anything past this is not a prompt. */
@@ -56,6 +64,27 @@ function apiOr503(res: ServerResponse, deps: WorkflowRouteDeps): WorkflowModuleA
     })
   }
   return api
+}
+
+/**
+ * The same gate for a write, plus the module switch.
+ *
+ * `api()` resolves even with the module off (the capability stays registered),
+ * so a write path that only asked for the api would edit templates for a module
+ * the user has turned off.
+ */
+function writableOr503(
+  res: ServerResponse,
+  deps: WorkflowRouteDeps,
+): WorkflowModuleApi | undefined {
+  if (deps.enabled && !deps.enabled()) {
+    sendJson(res, 503, {
+      ok: false,
+      message: 'workflow module is disabled; enable it in /modules to edit templates',
+    })
+    return undefined
+  }
+  return apiOr503(res, deps)
 }
 
 function fail(res: ServerResponse, err: unknown, status = 500): void {
@@ -119,7 +148,7 @@ export async function handleWorkflowRoutes(
 
   // ---- POST /workflow/templates { name, description?, prompt, resources? } --
   if (path === '/workflow/templates' && req.method === 'POST') {
-    const api = apiOr503(res, deps)
+    const api = writableOr503(res, deps)
     if (!api) return true
     const body = await readBody(req, res)
     if (!body) return true
@@ -153,6 +182,83 @@ export async function handleWorkflowRoutes(
           : {}),
       })
       sendJson(res, 200, { ok: true, template })
+    } catch (err) {
+      fail(res, err, 400)
+    }
+    return true
+  }
+
+  // ---- POST /workflow/templates/update { id, name?, description?, prompt?, resources? }
+  if (path === '/workflow/templates/update' && req.method === 'POST') {
+    const api = writableOr503(res, deps)
+    if (!api) return true
+    const body = await readBody(req, res)
+    if (!body) return true
+    const id = typeof body.id === 'string' ? body.id.trim() : ''
+    if (!isTemplateId(id)) {
+      sendJson(res, 400, { ok: false, message: 'id must be [A-Za-z0-9_-]{1,64}' })
+      return true
+    }
+    // A prompt that arrives is validated the same way create validates it: an
+    // edit that stores a graph the runner would reject is a template that only
+    // fails later, where the cause is gone.
+    if (body.prompt !== undefined) {
+      if (!isPlainObject(body.prompt)) {
+        sendJson(res, 400, { ok: false, message: 'prompt must be an object map of nodeId → node' })
+        return true
+      }
+      const validated = validateWorkflowPrompt(body.prompt)
+      if (!validated.ok) {
+        sendJson(res, 400, { ok: false, message: validated.errors?.join('; ') ?? 'invalid prompt' })
+        return true
+      }
+    }
+    try {
+      const template = await api.templates.update(id, {
+        ...(typeof body.name === 'string' ? { name: body.name } : {}),
+        ...(typeof body.description === 'string' ? { description: body.description } : {}),
+        ...(isPlainObject(body.prompt) ? { prompt: body.prompt as unknown as WorkflowPrompt } : {}),
+        ...(isPlainObject(body.resources)
+          ? { resources: body.resources as WorkflowResources }
+          : {}),
+      })
+      if (!template) {
+        sendJson(res, 404, { ok: false, message: `unknown workflow template: ${id}` })
+        return true
+      }
+      sendJson(res, 200, { ok: true, template })
+    } catch (err) {
+      fail(res, err, 400)
+    }
+    return true
+  }
+
+  // ---- POST /workflow/templates/delete { id } ---------------------------
+  if (path === '/workflow/templates/delete' && req.method === 'POST') {
+    const api = writableOr503(res, deps)
+    if (!api) return true
+    const body = await readBody(req, res)
+    if (!body) return true
+    const id = typeof body.id === 'string' ? body.id.trim() : ''
+    if (!isTemplateId(id)) {
+      sendJson(res, 400, { ok: false, message: 'id must be [A-Za-z0-9_-]{1,64}' })
+      return true
+    }
+    try {
+      const result = await api.templates.delete(id)
+      if (!result.deleted) {
+        // A built-in that was never shadowed has no file: deleting it is not a
+        // failure so much as a no-op, and the caller needs to know which.
+        sendJson(res, result.builtin ? 409 : 404, {
+          ok: false,
+          message: result.builtin
+            ? '内置模板不能删除；改动会以用户副本保存，删掉副本即恢复内置'
+            : `unknown workflow template: ${id}`,
+          builtin: result.builtin,
+        })
+        return true
+      }
+      sendJson(res, 200, { ok: true, deleted: true, restoredBuiltin: result.builtin })
     } catch (err) {
       fail(res, err, 400)
     }

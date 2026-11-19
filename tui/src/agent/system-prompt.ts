@@ -123,6 +123,8 @@ export const RENDER_HINTS = [
  *
  * Static for the same reason as `STAGE_METHOD_RULES`: a composition that
  * rebuilds the prompt must not lose the thing that decides what the plan is.
+ * The exported constant is the FULL table (every surface); a host that lacks one
+ * renders its own through `renderTaskChainRouter`.
  */
 export const TASK_CHAIN_ROUTER_RULES = renderTaskChainRouter()
 
@@ -318,7 +320,9 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     '工具见 tools[]；每一项描述末尾的「用法：」是该工具自己的使用规范（何时该用、何时不该用、要注意什么），调用前照它执行，不要只看名字猜用途。不在 tools[] 里的工具（内置扩展包与插件/MCP）先 tool::search 再 tool::load（加载结果同样带「用法：」）；插件契约 plugin::help；技能书 skill::read。',
     ...toolRules(target),
     `工作区根：${ctx.workspaceRoot}。`,
-    ...TASK_CHAIN_ROUTER_RULES,
+    // Rendered per call: the orchestrate row's opening moves include `cmd::task`,
+    // which a host without background tasks does not have.
+    ...renderTaskChainRouter({ tasks: surfaces.tasks }),
     ...STAGE_METHOD_RULES,
     ...MEMORY_RULES,
     ...PROJECT_RULES,

@@ -26,6 +26,38 @@ export async function tuiSaveWorkflowTemplate(input: {
   return { ok: r.ok, template: r.template, message: r.message }
 }
 
+/**
+ * Change a stored template.
+ *
+ * `tuiSaveWorkflowTemplate` above CREATES; this edits in place, which is what the
+ * panel's "save" on an existing row means. A prompt that arrives is validated by
+ * the host, so a refusal names the broken link instead of storing a graph that
+ * only fails at run time.
+ */
+export async function tuiUpdateWorkflowTemplate(input: {
+  id: string
+  name?: string
+  description?: string
+  prompt?: Record<string, unknown>
+}): Promise<{ ok: boolean; template?: TuiWorkflowTemplate; message?: string }> {
+  const r = await post<{ template?: TuiWorkflowTemplate }>('/workflow/templates/update', input)
+  return { ok: r.ok, template: r.template, message: r.message }
+}
+
+/**
+ * Remove a stored template.
+ *
+ * A built-in has no file of its own, so the host answers 409 with the reason —
+ * editing a built-in creates a user copy, and deleting THAT restores the original.
+ * The caller shows the reason rather than pretending the row disappeared.
+ */
+export async function tuiDeleteWorkflowTemplate(
+  id: string,
+): Promise<{ ok: boolean; restoredBuiltin?: boolean; message?: string }> {
+  const r = await post<{ restoredBuiltin?: boolean }>('/workflow/templates/delete', { id })
+  return { ok: r.ok, restoredBuiltin: r.restoredBuiltin, message: r.message }
+}
+
 /** Runs live in host memory, so `null` means "host unreachable / module off". */
 export async function tuiFetchWorkflowRuns(sessionId?: string): Promise<TuiWorkflowRun[] | null> {
   const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''

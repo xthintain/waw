@@ -48,6 +48,64 @@ export async function handleRunRoutes(
     return true
   }
 
+  // ---- GET /llm/models ---------------------------------------------------
+  // What the ACTIVE provider says it offers, probed live. A distinct fact from
+  // the client's own model catalogue (the desktop keeps one in `meta.sqlite`):
+  // this one describes the kernel's current provider, which another window can
+  // change through `/llm`. Reported verbatim — `{ok:false, reason}` is the
+  // provider not answering, which is not an empty model list.
+  if (req.method === 'GET' && path === '/llm/models') {
+    if (!feed.providerModels) {
+      sendJson(res, 503, { ok: false, models: [], reason: 'provider probing unavailable' })
+      return true
+    }
+    sendJson(res, 200, await feed.providerModels())
+    return true
+  }
+
+  // ---- GET /panel-settings -----------------------------------------------
+  // The settings the panel must SHOW, read from the runtime the kernel will use
+  // rather than from the constants a client was built with.
+  if (req.method === 'GET' && path === '/panel-settings') {
+    const settings = feed.panelSettings?.()
+    if (!settings) {
+      sendJson(res, 503, { ok: false, message: 'panel settings unavailable' })
+      return true
+    }
+    sendJson(res, 200, { ok: true, ...settings })
+    return true
+  }
+
+  // ---- GET /goal?sessionId= ----------------------------------------------
+  // The read half of the goal capsule. The control routes below already push a
+  // snapshot over SSE; a client that connects mid-conversation needs to ask.
+  if (req.method === 'GET' && path === '/goal') {
+    if (feed.isModuleEnabled?.('goal') === false) {
+      sendJson(res, 503, { ok: false, message: 'goal module is disabled' })
+      return true
+    }
+    const sessionId =
+      (url.searchParams.get('sessionId') ?? '').trim() || feed.currentSessionId?.() || ''
+    if (!sessionId) {
+      sendJson(res, 400, { ok: false, message: 'sessionId required: no current session' })
+      return true
+    }
+    const mod = feed.moduleApi<{ read?: (s?: string) => Promise<Goal | null> }>('goal')
+    if (!mod?.read) {
+      sendJson(res, 503, { ok: false, message: 'goal module is disabled' })
+      return true
+    }
+    try {
+      const goal = await mod.read(sessionId)
+      // A cleared goal is history, not state: reporting it would draw a capsule
+      // for something the user closed.
+      sendJson(res, 200, { ok: true, goal: goal && goal.status !== 'cleared' ? goal : null })
+    } catch (err) {
+      sendJson(res, 500, { ok: false, message: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
   if (req.method === 'POST' && path === '/run') {
     const body = (await readJson(req)) as {
       prompt?: string

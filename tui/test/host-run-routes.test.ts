@@ -83,3 +83,80 @@ describe('run state over HTTP', () => {
     expect(await idle.json()).toEqual({ ok: true })
   })
 })
+
+/**
+ * The read half of the runtime settings.
+ *
+ * These are facts about the KERNEL the client is talking to, not about the
+ * client's own configuration — `/panel-settings` in particular exists so a panel
+ * shows what the session will actually use rather than the defaults it was built
+ * with.
+ */
+describe('runtime settings over HTTP', () => {
+  it('reports the active provider models verbatim, including a failed probe', async () => {
+    const base = await harness({
+      providerModels: async () => ({ ok: true, models: ['a', 'b'] }),
+    })
+    expect(await (await fetch(`${base}/llm/models`)).json()).toEqual({
+      ok: true,
+      models: ['a', 'b'],
+    })
+    // "The endpoint did not answer" and "this provider offers nothing" are
+    // different facts and must not collapse into one empty array.
+    const failed = await harness({
+      providerModels: async () => ({ ok: false, models: [], reason: 'connection refused' }),
+    })
+    expect(await (await fetch(`${failed}/llm/models`)).json()).toMatchObject({
+      ok: false,
+      reason: 'connection refused',
+    })
+    const bare = await harness({})
+    expect((await fetch(`${bare}/llm/models`)).status).toBe(503)
+  })
+
+  it('reports the runtime panel settings', async () => {
+    const settings = {
+      shell: 'bash',
+      leading: 'system',
+      theme: 'dark',
+      autoCompact: 'on',
+      threshold: '0.85',
+    }
+    const base = await harness({ panelSettings: () => settings })
+    expect(await (await fetch(`${base}/panel-settings`)).json()).toEqual({ ok: true, ...settings })
+    const bare = await harness({})
+    expect((await fetch(`${bare}/panel-settings`)).status).toBe(503)
+  })
+
+  it('reads the current goal, and treats a cleared one as nothing', async () => {
+    const goal = { objective: 'ship it', status: 'active' }
+    const read = vi.fn(async () => goal)
+    const base = await harness({
+      moduleApi: () => ({ read }),
+      currentSessionId: () => 's-live',
+    })
+    const res = await fetch(`${base}/goal`)
+    expect(await res.json()).toEqual({ ok: true, goal })
+    // No sessionId in the query falls back to the live conversation.
+    expect(read).toHaveBeenCalledWith('s-live')
+
+    const cleared = await harness({
+      moduleApi: () => ({ read: async () => ({ ...goal, status: 'cleared' }) }),
+    })
+    expect(await (await fetch(`${cleared}/goal?sessionId=s1`)).json()).toEqual({
+      ok: true,
+      goal: null,
+    })
+  })
+
+  it('refuses a goal read it cannot answer: module off, or no conversation', async () => {
+    const off = await harness({
+      isModuleEnabled: () => false,
+      moduleApi: () => ({ read: async () => null }),
+    })
+    expect((await fetch(`${off}/goal?sessionId=s1`)).status).toBe(503)
+
+    const orphan = await harness({ moduleApi: () => ({ read: async () => null }) })
+    expect((await fetch(`${orphan}/goal`)).status).toBe(400)
+  })
+})

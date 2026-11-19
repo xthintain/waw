@@ -11,12 +11,9 @@
  * caller did not ask for.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import {
-  BUILTIN_TEMPLATES,
-  type BuiltinWorkflowTemplate,
-} from './builtin-templates.js'
+import { BUILTIN_TEMPLATES, type BuiltinWorkflowTemplate } from './builtin-templates.js'
 import type { WorkflowPrompt, WorkflowResources } from './types.js'
 
 export interface WorkflowTemplate {
@@ -64,10 +61,7 @@ export class WorkflowTemplateStore {
   private readonly dir: string
   private readonly builtins: readonly BuiltinWorkflowTemplate[]
 
-  constructor(
-    configDir: string,
-    builtins: readonly BuiltinWorkflowTemplate[] = BUILTIN_TEMPLATES,
-  ) {
+  constructor(configDir: string, builtins: readonly BuiltinWorkflowTemplate[] = BUILTIN_TEMPLATES) {
     this.dir = join(configDir, 'workflows')
     this.builtins = builtins
   }
@@ -143,6 +137,27 @@ export class WorkflowTemplateStore {
     }
     await this.write(next)
     return next
+  }
+
+  /**
+   * Delete the user file for `id`, if there is one.
+   *
+   * A built-in is never "deleted": its file does not exist, and `list()` puts it
+   * back the moment no shadow covers it. So the answer has to say which of the
+   * two happened — a caller that reported "deleted" for a built-in would be
+   * describing a removal the next listing contradicts.
+   */
+  async delete(id: string): Promise<{ deleted: boolean; builtin: boolean }> {
+    if (!isTemplateId(id)) return { deleted: false, builtin: false }
+    const builtin = this.builtinOf(id) !== null
+    try {
+      await stat(this.pathOf(id))
+    } catch {
+      // No user file: either an unknown id or a pristine built-in.
+      return { deleted: false, builtin }
+    }
+    await rm(this.pathOf(id), { force: true })
+    return { deleted: true, builtin }
   }
 
   private pathOf(id: string): string {
