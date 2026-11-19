@@ -152,6 +152,18 @@ export type DesktopToolPorts = {
    */
   suggest?: SuggestService
   /**
+   * Which conversations are archived.
+   *
+   * A JSONL transcript does not record archival — that is a sidebar decision,
+   * kept in the host's `meta.sqlite`. Injected as a plain function so this layer
+   * never imports the SQLite cache: a tool that reaches for `node:sqlite` turns
+   * every consumer of the tool pack into a database client.
+   *
+   * Absent means "nothing is archived", which is the truth for a host with no
+   * meta cache (the CLI never archives anything).
+   */
+  archivedSessions?: () => Set<string>
+  /**
    * The netdisk commands, when this host owns a bdy-core child.
    *
    * UNLIKE `report` / `suggest`, absence does NOT remove the tools: `bdy::*` is

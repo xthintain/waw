@@ -208,8 +208,16 @@ export function registerDesktopSessionTools(registry: ToolRegistry, ports: Deskt
       // chronological, so slicing first made the scan set arbitrary.
       candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
 
+      // Archived conversations are hidden unless asked for. The flag lives in the
+      // meta cache (the JSONL header does not carry it), so it is read once per
+      // scan rather than guessed — the old code reported `archived: false` for
+      // every hit, which made `includeArchived` a parameter with no effect.
+      const archivedIds = ports.archivedSessions?.() ?? new Set<string>()
+      const includeArchived = args.includeArchived === true
+
       const sessions: Array<{ file: string; meta: SessionMetaLine; messages: LlmMessage[] }> = []
       for (const candidate of candidates.slice(0, maxSessions)) {
+        if (!includeArchived && archivedIds.has(candidate.id)) continue
         const parsed = await readSession(candidate.file)
         if (!parsed) continue
         parsed.meta.id = parsed.meta.id || candidate.id
@@ -239,7 +247,7 @@ export function registerDesktopSessionTools(registry: ToolRegistry, ports: Deskt
           hits.push({
             sessionId: session.meta.id || '',
             sessionTitle: title,
-            archived: false,
+            archived: session.meta.id ? archivedIds.has(session.meta.id) : false,
             messageId: `${session.meta.id}:${i}`,
             role: m.role,
             excerpt: excerptAround(text, matched),

@@ -28,6 +28,8 @@ export function createDesktopToolPorts(input: {
   surfaces?: { report?: boolean; suggest?: boolean }
   /** The host's bdy-core view, when it has one. See `DesktopToolPorts.bdy`. */
   bdy?: BdyNetdiskPort
+  /** Archive lookup from the host's meta cache. See `DesktopToolPorts.archivedSessions`. */
+  archivedSessions?: () => Set<string>
 }): DesktopToolPorts {
   const sessionId = input.sessionId ?? null
   let title = '新会话'
@@ -87,6 +89,7 @@ export function createDesktopToolPorts(input: {
     ...(report ? { report } : {}),
     ...(suggest ? { suggest } : {}),
     ...(input.bdy ? { bdy: input.bdy } : {}),
+    ...(input.archivedSessions ? { archivedSessions: input.archivedSessions } : {}),
     models: {
       list: () => {
         const llm = input.config.llm

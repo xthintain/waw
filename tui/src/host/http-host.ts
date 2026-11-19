@@ -139,6 +139,7 @@ import { loadConfig, repairPersistedProviders, type ConfigPatch } from '../confi
 import { resolveLlm } from '../agent/llm.js'
 import {
   deleteWorkspaceBinding,
+  listMetaSessions,
   listWorkspaceBindings,
   putWorkspaceBinding,
   syncMetaSessionsFromJsonl,
@@ -169,7 +170,22 @@ const INSTANCE = `${process.pid}-${Date.now()}`
  */
 const bdyCore = bdyCoreFor(configDir)
 const bdyService = new BdyService(bdyCore)
-const session = createHostSession(undefined, { bdy: bdyNetdiskPort(bdyService) })
+const session = createHostSession(undefined, {
+  bdy: bdyNetdiskPort(bdyService),
+  // Archived conversations live in the meta cache; `session::search_context`
+  // asks rather than guessing (it used to report `archived: false` always).
+  archivedSessions: () => {
+    try {
+      return new Set(
+        listMetaSessions(configDir)
+          .filter((row) => row.archived)
+          .map((row) => row.id),
+      )
+    } catch {
+      return new Set<string>()
+    }
+  },
+})
 /**
  * Project timeline: snapshots of a project's files paired with the
  * conversation they were taken from. It drives `native/bdy-core` through a

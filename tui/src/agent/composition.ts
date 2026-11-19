@@ -17,6 +17,7 @@ import { resolveShellTarget } from './shell-target.js'
 import { collectAgentsMd } from './agents-md.js'
 import { formatSkillPromptSection } from '../plugin-hub/skill-book/index.js'
 import { boundRootFor, getRemoteWorkspace } from './session-workspace.js'
+import { cachedGitInfo } from './git-info.js'
 import { COMPOSED_REMOTE_TOOLS, remoteToolRouting } from './remote/routing.js'
 import { runAgent, defaultItemChain } from './runner.js'
 import { SUBAGENT_MAX_ROUNDS, SUBAGENT_SYSTEM_NOTE } from './subagent-limits.js'
@@ -328,6 +329,8 @@ export function createComposition(
      * passes nothing still gets the tools — they answer that they are unwired.
      */
     bdy?: BdyNetdiskPort
+    /** Archive lookup from the host's meta cache (see `DesktopToolPorts`). */
+    archivedSessions?: () => Set<string>
   } = {},
 ): KernelComposition {
   const registry = new ToolRegistry()
@@ -757,6 +760,7 @@ export function createComposition(
     ...(tasks ? { tasks } : {}),
     ...(mode === 'desktop' ? {} : { surfaces: { report: false, suggest: false } }),
     ...(opts.bdy ? { bdy: opts.bdy } : {}),
+    ...(opts.archivedSessions ? { archivedSessions: opts.archivedSessions } : {}),
   })
   registerDesktopBuiltinTools(registry, ports, surface)
 
@@ -836,6 +840,9 @@ export function createComposition(
         present: opts.present !== undefined,
         tasks: tasks !== null,
       },
+      // Read from a cache refreshed in the background: this function is
+      // synchronous and also feeds the context meter on every render.
+      git: remote ? undefined : cachedGitInfo(effectiveRoot),
     })
     // Skills are local resources: `skill::read` runs here even when the shell
     // and filesystem tools execute on a remote host, so the index stays.

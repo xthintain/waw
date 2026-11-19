@@ -36,6 +36,14 @@ export interface SystemPromptCtx {
    * which is the honest description of a terminal.
    */
   desktop?: boolean
+  /**
+   * The workspace's Git identity, when it has one.
+   *
+   * The branch changes how a model words a commit message or a revert, so it
+   * belongs in the environment paragraph — and only there: a line for every field
+   * would be noise in a prompt that is already long.
+   */
+  git?: { branch?: string; remote?: string; dirty?: number }
 }
 
 /** Which surfaces are on, with `desktop` expanded. */
@@ -74,6 +82,25 @@ function shellRule(target: ShellTarget): string {
 
 function environmentLine(target: ShellTarget): string {
   return `系统运行环境：${platformName()} + ${shellHint(target)}。`
+}
+
+/**
+ * The workspace's Git line, or nothing.
+ *
+ * Kept out of `environmentLine` because it describes the PROJECT rather than the
+ * machine, and the two are read separately: a model reasoning about "what shell
+ * am I in" should not have to parse a branch out of that sentence.
+ */
+function gitLine(info: SystemPromptCtx['git']): string | null {
+  const branch = info?.branch?.trim()
+  if (!branch) return null
+  const dirty =
+    info?.dirty === undefined
+      ? ''
+      : info.dirty > 0
+        ? `，${info.dirty} 个未提交改动`
+        : '，工作区干净'
+  return `Git 分支：\`${branch}\`${dirty}。`
 }
 
 function toolRules(target: ShellTarget): string[] {
@@ -320,6 +347,7 @@ export function buildSystemPrompt(ctx: SystemPromptCtx): string {
     '工具见 tools[]；每一项描述末尾的「用法：」是该工具自己的使用规范（何时该用、何时不该用、要注意什么），调用前照它执行，不要只看名字猜用途。不在 tools[] 里的工具（内置扩展包与插件/MCP）先 tool::search 再 tool::load（加载结果同样带「用法：」）；插件契约 plugin::help；技能书 skill::read。',
     ...toolRules(target),
     `工作区根：${ctx.workspaceRoot}。`,
+    ...(gitLine(ctx.git) ? [gitLine(ctx.git)!] : []),
     // Rendered per call: the orchestrate row's opening moves include `cmd::task`,
     // which a host without background tasks does not have.
     ...renderTaskChainRouter({ tasks: surfaces.tasks }),

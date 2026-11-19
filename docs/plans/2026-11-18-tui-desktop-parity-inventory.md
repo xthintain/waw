@@ -80,7 +80,7 @@
 | 跨会话上下文检索                             | ❌                                 | ✅                                          | `session::search_context`                                     |
 | 附件（内容寻址存储）                         | △ 存储与注入在，无上传入口         | ✅                                          | `local/attachments.ts`、`POST /attachments`                   |
 | OCR                                          | ❌                                 | ✅ 读图 OCR 已移植                          | `agent/ocr/`（无 Hub 绑定/SQLite 对话库）                     |
-| Git 信息                                     | ❌                                 | ❌                                          | 仅 agent-service 有 `git-info.service.ts`                     |
+| Git 信息                                     | ❌                                 | ✅                                          | `agent/git-info.ts`（分支/远端/脏文件数）                     |
 | LLM 目录 / Key 管理                          | ✅ `config.json` + `/config`       | ✅ 客户端 hub + `/state`                    | 两套存储与编辑路径                                            |
 | 输出风格 / 主题                              | ✅                                 | ✅ / 桌面设置                               | 同一 prompt 装配                                              |
 | Present / Report / Suggest 表面              | ❌                                 | ✅                                          | `ui::present/report/suggest`                                  |
@@ -187,7 +187,7 @@ workflow 图编辑/删除、spec 写操作、task 创建、provider 目录编辑
 - OCR：`workspace::read_image` 已接真 OCR（`tui/src/agent/ocr/`：OpenAI-compatible vision，
   固定 `enable_thinking:false`，配置读 `OCR_API_KEY` / `OCR_BASE_URL` / `OCR_MODEL`）；未配 key 时
   工具明确报出变量名。与 web 的差异只在于不读 LLM Hub、不落 SQLite 对话审计。
-- Git 信息：agent-service 有 `git-info.service.ts`；TUI 无对应服务。
+- Git 信息：`tui/src/agent/git-info.ts` 已补齐（分支 / origin / 未提交文件数），以 5s 缓存同步取用并注入系统提示；与 web 的 `git-info.service.ts` 同源，但不需要 Nest 的 workspace service。
 - 工作流运行隔离：agent-service 有 per-run worker + cgroup；TUI 为进程内执行
   （`tui/src/plugins/workflow/runs.ts:2`，`index.ts:14` 明确"不做进程隔离/cgroup"）。
 
@@ -215,14 +215,14 @@ workflow 图编辑/删除、spec 写操作、task 创建、provider 目录编辑
 
 ### 6.4 桌面独有工具里的空壳（同步前必须先定性）
 
-| 工具                        | 现状                                                                                     | 证据                                                   |
-| --------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `sandbox::e2b`              | 声明了，执行恒返回 unsupported（即使有 `E2B_API_KEY`）                                   | `tui/src/agent/tools/desktop/sandbox-bdy.ts:243-251`   |
-| ~~`bdy::*`（6 个）~~        | **已修**：经 `BdyNetdiskPort` 调用 bdy-core，三种降级（未接线 / 未构建 / 未登录）分开报  | `tools/desktop/bdy.ts`、`host/bdy/bdy-netdisk-port.ts` |
-| ~~`workspace::read_image`~~ | **已修**：接入 vision OCR（`agent/ocr/`），无 key 时指明 OCR_API_KEY；远端适配器仍为降级 | `agent/ocr/*`、`tools/desktop/workspace.ts`            |
-| `code::syntax`              | 只接了进程内 tree-sitter/Lua；LSP/编译器回退未接                                         | `tools/desktop/code.ts:145-168`                        |
-| `cmd::subagent` 后台模式    | 不自动唤醒父会话，只能轮询 status/wait                                                   | `tui/src/plugins/subagent/tool.ts:227-257`             |
-| `session::search_context`   | 接受 `includeArchived` 但恒报 `archived:false`、不过滤归档                               | `tools/desktop/session.ts:131-134,240-243`             |
+| 工具                          | 现状                                                                                                  | 证据                                                   |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `sandbox::e2b`                | 声明了，执行恒返回 unsupported（即使有 `E2B_API_KEY`）                                                | `tui/src/agent/tools/desktop/sandbox-bdy.ts:243-251`   |
+| ~~`bdy::*`（6 个）~~          | **已修**：经 `BdyNetdiskPort` 调用 bdy-core，三种降级（未接线 / 未构建 / 未登录）分开报               | `tools/desktop/bdy.ts`、`host/bdy/bdy-netdisk-port.ts` |
+| ~~`workspace::read_image`~~   | **已修**：接入 vision OCR（`agent/ocr/`），无 key 时指明 OCR_API_KEY；远端适配器仍为降级              | `agent/ocr/*`、`tools/desktop/workspace.ts`            |
+| `code::syntax`                | 只接了进程内 tree-sitter/Lua；LSP/编译器回退未接                                                      | `tools/desktop/code.ts:145-168`                        |
+| `cmd::subagent` 后台模式      | 不自动唤醒父会话，只能轮询 status/wait                                                                | `tui/src/plugins/subagent/tool.ts:227-257`             |
+| ~~`session::search_context`~~ | **已修**：归档集合由宿主 meta 缓存经端口注入；默认过滤、`includeArchived` 生效、命中带真实 `archived` | `tools/desktop/session.ts`、`desktop-ports/types.ts`   |
 
 另有两条非工具差异：`gemini_native` 只有类型没有 wire 适配器（`packages/llm-compat/src/wire/index.ts:10-16`）；
 CLI 的 `toolBlacklist` 配置**不生效**——只有 desktop 把黑名单传给 executor（`composition.ts:450-455`）。
@@ -238,7 +238,7 @@ CLI 的 `toolBlacklist` 配置**不生效**——只有 desktop 把黑名单传�
 | workflow per-run worker + systemd/cgroup 隔离                               | `workflow/src/worker/*`                              | 进程内、运行仅内存             | 可选；取决于是否要防跑飞                        |
 | 远端 agent 入站 WS + enrollment token + SSH 目标库                          | `remote-agent.gateway.ts`、`remote-targets.store.ts` | HTTP 长轮询 + SSH 工作区       | 传输差异已获准，token/目标库可补                |
 | 真实 E2B 连接器 + 历史库                                                    | `tool/src/e2b-sandbox.connector.ts`                  | 空壳                           | 可选（依赖外部服务）                            |
-| Git 信息（分支/脏状态）                                                     | `git-info.service.ts`                                | 无                             | 建议（低成本）                                  |
+| Git 信息（分支/脏状态）                                                     | `git-info.service.ts`                                | **已补** `agent/git-info.ts`   | 完成                                            |
 | `ui::layout_spec` 工具                                                      | `tool/src/layout-spec.tool.ts`                       | 无                             | 视 UI 需要                                      |
 | npm registry 插件搜索/安装                                                  | `plugin/src/hub/npm-*.ts`                            | 只有 GitHub/ClawHub skill book | 可选                                            |
 | present 审计/来源记录                                                       | `tool/src/present-*.ts`                              | 无审计存储                     | 可选                                            |
@@ -269,7 +269,7 @@ CLI 的 `toolBlacklist` 配置**不生效**——只有 desktop 把黑名单传�
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
 | ~~bdy 工具接线~~ | **已完成**：`bdy::*` 走 host 已有的 `bdy-core` JSON-RPC 服务（`scope: host`，不参与 workspace 路由）                                              | 完成   |
 | ~~OCR~~          | **已完成**：`agent/ocr/` 移植 vision OCR 客户端与 `OCR_*` 配置，`read_image` 已接；附件仍按 image_url 直送（单机不需要 Hub 绑定与 SQLite 对话库） | 完成   |
-| Git 信息         | 新增 `git-info` 服务（分支/脏状态/最近提交），供提示与 UI                                                                                         | 2 天   |
+| ~~Git 信息~~     | **已完成**：`agent/git-info.ts`（分支/远端/未提交改动数，缓存后注入系统提示）                                                                     | 完成   |
 | E2B              | 移植 connector + 历史库；无 key 时保持诚实的 unsupported                                                                                          | 3–5 天 |
 | 远端             | 补 enrollment token 与目标库；传输仍走 HTTP 长轮询                                                                                                | 3 天   |
 | host 缺口路由    | `providerModels`、`panelSettings`、`addPlugin(draft)`、`parallelAll`、goal 读、task 创建、workflow 图 CRUD、spec 写                               | 1 周   |

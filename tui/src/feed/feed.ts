@@ -71,6 +71,8 @@ export function kernelFeed(
      * has no opinion about it, and the CLI passes nothing (it has no child).
      */
     bdy?: BdyNetdiskPort
+    /** Archive lookup from the host's meta cache (see `DesktopToolPorts`). */
+    archivedSessions?: () => Set<string>
   } = {},
 ): Feed {
   const cfg = config ?? loadConfig()
@@ -486,6 +488,7 @@ export function kernelFeed(
     mode: opts.mode ?? 'cli',
     reasoningEffort: () => effort,
     ...(opts.bdy ? { bdy: opts.bdy } : {}),
+    ...(opts.archivedSessions ? { archivedSessions: opts.archivedSessions } : {}),
     // The status is passed through VERBATIM — no translating `idle` into `boot`.
     // The row is what the registry draws, and the lifecycle word is only read by
     // mounted-UI consumers, so an idle server is reported as idle rather than

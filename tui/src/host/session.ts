@@ -69,11 +69,23 @@ export function createHostSession(
      * netdisk tools, the timeline and the settings routes.
      */
     bdy?: BdyNetdiskPort
+    /**
+     * Archive lookup over the host's meta cache. Optional so an embedding that
+     * has no cache (and therefore no archive state) simply gets an empty set.
+     */
+    archivedSessions?: () => Set<string>
   } = {},
 ): HostSession {
   const cfg = config ?? loadDesktopConfig()
-  // agent-desktop / http-host always uses the full desktop-native tool surface
-  const feed = kernelFeed(cfg, { mode: 'desktop', ...(ports.bdy ? { bdy: ports.bdy } : {}) })
+  // agent-desktop / http-host always uses the full desktop-native tool surface.
+  // Both optional ports are injected: archive state lives in the host's meta
+  // cache (SQLite), which the agent layer must not import, and the bdy child
+  // belongs to whoever also shuts it down.
+  const feed = kernelFeed(cfg, {
+    mode: 'desktop',
+    ...(ports.bdy ? { bdy: ports.bdy } : {}),
+    ...(ports.archivedSessions ? { archivedSessions: ports.archivedSessions } : {}),
+  })
   let pluginControl: PluginControl | null = null
   let pluginsDispose: (() => void) | null = null
 
