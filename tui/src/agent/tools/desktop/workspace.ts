@@ -4,6 +4,8 @@ import type { ToolRegistry } from '../../tool-registry.js'
 import type { DesktopToolPorts } from '../../desktop-ports/types.js'
 import { getRemoteWorkspace, localWorkspace, setSessionWorkspace } from '../../session-workspace.js'
 import { resolvePathAgainstRoots } from '../resolve-path.js'
+import { callOcr } from '../../ocr/ocr-client.js'
+import { loadOcrSettings } from '../../ocr/ocr-settings.js'
 import { jsonResult, textResult } from '../_result.js'
 
 function mimeOf(path: string): string {
@@ -96,8 +98,8 @@ export function registerDesktopWorkspaceTools(
       name: 'workspace::read_image',
       description:
         '读取图片中的文字（vision OCR）。用于工作区图片，或 browser_use 截图保存后的路径。' +
-        '每次识别为全新对话；固定关闭 thinking。需 OCR_API_KEY。' +
-        '用户聊天上传的图片会在本工具启用时由系统自动 OCR 并注入；禁用本工具后发图不再 OCR，改为把 image_url 直送聊天模型。截图请主动调用本工具。',
+        '每次识别为全新对话；固定关闭 thinking。需 OCR_API_KEY（未配置时工具会明确报出）。' +
+        '用户聊天上传的图片由系统作为 image_url 直送聊天模型；截图等落盘图片请主动调用本工具。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -119,7 +121,8 @@ export function registerDesktopWorkspaceTools(
         required: ['path'],
       },
       usage:
-        '读取图片文字（vision OCR）；用于工作区图片或 browser_use 截图。每次识别为全新对话、固定关 thinking。',
+        '读取图片文字（vision OCR）；用于工作区图片或 browser_use 截图。每次识别为全新对话、固定关 thinking。' +
+        '纯图形图片返回空文字；输出被截断时看 finishReason。',
       source: 'builtin',
       scope: 'workspace',
       category: 'workspace',
@@ -129,21 +132,59 @@ export function registerDesktopWorkspaceTools(
       if (!target) return jsonResult({ error: 'path required' }, true)
       const resolved = resolvePathAgainstRoots(ports.rootFor(ctx.sessionId), target)
       if (!resolved.ok) return jsonResult({ error: resolved.reason }, true)
+      const settings = loadOcrSettings()
+      if ('error' in settings) {
+        // No key is the ordinary state of a machine that never used OCR. Say how
+        // to fix it — and still report the file, so the caller is not left
+        // wondering whether the path was even valid.
+        try {
+          const buf = await readFile(resolved.path)
+          return jsonResult(
+            {
+              error: settings.error,
+              path: resolved.path,
+              bytes: buf.length,
+              mime: mimeOf(resolved.path),
+            },
+            true,
+          )
+        } catch (err) {
+          return jsonResult(
+            { error: err instanceof Error ? err.message : String(err), path: resolved.path },
+            true,
+          )
+        }
+      }
+      const prompt = String(args.prompt ?? '').trim() || settings.defaultPrompt
+      const model = String(args.model ?? '').trim() || settings.model
+      const detail = String(args.detail ?? '').trim() || undefined
       try {
-        const buf = await readFile(resolved.path)
-        return jsonResult(
-          {
-            error: 'desktop has no vision OCR service',
-            path: resolved.path,
-            bytes: buf.length,
-            mime: mimeOf(resolved.path),
-            hint: 'desktop 未内嵌 OCR 模型；请直接查看图片，或在本机用可用 OCR 工具处理后写入文本文件。',
-          },
-          true,
-        )
+        const result = await callOcr({
+          settings,
+          imagePath: resolved.path,
+          prompt,
+          model,
+          ...(detail ? { detail } : {}),
+          signal: ctx.signal,
+        })
+        return jsonResult({
+          path: resolved.path,
+          model: result.model,
+          // Not `max_tokens`-capped by us: the provider returns what it returns,
+          // and a truncated OCR is reported as such by `finishReason`.
+          text: result.text,
+          ...(result.finishReason ? { finishReason: result.finishReason } : {}),
+          ...(result.usage.totalTokens !== undefined ? { usage: result.usage } : {}),
+          ...(result.warning ? { warning: result.warning } : {}),
+          ...(result.text ? {} : { note: 'OCR 未识别到文字（图片可能是纯图形）。' }),
+        })
       } catch (err) {
         return jsonResult(
-          { error: err instanceof Error ? err.message : String(err), path: resolved.path },
+          {
+            error: err instanceof Error ? err.message : String(err),
+            path: resolved.path,
+            hint: '检查 OCR_API_KEY / OCR_BASE_URL / OCR_MODEL；或直接用 shell::exec 调本机 OCR 工具。',
+          },
           true,
         )
       }

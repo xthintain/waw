@@ -923,10 +923,12 @@ brief，load 返回完整 schema 并按会话准入，加载后与核心工具�
   其余走 `tool::search` → `tool::load`。`plugin-hub/` 支持 MCP stdio 与 http/sse 三种传输，`file` 传输即技能书
   （`SKILL.md`，只读不提供工具，用户改过的正文从 `.edited/` 读）。npm 市场安装与从 claude mcpServers /
   codex TOML 的**导入器**（`origin: 'import'`）已有客户端入口，但没有独立的 npm registry 搜索。
-- 包里仍有**空壳**（可用但总是诚实拒绝，不会假成功）：`sandbox::e2b`（有 `E2B_API_KEY` 也不执行，
-  需内嵌 SDK）、`bdy::*` 六个网盘工具（宿主的 `bdy-core` JSON-RPC 已存在，但工具层还没接上）、
-  `workspace::read_image`（无 vision OCR 后端）。详见
-  [`docs/plans/2026-11-18-tui-desktop-parity-inventory.md`](plans/2026-11-18-tui-desktop-parity-inventory.md) §6.4。
+- 仍有一个**空壳**（可用但总是诚实拒绝，不会假成功）：`sandbox::e2b`（有 `E2B_API_KEY` 也不执行，
+  需内嵌 SDK）。已补实的两项：`bdy::*` 六个网盘工具走宿主 bdy-core 子进程（`agent/tools/desktop/bdy.ts`
+  - `host/bdy/bdy-netdisk-port.ts`）；`workspace::read_image` 接 vision OCR（`agent/ocr/`，配置
+    `OCR_API_KEY` / `OCR_BASE_URL` / `OCR_MODEL`，固定 `enable_thinking:false`，输出被截断看
+    `finishReason`）。远端绑定的会话里 `read_image` 仍走远端降级。详见
+    [`docs/plans/2026-11-18-tui-desktop-parity-inventory.md`](plans/2026-11-18-tui-desktop-parity-inventory.md) §6.4。
 - UI 插件的界面只出现在停靠面板 / 顶栏挂件 / overlay 三种槽位里，**不进对话正文**（StreamBlock 没有 plugin 类型）；插件输出的正文只有加载失败提示（meta 块）。
 - MCP 服务器的 `pids` 列恒为空：SDK 把子进程句柄藏在 transport 私有字段里，hub 报 `pids: []` 而不是去戳私有 API。UI 插件自己 spawn 的子进程可以自己上报。
 - **上下文压缩**（`agent/context-summary.ts` + `feed/feed.ts` + runner）已与 web agent 对齐：超过 `contextTokens × 阈值`（默认 85%）时，后台用当前模型生成 ≤10k tokens 摘要，**不阻塞本轮**；下一轮以「`[上下文压缩]` 摘要 + 最近消息」继续。摘要失败回落抽取式摘要（**没有超时**：`consumeSummary` 会等摘要落地或 run 被 abort，宁可多等也不发一个即将溢出的上下文）；上下文到窗口 **90%** 时 runner 在 run 内同步压缩并继续本轮（每 run 最多 3 次，降幅 <5% 停手）。**开轮即超硬上限的回合不启动后台摘要**（`startSummary` 用与 runner 同源的原始估计判定）：那一轮的同步折叠必然把刚启动的摘要作废，启动它只会点亮一个永远落不了地的 `compressing` 并发出一个毫秒级被掐的请求。**保留规则**（2026-11-12 起，见 [`docs/plans/2026-11-12-tui-compaction-quality.md`](plans/2026-11-12-tui-compaction-quality.md)）：两条路径都保留工具调用参数与工具结果的**头尾两端**（命令、路径、报错原文都在这里），抽取兜底按 **token 预算**（窗口 10%）而不是固定 40 行，**上一轮摘要原文透传**（不再截成一行 160 字符），所有预算按 `estimateTokens` 折算（中文 1 字符 ≈ 1 token，按字符算会放大 4 倍），硬上限推进切分时把跨过的那段折进摘要而不是静默丢弃。`compaction` 模块关闭时全部停用；无 key / stub 会话只走同步抽取式。压缩提示带 `metaKind:'compaction'` 并写出前后 token 数（压缩是唯一会删信息的行为，不能静默）。ctx 计量为 char/4 估计，非供应商精确 usage。

@@ -76,10 +76,10 @@
 | 沙箱（e2b / envd）                           | ❌                                 | △ `sandbox::envd` 可用，`sandbox::e2b` 空壳 | `tools/desktop/sandbox-bdy.ts`                                |
 | 浏览器自动化（browser_use）                  | ❌                                 | ✅                                          | 依赖本机 browser-use CLI                                      |
 | 代码智能（codemap / syntax）                 | ❌                                 | △ map 可用，syntax 只接 tree-sitter         | `tools/desktop/code.ts`                                       |
-| 工作区切换 / 读图                            | ❌                                 | △ 切换可用；读图无 OCR                      | `tools/desktop/workspace.ts`                                  |
+| 工作区切换 / 读图                            | ❌                                 | ✅ 切换与 OCR 读图均可用                    | `tools/desktop/workspace.ts`、`agent/ocr/`                    |
 | 跨会话上下文检索                             | ❌                                 | ✅                                          | `session::search_context`                                     |
 | 附件（内容寻址存储）                         | △ 存储与注入在，无上传入口         | ✅                                          | `local/attachments.ts`、`POST /attachments`                   |
-| OCR                                          | ❌                                 | ❌                                          | 仅 agent-service 有完整管线                                   |
+| OCR                                          | ❌                                 | ✅ 读图 OCR 已移植                          | `agent/ocr/`（无 Hub 绑定/SQLite 对话库）                     |
 | Git 信息                                     | ❌                                 | ❌                                          | 仅 agent-service 有 `git-info.service.ts`                     |
 | LLM 目录 / Key 管理                          | ✅ `config.json` + `/config`       | ✅ 客户端 hub + `/state`                    | 两套存储与编辑路径                                            |
 | 输出风格 / 主题                              | ✅                                 | ✅ / 桌面设置                               | 同一 prompt 装配                                              |
@@ -184,8 +184,9 @@ workflow 图编辑/删除、spec 写操作、task 创建、provider 目录编辑
   远端工作区绑定/路由只在 host 侧。
 - 工程树 / 网盘（bdy-core）、附件上传入口、内建 Skill 编辑、工具指导编辑、
   app state（`meta.sqlite`）——全部依赖 host 路由，CLI 无 HTTP 面。
-- OCR：`workspace::read_image` 在 TUI 是**诚实降级**（`tui/src/agent/tools/desktop/workspace.ts:134-143`
-  返回 "desktop has no vision OCR service"）；agent-service 有完整 OCR 管线（`desktop/backend/modules/ocr`）。
+- OCR：`workspace::read_image` 已接真 OCR（`tui/src/agent/ocr/`：OpenAI-compatible vision，
+  固定 `enable_thinking:false`，配置读 `OCR_API_KEY` / `OCR_BASE_URL` / `OCR_MODEL`）；未配 key 时
+  工具明确报出变量名。与 web 的差异只在于不读 LLM Hub、不落 SQLite 对话审计。
 - Git 信息：agent-service 有 `git-info.service.ts`；TUI 无对应服务。
 - 工作流运行隔离：agent-service 有 per-run worker + cgroup；TUI 为进程内执行
   （`tui/src/plugins/workflow/runs.ts:2`，`index.ts:14` 明确"不做进程隔离/cgroup"）。
@@ -214,14 +215,14 @@ workflow 图编辑/删除、spec 写操作、task 创建、provider 目录编辑
 
 ### 6.4 桌面独有工具里的空壳（同步前必须先定性）
 
-| 工具                      | 现状                                                                                    | 证据                                                                     |
-| ------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `sandbox::e2b`            | 声明了，执行恒返回 unsupported（即使有 `E2B_API_KEY`）                                  | `tui/src/agent/tools/desktop/sandbox-bdy.ts:243-251`                     |
-| ~~`bdy::*`（6 个）~~      | **已修**：经 `BdyNetdiskPort` 调用 bdy-core，三种降级（未接线 / 未构建 / 未登录）分开报 | `tools/desktop/bdy.ts`、`host/bdy/bdy-netdisk-port.ts`                   |
-| `workspace::read_image`   | 无 OCR 后端，恒返回错误对象；远端适配器同样                                             | `tools/desktop/workspace.ts:132-143`、`agent/remote/adapters.ts:262-269` |
-| `code::syntax`            | 只接了进程内 tree-sitter/Lua；LSP/编译器回退未接                                        | `tools/desktop/code.ts:145-168`                                          |
-| `cmd::subagent` 后台模式  | 不自动唤醒父会话，只能轮询 status/wait                                                  | `tui/src/plugins/subagent/tool.ts:227-257`                               |
-| `session::search_context` | 接受 `includeArchived` 但恒报 `archived:false`、不过滤归档                              | `tools/desktop/session.ts:131-134,240-243`                               |
+| 工具                        | 现状                                                                                     | 证据                                                   |
+| --------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `sandbox::e2b`              | 声明了，执行恒返回 unsupported（即使有 `E2B_API_KEY`）                                   | `tui/src/agent/tools/desktop/sandbox-bdy.ts:243-251`   |
+| ~~`bdy::*`（6 个）~~        | **已修**：经 `BdyNetdiskPort` 调用 bdy-core，三种降级（未接线 / 未构建 / 未登录）分开报  | `tools/desktop/bdy.ts`、`host/bdy/bdy-netdisk-port.ts` |
+| ~~`workspace::read_image`~~ | **已修**：接入 vision OCR（`agent/ocr/`），无 key 时指明 OCR_API_KEY；远端适配器仍为降级 | `agent/ocr/*`、`tools/desktop/workspace.ts`            |
+| `code::syntax`              | 只接了进程内 tree-sitter/Lua；LSP/编译器回退未接                                         | `tools/desktop/code.ts:145-168`                        |
+| `cmd::subagent` 后台模式    | 不自动唤醒父会话，只能轮询 status/wait                                                   | `tui/src/plugins/subagent/tool.ts:227-257`             |
+| `session::search_context`   | 接受 `includeArchived` 但恒报 `archived:false`、不过滤归档                               | `tools/desktop/session.ts:131-134,240-243`             |
 
 另有两条非工具差异：`gemini_native` 只有类型没有 wire 适配器（`packages/llm-compat/src/wire/index.ts:10-16`）；
 CLI 的 `toolBlacklist` 配置**不生效**——只有 desktop 把黑名单传给 executor（`composition.ts:450-455`）。
@@ -264,14 +265,14 @@ CLI 的 `toolBlacklist` 配置**不生效**——只有 desktop 把黑名单传�
 
 按 §6.4 / §6.5 的优先级：
 
-| 项               | 内容                                                                                                                | 估算   |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------- | ------ |
-| ~~bdy 工具接线~~ | **已完成**：`bdy::*` 走 host 已有的 `bdy-core` JSON-RPC 服务（`scope: host`，不参与 workspace 路由）                | 完成   |
-| OCR              | 移植 `desktop/backend/modules/ocr` 到 `tui/src`（OCR_* 配置 + 附件 enrichment + read_image）                        | 1 周   |
-| Git 信息         | 新增 `git-info` 服务（分支/脏状态/最近提交），供提示与 UI                                                           | 2 天   |
-| E2B              | 移植 connector + 历史库；无 key 时保持诚实的 unsupported                                                            | 3–5 天 |
-| 远端             | 补 enrollment token 与目标库；传输仍走 HTTP 长轮询                                                                  | 3 天   |
-| host 缺口路由    | `providerModels`、`panelSettings`、`addPlugin(draft)`、`parallelAll`、goal 读、task 创建、workflow 图 CRUD、spec 写 | 1 周   |
+| 项               | 内容                                                                                                                                              | 估算   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| ~~bdy 工具接线~~ | **已完成**：`bdy::*` 走 host 已有的 `bdy-core` JSON-RPC 服务（`scope: host`，不参与 workspace 路由）                                              | 完成   |
+| ~~OCR~~          | **已完成**：`agent/ocr/` 移植 vision OCR 客户端与 `OCR_*` 配置，`read_image` 已接；附件仍按 image_url 直送（单机不需要 Hub 绑定与 SQLite 对话库） | 完成   |
+| Git 信息         | 新增 `git-info` 服务（分支/脏状态/最近提交），供提示与 UI                                                                                         | 2 天   |
+| E2B              | 移植 connector + 历史库；无 key 时保持诚实的 unsupported                                                                                          | 3–5 天 |
+| 远端             | 补 enrollment token 与目标库；传输仍走 HTTP 长轮询                                                                                                | 3 天   |
+| host 缺口路由    | `providerModels`、`panelSettings`、`addPlugin(draft)`、`parallelAll`、goal 读、task 创建、workflow 图 CRUD、spec 写                               | 1 周   |
 
 ### 方案 C：抽出 `packages/agent-kernel`（2–3 周）
 
