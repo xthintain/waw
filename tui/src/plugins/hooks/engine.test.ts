@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   applyHookReports,
+  extractShellWriteFiles,
   extractShellWriteTarget,
   extractWrittenPath,
   HOOK_LINE_COUNT_GUARD_ID,
@@ -78,6 +79,35 @@ describe('extractWrittenPath', () => {
     expect(extractShellWriteTarget('echo "a > b"')).toBeNull()
     expect(extractShellWriteTarget('npm test 2>&1')).toBeNull()
     expect(extractShellWriteTarget('npm test > run.log 2>&1')).toBe('run.log')
+  })
+
+  it('resolves every redirect against the directory the command cd-ed into', () => {
+    const cmd = [
+      'mkdir -p logo/animals && cd logo/animals',
+      "cat > a.svg <<'EOF'",
+      '<svg/>',
+      'EOF',
+      'cat > b.svg <<EOF',
+      '<svg/>',
+      'EOF',
+    ].join('\n')
+    expect(extractShellWriteFiles(cmd, '/ws')).toEqual([
+      '/ws/logo/animals/a.svg',
+      '/ws/logo/animals/b.svg',
+    ])
+  })
+
+  it('leaves absolute targets alone and follows several cd steps', () => {
+    expect(extractShellWriteFiles('echo x > /tmp/out.log', '/ws')).toEqual(['/tmp/out.log'])
+    expect(extractShellWriteFiles('cd a && cd b && echo x > c.txt', '/ws')).toEqual([
+      '/ws/a/b/c.txt',
+    ])
+  })
+
+  it('falls back to the workspace root when the directory is a variable', () => {
+    // The command may have written somewhere else entirely; the executor marks
+    // the row unknown once this path turns out not to exist.
+    expect(extractShellWriteFiles('cd "$OUT" && echo x > c.txt', '/ws')).toEqual(['/ws/c.txt'])
   })
 })
 

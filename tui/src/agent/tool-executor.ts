@@ -2,7 +2,8 @@
 import { createChain } from '../core/chain.js'
 import type { Chain } from '../core/chain.js'
 import { TOOL_APPROVAL_REQUIRED } from './approval.js'
-import { extractWrittenPath } from '../plugins/hooks/engine.js'
+import { existsSync } from 'node:fs'
+import { extractShellWriteFiles, extractWrittenPath } from '../plugins/hooks/engine.js'
 import {
   countFileLines,
   countPatchLineDelta,
@@ -261,32 +262,45 @@ export class ToolExecutor {
     }
   }
 
-  /** Line count before a write (null when the call is not a tracked rewrite). */
+  /**
+   * The files this call writes, as absolute paths.
+   *
+   * A shell command can write several (`cd sub && cat > a <<EOF … EOF; cat > b
+   * <<EOF …`), and a relative target is relative to the directory the command
+   * changed into, not to the workspace root.
+   */
+  private writeTargets(name: string, args: Record<string, unknown>, ctx: ToolContext): string[] {
+    if (name === 'shell::exec' || name === 'shell::run_command') {
+      return extractShellWriteFiles(String(args.command ?? args.cmd ?? ''), ctx.workspaceRoot)
+    }
+    if (!WRITE_PATH_TOOLS.has(name) && !PATCH_TOOLS.has(name)) return []
+    const raw = extractWrittenPath(name, args, ctx.workspaceRoot)
+    if (!raw) return []
+    const resolved = resolvePathAgainstRoots(ctx.workspaceRoot, raw)
+    return resolved.ok ? [resolved.path] : []
+  }
+
+  /** Line counts before a write, per target path. Empty when untracked. */
   private snapshotBeforeWrite(
     name: string,
     args: Record<string, unknown>,
     ctx: ToolContext,
-  ): number | null {
-    if (!this.editLedger) return null
-    if (PATCH_TOOLS.has(name)) return null
+  ): Map<string, number> {
+    const before = new Map<string, number>()
+    if (!this.editLedger) return before
+    if (PATCH_TOOLS.has(name)) return before
     // A remote workspace's files are not on this machine: reading the same
     // path locally finds nothing and the delta would read as a new file.
-    if (getRemoteWorkspace(ctx.sessionId)) return null
-    if (!WRITE_PATH_TOOLS.has(name) && name !== 'shell::exec' && name !== 'shell::run_command') {
-      return null
-    }
-    const raw = extractWrittenPath(name, args, ctx.workspaceRoot)
-    if (!raw) return null
-    const resolved = resolvePathAgainstRoots(ctx.workspaceRoot, raw)
-    if (!resolved.ok) return null
-    return countFileLines(resolved.path)
+    if (getRemoteWorkspace(ctx.sessionId)) return before
+    for (const path of this.writeTargets(name, args, ctx)) before.set(path, countFileLines(path))
+    return before
   }
 
   private recordEditAfterWrite(
     name: string,
     args: Record<string, unknown>,
     ctx: ToolContext,
-    beforeLines: number | null,
+    before: Map<string, number>,
   ): void {
     const ledger = this.editLedger
     if (!ledger) return
@@ -298,30 +312,32 @@ export class ToolExecutor {
       ledger.record(displayPathFor(ctx.workspaceRoot, raw), added, removed)
       return
     }
-    const raw = extractWrittenPath(name, args, ctx.workspaceRoot)
-    if (!raw) return
+    const targets = this.writeTargets(name, args, ctx)
+    if (targets.length === 0) return
     // The write happened on the remote host; this process never saw the file.
     // Record the path, but do not invent a line delta for it.
     if (getRemoteWorkspace(ctx.sessionId)) {
-      ledger.recordUnknown(displayPathFor(ctx.workspaceRoot, raw))
+      for (const path of targets) ledger.recordUnknown(displayPathFor(ctx.workspaceRoot, path))
       return
     }
-    const resolved = resolvePathAgainstRoots(ctx.workspaceRoot, raw)
-    if (!resolved.ok) return
-    const after = countFileLines(resolved.path)
-    const before = beforeLines ?? 0
-    // shell / write_file: prefer content-arg length when we have it (write_file).
-    if (WRITE_PATH_TOOLS.has(name) && typeof args.content === 'string') {
-      const content = args.content
-      const afterFromArg = content.length === 0 ? 0 : content.split(/\r?\n/).length
-      ledger.recordLineRewrite(
-        displayPathFor(ctx.workspaceRoot, resolved.path),
-        before,
-        afterFromArg,
-      )
-      return
+    for (const path of targets) {
+      const display = displayPathFor(ctx.workspaceRoot, path)
+      // The command claimed a redirect but the file is not where the command's
+      // `cd` says it should be (a variable directory, an output path this
+      // parser cannot see): say the delta is unknown instead of claiming zero.
+      if (!existsSync(path)) {
+        ledger.recordUnknown(display)
+        continue
+      }
+      // write_file: prefer the content argument's own line count.
+      if (WRITE_PATH_TOOLS.has(name) && typeof args.content === 'string') {
+        const content = args.content
+        const afterFromArg = content.length === 0 ? 0 : content.split(/\r?\n/).length
+        ledger.recordLineRewrite(display, before.get(path) ?? 0, afterFromArg)
+        continue
+      }
+      ledger.recordLineRewrite(display, before.get(path) ?? 0, countFileLines(path))
     }
-    ledger.recordLineRewrite(displayPathFor(ctx.workspaceRoot, resolved.path), before, after)
   }
 
   /**

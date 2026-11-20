@@ -3,7 +3,8 @@
 // 才按 === hook:<pluginId> === 块追加进工具返回文本，注入模型上下文。
 // 本模块不注册任何工具——仅作为 kind=hook 的内置插件条目展示于插件 Hub。
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { extname, isAbsolute } from 'node:path'
+import { homedir } from 'node:os'
+import { extname, isAbsolute, resolve } from 'node:path'
 import type { CallToolResult, ToolContext, ToolHookReport } from '../../agent/types.js'
 import { resolvePathAgainstRoots } from '../../agent/tools/resolve-path.js'
 import { detectSyntaxLang, type SyntaxLang } from '../../agent/syntax-check-languages.js'
@@ -95,8 +96,25 @@ function stripShellQuotes(s: string): string {
  * 引号包裹的目标（可含空格）取引号内文本。
  */
 export function extractShellWriteTarget(cmd: string): string | null {
-  if (!cmd.includes('>')) return null
-  let target: string | null = null
+  const all = scanShellWriteTargets(cmd)
+  return all.length > 0 ? all[all.length - 1]!.target : null
+}
+
+interface ShellWriteTarget {
+  target: string
+  /** Offset of the target in the command; the `cd` prefix ends before it. */
+  index: number
+}
+
+/**
+ * Every redirect target in a command, with the position that decides its base
+ * directory. Heredoc BODIES are skipped, not treated as the end of the command:
+ * `cat > a <<EOF … EOF; cat > b <<EOF … EOF` writes two files, and the old
+ * scanner stopped at the first `<<` and saw only the first.
+ */
+function scanShellWriteTargets(cmd: string): ShellWriteTarget[] {
+  if (!cmd.includes('>')) return []
+  const found: ShellWriteTarget[] = []
   let quote: "'" | '"' | '`' | null = null
   for (let i = 0; i < cmd.length; i += 1) {
     const ch = cmd[i]!
@@ -116,7 +134,15 @@ export function extractShellWriteTarget(cmd: string): string | null {
       i += 1
       continue
     }
-    if (ch === '<' && cmd[i + 1] === '<') break
+    if (ch === '<' && cmd[i + 1] === '<') {
+      const bodyStart = cmd.indexOf('\n', i)
+      const delimiter = heredocDelimiter(cmd, i)
+      if (!delimiter || bodyStart < 0) break
+      const end = heredocEnd(cmd, bodyStart + 1, delimiter)
+      if (end < 0) break
+      i = end
+      continue
+    }
     if (ch !== '>') continue
     let j = i + 1
     while (cmd[j] === '>') j += 1
@@ -131,20 +157,97 @@ export function extractShellWriteTarget(cmd: string): string | null {
     if (open === "'" || open === '"') {
       const close = cmd.indexOf(open, j + 1)
       const t = close > j ? cmd.slice(j + 1, close) : ''
-      if (t) target = t
+      // 目标含变量/命令替换时无法确定实际路径，放弃
+      if (t && !t.includes('$(') && !t.startsWith('$') && !t.includes('`')) {
+        found.push({ target: t, index: j })
+      }
       i = close > j ? close : cmd.length
       continue
     }
     let end = j
     while (end < cmd.length && !/[\s|;&<>()]/.test(cmd[end]!)) end += 1
     const t = cmd.slice(j, end)
-    if (t) target = t
+    if (t && !t.includes('$(') && !t.startsWith('$') && !t.includes('`')) {
+      found.push({ target: t, index: j })
+    }
     i = end - 1
   }
-  if (!target) return null
-  // 目标含变量/命令替换时无法确定实际路径，放弃（避免对未知路径做错误检查）
-  if (target.includes('$(') || target.startsWith('$') || target.includes('`')) return null
-  return target
+  return found
+}
+
+/** Heredoc delimiter after `<<` / `<<-`, with quotes stripped. */
+function heredocDelimiter(cmd: string, at: number): string | null {
+  let j = at + 2
+  if (cmd[j] === '-') j += 1
+  while (j < cmd.length && (cmd[j] === ' ' || cmd[j] === '\t')) j += 1
+  const open = cmd[j]
+  if (open === "'" || open === '"') {
+    const close = cmd.indexOf(open, j + 1)
+    return close > j ? cmd.slice(j + 1, close) : null
+  }
+  let end = j
+  while (end < cmd.length && !/[\s;&|<>()]/.test(cmd[end]!)) end += 1
+  return end > j ? cmd.slice(j, end) : null
+}
+
+/** Index of the `\n` ending the delimiter line, or -1 when it never comes. */
+function heredocEnd(cmd: string, from: number, delimiter: string): number {
+  let start = from
+  while (start <= cmd.length) {
+    let end = cmd.indexOf('\n', start)
+    if (end < 0) end = cmd.length
+    if (cmd.slice(start, end).trim() === delimiter) return end
+    if (end === cmd.length) break
+    start = end + 1
+  }
+  return -1
+}
+
+/** A statically known `cd` argument, or null when the shell would expand it. */
+function literalDir(raw: string): string | null {
+  const dir = stripShellQuotes(raw)
+  if (!dir || dir === '-' || dir.includes('$') || dir.includes('`')) return null
+  if (dir === '~') return homedir()
+  if (dir.startsWith('~/')) return resolve(homedir(), dir.slice(2))
+  return dir
+}
+
+/**
+ * The directory a command is in when it performs a redirect.
+ *
+ * Models write files after changing directory all the time:
+ *   mkdir -p logo-preview/animals && cd logo-preview/animals && cat > a.svg <<EOF
+ * The target is then relative to THAT directory. Resolving it against the
+ * workspace root measured a path that never existed — both sides counted 0 and
+ * the edit tally claimed "+0 -0" for work that clearly happened.
+ */
+function shellBaseBefore(cmd: string, at: number, root: string): string {
+  let base = root
+  const re = /(?:^|[&;|\n(])\s*(?:cd|pushd)\s+(?:--\s+)?("[^"]*"|'[^']*'|[^\s;&|]+)/g
+  for (const match of cmd.slice(0, at).matchAll(re)) {
+    const dir = literalDir(match[1] ?? '')
+    if (dir == null) return base
+    base = resolve(base, dir)
+  }
+  return base
+}
+
+/**
+ * Absolute paths a shell command's redirects write, each resolved against the
+ * directory the command `cd`s into before it. Absolute targets pass through.
+ */
+export function extractShellWriteFiles(cmd: string, root: string): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const { target, index } of scanShellWriteTargets(cmd)) {
+    const file = stripShellQuotes(target)
+    if (!file) continue
+    const abs = isAbsolute(file) ? file : resolve(shellBaseBefore(cmd, index, root), file)
+    if (seen.has(abs)) continue
+    seen.add(abs)
+    out.push(abs)
+  }
+  return out
 }
 
 /** 从工具调用中解析出被写盘的目标文件路径（相对或绝对），解析不出返回 null。 */
