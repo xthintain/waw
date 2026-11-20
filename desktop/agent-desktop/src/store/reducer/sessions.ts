@@ -221,6 +221,7 @@ export function reduceSessions(state: AppState, action: SessionsAction): AppStat
       const { [action.fromId]: movedAttachments, ...restAttachments } = state.attachmentsBySession
       const { [action.fromId]: movedHistory, ...restHistory } = state.historyBySession
       const { [action.fromId]: movedRun, ...restRuns } = state.runsBySession
+      const { [action.fromId]: movedTrail, ...restTrail } = state.runTrailBySession
       const contextBySession = movedContext
         ? { ...restContext, [action.toId]: movedContext }
         : restContext
@@ -232,6 +233,7 @@ export function reduceSessions(state: AppState, action: SessionsAction): AppStat
         ? { ...restHistory, [action.toId]: movedHistory }
         : restHistory
       const runsBySession = movedRun ? { ...restRuns, [action.toId]: movedRun } : restRuns
+      const runTrailBySession = movedTrail ? { ...restTrail, [action.toId]: movedTrail } : restTrail
       const activeSessionId =
         state.activeSessionId === action.fromId ? action.toId : state.activeSessionId
       const keyed = {
@@ -240,6 +242,11 @@ export function reduceSessions(state: AppState, action: SessionsAction): AppStat
         attachmentsBySession,
         historyBySession,
         runsBySession,
+        runTrailBySession,
+        lastRun:
+          state.lastRun?.sessionId === action.fromId
+            ? { ...state.lastRun, sessionId: action.toId }
+            : state.lastRun,
         activeSessionId,
         runningSessionId:
           state.runningSessionId === action.fromId ? action.toId : state.runningSessionId,

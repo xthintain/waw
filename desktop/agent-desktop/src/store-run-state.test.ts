@@ -268,6 +268,16 @@ describe('run status trail', () => {
     expect(steps(state, 'b')).toEqual([])
   })
 
+  it('moves a conversation’s trail when its id is rebound', () => {
+    let state = reducer(baseState(), { type: 'run-trail-push', sessionId: 'a', label: 'thinking' })
+    state = reducer(state, { type: 'run-outcome', sessionId: 'a', outcome: 'done' })
+    state = reducer(state, { type: 'rebase-session-id', fromId: 'a', toId: 'c' })
+
+    expect(steps(state, 'c')).toEqual(['thinking'])
+    expect(state.runTrailBySession.a).toBeUndefined()
+    expect(state.lastRun?.sessionId).toBe('c')
+  })
+
   it('starts a new trail only for the conversation whose run begins', () => {
     let state = reducer(baseState(), { type: 'run-trail-push', sessionId: 'a', label: 'thinking' })
     state = reducer(state, { type: 'run-trail-push', sessionId: 'b', label: '读取文件' })

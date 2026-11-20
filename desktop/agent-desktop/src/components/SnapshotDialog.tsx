@@ -7,6 +7,8 @@
  */
 import { useState } from 'react'
 import { getTreeDialogTarget, snapshotTree, treeState } from '../agent/tree-store'
+import { tuiPatchSessionMeta } from '../agent/tui-host-api'
+import { snapshotSessionPlan } from '../lib/snapshot-eligibility'
 import { useDesktop } from '../store'
 
 function defaultMessage(title: string): string {
@@ -24,12 +26,15 @@ export function SnapshotDialog() {
 
   if (!target || target.kind !== 'snapshot') return null
   const tree = treeState(target.projectId)
-  const wrongProject = !session || session.projectId !== target.projectId
+  const project = state.projects.find((item) => item.id === target.projectId) ?? null
+  const plan = project
+    ? snapshotSessionPlan(session, project, state.projects)
+    : { ok: false as const, reason: '项目已不存在，时间线不可用。' }
 
   const close = () => dispatch({ type: 'dialog', dialog: null })
 
   const submit = async () => {
-    if (!session || busy) return
+    if (!session || !plan.ok || busy) return
     setBusy(true)
     setError('')
     const reply = await snapshotTree(target.projectId, target.location, session.id, message)
@@ -37,6 +42,13 @@ export function SnapshotDialog() {
     if (!reply.ok) {
       setError(reply.message ?? '快照失败')
       return
+    }
+    // The host bound the conversation to this project's root; the sidebar must
+    // follow, or the chat would keep showing under 默认项目 while its tools run
+    // in the project directory.
+    if (plan.adopt) {
+      dispatch({ type: 'session-project', sessionId: session.id, projectId: target.projectId })
+      void tuiPatchSessionMeta(session.id, { projectId: target.projectId })
     }
     close()
   }
@@ -60,9 +72,10 @@ export function SnapshotDialog() {
           }}
         />
       </label>
-      {wrongProject ? (
-        <p className="form-error">当前对话不属于这个项目，先切到该项目下的对话再快照。</p>
+      {plan.ok && plan.adopt ? (
+        <p className="form-hint">这段对话会一起归入本项目（它目前不在任何项目目录下）。</p>
       ) : null}
+      {!plan.ok ? <p className="form-error">{plan.reason}</p> : null}
       {tree.nodes.length === 0 ? (
         <p className="form-hint">
           第一次快照会在项目里创建 <code>.bdynd/</code>（快照库），并可能在 <code>.git/hooks</code>{' '}
@@ -78,7 +91,7 @@ export function SnapshotDialog() {
         <button
           type="button"
           className="btn solid"
-          disabled={busy || wrongProject || tree.busy || !message.trim()}
+          disabled={busy || !plan.ok || tree.busy || !message.trim()}
           onClick={() => void submit()}
         >
           {busy ? '快照中…' : '创建快照'}

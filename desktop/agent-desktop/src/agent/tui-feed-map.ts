@@ -8,6 +8,7 @@ import { clearPendingHitl, setPendingHitl } from './hitl-store'
 import { appendStreamText, appendStreamThinking, takeStream } from './stream-store'
 import { estimateTokens } from '../lib/token-estimate'
 import { parseEditNote } from '../lib/file-edits'
+import { stepFromPhase, stepFromTool } from '../lib/run-steps'
 import { notifyPluginsUpdated } from './host-events'
 import { applyWorkflowRunUpdate } from './workflow-run-store'
 import { clearWorkflowRunCards, requestWorkflowRunsRefresh } from './workflow-run-cards'
@@ -83,6 +84,19 @@ function pendingFor(ctx: TuiFeedCtx, sessionId: string): PendingTool[] {
 
 function isActive(ctx: TuiFeedCtx, sessionId: string): boolean {
   return sessionId === ctx.sessionId
+}
+
+/**
+ * Append a status-strip step for the conversation the event belongs to.
+ *
+ * Deliberately NOT gated on `isActive`: the trail is a record of the run, and a
+ * run started from another window, a queued message or a switch away mid-turn
+ * must still leave its history behind. Only the live phase word (`run-phase`)
+ * is per-screen, because it drives this chat's own display.
+ */
+function pushTrail(sid: string, dispatch: Dispatch<Action>, label: string | null): void {
+  if (!label) return
+  dispatch({ type: 'run-trail-push', sessionId: sid, label })
 }
 
 /**
@@ -350,6 +364,7 @@ export function dispatchTuiAgentEvent(
         ...(event.present ? { present: event.present } : {}),
       })
       if (isActive(ctx, sid)) dispatch({ type: 'run-phase', phase: '等待确认' })
+      pushTrail(sid, dispatch, stepFromPhase('等待确认'))
       return
     }
     case 'hitlDone': {
@@ -439,7 +454,9 @@ function applyBlock(
   const active = isActive(ctx, sid)
   switch (block.kind) {
     case 'open': {
-      if (active) dispatch({ type: 'run-phase', phase: phaseLabel(block.label, '生成中') })
+      const phase = phaseLabel(block.label, '生成中')
+      if (active) dispatch({ type: 'run-phase', phase })
+      pushTrail(sid, dispatch, stepFromPhase(phase))
       return
     }
     case 'close': {
@@ -457,6 +474,7 @@ function applyBlock(
     case 'thinking': {
       appendStreamThinking(sid, block.text ?? '')
       if (active) dispatch({ type: 'run-phase', phase: '思考中' })
+      pushTrail(sid, dispatch, stepFromPhase('思考中'))
       return
     }
     case 'meta': {
@@ -509,6 +527,9 @@ function applyBlock(
                 ? `失败 · ${block.name}`
                 : `完成 · ${block.name}`,
         })
+      }
+      if (block.status === 'run') {
+        pushTrail(sid, dispatch, stepFromTool(block.name, block.intent))
       }
       const description = block.intent || (failed ? block.output || '工具调用失败' : '')
       const pendingTools = pendingFor(ctx, sid)

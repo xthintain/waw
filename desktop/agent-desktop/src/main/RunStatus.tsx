@@ -4,11 +4,11 @@
  * Overflow scrolls horizontally (wheel → pan); no scrollbar chrome.
  */
 import { useEffect, useLayoutEffect, useRef, type WheelEvent } from 'react'
-import { toolLabel } from '../fixtures'
 import { formatRunDuration } from '../lib/run-clock-format'
+import { isBodyPhase } from '../lib/run-steps'
 import { UiSlot } from '../plugin/UiSlot'
 import { sessionOwnsRun, sessionRun, useDesktop } from '../store'
-import type { LastRunSummary, RunTrailStep, ToolCard } from '../types'
+import type { LastRunSummary, RunTrailStep } from '../types'
 
 const EMPTY_TRAIL: RunTrailStep[] = []
 
@@ -23,34 +23,6 @@ export function formatDuration(ms: number): string {
   return `${m}:${String(rest).padStart(2, '0')}`
 }
 
-function activeTool(tools: ToolCard[]): ToolCard | null {
-  for (let i = tools.length - 1; i >= 0; i -= 1) {
-    if (tools[i].status === 'running') return tools[i]
-  }
-  return null
-}
-
-/** Body / prose phases — never shown in the status trail. */
-function isBodyPhase(phase: string | null | undefined): boolean {
-  if (!phase) return true
-  return /回复|正文|输出中|writing|stream/i.test(phase)
-}
-
-export function stepFromPhase(phase: string): string | null {
-  if (isBodyPhase(phase)) return null
-  if (/思考|think/i.test(phase)) return 'thinking'
-  if (/等待确认|hitl/i.test(phase)) return '等待确认'
-  if (/生成中|^run$/i.test(phase)) return null
-  if (/^工具\s*·|^完成\s*·|^失败\s*·/.test(phase)) return null
-  return phase
-}
-
-function stepFromTool(tool: ToolCard): string {
-  const desc = tool.description?.trim()
-  if (desc && desc !== tool.name) return desc
-  return toolLabel(tool.name)
-}
-
 /** Terminal label for the status line once the run is over. */
 export function lastRunLabel(run: LastRunSummary): string {
   if (run.outcome === 'error') return '出错'
@@ -59,7 +31,7 @@ export function lastRunLabel(run: LastRunSummary): string {
 }
 
 export function RunStatus() {
-  const { state, session, dispatch } = useDesktop()
+  const { state, session } = useDesktop()
   // The host runs one conversation. Another session's run must never paint
   // this one's status bar or clock.
   const ownsRun = sessionOwnsRun(state, session.id)
@@ -73,6 +45,8 @@ export function RunStatus() {
   // The trail is per conversation and lives in the store: switching away and
   // back must show what the run did, not an empty strip. A fresh run in this
   // conversation clears it (reducer's `running` case).
+  // Recorded by the event mapping (`tui-feed-map`), not by this component: a
+  // conversation's steps must accrue whether or not it is the one on screen.
   const trail = state.runTrailBySession[session.id] ?? EMPTY_TRAIL
   const trailRef = useRef<HTMLDivElement>(null)
   const timeRef = useRef<HTMLSpanElement>(null)
@@ -96,16 +70,6 @@ export function RunStatus() {
     const id = window.setInterval(tick, 100)
     return () => window.clearInterval(id)
   }, [ownsRun, runStartedAt])
-
-  const lastAssistant = [...session.messages].reverse().find((m) => m.role === 'assistant')
-  const tool = ownsRun && lastAssistant ? activeTool(lastAssistant.tools) : null
-
-  useEffect(() => {
-    if (!ownsRun) return
-    const label = tool ? stepFromTool(tool) : runPhase ? stepFromPhase(runPhase) : null
-    if (!label) return
-    dispatch({ type: 'run-trail-push', sessionId: session.id, label })
-  }, [dispatch, ownsRun, runPhase, session.id, tool?.id, tool?.description, tool?.name])
 
   // Keep the newest step in view when the trail grows.
   useLayoutEffect(() => {
@@ -137,13 +101,7 @@ export function RunStatus() {
 
   return (
     <UiSlot id="chat.run-status">
-      <div
-        className="run-status"
-        role="status"
-        aria-live="polite"
-        data-tool={tool ? '1' : undefined}
-        data-outcome={terminal?.outcome}
-      >
+      <div className="run-status" role="status" aria-live="polite" data-outcome={terminal?.outcome}>
         {ownsRun ? <i className="run-status-spin" aria-hidden /> : null}
         {terminal ? (
           <span className="run-status-label" data-outcome={terminal.outcome}>
