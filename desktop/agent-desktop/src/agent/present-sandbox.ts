@@ -24,8 +24,11 @@ export interface TuiPresentSandboxInput {
   html?: string
 }
 
+// Inline SVG is HOW most model-made "UI" is drawn; removing it left the card
+// blank (the old tag list cut every <svg> block). Scripts, frames and form
+// controls stay out; on* handlers and javascript: URLs are stripped below.
 const TAG_CUT =
-  /<\s*(script|iframe|object|embed|link|meta|base|form|input|textarea|button|svg)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi
+  /<\s*(script|iframe|object|embed|link|meta|base|form|input|textarea|button|foreignobject)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi
 const TAG_VOID =
   /<\s*(script|iframe|object|embed|link|meta|base|form|input|textarea|button)\b[^>]*\/?>/gi
 const ON_ATTR = /\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi

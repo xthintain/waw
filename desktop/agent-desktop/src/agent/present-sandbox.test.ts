@@ -12,6 +12,15 @@ describe('present sandbox', () => {
     expect(html).toContain('data-present-id="i1"')
   })
 
+  it('keeps inline SVG — it is how model-made UI is drawn — but not its scripts', () => {
+    const html = sanitizePresentHtml(
+      '<svg width="10" height="10"><script>alert(1)</script><circle cx="5" cy="5" r="5"/></svg>',
+    )
+    expect(html).toContain('<svg')
+    expect(html).toContain('<circle')
+    expect(html).not.toContain('<script')
+  })
+
   it('strips import/url() from model css', () => {
     const css = sanitizePresentCss('@import "x.css"; .a{background:url(x.png)}')
     expect(css).not.toContain('@import')

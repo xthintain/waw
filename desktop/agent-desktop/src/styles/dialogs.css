@@ -448,6 +448,217 @@
   resize: vertical;
 }
 
+/* ---- native gallery (default layouts) ---------------------------------- */
+/* Real <img> elements instead of a sandboxed frame: an opaque-origin iframe
+   cannot load the host's images at all, and model CSS cropped non-square ones. */
+.present-gallery {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: 10px;
+  padding: 2px;
+  overflow: auto;
+  align-content: start;
+}
+
+.present-layout-nine {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.present-layout-grid {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+
+.present-layout-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.present-layout-row {
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(220px, 1fr);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.present-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  cursor: pointer;
+  outline: none;
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.present-card:hover {
+  border-color: var(--accent);
+}
+
+.present-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.present-card.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.present-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.present-card-title {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.present-kind {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.present-media {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--surface-muted);
+}
+
+/* Nine-grid cells stay square; `contain` letterboxes instead of cropping. */
+.present-layout-nine .present-media {
+  aspect-ratio: 1;
+}
+
+.present-layout-grid .present-media {
+  min-height: 140px;
+  max-height: 320px;
+}
+
+.present-layout-list .present-media {
+  min-height: 160px;
+  max-height: 64vh;
+}
+
+.present-media img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+
+.present-media-html {
+  height: 200px;
+}
+
+.present-card-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+
+.present-media-md,
+.present-media-text {
+  align-items: stretch;
+  justify-content: flex-start;
+  max-height: 200px;
+  padding: 8px 10px;
+  overflow: auto;
+}
+
+.present-media-text pre {
+  margin: 0;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.present-media-md .markdown-body {
+  font-size: 12px;
+}
+
+.present-caption {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.present-missing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 108px;
+  padding: 10px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.present-missing code {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.present-file-icon {
+  font-size: 26px;
+}
+
+/* Full-size viewer: the whole image, never a crop. */
+.present-zoom {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgb(12 16 22 / 0.76);
+  cursor: zoom-out;
+}
+
+.present-zoom img {
+  max-width: 92vw;
+  max-height: 84vh;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.present-zoom-hint {
+  color: rgb(255 255 255 / 0.72);
+  font-size: 12px;
+}
+
 .perm-panel {
   display: flex;
   flex-direction: column;
