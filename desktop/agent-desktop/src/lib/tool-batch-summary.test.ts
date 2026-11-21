@@ -30,23 +30,24 @@ describe('actDescription', () => {
 })
 
 describe('batchSummary', () => {
-  it('shows the first two calls and counts the rest', () => {
+  it('describes only the newest call and counts the earlier ones', () => {
     const rows = [
       tool({ id: 'a', name: 'fs::read_file', description: '找清单挂载点' }),
       tool({ id: 'b', name: 'cmd::apply_patch', description: '拆成一条轨' }),
       tool({ id: 'c', name: 'shell::exec', description: '跑测试' }),
     ]
     const summary = batchSummary(rows)
-    expect(summary.shown.map((act) => [act.name, act.description])).toEqual([
-      ['fs::read_file', '找清单挂载点'],
-      ['cmd::apply_patch', '拆成一条轨'],
-    ])
-    expect(summary.extra).toBe(1)
+    expect([summary.latest?.name, summary.latest?.description]).toEqual(['shell::exec', '跑测试'])
+    expect(summary.extra).toBe(2)
   })
 
   it('leaves a single call without an overflow count', () => {
     const summary = batchSummary([tool({ id: 'a', description: '单条' })])
-    expect(summary.shown).toHaveLength(1)
+    expect(summary.latest?.description).toBe('单条')
     expect(summary.extra).toBe(0)
+  })
+
+  it('has nothing to say about an empty batch', () => {
+    expect(batchSummary([])).toEqual({ latest: null, extra: 0 })
   })
 })
