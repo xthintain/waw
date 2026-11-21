@@ -247,6 +247,44 @@
   line-height: 1;
 }
 
+/* 项目行的工程树引导进度：创建/打开后到首个节点出现之前，唯一的可见反馈。
+   只是一枚 chip（行本身是按钮，里面不能再嵌可点元素）。 */
+.project-boot {
+  display: inline-flex;
+  flex: none;
+  max-width: 6.5em;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 10px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.project-boot-spin {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: tree-pulse 1s ease-in-out infinite;
+}
+
+.project-boot.stuck {
+  border-color: var(--border);
+  color: var(--faint);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-boot-spin {
+    animation: none;
+  }
+}
+
 .row:hover {
   background: var(--surface-muted);
 }

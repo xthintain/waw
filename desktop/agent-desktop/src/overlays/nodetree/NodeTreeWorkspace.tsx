@@ -11,7 +11,12 @@
  * the two mutations, which belong to this screen rather than to the project.
  */
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { bootstrapState, getBootstrapVersion, subscribeBootstrap } from '../../agent/tree-bootstrap'
+import {
+  bootstrapProject,
+  bootstrapState,
+  getBootstrapVersion,
+  subscribeBootstrap,
+} from '../../agent/tree-bootstrap'
 import { branchState, getBranchVersion, subscribeBranches } from '../../agent/tree-branch'
 import { enterNodeInFocus } from '../../agent/tree-navigate'
 import {
@@ -133,6 +138,15 @@ export function NodeTreeWorkspace({ compact }: { compact: boolean }) {
           : branch?.phase === 'waiting'
             ? '等待任务结束后进入…'
             : null
+  // Restores and snapshots take long enough to be worth naming; a first load
+  // otherwise looks like an empty tree.
+  const workLabel =
+    !phaseLabel && tree.loading && !tree.loaded
+      ? '正在加载节点…'
+      : !phaseLabel && tree.busy
+        ? '正在处理项目文件…'
+        : null
+  const statusLabel = phaseLabel ?? workLabel
 
   return (
     <section
@@ -198,13 +212,26 @@ export function NodeTreeWorkspace({ compact }: { compact: boolean }) {
           </button>
         </div>
       </header>
-      {phaseLabel ? (
+      {statusLabel ? (
         <p className="nodetree-status" role="status">
           <i className="nodetree-spin" aria-hidden />
-          {phaseLabel}
+          {statusLabel}
         </p>
       ) : null}
-      {note && note !== phaseLabel ? <p className="nodetree-note">{note}</p> : null}
+      {boot?.phase === 'degraded' ? (
+        <p className="nodetree-note">
+          {note ?? '工程树初始化未完成'}
+          <button
+            type="button"
+            className="nodetree-retry"
+            onClick={() => void bootstrapProject(project, 'manual')}
+          >
+            重试
+          </button>
+        </p>
+      ) : note && note !== statusLabel ? (
+        <p className="nodetree-note">{note}</p>
+      ) : null}
       {actionError ? <p className="nodetree-error">{actionError}</p> : null}
       <div className="nodetree-body">
         <div className="nodetree-graph" role="tree" aria-label={`${project.name} 的节点`}>

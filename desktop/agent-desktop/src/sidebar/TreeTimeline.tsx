@@ -10,6 +10,7 @@
  * nothing at all — an entry that cannot work is worse than no entry.
  */
 import { useEffect, useSyncExternalStore } from 'react'
+import { bootstrapState, getBootstrapVersion, subscribeBootstrap } from '../agent/tree-bootstrap'
 import {
   branchState,
   getBranchVersion,
@@ -40,9 +41,11 @@ export function TreeTimeline({ project }: { project: Project }) {
   const now = useNow()
   useSyncExternalStore(subscribeTree, getTreeVersion, getTreeVersion)
   useSyncExternalStore(subscribeBranches, getBranchVersion, getBranchVersion)
+  useSyncExternalStore(subscribeBootstrap, getBootstrapVersion, getBootstrapVersion)
   const tree = treeState(project.id)
   const open = isTreeOpen(project.id)
   const branch = branchState(project.id)
+  const boot = bootstrapState(project.id)
   const nodesShown = nodeTreeUi().projectId === project.id
 
   // Remote projects have no local files to snapshot, and the default project
@@ -150,7 +153,15 @@ export function TreeTimeline({ project }: { project: Project }) {
           <div className="tree-body">
             {tree.error ? <p className="tree-error">{tree.error}</p> : null}
             {!tree.loading && !tree.error && rows.length === 0 ? (
-              <p className="tree-empty">还没有快照。拍一个，文件与对话会一起存下。</p>
+              <p className="tree-empty">
+                {boot.phase === 'repairing'
+                  ? '正在自动修复工程树…'
+                  : boot.phase === 'checking' ||
+                      boot.phase === 'initializing' ||
+                      boot.phase === 'snapshotting'
+                    ? '正在初始化工程树，第一个快照正在路上…'
+                    : '还没有快照。拍一个，文件与对话会一起存下。'}
+              </p>
             ) : null}
             {rows.map(({ node, depth, isHead }) => (
               <UiSlot key={node.id} id="sidebar.timeline.node">

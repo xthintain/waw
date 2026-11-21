@@ -7,7 +7,12 @@ import {
   tuiPatchSessionMeta,
   tuiUpsertProject,
 } from '../agent/tui-host-api'
-import { bootstrapProject } from '../agent/tree-bootstrap'
+import {
+  bootstrapProject,
+  bootstrapState,
+  getBootstrapVersion,
+  subscribeBootstrap,
+} from '../agent/tree-bootstrap'
 import { openNodeTreeWithBranches } from '../agent/tree-branch'
 import { emptySession } from '../fixtures'
 import { confirmRequest, promptRequest } from '../lib/dialog-request'
@@ -60,6 +65,9 @@ export function SessionList() {
   /** Ages the "N 分钟前 / 昨天 04:03" labels without reloading the sidebar. */
   const now = useNow()
   const prefs = useSyncExternalStore(subscribeSidebarPrefs, getSidebarPrefs, getSidebarPrefs)
+  // The engineering-tree bootstrap lives outside app state; its phases are the
+  // only progress a freshly created project can show before the first node.
+  useSyncExternalStore(subscribeBootstrap, getBootstrapVersion, getBootstrapVersion)
   const projects = sortProjects(state.projects, state.sessions, prefs.arrange, prefs.showArchived)
   /** Guard against ghost double-clicks flipping expand twice. */
   const toggleLockRef = useRef(new Map<string, number>())
@@ -99,6 +107,17 @@ export function SessionList() {
           const open = expanded.has(project.id)
           const where = projectWhereParts(project.location, project.kind)
           const hasActive = sessions.some((session) => session.id === state.activeSessionId)
+          const boot = bootstrapState(project.id)
+          const bootLabel =
+            boot.phase === 'checking'
+              ? '检查…'
+              : boot.phase === 'initializing'
+                ? '初始化…'
+                : boot.phase === 'snapshotting'
+                  ? '首快照…'
+                  : boot.phase === 'repairing'
+                    ? '修复中…'
+                    : null
           return (
             <UiSlot key={project.id} id="sidebar.project">
               <div
@@ -165,6 +184,22 @@ export function SessionList() {
                           ) : null}
                           <span className="group-where-leaf">{where.leaf}</span>
                         </span>
+                        {bootLabel ? (
+                          <span className="project-boot" title={boot.note ?? '正在初始化工程树'}>
+                            <i className="project-boot-spin" aria-hidden />
+                            {bootLabel}
+                          </span>
+                        ) : boot.phase === 'degraded' ? (
+                          // A span, not a button: this row is already a button.
+                          // Retrying lives in the node-tree panel, which has room
+                          // for a real action.
+                          <span
+                            className="project-boot stuck"
+                            title={boot.note ?? boot.error ?? '工程树初始化未完成'}
+                          >
+                            未完成
+                          </span>
+                        ) : null}
                         {sessions.length > 0 ? (
                           <span className="session-count" title={`${sessions.length} 条对话`}>
                             {sessions.length}

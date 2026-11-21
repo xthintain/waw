@@ -17,6 +17,7 @@ import {
   tuiUpsertProject,
 } from '../agent/tui-host-api'
 import { emptySession, makeProject } from '../fixtures'
+import { setProjectExpanded } from '../sidebar/prefs'
 import { parseTreeProjectLocation } from '../lib/tree-project'
 import { setLastBrowseDir } from '../shell/pick-directory'
 import { useDesktop } from '../store'
@@ -76,6 +77,7 @@ export function TreeProjectDialog() {
       }
 
       dispatch({ type: 'add-project', project, session })
+      setProjectExpanded(project.id, true)
       // `tree.init` mounted the tree; bootstrap adds the first snapshot (the
       // timeline is empty) and flips nothing — the project is already `tree`.
       void bootstrapProject(project, 'create')

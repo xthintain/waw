@@ -141,6 +141,21 @@
   color: var(--danger);
 }
 
+/* 降级提示行里的重试：左侧文字已经是说明，按钮只做动作。 */
+.nodetree-retry {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: none;
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.nodetree-retry:hover {
+  background: var(--surface-muted);
+}
+
 .nodetree-spin {
   width: 7px;
   height: 7px;

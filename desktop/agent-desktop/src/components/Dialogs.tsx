@@ -4,6 +4,7 @@ import { tuiUpsertProject } from '../agent/tui-host-api'
 import { emptySession, makeProject } from '../fixtures'
 import { ModelPickerDialog } from '../main/ModelPicker'
 import { setLastBrowseDir } from '../shell/pick-directory'
+import { setProjectExpanded } from '../sidebar/prefs'
 import { useDesktop } from '../store'
 import { UiSlot } from '../plugin/UiSlot'
 import { FolderBrowser } from './FolderBrowser'
@@ -132,6 +133,8 @@ function OpenDialog() {
               type="button"
               onClick={() => {
                 dispatch({ type: 'select-project', id: project.id })
+                // Show the timeline the bootstrap is about to fill.
+                setProjectExpanded(project.id, true)
                 // Opening a project is one of the moments the engineering tree
                 // is mounted (and snapshotted when it is still empty).
                 void bootstrapProject(project, 'open')
@@ -186,6 +189,9 @@ function OpenDialog() {
             const project = makeProject({ name, kind: 'local', location })
             void tuiUpsertProject(project)
             dispatch({ type: 'add-project', project, session: emptySession(project.id) })
+            // The node and its conversation land under the project row; keep it
+            // open so the first snapshot is visible when it arrives.
+            setProjectExpanded(project.id, true)
             void bootstrapProject(project, 'open-dir')
           }}
         >
@@ -253,6 +259,7 @@ function CreateDialog() {
             })
             void tuiUpsertProject(project)
             dispatch({ type: 'add-project', project, session: emptySession(project.id) })
+            setProjectExpanded(project.id, true)
             void bootstrapProject(project, 'create')
           }}
         >
