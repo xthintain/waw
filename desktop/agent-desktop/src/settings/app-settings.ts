@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { isReasoningEffort } from '../llm/reasoning'
 import { pushNotice } from '../lib/app-notice'
 import type { ReasoningEffort } from '../llm/types'
+import { sanitizeKeybindings, type KeybindingOverrides } from './keybindings'
 import {
   clampUiZoom,
   isFontFamilyId,
@@ -41,6 +42,8 @@ export type AppSettings = {
   uiZoom: number
   /** 工具执行卡的展示形态 */
   toolCardStyle: ToolCardStyle
+  /** 命令快捷键覆盖：`null` 表示用户取消了该命令的按键。 */
+  keybindings: KeybindingOverrides
 }
 
 const STORAGE_KEY = 'waw:desktop:app-settings'
@@ -55,6 +58,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   fontFamily: 'default',
   uiZoom: UI_ZOOM_DEFAULT,
   toolCardStyle: 'beats',
+  keybindings: {},
 }
 
 function emit() {
@@ -89,6 +93,7 @@ export function normalizeAppSettings(raw: Partial<AppSettings> | null | undefine
     toolCardStyle: isToolCardStyle(source.toolCardStyle)
       ? source.toolCardStyle
       : DEFAULT_APP_SETTINGS.toolCardStyle,
+    keybindings: sanitizeKeybindings(source.keybindings),
   }
 }
 

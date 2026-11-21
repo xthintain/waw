@@ -72,6 +72,7 @@ import { BackgroundSelection } from '../plugin/types'
 import { DialogKind, Project, Session } from '../types'
 
 /** Blocks per transcript page; "载入更早" walks back one page at a time. */
+import { getAppSettings, subscribeAppSettings } from '../settings/app-settings'
 import { anotherSessionRunning, BACKGROUND_KEY, HISTORY_PAGE, initialState } from './state'
 import { reducer } from './reducer'
 import { createDesktopApi, type DesktopApi } from './api'
@@ -104,6 +105,13 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
   const [olderBusySession, setOlderBusySession] = useState<string | null>(null)
 
   const plugins = useSyncExternalStore(subscribePlugins, getPlugins, getPlugins)
+  // The keydown dispatcher reads this list, so an edited accelerator must
+  // rebuild it; only the overrides are subscribed, not the whole appearance.
+  const keybindings = useSyncExternalStore(
+    subscribeAppSettings,
+    () => getAppSettings().keybindings,
+    () => getAppSettings().keybindings,
+  )
 
   const session =
     state.sessions.find((item) => item.id === state.activeSessionId) ??
@@ -670,9 +678,11 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           newSession,
         },
         getPluginCommands(plugins),
+        keybindings,
       ),
     [
       plugins,
+      keybindings,
       images,
       state.mode,
       state.dialog,

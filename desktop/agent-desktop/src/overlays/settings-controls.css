@@ -518,6 +518,45 @@
   font-size: 12px;
 }
 
+/* 可改键的行：按键区本身是按钮，捕获时描边并提示 */
+.key-edit {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.key-edit:hover {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+.key-edit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.key-edit[data-capturing] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.key-capture {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.key-reset {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
 /* 紧凑浮层（窗口 <1100px）：顶部 chips 替代左栏 */
 
 .settings-card.compact {

@@ -4,6 +4,7 @@ import { bumpUiZoom, resetUiZoom } from '../settings/app-settings'
 import { toggleSidebar } from '../shell/layout-prefs'
 import { UI_ZOOM_STEP } from '../settings/typography'
 import { openTaskPanel } from '../agent/task-panel-store'
+import type { KeybindingOverrides } from '../settings/keybindings'
 import type { Action } from '../store/actions'
 import type { BackgroundSelection, DialogKind, Mode, Project, Session } from '../types'
 import { openNodeTreeWithBranches } from '../agent/tree-branch'
@@ -39,7 +40,7 @@ export type CommandHost = {
   newSession: () => void
 }
 
-const MODIFIERS = ['Ctrl', 'Alt', 'Shift', 'Meta']
+export const MODIFIERS = ['Ctrl', 'Alt', 'Shift', 'Meta']
 const MAC_LABEL: Record<string, string> = { Ctrl: '⌘', Alt: '⌥', Shift: '⇧', Meta: '⌘' }
 
 export function parseKeys(text: string): string[] {
@@ -106,6 +107,7 @@ export function nextBackground(host: CommandHost): BackgroundSelection | null {
 export function buildCommands(
   host: CommandHost,
   pluginCommands: PluginCommand[],
+  overrides: KeybindingOverrides = {},
 ): ResolvedCommand[] {
   // The timeline only exists for a local project with a real directory; the
   // default project and remote ones have no working tree to snapshot.
@@ -358,14 +360,17 @@ export function buildCommands(
     },
   ]
 
-  const bound = new Map<string, string>()
   const ids = new Set<string>()
   const resolved: ResolvedCommand[] = []
 
   for (const command of builtin) {
     ids.add(command.id)
-    if (command.keys) bound.set(command.keys, command.label)
-    resolved.push(command)
+    // An override (including `null`, meaning unbound) replaces the default.
+    resolved.push(
+      Object.prototype.hasOwnProperty.call(overrides, command.id)
+        ? { ...command, keys: overrides[command.id] }
+        : command,
+    )
   }
 
   for (const command of pluginCommands) {
@@ -375,15 +380,6 @@ export function buildCommands(
       continue
     }
     ids.add(command.id)
-    let conflictWith: string | undefined
-    if (command.keys) {
-      const owner = bound.get(command.keys)
-      if (owner) {
-        conflictWith = owner
-      } else {
-        bound.set(command.keys, command.label)
-      }
-    }
     resolved.push({
       id: command.id,
       label: command.label,
@@ -391,9 +387,18 @@ export function buildCommands(
       keys: command.keys,
       enabled: command.enabled(),
       source: 'plugin',
-      conflictWith,
       run: () => void command.run(),
     })
+  }
+
+  // Builtin overrides can now collide with each other, not just with plugins:
+  // one owner per accelerator, first command wins. The editor shows the loser.
+  const owners = new Map<string, string>()
+  for (const command of resolved) {
+    if (!command.keys) continue
+    const owner = owners.get(command.keys)
+    if (owner) command.conflictWith = owner
+    else owners.set(command.keys, command.label)
   }
 
   return resolved

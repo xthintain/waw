@@ -30,6 +30,7 @@ describe('normalizeAppSettings', () => {
       'appearance',
       'fontFamily',
       'fontSize',
+      'keybindings',
       'reasoning',
       'toolCardStyle',
       'uiZoom',
