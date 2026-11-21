@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { subscribeTuiHost } from '../agent/tui-host-api'
 import { syncActiveReasoningToHost } from '../agent/tui-llm-sync'
+import { Icon } from '../components/ui/Icon'
 import {
   REASONING_EFFORT_LABELS,
   REASONING_EFFORTS,
@@ -129,7 +130,9 @@ export function ReasoningPicker() {
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => setOpen((value) => !value)}
       >
-        <span className="reasoning-picker-label">推理</span>
+        <span className="reasoning-picker-label" aria-hidden>
+          <Icon name="gauge" size={12} />
+        </span>
         <span className="reasoning-picker-value">{REASONING_EFFORT_LABELS[effort]}</span>
         <span className="model-picker-chevron" data-open={open ? '1' : '0'}>
           ▾

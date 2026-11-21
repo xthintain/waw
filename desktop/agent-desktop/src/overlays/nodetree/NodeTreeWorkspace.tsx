@@ -30,6 +30,8 @@ import {
   treeState,
 } from '../../agent/tree-store'
 import { isTuiHostConnected } from '../../agent/tui-host-api'
+import { Icon } from '../../components/ui/Icon'
+import { Tip } from '../../components/ui/Tip'
 import { DEMO_TREE_NODES } from '../../fixtures'
 import { nodeTreeLayout, type NodeTreeRow } from '../../lib/node-tree-layout'
 import { useDesktop } from '../../store'
@@ -192,40 +194,53 @@ export function NodeTreeWorkspace({ compact }: { compact: boolean }) {
     >
       <header className="nodetree-head">
         <div className="nodetree-title">
-          <span className="nodetree-title-main">节点树</span>
+          <span className="nodetree-title-main" aria-hidden>
+            <Icon name="tree" size={14} />
+          </span>
           <span className="nodetree-project" title={project.location}>
             {project.name}
           </span>
-          {demo ? <span className="nodetree-demo">演示数据</span> : null}
+          {demo ? (
+            <Tip label="演示数据（未连接宿主）">
+              <span className="nodetree-demo" aria-label="演示数据">
+                <Icon name="demo" size={11} />
+              </span>
+            </Tip>
+          ) : null}
         </div>
         <div className="nodetree-head-actions">
-          <button
-            type="button"
-            className="nodetree-layout"
-            aria-pressed={layout === 'panel'}
-            title="作为右侧副面板"
-            onClick={() => setNodeTreeLayout('panel')}
-          >
-            侧栏
-          </button>
-          <button
-            type="button"
-            className="nodetree-layout"
-            aria-pressed={layout === 'full'}
-            title="全屏"
-            onClick={() => setNodeTreeLayout('full')}
-          >
-            全屏
-          </button>
-          <button
-            type="button"
-            className="nodetree-close"
-            aria-label="关闭节点树"
-            title="关闭（Esc）"
-            onClick={() => closeNodeTree()}
-          >
-            ✕
-          </button>
+          <Tip label="作为右侧副面板">
+            <button
+              type="button"
+              className="nodetree-layout"
+              aria-pressed={layout === 'panel'}
+              aria-label="作为右侧副面板"
+              onClick={() => setNodeTreeLayout('panel')}
+            >
+              <Icon name="panel" size={13} />
+            </button>
+          </Tip>
+          <Tip label="全屏">
+            <button
+              type="button"
+              className="nodetree-layout"
+              aria-pressed={layout === 'full'}
+              aria-label="全屏"
+              onClick={() => setNodeTreeLayout('full')}
+            >
+              <Icon name="fullscreen" size={13} />
+            </button>
+          </Tip>
+          <Tip label="关闭节点树 · Esc">
+            <button
+              type="button"
+              className="nodetree-close"
+              aria-label="关闭节点树"
+              onClick={() => closeNodeTree()}
+            >
+              <Icon name="close" size={12} />
+            </button>
+          </Tip>
         </div>
       </header>
       <NodeTreeVitals
@@ -240,24 +255,40 @@ export function NodeTreeWorkspace({ compact }: { compact: boolean }) {
         onSelectBranch={selectBranch}
       />
       {statusLabel ? (
-        <p className="nodetree-status" role="status">
-          <i className="nodetree-spin" aria-hidden />
-          {statusLabel}
-        </p>
+        <Tip label={statusLabel}>
+          <p className="nodetree-status" role="status">
+            <i className="nodetree-spin" aria-hidden />
+            <span className="sr-only">{statusLabel}</span>
+          </p>
+        </Tip>
       ) : null}
       {boot?.phase === 'degraded' ? (
         <p className="nodetree-note">
-          {note ?? '工程树初始化未完成'}
-          <button
-            type="button"
-            className="nodetree-retry"
-            onClick={() => void bootstrapProject(project, 'manual')}
-          >
-            重试
-          </button>
+          <Tip label={note ?? '工程树初始化未完成'}>
+            <span className="nodetree-note-mark" aria-label={note ?? '工程树初始化未完成'}>
+              <Icon name="alert" size={12} />
+            </span>
+          </Tip>
+          <Tip label="重试初始化">
+            <button
+              type="button"
+              className="nodetree-retry"
+              aria-label="重试初始化"
+              onClick={() => void bootstrapProject(project, 'manual')}
+            >
+              <Icon name="retry" size={12} />
+            </button>
+          </Tip>
         </p>
       ) : note && note !== statusLabel ? (
-        <p className="nodetree-note">{note}</p>
+        <p className="nodetree-note">
+          <Tip label={note}>
+            <span className="nodetree-note-mark" aria-label={note}>
+              <Icon name="alert" size={12} />
+            </span>
+          </Tip>
+          <span className="sr-only">{note}</span>
+        </p>
       ) : null}
       {actionError ? <p className="nodetree-error">{actionError}</p> : null}
       <div className="nodetree-body">

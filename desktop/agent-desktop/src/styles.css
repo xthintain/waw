@@ -65,3 +65,5 @@
 @import './styles/model-dialog.css';
 @import './styles/stage.css';
 @import './styles/dialogs.css';
+/* 图标控件基础件（浮层标签 / 读屏文本）：全壳共用，排在最后以便压住任何容器裁剪 */
+@import './styles/ui-primitives.css';

@@ -14,6 +14,8 @@ import {
   subscribeBootstrap,
 } from '../agent/tree-bootstrap'
 import { openNodeTreeWithBranches } from '../agent/tree-branch'
+import { Icon } from '../components/ui/Icon'
+import { Tip } from '../components/ui/Tip'
 import { emptySession } from '../fixtures'
 import { confirmRequest, promptRequest } from '../lib/dialog-request'
 import { getLlmHub } from '../llm/store'
@@ -166,16 +168,30 @@ export function SessionList() {
                     )}
                     <span className="group-meta">
                       <span className="group-name">
-                        {project.pinned ? <span className="pin-dot" title="已置顶" /> : null}
+                        {project.pinned ? (
+                          <Tip label="已置顶">
+                            <span className="pin-dot">
+                              <span className="sr-only">已置顶</span>
+                            </span>
+                          </Tip>
+                        ) : null}
                         <span className="group-name-text" title={project.name}>
                           {project.name}
                         </span>
                         {project.kind === 'tree' ? (
-                          <span className="tag tree-tag" title=".bdynd + Git + 网盘快照">
-                            工程树
-                          </span>
+                          <Tip label="工程树 · .bdynd + Git + 网盘快照">
+                            <span className="tag-glyph tree-glyph" aria-label="工程树">
+                              <Icon name="tree" size={10} />
+                            </span>
+                          </Tip>
                         ) : null}
-                        {project.archived ? <span className="tag">已归档</span> : null}
+                        {project.archived ? (
+                          <Tip label="已归档">
+                            <span className="tag-glyph" aria-label="已归档">
+                              <Icon name="archive" size={10} />
+                            </span>
+                          </Tip>
+                        ) : null}
                       </span>
                       <span className="group-sub">
                         <span className="group-where" title={project.location || undefined}>
@@ -185,20 +201,21 @@ export function SessionList() {
                           <span className="group-where-leaf">{where.leaf}</span>
                         </span>
                         {bootLabel ? (
-                          <span className="project-boot" title={boot.note ?? '正在初始化工程树'}>
-                            <i className="project-boot-spin" aria-hidden />
-                            {bootLabel}
-                          </span>
+                          <Tip label={boot.note ?? bootLabel}>
+                            <span className="project-boot" aria-label={bootLabel}>
+                              <i className="project-boot-spin" aria-hidden />
+                              <span className="sr-only">{bootLabel}</span>
+                            </span>
+                          </Tip>
                         ) : boot.phase === 'degraded' ? (
                           // A span, not a button: this row is already a button.
                           // Retrying lives in the node-tree panel, which has room
                           // for a real action.
-                          <span
-                            className="project-boot stuck"
-                            title={boot.note ?? boot.error ?? '工程树初始化未完成'}
-                          >
-                            未完成
-                          </span>
+                          <Tip label={boot.note ?? boot.error ?? '工程树初始化未完成'}>
+                            <span className="project-boot stuck" aria-label="工程树初始化未完成">
+                              <Icon name="alert" size={10} />
+                            </span>
+                          </Tip>
                         ) : null}
                         {sessions.length > 0 ? (
                           <span className="session-count" title={`${sessions.length} 条对话`}>
@@ -298,9 +315,21 @@ export function SessionList() {
                           onClick={() => dispatch({ type: 'select-session', id: session.id })}
                         >
                           <span className="row-title">
-                            {session.pinned ? <span className="pin-dot" title="已置顶" /> : null}
+                            {session.pinned ? (
+                              <Tip label="已置顶">
+                                <span className="pin-dot">
+                                  <span className="sr-only">已置顶</span>
+                                </span>
+                              </Tip>
+                            ) : null}
                             <span className="row-title-text">{session.title}</span>
-                            {session.archived ? <span className="tag">已归档</span> : null}
+                            {session.archived ? (
+                              <Tip label="已归档">
+                                <span className="tag-glyph" aria-label="已归档">
+                                  <Icon name="archive" size={10} />
+                                </span>
+                              </Tip>
+                            ) : null}
                           </span>
                           <span className="sub" title={formatExactWhen(session.updatedAt)}>
                             {sessionRun(state, session.id) ? (

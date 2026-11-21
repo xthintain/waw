@@ -29,6 +29,8 @@ import {
   treeRows,
   treeState,
 } from '../agent/tree-store'
+import { Icon } from '../components/ui/Icon'
+import { Tip } from '../components/ui/Tip'
 import { useNow } from '../lib/use-now'
 import { UiSlot } from '../plugin/UiSlot'
 import { hasLocalWorkspace } from '../lib/project-kind'
@@ -100,54 +102,58 @@ export function TreeTimeline({ project }: { project: Project }) {
     <UiSlot id="sidebar.timeline">
       <div className={`tree-timeline${open ? ' open' : ''}`}>
         <div className="tree-head">
-          <button
-            type="button"
-            className="tree-toggle"
-            aria-expanded={open}
-            title={open ? '收起时间线' : '展开时间线'}
-            onClick={() => setTreeOpen(project.id, !open)}
-          >
-            <span className="tree-caret" aria-hidden>
-              ▸
-            </span>
-            <span className="tree-title">时间线</span>
-            {tree.nodes.length > 0 ? (
-              <span className="tree-count" title={`${tree.nodes.length} 个快照`}>
-                {tree.nodes.length}
-              </span>
-            ) : null}
-            {tree.loading ? <span className="tree-loading" aria-hidden /> : null}
-          </button>
-          {branchLabel ? (
-            <span
-              className="tree-branch-chip"
-              title={branch.message ?? '正在处理 Git 分支'}
-              role="status"
+          <Tip label={open ? '收起时间线' : '展开时间线'}>
+            <button
+              type="button"
+              className="tree-toggle"
+              aria-expanded={open}
+              aria-label={open ? '收起时间线' : '展开时间线'}
+              onClick={() => setTreeOpen(project.id, !open)}
             >
-              <i className="tree-branch-spin" aria-hidden />
-              {branchLabel}
-            </span>
+              <span className="tree-caret" aria-hidden>
+                ▸
+              </span>
+              <span className="tree-title" aria-hidden>
+                <Icon name="timeline" size={12} />
+              </span>
+              {tree.nodes.length > 0 ? (
+                <span className="tree-count" title={`${tree.nodes.length} 个快照`}>
+                  {tree.nodes.length}
+                </span>
+              ) : null}
+              {tree.loading ? <span className="tree-loading" aria-hidden /> : null}
+            </button>
+          </Tip>
+          {branchLabel ? (
+            <Tip label={branch.message ?? branchLabel}>
+              <span className="tree-branch-chip" role="status">
+                <i className="tree-branch-spin" aria-hidden />
+                {branch.phase === 'consuming' ? (
+                  <b className="tree-branch-count">{branch.count}</b>
+                ) : null}
+                <span className="sr-only">{branchLabel}</span>
+              </span>
+            </Tip>
           ) : null}
-          <button
-            type="button"
-            className="tree-add tree-nodes-btn"
-            aria-pressed={nodesShown}
-            title={nodesShown ? '收起节点树' : '打开节点树（选择节点、进入专注、手动分叉）'}
-            onClick={() => {
-              if (nodesShown) closeNodeTree()
-              else openNodeTreeWithBranches(project.id)
-            }}
-          >
-            节点树
-          </button>
-          <button
-            type="button"
-            className="tree-add"
-            title="为这个项目创建快照"
-            onClick={openSnapshot}
-          >
-            + 快照
-          </button>
+          <Tip label={nodesShown ? '收起节点树' : '节点树（选择节点、进入专注、手动分叉）'}>
+            <button
+              type="button"
+              className="tree-add tree-nodes-btn"
+              aria-pressed={nodesShown}
+              aria-label="节点树"
+              onClick={() => {
+                if (nodesShown) closeNodeTree()
+                else openNodeTreeWithBranches(project.id)
+              }}
+            >
+              <Icon name="tree" size={12} />
+            </button>
+          </Tip>
+          <Tip label="创建快照">
+            <button type="button" className="tree-add" aria-label="创建快照" onClick={openSnapshot}>
+              <Icon name="snapshot" size={12} />
+            </button>
+          </Tip>
         </div>
         {open ? (
           <div className="tree-body">

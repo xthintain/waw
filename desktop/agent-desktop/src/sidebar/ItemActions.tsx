@@ -1,3 +1,5 @@
+import { Tip } from '../components/ui/Tip'
+
 type ItemActionsProps = {
   pinned: boolean
   archived: boolean
@@ -30,62 +32,61 @@ export function ItemActions({
       onClick={(event) => event.stopPropagation()}
     >
       {onConvertTree ? (
-        <button
-          type="button"
-          className="tree-convert"
-          title="转为工程树：初始化 .bdynd、Git 历史与首个快照"
-          aria-label="转为工程树"
-          onClick={onConvertTree}
-        >
-          <TreeIcon />
-        </button>
+        <Tip label="转为工程树：初始化 .bdynd、Git 历史与首个快照">
+          <button
+            type="button"
+            className="tree-convert"
+            aria-label="转为工程树"
+            onClick={onConvertTree}
+          >
+            <TreeIcon />
+          </button>
+        </Tip>
       ) : null}
       {onNodeTree ? (
-        <button
-          type="button"
-          className="node-tree"
-          title="节点树"
-          aria-label="节点树"
-          onClick={onNodeTree}
-        >
-          <TreeIcon />
-        </button>
+        <Tip label="节点树">
+          <button type="button" className="node-tree" aria-label="节点树" onClick={onNodeTree}>
+            <TreeIcon />
+          </button>
+        </Tip>
       ) : null}
       {onNewChat ? (
+        <Tip label="新增对话">
+          <button type="button" className="new-chat" aria-label="新增对话" onClick={onNewChat}>
+            <NewChatIcon />
+          </button>
+        </Tip>
+      ) : null}
+      <Tip label="重命名">
+        <button type="button" aria-label="重命名" onClick={onRename}>
+          <RenameIcon />
+        </button>
+      </Tip>
+      <Tip label={pinned ? '取消置顶' : '置顶'}>
         <button
           type="button"
-          className="new-chat"
-          title="新增对话"
-          aria-label="新增对话"
-          onClick={onNewChat}
+          className={pinned ? 'on' : undefined}
+          aria-label={pinned ? '取消置顶' : '置顶'}
+          onClick={onPin}
         >
-          <NewChatIcon />
+          <PinIcon filled={pinned} />
         </button>
-      ) : null}
-      <button type="button" title="重命名" aria-label="重命名" onClick={onRename}>
-        <RenameIcon />
-      </button>
-      <button
-        type="button"
-        className={pinned ? 'on' : undefined}
-        title={pinned ? '取消置顶' : '置顶'}
-        aria-label={pinned ? '取消置顶' : '置顶'}
-        onClick={onPin}
-      >
-        <PinIcon filled={pinned} />
-      </button>
-      <button
-        type="button"
-        className={archived ? 'on' : undefined}
-        title={archived ? '取消归档' : '归档'}
-        aria-label={archived ? '取消归档' : '归档'}
-        onClick={onArchive}
-      >
-        <ArchiveIcon />
-      </button>
-      <button type="button" className="danger" title="删除" aria-label="删除" onClick={onDelete}>
-        <TrashIcon />
-      </button>
+      </Tip>
+      <Tip label={archived ? '取消归档' : '归档'}>
+        <button
+          type="button"
+          className={archived ? 'on' : undefined}
+          aria-label={archived ? '取消归档' : '归档'}
+          onClick={onArchive}
+        >
+          <ArchiveIcon />
+        </button>
+      </Tip>
+      <Tip label="删除">
+        <button type="button" className="danger" aria-label="删除" onClick={onDelete}>
+          <TrashIcon />
+        </button>
+      </Tip>
     </span>
   )
 }

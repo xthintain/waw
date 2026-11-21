@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { Icon } from '../components/ui/Icon'
+import { Tip } from '../components/ui/Tip'
 import {
   ARRANGE_LABEL,
   getSidebarPrefs,
@@ -33,18 +35,20 @@ export function SidebarArrange() {
 
   return (
     <div className="sidebar-arrange" ref={rootRef}>
-      <button
-        type="button"
-        className={open ? 'arrange-trigger on' : 'arrange-trigger'}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={menuId}
-        title="排列"
-        onClick={() => setOpen((value) => !value)}
-      >
-        <span>{ARRANGE_LABEL[prefs.arrange]}</span>
-        <CaretIcon />
-      </button>
+      <Tip label={`排列 · ${ARRANGE_LABEL[prefs.arrange]}`}>
+        <button
+          type="button"
+          className={open ? 'arrange-trigger on' : 'arrange-trigger'}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-controls={menuId}
+          aria-label={`排列 · ${ARRANGE_LABEL[prefs.arrange]}`}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <Icon name="sort" size={12} />
+          <CaretIcon />
+        </button>
+      </Tip>
       {open ? (
         <div className="arrange-menu" id={menuId} role="menu">
           {OPTIONS.map((option) => (

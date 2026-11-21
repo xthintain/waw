@@ -425,6 +425,24 @@
   border-color: color-mix(in srgb, var(--ok) 40%, transparent);
 }
 
+/* 纯图形标签（工程树 / 已归档）：名字在悬停浮层与 aria-label 里。 */
+.tag-glyph {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 3px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--faint);
+  line-height: 0;
+}
+
+.tag-glyph.tree-glyph {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
+}
+
 .tag {
   color: var(--faint);
   font-size: 10px;
@@ -687,10 +705,13 @@ html.kbd-nav .row:focus-within .item-acts {
 }
 
 .modes button {
-  padding: 4px 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 9px;
   border-radius: 999px;
   color: var(--muted);
-  font-size: 12px;
+  line-height: 0;
 }
 
 .modes button.on {

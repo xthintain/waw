@@ -1,5 +1,6 @@
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { renderOf, getSurfaces, subscribeSurfaces } from '../plugin/backend/surface-store'
+import { Tip } from '../components/ui/Tip'
 import { useDesktop } from '../store'
 import { CreateIcon } from './CreateIcon'
 import { OpenIcon } from './OpenIcon'
@@ -11,30 +12,33 @@ export function WorkspaceActions() {
   const actions = surfaces.filter((item) => item.slot === 'action' && item.open)
   return (
     <div className="acts">
-      <button
-        type="button"
-        aria-label="打开"
-        title="打开"
-        onClick={() => dispatch({ type: 'dialog', dialog: 'open' })}
-      >
-        <OpenIcon />
-      </button>
-      <button
-        type="button"
-        aria-label="创建项目"
-        title="创建项目"
-        onClick={() => dispatch({ type: 'dialog', dialog: 'create' })}
-      >
-        <CreateIcon />
-      </button>
-      <button
-        type="button"
-        aria-label="工程树项目"
-        title="工程树项目（.bdynd + Git + 网盘同步）"
-        onClick={() => dispatch({ type: 'dialog', dialog: 'tree' })}
-      >
-        <TreeIcon />
-      </button>
+      <Tip label="打开本机目录">
+        <button
+          type="button"
+          aria-label="打开本机目录"
+          onClick={() => dispatch({ type: 'dialog', dialog: 'open' })}
+        >
+          <OpenIcon />
+        </button>
+      </Tip>
+      <Tip label="创建项目">
+        <button
+          type="button"
+          aria-label="创建项目"
+          onClick={() => dispatch({ type: 'dialog', dialog: 'create' })}
+        >
+          <CreateIcon />
+        </button>
+      </Tip>
+      <Tip label="工程树项目（.bdynd + Git + 网盘同步）">
+        <button
+          type="button"
+          aria-label="工程树项目"
+          onClick={() => dispatch({ type: 'dialog', dialog: 'tree' })}
+        >
+          <TreeIcon />
+        </button>
+      </Tip>
       {actions.map((surface) => {
         const render = renderOf(surface.uiId)
         if (!render) return null

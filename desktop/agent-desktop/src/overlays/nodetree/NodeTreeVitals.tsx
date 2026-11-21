@@ -21,6 +21,8 @@ import {
   watchVitals,
 } from '../../agent/tree-vitals'
 import type { TuiTimelineNode } from '../../agent/tui-types'
+import { Icon } from '../../components/ui/Icon'
+import { Tip } from '../../components/ui/Tip'
 import { demoSyncVitals } from '../../fixtures'
 import {
   deriveBranchBars,
@@ -232,8 +234,19 @@ function VitalsSheet({
   return (
     <section className="nodetree-vitals-sheet" aria-label="状态明细">
       <div className="nodetree-vitals-line">
-        <span>
-          {summary.total} 个节点 · {summary.branches} 个分支 · {summary.forks} 个分叉
+        <span className="nodetree-vitals-stats">
+          <span className="nodetree-vitals-stat" title={`${summary.total} 个节点`}>
+            <Icon name="tree" size={11} />
+            {summary.total}
+          </span>
+          <span className="nodetree-vitals-stat" title={`${summary.branches} 个分支`}>
+            <Icon name="branch" size={11} />
+            {summary.branches}
+          </span>
+          <span className="nodetree-vitals-stat" title={`${summary.forks} 个分叉`}>
+            <Icon name="fork" size={11} />
+            {summary.forks}
+          </span>
         </span>
         <span className="nodetree-vitals-dim">
           {head ? `HEAD #${head.seq} · ${head.branch}` : '还没有节点'}
@@ -247,7 +260,10 @@ function VitalsSheet({
       </div>
       {sync.pending > 0 ? (
         <div className="nodetree-vitals-line">
-          <span>待上传 {sync.pending} 个快照</span>
+          <span className="nodetree-vitals-stat" title={`待上传 ${sync.pending} 个快照`}>
+            <Icon name="upload" size={11} />
+            {sync.pending}
+          </span>
           <span className="nodetree-vitals-dim">
             {sync.commitShort ? `commit ${sync.commitShort}` : ''}
             {sync.retryInMs > 0 ? ` · ${Math.ceil(sync.retryInMs / 1000)}s 后重试` : ''}
@@ -264,17 +280,28 @@ function VitalsSheet({
         <p className="nodetree-vitals-hint">{netdisk.message}</p>
       ) : null}
       <div className="nodetree-vitals-actions">
-        <button
-          type="button"
-          className="nodetree-vitals-action"
-          disabled={!canSync || working || nodes.length === 0}
-          onClick={() => void runSync()}
-        >
-          {working ? '同步中…' : '立即同步'}
-        </button>
-        <button type="button" className="nodetree-vitals-action" disabled={demo} onClick={refresh}>
-          刷新
-        </button>
+        <Tip label={working ? '正在同步…' : '立即同步'}>
+          <button
+            type="button"
+            className="nodetree-vitals-action"
+            aria-label={working ? '正在同步' : '立即同步'}
+            disabled={!canSync || working || nodes.length === 0}
+            onClick={() => void runSync()}
+          >
+            <Icon name={working ? 'retry' : 'upload'} size={12} />
+          </button>
+        </Tip>
+        <Tip label="刷新状态">
+          <button
+            type="button"
+            className="nodetree-vitals-action"
+            aria-label="刷新状态"
+            disabled={demo}
+            onClick={refresh}
+          >
+            <Icon name="retry" size={12} />
+          </button>
+        </Tip>
       </div>
     </section>
   )

@@ -1,0 +1,67 @@
+/*
+ * 图标控件的基础件：浮层标签（Tip）、仅供读屏的文本、图标对齐。
+ *
+ * 界面上按钮不再自带文字说明，名字由鼠标悬停或键盘聚焦时的浮层给出。
+ * 浮层挂在 body 上（fixed），侧栏的 overflow 与节点树的滚动区都裁不到它；
+ * 颜色只取 base.css 的公开变量，壁纸主题可整体覆盖。
+ */
+
+.ui-icon {
+  display: block;
+  flex: none;
+}
+
+.ui-tip-glyph {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+/* 视觉上不占位，读屏仍能读到（状态行、纯图形标签的完整句子）。 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.ui-tip {
+  position: fixed;
+  z-index: 300;
+  max-width: 22em;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, var(--border));
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 16%, transparent);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  transform: translate(-50%, -100%);
+  animation: ui-tip-in 120ms ease-out;
+  pointer-events: none;
+}
+
+.ui-tip[data-above='false'] {
+  transform: translate(-50%, 0);
+}
+
+@keyframes ui-tip-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-tip {
+    animation: none;
+  }
+}

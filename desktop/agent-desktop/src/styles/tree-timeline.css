@@ -58,9 +58,11 @@
 }
 
 .tree-title {
+  display: inline-flex;
   flex: none;
+  align-items: center;
   color: var(--faint);
-  font-size: 11px;
+  line-height: 0;
 }
 
 .tree-count {
@@ -130,6 +132,14 @@
   border-radius: 50%;
   background: currentColor;
   animation: tree-pulse 1s ease-in-out infinite;
+}
+
+/* 处理中的分支数：唯一留在 chip 里的字，只是一个计数。 */
+.tree-branch-count {
+  font-size: 10px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {
