@@ -7,10 +7,12 @@ import { Dialogs } from './components/Dialogs'
 import { NodeTreeWorkspace } from './overlays/nodetree/NodeTreeWorkspace'
 import { ParallelPanel } from './overlays/ParallelPanel'
 import { ChatPage } from './main/ChatPage'
+import { SidePaneRail } from './main/SidePaneRail'
 import { Stage } from './main/Stage'
 import { startAppearanceSync } from './settings/apply-appearance'
 import { ColumnResizer } from './shell/ColumnResizer'
 import {
+  fitPaneWidth,
   fitSidebarWidth,
   getLayoutPrefs,
   setLayoutPrefs,
@@ -30,6 +32,9 @@ import { getTreeVersion, nodeTreeUi, subscribeTree } from './agent/tree-store'
 import { useDesktop } from './store'
 import { UiSlot } from './plugin/UiSlot'
 
+/** Sidebar divider + card margins + the chat card's own inline padding. */
+const SHELL_CHROME = 68
+
 export function App() {
   const { state } = useDesktop()
   useEffect(() => startAppearanceSync(), [])
@@ -44,7 +49,17 @@ export function App() {
   const viewport = useViewportWidth()
   const sidebarWidth = fitSidebarWidth(layout.sidebarWidth, viewport)
   const collapsed = layout.sidebarCollapsed
-  const style = { '--sidebar-w': `${sidebarWidth}px` } as CSSProperties
+  // The right rail's width is a grid track on `.standard`; the rail itself is
+  // rendered beside the chat card, not inside it.
+  const paneWidth = fitPaneWidth(
+    layout.paneWidth,
+    viewport - SHELL_CHROME,
+    collapsed ? 0 : sidebarWidth,
+  )
+  const style = {
+    '--sidebar-w': `${sidebarWidth}px`,
+    '--side-pane-width': `${paneWidth}px`,
+  } as CSSProperties
 
   const body =
     state.mode === 'focus' ? (
@@ -100,6 +115,7 @@ export function App() {
           </button>
         ) : null}
         <ChatPage />
+        <SidePaneRail width={paneWidth} />
         {panel ? <NodeTreeWorkspace compact /> : null}
       </div>
     )

@@ -1,14 +1,12 @@
 /*
- * Side pane — the chat's right column: reports, tasks and schedules in one list.
+ * Side pane — the shell's right rail: design tree, reports, tasks and schedules.
  *
- * Only `.chat-body` / `.chat-column` / `.side-*` classes: the existing
- * `.thread`, `.composer` and `.parallel-rail` rules keep their meaning. The
- * pane is absent (and the column full width) while it is closed, so a plain
- * chat is laid out exactly as before.
- *
- * The width lives in `--side-pane-width` on `.chat-page` (set inline by
- * ChatPage from the dragged value): the parallel rail sits to the LEFT of the
- * pane when both are present, so one value moves both.
+ * It is a grid column of `.standard` (app-shell.css), beside the chat card and
+ * full height like the node-tree panel, so it is not clipped by the card's
+ * padding or rounded corners. The width lives in `--side-pane-width` on
+ * `.standard` (set inline by App from the dragged value). The chat body keeps
+ * only its own column; the rail is absent while it is closed, so a plain chat
+ * is laid out exactly as before.
  */
 
 /* Wallpaper contract (background.css): wallpaper 0, scrim 1, content 2.
@@ -35,12 +33,10 @@
 
 .side-pane {
   display: flex;
-  flex: 0 0 var(--side-pane-width, 312px);
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
-  margin: 8px 0 12px 14px;
-  border: 1px solid var(--border, #e2e8f0);
-  border-radius: 14px;
+  border-left: 1px solid var(--border, #e2e8f0);
   background: var(--surface, #fff);
   overflow: hidden;
 }
@@ -678,10 +674,4 @@
   margin: 0;
   color: var(--faint, #8a929e);
   font-size: 11px;
-}
-
-/* The rail keeps its distance from the chat's right edge; with a pane mounted
-   that edge moved left by the pane's width (plus the chat's 18px padding). */
-.chat-page:has(.side-pane) .parallel-rail {
-  right: calc(var(--side-pane-width, 312px) + 26px);
 }

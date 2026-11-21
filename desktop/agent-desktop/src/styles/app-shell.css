@@ -39,6 +39,32 @@
   grid-template-columns: minmax(0, 1fr) clamp(320px, 32vw, 480px);
 }
 
+/* 右侧栏（设计树 / 任务与汇报）：与节点树面板同一量级——占最后一列，从标题栏
+   下铺到窗口底部；聊天卡保留自己的外边距与圆角。宽度由 App 写进
+   --side-pane-width。节点树面板同时开启时排在右侧栏之后，聊天列仍用
+   minmax(0, 1fr) 继续可压缩。 */
+.standard:has(> .side-pane) {
+  grid-template-columns: minmax(0, 1fr) auto var(--side-pane-width, 312px);
+}
+
+.standard[data-sidebar='open']:has(> .nav):has(> .side-pane) {
+  grid-template-columns:
+    var(--sidebar-w, 260px) auto minmax(0, 1fr) auto
+    var(--side-pane-width, 312px);
+}
+
+.standard[data-nodetree='panel']:has(> .side-pane) {
+  grid-template-columns:
+    minmax(0, 1fr) auto var(--side-pane-width, 312px)
+    clamp(320px, 32vw, 480px);
+}
+
+.standard[data-nodetree='panel'][data-sidebar='open']:has(> .nav):has(> .side-pane) {
+  grid-template-columns:
+    var(--sidebar-w, 260px) auto minmax(0, 1fr) auto
+    var(--side-pane-width, 312px) clamp(320px, 32vw, 480px);
+}
+
 .focus-body[data-nodetree='panel']:has(> .stage) {
   grid-template-columns: clamp(272px, 18vw, 320px) minmax(0, 1fr) clamp(320px, 30vw, 460px);
 }

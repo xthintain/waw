@@ -13,9 +13,6 @@
   padding-right: 60px;
 }
 
-/* 右栏占住右列时子会话方块栏的避让在 side-pane.css（排在后面，读
-   --side-pane-width）。 */
-
 .parallel-rail {
   position: absolute;
   top: 118px;
