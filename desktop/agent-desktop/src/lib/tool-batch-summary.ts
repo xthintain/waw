@@ -19,6 +19,19 @@ export interface BatchSummary {
   extra: number
 }
 
+export type BatchTone = 'run' | 'err' | 'ok'
+
+/**
+ * The badge follows the call the bar names: an earlier failure must not outlive
+ * the call that replaced it. A call still in flight outranks the newest one —
+ * parallel calls settle out of order, and the bar must not say "done" while
+ * something is still running.
+ */
+export function batchTone(tools: ToolCard[]): BatchTone {
+  if (tools.some((tool) => tool.status === 'running')) return 'run'
+  return tools.at(-1)?.status === 'error' ? 'err' : 'ok'
+}
+
 /** One line, model's words preferred, the call's args as a last resort. */
 export function actDescription(tool: ToolCard): string {
   const description = tool.description.trim().replace(/\s+/g, ' ')

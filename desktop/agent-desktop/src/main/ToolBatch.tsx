@@ -4,7 +4,7 @@ import {
   subscribeWorkflowRunCards,
   workflowRunById,
 } from '../agent/workflow-run-cards'
-import { batchSummary } from '../lib/tool-batch-summary'
+import { batchSummary, batchTone } from '../lib/tool-batch-summary'
 import { batchHookBadge } from '../lib/tool-hooks'
 import { WORKFLOW_STATUS_LABEL, workflowProgress, workflowTone } from '../lib/workflow-format'
 import { useDesktop } from '../store'
@@ -67,8 +67,6 @@ function useBatchWorkflow(tools: ToolCard[]) {
 
 function ToolBatch({ tools }: { tools: ToolCard[] }) {
   const { session } = useDesktop()
-  const running = tools.some((tool) => tool.status === 'running')
-  const failed = tools.some((tool) => tool.status === 'error')
   const workflow = useBatchWorkflow(tools)
   // A fan-out or a workflow run is the point of the turn, not a detail behind
   // "ran N tools": open the batch so the card (and its progress) is visible
@@ -83,13 +81,17 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
   // description — instead of counting verbs or replaying the whole batch; the
   // earlier calls are behind the count.
   const { latest, extra } = batchSummary(tools)
+  // Same subject as the text beside it: the badge describes the newest call,
+  // not the worst call in the batch. An old failure behind `+n` must not pin
+  // the row to "Error" for the rest of the turn.
+  const tone = batchTone(tools)
   // Guard reports are drawn inside the card; the closed bar has to say that
   // one of them found a problem, or the user never opens it to look.
   const hookBadge = batchHookBadge(tools)
   const wfProgress = workflow ? workflowProgress(workflow) : null
 
   return (
-    <div className={`tool-batch${running ? ' is-run' : ''}${open ? ' is-open' : ''}`}>
+    <div className={`tool-batch${tone === 'run' ? ' is-run' : ''}${open ? ' is-open' : ''}`}>
       <button
         type="button"
         className="tool-batch-head"
@@ -131,12 +133,12 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
               {hookBadge.label}
             </span>
           ) : null}
-          {running ? (
+          {tone === 'run' ? (
             <span className="tool-badge run">
               <i className="tool-spin" aria-hidden />
               Running
             </span>
-          ) : failed ? (
+          ) : tone === 'err' ? (
             <span className="tool-badge err">Error</span>
           ) : (
             <span className="tool-badge ok">Done</span>

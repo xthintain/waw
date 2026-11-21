@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ToolCard } from '../types'
-import { actDescription, batchSummary } from './tool-batch-summary'
+import { actDescription, batchSummary, batchTone } from './tool-batch-summary'
 
 function tool(patch: Partial<ToolCard> & Pick<ToolCard, 'id'>): ToolCard {
   return {
@@ -49,5 +49,31 @@ describe('batchSummary', () => {
 
   it('has nothing to say about an empty batch', () => {
     expect(batchSummary([])).toEqual({ latest: null, extra: 0 })
+  })
+})
+
+describe('batchTone', () => {
+  it('lets a later call replace an earlier failure', () => {
+    const rows = [
+      tool({ id: 'a', status: 'error' }),
+      tool({ id: 'b', status: 'done' }),
+      tool({ id: 'c', status: 'done' }),
+    ]
+    expect(batchTone(rows)).toBe('ok')
+  })
+
+  it('still reports a failure on the newest call', () => {
+    const rows = [tool({ id: 'a', status: 'done' }), tool({ id: 'b', status: 'error' })]
+    expect(batchTone(rows)).toBe('err')
+  })
+
+  it('keeps running while any call is in flight, whatever the newest one says', () => {
+    const rows = [tool({ id: 'a', status: 'running' }), tool({ id: 'b', status: 'error' })]
+    expect(batchTone(rows)).toBe('run')
+  })
+
+  it('is done for settled calls and for an empty batch', () => {
+    expect(batchTone([tool({ id: 'a' })])).toBe('ok')
+    expect(batchTone([])).toBe('ok')
   })
 })
