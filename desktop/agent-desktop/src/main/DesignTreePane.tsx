@@ -50,6 +50,7 @@ import {
 } from '../lib/design-tree-execution'
 import { designChildren, designNodePath } from '../lib/design-tree-rows'
 import { designTextRows, type DesignTextRow } from '../lib/design-tree-text'
+import { panelIssues, showsVerification } from '../lib/design-tree-verification'
 import { isDemoMode } from '../lib/demo-mode'
 
 const KIND_LABEL: Record<DesignNodeKind, string> = {
@@ -116,6 +117,7 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
     ? tree.nodes.filter((node) => node.status === 'awaiting_confirmation').length
     : 0
   const verification = tree?.verification
+  const issues = panelIssues(verification)
   const execution = tree?.execution
   const control = controlFor(tree)
   const stale = Boolean(verification && tree && verification.revision !== tree.revision)
@@ -404,7 +406,7 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
         <NodeDetail
           tree={tree}
           node={selected}
-          issue={verification?.issues.find((item) => item.nodeId === selected.id)}
+          issue={issues.find((item) => item.nodeId === selected.id)}
           editing={editing}
           draft={draft}
           depsDraft={depsDraft}
@@ -443,7 +445,7 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
             </span>
             {awaiting > 0 ? <span className="design-summary-warn">{awaiting} 个待确认</span> : null}
             {tree.status === 'done' ? <span className="design-summary-ok">已结束</span> : null}
-            {verification ? (
+            {showsVerification(verification, issues) ? (
               <span className="design-verify" data-status={verification.status}>
                 <i aria-hidden="true" />
                 {verification.status === 'running'
@@ -454,7 +456,7 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
                     }`
                   : verification.status === 'passed'
                     ? `验证通过 · ${verification.checked} 个功能`
-                    : `验证未通过 · ${verification.issues.length} 项`}
+                    : `验证未通过 · ${issues.length} 项`}
               </span>
             ) : null}
             {stale ? <span className="design-stale">树已变更，需重新验证</span> : null}
@@ -495,9 +497,9 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
 
           {error ? <p className="design-error">{error}</p> : null}
 
-          {verification && verification.issues.length > 0 ? (
+          {issues.length > 0 ? (
             <div className="design-issues">
-              {verification.issues.slice(0, 5).map((issue, index) =>
+              {issues.slice(0, 5).map((issue, index) =>
                 issue.nodeId ? (
                   <IssueButton
                     key={`${issue.code}-${issue.nodeId}-${index}`}
@@ -514,8 +516,8 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
                   </span>
                 ),
               )}
-              {verification.issues.length > 5 ? (
-                <span className="design-issues-more">另有 {verification.issues.length - 5} 项</span>
+              {issues.length > 5 ? (
+                <span className="design-issues-more">另有 {issues.length - 5} 项</span>
               ) : null}
             </div>
           ) : null}

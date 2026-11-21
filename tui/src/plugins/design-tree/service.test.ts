@@ -174,7 +174,8 @@ describe('design service', () => {
 
     const reread = await service.read('s1')
     expect(reread?.verification?.status).toBe('failed')
-    expect(reread?.verification?.issues[0]?.code).toBe('no_verdict')
+    // A system note for the model, not a verdict shown in the panel.
+    expect(reread?.verification?.issues[0]?.code).toBe('interrupted')
 
     const verified = await service.verify('s1')
     expect(started).toHaveBeenCalledTimes(1)

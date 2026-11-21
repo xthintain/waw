@@ -525,10 +525,12 @@ specs/<NNN>-<slug>/
   `close status="done"` 要求 `verification.status === 'passed'` 且
   `verification.revision === tree.revision`。
 - **验证中断的恢复**：run 只在内存里。进程在验证中死亡后，磁盘上残留的
-  `running` 会被 service 的 `read` 改写成 `failed`（`no_verdict`，「上次完整性
-  验证在运行中被中断」），否则 `verify` / `close` 会被永远挡住。连接快照
-  （`session-state.ts`）与 `GET /design-tree` 一样经 service 读取，重连后不会
-  再显示「验证中」。
+  `running` 会被 service 的 `read` 改写成 `failed`（issue code `interrupted`），
+  否则 `verify` / `close` 会被永远挡住。连接快照（`session-state.ts`）与
+  `GET /design-tree` 一样经 service 读取，重连后不会再显示「验证中」。
+  `interrupted` 是给模型的系统注记而不是给用户的错误：副栏不显示该 issue
+  也不显示「验证未通过」；下一轮 turn-start 的设计树快照会写明「上次完整性
+  验证被中断，没有结论；继续之前先重新 verify，通过后才能 close」。
 - **方法书**：`tui/skills/waw-design-tree/SKILL.md`，`open` 的返回体前置全文；
   系统提示的桌面规则段在模块开启时注入。
 - **开关**：`/modules` 关掉 `design-tree` 即隐藏工具、turn-start 注入与

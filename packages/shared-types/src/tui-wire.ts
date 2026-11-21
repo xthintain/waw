@@ -191,6 +191,8 @@ export type DesignIssue = {
     | 'no_verdict'
     | 'missing_dependency'
     | 'dependency_cycle'
+    /** 上次验证随进程/对话中断，没有结论；只给模型，不当作给用户的错误。 */
+    | 'interrupted'
   message: string
 }
 

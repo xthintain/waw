@@ -53,8 +53,11 @@ export const designTreePlugin: BundledPlugin = {
       api: service,
     })
 
-    const turnStart = createDesignTurnStart(host.paths.workspaceRoot, () =>
-      api.modules.isEnabled('design-tree'),
+    // `service.read` normalizes runs a dead process left behind (interrupted
+    // verification), which is exactly what the next turn must mention.
+    const turnStart = createDesignTurnStart(
+      (sessionId) => service.read(sessionId),
+      () => api.modules.isEnabled('design-tree'),
     )
     const stage = api.modules.insertStage('turnStart', {
       id: 'design-tree',

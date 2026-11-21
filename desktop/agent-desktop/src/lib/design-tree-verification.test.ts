@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest'
+import type { DesignIssue, DesignVerification } from '@waw/shared-types'
+import { panelIssues, showsVerification } from './design-tree-verification'
+
+function verification(
+  status: DesignVerification['status'],
+  issues: DesignIssue[],
+): DesignVerification {
+  return { status, at: '2026-01-01T00:00:00.000Z', revision: 1, checked: 0, issues }
+}
+
+describe('panelIssues', () => {
+  it('drops the interruption note and keeps real issues', () => {
+    const issues = [
+      { code: 'interrupted' as const, message: '上次完整性验证在运行中被中断，没有结论' },
+      { nodeId: 'n1', code: 'not_implemented' as const, message: '没有对应实现' },
+    ]
+    expect(panelIssues(verification('failed', issues))).toEqual([issues[1]])
+  })
+
+  it('has nothing to show without a verification', () => {
+    expect(panelIssues(undefined)).toEqual([])
+  })
+})
+
+describe('showsVerification', () => {
+  it('stays quiet when the only issue is an interruption', () => {
+    const v = verification('failed', [{ code: 'interrupted', message: '被中断' }])
+    expect(showsVerification(v, panelIssues(v))).toBe(false)
+  })
+
+  it('shows a real failed verdict, a pass, and a running run', () => {
+    const failed = verification('failed', [{ code: 'not_implemented', message: '缺实现' }])
+    expect(showsVerification(failed, panelIssues(failed))).toBe(true)
+
+    const passed = verification('passed', [])
+    expect(showsVerification(passed, panelIssues(passed))).toBe(true)
+
+    const running = verification('running', [])
+    expect(showsVerification(running, panelIssues(running))).toBe(true)
+  })
+})

@@ -8,7 +8,6 @@
 import type { TurnStartInput } from '../../agent/pipelines.js'
 import type { ChainStage } from '../../plugin/module-handle.js'
 import type { DesignTree } from '@waw/shared-types'
-import { readDesignTree } from './store.js'
 import { nextNode, pathOf, progressOf } from './tree.js'
 
 export const DESIGN_SNAPSHOT_TAG = '[系统·设计树快照]'
@@ -18,6 +17,9 @@ const TAG_PREVIEW_MAX = 900
 export interface DesignTurnStart {
   stage: ChainStage<TurnStartInput, TurnStartInput | Promise<TurnStartInput>>
 }
+
+/** Reads the tree the way the service does, so orphaned runs read as interrupted. */
+export type DesignTreeReader = (sessionId?: string) => Promise<DesignTree | null>
 
 function textOf(message: TurnStartInput['messages'][number]): string {
   if (!('content' in message) || message.content === undefined) return ''
@@ -51,9 +53,19 @@ export function designSnapshotText(tree: DesignTree, fingerprint: string): strin
   }
   if (next) lines.push(`下一可做: ${next.id} [${next.kind}] ${next.title}`)
   if (verification) {
-    lines.push(
-      `验证: ${verification.status}${verification.runId ? ` · run ${verification.runId}` : ''} · revision ${verification.revision}${verification.issues.length > 0 ? ` · ${verification.issues.length} issues` : ''}`,
-    )
+    const interrupted = verification.issues.some((issue) => issue.code === 'interrupted')
+    if (interrupted) {
+      // A verification the previous process or a stopped conversation left
+      // running. The panel does not show it as a failure; the model is told
+      // here, at the start of the next turn, to verify again before closing.
+      lines.push(
+        `验证: 上次完整性验证被中断，没有结论（revision ${verification.revision}）；继续之前先重新 verify，通过后才能 close。`,
+      )
+    } else {
+      lines.push(
+        `验证: ${verification.status}${verification.runId ? ` · run ${verification.runId}` : ''} · revision ${verification.revision}${verification.issues.length > 0 ? ` · ${verification.issues.length} issues` : ''}`,
+      )
+    }
   }
   lines.push(
     '规则: 一次只推进当前分支；complete_node 后等用户在副栏「设计树」确认，不要继续下一个分支；收尾必须先 verify 通过再 close。整棵树在副栏，不要贴进聊天。',
@@ -62,18 +74,20 @@ export function designSnapshotText(tree: DesignTree, fingerprint: string): strin
 }
 
 export function createDesignTurnStart(
-  workspaceRoot: string,
+  readTree: DesignTreeReader,
   isEnabled: () => boolean = () => true,
 ): DesignTurnStart {
   return {
     stage: async (input, next) => {
       if (!isEnabled()) return next(input)
-      const tree = await readDesignTree(workspaceRoot, input.sessionId).catch(() => null)
+      const tree = await readTree(input.sessionId).catch(() => null)
       // Only an active tree drives the conversation. A finished one stays in the
       // pane for review; injecting it every turn would keep a closed design in
       // the model's way.
       if (!tree || tree.status !== 'active') return next(input)
-      const fingerprint = `${tree.id}@${tree.revision}@${tree.verification?.status ?? 'none'}@${tree.verification?.revision ?? '-'}`
+      // `at` and the issue codes tell one verdict from the next at the same
+      // revision (e.g. interrupted → failed), so a stale snapshot is replaced.
+      const fingerprint = `${tree.id}@${tree.revision}@${tree.verification?.status ?? 'none'}@${tree.verification?.revision ?? '-'}@${tree.verification?.at ?? '-'}@${(tree.verification?.issues ?? []).map((issue) => issue.code).join(',')}`
       const fresh = input.messages.some((message) => {
         const text = textOf(message)
         return text.startsWith(DESIGN_SNAPSHOT_TAG) && text.includes(`快照: ${fingerprint}`)

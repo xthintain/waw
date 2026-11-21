@@ -182,8 +182,10 @@ export function createDesignService(
           checked: verification.checked,
           issues: [
             {
-              code: 'no_verdict',
-              message: '上次完整性验证在运行中被中断（进程重启或对话停止），请重新 verify',
+              // Not a user-facing failure: the next turn's design-tree snapshot
+              // tells the model to verify again. The panel hides this code.
+              code: 'interrupted',
+              message: '上次完整性验证在运行中被中断（进程重启或对话停止），没有结论',
             },
           ],
         },
