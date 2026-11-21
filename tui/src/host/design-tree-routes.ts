@@ -54,7 +54,9 @@ export async function handleDesignTreeRoutes(
     path !== '/design-tree' &&
     path !== '/design-tree/update' &&
     path !== '/design-tree/confirm' &&
-    path !== '/design-tree/reject'
+    path !== '/design-tree/reject' &&
+    path !== '/design-tree/run' &&
+    path !== '/design-tree/run/cancel'
   ) {
     return false
   }
@@ -96,6 +98,35 @@ export async function handleDesignTreeRoutes(
     fail(res, 'sessionId required: no current session and none supplied')
     return true
   }
+
+  // Run routes act on the whole tree, not one node.
+  if (path === '/design-tree/run' || path === '/design-tree/run/cancel') {
+    try {
+      const result =
+        path === '/design-tree/run'
+          ? await api.startExecution(
+              {
+                ...(typeof body.maxConcurrent === 'number'
+                  ? { maxConcurrent: body.maxConcurrent }
+                  : {}),
+                ...(typeof body.testCommand === 'string' && body.testCommand.trim()
+                  ? { testCommand: body.testCommand.trim() }
+                  : {}),
+              },
+              sessionId,
+            )
+          : await api.cancelExecution(sessionId)
+      if (!result.ok) {
+        fail(res, result.error ?? 'run failed', 409)
+        return true
+      }
+      sendJson(res, 200, { ok: true, tree: result.tree ?? null })
+    } catch (err) {
+      fail(res, err instanceof Error ? err.message : String(err), 500)
+    }
+    return true
+  }
+
   const nodeId = typeof body.nodeId === 'string' ? body.nodeId.trim() : ''
   if (!nodeId) {
     fail(res, 'nodeId required')
@@ -106,8 +137,11 @@ export async function handleDesignTreeRoutes(
     if (path === '/design-tree/update') {
       const title = typeof body.title === 'string' ? body.title : undefined
       const tag = typeof body.tag === 'string' ? body.tag : undefined
-      if (title === undefined && tag === undefined) {
-        fail(res, 'title or tag required')
+      const dependsOn = Array.isArray(body.dependsOn)
+        ? body.dependsOn.filter((id): id is string => typeof id === 'string')
+        : undefined
+      if (title === undefined && tag === undefined && dependsOn === undefined) {
+        fail(res, 'title, tag or dependsOn required')
         return true
       }
       // Editing a done/awaiting node's plan sends it back to pending in the
@@ -117,6 +151,7 @@ export async function handleDesignTreeRoutes(
           nodeId,
           ...(title !== undefined ? { title } : {}),
           ...(tag !== undefined ? { tag } : {}),
+          ...(dependsOn !== undefined ? { dependsOn } : {}),
         },
         sessionId,
       )

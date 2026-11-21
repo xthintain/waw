@@ -40,6 +40,7 @@ export const DESKTOP_TOOL_NAMES = [
   'cmd::design::delete_node',
   'cmd::design::start_node',
   'cmd::design::complete_node',
+  'cmd::design::run',
   'cmd::design::verify',
   'cmd::design::close',
   'cmd::design::get',

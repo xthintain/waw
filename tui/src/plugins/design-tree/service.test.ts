@@ -2,9 +2,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createDesignService, type DesignVerifier } from './service.js'
+import { createDesignService, type DesignNested, type DesignVerifier } from './service.js'
 import { nodeById } from './tree.js'
 import { readDesignTree, writeDesignTree } from './store.js'
+import { INTEGRATE_SYSTEM } from './run/prompt.js'
 
 let root = ''
 
@@ -207,5 +208,188 @@ describe('design service', () => {
     expect(closed.error).toContain('重新 verify')
     const reread = await service.read('s1')
     expect(reread ? nodeById(reread, capId) : undefined).toBeUndefined()
+  })
+})
+
+const integrationOk = {
+  ok: true,
+  text: '{"ok":true,"command":"pnpm test","summary":"接线完成，测试通过","rounds":1}',
+}
+const implementOk = { ok: true, text: '{"ok":true,"summary":"实现完成","files":["src/a.ts"]}' }
+
+const successNested: DesignNested = async (input) =>
+  input.system === INTEGRATE_SYSTEM ? integrationOk : implementOk
+
+function gatedNested(): { nested: DesignNested; release: () => void } {
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const nested: DesignNested = async (input, signal) => {
+    if (input.system === INTEGRATE_SYSTEM) return integrationOk
+    await new Promise<void>((resolve) => {
+      const done = (): void => {
+        signal.removeEventListener('abort', done)
+        resolve()
+      }
+      signal.addEventListener('abort', done, { once: true })
+      void gate.then(done)
+    })
+    return implementOk
+  }
+  return { nested, release: () => release() }
+}
+
+async function waitForStatus(
+  service: ReturnType<typeof createDesignService>,
+  status: string,
+): Promise<void> {
+  await vi.waitFor(async () => {
+    const tree = await service.read('s1')
+    expect(tree?.execution?.status).toBe(status)
+  })
+}
+
+describe('design service execution', () => {
+  it('waits for the whole run and maps implemented leaves to awaiting_confirmation', async () => {
+    const service = createDesignService(root, undefined, undefined, successNested)
+    const { capId } = await seeded(service)
+    const result = await service.startExecution({ wait: true, testCommand: 'pnpm test' }, 's1')
+    expect(result.ok).toBe(true)
+    const tree = result.tree
+    expect(tree?.execution?.status).toBe('passed')
+    expect(tree?.execution?.test?.command).toBe('pnpm test')
+    expect(tree ? nodeById(tree, capId)?.status : undefined).toBe('awaiting_confirmation')
+    expect(tree?.currentNodeId).toBeUndefined()
+  })
+
+  it('refuses design mutations while the run is live and allows them after cancel', async () => {
+    const { nested, release } = gatedNested()
+    const service = createDesignService(root, undefined, undefined, nested)
+    const { featureId, capId } = await seeded(service)
+    const started = await service.startExecution({}, 's1')
+    expect(started.ok).toBe(true)
+    await waitForStatus(service, 'running')
+
+    const add = await service.addNode(
+      { parentId: featureId, kind: 'capability', title: '另一个', tag: 'tag' },
+      's1',
+    )
+    expect(add.ok).toBe(false)
+    expect(add.error).toContain('并行实现运行中')
+
+    const update = await service.updateNode({ nodeId: capId, tag: '改计划' }, 's1')
+    expect(update.ok).toBe(false)
+    expect(update.error).toContain('并行实现运行中')
+
+    const startedNode = await service.startNode(capId, 's1')
+    expect(startedNode.ok).toBe(false)
+    const verify = await service.verify('s1')
+    expect(verify.ok).toBe(false)
+    expect(verify.error).toContain('并行实现正在运行')
+
+    const second = await service.startExecution({}, 's1')
+    expect(second.ok).toBe(false)
+    expect(second.error).toContain('已在运行')
+
+    const cancelled = await service.cancelExecution('s1')
+    expect(cancelled.ok).toBe(true)
+    await waitForStatus(service, 'cancelled')
+    const stopped = await service.read('s1')
+    expect(stopped ? nodeById(stopped, capId)?.status : undefined).toBe('pending')
+
+    release()
+    const after = await service.addNode(
+      { parentId: featureId, kind: 'capability', title: '另一个', tag: 'tag' },
+      's1',
+    )
+    expect(after.ok).toBe(true)
+  })
+
+  it('reads an execution left running by a dead process as interrupted', async () => {
+    const service = createDesignService(root, undefined, undefined, successNested)
+    const { capId } = await seeded(service)
+    const tree = await readDesignTree(root, 's1')
+    if (!tree) throw new Error('tree missing')
+    await writeDesignTree(root, {
+      ...tree,
+      execution: {
+        id: 'run-dead',
+        status: 'running',
+        phase: 'implementing',
+        startedAt: '2026-01-01T00:00:00.000Z',
+        maxConcurrent: 3,
+        entries: [{ nodeId: capId, state: 'running', dependsOn: [], attempts: 1 }],
+      },
+    })
+
+    const reread = await service.read('s1')
+    expect(reread?.execution?.status).toBe('interrupted')
+    expect(reread?.execution?.phase).toBeUndefined()
+    expect(reread?.execution?.error).toContain('被中断')
+    expect(reread?.execution?.entries[0]).toMatchObject({
+      state: 'failed',
+      note: '运行被中断',
+    })
+  })
+
+  it('refuses to start without a tree, a dispatcher or executable leaves', async () => {
+    const bare = createDesignService(root)
+    expect((await bare.startExecution({}, 's1')).error).toContain('还没有设计树')
+
+    const noNested = createDesignService(root)
+    await seeded(noNested)
+    const refused = await noNested.startExecution({}, 's1')
+    expect(refused.ok).toBe(false)
+    expect(refused.error).toContain('没有派发隔离子 agent')
+
+    const empty = createDesignService(root, undefined, undefined, successNested)
+    await empty.open({ title: '空树' }, 's2')
+    const module = await empty.addNode({ kind: 'module', title: 'M', tag: 't' }, 's2')
+    expect(module.ok).toBe(true)
+    const noLeaves = await empty.startExecution({}, 's2')
+    expect(noLeaves.ok).toBe(false)
+    expect(noLeaves.error).toContain('没有可执行')
+  })
+
+  it('refuses to start on a tree that is no longer active', async () => {
+    const service = createDesignService(root, undefined, undefined, successNested)
+    await seeded(service)
+    const stored = await readDesignTree(root, 's1')
+    if (!stored) throw new Error('tree missing')
+    await writeDesignTree(root, { ...stored, status: 'done' })
+    const finished = await service.startExecution({}, 's1')
+    expect(finished.ok).toBe(false)
+    expect(finished.error).toContain('已结束')
+  })
+
+  it('refuses to start while a verification workflow is running', async () => {
+    let release: (value: { ok: boolean; checked: number; issues: never[] }) => void = () => {}
+    const verifier: DesignVerifier = {
+      start: async () => ({
+        ok: true,
+        runId: 'run-v',
+        result: new Promise((resolve) => {
+          release = resolve
+        }),
+      }),
+    }
+    const service = createDesignService(root, undefined, verifier, successNested)
+    const { moduleId, featureId, capId } = await seeded(service)
+    for (const id of [moduleId, featureId, capId]) {
+      await service.startNode(id, 's1')
+      await service.completeNode({ nodeId: id }, 's1')
+      await service.confirmNode(id, 's1')
+    }
+    const verification = service.verify('s1')
+    await vi.waitFor(async () => {
+      expect((await service.read('s1'))?.verification?.status).toBe('running')
+    })
+    const refused = await service.startExecution({}, 's1')
+    expect(refused.ok).toBe(false)
+    expect(refused.error).toContain('完整性验证正在运行')
+
+    release({ ok: true, checked: 1, issues: [] })
+    await verification
   })
 })

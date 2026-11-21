@@ -9,8 +9,16 @@
  * `revision` 只随节点变化 +1；验证结论写入不算变化（见 tree.ts）。
  */
 import { randomUUID } from 'node:crypto'
-import type { DesignIssue, DesignTree } from '@waw/shared-types'
+import type {
+  DesignExecution,
+  DesignExecutionEntry,
+  DesignIssue,
+  DesignNodeStatus,
+  DesignTree,
+} from '@waw/shared-types'
 import { sessionKey } from '../session-file.js'
+import { buildExecutionPlan } from './run/plan.js'
+import { normalizeMaxConcurrent, runDesignExecution } from './run/runner.js'
 import { readDesignTree, writeDesignTree } from './store.js'
 import {
   addNode,
@@ -70,6 +78,7 @@ export interface AddDesignNodeInput {
   kind: 'module' | 'feature' | 'capability' | 'description'
   title: string
   tag: string
+  dependsOn?: string[]
 }
 
 export interface UpdateDesignNodeInput {
@@ -77,6 +86,26 @@ export interface UpdateDesignNodeInput {
   title?: string
   tag?: string
   kind?: 'module' | 'feature' | 'capability' | 'description'
+  dependsOn?: string[]
+}
+
+/**
+ * One isolated child run, as the parallel implementation needs it.
+ *
+ * Declared structurally instead of importing the kernel's `BundledNested` so
+ * this module keeps reading as rules + persistence: the host wires in the real
+ * dispatcher.
+ */
+export type DesignNested = (
+  input: { prompt: string; system?: string; sessionId?: string },
+  signal: AbortSignal,
+) => Promise<{ ok: boolean; text?: string; error?: string }>
+
+export interface StartDesignExecutionInput {
+  maxConcurrent?: number
+  testCommand?: string
+  /** Block until the run reaches a terminal state (model tool `wait`). */
+  wait?: boolean
 }
 
 export interface DesignService {
@@ -99,6 +128,9 @@ export interface DesignService {
   /** User-only (panel). */
   rejectNode(nodeId: string, note?: string, sessionId?: string): Promise<DesignServiceResult>
   verify(sessionId?: string): Promise<DesignServiceResult>
+  /** Parallel implementation of the executable leaves, with dependency blocking. */
+  startExecution(input: StartDesignExecutionInput, sessionId?: string): Promise<DesignServiceResult>
+  cancelExecution(sessionId?: string): Promise<DesignServiceResult>
   close(status: 'active' | 'done', sessionId?: string): Promise<DesignServiceResult>
   clear(sessionId?: string): Promise<DesignServiceResult>
 }
@@ -109,6 +141,7 @@ export function createDesignService(
   workspaceRoot: string,
   onChange?: DesignChange,
   verifier?: DesignVerifier,
+  nested?: DesignNested,
 ): DesignService {
   /**
    * Verification runs live in the workflow module's memory, never on disk. A
@@ -121,27 +154,62 @@ export function createDesignService(
    */
   const activeVerifications = new Set<string>()
 
+  /**
+   * Executions live in memory too. The tree only carries their snapshot, so a
+   * `running` execution this process is not driving is an interrupted one —
+   * read back as such rather than blocking every future run.
+   */
+  const activeExecutions = new Set<string>()
+  const liveRuns = new Map<string, { id: string; abort: AbortController; promise: Promise<void> }>()
+
   const read = async (sessionId?: string): Promise<DesignTree | null> => {
-    const tree = await readDesignTree(workspaceRoot, sessionId)
-    const verification = tree?.verification
-    if (!tree || verification?.status !== 'running') return tree
-    if (verification.runId && activeVerifications.has(verification.runId)) return tree
-    return {
-      ...tree,
-      verification: {
-        status: 'failed',
-        at: verification.at,
-        revision: verification.revision,
-        ...(verification.runId ? { runId: verification.runId } : {}),
-        checked: verification.checked,
-        issues: [
-          {
-            code: 'no_verdict',
-            message: '上次完整性验证在运行中被中断（进程重启或对话停止），请重新 verify',
-          },
-        ],
-      },
+    const stored = await readDesignTree(workspaceRoot, sessionId)
+    if (!stored) return stored
+    let tree = stored
+
+    const verification = tree.verification
+    if (
+      verification?.status === 'running' &&
+      !(verification.runId && activeVerifications.has(verification.runId))
+    ) {
+      tree = {
+        ...tree,
+        verification: {
+          status: 'failed',
+          at: verification.at,
+          revision: verification.revision,
+          ...(verification.runId ? { runId: verification.runId } : {}),
+          checked: verification.checked,
+          issues: [
+            {
+              code: 'no_verdict',
+              message: '上次完整性验证在运行中被中断（进程重启或对话停止），请重新 verify',
+            },
+          ],
+        },
+      }
     }
+
+    const execution = tree.execution
+    if (execution?.status === 'running' && !activeExecutions.has(execution.id)) {
+      const at = now()
+      tree = {
+        ...tree,
+        execution: {
+          ...execution,
+          status: 'interrupted',
+          phase: undefined,
+          endedAt: execution.endedAt ?? at,
+          error: '上次并行实现在运行中被中断（进程重启或对话停止），可重新运行',
+          entries: execution.entries.map((entry) =>
+            entry.state === 'running'
+              ? { ...entry, state: 'failed' as const, endedAt: at, note: '运行被中断' }
+              : entry,
+          ),
+        },
+      }
+    }
+    return tree
   }
 
   /**
@@ -174,15 +242,93 @@ export function createDesignService(
   const mutate = async (
     operation: (tree: DesignTree) => DesignMutation,
     sessionId?: string,
+    options: { allowWhileRunning?: boolean } = {},
   ): Promise<DesignServiceResult> => {
     const snapshot = await read(sessionId)
     if (!snapshot || snapshot.status === 'cleared') {
       return { ok: false, error: '本会话还没有设计树；先用 cmd::design::open 建树' }
     }
+    // The run snapshotted the plan; editing it mid-run would make node ids,
+    // dependencies and tags disagree with what the agents are doing.
+    if (!options.allowWhileRunning && snapshot.execution?.status === 'running') {
+      return {
+        ok: false,
+        error: '并行实现运行中，不能改设计树；先 cmd::design::run action="cancel" 停止',
+      }
+    }
     const result = operation(snapshot)
     if (!result.ok) return { ok: false, error: result.error }
     const committed = await commit(result.tree, sessionId)
     return result.deleted === undefined ? committed : { ...committed, deleted: result.deleted }
+  }
+
+  /**
+   * The tree meaning of one run entry. `null` means "leave this node alone":
+   * done/skipped are terminal, and a user confirmation that lands mid-run must
+   * not be undone by the next progress write.
+   */
+  const statusForEntry = (
+    execution: DesignExecution,
+    entry: DesignExecutionEntry,
+    node: DesignTree['nodes'][number],
+  ): DesignNodeStatus | null => {
+    if (node.status === 'done' || node.status === 'skipped') return null
+    const stopped = execution.status === 'cancelled' || execution.status === 'interrupted'
+    if (stopped) {
+      if (entry.state === 'implemented') return 'awaiting_confirmation'
+      if (entry.state === 'failed' || entry.state === 'blocked') return 'blocked'
+      return 'pending'
+    }
+    switch (entry.state) {
+      case 'running':
+        return 'in_progress'
+      case 'implemented':
+        return 'awaiting_confirmation'
+      case 'failed':
+      case 'blocked':
+        return 'blocked'
+      default:
+        return 'pending'
+    }
+  }
+
+  /**
+   * Write one run snapshot back into the tree.
+   *
+   * Runs through the same per-session queue as user confirmations, so a confirm
+   * that lands between two progress writes is not erased. A run whose id no
+   * longer matches the tree is stale (stopped or replaced) and writes nothing.
+   */
+  const applyExecution = async (execution: DesignExecution, sessionId?: string): Promise<void> => {
+    await serialized(sessionId, async () => {
+      const tree = await read(sessionId)
+      if (!tree || tree.status === 'cleared') return
+      if (tree.execution?.id !== execution.id) return
+      let changed = false
+      const nodes = tree.nodes.map((node) => {
+        const entry = execution.entries.find((row) => row.nodeId === node.id)
+        if (!entry) return node
+        const status = statusForEntry(execution, entry, node)
+        if (!status) return node
+        const note =
+          status === 'awaiting_confirmation' || status === 'blocked' ? entry.note : undefined
+        if (node.status === status && node.note === note) return node
+        changed = true
+        const next = { ...node, status, updatedAt: now() }
+        if (note) next.note = note
+        else delete next.note
+        return next
+      })
+      const next: DesignTree = {
+        ...tree,
+        nodes,
+        execution,
+        updatedAt: now(),
+        ...(changed ? { revision: tree.revision + 1 } : {}),
+      }
+      await writeDesignTree(workspaceRoot, next)
+      onChange?.(next, sessionId)
+    })
   }
 
   return {
@@ -221,6 +367,7 @@ export function createDesignService(
               kind: input.kind,
               title: input.title,
               tag: input.tag,
+              ...(input.dependsOn !== undefined ? { dependsOn: input.dependsOn } : {}),
               at: now(),
             }),
           sessionId,
@@ -236,6 +383,7 @@ export function createDesignService(
               ...(input.title !== undefined ? { title: input.title } : {}),
               ...(input.tag !== undefined ? { tag: input.tag } : {}),
               ...(input.kind !== undefined ? { kind: input.kind } : {}),
+              ...(input.dependsOn !== undefined ? { dependsOn: input.dependsOn } : {}),
               at: now(),
             }),
           sessionId,
@@ -309,6 +457,12 @@ export function createDesignService(
           return {
             ok: false,
             result: { ok: false, error: '设计树已结束；先 close status="active"' },
+          }
+        }
+        if (tree.execution?.status === 'running') {
+          return {
+            ok: false,
+            result: { ok: false, error: '并行实现正在运行；停止或等它结束后再 verify' },
           }
         }
         if (
@@ -435,10 +589,134 @@ export function createDesignService(
       })
     },
 
+    startExecution(input, sessionId) {
+      const started = serialized(sessionId, async (): Promise<DesignServiceResult> => {
+        const tree = await read(sessionId)
+        if (!tree || tree.status === 'cleared') {
+          return { ok: false, error: '本会话还没有设计树' }
+        }
+        if (tree.status !== 'active') {
+          return { ok: false, error: '设计树已结束；先 close status="active" 重开' }
+        }
+        if (!nested) {
+          return { ok: false, error: '本进程没有派发隔离子 agent 的能力，无法并行实现' }
+        }
+        if (tree.verification?.status === 'running') {
+          return { ok: false, error: '完整性验证正在运行；等它结束再并行实现' }
+        }
+        const key = sessionKey(sessionId)
+        if (liveRuns.has(key)) {
+          return { ok: false, error: '并行实现已在运行；先停止或等它结束' }
+        }
+        const plan = buildExecutionPlan(tree)
+        if (!plan.ok) return { ok: false, error: plan.error }
+
+        const execution: DesignExecution = {
+          id: randomUUID(),
+          status: 'running',
+          phase: 'implementing',
+          startedAt: now(),
+          maxConcurrent: normalizeMaxConcurrent(input.maxConcurrent),
+          entries: plan.entries,
+        }
+        const unitIds = new Set(plan.entries.map((entry) => entry.nodeId))
+        const nodes = tree.nodes.map((node) =>
+          unitIds.has(node.id) ? { ...node, status: 'pending' as const, updatedAt: now() } : node,
+        )
+        const started: DesignTree = {
+          ...tree,
+          nodes,
+          execution,
+          revision: tree.revision + 1,
+          updatedAt: now(),
+        }
+        // Parallel implementation has no single current branch.
+        delete started.currentNodeId
+        await writeDesignTree(workspaceRoot, started)
+        onChange?.(started, sessionId)
+        activeExecutions.add(execution.id)
+
+        const abort = new AbortController()
+        const promise = runDesignExecution({
+          execution,
+          tree,
+          sessionId: key,
+          satisfied: plan.satisfied,
+          nested,
+          signal: abort.signal,
+          ...(input.testCommand ? { testCommand: input.testCommand } : {}),
+          apply: (snapshot) => applyExecution(snapshot, sessionId),
+        })
+          .then(() => undefined)
+          .catch(async (err: unknown) => {
+            // A write/disk error, not a node verdict: keep the progress that
+            // made it to disk and only flip the run's status.
+            try {
+              await serialized(sessionId, async () => {
+                const current = await read(sessionId)
+                if (!current?.execution || current.execution.id !== execution.id) return
+                const failed: DesignExecution = {
+                  ...current.execution,
+                  status: 'failed',
+                  phase: undefined,
+                  endedAt: now(),
+                  error: err instanceof Error ? err.message : String(err),
+                }
+                const next: DesignTree = { ...current, execution: failed, updatedAt: now() }
+                await writeDesignTree(workspaceRoot, next)
+                onChange?.(next, sessionId)
+              })
+            } catch {
+              // Nothing else to do: the run is gone either way.
+            }
+          })
+          .finally(() => {
+            activeExecutions.delete(execution.id)
+            if (liveRuns.get(key)?.id === execution.id) liveRuns.delete(key)
+          })
+        liveRuns.set(key, { id: execution.id, abort, promise })
+        return { ok: true, tree: started }
+      })
+      if (!input.wait) return started
+      // Waiting happens OUTSIDE the per-session queue: the run itself writes
+      // through that queue, so awaiting it inside would deadlock.
+      return started.then(async (result): Promise<DesignServiceResult> => {
+        if (!result.ok) return result
+        const live = liveRuns.get(sessionKey(sessionId))
+        if (live) await live.promise
+        const tree = await read(sessionId)
+        const execution = tree?.execution
+        if (!tree || !execution) {
+          return { ok: false, error: '设计树在运行期间被删除' }
+        }
+        return execution.status === 'passed'
+          ? { ok: true, tree }
+          : {
+              ok: false,
+              error: execution.error ?? `并行实现未通过（${execution.status}）`,
+              tree,
+            }
+      })
+    },
+
+    cancelExecution(sessionId) {
+      return serialized(sessionId, async (): Promise<DesignServiceResult> => {
+        const key = sessionKey(sessionId)
+        const live = liveRuns.get(key)
+        if (!live) return { ok: false, error: '当前没有正在运行的并行实现' }
+        live.abort.abort(new Error('cancelled'))
+        const tree = await read(sessionId)
+        return { ok: true, ...(tree ? { tree } : {}) }
+      })
+    },
+
     close(status, sessionId) {
       return serialized(sessionId, async (): Promise<DesignServiceResult> => {
         const tree = await read(sessionId)
         if (!tree || tree.status === 'cleared') return { ok: false, error: '本会话还没有设计树' }
+        if (tree.execution?.status === 'running') {
+          return { ok: false, error: '并行实现运行中；停止或等它结束后再 close' }
+        }
         if (status === 'done') {
           const blocked = closeGate(tree)
           if (blocked) return { ok: false, error: blocked }
@@ -452,6 +730,9 @@ export function createDesignService(
       return serialized(sessionId, async (): Promise<DesignServiceResult> => {
         const tree = await read(sessionId)
         if (!tree) return { ok: true, tree: null }
+        if (tree.execution?.status === 'running') {
+          return { ok: false, error: '并行实现运行中；先停止再清除设计树' }
+        }
         const cleared: DesignTree = { ...tree, status: 'cleared' }
         await writeDesignTree(workspaceRoot, cleared)
         onChange?.(null, sessionId)

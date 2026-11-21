@@ -1,6 +1,6 @@
 ---
 name: waw-design-tree
-description: 设计树方法：把新项目设计或对现有项目的整体性修改/更新拆成模块→功能→能力节点，逐分支实现并请用户在副栏确认，收尾做阻塞式完整性验证。
+description: 设计树方法：把新项目设计或对现有项目的整体性修改/更新拆成模块→功能→能力节点，逐分支或按 depends_on 并行实现并请用户在副栏确认，收尾做阻塞式完整性验证。
 ---
 
 # 设计树：让用户看见你的完整设计
@@ -62,6 +62,17 @@ description: 设计树方法：把新项目设计或对现有项目的整体性�
 层级或兄弟数超过 5 时，副栏默认只展示当前分支（祖先路径 + 当前子树），整棵树仍然完整保存；用户可随时「看全部」。你也只需要聚焦当前分支，不要一次推进多处。
 
 模块和功能节点也要收口：一个 feature 的所有 capability/description 都确认后，对 feature 本身 `start_node → complete_node`（note 写「子项均已确认」，不用再改代码）；所有 feature 确认后，对 module 同样收口。`verify` 的结构检查把任何仍为 pending 的父节点算作未完成，跳过它们一定会失败。
+
+## 依赖与并行实现
+
+- 节点先后关系用 `depends_on`（节点 id 列表）声明，不是写进 tag：`add_node` / `update_node` 都接受它。自依赖、未知 id、成环会被拒绝；删除被其它分支依赖的子树也会被拒绝，错误里列出依赖者，先改 `depends_on` 再删。
+- 手动模式下一次仍只推进一个分支。多个 capability/description 本可同时落地时，用 `cmd::design::run` 起一次并行实现：
+  - 只派发 `capability` / `description` 叶子。依赖未完成的节点停在 blocking 等待，不占并发名额；依赖一完成就派发新 agent，把该节点 tag 落成真实代码。
+  - 依赖实现失败时，下游（含传递依赖）直接 blocked，不再派发；与失败无关的分支照常跑完。单个节点失败会先重试一次。
+  - 全部实现后进入集成阶段：一个集成 agent 跨节点接线（import / 路由 / 契约），并运行项目真实测试；`test_command` 可指定命令，未指定时由它按 `package.json` 判断。测试通过运行才算 `passed`。
+  - 运行期间不能改树：add/update/move/delete/start/complete/reject 都会被拒绝，要改先 `action="cancel"`。已实现节点变为待确认，仍由用户逐个确认；`confirm_node` 不受限制。
+  - `action="status"` 看进度，`action="run"` 启动，`max_concurrent` 默认 3（上限 6），`wait: true` 阻塞到终态并返回结论。
+- 并行 agent 在同一个工作区里写文件（没有 per-node worktree）：每个节点的「架构」必须写清自己的落点，跨节点文件冲突留给集成阶段兜底。
 
 ## 用户改主意 / 项目变了
 

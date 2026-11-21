@@ -8,7 +8,7 @@
  * `open` 的返回体前置方法书正文：模型第一次调用就拿到完整方法，不必先
  * `skill::read`（方法书仍可在设置里编辑，与 spec 的做法一致）。
  */
-import type { DesignNode, DesignTree } from '@waw/shared-types'
+import type { DesignExecution, DesignNode, DesignTree } from '@waw/shared-types'
 import { jsonResult } from '../../agent/tools/_result.js'
 import type { CallToolResult, ToolContext, ToolDefinition, ToolHandler } from '../../agent/types.js'
 import { nodeById, pathOf, structuralIssues } from './tree.js'
@@ -22,6 +22,7 @@ export const DESIGN_TOOL_NAMES = [
   'cmd::design::delete_node',
   'cmd::design::start_node',
   'cmd::design::complete_node',
+  'cmd::design::run',
   'cmd::design::verify',
   'cmd::design::close',
   'cmd::design::get',
@@ -30,7 +31,46 @@ export const DESIGN_TOOL_NAMES = [
 const KIND_ENUM = ['module', 'feature', 'capability', 'description'] as const
 
 const DESIGN_HINT =
-  '整棵树在桌面右侧副栏「设计树」页签；不要把节点或 tag 贴进聊天。一次只推进一个分支，完成后等用户在面板确认。'
+  '整棵树在桌面右侧副栏「设计树」页签；不要把节点或 tag 贴进聊天。手动推进一次只开一个分支；要并发实现叶子用 cmd::design::run，依赖未完成的节点会阻塞等待。'
+
+function executionView(
+  execution: DesignExecution | undefined,
+  tree?: DesignTree | null,
+): Record<string, unknown> | null {
+  if (!execution) return null
+  const titleOf = (id: string): string | undefined =>
+    tree?.nodes.find((node) => node.id === id)?.title
+  const notable = execution.entries.filter(
+    (entry) => entry.state === 'running' || entry.state === 'failed' || entry.state === 'blocked',
+  )
+  return {
+    id: execution.id,
+    status: execution.status,
+    ...(execution.phase ? { phase: execution.phase } : {}),
+    maxConcurrent: execution.maxConcurrent,
+    startedAt: execution.startedAt,
+    ...(execution.endedAt ? { endedAt: execution.endedAt } : {}),
+    progress: {
+      implemented: execution.entries.filter((entry) => entry.state === 'implemented').length,
+      failed: execution.entries.filter((entry) => entry.state === 'failed').length,
+      blocked: execution.entries.filter((entry) => entry.state === 'blocked').length,
+      running: execution.entries.filter((entry) => entry.state === 'running').length,
+      total: execution.entries.length,
+    },
+    ...(execution.test ? { test: execution.test } : {}),
+    ...(execution.error ? { error: execution.error } : {}),
+    ...(notable.length > 0
+      ? {
+          nodes: notable.map((entry) => ({
+            nodeId: entry.nodeId,
+            ...(titleOf(entry.nodeId) ? { title: titleOf(entry.nodeId) } : {}),
+            state: entry.state,
+            ...(entry.note ? { note: entry.note } : {}),
+          })),
+        }
+      : {}),
+  }
+}
 
 export function designTools(deps: {
   service: DesignService
@@ -75,6 +115,7 @@ export function designTools(deps: {
       title: node.title,
       status: node.status,
       tag: node.tag,
+      ...(node.dependsOn?.length ? { dependsOn: node.dependsOn } : {}),
       ...(node.note ? { note: node.note } : {}),
     })
     return {
@@ -146,11 +187,16 @@ export function designTools(deps: {
               description:
                 '该节点的详细设计文档：## 概述 / ## 机制 / ## 策略 / ## 架构 / ## 边界 / ## 验收；机制与策略每条写成「名字：说明」',
             },
+            depends_on: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '必须先完成的节点 id（可多个）。并行实现运行时据此阻塞等待。',
+            },
           },
           required: ['kind', 'title', 'tag'],
         },
         usage:
-          '建树时用；把设计完整拆到能力/描述层，让用户不读长文也能看懂每个模块、功能、能力的计划。已有节点改内容用 update_node，不要重复建。',
+          '建树时用；把设计完整拆到能力/描述层，让用户不读长文也能看懂每个模块、功能、能力的计划。已有节点改内容用 update_node，不要重复建。depends_on 填已存在节点的 id：并行实现只在依赖完成后派发该节点的 agent。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -167,6 +213,9 @@ export function designTools(deps: {
             kind: kind as (typeof KIND_ENUM)[number],
             title: String(args.title ?? ''),
             tag: String(args.tag ?? ''),
+            ...(Array.isArray(args.depends_on)
+              ? { dependsOn: args.depends_on.map((id) => String(id)) }
+              : {}),
           },
           ctx.sessionId,
         )
@@ -178,7 +227,7 @@ export function designTools(deps: {
       {
         name: 'cmd::design::update_node',
         description:
-          '改已有节点的标题、tag（详细设计文档）或类型。tag 不能改成空，仍按 概述 / 机制 / 策略 / 架构 / 边界 / 验收 分层；改类型时层级归属必须合法。',
+          '改已有节点的标题、tag（详细设计文档）、类型或依赖。tag 不能改成空，仍按 概述 / 机制 / 策略 / 架构 / 边界 / 验收 分层；改类型时层级归属必须合法。',
         inputSchema: {
           type: 'object',
           properties: {
@@ -186,11 +235,16 @@ export function designTools(deps: {
             title: { type: 'string' },
             tag: { type: 'string' },
             kind: { type: 'string', enum: [...KIND_ENUM] },
+            depends_on: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '新的依赖节点 id 列表；传空数组表示清空依赖。',
+            },
           },
           required: ['nodeId'],
         },
         usage:
-          '用户改主意或项目变了就改对应节点（范围、验收、依赖），让副栏始终是用户看到的最新计划，不要另加重复节点。改已确认/待确认节点的计划会把它退回 pending、清掉确认——按新 tag 重做并重新确认。树已 close 就先 close status="active" 重开。',
+          '用户改主意或项目变了就改对应节点（范围、验收、依赖），让副栏始终是用户看到的最新计划，不要另加重复节点。改已确认/待确认节点的计划或依赖会把它退回 pending、清掉确认——按新 tag 重做并重新确认。树已 close 就先 close status="active" 重开。',
         source: 'builtin',
         category: 'cmd',
       },
@@ -205,6 +259,9 @@ export function designTools(deps: {
             ...(typeof args.title === 'string' ? { title: args.title } : {}),
             ...(typeof args.tag === 'string' ? { tag: args.tag } : {}),
             ...(kind ? { kind: kind as (typeof KIND_ENUM)[number] } : {}),
+            ...(Array.isArray(args.depends_on)
+              ? { dependsOn: args.depends_on.map((id) => String(id)) }
+              : {}),
           },
           ctx.sessionId,
         )
@@ -313,6 +370,88 @@ export function designTools(deps: {
         )
         if (!result.ok) return fail(result.error ?? 'complete_node failed')
         return success(result)
+      },
+    ],
+    [
+      {
+        name: 'cmd::design::run',
+        description:
+          '并行实现运行：把 capability / description 叶子按 depends_on 并发派发给隔离子 agent。依赖没完成的节点停在等待态、不占并发名额；依赖完成后立刻派发新 agent，把相关节点的实现接成通路。全部实现完成后一个集成 agent 收口：跨节点接线、跑项目真实测试并修回归。运行状态写回设计树（副栏可见），运行期间不能改树。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['run', 'status', 'cancel'],
+              description: 'run（默认）启动；status 读当前运行；cancel 停止。',
+            },
+            max_concurrent: {
+              type: 'number',
+              description: '同时运行的实现 agent 数，默认 3，上限 6。',
+            },
+            test_command: {
+              type: 'string',
+              description: '集成阶段的真实测试命令；省略时由集成 agent 从项目脚本推断。',
+            },
+            wait: {
+              type: 'boolean',
+              description:
+                'true 则阻塞到运行结束（像 verify 一样直接拿结论）；默认 false 立即返回运行快照。',
+            },
+          },
+          required: [],
+        },
+        usage:
+          '设计要求已经完整拆成叶子节点、并声明好 depends_on 之后调用。只跑 pending / blocked / in_progress 的叶子；已待确认或已完成的叶子不重跑（全部已实现时只跑集成与测试）。依赖失败会让下游 blocked、其余分支照跑。运行中不要 add/update/delete/start/complete/reject；用户确认节点不受影响。',
+        source: 'builtin',
+        category: 'cmd',
+      },
+      async (args, ctx) => {
+        const action = String(args.action ?? 'run').trim() || 'run'
+        if (action === 'status') {
+          const tree = await service.read(ctx.sessionId)
+          if (!tree || tree.status === 'cleared') return fail('本会话还没有设计树')
+          return jsonResult({
+            ok: true,
+            execution: executionView(tree.execution, tree),
+          })
+        }
+        if (action === 'cancel') {
+          const result = await service.cancelExecution(ctx.sessionId)
+          if (!result.ok) return fail(result.error ?? 'cancel failed')
+          return jsonResult({
+            ok: true,
+            execution: executionView(result.tree?.execution, result.tree),
+          })
+        }
+        if (action !== 'run') return fail('action 必须是 run | status | cancel')
+        const maxConcurrent =
+          typeof args.max_concurrent === 'number' ? args.max_concurrent : undefined
+        const result = await service.startExecution(
+          {
+            ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
+            ...(typeof args.test_command === 'string' && args.test_command.trim()
+              ? { testCommand: args.test_command.trim() }
+              : {}),
+            ...(args.wait === true ? { wait: true } : {}),
+          },
+          ctx.sessionId,
+        )
+        if (!result.ok) {
+          return jsonResult(
+            {
+              ok: false,
+              error: result.error,
+              execution: executionView(result.tree?.execution, result.tree),
+            },
+            true,
+          )
+        }
+        return jsonResult({
+          ok: true,
+          execution: executionView(result.tree?.execution, result.tree),
+          ...(result.tree ? guide(result.tree) : {}),
+        })
       },
     ],
     [

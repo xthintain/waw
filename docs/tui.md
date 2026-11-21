@@ -491,11 +491,29 @@ specs/<NNN>-<slug>/
   纯规则在 `tree.ts`，磁盘 `.waw/design/<sessionId>.json`，configDir 快照
   `design-snapshots/`（强杀 / 重开 / 换 workspace root 后回填），事件
   `design_tree_updated`，连接快照由 `host/session-state.ts` 补发。
-- **一次一个分支**：`start_node` 至多一个 `in_progress`；模型 `complete_node`
-  只能推进到 `awaiting_confirmation`，`done` 由用户在节点详细设计底部确认（宿主路由
-  `POST /design-tree/confirm|reject`，与工具共用同一套 service）。计划编辑走
-  `POST /design-tree/update`（`title` / `tag`），改已确认或待确认节点的计划同样
-  退回 `pending`。
+- **一次一个分支（手动模式）**：`start_node` 至多一个 `in_progress`；模型
+  `complete_node` 只能推进到 `awaiting_confirmation`，`done` 由用户在节点详细设计底部
+  确认（宿主路由 `POST /design-tree/confirm|reject`，与工具共用同一套 service）。
+  计划编辑走 `POST /design-tree/update`（`title` / `tag` / `dependsOn`），改已确认
+  或待确认节点的计划同样退回 `pending`。
+- **依赖与并行实现**：节点用 `dependsOn`（节点 id 列表）声明先后关系，经
+  `add_node` / `update_node` 写入，不是 tag 里的一段散文；自依赖、未知 id、成环会被
+  拒绝，删除被外部节点依赖的子树也会被拒绝（错误里列出依赖者）。`cmd::design::run`
+  起一次并行实现（宿主路由 `POST /design-tree/run`，`POST /design-tree/run/cancel`
+  停止）：只派发状态为 `pending` / `blocked` / `in_progress` 的 `capability` /
+  `description` 叶子，`done` / `skipped` / `awaiting_confirmation` 视为已满足；依赖
+  未满足的节点停在 `waiting`、不占并发也不派 agent，依赖一完成就派发新的 `nested`
+  agent（同会话 workspace、无 HITL、隔离子 run）；依赖失败沿传递闭包变 `blocked`，
+  与失败无关的分支照常跑完，单节点失败先重试一次。全部实现后 `execution.phase` 走
+  `integrating → testing`：一个集成 agent 跨节点接线并跑真实测试（`testCommand`
+  可指定，否则自己判断），最多修 3 轮，测试通过运行才算 `passed`。运行快照落在
+  `DesignTree.execution`，节点状态沿用 `in_progress` / `awaiting_confirmation` /
+  `blocked` 映射；运行期间 service 拒绝改树（`cancel` 后才能改），`confirm_node`
+  仍允许。执行句柄只在内存里，进程重启后 `read` 把残留的 `running` 改写成
+  `interrupted`（running 条目记 `failed`）。
+- **并行写的边界**：TUI 没有 per-node worktree，所有实现 agent 在同一个会话
+  workspace 里并发写文件；默认并发 3（上限 6），每个 agent 只改自己 tag「架构」落点
+  与接线必需文件，跨节点冲突由集成阶段兜底，不保证无冲突。
 - **更新机制**：`add_node` / `update_node` / `move_node` / `delete_node` 随时
   可改。改一个已确认或待确认节点的计划，会自动退回 `pending` 并清掉确认；
   已 `close status="done"` 的树用 `close status="active"` 重开，改完必须重新

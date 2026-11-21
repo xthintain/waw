@@ -213,6 +213,7 @@ function designNode(
   status: DesignNode['status'],
   order: number,
   note?: string,
+  dependsOn?: string[],
 ): DesignNode {
   return {
     id,
@@ -222,6 +223,7 @@ function designNode(
     tag,
     status,
     order,
+    ...(dependsOn?.length ? { dependsOn } : {}),
     ...(note ? { note } : {}),
     ...(status === 'done' ? { confirmedAt: new Date(now - 3_600_000).toISOString() } : {}),
     createdAt: new Date(now - 7_200_000).toISOString(),
@@ -434,6 +436,8 @@ export const DEMO_DESIGN_TREE: DesignTree = {
       }),
       'pending',
       2,
+      undefined,
+      ['d-c1'],
     ),
     designNode(
       'd-c9',
@@ -455,6 +459,8 @@ export const DEMO_DESIGN_TREE: DesignTree = {
       }),
       'pending',
       3,
+      undefined,
+      ['d-c1', 'd-c2'],
     ),
     designNode(
       'd-f3',

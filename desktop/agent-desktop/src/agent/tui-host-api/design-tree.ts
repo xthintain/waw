@@ -28,9 +28,27 @@ export interface TuiDesignTreeMutationResult {
 export async function tuiDesignTreeUpdate(input: {
   sessionId: string
   nodeId: string
-  tag: string
+  tag?: string
+  title?: string
+  dependsOn?: string[]
 }): Promise<TuiDesignTreeMutationResult> {
   const r = await post<{ tree?: DesignTree | null }>('/design-tree/update', input)
+  return { ok: r.ok, tree: r.tree, message: r.message }
+}
+
+export async function tuiDesignTreeRunStart(input: {
+  sessionId: string
+  maxConcurrent?: number
+  testCommand?: string
+}): Promise<TuiDesignTreeMutationResult> {
+  const r = await post<{ tree?: DesignTree | null }>('/design-tree/run', input)
+  return { ok: r.ok, tree: r.tree, message: r.message }
+}
+
+export async function tuiDesignTreeRunCancel(input: {
+  sessionId: string
+}): Promise<TuiDesignTreeMutationResult> {
+  const r = await post<{ tree?: DesignTree | null }>('/design-tree/run/cancel', input)
   return { ok: r.ok, tree: r.tree, message: r.message }
 }
 

@@ -622,3 +622,155 @@ button.design-issue:hover {
   opacity: 0.45;
   cursor: default;
 }
+
+/* —— 并行实现运行 —— */
+
+.design-run {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 0 12px 6px;
+  color: var(--muted, #5c6572);
+  font-size: 11px;
+}
+
+.design-run-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.design-run-label > i {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.design-run[data-status='running'] .design-run-label {
+  color: var(--accent, #2c5f97);
+}
+
+.design-run[data-status='running'] .design-run-label > i {
+  animation: design-breathe 1.6s ease-in-out infinite;
+}
+
+.design-run[data-status='passed'] .design-run-label {
+  color: var(--ok, #22724e);
+}
+
+.design-run[data-status='failed'] .design-run-label,
+.design-run[data-status='interrupted'] .design-run-label {
+  color: var(--danger, #b42318);
+}
+
+.design-run[data-status='cancelled'] .design-run-label {
+  color: var(--faint, #8a929e);
+}
+
+.design-run-action {
+  flex: none;
+  height: 22px;
+  margin-left: auto;
+  padding: 0 9px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 6px;
+  background: var(--surface, #fff);
+  color: var(--muted, #5c6572);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.design-run-action:hover:not(:disabled) {
+  background: var(--hover, #f0f2f5);
+  color: var(--ink, #1c212b);
+}
+
+.design-run-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* —— 依赖 —— */
+
+.design-deps {
+  margin: 2px 0 10px;
+}
+
+.design-deps h3,
+.design-dep-editor h3 {
+  margin: 0 0 4px;
+  color: var(--faint, #8a929e);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.design-dep-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.design-dep-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--accent, #2c5f97) 24%, var(--border, #e2e8f0));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent, #2c5f97) 7%, transparent);
+  color: var(--accent, #2c5f97);
+  font: inherit;
+  font-size: 10.5px;
+}
+
+button.design-dep-chip {
+  cursor: pointer;
+}
+
+button.design-dep-chip:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent, #2c5f97) 14%, transparent);
+}
+
+button.design-dep-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.design-dep-remove {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.design-dep-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 2px 0 10px;
+}
+
+.design-dep-add {
+  align-self: flex-start;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 6px;
+  background: var(--surface, #fff);
+  color: var(--muted, #5c6572);
+  font: inherit;
+  font-size: 11px;
+}

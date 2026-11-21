@@ -163,9 +163,15 @@ export type DesignNode = {
   parentId: string | null
   kind: DesignNodeKind
   title: string
-  /** 该节点的详细计划（做什么 / 边界 / 验收 / 依赖），非空。 */
+  /** 该节点的详细计划（做什么 / 机制 / 策略 / 架构 / 边界 / 验收），非空。 */
   tag: string
   status: DesignNodeStatus
+  /**
+   * 必须先完成才能开始本节点的节点 id。
+   *
+   * 并行实现运行（`DesignExecution`）据此阻塞等待；手动逐分支模式忽略它。
+   */
+  dependsOn?: string[]
   /** 完成说明 / 受阻原因 / 验证证据。 */
   note?: string
   order: number
@@ -183,6 +189,8 @@ export type DesignIssue = {
     | 'unfinished'
     | 'not_implemented'
     | 'no_verdict'
+    | 'missing_dependency'
+    | 'dependency_cycle'
   message: string
 }
 
@@ -198,6 +206,53 @@ export type DesignVerification = {
   issues: DesignIssue[]
 }
 
+/**
+ * 一个节点在一次并行实现运行里的状态。
+ *
+ * `waiting` 是阻塞态：依赖没全部完成前不派发 agent。依赖失败时下游直接
+ * `blocked`，不再等待也不会被派发。
+ */
+export type DesignExecutionNodeState =
+  'waiting' | 'ready' | 'running' | 'implemented' | 'failed' | 'blocked'
+
+export type DesignExecutionEntry = {
+  nodeId: string
+  state: DesignExecutionNodeState
+  /** 启动时的依赖快照（节点 id）；之后改树不影响本次运行。 */
+  dependsOn: string[]
+  attempts: number
+  startedAt?: string
+  endedAt?: string
+  /** 实现摘要 / 失败或阻塞原因。 */
+  note?: string
+}
+
+/**
+ * 设计树的并行实现运行：叶子节点按依赖并发派发，全部完成后由集成 agent
+ * 接线并跑真实测试。
+ *
+ * 运行只在内存里推进（与 workflow run 注册表同理）；树里保留的是快照，进程
+ * 重启后读回 `running` 会按中断处理，不会永远挡住下一次运行。
+ */
+export type DesignExecution = {
+  id: string
+  status: 'running' | 'passed' | 'failed' | 'cancelled' | 'interrupted'
+  /** `running` 时处于哪个阶段。 */
+  phase?: 'implementing' | 'integrating' | 'testing'
+  startedAt: string
+  endedAt?: string
+  maxConcurrent: number
+  entries: DesignExecutionEntry[]
+  /** 集成阶段的真实测试结果。 */
+  test?: {
+    command?: string
+    status: 'passed' | 'failed'
+    summary?: string
+    rounds?: number
+  }
+  error?: string
+}
+
 export type DesignTree = {
   id: string
   sessionId: string
@@ -206,11 +261,13 @@ export type DesignTree = {
   objective?: string
   status: 'active' | 'done' | 'cleared'
   nodes: DesignNode[]
-  /** 当前分支上正在做的节点。 */
+  /** 当前分支上正在做的节点（手动逐分支模式）。 */
   currentNodeId?: string
   /** 每次变更 +1。 */
   revision: number
   verification?: DesignVerification
+  /** 最近一次并行实现运行（`cmd::design::run`）。 */
+  execution?: DesignExecution
   createdAt: string
   updatedAt: string
 }

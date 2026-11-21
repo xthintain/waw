@@ -261,3 +261,95 @@ describe('design tree rules', () => {
     expect(closeGate(stale)).toContain('重新 verify')
   })
 })
+
+describe('dependencies', () => {
+  function withTwoCapabilities(): DesignTree {
+    const { tree } = withNodes()
+    const second = addNode(tree, {
+      id: 'c2',
+      parentId: 'f1',
+      kind: 'capability',
+      title: '错误提示',
+      tag: '错误文案与位置',
+      dependsOn: ['c1', ' c1 ', ''],
+      at: AT,
+    })
+    if (!second.ok) throw new Error(second.error)
+    return second.tree
+  }
+
+  it('stores trimmed, de-duplicated dependency ids', () => {
+    const tree = withTwoCapabilities()
+    expect(nodeById(tree, 'c2')?.dependsOn).toEqual(['c1'])
+  })
+
+  it('rejects unknown, self and cyclic dependencies', () => {
+    const tree = withTwoCapabilities()
+    const unknown = addNode(tree, {
+      id: 'c3',
+      parentId: 'f1',
+      kind: 'capability',
+      title: '未知',
+      tag: 'tag',
+      dependsOn: ['nope'],
+      at: AT,
+    })
+    expect(unknown.ok).toBe(false)
+    if (!unknown.ok) expect(unknown.error).toContain('不存在')
+
+    const self = updateNode(tree, { nodeId: 'c2', dependsOn: ['c2'], at: AT })
+    expect(self.ok).toBe(false)
+    if (!self.ok) expect(self.error).toContain('自己')
+
+    const back = updateNode(tree, { nodeId: 'c1', dependsOn: ['c2'], at: AT })
+    expect(back.ok).toBe(false)
+    if (!back.ok) expect(back.error).toContain('成环')
+  })
+
+  it('clears dependencies with an empty list and reopens a confirmed node', () => {
+    const tree = withTwoCapabilities()
+    const started = startNode(tree, { nodeId: 'c1', at: AT })
+    if (!started.ok) throw new Error(started.error)
+    const awaiting = completeNode(started.tree, { nodeId: 'c1', at: AT })
+    if (!awaiting.ok) throw new Error(awaiting.error)
+    const confirmed = confirmNode(awaiting.tree, { nodeId: 'c1', at: AT })
+    if (!confirmed.ok) throw new Error(confirmed.error)
+
+    const cleared = updateNode(confirmed.tree, { nodeId: 'c2', dependsOn: [], at: AT })
+    if (!cleared.ok) throw new Error(cleared.error)
+    expect(nodeById(cleared.tree, 'c2')?.dependsOn).toBeUndefined()
+
+    const reopened = updateNode(confirmed.tree, { nodeId: 'c2', dependsOn: ['c1'], at: AT })
+    if (!reopened.ok) throw new Error(reopened.error)
+    expect(nodeById(reopened.tree, 'c1')?.status).toBe('done')
+  })
+
+  it('refuses to delete a subtree another branch depends on', () => {
+    const tree = withTwoCapabilities()
+    const refused = deleteNode(tree, { nodeId: 'c1', at: AT })
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) expect(refused.error).toContain('c2')
+
+    const { tree: clean } = withNodes()
+    const extra = addNode(clean, {
+      id: 'c2',
+      parentId: 'f1',
+      kind: 'capability',
+      title: '独立',
+      tag: 'tag',
+      at: AT,
+    })
+    if (!extra.ok) throw new Error(extra.error)
+    expect(deleteNode(extra.tree, { nodeId: 'c1', at: AT }).ok).toBe(true)
+  })
+
+  it('reports dangling dependencies in structural checks', () => {
+    const tree = withTwoCapabilities()
+    const broken: DesignTree = {
+      ...tree,
+      nodes: tree.nodes.map((node) => (node.id === 'c2' ? { ...node, dependsOn: ['gone'] } : node)),
+    }
+    const issues = structuralIssues(broken)
+    expect(issues.some((issue) => issue.code === 'missing_dependency')).toBe(true)
+  })
+})

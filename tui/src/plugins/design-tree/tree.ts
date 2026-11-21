@@ -53,6 +53,8 @@ export interface AddDesignNodeInput {
   kind: DesignNodeKind
   title: string
   tag: string
+  /** Nodes that must finish before this one; ids inside the same tree. */
+  dependsOn?: string[]
   at: string
 }
 
@@ -61,6 +63,7 @@ export interface UpdateDesignNodeInput {
   title?: string
   tag?: string
   kind?: DesignNodeKind
+  dependsOn?: string[]
   at: string
 }
 
@@ -121,6 +124,74 @@ export function depthOf(tree: DesignTree, nodeId: string): number {
   return Math.max(0, pathOf(tree, nodeId).length - 1)
 }
 
+/** Trimmed, de-duplicated dependency ids in authored order. */
+export function normalizeDependsOn(ids: readonly string[] | undefined): string[] {
+  const out: string[] = []
+  for (const raw of ids ?? []) {
+    const id = raw.trim()
+    if (!id || out.includes(id)) continue
+    out.push(id)
+  }
+  return out
+}
+
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, index) => id === b[index])
+}
+
+/**
+ * A cycle in the dependency graph, as the path that closes it.
+ *
+ * `override` lets `addNode` check the graph the new node is about to join,
+ * before it exists in `tree.nodes`.
+ */
+function findDependencyCycle(
+  nodes: DesignNode[],
+  override?: { nodeId: string; dependsOn: string[] },
+): string[] | null {
+  const deps = new Map<string, string[]>()
+  for (const node of nodes) deps.set(node.id, node.dependsOn ?? [])
+  if (override) deps.set(override.nodeId, override.dependsOn)
+  const state = new Map<string, 'visiting' | 'done'>()
+  const stack: string[] = []
+  const visit = (id: string): string[] | null => {
+    const seen = state.get(id)
+    if (seen === 'done') return null
+    if (seen === 'visiting') {
+      const start = stack.indexOf(id)
+      return [...stack.slice(start >= 0 ? start : 0), id]
+    }
+    state.set(id, 'visiting')
+    stack.push(id)
+    for (const dep of deps.get(id) ?? []) {
+      if (!deps.has(dep)) continue
+      const found = visit(dep)
+      if (found) return found
+    }
+    stack.pop()
+    state.set(id, 'done')
+    return null
+  }
+  for (const id of deps.keys()) {
+    const found = visit(id)
+    if (found) return found
+  }
+  return null
+}
+
+function dependsOnError(
+  nodes: DesignNode[],
+  nodeId: string,
+  dependsOn: readonly string[],
+): string | null {
+  for (const dep of dependsOn) {
+    if (dep === nodeId) return '节点不能依赖自己'
+    if (!nodes.some((node) => node.id === dep)) return `依赖的节点不存在：${dep}`
+  }
+  const cycle = findDependencyCycle(nodes, { nodeId, dependsOn: [...dependsOn] })
+  return cycle ? `依赖成环：${cycle.join(' → ')}` : null
+}
+
 /** module → feature → capability/description; sub-modules are allowed. */
 export function canNest(parentKind: DesignNodeKind | null, childKind: DesignNodeKind): boolean {
   if (parentKind === null) return childKind === 'module'
@@ -176,6 +247,10 @@ export function addNode(tree: DesignTree, input: AddDesignNodeInput): DesignMuta
     }
   }
 
+  const dependsOn = normalizeDependsOn(input.dependsOn)
+  const dependencyError = dependsOnError(tree.nodes, input.id, dependsOn)
+  if (dependencyError) return { ok: false, error: dependencyError }
+
   const siblings = childrenOf(tree, input.parentId)
   const order = siblings.reduce((max, node) => Math.max(max, node.order), -1) + 1
   const node: DesignNode = {
@@ -185,6 +260,7 @@ export function addNode(tree: DesignTree, input: AddDesignNodeInput): DesignMuta
     title,
     tag,
     status: 'pending',
+    ...(dependsOn.length > 0 ? { dependsOn } : {}),
     order,
     createdAt: input.at,
     updatedAt: input.at,
@@ -217,31 +293,42 @@ export function updateNode(tree: DesignTree, input: UpdateDesignNodeInput): Desi
     }
   }
 
+  const dependsOn =
+    input.dependsOn === undefined ? (node.dependsOn ?? []) : normalizeDependsOn(input.dependsOn)
+  const dependencyError = dependsOnError(tree.nodes, node.id, dependsOn)
+  if (dependencyError) return { ok: false, error: dependencyError }
+
   // Changing the plan of a node that was already confirmed (or is waiting for
   // confirmation) invalidates that confirmation: it was given against the old
   // plan. Send it back to pending so the tree cannot claim work that no longer
   // matches what the user agreed to. This is the mechanism for "user changed
   // their mind / the project changed": edit the node, it re-enters the queue.
-  const planChanged = title !== node.title || tag !== node.tag || kind !== node.kind
+  const dependenciesChanged = !sameIds(dependsOn, node.dependsOn ?? [])
+  const planChanged =
+    title !== node.title || tag !== node.tag || kind !== node.kind || dependenciesChanged
   const needsRedo =
     planChanged && (node.status === 'done' || node.status === 'awaiting_confirmation')
-  const nodes = tree.nodes.map((row) =>
-    row.id === node.id
-      ? {
-          ...row,
-          title,
-          tag,
-          kind,
-          updatedAt: input.at,
-          ...(needsRedo
-            ? {
-                status: 'pending' as const,
-                note: `计划已更新（${input.at}），需按新 tag 重新实现并确认`,
-              }
-            : {}),
-        }
-      : row,
-  )
+  const nodes = tree.nodes.map((row) => {
+    if (row.id !== node.id) return row
+    const next: DesignNode = {
+      ...row,
+      title,
+      tag,
+      kind,
+      updatedAt: input.at,
+      ...(needsRedo
+        ? {
+            status: 'pending' as const,
+            note: `计划已更新（${input.at}），需按新 tag 重新实现并确认`,
+          }
+        : {}),
+    }
+    // Dependencies are optional in the wire shape; an emptied list is removed
+    // rather than stored as `[]` so old trees stay byte-identical.
+    if (dependsOn.length > 0) next.dependsOn = dependsOn
+    else delete next.dependsOn
+    return next
+  })
   // `confirmedAt` is deleted (not set to undefined) so the JSON stays clean.
   for (const row of nodes) {
     if (row.id === node.id && needsRedo) delete row.confirmedAt
@@ -291,6 +378,20 @@ export function deleteNode(
   if (inactive) return { ok: false, error: inactive }
   if (!nodeById(tree, input.nodeId)) return { ok: false, error: `节点不存在：${input.nodeId}` }
   const doomed = new Set(subtreeOf(tree, input.nodeId).map((node) => node.id))
+  // Deleting a node another branch waits on would silently rewrite that plan.
+  // Refuse instead and name the dependents, so the model can edit their
+  // `depends_on` first (dependencies typed into the tree are a contract).
+  const external = tree.nodes.filter(
+    (row) => !doomed.has(row.id) && (row.dependsOn ?? []).some((dep) => doomed.has(dep)),
+  )
+  if (external.length > 0) {
+    return {
+      ok: false,
+      error: `这些节点依赖要删除的子树：${external
+        .map((row) => `「${row.title}」(${row.id})`)
+        .join('、')}；先更新它们的 depends_on 再删除`,
+    }
+  }
   const nodes = tree.nodes.filter((node) => !doomed.has(node.id))
   const next = bump(tree, nodes, input.at)
   if (next.currentNodeId && doomed.has(next.currentNodeId)) delete next.currentNodeId
@@ -447,6 +548,33 @@ export function nextNode(tree: DesignTree): DesignNode | null {
 /** Cheap, deterministic checks — run before spending any model calls. */
 export function structuralIssues(tree: DesignTree): DesignIssue[] {
   const issues: DesignIssue[] = []
+  const ids = new Set(tree.nodes.map((node) => node.id))
+  for (const node of tree.nodes) {
+    for (const dep of node.dependsOn ?? []) {
+      if (dep === node.id) {
+        issues.push({
+          nodeId: node.id,
+          code: 'missing_dependency',
+          message: `「${node.title}」依赖自己`,
+        })
+      } else if (!ids.has(dep)) {
+        issues.push({
+          nodeId: node.id,
+          code: 'missing_dependency',
+          message: `「${node.title}」依赖的节点已不存在：${dep}`,
+        })
+      }
+    }
+  }
+  const cycle = findDependencyCycle(tree.nodes)
+  if (cycle) {
+    const first = cycle[0]
+    issues.push({
+      nodeId: first,
+      code: 'dependency_cycle',
+      message: `依赖成环：${cycle.map((id) => nodeById(tree, id)?.title ?? id).join(' → ')}`,
+    })
+  }
   for (const node of tree.nodes) {
     if (!node.tag.trim()) {
       issues.push({

@@ -42,6 +42,7 @@ export const designTreePlugin: BundledPlugin = {
         void snapshots.save(tree, sessionId).catch(() => {})
       },
       createWorkflowDesignVerifier(() => api.modules.get<WorkflowModuleApi>('workflow')?.runs),
+      host.nested,
     )
 
     api.modules.declare({

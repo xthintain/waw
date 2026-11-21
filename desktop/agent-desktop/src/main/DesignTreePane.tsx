@@ -35,10 +35,19 @@ import {
   isTuiHostConnected,
   tuiDesignTreeConfirm,
   tuiDesignTreeReject,
+  tuiDesignTreeRunCancel,
+  tuiDesignTreeRunStart,
   tuiDesignTreeUpdate,
 } from '../agent/tui-host-api'
 import { DEMO_DESIGN_TREE } from '../fixtures'
 import { designDocForEdit, parseDesignDoc, type DesignDocSection } from '../lib/design-tree-doc'
+import {
+  controlFor,
+  controlLabel,
+  executionDetail,
+  executionLabel,
+  runnableLeaves,
+} from '../lib/design-tree-execution'
 import { designChildren, designNodePath } from '../lib/design-tree-rows'
 import { designTextRows, type DesignTextRow } from '../lib/design-tree-text'
 import { isDemoMode } from '../lib/demo-mode'
@@ -89,6 +98,7 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
   const [detail, setDetail] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
+  const [depsDraft, setDepsDraft] = useState<string[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [flashId, setFlashId] = useState<string | null>(null)
@@ -106,6 +116,8 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
     ? tree.nodes.filter((node) => node.status === 'awaiting_confirmation').length
     : 0
   const verification = tree?.verification
+  const execution = tree?.execution
+  const control = controlFor(tree)
   const stale = Boolean(verification && tree && verification.revision !== tree.revision)
   const run =
     verification?.runId && sessionId
@@ -251,13 +263,17 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
     }
   }
 
-  async function saveDoc(node: DesignNode, text: string): Promise<void> {
+  async function saveDoc(node: DesignNode, text: string, dependsOn: string[]): Promise<void> {
     const tag = text.trim()
     if (!tag) {
       setError('设计文档不能为空')
       return
     }
-    if (!tree || tag === node.tag) {
+    const deps = dependsOn.filter((id) => id !== node.id)
+    const depsChanged =
+      deps.length !== (node.dependsOn ?? []).length ||
+      deps.some((id) => !(node.dependsOn ?? []).includes(id))
+    if (!tree || (tag === node.tag && !depsChanged)) {
       setEditing(false)
       return
     }
@@ -270,6 +286,8 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
           const row = next.nodes.find((item) => item.id === node.id)
           if (!row) return
           row.tag = tag
+          if (deps.length > 0) row.dependsOn = deps
+          else delete row.dependsOn
           row.updatedAt = at
           if (row.status === 'done' || row.status === 'awaiting_confirmation') {
             row.status = 'pending'
@@ -285,13 +303,92 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
         setError('宿主未连接')
         return
       }
-      const result = await tuiDesignTreeUpdate({ sessionId, nodeId: node.id, tag })
+      const result = await tuiDesignTreeUpdate({
+        sessionId,
+        nodeId: node.id,
+        tag,
+        ...(depsChanged ? { dependsOn: deps } : {}),
+      })
       if (!result.ok) {
         setError(result.message ?? '保存失败')
         return
       }
       if (result.tree) syncDesignTreeFromServer(sessionId, result.tree)
       setEditing(false)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function startRun(): Promise<void> {
+    if (!tree || busy) return
+    setError(null)
+    if (demo) {
+      const at = nowIso()
+      mutateDemo((next) => {
+        const leaves = runnableLeaves(next)
+        next.execution = {
+          id: `demo-${Date.now()}`,
+          status: 'running',
+          phase: 'implementing',
+          startedAt: at,
+          maxConcurrent: 3,
+          entries: leaves.map((node) => ({
+            nodeId: node.id,
+            state: 'running',
+            dependsOn: [...(node.dependsOn ?? [])],
+            attempts: 1,
+            startedAt: at,
+          })),
+        }
+        for (const node of leaves) node.status = 'in_progress'
+        delete next.currentNodeId
+      })
+      return
+    }
+    if (!isTuiHostConnected()) {
+      setError('宿主未连接')
+      return
+    }
+    setBusy('run')
+    try {
+      const result = await tuiDesignTreeRunStart({ sessionId })
+      if (!result.ok) setError(result.message ?? '启动失败')
+      else if (result.tree) syncDesignTreeFromServer(sessionId, result.tree)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function stopRun(): Promise<void> {
+    if (!tree || busy) return
+    setError(null)
+    if (demo) {
+      const at = nowIso()
+      mutateDemo((next) => {
+        const execution = next.execution
+        if (!execution) return
+        execution.status = 'cancelled'
+        delete execution.phase
+        execution.endedAt = at
+        for (const entry of execution.entries) {
+          if (entry.state === 'running') entry.state = 'waiting'
+        }
+        for (const node of next.nodes) {
+          if (node.status === 'in_progress') node.status = 'pending'
+        }
+      })
+      return
+    }
+    if (!isTuiHostConnected()) {
+      setError('宿主未连接')
+      return
+    }
+    setBusy('run')
+    try {
+      const result = await tuiDesignTreeRunCancel({ sessionId })
+      if (!result.ok) setError(result.message ?? '停止失败')
+      else if (result.tree) syncDesignTreeFromServer(sessionId, result.tree)
     } finally {
       setBusy(null)
     }
@@ -310,6 +407,12 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
           issue={verification?.issues.find((item) => item.nodeId === selected.id)}
           editing={editing}
           draft={draft}
+          depsDraft={depsDraft}
+          depsCandidates={tree.nodes.filter(
+            (node) =>
+              node.id !== selected.id &&
+              (node.kind === 'capability' || node.kind === 'description'),
+          )}
           busy={busy}
           error={error}
           canMutate={canMutate}
@@ -317,15 +420,17 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
           onBack={backToTree}
           onEdit={() => {
             setDraft(designDocForEdit(selected.tag))
+            setDepsDraft(selected.dependsOn ?? [])
             setEditing(true)
             setError(null)
           }}
           onDraft={setDraft}
+          onDeps={setDepsDraft}
           onCancel={() => {
             setEditing(false)
             setError(null)
           }}
-          onSave={() => void saveDoc(selected, draft)}
+          onSave={() => void saveDoc(selected, draft, depsDraft)}
           onChild={openNode}
           onConfirm={() => void decide(selected, 'confirm')}
           onReject={() => void decide(selected, 'reject')}
@@ -354,6 +459,39 @@ export function DesignTreePane({ sessionId }: { sessionId: string }) {
             ) : null}
             {stale ? <span className="design-stale">树已变更，需重新验证</span> : null}
           </div>
+
+          {execution || control !== 'none' ? (
+            <div className="design-run" data-status={execution?.status ?? 'idle'}>
+              {execution ? (
+                <span className="design-run-label" title={executionDetail(execution) || undefined}>
+                  <i aria-hidden="true" />
+                  {executionLabel(execution)}
+                </span>
+              ) : (
+                <span className="design-run-label" />
+              )}
+              {control === 'stop' ? (
+                <button
+                  type="button"
+                  className="design-run-action"
+                  disabled={busy === 'run'}
+                  aria-label="停止并行实现"
+                  onClick={() => void stopRun()}
+                >
+                  停止
+                </button>
+              ) : control !== 'none' ? (
+                <button
+                  type="button"
+                  className="design-run-action"
+                  disabled={busy === 'run' || tree.status !== 'active'}
+                  onClick={() => void startRun()}
+                >
+                  {controlLabel(control)}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
           {error ? <p className="design-error">{error}</p> : null}
 
@@ -442,6 +580,8 @@ function NodeDetail({
   issue,
   editing,
   draft,
+  depsDraft,
+  depsCandidates,
   busy,
   error,
   canMutate,
@@ -449,6 +589,7 @@ function NodeDetail({
   onBack,
   onEdit,
   onDraft,
+  onDeps,
   onCancel,
   onSave,
   onChild,
@@ -460,6 +601,8 @@ function NodeDetail({
   issue?: DesignIssue
   editing: boolean
   draft: string
+  depsDraft: string[]
+  depsCandidates: DesignNode[]
   busy: string | null
   error: string | null
   canMutate: boolean
@@ -467,6 +610,7 @@ function NodeDetail({
   onBack: () => void
   onEdit: () => void
   onDraft: (text: string) => void
+  onDeps: (ids: string[]) => void
   onCancel: () => void
   onSave: () => void
   onChild: (nodeId: string) => void
@@ -478,6 +622,9 @@ function NodeDetail({
   const path = designNodePath(tree, node.id).slice(0, -1)
   const waiting = node.status === 'awaiting_confirmation'
   const working = busy === node.id
+  const deps = node.dependsOn ?? []
+  const depTitle = (id: string): string => tree.nodes.find((item) => item.id === id)?.title ?? id
+  const addableDeps = depsCandidates.filter((candidate) => !depsDraft.includes(candidate.id))
 
   return (
     <>
@@ -511,6 +658,28 @@ function NodeDetail({
           <p className="design-path">{path.map((item) => item.title).join(' / ')}</p>
         ) : null}
 
+        {deps.length > 0 ? (
+          <section className="design-deps">
+            <h3>依赖</h3>
+            <div className="design-dep-list">
+              {deps.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className="design-dep-chip"
+                  disabled={!tree.nodes.some((item) => item.id === id)}
+                  title={depTitle(id)}
+                  onClick={() => {
+                    if (tree.nodes.some((item) => item.id === id)) onChild(id)
+                  }}
+                >
+                  {depTitle(id)}
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
         {issue ? (
           <p className="design-issue-banner">
             <span aria-hidden="true">✕</span>
@@ -530,6 +699,45 @@ function NodeDetail({
               value={draft}
               onChange={(event) => onDraft(event.target.value)}
             />
+            <div className="design-dep-editor">
+              <h3>依赖</h3>
+              <div className="design-dep-list">
+                {depsDraft.map((id) => (
+                  <span key={id} className="design-dep-chip">
+                    {depTitle(id)}
+                    <button
+                      type="button"
+                      className="design-dep-remove"
+                      aria-label={`移除依赖 ${depTitle(id)}`}
+                      onClick={() => onDeps(depsDraft.filter((item) => item !== id))}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+              {addableDeps.length > 0 ? (
+                <select
+                  className="design-dep-add"
+                  value=""
+                  disabled={working}
+                  aria-label="添加依赖"
+                  onChange={(event) => {
+                    const id = event.target.value
+                    if (!id) return
+                    onDeps([...depsDraft, id])
+                    event.target.value = ''
+                  }}
+                >
+                  <option value="">添加依赖…</option>
+                  {addableDeps.map((candidate) => (
+                    <option key={candidate.id} value={candidate.id}>
+                      {candidate.title}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+            </div>
             <div className="design-editor-actions">
               <button
                 type="button"
