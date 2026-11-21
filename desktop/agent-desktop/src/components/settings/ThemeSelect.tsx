@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { uiZoom } from '../../lib/zoom'
 import type { FieldOption } from '../../plugin/types'
 
 /**
@@ -7,6 +8,12 @@ import type { FieldOption } from '../../plugin/types'
  * The settings pane scrolls (`overflow: auto`); an absolute menu inside it is
  * clipped, so the click lands on whatever sits underneath — the choice never
  * commits and the list stays open.
+ *
+ * The portal sits inside `documentElement`, where the appearance settings apply
+ * CSS `zoom`; rects and `innerWidth` are screen pixels, `top`/`left`/`width` are
+ * layout lengths. Every value is therefore measured and clamped in screen
+ * pixels first and divided by the zoom on the way in, or the menu drifts away
+ * from its trigger at anything but 100%.
  */
 export function ThemeSelect({
   value,
@@ -30,29 +37,33 @@ export function ThemeSelect({
   function place() {
     const trigger = rootRef.current?.querySelector('button')
     if (!trigger) return
+    const zoom = uiZoom()
     const rect = trigger.getBoundingClientRect()
     const width = Math.min(rect.width, window.innerWidth - 16)
     const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8)
-    setBox({ top: rect.bottom + 4, left, width })
+    setBox({ top: (rect.bottom + 4) / zoom, left: left / zoom, width: width / zoom })
   }
 
   // The list can be taller than the space under its trigger (the wallpaper
   // section's theme list is). Flip it above the trigger, or clamp it inside the
-  // viewport, once it has been laid out.
+  // viewport, once it has been laid out. Measured in screen pixels — the menu's
+  // `offsetHeight` is a layout length, so it is scaled up first.
   useEffect(() => {
     if (!open || !box) return
     const menu = menuRef.current
     const trigger = rootRef.current?.querySelector('button')
     if (!menu || !trigger) return
-    const height = menu.offsetHeight
+    const zoom = uiZoom()
+    const height = menu.offsetHeight * zoom
     const top = trigger.getBoundingClientRect().top
     const maxBottom = window.innerHeight - 8
-    let next = box.top
+    let next = box.top * zoom
     if (next + height > maxBottom) {
       next = top - 4 - height
       if (next < 8 || next + height > maxBottom) next = Math.max(8, maxBottom - height)
     }
-    if (Math.abs(next - box.top) > 1) setBox({ ...box, top: next })
+    const nextTop = next / zoom
+    if (Math.abs(nextTop - box.top) > 1) setBox({ ...box, top: nextTop })
   }, [open, box])
 
   useEffect(() => {

@@ -10,6 +10,12 @@
  * rect, so `overflow: hidden` sidebars and the node-tree's scroll areas cannot
  * clip it. It never takes pointer events (it can sit over the control it names)
  * and disappears on scroll, resize, click, or when the anchor unmounts.
+ *
+ * Coordinates: `getBoundingClientRect()` reports screen-ish pixels, but the
+ * portal lives inside `documentElement`, which the appearance settings scale
+ * with CSS `zoom` (75–150%). `left`/`top` are layout lengths, so they are the
+ * rect values divided by that factor — otherwise a label at 90% zoom drifts
+ * up and left of the control it names, further the lower the control sits.
  */
 import {
   cloneElement,
@@ -23,6 +29,8 @@ import {
   type ReactElement,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { tipAnchor, tipBox, type TipAnchor, type TipBox } from '../../lib/tip-placement'
+import { uiZoom } from '../../lib/zoom'
 import { Icon, type IconName } from './Icon'
 
 type TipHandlers = {
@@ -36,15 +44,8 @@ type TipHandlers = {
 /** The element `Tip` clones; every caller passes a button or a span. */
 export type TipTarget = ReactElement<TipHandlers>
 
-type Anchor = { x: number; y: number; above: boolean }
-
-const GAP = 7
-const EDGE = 8
-/** Below this the bubble would leave the window; put it under the control. */
-const MIN_ROOM_ABOVE = 46
-
 /** One label at a time: a keyboard focus closes the pointer's label and back. */
-let activeSetter: ((next: Anchor | null) => void) | null = null
+let activeSetter: ((next: TipAnchor | null) => void) | null = null
 
 export function Tip({
   label,
@@ -55,7 +56,7 @@ export function Tip({
   children: TipTarget
   delayMs?: number
 }) {
-  const [anchor, setAnchor] = useState<Anchor | null>(null)
+  const [anchor, setAnchor] = useState<TipAnchor | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const clearTimer = useCallback(() => {
@@ -78,16 +79,11 @@ export function Tip({
   }, [clearTimer])
 
   const place = (el: HTMLElement) => {
-    const rect = el.getBoundingClientRect()
-    if (rect.width === 0 && rect.height === 0) return
-    const above = rect.top > MIN_ROOM_ABOVE
+    const next = tipAnchor(el.getBoundingClientRect())
+    if (!next) return
     if (activeSetter !== null && activeSetter !== setAnchor) activeSetter(null)
     activeSetter = setAnchor
-    setAnchor({
-      x: rect.left + rect.width / 2,
-      y: above ? rect.top - GAP : rect.bottom + GAP,
-      above,
-    })
+    setAnchor(next)
   }
 
   // A tooltip that outlives its anchor points at whatever took its place.
@@ -159,17 +155,17 @@ export function TipGlyph({
   )
 }
 
-function Bubble({ label, anchor }: { label: string; anchor: Anchor }) {
+function Bubble({ label, anchor }: { label: string; anchor: TipAnchor }) {
   const ref = useRef<HTMLDivElement>(null)
-  const [left, setLeft] = useState(anchor.x)
+  const [box, setBox] = useState<TipBox | null>(null)
 
-  // Keep the bubble inside the window: a control at the sidebar's edge would
-  // otherwise push half the label off-screen.
+  // Measure once the bubble has its own width, then place it (see
+  // `tip-placement.ts` for why the UI zoom matters). Hidden until placed, so a
+  // label can never flash in the corner before its position is known.
   useLayoutEffect(() => {
     const width = ref.current?.offsetWidth ?? 0
-    const max = window.innerWidth - EDGE - width / 2
-    setLeft(Math.min(Math.max(anchor.x, EDGE + width / 2), Math.max(EDGE + width / 2, max)))
-  }, [anchor.x, label])
+    setBox(tipBox(anchor, width, window.innerWidth, uiZoom()))
+  }, [anchor, label])
 
   return (
     <div
@@ -177,7 +173,7 @@ function Bubble({ label, anchor }: { label: string; anchor: Anchor }) {
       className="ui-tip"
       data-above={anchor.above ? 'true' : 'false'}
       role="tooltip"
-      style={{ left, top: anchor.y }}
+      style={{ left: box?.left, top: box?.top, visibility: box ? undefined : 'hidden' }}
     >
       {label}
     </div>
