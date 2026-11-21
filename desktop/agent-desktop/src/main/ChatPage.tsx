@@ -1,9 +1,4 @@
 import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import {
-  getDesignTreeVersion,
-  readDesignTreeFor,
-  subscribeDesignTrees,
-} from '../agent/design-tree-store'
 import { getReportsVersion, subscribeReports } from '../agent/report-store'
 import {
   getSidePaneVersion,
@@ -28,6 +23,7 @@ import {
 import { useViewportWidth } from '../shell/use-viewport-width'
 import { useDesktop } from '../store'
 import { Composer } from './Composer'
+import { DesignTreeBand } from './DesignTreeBand'
 import { ParallelRail } from './ParallelRail'
 import { RunStatus } from './RunStatus'
 import { SidePane } from './SidePane'
@@ -59,15 +55,9 @@ export function ChatPage() {
   // never floats beside an empty column.
   useSyncExternalStore(subscribeReports, getReportsVersion, getReportsVersion)
   useSyncExternalStore(subscribeSidePane, getSidePaneVersion, getSidePaneVersion)
-  useSyncExternalStore(subscribeDesignTrees, getDesignTreeVersion, getDesignTreeVersion)
-  // A design tree is content too: an empty feed must not keep the pane that
-  // holds it unmounted. The demo has no host to send one, so its fixture
-  // stands in for it.
-  const demo = (import.meta.env.VITE_DESKTOP_DEMO as string | undefined)?.trim()
-  const demoDesign = demo === '1' || demo === 'true'
-  const showPane =
-    state.sidePaneOpen &&
-    (sidePaneItems(session.id).length > 0 || readDesignTreeFor(session.id) !== null || demoDesign)
+  // The design tree is not pane content any more: it sits in the band above the
+  // composer, so only feed items can justify the pane.
+  const showPane = state.sidePaneOpen && sidePaneItems(session.id).length > 0
 
   // CSS backgrounds have no error event. Probe first so a dead blob URL or a
   // blocked remote image falls back to the plain surface instead of painting
@@ -122,6 +112,7 @@ export function ChatPage() {
             <Transcript />
             <TaskStrip />
             <RunStatus />
+            <DesignTreeBand sessionId={session.id} />
             <Composer />
           </div>
           {showPane ? (

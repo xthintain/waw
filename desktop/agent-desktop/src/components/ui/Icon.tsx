@@ -33,6 +33,7 @@ export type IconName =
   | 'close'
   | 'check'
   | 'reject'
+  | 'chevron'
 
 const DOT = (cx: number, cy: number, r = 1.15): ReactNode => (
   <circle cx={cx} cy={cy} r={r} fill="currentColor" stroke="none" />
@@ -194,6 +195,7 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M6 3.8 3.4 6.2 6 8.6" />
     </>
   ),
+  chevron: <path d="M4.2 6.4 8 10.2l3.8-3.8" />,
 }
 
 export function Icon({

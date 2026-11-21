@@ -44,7 +44,7 @@
 /* 右栏（任务与汇报）：聊天右侧的块列表；.chat-body/.chat-column 包裹层 +
    .side-* 类名，关闭时不挂载，既有 .thread/.composer 规则不变 */
 @import './styles/side-pane.css';
-/* 设计树页签的内容（.design-*）：副栏内部，排在 side-pane 之后只覆盖自己的区域 */
+/* 设计树横带（.design-*）：聊天列内部、输入框之上；与副栏无重叠，顺序保持不变 */
 @import './styles/design-tree.css';
 /* 任务块与定时块在专注模式 Stage 页（.stage-tasks）里的排版；标准模式的右栏
    走 side-pane.css，本文件只剩 Stage 用得到的 .tasks-* / .task-* 规则 */

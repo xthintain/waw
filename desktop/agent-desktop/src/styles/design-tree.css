@@ -1,61 +1,112 @@
 /*
- * 设计树 —— 右侧副栏「设计树」页签的内容。
+ * 设计树横带 —— 聊天与输入框之间的一条。
  *
- * 只新增 .design-* 类名；容器（.side-pane / .side-pane-design）来自
- * side-pane.css，排在它之后加载，所以这里只描述树本身。
+ * 不再属于右侧副栏：占据聊天列整宽，节点从左到右排、可横向滚动，点卡片在
+ * 下方展开计划（tag）。层级由连接符（↳ / → / ↰）、kind 标签与祖先路径表达。
  *
  * 颜色全部走公开 token（base.css）：done = --ok、待确认 = --warn、
  * 进行中 = --accent、受阻 = --danger，其余 --muted / --faint。壁纸主题覆盖
  * token 即可换色，不需要改本文件。
  */
 
-.design-pane {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+.design-band {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 10px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+  overflow: hidden;
 }
 
-.design-pane-empty {
-  padding: 18px 16px;
-  color: var(--faint, #8a929e);
-  font-size: 12.5px;
-  line-height: 1.6;
-}
+/* —— 头部摘要 —— */
 
-.design-pane-empty p {
-  margin: 0;
-}
-
-/* —— 顶部摘要 —— */
-
-.design-summary {
+.design-band-head {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px 7px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-height: 30px;
+  padding: 5px 10px;
   border-bottom: 1px solid var(--border, #e2e8f0);
   font-size: 11.5px;
   color: var(--muted, #5c6572);
 }
 
-.design-summary-main {
-  font-variant-numeric: tabular-nums;
+.design-band[data-collapsed='true'] .design-band-head {
+  border-bottom-color: transparent;
 }
 
-.design-summary-warn {
-  color: var(--warn, #9a5b00);
+.design-band-head > svg {
+  flex: 0 0 auto;
+  color: var(--muted, #5c6572);
+}
+
+.design-band-title {
+  flex: 0 0 auto;
+  color: var(--ink, #1c212b);
+  font-size: 11.5px;
   font-weight: 600;
 }
 
-.design-summary-ok {
-  color: var(--ok, #22724e);
+.design-band-count {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.design-focus-toggle {
+.design-band-warn {
+  flex: 0 0 auto;
+  color: var(--warn, #9a5b00);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.design-band-ok {
+  flex: 0 0 auto;
+  color: var(--ok, #22724e);
+  white-space: nowrap;
+}
+
+.design-band-verify {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.design-verify-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent, #2c5f97);
+}
+
+.design-band-verify[data-status='passed'] .design-verify-dot {
+  background: var(--ok, #22724e);
+}
+
+.design-band-verify[data-status='failed'] .design-verify-dot {
+  background: var(--danger, #b42318);
+}
+
+.design-band-stale {
+  flex: 0 0 auto;
+  color: var(--warn, #9a5b00);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.design-focus-toggle,
+.design-band-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   gap: 3px;
-  margin-left: auto;
+  flex: 0 0 auto;
   padding: 2px 6px;
   border: 1px solid var(--border, #e2e8f0);
   border-radius: 7px;
@@ -63,6 +114,10 @@
   color: var(--muted, #5c6572);
   font-size: 10.5px;
   cursor: pointer;
+}
+
+.design-focus-toggle {
+  margin-left: auto;
 }
 
 .design-focus-toggle[aria-pressed='true'] {
@@ -75,226 +130,223 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* —— 验证横幅 —— */
-
-.design-verify {
-  margin: 8px 10px 4px;
-  padding: 7px 9px;
-  border: 1px solid var(--border, #e2e8f0);
-  border-left-width: 3px;
-  border-radius: 8px;
-  background: var(--surface-muted, #f5f6f8);
-  font-size: 11.5px;
+.design-band-toggle svg {
+  transition: transform 140ms ease;
 }
 
-.design-verify[data-status='running'] {
-  border-left-color: var(--accent, #2c5f97);
+.design-band[data-collapsed='true'] .design-band-toggle svg {
+  transform: rotate(180deg);
 }
 
-.design-verify[data-status='passed'] {
-  border-left-color: var(--ok, #22724e);
+@media (prefers-reduced-motion: reduce) {
+  .design-band-toggle svg {
+    transition: none;
+  }
 }
 
-.design-verify[data-status='failed'] {
-  border-left-color: var(--danger, #b42318);
-}
+/* —— 验证失败项 —— */
 
-.design-verify[data-stale='true'] {
-  border-left-color: var(--warn, #9a5b00);
-}
-
-.design-verify-head {
+.design-band-issues {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
-  color: var(--ink-soft, #3a4250);
+  min-width: 0;
+  padding: 5px 10px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
 
-.design-verify-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent, #2c5f97);
+.design-band-issues::-webkit-scrollbar {
+  display: none;
 }
 
-.design-verify[data-status='passed'] .design-verify-dot {
-  background: var(--ok, #22724e);
-}
-
-.design-verify[data-status='failed'] .design-verify-dot {
-  background: var(--danger, #b42318);
-}
-
-.design-verify[data-stale='true'] .design-verify-dot {
-  background: var(--warn, #9a5b00);
-}
-
-.design-verify-stale {
-  margin-left: auto;
-  color: var(--warn, #9a5b00);
-  font-size: 10.5px;
-}
-
-.design-issues {
-  margin: 6px 0 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.design-issues button {
-  display: flex;
-  align-items: flex-start;
-  gap: 5px;
-  width: 100%;
-  padding: 2px 0;
-  border: 0;
-  background: transparent;
-  color: var(--danger, #b42318);
-  font: inherit;
-  font-size: 11px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.design-issues button:hover {
-  text-decoration: underline;
-}
-
-.design-issues-more {
-  color: var(--faint, #8a929e);
-  font-size: 10.5px;
-}
-
-.design-error {
-  margin: 6px 10px;
-  color: var(--danger, #b42318);
-  font-size: 11.5px;
-}
-
-/* —— 节点列表：纵向缩进 —— */
-
-.design-rows {
-  margin: 0;
-  padding: 6px 8px 14px;
-  list-style: none;
-}
-
-.design-row {
-  position: relative;
-  padding: 5px 6px 5px calc(6px + var(--design-indent, 0px));
-  border-radius: 8px;
-}
-
-.design-row::before {
-  content: '';
-  position: absolute;
-  left: calc(2px + var(--design-indent, 0px));
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--muted, #5c6572);
-  opacity: 0.45;
-}
-
-.design-row[data-status='done']::before {
-  background: var(--ok, #22724e);
-  opacity: 0.9;
-}
-
-.design-row[data-status='awaiting_confirmation']::before {
-  background: var(--warn, #9a5b00);
-  opacity: 1;
-}
-
-.design-row[data-status='in_progress']::before {
-  background: var(--accent, #2c5f97);
-  opacity: 1;
-}
-
-.design-row[data-status='blocked']::before {
-  background: var(--danger, #b42318);
-  opacity: 1;
-}
-
-.design-row[data-status='skipped']::before {
-  opacity: 0.2;
-}
-
-.design-row[data-current='true'] {
-  background: color-mix(in srgb, var(--accent, #2c5f97) 9%, transparent);
-}
-
-.design-row[data-open='true'] {
-  background: var(--surface-muted, #f5f6f8);
-}
-
-.design-row:hover {
-  background: var(--hover, #f0f2f5);
-}
-
-.design-row-line {
-  display: flex;
+.design-issue-chip {
+  display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-
-.design-row-main {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
-  padding: 1px 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink, #1c212b);
+  max-width: 260px;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--danger, #b42318) 30%, var(--border, #e2e8f0));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--danger, #b42318) 6%, transparent);
+  color: var(--danger, #b42318);
   font: inherit;
-  font-size: 12px;
-  text-align: left;
+  font-size: 10.5px;
   cursor: pointer;
 }
 
-.design-row-main > svg {
-  flex: 0 0 auto;
-  color: var(--muted, #5c6572);
-}
-
-.design-row[data-status='done'] .design-row-main {
-  color: var(--muted, #5c6572);
-}
-
-.design-row-title {
+.design-issue-chip span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.design-row-status {
-  margin-left: auto;
+.design-issue-chip:hover {
+  text-decoration: underline;
+}
+
+.design-band-issues-more {
   flex: 0 0 auto;
+  color: var(--faint, #8a929e);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.design-band-error {
+  margin: 5px 10px 0;
+  color: var(--danger, #b42318);
+  font-size: 11px;
+}
+
+/* —— 横向卡片 —— */
+
+.design-band-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 7px 10px 9px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+
+.design-connector {
+  flex: 0 0 auto;
+  align-self: center;
+  color: var(--faint, #8a929e);
+  font-size: 12px;
+  line-height: 1;
+  user-select: none;
+}
+
+.design-card {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 3px;
+  width: clamp(148px, 18vw, 210px);
+  box-sizing: border-box;
+  padding: 5px 5px 4px;
+  /* Depth reads as a small stagger, not indentation: horizontal space is the
+     thing the old pane did not have. */
+  margin-top: calc(var(--design-depth, 0) * 4px);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 9px;
+  background: var(--surface, #fff);
+}
+
+.design-card[data-status='done'] {
+  border-color: color-mix(in srgb, var(--ok, #22724e) 30%, var(--border, #e2e8f0));
+}
+
+.design-card[data-status='awaiting_confirmation'] {
+  border-color: color-mix(in srgb, var(--warn, #9a5b00) 45%, var(--border, #e2e8f0));
+  background: color-mix(in srgb, var(--warn, #9a5b00) 5%, var(--surface, #fff));
+}
+
+.design-card[data-status='in_progress'] {
+  border-color: color-mix(in srgb, var(--accent, #2c5f97) 40%, var(--border, #e2e8f0));
+}
+
+.design-card[data-status='blocked'] {
+  border-color: color-mix(in srgb, var(--danger, #b42318) 45%, var(--border, #e2e8f0));
+}
+
+.design-card[data-current='true'] {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent, #2c5f97) 45%, transparent);
+  background: color-mix(in srgb, var(--accent, #2c5f97) 7%, var(--surface, #fff));
+}
+
+.design-card[data-open='true'] {
+  background: var(--surface-muted, #f5f6f8);
+}
+
+.design-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  padding: 1px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ink, #1c212b);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.design-card-main:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent, #2c5f97) 55%, transparent);
+  outline-offset: 1px;
+  border-radius: 5px;
+}
+
+.design-card-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.design-card-top > svg {
+  flex: 0 0 auto;
+  color: var(--muted, #5c6572);
+}
+
+.design-card-title {
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.design-card[data-status='done'] .design-card-title {
+  color: var(--muted, #5c6572);
+}
+
+.design-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-left: 17px;
   font-size: 10px;
+}
+
+.design-card-kind {
+  flex: 0 0 auto;
   color: var(--faint, #8a929e);
 }
 
-.design-row[data-status='done'] .design-row-status {
+.design-card-status {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--faint, #8a929e);
+  white-space: nowrap;
+}
+
+.design-card[data-status='done'] .design-card-status {
   color: var(--ok, #22724e);
 }
 
-.design-row[data-status='awaiting_confirmation'] .design-row-status {
+.design-card[data-status='awaiting_confirmation'] .design-card-status {
   color: var(--warn, #9a5b00);
   font-weight: 600;
 }
 
-.design-row[data-status='in_progress'] .design-row-status {
+.design-card[data-status='in_progress'] .design-card-status {
   color: var(--accent, #2c5f97);
 }
 
-.design-row[data-status='blocked'] .design-row-status {
+.design-card[data-status='blocked'] .design-card-status {
   color: var(--danger, #b42318);
 }
 
@@ -323,12 +375,12 @@
   }
 }
 
-/* —— 待确认行：确认 / 打回 —— */
+/* —— 待确认卡：确认 / 打回 —— */
 
-.design-row-actions {
+.design-card-actions {
   display: inline-flex;
-  gap: 2px;
-  flex: 0 0 auto;
+  gap: 3px;
+  padding-left: 17px;
 }
 
 .design-action {
@@ -336,7 +388,7 @@
   align-items: center;
   justify-content: center;
   width: 22px;
-  height: 20px;
+  height: 19px;
   padding: 0;
   border: 1px solid var(--border, #e2e8f0);
   border-radius: 6px;
@@ -360,23 +412,33 @@
   cursor: default;
 }
 
-/* —— tag 预览与展开 —— */
+/* —— 折叠计数卡 —— */
 
-.design-tag-preview {
-  margin: 2px 0 0 22px;
-  overflow: hidden;
-  color: var(--faint, #8a929e);
-  font-size: 10.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.design-card-folded {
+  border-style: dashed;
+  background: transparent;
+  margin-top: 0;
 }
 
-.design-row-body {
-  margin: 5px 0 1px 22px;
-  padding: 6px 8px;
-  border: 1px solid var(--border, #e2e8f0);
-  border-radius: 7px;
-  background: var(--surface, #fff);
+.design-card-folded .design-card-main {
+  color: var(--faint, #8a929e);
+}
+
+/* —— 计划详情 —— */
+
+.design-band-detail {
+  max-height: min(112px, 16vh);
+  padding: 7px 12px 9px;
+  border-top: 1px solid var(--border, #e2e8f0);
+  overflow: auto;
+  background: var(--surface-muted, #f5f6f8);
+}
+
+.design-band-path {
+  margin: 0 0 4px;
+  color: var(--faint, #8a929e);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
 }
 
 .design-tag {
@@ -395,25 +457,11 @@
   color: var(--muted, #5c6572);
   font-size: 11px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .design-confirmed {
   margin: 4px 0 0;
   color: var(--ok, #22724e);
   font-size: 10.5px;
-}
-
-/* —— 折叠行 —— */
-
-.design-row-folded {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--faint, #8a929e);
-  font-size: 10.5px;
-}
-
-.design-row-folded::before {
-  background: var(--faint, #8a929e);
-  opacity: 0.35;
 }

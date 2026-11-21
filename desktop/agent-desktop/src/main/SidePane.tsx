@@ -14,12 +14,7 @@
  * The pane is rendered only while it is open — closing is a decision that
  * stays closed, and `side-pane-store` keeps counting what arrives meanwhile.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import {
-  getDesignTreeVersion,
-  readDesignTreeFor,
-  subscribeDesignTrees,
-} from '../agent/design-tree-store'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { getReportsVersion, subscribeReports } from '../agent/report-store'
 import {
   getSidePaneVersion,
@@ -47,11 +42,7 @@ import {
   workflowProgress,
 } from '../lib/workflow-format'
 import { stageDurationMs, stageView } from '../lib/workflow-stages'
-import { DEMO_DESIGN_TREE } from '../fixtures'
 import { useDesktop } from '../store'
-import { Icon } from '../components/ui/Icon'
-import { Tip } from '../components/ui/Tip'
-import { DesignTreePanel } from './DesignTreePanel'
 import { MarkdownBody } from './MarkdownBody'
 
 /** Blocks open at once when the user has not said otherwise. */
@@ -191,69 +182,12 @@ function outputText(run: TuiWorkflowRun): string {
   }
 }
 
-type SidePaneTab = 'design' | 'feed'
-
-const TAB_KEY_PREFIX = 'waw.sidePaneTab.'
-
-function storedTab(sessionId: string): SidePaneTab | null {
-  try {
-    const value = localStorage.getItem(`${TAB_KEY_PREFIX}${sessionId}`)
-    return value === 'design' || value === 'feed' ? value : null
-  } catch {
-    return null
-  }
-}
-
-function rememberTab(sessionId: string, tab: SidePaneTab): void {
-  try {
-    localStorage.setItem(`${TAB_KEY_PREFIX}${sessionId}`, tab)
-  } catch {
-    /* a preference is a nicety; blocked storage must not break the pane */
-  }
-}
-
-function isDemoMode(): boolean {
-  const flag = (import.meta.env.VITE_DESKTOP_DEMO as string | undefined)?.trim()
-  return flag === '1' || flag === 'true'
-}
-
 export function SidePane({ onClose }: { onClose: () => void }) {
   const { session } = useDesktop()
   useSyncExternalStore(subscribeReports, getReportsVersion, getReportsVersion)
   useSyncExternalStore(subscribeSidePane, getSidePaneVersion, getSidePaneVersion)
-  useSyncExternalStore(subscribeDesignTrees, getDesignTreeVersion, getDesignTreeVersion)
 
   const items = sidePaneItems(session.id)
-  const designTree = readDesignTreeFor(session.id) ?? (isDemoMode() ? DEMO_DESIGN_TREE : null)
-  const awaiting = designTree
-    ? designTree.nodes.filter((node) => node.status === 'awaiting_confirmation').length
-    : 0
-  const [tab, setTab] = useState<SidePaneTab>(() =>
-    storedTab(session.id) === 'feed' ? 'feed' : designTree ? 'design' : 'feed',
-  )
-  const designRef = useRef(designTree !== null)
-
-  // Switching conversation re-reads that conversation's own choice. A session
-  // that has a tree opens on it unless the reader chose 「动态」 there before.
-  useEffect(() => {
-    const preferred = storedTab(session.id)
-    const hasTree = designTree !== null
-    setTab(preferred === 'feed' ? 'feed' : hasTree ? 'design' : 'feed')
-  }, [session.id])
-
-  // The model's first tree of this conversation: show it, unless the reader
-  // explicitly picked 「动态」 for this session. The pane itself is opened by the
-  // `design_tree_updated` frame's reveal.
-  useEffect(() => {
-    const hasTree = designTree !== null
-    if (hasTree && !designRef.current && storedTab(session.id) !== 'feed') setTab('design')
-    designRef.current = hasTree
-  }, [designTree, session.id])
-
-  function chooseTab(next: SidePaneTab) {
-    setTab(next)
-    rememberTab(session.id, next)
-  }
   const error = sidePaneError()
   const [overrides, setOverrides] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState<string | null>(null)
@@ -302,52 +236,16 @@ export function SidePane({ onClose }: { onClose: () => void }) {
     }
   }, [])
 
-  if (!designTree && items.length === 0) return null
+  if (items.length === 0) return null
 
   const live = items.filter(isLiveItem).length
   const isOpen = (id: string): boolean => overrides[id] ?? defaults.has(id)
-  const showDesign = designTree !== null && tab === 'design'
-  const meta = showDesign
-    ? awaiting > 0
-      ? `${awaiting} 待确认`
-      : `${designTree?.nodes.filter((node) => node.status === 'done').length ?? 0}/${designTree?.nodes.length ?? 0} 已确认`
-    : live > 0
-      ? `${live} 进行中`
-      : `${items.length} 块`
+  const meta = live > 0 ? `${live} 进行中` : `${items.length} 块`
 
   return (
-    <aside className="side-pane" aria-label="设计树与任务汇报">
+    <aside className="side-pane" aria-label="任务与汇报">
       <header className="side-pane-head">
-        {designTree ? (
-          <div className="side-pane-tabs" role="tablist" aria-label="副栏视图">
-            <Tip label="设计树">
-              <button
-                type="button"
-                role="tab"
-                className="side-pane-tab"
-                aria-selected={tab === 'design'}
-                aria-label="设计树"
-                onClick={() => chooseTab('design')}
-              >
-                <Icon name="tree" size={13} />
-              </button>
-            </Tip>
-            <Tip label="任务与汇报">
-              <button
-                type="button"
-                role="tab"
-                className="side-pane-tab"
-                aria-selected={tab === 'feed'}
-                aria-label="任务与汇报"
-                onClick={() => chooseTab('feed')}
-              >
-                <Icon name="tasks" size={13} />
-              </button>
-            </Tip>
-          </div>
-        ) : (
-          <strong>任务与汇报</strong>
-        )}
+        <strong>任务与汇报</strong>
         <span className="side-pane-meta">{meta}</span>
         <button
           type="button"
@@ -360,32 +258,21 @@ export function SidePane({ onClose }: { onClose: () => void }) {
         </button>
       </header>
       {error ? <p className="side-pane-error">{error}</p> : null}
-      {showDesign ? (
-        <div className="side-pane-design" role="tabpanel" aria-label="设计树">
-          <DesignTreePanel sessionId={session.id} />
-        </div>
-      ) : (
-        <div
-          className="side-pane-list"
-          role={designTree ? 'tabpanel' : undefined}
-          aria-label={designTree ? '任务与汇报' : undefined}
-        >
-          {items.map((item) => (
-            <SideBlock
-              key={item.id}
-              item={item}
-              open={isOpen(item.id)}
-              now={now}
-              busy={busy}
-              onToggle={() => setOverrides((prev) => ({ ...prev, [item.id]: !isOpen(item.id) }))}
-              onStop={() => {
-                if (item.kind === 'task') void stop(item.run)
-              }}
-            />
-          ))}
-          {items.length === 0 ? <p className="side-pane-empty">还没有任务与汇报。</p> : null}
-        </div>
-      )}
+      <div className="side-pane-list">
+        {items.map((item) => (
+          <SideBlock
+            key={item.id}
+            item={item}
+            open={isOpen(item.id)}
+            now={now}
+            busy={busy}
+            onToggle={() => setOverrides((prev) => ({ ...prev, [item.id]: !isOpen(item.id) }))}
+            onStop={() => {
+              if (item.kind === 'task') void stop(item.run)
+            }}
+          />
+        ))}
+      </div>
     </aside>
   )
 }

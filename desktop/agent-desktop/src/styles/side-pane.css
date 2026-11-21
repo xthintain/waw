@@ -59,46 +59,6 @@
   letter-spacing: 0.02em;
 }
 
-/* 设计树 | 动态：两个图标页签，名称走 Tip 与 aria-label（见 SidePane.tsx）。 */
-.side-pane-tabs {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border, #e2e8f0);
-  border-radius: 8px;
-  background: var(--surface-muted, #f5f6f8);
-}
-
-.side-pane-tab {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted, #5c6572);
-  cursor: pointer;
-}
-
-.side-pane-tab[aria-selected='true'] {
-  background: var(--surface, #fff);
-  color: var(--accent, #2c5f97);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
-}
-
-.side-pane-tab:hover {
-  color: var(--ink, #1c212b);
-}
-
-.side-pane-design {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
 .side-pane-empty {
   margin: 12px;
   color: var(--faint, #8a929e);

@@ -62,7 +62,8 @@ export function designDepth(tree: DesignTree, node: DesignNode): number {
   return depth
 }
 
-function nodePath(tree: DesignTree, nodeId: string | null | undefined): DesignNode[] {
+/** Root → node, for the band's ancestor line. Cycle-safe. */
+export function designNodePath(tree: DesignTree, nodeId: string | null | undefined): DesignNode[] {
   if (!nodeId) return []
   const path: DesignNode[] = []
   let current = tree.nodes.find((node) => node.id === nodeId)
@@ -133,9 +134,10 @@ export function designTreeRows(
     return { rows: all(), focused: false, hidden: 0 }
   }
 
-  const anchor = tree.currentNodeId ? nodePath(tree, tree.currentNodeId) : []
+  const anchor = tree.currentNodeId ? designNodePath(tree, tree.currentNodeId) : []
   const fallbackTip = firstBranchTip(tree) ?? designChildren(tree, null)[0]
-  const focusPath = anchor.length > 0 ? anchor : fallbackTip ? nodePath(tree, fallbackTip.id) : []
+  const focusPath =
+    anchor.length > 0 ? anchor : fallbackTip ? designNodePath(tree, fallbackTip.id) : []
   const tip = focusPath[focusPath.length - 1]
   const visible = new Set<string>(focusPath.map((node) => node.id))
   if (tip) {

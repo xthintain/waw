@@ -1,5 +1,11 @@
 import { useSyncExternalStore } from 'react'
 import {
+  getDesignTreeBandVersion,
+  isDesignBandCollapsed,
+  requestDesignTreeFocus,
+  subscribeDesignTreeBand,
+} from '../agent/design-tree-band-store'
+import {
   designTreeAwaiting,
   getDesignTreeVersion,
   subscribeDesignTrees,
@@ -19,12 +25,16 @@ export function ModeDock() {
   // pane marks everything seen, so the badge clears on its own.
   useSyncExternalStore(subscribeSidePane, getSidePaneVersion, getSidePaneVersion)
   useSyncExternalStore(subscribeDesignTrees, getDesignTreeVersion, getDesignTreeVersion)
+  useSyncExternalStore(subscribeDesignTreeBand, getDesignTreeBandVersion, getDesignTreeBandVersion)
   useSyncExternalStore(subscribeTree, getTreeVersion, getTreeVersion)
   // Design nodes waiting for the user are not "unread content": they need an
   // answer. They ride the same badge, and the label says which it is.
   const unread = state.mode === 'standard' ? sidePaneUnread(session.id) : 0
   const awaiting = state.mode === 'standard' ? designTreeAwaiting(session.id) : 0
   const badge = unread + awaiting
+  // With nodes waiting the button leads to the design band; the pane is only
+  // the target when the feed has something the user has not seen.
+  const targetOpen = awaiting > 0 ? !isDesignBandCollapsed(session.id) : state.sidePaneOpen
   // The project this conversation belongs to; only a 工程树 project has a node
   // tree to show (a plain local one gets its first snapshot via the bootstrap
   // that also flips its kind).
@@ -78,12 +88,18 @@ export function ModeDock() {
             className="dock-tasks"
             aria-label={tasksLabel}
             data-unread={badge > 0 ? '1' : undefined}
-            aria-pressed={state.mode === 'standard' ? state.sidePaneOpen : undefined}
+            aria-pressed={state.mode === 'standard' ? targetOpen : undefined}
             onClick={() => {
               // Standard mode docks the panel beside the conversation; focus
               // mode has no chat card, so it opens as a stage tab instead.
               if (state.mode === 'focus') {
                 dispatch({ type: 'active-surface', sessionId: session.id, surface: 'tasks' })
+                return
+              }
+              // Awaiting confirmation is the reason to look: expand the band
+              // and open the first such node. Otherwise the pane is the feed.
+              if (awaiting > 0) {
+                requestDesignTreeFocus(session.id)
                 return
               }
               dispatch({ type: 'side-pane', open: !state.sidePaneOpen })
