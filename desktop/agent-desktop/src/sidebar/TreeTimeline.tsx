@@ -11,9 +11,17 @@
  */
 import { useEffect, useSyncExternalStore } from 'react'
 import {
+  branchState,
+  getBranchVersion,
+  openNodeTreeWithBranches,
+  subscribeBranches,
+} from '../agent/tree-branch'
+import {
+  closeNodeTree,
   getTreeVersion,
   isTreeOpen,
   loadTree,
+  nodeTreeUi,
   setTreeDialogTarget,
   setTreeOpen,
   subscribeTree,
@@ -31,8 +39,11 @@ export function TreeTimeline({ project }: { project: Project }) {
   const { state, dispatch } = useDesktop()
   const now = useNow()
   useSyncExternalStore(subscribeTree, getTreeVersion, getTreeVersion)
+  useSyncExternalStore(subscribeBranches, getBranchVersion, getBranchVersion)
   const tree = treeState(project.id)
   const open = isTreeOpen(project.id)
+  const branch = branchState(project.id)
+  const nodesShown = nodeTreeUi().projectId === project.id
 
   // Remote projects have no local files to snapshot, and the default project
   // has no directory at all; the host refuses both, so the UI does not offer
@@ -47,6 +58,17 @@ export function TreeTimeline({ project }: { project: Project }) {
   if (!eligible || (tree.loaded && !tree.available)) return null
 
   const rows = treeRows(tree.nodes, tree.checkoutId)
+  // Short enough for the 260px rail: the full sentence is in the tooltip.
+  const branchLabel =
+    branch.phase === 'consuming'
+      ? `分支 ${branch.count}`
+      : branch.phase === 'waiting'
+        ? '等任务结束'
+        : branch.phase === 'entering'
+          ? '进入分支…'
+          : branch.phase === 'checking'
+            ? '检查分支…'
+            : null
 
   const openSnapshot = () => {
     setTreeDialogTarget({ kind: 'snapshot', projectId: project.id, location: project.location })
@@ -92,6 +114,28 @@ export function TreeTimeline({ project }: { project: Project }) {
               </span>
             ) : null}
             {tree.loading ? <span className="tree-loading" aria-hidden /> : null}
+          </button>
+          {branchLabel ? (
+            <span
+              className="tree-branch-chip"
+              title={branch.message ?? '正在处理 Git 分支'}
+              role="status"
+            >
+              <i className="tree-branch-spin" aria-hidden />
+              {branchLabel}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className="tree-add tree-nodes-btn"
+            aria-pressed={nodesShown}
+            title={nodesShown ? '收起节点树' : '打开节点树（选择节点、进入专注、手动分叉）'}
+            onClick={() => {
+              if (nodesShown) closeNodeTree()
+              else openNodeTreeWithBranches(project.id)
+            }}
+          >
+            节点树
           </button>
           <button
             type="button"

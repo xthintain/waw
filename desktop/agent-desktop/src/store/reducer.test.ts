@@ -25,6 +25,63 @@ function stateWith(): AppState {
   }
 }
 
+describe('reducer — tree project actions', () => {
+  const project = {
+    id: 'p1',
+    name: 'app',
+    kind: 'local' as const,
+    location: '/tmp/app',
+    pinned: false,
+    archived: false,
+    createdAt: 1,
+  }
+
+  it('flips only the named project to tree', () => {
+    const state: AppState = {
+      ...initialState(),
+      projects: [project, { ...project, id: 'p2', name: 'other' }],
+      sessions: [],
+      activeSessionId: '',
+    }
+    const next = reducer(state, { type: 'project-kind', id: 'p1', kind: 'tree' })
+    expect(next.projects[0]?.kind).toBe('tree')
+    expect(next.projects[1]?.kind).toBe('local')
+  })
+
+  it('attaches a conversation without taking focus or closing a dialog', () => {
+    // The host creates this chat for a snapshot or branch fork; the user may be
+    // mid-dialog or reading another conversation, and neither may be disturbed.
+    const state: AppState = {
+      ...initialState(),
+      projects: [project],
+      sessions: [emptySession('p1', '正在看', 'a')],
+      activeSessionId: 'a',
+      dialog: 'settings' as const,
+    }
+    const next = reducer(state, {
+      type: 'attach-session',
+      session: emptySession('p1', '分支', 'b'),
+    })
+    expect(next.sessions.map((session) => session.id)).toEqual(['a', 'b'])
+    expect(next.activeSessionId).toBe('a')
+    expect(next.dialog).toBe('settings')
+  })
+
+  it('keeps the loaded copy when the same conversation is attached twice', () => {
+    const state: AppState = {
+      ...initialState(),
+      projects: [project],
+      sessions: [{ ...emptySession('p1', '已打开', 'a'), bodyLoaded: true, messages: [] }],
+      activeSessionId: 'a',
+    }
+    const next = reducer(state, {
+      type: 'attach-session',
+      session: { ...emptySession('p1', '已打开', 'a'), bodyLoaded: false },
+    })
+    expect(next).toBe(state)
+  })
+})
+
 describe('reducer — stream-gap', () => {
   it('flags every loaded idle conversation, not only the active one', () => {
     const next = reducer(stateWith(), { type: 'stream-gap' })

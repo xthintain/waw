@@ -49,6 +49,27 @@ type treeInitResult struct {
 	BackupOnce        bool   `json:"backupOnce,omitempty"`
 	BackupManifestOID string `json:"backupManifestOid,omitempty"`
 	Imported          int    `json:"imported,omitempty"`
+	// AlreadyMounted is true when a previous mount was found and re-importing
+	// git history was skipped.
+	AlreadyMounted bool `json:"alreadyMounted,omitempty"`
+}
+
+type branchInfo struct {
+	Branch  string `json:"branch"`
+	BaseSHA string `json:"baseSha"`
+	NodeID  string `json:"nodeId"`
+	TimeMs  int64  `json:"timeMs,omitempty"`
+}
+
+type branchesPendingResult struct {
+	Pending       []branchInfo `json:"pending"`
+	CurrentBranch string       `json:"currentBranch"`
+}
+
+type branchesConsumeResult struct {
+	Forks         []nodeInfo `json:"forks"`
+	Consumed      int        `json:"consumed"`
+	CurrentBranch string     `json:"currentBranch"`
 }
 
 type statusParams struct {
@@ -211,9 +232,21 @@ func (c *core) handle(ctx context.Context, req request) response {
 		if err != nil {
 			return fail(ctx, resp, err)
 		}
-		mounted, err := bdynd.MountEngineeringTree(ctx, r, store)
-		if err != nil {
-			return fail(ctx, resp, err)
+		// Bootstrap calls tree.init on every project open. Once the tree is mounted
+		// (origin recorded and the one-time backup done), re-running the mount would
+		// re-import git history for nothing; keep it a cheap idempotent check.
+		prev, stateErr := bdynd.ReadOriginState(r)
+		alreadyMounted := stateErr == nil && prev.BackupOnce && prev.Origin != ""
+		mounted := bdynd.MountResult{
+			Origin:            prev.Origin,
+			BackupOnce:        prev.BackupOnce,
+			BackupManifestOID: prev.BackupManifestOid,
+		}
+		if !alreadyMounted {
+			mounted, err = bdynd.MountEngineeringTree(ctx, r, store)
+			if err != nil {
+				return fail(ctx, resp, err)
+			}
 		}
 		backupOnce := mounted.BackupOnce
 		timeline.DefaultJSONLogger("rpc").Log(ctx, timeline.LogEvent{
@@ -238,6 +271,7 @@ func (c *core) handle(ctx context.Context, req request) response {
 		resp.Result = treeInitResult{
 			Dir: r.Dir, Origin: mounted.Origin, BackupOnce: mounted.BackupOnce,
 			BackupManifestOID: mounted.BackupManifestOID, Imported: mounted.Imported,
+			AlreadyMounted: alreadyMounted,
 		}
 		return resp
 
@@ -255,6 +289,67 @@ func (c *core) handle(ctx context.Context, req request) response {
 		resp.OK = true
 		resp.Result = st
 		return resp
+
+	case "tree.branches.pending":
+		var p statusParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		r, err := c.ensureRepo(p.Root)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		store, err := c.localStore(*r)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		pending, err := bdynd.PendingGitBranchEvents(*r, store)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		items := make([]branchInfo, 0, len(pending))
+		for _, ev := range pending {
+			items = append(items, branchInfo{
+				Branch:  ev.Branch,
+				BaseSHA: ev.SHA,
+				NodeID:  bdynd.GitBranchForkNodeID(ev.Branch, ev.SHA),
+				TimeMs:  ev.TimeMs,
+			})
+		}
+		resp.OK = true
+		resp.Result = branchesPendingResult{Pending: items, CurrentBranch: currentGitBranch(*r)}
+		return resp
+
+	case "tree.branches.consume":
+		var p statusParams
+		if err := decodeParams(req.Params, &p); err != nil {
+			return fail(ctx, resp, err)
+		}
+		unlock := c.lock()
+		defer unlock()
+		r, err := c.ensureRepo(p.Root)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		store, err := c.localStore(*r)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		forks, err := bdynd.ConsumeGitBranchEvents(ctx, *r, store)
+		if err != nil {
+			return fail(ctx, resp, err)
+		}
+		infos := make([]nodeInfo, 0, len(forks))
+		for _, node := range forks {
+			infos = append(infos, metaToInfo(node))
+			c.enqueueNodeSync(ctx, *r, store, node, node.Branch)
+		}
+		resp.OK = true
+		resp.Result = branchesConsumeResult{Forks: infos, Consumed: len(infos), CurrentBranch: currentGitBranch(*r)}
+		return resp
+
 	case "tree.add":
 		var a addParams
 		if err := decodeParams(req.Params, &a); err != nil {
@@ -671,6 +766,15 @@ func bdyndBranch(r bdynd.Repo) string {
 		return r.Config.DefaultBranch
 	}
 	return "main"
+}
+
+// currentGitBranch prefers the branch real Git has checked out; a detached
+// HEAD or non-Git project falls back to the configured default branch.
+func currentGitBranch(r bdynd.Repo) string {
+	if branch := bdynd.GitCurrentBranch(r.Root); branch != "" {
+		return branch
+	}
+	return bdyndBranch(r)
 }
 
 func authorOf(r bdynd.Repo) string {

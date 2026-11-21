@@ -25,9 +25,14 @@ func (r Repo) GitEventsPath() string {
 	return filepath.Join(r.Dir, gitEventsFileName)
 }
 
-// InstallGitPostCommitHook installs a small wrapper only for real Git repos.
-// Existing user hook code is moved once and executed by the wrapper first.
-func InstallGitPostCommitHook(root string, r Repo) error {
+// InstallGitHooks installs bdynd's own Git hooks for real repositories:
+//
+//   - post-commit      → commit events (git-events.tsv)
+//   - reference-transaction → branch creation events (git-branches.tsv)
+//
+// User hooks are moved once and their code runs first; every bdynd path ends
+// with `|| true`, so a broken hook can never block a Git command.
+func InstallGitHooks(root string, r Repo) error {
 	gitDir := filepath.Join(root, ".git")
 	info, err := os.Stat(gitDir)
 	if err != nil || !info.IsDir() {
@@ -40,18 +45,32 @@ func InstallGitPostCommitHook(root string, r Repo) error {
 	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
 		return err
 	}
-	hookPath := filepath.Join(hooksDir, "post-commit")
-	backupPath := filepath.Join(hooksDir, "post-commit.bdynd-original")
+	if err := installHook(hooksDir, "post-commit", "bdynd git event hook", postCommitHook(r)); err != nil {
+		return err
+	}
+	return installHook(hooksDir, "reference-transaction", "bdynd git branch hook", branchHook(r))
+}
+
+// installHook writes one hook script, preserving the user's own hook (once)
+// as <name>.bdynd-original; the wrapper runs that backup before its own work.
+func installHook(hooksDir, name, marker, content string) error {
+	hookPath := filepath.Join(hooksDir, name)
+	backupPath := hookPath + ".bdynd-original"
 	if data, err := os.ReadFile(hookPath); err == nil {
-		if !strings.Contains(string(data), "bdynd git event hook") {
-			if _, backupErr := os.Stat(backupPath); os.IsNotExist(backupErr) {
-				if err := os.Rename(hookPath, backupPath); err != nil {
-					return err
-				}
+		if strings.Contains(string(data), marker) {
+			// Already ours (or a previous version of ours).
+		} else if _, backupErr := os.Stat(backupPath); os.IsNotExist(backupErr) {
+			if err := os.Rename(hookPath, backupPath); err != nil {
+				return err
 			}
 		}
 	}
-	content := fmt.Sprintf(`#!/bin/sh
+	return os.WriteFile(hookPath, []byte(content), 0o755)
+}
+
+func postCommitHook(r Repo) string {
+	backupPath := filepath.Join(r.Root, ".git", "hooks", "post-commit.bdynd-original")
+	return fmt.Sprintf(`#!/bin/sh
 # bdynd git event hook: records commit metadata; never blocks a Git commit.
 if [ -x %q ]; then %q "$@" || true; fi
 meta_dir=%q
@@ -62,7 +81,31 @@ branch=$(git branch --show-current 2>/dev/null || true)
 now=$(date +%%s000 2>/dev/null || true)
 printf '%%s\t%%s\t%%s\t%%s\n' "$sha" "$parent" "$branch" "$now" >> %q
 `, backupPath, backupPath, r.Dir, r.GitEventsPath())
-	return os.WriteFile(hookPath, []byte(content), 0o755)
+}
+
+func branchHook(r Repo) string {
+	backupPath := filepath.Join(r.Root, ".git", "hooks", "reference-transaction.bdynd-original")
+	return fmt.Sprintf(`#!/bin/sh
+# bdynd git branch hook: records newly created local branches; never blocks Git.
+tmp=$(mktemp 2>/dev/null) || tmp=
+if [ -n "$tmp" ]; then cat > "$tmp"; fi
+if [ -x %q ]; then %q "$@" < "${tmp:-/dev/null}" || true; fi
+[ "$1" = "committed" ] || { [ -n "$tmp" ] && rm -f "$tmp"; exit 0; }
+meta_dir=%q
+mkdir -p "$meta_dir" || { [ -n "$tmp" ] && rm -f "$tmp"; exit 0; }
+now=$(date +%%s000 2>/dev/null || true)
+while IFS=' ' read -r old new ref; do
+  case "$ref" in refs/heads/*) ;; *) continue ;; esac
+  case "$old" in *[!0]*) continue ;; esac
+  [ -n "$new" ] || continue
+  case "$new" in *[!0]*) ;; *) continue ;; esac
+  branch=${ref#refs/heads/}
+  [ -n "$branch" ] || continue
+  printf '%%s\t%%s\t%%s\n' "$branch" "$new" "$now" >> %q
+done < "${tmp:-/dev/null}"
+[ -n "$tmp" ] && rm -f "$tmp"
+exit 0
+`, backupPath, backupPath, r.Dir, r.GitBranchesPath())
 }
 
 // excludeBdyndFromGit keeps bdynd's local index, event queue, and timeline

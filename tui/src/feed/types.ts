@@ -114,6 +114,14 @@ export interface RunOptions {
    */
   attachmentIds?: string[]
   /**
+   * Run without a human in the loop: every gated tool call is approved and
+   * `ask_human` answers itself.
+   *
+   * Host-internal only (the engineering-tree repair run). The HTTP `/run`
+   * route deliberately does not forward it, so it cannot be a client switch.
+   */
+  autoApproveTools?: boolean
+  /**
    * What the transcript shows for this turn, when the prompt is a program
    * expansion the user never typed.
    *

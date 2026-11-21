@@ -20,6 +20,7 @@ import { compactToTarget, tokenCount } from './context.js'
 import { SHELL_APPROVAL_REQUIRED } from './shell-policy.js'
 import { MISSING_CALL_DESCRIPTION } from './tool-note.js'
 import type { RunnerDeps } from './runner.js'
+import type { RunParams } from './types.js'
 import type { TurnSnapshot } from './types.js'
 import { createChain } from '../core/chain.js'
 import type {
@@ -1358,7 +1359,7 @@ describe('the hitl switch reaches the runner', () => {
     }
   }
 
-  async function runWith(deps: ReturnType<typeof depsWithGate>) {
+  async function runWith(deps: ReturnType<typeof depsWithGate>, extra: Partial<RunParams> = {}) {
     const events = await collect(
       {
         prompt: 'go',
@@ -1367,6 +1368,7 @@ describe('the hitl switch reaches the runner', () => {
         tools: () => [],
         workspaceRoot: deps.workspaceRoot,
         onHtl: async () => 'yes',
+        ...extra,
       },
       deps,
     )
@@ -1399,6 +1401,14 @@ describe('the hitl switch reaches the runner', () => {
     // must not mean not running. Skipping the prompt alone would leave the
     // command refused with nobody able to allow it.
     const { ran } = await runWith(depsWithGate(false))
+    expect(ran).toBe(true)
+  })
+
+  it('approves gated calls when the run itself opts into auto-approval', async () => {
+    // The repair run is the only caller: it fixes a broken engineering tree
+    // with nobody watching, so a blocked shell command would just stall it.
+    const { asked, ran } = await runWith(depsWithGate(true), { autoApproveTools: true })
+    expect(asked).toBe(false)
     expect(ran).toBe(true)
   })
 
@@ -1477,6 +1487,33 @@ describe('the hitl switch reaches the runner', () => {
       depsAskingHuman(true),
     )
     expect(events.some((e) => e.type === 'hitl')).toBe(true)
+  })
+
+  it('answers ask_human itself when the run opts into auto-approval', async () => {
+    // Same reason as the approval bypass: a headless repair run must not stop
+    // and wait for a question nobody will see.
+    const events = await collect(
+      {
+        prompt: 'go',
+        signal: new AbortController().signal,
+        messages: [],
+        tools: () => [],
+        workspaceRoot: process.cwd(),
+        onHtl: async () => 'yes',
+        autoApproveTools: true,
+      },
+      depsAskingHuman(true),
+    )
+    expect(events.some((e) => e.type === 'hitl')).toBe(false)
+    expect(
+      events.some(
+        (e) =>
+          e.type === 'block' &&
+          e.block.kind === 'tool' &&
+          typeof e.block.output === 'string' &&
+          e.block.output.includes('no human available'),
+      ),
+    ).toBe(true)
   })
 
   it('carries ask_human options into the event and the HITL callback', async () => {

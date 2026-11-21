@@ -8,12 +8,16 @@
  *
  * `GET  /tree/nodes?location=`     list nodes + which one HEAD points at
  * `POST /tree/init`                { location } — create/resume an engineering tree
+ * `POST /tree/bootstrap`           { location, projectId?, title? } — auto init + first snapshot
  * `POST /tree/snapshot`            { location, sessionId, message, parentId? }
  * `POST /tree/restore`             { location, commitId, projectId? }
+ * `GET  /tree/branches/pending?location=`
+ * `POST /tree/branches/consume`    { location, projectId? }
+ * `POST /tree/repair`              { location, projectId?, stage, message, nodeCount? }
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readJson, sendJson } from '../http-io.js'
-import { TimelineConflict, type TimelineService } from './bdy-timeline.js'
+import { TimelineConflict, TimelineStageError, type TimelineService } from './bdy-timeline.js'
 
 /**
  * Only the calls these routes make. The narrow shape lets the route tests
@@ -22,7 +26,16 @@ import { TimelineConflict, type TimelineService } from './bdy-timeline.js'
  */
 export type TreeRouteTimeline = Pick<
   TimelineService,
-  'available' | 'unavailableReason' | 'list' | 'snapshot' | 'restore' | 'initProject'
+  | 'available'
+  | 'unavailableReason'
+  | 'list'
+  | 'snapshot'
+  | 'restore'
+  | 'initProject'
+  | 'bootstrapProject'
+  | 'pendingBranches'
+  | 'consumeBranches'
+  | 'repairProject'
 >
 
 export interface TreeRouteDeps {
@@ -114,6 +127,112 @@ export async function handleTreeRoutes(
     }
     try {
       const result = await deps.timeline.initProject(location)
+      sendJson(res, 200, { ok: true, available: true, ...result })
+    } catch (error) {
+      fail(res, messageOf(error), statusOf(error))
+    }
+    return true
+  }
+
+  if (path === '/tree/bootstrap') {
+    if (req.method !== 'POST') return methodNotAllowed(res)
+    const body = (await readJson(req)) as {
+      location?: unknown
+      projectId?: unknown
+      title?: unknown
+    }
+    const location = typeof body.location === 'string' ? body.location.trim() : ''
+    if (!location) {
+      fail(res, 'location is required')
+      return true
+    }
+    try {
+      const result = await deps.timeline.bootstrapProject({
+        location,
+        ...(typeof body.projectId === 'string' && body.projectId.trim()
+          ? { projectId: body.projectId.trim() }
+          : {}),
+        ...(typeof body.title === 'string' && body.title.trim()
+          ? { title: body.title.trim() }
+          : {}),
+      })
+      sendJson(res, 200, { ok: true, available: true, ...result })
+    } catch (error) {
+      if (error instanceof TimelineStageError) {
+        // The stage and `initialized` tell the desktop whether a repair run is
+        // meaningful (the tree exists, only the snapshot failed) or not.
+        fail(res, error.message, statusOf(error), {
+          stage: error.stage,
+          initialized: error.initialized,
+        })
+      } else {
+        fail(res, messageOf(error), statusOf(error))
+      }
+    }
+    return true
+  }
+
+  if (path === '/tree/branches/pending') {
+    if (req.method !== 'GET') return methodNotAllowed(res)
+    const location = url.searchParams.get('location') ?? ''
+    try {
+      const result = await deps.timeline.pendingBranches(location)
+      sendJson(res, 200, { ok: true, available: true, ...result })
+    } catch (error) {
+      fail(res, messageOf(error), statusOf(error))
+    }
+    return true
+  }
+
+  if (path === '/tree/branches/consume') {
+    if (req.method !== 'POST') return methodNotAllowed(res)
+    const body = (await readJson(req)) as { location?: unknown; projectId?: unknown }
+    const location = typeof body.location === 'string' ? body.location.trim() : ''
+    if (!location) {
+      fail(res, 'location is required')
+      return true
+    }
+    try {
+      const result = await deps.timeline.consumeBranches(
+        location,
+        typeof body.projectId === 'string' && body.projectId.trim()
+          ? body.projectId.trim()
+          : undefined,
+      )
+      sendJson(res, 200, { ok: true, available: true, ...result })
+    } catch (error) {
+      fail(res, messageOf(error), statusOf(error))
+    }
+    return true
+  }
+
+  if (path === '/tree/repair') {
+    if (req.method !== 'POST') return methodNotAllowed(res)
+    const body = (await readJson(req)) as {
+      location?: unknown
+      projectId?: unknown
+      stage?: unknown
+      message?: unknown
+      nodeCount?: unknown
+    }
+    const location = typeof body.location === 'string' ? body.location.trim() : ''
+    const stage = typeof body.stage === 'string' ? body.stage.trim() : ''
+    if (!location || !stage) {
+      fail(res, 'location and stage are required')
+      return true
+    }
+    try {
+      const result = await deps.timeline.repairProject({
+        location,
+        stage,
+        message: typeof body.message === 'string' ? body.message : '',
+        ...(typeof body.projectId === 'string' && body.projectId.trim()
+          ? { projectId: body.projectId.trim() }
+          : {}),
+        ...(typeof body.nodeCount === 'number' && Number.isFinite(body.nodeCount)
+          ? { nodeCount: body.nodeCount }
+          : {}),
+      })
       sendJson(res, 200, { ok: true, available: true, ...result })
     } catch (error) {
       fail(res, messageOf(error), statusOf(error))

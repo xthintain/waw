@@ -4,6 +4,7 @@ import { HostStatusBar } from './agent/HostStatusBar'
 import { BackgroundTaskPanel } from './components/BackgroundTaskPanel'
 import { NoticeBar } from './components/NoticeBar'
 import { Dialogs } from './components/Dialogs'
+import { NodeTreeWorkspace } from './overlays/nodetree/NodeTreeWorkspace'
 import { ParallelPanel } from './overlays/ParallelPanel'
 import { ChatPage } from './main/ChatPage'
 import { Stage } from './main/Stage'
@@ -25,12 +26,19 @@ import { useViewportWidth } from './shell/use-viewport-width'
 import { FocusSidebar } from './sidebar/FocusSidebar'
 import { PluginOverlays } from './sidebar/PluginSlot'
 import { StandardSidebar } from './sidebar/StandardSidebar'
+import { getTreeVersion, nodeTreeUi, subscribeTree } from './agent/tree-store'
 import { useDesktop } from './store'
 import { UiSlot } from './plugin/UiSlot'
 
 export function App() {
   const { state } = useDesktop()
   useEffect(() => startAppearanceSync(), [])
+  // Subscribed by version: `nodeTreeUi()` returns a fresh object, which
+  // `useSyncExternalStore` would read as "changed" on every render.
+  useSyncExternalStore(subscribeTree, getTreeVersion, getTreeVersion)
+  const treeUi = nodeTreeUi()
+  const treeProject = state.projects.find((project) => project.id === treeUi.projectId)
+  const panel = Boolean(treeUi.projectId && treeProject && treeUi.layout === 'panel')
 
   const layout = useSyncExternalStore(subscribeLayoutPrefs, getLayoutPrefs, getLayoutPrefs)
   const viewport = useViewportWidth()
@@ -40,12 +48,18 @@ export function App() {
 
   const body =
     state.mode === 'focus' ? (
-      <div className="focus-body">
+      <div className="focus-body" data-nodetree={panel ? 'panel' : undefined}>
         <FocusSidebar />
         <Stage />
+        {panel ? <NodeTreeWorkspace compact /> : null}
       </div>
     ) : (
-      <div className="standard" data-sidebar={collapsed ? 'collapsed' : 'open'} style={style}>
+      <div
+        className="standard"
+        data-sidebar={collapsed ? 'collapsed' : 'open'}
+        data-nodetree={panel ? 'panel' : undefined}
+        style={style}
+      >
         {collapsed ? null : (
           <>
             <StandardSidebar />
@@ -86,6 +100,7 @@ export function App() {
           </button>
         ) : null}
         <ChatPage />
+        {panel ? <NodeTreeWorkspace compact /> : null}
       </div>
     )
 
@@ -99,6 +114,9 @@ export function App() {
           <div className="desk-body">{body}</div>
         </UiSlot>
         <Dialogs />
+        {treeUi.projectId && treeProject && treeUi.layout === 'full' ? (
+          <NodeTreeWorkspace compact={false} />
+        ) : null}
         <ParallelPanel />
         <BackgroundTaskPanel />
         <UiSlot id="plugin.overlays">

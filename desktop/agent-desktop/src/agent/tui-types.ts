@@ -469,6 +469,10 @@ export type TuiTimelineNode = {
   restorable: boolean
   /** The conversation this node owns; null until one is bound to it. */
   sessionId: string | null
+  /** The real Git commit the node was taken at, when the worktree was clean. */
+  gitSha?: string
+  /** Parent node on a DIFFERENT branch: this node starts a line of its own. */
+  forkedFrom?: { id: string; branch: string }
 }
 
 /** The host's answer to every timeline call: the list travels back with it. */
@@ -699,6 +703,84 @@ export type TuiTreeInit = {
   imported?: number
   backupOnce?: boolean
   backupManifestOid?: string
+  /** A previous mount was found; Git history was not imported again. */
+  alreadyMounted?: boolean
+}
+
+/**
+ * `POST /tree/bootstrap`: idempotent init plus (when the timeline is empty) the
+ * first snapshot and its conversation.
+ *
+ * A stage failure comes back as `ok:false` WITH `stage` set — the desktop does
+ * not paint an error for it, it hands the diagnosis to the repair run.
+ */
+export type TuiTreeBootstrap = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  root?: string
+  initialized?: boolean
+  alreadyMounted?: boolean
+  origin?: string
+  imported?: number
+  nodeCount?: number
+  /** This call took the first snapshot (the timeline had no native node). */
+  firstSnapshot?: boolean
+  nodeId?: string
+  sessionId?: string
+  /** A run was writing in this project: nothing was touched, ask again later. */
+  skipped?: 'busy'
+  stage?: 'resolve' | 'init' | 'list' | 'session' | 'snapshot'
+}
+
+/** One Git branch creation the hook recorded but the timeline does not show. */
+export type TuiBranchInfo = {
+  branch: string
+  baseSha: string
+  nodeId: string
+  timeMs?: number
+}
+
+export type TuiBranchesPending = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  root?: string
+  pending?: TuiBranchInfo[]
+  currentBranch?: string
+}
+
+/** A fork node the host created (with its conversation) for a new branch. */
+export type TuiBranchFork = {
+  nodeId: string
+  branch: string
+  parentId: string | null
+  baseSha: string
+  timeMs: number
+  message: string
+  sessionId: string
+}
+
+export type TuiBranchesConsumed = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  root?: string
+  forks?: TuiBranchFork[]
+  currentBranch?: string
+  /** Some conversation in this project is still running. */
+  live?: boolean
+  liveSessions?: string[]
+}
+
+/** `POST /tree/repair`: start the unattended diagnosis run for a failed bootstrap. */
+export type TuiTreeRepair = {
+  ok: boolean
+  available?: boolean
+  message?: string
+  root?: string
+  sessionId?: string
+  started?: boolean
 }
 
 export type TuiLlmSnapshot = {

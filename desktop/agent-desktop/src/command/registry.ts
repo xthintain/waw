@@ -6,7 +6,10 @@ import { UI_ZOOM_STEP } from '../settings/typography'
 import { openTaskPanel } from '../agent/task-panel-store'
 import type { Action } from '../store/actions'
 import type { BackgroundSelection, DialogKind, Mode, Project, Session } from '../types'
+import { openNodeTreeWithBranches } from '../agent/tree-branch'
+import { bootstrapProject } from '../agent/tree-bootstrap'
 import { loadTree, setTreeDialogTarget } from '../agent/tree-store'
+import { confirmRequest } from '../lib/dialog-request'
 import { hasLocalWorkspace } from '../lib/project-kind'
 
 export type ResolvedCommand = {
@@ -188,6 +191,40 @@ export function buildCommands(
       source: 'builtin',
       run: () => {
         if (treeProject) void loadTree(treeProject.id, treeProject.location)
+      },
+    },
+    {
+      id: 'tree.nodes',
+      label: '节点树',
+      group: '项目',
+      keys: null,
+      enabled: treeProject !== null,
+      source: 'builtin',
+      run: () => {
+        if (treeProject) openNodeTreeWithBranches(treeProject.id)
+      },
+    },
+    {
+      id: 'project.tree.switch',
+      label: '把当前项目转为工程树',
+      group: '项目',
+      keys: null,
+      enabled: host.project?.kind === 'local' && hasLocalWorkspace(host.project),
+      source: 'builtin',
+      run: () => {
+        const project = host.project
+        if (!project) return
+        void (async () => {
+          if (
+            !(await confirmRequest({
+              title: '转为工程树',
+              body: `会在「${project.name}」里初始化 .bdynd、挂载 Git 历史并拍摄第一个快照。失败时交给默认模型自动修复，不打断你。`,
+              confirmLabel: '转为工程树',
+            }))
+          )
+            return
+          void bootstrapProject(project, 'switch')
+        })()
       },
     },
     {

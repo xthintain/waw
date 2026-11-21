@@ -7,6 +7,7 @@
 import { createServer, type Server } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { sendJson } from '../http-io.js'
+import { TimelineStageError } from './bdy-timeline.js'
 import { handleTreeRoutes, type TreeRouteDeps, type TreeRouteTimeline } from './bdy-routes.js'
 
 const servers: Server[] = []
@@ -37,6 +38,42 @@ function timeline(overrides: Partial<TreeRouteTimeline> = {}): TreeRouteTimeline
     }),
     snapshot: async () => ({ node: { id: 'c1' }, forked: false }),
     restore: async () => ({ restored: true }),
+    bootstrapProject: async (input: { location: string }) => ({
+      root: `/projects/${input.location}`,
+      initialized: true,
+      alreadyMounted: false,
+      nodeCount: 1,
+      firstSnapshot: true,
+      sessionId: 'session-1',
+      nodeId: 'c1',
+    }),
+    pendingBranches: async (location: string) => ({
+      root: `/projects/${location}`,
+      pending: [{ branch: 'feature', baseSha: 'abc', nodeId: 'fork:1', timeMs: 1 }],
+      currentBranch: 'main',
+    }),
+    consumeBranches: async (location: string) => ({
+      root: `/projects/${location}`,
+      forks: [
+        {
+          nodeId: 'fork:1',
+          branch: 'feature',
+          parentId: 'c1',
+          baseSha: 'abc',
+          timeMs: 1,
+          message: 'fork',
+          sessionId: 'session-2',
+        },
+      ],
+      currentBranch: 'feature',
+      live: false,
+      liveSessions: [],
+    }),
+    repairProject: async () => ({
+      root: '/projects/eng/demo',
+      sessionId: 'repair-1',
+      started: true,
+    }),
     ...overrides,
   }
   return fake as unknown as TreeRouteTimeline
@@ -137,5 +174,74 @@ describe('tree routes', () => {
     const res = await post(base, '/tree/init', { location: '/home/me' })
     expect(res.status).toBe(400)
     expect(await res.json()).toMatchObject({ ok: false, message: '不能用主目录做项目时间线' })
+  })
+})
+
+describe('tree bootstrap and branch routes', () => {
+  it('returns the bootstrap result', async () => {
+    const base = await harness()
+    const res = await post(base, '/tree/bootstrap', { location: 'eng/demo', title: 'demo' })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      available: true,
+      firstSnapshot: true,
+      nodeCount: 1,
+      sessionId: 'session-1',
+    })
+  })
+
+  it('reports the failing stage and whether the tree exists', async () => {
+    const base = await harness({
+      timeline: timeline({
+        bootstrapProject: async () => {
+          throw new TimelineStageError('snapshot', 'disk full', true)
+        },
+      }),
+    })
+    const res = await post(base, '/tree/bootstrap', { location: 'eng/demo' })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({
+      ok: false,
+      message: 'disk full',
+      stage: 'snapshot',
+      initialized: true,
+    })
+  })
+
+  it('lists pending branch creations', async () => {
+    const base = await harness()
+    const res = await fetch(`${base}/tree/branches/pending?location=eng/demo`)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      currentBranch: 'main',
+      pending: [{ branch: 'feature', nodeId: 'fork:1' }],
+    })
+  })
+
+  it('consumes branch creations and returns the fork conversations', async () => {
+    const base = await harness()
+    const res = await post(base, '/tree/branches/consume', { location: 'eng/demo' })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      currentBranch: 'feature',
+      forks: [{ nodeId: 'fork:1', sessionId: 'session-2' }],
+    })
+  })
+
+  it('starts the repair run and needs stage plus location', async () => {
+    const base = await harness()
+    const res = await post(base, '/tree/repair', {
+      location: 'eng/demo',
+      stage: 'snapshot',
+      message: 'boom',
+    })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ ok: true, sessionId: 'repair-1', started: true })
+
+    const missing = await post(base, '/tree/repair', { location: 'eng/demo' })
+    expect(missing.status).toBe(400)
   })
 })

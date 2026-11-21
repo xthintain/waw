@@ -464,7 +464,18 @@ async function* runAgentInner(
           // deliberately switched the gate off. Said plainly in the result so
           // the model knows why it got nothing, rather than reading silence as
           // a refusal it might retry.
-          if (deps.hitl?.required() === false) {
+          if (params.autoApproveTools) {
+            // The host started this run precisely because nobody is watching.
+            // Answering with the question text would park the run forever.
+            result = {
+              content: [
+                {
+                  type: 'text',
+                  text: 'this run has no human available: decide yourself and continue without asking',
+                },
+              ],
+            }
+          } else if (deps.hitl?.required() === false) {
             result = {
               content: [
                 { type: 'text', text: 'hitl module is off: no human is available to answer' },
@@ -495,9 +506,13 @@ async function* runAgentInner(
           // itself flagged is gated, and with the HITL module off the call is
           // re-issued without asking rather than left refused (see the original
           // note below — that distinction is still load-bearing).
-          const policy: ToolApprovalDecision = runDeps.toolApproval
-            ? runDeps.toolApproval.run({ tool: tc.tool, args: tc.args, callId: tc.callId })
-            : 'detect'
+          // An unattended run (tree repair) approves its own calls; everything
+          // else stays on the configured policy.
+          const policy: ToolApprovalDecision = params.autoApproveTools
+            ? 'allow'
+            : runDeps.toolApproval
+              ? runDeps.toolApproval.run({ tool: tc.tool, args: tc.args, callId: tc.callId })
+              : 'detect'
           const skipPrompt =
             approval !== null &&
             (policy === 'allow' || (policy === 'detect' && runDeps.hitl?.required() === false))

@@ -9,6 +9,7 @@ type SessionsAction = Extract<
   {
     type:
       | 'add-session'
+      | 'attach-session'
       | 'draft'
       | 'rename-session'
       | 'session-model'
@@ -21,6 +22,7 @@ type SessionsAction = Extract<
       | 'delete-session'
       | 'toggle-project-pin'
       | 'rename-project'
+      | 'project-kind'
       | 'toggle-project-archive'
       | 'delete-project'
       | 'hydrate'
@@ -38,6 +40,11 @@ export function reduceSessions(state: AppState, action: SessionsAction): AppStat
         dialog: null,
         palette: false,
       }
+    case 'attach-session': {
+      // Already there (a reload raced the attach): keep the loaded copy.
+      if (state.sessions.some((session) => session.id === action.session.id)) return state
+      return { ...state, sessions: [...state.sessions, action.session] }
+    }
     case 'draft':
       return updateSession(state, action.sessionId, (session) => ({
         ...session,
@@ -127,6 +134,15 @@ export function reduceSessions(state: AppState, action: SessionsAction): AppStat
         projects: state.projects.map((project) =>
           project.id === action.id && project.name !== action.name
             ? { ...project, name: action.name }
+            : project,
+        ),
+      }
+    case 'project-kind':
+      return {
+        ...state,
+        projects: state.projects.map((project) =>
+          project.id === action.id && project.kind !== action.kind
+            ? { ...project, kind: action.kind }
             : project,
         ),
       }

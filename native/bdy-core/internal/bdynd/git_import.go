@@ -35,7 +35,7 @@ func EnsureInitialGitCommit(root string, r Repo) error {
 	if err := gitRun(root, "commit", "--allow-empty", "-m", initialGitCommitMessage); err != nil {
 		return err
 	}
-	return InstallGitPostCommitHook(root, r)
+	return InstallGitHooks(root, r)
 }
 
 type gitRev struct {

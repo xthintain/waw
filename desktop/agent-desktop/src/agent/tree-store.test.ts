@@ -13,7 +13,16 @@ vi.mock('./tui-host-api', () => ({
 }))
 
 import { tuiTreeNodes, tuiTreeSnapshot } from './tui-host-api'
-import { loadTree, snapshotTree, treeRows, treeState } from './tree-store'
+import {
+  closeNodeTree,
+  loadTree,
+  nodeTreeUi,
+  openNodeTree,
+  setNodeTreeLayout,
+  snapshotTree,
+  treeRows,
+  treeState,
+} from './tree-store'
 import type { TuiTimelineNode } from './tui-types'
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -104,6 +113,38 @@ describe('loadTree', () => {
     expect(tuiTreeNodes).not.toHaveBeenCalled()
     expect(treeState('p-default').available).toBe(false)
   })
+
+  it('does not read over a mutation, unless the caller forces it', async () => {
+    // A list requested before a snapshot would land after it and put the
+    // pre-snapshot nodes back on the rail.
+    vi.mocked(tuiTreeNodes).mockClear()
+    const slowSnapshot = deferred<Awaited<ReturnType<typeof tuiTreeSnapshot>>>()
+    vi.mocked(tuiTreeSnapshot).mockReturnValueOnce(slowSnapshot.promise)
+    vi.mocked(tuiTreeNodes).mockResolvedValue({
+      ok: true,
+      available: true,
+      nodes: [node({ id: 'stale' })],
+      checkoutId: 'stale',
+    })
+    const snapshot = snapshotTree('p-busy-read', '/tmp/e', 'session-aaaaaaaa', 'x')
+    await loadTree('p-busy-read', '/tmp/e')
+    expect(tuiTreeNodes).not.toHaveBeenCalled()
+    await loadTree('p-busy-read', '/tmp/e', { force: true })
+    expect(tuiTreeNodes).toHaveBeenCalledTimes(1)
+    slowSnapshot.resolve({ ok: true, available: true })
+    await snapshot
+  })
+})
+
+describe('node tree ui', () => {
+  it('opens one project at a time and keeps the layout across closes', () => {
+    openNodeTree('p-one', 'full')
+    expect(nodeTreeUi()).toEqual({ projectId: 'p-one', layout: 'full' })
+    closeNodeTree()
+    expect(nodeTreeUi()).toEqual({ projectId: null, layout: 'full' })
+    setNodeTreeLayout('panel')
+    expect(nodeTreeUi().layout).toBe('panel')
+  })
 })
 
 describe('snapshotTree', () => {
@@ -121,6 +162,17 @@ describe('snapshotTree', () => {
     expect(reply).toMatchObject({ ok: true, forked: true, sessionId: 'session-aaaaaaaa' })
     expect(treeState('p-snap').checkoutId).toBe('c9')
     expect(treeState('p-snap').busy).toBe(false)
+  })
+
+  it('forwards an explicit parent, so a snapshot forks from an older node', async () => {
+    vi.mocked(tuiTreeSnapshot).mockResolvedValueOnce({ ok: true, available: true })
+    await snapshotTree('p-parent', '/tmp/f', 'session-aaaaaaaa', '分支', 'node-1')
+    expect(tuiTreeSnapshot).toHaveBeenCalledWith({
+      location: '/tmp/f',
+      sessionId: 'session-aaaaaaaa',
+      message: '分支',
+      parentId: 'node-1',
+    })
   })
 
   it('keeps the host message on refusal', async () => {

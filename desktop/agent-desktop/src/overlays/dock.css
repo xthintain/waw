@@ -35,6 +35,11 @@
   color: var(--accent);
 }
 
+/* 工程树项目多的一个「节点」按钮：收窄内边距，260px 侧栏里整行仍放得下。 */
+.dock-nodes {
+  padding-inline: 6px;
+}
+
 /* 收起右栏后到来的条数：只提示，不自动展开。 */
 .dock-badge {
   min-width: 15px;

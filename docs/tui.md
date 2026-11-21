@@ -590,25 +590,46 @@ web 工程树一致。
   统一 503 `{available:false}`，桌面隐藏入口，不弹错误。
 - **路由**（`host/bdy/bdy-routes.ts`，**只接受 loopback**——回溯会改用户文件）：
 
-| 端点                                                         | 用途                                                               |
-| ------------------------------------------------------------ | ------------------------------------------------------------------ |
-| `GET /tree/nodes?location=`                                  | 节点列表 + `checkoutId`（HEAD 指向的节点）                         |
-| `POST /tree/init {location}`                                 | 工程树项目创建：建 `.bdynd/`、git init/导入历史、装 hook、首份备份 |
-| `POST /tree/snapshot {location,sessionId,message,parentId?}` | 存一个节点；**不带 `parentId` 即以当前 HEAD 为父**                 |
-| `POST /tree/restore {location,commitId,projectId?}`          | 文件与对话一起回到该节点                                           |
+| 端点                                                               | 用途                                                              |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| `GET /tree/nodes?location=`                                        | 节点列表 + `checkoutId`（HEAD 指向的节点）                        |
+| `POST /tree/init {location}`                                       | 建 `.bdynd/`、git init/导入历史、装 hook；重复调用是幂等的 resume |
+| `POST /tree/bootstrap {location,projectId?,title?}`                | 打开的自动引导：init → 无 native 节点时建空会话并拍首个快照       |
+| `POST /tree/snapshot {location,sessionId,message,parentId?}`       | 存一个节点；**不带 `parentId` 时按当前分支的 HEAD 选父**          |
+| `POST /tree/restore {location,commitId,projectId?}`                | 文件与对话一起回到该节点                                          |
+| `GET /tree/branches/pending?location=`                             | 未消费的 Git 建分支事件（branch/sha/nodeId/currentBranch），只读  |
+| `POST /tree/branches/consume {location,projectId?}`                | 同步消费建分支事件：追加分叉节点、绑定/新建空会话，返回 forks     |
+| `POST /tree/repair {location,projectId?,stage,message,nodeCount?}` | 起一个标题为「工程树自动修复」的会话，提示词由宿主拼装            |
 
-- **`tree.init` 只由「工程树项目」创建流程调用**（`POST /tree/init`）：普通本地项目仍不碰
-  `tree.init` / `tree.switch`，`tree.snapshot` 自己惰性建 `.bdynd/`。工程树创建会导入已有 Git
-  历史、在 `.git/hooks` 装 post-commit 钩子，并把首份 branch-tip 备份排进网盘待传队列（未登录时
-  留在本地，登录后续传）；重复 init 是 resume，不会二次整备。回溯走
-  `restore.prepare → 写会话 → restore.commit → restore.recover`，与 web 同一套 saga。列表只展示
-  native 节点（git 历史节点被过滤）。
+- **`tree.init` 现在也由自动引导调用**：桌面打开 / 创建项目、或把本地项目切为工程树时走
+  `/tree/bootstrap`——init 幂等（保留 `projectId`、remote 与默认分支，不重写身份），时间线还没有
+  native 节点时建一个持久空会话并拍「工程树初始化 · 首次快照」，`alreadyMounted` 时跳过重新导入。
+  有 run 在跑时返回 `{skipped:'busy'}`，失败响应带 `stage`（resolve/init/list/session/snapshot）
+  供桌面区分「树已建、只差首快照」。工程树创建会导入已有 Git 历史、在 `.git/hooks` 装
+  post-commit 与 reference-transaction 钩子，并把首份 branch-tip 备份排进网盘待传队列（未登录时
+  留在本地，登录后续传）。回溯走 `restore.prepare → 写会话 → restore.commit → restore.recover`，
+  与 web 同一套 saga。列表只展示 native 节点（git 历史节点被过滤）。
+- **快照父节点按分支选**：无显式 `parentId` 时依次尝试当前分支 ref → 沿 `git rev-list HEAD` 找
+  最近 native 锚点 → commit 的父节点；在 Git 分支上快照不会挂回 main 或另一个分叉。
 - **一个节点一份对话**：快照把会话 blob 写进节点，同时在 `<configDir>/tree-sessions.json` 记
   `root|commitId → sessionId`（侧文件权威，blob 可能来自网页端）。回溯打开该节点自己的会话；
   节点没有对话（或 blob 是 web 形状）时开一个**空会话**，绝不借用别的节点；会话标题沿用原会话名，
   没有则回落节点信息。
 - **分叉**：在旧节点上继续对话后再快照，因为父节点是 HEAD，就会自动分叉（`forked:true`，新分支
-  `branch-from-<node>`）；侧栏按父链缩进，最深 3 级。
+  `branch-from-<node>`）；侧栏按父链缩进，最深 3 级。节点同样接受显式 `parentId`，桌面节点树页面
+  的「从此节点分叉」就靠它，不必先回溯。
+- **Git 建分支 = 自动分叉节点**：`reference-transaction` 钩子只把 `refs/heads/*` 的新建事件写进
+  `.bdynd/git-branches.tsv`（全程 `|| true`，不阻塞 git）；下次 `snapshot` / `branches.pending` /
+  `branches.consume` 时同步消费——节点 id 由 `branch + base sha` 决定（重复消费幂等），父节点是
+  该 sha 对应的 native 节点（或沿历史回溯到的最近锚点），文件清单取分支点那个 commit，消息
+  「Git 分支 X 从 <base8> 分叉」，只给该分支建 ref，**不动工作区、不 checkout、不 reset**。节点带
+  `gitSha` 与 `forkedFrom`，桌面据此画分支 lane。桌面在 run 结束后防抖消费，面板显示「正在初始化
+  分支节点…」，节点与空会话建好后自动进入该节点的对话；有 run 在跑时等它结束再进，用户切走项目
+  则只留角标。
+- **失败自愈**：`/tree/repair` 复用/创建一个「工程树自动修复」会话，提示词由宿主写死（只读写项目
+  根；禁止 `git reset --hard` / `git clean -fd` / `rm -rf` / 删 `.bdynd`；改动前备份到
+  `.bdynd/repair-backup/<ts>/`），该 run 带 `autoApproveTools`（**只由宿主内部设置**，不读通用
+  `/run` 的 body，避免任何本机客户端借一个布尔值绕过审批）；桌面最多重试 2 次，用尽后安静降级。
 - **并发与配额**：对话 blob 上限 8 MiB（16 MiB 整帧留给外层 JSON，超限提示先 `/compact`）；同一
   root 同时只允许一个回溯；该 root 下有会话在跑、或网页端留着 `agent-restore-saga.json` 时 409。
 - **崩溃恢复**：`.bdynd/tui-restore-saga.json` 记 `prepared → conversation_committed →

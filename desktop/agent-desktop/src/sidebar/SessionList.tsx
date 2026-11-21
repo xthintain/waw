@@ -7,6 +7,8 @@ import {
   tuiPatchSessionMeta,
   tuiUpsertProject,
 } from '../agent/tui-host-api'
+import { bootstrapProject } from '../agent/tree-bootstrap'
+import { openNodeTreeWithBranches } from '../agent/tree-branch'
 import { emptySession } from '../fixtures'
 import { confirmRequest, promptRequest } from '../lib/dialog-request'
 import { getLlmHub } from '../llm/store'
@@ -176,6 +178,26 @@ export function SessionList() {
                       pinned={project.pinned}
                       archived={project.archived}
                       onNewChat={() => newChatInProject(project.id)}
+                      onConvertTree={
+                        project.kind === 'local' && project.location.trim()
+                          ? async () => {
+                              if (
+                                !(await confirmRequest({
+                                  title: '转为工程树',
+                                  body: `会在「${project.name}」里初始化 .bdynd、挂载 Git 历史并拍摄第一个快照。失败时交给默认模型自动修复，不打断你。`,
+                                  confirmLabel: '转为工程树',
+                                }))
+                              )
+                                return
+                              void bootstrapProject(project, 'switch')
+                            }
+                          : undefined
+                      }
+                      onNodeTree={
+                        project.kind === 'tree'
+                          ? () => openNodeTreeWithBranches(project.id)
+                          : undefined
+                      }
                       onRename={async () => {
                         const next = (
                           await promptRequest({

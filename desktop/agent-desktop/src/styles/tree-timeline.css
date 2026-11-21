@@ -100,6 +100,44 @@
   background: var(--surface-muted);
 }
 
+/* 节点树按钮：面板正开着时留着底色，别的项目打开时不亮。 */
+.tree-nodes-btn[aria-pressed='true'] {
+  background: var(--surface-muted);
+  color: var(--accent);
+}
+
+/* Git 分支进度 chip：短标签 + 小转点，完整说明在 title 里。 */
+.tree-branch-chip {
+  display: inline-flex;
+  flex: none;
+  max-width: 7.5em;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 10px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.tree-branch-spin {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: tree-pulse 1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-branch-spin {
+    animation: none;
+  }
+}
+
 .tree-body {
   padding: 2px 0 2px 4px;
 }

@@ -7,6 +7,10 @@ type ItemActionsProps = {
   onDelete: () => void
   /** 项目工作区：新增对话（会话行不传） */
   onNewChat?: () => void
+  /** 本地项目：转为工程树（`.bdynd` + Git + 首快照） */
+  onConvertTree?: () => void
+  /** 工程树项目：打开节点树页面 */
+  onNodeTree?: () => void
 }
 
 export function ItemActions({
@@ -17,12 +21,36 @@ export function ItemActions({
   onArchive,
   onDelete,
   onNewChat,
+  onConvertTree,
+  onNodeTree,
 }: ItemActionsProps) {
   return (
     <span
       className={onNewChat ? 'item-acts with-new' : 'item-acts'}
       onClick={(event) => event.stopPropagation()}
     >
+      {onConvertTree ? (
+        <button
+          type="button"
+          className="tree-convert"
+          title="转为工程树：初始化 .bdynd、Git 历史与首个快照"
+          aria-label="转为工程树"
+          onClick={onConvertTree}
+        >
+          <TreeIcon />
+        </button>
+      ) : null}
+      {onNodeTree ? (
+        <button
+          type="button"
+          className="node-tree"
+          title="节点树"
+          aria-label="节点树"
+          onClick={onNodeTree}
+        >
+          <TreeIcon />
+        </button>
+      ) : null}
       {onNewChat ? (
         <button
           type="button"
@@ -75,6 +103,27 @@ function NewChatIcon() {
     >
       <path d="M3.2 11.2 3.2 4.2A1.4 1.4 0 0 1 4.6 2.8h6.8A1.4 1.4 0 0 1 12.8 4.2v4.4A1.4 1.4 0 0 1 11.4 10H6.2z" />
       <path d="M8 5.2v3.6M6.2 7h3.6" />
+    </svg>
+  )
+}
+
+/** A branch with a node on it: the engineering tree's own mark. */
+function TreeIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+    >
+      <circle cx="4.4" cy="3.6" r="1.5" />
+      <circle cx="4.4" cy="12.4" r="1.5" />
+      <circle cx="11.6" cy="8" r="1.5" />
+      <path d="M4.4 5.1v5.8" />
+      <path d="M5.9 8h4.2" />
     </svg>
   )
 }

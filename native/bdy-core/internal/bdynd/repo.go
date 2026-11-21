@@ -7,20 +7,40 @@ import (
 	"path/filepath"
 )
 
+// Init prepares (or re-opens) a repository. It is idempotent on purpose: the
+// desktop bootstraps every project open, so a repeated Init must never unbind
+// a netdisk project, rename its default branch, or drop a custom remote.
 func Init(root string, opts InitOptions) (Repo, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return Repo{}, err
 	}
+	r := Repo{Root: abs, Dir: filepath.Join(abs, DirName)}
 	cfg := Config{DefaultBranch: DefaultBranch, Remotes: map[string]string{}}
+	if data, readErr := os.ReadFile(r.ConfigPath()); readErr == nil {
+		// Keep every identity field the existing config carries.
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			return Repo{}, err
+		}
+	} else if !errors.Is(readErr, os.ErrNotExist) {
+		return Repo{}, readErr
+	}
+	if cfg.DefaultBranch == "" {
+		cfg.DefaultBranch = DefaultBranch
+	}
+	if cfg.Remotes == nil {
+		cfg.Remotes = map[string]string{}
+	}
 	if opts.RemoteRoot != "" {
 		name := opts.RemoteName
 		if name == "" {
 			name = DefaultRemote
 		}
-		cfg.Remotes[name] = opts.RemoteRoot
+		if _, bound := cfg.Remotes[name]; !bound {
+			cfg.Remotes[name] = opts.RemoteRoot
+		}
 	}
-	r := Repo{Root: abs, Dir: filepath.Join(abs, DirName), Config: cfg}
+	r.Config = cfg
 	dirs := []string{
 		filepath.Join(r.Dir, "refs", "heads"),
 		filepath.Join(r.Dir, "refs", "tags"),
@@ -36,7 +56,7 @@ func Init(root string, opts InitOptions) (Repo, error) {
 			return Repo{}, err
 		}
 	}
-	if err := writeJSON(r.ConfigPath(), cfg); err != nil {
+	if err := SaveConfig(r, cfg); err != nil {
 		return Repo{}, err
 	}
 	if err := writeFileIfMissing(r.HeadPath(), []byte("ref: refs/heads/main\n")); err != nil {
@@ -45,7 +65,7 @@ func Init(root string, opts InitOptions) (Repo, error) {
 	if err := writeFileIfMissing(filepath.Join(r.Dir, "refs", "heads", "main"), nil); err != nil {
 		return Repo{}, err
 	}
-	if err := InstallGitPostCommitHook(abs, r); err != nil {
+	if err := InstallGitHooks(abs, r); err != nil {
 		return Repo{}, err
 	}
 	return r, nil

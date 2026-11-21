@@ -26,6 +26,28 @@
   padding-left: 26px;
 }
 
+/* 节点树副面板占最后一列。面板是 .standard / .focus-body 的最后一个直接子项，
+   所以列数只在这里按「侧栏是否存在 / 是否折叠」追加；聊天列用 minmax(0,1fr)
+   继续可压缩，面板本身限宽，960 宽窗口下聊天仍可用。规则放在上面几条之后，
+   用属性选择器取得足够特异度，覆盖折叠与插件隐藏侧栏的单列规则。 */
+.standard[data-nodetree='panel']:has(> .nav) {
+  grid-template-columns: var(--sidebar-w, 260px) auto minmax(0, 1fr) clamp(320px, 32vw, 480px);
+}
+
+.standard[data-nodetree='panel'][data-sidebar='collapsed'],
+.standard[data-nodetree='panel']:not(:has(> .nav)) {
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 32vw, 480px);
+}
+
+.focus-body[data-nodetree='panel']:has(> .stage) {
+  grid-template-columns: clamp(272px, 18vw, 320px) minmax(0, 1fr) clamp(320px, 30vw, 460px);
+}
+
+/* 专注模式下插件隐藏了主画面时，别让聊天挤进面板那一列。 */
+.focus-body[data-nodetree='panel']:not(:has(> .stage)) {
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 30vw, 460px);
+}
+
 /* 列分隔条：6px 命中区，静止时透明，悬停/拖动时露出 accent 细线。 */
 .column-resizer {
   position: relative;

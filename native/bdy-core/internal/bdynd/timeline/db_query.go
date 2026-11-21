@@ -110,6 +110,30 @@ func (db *DB) NodeByGitSHA(sha string) (NodeMeta, error) {
 	return n, err
 }
 
+// NativeNodeByGitSHA returns the engineering-tree node anchored to a Git
+// commit. Several nodes may share one Git SHA (a Git pointer node plus native
+// snapshots taken at that commit); only native rows are returned here. Legacy
+// rows predate the kind column and carry an empty kind, so they match too.
+func (db *DB) NativeNodeByGitSHA(sha string) (NodeMeta, error) {
+	row := db.sql.QueryRow(`SELECT node_id, parent_id, branch, seq, message, author, timestamp_ms, git_sha, git_parent_sha, manifest_oid, format_version, kind FROM nodes WHERE git_sha=? AND kind <> ? ORDER BY timestamp_ms DESC LIMIT 1`, sha, NodeKindGitCommit)
+	n, err := scanNode(row)
+	if err == sql.ErrNoRows {
+		return NodeMeta{}, nil
+	}
+	return n, err
+}
+
+// GitNodeByGitSHA returns the Git pointer node for a commit, ignoring native
+// snapshots anchored to the same SHA.
+func (db *DB) GitNodeByGitSHA(sha string) (NodeMeta, error) {
+	row := db.sql.QueryRow(`SELECT node_id, parent_id, branch, seq, message, author, timestamp_ms, git_sha, git_parent_sha, manifest_oid, format_version, kind FROM nodes WHERE git_sha=? AND kind = ? LIMIT 1`, sha, NodeKindGitCommit)
+	n, err := scanNode(row)
+	if err == sql.ErrNoRows {
+		return NodeMeta{}, nil
+	}
+	return n, err
+}
+
 // RefEntry is one row of the local refs table.
 type RefEntry struct {
 	Name        string

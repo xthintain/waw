@@ -104,6 +104,25 @@ func LatestNativeNode(nodes []NodeMeta) *NodeMeta {
 	return LatestNode(filtered)
 }
 
+// LatestNativeNodeOnBranch returns the newest native snapshot recorded on one
+// branch, or nil when that branch has none. Git pointer nodes do not count.
+func (s *Store) LatestNativeNodeOnBranch(branch string) (*NodeMeta, error) {
+	if branch == "" {
+		return nil, nil
+	}
+	nodes, err := s.ListAllNodes()
+	if err != nil {
+		return nil, err
+	}
+	filtered := make([]NodeMeta, 0, len(nodes))
+	for _, n := range nodes {
+		if n.IsNative() && n.Branch == branch {
+			filtered = append(filtered, n)
+		}
+	}
+	return LatestNode(filtered), nil
+}
+
 // MustFork reports whether a native snapshot whose parent is `parent` must open
 // a new branch. Git pointer parents never fork. Native parents fork when they
 // are not the latest native node.

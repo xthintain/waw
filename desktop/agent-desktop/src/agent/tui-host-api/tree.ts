@@ -1,5 +1,7 @@
 // TUI host API — project timeline (`/tree/*`) and netdisk sync.
 import type {
+  TuiBranchesConsumed,
+  TuiBranchesPending,
   TuiNetdiskBindReply,
   TuiNetdiskDevice,
   TuiNetdiskFlush,
@@ -10,7 +12,9 @@ import type {
   TuiTimelineList,
   TuiTimelineRestore,
   TuiTimelineSnapshot,
+  TuiTreeBootstrap,
   TuiTreeInit,
+  TuiTreeRepair,
   TuiVerifyReport,
 } from '../tui-types'
 import { getTuiHostBase, post } from '../tui-host-transport'
@@ -42,6 +46,8 @@ export async function tuiTreeSnapshot(body: {
   location: string
   sessionId: string
   message: string
+  /** Snapshot from this node instead of HEAD; the host forks when needed. */
+  parentId?: string
 }): Promise<TuiTimelineSnapshot> {
   return post<TuiTimelineSnapshot>('/tree/snapshot', body)
 }
@@ -61,6 +67,69 @@ export async function tuiTreeRestore(body: {
  */
 export async function tuiTreeInit(body: { location: string }): Promise<TuiTreeInit> {
   return post<TuiTreeInit>('/tree/init', body, { timeoutMs: 11 * 60_000 })
+}
+
+/**
+ * Mount the tree AND take the first snapshot when the timeline is empty.
+ *
+ * Same budget as `tree.init`: the first call may import Git history, and the
+ * snapshot itself walks the working tree. `skipped:'busy'` is a normal answer
+ * while a turn is running.
+ */
+export async function tuiTreeBootstrap(body: {
+  location: string
+  projectId?: string
+  title?: string
+}): Promise<TuiTreeBootstrap> {
+  return post<TuiTreeBootstrap>('/tree/bootstrap', body, { timeoutMs: 11 * 60_000 })
+}
+
+/** Branch creations the hook recorded but the timeline does not show yet. */
+export async function tuiTreePendingBranches(location: string): Promise<TuiBranchesPending> {
+  try {
+    const res = await fetch(
+      `${base()}/tree/branches/pending?location=${encodeURIComponent(location)}`,
+      { cache: 'no-store' },
+    )
+    const data = (await res.json().catch(() => ({}))) as Partial<TuiBranchesPending>
+    return {
+      ...data,
+      ok: data.ok ?? res.ok,
+      available: data.available ?? true,
+      pending: Array.isArray(data.pending) ? data.pending : [],
+    }
+  } catch {
+    return { ok: false, available: false, pending: [], message: '宿主未连接' }
+  }
+}
+
+/**
+ * Turn pending branch creations into fork nodes plus their conversations.
+ *
+ * Resolves only after bdy-core appended the nodes (the child serialises its
+ * RPCs), so the caller can navigate to the fork as soon as this settles.
+ */
+export async function tuiTreeConsumeBranches(body: {
+  location: string
+  projectId?: string
+}): Promise<TuiBranchesConsumed> {
+  return post<TuiBranchesConsumed>('/tree/branches/consume', body, { timeoutMs: 11 * 60_000 })
+}
+
+/**
+ * Start the unattended repair conversation for a failed bootstrap.
+ *
+ * Only `started:false` is routine (an earlier attempt is still running); the
+ * desktop then waits for that run's end instead of stacking attempts.
+ */
+export async function tuiTreeRepair(body: {
+  location: string
+  projectId?: string
+  stage: string
+  message: string
+  nodeCount?: number
+}): Promise<TuiTreeRepair> {
+  return post<TuiTreeRepair>('/tree/repair', body)
 }
 
 /**

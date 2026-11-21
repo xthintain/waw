@@ -39,7 +39,7 @@ import {
 import { bindNode, bindingFor } from './bdy-bindings.js'
 import { readSaga, writeSaga } from './bdy-saga.js'
 import type { BdyService, BdySnapshot } from './bdy-service.js'
-import { TimelineConflict, TimelineService } from './bdy-timeline.js'
+import { TimelineConflict, TimelineService, TimelineStageError } from './bdy-timeline.js'
 
 const SESSION = 'session-aaaaaaaa'
 const OTHER_SESSION = 'session-bbbbbbbb'
@@ -87,6 +87,15 @@ function fakeService(
     prepared?: Record<string, unknown>
     snapshotImpl?: (input: SnapshotInput) => Promise<BdySnapshot>
     commitError?: Error
+    initImpl?: () => Promise<{
+      dir: string
+      origin?: string
+      backupOnce?: boolean
+      imported?: number
+      alreadyMounted?: boolean
+    }>
+    branchPending?: Awaited<ReturnType<BdyService['branchPending']>>
+    branchForks?: Awaited<ReturnType<BdyService['branchConsume']>>['forks']
   } = {},
 ): {
   service: BdyService
@@ -123,7 +132,14 @@ function fakeService(
     checkout: async () => 'c1',
     init: async (root: string) => {
       calls.push('init')
+      if (overrides.initImpl) return overrides.initImpl()
       return { dir: join(root, '.bdynd'), origin: 'fresh_init', backupOnce: true, imported: 0 }
+    },
+    branchPending: async () => overrides.branchPending ?? { pending: [], currentBranch: 'main' },
+    branchConsume: async () => {
+      calls.push('consume')
+      const forks = overrides.branchForks ?? []
+      return { forks, consumed: forks.length, currentBranch: 'main' }
     },
     snapshot: async (input: SnapshotInput) => {
       calls.push('snapshot')
@@ -438,5 +454,238 @@ describe('TimelineService.recoverPending', () => {
 
     await timeline.recoverPending()
     expect(recovered).toEqual([treeRoot])
+  })
+})
+
+describe('TimelineService.bootstrapProject', () => {
+  it('mounts the tree and takes the first snapshot when the timeline is empty', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const { feed, files } = fakeFeed()
+    const { service, calls, snapshots } = fakeService({ nodes: [] })
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    const result = await timeline.bootstrapProject({ location: root, title: 'demo' })
+
+    expect(result.initialized).toBe(true)
+    expect(result.firstSnapshot).toBe(true)
+    expect(result.nodeCount).toBe(1)
+    expect(result.sessionId).toBeTruthy()
+    expect(calls).toEqual(['recover', 'init', 'snapshot'])
+    expect(snapshots[0]?.message).toBe('工程树初始化 · 首次快照')
+    const session = files.get(result.sessionId ?? '')
+    expect(session?.meta.workspaceRoot).toBe(root)
+    expect(session?.meta.title).toBe('demo')
+    expect(session?.messages).toEqual([])
+    expect(await bindingFor(configDir, root, 'c-new')).toBe(result.sessionId)
+  })
+
+  it('only mounts when the timeline already has a node', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const { feed } = fakeFeed()
+    const { service, calls } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    const result = await timeline.bootstrapProject({ location: root })
+
+    expect(result.firstSnapshot).toBe(false)
+    expect(result.nodeCount).toBe(1)
+    expect(result.sessionId).toBeUndefined()
+    expect(calls).toEqual(['recover', 'init'])
+  })
+
+  it('touches nothing while a run is writing in the project', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const { feed } = fakeFeed({
+      sessions: (async () => [
+        { id: 'live-1', workspaceRoot: root, title: 'busy' },
+      ]) as unknown as Feed['sessions'],
+      runState: (async () => ({ live: true, status: 'running' })) as unknown as Feed['runState'],
+    })
+    const { service, calls } = fakeService({ nodes: [] })
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    const result = await timeline.bootstrapProject({ location: root })
+
+    expect(result.skipped).toBe('busy')
+    expect(result.firstSnapshot).toBe(false)
+    expect(calls).not.toContain('init')
+    expect(calls).not.toContain('snapshot')
+  })
+
+  it('reports the failing stage and removes the provisional session', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const { feed } = fakeFeed()
+    const { service } = fakeService({
+      nodes: [],
+      snapshotImpl: async () => {
+        throw new Error('disk full')
+      },
+    })
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    const error = await timeline.bootstrapProject({ location: root }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(TimelineStageError)
+    expect(error).toMatchObject({ stage: 'snapshot', initialized: true, message: 'disk full' })
+  })
+})
+
+describe('TimelineService.consumeBranches', () => {
+  it('creates one empty conversation per fork and binds it', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const { feed, files } = fakeFeed({ sessions: (async () => []) as unknown as Feed['sessions'] })
+    const { service } = fakeService({
+      branchForks: [
+        {
+          commitId: 'fork:1',
+          parentId: 'c1',
+          branch: 'feature',
+          seq: 1,
+          message: 'Git 分支 feature 从 main 分叉',
+          timeMs: 100,
+          gitSha: 'abcdef0123456789',
+          kind: 'native',
+        },
+      ],
+    })
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    const result = await timeline.consumeBranches(root)
+
+    expect(result.forks).toHaveLength(1)
+    const fork = result.forks[0]!
+    expect(fork.parentId).toBe('c1')
+    expect(fork.baseSha).toBe('abcdef0123456789')
+    expect(result.live).toBe(false)
+    expect(files.get(fork.sessionId)?.meta.title).toBe('分支 feature · abcdef01')
+    expect(files.get(fork.sessionId)?.meta.workspaceRoot).toBe(root)
+    expect(await bindingFor(configDir, root, 'fork:1')).toBe(fork.sessionId)
+  })
+
+  it('keeps an existing binding instead of opening a second conversation', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    await bindNode(configDir, root, 'fork:1', 'bound-session')
+    const { feed } = fakeFeed({ sessions: (async () => []) as unknown as Feed['sessions'] })
+    const { service } = fakeService({
+      branchForks: [
+        {
+          commitId: 'fork:1',
+          parentId: 'c1',
+          branch: 'feature',
+          seq: 1,
+          message: 'fork',
+          timeMs: 1,
+          gitSha: 'abcdef0123456789',
+          kind: 'native',
+        },
+      ],
+    })
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    const result = await timeline.consumeBranches(root)
+
+    expect(result.forks[0]?.sessionId).toBe('bound-session')
+  })
+})
+
+describe('TimelineService.repairProject', () => {
+  it('starts the repair run with tools auto-approved and a host-written prompt', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const run = vi.fn()
+    const { feed, files } = fakeFeed({
+      run,
+      sessions: (async () => []) as unknown as Feed['sessions'],
+      hasSession: (() => false) as unknown as Feed['hasSession'],
+      session: (async () => null) as unknown as Feed['session'],
+      isRunning: (() => false) as unknown as Feed['isRunning'],
+    })
+    const { service } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    const result = await timeline.repairProject({
+      location: root,
+      stage: 'snapshot',
+      message: 'disk full',
+      nodeCount: 2,
+    })
+
+    expect(result.started).toBe(true)
+    expect(files.get(result.sessionId)?.meta.title).toBe('工程树自动修复')
+    expect(run).toHaveBeenCalledTimes(1)
+    const [prompt, options] = run.mock.calls[0] ?? []
+    expect(options).toMatchObject({
+      sessionId: result.sessionId,
+      autoApproveTools: true,
+      displayPrompt: '工程树自动修复',
+    })
+    expect(String(prompt)).toContain(root)
+    expect(String(prompt)).toContain('snapshot')
+    expect(String(prompt)).toContain('disk full')
+  })
+
+  it('does not start a second run while the repair conversation is live', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const run = vi.fn()
+    const { feed } = fakeFeed({
+      run,
+      sessions: (async () => [
+        { id: 'repair-1', title: '工程树自动修复', workspaceRoot: root },
+      ]) as unknown as Feed['sessions'],
+      isRunning: (() => true) as unknown as Feed['isRunning'],
+    })
+    const { service } = fakeService()
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    const result = await timeline.repairProject({ location: root, stage: 'init', message: 'x' })
+
+    expect(result).toMatchObject({ sessionId: 'repair-1', started: false })
+    expect(run).not.toHaveBeenCalled()
+  })
+})
+
+describe('TimelineService.list node metadata', () => {
+  it('exposes the Git anchor and marks a node whose parent is on another branch', async () => {
+    const configDir = await tempRoot()
+    const root = await tempRoot()
+    const { feed } = fakeFeed()
+    const { service } = fakeService({
+      nodes: [
+        {
+          commitId: 'c1',
+          branch: 'main',
+          seq: 1,
+          message: 'main work',
+          timeMs: 1,
+          manifestOid: 'm1',
+          gitSha: 'aaaa1111',
+          kind: 'native',
+        },
+        {
+          commitId: 'fork:1',
+          parentId: 'c1',
+          branch: 'feature',
+          seq: 1,
+          message: 'Git 分支 feature 从 main 分叉',
+          timeMs: 2,
+          manifestOid: 'm2',
+          gitSha: 'aaaa1111',
+          kind: 'native',
+        },
+      ],
+    })
+    const timeline = new TimelineService({ configDir, feed, service, defaultRoot: root })
+
+    const list = await timeline.list(root)
+
+    expect(list.nodes[0]?.gitSha).toBe('aaaa1111')
+    expect(list.nodes[0]?.forkedFrom).toBeUndefined()
+    expect(list.nodes[1]?.forkedFrom).toEqual({ id: 'c1', branch: 'main' })
   })
 })

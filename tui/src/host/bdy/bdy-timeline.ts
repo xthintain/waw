@@ -45,6 +45,10 @@ export type TimelineNode = {
   restorable: boolean
   /** The conversation this node owns, when one has been bound to it. */
   sessionId: string | null
+  /** The real Git commit this node was taken at, when the worktree was clean. */
+  gitSha?: string
+  /** Parent node on a DIFFERENT branch: this node starts a line of its own. */
+  forkedFrom?: { id: string; branch: string }
 }
 
 export type TimelineList = {
@@ -54,6 +58,62 @@ export type TimelineList = {
   checkoutId: string
   /** Cleared once a host has adopted this root; the journal is resolved by then. */
   recovered: 'none' | 'finalized' | 'rolled_back'
+}
+
+/** What `bootstrap` did for one project. */
+export type TimelineBootstrap = {
+  root: string
+  /** `.bdynd` exists and its mount completed (or was already complete). */
+  initialized: boolean
+  alreadyMounted: boolean
+  origin?: string
+  imported?: number
+  /** Native nodes on the timeline after bootstrap (first snapshot included). */
+  nodeCount: number
+  /** This run took the first snapshot (the timeline had no native node). */
+  firstSnapshot: boolean
+  nodeId?: string
+  sessionId?: string
+  /** A run was writing in this project: nothing was touched, ask again later. */
+  skipped?: 'busy'
+}
+
+/** A branch creation that now has a timeline node and a conversation. */
+export type TimelineFork = {
+  nodeId: string
+  branch: string
+  parentId: string | null
+  baseSha: string
+  timeMs: number
+  message: string
+  sessionId: string
+}
+
+export type TimelineBranchesPending = {
+  root: string
+  pending: { branch: string; baseSha: string; nodeId: string; timeMs: number }[]
+  currentBranch: string
+}
+
+export type TimelineBranchesConsumed = {
+  root: string
+  forks: TimelineFork[]
+  currentBranch: string
+  /** Some conversation in this project is still running. */
+  live: boolean
+  liveSessions: string[]
+}
+
+/** A bootstrap stage failure, so the desktop can tell "tree exists, no snapshot". */
+export class TimelineStageError extends Error {
+  constructor(
+    readonly stage: 'resolve' | 'init' | 'list' | 'session' | 'snapshot',
+    message: string,
+    readonly initialized: boolean,
+  ) {
+    super(message)
+    this.name = 'TimelineStageError'
+  }
 }
 
 export type TimelineSnapshotResult = BdySnapshot & { sessionId: string }
@@ -83,8 +143,57 @@ export class TimelineConflict extends Error {}
 /** One restore per root at a time: two would interleave file swaps. */
 const restoring = new Set<string>()
 
+/** One bootstrap per root: it may `git init` and commit. */
+const bootstrapping = new Set<string>()
+
+/** Concurrent branch consumption shares one call (the child serialises anyway). */
+const consuming = new Map<string, Promise<TimelineBranchesConsumed>>()
+
+/** Title that identifies the unattended repair conversation for a project. */
+const REPAIR_TITLE = '工程树自动修复'
+
 function samePath(a: string, b: string): boolean {
   return resolve(a) === resolve(b)
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** A short, readable id for a fork's session title. */
+function shortRef(id: string): string {
+  const tail = id.includes(':') ? id.slice(id.lastIndexOf(':') + 1) : id
+  return tail.slice(0, 8) || 'fork'
+}
+
+/**
+ * The repair prompt. Deliberately assembled from typed fields only, never from
+ * free text a client supplied: the model must not be told to do anything this
+ * function does not say, and the run approves its own tool calls.
+ */
+function repairPrompt(
+  root: string,
+  input: { stage: string; message: string; nodeCount?: number },
+): string {
+  const stage = input.stage.trim().slice(0, 40) || 'unknown'
+  const message = input.message.trim().slice(0, 800) || '（无错误信息）'
+  return [
+    `工程树初始化在第 ${stage} 步失败了，请先只读诊断，再修复到「重新执行初始化可以成功」。`,
+    '',
+    `项目根：${root}`,
+    `失败阶段：${stage}`,
+    `错误：${message}`,
+    `已有时间线节点：${input.nodeCount ?? 0}`,
+    '',
+    '约束（必须遵守）：',
+    '- 只允许读写这个项目根目录内的文件。',
+    '- 禁止 `git reset --hard`、`git clean -fd`、`rm -rf`，禁止删除 `.bdynd/` 或用户文件。',
+    '- 需要替换任何文件前，先把原文件备份到 `.bdynd/repair-backup/<时间戳>/`。',
+    '- 不要 commit、不要切换分支、不要创建时间线快照；初始化由宿主重新执行。',
+    '- 无法安全修复时说明原因并停止，不要冒险。',
+    '',
+    '完成后用一两句话说明原因和做了什么。',
+  ].join('\n')
 }
 
 function kindOf(node: BdyNode): 'native' | 'git' {
@@ -121,6 +230,219 @@ export class TimelineService {
     return { ...result, root }
   }
 
+  /**
+   * Auto-initialise the engineering tree for a project.
+   *
+   * The desktop calls this when a project is opened/created or switched to
+   * node-tree mode. It is deliberately idempotent: `tree.init` keeps the
+   * netdisk identity and skips a completed mount, and the first snapshot is
+   * taken only when the timeline has no native node yet ("仅首次初始化").
+   *
+   * A live run in the project means nothing is touched: init runs `git init`
+   * and a commit, which must not race a turn's tool writes.
+   */
+  async bootstrapProject(input: {
+    location: string
+    projectId?: string
+    title?: string
+  }): Promise<TimelineBootstrap> {
+    let root: string
+    try {
+      root = await this.rootOf(input.location)
+      this.assertUsable(root)
+      await this.recover(root)
+      await this.assertRestoreTarget(root, input.projectId)
+    } catch (error) {
+      throw new TimelineStageError('resolve', messageOf(error), false)
+    }
+    if (bootstrapping.has(root)) throw new TimelineConflict('这个项目正在初始化工程树')
+    bootstrapping.add(root)
+    try {
+      if ((await this.liveSessionsFor(root)).length > 0) {
+        return {
+          root,
+          initialized: false,
+          alreadyMounted: false,
+          nodeCount: 0,
+          firstSnapshot: false,
+          skipped: 'busy',
+        }
+      }
+
+      let init: BdyTreeInit
+      try {
+        init = await this.deps.service.init(root)
+      } catch (error) {
+        throw new TimelineStageError('init', messageOf(error), false)
+      }
+      const mounted = {
+        alreadyMounted: Boolean(init.alreadyMounted),
+        ...(init.origin ? { origin: init.origin } : {}),
+        ...(typeof init.imported === 'number' ? { imported: init.imported } : {}),
+      }
+
+      let nodes: BdyNode[]
+      try {
+        nodes = await this.deps.service.listNodes(root)
+      } catch (error) {
+        throw new TimelineStageError('list', messageOf(error), true)
+      }
+      const nodeCount = nodes.filter((node) => kindOf(node) === 'native').length
+      if (nodeCount > 0) {
+        return { root, initialized: true, ...mounted, nodeCount, firstSnapshot: false }
+      }
+      if ((await this.liveSessionsFor(root)).length > 0) {
+        return {
+          root,
+          initialized: true,
+          ...mounted,
+          nodeCount,
+          firstSnapshot: false,
+          skipped: 'busy',
+        }
+      }
+
+      let sessionId: string
+      try {
+        sessionId = await this.createEmptySession(
+          root,
+          input.title?.trim() || '工程树初始化',
+          input.projectId,
+        )
+      } catch (error) {
+        throw new TimelineStageError('session', messageOf(error), true)
+      }
+      try {
+        const node = await this.snapshot({
+          location: input.location,
+          sessionId,
+          message: '工程树初始化 · 首次快照',
+        })
+        return {
+          root,
+          initialized: true,
+          ...mounted,
+          nodeCount: nodeCount + 1,
+          firstSnapshot: true,
+          nodeId: node.commitId,
+          sessionId,
+        }
+      } catch (error) {
+        await deleteSessionFile(this.deps.configDir, sessionId).catch(() => undefined)
+        throw new TimelineStageError('snapshot', messageOf(error), true)
+      }
+    } finally {
+      bootstrapping.delete(root)
+    }
+  }
+
+  /** Branch creations the Git hook recorded but the timeline does not show yet. */
+  async pendingBranches(location: string): Promise<TimelineBranchesPending> {
+    const root = await this.rootOf(location)
+    this.assertUsable(root)
+    const result = await this.deps.service.branchPending(root)
+    return {
+      root,
+      pending: result.pending.map((item) => ({
+        branch: item.branch,
+        baseSha: item.baseSha,
+        nodeId: item.nodeId,
+        timeMs: item.timeMs ?? 0,
+      })),
+      currentBranch: result.currentBranch,
+    }
+  }
+
+  /**
+   * Turn pending branch creations into fork nodes plus their conversations.
+   *
+   * The reply is sent only after bdy-core has appended the nodes AND the
+   * sessions exist, which is what the desktop's "blocking, then enter the fork"
+   * flow relies on. Concurrent callers share one call: the child serialises
+   * anyway, and the second one would otherwise re-do the session lookups.
+   */
+  async consumeBranches(location: string, projectId?: string): Promise<TimelineBranchesConsumed> {
+    const root = await this.rootOf(location)
+    this.assertUsable(root)
+    const existing = consuming.get(root)
+    if (existing) return existing
+    const run = this.consumeBranchesNow(root, projectId).finally(() => consuming.delete(root))
+    consuming.set(root, run)
+    return run
+  }
+
+  private async consumeBranchesNow(
+    root: string,
+    projectId?: string,
+  ): Promise<TimelineBranchesConsumed> {
+    const result = await this.deps.service.branchConsume(root)
+    const forks: TimelineFork[] = []
+    for (const node of result.forks) {
+      let sessionId = await bindingFor(this.deps.configDir, root, node.commitId)
+      if (!sessionId) {
+        sessionId = await this.createEmptySession(
+          root,
+          `分支 ${node.branch} · ${shortRef(node.gitSha || node.commitId)}`,
+          projectId,
+        )
+        await bindNode(this.deps.configDir, root, node.commitId, sessionId)
+      }
+      forks.push({
+        nodeId: node.commitId,
+        branch: node.branch,
+        parentId: node.parentId ?? null,
+        baseSha: node.gitSha ?? '',
+        timeMs: node.timeMs,
+        message: node.message,
+        sessionId,
+      })
+    }
+    const liveSessions = await this.liveSessionsFor(root)
+    return {
+      root,
+      forks,
+      currentBranch: result.currentBranch,
+      live: liveSessions.length > 0,
+      liveSessions,
+    }
+  }
+
+  /**
+   * Start the unattended repair run for a failed bootstrap.
+   *
+   * The prompt is composed HERE, from the stage and message the desktop
+   * reported — a client cannot hand the model arbitrary instructions — and the
+   * run is the only one started with `autoApproveTools`.
+   */
+  async repairProject(input: {
+    location: string
+    projectId?: string
+    stage: string
+    message: string
+    nodeCount?: number
+  }): Promise<{ root: string; sessionId: string; started: boolean }> {
+    const root = await this.rootOf(input.location)
+    this.assertUsable(root)
+    await this.assertRestoreTarget(root, input.projectId)
+    const feed = this.deps.feed
+    const sessionId =
+      (await this.findRepairSession(root)) ??
+      (await this.createEmptySession(root, REPAIR_TITLE, input.projectId))
+    if (feed.isRunning?.(sessionId) ?? false) {
+      // A previous attempt is still working; the desktop waits for its run end.
+      return { root, sessionId, started: false }
+    }
+    if (!(feed.hasSession?.(sessionId) ?? false)) {
+      await feed.session?.(sessionId)
+    }
+    feed.run(repairPrompt(root, input), {
+      sessionId,
+      autoApproveTools: true,
+      displayPrompt: REPAIR_TITLE,
+    })
+    return { root, sessionId, started: true }
+  }
+
   async list(location: string): Promise<TimelineList> {
     const root = await this.rootOf(location)
     this.assertUsable(root)
@@ -130,11 +452,13 @@ export class TimelineService {
       this.deps.service.checkout(root),
       bindingsForRoot(this.deps.configDir, root),
     ])
+    const native = nodes.filter((node) => kindOf(node) === 'native')
+    const byId = new Map(native.map((node) => [node.commitId, node]))
     return {
       root,
-      nodes: nodes
-        .filter((node) => kindOf(node) === 'native')
-        .map((node) => ({
+      nodes: native.map((node) => {
+        const parent = node.parentId ? byId.get(node.parentId) : undefined
+        return {
           id: node.commitId,
           ...(node.parentId ? { parentId: node.parentId } : {}),
           branch: node.branch,
@@ -144,7 +468,12 @@ export class TimelineService {
           kind: 'native' as const,
           restorable: Boolean(node.manifestOid),
           sessionId: bindings[node.commitId] ?? null,
-        })),
+          ...(node.gitSha ? { gitSha: node.gitSha } : {}),
+          ...(parent && parent.branch !== node.branch
+            ? { forkedFrom: { id: parent.commitId, branch: parent.branch } }
+            : {}),
+        }
+      }),
       checkoutId,
       recovered,
     }
@@ -455,6 +784,67 @@ export class TimelineService {
 
   private requireFeed(): Feed {
     return this.deps.feed
+  }
+
+  /**
+   * A durable, empty conversation bound to `root`.
+   *
+   * Bootstrap and branch forks both need a session that exists BEFORE the node
+   * does: the node's snapshot/binding names it, and a restarted host must find
+   * it on disk rather than invent a new one.
+   */
+  private async createEmptySession(
+    root: string,
+    title: string,
+    projectId?: string,
+  ): Promise<string> {
+    const sessionId = newSessionId()
+    const now = Date.now()
+    await this.writeSessionFile({
+      meta: {
+        id: sessionId,
+        title: title.trim().slice(0, 60) || '新对话',
+        createdAt: now,
+        updatedAt: now,
+        workspaceRoot: root,
+        run: { status: 'done' as const },
+      },
+      messages: [],
+      blocks: [],
+    })
+    setSessionWorkspace(sessionId, localWorkspace(root))
+    if (projectId) {
+      const { patchMetaSession } = await import('../../local/meta-db.js')
+      patchMetaSession(this.deps.configDir, sessionId, { projectId })
+    }
+    return sessionId
+  }
+
+  /** Conversations of this project whose run loop is alive in this process. */
+  private async liveSessionsFor(root: string): Promise<string[]> {
+    const candidates = new Set<string>()
+    for (const row of (await this.deps.feed.sessions?.()) ?? []) {
+      if (row.workspaceRoot && samePath(row.workspaceRoot, root)) candidates.add(row.id)
+    }
+    for (const id of Object.values(await bindingsForRoot(this.deps.configDir, root))) {
+      candidates.add(id)
+    }
+    const live: string[] = []
+    for (const id of candidates) {
+      const view = await this.deps.feed.runState?.(id)
+      if (view?.live) live.push(id)
+    }
+    return live
+  }
+
+  /** The repair conversation for this project, when one was already created. */
+  private async findRepairSession(root: string): Promise<string | null> {
+    for (const row of (await this.deps.feed.sessions?.()) ?? []) {
+      if (row.title?.trim() !== REPAIR_TITLE) continue
+      if (!row.workspaceRoot || !samePath(row.workspaceRoot, root)) continue
+      return row.id
+    }
+    return null
   }
 
   private async rootOf(location: string): Promise<string> {

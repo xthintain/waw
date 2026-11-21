@@ -57,6 +57,28 @@ export type BdyTreeInit = {
   backupOnce?: boolean
   backupManifestOid?: string
   imported?: number
+  /** A previous mount was found; git history was not re-imported. */
+  alreadyMounted?: boolean
+}
+
+/** One unconsumed Git branch creation (from the reference-transaction hook). */
+export type BdyBranchInfo = {
+  branch: string
+  baseSha: string
+  nodeId: string
+  timeMs?: number
+}
+
+export type BdyBranchesPending = {
+  pending: BdyBranchInfo[]
+  currentBranch: string
+}
+
+/** Fork nodes created by one consume call, plus the branch Git is on. */
+export type BdyBranchesConsume = {
+  forks: BdyNode[]
+  consumed: number
+  currentBranch: string
 }
 
 export type BdyNetdiskStatus = {
@@ -227,6 +249,39 @@ export class BdyService {
       { timeoutMs: LIST_TIMEOUT_MS },
     )
     return Array.isArray(result?.nodes) ? result.nodes : []
+  }
+
+  /** Branch creations the hook recorded but no timeline node represents yet. */
+  async branchPending(root: string): Promise<BdyBranchesPending> {
+    const result = await this.core.call<BdyBranchesPending>(
+      'tree.branches.pending',
+      { root },
+      { timeoutMs: LIST_TIMEOUT_MS },
+    )
+    return {
+      pending: Array.isArray(result?.pending) ? result.pending : [],
+      currentBranch: result?.currentBranch ?? '',
+    }
+  }
+
+  /**
+   * Turn pending branch creations into fork nodes.
+   *
+   * Serialised by bdy-core's process-wide lock, which is what makes the desktop's
+   * "blocking, then enter the fork" flow meaningful: when this resolves, the node
+   * and its branch ref exist.
+   */
+  async branchConsume(root: string): Promise<BdyBranchesConsume> {
+    const result = await this.core.call<BdyBranchesConsume>(
+      'tree.branches.consume',
+      { root },
+      { timeoutMs: MUTATE_TIMEOUT_MS },
+    )
+    return {
+      forks: Array.isArray(result?.forks) ? result.forks : [],
+      consumed: result?.consumed ?? 0,
+      currentBranch: result?.currentBranch ?? '',
+    }
   }
 
   async snapshot(input: {

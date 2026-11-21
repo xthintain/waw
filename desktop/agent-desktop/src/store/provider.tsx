@@ -32,6 +32,12 @@ import { dispatchTuiAgentEvent } from '../agent/tui-feed-map'
 import { applyHostRunState } from '../agent/tui-run-sync'
 import type { TuiSessionRunState } from '../agent/tui-types'
 import { hydrateTasks } from '../agent/task-store'
+import {
+  bootstrapHydratedProjects,
+  configureTreeBootstrap,
+  noteBootstrapRunEnded,
+} from '../agent/tree-bootstrap'
+import { configureTreeBranch, noteTreeRunEnded } from '../agent/tree-branch'
 
 import { messagesFromTuiBlocks } from '../agent/tui-history'
 import {
@@ -104,6 +110,18 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
     state.sessions[0] ??
     emptySession(state.projects[0]?.id ?? 'default')
   const project = state.projects.find((item) => item.id === session.projectId)
+
+  // Tree bootstrap and branch consumption are module stores outside React;
+  // they read the latest state through this ref, so a long host call (mounting
+  // Git history) still sees what the user did while it ran.
+  useEffect(() => {
+    configureTreeBootstrap({ dispatch, getState: () => stateRef.current })
+    configureTreeBranch({ dispatch, getState: () => stateRef.current })
+    return () => {
+      configureTreeBootstrap(null)
+      configureTreeBranch(null)
+    }
+  }, [dispatch])
 
   useEffect(() => {
     backgroundRef.current = state.background
@@ -375,6 +393,16 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
             pendingTools: buckets.get(active)!,
             pendingBySession: buckets,
           })
+          // Both waits key off a settled run: the tree bootstrap that answered
+          // "busy" retries once, and a finished repair run retries the mount.
+          // Dispatched first, so `runsBySession` already reflects the end.
+          if (
+            event.sessionId &&
+            (event.type === 'run_ended' || event.type === 'interrupted' || event.type === 'error')
+          ) {
+            noteBootstrapRunEnded(event.sessionId)
+            noteTreeRunEnded(event.sessionId)
+          }
         },
         onStatus: (connected) => {
           if (connected) {
@@ -462,6 +490,10 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
           sessions,
           activeSessionId: preferred.id,
         })
+        // Projects already marked `tree` get their idempotent mount check and,
+        // when they have no snapshot yet, the first one. Delayed and serial so
+        // the sidebar paints first.
+        bootstrapHydratedProjects(projects)
       } catch {
         /* keep fixtures */
       }

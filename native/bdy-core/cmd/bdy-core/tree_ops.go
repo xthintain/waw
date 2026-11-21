@@ -52,38 +52,116 @@ func (c *core) consumeGitEvents(ctx context.Context, r bdynd.Repo, store *timeli
 		}
 	}
 	consumed, err := bdynd.ConsumeGitCommitEvents(ctx, r, store)
-	if err != nil || consumed == 0 {
-		return err
-	}
-	events, err := bdynd.ReadGitCommitEvents(r)
 	if err != nil {
 		return err
 	}
-	for _, event := range events {
-		if _, exists := known[event.SHA]; exists {
-			continue
-		}
-		node, err := store.DB.NodeByGitSHA(event.SHA)
-		if err != nil || node.GitSHA == "" {
-			if err != nil {
-				return err
-			}
-			continue
-		}
-		objects, err := store.DB.ObjectsForBlock("node-" + node.CommitID)
+	if consumed > 0 {
+		events, err := bdynd.ReadGitCommitEvents(r)
 		if err != nil {
 			return err
 		}
-		oids := make([]string, 0, len(objects))
-		for _, object := range objects {
-			oids = append(oids, object.ObjectID)
+		for _, event := range events {
+			if _, exists := known[event.SHA]; exists {
+				continue
+			}
+			node, err := store.DB.NodeByGitSHA(event.SHA)
+			if err != nil {
+				return err
+			}
+			if node.GitSHA == "" {
+				continue
+			}
+			c.enqueueNodeSync(ctx, r, store, node, "git/"+node.Branch)
 		}
-		if len(oids) == 0 {
-			continue
-		}
-		_ = c.afterLocalSnapshot(ctx, store, r, timeline.PendingSync{CommitID: node.CommitID, BlockID: "node-" + node.CommitID, Branch: "git/" + node.Branch, ObjectIDs: oids, RequestID: timeline.RequestID(ctx)})
+	}
+	// Git branch creation is recorded by the reference-transaction hook and
+	// turned into a fork node here, so every later tree op sees it.
+	forks, err := bdynd.ConsumeGitBranchEvents(ctx, r, store)
+	if err != nil {
+		return err
+	}
+	for _, node := range forks {
+		c.enqueueNodeSync(ctx, r, store, node, node.Branch)
 	}
 	return nil
+}
+
+// enqueueNodeSync is a best-effort netdisk upload of one node's objects. The
+// local node is already durable; a missing login only leaves it queued.
+func (c *core) enqueueNodeSync(ctx context.Context, r bdynd.Repo, store *timeline.Store, node timeline.NodeMeta, syncBranch string) {
+	objects, err := store.DB.ObjectsForBlock("node-" + node.CommitID)
+	if err != nil {
+		return
+	}
+	oids := make([]string, 0, len(objects))
+	for _, object := range objects {
+		oids = append(oids, object.ObjectID)
+	}
+	if len(oids) == 0 {
+		return
+	}
+	_ = c.afterLocalSnapshot(ctx, store, r, timeline.PendingSync{
+		CommitID:  node.CommitID,
+		BlockID:   "node-" + node.CommitID,
+		Branch:    syncBranch,
+		ObjectIDs: oids,
+		RequestID: timeline.RequestID(ctx),
+	})
+}
+
+// pickSnapshotParent decides which node a snapshot belongs to when the caller
+// named none.
+//
+// HEAD first: restoring an old node moves the HEAD ref there, and continuing
+// from a restored node must fork. Otherwise continue at the newest node on the
+// real Git branch — the branch ref may lag behind (a pull imports the branch
+// index before the published tip list catches up), and a default snapshot must
+// not silently fork because of that. A branch with no native node yet falls
+// back to the nearest native anchor in real Git history, then to bdynd's own
+// commit parent. Empty means the snapshot starts a new line.
+func pickSnapshotParent(r bdynd.Repo, store *timeline.Store, existing []timeline.NodeMeta, commit bdynd.CommitObject, branch string) string {
+	byID := make(map[string]timeline.NodeMeta, len(existing))
+	for _, n := range existing {
+		byID[n.CommitID] = n
+	}
+	if id, err := store.DB.Ref("HEAD"); err == nil && id != "" {
+		if n, ok := byID[id]; ok && n.Branch == branch {
+			return id
+		}
+	}
+	onBranch := make([]timeline.NodeMeta, 0, len(existing))
+	for _, n := range existing {
+		if n.IsNative() && n.Branch == branch {
+			onBranch = append(onBranch, n)
+		}
+	}
+	if latest := timeline.LatestNode(onBranch); latest != nil {
+		return latest.CommitID
+	}
+	if head := bdynd.GitHeadSHA(r.Root); head != "" {
+		bySHA := make(map[string]string, len(existing))
+		bestTimestamps := make(map[string]uint64, len(existing))
+		for _, n := range existing {
+			if !n.IsNative() || n.GitSHA == "" {
+				continue
+			}
+			if prev, ok := bestTimestamps[n.GitSHA]; !ok || n.TimestampMs >= prev {
+				bySHA[n.GitSHA] = n.CommitID
+				bestTimestamps[n.GitSHA] = n.TimestampMs
+			}
+		}
+		for _, sha := range bdynd.GitAncestorSHAs(r.Root, head, 5000) {
+			if id, ok := bySHA[sha]; ok {
+				return id
+			}
+		}
+	}
+	if commit.Parent != "" {
+		if n, ok := byID[commit.Parent]; ok && n.Branch == branch {
+			return n.CommitID
+		}
+	}
+	return ""
 }
 
 func metaToInfo(n timeline.NodeMeta) nodeInfo {
@@ -154,10 +232,14 @@ func (c *core) snapshotTree(ctx context.Context, p snapshotParams) (snapshotResu
 	if err != nil {
 		return snapshotResult{}, err
 	}
-	latest := timeline.LatestNativeNode(existing)
+	branch := bdynd.GitCurrentBranch(r.Root)
+	if branch == "" {
+		branch = bdyndBranch(*r)
+	}
+	explicitParent := p.ParentID != ""
 	parentID := p.ParentID
-	if parentID == "" {
-		parentID = commit.Parent
+	if !explicitParent {
+		parentID = pickSnapshotParent(*r, store, existing, commit, branch)
 	}
 	var parentMeta *timeline.NodeMeta
 	for i := range existing {
@@ -166,11 +248,18 @@ func (c *core) snapshotTree(ctx context.Context, p snapshotParams) (snapshotResu
 			break
 		}
 	}
-	branch := bdyndBranch(*r)
-	if parentMeta != nil {
+	if explicitParent && parentMeta != nil {
+		// An explicit parent from another branch keeps the snapshot on that
+		// line; fork detection below then opens a new branch for it. An
+		// automatic parent never re-targets the branch: the working tree is
+		// on the real Git branch, whatever line the anchor lives on.
 		branch = parentMeta.Branch
 	}
-	forked := timeline.MustFork(parentMeta, latest)
+	latestOnBranch, err := store.LatestNativeNodeOnBranch(branch)
+	if err != nil {
+		return snapshotResult{}, err
+	}
+	forked := timeline.MustFork(parentMeta, latestOnBranch)
 	if forked && parentMeta != nil {
 		branch = timeline.ForkBranchName(p.Message, parentMeta.CommitID)
 	}

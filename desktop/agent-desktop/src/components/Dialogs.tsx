@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { bootstrapProject } from '../agent/tree-bootstrap'
 import { tuiUpsertProject } from '../agent/tui-host-api'
 import { emptySession, makeProject } from '../fixtures'
 import { ModelPickerDialog } from '../main/ModelPicker'
@@ -129,7 +130,12 @@ function OpenDialog() {
           <li key={project.id}>
             <button
               type="button"
-              onClick={() => dispatch({ type: 'select-project', id: project.id })}
+              onClick={() => {
+                dispatch({ type: 'select-project', id: project.id })
+                // Opening a project is one of the moments the engineering tree
+                // is mounted (and snapshotted when it is still empty).
+                void bootstrapProject(project, 'open')
+              }}
             >
               <strong>{project.name}</strong>
               <span>{project.location}</span>
@@ -180,6 +186,7 @@ function OpenDialog() {
             const project = makeProject({ name, kind: 'local', location })
             void tuiUpsertProject(project)
             dispatch({ type: 'add-project', project, session: emptySession(project.id) })
+            void bootstrapProject(project, 'open-dir')
           }}
         >
           打开目录
@@ -246,6 +253,7 @@ function CreateDialog() {
             })
             void tuiUpsertProject(project)
             dispatch({ type: 'add-project', project, session: emptySession(project.id) })
+            void bootstrapProject(project, 'create')
           }}
         >
           创建

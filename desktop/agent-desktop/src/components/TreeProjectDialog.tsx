@@ -9,6 +9,7 @@
  * queue locally.
  */
 import { useState } from 'react'
+import { bootstrapProject } from '../agent/tree-bootstrap'
 import {
   tuiDeleteProject,
   tuiSetWorkspace,
@@ -75,6 +76,9 @@ export function TreeProjectDialog() {
       }
 
       dispatch({ type: 'add-project', project, session })
+      // `tree.init` mounted the tree; bootstrap adds the first snapshot (the
+      // timeline is empty) and flips nothing — the project is already `tree`.
+      void bootstrapProject(project, 'create')
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {

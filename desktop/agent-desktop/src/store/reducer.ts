@@ -20,6 +20,7 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'background':
       return reduceUi(state, action)
     case 'add-session':
+    case 'attach-session':
     case 'draft':
     case 'rename-session':
     case 'session-model':
@@ -32,6 +33,7 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'delete-session':
     case 'toggle-project-pin':
     case 'rename-project':
+    case 'project-kind':
     case 'toggle-project-archive':
     case 'delete-project':
     case 'hydrate':

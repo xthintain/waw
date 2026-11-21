@@ -1,0 +1,457 @@
+/*
+ * 节点树工作台（.nodetree-*）。两种布局同一套类名：
+ *   .nodetree-panel —— 标准/专注模式右侧的网格列（在 app-shell.css 里占一列）
+ *   .nodetree-full  —— 覆盖整个 desk 的全屏层，z-index 低于 dialogs(70) 与 hitl(60)
+ * 颜色只取 base.css 的公开变量；新增选择器不改既有类名。
+ */
+/* 列布局而不是固定行数的 grid：状态行与提示行都可能不渲染，grid 的 auto-placement
+   会把列表挤进 auto 行、下面留一大片空白。body 用 flex:1 吃掉剩余高度。 */
+.nodetree {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  color: inherit;
+  font-size: 12px;
+}
+
+.nodetree-panel {
+  border-left: 1px solid var(--border);
+}
+
+.nodetree-full {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  padding: 14px clamp(16px, 3vw, 40px) 18px;
+  background: var(--surface);
+}
+
+.nodetree-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.nodetree-full .nodetree-head {
+  padding-inline: 0;
+}
+
+.nodetree-title {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.nodetree-title-main {
+  flex: none;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.nodetree-project {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodetree-demo,
+.nodetree-head-tag,
+.nodetree-branch {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.nodetree-head-tag {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--accent);
+}
+
+.nodetree-branch {
+  max-width: 11em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodetree-head-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.nodetree-layout,
+.nodetree-close {
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.nodetree-layout:hover,
+.nodetree-close:hover {
+  background: var(--surface-muted);
+  color: inherit;
+}
+
+.nodetree-layout[aria-pressed='true'] {
+  border-color: var(--border);
+  background: var(--surface-muted);
+  color: var(--accent);
+}
+
+.nodetree-status,
+.nodetree-note,
+.nodetree-error {
+  margin: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.nodetree-full .nodetree-status,
+.nodetree-full .nodetree-note,
+.nodetree-full .nodetree-error {
+  padding-inline: 0;
+}
+
+.nodetree-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nodetree-error {
+  color: var(--danger);
+}
+
+.nodetree-spin {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: nodetree-pulse 1s ease-in-out infinite;
+}
+
+@keyframes nodetree-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.nodetree-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.nodetree-full .nodetree-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+  gap: 18px;
+}
+
+.nodetree-graph {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+}
+
+.nodetree-canvas {
+  position: relative;
+  padding: 6px 8px 12px;
+}
+
+.nodetree-full .nodetree-canvas {
+  padding-inline: 0;
+}
+
+.nodetree-stack {
+  position: relative;
+}
+
+.nodetree-edges {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.nodetree-edge {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 1.5;
+}
+
+.nodetree-edge.fork {
+  stroke: color-mix(in srgb, var(--accent) 45%, var(--border));
+  stroke-dasharray: 3 3;
+}
+
+.nodetree-rows {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nodetree-rows > li {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 30px;
+}
+
+.nodetree-row {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 28px;
+  align-items: center;
+  padding: 0 8px 0 var(--nodetree-gutter, 40px);
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+.nodetree-row:hover {
+  background: var(--surface-muted);
+}
+
+.nodetree-row.selected {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+
+.nodetree-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.nodetree-dot {
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--faint);
+  border-radius: 50%;
+  background: var(--surface);
+  transform: translate(-50%, -50%);
+}
+
+.nodetree-dot.head {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.nodetree-dot.fork {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  border-style: dashed;
+}
+
+.nodetree-gap {
+  width: var(--nodetree-gutter, 40px);
+  flex: none;
+  margin-left: calc(var(--nodetree-gutter, 40px) * -1);
+}
+
+.nodetree-label {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.nodetree-seq {
+  flex: none;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.nodetree-message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodetree-empty {
+  margin: 16px 8px;
+  color: var(--faint);
+}
+
+.nodetree-detail {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+}
+
+.nodetree-full .nodetree-detail {
+  border-top: 0;
+  border-left: 1px solid var(--border);
+  padding: 2px 0 2px 18px;
+}
+
+.nodetree-detail.empty {
+  color: var(--faint);
+}
+
+.nodetree-detail header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nodetree-detail h3 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodetree-detail-seq {
+  flex: none;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.nodetree-detail dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 10px;
+  margin: 0;
+}
+
+.nodetree-detail dt {
+  color: var(--faint);
+}
+
+.nodetree-detail dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.nodetree-sha {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.nodetree-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.nodetree-confirm {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.nodetree-danger {
+  background: var(--danger);
+}
+
+.nodetree-hint {
+  margin: 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.nodetree-fork {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+}
+
+.nodetree-fork label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.nodetree-fork input {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+
+.nodetree-fork-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* 面板放不下详情时（960 宽窗口），详情缩到列表下方并封顶。 */
+.nodetree-panel .nodetree-detail {
+  max-height: 46%;
+  flex: none;
+}
+
+@media (max-width: 1180px) {
+  .nodetree-full .nodetree-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 10px;
+  }
+
+  .nodetree-full .nodetree-detail {
+    /* 百分比 max-height 在 grid 行里按「行高」解析，会把详情压成自身内容的一小截
+       并出现内部滚动；这里按视口给上限。 */
+    max-height: 40vh;
+    border-top: 1px solid var(--border);
+    border-left: 0;
+    padding: 10px 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nodetree-spin {
+    animation: none;
+    opacity: 0.8;
+  }
+}

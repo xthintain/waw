@@ -417,6 +417,16 @@ export interface RunParams {
    * for the duration of the run only.
    */
   runtime?: RunRuntimeOverrides
+  /**
+   * Approve every gated tool call for THIS run, and answer `ask_human` without
+   * a person (the model is told to decide for itself).
+   *
+   * Only the host's own unattended flows set this — currently the engineering
+   * tree repair run, which the user asked to run "完全自动". It is never read
+   * from the generic `/run` request body, so no local client can flip a run
+   * into bypassing approvals.
+   */
+  autoApproveTools?: boolean
 }
 
 export type { LlmMessage, LlmStreamItem, LlmOpenAiTool }

@@ -156,8 +156,20 @@ export function treeRows(nodes: TuiTimelineNode[], checkoutId: string, maxDepth 
     }))
 }
 
-/** Load (or refresh) a project's timeline. An empty location is "no timeline". */
-export async function loadTree(projectId: string, location: string): Promise<void> {
+/**
+ * Load (or refresh) a project's timeline. An empty location is "no timeline".
+ *
+ * A read is skipped while a mutation owns the project (`busy`): a list
+ * requested before the snapshot would otherwise land after it and put the
+ * pre-snapshot nodes back on the rail. `force` is for callers that just
+ * changed something on the host and must see it.
+ */
+export async function loadTree(
+  projectId: string,
+  location: string,
+  options: { force?: boolean } = {},
+): Promise<void> {
+  if (treeState(projectId).busy && !options.force) return
   if (!location.trim()) {
     byProject.set(projectId, { ...EMPTY, loaded: true, available: false })
     emit()
@@ -212,11 +224,18 @@ export async function snapshotTree(
   location: string,
   sessionId: string,
   message: string,
+  /** Snapshot from this node; the host forks when it is not HEAD's ancestor. */
+  parentId?: string,
 ): Promise<TreeActionReply> {
   if (treeState(projectId).busy) return { ok: false, message: '已有操作在进行' }
   patch(projectId, { busy: true, error: null })
   try {
-    const reply = await tuiTreeSnapshot({ location, sessionId, message })
+    const reply = await tuiTreeSnapshot({
+      location,
+      sessionId,
+      message,
+      ...(parentId ? { parentId } : {}),
+    })
     if (!reply.ok) {
       patch(projectId, { busy: false, error: reply.message ?? '快照失败' })
       return { ok: false, message: reply.message }
@@ -226,6 +245,65 @@ export async function snapshotTree(
   } finally {
     patch(projectId, { busy: false })
   }
+}
+
+// ---- node-tree workspace ---------------------------------------------------
+//
+// The node tree is a full-screen overlay OR a right-hand panel, one component
+// in two layouts. Which project it shows and which layout it uses live here
+// rather than in a component, because three things open it: the sidebar button,
+// the focus-mode dock and the branch consumer — and the branch consumer must be
+// able to close it while the component is mounted.
+
+export type NodeTreeLayout = 'panel' | 'full'
+
+export type NodeTreeUi = {
+  projectId: string | null
+  layout: NodeTreeLayout
+}
+
+const NODE_TREE_LAYOUT_KEY = 'waw.nodeTree.layout'
+
+function readStoredLayout(): NodeTreeLayout {
+  try {
+    if (typeof localStorage === 'undefined') return 'panel'
+    return localStorage.getItem(NODE_TREE_LAYOUT_KEY) === 'full' ? 'full' : 'panel'
+  } catch {
+    return 'panel'
+  }
+}
+
+let nodeTreeProjectId: string | null = null
+let nodeTreeLayout: NodeTreeLayout = readStoredLayout()
+
+/** Open the node tree for a project, optionally switching layout in the act. */
+export function openNodeTree(projectId: string, layout?: NodeTreeLayout): void {
+  const changed =
+    nodeTreeProjectId !== projectId || (layout !== undefined && layout !== nodeTreeLayout)
+  nodeTreeProjectId = projectId
+  if (layout !== undefined) setNodeTreeLayout(layout)
+  if (changed) emit()
+}
+
+export function closeNodeTree(): void {
+  if (nodeTreeProjectId === null) return
+  nodeTreeProjectId = null
+  emit()
+}
+
+export function setNodeTreeLayout(layout: NodeTreeLayout): void {
+  if (nodeTreeLayout === layout) return
+  nodeTreeLayout = layout
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(NODE_TREE_LAYOUT_KEY, layout)
+  } catch {
+    // Storage unavailable: the layout still holds for this session.
+  }
+  emit()
+}
+
+export function nodeTreeUi(): NodeTreeUi {
+  return { projectId: nodeTreeProjectId, layout: nodeTreeLayout }
 }
 
 /**

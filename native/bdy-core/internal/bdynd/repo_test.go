@@ -27,6 +27,51 @@ func TestInitCreatesBdyNDLayout(t *testing.T) {
 	}
 }
 
+func TestInitKeepsExistingIdentity(t *testing.T) {
+	root := t.TempDir()
+	r, err := Init(root, InitOptions{RemoteName: "origin", RemoteRoot: "/nd/repos/first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.BindRemote("origin", "/nd/repos/first", "proj-1", "First"); err != nil {
+		t.Fatal(err)
+	}
+	r.Config.DefaultBranch = "trunk"
+	if err := SaveConfig(r, r.Config); err != nil {
+		t.Fatal(err)
+	}
+
+	// Automatic bootstrap calls Init again on every project open: identity,
+	// branch and the already-bound remote must survive it.
+	again, err := Init(root, InitOptions{RemoteName: "origin", RemoteRoot: "/nd/repos/other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Config.ProjectID != "proj-1" || again.Config.ProjectName != "First" {
+		t.Fatalf("identity lost: %+v", again.Config)
+	}
+	if again.Config.DefaultBranch != "trunk" {
+		t.Fatalf("default branch reset: %q", again.Config.DefaultBranch)
+	}
+	if got := again.Config.Remotes["origin"]; got != "/nd/repos/first" {
+		t.Fatalf("bound remote was overwritten: %q", got)
+	}
+	if got := again.Config.Remotes["mirror"]; got != "" {
+		t.Fatalf("unexpected remote: %q", got)
+	}
+
+	third, err := Init(root, InitOptions{RemoteName: "mirror", RemoteRoot: "/nd/repos/mirror"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := third.Config.Remotes["mirror"]; got != "/nd/repos/mirror" {
+		t.Fatalf("new remote not recorded: %+v", third.Config)
+	}
+	if got := third.Config.Remotes["origin"]; got != "/nd/repos/first" {
+		t.Fatalf("existing remote dropped: %+v", third.Config)
+	}
+}
+
 func TestOpenFindsParentRepository(t *testing.T) {
 	root := t.TempDir()
 	_, err := Init(root, InitOptions{})

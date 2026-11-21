@@ -273,6 +273,7 @@ export function runApi(
           ...(runOpts.displayPrompt ? { displayPrompt: runOpts.displayPrompt } : {}),
           ...(attachments.length > 0 ? { attachments } : {}),
           ...(runOpts.suppressUserTurn ? { suppressUserTurn: true } : {}),
+          ...(runOpts.autoApproveTools ? { autoApproveTools: true } : {}),
           sessionId: runSessionId,
           signal: runController.signal,
           messages,

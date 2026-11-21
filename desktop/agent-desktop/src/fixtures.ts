@@ -1,3 +1,4 @@
+import type { TuiTimelineNode } from './agent/tui-types'
 import type { Project, Session, Step } from './types'
 
 const now = Date.now()
@@ -23,6 +24,76 @@ export const PROJECTS: Project[] = [
     kind: 'local',
     location: '/tmp/demo',
   }),
+]
+
+/**
+ * Demo timeline for the node-tree workspace when no host is attached.
+ *
+ * Shaped like a real one — a trunk, a Git branch fork, a manual fork from an
+ * older node — so the lane geometry, the fork confirm and the detail panel can
+ * be checked in a plain browser (`VITE_DESKTOP_DEMO=1 pnpm dev`).
+ */
+export const DEMO_TREE_NODES: TuiTimelineNode[] = [
+  {
+    id: 'demo-n1',
+    branch: 'main',
+    seq: 1,
+    message: '工程树初始化 · 首次快照',
+    timeMs: now - 5 * 3_600_000,
+    kind: 'native',
+    restorable: true,
+    sessionId: 's1',
+    gitSha: 'a1c9f00d1e2b3c4d',
+  },
+  {
+    id: 'demo-n2',
+    parentId: 'demo-n1',
+    branch: 'main',
+    seq: 2,
+    message: '补上登录表单的校验',
+    timeMs: now - 3 * 3_600_000,
+    kind: 'native',
+    restorable: true,
+    sessionId: 's2',
+    gitSha: 'b2d0a11e2f3c4d5e',
+  },
+  {
+    id: 'demo-n3',
+    parentId: 'demo-n1',
+    branch: 'feature/settings',
+    seq: 1,
+    message: 'Git 分支 feature/settings 从 a1c9f00d 分叉',
+    timeMs: now - 2 * 3_600_000,
+    kind: 'native',
+    restorable: true,
+    sessionId: null,
+    gitSha: 'a1c9f00d1e2b3c4d',
+    forkedFrom: { id: 'demo-n1', branch: 'main' },
+  },
+  {
+    id: 'demo-n4',
+    parentId: 'demo-n3',
+    branch: 'feature/settings',
+    seq: 2,
+    message: '设置页拆成三段',
+    timeMs: now - 70 * 60_000,
+    kind: 'native',
+    restorable: true,
+    sessionId: null,
+    gitSha: 'c3e1b22f3a4d5e6f',
+  },
+  {
+    id: 'demo-n5',
+    parentId: 'demo-n2',
+    branch: 'main',
+    seq: 3,
+    message: '发布前清理',
+    timeMs: now - 12 * 60_000,
+    kind: 'native',
+    restorable: true,
+    sessionId: null,
+    gitSha: 'd4f2c33a4b5e6f70',
+  },
 ]
 
 export function emptySession(

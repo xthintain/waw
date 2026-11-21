@@ -31,6 +31,12 @@ export type Action =
   | { type: 'palette'; open: boolean }
   | { type: 'background'; background: BackgroundSelection | null }
   | { type: 'add-session'; session: Session }
+  /**
+   * Add a conversation the host already created (a branch fork's empty chat, a
+   * first-snapshot session). Unlike `add-session` it never steals focus and
+   * never closes a dialog: it exists because the work happened elsewhere.
+   */
+  | { type: 'attach-session'; session: Session }
   | { type: 'rename-session'; id: string; title: string }
   | { type: 'session-model'; sessionId: string; modelId: string | null }
   /** Move a conversation into another project (remote project creation). */
@@ -44,6 +50,8 @@ export type Action =
   | { type: 'delete-session'; id: string }
   | { type: 'toggle-project-pin'; id: string }
   | { type: 'rename-project'; id: string; name: string }
+  /** A project became (or stopped being) an engineering tree. */
+  | { type: 'project-kind'; id: string; kind: Project['kind'] }
   | { type: 'toggle-project-archive'; id: string }
   | { type: 'delete-project'; id: string }
   | { type: 'running'; running: boolean; sessionId?: string; startedAt?: number }

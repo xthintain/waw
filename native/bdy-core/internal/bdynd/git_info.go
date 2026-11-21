@@ -45,6 +45,39 @@ func gitRun(root string, args ...string) error {
 	return nil
 }
 
+// GitHeadSHA returns the commit real Git HEAD points at, or "" for a non-Git
+// project or an unborn branch.
+func GitHeadSHA(root string) string {
+	sha, err := gitOutput(root, "rev-parse", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return sha
+}
+
+// GitAncestorSHAs lists head and its ancestors newest-first, capped at limit.
+// A broken or missing Git repository yields nil.
+func GitAncestorSHAs(root, head string, limit int) []string {
+	if head == "" || limit <= 0 {
+		return nil
+	}
+	out, err := gitOutput(root, "rev-list", fmt.Sprintf("--max-count=%d", limit), head)
+	if err != nil {
+		return nil
+	}
+	return strings.Fields(out)
+}
+
+// GitCurrentBranch returns the branch real Git currently has checked out, or
+// "" for a detached HEAD / non-Git project.
+func GitCurrentBranch(root string) string {
+	out, err := gitOutput(root, "branch", "--show-current")
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
 func gitOutput(root string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = root
