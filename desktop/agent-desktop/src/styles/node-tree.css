@@ -464,9 +464,319 @@
   }
 }
 
+/* ---------- 状态轨：HEAD 徽章 / 分支条 / 同步环 ----------
+   标题与节点图之间的一行。图形承担状态，文字只留在展开的明细里；
+   颜色只取 base.css 的公开变量。 */
+
+.nodetree-vitals {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-muted) 55%, var(--surface));
+}
+
+.nodetree-full .nodetree-vitals {
+  padding-inline: 0;
+  background: transparent;
+}
+
+/* HEAD 徽章：序号 + 状态环（正常 / 处理中旋转 / 不可用 / 空） */
+.nodetree-vitals-badge {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.nodetree-vitals-badge:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.nodetree-vitals-ring {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+  opacity: 0.55;
+}
+
+.nodetree-vitals-badge[data-state='empty'] .nodetree-vitals-ring {
+  border-style: dashed;
+  border-color: var(--border);
+  opacity: 1;
+}
+
+.nodetree-vitals-badge[data-state='off'] .nodetree-vitals-ring {
+  border-color: var(--danger);
+  opacity: 0.8;
+}
+
+.nodetree-vitals-badge[data-state='busy'] .nodetree-vitals-ring {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-top-color: var(--accent);
+  opacity: 1;
+  animation: nodetree-badge-spin 0.9s linear infinite;
+}
+
+.nodetree-vitals-seq {
+  position: relative;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 分支条：高度∝该分支节点数，HEAD 的分支加顶点点亮 */
+.nodetree-vitals-bars {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: flex-end;
+  gap: 3px;
+  height: 28px;
+}
+
+.nodetree-vitals-bars[data-empty='true']::after {
+  content: '';
+  width: 100%;
+  border-bottom: 1px dashed var(--border);
+}
+
+.nodetree-vitals-bar {
+  position: relative;
+  flex: none;
+  width: 4px;
+  height: var(--h, 6px);
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 34%, var(--border));
+}
+
+.nodetree-vitals-bar:hover {
+  background: color-mix(in srgb, var(--accent) 62%, var(--border));
+}
+
+.nodetree-vitals-bar[data-head] {
+  background: var(--accent);
+}
+
+.nodetree-vitals-bar[data-head]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: -5px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.nodetree-vitals-more {
+  flex: none;
+  width: 4px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--faint);
+  opacity: 0.6;
+}
+
+/* 同步环 */
+.nodetree-vitals-orb {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 2px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+}
+
+.nodetree-vitals-orb:hover {
+  background: var(--hover);
+}
+
+.nodetree-orb-rim {
+  stroke: currentColor;
+  opacity: 0.55;
+}
+
+.nodetree-vitals-orb[data-phase='unknown'] .nodetree-orb-rim,
+.nodetree-vitals-orb[data-phase='unsupported'] .nodetree-orb-rim,
+.nodetree-vitals-orb[data-phase='signed-out'] .nodetree-orb-rim,
+.nodetree-vitals-orb[data-phase='unbound'] .nodetree-orb-rim {
+  stroke-dasharray: 2.5 3.5;
+}
+
+.nodetree-vitals-orb[data-phase='synced'] .nodetree-orb-rim {
+  stroke: var(--ok);
+  opacity: 1;
+}
+
+.nodetree-orb-core {
+  fill: var(--ok);
+}
+
+.nodetree-vitals-orb[data-phase='queued'] .nodetree-orb-rim {
+  stroke: var(--accent);
+  opacity: 0.45;
+}
+
+.nodetree-orb-dot {
+  fill: var(--accent);
+}
+
+.nodetree-orb-orbit {
+  transform-origin: 15px 15px;
+  animation: nodetree-orbit 1.6s linear infinite;
+}
+
+.nodetree-vitals-orb[data-phase='retrying'] .nodetree-orb-rim {
+  stroke: color-mix(in srgb, var(--danger) 35%, var(--border));
+  opacity: 1;
+}
+
+.nodetree-orb-arc {
+  stroke: var(--danger);
+}
+
+.nodetree-vitals-orb[data-phase='failed'] .nodetree-orb-rim {
+  stroke: var(--danger);
+  opacity: 0.35;
+}
+
+.nodetree-orb-break {
+  stroke: var(--danger);
+  stroke-width: 2;
+}
+
+.nodetree-vitals-count {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--surface);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 明细：展开后才有文字 */
+.nodetree-vitals-sheet {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 11.5px;
+}
+
+.nodetree-full .nodetree-vitals-sheet {
+  padding-inline: 0;
+}
+
+.nodetree-vitals-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--ink);
+}
+
+.nodetree-vitals-dim {
+  color: var(--muted);
+  text-align: right;
+}
+
+.nodetree-vitals-line[data-phase='retrying'] > span:first-child,
+.nodetree-vitals-line[data-phase='failed'] > span:first-child {
+  color: var(--danger);
+}
+
+.nodetree-vitals-diag {
+  margin: 2px 0 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface-muted));
+  color: color-mix(in srgb, var(--danger) 70%, var(--muted));
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.nodetree-vitals-hint {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.nodetree-vitals-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.nodetree-vitals-action {
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--surface-muted);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.nodetree-vitals-action:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.nodetree-vitals-action:disabled {
+  color: var(--faint);
+}
+
+.nodetree-vitals-action:first-child:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-muted));
+  color: var(--accent);
+}
+
+@keyframes nodetree-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes nodetree-badge-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nodetree-spin {
     animation: none;
     opacity: 0.8;
+  }
+
+  .nodetree-orb-orbit,
+  .nodetree-vitals-badge[data-state='busy'] .nodetree-vitals-ring {
+    animation: none;
   }
 }

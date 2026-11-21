@@ -10,6 +10,7 @@
  * State is per project, because the same host serves every project and a slow
  * list for one must not blank another.
  */
+import { noteTimelineChanged } from './tree-vitals'
 import { tuiTreeNodes, tuiTreeRestore, tuiTreeSnapshot } from './tui-host-api'
 import type { TuiTimelineNode } from './tui-types'
 
@@ -241,6 +242,9 @@ export async function snapshotTree(
       return { ok: false, message: reply.message }
     }
     applyList(projectId, reply)
+    // A new node enters the upload queue on the host: let the vitals rail see
+    // it without waiting for its 12s tick.
+    noteTimelineChanged(projectId, location)
     return { ok: true, sessionId: reply.sessionId, commitId: reply.commitId, forked: reply.forked }
   } finally {
     patch(projectId, { busy: false })
@@ -326,6 +330,8 @@ export async function restoreTree(
       return { ok: false, message: reply.message }
     }
     applyList(projectId, reply)
+    // A restore writes files back, which the host queues like any other write.
+    noteTimelineChanged(projectId, location)
     return {
       ok: true,
       sessionId: reply.sessionId,

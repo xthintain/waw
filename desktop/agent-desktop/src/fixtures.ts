@@ -1,4 +1,5 @@
 import type { TuiTimelineNode } from './agent/tui-types'
+import { deriveSyncVitals, type SyncVitals } from './lib/tree-vitals-status'
 import type { Project, Session, Step } from './types'
 
 const now = Date.now()
@@ -95,6 +96,35 @@ export const DEMO_TREE_NODES: TuiTimelineNode[] = [
     gitSha: 'd4f2c33a4b5e6f70',
   },
 ]
+
+/**
+ * Demo netdisk reading for the vitals rail: a three-deep queue whose oldest
+ * row keeps failing on HTTP 403. The retry window follows the host's real
+ * backoff (2^(attempt-1) s), so the countdown arc shrinks the way it does in
+ * production instead of sitting full and dropping at the last second.
+ */
+export function demoSyncVitals(now: number): SyncVitals {
+  const attempt = 3 + (Math.floor(now / 8_000) % 3)
+  const window = Math.min(128, 2 ** (attempt - 1)) * 1_000
+  return deriveSyncVitals(
+    {
+      ok: true,
+      available: true,
+      hasApp: true,
+      token: { valid: true },
+      sync: {
+        pending: 3,
+        reason: 'pending_flush',
+        project: { bound: true, name: '示例项目' },
+        syncDiagnostic: { message: 'HTTP 403 · 网盘拒绝写入', errorKind: 'http', httpStatus: 403 },
+        syncAttempt: attempt,
+        syncNextRetryMs: now + (window - (now % window)),
+        syncCommitId: 'd4f2c33a4b5e6f70',
+      },
+    },
+    now,
+  )
+}
 
 export function emptySession(
   projectId: string,

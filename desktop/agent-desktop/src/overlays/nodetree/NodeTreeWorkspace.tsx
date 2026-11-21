@@ -35,6 +35,7 @@ import { nodeTreeLayout, type NodeTreeRow } from '../../lib/node-tree-layout'
 import { useDesktop } from '../../store'
 import { NodeTreeCanvas } from './NodeTreeCanvas'
 import { NodeTreeDetail } from './NodeTreeDetail'
+import { NodeTreeVitals } from './NodeTreeVitals'
 
 const PANEL_LANES = 4
 const FULL_LANES = 6
@@ -119,6 +120,21 @@ export function NodeTreeWorkspace({ compact }: { compact: boolean }) {
     ).then((result) => {
       if (!result.ok) setActionError(result.message)
     })
+  }
+
+  // A branch bar opens that line's newest node; the canvas does the highlighting.
+  const selectBranch = (branch: string) => {
+    let latest = null as (typeof nodes)[number] | null
+    for (const node of nodes) {
+      if (node.branch !== branch) continue
+      if (!latest || node.seq > latest.seq) latest = node
+    }
+    if (latest) setSelectedId(latest.id)
+  }
+
+  const selectHead = () => {
+    const headRow = geometry.rows.find((row) => row.isHead)
+    if (headRow) setSelectedId(headRow.node.id)
   }
 
   const move = (delta: number) => {
@@ -212,6 +228,17 @@ export function NodeTreeWorkspace({ compact }: { compact: boolean }) {
           </button>
         </div>
       </header>
+      <NodeTreeVitals
+        projectId={project.id}
+        location={project.location}
+        nodes={nodes}
+        checkoutId={checkoutId}
+        busy={demo ? false : busy}
+        available={demo ? true : tree.available}
+        demo={demo}
+        onSelectHead={selectHead}
+        onSelectBranch={selectBranch}
+      />
       {statusLabel ? (
         <p className="nodetree-status" role="status">
           <i className="nodetree-spin" aria-hidden />
