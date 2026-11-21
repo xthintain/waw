@@ -612,8 +612,8 @@ func (c *core) handle(ctx context.Context, req request) response {
 		if err := decodeParams(req.Params, &p); err != nil {
 			return fail(ctx, resp, err)
 		}
-		unlock := c.lock()
-		defer unlock()
+		// Polling can finish the login and flush the queue in one call; that
+		// tail is remote I/O and must not hold core.mu (see sync.flush).
 		out, err := c.netdiskPollAuth(ctx, p)
 		if err != nil {
 			return fail(ctx, resp, err)
@@ -642,8 +642,10 @@ func (c *core) handle(ctx context.Context, req request) response {
 		if err := decodeParams(req.Params, &p); err != nil {
 			return fail(ctx, resp, err)
 		}
-		unlock := c.lock()
-		defer unlock()
+		// No core.mu: the same rule as backgroundFlush. Draining a queue is
+		// remote I/O under transferMu, and holding the process-wide lock for it
+		// froze every read behind it — an explicit 「立即同步」 of N objects made
+		// netdisk.status time out for minutes, exactly while the user watched.
 		out, err := c.flushNetdisk(ctx, p.Root)
 		if err != nil {
 			return fail(ctx, resp, err)

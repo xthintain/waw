@@ -380,8 +380,18 @@ func (c *core) uploadPendingItem(ctx context.Context, store *timeline.Store, xfe
 	prev := store.Transfer
 	store.Transfer = xfer
 	defer func() { store.Transfer = prev }()
-	if err := run("node_block_upload", "", func() error { return store.UploadBlock(ctx, item.BlockID) }); err != nil {
+	// The one-time git backup is a batch of content objects with no block or
+	// timeline node of its own; it must upload those objects without trying to
+	// publish a block, branch or HEAD.
+	blockState, err := store.DB.BlockState(item.BlockID)
+	if err != nil {
 		return err
+	}
+	hasBlock := blockState != ""
+	if hasBlock {
+		if err := run("node_block_upload", "", func() error { return store.UploadBlock(ctx, item.BlockID) }); err != nil {
+			return err
+		}
 	}
 	for _, oid := range item.ObjectIDs {
 		local := store.Layout.ObjectPath(oid)
@@ -418,7 +428,7 @@ func (c *core) uploadPendingItem(ctx context.Context, store *timeline.Store, xfe
 			return err
 		}
 	}
-	if item.Branch != "" {
+	if item.Branch != "" && hasBlock {
 		// Describe the whole branch before publishing its tip: a reader that
 		// sees the ref can then rebuild the branch from the index and blocks.
 		if err := run("branch_index_update", "", func() error {
@@ -443,8 +453,10 @@ func (c *core) uploadPendingItem(ctx context.Context, store *timeline.Store, xfe
 			return err
 		}
 	}
-	if err := run("head_ref_update", "", func() error { return store.UpdateRef(ctx, "HEAD", item.CommitID) }); err != nil {
-		return err
+	if hasBlock {
+		if err := run("head_ref_update", "", func() error { return store.UpdateRef(ctx, "HEAD", item.CommitID) }); err != nil {
+			return err
+		}
 	}
 	audit("sync_publish", "done", "", nil)
 	return nil

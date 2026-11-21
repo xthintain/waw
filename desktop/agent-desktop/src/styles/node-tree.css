@@ -627,6 +627,21 @@
   background: var(--accent);
 }
 
+/* 分支与远端的差异：颜色区分「需要拉取」「需要上传」，具体状态在明细里。 */
+.nodetree-vitals-bar[data-remote='behind'] {
+  background: var(--accent);
+}
+
+.nodetree-vitals-bar[data-remote='diverged'],
+.nodetree-vitals-bar[data-remote='remote_only'] {
+  background: var(--danger);
+}
+
+.nodetree-vitals-bar[data-remote='ahead'],
+.nodetree-vitals-bar[data-remote='local_only'] {
+  background: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
 .nodetree-vitals-more {
   flex: none;
   width: 4px;
@@ -819,6 +834,234 @@
 .nodetree-vitals-action:first-child:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 12%, var(--surface-muted));
   color: var(--accent);
+}
+
+/* 项目同步：进度、绑定、远端分支与操作都收在状态轨的明细里。 */
+.nodetree-sync {
+  display: grid;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.nodetree-sync-progress {
+  display: grid;
+  gap: 4px;
+}
+
+.nodetree-sync-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.nodetree-sync-state {
+  color: var(--muted);
+}
+
+.nodetree-sync-progress[data-phase='queued'] .nodetree-sync-state {
+  color: var(--accent);
+}
+
+.nodetree-sync-progress[data-phase='retrying'] .nodetree-sync-state,
+.nodetree-sync-progress[data-phase='failed'] .nodetree-sync-state {
+  color: var(--danger);
+}
+
+.nodetree-sync-count {
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.nodetree-progress {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-muted);
+}
+
+.nodetree-sync-progress[data-phase='retrying'] .nodetree-progress,
+.nodetree-sync-progress[data-phase='failed'] .nodetree-progress {
+  background: color-mix(in srgb, var(--danger) 16%, var(--surface-muted));
+}
+
+.nodetree-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 240ms ease;
+}
+
+.nodetree-sync-progress[data-phase='synced'] .nodetree-progress-fill {
+  background: var(--ok);
+}
+
+.nodetree-sync-progress[data-phase='retrying'] .nodetree-progress-fill,
+.nodetree-sync-progress[data-phase='failed'] .nodetree-progress-fill {
+  background: var(--danger);
+}
+
+.nodetree-sync-bind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nodetree-sync-bound {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodetree-sync-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.nodetree-sync-dot[data-on] {
+  background: var(--ok);
+}
+
+.nodetree-sync-id {
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+}
+
+.nodetree-sync-link {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.nodetree-sync-link:disabled {
+  color: var(--faint);
+}
+
+.nodetree-remote-picker {
+  display: grid;
+  gap: 2px;
+  max-height: 140px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.nodetree-remote-note {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.nodetree-remote-item {
+  display: grid;
+  gap: 1px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  color: var(--ink);
+  font-size: 11px;
+  text-align: left;
+}
+
+.nodetree-remote-item:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.nodetree-remote-item:disabled {
+  color: var(--faint);
+}
+
+.nodetree-remote-meta {
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.nodetree-remote-tag {
+  color: var(--accent);
+  font-size: 10.5px;
+}
+
+.nodetree-remote {
+  display: grid;
+  gap: 3px;
+}
+
+.nodetree-remote-summary {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodetree-remote-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nodetree-remote-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nodetree-remote-branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodetree-remote-list b {
+  flex: none;
+  font-weight: 500;
+}
+
+.nodetree-remote-list b[data-remote='behind'],
+.nodetree-remote-list b[data-remote='diverged'],
+.nodetree-remote-list b[data-remote='remote_only'] {
+  color: var(--danger);
+}
+
+.nodetree-remote-list b[data-remote='ahead'],
+.nodetree-remote-list b[data-remote='local_only'] {
+  color: var(--muted);
+}
+
+.nodetree-sync-pull {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-muted));
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.nodetree-sync-pull:disabled {
+  color: var(--faint);
+}
+
+.nodetree-vitals-sheet .netdisk-problem {
+  margin-top: 2px;
 }
 
 @keyframes nodetree-orbit {

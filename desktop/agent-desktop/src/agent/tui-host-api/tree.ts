@@ -17,7 +17,17 @@ import type {
   TuiTreeRepair,
   TuiVerifyReport,
 } from '../tui-types'
-import { getTuiHostBase, post } from '../tui-host-transport'
+import { getTuiHostBase, post, timeoutSignal } from '../tui-host-transport'
+
+/** Reads that only inspect local state still queue behind a busy bdy-core. */
+const READ_TIMEOUT_MS = 20_000
+
+/** `AbortSignal.timeout` rejects with `TimeoutError`; a manual abort throws `AbortError`. */
+function isTimeout(error: unknown): boolean {
+  return (
+    error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')
+  )
+}
 
 /** Resolved per call: the shell may move the port after the first probe. */
 const base = (): string => getTuiHostBase()
@@ -150,7 +160,10 @@ export async function tuiFetchNetdiskStatus(location: string): Promise<TuiNetdis
   }
   try {
     const query = location.trim() ? `?location=${encodeURIComponent(location)}` : ''
-    const res = await fetch(`${base()}/tree/netdisk/status${query}`, { cache: 'no-store' })
+    const res = await fetch(`${base()}/tree/netdisk/status${query}`, {
+      cache: 'no-store',
+      signal: timeoutSignal(READ_TIMEOUT_MS),
+    })
     const data = (await res.json().catch(() => ({}))) as Partial<TuiNetdiskStatus>
     return {
       ...empty,
@@ -158,8 +171,16 @@ export async function tuiFetchNetdiskStatus(location: string): Promise<TuiNetdis
       ok: res.ok && data.ok !== false,
       available: data.available ?? true,
     }
-  } catch {
-    return { ...empty, ok: false, available: false, message: '宿主未连接' }
+  } catch (error) {
+    const timeout = isTimeout(error)
+    return {
+      ...empty,
+      ok: false,
+      // A timeout means the host is there but busy; only a refused connection
+      // takes the feature offline.
+      available: timeout,
+      message: timeout ? '读取网盘状态超时' : '宿主未连接',
+    }
   }
 }
 
@@ -189,7 +210,10 @@ export async function tuiNetdiskProjects(location: string): Promise<TuiNetdiskPr
   const empty: TuiNetdiskProjectsReply = { ok: false, available: true, repos: [] }
   try {
     const query = location.trim() ? `?location=${encodeURIComponent(location)}` : ''
-    const res = await fetch(`${base()}/tree/netdisk/projects${query}`, { cache: 'no-store' })
+    const res = await fetch(`${base()}/tree/netdisk/projects${query}`, {
+      cache: 'no-store',
+      signal: timeoutSignal(READ_TIMEOUT_MS),
+    })
     const data = (await res.json().catch(() => ({}))) as Partial<TuiNetdiskProjectsReply>
     return {
       ...empty,
@@ -198,8 +222,14 @@ export async function tuiNetdiskProjects(location: string): Promise<TuiNetdiskPr
       available: data.available ?? true,
       repos: Array.isArray(data.repos) ? data.repos : [],
     }
-  } catch {
-    return { ...empty, ok: false, available: false, message: '宿主未连接' }
+  } catch (error) {
+    const timeout = isTimeout(error)
+    return {
+      ...empty,
+      ok: false,
+      available: timeout,
+      message: timeout ? '读取远端项目超时' : '宿主未连接',
+    }
   }
 }
 

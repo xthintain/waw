@@ -270,6 +270,37 @@ describe('netdisk project sync', () => {
     warnings: [],
   }
 
+  const syncStatus = (pending: number): TuiNetdiskStatus => ({
+    ...status({ needsProject: false }),
+    sync: {
+      appRoot: '/apps/baiduyunStorage',
+      userVisibleRoot: '/我的应用数据/baiduyunStorage',
+      remoteRoot: remoteProject.remoteRoot,
+      tokenValid: true,
+      expiresAt: '',
+      hasApp: true,
+      exception: false,
+      reason: pending > 0 ? 'pending_flush' : '',
+      pending,
+      project: { projectId: 'pid-demo-1234', name: '演示项目', bound: true },
+    },
+  })
+
+  it('keeps the queue peak as the progress denominator', async () => {
+    vi.mocked(tuiFetchNetdiskStatus).mockResolvedValue(syncStatus(2))
+    await refreshNetdisk('/tmp/project')
+    expect(getNetdiskState().batchTotal).toBe(2)
+
+    vi.mocked(tuiFetchNetdiskStatus).mockResolvedValue(syncStatus(1))
+    await refreshNetdisk('/tmp/project', { silent: true })
+    expect(getNetdiskState().batchTotal).toBe(2)
+    expect(getNetdiskState().loading).toBe(false)
+
+    vi.mocked(tuiFetchNetdiskStatus).mockResolvedValue(syncStatus(0))
+    await refreshNetdisk('/tmp/project', { silent: true })
+    expect(getNetdiskState().batchTotal).toBe(0)
+  })
+
   it('lists remote projects for the picker', async () => {
     vi.mocked(tuiNetdiskProjects).mockResolvedValue({
       ok: true,

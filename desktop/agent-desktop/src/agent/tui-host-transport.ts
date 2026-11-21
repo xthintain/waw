@@ -113,7 +113,7 @@ const STREAM_MUTE_MS = 12_000
 const CONTROL_TIMEOUT_MS = 30_000
 const HEALTH_TIMEOUT_MS = 2_500
 
-function timeoutSignal(ms: number): AbortSignal | undefined {
+export function timeoutSignal(ms: number): AbortSignal | undefined {
   return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
     ? AbortSignal.timeout(ms)
     : undefined

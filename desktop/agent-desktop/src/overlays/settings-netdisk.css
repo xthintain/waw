@@ -117,151 +117,51 @@
   word-break: break-all;
 }
 
-.netdisk-facts {
+/* 失败详情：标题、原因、诊断字段三段；字段用两列定义列表 */
+.netdisk-problem {
   display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 14px;
-  margin: 6px 0 0;
-  font-size: 12px;
-}
-
-.netdisk-facts dt {
-  color: var(--faint);
-}
-
-.netdisk-facts dd {
-  margin: 0;
-  color: var(--muted);
-  word-break: break-all;
-}
-
-/* 项目绑定行与远端项目选择列表 */
-.netdisk-bind-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin-top: 6px;
-}
-
-.netdisk-bind-id {
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  color: var(--faint);
-  font-size: 11px;
-}
-
-.netdisk-bind-list {
-  display: flex;
-  max-height: 260px;
-  flex-direction: column;
   gap: 6px;
-  margin: 10px 0 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-}
-
-.netdisk-bind-note {
-  color: var(--faint);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.netdisk-bind-item {
-  display: flex;
-  width: 100%;
-  box-sizing: border-box;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 10px;
-  padding: 8px 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  text-align: left;
+  border-left: 3px solid var(--danger);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 4%, var(--surface));
 }
 
-.netdisk-bind-item:hover:not(:disabled),
-.netdisk-bind-item:focus-visible {
-  border-color: var(--accent);
-}
-
-.netdisk-bind-item:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-
-.netdisk-bind-name {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.netdisk-problem-title {
+  color: var(--danger);
+  font-size: 12.5px;
   font-weight: 600;
 }
 
-.netdisk-bind-meta {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--faint);
-  font-size: 12px;
-}
-
-.netdisk-bind-tag {
-  margin-left: auto;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--surface-muted);
-  color: var(--muted);
-  font-size: 11px;
-}
-
-/* 下拉结果表：420px 面板内三列固定，单元格内换行不横向溢出 */
-.netdisk-branch-report {
-  margin-top: 10px;
-}
-
-.netdisk-branch-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-  table-layout: fixed;
-}
-
-.netdisk-branch-table th,
-.netdisk-branch-table td {
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-  vertical-align: top;
+.netdisk-problem-reason {
+  margin: 0;
+  color: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
-.netdisk-branch-table th {
+.netdisk-problem-meta {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 2px 0 0;
+  font-size: 11.5px;
+}
+
+.netdisk-problem-meta > div {
+  display: contents;
+}
+
+.netdisk-problem-meta dt {
   color: var(--faint);
-  font-weight: 500;
 }
 
-.netdisk-branch-table th:last-child,
-.netdisk-branch-table td:last-child {
-  width: 44px;
-  text-align: right;
-}
-
-.netdisk-branch-kept {
-  display: block;
-  margin-top: 2px;
-  color: var(--faint);
-}
-
-.netdisk-branch-warnings {
-  margin: 6px 0 0;
-  padding-left: 18px;
+.netdisk-problem-meta dd {
+  margin: 0;
   color: var(--muted);
-  font-size: 12px;
-}
-
-.netdisk-verify-line {
-  margin-top: 8px;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  overflow-wrap: anywhere;
 }

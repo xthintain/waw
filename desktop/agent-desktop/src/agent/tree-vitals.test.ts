@@ -13,7 +13,7 @@ vi.mock('./tui-host-api', () => ({ tuiFetchNetdiskStatus: vi.fn() }))
 
 const fetchStatus = vi.mocked(tuiFetchNetdiskStatus)
 
-function status(): TuiNetdiskStatus {
+function status(pending = 2): TuiNetdiskStatus {
   return {
     ok: true,
     available: true,
@@ -32,7 +32,7 @@ function status(): TuiNetdiskStatus {
       hasApp: true,
       exception: false,
       reason: '',
-      pending: 2,
+      pending,
       project: { projectId: 'p1', name: 'demo', bound: true },
     },
   }
@@ -68,6 +68,20 @@ describe('refreshVitals', () => {
     await refreshVitals('p1', '  ')
     expect(fetchStatus).not.toHaveBeenCalled()
     expect(vitalsState('p1')?.status).toBeNull()
+  })
+
+  it('keeps the queue peak until it drains', async () => {
+    fetchStatus.mockResolvedValue(status(2))
+    await refreshVitals('p1', '/work')
+    expect(vitalsState('p1')?.batchTotal).toBe(2)
+
+    fetchStatus.mockResolvedValue(status(1))
+    await refreshVitals('p1', '/work')
+    expect(vitalsState('p1')?.batchTotal).toBe(2)
+
+    fetchStatus.mockResolvedValue(status(0))
+    await refreshVitals('p1', '/work')
+    expect(vitalsState('p1')?.batchTotal).toBe(0)
   })
 
   it('keeps the failure message instead of a status', async () => {

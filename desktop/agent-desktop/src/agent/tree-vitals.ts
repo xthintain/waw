@@ -20,6 +20,8 @@ export type VitalsEntry = {
   loading: boolean
   error: string | null
   fetchedAt: number
+  /** Highest queue depth since it drained: the progress denominator. */
+  batchTotal: number
 }
 
 const POLL_MS = 12_000
@@ -63,6 +65,7 @@ function patch(projectId: string, next: Partial<VitalsEntry>): void {
     loading: false,
     error: null,
     fetchedAt: 0,
+    batchTotal: 0,
     ...byProject.get(projectId),
     ...next,
   })
@@ -75,7 +78,13 @@ export function refreshVitals(projectId: string, location: string): Promise<void
   if (running) return running
 
   if (!location.trim()) {
-    patch(projectId, { status: null, loading: false, error: null, fetchedAt: Date.now() })
+    patch(projectId, {
+      status: null,
+      loading: false,
+      error: null,
+      fetchedAt: Date.now(),
+      batchTotal: 0,
+    })
     return Promise.resolve()
   }
 
@@ -86,11 +95,17 @@ export function refreshVitals(projectId: string, location: string): Promise<void
   const request = tuiFetchNetdiskStatus(location)
     .then((status) => {
       if (generations.get(projectId) !== generation) return
+      const pending = Math.max(0, Math.trunc(status.sync?.pending ?? 0))
+      // The denominator survives while the queue drains, then resets so a new
+      // batch starts from zero.
+      const previous = byProject.get(projectId)?.batchTotal ?? 0
+      const batchTotal = pending === 0 ? 0 : Math.max(previous, pending)
       patch(projectId, {
         status,
         loading: false,
         error: status.ok ? null : (status.message ?? '网盘状态读取失败'),
         fetchedAt: Date.now(),
+        batchTotal,
       })
     })
     .catch((error: unknown) => {

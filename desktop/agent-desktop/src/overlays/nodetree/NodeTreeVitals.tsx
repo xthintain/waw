@@ -12,7 +12,7 @@
  * list; it owns nothing but the expanded/collapsed flag.
  */
 import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { getNetdiskState, subscribeNetdisk, syncNow } from '../../agent/netdisk-store'
+import { getNetdiskLocation, getNetdiskState, subscribeNetdisk } from '../../agent/netdisk-store'
 import {
   getVitalsVersion,
   refreshVitals,
@@ -20,10 +20,10 @@ import {
   vitalsState,
   watchVitals,
 } from '../../agent/tree-vitals'
-import type { TuiTimelineNode } from '../../agent/tui-types'
+import type { TuiNetdiskStatus, TuiTimelineNode } from '../../agent/tui-types'
 import { Icon } from '../../components/ui/Icon'
-import { Tip } from '../../components/ui/Tip'
 import { demoSyncVitals } from '../../fixtures'
+import { REMOTE_LABEL, remoteStatesByBranch } from '../../lib/tree-remote-status'
 import {
   deriveBranchBars,
   deriveSyncVitals,
@@ -31,6 +31,7 @@ import {
   type SyncVitals,
 } from '../../lib/tree-vitals-status'
 import { useNow } from '../../lib/use-now'
+import { NodeTreeSync } from './NodeTreeSync'
 
 const ORB_RADIUS = 11
 const ORB_CIRCUMFERENCE = 2 * Math.PI * ORB_RADIUS
@@ -57,12 +58,17 @@ export function NodeTreeVitals(props: Props) {
   }, [demo, projectId, location])
 
   const entry = vitalsState(projectId)
+  const netdisk = useSyncExternalStore(subscribeNetdisk, getNetdiskState, getNetdiskState)
   // Only a retry has a countdown to draw; queued/idle/signed-out states read
   // the clock once and do not re-render every second.
   const backingOff =
     (entry?.status?.sync?.pending ?? 0) > 0 && Boolean(entry?.status?.sync?.syncDiagnostic)
   const now = useNow(demo || backingOff ? 1_000 : 0)
   const sync: SyncVitals = demo ? demoSyncVitals(now) : deriveSyncVitals(entry?.status ?? null, now)
+  const remoteStates =
+    getNetdiskLocation() === location
+      ? remoteStatesByBranch(netdisk.verifyReport)
+      : remoteStatesByBranch(null)
 
   const { bars, overflow } = deriveBranchBars(nodes, checkoutId)
   const summary = summarizeNodes(nodes)
@@ -88,18 +94,25 @@ export function NodeTreeVitals(props: Props) {
         </button>
 
         <div className="nodetree-vitals-bars" data-empty={bars.length === 0} aria-label="分支">
-          {bars.map((bar) => (
-            <button
-              key={bar.branch}
-              type="button"
-              className="nodetree-vitals-bar"
-              data-head={bar.head || undefined}
-              style={{ '--h': `${6 + Math.round(16 * (bar.count / maxCount))}px` } as CSSProperties}
-              title={`${bar.branch} · ${bar.count} 个节点`}
-              aria-label={`${bar.branch}，${bar.count} 个节点${bar.head ? '，当前检出' : ''}`}
-              onClick={() => props.onSelectBranch(bar.branch)}
-            />
-          ))}
+          {bars.map((bar) => {
+            const remote = remoteStates.get(bar.branch)
+            const remoteNote = remote ? ` · ${REMOTE_LABEL[remote]}` : ''
+            return (
+              <button
+                key={bar.branch}
+                type="button"
+                className="nodetree-vitals-bar"
+                data-head={bar.head || undefined}
+                data-remote={remote !== 'synced' ? remote : undefined}
+                style={
+                  { '--h': `${6 + Math.round(16 * (bar.count / maxCount))}px` } as CSSProperties
+                }
+                title={`${bar.branch} · ${bar.count} 个节点${remoteNote}`}
+                aria-label={`${bar.branch}，${bar.count} 个节点${bar.head ? '，当前检出' : ''}${remoteNote}`}
+                onClick={() => props.onSelectBranch(bar.branch)}
+              />
+            )
+          })}
           {overflow > 0 ? (
             <i
               className="nodetree-vitals-more"
@@ -131,10 +144,12 @@ export function NodeTreeVitals(props: Props) {
         <VitalsSheet
           projectId={projectId}
           location={location}
-          nodes={nodes}
           head={head}
           summary={summary}
           sync={sync}
+          status={entry?.status ?? null}
+          batchTotal={entry?.batchTotal ?? 0}
+          now={now}
           demo={demo}
         />
       ) : null}
@@ -205,31 +220,25 @@ function SyncOrb({ sync }: { sync: SyncVitals }) {
 function VitalsSheet({
   projectId,
   location,
-  nodes,
   head,
   summary,
   sync,
+  status,
+  batchTotal,
+  now,
   demo,
 }: {
   projectId: string
   location: string
-  nodes: TuiTimelineNode[]
   head: TuiTimelineNode | undefined
   summary: ReturnType<typeof summarizeNodes>
   sync: SyncVitals
+  status: TuiNetdiskStatus | null
+  batchTotal: number
+  now: number
   demo: boolean
 }) {
-  const netdisk = useSyncExternalStore(subscribeNetdisk, getNetdiskState, getNetdiskState)
-  const canSync =
-    !demo && sync.phase !== 'unsupported' && sync.phase !== 'unknown' && sync.phase !== 'signed-out'
-  const working = netdisk.busy === 'sync'
-  // syncNow refreshes the settings-side store; the rail keeps its own read.
   const refresh = () => void refreshVitals(projectId, location)
-
-  const runSync = async () => {
-    await syncNow({ location, treeProjectId: projectId })
-    refresh()
-  }
 
   return (
     <section className="nodetree-vitals-sheet" aria-label="状态明细">
@@ -252,57 +261,16 @@ function VitalsSheet({
           {head ? `HEAD #${head.seq} · ${head.branch}` : '还没有节点'}
         </span>
       </div>
-      <div className="nodetree-vitals-line" data-phase={sync.phase}>
-        <span>{sync.label}</span>
-        <span className="nodetree-vitals-dim">
-          {sync.bound ? `已绑定「${sync.projectName}」` : '尚未绑定网盘项目'}
-        </span>
-      </div>
-      {sync.pending > 0 ? (
-        <div className="nodetree-vitals-line">
-          <span className="nodetree-vitals-stat" title={`待上传 ${sync.pending} 个快照`}>
-            <Icon name="upload" size={11} />
-            {sync.pending}
-          </span>
-          <span className="nodetree-vitals-dim">
-            {sync.commitShort ? `commit ${sync.commitShort}` : ''}
-            {sync.retryInMs > 0 ? ` · ${Math.ceil(sync.retryInMs / 1000)}s 后重试` : ''}
-          </span>
-        </div>
-      ) : null}
-      {sync.diagnostic ? <p className="nodetree-vitals-diag">{sync.diagnostic}</p> : null}
-      {sync.phase === 'signed-out' ? (
-        <p className="nodetree-vitals-hint">在设置 → 百度网盘登录后，本地排队的快照会自动上传。</p>
-      ) : null}
-      {netdisk.error ? (
-        <p className="nodetree-vitals-diag">{netdisk.error}</p>
-      ) : netdisk.message && !sync.diagnostic ? (
-        <p className="nodetree-vitals-hint">{netdisk.message}</p>
-      ) : null}
-      <div className="nodetree-vitals-actions">
-        <Tip label={working ? '正在同步…' : '立即同步'}>
-          <button
-            type="button"
-            className="nodetree-vitals-action"
-            aria-label={working ? '正在同步' : '立即同步'}
-            disabled={!canSync || working || nodes.length === 0}
-            onClick={() => void runSync()}
-          >
-            <Icon name={working ? 'retry' : 'upload'} size={12} />
-          </button>
-        </Tip>
-        <Tip label="刷新状态">
-          <button
-            type="button"
-            className="nodetree-vitals-action"
-            aria-label="刷新状态"
-            disabled={demo}
-            onClick={refresh}
-          >
-            <Icon name="retry" size={12} />
-          </button>
-        </Tip>
-      </div>
+      <NodeTreeSync
+        projectId={projectId}
+        location={location}
+        sync={sync}
+        status={status}
+        batchTotal={batchTotal}
+        now={now}
+        demo={demo}
+        onChanged={refresh}
+      />
     </section>
   )
 }

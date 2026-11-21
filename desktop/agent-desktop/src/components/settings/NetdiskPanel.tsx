@@ -1,29 +1,25 @@
 /**
- * 百度网盘登录：应用凭据、扫码二维码、项目的同步状态。
+ * 百度网盘账号：应用凭据与扫码登录。
  *
  * 二维码来自百度的设备码流程：这里只展示 `auth.begin` 给出的图片，并让
  * store 按 `interval` 轮询。图片加载失败（百度没给 URL、被墙、热链被拒）时
  * 退回「打开授权页 + 输入授权码」——扫码不是唯一路径，不能让一张裂图挡住登录。
  *
- * 凭据只写本机 `~/.waw/tui/bdy/config.json`；面板显示的是脱敏尾号，输入框
- * 不会回填已保存的值。
+ * 项目与网盘之间的绑定、上传、拉取和分支状态属于项目时间线，放在节点树里，
+ * 不在全局设置里重复一份。
  */
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   beginNetdiskLogin,
-  bindProject,
   cancelNetdiskLogin,
   getNetdiskState,
   getNetdiskVersion,
-  loadProjects,
-  pullFromRemote,
   refreshNetdisk,
   saveNetdiskCredentials,
   subscribeNetdisk,
-  syncNow,
-  verifyRemote,
 } from '../../agent/netdisk-store'
-import type { TuiPullBranchAction, TuiPullReport, TuiRemoteProject } from '../../agent/tui-types'
+import { NetdiskProblemBlock } from '../netdisk/NetdiskProblemBlock'
+import { describeNetdiskProblem } from '../../lib/netdisk-problem'
 import { hasLocalWorkspace } from '../../lib/project-kind'
 import { useNow } from '../../lib/use-now'
 import { formatExactWhen } from '../../sidebar/arrange'
@@ -33,60 +29,6 @@ function clockLeft(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1_000))
   const minutes = Math.floor(total / 60)
   return `${minutes}:${String(total % 60).padStart(2, '0')}`
-}
-
-const PULL_ACTION: Record<TuiPullBranchAction, string> = {
-  new: '新增',
-  fast_forward: '快进',
-  up_to_date: '已是最新',
-  diverged: '分叉，已另存',
-}
-
-function remoteUpdated(remote: TuiRemoteProject): string {
-  const latest = Math.max(0, ...remote.branches.map((branch) => branch.updatedAtMs ?? 0))
-  return latest > 0 ? `更新于 ${formatExactWhen(latest)}` : ''
-}
-
-function PullReportTable({ report }: { report: TuiPullReport }) {
-  return (
-    <div className="netdisk-branch-report">
-      <p className="settings-row-note">
-        拉取结果：{report.branches.length} 个分支，导入 {report.nodesImported} 个快照
-      </p>
-      <table className="netdisk-branch-table">
-        <thead>
-          <tr>
-            <th>分支</th>
-            <th>结果</th>
-            <th>新增</th>
-          </tr>
-        </thead>
-        <tbody>
-          {report.branches.map((branch) => (
-            <tr key={branch.ref}>
-              <td>
-                <code>{branch.ref}</code>
-              </td>
-              <td>
-                {PULL_ACTION[branch.action]}
-                {branch.keptAs ? (
-                  <code className="netdisk-branch-kept">{branch.keptAs}</code>
-                ) : null}
-              </td>
-              <td>{branch.importedNodes}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {report.warnings.length > 0 ? (
-        <ul className="netdisk-branch-warnings">
-          {report.warnings.map((warning) => (
-            <li key={warning}>{warning}</li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
-  )
 }
 
 export function NetdiskPanel() {
@@ -103,11 +45,9 @@ export function NetdiskPanel() {
   const [appKey, setAppKey] = useState('')
   const [secretKey, setSecretKey] = useState('')
   const [qrFailed, setQrFailed] = useState(false)
-  const [pickerOpen, setPickerOpen] = useState(false)
 
   // Opening the section (or switching projects) re-reads the account state.
   useEffect(() => {
-    setPickerOpen(false)
     void refreshNetdisk(location)
   }, [location])
 
@@ -119,16 +59,21 @@ export function NetdiskPanel() {
   }, [deviceCode])
 
   const device = netdisk.device
+  // Before the first answer there is no account state to show — claiming
+  // 「未登录」 would be a guess (and a busy bdy-core can keep that read queued).
+  const reading = status === null
+  // A failed read knows nothing about the account; 「未登录」 would be a guess.
+  const statusFailed = status !== null && status.ok !== true
   const hasApp = Boolean(status?.hasApp)
   const envApp = status?.appSource === 'env'
   const qrUrl = device?.qrcodeUrl ?? ''
   const showQr = Boolean(device) && qrUrl.startsWith('https://') && !qrFailed
   const canSave = appKey.trim().length > 0 && secretKey.trim().length > 0 && !netdisk.saving
-  const sync = status?.sync
-  const canOperate = Boolean(sync) && netdisk.busy === null
-  const target = { location, ...(project ? { treeProjectId: project.id } : {}) }
-  const pullReport = netdisk.pullReport
-  const verifyReport = netdisk.verifyReport
+  const problem = describeNetdiskProblem({
+    scope: netdisk.errorScope ?? 'status',
+    error: netdisk.error,
+    nowMs: now,
+  })
 
   return (
     <section className="settings-section netdisk-panel">
@@ -272,14 +217,22 @@ export function NetdiskPanel() {
       ) : (
         <>
           <div className="netdisk-row">
-            <span className="netdisk-status">
-              <i className="dot" aria-hidden />
-              {netdisk.pollState === 'done' ? '已登录' : '未登录'}
+            <span className="netdisk-status" aria-live="polite">
+              <i className="dot" data-loading={reading || undefined} aria-hidden />
+              {reading
+                ? '读取中…'
+                : statusFailed
+                  ? '状态未知'
+                  : netdisk.pollState === 'done'
+                    ? '已登录'
+                    : '未登录'}
             </span>
             <button
               type="button"
               className="btn solid"
-              disabled={!hasApp || netdisk.pollState === 'waiting' || status?.available === false}
+              disabled={
+                reading || !hasApp || netdisk.pollState === 'waiting' || status?.available === false
+              }
               onClick={() => void beginNetdiskLogin(location)}
             >
               {netdisk.pollState === 'waiting' ? '生成中…' : '生成登录二维码'}
@@ -288,135 +241,10 @@ export function NetdiskPanel() {
           {netdisk.message ? <p className="settings-row-note">{netdisk.message}</p> : null}
         </>
       )}
-      {netdisk.error ? <p className="settings-error">{netdisk.error}</p> : null}
+      {problem ? <NetdiskProblemBlock problem={problem} /> : null}
       {status && !status.available && status.message ? (
         <p className="settings-error">{status.message}</p>
       ) : null}
-
-      <h4 className="settings-subhead">项目同步</h4>
-      {sync ? (
-        <>
-          <div className="netdisk-bind-row">
-            <span className="netdisk-status">
-              <i className={sync.project?.bound ? 'dot on' : 'dot'} aria-hidden />
-              {sync.project?.bound
-                ? `已绑定「${sync.project.name || '未命名项目'}」`
-                : '未绑定远端项目'}
-            </span>
-            {sync.project?.bound ? (
-              <code className="netdisk-bind-id">{sync.project.projectId.slice(0, 8)}</code>
-            ) : null}
-            <button
-              type="button"
-              className="btn ghost"
-              disabled={!canOperate}
-              onClick={() => {
-                const next = !pickerOpen
-                setPickerOpen(next)
-                if (next) void loadProjects(location)
-              }}
-            >
-              {pickerOpen ? '收起列表' : '选择远端项目'}
-            </button>
-          </div>
-          {pickerOpen ? (
-            <ul className="netdisk-bind-list" aria-label="远端项目">
-              {netdisk.projectsLoading ? (
-                <li className="netdisk-bind-note">正在读取网盘项目…</li>
-              ) : null}
-              {!netdisk.projectsLoading && netdisk.remoteProjects.length === 0 ? (
-                <li className="netdisk-bind-note">网盘里还没有项目。</li>
-              ) : null}
-              {netdisk.remoteProjects.map((remote) => {
-                const updated = remoteUpdated(remote)
-                return (
-                  <li key={remote.remoteRoot}>
-                    <button
-                      type="button"
-                      className="netdisk-bind-item"
-                      disabled={!canOperate}
-                      onClick={() => {
-                        void bindProject({
-                          location,
-                          ...(project ? { treeProjectId: project.id } : {}),
-                          ...(remote.projectId
-                            ? { projectId: remote.projectId }
-                            : { remoteRoot: remote.remoteRoot }),
-                          name: remote.name || remote.dirName,
-                        }).then((ok) => {
-                          if (ok) setPickerOpen(false)
-                        })
-                      }}
-                    >
-                      <span className="netdisk-bind-name">{remote.name || remote.dirName}</span>
-                      <span className="netdisk-bind-meta">
-                        {remote.projectId
-                          ? remote.projectId.slice(0, 8)
-                          : '旧仓库 · 将补建项目身份'}
-                        {` · ${remote.branches.length} 个分支`}
-                        {updated ? ` · ${updated}` : ''}
-                      </span>
-                      {remote.bound ? <span className="netdisk-bind-tag">已绑定</span> : null}
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-          ) : null}
-          <dl className="netdisk-facts">
-            <dt>固定目录</dt>
-            <dd>
-              {sync.appRoot}（网盘里是 {sync.userVisibleRoot}）
-            </dd>
-            <dt>远端项目</dt>
-            <dd>{sync.remoteRoot}</dd>
-            <dt>待上传</dt>
-            <dd>{sync.pending > 0 ? `${sync.pending} 个快照在本地暂存` : '没有待上传的快照'}</dd>
-          </dl>
-          <div className="netdisk-actions">
-            <button
-              type="button"
-              className="btn solid"
-              disabled={!canOperate}
-              onClick={() => void syncNow(target)}
-            >
-              {netdisk.busy === 'sync' ? '同步中…' : '立即同步'}
-            </button>
-            <button
-              type="button"
-              className="btn ghost"
-              disabled={!canOperate}
-              onClick={() => void pullFromRemote(target)}
-            >
-              {netdisk.busy === 'pull' ? '拉取中…' : '从网盘拉取'}
-            </button>
-            <button
-              type="button"
-              className="btn ghost"
-              disabled={!canOperate}
-              onClick={() => void verifyRemote(target)}
-            >
-              {netdisk.busy === 'verify' ? '校验中…' : '校验'}
-            </button>
-            {netdisk.busy === 'bind' ? <span className="netdisk-status">正在绑定…</span> : null}
-          </div>
-          {netdisk.bindError ? <p className="settings-error">{netdisk.bindError}</p> : null}
-          {pullReport ? <PullReportTable report={pullReport} /> : null}
-          {verifyReport ? (
-            <p className="settings-row-note netdisk-verify-line">
-              校验：已同步 {verifyReport.synced} · 本地领先 {verifyReport.ahead} · 远端领先{' '}
-              {verifyReport.behind} · 分叉 {verifyReport.diverged} · 仅本地 {verifyReport.localOnly}{' '}
-              · 仅远端 {verifyReport.remoteOnly}
-              {verifyReport.pending > 0 ? ` · 待上传 ${verifyReport.pending}` : ''}
-            </p>
-          ) : null}
-        </>
-      ) : (
-        <p className="settings-hint">
-          {status?.needsProject ? '未选择本地项目。' : (status?.note ?? '正在读取同步状态…')}
-        </p>
-      )}
-      {sync?.exception ? <p className="settings-row-note">网盘凭据已过期。</p> : null}
     </section>
   )
 }

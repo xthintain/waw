@@ -7,6 +7,7 @@
  * abandon a login the user already started (and may be scanning right now).
  * The panel only renders what this store says.
  */
+import type { NetdiskProblemScope } from '../lib/netdisk-problem'
 import { loadTree } from './tree-store'
 import {
   tuiFetchNetdiskStatus,
@@ -67,6 +68,10 @@ export type NetdiskState = {
   verifyReport: TuiVerifyReport | null
   /** Binding failures stay next to the picker instead of replacing the row. */
   bindError: string | null
+  /** Which operation produced `error`, so the panel can title and place it. */
+  errorScope: NetdiskProblemScope | null
+  /** Highest pending count seen since the queue drained; the progress denominator. */
+  batchTotal: number
 }
 
 const EMPTY: NetdiskState = {
@@ -83,6 +88,8 @@ const EMPTY: NetdiskState = {
   pullReport: null,
   verifyReport: null,
   bindError: null,
+  errorScope: null,
+  batchTotal: 0,
 }
 
 let state = EMPTY
@@ -110,6 +117,14 @@ export function getNetdiskState(): NetdiskState {
   return state
 }
 
+/**
+ * The project the stored status and reports belong to. Surfaces that show
+ * per-project data must compare it with their own location before trusting it.
+ */
+export function getNetdiskLocation(): string {
+  return location
+}
+
 export function getNetdiskVersion(): number {
   return version
 }
@@ -135,33 +150,63 @@ function schedule(gen: number, delayMs: number): void {
 }
 
 /** Read the account state (and, with a local project, its sync status). */
-export async function refreshNetdisk(nextLocation?: string): Promise<void> {
+export async function refreshNetdisk(
+  nextLocation?: string,
+  options?: { silent?: boolean },
+): Promise<void> {
   if (nextLocation !== undefined && nextLocation !== location) {
     // Reports belong to one project: keeping them across a project switch
     // would show another project's branches under this project's name.
     location = nextLocation
-    patch({ pullReport: null, verifyReport: null, bindError: null, remoteProjects: [] })
+    patch({
+      pullReport: null,
+      verifyReport: null,
+      bindError: null,
+      remoteProjects: [],
+      error: null,
+      errorScope: null,
+      batchTotal: 0,
+    })
   }
   const gen = ++refreshGeneration
-  patch({ loading: true })
+  if (!options?.silent) patch({ loading: true })
   const status = await tuiFetchNetdiskStatus(location)
   if (gen !== refreshGeneration) return
+  const pending = status.sync?.pending ?? 0
+  // `batchTotal` keeps the denominator after the queue starts draining; it
+  // resets only when the queue is empty, so a new batch starts from zero.
+  const batchTotal = pending === 0 ? 0 : Math.max(state.batchTotal, pending)
+  if (!status.ok) {
+    patch({
+      loading: false,
+      status,
+      batchTotal,
+      error: status.message ?? '百度网盘状态读取失败',
+      errorScope: 'status',
+    })
+    return
+  }
+  // A silent refresh must not wipe the result of an explicit action. A drained
+  // queue does settle a previous sync error, though.
+  const settledSync = state.errorScope === 'sync' && pending === 0 && !status.sync?.syncDiagnostic
+  const keepError = state.errorScope !== null && state.errorScope !== 'status' && !settledSync
   patch({
     loading: false,
     status,
-    error: status.ok ? null : (status.message ?? '百度网盘状态读取失败'),
+    batchTotal,
+    ...(keepError ? {} : { error: null, errorScope: null }),
   })
 }
 
 /** Store the app credentials. Resolves true when the file was written. */
 export async function saveNetdiskCredentials(appKey: string, secretKey: string): Promise<boolean> {
-  patch({ saving: true, error: null })
+  patch({ saving: true, error: null, errorScope: null })
   const reply = await tuiNetdiskSaveCredentials({ appKey, secretKey })
   if (!reply.ok) {
-    patch({ saving: false, error: reply.message ?? '保存凭据失败' })
+    patch({ saving: false, error: reply.message ?? '保存凭据失败', errorScope: 'save' })
     return false
   }
-  patch({ saving: false, status: reply, error: null, message: '凭据已保存' })
+  patch({ saving: false, status: reply, error: null, errorScope: null, message: '凭据已保存' })
   await refreshNetdisk()
   return true
 }
@@ -173,6 +218,7 @@ export async function beginNetdiskLogin(nextLocation?: string): Promise<void> {
   const gen = ++generation
   patch({
     error: null,
+    errorScope: null,
     device: null,
     pollState: 'waiting',
     message: '正在向百度申请登录二维码…',
@@ -180,7 +226,12 @@ export async function beginNetdiskLogin(nextLocation?: string): Promise<void> {
   const reply = await tuiNetdiskAuthBegin()
   if (gen !== generation) return
   if (!reply.ok || !reply.deviceCode) {
-    patch({ pollState: 'idle', message: '', error: reply.message ?? '生成登录二维码失败' })
+    patch({
+      pollState: 'idle',
+      message: '',
+      error: reply.message ?? '生成登录二维码失败',
+      errorScope: 'login',
+    })
     return
   }
   const expiresIn = reply.expiresIn && reply.expiresIn > 0 ? reply.expiresIn : 300
@@ -225,7 +276,7 @@ async function pollOnce(gen: number): Promise<void> {
 
   if (!reply.ok) {
     finishDevice('idle', '')
-    patch({ error: reply.message ?? '登录状态查询失败，请重新生成二维码' })
+    patch({ error: reply.message ?? '登录状态查询失败，请重新生成二维码', errorScope: 'login' })
     return
   }
   switch (reply.state) {
@@ -254,7 +305,7 @@ async function pollOnce(gen: number): Promise<void> {
       return
     default:
       finishDevice('idle', '')
-      patch({ error: '登录返回了无法识别的状态，请重新生成二维码' })
+      patch({ error: '登录返回了无法识别的状态，请重新生成二维码', errorScope: 'login' })
   }
 }
 
@@ -268,10 +319,13 @@ function completeLogin(reply: TuiNetdiskPoll): void {
   const flush = reply.flush
   const synced = flush ? `，已同步 ${flush.synced} 个快照` : ''
   const pending = flush && flush.pending > 0 ? `，还有 ${flush.pending} 个待上传` : ''
-  const message = reply.flushError
-    ? `登录成功；暂存快照同步失败：${reply.flushError}`
-    : `登录成功${synced}${pending}`
+  const message = reply.flushError ? '登录成功；暂存快照同步失败' : `登录成功${synced}${pending}`
   finishDevice('done', message)
+  patch(
+    reply.flushError
+      ? { error: reply.flushError, errorScope: 'sync' }
+      : { error: null, errorScope: null },
+  )
   void refreshNetdisk()
 }
 
@@ -326,26 +380,32 @@ export async function bindProject(input: {
 
 /** Pulls what the remote has and this machine does not; never moves a branch. */
 export async function pullFromRemote(target: NetdiskTarget): Promise<void> {
-  patch({ busy: 'pull', error: null, pullReport: null })
+  patch({ busy: 'pull', error: null, errorScope: null, pullReport: null })
   const report = await tuiNetdiskPull({ location: target.location })
   if (!report.ok) {
-    patch({ busy: null, error: report.message ?? '从网盘拉取失败' })
+    patch({ busy: null, error: report.message ?? '从网盘拉取失败', errorScope: 'pull' })
     return
   }
   // Remember the project before refreshing: a refresh for the SAME project must
   // not be mistaken for a project switch and wipe the report just set.
   location = target.location
-  patch({ busy: null, error: null, pullReport: report, message: pullSummary(report) })
+  patch({
+    busy: null,
+    error: null,
+    errorScope: null,
+    pullReport: report,
+    message: pullSummary(report),
+  })
   await refreshNetdisk(target.location)
   await reloadTimeline(target.treeProjectId, target.location)
 }
 
 /** Flushes the queued snapshots now instead of waiting for the retry clock. */
 export async function syncNow(target: NetdiskTarget): Promise<void> {
-  patch({ busy: 'sync', error: null })
+  patch({ busy: 'sync', error: null, errorScope: null })
   const flush = await tuiNetdiskSync(target.location)
   if (!flush.ok) {
-    patch({ busy: null, error: flush.message ?? '同步到网盘失败' })
+    patch({ busy: null, error: flush.message ?? '同步到网盘失败', errorScope: 'sync' })
     return
   }
   const pending = flush.pending > 0 ? `，还有 ${flush.pending} 个待重试` : ''
@@ -353,6 +413,7 @@ export async function syncNow(target: NetdiskTarget): Promise<void> {
   patch({
     busy: null,
     error: null,
+    errorScope: null,
     message:
       flush.synced > 0 ? `已上传 ${flush.synced} 个快照${pending}` : `没有待上传的快照${pending}`,
   })
@@ -362,13 +423,13 @@ export async function syncNow(target: NetdiskTarget): Promise<void> {
 
 /** Read-only comparison: which branches are synced, ahead, behind or diverged. */
 export async function verifyRemote(target: NetdiskTarget): Promise<void> {
-  patch({ busy: 'verify', error: null, verifyReport: null })
+  patch({ busy: 'verify', error: null, errorScope: null, verifyReport: null })
   const report = await tuiNetdiskVerify(target.location)
   if (!report.ok) {
-    patch({ busy: null, error: report.message ?? '校验网盘状态失败' })
+    patch({ busy: null, error: report.message ?? '校验网盘状态失败', errorScope: 'verify' })
     return
   }
-  patch({ busy: null, error: null, verifyReport: report })
+  patch({ busy: null, error: null, errorScope: null, verifyReport: report })
 }
 
 function pullSummary(report: TuiPullReport): string {
