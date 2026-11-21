@@ -6,8 +6,8 @@
  * kernel does expose. The 100-call window keeps a long session's DOM small;
  * the transcript above the stage is still the full record.
  */
-import { useEffect, useRef } from 'react'
 import { useDesktop } from '../../store'
+import { useStickToBottom } from '../../lib/use-stick-to-bottom'
 import { toolLabel } from '../../fixtures'
 import type { ToolCard } from '../../types'
 
@@ -24,14 +24,13 @@ const STATUS_TEXT: Record<ToolCard['status'], string> = {
 export function ConsoleSurface() {
   const { session } = useDesktop()
   const tools = session.messages.flatMap((message) => message.tools).slice(-WINDOW)
-  const endRef = useRef<HTMLDivElement | null>(null)
-  const active = tools.some((tool) => tool.status === 'running')
-
-  useEffect(() => {
-    // Follow the tail only while something runs; scrolling back to read an old
-    // result must not be yanked away by the next block.
-    if (active) endRef.current?.scrollIntoView({ block: 'end' })
-  }, [tools.length, active])
+  // Follow the tail while output arrives, but never yank the view back from
+  // someone reading an earlier call: the shared hook detaches on an upward
+  // scroll and re-attaches at the bottom (or via the jump button).
+  const signature = tools
+    .map((tool) => `${tool.id}:${tool.status}:${tool.result?.length ?? 0}`)
+    .join('|')
+  const { listRef, onScroll, showJump, jumpToBottom } = useStickToBottom([signature], session.id)
 
   if (tools.length === 0) {
     return (
@@ -42,26 +41,40 @@ export function ConsoleSurface() {
   }
 
   return (
-    <ol className="console" aria-label="控制台">
-      {tools.map((tool) => (
-        <li key={tool.id} className="console-row" data-status={tool.status}>
-          <div className="console-head">
-            <span className="console-dot" aria-hidden="true" />
-            <span className="console-name">{toolLabel(tool.name)}</span>
-            <span className="console-tool">{tool.name}</span>
-            <span className="console-status">{STATUS_TEXT[tool.status]}</span>
-            {tool.durationMs !== undefined ? (
-              <span className="console-time">{formatMs(tool.durationMs)}</span>
-            ) : null}
-          </div>
-          {tool.description || tool.args ? (
-            <div className="console-desc">{tool.description || tool.args}</div>
-          ) : null}
-          {tool.result ? <pre className="console-out">{preview(tool.result)}</pre> : null}
-        </li>
-      ))}
-      <div ref={endRef} />
-    </ol>
+    <div className="console-wrap">
+      <div className="console-scroll" ref={listRef} onScroll={onScroll}>
+        <ol className="console" aria-label="控制台">
+          {tools.map((tool) => (
+            <li key={tool.id} className="console-row" data-status={tool.status}>
+              <div className="console-head">
+                <span className="console-dot" aria-hidden="true" />
+                <span className="console-name">{toolLabel(tool.name)}</span>
+                <span className="console-tool">{tool.name}</span>
+                <span className="console-status">{STATUS_TEXT[tool.status]}</span>
+                {tool.durationMs !== undefined ? (
+                  <span className="console-time">{formatMs(tool.durationMs)}</span>
+                ) : null}
+              </div>
+              {tool.description || tool.args ? (
+                <div className="console-desc">{tool.description || tool.args}</div>
+              ) : null}
+              {tool.result ? <pre className="console-out">{preview(tool.result)}</pre> : null}
+            </li>
+          ))}
+        </ol>
+      </div>
+      {showJump ? (
+        <button
+          type="button"
+          className="console-jump"
+          onClick={jumpToBottom}
+          title="跳到最新"
+          aria-label="跳到控制台底部"
+        >
+          <span aria-hidden>↓</span> 最新
+        </button>
+      ) : null}
+    </div>
   )
 }
 

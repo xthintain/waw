@@ -200,6 +200,51 @@
 
 /* ── console ──────────────────────────────────────────────────────────── */
 
+/* The console keeps its own scroller so follow / jump state belongs to this
+   pane, not to the whole stage (diff and tasks still scroll as one surface). */
+.console-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.console-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.console-jump {
+  position: absolute;
+  right: 20px;
+  bottom: 16px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 550;
+  box-shadow: 0 4px 16px rgb(20 28 40 / 0.12);
+}
+
+.console-jump:hover {
+  background: var(--surface-muted);
+}
+
+.console-jump span {
+  font-size: 13px;
+  line-height: 1;
+}
+
 .console {
   margin: 0;
   padding: 0 20px 24px;
