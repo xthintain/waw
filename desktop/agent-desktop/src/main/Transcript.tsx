@@ -18,7 +18,6 @@ import { SlashTurn } from './SlashTurn'
 import { UserMessage } from './UserMessage'
 import { GoalStatusBar } from './GoalStatusBar'
 import { splitSlashEcho } from '../slash/echo'
-import { PlanPanel } from './PlanPanel'
 import { QuickReplies } from './QuickReplies'
 import { ResponseCard } from './ResponseCard'
 import { TaskNoticeCard } from './TaskNoticeCard'
@@ -141,9 +140,6 @@ export function Transcript() {
         </UiSlot>
         <UiSlot id="chat.goal">
           <GoalStatusBar />
-        </UiSlot>
-        <UiSlot id="chat.plan">
-          <PlanPanel />
         </UiSlot>
         <div className="log-wrap">
           <UiSlot id="chat.log">

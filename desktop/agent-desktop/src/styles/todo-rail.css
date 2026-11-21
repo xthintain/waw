@@ -1,0 +1,472 @@
+/* —— TODO 轨：输入框与状态条上方的一条计划轨，抽屉向上展开 ——
+ *
+ * 类名均以 .todo- 开头，不覆盖 chat.css / tool-batch.css 的既有选择器。
+ * 颜色只取 base.css 的公开变量，壁纸主题经变量与插件样式表直接生效。
+ */
+
+.todo-rail {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  margin-bottom: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.todo-rail-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 38px;
+  padding: 0 10px 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.todo-rail-head:hover {
+  background: color-mix(in srgb, var(--hover) 55%, transparent);
+}
+
+.todo-ticks {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 240px;
+  overflow: hidden;
+}
+
+.todo-tick-gap {
+  width: 5px;
+}
+
+.todo-tick {
+  width: 4px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--border);
+  transition: background 0.16s ease;
+}
+
+.todo-tick[data-state='done'] {
+  background: color-mix(in srgb, var(--muted) 72%, var(--border));
+}
+
+.todo-tick[data-state='doing'] {
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.todo-tick[data-state='skipped'] {
+  background: color-mix(in srgb, var(--border) 60%, var(--surface));
+}
+
+.todo-now {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.todo-stage-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.todo-stage-tag::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--stage, var(--muted));
+}
+
+.todo-stage-tag[data-stage='locate'] {
+  --stage: var(--accent);
+}
+
+.todo-stage-tag[data-stage='implement'] {
+  --stage: var(--warn);
+}
+
+.todo-stage-tag[data-stage='verify'] {
+  --stage: var(--ok);
+}
+
+.todo-now-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-rail[data-state='done'] .todo-now-title {
+  color: var(--ok);
+}
+
+.todo-count {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-count b {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.todo-caret {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--faint);
+  transition: transform 0.18s ease;
+}
+
+.todo-rail-head[aria-expanded='true'] .todo-caret {
+  transform: rotate(180deg);
+}
+
+/* ---------------------------------------------------------------- drawer */
+
+.todo-drawer {
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  bottom: calc(100% + 8px);
+  display: flex;
+  flex-direction: column;
+  max-height: min(48vh, 380px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow:
+    0 18px 44px rgb(15 23 42 / 0.16),
+    0 2px 8px rgb(15 23 42 / 0.06);
+  overflow: hidden;
+}
+
+.todo-drawer[hidden] {
+  display: none;
+}
+
+.todo-drawer-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 11px 14px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.todo-drawer-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-strong);
+  font-size: 13px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-drawer-chip {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--faint);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.todo-drawer-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-drawer-body {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 8px 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.todo-drawer-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px 9px;
+  border-top: 1px solid var(--border);
+}
+
+.todo-foot-btn {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.todo-foot-btn:hover {
+  color: var(--ink);
+}
+
+.todo-foot-btn.danger:hover {
+  color: var(--danger);
+}
+
+.todo-foot-spacer {
+  flex: 1;
+}
+
+/* ----------------------------------------------------------------- stages */
+
+.todo-stage + .todo-stage {
+  margin-top: 4px;
+}
+
+.todo-stage-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 6px 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.todo-stage-head::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.todo-stage-count {
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-stage-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.todo-rows,
+.todo-children {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.todo-children {
+  margin-left: 16px;
+}
+
+.todo-branch {
+  display: grid;
+  gap: 1px;
+}
+
+.todo-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: 7px;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+}
+
+.todo-row:hover {
+  background: var(--hover);
+}
+
+.todo-row[data-status='in_progress'] {
+  background: var(--think-bg);
+  color: var(--think-fg);
+  font-weight: 600;
+}
+
+.todo-row[data-status='completed'] .todo-text,
+.todo-row[data-status='skipped'] .todo-text {
+  color: var(--faint);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--faint) 45%, transparent);
+}
+
+.todo-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.todo-mark:hover {
+  background: var(--active);
+}
+
+.todo-mark:disabled {
+  cursor: default;
+}
+
+.todo-mark:disabled:hover {
+  background: transparent;
+}
+
+.todo-row[data-status='completed'] .todo-mark {
+  color: var(--ok);
+}
+
+.todo-row[data-status='in_progress'] .todo-mark {
+  color: var(--accent);
+}
+
+.todo-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-chip {
+  flex: none;
+  color: var(--faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-actions {
+  display: flex;
+  gap: 1px;
+  flex: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.todo-row:hover .todo-actions,
+.todo-row:focus-within .todo-actions {
+  opacity: 1;
+}
+
+.todo-act {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.todo-act:hover {
+  background: var(--active);
+  color: var(--ink);
+}
+
+.todo-act.danger:hover {
+  color: var(--danger);
+}
+
+.todo-act.wide {
+  width: auto;
+  padding: 0 5px;
+  font-size: 10px;
+}
+
+.todo-act:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.todo-mini {
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--faint);
+  font: inherit;
+  font-size: 10px;
+  line-height: 16px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.todo-stage-head:hover .todo-mini,
+.todo-stage-head:focus-within .todo-mini {
+  opacity: 1;
+}
+
+.todo-mini:hover {
+  border-color: var(--border);
+  color: var(--ink);
+}
+
+.todo-add {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+}
+
+.todo-add-input {
+  min-width: 0;
+  flex: 1;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+}
+
+.todo-add .todo-mini {
+  opacity: 1;
+}
+
+.todo-empty {
+  margin: 14px 12px 16px;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
+.todo-error {
+  margin: 0;
+  padding: 0 12px 8px;
+  color: var(--danger);
+  font-size: 11px;
+}

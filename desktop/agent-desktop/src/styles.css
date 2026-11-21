@@ -29,6 +29,9 @@
    面板列宽在 app-shell.css 的 [data-nodetree='panel'] 规则里 */
 @import './styles/node-tree.css';
 @import './styles/chat.css';
+/* TODO 轨（.todo-*）：输入框与运行状态条上方的一条计划轨，抽屉向上展开；
+   只新增类名，SpecIndex 复用的 .plan-toggle/.plan-empty/.plan-error 仍留在 chat.css */
+@import './styles/todo-rail.css';
 /* 规格索引（spec-kit）：Plan 面板下半部分，类名均以 .spec- 开头，不覆盖既有选择器 */
 @import './styles/spec-index.css';
 @import './styles/markdown.css';

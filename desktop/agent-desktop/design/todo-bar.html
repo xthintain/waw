@@ -1,0 +1,1604 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WAW · TODO 底栏</title>
+    <style>
+      :root,
+      [data-theme='light'] {
+        --muted: #5c6572;
+        --faint: #8a929e;
+        --accent: #2c5f97;
+        --ok: #22724e;
+        --warn: #9a5b00;
+        --danger: #b42318;
+        --ink: #1c212b;
+        --ink-strong: #12161c;
+        --hover: #f0f2f5;
+        --surface: #fff;
+        --surface-muted: #f5f6f8;
+        --border: #e2e8f0;
+        --think-bg: #f2f6fb;
+        --think-fg: #2a4a6e;
+        color-scheme: light;
+        font-family: 'Noto Sans CJK SC', 'Segoe UI', sans-serif;
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--ink);
+        background: #fff;
+      }
+
+      [data-theme='dark'] {
+        --muted: #9aa3b2;
+        --faint: #6f7886;
+        --accent: #6ea8e0;
+        --ok: #3dba7e;
+        --warn: #e0a44b;
+        --danger: #f07171;
+        --ink: #e6eaf0;
+        --ink-strong: #f2f7ff;
+        --hover: rgb(255 255 255 / 0.06);
+        --surface: #1a2029;
+        --surface-muted: #222a35;
+        --border: #2e3847;
+        --think-bg: #1c2736;
+        --think-fg: #b7cce4;
+        color-scheme: dark;
+        background: #12161c;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+
+      button,
+      input,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+
+      button {
+        cursor: pointer;
+      }
+
+      /* ---------------------------------------------------------- demo chrome */
+      .proto-tools {
+        position: fixed;
+        top: 12px;
+        right: 14px;
+        z-index: 90;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: var(--surface);
+        box-shadow: 0 6px 20px rgb(20 28 40 / 0.1);
+        font-size: 12px;
+      }
+
+      .proto-tools button {
+        padding: 3px 9px;
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        color: var(--muted);
+      }
+
+      .proto-tools button[aria-pressed='true'] {
+        background: var(--hover);
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .proto-tools .divider {
+        width: 1px;
+        height: 14px;
+        background: var(--border);
+      }
+
+      /* ------------------------------------------------------------- app frame */
+      .app {
+        display: flex;
+        height: 100%;
+        justify-content: center;
+      }
+
+      .chat {
+        display: flex;
+        flex-direction: column;
+        width: min(880px, 100%);
+        min-height: 0;
+        padding: 0 18px;
+      }
+
+      .thread-head {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 18px 0 6px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .thread-head strong {
+        font-size: 14px;
+      }
+
+      .thread-head span {
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .transcript {
+        flex: 1;
+        min-height: 0;
+        padding: 18px 2px;
+        overflow: auto;
+        overscroll-behavior: contain;
+      }
+
+      .transcript-inner {
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        gap: 14px;
+        min-height: 100%;
+      }
+
+      .turn.user {
+        justify-self: end;
+        max-width: 78%;
+        padding: 8px 12px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--surface-muted);
+        font-size: 13px;
+      }
+
+      .turn.assistant {
+        max-width: 86%;
+        color: var(--ink);
+        font-size: 13px;
+      }
+
+      .turn.assistant p {
+        margin: 0 0 8px;
+      }
+
+      .acts {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 3px;
+        width: 100%;
+        justify-items: start;
+      }
+
+      .act-line {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        max-width: 100%;
+        padding: 4px 9px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: transparent;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .act-line:hover {
+        background: var(--hover);
+      }
+
+      .act-line:disabled {
+        cursor: default;
+      }
+
+      .act-line:disabled:hover {
+        background: transparent;
+      }
+
+      .act-line i {
+        width: 6px;
+        height: 6px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--ok);
+      }
+
+      .act-summary {
+        display: inline-flex;
+        min-width: 0;
+        align-items: baseline;
+        gap: 5px;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+
+      .act-name {
+        flex: none;
+        color: var(--faint);
+        font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+        font-size: 11.5px;
+      }
+
+      .act-desc {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .act-sep {
+        flex: none;
+        color: var(--faint);
+      }
+
+      .act-more {
+        flex: none;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: var(--hover);
+        color: var(--faint);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .act-line[data-state='running'] i {
+        background: var(--accent);
+        animation: act-pulse 1.6s ease-in-out infinite;
+      }
+
+      @keyframes act-pulse {
+        50% {
+          opacity: 0.35;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .act-line[data-state='running'] i {
+          animation: none;
+        }
+      }
+
+      .act-caret {
+        width: 11px;
+        height: 11px;
+        color: var(--faint);
+        transition: transform 0.15s ease;
+      }
+
+      .act-line[aria-expanded='true'] .act-caret {
+        transform: rotate(180deg);
+      }
+
+      .act-line:disabled .act-caret {
+        display: none;
+      }
+
+      .act-list {
+        width: min(100%, 480px);
+        max-height: 132px;
+        margin: 0;
+        padding: 1px 0 2px;
+        overflow: auto;
+        overscroll-behavior: contain;
+        list-style: none;
+      }
+
+      .act-list li {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr) auto;
+        align-items: baseline;
+        gap: 8px;
+        padding: 2px 9px;
+        border-radius: 6px;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+
+      .act-list li[data-state='running'] {
+        background: var(--think-bg);
+        color: var(--ink);
+      }
+
+      .act-list .act-name {
+        white-space: nowrap;
+      }
+
+      .act-list .act-desc {
+        white-space: nowrap;
+      }
+
+      .act-state {
+        flex: none;
+        margin-left: auto;
+      }
+
+      .act-list li[data-state='done'] .act-state {
+        color: var(--ok);
+      }
+
+      .act-list li[data-state='running'] .act-state {
+        color: var(--accent);
+      }
+
+      .act-list li[data-state='failed'] .act-state {
+        color: var(--danger);
+      }
+
+      .turn.assistant > .acts,
+      .turn.assistant > .file-changes {
+        margin: 0 0 10px;
+      }
+
+      /* ---------------------------------------------- 本轮改动 / 总结 */
+      .file-changes {
+        overflow: hidden;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface-muted);
+      }
+
+      .file-changes-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 8px 12px;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        text-align: left;
+        font-size: 13px;
+      }
+
+      .file-changes-head:hover {
+        background: color-mix(in srgb, var(--accent) 5%, transparent);
+      }
+
+      .file-changes-chevron {
+        color: var(--faint);
+        font-size: 11px;
+        transition: transform 0.15s ease;
+      }
+
+      .file-changes-chevron[data-open='0'] {
+        transform: rotate(-90deg);
+      }
+
+      .file-changes-mark {
+        color: var(--faint);
+        font-weight: 600;
+      }
+
+      .file-changes-title {
+        min-width: 0;
+        color: var(--muted);
+      }
+
+      .file-changes-title strong {
+        color: inherit;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .file-changes-stat,
+      .file-change-stat {
+        display: inline-flex;
+        gap: 6px;
+        font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .file-changes-stat {
+        margin-left: auto;
+      }
+
+      .fc-plus {
+        color: var(--ok);
+      }
+
+      .fc-minus {
+        color: var(--danger);
+      }
+
+      .file-changes-meter,
+      .file-change-meter {
+        display: flex;
+        overflow: hidden;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--border) 65%, transparent);
+      }
+
+      .file-changes-meter {
+        width: 84px;
+        height: 6px;
+      }
+
+      .fc-bar-add {
+        height: 100%;
+        background: var(--ok);
+      }
+
+      .fc-bar-del {
+        height: 100%;
+        background: var(--danger);
+      }
+
+      .file-changes-list {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        margin: 0;
+        padding: 0 6px 6px;
+        list-style: none;
+      }
+
+      .file-change {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 84px auto;
+        align-items: center;
+        gap: 12px;
+        padding: 5px 8px;
+        border-radius: 8px;
+        font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+        font-size: 12px;
+      }
+
+      .file-change-path {
+        display: flex;
+        min-width: 0;
+        align-items: baseline;
+        white-space: nowrap;
+      }
+
+      .file-change-dir {
+        overflow: hidden;
+        min-width: 0;
+        color: var(--faint);
+        text-overflow: ellipsis;
+      }
+
+      .file-change-name {
+        flex: none;
+        color: var(--muted);
+      }
+
+      .file-change-meter {
+        width: 84px;
+        height: 6px;
+      }
+
+      .file-change-stat {
+        justify-content: flex-end;
+      }
+
+      .turn.assistant ul {
+        margin: 0 0 8px;
+        padding-left: 18px;
+      }
+
+      .turn.assistant li {
+        margin: 3px 0;
+      }
+
+      @media (max-width: 560px) {
+        .file-change {
+          grid-template-columns: minmax(0, 1fr) auto;
+        }
+
+        .file-change-meter {
+          display: none;
+        }
+      }
+
+      /* ---------------------------------------------------------------- stack */
+      .stack {
+        display: flex;
+        flex-direction: column;
+        padding-bottom: 14px;
+      }
+
+      /* ------------------------------------------------------------- todo rail */
+      .tbar {
+        position: relative;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
+        margin-bottom: 6px;
+        z-index: 5;
+      }
+
+      .tbar-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        height: 38px;
+        padding: 0 10px 0 12px;
+        border: 0;
+        border-radius: 12px;
+        background: transparent;
+        text-align: left;
+      }
+
+      .tbar-head:hover {
+        background: color-mix(in srgb, var(--hover) 55%, transparent);
+      }
+
+      .tbar-ticks {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        flex: none;
+      }
+
+      .tbar-ticks .stage-gap {
+        width: 5px;
+      }
+
+      .tick {
+        width: 4px;
+        height: 12px;
+        border-radius: 2px;
+        background: var(--border);
+        transition: background 0.16s ease;
+      }
+
+      .tick[data-state='done'] {
+        background: color-mix(in srgb, var(--muted) 72%, var(--border));
+      }
+
+      .tick[data-state='doing'] {
+        background: var(--accent);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+      }
+
+      .tick[data-state='skipped'] {
+        background: color-mix(in srgb, var(--border) 60%, var(--surface));
+      }
+
+      .tbar-now {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        min-width: 0;
+        flex: 1;
+      }
+
+      .stage-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        flex: none;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .stage-tag::before {
+        content: '';
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--stage, var(--muted));
+      }
+
+      .now-title {
+        min-width: 0;
+        overflow: hidden;
+        color: var(--ink);
+        font-size: 13px;
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .tbar[data-state='done'] .now-title {
+        color: var(--ok);
+      }
+
+      .tbar-count {
+        flex: none;
+        color: var(--muted);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .tbar-count b {
+        color: var(--ink);
+        font-weight: 650;
+      }
+
+      .tbar-caret {
+        flex: none;
+        width: 16px;
+        height: 16px;
+        color: var(--faint);
+        transition: transform 0.18s ease;
+      }
+
+      .tbar.is-open .tbar-caret {
+        transform: rotate(180deg);
+      }
+
+      /* ---------------------------------------------------------- todo drawer */
+      .tdrawer {
+        position: absolute;
+        left: -1px;
+        right: -1px;
+        bottom: calc(100% + 8px);
+        display: flex;
+        flex-direction: column;
+        max-height: min(48vh, 380px);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: var(--surface);
+        box-shadow:
+          0 18px 44px rgb(15 23 42 / 0.16),
+          0 2px 8px rgb(15 23 42 / 0.06);
+        overflow: hidden;
+      }
+
+      .tdrawer[hidden] {
+        display: none;
+      }
+
+      .tdrawer-head {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 11px 14px 8px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .tdrawer-title {
+        min-width: 0;
+        overflow: hidden;
+        font-size: 13px;
+        font-weight: 650;
+        color: var(--ink-strong);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .tdrawer-chip {
+        flex: none;
+        padding: 0 6px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        color: var(--faint);
+        font-size: 10px;
+        line-height: 16px;
+      }
+
+      .tdrawer-count {
+        margin-left: auto;
+        color: var(--muted);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .tdrawer-body {
+        flex: 1;
+        min-height: 0;
+        padding: 6px 8px 8px;
+        overflow: auto;
+        overscroll-behavior: contain;
+      }
+
+      .tstage + .tstage {
+        margin-top: 4px;
+      }
+
+      .tstage-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 6px 4px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .tstage-head::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: var(--border);
+      }
+
+      .tstage-count {
+        order: 1;
+        color: var(--faint);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .trows {
+        display: grid;
+        gap: 1px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .tempty {
+        margin: 14px 12px 16px;
+        color: var(--faint);
+        font-size: 12.5px;
+      }
+
+      .trow {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-height: 26px;
+        padding: 2px 6px;
+        border-radius: 7px;
+        color: var(--ink-soft, var(--ink));
+        font-size: 12.5px;
+      }
+
+      .trow:hover {
+        background: var(--hover);
+      }
+
+      .trow[data-status='in_progress'] {
+        background: var(--think-bg);
+        color: var(--think-fg);
+        font-weight: 600;
+      }
+
+      .trow[data-status='in_progress']:hover {
+        background: var(--think-bg);
+      }
+
+      .trow[data-status='completed'] .trow-text,
+      .trow[data-status='skipped'] .trow-text {
+        color: var(--faint);
+        text-decoration: line-through;
+        text-decoration-color: color-mix(in srgb, var(--faint) 45%, transparent);
+      }
+
+      .trow-mark {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 16px;
+        height: 16px;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: transparent;
+        color: var(--faint);
+        font-size: 11px;
+        line-height: 1;
+      }
+
+      .trow-mark:hover {
+        background: var(--active, var(--hover));
+      }
+
+      .trow-mark:disabled {
+        cursor: default;
+      }
+
+      .trow-mark:disabled:hover {
+        background: transparent;
+      }
+
+      .trow[data-status='completed'] .trow-mark {
+        color: var(--ok);
+      }
+
+      .trow[data-status='in_progress'] .trow-mark {
+        color: var(--accent);
+      }
+
+      .trow[data-depth='1'] {
+        margin-left: 17px;
+      }
+
+      .trow[data-depth='2'] {
+        margin-left: 34px;
+      }
+
+      .trow-text {
+        min-width: 0;
+        flex: 1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .trow-chip {
+        flex: none;
+        color: var(--faint);
+        font-size: 10px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .trow-actions {
+        display: flex;
+        gap: 1px;
+        flex: none;
+        opacity: 0;
+        transition: opacity 0.12s ease;
+      }
+
+      .trow:hover .trow-actions,
+      .trow:focus-within .trow-actions {
+        opacity: 1;
+      }
+
+      .trow-act {
+        display: grid;
+        place-items: center;
+        width: 20px;
+        height: 20px;
+        padding: 0;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--faint);
+        font-size: 12px;
+        line-height: 1;
+      }
+
+      .trow-act:hover {
+        background: var(--active, var(--hover));
+        color: var(--ink);
+      }
+
+      .trow-act.danger:hover {
+        color: var(--danger);
+      }
+
+      .tdrawer-foot {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 12px 9px;
+        border-top: 1px solid var(--border);
+      }
+
+      .tfoot-btn {
+        padding: 2px 0;
+        border: 0;
+        background: transparent;
+        color: var(--faint);
+        font-size: 11px;
+      }
+
+      .tfoot-btn:hover {
+        color: var(--ink);
+      }
+
+      .tfoot-btn.danger:hover {
+        color: var(--danger);
+      }
+
+      .tfoot-spacer {
+        flex: 1;
+      }
+
+      /* ---------------------------------------------------------- status strip */
+      .run-status {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 40px;
+        margin-bottom: 8px;
+        padding: 10px 12px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--surface-muted);
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .spin {
+        flex: none;
+        width: 14px;
+        height: 14px;
+        border: 2px solid color-mix(in srgb, var(--muted) 28%, transparent);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: spin 0.7s linear infinite;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      .run-status b {
+        flex: none;
+        color: var(--ink);
+        font-weight: 550;
+      }
+
+      .run-status .trail {
+        min-width: 0;
+        flex: 1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .run-status .time {
+        flex: none;
+        color: var(--faint);
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* --------------------------------------------------------------- composer */
+      .composer {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 48px;
+        padding: 8px 8px 8px 10px;
+        border-radius: 14px;
+        background: var(--surface);
+        box-shadow: 0 0 0 1px var(--border);
+      }
+
+      .icon-btn {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--muted);
+      }
+
+      .icon-btn:hover {
+        background: var(--hover);
+        color: var(--ink);
+      }
+
+      .composer textarea {
+        flex: 1;
+        min-width: 0;
+        height: 22px;
+        border: 0;
+        outline: none;
+        background: transparent;
+        resize: none;
+        font-size: 13px;
+      }
+
+      .composer textarea::placeholder {
+        color: var(--faint);
+      }
+
+      .picker {
+        flex: none;
+        padding: 3px 8px;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--muted);
+        font-size: 11px;
+        white-space: nowrap;
+      }
+
+      .picker:hover {
+        background: var(--hover);
+        color: var(--ink);
+      }
+
+      .send {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: var(--accent);
+        color: #fff;
+      }
+
+      .send[disabled] {
+        background: color-mix(in srgb, var(--accent) 38%, var(--surface));
+        cursor: default;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation-duration: 0.001ms !important;
+          transition-duration: 0.001ms !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="proto-tools" role="group" aria-label="原型状态">
+      <button type="button" data-demo="doing" aria-pressed="true">进行中</button>
+      <button type="button" data-demo="done" aria-pressed="false">完成</button>
+      <button type="button" data-demo="empty" aria-pressed="false">空白</button>
+      <span class="divider"></span>
+      <button type="button" data-theme-toggle>暗色</button>
+    </div>
+
+    <div class="app">
+      <main class="chat">
+        <div class="thread-head">
+          <strong>整理侧栏会话</strong>
+          <span>示例项目</span>
+        </div>
+
+        <div class="transcript">
+          <div class="transcript-inner">
+            <div class="turn user">TODO 挪到输入框上方，重新设计一下。</div>
+          <div class="turn assistant">
+            <p>先确认它现在挂在哪一层，再把清单落成输入区上方的一条轨。</p>
+            <div class="acts" data-acts>
+              <button type="button" class="act-line" aria-expanded="false">
+                <i></i>
+                <span class="act-summary"></span>
+                <svg class="act-caret" viewBox="0 0 16 16" aria-hidden="true">
+                  <path
+                    d="M4.5 6.5 8 10l3.5-3.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
+              <ol class="act-list" hidden></ol>
+            </div>
+            <p>Transcript 是单列布局，清单要挂在 ChatPage：运行状态条和输入框之间刚好空出一条。</p>
+            <div class="acts" data-acts>
+              <button type="button" class="act-line" aria-expanded="false">
+                <i></i>
+                <span class="act-summary"></span>
+                <svg class="act-caret" viewBox="0 0 16 16" aria-hidden="true">
+                  <path
+                    d="M4.5 6.5 8 10l3.5-3.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
+              <ol class="act-list" hidden></ol>
+            </div>
+            <section class="file-changes" aria-label="本轮改动文件">
+              <button type="button" class="file-changes-head" id="fc-head" aria-expanded="true">
+                <span class="file-changes-chevron" data-open="1" aria-hidden="true">▾</span>
+                <span class="file-changes-mark" aria-hidden="true">±</span>
+                <span class="file-changes-title">变更 <strong>3</strong> 个文件</span>
+                <span class="file-changes-stat">
+                  <span class="fc-plus">+128</span>
+                  <span class="fc-minus">−34</span>
+                </span>
+                <span class="file-changes-meter" aria-hidden="true">
+                  <i class="fc-bar-add" style="width: 79%"></i>
+                  <i class="fc-bar-del" style="width: 21%"></i>
+                </span>
+              </button>
+              <ul class="file-changes-list" id="fc-list">
+                <li class="file-change">
+                  <span class="file-change-path" title="src/main/Transcript.tsx">
+                    <span class="file-change-dir">src/main/</span>
+                    <span class="file-change-name">Transcript.tsx</span>
+                  </span>
+                  <span class="file-change-meter" aria-hidden="true">
+                    <i class="fc-bar-add" style="width: 65%"></i>
+                    <i class="fc-bar-del" style="width: 35%"></i>
+                  </span>
+                  <span class="file-change-stat">
+                    <span class="fc-plus">+48</span>
+                    <span class="fc-minus">−26</span>
+                  </span>
+                </li>
+                <li class="file-change">
+                  <span class="file-change-path" title="src/main/ChatPage.tsx">
+                    <span class="file-change-dir">src/main/</span>
+                    <span class="file-change-name">ChatPage.tsx</span>
+                  </span>
+                  <span class="file-change-meter" aria-hidden="true">
+                    <i class="fc-bar-add" style="width: 86%"></i>
+                    <i class="fc-bar-del" style="width: 8%"></i>
+                  </span>
+                  <span class="file-change-stat">
+                    <span class="fc-plus">+64</span>
+                    <span class="fc-minus">−6</span>
+                  </span>
+                </li>
+                <li class="file-change">
+                  <span class="file-change-path" title="src/styles/chat.css">
+                    <span class="file-change-dir">src/styles/</span>
+                    <span class="file-change-name">chat.css</span>
+                  </span>
+                  <span class="file-change-meter" aria-hidden="true">
+                    <i class="fc-bar-add" style="width: 22%"></i>
+                    <i class="fc-bar-del" style="width: 3%"></i>
+                  </span>
+                  <span class="file-change-stat">
+                    <span class="fc-plus">+16</span>
+                    <span class="fc-minus">−2</span>
+                  </span>
+                </li>
+              </ul>
+            </section>
+            <p>清单已从对话卡片里拆出，收进输入区上方的一条轨；展开项只向上生长，不压输入框。</p>
+            <ul>
+              <li>阶段刻度复用节点状态，当前项随运行推进。</li>
+              <li>工具调用按连续段折叠，正文与改动卡保持可扫读。</li>
+            </ul>
+          </div>
+          </div>
+        </div>
+
+        <div class="stack">
+          <section class="tbar" id="tbar" data-state="doing">
+            <div class="tdrawer" id="drawer" hidden>
+              <div class="tdrawer-head">
+                <span class="tdrawer-title" id="drawer-title"></span>
+                <span class="tdrawer-chip">标准</span>
+                <span class="tdrawer-count" id="drawer-count"></span>
+              </div>
+              <div class="tdrawer-body" id="drawer-body"></div>
+              <div class="tdrawer-foot">
+                <button type="button" class="tfoot-btn" id="toggle-done"></button>
+                <span class="tfoot-spacer"></span>
+                <button type="button" class="tfoot-btn" id="finish-plan">完成计划</button>
+                <button type="button" class="tfoot-btn danger">清除</button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              class="tbar-head"
+              id="tbar-head"
+              aria-expanded="false"
+              aria-controls="drawer"
+            >
+              <span class="tbar-ticks" id="ticks" aria-hidden="true"></span>
+              <span class="tbar-now">
+                <span class="stage-tag" id="stage-tag"></span>
+                <span class="now-title" id="now-title"></span>
+              </span>
+              <span class="tbar-count" id="tbar-count"></span>
+              <svg class="tbar-caret" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M4 10l4-4 4 4"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </button>
+          </section>
+
+          <div class="run-status">
+            <i class="spin" aria-hidden="true"></i>
+            <b>正在执行</b>
+            <span class="trail">编辑 src/main/Transcript.tsx</span>
+            <span class="time">00:42</span>
+          </div>
+
+          <form class="composer" onsubmit="return false">
+            <button type="button" class="icon-btn" aria-label="添加附件">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path d="M21 12.5 12.9 20.6a5 5 0 0 1-7.1-7.1l8.1-8.1a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.8 1.8 0 0 1-2.6-2.6l7.2-7.2" />
+              </svg>
+            </button>
+            <textarea rows="1" placeholder="接着改，或 /new /compact /help…" aria-label="消息"></textarea>
+            <button type="button" class="picker">medium</button>
+            <button type="button" class="picker">magpie · group/stable</button>
+            <button type="submit" class="send" aria-label="发送">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M12 19V5M6 11l6-6 6 6" />
+              </svg>
+            </button>
+          </form>
+        </div>
+      </main>
+    </div>
+
+    <script>
+      const STAGES = [
+        { key: 'locate', label: '理解', color: 'var(--accent)' },
+        { key: 'implement', label: '修改', color: 'var(--warn)' },
+        { key: 'verify', label: '验证', color: 'var(--ok)' },
+      ]
+
+      const PLAN = {
+        title: '登录改造',
+        todos: [
+          { id: 'l1', stage: 'locate', title: '梳理现有登录与会话' },
+          { id: 'l2', stage: 'locate', title: '确认 OAuth 回调落点' },
+          { id: 'i1', stage: 'implement', title: '补齐 OAuth 回调校验' },
+          {
+            id: 'g1',
+            stage: 'implement',
+            title: '统一错误提示',
+            kind: 'group',
+            children: [
+              { id: 'i2', stage: 'implement', title: '错误文案与跳转' },
+              { id: 'i3', stage: 'implement', title: '失败重试入口' },
+            ],
+          },
+          { id: 'i4', stage: 'implement', title: '复用会话刷新逻辑' },
+          { id: 'v1', stage: 'verify', title: '跑 gateway 鉴权 smoke' },
+          { id: 'v2', stage: 'verify', title: '补 auth-service 单测' },
+        ],
+      }
+
+      const state = {
+        statuses: {},
+        open: false,
+        showCompleted: false,
+        demo: 'doing',
+      }
+
+      const $ = (id) => document.getElementById(id)
+
+      function eachTodo(list, fn, depth = 0) {
+        for (const todo of list) {
+          fn(todo, depth)
+          if (todo.children) eachTodo(todo.children, fn, depth + 1)
+        }
+      }
+
+      function leaves() {
+        const out = []
+        eachTodo(PLAN.todos, (todo, depth) => {
+          if (!todo.children) out.push({ todo, depth })
+        })
+        return out
+      }
+
+      function statusOf(todo) {
+        return state.statuses[todo.id] ?? 'pending'
+      }
+
+      function isClosed(todo) {
+        const status = statusOf(todo)
+        return status === 'completed' || status === 'skipped'
+      }
+
+      function toNode(todo, depth) {
+        return {
+          todo,
+          depth,
+          children: (todo.children ?? []).map((child) => toNode(child, depth + 1)),
+        }
+      }
+
+      function stageTree(stageKey) {
+        return PLAN.todos.filter((todo) => todo.stage === stageKey).map((todo) => toNode(todo, 0))
+      }
+
+      function leavesIn(node) {
+        return node.children.length ? node.children.flatMap(leavesIn) : [node]
+      }
+
+      function derivedStatus(node) {
+        if (node.children.length === 0) return statusOf(node.todo)
+        const statuses = node.children.map(derivedStatus)
+        if (statuses.every((status) => status === 'completed' || status === 'skipped')) return 'completed'
+        if (statuses.includes('in_progress')) return 'in_progress'
+        return 'pending'
+      }
+
+      function hasVisible(node) {
+        if (node.children.length === 0) return !(isClosed(node.todo) && !state.showCompleted)
+        return node.children.some(hasVisible)
+      }
+
+      function applyDemo(demo) {
+        state.demo = demo
+        state.statuses = {}
+        const all = leaves().map((row) => row.todo)
+        if (demo === 'done') {
+          for (const todo of all) state.statuses[todo.id] = 'completed'
+        } else if (demo === 'doing') {
+          state.statuses[all[0].id] = 'completed'
+          state.statuses[all[1].id] = 'completed'
+          state.statuses[all[2].id] = 'in_progress'
+          state.statuses[all[3].id] = 'completed'
+        }
+        document.querySelectorAll('[data-demo]').forEach((button) => {
+          button.setAttribute('aria-pressed', String(button.dataset.demo === demo))
+        })
+        $('tbar').hidden = demo === 'empty'
+        render()
+      }
+
+      function render() {
+        if (state.demo === 'empty') return
+        const rows = leaves()
+        const done = rows.filter((row) => statusOf(row.todo) === 'completed' || statusOf(row.todo) === 'skipped')
+        const current = rows.find((row) => statusOf(row.todo) === 'in_progress') ?? null
+        const allDone = rows.length > 0 && done.length === rows.length
+
+        $('tbar').dataset.state = allDone ? 'done' : 'doing'
+        const headline = current ?? rows.find((row) => statusOf(row.todo) === 'pending')
+        const stage = STAGES.find((item) => item.key === (headline ? headline.todo.stage : 'locate')) ?? STAGES[0]
+        $('stage-tag').textContent = allDone ? '完成' : stage.label
+        $('stage-tag').style.setProperty('--stage', allDone ? 'var(--ok)' : stage.color)
+        $('now-title').textContent = allDone ? `${PLAN.title} · 全部完成` : headline ? headline.todo.title : '暂无待办'
+        $('tbar-count').innerHTML = `<b>${done.length}</b>/${rows.length}`
+
+        const ticks = $('ticks')
+        ticks.innerHTML = ''
+        for (const stageItem of STAGES) {
+          const stageRows = rows.filter((row) => row.todo.stage === stageItem.key)
+          stageRows.forEach((row, index) => {
+            const tick = document.createElement('span')
+            tick.className = 'tick'
+            tick.dataset.state = statusOf(row.todo)
+            tick.title = row.todo.title
+            ticks.append(tick)
+            if (index === stageRows.length - 1 && stageItem.key !== 'verify') {
+              const gap = document.createElement('span')
+              gap.className = 'stage-gap'
+              ticks.append(gap)
+            }
+          })
+        }
+
+        $('drawer-title').textContent = PLAN.title
+        $('drawer-count').innerHTML = `${done.length}/${rows.length}`
+        $('toggle-done').textContent = state.showCompleted
+          ? '▾ 收起已完成'
+          : `▸ 显示 ${done.length} 项已完成`
+        $('toggle-done').hidden = done.length === 0
+
+        const body = $('drawer-body')
+        body.innerHTML = ''
+        for (const stageItem of STAGES) {
+          const tree = stageTree(stageItem.key)
+          if (!tree.some(hasVisible)) continue
+          const stageLeaves = tree.flatMap(leavesIn)
+          const stageDone = stageLeaves.filter((node) => isClosed(node.todo)).length
+          const section = document.createElement('section')
+          section.className = 'tstage'
+          const head = document.createElement('header')
+          head.className = 'tstage-head'
+          head.innerHTML = `<span class="stage-tag" style="--stage:${stageItem.color}">${stageItem.label}</span><span class="tstage-count">${stageDone}/${stageLeaves.length}</span>`
+          section.append(head)
+          const list = document.createElement('ul')
+          list.className = 'trows'
+          for (const node of tree) {
+            for (const row of renderRows(node)) list.append(row)
+          }
+          section.append(list)
+          body.append(section)
+        }
+        if (body.childElementCount === 0) {
+          const empty = document.createElement('p')
+          empty.className = 'tempty'
+          empty.textContent = '没有未完成项'
+          body.append(empty)
+        }
+        scrollCurrentIntoView()
+      }
+
+      function renderRows(node) {
+        if (!hasVisible(node)) return []
+        return [renderRow(node), ...node.children.flatMap(renderRows)]
+      }
+
+      function renderRow(node) {
+        const todo = node.todo
+        const group = node.children.length > 0
+        const status = group ? derivedStatus(node) : statusOf(todo)
+        const li = document.createElement('li')
+        li.className = 'trow'
+        li.dataset.status = status
+        li.dataset.depth = String(node.depth)
+        li.dataset.id = todo.id
+        const glyph = status === 'completed' ? '✓' : status === 'in_progress' ? '●' : status === 'skipped' ? '–' : '○'
+        const mark = document.createElement('button')
+        mark.type = 'button'
+        mark.className = 'trow-mark'
+        mark.textContent = glyph
+        mark.title = group ? '分组由子项决定完成状态' : status === 'completed' ? '标记为未完成' : '标记完成'
+        mark.setAttribute('aria-label', mark.title)
+        if (group) {
+          mark.disabled = true
+        } else {
+          mark.addEventListener('click', () => {
+            state.statuses[todo.id] = status === 'completed' ? 'pending' : 'completed'
+            if (state.demo !== 'empty') state.demo = 'custom'
+            render()
+          })
+        }
+        const text = document.createElement('span')
+        text.className = 'trow-text'
+        text.textContent = todo.title
+        li.append(mark, text)
+        if (group) {
+          const kids = leavesIn(node).map((row) => row.todo)
+          const kidsDone = kids.filter((kid) => isClosed(kid)).length
+          const chip = document.createElement('span')
+          chip.className = 'trow-chip'
+          chip.textContent = `计划 ${kidsDone}/${kids.length}`
+          li.append(chip)
+        } else {
+          const actions = document.createElement('span')
+          actions.className = 'trow-actions'
+          const add = document.createElement('button')
+          add.type = 'button'
+          add.className = 'trow-act'
+          add.textContent = '+'
+          add.title = '添加子任务'
+          add.setAttribute('aria-label', '添加子任务')
+          const del = document.createElement('button')
+          del.type = 'button'
+          del.className = 'trow-act danger'
+          del.textContent = '×'
+          del.title = '删除'
+          del.setAttribute('aria-label', '删除')
+          actions.append(add, del)
+          li.append(actions)
+        }
+        return li
+      }
+
+      function scrollCurrentIntoView() {
+        if (!state.open) return
+        const body = $('drawer-body')
+        const row = body.querySelector('.trow[data-status="in_progress"]')
+        if (!row) return
+        const offset = row.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop
+        const target = offset - (body.clientHeight - row.getBoundingClientRect().height) / 2
+        const max = Math.max(0, body.scrollHeight - body.clientHeight)
+        body.scrollTop = Math.max(0, Math.min(max, target))
+      }
+
+      function setOpen(open) {
+        state.open = open
+        $('drawer').hidden = !open
+        $('tbar').classList.toggle('is-open', open)
+        $('tbar-head').setAttribute('aria-expanded', String(open))
+        if (open) scrollCurrentIntoView()
+      }
+
+      $('tbar-head').addEventListener('click', () => setOpen(!state.open))
+      $('toggle-done').addEventListener('click', () => {
+        state.showCompleted = !state.showCompleted
+        render()
+      })
+      $('finish-plan').addEventListener('click', () => {
+        for (const row of leaves()) state.statuses[row.todo.id] = 'completed'
+        state.demo = 'done'
+        document.querySelectorAll('[data-demo]').forEach((button) => {
+          button.setAttribute('aria-pressed', String(button.dataset.demo === 'done'))
+        })
+        render()
+      })
+      document.addEventListener('click', (event) => {
+        if (!state.open) return
+        if ($('tbar').contains(event.target)) return
+        setOpen(false)
+      })
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && state.open) setOpen(false)
+      })
+      const ACT_GROUPS = [
+        [
+          { name: 'fs::read_file', description: '确认清单现在挂在哪一层', state: 'done' },
+          { name: 'fs::read_file', description: '看输入区上方的结构', state: 'done' },
+        ],
+        [
+          { name: 'cmd::apply_patch', description: '把清单拆成输入区上方的一条轨', state: 'done' },
+          { name: 'fs::search_text', description: '确认 ChatPage 的挂载顺序', state: 'done' },
+          { name: 'shell::exec', description: '跑一遍侧栏相关测试', state: 'done' },
+        ],
+      ]
+
+      const ACT_SUMMARY_LIMIT = 2
+
+      function renderActGroup(root, acts) {
+        const line = root.querySelector('.act-line')
+        const summary = root.querySelector('.act-summary')
+        const list = root.querySelector('.act-list')
+        summary.innerHTML = ''
+        const shown = acts.slice(0, ACT_SUMMARY_LIMIT)
+        shown.forEach((act, index) => {
+          if (index > 0) {
+            const sep = document.createElement('span')
+            sep.className = 'act-sep'
+            sep.textContent = '·'
+            summary.append(sep)
+          }
+          const name = document.createElement('span')
+          name.className = 'act-name'
+          name.textContent = act.name
+          const desc = document.createElement('span')
+          desc.className = 'act-desc'
+          desc.textContent = act.description
+          summary.append(name, desc)
+        })
+        if (acts.length > shown.length) {
+          const sep = document.createElement('span')
+          sep.className = 'act-sep'
+          sep.textContent = '·'
+          const more = document.createElement('span')
+          more.className = 'act-more'
+          more.textContent = `+${acts.length - shown.length}`
+          summary.append(sep, more)
+        }
+        line.disabled = acts.length < 2
+        line.dataset.state = acts.some((act) => act.state === 'running') ? 'running' : 'done'
+        list.innerHTML = ''
+        for (const act of acts) {
+          const item = document.createElement('li')
+          item.dataset.state = act.state
+          const name = document.createElement('span')
+          name.className = 'act-name'
+          name.textContent = act.name
+          const desc = document.createElement('span')
+          desc.className = 'act-desc'
+          desc.textContent = act.description
+          const state = document.createElement('span')
+          state.className = 'act-state'
+          state.textContent = act.state === 'done' ? '✓' : act.state === 'running' ? '●' : '✕'
+          item.append(name, desc, state)
+          list.append(item)
+        }
+        line.addEventListener('click', () => {
+          const expanded = line.getAttribute('aria-expanded') === 'true'
+          line.setAttribute('aria-expanded', String(!expanded))
+          list.hidden = expanded
+        })
+      }
+
+      document.querySelectorAll('[data-acts]').forEach((root, index) => {
+        renderActGroup(root, ACT_GROUPS[index] ?? [])
+      })
+
+      $('fc-head').addEventListener('click', () => {
+        const open = $('fc-head').getAttribute('aria-expanded') === 'true'
+        $('fc-head').setAttribute('aria-expanded', String(!open))
+        $('fc-head').querySelector('.file-changes-chevron').dataset.open = open ? '0' : '1'
+        $('fc-list').hidden = open
+      })
+
+      const transcript = document.querySelector('.transcript')
+      transcript.scrollTop = transcript.scrollHeight
+
+      document.querySelectorAll('[data-demo]').forEach((button) => {
+        button.addEventListener('click', () => applyDemo(button.dataset.demo))
+      })
+      document.querySelector('[data-theme-toggle]').addEventListener('click', (event) => {
+        const dark = document.documentElement.dataset.theme === 'dark'
+        document.documentElement.dataset.theme = dark ? 'light' : 'dark'
+        event.currentTarget.textContent = dark ? '暗色' : '浅色'
+      })
+
+      applyDemo('doing')
+    </script>
+  </body>
+</html>

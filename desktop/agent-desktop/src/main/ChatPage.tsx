@@ -29,6 +29,7 @@ import { ParallelRail } from './ParallelRail'
 import { RunStatus } from './RunStatus'
 import { SidePane } from './SidePane'
 import { TaskStrip } from './TaskStrip'
+import { TodoRail } from './TodoRail'
 import { Transcript } from './Transcript'
 
 /** Sidebar divider + card margins + the chat card's own inline padding. */
@@ -114,6 +115,7 @@ export function ChatPage() {
         <div className="chat-body">
           <div className="chat-column">
             <Transcript />
+            <TodoRail />
             <TaskStrip />
             <RunStatus />
             <Composer />
