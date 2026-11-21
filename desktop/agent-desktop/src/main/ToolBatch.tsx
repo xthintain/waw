@@ -1,9 +1,10 @@
-import { useState, useSyncExternalStore } from 'react'
+import { Fragment, useState, useSyncExternalStore } from 'react'
 import {
   getWorkflowRunCardsVersion,
   subscribeWorkflowRunCards,
   workflowRunById,
 } from '../agent/workflow-run-cards'
+import { batchSummary } from '../lib/tool-batch-summary'
 import { batchHookBadge } from '../lib/tool-hooks'
 import { WORKFLOW_STATUS_LABEL, workflowProgress, workflowTone } from '../lib/workflow-format'
 import { useDesktop } from '../store'
@@ -78,8 +79,10 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
       tools.some((tool) => isWorkflowRunTool(tool.name)),
   )
 
-  const count = tools.length
-  const label = count === 1 ? 'ran 1 tool' : `ran ${count} tools`
+  // The closed bar names the calls themselves — raw tool name plus the model's
+  // description — instead of counting verbs. Two fit on the line; the rest are
+  // behind the count.
+  const { shown, extra } = batchSummary(tools)
   // Guard reports are drawn inside the card; the closed bar has to say that
   // one of them found a problem, or the user never opens it to look.
   const hookBadge = batchHookBadge(tools)
@@ -96,11 +99,27 @@ function ToolBatch({ tools }: { tools: ToolCard[] }) {
         <span className="tool-chevron" data-open={open ? '1' : '0'} aria-hidden>
           ▾
         </span>
-        <span className="tool-batch-label">
-          <span className="tool-batch-mark" aria-hidden>
-            ⌘
-          </span>
-          {label}
+        <span className="tool-batch-acts">
+          {shown.map((act, index) => (
+            <Fragment key={act.id}>
+              {index > 0 ? (
+                <span className="tool-batch-sep" aria-hidden>
+                  ·
+                </span>
+              ) : null}
+              <span className="tool-batch-act">
+                <code className="tool-batch-name">{act.name}</code>
+                {act.description ? (
+                  <span className="tool-batch-desc">{act.description}</span>
+                ) : null}
+              </span>
+            </Fragment>
+          ))}
+          {extra > 0 ? (
+            <span className="tool-batch-more" title={`还有 ${extra} 个调用`}>
+              +{extra}
+            </span>
+          ) : null}
         </span>
         <span className="tool-batch-meta">
           {workflow && wfProgress ? (

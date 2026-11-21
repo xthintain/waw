@@ -552,11 +552,11 @@ export function chromeCss(theme: WallpaperTheme): string {
   background: ${ui.hover};
 }
 
-.desk .chat-page .tool-batch-mark {
+.desk .chat-page .tool-batch-name {
   color: ${ui.cardMark};
 }
 
-.desk .chat-page .tool-batch-label {
+.desk .chat-page .tool-batch-desc {
   color: ${ui.ink};
 }
 

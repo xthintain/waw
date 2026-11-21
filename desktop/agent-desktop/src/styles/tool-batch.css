@@ -33,18 +33,52 @@
   background: var(--surface-muted);
 }
 
-.tool-batch-mark {
-  flex: none;
-  color: var(--muted);
+/* 闭合栏写的是什么被调用了：原始工具名 + 模型 description，最多两条。 */
+.tool-batch-acts {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
-.tool-batch-label {
+.tool-batch-act {
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  align-items: baseline;
+  gap: 5px;
   min-width: 0;
-  font-weight: 600;
-  color: inherit;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.tool-batch-name {
+  flex: none;
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+}
+
+.tool-batch-desc {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-batch-sep {
+  flex: none;
+  color: var(--faint);
+}
+
+.tool-batch-more {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
