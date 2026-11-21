@@ -448,73 +448,77 @@
   font-size: 10px;
 }
 
-/* 操作区不再占用行内宽度（旧实现固定预留 90/112px，把项目名挤成省略号）。
-   悬停/聚焦时以浮层芯片盖在名称尾部之上：名称从左侧完整展开，
-   图标仍可点；配合 .group-name-text / .row-main 上的 title 气泡读全名。
-
-   芯片刻意不写 `transform`：WebKitGTK 在 `overflow: auto` 容器里对「绝对定位
-   + transform」的子元素做可见性判断会算错，指针停在芯片上时容器会被反复
-   `scrollRectToVisible`，整个列表上下抖（Tauri 的 webview 就是 WebKitGTK）。
-   用 top/bottom + auto margin 居中，效果相同但没有 transform。
-   同理不放模糊 box-shadow：半透明芯片叠在滚动区域上时，它的外发光是软件
-   栅格化重绘的常客（见 lib/use-stick-to-bottom.ts 里同类问题）。 */
-.item-acts {
-  position: absolute;
-  right: 10px;
-  top: 0;
-  bottom: 0;
-  height: fit-content;
-  margin: auto 0;
-  z-index: 2;
-  display: inline-flex;
+/* 项目行 / 会话行的操作走右键菜单：行上不再常驻芯片，名称与路径始终完整。
+   菜单挂在 body 上（fixed），位置由 sidebar/row-menu.ts 计算并夹进窗口；
+   颜色只取公开变量，插件主题可覆盖。 */
+.row-menu {
+  position: fixed;
+  z-index: 320;
+  min-width: 168px;
+  display: flex;
+  flex-direction: column;
   gap: 2px;
-  padding: 3px 5px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--surface) 94%, var(--border));
-  box-shadow: 0 0 0 1px var(--border);
-  opacity: 0;
-  pointer-events: none;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow:
+    0 10px 28px rgb(28 33 43 / 0.14),
+    0 0 0 1px var(--border);
 }
 
-/* Hover reveals the chips; keyboard focus does too, but pointer focus must not.
-   A clicked button keeps focus (WebKitGTK included), `focus-within` would then
-   pin the chips on a row the mouse has long left — and no ring shows, because
-   pointer focus is silent (`lib/focus-modality.ts`). Same modality gate as the
-   rings: the chips belong to the keyboard only while `html.kbd-nav`. */
-.group.project-head:hover .item-acts,
-.row:hover .item-acts,
-html.kbd-nav .group.project-head:focus-within .item-acts,
-html.kbd-nav .row:focus-within .item-acts {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.item-acts button {
-  display: inline-flex;
+.row-menu button {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
-  color: var(--muted);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
   cursor: pointer;
 }
 
-.item-acts button:hover {
-  background: var(--active);
+.row-menu button:hover,
+.row-menu button:focus-visible {
+  background: var(--hover);
   color: var(--ink);
+  outline: none;
 }
 
-.item-acts button.on {
-  color: var(--accent);
+.row-menu button.danger {
+  color: var(--danger);
 }
 
-.item-acts button.danger:hover {
+.row-menu button.danger:hover,
+.row-menu button.danger:focus-visible {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
   color: var(--danger);
+}
+
+.row-menu-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+}
+
+.row-menu button:hover .row-menu-icon,
+.row-menu button:focus-visible .row-menu-icon {
+  color: inherit;
+}
+
+.row-menu-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--border);
 }
 
 .empty-hint {

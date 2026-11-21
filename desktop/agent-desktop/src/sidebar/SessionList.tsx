@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react'
 import {
   isTuiHostConnected,
   tuiDeleteProject,
@@ -24,9 +31,12 @@ import { formatRunDuration } from '../lib/run-clock-format'
 import { stepFromPhase } from '../lib/run-steps'
 import { UiSlot } from '../plugin/UiSlot'
 import { sessionRun, useDesktop } from '../store'
+import type { Project, Session } from '../types'
 import { useNow } from '../lib/use-now'
 import { formatExactWhen, formatWhen, sortProjects, sortSessions } from './arrange'
-import { ItemActions } from './ItemActions'
+import { itemActions } from './item-actions'
+import type { RowMenuEntry, RowMenuRequest } from './row-menu'
+import { RowMenu } from './RowMenu'
 import { ParallelSessionRows } from './ParallelSessionRows'
 import { getSidebarPrefs, setProjectExpanded, subscribeSidebarPrefs } from './prefs'
 import { ProjectIcon } from './ProjectIcon'
@@ -73,6 +83,41 @@ export function SessionList() {
   const projects = sortProjects(state.projects, state.sessions, prefs.arrange, prefs.showArchived)
   /** Guard against ghost double-clicks flipping expand twice. */
   const toggleLockRef = useRef(new Map<string, number>())
+  /** One menu at a time: rows share this state, so a second right-click moves it. */
+  const [rowMenu, setRowMenu] = useState<RowMenuRequest | null>(null)
+
+  const openRowMenu = (event: MouseEvent<HTMLElement>, label: string, items: RowMenuEntry[]) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const rect = event.currentTarget.getBoundingClientRect()
+    // Keyboard-triggered contextmenu events carry no pointer position.
+    const keyboard = event.clientX === 0 && event.clientY === 0
+    setRowMenu({
+      x: keyboard ? rect.left + 14 : event.clientX,
+      y: keyboard ? rect.top + rect.height : event.clientY,
+      label,
+      items,
+    })
+  }
+
+  const openRowMenuFromKeyboard = (
+    event: KeyboardEvent<HTMLElement>,
+    label: string,
+    items: RowMenuEntry[],
+  ) => {
+    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+    event.preventDefault()
+    event.stopPropagation()
+    const rect = event.currentTarget.getBoundingClientRect()
+    setRowMenu({
+      x: rect.left + 14,
+      y: rect.top + rect.height,
+      label,
+      items,
+      trigger: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+      fromKeyboard: true,
+    })
+  }
 
   const newChatInProject = (projectId: string) => {
     setProjectExpanded(projectId, true)
@@ -91,6 +136,102 @@ export function SessionList() {
       dispatch({ type: 'add-session', session: local })
     })
   }
+
+  /** Built on demand so the menu always closes over the row's latest state. */
+  const projectMenuItems = (project: Project): RowMenuEntry[] =>
+    itemActions({
+      pinned: project.pinned,
+      archived: project.archived,
+      onNewChat: () => newChatInProject(project.id),
+      onConvertTree:
+        project.kind === 'local' && project.location.trim()
+          ? async () => {
+              if (
+                !(await confirmRequest({
+                  title: '转为工程树',
+                  body: `会在「${project.name}」里初始化 .bdynd、挂载 Git 历史并拍摄第一个快照。失败时交给默认模型自动修复，不打断你。`,
+                  confirmLabel: '转为工程树',
+                }))
+              )
+                return
+              void bootstrapProject(project, 'switch')
+            }
+          : undefined,
+      onNodeTree: project.kind === 'tree' ? () => openNodeTreeWithBranches(project.id) : undefined,
+      onRename: async () => {
+        const next = (
+          await promptRequest({
+            title: '重命名项目',
+            value: project.name,
+            confirmLabel: '重命名',
+          })
+        )?.trim()
+        if (!next || next === project.name) return
+        dispatch({ type: 'rename-project', id: project.id, name: next })
+        void tuiUpsertProject({ ...project, name: next })
+      },
+      onPin: () => {
+        dispatch({ type: 'toggle-project-pin', id: project.id })
+        void tuiUpsertProject({ ...project, pinned: !project.pinned })
+      },
+      onArchive: () => {
+        dispatch({ type: 'toggle-project-archive', id: project.id })
+        void tuiUpsertProject({ ...project, archived: !project.archived })
+      },
+      onDelete: async () => {
+        if (
+          !(await confirmRequest({
+            title: '删除项目',
+            body: `「${project.name}」及其对话将被删除，此操作不可恢复。`,
+            confirmLabel: '删除',
+            danger: true,
+          }))
+        )
+          return
+        dispatch({ type: 'delete-project', id: project.id })
+        void tuiDeleteProject(project.id, { deleteSessions: true })
+      },
+    })
+
+  const sessionMenuItems = (session: Session): RowMenuEntry[] =>
+    itemActions({
+      pinned: session.pinned,
+      archived: session.archived,
+      onRename: async () => {
+        const next = (
+          await promptRequest({
+            title: '重命名对话',
+            value: session.title,
+            confirmLabel: '重命名',
+          })
+        )?.trim()
+        if (!next || next === session.title) return
+        dispatch({ type: 'rename-session', id: session.id, title: next })
+        void tuiPatchSessionMeta(session.id, { title: next })
+      },
+      onPin: () => {
+        dispatch({ type: 'toggle-session-pin', id: session.id })
+        void tuiPatchSessionMeta(session.id, { pinned: !session.pinned })
+      },
+      onArchive: () => {
+        dispatch({ type: 'toggle-session-archive', id: session.id })
+        void tuiPatchSessionMeta(session.id, { archived: !session.archived })
+      },
+      onDelete: async () => {
+        if (
+          !(await confirmRequest({
+            title: '删除对话',
+            body: `「${session.title}」将被删除，此操作不可恢复。`,
+            confirmLabel: '删除',
+            danger: true,
+          }))
+        )
+          return
+        forgetSessionModel(session.id)
+        dispatch({ type: 'delete-session', id: session.id })
+        void tuiDeleteSession(session.id)
+      },
+    })
 
   const expanded = new Set(prefs.expandedProjectIds)
 
@@ -140,6 +281,12 @@ export function SessionList() {
                         ? ' tree-kind'
                         : ''
                   }${open ? ' open' : ''}`}
+                  onContextMenu={(event) =>
+                    openRowMenu(event, '项目操作', projectMenuItems(project))
+                  }
+                  onKeyDown={(event) =>
+                    openRowMenuFromKeyboard(event, '项目操作', projectMenuItems(project))
+                  }
                 >
                   <button
                     type="button"
@@ -225,72 +372,6 @@ export function SessionList() {
                       </span>
                     </span>
                   </button>
-                  <UiSlot id="sidebar.item-actions">
-                    <ItemActions
-                      pinned={project.pinned}
-                      archived={project.archived}
-                      onNewChat={() => newChatInProject(project.id)}
-                      onConvertTree={
-                        project.kind === 'local' && project.location.trim()
-                          ? async () => {
-                              if (
-                                !(await confirmRequest({
-                                  title: '转为工程树',
-                                  body: `会在「${project.name}」里初始化 .bdynd、挂载 Git 历史并拍摄第一个快照。失败时交给默认模型自动修复，不打断你。`,
-                                  confirmLabel: '转为工程树',
-                                }))
-                              )
-                                return
-                              void bootstrapProject(project, 'switch')
-                            }
-                          : undefined
-                      }
-                      onNodeTree={
-                        project.kind === 'tree'
-                          ? () => openNodeTreeWithBranches(project.id)
-                          : undefined
-                      }
-                      onRename={async () => {
-                        const next = (
-                          await promptRequest({
-                            title: '重命名项目',
-                            value: project.name,
-                            confirmLabel: '重命名',
-                          })
-                        )?.trim()
-                        if (!next || next === project.name) return
-                        dispatch({ type: 'rename-project', id: project.id, name: next })
-                        void tuiUpsertProject({ ...project, name: next })
-                      }}
-                      onPin={() => {
-                        dispatch({ type: 'toggle-project-pin', id: project.id })
-                        void tuiUpsertProject({
-                          ...project,
-                          pinned: !project.pinned,
-                        })
-                      }}
-                      onArchive={() => {
-                        dispatch({ type: 'toggle-project-archive', id: project.id })
-                        void tuiUpsertProject({
-                          ...project,
-                          archived: !project.archived,
-                        })
-                      }}
-                      onDelete={async () => {
-                        if (
-                          !(await confirmRequest({
-                            title: '删除项目',
-                            body: `「${project.name}」及其对话将被删除，此操作不可恢复。`,
-                            confirmLabel: '删除',
-                            danger: true,
-                          }))
-                        )
-                          return
-                        dispatch({ type: 'delete-project', id: project.id })
-                        void tuiDeleteProject(project.id, { deleteSessions: true })
-                      }}
-                    />
-                  </UiSlot>
                 </div>
                 {open ? <TreeTimeline project={project} /> : null}
                 <div className="project-sessions" hidden={!open} aria-hidden={!open}>
@@ -305,6 +386,12 @@ export function SessionList() {
                             : session.archived
                               ? 'row archived'
                               : 'row'
+                        }
+                        onContextMenu={(event) =>
+                          openRowMenu(event, '对话操作', sessionMenuItems(session))
+                        }
+                        onKeyDown={(event) =>
+                          openRowMenuFromKeyboard(event, '对话操作', sessionMenuItems(session))
                         }
                       >
                         <button
@@ -342,46 +429,6 @@ export function SessionList() {
                             )}
                           </span>
                         </button>
-                        <UiSlot id="sidebar.item-actions">
-                          <ItemActions
-                            pinned={session.pinned}
-                            archived={session.archived}
-                            onRename={async () => {
-                              const next = (
-                                await promptRequest({
-                                  title: '重命名对话',
-                                  value: session.title,
-                                  confirmLabel: '重命名',
-                                })
-                              )?.trim()
-                              if (!next || next === session.title) return
-                              dispatch({ type: 'rename-session', id: session.id, title: next })
-                              void tuiPatchSessionMeta(session.id, { title: next })
-                            }}
-                            onPin={() => {
-                              dispatch({ type: 'toggle-session-pin', id: session.id })
-                              void tuiPatchSessionMeta(session.id, { pinned: !session.pinned })
-                            }}
-                            onArchive={() => {
-                              dispatch({ type: 'toggle-session-archive', id: session.id })
-                              void tuiPatchSessionMeta(session.id, { archived: !session.archived })
-                            }}
-                            onDelete={async () => {
-                              if (
-                                !(await confirmRequest({
-                                  title: '删除对话',
-                                  body: `「${session.title}」将被删除，此操作不可恢复。`,
-                                  confirmLabel: '删除',
-                                  danger: true,
-                                }))
-                              )
-                                return
-                              forgetSessionModel(session.id)
-                              dispatch({ type: 'delete-session', id: session.id })
-                              void tuiDeleteSession(session.id)
-                            }}
-                          />
-                        </UiSlot>
                       </div>
                       <ParallelSessionRows parentId={session.id} />
                     </UiSlot>
@@ -393,6 +440,7 @@ export function SessionList() {
           )
         })}
         {projects.length === 0 ? <p className="empty-hint">暂无项目</p> : null}
+        {rowMenu ? <RowMenu request={rowMenu} onClose={() => setRowMenu(null)} /> : null}
       </div>
     </UiSlot>
   )

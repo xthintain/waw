@@ -373,14 +373,8 @@ export function chromeCss(theme: WallpaperTheme): string {
 }
 
 .desk .nav .acts button,
-.desk .nav .dock-gear,
-.desk .nav .item-acts button {
+.desk .nav .dock-gear {
   color: ${ui.muted};
-}
-
-.desk .nav .item-acts button:hover {
-  background: ${ui.hover};
-  color: ${ui.inkStrong};
 }
 
 /* No filter here. A drop-shadow on a currentColor SVG puts the icon in its
